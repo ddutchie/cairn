@@ -143,6 +143,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
+        with:
+          # The whole history, so a PR can diff against its base branch (`vitest --changed`).
+          fetch-depth: 0
 
       - uses: actions/setup-node@v6
         with:
@@ -175,7 +178,19 @@ jobs:
       - name: Run tests
         # `npm test` generates licenses + the What's New registry (imported by app
         # code under test) and compiles before running vitest.
-        run: npm test
+        # A PR runs only the test files that import what it changed (`--changed`
+        # follows the import graph; a change to package.json or the vitest config
+        # still runs everything). Tests that read sources as files rather than
+        # importing them (the IPC mock parity check, for one) can be missed: the
+        # release gate (scripts/pre-release-check.sh) and manual runs take the full suite.
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            npm test -- --changed "origin/$BASE_REF"
+          else
+            npm test
+          fi
 
   # ── Bundle guards ───────────────────────────────────────────────────────────
   # test:bundle runs three lightweight suites that assert the shipped

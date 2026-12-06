@@ -24,6 +24,7 @@ import { PixelPainter, type PixelBackend } from "../pixel/painter";
 import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { PostFx } from "../pixel/post";
 import { projectToScreen } from "../pixel/camera3d";
+import { getForestMeshes } from "./models";
 import { fireLightAtten, phaseGrade, rigSun, sunVisibility } from "../pixel/daycycle";
 import { GroundDecals } from "../pixel/decals";
 import { FxTicker } from "../pixel/scene3d";
@@ -33,7 +34,7 @@ import { GroundFog, WakeField, type WakeClearing } from "../pixel/wake";
 import { type AsmPiece } from "../pixel/assemble";
 import { LowPoly } from "../pixel/lowpoly";
 import { decorRadius } from "./decor";
-import { auroraTonight, isRainy, isSnowy } from "./weather";
+import { auroraTonight, isRainy, isSnowy, SNOW_LINE } from "./weather";
 import { Wildlife, type WildlifeEnv } from "./wildlife";
 import { GUST_WARN } from "./tuning";
 import { Debris, type RigKit } from "../pixel/rig";
@@ -50,9 +51,7 @@ import {
   buildBridgeMesh,
   buildFirePitMesh,
   buildTentMesh,
-  heroModel,
   LOG_MODEL,
-  type HeroClass,
 } from "./models";
 import { CYCLE_FRAMES, WORLD_R, type LittleFireSim, type WandererCamp, type WeatherKind } from "./sim";
 import { forFires, drawParticleFx, drawWaterGlints } from "./passes/fx";
@@ -61,6 +60,7 @@ import { drawHud } from "./passes/hud/hud";
 import { drawMapOverlay } from "./passes/hud/map-overlay";
 import { drawMap, drawCharacterSheet, drawTitle, drawGameOver } from "./passes/hud/panels";
 import { drawCave } from "./passes/cave/cave";
+import { appendSkyBoltLights, skyBoltFlash } from "./passes/projectiles";
 
 export { fireLightAtten, phaseGrade, rigSun, sunVisibility, type RigSun } from "../pixel/daycycle";
 
@@ -76,7 +76,7 @@ function buildTorchMesh(): Mesh3D {
 }
 
 /** Snow cover starts around here in the ground bake (`ground.ts` cover ramp 15..23). */
-const SNOW_LINE = 19;
+/** Height of the valley snow line is shared via `SNOW_LINE` in `weather.ts`. */
 
 /** How strongly fires make the air above them swim (1 was the old strength). */
 const HEAT_HAZE_GAIN = 0.55;
@@ -128,8 +128,8 @@ export function pickWeather(weather: WeatherKind, zone: string, height: number, 
   // Act II's first day: ash from the burned village drifts over the whole valley.
   if (weather === "ash") return { type: "ash", intensity: 0.75 };
   if (weather === "squall" || weather === "storm") {
-    const heavy = weather === "storm" ? 1 : 0.9;
-    return height > SNOW_LINE ? { type: "snow", intensity: heavy - 0.1 } : { type: "rain", intensity: heavy };
+    if (height > SNOW_LINE) return { type: "snow", intensity: weather === "storm" ? 1 : 0.8 };
+    return { type: "rain", intensity: weather === "storm" ? 1 : 0.9 };
   }
   if (zone === "crags") return { type: "ash", intensity: weather === "breeze" ? 0.4 : 0.22 };
   if (weather === "clear" && daylight < 0.55 && (zone === "hollow" || zone === "woods")) return { type: "firefly", intensity: 0.45 };
@@ -140,7 +140,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private readonly sim: LittleFireSim;
   private fb: Framebuffer3D;
   private readonly post = new PostFx(4);
-  private readonly weather = new WeatherFx(140, 7);
+  private readonly weather = new WeatherFx(140, 7, 233 * 320);
   private readonly fireflies = new WorldFireflies(28, 19);
   private readonly wildlife = new Wildlife(41);
   private prevWxCamX = 0;
@@ -184,6 +184,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private npcBlend = 0;
   /** The GEAR close-up: how far the camera has come in on the hero. */
   private gearBlend = 0;
+  private campFocus: { x: number; y: number; z: number } | null = null;
   private npcShot: {
     /** A camp NPC or Bram: anyone with a fire of their own. */
     npc: Pick<WandererCamp, "x" | "y" | "z" | "fireX" | "fireY" | "fireZ">;
@@ -211,11 +212,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** Blows that just landed: the wave across the struck area, by animT. */
   private caveImpacts: { attack: CaveBossAttack; color: string; start: number }[] = [];
   private readonly caveChunks = new CaveChunkCache();
-  private readonly debris = new Debris(48, mulberry32(21));
+  private readonly debris = new Debris(80, mulberry32(21));
   private heroMove = 0;
   private lastWalk = 0;
   /** Foes drawn last frame (id → where and how), to shatter the ones that vanish at night. */
   private liveFoes = new Map<number, LiveFoe>();
+  /** Render-only cloth tent bump & gust-shake state. */
+  private readonly tentCloth = { jolt: 0, dirX: 0, dirY: 0, lastT: -1, shedCd: 0 };
   /** Tree id → its species mesh (slice 19), picked once from zone + river distance. */
   private readonly treeMesh = new Map<number, Mesh3D>();
   /** Ground wetness 0..1: soaks in through a squall, dries slowly after. */
@@ -235,7 +238,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** Eased cloud cover for the GPU sky and reflections (see SKY_COVER). */
   private skyCover = 0.3;
   private lastCam: Cam3D | null = null;
-  private readonly heroMeshes = new Map<string, Mesh3D>();
   private readonly logMesh: Mesh3D;
   private readonly pitUnlit: Mesh3D;
   private readonly pitLit: Mesh3D;
@@ -342,17 +344,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.fb = ensureFB(this.fb, width, height, 48_000);
   }
 
-  private getHeroMesh(cls: HeroClass, pose: 0 | 1 | 2): Mesh3D {
-    const key = `${cls}:${pose}`;
-    let m = this.heroMeshes.get(key);
-    if (!m) {
-      m = meshFromModel(heroModel(cls, pose), 1.35, 1.35, true);
-      m.lod = undefined;
-      this.heroMeshes.set(key, m);
-    }
-    return m;
-  }
-
   /**
    * Detail focus for culling, lighting and weather: the title camp, the cozy
    * fire, the death focus when the run is over — otherwise the hero.
@@ -360,10 +351,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private detailFocus(): { x: number; y: number; z: number } {
     const s = this.sim;
     if (s.state === "title") return { x: 0, y: 8, z: 8 };
+    if (this.campFocus) return this.campFocus;
     if (this.npcShot && this.npcBlend > 0.05) return this.npcShot.target;
     if (this.cozyBlend > 0.05) return { x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10 };
     if (s.state === "over" && s.overFocus === "fire") return { x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10 };
-    return { x: s.hero.x, y: s.hero.y, z: s.hero.z + 10 };
+    const c = s.cutaway, k = s.cutawayBlend;
+    const { x, y, z } = s.hero;
+    return c ? { x: x + (c.x - x) * k, y: y + (c.y - y) * k, z: z + 10 + (c.z - z - 10) * k }
+      : { x, y, z: z + 10 };
   }
 
   /** Elevated isometric-style 3D camera with double damping, subtle look-ahead & combat zoom (slice 34c). */
@@ -409,13 +404,21 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
           ry += clamp((ey / d) * 10, -10, 10);
         }
       }
+      // A kill shot: lean toward where the foe fell and push in, easing back out as time picks up.
+      const shot = s.slow.focus;
+      if (shot) {
+        const k = s.slow.push;
+        rx += (shot.x - rx) * 0.5 * k;
+        ry += (shot.y - ry) * 0.5 * k;
+        zt = Math.max(zt, 1 + 0.32 * k);
+      }
     }
 
     const camRes = this.camTick.tick(s.t, s.worldVersion);
     const cozyTargetBlend = s.cozyMode ? 1 : 0;
     const focusNpc = s.npcUnlock?.npc ?? s.npcTrade ?? s.nomadTrade;
     const npcTargetBlend = focusNpc ? 1 : 0;
-    const gearOpen = s.showSheet && s.sheetTab === "equipment" && !s.cave && !isTitle;
+    const gearOpen = s.showSheet && (s.sheetTab === "hero" || s.sheetTab === "equipment") && !s.cave && !isTitle;
     const gearTargetBlend = gearOpen ? 1 : 0;
     if (camRes.reset || s.calm || isTitle) {
       this.camTick.reset(s.t, s.worldVersion);
@@ -450,7 +453,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }
     }
 
-    const tx = this.camSX, ty = this.camSY, tz = this.camSZ;
+    // A cutaway flies the camera from here to the moment and back (`sim.cutawayBlend`), a touch
+    // wider for a meteor so the sky it falls from is in view.
+    const cut = s.cutaway, ck = s.cutawayBlend;
+    const tx = cut ? this.camSX + (cut.x - this.camSX) * ck : this.camSX;
+    const ty = cut ? this.camSY + (cut.y - this.camSY) * ck : this.camSY;
+    const tz = cut ? this.camSZ + (cut.z - this.camSZ) * ck : this.camSZ;
+    const shotZoom = cut?.kind === "meteor" || cut?.kind === "dawn" ? 0.8 : cut?.kind === "village" ? 1 : 1.15;
+    const zoomNow = this.camZoom + (shotZoom - this.camZoom) * ck;
     const shake = s.calm || s.cozyMode || focusNpc || outcome || gearOpen ? 0 : s.shake;
     const jx = Math.sin(s.t * 1.9) * shake * 1.5;
     const jz = Math.cos(s.t * 2.3) * shake * 1.1;
@@ -458,8 +468,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const sway = isTitle ? Math.sin(s.t * 0.01) * 18 : 0;
     const eye = {
       x: tx + sway + jx,
-      y: ty - (isTitle ? 178 : 192 / this.camZoom),
-      z: tz + (isTitle ? 160 : 178 / this.camZoom) + jz,
+      y: ty - (isTitle ? 178 : 192 / zoomNow),
+      z: tz + (isTitle ? 160 : 178 / zoomNow) + jz,
     };
     const target = {
       x: tx,
@@ -551,10 +561,17 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       eye.y = target.y + ox * n + oy * c;
     }
     if (outcome) {
-      // Aim short of the hero, toward the eye, so they stand clear of the card along the bottom.
+      // Aim short of the hero, toward the eye, so the fire and hero sit cleanly above the bottom story card (especially on portrait).
       const dx = eye.x - target.x, dy = eye.y - target.y, d = Math.hypot(dx, dy) || 1;
-      target.x += (dx / d) * 24;
-      target.y += (dy / d) * 24;
+      const shift = s.H > s.W ? 54 : 28;
+      target.x += (dx / d) * shift;
+      target.y += (dy / d) * shift;
+    }
+    if (this.campFocus) {
+      const center = this.campFocus;
+      const x = center.x + 34, y = center.y - 122;
+      const shot = this.centerSheetShot({ x, y, z: Math.max(center.z + 125, this.heightAt(x, y) + 55) }, center, s.campLayout().window);
+      return makeCam3D(shot.eye, shot.target, this.fb.w, this.fb.h, 50, 8, farPlane);
     }
     return makeCam3D(eye, target, this.fb.w, this.fb.h, 50, 8, farPlane);
   }
@@ -564,14 +581,18 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
    * side, turning slowly about them, moved so the hero stands in the sheet's
    * window rather than at the middle of the screen.
    */
-  private gearShot(): { eye: { x: number; y: number; z: number }; target: { x: number; y: number; z: number } } {
+  gearShot(): { eye: { x: number; y: number; z: number }; target: { x: number; y: number; z: number } } {
     const s = this.sim;
     const h = s.hero;
-    const distance = 98;
-    const swing = 0.35;
+    const distance = s.cave ? 72 : 98;
+    const swing = 0.12;
     // In front of the hero and a little aside, on whichever side keeps the tent out of the way.
     const clear = (a: number) => {
       const t = s.tent;
+      if (s.cave) {
+        const x = Math.sin(a) * distance, y = Math.cos(a) * distance;
+        return [0.4, 0.7, 1].every(k => s.canWalkTo(h.x + x * k, h.y + y * k, true, h.z));
+      }
       if (!t) return true;
       for (const k of [-swing, 0, swing]) {
         const ex = h.x + Math.sin(a + k) * distance, ey = h.y + Math.cos(a + k) * distance;
@@ -581,7 +602,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }
       return true;
     };
-    const side = [0.45, -0.45, 1.1, -1.1, 1.8, -1.8].find(o => clear(h.yaw + o)) ?? 0.45;
+    const angles = [0.45, -0.45, 1.1, -1.1, 1.8, -1.8, Math.PI];
+    const side = angles.find(o => clear(h.yaw + o)) ?? (s.cave ? Math.PI : 0.45);
     const turn = s.calm ? 0 : Math.sin(s.t * 0.012) * swing;
     const a = h.yaw + side + turn;
     const target = { x: h.x, y: h.y, z: h.z + 12 };
@@ -590,8 +612,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       y: h.y + Math.cos(a) * distance,
       z: Math.max(h.z + 26, this.heightAt(h.x + Math.sin(a) * distance, h.y + Math.cos(a) * distance) + 10),
     };
-    // Slide the camera, both ends alike, so the hero lands in the window's middle.
-    const win = s.sheetLayout().window;
+    return this.centerSheetShot(eye, target, s.sheetLayout().window);
+  }
+
+  /** Shift the camera and its aim together to center the subject in the sheet window. */
+  private centerSheetShot(
+    eye: { x: number; y: number; z: number }, target: { x: number; y: number; z: number },
+    win: { x: number; y: number; w: number; h: number },
+  ) {
+    const s = this.sim;
     const kx = this.fb.w / Math.max(1, s.W), ky = this.fb.h / Math.max(1, s.H);
     const ox = (win.x + win.w / 2) * kx - this.fb.w / 2;
     const oy = (win.y + win.h / 2) * ky - this.fb.h / 2;
@@ -727,6 +756,19 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private readonly heatFires: { x: number; y: number; z: number; k: number; d: number }[] = [];
   private readonly heatOut = new Float32Array(16);
 
+  /** Where the runestone sits on screen this frame, so a tap on it reads the story (`sim.runestoneHit`). */
+  private publishRunestone(cam: Cam3D, cx: number, cy: number, propR2: number): void {
+    const s = this.sim;
+    const stone = s.state === "play" && !s.cave ? s.rocks.find(r => r.kind === "runestone") : undefined;
+    // Past the props' draw radius the stone is culled: nothing to tap.
+    if (!stone || (stone.x - cx) ** 2 + (stone.y - cy) ** 2 > propR2) { s.runestoneHit = null; return; }
+    const mesh = getForestMeshes().runestone;
+    const cz = stone.z + mesh.cz * stone.scale;
+    const c = this.toScreen2D(cam, stone.x, stone.y, cz);
+    const top = this.toScreen2D(cam, stone.x, stone.y, cz + mesh.rad * stone.scale);
+    s.runestoneHit = c && top ? { x: c.x, y: c.y, r: Math.max(8, Math.abs(c.y - top.y)) } : null;
+  }
+
   private toScreen2D(cam: Cam3D, wx: number, wy: number, wz: number) {
     return projectToScreen(cam, this.fb.w, this.fb.h, this.W, this.H, wx, wy, wz);
   }
@@ -778,12 +820,25 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     )), gpu ? 5 : 1, fromFocus, 60);
     pts.push(...camps, ...torches);
     fires.push(...camps, ...torches);
-    if (s.edgeEvent && !s.edgeEvent.claimed) {
+    // The first meteor lights the ground under it as it comes down.
+    const fall = s.meteorFall();
+    if (fall) {
+      pts.push({ x: fall.x, y: fall.y, z: fall.z, r: 1, g: 0.62, b: 0.27, intensity: 1.4, range: 120 + 60 * fall.u });
+      fires.push(pts[pts.length - 1]);
+    } else if (s.edgeEvent && !s.edgeEvent.claimed) {
       const near = edgeFade(Math.hypot(s.edgeEvent.x - cx, s.edgeEvent.y - cy), 240, 60);
       if (near > 0) {
         const [er, eg, eb] = rgb(s.edgeEvent.accent);
         pts.push({ x: s.edgeEvent.x, y: s.edgeEvent.y, z: s.edgeEvent.z + 14, r: er / 255, g: eg / 255, b: eb / 255, intensity: 0.95 * flicker * near, range: 135 });
       }
+    }
+    const shot = s.cutaway;
+    if (shot?.kind === "meteor" && !fall && s.flash > 0) {
+      pts.unshift({ x: shot.x, y: shot.y, z: shot.z + 10, r: 1, g: 0.62, b: 0.25, intensity: s.flash * 0.65, range: 185 });
+    }
+    if (shot?.kind === "village" && s.village) {
+      const { x, y } = s.village;
+      pts.unshift({ x, y, z: this.heightAt(x, y) + 18, r: 1, g: 0.58, b: 0.22, intensity: 1.65 * flicker, range: 125 });
     }
     // Nearby crystal clusters throw a dim teal pool, so the glow reads as emitted light.
     const crystals: RigPointLight[] = [];
@@ -793,6 +848,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
     pts.push(...budgetLights(crystals, gpu ? 2 : 1, fromFocus, 60, PROP_RADIUS));
     this.flashes.appendTo(pts, gpu ? 16 : 8);
+    appendSkyBoltLights(s, pts, gpu ? 16 : 8);
     // Stark range: full ambient by day, crushed floor at night so the dark
     // between fires goes near-black while cores stay hot. The hero's biome
     // tints the light (cool cavern, warm crags).
@@ -807,12 +863,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const fdx = -sun.dirX * 0.8, fdy = 0.55, fdz = 0.35;
     const fl = Math.hypot(fdx, fdy, fdz) || 1;
     const fillK = 0.05 + 0.04 * day;
-    // Lightning: a cold flash over everything, strongest from the sky.
+    // Lightning: a cold flash over everything, strongest from the sky; Keeper sky bolts add a warm golden flash.
     const fl2 = this.flash * 0.85;
+    const bfl = skyBoltFlash(s) * 0.42;
     this.fb.setLights({
-      ambientR: ambR + fl2 * 0.78,
-      ambientG: ambG + fl2 * 0.84,
-      ambientB: ambB + fl2 * 1.0,
+      ambientR: ambR + fl2 * 0.78 + bfl * 1.0,
+      ambientG: ambG + fl2 * 0.84 + bfl * 0.92,
+      ambientB: ambB + fl2 * 1.0 + bfl * 0.65,
       groundR: ambR * 0.56 + 0.03 * duskK,
       groundG: ambG * 0.5,
       groundB: ambB * 0.42,
@@ -867,6 +924,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       set lastCam(v) { r.lastCam = v; },
       stepFlashes: (...a) => r.stepFlashes(...a),
       stepCaveBlows: (...a) => r.stepCaveBlows(...a),
+      gearShot: () => r.gearShot(),
       configurePost: (...a) => r.configurePost(...a),
       get afterlife() { return r.hellK; },
       get bridgeFire() { return r.bridgeFireK; },
@@ -947,6 +1005,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       propRadius: (...a) => r.propRadius(...a),
       foregroundFade: (...a) => r.foregroundFade(...a),
       get tentMesh() { return r.tentMesh; },
+      get tentCloth() { return r.tentCloth; },
       get pitUnlit() { return r.pitUnlit; },
       get runStartT() { return r.runStartT; },
       get pitPieces() { return r.pitPieces; },
@@ -996,6 +1055,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   draw(alpha = 0): Frame {
     const s = this.sim;
     const fb = this.fb;
+    const camp = s.state === "play" && s.showSheet && s.sheetTab === "camp" && !s.cave ? s.selectedCamp : null;
+    this.campFocus = camp?.known ? { x: camp.x, y: camp.y, z: this.heightAt(camp.x, camp.y) + 8 } : null;
     if (s.state === "play" && this.prevState !== "play") this.runStartT = s.t;
     this.prevState = s.state;
     if (s.cave) {
@@ -1004,6 +1065,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       // No fire shimmer underground (the last overworld fire's would linger).
       fb.heatHaze = null;
       drawCave(this.passFrame);
+      if (s.showSheet && s.state === "play") drawCharacterSheet(this.passFrame);
       return this.snapshot();
     }
     const day = s.daylight;
@@ -1027,12 +1089,16 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const tr = mixC(this.sky.top[0], top[0]), tg = mixC(this.sky.top[1], top[1]), tb = mixC(this.sky.top[2], top[2]);
     let hr = mixC(this.sky.hor[0], hor[0]), hg = mixC(this.sky.hor[1], hor[1]), hb = mixC(this.sky.hor[2], hor[2]);
 
-    // Lightning lights the whole sky (and the fog the world fades into).
+    // Lightning lights the whole sky (and the fog the world fades into), so water and puddles reflect it too.
     const fk = this.flash * 0.6;
-    const strikeLit = (c: number, to: number) => Math.round(c + (to - c) * fk);
-    fb.fogR = hr = strikeLit(hr, 200);
-    fb.fogG = hg = strikeLit(hg, 205);
-    fb.fogB = hb = strikeLit(hb, 225);
+    const bfk = skyBoltFlash(s) * 0.32;
+    const strikeLit = (c: number, to: number, bTo: number) => {
+      const a = c + (to - c) * fk;
+      return Math.round(a + (bTo - a) * bfk);
+    };
+    fb.fogR = hr = strikeLit(hr, 200, 235);
+    fb.fogG = hg = strikeLit(hg, 205, 220);
+    fb.fogB = hb = strikeLit(hb, 225, 175);
     this.configurePost(hr, hg, hb);
     // Cloud cover follows the day's weather, eased so a squall rolls in.
     // Under the aurora the snow clouds break up so it shows.
@@ -1041,7 +1107,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     fb.skyClouds = this.skyCover;
     fb.skyRainbow = this.rainbow;
     fb.skyAurora = this.aurora;
-    fb.clearSky(strikeLit(tr, 175), strikeLit(tg, 180), strikeLit(tb, 210), hr, hg, hb, 0.35);
+    fb.clearSky(strikeLit(tr, 175, 210), strikeLit(tg, 180, 195), strikeLit(tb, 210, 165), hr, hg, hb, 0.35);
 
     const prof = this.fb.prof;
     prof?.begin("setup");
@@ -1083,6 +1149,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       horFrac: 0.35,
     });
     this.stepWeather(cam);
+    this.publishRunestone(cam, frame.cx, frame.cy, frame.propR2);
     this.stepFlashes();
     this.stepWakeAndPrints();
     this.lastCam = cam;
@@ -1116,7 +1183,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     prof?.begin("world-overlay");
     // 10. Crisp 2D Overlays (Enemy & Tree health bars, NPC names & dialogue, bridge labels, HUD)
-    drawWorldOverlays(this.passFrame);
+    if (!s.showSheet && !s.showMap) drawWorldOverlays(this.passFrame);
     // 10b. Debug collision overlay (Backquote) — drawn over the world but under panels.
     drawColliders(this.passFrame);
     drawDebugOverlays(this.passFrame, this.passFrame.cam);
@@ -1127,7 +1194,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       drawTitle(this.passFrame);
     } else if (s.state === "play") {
       if (s.mapOverlay && !s.showMap && !s.cave) drawMapOverlay(this.passFrame);
-      drawHud(this.passFrame);
+      if (!s.showSheet && !s.showMap) drawHud(this.passFrame);
       if (s.showMap) drawMap(this.passFrame);
       if (s.showSheet) drawCharacterSheet(this.passFrame);
     } else if (s.state === "over") {
@@ -1158,26 +1225,29 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const playing = s.state === "play";
     const cx = playing ? s.hero.x : 0;
     const cy = playing ? s.hero.y : 8;
+    const focus = s.cutaway || this.campFocus ? this.detailFocus() : { x: this.camSX, y: this.camSY, z: this.camSZ };
     if (this.hasWxCam) {
       const pOld = projectToScreen(cam, this.fb.w, this.fb.h, this.fb.w, this.fb.h, this.prevWxCamX, this.prevWxCamY, this.prevWxCamZ);
-      const pNew = projectToScreen(cam, this.fb.w, this.fb.h, this.fb.w, this.fb.h, this.camSX, this.camSY, this.camSZ);
+      const pNew = projectToScreen(cam, this.fb.w, this.fb.h, this.fb.w, this.fb.h, focus.x, focus.y, focus.z);
       if (pOld && pNew) this.weather.pan(pOld.x - pNew.x, pOld.y - pNew.y);
     }
-    this.prevWxCamX = this.camSX;
-    this.prevWxCamY = this.camSY;
-    this.prevWxCamZ = this.camSZ;
+    this.prevWxCamX = focus.x;
+    this.prevWxCamY = focus.y;
+    this.prevWxCamZ = focus.z;
     this.hasWxCam = true;
 
     const steps = wxRes.reset ? 1 : wxRes.steps;
-    const pick = pickWeather(s.weather, playing ? s.zoneAt(s.hero.x, s.hero.y) : "clearing", playing ? this.heightAt(s.hero.x, s.hero.y) : 0, playing ? s.daylight : 1);
+    const heroHeight = playing ? this.heightAt(s.hero.x, s.hero.y) : 0;
+    const pick = pickWeather(s.weather, playing ? s.zoneAt(s.hero.x, s.hero.y) : "clearing", heroHeight, playing ? s.daylight : 1);
     // In the afterlife, embers and ash drift over everything, the title screen too.
     const hell = s.afterlife && !s.cave;
     const fxOn = !s.calm && (playing || hell) && arcadeFx().weather;
     const type: WeatherType = !fxOn ? "none" : hell && !isSnowy(s.weather) && !isRainy(s.weather) ? "ash" : pick.type;
     const screenType: WeatherType = type === "firefly" ? "none" : type;
-    const wind = s.weather === "blizzard" ? (s.gustWarn > 0 ? -1.4 - 0.5 * (1 - s.gustWarn / GUST_WARN) : -1.3) : s.weather === "storm" ? (s.gustWarn > 0 ? -1.1 - 0.5 * (1 - s.gustWarn / GUST_WARN) : -1.1) : s.weather === "squall" ? -0.9 : s.weather === "breeze" ? -0.5 : s.weather === "snow" ? -0.35 : -0.15;
+    const blizzardLike = s.weather === "blizzard" || (s.weather === "storm" && heroHeight > SNOW_LINE);
+    const wind = blizzardLike ? (s.gustWarn > 0 ? -1.4 - 0.5 * (1 - s.gustWarn / GUST_WARN) : -1.3) : s.weather === "storm" ? (s.gustWarn > 0 ? -1.1 - 0.5 * (1 - s.gustWarn / GUST_WARN) : -1.1) : s.weather === "squall" ? -0.9 : s.weather === "breeze" ? -0.5 : s.weather === "snow" ? -0.35 : -0.15;
     for (let i = 0; i < steps; i++) {
-      this.weather.step(screenType, screenType === "none" ? 0 : hell && type === "ash" ? 0.8 : pick.intensity, wind, this.fb.w, this.fb.h);
+      this.weather.step(screenType, screenType === "none" ? 0 : type === "ash" && s.cutaway?.kind === "village" ? 0.9 : hell && type === "ash" ? 0.8 : pick.intensity, wind, this.fb.w, this.fb.h, this.W * this.H);
       this.fireflies.step(type === "firefly", cx, cy, 195, 1);
       this.wet = isRainy(s.weather) ? Math.min(1, this.wet + 1 / 400) : Math.max(0, this.wet - 1 / 1200);
       this.puddleLevel = isRainy(s.weather) ? Math.min(1, this.puddleLevel + 1 / 520) : Math.max(0, this.puddleLevel - 1 / 3600);
@@ -1368,15 +1438,19 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private stepWakeAndPrints(underground = false): void {
     const s = this.sim;
     const wakeRes = this.wakeTick.tick(s.t, s.worldVersion);
-    // Caverns and the valley use different coordinates: start the wakes over on the way in or out.
+    // Caverns and the valley use different coordinates: start the wakes and debris over on the way in or out.
     if (underground !== this.wakeUnderground) {
       this.wakeUnderground = underground;
       this.wake.clear();
+      this.debris.clear();
+      this.liveFoes.clear();
       this.clearings.length = 0;
       this.trailX = this.trailY = -1e9;
     }
     if (wakeRes.reset) {
       this.wake.clear();
+      this.debris.clear();
+      this.liveFoes.clear();
       this.trailX = this.trailY = -1e9;
       this.fog.clear();
       this.prints.clear();

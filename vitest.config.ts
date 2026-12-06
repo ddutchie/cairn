@@ -57,6 +57,10 @@ export default defineConfig({
   resolve: { alias: sharedAlias },
   test: {
     globals: true,
+    // `--changed` runs everything when one of these changes. Vitest's default lists
+    // package.json, so a new npm script would rerun the whole suite; the lockfile is
+    // what actually changes the code under test.
+    forceRerunTriggers: ["**/package-lock.json/**", "**/vitest.config.*/**", "**/vite.config.*/**", "**/tsconfig*.json/**"],
     // Two projects:
     //  - "node": the default fast suite (store/lib/electron logic, native sqlite).
     //    Component tests (*.component.test.tsx) are excluded here.

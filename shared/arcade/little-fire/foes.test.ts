@@ -95,3 +95,45 @@ describe("A Little Fire foes", () => {
     expect(walk.dist.get(start)! > 10).toBe(true);
   });
 });
+
+describe("kill shots", () => {
+  const kill = (sim: LittleFireSim, e: Enemy) => {
+    e.hp = 1;
+    (sim as unknown as { damageEnemy(e: Enemy, d: number, kx: number, ky: number): void }).damageEnemy(e, 50, 0, 1);
+  };
+
+  it("slows time and pushes in when a titan falls, but not for a common foe", () => {
+    const sim = field();
+    kill(sim, foe(sim, "brute", 20, 0));
+    expect(sim.slow.focus).toBeNull();
+    const titan = foe(sim, "titan", 30, 0);
+    titan.isBoss = true;
+    kill(sim, titan);
+    expect(sim.slow.active).toBe(true);
+    expect(sim.slow.focus?.x).toBeCloseTo(titan.x);
+    expect(sim.slow.scale).toBeLessThan(0.5);
+  });
+
+  it("runs gameplay slower, while the effects clock still moves every tick", () => {
+    const sim = field();
+    const titan = foe(sim, "titan", 30, 0);
+    titan.isBoss = true;
+    kill(sim, titan);
+    sim.hitstop = 0;
+    const anim = sim.animT, fx = sim.fxT;
+    for (let i = 0; i < 20; i++) sim.step();
+    expect(sim.animT - anim).toBeLessThan(10);
+    expect(sim.fxT).toBeGreaterThan(fx);
+  });
+
+  it("does not chain two in a row, nor play under Reduce Motion", () => {
+    const sim = field();
+    const a = foe(sim, "titan", 30, 0), b = foe(sim, "titan", -30, 0);
+    a.isBoss = b.isBoss = true;
+    expect(sim.killShot(a.x, a.y, 0, 100)).toBe(true);
+    expect(sim.killShot(b.x, b.y, 0, 100)).toBe(false);
+    const calm = field();
+    Object.assign(calm, { calm: true });
+    expect(calm.killShot(0, 0, 0, 100)).toBe(false);
+  });
+});

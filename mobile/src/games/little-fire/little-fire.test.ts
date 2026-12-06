@@ -135,6 +135,7 @@ describe("LittleFireSim", () => {
     expect(sim.ambience.night).toBe(0);
     for (let i = 0; i < 3; i++) {
       const boss = sim.spawnBoss();
+      sim.skipCutaway();
       Object.assign(boss, { x: sim.hero.x + 30 + i, y: sim.hero.y });
     }
     expect(sim.ambience.tension!).toBeGreaterThan(calm.tension!);
@@ -207,6 +208,7 @@ describe("LittleFireSim", () => {
     sim.hero.x = sim.fire.x - 20;
     sim.hero.y = sim.fire.y;
     const foe = sim.spawnBoss();
+    sim.skipCutaway();
     Object.assign(foe, { x: peng.x + 10, y: peng.y });
     heard.length = 0;
     listen(2);
@@ -235,6 +237,7 @@ describe("LittleFireSim", () => {
     sim.hero.y = 0;
     sim.hero.attackCd = 30;
     const boss = sim.spawnBoss();
+    sim.skipCutaway();
     Object.assign(boss, { x: 0, y: 0 });
     Object.assign(titanBrain(boss)!, { slamWindup: 1, slamRadius: 76 });
     sim.step();
@@ -1102,6 +1105,7 @@ describe("little-fire weather pick (slice 15)", () => {
     sim.cycleTick = CYCLE_FRAMES - 1;
     sim.step();
     expect(sim.day).toBe(4);
+    sim.skipCutaway();
     sim.storyCard = null;
 
     const nm = sim.rimNomad!;
@@ -1171,6 +1175,7 @@ describe("little-fire weather pick (slice 15)", () => {
     // Direct Ground Slam test: place Titan close to hero with slamCd ready
     sim.startGame("range");
     const boss = sim.spawnBoss();
+    sim.skipCutaway();
     boss.x = sim.hero.x;
     boss.y = sim.hero.y + 32;
     titanBrain(boss)!.slamCd = 0;
@@ -1200,6 +1205,7 @@ describe("little-fire weather pick (slice 15)", () => {
 
     // Stepping outside slamRadius during windup dodges both damage and knockdown
     const boss2 = sim.spawnBoss();
+    sim.skipCutaway();
     boss2.x = sim.hero.x;
     boss2.y = sim.hero.y + 35;
     titanBrain(boss2)!.slamCd = 0;
@@ -1282,6 +1288,7 @@ describe("little-fire weather pick (slice 15)", () => {
 
       // Spawn the boss at a clear approach position on the near side of the river
       const boss = sim.spawnBoss();
+      sim.skipCutaway();
       boss.x = 0;
       boss.y = -sim.riverSide * 190;
       boss.z = sim.surfaceZ(boss.x, boss.y);
@@ -1311,6 +1318,7 @@ describe("little-fire weather pick (slice 15)", () => {
     sim.startGame("range");
     sim.day = 3;
     const boss = sim.spawnBoss();
+    sim.skipCutaway();
     const internal = sim as unknown as {
       damageEnemy(e: typeof boss, dmg: number, kx: number, ky: number, fromHero?: boolean, fromTurret?: boolean): void;
     };

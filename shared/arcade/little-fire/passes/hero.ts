@@ -4,64 +4,90 @@
  */
 import { clamp } from "../../pixel/kinds";
 import type { Cam3D } from "../../pixel/raster3d";
-import { drawMovingRig, HUMANOID_SLOTS, humanoidPose, posePart, type RigKit, type RigPose } from "../../pixel/rig";
+import { drawMovingRig, humanoidPose, idleLayer, posePart, type RigKit, type RigPose } from "../../pixel/rig";
+import type { HeroClass } from "../models";
 import type { FrameCtx } from "./frame";
 
 export type HeroFrame = Pick<FrameCtx,
   | "aoAt" | "cam" | "fb" | "heroMove" | "lastWalk" | "px" | "rigs" | "sim" | "sunExposure" | "toScreen2D">;
 
-/** Hero Character (including flat-on-back knockdown pose from Titan ground slam) */
-export function drawHero(f: HeroFrame): void {
-  const { cam } = f;
-  const s = f.sim;
-  const fb = f.fb;
-  {
-    const h = s.hero;
-    // Moving while the walk phase advances; eased so stops settle.
-    // Hold the stride through hitstop rather than easing to a stand.
-    if (s.hitstop <= 0) {
-      const moving = Math.abs(h.walkPhase - f.lastWalk) > 1e-4 ? 1 : 0;
-      f.lastWalk = h.walkPhase;
-      f.heroMove += (moving - f.heroMove) * 0.25;
-    }
-    const bob = 0;
-    const tint = h.hurtTimer > 0 && (s.t & 2) ? 2.2 : 1.1 * f.aoAt(h.x, h.y);
-    const lungeX = h.swingTimer > 0 ? Math.sin(h.yaw) * 3.5 : 0;
-    const lungeY = h.swingTimer > 0 ? Math.cos(h.yaw) * 3.5 : 0;
-    const kit = f.rigs.heroRig(s.heroClass, s.armor, s.weapon);
-    const forgedSwing = h.forgedSwing && h.swingTimer > 0 && !s.calm;
-    const pose = humanoidPose(kit.parts.length, HUMANOID_SLOTS, h.walkPhase, s.calm ? 0 : f.heroMove,
-      h.swingTimer > 0 && !forgedSwing ? 1 - h.swingTimer / 12 : -1, h.hurtTimer > 0 ? h.hurtTimer / 14 : 0);
-    if (forgedSwing) {
-      const release = h.swingTimer / 12;
-      const armR = pose.parts[HUMANOID_SLOTS.armR];
-      const armL = pose.parts[HUMANOID_SLOTS.armL];
-      const torso = pose.parts[HUMANOID_SLOTS.torso];
-      if (s.heroClass === "range") {
-        armR.pitch -= 0.55 * release;
-        armR.yaw -= 0.62 * release;
-        armL.pitch -= 1.1 * release;
-        torso.yaw -= 0.36 * release;
-      } else if (s.heroClass === "magic") {
-        armR.pitch -= 1.3 * release;
-        armR.roll += 0.22 * release;
-        armL.pitch -= 0.6 * release;
-        torso.pitch += 0.22 * release;
-      } else {
-        armR.pitch -= 0.72 * release;
-        armR.yaw += (1.5 - 2.65 * release) * release;
-        armR.roll += 0.8 * release;
-        torso.yaw += (1.35 - 2.3 * release) * release;
-      }
-    }
-    const downK = knockdownPose(f, kit, pose);
-    const heroPitch = -Math.PI * 0.48 * downK;
-    const heroZOff = -6.5 * downK;
-    drawMovingRig(h, fb, cam, kit, pose, h.x + lungeX, h.y + lungeY, h.z + bob + heroZOff, -h.yaw + Math.PI, tint, f.sunExposure(h.x + lungeX, h.y + lungeY, h.z + bob + 8), heroPitch);
+/** What posing the hero reads: the sim's hero and clocks, and the walk easing kept between frames. */
+export type HeroPoseFrame = Pick<FrameCtx, "heroMove" | "lastWalk" | "rigs" | "sim">;
+
+/** How the hero looks this frame: the pose, the swing's lunge, and the knockdown's fall (pitch and drop). */
+export interface HeroLookNow { kit: RigKit; pose: RigPose; lungeX: number; lungeY: number; pitch: number; zOff: number; down: number }
+
+/**
+ * The one place the hero's pose is decided, above ground and below: walk
+ * (eased so stops settle), idle, the swing or the forged weapon's own swing,
+ * the flinch, then the knockdown. Advances the walk easing on `f`.
+ */
+export function evaluateHero(f: HeroPoseFrame): HeroLookNow {
+  const s = f.sim, h = s.hero;
+  // Moving while the walk phase advances; eased so stops settle.
+  // Hold the stride through hitstop rather than easing to a stand.
+  if (s.hitstop <= 0) {
+    const moving = Math.abs(h.walkPhase - f.lastWalk) > 1e-4 ? 1 : 0;
+    f.lastWalk = h.walkPhase;
+    f.heroMove += (moving - f.heroMove) * 0.25;
+  }
+  const lungeX = h.swingTimer > 0 ? Math.sin(h.yaw) * 3.5 : 0;
+  const lungeY = h.swingTimer > 0 ? Math.cos(h.yaw) * 3.5 : 0;
+  const preview = s.gearPreview;
+  const weaponPreview = preview === "standard" || preview === "forge";
+  const kit = f.rigs.heroRig(s.heroClass, preview && !weaponPreview ? preview : s.armor, weaponPreview ? preview : s.weapon);
+  const forgedSwing = h.forgedSwing && h.swingTimer > 0 && !s.calm;
+  const pose = humanoidPose(kit.parts.length, kit.slot, h.walkPhase, s.calm ? 0 : f.heroMove,
+    h.swingTimer > 0 && !forgedSwing ? 1 - h.swingTimer / 12 : -1, h.hurtTimer > 0 ? h.hurtTimer / 14 : 0);
+  if (!s.calm && h.swingTimer <= 0) idleLayer(pose, kit.slot, s.animT, 1 - f.heroMove);
+  if (forgedSwing) forgedSwingLayer(kit, pose, s.heroClass, h.swingTimer / 12);
+  const downK = knockdownPose(f, kit, pose);
+  return { kit, pose, lungeX, lungeY, pitch: -Math.PI * 0.48 * downK, zOff: -6.5 * downK, down: downK };
+}
+
+/** The forged weapon's own swing over the pose, each class its own; `release` runs 1 → 0 through it. */
+export function forgedSwingLayer(kit: RigKit, pose: RigPose, cls: HeroClass, release: number): void {
+  const armR = posePart(kit, pose, "armR")!, armL = posePart(kit, pose, "armL")!, torso = posePart(kit, pose, "torso")!;
+  if (cls === "range") {
+    armR.pitch -= 0.55 * release;
+    armR.yaw -= 0.62 * release;
+    armL.pitch -= 1.1 * release;
+    torso.yaw -= 0.36 * release;
+  } else if (cls === "magic") {
+    armR.pitch -= 1.3 * release;
+    armR.roll += 0.22 * release;
+    armL.pitch -= 0.6 * release;
+    torso.pitch += 0.22 * release;
+  } else {
+    armR.pitch -= 0.72 * release;
+    armR.yaw += (1.5 - 2.65 * release) * release;
+    armR.roll += 0.8 * release;
+    torso.yaw += (1.35 - 2.3 * release) * release;
   }
 }
 
-export function knockdownPose(f: HeroFrame, kit: RigKit, pose: RigPose): number {
+/** Hero Character (including flat-on-back knockdown pose from Titan ground slam) */
+export function drawHero(f: HeroFrame): void {
+  const s = f.sim, h = s.hero;
+  const tint = h.hurtTimer > 0 && (s.t & 2) ? 2.2 : 1.1 * f.aoAt(h.x, h.y);
+  const { kit, pose, lungeX, lungeY, pitch, zOff } = evaluateHero(f);
+  const x = h.x + lungeX, y = h.y + lungeY;
+  drawMovingRig(h, f.fb, f.cam, kit, pose, x, y, h.z + zOff, -h.yaw + Math.PI, tint, f.sunExposure(x, y, h.z + 8), pitch);
+  if (s.heroClass === "keeper" && !s.calm) {
+    // Radiant golden solar motes orbiting the ascended Hearth Keeper.
+    const fb = f.fb;
+    fb.glowPaint = 230;
+    for (let i = 0; i < 3; i++) {
+      const a = s.animT * 0.08 + (i * Math.PI * 2) / 3;
+      const mx = x + Math.cos(a) * 9.5, my = y + Math.sin(a) * 9.5;
+      const mz = h.z + zOff + 13 + Math.sin(s.animT * 0.11 + i * 2.1) * 3.5;
+      fb.drawBox(f.cam, mx - 0.85, my - 0.85, mz - 0.85, mx + 0.85, my + 0.85, mz + 0.85, 255, i === 0 ? 248 : 224, i === 0 ? 185 : 102, false, 1);
+    }
+    fb.glowPaint = 0;
+  }
+}
+
+export function knockdownPose(f: Pick<FrameCtx, "sim">, kit: RigKit, pose: RigPose): number {
   const remaining = f.sim.hero.knockdownTimer;
   if (remaining <= 0) return 0;
   const down = Math.min(clamp((45 - remaining) / 8, 0, 1), clamp(remaining / 18, 0, 1));

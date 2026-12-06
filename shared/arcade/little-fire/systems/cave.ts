@@ -31,6 +31,8 @@ export interface GuardianState {
   hp: number;
   maxHp: number;
   defeated: boolean;
+  /** The day it fell, so the runestone tells each earlier dawn as it was (missing in older saves). */
+  slainDay?: number;
 }
 
 /** The guardian's escape: its roar (and the blast on this tick), its run, and its burrow into the rock. */
@@ -43,14 +45,18 @@ const GUARDIAN_BURROW_DEPTH = 34;
 
 /** How far the hero sees underground, in tiles: the reach of the torch, and what the cave map reveals. */
 const CAVE_SIGHT_TILES = 8;
+/** Allow climbers time to catch up to the floor after going up a ledge. */
+const VOID_MARGIN = 2 * CAVE_STEP;
+const VOID_GRACE_TICKS = 30;
 
 export type CaveCtx = Pick<SimCtx,
   | "H" | "W" | "addScore" | "animT" | "banner" | "burst" | "calm" | "canWalkTo" | "cancel" | "caveEntrance" | "caveEntrances"
   | "damageEnemy" | "damageToHero" | "day" | "endRun" | "enemies" | "events" | "groundHeight" | "hero"
   | "dust" | "healFxT" | "heroClass" | "hud" | "keys" | "knockHeroDown" | "moveTarget" | "phase" | "pops" | "rand" | "riverCenterY"
-  | "riverHalfWidth" | "seed" | "shake" | "shockwaves" | "showMap" | "soundAt" | "spawnBoss" | "spawnWaveEnemy"
-  | "state" | "stepEnemies" | "stepEnemyCall" | "stepHero" | "stepParticles" | "stepProjectiles"
-  | "stepSoundscape" | "stepWarnings" | "surfaceZ" | "suspendSurface" | "syncUpgradeStats" | "t" | "trees" | "relics">;
+  | "riverHalfWidth" | "seed" | "shake" | "shockwaves" | "showMap" | "showSheet" | "soundAt" | "spawnBoss" | "spawnWaveEnemy"
+  | "state" | "stepEnemies" | "stepEnemyCall" | "stepHero" | "stepParticles" | "stepProjectiles" | "stepSkyBolts"
+  | "stepSoundscape" | "stepWarnings" | "surfaceZ" | "suspendSurface" | "syncUpgradeStats" | "t" | "trees" | "relics"
+  | "startCutaway">;
 
 export class CaveMode {
   constructor(private readonly ctx: CaveCtx) {}
@@ -180,6 +186,7 @@ export class CaveMode {
       this.ctx.events.push("select");
       this.ctx.banner("RESTORED AT THE SPRING", "#8fffe0");
     }
+    this.removeFoesBelowFloor();
     this.ctx.stepProjectiles();
     this.ctx.stepEnemies();
     this.stepGuardian();
@@ -191,6 +198,7 @@ export class CaveMode {
     this.ctx.stepSoundscape();
     this.ctx.stepWarnings();
     this.ctx.stepParticles();
+    this.ctx.stepSkyBolts();
     if (this.ctx.enemies.length === 0) this.cave.cleared = true;
     if (this.caveChestOpen) this.soundCaveChest();
     if (this.cavePathOpen && this.cave.index < this.cave.regions.length - 1 && this.lastGateSound !== this.cave.index) {
@@ -203,6 +211,27 @@ export class CaveMode {
       Math.abs(this.ctx.hero.x - next.x) < next.width) {
       this.cave.index++;
       this.startCaveEncounter();
+    }
+  }
+
+  /** An unreachable foe must never keep the encounter gate locked. */
+  private removeFoesBelowFloor(): void {
+    const floor = this.cave!.world.floor;
+    const enemies = this.ctx.enemies;
+    for (let i = enemies.length - 1; i >= 0; i--) {
+      const foe = enemies[i];
+      if (foe.fleeing) continue; // The guardian's scripted burrow ends on its own.
+      const finite = Number.isFinite(foe.x) && Number.isFinite(foe.y) && Number.isFinite(foe.z);
+      // The lowest tile at these coordinates is the floor, even under a deck.
+      const tile = finite ? floor.get(caveTileKey(foe.x, foe.y)) : undefined;
+      if (tile && foe.z >= tile.z - VOID_MARGIN) {
+        if (foe.belowFloorTicks) foe.belowFloorTicks = 0;
+        continue;
+      }
+      foe.belowFloorTicks = (foe.belowFloorTicks ?? 0) + 1;
+      if (finite && foe.belowFloorTicks < VOID_GRACE_TICKS) continue;
+      enemies.splice(i, 1);
+      if (foe.guardian) this.slayGuardian();
     }
   }
 
@@ -263,6 +292,7 @@ export class CaveMode {
     const g = this.guardian;
     if (!g || g.defeated) return;
     g.defeated = true;
+    g.slainDay = this.ctx.day;
     g.hp = 0;
     this.guardianFoe = null;
     this.ctx.addScore(GUARDIAN_SCORE);
@@ -453,6 +483,7 @@ export class CaveMode {
       // A visit can take at most this much before it flees; below that share, it fights to the death.
       this.guardianFloor = Math.max(0, g.hp - Math.ceil(GUARDIAN_VISIT_SHARE * g.maxHp));
       this.ctx.banner(`${caveBoss.name.toUpperCase()} · THE GUARDIAN`, caveBoss.color);
+      this.ctx.startCutaway("boss", boss.x, boss.y, boss.z + 10);
       return;
     }
     if (cave.index === cave.regions.length - 1) {
@@ -466,6 +497,7 @@ export class CaveMode {
       });
       (boss.brain as TitanBrain).chargeCd = 99999;
       this.ctx.banner(caveBoss.name.toUpperCase(), caveBoss.color);
+      this.ctx.startCutaway("boss", boss.x, boss.y, boss.z + 10);
       return;
     }
     this.ctx.banner(region.name, "#a8d7ff");
@@ -482,8 +514,9 @@ export class CaveMode {
         cell.y + 6 > origin - region.depth + 54 && !cave.blocked.has(caveTileKey(cell.x, cell.y)) &&
         this.ctx.canWalkTo(cell.x + 6, cell.y + 6)) candidates.push(cell);
     }
-    const take = (low: number, high: number, northOnly = false) => {
-      const pool = candidates.filter(cell => cell.z - cell.base >= low && cell.z - cell.base <= high && (!northOnly || cell.y > origin));
+    const take = (low: number, high: number, nest = false) => {
+      const pool = candidates.filter(cell => cell.z - cell.base >= low && cell.z - cell.base <= high &&
+        (!nest || cell.y > origin && !cave.trapAvoid.has(caveTileKey(cell.x, cell.y))));
       if (!pool.length) return null;
       const cell = pool[Math.floor(this.ctx.rand() * pool.length)];
       // Spread the pack: nothing else lands within two tiles.
@@ -591,6 +624,7 @@ export class CaveMode {
     this.guardianFoe = null;
     this.cave = null;
     this.ctx.showMap = false;
+    this.ctx.showSheet = false;
     this.caveMapDrag = null;
     this.ctx.cancel();
     this.ctx.moveTarget = null;
@@ -772,7 +806,12 @@ export class CaveMode {
         trap.lane.forEach((cell, i) => {
           const key = caveTileKey(cell.x, cell.y);
           const ground = cave.world.floor.get(key);
-          if (ground) ground.z = cell.z - trap.drops[i];
+          if (ground) {
+            ground.z = cell.z - trap.drops[i];
+            for (const { foe } of foes) {
+              if (foe.hp > 0 && caveTileKey(foe.x, foe.y) === key) foe.z = ground.z;
+            }
+          }
           cave.trapAvoid.delete(key);
           this.ctx.burst(cell.x + 6, cell.y + 6, cell.z, "#8a7a6a", 5);
         });

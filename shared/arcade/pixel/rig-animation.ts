@@ -5,6 +5,8 @@ const ease = (u: number) => (u < 0 ? 0 : u > 1 ? 1 : u * u * (3 - 2 * u));
 /** Named part slots a humanoid pose drives; absent parts are skipped. */
 export interface HumanoidSlots {
   legL: number; legR: number; torso: number; head: number; armL: number; armR: number;
+  /** Lower limbs, for rigs with knees and elbows. */
+  shinL?: number; shinR?: number; foreArmL?: number; foreArmR?: number;
 }
 
 /**
@@ -39,6 +41,12 @@ export function humanoidPose(n: number, slots: Partial<HumanoidSlots>, phase: nu
     }
   }
   set("armR", { pitch: armR });
+  // Knees fold as each leg swings through (lower end back), elbows hold a slight forward bend.
+  const c = Math.cos(phase) * move;
+  set("shinL", { pitch: Math.max(0, c) * 0.9 });
+  set("shinR", { pitch: Math.max(0, -c) * 0.9 });
+  set("foreArmL", { pitch: -0.25 - 0.2 * Math.abs(sw) });
+  set("foreArmR", { pitch: attack >= 0 && attack <= 1 ? 0 : -0.25 - 0.2 * Math.abs(sw) });
   set("torso", { pitch: lean - flinch * 0.35, yaw: twist });
   set("head", { pitch: -lean * 0.6 + flinch * 0.2, yaw: -twist * 0.5 });
   return { parts, lift: Math.abs(Math.sin(phase)) * 0.9 * move };
@@ -183,4 +191,60 @@ export function hoverPose(n: number, slots: Partial<HumanoidSlots>, t: number, m
   set("torso", { pitch: 0.16 * move - flinch * 0.4, roll: Math.sin(t * 1.3) * 0.06 });
   set("head", { pitch: -0.08 * move + flinch * 0.2, yaw: Math.sin(t * 0.9) * 0.15 });
   return { parts, lift: height + Math.sin(t * 2.1) * height * 0.3 };
+}
+
+/** Ticks between an idle figure's glances around, and how long one takes. */
+export const IDLE_GLANCE_EVERY = 300;
+const IDLE_GLANCE = 110;
+
+/**
+ * A humanoid standing still: it breathes (chest and shoulders rise), shifts its
+ * weight, and every few seconds looks over one shoulder and back. `still` (0..1)
+ * is how far it has stopped walking, so the idle fades in as a walk settles;
+ * `seed` offsets its rhythm so a crowd doesn't breathe in step.
+ */
+export function idleLayer(pose: RigPose, slots: Partial<HumanoidSlots>, t: number, still: number, seed = 0): void {
+  if (still <= 0.01) return;
+  t += seed;
+  const breath = Math.sin(t * 0.07) * still;
+  const sway = Math.sin(t * 0.019) * still;
+  const at = (i: number | undefined) => (i === undefined ? undefined : pose.parts[i]);
+  const torso = at(slots.torso), head = at(slots.head), armL = at(slots.armL), armR = at(slots.armR);
+  pose.lift += 0.22 * breath;
+  if (torso) { torso.pitch -= 0.035 * breath; torso.roll += 0.04 * sway; }
+  if (armL) { armL.roll -= 0.05 * breath; armL.pitch += 0.04 * sway; }
+  if (armR) { armR.roll += 0.05 * breath; armR.pitch -= 0.04 * sway; }
+  // A glance: ease round, hold, ease back; alternate sides.
+  const n = Math.floor(t / IDLE_GLANCE_EVERY), into = t - n * IDLE_GLANCE_EVERY;
+  if (into < IDLE_GLANCE) {
+    const g = Math.sin((into / IDLE_GLANCE) * Math.PI) ** 0.6 * still * (n & 1 ? 1 : -1);
+    if (head) { head.yaw += 0.55 * g; head.pitch -= 0.06 * Math.abs(g); }
+    if (torso) torso.yaw += 0.1 * g;
+  }
+  if (head) head.roll -= 0.03 * sway;
+}
+
+/**
+ * A four-legged creature standing still: its flanks rise and fall, its tail
+ * sways slowly, and every few seconds it lowers its head to sniff, then looks
+ * to one side. `still` and `seed` as for `idleLayer`.
+ */
+export function quadIdleLayer(pose: RigPose, slots: Partial<QuadrupedSlots>, t: number, still: number, seed = 0): void {
+  if (still <= 0.01) return;
+  t += seed;
+  const at = (i: number | undefined) => (i === undefined || i < 0 ? undefined : pose.parts[i]);
+  const body = at(slots.body), head = at(slots.head), tail = at(slots.tail);
+  const breath = Math.sin(t * 0.08) * still;
+  pose.lift += 0.18 * breath;
+  if (body) body.pitch += 0.025 * breath;
+  if (tail) tail.yaw += Math.sin(t * 0.045) * 0.35 * still;
+  const n = Math.floor(t / IDLE_GLANCE_EVERY), into = t - n * IDLE_GLANCE_EVERY;
+  if (head && into < IDLE_GLANCE) {
+    const u = into / IDLE_GLANCE;
+    // First half: nose down to sniff; second half: a look to the side.
+    const sniff = u < 0.5 ? Math.sin(u * 2 * Math.PI) : 0;
+    const look = u >= 0.5 ? Math.sin((u - 0.5) * 2 * Math.PI) * (n & 1 ? 1 : -1) : 0;
+    head.pitch += 0.35 * sniff * still;
+    head.yaw += 0.5 * look * still;
+  }
 }

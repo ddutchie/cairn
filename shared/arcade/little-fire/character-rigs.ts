@@ -1,8 +1,9 @@
-import { buildRig, HUMANOID_PARTS, HUMANOID_SLOTS, type HumanoidSlots, type PartSpec, type RigKit } from "../pixel/rig";
+import type { Mesh3D } from "../pixel/raster3d";
+import { buildRig, HUMANOID_PARTS, withSockets, type HumanoidSlots, type PartSpec, type RigKit, type V3 } from "../pixel/rig";
 import type { ArmorId, WeaponId } from "./equipment";
 import { FOES, foeTable } from "./foes";
 import { BIPED_PARTS as HERO_PARTS } from "./foes/biped";
-import { foeGlow, foeModel, heroModel, npcModel, penguinModel, type FoeKind, type HeroClass, type NpcRole } from "./models";
+import { foeGlow, foeModel, heroGlow, heroModel, heroWeaponModel, npcModel, penguinModel, type FoeKind, type HeroClass, type NpcRole } from "./models";
 
 const PENGUIN_PARTS: PartSpec[] = [
   { name: "body", parent: -1, pivot: "bottom" },
@@ -12,7 +13,22 @@ const PENGUIN_PARTS: PartSpec[] = [
   { name: "flipperR", parent: 0, pivot: "top" },
 ];
 
-const HERO_SLOTS: Partial<HumanoidSlots> = HUMANOID_SLOTS;
+
+/** The hero's grip, in rig mesh space: the centre of voxel (8, 3, 8) of the 11×11 model, padded by one, at scale 1.35. */
+/** How far each hero arm stands out from the torso, in mesh units (about half a voxel). */
+const HERO_ARM_CLEAR = 0.7;
+/**
+ * The weapon sits half a voxel outward of the hand: modelled in the sleeve's
+ * own column, its side faces would share the forearm's planes and z-fight.
+ * A tiny bias on Y/Z clears coplanar top/bottom/front/back faces (e.g. the bow).
+ */
+const HERO_WEAPON_OUT = 0.5 * 1.35;
+const HERO_WEAPON_BIAS = 0.02;
+
+/** A shoulder block on each arm's pivot, reaching back toward the torso to close the gap (`side` points inward). */
+const HERO_SHOULDER = (side: 1 | -1) => ({ size: 1.3, at: [side * 0.45, 0, -0.5] as V3 });
+
+const HERO_GRIP: V3 = [3 * 1.35, -2 * 1.35, 8.5 * 1.35];
 
 export interface FoeRig { kit: RigKit; slots: Partial<HumanoidSlots>; quad: boolean; winged: boolean }
 
@@ -25,27 +41,60 @@ export const FOE_RIG_SCALE: Record<FoeKind, number> = foeTable((_t, look) => loo
 /** Rig geometry and caches shared by the game renderer and previews. */
 export class CharacterRigs {
   private readonly heroRigs = new Map<string, RigKit>();
+  private readonly heroBodies = new Map<string, RigKit>();
+  private readonly heroWeapons = new Map<string, Mesh3D>();
   private readonly foeRigs = new Map<string, FoeRig>();
   private penguinRigKit: RigKit | null = null;
   private readonly npcRigs = new Map<string, RigKit>();
 
+  /** The hero: body per class and armour, its weapon a separate mesh held at the right hand. */
   heroRig(cls: HeroClass, armor: ArmorId, weapon: WeaponId): RigKit {
     const key = `${cls}:${armor}:${weapon}`;
     let k = this.heroRigs.get(key);
     if (!k) {
-      // Voxel coords: 11×11×16 centred on x = 5; the weapon sits at x ≥ 8 (right hand).
-      const heroParts = HERO_PARTS.map((part, i): PartSpec =>
-        i === 4 ? { ...part, pivot: [-3.7, 0, 12.6] } : part);
-      k = buildRig(heroModel(cls, 0, armor, weapon), heroParts, (x, _y, z) => {
-        if (x >= 8 && z >= 5) return 5;
-        if (z < 4) return x < 5 ? 1 : 2;
-        if (z >= 10) return 3;
-        if (x <= 2 && z >= 5) return 4;
-        return 0;
-      }, 1.35);
+      k = { ...withSockets(this.heroBody(cls, armor), { handR: { joint: "foreArmR", at: [HERO_GRIP[0] + HERO_ARM_CLEAR + HERO_WEAPON_OUT, HERO_GRIP[1] + HERO_WEAPON_BIAS, HERO_GRIP[2] + HERO_WEAPON_BIAS] } }), held: [{ socket: "handR", mesh: this.heroWeapon(cls, weapon) }] };
       this.heroRigs.set(key, k);
     }
     return k;
+  }
+
+  private heroBody(cls: HeroClass, armor: ArmorId): RigKit {
+    const key = `${cls}:${armor}`;
+    let k = this.heroBodies.get(key);
+    if (!k) {
+      // Voxel coords: 11×11×16 centred on x = 5, the right arm at x ≥ 8. Knees and elbows bend;
+      // the weapon is held at the right hand (`heroWeapon`), not part of the arm.
+      const heroParts: PartSpec[] = [
+        // The arms are the torso's outer columns: stand them a little clear so they don't clip it as they swing.
+        ...HERO_PARTS.map((part, i): PartSpec =>
+          i === 4 ? { ...part, pivot: [-3.7, 0, 12.6], shift: [-HERO_ARM_CLEAR, 0, 0], cap: HERO_SHOULDER(1) }
+            : i === 5 ? { ...part, shift: [HERO_ARM_CLEAR, 0, 0], cap: HERO_SHOULDER(-1) } : part),
+        { name: "foreArmL", parent: "armL", pivot: "top", cap: 1 },
+        { name: "shinL", parent: "legL", pivot: "top", cap: 1 },
+        { name: "shinR", parent: "legR", pivot: "top", cap: 1 },
+        { name: "foreArmR", parent: "armR", pivot: "top", cap: 1 },
+      ];
+      k = buildRig(heroModel(cls, armor, "standard", false), heroParts, (x, _y, z) => {
+        if (x >= 8 && z >= 5) return z < 7 ? 9 : 5;
+        if (z < 4) return (x < 5 ? 1 : 2) + (z < 2 ? 6 : 0);
+        if (z >= 10) return 3;
+        if (x <= 2 && z >= 5) return z < 7 ? 6 : 4;
+        return 0;
+      }, 1.35, true, heroGlow(cls));
+      this.heroBodies.set(key, k);
+    }
+    return k;
+  }
+
+  private heroWeapon(cls: HeroClass, weapon: WeaponId): Mesh3D {
+    const key = `${cls}:${weapon}`;
+    let m = this.heroWeapons.get(key);
+    if (!m) {
+      // Re-centred on the grip, so it sits in the hand wherever the socket is.
+      m = buildRig(heroWeaponModel(cls, weapon), [{ name: "root", parent: null, pivot: HERO_GRIP }], () => 0, 1.35, true, heroGlow(cls)).parts[0].mesh;
+      this.heroWeapons.set(key, m);
+    }
+    return m;
   }
 
   /** A foe's part rig; `cave` gives the pale, crystal-lit cavern breed, `giant` Act II's giant Titan. */
@@ -56,8 +105,8 @@ export class CharacterRigs {
       const sc = FOE_RIG_SCALE[kind] * (giant ? GIANT_RIG_SCALE : 1);
       const model = foeModel(kind, cave), glow = foeGlow(kind, cave);
       const spec = FOES[kind].rig;
-      const kit = buildRig(model, spec.parts, spec.classify, sc, true, false, glow);
-      r = { kit, slots: HERO_SLOTS, quad: spec.gait === "quad", winged: spec.gait === "winged" };
+      const kit = buildRig(model, spec.parts, spec.classify, sc, true, glow);
+      r = { kit, slots: kit.slot, quad: spec.gait === "quad", winged: spec.gait === "winged" };
       this.foeRigs.set(key, r);
     }
     return r;

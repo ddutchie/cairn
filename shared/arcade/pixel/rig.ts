@@ -13,12 +13,25 @@
  * a cap. Pure TypeScript, no DOM.
  */
 import type { Model } from "./models";
-import { meshModelParts, type Cam3D, type Framebuffer3D, type Mesh3D, type Tri3D } from "./raster3d";
+import { meshModelParts, voxelCube, type Cam3D, type Framebuffer3D, type Mesh3D, type Tri3D } from "./raster3d";
 
 export type V3 = [number, number, number];
 
+/**
+ * Every joint name a rig may use. Names are typed so a misspelt one is a
+ * compile error, not a pose that silently does nothing.
+ */
+export const JOINT_NAMES = [
+  "root", "body", "torso", "head", "legs", "board",
+  "legL", "legR", "armL", "armR",
+  "foreArmL", "foreArmR", "shinL", "shinR",
+  "legsL", "legsR", "legFL", "legFR", "legBL", "legBR",
+  "tail", "wingL", "wingR", "clawL", "clawR", "footL", "footR", "flipperL", "flipperR",
+] as const;
+export type JointName = (typeof JOINT_NAMES)[number];
+
 export interface RigPart {
-  name: string;
+  name: JointName;
   /** Mesh in pivot-relative coordinates. */
   mesh: Mesh3D;
   /** Pivot in the model's mesh space (at rest). */
@@ -30,10 +43,68 @@ export interface RigPart {
 export interface RigKit {
   parts: RigPart[];
   /** Part index by name (from the `PartSpec` names), so poses can address parts without knowing the order. */
-  slot: Readonly<Record<string, number>>;
+  slot: Readonly<Partial<Record<JointName, number>>>;
+  /**
+   * What looked wrong when the rig was built, without being fatal: a part no
+   * voxel went to (unless `optional`), or a set pivot outside the model.
+   * Tests assert this is empty for every shipped rig.
+   */
+  issues: readonly string[];
+  /** Named attachment points: a joint, and where on it (relative to its pivot). */
+  sockets?: Readonly<Record<string, RigSocket>>;
+  /** What it always holds (a hero's weapon): separate meshes drawn at sockets. */
+  held?: readonly Held[];
   /** Bounding sphere for whole-rig culling (mesh space). */
   cz: number;
   rad: number;
+}
+
+/** An attachment point on a joint. */
+export interface RigSocket {
+  joint: number;
+  /** Offset from the joint's pivot, in the joint's frame. */
+  offset: V3;
+}
+
+/** A mesh held at a socket, authored with the grip at its origin. */
+export interface Held {
+  socket: string;
+  mesh: Mesh3D;
+}
+
+/** Sockets for `kit` from joint names and model-space points (`"pivot"` puts the socket on the pivot itself). */
+export function withSockets(kit: RigKit, specs: Readonly<Record<string, { joint: JointName; at: V3 | "pivot" }>>): RigKit {
+  const sockets: Record<string, RigSocket> = {};
+  for (const [name, spec] of Object.entries(specs)) {
+    const joint = kit.slot[spec.joint];
+    if (joint === undefined) throw new RigSpecError(`socket "${name}" names joint "${spec.joint}", which this rig lacks`);
+    const pv = kit.parts[joint].pivot;
+    sockets[name] = { joint, offset: spec.at === "pivot" ? [0, 0, 0] : [spec.at[0] - pv[0], spec.at[1] - pv[1], spec.at[2] - pv[2]] };
+  }
+  return { ...kit, sockets };
+}
+
+/** Transforms for what a rig holds, after its parts' (`partTransforms` order): one per held item that has its socket. */
+export function heldTransforms(kit: RigKit, xf: readonly Xf[], held: readonly Held[]): { mesh: Mesh3D; xf: Xf }[] {
+  const out: { mesh: Mesh3D; xf: Xf }[] = [];
+  for (const h of held) {
+    const sock = kit.sockets?.[h.socket];
+    if (!sock) continue;
+    const { r, t } = xf[sock.joint], d = sock.offset;
+    out.push({ mesh: h.mesh, xf: { r, t: [
+      t[0] + r[0] * d[0] + r[1] * d[1] + r[2] * d[2],
+      t[1] + r[3] * d[0] + r[4] * d[1] + r[5] * d[2],
+      t[2] + r[6] * d[0] + r[7] * d[1] + r[8] * d[2],
+    ] } });
+  }
+  return out;
+}
+
+/** A posed rig's transforms as `drawRig` returns them (parts, then what it holds), without drawing it. */
+export function rigTransforms(kit: RigKit, pose: RigPose): Xf[] {
+  const xf = partTransforms(kit, pose);
+  if (kit.held || pose.held) for (const h of heldTransforms(kit, xf, [...(kit.held ?? []), ...(pose.held ?? [])])) xf.push(h.xf);
+  return xf;
 }
 
 /** Per-part rotation in radians: pitch about the lateral (x) axis, roll about y, yaw about z. */
@@ -47,15 +118,48 @@ export interface RigPose {
   parts: PartPose[];
   /** Root lift (bob) in mesh units. */
   lift: number;
+  /** Held this frame on top of the kit's own `held` (a torch picked up, a log carried). */
+  held?: readonly Held[];
 }
 
 /** Which pivot of a part's bounding box it turns about. */
 export type PivotAt = "top" | "bottom" | V3 | { top: number };
 
 export interface PartSpec {
-  name: string;
-  parent: number;
+  name: JointName;
+  /** The parent joint, by name or by index (−1 or null for a root). It must come earlier in the list. */
+  parent: number | JointName | null;
   pivot: PivotAt;
+  /** No voxels here is fine (a rig variant without arms). */
+  optional?: boolean;
+  /**
+   * A cube of this side (in voxels) drawn at the joint, in the part's colour
+   * nearest the pivot, so a bent knee or elbow shows no gap. `at` moves it off
+   * the pivot (in voxels), as a shoulder bridging an arm that stands clear.
+   */
+  cap?: number | { size: number; at: V3 };
+  /**
+   * Move the part (and everything hanging from it) off where its voxels sit,
+   * in mesh units: arms that are the torso's outer columns can stand clear of it.
+   */
+  shift?: V3;
+}
+
+/** A structural mistake in a rig spec: thrown at build, since specs are static. */
+export class RigSpecError extends Error {}
+
+/** Parent indices for `specs`, checking names are unique and parents come first. */
+export function resolveParents(specs: readonly PartSpec[]): number[] {
+  const seen = new Map<string, number>();
+  return specs.map((spec, i) => {
+    if (seen.has(spec.name)) throw new RigSpecError(`joint "${spec.name}" is declared twice`);
+    seen.set(spec.name, i);
+    const p = spec.parent;
+    const index = p === null ? -1 : typeof p === "number" ? p : seen.get(p);
+    if (index === undefined) throw new RigSpecError(`joint "${spec.name}" names parent "${String(p)}" before it is declared`);
+    if (index < -1 || index >= i) throw new RigSpecError(`joint "${spec.name}" has parent ${index}, which is not an earlier joint`);
+    return index;
+  });
 }
 
 /**
@@ -63,16 +167,20 @@ export interface PartSpec {
  * for the outline ring) and returns a part index or −1 to drop the voxel.
  * Parts that come out empty get an empty mesh. `flat` defaults to true
  * (dynamic forward lighting); pass `false` for baked N·L shading.
+ * Every part is a closed mesh, bottom included: a part that swings shows any side.
  */
 export function buildRig(
-  m: Model, specs: PartSpec[], classify: (x: number, y: number, z: number) => number, scale: number, flat = true, closeBottom = false,
+  m: Model, specs: PartSpec[], classify: (x: number, y: number, z: number) => number, scale: number, flat = true,
   /** Voxel colours (`#rrggbb`) that glow, with their emissive strength 0..1. Needs `flat` (unshaded tri colours). */
   glow?: Readonly<Record<string, number>>,
 ): RigKit {
   const glowByRgb = new Map<number, number>();
   for (const [hex, emit] of Object.entries(glow ?? {})) glowByRgb.set(parseInt(hex.slice(1), 16), emit);
   const parts: RigPart[] = [];
-  const { meshes, cz, rad } = meshModelParts(m, specs.length, classify, scale, flat, closeBottom);
+  const parents = resolveParents(specs);
+  const shifts: V3[] = [];
+  const issues: string[] = [];
+  const { meshes, cz, rad } = meshModelParts(m, specs.length, classify, scale, flat, true);
   for (let p = 0; p < specs.length; p++) {
     const mesh = meshes[p];
     if (glowByRgb.size) {
@@ -90,6 +198,8 @@ export function buildRig(
     }
     const spec = specs[p];
     const pv = spec.pivot;
+    if (!mesh.tris.length && !spec.optional) issues.push(`joint "${spec.name}" got no voxels`);
+    if (Array.isArray(pv) && Math.hypot(pv[0], pv[1], pv[2] - cz) > rad * 1.2 + 1) issues.push(`joint "${spec.name}" pivot lies outside the model`);
     const pivot: V3 = !mesh.tris.length
       ? [0, 0, 0]
       : Array.isArray(pv)
@@ -100,12 +210,70 @@ export function buildRig(
       t.bx -= pivot[0]; t.by -= pivot[1]; t.bz -= pivot[2];
       t.cx -= pivot[0]; t.cy -= pivot[1]; t.cz -= pivot[2];
     }
-    parts.push({ name: spec.name, mesh, pivot, parent: spec.parent });
+    if (spec.cap && mesh.tris.length) {
+      const cap = typeof spec.cap === "number" ? { size: spec.cap, at: [0, 0, 0] as V3 } : spec.cap;
+      addCap(mesh, cap.size * scale, flat, [cap.at[0] * scale, cap.at[1] * scale, cap.at[2] * scale]);
+    }
+    // A shifted part carries its children with it.
+    const up = parents[p] >= 0 ? shifts[parents[p]] : [0, 0, 0];
+    const own = spec.shift ?? [0, 0, 0];
+    shifts.push([up[0] + own[0], up[1] + own[1], up[2] + own[2]]);
+    const sh = shifts[p];
+    parts.push({ name: spec.name, mesh, pivot: [pivot[0] + sh[0], pivot[1] + sh[1], pivot[2] + sh[2]], parent: parents[p] });
   }
-  // No prototype, so a part named like an Object.prototype key still gets its own slot.
-  const slot: Record<string, number> = Object.create(null);
+  const slot: Partial<Record<JointName, number>> = {};
   specs.forEach((spec, i) => { slot[spec.name] = i; });
-  return { parts, slot, cz, rad: rad * 1.2 };
+  const kit = { parts, slot, cz, rad: rad * 1.2, issues };
+  // Every part must be a closed, outward shell (a swung part shows any side).
+  issues.push(...meshShellIssues("", kit).map((m) => m.trimStart()));
+  return kit;
+}
+
+/**
+ * Problems with a kit's part meshes as closed, outward-facing shells. A closed
+ * surface's face normals sum to zero (an open side leaves its missing faces'
+ * normal behind), a solid shows faces in all six directions (two opposite
+ * openings cancel in the sum, but leave a direction bare), and outward winding
+ * encloses positive volume.
+ */
+export function meshShellIssues(label: string, kit: RigKit): string[] {
+  const out: string[] = [];
+  kit.parts.forEach((part, i) => {
+    let nx = 0, ny = 0, nz = 0, vol = 0, area = 0;
+    // Area facing each way: +x, -x, +y, -y, +z, -z.
+    const facing = [0, 0, 0, 0, 0, 0];
+    for (const t of part.mesh.tris) {
+      const ux = t.bx - t.ax, uy = t.by - t.ay, uz = t.bz - t.az;
+      const vx = t.cx - t.ax, vy = t.cy - t.ay, vz = t.cz - t.az;
+      const cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
+      nx += cx; ny += cy; nz += cz;
+      area += Math.hypot(cx, cy, cz);
+      facing[cx > 0 ? 0 : 1] += Math.abs(cx);
+      facing[cy > 0 ? 2 : 3] += Math.abs(cy);
+      facing[cz > 0 ? 4 : 5] += Math.abs(cz);
+      vol += t.ax * (t.by * t.cz - t.bz * t.cy) - t.ay * (t.bx * t.cz - t.bz * t.cx) + t.az * (t.bx * t.cy - t.by * t.cx);
+    }
+    if (!part.mesh.tris.length) return;
+    if (Math.hypot(nx, ny, nz) > area * 1e-6 + 1e-6) out.push(`${label} part ${i} (${part.name}) is open: [${nx.toFixed(1)}, ${ny.toFixed(1)}, ${nz.toFixed(1)}]`);
+    else if (facing.some((a) => a <= area * 1e-6)) out.push(`${label} part ${i} (${part.name}) is open: no faces one way [${facing.map((a) => a.toFixed(1)).join(", ")}]`);
+    if (vol <= 0) out.push(`${label} part ${i} (${part.name}) winds inward`);
+  });
+  return out;
+}
+
+/** A joint cap: a cube at the pivot (the mesh origin) in the colour of the face nearest it. */
+function addCap(mesh: Mesh3D, size: number, flat: boolean, at: V3 = [0, 0, 0]): void {
+  let best = mesh.tris[0], bestD = Infinity;
+  for (const t of mesh.tris) {
+    const d = Math.hypot((t.ax + t.bx + t.cx) / 3, (t.ay + t.by + t.cy) / 3, (t.az + t.bz + t.cz) / 3);
+    if (d < bestD) { bestD = d; best = t; }
+  }
+  for (const t of voxelCube((best.r << 16) | (best.g << 8) | best.b, size, flat)) {
+    t.ax += at[0]; t.bx += at[0]; t.cx += at[0];
+    t.ay += at[1]; t.by += at[1]; t.cy += at[1];
+    t.az += at[2]; t.bz += at[2]; t.cz += at[2];
+    mesh.tris.push(t);
+  }
 }
 
 /**
@@ -113,7 +281,7 @@ export function buildRig(
  * that name (a bat has no arms). Prefer this to `pose.parts[i]`: indices
  * differ between rigs, names don't.
  */
-export function posePart(kit: RigKit, pose: RigPose, name: string): PartPose | undefined {
+export function posePart(kit: RigKit, pose: RigPose, name: JointName): PartPose | undefined {
   const i = kit.slot[name];
   return i === undefined ? undefined : pose.parts[i];
 }
@@ -131,7 +299,7 @@ function rot(p: PartPose, out: number[]): number[] {
 }
 
 /** World transform per part: R (3×3) and t (translation), parent before child. */
-interface Xf { r: number[]; t: V3 }
+export interface Xf { r: number[]; t: V3 }
 
 export function partTransforms(kit: RigKit, pose: RigPose): Xf[] {
   const out: Xf[] = [];
@@ -199,9 +367,12 @@ export function drawRig(fb: Framebuffer3D, cam: Cam3D, kit: RigKit, pose: RigPos
     m10 = s * cr + c * sp * sr; m11 = c * cp; m12 = s * sr - c * sp * cr;
     m20 = -cp * sr; m21 = sp; m22 = cp * cr;
   }
-  for (let i = 0; i < kit.parts.length; i++) {
-    const { r, t } = xf[i];
-    const mesh = kit.parts[i].mesh;
+  const held = kit.held || pose.held ? heldTransforms(kit, xf, [...(kit.held ?? []), ...(pose.held ?? [])]) : null;
+  const count = kit.parts.length + (held?.length ?? 0);
+  for (let i = 0; i < count; i++) {
+    const item = i < kit.parts.length ? null : held![i - kit.parts.length];
+    const { r, t } = item ? item.xf : xf[i];
+    const mesh = item ? item.mesh : kit.parts[i].mesh;
     if (fb.gpuOnly && fb.drawResidentMesh && !fb.stipple) {
       // Compose the posed part, squash and world yaw/tilt once per part.
       const tx = t[0] * wide, ty = t[1] * wide, tz = t[2] * squash - pz;
@@ -248,6 +419,7 @@ export function drawRig(fb: Framebuffer3D, cam: Cam3D, kit: RigKit, pose: RigPos
       );
     }
   }
+  if (held) for (const h of held) xf.push(h.xf);
   return xf;
 }
 
@@ -285,38 +457,49 @@ export class Debris {
    * pieces linger.
    */
   shatter(kit: RigKit, xf: Xf[], x: number, y: number, z: number, yaw: number, ix: number, iy: number, tint = 1, style: ShatterStyle = {}): void {
-    const c = Math.cos(yaw), s = Math.sin(yaw), r = this.rand;
+    const c = Math.cos(yaw), s = Math.sin(yaw);
     const spread = style.spread ?? 1, up = style.up ?? 1, lifeK = style.life ?? 1;
     for (let i = 0; i < kit.parts.length; i++) {
       if (!kit.parts[i].mesh.tris.length) continue;
-      if (this.pieces.length >= this.cap) this.pieces.shift();
-      const t = xf[i].t;
-      this.pieces.push({
-        mesh: kit.parts[i].mesh,
-        x: t[0] * c - t[1] * s + x, y: t[0] * s + t[1] * c + y, z: t[2] + z,
-        vx: ix * (0.8 + r() * 0.8) + (r() - 0.5) * 1.6 * spread, vy: iy * (0.8 + r() * 0.8) + (r() - 0.5) * 1.6 * spread, vz: (1.4 + r() * 2.2) * up,
-        yaw, pitch: 0, roll: 0,
-        wy: (r() - 0.5) * 0.5, wp: (r() - 0.5) * 0.6, wr: (r() - 0.5) * 0.6,
-        life: Math.round((70 + Math.floor(r() * 30)) * lifeK), tint,
-      });
+      this.fling(kit.parts[i].mesh, xf[i].t, c, s, x, y, z, yaw, ix, iy, tint, spread, up, lifeK);
+    }
+    // What it held breaks away on its own (transforms `drawRig` appended after the parts).
+    // Only held items whose socket the rig has were given a transform, in order (`heldTransforms`).
+    const held = (kit.held ?? []).filter((h) => kit.sockets?.[h.socket]);
+    for (let h = 0; h < held.length && kit.parts.length + h < xf.length; h++) {
+      this.fling(held[h].mesh, xf[kit.parts.length + h].t, c, s, x, y, z, yaw, ix, iy, tint, spread, up * 1.3, lifeK);
     }
   }
 
-  /** One sim tick: `ground(x, y)` gives the floor height. */
-  step(ground: (x: number, y: number) => number): void {
+  private fling(mesh: Mesh3D, t: V3, c: number, s: number, x: number, y: number, z: number, yaw: number,
+    ix: number, iy: number, tint: number, spread: number, up: number, lifeK: number): void {
+    const r = this.rand;
+    if (this.pieces.length >= this.cap) this.pieces.shift();
+    this.pieces.push({
+      mesh,
+      x: t[0] * c - t[1] * s + x, y: t[0] * s + t[1] * c + y, z: t[2] + z,
+      vx: ix * (0.8 + r() * 0.8) + (r() - 0.5) * 1.6 * spread, vy: iy * (0.8 + r() * 0.8) + (r() - 0.5) * 1.6 * spread, vz: (1.4 + r() * 2.2) * up,
+      yaw, pitch: 0, roll: 0,
+      wy: (r() - 0.5) * 0.5, wp: (r() - 0.5) * 0.6, wr: (r() - 0.5) * 0.6,
+      life: Math.round((70 + Math.floor(r() * 30)) * lifeK), tint,
+    });
+  }
+
+  /** One sim tick, or `dt` of one (slow motion): `ground(x, y)` gives the floor height. */
+  step(ground: (x: number, y: number) => number, dt = 1): void {
     const ps = this.pieces;
     for (let i = ps.length - 1; i >= 0; i--) {
       const p = ps[i];
-      p.vz -= 0.22;
-      p.x += p.vx; p.y += p.vy; p.z += p.vz;
-      p.yaw += p.wy; p.pitch += p.wp; p.roll += p.wr;
+      p.vz -= 0.22 * dt;
+      p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+      p.yaw += p.wy * dt; p.pitch += p.wp * dt; p.roll += p.wr * dt;
       const g = ground(p.x, p.y);
       if (p.z < g) {
         p.z = g;
         p.vz = Math.abs(p.vz) * 0.35;
         p.vx *= 0.6; p.vy *= 0.6; p.wy *= 0.6; p.wp *= 0.5; p.wr *= 0.5;
       }
-      if (--p.life <= 0) ps.splice(i, 1);
+      if ((p.life -= dt) <= 0) ps.splice(i, 1);
     }
   }
 
@@ -348,4 +531,7 @@ export {
   type CreatureSlots,
   creaturePose,
   hoverPose,
+  IDLE_GLANCE_EVERY,
+  idleLayer,
+  quadIdleLayer,
 } from "./rig-animation";

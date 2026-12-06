@@ -25,6 +25,7 @@ function toSanctum(sim: LittleFireSim): Enemy {
   cave.index = cave.regions.length - 1;
   sim.enemies.length = 0;
   (sim as unknown as Internals).startCaveEncounter();
+  sim.skipCutaway();
   const boss = sim.enemies.find(e => e.isBoss)!;
   boss.speed = 0;
   return boss;

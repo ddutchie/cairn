@@ -74,20 +74,6 @@ export const stalker = defineFoe<StalkerBrain>({
   speed: (_e, b, speed) => (b.pounce > 0 ? speed * POUNCE_SPEED : speed),
   telling: (b) => b.crouch > 0,
 
-  strideRate: (b) => (b.pounce > 0 ? 0.36 : undefined),
-  pose: (_e, b, pose, calm) => {
-    const body = pose.parts[0];
-    if (b.pounce > 0) {
-      body.pitch = 0.28;
-      pose.lift += 1.6;
-    }
-    if (!calm && b.crouch) {
-      // Drops low, head down, before it springs.
-      const crouch = 1 - b.crouch / STALKER_CROUCH;
-      body.pitch += 0.22 * crouch;
-      pose.lift -= 1.9 * crouch;
-    }
-  },
   drawTell: (e, b, hero, paint) => {
     if (!b.crouch) return;
     // The pounce lane, from the crouching stalker toward the hero.
@@ -96,5 +82,27 @@ export const stalker = defineFoe<StalkerBrain>({
     const half = 5;
     const [r, g, bl] = e.cave ? [150, 240, 255] : [124, 245, 230];
     paint.lane(e.x + ux * 8, e.y + uy * 8, e.x + ux * len, e.y + uy * len, -uy * half, ux * half, r, g, bl);
+  },
+
+  showcase: [
+    { name: "CROUCH", ticks: 30, at: (_e, b, u) => { b.crouch = Math.max(1, Math.round(STALKER_CROUCH * (1 - Math.min(1, u * 1.6)))); } },
+    { name: "POUNCE", ticks: POUNCE_TICKS * 2, moving: true, at: (_e, b, u) => { b.pounce = Math.max(1, Math.round(POUNCE_TICKS * (1 - u))); } },
+  ],
+
+  anim: {
+    stride: (b) => (b.pounce > 0 ? 0.36 : undefined),
+    base: (_e, b, pose, calm) => {
+      const body = pose.parts[0];
+      if (b.pounce > 0) {
+        body.pitch = 0.28;
+        pose.lift += 1.6;
+      }
+      if (!calm && b.crouch) {
+        // Drops low, head down, before it springs.
+        const crouch = 1 - b.crouch / STALKER_CROUCH;
+        body.pitch += 0.22 * crouch;
+        pose.lift -= 1.9 * crouch;
+      }
+    },
   },
 });

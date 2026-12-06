@@ -16,21 +16,24 @@ import { SLOW_COAL } from "../relics";
 import type { SimCtx } from "./ctx";
 
 export type ClockCtx = Pick<SimCtx,
-  | "addScore" | "banner" | "bossSpawnedTonight" | "burst" | "caveAttempted" | "caveEntrance" | "relicLevel" | "relicStats"
-  | "cycleTick" | "day" | "hasOath" | "discoverCave" | "edgeEvent" | "endRun" | "enemies" | "events" | "fire" | "hero"
-  | "heroClass" | "heroLevel" | "masteredClasses" | "nightsSurvived" | "particles" | "phase" | "rand"
-  | "relocateRimNomad" | "selectedItem" | "shockwaves" | "snowCover" | "spawnBoss" | "spawnEdgeEvent"
+  | "addScore" | "banner" | "tellStory" | "bossSpawnedTonight" | "burst" | "caveAttempted" | "caveEntrance" | "relicLevel" | "relicStats"
+  | "cycleTick" | "day" | "deaths" | "hasOath" | "discoverCave" | "edgeEvent" | "endRun" | "enemies" | "events" | "fire" | "fireLightRadius" | "hero"
+  | "heroClass" | "heroLevel" | "masteredClasses" | "nightsSurvived" | "npcs" | "particles" | "phase" | "rand"
+  | "relocateRimNomad" | "selectedItem" | "shockwaves" | "slowActive" | "snowCover" | "spawnBoss" | "spawnCampRaider" | "spawnDuskInterceptor" | "spawnEdgeEvent"
   | "spawnTimer" | "spawnWaveEnemy" | "syncUpgradeStats" | "t" | "torches" | "upgrades" | "waveBudget"
   | "waveClearedTonight" | "weather" | "windbreak" | "guardian" | "villageRaidBearing" | "seed">;
 
 export class ClockSystem {
+  private campRaidTonight = false;
+
   constructor(private readonly ctx: ClockCtx) {}
 
   /** Tonight's raiders, a third more under the Dark Nights oath. */
   private raiders(): number {
     let n = raidersForNight(this.ctx.day);
     if (auroraTonight(this.ctx.seed, this.ctx.day, this.ctx.weather)) n = Math.max(1, Math.round(n * AURORA_RAIDERS));
-    return this.ctx.hasOath("dark-nights") ? Math.round(n * DARK_NIGHTS_RAIDERS) : n;
+    if (this.ctx.hasOath("dark-nights")) n = Math.round(n * DARK_NIGHTS_RAIDERS);
+    return this.ctx.heroClass === "keeper" ? n * 2 : n;
   }
 
   /** Jump the clock to a phase (debug inspection). */
@@ -72,12 +75,17 @@ export class ClockSystem {
       this.ctx.phase = nextPhase;
       this.ctx.events.push(nextPhase === "night" ? "sting-night" : nextPhase === "dusk" ? "sting-dusk" : "sting-dawn");
       if (nextPhase === "dusk") {
+        const distFromFire = Math.hypot(this.ctx.hero.x - this.ctx.fire.x, this.ctx.hero.y - this.ctx.fire.y);
+        const caughtOut = this.ctx.day >= 2 && distFromFire > Math.max(150, this.ctx.fireLightRadius + 40);
+        if (caughtOut) this.ctx.spawnDuskInterceptor();
         if (this.guardianRising) this.ctx.banner(`DUSK · THE ${this.guardianName} IS CLIMBING OUT`, "#ff6b4a");
+        else if (caughtOut) this.ctx.banner("DUSK AMBUSH · RUN FOR THE FIRE!", "#ff9e44");
         else if (isGusty(this.ctx.weather)) this.ctx.banner(`DUSK · A ${this.ctx.weather === "blizzard" ? "BLIZZARD" : "STORM"} IS COMING · BUILD A WINDBREAK`, "#8fb8ff");
         else this.ctx.banner("DUSK FALLS · HEAD BACK & STOKE THE FIRE", "#ffb347");
       } else if (nextPhase === "night") {
         this.ctx.edgeEvent = null;
         this.ctx.bossSpawnedTonight = false;
+        this.campRaidTonight = false;
         if (!this.ctx.fire.lit) {
           this.ctx.fire.lit = true;
           this.ctx.fire.fuel = 28;
@@ -157,22 +165,37 @@ export class ClockSystem {
     if (this.ctx.phase === "night" && this.ctx.waveBudget > 0) {
       if (--this.ctx.spawnTimer <= 0) {
         const active = this.ctx.enemies.reduce((count, e) => count + Number(e.hp > 0 && !e.isBoss), 0);
-        const capacity = 5 + Math.min(3, Math.floor(this.ctx.day / 3)) - active;
+        const keeper = this.ctx.heroClass === "keeper";
+        const capacity = (keeper ? 11 : 5) + Math.min(3, Math.floor(this.ctx.day / 3)) - active;
         if (capacity <= 0) {
-          this.ctx.spawnTimer = 24;
+          this.ctx.spawnTimer = keeper ? 14 : 24;
         } else {
-          const rolled = this.ctx.day <= 2 ? 1 + Number(this.ctx.rand() < 0.45) : 2 + Number(this.ctx.day >= 6 && this.ctx.rand() < 0.42);
+          const rolled = keeper ? 4 + Number(this.ctx.rand() < 0.5)
+            : this.ctx.day <= 2 ? 1 + Number(this.ctx.rand() < 0.45) : 2 + Number(this.ctx.day >= 6 && this.ctx.rand() < 0.42);
           const pack = Math.min(this.ctx.waveBudget, rolled, capacity);
           const bearing = this.ctx.villageRaidBearing() ?? this.ctx.rand() * Math.PI * 2;
           if (this.ctx.waveBudget === this.raiders()) this.ctx.events.push("sting-wave");
           for (let k = 0; k < pack; k++) this.ctx.spawnWaveEnemy(undefined, bearing);
           this.ctx.waveBudget -= pack;
-          this.ctx.spawnTimer = Math.max(111, 168 - this.ctx.day * 5);
+          const baseCd = Math.max(111, 168 - this.ctx.day * 5);
+          this.ctx.spawnTimer = keeper ? Math.round(baseCd * 0.55) : baseCd;
           if (!this.ctx.bossSpawnedTonight && hasBossTonight(this.ctx.day, !!this.ctx.guardian?.defeated) && this.ctx.waveBudget <= Math.floor(this.raiders() * 0.79)) {
             this.ctx.bossSpawnedTonight = true;
             const boss = this.ctx.spawnBoss();
             this.ctx.spawnWaveEnemy("imp", Math.atan2(boss.y, boss.x) + 0.45);
-            this.ctx.spawnTimer += 145;
+            if (keeper) {
+              // Twin Titan for Hearth Keeper (ordinary Titan even on guardian nights, placed on valid ground opposite the first).
+              this.ctx.spawnBoss({ allowGuardian: false, preferAngle: Math.atan2(-boss.y, -boss.x) });
+              this.ctx.banner("TWIN TITANS APPROACH!", "#ffe066");
+            }
+            this.ctx.spawnTimer += keeper ? 95 : 145;
+          } else if (!this.campRaidTonight && this.ctx.day >= 5 && !hasBossTonight(this.ctx.day, !!this.ctx.guardian?.defeated) && this.ctx.waveBudget <= Math.floor(this.raiders() * 0.65)) {
+            const target = this.ctx.npcs.find((n) => n.discovered && n.level > 0 && n.stackFuel > 15);
+            if (target) {
+              this.campRaidTonight = true;
+              this.ctx.spawnCampRaider(target.id, target.fireX, target.fireY);
+              this.ctx.banner(`EMBER THIEF AT ${target.name}'S CAMP!`, "#ff9a3d");
+            }
           }
         }
       }
@@ -181,6 +204,12 @@ export class ClockSystem {
     if (this.ctx.phase === "night" && this.ctx.waveBudget <= 0 && !this.ctx.waveClearedTonight && !this.ctx.enemies.some(e => e.hp > 0)) {
       this.ctx.waveClearedTonight = true;
       this.ctx.events.push("sting-cleared");
+    }
+
+    // Let an active kill-shot or night-end slow motion finish before dawn clears the field and opens an act card.
+    if (this.ctx.cycleTick >= CYCLE_FRAMES && this.ctx.slowActive) {
+      this.ctx.cycleTick = CYCLE_FRAMES - 1;
+      return;
     }
 
     if (this.ctx.cycleTick >= CYCLE_FRAMES) {
@@ -199,6 +228,10 @@ export class ClockSystem {
 
       for (const e of this.ctx.enemies) {
         this.ctx.burst(e.x, e.y, e.z + 8, "#fff2a0", 6);
+        if (e.hp > 0 && !e.nest) {
+          this.ctx.deaths.push({ id: e.id, kind: e.kind, kx: 0, ky: 0, boss: !!(e.isBoss || e.caveBoss || e.guardian) });
+          if (this.ctx.deaths.length > 16) this.ctx.deaths.shift();
+        }
       }
       this.ctx.enemies = [];
       this.ctx.shockwaves = [];
@@ -214,10 +247,11 @@ export class ClockSystem {
 
       // The day's line of the run's story follows the dawn news.
       const story = dawnLine(this.ctx.day, !!this.ctx.guardian?.defeated);
-      const withStory = (text: string) => (story ? `${text} · ${story}` : text);
+      // It gets its own line under the banner, so a later event banner cannot cut it off.
+      if (story) this.ctx.tellStory(story);
       if (this.ctx.nightsSurvived === SURVIVE_NIGHTS) {
         this.ctx.events.push("win");
-        this.ctx.banner(withStory("SIX NIGHTS · HEARTH WARD UNLOCKED! (+500)"), "#8dff9a");
+        this.ctx.banner("SIX NIGHTS · HEARTH WARD UNLOCKED! (+500)", "#8dff9a");
         this.ctx.addScore(500);
       } else if (this.ctx.nightsSurvived === CINDER_TRIAL_NIGHT) {
         this.ctx.masteredClasses.add(this.ctx.heroClass);
@@ -226,10 +260,10 @@ export class ClockSystem {
         this.ctx.addScore(1000);
       } else if (this.ctx.nightsSurvived === 1) {
         this.ctx.events.push("sting-dawn");
-        this.ctx.banner(withStory("LEVEL 2 · ARMOR UNLOCKED IN HERO"), "#ffe49e");
+        this.ctx.banner("LEVEL 2 · ARMOR UNLOCKED IN HERO", "#ffe49e");
       } else if (this.ctx.heroLevel !== oldLevel) {
         this.ctx.events.push("sting-dawn");
-        this.ctx.banner(withStory(`DAWN · HERO LEVEL ${this.ctx.heroLevel}`), "#ffe49e");
+        this.ctx.banner(`DAWN · HERO LEVEL ${this.ctx.heroLevel}`, "#ffe49e");
       } else {
         this.ctx.events.push("sting-dawn");
         const wNote =
@@ -247,7 +281,7 @@ export class ClockSystem {
                 ? " · AUTUMN WIND"
                 : "";
         const wCol = isSnowy(this.ctx.weather) ? "#d6ecff" : isRainy(this.ctx.weather) ? "#8fb8ff" : "#a8f4e8";
-        this.ctx.banner(withStory(`DAWN · DAY ${this.ctx.day}${wNote}`), wCol);
+        this.ctx.banner(`DAWN · DAY ${this.ctx.day}${wNote}`, wCol);
       }
     }
   }

@@ -29,9 +29,11 @@ export const imp = defineFoe<ImpBrain>({
   heading: (_e, b, angle, waypoint, dist) => (!waypoint && dist > 52 ? angle + b.flankSign * 0.42 : angle),
   onDeath: (e, ctx) => ctx.burst(e.x, e.y, e.z + 8, "#ff8a3d", 10),
 
-  basePose: (e, _b, rig, m) => ({
-    pose: hoverPose(rig.parts, rig.slots, m.calm ? 0 : m.animT * 0.05 + e.id, m.mv, m.flinch, m.calm ? 2 : 3),
-    pitch: 0,
-  }),
-  rearUp: 2.4,
+  anim: {
+    gait: (e, _b, rig, m) => ({
+      pose: hoverPose(rig.parts, rig.slots, m.calm ? 0 : m.animT * 0.05 + e.id, m.mv, m.flinch, m.calm ? 2 : 3),
+      pitch: 0,
+    }),
+    rearUp: 2.4,
+  },
 });

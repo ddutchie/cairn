@@ -70,7 +70,7 @@ export const bat = defineFoe<BatBrain>({
   brain: (id) => ({ altitude: CRUISE, swoopPhase: "cruise", swoopTimer: 0, flankSign: (id & 1) === 0 ? 1 : -1 }),
   act: (e, b, ctx, dHero) => {
     const { hero, fire } = ctx;
-    const targetHero = dHero < NOTICE || (e.aggroTimer ?? 0) > 0;
+    const targetHero = ctx.inCave || dHero < NOTICE || (e.aggroTimer ?? 0) > 0;
     const tx = targetHero ? hero.x : fire.x;
     const ty = targetHero ? hero.y : fire.y;
     const dx = tx - e.x, dy = ty - e.y;
@@ -110,7 +110,7 @@ export const bat = defineFoe<BatBrain>({
     let nx = ctx.bound(e.x + Math.cos(moveAng) * moveSpd);
     let ny = ctx.bound(e.y + Math.sin(moveAng) * moveSpd);
     // Underground, bats wheel back at the rock instead of flying through it.
-    if (!ctx.open(nx, ny)) {
+    if (!ctx.open(e.x, e.y, nx, ny)) {
       b.flankSign = b.flankSign === 1 ? -1 : 1;
       nx = e.x;
       ny = e.y;
@@ -129,7 +129,7 @@ export const bat = defineFoe<BatBrain>({
       if (dHeroNow <= 22 && hero.hurtTimer <= 0) {
         peelOff(b, e, ctx, 48);
         if (ctx.strikeHero(e.damage, 2.0)) return "end";
-      } else if (dHeroNow > 22 && dFireNow <= 24 && fire.hurtTimer === 0) {
+      } else if (!ctx.inCave && dHeroNow > 22 && dFireNow <= 24 && fire.hurtTimer === 0) {
         fire.hurtTimer = 18;
         peelOff(b, e, ctx, 52);
         if (ctx.strikeFire(e.damage * 0.8, 2.2)) return "end";
@@ -139,24 +139,27 @@ export const bat = defineFoe<BatBrain>({
   },
   busy: (b) => b.swoopPhase === "dive",
 
-  basePose: (e, b, _rig, m) => {
-    const flap = m.calm ? 0.2 : Math.sin(m.animT * 0.48 + e.id * 1.9) * 0.78;
-    return {
-      pose: {
-        parts: [
-          { pitch: m.flinch * -0.35, roll: 0, yaw: 0 },
-          { pitch: 0, roll: flap, yaw: 0 },
-          { pitch: 0, roll: -flap, yaw: 0 },
-        ],
-        lift: m.calm ? 0 : Math.sin(m.animT * 0.24 + e.id) * 1.4,
-      },
-      pitch: b.swoopPhase === "dive" ? 0.45 : b.swoopPhase === "climb" ? -0.25 : 0.1,
-    };
-  },
   shadowRadius: (_e, b) => Math.max(3.5, 6.5 - b.altitude * 0.14),
   drawTell: (e, b, _hero, paint) => {
     if (b.swoopPhase !== "dive" || !e.aim) return;
     const r = 8 + 8 * Math.min(1, Math.max(0, b.swoopTimer / DIVE_TICKS));
     paint.ring(e.aim.x, e.aim.y, r - 2.5, r, 255, 77, 158, 14);
+  },
+
+  anim: {
+    gait: (e, b, _rig, m) => {
+      const flap = m.calm ? 0.2 : Math.sin(m.animT * 0.48 + e.id * 1.9) * 0.78;
+      return {
+        pose: {
+          parts: [
+            { pitch: m.flinch * -0.35, roll: 0, yaw: 0 },
+            { pitch: 0, roll: flap, yaw: 0 },
+            { pitch: 0, roll: -flap, yaw: 0 },
+          ],
+          lift: m.calm ? 0 : Math.sin(m.animT * 0.24 + e.id) * 1.4,
+        },
+        pitch: b.swoopPhase === "dive" ? 0.45 : b.swoopPhase === "climb" ? -0.25 : 0.1,
+      };
+    },
   },
 });

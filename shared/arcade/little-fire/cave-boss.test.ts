@@ -18,6 +18,8 @@ function sanctum(archetype: number): { sim: LittleFireSim; boss: Enemy } {
   cave.index = cave.regions.length - 1;
   sim.enemies.length = 0;
   (sim as unknown as { startCaveEncounter(): void }).startCaveEncounter();
+  // These test the boss's blows, not the camera's look at it.
+  sim.skipCutaway();
   const boss = sim.enemies.find(e => e.caveBoss)!;
   boss.caveBoss = caveBossFor(archetype);
   boss.speed = 0;

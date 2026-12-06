@@ -56,9 +56,25 @@ export function forFires(f: FxFrame, fn: (wx: number, wy: number, wz: number, si
   const cy = df.y;
   const fireR = cozy ? (f.fb.gpuOnly ? 820 : 540) : (f.fb.gpuOnly ? 500 : PROP_RADIUS);
   const propR2 = fireR * fireR;
+  if (s.village && s.villageStage === "burning") {
+    const v = s.village, z = f.heightFn(v.x, v.y);
+    if (s.cutaway?.kind === "village") {
+      fn(v.x, v.y, z + 21, 2.25, 1, z + 8);
+      fn(v.x - 5, v.y + 2, z + 14, 1.15, 0.9, z + 4);
+      fn(v.x + 5, v.y - 2, z + 14, 1.15, 0.88, z + 5);
+      for (const c of v.cottages) {
+        const h = f.heightFn(c.embers.x, c.embers.y);
+        fn(c.embers.x, c.embers.y, h + 4, 0.64, 0.82, h + 1);
+      }
+    } else if ((v.x - cx) ** 2 + (v.y - cy) ** 2 <= propR2) {
+      // After the Act II cutaway, the pyre keeps a low smoldering flame in the square.
+      fn(v.x, v.y, z + 8.5, 0.72, 0.68, z + 3.2);
+    }
+  }
   if (s.fire.lit && s.fire.fuel > 0 && (s.fire.x - cx) ** 2 + (s.fire.y - cy) ** 2 <= propR2) {
     const pz = f.pitBaseZ(s.fire.x, s.fire.y);
-    fn(s.fire.x, s.fire.y, pz + 7.5, 1, clamp(s.fire.fuel / FIRE_MAX, 0.25, 1), pz + 2.4);
+    const firstEmber = s.cutaway?.kind === "dawn" && s.guardian?.defeated;
+    fn(s.fire.x, s.fire.y, pz + 7.5, firstEmber ? 1.55 : 1, firstEmber ? 1 : clamp(s.fire.fuel / FIRE_MAX, 0.25, 1), pz + 2.4);
   }
   for (const n of s.npcs) {
     if ((n.fireX - cx) ** 2 + (n.fireY - cy) ** 2 > propR2) continue;

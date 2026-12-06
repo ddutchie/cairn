@@ -37,16 +37,46 @@ interface Drop {
   phase: number;
 }
 
+/**
+ * The top of the band drops live in: `pan` wraps above it, and `step` drops what
+ * climbs past it. One edge for both, or snow panned upward would be dropped
+ * before it could wrap, and respawned at the top.
+ */
+const PAN_TOP = -20;
+/**
+ * Bottom padding for `pan`'s wrap band (`h + PAN_BOTTOM`), and `step`'s removal
+ * bound (`h + STEP_BOTTOM`). Keeping `PAN_BOTTOM <= STEP_BOTTOM - 5` (below the
+ * removal bound by more than rain's 4.2 px/tick fall) ensures an upward-wrapped
+ * drop survives the next `step` instead of respawning at the top.
+ */
+const PAN_BOTTOM = 3;
+const STEP_BOTTOM = 8;
+/** Ash spawns below the viewport (`h + 4..h + 10`) and drifts upward, so it keeps a deeper bottom band. */
+const ASH_BOTTOM = 12;
+
 export class WeatherFx {
   private readonly pool: Drop[] = [];
   private readonly rnd: () => number;
   private type: WeatherType = "none";
   private w = 1;
   private h = 1;
+  /** The screen's area in display pixels, which sets the pool (the framebuffer may be capped smaller). */
+  private area = 1;
   private wind = 0;
 
-  constructor(readonly cap = 140, seed = 1) {
+  /**
+   * `cap` is the pool at `refArea` screen pixels. With `refArea` > 0 the pool
+   * grows with the screen (up to 3×), so a tall phone screen is as dense as
+   * the reference one; 0 keeps a fixed pool.
+   */
+  constructor(readonly cap = 140, seed = 1, private readonly refArea = 0) {
     this.rnd = mulberry32(seed);
+  }
+
+  /** The pool size for the current screen. */
+  private poolCap(): number {
+    if (this.refArea <= 0) return this.cap;
+    return Math.round(this.cap * Math.min(3, Math.max(1, this.area / this.refArea)));
   }
 
   get count(): number {
@@ -56,38 +86,49 @@ export class WeatherFx {
   /**
    * One sim tick. `intensity` 0..1 sets the live share of the cap; `wind`
    * (−1..1, + blows right) slants rain and pushes snow, ash, and dust.
+   * `area` is the screen in display pixels when `w`×`h` is a smaller framebuffer.
    */
-  step(type: WeatherType, intensity: number, wind: number, w: number, h: number): void {
+  step(type: WeatherType, intensity: number, wind: number, w: number, h: number, area = w * h): void {
     this.w = w;
     this.h = h;
+    this.area = area;
     this.wind = wind;
     if (type !== this.type) {
       this.type = type;
       this.pool.length = 0;
       // Prefill across the screen so weather arrives at once, not as a front.
-      const n = type === "none" ? 0 : Math.round(this.cap * intensity);
+      const n = type === "none" ? 0 : Math.round(this.poolCap() * intensity);
       for (let i = 0; i < n; i++) this.pool.push(this.spawn(true));
     }
     if (type === "none") return;
-    const target = Math.min(this.cap, Math.round(this.cap * Math.max(0, intensity)));
+    const cap = this.poolCap();
+    const target = Math.min(cap, Math.round(cap * Math.max(0, intensity)));
     const pool = this.pool;
     for (let i = pool.length - 1; i >= 0; i--) {
       const d = pool[i];
       d.x += d.vx;
       d.y += d.vy;
-      d.life--;
+      // Rain and snow fall until they leave the screen, so slow far drops reach the bottom of a tall one.
+      if (type !== "rain" && type !== "snow") d.life--;
       if (type === "snow") d.x += Math.sin((d.y + d.life) * 0.08) * 0.25 * d.depth;
       else if (type === "firefly") {
         d.x += Math.sin(d.life * 0.05 + d.phase) * 0.14;
         d.y += Math.cos(d.life * 0.06 + d.phase * 1.3) * 0.1;
       }
-      const out = d.life <= 0 || d.y > h + 8 || d.y < -10 || d.x < -12 || d.x > w + 12;
+      // Rain and snow blown out of one side come back in the other: killing them there would leave
+      // a tall screen's lower part dry, as the wind carries them off before they fall that far.
+      const falls = type === "rain" || type === "snow";
+      if (falls && d.x < -12) d.x += w + 24;
+      else if (falls && d.x > w + 12) d.x -= w + 24;
+      const stepBottom = type === "ash" ? ASH_BOTTOM : STEP_BOTTOM;
+      const out = d.life <= 0 || d.y > h + stepBottom || d.y < PAN_TOP || d.x < -12 || d.x > w + 12;
       if (out) {
         if (pool.length > target) pool.splice(i, 1);
         else pool[i] = this.spawn(false);
       }
     }
-    while (pool.length < target) pool.push(this.spawn(false));
+    // Drops added as the pool grows (more weather, a bigger screen) start anywhere, not as a front.
+    while (pool.length < target) pool.push(this.spawn(true));
   }
 
   private spawn(anywhere: boolean): Drop {
@@ -141,15 +182,22 @@ export class WeatherFx {
     const t = this.type;
     if (t === "none" || this.pool.length === 0 || (dx === 0 && dy === 0)) return;
     const w = this.w, h = this.h;
-    const xMin = -10, xSpan = w + 20;
-    const yMin = -8, ySpan = h + 16;
+    // The same band drops live in (spawn starts them up to 18 px above the top, and up to 22 px
+    // upwind of a side): narrower, and every new drop would wrap to the far edge at the first pan.
+    const xMin = -24, xSpan = w + 48;
+    const yBottom = t === "ash" ? ASH_BOTTOM : PAN_BOTTOM;
+    const yMin = PAN_TOP, ySpan = h + yBottom - PAN_TOP;
     const pool = this.pool;
     for (let i = 0; i < pool.length; i++) {
       const d = pool[i];
       let nx = d.x + dx * d.depth;
       let ny = d.y + dy * d.depth;
-      if (nx < xMin || nx >= xMin + xSpan) nx = xMin + ((((nx - xMin) % xSpan) + xSpan) % xSpan);
-      if (ny < yMin || ny >= yMin + ySpan) ny = yMin + ((((ny - yMin) % ySpan) + ySpan) % ySpan);
+      if (dx !== 0 && (nx < xMin || nx >= xMin + xSpan)) nx = xMin + ((((nx - xMin) % xSpan) + xSpan) % xSpan);
+      if (dy !== 0 && (ny < yMin || ny >= yMin + ySpan)) {
+        ny = yMin + ((((ny - yMin) % ySpan) + ySpan) % ySpan);
+        // Re-spread horizontally on off-screen vertical wraps so zero-wind panning doesn't loop the same columns.
+        nx = xMin + this.rnd() * xSpan;
+      }
       d.x = nx;
       d.y = ny;
     }

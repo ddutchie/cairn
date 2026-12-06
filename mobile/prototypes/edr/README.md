@@ -13,7 +13,67 @@ Generate the Xcode project with `ruby mobile/prototypes/edr/make-project.rb`
 using the same `xcodeproj` gem as CocoaPods. Open the printed project, select an
 HDR-capable iPhone or iPad, and choose your development team for the CairnEDR
 target. The simulator can verify that frames arrive, compile, and present.
-Use a physical device to judge brightness and performance.
+Use a physical device to judge brightness, ray tracing, and performance.
+
+## Quick start (CLI)
+
+Bundle ID: `dev.cairn.edr-prototype` · Team ID: your Apple Developer Team ID (`DEVELOPMENT_TEAM` in Xcode / `mobile/ios/Cairn.xcodeproj`).
+
+The generated `.xcodeproj` links directly to `mobile/modules/native-arcade/ios/*.swift`, so Swift-only edits only need a rebuild. If you change game JS (`shared/arcade/`), regenerate the bundle (`node mobile/scripts/gen-gpu-arcade.js && node mobile/scripts/gen-native-arcade.js`) and re-run `make-project.rb`.
+
+### 1. Generate the project and find your target UDID
+
+```bash
+PROJ=$(ruby mobile/prototypes/edr/make-project.rb)
+xcrun devicectl list devices            # physical devices (look for "available (paired)" / "connected")
+xcrun simctl list devices booted        # booted simulators
+```
+
+### 2. Build, install, and benchmark on a physical device (required for ray tracing)
+
+```bash
+UDID=<device-udid>
+TEAM=<your-team-id>
+DD=/tmp/cairn-edr-device-dd
+
+xcodebuild -project "$PROJ" -scheme CairnEDR -configuration Release \
+  -destination "id=$UDID" -derivedDataPath "$DD" \
+  DEVELOPMENT_TEAM="$TEAM" -allowProvisioningUpdates build
+
+xcrun devicectl device install app --device "$UDID" \
+  "$DD/Build/Products/Release-iphoneos/CairnEDR.app"
+
+xcrun devicectl device process launch --console --terminate-existing \
+  --device "$UDID" dev.cairn.edr-prototype \
+  --metal --fullscreen --gpu-timers --perf-log --muted
+```
+
+### 3. Build and run in the iOS Simulator (compile & presentation check only)
+
+> **Note:** The iOS Simulator's virtual Metal device reports `supportsRaytracing == false`, so `NativeGameView` forces `quality low` and `rayScene = nil` (`Ray tracing off`). Always use a physical device to profile or visually verify `NativeRayScene` / RT passes.
+
+```bash
+SIM_UDID=<simulator-udid>
+DD=/tmp/cairn-edr-sim-dd
+
+xcodebuild -project "$PROJ" -scheme CairnEDR \
+  -destination "id=$SIM_UDID" -derivedDataPath "$DD" build
+
+xcrun simctl install "$SIM_UDID" \
+  "$DD/Build/Products/Debug-iphonesimulator/CairnEDR.app"
+
+xcrun simctl launch --console "$SIM_UDID" dev.cairn.edr-prototype \
+  --metal --fullscreen --gpu-timers --perf-log --muted
+```
+
+### Common launch flags
+
+- `--metal --fullscreen --muted` — launch directly into the native Metal Night 8 fixture
+- `--gpu-timers --perf-log` — print 1-second frame pacing, CPU/GPU percentiles, RT instance/bent/rebuild counts, and per-pass GPU timings to stdout
+- `--bench-cave` — scripted camp → cavern run (writes `Documents/bench.txt`)
+- `--quality low|balanced|high` — select starting tier (default `high`)
+- `--no-rt`, `--no-rt-shadows`, `--no-rt-bend` — toggle RT features for A/B comparisons
+- `--view <name>` — inspect a single pass (`final`, `ao`, `gi`, `gi-raw`, `reflect`, `foam`, `albedo`, `normal`, `light`)
 
 The WebView packs linear values from 0 to 4 into RGBA8 and sends base64 over
 the script bridge. Metal decodes the range to a float drawable. The benchmark

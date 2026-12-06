@@ -235,3 +235,39 @@ export function valhallaLine(day: number, cottage?: string): string {
   ];
   return lines[(Math.max(1, day) - 1) % lines.length];
 }
+
+/** What `storySoFar` needs to tell a run's story as it happened. */
+export interface StoryHistory {
+  /** The day the guardian fell; dawns after it tell of the ember won. */
+  guardianSlainDay?: number;
+  /** The village's first cottage, named in some of Valhalla's lines. */
+  cottage?: string;
+  /** A Valhalla-mode run swears an oath every dawn from the first, each with a line of story. */
+  valhallaRun?: boolean;
+  /** The last day an oath was sworn or refused; that dawn's line has been told. */
+  oathDay?: number;
+}
+
+/**
+ * The story so far, for the runestone by camp: each act's opening line and
+ * every dawn's line up to `day`, with Valhalla's lines where their oaths were
+ * sworn. Built from saved state, so a resumed run reads the same.
+ */
+export function storySoFar(day: number, history: StoryHistory = {}): string[] {
+  const { guardianSlainDay, cottage, valhallaRun, oathDay = day } = history;
+  const lines: string[] = [];
+  const last = Math.min(day, FINAL_NIGHT);
+  for (let d = 1; d <= last; d++) {
+    const guardianSlain = guardianSlainDay !== undefined && d > guardianSlainDay;
+    const act = actForDay(d);
+    if (act && act.firstDay === d) {
+      const card = actCardText(act, { guardianSlain });
+      if (card?.lines[0]) lines.push(card.lines[0]);
+    }
+    const line = dawnLine(d, guardianSlain);
+    if (line) lines.push(line);
+    if (valhallaRun && d <= oathDay) lines.push(valhallaLine(d, cottage));
+  }
+  for (let d = FINAL_NIGHT + 1; d <= day; d++) lines.push(valhallaLine(d, cottage));
+  return lines;
+}

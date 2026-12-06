@@ -3,8 +3,9 @@
  * forest and what they leave at its edge.
  */
 import { bannerMesh } from "../../pixel/lowpoly";
-import { drawMovingRig, HUMANOID_SLOTS, humanoidPose, posePart } from "../../pixel/rig";
+import { drawMovingRig, HUMANOID_SLOTS, humanoidPose, idleLayer, posePart } from "../../pixel/rig";
 import { rgb } from "../../pixel/terrain";
+import { METEOR_APPROACH } from "../sim";
 import type { FrameCtx } from "./frame";
 import { treeWind } from "./shared";
 
@@ -40,12 +41,11 @@ export function drawNpcs(f: NpcsFrame): void {
     const npcKit = f.rigs.getNpcRig(n.id, n.accent);
     const nearHero = (n.x - s.hero.x) ** 2 + (n.y - s.hero.y) ** 2 < 95 * 95;
     const npcPose = humanoidPose(npcKit.parts.length, HUMANOID_SLOTS, s.t * 0.06 + n.x, 0, -1, 0);
+    if (!s.calm) idleLayer(npcPose, npcKit.slot, s.t, 1, n.x);
     if (nearHero && !s.calm) {
       posePart(npcKit, npcPose, "armL")!.pitch = -1.15 + Math.sin(s.t * 0.16 + n.x) * 0.35;
       posePart(npcKit, npcPose, "armL")!.roll = -0.35;
       posePart(npcKit, npcPose, "head")!.yaw = Math.sin(s.t * 0.09 + n.x) * 0.22;
-    } else {
-      npcPose.parts[0].pitch = Math.sin(s.t * 0.05 + n.x) * 0.04;
     }
     drawMovingRig(n, fb, cam, npcKit, npcPose, n.x, n.y, n.z, -n.yaw + Math.PI, 1.1);
 
@@ -75,12 +75,11 @@ export function drawRimNomad(f: NpcsFrame): void {
     const rigKit = f.rigs.getNpcRig("peddler", nm.accent);
     const nearHero = (nm.x - s.hero.x) ** 2 + (nm.y - s.hero.y) ** 2 < 95 * 95;
     const pose = humanoidPose(rigKit.parts.length, HUMANOID_SLOTS, s.t * 0.06 + nm.x, 0, -1, 0);
+    if (!s.calm) idleLayer(pose, rigKit.slot, s.t, 1, nm.x);
     if (nearHero && !s.calm) {
       posePart(rigKit, pose, "armL")!.pitch = -1.15 + Math.sin(s.t * 0.16 + nm.x) * 0.35;
       posePart(rigKit, pose, "armL")!.roll = -0.35;
       posePart(rigKit, pose, "head")!.yaw = Math.sin(s.t * 0.09 + nm.x) * 0.22;
-    } else {
-      pose.parts[0].pitch = Math.sin(s.t * 0.05 + nm.x) * 0.04;
     }
     drawMovingRig(nm, fb, cam, rigKit, pose, nm.x, nm.y, nm.z, -nm.yaw + Math.PI, 1.12);
     const bx = nm.fireX - 20, by = nm.fireY + 10;
@@ -100,6 +99,11 @@ export function drawEdgeEvent(f: NpcsFrame): void {
   const s = f.sim;
   const fb = f.fb;
   const { cx, cy, propR2 } = f;
+  const fall = s.meteorFall();
+  if (fall && s.edgeEvent) {
+    drawFallingMeteor(fb, cam, fall, rgb(s.edgeEvent.accent));
+    return;
+  }
   if (s.edgeEvent && !s.edgeEvent.claimed && (s.edgeEvent.x - cx) ** 2 + (s.edgeEvent.y - cy) ** 2 <= propR2) {
     const ev = s.edgeEvent;
     const [er, eg, eb] = rgb(ev.accent);
@@ -114,4 +118,29 @@ export function drawEdgeEvent(f: NpcsFrame): void {
     fb.glowPaint = 0;
     fb.setLights(rig);
   }
+}
+
+/**
+ * The run's first meteor coming down in its cutaway: a hot rock and a trail of
+ * cooling sparks back up its path, unlit so it burns against the sky.
+ */
+function drawFallingMeteor(fb: NpcsFrame["fb"], cam: NpcsFrame["cam"], at: { x: number; y: number; z: number; u: number }, [er, eg, eb]: readonly number[]): void {
+  const rig = fb.lights;
+  fb.setLights(null);
+  // The trail: back along the path it came, smaller and cooler with distance.
+  const { x: dx, y: dy, z: dz } = METEOR_APPROACH;
+  const len = Math.hypot(dx, dy, dz);
+  for (let i = 1; i <= 9; i++) {
+    const back = i * 9 * (0.6 + at.u);
+    const x = at.x + (dx / len) * back, y = at.y + (dy / len) * back, z = at.z + (dz / len) * back;
+    const r = Math.max(0.6, 3.4 - i * 0.32);
+    const k = 1 - i / 10;
+    fb.glowPaint = Math.round(200 * k);
+    fb.drawBox(cam, x - r, y - r, z - r, x + r, y + r, z + r, Math.round(er * k + 255 * (1 - k) * 0.3), Math.round(eg * k * 0.8), Math.round(eb * k * 0.5), true);
+  }
+  fb.glowPaint = 255;
+  fb.drawBox(cam, at.x - 5, at.y - 5, at.z - 5, at.x + 5, at.y + 5, at.z + 5, er, eg, eb, true);
+  fb.drawBox(cam, at.x - 2.6, at.y - 2.6, at.z - 2.6, at.x + 2.6, at.y + 2.6, at.z + 2.6, 255, 248, 220, true);
+  fb.glowPaint = 0;
+  fb.setLights(rig);
 }

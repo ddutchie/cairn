@@ -16,6 +16,7 @@ import type { LittleFireSim } from "../sim";
 // is circular for TypeScript 6 (the mobile app's compiler).
 import type { CaveMode } from "./cave";
 import type { FireSystem } from "./fire";
+import type { FoeSystem } from "./foes";
 import type { ProjectileSystem } from "./projectiles";
 import type { RimSystem } from "./rim";
 import type { SoundSystem } from "./soundscape";
@@ -65,6 +66,7 @@ export interface SimCtx {
   edgeEvent: LittleFireSim["edgeEvent"];
   readonly spawnEdgeEvent: LittleFireSim["spawnEdgeEvent"];
   readonly banner: LittleFireSim["banner"];
+  readonly tellStory: LittleFireSim["tellStory"];
   bossSpawnedTonight: LittleFireSim["bossSpawnedTonight"];
   waveBudget: LittleFireSim["waveBudget"];
   spawnTimer: LittleFireSim["spawnTimer"];
@@ -157,10 +159,15 @@ export interface SimCtx {
   readonly stepSoundscape: LittleFireSim["soundSystem"]["stepSoundscape"];
   readonly stepWarnings: LittleFireSim["soundSystem"]["stepWarnings"];
   readonly stepParticles: LittleFireSim["particleSystem"]["stepParticles"];
+  readonly stepSkyBolts: () => void;
   readonly caveEntrances: LittleFireSim["caveEntrances"];
   readonly suspendSurface: LittleFireSim["suspendSurface"];
   readonly damageToHero: FireSystem["damageToHero"];
   readonly knockHeroDown: LittleFireSim["knockHeroDown"];
+  readonly spawnAmbushPack: FoeSystem["spawnAmbushPack"];
+  readonly spawnDuskInterceptor: FoeSystem["spawnDuskInterceptor"];
+  readonly spawnCampRaider: FoeSystem["spawnCampRaider"];
+  readonly fireLightRadius: number;
   readonly addScorch: LittleFireSim["addScorch"];
   readonly bridgeWaypoint: LittleFireSim["bridgeWaypoint"];
   readonly caveFoeWaypoint: LittleFireSim["caveMode"]["caveFoeWaypoint"];
@@ -173,7 +180,11 @@ export interface SimCtx {
   readonly isCaveEntranceBlocked: LittleFireSim["isCaveEntranceBlocked"];
   readonly launchFoeShot: LittleFireSim["projectileSystem"]["launchFoeShot"];
   readonly pushDrop: LittleFireSim["pushDrop"];
-  slowmo: LittleFireSim["slowmo"];
+  readonly killShot: LittleFireSim["killShot"];
+  readonly startCutaway: LittleFireSim["startCutaway"];
+  meteorShown: LittleFireSim["meteorShown"];
+  readonly slowMotion: LittleFireSim["slow"]["start"];
+  readonly slowActive: boolean;
   readonly stepCaveBoss: LittleFireSim["caveMode"]["stepCaveBoss"];
   readonly stepFoeShots: LittleFireSim["projectileSystem"]["stepFoeShots"];
   readonly taskPool: LittleFireSim["taskPool"];

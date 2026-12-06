@@ -50,7 +50,7 @@ export const skeleton = defineFoe<SkeletonBrain>({
   look: {
     rigScale: 1.35, hitSquash: 0.22, deathStyle: { spread: 1.5, up: 0.9, life: 0.9 },
   },
-  rig: bipedRig(4, 5, 11, 3, [5, 10]),
+  rig: bipedRig(4, 5, 11, 3, [5, 10], { kneeZ: 2, elbowZ: 8 }),
   carriesTask: false,
   accent: "#e8e0c8",
   woodChance: 0,
@@ -116,46 +116,63 @@ export const skeleton = defineFoe<SkeletonBrain>({
   },
   onDeath: (e, ctx) => ctx.burst(e.x, e.y, e.z + 6, "#e8e0c8", 16),
 
-  planted: (b) => b.pile > 0 || b.beat === 3,
-  glow: (_e, b) => (b.pile > 0 ? (b.guarded ? 1.2 : 0.6) : 1),
-  lastPose: (_e, b, pose, kit) => {
-    const torso = posePart(kit, pose, "torso"), head = posePart(kit, pose, "head");
-    const armL = posePart(kit, pose, "armL"), armR = posePart(kit, pose, "armR");
-    const legL = posePart(kit, pose, "legL"), legR = posePart(kit, pose, "legR");
-    if (b.pile > 0) {
-      // A heap: everything folded flat, the skull on top, twitching as it nears rising.
-      const twitch = b.pile < 50 && (b.pile & 4) ? 0.25 : 0;
-      if (torso) torso.pitch = 1.45;
-      if (head) { head.pitch = -0.6; head.roll = 0.5 + twitch; }
-      for (const leg of [legL, legR]) if (leg) leg.pitch = -1.5;
-      if (armL) armL.roll = -1.3 + twitch;
-      if (armR) armR.roll = 1.3;
-      pose.lift = -6;
-      return;
-    }
-    const u = b.inBeat / DANCE_BEAT;
-    const hop = Math.sin(u * Math.PI);
-    if (b.beat <= 1) {
-      // Shuffle: one claw up, the other low, hips and skull swaying the way it steps.
-      const side = b.beat === 0 ? 1 : -1;
-      if (armL) armL.pitch = side > 0 ? -1.5 : 0.3;
-      if (armR) armR.pitch = side > 0 ? 0.3 : -1.5;
-      if (torso) torso.roll = 0.18 * side;
-      if (head) head.roll = -0.3 * side;
-      pose.lift += 1.2 * hop;
-    } else if (b.beat === 2) {
-      // Lunge: low and forward, claws out.
-      if (torso) torso.pitch = 0.35;
-      if (armL) armL.pitch = -1.1;
-      if (armR) armR.pitch = -1.1;
-      pose.lift += 0.6 * hop;
-    } else {
-      // Strike: claws high together, then down on the count.
-      const up = u < 0.75 ? u / 0.75 : 1 - (u - 0.75) / 0.25;
-      if (armL) armL.pitch = -2.5 * up;
-      if (armR) armR.pitch = -2.5 * up;
-      if (head) head.pitch = -0.3 * up;
-      pose.lift += 1.5 * up;
-    }
+  // Its strike is the phrase's fourth beat, not the shared follow-through.
+  showcaseStrike: { name: "STRIKE", ticks: DANCE_BEAT * 2, at: (_e, b, u) => Object.assign(b, { beat: 3, inBeat: Math.floor(u * (DANCE_BEAT - 1)) }) },
+  showcase: [
+    { name: "DANCE", ticks: DANCE_BEAT * DANCE_PHRASE, at: (_e, b, u) => Object.assign(b, danceBeat(Math.floor(u * DANCE_BEAT * DANCE_PHRASE))) },
+    { name: "COLLAPSE", ticks: 50, at: (_e, b) => { b.pile = BONE_PILE_TICKS; } },
+    { name: "RISE", ticks: 60, at: (_e, b, u) => { b.pile = Math.max(0, Math.round(50 * (1 - u)) - 6); } },
+  ],
+
+  anim: {
+    ownStrike: true,
+    planted: (b) => b.pile > 0 || b.beat === 3,
+    glow: (_e, b) => (b.pile > 0 ? (b.guarded ? 1.2 : 0.6) : 1),
+    // A heap: everything folded flat, the skull on top, twitching as it nears rising. It falls into it and climbs out of it.
+    state: (_e, b) => (b.pile > 0 ? {
+      key: "pile",
+      blend: 8,
+      apply: (pose, kit) => {
+        const twitch = b.pile < 50 && (b.pile & 4) ? 0.25 : 0;
+        const torso = posePart(kit, pose, "torso"), head = posePart(kit, pose, "head");
+        const armL = posePart(kit, pose, "armL"), armR = posePart(kit, pose, "armR");
+        if (torso) torso.pitch = 1.45;
+        if (head) { head.pitch = -0.6; head.roll = 0.5 + twitch; }
+        for (const leg of [posePart(kit, pose, "legL"), posePart(kit, pose, "legR")]) if (leg) leg.pitch = -1.5;
+        if (armL) armL.roll = -1.3 + twitch;
+        if (armR) armR.roll = 1.3;
+        pose.lift = -6;
+      },
+    } : null),
+    // The dance, over the shared wind-up (its strike beat is the troupe's own).
+    action: (_e, b, pose, kit) => {
+      if (b.pile > 0) return;
+      const torso = posePart(kit, pose, "torso"), head = posePart(kit, pose, "head");
+      const armL = posePart(kit, pose, "armL"), armR = posePart(kit, pose, "armR");
+      const u = b.inBeat / DANCE_BEAT;
+      const hop = Math.sin(u * Math.PI);
+      if (b.beat <= 1) {
+        // Shuffle: one claw up, the other low, hips and skull swaying the way it steps.
+        const side = b.beat === 0 ? 1 : -1;
+        if (armL) armL.pitch = side > 0 ? -1.5 : 0.3;
+        if (armR) armR.pitch = side > 0 ? 0.3 : -1.5;
+        if (torso) torso.roll = 0.18 * side;
+        if (head) head.roll = -0.3 * side;
+        pose.lift += 1.2 * hop;
+      } else if (b.beat === 2) {
+        // Lunge: low and forward, claws out.
+        if (torso) torso.pitch = 0.35;
+        if (armL) armL.pitch = -1.1;
+        if (armR) armR.pitch = -1.1;
+        pose.lift += 0.6 * hop;
+      } else {
+        // Strike: claws high together, then down on the count.
+        const up = u < 0.75 ? u / 0.75 : 1 - (u - 0.75) / 0.25;
+        if (armL) armL.pitch = -2.5 * up;
+        if (armR) armR.pitch = -2.5 * up;
+        if (head) head.pitch = -0.3 * up;
+        pose.lift += 1.5 * up;
+      }
+    },
   },
 });

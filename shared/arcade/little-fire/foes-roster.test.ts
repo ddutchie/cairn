@@ -173,3 +173,22 @@ describe("champions", () => {
     expect(sim.enemies.length).toBe(foes + 2);
   });
 });
+
+describe("bone piles in the cavern", () => {
+  it("fall into the heap over a few ticks and lie flat once down", async () => {
+    const { evaluateFoe } = await import("./passes/foes");
+    const { CharacterRigs } = await import("./character-rigs");
+    const sim = field();
+    const e = sim.spawnWaveEnemy("skeleton");
+    e.cave = true;
+    const rig = new CharacterRigs().foeRig("skeleton", true);
+    const at = (animT: number) => evaluateFoe({ sim: { calm: false, animT } }, e, rig, { moving: true }).pose.lift;
+    const standing = at(10);
+    (e.brain as SkeletonBrain).pile = BONE_PILE_TICKS;
+    expect(at(12)).toBe(standing); // the fade starts where it stood
+    const falling = at(15);
+    expect(falling).toBeLessThan(standing);
+    expect(falling).toBeGreaterThan(-6);
+    expect(at(40)).toBe(-6);
+  });
+});

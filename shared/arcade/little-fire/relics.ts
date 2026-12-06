@@ -10,6 +10,7 @@ import { HERO_SPECS, type HeroClass } from "./models";
 export type RelicId =
   | "heavy-edge" | "long-reach" | "basalt-lining" | "silk-lining" | "deepwell" | "dawnlight"
   | "pitch-fletching" | "blast-powder" | "rune-axe" | "hearth-iron" | "ember-heart" | "storm-glass"
+  | "stormcaller-coil" | "solar-ember"
   | "slow-coal" | "tallow" | "woodsman"
   | "ashen-crown";
 
@@ -69,6 +70,8 @@ export const RELICS: readonly Relic[] = [
   { id: "hearth-iron", name: "HEARTH IRON", kind: "class", cls: "melee", lines: ["HEARTH SHIELD BLOCKS 75%, WIDER", "HEARTH SHIELD BLOCKS 85%, WIDER"] },
   { id: "ember-heart", name: "EMBER HEART", kind: "class", cls: "magic", lines: ["BLINK READY 40% SOONER", "BLINK READY 60% SOONER"] },
   { id: "storm-glass", name: "STORM GLASS", kind: "class", cls: "magic", lines: ["BURSTS LEAP FARTHER AND HARDER", "BURSTS LEAP FAR, NEAR FULL FORCE"] },
+  { id: "stormcaller-coil", name: "STORMCALLER COIL", kind: "class", cls: "keeper", lines: ["SKY BOLTS CHAIN TO +2 MORE FOES", "SKY BOLTS CHAIN TO +4 MORE FOES"] },
+  { id: "solar-ember", name: "SOLAR EMBER", kind: "class", cls: "keeper", lines: ["LIVING HEARTH & TORCHES HIT +40%", "LIVING HEARTH & TORCHES HIT +80%"] },
   // The camp.
   { id: "slow-coal", name: "SLOW COAL", kind: "camp", lines: ["THE FIRE BURNS 15% SLOWER", "THE FIRE BURNS 25% SLOWER"] },
   { id: "tallow", name: "TALLOW CANDLES", kind: "camp", lines: ["TORCHES LAST A NIGHT LONGER", "TORCHES LAST TWO NIGHTS LONGER"] },
@@ -102,6 +105,10 @@ export const EMBER_HEART = [1, 0.6, 0.4] as const;
 /** Storm glass: the chained burst's reach and its share of the burst. */
 export const STORM_GLASS_REACH = [1, 1.4, 1.7] as const;
 export const STORM_GLASS_SHARE = [0, 0.7, 0.9] as const;
+/** Stormcaller coil: extra chain lightning jumps for Hearth Keeper. */
+export const STORMCALLER_JUMPS = [0, 2, 4] as const;
+/** Solar ember: Living Hearth & torch damage multiplier for Hearth Keeper. */
+export const SOLAR_EMBER_DMG = [1, 1.4, 1.8] as const;
 /** Slow coal: the fire's burn. */
 export const SLOW_COAL = [1, 0.85, 0.75] as const;
 

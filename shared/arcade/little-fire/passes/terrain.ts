@@ -739,8 +739,9 @@ export function drawHorizonMountains(f: TerrainFrame): void {
 export function drawCaveEntrances(f: TerrainFrame): void {
   const { sim: s, fb, cam } = f;
   const arch = getForestMeshes().cavernArch;
+  const focus = f.detailFocus();
   for (const entrance of s.caveEntrances) {
-    if (Math.hypot(entrance.x - s.hero.x, entrance.y - s.hero.y) >= 280) continue;
+    if (Math.hypot(entrance.x - focus.x, entrance.y - focus.y) >= 280) continue;
     const open = entrance === s.caveEntrance && s.phase === "day" && !s.hasAttemptedCave;
     const { x, y, z } = entrance;
     fb.drawMesh(cam, arch, x, y, z, 0, 1.4, open ? 1.2 : 0.8);

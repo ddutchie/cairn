@@ -14,6 +14,9 @@ export function weatherForDay(day: number): WeatherKind {
 /** In mist, raiders appear this much closer to the fire. */
 export const MIST_SPAWN = 0.72;
 
+/** Ground height above which rain falls as snow (and a storm turns into a blizzard). */
+export const SNOW_LINE = 19;
+
 /** Snow falls: snow, or a blizzard. */
 export function isSnowy(weather: WeatherKind): boolean {
   return weather === "snow" || weather === "blizzard";

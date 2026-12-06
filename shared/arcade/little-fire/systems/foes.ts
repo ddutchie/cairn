@@ -11,6 +11,7 @@ import type { LittleFireCue } from "../../pixel/sound";
 import { caveTileKey } from "../cave";
 import { FOE_MASS, FOES, STRIKE_REACH, STRIKE_WINDUP, type FoeCtx } from "../foes";
 import type { FoeKind } from "../models";
+import { STRIKE_TICKS } from "../foes/types";
 import { SWIFT_FOES_SPEED } from "../oaths";
 import { isSnowy, MIST_SPAWN } from "../weather";
 import { CHAMPION_HP, CHAMPION_SCORE, HULKING_HP, SWIFT_SPEED, WARDED_TAKE, championName, rollChampion } from "../champions";
@@ -30,10 +31,14 @@ export type FoeSystemCtx = Pick<SimCtx,
   | "day" | "deaths" | "endRun" | "enemies" | "events" | "fire" | "foesSlain" | "hasOath" | "hasSkill" | "hero" | "relicLevel" | "heroClass" | "hitstop"
   | "isCaveEntranceBlocked" | "isWater" | "launchFoeShot" | "moveTarget" | "nextId" | "particles" | "phase"
   | "pops" | "pushDrop" | "rand" | "riverCenterY" | "riverHalfWidth" | "riverSide" | "rocks" | "shake"
-  | "shockwaves" | "slowmo" | "soundAt" | "state" | "stepCaveBoss" | "stepFoeShots" | "shieldFire" | "climbingGuardian" | "slayGuardian" | "strikeFire" | "surfaceZ"
+  | "caveEntrance" | "shockwaves" | "killShot" | "slowMotion" | "startCutaway" | "soundAt" | "state" | "stepCaveBoss" | "stepFoeShots" | "shieldFire" | "climbingGuardian" | "slayGuardian" | "strikeFire" | "surfaceZ" | "npcs"
   | "t" | "taskPool" | "tent" | "unlockForgedWeapon" | "waveBudget" | "weather">;
 
 /** Each kind of foe falls with its own sound. */
+/** Kill-shot lengths in real ticks: a boss's (titans, cave bosses, the guardian) and a champion's. */
+const KILL_SHOT_BOSS = 100;
+const KILL_SHOT_CHAMPION = 75;
+
 function foeDeathCue(e: { kind: FoeKind; isBoss?: boolean }): LittleFireCue["event"] {
   return e.isBoss ? "foe-death-titan" : FOES[e.kind].tuning.deathCue;
 }
@@ -62,12 +67,13 @@ function foeContext(sys: FoeSystem, ctx: FoeSystemCtx): FoeCtx {
     unlockForgedWeapon: () => ctx.unlockForgedWeapon(),
     dropWood: (drop) => ctx.pushDrop({ id: ctx.nextId(), ...drop, ttl: WOOD_DROP_TTL }),
     bound: (v) => (ctx.cave ? v : clamp(v, -WORLD_R, WORLD_R)),
-    open: (x, y) => !ctx.cave || ctx.cave.world.floor.has(caveTileKey(x, y)),
+    open: (fromX, fromY, x, y) => !ctx.cave || ctx.caveLineIsClear(fromX, fromY, x, y),
     surfaceZ: (x, y, z) => ctx.surfaceZ(x, y, z),
     strikeHero: (damage, shake) => sys.strikeHero(damage, shake),
     strikeFire: (damage, shake) => ctx.strikeFire(damage, shake),
     get enemies() { return ctx.enemies; },
     sighted: (x0, y0, x1, y1) => !ctx.cave || ctx.caveLineIsClear(x0, y0, x1, y1),
+    campAt: (id) => ctx.npcs.find((n) => n.id === id),
     soundAt: (event, at) => ctx.soundAt(event, at),
     burst: (x, y, z, color, count) => ctx.burst(x, y, z, color, count),
     addScorch: (x, y, r, ttl) => ctx.addScorch(x, y, r, ttl),
@@ -112,15 +118,22 @@ export class FoeSystem {
     const unstoppable = !!e.nest || !!def.unstoppable?.(e, brain);
     if (!unstoppable) {
       const kb = 5 / Math.sqrt(FOE_MASS[e.kind]);
+      const fromX = e.x, fromY = e.y;
       const nx = this.ctx.cave ? e.x + kx * kb : clamp(e.x + kx * kb, -WORLD_R, WORLD_R);
       const ny = this.ctx.cave ? e.y + ky * kb : clamp(e.y + ky * kb, -WORLD_R, WORLD_R);
-      if (FOES[e.kind].flies || (!this.isEnemyBlocked(nx, ny, false, e.z) && !this.ctx.crossesBridgeRail(e.x, e.y, nx, ny))) {
+      const open = (x: number, y: number) => def.flies
+        ? this.foeCtx.open(e.x, e.y, x, y)
+        : !this.isEnemyBlocked(x, y, false, e.z) && !this.ctx.crossesBridgeRail(e.x, e.y, x, y);
+      if (open(nx, ny)) {
         e.x = nx;
         e.y = ny;
-      } else if (!this.isEnemyBlocked(nx, e.y, false, e.z) && !this.ctx.crossesBridgeRail(e.x, e.y, nx, e.y)) {
+      } else if (open(nx, e.y)) {
         e.x = nx;
-      } else if (!this.isEnemyBlocked(e.x, ny, false, e.z) && !this.ctx.crossesBridgeRail(e.x, e.y, e.x, ny)) {
+      } else if (open(e.x, ny)) {
         e.y = ny;
+      }
+      if (this.ctx.cave && !def.flies && (e.x !== fromX || e.y !== fromY)) {
+        e.z = this.ctx.surfaceZ(e.x, e.y, e.z);
       }
     }
 
@@ -134,14 +147,18 @@ export class FoeSystem {
       if (e.guardian) this.ctx.slayGuardian();
       const kl = Math.hypot(kx, ky) || 1;
       if (e.nest) this.ctx.burst(e.x, e.y, e.z + 4, "#8a6a52", 18);
-      else this.ctx.deaths.push({ id: e.id, kind: e.kind, kx: kx / kl, ky: ky / kl });
+      else this.ctx.deaths.push({ id: e.id, kind: e.kind, kx: kx / kl, ky: ky / kl, boss: !!(e.isBoss || e.caveBoss || e.guardian) });
       if (this.ctx.deaths.length > 16) this.ctx.deaths.shift();
       if (!this.ctx.calm) {
         const impact = def.killImpact;
         this.ctx.hitstop = Math.max(this.ctx.hitstop, impact?.hitstop ?? 2);
         if (impact?.shake) this.ctx.shake = Math.max(this.ctx.shake, impact.shake);
         const others = this.ctx.enemies.some((o) => o !== e && o.hp > 0);
-        if (this.ctx.phase === "night" && this.ctx.waveBudget <= 0 && !others) this.ctx.slowmo = 40;
+        // Tough foes fall in slow motion: a kind's own `killImpact.slowmo`, else bosses and champions.
+        const shot = impact?.slowmo ?? (e.isBoss || e.caveBoss || e.guardian ? KILL_SHOT_BOSS : e.champion ? KILL_SHOT_CHAMPION : 0);
+        const shotTaken = shot > 0 && this.ctx.killShot(e.x, e.y, e.z + 8, shot);
+        // The night's last foe: a softer slow beat.
+        if (!shotTaken && this.ctx.phase === "night" && this.ctx.waveBudget <= 0 && !others) this.ctx.slowMotion(48, 0.5, 0.3, { x: e.x, y: e.y, z: e.z + 8 });
       }
       // Each kind falls its own way (embers, stone dust, a violet burst); the default is a scorch.
       if (def.onDeath) def.onDeath(e, this.foeCtx);
@@ -306,18 +323,122 @@ export class FoeSystem {
     this.ctx.burst(e.x, e.y, e.z + 8, "#ff8a3d", 14);
   }
 
-  /** Spawn the bosslike Cinder Titan with telegraphed Ground Slam, Cinder Charge & knockdown. */
-  spawnBoss(): Enemy {
-    let x = 0, y = 250;
-    for (let tries = 0; tries < 12; tries++) {
-      const a = this.ctx.rand() * Math.PI * 2;
-      const r = 235 + this.ctx.rand() * 45;
-      x = Math.cos(a) * r;
-      y = Math.sin(a) * r;
-      if (this.ctx.isWater(x, y)) {
-        y = this.ctx.riverCenterY(x) - this.ctx.riverSide * (this.ctx.riverHalfWidth(x) + 22);
+  /** Spawn a small daytime ambush pack around `(cx, cy)` that waits dormant until the hero steps close. */
+  spawnAmbushPack(cx: number, cy: number, kinds: readonly FoeKind[], dormantTicks = 99999): Enemy[] {
+    const out: Enemy[] = [];
+    for (let i = 0; i < kinds.length; i++) {
+      const kind = kinds[i];
+      const foe = this.spawnWaveEnemy(kind, undefined, true);
+      let px = cx, py = cy;
+      const baseAngle = (i / Math.max(1, kinds.length)) * Math.PI * 2 + this.ctx.rand() * 0.9;
+      for (let tries = 0; tries < 10; tries++) {
+        const a = baseAngle + tries * 0.6;
+        const r = 20 + (tries % 3) * 8 + this.ctx.rand() * 6;
+        const tx = clamp(cx + Math.cos(a) * r, -WORLD_R + 24, WORLD_R - 24);
+        const ty = clamp(cy + Math.sin(a) * r, -WORLD_R + 24, WORLD_R - 24);
+        if (!this.ctx.isWater(tx, ty) && !this.isEnemyBlocked(tx, ty)) {
+          px = tx;
+          py = ty;
+          break;
+        }
       }
-      if (!this.isEnemyBlocked(x, y)) break;
+      foe.x = px;
+      foe.y = py;
+      foe.z = this.ctx.surfaceZ(px, py) + (FOES[kind].flies ?? 0);
+      foe.yaw = Math.atan2(cx - px, cy - py);
+      foe.dormant = dormantTicks;
+      foe.aggroTimer = 0;
+      out.push(foe);
+    }
+    return out;
+  }
+
+  /** Spawn a fast dusk interceptor between a far-flung hero and the fire. */
+  spawnDuskInterceptor(): Enemy {
+    const kind: FoeKind = (this.ctx.day & 1) === 0 ? "bat" : "stalker";
+    const foe = this.spawnWaveEnemy(kind, undefined, true);
+    const { hero, fire } = this.ctx;
+    const dx = fire.x - hero.x, dy = fire.y - hero.y, d = Math.hypot(dx, dy) || 1;
+    const dist = Math.min(95, d * 0.45);
+    const tx = clamp(hero.x + (dx / d) * dist, -WORLD_R + 24, WORLD_R - 24);
+    const ty = clamp(hero.y + (dy / d) * dist, -WORLD_R + 24, WORLD_R - 24);
+    if (FOES[kind].flies || (!this.ctx.isWater(tx, ty) && !this.isEnemyBlocked(tx, ty))) {
+      foe.x = tx;
+      foe.y = ty;
+    }
+    foe.z = this.ctx.surfaceZ(foe.x, foe.y) + (FOES[kind].flies ?? 0);
+    foe.yaw = Math.atan2(hero.x - foe.x, hero.y - foe.y);
+    foe.aggroTimer = 180;
+    return foe;
+  }
+
+  /** Spawn an Ember Thief aimed at an outer wanderer camp's wood stack. */
+  spawnCampRaider(campId: string, fireX: number, fireY: number): Enemy {
+    const foe = this.spawnWaveEnemy("thief", undefined, true);
+    const outAngle = Math.atan2(fireY, fireX) + (this.ctx.rand() - 0.5) * 1.4;
+    let px = fireX + Math.cos(outAngle) * 72;
+    let py = fireY + Math.sin(outAngle) * 72;
+    for (let tries = 0; tries < 8; tries++) {
+      const a = outAngle + tries * 0.7;
+      const tx = clamp(fireX + Math.cos(a) * 74, -WORLD_R + 24, WORLD_R - 24);
+      const ty = clamp(fireY + Math.sin(a) * 74, -WORLD_R + 24, WORLD_R - 24);
+      if (!this.ctx.isWater(tx, ty) && !this.isEnemyBlocked(tx, ty)) {
+        px = tx;
+        py = ty;
+        break;
+      }
+    }
+    foe.x = px;
+    foe.y = py;
+    foe.z = this.ctx.surfaceZ(px, py);
+    foe.yaw = Math.atan2(fireX - px, fireY - py);
+    if (foe.brain) (foe.brain as { campId?: string }).campId = campId;
+    return foe;
+  }
+
+  /** Spawn the bosslike Cinder Titan with telegraphed Ground Slam, Cinder Charge & knockdown. */
+  spawnBoss(opts?: { allowGuardian?: boolean; preferAngle?: number }): Enemy {
+    let x = 0, y = 250;
+    let placed = false;
+    if (opts?.preferAngle !== undefined) {
+      const offsets = [0, 0.3, -0.3, 0.6, -0.6, 1.0, -1.0, 1.5, -1.5, Math.PI];
+      for (const off of offsets) {
+        const a = opts.preferAngle + off;
+        const r = 235 + this.ctx.rand() * 45;
+        const cx = Math.cos(a) * r;
+        let cy = Math.sin(a) * r;
+        if (this.ctx.isWater(cx, cy)) {
+          cy = this.ctx.riverCenterY(cx) - this.ctx.riverSide * (this.ctx.riverHalfWidth(cx) + 22);
+        }
+        if (!this.ctx.isWater(cx, cy) && !this.isEnemyBlocked(cx, cy)) {
+          x = cx;
+          y = cy;
+          placed = true;
+          break;
+        }
+      }
+    }
+    if (!placed) {
+      for (let tries = 0; tries < 12; tries++) {
+        const a = this.ctx.rand() * Math.PI * 2;
+        const r = 235 + this.ctx.rand() * 45;
+        x = Math.cos(a) * r;
+        y = Math.sin(a) * r;
+        if (this.ctx.isWater(x, y)) {
+          y = this.ctx.riverCenterY(x) - this.ctx.riverSide * (this.ctx.riverHalfWidth(x) + 22);
+        }
+        if (!this.isEnemyBlocked(x, y)) break;
+      }
+    }
+    const climbing = opts?.allowGuardian !== false ? this.ctx.climbingGuardian() : null;
+    const mouth = !this.ctx.cave && climbing ? this.ctx.caveEntrance : null;
+    if (mouth) {
+      // Place it on walkable ground in front of the mouth so the reveal matches its route.
+      const near = [18, 26, 34].flatMap(r => [0, -0.8, 0.8, -1.6, 1.6].map(a => ({
+        x: mouth.x + Math.sin(a) * r,
+        y: mouth.y - Math.cos(a) * r,
+      }))).find(p => !this.isEnemyBlocked(p.x, p.y) && !this.ctx.isWater(p.x, p.y));
+      if (near) ({ x, y } = near);
     }
     const threat = Math.min(this.ctx.day, CINDER_TRIAL_NIGHT + 5);
     // The giant Titan that closes Act II is a size up on the night's ordinary one.
@@ -349,7 +470,6 @@ export class FoeSystem {
       giant: giant || undefined,
     };
     // Night 9: the cavern guardian climbs out with the wounds it carries, and hits harder than a Titan.
-    const climbing = this.ctx.climbingGuardian();
     if (climbing) {
       const look = caveBossFor(climbing.seed);
       Object.assign(boss, {
@@ -360,6 +480,10 @@ export class FoeSystem {
     this.ctx.enemies.push(boss);
     this.ctx.events.push("sting-boss");
     if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 3.5);
+    // The camera goes to see it arrive (the cavern places its bosses itself, then sends the camera).
+    if (!this.ctx.cave && this.ctx.day <= CINDER_TRIAL_NIGHT) {
+      this.ctx.startCutaway("boss", boss.x, boss.y, boss.z + 10, { foeId: boss.id });
+    }
     if (climbing) this.ctx.banner(`THE ${boss.title} CLIMBS OUT!`, boss.accent);
     else this.ctx.banner(
       task?.title ? `BOSS: CINDER TITAN · ${task.title.slice(0, 18).toUpperCase()}` : "BOSS: CINDER TITAN APPROACHES!",
@@ -421,6 +545,7 @@ export class FoeSystem {
         continue;
       }
       if (e.hitFlash > 0) e.hitFlash--;
+      if (e.struck) e.struck--;
       if (e.burn && this.stepBurn(e)) continue;
       if (e.pinned && e.pinned > 0) e.pinned--;
       // The guardian's escape is scripted by the cavern (`CaveMode.stepGuardian`).
@@ -462,6 +587,8 @@ export class FoeSystem {
         e.yaw = Math.atan2((e.aim?.x ?? this.ctx.hero.x) - e.x, (e.aim?.y ?? this.ctx.hero.y) - e.y);
         if (--e.windup > 0) continue;
         e.windup = 0;
+        e.struck = STRIKE_TICKS;
+        e.struckShot = !!e.aim;
         if (e.aim) {
           this.ctx.launchFoeShot(e, e.aim);
           e.aim = undefined;
@@ -498,7 +625,16 @@ export class FoeSystem {
       let ty = targetHero ? this.ctx.hero.y : this.ctx.fire.y;
 
       // Kinds that fight from a distance hold a band of range: close in, back off, or plant and act.
-      const held = def.holdRange?.(e, brain, this.foeCtx, tx, ty, targetHero);
+      // A ranged foe below a collapsed floor must take the ramp before trying to keep its distance.
+      const cave = this.ctx.cave;
+      const collapsedAt = (x: number, y: number) => {
+        const key = caveTileKey(x, y);
+        return cave?.traps.some(trap => trap.kind === "collapse" && trap.state === "spent" &&
+          trap.lane.some(cell => caveTileKey(cell.x, cell.y) === key));
+      };
+      const hasCollapse = !!cave?.collapses && !!def.holdRange;
+      const climbingOut = hasCollapse && e.z < this.ctx.hero.z && collapsedAt(e.x, e.y);
+      const held = climbingOut ? undefined : def.holdRange?.(e, brain, this.foeCtx, tx, ty, targetHero);
       if (held === "plant") {
         e.z = this.ctx.surfaceZ(e.x, e.y, e.z);
         continue;
@@ -528,9 +664,10 @@ export class FoeSystem {
       if (e.pinned) moveSpeed = 0;
       else if (frostWard && !def.flies && dHero <= FROST_R) moveSpeed *= FROST_SLOW;
 
-      const blocked = (bx: number, by: number) => this.isEnemyBlocked(bx, by, climber, e.z);
-      // Bridge mouths are transit points, so keep moving past melee range.
-      if (dist > (waypoint ? 1 : 18)) {
+      const blocked = (bx: number, by: number) => this.isEnemyBlocked(bx, by, climber, e.z) ||
+        (hasCollapse && backOff && !!collapsedAt(bx, by));
+      // Bridge mouths and collapsed ramps are transit points: keep going past melee range.
+      if (dist > (waypoint || climbingOut ? 1 : 18)) {
         if (waypoint) moveSpeed = Math.min(moveSpeed, dist);
         const prevX = e.x, prevY = e.y;
         let baseAng = Math.atan2(dy, dx);
@@ -626,6 +763,8 @@ export class FoeSystem {
         e.windup = e.windupMax = STRIKE_WINDUP[e.kind];
         this.ctx.soundAt("foe-melee-tell", e);
         if (!e.windup) {
+          e.struck = STRIKE_TICKS;
+          e.struckShot = false;
           e.attackCd = 45;
           if (this.strikeHero(e.damage)) return;
         }

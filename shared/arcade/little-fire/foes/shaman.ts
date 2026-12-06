@@ -50,12 +50,18 @@ export const shaman = defineFoe({
     for (const o of ctx.enemies) if (o.warded) o.warded = Math.min(o.warded, 20);
   },
 
-  posePost: (e, _b, pose, kit) => {
-    if (e.attackCd <= WARD_EVERY - CAST_TICKS) return;
-    const cast = Math.sin(((WARD_EVERY - e.attackCd) / CAST_TICKS) * Math.PI);
-    const armL = posePart(kit, pose, "armL"), armR = posePart(kit, pose, "armR");
-    if (armR) armR.pitch = -2.6 * cast;
-    if (armL) armL.pitch = -1.4 * cast;
-    pose.lift += 1.5 * cast;
+  showcase: [
+    { name: "CAST WARD", ticks: CAST_TICKS + 10, at: (e, _b, u) => { e.attackCd = WARD_EVERY - Math.min(CAST_TICKS, Math.round((CAST_TICKS + 10) * u)); } },
+  ],
+
+  anim: {
+    action: (e, _b, pose, kit) => {
+      if (e.attackCd <= WARD_EVERY - CAST_TICKS) return;
+      const cast = Math.sin(((WARD_EVERY - e.attackCd) / CAST_TICKS) * Math.PI);
+      const armL = posePart(kit, pose, "armL"), armR = posePart(kit, pose, "armR");
+      if (armR) armR.pitch = -2.6 * cast;
+      if (armL) armL.pitch = -1.4 * cast;
+      pose.lift += 1.5 * cast;
+    },
   },
 });

@@ -8,6 +8,7 @@ import { tickerDuration } from "../../pixel/ui";
 import { babblePlan, type BabbleStep, type Utterance, type VoiceName } from "../../pixel/voices";
 import { WEAPONS } from "../equipment";
 import { FOES } from "../foes";
+import { SOLAR_EMBER_DMG } from "../relics";
 import type { NpcTradeAction, WandererCamp } from "../sim";
 import { CYCLE_FRAMES, NPC_TOPUP_COST, NPC_TOPUP_GAIN } from "../tuning";
 import type { SimCtx } from "./ctx";
@@ -17,7 +18,7 @@ export type WandererCtx = Pick<SimCtx,
   | "currentZone" | "edgeEvent" | "enemies" | "events" | "fire" | "groundHeight" | "hero" | "heroAttackDamage"
   | "heroChopDamage" | "heroClass" | "hud" | "keys" | "moveTarget" | "nextId" | "npcTrade" | "npcUnlock" | "npcs"
   | "particles" | "phase" | "pops" | "projectiles" | "rand" | "rimNomad" | "setRimNomadSay" | "soundAt"
-  | "soundRand" | "state" | "syncUpgradeStats" | "t" | "torches" | "tradesMade" | "unlockForgedWeapon"
+  | "soundRand" | "state" | "syncUpgradeStats" | "t" | "torches" | "tradesMade" | "unlockForgedWeapon" | "heroClass" | "hasSkill" | "relicLevel" | "fireLightRadius" | "day"
   | "upgrades" | "weather">;
 
 export class WandererSystem {
@@ -322,6 +323,23 @@ export class WandererSystem {
       });
     }
 
+    // Hearth Keeper Act II skill (Living Hearth): the campfire itself smites foes inside its light.
+    if (this.ctx.heroClass === "keeper" && this.ctx.hasSkill("living-hearth") && this.ctx.fire.lit && this.ctx.fire.fuel > 0 && (this.ctx.t % 28) === 0) {
+      const solarMult = SOLAR_EMBER_DMG[this.ctx.relicLevel("solar-ember")];
+      const foe = this.ctx.enemies.find((e) => e.hp > 0 && Math.hypot(e.x - this.ctx.fire.x, e.y - this.ctx.fire.y) <= this.ctx.fireLightRadius + 18);
+      if (foe) {
+        const dx = foe.x - this.ctx.fire.x, dy = foe.y - this.ctx.fire.y, dist = Math.hypot(dx, dy) || 1;
+        const startZ = 14, targetZ = foe.z + (FOES[foe.kind].flies ? 5 : 8);
+        const vz = clamp((targetZ - startZ) / Math.max(4, dist / 5.8), -2.2, 2.2);
+        this.ctx.projectiles.push({
+          id: this.ctx.nextId(), cls: "magic", x: this.ctx.fire.x, y: this.ctx.fire.y, z: startZ,
+          vx: (dx / dist) * 5.8, vy: (dy / dist) * 5.8, vz,
+          damage: Math.round((14 + this.ctx.day * 2) * solarMult),
+          splash: 18, life: 42, color: "#ffe066",
+        });
+      }
+    }
+
     // Portable Camp Torches burn brightly and zap approaching enemies within 85 units
     for (const tc of this.ctx.torches) {
       if (tc.cd > 0) tc.cd--;
@@ -358,7 +376,7 @@ export class WandererSystem {
             vx: (dx / dist) * 5.0,
             vy: (dy / dist) * 5.0,
             vz,
-            damage: Math.round(11 * lanternDmgMult),
+            damage: Math.round(11 * lanternDmgMult * SOLAR_EMBER_DMG[this.ctx.relicLevel("solar-ember")]),
             splash: 0,
             life: 24,
             color: "#ffb347",

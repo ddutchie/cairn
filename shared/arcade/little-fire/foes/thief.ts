@@ -19,6 +19,8 @@ const SPILL_LOGS = 2;
 export interface ThiefBrain {
   /** Fuel in the sack (0 until it has scooped). */
   carry: number;
+  /** Optional wanderer camp id when raiding an outer camp's wood stack instead of the main fire. */
+  campId?: string;
 }
 
 export const thief = defineFoe<ThiefBrain>({
@@ -36,33 +38,48 @@ export const thief = defineFoe<ThiefBrain>({
   brain: () => ({ carry: 0 }),
   react: (e, b, ctx) => {
     e.attackCd = Math.max(e.attackCd, 2);
-    const dFire = Math.hypot(ctx.fire.x - e.x, ctx.fire.y - e.y);
-    if (!b.carry && !ctx.inCave && dFire <= SCOOP_R && ctx.fire.fuel > 1) {
-      b.carry = Math.min(THIEF_STEAL, ctx.fire.fuel - 1);
-      ctx.fire.fuel -= b.carry;
-      ctx.fire.hurtTimer = 18;
-      ctx.burst(ctx.fire.x, ctx.fire.y, 10, "#ffb347", 12);
-      ctx.soundAt("fire-sputter", e);
-      ctx.pop({ text: "THIEF! FUEL STOLEN", color: "#ff9a3d", x: e.x, y: e.y, z: e.z + 22, life: 60 });
-      return true;
+    const camp = b.campId ? ctx.campAt?.(b.campId) : undefined;
+    const tx = camp ? camp.fireX : ctx.fire.x;
+    const ty = camp ? camp.fireY : ctx.fire.y;
+    const dTarget = Math.hypot(tx - e.x, ty - e.y);
+    if (!b.carry && !ctx.inCave && dTarget <= SCOOP_R) {
+      if (camp && camp.stackFuel > 0) {
+        b.carry = Math.min(30, camp.stackFuel);
+        camp.stackFuel = Math.max(0, camp.stackFuel - b.carry);
+        ctx.burst(tx, ty, 10, "#ffb347", 12);
+        ctx.soundAt("fire-sputter", e);
+        ctx.pop({ text: `${camp.name} STACK RAIDED`, color: "#ff9a3d", x: e.x, y: e.y, z: e.z + 22, life: 60 });
+        return true;
+      }
+      if (!camp && ctx.fire.fuel > 1) {
+        b.carry = Math.min(THIEF_STEAL, ctx.fire.fuel - 1);
+        ctx.fire.fuel -= b.carry;
+        ctx.fire.hurtTimer = 18;
+        ctx.burst(ctx.fire.x, ctx.fire.y, 10, "#ffb347", 12);
+        ctx.soundAt("fire-sputter", e);
+        ctx.pop({ text: "THIEF! FUEL STOLEN", color: "#ff9a3d", x: e.x, y: e.y, z: e.z + 22, life: 60 });
+        return true;
+      }
     }
-    if (b.carry && dFire > THIEF_ESCAPE) {
+    if (b.carry && dTarget > THIEF_ESCAPE) {
       // Away into the dark with it: gone, unscored.
       e.hp = 0;
-      ctx.banner("THE EMBER THIEF GOT AWAY", "#ff9a3d");
+      ctx.banner(camp ? `THIEF RAIDED ${camp.name}'S STACK` : "THE EMBER THIEF GOT AWAY", "#ff9a3d");
       return true;
     }
     return false;
   },
   target: () => false,
-  // With a full sack it runs straight out from the fire.
+  // Runs toward an outer camp when raiding one; once its sack is full, flees straight out from its target.
   holdRange: (e, b, ctx) => {
-    if (!b.carry) return undefined;
-    const dx = e.x - ctx.fire.x, dy = e.y - ctx.fire.y, d = Math.hypot(dx, dy) || 1;
+    const camp = b.campId ? ctx.campAt?.(b.campId) : undefined;
+    const tx = camp ? camp.fireX : ctx.fire.x;
+    const ty = camp ? camp.fireY : ctx.fire.y;
+    if (!b.carry) return camp ? { x: tx, y: ty } : undefined;
+    const dx = e.x - tx, dy = e.y - ty, d = Math.hypot(dx, dy) || 1;
     return { x: ctx.bound(e.x + (dx / d) * 120), y: ctx.bound(e.y + (dy / d) * 120) };
   },
   speed: (_e, b, speed) => (b.carry ? speed * 1.3 : speed),
-  glow: (_e, b) => (b.carry ? 1.5 : 1),
   loot: (e, ctx) => {
     const logs = e.brain && (e.brain as ThiefBrain).carry ? SPILL_LOGS : 0;
     for (let k = 0; k < logs; k++) {
@@ -79,4 +96,12 @@ export const thief = defineFoe<ThiefBrain>({
     return true;
   },
   onDeath: (e, ctx) => ctx.burst(e.x, e.y, e.z + 6, "#ff9a3d", 12),
+
+  showcase: [
+    { name: "STEAL", ticks: 60, moving: true, at: (_e, b) => { b.carry = 1; } },
+  ],
+
+  anim: {
+    glow: (_e, b) => (b.carry ? 1.5 : 1),
+  },
 });

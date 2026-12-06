@@ -477,6 +477,11 @@ export function meshModelParts(m: Model, count: number, classify: (x: number, y:
   return { meshes, ...sphere };
 }
 
+/** A single voxel cube of side `size`, centred on the origin, in colour `rgb` (0xRRGGBB). */
+export function voxelCube(rgb: number, size: number, flat = true): Tri3D[] {
+  return meshVoxels(Int32Array.of(rgb + 1), 1, 1, 1, size, size, flat, true, -0.5, -0.5, -0.5).tris;
+}
+
 /**
  * Halve a voxel grid: each 2×2×2 block becomes one voxel when at least half of
  * it is solid, coloured by its most common colour.

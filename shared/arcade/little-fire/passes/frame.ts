@@ -57,6 +57,7 @@ export interface FrameCtx {
   readonly propRadius: Renderer["propRadius"];
   readonly foregroundFade: Renderer["foregroundFade"];
   readonly tentMesh: Renderer["tentMesh"];
+  readonly tentCloth: Renderer["tentCloth"];
   readonly pitUnlit: Renderer["pitUnlit"];
   readonly runStartT: Renderer["runStartT"];
   pitPieces: Renderer["pitPieces"];
@@ -127,6 +128,7 @@ export interface FrameCtx {
   caveCamLevel: Renderer["caveCamLevel"];
   lastCam: Renderer["lastCam"];
   readonly stepFlashes: Renderer["stepFlashes"];
+  readonly gearShot: Renderer["gearShot"];
   readonly stepCaveBlows: Renderer["stepCaveBlows"];
   readonly configurePost: Renderer["configurePost"];
   readonly caveChunks: Renderer["caveChunks"];

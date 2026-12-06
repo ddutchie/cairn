@@ -92,8 +92,8 @@ export interface FoeCtx {
   dropWood(drop: { x: number; y: number; z: number; vx: number; vy: number; bob: number }): void;
   /** Keep an overworld coordinate inside the world (unchanged underground). */
   bound(v: number): number;
-  /** Whether a flyer may be over this spot (rock stops it underground). */
-  open(x: number, y: number): boolean;
+  /** Whether a flyer can cross this segment. Rock and closed gates stop it underground. */
+  open(fromX: number, fromY: number, x: number, y: number): boolean;
   surfaceZ(x: number, y: number, z?: number): number;
   /** A blow on the hero or the fire, with its screen shake. True when it ends the run. */
   strikeHero(damage: number, shake?: number): boolean;
@@ -105,6 +105,8 @@ export interface FoeCtx {
   pop(pop: PopText): void;
   /** Nothing solid between two points (always true above ground). */
   sighted(x0: number, y0: number, x1: number, y1: number): boolean;
+  /** Look up a wanderer camp by id (for outer-camp raids). */
+  campAt?(id: string): { name: string; fireX: number; fireY: number; stackFuel: number } | undefined;
 }
 
 /** Ground marks the renderer offers a tell. */
@@ -153,7 +155,8 @@ export interface FoeArchetype<B = undefined> {
   /** Chance it drops wood; "always" draws nothing from the RNG (default 0.28). */
   woodChance?: number | "always";
   /** Frames of hit-stop and the screen shake its death causes (default 2 and none). */
-  killImpact?: { hitstop: number; shake?: number };
+  /** `slowmo`: a kill shot's length in ticks (0 for none); bosses and champions have one by default. */
+  killImpact?: { hitstop: number; shake?: number; slowmo?: number };
 
   // ── Sim hooks, in tick order ──
   /** New per-foe state, made at spawn. */
@@ -210,32 +213,23 @@ export interface FoeArchetype<B = undefined> {
   onDeath?: (e: Enemy, ctx: FoeCtx) => void;
 
   // ── Render hooks ──
-  /** Replace the default walk (or four-legged trot) pose, and pitch the whole body. */
-  basePose?: (e: Enemy, b: B, rig: FoeRigShape, motion: FoeMotion) => { pose: RigPose; pitch: number };
-  /** For a kind that rears its whole body back before a blow (no arms to raise): how far it lifts. */
-  rearUp?: number;
-  /** Legs still: no walk cycle this frame. */
-  planted?: (b: B) => boolean;
-  /** Brighten its tint. */
-  glow?: (e: Enemy, b: B) => number;
-  /** The last word on its pose, over the gait and wind-up (calm mode too). */
-  lastPose?: (e: Enemy, b: B, pose: RigPose, kit: RigKit) => void;
+  /** How it moves and holds itself: layered poses (`FoeAnim`). */
+  anim?: FoeAnim<B>;
+  /** Its own moves, for the model browser (the shared walk, wind-up, strike, flinch and death are added for every kind). */
+  showcase?: FoeMove<B>[];
+  /** How the browser holds its brain for the shared moves, when its spawn state is one of its own (a buried lurker). */
+  /**
+   * The viewer's STRIKE, for a kind whose strike is its own (`anim.ownStrike`) and so
+   * ignores the shared `struck` follow-through the default clip sets.
+   */
+  showcaseStrike?: FoeMove<B>;
+  showcaseRest?: (b: B) => void;
   /** Ground warnings drawn before the shockwaves and strike rings. */
   drawWarning?: (e: Enemy, b: B, paint: FoeTellPaint) => void;
   /** Radius of its soft ground shadow (default 6). */
   shadowRadius?: (e: Enemy, b: B) => number;
   /** Mid-act in a way that silences its ambient call (beyond `telling`). */
   busy?: (b: B) => boolean;
-  /** Stride animation rate, when it differs from the default. */
-  strideRate?: (b: B) => number | undefined;
-  /** Adjust the base gait pose. Runs before the shared strike wind-up is layered on. */
-  pose?: (e: Enemy, b: B, pose: RigPose, calm: boolean) => void;
-  /** Layer a pose of its own over the strike wind-up (skipped in calm mode). */
-  posePost?: (e: Enemy, b: B, pose: RigPose, kit: RigKit) => void;
-  /** Pitch the whole body (skipped in calm mode). */
-  worldPitch?: (e: Enemy, b: B, pitch: number) => number;
-  /** Change the hit squash (1 is none). */
-  squash?: (e: Enemy, b: B, squash: number) => number;
   /** Mark the ground for a tell (drawn with the other strike rings). */
   drawTell?: (e: Enemy, b: B, hero: { x: number; y: number }, paint: FoeTellPaint) => void;
 }
@@ -245,6 +239,73 @@ export interface FoeArchetype<B = undefined> {
  * pass `e.brain as never`; each kind's own file stays fully typed.
  */
 export type AnyFoeArchetype = Omit<FoeArchetype<never>, "brain"> & { brain?: (id: number) => unknown };
+
+/**
+ * A held full-body pose, such as a bone pile, a buried lurker or a titan's
+ * slam. While one is active it overrides the base and action layers; a change
+ * of `key` (in, out, or to another state) cross-fades over `blend` ticks.
+ */
+export interface FoeState {
+  /** Names the state; a new key starts a cross-fade. */
+  key: string;
+  /** Ticks to cross-fade into this state (default `STATE_BLEND`); 0 snaps, for tells that must start on the beat. */
+  blend?: number;
+  /** Write the state's pose over the layers below it. */
+  apply(pose: RigPose, kit: RigKit): void;
+}
+
+/**
+ * A kind's animation, as layers built in this order by `evaluateFoe`:
+ *
+ * 1. **Base**: the gait (walk, trot, or `gait` for hovering and flapping kinds), legs held when `planted`,
+ *    then `base` adjusts it (a crouch, a pounce lean).
+ * 2. **Action**: the shared strike wind-up (arms up, or a whole-body `rearUp`), the shared follow-through
+ *    once it lands (`struck`, unless `ownStrike`), then `action` (a cast).
+ *    Skipped in calm mode.
+ * 3. **State**: `state` returns a held full-body pose, cross-faded in and out.
+ * 4. **Root**: `pitch` tilts the whole body, `squash` flattens it, `glow` brightens it.
+ */
+export interface FoeAnim<B> {
+  /** Replace the default walk (or four-legged trot) with its own gait, and pitch the whole body. */
+  gait?: (e: Enemy, b: B, rig: FoeRigShape, motion: FoeMotion) => { pose: RigPose; pitch: number };
+  /** Stride rate when it differs from the default. */
+  stride?: (b: B) => number | undefined;
+  /** Legs still: no walk cycle this frame. */
+  planted?: (b: B) => boolean;
+  /** Adjust the base gait, before the wind-up is layered on. */
+  base?: (e: Enemy, b: B, pose: RigPose, calm: boolean) => void;
+  /** Its strike's follow-through is its own (in `action`), so the shared one is skipped. */
+  ownStrike?: boolean;
+  /** Its wind-up ends in a shot, not a blow (the browser aims it). */
+  shoots?: boolean;
+  /** For a kind with no arms to raise: how far its whole body lifts as it winds up. */
+  rearUp?: number;
+  /** Its own action over the strike wind-up (skipped in calm mode). */
+  action?: (e: Enemy, b: B, pose: RigPose, kit: RigKit) => void;
+  /** A held full-body state, or null. */
+  state?: (e: Enemy, b: B) => FoeState | null;
+  /** Pitch the whole body (skipped in calm mode). */
+  pitch?: (e: Enemy, b: B, pitch: number) => number;
+  /** Change the hit squash (1 is none). */
+  squash?: (e: Enemy, b: B, squash: number) => number;
+  /** Brighten its tint. */
+  glow?: (e: Enemy, b: B) => number;
+}
+
+/** Ticks of the follow-through after a wound-up blow lands (visual only). */
+export const STRIKE_TICKS = 10;
+
+/**
+ * A move the model browser can show: it sets the foe and its brain as if the
+ * move were `u` of the way through (0 to 1). Only the browser calls it.
+ */
+export interface FoeMove<B> {
+  name: string;
+  ticks: number;
+  /** Walk while it plays (default false). */
+  moving?: boolean;
+  at(e: Enemy, b: B, u: number): void;
+}
 
 /** Type a kind's definition, keeping its brain type for its own hooks. */
 export function defineFoe<B = undefined>(def: FoeArchetype<B>): FoeArchetype<B> {

@@ -18,6 +18,7 @@ dropped, move it to `../archive/` so this directory only holds live work.
 
 ## Retired (`../archive/`)
 
+- `arcade-joints-and-poses.md` — complete (2026-12-05): one pose path, typed skeletons, layered foe poses, knees and elbows, sockets.
 - `cordis-runtime.md`, `dsh-0.1.2-alpha.3-evaluation.md`,
   `electron-host-runtime.md` — DeepSeek harness era (Historical banner).
 - `remove-dsh.md` — complete (2026-10-30), kept as the migration record.

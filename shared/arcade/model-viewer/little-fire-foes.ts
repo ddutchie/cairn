@@ -1,63 +1,75 @@
 /**
  * Animated previews of every foe kind, built from its definition in `FOES` and
- * posed by the game's own foe pass: idle, walk, wind-up, then death.
+ * posed by the game's own foe pass. Each plays the shared moves (idle, walk,
+ * wind-up, strike), then the kind's own `showcase`, then a flinch and death,
+ * naming the move as it plays.
  */
-import { FOES, STALKER_CROUCH, type StalkerBrain, type TitanBrain } from "../little-fire/foes";
+import { FOES } from "../little-fire/foes";
+import { foeMoves, showcaseFoe, stageMove } from "../little-fire/foes/showcase";
+import type { FoeMove } from "../little-fire/foes/types";
 import { CharacterRigs, type FoeRig } from "../little-fire/character-rigs";
 import type { FoeKind } from "../little-fire/models";
-import { foePose, foeSquash } from "../little-fire/passes/foes";
+import { evaluateFoe } from "../little-fire/passes/foes";
 import { DEATH_STYLE } from "../little-fire/passes/shared";
-import { TITAN_SLAM_WINDUP } from "../little-fire/night-waves";
-import type { Enemy } from "../little-fire/sim";
 import type { Cam3D, Framebuffer3D } from "../pixel/raster3d";
-import { Debris, drawRig, partTransforms } from "../pixel/rig";
+import { Debris, drawRig, rigTransforms } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
 import type { CatalogueEntry } from "./catalogue";
 
-const IDLE = 60, WALK = 90, WINDUP = 40, DEATH = 70;
-export const FOE_PREVIEW_TICKS = IDLE + WALK + WINDUP + DEATH;
+const DEATH = 70;
+
+export { foeMoves };
+
+export function foePreviewTicks(kind: FoeKind): number {
+  return foeMoves(kind).reduce((n, m) => n + m.ticks, DEATH);
+}
 
 export function foePreview(rigs: CharacterRigs, kind: FoeKind, cave: boolean): NonNullable<CatalogueEntry["preview"]> {
   const def = FOES[kind];
+  const moves = foeMoves(kind);
+  const total = foePreviewTicks(kind);
   let debris: Debris | null = null;
   let last = 0;
+  // One foe throughout, so state changes cross-fade as they do in the game.
+  let foe = showcaseFoe(kind);
   const draw = (fb: Framebuffer3D, cam: Cam3D, elapsed: number): string => {
     const rig: FoeRig = rigs.foeRig(kind, cave);
-    const tick = elapsed % FOE_PREVIEW_TICKS;
-    const walking = tick >= IDLE && tick < IDLE + WALK;
-    const winding = tick >= IDLE + WALK && tick < IDLE + WALK + WINDUP;
-    const dying = tick >= IDLE + WALK + WINDUP;
-    const windupMax = WINDUP;
-    const foe = {
-      id: 1, kind, brain: def.brain?.(1), x: 0, y: 0, z: 0, yaw: 0, hitFlash: 0, attackCd: 0,
-      windup: winding ? Math.max(1, IDLE + WALK + WINDUP - tick) : 0,
-      windupMax: winding ? windupMax : 0,
-      aim: winding ? { x: 0, y: 60 } : undefined,
-    } as unknown as Enemy;
-    // Foes with their own tell read it from the brain: the stalker's crouch, the titan's slam.
-    const left = winding ? (IDLE + WALK + WINDUP - tick) / WINDUP : 0;
-    if (kind === "stalker") (foe.brain as StalkerBrain).crouch = winding ? Math.max(1, Math.round(STALKER_CROUCH * left)) : 0;
-    if (kind === "titan") (foe.brain as TitanBrain).slamWindup = winding ? Math.max(1, Math.round(TITAN_SLAM_WINDUP * left)) : 0;
-    const frame = { sim: { calm: false, animT: elapsed } };
-    const stride = def.strideRate?.(foe.brain as never) ?? 0.2;
-    const { pose, pitch } = foePose(frame, foe, rig, elapsed * stride, walking ? 1 : 0, 0);
-    def.lastPose?.(foe, foe.brain as never, pose, rig.kit);
+    // Time jumped (the entry reopened, a held move let go, a capture): forget the cross-fade in progress.
+    const jumped = elapsed !== last && elapsed !== last + 1;
+    if (jumped) foe = showcaseFoe(kind);
+    let tick = elapsed % total;
+    let move: FoeMove<unknown> | null = null;
+    for (const m of moves) {
+      if (tick < m.ticks) { move = m; break; }
+      tick -= m.ticks;
+    }
     fb.drawBox(cam, -60, -60, -4, 60, 60, 0, 43, 49, 64);
-    if (!dying) {
+    if (move) {
       debris = null;
-      drawRig(fb, cam, rig.kit, pose, 0, 0, 0, 0, 1.25, 1, pitch, 0, foeSquash(frame, foe));
+      stageMove(foe, move, tick);
+      const { pose, pitch, squash, glow } = evaluateFoe({ sim: { calm: false, animT: elapsed } }, foe, rig, { moving: !!move.moving });
+      const tint = foe.hitFlash > 0 ? 2.2 : 1.25 * glow;
+      drawRig(fb, cam, rig.kit, pose, 0, 0, 0, 0, tint, 1, pitch, 0, squash);
     } else {
-      if (!debris || elapsed < last) {
-        // The rig breaks from where it stood, so the first death frame already shows the pieces.
+      if (!debris || jumped) {
+        // The rig breaks from its death-start pose, rebuilt from tick 0 whenever time jumps.
+        const deathFoe = showcaseFoe(kind);
+        stageMove(deathFoe, null, 0);
+        const { pose } = evaluateFoe({ sim: { calm: false, animT: elapsed - tick } }, deathFoe, rig, { moving: false });
         debris = new Debris(48, mulberry32(21));
-        debris.shatter(rig.kit, partTransforms(rig.kit, pose), 0, 0, 0, 0, 0, -1.4 / Math.sqrt(def.tuning.mass), 1, DEATH_STYLE[kind]);
-      } else {
-        for (let i = last; i < elapsed; i++) debris.step(() => 0);
+        debris.shatter(rig.kit, rigTransforms(rig.kit, pose), 0, 0, 0, 0, 0, -1.4 / Math.sqrt(def.tuning.mass), 1, DEATH_STYLE[kind]);
+        for (let i = 0; i < tick; i++) debris.step(() => 0);
+      } else if (elapsed !== last) {
+        debris.step(() => 0);
       }
       debris.draw(fb, cam);
     }
     last = elapsed;
-    return dying ? "DEATH" : winding ? "WIND-UP" : walking ? "WALK" : "IDLE";
+    return move?.name ?? "DEATH";
   };
-  return { color: "#ff9e7a", draw };
+  const focus = () => {
+    const kit = rigs.foeRig(kind, cave).kit;
+    return { z: kit.cz, rad: kit.rad };
+  };
+  return { color: "#ff9e7a", draw, focus, moves: () => [...moves, { name: "DEATH", ticks: DEATH }] };
 }

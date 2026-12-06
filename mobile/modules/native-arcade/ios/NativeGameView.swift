@@ -1211,11 +1211,13 @@ final class NativeGameView: PlatformView {
         stepQuality()
         if !is2DOnly, let rayScene, quality >= .balanced {
             rayScene.bendSwaying = quality >= .high
+            let focus = SIMD2<Float>(frameUniforms[0] + frameUniforms[12] * 140, frameUniforms[1] + frameUniforms[13] * 140)
             rayScene.update(command, slot: frameSlot,
                             terrain: terrainChunks.values.map { .init(buffer: $0.buffer, triangles: $0.vertices / 3, stride: 16) },
                             meshes: meshes.mapValues { .init(buffer: $0.buffer, triangles: $0.vertices / 3, stride: 20) },
                             dynamic: world.map { .init(buffer: $0, triangles: dynamicCount / 3, stride: 16) },
-                            instances: instances, batches: batches, instanceCount: instanceCount)
+                            instances: instances, batches: batches, instanceCount: instanceCount,
+                            focus: focus)
         }
         let traced = !is2DOnly && quality >= .balanced && rayScene?.top != nil
         // On High with RT shadows, both surface shadows and fog visibility trace rtScene directly — skip shadow maps.

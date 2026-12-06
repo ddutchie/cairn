@@ -15,7 +15,7 @@ import { meshFromModel, type Mesh3D } from "../pixel/raster3d";
 import { mulberry32 } from "../pixel/terrain";
 import type { ArmorId, WeaponId } from "./equipment";
 
-export type HeroClass = "range" | "magic" | "melee";
+export type HeroClass = "range" | "magic" | "melee" | "keeper";
 
 export interface HeroSpec {
   id: HeroClass;
@@ -71,6 +71,19 @@ export const HERO_SPECS: Record<HeroClass, HeroSpec> = {
     chopPower: 1.8,
     speed: 2.12,
   },
+  keeper: {
+    id: "keeper",
+    name: "KEEPER",
+    weapon: "STORMBRAND",
+    blurb: "SKY LIGHTNING · 2X HORDE",
+    accent: "#ffe066",
+    cloak: "#e8b43c",
+    range: 145,
+    cooldown: 18,
+    damage: 32,
+    chopPower: 2.0,
+    speed: 2.25,
+  },
 };
 
 const heroCache = new Map<string, Model>();
@@ -91,6 +104,15 @@ function forgedWeaponVoxel(cls: HeroClass, x: number, y: number, z: number): str
     if (z >= 12 && (z <= 14 || x === 9) && Math.abs(x - 9) + Math.abs(y - 3) <= 1) {
       return z === 14 ? "#fff0b2" : y === 3 ? "#ff7137" : "#c66d38";
     }
+  } else if (cls === "keeper") {
+    // Sunbreaker: grand gilded solar scepter-hammer with blazing white-gold core & twin gold wings
+    if (x === 9 && y === 3 && z <= 12) return z === 7 || z === 10 ? "#fff2a8" : "#d49b2a";
+    if (z >= 11 && z <= 15 && x >= 8 && x <= 10 && y >= 1 && y <= 5) {
+      if (x === 9 && y === 3 && z >= 12 && z <= 14) return z === 13 ? "#ffffff" : "#ffe066";
+      if ((y === 1 || y === 5) && z >= 12 && z <= 14 && x === 9) return "#ffd24a";
+      if (x === 9 && y >= 2 && y <= 4 && (z === 11 || z === 15)) return "#ffbe3b";
+      if (y === 3 && z === 13 && (x === 8 || x === 10)) return "#fff4b8";
+    }
   } else {
     if (x === 9 && y === 3 && z <= 12) return z === 8 ? "#d59450" : "#603924";
     if (x >= 9 && z >= 10 && z <= 14 && y >= (z === 14 || z === 10 ? 1 : 0) && y <= 3) {
@@ -104,52 +126,85 @@ function forgedWeaponVoxel(cls: HeroClass, x: number, y: number, z: number): str
  * Hero voxel model (11×11×16), facing -Y in local model coordinates.
  * Pose 0 = idle, 1 = left stride, 2 = right stride / swing.
  */
-export function heroModel(cls: HeroClass, pose: 0 | 1 | 2, armor: ArmorId = "clothes", weapon: WeaponId = "standard"): Model {
-  const key = `${cls}:${pose}:${armor}:${weapon}`;
+/**
+ * A hero's weapon voxel at (x, y, z) in the hero model's grid, or null: held
+ * on the right hand (+X side, extending forward toward −Y). The rig draws it
+ * as a separate mesh at the hand socket (`heroWeaponModel`).
+ */
+function heroWeaponVoxel(cls: HeroClass, weapon: WeaponId, x: number, y: number, z: number): string | null {
+  if (weapon === "forge") {
+    const forgedVoxel = forgedWeaponVoxel(cls, x, y, z);
+    if (forgedVoxel) return forgedVoxel;
+  } else if (x >= 8 && z >= 5 && z <= 13) {
+    if (cls === "range") {
+      // Tall curved hunting bow in the x=8 plane (belly drawn toward -Y)
+      // with a bright full-length string and a chunkier grip.
+      if (x === 8 && z >= 4 && z <= 13) {
+        const arcY = 4.5 - 2.0 * Math.sin((Math.PI * (z - 4)) / 9);
+        if (Math.abs(y - arcY) < 0.6) return "#c98a4b";
+        if (y === 5) return "#eef3fc";
+      }
+      if (x === 9 && z >= 7 && z <= 10) {
+        const arcY = 4.5 - 2.0 * Math.sin((Math.PI * (z - 4)) / 9);
+        if (Math.abs(y - arcY) < 0.9) return "#a8713a";
+      }
+    } else if (cls === "magic") {
+      // Staff shaft + glowing teal crystal head
+      if (x === 8 && y === 3 && z >= 4 && z <= 11) return "#6e4726";
+      if (x >= 7 && x <= 9 && y >= 2 && y <= 4 && z >= 12 && z <= 14 && Math.abs(x - 8) + Math.abs(y - 3) <= 1) {
+        return z === 13 ? "#a8fff0" : "#2ee6c8";
+      }
+    } else if (cls === "keeper") {
+      // Stormbrand: gilded lightning scepter with twin gold prongs & radiant sky-gold orb
+      if (x === 8 && y === 3 && z >= 4 && z <= 11) return z === 8 ? "#fff0a6" : "#c9942a";
+      if (z >= 11 && z <= 14 && x >= 7 && x <= 9 && y >= 2 && y <= 4) {
+        if (x === 8 && y === 3 && z === 13) return "#ffffff";
+        if (x === 8 && y === 3 && z === 12) return "#8beeff";
+        if ((y === 2 || y === 4) && x === 8 && z >= 12 && z <= 14) return z === 14 ? "#fff4b8" : "#ffd24a";
+        if (z === 11 && Math.abs(x - 8) + Math.abs(y - 3) <= 1) return "#e8b43c";
+      }
+    } else {
+      // Hearth axe: haft + broad iron/amber blade
+      if (x === 8 && y === 3 && z >= 5 && z <= 11) return "#7a4a2a";
+      if (x === 8 && y >= 1 && y <= 3 && z >= 10 && z <= 13) return y === 1 ? "#ffb347" : "#c7d4e6";
+    }
+  }
+  return null;
+}
+
+/** Just the weapon, in the same grid as `heroModel`, so it lines up with the hand. */
+export function heroWeaponModel(cls: HeroClass, weapon: WeaponId): Model {
+  const key = `weapon:${cls}:${weapon}`;
+  const hit = heroCache.get(key);
+  if (hit) return hit;
+  const glow = heroGlow(cls);
+  const m = makeModel(11, 11, 16, (x, y, z) => heroWeaponVoxel(cls, weapon, x, y, z), glow ? { emissive: new Set(Object.keys(glow)) } : undefined);
+  heroCache.set(key, m);
+  return m;
+}
+
+export function heroModel(cls: HeroClass, armor: ArmorId = "clothes", weapon: WeaponId = "standard", withWeapon = true): Model {
+  const key = `${cls}:${armor}:${withWeapon ? weapon : "-"}`;
   const hit = heroCache.get(key);
   if (hit) return hit;
 
   const spec = HERO_SPECS[cls];
-  const step = pose === 0 ? 0 : pose === 1 ? 1 : -1;
   const m = makeModel(11, 11, 16, (x, y, z) => {
     const dx = x - 5, dy = y - 5;
     const adx = Math.abs(dx), ady = Math.abs(dy);
 
-    // Weapon held on the right hand (+X side, extending forward toward -Y)
-    if (weapon === "forge") {
-      const forgedVoxel = forgedWeaponVoxel(cls, x, y, z);
-      if (forgedVoxel) return forgedVoxel;
-    } else if (x >= 8 && z >= 5 && z <= 13) {
-      if (cls === "range") {
-        // Tall curved hunting bow in the x=8 plane (belly drawn toward -Y)
-        // with a bright full-length string and a chunkier grip.
-        if (x === 8 && z >= 4 && z <= 13) {
-          const arcY = 4.5 - 2.0 * Math.sin((Math.PI * (z - 4)) / 9);
-          if (Math.abs(y - arcY) < 0.6) return "#c98a4b";
-          if (y === 5) return "#eef3fc";
-        }
-        if (x === 9 && z >= 7 && z <= 10) {
-          const arcY = 4.5 - 2.0 * Math.sin((Math.PI * (z - 4)) / 9);
-          if (Math.abs(y - arcY) < 0.9) return "#a8713a";
-        }
-      } else if (cls === "magic") {
-        // Staff shaft + glowing teal crystal head
-        if (x === 8 && y === 3 && z >= 4 && z <= 11) return "#6e4726";
-        if (x >= 7 && x <= 9 && y >= 2 && y <= 4 && z >= 12 && z <= 14 && Math.abs(x - 8) + Math.abs(y - 3) <= 1) {
-          return z === 13 ? "#a8fff0" : "#2ee6c8";
-        }
-      } else {
-        // Hearth axe: haft + broad iron/amber blade
-        if (x === 8 && y === 3 && z >= 5 && z <= 11) return "#7a4a2a";
-        if (x === 8 && y >= 1 && y <= 3 && z >= 10 && z <= 13) return y === 1 ? "#ffb347" : "#c7d4e6";
-      }
+    if (withWeapon) {
+      const wv = heroWeaponVoxel(cls, weapon, x, y, z);
+      if (wv) return wv;
     }
 
     // Boots & legs
     if (z < 4) {
       if (adx !== 1 && adx !== 2) return null;
-      const legShift = dx < 0 ? step : -step;
-      if (Math.abs(dy - legShift) <= 1) return z < 2 ? "#2b1d14" : "#3d4659";
+      if (Math.abs(dy) <= 1) {
+        if (cls === "keeper") return z === 0 ? "#c9942a" : z === 1 ? "#ffd95a" : "#2e243a";
+        return z < 2 ? "#2b1d14" : "#3d4659";
+      }
       return null;
     }
 
@@ -174,6 +229,23 @@ export function heroModel(cls: HeroClass, pose: 0 | 1 | 2, armor: ArmorId = "clo
         }
         if (adx <= 2 && ady <= 2 && z >= 5) return z === 6 ? "#574535" : "#56677b";
       }
+      if (cls === "keeper") {
+        // Broad gilded pauldrons & royal obsidian-gold divine armor
+        if (adx === 3 && ady <= 1 && z >= 8) return z === 9 ? "#ffe066" : "#d99e26";
+        if (adx > 3 || ady > 2) return null;
+        if (adx === 3 && ady === 2) return null;
+        if (z === 6 && adx <= 2 && ady <= 2) return adx === 0 && dy === -2 ? "#fff6b0" : "#e5ab2e";
+        // Flowing royal crimson & gold cape on the back (+Y)
+        if (dy >= 1) {
+          if (z === 4 || dx === 0) return "#e5ab2e";
+          return z % 2 ? "#9e2034" : "#7a1728";
+        }
+        // Deep obsidian tunic with bright gilded sun-crest on the chest
+        if (adx === 0 && dy === -2 && z >= 7) return z === 8 ? "#ffe066" : "#d99e26";
+        if (adx === 1 && dy === -2 && z === 8) return "#c98e20";
+        if (adx === 3) return z === 5 ? "#d99e26" : "#262038";
+        return z >= 7 ? "#241e36" : "#1a1528";
+      }
       if (adx > 3 || ady > 2) return null;
       if (adx === 3 && ady === 2) return null;
       if (z === 6 && adx <= 2 && ady <= 2) return "#52331c"; // belt
@@ -183,20 +255,49 @@ export function heroModel(cls: HeroClass, pose: 0 | 1 | 2, armor: ArmorId = "clo
 
     // Head & hood/hat
     if (z < 14) {
+      if (cls === "keeper" && z === 13 && adx <= 2 && ady <= 2 && !(adx === 2 && ady === 2)) {
+        // Radiant gold circlet around the brow
+        return adx === 0 && dy === -2 ? "#fff6b0" : "#e5ab2e";
+      }
       if (adx > 2 || ady > 2 || (adx === 2 && ady === 2)) return null;
-      if (z === 11 && dy === -2 && adx === 1) return cls === "magic" ? "#2ee6c8" : "#1a1412"; // eyes
+      if (z === 11 && dy === -2 && adx === 1) return cls === "keeper" ? "#fff6b0" : cls === "magic" ? "#2ee6c8" : "#1a1412"; // eyes
+      if (cls === "keeper") {
+        // Shadowed divine helm/visor with glowing golden eyes & gilded trim
+        if (dy <= -1 && z <= 12) return "#221b30";
+        return z === 12 ? "#d99e26" : "#2c243d";
+      }
       if (dy <= -1 && z <= 12) return "#f0c8a0";
       return spec.cloak;
     }
 
-    // Class crest/hat tip
+    // Class crest/hat tip (Keeper wears a tall radiant sunburst crown/halo)
+    if (cls === "keeper") {
+      if (z === 14 && ((adx === 2 && ady === 0) || (adx === 0 && ady <= 2) || (adx === 1 && dy === -1))) {
+        return adx === 0 && ady === 0 ? "#ffe066" : "#e5ab2e";
+      }
+      if (z === 15 && ((adx === 0 && ady === 0) || (adx === 2 && dy === 0) || (adx === 0 && dy === -2))) {
+        return "#fff6b8";
+      }
+      return null;
+    }
     if (z === 14 && adx <= 1 && ady <= 1) return spec.accent;
     if (z === 15 && cls === "magic" && adx === 0 && ady === 0) return "#2ee6c8";
     return null;
-  });
+  }, heroGlow(cls) ? { emissive: new Set(Object.keys(heroGlow(cls)!)) } : undefined);
 
   heroCache.set(key, m);
   return m;
+}
+
+/** Emissive hex palette for the Hearth Keeper's glowing crown tips, eyes, sun-buckle, and lightning weapon core. */
+export function heroGlow(cls: HeroClass): Readonly<Record<string, number>> | undefined {
+  if (cls !== "keeper") return undefined;
+  return {
+    "#ffffff": 1,
+    "#fff6b8": 0.9,
+    "#fff6b0": 1,
+    "#8beeff": 0.95,
+  };
 }
 
 /** Scattered Wanderer NPCs and nomadic rim peddler who trade for wood. */
@@ -1168,56 +1269,81 @@ export interface ForestMeshes {
   ruinPillar: Mesh3D;
   /** Carved Nordic granite runestone slab with crimson-ochre knotwork & base boulders. */
   runestone: Mesh3D;
+  /** The runestone split for drawing: the stone without its carvings, the carvings as cut, and the carvings lit rune green (a story line waits unread). */
+  runestoneParts: { body: Mesh3D; runes: Mesh3D; runesLit: Mesh3D };
 }
 
 /** Carved Nordic granite runestone monolith with iron-oxide knotwork, rune ticks, and base anchor rocks. */
 export function buildRunestoneMesh(): Mesh3D {
+  return runestoneMesh("whole");
+}
+
+/** The rune green the carvings take when they glow; the same green as the story card. */
+const RUNE_LIT = ["#a8f4e8", "#6fd9c8", "#8ee8da"] as const;
+
+/** The runestone split in two, so its carvings can be swapped for glowing ones. */
+export function buildRunestoneParts(): { body: Mesh3D; runes: Mesh3D; runesLit: Mesh3D } {
+  return { body: runestoneMesh("body"), runes: runestoneMesh("runes"), runesLit: runestoneMesh("lit") };
+}
+
+function runestoneMesh(part: "whole" | "body" | "runes" | "lit"): Mesh3D {
   const m = makeModel(13, 7, 22, (x, y, z) => {
-    // Low mossy anchor boulders flanking the foot of the slab
-    if (y <= 2 && z <= 3) {
-      if ((x <= 2 && x + y + z <= 4) || (x >= 10 && 12 - x + y + z <= 3)) {
-        return z >= 2 && (x === 1 || x === 11) ? "#566b4c" : "#676f6c";
-      }
-    }
-
-    const dx = x - 6;
-    const adx = Math.abs(dx);
-    // Asymmetric rounded monolith taper toward a slightly lopsided granite crown
-    const tilt = z > 15 ? (dx < 0 ? 0.45 : -0.15) : 0;
-    const t = z / 21;
-    const halfW = 5.3 - t * t * 3.1 - (z > 17 ? (z - 17) * 0.55 : 0) + tilt;
-    if (adx > halfW) return null;
-
-    // Flat broad front face at y = 1 facing −Y; slightly rounded back/crown
-    const minY = z >= 19 ? 2 : 1;
-    const maxY = z >= 18 ? 4 : adx >= halfW - 0.8 ? 4 : 5;
-    if (y < minY || y > maxY) return null;
-
-    // Carved crimson-ochre Nordic knotwork & runes on the front face (y = 1) and subtle rear echo (y = 5)
-    const carvedFace = y === 1 || (y === 5 && z >= 6 && z <= 14);
-    if (carvedFace) {
-      const borderBand = z >= 2 && z <= 17 && (Math.abs(adx - (halfW - 1.1)) < 0.7 || z === 3 || (z >= 15 && z <= 16 && adx <= 2));
-      // Interlaced serpent / figure-8 rings down the heart of the stone
-      const r1 = Math.hypot(dx, (z - 12.2) * 0.95);
-      const r2 = Math.hypot(dx, (z - 7.4) * 0.95);
-      const serpentLoop = (r1 >= 1.9 && r1 <= 3.1) || (r2 >= 1.9 && r2 <= 3.1);
-      const runeTicks = adx <= 1 && ((z >= 5 && z <= 14 && (z + adx) % 2 === 0) || (z === 4 && adx === 1));
-      if (y === 1 && (borderBand || serpentLoop || runeTicks)) {
-        return z >= 8 && z <= 13 && (serpentLoop || runeTicks) ? "#994330" : (x + z) % 3 === 0 ? "#522119" : "#7a3122";
-      }
-      if (y === 5 && serpentLoop && adx <= 2) return "#6b3126";
-    }
-
-    // Weathered Nordic granite + subtle damp foot & moss flecks
-    if (z <= 2) return (x + y) % 2 === 0 ? "#5d6460" : "#566b4c";
-    if (z >= 19) return "#aeb5b0";
-    if ((z >= 15 || z <= 4) && ((x * 7 + y * 13 + z * 5) % 11 === 0)) return "#566b4c";
-    return (x + y * 2 + z * 3) % 5 === 0 ? "#7c8480" : (x + z) % 2 === 0 ? "#9aa19d" : "#8c9390";
+    const c = runestoneVoxel(x, y, z);
+    if (c === null) return null;
+    if (part === "whole") return c.color;
+    if (part === "body") return c.carved ? null : c.color;
+    if (!c.carved) return null;
+    return part === "runes" ? c.color : RUNE_LIT[c.tone];
   });
 
   const mesh = meshFromModel(m, 1.25, 1.25, true);
   mesh.lod = undefined;
   return mesh;
+}
+
+function runestoneVoxel(x: number, y: number, z: number): { color: string; carved: boolean; tone: 0 | 1 | 2 } | null {
+  const plain = (color: string) => ({ color, carved: false, tone: 0 as const });
+  const cut = (color: string, tone: 0 | 1 | 2) => ({ color, carved: true, tone });
+  // Low mossy anchor boulders flanking the foot of the slab
+  if (y <= 2 && z <= 3) {
+    if ((x <= 2 && x + y + z <= 4) || (x >= 10 && 12 - x + y + z <= 3)) {
+      return plain(z >= 2 && (x === 1 || x === 11) ? "#566b4c" : "#676f6c");
+    }
+  }
+
+  const dx = x - 6;
+  const adx = Math.abs(dx);
+  // Asymmetric rounded monolith taper toward a slightly lopsided granite crown
+  const tilt = z > 15 ? (dx < 0 ? 0.45 : -0.15) : 0;
+  const t = z / 21;
+  const halfW = 5.3 - t * t * 3.1 - (z > 17 ? (z - 17) * 0.55 : 0) + tilt;
+  if (adx > halfW) return null;
+
+  // Flat broad front face at y = 1 facing −Y; slightly rounded back/crown
+  const minY = z >= 19 ? 2 : 1;
+  const maxY = z >= 18 ? 4 : adx >= halfW - 0.8 ? 4 : 5;
+  if (y < minY || y > maxY) return null;
+
+  // Carved crimson-ochre Nordic knotwork & runes on the front face (y = 1) and subtle rear echo (y = 5)
+  const carvedFace = y === 1 || (y === 5 && z >= 6 && z <= 14);
+  if (carvedFace) {
+    const borderBand = z >= 2 && z <= 17 && (Math.abs(adx - (halfW - 1.1)) < 0.7 || z === 3 || (z >= 15 && z <= 16 && adx <= 2));
+    // Interlaced serpent / figure-8 rings down the heart of the stone
+    const r1 = Math.hypot(dx, (z - 12.2) * 0.95);
+    const r2 = Math.hypot(dx, (z - 7.4) * 0.95);
+    const serpentLoop = (r1 >= 1.9 && r1 <= 3.1) || (r2 >= 1.9 && r2 <= 3.1);
+    const runeTicks = adx <= 1 && ((z >= 5 && z <= 14 && (z + adx) % 2 === 0) || (z === 4 && adx === 1));
+    if (y === 1 && (borderBand || serpentLoop || runeTicks)) {
+      return z >= 8 && z <= 13 && (serpentLoop || runeTicks) ? cut("#994330", 0) : (x + z) % 3 === 0 ? cut("#522119", 1) : cut("#7a3122", 2);
+    }
+    if (y === 5 && serpentLoop && adx <= 2) return cut("#6b3126", 1);
+  }
+
+  // Weathered Nordic granite + subtle damp foot & moss flecks
+  if (z <= 2) return plain((x + y) % 2 === 0 ? "#5d6460" : "#566b4c");
+  if (z >= 19) return plain("#aeb5b0");
+  if ((z >= 15 || z <= 4) && ((x * 7 + y * 13 + z * 5) % 11 === 0)) return plain("#566b4c");
+  return plain((x + y * 2 + z * 3) % 5 === 0 ? "#7c8480" : (x + z) % 2 === 0 ? "#9aa19d" : "#8c9390");
 }
 
 let cachedForest: ForestMeshes | null = null;
@@ -1372,6 +1498,7 @@ export function getForestMeshes(): ForestMeshes {
   ruinLp.column(0, 0, 21, 5.8, 5.4, 3.5, 6, stone);
   const ruinPillar = ruinLp.build();
   const runestone = buildRunestoneMesh();
+  const runestoneParts = buildRunestoneParts();
 
   cachedForest = {
     oakTrees,
@@ -1385,6 +1512,7 @@ export function getForestMeshes(): ForestMeshes {
     amberCrag,
     ruinPillar,
     runestone,
+    runestoneParts,
   };
   return cachedForest;
 }

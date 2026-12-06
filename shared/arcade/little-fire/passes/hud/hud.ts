@@ -16,9 +16,12 @@ import { inValhalla } from "../../oaths";
 import { drawOathPanel, drawStoryCard, drawNomadTrade, drawNpcTrade, drawNpcUnlock } from "./overlays";
 
 export type HudFrame = Pick<FrameCtx,
-  | "H" | "W" | "aoAt" | "band" | "bannerBar" | "bevelButton" | "bevelPanel" | "cam" | "circle" | "drawCompass"
+  | "H" | "W" | "aoAt" | "band" | "bannerBar" | "bevelButton" | "bevelPanel" | "cam" | "circle" | "clip" | "drawCompass"
   | "fb" | "heightAt" | "heroMove" | "lastWalk" | "line" | "pill" | "px" | "rect" | "rigs" | "sim"
   | "speechBubble" | "sunExposure" | "text" | "textC" | "toScreen2D">;
+
+/** The story ticker and the runestone: a pale rune green. */
+const STORY_COLOR = "#a8f4e8";
 
 export function drawHud(f: HudFrame): void {
   const { cam } = f;
@@ -37,6 +40,9 @@ export function drawHud(f: HudFrame): void {
     drawNpcTrade(f, s.npcTrade);
     return;
   }
+
+  // A cutaway: the rest of the HUD stays, with a way out along the bottom.
+  if (s.cutaway && !s.storyCard) f.textC(s.inputMode === "touch" ? "TAP TO SKIP" : "CLICK OR ENTER TO SKIP", frameRect.bottom.cx, frameRect.bottom.y - 36, "#c9bfa3");
 
   if (s.storyCard) {
     drawStoryCard(f, s.storyCard, frameRect.bottom, s.storyCardReady);
@@ -61,6 +67,17 @@ export function drawHud(f: HudFrame): void {
   }
 
   const lx = frameRect.top.lx, rx = frameRect.top.rx, ty = frameRect.top.y;
+
+  // Act IV / blizzard winter chill: subtle frost rim on the screen edges and a seek-fire cue when cold.
+  const showChill = s.chill > 0.2 && !s.cave;
+  if (s.chill > 0.08 && !s.cave) {
+    const a = clamp(s.chill * 0.28, 0, 0.28);
+    const edge = 3;
+    f.rect(0, 0, f.W, edge, "#a8eaff", a);
+    f.rect(0, f.H - edge, f.W, edge, "#a8eaff", a);
+    f.rect(0, edge, edge, f.H - edge * 2, "#a8eaff", a);
+    f.rect(f.W - edge, edge, edge, f.H - edge * 2, "#a8eaff", a);
+  }
 
   f.band(0, ty + 24, 0.65);
 
@@ -111,20 +128,57 @@ export function drawHud(f: HudFrame): void {
     const mb = s.mapButtonRect();
     drawCompassStrip(f, cam, lx, rx, ty + 23);
     f.pill(sb2, "HERO", { active: s.showSheet, fg: "#fff2a0", border: "#ffb347" });
-    // A class skill has come with the act: a dot on HERO until the sheet shows it.
-    if (s.newSkill) {
+    // A new class skill or newly forged weapon: pulsing dot on HERO until the sheet shows it.
+    if (s.newSkill || s.newWeapon) {
       const pulse = !s.calm && ((s.t >> 4) & 1) ? 1 : 0;
       f.circle(sb2.x + sb2.w - 2, sb2.y + 2, 3 + pulse, "#fff2a0");
       f.circle(sb2.x + sb2.w - 2, sb2.y + 2, 2, "#ff8a3d");
     }
-    f.pill(mb, "MAP", { active: s.showMap || s.mapOverlay, fg: "#c7e4ff", border: "#c7e4ff" });
+    const rimEv = !s.cave && s.edgeEvent && !s.edgeEvent.claimed ? s.edgeEvent : null;
+    const campRaid = !s.cave && s.enemies.some(
+      e => e.hp > 0 && e.kind === "thief" && !!(e.brain as { campId?: string } | undefined)?.campId,
+    );
+    const mapPulse = !s.calm && ((s.t >> 4) & 1) ? 1 : 0;
+    const mapAccent = campRaid ? "#ff4d6d" : rimEv ? rimEv.accent : null;
+    f.pill(mb, "MAP", {
+      active: s.showMap || s.mapOverlay,
+      fg: mapAccent && mapPulse ? mapAccent : "#c7e4ff",
+      border: mapAccent && mapPulse ? mapAccent : "#c7e4ff",
+    });
+    if (mapAccent) {
+      f.circle(mb.x + mb.w - 2, mb.y + 2, 3 + mapPulse, "#fff2a0");
+      f.circle(mb.x + mb.w - 2, mb.y + 2, 2, mapAccent);
+    }
   }
 
-  const boss = drawBossBar(f, frameRect, ty + 39, bossBarName(s.day));
+  // Reserve a dedicated row below the compass strip for the chill warning so it never collides with compass labels.
+  if (showChill) {
+    const pct = Math.round(s.chill * 100);
+    const label = s.chill >= 0.75 ? `FREEZING ${pct}% · SEEK FIRE` : `CHILL ${pct}%`;
+    const bw = textWidth(label) + 10;
+    const bx = Math.round(frameRect.content.cx - bw / 2);
+    const by = ty + 38;
+    f.rect(bx, by, bw, 10, INK, 0.72);
+    f.textC(label, frameRect.content.cx, by + 2, s.chill >= 0.75 ? "#a8eaff" : "#c7e4ff");
+  }
+  const chillOff = showChill ? 12 : 0;
 
+  const boss = drawBossBar(f, frameRect, ty + 39 + chillOff, bossBarName(s.day));
+
+  const bannerY = (boss ? ty + 55 : ty + 38) + chillOff;
   if (s.bannerTimer > 0) {
-    f.bannerBar(boss ? ty + 55 : ty + 38, s.bannerText, s.bannerColor, 0.6, 38, frameRect.content.cx, {
+    f.bannerBar(bannerY, s.bannerText, s.bannerColor, 0.6, 38, frameRect.content.cx, {
       elapsed: Math.max(0, s.bannerDuration - s.bannerTimer),
+      calm: s.calm,
+      lx: frameRect.content.lx,
+      rx: frameRect.content.rx,
+    });
+  }
+  // The story's line keeps its own row under the banner, so event news never cuts it off.
+  const story = s.storyTimer > 0 && s.state === "play" && !s.storyCard;
+  if (story) {
+    f.bannerBar(bannerY + 15, s.storyText, STORY_COLOR, 0.45, 38, frameRect.content.cx, {
+      elapsed: Math.max(0, s.storyDuration - s.storyTimer),
       calm: s.calm,
       lx: frameRect.content.lx,
       rx: frameRect.content.rx,
@@ -135,7 +189,7 @@ export function drawHud(f: HudFrame): void {
   // action dome under the retry dock.
   if (s.state === "over") return;
 
-  if (s.gustWarn > 0) drawGustWarning(f, frameRect, boss ? ty + 72 : ty + 55);
+  if (s.gustWarn > 0) drawGustWarning(f, frameRect, (boss ? ty + 72 : ty + 55) + chillOff + (story ? 15 : 0));
 
   // Claim Edge Event, Trade Bram, Trade/Top-up NPC, Feed/Light Main Fire, OR Place Portable Torch button
   const ev = s.nearbyEdgeEvent;
@@ -187,6 +241,10 @@ export function drawHud(f: HudFrame): void {
       ? s.inputMode === "pointer" ? "LIGHT FIRE" : "TAP: LIGHT FIRE"
       : s.inputMode === "pointer" ? "FEED FIRE +1W" : "TAP: FEED FIRE";
     f.bevelButton(fb, label, { shape: "chamfer", bg: "#7e401c", accent: "#ffb347", fg: "#fff2a0", keyBadge: kbE, depth: 3 });
+  } else if (s.nearbyRunestone) {
+    f.bevelButton(s.feedButtonRect(), "READ THE RUNESTONE", {
+      shape: "chamfer", bg: "#1f4a4a", accent: STORY_COLOR, fg: "#fff2a0", keyBadge: kbE, depth: 3,
+    });
   } else if (s.canPlaceTorch) {
     const fb = s.feedButtonRect();
     f.bevelButton(fb, "PLACE TORCH (2W)", { shape: "chamfer", bg: "#6c3f1c", accent: "#ffb347", fg: "#fff2a0", keyBadge: kbE, depth: 3 });

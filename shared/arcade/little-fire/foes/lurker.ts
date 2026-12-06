@@ -27,7 +27,7 @@ export const lurker = defineFoe<LurkerBrain>({
     rigScale: 1.4, hitSquash: 0.16, deathStyle: { spread: 1.2, up: 0.8, life: 0.9 },
     decal: { r: 10, color: [210, 225, 240] },
   },
-  rig: bipedRig(5, 4, 10, 4, [5, 9]),
+  rig: bipedRig(5, 4, 10, 4, [5, 9], { kneeZ: 2, elbowZ: 7 }),
   carriesTask: false,
   accent: "#d6ecff",
 
@@ -61,15 +61,20 @@ export const lurker = defineFoe<LurkerBrain>({
   armor: (_e, b, damage) => (b.buried ? Math.ceil(damage * 0.5) : damage),
   busy: (b) => b.buried,
   shadowRadius: (_e, b) => (b.buried ? 0 : 7),
-  planted: (b) => b.buried,
   onDeath: (e, ctx) => ctx.burst(e.x, e.y, e.z + 8, "#eef6ff", 16),
 
-  lastPose: (_e, b, pose) => {
-    if (b.buried) {
-      // Only the ridge of its back shows above the snow.
-      pose.lift = -BURIED_SINK;
-      return;
-    }
-    if (b.leap > 0) pose.lift += 4 * Math.sin((b.leap / LEAP_TICKS) * Math.PI);
+  showcaseRest: (b) => { b.buried = false; },
+  showcase: [
+    { name: "BURROWED", ticks: 50, moving: true, at: (_e, b) => { b.buried = true; } },
+    { name: "BURST", ticks: LEAP_TICKS + 10, at: (_e, b, u) => { b.buried = false; b.leap = Math.max(0, LEAP_TICKS - Math.floor(u * (LEAP_TICKS + 10))); } },
+  ],
+
+  anim: {
+    planted: (b) => b.buried,
+    // Only the ridge of its back shows above the snow; it sinks in and bursts out.
+    state: (_e, b) => (b.buried ? { key: "buried", apply: (pose) => { pose.lift = -BURIED_SINK; } } : null),
+    action: (_e, b, pose) => {
+      if (b.leap > 0) pose.lift += 4 * Math.sin((b.leap / LEAP_TICKS) * Math.PI);
+    },
   },
 });

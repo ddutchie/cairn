@@ -2,13 +2,14 @@
  * The cavern's whole frame, mirroring the cave mode of the sim: camera, floor
  * and walls, scenery, foes and boss, hero, effects, then its HUD.
  */
+import { drawRelicIcon } from "../hud/gear-icons";
 import { ADVANCE, textWidth } from "../../../pixel/font";
 import { hudFrame } from "../../../pixel/hud";
 import { PixelPainter } from "../../../pixel/painter";
 import { clamp } from "../../../pixel/kinds";
 import { assignShadows, budgetLights, edgeFade } from "../../../pixel/light-budget";
 import { type Cam3D, makeCam3D, type RigPointLight } from "../../../pixel/raster3d";
-import { drawMovingRig, drawRig, HUMANOID_SLOTS, humanoidPose } from "../../../pixel/rig";
+import { drawMovingRig, drawRig, humanoidPose, posePart } from "../../../pixel/rig";
 import { hash2, rgb } from "../../../pixel/terrain";
 import { drawVoxelFlame } from "../../../pixel/voxels";
 import { CAVE_TILE, caveTileKey, CRYPT_FROM } from "../../cave";
@@ -23,12 +24,13 @@ import { CAVE_DRIP_LAND_TICK, caveDripCycle, nearbyCaveScenery } from "../../cav
 import { titanBrain } from "../../foes";
 import { getForestMeshes } from "../../models";
 import { MAX_RELICS, RELIC_BY_ID, relicColor, relicLine } from "../../relics";
-import { FOE_MASS } from "../../foes";
+import { FOE_MASS, FOES } from "../../foes";
 import type { LittleFireSim } from "../../sim";
-import { foePose, foeSquash } from "../foes";
+import { evaluateFoe } from "../foes";
 import type { FrameCtx } from "../frame";
+import { appendSkyBoltLights, drawSkyBolts, skyBoltFlash } from "../projectiles";
 import { drawHearingDebug, drawSlamRings } from "../fx";
-import { HEAL_FX_TICKS, drawHealGlow, drawKnockdownStars, knockdownPose } from "../hero";
+import { HEAL_FX_TICKS, drawHealGlow, drawKnockdownStars, evaluateHero } from "../hero";
 import { drawActionButton, drawBossBar, drawHudHealth } from "../hud/hud";
 import { drawDebugOverlays, recordDebugLights } from "../hud/debug";
 import { drawEnemyHealthBars } from "../hud/overlays";
@@ -62,8 +64,8 @@ export type CaveFrame = Pick<FrameCtx,
   | "H" | "W" | "aoAt" | "applyPost" | "band" | "bannerBar" | "bevelButton" | "bevelPanel" | "blitFB" | "cam"
   | "caveBossRigs" | "caveCamLevel" | "caveCamRoom" | "caveChunks" | "caveImpacts" | "caveMapCache"
   | "chestRevealRoom" | "chestRevealStart" | "circle" | "clearings" | "clip" | "configurePost" | "cozyBlend"
-  | "cx" | "cy" | "debris" | "debrisTick" | "decals" | "detailFocus" | "drawCompass" | "fb"
-  | "fireflies" | "flashes" | "fog" | "heightAt" | "heightFn" | "heroMove" | "lastCam" | "lastWakeSteps"
+  | "cx" | "cy" | "debris" | "debrisTick" | "decals" | "detailFocus" | "drawCompass" | "fb" | "heroMove" | "lastWalk"
+  | "fireflies" | "flashes" | "fog" | "gearShot" | "heightAt" | "heightFn" | "heroMove" | "lastCam" | "lastWakeSteps"
   | "lastWalk" | "line" | "liveFoes" | "pill" | "pitBaseZ" | "probeWeaponAcoustics" | "propR2" | "px" | "rect"
   | "rigs" | "sim" | "speechBubble" | "splatTick" | "stepCaveBlows" | "stepFlashes" | "strokeRect" | "sunExposure"
   | "text" | "textC" | "tickerText" | "toScreen2D" | "tryGpuPost" | "weather" | "wxLights">;
@@ -104,9 +106,19 @@ export function drawCave(f: CaveFrame): void {
   // The reveal looks straight up the chest's alcove from the hall, over the
   // hero's shoulder height: off that axis, the alcove's side walls stand
   // between the camera and the chest.
-  const cam = makeCam3D(
-    { x: blend(hero.x, chestX), y: blend(hero.y - 105, chestY - CHEST_STAGE.eyeBack), z: blend(level + 155, chestLevel + CHEST_STAGE.eyeUp) },
-    { x: blend(hero.x, chestX), y: blend(hero.y + 22, chestY - CHEST_STAGE.lookBack), z: blend(level, chestLevel + CHEST_STAGE.lookUp) },
+  // A kill shot leans toward where the foe fell and comes in closer (`SlowMotion.push`).
+  // A cutaway (a boss revealed) looks over at it, then back.
+  const shot = s.slow.focus, push = s.calm ? 0 : s.slow.push;
+  const cut = s.cutaway, ck = s.cutawayBlend;
+  const leanX = shot ? hero.x + (shot.x - hero.x) * 0.5 * push : hero.x;
+  const leanY = shot ? hero.y + (shot.y - hero.y) * 0.5 * push : hero.y;
+  const lookX = cut ? leanX + (cut.x - leanX) * ck : leanX;
+  const lookY = cut ? leanY + (cut.y - leanY) * ck : leanY;
+  const closer = 1 - 0.28 * push;
+  const gear = s.showSheet && (s.sheetTab === "hero" || s.sheetTab === "equipment") ? f.gearShot() : null;
+  const cam = gear ? makeCam3D(gear.eye, gear.target, fb.w, fb.h, 50, 5, 380) : makeCam3D(
+    { x: blend(lookX, chestX), y: blend(lookY - 105 * closer, chestY - CHEST_STAGE.eyeBack), z: blend(level + 155 * closer, chestLevel + CHEST_STAGE.eyeUp) },
+    { x: blend(lookX, chestX), y: blend(lookY + 22, chestY - CHEST_STAGE.lookBack), z: blend(level, chestLevel + CHEST_STAGE.lookUp) },
     fb.w, fb.h, 50, 8, 440,
   );
   f.lastCam = cam;
@@ -191,6 +203,8 @@ export function drawCave(f: CaveFrame): void {
     r: 1, g: 0.68, b: 0.38, intensity: 1.05, range: 118, shadow: 1, shadowHole: 3,
   };
   const points = [torch, ...chosen];
+  if (gear) points.push({ x: hero.x + 3, y: hero.y - 4, z: hero.z + 24,
+    r: 0.48, g: 0.69, b: 1, intensity: 0.95, range: 48 });
   // The cube the hero holds up at the chest lights the alcove.
   if (revealing && opening > 0.05) {
     const [cr, cg, cb] = CHEST_STAGE.cube;
@@ -199,9 +213,11 @@ export function drawCave(f: CaveFrame): void {
   }
   points.push(...bosses);
   f.flashes.appendTo(points, fb.gpuOnly ? 16 : 8);
+  appendSkyBoltLights(s, points, fb.gpuOnly ? 16 : 8);
   recordDebugLights(points);
+  const bfl = skyBoltFlash(s) * 0.28;
   fb.setLights({
-    ambientR: 0.20, ambientG: 0.22, ambientB: 0.28,
+    ambientR: 0.20 + bfl * 1.0, ambientG: 0.22 + bfl * 0.9, ambientB: 0.28 + bfl * 0.65,
     groundR: 0.13, groundG: 0.15, groundB: 0.18,
     sunDirX: 0.3, sunDirY: 0.3, sunDirZ: 0.9,
     sunR: 0.09, sunG: 0.10, sunB: 0.14,
@@ -487,8 +503,10 @@ export function drawCave(f: CaveFrame): void {
         rig = buildCaveBossRig(e.caveBoss);
         f.caveBossRigs.set(e.accent, rig);
       }
-      drawCaveBoss(fb, cam, rig, e.caveBoss, e.x, e.y, e.z, -e.yaw + Math.PI, phase, e.caveAttack, titanBrain(e)!.slamRecover, e.hitFlash,
+      const yaw = -e.yaw + Math.PI;
+      const xf = drawCaveBoss(fb, cam, rig, e.caveBoss, e.x, e.y, e.z, yaw, phase, e.caveAttack, titanBrain(e)!.slamRecover, e.hitFlash,
         { ground, time: s.animT, enraged: titanBrain(e)!.enraged, calm: s.calm, dazed: (e.caveDazed ?? 0) > 0 });
+      caveSeen.set(e.id, { kind: e.kind, cave: true, kit: rig, x: e.x, y: e.y, z: e.z, yaw, xf });
       continue;
     }
     if (e.nest) {
@@ -499,38 +517,41 @@ export function drawCave(f: CaveFrame): void {
     const rig = f.rigs.foeRig(e.kind, !!e.cave);
     // Sleepers hold still and sit darker until they stir.
     const asleep = (e.dormant ?? 0) > 0;
-    const { pose, pitch } = foePose(f, e, rig, asleep || s.calm ? e.id : phase, asleep ? 0 : 1, e.hitFlash / 8);
+    const look = evaluateFoe(f, e, rig, { moving: true, asleep });
     const yaw = -e.yaw + Math.PI;
-    const xf = drawMovingRig(e, fb, cam, rig.kit, pose, e.x, e.y, e.z, yaw, e.hitFlash ? 2 : asleep ? 0.75 : 1.2, 1, pitch, 0, foeSquash(f, e));
-    caveSeen.set(e.id, { kind: e.kind, cave: !!e.cave, x: e.x, y: e.y, z: e.z, yaw, xf });
+    const drawZ = FOES[e.kind].climb ? Math.max(e.z, s.surfaceZ(e.x, e.y, e.z)) : e.z;
+    const xf = drawMovingRig(e, fb, cam, rig.kit, look.pose, e.x, e.y, drawZ, yaw, e.hitFlash ? 2 : asleep ? 0.75 : 1.2 * look.glow, 1, look.pitch, 0, look.squash);
+    caveSeen.set(e.id, { kind: e.kind, cave: !!e.cave, x: e.x, y: e.y, z: drawZ, yaw, xf });
   }
   // Cavern kills shatter too, in the crystal breed's colours.
   for (const d of s.deaths) {
     const was = f.liveFoes.get(d.id) ?? caveSeen.get(d.id);
     if (!was?.xf) continue;
     const k = 1.4 / Math.sqrt(FOE_MASS[d.kind]);
-    f.debris.shatter(f.rigs.foeRig(was.kind, was.cave).kit, was.xf, was.x, was.y, was.z, was.yaw, d.kx * k, d.ky * k, 1, DEATH_STYLE[d.kind]);
+    const baseStyle = DEATH_STYLE[d.kind];
+    const style = d.boss ? { ...baseStyle, life: (baseStyle?.life ?? 1) * 6 } : baseStyle;
+    f.debris.shatter(was.kit ?? f.rigs.foeRig(was.kind, was.cave).kit, was.xf, was.x, was.y, was.z, was.yaw, d.kx * k, d.ky * k, 1, style);
+    const flash = FOES[d.kind].look.deathFlash ?? { dz: 10, rgb: [0.55, 0.8, 1.0] as const, power: 1.1, size: 20, radius: 105 };
+    if (!s.calm) f.flashes.add(was.x, was.y, was.z + flash.dz, ...flash.rgb, flash.power, flash.size, flash.radius);
   }
   s.deaths.length = 0;
   f.liveFoes = caveSeen;
   {
-    const { steps } = f.debrisTick.tick(s.animT, s.worldVersion);
-    for (let i = 0; i < steps; i++) f.debris.step((x, y) => s.surfaceZ(x, y));
+    // On `fxT`, so pieces drift by fractions of a tick through slow motion instead of jumping.
+    const { steps } = f.debrisTick.tick(s.fxT, s.worldVersion);
+    for (let left = steps; left > 1e-6; left -= 1) f.debris.step((x, y) => s.surfaceZ(x, y), Math.min(1, left));
     f.debris.draw(fb, cam);
   }
   if (revealing) {
     drawChestPresent(f, cam, chestX, chestY - CHEST_STAGE.heroBack, chestLevel, opening);
   } else {
-    const kit = f.rigs.heroRig(s.heroClass, s.armor, s.weapon);
-    const swing = hero.swingTimer > 0 ? 1 - hero.swingTimer / 12 : -1;
-    const pose = humanoidPose(kit.parts.length, HUMANOID_SLOTS, hero.walkPhase, 1, swing, hero.hurtTimer / 20);
-    const downK = knockdownPose(f, kit, pose);
-    drawMovingRig(hero, fb, cam, kit, pose, hero.x, hero.y, hero.z - 6.5 * downK, -hero.yaw + Math.PI, 1.3, 1, -Math.PI * 0.48 * downK);
+    const look = evaluateHero(f);
+    drawMovingRig(hero, fb, cam, look.kit, look.pose, hero.x + look.lungeX, hero.y + look.lungeY, hero.z + look.zOff, -hero.yaw + Math.PI, 1.3, 1, look.pitch);
     drawHealGlow(f, cam);
     // Hip lantern hung from the belt on the hero's free (right) side: clip, base, cap, and voxel flame.
     const hipX = hero.x + fwdX * 1.2 + rightX * 4.2;
     const hipY = hero.y + fwdY * 1.2 + rightY * 4.2;
-    const hipZ = hero.z + 10.6 - 6.0 * downK;
+    const hipZ = hero.z + 10.6 - 6.0 * look.down;
     fb.drawRibbon(cam, hipX, hipY, hipZ, lanternX, lanternY, lanternZ + 2.0, 0.45, 68, 56, 50, 255);
     fb.drawBox(cam, lanternX - 1.1, lanternY - 1.1, lanternZ - 1.5, lanternX + 1.1, lanternY + 1.1, lanternZ - 0.8, 58, 48, 44);
     fb.drawBox(cam, lanternX - 1.2, lanternY - 1.2, lanternZ + 1.6, lanternX + 1.2, lanternY + 1.2, lanternZ + 2.3, 58, 48, 44);
@@ -540,6 +561,7 @@ export function drawCave(f: CaveFrame): void {
     fb.drawRibbon(cam, p.x - p.vx * 2, p.y - p.vy * 2, p.z - p.vz * 2,
       p.x, p.y, p.z, 2, 130, 239, 223, 235);
   }
+  drawSkyBolts(fb, cam, s);
   for (const p of s.particles) {
     const [r, g, b] = rgb(p.color);
     if (p.kind === "smoke") {
@@ -568,6 +590,7 @@ export function drawCave(f: CaveFrame): void {
     f.blitFB(fb);
     prof?.end("blit");
   }
+  if (s.showSheet) return;
   for (const p of s.pops) {
     const point = f.toScreen2D(cam, p.x, p.y, p.z);
     if (point) f.textC(p.text, point.x, point.y, p.color);
@@ -604,7 +627,8 @@ export function drawCave(f: CaveFrame): void {
   if (s.state === "over") {
     drawGameOver(f);
   } else {
-    f.pill(s.sheetButtonRect(), "EXIT", { fg: "#f4e9ff", border: "#b198c4" });
+    f.pill(s.caveExitButtonRect(), "EXIT", { fg: "#f4e9ff", border: "#b198c4" });
+    f.pill(s.sheetButtonRect(), "HERO", { fg: "#fff2a0", border: "#ffb347" });
     drawActionButton(f);
     f.pill(s.mapButtonRect(), "MAP", { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff" });
     if (s.showMap) {
@@ -690,13 +714,13 @@ export function drawCaveAmbience(f: CaveFrame, cam: Cam3D, cave: NonNullable<Lit
 export function drawChestPresent(f: CaveFrame, cam: Cam3D, x: number, y: number, z: number, lift: number): void {
   const s = f.sim, fb = f.fb;
   const kit = f.rigs.heroRig(s.heroClass, s.armor, s.weapon);
-  const pose = humanoidPose(kit.parts.length, HUMANOID_SLOTS, 0, 0, -1, 0);
+  const pose = humanoidPose(kit.parts.length, kit.slot, 0, 0, -1, 0);
   const raise = -2.9 * lift;
   for (const [slot, roll] of [["armL", 0.32], ["armR", -0.32]] as const) {
-    const part = pose.parts[HUMANOID_SLOTS[slot]];
+    const part = posePart(kit, pose, slot);
     if (part) Object.assign(part, { pitch: raise, roll: roll * lift });
   }
-  const head = pose.parts[HUMANOID_SLOTS.head];
+  const head = posePart(kit, pose, "head");
   if (head) head.pitch = -0.25 * lift;
   drawRig(fb, cam, kit, pose, x, y, z, CHEST_STAGE.faceCamera, 1.3, 1);
   if (lift <= 0.05) return;
@@ -753,10 +777,12 @@ export function drawCaveRewards(f: CaveFrame): void {
     const relic = RELIC_BY_ID[id];
     // An offer already carried shows what level II brings; a carried one, what it does now.
     const tag = pending ? (level === 2 ? "II" : "") : level ? "TO II" : relic.kind === "cursed" ? "CURSED" : "";
-    f.text(fit(`${i + 1}  ${relic.name}`), rect.x + 5, rect.y + 4, relicColor(id));
+    drawRelicIcon(f, id, rect.x + 11, rect.y + Math.round(rect.h / 2));
+    const titleWidth = rect.w - 28 - (tag ? textWidth(tag) + 4 : 0);
+    f.text(PixelPainter.clip(`${i + 1}  ${relic.name}`, Math.floor(titleWidth / ADVANCE)), rect.x + 21, rect.y + 4, relicColor(id));
     if (tag) f.text(tag, rect.x + rect.w - 5 - textWidth(tag), rect.y + 4, level ? "#fff2a0" : "#ff5e8a");
     const line = pending ? relic.lines[level === 2 ? 1 : 0] : relicLine(id, s.relics);
-    f.text(fit(line), rect.x + 5, rect.y + 13, "#c7d4e6");
+    f.text(PixelPainter.clip(line, Math.floor((rect.w - 26) / ADVANCE)), rect.x + 21, rect.y + 13, "#c7d4e6");
   });
 }
 

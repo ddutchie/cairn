@@ -251,22 +251,49 @@ function overlayQuad(x, y, w, h, r, g, b, a) {
 // Weather and small effects WebGL draws over the composite (fb.gpuOverlays: rain and dust streaks, snow,
 // ash, fireflies, ember dots, ground-fog wisps), in game pixels under the HUD. Dots are rectangles,
 // streaks a run of pixel steps, wisps soft quads (negative alpha: the HUD shader fades them radially).
+// They come in framebuffer pixels; the HUD is in screen pixels, and a big screen's framebuffer is
+// capped smaller (ensureFB's budget), so scale them up as canvas-backend.ts does or they cover only
+// the framebuffer's share of the screen.
 function packWeather(fb) {
   const list = fb.gpuOverlays;
   if (!list?.length) return;
+  const sx = surface.W / Math.max(1, fb.w), sy = surface.H / Math.max(1, fb.h);
   for (const o of list) {
     const r = o.r / 255, g = o.g / 255, b = o.b / 255;
     if (o.kind === "dot") {
-      overlayQuad(Math.round(o.x), Math.round(o.y), Math.max(1, Math.round(o.w)), 1, r, g, b, o.a);
+      overlayQuad(Math.round(o.x * sx), Math.round(o.y * sy), Math.max(1, Math.round(o.w * sx)), Math.max(1, Math.round(sy)), r, g, b, o.a);
     } else if (o.kind === "line") {
-      const dx = o.x1 - o.x0, dy = o.y1 - o.y0;
-      const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy)));
-      for (let i = 0; i < steps; i++) {
-        const t = steps === 1 ? 0 : i / (steps - 1);
-        overlayQuad(o.x0 + dx * t - 0.4, o.y0 + dy * t - 0.4, 0.8, 0.8, r, g, b, o.a);
+      const x0 = o.x0 * sx, y0 = o.y0 * sy, dx = o.x1 * sx - x0, dy = o.y1 * sy - y0;
+      const k = Math.max(0.8, 0.8 * sx);
+      const ax = Math.abs(dx), ay = Math.abs(dy);
+      const span = Math.max(ax, ay);
+      if (span === 0) {
+        overlayQuad(x0 - k / 2, y0 - k / 2, k, k, r, g, b, o.a);
+      } else {
+        // Partition the streak along its dominant axis into edge-to-edge tiles of size <= k:
+        // adjacent quads share an exact edge (no gaps) with disjoint interiors (no alpha doubling).
+        const count = Math.ceil((span + k) / k);
+        const tile = (span + k) / count;
+        if (ay >= ax) {
+          const dir = dy > 0 ? 1 : -1;
+          const yStart = y0 - dir * (k / 2);
+          for (let i = 0; i < count; i++) {
+            const u = i / (count - 1);
+            const y = dir > 0 ? yStart + i * tile : yStart - (i + 1) * tile;
+            overlayQuad(x0 + dx * u - k / 2, y, k, tile, r, g, b, o.a);
+          }
+        } else {
+          const dir = dx > 0 ? 1 : -1;
+          const xStart = x0 - dir * (k / 2);
+          for (let i = 0; i < count; i++) {
+            const u = i / (count - 1);
+            const x = dir > 0 ? xStart + i * tile : xStart - (i + 1) * tile;
+            overlayQuad(x, y0 + dy * u - k / 2, tile, k, r, g, b, o.a);
+          }
+        }
       }
     } else if (o.rx > 0.25 && o.ry > 0.25) {
-      overlayQuad(o.x - o.rx, o.y - o.ry, o.rx * 2, o.ry * 2, r, g, b, -o.a);
+      overlayQuad((o.x - o.rx) * sx, (o.y - o.ry) * sy, o.rx * 2 * sx, o.ry * 2 * sy, r, g, b, -o.a);
     }
   }
 }

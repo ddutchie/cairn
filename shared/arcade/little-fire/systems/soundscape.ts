@@ -14,7 +14,7 @@ import { nearbyCaveScenery } from "../cave-scenery";
 import { FOES } from "../foes";
 import type { Enemy } from "../sim";
 import { nextAmbientCall } from "../soundscape";
-import { isGusty, isRainy, isSnowy } from "../weather";
+import { isGusty, isRainy, isSnowy, SNOW_LINE } from "../weather";
 import type { SimCtx } from "./ctx";
 
 /** A weapon reflection goes stale after this many sim ticks without a new measurement (about 350 ms). */
@@ -258,10 +258,12 @@ export class SoundSystem {
     const wind = isGusty(this.ctx.weather) ? 1 : this.ctx.weather === "squall" ? 0.9 : this.ctx.weather === "breeze" ? 0.55 : this.ctx.weather === "snow" ? 0.45 : this.ctx.weather === "mist" ? 0.12 : 0.25;
     // At night the drone sits low on its own and climbs with each foe near; it falls back once they're gone.
     const tension = this.ctx.phase === "night" ? clamp(0.22 + danger * 0.14, 0, 1) : this.ctx.phase === "dusk" ? 0.12 : clamp(danger * 0.1, 0, 0.5);
+    // Above the snow line rain falls as snow, so fade out the rain bed as the hero climbs past it.
+    const rainScale = clamp((SNOW_LINE + 3 - this.ctx.hero.z) / 6, 0, 1);
     return {
       fire: fire.level, firePan: pan(fire), wind, tension, dread,
       river: river.level, riverPan: pan(river),
-      rain: this.ctx.weather === "storm" ? 1 : this.ctx.weather === "squall" ? 0.85 : 0,
+      rain: (this.ctx.weather === "storm" ? 1 : this.ctx.weather === "squall" ? 0.85 : 0) * rainScale,
       night: this.nightInsects,
     };
   }

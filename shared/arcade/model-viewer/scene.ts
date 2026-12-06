@@ -20,6 +20,10 @@ export class ViewerSim {
   zoomK = 1;
   auto = true;
   playing = true;
+  /** The move held on a loop (an index into the preview's moves), or null to play them all. */
+  hold: number | null = null;
+  /** How many moves the current preview names (set by the renderer each frame). */
+  moveCount = 0;
   private drag: { x: number; y: number } | null = null;
   readonly count: number;
   catalogue: CatalogueEntry[] = [];
@@ -69,6 +73,8 @@ export class ViewerSim {
     if (p.y < 26) {
       this.menu = this.menu === (p.x < this.W / 2 ? "game" : "model") ? null : (p.x < this.W / 2 ? "game" : "model");
       this.page = 0;
+    } else if (!this.menu && this.moveCount > 0 && p.y >= this.H - 46 && p.y < this.H - 28) {
+      this.cycleHold(1);
     } else if (!this.menu && p.y >= this.H - 28) {
       if (p.x < this.W / 3) this.auto = !this.auto;
       else if (p.x < this.W * 2 / 3) this.playing = !this.playing;
@@ -92,6 +98,14 @@ export class ViewerSim {
     this.pressed = null;
   }
 
+  /** Step the held move: all → first → … → last → all. */
+  cycleHold(dir: 1 | -1): void {
+    if (!this.moveCount) return;
+    const n = this.moveCount + 1, at = this.hold === null ? 0 : this.hold + 1;
+    const next = (at + dir + n) % n;
+    this.hold = next === 0 ? null : next - 1;
+  }
+
   zoomBy(f: number): void {
     this.zoomK = Math.min(4, Math.max(0.35, this.zoomK * f));
   }
@@ -108,6 +122,10 @@ export class ViewerSim {
       const matches = this.catalogue.map((entry, index) => ({ entry, index })).filter(({ entry }) => entry.game === this.game);
       const at = matches.findIndex(({ index }) => index === this.index);
       this.index = matches[(at + matches.length - 1) % matches.length]?.index ?? (this.index + this.count - 1) % this.count;
+      return true;
+    }
+    if (code === "ArrowUp" || code === "ArrowDown") {
+      this.cycleHold(code === "ArrowDown" ? 1 : -1);
       return true;
     }
     if (code === "Space") {
@@ -154,10 +172,17 @@ export class ViewerRenderer<Img, Frame> extends PixelPainter<Img, Frame> {
     if (s.index !== this.lastIndex) {
       this.lastIndex = s.index;
       this.entryStarted = s.t;
+      s.hold = null;
     }
     const preview = entry.preview;
-    const target = { x: 0, y: preview ? 20 : 0, z: preview ? 8 : mesh.cz };
-    const dist = Math.max(40, (preview ? 210 : Math.max(60, mesh.rad * 3.4)) * s.zoomK);
+    const moves = preview?.moves?.() ?? [];
+    s.moveCount = moves.length;
+    if (s.hold !== null && s.hold >= moves.length) s.hold = null;
+    // A rig preview centres on its rig; a scene preview (a boss attack) keeps the wide shot.
+    const focus = preview?.focus?.();
+    const wide = preview && !focus;
+    const target = { x: 0, y: wide ? 20 : 0, z: wide ? 8 : focus ? focus.z : mesh.cz };
+    const dist = Math.max(40, (wide ? 210 : Math.max(60, (focus?.rad ?? mesh.rad) * 3.4)) * s.zoomK);
     const pitch = preview ? Math.max(0.57, s.pitch) : s.pitch;
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
     const eye = { x: target.x + Math.cos(s.yaw) * dist * cp, y: target.y + Math.sin(s.yaw) * dist * cp, z: target.z + dist * sp };
@@ -181,7 +206,14 @@ export class ViewerRenderer<Img, Frame> extends PixelPainter<Img, Frame> {
     fb.clearSky(10, 14, 24, 30, 40, 58, 0.4);
     let status = "";
     if (preview) {
-      status = preview.draw(fb, cam, s.t - this.entryStarted);
+      let elapsed = s.t - this.entryStarted;
+      if (s.hold !== null) {
+        // Hold one move: loop its span of the timeline.
+        const start = moves.slice(0, s.hold).reduce((n, m) => n + m.ticks, 0);
+        elapsed = start + (elapsed % moves[s.hold].ticks);
+      }
+      status = preview.draw(fb, cam, elapsed);
+      if (moves.length) status = s.hold === null ? `${status}  (TAP TO HOLD)` : `< ${status} >  HELD`;
     } else {
       fb.drawMesh(cam, mesh, 0, 0, 0, 0, 1, 1);
     }
