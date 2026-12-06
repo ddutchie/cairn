@@ -13,7 +13,7 @@ export { drawMap } from "./map-panel";
 export { drawCharacterSheet } from "./sheet-panel";
 
 export type PanelsFrame = Pick<FrameCtx,
-  | "H" | "W" | "band" | "bevelButton" | "bevelPanel" | "circle" | "line" | "pill" | "px" | "rect" | "sim"
+  | "H" | "W" | "band" | "bevelButton" | "bevelPanel" | "caveMapCache" | "circle" | "clip" | "fb" | "line" | "pill" | "px" | "rect" | "sim"
   | "strokeRect" | "text" | "textC" | "tickerText">;
 
 /** Compact bevelled readout chip shared by the Hero and Map panels. */

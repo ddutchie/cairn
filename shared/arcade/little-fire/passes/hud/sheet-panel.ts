@@ -3,6 +3,7 @@
  * Gear fitting room & relics, and Camp status switcher.
  */
 import { ADVANCE, textWidth, wrap } from "../../../pixel/font";
+import { arcadeFx } from "../../../pixel/fx-settings";
 import { clamp } from "../../../pixel/kinds";
 import { INK, PixelPainter } from "../../../pixel/painter";
 import { actForDay, ACTS } from "../../acts";
@@ -12,24 +13,60 @@ import { OATH_BY_ID } from "../../oaths";
 import { MAX_RELICS, RELIC_BY_ID, relicColor } from "../../relics";
 import type { LittleFireSim } from "../../sim";
 import { CLASS_SKILLS, skillTier } from "../../skills";
+import { drawCaveMap } from "../cave/traps-map";
 import { drawEquipmentIcon, drawRelicIcon } from "./gear-icons";
+import { drawMap } from "./map-panel";
 import { drawCharacterFrame, drawStatChip, type PanelsFrame } from "./panels";
 
-/** Character sheet modal (`C` or `HERO` button): live hero stats, gear fitting room, and camp status. */
+/** Unified pause menu / character sheet (`C`, `Y`, or Siri Remote Play/Pause): Hero, Gear, Camp, Map, and Graphics. */
 export function drawCharacterSheet(f: PanelsFrame): void {
   const s = f.sim;
   const spec = HERO_SPECS[s.heroClass];
   const accent = s.cave ? "#a8d7ff" : spec.accent;
   const layout = s.sheetLayout();
+  const hasViewport = s.sheetTab === "hero" || s.sheetTab === "equipment" || s.sheetTab === "camp";
 
-  drawCharacterFrame(f, layout, accent);
-  f.pill(layout.hero, "HERO", { active: s.sheetTab === "hero", border: accent });
-  f.pill(layout.equipment, "GEAR", { active: s.sheetTab === "equipment", border: accent });
-  f.pill(layout.camp, "CAMP", { active: s.sheetTab === "camp", border: accent });
-  f.pill(layout.close, s.controllerMode === "remote" ? "BACK" : s.controllerConnected ? "B CLOSE" : "CLOSE", { border: "#657495" });
+  drawCharacterFrame(f, layout, accent, hasViewport);
+  const tabBorder = (active: boolean) => (active && s.sheetTabFocus ? "#fff2a0" : accent);
+  f.pill(layout.hero, "HERO", { active: s.sheetTab === "hero", border: tabBorder(s.sheetTab === "hero") });
+  f.pill(layout.equipment, "GEAR", { active: s.sheetTab === "equipment", border: tabBorder(s.sheetTab === "equipment") });
+  f.pill(layout.camp, "CAMP", { active: s.sheetTab === "camp", border: tabBorder(s.sheetTab === "camp") });
+  f.pill(layout.map, "MAP", { active: s.sheetTab === "map", border: tabBorder(s.sheetTab === "map") });
+  f.pill(layout.graphics, "GFX", { active: s.sheetTab === "graphics", border: tabBorder(s.sheetTab === "graphics") });
+  f.pill(layout.close, s.controllerMode === "remote" ? "<" : s.controllerConnected ? "B" : "X", { border: "#657495" });
+
   if (s.sheetTab === "equipment") drawEquipment(f, layout);
   else if (s.sheetTab === "camp") drawCampSheet(f);
-  else drawHeroSheet(f, layout);
+  else if (s.sheetTab === "map") {
+    if (s.cave) drawCaveMap(f, s.cave);
+    else drawMap(f, true);
+  } else if (s.sheetTab === "graphics") {
+    drawGraphicsTab(f, layout);
+  } else {
+    drawHeroSheet(f, layout);
+  }
+}
+
+function drawGraphicsTab(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLayout"]>): void {
+  const s = f.sim;
+  const fx = arcadeFx();
+  const { panel, graphicsRows } = layout;
+  for (const row of graphicsRows) {
+    const focused = !s.sheetTabFocus && s.settingsFocus === row.index;
+    const val = row.def.value(fx);
+    const valText = focused ? `< ${val} >` : val;
+    const ty = row.y + Math.floor((row.h - 6) / 2);
+    f.rect(row.x, row.y, row.w, row.h, focused ? "#2a3550" : "#1b2132", focused ? 0.96 : 0.78);
+    if (focused) f.strokeRect(row.x, row.y, row.w, row.h, "#ffb347");
+    f.text(row.def.label, row.x + 6, ty, focused ? "#fff2a0" : "#c7d4e6");
+    f.text(valText, row.x + row.w - 6 - textWidth(valText), ty, focused ? "#8dff9a" : "#9ec4ff");
+  }
+  const hint = s.controllerMode === "remote"
+    ? "SWIPE / RING · OK CHANGE · BACK CLOSE"
+    : s.controllerConnected
+      ? "L-STICK · A CHANGE · LB/RB TABS · B CLOSE"
+      : "ARROWS / CLICK TO CHANGE · TAB TABS · ESC CLOSE";
+  f.textC(hint, panel.x + Math.round(panel.w / 2), panel.y + panel.h - 11, "#8b98bc");
 }
 
 /** The HERO tab: live 3D portrait in the window, scannable stats, class skills, gear summary, and oaths. */

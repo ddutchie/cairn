@@ -5,18 +5,32 @@ import UIKit
 @main
 @MainActor
 final class LittleFireTVAppDelegate: UIResponder, UIApplicationDelegate {
-    var window: UIWindow?
-
     func application(
         _ application: UIApplication,
-        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
-    ) -> Bool {
-        let win = UIWindow(frame: UIScreen.main.bounds)
+        configurationForConnecting connectingSceneSession: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        let config = UISceneConfiguration(name: "Default Configuration", sessionRole: connectingSceneSession.role)
+        config.delegateClass = LittleFireTVSceneDelegate.self
+        return config
+    }
+}
+
+@MainActor
+final class LittleFireTVSceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+
+    func scene(
+        _ scene: UIScene,
+        willConnectTo session: UISceneSession,
+        options connectionOptions: UIScene.ConnectionOptions
+    ) {
+        guard let windowScene = scene as? UIWindowScene else { return }
+        let win = UIWindow(windowScene: windowScene)
         win.backgroundColor = .black
         win.rootViewController = LittleFireTVViewController()
         win.makeKeyAndVisible()
         self.window = win
-        return true
     }
 }
 

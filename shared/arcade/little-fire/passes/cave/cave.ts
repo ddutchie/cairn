@@ -627,13 +627,30 @@ export function drawCave(f: CaveFrame): void {
   if (s.state === "over") {
     drawGameOver(f);
   } else {
-    f.pill(s.caveExitButtonRect(), "EXIT", { fg: "#f4e9ff", border: "#b198c4" });
-    f.pill(s.sheetButtonRect(), "HERO", { fg: "#fff2a0", border: "#ffb347" });
-    drawActionButton(f);
-    f.pill(s.mapButtonRect(), "MAP", { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff" });
+    const kbE = s.controllerMode === "remote" ? "OK" : s.controllerConnected ? "X" : s.inputMode === "pointer" ? "E" : null;
+    if (s.controllerMode === "remote") {
+      const mb = s.mapButtonRect();
+      f.pill({ x: mb.x, y: mb.y, w: 48, h: mb.h }, "PLAY MENU", { active: s.showSheet, fg: "#fff2a0", border: "#ffb347" });
+    } else {
+      f.pill(s.caveExitButtonRect(), "EXIT", { fg: "#f4e9ff", border: "#b198c4" });
+      f.pill(s.sheetButtonRect(), s.controllerMode === "gamepad" ? "Y HERO" : "HERO", { fg: "#fff2a0", border: "#ffb347" });
+      drawActionButton(f);
+      f.pill(s.mapButtonRect(), "MAP", { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff" });
+    }
+    if (s.canDrainCaveLake) {
+      f.bevelButton(s.feedButtonRect(), "DRAIN FLOODED PASSAGE", {
+        shape: "chamfer", bg: "#204664", accent: "#74e8ff", fg: "#fff2a0", keyBadge: kbE, pulse: ((s.t >> 4) & 1) === 1, depth: 3,
+      });
+    } else if (s.nearbyCrackedWall) {
+      f.bevelButton(s.feedButtonRect(), "BREAK CRACKED WALL", {
+        shape: "chamfer", bg: "#5a3820", accent: "#ffb347", fg: "#fff2a0", keyBadge: kbE, depth: 3,
+      });
+    }
     if (s.showMap) {
       drawCaveMap(f, cave);
-      f.pill(s.mapButtonRect(), "MAP", { active: true, fg: "#c7e4ff", border: "#c7e4ff" });
+      if (s.controllerMode !== "remote") {
+        f.pill(s.mapButtonRect(), "MAP", { active: true, fg: "#c7e4ff", border: "#c7e4ff" });
+      }
       return;
     }
 

@@ -84,17 +84,17 @@ describe("class skills", () => {
     expect(next.newSkill).toBe(false);
   });
 
-  it("moves through the sheet's HERO, GEAR and CAMP tabs with Tab", () => {
+  it("moves through the sheet's HERO, GEAR, CAMP, MAP and GFX tabs with Tab", () => {
     const sim = runOn("magic", 1);
     sim.setKey("KeyC", true);
     sim.setKey("KeyC", false);
     const seen: string[] = [];
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 5; i++) {
       seen.push(sim.sheetTab);
       sim.setKey("Tab", true);
       sim.setKey("Tab", false);
     }
-    expect(seen).toEqual(["hero", "equipment", "camp"]);
+    expect(seen).toEqual(["hero", "equipment", "camp", "map", "graphics"]);
     expect(sim.sheetTab).toBe("hero");
   });
 

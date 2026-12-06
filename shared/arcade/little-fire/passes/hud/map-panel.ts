@@ -10,7 +10,7 @@ import { HERO_SPECS } from "../../models";
 import { WORLD_R } from "../../sim";
 import { drawCharacterFrame, drawStatChip, type PanelsFrame } from "./panels";
 
-export function drawMap(f: PanelsFrame): void {
+export function drawMap(f: PanelsFrame, embedded = false): void {
   const s = f.sim;
   const spec = HERO_SPECS[s.heroClass];
   const accent = s.cave ? "#a8d7ff" : spec.accent;
@@ -19,7 +19,7 @@ export function drawMap(f: PanelsFrame): void {
   const wide = equip.x > panel.x + 8;
   const bottomY = panel.y + panel.h - 8;
 
-  drawCharacterFrame(f, layout, accent, false);
+  if (!embedded) drawCharacterFrame(f, layout, accent, false);
 
   // Square inset map viewport: on wide, let the map claim as much of the left side as fits while keeping a crisp right info column.
   const minInfoW = 142;
@@ -49,13 +49,17 @@ export function drawMap(f: PanelsFrame): void {
   const colW = wide ? panel.x + panel.w - 8 - colX : equip.w;
   const fit = (text: string, width = colW - 8) => PixelPainter.clip(text, Math.max(1, Math.floor(width / ADVANCE)));
 
-  // Title sits above the map in both orientations; CLOSE stays anchored top-right.
-  if (wide) {
+  // Title sits above the map in both orientations; CLOSE stays anchored top-right (skipped when embedded in Sheet).
+  if (!embedded) {
+    if (wide) {
+      f.textC("THE FOREST MAP", mapWin.x + mapWin.w / 2, layout.close.y + 8, "#fff2a0");
+    } else {
+      f.text(fit("THE FOREST MAP", layout.close.x - colX - 6), colX + 2, layout.close.y + 8, "#fff2a0");
+    }
+    f.pill(layout.close, s.controllerMode === "remote" ? "BACK" : s.controllerConnected ? "B CLOSE" : "CLOSE", { border: "#657495" });
+  } else if (wide) {
     f.textC("THE FOREST MAP", mapWin.x + mapWin.w / 2, layout.close.y + 8, "#fff2a0");
-  } else {
-    f.text(fit("THE FOREST MAP", layout.close.x - colX - 6), colX + 2, layout.close.y + 8, "#fff2a0");
   }
-  f.pill(layout.close, s.controllerMode === "remote" ? "BACK" : s.controllerConnected ? "B CLOSE" : "CLOSE", { border: "#657495" });
 
   f.rect(mapWin.x, mapWin.y, mapWin.w, mapWin.h, "#0d1610");
   f.strokeRect(mapWin.x - 1, mapWin.y - 1, mapWin.w + 2, mapWin.h + 2, "#36445e");

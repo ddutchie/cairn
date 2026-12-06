@@ -9,8 +9,9 @@ import type { ArmorId, EquipmentId, WeaponId } from "../equipment";
 import type { Fog } from "../fog";
 import { skillTier } from "../skills";
 import type { CampId, RimNomad, WandererCamp } from "../sim";
+import { GRAPHICS_SETTINGS_ROWS } from "./settings";
 
-export const SHEET_TABS = ["hero", "equipment", "camp"] as const;
+export const SHEET_TABS = ["hero", "equipment", "camp", "map", "graphics"] as const;
 export type SheetTab = (typeof SHEET_TABS)[number];
 
 export const GEAR_SLOTS = ["weapon", "armor", "relic0", "relic1", "relic2"] as const;
@@ -54,8 +55,11 @@ export interface SheetCtx {
   gearSlot: GearSlot;
   selectedItem: EquipmentId;
   campSelection: CampId;
+  settingsFocus: number;
+  caveMapPan: number;
   moveTarget: { x: number; y: number } | null;
   equipItem(id: EquipmentId): boolean;
+  stepSettingsRow(index: number, dir: 1 | -1): void;
   cancel(): void;
   clearMovementInput(): void;
   toggleCaveMap(): void;
@@ -63,6 +67,9 @@ export interface SheetCtx {
 }
 
 export class SheetSystem {
+  /** True when D-pad / Siri Remote focus sits on the top tab bar (Left/Right switches tabs). */
+  tabFocus = false;
+
   constructor(private readonly ctx: SheetCtx) {}
 
   sheetLayout() {
@@ -78,8 +85,8 @@ export class SheetSystem {
     // On the expanded display the portrait may meet the fold, while every button stays to its right.
     const controlsX = wide ? Math.max(x + Math.floor(w / 2), Math.ceil(s.W / 2)) + 8 : x + 8;
     const controlsW = x + w - 8 - controlsX;
-    const tabGap = 3;
-    const tabW = Math.floor((controlsW - tabGap * 3) / 4);
+    const tabGap = 2;
+    const tabW = Math.floor((controlsW - tabGap * 5) / 6);
     const tab = (i: number) => ({ x: controlsX + i * (tabW + tabGap), y: y + 8, w: tabW, h: 21 });
     const rowH = h >= 274 ? 23 : h >= 222 ? 19 : 15;
     const gearHeight = 25 + 3 * (rowH + 3) + 5 + 36;
@@ -98,8 +105,21 @@ export class SheetSystem {
     const row = (i: number) => ({ x: controlsX, y: rowsY + i * (rowH + 3), w: controlsW, h: rowH });
     const items = this.gearChoices.map((id, i) => ({ id, ...row(i) }));
     const relicRows = (["relic0", "relic1", "relic2"] as const).map((id, i) => ({ id, ...row(i) }));
-    return { panel, window, slots, items, relicRows, equip, detailY,
-      hero: tab(0), equipment: tab(1), camp: tab(2), close: tab(3) };
+    const gfxTop = y + 36;
+    const gfxAvailH = h - 54;
+    const gfxRowH = Math.max(12, Math.min(18, Math.floor((gfxAvailH - (GRAPHICS_SETTINGS_ROWS.length - 1) * 2) / GRAPHICS_SETTINGS_ROWS.length)));
+    const gfxW = wide ? Math.min(260, w - 16) : w - 16;
+    const gfxX = x + Math.floor((w - gfxW) / 2);
+    const graphicsRows = GRAPHICS_SETTINGS_ROWS.map((def, index) => ({
+      def,
+      index,
+      x: gfxX,
+      y: gfxTop + index * (gfxRowH + 2),
+      w: gfxW,
+      h: gfxRowH,
+    }));
+    return { panel, window, slots, items, relicRows, graphicsRows, equip, detailY,
+      hero: tab(0), equipment: tab(1), camp: tab(2), map: tab(3), graphics: tab(4), close: tab(5) };
   }
 
   get campSites(): CampSite[] {
@@ -163,21 +183,26 @@ export class SheetSystem {
     this.ctx.events.push("select");
   }
 
-  toggle(): void {
+  toggle(initialTab?: SheetTab): void {
     const s = this.ctx;
     s.showSheet = !s.showSheet;
     if (s.showSheet) {
+      this.tabFocus = false;
       s.campSelection = "hearth";
-      // A skill come with the act opens the sheet on it, tagged NEW for this look.
-      s.sheetFresh = s.newSkill ? skillTier(s.day) : 0;
-      if (s.sheetFresh) {
-        s.sheetTab = "hero";
-        if (this.heroSkillCardFits(s.sheetFresh)) s.skillsSeen = s.sheetFresh;
-      } else if (s.newWeapon) {
-        s.sheetTab = "equipment";
-        s.gearSlot = "weapon";
-        s.selectedItem = "forge";
-        s.weaponSeen = true;
+      if (initialTab) {
+        s.sheetTab = initialTab;
+      } else {
+        // A skill come with the act opens the sheet on it, tagged NEW for this look.
+        s.sheetFresh = s.newSkill ? skillTier(s.day) : 0;
+        if (s.sheetFresh) {
+          s.sheetTab = "hero";
+          if (this.heroSkillCardFits(s.sheetFresh)) s.skillsSeen = s.sheetFresh;
+        } else if (s.newWeapon) {
+          s.sheetTab = "equipment";
+          s.gearSlot = "weapon";
+          s.selectedItem = "forge";
+          s.weaponSeen = true;
+        }
       }
       s.showMap = false;
       s.clearMovementInput();
@@ -206,11 +231,26 @@ export class SheetSystem {
       this.toggle();
     } else if (inRect(layout.hero, x, y)) {
       s.sheetTab = "hero";
+      this.tabFocus = false;
     } else if (inRect(layout.equipment, x, y)) {
       s.sheetTab = "equipment";
+      this.tabFocus = false;
       if (s.hasForgedWeapon) s.weaponSeen = true;
     } else if (inRect(layout.camp, x, y)) {
       s.sheetTab = "camp";
+      this.tabFocus = false;
+    } else if (inRect(layout.map, x, y)) {
+      s.sheetTab = "map";
+      this.tabFocus = false;
+    } else if (inRect(layout.graphics, x, y)) {
+      s.sheetTab = "graphics";
+      this.tabFocus = false;
+    } else if (s.sheetTab === "graphics") {
+      const row = layout.graphicsRows.find((r) => inRect(r, x, y));
+      if (row) {
+        s.settingsFocus = row.index;
+        s.stepSettingsRow(row.index, 1);
+      }
     } else if (s.sheetTab === "camp") {
       const card = this.campLayout().cards.find(rect => inRect(rect, x, y));
       if (card && card.site.id !== s.campSelection) {
@@ -231,6 +271,13 @@ export class SheetSystem {
     }
   }
 
+  private switchTab(dir: 1 | -1): void {
+    const s = this.ctx;
+    s.sheetTab = SHEET_TABS[(SHEET_TABS.indexOf(s.sheetTab) + dir + SHEET_TABS.length) % SHEET_TABS.length];
+    if (s.sheetTab === "equipment" && s.hasForgedWeapon) s.weaponSeen = true;
+    s.events.push("select");
+  }
+
   onKey(code: string, isDown: boolean): boolean {
     if (!isDown) return true;
     const s = this.ctx;
@@ -239,8 +286,8 @@ export class SheetSystem {
       return true;
     }
     if (code === "Tab") {
-      s.sheetTab = SHEET_TABS[(SHEET_TABS.indexOf(s.sheetTab) + 1) % SHEET_TABS.length];
-      if (s.sheetTab === "equipment" && s.hasForgedWeapon) s.weaponSeen = true;
+      this.tabFocus = false;
+      this.switchTab(1);
       return true;
     }
     if (code === "KeyM") {
@@ -249,11 +296,57 @@ export class SheetSystem {
       else s.cycleMap();
       return true;
     }
+    if (code === "KeyG") {
+      if (s.sheetTab === "graphics") this.toggle();
+      else {
+        s.sheetTab = "graphics";
+        this.tabFocus = false;
+        s.events.push("select");
+      }
+      return true;
+    }
+    // Tab bar navigation (lets Siri Remote / D-pad switch all 5 tabs without shoulder buttons).
+    if (s.sheetTab === "hero" || s.sheetTab === "map") {
+      if (code === "ArrowLeft" || code === "KeyA") { this.switchTab(-1); return true; }
+      if (code === "ArrowRight" || code === "KeyD") { this.switchTab(1); return true; }
+      if (s.sheetTab === "map" && s.cave) {
+        if (code === "ArrowUp" || code === "KeyW") { s.caveMapPan += 24; return true; }
+        if (code === "ArrowDown" || code === "KeyS") { s.caveMapPan -= 24; return true; }
+      }
+    }
+    if (this.tabFocus) {
+      if (code === "ArrowLeft" || code === "KeyA") { this.switchTab(-1); return true; }
+      if (code === "ArrowRight" || code === "KeyD") { this.switchTab(1); return true; }
+      if (code === "ArrowDown" || code === "KeyS" || code === "Enter" || code === "Space") {
+        this.tabFocus = false;
+        s.events.push("select");
+        return true;
+      }
+      return true;
+    }
+    if (s.sheetTab === "graphics") {
+      const n = GRAPHICS_SETTINGS_ROWS.length;
+      if (code === "ArrowUp" || code === "KeyW") {
+        if (s.settingsFocus === 0) { this.tabFocus = true; s.events.push("select"); return true; }
+        s.settingsFocus = (s.settingsFocus - 1 + n) % n;
+        s.events.push("select");
+        return true;
+      }
+      if (code === "ArrowDown" || code === "KeyS") {
+        s.settingsFocus = (s.settingsFocus + 1) % n;
+        s.events.push("select");
+        return true;
+      }
+      if (code === "ArrowLeft" || code === "KeyA") { s.stepSettingsRow(s.settingsFocus, -1); return true; }
+      if (code === "ArrowRight" || code === "KeyD" || code === "Space" || code === "Enter") { s.stepSettingsRow(s.settingsFocus, 1); return true; }
+      return true;
+    }
     if (s.sheetTab === "camp" && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(code)) {
       const sites = this.campSites;
-      const current = sites.findIndex(site => site.id === s.campSelection);
+      const current = Math.max(0, sites.findIndex(site => site.id === s.campSelection));
+      if (code === "ArrowUp" && current < 2) { this.tabFocus = true; s.events.push("select"); return true; }
       const step = code === "ArrowLeft" ? -1 : code === "ArrowRight" ? 1 : code === "ArrowUp" ? -2 : 2;
-      s.campSelection = sites[(Math.max(0, current) + step + sites.length) % sites.length].id;
+      s.campSelection = sites[(current + step + sites.length) % sites.length].id;
       s.events.push("select");
       return true;
     }
@@ -269,11 +362,14 @@ export class SheetSystem {
         const items = this.gearChoices;
         const direction = code === "ArrowUp" ? -1 : 1;
         if (items.length) {
-          const next = items.indexOf(this.gearChoice) + direction;
+          const curIdx = items.indexOf(this.gearChoice);
+          if (code === "ArrowUp" && curIdx <= 0) { this.tabFocus = true; s.events.push("select"); return true; }
+          const next = curIdx + direction;
           s.selectedItem = items[(next + items.length) % items.length];
         } else {
-          const next = GEAR_SLOTS.indexOf(s.gearSlot) - 2 + direction;
-          this.selectGearSlot(GEAR_SLOTS[2 + (next + 3) % 3]);
+          const idx = GEAR_SLOTS.indexOf(s.gearSlot) - 2;
+          if (code === "ArrowUp" && idx <= 0) { this.tabFocus = true; s.events.push("select"); return true; }
+          this.selectGearSlot(GEAR_SLOTS[2 + (idx + direction + 3) % 3]);
         }
         return true;
       }

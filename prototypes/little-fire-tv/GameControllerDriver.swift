@@ -24,7 +24,6 @@ final class GameControllerDriver {
     }
     private var rtDown = false
     private var ltDown = false
-    private var remoteMenuHoldTask: Task<Void, Never>?
 
     init(
         onKey: @escaping (String, Bool) -> Void,
@@ -67,8 +66,6 @@ final class GameControllerDriver {
     }
 
     func stop() {
-        remoteMenuHoldTask?.cancel()
-        remoteMenuHoldTask = nil
         GCController.stopWirelessControllerDiscovery()
         for obs in observers { NotificationCenter.default.removeObserver(obs) }
         observers.removeAll()
@@ -163,11 +160,11 @@ final class GameControllerDriver {
         }
     }
 
-    /// Apple TV Siri Remote (`GCMicroGamepad`) mapping:
+    /// Apple TV Siri Remote (`GCMicroGamepad`) 1-button mapping:
     /// - Touch surface / Clickpad ring: 360° analog movement (+ menu navigation)
-    /// - Clickpad Center (`buttonA`): Attack / Chop / Confirm
-    /// - Play / Pause (`buttonX`): Interact (Feed fire, Trade, Enter cave, Place torch)
-    /// - Back / Menu (`buttonMenu`): Back / Close on press; hold 0.45s to open Hero Sheet (or Graphics on title)
+    /// - Clickpad Center (`buttonA`): Context-aware Play Action (Feed fire, Trade, Cave, Drain, Break, Pry, Confirm, or Swing)
+    /// - Play / Pause (`buttonX`): Pause & open Unified Menu (HERO · GEAR · CAMP · MAP · GFX; or Graphics on Title)
+    /// - Back / Menu (`buttonMenu`): Back / Close panel
     private func attachMicro(_ controller: GCController, _ mg: GCMicroGamepad) {
         activeController = controller
         activeIsExtended = false
@@ -184,33 +181,15 @@ final class GameControllerDriver {
             Task { @MainActor in self?.onKey("Space", pressed) }
         }
         mg.buttonX.pressedChangedHandler = { [weak self] _, _, pressed in
-            Task { @MainActor in self?.onKey("KeyE", pressed) }
+            Task { @MainActor in self?.onKey("KeyC", pressed) }
         }
         mg.buttonMenu.pressedChangedHandler = { [weak self] _, _, pressed in
-            Task { @MainActor in
-                guard let self else { return }
-                if pressed {
-                    self.onKey("Escape", true)
-                    self.remoteMenuHoldTask?.cancel()
-                    self.remoteMenuHoldTask = Task { @MainActor [weak self] in
-                        try? await Task.sleep(nanoseconds: 450_000_000)
-                        guard !Task.isCancelled, let self else { return }
-                        self.onKey("KeyC", true)
-                        self.onKey("KeyC", false)
-                    }
-                } else {
-                    self.remoteMenuHoldTask?.cancel()
-                    self.remoteMenuHoldTask = nil
-                    self.onKey("Escape", false)
-                }
-            }
+            Task { @MainActor in self?.onKey("Escape", pressed) }
         }
     }
 
     private func detach(_ controller: GCController) {
         if activeController === controller {
-            remoteMenuHoldTask?.cancel()
-            remoteMenuHoldTask = nil
             activeController = nil
             activeIsExtended = false
             onStick(0, 0)

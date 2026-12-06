@@ -1248,7 +1248,8 @@ export class LittleFireSim implements RendererPort {
     this.events.push("panel");
   }
 
-  private toggleSheet(): void { this.sheetSystem.toggle(); }
+  get sheetTabFocus() { return this.sheetSystem.tabFocus; }
+  private toggleSheet(initialTab?: SheetTab): void { this.sheetSystem.toggle(initialTab); }
   private onSheetDown(x: number, y: number): void { this.sheetSystem.onDown(x, y); }
   private onSheetKey(code: string, isDown: boolean): boolean { return this.sheetSystem.onKey(code, isDown); }
 
@@ -1722,8 +1723,11 @@ export class LittleFireSim implements RendererPort {
       get gearSlot() { return sim.gearSlot; }, set gearSlot(v) { sim.gearSlot = v; },
       get selectedItem() { return sim.selectedItem; }, set selectedItem(v) { sim.selectedItem = v; },
       get campSelection() { return sim.campSelection; }, set campSelection(v) { sim.campSelection = v; },
+      get settingsFocus() { return sim.settingsFocus; }, set settingsFocus(v) { sim.settingsFocus = v; },
+      get caveMapPan() { return sim.caveMapPan; }, set caveMapPan(v) { sim.caveMapPan = v; },
       get moveTarget() { return sim.moveTarget; }, set moveTarget(v) { sim.moveTarget = v; },
       equipItem: (id) => sim.equipItem(id),
+      stepSettingsRow: (index, dir) => sim.settingsSystem.stepRow(index, dir),
       cancel: () => sim.cancel(),
       clearMovementInput: () => sim.clearMovementInput(),
       toggleCaveMap: () => sim.caveMode.toggleCaveMap(),
@@ -2873,12 +2877,18 @@ export class LittleFireSim implements RendererPort {
     }
     if (this.showSettings) return this.settingsSystem.onKey(code, isDown);
     if (isDown && code === "KeyG" && (this.state === "title" || this.state === "play")) {
-      this.toggleSettings();
+      if (this.state === "play" && !this.showSheet) {
+        this.toggleSheet("graphics");
+      } else if (this.state === "play" && this.showSheet) {
+        return this.onSheetKey(code, isDown);
+      } else {
+        this.toggleSettings();
+      }
       return true;
     }
     if (this.state === "title") {
       if (!isDown) return false;
-      if (code === "KeyM") {
+      if (code === "KeyM" || (code === "KeyC" && this.controllerMode === "remote")) {
         this.toggleSettings();
         return true;
       }
@@ -2975,6 +2985,13 @@ export class LittleFireSim implements RendererPort {
         return true;
       }
       if (isDown && code === "Escape") { this.retreatFromCave(); return true; }
+      if (isDown && (code === "KeyE" || code === "KeyF")) {
+        if (this.canDrainCaveLake || this.nearbyCrackedWall) {
+          this.performAction();
+          return true;
+        }
+        return true;
+      }
       if (code === "Space") {
         if (isDown) this.performAction();
         return true;
@@ -3068,35 +3085,12 @@ export class LittleFireSim implements RendererPort {
     }
 
     if (isDown && (code === "KeyE" || code === "KeyF")) {
-      if (this.enterCave()) return true;
-      if (this.nearbyEdgeEvent) {
-        this.claimEdgeEvent(this.nearbyEdgeEvent);
-        return true;
-      }
-      if (this.nearbyRimNomad) {
-        this.openNomadTrade(this.nearbyRimNomad);
-        return true;
-      }
-      if (this.nearbyNpc) {
-        this.openNpcTrade(this.nearbyNpc);
-        return true;
-      }
-      if (this.buildWindbreak()) return true;
-      if (this.canFeedFire) {
-        this.feedFire();
-        return true;
-      }
-      if (this.readRunestone()) return true;
-      if (this.canPlaceTorch) {
-        this.placeTorch();
-        return true;
-      }
-      if (this.nearbyCozyPenguin) {
-        this.enterCozyMode(this.nearbyCozyPenguin);
-        return true;
-      }
+      if (this.performContextualInteract()) return true;
     }
     if (isDown && (code === "Space" || code === "Enter" || code === "KeyJ")) {
+      // On the Apple TV Siri Remote (1-button mode), Clickpad Center triggers any nearby
+      // contextual interactable first, and otherwise falls back to a manual swing.
+      if (this.controllerMode === "remote" && this.performContextualInteract()) return true;
       this.performAction();
       return true;
     }
@@ -3108,6 +3102,42 @@ export class LittleFireSim implements RendererPort {
       } else {
         this.keys.delete(code);
       }
+      return true;
+    }
+    return false;
+  }
+
+  /** Trigger the highest-priority nearby contextual interaction (cave, event, trade, fire, beam, torch, etc.). */
+  private performContextualInteract(): boolean {
+    if (this.enterCave()) return true;
+    if (this.nearbyEdgeEvent) {
+      this.claimEdgeEvent(this.nearbyEdgeEvent);
+      return true;
+    }
+    if (this.nearbyRimNomad) {
+      this.openNomadTrade(this.nearbyRimNomad);
+      return true;
+    }
+    if (this.nearbyNpc) {
+      this.openNpcTrade(this.nearbyNpc);
+      return true;
+    }
+    if (this.buildWindbreak()) return true;
+    if (this.canFeedFire) {
+      this.feedFire();
+      return true;
+    }
+    if (this.readRunestone()) return true;
+    if (this.nearbyBeam) {
+      this.performAction();
+      return true;
+    }
+    if (this.canPlaceTorch) {
+      this.placeTorch();
+      return true;
+    }
+    if (this.nearbyCozyPenguin) {
+      this.enterCozyMode(this.nearbyCozyPenguin);
       return true;
     }
     return false;

@@ -39,9 +39,11 @@ final class SoundEngine {
 
     private func setupEngine() {
         #if os(tvOS) || os(iOS)
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.ambient, options: [.mixWithOthers])
-        try? session.setActive(true)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let session = AVAudioSession.sharedInstance()
+            try? session.setCategory(.ambient, options: [.mixWithOthers])
+            try? session.setActive(true)
+        }
         #endif
 
         engine.attach(sfxMixer)
