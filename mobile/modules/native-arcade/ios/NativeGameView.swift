@@ -524,8 +524,8 @@ final class NativeGameView: PlatformView {
         }
         #if os(tvOS)
         // See lockTVResolution (self isn't available before super.init).
-        if !rt && !Self.crispForced { crisp = 2; upscaleOn = Self.tvUpscale; taaOn = true }
-        print("Apple TV \(Self.tvModel): ray tracing \(rt ? "on" : "off"), \(rt ? "quality from settings" : Self.tvUpscale ? "Crisp 2× via TAAU" : "Crisp 2× native")")
+        if !Self.crispForced { crisp = rt ? 4 : 2; upscaleOn = rt || Self.tvUpscale; taaOn = true }
+        print("Apple TV \(Self.tvModel): ray tracing \(rt ? "on" : "off"), \(rt ? "Crisp 4× via TAAU, quality from settings" : Self.tvUpscale ? "Crisp 2× via TAAU" : "Crisp 2× native")")
         #endif
         let args = ProcessInfo.processInfo.arguments
         gpuTimers = args.contains("--gpu-timers") || args.contains("--bench-cave") ? NativeGPUTimers(device: device, slots: 3) : nil
@@ -2324,9 +2324,10 @@ final class NativeGameView: PlatformView {
     /// held here. `--crisp N` / `--taau` still override, for benches.
     private func lockTVResolution() {
         #if os(tvOS)
-        guard rayScene == nil, !Self.crispForced else { return }
-        crisp = 2
-        upscaleOn = Self.tvUpscale
+        guard !Self.crispForced else { return }
+        // Ray-traced boxes (A19): Crisp 4× through TAAU. Without RT: Crisp 2× (tvUpscale).
+        crisp = rayScene != nil ? 4 : 2
+        upscaleOn = rayScene != nil || Self.tvUpscale
         taaOn = true
         #endif
     }
