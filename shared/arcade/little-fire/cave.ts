@@ -28,8 +28,8 @@ export const CRYPT_FROM = 4;
 export type CaveLamp = { x: number; y: number; z: number; tint?: "violet" | "blue" };
 
 /** Tile columns and rows stay well inside ±2048 (a cavern is ~100 tiles wide, ~900 long). */
-const KEY_SPAN = 4096;
-const KEY_BIAS = 2048;
+export const KEY_SPAN = 4096;
+export const KEY_BIAS = 2048;
 
 /** Numeric tile key: no string allocation on the per-frame collision and render paths. */
 export function caveTileKey(x: number, y: number): number {

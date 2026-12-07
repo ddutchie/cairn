@@ -1,4 +1,4 @@
-import { CAVE_TILE, caveCellKey } from "./cave";
+import { CAVE_TILE, KEY_BIAS, KEY_SPAN, caveCellKey } from "./cave";
 import { CAVE_STEP } from "./cave-relief";
 
 type Cell = { x: number; y: number; z: number };
@@ -67,6 +67,112 @@ function diagonalOk(floor: Floor, decks: Decks, here: Cell, to: Cell, column: nu
 const NEIGHBOURS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const;
 
 /**
+ * A cave level's floor and decks as flat arrays over their bounding box, so a
+ * flood reads tiles by index instead of through maps. Built once per floor:
+ * tiles are only added while a cave is generated (cells' heights are read
+ * live, so a drained lake still counts).
+ */
+class FlowGrid {
+  minC = Infinity; minR = Infinity; w = 0; h = 0;
+  floor: (Cell | undefined)[] = [];
+  decks: (Cell | undefined)[] = [];
+
+  constructor(floorMap: Floor, deckMap: Decks, readonly floorSize = floorMap.size, readonly deckSize = deckMap.size) {
+    let maxC = -Infinity, maxR = -Infinity;
+    for (const map of [floorMap, deckMap]) {
+      for (const key of map.keys()) {
+        const c = key % KEY_SPAN - KEY_BIAS, r = Math.floor(key / KEY_SPAN) - KEY_BIAS;
+        if (c < this.minC) this.minC = c;
+        if (c > maxC) maxC = c;
+        if (r < this.minR) this.minR = r;
+        if (r > maxR) maxR = r;
+      }
+    }
+    if (maxC < this.minC) return;
+    // A ring of empty tiles round the edge, so neighbours never fall off the arrays.
+    this.minC--; this.minR--;
+    this.w = maxC - this.minC + 2;
+    this.h = maxR - this.minR + 2;
+    this.floor = new Array(this.w * this.h);
+    this.decks = new Array(this.w * this.h);
+    for (const [key, cell] of floorMap) this.floor[this.index(key)] = cell;
+    for (const [key, cell] of deckMap) this.decks[this.index(key)] = cell;
+  }
+
+  index(key: number): number {
+    return (Math.floor(key / KEY_SPAN) - KEY_BIAS - this.minR) * this.w + (key % KEY_SPAN - KEY_BIAS - this.minC);
+  }
+
+  /** The tile index of a key, or -1 off the grid. */
+  indexOf(key: number): number {
+    const c = key % KEY_SPAN - KEY_BIAS - this.minC, r = Math.floor(key / KEY_SPAN) - KEY_BIAS - this.minR;
+    return c < 0 || r < 0 || c >= this.w || r >= this.h ? -1 : r * this.w + c;
+  }
+
+  keyOf(index: number): number {
+    return caveCellKey(index % this.w + this.minC, Math.floor(index / this.w) + this.minR);
+  }
+
+  /** The surface at tile `t` a walker at height `z` steps onto, as `stepsTo` picks it. */
+  stepOk(t: number, z: number, maxStep: number): boolean {
+    const deck = this.decks[t];
+    const cell = deck && z >= deck.z - CAVE_STEP ? deck : this.floor[t];
+    return !!cell && Math.abs(cell.z - z) <= maxStep;
+  }
+}
+
+const grids = new WeakMap<Floor, WeakMap<Decks, FlowGrid>>();
+
+function flowGrid(floor: Floor, decks: Decks): FlowGrid {
+  let byDecks = grids.get(floor);
+  if (!byDecks) grids.set(floor, byDecks = new WeakMap());
+  let grid = byDecks.get(decks);
+  if (!grid || grid.floorSize !== floor.size || grid.deckSize !== decks.size) byDecks.set(decks, grid = new FlowGrid(floor, decks));
+  return grid;
+}
+
+/**
+ * A field's distances, read like a map keyed as the floor is (`+ DECK_NODE` for
+ * a deck node). Backed by the flood's flat arrays; stamped, so a new flood
+ * never has to clear them.
+ */
+class FlowDist {
+  grid: FlowGrid | null = null;
+  stamp = 0;
+  seen = new Uint32Array(0);
+  value = new Int32Array(0);
+  /** Visited node indices, in flood order. */
+  order: number[] = [];
+
+  private node(key: number): number {
+    const grid = this.grid;
+    if (!grid) return -1;
+    const deck = key >= DECK_NODE;
+    const t = grid.indexOf(deck ? key - DECK_NODE : key);
+    return t < 0 ? -1 : deck ? t + grid.w * grid.h : t;
+  }
+
+  get size(): number { return this.order.length; }
+
+  get(key: number): number | undefined {
+    const n = this.node(key);
+    return n >= 0 && this.seen[n] === this.stamp ? this.value[n] : undefined;
+  }
+
+  has(key: number): boolean { return this.get(key) !== undefined; }
+
+  *keys(): IterableIterator<number> {
+    const grid = this.grid!, tiles = grid.w * grid.h;
+    for (const n of this.order) yield n >= tiles ? grid.keyOf(n - tiles) + DECK_NODE : grid.keyOf(n);
+  }
+
+  clear(): void {
+    this.stamp++;
+    this.order.length = 0;
+  }
+}
+
+/**
  * Breadth-first step distances (in tiles) from a goal over the tread graph,
  * out to `radius` tiles. `open(column, row)` vetoes tiles a walker can't use
  * (closed gates, the flooded crossing). Diagonals need both orthogonal tiles
@@ -74,7 +180,7 @@ const NEIGHBOURS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], 
  * the floor, and the deck, which joins the graph only at its own height.
  */
 export class CaveFlow {
-  readonly dist = new Map<number, number>();
+  readonly dist = new FlowDist();
   goalKey = -1;
 
   /** Tallest step a walker of this field takes; `Infinity` for a climber that scales cliffs. */
@@ -83,12 +189,15 @@ export class CaveFlow {
   // What `stepsTo` found: up to two nodes, the floor first, then the deck.
   private readonly stepKeys = [0, 0];
   private readonly stepCells: Cell[] = [ORIGIN, ORIGIN];
+  // `open` per tile, asked once a flood: 1 open, 2 shut, stamped like the distances.
+  private openSeen = new Uint32Array(0);
+  private openValue = new Uint8Array(0);
+  private queue = new Int32Array(0);
 
   /**
    * The floor or deck nodes at a tile a walker standing on `from` can step
-   * onto, written to `stepKeys`/`stepCells`; returns how many. Filled in place
-   * rather than yielded: `build` runs this for every neighbour of thousands of
-   * tiles, and a generator allocated on each call.
+   * onto, written to `stepKeys`/`stepCells`; returns how many. Used by `next`;
+   * the flood reads the grid directly.
    */
   private stepsTo(floor: Floor, decks: Decks, from: Cell, column: number, row: number): number {
     let n = 0;
@@ -120,29 +229,64 @@ export class CaveFlow {
     const tileKey = caveCellKey(gc, gr);
     const goal = caveSurfaceAt(floor, decks, tileKey, goalZ);
     this.goalKey = goal && goal === decks.get(tileKey) ? tileKey + DECK_NODE : tileKey;
+    const grid = flowGrid(floor, decks);
+    dist.grid = grid;
     if (!goal) return;
-    const queueC = [gc], queueR = [gr], queueCell = [goal], queueKey = [this.goalKey];
-    dist.set(this.goalKey, 0);
-    const fromC = from ? Math.floor(from.x / CAVE_TILE) : NaN, fromR = from ? Math.floor(from.y / CAVE_TILE) : NaN;
-    for (let i = 0; i < queueC.length; i++) {
-      const c = queueC[i], r = queueR[i], cell = queueCell[i];
-      const d = dist.get(queueKey[i])!;
+    const w = grid.w, tiles = w * grid.h, nodes = tiles * 2;
+    if (dist.seen.length < nodes) {
+      dist.seen = new Uint32Array(nodes);
+      dist.value = new Int32Array(nodes);
+      this.queue = new Int32Array(nodes);
+    }
+    if (this.openSeen.length < tiles) {
+      this.openSeen = new Uint32Array(tiles);
+      this.openValue = new Uint8Array(tiles);
+    }
+    const stamp = dist.stamp, seen = dist.seen, value = dist.value, order = dist.order, queue = this.queue;
+    const openSeen = this.openSeen, openValue = this.openValue;
+    const minC = grid.minC, minR = grid.minR, floorCells = grid.floor, deckCells = grid.decks, maxStep = this.maxStep;
+    const deckStep = Math.min(maxStep, CAVE_STEP);
+    const isOpen = (t: number): boolean => {
+      if (openSeen[t] !== stamp) {
+        openSeen[t] = stamp;
+        openValue[t] = open(t % w + minC, Math.floor(t / w) + minR) ? 1 : 2;
+      }
+      return openValue[t] === 1;
+    };
+    const start = grid.index(tileKey) + (this.goalKey >= DECK_NODE ? tiles : 0);
+    seen[start] = stamp;
+    value[start] = 0;
+    order.push(start);
+    queue[0] = start;
+    let tail = 1;
+    const fromT = from ? grid.indexOf(caveCellKey(Math.floor(from.x / CAVE_TILE), Math.floor(from.y / CAVE_TILE))) : -2;
+    for (let i = 0; i < tail; i++) {
+      const node = queue[i];
+      const d = value[node];
       if (d >= radius) continue;
+      const t = node >= tiles ? node - tiles : node;
+      const here = node >= tiles ? deckCells[t]! : floorCells[t]!;
+      const hz = here.z;
       for (let n = 0; n < NEIGHBOURS.length; n++) {
         const dc = NEIGHBOURS[n][0], dr = NEIGHBOURS[n][1];
-        const nc = c + dc, nr = r + dr;
-        if (!open(nc, nr)) continue;
-        const found = this.stepsTo(floor, decks, cell, nc, nr);
-        for (let k = 0; k < found; k++) {
-          const key = this.stepKeys[k], next = this.stepCells[k];
-          if (dist.has(key)) continue;
-          if (dc && dr && (!diagonalOk(floor, decks, cell, next, c, r, dc, dr, this.maxStep) || !open(nc, r) || !open(c, nr))) continue;
-          dist.set(key, d + 1);
-          if (nc === fromC && nr === fromR) radius = Math.min(radius, d + 1 + from!.slack);
-          queueC.push(nc);
-          queueR.push(nr);
-          queueCell.push(next);
-          queueKey.push(key);
+        const nt = t + dr * w + dc;
+        if (nt < 0 || nt >= tiles || !isOpen(nt)) continue;
+        for (let k = 0; k < 2; k++) {
+          const next = k === 0 ? floorCells[nt] : deckCells[nt];
+          if (!next || Math.abs(next.z - hz) > (k === 0 ? maxStep : deckStep)) continue;
+          const nn = k === 0 ? nt : nt + tiles;
+          if (seen[nn] === stamp) continue;
+          if (dc && dr) {
+            // Both tiles the step squeezes between: open, and one tread from each end.
+            const a = t + dc, b = t + dr * w;
+            if (!isOpen(a) || !isOpen(b) || !grid.stepOk(a, hz, maxStep) || !grid.stepOk(b, hz, maxStep)
+              || !grid.stepOk(a, next.z, maxStep) || !grid.stepOk(b, next.z, maxStep)) continue;
+          }
+          seen[nn] = stamp;
+          value[nn] = d + 1;
+          order.push(nn);
+          if (nt === fromT) radius = Math.min(radius, d + 1 + from!.slack);
+          queue[tail++] = nn;
         }
       }
     }
