@@ -236,6 +236,8 @@ final class NativeGameView: PlatformView {
     private static let grainScreen = !ProcessInfo.processInfo.arguments.contains("--grain-game")
     private static let fogFull = ProcessInfo.processInfo.arguments.contains("--fog-full")
     private static let fogSteps = argInt("--fog-steps")
+    /// `--shadow-rays N`: at most N point lights trace a shadow ray (profiling).
+    private static let shadowRaysArg = argInt("--shadow-rays")
     private let fogTemporal = !ProcessInfo.processInfo.arguments.contains("--no-fog-temporal")
     private let skipBlobShadows = !ProcessInfo.processInfo.arguments.contains("--blob-shadows")
     private var bloomA: MTLTexture?
@@ -1335,7 +1337,7 @@ final class NativeGameView: PlatformView {
         let ssrOn = Self.allowSSR && taaActive && historyValid && history.count == 2 && !traced && !is2DOnly
         frameUniforms[456] = ssrOn ? 1 : 0
         // u[79].w: how many lights trace a shadow ray (0 = shadow maps).
-        frameUniforms[319] = traced && rtShadows ? Float(frame.num("shadowRays") ?? 4) : 0
+        frameUniforms[319] = traced && rtShadows ? Float(Self.shadowRaysArg.map { min($0, Int(frame.num("shadowRays") ?? 4)) } ?? Int(frame.num("shadowRays") ?? 4)) : 0
         let scene = MTLRenderPassDescriptor()
         scene.colorAttachments[0].texture = color
         scene.colorAttachments[0].loadAction = .clear
@@ -4115,7 +4117,12 @@ final class NativeGameView: PlatformView {
         float3 scatter = float3(0);
         int steps = int(u[48].z);
         float dt = span / float(steps);
+        // Traced visibility is kept for two steps: a step apart the answer rarely changes, the fog
+        // blends most of last frame in anyway, and the rays were half the march's cost.
+        float tracedSun = 1.0;
+        float tracedPoint[4] = { 1.0, 1.0, 1.0, 1.0 };
         for (int i = 0; i < steps; i++) {
+            bool trace = (i & 1) == 0;
             float3 p = eye + ray * (start + (float(i) + stepJitter) * dt);
             // A spot cone (Tideglass's lighthouse) lights the air above the mist layer too.
             if (spot) {
@@ -4170,7 +4177,8 @@ final class NativeGameView: PlatformView {
             float sunVis = 1.0;
             #if NATIVE_RT
             if (u[79].w > 0.5) {
-                sunVis = (u[27].x > 0.5 && rtOccluded(p, u[7].xyz, 300.0, rtScene)) ? 0.0 : 1.0;
+                if (trace) tracedSun = (u[27].x > 0.5 && rtOccluded(p, u[7].xyz, 300.0, rtScene)) ? 0.0 : 1.0;
+                sunVis = tracedSun;
             } else
             #endif
             {
@@ -4192,14 +4200,16 @@ final class NativeGameView: PlatformView {
                 // Traced shafts from the two brightest lights (the shadow-mapped one included); one
                 // where the frame traces fewer than four (caves: u[79].w = 2).
                 if (u[79].w > 0.5 && j < (u[79].w > 3.5 ? 2 : 1) && j + 1 != int(u[27].z)) {
-                    visibility = (d > 10.0 && rtOccluded(p, -delta / d, d - 10.0, rtScene)) ? 0.0 : 1.0;
+                    if (trace) tracedPoint[j] = (d > 10.0 && rtOccluded(p, -delta / d, d - 10.0, rtScene)) ? 0.0 : 1.0;
+                    visibility = tracedPoint[j];
                 }
                 #endif
                 if (j + 1 == int(u[27].z)) {
                     #if NATIVE_RT
                     if (u[79].w > 0.5) {
                         float hole = max(2.0, u[8].w);
-                        visibility = (d > hole && rtOccluded(p, -delta / d, d - hole, rtScene)) ? 0.0 : 1.0;
+                        if (trace) tracedPoint[j] = (d > hole && rtOccluded(p, -delta / d, d - hole, rtScene)) ? 0.0 : 1.0;
+                        visibility = tracedPoint[j];
                     } else
                     #endif
                     {
