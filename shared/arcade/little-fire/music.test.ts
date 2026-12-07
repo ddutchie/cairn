@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { integratedLoudness, peakLinear } from "../pixel/loudness";
 import { renderAmbienceStereo } from "../pixel/ambience";
 import { MUSIC_META, MUSIC_STINGERS, MUSIC_TRACKS, renderInstrumentDemo, renderMusicStinger, renderMusicTrack } from "./music";
-import { computeMusicLevels, MusicMix, type MusicDirectorInput } from "./systems/music";
+import { computeMusicLevels, isMusicStinger, MusicDuck, MusicMix, SUPERSEDED_BY_STINGER, type MusicDirectorInput } from "./systems/music";
 
 const baseInput = (over: Partial<MusicDirectorInput> = {}): MusicDirectorInput => ({
   state: "play",
@@ -94,5 +94,28 @@ describe("Little Fire Nordic music & stereo soundscapes", () => {
     expect(mix.cur.title).toBeGreaterThan(0.85);
     for (let i = 0; i < 120; i++) mix.step({ title: 0.9 }, true, 0.1);
     expect(mix.cur.title).toBe(0);
+  });
+});
+
+describe("stingers", () => {
+  it("tells music stingers from sound-effect stingers", () => {
+    expect(isMusicStinger("sting-act")).toBe(true);
+    expect(isMusicStinger("sting-gameover")).toBe(true);
+    expect(isMusicStinger("sting-dawn")).toBe(false);
+    expect(isMusicStinger("win")).toBe(false);
+    expect(SUPERSEDED_BY_STINGER.has("over")).toBe(true);
+  });
+
+  it("ducks the loops quickly under a stinger and recovers slowly after", () => {
+    const duck = new MusicDuck();
+    duck.trigger(0, 3);
+    let t = 0;
+    for (; t < 500; t += 50) duck.step(t, 0.05);
+    expect(duck.level).toBeLessThan(0.3);
+    for (; t < 3000; t += 50) duck.step(t, 0.05);
+    expect(duck.level).toBeGreaterThan(0.5);
+    expect(duck.level).toBeLessThan(1);
+    for (; t < 8000; t += 50) duck.step(t, 0.05);
+    expect(duck.level).toBeGreaterThan(0.99);
   });
 });

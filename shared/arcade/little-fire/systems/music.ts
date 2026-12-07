@@ -11,7 +11,7 @@
 
 import type { AcousticSpace } from "../../pixel/acoustics";
 import { clamp } from "../../pixel/kinds";
-import { MUSIC_TRACKS, type MusicTrackId } from "../music";
+import { MUSIC_STINGERS, MUSIC_TRACKS, type MusicStingerId, type MusicTrackId } from "../music";
 
 /** Target mix level (0..1) per music track. Absent tracks target 0. */
 export type MusicLevels = Partial<Record<MusicTrackId, number>>;
@@ -114,6 +114,37 @@ export class MusicMix {
       if (this.cur[id] < 1e-4 && want === 0) this.cur[id] = 0;
     }
     return this.cur;
+  }
+}
+
+/** Whether a game event is a music stinger (`sting-*`) rather than a sound effect. */
+export const isMusicStinger = (event: string): event is MusicStingerId => (MUSIC_STINGERS as readonly string[]).includes(event);
+
+/** Short cues a stinger in the same event batch replaces, so the moment isn't doubled. */
+export const SUPERSEDED_BY_STINGER: ReadonlySet<string> = new Set(["win", "over", "boon"]);
+
+/**
+ * Dips the music loops under a stinger: down fast to 28% for most of the
+ * stinger, then back up slowly. The same curve as the Apple TV's SoundEngine.
+ */
+export class MusicDuck {
+  level = 1;
+  private until = 0;
+
+  /** A stinger of `seconds` starts at `now` (ms). */
+  trigger(now: number, seconds: number): void {
+    this.until = Math.max(this.until, now + seconds * 780);
+  }
+
+  step(now: number, dt: number): number {
+    const target = now < this.until ? 0.28 : 1;
+    this.level += (target - this.level) * (1 - Math.exp(-(target < this.level ? 12 : 2.2) * dt));
+    return this.level;
+  }
+
+  reset(): void {
+    this.level = 1;
+    this.until = 0;
   }
 }
 
