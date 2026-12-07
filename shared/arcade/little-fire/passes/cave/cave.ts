@@ -302,10 +302,10 @@ export function drawCave(f: CaveFrame): void {
     {
       const chunk = f.caveChunks.get(room, stamp, chunkInput, column, row, ring <= 1);
       if (!chunk) continue;
-      // On GPU (Metal), leave overhead bridge decks intact so the ray-traced depth-based
-      // camera cutaway shader (`nativeCutEdge`) smoothly fades a window around the hero
-      // without popping chunks; only hide overhead deck chunks on the CPU software fallback.
-      const cutaway = !fb.gpuOnly && underDeck && Math.abs(chunk.x - hero.x) < 76 && Math.abs(chunk.y - hero.y) < 76;
+      // Where Metal's ray-traced camera cutaway shader (`nativeCutEdge`) is running, leave overhead bridge decks
+      // intact so it fades a window around the hero without popping chunks. Everywhere else (CPU, browser, and
+      // Metal without ray tracing) omit the deck chunks over the hero.
+      const cutaway = !fb.shaderCutaway && underDeck && Math.abs(chunk.x - hero.x) < 76 && Math.abs(chunk.y - hero.y) < 76;
       for (const { mesh, emit, spec, shin, deck } of chunk.layers) {
         if (deck && cutaway) continue;
         fb.drawMesh(cam, mesh, chunk.x, chunk.y, 0, 0, 1, 1, emit, spec, shin);
@@ -397,7 +397,7 @@ export function drawCave(f: CaveFrame): void {
       }
     }
   }
-  const hiddenOverhead = (z: number) => !fb.gpuOnly && underDeck && z > hero.z + CAVE_STEP;
+  const hiddenOverhead = (z: number) => !fb.shaderCutaway && underDeck && z > hero.z + CAVE_STEP;
   for (const { x, y, phase } of nearby(scenery.minnows)) {
     if (drained(x, y)) continue;
     if (!inView(x, y, -10)) continue;
@@ -575,13 +575,21 @@ export function drawCave(f: CaveFrame): void {
       if (sluice.drainProgress < 1) {
         const waterZ = sluice.level - 0.8 - 13.5 * p;
         const ripple = s.calm ? 0 : Math.sin(s.animT * 0.22) * 0.35;
-        for (const cell of sluice.lakeTiles) {
-          if (waterZ <= cell.z - 0.5) continue;
-          fb.drawBox(cam, cell.x, cell.y, waterZ - 0.6 + ripple, cell.x + tile, cell.y + tile, waterZ + ripple, 42, 108, 128, true, 0.28 * (1 - p));
-        }
-        for (const step of sluice.stairs) {
-          if (waterZ <= step.z + 0.1) continue;
-          fb.drawBox(cam, step.x, step.y, waterZ - 0.6 + ripple, step.x + tile, step.y + tile, waterZ + ripple, 64, 146, 158, true, 0.35 * (1 - p));
+        // drawBox has no alpha (its last arguments are flat and emit). Once the lake is draining, screen-door the
+        // surface (a fixed 50% stipple) so it reads as translucent, and drop it as it finishes (under ~4% alpha).
+        // Before draining it stays solid, as before.
+        if (p < 0.85) {
+          const wasStipple = fb.stipple;
+          fb.stipple = sluice.drained;
+          for (const cell of sluice.lakeTiles) {
+            if (waterZ <= cell.z - 0.5) continue;
+            fb.drawBox(cam, cell.x, cell.y, waterZ - 0.6 + ripple, cell.x + tile, cell.y + tile, waterZ + ripple, 42, 108, 128, true, 0.28 * (1 - p));
+          }
+          for (const step of sluice.stairs) {
+            if (waterZ <= step.z + 0.1) continue;
+            fb.drawBox(cam, step.x, step.y, waterZ - 0.6 + ripple, step.x + tile, step.y + tile, waterZ + ripple, 64, 146, 158, true, 0.35 * (1 - p));
+          }
+          fb.stipple = wasStipple;
         }
       }
     }

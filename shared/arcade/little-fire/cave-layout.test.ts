@@ -373,6 +373,7 @@ describe("cavern layout", () => {
       const { floor, decks } = cave.world;
       // Multiple skylights (open chasm + deep viaduct) with organic double-volume spires
       expect(cave.skylights.length, `seed ${seed}: skylights`).toBeGreaterThanOrEqual(2);
+      expect(cave.skylights.some(s => s.kind === "viaduct"), `seed ${seed}: deep viaduct`).toBe(true);
       expect(cave.skylights.some(s => s.kind === "chasm" && s.spires.length >= 2), `seed ${seed}: chasm spires`).toBe(true);
       // Chamber 1 interior must be genuinely open air (not a closed box with a tiny hole)
       let interior = 0, openAir = 0;

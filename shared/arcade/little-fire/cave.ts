@@ -160,6 +160,17 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     if (graph.rooms[i].objective === "wardstone" && dirs.has("E") && dirs.has("W")) graph.rooms[i].objective = "clear";
   }
 
+  // The deep viaduct needs a critical-path combat room that is neither a ring (its centre is left uncarved) nor the
+  // wardstone room. If dealing shapes and objectives left none, free one up before any geometry is built.
+  const canHostViaduct = (gr: (typeof graph.rooms)[number]) =>
+    gr.index >= 2 && gr.index < graph.rooms.length - 1 && !gr.optional && !gr.sanctuary && gr.index !== graph.sluiceIndex;
+  if (!graph.rooms.some(gr => canHostViaduct(gr) && gr.objective !== "wardstone" && gr.shape !== "ring")) {
+    const ring = graph.rooms.find(gr => canHostViaduct(gr) && gr.objective !== "wardstone" && gr.shape === "ring");
+    const ward = graph.rooms.find(gr => canHostViaduct(gr) && gr.objective === "wardstone");
+    if (ring) ring.shape = ring.crypt ? "crypt" : "natural";
+    else if (ward) ward.objective = "clear";
+  }
+
   // Pick 2 rooms with a free E/W side for secret cracked-wall alcoves (skip Room 1, which is the stacked chamber).
   const secretRooms = new Set<number>();
   for (let pass = 0; pass < 2 && secretRooms.size < 2; pass++) {
@@ -1632,6 +1643,8 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     sideZones,
     skylights,
     rooms, regions, gates, galleryLinks, tunnels, wings, overpasses, mainPassage, tunnelTiles, overpassTiles, built, cryptCells, world, blocked, potTiles, springs, falls, minnows, ruins, wards, chest, sluice, scenery, traps,
+    /** The crypt's north-south stair bands (tile keys and walk line), kept so tests can check each stair on its own. */
+    stairBands,
     trapAvoid: new Set(traps.flatMap(trap => [...trap.plates, ...(trap.kind === "collapse" ? trap.lane : [])]
       .map(cell => caveTileKey(cell.x, cell.y)))),
     collapses: 0,

@@ -63,6 +63,46 @@ describe("crypt traps", () => {
     }
   });
 
+  it("leaves a plate-free crossing between the two mouths of every trapped stair", () => {
+    let stairsChecked = 0;
+    for (const seed of SEEDS) {
+      const cave = buildCave(seed);
+      for (const step of cave.sluice.stairs) {
+        const cell = cave.world.floor.get(caveTileKey(step.x, step.y));
+        if (cell) cell.z = step.z;
+      }
+      const { floor } = cave.world;
+      const plates = new Set(cave.traps.flatMap(o => o.plates.map(cell => caveTileKey(cell.x, cell.y))));
+      // The trap placer keeps the last band of a chamber that is long enough to hold a trap (more than 10 rows).
+      const bandOf = new Map<number, (typeof cave.stairBands)[number]>();
+      for (const band of cave.stairBands) {
+        const rows = new Set([...band.tiles].map(key => floor.get(key)?.y).filter(y => y !== undefined));
+        if (rows.size > 10) bandOf.set(band.index, band);
+      }
+      for (const trap of cave.traps) {
+        if (trap.kind === "collapse" || trap.kind === "spikes") continue;
+        const band = bandOf.get(trap.index);
+        expect(band, `seed ${seed}: ${trap.kind} on chamber ${trap.index} has a stair band`).toBeDefined();
+        const cells = [...band!.tiles].map(key => floor.get(key)).filter((c): c is NonNullable<typeof c> => !!c);
+        const ys = cells.map(c => c.y);
+        const top = Math.min(...ys), bottom = Math.max(...ys);
+        const walkable = (c: { x: number; y: number }) => !plates.has(caveTileKey(c.x, c.y)) && !cave.blocked.has(caveTileKey(c.x, c.y));
+        const mouthA = cells.filter(c => c.y === top && walkable(c));
+        const mouthB = cells.filter(c => c.y === bottom && walkable(c));
+        // Flow is limited to this stair's own tiles, so a route elsewhere in the cave cannot satisfy the check.
+        let crossed = false;
+        for (const start of mouthA) {
+          const flow = new CaveFlow();
+          flow.build(floor, start.x, start.y, 10_000, (c, r) => band!.tiles.has(caveCellKey(c, r)) && !plates.has(caveCellKey(c, r)) && !cave.blocked.has(caveCellKey(c, r)));
+          if (mouthB.some(end => flow.dist.has(caveTileKey(end.x, end.y)))) { crossed = true; break; }
+        }
+        expect(crossed, `seed ${seed}: ${trap.kind} stair in chamber ${trap.index} has no plate-free crossing`).toBe(true);
+        stairsChecked++;
+      }
+    }
+    expect(stairsChecked, "checked some trapped stairs").toBeGreaterThan(0);
+  });
+
   it("fires a dart lane a beat after its plate is trodden on, once per walker", () => {
     const plate = { x: 0, y: 0, z: 0 };
     const lane = [0, 12, 24].map(x => ({ x, y: 24, z: 0 }));

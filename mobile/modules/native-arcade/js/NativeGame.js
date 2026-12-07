@@ -286,6 +286,8 @@ const HEARING_N = 32, HEARING_SPACING = 15;
 let hearingPending = null;
 let hearingFrame = 0;
 let cutawayTarget = 0, cutaway = 0;
+/** True once Metal returns a full hearing map: ray tracing is running, so its shader does the camera cutaway. */
+let shaderCutaway = false;
 function requestHearing() {
   const hero = sim?.hero;
   if (!hero || typeof sim.setTracedHearing !== "function") return null;
@@ -945,10 +947,25 @@ globalThis.nativeGame = {
       nativeTerrainRequest(JSON.stringify(work));
     });
   },
+  /**
+   * Metal could not allocate buffers for these resident meshes (their IDs). Forget them, as an eviction does, so
+   * the next draw of each mesh re-sends its triangles instead of treating it as resident and leaving it invisible.
+   */
+  meshUploadFailed(ids) {
+    for (const id of ids || []) {
+      const batch = residentBatches[id - 1];
+      if (!batch || batch.id !== id) continue;
+      batch.mesh[BATCH] = undefined;
+      meshTriangles -= batch.triangles;
+      residentBatches[id - 1] = null;
+      freeMeshIds.push(id);
+    }
+  },
   /** The Metal hearing map for the request in flight (1089 floats; empty without ray tracing). */
   hearingResult(values) {
     const pending = hearingPending;
     hearingPending = null;
+    shaderCutaway = !!values && values.length === 1089;
     if (!pending || !values || values.length !== 1089 || typeof sim?.setTracedHearing !== "function") return;
     const blocked = new Uint8Array(HEARING_N * HEARING_N);
     for (let i = 0; i < blocked.length; i++) blocked[i] = values[i] > 0.5 ? 1 : 0;
@@ -1165,6 +1182,7 @@ globalThis.nativeGame = {
       // Only while the perf overlay shows or a bench runs: otherwise nobody reads the spans.
       fb.prof = profiling() ? profiler : null;
       fb.gpuOnly = true;
+      fb.shaderCutaway = shaderCutaway;
       fb.captureGpuTriangle = captureWorldTriangle;
       fb.prepareTerrainBlock = packTerrainBlock;
       fb.terrainBackground = backgroundTerrain;

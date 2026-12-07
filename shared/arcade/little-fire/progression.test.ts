@@ -5,7 +5,7 @@ import { caveAttackHits, caveBossFor } from "./cave-boss";
 import { buildCave, CAVE_TILE, caveTileKey } from "./cave";
 import { planCaveEncounter } from "./cave-encounters";
 import { CAVE_STEP } from "./cave-relief";
-import { Autopilot, caveTravelTarget } from "./autopilot";
+import { Autopilot, caveTravelRegion, caveTravelTarget } from "./autopilot";
 import { CINDER_TRIAL_NIGHT, CYCLE_FRAMES, FIRE_FEED_RANGE, LittleFireSim, SURVIVE_NIGHTS } from "./sim";
 import { CAVE_SPEED_CAP, HERO_SPEED_CAP } from "./tuning";
 
@@ -840,6 +840,22 @@ describe("Cavern expedition", () => {
     expect(sim.storyCard).toBeNull();
     sim.step();
     expect(sim.cycleTick).toBe(clock + 1);
+  });
+
+  it("routes a room with no onward edge back to the other end of its incoming edge", () => {
+    let checked = 0;
+    for (let seed = 1; seed <= 60; seed++) {
+      const built = buildCave(seed * 997, seed % 4);
+      const last = built.regions.length - 1;
+      for (let i = 1; i < last; i++) {
+        const hasOnward = built.edges.some(e => e.from === i && !e.shortcut);
+        const incoming = built.edges.find(e => e.to === i && !e.shortcut);
+        if (hasOnward || !incoming) continue;
+        expect(caveTravelRegion({ ...built, index: i }), `seed ${seed} room ${i}`).toBe(incoming.from);
+        checked++;
+      }
+    }
+    expect(checked, "found rooms with only an incoming edge").toBeGreaterThan(0);
   });
 
   it("walks through the connected cavern and clears its guardian with real attacks and claims one reward", () => {

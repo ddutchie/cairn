@@ -660,6 +660,18 @@ function caveDetourTarget(sim: LittleFireSim, destination: CavePoint, goalZ?: nu
   return steps[0] ?? destination;
 }
 
+/**
+ * The region the bot walks toward after clearing `cave.index`: the main onward edge, else any onward edge, else
+ * (a dead end) back along the incoming edge to its other endpoint. Null when the room has no non-shortcut edge.
+ */
+export function caveTravelRegion(cave: { index: number; edges: readonly { from: number; to: number; shortcut?: boolean }[]; regions: readonly { optional?: boolean }[] }): number | null {
+  const onward = cave.edges.find(e => e.from === cave.index && !e.shortcut && !cave.regions[e.to].optional)
+    ?? cave.edges.find(e => e.from === cave.index && !e.shortcut);
+  if (onward) return onward.to;
+  const incoming = cave.edges.find(e => e.to === cave.index && !e.shortcut);
+  return incoming ? incoming.from : null;
+}
+
 /** Follow the 2D cavern graph toward the Sanctum chest once the active encounter is clear. */
 export function caveTravelTarget(sim: LittleFireSim): { x: number; y: number } {
   const cave = sim.cave!;
@@ -668,11 +680,12 @@ export function caveTravelTarget(sim: LittleFireSim): { x: number; y: number } {
   const sluiceHere = cave.sluice.index === cave.index;
   if (sluiceHere && !cave.sluice.drained) return caveDetourTarget(sim, cave.sluice);
   if (ward && !ward.lit) return caveDetourTarget(sim, ward);
-  const edge = cave.edges.find(e => e.from === cave.index && !e.shortcut && !cave.regions[e.to].optional)
-    ?? cave.edges.find(e => e.from === cave.index && !e.shortcut)
-    ?? cave.edges.find(e => e.to === cave.index && !e.shortcut);
-  const targetRegion = edge ? cave.regions[edge.to] : null;
-  const rawGoal = cave.index === cave.regions.length - 1
+  const targetIndex = caveTravelRegion(cave);
+  const targetRegion = targetIndex === null ? null : cave.regions[targetIndex];
+  const atSanctum = cave.index === cave.regions.length - 1;
+  // The chest sits in the room we are standing in, so its elevation check uses that room's level, not the parent's.
+  const goalRegion = atSanctum ? cave.regions[cave.index] : targetRegion;
+  const rawGoal = atSanctum
     ? cave.chest
     : targetRegion
       ? { x: targetRegion.x, y: targetRegion.origin }
@@ -680,7 +693,7 @@ export function caveTravelTarget(sim: LittleFireSim): { x: number; y: number } {
   // On ring-shaped rooms or stacked-chamber atriums the exact centre is open/rock; aim for the upper walkable lane.
   const rawKey = caveTileKey(rawGoal.x, rawGoal.y);
   const rawCell = cave.world.decks.get(rawKey) ?? cave.world.floor.get(rawKey);
-  const goal = rawCell && (!targetRegion || Math.abs(rawCell.z - targetRegion.level) <= 6)
+  const goal = rawCell && (!goalRegion || Math.abs(rawCell.z - goalRegion.level) <= 6)
     ? rawGoal
     : { x: rawGoal.x + 60, y: rawGoal.y };
   const next = caveDetourTarget(sim, goal);
