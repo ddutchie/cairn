@@ -336,12 +336,13 @@ export class SheetSystem {
     }
     // Tab bar navigation (lets Siri Remote / D-pad switch all 5 tabs without shoulder buttons).
     if (s.sheetTab === "hero" || s.sheetTab === "map") {
-      // Cave-map panning first, so Left/Right pan the map instead of switching tabs there.
+      // Cave-map panning first, so Left/Right pan the map instead of switching tabs there. While the tab bar
+      // has focus, Left/Right keep moving through the tabs.
       if (s.sheetTab === "map" && s.cave) {
         if (code === "ArrowUp" || code === "KeyW") { s.caveMapPan += 24; return true; }
         if (code === "ArrowDown" || code === "KeyS") { s.caveMapPan -= 24; return true; }
-        if (code === "ArrowRight" || code === "KeyD") { s.caveMapPanX += 24; return true; }
-        if (code === "ArrowLeft" || code === "KeyA") { s.caveMapPanX -= 24; return true; }
+        if (!this.tabFocus && (code === "ArrowRight" || code === "KeyD")) { s.caveMapPanX += 24; return true; }
+        if (!this.tabFocus && (code === "ArrowLeft" || code === "KeyA")) { s.caveMapPanX -= 24; return true; }
       }
       if (code === "ArrowLeft" || code === "KeyA") { this.switchTab(-1); return true; }
       if (code === "ArrowRight" || code === "KeyD") { this.switchTab(1); return true; }

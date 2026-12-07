@@ -1,5 +1,6 @@
 import { outOfBladeReach, titanBrain } from "./foes";
 import { CAVE_TILE, caveTileKey } from "./cave";
+import { caveSurfaceAt } from "./cave-nav";
 import { trapHoldsWay } from "./cave-traps";
 /**
  * Competent-player autopilot for A Little Fire (shared, deterministic).
@@ -437,8 +438,8 @@ export function playNight(sim: LittleFireSim, cls: HeroClass, day: number, upgra
 
 /** A foe's story height: the walkable surface under it. A flyer's own z is its airborne height, not its story. */
 function foeStoryZ(sim: LittleFireSim, e: { x: number; y: number; z: number }): number {
-  const key = caveTileKey(e.x, e.y);
-  const cell = sim.cave?.world.decks.get(key) ?? sim.cave?.world.floor.get(key);
+  // The deck only counts when the foe is at deck height, so a ground foe under a bridge stays on the floor.
+  const cell = sim.cave ? caveSurfaceAt(sim.cave.world.floor, sim.cave.world.decks, caveTileKey(e.x, e.y), e.z) : undefined;
   return cell?.z ?? e.z;
 }
 
