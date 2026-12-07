@@ -49,8 +49,16 @@ final class SoundEngine {
     private static let musicBusLevel: Float = 1.25
     /// Compensates for 5.0/7.0 rear panning energy split across surround + side speakers (+3.5 dB).
     private var surroundGain: Float { outputChannels > 2 ? 1.45 : 1.0 }
+    /// Music −6 dB on surround routes: measured on the A19 (5.1.2), the music bus ran 10–15 dB
+    /// over effects and beds, which buried everything but the score.
+    private var surroundMusicTrim: Float { outputChannels > 2 ? 0.5 : 1.0 }
 
     private var outputChannels: Int = 2
+    /// Speaker panning on 5.1/7.1 routes. `.auto` can pick binaural or stereo rendering on tvOS
+    /// HDMI routes, which smears or folds rear sources toward the front.
+    private var spatialAlgorithm: AVAudio3DMixingRenderingAlgorithm { outputChannels > 2 ? .soundField : .auto }
+    /// Hardware layout used for the surround graph; the speaker test writes straight into it.
+    private var surroundOutFormat: AVAudioFormat?
     private var sfxPlayers: [AVAudioPlayerNode] = []
     private var nextVoice = 0
     private var sfxVolumeLevel: Float = SoundEngine.busLevel
@@ -62,8 +70,6 @@ final class SoundEngine {
     private var ambPlayers: [String: AVAudioPlayerNode] = [:]
     private var ambBuffers: [String: AVAudioPCMBuffer] = [:]
     /// Rear-left / rear-right surround wrap nodes for enveloping stereo beds on multichannel routes.
-    private var ambRearPlayers: [String: (AVAudioPlayerNode, AVAudioPlayerNode)] = [:]
-    private var ambRearBuffers: [String: (AVAudioPCMBuffer, AVAudioPCMBuffer)] = [:]
     private var ambPending: Set<String> = []
     private var lastAmbience: [String: Any] = [:]
     private var currentSpace: String = "open"
@@ -71,8 +77,8 @@ final class SoundEngine {
     private var musicPlayers: [String: AVAudioPlayerNode] = [:]
     private var musicBuffers: [String: AVAudioPCMBuffer] = [:]
     /// Subtle rear-hall surround bleed for music tracks on multichannel routes (~−8 dB).
-    private var musicRearPlayers: [String: (AVAudioPlayerNode, AVAudioPlayerNode)] = [:]
-    private var musicRearBuffers: [String: (AVAudioPCMBuffer, AVAudioPCMBuffer)] = [:]
+    /// Rear copies of music and beds, written straight into the surround channels (surround only).
+    private var rear: RearRenderer?
     private var musicPending: Set<String> = []
     private var musicTargets: [String: Float] = [:]
     private var musicCurrent: [String: Float] = [:]
@@ -86,8 +92,13 @@ final class SoundEngine {
     private var started = false
     private var routeObserver: NSObjectProtocol?
 
-    init(audioAssetsDir: URL? = nil, renderAudio: @escaping AudioRenderer) {
+    /// Offline output format for the surround harness (`SurroundHarness/`): the engine renders
+    /// into it by hand instead of driving hardware. Nil in the app.
+    private let manualFormat: AVAudioFormat?
+
+    init(audioAssetsDir: URL? = nil, manualRenderFormat: AVAudioFormat? = nil, renderAudio: @escaping AudioRenderer) {
         self.renderAudio = renderAudio
+        self.manualFormat = manualRenderFormat
         let candidate = audioAssetsDir ?? Bundle.main.resourceURL?.appendingPathComponent("AudioAssets", isDirectory: true)
         if let dir = candidate, FileManager.default.fileExists(atPath: dir.path) {
             self.audioAssetsDir = dir
@@ -153,8 +164,16 @@ final class SoundEngine {
         engine.attach(stingerMixer)
         engine.attach(masterBus)
 
+        if let manualFormat {
+            do {
+                try engine.enableManualRenderingMode(.offline, format: manualFormat, maximumFrameCount: 4096)
+            } catch {
+                print("[SoundEngine] manual rendering unavailable: \(error)")
+            }
+        }
         // Query hardware output format after activating AVAudioSession (6 ch = 5.1, 8 ch = 7.1/Atmos, 2 ch = stereo).
-        let hwFormat = engine.outputNode.outputFormat(forBus: 0)
+        // In manual rendering the output node reports numbered (discrete) channels; use the layout given.
+        let hwFormat = manualFormat ?? engine.outputNode.outputFormat(forBus: 0)
         outputChannels = max(2, Int(hwFormat.channelCount))
         let isSurround = outputChannels > 2
         let rate = hwFormat.sampleRate > 0 ? hwFormat.sampleRate : 48000
@@ -168,10 +187,17 @@ final class SoundEngine {
             let hwLayout = hwFormat.channelLayout ?? AVAudioChannelLayout(
                 layoutTag: outputChannels >= 8 ? kAudioChannelLayoutTag_MPEG_7_1_C : kAudioChannelLayoutTag_MPEG_5_1_A
             )!
-            let envLayout = AVAudioChannelLayout(
-                layoutTag: outputChannels >= 8 ? kAudioChannelLayoutTag_AudioUnit_7_0 : kAudioChannelLayoutTag_AudioUnit_5_0
-            )!
+            // The 3D panner pans into 5.0 on every surround route. On 5.1.2 (the A19's "8 channels":
+            // 6/7 are height speakers) a 7.0 panner dropped everything behind the listener, and in the
+            // offline harness `.soundField` into 7.0 spread every source evenly over all speakers.
+            // 5.0 maps onto L R C Ls Rs of any 5.1/7.1 layout; on 7.1 the rear pair gets the music
+            // and bed copies from `RearRenderer`.
+            let labels = Self.channelLabels(hwLayout)
+            hwLabels = labels
+            print("[SoundEngine] hardware channel labels: \(labels)")
+            let envLayout = AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_AudioUnit_5_0)!
             outFormat = AVAudioFormat(standardFormatWithSampleRate: rate, channelLayout: hwLayout)
+            surroundOutFormat = outFormat
             envFormat = AVAudioFormat(standardFormatWithSampleRate: rate, channelLayout: envLayout)
             print("[SoundEngine] engine output: \(outputChannels) ch @ \(Int(rate)) Hz (Multichannel Spatial: env=\(envLayout.channelCount)ch -> out=\(hwLayout.channelCount)ch)")
         } else {
@@ -194,7 +220,7 @@ final class SoundEngine {
         environment.outputVolume = sfxVolumeLevel * surroundGain
 
         ambMixer.outputVolume = ambVolumeLevel
-        musicMixer.outputVolume = musicBaseVolume
+        musicMixer.outputVolume = musicBaseVolume * surroundMusicTrim
         stingerMixer.outputVolume = Self.musicBusLevel
         masterBus.outputVolume = isSurround ? 0.92 : 1.0
 
@@ -214,6 +240,7 @@ final class SoundEngine {
             // (explicitly connecting mainMixer -> outputNode prevents an implicit stereo downmix).
             engine.connect(masterBus, to: mainMixer, format: outFormat)
             engine.connect(mainMixer, to: engine.outputNode, format: outFormat)
+            attachRearRenderer(format: outFormat!)
         } else {
             engine.attach(limiter)
             engine.connect(masterBus, to: limiter, format: nil)
@@ -227,7 +254,7 @@ final class SoundEngine {
         let monoFormat = AVAudioFormat(standardFormatWithSampleRate: 22050, channels: 1)!
         for _ in 0..<14 {
             let node = AVAudioPlayerNode()
-            node.renderingAlgorithm = .auto
+            node.renderingAlgorithm = spatialAlgorithm
             node.sourceMode = .spatializeIfMono
             node.reverbBlend = spaceReverbBlend
             engine.attach(node)
@@ -244,6 +271,144 @@ final class SoundEngine {
             print("[SoundEngine] engine start failed: \(error)")
             started = false
         }
+        if ProcessInfo.processInfo.arguments.contains("--speaker-test") { runSpeakerTest() }
+        if ProcessInfo.processInfo.arguments.contains("--audio-levels") { startLevelMeters() }
+    }
+
+    /// `play()` throws an uncatchable exception on a node with no output connection (for
+    /// instance after the engine rebuilt its graph); log it and skip instead of crashing.
+    private func safePlay(_ node: AVAudioPlayerNode, _ site: String) {
+        guard node.engine != nil, !engine.outputConnectionPoints(for: node, outputBus: 0).isEmpty else {
+            print("[SoundEngine] skipped play on disconnected player (\(site))")
+            return
+        }
+        node.play()
+    }
+
+    // MARK: Offline rendering (harness only)
+
+    /// Renders `seconds` of output in manual rendering mode, advancing the music fades as the
+    /// app's 30 Hz timer would. Returns nil outside manual mode.
+    func renderOffline(seconds: Double) -> AVAudioPCMBuffer? {
+        guard manualFormat != nil, ensureStarted() else { return nil }
+        let fmt = engine.manualRenderingFormat
+        let total = AVAudioFrameCount(seconds * fmt.sampleRate)
+        guard let out = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: total),
+              let chunk = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: engine.manualRenderingMaximumFrameCount) else { return nil }
+        let step = AVAudioFrameCount(fmt.sampleRate / 30)
+        while out.frameLength < total {
+            stepMusicFade()
+            let n = min(step, total - out.frameLength, chunk.frameCapacity)
+            guard (try? engine.renderOffline(n, to: chunk)) == .success else { break }
+            for c in 0..<Int(fmt.channelCount) {
+                (out.floatChannelData![c] + Int(out.frameLength)).update(from: chunk.floatChannelData![c], count: Int(chunk.frameLength))
+            }
+            out.frameLength += chunk.frameLength
+        }
+        return out
+    }
+
+    // MARK: Bus meters (--audio-levels)
+
+    /// Logs each bus's RMS and peak (dBFS, all channels) every 2 s, so the balance between
+    /// effects, beds and music can be read off the device instead of guessed.
+    private func startLevelMeters() {
+        let buses: [(String, AVAudioNode)] = [("sfx3d", environment), ("beds", ambMixer), ("music", musicReverb), ("sting", stingerMixer), ("master", masterBus)] + (rear.map { [("rear", $0.node as AVAudioNode)] } ?? [])
+        var meters: [(String, LevelMeter)] = []
+        for (name, node) in buses {
+            let m = LevelMeter()
+            meters.append((name, m))
+            node.installTap(onBus: 0, bufferSize: 4096, format: nil, block: LevelMeter.tapBlock(m))
+        }
+        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
+            var line = "[Levels]"
+            for (name, m) in meters {
+                m.lock.lock()
+                let rms = m.n > 0 ? sqrt(m.sum / Double(m.n)) : 0
+                line += String(format: " %@ %.1f/%.1f", name, 20 * log10(max(rms, 1e-6)), 20 * log10(max(Double(m.peak), 1e-6)))
+                m.sum = 0; m.n = 0; m.peak = 0
+                m.lock.unlock()
+            }
+            print(line + " dBFS rms/peak")
+        }
+    }
+
+    // MARK: Speaker test (--speaker-test)
+
+    /// Two passes, logged as they play:
+    /// 1. A tone in each hardware channel in turn, written straight to the output layout:
+    ///    checks the channel order and that every speaker is wired.
+    /// 2. A click circling the listener through eight positions via the environment node:
+    ///    checks the spatial renderer on its own.
+    private func runSpeakerTest() {
+        let rate = engine.outputNode.outputFormat(forBus: 0).sampleRate > 0 ? engine.outputNode.outputFormat(forBus: 0).sampleRate : 48000
+        var t = 1.5
+        if let fmt = surroundOutFormat {
+            let tag = fmt.channelLayout?.layoutTag ?? 0
+            let names: [String] = tag == kAudioChannelLayoutTag_MPEG_7_1_C
+                ? ["L", "R", "C", "LFE", "Ls", "Rs", "Rls", "Rrs"]
+                : tag == kAudioChannelLayoutTag_MPEG_5_1_A ? ["L", "R", "C", "LFE", "Ls", "Rs"]
+                : (0..<Int(fmt.channelCount)).map { "ch\($0)" }
+            print("[SpeakerTest] pass 1: \(fmt.channelCount) ch, layout tag \(tag)")
+            let player = AVAudioPlayerNode()
+            engine.attach(player)
+            engine.connect(player, to: engine.mainMixerNode, format: fmt)
+            for ch in 0..<Int(fmt.channelCount) {
+                guard let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(rate * 0.7)) else { continue }
+                buf.frameLength = buf.frameCapacity
+                let n = Int(buf.frameLength)
+                let freq = ch == 3 ? 60.0 : 440.0
+                if let data = buf.floatChannelData?[ch] {
+                    for i in 0..<n {
+                        let env = min(1, Double(i) / 400) * min(1, Double(n - i) / 400)
+                        data[i] = Float(sin(2 * .pi * freq * Double(i) / rate) * 0.3 * env)
+                    }
+                }
+                let name = ch < names.count ? names[ch] : "ch\(ch)"
+                DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak self] in
+                    guard self != nil else { return }
+                    print("[SpeakerTest] channel \(ch): \(name)")
+                    player.scheduleBuffer(buf, at: nil, options: [], completionHandler: nil)
+                    self?.safePlay(player, "line 325")
+                }
+                t += 1.2
+            }
+        } else {
+            print("[SpeakerTest] stereo route: skipping channel pass")
+        }
+        t += 1.0
+        let angles = ["front", "front-right", "right", "back-right", "back", "back-left", "left", "front-left"]
+        let mono = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
+        let click = AVAudioPlayerNode()
+        click.renderingAlgorithm = spatialAlgorithm
+        click.sourceMode = .spatializeIfMono
+        click.reverbBlend = 0
+        engine.attach(click)
+        engine.connect(click, to: environment, format: mono)
+        guard let burst = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: AVAudioFrameCount(rate * 0.25)) else { return }
+        burst.frameLength = burst.frameCapacity
+        if let d = burst.floatChannelData?[0] {
+            var seed: UInt32 = 1
+            for i in 0..<Int(burst.frameLength) {
+                seed = seed &* 1664525 &+ 1013904223
+                let noise = Double(seed >> 8) / Double(1 << 24) * 2 - 1
+                d[i] = Float(noise * 0.5 * exp(-Double(i) / (rate * 0.06)))
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + t - 0.5) { print("[SpeakerTest] pass 2: click circling clockwise from front") }
+        for (k, label) in angles.enumerated() {
+            let a = Double(k) * .pi / 4
+            let pos = AVAudio3DPoint(x: Float(sin(a) * 3), y: 0, z: Float(-cos(a) * 3))
+            DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak self] in
+                guard self != nil else { return }
+                print("[SpeakerTest] \(label)")
+                click.position = pos
+                for r in 0..<3 { click.scheduleBuffer(burst, at: nil, options: [], completionHandler: nil); _ = r }
+                self?.safePlay(click, "line 360")
+            }
+            t += 1.2
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + t) { print("[SpeakerTest] done") }
     }
 
     func stop() {
@@ -251,9 +416,7 @@ final class SoundEngine {
         musicTimer = nil
         for p in sfxPlayers { p.stop() }
         for p in ambPlayers.values { p.stop() }
-        for (l, r) in ambRearPlayers.values { l.stop(); r.stop() }
         for p in musicPlayers.values { p.stop() }
-        for (l, r) in musicRearPlayers.values { l.stop(); r.stop() }
         stingerPlayer?.stop()
         engine.stop()
         started = false
@@ -318,7 +481,7 @@ final class SoundEngine {
                 }
                 if let mus = fx["musicVolume"] as? Double {
                     musicBaseVolume = Float(mus) * Self.musicBusLevel
-                    musicMixer.outputVolume = musicBaseVolume * musicDuck
+                    musicMixer.outputVolume = musicBaseVolume * musicDuck * surroundMusicTrim
                     stingerMixer.outputVolume = musicBaseVolume
                 }
             }
@@ -401,7 +564,7 @@ final class SoundEngine {
         player.position = AVAudio3DPoint(x: x, y: y, z: z)
         player.reverbBlend = reverb
         player.scheduleBuffer(buffer, at: nil, options: [], completionHandler: nil)
-        player.play()
+        safePlay(player, "line 522")
     }
 
     private func updateAmbience(_ levels: [String: Any]) {
@@ -425,25 +588,12 @@ final class SoundEngine {
                 }
                 if targetVol > 0.004 && !player.isPlaying, ensureStarted(), let buf = ambBuffers[layer] {
                     player.scheduleBuffer(buf, at: nil, options: .loops, completionHandler: nil)
-                    player.play()
+                    safePlay(player, "line 546")
                 } else if targetVol <= 0.004 && player.isPlaying {
                     player.stop()
                 }
                 // Keep rear-surround wrap in lockstep for enveloping weather/room beds.
-                if let (rearL, rearR) = ambRearPlayers[layer] {
-                    let rearVol = max(0, min(1.2, targetVol * 0.62 * (ambVolumeLevel / envOut)))
-                    rearL.volume = rearVol
-                    rearR.volume = rearVol
-                    if targetVol > 0.004 && !rearL.isPlaying, ensureStarted(), let (bL, bR) = ambRearBuffers[layer] {
-                        rearL.scheduleBuffer(bL, at: nil, options: .loops, completionHandler: nil)
-                        rearR.scheduleBuffer(bR, at: nil, options: .loops, completionHandler: nil)
-                        rearL.play()
-                        rearR.play()
-                    } else if targetVol <= 0.004 && rearL.isPlaying {
-                        rearL.stop()
-                        rearR.stop()
-                    }
-                }
+                rear?.setTarget("bed:" + layer, targetVol > 0.004 ? targetVol * ambVolumeLevel * Self.bedRearLevel : 0)
             } else if targetVol > 0.004 && !ambPending.contains(layer) {
                 if let baked = loadBakedAudio(sub: "ambience", name: layer), ensureStarted() {
                     attachAmbienceLayer(layer, stereoBuffer: baked, spatial: isSpatial)
@@ -467,7 +617,7 @@ final class SoundEngine {
         let node = AVAudioPlayerNode()
         engine.attach(node)
         if spatial, let mono = Self.downmixToMono(stereoBuffer) {
-            node.renderingAlgorithm = .auto
+            node.renderingAlgorithm = spatialAlgorithm
             node.sourceMode = .spatializeIfMono
             node.reverbBlend = 0.08
             engine.connect(node, to: environment, format: mono.format)
@@ -477,22 +627,7 @@ final class SoundEngine {
             ambBuffers[layer] = stereoBuffer
             // On 5.1/7.1/Atmos, also feed swapped decorrelated L/R channels into rear-left & rear-right
             // so rain, blizzard, wind, night crickets, and cave air genuinely wrap around the room.
-            if outputChannels > 2, let (chL, chR) = Self.splitStereoToMono(stereoBuffer) {
-                let rearL = AVAudioPlayerNode()
-                let rearR = AVAudioPlayerNode()
-                for (n, pos) in [(rearL, AVAudio3DPoint(x: -4.5, y: 0.5, z: 4.5)),
-                                 (rearR, AVAudio3DPoint(x: 4.5, y: 0.5, z: 4.5))] {
-                    n.renderingAlgorithm = .auto
-                    n.sourceMode = .spatializeIfMono
-                    n.reverbBlend = 0
-                    n.position = pos
-                    engine.attach(n)
-                    engine.connect(n, to: environment, format: chL.format)
-                }
-                // Swap L->RearR and R->RearL for clean front/back decorrelation.
-                ambRearBuffers[layer] = (chR, chL)
-                ambRearPlayers[layer] = (rearL, rearR)
-            }
+            rear?.add("bed:" + layer, stereoBuffer)
         }
         ambPlayers[layer] = node
     }
@@ -547,22 +682,7 @@ final class SoundEngine {
 
         // On multichannel routes, add a subtle rear-hall surround bleed (~−8 dB) so the Nordic score
         // blooms naturally into the room while keeping lead instruments anchored in front.
-        if outputChannels > 2, let (chL, chR) = Self.splitStereoToMono(buffer) {
-            let rearL = AVAudioPlayerNode()
-            let rearR = AVAudioPlayerNode()
-            for (n, pos) in [(rearL, AVAudio3DPoint(x: -5.0, y: 1.5, z: 5.0)),
-                             (rearR, AVAudio3DPoint(x: 5.0, y: 1.5, z: 5.0))] {
-                n.volume = 0
-                n.renderingAlgorithm = .auto
-                n.sourceMode = .spatializeIfMono
-                n.reverbBlend = 0.22
-                n.position = pos
-                engine.attach(n)
-                engine.connect(n, to: environment, format: chL.format)
-            }
-            musicRearBuffers[track] = (chR, chL)
-            musicRearPlayers[track] = (rearL, rearR)
-        }
+        rear?.add("music:" + track, buffer)
 
         _ = ensureStarted()
         musicBuffers[track] = buffer
@@ -628,7 +748,7 @@ final class SoundEngine {
         player.stop()
         player.volume = 1.0
         player.scheduleBuffer(buffer, at: nil, options: [], completionHandler: nil)
-        player.play()
+        safePlay(player, "line 732")
         let secs = Double(buffer.frameLength) / buffer.format.sampleRate
         musicDuckUntil = max(musicDuckUntil, CACurrentMediaTime() + secs * 0.78)
         print(String(format: "[SoundEngine] stinger: %@ (%.1fs)", id, secs))
@@ -639,7 +759,7 @@ final class SoundEngine {
         let duckTarget: Float = CACurrentMediaTime() < musicDuckUntil ? 0.28 : 1.0
         let duckRate: Float = duckTarget < musicDuck ? 12.0 : 2.2
         musicDuck += (duckTarget - musicDuck) * (1 - exp(-duckRate * dt))
-        musicMixer.outputVolume = musicBaseVolume * musicDuck
+        musicMixer.outputVolume = musicBaseVolume * musicDuck * surroundMusicTrim
 
         for track in Self.musicTracks {
             let want = musicTargets[track] ?? 0
@@ -654,43 +774,68 @@ final class SoundEngine {
             player.volume = clamped
             if clamped > 0.002 && !player.isPlaying, ensureStarted(), let buf = musicBuffers[track] {
                 player.scheduleBuffer(buf, at: nil, options: .loops, completionHandler: nil)
-                player.play()
+                safePlay(player, "line 758")
             } else if clamped <= 0.002 && player.isPlaying {
                 player.stop()
             }
-            if let (rearL, rearR) = musicRearPlayers[track] {
-                let envOut = max(0.001, environment.outputVolume)
-                let rearVol = max(0, min(1.0, clamped * 0.38 * (musicBaseVolume * musicDuck / envOut)))
-                rearL.volume = rearVol
-                rearR.volume = rearVol
-                if clamped > 0.002 && !rearL.isPlaying, ensureStarted(), let (bL, bR) = musicRearBuffers[track] {
-                    rearL.scheduleBuffer(bL, at: nil, options: .loops, completionHandler: nil)
-                    rearR.scheduleBuffer(bR, at: nil, options: .loops, completionHandler: nil)
-                    rearL.play()
-                    rearR.play()
-                } else if clamped <= 0.002 && rearL.isPlaying {
-                    rearL.stop()
-                    rearR.stop()
-                }
-            }
+            rear?.setTarget("music:" + track, clamped > 0.002 ? clamped * musicBaseVolume * musicDuck * surroundMusicTrim * Self.musicRearLevel : 0)
         }
     }
 
-    private static func splitStereoToMono(_ stereo: AVAudioPCMBuffer) -> (AVAudioPCMBuffer, AVAudioPCMBuffer)? {
-        guard stereo.format.channelCount == 2,
-              let srcL = stereo.floatChannelData?[0],
-              let srcR = stereo.floatChannelData?[1],
-              let monoFormat = AVAudioFormat(standardFormatWithSampleRate: stereo.format.sampleRate, channels: 1),
-              let bufL = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: stereo.frameLength),
-              let bufR = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: stereo.frameLength),
-              let dstL = bufL.floatChannelData?[0],
-              let dstR = bufR.floatChannelData?[0] else { return nil }
-        let frames = Int(stereo.frameLength)
-        bufL.frameLength = stereo.frameLength
-        bufR.frameLength = stereo.frameLength
-        dstL.update(from: srcL, count: frames)
-        dstR.update(from: srcR, count: frames)
-        return (bufL, bufR)
+    // MARK: Rear sends
+
+    /// Rear copies of music and beds, relative to their front level. They go straight into the
+    /// rear speaker channels (not through the 3D panner, which split them across four speakers
+    /// and left each rear ~11 dB under the front).
+    private static let musicRearLevel: Float = 1.0
+    private static let bedRearLevel: Float = 1.0
+
+    /// Speaker labels of the hardware output, in channel order (empty on stereo).
+    private var hwLabels: [AudioChannelLabel] = []
+
+    /// Where rear sends go: the rear-surround pair on 7.1, otherwise the surround pair
+    /// (5.1 and 5.1.2, where channels 6/7 are height speakers).
+    private var rearLabels: (AudioChannelLabel, AudioChannelLabel) {
+        hwLabels.contains(kAudioChannelLabel_RearSurroundLeft)
+            ? (kAudioChannelLabel_RearSurroundLeft, kAudioChannelLabel_RearSurroundRight)
+            : (kAudioChannelLabel_LeftSurround, kAudioChannelLabel_RightSurround)
+    }
+
+    /// Per-channel labels for a layout given as a tag or as channel descriptions.
+    private static func channelLabels(_ layout: AVAudioChannelLayout) -> [AudioChannelLabel] {
+        var tag = layout.layoutTag
+        var size = UInt32(0)
+        if tag != kAudioChannelLayoutTag_UseChannelDescriptions {
+            // Expand a tag into descriptions.
+            guard AudioFormatGetPropertyInfo(kAudioFormatProperty_ChannelLayoutForTag, UInt32(MemoryLayout<AudioChannelLayoutTag>.size), &tag, &size) == noErr else { return [] }
+            let raw = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: 8)
+            defer { raw.deallocate() }
+            guard AudioFormatGetProperty(kAudioFormatProperty_ChannelLayoutForTag, UInt32(MemoryLayout<AudioChannelLayoutTag>.size), &tag, &size, raw) == noErr else { return [] }
+            return descriptions(raw.assumingMemoryBound(to: AudioChannelLayout.self))
+        }
+        return descriptions(layout.layout)
+    }
+
+    private static func descriptions(_ p: UnsafePointer<AudioChannelLayout>) -> [AudioChannelLabel] {
+        let n = Int(p.pointee.mNumberChannelDescriptions)
+        let base = UnsafeRawPointer(p).advanced(by: MemoryLayout<AudioChannelLayout>.offset(of: \.mChannelDescriptions)!)
+            .assumingMemoryBound(to: AudioChannelDescription.self)
+        return (0..<n).map { base[$0].mChannelLabel }
+    }
+
+    /// One source node in the hardware layout; the speaker test proved that writing straight into
+    /// that layout reaches every speaker. Mixers dropped speaker labels and converter channel maps
+    /// were ignored (`docs/plans/little-fire-tv-surround.md`).
+    private func attachRearRenderer(format: AVAudioFormat) {
+        guard let li = hwLabels.firstIndex(of: rearLabels.0), let ri = hwLabels.firstIndex(of: rearLabels.1) else {
+            print("[SoundEngine] no surround pair in \(hwLabels); rear sends off")
+            return
+        }
+        let r = RearRenderer(format: format, left: li, right: ri)
+        engine.attach(r.node)
+        engine.connect(r.node, to: engine.mainMixerNode, format: format)
+        rear = r
+        print("[SoundEngine] rear sends -> channels \(li),\(ri)")
     }
 
     private static func downmixToMono(_ stereo: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
@@ -740,5 +885,107 @@ final class SoundEngine {
             }
         }
         return buffer
+    }
+}
+
+/// Accumulates RMS and peak from an audio-thread tap. The tap block is built here, outside
+/// the main actor, because a closure formed inside `SoundEngine` inherits main-actor isolation
+/// and traps when the audio thread calls it.
+final class LevelMeter: @unchecked Sendable {
+    var sum = 0.0
+    var n = 0
+    var peak: Float = 0
+    let lock = NSLock()
+
+    nonisolated static func tapBlock(_ m: LevelMeter) -> AVAudioNodeTapBlock {
+        { buf, _ in
+            guard let data = buf.floatChannelData else { return }
+            var sum = 0.0
+            var peak: Float = 0
+            for c in 0..<Int(buf.format.channelCount) {
+                let p = data[c]
+                for i in 0..<Int(buf.frameLength) { let v = p[i]; sum += Double(v * v); peak = max(peak, abs(v)) }
+            }
+            m.lock.lock(); m.sum += sum; m.n += Int(buf.frameLength); m.peak = max(m.peak, peak); m.lock.unlock()
+        }
+    }
+}
+
+/// Plays the rear copies of music and beds: per source a stereo buffer looping at its own rate,
+/// a gain that glides toward its target, written into two channels of the hardware layout (left
+/// and right swapped, for decorrelation from the front). Runs on the audio thread; the main actor
+/// changes sources and targets under `lock`.
+final class RearRenderer: @unchecked Sendable {
+    private struct Voice {
+        let buffer: AVAudioPCMBuffer
+        let step: Double          // source frames per output frame
+        var pos = 0.0
+        var gain: Float = 0
+        var target: Float = 0
+    }
+
+    // An array, updated in place on the audio thread (iterating and writing a dictionary there
+    // would copy it, allocating every callback); `index` maps keys to slots.
+    private var voices: [Voice] = []
+    private var index: [String: Int] = [:]
+    private let lock = NSLock()
+    private let outRate: Double
+    private(set) var node: AVAudioSourceNode!
+
+    init(format: AVAudioFormat, left: Int, right: Int) {
+        outRate = format.sampleRate
+        node = AVAudioSourceNode(format: format, renderBlock: Self.renderBlock(self, left: left, right: right))
+    }
+
+    func add(_ key: String, _ buffer: AVAudioPCMBuffer) {
+        guard buffer.format.channelCount >= 1, buffer.frameLength > 0 else { return }
+        lock.lock()
+        if index[key] == nil {
+            index[key] = voices.count
+            voices.append(Voice(buffer: buffer, step: buffer.format.sampleRate / outRate))
+        }
+        lock.unlock()
+    }
+
+    func setTarget(_ key: String, _ gain: Float) {
+        lock.lock()
+        if let j = index[key] { voices[j].target = max(0, min(1, gain)) }
+        lock.unlock()
+    }
+
+    /// Built outside the main actor: a closure formed in a `@MainActor` context traps on the audio thread.
+    nonisolated private static func renderBlock(_ r: RearRenderer, left: Int, right: Int) -> AVAudioSourceNodeRenderBlock {
+        { _, _, frameCount, abl in
+            let out = UnsafeMutableAudioBufferListPointer(abl)
+            let n = Int(frameCount)
+            for b in out { if let d = b.mData { memset(d, 0, Int(b.mDataByteSize)) } }
+            guard left < out.count, right < out.count,
+                  let dl = out[left].mData?.assumingMemoryBound(to: Float.self),
+                  let dr = out[right].mData?.assumingMemoryBound(to: Float.self) else { return noErr }
+            // Glide ~50 ms, so level changes from the 30 Hz host updates don't click.
+            let glide = Float(1 - exp(-1 / (0.05 * r.outRate)))
+            guard r.lock.try() else { return noErr }
+            defer { r.lock.unlock() }
+            for j in r.voices.indices {
+                var v = r.voices[j]
+                if v.target == 0 && v.gain < 1e-4 { r.voices[j].gain = 0; r.voices[j].pos = 0; continue }
+                guard let src = v.buffer.floatChannelData else { continue }
+                let sl = src[0], sr = src[v.buffer.format.channelCount > 1 ? 1 : 0]
+                let len = Int(v.buffer.frameLength)
+                for i in 0..<n {
+                    v.gain += (v.target - v.gain) * glide
+                    let i0 = Int(v.pos), frac = Float(v.pos - Double(i0))
+                    let i1 = i0 + 1 < len ? i0 + 1 : 0
+                    let l = sl[i0] + (sl[i1] - sl[i0]) * frac
+                    let rr = sr[i0] + (sr[i1] - sr[i0]) * frac
+                    dl[i] += rr * v.gain   // swapped: source right -> rear left
+                    dr[i] += l * v.gain
+                    v.pos += v.step
+                    if v.pos >= Double(len) { v.pos -= Double(len) }
+                }
+                r.voices[j] = v
+            }
+            return noErr
+        }
     }
 }
