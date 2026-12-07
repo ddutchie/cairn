@@ -511,7 +511,22 @@ export class CaveChunkCache {
   /** Debug: every chunk in the cache, with when it was baked (ms) and whether it had any terrain. */
   readonly baked = new Map<number, { column: number; row: number; at: number; empty: boolean }>();
 
-  get(world: object, stamp: string, input: () => CaveChunkInput, column: number, row: number): CaveChunk | null {
+  /** Bake time spent in the current frame (ms), against `budgetMs`. */
+  private spentMs = 0;
+  /**
+   * Per-frame bake budget. Entering a cavern used to bake ~72 chunks in one
+   * frame (a 200–300 ms stall); now chunks past the budget wait a frame and
+   * are skipped until then. Callers ask nearest-first, and `force` chunks
+   * (around the hero) always bake, so only the outer ring arrives late.
+   */
+  budgetMs = 6;
+
+  /** Call once per frame before the first `get`. */
+  beginFrame(): void {
+    this.spentMs = 0;
+  }
+
+  get(world: object, stamp: string, input: () => CaveChunkInput, column: number, row: number, force = true): CaveChunk | null {
     if (world !== this.world || stamp !== this.stamp) {
       this.world = world;
       this.stamp = stamp;
@@ -521,7 +536,10 @@ export class CaveChunkCache {
     const key = caveCellKey(column, row);
     let chunk = this.chunks.get(key);
     if (chunk === undefined) {
+      if (!force && this.spentMs >= this.budgetMs) return null;
+      const t0 = performance.now();
       chunk = bakeCaveChunk(input(), column, row);
+      this.spentMs += performance.now() - t0;
       this.bakes++;
       this.chunks.set(key, chunk);
       this.baked.set(key, { column, row, at: Date.now(), empty: !chunk });

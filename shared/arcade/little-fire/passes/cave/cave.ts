@@ -263,9 +263,20 @@ export function drawCave(f: CaveFrame): void {
       underDeck = !!deck && deck.z > hero.z + CAVE_STEP;
     }
   }
+  // Nearest chunks first, so when the bake budget runs out (on entering a
+  // cavern) only the far edge of the view arrives a frame or two late.
+  const heroColumn = Math.floor(hero.x / CAVE_CHUNK), heroRow = Math.floor(hero.y / CAVE_CHUNK);
+  const order: [number, number, number][] = [];
   for (let row = near; row <= far; row++) {
     for (let column = left; column <= right; column++) {
-      const chunk = f.caveChunks.get(room, stamp, chunkInput, column, row);
+      order.push([column, row, Math.max(Math.abs(column - heroColumn), Math.abs(row - heroRow))]);
+    }
+  }
+  order.sort((a, b) => a[2] - b[2]);
+  f.caveChunks.beginFrame();
+  for (const [column, row, ring] of order) {
+    {
+      const chunk = f.caveChunks.get(room, stamp, chunkInput, column, row, ring <= 1);
       if (!chunk) continue;
       const cutaway = underDeck && Math.abs(chunk.x - hero.x) < 72 && chunk.y - hero.y > -96 && chunk.y - hero.y < 48;
       for (const { mesh, emit, spec, shin, deck } of chunk.layers) {
