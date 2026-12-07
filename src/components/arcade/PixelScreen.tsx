@@ -68,6 +68,8 @@ export function PixelScreen({
 
   const { width, height } = useContainerDims(boxRef);
   const [gameW, setGameW] = useState(MIN_W);
+  const gameWRef = useRef(MIN_W);
+  gameWRef.current = gameW;
   const k = Math.max(0.5, Math.min(width / gameW, height / H));
 
   useEffect(() => {
@@ -78,6 +80,7 @@ export function PixelScreen({
     const initialW = fit ? Math.round(clamp(Math.floor(box.clientWidth / scale), MIN_W, MAX_W)) : MIN_W;
     canvas.width = initialW;
     canvas.height = H;
+    gameWRef.current = initialW;
     setGameW(initialW);
 
     let best = loadBest(id);
@@ -272,7 +275,8 @@ export function PixelScreen({
     if (!canvas || !game?.resize) return;
     const scale = Math.max(0.5, height / H);
     const nextW = Math.round(clamp(Math.floor(width / scale), MIN_W, MAX_W));
-    if (nextW === canvas.width) return;
+    if (nextW === gameWRef.current) return;
+    gameWRef.current = nextW;
     setGameW(nextW);
     game.resize(nextW, H);
     game.render();
@@ -281,7 +285,8 @@ export function PixelScreen({
   const toGame = (e: React.PointerEvent): [number, number] => {
     const canvas = canvasRef.current!;
     const r = canvas.getBoundingClientRect();
-    return [((e.clientX - r.left) / r.width) * canvas.width, ((e.clientY - r.top) / r.height) * H];
+    // Game pixels, not canvas pixels: at Double/Full resolution the canvas holds 2× or 4× as many.
+    return [((e.clientX - r.left) / r.width) * gameWRef.current, ((e.clientY - r.top) / r.height) * H];
   };
 
   return (
