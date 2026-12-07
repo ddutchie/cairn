@@ -434,7 +434,9 @@ final class NativeGameView: PlatformView {
     // `.serious` heat goes further, to 40: a third of the 120 Hz panel, so every frame still holds
     // for the same three refreshes (even pacing), for about a third less GPU work than 60.
     private var thermalCap40 = false
-    private var maxRate: Float { thermalCap40 ? 40 : thermalCap60 ? 60 : min(userMaxRate, 120) }
+    /// Last resort on a 60 Hz panel once quality is already low: an even 30.
+    private var thermalCap30 = false
+    private var maxRate: Float { thermalCap30 ? 30 : thermalCap40 ? 40 : thermalCap60 ? 60 : min(userMaxRate, 120) }
     // Frame generation fills in a 60 Hz cap (the user's or the thermal one): the panel runs at
     // 120, 60 real + 60 generated. Uncapped, the game renders every refresh itself as before.
     // When warm, iOS can hold the panel at 60 whatever the link asks for; generating then would
@@ -2246,17 +2248,23 @@ final class NativeGameView: PlatformView {
                 print("Pacing: 60 Hz (hot)")
             } else if userMaxRate > 60 && !thermalCap40 {
                 // 40 Hz only paces evenly on a 120 Hz panel; on a 60 Hz one it
-                // presents at 30, so a 60 Hz screen sheds quality instead.
+                // presents at 30, so a 60 Hz screen sheds quality first and
+                // drops to an even 30 only as a last resort.
                 thermalCap40 = true
                 applyDisplayRate()
                 print("Pacing: 40 Hz (hot)")
             } else if quality > .low {
                 setLiveQuality(Quality(rawValue: quality.rawValue - 1)!)
                 print("Quality: \(quality.name) (hot)")
+            } else if userMaxRate <= 60 && !thermalCap30 {
+                thermalCap30 = true
+                applyDisplayRate()
+                print("Pacing: 30 Hz (hot)")
             }
         default:
             // Frame rate comes back before quality: a lower cap is the bigger hit.
-            if thermalCap40, now - coolSince > 20 {
+            if thermalCap30 || thermalCap40, now - coolSince > 20 {
+                thermalCap30 = false
                 thermalCap40 = false
                 applyDisplayRate()
                 coolSince = now
