@@ -2244,7 +2244,9 @@ final class NativeGameView: PlatformView {
                 thermalCap60 = true
                 applyDisplayRate()
                 print("Pacing: 60 Hz (hot)")
-            } else if !thermalCap40 {
+            } else if userMaxRate > 60 && !thermalCap40 {
+                // 40 Hz only paces evenly on a 120 Hz panel; on a 60 Hz one it
+                // presents at 30, so a 60 Hz screen sheds quality instead.
                 thermalCap40 = true
                 applyDisplayRate()
                 print("Pacing: 40 Hz (hot)")
@@ -2253,15 +2255,16 @@ final class NativeGameView: PlatformView {
                 print("Quality: \(quality.name) (hot)")
             }
         default:
-            if quality < targetQuality, now - coolSince > 20 {
-                setLiveQuality(Quality(rawValue: quality.rawValue + 1)!)
-                coolSince = now
-                print("Quality: \(quality.name) (cooler)")
-            } else if thermalCap40, quality == targetQuality, now - coolSince > 20 {
+            // Frame rate comes back before quality: a lower cap is the bigger hit.
+            if thermalCap40, now - coolSince > 20 {
                 thermalCap40 = false
                 applyDisplayRate()
                 coolSince = now
                 print("Pacing: \(Int(maxRate)) Hz (cooler)")
+            } else if quality < targetQuality, now - coolSince > 20 {
+                setLiveQuality(Quality(rawValue: quality.rawValue + 1)!)
+                coolSince = now
+                print("Quality: \(quality.name) (cooler)")
             } else if thermalCap60, quality == targetQuality, now - coolSince > 20 {
                 thermalCap60 = false
                 applyDisplayRate()

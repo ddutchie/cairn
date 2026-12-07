@@ -60,6 +60,17 @@ final class SoundEngine {
     /// Hardware layout used for the surround graph; the speaker test writes straight into it.
     private var surroundOutFormat: AVAudioFormat?
     private var sfxPlayers: [AVAudioPlayerNode] = []
+    /// Effect voices per pool. 14 ran out in fights on the A19 (`--audio-watch`: up to 11 sounds a
+    /// second cut off while still ringing).
+    private static let voiceCount = 32
+    /// Surround routes: effects panned by hand between the two nearest speakers, straight into the
+    /// hardware layout. Measured on the A19, the environment node's `.soundField` kept only ~5 dB
+    /// between front and back pairs, so a sound behind the hero still came from the front.
+    private var directPlayers: [AVAudioPlayerNode] = []
+    private var directFormat: AVAudioFormat?
+    private var nextDirectVoice = 0
+    /// Hardware channel index and azimuth (degrees, 0 = front, + = right) of each ear-level speaker.
+    private var speakerRing: [(ch: Int, az: Float)] = []
     private var nextVoice = 0
     private var sfxVolumeLevel: Float = SoundEngine.busLevel
     private var ambVolumeLevel: Float = SoundEngine.busLevel
@@ -220,6 +231,10 @@ final class SoundEngine {
         if let p = stingerPlayer { engine.detach(p) }
         stingerPlayer = nil
         if let r = rear { engine.detach(r.node) }
+        for p in directPlayers { engine.detach(p) }
+        directPlayers.removeAll()
+        directFormat = nil
+        speakerRing = []
         rear = nil
         if limiter.engine != nil { engine.detach(limiter) }
         for node in [environment, ambMixer, musicMixer, musicReverb, stingerMixer, masterBus, engine.mainMixerNode] as [AVAudioNode] {
@@ -265,6 +280,33 @@ final class SoundEngine {
         buildGraph()
         if ProcessInfo.processInfo.arguments.contains("--speaker-test") { runSpeakerTest() }
         if ProcessInfo.processInfo.arguments.contains("--audio-levels") { startLevelMeters() }
+        if ProcessInfo.processInfo.arguments.contains("--audio-watch") { startAudioWatch() }
+    }
+
+    /// Effect voices cut off while still playing (a busy fight runs out of the 14), for `--audio-watch`.
+    private var voiceSteals = 0
+
+    /// `--audio-watch`: logs every stretch where the final mix goes silent while music should be
+    /// playing, and voice steals each second. A dropout heard with nothing logged happened after
+    /// the app's output (HDMI, the receiver).
+    private func startAudioWatch() {
+        let watch = SilenceWatch()
+        engine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil, block: SilenceWatch.tapBlock(watch))
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let musicOn = self.musicCurrent.values.contains { $0 > 0.05 }
+                for gap in watch.takeGaps() where musicOn {
+                    print(String(format: "[AudioWatch] output silent %.0f ms with music playing", gap))
+                }
+                if self.voiceSteals > 0 {
+                    print("[AudioWatch] \(self.voiceSteals) effect voices cut off in the last second")
+                    self.voiceSteals = 0
+                }
+                if !self.engine.isRunning { print("[AudioWatch] engine not running") }
+            }
+        }
+        print("[AudioWatch] watching the output for gaps")
     }
 
     /// Connects the graph for the current hardware output and starts the engine.
@@ -340,6 +382,7 @@ final class SoundEngine {
             engine.connect(masterBus, to: mainMixer, format: outFormat)
             engine.connect(mainMixer, to: engine.outputNode, format: outFormat)
             attachRearRenderer(format: outFormat!)
+            attachDirectPanner(layout: outFormat!.channelLayout!)
         } else {
             engine.attach(limiter)
             engine.connect(masterBus, to: limiter, format: nil)
@@ -351,7 +394,7 @@ final class SoundEngine {
 
         // Mono 22050 Hz 3D SFX voice pool feeding `environment` with `.auto` spatial rendering.
         let monoFormat = AVAudioFormat(standardFormatWithSampleRate: 22050, channels: 1)!
-        for _ in 0..<14 {
+        for _ in 0..<Self.voiceCount {
             let node = AVAudioPlayerNode()
             node.renderingAlgorithm = spatialAlgorithm
             node.sourceMode = .spatializeIfMono
@@ -492,19 +535,63 @@ final class SoundEngine {
                 d[i] = Float(noise * 0.5 * exp(-Double(i) / (rate * 0.06)))
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + t - 0.5) { print("[SpeakerTest] pass 2: click circling clockwise from front") }
-        for (k, label) in angles.enumerated() {
-            let a = Double(k) * .pi / 4
-            let pos = AVAudio3DPoint(x: Float(sin(a) * 3), y: 0, z: Float(-cos(a) * 3))
-            DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak self] in
-                guard self != nil else { return }
-                print("[SpeakerTest] \(label)")
-                click.position = pos
-                for r in 0..<3 { click.scheduleBuffer(burst, at: nil, options: [], completionHandler: nil); _ = r }
-                self?.safePlay(click, "line 360")
+        // Pass 2 measures as well as plays: a tap on the main mixer (the hardware layout) logs each
+        // channel's level per position, once per rendering algorithm, so the panner can be checked on the device.
+        let meter = ChannelMeter()
+        engine.mainMixerNode.installTap(onBus: 0, bufferSize: 2048, format: nil, block: ChannelMeter.tapBlock(meter))
+        let algos: [(String, AVAudio3DMixingRenderingAlgorithm)] = [("soundField", .soundField), ("auto", .auto), ("equalPower", .equalPowerPanning)]
+        for (algoName, algo) in algos {
+            DispatchQueue.main.asyncAfter(deadline: .now() + t - 0.5) {
+                click.renderingAlgorithm = algo
+                print("[SpeakerTest] pass 2 (\(algoName)): click circling clockwise from front")
             }
-            t += 1.2
+            for (k, label) in angles.enumerated() {
+                let a = Double(k) * .pi / 4
+                let pos = AVAudio3DPoint(x: Float(sin(a) * 3), y: 0, z: Float(-cos(a) * 3))
+                DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak self] in
+                    guard self != nil else { return }
+                    _ = meter.take()
+                    click.position = pos
+                    for r in 0..<3 { click.scheduleBuffer(burst, at: nil, options: [], completionHandler: nil); _ = r }
+                    self?.safePlay(click, "line 360")
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + t + 1.0) {
+                    let levels = meter.take().map { String(format: "%6.1f", $0) }.joined(separator: " ")
+                    print("[SpeakerTest] \(algoName) \(label.padding(toLength: 11, withPad: " ", startingAt: 0)) dB per channel: \(levels)")
+                }
+                t += 1.2
+            }
         }
+        // The path effects take on surround routes: panned by hand between speakers.
+        if let dfmt = directFormat, let dburst = AVAudioPCMBuffer(pcmFormat: AVAudioFormat(standardFormatWithSampleRate: dfmt.sampleRate, channels: 1)!, frameCapacity: AVAudioFrameCount(dfmt.sampleRate * 0.25)) {
+            dburst.frameLength = dburst.frameCapacity
+            if let d = dburst.floatChannelData?[0] {
+                var seed: UInt32 = 1
+                for i in 0..<Int(dburst.frameLength) {
+                    seed = seed &* 1664525 &+ 1013904223
+                    let noise = Double(seed >> 8) / Double(1 << 24) * 2 - 1
+                    d[i] = Float(noise * 0.5 * exp(-Double(i) / (dfmt.sampleRate * 0.06)))
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + t - 0.5) { print("[SpeakerTest] pass 3 (direct): click circling clockwise from front") }
+            for (k, label) in angles.enumerated() {
+                let a = Double(k) * .pi / 4
+                DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak self] in
+                    _ = meter.take()
+                    for r in 0..<3 {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + Double(r) * 0.25) {
+                            _ = self?.playDirect(dburst, gain: 1, x: Float(sin(a) * 3), z: Float(-cos(a) * 3))
+                        }
+                    }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + t + 1.0) {
+                    let levels = meter.take().map { String(format: "%6.1f", $0) }.joined(separator: " ")
+                    print("[SpeakerTest] direct \(label.padding(toLength: 11, withPad: " ", startingAt: 0)) dB per channel: \(levels)")
+                }
+                t += 1.2
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak self] in self?.engine.mainMixerNode.removeTap(onBus: 0) }
         DispatchQueue.main.asyncAfter(deadline: .now() + t) { print("[SpeakerTest] done") }
     }
 
@@ -654,14 +741,118 @@ final class SoundEngine {
 
     private func scheduleSfx(_ buffer: AVAudioPCMBuffer, gain: Float, x: Float, y: Float, z: Float, reverb: Float) {
         guard ensureStarted(), !sfxPlayers.isEmpty else { return }
-        let player = sfxPlayers[nextVoice]
-        nextVoice = (nextVoice + 1) % sfxPlayers.count
+        let secs = Double(buffer.frameLength) / buffer.format.sampleRate
+        let player = pickVoice(sfxPlayers, &sfxBusyUntil, &nextVoice, seconds: secs)
         player.stop()
         player.volume = max(0, min(1.2, gain))
         player.position = AVAudio3DPoint(x: x, y: y, z: z)
         player.reverbBlend = reverb
+        // On surround the direct sound is panned by hand; the environment adds only the room.
+        let direct = playDirect(buffer, gain: gain, x: x, z: z)
+        player.obstruction = direct ? -100 : 0
+        if direct && reverb < 0.01 { return }
         player.scheduleBuffer(buffer, at: nil, options: [], completionHandler: nil)
         safePlay(player, "line 522")
+    }
+
+    /// When each voice's current sound ends (`isPlaying` stays true after a buffer finishes).
+    private var sfxBusyUntil: [CFTimeInterval] = []
+    private var directBusyUntil: [CFTimeInterval] = []
+
+    /// The next free voice after `cursor`, else the one that frees soonest. Counts a steal when the
+    /// chosen voice is still sounding, and books it for `seconds`.
+    private func pickVoice(_ pool: [AVAudioPlayerNode], _ busy: inout [CFTimeInterval], _ cursor: inout Int, seconds: Double) -> AVAudioPlayerNode {
+        if busy.count != pool.count { busy = Array(repeating: 0, count: pool.count) }
+        let now = CACurrentMediaTime()
+        var pick = -1
+        for k in 0..<pool.count where busy[(cursor + k) % pool.count] <= now {
+            pick = (cursor + k) % pool.count
+            break
+        }
+        if pick < 0 {
+            pick = busy.indices.min { busy[$0] < busy[$1] } ?? 0
+            voiceSteals += 1
+        }
+        cursor = (pick + 1) % pool.count
+        busy[pick] = now + seconds
+        return pool[pick]
+    }
+
+    // MARK: Direct surround panning
+
+    /// Level of the hand-panned path against the environment node's, so effects keep their
+    /// loudness when the route turns surround (from the offline harness: same total energy, front).
+    private static let directLevel: Float = 0.76
+
+    private func attachDirectPanner(layout: AVAudioChannelLayout) {
+        // Ear-level speakers only: LFE and heights stay out of the effects ring.
+        var ring: [(ch: Int, az: Float)] = []
+        for (i, label) in hwLabels.enumerated() {
+            switch label {
+            case kAudioChannelLabel_Left: ring.append((i, -30))
+            case kAudioChannelLabel_Right: ring.append((i, 30))
+            case kAudioChannelLabel_Center: ring.append((i, 0))
+            case kAudioChannelLabel_LeftSurround: ring.append((i, -110))
+            case kAudioChannelLabel_RightSurround: ring.append((i, 110))
+            case kAudioChannelLabel_RearSurroundLeft where !layoutGuessed: ring.append((i, -150))
+            case kAudioChannelLabel_RearSurroundRight where !layoutGuessed: ring.append((i, 150))
+            default: break
+            }
+        }
+        guard ring.count >= 4 else {
+            print("[SoundEngine] direct panning off: speakers \(hwLabels)")
+            return
+        }
+        speakerRing = ring.sorted { $0.az < $1.az }
+        // Effects are 22.05 kHz; the mixer converts to the hardware rate.
+        let fmt = AVAudioFormat(standardFormatWithSampleRate: 22050, channelLayout: layout)
+        directFormat = fmt
+        for _ in 0..<Self.voiceCount {
+            let node = AVAudioPlayerNode()
+            engine.attach(node)
+            engine.connect(node, to: engine.mainMixerNode, format: fmt)
+            directPlayers.append(node)
+        }
+        print("[SoundEngine] direct panning over \(speakerRing.map { "ch\($0.ch)@\(Int($0.az))" })")
+    }
+
+    /// Constant-power gains for a source at `az` degrees between the two ring speakers around it.
+    private func ringGains(az: Float) -> [(ch: Int, g: Float)] {
+        let ring = speakerRing
+        for i in 0..<ring.count {
+            let a = ring[i], b = ring[(i + 1) % ring.count]
+            var span = b.az - a.az
+            if span <= 0 { span += 360 }
+            var d = az - a.az
+            if d < 0 { d += 360 }
+            if d <= span {
+                let t = d / span * .pi / 2
+                return [(a.ch, cos(t)), (b.ch, sin(t))]
+            }
+        }
+        return [(ring[0].ch, 1)]
+    }
+
+    /// Plays a mono effect panned by hand on a surround route; false when this route has no ring.
+    private func playDirect(_ mono: AVAudioPCMBuffer, gain: Float, x: Float, z: Float) -> Bool {
+        guard let fmt = directFormat, !directPlayers.isEmpty, mono.format.channelCount == 1,
+              mono.format.sampleRate == fmt.sampleRate, let src = mono.floatChannelData?[0],
+              let out = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: mono.frameLength),
+              let dst = out.floatChannelData else { return false }
+        out.frameLength = mono.frameLength
+        // Listener space: -Z ahead, +X right. Right on top of the listener there is no direction.
+        let az = (x == 0 && z == 0) ? 0 : atan2(x, -z) * 180 / .pi
+        let n = Int(mono.frameLength)
+        for ch in 0..<Int(fmt.channelCount) { memset(dst[ch], 0, n * MemoryLayout<Float>.size) }
+        for (ch, g) in ringGains(az: az) where g > 0.0001 {
+            for i in 0..<n { dst[ch][i] = src[i] * g }
+        }
+        let player = pickVoice(directPlayers, &directBusyUntil, &nextDirectVoice, seconds: Double(mono.frameLength) / mono.format.sampleRate)
+        player.stop()
+        player.volume = max(0, min(1.2, gain)) * sfxVolumeLevel * surroundGain * Self.directLevel
+        player.scheduleBuffer(out, at: nil, options: [], completionHandler: nil)
+        safePlay(player, "direct sfx")
+        return true
     }
 
     private func updateAmbience(_ levels: [String: Any]) {
@@ -990,6 +1181,68 @@ final class SoundEngine {
 /// Accumulates RMS and peak from an audio-thread tap. The tap block is built here, outside
 /// the main actor, because a closure formed inside `SoundEngine` inherits main-actor isolation
 /// and traps when the audio thread calls it.
+/// Runs of silent output buffers (`--audio-watch`), in ms, collected on the render thread.
+final class SilenceWatch: @unchecked Sendable {
+    private var silentMs = 0.0
+    private var gaps: [Double] = []
+    private let lock = NSLock()
+
+    func takeGaps() -> [Double] {
+        lock.lock(); defer { lock.unlock() }
+        let out = gaps
+        gaps.removeAll()
+        return out
+    }
+
+    nonisolated static func tapBlock(_ w: SilenceWatch) -> AVAudioNodeTapBlock {
+        { buf, _ in
+            guard let data = buf.floatChannelData else { return }
+            var peak: Float = 0
+            for c in 0..<Int(buf.format.channelCount) {
+                for i in 0..<Int(buf.frameLength) { peak = max(peak, abs(data[c][i])) }
+            }
+            let ms = Double(buf.frameLength) / buf.format.sampleRate * 1000
+            w.lock.lock(); defer { w.lock.unlock() }
+            if peak < 0.00003 {
+                w.silentMs += ms
+            } else {
+                if w.silentMs >= 50 { w.gaps.append(w.silentMs) }
+                w.silentMs = 0
+            }
+        }
+    }
+}
+
+/// Per-channel energy since the last `take()` (speaker test).
+final class ChannelMeter: @unchecked Sendable {
+    private var sums: [Double] = []
+    private var n = 0
+    private let lock = NSLock()
+
+    /// dBFS RMS per channel since the last call, then resets.
+    func take() -> [Double] {
+        lock.lock(); defer { lock.unlock() }
+        let out = sums.map { 10 * log10(max($0 / Double(max(n, 1)), 1e-14)) }
+        sums = sums.map { _ in 0 }; n = 0
+        return out
+    }
+
+    nonisolated static func tapBlock(_ m: ChannelMeter) -> AVAudioNodeTapBlock {
+        { buf, _ in
+            guard let data = buf.floatChannelData else { return }
+            let chs = Int(buf.format.channelCount), frames = Int(buf.frameLength)
+            m.lock.lock(); defer { m.lock.unlock() }
+            if m.sums.count != chs { m.sums = Array(repeating: 0, count: chs) }
+            for c in 0..<chs {
+                var s = 0.0
+                for i in 0..<frames { let v = Double(data[c][i]); s += v * v }
+                m.sums[c] += s
+            }
+            m.n += frames
+        }
+    }
+}
+
 final class LevelMeter: @unchecked Sendable {
     var sum = 0.0
     var n = 0
