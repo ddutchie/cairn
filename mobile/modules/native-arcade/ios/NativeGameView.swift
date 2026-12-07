@@ -2249,12 +2249,12 @@ final class NativeGameView: PlatformView {
                 applyDisplayRate()
                 print("Pacing: 40 Hz (hot)")
             } else if quality > .low {
-                quality = Quality(rawValue: quality.rawValue - 1)!
+                setLiveQuality(Quality(rawValue: quality.rawValue - 1)!)
                 print("Quality: \(quality.name) (hot)")
             }
         default:
             if quality < targetQuality, now - coolSince > 20 {
-                quality = Quality(rawValue: quality.rawValue + 1)!
+                setLiveQuality(Quality(rawValue: quality.rawValue + 1)!)
                 coolSince = now
                 print("Quality: \(quality.name) (cooler)")
             } else if thermalCap40, quality == targetQuality, now - coolSince > 20 {
@@ -2321,8 +2321,16 @@ final class NativeGameView: PlatformView {
     private func applyQuality(_ next: Quality) {
         let clamped: Quality = rayScene == nil ? .low : next
         targetQuality = clamped
-        quality = clamped
+        setLiveQuality(clamped)
         coolSince = CACurrentMediaTime()
+    }
+
+    /// Ray-traced GI and SSGI need different targets, so a quality change that flips RT GI
+    /// (a thermal step, a menu change, the Mac DEVICE row) rebuilds them.
+    private func setLiveQuality(_ next: Quality) {
+        let hadGI = rtGI
+        quality = next
+        if rtGI != hadGI, color != nil { rebuildTargets() }
     }
 
     private func countFrame(gpuMS: Double) {
