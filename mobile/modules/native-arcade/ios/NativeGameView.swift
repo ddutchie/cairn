@@ -1442,7 +1442,7 @@ final class NativeGameView: PlatformView {
         }
         sceneEncoder.endEncoding()
         if giOn { encodeGI(command, depth: depth, prevDepth: depthTargets[(taaFrame + 1) & 1], uniforms: uniformBuffer) }
-        if ssgiOn { encodeSSGI(command, scene: color, depth: depth, uniforms: uniformBuffer) }
+        if ssgiOn { encodeSSGI(command, scene: color, depth: depth, prevDepth: depthTargets[(taaFrame + 1) & 1], uniforms: uniformBuffer) }
         if let acoustic = frame.doubles("acoustic"), acoustic.count == 7 {
             encodeAcoustics(command, uniforms: uniformBuffer, probe: acoustic)
         }
@@ -2009,7 +2009,8 @@ final class NativeGameView: PlatformView {
     }
 
     /// Screen-space GI (nativeSSGI) into giTemp, then one edge-aware filter pass into giFinal.
-    private func encodeSSGI(_ command: MTLCommandBuffer, scene: MTLTexture, depth: MTLTexture, uniforms: MTLBuffer) {
+    private func encodeSSGI(_ command: MTLCommandBuffer, scene: MTLTexture, depth: MTLTexture, prevDepth: MTLTexture,
+                            uniforms: MTLBuffer) {
         guard let ssgiPipeline, let giFilterPipeline, let giTemp, let giFinal, let counts = giCount.first else { return }
         if !ssgiCountReady {
             let clear = MTLRenderPassDescriptor()
@@ -2038,7 +2039,12 @@ final class NativeGameView: PlatformView {
             e.setFragmentBytes(&params, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
             e.setFragmentTexture(depth, index: 0)
             e.setFragmentTexture(scene, index: 1)
+            // Last frame's filtered result, before the filter below overwrites it: the history.
+            e.setFragmentTexture(giFinal, index: 2)
+            e.setFragmentTexture(prevDepth, index: 3)
             e.setFragmentTexture(blueNoise ?? puddleTexture, index: 7)
+            var valid: Float = giValid ? 1 : 0
+            e.setFragmentBytes(&valid, length: 4, index: 2)
         }
         pass(giFinal, giFilterPipeline) { e in
             e.setFragmentTexture(giTemp, index: 0)
@@ -4641,8 +4647,10 @@ final class NativeGameView: PlatformView {
     // is a sky, as the traced GI), a = ambient visibility.
     // params: xy = GI grid size, z = bounce gain, w = frame (blue-noise rotation).
     fragment half4 nativeSSGI(PresentOut in [[stage_in]], depth2d<float> depth [[texture(0)]],
-                              texture2d<float> scene [[texture(1)]], texture2d<float> blueNoise [[texture(7)]],
-                              constant float4* u [[buffer(1)]], constant float4& params [[buffer(0)]]) {
+                              texture2d<float> scene [[texture(1)]], texture2d<float> hist [[texture(2)]],
+                              depth2d<float> prevDepth [[texture(3)]], texture2d<float> blueNoise [[texture(7)]],
+                              constant float4* u [[buffer(1)]], constant float4& params [[buffer(0)]],
+                              constant float& histValid [[buffer(2)]]) {
         constexpr sampler linear(filter::linear, address::clamp_to_edge);
         constexpr sampler nearest(filter::nearest, address::clamp_to_edge);
         float2 sz = params.xy;
@@ -4661,8 +4669,9 @@ final class NativeGameView: PlatformView {
         constexpr float bands[5] = {0.75, 4.0, 12.0, 30.0, 64.0};
         float3 gi = 0.0;
         float occlusion = 0.0;
-        for (int k = 0; k < 2; k++) {
-            float ang = ang0 + float(k) * M_PI_F * 0.5;
+        // One of the two crossed directions a frame, taking turns; history below averages them.
+        for (int k = 0; k < 1; k++) {
+            float ang = ang0 + float(int(params.w) & 1) * M_PI_F * 0.5;
             float3 dir = cos(ang) * t1 + sin(ang) * t2;
             for (int side = -1; side <= 1; side += 2) {
                 float horizon = 0.0, nearHorizon = 0.0;
@@ -4693,10 +4702,24 @@ final class NativeGameView: PlatformView {
                 occlusion += nearHorizon;
             }
         }
-        float visibility = saturate(1.0 - occlusion * 0.25 * 0.9);
-        float3 rgb = gi * (0.25 * params.z);
+        float visibility = saturate(1.0 - occlusion * 0.5 * 0.9);
+        float3 rgb = gi * (0.5 * params.z);
         if (u[77].z > 0.5) rgb += 0.5 * mix(u[6].xyz, u[5].xyz, n.z * 0.5 + 0.5) * visibility;
-        return half4(half3(rgb), half(visibility));
+        float4 now = float4(rgb, visibility);
+        // Blend with last frame's result where this surface was, unless something else stood there.
+        if (histValid > 0.5) {
+            float2 uvNow = (float2(px) + 0.5) / sz - jitter;
+            float3 back = taaReproject(uvNow, raw, u);
+            if (all(back.xy > 0.0) && all(back.xy < 1.0)) {
+                float od = prevDepth.sample(nearest, back.xy + float2(u[67].z, -u[67].w) * 0.5);
+                float nz = u[70].w, fz = u[71].w;
+                float oldZ = nz * fz / (fz - od * (fz - nz));
+                if (od < 1.0 && abs(oldZ - back.z) < max(0.8, back.z * 0.04)) {
+                    now = mix(now, hist.sample(linear, back.xy), 0.6);
+                }
+            }
+        }
+        return half4(now);
     }
     #if NATIVE_RT
     // Fused GI+AO ray trace + temporal accumulation: avoids intermediate giRaw write/read.
