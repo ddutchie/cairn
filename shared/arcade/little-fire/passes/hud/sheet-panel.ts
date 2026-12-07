@@ -32,7 +32,7 @@ export function drawCharacterSheet(f: PanelsFrame): void {
   f.pill(layout.equipment, "GEAR", { active: s.sheetTab === "equipment", border: tabBorder(s.sheetTab === "equipment") });
   f.pill(layout.camp, "CAMP", { active: s.sheetTab === "camp", border: tabBorder(s.sheetTab === "camp") });
   f.pill(layout.map, "MAP", { active: s.sheetTab === "map", border: tabBorder(s.sheetTab === "map") });
-  f.pill(layout.graphics, "GFX", { active: s.sheetTab === "graphics", border: tabBorder(s.sheetTab === "graphics") });
+  if (layout.graphics) f.pill(layout.graphics, "GFX", { active: s.sheetTab === "graphics", border: tabBorder(s.sheetTab === "graphics") });
   // Bumper hints in the tab row (the layout makes room with a gamepad): LB to the previous tab, RB to the next.
   for (const [rect, label] of [[layout.lb, "LB"], [layout.rb, "RB"]] as const) {
     if (rect) f.textC(label, rect.x + Math.round(rect.w / 2), rect.y + Math.round((rect.h - 6) / 2), "#8b98bc");

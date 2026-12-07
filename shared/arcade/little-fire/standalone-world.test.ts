@@ -212,4 +212,41 @@ describe("standalone world & controller input", () => {
     expect(sim.showSheet).toBe(false);
     expect(sim.showMap).toBe(false);
   });
+
+  it("hides the in-game GFX menu, tab, and shortcuts when nativeHideGraphicsMenu is set (embedded iOS)", () => {
+    const g = globalThis as { nativeHideGraphicsMenu?: boolean };
+    g.nativeHideGraphicsMenu = true;
+    try {
+      const sim = new LittleFireSim({ width: 418, height: 240, standalone: false });
+      expect(sim.hideGraphicsMenu).toBe(true);
+
+      // Title screen: Up skips GFX, shortcuts and tap don't open settings
+      sim.setKey("ArrowUp", true);
+      expect(sim.titleFocus).toBe("class");
+      sim.setKey("KeyG", true);
+      sim.setKey("KeyM", true);
+      sim.setKey("KeyC", true);
+      const r = sim.settingsButtonRect();
+      sim.down(r.x + r.w / 2, r.y + r.h / 2);
+      expect(sim.showSettings).toBe(false);
+
+      // In-game sheet: omits GFX tab and Tab cycles only HERO -> GEAR -> CAMP -> MAP
+      sim.startGame();
+      sim.setKey("KeyG", true);
+      expect(sim.showSheet).toBe(false);
+      sim.setKey("KeyC", true);
+      sim.setKey("KeyC", false);
+      expect(sim.sheetLayout().graphics).toBeNull();
+      const seen: string[] = [];
+      for (let i = 0; i < 4; i++) {
+        seen.push(sim.sheetTab);
+        sim.setKey("Tab", true);
+        sim.setKey("Tab", false);
+      }
+      expect(seen).toEqual(["hero", "equipment", "camp", "map"]);
+      expect(sim.sheetTab).toBe("hero");
+    } finally {
+      delete g.nativeHideGraphicsMenu;
+    }
+  });
 });

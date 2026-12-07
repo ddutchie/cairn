@@ -13,6 +13,7 @@ import { GRAPHICS_SETTINGS_ROWS } from "./settings";
 
 export const SHEET_TABS = ["hero", "equipment", "camp", "map", "graphics"] as const;
 export type SheetTab = (typeof SHEET_TABS)[number];
+const SHEET_TABS_NO_GFX: readonly SheetTab[] = ["hero", "equipment", "camp", "map"];
 
 export const GEAR_SLOTS = ["weapon", "armor", "relic0", "relic1", "relic2"] as const;
 export type GearSlot = (typeof GEAR_SLOTS)[number];
@@ -34,6 +35,8 @@ export interface SheetCtx {
   readonly hud: PixelHud;
   /** A gamepad is driving: the tab row makes room for LB / RB labels. */
   readonly bumperHints: boolean;
+  /** Embedded iOS app exposes its own JS-side settings sheet: omit the GFX tab. */
+  readonly hideGraphicsMenu: boolean;
   readonly day: number;
   readonly cave: unknown;
   readonly fire: { x: number; y: number };
@@ -88,13 +91,15 @@ export class SheetSystem {
     // On the expanded display the portrait may meet the fold, while every button stays to its right.
     const controlsX = wide ? Math.max(x + Math.floor(w / 2), Math.ceil(s.W / 2)) + 8 : x + 8;
     const controlsW = x + w - 8 - controlsX;
+    const tabs = this.visibleTabs;
+    const slotCount = tabs.length + 1;
     const tabGap = 2;
     // With a gamepad, an LB slot before the first tab and an RB slot after the last (before close).
     const bumperW = s.bumperHints ? 13 : 0, bumperSpan = s.bumperHints ? bumperW + tabGap : 0;
-    const tabW = Math.floor((controlsW - tabGap * 5 - bumperSpan * 2) / 6);
-    const tab = (i: number) => ({ x: controlsX + bumperSpan + i * (tabW + tabGap) + (i === 5 ? bumperSpan : 0), y: y + 8, w: tabW, h: 21 });
+    const tabW = Math.floor((controlsW - tabGap * (slotCount - 1) - bumperSpan * 2) / slotCount);
+    const tab = (i: number) => ({ x: controlsX + bumperSpan + i * (tabW + tabGap) + (i === tabs.length ? bumperSpan : 0), y: y + 8, w: tabW, h: 21 });
     const lb = s.bumperHints ? { x: controlsX, y: y + 8, w: bumperW, h: 21 } : null;
-    const rb = s.bumperHints ? { x: tab(4).x + tabW + tabGap, y: y + 8, w: bumperW, h: 21 } : null;
+    const rb = s.bumperHints ? { x: tab(tabs.length - 1).x + tabW + tabGap, y: y + 8, w: bumperW, h: 21 } : null;
     const rowH = h >= 274 ? 23 : h >= 222 ? 19 : 15;
     const gearHeight = 25 + 3 * (rowH + 3) + 5 + 36;
     const equipY = wide ? Math.min(y + h - 30, y + 54 + gearHeight) : y + h - 30;
@@ -126,7 +131,13 @@ export class SheetSystem {
       h: gfxRowH,
     }));
     return { panel, window, slots, items, relicRows, graphicsRows, equip, detailY,
-      hero: tab(0), equipment: tab(1), camp: tab(2), map: tab(3), graphics: tab(4), close: tab(5), lb, rb };
+      hero: tab(0), equipment: tab(1), camp: tab(2), map: tab(3),
+      graphics: s.hideGraphicsMenu ? null : tab(4),
+      close: tab(tabs.length), lb, rb };
+  }
+
+  get visibleTabs(): readonly SheetTab[] {
+    return this.ctx.hideGraphicsMenu ? SHEET_TABS_NO_GFX : SHEET_TABS;
   }
 
   get campSites(): CampSite[] {
@@ -248,7 +259,7 @@ export class SheetSystem {
     } else if (inRect(layout.map, x, y)) {
       s.sheetTab = "map";
       this.tabFocus = false;
-    } else if (inRect(layout.graphics, x, y)) {
+    } else if (layout.graphics && inRect(layout.graphics, x, y)) {
       s.sheetTab = "graphics";
       this.tabFocus = false;
     } else if (s.sheetTab === "map" && s.cave) {
@@ -281,7 +292,9 @@ export class SheetSystem {
 
   private switchTab(dir: 1 | -1): void {
     const s = this.ctx;
-    s.sheetTab = SHEET_TABS[(SHEET_TABS.indexOf(s.sheetTab) + dir + SHEET_TABS.length) % SHEET_TABS.length];
+    const tabs = this.visibleTabs;
+    const idx = Math.max(0, tabs.indexOf(s.sheetTab));
+    s.sheetTab = tabs[(idx + dir + tabs.length) % tabs.length];
     if (s.sheetTab === "equipment" && s.hasForgedWeapon) s.weaponSeen = true;
     s.events.push("select");
   }
@@ -309,6 +322,7 @@ export class SheetSystem {
       return true;
     }
     if (code === "KeyG") {
+      if (s.hideGraphicsMenu) return true;
       if (s.sheetTab === "graphics") this.toggle();
       else {
         s.sheetTab = "graphics";

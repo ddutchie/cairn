@@ -1714,8 +1714,15 @@ export class LittleFireSim implements RendererPort {
       cancel: () => sim.cancel(),
     };
   }
+  /** Embedded Expo iOS builds expose JS-side settings, so hide the in-game GFX pill, modal, and tab. */
+  get hideGraphicsMenu(): boolean {
+    return (globalThis as { nativeHideGraphicsMenu?: boolean }).nativeHideGraphicsMenu === true;
+  }
   settingsLayout() { return this.settingsSystem.layout(); }
-  toggleSettings(): void { this.settingsSystem.toggle(); }
+  toggleSettings(): void {
+    if (this.hideGraphicsMenu) return;
+    this.settingsSystem.toggle();
+  }
   private makeSheetCtx(): SheetCtx {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const sim = this;
@@ -1724,6 +1731,7 @@ export class LittleFireSim implements RendererPort {
       get H() { return sim.H; },
       get hud() { return sim.hud; },
       get bumperHints() { return sim.controllerConnected && sim.controllerMode !== "remote"; },
+      get hideGraphicsMenu() { return sim.hideGraphicsMenu; },
       get day() { return sim.day; },
       get cave() { return sim.cave; },
       get fire() { return sim.fire; },
@@ -2518,7 +2526,7 @@ export class LittleFireSim implements RendererPort {
       return;
     }
     if (this.state === "title") {
-      if (inRect(this.settingsButtonRect(), x, y)) {
+      if (!this.hideGraphicsMenu && inRect(this.settingsButtonRect(), x, y)) {
         this.toggleSettings();
         return;
       }
@@ -2907,7 +2915,7 @@ export class LittleFireSim implements RendererPort {
       return true;
     }
     if (this.showSettings) return this.settingsSystem.onKey(code, isDown);
-    if (isDown && code === "KeyG" && (this.state === "title" || this.state === "play")) {
+    if (isDown && code === "KeyG" && !this.hideGraphicsMenu && (this.state === "title" || this.state === "play")) {
       if (this.state === "play" && !this.showSheet) {
         this.toggleSheet("graphics");
       } else if (this.state === "play" && this.showSheet) {
@@ -2919,7 +2927,7 @@ export class LittleFireSim implements RendererPort {
     }
     if (this.state === "title") {
       if (!isDown) return false;
-      if (code === "KeyM" || code === "KeyC") {
+      if (!this.hideGraphicsMenu && (code === "KeyM" || code === "KeyC")) {
         this.toggleSettings();
         return true;
       }
@@ -2931,9 +2939,10 @@ export class LittleFireSim implements RendererPort {
         return changed;
       }
       if (code === "ArrowUp" || code === "KeyW") {
+        const topTarget = this.hideGraphicsMenu ? (this.valhallaReached ? "valhalla" : "class") : "gfx";
         const next = this.titleFocus === "new-run" ? "class"
-          : this.titleFocus === "class" ? (this.valhallaReached ? "valhalla" : "gfx")
-          : "gfx";
+          : this.titleFocus === "class" ? (this.valhallaReached ? "valhalla" : topTarget)
+          : topTarget;
         if (next !== this.titleFocus) {
           this.titleFocus = next;
           this.events.push("select");

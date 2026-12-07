@@ -204,16 +204,18 @@ export function drawTitle(f: PanelsFrame): void {
     });
   }
 
-  // Top-right Graphics Settings pill (always accessible from the title screen).
-  const gfxRect = s.settingsButtonRect();
-  const gfxFocused = s.titleFocus === "gfx";
-  const gfxLabel = remote ? "PLAY · GFX" : pad ? "MENU · GFX" : pointer ? "G · GFX" : "GFX";
-  if (gfxFocused) f.strokeRect(gfxRect.x - 2, gfxRect.y - 2, gfxRect.w + 4, gfxRect.h + 4, "#fff2a0");
-  f.pill(gfxRect, gfxLabel, {
-    active: gfxFocused,
-    border: gfxFocused ? "#fff2a0" : "#7d8fb3",
-    fg: gfxFocused ? "#fff2a0" : "#c7e4ff",
-  });
+  // Top-right Graphics Settings pill (hidden on embedded iOS Expo builds which expose JS-side settings).
+  if (!s.hideGraphicsMenu) {
+    const gfxRect = s.settingsButtonRect();
+    const gfxFocused = s.titleFocus === "gfx";
+    const gfxLabel = remote ? "PLAY · GFX" : pad ? "MENU · GFX" : pointer ? "G · GFX" : "GFX";
+    if (gfxFocused) f.strokeRect(gfxRect.x - 2, gfxRect.y - 2, gfxRect.w + 4, gfxRect.h + 4, "#fff2a0");
+    f.pill(gfxRect, gfxLabel, {
+      active: gfxFocused,
+      border: gfxFocused ? "#fff2a0" : "#7d8fb3",
+      fg: gfxFocused ? "#fff2a0" : "#c7e4ff",
+    });
+  }
 
   // One line above the dock: the start-over warning, an old save's notice, or the best score.
   const noteY = cards[0].y - 16;

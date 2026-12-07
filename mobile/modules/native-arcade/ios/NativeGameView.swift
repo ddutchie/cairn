@@ -452,6 +452,9 @@ final class NativeGameView: PlatformView {
         #if os(tvOS)
         // Apple TV picks quality and resolution per model; the menu keeps only the look toggles.
         context.evaluateScript("globalThis.nativeLockedGraphics = true")
+        #elseif os(iOS)
+        // Embedded Expo iOS app exposes its own JS-side settings UI; hide the in-game GFX menu.
+        context.evaluateScript("globalThis.nativeHideGraphicsMenu = true")
         #endif
         if let post {
             // The script runs on its own queue; messages go out on the main thread.
