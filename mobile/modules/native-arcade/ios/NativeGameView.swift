@@ -297,7 +297,7 @@ final class NativeGameView: PlatformView {
     private static let defaultTaaOn = !ProcessInfo.processInfo.arguments.contains("--no-taa")
     /// Traced GI on the full render grid instead of half (about 1.4 ms more on the Duo).
     private static let giFull = ProcessInfo.processInfo.arguments.contains("--gi-full")
-    private static let defaultCrisp = [1, 2, 4].contains(argInt("--crisp") ?? 1) ? argInt("--crisp") ?? 1 : 1
+    private static let defaultCrisp = [1, 2, 3, 4].contains(argInt("--crisp") ?? 1) ? argInt("--crisp") ?? 1 : 1
     private static let crispForced = argInt("--crisp") != nil
     /// `--pixel-scale N`: points per game pixel (default: screen height / 320, so 3 on a 1080p TV).
     /// Smaller shows more of the world at a higher resolution.
@@ -309,7 +309,8 @@ final class NativeGameView: PlatformView {
     private var crisp = defaultCrisp
     private var upscaleOn = defaultUpscale
     private var taau: Bool { taaOn && crisp >= 2 && upscaleOn }
-    private var renderScale: Int { taau ? crisp / 2 : crisp }
+    /// Scene size over game pixels: half the output under TAAU (Crisp 3× renders 1.5×), else the output.
+    private var renderScale: Double { taau ? Double(crisp) / 2 : Double(crisp) }
     private static let sharpen = Float(argInt("--sharpen") ?? 25) / 100
     private static let uniformFloats = 464
     // `--camera-motion` ignores each mover's own motion (u[72].x = 0), the control.
@@ -532,8 +533,8 @@ final class NativeGameView: PlatformView {
         }
         #if os(tvOS)
         // See lockTVResolution (self isn't available before super.init).
-        if !Self.crispForced { crisp = rt ? 4 : 2; upscaleOn = rt || Self.tvUpscale; taaOn = true }
-        print("Apple TV \(Self.tvModel): ray tracing \(rt ? "on" : "off"), \(rt ? "Crisp 4× via TAAU, quality from settings" : Self.tvUpscale ? "Crisp 2× via TAAU" : "Crisp 2× native")")
+        if !Self.crispForced { crisp = rt ? 3 : 2; upscaleOn = rt || Self.tvUpscale; taaOn = true }
+        print("Apple TV \(Self.tvModel): ray tracing \(rt ? "on" : "off"), \(rt ? "Crisp 3× (1080p) via TAAU, quality from settings" : Self.tvUpscale ? "Crisp 2× via TAAU" : "Crisp 2× native")")
         #endif
         let args = ProcessInfo.processInfo.arguments
         gpuTimers = args.contains("--gpu-timers") || args.contains("--bench-cave") || args.contains("--bench-night") ? NativeGPUTimers(device: device, slots: 3) : nil
@@ -839,7 +840,7 @@ final class NativeGameView: PlatformView {
     private func rebuildTargets() {
         let w = width, h = height
         guard w > 0, h > 0 else { return }
-        let rw = w * renderScale, rh = h * renderScale
+        let rw = taau ? w * crisp / 2 : w * crisp, rh = taau ? h * crisp / 2 : h * crisp
         // Cap soft post-process & GI grids at 1× game size so Crisp 4× only supersamples scene + TAA.
         let postW = min(max(rw / 2, 1), w), postH = min(max(rh / 2, 1), h)
         let targetUse: MTLTextureUsage = [.renderTarget, .shaderRead]
@@ -1717,7 +1718,7 @@ final class NativeGameView: PlatformView {
         let screenMax = window?.screen?.maximumFramesPerSecond ?? 60
         #endif
         let limits = "screen max \(screenMax) · low power \(info.isLowPowerModeEnabled ? "on" : "off") · thermal \(info.thermalState.rawValue) · quality \(quality.name)"
-        let mode = (Self.objectMotion > 0 ? "" : "camera motion only · ") + (!taaOn ? "TAA off" : taau ? "TAAU \(renderScale)× → \(crisp)× · sharpen \(Self.sharpen)" : "TAA \(crisp)×")
+        let mode = (Self.objectMotion > 0 ? "" : "camera motion only · ") + (!taaOn ? "TAA off" : taau ? "TAAU \(renderScale.formatted())× → \(crisp)× · sharpen \(Self.sharpen)" : "TAA \(crisp)×")
         return mode + " · " + String(format: "Pacing · %d Hz panel (cap %d) · %d presented · %d refreshes missed · ",
                       hz, Int(maxRate), p.presentGaps.count, p.missedPresents) + limits
             + String(format: "\nPresent gap p50 %.2f · p95 %.2f · p99 %.2f · max %.2f ms",
@@ -2333,8 +2334,9 @@ final class NativeGameView: PlatformView {
     private func lockTVResolution() {
         #if os(tvOS)
         guard !Self.crispForced else { return }
-        // Ray-traced boxes (A19): Crisp 4× through TAAU. Without RT: Crisp 2× (tvUpscale).
-        crisp = rayScene != nil ? 4 : 2
+        // Ray-traced boxes (A19): Crisp 3× through TAAU, 960×540 rebuilt to exactly the 1080p
+        // drawable (4× built 2560×1440 only for the finish pass to shrink it). Without RT: Crisp 2×.
+        crisp = rayScene != nil ? 3 : 2
         upscaleOn = rayScene != nil || Self.tvUpscale
         taaOn = true
         #endif
