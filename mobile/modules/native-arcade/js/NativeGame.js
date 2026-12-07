@@ -82,6 +82,8 @@ let hostHud = null;
 let lastW = 233, lastH = 320;
 /** Messages to the app (GameToHostMsg), when a host is listening. */
 const postHost = msg => { if (typeof nativeArcadePost === "function") nativeArcadePost(JSON.stringify(msg)); };
+/** Whether the game sits at its top level (title, nothing open), last told to the host. */
+let lastMenuRoot = false;
 const river = new Stream();
 const world = new Stream(), overlay = new Stream();
 // The shared framebuffer's per-object motion (fb.motionX/Y/Z, set by beginMotion
@@ -1176,6 +1178,12 @@ globalThis.nativeGame = {
     const drawMs = performance.now() - drawStart;
     outbox.afterDraw(arcadeFx(), paused);
     outbox.ambience(performance.now(), paused);
+    // At the top of the title screen the Apple TV's Menu button belongs to the system (Home).
+    const menuRoot = sim.state === "title" && !sim.showSettings && !sim.confirmNewRun && (sim.titleFocus ?? "class") === "class";
+    if (menuRoot !== lastMenuRoot) {
+      lastMenuRoot = menuRoot;
+      postHost({ type: "menuRoot", root: menuRoot });
+    }
     if (probe !== undefined) {
       postHost({ type: "frame", probe });
       probe = undefined;

@@ -91,6 +91,13 @@ final class SoundEngine {
     private var musicTimer: Timer?
     private var started = false
     private var routeObserver: NSObjectProtocol?
+    private var interruptionObserver: NSObjectProtocol?
+    private var configObserver: NSObjectProtocol?
+    /// A graph rebuild is queued (route and configuration changes arrive in bursts).
+    private var rebuildQueued = false
+    /// The hardware reported no channel layout and one was assumed; then channels 6/7 of an
+    /// 8-channel route may be heights (5.1.2), so rear sends stay on the surround pair.
+    private var layoutGuessed = false
 
     /// Offline output format for the surround harness (`SurroundHarness/`): the engine renders
     /// into it by hand instead of driving hardware. Nil in the app.
@@ -139,6 +146,19 @@ final class SoundEngine {
                 }
             }
         }
+        if interruptionObserver == nil {
+            interruptionObserver = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.interruptionNotification,
+                object: session,
+                queue: .main
+            ) { [weak self] note in
+                let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                let ended = raw.flatMap(AVAudioSession.InterruptionType.init(rawValue:)) == .ended
+                Task { @MainActor in
+                    if ended { self?.resume() }
+                }
+            }
+        }
         #endif
     }
 
@@ -150,9 +170,71 @@ final class SoundEngine {
             try? session.setPreferredOutputNumberOfChannels(min(maxCh, 8))
         }
         print("[SoundEngine] route changed: \(session.outputNumberOfChannels) ch (max \(maxCh) ch)")
-        _ = ensureStarted()
+        // A route with a different speaker count needs a new graph: the surround one is built for
+        // the launch layout (and fails to start, or drops channels, on stereo).
+        if max(2, session.outputNumberOfChannels) != outputChannels { queueRebuild() } else { _ = ensureStarted() }
     }
     #endif
+
+    /// Back after an interruption (Siri, AirPlay) or from the background: the session and engine
+    /// restart, and the loops that were playing pick up again on the next level update.
+    func resume() {
+        #if os(tvOS) || os(iOS)
+        try? AVAudioSession.sharedInstance().setActive(true)
+        #endif
+        if manualFormat == nil, max(2, Int(engine.outputNode.outputFormat(forBus: 0).channelCount)) != outputChannels {
+            queueRebuild()
+            return
+        }
+        if ensureStarted() {
+            updateAmbience(lastAmbience)
+        }
+    }
+
+    private func queueRebuild() {
+        guard manualFormat == nil, !rebuildQueued else { return }
+        rebuildQueued = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.rebuildQueued = false
+                self.rebuildGraph()
+            }
+        }
+    }
+
+    /// Tears the graph down to the core nodes and builds it again for the current output. Buffers
+    /// and levels are kept; ambience and music players are made again from the last levels.
+    private func rebuildGraph() {
+        print("[SoundEngine] rebuilding graph for the new output")
+        engine.stop()
+        started = false
+        for p in sfxPlayers { engine.detach(p) }
+        sfxPlayers.removeAll()
+        nextVoice = 0
+        for p in ambPlayers.values { engine.detach(p) }
+        ambPlayers.removeAll()
+        for p in musicPlayers.values { engine.detach(p) }
+        musicPlayers.removeAll()
+        musicCurrent.removeAll()
+        if let p = stingerPlayer { engine.detach(p) }
+        stingerPlayer = nil
+        if let r = rear { engine.detach(r.node) }
+        rear = nil
+        if limiter.engine != nil { engine.detach(limiter) }
+        for node in [environment, ambMixer, musicMixer, musicReverb, stingerMixer, masterBus, engine.mainMixerNode] as [AVAudioNode] {
+            engine.disconnectNodeOutput(node)
+        }
+        hwLabels = []
+        surroundOutFormat = nil
+        buildGraph()
+        // Spatial beds become stereo (or the reverse), so the buffers are made again too.
+        ambBuffers.removeAll()
+        updateAmbience(lastAmbience)
+        var levels: [String: Any] = [:]
+        for (k, v) in musicTargets { levels[k] = Double(v) }
+        updateMusic(levels)
+    }
 
     private func setupEngine() {
         configureAudioSession()
@@ -171,6 +253,22 @@ final class SoundEngine {
                 print("[SoundEngine] manual rendering unavailable: \(error)")
             }
         }
+        if manualFormat == nil {
+            // The engine stops itself when the hardware changes under it (a receiver or HomePod
+            // coming up, sample rate change); rebuild for the new output.
+            configObserver = NotificationCenter.default.addObserver(
+                forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in self?.queueRebuild() }
+            }
+        }
+        buildGraph()
+        if ProcessInfo.processInfo.arguments.contains("--speaker-test") { runSpeakerTest() }
+        if ProcessInfo.processInfo.arguments.contains("--audio-levels") { startLevelMeters() }
+    }
+
+    /// Connects the graph for the current hardware output and starts the engine.
+    private func buildGraph() {
         // Query hardware output format after activating AVAudioSession (6 ch = 5.1, 8 ch = 7.1/Atmos, 2 ch = stereo).
         // In manual rendering the output node reports numbered (discrete) channels; use the layout given.
         let hwFormat = manualFormat ?? engine.outputNode.outputFormat(forBus: 0)
@@ -184,6 +282,7 @@ final class SoundEngine {
         let outFormat: AVAudioFormat?
         let envFormat: AVAudioFormat?
         if isSurround {
+            layoutGuessed = hwFormat.channelLayout == nil
             let hwLayout = hwFormat.channelLayout ?? AVAudioChannelLayout(
                 layoutTag: outputChannels >= 8 ? kAudioChannelLayoutTag_MPEG_7_1_C : kAudioChannelLayoutTag_MPEG_5_1_A
             )!
@@ -271,8 +370,6 @@ final class SoundEngine {
             print("[SoundEngine] engine start failed: \(error)")
             started = false
         }
-        if ProcessInfo.processInfo.arguments.contains("--speaker-test") { runSpeakerTest() }
-        if ProcessInfo.processInfo.arguments.contains("--audio-levels") { startLevelMeters() }
     }
 
     /// `play()` throws an uncatchable exception on a node with no output connection (for
@@ -633,6 +730,8 @@ final class SoundEngine {
     }
 
     private func updateMusic(_ levels: [String: Any]) {
+        // Music alone (the title screen) must bring the engine and fade timer back after a stop.
+        if levels.values.contains(where: { ($0 as? Double ?? 0) > 0.004 }) { _ = ensureStarted() }
         for track in Self.musicTracks {
             let target = max(0, min(1, Float(levels[track] as? Double ?? 0)))
             musicTargets[track] = target
@@ -796,7 +895,7 @@ final class SoundEngine {
     /// Where rear sends go: the rear-surround pair on 7.1, otherwise the surround pair
     /// (5.1 and 5.1.2, where channels 6/7 are height speakers).
     private var rearLabels: (AudioChannelLabel, AudioChannelLabel) {
-        hwLabels.contains(kAudioChannelLabel_RearSurroundLeft)
+        !layoutGuessed && hwLabels.contains(kAudioChannelLabel_RearSurroundLeft)
             ? (kAudioChannelLabel_RearSurroundLeft, kAudioChannelLabel_RearSurroundRight)
             : (kAudioChannelLabel_LeftSurround, kAudioChannelLabel_RightSurround)
     }

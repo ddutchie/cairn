@@ -36,12 +36,13 @@ final class LittleFireTVSceneDelegate: UIResponder, UIWindowSceneDelegate {
         self.window = win
     }
 
+    /// Control Center and banners only pause the game; audio stops in the background.
     func sceneWillResignActive(_ scene: UIScene) {
-        gameVC?.setActive(false)
+        gameVC?.setActive(false, background: false)
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
-        gameVC?.setActive(false)
+        gameVC?.setActive(false, background: true)
     }
 
     func sceneDidBecomeActive(_ scene: UIScene) {
@@ -51,7 +52,8 @@ final class LittleFireTVSceneDelegate: UIResponder, UIWindowSceneDelegate {
 
 /// Hosts `NativeGameView` full-screen on Apple TV.
 /// Subclassing `GCEventViewController` with `controllerUserInteractionEnabled = false`
-/// keeps the controller's `B` / `Menu` button inside the game instead of exiting to the TV Home Screen.
+/// keeps the controller's `B` / `Menu` button inside the game; the game's `menuRoot` message
+/// hands it back to the system at the top of the title screen, so Menu goes Home there.
 @MainActor
 final class LittleFireTVViewController: GCEventViewController {
     private let saveStore = SaveStore()
@@ -98,6 +100,11 @@ final class LittleFireTVViewController: GCEventViewController {
                 scriptURL: scriptURL,
                 boot: bootJson,
                 post: { [weak self] json in
+                    if json.contains("\"menuRoot\"") {
+                        // tvOS HIG: Menu at an app's top level returns to the Home Screen.
+                        self?.controllerUserInteractionEnabled = json.contains("\"root\":true")
+                        return
+                    }
                     self?.gameView?.applyMetalFx(json)
                     self?.saveStore.handleHostMessage(json)
                     self?.soundEngine?.handleHostMessage(json)
@@ -140,9 +147,9 @@ final class LittleFireTVViewController: GCEventViewController {
         controllerDriver?.start()
     }
 
-    func setActive(_ active: Bool) {
+    func setActive(_ active: Bool, background: Bool = true) {
         gameView?.setRunning(active)
-        if !active { soundEngine?.stop() }
+        if active { soundEngine?.resume() } else if background { soundEngine?.stop() }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
