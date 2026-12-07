@@ -57,9 +57,13 @@ export interface BenchState {
   bossSeen: boolean;
 }
 
+/** Standalone hosts (Apple TV, Mac) draw a random world per run; benches all play this one. */
+export const BENCH_WORLD_SEED = 0x8e4c;
+
 export function startBench(sim: LittleFireSim): BenchState {
-  // Fixtures skip the start screen, which came after them.
-  if (sim.state === "title") sim.startGame("melee");
+  sim.standaloneSeed = BENCH_WORLD_SEED;
+  // Fixtures skip the start screen, which came after them; a standalone world is rebuilt from the seed.
+  if (sim.state === "title" || sim.isStandalone) sim.startGame("melee");
   sim.setPhase("day");
   sim.discoverCave();
   // The fixture's day may already have spent its cavern visit.
@@ -78,6 +82,7 @@ export function startBench(sim: LittleFireSim): BenchState {
 export const BENCH_NIGHT_STEPS = 60 * 240;
 
 export function startNightBench(sim: LittleFireSim, day: number): BenchState {
+  sim.standaloneSeed = BENCH_WORLD_SEED;
   setupNight(sim, "melee", day, true);
   return {
     phase: "dusk", steps: 0, note: `night ${day}`, enterMs: 0, botMs: 0, route: null, search: null, replans: 0,

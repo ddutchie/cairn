@@ -520,6 +520,9 @@ export class LittleFireSim implements RendererPort {
   hud: PixelHud;
   readonly inputMode: InputMode;
   private readonly standalone: boolean;
+  /** A standalone run's world seed; unset, each run gets a fresh random world. Benches fix it. */
+  standaloneSeed?: number;
+  get isStandalone(): boolean { return this.standalone; }
   /** Active hardware controller mode (`"none"`, `"gamepad"`, or Apple TV `"remote"`). */
   controllerMode: ControllerMode = "none";
   /** True while a gamepad or Siri Remote is driving input. */
@@ -1360,7 +1363,7 @@ export class LittleFireSim implements RendererPort {
   /** Start a new run with the chosen hero class, in a world built from the workspace (or freshly generated in standalone mode). */
   startGame(cls: HeroClass = this.heroClass): void {
     if (this.standalone) {
-      this.liveProjects = generateStandaloneWorld();
+      this.liveProjects = generateStandaloneWorld(this.standaloneSeed);
       this.buildTaskPool();
     }
     this.beginRun(cls, this.liveProjects);
