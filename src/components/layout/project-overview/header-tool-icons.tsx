@@ -96,7 +96,7 @@ export function HeaderToolIcons({ projectId, workspaceId }: { projectId: string;
                 </button>
               </PopoverTrigger>
             </Tooltip>
-            <PopoverContent className="w-64 p-1.5">
+            <PopoverContent aria-label="All tools" className="w-64 p-1.5">
               <div className="flex items-center justify-between gap-2 px-1.5 pb-1.5 mb-1 border-b border-[var(--border)]">
                 <span className="text-xs text-[var(--text-tertiary)]">
                   {enabledCount} of {items.length} enabled
@@ -128,8 +128,7 @@ export function HeaderToolIcons({ projectId, workspaceId }: { projectId: string;
                     <button
                       key={it.key}
                       type="button"
-                      role="menuitemcheckbox"
-                      aria-checked={attached}
+                      aria-pressed={attached}
                       onClick={() => toggle(it.kind, it.id, !attached)}
                       className="w-full flex items-center gap-2 px-1.5 py-1 rounded text-sm text-left text-[var(--text-primary)] hover:bg-[var(--surface-2)]"
                     >
