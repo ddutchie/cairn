@@ -241,6 +241,8 @@ final class NativeGameView: PlatformView {
     private static let fogSteps = argInt("--fog-steps")
     /// `--shadow-rays N`: at most N point lights trace a shadow ray (profiling).
     private static let shadowRaysArg = argInt("--shadow-rays")
+    /// `--ssgi-slices N` (1-3): SSGI directions a frame, over the settings' choice.
+    private static let ssgiSlicesArg = argInt("--ssgi-slices").map { min(3, max(1, $0)) }
     /// Ray-traced shadows on a checkerboard: each pixel traces every other frame and borrows its
     /// horizontal neighbour's answer in between, so half the rays; TAA blends the two.
     private static let shadowChecker = !ProcessInfo.processInfo.arguments.contains("--shadow-full")
@@ -1369,6 +1371,11 @@ final class NativeGameView: PlatformView {
         let ssrOn = Self.allowSSR && passOn("ssr") && taaActive && historyValid && history.count == 2 && !traced && !is2DOnly
         frameUniforms[456] = ssrOn ? 1 : 0
         frameUniforms[457] = Self.shadowChecker && passOn("checker") ? 1 : 0
+        // SSGI slices a frame (u[114].z): fewer cost less, and the rotation over frames fills in.
+        // Auto: one without ray tracing (A12: 0.86 ms against 2.0 for three, A19 in A12 mode),
+        // three where SSGI is only the fallback for RT GI.
+        let autoSlices = rayScene == nil ? 1 : 3
+        frameUniforms[458] = Float(Self.ssgiSlicesArg ?? (passOff.contains("ssgi-1") ? 1 : passOff.contains("ssgi-2") ? 2 : passOff.contains("ssgi-3") ? 3 : autoSlices))
         // u[79].w: how many lights trace a shadow ray (0 = shadow maps).
         frameUniforms[319] = traced && rtShadows ? Float(Self.shadowRaysArg.map { min($0, Int(frame.num("shadowRays") ?? 4)) } ?? Int(frame.num("shadowRays") ?? 4)) : 0
         let scene = MTLRenderPassDescriptor()
@@ -4793,8 +4800,9 @@ final class NativeGameView: PlatformView {
         float visSum = 0.0, wSum = 0.0;
         float3 giAcc = 0.0, bentAcc = 0.0, glowAcc = 0.0;
         float glowW = 0.0;
-        for (int k = 0; k < 3; k++) {
-            float ang = ang0 + float(k) * (M_PI_F / 3.0);
+        int slices = clamp(int(u[114].z), 1, 3);
+        for (int k = 0; k < slices; k++) {
+            float ang = ang0 + float(k) * (M_PI_F / float(slices));
             float2 d2 = float2(cos(ang), sin(ang));
             float3 dirW = u[1].xyz * d2.x + u[2].xyz * d2.y;
             float3 orthoDir = dirW - V * dot(dirW, V);

@@ -190,11 +190,17 @@ const INSET_ROW: SettingsRowDef = {
 const GI_ROW = modeRow("gi", "GI", [["RT", []], ["SS", ["rtgi"]], ["OFF", ["rtgi", "ssgi"]]]);
 /** Shadows: ray traced on a checkerboard (half the rays), every ray, or shadow maps. */
 const SHADOW_ROW = modeRow("shadows", "SHADOWS", [["RT HALF", []], ["RT FULL", ["checker"]], ["MAPS", ["rtshadows"]]]);
+/**
+ * SSGI directions a frame: fewer cost less; the per-frame rotation and history fill in the rest.
+ * AUTO is one without ray tracing (A12) and three where SSGI only stands in for RT GI.
+ */
+const SSGI_SLICES_ROW = modeRow("ssgiSlices", "SSGI SLICES", [["AUTO", []], ["3", ["ssgi-3"]], ["2", ["ssgi-2"]], ["1", ["ssgi-1"]]]);
 /** One row per pass, so each switches with a single press. */
 const PASS_ROWS: readonly SettingsRowDef[] = [
   INSET_ROW,
   VIEW_ROW,
   GI_ROW,
+  SSGI_SLICES_ROW,
   SHADOW_ROW,
   ...NATIVE_PASSES.map(([key, label]): SettingsRowDef => ({
     id: `pass-${key}`,
