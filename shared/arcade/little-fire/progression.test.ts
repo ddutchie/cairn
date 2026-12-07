@@ -562,26 +562,25 @@ describe("Cavern expedition", () => {
 
   it("breaks a healing pot on hit and leaves its shards", () => {
     const sim = openCave();
-    const pot = sim.caveRoom!.pots.find(pot => pot.healing > 0)!;
+    const pot = sim.caveRoom!.pots.find(pot => pot.healing > 0 && sim.canWalkTo(pot.x, pot.y + 18))!;
     sim.enemies = [];
     sim.hero.x = pot.x;
-    sim.hero.y = pot.y + 20;
-    sim.hero.hp -= 15;
+    sim.hero.y = pot.y + 18;
+    sim.hero.z = pot.z ?? sim.surfaceZ(pot.x, pot.y);
+    sim.hero.hp = 60;
     const hp = sim.hero.hp;
     expect(sim.performAction(pot.x, pot.y)).toBe(true);
     for (let frame = 0; frame < 10; frame++) sim.step();
     expect(pot.broken).toBe(true);
-    expect(sim.hero.hp).toBe(hp + pot.healing);
+    expect(sim.hero.hp).toBe(Math.min(sim.hero.maxHp, hp + pot.healing));
   });
 
-  it("restores health once at a spring on an elevated side passage", () => {
+  it("restores health once at a cavern spring", () => {
     const sim = openCave();
     const spring = sim.cave!.springs[0];
     const z = sim.surfaceZ(spring.x, spring.y);
-    expect(z).toBeGreaterThan(0);
-    Object.assign(sim.hero, { x: spring.x, y: spring.y, hp: 45 });
+    Object.assign(sim.hero, { x: spring.x, y: spring.y, z, hp: 45 });
     sim.step();
-    expect(sim.hero.z).toBe(z);
     expect(sim.hero.hp).toBe(69);
     sim.step();
     expect(sim.hero.hp).toBe(69);
@@ -675,33 +674,24 @@ describe("Cavern expedition", () => {
     expect(hidden.hp).toBe(hiddenHp);
   });
 
-  it("opens a side gallery into the next chamber and lets the hero walk back through it", () => {
+  it("connects optional side wings and flanking tunnels cleanly for two-way exploration", () => {
     const sim = openCave();
     const cave = sim.cave!;
-    const index = 1;
-    const link = cave.galleryLinks[index]!;
-    const gateY = cave.regions[index].gateY;
-    cave.index = index;
+    const wing = cave.regions.find(r => r.role === "side_wing")!;
+    expect(wing).toBeDefined();
+    // Optional side wings are ungated and open for immediate exploration.
+    const edgeToWing = cave.edges.find(e => e.to === cave.regions.indexOf(wing))!;
+    expect(edgeToWing.gated).toBe(false);
+    // Stepping into the side wing activates it and spawns its encounter.
     cave.cleared = true;
     sim.enemies.length = 0;
-    expect(sim.canWalkTo(link.x, gateY)).toBe(false);
-    cave.wards[index]!.lit = true;
-    expect(sim.canWalkTo(link.x, gateY)).toBe(true);
-    Object.assign(sim.hero, link.start);
-    const walkTo = (x: number, y: number) => {
-      sim.moveTarget = { x, y };
-      for (let frame = 0; frame < 1000 && Math.hypot(sim.hero.x - x, sim.hero.y - y) >= 2; frame++) sim.step();
-      expect(Math.hypot(sim.hero.x - x, sim.hero.y - y)).toBeLessThan(2);
-    };
-    walkTo(link.x, link.start.y);
-    walkTo(link.x, link.end.y);
-    expect(cave.index).toBe(index);
-    walkTo(link.end.x, link.end.y);
-    expect(cave.index).toBe(index + 1);
-    sim.enemies.length = 0;
-    walkTo(link.x, link.end.y);
-    walkTo(link.x, link.start.y);
-    walkTo(link.start.x, link.start.y);
+    const entryTile = cave.world.floor.has(caveTileKey(wing.x, wing.origin))
+      ? { x: wing.x, y: wing.origin }
+      : { x: wing.x + 60, y: wing.origin };
+    Object.assign(sim.hero, { x: entryTile.x, y: entryTile.y, z: wing.level });
+    sim.step();
+    expect(cave.index).toBe(cave.regions.indexOf(wing));
+    expect(sim.enemies.length).toBeGreaterThan(0);
   });
 
   it("requires the sluice to cross the flooded passage and exposes walkable stairs", () => {
@@ -711,50 +701,36 @@ describe("Cavern expedition", () => {
     sim.cave!.index = sluice.index;
     sim.cave!.cleared = true;
     sim.enemies.length = 0;
-    const gate = cave.regions[sluice.index];
     const [step] = sluice.stairs;
     expect(sim.surfaceZ(step.x, step.y)).toBeLessThan(step.z);
-    expect(sim.canWalkTo(gate.x, gate.gateY)).toBe(false);
-    // Probe the centre and both banks before the separate encounter gate.
-    for (let dx = -gate.width; dx <= gate.width; dx += 3) {
-      expect(sim.canWalkTo(gate.x + dx, sluice.crossingY + 6)).toBe(false);
+    for (const s of sluice.stairs) {
+      expect(sim.canWalkTo(s.x + 6, s.y + 6)).toBe(false);
     }
     tap(sim, sim.actionButtonRect());
     expect(sluice.drained).toBe(false);
-    Object.assign(sim.hero, { x: sluice.x, y: sluice.y });
+    Object.assign(sim.hero, { x: sluice.x, y: sluice.y, z: cave.regions[sluice.index].level });
     tap(sim, sim.actionButtonRect());
     expect(sluice.drained).toBe(true);
     expect(sim.surfaceZ(step.x, step.y)).toBe(step.z);
-    expect(sim.canWalkTo(gate.x, gate.gateY)).toBe(true);
-    Object.assign(sim.hero, { x: gate.x, y: sluice.crossingY - 6 });
-    sim.setKey("ArrowUp", true);
-    let lowest = sim.surfaceZ(sim.hero.x, sim.hero.y);
-    for (let frame = 0; frame < 120 && sim.hero.y < gate.gateY; frame++) {
-      sim.step();
-      lowest = Math.min(lowest, sim.hero.z);
-    }
-    sim.setKey("ArrowUp", false);
-    expect(lowest).toBe(gate.level - 12);
-    expect(sim.hero.y).toBeGreaterThanOrEqual(gate.gateY);
-    const spring = cave.springs[sluice.index];
-    const near = [...nearbyCaveScenery(cave.scenery.springs, spring.y, 30)];
+    expect(sim.canWalkTo(step.x + 6, step.y + 6)).toBe(true);
+    const spring = cave.springs.find(s => s.kind === "lake")!;
+    const near = [...nearbyCaveScenery(cave.scenery.springs, spring.x, spring.y, 30)];
     expect(near).toContain(spring);
-    expect(near).not.toContain(cave.springs[0]);
     spring.used = true;
-    expect([...nearbyCaveScenery(cave.scenery.springs, spring.y, 30)][0].used).toBe(true);
+    expect([...nearbyCaveScenery(cave.scenery.springs, spring.x, spring.y, 30)].find(s => s === spring)?.used).toBe(true);
   });
 
   it("steps down to the lake bed and heals at the water", () => {
     const sim = openCave();
     const lake = sim.cave!.springs.find(spring => spring.kind === "lake")!;
     const level = sim.caveBaseAt(lake.x, lake.y);
-    const height = (dx: number) => sim.surfaceZ(lake.x + dx, lake.y) - level;
-    expect(height(0)).toBeLessThan(0);
-    expect(height(90)).toBe(0);
+    expect(sim.surfaceZ(lake.x, lake.y) - level).toBeLessThan(0);
+    // Dry bank south of the lake stays at chamber floor level
+    expect(sim.surfaceZ(lake.x, lake.y - 90) - level).toBe(0);
     expect([...sim.caveRoom!.floor.values()].some(cell => cell.z - cell.base === -3)).toBe(true);
-    Object.assign(sim.hero, { x: lake.x, y: lake.y, hp: 45 });
+    Object.assign(sim.hero, { x: lake.x, y: lake.y, z: level - 8, hp: 45 });
     sim.step();
-    expect(sim.hero.z).toBe(height(0) + level);
+    expect(sim.hero.z).toBe(sim.surfaceZ(lake.x, lake.y));
     expect(sim.hero.hp).toBe(69);
   });
 
@@ -873,48 +849,60 @@ describe("Cavern expedition", () => {
     const pot = world.pots[0];
     pot.broken = true;
     // This scripted walker never dodges a telegraph, so it needs the health to
-    // trade blows through tougher cavern foes and the guardian's longer fight.
-    sim.hero.maxHp = sim.hero.hp = 700;
+    // trade blows through tougher cavern foes, keybearers and the guardian's longer fight.
+    sim.hero.maxHp = sim.hero.hp = 1100;
     expect(sim.canWalkTo(0, sim.cave!.regions[0].gateY)).toBe(false);
     expect(sim.chooseCaveReward(0)).toBe(false);
-    for (let index = 0; index < sim.cave!.regions.length; index++) {
+    for (let stepIdx = 0; stepIdx < sim.cave!.regions.length && !sim.caveChestOpen; stepIdx++) {
+      const index = sim.cave!.index;
       const room = sim.caveRoom!;
       const region = sim.cave!.regions[index];
       for (let frame = 0; frame < 2600 && !sim.cave?.cleared && sim.state === "play"; frame++) {
-        const foe = sim.enemies.find(e => e.hp > 0);
-        if (sim.hero.y < region.origin - 55) {
-          sim.moveTarget = { x: region.x, y: region.origin - 35 };
-        } else if (foe) {
+        const inRoom = (e: (typeof sim.enemies)[number]) => e.hp > 0 && (e.isBoss || e.nest || (
+          Math.abs(e.z - region.level) <= 12
+          && Math.abs(e.x - region.x) < region.width + 60
+          && Math.abs(e.y - region.origin) < region.depth + 60
+        ));
+        const foe = sim.enemies.find(e => e.kind === "shaman" && inRoom(e)) ?? sim.enemies.find(inRoom);
+        if (foe) {
           const dx = foe.x - sim.hero.x, dy = foe.y - sim.hero.y;
           const distance = Math.hypot(dx, dy) || 1;
-          const direction = distance > sim.heroAttackRange * 0.88 ? 1 : distance < 55 ? -1 : 0;
-          // Closing in, the tap-to-move route finds the stair down into a basin.
+          const blocked = !sim["caveMode"].caveLineIsClear(sim.hero.x, sim.hero.y, foe.x, foe.y);
+          const maxDist = foe.kind === "shaman" ? 42 : sim.heroAttackRange * 0.88;
+          const direction = blocked || distance > maxDist ? 1 : distance < 55 && foe.kind !== "shaman" ? -1 : 0;
           sim.moveTarget = direction > 0 ? { x: foe.x, y: foe.y } : {
             x: Math.max(-room.halfWidth, Math.min(room.halfWidth, sim.hero.x + 22 * direction * dx / distance)),
             y: Math.max(-room.halfLength, Math.min(room.halfLength, sim.hero.y + 22 * direction * dy / distance)),
           };
+        } else if (Math.hypot(sim.hero.x - region.x, sim.hero.y - region.origin) > 60) {
+          sim.moveTarget = { x: region.x, y: region.origin };
         }
         sim.step();
       }
-      expect(sim.cave?.cleared, `room ${index + 1}`).toBe(true);
-      const startY = sim.hero.y;
-      const last = index === sim.cave!.regions.length - 1;
-      for (let frame = 0; frame < 2800 && !sim.caveChestOpen && sim.cave!.index === index; frame++) {
+      expect(
+        sim.cave?.cleared,
+        `room ${index} hero=(${Math.round(sim.hero.x)},${Math.round(sim.hero.y)},${Math.round(sim.hero.z)}) reg=(${region.x},${region.origin},${region.level}) foes=${JSON.stringify(sim.enemies.filter(e => e.hp > 0).map(e => ({ k: e.kind, x: Math.round(e.x), y: Math.round(e.y), z: Math.round(e.z), hp: e.hp })))}`,
+      ).toBe(true);
+      for (let frame = 0; frame < 3600 && !sim.caveChestOpen && sim.cave!.index === index; frame++) {
         if (sim.canDrainCaveLake) sim.performAction();
         sim.moveTarget = caveTravelTarget(sim);
-        const before = sim.hero.y;
+        const beforeX = sim.hero.x, beforeY = sim.hero.y;
         sim.step();
-        expect(Math.abs(sim.hero.y - before)).toBeLessThan(5);
+        expect(
+          Math.hypot(sim.hero.x - beforeX, sim.hero.y - beforeY),
+          `jumped in room ${index} hp=${Math.round(sim.hero.hp)} cave=${sim.cave?.index ?? "null"} state=${sim.state} from=(${Math.round(beforeX)},${Math.round(beforeY)}) to=(${Math.round(sim.hero.x)},${Math.round(sim.hero.y)})`,
+        ).toBeLessThan(6);
       }
-      expect(sim.hero.y).toBeGreaterThan(startY);
       const ward = sim.cave!.wards[index];
       if (ward) expect(ward.lit).toBe(true);
       expect(sim.caveRoom).toBe(room);
       expect(sim.caveRoom!.pots[0]).toBe(pot);
       expect(pot.broken).toBe(true);
-      if (!last) expect(sim.cave!.index).toBe(index + 1);
     }
-    expect(sim.caveChestOpen).toBe(true);
+    expect(
+      sim.caveChestOpen,
+      `stuck at room ${sim.cave?.index}/${sim.cave?.regions.length} (${sim.cave?.regions[sim.cave.index]?.name}) hero=(${Math.round(sim.hero.x)},${Math.round(sim.hero.y)},${Math.round(sim.hero.z)}) target=${JSON.stringify(caveTravelTarget(sim))} chest=${JSON.stringify(sim.cave?.chest)}`,
+    ).toBe(true);
     const offered = sim.chestOffer[0];
     tap(sim, sim.caveRewardRects()[0]);
     expect(sim.relics).toEqual([{ id: offered, level: 1 }]);

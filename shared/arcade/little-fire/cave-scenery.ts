@@ -1,25 +1,36 @@
 const BUCKET_SIZE = 120;
+const BUCKET_SPAN = 4096;
+const BUCKET_BIAS = 2048;
 
 type Point = { x: number; y: number };
 
+function bucketKey(bx: number, by: number): number {
+  return (by + BUCKET_BIAS) * BUCKET_SPAN + (bx + BUCKET_BIAS);
+}
+
+/** 2D spatial hash for cavern props and lights so wide East/West layouts cull cleanly. */
 export function bucketCaveScenery<T extends Point>(items: readonly T[]): Map<number, T[]> {
   const buckets = new Map<number, T[]>();
   for (const item of items) {
-    const row = Math.floor(item.y / BUCKET_SIZE);
-    const bucket = buckets.get(row);
+    const key = bucketKey(Math.floor(item.x / BUCKET_SIZE), Math.floor(item.y / BUCKET_SIZE));
+    const bucket = buckets.get(key);
     if (bucket) bucket.push(item);
-    else buckets.set(row, [item]);
+    else buckets.set(key, [item]);
   }
   return buckets;
 }
 
-/** The cavern runs northward. Read only the strips that overlap the camera's draw range. */
-export function* nearbyCaveScenery<T extends Point>(buckets: ReadonlyMap<number, T[]>, y: number, range = 240): IterableIterator<T> {
-  const first = Math.floor((y - range) / BUCKET_SIZE);
-  const last = Math.floor((y + range) / BUCKET_SIZE);
-  for (let row = first; row <= last; row++) {
-    const bucket = buckets.get(row);
-    if (bucket) yield* bucket;
+/** Yield scenery items in the 2D bucket square overlapping `(x ± range, y ± range)`. */
+export function* nearbyCaveScenery<T extends Point>(buckets: ReadonlyMap<number, T[]>, x: number, y: number, range = 240): IterableIterator<T> {
+  const minBx = Math.floor((x - range) / BUCKET_SIZE);
+  const maxBx = Math.floor((x + range) / BUCKET_SIZE);
+  const minBy = Math.floor((y - range) / BUCKET_SIZE);
+  const maxBy = Math.floor((y + range) / BUCKET_SIZE);
+  for (let by = minBy; by <= maxBy; by++) {
+    for (let bx = minBx; bx <= maxBx; bx++) {
+      const bucket = buckets.get(bucketKey(bx, by));
+      if (bucket) yield* bucket;
+    }
   }
 }
 

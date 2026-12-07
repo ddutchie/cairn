@@ -37,6 +37,8 @@ export function onCliffLip(floor: Floor, x: number, y: number, decks: Decks = NO
   const column = Math.floor(x / CAVE_TILE), row = Math.floor(y / CAVE_TILE);
   const cell = caveSurfaceAt(floor, decks, caveCellKey(column, row), z);
   if (!cell) return false;
+  // Never allow stepping directly off a bridge deck, cliff edge, or stair side (> 2 treads / 6 units).
+  if (z !== undefined && Math.abs(cell.z - z) > CAVE_STEP * 2) return true;
   const lx = x - column * CAVE_TILE, ly = y - row * CAVE_TILE;
   const drop = (dc: number, dr: number) => {
     const other = caveSurfaceAt(floor, decks, caveCellKey(column + dc, row + dr), cell.z);

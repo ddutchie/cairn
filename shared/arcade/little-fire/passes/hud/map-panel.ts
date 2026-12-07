@@ -169,7 +169,8 @@ export function drawMap(f: PanelsFrame, embedded = false): void {
   for (const entrance of s.caveEntrances) {
     if (!fog.known(entrance.x, entrance.y)) continue;
     const [x, y] = at(entrance.x, entrance.y);
-    const open = entrance === s.caveEntrance && s.phase === "day" && !s.hasAttemptedCave;
+    const isTarget = !!s.caveEntrance && (entrance === s.caveEntrance || Math.hypot(entrance.x - s.caveEntrance.x, entrance.y - s.caveEntrance.y) < 1);
+    const open = isTarget && s.phase === "day" && !s.hasAttemptedCave;
     if (open) openCaveKnown = true;
     f.rect(x - 2, y - 2, 5, 5, open ? "#a8d7ff" : "#666981");
     if (open) {

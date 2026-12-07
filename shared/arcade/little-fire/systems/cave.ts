@@ -7,9 +7,9 @@
 import { hudFrame } from "../../pixel/hud";
 import { clamp } from "../../pixel/kinds";
 import { mulberry32 } from "../../pixel/terrain";
-import { buildCave, CAVE_TILE, caveBodyAt, caveCellKey, caveTileKey } from "../cave";
+import { buildCave, CAVE_TILE, caveBodyAt, caveCellKey, type CaveGate, type CaveSideZone, caveTileKey } from "../cave";
 import { caveAttackHits, type CaveBossAttack, caveBossFollowUp, caveBossFor, caveGroundBlow, planCaveBossAttack } from "../cave-boss";
-import { PERCH_BANDS, planCaveEncounter } from "../cave-encounters";
+import { PERCH_BANDS, planCaveEncounter, planSideEncounter } from "../cave-encounters";
 import { CaveFlow, onCliffLip } from "../cave-nav";
 import { CAVE_STEP } from "../cave-relief";
 import { CAVE_DRIP_LAND_TICK, caveDripCycle, nearbyCaveScenery } from "../cave-scenery";
@@ -83,10 +83,17 @@ export class CaveMode {
 
   private caveSightKey = -1;
 
-  /** How far the cave map is dragged north of the hero, in screen pixels. */
+  /** How far the cave map is dragged north/east of the hero, in screen pixels. */
   caveMapPan = 0;
+  caveMapPanX = 0;
 
-  caveMapDrag: { y: number; pan: number; moved: boolean } | null = null;
+  caveMapDrag: { x: number; y: number; panX: number; pan: number; moved: boolean } | null = null;
+
+  /** Regions the hero has entered / cleared during this expedition (supports non-linear 2D exploration). */
+  visitedRegions = new Set<number>();
+  clearedRegions = new Set<number>();
+  /** Side ambush zones (grottoes, wardstone pockets) already woken this expedition. */
+  triggeredSideZones = new Set<string>();
 
   caveRun = -1;
 
@@ -132,6 +139,7 @@ export class CaveMode {
   drainCaveLake(): void {
     const cave = this.cave!;
     cave.sluice.drained = true;
+    cave.sluice.drainProgress = 0;
     this.ctx.soundAt("world-sluice", cave.sluice);
     for (const step of cave.sluice.stairs) {
       const cell = cave.world.floor.get(caveTileKey(step.x, step.y));
@@ -172,6 +180,16 @@ export class CaveMode {
     }
     this.ctx.stepHero();
     this.revealCave();
+    // Smoothly animate the sluice water draining away over ~1.25s with subtle rumble & foam bursts.
+    const sluice = this.cave.sluice;
+    if (sluice.drained && sluice.drainProgress < 1) {
+      sluice.drainProgress = Math.min(1, sluice.drainProgress + 1 / 75);
+      if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 0.85 * (1 - sluice.drainProgress));
+      if (Math.round(sluice.drainProgress * 75) % 8 === 0 && sluice.stairs.length > 0) {
+        const s = sluice.stairs[Math.floor(this.ctx.rand() * sluice.stairs.length)];
+        this.ctx.dust(s.x + 6, s.y + 6, sluice.level - 12 * sluice.drainProgress, "#9fe8e0", 5);
+      }
+    }
     const ward = this.cave.wards[this.cave.index];
     if (ward && !ward.lit && Math.hypot(this.ctx.hero.x - ward.x, this.ctx.hero.y - ward.y) < 14) {
       ward.lit = true;
@@ -179,7 +197,7 @@ export class CaveMode {
       this.ctx.events.push("select");
       this.ctx.banner("WARDSTONE LIT", "#8fffe0");
     }
-    for (const spring of nearbyCaveScenery(this.cave.scenery.springs, this.ctx.hero.y, 30)) {
+    for (const spring of nearbyCaveScenery(this.cave.scenery.springs, this.ctx.hero.x, this.ctx.hero.y, 30)) {
       if (spring.used || this.ctx.hero.hp >= this.ctx.hero.maxHp || Math.hypot(this.ctx.hero.x - spring.x, this.ctx.hero.y - spring.y) > (spring.kind === "lake" ? 30 : 18)) continue;
       spring.used = true;
       this.ctx.hero.hp = Math.min(this.ctx.hero.maxHp, this.ctx.hero.hp + 24);
@@ -199,18 +217,49 @@ export class CaveMode {
     this.ctx.stepWarnings();
     this.ctx.stepParticles();
     this.ctx.stepSkyBolts();
-    if (this.ctx.enemies.length === 0) this.cave.cleared = true;
+    const activeRegion = this.cave.regions[this.cave.index];
+    // Only foes inside the current chamber on its active story (or bosses/nests) hold its gate;
+    // lower-story foes or unkilled foes in earlier rooms never lock another chamber's gate.
+    const blockingFoes = this.ctx.enemies.some(e =>
+      e.hp > 0 && (e.isBoss || e.nest || (
+        Math.abs(e.z - activeRegion.level) <= CAVE_STEP * 3
+        && Math.abs(e.x - activeRegion.x) < activeRegion.width + 60
+        && Math.abs(e.y - activeRegion.origin) < activeRegion.depth + 60
+      )));
+    if (!blockingFoes) {
+      this.cave.cleared = true;
+      this.clearedRegions.add(this.cave.index);
+    }
+    this.stepSideZones();
     if (this.caveChestOpen) this.soundCaveChest();
     if (this.cavePathOpen && this.cave.index < this.cave.regions.length - 1 && this.lastGateSound !== this.cave.index) {
       const region = this.cave.regions[this.cave.index];
+      const gate = this.cave.gates.find(g => g.regionIndex === this.cave!.index);
       this.lastGateSound = this.cave.index;
-      this.ctx.soundAt("world-gate", { x: region.x, y: region.gateY });
+      this.ctx.soundAt("world-gate", gate ? { x: gate.x, y: gate.y } : { x: region.x, y: region.gateY });
     }
-    const next = this.cave.regions[this.cave.index + 1];
-    if (this.cavePathOpen && next && this.ctx.hero.y >= next.origin - 72 &&
-      Math.abs(this.ctx.hero.x - next.x) < next.width) {
-      this.cave.index++;
-      this.startCaveEncounter();
+    // Enter any region whose 3D bounds (x, y, and story height z) the hero steps into.
+    for (let i = 0; i < this.cave.regions.length; i++) {
+      if (i === this.cave.index) continue;
+      const r = this.cave.regions[i];
+      const dx = Math.abs(this.ctx.hero.x - r.x);
+      const dy = Math.abs(this.ctx.hero.y - r.origin);
+      if (dx >= r.width - 6 || dy >= r.depth - 12 || Math.abs(this.ctx.hero.z - r.level) > CAVE_STEP * 3) continue;
+      if (this.visitedRegions.has(i)) {
+        // Backtracking into an already-visited chamber: update active index cleanly without re-spawning.
+        if (this.cave.cleared || this.clearedRegions.has(this.cave.index)) {
+          this.cave.index = i;
+          this.cave.cleared = this.clearedRegions.has(i);
+        }
+        break;
+      }
+      // Unvisited room: optional side wings can be entered anytime; critical-path rooms require current room clear/open.
+      if (r.role === "side_wing" || this.cavePathOpen || this.clearedRegions.has(this.cave.index)) {
+        this.cave.index = i;
+        this.visitedRegions.add(i);
+        this.startCaveEncounter();
+        break;
+      }
     }
   }
 
@@ -351,7 +400,7 @@ export class CaveMode {
     }
     if (flee.phase === "run") {
       const step = GUARDIAN_RUN_SPEED;
-      const tryMove = (x: number, y: number) => !this.caveSolidAt(x, y, Infinity, true, false, foe.z);
+      const tryMove = (x: number, y: number) => !this.caveSolidAt(x, y, false, true, false, foe.z);
       const nx = foe.x + flee.dx * step, ny = foe.y + flee.dy * step;
       let moved = true;
       if (tryMove(nx, ny)) Object.assign(foe, { x: nx, y: ny });
@@ -406,6 +455,10 @@ export class CaveMode {
     this.lastGateSound = -1;
     this.chestSoundPlayed = false;
     this.cave = { ...buildCave(this.caveSeed, quadrant), index: 0, cleared: false };
+    this.visitedRegions.clear();
+    this.clearedRegions.clear();
+    this.triggeredSideZones.clear();
+    this.visitedRegions.add(0);
     // Act III's chest is the guardian's, with the cursed crown in it.
     this.chestOffer = relicOffer(this.caveSeed ^ 0x52454c43, this.ctx.heroClass, this.ctx.relics, actForDay(this.ctx.day)?.number === 3);
     this.pendingRelic = null;
@@ -429,6 +482,7 @@ export class CaveMode {
   toggleCaveMap(): void {
     this.ctx.showMap = !this.ctx.showMap;
     this.caveMapPan = 0;
+    this.caveMapPanX = 0;
     this.caveMapDrag = null;
     this.ctx.moveTarget = null;
     this.ctx.keys.clear();
@@ -503,23 +557,34 @@ export class CaveMode {
     this.ctx.banner(region.name, "#a8d7ff");
     if (region.sanctuary) {
       cave.cleared = true;
+      this.clearedRegions.add(cave.index);
       return;
     }
-    const plan = planCaveEncounter(region.kind, cave.index, this.ctx.rand, this.ctx.day);
+    const plan = region.role === "side_wing"
+      ? planSideEncounter("side_wing", cave.index, this.ctx.rand, this.ctx.day)
+      : planCaveEncounter(region.kind, cave.index, this.ctx.rand, this.ctx.day, region.objective);
+    if (region.objective === "keybearer") {
+      this.ctx.banner(`${region.name} · SLAY THE KEYBEARER`, "#ffd36b");
+    } else if (region.objective === "anchor") {
+      this.ctx.banner(`${region.name} · SHATTER THE BURROW`, "#ffb38a");
+    }
     const depth = 1 + cave.index * CAVE_DEPTH_GROWTH;
-    // Candidate tiles inside the chamber, clear of the south entrance and props.
+    // Candidate tiles inside the chamber on its active story (checks decks first for stacked upper chambers!).
     const candidates: { x: number; y: number; z: number; base: number }[] = [];
-    for (const cell of cave.world.floor.values()) {
+    for (const [key, floorCell] of cave.world.floor) {
+      const deckCell = cave.world.decks.get(key);
+      const cell = deckCell && Math.abs(deckCell.z - region.level) <= CAVE_STEP * 2 ? deckCell : floorCell;
+      if (Math.abs(cell.z - region.level) > CAVE_STEP * 3) continue;
       if (Math.abs(cell.x + 6 - region.x) < region.width - 18 && Math.abs(cell.y + 6 - origin) < region.depth - 18 &&
-        cell.y + 6 > origin - region.depth + 54 && !cave.blocked.has(caveTileKey(cell.x, cell.y)) &&
-        this.ctx.canWalkTo(cell.x + 6, cell.y + 6)) candidates.push(cell);
+        Math.hypot(cell.x + 6 - this.ctx.hero.x, cell.y + 6 - this.ctx.hero.y) > 48 &&
+        !cave.blocked.has(key) &&
+        this.ctx.canWalkTo(cell.x + 6, cell.y + 6, false, cell.z)) candidates.push(cell);
     }
     const take = (low: number, high: number, nest = false) => {
       const pool = candidates.filter(cell => cell.z - cell.base >= low && cell.z - cell.base <= high &&
-        (!nest || cell.y > origin && !cave.trapAvoid.has(caveTileKey(cell.x, cell.y))));
+        (!nest || !cave.trapAvoid.has(caveTileKey(cell.x, cell.y))));
       if (!pool.length) return null;
       const cell = pool[Math.floor(this.ctx.rand() * pool.length)];
-      // Spread the pack: nothing else lands within two tiles.
       for (let i = candidates.length - 1; i >= 0; i--) {
         if (Math.abs(candidates[i].x - cell.x) <= 24 && Math.abs(candidates[i].y - cell.y) <= 24) candidates.splice(i, 1);
       }
@@ -530,11 +595,12 @@ export class CaveMode {
       const spot = take(low, high) ?? take(...PERCH_BANDS.floor)
         ?? { x: region.x + (index % 2 ? 22 : -22), y: origin + 30 + index * 18, z: region.level };
       const enemy = this.ctx.spawnWaveEnemy(foe.kind);
-      enemy.maxHp = enemy.hp = Math.round(enemy.maxHp * CAVE_FOE_HP_MULT * depth);
+      const champMult = foe.keybearer ? 1.35 : 1;
+      enemy.maxHp = enemy.hp = Math.round(enemy.maxHp * CAVE_FOE_HP_MULT * depth * champMult);
       enemy.damage = Math.round(enemy.damage * CAVE_FOE_DAMAGE_MULT * depth);
+      if (foe.keybearer) enemy.accent = "#ffd36b";
       const cruise = FOES[enemy.kind].flies;
       const altitude = cruise ? (foe.dormant ? 30 : cruise) : 0;
-      // Sleepers stir on their own after a while, so a hidden one never stalls the room.
       const dormant = foe.dormant ? 480 + Math.floor(this.ctx.rand() * 240) : undefined;
       Object.assign(enemy, { ...spot, z: spot.z + altitude, dormant });
       if (cruise) (enemy.brain as BatBrain).altitude = altitude;
@@ -548,6 +614,91 @@ export class CaveMode {
         });
         this.ctx.pops.push({ text: "A BURROW STIRS", color: "#ffb38a", x: spot.x, y: spot.y, z: spot.z + 20, life: 70 });
       }
+    }
+    // Pre-spawn visible lower-story foes in Stacked Chamber 1's sunlit atrium so
+    // they can be spotted moving directly below through the floor opening.
+    if (cave.index === 1 && cave.skylights.length > 0) {
+      const lowerZone = cave.sideZones.find(z => z.id === "stacked-lower-1");
+      if (lowerZone && !this.triggeredSideZones.has(lowerZone.id)) {
+        this.triggeredSideZones.add(lowerZone.id);
+        const sky = cave.skylights[0];
+        const lowerPlan = planSideEncounter("grotto", 1, this.ctx.rand, this.ctx.day);
+        for (const [idx, foe] of lowerPlan.foes.slice(0, 2).entries()) {
+          const sx = sky.x + (idx === 0 ? -18 : 18);
+          const sy = sky.y + (idx === 0 ? 12 : -12);
+          const enemy = this.ctx.spawnWaveEnemy(foe.kind);
+          enemy.maxHp = enemy.hp = Math.round(enemy.maxHp * CAVE_FOE_HP_MULT * depth);
+          enemy.damage = Math.round(enemy.damage * CAVE_FOE_DAMAGE_MULT * depth);
+          const cruise = FOES[enemy.kind].flies;
+          Object.assign(enemy, { x: sx, y: sy, z: sky.lowerZ + (cruise ? Math.min(cruise, 12) : 0) });
+          if (cruise) (enemy.brain as BatBrain).altitude = Math.min(cruise, 12);
+        }
+      }
+    }
+  }
+
+  /** Wakes grotto/wardstone-pocket ambushes on approach and awards optional side-wing clear rewards. */
+  private stepSideZones(): void {
+    const cave = this.cave;
+    if (!cave) return;
+    const hero = this.ctx.hero;
+    for (const zone of cave.sideZones) {
+      if ((zone.kind === "grotto" || zone.kind === "ward_pocket") && !this.triggeredSideZones.has(zone.id)) {
+        if (Math.hypot(hero.x - zone.x, hero.y - zone.y) < 105 && Math.abs(hero.z - zone.z) <= CAVE_STEP * 2) {
+          this.triggeredSideZones.add(zone.id);
+          this.spawnSideZoneAmbush(zone);
+        }
+      } else if (zone.kind === "side_wing" && !zone.claimed && this.clearedRegions.has(zone.regionIndex)) {
+        zone.claimed = true;
+        if (zone.reward === "shrine") {
+          const healed = Math.min(20, hero.maxHp - hero.hp);
+          hero.hp += healed;
+          this.ctx.healFxT = this.ctx.animT;
+          this.ctx.addScore(100);
+          this.ctx.soundAt("world-heal", hero);
+          this.ctx.burst(hero.x, hero.y, 12, "#ffd36b", 16);
+          this.ctx.banner("EMBER SHRINE BLESSING · +20 HP & +100", "#ffd36b");
+        } else if (zone.reward === "cache") {
+          this.ctx.addScore(75);
+          this.ctx.events.push("select");
+          this.ctx.banner("CACHE PLUNDERED · +75 SCORE", "#8fffe0");
+        } else {
+          this.ctx.addScore(50);
+          this.ctx.events.push("select");
+        }
+      }
+    }
+  }
+
+  private spawnSideZoneAmbush(zone: CaveSideZone): void {
+    const cave = this.cave!;
+    const depth = 1 + Math.max(1, cave.index) * CAVE_DEPTH_GROWTH;
+    const plan = planSideEncounter(zone.kind, Math.max(1, cave.index), this.ctx.rand, this.ctx.day);
+    const candidates: { x: number; y: number; z: number }[] = [];
+    for (const cell of cave.world.floor.values()) {
+      const d = Math.hypot(cell.x + 6 - zone.x, cell.y + 6 - zone.y);
+      if (d <= zone.radius && Math.hypot(cell.x + 6 - this.ctx.hero.x, cell.y + 6 - this.ctx.hero.y) > 26 &&
+          !cave.blocked.has(caveTileKey(cell.x, cell.y))) {
+        candidates.push(cell);
+      }
+    }
+    for (const [idx, foe] of plan.foes.entries()) {
+      const cell = candidates.length
+        ? candidates.splice(Math.floor(this.ctx.rand() * candidates.length), 1)[0]
+        : { x: zone.x + (idx % 2 ? 12 : -12), y: zone.y, z: zone.z };
+      const enemy = this.ctx.spawnWaveEnemy(foe.kind);
+      enemy.maxHp = enemy.hp = Math.round(enemy.maxHp * CAVE_FOE_HP_MULT * depth);
+      enemy.damage = Math.round(enemy.damage * CAVE_FOE_DAMAGE_MULT * depth);
+      const cruise = FOES[enemy.kind].flies;
+      const altitude = cruise ? cruise : 0;
+      Object.assign(enemy, { x: cell.x + 6, y: cell.y + 6, z: cell.z + altitude });
+      if (cruise) (enemy.brain as BatBrain).altitude = altitude;
+    }
+    if (plan.foes.length > 0) {
+      this.ctx.pops.push({
+        text: zone.kind === "ward_pocket" ? "WARD GUARDIANS!" : "GROTTO AMBUSH!",
+        color: "#ffb38a", x: zone.x, y: zone.y, z: zone.z + 22, life: 60,
+      });
     }
   }
 
@@ -632,41 +783,62 @@ export class CaveMode {
     this.ctx.banner("BACK ON THE SURFACE", "#a8d7ff");
   }
 
+  isCaveGateOpen(gate: CaveGate): boolean {
+    const cave = this.cave;
+    if (!cave) return true;
+    const i = gate.regionIndex;
+    const cleared = i < cave.index || (i === cave.index && cave.cleared) || this.clearedRegions.has(i);
+    if (!cleared) return false;
+    const ward = cave.wards[i];
+    if (ward && !ward.lit) return false;
+    if (i === cave.sluice.index && !cave.sluice.drained) return false;
+    return true;
+  }
+
+  isCaveGateBlockedKey(key: number): boolean {
+    const cave = this.cave;
+    if (!cave) return false;
+    for (const gate of cave.gates) {
+      if (gate.tiles.has(key) && !this.isCaveGateOpen(gate)) return true;
+    }
+    return false;
+  }
+
   caveLineIsClear(fromX: number, fromY: number, toX: number, toY: number): boolean {
     const cave = this.cave;
     if (!cave) return true;
     const dx = toX - fromX, dy = toY - fromY;
     const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 2));
-    const closedGateY = this.cavePathOpen ? Infinity : cave.regions[cave.index].gateY - CAVE_TILE;
     for (let i = 1; i <= steps; i++) {
-      if (this.caveSolidAt(fromX + dx * i / steps, fromY + dy * i / steps, closedGateY, false, false)) return false;
+      if (this.caveSolidAt(fromX + dx * i / steps, fromY + dy * i / steps, true, false, false)) return false;
     }
     return true;
   }
 
   /**
-   * Whether (x, y) is rock or a solid prop. `walking` adds cliff lips (a
-   * climber goes over them); `bodies` adds the small furniture a walker bumps
-   * into but a shot flies past: braziers, pots, ward stones, crystals, arch legs.
+   * Whether (x, y) is rock or a solid prop. `checkGates` blocks closed doorway tiles;
+   * `walking` adds cliff lips (a climber goes over them); `bodies` adds the small
+   * furniture a walker bumps into but a shot flies past: braziers, pots, ward stones,
+   * crystals, arch legs.
    */
-  caveSolidAt(x: number, y: number, closedGateY: number, walking = true, bodies = true, z?: number): boolean {
+  caveSolidAt(x: number, y: number, checkGates = true, walking = true, bodies = true, z?: number): boolean {
     const { world, scenery } = this.cave!;
     const key = caveTileKey(x, y);
-    if (y >= closedGateY || !world.floor.has(key)) return true;
+    if (!world.floor.has(key) || (checkGates && this.isCaveGateBlockedKey(key))) return true;
     if (walking && onCliffLip(world.floor, x, y, world.decks, z)) return true;
     // Up on a bridge deck, the props on the passage floor below are out of the way.
     const deck = world.decks.get(key);
     if (deck && z !== undefined && z >= deck.z - CAVE_STEP) return false;
-    for (const wall of nearbyCaveScenery(scenery.secrets, y, 12)) {
+    for (const wall of nearbyCaveScenery(scenery.secrets, x, y, 12)) {
       if (wall.hits > 0 && Math.abs(x - wall.x) < 5 && Math.abs(y - wall.y) <= 12) return true;
     }
-    for (const pillar of nearbyCaveScenery(scenery.pillars, y, 14)) {
+    for (const pillar of nearbyCaveScenery(scenery.pillars, x, y, 14)) {
       if (Math.hypot(x - pillar.x, y - pillar.y) < pillar.radius) return true;
     }
-    for (const spring of nearbyCaveScenery(scenery.springs, y, 9)) {
+    for (const spring of nearbyCaveScenery(scenery.springs, x, y, 9)) {
       if (spring.kind === "fountain" && Math.abs(x - spring.x) < 9 && Math.abs(y - spring.y) < 9) return true;
     }
-    for (const ruin of nearbyCaveScenery(scenery.ruins, y, 9)) {
+    for (const ruin of nearbyCaveScenery(scenery.ruins, x, y, 9)) {
       const radius = ruin.kind === "column" ? 4 : ruin.kind === "fountain" ? 9 : 0;
       if (Math.abs(x - ruin.x) < radius && Math.abs(y - ruin.y) < radius) return true;
       // The arch's two legs; the way through stays open.
@@ -680,10 +852,9 @@ export class CaveMode {
     const cave = this.cave!;
     const key = caveCellKey(column, row);
     if (cave.blocked.has(key) || cave.potTiles.get(key)?.broken === false) return false;
-    const y = row * CAVE_TILE + CAVE_TILE / 2;
-    const { sluice } = cave;
-    if (!sluice.drained && y >= sluice.crossingY && y < cave.regions[sluice.index].gateY) return false;
-    return this.cavePathOpen || y < cave.regions[cave.index].gateY - CAVE_TILE;
+    if (this.isCaveGateBlockedKey(key)) return false;
+    if (!cave.sluice.drained && cave.sluice.crossingTiles.has(key)) return false;
+    return true;
   }
 
   /** `goalZ` picks the level at a goal under a bridge: the deck or the passage. */
@@ -854,7 +1025,7 @@ export class CaveMode {
   private stepCaveDrips(): void {
     const cave = this.cave;
     if (!cave) return;
-    for (const drip of nearbyCaveScenery(cave.scenery.drips, this.ctx.hero.y, 110)) {
+    for (const drip of nearbyCaveScenery(cave.scenery.drips, this.ctx.hero.x, this.ctx.hero.y, 110)) {
       if (caveDripCycle(this.ctx.animT, drip.phase) !== CAVE_DRIP_LAND_TICK) continue;
       if (Math.hypot(drip.x - this.ctx.hero.x, drip.y - this.ctx.hero.y) > 110) continue;
       if (cave.sluice.drained && cave.sluice.lakeCells.has(caveTileKey(drip.x, drip.y))) continue;

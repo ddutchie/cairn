@@ -408,9 +408,10 @@ function evictMesh() {
   return true;
 }
 function captureMesh(mesh, transform, tint, emit, sunMul, lit, swayX = 0, swayY = 0, swayZ = 0, swayWeightScale = 0, spec = 0, shin = 0) {
+  const triangles = mesh.tris.length;
+  if (triangles === 0) return true;
   let batch = mesh[BATCH];
   if (!batch) {
-    const triangles = mesh.tris.length;
     if (triangles > MESH_TRIANGLES) return false;
     const full = () => !freeMeshIds.length && residentBatches.length >= MESH_SLOTS;
     // Everything resident was drawn just now: leave this one on the streamed path.

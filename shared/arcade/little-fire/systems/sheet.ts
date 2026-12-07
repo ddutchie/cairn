@@ -62,12 +62,13 @@ export interface SheetCtx {
   campSelection: CampId;
   settingsFocus: number;
   caveMapPan: number;
+  caveMapPanX: number;
   moveTarget: { x: number; y: number } | null;
   equipItem(id: EquipmentId): boolean;
   stepSettingsRow(index: number, dir: 1 | -1): void;
   cancel(): void;
   clearMovementInput(): void;
-  startCaveMapDrag(y: number): void;
+  startCaveMapDrag(x: number, y: number): void;
   toggleCaveMap(): void;
   cycleMap(): void;
 }
@@ -265,7 +266,7 @@ export class SheetSystem {
       s.sheetTab = "graphics";
       this.tabFocus = false;
     } else if (s.sheetTab === "map" && s.cave) {
-      s.startCaveMapDrag(y);
+      s.startCaveMapDrag(x, y);
     } else if (s.sheetTab === "graphics") {
       const row = layout.graphicsRows.find((r) => inRect(r, x, y));
       if (row) {
@@ -340,6 +341,8 @@ export class SheetSystem {
       if (s.sheetTab === "map" && s.cave) {
         if (code === "ArrowUp" || code === "KeyW") { s.caveMapPan += 24; return true; }
         if (code === "ArrowDown" || code === "KeyS") { s.caveMapPan -= 24; return true; }
+        if (code === "ArrowRight" || code === "KeyD") { s.caveMapPanX += 24; return true; }
+        if (code === "ArrowLeft" || code === "KeyA") { s.caveMapPanX -= 24; return true; }
       }
     }
     if (this.tabFocus) {

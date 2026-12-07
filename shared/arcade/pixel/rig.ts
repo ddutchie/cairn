@@ -373,6 +373,7 @@ export function drawRig(fb: Framebuffer3D, cam: Cam3D, kit: RigKit, pose: RigPos
     const item = i < kit.parts.length ? null : held![i - kit.parts.length];
     const { r, t } = item ? item.xf : xf[i];
     const mesh = item ? item.mesh : kit.parts[i].mesh;
+    if (!mesh.tris.length) continue;
     if (fb.gpuOnly && fb.drawResidentMesh && !fb.stipple) {
       // Compose the posed part, squash and world yaw/tilt once per part.
       const tx = t[0] * wide, ty = t[1] * wide, tz = t[2] * squash - pz;

@@ -121,10 +121,14 @@ let zMin = 0, zMax = 0;
 
 const styleIndex = () => (state.style === "auto" ? undefined : Number(state.style));
 
-function regionAt(y: number): number {
-  let index = 0;
-  for (let i = 1; i < cave.regions.length; i++) if (y >= cave.regions[i - 1].gateY) index = i;
-  return index;
+function regionAt(x: number, y: number): number {
+  let best = 0, bestD = Infinity;
+  for (let i = 0; i < cave.regions.length; i++) {
+    const r = cave.regions[i];
+    const d = Math.hypot(x - r.x, y - r.origin);
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  return best;
 }
 
 function build(): void {
@@ -134,7 +138,7 @@ function build(): void {
   zMin = Infinity;
   zMax = -Infinity;
   for (const [key, tile] of cave.world.floor) {
-    tileRegion.set(key, regionAt(tile.y + CAVE_TILE / 2));
+    tileRegion.set(key, regionAt(tile.x + CAVE_TILE / 2, tile.y + CAVE_TILE / 2));
     zMin = Math.min(zMin, tile.z);
     zMax = Math.max(zMax, tile.z);
   }
@@ -142,17 +146,20 @@ function build(): void {
   const tunnels = cave.tunnels.filter(Boolean).length, links = cave.galleryLinks.filter(Boolean).length;
   const overpasses = cave.overpasses.filter(Boolean).length;
   stats.textContent = [
-    `${cave.style.name} · seed ${state.seed}`,
+    `${cave.style.name} · ${cave.archetype.toUpperCase()} · seed ${state.seed}`,
     `${cave.world.floor.size} tiles · z ${zMax} to ${zMin}`,
-    `${cave.regions.length} chambers · ${tunnels + links + overpasses} loops (${tunnels} tunnels, ${links} galleries, ${overpasses} overpasses)`,
-    `${cave.world.decks.size} bridge deck tiles`,
+    `${cave.regions.length} chambers · ${cave.edges.length} edges · ${tunnels + links + overpasses} loops`,
+    `${cave.world.decks.size} bridge deck tiles · ${cave.sideZones.length} side zones`,
     `${cave.wings.length} grottoes · ${cave.world.pots.length} pots · ${all(cave.scenery.crystals).length} crystals`,
     `${cave.ruins.length / 20} courtyards · ${cave.wards.filter(Boolean).length} wards · ${all(cave.scenery.lamps).length} lamps`,
   ].join("\n");
   regionList.replaceChildren(...cave.regions.map((region, i) => {
     const tags = [
-      region.kind ?? (region.sanctuary ? "sanctuary" : ""),
-      cave.tunnels[i] ? "tunnel" : "", cave.galleryLinks[i] ? "gallery" : "", cave.overpasses[i] ? "overpass" : "",
+      region.shape,
+      region.kind ?? region.role,
+      region.objective !== "none" ? region.objective : "",
+      region.reward ? `reward:${region.reward}` : "",
+      cave.tunnels[i] ? "tunnel" : "", cave.overpasses[i] ? "overpass" : "",
       cave.wards[i] ? "ward" : "",
       cave.sluice.index === i ? "sluice" : "",
     ].filter(Boolean).join(" · ");
@@ -462,11 +469,16 @@ function drawMap(): void {
     for (const wing of cave.wings) dot(wing.x, wing.y, 3, "#e07fb8", "#fff");
   }
   if (layers.gates) {
-    ctx.strokeStyle = "rgba(255,120,80,0.9)";
-    ctx.lineWidth = 2;
-    for (const region of cave.regions.slice(0, -1)) {
-      const a = toScreen(-cave.world.halfWidth, region.gateY), b = toScreen(cave.world.halfWidth, region.gateY);
-      ctx.setLineDash([2, 6]);
+    ctx.strokeStyle = "rgba(255,120,80,0.95)";
+    ctx.lineWidth = 2.5;
+    for (const gate of cave.gates) {
+      const a = gate.axis === "ew"
+        ? toScreen(gate.x - gate.halfSpan, gate.y + CAVE_TILE)
+        : toScreen(gate.x + CAVE_TILE / 2, gate.y - gate.halfSpan);
+      const b = gate.axis === "ew"
+        ? toScreen(gate.x + gate.halfSpan, gate.y + CAVE_TILE)
+        : toScreen(gate.x + CAVE_TILE / 2, gate.y + gate.halfSpan);
+      ctx.setLineDash([4, 3]);
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
       ctx.lineTo(b.x, b.y);
@@ -480,7 +492,7 @@ function drawMap(): void {
     for (const [i, region] of cave.regions.entries()) {
       if (!visible(region.x, region.origin, 200)) continue;
       const p = toScreen(region.x, region.origin);
-      const text = `${i} ${region.name} · ${region.level}${region.kind ? ` · ${region.kind}` : ""}`;
+      const text = `${i} ${region.name} · ${region.shape} · ${region.objective !== "none" ? region.objective : region.role}`;
       ctx.fillStyle = "rgba(0,0,0,0.6)";
       ctx.fillRect(p.x - ctx.measureText(text).width / 2 - 3, p.y - 10, ctx.measureText(text).width + 6, 14);
       ctx.fillStyle = "#fff";

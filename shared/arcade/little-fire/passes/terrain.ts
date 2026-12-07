@@ -742,7 +742,8 @@ export function drawCaveEntrances(f: TerrainFrame): void {
   const focus = f.detailFocus();
   for (const entrance of s.caveEntrances) {
     if (Math.hypot(entrance.x - focus.x, entrance.y - focus.y) >= 280) continue;
-    const open = entrance === s.caveEntrance && s.phase === "day" && !s.hasAttemptedCave;
+    const isTarget = !!s.caveEntrance && (entrance === s.caveEntrance || Math.hypot(entrance.x - s.caveEntrance.x, entrance.y - s.caveEntrance.y) < 1);
+    const open = isTarget && s.phase === "day" && !s.hasAttemptedCave;
     const { x, y, z } = entrance;
     fb.drawMesh(cam, arch, x, y, z, 0, 1.4, open ? 1.2 : 0.8);
     drawMeshFlames(fb, cam, s, arch, x, y, z, 0, 1.4, f.afterlife, ARCH_FLAMES);
@@ -754,8 +755,8 @@ export function drawCaveEntrances(f: TerrainFrame): void {
       fb.glowPaint = 230;
       for (const side of [-1, 1]) {
         const bx = x + side * 12;
-        fb.drawBox(cam, bx - 2, y - 9, z + 7, bx + 2, y - 5, z + 19, 83, 216, 248);
-        fb.drawBox(cam, bx - 1, y - 10, z + 12, bx + 1, y - 9, z + 17, 205, 252, 255);
+        fb.drawBox(cam, bx - 2, y - 9, z + 7, bx + 2, y - 5, z + 19, 83, 216, 248, false, 1);
+        fb.drawBox(cam, bx - 1, y - 10, z + 12, bx + 1, y - 9, z + 17, 205, 252, 255, false, 1);
       }
       fb.glowPaint = glow;
       fb.setLights(lights);

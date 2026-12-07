@@ -50,7 +50,9 @@ export function drawCaveTraps(f: TrapsMapFrame, cam: Cam3D, cave: NonNullable<Li
   const [fr, fg, fbl] = cave.style.floor;
   // Traps keep their rhythm in calm mode too: it is how they are read.
   const t = s.animT;
-  const near = (x: number, y: number) => Math.abs(x - hero.x) < 190 && Math.abs(y - hero.y) < 220;
+  const aspect = Math.max(1, fb.w / Math.max(1, fb.h));
+  const nearX = Math.max(190, Math.ceil(190 * aspect) + 48);
+  const near = (x: number, y: number) => Math.abs(x - hero.x) < nearX && Math.abs(y - hero.y) < 220;
   for (const trap of cave.traps) {
     for (const { x, y, z } of trap.plates) {
       if (!near(x, y)) continue;
@@ -233,15 +235,17 @@ export function drawCaveMap(f: TrapsMapFrame, cave: NonNullable<LittleFireSim["c
   const left = layout ? layout.panel.x + 10 : frameRect.content.lx + 2;
   const right = layout ? layout.panel.x + layout.panel.w - 22 : frameRect.content.rx - 16;
   const cell = 3, scale = cell / CAVE_TILE;
-  const regions = cave.regions, last = regions[regions.length - 1];
-  // Centre on the hero, scrolled by the drag, kept within the cave.
+  const regions = cave.regions;
+  // Centre on the hero, scrolled by the 2D drag, kept within the cave bounds.
   const viewH = (bottom - top) / scale, viewW = (right - left) / scale;
-  const southY = regions[0].origin - regions[0].depth, northY = last.origin + last.depth;
+  const southY = Math.min(...regions.map(r => r.origin - r.depth)) - 48;
+  const northY = Math.max(...regions.map(r => r.origin + r.depth)) + 48;
   const centreY = northY - southY <= viewH ? (northY + southY) / 2
     : clamp(s.hero.y + s.caveMapPan / scale, southY + viewH / 2, northY - viewH / 2);
-  const westX = Math.min(...regions.map(region => region.x - region.width)) - 48;
-  const eastX = Math.max(...regions.map(region => region.x + region.width)) + 48;
-  const centreX = eastX - westX <= viewW ? (eastX + westX) / 2 : clamp(s.hero.x, westX + viewW / 2, eastX - viewW / 2);
+  const westX = Math.min(...regions.map(region => region.x - region.width)) - 80;
+  const eastX = Math.max(...regions.map(region => region.x + region.width)) + 80;
+  const centreX = eastX - westX <= viewW ? (eastX + westX) / 2
+    : clamp(s.hero.x + s.caveMapPanX / scale, westX + viewW / 2, eastX - viewW / 2);
   const cx = Math.round((left + right) / 2), cy = Math.round((top + bottom) / 2);
   const sx = (wx: number) => Math.round(cx + (wx - centreX) * scale);
   const sy = (wy: number) => Math.round(cy - (wy - centreY) * scale);
@@ -284,7 +288,9 @@ export function drawCaveMap(f: TrapsMapFrame, cave: NonNullable<LittleFireSim["c
         if (tile) {
           const seen = s.caveSeen.has(key);
           if (seen || glimpsed.has(key)) {
-            color = decks.has(key) ? CAVE_MAP_COLORS.deck
+            const deck = decks.get(key);
+            const heroUnderDeck = !!deck && s.hero.z < deck.z - CAVE_STEP;
+            color = deck && !heroUnderDeck ? CAVE_MAP_COLORS.deck
               : cave.tunnelTiles.has(key) ? CAVE_MAP_COLORS.tunnel
               : cave.overpassTiles.has(key) ? CAVE_MAP_COLORS.overpass
               : wet.has(key) && !(cave.sluice.drained && cave.sluice.lakeCells.has(key)) ? CAVE_MAP_COLORS.water
@@ -310,10 +316,14 @@ export function drawCaveMap(f: TrapsMapFrame, cave: NonNullable<LittleFireSim["c
       }
       flush();
     }
-    // The gate ahead, while it holds.
-    const region = regions[cave.index];
-    if (!s.cavePathOpen && regions[cave.index + 1]) {
-      f.rect(sx(region.x - region.width), sy(region.gateY), Math.round(region.width * 2 * scale), 1, "#ff5a6e");
+    // Closed gates (horizontal "ew" or vertical "ns").
+    for (const gate of cave.gates) {
+      if (s.isCaveGateOpen(gate)) continue;
+      if (gate.axis === "ew") {
+        f.rect(sx(gate.x - gate.halfSpan), sy(gate.y + CAVE_TILE), Math.max(4, Math.round(gate.halfSpan * 2 * scale)), 2, "#ff5a6e");
+      } else {
+        f.rect(sx(gate.x), sy(gate.y + gate.halfSpan), 2, Math.max(4, Math.round(gate.halfSpan * 2 * scale)), "#ff5a6e");
+      }
     }
     for (const bucket of cave.scenery.springs.values()) {
       for (const spring of bucket) {

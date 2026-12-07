@@ -1306,6 +1306,7 @@ final class NativeGameView: PlatformView {
                 var buffer: MTLBuffer?
                 let vertices = copy(mesh.bytes("triangles"), into: &buffer) / 80 * 3
                 if let buffer, vertices > 0 { meshes[Int(id)] = (buffer, vertices) }
+                else { meshes.removeValue(forKey: Int(id)) }
             }
         }
         let instanceCount = copy(frame.bytes("instances"), into: &instances) / 96

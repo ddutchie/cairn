@@ -146,7 +146,18 @@ function walkStep(sim: LittleFireSim, bench: BenchState, now: () => number): voi
       return;
     }
     bench.search = null;
-    bench.route = route ?? [];
+    if (route && route.length > 1) {
+      // The hero kept walking toward the mouth while A* searched; drop earlier waypoints
+      // behind the hero so it never turns back toward the fire to hit route[0].
+      let best = 0, bestD = Infinity;
+      for (let i = 0; i < route.length; i++) {
+        const d = Math.hypot(route[i].x - h.x, route[i].y - h.y);
+        if (d < bestD) { bestD = d; best = i; }
+      }
+      bench.route = route.slice(best);
+    } else {
+      bench.route = route ?? [];
+    }
     if (!route) bench.note = "no route to the mouth; walking straight";
   }
   if (bench.steps % 45 === 0) {

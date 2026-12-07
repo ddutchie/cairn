@@ -171,7 +171,7 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
 
   // Water is opaque: the floor under it is never seen, so it is not filled twice.
   const wetKeys = new Set<number>();
-  for (const { x, y } of nearbyCaveScenery(input.water, oy, CAVE_CHUNK)) {
+  for (const { x, y } of nearbyCaveScenery(input.water, ox, oy, CAVE_CHUNK)) {
     if (!input.drained(x, y)) wetKeys.add(caveTileKey(x, y));
   }
   const dry = (cell: FloorCell) => !wetKeys.has(caveTileKey(cell.x, cell.y));
@@ -443,10 +443,10 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
   const inChunk = (x: number, y: number) => x >= ox - CAVE_CHUNK / 2 && x < ox + CAVE_CHUNK / 2
     && y >= oy - CAVE_CHUNK / 2 && y < oy + CAVE_CHUNK / 2;
   const nearby = <T extends { x: number; y: number }>(buckets: ReadonlyMap<number, T[]>) =>
-    nearbyCaveScenery(buckets, oy, CAVE_CHUNK);
+    nearbyCaveScenery(buckets, ox, oy, CAVE_CHUNK);
   tris = wet;
   for (const { x, y } of nearby(input.water)) {
-    if (!inChunk(x, y) || input.drained(x, y)) continue;
+    if (!inChunk(x, y) || input.drained(x, y) || hidden(x + 6, y + 6)) continue;
     const surface = input.surfaceZ(x + 6, y + 6);
     const base = cellAt(x, y)?.base ?? 0;
     const level = surface < base - 3 ? base - 4 : surface + 0.2;
@@ -456,7 +456,7 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
   }
   tris = rock;
   for (const { x, y } of nearby(input.plants)) {
-    if (!inChunk(x, y) || input.drained(x, y)) continue;
+    if (!inChunk(x, y) || input.drained(x, y) || hidden(x + 6, y + 6)) continue;
     const detail = hash2(x, y, seed ^ 96);
     const px = x + 4 + 4 * detail, py = y + 6;
     const kind = detail > 0.55 && input.prop !== "brazier" ? "fungi" : "reeds";
