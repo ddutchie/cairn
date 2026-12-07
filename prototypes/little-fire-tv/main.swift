@@ -32,13 +32,15 @@ final class PrototypeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         window.delegate = self
         window.center()
 
+        // Desktop window margins in logical game pixels (scale = 2 on 720p, plus HUD_PAD = 4):
+        // top/bottom 2 -> 12 pt, left/right 4 -> 16 pt.
         var boot: [String: Any] = [
             "id": "little-fire",
             "width": 1280,
             "height": 720,
             "hud": [
-                "top": 18, "bottom": 18, "left": 24, "right": 24,
-                "topLeft": 24, "topRight": 24, "bottomLeft": 24, "bottomRight": 24,
+                "top": 2, "bottom": 2, "left": 4, "right": 4,
+                "topLeft": 4, "topRight": 4, "bottomLeft": 4, "bottomRight": 4,
             ],
             "inputMode": "pointer",
             "standalone": true,

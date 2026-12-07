@@ -70,14 +70,15 @@ final class LittleFireTVViewController: GCEventViewController {
             return
         }
 
-        // TV-safe overscan margins (Apple TV HIG recommends ~48-60 pt safe inset on 1080p)
+        // TV-safe overscan margins in logical game pixels (scale = 3 on 1080p, plus HUD_PAD = 4):
+        // top/bottom 6 -> 30 pt, left/right 10 -> 42 pt.
         var boot: [String: Any] = [
             "id": "little-fire",
             "width": 1920,
             "height": 1080,
             "hud": [
-                "top": 28, "bottom": 28, "left": 36, "right": 36,
-                "topLeft": 36, "topRight": 36, "bottomLeft": 36, "bottomRight": 36,
+                "top": 6, "bottom": 6, "left": 10, "right": 10,
+                "topLeft": 10, "topRight": 10, "bottomLeft": 10, "bottomRight": 10,
             ],
             "inputMode": "pointer",
             "standalone": true,
