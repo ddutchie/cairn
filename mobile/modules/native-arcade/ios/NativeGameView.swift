@@ -4109,6 +4109,16 @@ final class NativeGameView: PlatformView {
             float2 gap = d - along * saturate(dot(d, along) * invLength);
             if (dot(gap, gap) < wk.z * wk.z * 2.25) mask |= ushort(1 << i);
         }
+        // Likewise the lights: one whose reach misses the whole segment adds nothing at any step
+        // (its burn sphere is a quarter of that reach), so the march skips it.
+        float3 segA = eye + ray * start;
+        uint lightMask = 0;
+        for (int j = 0; j < min(4, int(u[10].w)); j++) {
+            float4 pos = u[11 + j * 2];
+            float t = clamp(dot(pos.xyz - segA, ray), 0.0, span);
+            float3 gap = segA + ray * t - pos.xyz;
+            if (dot(gap, gap) < pos.w * pos.w) lightMask |= 1u << j;
+        }
 
         float thick = smoothstep(0.20, 0.52, u[46].w);
         float sigma = (0.00125 * u[47].w + 0.0092 * thick) * u[47].z;
@@ -4169,6 +4179,7 @@ final class NativeGameView: PlatformView {
             // reach (at most 50 units), so the flame reads crisply and its glow stays a halo further out.
             float burn = 1.0;
             for (int j = 0; j < min(4, int(u[10].w)); j++) {
+                if (!(lightMask & (1u << j))) continue;
                 float4 pos = u[11 + j * 2];
                 float clearR = min(pos.w * 0.25, 50.0);
                 burn *= smoothstep(0.35, 1.0, distance(p, pos.xyz) / max(clearR, 1.0));
@@ -4188,6 +4199,7 @@ final class NativeGameView: PlatformView {
             }
             light += directional * sunVis;
             for (int j = 0; j < min(4, int(u[10].w)); j++) {
+                if (!(lightMask & (1u << j))) continue;
                 float4 pos = u[11 + j * 2];
                 float3 delta = p - pos.xyz;
                 float d2 = dot(delta, delta);
