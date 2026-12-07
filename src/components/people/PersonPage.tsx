@@ -39,6 +39,7 @@ import {
 import { peopleClient } from "@/lib/ipc/people";
 import { applicableFields, PROFILE_FIELD_LABEL, type AutofillProposal } from "../../../shared/people/autofill";
 import { ConnectionsGraph } from "./ConnectionsGraph";
+import { PersonGlance } from "./PersonGlance";
 import { BlurInput, Field } from "./fields";
 import { PlaceInput } from "./PlaceInput";
 import { latestProfileValue, noteProfileWrite } from "./recent-profile-writes";
@@ -719,6 +720,7 @@ function PersonPageBody({ page, compact }: { page: PersonPageModel; compact: boo
       <SuggestionBanner page={page} />
       <PersonHeader page={page} profile={profile} compact={compact} editing={editing} onToggleEdit={() => setEditing((e) => !e)} />
       {editing && <PersonSettings page={page} profile={profile} />}
+      {!editing && <PersonGlance personId={page.person.id} teams={page.person.teams} />}
       <NextMeeting person={page.person} timeline={page.timeline} />
       {/* Slot: Open items, they owe / I owe. */}
       <ConnectionsGraph personId={page.person.id} compact={compact} />

@@ -12,11 +12,11 @@ import { PeopleCanvasPage } from "./PeopleCanvasPage";
 import { PanelHeading } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
 import { FOCUS_RING } from "@/components/ui/button";
-import { useOpenPerson } from "@/components/graph/peopleCanvasShared";
+import { FilterEmpty, useOpenPerson, usePeopleFilter } from "@/components/graph/peopleCanvasShared";
 import { useNow } from "@/lib/viz/hooks";
 import { cn } from "@/lib/utils";
 import { CADENCE_LABELS } from "./people-model";
-import { buildRhythm, type RhythmRow, type RhythmState } from "../../../shared/people/rhythm";
+import { buildRhythm, rhythmStateLabel, type RhythmState } from "../../../shared/people/rhythm";
 import type { PersonSummary } from "../../../shared/types/people-view";
 
 const COLOR: Record<RhythmState, string> = {
@@ -25,20 +25,13 @@ const COLOR: Record<RhythmState, string> = {
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
-function stateLabel(r: RhythmRow): string {
-  switch (r.state) {
-    case "never": return "No meeting yet";
-    case "overdue": return `Overdue by ${plural(r.daysOver, "day")}`;
-    case "soon": return r.daysOver === 0 ? "Due today" : `Due in ${plural(-r.daysOver, "day")}`;
-    case "ok": return r.daysOver > 0 ? "Next meeting is booked in time" : `${plural(-r.daysOver, "day")} to go`;
-  }
-}
-
 export function RhythmCanvas({ people, selectedId }: { people: readonly PersonSummary[]; selectedId?: string | null }) {
   const open = useOpenPerson();
   const now = useNow(3_600_000);
   const model = useMemo(() => buildRhythm(people, new Date(now)), [people, now]);
+  const filter = usePeopleFilter();
 
+  if (people.length === 0 && filter) return <PeopleCanvasPage lede="Who you are due to see, measured against the cadence you set for each person."><FilterEmpty filter={filter} /></PeopleCanvasPage>;
   if (people.length === 0) return <EmptyState icon={CalendarClock} title="No people yet" description="Add the people you work with and set how often you want to meet." className="h-full" />;
   const { counts } = model;
   const note = [
@@ -84,7 +77,7 @@ export function RhythmCanvas({ people, selectedId }: { people: readonly PersonSu
                       )}
                     </span>
                     <span className="min-w-0 text-xs" style={{ color: COLOR[r.state] }}>
-                      <span className="inline-flex items-center gap-1.5"><StatusDot color={COLOR[r.state]} />{stateLabel(r)}</span>
+                      <span className="inline-flex items-center gap-1.5"><StatusDot color={COLOR[r.state]} />{rhythmStateLabel(r)}</span>
                       {r.bookedInDays !== null && <span className="block text-2xs text-[var(--text-tertiary)]">{r.bookedInDays === 0 ? "Meeting booked today" : `Meeting booked in ${plural(r.bookedInDays, "day")}`}</span>}
                     </span>
                   </button>

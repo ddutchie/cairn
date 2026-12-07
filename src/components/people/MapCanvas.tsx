@@ -19,7 +19,7 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { Button, FOCUS_RING } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { OpenPersonContext } from "@/components/graph/peopleCanvasShared";
+import { FilterEmpty, OpenPersonContext, usePeopleFilter } from "@/components/graph/peopleCanvasShared";
 import { useFontScale, useNow } from "@/lib/viz/hooks";
 import { findMe } from "@/lib/people/network";
 import land from "../../../shared/people/land-110m.json";
@@ -131,7 +131,9 @@ export function MapCanvas({ people, selectedId }: { people: readonly PersonSumma
   const onPointerUp = () => { drag.current = null; };
   // A drag that moved must not also pick the marker it ended on.
   const choose = (key: string) => { if (!drag.current?.moved) setZone(key); };
-  const { groups, unplaced } = useMemo(() => groupBySpot(people), [people]);
+  const filter = usePeopleFilter();
+  // Your own place still sets the clock; the filter only decides who is marked.
+  const { groups, unplaced } = useMemo(() => groupBySpot(filter ? people.filter((p) => filter.matches.has(p.id)) : people), [people, filter]);
 
   if (people.length === 0) return <EmptyState icon={Globe} title="No people yet" description="Add the people you work with and where they are shows up here." className="h-full" />;
 
@@ -222,6 +224,7 @@ export function MapCanvas({ people, selectedId }: { people: readonly PersonSumma
         </div>
       </section>
 
+      {filter && filter.matches.size === 0 ? <FilterEmpty filter={filter} className="mt-4" /> : null}
       <section aria-label="Who is there" className="mt-9">
         <PanelHeading title="Who is there" />
         {sel ? (
