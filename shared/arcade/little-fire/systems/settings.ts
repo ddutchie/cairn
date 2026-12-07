@@ -115,9 +115,27 @@ const ALL_GRAPHICS_SETTINGS_ROWS: readonly SettingsRowDef[] = [
 const HOST_PICKED_ROWS = new Set(["quality", "crisp", "taa", "upscale"]);
 const hostPicksGraphics = (globalThis as { nativeLockedGraphics?: boolean }).nativeLockedGraphics === true;
 
-const BASE_ROWS: readonly SettingsRowDef[] = hostPicksGraphics
-  ? ALL_GRAPHICS_SETTINGS_ROWS.filter(row => !HOST_PICKED_ROWS.has(row.id))
-  : ALL_GRAPHICS_SETTINGS_ROWS;
+/**
+ * The native Mac prototype (`nativeDevicePicker`) can run as one Apple TV: CUSTOM keeps every
+ * row; A12, A15 and A19 hand quality and resolution to the host, as the box itself does.
+ */
+const devicePicker = (globalThis as { nativeDevicePicker?: boolean }).nativeDevicePicker === true;
+const DEVICES: readonly (readonly [device: string, label: string])[] = [
+  ["custom", "CUSTOM"], ["a12", "A12"], ["a15", "A15"], ["a19", "A19"],
+];
+const DEVICE_ROW: SettingsRowDef = {
+  id: "device",
+  label: "DEVICE",
+  value: (fx) => DEVICES.find(([d]) => d === fx.device)?.[1] ?? "CUSTOM",
+  step: (fx, dir) => {
+    const i = Math.max(0, DEVICES.findIndex(([d]) => d === fx.device));
+    return { device: DEVICES[(i + dir + DEVICES.length) % DEVICES.length][0] };
+  },
+};
+const UNLOCKED_ROWS: readonly SettingsRowDef[] = devicePicker ? [DEVICE_ROW, ...ALL_GRAPHICS_SETTINGS_ROWS] : ALL_GRAPHICS_SETTINGS_ROWS;
+const LOCKED_ROWS: readonly SettingsRowDef[] = UNLOCKED_ROWS.filter(row => !HOST_PICKED_ROWS.has(row.id));
+const baseRows = (): readonly SettingsRowDef[] =>
+  hostPicksGraphics || (devicePicker && arcadeFx().device !== "custom") ? LOCKED_ROWS : UNLOCKED_ROWS;
 
 /**
  * GPU passes the native renderer can switch off live, to inspect each one (keys match
@@ -233,8 +251,8 @@ export function showPassesTab(): boolean {
 
 /** The settings rows on the current page (the subtab bar first when there are two pages). */
 export function graphicsSettingsRows(): readonly SettingsRowDef[] {
-  if (!showPassesTab()) return BASE_ROWS;
-  return [PAGE_ROW, ...(page === "passes" ? PASS_ROWS : BASE_ROWS)];
+  if (!showPassesTab()) return baseRows();
+  return [PAGE_ROW, ...(page === "passes" ? PASS_ROWS : baseRows())];
 }
 
 export interface SettingsCtx {

@@ -482,6 +482,9 @@ final class NativeGameView: PlatformView {
         #elseif os(iOS)
         // Embedded Expo iOS app exposes its own JS-side settings UI; hide the in-game GFX menu.
         context.evaluateScript("globalThis.nativeHideGraphicsMenu = true")
+        #else
+        // The Mac prototype can run as each Apple TV (GFX → DEVICE), to look at and bench each one.
+        context.evaluateScript("globalThis.nativeDevicePicker = true")
         #endif
         if let post {
             // The script runs on its own queue; messages go out on the main thread.
@@ -532,8 +535,12 @@ final class NativeGameView: PlatformView {
         if ProcessInfo.processInfo.arguments.contains("--wet-ground") {
             game.invokeMethod("setWetGround", withArguments: [])
         }
+        #if os(macOS)
+        // `--tier a12|a15|a19|custom` wins over the saved GFX → DEVICE, for benches.
+        deviceTier = Self.argString("--tier") ?? boot.flatMap { Self.deviceFromPayload($0) } ?? "custom"
+        #endif
         let rt = !ProcessInfo.processInfo.arguments.contains("--no-rt") && Self.startQuality >= .balanced &&
-            device.supportsRaytracing && device.supportsRaytracingFromRender
+            Self.tierAllowsRT(deviceTier) && device.supportsRaytracing && device.supportsRaytracingFromRender
         let compileOptions = MTLCompileOptions()
         compileOptions.preserveInvariance = true
         let lib = try device.makeLibrary(source: (rt ? "#define NATIVE_RT 1\n" : "#define NATIVE_RT 0\n") + Self.shaders, options: compileOptions)
@@ -541,6 +548,10 @@ final class NativeGameView: PlatformView {
         if !rt {
             targetQuality = .low
             quality = .low
+        } else if deviceTier != "custom" {
+            // An A19 runs high; the saved quality belongs to CUSTOM.
+            targetQuality = .high
+            quality = .high
         } else if let boot, let q = Self.qualityFromPayload(boot, nestedKey: "fx") {
             targetQuality = q
             quality = q
@@ -560,6 +571,15 @@ final class NativeGameView: PlatformView {
         #if os(tvOS)
         // See lockTVResolution (self isn't available before super.init).
         if !Self.crispForced { crisp = rt ? 3 : 2; upscaleOn = rt || Self.tvUpscale; taaOn = true }
+        #else
+        if deviceTier != "custom", !Self.crispForced {
+            crisp = rt ? 3 : 2; upscaleOn = rt || deviceTier == "a12"; taaOn = true
+        }
+        if deviceTier != "custom" {
+            print("Running as Apple TV \(deviceTier.uppercased()): ray tracing \(rt ? "on" : "off"), Crisp \(crisp)×\(upscaleOn ? " via TAAU" : "")")
+        }
+        #endif
+        #if os(tvOS)
         print("Apple TV \(Self.tvModel): ray tracing \(rt ? "on" : "off"), \(rt ? "Crisp 3× (1080p) via TAAU, quality from settings" : Self.tvUpscale ? "Crisp 2× via TAAU" : "Crisp 2× native")")
         #endif
         let args = ProcessInfo.processInfo.arguments
@@ -2427,6 +2447,47 @@ final class NativeGameView: PlatformView {
         #endif
     }
 
+    /// The Mac prototype's GFX → DEVICE: "custom", or the Apple TV ("a12", "a15", "a19") it runs as.
+    /// Always "custom" on iOS and tvOS (tvOS picks by its own model).
+    private var deviceTier = "custom"
+    /// Ray tracing per tier: the A12 and A15 have none; CUSTOM and the A19 use it where the GPU can.
+    private static func tierAllowsRT(_ tier: String) -> Bool { tier != "a12" && tier != "a15" }
+    private static func deviceFromPayload(_ json: String) -> String? {
+        guard let data = json.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let fx = root["fx"] as? [String: Any],
+              let device = fx["device"] as? String, ["custom", "a12", "a15", "a19"].contains(device) else { return nil }
+        return device
+    }
+    private static func argString(_ flag: String) -> String? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
+        return args[i + 1]
+    }
+    /// The Mac running as an Apple TV holds that box's resolution, as `lockTVResolution` does on tvOS:
+    /// A19 Crisp 3× via TAAU, A15 Crisp 2× native, A12 Crisp 2× via TAAU.
+    private func lockMacTier() {
+        #if os(macOS)
+        guard deviceTier != "custom", !Self.crispForced else { return }
+        crisp = rayScene != nil ? 3 : 2
+        upscaleOn = rayScene != nil || deviceTier == "a12"
+        taaOn = true
+        #endif
+    }
+    #if os(macOS)
+    /// Starts the prototype again with the same launch flags (the new DEVICE is already saved).
+    private func relaunch() {
+        guard let exe = Bundle.main.executableURL else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            let next = Process()
+            next.executableURL = exe
+            next.arguments = Array(CommandLine.arguments.dropFirst())
+            do { try next.run() } catch { print("Relaunch failed: \(error)"); return }
+            exit(0)
+        }
+    }
+    #endif
+
     /// The Apple TV's model ("AppleTV11,1"), or the `--tv-model` override for testing on another box.
     private static let tvModel: String = {
         let args = ProcessInfo.processInfo.arguments
@@ -2447,7 +2508,15 @@ final class NativeGameView: PlatformView {
     }()
 
     func applyMetalFx(_ json: String) {
-        if let q = Self.qualityFromPayload(json, nestedKey: "fx") {
+        #if os(macOS)
+        if let next = Self.deviceFromPayload(json), next != deviceTier, Self.argString("--tier") == nil {
+            // Ray tracing is compiled into the shaders at launch, so a tier that flips it restarts.
+            if Self.tierAllowsRT(next) != Self.tierAllowsRT(deviceTier) { relaunch(); return }
+            deviceTier = next
+            if next != "custom" { applyQuality(.high) }
+        }
+        #endif
+        if deviceTier == "custom", let q = Self.qualityFromPayload(json, nestedKey: "fx") {
             let hadGI = rtGI
             applyQuality(q)
             if rtGI != hadGI, color != nil { rebuildTargets() }
@@ -2470,6 +2539,7 @@ final class NativeGameView: PlatformView {
                 if rtGI != hadGI, color != nil { rebuildTargets() }
             }
             lockTVResolution()
+            lockMacTier()
             if (crisp, taaOn, upscaleOn) != prev, color != nil {
                 rebuildTargets()
             }
