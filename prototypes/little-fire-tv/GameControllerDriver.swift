@@ -10,8 +10,10 @@ import GameController
 /// Works identically on macOS and tvOS (no AppKit/UIKit dependencies).
 @MainActor
 final class GameControllerDriver {
-    private let onKey: (String, Bool) -> Void
-    private let onStick: (Double, Double) -> Void
+    private let sendKey: (String, Bool) -> Void
+    private let sendStick: (Double, Double) -> Void
+    /// Codes held down by the active controller (a count: A and RT both send Space), released on detach.
+    private var held: [String: Int] = [:]
     private let onStatus: (String?) -> Void
 
     private var observers: [NSObjectProtocol] = []
@@ -30,8 +32,8 @@ final class GameControllerDriver {
         onStick: @escaping (Double, Double) -> Void,
         onStatus: @escaping (String?) -> Void
     ) {
-        self.onKey = onKey
-        self.onStick = onStick
+        self.sendKey = onKey
+        self.sendStick = onStick
         self.onStatus = onStatus
     }
 
@@ -82,6 +84,7 @@ final class GameControllerDriver {
     }
 
     private func attachExtended(_ controller: GCController, _ gp: GCExtendedGamepad) {
+        let id = ObjectIdentifier(controller)
         activeController = controller
         activeIsExtended = true
         onStatus(controller.vendorName ?? "Game Controller")
@@ -89,44 +92,44 @@ final class GameControllerDriver {
         // Left thumbstick: pure 360-degree analog vector (the sim handles menu stick-nav when a menu is open).
         gp.leftThumbstick.valueChangedHandler = { [weak self] _, x, y in
             Task { @MainActor in
-                self?.onStick(Double(x), Double(y))
+                self?.stick(id, Double(x), Double(y))
             }
         }
 
         // D-pad: exact directional presses (menus, oaths, gear, camps, and movement).
         gp.dpad.up.pressedChangedHandler = { [weak self] _, _, pressed in
-            Task { @MainActor in self?.onKey("ArrowUp", pressed) }
+            Task { @MainActor in self?.key(id, "ArrowUp", pressed) }
         }
         gp.dpad.down.pressedChangedHandler = { [weak self] _, _, pressed in
-            Task { @MainActor in self?.onKey("ArrowDown", pressed) }
+            Task { @MainActor in self?.key(id, "ArrowDown", pressed) }
         }
         gp.dpad.left.pressedChangedHandler = { [weak self] _, _, pressed in
-            Task { @MainActor in self?.onKey("ArrowLeft", pressed) }
+            Task { @MainActor in self?.key(id, "ArrowLeft", pressed) }
         }
         gp.dpad.right.pressedChangedHandler = { [weak self] _, _, pressed in
-            Task { @MainActor in self?.onKey("ArrowRight", pressed) }
+            Task { @MainActor in self?.key(id, "ArrowRight", pressed) }
         }
 
         // Face buttons: A = Attack/Confirm, X = Interact, B = Cancel/Back, Y = Hero/Gear Sheet.
         gp.buttonA.pressedChangedHandler = { [weak self] _, _, pressed in
-            Task { @MainActor in self?.onKey("Space", pressed) }
+            Task { @MainActor in self?.key(id, "Space", pressed) }
         }
         gp.buttonX.pressedChangedHandler = { [weak self] _, _, pressed in
-            Task { @MainActor in self?.onKey("KeyE", pressed) }
+            Task { @MainActor in self?.key(id, "KeyE", pressed) }
         }
         gp.buttonB.pressedChangedHandler = { [weak self] _, _, pressed in
-            Task { @MainActor in self?.onKey("Escape", pressed) }
+            Task { @MainActor in self?.key(id, "Escape", pressed) }
         }
         gp.buttonY.pressedChangedHandler = { [weak self] _, _, pressed in
-            Task { @MainActor in self?.onKey("KeyC", pressed) }
+            Task { @MainActor in self?.key(id, "KeyC", pressed) }
         }
 
         // Shoulders: LB previous tab, RB next tab (and toggle Map when sheet is closed).
         gp.leftShoulder.pressedChangedHandler = { [weak self] _, _, pressed in
-            Task { @MainActor in self?.onKey("TabPrev", pressed) }
+            Task { @MainActor in self?.key(id, "TabPrev", pressed) }
         }
         gp.rightShoulder.pressedChangedHandler = { [weak self] _, _, pressed in
-            Task { @MainActor in self?.onKey("Tab", pressed) }
+            Task { @MainActor in self?.key(id, "Tab", pressed) }
         }
 
         // Triggers: RT = Attack/Confirm, LT = Valhalla toggle on title.
@@ -136,7 +139,7 @@ final class GameControllerDriver {
                 let now = value > 0.35
                 if now != self.rtDown {
                     self.rtDown = now
-                    self.onKey("Space", now)
+                    self.key(id, "Space", now)
                 }
             }
         }
@@ -146,17 +149,17 @@ final class GameControllerDriver {
                 let now = value > 0.35
                 if now != self.ltDown {
                     self.ltDown = now
-                    self.onKey("KeyV", now)
+                    self.key(id, "KeyV", now)
                 }
             }
         }
 
         // Menu = Map (or Graphics on title); Options / View / Share = Graphics Settings anywhere.
         gp.buttonMenu.pressedChangedHandler = { [weak self] _, _, pressed in
-            Task { @MainActor in self?.onKey("KeyM", pressed) }
+            Task { @MainActor in self?.key(id, "KeyM", pressed) }
         }
         gp.buttonOptions?.pressedChangedHandler = { [weak self] _, _, pressed in
-            Task { @MainActor in self?.onKey("KeyG", pressed) }
+            Task { @MainActor in self?.key(id, "KeyG", pressed) }
         }
     }
 
@@ -166,6 +169,7 @@ final class GameControllerDriver {
     /// - Play / Pause (`buttonX`): Pause & open Unified Menu (HERO · GEAR · CAMP · MAP · GFX; or Graphics on Title)
     /// - Back / Menu (`buttonMenu`): Back / Close panel
     private func attachMicro(_ controller: GCController, _ mg: GCMicroGamepad) {
+        let id = ObjectIdentifier(controller)
         activeController = controller
         activeIsExtended = false
         mg.reportsAbsoluteDpadValues = true
@@ -174,25 +178,44 @@ final class GameControllerDriver {
 
         mg.dpad.valueChangedHandler = { [weak self] _, x, y in
             Task { @MainActor in
-                self?.onStick(Double(x), Double(y))
+                self?.stick(id, Double(x), Double(y))
             }
         }
         mg.buttonA.pressedChangedHandler = { [weak self] _, _, pressed in
-            Task { @MainActor in self?.onKey("Space", pressed) }
+            Task { @MainActor in self?.key(id, "Space", pressed) }
         }
         mg.buttonX.pressedChangedHandler = { [weak self] _, _, pressed in
-            Task { @MainActor in self?.onKey("KeyC", pressed) }
+            Task { @MainActor in self?.key(id, "KeyC", pressed) }
         }
         mg.buttonMenu.pressedChangedHandler = { [weak self] _, _, pressed in
-            Task { @MainActor in self?.onKey("Escape", pressed) }
+            Task { @MainActor in self?.key(id, "Escape", pressed) }
         }
+    }
+
+    /// Input from a controller that is no longer the active one (a Siri Remote after a gamepad
+    /// took over, or one that disconnected) is dropped: its handlers stay set on the device.
+    private func key(_ id: ObjectIdentifier, _ code: String, _ down: Bool) {
+        guard let active = activeController, ObjectIdentifier(active) == id else { return }
+        let n = held[code, default: 0]
+        if down { held[code] = n + 1 } else if n > 0 { held[code] = n - 1 == 0 ? nil : n - 1 } else { return }
+        sendKey(code, down)
+    }
+
+    private func stick(_ id: ObjectIdentifier, _ x: Double, _ y: Double) {
+        guard let active = activeController, ObjectIdentifier(active) == id else { return }
+        sendStick(x, y)
     }
 
     private func detach(_ controller: GCController) {
         if activeController === controller {
             activeController = nil
             activeIsExtended = false
-            onStick(0, 0)
+            // Release whatever was held, so a pad that dies mid-press doesn't leave the hero walking or attacking.
+            for (code, n) in held { for _ in 0..<n { sendKey(code, false) } }
+            held.removeAll()
+            rtDown = false
+            ltDown = false
+            sendStick(0, 0)
             onStatus(nil)
         }
     }

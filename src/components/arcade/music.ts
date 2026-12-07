@@ -14,6 +14,8 @@ import { context, isMuted, musicBus } from "./sound";
 type Pcm = { rate: number; left: Float32Array; right: Float32Array };
 
 const buffers = new Map<string, AudioBuffer>();
+/** Ids whose render failed this session (left out of later requests). */
+const failed = new Set<string>();
 const pending = new Map<string, ((pcm: Pcm | null) => void)[]>();
 let worker: Worker | null | undefined;
 
@@ -58,14 +60,24 @@ async function renderHere(id: string): Promise<Pcm | null> {
 function load(ac: AudioContext, id: string): Promise<AudioBuffer | null> {
   const cached = buffers.get(id);
   if (cached) return Promise.resolve(cached);
+  // A render that failed fails again: don't redo it every frame for the rest of the session.
+  if (failed.has(id)) return Promise.resolve(null);
   return new Promise((resolve) => {
     const done = (pcm: Pcm | null) => {
-      if (!pcm) return resolve(null);
-      const buf = ac.createBuffer(2, pcm.left.length, pcm.rate);
-      buf.getChannelData(0).set(pcm.left);
-      buf.getChannelData(1).set(pcm.right);
-      buffers.set(id, buf);
-      resolve(buf);
+      if (!pcm) {
+        failed.add(id);
+        return resolve(null);
+      }
+      try {
+        const buf = ac.createBuffer(2, pcm.left.length, pcm.rate);
+        buf.getChannelData(0).set(pcm.left);
+        buf.getChannelData(1).set(pcm.right);
+        buffers.set(id, buf);
+        resolve(buf);
+      } catch {
+        failed.add(id);
+        resolve(null);
+      }
     };
     const waiting = pending.get(id);
     if (waiting) return void waiting.push(done);
@@ -131,6 +143,7 @@ export class MusicPlayer {
       if (!buf || gen !== this.gen) return;
       const bus = musicBus() ?? ac.destination;
       try { this.stingerSrc?.stop(); } catch { /* already stopped */ }
+      this.stingerSrc?.disconnect();
       const src = ac.createBufferSource();
       src.buffer = buf;
       src.connect(bus);

@@ -2840,6 +2840,15 @@ export class LittleFireSim implements RendererPort {
     }
   }
 
+  /**
+   * A stick flick in a menu is a key tap: pressed and released at once, so a key that closes the
+   * menu and starts walking (a trade panel) isn't left held after the stick lets go.
+   */
+  private tapKey(code: string): void {
+    this.setKey(code, true);
+    this.setKey(code, false);
+  }
+
   /** Set analog movement vector from a game controller's left thumbstick (`-1..1`, positive `y` = up). */
   setStick(x: number, y: number): void {
     if (this.state === "title" || this.hasModalOpen) {
@@ -2849,13 +2858,11 @@ export class LittleFireSim implements RendererPort {
       const ny = y > 0.62 ? 1 : y < -0.62 ? -1 : Math.abs(y) < 0.35 ? 0 : this.stickNav.y;
       if (nx !== this.stickNav.x) {
         this.stickNav.x = nx;
-        if (nx === -1) this.setKey("ArrowLeft", true);
-        else if (nx === 1) this.setKey("ArrowRight", true);
+        if (nx !== 0) this.tapKey(nx === -1 ? "ArrowLeft" : "ArrowRight");
       }
       if (ny !== this.stickNav.y) {
         this.stickNav.y = ny;
-        if (ny === 1) this.setKey("ArrowUp", true);
-        else if (ny === -1) this.setKey("ArrowDown", true);
+        if (ny !== 0) this.tapKey(ny === 1 ? "ArrowUp" : "ArrowDown");
       }
       return;
     }
