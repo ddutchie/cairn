@@ -27,6 +27,7 @@ interface Graph {
   ac: AudioContext;
   sfx: GainNode;
   ambience: GainNode;
+  music: GainNode;
   rooms: Map<AcousticSpace, Room>;
   space: AcousticSpace;
 }
@@ -115,9 +116,11 @@ function build(): Graph | null {
   master.connect(out);
   const sfx = ac.createGain();
   const ambience = ac.createGain();
+  const music = ac.createGain();
   sfx.connect(master);
   ambience.connect(master);
-  graph = { ac, sfx, ambience, rooms: new Map(), space: "open" };
+  music.connect(master);
+  graph = { ac, sfx, ambience, music, rooms: new Map(), space: "open" };
   return graph;
 }
 
@@ -126,6 +129,7 @@ function syncBuses(g: Graph): void {
   const fx = arcadeFx();
   g.sfx.gain.setTargetAtTime(fx.sfxVolume, g.ac.currentTime, 0.03);
   g.ambience.gain.setTargetAtTime(fx.ambienceVolume, g.ac.currentTime, 0.03);
+  g.music.gain.setTargetAtTime(fx.musicVolume, g.ac.currentTime, 0.03);
 }
 
 /** The shared audio context (created on first use), or null where Web Audio is missing. */
@@ -139,6 +143,14 @@ export function ambienceBus(): AudioNode | null {
   if (!g) return null;
   syncBuses(g);
   return g.ambience;
+}
+
+/** Where music connects: the music bus, at the settings' volume. */
+export function musicBus(): AudioNode | null {
+  const g = build();
+  if (!g) return null;
+  syncBuses(g);
+  return g.music;
 }
 
 function bufferFor(ac: AudioContext, key: string, tones: Tone[]): AudioBuffer {

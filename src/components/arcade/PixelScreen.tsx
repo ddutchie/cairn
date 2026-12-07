@@ -17,6 +17,7 @@ import { gpuRenderStats } from "./pixel/canvas-backend";
 import { canPause } from "@cairn/shared/arcade/pixel/pause";
 import { storage } from "@/lib/storage";
 import { AmbiencePlayer } from "./ambience";
+import { MusicPlayer, withStingers } from "./music";
 import { playEvents, playImpactEcho, playSound, setSoundPaused } from "./sound";
 import { clearedTasks, isRunOver, type ClearedTask } from "@cairn/shared/arcade/pixel/results";
 import { RunResults } from "./RunResults";
@@ -127,6 +128,7 @@ export function PixelScreen({
     });
     const probe = createFrameProbe(game.sim, game.renderer ?? {});
     const ambience = new AmbiencePlayer();
+    const music = new MusicPlayer();
     const gamepad = createGamepadPoller({
       key: (code, down) => { game.key(code, down); },
       stick: (x, y) => game.stick?.(x, y),
@@ -138,6 +140,7 @@ export function PixelScreen({
         clock.reset();
         gamepad.reset();
         ambience.stop();
+        music.stop();
         perf.idle();
         raf = requestAnimationFrame(frame);
         return;
@@ -163,7 +166,7 @@ export function PixelScreen({
         if (fx.debug3d === "acoustics" && sim.acousticDebug && sim.events?.some((e) => typeof e === "string" && !!reflectedWeapon(e))) {
           console.debug("Arcade acoustics", { ...sim.acousticDebug, reflection: reflection ?? null });
         }
-        playEvents(sim.events, fx.acoustics ? reflection : undefined);
+        playEvents(withStingers(music, sim.events, pausedRef.current), fx.acoustics ? reflection : undefined);
         if (sim.soundCues) {
           for (const cue of sim.soundCues) playSound(cue.event, { gain: cue.gain, pan: cue.pan, muffle: cue.muffle });
           sim.soundCues.length = 0;
@@ -189,6 +192,7 @@ export function PixelScreen({
       const stats = gpuRenderStats();
       perf.frame(now, drawMs, stats, box.clientWidth, { step: stepMs, steps, draw: drawMs, tick: performance.now() - stepStart, late: Math.max(0, stepStart - now), kb: stats.uploadKb, ...probe.read(stats.tris) });
       ambience.update(game.sim.ambience, pausedRef.current || ended);
+      music.update(game.sim.music, pausedRef.current || ended);
       if (game.best > best) {
         best = game.best;
         storage.set(bestKey(id), best);
@@ -255,6 +259,7 @@ export function PixelScreen({
       game.dispose?.();
       perf.destroy();
       ambience.stop();
+      music.stop();
       setSoundPaused(false);
       gameRef.current = null;
     };
