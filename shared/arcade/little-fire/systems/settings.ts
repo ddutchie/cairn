@@ -11,6 +11,7 @@ import {
   VOLUME_LEVELS,
   type ArcadeFx,
   type CrispLevel,
+  type Debug3dView,
   type VignetteLevel,
   type VolumeLevel,
 } from "../../pixel/fx-settings";
@@ -114,9 +115,121 @@ const ALL_GRAPHICS_SETTINGS_ROWS: readonly SettingsRowDef[] = [
 const HOST_PICKED_ROWS = new Set(["quality", "crisp", "taa", "upscale"]);
 const hostPicksGraphics = (globalThis as { nativeLockedGraphics?: boolean }).nativeLockedGraphics === true;
 
-export const GRAPHICS_SETTINGS_ROWS: readonly SettingsRowDef[] = hostPicksGraphics
+const BASE_ROWS: readonly SettingsRowDef[] = hostPicksGraphics
   ? ALL_GRAPHICS_SETTINGS_ROWS.filter(row => !HOST_PICKED_ROWS.has(row.id))
   : ALL_GRAPHICS_SETTINGS_ROWS;
+
+/**
+ * GPU passes the native renderer can switch off live, to inspect each one (keys match
+ * `passOn` in NativeGameView.swift). Bloom and TAA have rows of their own; GI and shadows
+ * are modes (`MODE_ROWS`) because their passes replace one another.
+ */
+export const NATIVE_PASSES: readonly (readonly [key: string, label: string])[] = [
+  ["ao", "AO"],
+  ["fog", "FOG"],
+  ["ssr", "REFLECTIONS"],
+  ["grass", "GRASS"],
+  ["probes", "LIGHT PROBES"],
+  ["dof", "DEPTH OF FIELD"],
+];
+/** Views the native renderer can show on their own (`passViewFromPayload` in NativeGameView.swift). */
+const NATIVE_VIEWS: readonly (readonly [view: Debug3dView, label: string])[] = [
+  ["off", "FINAL"],
+  ["scene", "LIGHT"],
+  ["shadow", "SHADOW"],
+  ["ao", "AO"],
+  ["gi", "GI"],
+  ["ssr", "REFLECTIONS"],
+  ["rays", "FOG"],
+  ["albedo", "ALBEDO"],
+  ["normal", "NORMAL"],
+  ["probes", "LIGHT PROBES"],
+  ["specocc", "SPEC OCCLUSION"],
+];
+const VIEW_ROW: SettingsRowDef = {
+  id: "passView",
+  label: "VIEW",
+  value: (fx) => NATIVE_VIEWS.find(([v]) => v === fx.debug3d)?.[1] ?? "FINAL",
+  step: (fx, dir) => {
+    const i = Math.max(0, NATIVE_VIEWS.findIndex(([v]) => v === fx.debug3d));
+    return { debug3d: NATIVE_VIEWS[(i + dir + NATIVE_VIEWS.length) % NATIVE_VIEWS.length][0] };
+  },
+};
+/**
+ * A row that picks one of several modes, each a set of native pass keys switched off. Every
+ * key the row owns that its mode doesn't list is switched back on.
+ */
+function modeRow(id: string, label: string, modes: readonly (readonly [name: string, off: readonly string[]])[]): SettingsRowDef {
+  const keys = new Set(modes.flatMap(([, off]) => off));
+  const current = (fx: ArcadeFx): number =>
+    Math.max(0, modes.findIndex(([, off]) => [...keys].every(k => fx.passesOff.includes(k) === off.includes(k))));
+  return {
+    id,
+    label,
+    value: (fx) => modes[current(fx)][0],
+    step: (fx, dir) => {
+      const [, off] = modes[(current(fx) + dir + modes.length) % modes.length];
+      return { passesOff: [...fx.passesOff.filter(k => !keys.has(k)), ...off] };
+    },
+  };
+}
+/** A buffer drawn small in a corner over the full frame, so every pass keeps running (unlike VIEW). */
+const INSETS: readonly (readonly [key: string, label: string])[] = [
+  ["off", "OFF"], ["gi", "GI"], ["ao", "AO"], ["bloom", "BLOOM"], ["fog", "FOG"], ["scene", "SSGI SOURCE"],
+];
+const INSET_ROW: SettingsRowDef = {
+  id: "inset",
+  label: "INSET",
+  value: (fx) => INSETS.find(([k]) => k === fx.inset)?.[1] ?? "OFF",
+  step: (fx, dir) => {
+    const i = Math.max(0, INSETS.findIndex(([k]) => k === fx.inset));
+    return { inset: INSETS[(i + dir + INSETS.length) % INSETS.length][0] };
+  },
+};
+/** GI: ray traced, else screen space (it runs only while RT GI is off), else none. */
+const GI_ROW = modeRow("gi", "GI", [["RT", []], ["SS", ["rtgi"]], ["OFF", ["rtgi", "ssgi"]]]);
+/** Shadows: ray traced on a checkerboard (half the rays), every ray, or shadow maps. */
+const SHADOW_ROW = modeRow("shadows", "SHADOWS", [["RT HALF", []], ["RT FULL", ["checker"]], ["MAPS", ["rtshadows"]]]);
+/** One row per pass, so each switches with a single press. */
+const PASS_ROWS: readonly SettingsRowDef[] = [
+  INSET_ROW,
+  VIEW_ROW,
+  GI_ROW,
+  SHADOW_ROW,
+  ...NATIVE_PASSES.map(([key, label]): SettingsRowDef => ({
+    id: `pass-${key}`,
+    label,
+    value: (fx) => (fx.passesOff.includes(key) ? "OFF" : "ON"),
+    step: (fx) => ({ passesOff: fx.passesOff.includes(key) ? fx.passesOff.filter(k => k !== key) : [...fx.passesOff, key] }),
+  })),
+];
+const nativeHost = (): boolean => (globalThis as { nativeGame?: unknown }).nativeGame !== undefined;
+
+/** Which page of the settings the rows show: the GPU passes page is a subtab of GFX. */
+export type SettingsPage = "graphics" | "passes";
+let page: SettingsPage = "graphics";
+export const settingsPage = (): SettingsPage => (showPassesTab() ? page : "graphics");
+/** The subtab bar, drawn as two tabs (`drawSettingsRow`); any press flips the page. */
+export const PAGE_ROW: SettingsRowDef = {
+  id: "page",
+  label: "PAGE",
+  value: () => (settingsPage() === "passes" ? "GPU PASSES" : "GRAPHICS"),
+  step: () => {
+    page = page === "passes" ? "graphics" : "passes";
+    return {};
+  },
+};
+
+/** Native hosts with the perf HUD on get the GPU passes subtab: a view picker and a toggle per pass. */
+export function showPassesTab(): boolean {
+  return arcadeFx().perfOverlay && nativeHost();
+}
+
+/** The settings rows on the current page (the subtab bar first when there are two pages). */
+export function graphicsSettingsRows(): readonly SettingsRowDef[] {
+  if (!showPassesTab()) return BASE_ROWS;
+  return [PAGE_ROW, ...(page === "passes" ? PASS_ROWS : BASE_ROWS)];
+}
 
 export interface SettingsCtx {
   readonly W: number;
@@ -147,7 +260,7 @@ export class SettingsSystem {
     const availW = f.content.rx - f.content.lx - 12;
     const availH = s.H - s.hud.top - s.hud.bottom - 16;
     const w = Math.max(168, Math.min(244, availW));
-    const n = GRAPHICS_SETTINGS_ROWS.length;
+    const n = graphicsSettingsRows().length;
     const rowH = availH >= 220 ? 17 : 14;
     const gap = 3;
     const headerH = 26;
@@ -156,7 +269,7 @@ export class SettingsSystem {
     const x = Math.round(f.content.cx - w / 2);
     const y = s.hud.top + Math.round((s.H - s.hud.top - s.hud.bottom - h) / 2);
     const close: Rect = { x: x + w - 50, y: y + 6, w: 42, h: 15 };
-    const rows = GRAPHICS_SETTINGS_ROWS.map((def, index) => ({
+    const rows = graphicsSettingsRows().map((def, index) => ({
       def,
       index,
       x: x + 8,
@@ -181,7 +294,7 @@ export class SettingsSystem {
   }
 
   stepRow(index: number, dir: 1 | -1): void {
-    const def = GRAPHICS_SETTINGS_ROWS[index];
+    const def = graphicsSettingsRows()[index];
     if (!def) return;
     setArcadeFx(def.step(arcadeFx(), dir));
     this.ctx.events.push("select");
@@ -207,7 +320,7 @@ export class SettingsSystem {
       this.toggle();
       return true;
     }
-    const n = GRAPHICS_SETTINGS_ROWS.length;
+    const n = graphicsSettingsRows().length;
     if (code === "ArrowUp" || code === "KeyW") {
       s.settingsFocus = (s.settingsFocus - 1 + n) % n;
       s.events.push("select");

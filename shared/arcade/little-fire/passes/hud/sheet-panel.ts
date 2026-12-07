@@ -2,6 +2,7 @@
  * Character sheet modal (`C` or `HERO` button): Hero stats & class skills,
  * Gear fitting room & relics, and Camp status switcher.
  */
+import { drawSettingsRow } from "./settings-panel";
 import { ADVANCE, textWidth, wrap } from "../../../pixel/font";
 import { arcadeFx } from "../../../pixel/fx-settings";
 import { clamp } from "../../../pixel/kinds";
@@ -59,16 +60,7 @@ function drawGraphicsTab(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheet
   if (wide) {
     f.textC("GRAPHICS & AUDIO", panel.x + Math.round((equip.x - panel.x) / 2), layout.close.y + 8, "#fff2a0");
   }
-  for (const row of graphicsRows) {
-    const focused = !s.sheetTabFocus && s.settingsFocus === row.index;
-    const val = row.def.value(fx);
-    const valText = focused ? `< ${val} >` : val;
-    const ty = row.y + Math.floor((row.h - 6) / 2);
-    f.rect(row.x, row.y, row.w, row.h, focused ? "#2a3550" : "#1b2132", focused ? 0.96 : 0.78);
-    if (focused) f.strokeRect(row.x, row.y, row.w, row.h, "#ffb347");
-    f.text(row.def.label, row.x + 6, ty, focused ? "#fff2a0" : "#c7d4e6");
-    f.text(valText, row.x + row.w - 6 - textWidth(valText), ty, focused ? "#8dff9a" : "#9ec4ff");
-  }
+  for (const row of graphicsRows) drawSettingsRow(f, row, !s.sheetTabFocus && s.settingsFocus === row.index, fx);
   const hint = s.controllerMode === "remote"
     ? "SWIPE / RING · OK CHANGE · BACK CLOSE"
     : s.controllerConnected

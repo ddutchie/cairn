@@ -9,7 +9,7 @@ import type { ArmorId, EquipmentId, WeaponId } from "../equipment";
 import type { Fog } from "../fog";
 import { skillTier } from "../skills";
 import type { CampId, RimNomad, WandererCamp } from "../sim";
-import { GRAPHICS_SETTINGS_ROWS } from "./settings";
+import { graphicsSettingsRows } from "./settings";
 
 export const SHEET_TABS = ["hero", "equipment", "camp", "map", "graphics"] as const;
 export type SheetTab = (typeof SHEET_TABS)[number];
@@ -119,10 +119,10 @@ export class SheetSystem {
     const relicRows = (["relic0", "relic1", "relic2"] as const).map((id, i) => ({ id, ...row(i) }));
     const gfxTop = y + 36;
     const gfxAvailH = h - 54;
-    const gfxRowH = Math.max(12, Math.min(18, Math.floor((gfxAvailH - (GRAPHICS_SETTINGS_ROWS.length - 1) * 2) / GRAPHICS_SETTINGS_ROWS.length)));
+    const gfxRowH = Math.max(12, Math.min(18, Math.floor((gfxAvailH - (graphicsSettingsRows().length - 1) * 2) / graphicsSettingsRows().length)));
     const gfxW = wide ? Math.min(260, w - 16) : w - 16;
     const gfxX = x + Math.floor((w - gfxW) / 2);
-    const graphicsRows = GRAPHICS_SETTINGS_ROWS.map((def, index) => ({
+    const graphicsRows = graphicsSettingsRows().map((def, index) => ({
       def,
       index,
       x: gfxX,
@@ -353,7 +353,7 @@ export class SheetSystem {
       return true;
     }
     if (s.sheetTab === "graphics") {
-      const n = GRAPHICS_SETTINGS_ROWS.length;
+      const n = graphicsSettingsRows().length;
       if (code === "ArrowUp" || code === "KeyW") {
         if (s.settingsFocus === 0) { this.tabFocus = true; s.events.push("select"); return true; }
         s.settingsFocus = (s.settingsFocus - 1 + n) % n;
