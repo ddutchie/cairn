@@ -69,7 +69,9 @@ export function PixelScreen({
   const { width, height } = useContainerDims(boxRef);
   const [gameW, setGameW] = useState(MIN_W);
   const gameWRef = useRef(MIN_W);
-  gameWRef.current = gameW;
+  useEffect(() => {
+    gameWRef.current = gameW;
+  }, [gameW]);
   const k = Math.max(0.5, Math.min(width / gameW, height / H));
 
   useEffect(() => {

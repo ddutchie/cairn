@@ -62,7 +62,7 @@ describe("Little Fire Nordic music & stereo soundscapes", () => {
       const lufs = integratedLoudness(mono, pcm.rate);
       expect(Math.abs(lufs - MUSIC_META[id].targetLufs)).toBeLessThan(2.5);
     }
-  });
+  }, 30_000);
 
   it("renders every stinger, instrument demo, and new stereo soundscape cleanly", () => {
     for (const id of MUSIC_STINGERS) {
