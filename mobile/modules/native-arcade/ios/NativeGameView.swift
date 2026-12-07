@@ -1385,7 +1385,7 @@ final class NativeGameView: PlatformView {
         scene.depthAttachment.loadAction = .clear
         let isolateShadow = shadowDebug || pointDebug || (passView != 0 && !raysView)
         // Traced AO replaces the screen-space pass (`--no-rt-gi` brings it back).
-        let drawAO = !is2DOnly && ((aoEnabled && passOn("ao")) || aoDebug) && !isolateShadow && !fogDebug && !(ssgiOn && !aoDebug)
+        let drawAO = !is2DOnly && ((aoEnabled && passOn("ao")) || aoDebug) && !isolateShadow && !fogDebug && !(traced && rtGI && !aoDebug) && !(ssgiOn && !aoDebug)
         if let steps = Self.fogSteps { frameUniforms[194] = Float(steps) }
         let drawFog = !is2DOnly && ((fogEnabled && passOn("fog")) || fogDebug) && !isolateShadow && !aoDebug && frameUniforms[187] > 0
         let fogTemporalOn = drawFog && taaActive && fogHistory.count == 2
@@ -2127,8 +2127,9 @@ final class NativeGameView: PlatformView {
         giFrame += 1
         giValid = true
     }
-    /// Bounce strength for screen-space GI; `--ssgi-gain N` (percent) to tune.
-    private static let ssgiGain = Float(argInt("--ssgi-gain") ?? 100) / 100
+    /// Bounce strength for screen-space GI; `--ssgi-gain N` (percent) to tune. At the WebGL scale
+    /// (100) nearby colour (grass, bark) was lost under the sky light; 250 matches the traced GI.
+    private static let ssgiGain = Float(argInt("--ssgi-gain") ?? 250) / 100
 
     private func encodeAO(_ command: MTLCommandBuffer, scene: MTLTexture, depth: MTLTexture, uniforms: MTLBuffer) {
         let pass = MTLRenderPassDescriptor()
