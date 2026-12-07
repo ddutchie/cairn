@@ -11,7 +11,7 @@ import { Globe } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FOCUS_RING } from "@/components/ui/button";
 import { useNow } from "@/lib/viz/hooks";
-import { useOpenPerson } from "@/components/graph/peopleCanvasShared";
+import { FilterEmpty, useOpenPerson, usePeopleFilter } from "@/components/graph/peopleCanvasShared";
 import { cn } from "@/lib/utils";
 import { PanelHeading } from "@/components/ui/panel";
 import { PeopleCanvasPage } from "./PeopleCanvasPage";
@@ -54,7 +54,10 @@ export function TimeZonesCanvas({ people, selectedId }: { people: readonly Perso
   const model = useMemo(() => buildZoneModel(people, findMe(people), new Date(now)), [people, now]);
   const [view, setViewState] = useState(readView);
   const setView = (next: typeof view) => { setViewState(next); writeView(next); };
-  const groups = useMemo(() => groupZoneRows(model.rows, view.grouping, { availableOnly: view.availableOnly }), [model, view]);
+  const filter = usePeopleFilter();
+  const rows = useMemo(() => filter ? model.rows.filter((r) => filter.matches.has(r.person.id)) : model.rows, [model, filter]);
+  const unset = filter ? model.unset.filter((p) => filter.matches.has(p.id)) : model.unset;
+  const groups = useMemo(() => groupZoneRows(rows, view.grouping, { availableOnly: view.availableOnly }), [rows, view]);
 
   if (people.length === 0) return <EmptyState icon={Globe} title="No people yet" description="Add the people you work with and where they are shows up here." className="h-full" />;
   const mine = `${model.me.timezone}${model.me.fromProfile ? "" : " (from this computer; set yours on your own person to change it)"}`;
@@ -125,14 +128,15 @@ export function TimeZonesCanvas({ people, selectedId }: { people: readonly Perso
               {g.rows.map((r) => renderRow(r))}
             </div>
           ))}
-          {model.rows.length > 0 && groups.length === 0 ? <p role="status" className="mt-4 text-xs text-[var(--text-tertiary)]">Nobody is available right now.</p> : null}
+          {filter && rows.length === 0 && unset.length === 0 ? <FilterEmpty filter={filter} className="mt-4" /> : null}
+          {rows.length > 0 && groups.length === 0 ? <p role="status" className="mt-4 text-xs text-[var(--text-tertiary)]">Nobody is available right now.</p> : null}
         </div>
       )}
-      {model.unset.length > 0 && (
+      {unset.length > 0 && (
         <section aria-label="No time zone set" className="mt-9">
-          <PanelHeading title="No time zone set" note={String(model.unset.length)} />
+          <PanelHeading title="No time zone set" note={String(unset.length)} />
           <ul className="flex flex-wrap gap-1.5">
-            {model.unset.map((p) => (
+            {unset.map((p) => (
               <li key={p.id}>
                 <button type="button" onClick={() => open(p.id)} className={cn("rounded border border-[var(--border-subtle)] px-2 py-1 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-2)]", FOCUS_RING)}>{p.name}</button>
               </li>

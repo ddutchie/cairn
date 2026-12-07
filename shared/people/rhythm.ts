@@ -62,3 +62,15 @@ export function buildRhythm(people: readonly PersonSummary[], now: Date): Rhythm
   for (const r of rows) counts[r.state]++;
   return { rows, noCadence, counts };
 }
+
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+/** "Overdue by 3 days", "Due today", "4 days to go": a rhythm row in words. */
+export function rhythmStateLabel(r: RhythmRow): string {
+  switch (r.state) {
+    case "never": return "No meeting yet";
+    case "overdue": return `Overdue by ${plural(r.daysOver, "day")}`;
+    case "soon": return r.daysOver === 0 ? "Due today" : `Due in ${plural(-r.daysOver, "day")}`;
+    case "ok": return r.daysOver > 0 ? "Next meeting is booked in time" : `${plural(-r.daysOver, "day")} to go`;
+  }
+}

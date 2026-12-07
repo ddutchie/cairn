@@ -15,7 +15,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { PeopleCanvasPage } from "./PeopleCanvasPage";
 import { PanelHeading } from "@/components/ui/panel";
 import { FOCUS_RING } from "@/components/ui/button";
-import { OpenPersonContext, usePeopleNetwork } from "@/components/graph/peopleCanvasShared";
+import { FilterEmpty, OpenPersonContext, usePeopleFilter, usePeopleNetwork } from "@/components/graph/peopleCanvasShared";
 import { ForceGraphCanvas, type ForceGraphStyling } from "@/components/graph/ForceGraphCanvas";
 import { cn } from "@/lib/utils";
 import { buildPeopleGraph } from "@/lib/people/graph";
@@ -28,6 +28,8 @@ export function BridgesCanvas({ selectedId }: { selectedId?: string | null }) {
   const workspaceId = useCairnStore((s) => s.activeWorkspaceId) ?? "";
   const open = React.useContext(OpenPersonContext);
   const [focus, setFocus] = useState<string | null>(null);
+  const filter = usePeopleFilter();
+  const passes = (id: string) => !filter || filter.matches.has(id);
 
   const model = useMemo(() => {
     const links = filterLinks(deriveLinks(people, network.edges, []), new Set(DEFAULT_LINK_KINDS));
@@ -51,12 +53,13 @@ export function BridgesCanvas({ selectedId }: { selectedId?: string | null }) {
         const own = baseNode?.(n);
         const ring = bridgeIds.has(n.id);
         const cut = !!focus && !!cutOffBy.get(focus)?.has(n.id);
-        if (!ring && !cut) return own;
-        return { ...own, ...(cut ? { token: "warning" as const } : {}), ...(ring ? { ring: "accent" as const, label: true } : {}) };
+        const dim = !!filter && !filter.matches.has(n.id);
+        if (!ring && !cut && !dim) return own;
+        return { ...own, ...(dim ? { dim: true } : {}), ...(cut ? { token: "warning" as const } : {}), ...(ring ? { ring: "accent" as const, label: true } : {}) };
       },
     };
     return { graph: base.graph, styling };
-  }, [people, model, workspaceId, bridgeIds, cutOffBy, focus]);
+  }, [people, model, workspaceId, bridgeIds, cutOffBy, focus, filter]);
 
   const pick = useCallback((id: string) => { setFocus(id); open?.(id); }, [open]);
   const onNodeClick = useCallback((n: { id: string }) => pick(n.id), [pick]);
@@ -77,6 +80,7 @@ export function BridgesCanvas({ selectedId }: { selectedId?: string | null }) {
 
   return (
     <PeopleCanvasPage lede="People you reach others through. If one of them were out of the picture, these people would drop off your map.">
+      {filter && filter.matches.size === 0 ? <FilterEmpty filter={filter} className="mb-4" /> : null}
       <div className="grid gap-7 @4xl:grid-cols-[1.55fr_0.95fr]">
         <section aria-label="Your network">
           <PanelHeading title="Your network" note="Select someone with a ring to see who depends on them" />
@@ -124,7 +128,7 @@ export function BridgesCanvas({ selectedId }: { selectedId?: string | null }) {
                 {model.dependencies.map((d) => (
                   <li
                     key={d.person.id}
-                    className={cn("rounded-lg border bg-[var(--surface-2)] p-3 shadow-elev-1", focus === d.person.id ? "border-[var(--accent)]" : "border-[var(--border-subtle)]")}
+                    className={cn("rounded-lg border bg-[var(--surface-2)] p-3 shadow-elev-1 transition-opacity", focus === d.person.id ? "border-[var(--accent)]" : "border-[var(--border-subtle)]", !passes(d.person.id) && !d.cutOff.some((c) => passes(c.id)) && "opacity-40")}
                   >
                     <button type="button" onClick={() => pick(d.person.id)} className={cn("flex w-full items-center gap-2 rounded text-left", FOCUS_RING)}>
                       <PersonAvatar name={d.person.name} />
@@ -148,7 +152,7 @@ export function BridgesCanvas({ selectedId }: { selectedId?: string | null }) {
             ) : (
               <>
                 <ul className="flex flex-wrap gap-1.5">
-                  {model.disconnected.map((p) => <li key={p.id}>{chip(p.id, p.name, () => open?.(p.id))}</li>)}
+                  {model.disconnected.map((p) => <li key={p.id}>{chip(p.id, p.name, () => open?.(p.id), passes(p.id) ? undefined : "opacity-40")}</li>)}
                 </ul>
                 <p className="mt-2 text-2xs text-[var(--text-tertiary)]">Link them to someone on their page to bring them in.</p>
               </>

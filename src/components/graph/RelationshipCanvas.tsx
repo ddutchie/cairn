@@ -13,8 +13,8 @@
 import React, { useMemo, useState } from "react";
 import { useCairnStore } from "@/store";
 import { CanvasEmptyState } from "./AnalyticsShared";
-import { ForceGraphCanvas } from "./ForceGraphCanvas";
-import { LinkKindChip, useOpenPerson, usePeopleNetwork } from "./peopleCanvasShared";
+import { ForceGraphCanvas, type ForceGraphStyling } from "./ForceGraphCanvas";
+import { FilterEmpty, LinkKindChip, useOpenPerson, usePeopleFilter, usePeopleNetwork } from "./peopleCanvasShared";
 import { buildPeopleGraph } from "@/lib/people/graph";
 import {
   DEFAULT_LINK_KINDS, LINK_KINDS, deriveLinks, filterLinks, findMe, type LinkKind,
@@ -56,10 +56,20 @@ export function RelationshipCanvas() {
     return d;
   }, [links]);
 
-  const { graph, styling } = useMemo(
-    () => buildPeopleGraph(shown, links, me?.id ?? null, workspaceId),
-    [shown, links, me, workspaceId],
-  );
+  const filter = usePeopleFilter();
+  const { graph, styling } = useMemo(() => {
+    const base = buildPeopleGraph(shown, links, me?.id ?? null, workspaceId);
+    if (!filter) return base;
+    const baseNode = base.styling.node;
+    const styling: ForceGraphStyling = {
+      ...base.styling,
+      node: (n) => {
+        const own = baseNode?.(n);
+        return filter.matches.has(n.id) ? { ...own, label: true } : { ...own, dim: true };
+      },
+    };
+    return { graph: base.graph, styling };
+  }, [shown, links, me, workspaceId, filter]);
   const onNodeClick = React.useCallback((n: { id: string }) => { setSelectedId(n.id); open(n.id); }, [open]);
   const onBackgroundClick = React.useCallback(() => setSelectedId(null), []);
 
@@ -80,6 +90,9 @@ export function RelationshipCanvas() {
         {!me && people.some((p) => p.relationship.length > 0) && (
           <span className="ml-1 text-xs text-[var(--text-tertiary)]">Links to you need a person marked &quot;This is me&quot;: add yourself, then Edit</span>
         )}
+        {filter && (filter.matches.size === 0
+          ? <FilterEmpty filter={filter} className="ml-1" />
+          : <span className="ml-1 text-xs text-[var(--text-tertiary)]">{shown.filter((p) => filter.matches.has(p.id)).length} matching here</span>)}
         {hiddenCount > 0 && (
           <span className="ml-1 text-xs text-[var(--text-tertiary)]">{hiddenCount} without a link here</span>
         )}

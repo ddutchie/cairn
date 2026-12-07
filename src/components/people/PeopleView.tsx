@@ -23,7 +23,9 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { OpenPersonContext } from "@/components/graph/peopleCanvasShared";
+import { OpenPersonContext, PeopleFilterContext, type PeopleFilter } from "@/components/graph/peopleCanvasShared";
+import { NO_TEAM_KEY, groupByTeam } from "../../../shared/people/teams";
+import { matchesPersonQuery } from "../../../shared/people/model";
 import { OrgChartCanvas } from "@/components/graph/OrgChartCanvas";
 import { RelationshipCanvas } from "@/components/graph/RelationshipCanvas";
 import { SectionLabel } from "@/components/ui/labels";
@@ -178,6 +180,9 @@ export function PeopleView() {
   })));
   const [query, setQuery] = useState("");
   const [only, setOnly] = useState<PeopleGroupKey | "all">("all");
+  // The picture tabs share one search (the list's) and a team filter.
+  const [team, setTeam] = useState("");
+  const teams = useCairnStore((s) => s.teams);
   const [creating, setCreating] = useState(false);
   const [finding, setFinding] = useState(false);
   const [mode, setMode] = useState<PeopleMode>("list");
@@ -218,6 +223,21 @@ export function PeopleView() {
 
   const filtered = query.trim() !== "" || only !== "all";
 
+  const teamGroups = useMemo(() => groupByTeam(people, teams), [people, teams]);
+  const teamOptions = useMemo(() => teamGroups
+    .filter((g) => g.people.length > 0 && g.key !== NO_TEAM_KEY)
+    .map((g) => ({ value: g.key, label: g.team }))
+    .sort((a, b) => a.label.localeCompare(b.label)), [teamGroups]);
+  // A team that no longer has anyone on it stops filtering.
+  const teamKey = teamOptions.some((o) => o.value === team) ? team : "";
+  const peopleFilter = useMemo<PeopleFilter | null>(() => {
+    if (!query.trim() && !teamKey) return null;
+    const onTeam = teamKey ? new Set(teamGroups.find((g) => g.key === teamKey)?.people.map((p) => p.id)) : null;
+    const matches = new Set(people.filter((p) => (!onTeam || onTeam.has(p.id)) && matchesPersonQuery(p, query)).map((p) => p.id));
+    return { matches, team: teamKey, clear: () => { setQuery(""); setTeam(""); } };
+  }, [people, query, teamKey, teamGroups]);
+  const visiblePeople = useMemo(() => peopleFilter ? people.filter((p) => peopleFilter.matches.has(p.id)) : people, [people, peopleFilter]);
+
   return (
     <div className="flex flex-1 min-h-0 flex-col">
       {finding && <MigrationPanel key={activeWorkspaceId} onClose={() => setFinding(false)} />}
@@ -238,13 +258,31 @@ export function PeopleView() {
 
       {!inList && (
         <OpenPersonContext.Provider value={openPanelPerson}>
+        <PeopleFilterContext.Provider value={peopleFilter}>
+          {people.length > 0 && (
+            <div role="search" aria-label="Filter people" className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-[var(--border-subtle)]">
+              <div className="relative w-56">
+                <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)] pointer-events-none" aria-hidden />
+                <Input aria-label="Search people" placeholder="Search people" value={query} onChange={(e) => setQuery(e.target.value)} className="pl-7 py-1 text-xs" />
+              </div>
+              {teamOptions.length > 0 && (
+                <Select<string> ariaLabel="Team" value={teamKey} onChange={setTeam} options={[{ value: "", label: "All teams" }, ...teamOptions]} />
+              )}
+              {peopleFilter && (
+                <>
+                  <span className="text-xs text-[var(--text-tertiary)]" aria-live="polite">{peopleFilter.matches.size} of {people.length}</span>
+                  <Button size="xs" variant="ghost" onClick={peopleFilter.clear}>Clear</Button>
+                </>
+              )}
+            </div>
+          )}
           <div className="flex flex-1 min-h-0">
             <div className="@container flex flex-1 min-w-0 min-h-0 flex-col">
               {mode === "org" && <OrgChartCanvas onOpenTeam={openPanelTeam} />}
               {mode === "relationships" && <RelationshipCanvas />}
-              {mode === "teams" && <TeamsCanvas people={people} selectedTeam={panel?.kind === "team" ? panel.id : null} onOpenTeam={openPanelTeam} />}
+              {mode === "teams" && <TeamsCanvas people={visiblePeople} selectedTeam={panel?.kind === "team" ? panel.id : null} onOpenTeam={openPanelTeam} />}
               {mode === "zones" && <TimeZonesCanvas people={people} selectedId={panelId} />}
-              {mode === "rhythm" && <RhythmCanvas people={people} selectedId={panelId} />}
+              {mode === "rhythm" && <RhythmCanvas people={visiblePeople} selectedId={panelId} />}
               {mode === "bridges" && <BridgesCanvas selectedId={panelId} />}
               {mode === "map" && <MapCanvas people={people} selectedId={panelId} />}
             </div>
@@ -275,6 +313,7 @@ export function PeopleView() {
               </aside>
             )}
           </div>
+        </PeopleFilterContext.Provider>
         </OpenPersonContext.Provider>
       )}
 
