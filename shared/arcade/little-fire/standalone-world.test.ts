@@ -211,6 +211,15 @@ describe("standalone world & controller input", () => {
     sim.setKey("KeyM", false);
     expect(sim.showSheet).toBe(false);
     expect(sim.showMap).toBe(false);
+
+    // Opening HERO after closing MAP opens on the HERO tab (not lingering on MAP)
+    sim.setKey("KeyC", true);
+    sim.setKey("KeyC", false);
+    expect(sim.showSheet).toBe(true);
+    expect(sim.sheetTab).toBe("hero");
+    sim.setKey("KeyC", true);
+    sim.setKey("KeyC", false);
+    expect(sim.showSheet).toBe(false);
   });
 
   it("hides the in-game GFX menu, tab, and shortcuts when nativeHideGraphicsMenu is set (embedded iOS)", () => {

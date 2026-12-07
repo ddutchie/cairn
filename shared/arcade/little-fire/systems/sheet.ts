@@ -220,6 +220,8 @@ export class SheetSystem {
           s.gearSlot = "weapon";
           s.selectedItem = "forge";
           s.weaponSeen = true;
+        } else {
+          s.sheetTab = "hero";
         }
       }
       s.clearMovementInput();
