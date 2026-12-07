@@ -5,8 +5,8 @@
  * sidebar unlock it; all game logic & pixel rendering live in @cairn/shared/arcade.
  */
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { ArrowLeft, EyeOff, Volume2, VolumeX } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { ArrowLeft, EyeOff, Maximize2, Minimize2, Volume2, VolumeX } from "lucide-react";
 import type { Gpu3DGameId } from "@cairn/shared/arcade/bridge";
 import { ArcadeMenu, CARTRIDGES } from "@cairn/shared/arcade/menu";
 import { ArcadeRenderer } from "@cairn/shared/arcade/menu-render";
@@ -88,6 +88,8 @@ function makeGameFactory(id: PlayableGameId): GameFactory {
       up: () => sim.up(),
       cancel: () => sim.cancel(),
       key: (code, down) => sim.setKey(code, down),
+      stick: (x, y) => (sim as { setStick?: (x: number, y: number) => void }).setStick?.(x, y),
+      setController: (on) => (sim as { setControllerConnected?: (connected: boolean) => void }).setControllerConnected?.(on),
       resize: (w, h) => renderer.resize(w, h),
       get best() {
         return sim.best;
@@ -223,6 +225,18 @@ export function ArcadeView() {
   }, [game]);
 
   const menu = useMemo(() => makeMenuFactory((id) => setGame(id), (id) => setMenuSel(id)), []);
+  // Full screen: the game's own box fills the screen (the Metal view follows its box).
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  useEffect(() => {
+    const sync = () => setFullscreen(document.fullscreenElement != null);
+    document.addEventListener("fullscreenchange", sync);
+    return () => document.removeEventListener("fullscreenchange", sync);
+  }, []);
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    else void stageRef.current?.requestFullscreen().catch(() => {});
+  };
   const title = game === "office" ? "The Workspace" : game ? CARTRIDGES.find((c) => c.id === game)?.name : undefined;
 
   return (
@@ -272,6 +286,11 @@ export function ArcadeView() {
               onCap60Change={setCap60}
               onOpenChange={setFxOpen}
             />
+            {game && (
+              <IconButton label="Full screen" pressed={fullscreen} onClick={toggleFullscreen} className="size-auto p-1">
+                {fullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+              </IconButton>
+            )}
             <IconButton
               label={muted ? "Turn sound on" : "Mute sound"}
               pressed={muted}
@@ -299,12 +318,12 @@ export function ArcadeView() {
         }
       />
       {game === "office" ? (
-        <div className="flex flex-1 min-h-0 min-w-0">
+        <div ref={stageRef} className="flex flex-1 min-h-0 min-w-0 bg-[var(--background)]">
           <PixelScreen key="office" id="office" factory={office} data={data} onExit={leave} />
           {preview && !centred && <PreviewPane />}
         </div>
       ) : game ? (
-        <div className="flex flex-1 min-h-0 min-w-0">
+        <div ref={stageRef} className="flex flex-1 min-h-0 min-w-0 bg-[var(--background)]">
           {useMetal ? (
             <NativeArcadeScreen
               key={`metal:${game}`}

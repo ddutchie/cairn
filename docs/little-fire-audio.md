@@ -1,0 +1,134 @@
+# A Little Fire — Nordic Music & Soundscape Guide
+
+Companion to [`docs/audio-mastering.md`](audio-mastering.md). Documents the procedural Nordic soundtrack, expanded stereo soundscapes, native `AVAudioEngine` routing, and the interactive **Nordic Audio Studio** debug page.
+
+## Architecture Overview
+
+All music and soundscapes are **100% procedural TypeScript** (zero bundled audio files) so Desktop, iOS, macOS, and Apple TV share identical synthesis and loudness mastering:
+
+| Layer | File | Role |
+|---|---|---|
+| **Music synthesizer** | `shared/arcade/pixel/music-synth.ts` | Stereo 44.1 kHz physical-modeling & acoustic-inspired synth (7 Nordic instruments + wrap-around stereo hall reverb + BS.1770 LUFS normalization). |
+| **Nordic score & stingers** | `shared/arcade/little-fire/music.ts` | 14 seamless looping modal tracks + 7 stereo stingers + 7 solo instrument audition demos. |
+| **Adaptive music director** | `shared/arcade/little-fire/systems/music.ts` | Pure state-to-mix mapper (`computeMusicLevels`) + smooth `MusicMix` crossfader. |
+| **Stereo soundscapes** | `shared/arcade/pixel/ambience.ts` | 17 seamless ambient beds with `renderAmbienceStereo` (decorrelated L/R channels) alongside mono `renderAmbienceLoop`. |
+| **World sound system** | `shared/arcade/little-fire/systems/soundscape.ts` | Drives both `ambience` (beds + `AcousticSpace`) and `music` (`MusicLevels`) from live sim state. |
+| **Host bridge & settings** | `shared/arcade/bridge.ts`, `shared/arcade/pixel/fx-settings.ts` | Adds `musicVolume` to `ArcadeFx` and `{ type: "music", music }` to `GameToHostMsg`. |
+| **Native Apple TV / Mac host** | `prototypes/little-fire-tv/SoundEngine.swift`, `mobile/modules/native-arcade/js/NativeGame.js` | Stereo `musicMixer` (30 Hz crossfades), stereo ambience beds (`renderAmbienceStereo`), and `AVAudioUnitReverb` driven by `ambience.space`. |
+| **Audio Studio debug page** | `scripts/audio-studio/` (`npm run audio:studio`) | Live browser workstation to audition presets, tracks, instruments, stingers, stereo beds, reverb spaces, and SFX headroom. |
+
+---
+
+## Nordic Instrument Palette (`music-synth.ts`)
+
+| ID | Instrument | Synthesis Method | Primary Musical Role |
+|---|---|---|---|
+| `kraviklyra` | **Kraviklyra** (Nordic plucked lyre) | Karplus-Strong waveguide + finger-position comb + dual wooden body formants | Title hearth, Day exploration, Cozy Mode lullaby, Valhalla embers |
+| `tagelharpa` | **Tagelharpa** (bowed horsehair lyre) | Detuned polyBLEP sawtooth pair + narrow-band bow rosin + 3 wooden body modes + vibrato | Nordic fifth drones, Act II ruins lament, Night ostinato, Boss fury |
+| `flute` | **Seljefløyte** (willow flute) | Pure fundamental + warm 2nd/3rd harmonics + onset breath chiff + pitch bloom | Dawn clearing, Cozy Mode lullaby, Winter air, Cavern sighs |
+| `lur` | **Bronze Lur** (Viking war horn) | Formant-filtered brass sawtooth + authentic ~25-cent flat-to-true pitch scoop | Dusk warnings, Night raid calls, Boss fanfares, Valhalla, Act banners |
+| `drum` | **War Drums & Percussion** | Circular membrane pitch-drop (`deep` taiko, `mid` bodhrán), wooden `rim`, bone `shaker` | Night Shieldwall combat, Boss stomps, Crypt ritual thud, Valhalla march |
+| `drone` | **Nordic Choir / Organum Pad** | Detuned stereo harmonics shaped through dark vocal formants (`oo`, `ah`, `mm`) | Title Valhalla, Burned Village, Winter stillness, Cavern/Crypt, Boss |
+| `chime` | **Hearth / Frost Chime** | Crystalline inharmonic bell partials (1, 2.0, 2.76, 4.07) | Cozy Mode sparkle, Act IV Long Winter, Cavern springs, Relic stinger |
+
+---
+
+## Adaptive Soundtrack (`little-fire/music.ts`)
+
+All tracks share a **D / A modal tonal center** (D Dorian, D Aeolian, A Aeolian, D Phrygian) so crossfades between any two game states stay harmonically cohesive.
+
+| Track ID | Title | Mode · BPM · Bars | Target LUFS | When it plays |
+|---|---|---|---:|---|
+| `title` | Hearth in the Pines | D Dorian · 68 · 8 | −25 | Title screen (standard camp) |
+| `title-valhalla` | Embers of Valhalla | D Phrygian · 64 · 8 | −24 | Title screen with Valhalla toggle active |
+| `day` | Sunlit Clearing | D Major · 78 · 12 | −26 | Act I & III bright daytime exploration |
+| `village` | Hearth & Timber | G Major · 106 · 8 | −25 | Act I standing village (lively Nordic folk jig) |
+| `day-ruins` | Ashes of the Village | D Aeolian · 66 · 8 | −26 | Act II daytime (smouldering village) |
+| `day-winter` | The Long Winter | A Aeolian · 62 · 8 | −27 | Act IV daytime or snowy weather |
+| `cozy` | By the Hearth | G Major · 70 · 8 | −25 | Cozy Mode beside the campfire penguins |
+| `dusk` | Long Shadows | D Aeolian · 76 · 8 | −25 | Dusk twilight warning |
+| `night-base` | The Dark Woods | D Aeolian · 92 · 8 | −26 | Night base pulse (phase-locked with `night-combat`) |
+| `night-combat` | Shieldwall | D Aeolian · 92 · 8 | −24 | Fades in smoothly over `night-base` as `danger` rises |
+| `boss` | The Cinder Titan | D Phrygian · 104 · 8 | −23 | Active Titan / Cavern Guardian fight (phase-locked with `boss-enraged`) |
+| `boss-enraged` | Cinder Fury | D Phrygian · 104 · 8 | −23 | Fades in over `boss` when boss HP < 50% |
+| `cave` | Gloomstone Cavern | A Aeolian · 60 · 8 | −27 | Underground cavern rooms |
+| `cave-sanctuary` | Spring Basin | D Lydian · 66 · 8 | −26 | Cavern sanctuaries (Spring Basin, Quiet Grotto) & cleared boss chambers |
+| `crypt` | The Sunken Crypt | A Phrygian · 58 · 8 | −26 | Deep crypt & sanctum |
+| `valhalla` | Ashen Realm | D Phrygian · 84 · 8 | −24 | Valhalla / Afterlife daytime & dusk |
+
+### Musical Stingers (−21 LUFS, stereo, auto-ducks music to 28%)
+
+| Stinger ID | Trigger |
+|---|---|
+| `sting-victory` | Titan slain, Cave Boss slain, Cavern Guardian slain, Hearth Ward (Night 6), Cinder Trial won (Night 12), Epilogue card |
+| `sting-act` | Act I–IV opening story cards |
+| `sting-valhalla` | Valhalla unlock card |
+| `sting-oath` | Swearing a Valhalla oath |
+| `sting-relic` | Claiming a relic from a cavern boss chest |
+| `sting-level` | Hero level-up / armor & class skill unlock at dawn |
+| `sting-gameover` | Run ended (fire extinguished or hero fallen) |
+
+When a cavern boss chamber is cleared (`space === "chamber"`, no living boss), music eases down to quiet `cave` stillness (`0.38`) while you open the relic chest instead of returning to tense `crypt` music.
+
+---
+
+## Stereo Soundscape Beds (`pixel/ambience.ts`)
+
+Original 11 beds (`fire`, `wind`, `tension`, `dread`, `surf`, `river`, `rain`, `night`, `cave`, `crypt`, `boss`) plus **6 new Nordic beds**:
+
+- `blizzard` (−31 LUFS) — howling alpine gale with sweeping resonant whistle and icy grit
+- `snow` (−36 LUFS) — hushed muffled winter air with subtle crystalline drift
+- `mist` (−36 LUFS) — damp, still valley air with a low hollow breath
+- `ash` (−33 LUFS) — Act II smouldering village ruins with sparse ember pops
+- `marsh` (−35 LUFS) — Peat Hollow damp reeds and distant marsh frogs
+- `valhalla` (−32 LUFS) — deep volcanic rumble and drifting bright embers (also active on Title in Valhalla mode)
+
+`renderAmbienceStereo` renders decorrelated left and right channels with offset LFO phases so beds envelop the listener on Mac, Apple TV, and Desktop speakers.
+
+---
+
+## Using the Interactive Audio Studio
+
+```bash
+npm run audio:studio
+```
+
+Opens `http://127.0.0.1:4180/` (backed by `esbuild --watch`, so edits to `music-synth.ts`, `music.ts`, or `ambience.ts` take effect on browser refresh):
+
+1. **Test full game moods:** Click any of the 14 Scene Presets and drag **Danger** (`0..6`) or toggle **Boss Enraged** to verify adaptive layering and crossfades.
+2. **Tune individual timbres:** Use the **Nordic Instrument Lab** to audition each voice solo.
+3. **Check mix headroom:** Fire **Stingers** and **Test SFX** over an active Scene Preset and switch **Acoustic Space** (`open`, `ruins`, `cave`, `crypt`, `chamber`) to hear room reverb in context.
+4. **Inspect loudness:** Each music track card displays its measured integrated LUFS and peak dBFS on first render, alongside the header's live stereo oscilloscope and peak meter.
+
+### Build-Time Audio Baking (Apple TV & Mac)
+
+Because tvOS runs `JavaScriptCore` without a JIT, `scripts/bake-little-fire-audio.mjs` pre-bakes all 14 stereo 44.1 kHz music tracks, 7 stingers, and 17 stereo ambience beds on your Mac into `prototypes/little-fire-tv/AudioAssets/` (~8 MB total of `.m4a` AAC via Apple `afconvert`), gated by a SHA-256 hash of the audio sources (`manifest.json`):
+
+```bash
+# Hash-gated bake (~15 ms when unchanged, ~8 s when audio sources change)
+npm run audio:bake
+
+# Force a clean re-bake
+node scripts/bake-little-fire-audio.mjs --force
+
+# Unit tests (LUFS targets, peak ceilings, seamless stereo loops, director state mapping)
+npx vitest run shared/arcade/little-fire/music.test.ts shared/arcade/pixel/ambience.test.ts
+
+# Rebuild NativeGame.js, bake AudioAssets if needed, and verify macOS Metal + SoundEngine.swift compilation
+node scripts/run-little-fire-tv.js --build-only
+```
+
+`ALittleFireTV.xcodeproj` bundles `AudioAssets` as a folder reference into `ALittleFireTV.app/AudioAssets/`, so Apple TV loads tracks instantaneously via `AVAudioFile` on frame 1 (falling back to runtime JS synthesis if the folder is absent).
+
+---
+
+## 5.1 / 7.1 / HomePod Atmos Spatial Audio (`SoundEngine.swift`)
+
+On Apple TV (`tvOS`) and macOS, `SoundEngine.swift` automatically adapts to whatever audio route is connected:
+
+- **Session & channel discovery (tvOS):** Activates `AVAudioSession` with `.playback`, `setSupportsMultichannelContent(true)`, and `setPreferredOutputNumberOfChannels(min(maximumOutputNumberOfChannels, 8))` before building the graph, so HomePod Home Theater (Dolby Atmos), 5.1/7.1 HDMI receivers, AirPods Spatial Audio, and stereo TV speakers all get their native layout automatically.
+- **3D Spatializer (`AVAudioEnvironmentNode`, `.auto` rendering):**
+  - Every world SFX cue carries relative 3D `(dx, dy, dz)` coordinates from the hero (`soundscape.ts`), mapped into Apple's 3D listener space (`+X` right, `+Y` elevation/height, `-Z` north/front, `+Z` south/rear surrounds).
+  - `environment.reverbParameters` renders cavern, crypt, ruins, and boss-chamber acoustics natively across all surround channels.
+  - On multichannel routes (`> 2` channels), world-anchored beds (`fire`, `river`, `surf`) are downmixed to mono and positioned in 360° 3D space (`pan`, `dirY`) so walking past the hearth or river moves them smoothly from front to rear speakers.
+  - Enveloping beds (`wind`, `rain`, `blizzard`, `cave`, `crypt`, `valhalla`) and Nordic music/stingers stay wide stereo across the front soundstage.

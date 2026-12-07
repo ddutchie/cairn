@@ -250,19 +250,19 @@ export class ClockSystem {
       // It gets its own line under the banner, so a later event banner cannot cut it off.
       if (story) this.ctx.tellStory(story);
       if (this.ctx.nightsSurvived === SURVIVE_NIGHTS) {
-        this.ctx.events.push("win");
+        this.ctx.events.push("win", "sting-victory");
         this.ctx.banner("SIX NIGHTS · HEARTH WARD UNLOCKED! (+500)", "#8dff9a");
         this.ctx.addScore(500);
       } else if (this.ctx.nightsSurvived === CINDER_TRIAL_NIGHT) {
         this.ctx.masteredClasses.add(this.ctx.heroClass);
-        this.ctx.events.push("win");
+        this.ctx.events.push("win", "sting-victory");
         this.ctx.banner("TWELVE NIGHTS · THE CINDER TRIAL IS OVER! (+1000)", "#ffe49e");
         this.ctx.addScore(1000);
       } else if (this.ctx.nightsSurvived === 1) {
-        this.ctx.events.push("sting-dawn");
+        this.ctx.events.push("sting-level");
         this.ctx.banner("LEVEL 2 · ARMOR UNLOCKED IN HERO", "#ffe49e");
       } else if (this.ctx.heroLevel !== oldLevel) {
-        this.ctx.events.push("sting-dawn");
+        this.ctx.events.push("sting-level");
         this.ctx.banner(`DAWN · HERO LEVEL ${this.ctx.heroLevel}`, "#ffe49e");
       } else {
         this.ctx.events.push("sting-dawn");

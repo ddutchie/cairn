@@ -12,6 +12,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ArcadeBootPayload, GameToHostMsg, Gpu3DGameId, HostToGameMsg } from "@cairn/shared/arcade/bridge";
 import type { AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
+import type { MusicLevels } from "@cairn/shared/arcade/little-fire/systems/music";
 import { arcadeFx, setArcadeFx, subscribeArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import { clearedTasks, type ClearedTask } from "@cairn/shared/arcade/pixel/results";
@@ -21,6 +22,7 @@ import { arcadeClient } from "@/lib/ipc/arcade";
 import { storage } from "@/lib/storage";
 import { useCairnStore } from "@/store";
 import { AmbiencePlayer } from "./ambience";
+import { MusicPlayer, withStingers } from "./music";
 import type { ArcadeData } from "./data";
 import { bestKey, loadBest } from "./PixelScreen";
 import { RunResults } from "./RunResults";
@@ -131,7 +133,9 @@ export function NativeArcadeScreen({
     let best = loadBest(id);
     const saveKey = saveKeyFor(id);
     const ambience = new AmbiencePlayer();
+    const music = new MusicPlayer();
     let latestAmbience: AmbienceLevels | undefined;
+    let latestMusic: MusicLevels | undefined;
     let ended = false;
     let paused = false;
 
@@ -143,6 +147,7 @@ export function NativeArcadeScreen({
 
     const ambienceTimer = window.setInterval(() => {
       ambience.update(latestAmbience, paused || ended);
+      music.update(latestMusic, paused || ended);
     }, 120);
 
     const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
@@ -163,7 +168,7 @@ export function NativeArcadeScreen({
       }
       switch (msg.type) {
         case "events":
-          playEvents(msg.list, msg.reflection);
+          playEvents(withStingers(music, msg.list, paused), msg.reflection);
           break;
         case "soundCues":
           for (const cue of msg.list) {
@@ -177,6 +182,9 @@ export function NativeArcadeScreen({
         case "ambience":
           latestAmbience = msg.ambience;
           ambience.update(latestAmbience, paused || ended);
+          break;
+        case "music":
+          latestMusic = msg.music;
           break;
         case "best":
           if (msg.best > best) {
@@ -315,6 +323,7 @@ export function NativeArcadeScreen({
       disposed = true;
       window.clearInterval(ambienceTimer);
       ambience.stop();
+      music.stop();
       setSoundPaused(false);
       reduceMotion?.removeEventListener("change", onReduceMotion);
       unsubFx();

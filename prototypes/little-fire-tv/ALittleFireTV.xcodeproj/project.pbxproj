@@ -1,0 +1,269 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		AA0000010000000000000001 /* tvOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000001 /* tvOSApp.swift */; };
+		AA0000020000000000000001 /* GameControllerDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000020000000000000001 /* GameControllerDriver.swift */; };
+		AA0000030000000000000001 /* SaveStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000030000000000000001 /* SaveStore.swift */; };
+		AA00000F0000000000000001 /* PerfOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000F0000000000000001 /* PerfOverlay.swift */; };
+		AA0000040000000000000001 /* NativeGameView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000040000000000000001 /* NativeGameView.swift */; };
+		AA0000050000000000000001 /* NativeRayScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000050000000000000001 /* NativeRayScene.swift */; };
+		AA0000060000000000000001 /* NativeGameScript.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000060000000000000001 /* NativeGameScript.swift */; };
+		AA0000070000000000000001 /* NativeGPUTimers.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000070000000000000001 /* NativeGPUTimers.swift */; };
+		AA0000080000000000000001 /* NativeGame.js in Resources */ = {isa = PBXBuildFile; fileRef = BB0000080000000000000001 /* NativeGame.js */; };
+		AA00001000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0000120000000000000001 /* Assets.xcassets */; };
+		AA0000130000000000000001 /* AudioAssets in Resources */ = {isa = PBXBuildFile; fileRef = BB0000130000000000000001 /* AudioAssets */; };
+		AA0000090000000000000001 /* SoundEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000110000000000000001 /* SoundEngine.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		BB0000010000000000000001 /* tvOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = tvOSApp.swift; sourceTree = "<group>"; };
+		BB0000020000000000000001 /* GameControllerDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameControllerDriver.swift; sourceTree = "<group>"; };
+		BB0000030000000000000001 /* SaveStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaveStore.swift; sourceTree = "<group>"; };
+		BB00000F0000000000000001 /* PerfOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerfOverlay.swift; sourceTree = "<group>"; };
+		BB0000040000000000000001 /* NativeGameView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeGameView.swift; path = "../../mobile/modules/native-arcade/ios/NativeGameView.swift"; sourceTree = "<group>"; };
+		BB0000050000000000000001 /* NativeRayScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeRayScene.swift; path = "../../mobile/modules/native-arcade/ios/NativeRayScene.swift"; sourceTree = "<group>"; };
+		BB0000060000000000000001 /* NativeGameScript.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeGameScript.swift; path = "../../mobile/modules/native-arcade/ios/NativeGameScript.swift"; sourceTree = "<group>"; };
+		BB0000070000000000000001 /* NativeGPUTimers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeGPUTimers.swift; path = "../../mobile/modules/native-arcade/ios/NativeGPUTimers.swift"; sourceTree = "<group>"; };
+		BB0000080000000000000001 /* NativeGame.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = NativeGame.js; path = "../../mobile/modules/native-arcade/ios/NativeGame.js"; sourceTree = "<group>"; };
+		BB0000090000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		BB0000120000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		BB0000130000000000000001 /* AudioAssets */ = {isa = PBXFileReference; lastKnownFileType = folder; path = AudioAssets; sourceTree = "<group>"; };
+		BB0000100000000000000001 /* ALittleFireTV.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ALittleFireTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BB0000110000000000000001 /* SoundEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoundEngine.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		CC0000010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		DD0000010000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				DD0000020000000000000001,
+				DD0000030000000000000001,
+				DD0000040000000000000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		DD0000020000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				BB0000010000000000000001 /* tvOSApp.swift */,
+				BB0000020000000000000001 /* GameControllerDriver.swift */,
+				BB0000030000000000000001 /* SaveStore.swift */,
+				BB00000F0000000000000001 /* PerfOverlay.swift */,
+				BB0000110000000000000001 /* SoundEngine.swift */,
+				BB0000090000000000000001 /* Info.plist */,
+				BB0000120000000000000001 /* Assets.xcassets */,
+				BB0000130000000000000001 /* AudioAssets */,
+			);
+			sourceTree = "<group>";
+		};
+		DD0000030000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				BB0000040000000000000001 /* NativeGameView.swift */,
+				BB0000050000000000000001 /* NativeRayScene.swift */,
+				BB0000060000000000000001 /* NativeGameScript.swift */,
+				BB0000070000000000000001 /* NativeGPUTimers.swift */,
+				BB0000080000000000000001 /* NativeGame.js */,
+			);
+			sourceTree = "<group>";
+		};
+		DD0000040000000000000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000100000000000000001 /* ALittleFireTV.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		EE0000010000000000000001 /* ALittleFireTV */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = FF0000020000000000000001 /* Build configuration list for PBXNativeTarget "ALittleFireTV" */;
+			buildPhases = (
+				CC0000020000000000000001 /* Sources */,
+				CC0000010000000000000001 /* Frameworks */,
+				CC0000030000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ALittleFireTV;
+			productName = ALittleFireTV;
+			productReference = BB0000100000000000000001 /* ALittleFireTV.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		EE0000020000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = FF0000010000000000000001 /* Build configuration list for PBXProject "ALittleFireTV" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+			);
+			mainGroup = DD0000010000000000000001;
+			productRefGroup = DD0000040000000000000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				EE0000010000000000000001 /* ALittleFireTV */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		CC0000030000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000080000000000000001 /* NativeGame.js in Resources */,
+				AA00001000000000000001 /* Assets.xcassets in Resources */,
+				AA0000130000000000000001 /* AudioAssets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		CC0000020000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000010000000000000001 /* tvOSApp.swift in Sources */,
+				AA0000020000000000000001 /* GameControllerDriver.swift in Sources */,
+				AA0000030000000000000001 /* SaveStore.swift in Sources */,
+				AA00000F0000000000000001 /* PerfOverlay.swift in Sources */,
+				AA0000090000000000000001 /* SoundEngine.swift in Sources */,
+				AA0000040000000000000001 /* NativeGameView.swift in Sources */,
+				AA0000050000000000000001 /* NativeRayScene.swift in Sources */,
+				AA0000060000000000000001 /* NativeGameScript.swift in Sources */,
+				AA0000070000000000000001 /* NativeGPUTimers.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		FF0000110000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				MARKETING_VERSION = 1.0;
+				MTL_FAST_MATH = YES;
+				SDKROOT = appletvos;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 3;
+				TVOS_DEPLOYMENT_TARGET = 17.0;
+			};
+			name = Debug;
+		};
+		FF0000120000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = 1.0;
+				MTL_FAST_MATH = YES;
+				SDKROOT = appletvos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 3;
+				TVOS_DEPLOYMENT_TARGET = 17.0;
+			};
+			name = Release;
+		};
+		FF0000210000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEVELOPMENT_TEAM = DA48HNTSEZ;
+				ASSETCATALOG_COMPILER_APPICON_NAME = "App Icon & Top Shelf Image";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.cairn.alittlefire.tv;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+			};
+			name = Debug;
+		};
+		FF0000220000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEVELOPMENT_TEAM = DA48HNTSEZ;
+				ASSETCATALOG_COMPILER_APPICON_NAME = "App Icon & Top Shelf Image";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.cairn.alittlefire.tv;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		FF0000010000000000000001 /* Build configuration list for PBXProject "ALittleFireTV" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FF0000110000000000000001 /* Debug */,
+				FF0000120000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		FF0000020000000000000001 /* Build configuration list for PBXNativeTarget "ALittleFireTV" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FF0000210000000000000001 /* Debug */,
+				FF0000220000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = EE0000020000000000000001 /* Project object */;
+}

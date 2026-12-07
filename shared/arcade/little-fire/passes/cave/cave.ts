@@ -36,7 +36,7 @@ import { drawDebugOverlays, recordDebugLights } from "../hud/debug";
 import { drawEnemyHealthBars } from "../hud/overlays";
 import { drawGameOver } from "../hud/panels";
 import { CAVE_IMPACT_TICKS, DEATH_STYLE, LiveFoe } from "../shared";
-import { drawCaveMap, drawCaveTraps } from "./traps-map";
+import { drawCaveTraps } from "./traps-map";
 
 /**
  * The chest reveal's staging, relative to the chest: where the hero stands
@@ -61,7 +61,7 @@ const LAMP_LIGHT = {
 } as const;
 
 export type CaveFrame = Pick<FrameCtx,
-  | "H" | "W" | "aoAt" | "applyPost" | "band" | "bannerBar" | "bevelButton" | "bevelPanel" | "blitFB" | "cam"
+  | "H" | "W" | "viewScale" | "aoAt" | "applyPost" | "band" | "bannerBar" | "bevelButton" | "bevelPanel" | "blitFB" | "cam"
   | "caveBossRigs" | "caveCamLevel" | "caveCamRoom" | "caveChunks" | "caveImpacts" | "caveMapCache"
   | "chestRevealRoom" | "chestRevealStart" | "circle" | "clearings" | "clip" | "configurePost" | "cozyBlend"
   | "cx" | "cy" | "debris" | "debrisTick" | "decals" | "detailFocus" | "drawCompass" | "fb" | "heroMove" | "lastWalk"
@@ -263,9 +263,20 @@ export function drawCave(f: CaveFrame): void {
       underDeck = !!deck && deck.z > hero.z + CAVE_STEP;
     }
   }
+  // Nearest chunks first, so when the bake budget runs out (on entering a
+  // cavern) only the far edge of the view arrives a frame or two late.
+  const heroColumn = Math.floor(hero.x / CAVE_CHUNK), heroRow = Math.floor(hero.y / CAVE_CHUNK);
+  const order: [number, number, number][] = [];
   for (let row = near; row <= far; row++) {
     for (let column = left; column <= right; column++) {
-      const chunk = f.caveChunks.get(room, stamp, chunkInput, column, row);
+      order.push([column, row, Math.max(Math.abs(column - heroColumn), Math.abs(row - heroRow))]);
+    }
+  }
+  order.sort((a, b) => a[2] - b[2]);
+  f.caveChunks.beginFrame();
+  for (const [column, row, ring] of order) {
+    {
+      const chunk = f.caveChunks.get(room, stamp, chunkInput, column, row, ring <= 1);
       if (!chunk) continue;
       const cutaway = underDeck && Math.abs(chunk.x - hero.x) < 72 && chunk.y - hero.y > -96 && chunk.y - hero.y < 48;
       for (const { mesh, emit, spec, shin, deck } of chunk.layers) {
@@ -610,12 +621,14 @@ export function drawCave(f: CaveFrame): void {
   f.text(`${style.name.toUpperCase()} · ${cave.index + 1}/${cave.rooms.length}`, lx + 9, top + 1, accent);
   drawHudHealth(f, rx, top + 10);
   const ward = cave.wards[cave.index];
+  const chestAhead = open && cave.index === cave.regions.length - 1;
   const objective = cave.cleared && cave.index === sluice.index
     ? (open ? "CROSS THE STEPS" : "DRAIN THE FLOODED PASSAGE")
+    : chestAhead ? "CHEST AHEAD"
     : open ? "PATH OPEN" : cave.cleared && ward
     ? `FIND WARDSTONE ${ward.x < cave.regions[cave.index].x ? "<" : ">"}`
     : "CLEAR THE ENCOUNTER";
-  f.text(objective, lx, top + 10, open ? "#8dff9a" : "#fff2a0");
+  f.text(objective, lx, top + 10, chestAhead ? "#ffd58c" : open ? "#8dff9a" : "#fff2a0");
 
   for (let i = 0; i < cave.rooms.length; i++) {
     const x = lx + Math.round(i * (rx - lx) / cave.rooms.length);
@@ -626,20 +639,27 @@ export function drawCave(f: CaveFrame): void {
   drawBossBar(f, hud, top + 29, "CAVERN BOSS");
   if (s.state === "over") {
     drawGameOver(f);
-  } else {
-    f.pill(s.caveExitButtonRect(), "EXIT", { fg: "#f4e9ff", border: "#b198c4" });
-    f.pill(s.sheetButtonRect(), "HERO", { fg: "#fff2a0", border: "#ffb347" });
-    drawActionButton(f);
-    f.pill(s.mapButtonRect(), "MAP", { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff" });
-    if (s.showMap) {
-      drawCaveMap(f, cave);
-      f.pill(s.mapButtonRect(), "MAP", { active: true, fg: "#c7e4ff", border: "#c7e4ff" });
-      return;
+  } else if (!s.showSheet && !s.showSettings) {
+    const kbE = s.controllerMode === "remote" ? "OK" : s.controllerConnected ? "X" : s.inputMode === "pointer" ? "E" : null;
+    if (s.controllerMode === "remote") {
+      const mb = s.mapButtonRect();
+      f.pill({ x: mb.x, y: mb.y, w: 48, h: mb.h }, "PLAY MENU", { active: s.showSheet, fg: "#fff2a0", border: "#ffb347" });
+    } else {
+      const exitLabel = s.controllerMode === "gamepad" ? "B EXIT" : s.inputMode === "pointer" ? "ESC EXIT" : "EXIT";
+      const heroLabel = s.controllerMode === "gamepad" ? "Y HERO" : s.inputMode === "pointer" ? "C HERO" : "HERO";
+      const mapLabel = s.controllerMode === "gamepad" ? "MENU MAP" : s.inputMode === "pointer" ? "M MAP" : "MAP";
+      f.pill(s.caveExitButtonRect(), exitLabel, { fg: "#f4e9ff", border: "#b198c4" });
+      f.pill(s.sheetButtonRect(), heroLabel, { fg: "#fff2a0", border: "#ffb347" });
+      drawActionButton(f);
+      f.pill(s.mapButtonRect(), mapLabel, { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff" });
     }
-
-    if (open) {
-      f.bannerBar(top + 29, cave.index === cave.regions.length - 1 ? "CHEST AHEAD" : "PATH AHEAD", "#ffd58c", 0.6, 38, hud.content.cx, {
-        calm: s.calm, lx: hud.content.lx, rx: hud.content.rx,
+    if (s.canDrainCaveLake) {
+      f.bevelButton(s.feedButtonRect(), "DRAIN FLOODED PASSAGE", {
+        shape: "chamfer", bg: "#204664", accent: "#74e8ff", fg: "#fff2a0", keyBadge: kbE, pulse: ((s.t >> 4) & 1) === 1, depth: 3,
+      });
+    } else if (s.nearbyCrackedWall) {
+      f.bevelButton(s.feedButtonRect(), "BREAK CRACKED WALL", {
+        shape: "chamfer", bg: "#5a3820", accent: "#ffb347", fg: "#fff2a0", keyBadge: kbE, depth: 3,
       });
     }
   }
@@ -763,10 +783,11 @@ export function drawCaveRewards(f: CaveFrame): void {
   const { x, y, w } = cards[0];
   const pending = s.pendingRelic;
   const fit = (text: string) => PixelPainter.clip(text, Math.floor((w - 10) / ADVANCE));
-  f.bevelPanel({ x: x - 8, y: y - 24, w: w + 16, h: cards.length * 27 + 26 }, { bg: "#182136", border: pending ? "#ff5e8a" : "#d9b078" });
+  f.bevelPanel({ x: x - 8, y: y - 24, w: w + 16, h: cards.length * 27 + 26 + (s.controllerConnected ? 10 : 0) }, { bg: "#182136", border: pending ? "#ff5e8a" : "#d9b078" });
   f.textC(fit(pending ? `GIVE ONE UP FOR ${RELIC_BY_ID[pending].name}` : `CHOOSE A RELIC · ${s.relics.length}/${MAX_RELICS} CARRIED`), x + w / 2, y - 15, pending ? "#ff9eb4" : "#ffd58c");
+  const focus = Math.min(s.caveRewardFocus, cards.length - 1);
   cards.forEach((rect, i) => {
-    f.bevelPanel(rect, { bg: "#2b354c", border: "#657495" });
+    f.bevelPanel(rect, i === focus ? { bg: "#3a4664", border: "#ffb347" } : { bg: "#2b354c", border: "#657495" });
     if (pending && i === MAX_RELICS) {
       f.text(`${i + 1}  LEAVE IT IN THE CHEST`, rect.x + 5, rect.y + 4, "#c7d4e6");
       f.text("KEEP WHAT YOU CARRY", rect.x + 5, rect.y + 13, "#8b98bc");
@@ -784,6 +805,11 @@ export function drawCaveRewards(f: CaveFrame): void {
     const line = pending ? relic.lines[level === 2 ? 1 : 0] : relicLine(id, s.relics);
     f.text(PixelPainter.clip(line, Math.floor((rect.w - 26) / ADVANCE)), rect.x + 21, rect.y + 13, "#c7d4e6");
   });
+  if (s.controllerConnected) {
+    const hint = s.controllerMode === "remote" ? "SWIPE · OK TAKE" : pending ? "UP/DOWN · A GIVE UP · B KEEP" : "UP/DOWN · A TAKE";
+    const last = cards[cards.length - 1];
+    f.textC(fit(hint), x + w / 2, last.y + last.h + 4, "#8b98bc");
+  }
 }
 
 /**

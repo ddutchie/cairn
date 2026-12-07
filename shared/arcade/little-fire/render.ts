@@ -58,7 +58,8 @@ import { forFires, drawParticleFx, drawWaterGlints } from "./passes/fx";
 import { drawWorldOverlays, drawColliders } from "./passes/hud/overlays";
 import { drawHud } from "./passes/hud/hud";
 import { drawMapOverlay } from "./passes/hud/map-overlay";
-import { drawMap, drawCharacterSheet, drawTitle, drawGameOver } from "./passes/hud/panels";
+import { drawCharacterSheet, drawTitle, drawGameOver } from "./passes/hud/panels";
+import { drawSettingsPanel } from "./passes/hud/settings-panel";
 import { drawCave } from "./passes/cave/cave";
 import { appendSkyBoltLights, skyBoltFlash } from "./passes/projectiles";
 
@@ -1041,15 +1042,40 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       get rigs() { return r.characterRigs; },
       sunExposure: (x, y, z) => r.sunExposure(x, y, z),
       // Set by draw() before any pass reads them.
-      cam: undefined as unknown as Cam3D, cx: 0, cy: 0, cz: 0, propR2: 0, zone: "clearing", horizon: [0, 0, 0],
+      cam: undefined as unknown as Cam3D, cx: 0, cy: 0, cz: 0, propR2: 0, viewScale: 1, zone: "clearing", horizon: [0, 0, 0],
     };
   }
 
-  /** How far props and actors are drawn from the detail centre. */
+  /** How far props and actors are drawn from the detail centre: the base radius, widened to the view (`viewScale`). */
   private propRadius(): number {
+    return this.basePropRadius() * this.viewScale;
+  }
+
+  private basePropRadius(): number {
     if (!this.fb.gpuOnly) return this.cozyBlend > 0.05 ? 540 : PROP_RADIUS;
     // Match the terrain glide so the distant village and woods don't enter on one frame.
     return 500 + 320 * clamp((this.cozyBlend - 0.05) / 0.70, 0, 1);
+  }
+
+  /**
+   * Draw radii (props, decor, prints, decals, fire) were tuned for narrower screens; a wide one (16:9 TV)
+   * shows ground past them at its sides and corners, where things popped in. The farthest screen corner
+   * on the ground plane, plus a margin, against the base prop radius: at least 1, at most 1.75.
+   */
+  private viewScale = 1;
+  private updateViewScale(cam: Cam3D, cx: number, cy: number, cz: number): void {
+    let reach = 0;
+    for (const sx of [-1, 1]) {
+      for (const sy of [-1, 1]) {
+        const dx = cam.fx * cam.focal + cam.rx * sx * cam.hw + cam.ux * sy * cam.hh;
+        const dy = cam.fy * cam.focal + cam.ry * sx * cam.hw + cam.uy * sy * cam.hh;
+        const dz = cam.fz * cam.focal + cam.rz * sx * cam.hw + cam.uz * sy * cam.hh;
+        // A corner above the horizon never meets the ground: the widest the scale allows.
+        const t = dz < -1e-6 ? (cz - cam.ez) / dz : Infinity;
+        reach = Math.max(reach, Number.isFinite(t) ? Math.hypot(cam.ex + dx * t - cx, cam.ey + dy * t - cy) : Infinity);
+      }
+    }
+    this.viewScale = clamp((reach + 30) / this.basePropRadius(), 1, 1.75);
   }
 
   draw(alpha = 0): Frame {
@@ -1125,6 +1151,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const focusX = dfCam.x;
     const focusY = dfCam.y;
     const focusZ = dfCam.z;
+    this.updateViewScale(cam, focusX, focusY, focusZ);
     const propR = this.propRadius();
     const frame = this.passFrame;
     frame.cam = cam;
@@ -1132,6 +1159,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     frame.cy = focusY;
     frame.cz = focusZ;
     frame.propR2 = propR * propR;
+    frame.viewScale = this.viewScale;
     frame.zone = zHero;
     frame.horizon = [hr, hg, hb];
     // Sun by day, moon by night (+ stars): painted into the cleared sky on
@@ -1183,7 +1211,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     prof?.begin("world-overlay");
     // 10. Crisp 2D Overlays (Enemy & Tree health bars, NPC names & dialogue, bridge labels, HUD)
-    if (!s.showSheet && !s.showMap) drawWorldOverlays(this.passFrame);
+    if (!s.showSheet && !s.showMap && !s.showSettings) drawWorldOverlays(this.passFrame);
     // 10b. Debug collision overlay (Backquote) — drawn over the world but under panels.
     drawColliders(this.passFrame);
     drawDebugOverlays(this.passFrame, this.passFrame.cam);
@@ -1191,12 +1219,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     prof?.begin("hud");
     if (s.state === "title") {
-      drawTitle(this.passFrame);
+      if (s.showSettings) drawSettingsPanel(this.passFrame);
+      else drawTitle(this.passFrame);
     } else if (s.state === "play") {
-      if (s.mapOverlay && !s.showMap && !s.cave) drawMapOverlay(this.passFrame);
-      if (!s.showSheet && !s.showMap) drawHud(this.passFrame);
-      if (s.showMap) drawMap(this.passFrame);
+      if (s.mapOverlay && !s.showMap && !s.showSettings && !s.cave) drawMapOverlay(this.passFrame);
+      if (!s.showSheet && !s.showMap && !s.showSettings) drawHud(this.passFrame);
       if (s.showSheet) drawCharacterSheet(this.passFrame);
+      if (s.showSettings) drawSettingsPanel(this.passFrame);
     } else if (s.state === "over") {
       drawHud(this.passFrame);
       drawGameOver(this.passFrame);

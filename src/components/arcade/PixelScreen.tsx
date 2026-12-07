@@ -17,12 +17,14 @@ import { gpuRenderStats } from "./pixel/canvas-backend";
 import { canPause } from "@cairn/shared/arcade/pixel/pause";
 import { storage } from "@/lib/storage";
 import { AmbiencePlayer } from "./ambience";
+import { MusicPlayer, withStingers } from "./music";
 import { playEvents, playImpactEcho, playSound, setSoundPaused } from "./sound";
 import { clearedTasks, isRunOver, type ClearedTask } from "@cairn/shared/arcade/pixel/results";
 import { RunResults } from "./RunResults";
 import { useContainerDims } from "@/lib/viz/hooks";
 import type { ArcadeData } from "./data";
 import type { GameFactory, PixelGame } from "./game";
+import { createGamepadPoller } from "./gamepad";
 
 export const H = 320;
 export const MIN_W = 180;
@@ -66,6 +68,10 @@ export function PixelScreen({
 
   const { width, height } = useContainerDims(boxRef);
   const [gameW, setGameW] = useState(MIN_W);
+  const gameWRef = useRef(MIN_W);
+  useEffect(() => {
+    gameWRef.current = gameW;
+  }, [gameW]);
   const k = Math.max(0.5, Math.min(width / gameW, height / H));
 
   useEffect(() => {
@@ -76,6 +82,7 @@ export function PixelScreen({
     const initialW = fit ? Math.round(clamp(Math.floor(box.clientWidth / scale), MIN_W, MAX_W)) : MIN_W;
     canvas.width = initialW;
     canvas.height = H;
+    gameWRef.current = initialW;
     setGameW(initialW);
 
     let best = loadBest(id);
@@ -126,11 +133,19 @@ export function PixelScreen({
     });
     const probe = createFrameProbe(game.sim, game.renderer ?? {});
     const ambience = new AmbiencePlayer();
+    const music = new MusicPlayer();
+    const gamepad = createGamepadPoller({
+      key: (code, down) => { game.key(code, down); },
+      stick: (x, y) => game.stick?.(x, y),
+      onActive: () => game.setController?.(true),
+    });
     const frame = (now: number) => {
       if (document.hidden) {
         wasHidden = true;
         clock.reset();
+        gamepad.reset();
         ambience.stop();
+        music.stop();
         perf.idle();
         raf = requestAnimationFrame(frame);
         return;
@@ -140,6 +155,7 @@ export function PixelScreen({
         last = now;
         clock.reset();
       }
+      gamepad.poll(pausedRef.current);
       const gap = Math.min(100, now - last);
       last = now;
       let steps = 0;
@@ -155,7 +171,7 @@ export function PixelScreen({
         if (fx.debug3d === "acoustics" && sim.acousticDebug && sim.events?.some((e) => typeof e === "string" && !!reflectedWeapon(e))) {
           console.debug("Arcade acoustics", { ...sim.acousticDebug, reflection: reflection ?? null });
         }
-        playEvents(sim.events, fx.acoustics ? reflection : undefined);
+        playEvents(withStingers(music, sim.events, pausedRef.current), fx.acoustics ? reflection : undefined);
         if (sim.soundCues) {
           for (const cue of sim.soundCues) playSound(cue.event, { gain: cue.gain, pan: cue.pan, muffle: cue.muffle });
           sim.soundCues.length = 0;
@@ -181,6 +197,7 @@ export function PixelScreen({
       const stats = gpuRenderStats();
       perf.frame(now, drawMs, stats, box.clientWidth, { step: stepMs, steps, draw: drawMs, tick: performance.now() - stepStart, late: Math.max(0, stepStart - now), kb: stats.uploadKb, ...probe.read(stats.tris) });
       ambience.update(game.sim.ambience, pausedRef.current || ended);
+      music.update(game.sim.music, pausedRef.current || ended);
       if (game.best > best) {
         best = game.best;
         storage.set(bestKey(id), best);
@@ -194,6 +211,7 @@ export function PixelScreen({
       if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const down = e.type === "keydown";
+      if (down) game.setController?.(false);
       if (pausedRef.current) {
         // Paused: Space, Enter or P resume, Escape leaves, and the game hears nothing.
         if (down && !e.repeat) {
@@ -242,9 +260,11 @@ export function PixelScreen({
       window.removeEventListener("keyup", onKey);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", cancelPointer);
+      gamepad.reset();
       game.dispose?.();
       perf.destroy();
       ambience.stop();
+      music.stop();
       setSoundPaused(false);
       gameRef.current = null;
     };
@@ -257,7 +277,8 @@ export function PixelScreen({
     if (!canvas || !game?.resize) return;
     const scale = Math.max(0.5, height / H);
     const nextW = Math.round(clamp(Math.floor(width / scale), MIN_W, MAX_W));
-    if (nextW === canvas.width) return;
+    if (nextW === gameWRef.current) return;
+    gameWRef.current = nextW;
     setGameW(nextW);
     game.resize(nextW, H);
     game.render();
@@ -266,7 +287,8 @@ export function PixelScreen({
   const toGame = (e: React.PointerEvent): [number, number] => {
     const canvas = canvasRef.current!;
     const r = canvas.getBoundingClientRect();
-    return [((e.clientX - r.left) / r.width) * canvas.width, ((e.clientY - r.top) / r.height) * H];
+    // Game pixels, not canvas pixels: at Double/Full resolution the canvas holds 2× or 4× as many.
+    return [((e.clientX - r.left) / r.width) * gameWRef.current, ((e.clientY - r.top) / r.height) * H];
   };
 
   return (
@@ -277,6 +299,7 @@ export function PixelScreen({
         if (e.button !== 0) return;
         e.preventDefault();
         if (pausedRef.current) return resumeRef.current?.();
+        gameRef.current?.setController?.(false);
         gameRef.current?.down(...toGame(e));
       }}
       onPointerMove={(e) => {

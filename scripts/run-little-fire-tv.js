@@ -1,0 +1,108 @@
+#!/usr/bin/env node
+"use strict";
+
+/**
+ * Build and launch the standalone macOS Apple TV / GameController prototype for
+ * A Little Fire. Reuses the shared Metal + RT + MetalFX + JSC engine directly
+ * from `mobile/modules/native-arcade/ios/` and adds `GCController` support.
+ *
+ * Usage:
+ *   node scripts/run-little-fire-tv.js               # build (if needed) and launch
+ *   node scripts/run-little-fire-tv.js --build-only  # compile only
+ *   node scripts/run-little-fire-tv.js --force       # force recompile
+ *   node scripts/run-little-fire-tv.js -- --no-rt    # pass args to the game (A12-style low path)
+ */
+
+const { execFileSync, spawn } = require("child_process");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+
+const ROOT = path.resolve(__dirname, "..");
+
+if (process.platform !== "darwin") {
+  console.error("[little-fire-tv] macOS is required to run the native Metal prototype.");
+  process.exit(1);
+}
+
+const args = new Set(process.argv.slice(2));
+// Anything after `--` goes to the game, e.g. `-- --no-rt` (A12-style low path) or `-- --perf-log`.
+const dashDash = process.argv.indexOf("--");
+const gameArgs = dashDash >= 0 ? process.argv.slice(dashDash + 1) : [];
+const buildOnly = args.has("--build-only");
+const force = args.has("--force");
+
+const GAME_JS = path.join(ROOT, "mobile/modules/native-arcade/ios/NativeGame.js");
+const SWIFT_SOURCES = [
+  path.join(ROOT, "mobile/modules/native-arcade/ios/NativeRayScene.swift"),
+  path.join(ROOT, "mobile/modules/native-arcade/ios/NativeGPUTimers.swift"),
+  path.join(ROOT, "mobile/modules/native-arcade/ios/NativeGameScript.swift"),
+  path.join(ROOT, "mobile/modules/native-arcade/ios/NativeGameView.swift"),
+  path.join(ROOT, "prototypes/little-fire-tv/GameControllerDriver.swift"),
+  path.join(ROOT, "prototypes/little-fire-tv/SaveStore.swift"),
+  path.join(ROOT, "prototypes/little-fire-tv/SoundEngine.swift"),
+  path.join(ROOT, "prototypes/little-fire-tv/PerfOverlay.swift"),
+  path.join(ROOT, "prototypes/little-fire-tv/main.swift"),
+];
+
+const OUT_BIN = path.join(os.tmpdir(), "cairn-little-fire-tv-prototype");
+
+function newestMtime(files) {
+  let max = 0;
+  for (const f of files) {
+    const t = fs.statSync(f).mtimeMs;
+    if (t > max) max = t;
+  }
+  return max;
+}
+
+// 1. Ensure NativeGame.js bundle and pre-baked Nordic AudioAssets are up to date.
+execFileSync(process.execPath, [path.join(ROOT, "mobile/scripts/gen-native-arcade.js")], {
+  stdio: "inherit",
+});
+execFileSync(process.execPath, [path.join(ROOT, "scripts/bake-little-fire-audio.mjs")], {
+  stdio: "inherit",
+});
+
+// 2. Compile the standalone Swift prototype if out of date.
+const needBuild = force || !fs.existsSync(OUT_BIN) || fs.statSync(OUT_BIN).mtimeMs < newestMtime([...SWIFT_SOURCES, __filename]);
+if (needBuild) {
+  const sdk = execFileSync("xcrun", ["--sdk", "macosx", "--show-sdk-path"], { encoding: "utf8" }).trim();
+  const swiftArch = process.arch === "x64" ? "x86_64" : "arm64";
+  const target = `${swiftArch}-apple-macosx14.0`;
+  const moduleCache = path.join(os.tmpdir(), "cairn-swift-module-cache");
+  fs.mkdirSync(moduleCache, { recursive: true });
+
+  console.log(`[little-fire-tv] compiling macOS Metal prototype (${target})...`);
+  execFileSync(
+    "swiftc",
+    [
+      "-O",
+      "-module-name", "LittleFireTVPrototype",
+      "-sdk", sdk,
+      "-target", target,
+      "-module-cache-path", moduleCache,
+      "-framework", "AppKit",
+      "-framework", "AVFoundation",
+      "-framework", "Foundation",
+      "-framework", "GameController",
+      "-framework", "JavaScriptCore",
+      "-framework", "Metal",
+      "-framework", "MetalFX",
+      "-framework", "QuartzCore",
+      "-o", OUT_BIN,
+      ...SWIFT_SOURCES,
+    ],
+    { stdio: "inherit" },
+  );
+  console.log(`[little-fire-tv] built ${OUT_BIN}`);
+} else {
+  console.log(`[little-fire-tv] up to date (${OUT_BIN})`);
+}
+
+if (buildOnly) process.exit(0);
+
+const AUDIO_DIR = path.join(ROOT, "prototypes/little-fire-tv/AudioAssets");
+console.log("[little-fire-tv] launching...");
+const child = spawn(OUT_BIN, ["--script", GAME_JS, "--audio-dir", AUDIO_DIR, ...gameArgs], { stdio: "inherit" });
+child.on("exit", (code) => process.exit(code ?? 0));

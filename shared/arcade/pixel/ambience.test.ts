@@ -9,7 +9,9 @@ describe("ambience", () => {
       expect(a.length).toBe(2 * RATE);
       let peak = 0;
       for (const v of a) peak = Math.max(peak, Math.abs(v));
-      expect(peak).toBeGreaterThan(0.5);
+      // Loudness-normalised (BED_REFERENCE_LUFS), so the peak varies by layer but stays under −1 dBFS.
+      expect(peak).toBeGreaterThan(0.05);
+      expect(peak).toBeLessThanOrEqual(0.9);
       expect(peak).toBeLessThanOrEqual(1.0001);
       // Wrapping last sample to first is no bigger a jump than a typical step.
       let step = 0;

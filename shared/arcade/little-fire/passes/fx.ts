@@ -20,7 +20,7 @@ import { PROP_RADIUS } from "./shared";
 export type FxFrame = Pick<FrameCtx,
   | "cam" | "circle" | "clearings" | "cozyBlend" | "cx" | "cy" | "decals" | "detailFocus" | "fb" | "fireflies"
   | "fog" | "heightFn" | "lastWakeSteps" | "line" | "pitBaseZ" | "px" | "rect" | "sim" | "splatTick"
-  | "toScreen2D" | "weather" | "wxLights">;
+  | "toScreen2D" | "viewScale" | "weather" | "wxLights">;
 
 /**
  * 3D voxel-block flames (shared `drawVoxelFlame`) drawn inside `fb` with
@@ -54,7 +54,7 @@ export function forFires(f: FxFrame, fn: (wx: number, wy: number, wz: number, si
   const df = f.detailFocus();
   const cx = df.x;
   const cy = df.y;
-  const fireR = cozy ? (f.fb.gpuOnly ? 820 : 540) : (f.fb.gpuOnly ? 500 : PROP_RADIUS);
+  const fireR = (cozy ? (f.fb.gpuOnly ? 820 : 540) : (f.fb.gpuOnly ? 500 : PROP_RADIUS)) * f.viewScale;
   const propR2 = fireR * fireR;
   if (s.village && s.villageStage === "burning") {
     const v = s.village, z = f.heightFn(v.x, v.y);
@@ -121,7 +121,7 @@ export function drawBlobShadows(f: FxFrame): void {
   const splatRes = f.splatTick.tick(s.t, s.worldVersion);
   if (splatRes.reset) f.decals.clear();
   else if (splatRes.steps > 0) f.decals.step(splatRes.steps);
-  f.decals.draw(f.fb, cam, f.heightFn, cx, cy, f.fb.gpuOnly ? 460 : PROP_RADIUS);
+  f.decals.draw(f.fb, cam, f.heightFn, cx, cy, (f.fb.gpuOnly ? 460 : PROP_RADIUS) * f.viewScale);
   // Shadow fans are dark paint: bypass the rig so they never get lit.
   const rig = f.fb.lights;
   // Real shadow maps (sun by day, moon by night, campfire atlas) replace
@@ -134,7 +134,7 @@ export function drawBlobShadows(f: FxFrame): void {
   const cast = (wx: number, wy: number, rad: number) => {
     castGroundShadow(f.fb, cam, wx, wy, rad, f.heightFn, shX, shY, { fires, fireShadowK });
   };
-  const propR2 = PROP_RADIUS * PROP_RADIUS;
+  const propR2 = (PROP_RADIUS * f.viewScale) ** 2;
   cast(s.fire.x, s.fire.y, 10);
   cast(s.tent.x, s.tent.y, 14);
   for (const n of s.npcs) {

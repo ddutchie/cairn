@@ -68,6 +68,20 @@ describe("cave relics", () => {
     }
   });
 
+  it("are chosen at the chest with a controller: Up/Down to focus, A to take, never on the press that was held", () => {
+    const sim = atChest();
+    const offered = sim.chestOffer;
+    // An attack held as the cards come up doesn't take the first one.
+    sim.setKey("Space", true);
+    expect(sim.relics).toHaveLength(0);
+    sim.setKey("Space", false);
+    sim.setKey("ArrowDown", true);
+    sim.setKey("ArrowDown", false);
+    expect(sim.caveRewardFocus).toBe(1);
+    sim.setKey("Space", true);
+    expect(sim.relics).toEqual([{ id: offered[1], level: 1 }]);
+  });
+
   it("are chosen at the chest, and with three carried, one is given up or the new one left", () => {
     const sim = atChest();
     const offered = sim.chestOffer;

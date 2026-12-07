@@ -26,7 +26,7 @@ function drawTerrain(f: FrameCtx): void {
   drawTerrainAndRiver(f);
   drawCaveEntrances(f);
   drawHorizonMountains(f);
-  f.prints.draw(f.fb, f.cam, f.heightFn, f.cx, f.cy, DECOR_RADIUS);
+  f.prints.draw(f.fb, f.cam, f.heightFn, f.cx, f.cy, DECOR_RADIUS * f.viewScale);
   for (const b of f.sim.bridges) drawBridge(f, f.cam, b);
   drawFences(f, f.cam, f.cx, f.cy, f.cz);
 }

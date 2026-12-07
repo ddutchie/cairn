@@ -136,7 +136,7 @@ export class StorySystem {
         ? s.startCutaway("cavern", entrance.x, entrance.y, entrance.z + 9, { card })
         : false;
     if (!filmed) this.openStoryCard(card);
-    s.events.push("sting-cave");
+    s.events.push("sting-act");
   }
 
   /** Dawn in Valhalla: the card on the first morning, then three oaths each dawn. */
@@ -152,7 +152,7 @@ export class StorySystem {
         guardianSlain: !!s.guardian?.defeated,
       });
       if (!showCutaway || !s.startCutaway("dawn", s.fire.x, s.fire.y, s.surfaceZ(s.fire.x, s.fire.y) + 10, { card })) this.openStoryCard(card);
-      s.events.push("sting-cave");
+      s.events.push("sting-victory");
       s.valhallaAfterCard = true;
       return;
     }
@@ -166,7 +166,7 @@ export class StorySystem {
       lines: ["THE LONG WINTER BREAKS. THE CINDER TRIAL IS WON, AND THE CLASS MASTERED. YOU ARE THE KEEPER NOW."],
       costs: ["THE FIRE BURNS ON, AND THE DARK KEEPS COMING", "EACH DAWN, SWEAR AN OATH FOR MORE SCORE", "A TITAN EVERY THIRD NIGHT"],
     });
-    this.ctx.events.push("sting-cave");
+    this.ctx.events.push("sting-valhalla");
     this.ctx.oathsAfterCard = true;
   }
 }

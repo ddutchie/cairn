@@ -1219,7 +1219,7 @@ export class AnglerSim {
           this.events.push("spot");
           return true;
         }
-        if (code === "KeyN" || code === "Tab" || code === "BracketRight") {
+        if (code === "KeyN" || (code === "Tab" || code === "TabPrev") || code === "BracketRight") {
           if (this.state === "lost" || this.state === "cast") return true;
           this.nextSpot();
           this.setState("aim");

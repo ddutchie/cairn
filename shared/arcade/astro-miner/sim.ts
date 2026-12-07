@@ -1351,7 +1351,7 @@ export class AstroMinerSim {
       this.events.push("select");
       return true;
     }
-    if (code === "KeyC" || code === "Tab") {
+    if (code === "KeyC" || (code === "Tab" || code === "TabPrev")) {
       this.showShip = !this.showShip;
       if (this.showShip) {
         this.showMap = false;

@@ -47,6 +47,15 @@ export interface ArcadeFx {
   quality: QualityTier;
   /** Performance overlay: an FPS tab on the left edge that opens a panel. */
   perfOverlay: boolean;
+  /** Native GPU passes switched off for inspection (perf HUD rows; native hosts only). */
+  passesOff: readonly string[];
+  /** Native debug inset: one buffer drawn small over the full frame ("off", "gi", "ao", "bloom", "fog", "scene"). */
+  inset: string;
+  /**
+   * Native Mac prototype: which Apple TV to look and run like ("custom" keeps every graphics
+   * row; "a12", "a15", "a19" pick quality, resolution and ray tracing as that box does).
+   */
+  device: string;
   /** Whether the overlay's panel was left open. */
   perfOpen: boolean;
   /** Isolated GPU pipeline pass shown instead of the final composite (debug). */
@@ -77,6 +86,8 @@ export interface ArcadeFx {
   sfxVolume: VolumeLevel;
   /** Background volume (fire, wind, water, night and cave beds). */
   ambienceVolume: VolumeLevel;
+  /** Music volume (adaptive Nordic soundtrack). */
+  musicVolume: VolumeLevel;
 }
 
 /** The Debug menus' overlay switches. */
@@ -137,7 +148,7 @@ export function debug3dLabel(v: Debug3dView): string {
 
 export const QUALITY_TIERS: readonly QualityTier[] = ["low", "balanced", "high"] as const;
 
-export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, res3d: "game", upscale: false, quality: "high", perfOverlay: false, perfOpen: false, debug3d: "off", acoustics: false, colliders: false, debugPaths: false, debugAi: false, debugSounds: false, debugLights: false, debugChunks: false, hearingMap: false, slowMotion: false, skipNight: 0, taa: true, sfxVolume: 1, ambienceVolume: 1 };
+export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, res3d: "game", upscale: false, quality: "high", perfOverlay: false, passesOff: [], inset: "off", device: "custom", perfOpen: false, debug3d: "off", acoustics: false, colliders: false, debugPaths: false, debugAi: false, debugSounds: false, debugLights: false, debugChunks: false, hearingMap: false, slowMotion: false, skipNight: 0, taa: true, sfxVolume: 1, ambienceVolume: 1, musicVolume: 1 };
 /**
  * Desktop (app and harness): supersampled edges by default, so captures come out clean. Phones keep
  * Crisp off for speed and smooth edges with Temporal AA instead (about a fifth of Crisp 4×'s cost).
@@ -201,6 +212,9 @@ export function parseArcadeFx(raw: unknown, defaults: ArcadeFx = DEFAULT_ARCADE_
     quality: o.quality === "low" || o.quality === "balanced" || o.quality === "high" ? o.quality : defaults.quality,
     // `showFps` and `profHud` were the two switches this replaced.
     perfOverlay: typeof o.perfOverlay === "boolean" ? o.perfOverlay : o.showFps === true || o.profHud === true,
+    inset: typeof o.inset === "string" ? o.inset : "off",
+    device: o.device === "a12" || o.device === "a15" || o.device === "a19" ? o.device : "custom",
+    passesOff: Array.isArray(o.passesOff) ? o.passesOff.filter((k): k is string => typeof k === "string") : [],
     perfOpen: typeof o.perfOpen === "boolean" ? o.perfOpen : o.profHud === true,
     acoustics: o.acoustics === true,
     colliders: o.colliders === true,
@@ -215,6 +229,7 @@ export function parseArcadeFx(raw: unknown, defaults: ArcadeFx = DEFAULT_ARCADE_
     taa: typeof o.taa === "boolean" ? o.taa : defaults.taa,
     sfxVolume: isVolume(o.sfxVolume) ? o.sfxVolume : defaults.sfxVolume,
     ambienceVolume: isVolume(o.ambienceVolume) ? o.ambienceVolume : defaults.ambienceVolume,
+    musicVolume: isVolume(o.musicVolume) ? o.musicVolume : defaults.musicVolume,
     debug3d: (DEBUG3D_VIEWS as readonly string[]).includes(o.debug3d as string) ? (o.debug3d as Debug3dView) : defaults.debug3d,
   };
 }

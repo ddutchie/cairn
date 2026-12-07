@@ -701,7 +701,7 @@ export class TideglassSim {
       this.events.push("log");
       return true;
     }
-    if (isDown && (code === "KeyL" || code === "Tab")) {
+    if (isDown && (code === "KeyL" || (code === "Tab" || code === "TabPrev"))) {
       this.toggle("showLog");
       return true;
     }

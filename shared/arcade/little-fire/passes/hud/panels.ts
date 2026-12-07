@@ -13,7 +13,7 @@ export { drawMap } from "./map-panel";
 export { drawCharacterSheet } from "./sheet-panel";
 
 export type PanelsFrame = Pick<FrameCtx,
-  | "H" | "W" | "band" | "bevelButton" | "bevelPanel" | "circle" | "line" | "pill" | "px" | "rect" | "sim"
+  | "H" | "W" | "band" | "bevelButton" | "bevelPanel" | "caveMapCache" | "circle" | "clip" | "fb" | "line" | "pill" | "px" | "rect" | "sim"
   | "strokeRect" | "text" | "textC" | "tickerText">;
 
 /** Compact bevelled readout chip shared by the Hero and Map panels. */
@@ -166,17 +166,23 @@ export function drawTitle(f: PanelsFrame): void {
 
   const sb = s.startButtonRect();
   const pointer = s.inputMode === "pointer";
+  const pad = s.controllerConnected;
+  const remote = s.controllerMode === "remote";
   const saved = s.savedRun;
+  const newRunFocused = s.titleFocus === "new-run";
   const startLabel = s.confirmNewRun ? "SURE?"
-    : saved ? "NEW RUN" : pointer ? "SPARK THE FIRE" : "TAP TO SPARK THE FIRE";
+    : saved ? "NEW RUN" : (pointer || pad) ? "SPARK THE FIRE" : "TAP TO SPARK THE FIRE";
+  if (newRunFocused) f.strokeRect(sb.x - 2, sb.y - 2, sb.w + 4, sb.h + 4, "#fff2a0");
   f.bevelButton(sb, startLabel, {
     shape: "chamfer",
     bg: s.confirmNewRun ? "#84263e" : saved ? "#3a2a22" : "#8c4418",
-    accent: s.confirmNewRun ? "#ff5e8a" : "#ffb347",
+    accent: s.confirmNewRun ? "#ff5e8a" : newRunFocused ? "#fff2a0" : "#ffb347",
     fg: "#fff2a0",
-    keyBadge: pointer && !saved ? "SPC" : null,
+    keyBadge: newRunFocused
+      ? (remote ? "OK" : pad ? "A" : pointer ? "ENT" : null)
+      : remote ? (saved ? null : "OK") : pad ? (saved ? "X" : "A") : pointer && !saved ? "SPC" : null,
     // With a saved run waiting, CONTINUE is the button that pulses.
-    pulse: !saved && ((s.t >> 4) & 1) === 1,
+    pulse: (!saved || newRunFocused) && ((s.t >> 4) & 1) === 1,
     depth: 3,
   });
 
@@ -186,15 +192,28 @@ export function drawTitle(f: PanelsFrame): void {
     // Pressed once, the run stands behind the title: the button now plays it.
     const verb = s.previewingSave ? "PLAY" : "CONTINUE";
     const full = `${verb} · DAY ${saved.day} · ${HERO_SPECS[saved.heroClass].name}`;
-    const label = textWidth(full) + (pointer ? 22 : 0) <= cb.w - 10 ? full : `${verb} · DAY ${saved.day}`;
+    const label = textWidth(full) + (pointer || pad ? 22 : 0) <= cb.w - 10 ? full : `${verb} · DAY ${saved.day}`;
     f.bevelButton(cb, label, {
       shape: "chamfer",
       bg: "#8c4418",
       accent: "#ffb347",
       fg: "#fff2a0",
-      keyBadge: pointer ? "ENT" : null,
-      pulse: ((s.t >> 4) & 1) === 1,
+      keyBadge: s.titleFocus === "class" ? (remote ? "OK" : pad ? "A" : pointer ? "ENT" : null) : null,
+      pulse: s.titleFocus === "class" && ((s.t >> 4) & 1) === 1,
       depth: 3,
+    });
+  }
+
+  // Top-right Graphics Settings pill (hidden on embedded iOS Expo builds which expose JS-side settings).
+  if (!s.hideGraphicsMenu) {
+    const gfxRect = s.settingsButtonRect();
+    const gfxFocused = s.titleFocus === "gfx";
+    const gfxLabel = remote ? "PLAY · GFX" : pad ? "MENU · GFX" : pointer ? "G · GFX" : "GFX";
+    if (gfxFocused) f.strokeRect(gfxRect.x - 2, gfxRect.y - 2, gfxRect.w + 4, gfxRect.h + 4, "#fff2a0");
+    f.pill(gfxRect, gfxLabel, {
+      active: gfxFocused,
+      border: gfxFocused ? "#fff2a0" : "#7d8fb3",
+      fg: gfxFocused ? "#fff2a0" : "#c7e4ff",
     });
   }
 
@@ -209,10 +228,12 @@ export function drawTitle(f: PanelsFrame): void {
     if (vt) {
       // Valhalla reached once: the toggle sits right, the best score left.
       if (s.best > 0) f.text(`BEST ${s.best}`, cards[0].x, noteY, "#c7d4e6");
+      const valFocused = s.titleFocus === "valhalla";
+      if (valFocused) f.strokeRect(vt.x - 2, vt.y - 2, vt.w + 4, vt.h + 4, "#fff2a0");
       // Red: Valhalla is the harder game.
       f.pill(vt, s.valhallaMode ? "VALHALLA · ON" : "VALHALLA · OFF", {
         active: s.valhallaMode, activeBg: "#a3243c", activeFg: "#ffe0e6", bg: "#3a1a22",
-        border: s.valhallaMode ? "#ff5e8a" : "#7a3a48",
+        border: valFocused ? "#fff2a0" : s.valhallaMode ? "#ff5e8a" : "#7a3a48",
       });
     } else if (s.best > 0) {
       f.textC(`BEST ${s.best}`, cx, noteY, "#c7d4e6");
@@ -239,7 +260,7 @@ export function drawGameOver(f: PanelsFrame): void {
 
   f.bevelButton(
     s.retryButtonRect(),
-    s.inputMode === "pointer" ? "RETRY" : "TAP TO RETRY",
-    { shape: "chamfer", bg: "#84263e", accent: "#ff5e8a", fg: "#ffffff", keyBadge: s.inputMode === "pointer" ? "SPC" : null, pulse: ((s.t >> 4) & 1) === 1, depth: 3 },
+    (s.inputMode === "pointer" || s.controllerConnected) ? "RETRY" : "TAP TO RETRY",
+    { shape: "chamfer", bg: "#84263e", accent: "#ff5e8a", fg: "#ffffff", keyBadge: s.controllerMode === "remote" ? "OK" : s.controllerConnected ? "A" : s.inputMode === "pointer" ? "SPC" : null, pulse: ((s.t >> 4) & 1) === 1, depth: 3 },
   );
 }

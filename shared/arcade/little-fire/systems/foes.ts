@@ -145,6 +145,7 @@ export class FoeSystem {
     if (e.hp <= 0) {
       this.ctx.foesSlain++;
       if (e.guardian) this.ctx.slayGuardian();
+      else if (e.isBoss || e.caveBoss) this.ctx.events.push("sting-victory");
       const kl = Math.hypot(kx, ky) || 1;
       if (e.nest) this.ctx.burst(e.x, e.y, e.z + 4, "#8a6a52", 18);
       else this.ctx.deaths.push({ id: e.id, kind: e.kind, kx: kx / kl, ky: ky / kl, boss: !!(e.isBoss || e.caveBoss || e.guardian) });

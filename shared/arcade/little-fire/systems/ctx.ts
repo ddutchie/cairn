@@ -143,6 +143,7 @@ export interface SimCtx {
   readonly projects: LittleFireSim["projects"];
   readonly zoneCenters: LittleFireSim["zoneCenters"];
   readonly villageHome: LittleFireSim["villageSystem"]["home"];
+  readonly villageStage: LittleFireSim["villageStage"];
   readonly villageRaidBearing: LittleFireSim["villageSystem"]["raidBearing"];
   readonly climbingGuardian: LittleFireSim["caveMode"]["climbingGuardian"];
   readonly slayGuardian: LittleFireSim["caveMode"]["slayGuardian"];
@@ -188,4 +189,5 @@ export interface SimCtx {
   readonly stepCaveBoss: LittleFireSim["caveMode"]["stepCaveBoss"];
   readonly stepFoeShots: LittleFireSim["projectileSystem"]["stepFoeShots"];
   readonly taskPool: LittleFireSim["taskPool"];
+  readonly afterlife: LittleFireSim["afterlife"];
 }

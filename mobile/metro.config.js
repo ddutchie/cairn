@@ -36,6 +36,13 @@ try {
   console.warn(`[metro] gen-gpu-arcade failed, using the checked-in arcade bundle: ${e.message}`);
 }
 
+// A Little Fire's baked music for the iOS host (see the script); music is simply off when it fails.
+try {
+  require("child_process").execFileSync(process.execPath, [path.join(__dirname, "scripts", "gen-arcade-music.js")], { stdio: "inherit" });
+} catch (e) {
+  console.warn(`[metro] gen-arcade-music failed, music off: ${e.message}`);
+}
+
 const config = getDefaultConfig(projectRoot);
 
 // Watch the repo root so edits to ../shared hot-reload the app.

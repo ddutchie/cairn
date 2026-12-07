@@ -7,7 +7,9 @@ import { GamePauseContext } from "@/components/game-pause";
 import { NativePerfOverlay } from "@/components/NativePerfOverlay";
 import { RunResultsCard } from "@/components/RunResultsCard";
 import { getMeta, setMeta } from "@/db";
-import { playArcadeImpactEcho, playArcadeSound, releaseArcadeSounds, updateArcadeAmbience } from "@/games/pixel/arcade-audio";
+import { isArcadeMuted, playArcadeImpactEcho, playArcadeSound, releaseArcadeSounds, updateArcadeAmbience } from "@/games/pixel/arcade-audio";
+import { isMusicStinger, SUPERSEDED_BY_STINGER } from "@cairn/shared/arcade/little-fire/systems/music";
+import { playArcadeStinger, releaseArcadeMusic, setArcadeMusic, stepArcadeMusic } from "@/games/pixel/arcade-music";
 import { hudFromInsets } from "@/games/pixel/hud";
 import { useModalOpenHaptic } from "@/haptics";
 import { useCornerSafeInsets } from "@/lib/use-corner-safe-insets";
@@ -130,6 +132,7 @@ function WebHost({
     clearWakeTimer();
     ambience.current = undefined;
     releaseArcadeSounds();
+    releaseArcadeMusic();
     setResults(null);
     setWebKey((key) => key + 1);
   }, [clearWakeTimer]);
@@ -188,9 +191,13 @@ function WebHost({
     if (effectivePaused) {
       ambience.current = undefined;
       releaseArcadeSounds();
+      releaseArcadeMusic();
       return;
     }
-    const timer = setInterval(() => updateArcadeAmbience(ambience.current), 60);
+    const timer = setInterval(() => {
+      updateArcadeAmbience(ambience.current);
+      stepArcadeMusic(isArcadeMuted());
+    }, 60);
     return () => clearInterval(timer);
   }, [effectivePaused, sendCmd]);
 
@@ -244,7 +251,7 @@ function WebHost({
     else terminated.current = true;
   };
 
-  useEffect(() => () => releaseArcadeSounds(), []);
+  useEffect(() => () => { releaseArcadeSounds(); releaseArcadeMusic(); }, []);
 
   const emitRef = useRef(onEvent);
   useEffect(() => {
@@ -274,9 +281,11 @@ function WebHost({
     } else if (msg.type === "soundCues") {
       if (!effectivePaused) for (const cue of msg.list) playArcadeSound(cue.event, undefined, cue.gain, cue.pan, cue.muffle);
     } else if (msg.type === "events") {
+      // A stinger carries the moment: the short cue it replaces stays quiet.
+      const stung = !effectivePaused && !isArcadeMuted() && msg.list.some(e => isMusicStinger(e) && playArcadeStinger(e));
       for (const e of msg.list) {
         emitRef.current(e);
-        if (!effectivePaused) playArcadeSound(e, msg.reflection);
+        if (!effectivePaused && !(stung && SUPERSEDED_BY_STINGER.has(e))) playArcadeSound(e, msg.reflection);
       }
     } else if (msg.type === "best") {
       if (Number.isFinite(msg.best) && msg.best > loadBest(bestKey)) {
@@ -297,6 +306,8 @@ function WebHost({
       );
     } else if (msg.type === "ambience") {
       ambience.current = effectivePaused ? undefined : msg.ambience;
+    } else if (msg.type === "music") {
+      setArcadeMusic(effectivePaused ? undefined : msg.music);
     }
   };
 

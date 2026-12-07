@@ -17,10 +17,16 @@ import { grassTemplate } from "../../../../shared/arcade/gpu/shaders/grass";
 import { volSteps } from "../../../../shared/arcade/gpu/shaders/vol";
 import { STBN_RG_B64, STBN_SIZE, STBN_SLICES } from "../../../../shared/arcade/gpu/shaders/stbn";
 import { NO_HUD } from "../../../../shared/arcade/pixel/hud";
-import { arcadeFx, capCrisp, PHONE_MAX_CRISP, setArcadeFx } from "../../../../shared/arcade/pixel/fx-settings";
+import { arcadeFx, capCrisp, PHONE_MAX_CRISP, setArcadeFx, subscribeArcadeFx } from "../../../../shared/arcade/pixel/fx-settings";
+import { RATE, soundTakes } from "../../../../shared/arcade/pixel/sound";
+import { renderPcm } from "../../../../shared/arcade/pixel/synth";
+import { LAYER_GAIN, renderAmbienceLoop, renderAmbienceStereo } from "../../../../shared/arcade/pixel/ambience";
+import { renderMusicTrack, renderMusicStinger } from "../../../../shared/arcade/little-fire/music";
+import { MUSIC_RATE } from "../../../../shared/arcade/pixel/music-synth";
+import { MASTER_RENDER_GAIN } from "../../../../shared/arcade/pixel/mastering";
 import { createGameOutbox } from "../../../../shared/arcade/bridge";
 import { strongestReflection } from "../../../../shared/arcade/pixel/acoustics";
-import { caveBotStep } from "../../../../shared/arcade/little-fire/autopilot";
+import { benchStep, startBench, startNightBench } from "../../../../shared/arcade/little-fire/bench";
 import { setupNight8 } from "../../../../scripts/arcade-play/games";
 import { TERRAIN_WORKER_SOURCE } from "../../../../shared/arcade/little-fire/passes/terrain-worker-source";
 import { createTerrainBackground } from "../../../../shared/arcade/little-fire/passes/terrain-work";
@@ -69,60 +75,15 @@ const noop = () => {};
 // prototype's Night 8 fixture when nothing boots it.
 let sim, renderer, outbox;
 let paused = false;
-/**
- * `--bench-cave`: a scripted run for profiling. The hero walks from camp to the cavern mouth
- * ("walk"), goes in ("cave") and fights through with the cave bot for BENCH_CAVE_STEPS, then
- * "done". The hero can't die, so every run covers the same ground.
- */
+/** `--bench-cave`: the scripted profiling run (shared/arcade/little-fire/bench.ts). */
 let bench = null;
-const BENCH_WALK_STEPS = 60 * 40, BENCH_CAVE_STEPS = 60 * 90;
-function benchStep() {
-  // Nothing ends the run: the hero can't die and the fire can't go out.
-  sim.hero.hp = sim.hero.maxHp;
-  if (sim.fire) sim.fire.fuel = sim.fire.maxFuel;
-  bench.steps++;
-  if (bench.phase === "walk") {
-    const mouth = sim.caveEntrance;
-    if (!mouth) { bench.phase = "done"; return; }
-    // Straight at the mouth, sidestepping for a moment whenever something (a tree) holds the hero up.
-    if (bench.steps % 30 === 0) {
-      const moved = Math.hypot(sim.hero.x - (bench.lastX ?? 0), sim.hero.y - (bench.lastY ?? 0));
-      if (moved < 6 && bench.steps > 30) bench.sidestep = 45 * (bench.side = -(bench.side ?? 1));
-      bench.lastX = sim.hero.x;
-      bench.lastY = sim.hero.y;
-    }
-    const dx = mouth.x - sim.hero.x, dy = mouth.y - sim.hero.y, len = Math.hypot(dx, dy) || 1;
-    if (bench.sidestep) {
-      const k = Math.sign(bench.sidestep);
-      sim.moveTarget = { x: sim.hero.x - dy / len * 40 * k + dx / len * 10, y: sim.hero.y + dx / len * 40 * k + dy / len * 10 };
-      bench.sidestep -= k;
-    } else sim.moveTarget = { x: mouth.x, y: mouth.y };
-    if (Math.hypot(mouth.x - sim.hero.x, mouth.y - sim.hero.y) < 14 || bench.steps > BENCH_WALK_STEPS) {
-      if (bench.steps > BENCH_WALK_STEPS) bench.note = "walk timed out; placed at the mouth";
-      Object.assign(sim.hero, mouth);
-      sim.moveTarget = null;
-      // Walking up to the mouth can spend the day's visit before the bot steps in.
-      if (sim.caveMode) sim.caveMode.caveAttempted = false;
-      if (!sim.enterCave()) {
-        bench.note = `cave refused: state ${sim.state}, phase ${sim.phase}, attempted ${sim.caveMode?.caveAttempted}`;
-        bench.phase = "done";
-        return;
-      }
-      bench.phase = "cave";
-      bench.steps = 0;
-    }
-  } else if (bench.phase === "cave") {
-    if (!sim.cave || bench.steps > BENCH_CAVE_STEPS) { bench.phase = "done"; return; }
-    if (sim.caveChestOpen) sim.chooseCaveReward(0);
-    sim.storyCard = null;
-    caveBotStep(sim);
-  }
-}
 let probe;
 let hostHud = null;
 let lastW = 233, lastH = 320;
 /** Messages to the app (GameToHostMsg), when a host is listening. */
 const postHost = msg => { if (typeof nativeArcadePost === "function") nativeArcadePost(JSON.stringify(msg)); };
+/** Whether the game sits at its top level (title, nothing open), last told to the host. */
+let lastMenuRoot = false;
 const river = new Stream();
 const world = new Stream(), overlay = new Stream();
 // The shared framebuffer's per-object motion (fb.motionX/Y/Z, set by beginMotion
@@ -840,18 +801,24 @@ const backend = {
   makeImage: (w, h, pixels) => ({ w, h, pixels }),
   makeAtlas: model => ({ model, image: null, shadow: null })
 };
+let applyingHostFx = false;
+subscribeArcadeFx(() => {
+  if (!applyingHostFx) postHost({ type: "fx", fx: arcadeFx() });
+});
+
 function bootGame(boot) {
   if (boot) {
-    setArcadeFx(capCrisp(boot.fx, PHONE_MAX_CRISP));
+    applyingHostFx = true;
+    try { setArcadeFx(capCrisp(boot.fx ?? {}, PHONE_MAX_CRISP)); } finally { applyingHostFx = false; }
     lastW = boot.width;
     lastH = boot.height;
     hostHud = boot.hud;
     surface.W = boot.width;
     surface.H = boot.height;
     const spec = { width: boot.width, height: boot.height, hud: boot.hud, inputMode: boot.inputMode ?? "touch",
-      best: boot.best, projects: boot.data.projects };
+      best: boot.best, projects: boot.data?.projects };
     if (boot.id === "little-fire") {
-      sim = new LittleFireSim({ ...spec, save: boot.save });
+      sim = new LittleFireSim({ ...spec, save: boot.save, standalone: Boolean(boot.standalone), controller: boot.controller ?? false });
       renderer = new LittleFireRenderer(backend, sim);
     } else if (boot.id === "powder-run") {
       sim = new PowderRunSim(spec);
@@ -922,7 +889,10 @@ globalThis.nativeGame = {
       }
     } else if (msg.type === "wake") probe = msg.probe;
     else if (msg.type === "calm") sim.calm = msg.calm;
-    else if (msg.type === "fx") setArcadeFx(capCrisp(msg.fx, PHONE_MAX_CRISP));
+    else if (msg.type === "fx") {
+      applyingHostFx = true;
+      try { setArcadeFx(capCrisp(msg.fx, PHONE_MAX_CRISP)); } finally { applyingHostFx = false; }
+    }
   },
   touch(kind, id, x, y) {
     if (kind === "cancel") return cancelInput();
@@ -1022,15 +992,61 @@ globalThis.nativeGame = {
   move(x, y, dx = 0, dy = 0) { sim.move(x, y, dx, dy); },
   up() { sim.up(); },
   key(code, down) { if (!paused) sim.setKey?.(code, down); },
+  stick(x, y) { if (!paused) sim.setStick?.(x, y); },
+  setController(mode) { sim?.setControllerConnected?.(mode); },
+  /** Render one SFX event to mono Float32 PCM at `RATE` Hz for native AVAudioEngine playback. */
+  renderSfx(event) {
+    const takes = soundTakes(event);
+    if (!takes.length) return null;
+    return { rate: RATE, pcm: renderPcm(takes[0], MASTER_RENDER_GAIN, RATE) };
+  },
+  /** Render one looping ambience bed to mono Float32 PCM at `RATE` Hz for native AVAudioEngine playback,
+   *  with its mix level (`LAYER_GAIN`) baked in, so the native player's volume is the game's 0–1 level. */
+  renderAmbience(layer) {
+    const pcm = renderAmbienceLoop(layer);
+    const gain = LAYER_GAIN[layer] ?? 1;
+    for (let i = 0; i < pcm.length; i++) pcm[i] *= gain;
+    return { rate: RATE, pcm };
+  },
+  /** Render one looping stereo ambience bed (interleaved L/R Float32 PCM) with `LAYER_GAIN` baked in. */
+  renderAmbienceStereo(layer) {
+    const { left, right, rate } = renderAmbienceStereo(layer, undefined, RATE);
+    const gain = LAYER_GAIN[layer] ?? 1;
+    const pcm = new Float32Array(left.length * 2);
+    for (let i = 0; i < left.length; i++) {
+      pcm[i * 2] = left[i] * gain;
+      pcm[i * 2 + 1] = right[i] * gain;
+    }
+    return { rate, pcm };
+  },
+  /** Render one seamless stereo looping Nordic music track (interleaved L/R Float32 PCM at 22.05 kHz,
+   *  dry — native AVAudioEngine applies hardware AVAudioUnitReverb so jitless tvOS renders ~10× faster). */
+  renderMusic(trackId) {
+    const { left, right, rate } = renderMusicTrack(trackId, RATE, false);
+    const pcm = new Float32Array(left.length * 2);
+    for (let i = 0; i < left.length; i++) {
+      pcm[i * 2] = left[i];
+      pcm[i * 2 + 1] = right[i];
+    }
+    return { rate, pcm };
+  },
+  /** Render one stereo Nordic musical stinger (interleaved L/R Float32 PCM at 44.1 kHz). */
+  renderStinger(stingerId) {
+    const { left, right, rate } = renderMusicStinger(stingerId, MUSIC_RATE);
+    const pcm = new Float32Array(left.length * 2);
+    for (let i = 0; i < left.length; i++) {
+      pcm[i * 2] = left[i];
+      pcm[i * 2 + 1] = right[i];
+    }
+    return { rate, pcm };
+  },
   setDaylight() { sim.setPhase("day"); },
   startBench() {
-    // Fixtures skip the start screen, which came after them.
-    if (sim.state === "title") sim.startGame("melee");
-    sim.setPhase("day");
-    sim.discoverCave();
-    // The fixture's day may already have spent its cavern visit.
-    if (sim.caveMode) sim.caveMode.caveAttempted = false;
-    bench = { phase: "walk", steps: 0, botMs: 0 };
+    bench = startBench(sim);
+  },
+  /** `--bench-night N`: night N from dusk to dawn, played by the autopilot. */
+  startNightBench(day) {
+    bench = startNightBench(sim, day);
   },
   /** Prototype fixture (`--cave`): straight into the cavern from its mouth, by day. */
   setCave(wade) {
@@ -1113,8 +1129,10 @@ globalThis.nativeGame = {
       for (let i = 0; i < steps; i++) {
         if (bench && bench.phase !== "done") {
           const b0 = performance.now();
-          benchStep();
-          bench.botMs += performance.now() - b0;
+          const entered = bench.enterMs;
+          benchStep(sim, bench);
+          // Cave generation is the game's cost (every player pays it), not the bot's.
+          bench.botMs += performance.now() - b0 - (bench.enterMs - entered);
         }
         sim.step();
       }
@@ -1160,6 +1178,12 @@ globalThis.nativeGame = {
     const drawMs = performance.now() - drawStart;
     outbox.afterDraw(arcadeFx(), paused);
     outbox.ambience(performance.now(), paused);
+    // At the top of the title screen the Apple TV's Menu button belongs to the system (Home).
+    const menuRoot = sim.state === "title" && !sim.showSettings && !sim.confirmNewRun && (sim.titleFocus ?? "class") === "class";
+    if (menuRoot !== lastMenuRoot) {
+      lastMenuRoot = menuRoot;
+      postHost({ type: "menuRoot", root: menuRoot });
+    }
     if (probe !== undefined) {
       postHost({ type: "frame", probe });
       probe = undefined;
@@ -1219,7 +1243,9 @@ globalThis.nativeGame = {
       bloomWide: fb.bloomWide ?? 0,
       drawMs, packMs: performance.now() - packStart, newMeshCount: newMeshes.length,
       outboxMs, preSimMs: simStart - frameStart, totalMs: performance.now() - frameStart, simLoopMs, steps,
-      bench: bench?.phase ?? null, benchNote: bench?.note ?? null, benchBotMs,
+      bench: bench?.phase ?? null, benchNote: bench ? [bench.note, bench.enterMs ? `cave generated in ${bench.enterMs.toFixed(0)} ms` : null,
+        bench.region ? `reached ${bench.region}${bench.bossSeen ? " (guardian fought)" : ""}` : null, bench.replans ? `${bench.replans} walk replans` : null]
+        .filter(Boolean).join("; ") || null : null, benchBotMs,
       focus: fb.focus && !fb.customBackdrop ? [fb.focus.dist, fb.focus.amount] : null, billboards: billboards.view(), foam: fb.waterFoam, gi: post?.gi ?? fb.giGain ?? 1,
       // Where the GI probe grid centres: the hero, in games that have one.
       acoustic, hearing,

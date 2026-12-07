@@ -21,7 +21,7 @@ import { DECOR_RADIUS, dropHop, treeWind } from "./shared";
 export type PropsFrame = Pick<FrameCtx,
   | "bendOut" | "cam" | "cozyBlend" | "cx" | "cy" | "cz" | "dropBorn" | "fb" | "foregroundFade" | "gpuGrassBuf"
   | "gpuGrassCount" | "gpuGrassBalancedCount" | "gpuGrassKey" | "gpuGrassVer" | "ground" | "heightAt" | "liveDrop" | "logMesh" | "propR2"
-  | "afterlife" | "scatterCache" | "scatterWorld" | "sim" | "treeMesh" | "wake">;
+  | "afterlife" | "scatterCache" | "scatterWorld" | "sim" | "treeMesh" | "viewScale" | "wake">;
 
 /** Afterlife flames: a tree's crown burns; a landmark stone has a few flames on top. */
 const TREE_FLAMES: MeshFlameOpts = { count: 6, size: 0.42, sway: true };
@@ -355,8 +355,8 @@ export function drawGrass(f: PropsFrame): void {
 /** Set dressing (slice 24): graves, bones, webs, fences, carts, wells, signposts, cairns, statues and grass, by zone. Grass and webs sway. */
 export function drawDecor(f: PropsFrame): void {
   const fb = f.fb;
-  const decorR = fb.gpuOnly ? 360 + 140 * clamp((f.cozyBlend - 0.05) / 0.70, 0, 1)
-    : f.cozyBlend > 0.05 ? 320 : DECOR_RADIUS;
+  const decorR = (fb.gpuOnly ? 360 + 140 * clamp((f.cozyBlend - 0.05) / 0.70, 0, 1)
+    : f.cozyBlend > 0.05 ? 320 : DECOR_RADIUS) * f.viewScale;
   drawDecorList(f, f.sim.decor, decorR);
 }
 
@@ -384,7 +384,7 @@ function undergrowthOf(s: LittleFireSim): DecorProp[] {
 export function drawUndergrowth(f: PropsFrame): void {
   const s = f.sim, fb = f.fb;
   if (s.cave || s.state === "title") return;
-  const r = f.cozyBlend > 0.05 ? (fb.gpuOnly ? 400 : 260) : (fb.gpuOnly ? 280 : DECOR_RADIUS * 0.8);
+  const r = (f.cozyBlend > 0.05 ? (fb.gpuOnly ? 400 : 260) : (fb.gpuOnly ? 280 : DECOR_RADIUS * 0.8)) * f.viewScale;
   drawDecorList(f, undergrowthOf(s), r);
 }
 

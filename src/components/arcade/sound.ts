@@ -12,12 +12,11 @@ import { muffleCutoff, reflectedWeapon, remainingEchoDelay, SPACES, type Acousti
 import { arcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import { CueGate, LoudnessBudget, MAX_VOICES, reverbSend, voiceToSteal } from "@cairn/shared/arcade/pixel/mix";
 import { cuePriority, pitchJitterFor, soundTakes, type Tone } from "@cairn/shared/arcade/pixel/sound";
+import { MASTER_RENDER_GAIN } from "@cairn/shared/arcade/pixel/mastering";
 import { renderImpulse, renderPcm } from "@cairn/shared/arcade/pixel/synth";
 import { storage } from "@/lib/storage";
 
 const MUTE_KEY = "arcadeMuted";
-/** Effects are written with peaks near 0.5; this sits them under the beds' headroom. */
-const LEVEL = 0.35;
 
 interface Room {
   input: ConvolverNode;
@@ -28,6 +27,7 @@ interface Graph {
   ac: AudioContext;
   sfx: GainNode;
   ambience: GainNode;
+  music: GainNode;
   rooms: Map<AcousticSpace, Room>;
   space: AcousticSpace;
 }
@@ -116,9 +116,11 @@ function build(): Graph | null {
   master.connect(out);
   const sfx = ac.createGain();
   const ambience = ac.createGain();
+  const music = ac.createGain();
   sfx.connect(master);
   ambience.connect(master);
-  graph = { ac, sfx, ambience, rooms: new Map(), space: "open" };
+  music.connect(master);
+  graph = { ac, sfx, ambience, music, rooms: new Map(), space: "open" };
   return graph;
 }
 
@@ -127,6 +129,7 @@ function syncBuses(g: Graph): void {
   const fx = arcadeFx();
   g.sfx.gain.setTargetAtTime(fx.sfxVolume, g.ac.currentTime, 0.03);
   g.ambience.gain.setTargetAtTime(fx.ambienceVolume, g.ac.currentTime, 0.03);
+  g.music.gain.setTargetAtTime(fx.musicVolume, g.ac.currentTime, 0.03);
 }
 
 /** The shared audio context (created on first use), or null where Web Audio is missing. */
@@ -142,10 +145,19 @@ export function ambienceBus(): AudioNode | null {
   return g.ambience;
 }
 
+/** Where music connects: the music bus, at the settings' volume. */
+export function musicBus(): AudioNode | null {
+  const g = build();
+  if (!g) return null;
+  syncBuses(g);
+  return g.music;
+}
+
 function bufferFor(ac: AudioContext, key: string, tones: Tone[]): AudioBuffer {
   let buf = buffers.get(key);
   if (!buf) {
-    const pcm = renderPcm(tones, 1, ac.sampleRate);
+    // Mastered level (mastering.ts): the same render gain every host uses, so effects and beds balance alike.
+    const pcm = renderPcm(tones, MASTER_RENDER_GAIN, ac.sampleRate);
     buf = ac.createBuffer(1, pcm.length, ac.sampleRate);
     buf.getChannelData(0).set(pcm);
     buffers.set(key, buf);
@@ -182,7 +194,7 @@ function start(g: Graph, buf: AudioBuffer, v: Voice): void {
   src.buffer = buf;
   src.playbackRate.value = v.rate ?? 1;
   const gain = ac.createGain();
-  gain.gain.value = v.gain * LEVEL;
+  gain.gain.value = v.gain;
   let head: AudioNode = src;
   if (v.muffle && v.muffle > 0.02) {
     const lp = ac.createBiquadFilter();
