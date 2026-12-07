@@ -233,3 +233,11 @@ Before writing a helper, look here. If the thing exists, use it; if it almost fi
 ## Project Management
 
 Track work in Cairn through the cairn MCP server; it sends its own workflow when you connect (`electron/mcp/instructions.ts`).
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->
