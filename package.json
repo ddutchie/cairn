@@ -151,7 +151,7 @@
     "@typescript/native": "npm:typescript@^7.0.2",
     "@vitejs/plugin-react": "^6.0.3",
     "@vitest/coverage-v8": "^5.0.5",
-    "@yao-pkg/pkg": "^6.19.0",
+    "@yao-pkg/pkg": "^6.26.3",
     "chokidar": "^6.0.0",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",

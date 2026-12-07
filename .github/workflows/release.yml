@@ -345,6 +345,9 @@ jobs:
           name: web-build
 
       - name: Build (Windows)
+        # bash stops at the first failing command; PowerShell (the Windows default) carried on
+        # past a failed MCP build and smoke test, so the installer could ship without cairn-mcp.exe.
+        shell: bash
         run: |
           npm run smoke-test
           node -e "const fs = require('fs'); ['darwin', 'linux'].forEach(p => fs.rmSync('node_modules/onnxruntime-node/bin/napi-v6/' + p, { recursive: true, force: true }))"
