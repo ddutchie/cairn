@@ -3678,11 +3678,9 @@ export class LittleFireSim implements RendererPort {
     if (this.keys.has("ArrowUp") || this.keys.has("KeyW")) my += 1;
     if (this.keys.has("ArrowDown") || this.keys.has("KeyS")) my -= 1;
 
-    let dragging = false;
+    // A controller stick moves like a drag: analog speed, no snapping to eight directions.
     if (mx === 0 && my === 0 && (this.stick.x !== 0 || this.stick.y !== 0)) {
-      mx = this.stick.x;
-      my = this.stick.y;
-      dragging = true;
+      return { mx: this.stick.x, my: this.stick.y, dragging: true };
     } else if (mx === 0 && my === 0 && this.dragOrigin && this.dragCurrent && this.dragMoved) {
       const dx = this.dragCurrent.x - this.dragOrigin.x;
       const dy = -(this.dragCurrent.y - this.dragOrigin.y);
