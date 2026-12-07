@@ -15,7 +15,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Button, FOCUS_RING } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PanelHeading } from "@/components/ui/panel";
-import { useOpenPerson } from "@/components/graph/peopleCanvasShared";
+import { FilterEmpty, useOpenPerson, usePeopleFilter } from "@/components/graph/peopleCanvasShared";
 import { cn } from "@/lib/utils";
 import { PeopleCanvasPage } from "./PeopleCanvasPage";
 import { AvatarStack, PersonAvatar } from "./PersonAvatar";
@@ -104,10 +104,17 @@ export function TeamsCanvas({ people, selectedTeam, onOpenTeam }: {
 }) {
   const open = useOpenPerson();
   const { teams, selectedPersonId } = useCairnStore(useShallow((s) => ({ teams: s.teams, selectedPersonId: s.selectedPersonId })));
-  const groups = useMemo(() => groupByTeam(people, teams), [people, teams]);
+  const filter = usePeopleFilter();
+  const groups = useMemo(() => {
+    const all = groupByTeam(people, teams);
+    return filter ? all.filter((g) => g.people.length > 0) : all;
+  }, [people, teams, filter]);
   const forest = useMemo(() => teamForest(groups), [groups]);
   const loose = groups.find((g) => g.key === NO_TEAM_KEY)?.people ?? [];
 
+  if (filter && people.length === 0) {
+    return <PeopleCanvasPage lede="Who works on what."><FilterEmpty filter={filter} /></PeopleCanvasPage>;
+  }
   if (people.length === 0 && teams.length === 0) {
     return <EmptyState icon={Users} title="No people yet" description="Add the people you work with and their teams show up here, or start a team first." action={<NewTeam onCreated={onOpenTeam} />} className="h-full" />;
   }
@@ -124,7 +131,7 @@ export function TeamsCanvas({ people, selectedTeam, onOpenTeam }: {
 
   return (
     <PeopleCanvasPage lede="Who works on what. Each team says what it owns and who leads it; open one to fill in the details or move people between teams.">
-      {forest.length === 0 && (
+      {forest.length === 0 && !filter && (
         <p role="status" className="mb-6 text-xs text-[var(--text-tertiary)]">
           Nobody has a team yet. Start one here, set a team on a person&apos;s page, or ask the assistant to sort people into teams.
         </p>

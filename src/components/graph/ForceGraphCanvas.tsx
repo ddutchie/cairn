@@ -48,6 +48,8 @@ export interface NodeLook {
   pin?: boolean;
   /** Draw a ring in this colour just outside the node (People "Bridges": someone's only route to others). */
   ring?: ThemeToken;
+  /** Fade this node, its label and its links (People view: outside the search or team filter). */
+  dim?: boolean;
 }
 
 /**
@@ -181,6 +183,7 @@ function buildScene(
     if (s.x == null || s.y == null || tg.x == null || tg.y == null) continue;
     const st = l.look ? { token: l.look.token, opacity: l.look.opacity, dash: !!l.look.dash } : sharedEdgeStyle(l.edgeType);
     let op = st.opacity;
+    if (s.look?.dim || tg.look?.dim) op *= 0.25;
     let w = l.look?.width ?? (l.edgeType === "wikilink" ? 1.6 : 1);
     if (l.edgeType === "semantic" && l.weight < 1) w = 0.5 + l.weight;
     if (sel) {
@@ -219,7 +222,7 @@ function buildScene(
       rp.arc(n.x, n.y, rr, 0, 2 * Math.PI);
     }
     if (n.id === sel) continue;
-    const dim = !!sel && connected != null && !connected.has(n.id);
+    const dim = !!n.look?.dim || (!!sel && connected != null && !connected.has(n.id));
     const fill = alpha(nodeColor(n), dim ? 0.22 : 0.92);
     let p = fillBatches.get(fill);
     if (!p) fillBatches.set(fill, (p = new Path2D()));
@@ -442,7 +445,7 @@ function ForceGraphCanvasImpl({
   const nodeFingerprint = useMemo(() => graph.nodes
     .map((n, i) => {
       const k = nodeLooks[i];
-      return `${n.id}:${n.type}:${n.projectId ?? ""}:${n.title}${k ? `:${k.token ?? ""}/${k.radius ?? ""}/${k.label ? 1 : 0}/${k.pin ? 1 : 0}/${k.ring ?? ""}` : ""}`;
+      return `${n.id}:${n.type}:${n.projectId ?? ""}:${n.title}${k ? `:${k.token ?? ""}/${k.radius ?? ""}/${k.label ? 1 : 0}/${k.pin ? 1 : 0}/${k.ring ?? ""}/${k.dim ? 1 : 0}` : ""}`;
     })
     .join(","), [graph.nodes, nodeLooks]);
   const edgeFingerprint = useMemo(() => visibleEdges
@@ -859,7 +862,7 @@ function ForceGraphCanvasImpl({
       const r = radiusOf(n);
       const col = nodeColor(n);
       const isSel = n.id === sel;
-      const dim = !isSel && !!sel && connected != null && !connected.has(n.id);
+      const dim = !isSel && (!!n.look?.dim || (!!sel && connected != null && !connected.has(n.id)));
       const g = ctx.createRadialGradient(n.x!, n.y!, r, n.x!, n.y!, r + 14);
       g.addColorStop(0, alpha(col, 0.35));
       g.addColorStop(1, alpha(col, 0));
@@ -897,7 +900,7 @@ function ForceGraphCanvasImpl({
       if (!showLabel) continue;
       const isProject = n.nodeType === "project";
       const isHighlight = isSel || isHov;
-      const dim = !!sel && connected != null && !connected.has(n.id);
+      const dim = !!n.look?.dim || (!!sel && connected != null && !connected.has(n.id));
       const r = radiusOf(n);
       const fontSize = (labelScreenPx(n.nodeType) * fs) / t.k;
       const maxLen = labelMaxLen(n.nodeType, isHighlight);

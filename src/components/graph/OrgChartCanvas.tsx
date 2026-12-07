@@ -22,7 +22,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Select } from "@/components/ui/select";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { CanvasEmptyState } from "./AnalyticsShared";
-import { useOpenPerson, usePeopleNetwork } from "./peopleCanvasShared";
+import { OpenPersonContext, useOpenPerson, usePeopleFilter, usePeopleNetwork } from "./peopleCanvasShared";
 import { ORG_CARD_H, ORG_CARD_W, elbowPath, layoutOrg, layoutTree } from "@/lib/people/layout";
 import { buildOrgChart, deriveLinks, findMe, pathTo } from "@/lib/people/network";
 import { RELATIONSHIP_LABELS } from "@/components/people/people-model";
@@ -68,6 +68,9 @@ export function OrgChartCanvas({ onOpenTeam }: { onOpenTeam?: (key: string) => v
   const teams = useCairnStore((s) => s.teams);
   const [mode, setMode] = useState<OrgMode>("people");
   const [highlight, setHighlight] = useState<string>("");
+  // In the People view the shared search and team bar does the highlighting.
+  const filter = usePeopleFilter();
+  const inPeopleView = React.useContext(OpenPersonContext) !== null;
   const [zoomIdx, setZoomIdx] = useState(3);
   const zoom = ZOOMS[zoomIdx];
   const step = useCallback((dir: 1 | -1) => setZoomIdx((i) => Math.max(0, Math.min(ZOOMS.length - 1, i + dir))), []);
@@ -116,7 +119,10 @@ export function OrgChartCanvas({ onOpenTeam }: { onOpenTeam?: (key: string) => v
   // A highlighted team that no longer has anyone on it stops dimming everyone.
   const hl = teamOptions.some((o) => o.value === highlight) ? highlight : "";
   const onHl = new Set(groups.find((g) => g.key === hl)?.people.map((p) => p.id) ?? []);
-  const dims = (personId: string | undefined) => !!hl && !onHl.has(personId ?? "");
+  const dims = (personId: string | undefined) => filter
+    ? !filter.matches.has(personId ?? "")
+    : !!hl && !onHl.has(personId ?? "");
+  const focused = !!filter || !!hl;
 
   const toolbar = (
     <div className="flex min-h-12 flex-wrap items-center gap-2 px-3 py-2 border-b border-[var(--border-subtle)]">
@@ -124,7 +130,7 @@ export function OrgChartCanvas({ onOpenTeam }: { onOpenTeam?: (key: string) => v
         ariaLabel="Org chart of" size="sm" value={mode} onChange={setMode}
         options={[{ value: "people", label: "Reporting line" }, { value: "teams", label: "Teams" }]}
       />
-      {mode === "people" && teamOptions.length > 0 && (
+      {mode === "people" && !inPeopleView && teamOptions.length > 0 && (
         <Select<string>
           ariaLabel="Highlight a team" value={highlight} onChange={setHighlight}
           options={[{ value: "", label: "All teams" }, ...teamOptions]}
@@ -246,7 +252,7 @@ export function OrgChartCanvas({ onOpenTeam }: { onOpenTeam?: (key: string) => v
                   FOCUS_RING,
                   isMe ? "border-[var(--accent)] bg-[var(--accent-dim)]" : myLine.has(id) ? "border-[color-mix(in_srgb,var(--accent)_55%,var(--border))] bg-[var(--surface-2)]" : "border-[var(--border-subtle)] bg-[var(--surface-2)]",
                   dims(p.id) && "opacity-35",
-                  !!hl && !dims(p.id) && !isMe && "border-[var(--text-secondary)]",
+                  focused && !dims(p.id) && !isMe && "border-[var(--text-secondary)]",
                 )}
               >
                 <PersonAvatar name={p.name} isMe={isMe} size="md" />

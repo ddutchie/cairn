@@ -114,7 +114,7 @@ describe("PeopleView", () => {
     expect(useCairnStore.getState().selectedPersonId).toBeNull();
   });
 
-  it("switches to the team and time zone pictures, and hides the list controls there", () => {
+  it("switches to the team and time zone pictures, with the shared search bar on them", () => {
     useCairnStore.setState({
       people: [
         person("me", "Me", [], { isMe: true, timezone: "Europe/London" }),
@@ -126,12 +126,34 @@ describe("PeopleView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Teams" }));
     const card = screen.getByRole("button", { name: /^Platform/ });
     expect(within(card).getByRole("img", { name: "Ada Report, Elisa Boss" })).toBeInTheDocument();
-    expect(screen.queryByRole("textbox", { name: "Search people" })).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Search people" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Time zones" }));
     expect(within(screen.getByRole("table", { name: "Working hours by person" })).getByText("Ada Report")).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "No time zone set" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "List" }));
     expect(screen.getByRole("textbox", { name: "Search people" })).toBeInTheDocument();
+  });
+
+  it("filters the picture tabs by search, keeps you on Time zones, and offers to clear when nobody matches", () => {
+    useCairnStore.setState({
+      people: [
+        person("me", "Me", [], { isMe: true, timezone: "Europe/London" }),
+        person("p1", "Ada Report", ["direct_report"], { team: "Platform", timezone: "America/New_York" }),
+        person("p2", "Bo Peer", ["peer"], { team: "Design", timezone: "Asia/Tokyo" }),
+      ],
+    });
+    renderView();
+    fireEvent.click(screen.getByRole("button", { name: "Time zones" }));
+    const search = screen.getByRole("textbox", { name: "Search people" });
+    fireEvent.change(search, { target: { value: "ada" } });
+    const table = screen.getByRole("table", { name: "Working hours by person" });
+    expect(within(table).getByText("Ada Report")).toBeInTheDocument();
+    expect(within(table).queryByText("Bo Peer")).toBeNull();
+    expect(within(table).getByText(/Me/)).toBeInTheDocument();
+    fireEvent.change(search, { target: { value: "nobody-here" } });
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(screen.getByRole("textbox", { name: "Search people" })).toHaveValue("");
+    expect(within(screen.getByRole("table", { name: "Working hours by person" })).getByText("Bo Peer")).toBeInTheDocument();
   });
 
   it("opens a team, then a person from it, in the side panel, and can hand them to the list", () => {

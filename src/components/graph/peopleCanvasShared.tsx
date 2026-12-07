@@ -59,6 +59,32 @@ const EMPTY_PEOPLE: never[] = [];
 /** Where a click on a person goes. Insights uses its side panel; the People view mounts a provider to use its own. */
 export const OpenPersonContext = createContext<((id: string) => void) | null>(null);
 
+/**
+ * The People view's shared search and team filter. Null outside the People
+ * view (Insights) and when nothing is filtered. `matches` holds the ids of
+ * the people who pass; list tabs drop the rest and graph tabs dim them.
+ */
+export interface PeopleFilter {
+  matches: ReadonlySet<string>;
+  /** The team being filtered on (its group key), or "" for any team. */
+  team: string;
+  clear: () => void;
+}
+export const PeopleFilterContext = createContext<PeopleFilter | null>(null);
+export const usePeopleFilter = () => useContext(PeopleFilterContext);
+
+/** Shown when the filter leaves a tab with nobody to draw. */
+export function FilterEmpty({ filter, className }: { filter: PeopleFilter; className?: string }) {
+  return (
+    <p role="status" className={cn("text-xs text-[var(--text-tertiary)]", className)}>
+      No one matches.{" "}
+      <button type="button" onClick={filter.clear} className="rounded text-[var(--accent)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]">
+        Clear filters
+      </button>
+    </p>
+  );
+}
+
 /** Open a person: through the nearest `OpenPersonContext`, else in the Insights side panel. */
 export function useOpenPerson() {
   const override = useContext(OpenPersonContext);

@@ -12,7 +12,7 @@ import { PeopleCanvasPage } from "./PeopleCanvasPage";
 import { PanelHeading } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
 import { FOCUS_RING } from "@/components/ui/button";
-import { useOpenPerson } from "@/components/graph/peopleCanvasShared";
+import { FilterEmpty, useOpenPerson, usePeopleFilter } from "@/components/graph/peopleCanvasShared";
 import { useNow } from "@/lib/viz/hooks";
 import { cn } from "@/lib/utils";
 import { CADENCE_LABELS } from "./people-model";
@@ -38,7 +38,9 @@ export function RhythmCanvas({ people, selectedId }: { people: readonly PersonSu
   const open = useOpenPerson();
   const now = useNow(3_600_000);
   const model = useMemo(() => buildRhythm(people, new Date(now)), [people, now]);
+  const filter = usePeopleFilter();
 
+  if (people.length === 0 && filter) return <PeopleCanvasPage lede="Who you are due to see, measured against the cadence you set for each person."><FilterEmpty filter={filter} /></PeopleCanvasPage>;
   if (people.length === 0) return <EmptyState icon={CalendarClock} title="No people yet" description="Add the people you work with and set how often you want to meet." className="h-full" />;
   const { counts } = model;
   const note = [
