@@ -621,12 +621,14 @@ export function drawCave(f: CaveFrame): void {
   f.text(`${style.name.toUpperCase()} · ${cave.index + 1}/${cave.rooms.length}`, lx + 9, top + 1, accent);
   drawHudHealth(f, rx, top + 10);
   const ward = cave.wards[cave.index];
+  const chestAhead = open && cave.index === cave.regions.length - 1;
   const objective = cave.cleared && cave.index === sluice.index
     ? (open ? "CROSS THE STEPS" : "DRAIN THE FLOODED PASSAGE")
+    : chestAhead ? "CHEST AHEAD"
     : open ? "PATH OPEN" : cave.cleared && ward
     ? `FIND WARDSTONE ${ward.x < cave.regions[cave.index].x ? "<" : ">"}`
     : "CLEAR THE ENCOUNTER";
-  f.text(objective, lx, top + 10, open ? "#8dff9a" : "#fff2a0");
+  f.text(objective, lx, top + 10, chestAhead ? "#ffd58c" : open ? "#8dff9a" : "#fff2a0");
 
   for (let i = 0; i < cave.rooms.length; i++) {
     const x = lx + Math.round(i * (rx - lx) / cave.rooms.length);
@@ -658,12 +660,6 @@ export function drawCave(f: CaveFrame): void {
     } else if (s.nearbyCrackedWall) {
       f.bevelButton(s.feedButtonRect(), "BREAK CRACKED WALL", {
         shape: "chamfer", bg: "#5a3820", accent: "#ffb347", fg: "#fff2a0", keyBadge: kbE, depth: 3,
-      });
-    }
-
-    if (open) {
-      f.bannerBar(top + 29, cave.index === cave.regions.length - 1 ? "CHEST AHEAD" : "PATH AHEAD", "#ffd58c", 0.6, 38, hud.content.cx, {
-        calm: s.calm, lx: hud.content.lx, rx: hud.content.rx,
       });
     }
   }
