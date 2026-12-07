@@ -29,7 +29,7 @@ import { fnv1a } from "../pixel/sim-kit";
 import { mulberry32, seededRandom, type SeededRandom } from "../pixel/terrain";
 import { inRect, tickerDuration } from "../pixel/ui";
 import { decorRadius, type DecorProp } from "./decor";
-import { CAVE_TILE, caveTileKey } from "./cave";
+import { caveTileKey } from "./cave";
 import { Fog, FOG_SIGHT } from "./fog";
 import { checkSave, cloneSave, hasReachedValhalla, readMasteredClasses, SAVE_VERSION, type LittleFireSave, type SaveKind, type ValhallaRecord } from "./save";
 import { generateStandaloneWorld } from "./standalone-world";

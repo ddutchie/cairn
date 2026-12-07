@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCave, caveBodyAt, CAVE_DESCENT, CAVE_TILE, caveTileKey, CRYPT_FROM, OVERPASS_RISE } from "./cave";
+import { buildCave, caveBodyAt, CAVE_TILE, caveTileKey, OVERPASS_RISE } from "./cave";
 import { CaveFlow, DECK_NODE, onCliffLip } from "./cave-nav";
 import { CAVE_STEP } from "./cave-relief";
 import { LittleFireSim } from "./sim";

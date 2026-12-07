@@ -239,7 +239,10 @@ export function drawCave(f: CaveFrame): void {
   f.configurePost(fb.fogR, fb.fogG, fb.fogB);
   // configurePost sizes the valley mist from overworld terrain; underground it
   // pools as a low haze over the water and sunken floors instead.
+  if (fb.mist) Object.assign(fb.mist, { top: level - 1, depth: 7, amount: 0.38, near: 120, clearings: f.clearings });
+  fb.clearSky(fr >> 3, fg >> 3, fbBlue >> 3, fr >> 2, fg >> 2, fbBlue >> 2, 0.35);
   // Natural daylight beam pouring through the nearest visible ceiling skylight into a stacked chamber.
+  // Set after clearSky, which resets gpuSpot, so native frame packing still receives it.
   const activeSky = cave.skylights.find(sky => Math.abs(sky.x - lookX) < viewHalfX + 40 && Math.abs(sky.y - lookY) < viewHalfY + 40);
   if (activeSky) {
     fb.gpuSpot = {
@@ -250,8 +253,6 @@ export function drawCave(f: CaveFrame): void {
       range: 150,
     };
   }
-  if (fb.mist) Object.assign(fb.mist, { top: level - 1, depth: 7, amount: 0.38, near: 120, clearings: f.clearings });
-  fb.clearSky(fr >> 3, fg >> 3, fbBlue >> 3, fr >> 2, fg >> 2, fbBlue >> 2, 0.35);
 
   // Every unbroken secret wall, not just the ones near the hero: this set is
   // part of the chunk cache's stamp, so it must change only when a wall breaks.

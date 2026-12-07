@@ -217,6 +217,8 @@ export class CaveMode {
     this.ctx.stepWarnings();
     this.ctx.stepParticles();
     this.ctx.stepSkyBolts();
+    // Spawn side-zone ambushes before the blocker check so a new in-chamber foe holds this chamber's gate on the same tick.
+    this.stepSideZones();
     const activeRegion = this.cave.regions[this.cave.index];
     // Only foes inside the current chamber on its active story (or bosses/nests) hold its gate;
     // lower-story foes or unkilled foes in earlier rooms never lock another chamber's gate.
@@ -230,7 +232,6 @@ export class CaveMode {
       this.cave.cleared = true;
       this.clearedRegions.add(this.cave.index);
     }
-    this.stepSideZones();
     if (this.caveChestOpen) this.soundCaveChest();
     if (this.cavePathOpen && this.cave.index < this.cave.regions.length - 1 && this.lastGateSound !== this.cave.index) {
       const region = this.cave.regions[this.cave.index];
@@ -246,11 +247,10 @@ export class CaveMode {
       const dy = Math.abs(this.ctx.hero.y - r.origin);
       if (dx >= r.width - 6 || dy >= r.depth - 12 || Math.abs(this.ctx.hero.z - r.level) > CAVE_STEP * 3) continue;
       if (this.visitedRegions.has(i)) {
-        // Backtracking into an already-visited chamber: update active index cleanly without re-spawning.
-        if (this.cave.cleared || this.clearedRegions.has(this.cave.index)) {
-          this.cave.index = i;
-          this.cave.cleared = this.clearedRegions.has(i);
-        }
+        // Backtracking into a visited chamber makes it the active region again, restoring its clearance
+        // without re-spawning its encounter. Otherwise an uncleared side wing keeps the hub's gate logic.
+        this.cave.index = i;
+        this.cave.cleared = this.clearedRegions.has(i);
         break;
       }
       // Unvisited room: optional side wings can be entered anytime; critical-path rooms require current room clear/open.
@@ -787,7 +787,8 @@ export class CaveMode {
     const cave = this.cave;
     if (!cave) return true;
     const i = gate.regionIndex;
-    const cleared = i < cave.index || (i === cave.index && cave.cleared) || this.clearedRegions.has(i);
+    // Gate clearance comes from each region's own clearance, never from the active index (a side wing has a higher index).
+    const cleared = this.clearedRegions.has(i) || (i === cave.index && cave.cleared);
     if (!cleared) return false;
     const ward = cave.wards[i];
     if (ward && !ward.lit) return false;
@@ -838,7 +839,7 @@ export class CaveMode {
     for (const spring of nearbyCaveScenery(scenery.springs, x, y, 9)) {
       if (spring.kind === "fountain" && Math.abs(x - spring.x) < 9 && Math.abs(y - spring.y) < 9) return true;
     }
-    for (const ruin of nearbyCaveScenery(scenery.ruins, x, y, 9)) {
+    for (const ruin of nearbyCaveScenery(scenery.ruins, x, y, 11)) {
       const radius = ruin.kind === "column" ? 4 : ruin.kind === "fountain" ? 9 : 0;
       if (Math.abs(x - ruin.x) < radius && Math.abs(y - ruin.y) < radius) return true;
       // The arch's two legs; the way through stays open.

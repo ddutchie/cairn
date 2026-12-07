@@ -435,6 +435,13 @@ export function playNight(sim: LittleFireSim, cls: HeroClass, day: number, upgra
   return playDay(sim, bot);
 }
 
+/** A foe's story height: the walkable surface under it. A flyer's own z is its airborne height, not its story. */
+function foeStoryZ(sim: LittleFireSim, e: { x: number; y: number; z: number }): number {
+  const key = caveTileKey(e.x, e.y);
+  const cell = sim.cave?.world.decks.get(key) ?? sim.cave?.world.floor.get(key);
+  return cell?.z ?? e.z;
+}
+
 /** One frame of the cave bot's choices (before `sim.step()`): drain the lake, chase the nearest foe or travel on. */
 export function caveBotStep(sim: LittleFireSim): void {
   if (sim.canDrainCaveLake) sim.performAction();
@@ -444,7 +451,7 @@ export function caveBotStep(sim: LittleFireSim): void {
   let bestScore = Infinity;
   for (const e of sim.enemies) {
     if (e.hp <= 0) continue;
-    const sameStory = Math.abs(e.z - sim.hero.z) <= 12;
+    const sameStory = Math.abs(foeStoryZ(sim, e) - sim.hero.z) <= 12;
     const score = Math.hypot(e.x - sim.hero.x, e.y - sim.hero.y) + (sameStory ? 0 : 1200);
     if (score < bestScore) { bestScore = score; foe = e; }
   }
@@ -459,9 +466,9 @@ export function caveBotStep(sim: LittleFireSim): void {
   }
   if (!foe) {
     sim.moveTarget = caveTravelTarget(sim);
-  } else if (Math.abs(foe.z - sim.hero.z) > 12) {
+  } else if (Math.abs(foeStoryZ(sim, foe) - sim.hero.z) > 12) {
     // Target is on another story: use 3D stair-aware routing to climb up or down to its level.
-    sim.moveTarget = caveDetourTarget(sim, foe, foe.z);
+    sim.moveTarget = caveDetourTarget(sim, foe, foeStoryZ(sim, foe));
   } else {
     const dx = foe.x - sim.hero.x;
     const dy = foe.y - sim.hero.y;
@@ -471,7 +478,7 @@ export function caveBotStep(sim: LittleFireSim): void {
     const sighted = (sim as unknown as { hasClearAttackLine(x: number, y: number): boolean }).hasClearAttackLine(foe.x, foe.y);
     const direction = dist < minimum ? -1 : dist > sim.heroAttackRange * 0.88 || !sighted ? 1 : 0;
     sim.moveTarget = direction > 0
-      ? (!sighted ? caveDetourTarget(sim, foe, foe.z) : { x: foe.x, y: foe.y })
+      ? (!sighted ? caveDetourTarget(sim, foe, foeStoryZ(sim, foe)) : { x: foe.x, y: foe.y })
       : direction < 0 ? { x: sim.hero.x - 24 * dx / dist, y: sim.hero.y - 24 * dy / dist }
       : null;
   }

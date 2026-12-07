@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCave, CAVE_TILE, caveCellKey, caveTileKey, CRYPT_FROM } from "./cave";
+import { buildCave, caveCellKey, caveTileKey, CRYPT_FROM } from "./cave";
 import { CaveFlow } from "./cave-nav";
 import { CAVE_STEP } from "./cave-relief";
 import {

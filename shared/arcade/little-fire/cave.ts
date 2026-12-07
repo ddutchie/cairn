@@ -154,6 +154,12 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     }
   }
 
+  // A wardstone objective needs a free E/W side for its pocket; without one the room would open its gate as a plain clear.
+  for (let i = 0; i < graph.rooms.length; i++) {
+    const dirs = roomDirs[i];
+    if (graph.rooms[i].objective === "wardstone" && dirs.has("E") && dirs.has("W")) graph.rooms[i].objective = "clear";
+  }
+
   // Pick 2 rooms with a free E/W side for secret cracked-wall alcoves (skip Room 1, which is the stacked chamber).
   const secretRooms = new Set<number>();
   for (let pass = 0; pass < 2 && secretRooms.size < 2; pass++) {

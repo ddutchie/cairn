@@ -651,7 +651,7 @@ function syncSimCave(): void {
 function placeHero(x: number, y: number): void {
   const live = sim.cave!;
   const tile = live.world.floor.get(caveTileKey(x, y));
-  live.index = regionAt(y);
+  live.index = regionAt(x, y);
   live.cleared = true;
   Object.assign(sim.hero, { x, y, z: tile?.z ?? 0 });
   sim.moveTarget = null;
