@@ -475,8 +475,11 @@ final class NativeGameView: PlatformView {
         if ProcessInfo.processInfo.arguments.contains("--cave") || ProcessInfo.processInfo.arguments.contains("--cave-water") {
             game.invokeMethod("setCave", withArguments: [ProcessInfo.processInfo.arguments.contains("--cave-water")])
         }
-        if ProcessInfo.processInfo.arguments.contains("--bench-cave") {
-            game.invokeMethod("startBench", withArguments: [])
+        let launchArgs = ProcessInfo.processInfo.arguments
+        let nightBench = launchArgs.firstIndex(of: "--bench-night").map { i in i + 1 < launchArgs.count ? Int(launchArgs[i + 1]) ?? 8 : 8 }
+        if launchArgs.contains("--bench-cave") || nightBench != nil {
+            if let nightBench { game.invokeMethod("startNightBench", withArguments: [nightBench]) }
+            else { game.invokeMethod("startBench", withArguments: []) }
             #if os(iOS) || os(tvOS)
             // Nobody should touch the screen during a run: a tap takes over from the bench bot.
             DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = true }
@@ -531,7 +534,7 @@ final class NativeGameView: PlatformView {
         print("Apple TV \(Self.tvModel): ray tracing \(rt ? "on" : "off"), \(rt ? "Crisp 4× via TAAU, quality from settings" : Self.tvUpscale ? "Crisp 2× via TAAU" : "Crisp 2× native")")
         #endif
         let args = ProcessInfo.processInfo.arguments
-        gpuTimers = args.contains("--gpu-timers") || args.contains("--bench-cave") ? NativeGPUTimers(device: device, slots: 3) : nil
+        gpuTimers = args.contains("--gpu-timers") || args.contains("--bench-cave") || args.contains("--bench-night") ? NativeGPUTimers(device: device, slots: 3) : nil
         rayScene?.timers = gpuTimers
         print("Ray tracing: \(rt ? "on" : "off") (supported \(device.supportsRaytracing), from render \(device.supportsRaytracingFromRender))")
         func pipeline(_ vertex: String, _ fragment: String, depth: Bool = false, motion: Bool = false, blend: Bool = false, additive: Bool = false, multiply: Bool = false, premultiplied: Bool = false, cutaway: Bool? = nil) throws -> MTLRenderPipelineState {
@@ -2590,7 +2593,7 @@ final class NativeGameView: PlatformView {
             let o = values.sorted()
             return o.isEmpty ? 0 : o[Int(Double(o.count - 1) * p)]
         }
-        var text = "BENCH cave · quality \(quality.name) · \(width)×\(height) · thermal \(ProcessInfo.processInfo.thermalState.rawValue)\(benchNote.map { " · " + $0 } ?? "")\n"
+        var text = "BENCH \(benchOrder.first == "dusk" ? "night" : "cave") · quality \(quality.name) · \(width)×\(height) · thermal \(ProcessInfo.processInfo.thermalState.rawValue)\(benchNote.map { " · " + $0 } ?? "")\n"
         for name in benchOrder {
             guard let b = benchStats[name] else { continue }
             let secs = max(0.001, b.end - b.start)

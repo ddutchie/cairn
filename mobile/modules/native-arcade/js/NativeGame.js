@@ -26,7 +26,7 @@ import { MUSIC_RATE } from "../../../../shared/arcade/pixel/music-synth";
 import { MASTER_RENDER_GAIN } from "../../../../shared/arcade/pixel/mastering";
 import { createGameOutbox } from "../../../../shared/arcade/bridge";
 import { strongestReflection } from "../../../../shared/arcade/pixel/acoustics";
-import { benchStep, startBench } from "../../../../shared/arcade/little-fire/bench";
+import { benchStep, startBench, startNightBench } from "../../../../shared/arcade/little-fire/bench";
 import { setupNight8 } from "../../../../scripts/arcade-play/games";
 import { TERRAIN_WORKER_SOURCE } from "../../../../shared/arcade/little-fire/passes/terrain-worker-source";
 import { createTerrainBackground } from "../../../../shared/arcade/little-fire/passes/terrain-work";
@@ -1041,6 +1041,10 @@ globalThis.nativeGame = {
   setDaylight() { sim.setPhase("day"); },
   startBench() {
     bench = startBench(sim);
+  },
+  /** `--bench-night N`: night N from dusk to dawn, played by the autopilot. */
+  startNightBench(day) {
+    bench = startNightBench(sim, day);
   },
   /** Prototype fixture (`--cave`): straight into the cavern from its mouth, by day. */
   setCave(wade) {

@@ -8,7 +8,7 @@
  * route search runs a bounded number of expansions a step, and the cave's generation (a real
  * cost every player pays on the way in) is timed apart as `enterMs`.
  */
-import { caveBotStep } from "./autopilot";
+import { Autopilot, caveBotStep, setupNight } from "./autopilot";
 import { WORLD_R, type LittleFireSim } from "./sim";
 
 export const BENCH_WALK_STEPS = 60 * 60;
@@ -37,7 +37,10 @@ interface RouteSearch {
 }
 
 export interface BenchState {
-  phase: "walk" | "cave" | "done";
+  phase: "walk" | "cave" | "dusk" | "night" | "done";
+  /** `--bench-night N`: the overworld bot playing night N from dusk to dawn. */
+  bot?: Autopilot;
+  peakFoes: number;
   steps: number;
   note: string | null;
   /** Cave generation on the way in (ms), apart from the bot's own time. */
@@ -63,7 +66,22 @@ export function startBench(sim: LittleFireSim): BenchState {
   sim.allowCaveVisit();
   return {
     phase: "walk", steps: 0, note: null, enterMs: 0, botMs: 0, route: null, search: null, replans: 0,
-    lastX: sim.hero.x, lastY: sim.hero.y, sidestep: 0, side: 1, region: "", bossSeen: false,
+    lastX: sim.hero.x, lastY: sim.hero.y, sidestep: 0, side: 1, region: "", bossSeen: false, peakFoes: 0,
+  };
+}
+
+/**
+ * `--bench-night N`: night N on the overworld, upgraded as a player would be by then, played by
+ * the autopilot from dusk to dawn ("dusk", "night"). The busiest the surface gets: a full wave,
+ * fog, torches and the fire's light.
+ */
+export const BENCH_NIGHT_STEPS = 60 * 240;
+
+export function startNightBench(sim: LittleFireSim, day: number): BenchState {
+  setupNight(sim, "melee", day, true);
+  return {
+    phase: "dusk", steps: 0, note: `night ${day}`, enterMs: 0, botMs: 0, route: null, search: null, replans: 0,
+    lastX: sim.hero.x, lastY: sim.hero.y, sidestep: 0, side: 1, region: "", bossSeen: false, peakFoes: 0, bot: new Autopilot(),
   };
 }
 
@@ -71,6 +89,20 @@ export function benchStep(sim: LittleFireSim, bench: BenchState, now: () => numb
   sim.hero.hp = sim.hero.maxHp;
   if (sim.fire) sim.fire.fuel = sim.fire.maxFuel;
   bench.steps++;
+  if (bench.bot) {
+    const alive = sim.enemies.filter(e => e.hp > 0).length;
+    if (alive > bench.peakFoes) bench.peakFoes = alive;
+    const timedOut = bench.steps > BENCH_NIGHT_STEPS;
+    if ((bench.phase === "night" && sim.phase === "day") || timedOut) {
+      bench.note = `night ${sim.day - (sim.phase === "day" ? 1 : 0)}, up to ${bench.peakFoes} foes at once${timedOut ? "; timed out" : ""}`;
+      bench.phase = "done";
+      return;
+    }
+    if (sim.phase === "night") bench.phase = "night";
+    sim.storyCard = null;
+    bench.bot.tick(sim);
+    return;
+  }
   if (bench.phase === "walk") walkStep(sim, bench, now);
   else if (bench.phase === "cave") caveStep(sim, bench);
 }
