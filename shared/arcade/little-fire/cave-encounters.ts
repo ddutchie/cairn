@@ -1,3 +1,4 @@
+import type { RoomObjective } from "./cave-graph";
 import type { ChamberKind } from "./cave-relief";
 import type { FoeKind } from "./models";
 
@@ -9,6 +10,8 @@ export interface CaveFoePlan {
   perch: FoePerch;
   /** Asleep until the hero comes near or hits it: an ambush the room's shape hides. */
   dormant: boolean;
+  /** Marked keybearer / wing guardian (extra HP and distinct banner). */
+  keybearer?: boolean;
 }
 
 export interface CaveEncounterPlan {
@@ -33,7 +36,13 @@ const COST: Partial<Record<FoeKind, number>> = { imp: 1, skeleton: 1, bat: 1, st
  * out of it, bats over a rift, spitters on balconies and high terraces where
  * the hero must find the stair to reach them. The budget grows with depth and with the day.
  */
-export function planCaveEncounter(kind: ChamberKind | null | undefined, chamber: number, roll: () => number, day = 1): CaveEncounterPlan {
+export function planCaveEncounter(
+  kind: ChamberKind | null | undefined,
+  chamber: number,
+  roll: () => number,
+  day = 1,
+  objective: RoomObjective = "clear",
+): CaveEncounterPlan {
   // Tuned on a 12-chamber cavern; the cavern is 8 now, so a chamber counts as
   // deep as its place in the descent (the last fight meets the old last fight).
   const index = Math.round((chamber * 10) / 6);
@@ -93,5 +102,56 @@ export function planCaveEncounter(kind: ChamberKind | null | undefined, chamber:
     add(extra, "floor");
     spent += COST[extra] ?? 1;
   }
-  return { foes, nest: index >= 3 && roll() < 0.5 };
+  if (objective === "keybearer" && foes.length > 0) {
+    // Promote the toughest foe in the pack (or add a brute/stalker) as the marked Keybearer.
+    const champion = foes.find(f => f.kind === "brute" || f.kind === "stalker" || f.kind === "shaman") ?? foes[0];
+    champion.keybearer = true;
+    champion.dormant = false;
+  }
+  const nest = objective === "anchor" ? true : (index >= 3 && roll() < 0.45);
+  return { foes, nest };
+}
+
+/**
+ * Tailored encounter for side areas: optional side wings, mid-tunnel grottoes,
+ * and wardstone pockets — so the 25% of the cave off the main spine has real
+ * risk and reward instead of empty corridors.
+ */
+export function planSideEncounter(
+  zoneKind: "side_wing" | "grotto" | "ward_pocket" | "secret",
+  depth: number,
+  roll: () => number,
+  day = 1,
+): CaveEncounterPlan {
+  const foes: CaveFoePlan[] = [];
+  const add = (kind: FoeKind, dormant = false, keybearer = false) =>
+    foes.push({ kind, perch: "floor", dormant, keybearer });
+  const extra = Math.floor(Math.max(0, day - 1) / 3);
+  if (zoneKind === "ward_pocket") {
+    add(depth >= 3 ? "spitter" : "stalker", true);
+    if (depth >= 2 || extra > 0) add("imp", true);
+    return { foes, nest: false };
+  }
+  if (zoneKind === "grotto") {
+    add("stalker", true);
+    add(roll() < 0.5 ? "bat" : "crawler", true);
+    if (depth >= 4 || extra > 0) add("spitter", true);
+    return { foes, nest: false };
+  }
+  if (zoneKind === "secret") {
+    add("stalker", true);
+    return { foes, nest: false };
+  }
+  // Optional side_wing chamber: a compact, punchy fight with a tough guardian.
+  if (depth >= 3 && roll() < 0.5) {
+    add("shaman", false, true);
+    add("skeleton", true);
+    add("skeleton", true);
+  } else {
+    add(depth >= 2 ? "brute" : "stalker", false, true);
+    add(roll() < 0.5 ? "spitter" : "crawler", true);
+    add("imp", false);
+  }
+  if (extra > 0) add("stalker", false);
+  return { foes, nest: false };
 }

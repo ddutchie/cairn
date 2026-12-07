@@ -29,7 +29,7 @@ import { fnv1a } from "../pixel/sim-kit";
 import { mulberry32, seededRandom, type SeededRandom } from "../pixel/terrain";
 import { inRect, tickerDuration } from "../pixel/ui";
 import { decorRadius, type DecorProp } from "./decor";
-import { CAVE_TILE, caveTileKey } from "./cave";
+import { caveTileKey } from "./cave";
 import { Fog, FOG_SIGHT } from "./fog";
 import { checkSave, cloneSave, hasReachedValhalla, readMasteredClasses, SAVE_VERSION, type LittleFireSave, type SaveKind, type ValhallaRecord } from "./save";
 import { generateStandaloneWorld } from "./standalone-world";
@@ -1494,6 +1494,7 @@ export class LittleFireSim implements RendererPort {
     hasSkill: (id) => sim.hasSkill(id),
     get cave() { return sim.cave; },
     get cavePathOpen() { return sim.cavePathOpen; },
+    isCaveGateBlockedKey: (key: number) => sim.caveMode.isCaveGateBlockedKey(key),
     zoneAt: (...args) => sim.zoneAt(...args),
     get animT() { return sim.animT; },
     get healFxT() { return sim.healFxT; },
@@ -1745,12 +1746,13 @@ export class LittleFireSim implements RendererPort {
       get campSelection() { return sim.campSelection; }, set campSelection(v) { sim.campSelection = v; },
       get settingsFocus() { return sim.settingsFocus; }, set settingsFocus(v) { sim.settingsFocus = v; },
       get caveMapPan() { return sim.caveMapPan; }, set caveMapPan(v) { sim.caveMapPan = v; },
+      get caveMapPanX() { return sim.caveMapPanX; }, set caveMapPanX(v) { sim.caveMapPanX = v; },
       get moveTarget() { return sim.moveTarget; }, set moveTarget(v) { sim.moveTarget = v; },
       equipItem: (id) => sim.equipItem(id),
       stepSettingsRow: (index, dir) => sim.settingsSystem.stepRow(index, dir),
       cancel: () => sim.cancel(),
       clearMovementInput: () => sim.clearMovementInput(),
-      startCaveMapDrag: (y) => { sim.caveMode.caveMapDrag = { y, pan: sim.caveMapPan, moved: false }; },
+      startCaveMapDrag: (x, y) => { sim.caveMode.caveMapDrag = { x, y, panX: sim.caveMapPanX, pan: sim.caveMapPan, moved: false }; },
       toggleCaveMap: () => sim.caveMode.toggleCaveMap(),
       cycleMap: () => sim.cycleMap(),
     };
@@ -1858,6 +1860,9 @@ export class LittleFireSim implements RendererPort {
   set caveGlimpsed(v) { this.caveMode.caveGlimpsed = v; }
   get caveMapPan() { return this.caveMode.caveMapPan; }
   set caveMapPan(v) { this.caveMode.caveMapPan = v; }
+  get caveMapPanX() { return this.caveMode.caveMapPanX; }
+  set caveMapPanX(v) { this.caveMode.caveMapPanX = v; }
+  isCaveGateOpen(gate: NonNullable<LittleFireSim["cave"]>["gates"][number]): boolean { return this.caveMode.isCaveGateOpen(gate); }
   get canDrainCaveLake() { return this.caveMode.canDrainCaveLake; }
   get nearbyCrackedWall() { return this.caveMode.nearbyCrackedWall; }
   discoverCave(...args: Parameters<CaveMode["discoverCave"]>) { return this.caveMode.discoverCave(...args); }
@@ -2644,7 +2649,7 @@ export class LittleFireSim implements RendererPort {
     } else if (inRect(this.sheetButtonRect(), x, y)) {
       this.toggleSheet();
     } else if (this.showMap) {
-      this.caveMode.caveMapDrag = { y, pan: this.caveMapPan, moved: false };
+      this.caveMode.caveMapDrag = { x, y, panX: this.caveMapPanX, pan: this.caveMapPan, moved: false };
     } else if (inRect(this.caveExitButtonRect(), x, y)) {
       this.retreatFromCave();
     } else if ((this.canDrainCaveLake || this.nearbyCrackedWall) && inRect(this.feedButtonRect(), x, y)) {
@@ -2722,8 +2727,11 @@ export class LittleFireSim implements RendererPort {
       return;
     }
     if (this.caveMode.caveMapDrag) {
-      if (Math.abs(y - this.caveMode.caveMapDrag.y) >= 4) this.caveMode.caveMapDrag.moved = true;
-      if (this.caveMode.caveMapDrag.moved) this.caveMapPan = this.caveMode.caveMapDrag.pan + y - this.caveMode.caveMapDrag.y;
+      if (Math.hypot(x - this.caveMode.caveMapDrag.x, y - this.caveMode.caveMapDrag.y) >= 4) this.caveMode.caveMapDrag.moved = true;
+      if (this.caveMode.caveMapDrag.moved) {
+        this.caveMapPanX = this.caveMode.caveMapDrag.panX - (x - this.caveMode.caveMapDrag.x);
+        this.caveMapPan = this.caveMode.caveMapDrag.pan + y - this.caveMode.caveMapDrag.y;
+      }
       return;
     }
     if (this.state !== "play" || !this.dragOrigin) return;
@@ -3130,6 +3138,8 @@ export class LittleFireSim implements RendererPort {
       if (isDown && (code === "Escape" || code === "Space" || code === "Enter")) this.caveMode.toggleCaveMap();
       else if (isDown && (code === "ArrowUp" || code === "KeyW")) this.caveMapPan += 24;
       else if (isDown && (code === "ArrowDown" || code === "KeyS")) this.caveMapPan -= 24;
+      else if (isDown && (code === "ArrowRight" || code === "KeyD")) this.caveMapPanX += 24;
+      else if (isDown && (code === "ArrowLeft" || code === "KeyA")) this.caveMapPanX -= 24;
       return false;
     }
     if (isDown && code === "Escape") { this.retreatFromCave(); return false; }
@@ -3486,6 +3496,12 @@ export class LittleFireSim implements RendererPort {
     this.caveMode.caveRun = save.caveRun;
     this.caveMode.caveAttempted = save.caveAttempted;
     this.caveMode.guardian = save.guardian ?? null;
+    // Re-link the deserialized caveEntrance to the matching object in `this.caveEntrances`
+    // so identity checks and entrance glows stay in sync after resuming a save.
+    if (this.caveEntrance) {
+      const saved = this.caveEntrance;
+      this.caveEntrance = this.caveEntrances.find(e => Math.hypot(e.x - saved.x, e.y - saved.y) < 1) ?? saved;
+    }
     if (save.village) this.villageSystem.load(save.village);
     this.oaths = (save.oaths ?? []).filter(id => id in OATH_BY_ID);
     this.valhallaRun = !!save.valhallaRun;
@@ -3789,9 +3805,8 @@ export class LittleFireSim implements RendererPort {
     const cave = this.cave;
     if (cave) {
       const { sluice } = cave;
-      if (!sluice.drained && y >= sluice.crossingY && y < cave.regions[sluice.index].gateY) return false;
-      const closedGateY = this.cavePathOpen ? Infinity : cave.regions[cave.index].gateY - CAVE_TILE;
-      return !this.caveMode.caveSolidAt(x, y, closedGateY, !climber, true, z);
+      if (!sluice.drained && sluice.crossingTiles.has(caveTileKey(x, y))) return false;
+      return !this.caveMode.caveSolidAt(x, y, true, !climber, true, z);
     }
     if (this.isWater(x, y)) return false;
     // No Bridges (a Valhalla oath): the decks are barred after dark.

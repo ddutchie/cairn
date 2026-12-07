@@ -173,7 +173,8 @@ export function drawMapOverlay(f: MapOverlayFrame): void {
   for (const c of s.caveEntrances) {
     if (!near(c.x, c.y)) continue;
     const [px, py] = at(c.x, c.y);
-    mark(px, py, 5, c === openCave ? "#a8eaff" : "#8890a8");
+    const isOpen = !!openCave && (c === openCave || Math.hypot(c.x - openCave.x, c.y - openCave.y) < 1);
+    mark(px, py, 5, isOpen ? "#a8eaff" : "#8890a8");
   }
   for (const tc of s.torches) {
     if (!near(tc.x, tc.y)) continue;

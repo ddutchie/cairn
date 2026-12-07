@@ -606,6 +606,7 @@ export function ensureFB(prev: Framebuffer3D | null, w: number, h: number, budge
   if (prev) {
     fb.dither = prev.dither;
     fb.gpuOnly = prev.gpuOnly;
+    fb.shaderCutaway = prev.shaderCutaway;
     fb.customBackdrop = prev.customBackdrop;
   }
   return fb;
@@ -750,6 +751,12 @@ export class Framebuffer3D {
    * CPU rasterization, recording kept tris for the GPU PortRenderer instead.
    */
   gpuOnly = false;
+  /**
+   * True while a GPU shader (Metal's ray-traced camera cutaway) cuts overhead geometry itself. Default false:
+   * `gpuOnly` alone only means GPU rendering, and on devices without ray tracing the draw code must omit
+   * bridge decks and overhead props itself so they don't hide the hero.
+   */
+  shaderCutaway = false;
   /**
    * When true alongside `gpuOnly`, `clearSky` still paints the CPU sky into
    * `buf32` so pre-3D pixel backdrops (starfields, mountain ridges, planets)

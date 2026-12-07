@@ -108,6 +108,8 @@ export interface TrapPlacement {
   doors: readonly { door: { x: number; y: number }; x: number; z: number; index: number }[];
   /** Crypt halls, for the collapsing floors: centre, and half width and depth. */
   halls: readonly { index: number; x: number; y: number; width: number; depth: number }[];
+  /** Explicit north-south crypt stair bands (used by 2D graph caves so E/W passages don't mix into row scans). */
+  stairBands?: readonly { index: number; tiles: ReadonlySet<number>; passage: readonly { x: number; y: number }[] }[];
 }
 
 type Row = { y: number; z: number; xs: number[]; walk: number };
@@ -127,23 +129,43 @@ export function placeCaveTraps(input: TrapPlacement): CaveTrap[] {
   const doorRows = new Set(input.doors.map(({ door }) => door.y));
   // Each crypt stair as rows of tiles, top to bottom, with the line a walker takes.
   const stairs = new Map<number, Row[]>();
-  for (let index = input.from; index < regions.length - 1; index++) {
-    const region = regions[index], next = regions[index + 1];
-    const gapStart = region.gateY, gapEnd = 2 * next.origin - next.gateY;
-    const byY = new Map<number, Row>();
-    for (const key of mainPassage) {
-      const cell = floor.get(key)!;
-      if (cell.y < gapStart || cell.y >= gapEnd) continue;
-      const row = byY.get(cell.y) ?? { y: cell.y, z: cell.z, xs: [], walk: NaN };
-      row.xs.push(cell.x);
-      byY.set(cell.y, row);
+  if (input.stairBands) {
+    for (const band of input.stairBands) {
+      const byY = new Map<number, Row>();
+      for (const key of band.tiles) {
+        const cell = floor.get(key);
+        if (!cell) continue;
+        const row = byY.get(cell.y) ?? { y: cell.y, z: cell.z, xs: [], walk: NaN };
+        row.xs.push(cell.x);
+        byY.set(cell.y, row);
+      }
+      const rows = [...byY.values()].sort((a, b) => a.y - b.y);
+      for (const row of rows) {
+        row.xs.sort((a, b) => a - b);
+        row.walk = band.passage.find(point => Math.abs(point.y - (row.y + 6)) < TILE / 2)?.x
+          ?? (row.xs[0] + row.xs[row.xs.length - 1] + TILE) / 2;
+      }
+      if (rows.length > MOUTH_ROWS * 2 + 2) stairs.set(band.index, rows);
     }
-    const rows = [...byY.values()].sort((a, b) => a.y - b.y);
-    for (const row of rows) {
-      row.xs.sort((a, b) => a - b);
-      row.walk = region.passage.find(point => point.y === row.y + 6)?.x ?? (row.xs[0] + row.xs[row.xs.length - 1] + TILE) / 2;
+  } else {
+    for (let index = input.from; index < regions.length - 1; index++) {
+      const region = regions[index], next = regions[index + 1];
+      const gapStart = region.gateY, gapEnd = 2 * next.origin - next.gateY;
+      const byY = new Map<number, Row>();
+      for (const key of mainPassage) {
+        const cell = floor.get(key)!;
+        if (cell.y < gapStart || cell.y >= gapEnd) continue;
+        const row = byY.get(cell.y) ?? { y: cell.y, z: cell.z, xs: [], walk: NaN };
+        row.xs.push(cell.x);
+        byY.set(cell.y, row);
+      }
+      const rows = [...byY.values()].sort((a, b) => a.y - b.y);
+      for (const row of rows) {
+        row.xs.sort((a, b) => a - b);
+        row.walk = region.passage.find(point => point.y === row.y + 6)?.x ?? (row.xs[0] + row.xs[row.xs.length - 1] + TILE) / 2;
+      }
+      stairs.set(index, rows);
     }
-    stairs.set(index, rows);
   }
   // A row a trap can use: fully built (dressed crypt stone), not under a bridge, not a vault doorway.
   const dressed = (row: Row) => row.xs.every(x => {
@@ -250,19 +272,28 @@ function placeBladesAndCollapses(input: TrapPlacement, stairs: ReadonlyMap<numbe
   const { floor, decks, built, key: tileKey, seed } = input;
   const roll = mulberry32(seed ^ 0x626c6164);
   // A blade on each stair but the boulder's, on a row at least three tiles
-  // wide, two rows clear of anything already there.
-  for (const [index, rows] of stairs) {
-    if (index === boulderStair) continue;
+  // wide, two rows clear of anything already there. If no other stair placed
+  // one (e.g. a single N/S crypt stair), share the boulder's stair safely.
+  let blades = 0;
+  const tryBlade = (index: number, rows: Row[]) => {
     const taken = traps.filter(trap => trap.index === index)
       .flatMap(trap => [...trap.plates.map(cell => cell.y), ...trap.lane.map(cell => cell.y)]);
     const free = rows.filter((row, k) => k > MOUTH_ROWS && k < rows.length - MOUTH_ROWS && dressed(row) && row.xs.length >= 3
       && taken.every(y => Math.abs(y - row.y) > 2 * TILE));
-    if (!free.length) continue;
+    if (!free.length) return;
     const row = free[Math.floor(roll() * free.length)];
     traps.push(trap("blade", index, {
       lane: row.xs.map(x => ({ x, y: row.y, z: row.z })),
       phase: Math.floor(hash2(index, row.y, seed ^ 0x6277696e) * BLADE_PERIOD),
     }));
+    blades++;
+  };
+  for (const [index, rows] of stairs) {
+    if (index === boulderStair) continue;
+    tryBlade(index, rows);
+  }
+  if (!blades && boulderStair >= 0) {
+    tryBlade(boulderStair, stairs.get(boulderStair)!);
   }
   // A collapse in each crypt hall: a patch three tiles across and two deep, on
   // dressed, level, clear stone with a ring of the same floor round it, so
@@ -504,17 +535,19 @@ function threatens(trap: CaveTrap, t: number, margin: number): boolean {
  * already standing in the lane is never held, so it carries on out.
  */
 export function trapHoldsWay(traps: readonly CaveTrap[], t: number, x: number, y: number, tx: number, ty: number): boolean {
-  const pad = 5;
-  const inside = (cell: CaveTrapCell, px: number, py: number) =>
+  const inside = (cell: CaveTrapCell, px: number, py: number, pad: number) =>
     px > cell.x - pad && px < cell.x + TILE + pad && py > cell.y - pad && py < cell.y + TILE + pad;
   const length = Math.hypot(tx - x, ty - y);
   const samples = Math.max(1, Math.ceil(length / 3));
   for (const trap of traps) {
     if (!trap.lane.length || !threatens(trap, t, 24)) continue;
-    if (trap.lane.some(cell => inside(cell, x, y))) continue;
+    // Collapse tiles only trigger when stepped directly on (`onTrapTile`), so a
+    // 5-unit pad would falsely stall walkers skirting the adjacent safe tile.
+    const pad = trap.kind === "collapse" ? 1 : 5;
+    if (trap.lane.some(cell => inside(cell, x, y, pad))) continue;
     for (let i = 1; i <= samples; i++) {
       const px = x + (tx - x) * i / samples, py = y + (ty - y) * i / samples;
-      if (!trap.lane.some(cell => inside(cell, px, py))) continue;
+      if (!trap.lane.some(cell => inside(cell, px, py, pad))) continue;
       // Cracked flags: never walk onto them. A blade: wait while it will be
       // near where the line crosses, over the next few steps.
       if (trap.kind === "collapse" && trap.state === "armed") return true;

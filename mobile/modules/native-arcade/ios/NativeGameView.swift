@@ -1301,12 +1301,22 @@ final class NativeGameView: PlatformView {
         let requestedGrass = Int((quality >= .high ? frame.num("grassCount") : frame.num("grassBalancedCount") ?? frame.num("grassCount")) ?? 0)
         grassCount = min(requestedGrass, grassBufferCount)
         do {
+            // A mesh ID can be recycled for a different mesh, so a stale buffer under it is never kept. If the new
+            // buffer could not be allocated, tell JS to forget those meshes: it then re-sends their triangles the
+            // next time it draws them, instead of treating them as resident and leaving them invisible.
+            var failedUploads: [Double] = []
             for mesh in frame.list("newMeshes") {
                 guard let id = mesh.num("id") else { continue }
                 var buffer: MTLBuffer?
-                let vertices = copy(mesh.bytes("triangles"), into: &buffer) / 80 * 3
+                let triangles = mesh.bytes("triangles")
+                let vertices = copy(triangles, into: &buffer) / 80 * 3
                 if let buffer, vertices > 0 { meshes[Int(id)] = (buffer, vertices) }
+                else {
+                    meshes.removeValue(forKey: Int(id))
+                    if let triangles, triangles.count >= 80 { failedUploads.append(id) }
+                }
             }
+            if !failedUploads.isEmpty { script.call("meshUploadFailed", [failedUploads]) }
         }
         let instanceCount = copy(frame.bytes("instances"), into: &instances) / 96
         lastInstanceCount = instanceCount

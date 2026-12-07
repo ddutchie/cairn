@@ -24,7 +24,7 @@ const REFLECTION_TICKS = 21;
 
 export type SoundCtx = Pick<SimCtx,
   | "afterlife" | "animT" | "bridgeDeckAt" | "cave" | "cavePathOpen" | "cozyMode" | "currentZone" | "day" | "enemies" | "events"
-  | "fire" | "hero" | "isWater" | "npcUnlock" | "npcs" | "phase" | "rimNomad" | "riverCenterY" | "rocks"
+  | "fire" | "hero" | "isCaveGateBlockedKey" | "isWater" | "npcUnlock" | "npcs" | "phase" | "rimNomad" | "riverCenterY" | "rocks"
   | "snowDepthAt" | "soundRand" | "state" | "surfaceZ" | "t" | "torches" | "villageHome" | "villageStage" | "weather" | "zoneAt">;
 
 /**
@@ -113,11 +113,11 @@ export class SoundSystem {
     const dx = x - fromX, dy = y - fromY;
     const cave = this.ctx.cave;
     if (cave) {
-      const gateY = this.ctx.cavePathOpen ? Infinity : cave.regions[cave.index].gateY - CAVE_TILE;
       const steps = Math.ceil(Math.hypot(dx, dy) / (CAVE_TILE / 3));
       for (let i = 1; i < steps; i++) {
-        const sy = fromY + dy * i / steps;
-        if (sy >= gateY || !cave.world.floor.has(caveTileKey(fromX + dx * i / steps, sy))) return true;
+        const sx = fromX + dx * i / steps, sy = fromY + dy * i / steps;
+        const key = caveTileKey(sx, sy);
+        if (!cave.world.floor.has(key) || this.ctx.isCaveGateBlockedKey(key)) return true;
       }
       return false;
     }
@@ -288,7 +288,7 @@ export class SoundSystem {
     const cave = this.ctx.cave;
     if (cave) {
       if (cave.style.prop === "brazier") {
-        for (const brazier of nearbyCaveScenery(cave.scenery.decor, this.ctx.hero.y, 85)) mix(fire, brazier.x, brazier.y, 85, 0.5);
+        for (const brazier of nearbyCaveScenery(cave.scenery.decor, this.ctx.hero.x, this.ctx.hero.y, 85)) mix(fire, brazier.x, brazier.y, 85, 0.5);
       }
       for (const spring of cave.springs) mix(surf, spring.x, spring.y, 95, 0.25);
       for (const fall of cave.falls) mix(surf, fall.x, fall.y, 150, 0.8);
@@ -458,7 +458,7 @@ export class SoundSystem {
       const deck = cave.world.decks.get(key);
       let wet = false;
       if ((!deck || h.z < deck.z - 2) && !(cave.sluice.drained && cave.sluice.lakeCells.has(key))) {
-        for (const cell of nearbyCaveScenery(cave.scenery.water, h.y, CAVE_TILE)) {
+        for (const cell of nearbyCaveScenery(cave.scenery.water, h.x, h.y, CAVE_TILE)) {
           if (caveTileKey(cell.x, cell.y) === key) { wet = true; break; }
         }
       }

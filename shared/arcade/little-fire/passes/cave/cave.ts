@@ -77,8 +77,11 @@ export function drawCave(f: CaveFrame): void {
   const { scenery, sluice } = cave;
   const prof = fb.prof;
   prof?.begin("setup");
-  const nearby = <T extends { x: number; y: number }>(buckets: ReadonlyMap<number, T[]>) =>
-    nearbyCaveScenery(buckets, hero.y);
+  // Scale horizontal draw/cull reach with viewport aspect ratio so 16:9 desktop/TV never pops chunks at the edges.
+  const aspect = Math.max(1, fb.w / Math.max(1, fb.h));
+  const viewHalfX = Math.max(170, Math.ceil(175 * aspect) + CAVE_CHUNK);
+  const viewHalfY = 210;
+  const sceneryRange = Math.max(240, viewHalfX + 24);
   const drained = (x: number, y: number) => sluice.drained && sluice.lakeCells.has(caveTileKey(x, y));
 
   const revealing = s.caveChestOpen && s.state === "play";
@@ -114,6 +117,11 @@ export function drawCave(f: CaveFrame): void {
   const leanY = shot ? hero.y + (shot.y - hero.y) * 0.5 * push : hero.y;
   const lookX = cut ? leanX + (cut.x - leanX) * ck : leanX;
   const lookY = cut ? leanY + (cut.y - leanY) * ck : leanY;
+  // Center chunk, prop, and light culling on the camera focus (lookX, lookY) so boss cutaways never float over unloaded chunks!
+  const inView = (x: number, y: number, pad = 16) =>
+    Math.abs(x - lookX) <= viewHalfX + pad && Math.abs(y - lookY) <= viewHalfY + pad;
+  const nearby = <T extends { x: number; y: number }>(buckets: ReadonlyMap<number, T[]>) =>
+    nearbyCaveScenery(buckets, lookX, lookY, sceneryRange);
   const closer = 1 - 0.28 * push;
   const gear = s.showSheet && (s.sheetTab === "hero" || s.sheetTab === "equipment") ? f.gearShot() : null;
   const cam = gear ? makeCam3D(gear.eye, gear.target, fb.w, fb.h, 50, 5, 380) : makeCam3D(
@@ -135,11 +143,16 @@ export function drawCave(f: CaveFrame): void {
   fb.waterScale = 2.2;
   // Lights are chosen by how close their pool comes to the middle of the view,
   // a little ahead of the hero, and fade out before they lose a slot.
-  const focusY = hero.y + CAVE_LIGHT.ahead;
-  const reach = (p: RigPointLight) => Math.hypot(p.x - hero.x, p.y - focusY) - p.range;
+  const focusY = lookY + CAVE_LIGHT.ahead;
+  const reach = (p: RigPointLight) => Math.hypot(p.x - lookX, p.y - focusY) - p.range;
   const lightItems = <T extends { x: number; y: number }>(buckets: ReadonlyMap<number, T[]>) =>
-    [...nearbyCaveScenery(buckets, hero.y, CAVE_LIGHT.scan)];
+    [...nearbyCaveScenery(buckets, lookX, lookY, Math.max(CAVE_LIGHT.scan, viewHalfX + 60))];
   const glows: RigPointLight[] = [
+    ...cave.skylights.filter(sky => Math.abs(sky.x - lookX) < viewHalfX + 90 && Math.abs(sky.y - lookY) < viewHalfY + 90)
+      .flatMap(sky => [
+        { x: sky.x, y: sky.y, z: sky.lowerZ + 22, r: 0.96, g: 0.95, b: 0.82, intensity: 1.75, range: 145 },
+        { x: sky.x, y: sky.y, z: sky.upperZ + 10, r: 1.0, g: 0.68, b: 0.36, intensity: 1.15, range: 115 },
+      ]),
     ...lightItems(scenery.springs).filter(spring => spring.kind !== "seep")
       .map(({ x, y, used }) => ({ x, y, z: s.surfaceZ(x, y) + 24, r: 0.35, g: 0.85, b: 0.75, intensity: used ? 0.75 : 1.55, range: 115 })),
     ...lightItems(scenery.growth).filter(item => item.kind === "fungi" && item.variant === 2)
@@ -228,6 +241,18 @@ export function drawCave(f: CaveFrame): void {
   // pools as a low haze over the water and sunken floors instead.
   if (fb.mist) Object.assign(fb.mist, { top: level - 1, depth: 7, amount: 0.38, near: 120, clearings: f.clearings });
   fb.clearSky(fr >> 3, fg >> 3, fbBlue >> 3, fr >> 2, fg >> 2, fbBlue >> 2, 0.35);
+  // Natural daylight beam pouring through the nearest visible ceiling skylight into a stacked chamber.
+  // Set after clearSky, which resets gpuSpot, so native frame packing still receives it.
+  const activeSky = cave.skylights.find(sky => Math.abs(sky.x - lookX) < viewHalfX + 40 && Math.abs(sky.y - lookY) < viewHalfY + 40);
+  if (activeSky) {
+    fb.gpuSpot = {
+      x: activeSky.x, y: activeSky.y - 8, z: activeSky.upperZ + 86,
+      dx: 0, dy: 0.1, dz: -0.995,
+      cosHalf: Math.cos(0.46),
+      r: 0.98, g: 0.94, b: 0.78,
+      range: 150,
+    };
+  }
 
   // Every unbroken secret wall, not just the ones near the hero: this set is
   // part of the chunk cache's stamp, so it must change only when a wall breaks.
@@ -250,10 +275,10 @@ export function drawCave(f: CaveFrame): void {
     surfaceZ: (x: number, y: number) => s.surfaceZ(x, y),
     water: scenery.water, plants: scenery.plants, growth: scenery.growth,
   });
-  const left = Math.floor((hero.x - 170) / CAVE_CHUNK);
-  const right = Math.floor((hero.x + 170) / CAVE_CHUNK);
-  const near = Math.floor((hero.y - 200) / CAVE_CHUNK);
-  const far = Math.floor((hero.y + 200) / CAVE_CHUNK);
+  const left = Math.floor((lookX - viewHalfX) / CAVE_CHUNK);
+  const right = Math.floor((lookX + viewHalfX) / CAVE_CHUNK);
+  const near = Math.floor((lookY - viewHalfY) / CAVE_CHUNK);
+  const far = Math.floor((lookY + viewHalfY) / CAVE_CHUNK);
   // Under a bridge (or just past one, where the steep camera still looks
   // through it), the nearby decks are left out so the hero stays in view.
   let underDeck = false;
@@ -263,13 +288,12 @@ export function drawCave(f: CaveFrame): void {
       underDeck = !!deck && deck.z > hero.z + CAVE_STEP;
     }
   }
-  // Nearest chunks first, so when the bake budget runs out (on entering a
-  // cavern) only the far edge of the view arrives a frame or two late.
-  const heroColumn = Math.floor(hero.x / CAVE_CHUNK), heroRow = Math.floor(hero.y / CAVE_CHUNK);
+  // Nearest chunks to the camera focus first (so boss cutaways load cleanly too).
+  const focusColumn = Math.floor(lookX / CAVE_CHUNK), focusRow = Math.floor(lookY / CAVE_CHUNK);
   const order: [number, number, number][] = [];
   for (let row = near; row <= far; row++) {
     for (let column = left; column <= right; column++) {
-      order.push([column, row, Math.max(Math.abs(column - heroColumn), Math.abs(row - heroRow))]);
+      order.push([column, row, Math.max(Math.abs(column - focusColumn), Math.abs(row - focusRow))]);
     }
   }
   order.sort((a, b) => a[2] - b[2]);
@@ -278,7 +302,10 @@ export function drawCave(f: CaveFrame): void {
     {
       const chunk = f.caveChunks.get(room, stamp, chunkInput, column, row, ring <= 1);
       if (!chunk) continue;
-      const cutaway = underDeck && Math.abs(chunk.x - hero.x) < 72 && chunk.y - hero.y > -96 && chunk.y - hero.y < 48;
+      // Where Metal's ray-traced camera cutaway shader (`nativeCutEdge`) is running, leave overhead bridge decks
+      // intact so it fades a window around the hero without popping chunks. Everywhere else (CPU, browser, and
+      // Metal without ray tracing) omit the deck chunks over the hero.
+      const cutaway = !fb.shaderCutaway && underDeck && Math.abs(chunk.x - hero.x) < 76 && Math.abs(chunk.y - hero.y) < 76;
       for (const { mesh, emit, spec, shin, deck } of chunk.layers) {
         if (deck && cutaway) continue;
         fb.drawMesh(cam, mesh, chunk.x, chunk.y, 0, 0, 1, 1, emit, spec, shin);
@@ -287,21 +314,105 @@ export function drawCave(f: CaveFrame): void {
   }
   prof?.end("terrain");
   prof?.begin("props");
+  // Natural double-volume chasm & viaduct architecture: organic rock/root/crystal columns,
+  // suspended iron braziers, ceiling root clusters, and long swaying hanging vines.
+  for (const sky of cave.skylights) {
+    if (!inView(sky.x, sky.y, 70)) continue;
+    const t = s.calm ? 0 : s.animT;
+    const rimZ = sky.upperZ + 44;
+
+    // 1. Organic double-volume spires rising naturally from the sunken floor past the upper bridges
+    for (const [idx, sp] of sky.spires.entries()) {
+      const { x: cx, y: cy, r, kind } = sp;
+      if (kind === "crystal") {
+        fb.drawMesh(cam, getForestMeshes().crystalCluster, cx, cy, sky.lowerZ, idx * 1.4 + 0.5, 1.18, 2.75, 0.55);
+        continue;
+      }
+      // Natural tapered rock/root column spanning full double volume (lowerZ -> upperZ + 38)
+      const totalH = (sky.upperZ - sky.lowerZ) + 38;
+      const tiers = 6;
+      const stepH = totalH / tiers;
+      for (let ti = 0; ti < tiers; ti++) {
+        const z0 = sky.lowerZ + ti * stepH;
+        const z1 = z0 + stepH + 0.4;
+        const frac = ti / (tiers - 1);
+        const rad = r * (1.15 - frac * 0.42 + (ti === 2 ? 0.16 : 0));
+        const ox = Math.sin(ti * 1.7 + idx * 2.1) * 1.1;
+        const oy = Math.cos(ti * 1.3 + idx * 1.7) * 1.1;
+        const shade = Math.round(ti * 6);
+        if (kind === "root") {
+          fb.drawBox(cam, cx + ox - rad, cy + oy - rad, z0, cx + ox + rad, cy + oy + rad, z1,
+            Math.min(255, 68 + shade), Math.min(255, 56 + shade), Math.min(255, 42 + shade));
+        } else {
+          fb.drawBox(cam, cx + ox - rad, cy + oy - rad, z0, cx + ox + rad, cy + oy + rad, z1,
+            Math.min(255, wr + 10 + shade), Math.min(255, wg + 10 + shade), Math.min(255, wb + 10 + shade));
+        }
+      }
+      // Mossy cap / root drape where the column passes the upper bridge level
+      if (kind === "root") {
+        drawCaveGrowth(fb, cam, "roots", cx, cy, sky.upperZ + 10, idx % 3, 0.9, idx * 1.1);
+      } else {
+        fb.drawBox(cam, cx - r * 0.95, cy - r * 0.95, sky.upperZ - 1, cx + r * 0.95, cy + r * 0.95, sky.upperZ + 2.5,
+          Math.min(255, wr + 28), Math.min(255, wg + 32), Math.min(255, wb + 22));
+      }
+    }
+
+    // 2. Suspended wrought-iron brazier hanging from the ceiling opening into the double-height void
+    if (sky.kind === "chasm") {
+      const swayX = Math.sin(t * 0.018 + sky.x * 0.01) * 1.4;
+      const swayY = Math.cos(t * 0.014 + sky.y * 0.01) * 0.9;
+      const chX = sky.x + swayX, chY = sky.y + swayY, chZ = sky.upperZ + 2;
+      fb.drawRibbon(cam, sky.x, sky.y, sky.upperZ + 56, chX, chY, chZ + 4, 1.3, 48, 44, 46, 255);
+      fb.drawBox(cam, chX - 5.0, chY - 5.0, chZ, chX + 5.0, chY + 5.0, chZ + 2.4, 52, 45, 44);
+      fb.drawBox(cam, chX - 3.6, chY - 3.6, chZ - 1.6, chX + 3.6, chY + 3.6, chZ, 42, 36, 36);
+      fb.glowPaint = 215;
+      fb.drawBox(cam, chX - 3.0, chY - 3.0, chZ + 2.4, chX + 3.0, chY + 3.0, chZ + 3.4, 255, 152, 68);
+      fb.glowPaint = 0;
+      drawVoxelFlame(fb, cam, { x: chX, y: chY, baseZ: chZ + 3.0, size: 0.36, heat: 0.85, glowK: 1, daylight: 0, t: s.t, calm: s.calm, emberBed: false, smoke: false });
+    }
+
+    // 3. Ceiling skylight vegetation: draped root clusters + subtle earthy hanging tendrils
+    //    positioned along the northern rim of the skylight so they frame the depth without crossing the camera.
+    for (let i = 0; i < 4; i++) {
+      const a = 0.25 + (i / 3) * (Math.PI - 0.5); // northern arc only (sin(a) > 0)
+      const rx = sky.x + Math.cos(a) * (sky.radius - 4);
+      const ry = sky.y + Math.sin(a) * (sky.radius - 4);
+      drawCaveGrowth(fb, cam, "roots", rx, ry, rimZ, i % 3, 1.05 + (i % 2) * 0.2, a);
+    }
+    for (let i = 0; i < 4; i++) {
+      const a = 0.35 + (i / 3) * (Math.PI - 0.7);
+      const rad = sky.radius - 6 - (i % 2) * 4;
+      const vx = sky.x + Math.cos(a) * rad;
+      const vy = sky.y + Math.sin(a) * rad;
+      const vineSway = Math.sin(t * 0.022 + i * 1.4 + sky.x * 0.01) * 1.6;
+      const topZ = sky.upperZ + 44;
+      const tipZ = sky.lowerZ + 14 + (i % 2) * 8;
+      const segs = 3;
+      for (let sg = 0; sg < segs; sg++) {
+        const f0 = sg / segs, f1 = (sg + 1) / segs;
+        const z0 = topZ + (tipZ - topZ) * f0;
+        const z1 = topZ + (tipZ - topZ) * f1;
+        const ox0 = vineSway * f0 * f0, ox1 = vineSway * f1 * f1;
+        fb.drawRibbon(cam, vx + ox0, vy, z0, vx + ox1, vy, z1, 0.65 - f0 * 0.2, 44, 62, 38, 210);
+      }
+    }
+  }
+  const hiddenOverhead = (z: number) => !fb.shaderCutaway && underDeck && z > hero.z + CAVE_STEP;
   for (const { x, y, phase } of nearby(scenery.minnows)) {
     if (drained(x, y)) continue;
-    if (Math.hypot(x - hero.x, y - hero.y) > 160) continue;
+    if (!inView(x, y, -10)) continue;
     const time = phase + (s.calm ? 0 : s.animT * 0.028);
     const px = x + 3 * Math.cos(time), py = y + 3 * Math.sin(time);
     const base = s.caveBaseAt(x, y);
     const level = s.surfaceZ(x, y) < base - 3 ? base - 4 : s.surfaceZ(x, y) + 0.2;
     fb.drawBox(cam, px - 1.5, py - 0.7, level + 0.1, px + 1.5, py + 0.7, level + 0.8, 93, 164, 141, false, 0.25);
   }
-  for (const { x, y, width } of nearby(scenery.falls)) {
-    if (Math.hypot(x - hero.x, y - hero.y) > 185) continue;
-    drawCaveCascade(fb, cam, x, y, s.surfaceZ(x, y), width, s.calm ? 0 : s.animT);
+  for (const { x, y, z: fallZ, width } of nearby(scenery.falls)) {
+    if (!inView(x, y, 0)) continue;
+    drawCaveCascade(fb, cam, x, y, fallZ ?? s.surfaceZ(x, y), width, s.calm ? 0 : s.animT);
   }
   for (const { x, y, used, kind } of nearby(scenery.springs)) {
-    if (Math.hypot(x - hero.x, y - hero.y) > 185) continue;
+    if (!inView(x, y, 0)) continue;
     const z = s.surfaceZ(x, y);
     if (kind === "fountain") {
       drawCaveRuin(fb, cam, { x, y, kind }, z, s.calm ? 0 : s.animT, false);
@@ -316,9 +427,10 @@ export function drawCave(f: CaveFrame): void {
       }
     }
   }
-  for (const { x, y } of nearby(scenery.decor)) {
-    if (Math.hypot(x - hero.x, y - hero.y) > 220) continue;
-    const baseZ = s.surfaceZ(x, y);
+  for (const { x, y, z: propZ } of nearby(scenery.decor)) {
+    if (!inView(x, y, 20)) continue;
+    const baseZ = propZ ?? s.surfaceZ(x, y);
+    if (hiddenOverhead(baseZ)) continue;
     const box = (dx: number, dy: number, z: number, width: number, depth: number, height: number,
       r: number, g: number, b: number) => {
       fb.drawBox(cam, x + dx, y + dy, baseZ + z, x + dx + width, y + dy + depth, baseZ + z + height, r, g, b);
@@ -350,7 +462,7 @@ export function drawCave(f: CaveFrame): void {
   // Wall lights: a lantern on an iron bracket, or in the side tunnels a
   // glow-cap (a pale stalk and a domed violet cap).
   for (const { x, y, z, tint } of nearby(scenery.lamps)) {
-    if (Math.abs(x - hero.x) > 180 || Math.abs(y - hero.y) > 210) continue;
+    if (!inView(x, y, 10) || hiddenOverhead(z - 12)) continue;
     const [fr, fg, fbl] = LAMP_FLAME[tint ?? "amber"];
     const flicker = s.calm ? 0 : ((s.t + Math.round(y)) >> 3) & 1;
     if (tint === "violet") {
@@ -371,14 +483,15 @@ export function drawCave(f: CaveFrame): void {
     drawVoxelFlame(fb, cam, { x, y, baseZ: z - 1.4, size: 0.26, heat: 0.7, glowK: 1, daylight: 0, t: s.t, calm: s.calm, emberBed: false, smoke: false });
   }
   for (const { x, y, z, scale, yaw } of nearby(scenery.crystals)) {
-    if (Math.abs(x - hero.x) > 180 || Math.abs(y - hero.y) > 210) continue;
+    if (!inView(x, y, 10) || hiddenOverhead(z)) continue;
     fb.drawMesh(cam, getForestMeshes().crystalCluster, x, y, z, yaw, scale, 1.3, 0.55);
   }
   // Cracked stone supports break up the sight lines across each chamber.
   for (const pillar of nearby(scenery.pillars)) {
-    const { x, y, radius } = pillar;
-    if (Math.hypot(x - hero.x, y - hero.y) > 220) continue;
-    const base = s.surfaceZ(x, y);
+    const { x, y, radius, z: pillarZ } = pillar;
+    if (!inView(x, y, 20)) continue;
+    const base = pillarZ ?? s.surfaceZ(x, y);
+    if (hiddenOverhead(base)) continue;
     fb.drawBox(cam, x - radius, y - radius, base, x + radius, y + radius, base + 4, wr + 7, wg + 7, wb + 7);
     for (let z = 4; z < 28; z += 8) {
       const r = radius - 2 - Math.floor(z / 9);
@@ -386,10 +499,11 @@ export function drawCave(f: CaveFrame): void {
     }
   }
   for (const pot of nearby(scenery.pots)) {
-    const { x, y } = pot;
+    const { x, y, z: potFixedZ } = pot;
     if (hidden(x, y)) continue;
-    if (Math.hypot(x - hero.x, y - hero.y) > 220) continue;
-    const potZ = s.surfaceZ(x, y);
+    if (!inView(x, y, 20)) continue;
+    const potZ = potFixedZ ?? s.surfaceZ(x, y);
+    if (hiddenOverhead(potZ)) continue;
     if (pot.broken) {
       // The base stays standing among its shards.
       fb.drawBox(cam, x - 3.5, y - 3.5, potZ, x + 3.5, y + 3.5, potZ + 2.5, 116, 70, 52);
@@ -408,7 +522,7 @@ export function drawCave(f: CaveFrame): void {
     fb.drawBox(cam, x - 3.5, y - 3.5, potZ + 12, x + 3.5, y + 3.5, potZ + 13, 190, 128, 86);
   }
   for (const ruin of nearby(scenery.ruins)) {
-    if (Math.hypot(ruin.x - hero.x, ruin.y - hero.y) > 185) continue;
+    if (!inView(ruin.x, ruin.y, 10)) continue;
     drawCaveRuin(fb, cam, ruin, s.surfaceZ(ruin.x, ruin.y), s.calm ? 0 : s.animT);
     if (ruin.edge && ruin.kind !== "arch" && hash2(ruin.x, ruin.y, s.seed) > 0.49) {
       const x = ruin.x - 8, y = ruin.y + 8;
@@ -417,7 +531,7 @@ export function drawCave(f: CaveFrame): void {
   }
   for (const wall of nearby(scenery.secrets)) {
     const { x, y, hits } = wall;
-    if (Math.hypot(x - hero.x, y - hero.y) > 180) continue;
+    if (!inView(x, y, 10)) continue;
     const z = s.surfaceZ(x, y);
     if (hits) {
       fb.drawBox(cam, x - 4, y - 12, z, x + 4, y + 12, z + 25, wr + 9, wg + 8, wb + 7);
@@ -445,10 +559,11 @@ export function drawCave(f: CaveFrame): void {
     fb.drawBox(cam, x - 2, y - 3.5, z + 11, x + 2, y - 3, z + 19,
       151, 237, 204, false, ward.lit ? 0.9 : 0.35);
   }
-  if (Math.hypot(sluice.x - hero.x, sluice.y - hero.y) < 180) {
+  if (Math.hypot(sluice.x - hero.x, sluice.y - hero.y) < 220) {
     const { x, y } = sluice;
     const z = s.surfaceZ(x, y);
-    const handleY = y + (sluice.drained ? 6 : -6);
+    const p = sluice.drained ? ease(sluice.drainProgress) : 0;
+    const handleY = y - 6 + 12 * p;
     fb.drawBox(cam, x - 8, y - 6, z, x + 8, y + 6, z + 4, wr, wg, wb);
     fb.drawRibbon(cam, x, y, z + 3, x, handleY, z + 14, 2, 148, 107, 62, 255);
     fb.drawBox(cam, x - 4, handleY - 1.5, z + 13, x + 4, handleY + 1.5, z + 16, 223, 177, 97);
@@ -456,39 +571,76 @@ export function drawCave(f: CaveFrame): void {
       for (const step of sluice.stairs) {
         fb.drawBox(cam, step.x, step.y, step.z - 0.25, step.x + tile, step.y + tile, step.z + 0.15, 92, 103, 100);
       }
+      // Receding translucent water surface sinking down through the lake & flooded steps as the sluice drains!
+      if (sluice.drainProgress < 1) {
+        const waterZ = sluice.level - 0.8 - 13.5 * p;
+        const ripple = s.calm ? 0 : Math.sin(s.animT * 0.22) * 0.35;
+        // drawBox has no alpha (its last arguments are flat and emit). Once the lake is draining, screen-door the
+        // surface (a fixed 50% stipple) so it reads as translucent, and drop it as it finishes (under ~4% alpha).
+        // Before draining it stays solid, as before.
+        if (p < 0.85) {
+          const wasStipple = fb.stipple;
+          fb.stipple = sluice.drained;
+          for (const cell of sluice.lakeTiles) {
+            if (waterZ <= cell.z - 0.5) continue;
+            fb.drawBox(cam, cell.x, cell.y, waterZ - 0.6 + ripple, cell.x + tile, cell.y + tile, waterZ + ripple, 42, 108, 128, true, 0.28 * (1 - p));
+          }
+          for (const step of sluice.stairs) {
+            if (waterZ <= step.z + 0.1) continue;
+            fb.drawBox(cam, step.x, step.y, waterZ - 0.6 + ripple, step.x + tile, step.y + tile, waterZ + ripple, 64, 146, 158, true, 0.35 * (1 - p));
+          }
+          fb.stipple = wasStipple;
+        }
+      }
     }
   }
   drawCaveTraps(f, cam, cave);
+  for (const gate of cave.gates) {
+    if (!inView(gate.x, gate.y, 10)) continue;
+    const unlocked = s.isCaveGateOpen(gate);
+    const gap = gate.halfSpan;
+    const g = gate.axis === "ew" ? s.surfaceZ(gate.x, gate.y - 3) : s.surfaceZ(gate.x - 3, gate.y);
+    if (gate.axis === "ew") {
+      if (gate.crypt) drawCryptDoorway(f, cam, gate.x, gate.y, g, gap, style);
+      else {
+        fb.drawBox(cam, gate.x - gap - 2, gate.y, g - 3, gate.x - gap, gate.y + 6, g + 28, wr, wg, wb);
+        fb.drawBox(cam, gate.x + gap, gate.y, g - 3, gate.x + gap + 2, gate.y + 6, g + 28, wr, wg, wb);
+        fb.drawBox(cam, gate.x - gap, gate.y, g + 24, gate.x + gap, gate.y + 6, g + 30, wr, wg, wb);
+      }
+      if (!unlocked) fb.drawBox(cam, gate.x - gap, gate.y, g, gate.x + gap, gate.y + 4, g + 24, wr - 15, wg - 15, wb - 15);
+    } else {
+      // East-West doorway ("ns" barrier line): stone jambs north & south, lintel overhead, and barrier slab when locked.
+      fb.drawBox(cam, gate.x, gate.y - gap - 2, g - 3, gate.x + 6, gate.y - gap, g + 28, wr, wg, wb);
+      fb.drawBox(cam, gate.x, gate.y + gap, g - 3, gate.x + 6, gate.y + gap + 2, g + 28, wr, wg, wb);
+      fb.drawBox(cam, gate.x, gate.y - gap, g + 24, gate.x + 6, gate.y + gap, g + 30, wr, wg, wb);
+      if (!unlocked) fb.drawBox(cam, gate.x, gate.y - gap, g, gate.x + 4, gate.y + gap, g + 24, wr - 15, wg - 15, wb - 15);
+    }
+  }
   const open = s.cavePathOpen;
   for (const [index, region] of cave.regions.entries()) {
     const final = index === cave.regions.length - 1;
-    const y = region.gateY - (final ? 0 : tile);
-    if (Math.abs(y - hero.y) > 200) continue;
-    const unlocked = index < cave.index || (index === cave.index && open);
-    const gap = final ? 12 : 24;
-    const link = cave.galleryLinks[index];
-    const tunnel = cave.tunnels[index], overpass = cave.overpasses[index];
     const crypt = index >= CRYPT_FROM;
-    for (const x of [region.x, ...[link, tunnel, overpass].flatMap(route => route ? [route.x] : [])]) {
-      if (Math.abs(x - hero.x) > 180) continue;
-      const g = s.surfaceZ(x, y - 3);
-      // Side ways out of a crypt hall are still cut through raw rock.
-      if (crypt && cave.built.has(caveTileKey(x, y - 3))) drawCryptDoorway(f, cam, x, y, g, gap, style);
-      else {
-        fb.drawBox(cam, x - 26, y, g - 3, x - gap, y + 6, g + 28, wr, wg, wb);
-        fb.drawBox(cam, x + gap, y, g - 3, x + 26, y + 6, g + 28, wr, wg, wb);
-        fb.drawBox(cam, x - gap, y, g + 24, x + gap, y + 6, g + 30, wr, wg, wb);
-      }
-      if (!unlocked) fb.drawBox(cam, x - gap, y, g, x + gap, y + 4, g + 24, wr - 15, wg - 15, wb - 15);
-    }
-    // Every crypt hall is entered through a doorway at its south mouth.
     const mouthY = region.origin - cave.rooms[index].chamberDepth - 6;
     if (crypt && Math.abs(mouthY - hero.y) < 200 && Math.abs(region.x - hero.x) < 180) {
       drawCryptDoorway(f, cam, region.x, mouthY, s.surfaceZ(region.x, mouthY + 9), 24, style);
     }
-    if (unlocked && final) {
-      drawCaveChest(fb, cam, chestX, chestY, opening, chestLevel);
-      if (!revealing && !s.calm) drawChestGlints(f, cam, chestX, chestY, chestLevel);
+    if (final) {
+      const y = region.gateY;
+      if (Math.abs(y - hero.y) <= 200 && Math.abs(region.x - hero.x) <= 180) {
+        const g = s.surfaceZ(region.x, y - 3);
+        const unlocked = index < cave.index || (index === cave.index && open);
+        if (crypt && cave.built.has(caveTileKey(region.x, y - 3))) drawCryptDoorway(f, cam, region.x, y, g, 12, style);
+        else {
+          fb.drawBox(cam, region.x - 26, y, g - 3, region.x - 12, y + 6, g + 28, wr, wg, wb);
+          fb.drawBox(cam, region.x + 12, y, g - 3, region.x + 26, y + 6, g + 28, wr, wg, wb);
+          fb.drawBox(cam, region.x - 12, y, g + 24, region.x + 12, y + 6, g + 30, wr, wg, wb);
+        }
+        if (!unlocked) fb.drawBox(cam, region.x - 12, y, g, region.x + 12, y + 4, g + 24, wr - 15, wg - 15, wb - 15);
+        if (unlocked) {
+          drawCaveChest(fb, cam, chestX, chestY, opening, chestLevel);
+          if (!revealing && !s.calm) drawChestGlints(f, cam, chestX, chestY, chestLevel);
+        }
+      }
     }
   }
   if (!s.calm) drawCaveAmbience(f, cam, cave, drained);
@@ -621,12 +773,23 @@ export function drawCave(f: CaveFrame): void {
   f.text(`${style.name.toUpperCase()} · ${cave.index + 1}/${cave.rooms.length}`, lx + 9, top + 1, accent);
   drawHudHealth(f, rx, top + 10);
   const ward = cave.wards[cave.index];
+  const curRegion = cave.regions[cave.index];
   const chestAhead = open && cave.index === cave.regions.length - 1;
+  const dirLabel = (tx: number, ty: number) => {
+    const dx = tx - hero.x, dy = ty - hero.y;
+    const ns = Math.abs(dy) > 30 ? (dy > 0 ? "N" : "S") : "";
+    const ew = Math.abs(dx) > 30 ? (dx > 0 ? "E" : "W") : "";
+    return ns + ew || (dx < 0 ? "W" : "E");
+  };
+  const nextEdge = cave.edges.find(e => e.from === cave.index && !e.shortcut);
+  const nextDir = nextEdge ? ` (${nextEdge.dir})` : "";
   const objective = cave.cleared && cave.index === sluice.index
-    ? (open ? "CROSS THE STEPS" : "DRAIN THE FLOODED PASSAGE")
+    ? (open ? `CROSS THE STEPS${nextDir}` : `DRAIN THE FLOODED PASSAGE (${dirLabel(sluice.x, sluice.y)})`)
     : chestAhead ? "CHEST AHEAD"
-    : open ? "PATH OPEN" : cave.cleared && ward
-    ? `FIND WARDSTONE ${ward.x < cave.regions[cave.index].x ? "<" : ">"}`
+    : open ? `PATH OPEN${nextDir}` : cave.cleared && ward
+    ? `FIND WARDSTONE (${dirLabel(ward.x, ward.y)})`
+    : curRegion.objective === "keybearer" ? "SLAY THE KEYBEARER"
+    : curRegion.objective === "anchor" ? "SHATTER THE BURROW"
     : "CLEAR THE ENCOUNTER";
   f.text(objective, lx, top + 10, chestAhead ? "#ffd58c" : open ? "#8dff9a" : "#fff2a0");
 
@@ -673,7 +836,7 @@ export function drawCave(f: CaveFrame): void {
  */
 export function drawCaveAmbience(f: CaveFrame, cam: Cam3D, cave: NonNullable<LittleFireSim["cave"]>, drained: (x: number, y: number) => boolean): void {
   const s = f.sim, fb = f.fb, hero = s.hero, t = s.animT;
-  for (const { x, y, phase } of nearbyCaveScenery(cave.scenery.drips, hero.y, 170)) {
+  for (const { x, y, phase } of nearbyCaveScenery(cave.scenery.drips, hero.x, hero.y, 170)) {
     if (Math.abs(x - hero.x) > 160 || drained(x, y)) continue;
     const base = s.caveBaseAt(x, y);
     const level = s.surfaceZ(x, y) < base - 3 ? base - 4 : s.surfaceZ(x, y) + 0.2;
@@ -696,7 +859,7 @@ export function drawCaveAmbience(f: CaveFrame, cam: Cam3D, cave: NonNullable<Lit
   }
   let spores = 0;
   fb.glowPaint = 210;
-  for (const item of nearbyCaveScenery(cave.scenery.growth, hero.y, 130)) {
+  for (const item of nearbyCaveScenery(cave.scenery.growth, hero.x, hero.y, 130)) {
     if (item.kind !== "fungi" || spores >= 10 || Math.hypot(item.x - hero.x, item.y - hero.y) > 130) continue;
     spores++;
     const seed = (item.x * 7 + item.y * 13) & 255;

@@ -128,6 +128,7 @@ export interface SimCtx {
   dragMoved: LittleFireSim["dragMoved"];
   readonly cave: CaveMode["cave"];
   readonly cavePathOpen: CaveMode["cavePathOpen"];
+  isCaveGateBlockedKey(key: number): boolean;
   readonly zoneAt: LittleFireSim["zoneAt"];
   readonly animT: LittleFireSim["animT"];
   healFxT: LittleFireSim["healFxT"];
