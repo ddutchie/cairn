@@ -33,3 +33,12 @@ describe("chat approval policy persistence", () => {
     expect(saveAiSettings).toHaveBeenCalledWith(expect.objectContaining({ chatApprovalPolicy: "safe" }));
   });
 });
+
+describe("aiSettingsPayload", () => {
+  it("leaves the policy out unless asked to send it", async () => {
+    const { aiSettingsPayload } = await import("./ui-ai-config");
+    const config = { model: "m", chatApprovalPolicy: "allow-all" } as any;
+    expect(aiSettingsPayload(config)).toEqual({ model: "m" });
+    expect(aiSettingsPayload(config, true)).toEqual({ model: "m", chatApprovalPolicy: "allow-all" });
+  });
+});

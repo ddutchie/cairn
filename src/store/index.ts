@@ -37,6 +37,7 @@ import { createUISlice } from "./slices/ui";
 import type { UISlice, AIConfig, AgentConfig, Theme, ToggleableView } from "./slices/ui";
 import { applyTheme, THEME_KEY, applyFontScale, FONT_SCALE_KEY, DEFAULT_FONT_SCALE, HIDDEN_VIEWS_KEY, FIRST_RUN_HIDDEN_APPLIED_KEY, applyFirstRunHiddenViews, PEOPLE_SHOWN_KEY, showPeopleOnce, SEEN_FEATURES_KEY, FAVORITE_MODELS_KEY, MIN_CHAT_PANEL_WIDTH, MAX_CHAT_PANEL_WIDTH, migrateLlmKeysToKeychain, applyAccent, ACCENT_KEY, applyFontFamily, FONT_FAMILY_KEY, applyChatTheme, CHAT_THEME_KEY } from "./slices/ui";
 import type { FontScale, FontFamilyId } from "./slices/ui";
+import { aiSettingsPayload } from "./slices/ui-ai-config";
 import { DEFAULT_ACCENT_ID } from "../../shared/ui/accents";
 import { DEFAULT_FONT_ID } from "../../shared/ui/fonts";
 import { DEFAULT_CHAT_THEME_ID } from "../../shared/ui/chat-themes";
@@ -702,7 +703,10 @@ export const useCairnStore = create<CairnStore>()(
           set({ aiConfig: mergedAiConfig });
           storage.set(AI_CONFIG_KEY, mergedAiConfig);
           if (hasElectron()) {
-            void appClient.saveAiSettings(mergedAiConfig as unknown as Record<string, unknown>).catch(() => {});
+            // The policy was read before the awaits above, so it may be stale: send it only to
+            // seed main when its cache has none yet (see aiSettingsPayload).
+            const seedPolicy = (backendAiConfig as { chatApprovalPolicy?: unknown } | null)?.chatApprovalPolicy === undefined;
+            void appClient.saveAiSettings(aiSettingsPayload(mergedAiConfig, seedPolicy)).catch(() => {});
           }
         } else {
           set({ aiConfig: DEFAULT_AI_CONFIG });
@@ -767,7 +771,7 @@ export const useCairnStore = create<CairnStore>()(
             storage.set(AI_CONFIG_KEY, migrated.ai);
             storage.set(AGENT_CONFIG_KEY, migrated.agent);
             if (hasElectron()) {
-              void appClient.saveAiSettings(migrated.ai as unknown as Record<string, unknown>).catch(() => {});
+              void appClient.saveAiSettings(aiSettingsPayload(migrated.ai)).catch(() => {});
             }
             if (hasElectron()) {
               void appClient.saveAgentSettings(migrated.agent as unknown as Record<string, unknown>).catch(() => {});
