@@ -65,6 +65,20 @@ export function registerSessionHandlers(ctx: DbContext): void {
     return { records: await getEngineHost(ctx).fork({ from, to, cwd, keepRules: fromChat === toChat }) };
   }));
 
+  // Topic groups for a project's conversations. Each call embeds a batch of unindexed exchanges first.
+  registerContractHandle("session:groups", (_e, req) => handle(async () => {
+    const sessions = req.sessions.filter((s) => { try { assertSafeId(s.id, "sessionId"); return true; } catch { return false; } });
+    const { sessionIndexDeps } = await import("./engine/prompt");
+    const deps = await sessionIndexDeps(ctx.db, req.workspaceId);
+    if (!deps) return { enabled: false as const };
+    const { groupSessions } = await import("../lib/session-groups");
+    return groupSessions(deps, { ...req, sessions });
+  }));
+  registerContractHandle("session:groups:rename", (_e, { groupId, name }) => handle(async () => {
+    const { renameGroup } = await import("../lib/session-groups");
+    await renameGroup(ctx.db, groupId, name.slice(0, 80));
+  }));
+
   registerContractHandle("db:session:todos", (_e, { sessionId }) => handle(() => q.getSessionTodos(ctx.db, sessionId)));
 
   // ── session:permissions ──────────────────────────────────────────────

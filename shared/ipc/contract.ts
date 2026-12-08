@@ -33,7 +33,7 @@ import type { ProbeProtocol, ProtocolAvailability } from "../chat/protocol-probe
 import type {
   AgentSessionMessage, CodingSessionCreateInput, CodingSessionRow, ContextRingResult, ControlResult, GoalWire,
   PermissionsSelect, ScheduleWire, SessionLoadExtras,
-  SessionRunningState, SessionTodo, SubagentCatalogView, SubagentScope,
+  SessionGroupsResult, SessionRunningState, SessionTodo, SubagentCatalogView, SubagentScope,
 } from "../agent/session-wire";
 import type { ChatMessage, ChatThread, ChatThreadUpsertInput } from "../types/chat";
 import type {
@@ -186,6 +186,16 @@ export interface IpcContract {
    * creates the thread or session row for `to`.
    */
   "session:fork": { args: [req: { from: string; to: string; cwd?: string }]; result: { records: number } };
+  /**
+   * Topic groups for a project's conversations. `sessions` are engine ids with the titles the list
+   * shows, newest first. Embeds a batch of unindexed exchanges first; `regroup` re-clusters from scratch.
+   */
+  "session:groups": {
+    args: [req: { workspaceId: string; projectId: string | null; sessions: Array<{ id: string; title: string }>; regroup?: boolean }];
+    result: SessionGroupsResult;
+  };
+  /** Name a topic group; an empty name hands it back to automatic naming. */
+  "session:groups:rename": { args: [req: { groupId: string; name: string }]; result: void };
   "db:session:todos": { args: [req: { sessionId: string }]; result: SessionTodo[] };
   /** Transcript from the session's engine log; rejects on corrupt/unsupported logs, empty when missing. */
   "db:session:messages": {
@@ -1013,6 +1023,8 @@ const CHANNELS: ChannelRecord = {
   "db:session:create": "write",
   "db:session:delete": "write",
   "session:fork": "read",
+  "session:groups": "read",
+  "session:groups:rename": "read",
   "db:session:todos": "read",
   "db:session:messages": "read",
   "session:is-running": "read",

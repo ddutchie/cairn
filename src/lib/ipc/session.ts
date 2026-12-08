@@ -56,6 +56,11 @@ export const sessionClient = {
   createSession: (input: CodingSessionCreateInput) => session((s) => s.createSession(input)),
   /** Delete a coding session and all its messages from SQLite. */
   deleteSession: (id: string) => session((s) => s.deleteSession(id)),
+  /** Topic groups for a project's conversations; call again while `remaining` > 0 to index more. */
+  groups: (req: { workspaceId: string; projectId: string | null; sessions: Array<{ id: string; title: string }>; regroup?: boolean }) =>
+    session((s) => s.groups(req)),
+  /** Name a topic group; an empty name hands it back to automatic naming. */
+  renameGroup: (groupId: string, name: string) => session((s) => s.renameGroup(groupId, name)),
   /** Start engine session `to` as a copy of `from`'s conversation. */
   forkSession: (from: string, to: string, cwd?: string) => session((s) => s.forkSession(from, to, cwd)),
   /** Fetch session transcript from the engine JSONL log, SQLite fallback. */

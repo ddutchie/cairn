@@ -9,6 +9,7 @@ import path from "node:path";
 import type Database from "better-sqlite3";
 import { deleteSessionEmbeddings, getSessionChunkHashes, getSessionEmbeddingsForWorkspace, upsertSessionChunk } from "../db/embeddings-queries";
 import { toFloat32 } from "../embeddings/cosine";
+import { createKeyedQueue } from "../../shared/async/keyed-queue";
 import type { EmbedTask } from "../embeddings/types";
 import { listSessions, readSession, SESSION_FILE } from "./session/log";
 import { turnsOf } from "./tools/sessions";
@@ -41,14 +42,9 @@ export function exchangesOf(records: Parameters<typeof turnsOf>[0]): Exchange[] 
   return out;
 }
 
-const inFlight = new Map<string, Promise<unknown>>();
-async function exclusive<T>(key: string, run: () => Promise<T>): Promise<T> {
-  const prev = inFlight.get(key);
-  if (prev) await prev.catch(() => undefined);
-  const p = run();
-  inFlight.set(key, p);
-  try { return await p; } finally { if (inFlight.get(key) === p) inFlight.delete(key); }
-}
+const exclusive = createKeyedQueue();
+/** Log mtime and size when a session was last fully indexed, per log root, workspace, model and session (this run only). */
+const indexedStamp = new Map<string, string>();
 
 export interface SessionIndexDeps { db: Database.Database; root: string; workspaceId: string; model: string; embed: EmbedFn }
 
@@ -58,6 +54,10 @@ export function indexSessions(d: SessionIndexDeps, sessionIds: string[], budget 
     let embedded = 0;
     let remaining = 0;
     for (const id of sessionIds) {
+      // A log unchanged since it was last fully indexed has nothing new: skip reading it.
+      const freshKey = `${d.root}|${d.workspaceId}|${d.model}|${id}`;
+      const stamp = await stat(path.join(d.root, id, SESSION_FILE)).then((st) => `${st.mtimeMs}:${st.size}`).catch(() => undefined);
+      if (stamp && indexedStamp.get(freshKey) === stamp) continue;
       const log = await readSession(d.root, id).catch(() => undefined);
       if (!log || log.header.parentId) continue;
       const have = getSessionChunkHashes(d.db, id, d.model);
@@ -70,6 +70,7 @@ export function indexSessions(d: SessionIndexDeps, sessionIds: string[], budget 
         batch.forEach((e, j) => upsertSessionChunk(d.db, { sessionId: id, chunkIdx: e.idx, workspaceId: d.workspaceId, model: d.model, contentHash: e.hash, vector: vectors[j] }));
         embedded += batch.length;
       }
+      if (stamp && take.length === todo.length) indexedStamp.set(freshKey, stamp);
     }
     return { embedded, remaining };
   });

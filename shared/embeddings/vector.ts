@@ -60,6 +60,14 @@ export function dotNormalized(a: Float32Array, b: Float32Array): number {
   return dot;
 }
 
+/** Scale `a` to unit length in place and return it; a zero vector is left as is. */
+export function normalize(a: Float32Array): Float32Array {
+  const m = magnitude(a);
+  if (m < EPS) return a;
+  for (let i = 0; i < a.length; i++) a[i] /= m;
+  return a;
+}
+
 /** L2 magnitude (Euclidean norm) of a vector. */
 export function magnitude(a: Float32Array): number {
   let sum = 0;

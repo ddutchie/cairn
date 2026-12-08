@@ -93,7 +93,7 @@ export interface EnginePromptArgs {
 }
 
 /** Where session vectors go; undefined when the user has not turned embeddings on. */
-async function sessionIndexDeps(db: DbContext["db"], workspaceId: string): Promise<SessionIndexDeps | undefined> {
+export async function sessionIndexDeps(db: DbContext["db"], workspaceId: string): Promise<SessionIndexDeps | undefined> {
   const settings = getEmbeddingsSettingsCached();
   if (!settings?.enabled) return undefined;
   // Lazy: the embeddings client reads Electron's `app` paths at import time.

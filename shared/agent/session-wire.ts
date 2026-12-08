@@ -384,3 +384,23 @@ export interface CodingSessionCreateInput {
   spawnedAt: string;
   role?: "default" | "automation-dev";
 }
+
+/** A topic group of a project's conversations (`session:groups`). */
+export interface SessionGroupWire {
+  id: string;
+  name: string;
+  /** The user named it; automatic naming leaves it alone. */
+  userNamed: boolean;
+  /** Engine session ids (`chat-<threadId>` for chats), newest first. */
+  sessionIds: string[];
+}
+
+export type SessionGroupsResult =
+  /** Embeddings are off: there are no vectors to group by. */
+  | { enabled: false }
+  /**
+   * `remaining`: exchanges still waiting to be embedded (call again to index more).
+   * `tooFew`: fewer embedded conversations than grouping needs; `groups` is empty.
+   * `indexingError`: embedding failed this time; the groups use the vectors already stored.
+   */
+  | { enabled: true; groups: SessionGroupWire[]; remaining: number; tooFew?: boolean; indexingError?: string };

@@ -58,6 +58,8 @@ export function buildSessionMock({ noop, makeListener }: SessionMockHelpers) {
     deleteApprovalGrant: noop,
     clearApprovalGrants: noop,
     forkSession: (..._args: unknown[]) => Promise.resolve({ sessionId: "mock-fork" }),
+    groups: (..._args: unknown[]) => Promise.resolve({ enabled: true, groups: [], remaining: 0, tooFew: true }),
+    renameGroup: (..._args: unknown[]) => Promise.resolve(undefined),
     setPermissionPreset: noop,
   };
 }
