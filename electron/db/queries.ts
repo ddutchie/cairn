@@ -157,6 +157,7 @@ export * from "./codebase-queries";
 // ── Embeddings ────────────────────────────────
 
 export * from "./embeddings-queries";
+export * from "./session-group-queries";
 
 // ── User writing style ────────────────────────
 

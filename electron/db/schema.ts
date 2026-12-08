@@ -1909,6 +1909,38 @@ const MIGRATIONS: Migration[] = [
       );
     `);
   },
+
+  // v71: topic groups for a project's conversations (electron/lib/session-groups.ts).
+  // A group is a cluster of session vectors; a member row with no group_id is a
+  // session that fit no group ("Other"). `pending` marks sessions that arrived
+  // after the last full clustering and fit nowhere: enough of them triggers a
+  // regroup. Local only: none of these tables sync.
+  (db) => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS session_groups (
+        id           TEXT NOT NULL PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        project_id   TEXT NOT NULL,
+        model        TEXT NOT NULL,
+        name         TEXT NOT NULL,
+        name_source  TEXT NOT NULL DEFAULT 'auto' CHECK (name_source IN ('auto', 'user')),
+        centroid     TEXT NOT NULL,
+        updated_at   TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_session_groups_scope ON session_groups(workspace_id, project_id, model);
+
+      CREATE TABLE IF NOT EXISTS session_group_members (
+        session_id   TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
+        project_id   TEXT NOT NULL,
+        model        TEXT NOT NULL,
+        group_id     TEXT REFERENCES session_groups(id) ON DELETE SET NULL,
+        pending      INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (session_id, model)
+      );
+      CREATE INDEX IF NOT EXISTS idx_session_group_members_scope ON session_group_members(workspace_id, project_id, model);
+    `);
+  },
 ];
 
 export function applySchema(db: Database.Database): void {

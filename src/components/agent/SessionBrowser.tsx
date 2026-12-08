@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, Search } from "lucide-react";
+import { ChevronDown, ChevronRight, RefreshCw, Search, Shapes } from "lucide-react";
 import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
 import { cn } from "@/lib/utils";
@@ -14,6 +14,14 @@ import { kindLabel, SessionRow, SessionTypeIcon } from "./SessionRow";
 import { SessionSearchInput, SessionSearchList } from "./SessionSearchList";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { FOCUS_RING } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
+import { TopicGroupList } from "./TopicGroupList";
+import { useTopicGroups } from "./useTopicGroups";
+
+const GROUPING_KEY = "cairn.conversations.groupByTopic";
+function readGrouping(): boolean {
+  try { return localStorage.getItem(GROUPING_KEY) === "1"; } catch { return false; }
+}
 
 interface SessionBrowserProps {
   activeSessionId: string | null;
@@ -92,6 +100,15 @@ export function SessionBrowser({ activeSessionId, projectId, variant = "dropdown
   }, [activeProjectId, chatMessages, chatThreads, codingSessionHistory, projectId, terminalSessions]);
 
   const visibleSessions = sessions.filter((session) => matchesQuery(session, query.trim()));
+
+  // Sidebar list only: group the project's conversations by topic. A search shows flat results.
+  const [byTopic, setByTopic] = useState(readGrouping);
+  const topicActive = inline && byTopic && query.trim() === "";
+  const topics = useTopicGroups(topicActive, activeWorkspaceId, projectId ?? activeProjectId, sessions);
+  const toggleTopic = () => setByTopic((v) => {
+    try { localStorage.setItem(GROUPING_KEY, v ? "0" : "1"); } catch { /* per-viewer convenience only */ }
+    return !v;
+  });
 
   // The dropdown also lists the workspace's other projects, grouped under their
   // names, so a thread from another project is one click away instead of
@@ -266,16 +283,41 @@ export function SessionBrowser({ activeSessionId, projectId, variant = "dropdown
   if (inline) {
     return (
       <div className="flex flex-col gap-1">
-        <SessionSearchInput
-          query={query}
-          onQueryChange={setQuery}
-          placeholder="Search conversations"
-          clearLabel="Clear search"
-          clearButtonClassName="size-auto p-0.5 text-[var(--text-tertiary)] hover:text-[var(--text-primary)]"
-          listRef={listboxRef}
-          onEscape={() => { if (query.trim() !== "") setQuery(""); }}
-        />
-        <SessionSearchList
+        <div className="flex items-center gap-0.5">
+          <div className="min-w-0 flex-1">
+            <SessionSearchInput
+              query={query}
+              onQueryChange={setQuery}
+              placeholder="Search conversations"
+              clearLabel="Clear search"
+              clearButtonClassName="size-auto p-0.5 text-[var(--text-tertiary)] hover:text-[var(--text-primary)]"
+              listRef={listboxRef}
+              onEscape={() => { if (query.trim() !== "") setQuery(""); }}
+            />
+          </div>
+          {topicActive && topics.state.status === "ready" && topics.state.result.enabled && !topics.state.result.tooFew && (
+            <IconButton label="Regroup topics" size="sm" onClick={() => void topics.regroup()}>
+              <RefreshCw size={12} />
+            </IconButton>
+          )}
+          <IconButton label="Group by topic" size="sm" pressed={byTopic} onClick={toggleTopic}>
+            <Shapes size={12} />
+          </IconButton>
+        </div>
+        {topicActive ? (
+          <TopicGroupList
+            state={topics.state}
+            sessions={sessions}
+            activeId={active?.id}
+            isRunning={isRunning}
+            onSelect={(session) => void selectSession(session)}
+            onRemove={(event, session) => removeSession(event, session)}
+            onRename={topics.rename}
+            listboxId={sanitizedListboxId}
+            listRef={listboxRef}
+            onKeyDown={handleListboxKeyDown}
+          />
+        ) : <SessionSearchList
           sessions={visibleSessions}
           activeId={active?.id}
           isRunning={isRunning}
@@ -287,7 +329,7 @@ export function SessionBrowser({ activeSessionId, projectId, variant = "dropdown
           emptyText="No conversations yet"
           listRef={listboxRef}
           onKeyDown={handleListboxKeyDown}
-        />
+        />}
       </div>
     );
   }

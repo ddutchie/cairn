@@ -58,6 +58,10 @@ export const sessionApi = {
     forkSession:    (from: string, to: string, cwd?: string) => invokeContract("session:fork", { from, to, cwd }),
     /** Fetch session transcript from the engine JSONL log (session-as-truth), SQLite fallback */
     getSessionMessages: (sessionId: string) => invokeContract("db:session:messages", { sessionId }),
+    /** Topic groups for a project's conversations (embeds a batch of unindexed exchanges first). */
+    groups:         (req: { workspaceId: string; projectId: string | null; sessions: Array<{ id: string; title: string }>; regroup?: boolean }) => invokeContract("session:groups", req),
+    /** Name a topic group; an empty name hands it back to automatic naming. */
+    renameGroup:    (groupId: string, name: string) => invokeContract("session:groups:rename", { groupId, name }),
     /** Fetch the persisted todo list for a session */
     getTodos:       (sessionId: string) => invokeContract("db:session:todos", { sessionId }),
     /** Restore LLM context for a session (loads history into main-process Map) — fire-and-forget */
