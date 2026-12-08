@@ -30,7 +30,7 @@ import { makeSessionProjection } from "../../../shared/agent/session-projection"
 import { failedTurnEnd } from "../../agent/session/adapter";
 import { rejectBusy } from "../session-guards";
 import { adoptLegacySession, hostRoot } from "./legacy-sessions";
-import { presetProfile } from "./permissions";
+import { globalChatApprovalPolicy, presetProfile } from "./permissions";
 import { chatEngineProfile } from "../../agent/profiles";
 import { subagentDeps } from "./subagents";
 import { askSessionQuestion, takeSessionQuestion } from "./questions";
@@ -138,8 +138,12 @@ async function runEnginePromptInner(a: EnginePromptArgs): Promise<void> {
     store.upsertSessionProfile(a.sessionId, chat ? "chat" : a.role === "automation-dev" ? "automation-dev" : "coding", { cwd: a.cwd, workspaceId: a.workspaceId, projectId: a.projectId });
     if (chat && a.workspaceId) store.indexChatThread(a.sessionId.replace(/^chat-/, ""), a.workspaceId, a.projectId);
   } catch (err) { console.warn("[agent] could not record session profile:", err instanceof Error ? err.message : err); }
-  const chatProfile = chat ? chatEngineProfile(chat.policy) : undefined;
-  st.chatApprovalPolicy = chat && !a.profile && !a.usageSource ? chat.policy : undefined;
+  // A chat that follows the global picker reads it now, after the awaits above: a change made while
+  // the prompt was being set up reached no session state, so `chat.policy` may be stale.
+  const followsGlobal = !!chat && chat.req.approvalPolicy === undefined && !a.profile && !a.usageSource;
+  const chatPolicy = followsGlobal ? globalChatApprovalPolicy() : chat?.policy;
+  const chatProfile = chatPolicy ? chatEngineProfile(chatPolicy) : undefined;
+  st.chatApprovalPolicy = followsGlobal ? chatPolicy : undefined;
   const policyRules = chatProfile?.rules ?? [];
   if (st.rules) st.rules.splice(0, st.rules.length, ...policyRules);
   else st.rules = policyRules;
