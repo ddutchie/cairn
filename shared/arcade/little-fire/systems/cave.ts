@@ -179,15 +179,29 @@ export class CaveMode {
       Math.abs(this.ctx.hero.y - wall.y) < 19 && Math.hypot(this.ctx.hero.x - wall.x, this.ctx.hero.y - wall.y) <= 34);
   }
 
+  /** Whether (hx, hy) is on the far (`toRegion`) side of a directional gate. */
+  private onGateFarSide(g: CaveGate, hx: number, hy: number): boolean {
+    if (g.dir === "N") return hy > g.y + 4;
+    if (g.dir === "S") return hy < g.y - 4;
+    if (g.dir === "E") return hx > g.x + 4;
+    if (g.dir === "W") return hx < g.x - 4;
+    return false;
+  }
+
   get nearbyGateLever(): CaveGate | null {
     const cave = this.cave;
     if (!cave) return null;
     const h = this.ctx.hero;
-    return cave.gates.find(g =>
-      g.openFromFar && !g.unbarred && g.lever
-      && Math.hypot(h.x - g.lever.x, h.y - g.lever.y) < 24
-      && Math.abs(h.z - g.lever.z) <= CAVE_STEP * 2,
-    ) ?? null;
+    return cave.gates.find(g => {
+      if (!g.openFromFar || g.unbarred) return false;
+      if (g.lever && Math.hypot(h.x - g.lever.x, h.y - g.lever.y) < 26 && Math.abs(h.z - g.lever.z) <= CAVE_STEP * 2) {
+        return true;
+      }
+      // Also allow unbarring directly from the far (`toRegion`) side of the gate itself!
+      return this.onGateFarSide(g, h.x, h.y)
+        && Math.hypot(h.x - g.x, h.y - g.y) < 34
+        && Math.abs(h.z - g.z) <= CAVE_STEP * 3;
+    }) ?? null;
   }
 
   pullGateLever(gate = this.nearbyGateLever): boolean {
@@ -207,6 +221,18 @@ export class CaveMode {
     const h = this.ctx.hero;
     return cave.gates.find(g =>
       g.openFromFar && !g.unbarred
+      && !this.onGateFarSide(g, h.x, h.y)
+      && Math.hypot(h.x - g.x, h.y - g.y) < 28
+      && Math.abs(h.z - g.z) <= CAVE_STEP * 2,
+    ) ?? null;
+  }
+
+  get nearbyKeyLockedGate(): CaveGate | null {
+    const cave = this.cave;
+    if (!cave) return null;
+    const h = this.ctx.hero;
+    return cave.gates.find(g =>
+      g.lock && !g.openFromFar && !this.collectedKeys.has(g.lock)
       && Math.hypot(h.x - g.x, h.y - g.y) < 28
       && Math.abs(h.z - g.z) <= CAVE_STEP * 2,
     ) ?? null;
@@ -312,12 +338,14 @@ export class CaveMode {
         this.ctx.dust(s.x + 6, s.y + 6, sluice.level - 12 * sluice.drainProgress, "#9fe8e0", 5);
       }
     }
-    const ward = this.cave.wards[this.cave.index];
-    if (ward && !ward.lit && Math.hypot(this.ctx.hero.x - ward.x, this.ctx.hero.y - ward.y) < 14) {
-      ward.lit = true;
-      this.ctx.soundAt("world-wardstone", ward);
-      this.ctx.events.push("select");
-      this.ctx.banner("WARDSTONE LIT", "#8fffe0");
+    for (const ward of this.cave.wards) {
+      if (ward && !ward.lit && Math.hypot(this.ctx.hero.x - ward.x, this.ctx.hero.y - ward.y) < 16) {
+        ward.lit = true;
+        this.resetRoutes();
+        this.ctx.soundAt("world-wardstone", ward);
+        this.ctx.events.push("select");
+        this.ctx.banner("WARDSTONE LIT", "#8fffe0");
+      }
     }
     for (const spring of nearbyCaveScenery(this.cave.scenery.springs, this.ctx.hero.x, this.ctx.hero.y, 30)) {
       if (spring.used || this.ctx.hero.hp >= this.ctx.hero.maxHp || Math.hypot(this.ctx.hero.x - spring.x, this.ctx.hero.y - spring.y) > (spring.kind === "lake" ? 30 : 18)) continue;

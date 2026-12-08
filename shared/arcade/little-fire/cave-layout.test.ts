@@ -490,10 +490,15 @@ describe("cavern layout", () => {
     expect(cave.drops.length).toBeGreaterThanOrEqual(1);
     const drop = cave.drops[0];
     expect(drop.dz).toBeGreaterThan(CAVE_STEP);
-    // Stand on the rim lip and hop down
+    // Stand on the rim lip: tapping off-floor rock (raycast -> null) must NOT trigger the drop.
     Object.assign(sim.hero, { x: drop.lipX, y: drop.lipY, z: drop.lipZ, hp: 999, maxHp: 999 });
     sim.enemies.length = 0;
     expect(sim.nearbyCaveDrop).not.toBeNull();
+    sim.raycast = () => null;
+    sim.down(120, 160);
+    sim.up();
+    expect(sim["caveMode"].dropHop).toBeNull();
+    sim.raycast = null;
     expect(sim.performAction()).toBe(true);
     for (let i = 0; i < 32; i++) sim.step();
     expect(Math.hypot(sim.hero.x - drop.landX, sim.hero.y - drop.landY)).toBeLessThan(8);
@@ -505,7 +510,15 @@ describe("cavern layout", () => {
     expect(barred).toBeDefined();
     expect(barred!.lever).toBeDefined();
     expect(sim.isCaveGateOpen(barred!)).toBe(false);
-    Object.assign(sim.hero, { x: barred!.lever!.x, y: barred!.lever!.y, z: barred!.lever!.z });
+    // Approaching from the near (`fromRegion`) side shows BARRED and cannot unbar.
+    const nearDx = barred!.dir === "E" ? -16 : barred!.dir === "W" ? 16 : 0;
+    const nearDy = barred!.dir === "N" ? -16 : barred!.dir === "S" ? 16 : 0;
+    Object.assign(sim.hero, { x: barred!.x + nearDx, y: barred!.y + nearDy, z: barred!.z });
+    expect(sim.nearbyBarredGate).toBe(barred);
+    expect(sim.nearbyGateLever).toBeNull();
+    // Approaching from the far (`toRegion`) side directly at the gate offers UNBAR GATE and opens it!
+    Object.assign(sim.hero, { x: barred!.x - nearDx, y: barred!.y - nearDy, z: barred!.z });
+    expect(sim.nearbyBarredGate).toBeNull();
     expect(sim.nearbyGateLever).toBe(barred);
     expect(sim.performAction()).toBe(true);
     expect(sim.isCaveGateOpen(barred!)).toBe(true);
@@ -546,6 +559,13 @@ describe("cavern layout", () => {
       expect(validateRewriteGraph(g!), `seed ${seed}`).toEqual([]);
       for (const e of g!.edges) {
         if (e.kind === "drop") expect(reach(g!, e.b, false).has(0), `seed ${seed} drop ${e.a}->${e.b}`).toBe(true);
+      }
+      // A room with a wardstone must never also have a key-locked or far-barred outgoing gate.
+      const cave = buildCave(seed);
+      for (const [idx, ward] of cave.wards.entries()) {
+        if (!ward) continue;
+        const lockedOut = cave.gates.filter(gt => gt.regionIndex === idx && (gt.lock || gt.openFromFar));
+        expect(lockedOut, `seed ${seed} room ${idx} wardstone + lock conflict`).toEqual([]);
       }
     }
   });

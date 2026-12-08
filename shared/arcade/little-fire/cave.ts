@@ -60,6 +60,8 @@ export type CaveLamp = { x: number; y: number; z: number; tint?: "violet" | "blu
 export interface CaveGate {
   regionIndex: number;
   toRegion: number;
+  /** Cardinal direction from `regionIndex` toward `toRegion`. */
+  dir?: CardinalDir;
   axis: "ew" | "ns";
   x: number;
   y: number;
@@ -2016,6 +2018,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
       gate = makeGate(edge.from, edge.to, "ns", gx, fromRegion.origin, NECK_HALF_WIDTH, fromRegion.crypt);
     }
     if (edge.lock) gate.lock = edge.lock;
+    gate.dir = edge.dir;
     if (edge.openFromFar) {
       gate.openFromFar = true;
       gate.unbarred = false;

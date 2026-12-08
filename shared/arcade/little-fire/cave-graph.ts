@@ -126,12 +126,21 @@ export function planCaveGraph(seed: number): CaveGraph {
       const j = Math.floor(roll() * (i + 1));
       [objectiveDeck[i], objectiveDeck[j]] = [objectiveDeck[j], objectiveDeck[i]];
     }
+    const lockedFrom = new Set(
+      rewritten.edges
+        .filter(e => e.lock || e.openFromFar)
+        .map(e => idMap.get(e.a)!),
+    );
     const combatObjectives = new Map<number, RoomObjective>();
     combatIndices.forEach((roomIdx, k) => {
       if (k === 0 && objectiveDeck[0] === "wardstone") {
         [objectiveDeck[0], objectiveDeck[1]] = [objectiveDeck[1], objectiveDeck[0]];
       }
-      combatObjectives.set(roomIdx, objectiveDeck[k % objectiveDeck.length]);
+      let obj = objectiveDeck[k % objectiveDeck.length];
+      // Never pair a wardstone with a key-locked or far-barred outgoing gate: lighting the
+      // wardstone must always open the room's gate immediately.
+      if (obj === "wardstone" && lockedFrom.has(roomIdx)) obj = "clear";
+      combatObjectives.set(roomIdx, obj);
     });
 
     const sluiceIndex = ordered.findIndex(n => n.role === "sanctuary");
