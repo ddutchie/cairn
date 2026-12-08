@@ -152,11 +152,23 @@ function reconcileConfig<C extends ProviderCarrier>(config: C, list: SavedProvid
   return fallback ? mirrorProvider(config, fallback) : config;
 }
 
+/**
+ * What an AIConfig save sends to main. Main applies `chatApprovalPolicy` to
+ * running chats, so only the picker's own edit sends it: any other save may
+ * come from a window holding an older copy (a popout) or one read before an
+ * await, and must not change the policy. Main keeps its value when the field
+ * is absent.
+ */
+export function aiSettingsPayload(next: AIConfig, sendApprovalPolicy = false): Record<string, unknown> {
+  const { chatApprovalPolicy, ...rest } = next;
+  return (sendApprovalPolicy ? { ...rest, chatApprovalPolicy } : rest) as unknown as Record<string, unknown>;
+}
+
 /** Persist an AIConfig to localStorage + the Electron backend cache. */
-function persistAi(next: AIConfig): void {
+function persistAi(next: AIConfig, opts?: { approvalPolicyEdit?: boolean }): void {
   storage.set(AI_CONFIG_KEY, next);
   if (typeof window !== "undefined" && hasElectron()) {
-    appClient.saveAiSettings(next as unknown as Record<string, unknown>).catch(() => {});
+    appClient.saveAiSettings(aiSettingsPayload(next, opts?.approvalPolicyEdit)).catch(() => {});
   }
 }
 
@@ -665,7 +677,7 @@ export const createAiConfigSlice: StateCreator<CairnStore, [], [], AiConfigSlice
   setChatApprovalPolicy(policy) {
     set((s) => {
       const next = { ...s.aiConfig, chatApprovalPolicy: policy };
-      persistAi(next);
+      persistAi(next, { approvalPolicyEdit: true });
       return { aiConfig: next };
     });
   },
