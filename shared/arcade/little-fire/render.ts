@@ -702,10 +702,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     return this.baked ? aoBilinear(this.baked, wx, wy) : 1;
   }
 
-  /** Raycast from screen coordinates onto the terrain plane for tap-to-walk / tap-to-chop. */
+  /**
+   * Raycast from screen coordinates onto the terrain plane for tap-to-walk / tap-to-chop. The cave reaches
+   * further: at a shaft's rim the overlook camera sees its floor up to its 600-unit far plane.
+   */
   pickWorld(sx: number, sy: number): { x: number; y: number } | null {
     const cam = this.lastCam ?? this.buildCam();
-    const hit = raycastHeightfield(cam, sx, sy, this.W, this.H, (x, y) => this.sim.surfaceZ(x, y), { start: 20, maxDist: 420, step: 10, refine: 4 });
+    const hit = raycastHeightfield(cam, sx, sy, this.W, this.H, (x, y) => this.sim.surfaceZ(x, y), { start: 20, maxDist: this.sim.cave ? 600 : 420, step: 10, refine: 4 });
     return hit && this.sim.cave ? { x: hit.x, y: hit.y } : hit ? { x: clamp(hit.x, -WORLD_R, WORLD_R), y: clamp(hit.y, -WORLD_R, WORLD_R) } : null;
   }
 

@@ -122,7 +122,8 @@ function runCave(cls: HeroClass, day: number, tier: Tier, world: number): RunRep
       if (room === bossRoom && atBoss === null) atBoss = share();
     }
   }
-  if (result !== "fell") lostByRoom.push(Math.max(0, roomStart - share()));
+  // A fall ends the cave and restores the surface health, so the fatal room cost all the health it started with.
+  lostByRoom.push(result === "fell" ? roomStart : Math.max(0, roomStart - share()));
   const stuck = result === "timed out" && sim.cave
     ? `${sim.cave.regions[sim.cave.index].name}${sim.cave.shaft?.index === sim.cave.index ? " (shaft)" : ""}`
       + ` at ${Math.round(sim.hero.x)},${Math.round(sim.hero.y)},${Math.round(sim.hero.z)} · ${sim.enemies.filter(e => e.hp > 0).length} foes left`

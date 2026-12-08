@@ -371,13 +371,13 @@ describe("Cavern expedition", () => {
 
   it("holds an emptied room until its reinforcement waves are down", () => {
     const sim = openCave();
-    const mode = (sim as unknown as { caveMode: { pendingWaves: { waves: unknown[] } | null } }).caveMode;
-    const pending = () => mode.pendingWaves;
+    const mode = (sim as unknown as { caveMode: { pendingWaves: Map<number, { waves: unknown[] }> } }).caveMode;
+    const pending = () => mode.pendingWaves.get(sim.cave!.index) ?? null;
     let waves = 0;
     for (const [index, region] of sim.cave!.regions.entries()) {
       if (index === 0 || index === sim.cave!.regions.length - 1) continue;
       sim.enemies.length = 0;
-      mode.pendingWaves = null;
+      mode.pendingWaves.clear();
       if (sim.cave!.sluice.index === index - 1) sim.cave!.sluice.drained = true;
       const ward = sim.cave!.wards[index - 1];
       if (ward) ward.lit = true;
@@ -393,6 +393,17 @@ describe("Cavern expedition", () => {
       if (waves) break;
     }
     expect(waves).toBeGreaterThan(0);
+    // Stepping into another room's fight (a side wing) keeps this room's waves for when the hero is back.
+    const hub = sim.cave!.index;
+    const wing = sim.cave!.regions.findIndex((r, i) => i !== hub && r.role === "side_wing");
+    if (wing >= 0) {
+      const caveMode = (sim as unknown as { caveMode: { startCaveEncounter(): void } }).caveMode;
+      sim.cave!.index = wing;
+      caveMode.startCaveEncounter();
+      sim.cave!.index = hub;
+      expect(pending()?.waves.length).toBe(waves);
+    }
+    sim.enemies.length = 0;
     Object.assign(sim.hero, { hp: 1e6, maxHp: 1e6, attackCd: 1e6 });
     for (let wave = 0; wave < waves; wave++) {
       sim.enemies.length = 0;
@@ -413,7 +424,7 @@ describe("Cavern expedition", () => {
       if (index === 0) continue;
       sim.enemies.length = 0;
       // Skip the fight's reinforcement waves too.
-      (sim as unknown as { caveMode: { pendingWaves: unknown } }).caveMode.pendingWaves = null;
+      (sim as unknown as { caveMode: { pendingWaves: Map<number, unknown> } }).caveMode.pendingWaves.clear();
       if (sim.cave!.sluice.index === index - 1) sim.cave!.sluice.drained = true;
       const ward = sim.cave!.wards[index - 1];
       if (ward) ward.lit = true;
