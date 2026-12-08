@@ -9,20 +9,7 @@ export function sanitizeFilename(name: string): string {
   return name.replace(/[\/\\:*?"<>|]/g, "_").trim() || "untitled";
 }
 
-/**
- * Convert a string to a filesystem-safe slug.
- * Preserves spaces as hyphens, strips characters illegal on any major OS.
- */
-export function toSlug(str: string): string {
-  const slug = str
-    .trim()
-    .replace(/[/\\:*?"<>|]/g, "")   // strip filesystem-illegal chars
-    .replace(/\s+/g, " ")           // normalise whitespace
-    .slice(0, 100)                  // cap length
-    .trim();
-  // "." and ".." (or any run of dots) name the folder itself or its parent, never a child.
-  return !slug || /^\.+$/.test(slug) ? "Untitled" : slug;
-}
+export { toSlug } from "../../shared/projects/naming";
 
 /**
  * Normalize a note title for deduplication matching.

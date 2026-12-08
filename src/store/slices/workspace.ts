@@ -9,7 +9,8 @@ import { id, now } from "@/lib/utils";
 import { ipc, ipcAwait, ipcResult, isElectron } from "../ipc";
 import { projectClient } from "@/lib/ipc/workspace";
 import { appClient } from "@/lib/ipc/app";
-import { hasElectron } from "@/lib/ipc/client";
+import { hasElectron, errorMessage } from "@/lib/ipc/client";
+import { CairnEvents } from "@/lib/events";
 
 // ── Slice interface ───────────────────────────────────────────────────────────
 
@@ -183,13 +184,29 @@ export const createWorkspaceSlice: StateCreator<
   },
 
   updateProject(projId, patch) {
+    const before = get().projects.find((p) => p.id === projId);
     set((s) => ({
       projects: s.projects.map((p) =>
         p.id === projId ? { ...p, ...patch, updatedAt: now() } : p
       ),
     }));
     get().persist();
-    ipc((e) => e.project.update(projId, patch));
+    if (patch.name === undefined || !before || !hasElectron("project")) {
+      ipc((e) => e.project.update(projId, patch));
+      return;
+    }
+    // A rename can be refused (another project uses that folder name). The change
+    // feed won't send back a row that didn't change, so put the old name back here.
+    const oldName = before.name;
+    projectClient.update(projId, patch).catch((err: unknown) => {
+      set((s) => ({
+        projects: s.projects.map((p) =>
+          p.id === projId && p.name === patch.name ? { ...p, name: oldName } : p
+        ),
+      }));
+      get().persist();
+      window.dispatchEvent(CairnEvents.ipcError(errorMessage(err)));
+    });
   },
 
   archiveProject(projId) {
@@ -231,16 +248,16 @@ export const createWorkspaceSlice: StateCreator<
     if (sourceId === targetId) return null;
     if (!isElectron() || !hasElectron()) return null;
 
-    // If the source is the active project, switch to the target before the row
-    // disappears so the UI doesn't land on a deleted project.
-    if (get().activeProjectId === sourceId) {
-      set({ activeProjectId: targetId, activeView: "overview" });
-    }
-
     // The merge touches notes, cards, columns, idea-flow and more across three
     // slices; rather than surgically patching each, do the authoritative DB move
     // then re-hydrate every slice from the DB so local state matches exactly.
     const result = await ipcResult((e) => e.project.merge(sourceId, targetId));
+    // If the source was the active project, move to the target once it's gone,
+    // before re-hydrating, so the UI doesn't land on a deleted project. A failed
+    // merge leaves you where you were.
+    if ("data" in result && get().activeProjectId === sourceId) {
+      set({ activeProjectId: targetId, activeView: "overview" });
+    }
     await get().hydrateFromElectron(true);
     return "data" in result ? { notes: result.data.counts.notes, cards: result.data.counts.cards } : null;
   },
