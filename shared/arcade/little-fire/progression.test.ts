@@ -369,16 +369,62 @@ describe("Cavern expedition", () => {
     expect(caveAttackHits({ ...attack, shape: "ring" }, 0, 40)).toBe(true);
   });
 
+  it("holds an emptied room until its reinforcement waves are down", () => {
+    const sim = openCave();
+    const mode = (sim as unknown as { caveMode: { pendingWaves: { waves: unknown[] } | null } }).caveMode;
+    const pending = () => mode.pendingWaves;
+    let waves = 0;
+    for (const [index, region] of sim.cave!.regions.entries()) {
+      if (index === 0 || index === sim.cave!.regions.length - 1) continue;
+      sim.enemies.length = 0;
+      mode.pendingWaves = null;
+      if (sim.cave!.sluice.index === index - 1) sim.cave!.sluice.drained = true;
+      const ward = sim.cave!.wards[index - 1];
+      if (ward) ward.lit = true;
+      const { floor, decks } = sim.cave!.world;
+      const spot = [...floor.values(), ...decks.values()]
+        .filter(c => c.z === region.level && !sim.cave!.blocked.has(caveTileKey(c.x, c.y))
+          && Math.abs(c.x + 6 - region.x) < region.width - 24 && Math.abs(c.y + 6 - region.origin) < region.depth - 24)
+        .sort((a, b) => Math.hypot(a.x - region.x, a.y - region.origin + 72) - Math.hypot(b.x - region.x, b.y - region.origin + 72))[0];
+      Object.assign(sim.hero, { x: spot.x + 6, y: spot.y + 6, z: spot.z });
+      sim.step();
+      expect(sim.cave!.index).toBe(index);
+      waves = pending()?.waves.length ?? 0;
+      if (waves) break;
+    }
+    expect(waves).toBeGreaterThan(0);
+    Object.assign(sim.hero, { hp: 1e6, maxHp: 1e6, attackCd: 1e6 });
+    for (let wave = 0; wave < waves; wave++) {
+      sim.enemies.length = 0;
+      sim.step();
+      expect(sim.cave!.cleared).toBe(false);
+      for (let t = 0; t < 80 && !sim.enemies.length; t++) sim.step();
+      expect(sim.enemies.length).toBeGreaterThan(0);
+    }
+    sim.enemies.length = 0;
+    sim.step();
+    expect(pending()).toBeNull();
+    expect(sim.cave!.cleared).toBe(true);
+  });
+
   it.each([0, 1, 2, 3, 4])("knocks the hero down with archetype %i’s telegraphed strike", index => {
     const sim = openCave();
     for (const [index, region] of sim.cave!.regions.entries()) {
       if (index === 0) continue;
       sim.enemies.length = 0;
+      // Skip the fight's reinforcement waves too.
+      (sim as unknown as { caveMode: { pendingWaves: unknown } }).caveMode.pendingWaves = null;
       if (sim.cave!.sluice.index === index - 1) sim.cave!.sluice.drained = true;
       const ward = sim.cave!.wards[index - 1];
       if (ward) ward.lit = true;
-      sim.hero.x = region.x;
-      sim.hero.y = region.origin - 72;
+      // Arrive on a tile at the room's own level near its south door: a shaft's floor sits far below the room
+      // before it, and a viaduct room's gorge far below its bridge.
+      const { floor, decks } = sim.cave!.world;
+      const spot = [...floor.values(), ...decks.values()]
+        .filter(c => c.z === region.level && !sim.cave!.blocked.has(caveTileKey(c.x, c.y))
+          && Math.abs(c.x + 6 - region.x) < region.width - 24 && Math.abs(c.y + 6 - region.origin) < region.depth - 24)
+        .sort((a, b) => Math.hypot(a.x - region.x, a.y - region.origin + 72) - Math.hypot(b.x - region.x, b.y - region.origin + 72))[0];
+      Object.assign(sim.hero, { x: spot.x + 6, y: spot.y + 6, z: spot.z });
       sim.step();
       expect(sim.cave!.index).toBe(index);
     }

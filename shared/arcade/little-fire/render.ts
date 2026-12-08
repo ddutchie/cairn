@@ -207,6 +207,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private readonly caveBossRigs = new Map<string, RigKit>();
   /** The cavern camera's eased floor level, and the cave it was last set in. */
   private caveCamLevel = 0;
+  /** How far the cave camera has pulled back over a shaft's drop (0–1, eased). */
+  private caveOverlook = 0;
   private caveCamRoom: object | null = null;
   /** Each cave boss's blow in flight last frame, to catch the moment it lands. */
   private caveBlows = new Map<number, CaveBossAttack>();
@@ -920,6 +922,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       get caveCamRoom() { return r.caveCamRoom; },
       set caveCamRoom(v) { r.caveCamRoom = v; },
       get caveCamLevel() { return r.caveCamLevel; },
+      get caveOverlook() { return r.caveOverlook; },
+      set caveOverlook(v) { r.caveOverlook = v; },
       set caveCamLevel(v) { r.caveCamLevel = v; },
       get lastCam() { return r.lastCam; },
       set lastCam(v) { r.lastCam = v; },

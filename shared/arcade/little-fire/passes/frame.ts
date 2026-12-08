@@ -128,6 +128,7 @@ export interface FrameCtx {
   chestRevealStart: Renderer["chestRevealStart"];
   caveCamRoom: Renderer["caveCamRoom"];
   caveCamLevel: Renderer["caveCamLevel"];
+  caveOverlook: Renderer["caveOverlook"];
   lastCam: Renderer["lastCam"];
   readonly stepFlashes: Renderer["stepFlashes"];
   readonly gearShot: Renderer["gearShot"];

@@ -7,9 +7,9 @@
 import { hudFrame } from "../../pixel/hud";
 import { clamp } from "../../pixel/kinds";
 import { mulberry32 } from "../../pixel/terrain";
-import { buildCave, CAVE_TILE, caveBodyAt, caveCellKey, type CaveGate, type CaveSideZone, caveTileKey } from "../cave";
+import { buildCave, CAVE_TILE, caveBodyAt, caveCellKey, type CaveGate, type CaveSideZone, caveTileKey, onRegionStory } from "../cave";
 import { caveAttackHits, type CaveBossAttack, caveBossFollowUp, caveBossFor, caveGroundBlow, planCaveBossAttack } from "../cave-boss";
-import { PERCH_BANDS, planCaveEncounter, planSideEncounter } from "../cave-encounters";
+import { type CaveFoePlan, PERCH_BANDS, planCaveEncounter, planSideEncounter } from "../cave-encounters";
 import { CaveFlow, onCliffLip } from "../cave-nav";
 import { CAVE_STEP } from "../cave-relief";
 import { CAVE_DRIP_LAND_TICK, caveDripCycle, nearbyCaveScenery } from "../cave-scenery";
@@ -18,7 +18,7 @@ import { type BatBrain, FOES, type TitanBrain } from "../foes";
 import type { Enemy } from "../sim";
 import {
   CAVE_BOSS_DAMAGE, CAVE_BOSS_DAMAGE_PER_DAY, CAVE_BOSS_DAZE, CAVE_BOSS_HP, CAVE_BOSS_HP_PER_DAY, CAVE_DEPTH_GROWTH,
-  CAVE_FOE_DAMAGE_MULT, CAVE_FOE_HP_MULT, GUARDIAN_DAMAGE, GUARDIAN_HP, GUARDIAN_SCORE, GUARDIAN_VISIT_SHARE, WORLD_R,
+  CAVE_DAY_DAMAGE_GROWTH, CAVE_FOE_DAMAGE_MULT, CAVE_FOE_HP_MULT, CAVE_LATE_HP_GROWTH, GUARDIAN_DAMAGE, GUARDIAN_HP, GUARDIAN_SCORE, GUARDIAN_VISIT_SHARE, WORLD_R,
 } from "../tuning";
 import { actForDay, GUARDIAN_NIGHT } from "../acts";
 import { MAX_RELICS, type OwnedRelic, RELIC_BY_ID, relicLevel, type RelicId, relicOffer, takeRelic } from "../relics";
@@ -48,6 +48,8 @@ const CAVE_SIGHT_TILES = 8;
 /** Allow climbers time to catch up to the floor after going up a ledge. */
 const VOID_MARGIN = 2 * CAVE_STEP;
 const VOID_GRACE_TICKS = 30;
+/** Ticks a reinforcement wave's marks flare before it pours in. */
+const WAVE_WARNING = 75;
 
 export type CaveCtx = Pick<SimCtx,
   | "H" | "W" | "addScore" | "animT" | "banner" | "burst" | "calm" | "canWalkTo" | "cancel" | "caveEntrance" | "caveEntrances"
@@ -92,6 +94,8 @@ export class CaveMode {
   /** Regions the hero has entered / cleared during this expedition (supports non-linear 2D exploration). */
   visitedRegions = new Set<number>();
   clearedRegions = new Set<number>();
+  /** The current fight's reinforcements: they gather at their marks once the room is empty, then pour in. */
+  private pendingWaves: { region: number; waves: CaveFoePlan[][]; spots: { x: number; y: number; z: number }[]; timer: number } | null = null;
   /** Side ambush zones (grottoes, wardstone pockets) already woken this expedition. */
   triggeredSideZones = new Set<string>();
 
@@ -224,10 +228,11 @@ export class CaveMode {
     // lower-story foes or unkilled foes in earlier rooms never lock another chamber's gate.
     const blockingFoes = this.ctx.enemies.some(e =>
       e.hp > 0 && (e.isBoss || e.nest || (
-        Math.abs(e.z - activeRegion.level) <= CAVE_STEP * 3
+        onRegionStory(activeRegion, e.z)
         && Math.abs(e.x - activeRegion.x) < activeRegion.width + 60
         && Math.abs(e.y - activeRegion.origin) < activeRegion.depth + 60
       )));
+    if (!blockingFoes && this.stepWaves()) return;
     if (!blockingFoes) {
       this.cave.cleared = true;
       this.clearedRegions.add(this.cave.index);
@@ -245,7 +250,7 @@ export class CaveMode {
       const r = this.cave.regions[i];
       const dx = Math.abs(this.ctx.hero.x - r.x);
       const dy = Math.abs(this.ctx.hero.y - r.origin);
-      if (dx >= r.width - 6 || dy >= r.depth - 12 || Math.abs(this.ctx.hero.z - r.level) > CAVE_STEP * 3) continue;
+      if (dx >= r.width - 6 || dy >= r.depth - 12 || !onRegionStory(r, this.ctx.hero.z)) continue;
       if (this.visitedRegions.has(i)) {
         // Backtracking into a visited chamber makes it the active region again, restoring its clearance
         // without re-spawning its encounter. Otherwise an uncleared side wing keeps the hub's gate logic.
@@ -458,6 +463,7 @@ export class CaveMode {
     this.visitedRegions.clear();
     this.clearedRegions.clear();
     this.triggeredSideZones.clear();
+    this.pendingWaves = null;
     this.visitedRegions.add(0);
     // Act III's chest is the guardian's, with the cursed crown in it.
     this.chestOffer = relicOffer(this.caveSeed ^ 0x52454c43, this.ctx.heroClass, this.ctx.relics, actForDay(this.ctx.day)?.number === 3);
@@ -568,43 +574,9 @@ export class CaveMode {
     } else if (region.objective === "anchor") {
       this.ctx.banner(`${region.name} · SHATTER THE BURROW`, "#ffb38a");
     }
-    const depth = 1 + cave.index * CAVE_DEPTH_GROWTH;
-    // Candidate tiles inside the chamber on its active story (checks decks first for stacked upper chambers!).
-    const candidates: { x: number; y: number; z: number; base: number }[] = [];
-    for (const [key, floorCell] of cave.world.floor) {
-      const deckCell = cave.world.decks.get(key);
-      const cell = deckCell && Math.abs(deckCell.z - region.level) <= CAVE_STEP * 2 ? deckCell : floorCell;
-      if (Math.abs(cell.z - region.level) > CAVE_STEP * 3) continue;
-      if (Math.abs(cell.x + 6 - region.x) < region.width - 18 && Math.abs(cell.y + 6 - origin) < region.depth - 18 &&
-        Math.hypot(cell.x + 6 - this.ctx.hero.x, cell.y + 6 - this.ctx.hero.y) > 48 &&
-        !cave.blocked.has(key) &&
-        this.ctx.canWalkTo(cell.x + 6, cell.y + 6, false, cell.z)) candidates.push(cell);
-    }
-    const take = (low: number, high: number, nest = false) => {
-      const pool = candidates.filter(cell => cell.z - cell.base >= low && cell.z - cell.base <= high &&
-        (!nest || !cave.trapAvoid.has(caveTileKey(cell.x, cell.y))));
-      if (!pool.length) return null;
-      const cell = pool[Math.floor(this.ctx.rand() * pool.length)];
-      for (let i = candidates.length - 1; i >= 0; i--) {
-        if (Math.abs(candidates[i].x - cell.x) <= 24 && Math.abs(candidates[i].y - cell.y) <= 24) candidates.splice(i, 1);
-      }
-      return { x: cell.x + 6, y: cell.y + 6, z: cell.z };
-    };
-    for (const [index, foe] of plan.foes.entries()) {
-      const [low, high] = PERCH_BANDS[foe.perch];
-      const spot = take(low, high) ?? take(...PERCH_BANDS.floor)
-        ?? { x: region.x + (index % 2 ? 22 : -22), y: origin + 30 + index * 18, z: region.level };
-      const enemy = this.ctx.spawnWaveEnemy(foe.kind);
-      const champMult = foe.keybearer ? 1.35 : 1;
-      enemy.maxHp = enemy.hp = Math.round(enemy.maxHp * CAVE_FOE_HP_MULT * depth * champMult);
-      enemy.damage = Math.round(enemy.damage * CAVE_FOE_DAMAGE_MULT * depth);
-      if (foe.keybearer) enemy.accent = "#ffd36b";
-      const cruise = FOES[enemy.kind].flies;
-      const altitude = cruise ? (foe.dormant ? 30 : cruise) : 0;
-      const dormant = foe.dormant ? 480 + Math.floor(this.ctx.rand() * 240) : undefined;
-      Object.assign(enemy, { ...spot, z: spot.z + altitude, dormant });
-      if (cruise) (enemy.brain as BatBrain).altitude = altitude;
-    }
+    const take = this.caveSpawnPicker(48);
+    this.spawnCaveFoes(plan.foes, plan.foes.map(foe => take(...PERCH_BANDS[foe.perch]) ?? take(...PERCH_BANDS.floor)));
+    this.pendingWaves = plan.waves.length ? { region: cave.index, waves: plan.waves, spots: [], timer: 0 } : null;
     if (plan.nest) {
       const spot = take(...PERCH_BANDS.floor, true);
       if (spot) {
@@ -623,18 +595,108 @@ export class CaveMode {
         this.triggeredSideZones.add(lowerZone.id);
         const sky = cave.skylights[0];
         const lowerPlan = planSideEncounter("grotto", 1, this.ctx.rand, this.ctx.day);
+        const depth = 1 + cave.index * CAVE_DEPTH_GROWTH;
         for (const [idx, foe] of lowerPlan.foes.slice(0, 2).entries()) {
           const sx = sky.x + (idx === 0 ? -18 : 18);
           const sy = sky.y + (idx === 0 ? 12 : -12);
           const enemy = this.ctx.spawnWaveEnemy(foe.kind);
-          enemy.maxHp = enemy.hp = Math.round(enemy.maxHp * CAVE_FOE_HP_MULT * depth);
-          enemy.damage = Math.round(enemy.damage * CAVE_FOE_DAMAGE_MULT * depth);
+          enemy.maxHp = enemy.hp = Math.round(enemy.maxHp * CAVE_FOE_HP_MULT * depth * this.dayHealth);
+          enemy.damage = Math.round(enemy.damage * CAVE_FOE_DAMAGE_MULT * depth * this.dayDamage);
           const cruise = FOES[enemy.kind].flies;
           Object.assign(enemy, { x: sx, y: sy, z: sky.lowerZ + (cruise ? Math.min(cruise, 12) : 0) });
           if (cruise) (enemy.brain as BatBrain).altitude = Math.min(cruise, 12);
         }
       }
     }
+  }
+
+  /** Cave foes hit harder each day, so a late cave keeps pace with the camp's upgrades. */
+  private get dayDamage(): number {
+    return 1 + Math.max(0, this.ctx.day - 1) * CAVE_DAY_DAMAGE_GROWTH;
+  }
+
+  /** And from day 5 they take longer to fell, once the forge and relics come online. */
+  private get dayHealth(): number {
+    return 1 + Math.min(4, Math.max(0, this.ctx.day - 4)) * CAVE_LATE_HP_GROWTH;
+  }
+
+  /**
+   * Picks spawn spots in the active chamber, on its story and at least `clearance` from the
+   * hero; each pick rules out the tiles near it, so a pack spreads out.
+   */
+  private caveSpawnPicker(clearance: number): (low: number, high: number, nest?: boolean) => { x: number; y: number; z: number } | null {
+    const cave = this.cave!;
+    const region = cave.regions[cave.index];
+    const { origin } = region;
+    // Candidate tiles inside the chamber on its active story (checks decks first for stacked upper chambers!).
+    const candidates: { x: number; y: number; z: number; base: number }[] = [];
+    for (const [key, floorCell] of cave.world.floor) {
+      const deckCell = cave.world.decks.get(key);
+      const cell = deckCell && Math.abs(deckCell.z - region.level) <= CAVE_STEP * 2 ? deckCell : floorCell;
+      if (Math.abs(cell.z - region.level) > CAVE_STEP * 3) continue;
+      if (Math.abs(cell.x + 6 - region.x) < region.width - 18 && Math.abs(cell.y + 6 - origin) < region.depth - 18 &&
+        Math.hypot(cell.x + 6 - this.ctx.hero.x, cell.y + 6 - this.ctx.hero.y) > clearance &&
+        !cave.blocked.has(key) &&
+        this.ctx.canWalkTo(cell.x + 6, cell.y + 6, false, cell.z)) candidates.push(cell);
+    }
+    return (low, high, nest = false) => {
+      const pool = candidates.filter(cell => cell.z - cell.base >= low && cell.z - cell.base <= high &&
+        (!nest || !cave.trapAvoid.has(caveTileKey(cell.x, cell.y))));
+      if (!pool.length) return null;
+      const cell = pool[Math.floor(this.ctx.rand() * pool.length)];
+      for (let i = candidates.length - 1; i >= 0; i--) {
+        if (Math.abs(candidates[i].x - cell.x) <= 24 && Math.abs(candidates[i].y - cell.y) <= 24) candidates.splice(i, 1);
+      }
+      return { x: cell.x + 6, y: cell.y + 6, z: cell.z };
+    };
+  }
+
+  /** Spawns a chamber's foes at their spots, hardened for the cave and its depth. */
+  private spawnCaveFoes(foes: CaveFoePlan[], spots: ({ x: number; y: number; z: number } | null)[]): void {
+    const cave = this.cave!;
+    const region = cave.regions[cave.index];
+    const depth = 1 + cave.index * CAVE_DEPTH_GROWTH;
+    for (const [index, foe] of foes.entries()) {
+      const spot = spots[index] ?? { x: region.x + (index % 2 ? 22 : -22), y: region.origin + 30 + index * 18, z: region.level };
+      const enemy = this.ctx.spawnWaveEnemy(foe.kind);
+      const champMult = foe.keybearer ? 1.35 : 1;
+      enemy.maxHp = enemy.hp = Math.round(enemy.maxHp * CAVE_FOE_HP_MULT * depth * this.dayHealth * champMult);
+      enemy.damage = Math.round(enemy.damage * CAVE_FOE_DAMAGE_MULT * depth * this.dayDamage);
+      if (foe.keybearer) enemy.accent = "#ffd36b";
+      const cruise = FOES[enemy.kind].flies;
+      const altitude = cruise ? (foe.dormant ? 30 : cruise) : 0;
+      const dormant = foe.dormant ? 480 + Math.floor(this.ctx.rand() * 240) : undefined;
+      Object.assign(enemy, { ...spot, z: spot.z + altitude, dormant });
+      if (cruise) (enemy.brain as BatBrain).altitude = altitude;
+    }
+  }
+
+  /**
+   * Holds an emptied chamber while it has reinforcements to send: the next wave's marks
+   * flare for a moment, then the wave pours in. True while the chamber is not yet won.
+   */
+  private stepWaves(): boolean {
+    const pending = this.pendingWaves;
+    const cave = this.cave!;
+    if (!pending || pending.region !== cave.index || !pending.waves.length) return false;
+    if (pending.timer === 0) {
+      const take = this.caveSpawnPicker(72);
+      pending.spots = pending.waves[0].map(foe => take(...PERCH_BANDS[foe.perch]) ?? take(...PERCH_BANDS.floor) ?? { x: this.ctx.hero.x, y: this.ctx.hero.y, z: this.ctx.hero.z });
+      pending.timer = WAVE_WARNING;
+      const last = pending.waves.length === 1;
+      this.ctx.banner(last ? "THE LAST WAVE" : "MORE ARE COMING", "#ff9a6b");
+      this.ctx.events.push("sting-wave");
+    }
+    pending.timer--;
+    if (pending.timer % 10 === 0) {
+      for (const spot of pending.spots) this.ctx.burst(spot.x, spot.y, spot.z + 2, "#ff9a6b", 3);
+    }
+    if (pending.timer > 0) return true;
+    this.spawnCaveFoes(pending.waves.shift()!, pending.spots);
+    for (const spot of pending.spots) this.ctx.burst(spot.x, spot.y, spot.z + 4, "#ffb38a", 14);
+    pending.spots = [];
+    if (!pending.waves.length) this.pendingWaves = null;
+    return true;
   }
 
   /** Wakes grotto/wardstone-pocket ambushes on approach and awards optional side-wing clear rewards. */
@@ -687,8 +749,8 @@ export class CaveMode {
         ? candidates.splice(Math.floor(this.ctx.rand() * candidates.length), 1)[0]
         : { x: zone.x + (idx % 2 ? 12 : -12), y: zone.y, z: zone.z };
       const enemy = this.ctx.spawnWaveEnemy(foe.kind);
-      enemy.maxHp = enemy.hp = Math.round(enemy.maxHp * CAVE_FOE_HP_MULT * depth);
-      enemy.damage = Math.round(enemy.damage * CAVE_FOE_DAMAGE_MULT * depth);
+      enemy.maxHp = enemy.hp = Math.round(enemy.maxHp * CAVE_FOE_HP_MULT * depth * this.dayHealth);
+      enemy.damage = Math.round(enemy.damage * CAVE_FOE_DAMAGE_MULT * depth * this.dayDamage);
       const cruise = FOES[enemy.kind].flies;
       const altitude = cruise ? cruise : 0;
       Object.assign(enemy, { x: cell.x + 6, y: cell.y + 6, z: cell.z + altitude });

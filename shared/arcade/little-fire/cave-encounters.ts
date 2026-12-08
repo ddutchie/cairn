@@ -18,6 +18,8 @@ export interface CaveEncounterPlan {
   foes: CaveFoePlan[];
   /** A burrow that keeps sending imps until it is broken. */
   nest: boolean;
+  /** Reinforcements that pour in, one wave at a time, each once the room is empty. */
+  waves: CaveFoePlan[][];
 }
 
 /** Height bands a perch accepts (inclusive), matched against tile z. */
@@ -109,7 +111,33 @@ export function planCaveEncounter(
     champion.dormant = false;
   }
   const nest = objective === "anchor" ? true : (index >= 3 && roll() < 0.45);
-  return { foes, nest };
+  // Reinforcement waves: from the second fight on (from the first after day 3) a room sends
+  // a second wave once the first is down, and deep or late rooms a third. A burrow room is
+  // pressure enough already.
+  const waves: CaveFoePlan[][] = [];
+  const count = objective === "anchor" ? 0
+    : (index >= 3 || (index >= 2 && day >= 3) ? 1 : 0) + (index >= 8 || (index >= 5 && day >= 5) ? 1 : 0);
+  for (let w = 0; w < count; w++) {
+    const wave: CaveFoePlan[] = [];
+    const waveBudget = Math.ceil(budget * (w === 0 ? 0.7 : 0.6));
+    let cost = 0;
+    // A deep second wave brings a heavy with it.
+    if (index >= 5 && w === 0) {
+      wave.push({ kind: index >= 7 ? "brute" : "crawler", perch: "floor", dormant: false });
+      cost += index >= 7 ? 3 : 2;
+    }
+    while (cost < waveBudget) {
+      const r = roll();
+      const extra: FoeKind = index >= 5 && r < 0.25 ? "bat"
+        : index >= 4 && r < 0.42 ? "spitter"
+          : index >= 3 && r < 0.6 ? "crawler"
+            : r < 0.82 ? "stalker" : "imp";
+      wave.push({ kind: extra, perch: "floor", dormant: false });
+      cost += COST[extra] ?? 1;
+    }
+    waves.push(wave);
+  }
+  return { foes, nest, waves };
 }
 
 /**
@@ -130,17 +158,17 @@ export function planSideEncounter(
   if (zoneKind === "ward_pocket") {
     add(depth >= 3 ? "spitter" : "stalker", true);
     if (depth >= 2 || extra > 0) add("imp", true);
-    return { foes, nest: false };
+    return { foes, nest: false, waves: [] };
   }
   if (zoneKind === "grotto") {
     add("stalker", true);
     add(roll() < 0.5 ? "bat" : "crawler", true);
     if (depth >= 4 || extra > 0) add("spitter", true);
-    return { foes, nest: false };
+    return { foes, nest: false, waves: [] };
   }
   if (zoneKind === "secret") {
     add("stalker", true);
-    return { foes, nest: false };
+    return { foes, nest: false, waves: [] };
   }
   // Optional side_wing chamber: a compact, punchy fight with a tough guardian.
   if (depth >= 3 && roll() < 0.5) {
@@ -153,5 +181,5 @@ export function planSideEncounter(
     add("imp", false);
   }
   if (extra > 0) add("stalker", false);
-  return { foes, nest: false };
+  return { foes, nest: false, waves: [] };
 }

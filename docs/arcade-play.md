@@ -92,6 +92,15 @@ npm run arcade:sim -- --run 10 all 7
 
 The first command starts each class at dusk with a prepared loadout. The second runs all three classes from day 1 through night 10 across seven deterministic worlds. The bot gathers wood, feeds the fire, travels to Wanderers and rim events, and equips earned gear. At Wanderer camps it chooses between buying a tier and topping up an existing wood stack while keeping wood for the main fire. The report lists paid upgrades and top-ups separately from active tiers and rim boons. It also shows the lowest health and fuel fractions, supplies at nightfall and at the end of the night, and whether the Titan was slain, survived, or vanished at dawn. Continuous results reflect the bot's choices and route through the world.
 
+## A Little Fire cave sweep
+
+```bash
+npm run arcade:cave-sweep -- 1-9 all 4 par
+npm run arcade:cave-sweep -- 3,5,7 melee 8 lean,par,strong --runs
+```
+
+`scripts/arcade-play/cave-sweep.ts` gears the hero as a run would be by each day (hero level, camp crafts, armour, the forged weapon and relics) at three tiers (`lean`, `par`, `strong`), then sends the cave bot through freshly seeded caverns. Per day, tier and class it prints how many runs cleared and fell, the health share on reaching the boss, at its lowest and at the end, the worst room's cost, foes met and time taken. `--runs` lists every run that fell or timed out, with where it stalled. The bot never panics, so read the numbers as a floor: if it reaches the boss near full health, a player will too.
+
 ## Screen-space acoustics in A Little Fire
 
 For new games, see the [arcade audio integration guide](arcade-new-game.md#arcade-audio).

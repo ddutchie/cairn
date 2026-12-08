@@ -75,6 +75,10 @@ export const CAVE_SPEED_CAP = 1.22;
 export const CAVE_FOE_HP_MULT = 1.45;
 export const CAVE_FOE_DAMAGE_MULT = 1.3;
 export const CAVE_DEPTH_GROWTH = 0.05;
+/** Extra cave foe damage per day past the first: the camp's upgrades outgrow the nights' own +5%. */
+export const CAVE_DAY_DAMAGE_GROWTH = 0.06;
+/** Extra cave foe health per day from the fifth to the eighth, when the forge and relics come online. */
+export const CAVE_LATE_HP_GROWTH = 0.08;
 
 /** Extra cavern-boss health and damage for each day past the first. */
 export const CAVE_BOSS_HP_PER_DAY = 45;

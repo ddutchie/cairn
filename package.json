@@ -48,6 +48,7 @@
     "audio:studio": "node scripts/audio-studio/serve.mjs",
     "audio:bake": "node scripts/bake-little-fire-audio.mjs",
     "arcade:sheet": "esbuild scripts/arcade-play/sheet.ts --bundle --platform=node --format=esm --outfile=/tmp/sheet.mjs --alias:@cairn/shared=./shared --log-level=error && node /tmp/sheet.mjs",
+    "arcade:cave-sweep": "esbuild scripts/arcade-play/cave-sweep.ts --bundle --platform=node --format=esm --outfile=/tmp/cave-sweep.mjs --alias:@cairn/shared=./shared --log-level=error && node /tmp/cave-sweep.mjs",
     "arcade:sim": "esbuild scripts/arcade-play/simulate.ts --bundle --platform=node --format=esm --outfile=/tmp/sim.mjs --alias:@cairn/shared=./shared --log-level=error && node /tmp/sim.mjs",
     "arcade:bench": "node scripts/arcade-play/bench.mjs",
     "arcade:fingerprint": "node scripts/arcade-play/run-ts.mjs scripts/arcade-play/fingerprint.ts",

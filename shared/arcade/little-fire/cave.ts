@@ -20,6 +20,32 @@ export const CAVE_DESCENT = 12;
 export const caveLevel = (index: number) => -CAVE_DESCENT * index;
 /** How far an overpass ledge rises above the chamber it climbs out of. */
 export const OVERPASS_RISE = 18;
+/**
+ * How far the Great Shaft drops from its rim to its floor (when its ramp can
+ * wind at least half way round; a quarter-turn ramp drops `SHAFT_DROP_SHORT`).
+ * Everything deeper than the shaft sits this much lower too.
+ */
+export const SHAFT_DROP = 66;
+const SHAFT_DROP_SHORT = 48;
+/** Width in tiles of the ledge that rings the shaft and carries its ramp. */
+const SHAFT_RING = 3;
+/** Half the angle (radians) of the level landings at the shaft's doorways. */
+const SHAFT_LANDING = 0.35;
+
+/** The Great Shaft: a fight room sunk deep into the rock, ringed by a ledge that ramps down its walls. */
+export interface CaveShaft {
+  index: number;
+  x: number;
+  y: number;
+  /** The rim: the ledge's level at its top, where the hero comes in. */
+  top: number;
+  /** The shaft's floor (also its region's `level`). */
+  floor: number;
+  halfWidth: number;
+  halfDepth: number;
+  /** Tile keys of the ring ledge (ramp, landings and balcony). */
+  ring: Set<number>;
+}
 
 /**
  * Legacy threshold constant kept for HUD/map legend checks; in 2D graph caves,
@@ -50,7 +76,8 @@ export interface CaveSkylight {
   upperZ: number;
   lowerZ: number;
   radius: number;
-  kind: "chasm" | "viaduct";
+  /** A shaft's opening is high and narrow: no daylight beam, only a dim warm pool on its floor. */
+  kind: "chasm" | "viaduct" | "shaft";
   /** Organic double-volume rock/root/crystal columns rising from lowerZ past upperZ. */
   spires: { x: number; y: number; r: number; kind: "rock" | "crystal" | "root" }[];
 }
@@ -80,6 +107,14 @@ export function caveTileKey(x: number, y: number): number {
 
 export function caveCellKey(column: number, row: number): number {
   return (row + KEY_BIAS) * KEY_SPAN + column + KEY_BIAS;
+}
+
+/**
+ * Whether height `z` is on a region's story: within three treads of its level, or for a shaft anywhere from its
+ * floor up to its rim, so the shaft is entered (and its foes hold its gate) from the ledge as well as the floor.
+ */
+export function onRegionStory(region: { level: number; top?: number }, z: number): boolean {
+  return z >= region.level - CAVE_STEP * 3 && z <= (region.top ?? region.level) + CAVE_STEP * 3;
 }
 
 export function caveHeight(room: { stairStart: number; stairSide: number }, x: number): number {
@@ -160,22 +195,68 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     if (graph.rooms[i].objective === "wardstone" && dirs.has("E") && dirs.has("W")) graph.rooms[i].objective = "clear";
   }
 
-  // The deep viaduct needs a critical-path combat room that is neither a ring (its centre is left uncarved) nor the
-  // wardstone room. If dealing shapes and objectives left none, free one up before any geometry is built.
-  const canHostViaduct = (gr: (typeof graph.rooms)[number]) =>
-    gr.index >= 2 && gr.index < graph.rooms.length - 1 && !gr.optional && !gr.sanctuary && gr.index !== graph.sluiceIndex;
-  if (!graph.rooms.some(gr => canHostViaduct(gr) && gr.objective !== "wardstone" && gr.shape !== "ring")) {
-    const ring = graph.rooms.find(gr => canHostViaduct(gr) && gr.objective !== "wardstone" && gr.shape === "ring");
-    const ward = graph.rooms.find(gr => canHostViaduct(gr) && gr.objective === "wardstone");
-    if (ring) ring.shape = ring.crypt ? "crypt" : "natural";
-    else if (ward) ward.objective = "clear";
+  // ------------------------------------------------------------------ The Great Shaft (plan)
+  // One critical-path fight room, entered from rooms one step shallower and left by a single way down, becomes a
+  // deep open shaft. A ledge rings its walls: from the way in it ramps down round the shaft to the way out, and the
+  // rest of the ring stays at the rim as a balcony over the exit. The fight is on the floor, seen from the rim
+  // before the hero can reach it. Pick the room whose ramp winds furthest; ties go to the deeper room.
+  const DIR_ANGLE: Record<CardinalDir, number> = { E: 0, N: Math.PI / 2, W: Math.PI, S: -Math.PI / 2 };
+  const TAU = Math.PI * 2;
+  const wrapAngle = (a: number) => ((a % TAU) + TAU) % TAU;
+  type ShaftPlan = { index: number; start: number; turn: 1 | -1; arc: number; entries: Set<CardinalDir>; score: number };
+  let shaftPlan: ShaftPlan | null = null;
+  const turnFirst: 1 | -1 = (seed >>> 3) & 1 ? 1 : -1;
+  for (let i = graph.rooms.length - 2; i >= 2; i--) {
+    const gr = graph.rooms[i];
+    if (gr.role !== "combat" || gr.optional || i === graph.sluiceIndex) continue;
+    const links: { dir: CardinalDir; depth: number }[] = [];
+    let straight = true;
+    for (const e of graph.edges) {
+      if (e.from !== i && e.to !== i) continue;
+      const other = graph.rooms[e.from === i ? e.to : e.from];
+      if (Math.abs(other.gx - gr.gx) + Math.abs(other.gy - gr.gy) !== 1) straight = false;
+      links.push({ dir: e.from === i ? e.dir : OPPOSITE[e.dir], depth: other.depth });
+    }
+    const up = links.filter(l => l.depth === gr.depth - 1), down = links.filter(l => l.depth === gr.depth + 1);
+    if (!straight || down.length !== 1 || !up.length || up.length + down.length !== links.length) continue;
+    const exit = DIR_ANGLE[down[0].dir];
+    for (const entry of up) {
+      for (const turn of [turnFirst, -turnFirst as 1 | -1]) {
+        const start = DIR_ANGLE[entry.dir];
+        const arc = wrapAngle((exit - start) * turn);
+        // Every other way in must lie on the balcony, not across the ramp.
+        if (up.some(o => o !== entry && wrapAngle((DIR_ANGLE[o.dir] - start) * turn) < arc)) continue;
+        const score = arc;
+        if (!shaftPlan || score > shaftPlan.score + 1e-6) {
+          shaftPlan = { index: i, start, turn, arc, entries: new Set(up.map(u => u.dir)), score };
+        }
+      }
+    }
+  }
+  const shaftIdx = shaftPlan?.index ?? -1;
+  const shaftDrop = shaftPlan && shaftPlan.arc >= Math.PI - 1e-6 ? SHAFT_DROP : SHAFT_DROP_SHORT;
+  const shaftDepth = shaftPlan ? graph.rooms[shaftIdx].depth : Infinity;
+  if (shaftPlan) {
+    const gr = graph.rooms[shaftIdx];
+    // A shaft is a plain hall: no ring island, no carved corner. Its wardstone, if it has one, stands on the balcony.
+    gr.shape = gr.crypt ? "crypt" : "natural";
+  }
+
+  // The deep viaduct takes the first critical-path combat room after the chasm that isn't the shaft. Its stair
+  // runs down into the south-west quarter, so the room is carved as a plain hall: a ring leaves its centre uncarved,
+  // and an L-hall or fan can cut away the stair's foot. A wardstone room may host it: its pocket drops to the gorge
+  // floor with the rest of the room's edge.
+  const viaductHost = graph.rooms.find(gr => gr.index >= 2 && gr.index < graph.rooms.length - 1 && !gr.optional
+    && !gr.sanctuary && gr.index !== graph.sluiceIndex && gr.index !== shaftIdx);
+  if (viaductHost && viaductHost.shape !== "natural" && viaductHost.shape !== "crypt" && viaductHost.shape !== "colonnade") {
+    viaductHost.shape = viaductHost.crypt ? "crypt" : "natural";
   }
 
   // Pick 2 rooms with a free E/W side for secret cracked-wall alcoves (skip Room 1, which is the stacked chamber).
   const secretRooms = new Set<number>();
   for (let pass = 0; pass < 2 && secretRooms.size < 2; pass++) {
     for (let i = 2; i < graph.rooms.length - 1 && secretRooms.size < 2; i++) {
-      if (secretRooms.has(i) || graph.rooms[i].objective === "wardstone") continue;
+      if (secretRooms.has(i) || graph.rooms[i].objective === "wardstone" || i === shaftIdx) continue;
       const dirs = roomDirs[i];
       if (!dirs.has("E") || !dirs.has("W")) {
         if (pass === 1 || (i + (seed >>> 0)) % 2 === 1) secretRooms.add(i);
@@ -201,7 +282,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     const preferredSide: -1 | 1 = index % 2 ? (-mirrored as -1 | 1) : (mirrored as -1 | 1);
     const side: -1 | 1 = freeEW.includes(preferredSide) ? preferredSide : (freeEW[0] ?? preferredSide);
 
-    const hasWardPocket = gr.objective === "wardstone" && freeEW.length > 0;
+    const hasWardPocket = gr.objective === "wardstone" && freeEW.length > 0 && index !== shaftIdx;
     const hasSecret = secretRooms.has(index) && freeEW.length > 0;
     const spurLength = 72 + Math.floor(roll() * 3) * CAVE_TILE;
     const spurY = (Math.floor(roll() * 3) - 1) * CAVE_TILE;
@@ -299,7 +380,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     };
 
     const kind = kinds[index];
-    const reliefKind = shape === "ring" ? null : (kind ?? (gr.role === "sanctum" ? "sanctum" : null));
+    const reliefKind = shape === "ring" || index === shaftIdx ? null : (kind ?? (gr.role === "sanctum" ? "sanctum" : null));
     const relief = reliefKind
       ? chamberRelief(reliefKind, chamberWidth, chamberDepth, reliefRoll, [...floor.values()], interior)
       : new Map<string, number>();
@@ -332,7 +413,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
         pillar(-54, -48, 10), pillar(54, -48, 10),
         pillar(-54, 48, 10), pillar(54, 48, 10),
       ];
-    } else if (shape === "ring") {
+    } else if (shape === "ring" || index === shaftIdx) {
       pillars = [];
     } else if (index === 0) {
       pillars = [pillar(-38, 2, 10)];
@@ -379,7 +460,9 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
       );
     }
     const onFloor = (x: number, y: number) => [-6, 6].every(dx => [-6, 6].every(dy => floor.has(caveTileKey(x + dx, y + dy))));
-    const pots = rawPots.map(pot => ({ ...settle(pot), healing: pot.healing, broken: false }))
+    // A shaft keeps its pots on its floor, clear of the ledge.
+    const potScale = index === shaftIdx ? 0.55 : 1;
+    const pots = rawPots.map(pot => ({ ...settle({ x: pot.x * potScale, y: pot.y * potScale }), healing: pot.healing, broken: false }))
       .filter(pot => onFloor(pot.x, pot.y));
     for (const sec of secrets) {
       pots.push({ x: sec.x + sec.direction * 48, y: sec.y, healing: 32, broken: false });
@@ -388,13 +471,13 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     const decor = [
       ...(dirs.has("S") ? [{ x: -12, y: -chamberDepth - 18 }] : []),
       ...(dirs.has("N") && gr.role !== "sanctum" ? [{ x: 12, y: chamberDepth + 18 }] : []),
-      { x: -chamberWidth + 14, y: -10 },
-      { x: chamberWidth - 14, y: 10 },
+      // Braziers against the side walls would stand on a shaft's narrow ledge.
+      ...(index === shaftIdx ? [] : [{ x: -chamberWidth + 14, y: -10 }, { x: chamberWidth - 14, y: 10 }]),
       ...(pocket ? [{ x: (pocketX + 24) * side, y: pocketY + 14 }] : []),
     ].filter(({ x, y }) => [-9, 9].every(dx => [-9, 9].every(dy => floor.has(caveTileKey(x + dx, y + dy)))));
 
     // Shallow wet ground
-    const water = [...floor.values()].filter(({ x, y }) => {
+    const water = index === shaftIdx ? [] : [...floor.values()].filter(({ x, y }) => {
       const bank = 45 + Math.round(14 * Math.sin(y * 0.072 + seed + Math.sign(x) * 1.7));
       const sideDistance = Math.abs(x) - (chamberWidth - bank);
       return sideDistance > 0 && Math.abs(y) < chamberDepth - 24
@@ -442,12 +525,45 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   const centers = graph.rooms.map((gr, index) => {
     const jx = index === 0 ? 0 : (Math.floor(roll() * 5) - 2) * CAVE_TILE;
     const jy = index === 0 ? 0 : (Math.floor(roll() * 5) - 2) * CAVE_TILE;
+    // Below the shaft, everything sits a shaft's drop deeper; the shaft's own level is its floor.
     return {
       x: gr.gx * CELL_SPACING + jx,
       y: gr.gy * CELL_SPACING + jy,
-      level: caveLevel(gr.depth),
+      level: caveLevel(gr.depth) - (gr.depth > shaftDepth || index === shaftIdx ? shaftDrop : 0),
     };
   });
+  const shaftTop = shaftPlan ? caveLevel(shaftDepth) : 0;
+  const shaftRing = new Set<number>();
+
+  /**
+   * A shaft tile's height and wall base, from room-local tile coordinates. Doorway necks sit at the rim on the
+   * ways in and at the floor on the way out. The ring ledge is level at the way in, ramps down in 3-unit treads
+   * round the walls, lands level at the way out, and stays at the rim as a balcony the rest of the way round.
+   * Ledge walls are based at the rim, so the shaft's walls stand their full height above the floor.
+   */
+  const shaftCell = (room: (typeof rooms)[number], tx: number, ty: number): { z: number; base: number; ring: boolean } => {
+    const plan = shaftPlan!;
+    const floorZ = shaftTop - shaftDrop;
+    const inBody = (lx: number, ly: number) => room.floor.has(caveTileKey(lx, ly))
+      && Math.abs(lx + CAVE_TILE / 2) < room.chamberWidth && Math.abs(ly + CAVE_TILE / 2) < room.chamberDepth;
+    const cx = tx + CAVE_TILE / 2, cy = ty + CAVE_TILE / 2;
+    if (!inBody(tx, ty)) {
+      const dir: CardinalDir = Math.abs(cy) >= room.chamberDepth ? (cy > 0 ? "N" : "S") : (cx > 0 ? "E" : "W");
+      const z = plan.entries.has(dir) ? shaftTop : floorZ;
+      return { z, base: z, ring: false };
+    }
+    let ring = false;
+    for (let dy = -SHAFT_RING; dy <= SHAFT_RING && !ring; dy++) {
+      for (let dx = -SHAFT_RING; dx <= SHAFT_RING && !ring; dx++) ring = !inBody(tx + dx * CAVE_TILE, ty + dy * CAVE_TILE);
+    }
+    if (!ring) return { z: floorZ, base: floorZ, ring: false };
+    const u = wrapAngle((Math.atan2(cy, cx) - plan.start) * plan.turn);
+    const rampFrom = SHAFT_LANDING, rampTo = plan.arc - SHAFT_LANDING;
+    let z = shaftTop;
+    if (u >= rampTo && u <= plan.arc + SHAFT_LANDING) z = floorZ;
+    else if (u > rampFrom && u < rampTo) z = shaftTop - Math.round(shaftDrop * (u - rampFrom) / (rampTo - rampFrom) / 3) * 3;
+    return { z, base: shaftTop, ring: true };
+  };
 
   // Stamp every room's floor into the global tile map.
   const regions = graph.rooms.map((gr, index) => {
@@ -455,6 +571,12 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     const { x, y: origin, level } = centers[index];
     for (const tile of room.floor.values()) {
       const px = tile.x + x, py = tile.y + origin;
+      if (index === shaftIdx) {
+        const cell = shaftCell(room, tile.x, tile.y);
+        floor.set(caveTileKey(px, py), { x: px, y: py, z: cell.z, base: cell.base });
+        if (cell.ring) shaftRing.add(caveTileKey(px, py));
+        continue;
+      }
       const inLake = room.lake.has(caveTileKey(tile.x, tile.y));
       const shore = !inLake && [[0, 12], [12, 0], [0, -12], [-12, 0]]
         .some(([dx, dy]) => room.lake.has(caveTileKey(tile.x + dx, tile.y + dy)));
@@ -471,6 +593,8 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
       x, origin, gateY,
       passage: [] as { x: number; y: number }[],
       level,
+      /** A shaft's rim, above its `level` (its floor): the region spans both stories. */
+      top: index === shaftIdx ? shaftTop : undefined as number | undefined,
       name: roomNames[index],
       width: room.chamberWidth,
       depth: room.chamberDepth,
@@ -503,9 +627,14 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     else mainPassage.add(key);
   };
 
+  /** The level a room's doorway toward `other` opens at: a shaft is entered at its rim and left from its floor. */
+  const portLevel = (index: number, other: number) =>
+    index === shaftIdx && graph.rooms[other].depth < shaftDepth ? shaftTop : regions[index].level;
+
   for (const edge of graph.edges) {
     const a = regions[edge.from], b = regions[edge.to];
     const aRoom = rooms[edge.from], bRoom = rooms[edge.to];
+    const aLevel = portLevel(edge.from, edge.to), bLevel = portLevel(edge.to, edge.from);
     const ga = graph.rooms[edge.from], gb = graph.rooms[edge.to];
     const tiles = new Set<number>();
     const pts: { x: number; y: number }[] = [];
@@ -520,11 +649,12 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
       const north = edge.dir === "N" ? b : a;
       const southRoom = edge.dir === "N" ? aRoom : bRoom;
       const northRoom = edge.dir === "N" ? bRoom : aRoom;
+      const southLevel = edge.dir === "N" ? aLevel : bLevel, northLevel = edge.dir === "N" ? bLevel : aLevel;
       const yStart = south.origin + southRoom.halfLength;
       const yEnd = north.origin - northRoom.halfLength;
       const rows = Math.max(2, Math.round((yEnd - yStart) / CAVE_TILE));
       let walkX = south.x;
-      let lastTread = south.level;
+      let lastTread = southLevel;
       const wingRow = edge.shortcut ? Math.floor(rows * 0.5) : -1;
       let wingX = walkX;
 
@@ -543,7 +673,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
         }
         if (row === wingRow) wingX = walkX;
         const t = Math.max(0, Math.min(1, (row - 1) / Math.max(1, rows - 3)));
-        const z = south.level + Math.round((north.level - south.level) * t / 3) * 3;
+        const z = southLevel + Math.round((northLevel - southLevel) * t / 3) * 3;
         const mouth = row < 3 || row >= rows - 3;
         const stretch = hash2(row, edge.from * 17 + edge.to, seed ^ 0x77696465);
         const cryptStair = !edge.shortcut && (a.crypt || b.crypt);
@@ -563,14 +693,14 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
       }
       // Ensure final connection into north mouth
       for (let lx = Math.min(walkX, north.x) - NECK_HALF_WIDTH; lx < Math.max(walkX, north.x) + NECK_HALF_WIDTH; lx += CAVE_TILE) {
-        stampPassageTile(lx, yEnd, north.level, tiles, edge.shortcut);
+        stampPassageTile(lx, yEnd, northLevel, tiles, edge.shortcut);
       }
       pts.push({ x: north.x, y: north.origin - 48 });
 
       // Carve a mid-tunnel grotto on shortcut tunnels
       if (edge.shortcut && wingRow > 2) {
         const wy = yStart + wingRow * CAVE_TILE;
-        const wz = floor.get(caveTileKey(wingX, wy))?.z ?? south.level;
+        const wz = floor.get(caveTileKey(wingX, wy))?.z ?? southLevel;
         for (let gy = wy - 2 * CAVE_TILE; gy <= wy + 2 * CAVE_TILE; gy += CAVE_TILE) {
           for (let gx = wingX - 36; gx < wingX + 36; gx += CAVE_TILE) {
             stampPassageTile(gx, gy, wz, tiles, true);
@@ -595,11 +725,12 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
       const east = edge.dir === "E" ? b : a;
       const westRoom = edge.dir === "E" ? aRoom : bRoom;
       const eastRoom = edge.dir === "E" ? bRoom : aRoom;
+      const westLevel = edge.dir === "E" ? aLevel : bLevel, eastLevel = edge.dir === "E" ? bLevel : aLevel;
       const xStart = west.x + westRoom.halfWidthX;
       const xEnd = east.x - eastRoom.halfWidthX;
       const cols = Math.max(2, Math.round((xEnd - xStart) / CAVE_TILE));
       let walkY = west.origin;
-      let lastTread = west.level;
+      let lastTread = westLevel;
 
       pts.push({ x: xStart - 18, y: west.origin });
       for (let col = 0; col < cols; col++) {
@@ -615,7 +746,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
           walkY = east.origin;
         }
         const t = Math.max(0, Math.min(1, (col - 1) / Math.max(1, cols - 3)));
-        const z = west.level + Math.round((east.level - west.level) * t / 3) * 3;
+        const z = westLevel + Math.round((eastLevel - westLevel) * t / 3) * 3;
         const mouth = col < 3 || col >= cols - 3;
         const stretch = hash2(col, edge.from * 29 + edge.to, seed ^ 0x65777061);
         const half = edge.shortcut ? 12 : (mouth || z !== lastTread ? 24 : stretch < 0.28 ? 12 : stretch > 0.78 ? 36 : 24);
@@ -630,7 +761,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
         pts.push({ x: x + 6, y: walkY });
       }
       for (let ly = Math.min(walkY, east.origin) - NECK_HALF_WIDTH; ly < Math.max(walkY, east.origin) + NECK_HALF_WIDTH; ly += CAVE_TILE) {
-        stampPassageTile(xEnd, ly, east.level, tiles, edge.shortcut);
+        stampPassageTile(xEnd, ly, eastLevel, tiles, edge.shortcut);
       }
       pts.push({ x: east.x - 48, y: east.origin });
 
@@ -653,7 +784,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
       const stepY = Math.sign(cornerY - startY) || 1;
       for (let i = 0; i <= vSteps; i++, stepIdx++) {
         const y = startY + i * stepY * CAVE_TILE;
-        const z = a.level + Math.round((b.level - a.level) * (stepIdx / totalSteps) / 3) * 3;
+        const z = aLevel + Math.round((bLevel - aLevel) * (stepIdx / totalSteps) / 3) * 3;
         for (let lx = startX - 12; lx < startX + 12; lx += CAVE_TILE) {
           stampPassageTile(lx, y, z, tiles, edge.shortcut);
         }
@@ -674,7 +805,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
       // Horizontal leg into `b`'s W/E neck
       for (let i = 0; i <= hSteps; i++, stepIdx++) {
         const x = startX + i * dirX * CAVE_TILE;
-        const z = a.level + Math.round((b.level - a.level) * (stepIdx / totalSteps) / 3) * 3;
+        const z = aLevel + Math.round((bLevel - aLevel) * (stepIdx / totalSteps) / 3) * 3;
         for (let ly = cornerY - 12; ly < cornerY + 12; ly += CAVE_TILE) {
           stampPassageTile(x, ly, z, tiles, edge.shortcut);
         }
@@ -893,12 +1024,9 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   }
 
   // ------------------------------------------------------------------ Interlocking Sunken Viaduct (Deep Chamber)
-  // Pick a deeper critical-path combat chamber (not Entry, Chasm, Sluice, Wardstone, or Sanctum)
+  // In the viaduct room (picked with the shaft, above),
   // and carve a sunken gorge underneath a high stone viaduct bridge with an open-air stair & skylight!
-  const viaductIdx = regions.findIndex((r, i) =>
-    i >= 2 && i < regions.length - 1
-    && !r.optional && !r.sanctuary && r.objective !== "wardstone"
-    && i !== graph.sluiceIndex && rooms[i].shape !== "ring");
+  const viaductIdx = viaductHost?.index ?? -1;
   if (viaductIdx >= 0) {
     const vr = regions[viaductIdx];
     const vRoom = rooms[viaductIdx];
@@ -979,9 +1107,73 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     });
   }
 
+  // ------------------------------------------------------------------ The Great Shaft (dressing)
+  // Lanterns down the ledge's wall, so the ramp reads as a lit spiral from the rim, and a skylight with a
+  // hanging brazier over the middle of the drop.
+  let shaft: CaveShaft | null = null;
+  let shaftWard: { x: number; y: number } | null = null;
+  if (shaftPlan) {
+    const region = regions[shaftIdx], room = rooms[shaftIdx];
+    const wallSide = [...shaftRing].flatMap(key => {
+      const cell = floor.get(key)!;
+      const out = [[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]]
+        .find(([dx, dy]) => !floor.has(caveTileKey(cell.x + dx, cell.y + dy)));
+      return out ? [{ cell, out, angle: Math.atan2(cell.y + 6 - region.origin, cell.x + 6 - region.x) }] : [];
+    }).sort((p, q) => p.angle - q.angle);
+    for (let i = 0; i < wallSide.length; i += 7) {
+      const { cell, out } = wallSide[i];
+      lamps.push({ x: cell.x + 6 + Math.sign(out[0]) * 4, y: cell.y + 6 + Math.sign(out[1]) * 4, z: cell.z + 15 });
+    }
+    // Lanterns on the foot of the cliff, round the floor: from the rim they ring the bottom, far below.
+    const cliffFoot = [...floor.values()].flatMap(cell => {
+      if (cell.z !== region.level || shaftRing.has(caveTileKey(cell.x, cell.y))) return [];
+      if (Math.abs(cell.x + 6 - region.x) >= room.chamberWidth || Math.abs(cell.y + 6 - region.origin) >= room.chamberDepth) return [];
+      const out = [[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]].find(([dx, dy]) => {
+        const k = caveTileKey(cell.x + dx, cell.y + dy);
+        return shaftRing.has(k) && floor.get(k)!.z - cell.z > CAVE_STEP;
+      });
+      return out ? [{ cell, out, angle: Math.atan2(cell.y + 6 - region.origin, cell.x + 6 - region.x) }] : [];
+    }).sort((p, q) => p.angle - q.angle);
+    const footStep = Math.max(4, Math.round(cliffFoot.length / 8));
+    for (let i = Math.floor(footStep / 2); i < cliffFoot.length; i += footStep) {
+      const { cell, out } = cliffFoot[i];
+      lamps.push({ x: cell.x + 6 + Math.sign(out[0]) * 5, y: cell.y + 6 + Math.sign(out[1]) * 5, z: cell.z + 13 });
+    }
+    skylights.push({
+      x: region.x, y: region.origin, upperZ: shaftTop, lowerZ: region.level,
+      radius: Math.min(room.chamberWidth, room.chamberDepth) - SHAFT_RING * CAVE_TILE - 12, kind: "shaft", spires: [],
+    });
+    // A wardstone stands at the middle of the balcony, the rim ledge past the way out: the hero walks out along
+    // the rim to light it, then goes back round and down. Without room for it, the shaft is a plain clear.
+    if (regions[shaftIdx].objective === "wardstone") {
+      const plan = shaftPlan;
+      const mid = plan.arc + (TAU - plan.arc) / 2;
+      let best: { x: number; y: number } | null = null, bestD = Infinity;
+      for (const key of shaftRing) {
+        const c = floor.get(key)!;
+        if (c.z !== shaftTop || ![[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]]
+          .every(([dx, dy]) => floor.get(caveTileKey(c.x + dx, c.y + dy))?.z === shaftTop)) continue;
+        const u = wrapAngle((Math.atan2(c.y + 6 - region.origin, c.x + 6 - region.x) - plan.start) * plan.turn);
+        if (u <= plan.arc + SHAFT_LANDING + 0.2 || u >= TAU - SHAFT_LANDING - 0.2) continue;
+        if (Math.abs(u - mid) < bestD) {
+          bestD = Math.abs(u - mid);
+          best = { x: c.x + 6, y: c.y + 6 };
+        }
+      }
+      shaftWard = best;
+      if (!best) regions[shaftIdx].objective = graph.rooms[shaftIdx].objective = "clear";
+    }
+    shaft = {
+      index: shaftIdx, x: region.x, y: region.origin, top: shaftTop, floor: region.level,
+      halfWidth: room.chamberWidth, halfDepth: room.chamberDepth, ring: shaftRing,
+    };
+  }
+
   // ------------------------------------------------------------------ High overpasses on N/S main passages
   for (const et of edgeTiles) {
     if (et.axis !== "ns" || et.edge.shortcut || et.edge.from === graph.sluiceIndex || et.edge.from === 0) continue;
+    // The shaft's own ledge is its high road; an overpass would climb out of its floor or land on its rim.
+    if (et.edge.from === shaftIdx || et.edge.to === shaftIdx) continue;
     // Leave at least one crypt stair unbridged so boulder/dart/blade traps always have room.
     if ((regions[et.edge.from].crypt || regions[et.edge.to].crypt) && stairBands.length <= 1) continue;
     const region = regions[et.edge.from], next = regions[et.edge.to];
@@ -1338,6 +1530,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   // Wardstones: ONLY on rooms whose objective is "wardstone" (at most 1 per cave!)
   const wards = regions.map((region, index) => {
     const room = rooms[index];
+    if (index === shaftIdx && shaftWard) return { ...shaftWard, lit: false };
     if (region.objective !== "wardstone" || !room.hasWardPocket) return null;
     const { x, y } = room.pocket;
     return { x: region.x + x, y: region.origin + y + CAVE_TILE, lit: false };
@@ -1492,7 +1685,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     if (!(perch ? r < 0.07 : r < 0.004) || wetTiles.has(caveTileKey(cell.x, cell.y)) ||
       plazaTiles.has(caveTileKey(cell.x, cell.y)) || !isLevel(cell)) return [];
     const key = caveTileKey(cell.x, cell.y);
-    if (tunnelTiles.has(key) || overpassTiles.has(key) || decks.has(key) || mainPassage.has(key)) return [];
+    if (tunnelTiles.has(key) || overpassTiles.has(key) || decks.has(key) || mainPassage.has(key) || shaftRing.has(key)) return [];
     const scale = 0.5 + r * 6;
     if ([...springs, ...wards].some(point => point && Math.hypot(cell.x + 6 - point.x, cell.y + 6 - point.y) < 42)) return [];
     if (scale >= CRYSTAL_SOLID && ![-1, 0, 1].every(dy => [-1, 0, 1].every(dx =>
@@ -1642,6 +1835,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     edges: graph.edges,
     sideZones,
     skylights,
+    shaft,
     rooms, regions, gates, galleryLinks, tunnels, wings, overpasses, mainPassage, tunnelTiles, overpassTiles, built, cryptCells, world, blocked, potTiles, springs, falls, minnows, ruins, wards, chest, sluice, scenery, traps,
     /** The crypt's north-south stair bands (tile keys and walk line), kept so tests can check each stair on its own. */
     stairBands,

@@ -62,7 +62,7 @@ const LAMP_LIGHT = {
 
 export type CaveFrame = Pick<FrameCtx,
   | "H" | "W" | "viewScale" | "aoAt" | "applyPost" | "band" | "bannerBar" | "bevelButton" | "bevelPanel" | "blitFB" | "cam"
-  | "caveBossRigs" | "caveCamLevel" | "caveCamRoom" | "caveChunks" | "caveImpacts" | "caveMapCache"
+  | "caveBossRigs" | "caveCamLevel" | "caveCamRoom" | "caveOverlook" | "caveChunks" | "caveImpacts" | "caveMapCache"
   | "chestRevealRoom" | "chestRevealStart" | "circle" | "clearings" | "clip" | "configurePost" | "cozyBlend"
   | "cx" | "cy" | "debris" | "debrisTick" | "decals" | "detailFocus" | "drawCompass" | "fb" | "heroMove" | "lastWalk"
   | "fireflies" | "flashes" | "fog" | "gearShot" | "heightAt" | "heightFn" | "heroMove" | "lastCam" | "lastWakeSteps"
@@ -79,8 +79,16 @@ export function drawCave(f: CaveFrame): void {
   prof?.begin("setup");
   // Scale horizontal draw/cull reach with viewport aspect ratio so 16:9 desktop/TV never pops chunks at the edges.
   const aspect = Math.max(1, fb.w / Math.max(1, fb.h));
-  const viewHalfX = Math.max(170, Math.ceil(175 * aspect) + CAVE_CHUNK);
-  const viewHalfY = 210;
+  // Over the Great Shaft the camera pulls up and back and leans out over the drop, so the floor below shows
+  // from the rim; it eases back in as the hero ramps down (`caveOverlook`, 0 on the floor, 1 on the rim).
+  const shaft = cave.shaft;
+  const overShaft = !!shaft && Math.abs(hero.x - shaft.x) < shaft.halfWidth + 24 && Math.abs(hero.y - shaft.y) < shaft.halfDepth + 24;
+  const overlookTarget = overShaft ? clamp((hero.z - shaft!.floor) / ((shaft!.top - shaft!.floor) * 0.5), 0, 1) : 0;
+  if (f.caveCamRoom !== room || s.calm) f.caveOverlook = overlookTarget;
+  else f.caveOverlook += (overlookTarget - f.caveOverlook) * 0.05;
+  const overlook = f.caveOverlook;
+  const viewHalfX = Math.max(170, Math.ceil(175 * aspect) + CAVE_CHUNK) + Math.round(70 * overlook);
+  const viewHalfY = 210 + Math.round(120 * overlook);
   const sceneryRange = Math.max(240, viewHalfX + 24);
   const drained = (x: number, y: number) => sluice.drained && sluice.lakeCells.has(caveTileKey(x, y));
 
@@ -100,7 +108,8 @@ export function drawCave(f: CaveFrame): void {
   const blend = (from: number, to: number) => from + (to - from) * zoom;
   // The camera rides the floor level down the cavern, eased so a stair or a
   // ledge glides rather than jolts.
-  const floorLevel = s.caveBaseAt(hero.x, hero.y, hero.z);
+  // A shaft's ledge walls are based at its rim, so on the ramp the camera follows the hero's own height.
+  const floorLevel = overShaft ? hero.z : s.caveBaseAt(hero.x, hero.y, hero.z);
   if (f.caveCamRoom !== room || s.calm) f.caveCamLevel = floorLevel;
   else f.caveCamLevel += (floorLevel - f.caveCamLevel) * 0.08;
   f.caveCamRoom = room;
@@ -115,8 +124,11 @@ export function drawCave(f: CaveFrame): void {
   const cut = s.cutaway, ck = s.cutawayBlend;
   const leanX = shot ? hero.x + (shot.x - hero.x) * 0.5 * push : hero.x;
   const leanY = shot ? hero.y + (shot.y - hero.y) * 0.5 * push : hero.y;
-  const lookX = cut ? leanX + (cut.x - leanX) * ck : leanX;
-  const lookY = cut ? leanY + (cut.y - leanY) * ck : leanY;
+  const shaftX = shaft ? leanX + (shaft.x - leanX) * 0.35 * overlook : leanX;
+  const shaftY = shaft ? leanY + (shaft.y - leanY) * 0.35 * overlook : leanY;
+  const lookX = cut ? shaftX + (cut.x - shaftX) * ck : shaftX;
+  const lookY = cut ? shaftY + (cut.y - shaftY) * ck : shaftY;
+  const lookZ = shaft ? level - (level - shaft.floor) * 0.6 * overlook : level;
   // Center chunk, prop, and light culling on the camera focus (lookX, lookY) so boss cutaways never float over unloaded chunks!
   const inView = (x: number, y: number, pad = 16) =>
     Math.abs(x - lookX) <= viewHalfX + pad && Math.abs(y - lookY) <= viewHalfY + pad;
@@ -125,9 +137,10 @@ export function drawCave(f: CaveFrame): void {
   const closer = 1 - 0.28 * push;
   const gear = s.showSheet && (s.sheetTab === "hero" || s.sheetTab === "equipment") ? f.gearShot() : null;
   const cam = gear ? makeCam3D(gear.eye, gear.target, fb.w, fb.h, 50, 5, 380) : makeCam3D(
-    { x: blend(lookX, chestX), y: blend(lookY - 105 * closer, chestY - CHEST_STAGE.eyeBack), z: blend(level + 155 * closer, chestLevel + CHEST_STAGE.eyeUp) },
-    { x: blend(lookX, chestX), y: blend(lookY + 22, chestY - CHEST_STAGE.lookBack), z: blend(level, chestLevel + CHEST_STAGE.lookUp) },
-    fb.w, fb.h, 50, 8, 440,
+    { x: blend(lookX, chestX), y: blend(lookY - 105 * closer - 25 * overlook, chestY - CHEST_STAGE.eyeBack),
+      z: blend(level + 155 * closer + 40 * overlook, chestLevel + CHEST_STAGE.eyeUp) },
+    { x: blend(lookX, chestX), y: blend(lookY + 22, chestY - CHEST_STAGE.lookBack), z: blend(lookZ, chestLevel + CHEST_STAGE.lookUp) },
+    fb.w, fb.h, 50, 8, 440 + 160 * overlook,
   );
   f.lastCam = cam;
   f.stepFlashes();
@@ -138,7 +151,7 @@ export function drawCave(f: CaveFrame): void {
   const [wr, wg, wb] = style.wall;
   const [tr, tg, tb] = style.trim;
   fb.fogR = fr >> 2; fb.fogG = fg >> 2; fb.fogB = fbBlue >> 2;
-  fb.fogStart = 235; fb.fogEnd = 440;
+  fb.fogStart = 235 + 140 * overlook; fb.fogEnd = 440 + 160 * overlook;
   // The cave camera is close: outdoor-sized ripples read as huge swells on its pools.
   fb.waterScale = 2.2;
   // Lights are chosen by how close their pool comes to the middle of the view,
@@ -149,7 +162,10 @@ export function drawCave(f: CaveFrame): void {
     [...nearbyCaveScenery(buckets, lookX, lookY, Math.max(CAVE_LIGHT.scan, viewHalfX + 60))];
   const glows: RigPointLight[] = [
     ...cave.skylights.filter(sky => Math.abs(sky.x - lookX) < viewHalfX + 90 && Math.abs(sky.y - lookY) < viewHalfY + 90)
-      .flatMap(sky => [
+      .flatMap(sky => sky.kind === "shaft" ? [
+        { x: sky.x, y: sky.y, z: sky.lowerZ + 16, r: 1.0, g: 0.72, b: 0.45, intensity: 0.95, range: 120 },
+        { x: sky.x, y: sky.y, z: sky.upperZ + 10, r: 1.0, g: 0.68, b: 0.36, intensity: 1.0, range: 110 },
+      ] : [
         { x: sky.x, y: sky.y, z: sky.lowerZ + 22, r: 0.96, g: 0.95, b: 0.82, intensity: 1.75, range: 145 },
         { x: sky.x, y: sky.y, z: sky.upperZ + 10, r: 1.0, g: 0.68, b: 0.36, intensity: 1.15, range: 115 },
       ]),
@@ -238,12 +254,13 @@ export function drawCave(f: CaveFrame): void {
   });
   f.configurePost(fb.fogR, fb.fogG, fb.fogB);
   // configurePost sizes the valley mist from overworld terrain; underground it
-  // pools as a low haze over the water and sunken floors instead.
-  if (fb.mist) Object.assign(fb.mist, { top: level - 1, depth: 7, amount: 0.38, near: 120, clearings: f.clearings });
+  // pools as a low haze over the water and sunken floors instead. Over a shaft it thickens with depth, so the
+  // drop reads as deep: the cliff fades into haze toward the floor far below.
+  if (fb.mist) Object.assign(fb.mist, { top: level - 1, depth: 7 + 80 * overlook, amount: 0.38 + 0.04 * overlook, near: 120, clearings: f.clearings });
   fb.clearSky(fr >> 3, fg >> 3, fbBlue >> 3, fr >> 2, fg >> 2, fbBlue >> 2, 0.35);
   // Natural daylight beam pouring through the nearest visible ceiling skylight into a stacked chamber.
   // Set after clearSky, which resets gpuSpot, so native frame packing still receives it.
-  const activeSky = cave.skylights.find(sky => Math.abs(sky.x - lookX) < viewHalfX + 40 && Math.abs(sky.y - lookY) < viewHalfY + 40);
+  const activeSky = cave.skylights.find(sky => sky.kind !== "shaft" && Math.abs(sky.x - lookX) < viewHalfX + 40 && Math.abs(sky.y - lookY) < viewHalfY + 40);
   if (activeSky) {
     fb.gpuSpot = {
       x: activeSky.x, y: activeSky.y - 8, z: activeSky.upperZ + 86,
@@ -358,7 +375,7 @@ export function drawCave(f: CaveFrame): void {
     }
 
     // 2. Suspended wrought-iron brazier hanging from the ceiling opening into the double-height void
-    if (sky.kind === "chasm") {
+    if (sky.kind === "chasm" || sky.kind === "shaft") {
       const swayX = Math.sin(t * 0.018 + sky.x * 0.01) * 1.4;
       const swayY = Math.cos(t * 0.014 + sky.y * 0.01) * 0.9;
       const chX = sky.x + swayX, chY = sky.y + swayY, chZ = sky.upperZ + 2;
