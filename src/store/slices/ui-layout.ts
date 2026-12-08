@@ -405,7 +405,9 @@ export const createLayoutSlice: StateCreator<CairnStore, [], [], LayoutSlice> = 
 
   setActiveProject(projId) {
     set({ activeProjectId: projId, activeView: "overview", activePreviewItem: null, activeContextPanel: null, lastContentView: "overview" });
+    // No project: forget the saved one too, so a restart can't reopen it.
     if (projId) storage.set(ACTIVE_PROJECT_KEY, projId);
+    else storage.delete(ACTIVE_PROJECT_KEY);
   },
 
   setView(view) {

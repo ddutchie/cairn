@@ -29,7 +29,15 @@ export interface WorkspaceSlice {
   createProject: (workspaceId: ID, name: string, icon?: string) => Promise<Project>;
   updateProject: (id: ID, patch: Partial<Project>) => void;
   archiveProject: (id: ID) => void;
+  /** Undo an archive: the project is live again (status back to active). */
+  restoreProject: (id: ID) => void;
   deleteProject: (id: ID) => void;
+  /**
+   * Delete in the database first and drop the project locally only once that
+   * worked, so a view showing it (and its confirm dialog) stays until then.
+   * Rejects with the error when the delete fails; nothing changes locally.
+   */
+  deleteProjectAndWait: (id: ID) => Promise<void>;
   /**
    * Merge every note, card, column, and idea-flow of `sourceId` into
    * `targetId`, then delete the (now empty) source project. Resolves with a
@@ -50,6 +58,32 @@ export interface WorkspaceSlice {
   initWorkspacePath: (workspacePath: string, excludedFolders?: string[]) => Promise<void>;
   /** Read the current workspace path from the Electron config. */
   getWorkspacePath: () => Promise<string | null>;
+}
+
+// ── Project delete helpers ────────────────────────────────────────────────────
+
+type SliceArgs = Parameters<StateCreator<CairnStore, [], [], WorkspaceSlice>>;
+
+function deleteProjectRow(e: NonNullable<Window["electron"]>, projId: ID): Promise<unknown> {
+  return (e.project as { delete: (id: string) => Promise<unknown> }).delete(projId);
+}
+
+/** Remove a project and everything under it from the store, and move off it if it was open. */
+function makeDropProjectLocally(set: SliceArgs[0], get: SliceArgs[1]) {
+  return (projId: ID) => {
+    const s = get();
+    const remaining = s.projects.filter(
+      (p) => p.id !== projId && p.workspaceId === s.activeWorkspaceId && !p.archivedAt
+    );
+    set((st) => ({
+      projects: st.projects.filter((p) => p.id !== projId),
+      notes: st.notes.filter((n) => n.projectId !== projId),
+      columns: st.columns.filter((c) => c.projectId !== projId),
+      cards: st.cards.filter((c) => c.projectId !== projId),
+    }));
+    if (s.activeProjectId === projId) get().setActiveProject(remaining[0]?.id ?? null);
+    get().persist();
+  };
 }
 
 // ── Slice creator ─────────────────────────────────────────────────────────────
@@ -159,32 +193,38 @@ export const createWorkspaceSlice: StateCreator<
   },
 
   archiveProject(projId) {
+    const s = get();
     get().updateProject(projId, { archivedAt: now(), status: "archived" });
+    // An archived project must not stay active: fall back to another live one.
+    if (s.activeProjectId === projId) {
+      const next = s.projects.find((p) => p.id !== projId && p.workspaceId === s.activeWorkspaceId && !p.archivedAt);
+      // The normal selection path, so the shown view and the saved project follow.
+      get().setActiveProject(next?.id ?? null);
+    }
+  },
+
+  restoreProject(projId) {
+    set((s) => ({
+      projects: s.projects.map((p) =>
+        p.id === projId ? { ...p, archivedAt: undefined, status: "active", updatedAt: now() } : p
+      ),
+    }));
+    get().persist();
+    // null (not undefined) so the IPC payload carries the clear.
+    ipc((e) => e.project.update(projId, { archivedAt: null, status: "active" }));
   },
 
   deleteProject(projId) {
-    const s = get();
-    const remaining = s.projects.filter(
-      (p) => p.id !== projId && !p.archivedAt
-    );
-    const nextProject = remaining[0]?.id ?? null;
-    set((st) => ({
-      projects: st.projects.filter((p) => p.id !== projId),
-      notes: st.notes.filter((n) => n.projectId !== projId),
-      columns: st.columns.filter((c) => c.projectId !== projId),
-      cards: st.cards.filter((c) => c.projectId !== projId),
-      activeProjectId:
-        st.activeProjectId === projId ? nextProject : st.activeProjectId,
-      activeView:
-        st.activeProjectId === projId ? "overview" : st.activeView,
-    }));
-    get().persist();
-    ipc(
-      (e) =>
-        (e.project as { delete: (id: string) => Promise<unknown> }).delete(
-          projId
-        )
-    );
+    makeDropProjectLocally(set, get)(projId);
+    ipc((e) => deleteProjectRow(e, projId));
+  },
+
+  async deleteProjectAndWait(projId) {
+    if (isElectron() && hasElectron()) {
+      const result = await ipcResult((e) => deleteProjectRow(e, projId));
+      if ("error" in result) throw new Error(result.error);
+    }
+    makeDropProjectLocally(set, get)(projId);
   },
 
   async mergeProject(sourceId, targetId) {

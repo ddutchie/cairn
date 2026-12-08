@@ -3,7 +3,8 @@
 // Project settings gear + modal for the Project Overview header.
 // Houses the setup-ish controls that don't belong in the daily-glance column:
 // project identity (icon/description/status/priority), the agent code
-// directory, and a shortcut to manage tools & connectors (Settings → Tools).
+// directory, a shortcut to manage tools & connectors (Settings → Tools), and
+// archive / delete.
 
 import React, { useState, useEffect, useRef } from "react";
 import { Settings2, Check, FolderOpen, Wrench } from "lucide-react";
@@ -19,6 +20,7 @@ import { hasElectron } from "@/lib/ipc/client";
 import { DialogClose } from "@/components/ui/dialog";
 import type { Project, ProjectStatus, Priority } from "@/types";
 import { IconButton } from "@/components/ui/icon-button";
+import { ProjectLifecycleActions } from "./project-lifecycle";
 
 export function ProjectSettingsButton({ project }: { project: Project }) {
   const { updateProject, setSettingsSection, setView } = useCairnStore(useShallow((s) => ({
@@ -217,6 +219,11 @@ export function ProjectSettingsButton({ project }: { project: Project }) {
             <p className="text-xs text-[var(--text-tertiary)] mt-1.5">
               Install and enable MCP servers and HTTP services, and attach them to this project from the Tools section on this page.
             </p>
+          </div>
+
+          {/* Archive / delete */}
+          <div className="pt-4 border-t border-[var(--border-subtle)]">
+            <ProjectLifecycleActions project={project} onChange={() => setOpen(false)} />
           </div>
         </div>
       </ModalShell>

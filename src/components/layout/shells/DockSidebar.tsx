@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useMemo, useState, useCallback } from "react";
-import { FileText, Kanban, Workflow, Terminal, Hash, BarChart2, GitBranch, CalendarDays, Zap, Settings, Search, MessageSquare, Layers, Plus, FolderOpen, Activity, ChevronLeft, ChevronDown, ChevronRight, Check, Copy, Archive, Users, Gamepad2 } from "lucide-react";
+import React, { useMemo, useState, useCallback, useRef, useEffect } from "react";
+import { FileText, Kanban, Workflow, Terminal, Hash, BarChart2, GitBranch, CalendarDays, Zap, Settings, Search, MessageSquare, Layers, FolderOpen, Activity, ChevronLeft, ChevronDown, ChevronRight, Copy, Archive, Trash2, Users, Gamepad2 } from "lucide-react";
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
 } from "@/components/ui/context-menu";
@@ -19,13 +19,11 @@ import { RunningChatPins, usePinnedChatThreads } from "./RunningChatPins";
 import { ProjectCreateForm } from "../sidebar/ProjectCreateForm";
 import { useProjectMetrics } from "../project-overview/useProjectMetrics";
 import { useRadarAxes } from "../project-overview/radar";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { SectionLabel } from "@/components/ui/labels";
+import { ProjectList } from "../sidebar/ProjectList";
+import { DeleteProjectDialog } from "../project-overview/project-lifecycle";
+import type { Project } from "@/types";
 import { IconButton } from "@/components/ui/icon-button";
 import { useSecretTaps } from "@/components/arcade/useSecretTaps";
 import { useTodayBadge } from "@/components/today/today-view";
@@ -45,6 +43,7 @@ export function DockSidebar() {
     setView,
     openCalendar,
     archiveProject,
+    restoreProject,
     toggleSearch,
     toggleChat,
     cards,
@@ -72,6 +71,7 @@ export function DockSidebar() {
       setView: s.setView,
       openCalendar: s.openCalendar,
       archiveProject: s.archiveProject,
+      restoreProject: s.restoreProject,
       toggleSearch: s.toggleSearch,
       toggleChat: s.toggleChat,
       cards: s.cards,
@@ -104,7 +104,11 @@ export function DockSidebar() {
   const todayIcon = (px: number) => (
     <MiniStack size={px} muted={!today.enabled} busy={today.running} dot={today.unseen && !isView(activeView, "today")} />
   );
-  const projects = useMemo(() => (activeWorkspaceId ? allProjects.filter((p) => p.workspaceId === activeWorkspaceId) : []), [activeWorkspaceId, allProjects]);
+  const workspaceProjects = useMemo(() => (activeWorkspaceId ? allProjects.filter((p) => p.workspaceId === activeWorkspaceId) : []), [activeWorkspaceId, allProjects]);
+  // Archived projects leave the sidebar; the project menu lists them to restore.
+  const projects = useMemo(() => workspaceProjects.filter((p) => !p.archivedAt), [workspaceProjects]);
+  const archivedProjects = useMemo(() => workspaceProjects.filter((p) => p.archivedAt), [workspaceProjects]);
+  const [deletingProject, setDeletingProject] = useState<Project | null>(null);
   const openCounts = useMemo(() => countOpenCardsByProject(cards), [cards]);
   const activeMetrics = useProjectMetrics(activeProjectId);
   const mod = useMemo(() => modKey(), []);
@@ -116,22 +120,52 @@ export function DockSidebar() {
   const showPeople = !hiddenViews.has("people");
 
   const [creatingProject, setCreatingProject] = useState(false);
+  // The open project (archived ones don't count), and which sidebar page shows.
+  const project = projects.find((p) => p.id === activeProjectId);
+  const [listOpen, setListOpen] = useState(false);
+  const [railPickerOpen, setRailPickerOpen] = useState(false);
+  // Set when the rail popover closes to open a dialog, so focus stays with the dialog.
+  const keepFocusOnClose = useRef(false);
+  const showList = listOpen || !project || creatingProject;
+  // The page that slides away goes inert and drops focus, so a page the user
+  // opens takes it: the list its current row, the project page its back button.
+  const listPaneRef = useRef<HTMLDivElement>(null);
+  const backButtonRef = useRef<HTMLButtonElement>(null);
+  const pendingFocus = useRef<"list" | "project" | null>(null);
+  useEffect(() => {
+    const target = pendingFocus.current;
+    if (!target) return;
+    pendingFocus.current = null;
+    const el = target === "list"
+      ? listPaneRef.current?.querySelector<HTMLElement>('[aria-current="true"]') ?? listPaneRef.current?.querySelector<HTMLElement>("ul button")
+      : backButtonRef.current;
+    el?.focus({ preventScroll: true });
+  }, [showList]);
+  const showProjectsPage = () => { pendingFocus.current = "list"; setListOpen(true); };
+  const showProjectPage = () => { pendingFocus.current = "project"; setListOpen(false); };
+  const openProject = (id: string) => {
+    setActiveProject(id);
+    setView("overview");
+    if (sidebarCollapsed) setListOpen(false); else showProjectPage();
+  };
   const [newProjectName, setNewProjectName] = useState("");
+  const startCreateProject = () => { setCreatingProject(true); setNewProjectName(""); };
   const chatPins = usePinnedChatThreads();
 
-  const commitCreateProject = useCallback(async () => {
+  const commitCreateProject = async () => {
     if (!activeWorkspaceId || !newProjectName.trim()) { setCreatingProject(false); return; }
     setCreatingProject(false);
     setNewProjectName("");
     try {
       const proj = await createProject(activeWorkspaceId, newProjectName.trim());
       setActiveProject(proj.id);
+      showProjectPage();
     } catch (err) {
       reportIpcError(err, "Couldn't create the project");
     }
-  }, [activeWorkspaceId, newProjectName, createProject, setActiveProject]);
+  };
 
-  const cancelCreateProject = useCallback(() => { setCreatingProject(false); setNewProjectName(""); }, []);
+  const cancelCreateProject = () => { setCreatingProject(false); setNewProjectName(""); };
 
   // collapsed = dock icons only (48px / w-12). expanded = 244px with labels.
   const collapsed = sidebarCollapsed;
@@ -154,88 +188,35 @@ export function DockSidebar() {
           <IconButton label="Expand sidebar" tooltipSide="right" onClick={toggleSidebar} className="size-auto p-2 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]">
             <Layers size={16} />
           </IconButton>
-          {(() => {
-            const activeProject = projects.find((p) => p.id === activeProjectId);
-            const label = activeProject?.name ?? "Switch project";
-            if (!activeProjectId && projects.length === 0) return null;
-            // Collapsed: radar doubles as project picker — hover shows project name, click opens switcher
-            if (!activeProjectId) {
-              return (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <IconButton
-                      label="Switch project" tooltipSide="right"
-                      className="size-auto p-2 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]"
-                    >
-                      <Layers size={15} />
-                    </IconButton>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent side="right" align="start" className="w-56 max-h-64 overflow-y-auto">
-                    {projects.map((p) => (
-                      <DropdownMenuItem
-                        key={p.id}
-                        onSelect={() => { setActiveProject(p.id); setView("overview"); }}
-                        className={cn("flex items-center gap-2 text-xs", p.id === activeProjectId && "text-[var(--accent)]")}
-                      >
-                        <ProjectIcon name={p.icon} size={12} className="shrink-0" />
-                        <span className="truncate flex-1">{p.name}</span>
-                        <span className="text-2xs font-mono text-[var(--text-tertiary)]">{openCounts.get(p.id) ?? 0}</span>
-                        {p.id === activeProjectId && <Check size={11} className="text-[var(--accent)] shrink-0" />}
-                      </DropdownMenuItem>
-                    ))}
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        if (collapsed) toggleSidebar();
-                        setCreatingProject(true);
-                        setNewProjectName("");
-                      }}
-                      className="flex items-center gap-2 text-xs text-[var(--text-secondary)]"
-                    >
-                      <Plus size={11} /> Create new project
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              );
-            }
-            return (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <IconButton
-                    label={label} tooltipSide="right"
-                    className="size-auto p-2 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]"
-                  >
-                    <SidebarMiniRadar projectId={activeProjectId!} size={20} bare />
-                  </IconButton>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent side="right" align="start" className="w-56 max-h-64 overflow-y-auto">
-                  {projects.map((p) => (
-                    <DropdownMenuItem
-                      key={p.id}
-                      onSelect={() => { setActiveProject(p.id); setView("overview"); }}
-                      className={cn("flex items-center gap-2 text-xs", p.id === activeProjectId && "text-[var(--accent)]")}
-                    >
-                      <ProjectIcon name={p.icon} size={12} className="shrink-0" />
-                      <span className="truncate flex-1">{p.name}</span>
-                      <span className="text-2xs font-mono text-[var(--text-tertiary)]">{openCounts.get(p.id) ?? 0}</span>
-                      {p.id === activeProjectId && <Check size={11} className="text-[var(--accent)] shrink-0" />}
-                    </DropdownMenuItem>
-                  ))}
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    onSelect={() => {
-                      if (collapsed) toggleSidebar();
-                      setCreatingProject(true);
-                      setNewProjectName("");
-                    }}
-                    className="flex items-center gap-2 text-xs text-[var(--text-secondary)]"
-                  >
-                    <Plus size={11} /> Create new project
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            );
-          })()}
+          {(projects.length > 0 || archivedProjects.length > 0) && (
+            <Popover open={railPickerOpen} onOpenChange={setRailPickerOpen}>
+              <PopoverTrigger asChild>
+                <IconButton
+                  label={project?.name ?? "Switch project"} tooltipSide="right"
+                  className="size-auto p-2 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]"
+                >
+                  {project ? <SidebarMiniRadar projectId={project.id} size={20} bare /> : <Layers size={15} />}
+                </IconButton>
+              </PopoverTrigger>
+              <PopoverContent
+                side="right"
+                className="w-60 max-h-[70vh] overflow-y-auto p-1.5"
+                onCloseAutoFocus={(e) => { if (keepFocusOnClose.current) { e.preventDefault(); keepFocusOnClose.current = false; } }}
+              >
+                <ProjectList
+                  variant="popover"
+                  projects={projects}
+                  archivedProjects={archivedProjects}
+                  activeProjectId={activeProjectId}
+                  onOpen={(id) => { setRailPickerOpen(false); openProject(id); }}
+                  onRestore={restoreProject}
+                  onArchive={archiveProject}
+                  onDelete={(p) => { keepFocusOnClose.current = true; setRailPickerOpen(false); setDeletingProject(p); }}
+                  onCreate={() => { setRailPickerOpen(false); toggleSidebar(); startCreateProject(); }}
+                />
+              </PopoverContent>
+            </Popover>
+          )}
           <div className="w-5 h-px bg-[var(--border)] my-1" />
           <IconButton label="Search" tooltip={`Search (${mod}K)`} tooltipSide="right" onClick={toggleSearch} className={cn("size-auto p-2", searchOpen ? "text-[var(--accent)] bg-[var(--accent-dim)]" : "text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]")}><Search size={15} /></IconButton>
           {!hiddenViews.has("chat") && (
@@ -292,200 +273,191 @@ export function DockSidebar() {
             </IconButton>
           </div>
 
-          {/* Current project card. Its title row is the project switcher, so the
-              name appears once (it used to repeat in a separate picker below). */}
-          <div data-tutorial="projects-list">
-          {(() => {
-            const projectMenu = (
-          <DropdownMenuContent align="start" side="bottom" className="w-[var(--radix-dropdown-menu-trigger-width)] max-h-64 overflow-y-auto">
-            {projects.map((p) => (
-              <DropdownMenuItem
-                key={p.id}
-                onSelect={() => { setActiveProject(p.id); setView("overview"); }}
-                className={cn("flex items-center gap-2 text-xs", p.id === activeProjectId && "text-[var(--accent)]")}
-              >
-                <ProjectIcon name={p.icon} size={12} className="shrink-0" />
-                <span className="truncate flex-1">{p.name}</span>
-                <span className="text-2xs font-mono text-[var(--text-tertiary)]">{openCounts.get(p.id) ?? 0}</span>
-                {p.id === activeProjectId && <Check size={11} className="text-[var(--accent)] shrink-0" />}
-              </DropdownMenuItem>
-            ))}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onSelect={() => { setCreatingProject(true); setNewProjectName(""); }}
-              className="flex items-center gap-2 text-xs text-[var(--text-secondary)]"
+          {deletingProject && (
+            <DeleteProjectDialog project={deletingProject} open onClose={() => setDeletingProject(null)} />
+          )}
+
+          {/* Two pages, like mobile: the projects list, and the open project's views.
+              Choosing a project slides to its page; the back chevron slides back. */}
+          <div className="relative flex-1 min-h-0 overflow-hidden">
+            <div
+              aria-hidden={showList}
+              inert={showList ? true : undefined}
+              className={cn("absolute inset-0 flex flex-col transition-transform duration-300 ease-out motion-reduce:transition-none", showList ? "translate-x-full" : "translate-x-0")}
             >
-              <Plus size={11} /> Create new project
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-            );
-            const project = projects.find((p) => p.id === activeProjectId);
-            if (!project) {
-              if (projects.length === 0) return null;
-              return (
-                <div className="mx-2 mt-2.5 p-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] shadow-elev-1">
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <button type="button" className="group flex w-full items-center gap-2 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]">
-                        <span className="w-7 h-7 rounded-md bg-[var(--surface)] border border-[var(--border)] grid place-items-center text-[var(--text-tertiary)] shrink-0">
-                          <FolderOpen size={13} />
-                        </span>
-                        <span className="text-xs font-semibold truncate flex-1 text-[var(--text-secondary)]">No active project</span>
-                        <ChevronDown size={12} className="shrink-0 text-[var(--text-tertiary)] group-hover:text-[var(--text-secondary)]" />
-                      </button>
-                    </DropdownMenuTrigger>
-                    {projectMenu}
-                  </DropdownMenu>
-                  <div className="text-xs leading-none text-[var(--text-tertiary)] mt-1.5 truncate">Choose a project to work in</div>
-                </div>
-              );
-            }
-            return (
-              <ContextMenu>
-              <ContextMenuTrigger asChild>
-              <div className="mx-2 mt-2.5 space-y-2">
-                {/* Switcher: its own control, so it reads as a button rather than a title. */}
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <button
-                      type="button"
-                      aria-label={`Project: ${project.name}. Switch project`}
-                      className="group flex w-full items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-left hover:bg-[var(--surface-3)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                    >
-                      <ProjectIcon name={project.icon} size={14} className="text-[var(--accent)] shrink-0" />
-                      <span className="text-sm font-semibold leading-none truncate flex-1">{project.name}</span>
-                      <ChevronDown size={12} className="shrink-0 text-[var(--text-tertiary)] group-hover:text-[var(--text-secondary)]" />
-                    </button>
-                  </DropdownMenuTrigger>
-                  {projectMenu}
-                </DropdownMenu>
-                {/* Metrics: read-only, so it no longer looks like part of the dropdown. */}
-                <div className="p-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] shadow-elev-1">
-                <div className="text-xs leading-none text-[var(--text-tertiary)] truncate">{project.description ?? "No description"}</div>
-                {(() => {
-                  const total = activeMetrics?.allCards.length ?? 0;
-                  const done = activeMetrics?.doneCards.length ?? 0;
-                  const pct = activeMetrics?.completionRate ?? 0;
-                  const open = activeMetrics?.openCards.length ?? openCounts.get(project.id) ?? 0;
-                  const bottleneck = activeMetrics ? findBottleneck(activeMetrics.columns, activeMetrics.allCards) : null;
-                  if (total === 0) {
-                    return (
-                      <div className="flex items-center gap-3 mt-2">
-                        <div className="flex-1 min-w-0 text-2xs text-[var(--text-tertiary)]">No tasks yet</div>
-                        <div className="shrink-0">
-                          <SidebarMiniRadar projectId={project.id} size={44} bare />
+              {project && (
+
+                      <ContextMenu>
+                      <ContextMenuTrigger asChild>
+                      <div className="mx-2 mt-2.5 space-y-2">
+                        {/* Switcher: its own control, so it reads as a button rather than a title. */}
+                        {/* Back to the projects page: the list slides in from the left. */}
+                        <button
+                          ref={backButtonRef}
+                          type="button"
+                          data-tutorial={showList ? undefined : "projects-list"}
+                          onClick={showProjectsPage}
+                          aria-label={`Project: ${project.name}. Show all projects`}
+                          className="group flex w-full items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-2 text-left hover:bg-[var(--surface-3)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                        >
+                          <ChevronLeft size={13} className="shrink-0 text-[var(--text-tertiary)] group-hover:text-[var(--text-primary)] transition-transform group-hover:-translate-x-0.5" />
+                          <ProjectIcon name={project.icon} size={14} className="text-[var(--accent)] shrink-0" />
+                          <span className="text-sm font-semibold leading-none truncate flex-1">{project.name}</span>
+                        </button>
+                        {/* Metrics: read-only, so it no longer looks like part of the dropdown. */}
+                        <div className="p-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] shadow-elev-1">
+                        <div className="text-xs leading-none text-[var(--text-tertiary)] truncate">{project.description ?? "No description"}</div>
+                        {(() => {
+                          const total = activeMetrics?.allCards.length ?? 0;
+                          const done = activeMetrics?.doneCards.length ?? 0;
+                          const pct = activeMetrics?.completionRate ?? 0;
+                          const open = activeMetrics?.openCards.length ?? openCounts.get(project.id) ?? 0;
+                          const bottleneck = activeMetrics ? findBottleneck(activeMetrics.columns, activeMetrics.allCards) : null;
+                          if (total === 0) {
+                            return (
+                              <div className="flex items-center gap-3 mt-2">
+                                <div className="flex-1 min-w-0 text-2xs text-[var(--text-tertiary)]">No tasks yet</div>
+                                <div className="shrink-0">
+                                  <SidebarMiniRadar projectId={project.id} size={44} bare />
+                                </div>
+                              </div>
+                            );
+                          }
+                          return (
+                            <div className="flex items-center gap-3 mt-2">
+                              <div className="flex-1 min-w-0">
+                                <div className="h-1.5 rounded-full bg-[var(--surface-3)] overflow-hidden">
+                                  <div className="h-full rounded-full bg-[var(--accent)] transition-all duration-500" style={{ width: `${pct}%` }} />
+                                </div>
+                                <div className="flex items-center gap-1 mt-1.5 text-2xs leading-none truncate">
+                                  <span className="font-mono font-semibold text-[var(--text-primary)] tabular-nums">{done} / {total}</span>
+                                  <span className="text-[var(--text-tertiary)] truncate">· {pct}% · {open} open</span>
+                                </div>
+                                {bottleneck && (
+                                  <div className="mt-1 text-2xs leading-none italic truncate" style={{ fontFamily: "var(--font-display)", color: "var(--accent)" }}>
+                                    {bottleneck.name.toLowerCase()} holds {bottleneck.count}
+                                  </div>
+                                )}
+                              </div>
+                              <div className="shrink-0">
+                                <SidebarMiniRadar projectId={project.id} size={44} bare />
+                              </div>
+                            </div>
+                          );
+                        })()}
                         </div>
                       </div>
-                    );
-                  }
-                  return (
-                    <div className="flex items-center gap-3 mt-2">
-                      <div className="flex-1 min-w-0">
-                        <div className="h-1.5 rounded-full bg-[var(--surface-3)] overflow-hidden">
-                          <div className="h-full rounded-full bg-[var(--accent)] transition-all duration-500" style={{ width: `${pct}%` }} />
-                        </div>
-                        <div className="flex items-center gap-1 mt-1.5 text-2xs leading-none truncate">
-                          <span className="font-mono font-semibold text-[var(--text-primary)] tabular-nums">{done} / {total}</span>
-                          <span className="text-[var(--text-tertiary)] truncate">· {pct}% · {open} open</span>
-                        </div>
-                        {bottleneck && (
-                          <div className="mt-1 text-2xs leading-none italic truncate" style={{ fontFamily: "var(--font-display)", color: "var(--accent)" }}>
-                            {bottleneck.name.toLowerCase()} holds {bottleneck.count}
-                          </div>
-                        )}
-                      </div>
-                      <div className="shrink-0">
-                        <SidebarMiniRadar projectId={project.id} size={44} bare />
-                      </div>
-                    </div>
-                  );
-                })()}
-                </div>
-              </div>
-              </ContextMenuTrigger>
-              <ContextMenuContent>
-                <ContextMenuItem onSelect={() => setView("overview")}>
-                  <Hash size={13} /> Open overview
-                </ContextMenuItem>
-                <ContextMenuItem onSelect={() => void navigator.clipboard.writeText(project.name)}>
-                  <Copy size={13} /> Copy name
-                </ContextMenuItem>
-                <ContextMenuSeparator />
-                <ContextMenuItem onSelect={() => {
-                  archiveProject(project.id);
-                  // An archived project must not stay active: fall back to another live one.
-                  const next = projects.find((p) => p.id !== project.id && !p.archivedAt);
-                  setActiveProject(next?.id ?? null);
-                }}>
-                  <Archive size={13} /> Archive project
-                </ContextMenuItem>
-              </ContextMenuContent>
-              </ContextMenu>
-            );
-          })()}
-          </div>
+                      </ContextMenuTrigger>
+                      <ContextMenuContent>
+                        <ContextMenuItem onSelect={() => setView("overview")}>
+                          <Hash size={13} /> Open overview
+                        </ContextMenuItem>
+                        <ContextMenuItem onSelect={() => void navigator.clipboard.writeText(project.name)}>
+                          <Copy size={13} /> Copy name
+                        </ContextMenuItem>
+                        <ContextMenuSeparator />
+                        <ContextMenuItem onSelect={() => archiveProject(project.id)}>
+                          <Archive size={13} /> Archive project
+                        </ContextMenuItem>
+                        <ContextMenuItem onSelect={() => setDeletingProject(project)} className="text-[var(--danger)]">
+                          <Trash2 size={13} /> Delete project…
+                        </ContextMenuItem>
+                      </ContextMenuContent>
+                      </ContextMenu>
+              )}
 
-          {/* Inline project creation — shown when triggered from the project menu */}
-          {creatingProject && (
-            <div className="mx-2 mt-2 px-2">
-              <ProjectCreateForm value={newProjectName} onChange={setNewProjectName} onCommit={commitCreateProject} onCancel={cancelCreateProject} />
-            </div>
-          )}
-          {projects.length === 0 && !creatingProject && (
-            <div className="mx-2 mt-2 p-3 rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface)]">
-              <EmptyState
-                icon={FolderOpen}
-                title="No projects yet"
-                action={
-                  <button onClick={() => setCreatingProject(true)} className="mt-2 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-dim)] px-2 py-1 rounded transition-colors">Create one</button>
-                }
-              />
-            </div>
-          )}
-
-          {/* scrollable: Views + Conversations */}
-          <nav data-tutorial="view-tabs" className="flex-1 overflow-y-auto py-3 px-2 space-y-4 min-h-0">
-            <div>
-              <div className="text-2xs font-semibold tracking-[0.08em] uppercase text-[var(--text-tertiary)] px-2 mb-1.5">Views</div>
-              <div className="space-y-0.5">
-                <button onClick={() => setView("overview")} className={cn("flex items-center gap-2 w-full px-2.5 py-1.5 rounded-md text-xs font-medium", isView(activeView, "overview") ? "bg-[var(--accent-dim)] text-[var(--accent)]" : "text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]")}><Hash size={13} /> Overview<span className="ml-auto text-2xs font-mono text-[var(--text-tertiary)]">{shortcutMap.get("overview")}</span></button>
-                <button onClick={() => setView("notes")} className={cn("flex items-center gap-2 w-full px-2.5 py-1.5 rounded-md text-xs font-medium", isView(activeView, "notes") ? "bg-[var(--accent-dim)] text-[var(--accent)]" : "text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]")}><FileText size={13} /> Notes<span className="ml-auto text-2xs font-mono text-[var(--text-tertiary)]">{shortcutMap.get("notes")}</span></button>
-                {!hiddenViews.has("board") && <button onClick={() => setView("board")} className={cn("flex items-center gap-2 w-full px-2.5 py-1.5 rounded-md text-xs font-medium", isView(activeView, "board") ? "bg-[var(--accent-dim)] text-[var(--accent)]" : "text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]")}><Kanban size={13} /> Board<span className="ml-auto text-2xs font-mono text-[var(--text-tertiary)]">{shortcutMap.get("board")}</span></button>}
-                {!hiddenViews.has("calendar") && <button onClick={openCalendar} className={cn("flex items-center gap-2 w-full px-2.5 py-1.5 rounded-md text-xs font-medium", (isView(activeView, "calendar") || isView(activeView, "calendar-all")) ? "bg-[var(--accent-dim)] text-[var(--accent)]" : "text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]")}><CalendarDays size={13} /> Calendar<span className="ml-auto text-2xs font-mono text-[var(--text-tertiary)]">{shortcutMap.get("calendar")}</span></button>}
-                {!hiddenViews.has("flow") && <button onClick={() => setView("flow")} className={cn("flex items-center gap-2 w-full px-2.5 py-1.5 rounded-md text-xs font-medium", isView(activeView, "flow") ? "bg-[var(--accent-dim)] text-[var(--accent)]" : "text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]")}><Workflow size={13} /> Flow<span className="ml-auto text-2xs font-mono text-[var(--text-tertiary)]">{shortcutMap.get("flow")}</span></button>}
-                {!hiddenViews.has("agent") && <button data-tutorial="agent-view" onClick={() => setView("agent")} className={cn("flex items-center gap-2 w-full px-2.5 py-1.5 rounded-md text-xs font-medium", isView(activeView, "agent") ? "bg-[var(--accent-dim)] text-[var(--accent)]" : "text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]")}><Terminal size={13} /> Agent<span className="ml-auto text-2xs font-mono text-[var(--text-tertiary)]">{shortcutMap.get("agent")}</span></button>}
-              </div>
-            </div>
-
-            {/* Conversations — collapsible, like Views (no double label) */}
-            {activeProjectId && (
-              <div>
-                <button
-                  onClick={toggleConversationsCollapsed}
-                  aria-expanded={!conversationsCollapsed}
-                  aria-controls="dock-conversations"
-                  className="flex items-center gap-1.5 w-full px-2 py-1 text-2xs font-semibold tracking-[0.08em] uppercase text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] transition-colors"
-                >
-                  {conversationsCollapsed ? <ChevronRight size={10} className="shrink-0" /> : <ChevronDown size={10} className="shrink-0" />}
-                  <span>Conversations</span>
-                </button>
-                <div
-                  id="dock-conversations"
-                  className={cn(
-                    "grid transition-[grid-template-rows,opacity] duration-200 ease-in-out",
-                    conversationsCollapsed ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr] opacity-100"
-                  )}
-                >
-                  <div className="overflow-hidden">
-                    <div className="pt-1 px-1">
-                      <SessionBrowser projectId={activeProjectId} variant="project" activeSessionId={activeSessionId} inline />
-                    </div>
+              <nav data-tutorial="view-tabs" className="flex-1 overflow-y-auto py-3 px-2 space-y-4 min-h-0">
+                <div>
+                  <div className="text-2xs font-semibold tracking-[0.08em] uppercase text-[var(--text-tertiary)] px-2 mb-1.5">Views</div>
+                  <div className="space-y-0.5">
+                    <button onClick={() => setView("overview")} className={cn("flex items-center gap-2 w-full px-2.5 py-1.5 rounded-md text-xs font-medium", isView(activeView, "overview") ? "bg-[var(--accent-dim)] text-[var(--accent)]" : "text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]")}><Hash size={13} /> Overview<span className="ml-auto text-2xs font-mono text-[var(--text-tertiary)]">{shortcutMap.get("overview")}</span></button>
+                    <button onClick={() => setView("notes")} className={cn("flex items-center gap-2 w-full px-2.5 py-1.5 rounded-md text-xs font-medium", isView(activeView, "notes") ? "bg-[var(--accent-dim)] text-[var(--accent)]" : "text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]")}><FileText size={13} /> Notes<span className="ml-auto text-2xs font-mono text-[var(--text-tertiary)]">{shortcutMap.get("notes")}</span></button>
+                    {!hiddenViews.has("board") && <button onClick={() => setView("board")} className={cn("flex items-center gap-2 w-full px-2.5 py-1.5 rounded-md text-xs font-medium", isView(activeView, "board") ? "bg-[var(--accent-dim)] text-[var(--accent)]" : "text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]")}><Kanban size={13} /> Board<span className="ml-auto text-2xs font-mono text-[var(--text-tertiary)]">{shortcutMap.get("board")}</span></button>}
+                    {!hiddenViews.has("calendar") && <button onClick={openCalendar} className={cn("flex items-center gap-2 w-full px-2.5 py-1.5 rounded-md text-xs font-medium", (isView(activeView, "calendar") || isView(activeView, "calendar-all")) ? "bg-[var(--accent-dim)] text-[var(--accent)]" : "text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]")}><CalendarDays size={13} /> Calendar<span className="ml-auto text-2xs font-mono text-[var(--text-tertiary)]">{shortcutMap.get("calendar")}</span></button>}
+                    {!hiddenViews.has("flow") && <button onClick={() => setView("flow")} className={cn("flex items-center gap-2 w-full px-2.5 py-1.5 rounded-md text-xs font-medium", isView(activeView, "flow") ? "bg-[var(--accent-dim)] text-[var(--accent)]" : "text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]")}><Workflow size={13} /> Flow<span className="ml-auto text-2xs font-mono text-[var(--text-tertiary)]">{shortcutMap.get("flow")}</span></button>}
+                    {!hiddenViews.has("agent") && <button data-tutorial="agent-view" onClick={() => setView("agent")} className={cn("flex items-center gap-2 w-full px-2.5 py-1.5 rounded-md text-xs font-medium", isView(activeView, "agent") ? "bg-[var(--accent-dim)] text-[var(--accent)]" : "text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]")}><Terminal size={13} /> Agent<span className="ml-auto text-2xs font-mono text-[var(--text-tertiary)]">{shortcutMap.get("agent")}</span></button>}
                   </div>
                 </div>
-              </div>
-            )}
 
-          </nav>
+                {/* Conversations — collapsible, like Views (no double label) */}
+                {activeProjectId && (
+                  <div>
+                    <button
+                      onClick={toggleConversationsCollapsed}
+                      aria-expanded={!conversationsCollapsed}
+                      aria-controls="dock-conversations"
+                      className="flex items-center gap-1.5 w-full px-2 py-1 text-2xs font-semibold tracking-[0.08em] uppercase text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] transition-colors"
+                    >
+                      {conversationsCollapsed ? <ChevronRight size={10} className="shrink-0" /> : <ChevronDown size={10} className="shrink-0" />}
+                      <span>Conversations</span>
+                    </button>
+                    <div
+                      id="dock-conversations"
+                      className={cn(
+                        "grid transition-[grid-template-rows,opacity] duration-200 ease-in-out",
+                        conversationsCollapsed ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr] opacity-100"
+                      )}
+                    >
+                      <div className="overflow-hidden">
+                        <div className="pt-1 px-1">
+                          <SessionBrowser projectId={activeProjectId} variant="project" activeSessionId={activeSessionId} inline />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+              </nav>
+            </div>
+
+            <div
+              ref={listPaneRef}
+              data-tutorial={showList ? "projects-list" : undefined}
+              aria-hidden={!showList}
+              inert={!showList ? true : undefined}
+              className={cn("absolute inset-0 flex flex-col transition-transform duration-300 ease-out motion-reduce:transition-none", showList ? "translate-x-0" : "-translate-x-full")}
+            >
+              <div className="flex items-center gap-2 px-3 pt-3 pb-1.5">
+                <SectionLabel className="flex-1">Projects</SectionLabel>
+                {project && (
+                  <button
+                    type="button"
+                    onClick={showProjectPage}
+                    className="flex min-w-0 items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]"
+                  >
+                    <span className="truncate max-w-[120px]">{project.name}</span>
+                    <ChevronRight size={11} className="shrink-0" />
+                  </button>
+                )}
+              </div>
+              {creatingProject && (
+                <div className="mx-2 mb-2 px-1">
+                  <ProjectCreateForm value={newProjectName} onChange={setNewProjectName} onCommit={commitCreateProject} onCancel={cancelCreateProject} />
+                </div>
+              )}
+              {projects.length === 0 && !creatingProject && (
+                <div className="mx-2 mb-2 p-3 rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface)]">
+                  <EmptyState
+                    icon={FolderOpen}
+                    title={archivedProjects.length > 0 ? "No active projects" : "No projects yet"}
+                    description={archivedProjects.length > 0 ? "Restore one below, or start a new one." : "Start one to hold your notes and tasks."}
+                  />
+                </div>
+              )}
+              <div className="flex-1 min-h-0 overflow-y-auto px-1.5 pb-3">
+                <ProjectList
+                  projects={projects}
+                  archivedProjects={archivedProjects}
+                  activeProjectId={activeProjectId}
+                  onOpen={openProject}
+                  onRestore={restoreProject}
+                  onArchive={archiveProject}
+                  onDelete={setDeletingProject}
+                  onCreate={startCreateProject}
+                />
+              </div>
+            </div>
+          </div>
 
           {/* Workspace tools — collapsible pin (Automations → Usage), Settings stays pinned */}
           <div className="border-t border-[var(--border)] flex-shrink-0 bg-[var(--surface)]">

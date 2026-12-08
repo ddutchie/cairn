@@ -6,12 +6,12 @@ import { createUISlice, SEEN_FEATURES_KEY, dedupeProviders } from "./ui";
 // contract (node project has no window, so storage.set is otherwise a no-op).
 // The spy lives in vi.hoisted() because vi.mock() is hoisted above normal
 // declarations and its factory closes over storageSet.
-const { storageSet } = vi.hoisted(() => ({ storageSet: vi.fn() }));
+const { storageSet, storageDelete } = vi.hoisted(() => ({ storageSet: vi.fn(), storageDelete: vi.fn() }));
 vi.mock("@/lib/storage", () => ({
   storage: {
     get: vi.fn(() => null),
     set: (...args: unknown[]) => storageSet(...args),
-    delete: vi.fn(),
+    delete: (...args: unknown[]) => storageDelete(...args),
     clear: vi.fn(),
   },
 }));
@@ -28,6 +28,14 @@ describe("createUISlice", () => {
     const mockGet = () => state;
     const slice = createUISlice(mockSet, mockGet, {} as any);
     state = { ...state, ...slice, loadPersonaNoteIds: vi.fn() };
+  });
+
+  it("setActiveProject saves the project, and forgets it when set to none", () => {
+    state.setActiveProject("p1");
+    expect(storageSet).toHaveBeenCalledWith("active-project", "p1");
+    state.setActiveProject(null);
+    expect(state.activeProjectId).toBeNull();
+    expect(storageDelete).toHaveBeenCalledWith("active-project");
   });
 
   it("initializes with overview as activeView and lastContentView", () => {

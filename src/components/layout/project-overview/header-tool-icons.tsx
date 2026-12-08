@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Check, Wrench } from "lucide-react";
 import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
@@ -25,18 +25,28 @@ export function HeaderToolIcons({ projectId, workspaceId }: { projectId: string;
       })),
     );
   const connectorMap = useCommunityConnectorMap();
+  // Display order: connectors that are on come first, so the visible chips show
+  // what this project actually uses and "+N" holds the rest. The order is taken
+  // when the row loads (or the popover closes), not on every toggle, so a chip
+  // never jumps out from under the pointer.
+  const [orderKey, setOrderKey] = useState("");
+  const [order, setOrder] = useState<string[]>([]);
 
   useEffect(() => {
     if (workspaceId) void fetchTools(workspaceId);
   }, [workspaceId, fetchTools]);
+  // Which project's attachments have finished loading. Tracked apart from
+  // whether it has any rows, so the first toggle doesn't count as "loaded".
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
   useEffect(() => {
-    if (projectId) void fetchToolAttachments(projectId);
+    if (!projectId) return;
+    let live = true;
+    void Promise.resolve(fetchToolAttachments(projectId)).finally(() => { if (live) setLoadedFor(projectId); });
+    return () => { live = false; };
   }, [projectId, fetchToolAttachments]);
 
   const enabledMcp = mcpServers.filter((s) => s.enabled);
   const enabledSvc = customServices.filter((s) => s.enabled);
-  const total = enabledMcp.length + enabledSvc.length;
-  if (total === 0) return null;
 
   const isAttached = (toolType: ToolType, toolId: string) =>
     toolAttachments.some((a) => a.projectId === projectId && a.toolType === toolType && a.toolId === toolId && a.enabled);
@@ -45,21 +55,39 @@ export function HeaderToolIcons({ projectId, workspaceId }: { projectId: string;
     else clearToolAttachment(projectId, toolType, toolId);
   };
 
-  const items: Array<{ key: string; name: string; kind: "mcp" | "service"; id: string; connectorKey: string }> = [
+  const listed: Array<{ key: string; name: string; kind: "mcp" | "service"; id: string; connectorKey: string }> = [
     ...enabledMcp.map((s) => ({ key: `mcp-${s.id}`, name: s.name, kind: "mcp" as const, id: s.id, connectorKey: `mcp__${s.id}__` })),
     ...enabledSvc.map((s) => ({ key: `svc-${s.id}`, name: s.name, kind: "service" as const, id: s.id, connectorKey: `svc__${s.id}__` })),
   ];
+  const attachmentsLoaded = loadedFor === projectId;
+  const sortedKeys = () => [...listed]
+    .sort((a, b) => Number(isAttached(b.kind, b.id)) - Number(isAttached(a.kind, a.id)))
+    .map((it) => it.key);
+  // Re-sort when the project, the set of connectors, or the first load of this
+  // project's attachments changes (adjusting state during render, not an effect).
+  const nextOrderKey = `${projectId}|${attachmentsLoaded}|${listed.map((it) => it.key).join(",")}`;
+  if (nextOrderKey !== orderKey) {
+    setOrderKey(nextOrderKey);
+    setOrder(sortedKeys());
+  }
+  if (listed.length === 0) return null;
+  const rank = new Map(order.map((k, i) => [k, i]));
+  const items = [...listed].sort((a, b) => (rank.get(a.key) ?? Infinity) - (rank.get(b.key) ?? Infinity));
 
   const enabledCount = items.filter((it) => isAttached(it.kind, it.id)).length;
   const setAll = (on: boolean) => {
     for (const it of items) if (isAttached(it.kind, it.id) !== on) toggle(it.kind, it.id, on);
   };
-  const VISIBLE = 6;
+  // Six chips, or seven when that shows everything (a "+1" chip is no saving).
+  const VISIBLE = items.length === 7 ? 7 : 6;
+  const hidden = items.slice(VISIBLE);
+  const hiddenOn = hidden.filter((it) => isAttached(it.kind, it.id)).length;
 
   return (
     <span className="inline-flex items-center gap-1.5 flex-wrap">
       <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-tertiary)]">
         <Wrench size={10} /> Tools
+        <span className="font-normal">· {enabledCount} on</span>
       </span>
       <span className="flex items-center gap-1">
         {items.slice(0, VISIBLE).map((it) => {
@@ -85,14 +113,21 @@ export function HeaderToolIcons({ projectId, workspaceId }: { projectId: string;
           );
         })}
         {items.length > VISIBLE && (
-          <Popover>
-            <Tooltip content="All tools">
+          <Popover onOpenChange={(open) => { if (!open) setOrder(sortedKeys()); }}>
+            <Tooltip content={hiddenOn > 0 ? `${hidden.length} more, ${hiddenOn} on` : `${hidden.length} more, all off`}>
               <PopoverTrigger asChild>
                 <button
                   type="button"
-                  className="h-7 min-w-7 px-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] text-xs text-[var(--text-secondary)] hover:border-[var(--muted)] hover:bg-[var(--surface-2)] transition-all"
+                  aria-label={`All tools: ${hidden.length} more, ${hiddenOn} on`}
+                  className={cn(
+                    "h-7 min-w-7 px-2 rounded-full border text-xs transition-all inline-flex items-center gap-1",
+                    hiddenOn > 0
+                      ? "bg-[var(--accent-dim)] border-[var(--accent)] text-[var(--accent)]"
+                      : "bg-[var(--surface)] border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--muted)] hover:bg-[var(--surface-2)]",
+                  )}
                 >
-                  +{items.length - VISIBLE}
+                  +{hidden.length}
+                  {hiddenOn > 0 && <span className="text-2xs opacity-80">· {hiddenOn} on</span>}
                 </button>
               </PopoverTrigger>
             </Tooltip>

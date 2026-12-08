@@ -32,6 +32,7 @@ import { ModalShell } from "@/components/ui/modal-shell";
 import { Tooltip } from "@/components/ui/tooltip";
 import { PanelHeading, SURFACE } from "@/components/ui/panel";
 import { useContainerDims, useFontScale, useNow } from "@/lib/viz/hooks";
+import { layoutDayLanes } from "@/lib/today-lanes";
 import { TodayActPanel, type TodayActTarget } from "./today-act-panel";
 import { CairnStack, MiniStack, TODAY_SEEN_EVENT, markTodaySeen, todaySeenAt, type StackLane } from "./today-stack";
 import { TodayPastBanner, TodayRail } from "./today-rail";
@@ -981,7 +982,13 @@ function DayStrip({ day, nowMin, focusTitle, flash }: { day: TodayDay; nowMin: n
   const ticks = Array.from({ length: 7 }, (_, i) => DAY_START + i * 120);
   const showNow = nowMin !== null && nowMin > DAY_START && nowMin < DAY_END;
   const visible = day.blocks.filter((b) => b.end > DAY_START && b.start < DAY_END);
+  // Overlapping meetings go on rows under each other so a clash shows.
+  const lanes = layoutDayLanes(visible);
+  const ROW_PX = 28;
+  const ROW_GAP_PX = 3;
+  const trackPx = lanes.lanes * ROW_PX + (lanes.lanes - 1) * ROW_GAP_PX;
   const agenda = day.blocks.filter((b) => !(b.kind === "free" && b.past));
+  const agendaClashes = layoutDayLanes(agenda).clashes;
   const [listOpen, setListOpen] = useState(false);
 
   return (
@@ -1003,6 +1010,11 @@ function DayStrip({ day, nowMin, focusTitle, flash }: { day: TodayDay; nowMin: n
             {day.meetingsLeft === 0 ? "No meetings left" : `${day.meetingsLeft} ${day.meetingsLeft === 1 ? "meeting" : "meetings"} left`}
             {day.nextMeeting ? `, next ${day.nextMeeting.title} at ${day.nextMeeting.start}` : ""}
           </span>
+          {lanes.clashCount > 0 && (
+            <span className="text-xs text-[var(--danger)]">
+              {lanes.clashCount} meetings overlap
+            </span>
+          )}
           {best && (
             <span className="ml-auto text-xs text-[var(--text-secondary)] min-w-0 truncate">
               Best slot for focus: <b className="font-medium text-[var(--text-primary)]">{formatClock(best.start)}–{formatClock(best.end)}</b>
@@ -1018,7 +1030,7 @@ function DayStrip({ day, nowMin, focusTitle, flash }: { day: TodayDay; nowMin: n
             </span>
           ))}
         </div>
-        <div ref={trackRef} className="relative h-7">
+        <div ref={trackRef} className="relative transition-[height]" style={{ height: trackPx }}>
           {ticks.map((t) => (
             <i key={t} className="absolute top-0 bottom-0 w-px bg-[var(--border-subtle)] pointer-events-none" style={{ left: `${dayPct(t)}%` }} />
           ))}
@@ -1030,7 +1042,9 @@ function DayStrip({ day, nowMin, focusTitle, flash }: { day: TodayDay; nowMin: n
             const label = free ? (b.past ? "" : `Free ${formatMinutes(mins)}`) : b.event?.title ?? "";
             const fits = !!label && labelWidth(label, labelPx) + 14 <= (w / 100) * width - 2;
             const title = free ? (b.past ? "Free time (past)" : b.best ? "Free · best slot for focus" : "Free") : b.event?.title;
-            const sub = [`${formatClock(b.start)}–${formatClock(b.end)}`, formatMinutes(mins), b.event?.location, b.event?.note, b.event ? attendeeLabel(b.event) : undefined].filter(Boolean).join(" · ");
+            const clashWith = lanes.clashes[bi].map((ci) => visible[ci].event?.title).filter(Boolean);
+            const clash = clashWith.length > 0 ? `Overlaps ${clashWith.join(", ")}` : undefined;
+            const sub = [`${formatClock(b.start)}–${formatClock(b.end)}`, formatMinutes(mins), clash, b.event?.location, b.event?.note, b.event ? attendeeLabel(b.event) : undefined].filter(Boolean).join(" · ");
             return (
               <Tooltip
                 key={`${b.kind}-${b.start}-${b.event?.id ?? bi}`}
@@ -1041,7 +1055,7 @@ function DayStrip({ day, nowMin, focusTitle, flash }: { day: TodayDay; nowMin: n
                   onClick={() => openUrl(b.event?.url)}
                   aria-label={`${title}, ${sub}`}
                   className={cn(
-                    "absolute top-0 h-7 rounded flex items-center px-[7px] text-2xs whitespace-nowrap overflow-hidden text-[var(--text-primary)] hover:brightness-110",
+                    "absolute rounded flex items-center px-[7px] text-2xs whitespace-nowrap overflow-hidden text-[var(--text-primary)] hover:brightness-110",
                     b.past && "opacity-40",
                     !b.event?.url && "cursor-default",
                     FOCUS_RING,
@@ -1049,8 +1063,11 @@ function DayStrip({ day, nowMin, focusTitle, flash }: { day: TodayDay; nowMin: n
                   style={{
                     left: `calc(${left}% + 1px)`,
                     width: `calc(${w}% - 2px)`,
+                    top: lanes.lane[bi] * (ROW_PX + ROW_GAP_PX),
+                    height: ROW_PX,
                     background: free ? freeFill(b.best) : "var(--stone-2)",
-                    boxShadow: b.event?.note ? "inset 0 0 0 1.5px var(--warning)" : undefined,
+                    // A clash outranks a note: both mean "look at this", the clash is the bigger problem.
+                    boxShadow: clash ? "inset 0 0 0 1.5px var(--danger)" : b.event?.note ? "inset 0 0 0 1.5px var(--warning)" : undefined,
                   }}
                 >
                   {fits ? label : null}
@@ -1059,7 +1076,7 @@ function DayStrip({ day, nowMin, focusTitle, flash }: { day: TodayDay; nowMin: n
             );
           })}
           {showNow && (
-            <div className="absolute -top-1 h-9 w-0.5 rounded-sm bg-[var(--text-primary)] pointer-events-none" style={{ left: `${dayPct(nowMin)}%` }}>
+            <div className="absolute -top-1 w-0.5 rounded-sm bg-[var(--text-primary)] pointer-events-none" style={{ left: `${dayPct(nowMin)}%`, height: trackPx + 8 }}>
               <span className="absolute -top-4 left-1/2 -translate-x-1/2 font-mono text-2xs bg-[var(--surface)] px-1">{formatClock(nowMin)}</span>
             </div>
           )}
@@ -1090,7 +1107,13 @@ function DayStrip({ day, nowMin, focusTitle, flash }: { day: TodayDay; nowMin: n
                 </span>
                 <span className={cn(cell, "text-right")}>
                   {b.best ? <DayTag>Best slot{focusTitle ? ` · ${focusTitle}` : ""}</DayTag>
-                    : b.event?.note ? <DayTag warn>⚠ {b.event.note}</DayTag>
+                    // An overlap and a note can both apply; show both rather than drop the note.
+                    : agendaClashes[i].length > 0 || b.event?.note ? (
+                      <span className="inline-flex flex-wrap justify-end gap-1">
+                        {agendaClashes[i].length > 0 && <DayTag warn>Overlaps {agendaClashes[i].map((ci) => agenda[ci].event?.title).filter(Boolean).join(", ")}</DayTag>}
+                        {b.event?.note && <DayTag warn>⚠ {b.event.note}</DayTag>}
+                      </span>
+                    )
                     : b.past ? <DayTag>done</DayTag>
                     : b.event?.location ? <DayTag>{b.event.location}</DayTag>
                     : b.event && attendeeLabel(b.event) ? <DayTag>{attendeeLabel(b.event)}</DayTag> : null}
