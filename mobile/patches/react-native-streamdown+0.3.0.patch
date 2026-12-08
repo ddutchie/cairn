@@ -1,0 +1,35 @@
+diff --git a/node_modules/react-native-streamdown/lib/module/worklets/remendWorklet.js b/node_modules/react-native-streamdown/lib/module/worklets/remendWorklet.js
+index 489ffa0..46b271d 100644
+--- a/node_modules/react-native-streamdown/lib/module/worklets/remendWorklet.js
++++ b/node_modules/react-native-streamdown/lib/module/worklets/remendWorklet.js
+@@ -18,9 +18,8 @@ const defaultRemendConfig = {
+ 
+ // react-native-worklets' web build ships the runtime APIs as throwing stubs,
+ // so on web remend runs on the JS thread; scheduleOnRN works there (microtask).
+-const remendRuntime = Platform.OS === 'web' ? null : createWorkletRuntime({
+-  name: 'remend-processor'
+-});
++// PATCHED (Cairn): remend runs on the JS thread on native too (see patches/).
++const remendRuntime = null;
+ export function processRemendInWorklet(markdown, onComplete, config) {
+   const mergedConfig = config ? {
+     ...defaultRemendConfig,
+diff --git a/node_modules/react-native-streamdown/src/worklets/remendWorklet.ts b/node_modules/react-native-streamdown/src/worklets/remendWorklet.ts
+index 387afbd..5bdf00d 100644
+--- a/node_modules/react-native-streamdown/src/worklets/remendWorklet.ts
++++ b/node_modules/react-native-streamdown/src/worklets/remendWorklet.ts
+@@ -22,10 +22,10 @@ const defaultRemendConfig: RemendOptions = {
+ 
+ // react-native-worklets' web build ships the runtime APIs as throwing stubs,
+ // so on web remend runs on the JS thread; scheduleOnRN works there (microtask).
+-const remendRuntime =
+-  Platform.OS === 'web'
+-    ? null
+-    : createWorkletRuntime({ name: 'remend-processor' });
++// PATCHED (Cairn): remend runs on the JS thread on native too. The worklet closed over the
++// non-worklet `remend` and crashed with "Tried to synchronously call a Remote Function" on
++// react-native-worklets 0.14. Restore the worker runtime once upstream fixes that.
++const remendRuntime = null;
+ 
+ export function processRemendInWorklet(
+   markdown: string,

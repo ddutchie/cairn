@@ -5,6 +5,8 @@ import { getMeta, setMeta } from "@/db";
 export type ChatRenderer = "native" | "classic";
 
 const META_KEY = "chatMarkdownRenderer";
+// Native streamdown needs patches/react-native-streamdown+0.3.0.patch (remend on the JS thread);
+// without it the worklet crashes on react-native-worklets 0.14.
 const DEFAULT_RENDERER: ChatRenderer = "native";
 
 let current: ChatRenderer | null = null;
@@ -20,7 +22,6 @@ function read(): ChatRenderer {
 }
 
 export function getChatRenderer(): ChatRenderer {
-  // The classic renderer is a dev-only fallback; releases always use native.
   if (!__DEV__) return DEFAULT_RENDERER;
   if (current === null) current = read();
   return current;
