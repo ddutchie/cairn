@@ -67,6 +67,30 @@ export interface CaveGate {
   halfSpan: number;
   tiles: Set<number>;
   crypt: boolean;
+  /** Optional cross-room key id required to unlock this gate. */
+  lock?: string;
+  /** True if barred from `regionIndex` and permanently opened by pulling `lever` inside `toRegion`. */
+  openFromFar?: boolean;
+  /** Lever position on a guaranteed dry patch inside `toRegion` (for `openFromFar` gates). */
+  lever?: { x: number; y: number; z: number };
+  /** Runtime flag: true once unbarred via far-side lever. */
+  unbarred?: boolean;
+}
+
+/** A deliberate one-way drop ledge from a higher overlook balcony (`fromRegion`) into a lower room (`toRegion`). */
+export interface CaveDrop {
+  fromRegion: number;
+  toRegion: number;
+  dir: CardinalDir;
+  lipKey: number;
+  landKey: number;
+  lipX: number;
+  lipY: number;
+  lipZ: number;
+  landX: number;
+  landY: number;
+  landZ: number;
+  dz: number;
 }
 
 /** A natural-light ceiling opening above a double-volume chasm or sunken viaduct. */
@@ -146,6 +170,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   let dealt = 0;
   let firstCombatSeen = false;
   const kinds = graph.rooms.map((gr): ChamberKind | null => {
+    if (gr.forcedRelief) return gr.forcedRelief;
     if (gr.role === "entry" || gr.sanctuary || gr.role === "sanctum") return null;
     if (gr.role === "side_wing") {
       return (["craters", "hall", "sunken"] as const)[Math.floor(reliefRoll() * 3)];
@@ -203,22 +228,53 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   const DIR_ANGLE: Record<CardinalDir, number> = { E: 0, N: Math.PI / 2, W: Math.PI, S: -Math.PI / 2 };
   const TAU = Math.PI * 2;
   const wrapAngle = (a: number) => ((a % TAU) + TAU) % TAU;
-  type ShaftPlan = { index: number; start: number; turn: 1 | -1; arc: number; entries: Set<CardinalDir>; score: number };
+  const dropEndpoints = new Set<number>();
+  for (const e of graph.edges) {
+    if (e.oneWay || e.kind === "drop") {
+      dropEndpoints.add(e.from);
+      dropEndpoints.add(e.to);
+    }
+  }
+  type ShaftPlan = { index: number; start: number; turn: 1 | -1; arc: number; entries: Set<CardinalDir>; score: number; below: Set<number> };
   let shaftPlan: ShaftPlan | null = null;
   const turnFirst: 1 | -1 = (seed >>> 3) & 1 ? 1 : -1;
   for (let i = graph.rooms.length - 2; i >= 2; i--) {
     const gr = graph.rooms[i];
-    if (gr.role !== "combat" || gr.optional || i === graph.sluiceIndex) continue;
-    const links: { dir: CardinalDir; depth: number }[] = [];
+    if (gr.role !== "combat" || gr.optional || i === graph.sluiceIndex || gr.forcedRelief === "balconies" || dropEndpoints.has(i)) continue;
+    // The Great Shaft must be a cut-vertex separating `entry` from `sanctum` across all walkable
+    // (non-drop) edges so no loop or branch ever bridges a 66-unit vertical discontinuity.
+    const above = new Set<number>([0]);
+    const bfsQ = [0];
+    for (let qi = 0; qi < bfsQ.length; qi++) {
+      const u = bfsQ[qi];
+      for (const e of graph.edges) {
+        if (e.oneWay || e.kind === "drop") continue;
+        const v = e.from === u ? e.to : e.to === u ? e.from : -1;
+        if (v < 0 || v === i || above.has(v)) continue;
+        above.add(v);
+        bfsQ.push(v);
+      }
+    }
+    if (above.has(graph.sanctumIndex)) continue;
+    const below = new Set<number>();
+    for (let r = 0; r < graph.rooms.length; r++) {
+      if (r !== i && !above.has(r)) below.add(r);
+    }
+    // Also skip if a drop edge crosses the shaft cut (would make the drop > 66 units).
+    if (graph.edges.some(e => (e.oneWay || e.kind === "drop") && above.has(e.from) && below.has(e.to))) continue;
+
+    const links: { dir: CardinalDir; isAbove: boolean }[] = [];
     let straight = true;
     for (const e of graph.edges) {
+      if (e.oneWay || e.kind === "drop") continue;
       if (e.from !== i && e.to !== i) continue;
-      const other = graph.rooms[e.from === i ? e.to : e.from];
+      const otherIdx = e.from === i ? e.to : e.from;
+      const other = graph.rooms[otherIdx];
       if (Math.abs(other.gx - gr.gx) + Math.abs(other.gy - gr.gy) !== 1) straight = false;
-      links.push({ dir: e.from === i ? e.dir : OPPOSITE[e.dir], depth: other.depth });
+      links.push({ dir: e.from === i ? e.dir : OPPOSITE[e.dir], isAbove: above.has(otherIdx) });
     }
-    const up = links.filter(l => l.depth === gr.depth - 1), down = links.filter(l => l.depth === gr.depth + 1);
-    if (!straight || down.length !== 1 || !up.length || up.length + down.length !== links.length) continue;
+    const up = links.filter(l => l.isAbove), down = links.filter(l => !l.isAbove);
+    if (!straight || down.length !== 1 || !up.length) continue;
     const exit = DIR_ANGLE[down[0].dir];
     for (const entry of up) {
       for (const turn of [turnFirst, -turnFirst as 1 | -1]) {
@@ -228,7 +284,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
         if (up.some(o => o !== entry && wrapAngle((DIR_ANGLE[o.dir] - start) * turn) < arc)) continue;
         const score = arc;
         if (!shaftPlan || score > shaftPlan.score + 1e-6) {
-          shaftPlan = { index: i, start, turn, arc, entries: new Set(up.map(u => u.dir)), score };
+          shaftPlan = { index: i, start, turn, arc, entries: new Set(up.map(u => u.dir)), score, below };
         }
       }
     }
@@ -236,6 +292,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   const shaftIdx = shaftPlan?.index ?? -1;
   const shaftDrop = shaftPlan && shaftPlan.arc >= Math.PI - 1e-6 ? SHAFT_DROP : SHAFT_DROP_SHORT;
   const shaftDepth = shaftPlan ? graph.rooms[shaftIdx].depth : Infinity;
+  const shaftBelow = shaftPlan?.below ?? new Set<number>();
   if (shaftPlan) {
     const gr = graph.rooms[shaftIdx];
     // A shaft is a plain hall: no ring island, no carved corner. Its wardstone, if it has one, stands on the balcony.
@@ -247,7 +304,8 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   // and an L-hall or fan can cut away the stair's foot. A wardstone room may host it: its pocket drops to the gorge
   // floor with the rest of the room's edge.
   const viaductHost = graph.rooms.find(gr => gr.index >= 2 && gr.index < graph.rooms.length - 1 && !gr.optional
-    && !gr.sanctuary && gr.index !== graph.sluiceIndex && gr.index !== shaftIdx);
+    && !gr.sanctuary && gr.index !== graph.sluiceIndex && gr.index !== shaftIdx
+    && gr.forcedRelief !== "balconies" && !dropEndpoints.has(gr.index));
   if (viaductHost && viaductHost.shape !== "natural" && viaductHost.shape !== "crypt" && viaductHost.shape !== "colonnade") {
     viaductHost.shape = viaductHost.crypt ? "crypt" : "natural";
   }
@@ -529,7 +587,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     return {
       x: gr.gx * CELL_SPACING + jx,
       y: gr.gy * CELL_SPACING + jy,
-      level: caveLevel(gr.depth) - (gr.depth > shaftDepth || index === shaftIdx ? shaftDrop : 0),
+      level: caveLevel(gr.depth) - (shaftBelow.has(index) || index === shaftIdx ? shaftDrop : 0),
     };
   });
   const shaftTop = shaftPlan ? caveLevel(shaftDepth) : 0;
@@ -605,6 +663,8 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
       optional: gr.optional,
       objective: gr.objective as RoomObjective,
       reward: gr.reward as SideWingReward | undefined,
+      keyId: gr.keyId,
+      overlooks: gr.overlooks,
       kind: room.kind,
       pack: Math.floor(roll() * 3),
     };
@@ -612,6 +672,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
 
   // ------------------------------------------------------------------ directional passages
   const edgeTiles: { edge: GraphEdge; tiles: Set<number>; passage: { x: number; y: number }[]; axis: "ns" | "ew" }[] = [];
+  const drops: CaveDrop[] = [];
   const stairBands: { index: number; tiles: Set<number>; passage: { x: number; y: number }[] }[] = [];
   const galleryLinks: ({ x: number; start: { x: number; y: number }; end: { x: number; y: number } } | null)[] = regions.map(() => null);
   const tunnels: ({ x: number; index: number; start: { x: number; y: number }; end: { x: number; y: number }; tiles: number[] } | null)[] = regions.map(() => null);
@@ -629,7 +690,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
 
   /** The level a room's doorway toward `other` opens at: a shaft is entered at its rim and left from its floor. */
   const portLevel = (index: number, other: number) =>
-    index === shaftIdx && graph.rooms[other].depth < shaftDepth ? shaftTop : regions[index].level;
+    index === shaftIdx && !shaftBelow.has(other) ? shaftTop : regions[index].level;
 
   for (const edge of graph.edges) {
     const a = regions[edge.from], b = regions[edge.to];
@@ -642,6 +703,108 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
 
     const dgx = gb.gx - ga.gx, dgy = gb.gy - ga.gy;
     const isCardinalAdjacent = Math.abs(dgx) + Math.abs(dgy) === 1;
+
+    // One-way overlook drop gallery (Option A): straight 4-tile-wide gallery with a sheer cliff seam
+    // where `a` (higher balcony) drops into `b` (lower locked room). Symmetric cliff lips block both
+    // stepping off accidentally and climbing back up; the player uses a scripted "Drop down" hop.
+    const dropDz = aLevel - bLevel;
+    if ((edge.oneWay || edge.kind === "drop") && isCardinalAdjacent && dropDz > CAVE_STEP && dropDz <= SHAFT_DROP) {
+      const half = NECK_HALF_WIDTH;
+      if (edge.dir === "N" || edge.dir === "S") {
+        const s = edge.dir === "N" ? 1 : -1;
+        const yStart = a.origin + s * aRoom.halfLength;
+        const yEnd = b.origin - s * bRoom.halfLength;
+        const dist = Math.max(2, Math.round(Math.abs(yEnd - yStart) / CAVE_TILE));
+        const mid = Math.max(1, Math.floor(dist / 2));
+        const xAlign = a.x;
+        for (let step = 0; step <= dist; step++) {
+          const y = yStart + s * step * CAVE_TILE;
+          const isHigh = step < mid;
+          const z = isHigh ? aLevel : bLevel;
+          const cx = isHigh ? xAlign : b.x;
+          for (let lx = cx - half; lx < cx + half; lx += CAVE_TILE) {
+            stampPassageTile(lx, y, z, tiles, false);
+          }
+          // Keep the seam aligned if rooms have slight X jitter
+          if (step === mid && b.x !== xAlign) {
+            for (let lx = Math.min(xAlign, b.x) - half; lx < Math.max(xAlign, b.x) + half; lx += CAVE_TILE) {
+              stampPassageTile(lx, y, bLevel, tiles, false);
+            }
+          }
+        }
+        const lipYTile = yStart + s * (mid - 1) * CAVE_TILE;
+        const landYTile = yStart + s * mid * CAVE_TILE;
+        // Guarantee a 3×3 flat landing patch at bLevel
+        for (const dy of [-CAVE_TILE, 0, CAVE_TILE]) {
+          for (const dx of [-CAVE_TILE, 0, CAVE_TILE]) {
+            const px = xAlign + dx, py = landYTile + dy;
+            if (s * (py - landYTile) < 0) continue; // never overwrite the high lip row
+            const k = caveTileKey(px, py);
+            floor.set(k, { x: px, y: py, z: bLevel, base: bLevel });
+            tiles.add(k);
+            mainPassage.add(k);
+          }
+        }
+        const lipX = xAlign + CAVE_TILE / 2, lipY = lipYTile + CAVE_TILE / 2;
+        const landX = xAlign + CAVE_TILE / 2, landY = landYTile + CAVE_TILE / 2;
+        lamps.push(
+          { x: xAlign - half + 2, y: lipY, z: aLevel + 15 },
+          { x: xAlign + half - 2, y: lipY, z: aLevel + 15 },
+        );
+        drops.push({
+          fromRegion: edge.from, toRegion: edge.to, dir: edge.dir,
+          lipKey: caveTileKey(lipX, lipY), landKey: caveTileKey(landX, landY),
+          lipX, lipY, lipZ: aLevel, landX, landY, landZ: bLevel, dz: dropDz,
+        });
+        edgeTiles.push({ edge, tiles, passage: [{ x: lipX, y: lipY }, { x: landX, y: landY }], axis: "ns" });
+      } else {
+        const s = edge.dir === "E" ? 1 : -1;
+        const xStart = a.x + s * aRoom.halfWidthX;
+        const xEnd = b.x - s * bRoom.halfWidthX;
+        const dist = Math.max(2, Math.round(Math.abs(xEnd - xStart) / CAVE_TILE));
+        const mid = Math.max(1, Math.floor(dist / 2));
+        const yAlign = a.origin;
+        for (let step = 0; step <= dist; step++) {
+          const x = xStart + s * step * CAVE_TILE;
+          const isHigh = step < mid;
+          const z = isHigh ? aLevel : bLevel;
+          const cy = isHigh ? yAlign : b.origin;
+          for (let ly = cy - half; ly < cy + half; ly += CAVE_TILE) {
+            stampPassageTile(x, ly, z, tiles, false);
+          }
+          if (step === mid && b.origin !== yAlign) {
+            for (let ly = Math.min(yAlign, b.origin) - half; ly < Math.max(yAlign, b.origin) + half; ly += CAVE_TILE) {
+              stampPassageTile(x, ly, bLevel, tiles, false);
+            }
+          }
+        }
+        const lipXTile = xStart + s * (mid - 1) * CAVE_TILE;
+        const landXTile = xStart + s * mid * CAVE_TILE;
+        for (const dy of [-CAVE_TILE, 0, CAVE_TILE]) {
+          for (const dx of [-CAVE_TILE, 0, CAVE_TILE]) {
+            const px = landXTile + dx, py = yAlign + dy;
+            if (s * (px - landXTile) < 0) continue;
+            const k = caveTileKey(px, py);
+            floor.set(k, { x: px, y: py, z: bLevel, base: bLevel });
+            tiles.add(k);
+            mainPassage.add(k);
+          }
+        }
+        const lipX = lipXTile + CAVE_TILE / 2, lipY = yAlign + CAVE_TILE / 2;
+        const landX = landXTile + CAVE_TILE / 2, landY = yAlign + CAVE_TILE / 2;
+        lamps.push(
+          { x: lipX, y: yAlign + half - 2, z: aLevel + 15 },
+          { x: lipX, y: yAlign - half + 2, z: aLevel + 15 },
+        );
+        drops.push({
+          fromRegion: edge.from, toRegion: edge.to, dir: edge.dir,
+          lipKey: caveTileKey(lipX, lipY), landKey: caveTileKey(landX, landY),
+          lipX, lipY, lipZ: aLevel, landX, landY, landZ: bLevel, dz: dropDz,
+        });
+        edgeTiles.push({ edge, tiles, passage: [{ x: lipX, y: lipY }, { x: landX, y: landY }], axis: "ew" });
+      }
+      continue;
+    }
 
     if (isCardinalAdjacent && (edge.dir === "N" || edge.dir === "S")) {
       // North-South meandering stair passage
@@ -1555,17 +1718,20 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
 
   let sluiceX = lake.x - 34, sluiceY = lake.origin + lakeRoom.chamberDepth - 18, crossingY = lake.gateY - NECK_LENGTH;
   const stairs: { x: number; y: number; z: number }[] = [];
-  if (lakeDir === "N") {
-    crossingY = lake.origin + lakeRoom.chamberDepth;
+  if (lakeDir === "N" || lakeDir === "S") {
+    const s = lakeDir === "N" ? 1 : -1;
+    crossingY = lake.origin + s * lakeRoom.chamberDepth;
     sluiceX = lake.x - 34;
-    sluiceY = crossingY - 18;
-    for (let y = lake.origin; y < crossingY; y += CAVE_TILE) {
-      flood(lake.x - CAVE_TILE, y, lake.level - 6);
-      flood(lake.x, y, lake.level - 6);
+    sluiceY = crossingY - s * 18;
+    for (let step = 0; step < lakeRoom.chamberDepth; step += CAVE_TILE) {
+      const fy = lake.origin + s * step;
+      flood(lake.x - CAVE_TILE, fy, lake.level - 6);
+      flood(lake.x, fy, lake.level - 6);
     }
     [-4, -8, -12, -8, -4].forEach((dz, row) => {
+      const sy = s > 0 ? crossingY + row * CAVE_TILE : crossingY - (row + 1) * CAVE_TILE;
       for (let col = 0; col < 2 * NECK_HALF_WIDTH / CAVE_TILE; col++) {
-        stairs.push({ x: lake.x - NECK_HALF_WIDTH + col * CAVE_TILE, y: crossingY + row * CAVE_TILE, z: lake.level + dz });
+        stairs.push({ x: lake.x - NECK_HALF_WIDTH + col * CAVE_TILE, y: sy, z: lake.level + dz });
       }
     });
   } else {
@@ -1596,6 +1762,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     return !!c && c.z === lake.level && !drainedCells.has(k);
   }));
   if (!sluiceClear(sluiceX, sluiceY)) {
+    let found = false;
     const dx = lake.x - sluiceX, dy = lake.origin - sluiceY;
     for (let step = 1; step <= 14; step++) {
       const tx = Math.round(sluiceX + (dx * step) / 14);
@@ -1603,7 +1770,24 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
       if (sluiceClear(tx, ty)) {
         sluiceX = tx;
         sluiceY = ty;
+        found = true;
         break;
+      }
+    }
+    if (!found) {
+      // Fallback: pick the closest dry, flat floor tile inside the sanctuary chamber.
+      let bestDist = Infinity;
+      for (const cell of lakeRoom.floor.values()) {
+        const wx = cell.x + lake.x + 6, wy = cell.y + lake.origin + 6;
+        const k = caveTileKey(wx, wy);
+        const c = floor.get(k);
+        if (!c || c.z !== lake.level || drainedCells.has(k)) continue;
+        const d = Math.hypot(wx - sluiceX, wy - sluiceY) + (sluiceClear(wx, wy) ? 0 : 1000);
+        if (d < bestDist) {
+          bestDist = d;
+          sluiceX = wx;
+          sluiceY = wy;
+        }
       }
     }
   }
@@ -1810,22 +1994,60 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   };
 
   for (const edge of graph.edges) {
-    if (!edge.gated) continue;
+    if (edge.oneWay || edge.kind === "drop") continue;
+    if (!edge.gated && !edge.lock) continue;
     const fromRegion = regions[edge.from];
+    const toRegion = regions[edge.to];
     const fromRoom = rooms[edge.from];
+    const toRoom = rooms[edge.to];
+    let gate: CaveGate;
     if (edge.dir === "N") {
       const gy = fromRegion.origin + fromRoom.halfLength - CAVE_TILE;
-      gates.push(makeGate(edge.from, edge.to, "ew", fromRegion.x, gy, NECK_HALF_WIDTH, fromRegion.crypt && built.has(caveTileKey(fromRegion.x, gy - 3))));
+      gate = makeGate(edge.from, edge.to, "ew", fromRegion.x, gy, NECK_HALF_WIDTH, fromRegion.crypt && built.has(caveTileKey(fromRegion.x, gy - 3)));
     } else if (edge.dir === "S") {
       const gy = fromRegion.origin - fromRoom.halfLength;
-      gates.push(makeGate(edge.from, edge.to, "ew", fromRegion.x, gy, NECK_HALF_WIDTH, fromRegion.crypt && built.has(caveTileKey(fromRegion.x, gy + 3))));
+      gate = makeGate(edge.from, edge.to, "ew", fromRegion.x, gy, NECK_HALF_WIDTH, fromRegion.crypt && built.has(caveTileKey(fromRegion.x, gy + 3)));
     } else if (edge.dir === "E") {
       const gx = fromRegion.x + fromRoom.halfWidthX - CAVE_TILE;
-      gates.push(makeGate(edge.from, edge.to, "ns", gx, fromRegion.origin, NECK_HALF_WIDTH, fromRegion.crypt));
-    } else if (edge.dir === "W") {
+      gate = makeGate(edge.from, edge.to, "ns", gx, fromRegion.origin, NECK_HALF_WIDTH, fromRegion.crypt);
+    } else {
       const gx = fromRegion.x - fromRoom.halfWidthX;
-      gates.push(makeGate(edge.from, edge.to, "ns", gx, fromRegion.origin, NECK_HALF_WIDTH, fromRegion.crypt));
+      gate = makeGate(edge.from, edge.to, "ns", gx, fromRegion.origin, NECK_HALF_WIDTH, fromRegion.crypt);
     }
+    if (edge.lock) gate.lock = edge.lock;
+    if (edge.openFromFar) {
+      gate.openFromFar = true;
+      gate.unbarred = false;
+      // Place the unbar lever just inside `toRegion` near the incoming mouth, settled onto a 3×3 dry patch.
+      const enterDir = OPPOSITE[edge.dir];
+      let lx = toRegion.x;
+      let ly = toRegion.origin;
+      if (enterDir === "S") { lx = toRegion.x - 28; ly = toRegion.origin - toRoom.chamberDepth + 24; }
+      else if (enterDir === "N") { lx = toRegion.x - 28; ly = toRegion.origin + toRoom.chamberDepth - 24; }
+      else if (enterDir === "W") { lx = toRegion.x - toRoom.chamberWidth + 24; ly = toRegion.origin - 28; }
+      else { lx = toRegion.x + toRoom.chamberWidth - 24; ly = toRegion.origin - 28; }
+      const leverClear = (sx: number, sy: number) => [-12, 0, 12].every(dx => [-12, 0, 12].every(dy => {
+        const k = caveTileKey(sx + dx, sy + dy);
+        const c = floor.get(k);
+        return !!c && Math.abs(c.z - toRegion.level) <= CAVE_STEP && !wetTiles.has(k) && !blocked.has(k);
+      }));
+      if (!leverClear(lx, ly)) {
+        const dx = toRegion.x - lx, dy = toRegion.origin - ly;
+        for (let step = 1; step <= 14; step++) {
+          const tx = Math.round(lx + (dx * step) / 14);
+          const ty = Math.round(ly + (dy * step) / 14);
+          if (leverClear(tx, ty)) {
+            lx = tx;
+            ly = ty;
+            break;
+          }
+        }
+      }
+      const lz = floor.get(caveTileKey(lx, ly))?.z ?? toRegion.level;
+      gate.lever = { x: lx, y: ly, z: lz };
+      block(lx, ly, WARD_HALF + 2);
+    }
+    gates.push(gate);
   }
 
   return {
@@ -1833,6 +2055,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     archetype: graph.archetype as CaveArchetype,
     graph,
     edges: graph.edges,
+    drops,
     sideZones,
     skylights,
     shaft,
@@ -1866,6 +2089,9 @@ export function caveBodyAt(cave: ReturnType<typeof buildCave>, x: number, y: num
     if (Math.abs(x - ward.x) < WARD_HALF && Math.abs(y - ward.y) < WARD_HALF - 2) return true;
   }
   if (Math.abs(x - sluice.x) < WARD_HALF && Math.abs(y - sluice.y) < WARD_HALF - 2) return true;
+  for (const gate of cave.gates) {
+    if (gate.lever && Math.abs(x - gate.lever.x) < WARD_HALF && Math.abs(y - gate.lever.y) < WARD_HALF - 2) return true;
+  }
   for (const pot of nearbyCaveScenery(scenery.pots, x, y, 10)) {
     if (!pot.broken && Math.hypot(x - pot.x, y - pot.y) < 5.5) return true;
   }

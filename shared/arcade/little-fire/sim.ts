@@ -1872,6 +1872,10 @@ export class LittleFireSim implements RendererPort {
   isCaveGateOpen(gate: NonNullable<LittleFireSim["cave"]>["gates"][number]): boolean { return this.caveMode.isCaveGateOpen(gate); }
   get canDrainCaveLake() { return this.caveMode.canDrainCaveLake; }
   get nearbyCrackedWall() { return this.caveMode.nearbyCrackedWall; }
+  get nearbyGateLever() { return this.caveMode.nearbyGateLever; }
+  get nearbyBarredGate() { return this.caveMode.nearbyBarredGate; }
+  get nearbyCaveDrop() { return this.caveMode.nearbyCaveDrop; }
+  hasCaveKey(keyId: string): boolean { return this.caveMode.collectedKeys.has(keyId); }
   discoverCave(...args: Parameters<CaveMode["discoverCave"]>) { return this.caveMode.discoverCave(...args); }
   get hasAttemptedCave() { return this.caveMode.hasAttemptedCave; }
   get canEnterCave() { return this.caveMode.canEnterCave; }
@@ -2184,6 +2188,18 @@ export class LittleFireSim implements RendererPort {
     if (this.canDrainCaveLake && (aimX === undefined || aimY === undefined ||
       Math.hypot(this.cave!.sluice.x - aimX, this.cave!.sluice.y - aimY) < 18)) {
       this.caveMode.drainCaveLake();
+      return true;
+    }
+    const leverGate = this.nearbyGateLever;
+    if (leverGate?.lever && (aimX === undefined || aimY === undefined ||
+      Math.hypot(leverGate.lever.x - aimX, leverGate.lever.y - aimY) < 20)) {
+      this.caveMode.pullGateLever(leverGate);
+      return true;
+    }
+    const dropLedge = this.nearbyCaveDrop;
+    if (dropLedge && (aimX === undefined || aimY === undefined ||
+      Math.hypot(dropLedge.lipX - aimX, dropLedge.lipY - aimY) < 22)) {
+      this.caveMode.performCaveDrop(dropLedge);
       return true;
     }
     if (this.hero.attackCd > 0) return false;
@@ -2663,7 +2679,7 @@ export class LittleFireSim implements RendererPort {
       this.caveMode.caveMapDrag = { x, y, panX: this.caveMapPanX, pan: this.caveMapPan, moved: false };
     } else if (inRect(this.caveExitButtonRect(), x, y)) {
       this.retreatFromCave();
-    } else if ((this.canDrainCaveLake || this.nearbyCrackedWall) && inRect(this.feedButtonRect(), x, y)) {
+    } else if ((this.canDrainCaveLake || this.nearbyGateLever || this.nearbyCaveDrop || this.nearbyCrackedWall) && inRect(this.feedButtonRect(), x, y)) {
       this.performAction();
     } else if (this.isActionButtonHit(x, y)) {
       this.performAction();
@@ -2779,6 +2795,10 @@ export class LittleFireSim implements RendererPort {
       this.performAction(foe.x, foe.y);
     } else if (this.canDrainCaveLake && Math.hypot(this.cave!.sluice.x - w.x, this.cave!.sluice.y - w.y) < 18) {
       this.performAction(this.cave!.sluice.x, this.cave!.sluice.y);
+    } else if (this.nearbyGateLever?.lever && Math.hypot(this.nearbyGateLever.lever.x - w.x, this.nearbyGateLever.lever.y - w.y) < 20) {
+      this.performAction(this.nearbyGateLever.lever.x, this.nearbyGateLever.lever.y);
+    } else if (this.nearbyCaveDrop && Math.hypot(this.nearbyCaveDrop.lipX - w.x, this.nearbyCaveDrop.lipY - w.y) < 22) {
+      this.performAction(this.nearbyCaveDrop.lipX, this.nearbyCaveDrop.lipY);
     } else if (this.nearbyCrackedWall && Math.hypot(this.nearbyCrackedWall.x - w.x, this.nearbyCrackedWall.y - w.y) < 16) {
       this.performAction(this.nearbyCrackedWall.x, this.nearbyCrackedWall.y);
     } else {
@@ -3155,7 +3175,7 @@ export class LittleFireSim implements RendererPort {
     }
     if (isDown && code === "Escape") { this.retreatFromCave(); return false; }
     if (isDown && (code === "KeyE" || code === "KeyF")) {
-      if (this.canDrainCaveLake || this.nearbyCrackedWall) this.performAction();
+      if (this.canDrainCaveLake || this.nearbyGateLever || this.nearbyCaveDrop || this.nearbyCrackedWall) this.performAction();
       return false;
     }
     if (code === "Space") {
