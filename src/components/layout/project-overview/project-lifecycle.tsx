@@ -11,7 +11,6 @@
 import { useMemo, useState } from "react";
 import { Archive, ArchiveRestore, Trash2 } from "lucide-react";
 import { useCairnStore } from "@/store";
-import { writesDuring } from "@/store/ipc";
 import { useShallow } from "zustand/react/shallow";
 import { plural } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -25,11 +24,10 @@ export function DeleteProjectDialog({ project, open, onClose, onDeleted }: {
   onClose: () => void;
   onDeleted?: () => void;
 }) {
-  const { notes, cards, deleteProject, hydrateFromElectron } = useCairnStore(useShallow((s) => ({
+  const { notes, cards, deleteProjectAndWait } = useCairnStore(useShallow((s) => ({
     notes: s.notes,
     cards: s.cards,
-    deleteProject: s.deleteProject,
-    hydrateFromElectron: s.hydrateFromElectron,
+    deleteProjectAndWait: s.deleteProjectAndWait,
   })));
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
@@ -38,9 +36,6 @@ export function DeleteProjectDialog({ project, open, onClose, onDeleted }: {
     notes: notes.filter((n) => n.projectId === project.id && !n.deletedAt).length,
     tasks: cards.filter((c) => c.projectId === project.id).length,
   }), [notes, cards, project.id]);
-  // While the delete saves, show the counts from before the store dropped the rows.
-  const [savedCounts, setSavedCounts] = useState<typeof counts | null>(null);
-  const shown = busy && savedCounts ? savedCounts : counts;
   const matches = typed.trim() === project.name.trim();
 
   function close() {
@@ -50,19 +45,18 @@ export function DeleteProjectDialog({ project, open, onClose, onDeleted }: {
     onClose();
   }
 
-  // Waits for the database delete: the store removes the rows at once, so on a
-  // failure the dialog stays open and the store reloads from the database.
+  // The project stays in the store until the database delete succeeds, so
+  // whatever opened this dialog (even the last project's Overview) stays
+  // mounted, and a failure is shown here with nothing changed.
   async function confirm() {
     if (!matches || busy) return;
     setBusy(true);
-    setSavedCounts(counts);
     setError(null);
     try {
-      await writesDuring(() => deleteProject(project.id));
+      await deleteProjectAndWait(project.id);
     } catch (e) {
       setBusy(false);
       setError(e instanceof Error ? e.message : String(e));
-      await hydrateFromElectron(true);
       return;
     }
     setBusy(false);
@@ -98,7 +92,7 @@ export function DeleteProjectDialog({ project, open, onClose, onDeleted }: {
       >
         <p>
           This deletes <span className="font-semibold text-[var(--text-primary)]">{project.name}</span> with{" "}
-          {plural(shown.notes, "note")} and {plural(shown.tasks, "task")}. It can&apos;t be undone in Cairn. The
+          {plural(counts.notes, "note")} and {plural(counts.tasks, "task")}. It can&apos;t be undone in Cairn. The
           project&apos;s notes folder goes to the system trash, unless another project uses it.
         </p>
         {!project.archivedAt && (

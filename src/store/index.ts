@@ -28,6 +28,7 @@ import { appClient } from "@/lib/ipc/app";
 import { changesClient } from "@/lib/ipc/workspace";
 import { hasElectron } from "@/lib/ipc/client";
 import { initChangeFeedCursor, getChangeFeedCursor, setChangeFeedCursor, applyChangesetToArrays, emitChangeFeed, GRAPH_TABLES, type ChangeSet } from "./change-feed";
+import { pickActiveProjectId } from "./active-project";
 import { DEFAULT_AI_CONFIG, DEFAULT_AGENT_CONFIG, AI_CONFIG_KEY, AGENT_CONFIG_KEY, ACTIVE_PROJECT_KEY, ACTIVE_CHAT_THREAD_KEY, CHAT_PANEL_WIDTH_KEY, NOTES_SIDEBAR_WIDTH_KEY, NOTES_COLLAPSED_FOLDERS_KEY, OVERVIEW_COLLAPSED_KEY, BOARD_VIEWS_KEY, DOCK_SIDEBAR_WORKSPACE_COLLAPSED_KEY, DOCK_SIDEBAR_CONVERSATIONS_COLLAPSED_KEY, CALENDAR_SCOPE_KEY, ARCADE_UNLOCKED_KEY } from "@/lib/constants";
 import { ipcResult } from "./ipc";
 import { MIN_NOTES_SIDEBAR_WIDTH, MAX_NOTES_SIDEBAR_WIDTH } from "./slices/ui";
@@ -350,22 +351,11 @@ function mergeEntitySnapshot(
     ? (currentWsStillExists ? current.activeWorkspaceId : (snapWorkspaces[0]?.id ?? null))
     : (snapWorkspaces[0]?.id ?? null);
 
-  const nextProjectId = isRefresh
-    ? (() => {
-        const cur = current.activeProjectId;
-        const stillExists =
-          cur != null && snap.projects?.some((p: { id: string }) => p.id === cur);
-        return stillExists ? cur : (snap.projects?.[0]?.id ?? null);
-      })()
-    : (() => {
-        const saved = storage.get<string>(ACTIVE_PROJECT_KEY);
-        const valid =
-          saved &&
-          snap.projects?.find(
-            (p: { id: string }) => p.id === saved
-          );
-        return valid ? saved : (snap.projects?.[0]?.id ?? null);
-      })();
+  const nextProjectId = pickActiveProjectId(snap.projects ?? [], {
+    isRefresh,
+    current: current.activeProjectId,
+    saved: isRefresh ? null : storage.get<string>(ACTIVE_PROJECT_KEY),
+  });
 
   const nextWorkspaces = reconcileById(current.workspaces, snap.workspaces ?? []);
   const nextProjects = reconcileById(current.projects, snap.projects ?? []);
