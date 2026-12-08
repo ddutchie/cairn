@@ -30,7 +30,7 @@ import { instantiateTemplate, defaultTitleFromTemplate, templateDisplayName, ord
 import type { Note } from "@/types";
 import { DialogClose } from "@/components/ui/dialog";
 import { ModalShell } from "@/components/ui/modal-shell";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown";
 import { excerptFor } from "@/lib/note-text";
 import { useResizableDivider } from "@/hooks/useResizableDivider";
 import { IconButton } from "@/components/ui/icon-button";
@@ -309,6 +309,7 @@ export function NotesView() {
   const hiddenProjectTags = sortedProjectTags.filter((t) => !shownProjectTagIds.has(t.id));
 
   const filtered   = useNoteFilter(notes, filter, activeTagId, activeProjectId);
+  const filteredTemplates = useNoteFilter(templates, filter, activeTagId, activeProjectId);
   // Resolve the active note across notes and templates (templates are excluded
   // from `notes`, but a just-saved/opened template can be the active id), then
   // fall back to the first note.
@@ -581,9 +582,9 @@ export function NotesView() {
                         {groupStart && (
                           <>
                             {i > 0 && <DropdownMenuSeparator />}
-                            <div className="px-2 pt-1 pb-0.5 text-2xs text-[var(--text-tertiary)]">
+                            <DropdownMenuLabel>
                               From {projectNameById.get(t.projectId) ?? "another project"}
-                            </div>
+                            </DropdownMenuLabel>
                           </>
                         )}
                         <DropdownMenuItem onClick={() => handleNewFromTemplate(t)} className="flex items-center gap-2 text-xs">
@@ -764,7 +765,7 @@ export function NotesView() {
           )}
 
           {/* Templates — this project's, edited like any note */}
-          {!isFiltering && (
+          {(!isFiltering || filteredTemplates.length > 0) && (
             <div className="mt-1 border-t border-[var(--border-subtle)]">
               <div className="flex items-center">
                 <button onClick={() => setShowTemplates((v) => !v)}
@@ -776,13 +777,13 @@ export function NotesView() {
                   <Plus size={12} />
                 </IconButton>
               </div>
-              {showTemplates && (templates.length === 0 ? (
+              {(showTemplates || isFiltering) && (templates.length === 0 ? (
                 <p className="px-3 pb-2 text-xs text-[var(--text-tertiary)]">
                   Save any note as a template from the template menu, or start one with +. Templates are shared with your other projects.
                 </p>
               ) : (
                 <NoteListItems
-                  notes={templates}
+                  notes={isFiltering ? filteredTemplates : templates}
                   activeNoteId={activeNote?.id}
                   changedNoteIds={changedNoteIds}
                   onNoteClick={handleNoteClick}

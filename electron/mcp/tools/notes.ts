@@ -62,7 +62,7 @@ export function search_notes(db: Database.Database, _snap: Snapshot, args: Recor
 function workspaceTemplates(snap: Snapshot, projectId: string) {
   const project = snap.projects.find((p) => p.id === projectId);
   if (!project) return null;
-  const projectIds = new Set(snap.projects.filter((p) => p.workspaceId === project.workspaceId).map((p) => p.id));
+  const projectIds = new Set(snap.projects.filter((p) => p.workspaceId === project.workspaceId && !p.archivedAt).map((p) => p.id));
   const all = snap.notes.filter((n) => projectIds.has(n.projectId) && !n.archivedAt && n.type === "template");
   return orderTemplatesForProject(all as Array<(typeof all)[number] & { title: string }>, projectId);
 }

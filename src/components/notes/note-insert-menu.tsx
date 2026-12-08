@@ -49,6 +49,7 @@ export function NoteInsertMenu({ getView, projectId, noteTitle }: {
   }, [notes, projects, projectId]);
 
   const insertTemplate = async (template: Note) => {
+    chosen.current = true;
     const body = template.content ?? (await loadNoteBody(template.id));
     const view = getView();
     if (body === undefined || !view) return;

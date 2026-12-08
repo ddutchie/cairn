@@ -89,9 +89,11 @@ export const NoteListItem = memo(function NoteListItem({ note, isActive, indent 
               <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onArchive(); }}>
                 <Archive size={12} />Archive
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onMoveToFolder(); }}>
-                <FolderSymlink size={12} />Move to folder
-              </DropdownMenuItem>
+              {note.type !== "template" && (
+                <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onMoveToFolder(); }}>
+                  <FolderSymlink size={12} />Move to folder
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onMove(); }}>
                 <FolderInput size={12} />Move to project
               </DropdownMenuItem>
@@ -134,9 +136,11 @@ export const NoteListItem = memo(function NoteListItem({ note, isActive, indent 
         <ContextMenuItem onSelect={onArchive}>
           <Archive size={13} />Archive
         </ContextMenuItem>
-        <ContextMenuItem onSelect={onMoveToFolder}>
-          <FolderSymlink size={13} />Move to folder
-        </ContextMenuItem>
+        {note.type !== "template" && (
+          <ContextMenuItem onSelect={onMoveToFolder}>
+            <FolderSymlink size={13} />Move to folder
+          </ContextMenuItem>
+        )}
         <ContextMenuItem onSelect={onMove}>
           <FolderInput size={13} />Move to project
         </ContextMenuItem>

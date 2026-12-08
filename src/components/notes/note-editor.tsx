@@ -827,7 +827,7 @@ function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) 
         />
       </div>
 
-      {note.type === "template" && (
+      {note.type === "template" && mode === "edit" && (
         <TemplateBar getView={() => editorRef.current?.getView() ?? null} onNewFromTemplate={onNewFromTemplate} />
       )}
 
