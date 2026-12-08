@@ -6,13 +6,10 @@
  *
  * Data comes from the engine permission-presets domain: an initial
  * `session:permissions` snapshot on mount, then live `session:projection
- * kind:"permissions"` updates from permissions-bridge. Writes go through
- * `session:permissions:set`, which applies live when a turn has the presets
- * service mounted and otherwise queues the choice for the next turn — the
- * service inject-gates on the per-turn `shell`, so `/permission` does not
- * exist while the session is idle (including a new session before its first
- * message). The snapshot serves the package's static preset table in that
- * state, so the switcher renders immediately. The upstream `custom` value
+ * kind:"permissions"` updates. Writes go through `session:permissions:set`
+ * and apply to subsequent tool checks in the current turn, or the next turn
+ * when idle. An approval already waiting still needs a response. The snapshot
+ * serves the static preset table before the first message. The `custom` value
  * (effective knobs match no preset) renders as a disabled row — shown, never
  * a switch target.
  */
@@ -61,8 +58,7 @@ export function AgentPermissionSelect({ sessionId }: AgentPermissionSelectProps)
       if (isSelect(res.value)) setSelect(res.value);
     }).catch(() => undefined);
     read();
-    // The presets service only mounts with a coding turn's shell, and a resumed
-    // session emits no preset change — so re-read once each turn is underway.
+    // A resumed session emits no preset change — re-read once each turn is underway.
     const unsubEvent = sessionClient.onEvent((envelope) => {
       if (!cancelled && envelope.sessionId === sessionId && envelope.event.type === "step/start") read();
     });

@@ -3,8 +3,9 @@
 /**
  * ChatApprovalPicker — what the chat assistant asks before running, shown next
  * to the personality picker under the chat input. Global like the personality
- * (aiConfig.chatApprovalPolicy); main resolves the same value for requests
- * that don't carry it. Chat has no sandbox, so this is chosen per tool class
+ * (aiConfig.chatApprovalPolicy); changes also update subsequent tool checks
+ * in active chat turns. Pending approval cards still need a response.
+ * Chat has no sandbox, so this is chosen per tool class
  * (see shared/agent/chat-approval.ts) rather than via the coding agent's
  * permission presets.
  */

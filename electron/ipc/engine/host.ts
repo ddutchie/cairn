@@ -16,7 +16,7 @@ import { getWorkspaceApprovalGrants } from "../../db/approval-grant-queries";
 import { addWorkspaceApprovalGrant } from "../../db/approval-grant-queries";
 import { notifyAgentAttention } from "../../lib/agent-attention";
 import { makeSessionProjection } from "../../../shared/agent/session-projection";
-import { grantsToRules } from "./permissions";
+import { grantsToRules, resolveEngineProfile } from "./permissions";
 import { adoptLegacySession, hostRoot, removeLegacySessions } from "./legacy-sessions";
 import {
   forgetSessionState,
@@ -65,6 +65,7 @@ export function getEngineHost(ctx: DbContext): AgentHost {
       if (tap) tap(channel, payload); else broadcastEvent(channel, payload);
     },
     askTtlMs: undefined,
+    resolveProfile: resolveEngineProfile,
     globalRules: (sessionId) => {
       const st = getSessionState(sessionId);
       const base = [...presetRules("cairn-data", "safe-shell"), ...(st?.rules ?? [])];

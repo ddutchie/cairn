@@ -41,6 +41,8 @@ export interface HostDeps {
   send: HostSend;
   /** Rules that apply to every session (presets, user rules). */
   globalRules?: (sessionId: string) => readonly Rule[];
+  /** Resolve live permissions without changing the turn's cached prompt or toolset. Children use their parent's settings. */
+  resolveProfile?: (sessionId: string, base: Profile) => Profile;
   /** A grant the human scoped to "workspace": persist it beyond this session. */
   onWorkspaceGrant?: (sessionId: string, rule: Rule) => void;
   /** Override the model transport (tests inject a faux one). */
@@ -278,6 +280,7 @@ export class AgentHost {
       const reasoning = reasoningOption(model, req.reasoningEffort);
       const threshold = compactionThreshold(model.contextWindow, model.maxTokens);
       const streamOptions = { ...(reasoning ? { reasoning } : {}), ...(req.temperature !== undefined ? { temperature: req.temperature } : {}) };
+      const resolveProfile = this.deps.resolveProfile;
       const events = runTurn({
         sessionId: req.sessionId,
         model,
@@ -291,7 +294,7 @@ export class AgentHost {
         images: req.images,
         tools: req.tools,
         hooks: req.hooks,
-        profile: req.profile,
+        get profile() { return resolveProfile?.(session.parent ?? session.id, req.profile) ?? req.profile; },
         rules: this.ruleView(session),
         gate: this.gate,
         workspaceRoot: req.cwd,
@@ -299,9 +302,8 @@ export class AgentHost {
         signal: controller.signal,
         maxSteps: req.maxSteps,
         askTtlMs: this.deps.askTtlMs,
-        reviewer: this.deps.reviewer ?? (req.profile.mode === "auto"
-          ? createModelReviewer({ model, streamFn: streamFn as StreamFn, cwd: req.cwd, userRequests: () => this.humanRequests(session) })
-          : undefined),
+        // Constructing the callback makes no model call; it must be ready if Auto is selected mid-turn.
+        reviewer: this.deps.reviewer ?? createModelReviewer({ model, streamFn: streamFn as StreamFn, cwd: req.cwd, userRequests: () => this.humanRequests(session) }),
         reviewerState: session.reviewerState,
         doomAcked: session.doomAcked,
         streamOptions,

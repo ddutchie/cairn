@@ -6,6 +6,7 @@ import { broadcastEvent } from "../registry";
 import type { Profile } from "../../agent/loop";
 import {
   PERMISSION_PRESETS,
+  chatEngineProfile,
   presetProfile as purePresetProfile,
   presetFromApprovalMode,
   type PermissionPreset,
@@ -16,9 +17,48 @@ import { buildSystemPrompt, withPersonality, type ChatRequest } from "../../lib/
 import type { ApprovalMode } from "../../../shared/agent/approval-mode";
 import { resolveChatApprovalPolicy, type ChatApprovalPolicy } from "../../../shared/agent/chat-approval";
 import { makeSessionProjection } from "../../../shared/agent/session-projection";
-import { ensureSessionState, getSessionState } from "./session-state";
+import { ensureSessionState, getSessionState, sessionStateIds } from "./session-state";
 
 export { PERMISSION_PRESETS };
+
+/** Read per permission check: a dropdown change applies even while the current turn is running. */
+export function resolveEngineProfile(sessionId: string, base: Profile): Profile {
+  if (base.mode === "plan") return base;
+  const st = getSessionState(sessionId);
+  if (base.id === "chat" && st?.chatApprovalPolicy !== undefined) {
+    return { ...base, mode: chatEngineProfile(st.chatApprovalPolicy).profile.mode, externalAlwaysAsks: false };
+  }
+  if ((base.id === "coding" || base.id === "automation-dev") && st?.preset !== undefined) {
+    return { ...base, mode: st.preset, externalAlwaysAsks: st.preset === "yolo" };
+  }
+  return base;
+}
+
+/** The global chat picker value last applied here; unset until the renderer first saves its AI settings. */
+let liveGlobalChatPolicy: ChatApprovalPolicy | undefined;
+
+/** The global chat approval policy: what was last applied, even if saving it to disk failed, else the saved setting. */
+export function globalChatApprovalPolicy(): ChatApprovalPolicy {
+  return liveGlobalChatPolicy ?? resolveChatApprovalPolicy((getCachedConfig().aiConfig as { chatApprovalPolicy?: unknown } | undefined)?.chatApprovalPolicy);
+}
+
+/**
+ * The chat picker is global. Update only interactive chats that follow it: not internal runs with an
+ * explicit profile, and not chats whose request pinned a policy (Today's act panel pins "safe").
+ */
+export function setEngineChatApprovalPolicy(policy: ChatApprovalPolicy): void {
+  liveGlobalChatPolicy = policy;
+  for (const id of sessionStateIds()) {
+    const st = getSessionState(id)!;
+    if (st.chatApprovalPolicy === undefined) continue;
+    const previousIds = new Set(chatEngineProfile(st.chatApprovalPolicy).rules.map((r) => r.id));
+    st.chatApprovalPolicy = policy;
+    // Replace only policy rules, never user rules or grants. Children share this array.
+    const rules = [...(st.rules ?? []).filter((r) => r.source !== "preset" || !previousIds.has(r.id)), ...chatEngineProfile(policy).rules];
+    if (st.rules) st.rules.splice(0, st.rules.length, ...rules);
+    else st.rules = rules;
+  }
+}
 
 export function presetProfile(sessionId: string, mode: ApprovalMode | undefined, role: "default" | "automation-dev" | undefined): Profile {
   return purePresetProfile(getSessionState(sessionId)?.preset, mode, role);
@@ -42,8 +82,9 @@ export function chatSystemPrompt(req: ChatRequest, policy: ChatApprovalPolicy): 
   return `${base}\n\n## Tool approvals\nExternal tools (like web search via Tavily)${policy === "safe" ? " and destructive operations" : ""} require user approval. To use them, simply call the tool — the system will automatically show an approval card to the user and pause your turn until they respond. Do NOT ask for permission in your text and do NOT use ask_questions to request approval. Just call the tool.`;
 }
 
+/** A request's own policy pins it; without one, the chat follows the global picker. */
 export const chatApprovalPolicyFor = (req: ChatRequest): ChatApprovalPolicy =>
-  resolveChatApprovalPolicy(req.approvalPolicy ?? (getCachedConfig().aiConfig as { chatApprovalPolicy?: unknown } | undefined)?.chatApprovalPolicy);
+  req.approvalPolicy !== undefined ? resolveChatApprovalPolicy(req.approvalPolicy) : globalChatApprovalPolicy();
 
 /** Tools whose saved grants reach files: they cover the session's code folder, never the whole disk. */
 const FILE_WRITE_TOOLS = new Set(["write", "edit"]);
