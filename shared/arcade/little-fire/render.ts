@@ -181,6 +181,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private camSY = 8;
   private camSZ = 6;
   private camZoom = 1;
+  /** The sim's `cameraCut` last seen: when it moves, the camera snaps to the hero. */
+  private cameraCut = 0;
   private cozyBlend = 0;
   private npcBlend = 0;
   /** The GEAR close-up: how far the camera has come in on the hero. */
@@ -423,7 +425,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const npcTargetBlend = focusNpc ? 1 : 0;
     const gearOpen = s.showSheet && (s.sheetTab === "hero" || s.sheetTab === "equipment") && !s.cave && !isTitle;
     const gearTargetBlend = gearOpen ? 1 : 0;
-    if (camRes.reset || s.calm || isTitle) {
+    const cameraCut = s.cameraCut !== this.cameraCut;
+    this.cameraCut = s.cameraCut;
+    if (camRes.reset || s.calm || isTitle || cameraCut) {
       this.camTick.reset(s.t, s.worldVersion);
       this.camFX = this.camSX = rx;
       this.camFY = this.camSY = ry;
@@ -1233,6 +1237,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       if (!s.showSheet && !s.showMap && !s.showSettings) drawHud(this.passFrame);
       if (s.showSheet) drawCharacterSheet(this.passFrame);
       if (s.showSettings) drawSettingsPanel(this.passFrame);
+      // The cavern fall fades the whole frame to black and back.
+      const fade = s.fallFade;
+      if (fade > 0) this.rect(0, 0, this.W, this.H, "#000000", fade);
     } else if (s.state === "over") {
       drawHud(this.passFrame);
       drawGameOver(this.passFrame);

@@ -591,8 +591,20 @@ describe("Cavern expedition", () => {
     sim.hero.hp = 1;
     sim.hero.attackCd = 100;
     Object.assign(sim.enemies[0], { x: sim.hero.x + 4, y: sim.hero.y, dormant: 0 });
-    // Blows wind up before they land.
-    for (let tick = 0; tick < 40 && sim.cave; tick++) sim.step();
+    // Blows wind up before they land; then the screen fades to black on the hero where they fell.
+    for (let tick = 0; tick < 40 && !sim.fallingFromCave; tick++) sim.step();
+    expect(sim.fallingFromCave).toBe(true);
+    expect(sim.cave).toBeTruthy();
+    let blackest = 0;
+    for (let tick = 0; tick < 400 && !sim.storyCard; tick++) {
+      sim.step();
+      blackest = Math.max(blackest, sim.fallFade);
+      if (!sim.cave && sim.fallingFromCave) expect(sim.hero.knockdownTimer).toBeGreaterThan(0);
+    }
+    // Fully black between the cavern and the fire; the card opens once the hero is back on their feet.
+    expect(blackest).toBe(1);
+    expect(sim.fallFade).toBe(0);
+    expect(sim.hero.knockdownTimer).toBe(0);
     expect(sim.state).toBe("play");
     expect(sim.cave).toBeNull();
     expect(sim.storyCard?.kind).toBe("fell");

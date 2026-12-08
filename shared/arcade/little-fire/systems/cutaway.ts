@@ -14,8 +14,15 @@ export interface Cutaway {
   z: number;
   t: number;
   len: number;
+  /** The card has been shown over the held shot: once it closes, the camera flies straight back. */
+  shown?: boolean;
 }
 
+/**
+ * When a village or cavern cutaway opens its card, in ticks: once the camera has arrived (and, at the
+ * cavern, the dust of its stirring has settled), so the card reads over the place it is about.
+ */
+const CARD_AT = { village: 72, cavern: 56 } as const;
 /** Cutaway lengths in ticks, and where in a meteor's the rock lands (a share of its length). */
 export const CUTAWAY_TICKS = { boss: 120, meteor: 196, village: 194, cavern: 134, dawn: 134 } as const;
 export const METEOR_IMPACT_AT = 0.5;
@@ -108,10 +115,16 @@ export class CutawaySystem {
       this.ctx.stepStoryScroll();
       return;
     }
+    // The card was read over the shot: head back now rather than hold on it again.
+    if (c.shown) {
+      c.t = Math.max(c.t, Math.round(c.len * 0.8));
+      c.shown = false;
+    }
     c.t++;
-    if (c.kind === "village" && c.card && c.t >= 72) {
+    if ((c.kind === "village" || c.kind === "cavern") && c.card && c.t >= CARD_AT[c.kind]) {
       this.ctx.openStoryCard(c.card);
       c.card = undefined;
+      c.shown = true;
     }
     if (c.kind === "meteor" && c.t === Math.round(c.len * METEOR_IMPACT_AT)) this.meteorLands(c);
     if ((c.kind === "cavern" || c.foeId !== undefined) && c.t === 28) {

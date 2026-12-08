@@ -73,7 +73,7 @@ import { StormSystem, type Windbreak } from "./systems/storm";
 import { VillageSystem, type Beam } from "./systems/village";
 import { valhallaLine } from "./acts";
 import {
-  BOOTS_STRIDE, BURN_DAY, BURN_NIGHT, CAVE_BOSS_DAZE, CAVE_BOSS_HP, CAVE_FALL_FUEL, CAVE_FALL_HP, CAVE_SPEED_CAP,
+  BOOTS_STRIDE, BURN_DAY, BURN_NIGHT, CAVE_BOSS_DAZE, CAVE_BOSS_HP, CAVE_FALL_DARK, CAVE_FALL_FUEL, CAVE_FALL_HP, CAVE_FALL_IN, CAVE_FALL_OUT, CAVE_SPEED_CAP,
   CYCLE_FRAMES, DUSK_FRAC, FIRE_FEED_RANGE, FIRE_MAX, FIRE_START, HERO_SPEED_CAP, MAX_TORCHES, MAX_WOOD_DROPS,
   NIGHT_FRAC, NPC_TOPUP_COST, NPC_TOPUP_GAIN, PARTICLE_CAP, TORCH_COST, TREE_RESPAWN_DAYS, TREE_RESPAWN_FRAMES,
   WAYSTONE_STRIDE, WOOD_DROP_TTL, WOOD_FUEL, WORLD_R,
@@ -584,6 +584,8 @@ export class LittleFireSim implements RendererPort {
     forgedSwing: false,
     hurtTimer: 0,
     knockdownTimer: 0,
+    /** The knockdown's full length: the pose falls over its first 8 ticks (`knockdownPose`). */
+    knockdownFrom: 45,
     knockVx: 0,
     knockVy: 0,
     knockGrace: 0,
@@ -752,6 +754,10 @@ export class LittleFireSim implements RendererPort {
   }
   /** Bumped each time the world is (re)built: the title world and each run's world differ, so render caches key on it. */
   worldVersion = 0;
+  /** Bumped when the camera should cut to the hero instead of easing there (waking by the fire after a fall). */
+  cameraCut = 0;
+  /** The hero's fall in the cavern while its fade plays (`beginCaveFall`). */
+  private caveFall: { t: number; card: StoryCard | null } | null = null;
   /** Set dressing (graves, wells, tufts…), placed with the world. */
   decor: DecorProp[] = [];
   decorBlockers: DecorProp[] = [];
@@ -1034,6 +1040,7 @@ export class LittleFireSim implements RendererPort {
   private resetRunState(): void {
     this.slow.reset();
     this.cutaway = null;
+    this.caveFall = null;
     this.meteorShown = false;
     this.killShotAt = -KILL_SHOT_COOLDOWN;
     this.animFrac = 0;
@@ -1453,7 +1460,7 @@ export class LittleFireSim implements RendererPort {
       vx: 0, vy: 0, yaw: Math.PI,
       hp: maxHp, maxHp, wood: 2, maxWood: BASE_MAX_WOOD,
       walkPhase: 0, attackCd: 0, swingTimer: 0, forgedSwing: false,
-      hurtTimer: 0, knockdownTimer: 0, knockVx: 0, knockVy: 0, knockGrace: 0, blinkCd: 0,
+      hurtTimer: 0, knockdownTimer: 0, knockdownFrom: 45, knockVx: 0, knockVy: 0, knockGrace: 0, blinkCd: 0,
     };
   }
 
@@ -3174,17 +3181,74 @@ export class LittleFireSim implements RendererPort {
   }
 
   /**
-   * The hero falls underground. The run goes on: they wake by the little fire,
-   * without the wood they carried, hurt, and the fire has burned low while they lay.
+   * The hero falls underground. The screen fades to black on them lying where they fell,
+   * then up again on them lying by the little fire; they get up, and the card tells what
+   * the fall cost. Under Reduce Motion it all happens at once.
    */
-  private fallInCave(): void {
+  private beginCaveFall(): void {
+    if (this.caveFall) return;
+    if (this.calm) {
+      this.openStoryCard(this.fallInCave());
+      return;
+    }
+    this.caveFall = { t: 0, card: null };
+    // Down where they fell; the pose stays flat through the fade.
+    Object.assign(this.hero, { knockdownTimer: CAVE_FALL_OUT + 30, knockdownFrom: CAVE_FALL_OUT + 30, vx: 0, vy: 0, knockVx: 0, knockVy: 0 });
+    this.moveTarget = null;
+    this.keys.clear();
+    this.cancel();
+    this.events.push("hero-hurt");
+  }
+
+  /** The fall's fade: out in the cavern, a beat of black, then in on the hero by the fire, who gets up. */
+  private stepCaveFall(): void {
+    const fall = this.caveFall!;
+    fall.t++;
+    this.animT++;
+    const h = this.hero;
+    if (fall.t === CAVE_FALL_OUT) {
+      fall.card = this.fallInCave();
+      // Lying by the fire through the black and the fade-in, then a beat more before getting up.
+      const lie = CAVE_FALL_DARK + CAVE_FALL_IN + 24;
+      Object.assign(h, { knockdownTimer: lie, knockdownFrom: lie + 8 });
+      // The camera cuts to the fire rather than flying there from wherever it last was on the surface.
+      this.cameraCut++;
+    }
+    if (fall.t > CAVE_FALL_OUT) this.stepAmbientFx();
+    if (fall.t > CAVE_FALL_OUT + CAVE_FALL_DARK && h.knockdownTimer > 0) h.knockdownTimer--;
+    if (fall.t > CAVE_FALL_OUT && h.knockdownTimer === 0) {
+      this.caveFall = null;
+      h.knockdownFrom = 45;
+      if (fall.card) this.openStoryCard(fall.card);
+    }
+  }
+
+  /** How black the screen is in the fall's fade (0 clear, 1 black). */
+  get fallFade(): number {
+    const fall = this.caveFall;
+    if (!fall) return 0;
+    if (fall.t < CAVE_FALL_OUT) return fall.t / CAVE_FALL_OUT;
+    if (fall.t < CAVE_FALL_OUT + CAVE_FALL_DARK) return 1;
+    return Math.max(0, 1 - (fall.t - CAVE_FALL_OUT - CAVE_FALL_DARK) / CAVE_FALL_IN);
+  }
+
+  /** True from the hero's fall in the cavern until they are back on their feet by the fire. */
+  get fallingFromCave(): boolean {
+    return !!this.caveFall;
+  }
+
+  /**
+   * The hero wakes by the little fire, without the wood they carried, hurt, and the
+   * fire burned low while they lay. Returns the card that tells them so.
+   */
+  private fallInCave(): StoryCard {
     const chamber = this.cave ? this.cave.regions[this.cave.index]?.name : undefined;
     this.leaveCave();
     const spot = [[0, 30], [0, -30], [30, 0], [-30, 0]].find(([dx, dy]) => this.canWalkTo(this.fire.x + dx, this.fire.y + dy));
     const [dx, dy] = spot ?? [0, 30];
     Object.assign(this.hero, {
       x: this.fire.x + dx, y: this.fire.y + dy, yaw: Math.atan2(-dx, -dy),
-      vx: 0, vy: 0, knockdownTimer: 0, knockVx: 0, knockVy: 0, hurtTimer: 0,
+      vx: 0, vy: 0, knockdownTimer: 0, knockdownFrom: 45, knockVx: 0, knockVy: 0, hurtTimer: 0,
     });
     this.hero.z = this.surfaceZ(this.hero.x, this.hero.y);
     const lostWood = this.hero.wood;
@@ -3195,7 +3259,8 @@ export class LittleFireSim implements RendererPort {
     this.fire.fuel = Math.max(Math.min(before, this.fire.maxFuel * 0.15), before - CAVE_FALL_FUEL);
     const burned = Math.round(before - this.fire.fuel);
     this.bannerTimer = 0;
-    this.openStoryCard({
+    this.events.push("hero-hurt");
+    return {
       kind: "fell",
       title: "YOU AWAKE BY YOUR FIRE",
       accent: "#ffab82",
@@ -3209,8 +3274,7 @@ export class LittleFireSim implements RendererPort {
         ...(burned > 0 ? [`THE FIRE BURNED ${burned} LOWER`] : []),
         "THE CAVERN SEALS UNTIL DAWN",
       ],
-    });
-    this.events.push("hero-hurt");
+    };
   }
 
   /** The hero turns back from the cavern and climbs out at its mouth. */
@@ -3549,6 +3613,10 @@ export class LittleFireSim implements RendererPort {
     if (this.state === "play") this.wandererSystem.stepBabble();
 
     if (this.state !== "play" || this.showMap || this.showSheet || this.showSettings || this.npcTrade || this.nomadTrade) return;
+    if (this.caveFall) {
+      this.stepCaveFall();
+      return;
+    }
     if (this.cutaway) {
       this.cutawaySystem.step();
       this.animT++;
@@ -3877,7 +3945,7 @@ export class LittleFireSim implements RendererPort {
 
   private endRun(reason: string, focus: "hero" | "fire"): void {
     if (this.cave) {
-      this.fallInCave();
+      this.beginCaveFall();
       return;
     }
     this.state = "over";

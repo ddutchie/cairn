@@ -87,6 +87,10 @@ export const CAVE_BOSS_DAMAGE_PER_DAY = 0.08;
 
 /** Falling in the cavern: the hero wakes by the fire with this share of health, and the fire burns this much lower. */
 export const CAVE_FALL_HP = 0.35;
+/** The cavern fall's fade, in ticks: to black where the hero fell, held black, then up on them by the fire. */
+export const CAVE_FALL_OUT = 36;
+export const CAVE_FALL_DARK = 20;
+export const CAVE_FALL_IN = 40;
 export const CAVE_FALL_FUEL = 20;
 
 /** Burn multiplier by weather. A storm with a windbreak up burns like a squall. */

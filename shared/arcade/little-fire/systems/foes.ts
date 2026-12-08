@@ -526,6 +526,7 @@ export class FoeSystem {
     const dx = distance > 0.1 ? (hero.x - x) / distance : 0;
     const dy = distance > 0.1 ? (hero.y - y) / distance : -1;
     hero.knockdownTimer = 45;
+    hero.knockdownFrom = 45;
     hero.knockGrace = 150;
     hero.knockVx = dx * 3.4;
     hero.knockVy = dy * 3.4;

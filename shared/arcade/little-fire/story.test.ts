@@ -301,6 +301,24 @@ describe("cutaways", () => {
     expect(calm.storyCard?.title).toBe("ACT II · THE BURNED VILLAGE");
   });
 
+  it("shows Act III's card over the cavern and flies back once it is closed", () => {
+    const sim = play();
+    dawn(sim, 7);
+    expect(sim.cutaway?.kind).toBe("cavern");
+    for (let i = 0; i < 120 && !sim.storyCard; i++) sim.step();
+    // The card is up while the camera is still out at the cavern mouth.
+    expect(sim.storyCard?.title).toBe("ACT III · THE CAVERN");
+    expect(sim.cutawayBlend).toBe(1);
+    // It holds there for as long as the card is read.
+    for (let i = 0; i < 200; i++) sim.step();
+    expect(sim.cutawayBlend).toBe(1);
+    expect(sim.dismissStoryCard()).toBe(true);
+    // Then straight back to the hero, not another hold.
+    for (let i = 0; i < 40 && sim.cutaway; i++) sim.step();
+    expect(sim.cutaway).toBeNull();
+    expect(sim.storyCard).toBeNull();
+  });
+
   it("reveals the cavern and closes the story on the Twelfth Dawn before Valhalla", () => {
     const cavern = play();
     dawn(cavern, 7);
