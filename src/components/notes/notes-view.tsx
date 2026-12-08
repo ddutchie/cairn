@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo, Fragment } from "react";
 import {
   FileText, Plus, Search, Wand2,
   FolderPlus, LayoutTemplate,
@@ -26,8 +26,7 @@ import { FolderTreeNode } from "./notes-view/FolderTreeNode";
 import { sortTagsByUsage } from "@/lib/tag-utils";
 import { OverflowPill } from "@/components/ui/overflow-pill";
 import { FolderPickerDialog } from "./notes-view/FolderPickerDialog";
-import { instantiateTemplate, defaultTitleFromTemplate } from "../../../shared/notes/templates";
-import { STARTER_TEMPLATES } from "../../../shared/notes/starter-templates";
+import { instantiateTemplate, defaultTitleFromTemplate, templateDisplayName, orderTemplatesForProject } from "../../../shared/notes/templates";
 import type { Note } from "@/types";
 import { DialogClose } from "@/components/ui/dialog";
 import { ModalShell } from "@/components/ui/modal-shell";
@@ -277,6 +276,18 @@ export function NotesView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [activeWorkspaceId, allNotes],
   );
+  // Templates are shared across the workspace: this project's first, then the rest.
+  const workspaceTemplates = useMemo(() => {
+    if (!activeProjectId) return [];
+    const projectIds = new Set(workspaceProjects.map((p) => p.id));
+    const all = allNotes.filter((n) => n.type === "template" && !n.archivedAt && projectIds.has(n.projectId));
+    return orderTemplatesForProject(all, activeProjectId);
+  }, [allNotes, workspaceProjects, activeProjectId]);
+  const projectNameById = useMemo(
+    () => new Map(workspaceProjects.map((p) => [p.id, p.name])),
+    [workspaceProjects],
+  );
+  const [showTemplates, setShowTemplates] = useState(true);
   const projectTags = useMemo(() => {
     const tagIds = [...new Set(notes.flatMap((n) => n.tagIds))];
     return tagIds.map((id) => getTagById(id)).filter(Boolean) as import("@/types").Tag[];
@@ -392,7 +403,7 @@ export function NotesView() {
     const templateBody = template.content ?? (await loadNoteBody(template.id));
     if (templateBody === undefined) return; // load failed — don't create an empty note
     const now = new Date();
-    const title = defaultTitleFromTemplate(template.title.replace(/^Template:\s*/i, ""), { now });
+    const title = defaultTitleFromTemplate(templateDisplayName(template.title), { now });
     const content = instantiateTemplate(templateBody, { title, now });
     const note = createNote(activeProjectId, title, "note");
     updateNote(note.id, {
@@ -420,16 +431,13 @@ export function NotesView() {
     setMobileShowEditor(true);
   }
 
-  // Seed the built-in starter templates into this project (one-time convenience).
-  function handleAddStarterTemplates() {
+  // Start a blank template in this project and open it for editing.
+  function handleCreateTemplate() {
     if (!activeProjectId) return;
-    const existing = new Set(templates.map((t) => t.title.toLowerCase()));
-    for (const s of STARTER_TEMPLATES) {
-      const title = `Template: ${s.name}`;
-      if (existing.has(title.toLowerCase())) continue;
-      const tpl = createNote(activeProjectId, title, "template");
-      updateNote(tpl.id, { content: s.body, contentText: excerptFor(s.body) });
-    }
+    const tpl = createNote(activeProjectId, "Template: Untitled", "template");
+    setActiveNoteId(tpl.id);
+    setShowTemplates(true);
+    setMobileShowEditor(true);
   }
 
   // ⌘N global shortcut — use a ref so the handler always sees the latest
@@ -494,6 +502,9 @@ export function NotesView() {
     setDeleteNoteId(null);
     if (activeNoteId === noteId) setActiveNoteId(notes.filter((n) => n.id !== noteId)[0]?.id ?? null);
   }, [deleteNote, activeNoteId, notes]);
+  const deleteTarget = deleteNoteId
+    ? notes.find((n) => n.id === deleteNoteId) ?? templates.find((n) => n.id === deleteNoteId) ?? archivedNotes.find((n) => n.id === deleteNoteId)
+    : undefined;
 
   const handleArchive = useCallback((noteId: string) => {
     archiveNote(noteId);
@@ -557,31 +568,41 @@ export function NotesView() {
                   <Button variant="ghost" size="icon"><LayoutTemplate size={13} /></Button>
                 </DropdownMenuTrigger>
               </Tooltip>
-              <DropdownMenuContent align="end" className="w-52">
-                {templates.length === 0 ? (
-                  <DropdownMenuItem onClick={handleAddStarterTemplates} className="flex items-center gap-2 text-xs">
-                    <Plus size={11} />Add starter templates
-                  </DropdownMenuItem>
+              <DropdownMenuContent align="end" className="w-60 max-h-[60vh] overflow-y-auto">
+                {workspaceTemplates.length === 0 ? (
+                  <div className="px-2 py-1.5 text-xs text-[var(--text-tertiary)]">No templates yet</div>
                 ) : (
-                  templates.map((t) => (
-                    <DropdownMenuItem
-                      key={t.id}
-                      onClick={() => handleNewFromTemplate(t)}
-                      className="flex items-center gap-2 text-xs"
-                    >
-                      <LayoutTemplate size={11} />
-                      {t.title.replace(/^Template:\s*/i, "")}
-                    </DropdownMenuItem>
-                  ))
+                  workspaceTemplates.map((t, i) => {
+                    const own = t.projectId === activeProjectId;
+                    const prev = workspaceTemplates[i - 1];
+                    const groupStart = !own && (!prev || prev.projectId !== t.projectId);
+                    return (
+                      <Fragment key={t.id}>
+                        {groupStart && (
+                          <>
+                            {i > 0 && <DropdownMenuSeparator />}
+                            <div className="px-2 pt-1 pb-0.5 text-2xs text-[var(--text-tertiary)]">
+                              From {projectNameById.get(t.projectId) ?? "another project"}
+                            </div>
+                          </>
+                        )}
+                        <DropdownMenuItem onClick={() => handleNewFromTemplate(t)} className="flex items-center gap-2 text-xs">
+                          <LayoutTemplate size={11} />
+                          <span className="truncate">{templateDisplayName(t.title)}</span>
+                        </DropdownMenuItem>
+                      </Fragment>
+                    );
+                  })
                 )}
+                <DropdownMenuSeparator />
                 {activeNote && activeNote.type === "note" && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem onClick={() => handleSaveAsTemplate(activeNote)} className="flex items-center gap-2 text-xs">
-                      <Plus size={11} />Save current note as template
-                    </DropdownMenuItem>
-                  </>
+                  <DropdownMenuItem onClick={() => handleSaveAsTemplate(activeNote)} className="flex items-center gap-2 text-xs">
+                    <Plus size={11} />Save current note as template
+                  </DropdownMenuItem>
                 )}
+                <DropdownMenuItem onClick={handleCreateTemplate} className="flex items-center gap-2 text-xs">
+                  <Plus size={11} />New blank template
+                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
@@ -742,6 +763,42 @@ export function NotesView() {
             </>
           )}
 
+          {/* Templates — this project's, edited like any note */}
+          {!isFiltering && (
+            <div className="mt-1 border-t border-[var(--border-subtle)]">
+              <div className="flex items-center">
+                <button onClick={() => setShowTemplates((v) => !v)}
+                  className="flex flex-1 items-center gap-1.5 px-3 py-2 text-xs text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] transition-colors">
+                  {showTemplates ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
+                  Templates{templates.length > 0 && <span className="font-mono text-2xs">{templates.length}</span>}
+                </button>
+                <IconButton label="New template" onClick={handleCreateTemplate} className="mr-1.5 text-[var(--text-tertiary)]">
+                  <Plus size={12} />
+                </IconButton>
+              </div>
+              {showTemplates && (templates.length === 0 ? (
+                <p className="px-3 pb-2 text-xs text-[var(--text-tertiary)]">
+                  Save any note as a template from the template menu, or start one with +. Templates are shared with your other projects.
+                </p>
+              ) : (
+                <NoteListItems
+                  notes={templates}
+                  activeNoteId={activeNote?.id}
+                  changedNoteIds={changedNoteIds}
+                  onNoteClick={handleNoteClick}
+                  onNotePin={handleNotePin}
+                  onNoteDelete={handleNoteDelete}
+                  onNoteArchive={handleNoteArchive}
+                  onNoteMove={handleNoteMove}
+                  onNoteMoveToFolder={handleNoteMoveToFolder}
+                  onNoteReveal={handleNoteReveal}
+                  onNoteDragStart={handleNoteDragStart}
+                  onNoteDragEnd={handleNoteDragEnd}
+                />
+              ))}
+            </div>
+          )}
+
           {/* Archived notes */}
           {archivedNotes.length > 0 && (
             <div className="mt-1 border-t border-[var(--border-subtle)]">
@@ -800,7 +857,11 @@ export function NotesView() {
       {/* Editor pane */}
       <div data-tutorial="notes-editor" className={cn("flex-1 min-w-0 flex flex-col overflow-hidden", mobileShowEditor ? "flex" : "hidden md:flex")}>
         {activeNote ? (
-          <NoteEditor note={activeNote} onBack={() => setMobileShowEditor(false)} />
+          <NoteEditor
+            note={activeNote}
+            onBack={() => setMobileShowEditor(false)}
+            onNewFromTemplate={activeNote.type === "template" ? () => handleNewFromTemplate(activeNote) : undefined}
+          />
         ) : (
           <div className="flex-1 flex items-center justify-center">
             <div className="text-center">
@@ -866,7 +927,7 @@ export function NotesView() {
         open={!!deleteNoteId}
         onClose={() => setDeleteNoteId(null)}
         size="sm"
-        title="Delete note?"
+        title={deleteTarget?.type === "template" ? "Delete template?" : "Delete note?"}
         footer={<>
           <DialogClose asChild>
             <Button variant="ghost" size="sm">Cancel</Button>
@@ -882,7 +943,7 @@ export function NotesView() {
           <div className="px-5 py-4 space-y-4">
             <p className="text-sm text-[var(--text-secondary)]">
               <strong className="text-[var(--text-primary)]">
-                {notes.find((n) => n.id === deleteNoteId)?.title ?? "This note"}
+                {deleteTarget?.title ?? "This note"}
               </strong>{" "}
               will be permanently deleted. This cannot be undone.
             </p>

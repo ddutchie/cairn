@@ -45,9 +45,9 @@ describe("buildReview", () => {
     expect(content).toContain("## Reflections");
   });
 
-  it("titles a one-day range as a daily brief", () => {
+  it("titles a one-day range as a daily review", () => {
     const { title, content } = buildReview({ projectName: "P", cards: [], columns: cols, notes: [], days: 1, now: NOW });
-    expect(title).toBe("Daily brief — Oct 4, 2026");
+    expect(title).toBe("Daily review — Oct 4, 2026");
     expect(content).toContain("## Done today");
     expect(content).toContain("## Focus for today");
   });

@@ -1,5 +1,5 @@
 /**
- * Weekly review / daily brief — builds a markdown note from a project's board
+ * Weekly / daily review — builds a markdown note from a project's board
  * and notes. Deterministic and offline (no LLM): the user (or the agent) can
  * expand on it afterwards. Pure; shared by the desktop Overview and MCP.
  */
@@ -21,7 +21,7 @@ export interface ReviewInput<C extends DeliveryCard = DeliveryCard> {
   cards: readonly C[];
   columns: readonly DeliveryColumn[];
   notes: readonly ReviewNote[];
-  /** Days covered, counting today (7 = weekly review, 1 = daily brief). */
+  /** Days covered, counting today (7 = weekly review, 1 = daily review). */
   days: number;
   now?: number;
 }
@@ -80,7 +80,7 @@ export function buildReview<C extends DeliveryCard>(input: ReviewInput<C>): Revi
   const year = new Date(now).getFullYear();
   const sd = (iso: string) => shortDate(iso, year);
   const title = daily
-    ? `Daily brief — ${formatDate(today)}`
+    ? `Daily review — ${formatDate(today)}`
     : `Weekly review — ${formatDate(ymd(since))} to ${formatDate(today)}`;
 
   const shipped = shippedSince(input.cards, since);

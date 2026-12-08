@@ -14,6 +14,7 @@ import { useShallow } from "zustand/react/shallow";
 import { cn, formatRelative, plural, urlTransform } from "@/lib/utils";
 import { NoteExportMenu } from "./note-export-menu";
 import { NoteInsertMenu } from "./note-insert-menu";
+import { TemplateBar } from "./template-bar";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import type { Note } from "@/types";
@@ -45,6 +46,8 @@ import { IconButton } from "@/components/ui/icon-button";
 interface NoteEditorProps {
   note: Note;
   onBack?: () => void;
+  /** Templates only: create a new note from this template. */
+  onNewFromTemplate?: () => void;
 }
 
 type EditorMode = "edit" | "read";
@@ -84,7 +87,7 @@ export function NoteBodyLoading({ failed = false, onRetry }: { failed?: boolean;
   );
 }
 
-function NoteEditorLoaded({ note, onBack }: NoteEditorProps) {
+function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) {
   const { updateNote, aiConfig, activeProjectId, getProjectColumns, tags, createTag, getTagById, activeWorkspaceId, setView, notes, projects, noteChangeMarks, clearNoteChangeMark, notesFullscreen, toggleNotesFullscreen, fontFamily: fontFamilyId } = useCairnStore(useShallow((s) => ({
     updateNote:        s.updateNote,
     aiConfig:          s.aiConfig,
@@ -710,7 +713,7 @@ function NoteEditorLoaded({ note, onBack }: NoteEditorProps) {
                 Read
               </button>
             </div>
-            {mode === "edit" && !isAiWriting && <NoteInsertMenu getView={() => editorRef.current?.getView() ?? null} />}
+            {mode === "edit" && !isAiWriting && <NoteInsertMenu getView={() => editorRef.current?.getView() ?? null} projectId={note.type === "template" ? undefined : note.projectId} noteTitle={localTitle} />}
             {/* Live Preview toggle — only meaningful while editing. On = inline
                 widgets + marker hiding; off = raw Markdown. */}
             {mode === "edit" && (
@@ -823,6 +826,10 @@ function NoteEditorLoaded({ note, onBack }: NoteEditorProps) {
           getTagById={getTagById}
         />
       </div>
+
+      {note.type === "template" && (
+        <TemplateBar getView={() => editorRef.current?.getView() ?? null} onNewFromTemplate={onNewFromTemplate} />
+      )}
 
       {/* ── AI + Format toolbar — any editing mode (write or raw), not read ── */}
       {mode !== "read" && (
