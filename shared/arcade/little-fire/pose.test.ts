@@ -88,7 +88,7 @@ describe("idle foes", () => {
 describe("evaluateHero", () => {
   it("eases a stop into the idle and falls back when knocked down", async () => {
     const { evaluateHero } = await import("./passes/hero");
-    const hero = { walkPhase: 0, swingTimer: 0, hurtTimer: 0, knockdownTimer: 0, forgedSwing: false, yaw: 0 };
+    const hero = { walkPhase: 0, swingTimer: 0, hurtTimer: 0, knockdownTimer: 0, knockdownFrom: 45, forgedSwing: false, yaw: 0 };
     const f = { heroMove: 1, lastWalk: 0, rigs: new CharacterRigs(), sim: { hero, hitstop: 0, calm: false, animT: 0, heroClass: "melee", armor: "clothes", weapon: "standard" } } as never as Parameters<typeof evaluateHero>[0];
     evaluateHero(f);
     expect(f.heroMove).toBeCloseTo(0.75);

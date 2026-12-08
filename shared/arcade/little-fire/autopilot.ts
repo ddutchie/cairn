@@ -1,6 +1,7 @@
 import { outOfBladeReach, titanBrain } from "./foes";
 import { CAVE_TILE, caveTileKey } from "./cave";
 import { caveSurfaceAt } from "./cave-nav";
+import { CAVE_STEP } from "./cave-relief";
 import { trapHoldsWay } from "./cave-traps";
 /**
  * Competent-player autopilot for A Little Fire (shared, deterministic).
@@ -443,6 +444,18 @@ function foeStoryZ(sim: LittleFireSim, e: { x: number; y: number; z: number }): 
   return cell?.z ?? e.z;
 }
 
+/** Whether walking straight from the hero to `to` steps over a drop taller than a tread. */
+function crossesDrop(sim: LittleFireSim, to: { x: number; y: number }): boolean {
+  const steps = Math.ceil(Math.hypot(to.x - sim.hero.x, to.y - sim.hero.y) / 6);
+  let z = sim.surfaceZ(sim.hero.x, sim.hero.y);
+  for (let i = 1; i <= steps; i++) {
+    const next = sim.surfaceZ(sim.hero.x + (to.x - sim.hero.x) * i / steps, sim.hero.y + (to.y - sim.hero.y) * i / steps);
+    if (Math.abs(next - z) > CAVE_STEP) return true;
+    z = next;
+  }
+  return false;
+}
+
 /** One frame of the cave bot's choices (before `sim.step()`): drain the lake, chase the nearest foe or travel on. */
 export function caveBotStep(sim: LittleFireSim): void {
   if (sim.canDrainCaveLake) sim.performAction();
@@ -477,9 +490,11 @@ export function caveBotStep(sim: LittleFireSim): void {
     const minimum = titanBrain(foe)?.slamWindup ? 85 : sim.heroClass === "melee" ? 0 : 44;
     // Keep closing while rock blocks the shot, routing around corners with 3D BFS instead of walking into walls.
     const sighted = (sim as unknown as { hasClearAttackLine(x: number, y: number): boolean }).hasClearAttackLine(foe.x, foe.y);
-    const direction = dist < minimum ? -1 : dist > sim.heroAttackRange * 0.88 || !sighted ? 1 : 0;
+    // Out of sight it closes in even inside the kiting distance: backing off from a foe it can't hit stalls the fight.
+    const direction = !sighted ? 1 : dist < minimum ? -1 : dist > sim.heroAttackRange * 0.88 ? 1 : 0;
+    // Shots carry over a ledge but feet don't: route round when the straight walk crosses a drop.
     sim.moveTarget = direction > 0
-      ? (!sighted ? caveDetourTarget(sim, foe, foeStoryZ(sim, foe)) : { x: foe.x, y: foe.y })
+      ? (!sighted || crossesDrop(sim, foe) ? caveDetourTarget(sim, foe, foeStoryZ(sim, foe)) : { x: foe.x, y: foe.y })
       : direction < 0 ? { x: sim.hero.x - 24 * dx / dist, y: sim.hero.y - 24 * dy / dist }
       : null;
   }
@@ -594,14 +609,54 @@ export function playDay(sim: LittleFireSim, bot: Autopilot): NightReport {
 
 
 type CavePoint = { x: number; y: number };
-const wardRoutes = new WeakMap<LittleFireSim, { cave: LittleFireSim["cave"]; destination: number; steps: CavePoint[] }>();
+interface BotRoute {
+  cave: LittleFireSim["cave"];
+  destination: number;
+  terrain: string;
+  steps: CavePoint[];
+  at: number;
+  /** The step being walked to, the closest the hero has come to it, and when it last got closer. */
+  progress: { step: number; best: number; since: number };
+  /** Tiles a step stuck on (a solid body grazing the way), left out when the route is searched again. */
+  avoid: Set<number>;
+}
+const wardRoutes = new WeakMap<LittleFireSim, BotRoute>();
+/** Ticks the hero may go without getting closer to a step before the bot routes round it. */
+const ROUTE_STUCK = 45;
+/** Ticks before a route that found no way is searched again (a gate may have opened since). */
+const ROUTE_RETRY = 30;
 
 function caveDetourTarget(sim: LittleFireSim, destination: CavePoint, goalZ?: number): CavePoint {
   const key = caveTileKey(destination.x, destination.y);
   const goalKey = goalZ !== undefined ? key * 1024 + Math.round(goalZ) : key;
   const cached = wardRoutes.get(sim);
-  if (cached?.cave === sim.cave && cached.destination === goalKey) {
-    while (cached.steps.length && Math.hypot(sim.hero.x - cached.steps[0].x, sim.hero.y - cached.steps[0].y) < 2.5) cached.steps.shift();
+  // Draining the sluice lowers its stairs and a collapse drops its floor: a route found before either is wrong after.
+  const terrain = `${sim.cave?.sluice.drained}|${sim.cave?.collapses}`;
+  const same = !!cached && cached.cave === sim.cave && cached.destination === goalKey && cached.terrain === terrain;
+  // A hero that gets no closer to a step (a lever or pillar grazing the way, which tiles don't show) routes round that step's tile.
+  let avoid = new Set<number>();
+  if (same && cached) {
+    avoid = cached.avoid;
+    const progress = cached.progress;
+    const step = cached.steps[0];
+    const stepKey = step ? caveTileKey(step.x, step.y) : -1;
+    const d = step ? Math.hypot(sim.hero.x - step.x, sim.hero.y - step.y) : 0;
+    // Jittering on the spot (two routers pulling different ways) is no progress either.
+    if (stepKey !== progress.step || d < progress.best - 1) Object.assign(progress, { step: stepKey, best: d, since: sim.animT });
+    else if (step && sim.animT - progress.since >= ROUTE_STUCK) {
+      avoid.add(caveTileKey(cached.steps[0].x, cached.steps[0].y));
+      cached.steps = [];
+      cached.at = -Infinity;
+    }
+  }
+  // An empty route is retried now and then: it may have been searched while a gate was still shut.
+  const stale = !!cached && !cached.steps.length && sim.animT - cached.at >= ROUTE_RETRY
+    && Math.hypot(sim.hero.x - destination.x, sim.hero.y - destination.y) > 18;
+  if (same && cached && (cached.steps.length || !stale)) {
+    // A step on the hero's own tile is done: the hero's router stops at a goal tile, short of its centre.
+    const here = caveTileKey(sim.hero.x, sim.hero.y);
+    while (cached.steps.length && (Math.hypot(sim.hero.x - cached.steps[0].x, sim.hero.y - cached.steps[0].y) < 2.5
+      || (cached.steps.length > 1 && caveTileKey(cached.steps[0].x, cached.steps[0].y) === here))) cached.steps.shift();
     return cached.steps[0] ?? destination;
   }
 
@@ -633,7 +688,8 @@ function caveDetourTarget(sim: LittleFireSim, destination: CavePoint, goalZ?: nu
     if (isGoal(cur.x, cur.y, cur.key, cur.z)) { goalId = cur.id; break; }
     for (const [dx, dy] of [[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]]) {
       const nextKey = caveTileKey(cur.x + dx, cur.y + dy);
-      if (armedCollapse.has(nextKey) && nextKey !== key) continue;
+      // The hero's own router steps round pressure plates and cracked flags, so the bot's route must too.
+      if ((armedCollapse.has(nextKey) || avoid.has(nextKey) || sim.cave?.trapAvoid.has(nextKey)) && nextKey !== key) continue;
       for (const cell of [room.decks.get(nextKey), room.floor.get(nextKey)]) {
         if (!cell || Math.abs(cell.z - cur.z) > 6) continue;
         const nextId = `${nextKey}:${cell.z}`;
@@ -657,7 +713,8 @@ function caveDetourTarget(sim: LittleFireSim, destination: CavePoint, goalZ?: nu
   if (start && sim.canWalkTo(start.x + 6, start.y + 6, false, start.z) && Math.hypot(sim.hero.x - start.x - 6, sim.hero.y - start.y - 6) > 2.5) {
     steps.unshift({ x: start.x + 6, y: start.y + 6 });
   }
-  wardRoutes.set(sim, { cave: sim.cave, destination: goalKey, steps });
+  wardRoutes.set(sim, { cave: sim.cave, destination: goalKey, terrain, steps, at: sim.animT, avoid,
+    progress: { step: -1, best: Infinity, since: sim.animT } });
   return steps[0] ?? destination;
 }
 

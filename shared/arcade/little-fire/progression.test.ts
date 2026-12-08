@@ -369,16 +369,73 @@ describe("Cavern expedition", () => {
     expect(caveAttackHits({ ...attack, shape: "ring" }, 0, 40)).toBe(true);
   });
 
+  it("holds an emptied room until its reinforcement waves are down", () => {
+    const sim = openCave();
+    const mode = (sim as unknown as { caveMode: { pendingWaves: Map<number, { waves: unknown[] }> } }).caveMode;
+    const pending = () => mode.pendingWaves.get(sim.cave!.index) ?? null;
+    let waves = 0;
+    for (const [index, region] of sim.cave!.regions.entries()) {
+      if (index === 0 || index === sim.cave!.regions.length - 1) continue;
+      sim.enemies.length = 0;
+      mode.pendingWaves.clear();
+      if (sim.cave!.sluice.index === index - 1) sim.cave!.sluice.drained = true;
+      const ward = sim.cave!.wards[index - 1];
+      if (ward) ward.lit = true;
+      const { floor, decks } = sim.cave!.world;
+      const spot = [...floor.values(), ...decks.values()]
+        .filter(c => c.z === region.level && !sim.cave!.blocked.has(caveTileKey(c.x, c.y))
+          && Math.abs(c.x + 6 - region.x) < region.width - 24 && Math.abs(c.y + 6 - region.origin) < region.depth - 24)
+        .sort((a, b) => Math.hypot(a.x - region.x, a.y - region.origin + 72) - Math.hypot(b.x - region.x, b.y - region.origin + 72))[0];
+      Object.assign(sim.hero, { x: spot.x + 6, y: spot.y + 6, z: spot.z });
+      sim.step();
+      expect(sim.cave!.index).toBe(index);
+      waves = pending()?.waves.length ?? 0;
+      if (waves) break;
+    }
+    expect(waves).toBeGreaterThan(0);
+    // Stepping into another room's fight (a side wing) keeps this room's waves for when the hero is back.
+    const hub = sim.cave!.index;
+    const wing = sim.cave!.regions.findIndex((r, i) => i !== hub && r.role === "side_wing");
+    if (wing >= 0) {
+      const caveMode = (sim as unknown as { caveMode: { startCaveEncounter(): void } }).caveMode;
+      sim.cave!.index = wing;
+      caveMode.startCaveEncounter();
+      sim.cave!.index = hub;
+      expect(pending()?.waves.length).toBe(waves);
+    }
+    sim.enemies.length = 0;
+    Object.assign(sim.hero, { hp: 1e6, maxHp: 1e6, attackCd: 1e6 });
+    for (let wave = 0; wave < waves; wave++) {
+      sim.enemies.length = 0;
+      sim.step();
+      expect(sim.cave!.cleared).toBe(false);
+      for (let t = 0; t < 80 && !sim.enemies.length; t++) sim.step();
+      expect(sim.enemies.length).toBeGreaterThan(0);
+    }
+    sim.enemies.length = 0;
+    sim.step();
+    expect(pending()).toBeNull();
+    expect(sim.cave!.cleared).toBe(true);
+  });
+
   it.each([0, 1, 2, 3, 4])("knocks the hero down with archetype %i’s telegraphed strike", index => {
     const sim = openCave();
     for (const [index, region] of sim.cave!.regions.entries()) {
       if (index === 0) continue;
       sim.enemies.length = 0;
+      // Skip the fight's reinforcement waves too.
+      (sim as unknown as { caveMode: { pendingWaves: Map<number, unknown> } }).caveMode.pendingWaves.clear();
       if (sim.cave!.sluice.index === index - 1) sim.cave!.sluice.drained = true;
       const ward = sim.cave!.wards[index - 1];
       if (ward) ward.lit = true;
-      sim.hero.x = region.x;
-      sim.hero.y = region.origin - 72;
+      // Arrive on a tile at the room's own level near its south door: a shaft's floor sits far below the room
+      // before it, and a viaduct room's gorge far below its bridge.
+      const { floor, decks } = sim.cave!.world;
+      const spot = [...floor.values(), ...decks.values()]
+        .filter(c => c.z === region.level && !sim.cave!.blocked.has(caveTileKey(c.x, c.y))
+          && Math.abs(c.x + 6 - region.x) < region.width - 24 && Math.abs(c.y + 6 - region.origin) < region.depth - 24)
+        .sort((a, b) => Math.hypot(a.x - region.x, a.y - region.origin + 72) - Math.hypot(b.x - region.x, b.y - region.origin + 72))[0];
+      Object.assign(sim.hero, { x: spot.x + 6, y: spot.y + 6, z: spot.z });
       sim.step();
       expect(sim.cave!.index).toBe(index);
     }
@@ -534,8 +591,20 @@ describe("Cavern expedition", () => {
     sim.hero.hp = 1;
     sim.hero.attackCd = 100;
     Object.assign(sim.enemies[0], { x: sim.hero.x + 4, y: sim.hero.y, dormant: 0 });
-    // Blows wind up before they land.
-    for (let tick = 0; tick < 40 && sim.cave; tick++) sim.step();
+    // Blows wind up before they land; then the screen fades to black on the hero where they fell.
+    for (let tick = 0; tick < 40 && !sim.fallingFromCave; tick++) sim.step();
+    expect(sim.fallingFromCave).toBe(true);
+    expect(sim.cave).toBeTruthy();
+    let blackest = 0;
+    for (let tick = 0; tick < 400 && !sim.storyCard; tick++) {
+      sim.step();
+      blackest = Math.max(blackest, sim.fallFade);
+      if (!sim.cave && sim.fallingFromCave) expect(sim.hero.knockdownTimer).toBeGreaterThan(0);
+    }
+    // Fully black between the cavern and the fire; the card opens once the hero is back on their feet.
+    expect(blackest).toBe(1);
+    expect(sim.fallFade).toBe(0);
+    expect(sim.hero.knockdownTimer).toBe(0);
     expect(sim.state).toBe("play");
     expect(sim.cave).toBeNull();
     expect(sim.storyCard?.kind).toBe("fell");

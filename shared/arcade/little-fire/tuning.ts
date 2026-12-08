@@ -75,6 +75,10 @@ export const CAVE_SPEED_CAP = 1.22;
 export const CAVE_FOE_HP_MULT = 1.45;
 export const CAVE_FOE_DAMAGE_MULT = 1.3;
 export const CAVE_DEPTH_GROWTH = 0.05;
+/** Extra cave foe damage per day past the first: the camp's upgrades outgrow the nights' own +5%. */
+export const CAVE_DAY_DAMAGE_GROWTH = 0.06;
+/** Extra cave foe health per day from the fifth to the eighth, when the forge and relics come online. */
+export const CAVE_LATE_HP_GROWTH = 0.08;
 
 /** Extra cavern-boss health and damage for each day past the first. */
 export const CAVE_BOSS_HP_PER_DAY = 45;
@@ -83,6 +87,10 @@ export const CAVE_BOSS_DAMAGE_PER_DAY = 0.08;
 
 /** Falling in the cavern: the hero wakes by the fire with this share of health, and the fire burns this much lower. */
 export const CAVE_FALL_HP = 0.35;
+/** The cavern fall's fade, in ticks: to black where the hero fell, held black, then up on them by the fire. */
+export const CAVE_FALL_OUT = 36;
+export const CAVE_FALL_DARK = 20;
+export const CAVE_FALL_IN = 40;
 export const CAVE_FALL_FUEL = 20;
 
 /** Burn multiplier by weather. A storm with a windbreak up burns like a squall. */

@@ -202,6 +202,7 @@ describe("Saved runs", () => {
     sim.enterCave();
     sim.hero.hp = 0;
     (sim as unknown as { endRun(reason: string, focus: "hero"): void }).endRun("FALLEN", "hero");
+    for (let tick = 0; tick < 400 && !sim.storyCard; tick++) sim.step();
     expect(sim.storyCard?.kind).toBe("fell");
     sim.persist(write);
     expect(store.save).toBeTruthy();
