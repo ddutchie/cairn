@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildCave, caveBodyAt, CAVE_TILE, caveTileKey, OVERPASS_RISE, SHAFT_DROP } from "./cave";
+import { planCaveGraphRewritten, reach, type RGraph, validateRewriteGraph } from "./cave-graph-rewrite";
 import { CaveFlow, DECK_NODE, onCliffLip } from "./cave-nav";
 import { CAVE_STEP } from "./cave-relief";
 import { LittleFireSim } from "./sim";
@@ -508,5 +509,44 @@ describe("cavern layout", () => {
     expect(sim.nearbyGateLever).toBe(barred);
     expect(sim.performAction()).toBe(true);
     expect(sim.isCaveGateOpen(barred!)).toBe(true);
+  });
+
+  it("rejects drop softlocks where the return path needs an uncollected key, and keeps valid drops usable", () => {
+    // Unsafe layout: overlook wing (6) holds key6, and the only walking path back from vault (7)
+    // crosses the key6-locked main edge 3->4. Dropping before clearing room 6 would softlock.
+    const unsafe: RGraph = {
+      nodes: [
+        { id: 0, gx: 0, gy: 0, role: "entry", depth: 0 },
+        { id: 1, gx: 0, gy: 1, role: "combat", depth: 1 },
+        { id: 2, gx: 0, gy: 2, role: "sanctuary", depth: 2 },
+        { id: 3, gx: 1, gy: 2, role: "combat", depth: 3 },
+        { id: 4, gx: 1, gy: 3, role: "combat", depth: 4 },
+        { id: 5, gx: 0, gy: 3, role: "sanctum", depth: 6 },
+        { id: 6, gx: 2, gy: 2, role: "side_wing", depth: 4, keyId: "key6", relief: "balconies", overlooks: 7 },
+        { id: 7, gx: 2, gy: 3, role: "side_wing", depth: 5 },
+      ],
+      edges: [
+        { a: 0, b: 1, kind: "main" },
+        { a: 1, b: 2, kind: "main" },
+        { a: 2, b: 3, kind: "main" },
+        { a: 3, b: 4, kind: "main", lock: "key6" },
+        { a: 4, b: 5, kind: "main" },
+        { a: 3, b: 6, kind: "branch" },
+        { a: 4, b: 7, kind: "branch", lock: "door4_7", openFromFar: true },
+        { a: 6, b: 7, kind: "drop", oneWay: true },
+      ],
+      trace: [],
+    };
+    expect(validateRewriteGraph(unsafe)).toContain("drop-softlock@6->7");
+
+    // Seed 7 and a sweep of seeds must only commit graphs whose drops return to entry with zero pre-collected keys.
+    for (let seed = 1; seed <= 30; seed++) {
+      const g = planCaveGraphRewritten(seed);
+      expect(g, `seed ${seed}`).not.toBeNull();
+      expect(validateRewriteGraph(g!), `seed ${seed}`).toEqual([]);
+      for (const e of g!.edges) {
+        if (e.kind === "drop") expect(reach(g!, e.b, false).has(0), `seed ${seed} drop ${e.a}->${e.b}`).toBe(true);
+      }
+    }
   });
 });
