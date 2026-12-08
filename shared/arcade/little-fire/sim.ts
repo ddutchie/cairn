@@ -2781,8 +2781,11 @@ export class LittleFireSim implements RendererPort {
     }
     if (this.state === "play" && this.dragOrigin && !this.dragMoved && !this.dismissingTrade && !this.caveChestOpen) {
       const w = this.raycast?.(this.dragOrigin.x, this.dragOrigin.y) ?? null;
-      if (!w) this.performAction();
-      else if (this.cave) this.onCaveTap(w);
+      if (!w) {
+        // In a cave, raycast returning null means the tap hit off-floor solid rock — ignore it so
+        // tapping rock far from a drop lip or lever cannot accidentally trigger an un-aimed action.
+        if (!this.cave || !this.raycast) this.performAction();
+      } else if (this.cave) this.onCaveTap(w);
       else this.onSurfaceTap(w);
     }
     this.cancel();

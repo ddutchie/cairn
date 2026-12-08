@@ -490,10 +490,15 @@ describe("cavern layout", () => {
     expect(cave.drops.length).toBeGreaterThanOrEqual(1);
     const drop = cave.drops[0];
     expect(drop.dz).toBeGreaterThan(CAVE_STEP);
-    // Stand on the rim lip and hop down
+    // Stand on the rim lip: tapping off-floor rock (raycast -> null) must NOT trigger the drop.
     Object.assign(sim.hero, { x: drop.lipX, y: drop.lipY, z: drop.lipZ, hp: 999, maxHp: 999 });
     sim.enemies.length = 0;
     expect(sim.nearbyCaveDrop).not.toBeNull();
+    sim.raycast = () => null;
+    sim.down(120, 160);
+    sim.up();
+    expect(sim["caveMode"].dropHop).toBeNull();
+    sim.raycast = null;
     expect(sim.performAction()).toBe(true);
     for (let i = 0; i < 32; i++) sim.step();
     expect(Math.hypot(sim.hero.x - drop.landX, sim.hero.y - drop.landY)).toBeLessThan(8);
