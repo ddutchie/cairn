@@ -619,6 +619,37 @@ export function drawCave(f: CaveFrame): void {
       }
     }
   }
+  // Draw far-side gate levers (gold-capped lever post) and one-way overlook drop ledges (parapet + glowing chevron rim).
+  for (const gate of cave.gates) {
+    if (!gate.lever || !inView(gate.lever.x, gate.lever.y, 20)) continue;
+    const { x, y, z } = gate.lever;
+    const pulled = !!gate.unbarred;
+    const handleY = y - 5 + (pulled ? 10 : 0);
+    fb.drawBox(cam, x - 6, y - 5, z, x + 6, y + 5, z + 3.5, wr, wg, wb);
+    fb.drawRibbon(cam, x, y, z + 3, x, handleY, z + 13, 2, 148, 107, 62, 255);
+    fb.drawBox(cam, x - 3.5, handleY - 1.5, z + 12, x + 3.5, handleY + 1.5, z + 15, pulled ? 140 : 245, pulled ? 210 : 195, pulled ? 170 : 95, false, pulled ? 0.2 : 0.65);
+  }
+  for (const drop of cave.drops) {
+    if (!inView(drop.lipX, drop.lipY, 24)) continue;
+    const pulse = s.calm ? 0.6 : 0.45 + 0.35 * Math.sin(s.animT * 0.12);
+    const z = drop.lipZ;
+    // Flanking parapet bollards + glowing cyan edge marker at the drop lip
+    if (drop.dir === "N" || drop.dir === "S") {
+      const edgeY = drop.lipY + (drop.dir === "N" ? 5 : -5);
+      fb.drawBox(cam, drop.lipX - 18, edgeY - 2, z, drop.lipX - 12, edgeY + 2, z + 7, wr + 10, wg + 10, wb + 10);
+      fb.drawBox(cam, drop.lipX + 12, edgeY - 2, z, drop.lipX + 18, edgeY + 2, z + 7, wr + 10, wg + 10, wb + 10);
+      fb.glowPaint = Math.round(160 * pulse);
+      fb.drawBox(cam, drop.lipX - 8, edgeY - 1.2, z + 0.2, drop.lipX + 8, edgeY + 1.2, z + 1.4, 120, 224, 255, true, pulse);
+      fb.glowPaint = 0;
+    } else {
+      const edgeX = drop.lipX + (drop.dir === "E" ? 5 : -5);
+      fb.drawBox(cam, edgeX - 2, drop.lipY - 18, z, edgeX + 2, drop.lipY - 12, z + 7, wr + 10, wg + 10, wb + 10);
+      fb.drawBox(cam, edgeX - 2, drop.lipY + 12, z, edgeX + 2, drop.lipY + 18, z + 7, wr + 10, wg + 10, wb + 10);
+      fb.glowPaint = Math.round(160 * pulse);
+      fb.drawBox(cam, edgeX - 1.2, drop.lipY - 8, z + 0.2, edgeX + 1.2, drop.lipY + 8, z + 1.4, 120, 224, 255, true, pulse);
+      fb.glowPaint = 0;
+    }
+  }
   drawCaveTraps(f, cam, cave);
   for (const gate of cave.gates) {
     if (!inView(gate.x, gate.y, 10)) continue;
@@ -845,9 +876,21 @@ export function drawCave(f: CaveFrame): void {
       f.bevelButton(s.feedButtonRect(), "DRAIN FLOODED PASSAGE", {
         shape: "chamfer", bg: "#204664", accent: "#74e8ff", fg: "#fff2a0", keyBadge: kbE, pulse: ((s.t >> 4) & 1) === 1, depth: 3,
       });
+    } else if (s.nearbyGateLever) {
+      f.bevelButton(s.feedButtonRect(), "UNBAR GATE", {
+        shape: "chamfer", bg: "#4a3c1c", accent: "#ffd36b", fg: "#fff2a0", keyBadge: kbE, pulse: ((s.t >> 4) & 1) === 1, depth: 3,
+      });
+    } else if (s.nearbyCaveDrop) {
+      f.bevelButton(s.feedButtonRect(), "DROP DOWN", {
+        shape: "chamfer", bg: "#1c3f58", accent: "#74e8ff", fg: "#e8fbff", keyBadge: kbE, pulse: ((s.t >> 4) & 1) === 1, depth: 3,
+      });
     } else if (s.nearbyCrackedWall) {
       f.bevelButton(s.feedButtonRect(), "BREAK CRACKED WALL", {
         shape: "chamfer", bg: "#5a3820", accent: "#ffb347", fg: "#fff2a0", keyBadge: kbE, depth: 3,
+      });
+    } else if (s.nearbyBarredGate) {
+      f.bevelButton(s.feedButtonRect(), "BARRED FROM OTHER SIDE", {
+        shape: "chamfer", bg: "#3a252a", accent: "#d97a86", fg: "#f4d4d8", depth: 2,
       });
     }
   }

@@ -938,7 +938,7 @@ describe("Cavern expedition", () => {
     sim.hero.maxHp = sim.hero.hp = 1100;
     expect(sim.canWalkTo(0, sim.cave!.regions[0].gateY)).toBe(false);
     expect(sim.chooseCaveReward(0)).toBe(false);
-    for (let stepIdx = 0; stepIdx < sim.cave!.regions.length && !sim.caveChestOpen; stepIdx++) {
+    for (let stepIdx = 0; stepIdx < sim.cave!.regions.length * 2 && !sim.caveChestOpen; stepIdx++) {
       const index = sim.cave!.index;
       const room = sim.caveRoom!;
       const region = sim.cave!.regions[index];
@@ -969,14 +969,16 @@ describe("Cavern expedition", () => {
         `room ${index} hero=(${Math.round(sim.hero.x)},${Math.round(sim.hero.y)},${Math.round(sim.hero.z)}) reg=(${region.x},${region.origin},${region.level}) foes=${JSON.stringify(sim.enemies.filter(e => e.hp > 0).map(e => ({ k: e.kind, x: Math.round(e.x), y: Math.round(e.y), z: Math.round(e.z), hp: e.hp })))}`,
       ).toBe(true);
       for (let frame = 0; frame < 3600 && !sim.caveChestOpen && sim.cave!.index === index; frame++) {
-        if (sim.canDrainCaveLake) sim.performAction();
+        if (sim.canDrainCaveLake || sim.nearbyGateLever || sim.nearbyCaveDrop) sim.performAction();
         sim.moveTarget = caveTravelTarget(sim);
         const beforeX = sim.hero.x, beforeY = sim.hero.y;
         sim.step();
-        expect(
-          Math.hypot(sim.hero.x - beforeX, sim.hero.y - beforeY),
-          `jumped in room ${index} hp=${Math.round(sim.hero.hp)} cave=${sim.cave?.index ?? "null"} state=${sim.state} from=(${Math.round(beforeX)},${Math.round(beforeY)}) to=(${Math.round(sim.hero.x)},${Math.round(sim.hero.y)})`,
-        ).toBeLessThan(6);
+        if (!sim["caveMode"].dropHop) {
+          expect(
+            Math.hypot(sim.hero.x - beforeX, sim.hero.y - beforeY),
+            `jumped in room ${index} hp=${Math.round(sim.hero.hp)} cave=${sim.cave?.index ?? "null"} state=${sim.state} from=(${Math.round(beforeX)},${Math.round(beforeY)}) to=(${Math.round(sim.hero.x)},${Math.round(sim.hero.y)})`,
+          ).toBeLessThan(6);
+        }
       }
       const ward = sim.cave!.wards[index];
       if (ward) expect(ward.lit).toBe(true);
