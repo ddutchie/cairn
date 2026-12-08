@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCave, caveBodyAt, CAVE_TILE, caveTileKey, OVERPASS_RISE } from "./cave";
+import { buildCave, caveBodyAt, CAVE_TILE, caveTileKey, OVERPASS_RISE, SHAFT_DROP } from "./cave";
 import { CaveFlow, DECK_NODE, onCliffLip } from "./cave-nav";
 import { CAVE_STEP } from "./cave-relief";
 import { LittleFireSim } from "./sim";
@@ -416,6 +416,49 @@ describe("cavern layout", () => {
         reachedLowerChasm,
         `seed ${seed}: top=${floor.get(kTop)?.z}/${decks.get(kTop)?.z} visTop=${visited.has(`${kTop}:${r1.level}`)} bridge=${floor.get(kBridge)?.z}/${decks.get(kBridge)?.z} visBr=${visited.has(`${kBridge}:${r1.level}`)} mid=${floor.get(kMid)?.z}/${decks.get(kMid)?.z} visMid=${visited.has(`${kMid}:${r1.level}`)}`,
       ).toBe(true);
+    }
+  }, 20_000);
+
+  // The Great Shaft: a fight room sunk a long way below its rim, whose ledge ramps from the way in down to the
+  // floor and the way out. It has to be walkable, deep, and open to the floor from the rim.
+  it("sinks one fight room into a deep shaft whose ledge ramps from its rim down to its floor", () => {
+    for (let seed = 1; seed <= 50; seed++) {
+      const cave = buildCave(seed * 997, seed % 4);
+      const shaft = cave.shaft;
+      expect(shaft, `seed ${seed}: shaft`).not.toBeNull();
+      const { floor } = cave.world;
+      const region = cave.regions[shaft!.index];
+      expect(region.top, `seed ${seed}: rim`).toBe(shaft!.top);
+      expect(shaft!.top - shaft!.floor, `seed ${seed}: drop`).toBeGreaterThanOrEqual(48);
+      expect(shaft!.top - shaft!.floor).toBeLessThanOrEqual(SHAFT_DROP);
+      // Everything past the shaft sits below its floor; the rooms before it sit above its rim.
+      const sanctum = cave.regions[cave.regions.length - 1];
+      expect(sanctum.level, `seed ${seed}: sanctum below the shaft`).toBeLessThan(shaft!.floor);
+      // Walk from the rim's top landing (a ring tile at the rim) to the shaft floor's middle, a tread at a time,
+      // round solid props.
+      const rim = [...shaft!.ring].map(k => floor.get(k)!).find(c => c.z === shaft!.top)!;
+      const goal = floor.get(caveTileKey(shaft!.x, shaft!.y))!;
+      expect(goal.z, `seed ${seed}: open floor at the middle`).toBe(shaft!.floor);
+      const seen = new Set([caveTileKey(rim.x, rim.y)]);
+      const queue = [rim];
+      let reached = false;
+      for (let i = 0; i < queue.length && !reached; i++) {
+        const cur = queue[i];
+        for (const [dx, dy] of [[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]]) {
+          const key = caveTileKey(cur.x + dx, cur.y + dy);
+          const next = floor.get(key);
+          if (!next || seen.has(key) || cave.blocked.has(key) || Math.abs(next.z - cur.z) > CAVE_STEP) continue;
+          seen.add(key);
+          if (next === goal) reached = true;
+          queue.push(next);
+        }
+      }
+      expect(reached, `seed ${seed}: rim to floor`).toBe(true);
+      // Most of the shaft is open drop: the floor tiles far outnumber the ledge.
+      const inside = [...floor.values()].filter(c => Math.abs(c.x + 6 - shaft!.x) < shaft!.halfWidth
+        && Math.abs(c.y + 6 - shaft!.y) < shaft!.halfDepth);
+      const deep = inside.filter(c => c.z === shaft!.floor).length;
+      expect(deep / inside.length, `seed ${seed}: open floor share`).toBeGreaterThan(0.4);
     }
   }, 20_000);
 });

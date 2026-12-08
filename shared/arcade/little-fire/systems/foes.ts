@@ -166,7 +166,8 @@ export class FoeSystem {
       else this.ctx.addScorch(e.x, e.y, 14, 900);
       if (this.ctx.heroClass === "magic") this.ctx.addScorch(e.x, e.y, 24);
       if (this.ctx.heroClass === "melee" && this.ctx.hero.hp < this.ctx.hero.maxHp) {
-        this.ctx.hero.hp = Math.min(this.ctx.hero.maxHp, this.ctx.hero.hp + 4);
+        // Half in the caves, whose rooms send wave after wave: the fight should cost something.
+        this.ctx.hero.hp = Math.min(this.ctx.hero.maxHp, this.ctx.hero.hp + (this.ctx.cave ? 2 : 4));
       }
       const pts = def.tuning.score * (e.champion ? CHAMPION_SCORE : 1);
       if (e.champion) this.championFell(e);
@@ -525,6 +526,7 @@ export class FoeSystem {
     const dx = distance > 0.1 ? (hero.x - x) / distance : 0;
     const dy = distance > 0.1 ? (hero.y - y) / distance : -1;
     hero.knockdownTimer = 45;
+    hero.knockdownFrom = 45;
     hero.knockGrace = 150;
     hero.knockVx = dx * 3.4;
     hero.knockVy = dy * 3.4;

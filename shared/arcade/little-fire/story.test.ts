@@ -1,3 +1,4 @@
+import { caveBossFor } from "./cave-boss";
 import { describe, expect, it } from "vitest";
 import { DEMO_DATA } from "../pixel/arcade-data";
 import { WeatherFx } from "../pixel/weather";
@@ -299,6 +300,34 @@ describe("cutaways", () => {
     dawn(calm, 4);
     expect(calm.cutaway).toBeNull();
     expect(calm.storyCard?.title).toBe("ACT II · THE BURNED VILLAGE");
+  });
+
+  it("crowns the cavern mouth for the day's boss, and for the guardian in Act III", () => {
+    const sim = play();
+    expect(sim.caveBossAhead.guardian).toBe(false);
+    dawn(sim, 7);
+    sim.skipCutaway();
+    // The guardian's family and colour, the ones its fight will use.
+    expect(sim.caveBossAhead).toMatchObject({ guardian: true });
+    expect(sim.storyCard?.lines.join(" ")).toContain(caveBossFor((sim as unknown as { caveMode: { guardian: { seed: number } } }).caveMode.guardian.seed).name.toUpperCase());
+  });
+
+  it("shows Act III's card over the cavern and flies back once it is closed", () => {
+    const sim = play();
+    dawn(sim, 7);
+    expect(sim.cutaway?.kind).toBe("cavern");
+    for (let i = 0; i < 120 && !sim.storyCard; i++) sim.step();
+    // The card is up while the camera is still out at the cavern mouth.
+    expect(sim.storyCard?.title).toBe("ACT III · THE CAVERN");
+    expect(sim.cutawayBlend).toBe(1);
+    // It holds there for as long as the card is read.
+    for (let i = 0; i < 200; i++) sim.step();
+    expect(sim.cutawayBlend).toBe(1);
+    expect(sim.dismissStoryCard()).toBe(true);
+    // Then straight back to the hero, not another hold.
+    for (let i = 0; i < 40 && sim.cutaway; i++) sim.step();
+    expect(sim.cutaway).toBeNull();
+    expect(sim.storyCard).toBeNull();
   });
 
   it("reveals the cavern and closes the story on the Twelfth Dawn before Valhalla", () => {

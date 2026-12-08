@@ -317,6 +317,27 @@ Done when: a crypt stretch has three or more trap kinds, each one readable
 before it fires and avoidable by a player who is watching, and the sim still
 clears every cavern.
 
+### 7. Verticality: the Great Shaft, and fights in waves
+
+Built. One fight room per cavern (`shaft` in `cave.ts`) sinks 48–66 units
+below the room before it, and every room past it sits that much deeper. A
+ledge (`SHAFT_RING` tiles wide) spirals from the entry landing down the
+shaft's walls to its exit landing on the floor, in 3-unit treads; the rest of
+the rim is a balcony, where the shaft's wardstone stands. Regions carry `top`
+as well as `level`, and `onRegionStory` counts the whole height between them
+as the room. At the rim the renderer eases into an overlook (`caveOverlook`):
+a wider view, a camera pulled back and up, and mist that thickens with depth.
+
+Rooms from the second fight on send reinforcement waves
+(`CaveEncounterPlan.waves`): once a room is empty, the next wave's marks flare
+for `WAVE_WARNING` ticks, then it spawns away from the hero. Difficulty is
+tuned with `npm run arcade:cave-sweep` (see `docs/arcade-play.md`): at the
+`par` tier the bot now reaches the boss with roughly 40–90% health across
+days 1–9, where it used to arrive at 92–100%.
+
+Open: a second shaft in long caverns; a view down into the shaft from the
+room above it.
+
 ## Still open from earlier phases
 
 - Shortcuts back (phase 2): a sealed door or rubble slope that opens toward

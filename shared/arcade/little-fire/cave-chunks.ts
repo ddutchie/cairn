@@ -68,6 +68,11 @@ export interface CaveChunk {
  */
 const JOINT = 0.03, NOSING = 0.05, LIP = 0.07, COPING = 0.09;
 
+/** Shade of a cliff band whose top sits at `top` under a lip at `z`: full for the first 12 units, down to 55% 66 units down. */
+function cliffDepthShade(z: number, top: number): number {
+  return 1 - 0.45 * Math.min(1, Math.max(0, z - top - 12) / 54);
+}
+
 export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number): CaveChunk | null {
   const { floor, halfLength, seed, hidden } = input;
   const [fr, fg, fb] = input.floorRgb;
@@ -275,7 +280,8 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
         // A retaining wall: level courses of dressed stone under a lit coping.
         for (let course = neighborZ, i = 0; course < z; course += 4, i++) {
           const top = Math.min(z, course + 4);
-          const k = (i & 1) ? 0.8 : 0.9;
+          // Darker the further below the coping, like the cliff strata below.
+          const k = ((i & 1) ? 0.8 : 0.9) * cliffDepthShade(z, top);
           quad([ax, ay, course], [bx, by, course], [bx, by, top], [ax, ay, top], sr * k, sg * k, sb * k, nx, ny, 0);
         }
         const inX = -nx * 2, inY = -ny * 2;
@@ -294,10 +300,11 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
           tr * 0.3 + fr * 0.85, tg * 0.3 + fg * 0.85, tb * 0.3 + fb * 0.85, 0, 0, 1);
         return;
       }
-      // A cliff face: banded strata, so a tall drop reads as rock, not a seam.
+      // A cliff face: banded strata, so a tall drop reads as rock, not a seam. Bands darken the further they sit
+      // below the lip, so a deep drop (the Great Shaft's) falls away into shadow rather than reading as a wall.
       for (let base = neighborZ; base < z; base += 6) {
         const top = Math.min(z, base + 6);
-        const band = (Math.floor(base / 6) & 1) ? 0.78 : 0.95;
+        const band = ((Math.floor(base / 6) & 1) ? 0.78 : 0.95) * cliffDepthShade(z, top);
         const grit = hash2(ax + base, ay, seed ^ 0x5157) * 10 - 5;
         quad([ax, ay, base], [bx, by, base], [bx, by, top], [ax, ay, top],
           wr * band + grit, wg * band + grit, wb * band + grit, nx, ny, 0);

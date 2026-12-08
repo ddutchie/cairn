@@ -91,6 +91,19 @@ describe("bone dancers", () => {
     expect(troupe.every(f => f.dormant)).toBe(true);
     expect(planCaveEncounter("hall", 1, roll).foes.filter(f => f.kind === "shaman")).toHaveLength(1);
   });
+
+  it("send reinforcement waves from the second fight on, and more of them deeper and later", () => {
+    const roll = () => 0.5;
+    expect(planCaveEncounter("hall", 1, roll).waves).toHaveLength(0);
+    expect(planCaveEncounter("hall", 1, roll, 3).waves).toHaveLength(1);
+    expect(planCaveEncounter("hall", 2, roll).waves).toHaveLength(1);
+    expect(planCaveEncounter("hall", 5, roll).waves).toHaveLength(2);
+    expect(planCaveEncounter("hall", 3, roll, 5).waves).toHaveLength(2);
+    // A burrow room is pressure enough.
+    expect(planCaveEncounter("hall", 5, roll, 9, "anchor").waves).toHaveLength(0);
+    // Reinforcements arrive awake.
+    expect(planCaveEncounter("hall", 5, roll).waves.flat().every(f => !f.dormant)).toBe(true);
+  });
 });
 
 describe("ember thieves", () => {

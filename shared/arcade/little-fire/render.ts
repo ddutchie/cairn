@@ -181,6 +181,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private camSY = 8;
   private camSZ = 6;
   private camZoom = 1;
+  /** The sim's `cameraCut` last seen: when it moves, the camera snaps to the hero. */
+  private cameraCut = 0;
   private cozyBlend = 0;
   private npcBlend = 0;
   /** The GEAR close-up: how far the camera has come in on the hero. */
@@ -207,6 +209,11 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private readonly caveBossRigs = new Map<string, RigKit>();
   /** The cavern camera's eased floor level, and the cave it was last set in. */
   private caveCamLevel = 0;
+  /** How far the cave camera has pulled back over a shaft's drop (0–1, eased). */
+  private caveOverlook = 0;
+  /** How far the cave camera has turned to follow the fleeing guardian (0–1, eased), and where it last saw it. */
+  private caveEscape = 0;
+  private caveEscapeAt = { x: 0, y: 0 };
   private caveCamRoom: object | null = null;
   /** Each cave boss's blow in flight last frame, to catch the moment it lands. */
   private caveBlows = new Map<number, CaveBossAttack>();
@@ -421,7 +428,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const npcTargetBlend = focusNpc ? 1 : 0;
     const gearOpen = s.showSheet && (s.sheetTab === "hero" || s.sheetTab === "equipment") && !s.cave && !isTitle;
     const gearTargetBlend = gearOpen ? 1 : 0;
-    if (camRes.reset || s.calm || isTitle) {
+    const cameraCut = s.cameraCut !== this.cameraCut;
+    this.cameraCut = s.cameraCut;
+    if (camRes.reset || s.calm || isTitle || cameraCut) {
       this.camTick.reset(s.t, s.worldVersion);
       this.camFX = this.camSX = rx;
       this.camFY = this.camSY = ry;
@@ -700,10 +709,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     return this.baked ? aoBilinear(this.baked, wx, wy) : 1;
   }
 
-  /** Raycast from screen coordinates onto the terrain plane for tap-to-walk / tap-to-chop. */
+  /**
+   * Raycast from screen coordinates onto the terrain plane for tap-to-walk / tap-to-chop. The cave reaches
+   * further: at a shaft's rim the overlook camera sees its floor up to its 600-unit far plane.
+   */
   pickWorld(sx: number, sy: number): { x: number; y: number } | null {
     const cam = this.lastCam ?? this.buildCam();
-    const hit = raycastHeightfield(cam, sx, sy, this.W, this.H, (x, y) => this.sim.surfaceZ(x, y), { start: 20, maxDist: 420, step: 10, refine: 4 });
+    const hit = raycastHeightfield(cam, sx, sy, this.W, this.H, (x, y) => this.sim.surfaceZ(x, y), { start: 20, maxDist: this.sim.cave ? 600 : 420, step: 10, refine: 4 });
     return hit && this.sim.cave ? { x: hit.x, y: hit.y } : hit ? { x: clamp(hit.x, -WORLD_R, WORLD_R), y: clamp(hit.y, -WORLD_R, WORLD_R) } : null;
   }
 
@@ -920,6 +932,11 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       get caveCamRoom() { return r.caveCamRoom; },
       set caveCamRoom(v) { r.caveCamRoom = v; },
       get caveCamLevel() { return r.caveCamLevel; },
+      get caveOverlook() { return r.caveOverlook; },
+      set caveOverlook(v) { r.caveOverlook = v; },
+      get caveEscape() { return r.caveEscape; },
+      set caveEscape(v) { r.caveEscape = v; },
+      get caveEscapeAt() { return r.caveEscapeAt; },
       set caveCamLevel(v) { r.caveCamLevel = v; },
       get lastCam() { return r.lastCam; },
       set lastCam(v) { r.lastCam = v; },
@@ -1226,6 +1243,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       if (!s.showSheet && !s.showMap && !s.showSettings) drawHud(this.passFrame);
       if (s.showSheet) drawCharacterSheet(this.passFrame);
       if (s.showSettings) drawSettingsPanel(this.passFrame);
+      // The cavern fall fades the whole frame to black and back.
+      const fade = s.fallFade;
+      if (fade > 0) this.rect(0, 0, this.W, this.H, "#000000", fade);
     } else if (s.state === "over") {
       drawHud(this.passFrame);
       drawGameOver(this.passFrame);

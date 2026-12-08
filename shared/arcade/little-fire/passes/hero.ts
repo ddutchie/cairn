@@ -90,7 +90,7 @@ export function drawHero(f: HeroFrame): void {
 export function knockdownPose(f: Pick<FrameCtx, "sim">, kit: RigKit, pose: RigPose): number {
   const remaining = f.sim.hero.knockdownTimer;
   if (remaining <= 0) return 0;
-  const down = Math.min(clamp((45 - remaining) / 8, 0, 1), clamp(remaining / 18, 0, 1));
+  const down = Math.min(clamp((f.sim.hero.knockdownFrom - remaining) / 8, 0, 1), clamp(remaining / 18, 0, 1));
   posePart(kit, pose, "legL")!.pitch = -0.35 * down;
   posePart(kit, pose, "legR")!.pitch = -0.2 * down;
   posePart(kit, pose, "armL")!.pitch = -0.6 * down;
@@ -131,7 +131,8 @@ export function drawHealGlow(f: Pick<HeroFrame, "fb" | "sim">, cam: Cam3D): void
 
 export function drawKnockdownStars(f: HeroFrame, cam: Cam3D): void {
   const s = f.sim;
-  if (s.hero.knockdownTimer > 0) {
+  // No dizzy stars over a hero lying out a fall: they are out cold, then waking.
+  if (s.hero.knockdownTimer > 0 && !s.fallingFromCave) {
     const sp = f.toScreen2D(cam, s.hero.x, s.hero.y, s.hero.z + 12);
     if (sp) {
       for (let i = 0; i < 3; i++) {
