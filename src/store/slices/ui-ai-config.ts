@@ -152,11 +152,18 @@ function reconcileConfig<C extends ProviderCarrier>(config: C, list: SavedProvid
   return fallback ? mirrorProvider(config, fallback) : config;
 }
 
-/** Persist an AIConfig to localStorage + the Electron backend cache. */
-function persistAi(next: AIConfig): void {
+/**
+ * Persist an AIConfig to localStorage + the Electron backend cache. Main applies
+ * `chatApprovalPolicy` to running chats, so only the picker's own edit sends it:
+ * any other save may come from a window holding an older copy (a popout) and
+ * must not change the policy. Main keeps its value when the field is absent.
+ */
+function persistAi(next: AIConfig, opts?: { approvalPolicyEdit?: boolean }): void {
   storage.set(AI_CONFIG_KEY, next);
   if (typeof window !== "undefined" && hasElectron()) {
-    appClient.saveAiSettings(next as unknown as Record<string, unknown>).catch(() => {});
+    const { chatApprovalPolicy, ...rest } = next;
+    const payload = opts?.approvalPolicyEdit ? { ...rest, chatApprovalPolicy } : rest;
+    appClient.saveAiSettings(payload as unknown as Record<string, unknown>).catch(() => {});
   }
 }
 
@@ -665,7 +672,7 @@ export const createAiConfigSlice: StateCreator<CairnStore, [], [], AiConfigSlice
   setChatApprovalPolicy(policy) {
     set((s) => {
       const next = { ...s.aiConfig, chatApprovalPolicy: policy };
-      persistAi(next);
+      persistAi(next, { approvalPolicyEdit: true });
       return { aiConfig: next };
     });
   },
