@@ -6,6 +6,7 @@
 // directory, a shortcut to manage tools & connectors (Settings → Tools), and
 // archive / delete.
 
+import { findProjectNameClash } from "@cairn/shared/projects/naming";
 import React, { useState, useEffect, useRef } from "react";
 import { Settings2, Check, FolderOpen, Wrench } from "lucide-react";
 import { useCairnStore } from "@/store";
@@ -23,8 +24,9 @@ import { IconButton } from "@/components/ui/icon-button";
 import { ProjectLifecycleActions } from "./project-lifecycle";
 
 export function ProjectSettingsButton({ project }: { project: Project }) {
-  const { updateProject, setSettingsSection, setView } = useCairnStore(useShallow((s) => ({
+  const { updateProject, setSettingsSection, setView, projects } = useCairnStore(useShallow((s) => ({
     updateProject: s.updateProject,
+    projects: s.projects,
     setSettingsSection: s.setSettingsSection,
     setView: s.setView,
   })));
@@ -65,7 +67,13 @@ export function ProjectSettingsButton({ project }: { project: Project }) {
     }
   }
 
+  const nameDraft = editName.trim();
+  const nameClash = nameDraft && nameDraft !== project.name
+    ? findProjectNameClash(nameDraft, project.id, projects.filter((p) => p.workspaceId === project.workspaceId))
+    : undefined;
+
   function handleSave() {
+    if (nameClash) return;
     updateProject(project.id, {
       ...(editName.trim() && editName.trim() !== project.name ? { name: editName.trim() } : {}),
       icon: editIcon.trim() || undefined,
@@ -104,7 +112,7 @@ export function ProjectSettingsButton({ project }: { project: Project }) {
             <DialogClose asChild>
               <Button variant="ghost" size="sm">Cancel</Button>
             </DialogClose>
-            <Button variant="accent" size="sm" onClick={handleSave}>
+            <Button variant="accent" size="sm" onClick={handleSave} disabled={!!nameClash}>
               <Check size={11} className="mr-1" /> Save
             </Button>
           </>
@@ -119,8 +127,15 @@ export function ProjectSettingsButton({ project }: { project: Project }) {
                 id="project-settings-name"
                 value={editName}
                 onChange={(e) => setEditName(e.target.value)}
-                className="w-full px-2 py-1.5 text-xs rounded-md bg-[var(--surface)] border border-[var(--border)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                aria-invalid={nameClash ? true : undefined}
+                aria-describedby={nameClash ? "project-settings-name-error" : undefined}
+                className={cn("w-full px-2 py-1.5 text-xs rounded-md bg-[var(--surface)] border text-[var(--text-primary)] focus:outline-none", nameClash ? "border-[var(--danger)]" : "border-[var(--border)] focus:border-[var(--accent)]")}
               />
+              {nameClash && (
+                <p id="project-settings-name-error" className="mt-1 text-xs text-[var(--danger)]">
+                  &ldquo;{nameClash.name}&rdquo; already uses this name.
+                </p>
+              )}
             </div>
             <div>
               <label className="text-sm text-[var(--text-tertiary)] block mb-1.5">Icon</label>
