@@ -545,7 +545,12 @@ export function renameProjectNotesDir(
       // a temporary name so the folder takes the new casing.
       const tmp = `${oldDir}.renaming-${process.pid}-${Date.now()}`;
       fs.renameSync(oldDir, tmp);
-      fs.renameSync(tmp, newDir);
+      try {
+        fs.renameSync(tmp, newDir);
+      } catch (e) {
+        fs.renameSync(tmp, oldDir); // put it back rather than strand it under the temp name
+        throw e;
+      }
       return true;
     }
     // Target exists (rare): merge children instead of overwriting, so we never

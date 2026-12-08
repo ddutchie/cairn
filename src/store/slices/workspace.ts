@@ -248,16 +248,16 @@ export const createWorkspaceSlice: StateCreator<
     if (sourceId === targetId) return null;
     if (!isElectron() || !hasElectron()) return null;
 
-    // If the source is the active project, switch to the target before the row
-    // disappears so the UI doesn't land on a deleted project.
-    if (get().activeProjectId === sourceId) {
-      set({ activeProjectId: targetId, activeView: "overview" });
-    }
-
     // The merge touches notes, cards, columns, idea-flow and more across three
     // slices; rather than surgically patching each, do the authoritative DB move
     // then re-hydrate every slice from the DB so local state matches exactly.
     const result = await ipcResult((e) => e.project.merge(sourceId, targetId));
+    // If the source was the active project, move to the target once it's gone,
+    // before re-hydrating, so the UI doesn't land on a deleted project. A failed
+    // merge leaves you where you were.
+    if ("data" in result && get().activeProjectId === sourceId) {
+      set({ activeProjectId: targetId, activeView: "overview" });
+    }
     await get().hydrateFromElectron(true);
     return "data" in result ? { notes: result.data.counts.notes, cards: result.data.counts.cards } : null;
   },
