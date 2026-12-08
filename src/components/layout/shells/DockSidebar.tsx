@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useState, useCallback, useRef, useEffect } from "react";
-import { FileText, Kanban, Workflow, Terminal, Hash, BarChart2, GitBranch, CalendarDays, Zap, Settings, Search, MessageSquare, Layers, FolderOpen, Activity, ChevronLeft, ChevronDown, ChevronRight, Copy, Archive, Trash2, Users, Gamepad2, Pencil } from "lucide-react";
+import { FileText, Kanban, Workflow, Terminal, Hash, BarChart2, GitBranch, CalendarDays, Zap, Settings, Search, MessageSquare, Layers, FolderOpen, Activity, ChevronLeft, ChevronDown, ChevronRight, Copy, Archive, Trash2, Users, Gamepad2, Pencil, Merge } from "lucide-react";
 import { CairnEvents, navigateAndReveal } from "@/lib/events";
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
@@ -23,7 +23,7 @@ import { useRadarAxes } from "../project-overview/radar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SectionLabel } from "@/components/ui/labels";
 import { ProjectList } from "../sidebar/ProjectList";
-import { DeleteProjectDialog } from "../project-overview/project-lifecycle";
+import { DeleteProjectDialog, MergeProjectDialog } from "../project-overview/project-lifecycle";
 import type { Project } from "@/types";
 import { IconButton } from "@/components/ui/icon-button";
 import { useSecretTaps } from "@/components/arcade/useSecretTaps";
@@ -110,6 +110,7 @@ export function DockSidebar() {
   const projects = useMemo(() => workspaceProjects.filter((p) => !p.archivedAt), [workspaceProjects]);
   const archivedProjects = useMemo(() => workspaceProjects.filter((p) => p.archivedAt), [workspaceProjects]);
   const [deletingProject, setDeletingProject] = useState<Project | null>(null);
+  const [mergingProject, setMergingProject] = useState<Project | null>(null);
   const openCounts = useMemo(() => countOpenCardsByProject(cards), [cards]);
   const activeMetrics = useProjectMetrics(activeProjectId);
   const mod = useMemo(() => modKey(), []);
@@ -274,6 +275,9 @@ export function DockSidebar() {
             </IconButton>
           </div>
 
+          {mergingProject && (
+            <MergeProjectDialog project={mergingProject} open onClose={() => setMergingProject(null)} />
+          )}
           {deletingProject && (
             <DeleteProjectDialog project={deletingProject} open onClose={() => setDeletingProject(null)} />
           )}
@@ -362,6 +366,9 @@ export function DockSidebar() {
                         <ContextMenuSeparator />
                         <ContextMenuItem onSelect={() => archiveProject(project.id)}>
                           <Archive size={13} /> Archive project
+                        </ContextMenuItem>
+                        <ContextMenuItem onSelect={() => setMergingProject(project)}>
+                          <Merge size={13} /> Merge into…
                         </ContextMenuItem>
                         <ContextMenuItem onSelect={() => setDeletingProject(project)} className="text-[var(--danger)]">
                           <Trash2 size={13} /> Delete project…
