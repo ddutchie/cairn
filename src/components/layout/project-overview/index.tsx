@@ -60,6 +60,7 @@ export function ProjectOverview() {
     fetchRecentProjectRuns,
     overviewCollapsedSections,
     toggleOverviewSection,
+    updateProject,
   } = useCairnStore(
     useShallow((s) => ({
       activeProjectId: s.activeProjectId,
@@ -75,6 +76,7 @@ export function ProjectOverview() {
       fetchRecentProjectRuns: s.fetchRecentProjectRuns,
       overviewCollapsedSections: s.overviewCollapsedSections,
       toggleOverviewSection: s.toggleOverviewSection,
+      updateProject: s.updateProject,
     })),
   );
   const project = projects.find((p) => p.id === activeProjectId);
@@ -327,7 +329,7 @@ export function ProjectOverview() {
               </div>
               <div className="min-w-0 flex-1">
                 <h1 className="font-display text-3xl md:text-4xl font-normal leading-[1.08] tracking-tight text-balance break-words">
-                  {project.name}{" "}
+                  <ProjectNameEditable name={project.name} onRename={(name) => updateProject(project.id, { name })} />{" "}
                   <span className="italic text-[var(--accent)]" style={{ letterSpacing: "-0.02em" }}>
                     {bottleneck ? `— ${bottleneck.name.toLowerCase()} holds ${bottleneck.count}` : `— ${instrumentPct}% complete`}
                   </span>
@@ -847,5 +849,57 @@ export function ProjectOverview() {
           );
         })()}
     </div>
+  );
+}
+
+/** The project title; click (or the sidebar's "Rename project…") to edit in place. Enter/blur saves, Escape cancels. */
+function ProjectNameEditable({ name, onRename }: { name: string; onRename: (name: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(name);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const start = () => { setDraft(name); setEditing(true); };
+    window.addEventListener("cairn:rename-project", start);
+    return () => window.removeEventListener("cairn:rename-project", start);
+  }, [name]);
+
+  useEffect(() => {
+    if (editing) inputRef.current?.select();
+  }, [editing]);
+
+  const commit = () => {
+    const next = draft.trim();
+    if (next && next !== name) onRename(next);
+    setEditing(false);
+  };
+
+  if (editing) {
+    return (
+      <input
+        ref={inputRef}
+        aria-label="Project name"
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit();
+          else if (e.key === "Escape") setEditing(false);
+        }}
+        size={Math.max(draft.length, 4)}
+        className={cn("bg-transparent border-b border-[var(--accent)] outline-none font-display max-w-full", FOCUS_RING)}
+      />
+    );
+  }
+  return (
+    <Tooltip content="Rename project">
+      <button
+        type="button"
+        onClick={() => { setDraft(name); setEditing(true); }}
+        className={cn("text-left rounded-sm hover:underline decoration-[var(--border)] underline-offset-4", FOCUS_RING)}
+      >
+        {name}
+      </button>
+    </Tooltip>
   );
 }

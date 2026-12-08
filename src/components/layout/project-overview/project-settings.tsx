@@ -31,6 +31,7 @@ export function ProjectSettingsButton({ project }: { project: Project }) {
 
   const [open, setOpen] = useState(false);
 
+  const [editName, setEditName] = useState("");
   const [editIcon, setEditIcon] = useState("");
   const [editDesc, setEditDesc] = useState("");
   const [editStatus, setEditStatus] = useState<ProjectStatus | "">("");
@@ -49,6 +50,7 @@ export function ProjectSettingsButton({ project }: { project: Project }) {
   useEffect(() => {
     if (!open) return;
     const p = seedRef.current;
+    setEditName(p.name);
     setEditIcon(p.icon ?? "");
     setEditDesc(p.description ?? "");
     setEditStatus(p.status);
@@ -65,6 +67,7 @@ export function ProjectSettingsButton({ project }: { project: Project }) {
 
   function handleSave() {
     updateProject(project.id, {
+      ...(editName.trim() && editName.trim() !== project.name ? { name: editName.trim() } : {}),
       icon: editIcon.trim() || undefined,
       description: editDesc.trim() || undefined,
       status: editStatus || undefined,
@@ -110,6 +113,15 @@ export function ProjectSettingsButton({ project }: { project: Project }) {
         <div className="space-y-5">
           {/* Project identity */}
           <div className="space-y-3">
+            <div>
+              <label htmlFor="project-settings-name" className="text-sm text-[var(--text-tertiary)] block mb-1">Name</label>
+              <input
+                id="project-settings-name"
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                className="w-full px-2 py-1.5 text-xs rounded-md bg-[var(--surface)] border border-[var(--border)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+              />
+            </div>
             <div>
               <label className="text-sm text-[var(--text-tertiary)] block mb-1.5">Icon</label>
               <div className="flex flex-wrap gap-1.5">

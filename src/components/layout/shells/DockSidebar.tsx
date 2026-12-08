@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useMemo, useState, useCallback, useRef, useEffect } from "react";
-import { FileText, Kanban, Workflow, Terminal, Hash, BarChart2, GitBranch, CalendarDays, Zap, Settings, Search, MessageSquare, Layers, FolderOpen, Activity, ChevronLeft, ChevronDown, ChevronRight, Copy, Archive, Trash2, Users, Gamepad2 } from "lucide-react";
+import { FileText, Kanban, Workflow, Terminal, Hash, BarChart2, GitBranch, CalendarDays, Zap, Settings, Search, MessageSquare, Layers, FolderOpen, Activity, ChevronLeft, ChevronDown, ChevronRight, Copy, Archive, Trash2, Users, Gamepad2, Pencil } from "lucide-react";
+import { CairnEvents, navigateAndReveal } from "@/lib/events";
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
 } from "@/components/ui/context-menu";
@@ -354,6 +355,9 @@ export function DockSidebar() {
                         </ContextMenuItem>
                         <ContextMenuItem onSelect={() => void navigator.clipboard.writeText(project.name)}>
                           <Copy size={13} /> Copy name
+                        </ContextMenuItem>
+                        <ContextMenuItem onSelect={() => navigateAndReveal(setView, "overview", CairnEvents.renameProject())}>
+                          <Pencil size={13} /> Rename project…
                         </ContextMenuItem>
                         <ContextMenuSeparator />
                         <ContextMenuItem onSelect={() => archiveProject(project.id)}>
