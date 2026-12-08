@@ -41,6 +41,9 @@ interface Feature {
   bridgeX?: number;
   /** Natural ground (crater dips and mounds) stays round; everything else is cut as a chamfered block. */
   round?: boolean;
+  /** Stepped concentric topographic contour rings (3-unit treads all the way down, walkable from every angle). */
+  contour?: boolean;
+  contourPhase?: number;
 }
 
 /** Lane half-width: two tiles wide. */
@@ -129,10 +132,22 @@ function featureHeight(f: Feature, px: number, py: number, base: number): number
   // Built ledges read as cut stone: straight edges with chamfered corners, so
   // a terrace's rim runs along the tile grid instead of stepping round an ellipse.
   const ax = Math.abs(dx) / f.rx, ay = Math.abs(dy) / f.ry;
-  const rho = f.round ? Math.hypot(ax, ay) : Math.max(ax, ay, (ax + ay) * 0.74);
+  let rho = f.round ? Math.hypot(ax, ay) : Math.max(ax, ay, (ax + ay) * 0.74);
+  if (f.contour) {
+    const angle = Math.atan2(dy, dx);
+    const phase = f.contourPhase ?? 0;
+    const wobble = 0.11 * Math.sin(angle * 3 + phase) + 0.06 * Math.cos(angle * 5 - phase * 1.4);
+    rho += wobble;
+  }
   if (rho >= 1) return null;
-  if (base !== f.from) return null;
+  if (base !== f.from && !f.contour) return null;
   if (f.bridgeX !== undefined && Math.abs(px - f.bridgeX) < LANE) return f.from;
+  if (f.contour) {
+    // Smooth concentric contour-line rings stepping in 3-unit treads from rim (rho=1) to deep pit floor (rho<=0.28).
+    const t = Math.min(1, Math.max(0, (1 - rho) / 0.72));
+    const z = f.from + snap3((f.to - f.from) * t);
+    return f.to < f.from ? Math.min(base, z) : Math.max(base, z);
+  }
   for (const lane of f.ramps) {
     const along = dx * lane.x + dy * lane.y;
     const across = Math.abs(dx * lane.y - dy * lane.x);
@@ -159,11 +174,11 @@ function chamberFeatures(kind: ReliefKind, width: number, depth: number, roll: (
   };
   switch (kind) {
     case "sunken": {
-      // One deep bowl; ramps run down from both necks so the fight drops into it.
-      const rx = w * (0.62 + roll() * 0.22), ry = d * (0.6 + roll() * 0.2);
-      const cx = jitter(w * 0.2), cy = jitter(d * 0.2);
-      const deep = -12 - 6 * Math.floor(roll() * 2);
-      return [{ cx, cy, rx, ry, from: 0, to: deep, ramps: [south, north] }];
+      // Deep stepped topographic contour amphitheater: concentric 3-unit stone rings descending into a basin.
+      const rx = w * (0.72 + roll() * 0.18), ry = d * (0.7 + roll() * 0.18);
+      const cx = jitter(w * 0.16), cy = jitter(d * 0.16);
+      const deep = -15 - 3 * Math.floor(roll() * 2);
+      return [{ cx, cy, rx, ry, from: 0, to: deep, ramps: [], round: true, contour: true, contourPhase: roll() * Math.PI * 2 }];
     }
     case "terraces": {
       // Two raised shelves on opposite quadrants; the larger carries a second tier.
@@ -197,16 +212,34 @@ function chamberFeatures(kind: ReliefKind, width: number, depth: number, roll: (
       }));
     }
     case "craters": {
-      // Scattered shallow dips and mounds: one tread each, so they read as
-      // broken ground rather than walls.
-      const count = 5 + Math.floor(roll() * 4);
-      return Array.from({ length: count }, () => {
-        const r = 20 + roll() * 22;
-        return {
-          cx: jitter(w * 1.6), cy: jitter(d * 1.6), rx: r * (0.8 + roll() * 0.4), ry: r,
-          from: 0, to: roll() < 0.55 ? -6 : 6, ramps: [], round: true,
-        };
-      });
+      // 1-2 deep stepped contour-line sinkhole craters flanked by smaller rim dips & mounds.
+      const mainCount = roll() < 0.55 ? 2 : 1;
+      const out: Feature[] = [];
+      for (let i = 0; i < mainCount; i++) {
+        const side = mainCount === 2 ? (i === 0 ? -1 : 1) : 0;
+        const r = mainCount === 2 ? 48 + roll() * 18 : 66 + roll() * 20;
+        out.push({
+          cx: side * w * 0.34 + jitter(w * 0.18),
+          cy: (mainCount === 2 ? -side * d * 0.22 : 0) + jitter(d * 0.22),
+          rx: r * (0.9 + roll() * 0.25),
+          ry: r * (0.9 + roll() * 0.2),
+          from: 0,
+          to: -15 - 3 * Math.floor(roll() * 2),
+          ramps: [],
+          round: true,
+          contour: true,
+          contourPhase: roll() * Math.PI * 2,
+        });
+      }
+      const minorCount = 3 + Math.floor(roll() * 3);
+      for (let i = 0; i < minorCount; i++) {
+        const r = 20 + roll() * 18;
+        out.push({
+          cx: jitter(w * 1.5), cy: jitter(d * 1.5), rx: r * (0.8 + roll() * 0.4), ry: r,
+          from: 0, to: roll() < 0.6 ? -6 : 6, ramps: [], round: true,
+        });
+      }
+      return out;
     }
     case "sanctum": {
       // The boss's arena: an open lane down the middle where it fights, and a

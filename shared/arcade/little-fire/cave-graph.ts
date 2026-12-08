@@ -56,6 +56,8 @@ export interface GraphEdge {
   dir: CardinalDir;
   /** Semantic edge kind from the graph rewriter. */
   kind?: RewriteEdgeKind;
+  /** For `kind === "skybridge"`: room index spanned over orthogonally without touching its lower floor. */
+  over?: number;
   /** True if this edge is gated by `from`'s objective/clear state. */
   gated: boolean;
   /** True if this edge is a secondary loop / shortcut (kept open for flanking). */
@@ -204,6 +206,7 @@ export function planCaveGraph(seed: number): CaveGraph {
         to,
         dir,
         kind: e.kind,
+        over: e.over !== undefined ? idMap.get(e.over) : undefined,
         gated: e.kind === "main" || !!e.lock,
         shortcut: e.kind === "loop",
         lock: e.lock,

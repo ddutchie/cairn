@@ -79,6 +79,19 @@ export interface CaveGate {
   unbarred?: boolean;
 }
 
+/** A high Figure-8 skybridge spanning orthogonally across `overRegion` in `decks` with zero stairs down. */
+export interface CaveSkybridge {
+  fromRegion: number;
+  toRegion: number;
+  overRegion: number;
+  axis: "ew" | "ns";
+  bridgeZ: number;
+  /** World center point on top of the skybridge deck (over `overRegion`). */
+  x: number;
+  y: number;
+  tiles: number[];
+}
+
 /** A deliberate one-way drop ledge from a higher overlook balcony (`fromRegion`) into a lower room (`toRegion`). */
 export interface CaveDrop {
   fromRegion: number;
@@ -171,7 +184,12 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   }
   let dealt = 0;
   let firstCombatSeen = false;
-  const kinds = graph.rooms.map((gr): ChamberKind | null => {
+  const skybridgeOver = new Set<number>();
+  for (const e of graph.edges) {
+    if (e.kind === "skybridge" && e.over !== undefined) skybridgeOver.add(e.over);
+  }
+  const kinds = graph.rooms.map((gr, index): ChamberKind | null => {
+    if (skybridgeOver.has(index) && !gr.sanctuary) return "sunken"; // Deep stepped contour-line crater beneath the skybridge!
     if (gr.forcedRelief) return gr.forcedRelief;
     if (gr.role === "entry" || gr.sanctuary || gr.role === "sanctum") return null;
     if (gr.role === "side_wing") {
@@ -204,6 +222,12 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   roomDirs[0].add("S"); // Entry south throat
   roomDirs[graph.sanctumIndex].add("N"); // Sanctum north chest alcove
   for (const e of graph.edges) {
+    if (e.kind === "skybridge") {
+      // Skybridge connects `from` and `to` orthogonally OVER `e.over`; `e.over` keeps its lower-axis walls!
+      roomDirs[e.from].add(e.dir);
+      roomDirs[e.to].add(OPPOSITE[e.dir]);
+      continue;
+    }
     const ga = graph.rooms[e.from], gb = graph.rooms[e.to];
     const isCardinal = Math.abs(gb.gx - ga.gx) + Math.abs(gb.gy - ga.gy) === 1;
     if (isCardinal) {
@@ -242,7 +266,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   const turnFirst: 1 | -1 = (seed >>> 3) & 1 ? 1 : -1;
   for (let i = graph.rooms.length - 2; i >= 2; i--) {
     const gr = graph.rooms[i];
-    if (gr.role !== "combat" || gr.optional || i === graph.sluiceIndex || gr.forcedRelief === "balconies" || dropEndpoints.has(i)) continue;
+    if (gr.role !== "combat" || gr.optional || i === graph.sluiceIndex || gr.forcedRelief === "balconies" || dropEndpoints.has(i) || skybridgeOver.has(i)) continue;
     // The Great Shaft must be a cut-vertex separating `entry` from `sanctum` across all walkable
     // (non-drop) edges so no loop or branch ever bridges a 66-unit vertical discontinuity.
     const above = new Set<number>([0]);
@@ -262,8 +286,9 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     for (let r = 0; r < graph.rooms.length; r++) {
       if (r !== i && !above.has(r)) below.add(r);
     }
-    // Also skip if a drop edge crosses the shaft cut (would make the drop > 66 units).
+    // Also skip if a drop or skybridge edge crosses the shaft cut (would exceed climbable height delta).
     if (graph.edges.some(e => (e.oneWay || e.kind === "drop") && above.has(e.from) && below.has(e.to))) continue;
+    if (graph.edges.some(e => e.kind === "skybridge" && ((above.has(e.from) && below.has(e.to)) || (below.has(e.from) && above.has(e.to)) || (e.over !== undefined && (above.has(e.from) !== above.has(e.over)))))) continue;
 
     const links: { dir: CardinalDir; isAbove: boolean }[] = [];
     let straight = true;
@@ -307,7 +332,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   // floor with the rest of the room's edge.
   const viaductHost = graph.rooms.find(gr => gr.index >= 2 && gr.index < graph.rooms.length - 1 && !gr.optional
     && !gr.sanctuary && gr.index !== graph.sluiceIndex && gr.index !== shaftIdx
-    && gr.forcedRelief !== "balconies" && !dropEndpoints.has(gr.index));
+    && gr.forcedRelief !== "balconies" && !dropEndpoints.has(gr.index) && !skybridgeOver.has(gr.index));
   if (viaductHost && viaductHost.shape !== "natural" && viaductHost.shape !== "crypt" && viaductHost.shape !== "colonnade") {
     viaductHost.shape = viaductHost.crypt ? "crypt" : "natural";
   }
@@ -675,6 +700,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   // ------------------------------------------------------------------ directional passages
   const edgeTiles: { edge: GraphEdge; tiles: Set<number>; passage: { x: number; y: number }[]; axis: "ns" | "ew" }[] = [];
   const drops: CaveDrop[] = [];
+  const skybridges: CaveSkybridge[] = [];
   const stairBands: { index: number; tiles: Set<number>; passage: { x: number; y: number }[] }[] = [];
   const galleryLinks: ({ x: number; start: { x: number; y: number }; end: { x: number; y: number } } | null)[] = regions.map(() => null);
   const tunnels: ({ x: number; index: number; start: { x: number; y: number }; end: { x: number; y: number }; tiles: number[] } | null)[] = regions.map(() => null);
@@ -702,6 +728,138 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     const tiles = new Set<number>();
     const pts: { x: number; y: number }[] = [];
     const tint = edge.shortcut ? "violet" as const : undefined;
+
+    // True Figure-8 Skybridge Crossing: spans orthogonally OVER `edge.over` at `bridgeZ >= over.level + 27`
+    // in `decks`, with zero stairs connecting the skybridge to `over`'s lower contour-crater floor.
+    if (edge.kind === "skybridge" && edge.over !== undefined) {
+      const overRegion = regions[edge.over];
+      const overRoom = rooms[edge.over];
+      const bridgeZ = Math.round(Math.max(aLevel, bLevel, overRegion.level + 27) / 3) * 3;
+      const bridgeTiles: number[] = [];
+      const stampHigh = (x: number, y: number, z: number) => {
+        const k = caveTileKey(x, y);
+        const existing = floor.get(k);
+        if (existing && z - existing.z >= 12) {
+          decks.set(k, { x, y, z, base: z });
+        } else if (!existing) {
+          floor.set(k, { x, y, z, base: z });
+        }
+        overpassTiles.add(k);
+        tiles.add(k);
+        bridgeTiles.push(k);
+      };
+      if (edge.dir === "E" || edge.dir === "W") {
+        const west = edge.dir === "E" ? a : b;
+        const east = edge.dir === "E" ? b : a;
+        const westRoom = edge.dir === "E" ? aRoom : bRoom;
+        const eastRoom = edge.dir === "E" ? bRoom : aRoom;
+        const westLevel = edge.dir === "E" ? aLevel : bLevel;
+        const eastLevel = edge.dir === "E" ? bLevel : aLevel;
+        const xStart = west.x + westRoom.halfWidthX;
+        const xEnd = east.x - eastRoom.halfWidthX;
+        const cLeft = overRegion.x - overRoom.chamberWidth;
+        const cRight = overRegion.x + overRoom.chamberWidth;
+        const yMid = Math.round(overRegion.origin / CAVE_TILE) * CAVE_TILE;
+        // West approach: ramp westLevel -> bridgeZ and steer west.origin -> yMid
+        const wCols = Math.max(2, Math.round((cLeft - xStart) / CAVE_TILE));
+        let wy = west.origin;
+        for (let col = 0; col < wCols; col++) {
+          const x = xStart + col * CAVE_TILE;
+          const before = wy;
+          if (col === wCols - 1) wy = yMid;
+          else if (col > 0 && wy !== yMid) wy += Math.sign(yMid - wy) * CAVE_TILE;
+          const t = Math.min(1, col / Math.max(1, wCols - 2));
+          const z = westLevel + Math.round((bridgeZ - westLevel) * t / 3) * 3;
+          for (let ly = Math.min(before, wy) - CAVE_TILE; ly < Math.max(before, wy) + 2 * CAVE_TILE; ly += CAVE_TILE) {
+            stampHigh(x, ly, z);
+          }
+          if (col % 6 === 2) lamps.push({ x: x + 6, y: Math.max(before, wy) + 2 * CAVE_TILE - 2, z: z + 15 });
+        }
+        // Skybridge deck straight across `overRegion` at `bridgeZ`
+        for (let x = cLeft; x < cRight; x += CAVE_TILE) {
+          for (const dy of [-CAVE_TILE, 0, CAVE_TILE]) {
+            stampHigh(x, yMid + dy, bridgeZ);
+          }
+          if (Math.round((x - cLeft) / CAVE_TILE) % 7 === 3) {
+            lamps.push({ x: x + 6, y: yMid + 2 * CAVE_TILE - 2, z: bridgeZ + 14 });
+          }
+        }
+        // East departure: ramp bridgeZ -> eastLevel and steer yMid -> east.origin
+        const eCols = Math.max(2, Math.round((xEnd - cRight) / CAVE_TILE));
+        let ey = yMid;
+        for (let col = 0; col <= eCols; col++) {
+          const x = cRight + col * CAVE_TILE;
+          const before = ey;
+          if (col === eCols) ey = east.origin;
+          else if (col > 0 && ey !== east.origin) ey += Math.sign(east.origin - ey) * CAVE_TILE;
+          const t = Math.min(1, col / Math.max(1, eCols - 1));
+          const z = bridgeZ + Math.round((eastLevel - bridgeZ) * t / 3) * 3;
+          for (let ly = Math.min(before, ey) - CAVE_TILE; ly < Math.max(before, ey) + 2 * CAVE_TILE; ly += CAVE_TILE) {
+            stampHigh(x, ly, z);
+          }
+          if (col % 6 === 2) lamps.push({ x: x + 6, y: Math.max(before, ey) + 2 * CAVE_TILE - 2, z: z + 15 });
+        }
+        overRoom.pillars.length = 0;
+        skybridges.push({
+          fromRegion: edge.from, toRegion: edge.to, overRegion: edge.over,
+          axis: "ew", bridgeZ, x: overRegion.x, y: yMid + CAVE_TILE / 2, tiles: bridgeTiles,
+        });
+      } else {
+        const south = edge.dir === "N" ? a : b;
+        const north = edge.dir === "N" ? b : a;
+        const southRoom = edge.dir === "N" ? aRoom : bRoom;
+        const northRoom = edge.dir === "N" ? bRoom : aRoom;
+        const southLevel = edge.dir === "N" ? aLevel : bLevel;
+        const northLevel = edge.dir === "N" ? bLevel : aLevel;
+        const yStart = south.origin + southRoom.halfLength;
+        const yEnd = north.origin - northRoom.halfLength;
+        const cBot = overRegion.origin - overRoom.chamberDepth;
+        const cTop = overRegion.origin + overRoom.chamberDepth;
+        const xMid = Math.round(overRegion.x / CAVE_TILE) * CAVE_TILE;
+        const sRows = Math.max(2, Math.round((cBot - yStart) / CAVE_TILE));
+        let sx = south.x;
+        for (let row = 0; row < sRows; row++) {
+          const y = yStart + row * CAVE_TILE;
+          const before = sx;
+          if (row === sRows - 1) sx = xMid;
+          else if (row > 0 && sx !== xMid) sx += Math.sign(xMid - sx) * CAVE_TILE;
+          const t = Math.min(1, row / Math.max(1, sRows - 2));
+          const z = southLevel + Math.round((bridgeZ - southLevel) * t / 3) * 3;
+          for (let lx = Math.min(before, sx) - CAVE_TILE; lx < Math.max(before, sx) + 2 * CAVE_TILE; lx += CAVE_TILE) {
+            stampHigh(lx, y, z);
+          }
+          if (row % 6 === 2) lamps.push({ x: Math.max(before, sx) + 2 * CAVE_TILE - 2, y: y + 6, z: z + 15 });
+        }
+        for (let y = cBot; y < cTop; y += CAVE_TILE) {
+          for (const dx of [-CAVE_TILE, 0, CAVE_TILE]) {
+            stampHigh(xMid + dx, y, bridgeZ);
+          }
+          if (Math.round((y - cBot) / CAVE_TILE) % 7 === 3) {
+            lamps.push({ x: xMid + 2 * CAVE_TILE - 2, y: y + 6, z: bridgeZ + 14 });
+          }
+        }
+        const nRows = Math.max(2, Math.round((yEnd - cTop) / CAVE_TILE));
+        let nx = xMid;
+        for (let row = 0; row <= nRows; row++) {
+          const y = cTop + row * CAVE_TILE;
+          const before = nx;
+          if (row === nRows) nx = north.x;
+          else if (row > 0 && nx !== north.x) nx += Math.sign(north.x - nx) * CAVE_TILE;
+          const t = Math.min(1, row / Math.max(1, nRows - 1));
+          const z = bridgeZ + Math.round((northLevel - bridgeZ) * t / 3) * 3;
+          for (let lx = Math.min(before, nx) - CAVE_TILE; lx < Math.max(before, nx) + 2 * CAVE_TILE; lx += CAVE_TILE) {
+            stampHigh(lx, y, z);
+          }
+          if (row % 6 === 2) lamps.push({ x: Math.max(before, nx) + 2 * CAVE_TILE - 2, y: y + 6, z: z + 15 });
+        }
+        overRoom.pillars.length = 0;
+        skybridges.push({
+          fromRegion: edge.from, toRegion: edge.to, overRegion: edge.over,
+          axis: "ns", bridgeZ, x: xMid + CAVE_TILE / 2, y: overRegion.origin, tiles: bridgeTiles,
+        });
+      }
+      continue;
+    }
 
     const dgx = gb.gx - ga.gx, dgy = gb.gy - ga.gy;
     const isCardinalAdjacent = Math.abs(dgx) + Math.abs(dgy) === 1;
@@ -1269,6 +1427,46 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
         { x: vx - 3 * CAVE_TILE, y: vy + 3 * CAVE_TILE, r: 4.2, kind: "crystal" },
       ],
     });
+  }
+
+  // Add flanking skylights & submerged crystal glow pools beneath every Figure-8 Skybridge!
+  for (const sb of skybridges) {
+    const overR = regions[sb.overRegion];
+    const ox = Math.round(overR.x / CAVE_TILE) * CAVE_TILE;
+    const oy = Math.round(overR.origin / CAVE_TILE) * CAVE_TILE;
+    const lowerZ = floor.get(caveTileKey(ox, oy))?.z ?? overR.level;
+    const offA = sb.axis === "ew" ? { x: ox, y: oy + 5 * CAVE_TILE } : { x: ox + 5 * CAVE_TILE, y: oy };
+    const offB = sb.axis === "ew" ? { x: ox, y: oy - 5 * CAVE_TILE } : { x: ox - 5 * CAVE_TILE, y: oy };
+    for (const sp of [offA, offB]) {
+      if (!floor.has(caveTileKey(sp.x, sp.y))) continue;
+      skylights.push({
+        x: sp.x, y: sp.y, upperZ: sb.bridgeZ, lowerZ, radius: 34, kind: "viaduct",
+        spires: [],
+      });
+    }
+    // Glowing subterranean crystal pool sitting flush on the flat bottom of the stepped contour crater!
+    let minPitZ = Infinity;
+    for (let dy = -2 * CAVE_TILE; dy <= 2 * CAVE_TILE; dy += CAVE_TILE) {
+      for (let dx = -2 * CAVE_TILE; dx <= 2 * CAVE_TILE; dx += CAVE_TILE) {
+        const c = floor.get(caveTileKey(ox + dx, oy + dy));
+        if (c && c.z < minPitZ) minPitZ = c.z;
+      }
+    }
+    for (let dy = -2 * CAVE_TILE; dy <= 2 * CAVE_TILE; dy += CAVE_TILE) {
+      for (let dx = -2 * CAVE_TILE; dx <= 2 * CAVE_TILE; dx += CAVE_TILE) {
+        const px = ox + dx, py = oy + dy;
+        const c = floor.get(caveTileKey(px, py));
+        if (c && c.z === minPitZ && c.z <= overR.level - 12) {
+          // Match `base` to `z` on the pit floor so cave-chunks draws water flush at `z + 0.2` (never floating at `overR.level - 4`).
+          c.base = c.z;
+          undercroftWater.push({ x: px, y: py });
+        }
+      }
+    }
+    undercroftCrystals.push(
+      { x: ox - 2 * CAVE_TILE, y: oy + 2 * CAVE_TILE, z: lowerZ, scale: 0.95, yaw: 25 },
+      { x: ox + 2 * CAVE_TILE, y: oy - 2 * CAVE_TILE, z: lowerZ, scale: 0.85, yaw: 70 },
+    );
   }
 
   // ------------------------------------------------------------------ The Great Shaft (dressing)
@@ -1997,7 +2195,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   };
 
   for (const edge of graph.edges) {
-    if (edge.oneWay || edge.kind === "drop") continue;
+    if (edge.oneWay || edge.kind === "drop" || edge.kind === "skybridge") continue;
     if (!edge.gated && !edge.lock) continue;
     const fromRegion = regions[edge.from];
     const toRegion = regions[edge.to];
@@ -2060,6 +2258,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     graph,
     edges: graph.edges,
     drops,
+    skybridges,
     sideZones,
     skylights,
     shaft,
