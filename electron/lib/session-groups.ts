@@ -7,13 +7,16 @@
  * re-clustering when most of the group survives too.
  */
 import { randomUUID } from "node:crypto";
+import type Database from "better-sqlite3";
 import { getSessionEmbeddingsForWorkspace } from "../db/embeddings-queries";
 import {
-  getSessionGroupMembers, getSessionGroups, saveSessionGrouping,
+  getSessionGroupMembers, getSessionGroups, getSessionGroupScope, renameSessionGroup, saveSessionGrouping,
   type GroupScope, type SessionGroupMemberRow, type SessionGroupRow,
 } from "../db/session-group-queries";
 import type { SessionGroupsResult } from "../../shared/agent/session-wire";
-import { centerVectors, centroidOf, clusterVectors, dot, nameGroups, normalize, sessionVector } from "./session-cluster";
+import { createKeyedQueue } from "../../shared/async/keyed-queue";
+import { dotNormalized as dot, normalize } from "../../shared/embeddings/vector";
+import { centerVectors, centroidOf, clusterVectors, nameGroups, sessionVector } from "./session-cluster";
 import { exchangesOf, indexSessions, readSession, type SessionIndexDeps } from "../agent/index";
 
 /** Fewer embedded conversations than this and the project is not grouped: a short list needs no topics. */
@@ -33,19 +36,37 @@ export interface GroupSessionsRequest {
   regroup?: boolean;
 }
 
-const locks = new Map<string, Promise<unknown>>();
-function serial<T>(key: string, run: () => Promise<T>): Promise<T> {
-  const next = (locks.get(key) ?? Promise.resolve()).catch(() => undefined).then(run);
-  locks.set(key, next);
-  return next.finally(() => { if (locks.get(key) === next) locks.delete(key); });
-}
+/** One grouping or rename at a time per scope: a save rewrites every group row of its scope. */
+const serial = createKeyedQueue();
+const scopeKey = (s: GroupScope) => `${s.workspaceId}:${s.projectId}:${s.model}`;
 
 export function groupSessions(d: SessionIndexDeps, req: GroupSessionsRequest, budget = INDEX_BUDGET): Promise<SessionGroupsResult> {
   const scope: GroupScope = { workspaceId: req.workspaceId, projectId: req.projectId ?? "", model: d.model };
-  return serial(`${scope.workspaceId}:${scope.projectId}:${scope.model}`, async () => {
+  return serial(scopeKey(scope), async () => {
     const ids = req.sessions.map((s) => s.id);
-    const { remaining } = await indexSessions(d, ids, budget);
-    return regroupScope(d, scope, req, remaining);
+    // Group with the vectors already stored even when embedding fails (runtime down, model missing).
+    let remaining = 0;
+    let indexingError: string | undefined;
+    try {
+      ({ remaining } = await indexSessions(d, ids, budget));
+    } catch (err) {
+      indexingError = err instanceof Error ? err.message : String(err);
+      console.warn("[session-groups] indexing skipped:", indexingError);
+    }
+    const result = await regroupScope(d, scope, req, remaining);
+    return indexingError && result.enabled ? { ...result, indexingError } : result;
+  });
+}
+
+/**
+ * Name a group (an empty name hands it back to automatic naming). Queued behind any grouping of the
+ * same scope, so a grouping call already running cannot save over the new name.
+ */
+export function renameGroup(db: Database.Database, groupId: string, name: string): Promise<void> {
+  const scope = getSessionGroupScope(db, groupId);
+  if (!scope) return Promise.reject(new Error("That group no longer exists."));
+  return serial(scopeKey(scope), async () => {
+    if (!renameSessionGroup(db, groupId, name)) throw new Error("That group no longer exists.");
   });
 }
 
@@ -78,25 +99,29 @@ async function regroupScope(d: SessionIndexDeps, scope: GroupScope, req: GroupSe
   if (req.regroup || neverClustered) {
     ({ groups } = recluster(vecIds, vecs, stored, memberOf));
   } else {
-    // Newcomers join the nearest group they sit close enough to. Centroids are taken afresh: the
-    // centring mean has moved since they were stored.
+    // Newcomers, and conversations still in "Other", join the nearest group they sit close enough
+    // to. Centroids are taken afresh: the centring mean has moved since they were stored.
     const membersByGroup = byGroup(memberOf);
     const floors = new Map<string, number>();
+    const centroids = new Map<string, Float32Array>();
     for (const g of groups) {
       const ms = membersByGroup.get(g.id) ?? [];
       if (ms.length) g.centroid = Array.from(centroidOf(ms.map((id) => vecs.get(id)!)));
+      centroids.set(g.id, Float32Array.from(g.centroid));
       floors.set(g.id, Math.max(ASSIGN_FLOOR, loosestLeaveOneOut(ms.map((id) => vecs.get(id)!)) - ASSIGN_SLACK));
     }
     for (const id of vecIds) {
-      if (memberOf.has(id)) continue;
+      const cur = memberOf.get(id);
+      if (cur?.groupId) continue;
       const v = vecs.get(id)!;
       let best: { id: string; sim: number } | undefined;
       for (const g of groups) {
-        const sim = dot(v, g.centroid);
+        const sim = dot(v, centroids.get(g.id)!);
         const floor = floors.get(g.id) ?? 1;
         if (sim >= floor && (!best || sim > best.sim)) best = { id: g.id, sim };
       }
-      memberOf.set(id, { sessionId: id, groupId: best?.id ?? null, pending: !best });
+      // A newcomer that fits nowhere counts toward the next regroup; one already in "Other" keeps its flag.
+      memberOf.set(id, { sessionId: id, groupId: best?.id ?? null, pending: best ? false : cur ? cur.pending : true });
     }
     const pending = [...memberOf.values()].filter((m) => m.pending).length;
     if (pending >= Math.max(6, Math.ceil(vecIds.length * 0.25))) ({ groups } = recluster(vecIds, vecs, stored, memberOf));
@@ -114,15 +139,17 @@ async function regroupScope(d: SessionIndexDeps, scope: GroupScope, req: GroupSe
   // Name the groups that have no name yet (new, or handed back to automatic naming).
   const unnamed = groups.filter((g) => g.nameSource === "auto" && !g.name);
   if (unnamed.length) {
-    // Titles alone are thin (many chats keep a blank or first-line title), so each session reads as
-    // its title plus its opening message.
+    // Titles alone are thin (many chats keep a blank or first-line title), so a member of a group
+    // being named reads as its title plus its opening message. Only those logs are read.
     const docs = new Map<string, string>();
-    await Promise.all(vecIds.map(async (id) => docs.set(id, `${titles.get(id) ?? ""} ${await openingMessage(d.root, id)}`.trim())));
+    const toRead = unnamed.flatMap((g) => membersByGroup.get(g.id) ?? []);
+    await Promise.all(toRead.map(async (id) => docs.set(id, `${titles.get(id) ?? ""} ${await openingMessage(d.root, id)}`.trim())));
     const names = nameGroups(unnamed.map((g) => {
       const ms = membersByGroup.get(g.id) ?? [];
-      const central = ms.reduce((a, b) => (dot(vecs.get(b)!, g.centroid) > dot(vecs.get(a)!, g.centroid) ? b : a), ms[0]);
+      const c = Float32Array.from(g.centroid);
+      const central = ms.reduce((a, b) => (dot(vecs.get(b)!, c) > dot(vecs.get(a)!, c) ? b : a), ms[0]);
       return { titles: ms.map((id) => docs.get(id) ?? ""), centralTitle: titles.get(central) || docs.get(central) || "" };
-    }), [...docs.values()]);
+    }), vecIds.map((id) => docs.get(id) ?? titles.get(id) ?? ""), groups.filter((g) => g.name).map((g) => g.name));
     unnamed.forEach((g, i) => { g.name = names[i]; });
   }
 
@@ -196,6 +223,19 @@ function recluster(
     if (takenK.has(p.k) || takenG.has(p.g.id)) continue;
     takenK.add(p.k); takenG.add(p.g.id);
     matched.set(p.k, p.g);
+  }
+  // A name the user chose is kept whenever any of its group survives: it goes to the cluster holding
+  // most of its old members, unless that cluster already carries another user-named group.
+  for (const g of stored) {
+    if (g.nameSource !== "user" || takenG.has(g.id)) continue;
+    const om = new Set(oldMembers.get(g.id) ?? []);
+    let best: { k: number; overlap: number } | undefined;
+    clusters.forEach((cl, k) => {
+      if (matched.get(k)?.nameSource === "user") return;
+      const overlap = cl.filter((i) => om.has(vecIds[i])).length;
+      if (overlap > 0 && (!best || overlap > best.overlap)) best = { k, overlap };
+    });
+    if (best) { matched.set(best.k, g); takenG.add(g.id); }
   }
   for (const id of vecIds) memberOf.set(id, { sessionId: id, groupId: null, pending: false });
   const groups = clusters.map((cl, k) => {

@@ -74,8 +74,9 @@ export function registerSessionHandlers(ctx: DbContext): void {
     const { groupSessions } = await import("../lib/session-groups");
     return groupSessions(deps, { ...req, sessions });
   }));
-  registerContractHandle("session:groups:rename", (_e, { groupId, name }) => handle(() => {
-    if (!q.renameSessionGroup(ctx.db, groupId, name.slice(0, 80))) throw new Error("That group no longer exists.");
+  registerContractHandle("session:groups:rename", (_e, { groupId, name }) => handle(async () => {
+    const { renameGroup } = await import("../lib/session-groups");
+    await renameGroup(ctx.db, groupId, name.slice(0, 80));
   }));
 
   registerContractHandle("db:session:todos", (_e, { sessionId }) => handle(() => q.getSessionTodos(ctx.db, sessionId)));

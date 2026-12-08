@@ -32,6 +32,12 @@ export function getSessionGroupMembers(db: Database.Database, s: GroupScope): Se
   return rows.map((r) => ({ sessionId: r.session_id, groupId: r.group_id, pending: r.pending === 1 }));
 }
 
+/** The scope a group belongs to, or undefined when it is gone. */
+export function getSessionGroupScope(db: Database.Database, groupId: string): GroupScope | undefined {
+  const r = db.prepare("SELECT workspace_id, project_id, model FROM session_groups WHERE id = ?").get(groupId) as { workspace_id: string; project_id: string; model: string } | undefined;
+  return r ? { workspaceId: r.workspace_id, projectId: r.project_id, model: r.model } : undefined;
+}
+
 /** Replace a scope's groups and members in one transaction. */
 export function saveSessionGrouping(
   db: Database.Database,

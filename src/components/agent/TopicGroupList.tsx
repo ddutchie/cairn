@@ -55,10 +55,12 @@ export function TopicGroupList({ state, sessions, activeId, isRunning, onSelect,
 
   const note = state.status === "error" ? `Couldn't group: ${state.message}`
     : state.status !== "ready" ? "Grouping conversations…"
-      : !state.result.enabled ? "Turn on embeddings in Settings to group conversations by topic."
-        : state.indexing ? `Indexing conversations (${state.result.remaining} exchanges left)…`
-          : state.result.tooFew ? "Topics appear once a project has 8 indexed conversations."
-            : null;
+      : state.notice ? state.notice
+        : !state.result.enabled ? "Turn on embeddings in Settings to group conversations by topic."
+          : state.result.indexingError ? `Indexing paused: ${state.result.indexingError}`
+            : state.indexing ? `Indexing conversations (${state.result.remaining} exchanges left)…`
+              : state.result.tooFew ? "Topics appear once a project has 8 indexed conversations."
+                : null;
 
   // Tab enters on the selected row, else the first visible one.
   const visible = sections.flatMap((s) => (collapsed.has(s.id) ? [] : s.sessions));

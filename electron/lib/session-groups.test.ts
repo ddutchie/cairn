@@ -6,8 +6,9 @@ import path from "node:path";
 import { applySchema } from "../db/schema";
 import { renameSessionGroup } from "../db/session-group-queries";
 import { openSession, type EmbedFn } from "../agent/index";
-import { centerVectors, clusterVectors, cut, dendrogram, nameGroups, normalize, sessionVector } from "./session-cluster";
-import { groupSessions } from "./session-groups";
+import { normalize } from "../../shared/embeddings/vector";
+import { centerVectors, clusterVectors, cut, dendrogram, nameGroups, sessionVector } from "./session-cluster";
+import { groupSessions, renameGroup } from "./session-groups";
 
 /** Topic vectors: a shared component (every conversation looks alike) plus a topic axis and noise. */
 function topicVec(topic: number, seed: number, dim = 32): Float32Array {
@@ -51,6 +52,11 @@ describe("session clustering", () => {
     expect(names[0].toLowerCase()).toMatch(/login|token/);
     expect(names[1].toLowerCase()).toMatch(/roadmap/);
     expect(new Set(names).size).toBe(2);
+  });
+
+  it("does not hand out a name another group already holds", () => {
+    const [name] = nameGroups([{ titles: ["Roadmap review", "Roadmap draft"], centralTitle: "Roadmap review" }], ["Roadmap review", "Roadmap draft"], ["Roadmap, draft"]);
+    expect(name.toLowerCase()).not.toBe("roadmap, draft");
   });
 });
 
@@ -110,6 +116,90 @@ describe("groupSessions", () => {
       if (!fourth.enabled) throw new Error("expected enabled");
       expect(fourth.groups.find((g) => g.id === exportGroup.id)).toMatchObject({ userNamed: false });
       expect(fourth.groups.find((g) => g.id === exportGroup.id)!.name.toLowerCase()).toContain("export");
+    } finally {
+      db.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  async function grouped(d: Parameters<typeof groupSessions>[0], sessions: Array<{ id: string; title: string }>, regroup = false) {
+    const res = await groupSessions(d, { workspaceId: "ws", projectId: "p", sessions, regroup });
+    if (!res.enabled) throw new Error("expected enabled");
+    return res;
+  }
+
+  it("queues a rename behind a grouping call already running, so the save does not undo it", async () => {
+    const { root, db, d, sessions, add } = await setup();
+    try {
+      let n = 0;
+      for (const t of ["export", "garden", "roadmap"]) for (let i = 0; i < 3; i++) await add(`chat-${t}-${i}`, t, n++);
+      const first = await grouped(d, sessions);
+      const target = first.groups[0];
+      // A newcomer whose embedding is slow keeps the next call busy while the rename arrives.
+      await add("chat-export-9", "export", n++);
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      const slow = { ...d, embed: (async (t, task, m) => { await gate; return d.embed(t, task, m); }) as EmbedFn };
+      const running = grouped(slow, sessions);
+      const renaming = renameGroup(db, target.id, "Picked by hand");
+      release();
+      await Promise.all([running, renaming]);
+      const after = await grouped(d, sessions);
+      expect(after.groups.find((g) => g.id === target.id)).toMatchObject({ name: "Picked by hand", userNamed: true });
+      await expect(renameGroup(db, "no-such-group", "x")).rejects.toThrow("no longer exists");
+    } finally {
+      db.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("groups with the stored vectors when embedding fails, and says so", async () => {
+    const { root, db, d, sessions, add } = await setup();
+    try {
+      let n = 0;
+      for (const t of ["export", "garden", "roadmap"]) for (let i = 0; i < 3; i++) await add(`chat-${t}-${i}`, t, n++);
+      await grouped(d, sessions);
+      await add("chat-export-9", "export", n++);
+      const broken = { ...d, embed: (async () => { throw new Error("runtime down"); }) as EmbedFn };
+      const res = await grouped(broken, sessions);
+      expect(res.groups).toHaveLength(3);
+      expect(res.indexingError).toBe("runtime down");
+    } finally {
+      db.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("offers conversations in Other to the groups again", async () => {
+    const { root, db, d, sessions, add } = await setup();
+    try {
+      let n = 0;
+      for (const t of ["export", "garden", "roadmap"]) for (let i = 0; i < 3; i++) await add(`chat-${t}-${i}`, t, n++);
+      const first = await grouped(d, sessions);
+      const home = first.groups.find((g) => g.sessionIds.includes("chat-export-0"))!;
+      // Put one conversation under Other, as an earlier clustering might have.
+      db.prepare("UPDATE session_group_members SET group_id = NULL, pending = 0 WHERE session_id = 'chat-export-0'").run();
+      const after = await grouped(d, sessions);
+      expect(after.groups.find((g) => g.id === home.id)!.sessionIds).toContain("chat-export-0");
+    } finally {
+      db.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a user's group name when a regroup splits the group", async () => {
+    const { root, db, d, sessions, add } = await setup();
+    try {
+      let n = 0;
+      for (const t of ["export", "garden", "roadmap"]) for (let i = 0; i < 3; i++) await add(`chat-${t}-${i}`, t, n++);
+      const first = await grouped(d, sessions);
+      const g = first.groups[0];
+      await renameGroup(db, g.id, "Mixed bag");
+      // Make that group one conversation from each topic, so no new cluster holds half of it.
+      db.prepare("UPDATE session_group_members SET group_id = NULL WHERE group_id = ?").run(g.id);
+      db.prepare("UPDATE session_group_members SET group_id = ? WHERE session_id IN ('chat-export-0', 'chat-garden-0', 'chat-roadmap-0')").run(g.id);
+      const after = await grouped(d, sessions, true);
+      expect(after.groups.filter((x) => x.name === "Mixed bag" && x.userNamed)).toHaveLength(1);
     } finally {
       db.close();
       await rm(root, { recursive: true, force: true });

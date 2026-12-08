@@ -1,3 +1,5 @@
+import { dotNormalized, normalize } from "../../shared/embeddings/vector";
+
 /**
  * Pure clustering and naming for conversation topic groups. No I/O: the
  * orchestration (index, load, store) lives in session-groups.ts.
@@ -20,21 +22,6 @@ export function sessionVector(chunks: Array<{ idx: number; vector: number[] }>):
     for (let d = 0; d < dim && d < c.vector.length; d++) out[d] += w * c.vector[d];
   });
   return normalize(out);
-}
-
-export function normalize(v: Float32Array): Float32Array {
-  let n = 0;
-  for (let i = 0; i < v.length; i++) n += v[i] * v[i];
-  n = Math.sqrt(n) || 1;
-  for (let i = 0; i < v.length; i++) v[i] /= n;
-  return v;
-}
-
-export function dot(a: ArrayLike<number>, b: ArrayLike<number>): number {
-  let s = 0;
-  const n = Math.min(a.length, b.length);
-  for (let i = 0; i < n; i++) s += a[i] * b[i];
-  return s;
 }
 
 /**
@@ -62,7 +49,7 @@ export function dendrogram(vectors: Float32Array[]): Merge[] {
   const n = vectors.length;
   if (n < 2) return [];
   const S = new Float64Array(n * n);
-  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) { const s = dot(vectors[i], vectors[j]); S[i * n + j] = s; S[j * n + i] = s; }
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) { const s = dotNormalized(vectors[i], vectors[j]); S[i * n + j] = s; S[j * n + i] = s; }
   const size = new Int32Array(n).fill(1);
   const alive = new Uint8Array(n).fill(1);
   let left = n;
@@ -159,13 +146,15 @@ export function titleTokens(title: string): string[] {
 
 /**
  * A short name per group from the words its members' titles share, weighted against how common
- * each word is across the whole project. Falls back to the most central member's title.
+ * each word is across the whole project. Falls back to the most central member's title. Names in
+ * `taken` (held by other groups) are avoided.
  */
-export function nameGroups(groups: Array<{ titles: string[]; centralTitle: string }>, allTitles: string[]): string[] {
+export function nameGroups(groups: Array<{ titles: string[]; centralTitle: string }>, allTitles: string[], taken: string[] = []): string[] {
   const df = new Map<string, number>();
   for (const t of allTitles) for (const w of titleTokens(t)) df.set(w, (df.get(w) ?? 0) + 1);
   const N = Math.max(1, allTitles.length);
-  const used = new Set<string>();
+  // Names other groups already hold (a user's included) are not handed out again.
+  const used = new Set(taken.map((t) => t.toLowerCase()));
   return groups.map((g) => {
     const tf = new Map<string, number>();
     for (const t of g.titles) for (const w of titleTokens(t)) tf.set(w, (tf.get(w) ?? 0) + 1);
