@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { findProjectNameClash, toSlug } from "./naming";
+import { editedProjectName, findProjectNameClash, toSlug } from "./naming";
 
 const projects = [
   { id: "a", name: "Alpha" },
@@ -18,5 +18,20 @@ describe("findProjectNameClash", () => {
   it("keeps toSlug's behaviour", () => {
     expect(toSlug("..")).toBe("Untitled");
     expect(toSlug(" a/b ")).toBe("ab");
+  });
+});
+
+describe("editedProjectName", () => {
+  it("leaves an untouched name alone, even when the stored name has surrounding spaces", () => {
+    expect(editedProjectName("Alpha", " Alpha ", " Alpha ")).toBeUndefined();
+  });
+  it("doesn't undo a rename made elsewhere while the dialog was open", () => {
+    expect(editedProjectName(" Alpha ", " Alpha ", "Renamed")).toBeUndefined();
+  });
+  it("sends a name the user changed, trimmed", () => {
+    expect(editedProjectName("  Gamma ", "Alpha", "Alpha")).toBe("Gamma");
+  });
+  it("ignores an empty name", () => {
+    expect(editedProjectName("   ", "Alpha", "Alpha")).toBeUndefined();
   });
 });

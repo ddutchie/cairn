@@ -6,7 +6,7 @@
 // directory, a shortcut to manage tools & connectors (Settings → Tools), and
 // archive / delete.
 
-import { findProjectNameClash } from "@cairn/shared/projects/naming";
+import { editedProjectName, findProjectNameClash } from "@cairn/shared/projects/naming";
 import React, { useState, useEffect, useRef } from "react";
 import { Settings2, Check, FolderOpen, Wrench } from "lucide-react";
 import { useCairnStore } from "@/store";
@@ -71,16 +71,15 @@ export function ProjectSettingsButton({ project }: { project: Project }) {
     }
   }
 
-  const nameDraft = editName.trim();
-  const nameChanged = !!nameDraft && nameDraft !== openedName;
-  const nameClash = nameChanged && nameDraft !== project.name
-    ? findProjectNameClash(nameDraft, project.id, projects.filter((p) => p.workspaceId === project.workspaceId))
+  const newName = editedProjectName(editName, openedName, project.name);
+  const nameClash = newName
+    ? findProjectNameClash(newName, project.id, projects.filter((p) => p.workspaceId === project.workspaceId))
     : undefined;
 
   function handleSave() {
     if (nameClash) return;
     updateProject(project.id, {
-      ...(nameChanged && nameDraft !== project.name ? { name: nameDraft } : {}),
+      ...(newName ? { name: newName } : {}),
       icon: editIcon.trim() || undefined,
       description: editDesc.trim() || undefined,
       status: editStatus || undefined,

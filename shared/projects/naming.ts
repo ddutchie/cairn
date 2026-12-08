@@ -25,3 +25,15 @@ export function findProjectNameClash<P extends { id: string; name: string }>(
   const key = toSlug(name).toLowerCase();
   return others.find((p) => p.id !== selfId && toSlug(p.name).toLowerCase() === key);
 }
+
+/**
+ * The name a project-settings save should send, or undefined to leave the name
+ * alone. Only a name the user changed from the one the dialog opened with is
+ * sent (ignoring surrounding spaces, which stored names can carry), so a rename
+ * made elsewhere while the dialog was open is not undone.
+ */
+export function editedProjectName(draft: string, openedName: string, currentName: string): string | undefined {
+  const next = draft.trim();
+  if (!next || next === openedName.trim() || next === currentName.trim()) return undefined;
+  return next;
+}
