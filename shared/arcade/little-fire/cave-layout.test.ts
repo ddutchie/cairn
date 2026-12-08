@@ -505,7 +505,15 @@ describe("cavern layout", () => {
     expect(barred).toBeDefined();
     expect(barred!.lever).toBeDefined();
     expect(sim.isCaveGateOpen(barred!)).toBe(false);
-    Object.assign(sim.hero, { x: barred!.lever!.x, y: barred!.lever!.y, z: barred!.lever!.z });
+    // Approaching from the near (`fromRegion`) side shows BARRED and cannot unbar.
+    const nearDx = barred!.dir === "E" ? -16 : barred!.dir === "W" ? 16 : 0;
+    const nearDy = barred!.dir === "N" ? -16 : barred!.dir === "S" ? 16 : 0;
+    Object.assign(sim.hero, { x: barred!.x + nearDx, y: barred!.y + nearDy, z: barred!.z });
+    expect(sim.nearbyBarredGate).toBe(barred);
+    expect(sim.nearbyGateLever).toBeNull();
+    // Approaching from the far (`toRegion`) side directly at the gate offers UNBAR GATE and opens it!
+    Object.assign(sim.hero, { x: barred!.x - nearDx, y: barred!.y - nearDy, z: barred!.z });
+    expect(sim.nearbyBarredGate).toBeNull();
     expect(sim.nearbyGateLever).toBe(barred);
     expect(sim.performAction()).toBe(true);
     expect(sim.isCaveGateOpen(barred!)).toBe(true);
@@ -546,6 +554,13 @@ describe("cavern layout", () => {
       expect(validateRewriteGraph(g!), `seed ${seed}`).toEqual([]);
       for (const e of g!.edges) {
         if (e.kind === "drop") expect(reach(g!, e.b, false).has(0), `seed ${seed} drop ${e.a}->${e.b}`).toBe(true);
+      }
+      // A room with a wardstone must never also have a key-locked or far-barred outgoing gate.
+      const cave = buildCave(seed);
+      for (const [idx, ward] of cave.wards.entries()) {
+        if (!ward) continue;
+        const lockedOut = cave.gates.filter(gt => gt.regionIndex === idx && (gt.lock || gt.openFromFar));
+        expect(lockedOut, `seed ${seed} room ${idx} wardstone + lock conflict`).toEqual([]);
       }
     }
   });

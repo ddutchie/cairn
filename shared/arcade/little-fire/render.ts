@@ -7,6 +7,8 @@ import type { FrameCtx } from "./passes/frame";
 import { PASSES } from "./passes/index";
 import type { CaveBossAttack } from "./cave-boss";
 import { CaveChunkCache } from "./cave-chunks";
+import { caveTileKey } from "./cave";
+import { caveSurfaceAt } from "./cave-nav";
 import { drawDebugOverlays, recordDebugLights } from "./passes/hud/debug";
 /**
  * A Little Fire — 3D renderer.
@@ -715,7 +717,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
    */
   pickWorld(sx: number, sy: number): { x: number; y: number } | null {
     const cam = this.lastCam ?? this.buildCam();
-    const hit = raycastHeightfield(cam, sx, sy, this.W, this.H, (x, y) => this.sim.surfaceZ(x, y), { start: 20, maxDist: this.sim.cave ? 600 : 420, step: 10, refine: 4 });
+    const room = this.sim.caveRoom;
+    // Off-floor rock must return a deep sentinel (-9999), not 0: at deep cavern levels (z = -48..-126),
+    // a z=0 rock plane sits far above the floor and intercepts click rays before they reach pots/tiles.
+    const heightAt = room
+      ? (x: number, y: number) => caveSurfaceAt(room.floor, room.decks, caveTileKey(x, y), this.sim.hero.z)?.z ?? -9999
+      : (x: number, y: number) => this.sim.surfaceZ(x, y);
+    const hit = raycastHeightfield(cam, sx, sy, this.W, this.H, heightAt, { start: 20, maxDist: this.sim.cave ? 600 : 420, step: 10, refine: 4 });
     return hit && this.sim.cave ? { x: hit.x, y: hit.y } : hit ? { x: clamp(hit.x, -WORLD_R, WORLD_R), y: clamp(hit.y, -WORLD_R, WORLD_R) } : null;
   }
 

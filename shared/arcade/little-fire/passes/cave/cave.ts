@@ -663,13 +663,31 @@ export function drawCave(f: CaveFrame): void {
         fb.drawBox(cam, gate.x + gap, gate.y, g - 3, gate.x + gap + 2, gate.y + 6, g + 28, wr, wg, wb);
         fb.drawBox(cam, gate.x - gap, gate.y, g + 24, gate.x + gap, gate.y + 6, g + 30, wr, wg, wb);
       }
-      if (!unlocked) fb.drawBox(cam, gate.x - gap, gate.y, g, gate.x + gap, gate.y + 4, g + 24, wr - 15, wg - 15, wb - 15);
+      if (!unlocked) {
+        fb.drawBox(cam, gate.x - gap, gate.y, g, gate.x + gap, gate.y + 4, g + 24, wr - 15, wg - 15, wb - 15);
+        if (gate.openFromFar && !gate.unbarred) {
+          fb.drawBox(cam, gate.x - gap + 2, gate.y - 0.8, g + 10, gate.x + gap - 2, gate.y + 4.8, g + 13.5, 165, 58, 66);
+        } else if (gate.lock && !s.hasCaveKey(gate.lock)) {
+          fb.glowPaint = 180;
+          fb.drawBox(cam, gate.x - 4, gate.y - 1, g + 9, gate.x + 4, gate.y + 5, g + 17, 255, 211, 107, true, 0.8);
+          fb.glowPaint = 0;
+        }
+      }
     } else {
       // East-West doorway ("ns" barrier line): stone jambs north & south, lintel overhead, and barrier slab when locked.
       fb.drawBox(cam, gate.x, gate.y - gap - 2, g - 3, gate.x + 6, gate.y - gap, g + 28, wr, wg, wb);
       fb.drawBox(cam, gate.x, gate.y + gap, g - 3, gate.x + 6, gate.y + gap + 2, g + 28, wr, wg, wb);
       fb.drawBox(cam, gate.x, gate.y - gap, g + 24, gate.x + 6, gate.y + gap, g + 30, wr, wg, wb);
-      if (!unlocked) fb.drawBox(cam, gate.x, gate.y - gap, g, gate.x + 4, gate.y + gap, g + 24, wr - 15, wg - 15, wb - 15);
+      if (!unlocked) {
+        fb.drawBox(cam, gate.x, gate.y - gap, g, gate.x + 4, gate.y + gap, g + 24, wr - 15, wg - 15, wb - 15);
+        if (gate.openFromFar && !gate.unbarred) {
+          fb.drawBox(cam, gate.x - 0.8, gate.y - gap + 2, g + 10, gate.x + 4.8, gate.y + gap - 2, g + 13.5, 165, 58, 66);
+        } else if (gate.lock && !s.hasCaveKey(gate.lock)) {
+          fb.glowPaint = 180;
+          fb.drawBox(cam, gate.x - 1, gate.y - 4, g + 9, gate.x + 5, gate.y + 4, g + 17, 255, 211, 107, true, 0.8);
+          fb.glowPaint = 0;
+        }
+      }
     }
   }
   const open = s.cavePathOpen;
@@ -839,15 +857,20 @@ export function drawCave(f: CaveFrame): void {
   };
   const nextEdge = cave.edges.find(e => e.from === cave.index && !e.shortcut);
   const nextDir = nextEdge ? ` (${nextEdge.dir})` : "";
+  const lockedMainGate = cave.gates.find(g => g.regionIndex === cave.index && g.lock && !g.openFromFar && !s.hasCaveKey(g.lock));
+  const barredExitHere = cave.gates.find(g => g.toRegion === cave.index && g.openFromFar && !g.unbarred);
+  const keyRoom = lockedMainGate?.lock ? cave.regions.find(r => r.keyId === lockedMainGate.lock) : undefined;
   const objective = cave.cleared && cave.index === sluice.index
     ? (open ? `CROSS THE STEPS${nextDir}` : `DRAIN THE FLOODED PASSAGE (${dirLabel(sluice.x, sluice.y)})`)
     : chestAhead ? "CHEST AHEAD"
+    : open && barredExitHere ? `UNBAR THE GATE (${dirLabel(barredExitHere.x, barredExitHere.y)})`
+    : open && lockedMainGate ? `GATE SEALED · FIND KEY${keyRoom ? ` (${dirLabel(keyRoom.x, keyRoom.origin)})` : ""}`
     : open ? `PATH OPEN${nextDir}` : cave.cleared && ward
     ? `FIND WARDSTONE (${dirLabel(ward.x, ward.y)})`
     : curRegion.objective === "keybearer" ? "SLAY THE KEYBEARER"
     : curRegion.objective === "anchor" ? "SHATTER THE BURROW"
     : "CLEAR THE ENCOUNTER";
-  f.text(objective, lx, top + 10, chestAhead ? "#ffd58c" : open ? "#8dff9a" : "#fff2a0");
+  f.text(objective, lx, top + 10, chestAhead || (open && (lockedMainGate || barredExitHere)) ? "#ffd58c" : open ? "#8dff9a" : "#fff2a0");
 
   for (let i = 0; i < cave.rooms.length; i++) {
     const x = lx + Math.round(i * (rx - lx) / cave.rooms.length);
@@ -891,6 +914,10 @@ export function drawCave(f: CaveFrame): void {
     } else if (s.nearbyBarredGate) {
       f.bevelButton(s.feedButtonRect(), "BARRED FROM OTHER SIDE", {
         shape: "chamfer", bg: "#3a252a", accent: "#d97a86", fg: "#f4d4d8", depth: 2,
+      });
+    } else if (s.nearbyKeyLockedGate) {
+      f.bevelButton(s.feedButtonRect(), "SEALED · KEY REQUIRED", {
+        shape: "chamfer", bg: "#4a3c1c", accent: "#ffd36b", fg: "#fff2a0", depth: 2,
       });
     }
   }

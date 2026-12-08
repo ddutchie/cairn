@@ -1874,6 +1874,7 @@ export class LittleFireSim implements RendererPort {
   get nearbyCrackedWall() { return this.caveMode.nearbyCrackedWall; }
   get nearbyGateLever() { return this.caveMode.nearbyGateLever; }
   get nearbyBarredGate() { return this.caveMode.nearbyBarredGate; }
+  get nearbyKeyLockedGate() { return this.caveMode.nearbyKeyLockedGate; }
   get nearbyCaveDrop() { return this.caveMode.nearbyCaveDrop; }
   hasCaveKey(keyId: string): boolean { return this.caveMode.collectedKeys.has(keyId); }
   discoverCave(...args: Parameters<CaveMode["discoverCave"]>) { return this.caveMode.discoverCave(...args); }
@@ -2793,14 +2794,17 @@ export class LittleFireSim implements RendererPort {
       this.performAction(foe.x, foe.y);
     } else if (this.canDrainCaveLake && Math.hypot(this.cave!.sluice.x - w.x, this.cave!.sluice.y - w.y) < 18) {
       this.performAction(this.cave!.sluice.x, this.cave!.sluice.y);
-    } else if (this.nearbyGateLever?.lever && Math.hypot(this.nearbyGateLever.lever.x - w.x, this.nearbyGateLever.lever.y - w.y) < 20) {
+    } else if (this.nearbyGateLever && (
+      (this.nearbyGateLever.lever && Math.hypot(this.nearbyGateLever.lever.x - w.x, this.nearbyGateLever.lever.y - w.y) < 22)
+      || Math.hypot(this.nearbyGateLever.x - w.x, this.nearbyGateLever.y - w.y) < 26
+    )) {
       this.caveMode.pullGateLever(this.nearbyGateLever);
     } else if (this.nearbyCaveDrop && Math.hypot(this.nearbyCaveDrop.lipX - w.x, this.nearbyCaveDrop.lipY - w.y) < 22) {
       this.caveMode.performCaveDrop(this.nearbyCaveDrop);
     } else if (this.nearbyCrackedWall && Math.hypot(this.nearbyCrackedWall.x - w.x, this.nearbyCrackedWall.y - w.y) < 16) {
       this.performAction(this.nearbyCrackedWall.x, this.nearbyCrackedWall.y);
     } else {
-      const pot = this.caveRoom?.pots.find(p => !p.broken && Math.hypot(p.x - w.x, p.y - w.y) < 12 &&
+      const pot = this.caveRoom?.pots.find(p => !p.broken && Math.hypot(p.x - w.x, p.y - w.y) < 16 &&
         Math.hypot(p.x - this.hero.x, p.y - this.hero.y) <= this.heroAttackRange && this.hasClearAttackLine(p.x, p.y));
       if (pot) this.performAction(pot.x, pot.y);
       else if (this.canWalkTo(w.x, w.y)) this.moveTarget = w;
