@@ -2127,6 +2127,8 @@ export class LittleFireSim implements RendererPort {
     return this.cutawaySystem.start(kind, x, y, z, details);
   }
   get cutawayBlend(): number { return this.cutawaySystem.blend; }
+  /** Who waits at the end of today's cavern: its family (Ash, Rime, Hollow), colour, and whether it is the guardian. */
+  get caveBossAhead() { return this.caveMode.caveBossAhead; }
   meteorFall(): { x: number; y: number; z: number; u: number } | null { return this.cutawaySystem.meteorFall(); }
   skipCutaway(): void { this.cutawaySystem.skip(); }
 

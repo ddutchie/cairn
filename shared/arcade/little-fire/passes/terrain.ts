@@ -735,6 +735,62 @@ export function drawHorizonMountains(f: TerrainFrame): void {
   fb.fogEnd = prevFogEnd;
 }
 
+const hexRgb = (hex: string): [number, number, number] => {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+};
+
+/**
+ * A crown on the open arch's keystone, shaped and coloured for the boss waiting at the end of
+ * the cavern, as its own crest is: Ash ember spikes, Rime ice prongs, Hollow forked horns. The
+ * Act III guardian's sits on a gold band and floats a little, so its cave reads as no day's cave.
+ */
+function drawCaveCrown(f: TerrainFrame, x: number, y: number, z: number): void {
+  const { sim: s, fb, cam } = f;
+  const boss = s.caveBossAhead;
+  const [r, g, b] = hexRgb(boss.color);
+  const dark = (k: number) => [Math.round(r * k), Math.round(g * k), Math.round(b * k)] as const;
+  const pale = [Math.round(r + (255 - r) * 0.6), Math.round(g + (255 - g) * 0.6), Math.round(b + (255 - b) * 0.6)] as const;
+  const bob = boss.guardian && !s.calm ? Math.sin(s.animT * 0.05) * 1.2 : 0;
+  // Sized to read from the usual camera height, above the arch's label.
+  const k = boss.guardian ? 1.9 : 1.5;
+  const base = z + 43 + bob, cy = y + 1;
+  const glow = fb.glowPaint;
+  // The band: gold for the guardian, the boss's colour darkened for a day's boss.
+  const band = boss.guardian ? [255, 211, 107] as const : dark(0.55);
+  fb.drawBox(cam, x - 8 * k, cy - 2 * k, base, x + 8 * k, cy + 3 * k, base + 2.4 * k, band[0], band[1], band[2]);
+  const spike = (dx0: number, h0: number, w0: number, lean0 = 0) => {
+    const dx = dx0 * k, h = h0 * k, w = w0 * k, lean = lean0 * k;
+    const [mr, mg, mb] = dark(0.85);
+    fb.drawBox(cam, x + dx - w / 2, cy - w / 2, base + 2 * k, x + dx + w / 2, cy + w / 2, base + 2 * k + h * 0.6, mr, mg, mb);
+    const tx = x + dx + lean;
+    fb.glowPaint = 200;
+    fb.drawBox(cam, tx - w / 3, cy - w / 3, base + 2 * k + h * 0.6, tx + w / 3, cy + w / 3, base + 2 * k + h, pale[0], pale[1], pale[2], false, 1);
+    fb.glowPaint = glow;
+  };
+  if (boss.variant === 0) {
+    // Ash: a ring of short ember spikes.
+    for (const [dx, h] of [[-7, 5], [-3.5, 7], [0, 9], [3.5, 7], [7, 5]] as const) spike(dx, h, 2.2);
+  } else if (boss.variant === 1) {
+    // Rime: three tall jagged ice prongs, chips between them.
+    spike(0, 14, 3.2);
+    spike(-5.5, 10, 2.8, -0.6);
+    spike(5.5, 10, 2.8, 0.6);
+    spike(-8, 5, 1.6, -0.8);
+    spike(8, 5, 1.6, 0.8);
+  } else {
+    // Hollow: twin horns that fork outward, and a mote floating between them.
+    for (const side of [-1, 1]) {
+      spike(side * 6, 7, 2.4);
+      spike(side * 9, 11, 1.8, side * 1.4);
+    }
+    fb.glowPaint = 220;
+    const mz = base + 8 * k + (s.calm ? 0 : Math.sin(s.animT * 0.08) * 1);
+    fb.drawBox(cam, x - 1.3 * k, cy - 1.3 * k, mz, x + 1.3 * k, cy + 1.3 * k, mz + 2.6 * k, pale[0], pale[1], pale[2], false, 1);
+    fb.glowPaint = glow;
+  }
+}
+
 /** The cave arches on the surface, lit while this day's expedition is open. */
 export function drawCaveEntrances(f: TerrainFrame): void {
   const { sim: s, fb, cam } = f;
@@ -746,6 +802,7 @@ export function drawCaveEntrances(f: TerrainFrame): void {
     const open = isTarget && s.phase === "day" && !s.hasAttemptedCave;
     const { x, y, z } = entrance;
     fb.drawMesh(cam, arch, x, y, z, 0, 1.4, open ? 1.2 : 0.8);
+    if (open) drawCaveCrown(f, x, y, z);
     drawMeshFlames(fb, cam, s, arch, x, y, z, 0, 1.4, f.afterlife, ARCH_FLAMES);
     if (!open) fb.drawBox(cam, x - 9, y + 2, z, x + 9, y + 10, z + 20, 66, 63, 68);
     else {

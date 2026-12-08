@@ -339,6 +339,16 @@ export class CaveMode {
     return caveBossFor(this.wakeGuardian().seed).name.toUpperCase();
   }
 
+  /**
+   * Who waits at the end of today's cavern, for the crown over its mouth: the guardian in
+   * Act III, else the day's boss (`caveSeed` is the seed `startCaveEncounter` uses).
+   */
+  get caveBossAhead(): { variant: number; color: string; guardian: boolean } {
+    const guardian = this.guardianAwaits;
+    const boss = caveBossFor(guardian ? this.wakeGuardian().seed : this.caveSeed);
+    return { variant: boss.variant, color: boss.color, guardian };
+  }
+
   /** In Act III, with the guardian still alive, the cavern's last chamber holds it. */
   private get guardianAwaits(): boolean {
     return actForDay(this.ctx.day)?.number === 3 && !this.guardian?.defeated;
