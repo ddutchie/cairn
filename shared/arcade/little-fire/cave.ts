@@ -85,6 +85,7 @@ export interface CaveSkybridge {
   toRegion: number;
   overRegion: number;
   axis: "ew" | "ns";
+  style: "span" | "catwalk";
   bridgeZ: number;
   /** World center point on top of the skybridge deck (over `overRegion`). */
   x: number;
@@ -731,10 +732,15 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
 
     // True Figure-8 Skybridge Crossing: spans orthogonally OVER `edge.over` at `bridgeZ >= over.level + 27`
     // in `decks`, with zero stairs connecting the skybridge to `over`'s lower contour-crater floor.
+    // ~50% of skybridges cut straight across the center ("span"); the other ~50% detour along the canyon
+    // rim wall ("catwalk"), leaving the concentric contour-line crater & crystal pool unobstructed from above.
     if (edge.kind === "skybridge" && edge.over !== undefined) {
       const overRegion = regions[edge.over];
       const overRoom = rooms[edge.over];
       const bridgeZ = Math.round(Math.max(aLevel, bLevel, overRegion.level + 27) / 3) * 3;
+      const isCatwalk = hash2(edge.from, edge.to, seed ^ 0x63617477) < 0.5;
+      const catSide = hash2(edge.to, edge.from, seed ^ 0x73696465) < 0.5 ? 1 : -1;
+      const style = isCatwalk ? "catwalk" as const : "span" as const;
       const bridgeTiles: number[] = [];
       const stampHigh = (x: number, y: number, z: number) => {
         const k = caveTileKey(x, y);
@@ -775,13 +781,37 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
           }
           if (col % 6 === 2) lamps.push({ x: x + 6, y: Math.max(before, wy) + 2 * CAVE_TILE - 2, z: z + 15 });
         }
-        // Skybridge deck straight across `overRegion` at `bridgeZ`
-        for (let x = cLeft; x < cRight; x += CAVE_TILE) {
-          for (const dy of [-CAVE_TILE, 0, CAVE_TILE]) {
-            stampHigh(x, yMid + dy, bridgeZ);
+        // Skybridge deck across `overRegion` at `bridgeZ` (center span or perimeter rim catwalk)
+        let midY = yMid;
+        if (isCatwalk) {
+          const catOffset = Math.max(4 * CAVE_TILE, overRoom.chamberDepth - 3 * CAVE_TILE);
+          const yEdge = Math.round((overRegion.origin + catSide * catOffset) / CAVE_TILE) * CAVE_TILE;
+          midY = yEdge;
+          const yMin = Math.min(yMid, yEdge) - CAVE_TILE;
+          const yMax = Math.max(yMid, yEdge) + CAVE_TILE;
+          // West perimeter turn: yMid -> yEdge along inner West rim
+          for (let y = yMin; y <= yMax; y += CAVE_TILE) {
+            for (const dx of [0, CAVE_TILE, 2 * CAVE_TILE]) stampHigh(cLeft + dx, y, bridgeZ);
           }
-          if (Math.round((x - cLeft) / CAVE_TILE) % 7 === 3) {
-            lamps.push({ x: x + 6, y: yMid + 2 * CAVE_TILE - 2, z: bridgeZ + 14 });
+          // North/South canyon-rim catwalk run
+          for (let x = cLeft; x < cRight; x += CAVE_TILE) {
+            for (const dy of [-CAVE_TILE, 0, CAVE_TILE]) stampHigh(x, yEdge + dy, bridgeZ);
+            if (Math.round((x - cLeft) / CAVE_TILE) % 7 === 3) {
+              lamps.push({ x: x + 6, y: yEdge + catSide * (CAVE_TILE + 4), z: bridgeZ + 14 });
+            }
+          }
+          // East perimeter turn: yEdge -> yMid along inner East rim
+          for (let y = yMin; y <= yMax; y += CAVE_TILE) {
+            for (const dx of [-3 * CAVE_TILE, -2 * CAVE_TILE, -CAVE_TILE]) stampHigh(cRight + dx, y, bridgeZ);
+          }
+        } else {
+          for (let x = cLeft; x < cRight; x += CAVE_TILE) {
+            for (const dy of [-CAVE_TILE, 0, CAVE_TILE]) {
+              stampHigh(x, yMid + dy, bridgeZ);
+            }
+            if (Math.round((x - cLeft) / CAVE_TILE) % 7 === 3) {
+              lamps.push({ x: x + 6, y: yMid + 2 * CAVE_TILE - 2, z: bridgeZ + 14 });
+            }
           }
         }
         // East departure: ramp bridgeZ -> eastLevel and steer yMid -> east.origin
@@ -802,7 +832,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
         overRoom.pillars.length = 0;
         skybridges.push({
           fromRegion: edge.from, toRegion: edge.to, overRegion: edge.over,
-          axis: "ew", bridgeZ, x: overRegion.x, y: yMid + CAVE_TILE / 2, tiles: bridgeTiles,
+          axis: "ew", style, bridgeZ, x: overRegion.x, y: midY + CAVE_TILE / 2, tiles: bridgeTiles,
         });
       } else {
         const south = edge.dir === "N" ? a : b;
@@ -830,12 +860,36 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
           }
           if (row % 6 === 2) lamps.push({ x: Math.max(before, sx) + 2 * CAVE_TILE - 2, y: y + 6, z: z + 15 });
         }
-        for (let y = cBot; y < cTop; y += CAVE_TILE) {
-          for (const dx of [-CAVE_TILE, 0, CAVE_TILE]) {
-            stampHigh(xMid + dx, y, bridgeZ);
+        let midX = xMid;
+        if (isCatwalk) {
+          const catOffset = Math.max(4 * CAVE_TILE, overRoom.chamberWidth - 3 * CAVE_TILE);
+          const xEdge = Math.round((overRegion.x + catSide * catOffset) / CAVE_TILE) * CAVE_TILE;
+          midX = xEdge;
+          const xMin = Math.min(xMid, xEdge) - CAVE_TILE;
+          const xMax = Math.max(xMid, xEdge) + CAVE_TILE;
+          // South perimeter turn: xMid -> xEdge along inner South rim
+          for (let x = xMin; x <= xMax; x += CAVE_TILE) {
+            for (const dy of [0, CAVE_TILE, 2 * CAVE_TILE]) stampHigh(x, cBot + dy, bridgeZ);
           }
-          if (Math.round((y - cBot) / CAVE_TILE) % 7 === 3) {
-            lamps.push({ x: xMid + 2 * CAVE_TILE - 2, y: y + 6, z: bridgeZ + 14 });
+          // East/West canyon-rim catwalk run
+          for (let y = cBot; y < cTop; y += CAVE_TILE) {
+            for (const dx of [-CAVE_TILE, 0, CAVE_TILE]) stampHigh(xEdge + dx, y, bridgeZ);
+            if (Math.round((y - cBot) / CAVE_TILE) % 7 === 3) {
+              lamps.push({ x: xEdge + catSide * (CAVE_TILE + 4), y: y + 6, z: bridgeZ + 14 });
+            }
+          }
+          // North perimeter turn: xEdge -> xMid along inner North rim
+          for (let x = xMin; x <= xMax; x += CAVE_TILE) {
+            for (const dy of [-3 * CAVE_TILE, -2 * CAVE_TILE, -CAVE_TILE]) stampHigh(x, cTop + dy, bridgeZ);
+          }
+        } else {
+          for (let y = cBot; y < cTop; y += CAVE_TILE) {
+            for (const dx of [-CAVE_TILE, 0, CAVE_TILE]) {
+              stampHigh(xMid + dx, y, bridgeZ);
+            }
+            if (Math.round((y - cBot) / CAVE_TILE) % 7 === 3) {
+              lamps.push({ x: xMid + 2 * CAVE_TILE - 2, y: y + 6, z: bridgeZ + 14 });
+            }
           }
         }
         const nRows = Math.max(2, Math.round((yEnd - cTop) / CAVE_TILE));
@@ -855,7 +909,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
         overRoom.pillars.length = 0;
         skybridges.push({
           fromRegion: edge.from, toRegion: edge.to, overRegion: edge.over,
-          axis: "ns", bridgeZ, x: xMid + CAVE_TILE / 2, y: overRegion.origin, tiles: bridgeTiles,
+          axis: "ns", style, bridgeZ, x: midX + CAVE_TILE / 2, y: overRegion.origin, tiles: bridgeTiles,
         });
       }
       continue;
