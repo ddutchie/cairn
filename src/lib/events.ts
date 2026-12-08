@@ -37,6 +37,9 @@ export const CairnEvents = {
    * Architecture sidebar/tab when you click a symbol; FileEditorInner listens
    * (once the file's view is mounted) and reveals the line centred.
    */
+  /** Puts the Overview's project title into rename mode. */
+  renameProject: () =>
+    new CustomEvent("cairn:rename-project"),
   openFileAtLine: (filePath: string, line: number) =>
     new CustomEvent("cairn:open-file-at-line", { detail: { filePath, line } }),
 };

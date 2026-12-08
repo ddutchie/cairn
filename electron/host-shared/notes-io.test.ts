@@ -339,6 +339,15 @@ describe("project folder names from other devices", () => {
     expect(fs.existsSync(path.join(tmpDir, "n.md"))).toBe(false);
   });
 
+  it("renames a folder whose name only changes case, keeping its notes", () => {
+    const ws = path.join(tmpDir, "ws-case");
+    fs.mkdirSync(path.join(ws, "alpha"), { recursive: true });
+    fs.writeFileSync(path.join(ws, "alpha", "n.md"), "x");
+    expect(renameProjectNotesDir(ws, "alpha", "Alpha")).toBe(true);
+    expect(fs.readdirSync(ws)).toEqual(["Alpha"]);
+    expect(fs.readFileSync(path.join(ws, "Alpha", "n.md"), "utf8")).toBe("x");
+  });
+
   it("won't merge into a destination folder that is a symlink out of the workspace", () => {
     const ws = path.join(tmpDir, "ws");
     const outside = path.join(tmpDir, "outside");

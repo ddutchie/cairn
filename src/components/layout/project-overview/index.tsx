@@ -43,6 +43,7 @@ import { TaskFlowPanel, PriorityPanel, NotesSummaryPanel } from "./overview-pane
 import type { FocusFilter } from "./focus";
 import { HeaderToolIcons } from "./header-tool-icons";
 import { Tooltip } from "@/components/ui/tooltip";
+import { findProjectNameClash } from "@cairn/shared/projects/naming";
 
 
 export function ProjectOverview() {
@@ -60,6 +61,7 @@ export function ProjectOverview() {
     fetchRecentProjectRuns,
     overviewCollapsedSections,
     toggleOverviewSection,
+    updateProject,
   } = useCairnStore(
     useShallow((s) => ({
       activeProjectId: s.activeProjectId,
@@ -75,6 +77,7 @@ export function ProjectOverview() {
       fetchRecentProjectRuns: s.fetchRecentProjectRuns,
       overviewCollapsedSections: s.overviewCollapsedSections,
       toggleOverviewSection: s.toggleOverviewSection,
+      updateProject: s.updateProject,
     })),
   );
   const project = projects.find((p) => p.id === activeProjectId);
@@ -327,7 +330,11 @@ export function ProjectOverview() {
               </div>
               <div className="min-w-0 flex-1">
                 <h1 className="font-display text-3xl md:text-4xl font-normal leading-[1.08] tracking-tight text-balance break-words">
-                  {project.name}{" "}
+                  <ProjectNameEditable
+                    name={project.name}
+                    clashWith={(name) => findProjectNameClash(name, project.id, projects.filter((p) => p.workspaceId === project.workspaceId))?.name}
+                    onRename={(name) => updateProject(project.id, { name })}
+                  />{" "}
                   <span className="italic text-[var(--accent)]" style={{ letterSpacing: "-0.02em" }}>
                     {bottleneck ? `— ${bottleneck.name.toLowerCase()} holds ${bottleneck.count}` : `— ${instrumentPct}% complete`}
                   </span>
@@ -847,5 +854,81 @@ export function ProjectOverview() {
           );
         })()}
     </div>
+  );
+}
+
+/**
+ * The project title; click (or the sidebar's "Rename project…") to edit in place.
+ * Enter or blur saves, Escape cancels. A name that would share another project's
+ * notes folder is refused and the field stays open.
+ */
+function ProjectNameEditable({ name, onRename, clashWith }: {
+  name: string;
+  onRename: (name: string) => void;
+  clashWith: (name: string) => string | undefined;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(name);
+  const inputRef = useRef<HTMLInputElement>(null);
+  // Set once the edit is finished (saved or cancelled), so the blur that can
+  // follow the input's removal doesn't save a second time or undo a cancel.
+  const doneRef = useRef(false);
+
+  const start = () => { setDraft(name); doneRef.current = false; setEditing(true); };
+
+  useEffect(() => {
+    window.addEventListener("cairn:rename-project", start);
+    return () => window.removeEventListener("cairn:rename-project", start);
+  });
+
+  useEffect(() => {
+    if (editing) inputRef.current?.select();
+  }, [editing]);
+
+  const next = draft.trim();
+  const clash = next && next !== name ? clashWith(next) : undefined;
+
+  const finish = (save: boolean) => {
+    if (doneRef.current) return;
+    if (save && clash) return; // keep editing; the hint says why
+    doneRef.current = true;
+    if (save && next && next !== name) onRename(next);
+    setEditing(false);
+  };
+
+  if (editing) {
+    return (
+      <Tooltip content={clash ? `"${clash}" already uses this name` : ""} disabled={!clash}>
+        <input
+          ref={inputRef}
+          aria-label="Project name"
+          aria-invalid={clash ? true : undefined}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => finish(true)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") finish(true);
+            else if (e.key === "Escape") finish(false);
+          }}
+          size={Math.max(draft.length, 4)}
+          className={cn(
+            "bg-transparent border-b outline-none font-display max-w-full",
+            clash ? "border-[var(--danger)]" : "border-[var(--accent)]",
+            FOCUS_RING,
+          )}
+        />
+      </Tooltip>
+    );
+  }
+  return (
+    <Tooltip content="Rename project">
+      <button
+        type="button"
+        onClick={start}
+        className={cn("text-left rounded-sm hover:underline decoration-[var(--border)] underline-offset-4", FOCUS_RING)}
+      >
+        {name}
+      </button>
+    </Tooltip>
   );
 }

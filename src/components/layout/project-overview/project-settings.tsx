@@ -6,6 +6,7 @@
 // directory, a shortcut to manage tools & connectors (Settings → Tools), and
 // archive / delete.
 
+import { editedProjectName, findProjectNameClash } from "@cairn/shared/projects/naming";
 import React, { useState, useEffect, useRef } from "react";
 import { Settings2, Check, FolderOpen, Wrench } from "lucide-react";
 import { useCairnStore } from "@/store";
@@ -23,14 +24,19 @@ import { IconButton } from "@/components/ui/icon-button";
 import { ProjectLifecycleActions } from "./project-lifecycle";
 
 export function ProjectSettingsButton({ project }: { project: Project }) {
-  const { updateProject, setSettingsSection, setView } = useCairnStore(useShallow((s) => ({
+  const { updateProject, setSettingsSection, setView, projects } = useCairnStore(useShallow((s) => ({
     updateProject: s.updateProject,
+    projects: s.projects,
     setSettingsSection: s.setSettingsSection,
     setView: s.setView,
   })));
 
   const [open, setOpen] = useState(false);
 
+  const [editName, setEditName] = useState("");
+  // The name when the dialog opened: only a name the user changed is saved, so
+  // a rename made elsewhere while the dialog is open isn't reverted.
+  const [openedName, setOpenedName] = useState("");
   const [editIcon, setEditIcon] = useState("");
   const [editDesc, setEditDesc] = useState("");
   const [editStatus, setEditStatus] = useState<ProjectStatus | "">("");
@@ -49,6 +55,8 @@ export function ProjectSettingsButton({ project }: { project: Project }) {
   useEffect(() => {
     if (!open) return;
     const p = seedRef.current;
+    setEditName(p.name);
+    setOpenedName(p.name);
     setEditIcon(p.icon ?? "");
     setEditDesc(p.description ?? "");
     setEditStatus(p.status);
@@ -63,8 +71,15 @@ export function ProjectSettingsButton({ project }: { project: Project }) {
     }
   }
 
+  const newName = editedProjectName(editName, openedName, project.name);
+  const nameClash = newName
+    ? findProjectNameClash(newName, project.id, projects.filter((p) => p.workspaceId === project.workspaceId))
+    : undefined;
+
   function handleSave() {
+    if (nameClash) return;
     updateProject(project.id, {
+      ...(newName ? { name: newName } : {}),
       icon: editIcon.trim() || undefined,
       description: editDesc.trim() || undefined,
       status: editStatus || undefined,
@@ -101,7 +116,7 @@ export function ProjectSettingsButton({ project }: { project: Project }) {
             <DialogClose asChild>
               <Button variant="ghost" size="sm">Cancel</Button>
             </DialogClose>
-            <Button variant="accent" size="sm" onClick={handleSave}>
+            <Button variant="accent" size="sm" onClick={handleSave} disabled={!!nameClash}>
               <Check size={11} className="mr-1" /> Save
             </Button>
           </>
@@ -110,6 +125,22 @@ export function ProjectSettingsButton({ project }: { project: Project }) {
         <div className="space-y-5">
           {/* Project identity */}
           <div className="space-y-3">
+            <div>
+              <label htmlFor="project-settings-name" className="text-sm text-[var(--text-tertiary)] block mb-1">Name</label>
+              <input
+                id="project-settings-name"
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                aria-invalid={nameClash ? true : undefined}
+                aria-describedby={nameClash ? "project-settings-name-error" : undefined}
+                className={cn("w-full px-2 py-1.5 text-xs rounded-md bg-[var(--surface)] border text-[var(--text-primary)] focus:outline-none", nameClash ? "border-[var(--danger)]" : "border-[var(--border)] focus:border-[var(--accent)]")}
+              />
+              {nameClash && (
+                <p id="project-settings-name-error" className="mt-1 text-xs text-[var(--danger)]">
+                  &ldquo;{nameClash.name}&rdquo; already uses this name.
+                </p>
+              )}
+            </div>
             <div>
               <label className="text-sm text-[var(--text-tertiary)] block mb-1.5">Icon</label>
               <div className="flex flex-wrap gap-1.5">

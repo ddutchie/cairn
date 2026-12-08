@@ -1043,6 +1043,14 @@ describe("mergeProject", () => {
     expect(getProjectById(db, "dst")).not.toBeNull();
   });
 
+  it("moves templates along and keeps them templates", () => {
+    createNote(db, { id: "t1", projectId: "src", workspaceId: "ws1", title: "Template: Standup", content: "{{date}}", type: "template" });
+    mergeProject(db, "src", "dst");
+    const moved = getNotes(db, "dst").find((n) => n.id === "t1");
+    expect(moved?.projectId).toBe("dst");
+    expect(moved?.type).toBe("template");
+  });
+
   it("recreates custom columns in the target and routes their cards there", () => {
     createColumn(db, { id: "s_custom", projectId: "src", workspaceId: "ws1", name: "Blocked", type: "custom", order: 3 });
     createCard(db, { id: "cc", columnId: "s_custom", projectId: "src", workspaceId: "ws1", title: "Custom card", order: 0 });

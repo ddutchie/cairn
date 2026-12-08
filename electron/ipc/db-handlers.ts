@@ -8,6 +8,7 @@
  * Extracted from the god-file `ipc/handlers.ts` (P2 of the cleanup plan).
  */
 
+import { findProjectNameClash } from "../../shared/projects/naming";
 import { registerContractHandle, broadcastIpcEvent } from "./registry";
 import { handle, getProjectName, type DbContext } from "./result-helpers";
 import * as q from "../db/queries";
@@ -75,6 +76,10 @@ export function registerDbHandlers(ctx: DbContext): void {
     // otherwise the .md files stay under the old slug and future writes split
     // the project across two folders on disk.
     const before = q.getProjectById(ctx.db, id);
+    if (before && typeof patch.name === "string" && patch.name !== before.name) {
+      const clash = findProjectNameClash(patch.name, id, q.getProjects(ctx.db, before.workspaceId));
+      if (clash) throw new Error(`A project named "${clash.name}" already exists`);
+    }
     const project = q.updateProject(ctx.db, id, patch);
     if (before && project && before.name !== project.name) {
       // Primary path: move the old-slug directory to the new slug directly.
