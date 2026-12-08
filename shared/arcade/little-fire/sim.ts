@@ -2129,6 +2129,8 @@ export class LittleFireSim implements RendererPort {
   get cutawayBlend(): number { return this.cutawaySystem.blend; }
   /** Who waits at the end of today's cavern: its family (Ash, Rime, Hollow), colour, and whether it is the guardian. */
   get caveBossAhead() { return this.caveMode.caveBossAhead; }
+  /** The fleeing guardian, while its escape plays: the cave camera follows it (`passes/cave/cave.ts`). */
+  get guardianEscape() { return this.caveMode.guardianEscape; }
   meteorFall(): { x: number; y: number; z: number; u: number } | null { return this.cutawaySystem.meteorFall(); }
   skipCutaway(): void { this.cutawaySystem.skip(); }
 
@@ -3735,6 +3737,12 @@ export class LittleFireSim implements RendererPort {
     if (h.knockGrace > 0) h.knockGrace--;
 
     if (h.knockdownTimer > 0) { this.stepHeroKnockdown(); return; }
+    // The guardian's escape plays to its end before the hero moves or strikes again.
+    if (this.cave && this.caveMode.heroHeld) {
+      h.vx = h.vy = 0;
+      h.z = this.surfaceZ(h.x, h.y, h.z);
+      return;
+    }
 
     const { mx, my, dragging } = this.resolveHeroMoveInput();
     const previousWalkPhase = h.walkPhase;

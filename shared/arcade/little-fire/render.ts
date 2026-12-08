@@ -211,6 +211,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private caveCamLevel = 0;
   /** How far the cave camera has pulled back over a shaft's drop (0–1, eased). */
   private caveOverlook = 0;
+  /** How far the cave camera has turned to follow the fleeing guardian (0–1, eased), and where it last saw it. */
+  private caveEscape = 0;
+  private caveEscapeAt = { x: 0, y: 0 };
   private caveCamRoom: object | null = null;
   /** Each cave boss's blow in flight last frame, to catch the moment it lands. */
   private caveBlows = new Map<number, CaveBossAttack>();
@@ -931,6 +934,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       get caveCamLevel() { return r.caveCamLevel; },
       get caveOverlook() { return r.caveOverlook; },
       set caveOverlook(v) { r.caveOverlook = v; },
+      get caveEscape() { return r.caveEscape; },
+      set caveEscape(v) { r.caveEscape = v; },
+      get caveEscapeAt() { return r.caveEscapeAt; },
       set caveCamLevel(v) { r.caveCamLevel = v; },
       get lastCam() { return r.lastCam; },
       set lastCam(v) { r.lastCam = v; },

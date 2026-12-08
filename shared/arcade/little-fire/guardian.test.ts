@@ -82,6 +82,35 @@ describe("Act III's cavern guardian", () => {
     expect(again.hp).toBe(GUARDIAN_HP - share);
   });
 
+  it("holds the hero while its escape plays, with the camera on it, then hands control back", () => {
+    const sim = runOn(7);
+    const g = toSanctum(sim);
+    Object.assign(sim.hero, { x: g.x, y: g.y - 30, knockGrace: 0 });
+    hit(sim, g, Math.ceil(GUARDIAN_HP * GUARDIAN_VISIT_SHARE));
+    expect(sim.guardianEscape).toMatchObject({ x: g.x, y: g.y });
+    // Held through the roar, the run and the burrow, even once back on their feet.
+    // (The roar's blast slides them back while they are down; once up they stand still.)
+    sim.setKey("ArrowLeft", true);
+    let walked = 0, stood = 0;
+    for (let i = 0; i < 200 && sim.enemies.includes(g); i++) {
+      const before = { x: sim.hero.x, y: sim.hero.y, down: sim.hero.knockdownTimer > 0 };
+      sim.step();
+      if (sim.enemies.includes(g)) expect(sim.guardianEscape).not.toBeNull();
+      if (!before.down && sim.hero.knockdownTimer === 0) {
+        stood++;
+        walked += Math.hypot(sim.hero.x - before.x, sim.hero.y - before.y);
+      }
+    }
+    expect(sim.enemies).not.toContain(g);
+    expect(sim.guardianEscape).toBeNull();
+    expect(stood).toBeGreaterThan(20);
+    expect(walked).toBe(0);
+    // A beat for the camera to come back, then the hero moves again.
+    const settled = { x: sim.hero.x, y: sim.hero.y };
+    for (let i = 0; i < 60; i++) sim.step();
+    expect(Math.hypot(sim.hero.x - settled.x, sim.hero.y - settled.y)).toBeGreaterThan(4);
+  });
+
   it("fights to the death once it is low, and winning ends the hunt", () => {
     const sim = runOn(9);
     const g = toSanctum(sim);

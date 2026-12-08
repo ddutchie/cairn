@@ -42,6 +42,8 @@ const GUARDIAN_RUN_TICKS = 32;
 const GUARDIAN_RUN_SPEED = 1.9;
 const GUARDIAN_BURROW_TICKS = 45;
 const GUARDIAN_BURROW_DEPTH = 34;
+/** Ticks after the guardian has burrowed before the hero moves again: the camera's way back. */
+const GUARDIAN_ESCAPE_SETTLE = 30;
 
 /** How far the hero sees underground, in tiles: the reach of the torch, and what the cave map reveals. */
 const CAVE_SIGHT_TILES = 8;
@@ -114,6 +116,8 @@ export class CaveMode {
   guardian: GuardianState | null = null;
   /** The guardian in this visit's last chamber, and the health at which it flees deeper. */
   private guardianFoe: Enemy | null = null;
+  /** Ticks the hero is still held after the guardian has burrowed away, while the camera eases back. */
+  private escapeSettle = 0;
   private guardianFloor = 0;
 
   private get caveSeed(): number {
@@ -360,6 +364,17 @@ export class CaveMode {
     return this.wakeGuardian();
   }
 
+  /** The fleeing guardian, for the camera to follow while it gets away; null otherwise. */
+  get guardianEscape(): { x: number; y: number; z: number } | null {
+    const foe = this.guardianFoe;
+    return foe?.fleeing ? { x: foe.x, y: foe.y, z: foe.z } : null;
+  }
+
+  /** True while the guardian's escape plays and the camera comes back: the hero takes no input meanwhile. */
+  get heroHeld(): boolean {
+    return !!this.guardianFoe?.fleeing || this.escapeSettle > 0;
+  }
+
   /** The guardian has fallen, underground or on the surface: Act III is won. */
   slayGuardian(): void {
     const g = this.guardian;
@@ -381,6 +396,7 @@ export class CaveMode {
    * meanwhile, and the chamber clears once it is gone.
    */
   private stepGuardian(): void {
+    if (this.escapeSettle > 0) this.escapeSettle--;
     const foe = this.guardianFoe, g = this.guardian;
     if (!foe || !g || g.defeated) return;
     if (foe.fleeing) {
@@ -396,6 +412,8 @@ export class CaveMode {
     const hero = this.ctx.hero;
     const d = Math.hypot(foe.x - hero.x, foe.y - hero.y) || 1;
     foe.fleeing = { phase: "roar", t: 0, dx: (foe.x - hero.x) / d, dy: (foe.y - hero.y) / d };
+    // The scene plays out to its end: the hero stops where they are until the guardian is gone.
+    this.ctx.moveTarget = null;
     foe.caveAttack = undefined;
     foe.yaw = Math.atan2(hero.x - foe.x, hero.y - foe.y);
     this.ctx.events.push("sting-boss");
@@ -449,6 +467,7 @@ export class CaveMode {
     this.guardianFoe = null;
     this.ctx.burst(foe.x, foe.y, foe.z + GUARDIAN_BURROW_DEPTH, foe.accent, 24);
     this.ctx.events.push("sting-cleared");
+    this.escapeSettle = this.ctx.calm ? 0 : GUARDIAN_ESCAPE_SETTLE;
     this.ctx.banner(`IT FLEES DEEPER · ${Math.ceil((g.hp / g.maxHp) * 100)}% LEFT`, foe.accent);
   }
 

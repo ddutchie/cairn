@@ -62,7 +62,7 @@ const LAMP_LIGHT = {
 
 export type CaveFrame = Pick<FrameCtx,
   | "H" | "W" | "viewScale" | "aoAt" | "applyPost" | "band" | "bannerBar" | "bevelButton" | "bevelPanel" | "blitFB" | "cam"
-  | "caveBossRigs" | "caveCamLevel" | "caveCamRoom" | "caveOverlook" | "caveChunks" | "caveImpacts" | "caveMapCache"
+  | "caveBossRigs" | "caveCamLevel" | "caveCamRoom" | "caveOverlook" | "caveEscape" | "caveEscapeAt" | "caveChunks" | "caveImpacts" | "caveMapCache"
   | "chestRevealRoom" | "chestRevealStart" | "circle" | "clearings" | "clip" | "configurePost" | "cozyBlend"
   | "cx" | "cy" | "debris" | "debrisTick" | "decals" | "detailFocus" | "drawCompass" | "fb" | "heroMove" | "lastWalk"
   | "fireflies" | "flashes" | "fog" | "gearShot" | "heightAt" | "heightFn" | "heroMove" | "lastCam" | "lastWakeSteps"
@@ -126,8 +126,16 @@ export function drawCave(f: CaveFrame): void {
   const leanY = shot ? hero.y + (shot.y - hero.y) * 0.5 * push : hero.y;
   const shaftX = shaft ? leanX + (shaft.x - leanX) * 0.35 * overlook : leanX;
   const shaftY = shaft ? leanY + (shaft.y - leanY) * 0.35 * overlook : leanY;
-  const lookX = cut ? shaftX + (cut.x - shaftX) * ck : shaftX;
-  const lookY = cut ? shaftY + (cut.y - shaftY) * ck : shaftY;
+  // The guardian's escape: the camera slides over to follow it as it runs and burrows, and back once it is gone.
+  const escape = s.guardianEscape;
+  if (escape) Object.assign(f.caveEscapeAt, { x: escape.x, y: escape.y });
+  if (s.calm) f.caveEscape = 0;
+  else f.caveEscape += ((escape ? 1 : 0) - f.caveEscape) * (escape ? 0.07 : 0.1);
+  const ek = f.caveEscape * f.caveEscape * (3 - 2 * f.caveEscape);
+  const followX = shaftX + (f.caveEscapeAt.x - shaftX) * ek;
+  const followY = shaftY + (f.caveEscapeAt.y - shaftY) * ek;
+  const lookX = cut ? followX + (cut.x - followX) * ck : followX;
+  const lookY = cut ? followY + (cut.y - followY) * ck : followY;
   const lookZ = shaft ? level - (level - shaft.floor) * 0.6 * overlook : level;
   // Center chunk, prop, and light culling on the camera focus (lookX, lookY) so boss cutaways never float over unloaded chunks!
   const inView = (x: number, y: number, pad = 16) =>
