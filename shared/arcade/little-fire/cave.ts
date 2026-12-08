@@ -734,11 +734,10 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
         }
         const lipYTile = yStart + s * (mid - 1) * CAVE_TILE;
         const landYTile = yStart + s * mid * CAVE_TILE;
-        // Guarantee a 3×3 flat landing patch at bLevel
-        for (const dy of [-CAVE_TILE, 0, CAVE_TILE]) {
+        // Guarantee a full 3×3 flat landing patch on the lower side of the cliff seam.
+        for (const step of [0, 1, 2]) {
           for (const dx of [-CAVE_TILE, 0, CAVE_TILE]) {
-            const px = xAlign + dx, py = landYTile + dy;
-            if (s * (py - landYTile) < 0) continue; // never overwrite the high lip row
+            const px = xAlign + dx, py = landYTile + s * step * CAVE_TILE;
             const k = caveTileKey(px, py);
             floor.set(k, { x: px, y: py, z: bLevel, base: bLevel });
             tiles.add(k);
@@ -746,7 +745,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
           }
         }
         const lipX = xAlign + CAVE_TILE / 2, lipY = lipYTile + CAVE_TILE / 2;
-        const landX = xAlign + CAVE_TILE / 2, landY = landYTile + CAVE_TILE / 2;
+        const landX = xAlign + CAVE_TILE / 2, landY = landYTile + s * CAVE_TILE + CAVE_TILE / 2;
         lamps.push(
           { x: xAlign - half + 2, y: lipY, z: aLevel + 15 },
           { x: xAlign + half - 2, y: lipY, z: aLevel + 15 },
@@ -780,10 +779,10 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
         }
         const lipXTile = xStart + s * (mid - 1) * CAVE_TILE;
         const landXTile = xStart + s * mid * CAVE_TILE;
-        for (const dy of [-CAVE_TILE, 0, CAVE_TILE]) {
-          for (const dx of [-CAVE_TILE, 0, CAVE_TILE]) {
-            const px = landXTile + dx, py = yAlign + dy;
-            if (s * (px - landXTile) < 0) continue;
+        // Guarantee a full 3×3 flat landing patch on the lower side of the cliff seam.
+        for (const step of [0, 1, 2]) {
+          for (const dy of [-CAVE_TILE, 0, CAVE_TILE]) {
+            const px = landXTile + s * step * CAVE_TILE, py = yAlign + dy;
             const k = caveTileKey(px, py);
             floor.set(k, { x: px, y: py, z: bLevel, base: bLevel });
             tiles.add(k);
@@ -791,7 +790,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
           }
         }
         const lipX = lipXTile + CAVE_TILE / 2, lipY = yAlign + CAVE_TILE / 2;
-        const landX = landXTile + CAVE_TILE / 2, landY = yAlign + CAVE_TILE / 2;
+        const landX = landXTile + s * CAVE_TILE + CAVE_TILE / 2, landY = yAlign + CAVE_TILE / 2;
         lamps.push(
           { x: lipX, y: yAlign + half - 2, z: aLevel + 15 },
           { x: lipX, y: yAlign - half + 2, z: aLevel + 15 },
@@ -1335,6 +1334,8 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   // ------------------------------------------------------------------ High overpasses on N/S main passages
   for (const et of edgeTiles) {
     if (et.axis !== "ns" || et.edge.shortcut || et.edge.from === graph.sluiceIndex || et.edge.from === 0) continue;
+    // A carved one-way drop is a deliberate cliff and must never receive a walkable overpass bridge.
+    if (drops.some(d => d.fromRegion === et.edge.from && d.toRegion === et.edge.to)) continue;
     // The shaft's own ledge is its high road; an overpass would climb out of its floor or land on its rim.
     if (et.edge.from === shaftIdx || et.edge.to === shaftIdx) continue;
     // Leave at least one crypt stair unbridged so boulder/dart/blade traps always have room.

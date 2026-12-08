@@ -497,6 +497,8 @@ describe("cavern layout", () => {
     for (let i = 0; i < 32; i++) sim.step();
     expect(Math.hypot(sim.hero.x - drop.landX, sim.hero.y - drop.landY)).toBeLessThan(8);
     expect(Math.abs(sim.hero.z - drop.landZ)).toBeLessThanOrEqual(CAVE_STEP);
+    // Landing on the lower side of the seam must never re-offer DROP.
+    expect(sim.nearbyCaveDrop).toBeNull();
     // Pull the far-side lever inside the dropped-into room to unbar its gate
     const barred = cave.gates.find(g => g.openFromFar && g.toRegion === drop.toRegion);
     expect(barred).toBeDefined();

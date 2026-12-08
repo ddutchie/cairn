@@ -458,7 +458,7 @@ function crossesDrop(sim: LittleFireSim, to: { x: number; y: number }): boolean 
 
 /** One frame of the cave bot's choices (before `sim.step()`): drain the lake, chase the nearest foe or travel on. */
 export function caveBotStep(sim: LittleFireSim): void {
-  if (sim.canDrainCaveLake || sim.nearbyGateLever || sim.nearbyCaveDrop) sim.performAction();
+  if (sim.canDrainCaveLake || sim.nearbyGateLever) sim.performAction();
   // Prefer foes on the hero's current story so the bot doesn't stare through a bridge deck
   // at a lower-chasm enemy; if the only remaining foe is on another story, route via 3D stairs.
   let foe: (typeof sim.enemies)[number] | undefined;
@@ -479,7 +479,12 @@ export function caveBotStep(sim: LittleFireSim): void {
     if (caller) foe = caller;
   }
   if (!foe) {
-    sim.moveTarget = caveTravelTarget(sim);
+    const travel = caveTravelTarget(sim);
+    const drop = sim.nearbyCaveDrop;
+    if (drop && Math.hypot(travel.x - drop.lipX, travel.y - drop.lipY) < 24) {
+      sim.performAction();
+    }
+    sim.moveTarget = travel;
   } else if (Math.abs(foeStoryZ(sim, foe) - sim.hero.z) > 12) {
     // Target is on another story: use 3D stair-aware routing to climb up or down to its level.
     sim.moveTarget = caveDetourTarget(sim, foe, foeStoryZ(sim, foe));

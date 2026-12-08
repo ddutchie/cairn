@@ -111,12 +111,13 @@ function assignDepth(g: RGraph): void {
 }
 
 /**
- * Progression fixpoint from `start`.
- * When `allKeys` is true, answers "can this room return home once all locks/keys are opened?"
+ * Progression fixpoint from `start` with an optional pre-seeded key set.
+ * When `allKeys` is true, grants all keys upfront; otherwise starts from `initialKeys`
+ * and collects keys as rooms are visited.
  */
-export function reach(g: RGraph, start: number, allKeys = false): Set<number> {
+export function reach(g: RGraph, start: number, allKeys = false, initialKeys?: ReadonlySet<string>): Set<number> {
   const seen = new Set<number>([start]);
-  const keys = new Set<string>();
+  const keys = new Set<string>(initialKeys);
   if (allKeys) {
     for (const e of g.edges) if (e.lock) keys.add(e.lock);
     for (const n of g.nodes) if (n.keyId) keys.add(n.keyId);
@@ -173,6 +174,21 @@ export function validateRewriteGraph(g: RGraph): string[] {
   for (const n of g.nodes) {
     if (!reach(g, n.id, true).has(0)) {
       issues.push(`softlock@${n.id}`);
+      break;
+    }
+  }
+  // Verify every one-way drop can return to entry even if the player drops before clearing the overlook room
+  // (i.e. without holding the overlook room's own key, and with only keys reachable without using that drop).
+  for (const e of g.edges) {
+    if (e.kind !== "drop") continue;
+    const withoutDrop = { ...g, edges: g.edges.filter(x => x !== e) };
+    const preKeys = new Set<string>();
+    for (const id of reach(withoutDrop, 0)) {
+      const k = g.nodes[id]?.keyId;
+      if (k && id !== e.a) preKeys.add(k);
+    }
+    if (!reach(g, e.b, false, preKeys).has(0)) {
+      issues.push(`drop-softlock@${e.a}->${e.b}`);
       break;
     }
   }

@@ -216,10 +216,16 @@ export class CaveMode {
     const cave = this.cave;
     if (!cave || this.dropHop) return null;
     const h = this.ctx.hero;
-    return cave.drops.find(d =>
-      Math.hypot(h.x - d.lipX, h.y - d.lipY) < 20
-      && Math.abs(h.z - d.lipZ) <= CAVE_STEP * 2,
-    ) ?? null;
+    return cave.drops.find(d => {
+      if (Math.hypot(h.x - d.lipX, h.y - d.lipY) >= 20) return false;
+      // Must be on the upper lip height (strictly within CAVE_STEP, never the >=12-unit lower floor)
+      // AND on the upper side of the cliff seam so landing never re-offers DROP.
+      if (Math.abs(h.z - d.lipZ) > CAVE_STEP) return false;
+      if (d.dir === "N") return h.y <= d.lipY + CAVE_TILE / 2;
+      if (d.dir === "S") return h.y >= d.lipY - CAVE_TILE / 2;
+      if (d.dir === "E") return h.x <= d.lipX + CAVE_TILE / 2;
+      return h.x >= d.lipX - CAVE_TILE / 2;
+    }) ?? null;
   }
 
   performCaveDrop(drop = this.nearbyCaveDrop): boolean {

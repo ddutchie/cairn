@@ -14,7 +14,14 @@ import { CAVE_STEP } from "../shared/arcade/little-fire/cave-relief";
 const args = process.argv.slice(2);
 const numArg = (name: string, fallback: number) => {
   const hit = args.find(a => a.startsWith(`--${name}=`));
-  return hit ? Math.max(1, Number(hit.split("=")[1])) : fallback;
+  if (!hit) return fallback;
+  const raw = hit.slice(name.length + 3);
+  const val = Number(raw);
+  if (!Number.isInteger(val) || val < 1) {
+    console.error(`Invalid --${name} value "${raw}": expected a finite positive integer.`);
+    process.exit(1);
+  }
+  return val;
 };
 const totalSeeds = numArg("seeds", 5000);
 const runFull = args.includes("--full");
