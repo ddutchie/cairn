@@ -294,22 +294,27 @@ export function syncNotesFromDisk(db: Database.Database, workspacePath: string, 
 }
 
 /**
- * Resolve the set of folder slugs already owned by a LIVE (non-archived)
- * project. Shared by importVaultProjects (to decide which folders still need a
- * project) and adoptExternalNoteFile (to resolve a file's owning project) so the
- * two can never disagree about what "already exists" — a divergence there would
- * let a folder whose slug matches an ARCHIVED project be skipped by the import
- * yet fail adoption, silently dropping every note in it.
+ * Resolve the folder slugs owned by a project, archived ones included. Shared
+ * by importVaultProjects (to decide which folders still need a project) and
+ * adoptExternalNoteFile (to resolve a file's owning project) so the two can
+ * never disagree about what "already exists".
+ *
+ * Archived projects count: archiving keeps the project's folder on disk, and
+ * if the scan ignored it the next boot would create a second, live project for
+ * the same folder (the duplicate a user saw after archiving). A new file
+ * dropped into an archived project's folder is adopted into that project.
+ * Live projects win a slug collision, so a live project's folder never feeds
+ * an archived one.
  */
-function activeProjectsBySlug(
+function projectsBySlug(
   db: Database.Database,
 ): Map<string, { id: string; name: string; workspace_id: string }> {
   const rows = db.prepare(
-    "SELECT id, name, workspace_id FROM projects WHERE archived_at IS NULL",
+    "SELECT id, name, workspace_id FROM projects WHERE deleted_at IS NULL ORDER BY (archived_at IS NOT NULL), created_at",
   ).all() as { id: string; name: string; workspace_id: string }[];
   const bySlug = new Map<string, { id: string; name: string; workspace_id: string }>();
   for (const r of rows) {
-    // First writer wins on a slug collision (stable, arbitrary but deterministic).
+    // First writer wins on a slug collision: live before archived, then oldest.
     const slug = toSlug(r.name);
     if (!bySlug.has(slug)) bySlug.set(slug, r);
   }
@@ -328,8 +333,8 @@ function activeProjectsBySlug(
  * This pass closes that gap. For the resolved workspace it will:
  *
  *   1. Create a project for every top-level folder that contains at least one
- *      `.md` file (recursively), UNLESS a LIVE project with that slug already
- *      exists. The project's name is the folder's on-disk name.
+ *      `.md` file (recursively), UNLESS a project (live or archived) with that
+ *      slug already exists. The project's name is the folder's on-disk name.
  *   2. Create a single catch-all project (named after the workspace/vault
  *      folder) for loose `.md` files that live directly in the vault root, if
  *      any exist and no project already owns the root slug.
@@ -385,8 +390,8 @@ export function importVaultProjects(
   // rather than adopting folders the user may have excluded. Reading the
   // exclusions above is what registers the halted state.
   if (isImportConfigHalted(workspacePath)) return 0;
-  // Live-project slugs only — must match adoptExternalNoteFile's resolution set.
-  const existingSlugs = new Set(activeProjectsBySlug(db).keys());
+  // Must match adoptExternalNoteFile's resolution set (archived projects included).
+  const existingSlugs = new Set(projectsBySlug(db).keys());
 
   let created = 0;
   let hasLooseRootMd = false;
@@ -655,11 +660,10 @@ export function adoptExternalNoteFile(
     const isRootFile = segments.length === 1;
     const projectSlug = isRootFile ? toSlug(path.basename(root) || "Notes") : segments[0];
 
-    // Resolve the owning project via the SAME live-project slug map that
-    // importVaultProjects uses — so a folder the import created (or skipped
-    // because a live project already owns the slug) always resolves here, and
-    // an ARCHIVED project's slug never shadows a real folder.
-    const project = activeProjectsBySlug(db).get(projectSlug);
+    // Resolve the owning project via the SAME slug map that importVaultProjects
+    // uses — so a folder the import created (or skipped because a project
+    // already owns the slug) always resolves here.
+    const project = projectsBySlug(db).get(projectSlug);
     if (!project) return null;
 
     // Read file content and any existing frontmatter (Obsidian fields, etc.)

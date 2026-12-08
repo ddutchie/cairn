@@ -29,6 +29,8 @@ export interface WorkspaceSlice {
   createProject: (workspaceId: ID, name: string, icon?: string) => Promise<Project>;
   updateProject: (id: ID, patch: Partial<Project>) => void;
   archiveProject: (id: ID) => void;
+  /** Undo an archive: the project is live again (status back to active). */
+  restoreProject: (id: ID) => void;
   deleteProject: (id: ID) => void;
   /**
    * Merge every note, card, column, and idea-flow of `sourceId` into
@@ -159,13 +161,30 @@ export const createWorkspaceSlice: StateCreator<
   },
 
   archiveProject(projId) {
+    const s = get();
     get().updateProject(projId, { archivedAt: now(), status: "archived" });
+    // An archived project must not stay active: fall back to another live one.
+    if (s.activeProjectId === projId) {
+      const next = s.projects.find((p) => p.id !== projId && p.workspaceId === s.activeWorkspaceId && !p.archivedAt);
+      set({ activeProjectId: next?.id ?? null, activeView: "overview" });
+    }
+  },
+
+  restoreProject(projId) {
+    set((s) => ({
+      projects: s.projects.map((p) =>
+        p.id === projId ? { ...p, archivedAt: undefined, status: "active", updatedAt: now() } : p
+      ),
+    }));
+    get().persist();
+    // null (not undefined) so the IPC payload carries the clear.
+    ipc((e) => e.project.update(projId, { archivedAt: null, status: "active" }));
   },
 
   deleteProject(projId) {
     const s = get();
     const remaining = s.projects.filter(
-      (p) => p.id !== projId && !p.archivedAt
+      (p) => p.id !== projId && p.workspaceId === s.activeWorkspaceId && !p.archivedAt
     );
     const nextProject = remaining[0]?.id ?? null;
     set((st) => ({

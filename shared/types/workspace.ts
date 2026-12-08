@@ -131,7 +131,8 @@ export type ProjectPatch = Partial<{
   priority: Priority;
   dueDate: string;
   tagIds: ID[];
-  archivedAt: string;
+  /** `null` restores an archived project. */
+  archivedAt: string | null;
   codeDirectory: string | null;
   links: ProjectLink[];
 }>;

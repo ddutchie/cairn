@@ -29,6 +29,7 @@ import { modKey } from "@/components/layout/sidebar-utils";
 import type { SuggestionItem } from "@/components/chat/ChatInput";
 import { usePersonSuggestions } from "@/components/chat/usePersonSuggestions";
 import { ProjectSettingsButton } from "./project-settings";
+import { ProjectLifecycleActions } from "./project-lifecycle";
 import { ReviewButton } from "./review-button";
 import { SessionBrowser } from "@/components/agent/SessionBrowser";
 import { useAgentSessionActions } from "@/components/agent/useAgentSessionActions";
@@ -90,6 +91,7 @@ export function ProjectOverview() {
   const [chatInput, setChatInput] = useState("");
   const chatInputRef = useRef<HTMLTextAreaElement>(null);
   const bottomBarRef = useRef<HTMLDivElement>(null);
+  const hasProject = !!project;
   const [bottomBarHeight, setBottomBarHeight] = useState(0);
   useEffect(() => {
     const el = bottomBarRef.current;
@@ -101,7 +103,9 @@ export function ProjectOverview() {
     ro.observe(el);
     setBottomBarHeight(el.offsetHeight);
     return () => ro.disconnect();
-  }, [chatOpen]);
+    // hasProject: the bar only mounts once a project is active, so a first
+    // render with none (fresh start, last project deleted) must re-measure.
+  }, [chatOpen, hasProject]);
 
   const personSuggestions = usePersonSuggestions();
   const mentionSuggestions = useMemo<SuggestionItem[]>(() => {
@@ -757,6 +761,11 @@ export function ProjectOverview() {
               </div>
             </div>
           )}
+
+          {/* ── Archive / delete — last thing on the page, out of the daily path ── */}
+          <section aria-label="Archive or delete project" className="mt-10 pt-5 border-t border-[var(--border-subtle)] max-w-xl">
+            <ProjectLifecycleActions project={project} />
+          </section>
         </div>
       </div>
 

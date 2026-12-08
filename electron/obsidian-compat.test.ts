@@ -884,10 +884,10 @@ describe("importVaultProjects auto-creates projects from folders", () => {
     expect(projects.map((p) => p.name)).toEqual(["Journal", "NewFolder"]);
   });
 
-  it("creates a project for a folder whose slug matches an ARCHIVED project, and imports its notes", () => {
-    // Regression for the review finding: importVaultProjects and
-    // adoptExternalNoteFile must agree on which projects "exist". Both consider
-    // only LIVE projects, so an archived project's slug never shadows a folder.
+  it("does not create a second project for an ARCHIVED project's folder, and adopts new notes into it", () => {
+    // Archiving keeps the folder on disk. importVaultProjects and
+    // adoptExternalNoteFile must both treat the archived project as its owner:
+    // otherwise every boot re-created a live duplicate of an archived project.
     createWorkspace(db, { id: "ws1", name: "Test Workspace" });
     const archived = createProject(db, { id: "proj-arch", workspaceId: "ws1", name: "Journal" });
     updateProject(db, archived.id, { archivedAt: "2025-01-01T00:00:00.000Z" });
@@ -895,17 +895,35 @@ describe("importVaultProjects auto-creates projects from folders", () => {
     writePlainMdFile(path.join(tmpDir, "Journal"), "Entry.md", "# Entry\n\nBody.");
 
     syncNotesFromDisk(db, tmpDir);
+    syncNotesFromDisk(db, tmpDir); // a second boot changes nothing
 
-    // A NEW live project must be created for the folder…
-    const live = db.prepare(
-      "SELECT id, name FROM projects WHERE archived_at IS NULL AND name = 'Journal'",
-    ).all() as { id: string; name: string }[];
-    expect(live).toHaveLength(1);
-    expect(live[0].id).not.toBe("proj-arch");
+    const all = db.prepare("SELECT id FROM projects WHERE name = 'Journal'").all() as { id: string }[];
+    expect(all.map((p) => p.id)).toEqual(["proj-arch"]);
 
-    // …and the note must be imported under it (not black-holed).
-    const notes = db.prepare("SELECT title FROM notes WHERE project_id = ?").all(live[0].id) as { title: string }[];
+    // The note is not black-holed: it belongs to the archived project.
+    const notes = db.prepare("SELECT title FROM notes WHERE project_id = ?").all("proj-arch") as { title: string }[];
     expect(notes.map((n) => n.title)).toEqual(["Entry"]);
+  });
+
+  it("prefers a LIVE project over an archived one with the same folder", () => {
+    createWorkspace(db, { id: "ws1", name: "Test Workspace" });
+    const archived = createProject(db, { id: "proj-arch", workspaceId: "ws1", name: "Journal" });
+    updateProject(db, archived.id, { archivedAt: "2025-01-01T00:00:00.000Z" });
+    createProject(db, { id: "proj-live", workspaceId: "ws1", name: "Journal" });
+
+    writePlainMdFile(path.join(tmpDir, "Journal"), "Entry.md", "# Entry\n\nBody.");
+    syncNotesFromDisk(db, tmpDir);
+
+    const notes = db.prepare("SELECT project_id FROM notes WHERE title = 'Entry'").all() as { project_id: string }[];
+    expect(notes.map((n) => n.project_id)).toEqual(["proj-live"]);
+  });
+
+  it("restores an archived project when archivedAt is set to null", () => {
+    createWorkspace(db, { id: "ws1", name: "Test Workspace" });
+    createProject(db, { id: "p1", workspaceId: "ws1", name: "Journal" });
+    updateProject(db, "p1", { archivedAt: "2025-01-01T00:00:00.000Z" });
+    expect(updateProject(db, "p1", { name: "Journal" }).archivedAt).toBe("2025-01-01T00:00:00.000Z");
+    expect(updateProject(db, "p1", { archivedAt: null }).archivedAt).toBeFalsy();
   });
 
   it("attaches discovered projects to the supplied workspace, not just the oldest", () => {

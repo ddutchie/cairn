@@ -120,13 +120,16 @@ export function createProject(db: Database.Database, p: {
 
 export function updateProject(db: Database.Database, id: string, patch: Partial<{
   name: string; description: string; icon: string; status: string;
-  priority: string; dueDate: string; tagIds: string[]; archivedAt: string;
+  priority: string; dueDate: string; tagIds: string[]; archivedAt: string | null;
   codeDirectory: string | null; links: ProjectLink[];
 }>) {
   const now = ts();
   // codeDirectory is nullable — use a sentinel to distinguish "not provided" from "set to null"
   const hasCodeDir = Object.prototype.hasOwnProperty.call(patch, "codeDirectory");
   const hasLinks = Array.isArray(patch.links);
+  // archivedAt: null restores an archived project, so it needs the same
+  // provided-vs-absent distinction (COALESCE would keep the old timestamp).
+  const hasArchived = Object.prototype.hasOwnProperty.call(patch, "archivedAt");
   db.prepare(`
     UPDATE projects SET
       name           = COALESCE(?, name),
@@ -136,7 +139,7 @@ export function updateProject(db: Database.Database, id: string, patch: Partial<
       priority       = COALESCE(?, priority),
       due_date       = COALESCE(?, due_date),
       tag_ids        = COALESCE(?, tag_ids),
-      archived_at    = COALESCE(?, archived_at),
+      archived_at    = ${hasArchived ? "?" : "archived_at"},
       code_directory = ${hasCodeDir ? "?" : "code_directory"},
       links          = ${hasLinks ? "?" : "links"},
       updated_at     = ?
@@ -145,7 +148,7 @@ export function updateProject(db: Database.Database, id: string, patch: Partial<
     patch.name ?? null, patch.description ?? null, patch.icon ?? null,
     patch.status ?? null, patch.priority ?? null, patch.dueDate ?? null,
     patch.tagIds ? j(patch.tagIds) : null,
-    patch.archivedAt ?? null,
+    ...(hasArchived ? [patch.archivedAt ?? null] : []),
     ...(hasCodeDir ? [patch.codeDirectory ?? null] : []),
     ...(hasLinks ? [j(normalizeLinks(patch.links))] : []),
     now, id,
