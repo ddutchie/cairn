@@ -41,7 +41,7 @@ export function NoteInsertMenu({ getView, projectId, noteTitle }: {
   const templates = useMemo(() => {
     const workspaceId = projects.find((p) => p.id === projectId)?.workspaceId;
     if (!projectId || !workspaceId) return [];
-    const ids = new Set(projects.filter((p) => p.workspaceId === workspaceId).map((p) => p.id));
+    const ids = new Set(projects.filter((p) => p.workspaceId === workspaceId && !p.archivedAt).map((p) => p.id));
     return orderTemplatesForProject(
       notes.filter((n) => n.type === "template" && !n.archivedAt && ids.has(n.projectId)),
       projectId,

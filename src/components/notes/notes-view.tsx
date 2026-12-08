@@ -698,7 +698,7 @@ export function NotesView() {
           ) : isFiltering ? (
             // Flat filtered list
             filtered.length === 0 ? (
-              <EmptyState title="No matching notes" className="py-8" />
+              filteredTemplates.length > 0 ? null : <EmptyState title="No matching notes" className="py-8" />
             ) : (
               <NoteListItems
                 notes={filtered}
