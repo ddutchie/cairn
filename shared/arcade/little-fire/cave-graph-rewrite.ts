@@ -177,17 +177,11 @@ export function validateRewriteGraph(g: RGraph): string[] {
       break;
     }
   }
-  // Verify every one-way drop can return to entry even if the player drops before clearing the overlook room
-  // (i.e. without holding the overlook room's own key, and with only keys reachable without using that drop).
+  // Verify every one-way drop can return to entry with ZERO pre-collected keys (so dropping before
+  // clearing the overlook room or any optional key wing can never softlock the player).
   for (const e of g.edges) {
     if (e.kind !== "drop") continue;
-    const withoutDrop = { ...g, edges: g.edges.filter(x => x !== e) };
-    const preKeys = new Set<string>();
-    for (const id of reach(withoutDrop, 0)) {
-      const k = g.nodes[id]?.keyId;
-      if (k && id !== e.a) preKeys.add(k);
-    }
-    if (!reach(g, e.b, false, preKeys).has(0)) {
+    if (!reach(g, e.b, false).has(0)) {
       issues.push(`drop-softlock@${e.a}->${e.b}`);
       break;
     }
