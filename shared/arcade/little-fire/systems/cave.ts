@@ -7,7 +7,7 @@
 import { hudFrame } from "../../pixel/hud";
 import { clamp } from "../../pixel/kinds";
 import { mulberry32 } from "../../pixel/terrain";
-import { buildCave, CAVE_TILE, caveBodyAt, caveCellKey, type CaveGate, type CaveSideZone, caveTileKey, onRegionStory } from "../cave";
+import { buildCave, CAVE_TILE, caveBodyAt, caveCellKey, type CaveDrop, type CaveGate, type CaveSideZone, caveTileKey, onRegionStory } from "../cave";
 import { caveAttackHits, type CaveBossAttack, caveBossFollowUp, caveBossFor, caveGroundBlow, planCaveBossAttack } from "../cave-boss";
 import { type CaveFoePlan, PERCH_BANDS, planCaveEncounter, planSideEncounter } from "../cave-encounters";
 import { CaveFlow, onCliffLip } from "../cave-nav";
@@ -102,6 +102,14 @@ export class CaveMode {
   /** Regions the hero has entered / cleared during this expedition (supports non-linear 2D exploration). */
   visitedRegions = new Set<number>();
   clearedRegions = new Set<number>();
+  /** Cross-room keys collected by clearing key-holding chambers during this expedition. */
+  collectedKeys = new Set<string>();
+  /** Active parabolic hop off a one-way overlook drop ledge. */
+  dropHop: {
+    fromX: number; fromY: number; fromZ: number;
+    toX: number; toY: number; toZ: number;
+    t: number; dur: number; toRegion: number;
+  } | null = null;
   /**
    * Each fought chamber's reinforcements still to come, by region: they gather at their marks once the
    * room is empty, then pour in. Kept per room, so stepping into a side wing doesn't drop the hub's.
@@ -171,6 +179,72 @@ export class CaveMode {
       Math.abs(this.ctx.hero.y - wall.y) < 19 && Math.hypot(this.ctx.hero.x - wall.x, this.ctx.hero.y - wall.y) <= 34);
   }
 
+  get nearbyGateLever(): CaveGate | null {
+    const cave = this.cave;
+    if (!cave) return null;
+    const h = this.ctx.hero;
+    return cave.gates.find(g =>
+      g.openFromFar && !g.unbarred && g.lever
+      && Math.hypot(h.x - g.lever.x, h.y - g.lever.y) < 24
+      && Math.abs(h.z - g.lever.z) <= CAVE_STEP * 2,
+    ) ?? null;
+  }
+
+  pullGateLever(gate = this.nearbyGateLever): boolean {
+    if (!gate || !gate.openFromFar || gate.unbarred) return false;
+    gate.unbarred = true;
+    this.resetRoutes();
+    this.ctx.soundAt("world-gate", gate.lever ?? gate);
+    if (gate.lever) this.ctx.burst(gate.lever.x, gate.lever.y, gate.lever.z + 8, "#ffd36b", 12);
+    this.ctx.events.push("select");
+    this.ctx.banner("BARRED GATE UNLOCKED", "#8fffe0");
+    return true;
+  }
+
+  get nearbyBarredGate(): CaveGate | null {
+    const cave = this.cave;
+    if (!cave) return null;
+    const h = this.ctx.hero;
+    return cave.gates.find(g =>
+      g.openFromFar && !g.unbarred
+      && Math.hypot(h.x - g.x, h.y - g.y) < 28
+      && Math.abs(h.z - g.z) <= CAVE_STEP * 2,
+    ) ?? null;
+  }
+
+  get nearbyCaveDrop(): CaveDrop | null {
+    const cave = this.cave;
+    if (!cave || this.dropHop) return null;
+    const h = this.ctx.hero;
+    return cave.drops.find(d => {
+      if (Math.hypot(h.x - d.lipX, h.y - d.lipY) >= 20) return false;
+      // Must be on the upper lip height (strictly within CAVE_STEP, never the >=12-unit lower floor)
+      // AND on the upper side of the cliff seam so landing never re-offers DROP.
+      if (Math.abs(h.z - d.lipZ) > CAVE_STEP) return false;
+      if (d.dir === "N") return h.y <= d.lipY + CAVE_TILE / 2;
+      if (d.dir === "S") return h.y >= d.lipY - CAVE_TILE / 2;
+      if (d.dir === "E") return h.x <= d.lipX + CAVE_TILE / 2;
+      return h.x >= d.lipX - CAVE_TILE / 2;
+    }) ?? null;
+  }
+
+  performCaveDrop(drop = this.nearbyCaveDrop): boolean {
+    if (!drop || this.dropHop) return false;
+    const h = this.ctx.hero;
+    this.ctx.moveTarget = null;
+    this.ctx.cancel();
+    h.yaw = Math.atan2(drop.landX - h.x, drop.landY - h.y);
+    this.dropHop = {
+      fromX: h.x, fromY: h.y, fromZ: h.z,
+      toX: drop.landX, toY: drop.landY, toZ: drop.landZ,
+      t: 0, dur: 28, toRegion: drop.toRegion,
+    };
+    this.ctx.soundAt("world-gate", { x: drop.lipX, y: drop.lipY });
+    this.ctx.dust(h.x, h.y, h.z + 2, "#b49a86", 6);
+    this.ctx.events.push("select");
+    return true;
+  }
+
   breakCavePot(pot: { x: number; y: number; healing: number; broken: boolean }): void {
     pot.broken = true;
     // The pot no longer blocks its tile, so every route is rebuilt round the opening.
@@ -195,7 +269,38 @@ export class CaveMode {
       this.soundCaveChest();
       return;
     }
-    this.ctx.stepHero();
+    if (this.dropHop) {
+      const hop = this.dropHop;
+      hop.t++;
+      const u = clamp(hop.t / hop.dur, 0, 1);
+      const h = this.ctx.hero;
+      h.x = hop.fromX + (hop.toX - hop.fromX) * u;
+      h.y = hop.fromY + (hop.toY - hop.fromY) * u;
+      h.z = hop.fromZ + (hop.toZ - hop.fromZ) * u + 14 * 4 * u * (1 - u);
+      if (hop.t >= hop.dur) {
+        h.x = hop.toX;
+        h.y = hop.toY;
+        h.z = this.ctx.surfaceZ(hop.toX, hop.toY, hop.toZ);
+        const targetRegion = hop.toRegion;
+        this.dropHop = null;
+        this.resetRoutes();
+        this.ctx.dust(h.x, h.y, h.z + 2, "#b49a86", 10);
+        if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 1.5);
+        // Transition active chamber immediately to the dropped-into room so routing, encounters,
+        // and far-side lever logic recognize the hero has arrived on the lower level.
+        if (this.cave && targetRegion !== this.cave.index) {
+          this.cave.index = targetRegion;
+          if (this.visitedRegions.has(targetRegion)) {
+            this.cave.cleared = this.clearedRegions.has(targetRegion);
+          } else {
+            this.visitedRegions.add(targetRegion);
+            this.startCaveEncounter();
+          }
+        }
+      }
+    } else {
+      this.ctx.stepHero();
+    }
     this.revealCave();
     // Smoothly animate the sluice water draining away over ~1.25s with subtle rumble & foam bursts.
     const sluice = this.cave.sluice;
@@ -249,6 +354,13 @@ export class CaveMode {
     if (!blockingFoes) {
       this.cave.cleared = true;
       this.clearedRegions.add(this.cave.index);
+      const keyId = activeRegion.keyId;
+      if (keyId && !this.collectedKeys.has(keyId)) {
+        this.collectedKeys.add(keyId);
+        this.resetRoutes();
+        this.ctx.events.push("select");
+        this.ctx.banner("KEY CLAIMED · SEALED GATE UNLOCKED", "#ffd36b");
+      }
     }
     if (this.caveChestOpen) this.soundCaveChest();
     if (this.cavePathOpen && this.cave.index < this.cave.regions.length - 1 && this.lastGateSound !== this.cave.index) {
@@ -500,6 +612,8 @@ export class CaveMode {
     this.cave = { ...buildCave(this.caveSeed, quadrant), index: 0, cleared: false };
     this.visitedRegions.clear();
     this.clearedRegions.clear();
+    this.collectedKeys.clear();
+    this.dropHop = null;
     this.triggeredSideZones.clear();
     this.pendingWaves.clear();
     this.visitedRegions.add(0);
@@ -921,6 +1035,8 @@ export class CaveMode {
     this.restoreSurface?.();
     this.restoreSurface = null;
     this.guardianFoe = null;
+    this.dropHop = null;
+    this.collectedKeys.clear();
     this.cave = null;
     this.ctx.showMap = false;
     this.ctx.showSheet = false;
@@ -934,6 +1050,8 @@ export class CaveMode {
   isCaveGateOpen(gate: CaveGate): boolean {
     const cave = this.cave;
     if (!cave) return true;
+    if (gate.openFromFar) return !!gate.unbarred;
+    if (gate.lock && !this.collectedKeys.has(gate.lock)) return false;
     const i = gate.regionIndex;
     // Gate clearance comes from each region's own clearance, never from the active index (a side wing has a higher index).
     const cleared = this.clearedRegions.has(i) || (i === cave.index && cave.cleared);
@@ -1012,7 +1130,8 @@ export class CaveMode {
     const key = caveTileKey(goalX, goalY);
     const deck = cave.world.decks.get(key);
     const up = !!deck && goalZ >= deck.z - CAVE_STEP;
-    return `${key}|${up}|${cave.index}|${this.cavePathOpen}|${cave.sluice.drained}|${cave.collapses}`;
+    const unbarredCount = cave.gates.reduce((acc, g) => acc + (g.unbarred ? 1 : 0), 0);
+    return `${key}|${up}|${cave.index}|${this.cavePathOpen}|${cave.sluice.drained}|${cave.collapses}|${this.collectedKeys.size}|${unbarredCount}`;
   }
 
   /**
@@ -1040,7 +1159,7 @@ export class CaveMode {
       // A tapped route steps round pressure plates and cracked flags; walking onto one is the player's own doing.
       const avoid = cave.trapAvoid;
       // Only as far as the hero plus some room: it keeps the field a quarter second and may drift back.
-      this.heroFlow.build(floor, tx, ty, 48, (c, r) => this.caveTileOpen(c, r) && !avoid.has(caveCellKey(c, r)), decks, hero.z,
+      this.heroFlow.build(floor, tx, ty, 72, (c, r) => this.caveTileOpen(c, r) && !avoid.has(caveCellKey(c, r)), decks, hero.z,
         { x: hero.x, y: hero.y, slack: 8 });
     }
     const next = this.heroFlow.next(floor, hero.x, hero.y, 2, decks, hero.z);

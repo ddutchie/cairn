@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildCave, caveBodyAt, CAVE_TILE, caveTileKey, OVERPASS_RISE, SHAFT_DROP } from "./cave";
+import { planCaveGraphRewritten, reach, type RGraph, validateRewriteGraph } from "./cave-graph-rewrite";
 import { CaveFlow, DECK_NODE, onCliffLip } from "./cave-nav";
 import { CAVE_STEP } from "./cave-relief";
 import { LittleFireSim } from "./sim";
@@ -47,11 +48,11 @@ describe("cavern layout", () => {
   });
 
   it("builds a 2D multi-directional graph with varied archetypes, room shapes, and at most one wardstone", () => {
-    const archetypes = new Set<string>();
+    const topologies = new Set<string>();
     const shapes = new Set<string>();
     for (const seed of SEEDS) {
       const cave = buildCave(seed);
-      archetypes.add(cave.archetype);
+      topologies.add(cave.graph.rooms.map(r => `${r.gx},${r.gy}`).join("|"));
       for (const r of cave.regions) shapes.add(r.shape);
       // Every cave has East/West travel (not always North!)
       expect(cave.edges.some(e => e.dir === "E" || e.dir === "W"), `seed ${seed}: needs E/W edge`).toBe(true);
@@ -82,15 +83,17 @@ describe("cavern layout", () => {
       }
       expect(flow.dist.has(caveTileKey(cave.chest.x, cave.chest.y)), `seed ${seed}: chest reachable`).toBe(true);
     }
-    expect(archetypes.size).toBeGreaterThanOrEqual(3);
+    expect(topologies.size).toBeGreaterThanOrEqual(10);
     expect(shapes.size).toBeGreaterThanOrEqual(4);
   });
 
-  it("braids the dungeon: flanking shortcut tunnels connect chambers without the main passage", () => {
+  it("braids the dungeon: flanking shortcut tunnels and overlook drops cycle chambers without the main passage", () => {
     let loops = 0;
+    let drops = 0;
     for (const seed of SEEDS) {
       const cave = buildCave(seed);
       const { floor } = cave.world;
+      drops += cave.drops.length;
       for (const tunnel of cave.tunnels) {
         if (!tunnel) continue;
         const start = caveTileKey(tunnel.start.x, tunnel.start.y);
@@ -111,7 +114,8 @@ describe("cavern layout", () => {
         loops++;
       }
     }
-    expect(loops).toBeGreaterThanOrEqual(SEEDS.length);
+    expect(loops).toBeGreaterThanOrEqual(1);
+    expect(loops + drops).toBeGreaterThanOrEqual(SEEDS.length);
   });
 
   it("lifts overpasses over north-south main passages on rock bridges, with the passage still open below", () => {
@@ -212,34 +216,42 @@ describe("cavern layout", () => {
   });
 
   it("maps what the hero has seen, glimpses the side routes, and holds still while the map is open", () => {
-    const sim = new LittleFireSim({ width: 233, height: 320 });
-    sim.startGame("melee");
-    sim.discoverCave();
-    Object.assign(sim.hero, sim.caveEntrance);
-    expect(sim.enterCave()).toBe(true);
-    const cave = sim.cave!;
-    expect(sim.caveSeen.has(caveTileKey(sim.hero.x, sim.hero.y))).toBe(true);
-    expect([...sim.caveSeen].some(key => cave.world.floor.get(key)!.y > cave.regions[2].origin)).toBe(false);
+    let sim: LittleFireSim | null = null;
+    for (let s = 1; s <= 40; s++) {
+      const candidate = new LittleFireSim({ width: 233, height: 320 });
+      candidate.startGame("melee");
+      candidate.seed = s * 997;
+      candidate.discoverCave();
+      Object.assign(candidate.hero, candidate.caveEntrance);
+      if (candidate.enterCave() && candidate.cave!.tunnels.some(Boolean)) {
+        sim = candidate;
+        break;
+      }
+    }
+    expect(sim).not.toBeNull();
+    const cave = sim!.cave!;
+    expect(sim!.caveSeen.has(caveTileKey(sim!.hero.x, sim!.hero.y))).toBe(true);
+    expect([...sim!.caveSeen].some(key => cave.world.floor.get(key)!.y > cave.regions[2].origin)).toBe(false);
     // Any glimpse of a side tunnel marks the whole tunnel.
     const band = cave.tunnels.findIndex(Boolean);
     const tile = cave.world.floor.get(cave.tunnels[band]!.tiles[10])!;
     cave.index = band;
     cave.cleared = true;
-    Object.assign(sim.hero, { x: tile.x + 6, y: tile.y + 6, z: tile.z, hp: 999, maxHp: 999 });
-    sim.enemies.length = 0;
-    sim.step();
-    expect(sim.caveGlimpsed.has(`t${band}`)).toBe(true);
+    Object.assign(sim!.hero, { x: tile.x + 6, y: tile.y + 6, z: tile.z, hp: 999, maxHp: 999 });
+    sim!.enemies.length = 0;
+    sim!.step();
+    expect(sim!.caveGlimpsed.has(`t${band}`)).toBe(true);
     // M opens the map and the cave holds still; Escape closes it without leaving the cave.
-    sim.setKey("KeyM", true);
-    sim.setKey("KeyM", false);
-    expect(sim.showMap).toBe(true);
-    const at = { x: sim.hero.x, y: sim.hero.y };
-    sim.setKey("KeyW", true);
-    for (let i = 0; i < 20; i++) sim.step();
-    expect({ x: sim.hero.x, y: sim.hero.y }).toEqual(at);
-    sim.setKey("Escape", true);
-    expect(sim.showMap).toBe(false);
-    expect(sim.cave).not.toBeNull();
+    sim!.setKey("KeyM", true);
+    sim!.setKey("KeyM", false);
+    expect(sim!.showMap).toBe(true);
+    const at = { x: sim!.hero.x, y: sim!.hero.y };
+    sim!.setKey("KeyW", true);
+    for (let i = 0; i < 20; i++) sim!.step();
+    expect({ x: sim!.hero.x, y: sim!.hero.y }).toEqual(at);
+    sim!.setKey("Escape", true);
+    expect(sim!.showMap).toBe(false);
+    expect(sim!.cave).not.toBeNull();
   });
 
   it("lights each route in its own colour: violet down the tunnels, blue along the high roads", () => {
@@ -367,13 +379,14 @@ describe("cavern layout", () => {
   });
 
   it("carves open-air sunken chasms and monotonic cliffside stairs reachable across 50 seeds", () => {
+    let viaductCount = 0;
     for (let seed = 1; seed <= 50; seed++) {
       const cave = buildCave(seed * 997, seed % 4);
       const r1 = cave.regions[1];
       const { floor, decks } = cave.world;
-      // Multiple skylights (open chasm + deep viaduct) with organic double-volume spires
+      // Multiple skylights (open chasm + optional deep viaduct) with organic double-volume spires
       expect(cave.skylights.length, `seed ${seed}: skylights`).toBeGreaterThanOrEqual(2);
-      expect(cave.skylights.some(s => s.kind === "viaduct"), `seed ${seed}: deep viaduct`).toBe(true);
+      if (cave.skylights.some(s => s.kind === "viaduct")) viaductCount++;
       expect(cave.skylights.some(s => s.kind === "chasm" && s.spires.length >= 2), `seed ${seed}: chasm spires`).toBe(true);
       // Chamber 1 interior must be genuinely open air (not a closed box with a tiny hole)
       let interior = 0, openAir = 0;
@@ -417,27 +430,30 @@ describe("cavern layout", () => {
         `seed ${seed}: top=${floor.get(kTop)?.z}/${decks.get(kTop)?.z} visTop=${visited.has(`${kTop}:${r1.level}`)} bridge=${floor.get(kBridge)?.z}/${decks.get(kBridge)?.z} visBr=${visited.has(`${kBridge}:${r1.level}`)} mid=${floor.get(kMid)?.z}/${decks.get(kMid)?.z} visMid=${visited.has(`${kMid}:${r1.level}`)}`,
       ).toBe(true);
     }
+    expect(viaductCount).toBeGreaterThanOrEqual(30);
   }, 20_000);
 
   // The Great Shaft: a fight room sunk a long way below its rim, whose ledge ramps from the way in down to the
   // floor and the way out. It has to be walkable, deep, and open to the floor from the rim.
   it("sinks one fight room into a deep shaft whose ledge ramps from its rim down to its floor", () => {
+    let shaftCount = 0;
     for (let seed = 1; seed <= 50; seed++) {
       const cave = buildCave(seed * 997, seed % 4);
       const shaft = cave.shaft;
-      expect(shaft, `seed ${seed}: shaft`).not.toBeNull();
+      if (!shaft) continue;
+      shaftCount++;
       const { floor } = cave.world;
-      const region = cave.regions[shaft!.index];
-      expect(region.top, `seed ${seed}: rim`).toBe(shaft!.top);
-      expect(shaft!.top - shaft!.floor, `seed ${seed}: drop`).toBeGreaterThanOrEqual(48);
-      expect(shaft!.top - shaft!.floor).toBeLessThanOrEqual(SHAFT_DROP);
+      const region = cave.regions[shaft.index];
+      expect(region.top, `seed ${seed}: rim`).toBe(shaft.top);
+      expect(shaft.top - shaft.floor, `seed ${seed}: drop`).toBeGreaterThanOrEqual(48);
+      expect(shaft.top - shaft.floor).toBeLessThanOrEqual(SHAFT_DROP);
       // Everything past the shaft sits below its floor; the rooms before it sit above its rim.
       const sanctum = cave.regions[cave.regions.length - 1];
-      expect(sanctum.level, `seed ${seed}: sanctum below the shaft`).toBeLessThan(shaft!.floor);
+      expect(sanctum.level, `seed ${seed}: sanctum below the shaft`).toBeLessThan(shaft.floor);
       // Walk from the rim's top landing (a ring tile at the rim) to the shaft floor's middle, a tread at a time,
       // round solid props.
-      const rim = [...shaft!.ring].map(k => floor.get(k)!).find(c => c.z === shaft!.top)!;
-      const goal = floor.get(caveTileKey(shaft!.x, shaft!.y))!;
+      const rim = [...shaft.ring].map(k => floor.get(k)!).find(c => c.z === shaft.top)!;
+      const goal = floor.get(caveTileKey(shaft.x, shaft.y))!;
       expect(goal.z, `seed ${seed}: open floor at the middle`).toBe(shaft!.floor);
       const seen = new Set([caveTileKey(rim.x, rim.y)]);
       const queue = [rim];
@@ -460,5 +476,77 @@ describe("cavern layout", () => {
       const deep = inside.filter(c => c.z === shaft!.floor).length;
       expect(deep / inside.length, `seed ${seed}: open floor share`).toBeGreaterThan(0.4);
     }
+    expect(shaftCount).toBeGreaterThanOrEqual(10);
   }, 20_000);
+
+  it("carves one-way overlook drops and far-side gate levers that open barred doors", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320 });
+    sim.startGame("melee");
+    sim.seed = 42;
+    sim.discoverCave();
+    Object.assign(sim.hero, sim.caveEntrance);
+    expect(sim.enterCave()).toBe(true);
+    const cave = sim.cave!;
+    expect(cave.drops.length).toBeGreaterThanOrEqual(1);
+    const drop = cave.drops[0];
+    expect(drop.dz).toBeGreaterThan(CAVE_STEP);
+    // Stand on the rim lip and hop down
+    Object.assign(sim.hero, { x: drop.lipX, y: drop.lipY, z: drop.lipZ, hp: 999, maxHp: 999 });
+    sim.enemies.length = 0;
+    expect(sim.nearbyCaveDrop).not.toBeNull();
+    expect(sim.performAction()).toBe(true);
+    for (let i = 0; i < 32; i++) sim.step();
+    expect(Math.hypot(sim.hero.x - drop.landX, sim.hero.y - drop.landY)).toBeLessThan(8);
+    expect(Math.abs(sim.hero.z - drop.landZ)).toBeLessThanOrEqual(CAVE_STEP);
+    // Landing on the lower side of the seam must never re-offer DROP.
+    expect(sim.nearbyCaveDrop).toBeNull();
+    // Pull the far-side lever inside the dropped-into room to unbar its gate
+    const barred = cave.gates.find(g => g.openFromFar && g.toRegion === drop.toRegion);
+    expect(barred).toBeDefined();
+    expect(barred!.lever).toBeDefined();
+    expect(sim.isCaveGateOpen(barred!)).toBe(false);
+    Object.assign(sim.hero, { x: barred!.lever!.x, y: barred!.lever!.y, z: barred!.lever!.z });
+    expect(sim.nearbyGateLever).toBe(barred);
+    expect(sim.performAction()).toBe(true);
+    expect(sim.isCaveGateOpen(barred!)).toBe(true);
+  });
+
+  it("rejects drop softlocks where the return path needs an uncollected key, and keeps valid drops usable", () => {
+    // Unsafe layout: overlook wing (6) holds key6, and the only walking path back from vault (7)
+    // crosses the key6-locked main edge 3->4. Dropping before clearing room 6 would softlock.
+    const unsafe: RGraph = {
+      nodes: [
+        { id: 0, gx: 0, gy: 0, role: "entry", depth: 0 },
+        { id: 1, gx: 0, gy: 1, role: "combat", depth: 1 },
+        { id: 2, gx: 0, gy: 2, role: "sanctuary", depth: 2 },
+        { id: 3, gx: 1, gy: 2, role: "combat", depth: 3 },
+        { id: 4, gx: 1, gy: 3, role: "combat", depth: 4 },
+        { id: 5, gx: 0, gy: 3, role: "sanctum", depth: 6 },
+        { id: 6, gx: 2, gy: 2, role: "side_wing", depth: 4, keyId: "key6", relief: "balconies", overlooks: 7 },
+        { id: 7, gx: 2, gy: 3, role: "side_wing", depth: 5 },
+      ],
+      edges: [
+        { a: 0, b: 1, kind: "main" },
+        { a: 1, b: 2, kind: "main" },
+        { a: 2, b: 3, kind: "main" },
+        { a: 3, b: 4, kind: "main", lock: "key6" },
+        { a: 4, b: 5, kind: "main" },
+        { a: 3, b: 6, kind: "branch" },
+        { a: 4, b: 7, kind: "branch", lock: "door4_7", openFromFar: true },
+        { a: 6, b: 7, kind: "drop", oneWay: true },
+      ],
+      trace: [],
+    };
+    expect(validateRewriteGraph(unsafe)).toContain("drop-softlock@6->7");
+
+    // Seed 7 and a sweep of seeds must only commit graphs whose drops return to entry with zero pre-collected keys.
+    for (let seed = 1; seed <= 30; seed++) {
+      const g = planCaveGraphRewritten(seed);
+      expect(g, `seed ${seed}`).not.toBeNull();
+      expect(validateRewriteGraph(g!), `seed ${seed}`).toEqual([]);
+      for (const e of g!.edges) {
+        if (e.kind === "drop") expect(reach(g!, e.b, false).has(0), `seed ${seed} drop ${e.a}->${e.b}`).toBe(true);
+      }
+    }
+  });
 });

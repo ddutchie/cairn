@@ -342,7 +342,7 @@ export function drawActionButton(f: HudFrame): void {
   const spec = HERO_SPECS[s.heroClass];
   const target = s.findActionTarget();
   const down = s.hero.knockdownTimer > 0;
-  const actLabel = down ? "DOWN" : s.canDrainCaveLake ? "DRAIN" : target?.kind === "enemy" ? "ATK" : target?.kind === "tree" ? "CHOP" : s.nearbyBeam ? "PRY" : s.nearbyCrackedWall ? "BREAK" : s.heroClass === "magic" ? "CAST" : s.heroClass === "range" ? "SHOT" : "AXE";
+  const actLabel = down ? "DOWN" : s.canDrainCaveLake ? "DRAIN" : s.nearbyGateLever ? "UNBAR" : s.nearbyCaveDrop ? "DROP" : target?.kind === "enemy" ? "ATK" : target?.kind === "tree" ? "CHOP" : s.nearbyBeam ? "PRY" : s.nearbyCrackedWall ? "BREAK" : s.heroClass === "magic" ? "CAST" : s.heroClass === "range" ? "SHOT" : "AXE";
   f.bevelButton(ab, actLabel, {
     shape: "dome",
     bg: down ? "#38202a" : target?.kind === "enemy" ? "#8c2c3c" : "#245874",
