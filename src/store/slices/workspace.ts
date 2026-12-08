@@ -166,7 +166,8 @@ export const createWorkspaceSlice: StateCreator<
     // An archived project must not stay active: fall back to another live one.
     if (s.activeProjectId === projId) {
       const next = s.projects.find((p) => p.id !== projId && p.workspaceId === s.activeWorkspaceId && !p.archivedAt);
-      set({ activeProjectId: next?.id ?? null, activeView: "overview" });
+      // The normal selection path, so the shown view and the saved project follow.
+      get().setActiveProject(next?.id ?? null);
     }
   },
 
@@ -192,11 +193,8 @@ export const createWorkspaceSlice: StateCreator<
       notes: st.notes.filter((n) => n.projectId !== projId),
       columns: st.columns.filter((c) => c.projectId !== projId),
       cards: st.cards.filter((c) => c.projectId !== projId),
-      activeProjectId:
-        st.activeProjectId === projId ? nextProject : st.activeProjectId,
-      activeView:
-        st.activeProjectId === projId ? "overview" : st.activeView,
     }));
+    if (s.activeProjectId === projId) get().setActiveProject(nextProject);
     get().persist();
     ipc(
       (e) =>

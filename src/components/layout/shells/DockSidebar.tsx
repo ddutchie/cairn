@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState, useCallback, useRef } from "react";
+import React, { useMemo, useState, useCallback, useRef, useEffect } from "react";
 import { FileText, Kanban, Workflow, Terminal, Hash, BarChart2, GitBranch, CalendarDays, Zap, Settings, Search, MessageSquare, Layers, FolderOpen, Activity, ChevronLeft, ChevronDown, ChevronRight, Copy, Archive, Trash2, Users, Gamepad2 } from "lucide-react";
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
@@ -127,10 +127,26 @@ export function DockSidebar() {
   // Set when the rail popover closes to open a dialog, so focus stays with the dialog.
   const keepFocusOnClose = useRef(false);
   const showList = listOpen || !project || creatingProject;
+  // The page that slides away goes inert and drops focus, so a page the user
+  // opens takes it: the list its current row, the project page its back button.
+  const listPaneRef = useRef<HTMLDivElement>(null);
+  const backButtonRef = useRef<HTMLButtonElement>(null);
+  const pendingFocus = useRef<"list" | "project" | null>(null);
+  useEffect(() => {
+    const target = pendingFocus.current;
+    if (!target) return;
+    pendingFocus.current = null;
+    const el = target === "list"
+      ? listPaneRef.current?.querySelector<HTMLElement>('[aria-current="true"]') ?? listPaneRef.current?.querySelector<HTMLElement>("ul button")
+      : backButtonRef.current;
+    el?.focus({ preventScroll: true });
+  }, [showList]);
+  const showProjectsPage = () => { pendingFocus.current = "list"; setListOpen(true); };
+  const showProjectPage = () => { pendingFocus.current = "project"; setListOpen(false); };
   const openProject = (id: string) => {
     setActiveProject(id);
     setView("overview");
-    setListOpen(false);
+    if (sidebarCollapsed) setListOpen(false); else showProjectPage();
   };
   const [newProjectName, setNewProjectName] = useState("");
   const startCreateProject = () => { setCreatingProject(true); setNewProjectName(""); };
@@ -143,7 +159,7 @@ export function DockSidebar() {
     try {
       const proj = await createProject(activeWorkspaceId, newProjectName.trim());
       setActiveProject(proj.id);
-      setListOpen(false);
+      showProjectPage();
     } catch (err) {
       reportIpcError(err, "Couldn't create the project");
     }
@@ -277,9 +293,10 @@ export function DockSidebar() {
                         {/* Switcher: its own control, so it reads as a button rather than a title. */}
                         {/* Back to the projects page: the list slides in from the left. */}
                         <button
+                          ref={backButtonRef}
                           type="button"
                           data-tutorial={showList ? undefined : "projects-list"}
-                          onClick={() => setListOpen(true)}
+                          onClick={showProjectsPage}
                           aria-label={`Project: ${project.name}. Show all projects`}
                           className="group flex w-full items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-2 text-left hover:bg-[var(--surface-3)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                         >
@@ -394,6 +411,7 @@ export function DockSidebar() {
             </div>
 
             <div
+              ref={listPaneRef}
               data-tutorial={showList ? "projects-list" : undefined}
               aria-hidden={!showList}
               inert={!showList ? true : undefined}
@@ -404,7 +422,7 @@ export function DockSidebar() {
                 {project && (
                   <button
                     type="button"
-                    onClick={() => setListOpen(false)}
+                    onClick={showProjectPage}
                     className="flex min-w-0 items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]"
                   >
                     <span className="truncate max-w-[120px]">{project.name}</span>

@@ -71,7 +71,8 @@ export function ProjectList({
 
   return (
     <div className={cn("flex flex-col min-h-0", className)}>
-      {projects.length + archivedProjects.length > FILTER_AT && (
+      {/* Stays while it holds text, so a hidden query can't keep hiding projects. */}
+      {(projects.length + archivedProjects.length > FILTER_AT || filter !== "") && (
         <label className="mx-1 mb-1.5 flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 focus-within:border-[var(--accent)]">
           <Search size={11} className="shrink-0 text-[var(--text-tertiary)]" />
           <input

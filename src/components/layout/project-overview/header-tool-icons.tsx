@@ -35,8 +35,14 @@ export function HeaderToolIcons({ projectId, workspaceId }: { projectId: string;
   useEffect(() => {
     if (workspaceId) void fetchTools(workspaceId);
   }, [workspaceId, fetchTools]);
+  // Which project's attachments have finished loading. Tracked apart from
+  // whether it has any rows, so the first toggle doesn't count as "loaded".
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
   useEffect(() => {
-    if (projectId) void fetchToolAttachments(projectId);
+    if (!projectId) return;
+    let live = true;
+    void Promise.resolve(fetchToolAttachments(projectId)).finally(() => { if (live) setLoadedFor(projectId); });
+    return () => { live = false; };
   }, [projectId, fetchToolAttachments]);
 
   const enabledMcp = mcpServers.filter((s) => s.enabled);
@@ -53,7 +59,7 @@ export function HeaderToolIcons({ projectId, workspaceId }: { projectId: string;
     ...enabledMcp.map((s) => ({ key: `mcp-${s.id}`, name: s.name, kind: "mcp" as const, id: s.id, connectorKey: `mcp__${s.id}__` })),
     ...enabledSvc.map((s) => ({ key: `svc-${s.id}`, name: s.name, kind: "service" as const, id: s.id, connectorKey: `svc__${s.id}__` })),
   ];
-  const attachmentsLoaded = toolAttachments.some((a) => a.projectId === projectId);
+  const attachmentsLoaded = loadedFor === projectId;
   const sortedKeys = () => [...listed]
     .sort((a, b) => Number(isAttached(b.kind, b.id)) - Number(isAttached(a.kind, a.id)))
     .map((it) => it.key);

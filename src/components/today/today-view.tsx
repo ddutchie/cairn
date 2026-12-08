@@ -1107,8 +1107,13 @@ function DayStrip({ day, nowMin, focusTitle, flash }: { day: TodayDay; nowMin: n
                 </span>
                 <span className={cn(cell, "text-right")}>
                   {b.best ? <DayTag>Best slot{focusTitle ? ` · ${focusTitle}` : ""}</DayTag>
-                    : agendaClashes[i].length > 0 ? <DayTag warn>Overlaps {agendaClashes[i].map((ci) => agenda[ci].event?.title).filter(Boolean).join(", ")}</DayTag>
-                    : b.event?.note ? <DayTag warn>⚠ {b.event.note}</DayTag>
+                    // An overlap and a note can both apply; show both rather than drop the note.
+                    : agendaClashes[i].length > 0 || b.event?.note ? (
+                      <span className="inline-flex flex-wrap justify-end gap-1">
+                        {agendaClashes[i].length > 0 && <DayTag warn>Overlaps {agendaClashes[i].map((ci) => agenda[ci].event?.title).filter(Boolean).join(", ")}</DayTag>}
+                        {b.event?.note && <DayTag warn>⚠ {b.event.note}</DayTag>}
+                      </span>
+                    )
                     : b.past ? <DayTag>done</DayTag>
                     : b.event?.location ? <DayTag>{b.event.location}</DayTag>
                     : b.event && attendeeLabel(b.event) ? <DayTag>{attendeeLabel(b.event)}</DayTag> : null}
