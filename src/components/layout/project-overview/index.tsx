@@ -905,7 +905,7 @@ function ProjectNameEditable({ name, onRename, clashWith }: {
           aria-invalid={clash ? true : undefined}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          onBlur={() => finish(!clash)}
+          onBlur={() => finish(true)}
           onKeyDown={(e) => {
             if (e.key === "Enter") finish(true);
             else if (e.key === "Escape") finish(false);

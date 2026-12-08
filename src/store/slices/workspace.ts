@@ -9,7 +9,8 @@ import { id, now } from "@/lib/utils";
 import { ipc, ipcAwait, ipcResult, isElectron } from "../ipc";
 import { projectClient } from "@/lib/ipc/workspace";
 import { appClient } from "@/lib/ipc/app";
-import { hasElectron } from "@/lib/ipc/client";
+import { hasElectron, errorMessage } from "@/lib/ipc/client";
+import { CairnEvents } from "@/lib/events";
 
 // ── Slice interface ───────────────────────────────────────────────────────────
 
@@ -183,13 +184,29 @@ export const createWorkspaceSlice: StateCreator<
   },
 
   updateProject(projId, patch) {
+    const before = get().projects.find((p) => p.id === projId);
     set((s) => ({
       projects: s.projects.map((p) =>
         p.id === projId ? { ...p, ...patch, updatedAt: now() } : p
       ),
     }));
     get().persist();
-    ipc((e) => e.project.update(projId, patch));
+    if (patch.name === undefined || !before || !hasElectron("project")) {
+      ipc((e) => e.project.update(projId, patch));
+      return;
+    }
+    // A rename can be refused (another project uses that folder name). The change
+    // feed won't send back a row that didn't change, so put the old name back here.
+    const oldName = before.name;
+    projectClient.update(projId, patch).catch((err: unknown) => {
+      set((s) => ({
+        projects: s.projects.map((p) =>
+          p.id === projId && p.name === patch.name ? { ...p, name: oldName } : p
+        ),
+      }));
+      get().persist();
+      window.dispatchEvent(CairnEvents.ipcError(errorMessage(err)));
+    });
   },
 
   archiveProject(projId) {

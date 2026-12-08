@@ -539,6 +539,15 @@ export function renameProjectNotesDir(
       fs.renameSync(oldDir, newDir);
       return true;
     }
+    if (isSameFolder(oldDir, newDir)) {
+      // A case-only rename on a case-insensitive disk ("alpha" → "Alpha"): both
+      // paths are this one folder, so merging would move it into itself. Go via
+      // a temporary name so the folder takes the new casing.
+      const tmp = `${oldDir}.renaming-${process.pid}-${Date.now()}`;
+      fs.renameSync(oldDir, tmp);
+      fs.renameSync(tmp, newDir);
+      return true;
+    }
     // Target exists (rare): merge children instead of overwriting, so we never
     // lose notes. Move each entry that doesn't collide; recurse into subdirs.
     mergeDirInto(oldDir, newDir);
@@ -549,6 +558,16 @@ export function renameProjectNotesDir(
     return true;
   } catch {
     return false; // best-effort — leave files where they are on failure
+  }
+}
+
+/** True when `a` and `b` are the same folder on disk (e.g. differ only in case on macOS/Windows). */
+function isSameFolder(a: string, b: string): boolean {
+  try {
+    const sa = fs.statSync(a), sb = fs.statSync(b);
+    return sa.ino === sb.ino && sa.dev === sb.dev;
+  } catch {
+    return false;
   }
 }
 

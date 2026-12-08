@@ -34,6 +34,9 @@ export function ProjectSettingsButton({ project }: { project: Project }) {
   const [open, setOpen] = useState(false);
 
   const [editName, setEditName] = useState("");
+  // The name when the dialog opened: only a name the user changed is saved, so
+  // a rename made elsewhere while the dialog is open isn't reverted.
+  const [openedName, setOpenedName] = useState("");
   const [editIcon, setEditIcon] = useState("");
   const [editDesc, setEditDesc] = useState("");
   const [editStatus, setEditStatus] = useState<ProjectStatus | "">("");
@@ -53,6 +56,7 @@ export function ProjectSettingsButton({ project }: { project: Project }) {
     if (!open) return;
     const p = seedRef.current;
     setEditName(p.name);
+    setOpenedName(p.name);
     setEditIcon(p.icon ?? "");
     setEditDesc(p.description ?? "");
     setEditStatus(p.status);
@@ -68,14 +72,15 @@ export function ProjectSettingsButton({ project }: { project: Project }) {
   }
 
   const nameDraft = editName.trim();
-  const nameClash = nameDraft && nameDraft !== project.name
+  const nameChanged = !!nameDraft && nameDraft !== openedName;
+  const nameClash = nameChanged && nameDraft !== project.name
     ? findProjectNameClash(nameDraft, project.id, projects.filter((p) => p.workspaceId === project.workspaceId))
     : undefined;
 
   function handleSave() {
     if (nameClash) return;
     updateProject(project.id, {
-      ...(editName.trim() && editName.trim() !== project.name ? { name: editName.trim() } : {}),
+      ...(nameChanged && nameDraft !== project.name ? { name: nameDraft } : {}),
       icon: editIcon.trim() || undefined,
       description: editDesc.trim() || undefined,
       status: editStatus || undefined,
