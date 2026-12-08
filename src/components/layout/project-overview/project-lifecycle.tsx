@@ -149,10 +149,15 @@ export function MergeProjectDialog({ project, open, onClose, onMerged }: {
       group: p.archivedAt ? "Archived" : undefined,
     })), [projects, project.id, project.workspaceId]);
   const target = projects.find((p) => p.id === targetId);
-  const counts = useMemo(() => ({
-    notes: notes.filter((n) => n.projectId === project.id && !n.deletedAt).length,
-    tasks: cards.filter((c) => c.projectId === project.id).length,
-  }), [notes, cards, project.id]);
+  const counts = useMemo(() => {
+    const own = notes.filter((n) => n.projectId === project.id && !n.deletedAt);
+    const templates = own.filter((n) => n.type === "template").length;
+    return {
+      notes: own.length - templates,
+      templates,
+      tasks: cards.filter((c) => c.projectId === project.id).length,
+    };
+  }, [notes, cards, project.id]);
 
   function close() {
     if (busy) return;
@@ -216,7 +221,7 @@ export function MergeProjectDialog({ project, open, onClose, onMerged }: {
               />
             </div>
             <p>
-              {plural(counts.notes, "note")} and {plural(counts.tasks, "task")} move
+              {plural(counts.notes, "note")}{counts.templates > 0 ? <>, {plural(counts.templates, "template")}</> : null} and {plural(counts.tasks, "task")} move
               {target ? <> to <span className="font-semibold text-[var(--text-primary)]">{target.name}</span></> : null}, along with
               its idea flows. Tasks land in the column of the same kind, and custom columns are added. Notes files move
               into {target ? `${target.name}'s` : "the other project's"} folder.

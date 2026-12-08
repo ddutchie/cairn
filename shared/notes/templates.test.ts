@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
+  orderTemplatesForProject,
+  templateDisplayName,
   instantiateTemplate,
   buildTemplateVars,
   defaultTitleFromTemplate,
@@ -50,5 +52,23 @@ describe("defaultTitleFromTemplate", () => {
 
   it("falls back to the raw title when substitution yields empty", () => {
     expect(defaultTitleFromTemplate("Meeting Notes", { now: NOW })).toBe("Meeting Notes");
+  });
+});
+
+describe("orderTemplatesForProject", () => {
+  it("puts the project's own templates first, each group sorted by name", () => {
+    const t = (id: string, projectId: string, title: string) => ({ id, projectId, title });
+    const out = orderTemplatesForProject([
+      t("1", "other", "Template: Alpha"),
+      t("2", "mine", "Template: Zeta"),
+      t("3", "mine", "Beta"),
+      t("4", "other", "Template: Aardvark"),
+    ], "mine");
+    expect(out.map((x) => x.id)).toEqual(["3", "2", "4", "1"]);
+  });
+
+  it("strips the Template: prefix for display", () => {
+    expect(templateDisplayName("Template: Standup")).toBe("Standup");
+    expect(templateDisplayName("Standup")).toBe("Standup");
   });
 });

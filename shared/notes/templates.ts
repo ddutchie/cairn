@@ -71,3 +71,22 @@ export function instantiateTemplate(body: string, vars: TemplateVars = {}): stri
 export function defaultTitleFromTemplate(templateTitle: string, vars: TemplateVars = {}): string {
   return instantiateTemplate(templateTitle, vars).trim() || templateTitle;
 }
+
+/** A template's display name: its title without the "Template:" prefix. */
+export function templateDisplayName(title: string): string {
+  return title.replace(/^Template:\s*/i, "");
+}
+
+interface TemplateLike { id: string; projectId: string; title: string }
+
+/**
+ * Order a workspace's templates for use from one project: that project's own
+ * templates first, then every other project's, each group sorted by name.
+ * Templates are shared across the workspace, so any project can use any one.
+ */
+export function orderTemplatesForProject<T extends TemplateLike>(templates: T[], projectId: string): T[] {
+  const byName = (a: T, b: T) => templateDisplayName(a.title).localeCompare(templateDisplayName(b.title));
+  const own = templates.filter((t) => t.projectId === projectId).sort(byName);
+  const others = templates.filter((t) => t.projectId !== projectId).sort(byName);
+  return [...own, ...others];
+}

@@ -5,10 +5,14 @@
  * are unlikely to know the syntax for.
  */
 
-import { useRef } from "react";
+import { useMemo, useRef } from "react";
+import { useShallow } from "zustand/react/shallow";
+import { useCairnStore } from "@/store";
 import type { EditorView } from "@codemirror/view";
-import { ChevronDown, ChevronRight, Highlighter, Info, ListChecks, Plus, Sigma, Table, Workflow } from "lucide-react";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown";
+import { ChevronDown, ChevronRight, Highlighter, Info, LayoutTemplate, ListChecks, Plus, Sigma, Table, Workflow } from "lucide-react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown";
+import { instantiateTemplate, orderTemplatesForProject, templateDisplayName } from "../../../shared/notes/templates";
+import type { Note } from "@/types";
 import { buildInsert, type InsertKind } from "./note-insert";
 
 const ITEMS: { kind: InsertKind; label: string; icon: React.ReactNode }[] = [
@@ -21,8 +25,44 @@ const ITEMS: { kind: InsertKind; label: string; icon: React.ReactNode }[] = [
   { kind: "highlight", label: "Highlight", icon: <Highlighter size={12} /> },
 ];
 
-export function NoteInsertMenu({ getView }: { getView: () => EditorView | null }) {
+/**
+ * `projectId` + `noteTitle` turn on "From template": the workspace's templates
+ * (this project's first), filled in and inserted at the cursor.
+ */
+export function NoteInsertMenu({ getView, projectId, noteTitle }: {
+  getView: () => EditorView | null;
+  projectId?: string;
+  noteTitle?: string;
+}) {
   const chosen = useRef(false);
+  const { notes, projects, loadNoteBody } = useCairnStore(useShallow((s) => ({
+    notes: s.notes, projects: s.projects, loadNoteBody: s.loadNoteBody,
+  })));
+  const templates = useMemo(() => {
+    const workspaceId = projects.find((p) => p.id === projectId)?.workspaceId;
+    if (!projectId || !workspaceId) return [];
+    const ids = new Set(projects.filter((p) => p.workspaceId === workspaceId && !p.archivedAt).map((p) => p.id));
+    return orderTemplatesForProject(
+      notes.filter((n) => n.type === "template" && !n.archivedAt && ids.has(n.projectId)),
+      projectId,
+    );
+  }, [notes, projects, projectId]);
+
+  const insertTemplate = async (template: Note) => {
+    chosen.current = true;
+    const body = template.content ?? (await loadNoteBody(template.id));
+    const view = getView();
+    if (body === undefined || !view) return;
+    const text = instantiateTemplate(body, { title: noteTitle ?? "" });
+    const { from, to } = view.state.selection.main;
+    view.dispatch({
+      changes: { from, to, insert: text },
+      selection: { anchor: from + text.length },
+      scrollIntoView: true,
+      userEvent: "input",
+    });
+    view.focus();
+  };
 
   const insert = (kind: InsertKind) => {
     const view = getView();
@@ -49,7 +89,7 @@ export function NoteInsertMenu({ getView }: { getView: () => EditorView | null }
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="start"
-        className="min-w-[11rem]"
+        className="min-w-[11rem] max-w-[16rem] max-h-[60vh] overflow-y-auto"
         // Return to the editor (with the placeholder selected) after inserting.
         onCloseAutoFocus={(e) => {
           if (!chosen.current) return;
@@ -63,6 +103,17 @@ export function NoteInsertMenu({ getView }: { getView: () => EditorView | null }
             {item.icon} {item.label}
           </DropdownMenuItem>
         ))}
+        {templates.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel>From template</DropdownMenuLabel>
+            {templates.map((t) => (
+              <DropdownMenuItem key={t.id} onSelect={() => { void insertTemplate(t); }}>
+                <LayoutTemplate size={12} /> <span className="truncate">{templateDisplayName(t.title)}</span>
+              </DropdownMenuItem>
+            ))}
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

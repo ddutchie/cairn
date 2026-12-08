@@ -6,7 +6,7 @@ import { newId } from "../../db/utils";
 import { normalizeNoteTitle } from "../../host-shared/text-utils";
 import { searchNotesSql } from "./sql-reads";
 import { dedupeFoldersCaseInsensitive, normalizeFolderPath } from "../../../shared/notes/folder-tree";
-import { instantiateTemplate, defaultTitleFromTemplate } from "../../../shared/notes/templates";
+import { instantiateTemplate, defaultTitleFromTemplate, templateDisplayName, orderTemplatesForProject } from "../../../shared/notes/templates";
 import {
   Snapshot,
   insertNotification,
@@ -58,16 +58,26 @@ export function search_notes(db: Database.Database, _snap: Snapshot, args: Recor
   return searchNotesSql(db, args);
 }
 
+/** Templates are shared across a workspace: the project's own first, then the rest. */
+function workspaceTemplates(snap: Snapshot, projectId: string) {
+  const project = snap.projects.find((p) => p.id === projectId);
+  if (!project) return null;
+  const projectIds = new Set(snap.projects.filter((p) => p.workspaceId === project.workspaceId && !p.archivedAt).map((p) => p.id));
+  const all = snap.notes.filter((n) => projectIds.has(n.projectId) && !n.archivedAt && n.type === "template");
+  return orderTemplatesForProject(all as Array<(typeof all)[number] & { title: string }>, projectId);
+}
+
 export function list_templates(db: Database.Database, snap: Snapshot, args: Record<string, any>) {
   const { projectId } = args;
-  if (!snap.projects.find((p) => p.id === projectId)) return { error: "Project not found" };
-  return snap.notes
-    .filter((n) => n.projectId === projectId && !n.archivedAt && n.type === "template")
-    .map((n) => ({
-      id: n.id,
-      name: (n.title as string).replace(/^Template:\s*/i, ""),
-      preview: ((n.content as string) ?? "").slice(0, 200),
-    }));
+  const templates = workspaceTemplates(snap, projectId);
+  if (!templates) return { error: "Project not found" };
+  const names = new Map(snap.projects.map((p) => [p.id, p.name]));
+  return templates.map((n) => ({
+    id: n.id,
+    name: templateDisplayName(n.title),
+    ...(n.projectId !== projectId ? { fromProject: names.get(n.projectId) } : {}),
+    preview: ((n.content as string) ?? "").slice(0, 200),
+  }));
 }
 
 export function instantiate_template(db: Database.Database, snap: Snapshot, workspacePath: string, args: Record<string, any>) {
@@ -75,12 +85,10 @@ export function instantiate_template(db: Database.Database, snap: Snapshot, work
   const project = snap.projects.find((p) => p.id === projectId);
   if (!project) return { error: "Project not found" };
 
-  const templates = snap.notes.filter(
-    (n) => n.projectId === projectId && !n.archivedAt && n.type === "template",
-  );
-  if (templates.length === 0) return { error: "This project has no templates. Create one first (save a note as a template)." };
+  const templates = workspaceTemplates(snap, projectId) ?? [];
+  if (templates.length === 0) return { error: "This workspace has no templates. Create one first (save a note as a template)." };
 
-  const stripPrefix = (t: string) => t.replace(/^Template:\s*/i, "");
+  const stripPrefix = templateDisplayName;
   let template = templateId
     ? templates.find((t) => t.id === templateId)
     : undefined;

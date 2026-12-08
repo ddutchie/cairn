@@ -94,7 +94,7 @@ export const TOOL_SCHEMAS = {
   // ── Notes ────────────────────────────────────────────────────────────────────
 
   ensure_note: {
-    description: "Create-or-update a note by title+projectId (idempotent). Omitted content is preserved on update; a drastic shrink is rejected unless overwrite:true. templateId creates the note from a template (search_notes type:'template'), filling date/title placeholders.",
+    description: "Create-or-update a note by title+projectId (idempotent). Omitted content is preserved on update; a drastic shrink is rejected unless overwrite:true. templateId creates the note from a template (get_context with projectId lists the templates from every project in the workspace), filling date/title placeholders.",
     schema: z.object({
       projectId:  sId,
       title:      sStr,

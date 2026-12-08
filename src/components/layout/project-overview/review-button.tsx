@@ -45,15 +45,15 @@ export function ReviewButton({ project }: { project: Project }) {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <IconButton
-          label="Generate review note" tooltip="Weekly review / daily brief"
+          label="Generate review note" tooltip="Write a review note from this project's recent activity"
           className="size-auto p-1.5 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]"
         >
           <NotebookPen size={14} />
         </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem onSelect={() => generate(7)}>Weekly review note</DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => generate(1)}>Daily brief note</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => generate(7)}>Weekly review (last 7 days)</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => generate(1)}>Daily review (last 24 hours)</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
