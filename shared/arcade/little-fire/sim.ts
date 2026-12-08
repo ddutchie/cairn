@@ -2810,7 +2810,7 @@ export class LittleFireSim implements RendererPort {
       const pot = this.caveRoom?.pots.find(p => !p.broken && Math.hypot(p.x - w.x, p.y - w.y) < 16 &&
         Math.hypot(p.x - this.hero.x, p.y - this.hero.y) <= this.heroAttackRange && this.hasClearAttackLine(p.x, p.y));
       if (pot) this.performAction(pot.x, pot.y);
-      else if (this.canWalkTo(w.x, w.y)) this.moveTarget = w;
+      else if (this.canWalkTo(w.x, w.y, false, this.surfaceZ(w.x, w.y, this.hero.z))) this.moveTarget = w;
     }
   }
 

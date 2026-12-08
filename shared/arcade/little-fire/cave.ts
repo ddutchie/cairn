@@ -388,7 +388,10 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
 
     const crypt = gr.crypt;
     // Room 1 is the full two-story stacked chamber: keep its outer hull clean so its 6×6 atrium & stairs connect seamlessly.
-    const shape: RoomShape = index === 1 ? "crypt" : gr.shape;
+    // Skybridge hosts cannot be "ring" (ring punches out the central floor and disables sunken contour-crater relief).
+    const shape: RoomShape = index === 1 ? "crypt"
+      : (skybridgeOver.has(index) && gr.shape === "ring") ? (crypt ? "crypt" : "natural")
+      : gr.shape;
     const wobble = (y: number, wall: number) => {
       const phase = hash2(index, wall, seed ^ 0x6f726761) * Math.PI * 2;
       const wave = 1.25 * Math.sin(y / 47 + phase) + 0.85 * Math.sin(y / 19 + phase * 2.3) + 0.35;
