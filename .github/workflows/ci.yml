@@ -16,6 +16,12 @@ on:
           - "false"
           - "true"
 
+# A new push to a pull request cancels the run still going for the previous push.
+# Manual (workflow_dispatch) runs are never cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # ── Type check ──────────────────────────────────────────────────────────────
   type-check:
@@ -39,7 +45,10 @@ jobs:
 
       - name: Install dependencies
         if: steps.cache-npm.outputs.cache-hit != 'true'
-        run: npm ci
+        # One retry: npm ci can fail on a network timeout (e.g. onnxruntime-node's
+        # binary download), and each attempt starts clean.
+        run: |
+          npm ci || { echo "::warning::npm ci failed, retrying in 15s"; sleep 15; npm ci; }
 
       - name: Generate licenses (required by type check)
         run: node scripts/generate-licenses.js
@@ -82,7 +91,10 @@ jobs:
 
       - name: Install dependencies
         if: steps.cache-npm.outputs.cache-hit != 'true'
-        run: npm ci
+        # One retry: npm ci can fail on a network timeout (e.g. onnxruntime-node's
+        # binary download), and each attempt starts clean.
+        run: |
+          npm ci || { echo "::warning::npm ci failed, retrying in 15s"; sleep 15; npm ci; }
 
       - name: Lint
         run: npm run lint -- --max-warnings 0
@@ -125,7 +137,10 @@ jobs:
       - name: Install root dependencies (types only, no natives)
         if: steps.cache-root.outputs.cache-hit != 'true'
         working-directory: ${{ github.workspace }}
-        run: npm ci --ignore-scripts --no-audit --no-fund
+        # One retry: npm ci can fail on a network timeout (e.g. onnxruntime-node's
+        # binary download), and each attempt starts clean.
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund || { echo "::warning::npm ci failed, retrying in 15s"; sleep 15; npm ci --ignore-scripts --no-audit --no-fund; }
 
       - name: Link shared package
         run: node scripts/link-shared.js
@@ -163,7 +178,10 @@ jobs:
 
       - name: Install dependencies
         if: steps.cache-npm.outputs.cache-hit != 'true'
-        run: npm ci
+        # One retry: npm ci can fail on a network timeout (e.g. onnxruntime-node's
+        # binary download), and each attempt starts clean.
+        run: |
+          npm ci || { echo "::warning::npm ci failed, retrying in 15s"; sleep 15; npm ci; }
 
       - name: Provision vitest-native SQLite binding
         # better-sqlite3 v13+ ships N-API prebuilds in-package
@@ -222,7 +240,10 @@ jobs:
 
       - name: Install dependencies
         if: steps.cache-npm.outputs.cache-hit != 'true'
-        run: npm ci
+        # One retry: npm ci can fail on a network timeout (e.g. onnxruntime-node's
+        # binary download), and each attempt starts clean.
+        run: |
+          npm ci || { echo "::warning::npm ci failed, retrying in 15s"; sleep 15; npm ci; }
 
       - name: Provision vitest-native SQLite binding
         if: steps.cache-npm.outputs.cache-hit != 'true'
@@ -264,7 +285,10 @@ jobs:
 
       - name: Install dependencies
         if: steps.cache-npm.outputs.cache-hit != 'true'
-        run: npm ci
+        # One retry: npm ci can fail on a network timeout (e.g. onnxruntime-node's
+        # binary download), and each attempt starts clean.
+        run: |
+          npm ci || { echo "::warning::npm ci failed, retrying in 15s"; sleep 15; npm ci; }
 
       - name: Generate licenses
         run: node scripts/generate-licenses.js
@@ -301,7 +325,10 @@ jobs:
 
       - name: Install dependencies
         if: steps.cache-npm.outputs.cache-hit != 'true'
-        run: npm ci
+        # One retry: npm ci can fail on a network timeout (e.g. onnxruntime-node's
+        # binary download), and each attempt starts clean.
+        run: |
+          npm ci || { echo "::warning::npm ci failed, retrying in 15s"; sleep 15; npm ci; }
 
       - name: Cache Playwright browsers
         id: playwright-cache
@@ -365,7 +392,10 @@ jobs:
 
       - name: Install dependencies
         if: steps.cache-npm.outputs.cache-hit != 'true'
-        run: npm ci
+        # One retry: npm ci can fail on a network timeout (e.g. onnxruntime-node's
+        # binary download), and each attempt starts clean.
+        run: |
+          npm ci || { echo "::warning::npm ci failed, retrying in 15s"; sleep 15; npm ci; }
 
       - name: Install Playwright + Electron system deps
         run: |
