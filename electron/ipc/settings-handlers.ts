@@ -16,11 +16,16 @@ import { app } from "electron";
 import * as fs from "fs";
 import * as path from "path";
 import { errMsg } from "../host-shared/errors";
+import { resolveChatApprovalPolicy } from "../../shared/agent/chat-approval";
+import { setEngineChatApprovalPolicy } from "./engine/permissions";
 
 export function registerSettingsHandlers(): void {
   registerContractHandle("app:getAiSettings", () => handle(() => getCachedConfig().aiConfig || null));
   registerContractHandle("app:saveAiSettings", (_e, { config }) => handle(() => {
+    const previous = resolveChatApprovalPolicy(getCachedConfig().aiConfig?.chatApprovalPolicy);
     saveCachedConfig("ai", config);
+    const policy = resolveChatApprovalPolicy(config.chatApprovalPolicy);
+    if ("chatApprovalPolicy" in config && policy !== previous) setEngineChatApprovalPolicy(policy);
     return { ok: true };
   }));
   registerContractHandle("app:getAgentSettings", () => handle(() => getCachedConfig().agentConfig || null));

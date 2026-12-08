@@ -12,6 +12,7 @@
 import type { HostSend } from "../../agent/host";
 import type { Profile } from "../../agent/loop";
 import type { PermissionPreset } from "../../agent/profiles";
+import type { ChatApprovalPolicy } from "../../../shared/agent/chat-approval";
 import type { ModelRoute } from "../../agent/provider";
 import type { Rule } from "../../agent/rules";
 import type { AgentTool } from "../../agent/tool-types";
@@ -38,6 +39,8 @@ export interface SessionState {
   planning: boolean;
   /** Per-session permission preset, chosen in the session header. */
   preset?: PermissionPreset;
+  /** Interactive chat's current approval policy; internal/headless runs keep their explicit profile. */
+  chatApprovalPolicy?: ChatApprovalPolicy;
   /** Workspace the session's file grants are scoped to, if it has one. */
   workspaceId?: string;
   /** Standing rules for this session (chat policy, restored grants). */
@@ -75,7 +78,7 @@ export function hasSessionState(sessionId: string): boolean {
   return states.has(sessionId);
 }
 
-/** Every live session id, for tests. */
+/** Known session ids (including idle sessions), for global settings updates and tests. */
 export function sessionStateIds(): string[] {
   return [...states.keys()];
 }

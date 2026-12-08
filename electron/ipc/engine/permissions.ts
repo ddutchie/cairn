@@ -6,6 +6,7 @@ import { broadcastEvent } from "../registry";
 import type { Profile } from "../../agent/loop";
 import {
   PERMISSION_PRESETS,
+  chatEngineProfile,
   presetProfile as purePresetProfile,
   presetFromApprovalMode,
   type PermissionPreset,
@@ -16,9 +17,36 @@ import { buildSystemPrompt, withPersonality, type ChatRequest } from "../../lib/
 import type { ApprovalMode } from "../../../shared/agent/approval-mode";
 import { resolveChatApprovalPolicy, type ChatApprovalPolicy } from "../../../shared/agent/chat-approval";
 import { makeSessionProjection } from "../../../shared/agent/session-projection";
-import { ensureSessionState, getSessionState } from "./session-state";
+import { ensureSessionState, getSessionState, sessionStateIds } from "./session-state";
 
 export { PERMISSION_PRESETS };
+
+/** Read per permission check: a dropdown change applies even while the current turn is running. */
+export function resolveEngineProfile(sessionId: string, base: Profile): Profile {
+  if (base.mode === "plan") return base;
+  const st = getSessionState(sessionId);
+  if (base.id === "chat" && st?.chatApprovalPolicy !== undefined) {
+    return { ...base, mode: chatEngineProfile(st.chatApprovalPolicy).profile.mode, externalAlwaysAsks: false };
+  }
+  if ((base.id === "coding" || base.id === "automation-dev") && st?.preset !== undefined) {
+    return { ...base, mode: st.preset, externalAlwaysAsks: st.preset === "yolo" };
+  }
+  return base;
+}
+
+/** The chat picker is global. Update only interactive chats, not internal runs with an explicit profile. */
+export function setEngineChatApprovalPolicy(policy: ChatApprovalPolicy): void {
+  for (const id of sessionStateIds()) {
+    const st = getSessionState(id)!;
+    if (st.chatApprovalPolicy === undefined) continue;
+    const previousIds = new Set(chatEngineProfile(st.chatApprovalPolicy).rules.map((r) => r.id));
+    st.chatApprovalPolicy = policy;
+    // Replace only policy rules, never user rules or grants. Children share this array.
+    const rules = [...(st.rules ?? []).filter((r) => r.source !== "preset" || !previousIds.has(r.id)), ...chatEngineProfile(policy).rules];
+    if (st.rules) st.rules.splice(0, st.rules.length, ...rules);
+    else st.rules = rules;
+  }
+}
 
 export function presetProfile(sessionId: string, mode: ApprovalMode | undefined, role: "default" | "automation-dev" | undefined): Profile {
   return purePresetProfile(getSessionState(sessionId)?.preset, mode, role);

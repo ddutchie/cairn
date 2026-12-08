@@ -139,7 +139,10 @@ async function runEnginePromptInner(a: EnginePromptArgs): Promise<void> {
     if (chat && a.workspaceId) store.indexChatThread(a.sessionId.replace(/^chat-/, ""), a.workspaceId, a.projectId);
   } catch (err) { console.warn("[agent] could not record session profile:", err instanceof Error ? err.message : err); }
   const chatProfile = chat ? chatEngineProfile(chat.policy) : undefined;
-  st.rules = chatProfile?.rules ?? [];
+  st.chatApprovalPolicy = chat && !a.profile && !a.usageSource ? chat.policy : undefined;
+  const policyRules = chatProfile?.rules ?? [];
+  if (st.rules) st.rules.splice(0, st.rules.length, ...policyRules);
+  else st.rules = policyRules;
   st.usage = {
     source: a.usageSource ?? (chat ? "chat" : "coding"), workspaceId: a.workspaceId ?? "", projectId: a.projectId,
     provider: a.llmConfig.provider, model: a.llmConfig.model, baseUrl: a.llmConfig.baseUrl,
