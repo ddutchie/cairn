@@ -169,7 +169,9 @@ export function ContextRing({
 
   const pctLabel = `${Math.round(pct * 100)}%`;
 
-  const [requestNote, setRequestNote] = useState<string | null>(null);
+  // Kept with the session it was about: the same ring is reused when the pane switches sessions.
+  const [requestNoteFor, setRequestNoteFor] = useState<{ sessionId: string; text: string } | null>(null);
+  const requestNote = requestNoteFor && requestNoteFor.sessionId === sessionId ? requestNoteFor.text : null;
 
   // The engine measures each request and scales the parts to the provider's count. A request
   // without a breakdown (an older log, a provider that reported nothing) shows its total only:
@@ -186,11 +188,12 @@ export function ContextRing({
 
   const revealRequest = async () => {
     if (!sessionId) return;
+    const forSession = sessionId;
     try {
-      const { path } = await runtimeClient.revealLastRequest({ sessionId });
-      setRequestNote(path ? null : "No saved requests yet. Turn on Save model requests in Settings → Agent, then send a message.");
+      const { path } = await runtimeClient.revealLastRequest({ sessionId: forSession });
+      setRequestNoteFor(path ? null : { sessionId: forSession, text: "No saved requests yet. Turn on Save model requests in Settings → Agent, then send a message." });
     } catch (err) {
-      setRequestNote(err instanceof Error ? err.message : String(err));
+      setRequestNoteFor({ sessionId: forSession, text: err instanceof Error ? err.message : String(err) });
     }
   };
 

@@ -30,6 +30,9 @@ export type { McpToolInfo };
 export interface McpToolsState {
   loading: boolean;
   tools: McpToolInfo[];
+  /** The server's instructions (its `initialize` reply), which the agent gets in its system prompt. */
+  instructions?: string;
+  instructionsTokens?: number;
   error?: string;
 }
 
@@ -121,7 +124,7 @@ export const createToolsSlice: StateCreator<CairnStore, [], [], ToolsSlice> = (s
   async fetchMcpTools(serverId) {
     if (!hasElectron("tools")) return;
     set((s) => ({
-      mcpTools: { ...s.mcpTools, [serverId]: { loading: true, tools: s.mcpTools[serverId]?.tools ?? [] } },
+      mcpTools: { ...s.mcpTools, [serverId]: { ...s.mcpTools[serverId], loading: true, tools: s.mcpTools[serverId]?.tools ?? [] } },
     }));
     try {
       const res = await toolsClient.listMcpTools(serverId);
@@ -129,7 +132,7 @@ export const createToolsSlice: StateCreator<CairnStore, [], [], ToolsSlice> = (s
         mcpTools: {
           ...s.mcpTools,
           [serverId]: res.ok
-            ? { loading: false, tools: res.tools }
+            ? { loading: false, tools: res.tools, instructions: res.instructions, instructionsTokens: res.instructionsTokens }
             : { loading: false, tools: [], error: res.error ?? "Failed to list tools" },
         },
       }));

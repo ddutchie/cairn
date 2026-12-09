@@ -4,9 +4,9 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Context } from "@earendil-works/pi-ai";
 import { measureRequest } from "./request-measure";
-import { PROJECT_INSTRUCTIONS_HEADING, SKILL_LIST_PREFIX } from "../../shared/agent/prompt-markers";
+import { MCP_INSTRUCTIONS_PREFIX, PROJECT_INSTRUCTIONS_HEADING, SKILL_LIST_PREFIX } from "../../shared/agent/prompt-markers";
 import { captureRequest, KEEP_REQUESTS, latestRequest } from "./request-capture";
-import { scaleBreakdown } from "../../shared/agent/session-wire";
+import { scaleBreakdown, withBreakdown } from "../../shared/agent/session-wire";
 import { estimateToolCallTokens } from "../../shared/agent/token-estimate";
 
 const x = (n: number) => "x".repeat(n);
@@ -39,6 +39,23 @@ describe("measureRequest", () => {
     expect(m.conversation).toBeLessThan(m.skills);
   });
 
+  it("counts MCP server instructions with the connectors, with or without project instructions", () => {
+    const mcp = `\n\n${MCP_INSTRUCTIONS_PREFIX}${x(400 - MCP_INSTRUCTIONS_PREFIX.length - 2)}`;
+    const withRules = measureRequest({ systemPrompt: `${x(398)}\n\n${PROJECT_INSTRUCTIONS_HEADING}\n${x(800 - PROJECT_INSTRUCTIONS_HEADING.length - 1)}${mcp}`, messages: [] });
+    expect(withRules).toMatchObject({ systemPrompt: 100, rules: 200, mcp: 100 });
+    const withoutRules = measureRequest({ systemPrompt: `${x(400)}${mcp}`, messages: [] });
+    expect(withoutRules).toMatchObject({ systemPrompt: 100, rules: 0, mcp: 100 });
+  });
+
+  it("finds the skill list in one pass, and stops at an opening tag that never closes", () => {
+    const open = "<session_context>\n";
+    const many = measureRequest({ messages: [{ role: "user", content: open.repeat(50_000), timestamp: 0 }] });
+    expect(many.skills).toBe(0);
+    const block = `<session_context>\n${SKILL_LIST_PREFIX}:\n${x(100)}\n</session_context>`;
+    const mixed = measureRequest({ messages: [{ role: "user", content: `<session_context>\nplan\n</session_context>${block}${open}`, timestamp: 0 }] });
+    expect(mixed.skills).toBe(Math.ceil(block.length / 4));
+  });
+
   it("counts the whole system prompt as system prompt without project instructions", () => {
     const m = measureRequest({ systemPrompt: x(80), messages: [] });
     expect(m).toMatchObject({ systemPrompt: 20, rules: 0 });
@@ -46,17 +63,25 @@ describe("measureRequest", () => {
 });
 
 describe("scaleBreakdown", () => {
+  const sumOf = (b: object) => Object.values(b as Record<string, number>).reduce((a, n) => a + n, 0);
+
   it("makes the parts add up to the provider's count", () => {
-    const m = measureRequest(sample());
-    const scaled = scaleBreakdown(m, 9_001);
-    const total = Object.values(scaled).reduce((a, b) => a + b, 0);
-    expect(total).toBe(9_001);
+    const scaled = scaleBreakdown(measureRequest(sample()), 9_001)!;
+    expect(sumOf(scaled)).toBe(9_001);
     expect(scaled.toolOutputs).toBeGreaterThan(scaled.systemPrompt);
   });
 
-  it("leaves the measure alone when the provider reported nothing", () => {
-    const m = measureRequest(sample());
-    expect(scaleBreakdown(m, 0)).toEqual(m);
+  it("keeps the total when rounding every part up would overshoot it", () => {
+    const even = { systemPrompt: 100, rules: 100, tools: 100, mcp: 100, skills: 100, subagentDefinitions: 0, toolOutputs: 100, conversation: 100 };
+    const scaled = scaleBreakdown(even, 4)!;
+    expect(sumOf(scaled)).toBe(4);
+    expect(Object.values(scaled).every((n) => n >= 0)).toBe(true);
+  });
+
+  it("gives no breakdown when the provider reported no prompt tokens", () => {
+    expect(scaleBreakdown(measureRequest(sample()), 0)).toBeUndefined();
+    expect(withBreakdown(measureRequest(sample()), 0)).toEqual({});
+    expect(withBreakdown(undefined, 100)).toEqual({});
   });
 });
 

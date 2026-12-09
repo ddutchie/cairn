@@ -7,17 +7,27 @@
 import type { Context, Message } from "@earendil-works/pi-ai";
 import { estimateTextTokens, IMAGE_TOKENS } from "../../shared/agent/token-estimate";
 import type { SessionUsageBreakdown } from "../../shared/agent/session-wire";
-import { PROJECT_INSTRUCTIONS_HEADING, SKILL_LIST_PREFIX } from "../../shared/agent/prompt-markers";
+import { MCP_INSTRUCTIONS_PREFIX, PROJECT_INSTRUCTIONS_HEADING, SKILL_LIST_PREFIX } from "../../shared/agent/prompt-markers";
 
 /** Connector tools: `mcp__server__tool`, and the shared MCP resource tools. */
 const isConnectorTool = (name: string) => name.startsWith("mcp__") || /^(list|read)_mcp_resource/.test(name);
 
-const SESSION_CONTEXT = /<session_context>\n([\s\S]*?)\n<\/session_context>/g;
+const CONTEXT_OPEN = "<session_context>\n";
+const CONTEXT_CLOSE = "\n</session_context>";
 
-/** Characters of a user prompt that are the skill list, and the rest. */
+/**
+ * Characters of a user prompt that are the skill list, and the rest. One forward pass: each
+ * block runs from an opening tag to the next closing tag, and an opening tag with no closing
+ * tag after it ends the search (a regex would rescan the rest of the text from every such tag).
+ */
 function splitUserText(text: string): { skills: number; rest: number } {
   let skills = 0;
-  for (const m of text.matchAll(SESSION_CONTEXT)) if (m[1].startsWith(SKILL_LIST_PREFIX)) skills += m[0].length;
+  for (let at = text.indexOf(CONTEXT_OPEN); at !== -1; at = text.indexOf(CONTEXT_OPEN, at)) {
+    const end = text.indexOf(CONTEXT_CLOSE, at + CONTEXT_OPEN.length);
+    if (end === -1) break;
+    if (text.startsWith(SKILL_LIST_PREFIX, at + CONTEXT_OPEN.length)) skills += end + CONTEXT_CLOSE.length - at;
+    at = end + CONTEXT_CLOSE.length;
+  }
   return { skills, rest: text.length - skills };
 }
 
@@ -43,10 +53,16 @@ function addMessage(out: SessionUsageBreakdown, chars: { skills: number; convers
 /** Estimated tokens per part of the request. */
 export function measureRequest(context: Context): SessionUsageBreakdown {
   const out: SessionUsageBreakdown = { systemPrompt: 0, rules: 0, tools: 0, mcp: 0, skills: 0, subagentDefinitions: 0, toolOutputs: 0, conversation: 0 };
+  // The system prompt is Cairn's own text, then the project instructions (when the project has
+  // any), then the MCP servers' instructions, which count with the connectors.
   const system = context.systemPrompt ?? "";
-  const at = system.indexOf(PROJECT_INSTRUCTIONS_HEADING);
-  out.systemPrompt = estimateTextTokens(at >= 0 ? at : system.length);
-  out.rules = at >= 0 ? estimateTextTokens(system.length - at) : 0;
+  const rulesAt = system.indexOf(PROJECT_INSTRUCTIONS_HEADING);
+  const mcpAt = system.indexOf(`\n\n${MCP_INSTRUCTIONS_PREFIX}`, Math.max(0, rulesAt));
+  const mcpStart = mcpAt >= 0 ? mcpAt : system.length;
+  const ownEnd = rulesAt >= 0 ? rulesAt : mcpStart;
+  out.systemPrompt = estimateTextTokens(ownEnd);
+  out.rules = rulesAt >= 0 ? estimateTextTokens(mcpStart - rulesAt) : 0;
+  out.mcp = estimateTextTokens(system.length - mcpStart);
   for (const t of context.tools ?? []) {
     const n = estimateTextTokens(JSON.stringify({ name: t.name, description: t.description, parameters: t.parameters }));
     if (isConnectorTool(t.name)) out.mcp += n; else out.tools += n;

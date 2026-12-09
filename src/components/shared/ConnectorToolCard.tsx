@@ -30,6 +30,8 @@ export interface ConnectorToolCall {
   error?: string;
   /** false renders the failed state; undefined/true renders success. */
   ok?: boolean;
+  /** Estimated tokens of the full result, counted before the transcript shortened `output`. */
+  resultTokens?: number;
   externalRef?: { url: string; title?: string; snippet?: string };
 }
 
@@ -62,7 +64,7 @@ export function ConnectorToolCard({ toolCall, connector, testId = "connector-mes
       {output && <ToolPayload label="Result" value={output} />}
       {error && <ToolPayload label="Error" value={error} />}
       {refs.length > 0 && <ExternalRefs toolName={toolCall.tool} refs={refs} />}
-      <ToolTokenEstimate name={toolCall.tool} args={toolCall.args} output={toolCall.output ?? toolCall.error} />
+      <ToolTokenEstimate name={toolCall.tool} args={toolCall.args} output={toolCall.output ?? toolCall.error} resultTokens={toolCall.resultTokens} />
     </ToolCard>
   );
 }

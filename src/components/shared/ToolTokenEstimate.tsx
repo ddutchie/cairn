@@ -8,8 +8,11 @@ import { formatCompact } from "../../../shared/format/number";
  * and its result, which every later request in the session sends again until it is pruned or compacted.
  * An estimate from the text (about four characters per token).
  */
-export function ToolTokenEstimate({ name, args, output }: { name: string; args?: unknown; output?: unknown }) {
-  const { call, result } = estimateToolCallTokens(name, args, output);
+export function ToolTokenEstimate({ name, args, output, resultTokens }: { name: string; args?: unknown; output?: unknown; resultTokens?: number }) {
+  // `resultTokens` is counted from the full result; `output` may be the transcript's shortened copy.
+  const estimate = estimateToolCallTokens(name, args, resultTokens === undefined ? output : undefined);
+  const call = estimate.call;
+  const result = resultTokens ?? estimate.result;
   if (call + result === 0) return null;
   const fmt = (n: number) => formatCompact(n, { upper: true });
   return (

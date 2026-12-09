@@ -50,20 +50,35 @@ export interface SessionUsageBreakdown {
   conversation: number;
 }
 
+/** `{ breakdown }` for a usage record when the measure can be scaled to `promptTokens`, else nothing. */
+export function withBreakdown(measured: SessionUsageBreakdown | undefined, promptTokens: number): { breakdown?: SessionUsageBreakdown } {
+  const breakdown = measured && scaleBreakdown(measured, promptTokens);
+  return breakdown ? { breakdown } : {};
+}
+
 const BREAKDOWN_KEYS = ["systemPrompt", "rules", "tools", "mcp", "skills", "subagentDefinitions", "toolOutputs", "conversation"] as const;
 
 /**
- * Scale a measured breakdown so its parts add up to `promptTokens` (the provider's count).
- * Rounding is settled on the largest part. Unscaled when the provider reported nothing.
+ * Scale a measured breakdown so its parts add up to `promptTokens` (the provider's count): each
+ * part gets the whole tokens of its share, then the tokens left go to the largest remainders.
+ * Undefined when there is nothing to scale to (the provider reported no prompt tokens) or nothing
+ * was measured, so no breakdown is shown beside a total it doesn't match.
  */
-export function scaleBreakdown(measured: SessionUsageBreakdown, promptTokens: number): SessionUsageBreakdown {
+export function scaleBreakdown(measured: SessionUsageBreakdown, promptTokens: number): SessionUsageBreakdown | undefined {
   const sum = BREAKDOWN_KEYS.reduce((n, k) => n + measured[k], 0);
-  if (!(promptTokens > 0) || sum <= 0) return { ...measured };
+  if (!(promptTokens > 0) || sum <= 0) return undefined;
+  const target = Math.round(promptTokens);
   const out = { ...measured };
+  const remainders: Array<[typeof BREAKDOWN_KEYS[number], number]> = [];
   let total = 0;
-  for (const k of BREAKDOWN_KEYS) { out[k] = Math.round((measured[k] * promptTokens) / sum); total += out[k]; }
-  const largest = BREAKDOWN_KEYS.reduce((a, b) => (out[b] > out[a] ? b : a));
-  out[largest] = Math.max(0, out[largest] + promptTokens - total);
+  for (const k of BREAKDOWN_KEYS) {
+    const exact = (measured[k] * target) / sum;
+    out[k] = Math.floor(exact);
+    total += out[k];
+    remainders.push([k, exact - out[k]]);
+  }
+  remainders.sort((a, b) => b[1] - a[1]);
+  for (let i = 0; i < target - total; i++) out[remainders[i % remainders.length][0]] += 1;
   return out;
 }
 

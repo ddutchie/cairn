@@ -240,6 +240,13 @@ export interface McpToolInfo {
 export interface ListMcpToolsResult {
   ok: boolean;
   tools: McpToolInfo[];
+  /**
+   * The server's instructions from its `initialize` reply. Cairn adds them to the agent's system
+   * prompt (the first `MCP_INSTRUCTION_MAX_BYTES`) whenever the server is attached.
+   */
+  instructions?: string;
+  /** Tokens of `instructions`. */
+  instructionsTokens?: number;
   error?: string;
 }
 

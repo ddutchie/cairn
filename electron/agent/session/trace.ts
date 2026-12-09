@@ -5,7 +5,7 @@
  */
 import { makeSessionProjection, type SessionProjection } from "../../../shared/agent/session-projection";
 import type { AgentEvent } from "../events";
-import { scaleBreakdown } from "../../../shared/agent/session-wire";
+import { withBreakdown } from "../../../shared/agent/session-wire";
 import type { Adapted } from "./adapter";
 
 const oneLine = (text: string, max = 60) => text.trim().replace(/\s+/g, " ").slice(0, max);
@@ -33,7 +33,7 @@ export function createTraceAdapter(parentId: string, childId: string) {
         const u = event.message.usage;
         if (u) {
           const promptTokens = u.input + u.cacheRead + u.cacheWrite;
-          projections.push(trace({ trace: "usage", promptTokens, completionTokens: u.output, reasoningTokens: u.reasoning ?? 0, ...(event.request ? { breakdown: scaleBreakdown(event.request, promptTokens) } : {}) }));
+          projections.push(trace({ trace: "usage", promptTokens, completionTokens: u.output, reasoningTokens: u.reasoning ?? 0, ...withBreakdown(event.request, promptTokens) }));
         }
         break;
       }

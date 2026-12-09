@@ -8,7 +8,8 @@ import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
 import { cn } from "@/lib/utils";
 import type { McpServerConfig } from "@/types";
-import { formatCompact } from "../../../../shared/format/number";
+import { formatBytesSI, formatCompact } from "../../../../shared/format/number";
+import { MCP_INSTRUCTION_MAX_BYTES } from "../../../../shared/agent/prompt-markers";
 import { mcpToolKind, type McpToolKind } from "../../../../shared/agent/tool-names";
 import type { McpToolInfo } from "../../../../shared/types/tools";
 import { Toggle } from "@/components/ui/toggle";
@@ -106,6 +107,7 @@ export function McpToolList({ server }: { server: McpServerConfig }) {
 
       {open && (
         <div className="px-2.5 pb-2 pt-0.5">
+          {state?.instructions && <ServerInstructions text={state.instructions} tokens={state.instructionsTokens} />}
           {state?.error ? (
             <p className="text-xs text-[var(--danger)] py-1.5">{state.error}</p>
           ) : tools.length === 0 ? (
@@ -129,7 +131,7 @@ export function McpToolList({ server }: { server: McpServerConfig }) {
                       <span className="text-2xs font-mono text-[var(--text-tertiary)]">~{fmtTokens(estimateTokens(on))}</span>
                       <Toggle
                         className="ml-auto"
-                        checked={on.length > 0}
+                        checked={allOn}
                         label={allOn ? `Turn off all ${KIND_LABEL[g.kind].toLowerCase()} tools` : `Turn on all ${KIND_LABEL[g.kind].toLowerCase()} tools`}
                         onCheckedChange={() => void setMcpToolsEnabled(server.id, g.tools.map((t) => t.name), !allOn)}
                       />
@@ -173,5 +175,30 @@ export function McpToolList({ server }: { server: McpServerConfig }) {
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * The server's instructions, as the agent gets them: Cairn adds them to the system prompt of every
+ * session the server is attached to. Collapsed by default; they can run to pages.
+ */
+function ServerInstructions({ text, tokens }: { text: string; tokens?: number }) {
+  const cut = new TextEncoder().encode(text).length > MCP_INSTRUCTION_MAX_BYTES;
+  return (
+    <details data-testid="mcp-server-instructions" className="mb-2 rounded-md border border-[var(--border)] bg-[var(--surface)] group">
+      <summary className="flex cursor-pointer select-none items-center gap-1.5 px-2 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+        <span className="font-medium">Server instructions</span>
+        {typeof tokens === "number" && <span className="text-2xs font-mono text-[var(--text-tertiary)]">~{formatCompact(tokens)}</span>}
+        <span className="text-2xs text-[var(--text-tertiary)]">added to the agent&apos;s system prompt</span>
+      </summary>
+      <div className="border-t border-[var(--border)] px-2 py-1.5">
+        {cut && (
+          <p className="mb-1 text-2xs text-[var(--text-tertiary)]">
+            Longer than {formatBytesSI(MCP_INSTRUCTION_MAX_BYTES)}: the agent gets the first {formatBytesSI(MCP_INSTRUCTION_MAX_BYTES)} only.
+          </p>
+        )}
+        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-2xs font-mono text-[var(--text-secondary)]">{text}</pre>
+      </div>
+    </details>
   );
 }
