@@ -43,7 +43,6 @@ import { useChatMessageQueue, useQueueDrain, queuedFor, waitForSessionIdle } fro
 import { getModelInfo, prewarmModelCatalog, subscribeModelCatalog, getModelCatalogVersion, effectiveTemperatureForModel } from "@/lib/models-dev";
 import { hasPromptFired, markPromptFired } from "@/lib/agent-prompt-guard";
 import type { TerminalSession, TokenBreakdown, RegistryFetchResult } from "@/types";
-import { fullResultTokens, redactAgentToolCall } from "@/lib/redact-agent-transcript";
 import { toConversationMessage, toConversationToolCall } from "@/lib/conversation/message";
 import { collectPendingApprovals, suppressInlineApprovals } from "@/lib/conversation/docked-approvals";
 import { ConversationToolCall } from "@/components/conversation/ConversationToolCall";
@@ -55,58 +54,8 @@ import { SubagentCatalogAction } from "@/components/conversation/SubagentCatalog
 import { AgentPermissionSelect } from "./AgentPermissionSelect";
 import type { SessionProjection } from "../../../shared/agent/session-projection";
 import { useSessionConversation } from "@/hooks/useSessionConversation";
+import { subagentToolDonePatch, toolResultPatch } from "./agent-tool-results";
 import { IconButton } from "@/components/ui/icon-button";
-
-// ── Cairn tool ref extraction ─────────────────────────────────────────────────
-
-const NOTE_TOOLS = new Set([
-  "create_note", "ensure_note", "update_note", "patch_note", "append_to_note", "get_note",
-  "edit_note", "update_notes",
-]);
-const TASK_TOOLS = new Set([
-  "create_task", "update_task", "update_task_status", "get_task",
-  "update_tasks", "task_progress",
-]);
-// Read-only tools — output is never useful to show; suppress it entirely
-const READ_ONLY_TOOLS = new Set([
-  "read", "grep", "find", "ls",
-  "get_active_context", "get_project_context_pack",
-  "list_notes", "get_note", "search_notes",
-  "list_tasks", "get_task", "search_tasks", "list_ready_tasks",
-  "get_idea_flow",
-  "get_context", "get_item", "get_graph", "get_today",
-]);
-
-/** `type` ("note" | "task") from a get_item result, or undefined. */
-function getItemType(output: unknown): string | undefined {
-  try {
-    const parsed = typeof output === "string" ? JSON.parse(output) : output;
-    return typeof parsed?.type === "string" ? parsed.type : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function extractCairnRef(
-  toolName: string,
-  output: string | undefined,
-): { type: "note" | "task"; id: string; title: string } | undefined {
-  if (!output) return undefined;
-  // get_item reads a note OR a task; its result says which.
-  const itemType = toolName === "get_item" ? getItemType(output) : undefined;
-  const isNote = NOTE_TOOLS.has(toolName) || itemType === "note";
-  const isTask = TASK_TOOLS.has(toolName) || itemType === "task";
-  if (!isNote && !isTask) return undefined;
-  try {
-    const parsed = JSON.parse(output);
-    const refId    = parsed?.id;
-    const refTitle = parsed?.title ?? parsed?.name ?? "(untitled)";
-    if (!refId) return undefined;
-    return { type: isNote ? "note" : "task", id: refId, title: refTitle };
-  } catch {
-    return undefined;
-  }
-}
 
 interface AgentChatPaneProps {
   session: TerminalSession;
@@ -223,7 +172,7 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
       onToolCall: (call) => addAgentToolCall(session.sessionId, { callId: call.callId ?? `${call.name}:${Date.now()}`, name: call.name, label: call.name, ...(typeof call.view?.title === "string" && call.view.title ? { viewTitle: call.view.title } : {}), args: call.args, running: true, ok: true }),
       onToolResult: (result) => {
         if (!result.callId) return;
-        updateAgentToolCall(session.sessionId, result.callId, { label: result.name, ...(result.resultView ? { resultView: result.resultView } : {}), args: result.args, running: false, ok: result.ok, output: READ_ONLY_TOOLS.has(result.name) ? undefined : redactAgentToolCall({ output: result.output }).output, resultTokens: fullResultTokens(result.output, result.error), error: redactAgentToolCall({ error: result.error }).error, cairnRef: extractCairnRef(result.name, result.output) });
+        updateAgentToolCall(session.sessionId, result.callId, toolResultPatch(result));
       },
       onTurnEnd: (reason, _snapshot, detail) => {
         finaliseAgentMessage(session.sessionId); setIsLoading(false); setRetryInfo(null); setIsCompacting(false); sessionConversation.setQuestions(null);
@@ -407,7 +356,7 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
         if (e.trace === "token") appendAgentSubagentToken(sessionId, e.childId, e.delta);
         else if (e.trace === "thought") appendAgentSubagentThought(sessionId, e.childId, e.delta);
         else if (e.trace === "tool-call") addAgentSubagentToolCall(sessionId, e.childId, { callId: e.callId ?? `${e.tool}:${Date.now()}`, name: e.tool, label: e.label, args: e.args, running: true, ok: true });
-        else if (e.trace === "tool-done") updateAgentSubagentToolCall(sessionId, e.childId, e.callId ?? `${e.tool}:unknown`, { label: e.tool, running: false, ok: e.ok ?? true, output: READ_ONLY_TOOLS.has(e.tool) ? undefined : redactAgentToolCall({ output: e.output }).output, resultTokens: fullResultTokens(e.output, e.error), error: redactAgentToolCall({ error: e.error }).error, cairnRef: e.cairnRef ?? extractCairnRef(e.tool, e.output) });
+        else if (e.trace === "tool-done") updateAgentSubagentToolCall(sessionId, e.childId, e.callId ?? `${e.tool}:unknown`, subagentToolDonePatch({ tool: e.tool, ok: e.ok, output: e.output, error: e.error, cairnRef: e.cairnRef }));
         else if (e.trace === "usage") updateAgentSubagentUsage(sessionId, e.childId, e.promptTokens, e.completionTokens, e.reasoningTokens ?? 0, e.breakdown as TokenBreakdown | undefined, e.cacheReadTokens, e.cacheCreationTokens);
         else if (e.trace === "status" && e.status === "done") { attachedSubagents.delete(e.childId); endAgentSubagent(sessionId, e.childId, e.error ? `Subagent ended: ${e.error}` : undefined); }
         else if (e.trace === "status" && e.status === "start") addAgentSubagentToolCall(sessionId, e.childId, { callId: `${e.childId}:start`, name: "subagent", label: e.role ?? "subagent", running: false, ok: true });

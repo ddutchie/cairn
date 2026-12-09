@@ -129,3 +129,12 @@ describe("failed call", () => {
     expect(screen.getByText("Space not found")).toBeTruthy();
   });
 });
+
+describe("tool card token estimate", () => {
+  it("opens to show the estimate when the transcript kept no output", () => {
+    render(<TooltipProvider><ConversationToolCall sessionId="s1" toolCall={call({ callId: "estimate-only", name: "read", args: { path: "a.ts" }, ok: true, output: undefined, resultTokens: 4_000 })} /></TooltipProvider>);
+    expect(screen.queryByTestId("tool-token-estimate")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    expect(screen.getByTestId("tool-token-estimate").textContent).toContain("4K");
+  });
+});

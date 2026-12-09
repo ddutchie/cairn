@@ -11,7 +11,7 @@ import { createCanvasBackend } from "@app/components/arcade/pixel/canvas-backend
 import { context, isMuted, playEvents, playImpactEcho, playSound, setMuted, setSoundPaused } from "@app/components/arcade/sound";
 import { LittleFireRenderer } from "@cairn/shared/arcade/little-fire/render";
 import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
-import { arcadeFx, DESKTOP_ARCADE_FX, setArcadeFx, type ArcadeFx, type CrispLevel, type QualityTier, type Res3d } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, DESKTOP_ARCADE_FX, setArcadeFx, subscribeArcadeFx, type ArcadeFx, type CrispLevel, type QualityTier, type Res3d } from "@cairn/shared/arcade/pixel/fx-settings";
 import { NO_HUD, type PixelHud } from "@cairn/shared/arcade/pixel/hud";
 import { clamp } from "@cairn/shared/arcade/pixel/kinds";
 import { INK } from "@cairn/shared/arcade/pixel/painter";
@@ -29,14 +29,26 @@ const QUALITY_ORDER: readonly QualityTier[] = ["low", "balanced", "high"];
 const QUALITY_LABEL: Record<QualityTier, string> = { low: "Low", balanced: "Balanced", high: "High" };
 const RES_ORDER: readonly ResPreset[] = ["1x", "2x", "4x"];
 
-function fxFor(quality: QualityTier, res: ResPreset, isTouch: boolean): Partial<ArcadeFx> {
+/** The fields the Res button owns. */
+function resFx(res: ResPreset, isTouch: boolean): Partial<ArcadeFx> {
   const resMap: Record<ResPreset, { res3d: Res3d; crisp: CrispLevel; taa: boolean }> = {
     "1x": { res3d: "game", crisp: isTouch ? 0 : 2, taa: isTouch },
     "2x": { res3d: "double", crisp: 2, taa: false },
     "4x": { res3d: "full", crisp: 4, taa: false },
   };
-  const grain = quality !== "low";
-  return { quality, bloom: true, grain, ...resMap[res] };
+  return resMap[res];
+}
+
+/** The fields the FX button owns. */
+function qualityFx(quality: QualityTier): Partial<ArcadeFx> {
+  return { quality, grain: quality !== "low" };
+}
+
+/** The Res preset a 3D resolution belongs to, so the toolbar can follow a change made in the game's own settings. */
+const RES_OF: Record<Res3d, ResPreset> = { game: "1x", double: "2x", full: "4x" };
+
+function fxFor(quality: QualityTier, res: ResPreset, isTouch: boolean): Partial<ArcadeFx> {
+  return { bloom: true, ...qualityFx(quality), ...resFx(res, isTouch) };
 }
 
 function readJson<T>(key: string): T | null {
@@ -221,6 +233,22 @@ function boot(): void {
   syncMuteUi();
   syncResUi();
   syncQualityUi();
+  // The game's own settings panel (G) changes the same graphics settings: follow it, so the toolbar
+  // shows what is in effect and its next click starts from there.
+  subscribeArcadeFx(() => {
+    const fx = arcadeFx();
+    if (fx.quality !== quality && QUALITY_ORDER.includes(fx.quality)) {
+      quality = fx.quality;
+      writeJson(QUALITY_KEY, quality);
+      syncQualityUi();
+    }
+    const nextRes = RES_OF[fx.res3d];
+    if (nextRes && nextRes !== res) {
+      res = nextRes;
+      writeJson(RES_KEY, res);
+      syncResUi();
+    }
+  });
   syncPauseUi();
   syncFullUi();
 
@@ -235,7 +263,8 @@ function boot(): void {
     const nextIdx = (RES_ORDER.indexOf(res) + 1) % RES_ORDER.length;
     res = RES_ORDER[nextIdx];
     writeJson(RES_KEY, res);
-    setArcadeFx(fxFor(quality, res, isTouch));
+    // Only the resolution: a quality picked in the game's own settings stays.
+    setArcadeFx(resFx(res, isTouch));
     ren.resize(gw, gh, hud);
     syncResUi();
     btnRes.blur();
@@ -245,7 +274,8 @@ function boot(): void {
     const nextIdx = (QUALITY_ORDER.indexOf(quality) + 1) % QUALITY_ORDER.length;
     quality = QUALITY_ORDER[nextIdx];
     writeJson(QUALITY_KEY, quality);
-    setArcadeFx(fxFor(quality, res, isTouch));
+    // Only the quality: the resolution stays as it is.
+    setArcadeFx(qualityFx(quality));
     ren.resize(gw, gh, hud);
     syncQualityUi();
     btnQuality.blur();
@@ -454,6 +484,13 @@ function boot(): void {
   window.addEventListener("pagehide", () => {
     sim.suspend?.();
     persistNow();
+  });
+  // Another window can take focus while this one stays visible, and a key released there never
+  // reaches this page: let go of everything held, so the hero doesn't keep walking.
+  window.addEventListener("blur", () => {
+    sim.clearMovementInput();
+    cancelPointer();
+    gamepad.reset();
   });
 
   // Main loop

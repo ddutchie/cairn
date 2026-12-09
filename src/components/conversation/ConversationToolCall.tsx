@@ -193,17 +193,20 @@ function ToolCallBody({ toolCall }: { toolCall: ConversationToolCall }) {
   // A failed call has no output: its result text arrives in `error`.
   const body = resultBody || (!toolCall.ok && toolCall.error ? redactSensitiveText(toolCall.error) : undefined);
   const hasOutput = Boolean(body);
+  // A read-only tool's output isn't kept in the coding transcript, but its token estimate is: the card
+  // still opens to show it.
+  const canExpand = hasOutput || (toolCall.resultTokens ?? 0) > 0;
   const path = referencedPath(toolCall);
   const contextType = FILE_CONTEXT_TOOLS.has(toolCall.name) ? "file" : DIFF_CONTEXT_TOOLS.has(toolCall.name) ? "diff" : undefined;
   return (
     <div>
-      <button type="button" onClick={() => hasOutput && setExpanded(!expanded)} className={cn("flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[var(--surface-2)] border border-[var(--border)] w-fit text-left", hasOutput && "hover:border-[var(--accent)] cursor-pointer", !hasOutput && "cursor-default")}>
+      <button type="button" onClick={() => canExpand && setExpanded(!expanded)} aria-expanded={canExpand ? expanded : undefined} className={cn("flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[var(--surface-2)] border border-[var(--border)] w-fit text-left", canExpand && "hover:border-[var(--accent)] cursor-pointer", !canExpand && "cursor-default")}>
         {toolCall.ok ? <CheckCircle size={9} className="shrink-0 text-[var(--accent)]" /> : <XCircle size={9} className="shrink-0 text-[var(--danger)]" />}
         <span className="text-xs text-[var(--text-secondary)]">{summary.pre}{summary.obj ? <> <strong className="font-medium text-[var(--text-primary)]">{summary.obj}</strong></> : null}{!toolCall.ok && " failed"}</span>
         {exitPill && <span className="text-2xs font-mono text-[var(--text-tertiary)] border border-[var(--border)] rounded px-1">{exitPill}</span>}
-        {hasOutput && (expanded ? <ChevronDown size={9} className="text-[var(--text-tertiary)]" /> : <ChevronRight size={9} className="text-[var(--text-tertiary)]" />)}
+        {canExpand && (expanded ? <ChevronDown size={9} className="text-[var(--text-tertiary)]" /> : <ChevronRight size={9} className="text-[var(--text-tertiary)]" />)}
       </button>
-      {expanded && <pre className="mt-1 max-h-48 overflow-auto rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-2xs font-mono text-[var(--text-secondary)] whitespace-pre-wrap break-all">{body}</pre>}
+      {expanded && hasOutput && <pre className="mt-1 max-h-48 overflow-auto rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-2xs font-mono text-[var(--text-secondary)] whitespace-pre-wrap break-all">{body}</pre>}
       {expanded && <ToolTokenEstimate name={toolCall.name} args={toolCall.args} output={toolCall.output ?? toolCall.error} resultTokens={toolCall.resultTokens} />}
       {path && contextType && (
         <button
