@@ -6,12 +6,15 @@
  */
 import { AmbiencePlayer } from "@app/components/arcade/ambience";
 import { createGamepadPoller } from "@app/components/arcade/gamepad";
+import { runGpuBench } from "@app/components/arcade/gpu-bench";
 import { MusicPlayer, withStingers } from "@app/components/arcade/music";
-import { createCanvasBackend } from "@app/components/arcade/pixel/canvas-backend";
-import { context, isMuted, playEvents, playImpactEcho, playSound, setMuted, setSoundPaused } from "@app/components/arcade/sound";
+import { mountPerfOverlay } from "@app/components/arcade/perf-overlay";
+import { createCanvasBackend, gpuRenderStats } from "@app/components/arcade/pixel/canvas-backend";
+import { context, playEvents, playImpactEcho, playSound, setSoundPaused } from "@app/components/arcade/sound";
 import { LittleFireRenderer } from "@cairn/shared/arcade/little-fire/render";
 import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
-import { arcadeFx, DESKTOP_ARCADE_FX, setArcadeFx, subscribeArcadeFx, type ArcadeFx, type CrispLevel, type QualityTier, type Res3d } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, DESKTOP_ARCADE_FX, parseArcadeFx, setArcadeFx, subscribeArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { createFrameProbe } from "@cairn/shared/arcade/pixel/hitch";
 import { NO_HUD, type PixelHud } from "@cairn/shared/arcade/pixel/hud";
 import { clamp } from "@cairn/shared/arcade/pixel/kinds";
 import { INK } from "@cairn/shared/arcade/pixel/painter";
@@ -21,8 +24,7 @@ import { StepClock } from "@cairn/shared/arcade/pixel/step-clock";
 
 const SAVE_KEY = "littleFire:save";
 const BEST_KEY = "littleFire:best";
-const QUALITY_KEY = "littleFire:quality";
-const RES_KEY = "littleFire:res";
+const FX_KEY = "littleFire:fx";
 
 declare global {
   interface Window {
@@ -30,31 +32,11 @@ declare global {
   }
 }
 
-type ResPreset = "1x" | "2x" | "4x";
-const QUALITY_ORDER: readonly QualityTier[] = ["low", "balanced", "high"];
-const QUALITY_LABEL: Record<QualityTier, string> = { low: "Low", balanced: "Balanced", high: "High" };
-const RES_ORDER: readonly ResPreset[] = ["1x", "2x", "4x"];
-
-/** The fields the Res button owns. */
-function resFx(res: ResPreset, isTouch: boolean): Partial<ArcadeFx> {
-  const resMap: Record<ResPreset, { res3d: Res3d; crisp: CrispLevel; taa: boolean }> = {
-    "1x": { res3d: "game", crisp: isTouch ? 0 : 2, taa: isTouch },
-    "2x": { res3d: "double", crisp: 2, taa: false },
-    "4x": { res3d: "full", crisp: 4, taa: false },
-  };
-  return resMap[res];
-}
-
-/** The fields the FX button owns. */
-function qualityFx(quality: QualityTier): Partial<ArcadeFx> {
-  return { quality, grain: quality !== "low" };
-}
-
-/** The Res preset a 3D resolution belongs to, so the toolbar can follow a change made in the game's own settings. */
-const RES_OF: Record<Res3d, ResPreset> = { game: "1x", double: "2x", full: "4x" };
-
-function fxFor(quality: QualityTier, res: ResPreset, isTouch: boolean): Partial<ArcadeFx> {
-  return { bloom: true, ...qualityFx(quality), ...resFx(res, isTouch) };
+function defaultFx(isTouch: boolean): ArcadeFx {
+  if (isTouch) {
+    return { ...DESKTOP_ARCADE_FX, quality: "low", crisp: 0, res3d: "game", taa: true, grain: false };
+  }
+  return { ...DESKTOP_ARCADE_FX, quality: "balanced", crisp: 2, res3d: "double", taa: false, grain: true };
 }
 
 function readJson<T>(key: string): T | null {
@@ -117,14 +99,8 @@ function readSafeHud(scale: number): PixelHud {
 
 function boot(): void {
   const isTouch = detectTouch();
-  const savedQuality = readJson<QualityTier>(QUALITY_KEY);
-  let quality: QualityTier =
-    savedQuality && QUALITY_ORDER.includes(savedQuality) ? savedQuality : isTouch ? "low" : "balanced";
-  const savedRes = readJson<ResPreset>(RES_KEY);
-  let res: ResPreset =
-    savedRes && RES_ORDER.includes(savedRes) ? savedRes : isTouch ? "1x" : "2x";
-
-  setArcadeFx({ ...DESKTOP_ARCADE_FX, ...fxFor(quality, res, isTouch) });
+  const initialFx = parseArcadeFx(readJson<unknown>(FX_KEY), defaultFx(isTouch));
+  setArcadeFx(initialFx);
 
   const stage = document.getElementById("stage") ?? document.body;
   const canvas = document.getElementById("game") as HTMLCanvasElement;
@@ -179,33 +155,35 @@ function boot(): void {
   let saveCleared = false;
   const held = new Set<string>();
 
+  const controls = document.getElementById("controls");
+  if (controls && window.__littleFireApp) controls.hidden = true;
+
   const pauseOverlay = document.getElementById("pause-overlay")!;
-  const btnMute = document.getElementById("btn-mute") as HTMLButtonElement;
-  const btnRes = document.getElementById("btn-res") as HTMLButtonElement;
-  const btnQuality = document.getElementById("btn-quality") as HTMLButtonElement;
-  const btnPause = document.getElementById("btn-pause") as HTMLButtonElement;
-  const btnFull = document.getElementById("btn-full") as HTMLButtonElement;
+  const btnFull = document.getElementById("btn-full") as HTMLButtonElement | null;
   const btnResume = document.getElementById("btn-resume") as HTMLButtonElement;
   const btnRestart = document.getElementById("btn-restart") as HTMLButtonElement;
   const btnQuit = document.getElementById("btn-quit") as HTMLButtonElement | null;
 
-  const syncMuteUi = () => {
-    const muted = isMuted();
-    btnMute.textContent = muted ? "Sound: Off" : "Sound: On";
-    btnMute.setAttribute("aria-pressed", String(!muted));
-  };
-  const syncResUi = () => {
-    btnRes.textContent = `Res: ${res}`;
-  };
-  const syncQualityUi = () => {
-    btnQuality.textContent = `FX: ${QUALITY_LABEL[quality]}`;
-  };
+  let benching = false;
+  let probe = createFrameProbe(sim, ren);
+  const perf = mountPerfOverlay(stage, (patch) => setArcadeFx(patch), {
+    title: () => `little-fire ${gw}x${gh} (${window.__littleFireApp ? "deck" : "web"})`,
+    bench: (progress) => {
+      benching = true;
+      cancelPointer();
+      return runGpuBench({ draw: () => ren.draw(0), progress }).finally(() => {
+        benching = false;
+        clock.reset();
+        last = performance.now();
+      });
+    },
+  });
+
   const syncPauseUi = () => {
     pauseOverlay.hidden = !paused;
-    btnPause.textContent = paused ? "Resume" : "Pause";
-    btnPause.setAttribute("aria-pressed", String(paused));
   };
   const syncFullUi = () => {
+    if (!btnFull) return;
     if (window.__littleFireApp || !document.fullscreenEnabled) {
       btnFull.hidden = true;
       return;
@@ -246,61 +224,12 @@ function boot(): void {
     syncPauseUi();
   };
 
-  syncMuteUi();
-  syncResUi();
-  syncQualityUi();
-  // The game's own settings panel (G) changes the same graphics settings: follow it, so the toolbar
-  // shows what is in effect and its next click starts from there.
+  // Persist any changes made inside the game's own GFX/audio settings panel (G / View).
   subscribeArcadeFx(() => {
-    const fx = arcadeFx();
-    if (fx.quality !== quality && QUALITY_ORDER.includes(fx.quality)) {
-      quality = fx.quality;
-      writeJson(QUALITY_KEY, quality);
-      syncQualityUi();
-    }
-    const nextRes = RES_OF[fx.res3d];
-    if (nextRes && nextRes !== res) {
-      res = nextRes;
-      writeJson(RES_KEY, res);
-      syncResUi();
-    }
+    writeJson(FX_KEY, arcadeFx());
   });
   syncPauseUi();
   syncFullUi();
-
-  btnMute.addEventListener("click", () => {
-    unlockAudio();
-    setMuted(!isMuted());
-    syncMuteUi();
-    btnMute.blur();
-  });
-
-  btnRes.addEventListener("click", () => {
-    const nextIdx = (RES_ORDER.indexOf(res) + 1) % RES_ORDER.length;
-    res = RES_ORDER[nextIdx];
-    writeJson(RES_KEY, res);
-    // Only the resolution: a quality picked in the game's own settings stays.
-    setArcadeFx(resFx(res, isTouch));
-    ren.resize(gw, gh, hud);
-    syncResUi();
-    btnRes.blur();
-  });
-
-  btnQuality.addEventListener("click", () => {
-    const nextIdx = (QUALITY_ORDER.indexOf(quality) + 1) % QUALITY_ORDER.length;
-    quality = QUALITY_ORDER[nextIdx];
-    writeJson(QUALITY_KEY, quality);
-    // Only the quality: the resolution stays as it is.
-    setArcadeFx(qualityFx(quality));
-    ren.resize(gw, gh, hud);
-    syncQualityUi();
-    btnQuality.blur();
-  });
-
-  btnPause.addEventListener("click", () => {
-    setPaused(!paused);
-    btnPause.blur();
-  });
 
   btnResume.addEventListener("click", () => {
     unlockAudio();
@@ -316,12 +245,13 @@ function boot(): void {
     sim = createSim(null);
     applyCalm();
     ren = new LittleFireRenderer(backend, sim);
+    probe = createFrameProbe(sim, ren);
     ended = false;
     saveCleared = false;
     setPaused(false);
   });
 
-  btnFull.addEventListener("click", () => {
+  btnFull?.addEventListener("click", () => {
     if (!document.fullscreenEnabled) return;
     if (document.fullscreenElement) void document.exitFullscreen();
     else void document.documentElement.requestFullscreen();
@@ -511,12 +441,15 @@ function boot(): void {
 
   // Main loop
   const frame = (now: number) => {
-    if (document.hidden) {
-      wasHidden = true;
+    if (document.hidden || benching) {
+      if (document.hidden) {
+        wasHidden = true;
+        gamepad.reset();
+        ambience.stop();
+        music.stop();
+      }
       clock.reset();
-      gamepad.reset();
-      ambience.stop();
-      music.stop();
+      perf.idle();
       requestAnimationFrame(frame);
       return;
     }
@@ -526,6 +459,7 @@ function boot(): void {
       clock.reset();
     }
 
+    const tickStart = performance.now();
     gamepad.poll(paused);
     const gap = Math.min(100, now - last);
     last = now;
@@ -533,6 +467,7 @@ function boot(): void {
 
     for (let i = 0; i < steps; i++) {
       sim.step();
+      probe.stepped();
       const fx = arcadeFx();
       const reflection = sim.weaponReflection;
       playEvents(withStingers(music, sim.events, paused), fx.acoustics ? reflection : undefined);
@@ -541,18 +476,32 @@ function boot(): void {
         sim.soundCues.length = 0;
       }
     }
+    const stepMs = performance.now() - tickStart;
 
     persistNow();
 
     const over = isRunOver(sim);
     if (over !== ended) ended = over;
 
+    const t0 = performance.now();
     ren.draw(paused ? 0 : clock.alpha);
+    const drawMs = performance.now() - t0;
     if (sim.impactEcho) {
       const echo = sim.impactEcho;
       sim.impactEcho = undefined;
       if (!paused && arcadeFx().acoustics) playImpactEcho(echo);
     }
+
+    const stats = gpuRenderStats();
+    perf.frame(now, drawMs, stats, stage.clientWidth || window.innerWidth, {
+      step: stepMs,
+      steps,
+      draw: drawMs,
+      tick: performance.now() - tickStart,
+      late: Math.max(0, tickStart - now),
+      kb: stats.uploadKb,
+      ...probe.read(stats.tris),
+    });
 
     ambience.update(sim.ambience, paused || ended);
     music.update(sim.music, paused || ended);

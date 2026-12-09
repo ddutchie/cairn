@@ -215,10 +215,6 @@ const html = `<!doctype html>
   </div>
 
   <div id="controls" role="toolbar" aria-label="Game controls">
-    <button id="btn-mute" class="pill" type="button">Sound: On</button>
-    <button id="btn-res" class="pill" type="button">Res: 2x</button>
-    <button id="btn-quality" class="pill" type="button">FX: Balanced</button>
-    <button id="btn-pause" class="pill" type="button">Pause</button>
     <button id="btn-full" class="pill" type="button">Fullscreen</button>
   </div>
 
