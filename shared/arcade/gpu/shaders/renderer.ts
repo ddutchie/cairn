@@ -400,7 +400,7 @@ export function makePortRenderer(
   /** Dedicated unit for the 3D radiance volume (never bound with TEXTURE_2D; 0..13 are used). */
   const RAD_VOL_UNIT = 14;
   let radVolFbo: GLFramebuffer | null = null;
-  let radVolTex: [GLTexture | null, GLTexture | null] = [null, null];
+  const radVolTex: [GLTexture | null, GLTexture | null] = [null, null];
   let radVolIdx = 0;
   let hasRadVol = false;
   const radOrigin: [number, number, number] = [0, 0, 0];
