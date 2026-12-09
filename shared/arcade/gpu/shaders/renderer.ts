@@ -397,8 +397,8 @@ export function makePortRenderer(
   const BLUE_NOISE_UNIT = 7;
   /** Last frame's GI buffer for the scene programs' GI-lit ambient. */
   const GI_LIGHT_UNIT = 9;
-  /** Dedicated unit for the 3D radiance volume (never bound with TEXTURE_2D). */
-  const RAD_VOL_UNIT = 12;
+  /** Dedicated unit for the 3D radiance volume (never bound with TEXTURE_2D; 0..13 are used). */
+  const RAD_VOL_UNIT = 14;
   let radVolFbo: GLFramebuffer | null = null;
   let radVolTex: [GLTexture | null, GLTexture | null] = [null, null];
   let radVolIdx = 0;

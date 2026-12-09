@@ -117,16 +117,16 @@ float samplePtShadowRad(int slot, vec3 wp) {
 void main() {
   vec3 wp = uVolOrigin + vec3(gl_FragCoord.xy, float(uSlice) + 0.5) * uVoxelStep;
 
-  // 1. Reproject previous frame's radiance at this world position (slow decay so off-screen light persists).
+  // 1. Reproject previous frame's radiance at this world position (clean decay so moving lights don't streak).
   vec4 prev = vec4(0.0);
   if (uHasPrev > 0.5) {
     vec3 pUvw = (wp - uPrevOrigin) * uInvExtent;
     if (all(greaterThan(pUvw, vec3(0.005))) && all(lessThan(pUvw, vec3(0.995)))) {
-      prev = texture(uPrevVol, pUvw) * vec4(0.96, 0.96, 0.96, 0.97);
+      prev = texture(uPrevVol, pUvw) * vec4(0.88, 0.88, 0.88, 0.92);
     }
   }
 
-  // 2. Project into current camera: inject visible surfaces or carve empty air in front of surfaces.
+  // 2. Project into current camera: inject visible surfaces (clamped, no bloom feedback) or carve empty air.
   vec3 dCam = wp - uEye;
   float z = dot(dCam, uFwd);
   vec3 injRad = vec3(0.0);
@@ -141,7 +141,7 @@ void main() {
         float dz = z - surfZ;
         if (abs(dz) < 6.5) {
           hitSurface = true;
-          injRad = textureLod(uScene, uv, 1.5).rgb + texture(uBloom, uv).rgb * 1.1;
+          injRad = min(textureLod(uScene, uv, 1.5).rgb, vec3(1.2));
           injOcc = 1.0;
         } else if (dz < -7.5) {
           inAir = true;
@@ -168,28 +168,27 @@ void main() {
       if (uPtShadowIdx[s] != i) continue;
       vis = mix(1.0, samplePtShadowRad(s, wp), uPtShadowPrm[s].y);
     }
-    // Bright emissive core right around the flame/torch so off-screen fires reflect strongly in water.
-    float core = smoothstep(14.0, 2.0, d);
-    lightCore += uPtCol[i] * (atten * vis * (0.22 + 1.15 * core));
-    lightOcc = max(lightOcc, core * 0.85);
+    // Emissive core right around the flame/torch so off-screen fires reflect in water.
+    float core = smoothstep(11.0, 2.0, d);
+    lightCore += uPtCol[i] * (atten * vis * (0.12 + 0.65 * core));
+    lightOcc = max(lightOcc, core * 0.75);
   }
+  lightCore = min(lightCore, vec3(1.2));
 
   vec4 outV = prev;
   if (hitSurface) {
-    vec4 target = vec4(injRad + lightCore * 0.25, max(injOcc, lightOcc));
-    outV = mix(prev, target, uHasPrev > 0.5 ? 0.30 : 1.0);
+    vec4 target = vec4(min(injRad + lightCore * 0.15, vec3(1.3)), max(injOcc, lightOcc));
+    outV = mix(prev, target, uHasPrev > 0.5 ? 0.35 : 1.0);
   } else if (lightOcc > 0.05) {
     vec4 target = vec4(lightCore, lightOcc);
-    outV = mix(prev, target, uHasPrev > 0.5 ? 0.35 : 1.0);
+    outV = mix(prev, target, uHasPrev > 0.5 ? 0.40 : 1.0);
   } else if (inAir) {
-    // Carve stale occupancy in clearly empty air while keeping faint volumetric fire glow.
-    outV = vec4(mix(prev.rgb * 0.72, lightCore * 0.35, 0.25), prev.a * 0.72);
+    outV = vec4(prev.rgb * 0.65, prev.a * 0.65);
   } else if (length(lightCore) > 0.02) {
-    // Off-screen or behind geometry: keep gentle ambient fire glow alive.
-    outV.rgb = max(outV.rgb, lightCore * 0.35);
-    outV.a = max(outV.a, min(0.45, length(lightCore) * 0.25));
+    outV.rgb = max(outV.rgb, lightCore * 0.25);
+    outV.a = max(outV.a, min(0.35, length(lightCore) * 0.20));
   }
 
-  oRad = vec4(clamp(outV.rgb, 0.0, 8.0), clamp(outV.a, 0.0, 1.0));
+  oRad = vec4(clamp(outV.rgb, 0.0, 1.5), clamp(outV.a, 0.0, 1.0));
 }
 `;

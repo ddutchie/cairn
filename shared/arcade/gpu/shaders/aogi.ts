@@ -322,12 +322,11 @@ void main() {
   vec3 bent = bl > 1e-4 ? bentAcc / bl : N;
   if (dot(bent, N) < 0.05) bent = normalize(bent + N * (0.05 - dot(bent, N)));
   if (uRadOn > 0.5) {
-    // World-space radiance volume fill along the open bent normal: brings off-screen
-    // campfire/torch bounce around cave corners and hills without screen-edge pop.
+    // Subtle, energy-bounded world-space radiance fill along the open bent normal.
     vec4 rvNear = sampleRadVol(P + bent * 8.0);
     vec4 rvFar = sampleRadVol(P + bent * 20.0);
-    vec3 worldBounce = rvNear.rgb * (0.32 * rvNear.a) + rvFar.rgb * (0.22 * rvFar.a);
-    bounce += worldBounce;
+    vec3 worldBounce = rvNear.rgb * (0.14 * rvNear.a) + rvFar.rgb * (0.08 * rvFar.a);
+    bounce += min(worldBounce, vec3(0.4));
   }
   vec3 outLight = bounce;
   // Bent-normal debug view: the unoccluded direction, coloured like the normal view.
