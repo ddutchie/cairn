@@ -24,6 +24,7 @@ import type {
   GLTexture,
   GLTimerQueryExt,
   GLUniformLocation,
+  GLVertexArray,
   SpikeGL,
 } from "../gl-types";
 import type {
@@ -351,6 +352,7 @@ export function makePortRenderer(
   const ptSlots: Array<{ light: number; pos: [number, number, number]; range: number; strength: number }> = [];
   let maxPtShadows = MAX_PT_SHADOWS;
   let casterBuf: GLBuffer | null = null;
+  let casterCap = 0;
   let casterTris = 0;
   const lightVP = new Float32Array(16);
 
@@ -1056,19 +1058,44 @@ export function makePortRenderer(
     }
   };
 
-  interface Set { bufs: Record<string, GLBuffer | null>; count: number; rig: RigUniforms | null; stream: boolean; filled: boolean; bounds?: PortTerrainBounds }
+  interface Set {
+    bufs: Record<string, GLBuffer | null>;
+    caps: Record<string, number>;
+    vao: GLVertexArray | null;
+    count: number;
+    rig: RigUniforms | null;
+    stream: boolean;
+    filled: boolean;
+    bounds?: PortTerrainBounds;
+  }
   const sets = new Map<string, Set>();
   const locs: Record<string, number> = {};
   for (const name of PORT_ATTRS) locs[name] = gl.getAttribLocation(portProg, name);
   const widthOf = (name: string): number => (name === "aMist" || name === "aFlags" || name === "aEmit" ? 4 : 3);
-  const uploadInto = (into: Record<string, GLBuffer | null>, name: string, data: Float32Array): void => {
-    let b = into[name];
+  const uploadInto = (s: Set, name: string, data: Float32Array): void => {
+    let b = s.bufs[name];
     if (!b) {
       b = gl.createBuffer();
-      into[name] = b;
+      s.bufs[name] = b;
+      s.caps[name] = 0;
+      if (s.vao) { gl.deleteVertexArray?.(s.vao); s.vao = null; }
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, b);
-    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
+    const bytes = data.byteLength;
+    if (s.stream && gl.bufferSubData && bytes > 0) {
+      const cap = s.caps[name] ?? 0;
+      if (bytes <= cap) {
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
+      } else {
+        const nextCap = Math.max(bytes, cap * 2);
+        gl.bufferData(gl.ARRAY_BUFFER, nextCap, gl.STREAM_DRAW);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
+        s.caps[name] = nextCap;
+      }
+    } else {
+      gl.bufferData(gl.ARRAY_BUFFER, data, s.stream ? gl.STREAM_DRAW : gl.STATIC_DRAW);
+      s.caps[name] = bytes;
+    }
   };
   const dataOf = (group: { triCount: number } & PortAttribs, name: string): Float32Array => {
     switch (name) {
@@ -1085,6 +1112,7 @@ export function makePortRenderer(
     }
   };
   const disableAttribs = () => {
+    gl.bindVertexArray?.(null);
     for (const name of PORT_ATTRS) {
       if (locs[name] >= 0) gl.disableVertexAttribArray(locs[name]);
     }
@@ -1116,6 +1144,27 @@ export function makePortRenderer(
     gl.uniform1i(u(portProg, "uScorchCount"), s.stream ? 0 : landScorchCount);
     gl.uniform4f(u(portProg, "uLandWet"), s.bounds ? landWet[0] : 0, landWet[1], landWet[2], s.bounds ? landWet[3] : 0);
     gl.uniform2f(u(portProg, "uWetExtra"), landRain, s.bounds ? 0 : landWet[0]);
+    if (gl.createVertexArray && gl.bindVertexArray) {
+      if (!s.vao) {
+        const vao = gl.createVertexArray();
+        if (vao) {
+          gl.bindVertexArray(vao);
+          for (const name of PORT_ATTRS) {
+            if (locs[name] < 0) continue;
+            gl.bindBuffer(gl.ARRAY_BUFFER, s.bufs[name]);
+            gl.enableVertexAttribArray(locs[name]);
+            gl.vertexAttribPointer(locs[name], widthOf(name), gl.FLOAT, false, 0, 0);
+          }
+          s.vao = vao;
+        }
+      }
+      if (s.vao) {
+        gl.bindVertexArray(s.vao);
+        drawTriArrays(0, s.count * 3);
+        gl.bindVertexArray(null);
+        return;
+      }
+    }
     for (const name of PORT_ATTRS) {
       if (locs[name] < 0) continue;
       gl.bindBuffer(gl.ARRAY_BUFFER, s.bufs[name]);
@@ -1224,8 +1273,16 @@ export function makePortRenderer(
             if (s.count === 0 || (streamOnly ? false : s.stream) || !s.rig) continue;
             if (s.bounds) {
               const [x0, y0, x1, y1] = s.bounds;
-              const dx = Math.max(x0 - slot.pos[0], 0, slot.pos[0] - x1);
-              const dy = Math.max(y0 - slot.pos[1], 0, slot.pos[1] - y1);
+              const px = slot.pos[0], py = slot.pos[1];
+              // Half-space face cull: skip chunks strictly behind this cube face (+X, -X, +Y, -Y).
+              if (
+                (column === 0 && x1 < px) ||
+                (column === 1 && x0 > px) ||
+                (column === 2 && y1 < py) ||
+                (column === 3 && y0 > py)
+              ) continue;
+              const dx = Math.max(x0 - px, 0, px - x1);
+              const dy = Math.max(y0 - py, 0, py - y1);
               if (dx * dx + dy * dy > slot.range * slot.range) continue;
             }
             gl.bindBuffer(gl.ARRAY_BUFFER, s.bufs.aPos);
@@ -1493,19 +1550,20 @@ export function makePortRenderer(
     upload(key: string, rig: RigUniforms | null, group: { triCount: number } & PortAttribs, stream: boolean, bounds?: PortTerrainBounds, replace = false): void {
       let s = sets.get(key);
       if (!s) {
-        s = { bufs: {}, count: group.triCount, rig, stream, filled: false };
+        s = { bufs: {}, caps: {}, vao: null, count: group.triCount, rig, stream, filled: false };
         sets.set(key, s);
       }
       s.rig = rig;
       s.bounds = bounds;
       if (!stream && s.filled && !replace) return;
-      for (const name of PORT_ATTRS) uploadInto(s.bufs, name, dataOf(group, name));
+      for (const name of PORT_ATTRS) uploadInto(s, name, dataOf(group, name));
       s.count = group.triCount;
       s.filled = true;
     },
     removeStatic(key: string): void {
       const set = sets.get(key);
       if (!set || set.stream) return;
+      if (set.vao) gl.deleteVertexArray?.(set.vao);
       for (const buffer of Object.values(set.bufs)) gl.deleteBuffer(buffer);
       sets.delete(key);
     },
@@ -1517,7 +1575,18 @@ export function makePortRenderer(
       if (tris === 0) return;
       casterBuf ??= gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, casterBuf);
-      gl.bufferData(gl.ARRAY_BUFFER, pos.subarray(0, tris * 9), gl.STREAM_DRAW);
+      const view = pos.subarray(0, tris * 9);
+      if (gl.bufferSubData && view.byteLength <= casterCap) {
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, view);
+      } else if (gl.bufferSubData) {
+        const nextCap = Math.max(view.byteLength, casterCap * 2);
+        gl.bufferData(gl.ARRAY_BUFFER, nextCap, gl.STREAM_DRAW);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, view);
+        casterCap = nextCap;
+      } else {
+        gl.bufferData(gl.ARRAY_BUFFER, view, gl.STREAM_DRAW);
+        casterCap = view.byteLength;
+      }
     },
     setShadowLights(count: number): void {
       maxPtShadows = Math.max(1, Math.min(MAX_PT_SHADOWS, count | 0));
@@ -1531,6 +1600,7 @@ export function makePortRenderer(
     resetStatic(): void {
       for (const [, s] of sets) {
         if (!s.stream) {
+          if (s.vao) { gl.deleteVertexArray?.(s.vao); s.vao = null; }
           s.count = 0;
           s.filled = false;
         }
