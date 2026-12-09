@@ -322,11 +322,21 @@ void main() {
   vec3 bent = bl > 1e-4 ? bentAcc / bl : N;
   if (dot(bent, N) < 0.05) bent = normalize(bent + N * (0.05 - dot(bent, N)));
   if (uRadOn > 0.5) {
-    // Subtle, energy-bounded world-space radiance fill along the open bent normal.
-    vec4 rvNear = sampleRadVol(P + bent * 8.0);
-    vec4 rvFar = sampleRadVol(P + bent * 20.0);
-    vec3 worldBounce = rvNear.rgb * (0.14 * rvNear.a) + rvFar.rgb * (0.08 * rvFar.a);
-    bounce += min(worldBounce, vec3(0.4));
+    // World-space radiance volume bounce: sample 4 rotated hemisphere directions biased
+    // slightly above the tangent plane (not straight up into carved sky air) so warm
+    // campfire/torch light wraps around trees, tents, rocks and cave walls even off-screen.
+    vec3 tA = normalize(abs(N.z) < 0.9 ? cross(N, vec3(0.0, 0.0, 1.0)) : cross(N, vec3(1.0, 0.0, 0.0)));
+    vec3 tB = cross(N, tA);
+    vec3 worldBounce = vec3(0.0);
+    for (int j = 0; j < 4; j++) {
+      float a = ang0 * 2.0 + float(j) * (PI * 0.5);
+      vec3 dir = normalize(tA * cos(a) + tB * sin(a) + N * 0.42);
+      vec4 s1 = sampleRadVol(P + N * 3.0 + dir * 16.0);
+      vec4 s2 = sampleRadVol(P + N * 3.0 + dir * 34.0);
+      // Use radiance even when occupancy is partial (point-light glow in volume).
+      worldBounce += s1.rgb * (0.35 + 0.65 * s1.a) * 0.65 + s2.rgb * (0.35 + 0.65 * s2.a) * 0.45;
+    }
+    bounce += min(worldBounce * 0.42, vec3(1.1));
   }
   vec3 outLight = bounce;
   // Bent-normal debug view: the unoccluded direction, coloured like the normal view.
