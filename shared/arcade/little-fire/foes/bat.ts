@@ -3,6 +3,7 @@
  */
 import type { PartSpec } from "../../pixel/rig";
 import type { Enemy } from "../sim";
+import { FROST_SLOW } from "../skills";
 import { defineFoe, type FoeCtx } from "./types";
 
 export interface BatBrain {
@@ -77,7 +78,7 @@ export const bat = defineFoe<BatBrain>({
     const dist = Math.hypot(dx, dy) || 1;
     const phase = b.swoopPhase;
     let alt = b.altitude;
-    let moveSpd = e.speed;
+    let moveSpd = e.speed * (e.chilled ? FROST_SLOW : 1);
     let moveAng = Math.atan2(dy, dx);
 
     if (phase === "cruise") {

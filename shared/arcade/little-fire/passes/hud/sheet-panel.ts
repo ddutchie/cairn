@@ -376,11 +376,11 @@ function drawEquipment(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLa
     if (grid && row.h >= 19) {
       const lines = wrap(name, Math.max(1, Math.floor(nameWidth / ADVANCE))).slice(0, 2);
       lines.forEach((line, i) => f.text(line, row.x + 22, cy - (lines.length > 1 ? 6 : 2) + i * 8, color));
-      if (row.id === worn) f.circle(row.x + row.w - 7, cy, 2, "#8dff9a");
     } else {
       f.text(fit(name, nameWidth), row.x + 22, cy - (stack ? 7 : 2), color);
       if (label) f.text(label, stack ? row.x + 22 : row.x + row.w - labelWidth, cy + (stack ? 2 : -2), "#8dff9a");
     }
+    if (grid && row.id === worn) f.circle(row.x + row.w - 7, cy, 2, "#8dff9a");
   });
 
   detail(item.effect.toUpperCase(), detailY, "#c7d4e6");

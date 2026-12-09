@@ -1141,7 +1141,8 @@ function drawGearRewards(f: CaveFrame, cards: ReturnType<LittleFireSim["caveRewa
     const comparison = roll.rarity === "legendary" ? `${perk}${current ? " · REPLACES ROLL" : ""}` : stats + existing;
     f.text(fit(comparison, w - 26), tx, rect.y + 28, "#a7b6d8");
   });
-  const hint = s.controllerConnected ? "UP/DOWN · A TAKE · B LEAVE"
+  const hint = s.controllerMode === "remote" ? "SWIPE · OK TAKE · BACK LEAVE"
+    : s.controllerConnected ? "UP/DOWN · A TAKE · B LEAVE"
     : s.inputMode === "touch" ? "TAP A CARD TO CHOOSE" : "1/2 TAKE · ESC LEAVE";
   f.textC(fit(hint, w), center, last.y + last.h + 5, "#a7b6d8");
 }

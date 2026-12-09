@@ -45,7 +45,7 @@ import {
   relicStats, type RelicStats, RUNE_AXE, STORMCALLER_JUMPS,
 } from "./relics";
 import { AXE_DAMAGE, AXE_RANGE, AXE_SPEED, BASH_STAGGER, EXPLOSIVE_SPLASH, ROPE_EVERY, skillsFor, skillTier, type Skill, type SkillId } from "./skills";
-import { FOES, FOE_MASS, foeIgnored, outOfBladeReach } from "./foes";
+import { FOES, FOE_MASS, altitudeOf, foeIgnored, outOfBladeReach } from "./foes";
 import { WARD_EVERY, WARD_RANGE } from "./foes/shaman";
 import { SPIT_SPLASH, SPIT_WINDUP } from "./foes/spitter";
 import type { SimCtx } from "./systems/ctx";
@@ -2542,9 +2542,12 @@ export class LittleFireSim implements RendererPort {
     const extraChains = STORMCALLER_JUMPS[this.relicLevel("stormcaller-coil")];
     const chains = (this.hasSkill("skyfire") ? 2 : 0) + extraChains;
     if (target) {
+      if (this.weapon === "cave") {
+        const z = this.surfaceZ(target.x, target.y, target.z - (altitudeOf(target) ?? 0));
+        this.chargeGround(target.x, target.y, z, a.scaledDamage, hit);
+      }
       this.smiteWithSkyBolt(target, a.scaledDamage, chains, hit);
       if (this.legendaryWeapon && this.weapon !== "cave" && this.weapon !== "deep") this.gearBurst(target, a.scaledDamage);
-      if (this.weapon === "cave") this.chargeGround(target.x, target.y, a.scaledDamage, hit);
       if (this.beaconLit && target.hp > 0) this.smiteWithSkyBolt(target, Math.round(a.scaledDamage * (this.legendaryWeapon ? 0.64 : 0.43)), 0, hit);
       if (a.forged) {
         // Sunbreaker: twin sky bolt + wider solar shockwave ring
@@ -2586,15 +2589,14 @@ export class LittleFireSim implements RendererPort {
       this.caveMode.breakCavePot(hitPot as NonNullable<typeof this.caveRoom>["pots"][number]);
     } else {
       // Strike the ground ahead with a golden spark even when swinging into open air.
-      const sx = this.hero.x + a.ux * 42, sy = this.hero.y + a.uy * 42, sz = this.surfaceZ(sx, sy);
+      const sx = this.hero.x + a.ux * 42, sy = this.hero.y + a.uy * 42, sz = this.surfaceZ(sx, sy, this.hero.z);
       this.skyBolts.push({ x0: sx, y0: sy, z0: sz + 88, x1: sx, y1: sy, z1: sz + 4, life: 12, maxLife: 12, color: "#ffe066", seed: this.nextId++ });
       this.particleSystem.spawnBurst(sx, sy, sz + 6, "#ffe066", 8);
-      if (this.weapon === "cave" && this.hasClearAttackLine(sx, sy)) this.chargeGround(sx, sy, a.scaledDamage, hit);
+      if (this.weapon === "cave" && this.hasClearAttackLine(sx, sy)) this.chargeGround(sx, sy, sz, a.scaledDamage, hit);
     }
   }
 
-  private chargeGround(x: number, y: number, damage: number, hit: Set<number>): void {
-    const z = this.surfaceZ(x, y);
+  private chargeGround(x: number, y: number, z: number, damage: number, hit: Set<number>): void {
     const life = this.legendaryWeapon ? 144 : 90;
     this.chargedPatches.push({ x, y, z, damage: Math.max(1, Math.round(damage * 0.55)), life, hit });
     this.shockwaves.push({ x, y, z: z + 2, r: 32, maxR: 32, life, maxLife: life, color: "#79e6e1" });

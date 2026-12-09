@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { caveTileKey } from "./cave";
 import { gearOffer, isWeapon, type GearRoll } from "./equipment";
 import type { LittleFireSave } from "./save";
 import { LittleFireSim } from "./sim";
@@ -144,5 +145,35 @@ describe("cavern gear", () => {
         expect(sim.shockwaves.some(wave => wave.life >= 60)).toBe(true);
       }
     }
+  });
+
+  it.each([
+    { upper: true, aimedAtFoe: true },
+    { upper: true, aimedAtFoe: false },
+    { upper: false, aimedAtFoe: true },
+  ])("keeps a Groundwire charge on the attacked level (%o)", ({ upper, aimedAtFoe }) => {
+    const sim = new LittleFireSim(size);
+    sim.startGame("keeper");
+    Object.assign(sim.hero, sim.caveEntrance);
+    expect(sim.enterCave()).toBe(true);
+    sim.enemies = [];
+    sim.gearRolls.cave = { id: "cave", rarity: "common", power: 1 };
+    expect(sim.equipItem("cave")).toBe(true);
+    const room = sim.caveRoom!;
+    for (const pot of room.pots) pot.broken = true;
+    const x = sim.hero.x, y = sim.hero.y + 42, key = caveTileKey(x, y);
+    const floor = room.floor.get(key)!;
+    expect(floor).toBeDefined();
+    const deck = { ...floor, z: floor.z + 27 };
+    room.decks.set(key, deck);
+    const attackHeight = upper ? deck.z : floor.z;
+    sim.hero.z = attackHeight;
+    if (aimedAtFoe) {
+      const target = sim.spawnWaveEnemy("imp");
+      Object.assign(target, { x, y, z: attackHeight, hp: 1000, maxHp: 1000 });
+    }
+
+    expect(sim.performAction(x, y)).toBe(true);
+    expect(sim.shockwaves.find(wave => wave.color === "#79e6e1")).toMatchObject({ x, y, z: attackHeight + 2 });
   });
 });
