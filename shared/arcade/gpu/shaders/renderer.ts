@@ -1139,11 +1139,13 @@ export function makePortRenderer(
   const heatHaze = new Float32Array(16);
   let puddleSource: Uint8Array | null = null;
   let puddleTexture: GLTexture | null = null;
-  const drawSet = (s: Set) => {
-    gl.useProgram(portProg);
-    gl.uniform1i(u(portProg, "uScorchCount"), s.stream ? 0 : landScorchCount);
-    gl.uniform4f(u(portProg, "uLandWet"), s.bounds ? landWet[0] : 0, landWet[1], landWet[2], s.bounds ? landWet[3] : 0);
-    gl.uniform2f(u(portProg, "uWetExtra"), landRain, s.bounds ? 0 : landWet[0]);
+  const drawSet = (s: Set, skipState = false) => {
+    if (!skipState) {
+      gl.useProgram(portProg);
+      gl.uniform1i(u(portProg, "uScorchCount"), s.stream ? 0 : landScorchCount);
+      gl.uniform4f(u(portProg, "uLandWet"), s.bounds ? landWet[0] : 0, landWet[1], landWet[2], s.bounds ? landWet[3] : 0);
+      gl.uniform2f(u(portProg, "uWetExtra"), landRain, s.bounds ? 0 : landWet[0]);
+    }
     if (gl.createVertexArray && gl.bindVertexArray) {
       if (!s.vao) {
         const vao = gl.createVertexArray();
@@ -1212,6 +1214,12 @@ export function makePortRenderer(
         gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, shadowDepth);
       }
       buildLightVP(camU, sunRig.sunDir, lightVP, curSunShadowSize);
+      const sunFocusDist = camU.fwd[2] < -0.05
+        ? Math.max(140, Math.min(290, camU.eye[2] / Math.max(0.25, -camU.fwd[2])))
+        : 180;
+      const sunCx = camU.eye[0] + camU.fwd[0] * sunFocusDist;
+      const sunCy = camU.eye[1] + camU.fwd[1] * sunFocusDist;
+      const sunHalf = 360;
       disableAttribs();
       gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
       gl.viewport(0, 0, curSunShadowSize, curSunShadowSize);
@@ -1225,6 +1233,10 @@ export function makePortRenderer(
       if (shadowPosLoc >= 0) gl.enableVertexAttribArray(shadowPosLoc);
       for (const [, s] of sets) {
         if (s.count === 0 || (streamOnly ? false : s.stream) || !s.rig) continue;
+        if (s.bounds) {
+          const [x0, y0, x1, y1] = s.bounds;
+          if (x1 < sunCx - sunHalf || x0 > sunCx + sunHalf || y1 < sunCy - sunHalf || y0 > sunCy + sunHalf) continue;
+        }
         gl.bindBuffer(gl.ARRAY_BUFFER, s.bufs.aPos);
         gl.vertexAttribPointer(shadowPosLoc, 3, gl.FLOAT, false, 0, 0);
         drawTriArrays(0, s.count * 3);
@@ -1556,7 +1568,10 @@ export function makePortRenderer(
       s.rig = rig;
       s.bounds = bounds;
       if (!stream && s.filled && !replace) return;
-      for (const name of PORT_ATTRS) uploadInto(s, name, dataOf(group, name));
+      for (const name of PORT_ATTRS) {
+        if (locs[name] < 0) continue;
+        uploadInto(s, name, dataOf(group, name));
+      }
       s.count = group.triCount;
       s.filled = true;
     },
@@ -1630,19 +1645,61 @@ export function makePortRenderer(
       gl.depthFunc(gl.LESS);
       gl.depthMask(true);
       bindShadowUniforms();
+      gl.useProgram(portProg);
+      // Conservative 2D camera frustum check for static terrain chunks (generous Z range for cliffs/caves).
+      const ex = camU.eye[0], ey = camU.eye[1], ez = camU.eye[2];
+      const fx = camU.fwd[0], fy = camU.fwd[1], fz = camU.fwd[2];
+      const rx = camU.right[0], ry = camU.right[1], rz = camU.right[2];
+      const tanX = (camU.hw / Math.max(1, camU.focal)) * 1.15;
+      const farLim = camU.far + 120;
+      const nearLim = camU.near - 120;
+      const chunkVisible = (b: PortTerrainBounds): boolean => {
+        const [x0, y0, x1, y1] = b;
+        // Test the 8 AABB corners across a generous vertical slab [-80, 140].
+        let anyInFront = false;
+        let anyWithinFar = false;
+        let allLeft = true;
+        let allRight = true;
+        for (let iz = 0; iz < 2; iz++) {
+          const dz = (iz === 0 ? -80 : 140) - ez;
+          for (let iy = 0; iy < 2; iy++) {
+            const dy = (iy === 0 ? y0 : y1) - ey;
+            for (let ix = 0; ix < 2; ix++) {
+              const dx = (ix === 0 ? x0 : x1) - ex;
+              const z = dx * fx + dy * fy + dz * fz;
+              if (z > nearLim) anyInFront = true;
+              if (z < farLim) anyWithinFar = true;
+              const x = dx * rx + dy * ry + dz * rz;
+              const lim = Math.max(z, 1) * tanX + 24;
+              if (x >= -lim) allLeft = false;
+              if (x <= lim) allRight = false;
+            }
+          }
+        }
+        return anyInFront && anyWithinFar && !allLeft && !allRight;
+      };
       let lastRig: RigUniforms | null | undefined;
+      let lastStateKey = -1;
       // Keep resident surfaces ahead of streaming geometry even when a
       // chunk was inserted after the stream's buffers were created.
       for (const stream of [false, true]) {
         for (const s of sets.values()) {
           if (s.count === 0 || s.stream !== stream) continue;
+          if (s.bounds && !chunkVisible(s.bounds)) continue;
           if (s.rig !== lastRig) {
             lastRig = s.rig;
             applyRig(s.rig);
             applyGrade(portProg);
             applyDebugView(portProg);
           }
-          drawSet(s);
+          const stateKey = (s.stream ? 1 : 0) | (s.bounds ? 2 : 0);
+          if (stateKey !== lastStateKey) {
+            lastStateKey = stateKey;
+            gl.uniform1i(u(portProg, "uScorchCount"), s.stream ? 0 : landScorchCount);
+            gl.uniform4f(u(portProg, "uLandWet"), s.bounds ? landWet[0] : 0, landWet[1], landWet[2], s.bounds ? landWet[3] : 0);
+            gl.uniform2f(u(portProg, "uWetExtra"), landRain, s.bounds ? 0 : landWet[0]);
+          }
+          drawSet(s, true);
         }
       }
     },

@@ -532,8 +532,8 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     let uploadedTris = 0;
     // A frame that returns early below uploaded nothing.
     lastUploadKb = 0;
+    const frameRig = portRig(fb.lights);
     if (st?.chunks) {
-      const rig = portRig(fb.lights);
       if (st.key !== this.lastStaticKey || st.version !== this.lastStaticVersion) {
         if (this.lastStaticKey && !this.terrainChunks.size) ren.resetStatic?.();
         const next = new Map<string, PortTerrainChunk>();
@@ -546,7 +546,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
           if (previous === chunk) continue;
           const soup = bakePortSoup(chunk.records, this.staticBakeScratch);
           // All land triangles use one scene rig.
-          ren.upload(key, rig, soup.groups[0], false, chunk.bounds, true);
+          ren.upload(key, frameRig, soup.groups[0], false, chunk.bounds, true);
           uploadedTris += soup.triCount;
         }
         for (const key of this.terrainChunks.keys()) if (!next.has(key)) ren.removeStatic(key);
@@ -554,7 +554,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         this.lastStaticKey = st.key;
         this.lastStaticVersion = st.version;
       }
-      ren.setTerrainRig(rig);
+      ren.setTerrainRig(frameRig);
     } else {
       for (const key of this.terrainChunks.keys()) ren.removeStatic(key);
       this.terrainChunks.clear();
@@ -591,7 +591,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         const soup = bakePortSoup(records, this.bakeScratch);
         for (let i = 0; i < soup.groups.length; i++) {
           const g = soup.groups[i];
-          ren.upload(`g${i}`, portRig(g.rig), g, true);
+          ren.upload(`g${i}`, g.rig === fb.lights ? frameRig : portRig(g.rig), g, true);
         }
         streamTris = soup.triCount;
         uploadedTris += soup.triCount;
