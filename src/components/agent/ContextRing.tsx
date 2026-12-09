@@ -169,9 +169,15 @@ export function ContextRing({
 
   const pctLabel = `${Math.round(pct * 100)}%`;
 
-  // Kept with the session it was about: the same ring is reused when the pane switches sessions.
-  const [requestNoteFor, setRequestNoteFor] = useState<{ sessionId: string; text: string } | null>(null);
-  const requestNote = requestNoteFor && requestNoteFor.sessionId === sessionId ? requestNoteFor.text : null;
+  // One note per session: the same ring is reused when the pane switches sessions, and a reply for
+  // one session (setting or clearing its note) must not touch another's.
+  const [requestNotes, setRequestNotes] = useState<Readonly<Record<string, string>>>({});
+  const requestNote = sessionId ? requestNotes[sessionId] ?? null : null;
+  const setNote = (sid: string, text: string | null) => setRequestNotes((notes) => {
+    const next = { ...notes };
+    if (text === null) delete next[sid]; else next[sid] = text;
+    return next;
+  });
 
   // The engine measures each request and scales the parts to the provider's count. A request
   // without a breakdown (an older log, a provider that reported nothing) shows its total only:
@@ -191,9 +197,9 @@ export function ContextRing({
     const forSession = sessionId;
     try {
       const { path } = await runtimeClient.revealLastRequest({ sessionId: forSession });
-      setRequestNoteFor(path ? null : { sessionId: forSession, text: "No saved requests yet. Turn on Save model requests in Settings → Agent, then send a message." });
+      setNote(forSession, path ? null : "No saved requests yet. Turn on Save model requests in Settings → Agent, then send a message.");
     } catch (err) {
-      setRequestNoteFor({ sessionId: forSession, text: err instanceof Error ? err.message : String(err) });
+      setNote(forSession, err instanceof Error ? err.message : String(err));
     }
   };
 

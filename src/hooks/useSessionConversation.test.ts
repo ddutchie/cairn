@@ -30,4 +30,13 @@ describe("session conversation controller helpers", () => {
     expect(next[0]).toMatchObject({ status: "done", ok: false });
     expect(next[0].error).not.toContain("secret");
   });
+
+  it("counts a long result in full while the transcript keeps its capped copy", () => {
+    const output = "x".repeat(16_000);
+    const next = resolveSessionToolResult([{ tool: "bash", label: "bash", status: "running", callId: "one" }], {
+      name: "bash", callId: "one", output, ok: true,
+    });
+    expect(next[0].output!.length).toBeLessThanOrEqual(8_000);
+    expect(next[0].resultTokens).toBe(4_000);
+  });
 });

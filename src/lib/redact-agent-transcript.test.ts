@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { redactAgentToolCall, redactSensitiveText, redactToolOutput, redactTranscriptValue } from "./redact-agent-transcript";
+import { fullResultTokens, redactAgentToolCall, redactSensitiveText, redactToolOutput, redactTranscriptValue } from "./redact-agent-transcript";
 
 describe("redact agent transcript", () => {
   it("redacts sensitive keys recursively", () => {
@@ -50,5 +50,13 @@ describe("redact agent transcript", () => {
     expect(redactToolOutput(large)!.length).toBeLessThanOrEqual(8_000);
     const nonJson = ("token=abc ").repeat(20_000);
     expect(redactToolOutput(nonJson)!.length).toBeLessThanOrEqual(8_000);
+  });
+
+  it("counts the full result, past the transcript's cap, and falls back to the error", () => {
+    const output = "y".repeat(16_000);
+    expect(redactAgentToolCall({ output }).output!.length).toBeLessThanOrEqual(8_000);
+    expect(fullResultTokens(output)).toBe(4_000);
+    expect(fullResultTokens(undefined, "e".repeat(40))).toBe(10);
+    expect(fullResultTokens(undefined)).toBe(0);
   });
 });
