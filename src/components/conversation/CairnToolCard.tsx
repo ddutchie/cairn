@@ -79,7 +79,7 @@ export function CairnToolCard({ toolCall, cairnRef }: { toolCall: ConversationTo
           )}
         </>
       ) : raw}
-      <ToolTokenEstimate name={toolCall.name} args={toolCall.args} output={resultText} resultTokens={toolCall.resultTokens} />
+      <ToolTokenEstimate name={toolCall.name} args={toolCall.args} output={resultText} resultTokens={toolCall.resultTokens} callTokens={toolCall.callTokens} />
     </ToolCard>
   );
 }

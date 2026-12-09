@@ -207,7 +207,7 @@ function ToolCallBody({ toolCall }: { toolCall: ConversationToolCall }) {
         {canExpand && (expanded ? <ChevronDown size={9} className="text-[var(--text-tertiary)]" /> : <ChevronRight size={9} className="text-[var(--text-tertiary)]" />)}
       </button>
       {expanded && hasOutput && <pre className="mt-1 max-h-48 overflow-auto rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-2xs font-mono text-[var(--text-secondary)] whitespace-pre-wrap break-all">{body}</pre>}
-      {expanded && <ToolTokenEstimate name={toolCall.name} args={toolCall.args} output={toolCall.output ?? toolCall.error} resultTokens={toolCall.resultTokens} />}
+      {expanded && <ToolTokenEstimate name={toolCall.name} args={toolCall.args} output={toolCall.output ?? toolCall.error} resultTokens={toolCall.resultTokens} callTokens={toolCall.callTokens} />}
       {path && contextType && (
         <button
           type="button"
@@ -236,7 +236,7 @@ export function ConversationToolCall({ toolCall, sessionId, connectors, subagent
   if (isCairnTool(toolCall.name)) return <CairnToolCard toolCall={toolCall} cairnRef={ref} />;
   if (ref) return <CairnRefChip toolName={toolCall.name} cairnRef={ref} ok={toolCall.ok} />;
   const connector = connectorForTool(toolCall.name, connectors);
-  if (connector) return <ConnectorToolCard toolCall={{ callId: toolCall.callId, tool: toolCall.name, args: toolCall.args, output: toolCall.output, error: toolCall.error, resultTokens: toolCall.resultTokens, ok: toolCall.ok, externalRef: toolCall.externalRef }} connector={connector} />;
+  if (connector) return <ConnectorToolCard toolCall={{ callId: toolCall.callId, tool: toolCall.name, args: toolCall.args, output: toolCall.output, error: toolCall.error, resultTokens: toolCall.resultTokens, callTokens: toolCall.callTokens, ok: toolCall.ok, externalRef: toolCall.externalRef }} connector={connector} />;
   if (toolCall.externalRef) return <ExternalRefChip toolName={toolCall.name} externalRef={toolCall.externalRef} />;
   return <ToolCallBody toolCall={toolCall} />;
 }

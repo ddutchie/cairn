@@ -33,6 +33,8 @@ export interface ConversationToolCall {
   error?: string;
   /** Estimated tokens of the full result as the model got it, counted before the transcript cuts `output` short. */
   resultTokens?: number;
+  /** Estimated tokens of the call (name and arguments) as the model sent it, counted before the transcript redacts `args`. */
+  callTokens?: number;
   cairnRef?: { type: "note" | "task"; id: string; title: string };
   externalRef?: { url: string; title?: string; snippet?: string };
   meta?: Record<string, unknown>;
@@ -107,6 +109,7 @@ function chatToolCall(tool: ChatToolCallRecord): ConversationToolCall {
     output: tool.output,
     error: tool.error,
     resultTokens: tool.resultTokens,
+    callTokens: tool.callTokens,
     cairnRef: tool.cairnRef,
     externalRef: tool.externalRef,
     meta: tool.meta,

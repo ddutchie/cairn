@@ -138,3 +138,11 @@ describe("tool card token estimate", () => {
     expect(screen.getByTestId("tool-token-estimate").textContent).toContain("4K");
   });
 });
+
+describe("tool card call estimate", () => {
+  it("uses the stored call estimate over the redacted arguments", () => {
+    render(<TooltipProvider><ConversationToolCall sessionId="s1" toolCall={call({ callId: "call-estimate", name: "read", args: { token: "[redacted]" }, ok: true, output: undefined, resultTokens: 10, callTokens: 2_000 })} /></TooltipProvider>);
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    expect(screen.getByTestId("tool-token-estimate").textContent).toContain("2K for the call");
+  });
+});
