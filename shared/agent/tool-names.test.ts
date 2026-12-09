@@ -23,7 +23,7 @@
 import { describe, it, expect } from "vitest";
 import { TOOL_SCHEMAS } from "../../electron/lib/tool-schemas";
 import { APPROVAL_SAFE_TOOLS } from "./tool-risk";
-import { isCairnReadTool, isExternalToolName, SHELL_TOOLS, CODE_EXEC_TOOLS } from "./tool-names";
+import { isCairnReadTool, isExternalToolName, mcpToolKind, SHELL_TOOLS, CODE_EXEC_TOOLS } from "./tool-names";
 
 /** Literal value of RUN_SCRIPT_TOOL_NAME (see note above). */
 const RUN_SCRIPT = "run_script";
@@ -224,5 +224,24 @@ describe("tool-names — pinned answers", () => {
 
   it("CODE_EXEC_TOOLS is exactly {bash, run_script} (pwsh retired in Q6)", () => {
     expect(new Set(CODE_EXEC_TOOLS)).toEqual(new Set(["bash", RUN_SCRIPT]));
+  });
+});
+
+describe("mcpToolKind", () => {
+  it("trusts the server's read-only hint", () => {
+    expect(mcpToolKind("create_thing", { readOnlyHint: true })).toBe("read");
+  });
+  it("places tools by the verbs in their names", () => {
+    expect(mcpToolKind("jira_get_issue")).toBe("read");
+    expect(mcpToolKind("searchConfluencePages")).toBe("read");
+    expect(mcpToolKind("create_search_filter")).toBe("write");
+    expect(mcpToolKind("slack-post-message")).toBe("write");
+    expect(mcpToolKind("delete_page")).toBe("delete");
+    expect(mcpToolKind("issue_remove_label")).toBe("delete");
+  });
+  it("falls back to the hints, then other", () => {
+    expect(mcpToolKind("frobnicate", { destructiveHint: true })).toBe("delete");
+    expect(mcpToolKind("frobnicate", { readOnlyHint: false })).toBe("write");
+    expect(mcpToolKind("frobnicate")).toBe("other");
   });
 });

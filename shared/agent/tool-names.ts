@@ -56,3 +56,49 @@ export const SHELL_TOOLS: ReadonlySet<string> = new Set(["bash"]);
  * stays dependency-free; `tool-names.test.ts` pins the equality).
  */
 export const CODE_EXEC_TOOLS: ReadonlySet<string> = new Set(["bash", "run_script"]);
+
+// ── MCP tool kinds (Settings grouping) ───────────────────────────────────
+
+/** What an MCP tool does, for grouping a server's tools in Settings. */
+export type McpToolKind = "read" | "write" | "delete" | "other";
+
+/** The hints MCP lets a server put on a tool (`tool.annotations`). */
+export interface McpToolHints {
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+}
+
+const DELETE_WORDS = new Set(["delete", "remove", "destroy", "drop", "purge", "erase", "trash", "unlink", "revoke", "wipe"]);
+const READ_WORDS = new Set([
+  "get", "list", "search", "read", "fetch", "find", "query", "view", "show", "describe", "lookup", "retrieve",
+  "count", "check", "download", "export", "browse", "inspect", "preview", "summarize", "info", "status", "whoami", "resolve",
+]);
+const WRITE_WORDS = new Set([
+  "create", "update", "add", "set", "edit", "write", "post", "send", "put", "patch", "upload", "move", "rename", "assign",
+  "comment", "reply", "merge", "close", "open", "publish", "submit", "invite", "upsert", "insert", "save", "run", "execute",
+  "trigger", "start", "stop", "cancel", "approve", "transition", "link", "label", "archive", "react", "schedule", "import", "make",
+]);
+
+/** A tool name's words, lowercased: `jira_getIssue` → jira, get, issue. */
+function nameWords(name: string): string[] {
+  return name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+}
+
+/**
+ * Read, write or delete, for an MCP tool. The server's own hints come first: `readOnlyHint` means read.
+ * Otherwise the name decides: a delete word anywhere, else the first read or write verb in it
+ * (so `jira_get_issue` is read and `create_search_filter` is write). A tool the name can't place is
+ * write when the server says it isn't read-only, delete when it says it is destructive, else other.
+ */
+export function mcpToolKind(name: string, hints?: McpToolHints): McpToolKind {
+  if (hints?.readOnlyHint === true) return "read";
+  const words = nameWords(name);
+  if (words.some((w) => DELETE_WORDS.has(w))) return "delete";
+  for (const w of words) {
+    if (READ_WORDS.has(w)) return "read";
+    if (WRITE_WORDS.has(w)) return "write";
+  }
+  if (hints?.destructiveHint === true) return "delete";
+  if (hints?.readOnlyHint === false) return "write";
+  return "other";
+}

@@ -40,6 +40,7 @@ import {
   type McpToolDef,
 } from "../../shared/chat/mcp-namespace";
 import { encode } from "gpt-tokenizer";
+import { mcpToolKind } from "../../shared/agent/tool-names";
 import { errMsg } from "../host-shared/errors";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { resolveCallTimeoutMs, type ListMcpToolsResult, type McpTestResult, type McpToolInfo } from "../../shared/types/tools";
@@ -403,6 +404,7 @@ export async function listToolsDetailed(cfg: McpServerRuntimeConfig): Promise<Li
           name: tool.name,
           description: tool.description,
           tokens: encode(JSON.stringify(defs[i])).length,
+          kind: mcpToolKind(tool.name, tool.annotations),
         })),
       };
     } catch (e) {
@@ -422,6 +424,7 @@ export async function listToolsDetailed(cfg: McpServerRuntimeConfig): Promise<Li
         name: t.name,
         description: t.description,
         tokens: encode(JSON.stringify(defs[i])).length,
+        kind: mcpToolKind(t.name, t.annotations),
       })),
     };
   } catch (e) {

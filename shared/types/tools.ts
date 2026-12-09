@@ -232,6 +232,8 @@ export interface McpToolInfo {
   description?: string;
   /** Tokens of the full function def sent to the model (name + description + inputSchema). */
   tokens?: number;
+  /** Read, write or delete, from the server's hints and the name (`mcpToolKind`); groups the list in Settings. */
+  kind?: import("../agent/tool-names").McpToolKind;
 }
 
 /** `tools:listMcpTools`: never rejects for a connection failure — `ok: false` + `error`. */
