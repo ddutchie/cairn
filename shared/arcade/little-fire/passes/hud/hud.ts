@@ -451,8 +451,10 @@ export function drawAutosaveBadge(f: HudFrame): void {
   const gap = 3;
   const w = padX + iconW + gap + textWidth(label) + padX;
   const h = 12;
-  const x = Math.round(frameRect.bottom.lx);
-  const y = Math.round(frameRect.bottom.y - h - 1);
+  const x = Math.round(frameRect.bottom.rx - w);
+  const y = Math.round(
+    s.controllerMode === "remote" ? frameRect.bottom.y - h - 2 : s.actionButtonRect().y - h - 4,
+  );
 
   // Dark translucent pill with a warm amber rim.
   f.rect(x, y, w, h, INK, 0.68 * a);
