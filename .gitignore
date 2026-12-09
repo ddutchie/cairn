@@ -54,6 +54,8 @@ next-env.d.ts
 /assets
 /dist-app
 /dist-mcp
+/dist-steamdeck
+/dist-little-fire
 /out
 
 # native binaries (compiled artifacts — run npm run rebuild to regenerate)

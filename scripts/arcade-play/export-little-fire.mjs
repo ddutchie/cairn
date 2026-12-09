@@ -229,6 +229,7 @@ const html = `<!doctype html>
       <div class="pause-actions">
         <button id="btn-resume" class="pill pill-primary" type="button">Resume</button>
         <button id="btn-restart" class="pill" type="button">New Run</button>
+        <button id="btn-quit" class="pill" type="button" hidden>Quit</button>
       </div>
     </div>
   </div>

@@ -24,6 +24,12 @@ const BEST_KEY = "littleFire:best";
 const QUALITY_KEY = "littleFire:quality";
 const RES_KEY = "littleFire:res";
 
+declare global {
+  interface Window {
+    __littleFireApp?: { quit(): void };
+  }
+}
+
 type ResPreset = "1x" | "2x" | "4x";
 const QUALITY_ORDER: readonly QualityTier[] = ["low", "balanced", "high"];
 const QUALITY_LABEL: Record<QualityTier, string> = { low: "Low", balanced: "Balanced", high: "High" };
@@ -76,6 +82,7 @@ function readBest(): number {
 }
 
 function detectTouch(): boolean {
+  if (window.__littleFireApp) return false;
   const q = new URLSearchParams(location.search);
   if (q.get("touch") === "1") return true;
   if (q.get("touch") === "0") return false;
@@ -180,6 +187,7 @@ function boot(): void {
   const btnFull = document.getElementById("btn-full") as HTMLButtonElement;
   const btnResume = document.getElementById("btn-resume") as HTMLButtonElement;
   const btnRestart = document.getElementById("btn-restart") as HTMLButtonElement;
+  const btnQuit = document.getElementById("btn-quit") as HTMLButtonElement | null;
 
   const syncMuteUi = () => {
     const muted = isMuted();
@@ -198,12 +206,20 @@ function boot(): void {
     btnPause.setAttribute("aria-pressed", String(paused));
   };
   const syncFullUi = () => {
-    if (!document.fullscreenEnabled) {
+    if (window.__littleFireApp || !document.fullscreenEnabled) {
       btnFull.hidden = true;
       return;
     }
     btnFull.textContent = document.fullscreenElement ? "Exit Full" : "Fullscreen";
   };
+  if (btnQuit && window.__littleFireApp) {
+    btnQuit.hidden = false;
+    btnQuit.addEventListener("click", () => {
+      sim.suspend?.();
+      persistNow();
+      window.__littleFireApp?.quit();
+    });
+  }
 
   const cancelPointer = () => {
     sim.cancel();

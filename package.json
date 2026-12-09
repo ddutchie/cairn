@@ -45,6 +45,7 @@
     "test:e2e:electron": "npm run compile && playwright test -c playwright.electron.config.ts",
     "arcade:play": "node scripts/arcade-play/serve.mjs",
     "arcade:export-little-fire": "node scripts/arcade-play/export-little-fire.mjs",
+    "arcade:build-steamdeck": "node scripts/arcade-play/build-steamdeck.mjs",
     "audio:meter": "esbuild scripts/audio-meter/meter.ts --bundle --platform=node --format=esm --log-level=warning --outfile=node_modules/.cache/audio-meter.mjs && node node_modules/.cache/audio-meter.mjs",
     "audio:studio": "node scripts/audio-studio/serve.mjs",
     "audio:bake": "node scripts/bake-little-fire-audio.mjs",
