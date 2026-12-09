@@ -1229,6 +1229,8 @@ final class NativeGameView: PlatformView {
         frameUniforms[437] = Float(frame.num("rain") ?? 0)
         // u[109].z = northern lights (snowy nights), 0..1.
         frameUniforms[438] = Float(frame.num("aurora") ?? 0)
+        // u[109].w = the wider cutaway for a cave bridge deck.
+        frameUniforms[439] = Float(frame.num("deckCutaway") ?? 0)
         let heat = frame.doubles("heat") ?? []
         for i in 0..<16 { frameUniforms[440 + i] = Float(heat.count == 16 ? heat[i] : 0) }
         if let extra = frame.doubles("extraLights"), extra.count == 64 {
@@ -4078,7 +4080,8 @@ final class NativeGameView: PlatformView {
     struct WorldTargets { half4 color [[color(0)]]; half4 motion [[color(1)]]; };
     // Camera cutaway (u[108] = hero chest xyz, amount): when the ray tracer finds something between
     // the camera and the hero, what lies in a tube round that line, nearer than the hero and above
-    // their feet, is screen-doored away (a quarter kept, so its outline still reads; TAA blends it).
+    // their feet, is screen-doored away. Below cave decks, the wider opening has a solid core
+    // and a dithered rim, so the player is readable while the rest of the bridge stays visible.
     // 0 outside the tube, rising to 1 at its core.
     float nativeCutEdge(float3 world, constant float4* u) {
         float3 eye = u[0].xyz, chest = u[108].xyz;
@@ -4086,16 +4089,18 @@ final class NativeGameView: PlatformView {
         float span = length(axis);
         float t = dot(world - eye, axis) / max(span * span, 1e-4);
         float off = distance(world, eye + axis * saturate(t));
+        float inner = mix(9.0, 23.0, u[109].w);
+        float outer = mix(16.0, 36.0, u[109].w);
         // The hero (head, hat, held light) is a sphere about 14 units round the chest: never cut.
-        if (t < 1.0 - 18.0 / max(span, 18.0) && off < 16.0 && world.z > chest.z - 4.0 && distance(world, chest) > 14.0)
-            return smoothstep(16.0, 9.0, off);
+        if (t < 1.0 - 18.0 / max(span, 18.0) && off < outer && world.z > chest.z - 4.0 && distance(world, chest) > 14.0)
+            return (1.0 - smoothstep(inner, outer, off)) * mix(0.75, 1.0, u[109].w);
         return 0.0;
     }
     float nativeCutHash(float2 position, texture2d<float> blueNoise) { return blueNoise.read(uint2(position) & 63u).r; }
     // Depth-only prepass while the cutaway is on: the only discarding shader, and a cheap one.
     fragment void nativeCutDepth(WorldOut in [[stage_in]], constant float4* u [[buffer(1)]],
                                  texture2d<float> blueNoise [[texture(7)]]) {
-        if (nativeCutHash(in.position.xy, blueNoise) < u[108].w * nativeCutEdge(in.world, u) * 0.75) discard_fragment();
+        if (nativeCutHash(in.position.xy, blueNoise) < u[108].w * nativeCutEdge(in.world, u)) discard_fragment();
     }
     // Compiled out of the scene pipelines used while the camera cutaway is off (see worldPipelines).
     constant bool nativeCutaway [[function_constant(0)]];
@@ -4115,7 +4120,7 @@ final class NativeGameView: PlatformView {
             float edge = nativeCutEdge(in.world, u);
             // The shadows view shows the cut in blue instead of removing it.
             if (int(u[79].x) == 10) cutK = u[108].w * edge;
-            else if (nativeCutHash(in.position.xy, blueNoise) < u[108].w * edge * 0.75) discard_fragment();
+            else if (nativeCutHash(in.position.xy, blueNoise) < u[108].w * edge) discard_fragment();
         }
         WorldTargets out;
         out.color = nativeWorldShade(in, u, shadowMap, pointMap, puddleMap, grade, blueNoise, giMap, giDepth, giRaw, prevColor RT_ARGS);

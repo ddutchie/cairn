@@ -124,7 +124,7 @@ export interface FrameCtx {
   readonly tickerText: Painter["tickerText"];
   readonly clip: Painter["clip"];
   caveMapCache: Renderer["caveMapCache"];
-  chestRevealRoom: Renderer["chestRevealRoom"];
+  chestRevealTarget: Renderer["chestRevealTarget"];
   chestRevealStart: Renderer["chestRevealStart"];
   caveCamRoom: Renderer["caveCamRoom"];
   caveCamLevel: Renderer["caveCamLevel"];

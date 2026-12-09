@@ -87,6 +87,13 @@ export interface SimCtx {
   readonly relocateRimNomad: LittleFireSim["relocateRimNomad"];
   readonly masteredClasses: LittleFireSim["masteredClasses"];
   readonly armor: LittleFireSim["armor"];
+  readonly armorGuard: number;
+  readonly gearBurst: LittleFireSim["gearBurst"];
+  readonly caveSightBonus: number;
+  readonly caveTrapDamageMult: number;
+  readonly gearClaimDay: number;
+  readonly ownedEquipment: LittleFireSim["ownedEquipment"];
+  readonly claimCaveGear: LittleFireSim["claimCaveGear"];
   readonly state: LittleFireSim["state"];
   readonly nearbyNpc: LittleFireSim["nearbyNpc"];
   readonly nearbyRimNomad: LittleFireSim["nearbyRimNomad"];

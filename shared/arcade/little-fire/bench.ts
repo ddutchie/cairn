@@ -193,6 +193,7 @@ function caveStep(sim: LittleFireSim, bench: BenchState): void {
   const last = cave.index === cave.regions.length - 1;
   bench.region = `${cave.index + 1}/${cave.regions.length} ${cave.regions[cave.index].name}`;
   if (last && sim.enemies.some(e => e.hp > 0)) bench.bossSeen = true;
+  if (sim.caveGearOpen) sim.chooseCaveReward(sim.caveGearOffer.length);
   if (sim.caveChestOpen) {
     sim.chooseCaveReward(0);
     if (last) { bench.note = `cleared ${bench.region}`; bench.phase = "done"; return; }

@@ -2,7 +2,7 @@
  * The cavern's whole frame, mirroring the cave mode of the sim: camera, floor
  * and walls, scenery, foes and boss, hero, effects, then its HUD.
  */
-import { drawRelicIcon } from "../hud/gear-icons";
+import { drawEquipmentIcon, drawRelicIcon } from "../hud/gear-icons";
 import { ADVANCE, textWidth } from "../../../pixel/font";
 import { hudFrame } from "../../../pixel/hud";
 import { PixelPainter } from "../../../pixel/painter";
@@ -21,6 +21,7 @@ import { drawCaveBurrow, drawCaveCascade, drawCaveGrowth } from "../../cave-habi
 import { CAVE_STEP } from "../../cave-relief";
 import { drawCaveRuin } from "../../cave-ruin-models";
 import { CAVE_DRIP_LAND_TICK, caveDripCycle, nearbyCaveScenery } from "../../cave-scenery";
+import { gearAffixLine, gearBase, isWeapon, legendaryPerk, RARITY_COLOR } from "../../equipment";
 import { titanBrain } from "../../foes";
 import { getForestMeshes } from "../../models";
 import { MAX_RELICS, RELIC_BY_ID, relicColor, relicLine } from "../../relics";
@@ -46,6 +47,8 @@ import { drawCaveTraps } from "./traps-map";
 const CHEST_STAGE = {
   heroBack: 20, eyeBack: 150, eyeUp: 74, lookBack: 26, lookUp: 6, faceCamera: 0, cubeUp: 27, cube: [83, 216, 248], cubeTop: [205, 252, 255],
 } as const;
+// Gear cards are taller, and the cache has room to stage the hero beside it.
+const GEAR_CHEST_STAGE = { heroSide: 20, heroBack: 12, eyeBack: 105, eyeUp: 61, lookBack: 24, lookUp: 2 } as const;
 /**
  * Cave light selection, in world units: the view centre sits `ahead` of the
  * hero; scenery lights are read within `scan` rows and kept while their pool
@@ -63,12 +66,24 @@ const LAMP_LIGHT = {
 export type CaveFrame = Pick<FrameCtx,
   | "H" | "W" | "viewScale" | "aoAt" | "applyPost" | "band" | "bannerBar" | "bevelButton" | "bevelPanel" | "blitFB" | "cam"
   | "caveBossRigs" | "caveCamLevel" | "caveCamRoom" | "caveOverlook" | "caveEscape" | "caveEscapeAt" | "caveChunks" | "caveImpacts" | "caveMapCache"
-  | "chestRevealRoom" | "chestRevealStart" | "circle" | "clearings" | "clip" | "configurePost" | "cozyBlend"
+  | "chestRevealTarget" | "chestRevealStart" | "circle" | "clearings" | "clip" | "configurePost" | "cozyBlend"
   | "cx" | "cy" | "debris" | "debrisTick" | "decals" | "detailFocus" | "drawCompass" | "fb" | "heroMove" | "lastWalk"
   | "fireflies" | "flashes" | "fog" | "gearShot" | "heightAt" | "heightFn" | "heroMove" | "lastCam" | "lastWakeSteps"
   | "lastWalk" | "line" | "liveFoes" | "pill" | "pitBaseZ" | "probeWeaponAcoustics" | "propR2" | "px" | "rect"
   | "rigs" | "sim" | "speechBubble" | "splatTick" | "stepCaveBlows" | "stepFlashes" | "strokeRect" | "sunExposure"
   | "text" | "textC" | "tickerText" | "toScreen2D" | "tryGpuPost" | "weather" | "wxLights">;
+
+function gearRevealSpot(cave: NonNullable<LittleFireSim["cave"]>, chest: { x: number; y: number }, z: number) {
+  const { heroSide, heroBack } = GEAR_CHEST_STAGE;
+  for (const back of [heroBack, 0, -heroBack]) {
+    for (const side of [-heroSide, heroSide]) {
+      const x = chest.x + side, y = chest.y - back, key = caveTileKey(x, y);
+      const cell = cave.world.floor.get(key);
+      if (cell && !cave.blocked.has(key) && Math.abs(cell.z - z) <= CAVE_STEP) return { x, y, z: cell.z };
+    }
+  }
+  return null;
+}
 
 export function drawCave(f: CaveFrame): void {
   const s = f.sim, fb = f.fb, hero = s.hero;
@@ -92,9 +107,11 @@ export function drawCave(f: CaveFrame): void {
   const sceneryRange = Math.max(240, viewHalfX + 24);
   const drained = (x: number, y: number) => sluice.drained && sluice.lakeCells.has(caveTileKey(x, y));
 
-  const revealing = s.caveChestOpen && s.state === "play";
-  if (revealing && f.chestRevealRoom !== room) {
-    f.chestRevealRoom = room;
+  const cache = s.caveGearChest;
+  const gearReveal = s.caveGearOpen && s.state === "play" ? cache : null;
+  const reveal = gearReveal ?? (s.caveChestOpen && s.state === "play" ? cave.chest : null);
+  if (f.chestRevealTarget !== reveal) {
+    f.chestRevealTarget = reveal;
     f.chestRevealStart = s.animT;
   }
   const { x: chestX, y: chestY } = cave.chest;
@@ -103,8 +120,8 @@ export function drawCave(f: CaveFrame): void {
     const progress = clamp(t, 0, 1);
     return progress * progress * (3 - 2 * progress);
   };
-  const zoom = revealing ? (s.calm ? 1 : ease(elapsed / 26)) : 0;
-  const opening = revealing ? (s.calm ? 1 : ease((elapsed - 6) / 22)) : 0;
+  const zoom = reveal ? (s.calm ? 1 : ease(elapsed / 26)) : 0;
+  const opening = reveal ? (s.calm ? 1 : ease((elapsed - 6) / 22)) : 0;
   const blend = (from: number, to: number) => from + (to - from) * zoom;
   // The camera rides the floor level down the cavern, eased so a stair or a
   // ledge glides rather than jolts.
@@ -115,9 +132,17 @@ export function drawCave(f: CaveFrame): void {
   f.caveCamRoom = room;
   const level = f.caveCamLevel;
   const chestLevel = s.surfaceZ(chestX, chestY);
-  // The reveal looks straight up the chest's alcove from the hall, over the
-  // hero's shoulder height: off that axis, the alcove's side walls stand
-  // between the camera and the chest.
+  const cacheLevel = cache ? s.surfaceZ(cache.x, cache.y, cache.z) : chestLevel;
+  const stage = gearReveal ? GEAR_CHEST_STAGE : CHEST_STAGE;
+  const revealX = reveal?.x ?? chestX, revealY = reveal?.y ?? chestY;
+  const revealZ = gearReveal ? cacheLevel : chestLevel;
+  const gearSpot = gearReveal ? gearRevealSpot(cave, gearReveal, revealZ) : null;
+  const stageX = gearSpot?.x ?? revealX - (gearReveal ? GEAR_CHEST_STAGE.heroSide : 0);
+  const stageY = gearSpot?.y ?? revealY - stage.heroBack;
+  const stageZ = gearSpot?.z ?? revealZ;
+  const stageCenterX = (stageX + revealX) / 2;
+  // The exit reveal looks straight up the alcove from the hall. The cache
+  // uses a closer shot to keep the hero and lid above the taller gear cards.
   // A kill shot leans toward where the foe fell and comes in closer (`SlowMotion.push`).
   // A cutaway (a boss revealed) looks over at it, then back.
   const shot = s.slow.focus, push = s.calm ? 0 : s.slow.push;
@@ -145,9 +170,9 @@ export function drawCave(f: CaveFrame): void {
   const closer = 1 - 0.28 * push;
   const gear = s.showSheet && (s.sheetTab === "hero" || s.sheetTab === "equipment") ? f.gearShot() : null;
   const cam = gear ? makeCam3D(gear.eye, gear.target, fb.w, fb.h, 50, 5, 380) : makeCam3D(
-    { x: blend(lookX, chestX), y: blend(lookY - 105 * closer - 25 * overlook, chestY - CHEST_STAGE.eyeBack),
-      z: blend(level + 155 * closer + 40 * overlook, chestLevel + CHEST_STAGE.eyeUp) },
-    { x: blend(lookX, chestX), y: blend(lookY + 22, chestY - CHEST_STAGE.lookBack), z: blend(lookZ, chestLevel + CHEST_STAGE.lookUp) },
+    { x: blend(lookX, stageCenterX), y: blend(lookY - 105 * closer - 25 * overlook, revealY - stage.eyeBack),
+      z: blend(level + 155 * closer + 40 * overlook, revealZ + stage.eyeUp) },
+    { x: blend(lookX, stageCenterX), y: blend(lookY + 22, revealY - stage.lookBack), z: blend(lookZ, revealZ + stage.lookUp) },
     fb.w, fb.h, 50, 8, 440 + 160 * overlook,
   );
   f.lastCam = cam;
@@ -237,15 +262,15 @@ export function drawCave(f: CaveFrame): void {
     z: lanternZ + 2.2,
     // The hole only clears the lantern's own frame: the hero stays fully outside it (the
     // nearest point of the body is ~6 away), so the hero never casts a broken shadow.
-    r: 1, g: 0.68, b: 0.38, intensity: 1.05, range: 118, shadow: 1, shadowHole: 3,
+    r: 1, g: 0.68, b: 0.38, intensity: 1.05, range: 118 + s.caveSightBonus * 12, shadow: 1, shadowHole: 3,
   };
   const points = [torch, ...chosen];
   if (gear) points.push({ x: hero.x + 3, y: hero.y - 4, z: hero.z + 24,
     r: 0.48, g: 0.69, b: 1, intensity: 0.95, range: 48 });
   // The cube the hero holds up at the chest lights the alcove.
-  if (revealing && opening > 0.05) {
+  if (reveal && opening > 0.05) {
     const [cr, cg, cb] = CHEST_STAGE.cube;
-    points.push({ x: chestX, y: chestY - CHEST_STAGE.heroBack, z: chestLevel + CHEST_STAGE.cubeUp, r: cr / 255, g: cg / 255, b: cb / 255,
+    points.push({ x: stageX, y: stageY, z: stageZ + CHEST_STAGE.cubeUp, r: cr / 255, g: cg / 255, b: cb / 255,
       intensity: 1.6 * opening, range: 90 });
   }
   points.push(...bosses);
@@ -313,6 +338,7 @@ export function drawCave(f: CaveFrame): void {
       underDeck = !!deck && deck.z > hero.z + CAVE_STEP;
     }
   }
+  fb.overheadDeckCutaway = underDeck && !reveal;
   // Nearest chunks to the camera focus first (so boss cutaways load cleanly too).
   const focusColumn = Math.floor(lookX / CAVE_CHUNK), focusRow = Math.floor(lookY / CAVE_CHUNK);
   const order: [number, number, number][] = [];
@@ -711,11 +737,17 @@ export function drawCave(f: CaveFrame): void {
         }
         if (!unlocked) fb.drawBox(cam, region.x - 12, y, g, region.x + 12, y + 4, g + 24, wr - 15, wg - 15, wb - 15);
         if (unlocked) {
-          drawCaveChest(fb, cam, chestX, chestY, opening, chestLevel);
-          if (!revealing && !s.calm) drawChestGlints(f, cam, chestX, chestY, chestLevel);
+          const openingExit = reveal === cave.chest;
+          drawCaveChest(fb, cam, chestX, chestY, openingExit ? opening : 0, chestLevel);
+          if (!openingExit && !s.calm) drawChestGlints(f, cam, chestX, chestY, chestLevel);
         }
       }
     }
+  }
+  if (cache && Math.hypot(cache.x - hero.x, cache.y - hero.y) < 215) {
+    const available = s.caveGearZone !== null;
+    drawCaveChest(fb, cam, cache.x, cache.y, gearReveal ? opening : available ? 0 : 1, cacheLevel);
+    if (!s.calm && available && !gearReveal) drawChestGlints(f, cam, cache.x, cache.y, cacheLevel);
   }
   if (!s.calm) drawCaveAmbience(f, cam, cave, drained);
   prof?.end("props");
@@ -779,8 +811,8 @@ export function drawCave(f: CaveFrame): void {
     for (let left = steps; left > 1e-6; left -= 1) f.debris.step((x, y) => s.surfaceZ(x, y), Math.min(1, left));
     f.debris.draw(fb, cam);
   }
-  if (revealing) {
-    drawChestPresent(f, cam, chestX, chestY - CHEST_STAGE.heroBack, chestLevel, opening);
+  if (reveal) {
+    drawChestPresent(f, cam, stageX, stageY, stageZ, opening);
   } else {
     const look = evaluateHero(f);
     drawMovingRig(hero, fb, cam, look.kit, look.pose, hero.x + look.lungeX, hero.y + look.lungeY, hero.z + look.zOff, -hero.yaw + Math.PI, 1.3, 1, look.pitch);
@@ -836,7 +868,7 @@ export function drawCave(f: CaveFrame): void {
   drawKnockdownStars(f, cam);
   drawDebugOverlays(f, cam);
   const hud = hudFrame(s.hud, f.W, f.H);
-  if (revealing) {
+  if (reveal) {
     drawCaveRewards(f);
     return;
   }
@@ -1038,7 +1070,12 @@ export function drawChestPresent(f: CaveFrame, cam: Cam3D, x: number, y: number,
 export function drawCaveRewards(f: CaveFrame): void {
   const s = f.sim;
   const cards = s.caveRewardRects();
+  if (!cards.length) return;
   const { x, y, w } = cards[0];
+  if (s.caveGearOpen) {
+    drawGearRewards(f, cards);
+    return;
+  }
   const pending = s.pendingRelic;
   const fit = (text: string) => PixelPainter.clip(text, Math.floor((w - 10) / ADVANCE));
   f.bevelPanel({ x: x - 8, y: y - 24, w: w + 16, h: cards.length * 27 + 26 + (s.controllerConnected ? 10 : 0) }, { bg: "#182136", border: pending ? "#ff5e8a" : "#d9b078" });
@@ -1068,6 +1105,45 @@ export function drawCaveRewards(f: CaveFrame): void {
     const last = cards[cards.length - 1];
     f.textC(fit(hint), x + w / 2, last.y + last.h + 4, "#8b98bc");
   }
+}
+
+function drawGearRewards(f: CaveFrame, cards: ReturnType<LittleFireSim["caveRewardRects"]>): void {
+  const s = f.sim;
+  const { x, y, w } = cards[0], last = cards[cards.length - 1];
+  const center = x + w / 2;
+  const fit = (line: string, space: number) => PixelPainter.clip(line, Math.max(1, Math.floor(space / ADVANCE)));
+  f.bevelPanel({ x: x - 8, y: y - 23, w: w + 16, h: last.y + last.h - y + 38 },
+    { bg: "#182136", border: "#d9b078" });
+  f.textC(s.caveGearOffer.some(roll => roll.id === "rimeweave") ? "WINTER SHRINE" : "GEAR CACHE", center, y - 15, "#ffd58c");
+  cards.forEach((rect, i) => {
+    const roll = s.caveGearOffer[i];
+    const color = roll ? RARITY_COLOR[roll.rarity] : "#a7b6d8";
+    const focus = i === s.caveRewardFocus;
+    f.bevelPanel(rect, { bg: focus ? "#3a4664" : "#2b354c", border: focus ? "#fff2a0" : color });
+    if (!roll) {
+      f.textC("LEAVE BOTH", center, rect.y + 15, color);
+      return;
+    }
+    const item = gearBase(s.heroClass, roll.id);
+    drawEquipmentIcon(f, s.heroClass, roll.id, rect.x + 11, rect.y + 12);
+    const tx = rect.x + 21;
+    const rarity = roll.rarity.toUpperCase();
+    const tagW = textWidth(rarity);
+    f.text(fit(`${i + 1} ${item.name.toUpperCase()}`, w - 29 - tagW), tx, rect.y + 4, color);
+    f.text(rarity, rect.x + w - 5 - tagW, rect.y + 4, color);
+    f.text(fit(item.effect.toUpperCase(), w - 26), tx, rect.y + 12, "#c7d4e6");
+    const stats = isWeapon(roll.id) ? `ATK ${s.heroAttackDamage} > ${s.attackDamageFor(roll.id, roll)}`
+      : `GUARD ${Math.round(s.guardFor(s.armor) * 100)} > ${Math.round(s.guardFor(roll.id, roll) * 100)}%`;
+    f.text(fit(gearAffixLine(roll), w - 26), tx, rect.y + 20, "#fff2a0");
+    const current = s.gearRolls[roll.id];
+    const perk = legendaryPerk(s.heroClass, roll.id);
+    const existing = current ? ` · REPLACE ${current.rarity.toUpperCase()}` : "";
+    const comparison = roll.rarity === "legendary" ? `${perk}${current ? " · REPLACES ROLL" : ""}` : stats + existing;
+    f.text(fit(comparison, w - 26), tx, rect.y + 28, "#a7b6d8");
+  });
+  const hint = s.controllerConnected ? "UP/DOWN · A TAKE · B LEAVE"
+    : s.inputMode === "touch" ? "TAP A CARD TO CHOOSE" : "1/2 TAKE · ESC LEAVE";
+  f.textC(fit(hint, w), center, last.y + last.h + 5, "#a7b6d8");
 }
 
 /**

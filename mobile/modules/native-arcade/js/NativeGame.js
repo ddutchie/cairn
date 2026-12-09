@@ -286,6 +286,7 @@ const HEARING_N = 32, HEARING_SPACING = 15;
 let hearingPending = null;
 let hearingFrame = 0;
 let cutawayTarget = 0, cutaway = 0;
+let deckCutaway = 0;
 /** True once Metal returns a full hearing map: ray tracing is running, so its shader does the camera cutaway. */
 let shaderCutaway = false;
 function requestHearing() {
@@ -1183,6 +1184,7 @@ globalThis.nativeGame = {
       fb.prof = profiling() ? profiler : null;
       fb.gpuOnly = true;
       fb.shaderCutaway = shaderCutaway;
+      fb.overheadDeckCutaway = false;
       fb.captureGpuTriangle = captureWorldTriangle;
       fb.prepareTerrainBlock = packTerrainBlock;
       fb.terrainBackground = backgroundTerrain;
@@ -1239,8 +1241,10 @@ globalThis.nativeGame = {
     const post = fb.gpuPost;
     const acoustic = requestAcoustics(fb);
     const hearing = requestHearing();
-    // The cutaway eases in and out over about a third of a second.
-    cutaway += (cutawayTarget - cutaway) * 0.12;
+    // A known overhead deck also opens the cutaway when the hearing ray misses an edge.
+    const deckTarget = shaderCutaway && fb.overheadDeckCutaway ? 1 : 0;
+    deckCutaway += (deckTarget - deckCutaway) * 0.18;
+    cutaway += (Math.max(cutawayTarget, deckTarget) - cutaway) * 0.12;
     const hero = sim?.hero;
     const backdrop = fb.customBackdrop ? new Uint8Array(fb.buf32.buffer, fb.buf32.byteOffset, fb.w * fb.h * 4) : null;
     return { profile: profiling() ? Array.from(profile) : null, uniforms, extraLights: uniforms[43] > 8 ? extraLights : null, cut,
@@ -1271,6 +1275,7 @@ globalThis.nativeGame = {
       puddleLevel: fb.gpuLandWetness?.level ?? 0, rain: fb.gpuLandWetness?.rain ?? 0, aurora: fb.skyAurora ?? 0,
       heat: fb.heatHaze ? Array.from(fb.heatHaze) : null,
       cutaway: hero && cutaway > 0.01 ? [hero.x, hero.y, hero.z + 7, cutaway] : null,
+      deckCutaway,
       probeCenter: sim?.hero ? [sim.hero.x, sim.hero.y, sim.hero.z ?? 0] : null };
   }
 };

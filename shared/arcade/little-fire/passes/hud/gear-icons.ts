@@ -1,4 +1,4 @@
-import type { ArmorId, EquipmentId } from "../../equipment";
+import { isWeapon, type ArmorId, type EquipmentId, type WeaponId } from "../../equipment";
 import type { HeroClass } from "../../models";
 import type { RelicId } from "../../relics";
 
@@ -11,25 +11,36 @@ const WEAPON_ICONS = {
   range: {
     standard: ["#c78a55", "#76503b", "#e9dac0", ".....h.../....ms.../...m.s.../..m..s.../..m..s.../..m..s.../...m.s.../....ms.../.....h..."],
     forge: ["#90b16b", "#4f6944", "#e9dac0", "......h../....mmh../...m..h../..mh..h../.m.h..h../..mh..h../...m..h../....mmh../......h.."],
+    cave: ["#afc479", "#596341", "#f5e3ae", "......h../...mmmh../..m...h../.hm..hh../.hhhhh.../..m...h../...mmmh../......h.."],
+    deep: ["#d39160", "#713d35", "#f9dcd0", ".......h./......mh./....mm.h./...m...h./..hmhh.h./...m...h./....mm.h./......mh./.......h."],
   },
   magic: {
     standard: ["#af8766", "#684936", "#7ef2e5", ".....hh../....hmh../.....hh../....m..../....m..../...ms..../...m...../..ms...../..m......"],
     forge: ["#fa8852", "#944831", "#ffdf8e", "......h../....hmm../...hmmm../....mss../....m..../...ms..../...m...../..ms...../..m......"],
+    cave: ["#81bde0", "#496082", "#dcfaff", ".....h.../....hmh../...hmmmh./....hmh../.....h.../....s..../...ms..../...m...../..s......"],
+    deep: ["#be90e5", "#59446a", "#f1d8ff", "....h.h../...hmmmh./....hsh../.....s.../....ms.../...ms..../...m...../..m......"],
   },
   melee: {
     standard: ["#bac7d3", "#8e5b3b", "#eef1da", ".....mmm./....mhhm./....smhm./...s.mmm./...s...../..s....../..s....../.s......./.s......."],
     forge: ["#df9a61", "#70413d", "#ffe391", "...h..h../....hhhm./.m..hmhm./.mm.mhmm./..ssmmm../...sm..../..ss...../..s....../.s......."],
+    cave: ["#7dd4b4", "#486b6a", "#e4ffed", "....hhhh./....m..h./....m..../...sm..../...m...../..ms...../..m....../.s......."],
+    deep: ["#a6a4bc", "#61576d", "#e5dbea", "...hhhh../..hmmmms./..mmmmms./...ssms../....m..../...ms..../..ms...../.ms......"],
   },
   keeper: {
     standard: ["#ffd24a", "#9c6b1c", "#ffffff", "...h.h.../..mhhhm../...mhm.../....m..../....m..../...ms..../...m...../..ms...../..m......"],
     forge: ["#ffe066", "#b87320", "#ffffff", "..h...h../.mmhhhmm./.mhhhhhm./..mmmmm../....s..../...ms..../...m...../..ms...../..m......"],
+    cave: ["#62c7bd", "#356d70", "#c6fff5", "....h..../...hmh.../..hmmmh../...sms.../....m..../...ms..../...m...../..s......"],
+    deep: ["#e6aa63", "#8c5938", "#fff3c0", "...h.h.../..hmhmh../..mhmhm../...mmm.../....s..../...ms..../...m...../..s......"],
   },
-} satisfies Record<HeroClass, Record<"standard" | "forge", Icon>>;
+} satisfies Record<HeroClass, Record<WeaponId, Icon>>;
 
 const ARMOR_ICONS = {
   clothes: ["#b28158", "#70523f", "#e8ba7d", "...h.h.../..mmmmm../.mmhmhmm./.mmsmsmm./.s.mmm.s./...mhm.../...mmm.../...sss..."],
   trailcoat: ["#9cb078", "#4e694d", "#d5bb83", "...mmm.../..mhhhm../.mmsmmmm./.smhmsms./...mms.../..mmms.../..mssmm../..ms.mm.."],
   hearthplate: ["#afc5d5", "#566b87", "#efbb7b", ".m.hhh.m./mmmmmmmmm/.smmmmms./..mhmhm../..mmmmm../..shhhs../..mmmmm../...sss..."],
+  delver: ["#8b937b", "#4c5548", "#d4d7a5", "...h.h.../..mmmmm../.mmhsmmm./.smshmms./..smmms../..mmhms../..mmmmm../...sss..."],
+  lamplighter: ["#b4824b", "#69513d", "#ffe39f", "...m.m.../..mmmmm../.mmsmsmm./.smshsms./..mmmhm../..mmshs../..mmmmm../...sss..."],
+  rimeweave: ["#829fb8", "#465e7b", "#d1eff4", "...hhh.../..hmmmh../.hmmsmmh./.smhshms./..smhms../..mmsmm../.mmmsmmm./.sssssss."],
 } satisfies Record<ArmorId, Icon>;
 
 const RELIC_ICONS = {
@@ -53,6 +64,11 @@ const RELIC_ICONS = {
   "ashen-crown": ["#dd8189", "#633b54", "#ffd6ae", "h...h...h/mm.mmm.mm/mmmmmmmmm/msmmhmmsm/mmmmhmmmm/.sssssss."],
 } satisfies Record<RelicId, Icon>;
 
+const MASTERY_CROWN: Icon = [
+  "#e5a63e", "#91561e", "#fff0ad",
+  ".....h...../h...hmh...h/mh..mmm..hm/mmhmmhmmhmm/.smmhhhmms./.smmmmmmms./..hhhhhhh../..sssssss..",
+];
+
 function drawIcon(f: IconPainter, [main, shadow, highlight, rows]: Icon, x: number, y: number): void {
   const pixels = rows.split("/");
   const width = Math.max(...pixels.map(row => row.length));
@@ -70,9 +86,13 @@ function drawIcon(f: IconPainter, [main, shadow, highlight, rows]: Icon, x: numb
 }
 
 export function drawEquipmentIcon(f: IconPainter, cls: HeroClass, id: EquipmentId, x: number, y: number): void {
-  drawIcon(f, id === "standard" || id === "forge" ? WEAPON_ICONS[cls][id] : ARMOR_ICONS[id], x, y);
+  drawIcon(f, isWeapon(id) ? WEAPON_ICONS[cls][id] : ARMOR_ICONS[id], x, y);
 }
 
 export function drawRelicIcon(f: IconPainter, id: RelicId, x: number, y: number): void {
   drawIcon(f, RELIC_ICONS[id], x, y);
+}
+
+export function drawMasteryCrown(f: IconPainter, x: number, y: number): void {
+  drawIcon(f, MASTERY_CROWN, x, y);
 }

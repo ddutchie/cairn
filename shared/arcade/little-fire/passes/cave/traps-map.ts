@@ -357,6 +357,12 @@ export function drawCaveMap(f: TrapsMapFrame, cave: NonNullable<LittleFireSim["c
       f.strokeRect(sx(cave.sluice.x) - 2, sy(cave.sluice.y) - 2, 5, 5, cave.sluice.drained ? "#5f6b78" : "#3fa9ff");
     }
     if (seenAt(cave.chest.x, cave.chest.y)) f.rect(sx(cave.chest.x) - 2, sy(cave.chest.y) - 2, 5, 4, "#ffcf5a");
+    const gear = s.caveGearZone;
+    if (gear && seenAt(gear.x, gear.y)) {
+      const gx = sx(gear.x), gy = sy(gear.y);
+      f.strokeRect(gx - 3, gy - 3, 7, 7, "#ffbe62");
+      f.text("GEAR", gx + 5, gy - 2, "#ffbe62");
+    }
     // Traps: a plate once it has gone off, spikes once seen, and where the boulder came to rest.
     for (const trap of cave.traps) {
       const at = trap.kind === "boulder" && trap.state === "spent" ? trap.roll! : (trap.plate ?? trap.lane[0]);

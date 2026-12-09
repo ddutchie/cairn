@@ -14,7 +14,7 @@ import type { SimCtx } from "./ctx";
 
 export type ProjectileCtx = Pick<SimCtx,
   | "breakCavePot" | "burst" | "cave" | "caveLineIsClear" | "caveRoom" | "damageEnemy" | "enemies" | "fire"
-  | "foeShots" | "hasSkill" | "hero" | "relicLevel" | "particles" | "pops" | "projectiles" | "rand" | "soundAt" | "strikeFire"
+  | "foeShots" | "gearBurst" | "hasSkill" | "hero" | "relicLevel" | "particles" | "pops" | "projectiles" | "rand" | "soundAt" | "strikeFire"
   | "strikeHero" | "surfaceZ" | "t">;
 
 /** The axe heads back to the hand, with this long to get there. */
@@ -36,6 +36,18 @@ export class ProjectileSystem {
       }
       if (!this.ctx.caveLineIsClear(p.x, p.y, p.x + p.vx, p.y + p.vy)) {
         if (p.axe && !p.returning) { turnAxe(p); continue; }
+        if (p.bank) {
+          const blockedX = !this.ctx.caveLineIsClear(p.x, p.y, p.x + p.vx, p.y);
+          const blockedY = !this.ctx.caveLineIsClear(p.x, p.y, p.x, p.y + p.vy);
+          if (blockedX || !blockedY) p.vx *= -1;
+          if (blockedY || !blockedX) p.vy *= -1;
+          this.ctx.soundAt("impact-magic", p);
+          this.ctx.burst(p.x, p.y, p.z, p.color, 7);
+          p.bank = false;
+          p.legendary = p.bankBurst;
+          p.life--;
+          continue;
+        }
         this.ctx.soundAt(p.cls === "magic" ? "impact-magic" : "impact-stone", p);
         this.ctx.projectiles.splice(i, 1);
         continue;
@@ -54,7 +66,7 @@ export class ProjectileSystem {
           vy: (this.ctx.rand() - 0.5) * 0.4,
           vz: 0.3,
           size: 2,
-          color: p.forged ? "#ffad58" : "#2ee6c8",
+          color: p.forged ? "#ffad58" : p.color,
           life: 14,
           maxLife: 14,
           kind: "spark",
@@ -74,18 +86,28 @@ export class ProjectileSystem {
       const fromHero = !p.fromWisp;
       const fromTurret = Boolean(p.fromWisp);
       for (const e of this.ctx.enemies) {
-        if (e.hp <= 0 || p.piercedFoe === e.id) continue;
+        if (e.hp <= 0 || p.piercedFoe === e.id || p.volleyHits?.has(e.id)) continue;
         if (Math.hypot(e.x - p.x, e.y - p.y) <= 16 && this.ctx.caveLineIsClear(p.x, p.y, e.x, e.y)) {
           hit = true;
           if (p.splash > 0 && !p.fromWisp) this.ctx.soundAt("impact-magic", p);
           const l = Math.hypot(p.vx, p.vy) || 1;
-          this.ctx.damageEnemy(e, p.damage, p.vx / l, p.vy / l, fromHero, fromTurret);
+          const atDistance = p.longshot && Math.hypot(e.x - (p.originX ?? p.x), e.y - (p.originY ?? p.y)) >= 96;
+          const damage = atDistance ? Math.round(p.damage * 1.36) : p.damage;
+          const chilled = !!e.chilled;
+          p.volleyHits?.add(e.id);
+          this.ctx.damageEnemy(e, damage, p.vx / l, p.vy / l, fromHero, fromTurret);
+          if (p.chill && e.hp > 0) e.chilled = e.isBoss || e.caveBoss ? 18 : 82;
+          if (p.legendary && (!p.chill || chilled) && (!p.longshot || atDistance)) {
+            this.ctx.gearBurst(e, damage, p.volleyHits);
+            p.legendary = false;
+          }
           if (p.splash > 0) {
             for (const other of this.ctx.enemies) {
-              if (other === e || other.hp <= 0) continue;
+              if (other === e || other.hp <= 0 || p.volleyHits?.has(other.id)) continue;
               if (Math.hypot(other.x - p.x, other.y - p.y) <= p.splash &&
                 this.ctx.caveLineIsClear(p.x, p.y, other.x, other.y)) {
-                this.ctx.damageEnemy(other, Math.round(p.damage * 0.65), p.vx / l, p.vy / l, fromHero, fromTurret);
+                p.volleyHits?.add(other.id);
+                this.ctx.damageEnemy(other, Math.round(damage * 0.65), p.vx / l, p.vy / l, fromHero, fromTurret);
               }
             }
           }

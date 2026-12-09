@@ -132,6 +132,33 @@ function forgedWeaponVoxel(cls: HeroClass, x: number, y: number, z: number): str
  * as a separate mesh at the hand socket (`heroWeaponModel`).
  */
 function heroWeaponVoxel(cls: HeroClass, weapon: WeaponId, x: number, y: number, z: number): string | null {
+  if (weapon === "cave" || weapon === "deep") {
+    const deep = weapon === "deep";
+    if (cls === "range" && x === 8 && z >= (deep ? 3 : 5) && z <= (deep ? 14 : 12)) {
+      const arc = 5 - (deep ? 2.5 : 1.5) * Math.sin(Math.PI * (z - 3) / 11);
+      if (Math.abs(y - arc) < 0.6) return deep ? "#b6794d" : "#9da863";
+      if (y === 5) return "#efe0bd";
+    }
+    if (cls === "melee") {
+      if (x === 8 && y === 3 && z >= 5 && z <= 11) return "#6c4a3b";
+      if (deep && Math.abs(x - 8) <= 1 && y <= 5 && y >= 1 && z >= 10 && z <= 13) {
+        return z === 13 || y === 1 ? "#c3bacf" : "#726d85";
+      }
+      if (!deep && x === 8 && z >= 10 && z <= 14 && y <= 3 && y >= 1
+        && (z >= 13 || y === (z === 10 ? 3 : 1))) return z >= 13 ? "#b5f2da" : "#6b9f91";
+    }
+    if (cls === "magic" || cls === "keeper") {
+      if (x === 8 && y === 3 && z >= 4 && z <= 12) return "#705348";
+      const d = Math.abs(x - 8) + Math.abs(y - 3);
+      if (cls === "magic" && z >= 12 && z <= 15 && d <= (z === 13 ? 2 : 0)) {
+        return deep ? (z === 15 ? "#f2daff" : "#bc87ed") : (z === 15 ? "#e6faff" : "#86c6f1");
+      }
+      if (cls === "keeper" && z >= 12 && z <= 14 && (deep ? d === 1 : d <= 1 && z < 14)) {
+        return deep ? "#ffce86" : "#84e8da";
+      }
+    }
+    return null;
+  }
   if (weapon === "forge") {
     const forgedVoxel = forgedWeaponVoxel(cls, x, y, z);
     if (forgedVoxel) return forgedVoxel;
@@ -210,7 +237,18 @@ export function heroModel(cls: HeroClass, armor: ArmorId = "clothes", weapon: We
 
     // Layer each outfit over the base tunic. The class hat stays visible.
     if (z < 10) {
-      if (armor === "trailcoat") {
+      if (armor === "delver" || armor === "lamplighter" || armor === "rimeweave") {
+        const winter = armor === "rimeweave";
+        const back = dy === 3 && adx <= 2 && z <= 8;
+        if ((adx <= 3 && ady <= 2 && (adx < 3 || ady < 2)) || back) {
+          if (armor === "lamplighter" && dx === 2 && dy === -2 && z >= 6 && z <= 7) return "#fce197";
+          if (winter && z >= 8 && (dy === -2 || adx === 3)) return "#d7e9f4";
+          if (z === 6 && !winter) return adx === 0 ? "#d0b288" : "#594635";
+          if (winter) return dy >= 0 ? "#657e9b" : "#9bb2c8";
+          if (armor === "delver") return back ? "#596555" : "#89947a";
+          return back ? "#785638" : "#b88346";
+        }
+      } else if (armor === "trailcoat") {
         if (z === 4 && dy >= 1 && dy <= 3 && adx <= 2) return "#e6b16d";
         if (dy === 3 && adx <= 2 && z <= 8) return z === 5 ? "#d69e61" : "#9a643e";
         if (adx <= 3 && ady <= 2 && (adx < 3 || ady < 2)) {
