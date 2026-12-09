@@ -22,6 +22,8 @@ export const runtimeClient = {
   sandboxStatus: () => runtime((r) => r.sandboxStatus()),
   /** Execute an engine registry command (/plan, /compact, …) on a session's agent. */
   executeCommand: (req: { sessionId: string; line: string }) => runtime((r) => r.executeCommand(req)),
+  /** Show a session's newest captured model request in the file manager; `path` null when none was saved. */
+  revealLastRequest: (req: { sessionId: string }) => runtime((r) => r.revealLastRequest(req)),
   /** Assemble the real engine system prompt (engine) + breakdown. */
   systemPromptPreview: (req: { cwd?: string; projectName?: string }) =>
     runtime((r) => r.systemPromptPreview(req)),

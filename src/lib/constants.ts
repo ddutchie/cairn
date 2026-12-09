@@ -147,6 +147,8 @@ export const DEFAULT_AGENT_CONFIG: AgentConfig = {
   mode: "interactive" as const,
   // Opt-in engine session reminders. Default OFF (own heartbeat untouched).
   scheduleEnabled: false,
+  // Request capture for debugging context size. Default OFF.
+  captureRequests: false,
 };
 
 // ── localStorage keys ─────────────────────────────────────────────────────────

@@ -490,6 +490,20 @@ export function AgentSettings() {
             className="w-4 h-4 rounded border-[var(--border)] bg-[var(--surface-2)] text-[var(--accent)] accent-[var(--accent)] cursor-pointer"
           />
         </SettingsRow>
+
+        {/* Request capture (debugging) */}
+        <SettingsRow
+          label="Save model requests"
+          description="Save each request sent to the model (system prompt, tool definitions, messages) as a JSON file in the session's folder, to see what fills the context. The newest 25 per session are kept; the API key is never included. Open the latest from the context ring with Show last request. Applies from the next request."
+        >
+          <input
+            id="captureRequests"
+            type="checkbox"
+            checked={agentConfig.captureRequests ?? false}
+            onChange={(e) => updateAgent({ captureRequests: e.target.checked })}
+            className="w-4 h-4 rounded border-[var(--border)] bg-[var(--surface-2)] text-[var(--accent)] accent-[var(--accent)] cursor-pointer"
+          />
+        </SettingsRow>
       </SettingsGroup>
 
       {/* Agent list */}

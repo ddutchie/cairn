@@ -11,6 +11,8 @@ import { defineTool, type AgentTool } from "../tool-types";
 import { discoverSkills, loadSkill, type SkillMeta } from "../host-store";
 import { DEFAULT_CONTEXT_WINDOW } from "../provider";
 import { fail, ok } from "./schema";
+import { CHARS_PER_TOKEN } from "../../../shared/agent/token-estimate";
+import { SKILL_LIST_PREFIX } from "../../../shared/agent/prompt-markers";
 
 export interface SkillDeps {
   cwd: string;
@@ -20,7 +22,6 @@ export interface SkillDeps {
 
 /** Share of the model's context window the skill list may take, the budget other harnesses use. */
 const LIST_BUDGET_FRACTION = 0.02;
-const CHARS_PER_TOKEN = 4;
 /** A clipped description still has to say what the skill is for. */
 const MIN_DESCRIPTION_CHARS = 80;
 
@@ -44,11 +45,11 @@ export function skillCatalog(deps: SkillDeps & { contextWindow?: number }): stri
   if (!skills.length) return undefined;
   const budget = Math.floor((deps.contextWindow ?? DEFAULT_CONTEXT_WINDOW) * LIST_BUDGET_FRACTION * CHARS_PER_TOKEN);
   const full = fullCatalog(skills);
-  if (full.length <= budget) return `Skills you can load with the skill tool:\n${full}`;
+  if (full.length <= budget) return `${SKILL_LIST_PREFIX}:\n${full}`;
   const names = skills.reduce((n, s) => n + s.name.length + 5, 0);
   const each = Math.max(MIN_DESCRIPTION_CHARS, Math.floor((budget - names) / skills.length));
   const lines = skills.map((s) => `- ${s.name}: ${clip(describe(s), each)}`).join("\n");
-  return `Skills you can load with the skill tool. Descriptions are shortened; call skill with no name for the full ones.\n${lines}`;
+  return `${SKILL_LIST_PREFIX}. Descriptions are shortened; call skill with no name for the full ones.\n${lines}`;
 }
 
 export function skillTool(deps: SkillDeps): AgentTool | undefined {

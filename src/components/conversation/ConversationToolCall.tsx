@@ -20,6 +20,7 @@ import { CairnToolCard } from "./CairnToolCard";
 import { cairnToolView } from "./cairn-tool-views";
 import { isCairnTool } from "@/lib/cairn-tool-names";
 import { useCairnStore } from "@/store";
+import { ToolTokenEstimate } from "@/components/shared/ToolTokenEstimate";
 
 registerBuiltinToolViews();
 
@@ -203,6 +204,7 @@ function ToolCallBody({ toolCall }: { toolCall: ConversationToolCall }) {
         {hasOutput && (expanded ? <ChevronDown size={9} className="text-[var(--text-tertiary)]" /> : <ChevronRight size={9} className="text-[var(--text-tertiary)]" />)}
       </button>
       {expanded && <pre className="mt-1 max-h-48 overflow-auto rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-2xs font-mono text-[var(--text-secondary)] whitespace-pre-wrap break-all">{body}</pre>}
+      {expanded && <ToolTokenEstimate name={toolCall.name} args={toolCall.args} output={toolCall.output ?? toolCall.error} />}
       {path && contextType && (
         <button
           type="button"

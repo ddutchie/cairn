@@ -27,12 +27,44 @@ export type ControlResult<T> = { ok: true; value: T } | { ok: false; code: strin
 
 // ── from context-usage.ts ────────────────────────────────────────────
 
+/**
+ * What a request's prompt tokens were spent on. Measured from the request itself (characters,
+ * so estimates) and scaled to the provider's reported prompt size: the parts add up to it.
+ * Same fields as the renderer's `TokenBreakdown`.
+ */
 export interface SessionUsageBreakdown {
+  /** The system prompt, without the project instructions. */
   systemPrompt: number;
+  /** Project instructions (AGENTS.md / CLAUDE.md) carried in the system prompt. */
+  rules: number;
+  /** Built-in tool definitions. */
   tools: number;
+  /** Connector (MCP) tool definitions. */
+  mcp: number;
+  /** The skill list sent as session context. */
   skills: number;
+  subagentDefinitions: number;
+  /** Tool results in the history. */
   toolOutputs: number;
+  /** Prompts, replies, reasoning and tool-call arguments in the history. */
   conversation: number;
+}
+
+const BREAKDOWN_KEYS = ["systemPrompt", "rules", "tools", "mcp", "skills", "subagentDefinitions", "toolOutputs", "conversation"] as const;
+
+/**
+ * Scale a measured breakdown so its parts add up to `promptTokens` (the provider's count).
+ * Rounding is settled on the largest part. Unscaled when the provider reported nothing.
+ */
+export function scaleBreakdown(measured: SessionUsageBreakdown, promptTokens: number): SessionUsageBreakdown {
+  const sum = BREAKDOWN_KEYS.reduce((n, k) => n + measured[k], 0);
+  if (!(promptTokens > 0) || sum <= 0) return { ...measured };
+  const out = { ...measured };
+  let total = 0;
+  for (const k of BREAKDOWN_KEYS) { out[k] = Math.round((measured[k] * promptTokens) / sum); total += out[k]; }
+  const largest = BREAKDOWN_KEYS.reduce((a, b) => (out[b] > out[a] ? b : a));
+  out[largest] = Math.max(0, out[largest] + promptTokens - total);
+  return out;
 }
 
 export interface SessionUsageMetrics {

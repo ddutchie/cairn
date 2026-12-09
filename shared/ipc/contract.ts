@@ -833,6 +833,8 @@ export interface IpcContract {
   // ── Agent runtime introspection (Settings → AI) ──────────────────────────
   /** Runs a engine registry command (/plan, /compact, …) on the session's agent. */
   "commands:execute": { args: [req: { sessionId: string; line: string }]; result: { kind?: string; text?: string } };
+  /** Show a session's newest captured model request in the file manager; `path` null when none was saved. */
+  "runtime:requests:reveal": { args: [req: { sessionId: string }]; result: { path: string | null } };
   /** The assembled engine system prompt; `error` is set (not thrown) when assembly fails. */
   "runtime:systemPrompt:preview": { args: [req: { cwd?: string; projectName?: string }]; result: SystemPromptPreview };
   /** The coding agent's plain-string prompt; `error` is set (not thrown) on failure. */
@@ -1338,6 +1340,7 @@ const CHANNELS: ChannelRecord = {
   "runtime:embeddings:setDefault": "read",
   "commands:execute": "read",
   "runtime:systemPrompt:preview": "read",
+  "runtime:requests:reveal": "read",
   "runtime:codingPrompt:preview": "read",
   "runtime:tools:inventory": "read",
   "arcade:capabilities": "read",

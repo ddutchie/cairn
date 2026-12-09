@@ -16,6 +16,7 @@ import type { AgentEvent, GoalPhase, GoalState, ScheduleEntry, UserImage } from 
 import { Gate, type AskSpec, type HumanDecision } from "./gate";
 import type { TurnHooks } from "./hooks";
 import { runTurn, type Profile, type StreamFn } from "./loop";
+import type { CapturedRequest } from "./request-capture";
 import { createRouteStream, reasoningOption, type ModelRoute, type RoutedStream } from "./provider";
 import { createModelReviewer, createReviewerState, type Reviewer, type ReviewerState } from "./reviewer";
 import { createRuleStore, type GrantKind, type Rule, type RuleStore } from "./rules";
@@ -57,6 +58,8 @@ export interface HostDeps {
   onAsk?: (ask: AskSpec) => void;
   /** Each settled assistant message (e.g. to record token usage). */
   onAssistantMessage?: (sessionId: string, message: AssistantMessage) => void;
+  /** Each request as it goes to the provider (the request capture, see request-capture.ts). */
+  onRequest?: (sessionId: string, request: CapturedRequest) => void;
 }
 
 export interface PromptRequest {
@@ -308,6 +311,7 @@ export class AgentHost {
         doomAcked: session.doomAcked,
         streamOptions,
         transformContext: requestView,
+        onRequest: this.deps.onRequest ? (r) => this.deps.onRequest?.(req.sessionId, r) : undefined,
         compaction: {
           threshold,
           compact: (history, trigger) => compactHistory(history, trigger, { model, streamFn: streamFn as StreamFn, signal: controller.signal }),

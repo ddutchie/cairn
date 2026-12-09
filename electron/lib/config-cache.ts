@@ -77,6 +77,8 @@ export interface CachedConfig {
     scheduleEnabled?: boolean;
     // OS sandbox for agent shell commands. Unset = "workspace-write".
     sandbox?: "workspace-write" | "off";
+    // Save every model request to <session>/requests/ (debugging context size). Default OFF.
+    captureRequests?: boolean;
   };
   embeddingsConfig?: CachedEmbeddingsConfig;
   theme?: string;
@@ -249,6 +251,7 @@ export function saveCachedConfig(type: "ai" | "agent" | "embeddings" | "theme" |
         activeProviderId: typeof configRecord.activeProviderId === "string" ? configRecord.activeProviderId : current.agentConfig?.activeProviderId,
         scheduleEnabled: typeof configRecord.scheduleEnabled === "boolean" ? configRecord.scheduleEnabled : current.agentConfig?.scheduleEnabled,
         sandbox: configRecord.sandbox === "off" || configRecord.sandbox === "workspace-write" ? configRecord.sandbox : current.agentConfig?.sandbox,
+        captureRequests: typeof configRecord.captureRequests === "boolean" ? configRecord.captureRequests : current.agentConfig?.captureRequests,
       };
     } else if (type === "embeddings" && configRecord) {
       current.embeddingsConfig = {

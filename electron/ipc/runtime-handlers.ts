@@ -1,9 +1,10 @@
 import { registerContractHandle, sendIpcEvent } from "./registry";
 import { handle, type DbContext } from "./result-helpers";
 import * as runtime from "../runtime/client";
-import { BrowserWindow } from "electron";
+import { BrowserWindow, shell } from "electron";
+import { hostRoot } from "./engine/legacy-sessions";
 import { errMsg } from "../host-shared/errors";
-import { getSandboxMode, sandboxStatus } from "../agent/index";
+import { getSandboxMode, latestRequest, sandboxStatus } from "../agent/index";
 import { ENGINE_COMMANDS, executeEngineCommand, previewEnginePrompt } from "./engine-commands";
 
 let progressForwarderSetUp = false;
@@ -72,6 +73,11 @@ export function registerRuntimeHandlers(ctx: DbContext): void {
   }));
 
   // ── System-prompt introspection ──────────────────────────────────────
+  registerContractHandle("runtime:requests:reveal", (_e, req) => handle(async () => {
+    const file = await latestRequest(hostRoot(), String(req?.sessionId ?? ""));
+    if (file) shell.showItemInFolder(file);
+    return { path: file ?? null };
+  }));
   registerContractHandle("runtime:systemPrompt:preview", (_e, req) => handle(async () => previewEnginePrompt(ctx, req?.cwd ?? "")));
 
   // ── Coding-agent prompt preview ──────────────────────────────────────

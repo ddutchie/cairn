@@ -5,6 +5,7 @@
  */
 
 import { loadProjectInstructions } from "./project-instructions";
+import { PROJECT_INSTRUCTIONS_HEADING } from "../../shared/agent/prompt-markers";
 
 export interface AgentPromptContext {
   projectName: string;
@@ -25,7 +26,7 @@ export function buildAgentSystemPrompt(ctx: AgentPromptContext): string {
   }
   const base = buildExecuteModePrompt(ctx);
   const instructions = loadProjectInstructions(ctx.cwd);
-  return instructions ? `${base}\n\n## Project instructions (AGENTS.md / CLAUDE.md)\nThe project's own guidance; follow it unless the user says otherwise.\n\n${instructions}` : base;
+  return instructions ? `${base}\n\n${PROJECT_INSTRUCTIONS_HEADING}\nThe project's own guidance; follow it unless the user says otherwise.\n\n${instructions}` : base;
 }
 
 /**
