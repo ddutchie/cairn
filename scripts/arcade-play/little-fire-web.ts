@@ -24,15 +24,22 @@ import { StepClock } from "@cairn/shared/arcade/pixel/step-clock";
 
 const SAVE_KEY = "littleFire:save";
 const BEST_KEY = "littleFire:best";
-const FX_KEY = "littleFire:fx";
+const FX_KEY = "littleFire:fx:v2";
 
 declare global {
   interface Window {
-    __littleFireApp?: { quit(): void };
+    __littleFireApp?: {
+      quit(): void;
+      get?(key: string): unknown;
+      set?(key: string, value: unknown): boolean;
+    };
   }
 }
 
 function defaultFx(isTouch: boolean): ArcadeFx {
+  if (window.__littleFireApp) {
+    return { ...DESKTOP_ARCADE_FX, quality: "high", crisp: 4, res3d: "full", taa: true, grain: true, acoustics: true };
+  }
   if (isTouch) {
     return { ...DESKTOP_ARCADE_FX, quality: "low", crisp: 0, res3d: "game", taa: true, grain: false };
   }
@@ -41,6 +48,10 @@ function defaultFx(isTouch: boolean): ArcadeFx {
 
 function readJson<T>(key: string): T | null {
   try {
+    if (window.__littleFireApp?.get) {
+      const v = window.__littleFireApp.get(key);
+      return v === undefined ? null : (v as T | null);
+    }
     const raw = localStorage.getItem(key);
     return raw ? (JSON.parse(raw) as T) : null;
   } catch {
@@ -50,6 +61,9 @@ function readJson<T>(key: string): T | null {
 
 function writeJson(key: string, value: unknown): boolean {
   try {
+    if (window.__littleFireApp?.set) {
+      return Boolean(window.__littleFireApp.set(key, value));
+    }
     if (value === null) localStorage.removeItem(key);
     else localStorage.setItem(key, JSON.stringify(value));
     return true;

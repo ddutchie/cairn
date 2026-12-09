@@ -72,6 +72,34 @@ const MIME = {
 };
 
 const webRoot = path.join(__dirname, "web");
+const storePath = path.join(app.getPath("userData"), "store.json");
+
+function loadStore() {
+  try {
+    return JSON.parse(fs.readFileSync(storePath, "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+let storeCache = null;
+function getStore() {
+  if (!storeCache) storeCache = loadStore();
+  return storeCache;
+}
+
+function saveStore(data) {
+  storeCache = data;
+  try {
+    fs.mkdirSync(path.dirname(storePath), { recursive: true });
+    const tmp = storePath + ".tmp";
+    fs.writeFileSync(tmp, JSON.stringify(data), "utf8");
+    fs.renameSync(tmp, storePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -116,6 +144,16 @@ app.whenReady().then(() => {
   });
 
   ipcMain.on("quit", () => app.quit());
+  ipcMain.on("store-get", (event, key) => {
+    const s = getStore();
+    event.returnValue = Object.prototype.hasOwnProperty.call(s, key) ? s[key] : null;
+  });
+  ipcMain.on("store-set", (event, key, value) => {
+    const s = getStore();
+    if (value === null || value === undefined) delete s[key];
+    else s[key] = value;
+    event.returnValue = saveStore(s);
+  });
   createWindow();
 });
 
@@ -127,6 +165,8 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("__littleFireApp", {
   quit: () => ipcRenderer.send("quit"),
+  get: (key) => ipcRenderer.sendSync("store-get", key),
+  set: (key, value) => ipcRenderer.sendSync("store-set", key, value),
 });
 `;
 
