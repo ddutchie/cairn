@@ -5,6 +5,7 @@
  */
 import type { AssistantMessage, JsonObject } from "@earendil-works/pi-ai";
 import type { AskSpec } from "./gate";
+import type { SessionUsageBreakdown } from "../../shared/agent/session-wire";
 import type { GrantKind, RiskClass, Rule } from "./rules";
 
 export type DecisionSource = "profile" | "plan" | "rule" | "doom" | "protected" | "default" | "mode" | "human" | "reviewer" | "timeout" | "abort" | "headless" | "hook";
@@ -47,7 +48,8 @@ export type AgentEvent =
   | { type: "user/message"; content: string; images?: UserImage[]; blocked?: true; context?: string; synthetic?: true; agentAuthored?: true }
   | { type: "assistant/delta"; text: string }
   | { type: "assistant/thinking"; text: string }
-  | { type: "assistant/message"; message: AssistantMessage }
+  /** `request`: what the request that produced this reply was made of (estimated tokens per part; see request-measure.ts). */
+  | { type: "assistant/message"; message: AssistantMessage; request?: SessionUsageBreakdown }
   | { type: "tool/call"; callId: string; name: string; args: JsonObject; risk: RiskClass }
   | { type: "approval/asked"; ask: AskSpec }
   | { type: "approval/decided"; callId: string; approved: boolean; by: DecisionSource; reason?: string; ruleId?: string; grant?: GrantKind }

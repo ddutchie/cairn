@@ -1,0 +1,248 @@
+#!/usr/bin/env node
+/**
+ * Builds a self-contained static web bundle of A Little Fire ready for GitHub
+ * Pages or any static host (HTML + JS + music Web Worker, zero external assets).
+ *
+ * Usage:
+ *   npm run arcade:export-little-fire
+ *   npm run arcade:export-little-fire -- ../ddutchie.github.io/little-fire
+ *   npm run arcade:export-little-fire -- --out ./dist-little-fire
+ */
+import * as esbuild from "esbuild";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, "../..");
+
+function parseOutDir(argv) {
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--out" && argv[i + 1]) return resolve(root, argv[i + 1]);
+    if (!argv[i].startsWith("-")) return resolve(root, argv[i]);
+  }
+  const portfolioRepo = resolve(root, "../ddutchie.github.io");
+  if (existsSync(portfolioRepo)) return join(portfolioRepo, "little-fire");
+  return join(root, "dist-little-fire");
+}
+
+const outDir = parseOutDir(process.argv.slice(2));
+mkdirSync(outDir, { recursive: true });
+
+const alias = {
+  "@cairn/shared": join(root, "shared"),
+  "@app": join(root, "src"),
+  "@": join(root, "src"),
+};
+
+/** Rewrites the music worker URL inside src/components/arcade/music.ts to the bundled .js filename. */
+const rewriteMusicWorkerPlugin = {
+  name: "rewrite-music-worker",
+  setup(build) {
+    build.onLoad({ filter: /src\/components\/arcade\/music\.ts$/ }, (args) => {
+      const contents = readFileSync(args.path, "utf8").replace(
+        "./music-render.worker.ts",
+        "./music-render.worker.js",
+      );
+      return { contents, loader: "ts" };
+    });
+  },
+};
+
+const common = {
+  bundle: true,
+  format: "esm",
+  minify: true,
+  target: ["es2022"],
+  alias,
+  logLevel: "warning",
+};
+
+await Promise.all([
+  esbuild.build({
+    ...common,
+    entryPoints: [join(here, "little-fire-web.ts")],
+    outfile: join(outDir, "little-fire.js"),
+    plugins: [rewriteMusicWorkerPlugin],
+  }),
+  esbuild.build({
+    ...common,
+    entryPoints: [join(root, "src/components/arcade/music-render.worker.ts")],
+    outfile: join(outDir, "music-render.worker.js"),
+  }),
+]);
+
+const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#121016" />
+  <title>A Little Fire</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23121016'/%3E%3Cpath d='M16 5c2.5 4.2 7 7.6 7 13.2a7 7 0 1 1-14 0c0-3.2 1.7-6.2 3.8-8.3.2 2 1.2 3.3 2.3 3.9-.3-3.1.2-6.1.9-8.8Z' fill='%23f59e0b'/%3E%3Cpath d='M16 14.5c1.5 2 3.2 3.8 3.2 6.3a3.2 3.2 0 1 1-6.4 0c0-2.1 1.3-4.1 3.2-6.3Z' fill='%23fef3c7'/%3E%3C/svg%3E" />
+  <style>
+    :root {
+      --sat: env(safe-area-inset-top, 0px);
+      --sab: env(safe-area-inset-bottom, 0px);
+      --sal: env(safe-area-inset-left, 0px);
+      --sar: env(safe-area-inset-right, 0px);
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #121016;
+      color: #f3ede2;
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      -webkit-user-select: none;
+      user-select: none;
+      touch-action: none;
+    }
+    #stage {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    #game {
+      display: block;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      touch-action: none;
+    }
+    #controls {
+      position: fixed;
+      top: calc(10px + var(--sat));
+      right: calc(10px + var(--sar));
+      z-index: 20;
+      display: flex;
+      gap: 6px;
+      opacity: 0.55;
+      transition: opacity 160ms ease;
+    }
+    #controls:hover, #controls:focus-within {
+      opacity: 1;
+    }
+    .pill {
+      appearance: none;
+      border: 1px solid rgba(243, 237, 226, 0.16);
+      background: rgba(18, 16, 22, 0.72);
+      color: #f3ede2;
+      font: 500 12px/1 ui-sans-serif, system-ui, -apple-system, sans-serif;
+      padding: 6px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      transition: background 120ms ease, border-color 120ms ease;
+    }
+    .pill:hover {
+      background: rgba(38, 33, 46, 0.88);
+      border-color: rgba(245, 158, 11, 0.5);
+    }
+    .pill:focus-visible {
+      outline: 2px solid #f59e0b;
+      outline-offset: 2px;
+    }
+    #pause-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(12, 10, 16, 0.72);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+    }
+    #pause-overlay[hidden] {
+      display: none;
+    }
+    .pause-card {
+      text-align: center;
+      padding: 24px 28px;
+      border-radius: 14px;
+      border: 1px solid rgba(243, 237, 226, 0.14);
+      background: rgba(22, 19, 28, 0.92);
+      max-width: 320px;
+      width: calc(100% - 32px);
+    }
+    .pause-card h1 {
+      margin: 0 0 6px;
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+    }
+    .pause-card p {
+      margin: 0 0 18px;
+      font-size: 12px;
+      color: rgba(243, 237, 226, 0.68);
+      line-height: 1.45;
+    }
+    .pause-actions {
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+    }
+    .pause-actions .pill {
+      padding: 9px 16px;
+      font-size: 13px;
+    }
+    .pill-primary {
+      background: #d97706;
+      border-color: #f59e0b;
+      color: #121016;
+      font-weight: 600;
+    }
+    .pill-primary:hover {
+      background: #f59e0b;
+      border-color: #fbbf24;
+    }
+    @media (max-width: 520px) {
+      .pill { padding: 6px 8px; font-size: 11px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="game" aria-label="A Little Fire"></canvas>
+  </div>
+
+  <div id="controls" role="toolbar" aria-label="Game controls">
+    <button id="btn-full" class="pill" type="button">Fullscreen</button>
+  </div>
+
+  <div id="pause-overlay" role="dialog" aria-modal="true" aria-labelledby="pause-title" hidden>
+    <div class="pause-card">
+      <h1 id="pause-title">Paused</h1>
+      <p>Press Space, P, or Escape to resume.<br />Progress is saved automatically in your browser.</p>
+      <div class="pause-actions">
+        <button id="btn-resume" class="pill pill-primary" type="button">Resume</button>
+        <button id="btn-restart" class="pill" type="button">New Run</button>
+        <button id="btn-quit" class="pill" type="button" hidden>Quit</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./little-fire.js"></script>
+</body>
+</html>
+`;
+
+writeFileSync(join(outDir, "index.html"), html, "utf8");
+
+const fmtKb = (bytes) => `${(bytes / 1024).toFixed(1)} KB`;
+console.log(`\nExported A Little Fire -> ${outDir}\n`);
+for (const file of ["index.html", "little-fire.js", "music-render.worker.js"]) {
+  const full = join(outDir, file);
+  const raw = statSync(full).size;
+  const gz = gzipSync(readFileSync(full)).length;
+  console.log(`  ${file.padEnd(24)} ${fmtKb(raw).padStart(9)}  (gzip ${fmtKb(gz)})`);
+}
+console.log(`\nPreview locally:\n  npx serve ${outDir}\n`);

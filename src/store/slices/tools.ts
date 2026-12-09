@@ -30,6 +30,9 @@ export type { McpToolInfo };
 export interface McpToolsState {
   loading: boolean;
   tools: McpToolInfo[];
+  /** The server's instructions (its `initialize` reply), which the agent gets in its system prompt. */
+  instructions?: string;
+  instructionsTokens?: number;
   error?: string;
 }
 
@@ -51,6 +54,8 @@ export interface ToolsSlice {
   fetchMcpTools: (serverId: string) => Promise<void>;
   /** Enable/disable a single tool of an MCP server (workspace-wide). */
   setMcpToolEnabled: (serverId: string, toolName: string, enabled: boolean) => Promise<void>;
+  /** Turn several of a server's tools on or off with one save (a group in Settings). */
+  setMcpToolsEnabled: (serverId: string, toolNames: readonly string[], enabled: boolean) => Promise<void>;
 
   fetchToolAttachments: (projectId: string) => Promise<void>;
   setToolAttachment: (projectId: string, toolType: ToolType, toolId: string, enabled: boolean) => Promise<void>;
@@ -119,7 +124,7 @@ export const createToolsSlice: StateCreator<CairnStore, [], [], ToolsSlice> = (s
   async fetchMcpTools(serverId) {
     if (!hasElectron("tools")) return;
     set((s) => ({
-      mcpTools: { ...s.mcpTools, [serverId]: { loading: true, tools: s.mcpTools[serverId]?.tools ?? [] } },
+      mcpTools: { ...s.mcpTools, [serverId]: { ...s.mcpTools[serverId], loading: true, tools: s.mcpTools[serverId]?.tools ?? [] } },
     }));
     try {
       const res = await toolsClient.listMcpTools(serverId);
@@ -127,7 +132,7 @@ export const createToolsSlice: StateCreator<CairnStore, [], [], ToolsSlice> = (s
         mcpTools: {
           ...s.mcpTools,
           [serverId]: res.ok
-            ? { loading: false, tools: res.tools }
+            ? { loading: false, tools: res.tools, instructions: res.instructions, instructionsTokens: res.instructionsTokens }
             : { loading: false, tools: [], error: res.error ?? "Failed to list tools" },
         },
       }));
@@ -138,7 +143,11 @@ export const createToolsSlice: StateCreator<CairnStore, [], [], ToolsSlice> = (s
     }
   },
 
-  async setMcpToolEnabled(serverId, toolName, enabled) {
+  setMcpToolEnabled(serverId, toolName, enabled) {
+    return get().setMcpToolsEnabled(serverId, [toolName], enabled);
+  },
+
+  async setMcpToolsEnabled(serverId, toolNames, enabled) {
     if (!hasElectron("tools")) return;
     const server = get().mcpServers.find((m) => m.id === serverId);
     if (!server) return;
@@ -146,8 +155,10 @@ export const createToolsSlice: StateCreator<CairnStore, [], [], ToolsSlice> = (s
     // synchronously, so rapid successive toggles each see the freshest array
     // (rather than a snapshot captured before an in-flight save resolves).
     const current = new Set(server.disabledTools ?? []);
-    if (enabled) current.delete(toolName);
-    else current.add(toolName);
+    for (const toolName of toolNames) {
+      if (enabled) current.delete(toolName);
+      else current.add(toolName);
+    }
     const next: McpServerConfig = { ...server, disabledTools: [...current] };
     set((s) => ({ mcpServers: s.mcpServers.map((m) => (m.id === serverId ? next : m)) }));
     // Persist directly (not via saveMcpServer, whose resolve replaces the whole

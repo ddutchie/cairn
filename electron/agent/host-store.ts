@@ -158,6 +158,15 @@ export function getSandboxMode(): "workspace-write" | "off" {
   }
 }
 
+/** Whether each model request is saved to the session folder (persisted agent setting; off by default). Read per request. */
+export function isRequestCaptureEnabled(): boolean {
+  try {
+    return getCachedConfigImpl().agentConfig?.captureRequests === true;
+  } catch {
+    return false;
+  }
+}
+
 /** Whether the opt-in engine schedule overlay is enabled (persisted agent setting). */
 export function isScheduleEnabled(): boolean {
   try {

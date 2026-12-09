@@ -8,6 +8,7 @@ import { extractCairnRef } from "../../../shared/agent/cairn-ref";
 import type { AgentEvent } from "../events";
 import { makeSessionProjection, type SessionProjection } from "../../../shared/agent/session-projection";
 import type { SessionEventEnvelope } from "../../../shared/agent/session-event";
+import { withBreakdown } from "../../../shared/agent/session-wire";
 
 export type RendererEvent = SessionEventEnvelope["event"];
 
@@ -75,7 +76,10 @@ export function createAdapter(sessionId: string, now: () => number = Date.now, r
         events.push(ev("assistant/message", {
           message: { role: "assistant", content },
           // The fold expects engine's disjoint input (uncached only); pi-ai's `input` is that too.
-          usage: u && { inputTokens: u.input, outputTokens: u.output, reasoningTokens: u.reasoning ?? 0, cacheReadTokens: u.cacheRead, cacheWriteTokens: u.cacheWrite, costUsd: u.cost?.total },
+          usage: u && {
+            inputTokens: u.input, outputTokens: u.output, reasoningTokens: u.reasoning ?? 0, cacheReadTokens: u.cacheRead, cacheWriteTokens: u.cacheWrite, costUsd: u.cost?.total,
+            ...withBreakdown(event.request, u.input + u.cacheRead + u.cacheWrite),
+          },
         }));
         break;
       }

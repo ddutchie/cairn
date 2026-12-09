@@ -16,6 +16,8 @@ export const runtimeApi = {
     sandboxStatus: () => invokeContract("sandbox:status"),
     /** Execute a engine registry command (/plan, /compact, …) on a session's agent. */
     executeCommand: (req: { sessionId: string; line: string }) => invokeContract("commands:execute", req),
+    /** Show a session's newest captured model request in the file manager. */
+    revealLastRequest: (req: { sessionId: string }) => invokeContract("runtime:requests:reveal", req),
     /** Assemble the real engine system prompt (engine) + breakdown. */
     systemPromptPreview: (req: { cwd?: string; projectName?: string }) =>
       invokeContract("runtime:systemPrompt:preview", req),

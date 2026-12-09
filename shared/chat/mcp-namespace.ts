@@ -53,6 +53,8 @@ export interface McpToolDef {
   name: string;
   description?: string;
   inputSchema?: Record<string, unknown>;
+  /** The server's hints about what the tool does (MCP `tool.annotations`). */
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
 }
 
 /**

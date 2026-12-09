@@ -90,6 +90,10 @@ export interface ChatToolCallRecord {
   callId?: string;
   args?: string;      // JSON arguments string
   output?: string;    // JSON output string
+  /** Estimated tokens of the full result as the model got it, counted before the transcript cuts `output` short. */
+  resultTokens?: number;
+  /** Estimated tokens of the call (name and arguments) as the model sent it, counted before the transcript redacts `args`. */
+  callTokens?: number;
   /**
    * Tool execution status. `ok: false` means the tool returned an error result
    * or threw — the chip renders a failure state and `error` carries the reason.

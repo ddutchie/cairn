@@ -8,13 +8,12 @@ import type { Api, AssistantMessage, Message, Model, ToolResultMessage, UserMess
 import { COMPACTION_THRESHOLD_RATIO } from "../../shared/models/model-catalog";
 import type { AgentEvent, UserImage } from "./events";
 import { repairInterrupted } from "./repair";
+import { CHARS_PER_TOKEN, IMAGE_TOKENS } from "../../shared/agent/token-estimate";
 import type { StreamFn } from "./loop";
 
 export type CompactionEvent = Extract<AgentEvent, { type: "compaction" }>;
 export type CompactionTrigger = CompactionEvent["trigger"];
 
-const CHARS_PER_TOKEN = 4;
-const IMAGE_TOKENS = 1200;
 export const SUMMARY_PREFIX = "[Summary of the earlier conversation]\n";
 
 // ── token estimates ──────────────────────────────────────────────────────

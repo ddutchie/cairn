@@ -101,7 +101,7 @@ export interface TerminalSessionsSlice {
   /** Append a tool call record to the last assistant message */
   addAgentToolCall: (sessionId: string, toolCall: { callId: string; name: string; label: string; viewTitle?: string; resultView?: { card?: string; title?: string; output?: string; exitCode?: number; signal?: string; content?: unknown }; args?: Record<string, unknown>; running: boolean; ok: boolean; output?: string; cairnRef?: { type: "note" | "task"; id: string; title: string } }) => void;
   /** Update an existing tool call chip in-place (start → done) */
-  updateAgentToolCall: (sessionId: string, callId: string, patch: { label?: string; resultView?: { card?: string; title?: string; output?: string; error?: string; exitCode?: number; signal?: string; content?: unknown }; args?: Record<string, unknown>; running: boolean; ok: boolean; output?: string; error?: string; cairnRef?: { type: "note" | "task"; id: string; title: string } }) => void;
+  updateAgentToolCall: (sessionId: string, callId: string, patch: { label?: string; resultView?: { card?: string; title?: string; output?: string; error?: string; exitCode?: number; signal?: string; content?: unknown }; args?: Record<string, unknown>; running: boolean; ok: boolean; output?: string; error?: string; resultTokens?: number; cairnRef?: { type: "note" | "task"; id: string; title: string } }) => void;
   /** Set confirmation requirement state for a tool chip */
   setAgentToolConfirmRequired: (sessionId: string, callId: string, confirmRequired: boolean, approvalNonce?: string, approvalReason?: string) => void;
   /** Clear message history for a coding session */
@@ -115,7 +115,7 @@ export interface TerminalSessionsSlice {
   /** Add a tool call to a subagent's last streaming message */
   addAgentSubagentToolCall: (sessionId: string, childSessionId: string, toolCall: { callId: string; name: string; label: string; args?: Record<string, unknown>; running: boolean; ok: boolean; output?: string; cairnRef?: { type: "note" | "task"; id: string; title: string } }) => void;
   /** Update an existing tool call chip on a subagent message in-place */
-  updateAgentSubagentToolCall: (sessionId: string, childSessionId: string, callId: string, patch: { label?: string; args?: Record<string, unknown>; running: boolean; ok: boolean; output?: string; error?: string; cairnRef?: { type: "note" | "task"; id: string; title: string } }) => void;
+  updateAgentSubagentToolCall: (sessionId: string, childSessionId: string, callId: string, patch: { label?: string; args?: Record<string, unknown>; running: boolean; ok: boolean; output?: string; error?: string; resultTokens?: number; cairnRef?: { type: "note" | "task"; id: string; title: string } }) => void;
   /** Update token usage on an inline subagent block */
   updateAgentSubagentUsage: (sessionId: string, childSessionId: string, promptTokens: number, completionTokens: number, reasoningTokens: number, breakdown?: TokenBreakdown, cacheReadTokens?: number, cacheCreationTokens?: number) => void;
   /** Attach an inline subagent block to the current assistant message (idempotent; re-marks a finished child as running) */

@@ -48,6 +48,8 @@ export interface AgentMessage {
     ok: boolean;
     output?: string;
     error?: string;
+    /** Estimated tokens of the full result as the model got it, counted before `output` is shortened or dropped. */
+    resultTokens?: number;
     meta?: Record<string, unknown>;
     cairnRef?: { type: "note" | "task"; id: string; title: string };
     confirmRequired?: boolean;

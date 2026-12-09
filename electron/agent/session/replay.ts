@@ -1,6 +1,6 @@
 /** Log → the transcript shape `db:session:messages` returns (one bubble per user message / assistant turn). */
 import { extractCairnRef } from "../../../shared/agent/cairn-ref";
-import type { ContextRingState, LoadSessionMessagesResult, ReplayMessage, ReplaySubagent, ReplayToolCall, SessionTodoItem, SessionUsageMetrics } from "../../../shared/agent/session-wire";
+import { withBreakdown, type ContextRingState, type LoadSessionMessagesResult, type ReplayMessage, type ReplaySubagent, type ReplayToolCall, type SessionTodoItem, type SessionUsageMetrics } from "../../../shared/agent/session-wire";
 import { foldState } from "./history";
 import type { SessionRecord } from "./format";
 
@@ -137,6 +137,7 @@ export function replayFromRecords(
     cacheCreationTokens: last.cacheWrite,
     costUsd: s.usage.costUsd || undefined,
     contextWindow,
+    ...withBreakdown(s.lastUsage?.request, last.input + last.cacheRead + last.cacheWrite),
   };
   const subagents = attachSubagents(messages, children);
   return { messages, subagents, usage, contextRing: foldContextRing(records), todos: foldTodos(records), title: title ?? null };

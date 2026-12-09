@@ -426,6 +426,8 @@ export interface AgentConfig {
   scheduleEnabled?: boolean;
   /** OS sandbox for agent shell commands (default "workspace-write"). */
   sandbox?: "workspace-write" | "off";
+  /** Save every model request to the session folder, to see what fills the context. Default off. */
+  captureRequests?: boolean;
 }
 
 // ── Slice interface ───────────────────────────────────────────────────────────

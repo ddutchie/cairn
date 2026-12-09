@@ -189,10 +189,16 @@ export class MusicPlayer {
 /**
  * Plays the stingers among a step's events and returns the events left for the
  * sound effects: without the short cues a stinger replaces (`win`, `over`, `boon`).
+ * When it filters, the events are moved into the returned list and `events` is emptied:
+ * `playEvents` clears only the list it is given, and a sim's queue left full would ask
+ * for the same stinger again on every step.
  */
-export function withStingers(music: MusicPlayer, events: readonly unknown[] | undefined, paused: boolean): unknown[] | undefined {
-  if (!events?.length) return events as unknown[] | undefined;
+export function withStingers(music: MusicPlayer, events: unknown[] | undefined, paused: boolean): unknown[] | undefined {
+  if (!events?.length) return events;
   let stung = false;
   for (const e of events) if (typeof e === "string" && isMusicStinger(e) && music.stinger(e, paused)) stung = true;
-  return stung ? events.filter((e) => !(typeof e === "string" && SUPERSEDED_BY_STINGER.has(e))) : events as unknown[];
+  if (!stung) return events;
+  const rest = events.filter((e) => !(typeof e === "string" && SUPERSEDED_BY_STINGER.has(e)));
+  events.length = 0;
+  return rest;
 }

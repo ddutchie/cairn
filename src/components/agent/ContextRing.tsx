@@ -8,6 +8,7 @@ import { useShallow } from "zustand/react/shallow";
 import { formatBalance, formatUsd } from "../../../shared/chat/provider-credits";
 import { formatCompact } from "../../../shared/format/number";
 import { aiClient } from "@/lib/ipc/ai";
+import { runtimeClient } from "@/lib/ipc/runtime";
 import { hasElectron } from "@/lib/ipc/client";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { TokenBreakdown } from "@/types";
@@ -130,6 +131,8 @@ interface ContextRingProps {
   costUsd?: number;
   /** Show the account-level provider balance row (default true; off for subagent rings). */
   showBalance?: boolean;
+  /** The session the usage belongs to: enables "Show last request" (the request capture). */
+  sessionId?: string;
   /** Ring diameter in px. Default 16. */
   size?: number;
   /** Stroke width in px. Default 2. */
@@ -146,6 +149,7 @@ export function ContextRing({
   cacheCreationTokens,
   costUsd,
   showBalance = true,
+  sessionId,
   size = 16,
   stroke = 2,
 }: ContextRingProps) {
@@ -165,20 +169,45 @@ export function ContextRing({
 
   const pctLabel = `${Math.round(pct * 100)}%`;
 
-  const system = breakdown?.systemPrompt ?? Math.min(promptTokens, 350);
-  const tools = breakdown?.tools ?? Math.min(Math.max(0, promptTokens - system), 2650);
+  // One note per session: the same ring is reused when the pane switches sessions, and a reply for
+  // one session (setting or clearing its note) must not touch another's.
+  const [requestNotes, setRequestNotes] = useState<Readonly<Record<string, string>>>({});
+  const requestNote = sessionId ? requestNotes[sessionId] ?? null : null;
+  const setNote = (sid: string, text: string | null) => setRequestNotes((notes) => {
+    const next = { ...notes };
+    if (text === null) delete next[sid]; else next[sid] = text;
+    return next;
+  });
+
+  // The engine measures each request and scales the parts to the provider's count. A request
+  // without a breakdown (an older log, a provider that reported nothing) shows its total only:
+  // guessing the parts would put everything unexplained under one of them.
+  const measured = !!breakdown;
+  const system = breakdown?.systemPrompt ?? 0;
+  const tools = breakdown?.tools ?? 0;
   const rules = breakdown?.rules ?? 0;
   const skills = breakdown?.skills ?? 0;
   const mcp = breakdown?.mcp ?? 0;
   const subagent = breakdown?.subagentDefinitions ?? 0;
   const toolOutputs = breakdown?.toolOutputs ?? 0;
-  const conversation = breakdown?.conversation ?? Math.max(0, promptTokens - system - tools - rules - skills - mcp - subagent - toolOutputs);
+  const conversation = breakdown?.conversation ?? 0;
+
+  const revealRequest = async () => {
+    if (!sessionId) return;
+    const forSession = sessionId;
+    try {
+      const { path } = await runtimeClient.revealLastRequest({ sessionId: forSession });
+      setNote(forSession, path ? null : "No saved requests yet. Turn on Save model requests in Settings → Agent, then send a message.");
+    } catch (err) {
+      setNote(forSession, err instanceof Error ? err.message : String(err));
+    }
+  };
 
 
   const thinkingTokens = reasoningTokens ?? 0;
   const answerTokens = Math.max(0, (completionTokens ?? 0) - thinkingTokens);
 
-  const categories = [
+  const categories = !measured ? [{ label: "Prompt", count: promptTokens, color: "var(--accent)" }] : [
     { label: "System prompt", count: system, color: "var(--muted-fg)" },
     { label: "Tool definitions", count: tools, color: "var(--accent)" },
     { label: "Rules", count: rules, color: "var(--text-tertiary)" },
@@ -275,11 +304,12 @@ export function ContextRing({
           <div className="space-y-1.5 mt-2">
             {categories.map((c) => {
               if (c.count === 0 && (c.label === "Rules" || c.label === "MCP" || c.label === "Subagent definitions" || c.label === "Skills")) return null;
+              const label = c.label === "Rules" ? "Project instructions" : c.label === "MCP" ? "Connector tools" : c.label;
               return (
                 <div key={c.label} className="flex items-center justify-between text-xs">
                   <div className="flex items-center gap-1.5">
                     <div className="w-2.5 h-2.5 rounded-sm opacity-90" style={{ backgroundColor: c.color }} />
-                    <span className="text-[var(--text-secondary)]">{c.label}</span>
+                    <span className="text-[var(--text-secondary)]">{label}</span>
                   </div>
                   <span className="font-mono text-[var(--text-primary)] font-medium">
                     {formatTokenCount(c.count)}
@@ -288,6 +318,21 @@ export function ContextRing({
               );
             })}
           </div>
+
+          {!measured && promptTokens > 0 && (
+            <p className="mt-2 text-2xs text-[var(--text-tertiary)]">No breakdown for this request: it was sent before Cairn measured requests.</p>
+          )}
+          {measured && (
+            <p className="mt-2 text-2xs text-[var(--text-tertiary)]">Estimated from the request, scaled to the provider&apos;s count.</p>
+          )}
+          {sessionId && hasElectron("runtime") && (
+            <div className="mt-2">
+              <button type="button" onClick={() => void revealRequest()} className="text-xs text-[var(--accent)] hover:underline cursor-pointer">
+                Show last request
+              </button>
+              {requestNote && <p className="mt-1 text-2xs text-[var(--text-tertiary)]">{requestNote}</p>}
+            </div>
+          )}
 
           {/* Output breakdown — only shown after the first turn completes */}
           {typeof completionTokens === "number" && completionTokens > 0 && (

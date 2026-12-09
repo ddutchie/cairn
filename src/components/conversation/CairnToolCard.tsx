@@ -12,6 +12,7 @@ import { prettyToolOutput, redactToolOutput, redactTranscriptValue } from "@/lib
 import { prettifyToolLabel } from "@/lib/utils";
 import { cairnToolView } from "./cairn-tool-views";
 import { searchResultCount } from "../../../shared/conversation/tool-view";
+import { ToolTokenEstimate } from "@/components/shared/ToolTokenEstimate";
 
 const MAX_DETAIL_LENGTH = 8_000;
 
@@ -78,6 +79,7 @@ export function CairnToolCard({ toolCall, cairnRef }: { toolCall: ConversationTo
           )}
         </>
       ) : raw}
+      <ToolTokenEstimate name={toolCall.name} args={toolCall.args} output={resultText} resultTokens={toolCall.resultTokens} callTokens={toolCall.callTokens} />
     </ToolCard>
   );
 }

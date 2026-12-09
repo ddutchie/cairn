@@ -9,7 +9,8 @@ import { JobRegistry } from "../../agent/jobs";
 import { LspManager } from "../../agent/lsp";
 import { sharedPtyAdapter, TerminalRegistry } from "../../agent/terminals";
 import { presetRules } from "../../agent/rules";
-import { createHostStore, recordUsage } from "../../agent/host-store";
+import { createHostStore, isRequestCaptureEnabled, recordUsage } from "../../agent/host-store";
+import { captureRequest } from "../../agent/request-capture";
 import { deleteSessionProfile } from "../../db/workspace-queries";
 import { deleteSessionEmbeddings } from "../../db/embeddings-queries";
 import { getWorkspaceApprovalGrants } from "../../db/approval-grant-queries";
@@ -95,6 +96,8 @@ export function getEngineHost(ctx: DbContext): AgentHost {
         cacheReadTokens: u.cacheRead, cacheCreationTokens: u.cacheWrite,
       } as never);
     },
+    // Checked per request, so the setting applies to a running session at its next request.
+    onRequest: (sessionId, request) => { if (isRequestCaptureEnabled()) void captureRequest(hostRoot(), sessionId, request); },
     onAsk: (ask) => {
       // A tapped run (an automation) answers or reports its own asks; it has no session to open.
       if (getSessionState(ask.sessionId)?.tap) return;

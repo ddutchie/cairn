@@ -28,6 +28,7 @@ export * from "./hooks";
 export * from "./lsp";
 export * from "./terminals";
 export * from "./attachments";
+export * from "./request-capture";
 export * from "./profiles";
 export * from "./route";
 export * from "./one-shot";

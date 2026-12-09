@@ -40,6 +40,7 @@ import {
   type McpToolDef,
 } from "../../shared/chat/mcp-namespace";
 import { encode } from "gpt-tokenizer";
+import { mcpToolKind } from "../../shared/agent/tool-names";
 import { errMsg } from "../host-shared/errors";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { resolveCallTimeoutMs, type ListMcpToolsResult, type McpTestResult, type McpToolInfo } from "../../shared/types/tools";
@@ -333,7 +334,7 @@ export type { McpToolInfo, ListMcpToolsResult };
  * One-shot stdio list (Settings/test only — never the turn path): spawn,
  * listTools, close. Turns use the cached connection from {@link connect}.
  */
-async function listStdioToolsOnce(cfg: Extract<McpServerRuntimeConfig, { transport: "stdio" }>): Promise<McpToolDef[]> {
+async function listStdioToolsOnce(cfg: Extract<McpServerRuntimeConfig, { transport: "stdio" }>): Promise<{ tools: McpToolDef[]; instructions?: string }> {
   const client = new Client({ name: "cairn", version: "1.0.0" }, { capabilities: {} });
   const transport = new StdioClientTransport({
     command: cfg.command,
@@ -349,7 +350,7 @@ async function listStdioToolsOnce(cfg: Extract<McpServerRuntimeConfig, { transpo
   try {
     await withTimeout(client.connect(transport), CONNECT_TIMEOUT_MS, `MCP stdio connect ${cfg.id}`);
     const res = await withTimeout(client.listTools(), CALL_TIMEOUT_MS, `MCP stdio listTools ${cfg.id}`);
-    return (res.tools ?? []) as McpToolDef[];
+    return { tools: (res.tools ?? []) as McpToolDef[], instructions: client.getInstructions()?.trim() || undefined };
   } catch (e) {
     throw withStderr(e, stderrTail());
   } finally {
@@ -392,17 +393,24 @@ export function withStderr(e: unknown, stderr: string): Error {
   return wrapped;
 }
 
+/** A server's instructions for the Settings listing, with their size in tokens. */
+function instructionsInfo(text: string | undefined): { instructions?: string; instructionsTokens?: number } {
+  return text ? { instructions: text, instructionsTokens: encode(text).length } : {};
+}
+
 export async function listToolsDetailed(cfg: McpServerRuntimeConfig): Promise<ListMcpToolsResult> {
   if (cfg.transport === "stdio") {
     try {
-      const tools = await listStdioToolsOnce(cfg);
+      const { tools, instructions } = await listStdioToolsOnce(cfg);
       const defs = mcpToolsToOpenAI(cfg.id, tools);
       return {
         ok: true,
+        ...instructionsInfo(instructions),
         tools: tools.map((tool, i) => ({
           name: tool.name,
           description: tool.description,
           tokens: encode(JSON.stringify(defs[i])).length,
+          kind: mcpToolKind(tool.name, tool.annotations),
         })),
       };
     } catch (e) {
@@ -418,10 +426,12 @@ export async function listToolsDetailed(cfg: McpServerRuntimeConfig): Promise<Li
     const defs = mcpToolsToOpenAI(cfg.id, tools);
     return {
       ok: true,
+      ...instructionsInfo(conn.client.getInstructions()?.trim()),
       tools: tools.map((t, i) => ({
         name: t.name,
         description: t.description,
         tokens: encode(JSON.stringify(defs[i])).length,
+        kind: mcpToolKind(t.name, t.annotations),
       })),
     };
   } catch (e) {
@@ -499,7 +509,7 @@ export async function testConnection(
 ): Promise<McpTestResult> {
   if (cfg.transport === "stdio") {
     try {
-      const tools = await listStdioToolsOnce(cfg);
+      const { tools } = await listStdioToolsOnce(cfg);
       return { ok: true, toolCount: tools.length, toolNames: tools.map((tool) => tool.name) };
     } catch (e) {
       return { ok: false, error: errMsg(e) };

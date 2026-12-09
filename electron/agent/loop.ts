@@ -36,6 +36,8 @@ import { repairInterrupted } from "./repair";
 import { createReviewerState, recordVerdict, type Reviewer, type ReviewerState } from "./reviewer";
 import { grantRule, offeredGrants, type GrantKind, type RiskInfo, type RuleStore } from "./rules";
 import type { AgentTool, ToolOutput } from "./tool-types";
+import { measureRequest } from "./request-measure";
+import type { SessionUsageBreakdown } from "../../shared/agent/session-wire";
 
 export type StreamFn = (model: Model<Api>, context: Context, options?: SimpleStreamOptions) => AssistantMessageEventStream;
 
@@ -82,6 +84,11 @@ export interface TurnOptions {
   /** Pass the same set every turn so a doom-loop "allow" is remembered. */
   doomAcked?: Set<string>;
   streamOptions?: Omit<SimpleStreamOptions, "signal">;
+  /**
+   * Sees each request exactly as it goes to the provider (the request capture). Called before
+   * the stream starts; it must not change the request, and a throw is ignored.
+   */
+  onRequest?: (request: { context: Context; model: Model<Api>; options: Omit<SimpleStreamOptions, "signal">; attempt: number }) => void;
   /** Pure rewrite of the history sent to the model (e.g. tool-output pruning). The stored history is untouched. */
   transformContext?: (messages: Message[]) => Message[];
   /**
@@ -110,7 +117,7 @@ export { DEFAULT_RETRY };
  * nothing has been emitted for the attempt, so a user never sees output from an
  * attempt that is then silently replaced.
  */
-async function* streamAssistant(o: TurnOptions, tools: readonly AgentTool[]): AsyncGenerator<AgentEvent, AssistantMessage> {
+async function* streamAssistant(o: TurnOptions, tools: readonly AgentTool[], sent: { request?: SessionUsageBreakdown }): AsyncGenerator<AgentEvent, AssistantMessage> {
   const policy = o.retry ?? DEFAULT_RETRY;
   const sleep = o.sleep ?? abortableSleep;
   for (let attempt = 0; ; attempt++) {
@@ -120,6 +127,8 @@ async function* streamAssistant(o: TurnOptions, tools: readonly AgentTool[]): As
       messages: o.transformContext ? o.transformContext(o.history) : o.history,
       tools: tools.map(({ name, description, parameters }) => ({ name, description, parameters })),
     };
+    sent.request = measureRequest(context);
+    if (o.onRequest) { try { o.onRequest({ context, model: o.model, options: { sessionId: o.sessionId, ...o.streamOptions }, attempt }); } catch { /* a capture never stops a turn */ } }
     const stream = o.streamFn(o.model, context, { sessionId: o.sessionId, ...o.streamOptions, signal: o.signal });
     for await (const ev of stream) {
       if (ev.type === "text_delta") { emitted = true; yield { type: "assistant/delta", text: ev.delta }; }
@@ -216,8 +225,9 @@ export async function* runTurn(o: TurnOptions): AsyncGenerator<AgentEvent> {
 
     const tools = o.tools;
     let final: AssistantMessage;
+    const sent: { request?: SessionUsageBreakdown } = {};
     try {
-      final = yield* streamAssistant(o, tools);
+      final = yield* streamAssistant(o, tools, sent);
     } catch (err) {
       if (o.signal?.aborted) { yield { type: "turn/end", reason: "aborted" }; return; }
       yield { type: "error", message: err instanceof Error ? err.message : String(err) };
@@ -240,7 +250,7 @@ export async function* runTurn(o: TurnOptions): AsyncGenerator<AgentEvent> {
 
     o.history.push(final);
     lastContextTokens = final.usage.totalTokens || final.usage.input + final.usage.cacheRead + final.usage.cacheWrite + final.usage.output;
-    yield { type: "assistant/message", message: final };
+    yield { type: "assistant/message", message: final, ...(sent.request ? { request: sent.request } : {}) };
 
     const calls = final.content.filter((b): b is ToolCall => b.type === "toolCall");
     if (calls.length === 0) {

@@ -27,12 +27,59 @@ export type ControlResult<T> = { ok: true; value: T } | { ok: false; code: strin
 
 // ── from context-usage.ts ────────────────────────────────────────────
 
+/**
+ * What a request's prompt tokens were spent on. Measured from the request itself (characters,
+ * so estimates) and scaled to the provider's reported prompt size: the parts add up to it.
+ * Same fields as the renderer's `TokenBreakdown`.
+ */
 export interface SessionUsageBreakdown {
+  /** The system prompt, without the project instructions. */
   systemPrompt: number;
+  /** Project instructions (AGENTS.md / CLAUDE.md) carried in the system prompt. */
+  rules: number;
+  /** Built-in tool definitions. */
   tools: number;
+  /** Connector (MCP) tool definitions. */
+  mcp: number;
+  /** The skill list sent as session context. */
   skills: number;
+  subagentDefinitions: number;
+  /** Tool results in the history. */
   toolOutputs: number;
+  /** Prompts, replies, reasoning and tool-call arguments in the history. */
   conversation: number;
+}
+
+/** `{ breakdown }` for a usage record when the measure can be scaled to `promptTokens`, else nothing. */
+export function withBreakdown(measured: SessionUsageBreakdown | undefined, promptTokens: number): { breakdown?: SessionUsageBreakdown } {
+  const breakdown = measured && scaleBreakdown(measured, promptTokens);
+  return breakdown ? { breakdown } : {};
+}
+
+const BREAKDOWN_KEYS = ["systemPrompt", "rules", "tools", "mcp", "skills", "subagentDefinitions", "toolOutputs", "conversation"] as const;
+
+/**
+ * Scale a measured breakdown so its parts add up to `promptTokens` (the provider's count): each
+ * part gets the whole tokens of its share, then the tokens left go to the largest remainders.
+ * Undefined when there is nothing to scale to (the provider reported no prompt tokens) or nothing
+ * was measured, so no breakdown is shown beside a total it doesn't match.
+ */
+export function scaleBreakdown(measured: SessionUsageBreakdown, promptTokens: number): SessionUsageBreakdown | undefined {
+  const sum = BREAKDOWN_KEYS.reduce((n, k) => n + measured[k], 0);
+  if (!(promptTokens > 0) || sum <= 0) return undefined;
+  const target = Math.round(promptTokens);
+  const out = { ...measured };
+  const remainders: Array<[typeof BREAKDOWN_KEYS[number], number]> = [];
+  let total = 0;
+  for (const k of BREAKDOWN_KEYS) {
+    const exact = (measured[k] * target) / sum;
+    out[k] = Math.floor(exact);
+    total += out[k];
+    remainders.push([k, exact - out[k]]);
+  }
+  remainders.sort((a, b) => b[1] - a[1]);
+  for (let i = 0; i < target - total; i++) out[remainders[i % remainders.length][0]] += 1;
+  return out;
 }
 
 export interface SessionUsageMetrics {

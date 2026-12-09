@@ -5,6 +5,7 @@ import type { AskSpec } from "../gate";
 import type { GoalState, ScheduleEntry, TurnEndReason } from "../events";
 import { buildContextView } from "../context";
 import type { SessionRecord } from "./format";
+import type { SessionUsageBreakdown } from "../../../shared/agent/session-wire";
 
 /** Provider-ready history (compactions applied; dangling tool calls repaired). */
 export function historyFromRecords(records: readonly SessionRecord[], now?: number): Message[] {
@@ -19,7 +20,7 @@ export interface SessionState {
   /** Totals across every model request in the session (cost, spend); NOT the context size. */
   usage: { input: number; output: number; cacheRead: number; cacheWrite: number; reasoning: number; costUsd: number };
   /** The most recent request's usage: its prompt side is the current context size. */
-  lastUsage?: { input: number; output: number; cacheRead: number; cacheWrite: number; reasoning: number };
+  lastUsage?: { input: number; output: number; cacheRead: number; cacheWrite: number; reasoning: number; request?: SessionUsageBreakdown };
   /** Rules granted during the session (restored into the rule store on reopen). */
   rules: Rule[];
   /** Asks with no decision yet, keyed by callId. */
@@ -44,7 +45,7 @@ export function reduce(state: SessionState, { event }: SessionRecord): SessionSt
       const u = event.message.usage;
       addUsage(state.usage, u);
       // A request that reported nothing (a stub or an empty reply) says nothing about the context size.
-      if (u && u.input + u.output + u.cacheRead + u.cacheWrite > 0) state.lastUsage = { input: u.input, output: u.output, cacheRead: u.cacheRead, cacheWrite: u.cacheWrite, reasoning: u.reasoning ?? 0 };
+      if (u && u.input + u.output + u.cacheRead + u.cacheWrite > 0) state.lastUsage = { input: u.input, output: u.output, cacheRead: u.cacheRead, cacheWrite: u.cacheWrite, reasoning: u.reasoning ?? 0, ...(event.request ? { request: event.request } : {}) };
       break;
     }
     case "compaction": state.compactions++; break;

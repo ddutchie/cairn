@@ -6,6 +6,7 @@ import { approvalPreview } from "../../../shared/agent/tool-risk";
 import { Type } from "typebox";
 import { defineTool, type AgentTool } from "../tool-types";
 import { fail, fromJsonSchema, renderValue } from "./schema";
+import { MCP_INSTRUCTION_MAX_BYTES, MCP_INSTRUCTIONS_PREFIX } from "../../../shared/agent/prompt-markers";
 
 export interface ExternalToolDeps {
   db: Database.Database;
@@ -53,7 +54,6 @@ export async function externalTools(deps: ExternalToolDeps): Promise<AgentTool[]
   }));
 }
 
-const MAX_INSTRUCTION_BYTES = 4_000;
 
 function truncateUtf8(text: string, max: number): string {
   const bytes = Buffer.from(text, "utf8");
@@ -71,7 +71,7 @@ export async function externalExtras(deps: ExternalToolDeps): Promise<{ tools: A
   const withResources = servers.filter((s) => s.resources);
   const instructions = servers
     .filter((s) => s.instructions)
-    .map((s) => `### MCP server: ${s.name} (tools named mcp__${s.id}__*)\n\n${truncateUtf8(s.instructions!, MAX_INSTRUCTION_BYTES)}`)
+    .map((s) => `${MCP_INSTRUCTIONS_PREFIX}${s.name} (tools named mcp__${s.id}__*)\n\n${truncateUtf8(s.instructions!, MCP_INSTRUCTION_MAX_BYTES)}`)
     .join("\n\n");
   if (!withResources.length) return { tools: [], instructions };
   const ids = withResources.map((s) => s.id);

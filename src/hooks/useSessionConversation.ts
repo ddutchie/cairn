@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ChatSubagent, TokenBreakdown } from "@/types";
-import { redactSensitiveText, redactToolOutput, redactTranscriptValue } from "@/lib/redact-agent-transcript";
+import { fullResultTokens, redactSensitiveText, redactToolOutput, redactTranscriptValue } from "@/lib/redact-agent-transcript";
+import { estimateToolCallTokens } from "../../shared/agent/token-estimate";
 import { cairnRefFromMeta, createSessionEventFold, type FoldedToolCall, type FoldedToolResult, type FoldedUsage, type FoldedStats, type RendererSessionEvent } from "../../shared/agent/session-event-fold";
 import type { SessionEventEnvelope } from "../../shared/agent/session-event";
 import type { SessionProjection } from "../../shared/agent/session-projection";
@@ -19,6 +20,10 @@ export interface SessionConversationToolCall {
   output?: string;
   ok?: boolean;
   error?: string;
+  /** Estimated tokens of the full result as the model got it, counted before the transcript cuts `output` short. */
+  resultTokens?: number;
+  /** Estimated tokens of the call (name and arguments) as the model sent it, counted before the transcript redacts `args`. */
+  callTokens?: number;
   meta?: Record<string, unknown>;
   /** Note/task the tool touched (from result `meta`); renders the clickable ref chip. */
   cairnRef?: { type: "note" | "task"; id: string; title: string };
@@ -82,6 +87,7 @@ export function appendSessionToolCall(current: SessionConversationToolCall[], ca
   return [...current.map((item) => item.status === "running" ? { ...item, status: "done" as const } : item), {
     tool: call.name, label: call.name, status: "running" as const, callId: call.callId,
     args: call.args ? JSON.stringify(redactTranscriptValue(call.args)) : undefined, meta: call.meta,
+    callTokens: estimateToolCallTokens(call.name, call.args, undefined).call,
     ...(typeof call.view?.title === "string" && call.view.title ? { viewTitle: call.view.title } : {}),
   }];
 }
@@ -94,6 +100,7 @@ export function resolveSessionToolResult(current: SessionConversationToolCall[],
     // next turn's history reload, which is exactly the bug the user reported
     // (tool results only appearing on turn end).
     ...item, status: "done" as const, output: redactToolOutput(result.output), ok: result.ok,
+    resultTokens: fullResultTokens(result.output, result.error),
     // The persisted meta ref survives the 8k output truncation that breaks JSON parsing of large results.
     ...(cairnRefFromMeta(result.meta) ? { cairnRef: cairnRefFromMeta(result.meta) } : {}),
     error: result.error ? redactSensitiveText(result.error) : undefined,
@@ -404,8 +411,8 @@ export function useSessionConversation({ sessionId, acceptUnscopedEvents = false
         else if (data.trace === "status" && data.status === "done") updateSubagent(key, childId, (item) => ({ ...item, running: false, result: String(data.result ?? item.content) }));
         else if (data.trace === "token") { ensureSubagent(key, childId); updateSubagent(key, childId, (item) => ({ ...item, content: item.content + String(data.delta ?? "") })); }
         else if (data.trace === "thought") { ensureSubagent(key, childId); updateSubagent(key, childId, (item) => ({ ...item, reasoning: (item.reasoning ?? "") + String(data.delta ?? "") })); }
-        else if (data.trace === "tool-call") { ensureSubagent(key, childId); updateSubagent(key, childId, (item) => ({ ...item, toolCalls: [...(item.toolCalls ?? []), { tool: String(data.tool), label: String(data.label ?? data.tool), callId: typeof data.callId === "string" ? data.callId : undefined, args: data.args ? JSON.stringify(redactTranscriptValue(data.args)) : undefined }] })); }
-        else if (data.trace === "tool-done") updateSubagent(key, childId, (item) => ({ ...item, toolCalls: (item.toolCalls ?? []).map((tool) => tool.callId === data.callId ? { ...tool, output: redactToolOutput(typeof data.output === "string" ? data.output : undefined), ok: data.ok !== false, error: typeof data.error === "string" ? redactSensitiveText(data.error) : undefined } : tool) }));
+        else if (data.trace === "tool-call") { ensureSubagent(key, childId); updateSubagent(key, childId, (item) => ({ ...item, toolCalls: [...(item.toolCalls ?? []), { tool: String(data.tool), label: String(data.label ?? data.tool), callId: typeof data.callId === "string" ? data.callId : undefined, args: data.args ? JSON.stringify(redactTranscriptValue(data.args)) : undefined, callTokens: estimateToolCallTokens(String(data.tool), data.args, undefined).call }] })); }
+        else if (data.trace === "tool-done") updateSubagent(key, childId, (item) => ({ ...item, toolCalls: (item.toolCalls ?? []).map((tool) => tool.callId === data.callId ? { ...tool, output: redactToolOutput(typeof data.output === "string" ? data.output : undefined), resultTokens: fullResultTokens(data.output, data.error), ok: data.ok !== false, error: typeof data.error === "string" ? redactSensitiveText(data.error) : undefined } : tool) }));
          else if (data.trace === "usage") { ensureSubagent(key, childId); updateSubagent(key, childId, (item) => ({ ...item, lastUsage: { promptTokens: Number(data.promptTokens ?? 0), completionTokens: Number(data.completionTokens ?? 0), reasoningTokens: Number(data.reasoningTokens ?? 0), costUsd: typeof data.costUsd === "number" ? data.costUsd : undefined, breakdown: data.breakdown as TokenBreakdown | undefined } })); }
       } else if (projection.kind === "approval" && typeof data.callId === "string") {
         const t = getTransient(key);
