@@ -432,8 +432,16 @@ void main() {
   if ((uMute & 8) != 0) bl = vec3(0.0);
 
   // Debug / G-Buffer pass isolation:
-  // 1 scene · 2 depth · 3 normal · 4 ao · 5 gi · 6 ssr · 7 bloom · 8 rays · 9 shadow · 11 wakes · 12 albedo · 13 bent normals · 14 motion
+  // 1 scene · 2 depth · 3 normal · 4 ao · 5 gi · 6 ssr · 7 bloom · 8 rays · 9 shadow · 11 wakes · 12 albedo · 13 bent normals · 14 motion · 15 radiance volume (probes)
   if (uDebugView > 0.5) {
+    if (uDebugView > 14.5) {
+      if (!hasGeom) { oCol = vec4(0.0, 0.0, 0.0, 1.0); return; }
+      vec3 Pw = worldPosAt(uv, z0);
+      vec3 Vw = normalize(uEye - Pw);
+      vec4 rv = mat > 0.97 ? traceRadVol(Pw + N * 3.0, reflect(-Vw, N)) : sampleRadVol(Pw + N * 4.0);
+      oCol = vec4(clamp(rv.rgb * 1.6, 0.0, 1.0), 1.0);
+      return;
+    }
     if (uDebugView > 13.5) {
       // Motion: grey where still, tinted by where the pixel came from
       // (red/green = screen x/y, about 6 px to full), blue where a mover's own

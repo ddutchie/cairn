@@ -2116,7 +2116,8 @@ export function makePortRenderer(
 
       // World-space 3D radiance volume injection (High): updates 64x64x24 rolling volume
       // for off-screen water/puddle reflections and wrap-around campfire/torch GI bounce.
-      const radVolActive = quality >= 2 && debugView === 0 && ensureRadVol();
+      const radVolWant = debugView === 0 || debugView === 5 || debugView === 6 || debugView === 15;
+      const radVolActive = quality >= 2 && radVolWant && (auditMute & 128) === 0 && ensureRadVol();
       if (radVolActive && radVolProg && radVolFbo && gl.TEXTURE_3D && gl.framebufferTextureLayer) {
         const readIdx = radVolIdx;
         const writeIdx = 1 - radVolIdx;
