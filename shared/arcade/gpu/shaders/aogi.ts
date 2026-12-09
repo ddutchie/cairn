@@ -10,6 +10,7 @@
 // then joint-bilateral upsampled in COMP_FS using full-res depth + G-Buffer normals.
 import { MOTION_DECODE_GLSL } from "./motion";
 import { BLUE_NOISE_GLSL } from "./noise";
+import { RAD_VOL_SAMPLE_GLSL } from "./radiance-vol";
 import { SKY_DOME_GLSL } from "./sky";
 
 /**
@@ -112,7 +113,7 @@ uniform float uNoAo;
 // Horizon slices per pixel: 3 on Balanced, 5 on High.
 uniform int uSlices;
 out vec4 oAoGi;
-${GI_CODEC_GLSL}${SKY_DOME_GLSL}
+${GI_CODEC_GLSL}${SKY_DOME_GLSL}${RAD_VOL_SAMPLE_GLSL}
 
 const float PI = 3.14159265;
 // Tap distance bands (world units) for the GI/AO horizon march.
@@ -317,10 +318,18 @@ void main() {
     aoF = mix(1.0, pow(rawAo, 1.35), 0.78);
   }
   vec3 bounce = giAcc * (1.6 / max(wSum, 1e-4));
-  vec3 outLight = bounce;
   float bl = length(bentAcc);
   vec3 bent = bl > 1e-4 ? bentAcc / bl : N;
   if (dot(bent, N) < 0.05) bent = normalize(bent + N * (0.05 - dot(bent, N)));
+  if (uRadOn > 0.5) {
+    // World-space radiance volume fill along the open bent normal: brings off-screen
+    // campfire/torch bounce around cave corners and hills without screen-edge pop.
+    vec4 rvNear = sampleRadVol(P + bent * 8.0);
+    vec4 rvFar = sampleRadVol(P + bent * 20.0);
+    vec3 worldBounce = rvNear.rgb * (0.32 * rvNear.a) + rvFar.rgb * (0.22 * rvFar.a);
+    bounce += worldBounce;
+  }
+  vec3 outLight = bounce;
   // Bent-normal debug view: the unoccluded direction, coloured like the normal view.
   if (uBentView > 0.5) { oAoGi = vec4(bent * 0.5 + 0.5, aoF); return; }
   if (uIndirect > 0.5) {

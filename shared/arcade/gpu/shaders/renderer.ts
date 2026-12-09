@@ -52,6 +52,18 @@ import { BLUR_FS } from "./blur";
 import { DEPTH_REDUCE_FS } from "./depth-pyramid";
 import { DOF_FINAL_FS, DOF_FS } from "./dof";
 import { AOGI_BLUR_FS, AOGI_FS } from "./aogi";
+import {
+  RAD_EXTENT_X,
+  RAD_EXTENT_Y,
+  RAD_EXTENT_Z,
+  RAD_VOL_D,
+  RAD_VOL_H,
+  RAD_VOL_INJECT_FS,
+  RAD_VOL_W,
+  RAD_VOXEL_XY,
+  RAD_VOXEL_Z,
+  radVolOrigin,
+} from "./radiance-vol";
 import { VOL_BLUR_FS, VOL_FS, volSteps } from "./vol";
 import { BLUE_NOISE_RG_B64, BLUE_NOISE_SIZE } from "./blue-noise";
 import { COMP_FS } from "./comp";
@@ -151,6 +163,7 @@ export function makePortRenderer(
   let shrinkW = 0, shrinkH = 0;
   let aoGiProg: GLProgram | null = null;
   let aoGiBlurProg: GLProgram | null = null;
+  let radVolProg: GLProgram | null = null;
   let volProg: GLProgram | null = null;
   let volBlurProg: GLProgram | null = null;
   let grassProg: GLProgram | null = null;
@@ -231,6 +244,13 @@ export function makePortRenderer(
     compileInto(aoGiBlurProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "aogi blur vs");
     compileInto(aoGiBlurProg, gl.FRAGMENT_SHADER, AOGI_BLUR_FS, "aogi blur fs");
     link(aoGiBlurProg, "aogi blur");
+
+    if (gl.TEXTURE_3D && gl.texImage3D && gl.framebufferTextureLayer) {
+      radVolProg = gl.createProgram()!;
+      compileInto(radVolProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "rad vol vs");
+      compileInto(radVolProg, gl.FRAGMENT_SHADER, RAD_VOL_INJECT_FS, "rad vol fs");
+      link(radVolProg, "rad vol");
+    }
 
     volProg = gl.createProgram()!;
     compileInto(volProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "vol vs");
@@ -377,6 +397,52 @@ export function makePortRenderer(
   const BLUE_NOISE_UNIT = 7;
   /** Last frame's GI buffer for the scene programs' GI-lit ambient. */
   const GI_LIGHT_UNIT = 9;
+  /** Dedicated unit for the 3D radiance volume (never bound with TEXTURE_2D). */
+  const RAD_VOL_UNIT = 12;
+  let radVolFbo: GLFramebuffer | null = null;
+  let radVolTex: [GLTexture | null, GLTexture | null] = [null, null];
+  let radVolIdx = 0;
+  let hasRadVol = false;
+  const radOrigin: [number, number, number] = [0, 0, 0];
+  const prevRadOrigin: [number, number, number] = [0, 0, 0];
+
+  const ensureRadVol = (): boolean => {
+    if (!radVolProg || !gl.TEXTURE_3D || !gl.texImage3D || !gl.framebufferTextureLayer) return false;
+    if (radVolFbo && radVolTex[0] && radVolTex[1]) return true;
+    const t3 = gl.TEXTURE_3D;
+    const hf = canHalfFloat() && gl.RGBA16F && gl.HALF_FLOAT;
+    radVolFbo = gl.createFramebuffer();
+    for (let i = 0; i < 2; i++) {
+      const tex = gl.createTexture();
+      gl.activeTexture(gl.TEXTURE0 + RAD_VOL_UNIT);
+      gl.bindTexture(t3, tex);
+      gl.texParameteri(t3, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(t3, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(t3, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(t3, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      if (gl.TEXTURE_WRAP_R !== undefined) gl.texParameteri(t3, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
+      gl.texImage3D(
+        t3, 0, hf ? gl.RGBA16F! : gl.RGBA,
+        RAD_VOL_W, RAD_VOL_H, RAD_VOL_D, 0,
+        gl.RGBA, hf ? gl.HALF_FLOAT! : gl.UNSIGNED_BYTE, null,
+      );
+      radVolTex[i] = tex;
+    }
+    gl.activeTexture(gl.TEXTURE0);
+    return !!(radVolFbo && radVolTex[0] && radVolTex[1]);
+  };
+
+  const bindRadVol = (prog: GLProgram, active: boolean): void => {
+    gl.uniform1i(u(prog, "uRadVol"), RAD_VOL_UNIT);
+    gl.uniform1f(u(prog, "uRadOn"), active && hasRadVol ? 1 : 0);
+    if (active && hasRadVol && gl.TEXTURE_3D && radVolTex[radVolIdx]) {
+      gl.activeTexture(gl.TEXTURE0 + RAD_VOL_UNIT);
+      gl.bindTexture(gl.TEXTURE_3D, radVolTex[radVolIdx]);
+      gl.uniform3f(u(prog, "uRadOrigin"), radOrigin[0], radOrigin[1], radOrigin[2]);
+      gl.uniform3f(u(prog, "uRadInvExtent"), 1 / RAD_EXTENT_X, 1 / RAD_EXTENT_Y, 1 / RAD_EXTENT_Z);
+      gl.activeTexture(gl.TEXTURE0);
+    }
+  };
   /** The motion target, for the composite's Motion view. */
   const MOTION_UNIT = 10;
   const PREV_DEPTH_UNIT = 11;
@@ -2048,6 +2114,72 @@ export function makePortRenderer(
         }
       }
 
+      // World-space 3D radiance volume injection (High): updates 64x64x24 rolling volume
+      // for off-screen water/puddle reflections and wrap-around campfire/torch GI bounce.
+      const radVolActive = quality >= 2 && debugView === 0 && ensureRadVol();
+      if (radVolActive && radVolProg && radVolFbo && gl.TEXTURE_3D && gl.framebufferTextureLayer) {
+        const readIdx = radVolIdx;
+        const writeIdx = 1 - radVolIdx;
+        prevRadOrigin[0] = radOrigin[0];
+        prevRadOrigin[1] = radOrigin[1];
+        prevRadOrigin[2] = radOrigin[2];
+        radVolOrigin(camU, radOrigin);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, radVolFbo);
+        gl.viewport(0, 0, RAD_VOL_W, RAD_VOL_H);
+        gl.useProgram(radVolProg);
+        gl.activeTexture(gl.TEXTURE0 + RAD_VOL_UNIT);
+        gl.bindTexture(gl.TEXTURE_3D, radVolTex[readIdx]);
+        gl.uniform1i(u(radVolProg, "uPrevVol"), RAD_VOL_UNIT);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, sceneTex);
+        gl.uniform1i(u(radVolProg, "uScene"), 0);
+        gl.activeTexture(gl.TEXTURE0 + 1);
+        gl.bindTexture(gl.TEXTURE_2D, bloomAmt > 0.005 ? blurATex : glowTex);
+        gl.uniform1i(u(radVolProg, "uBloom"), 1);
+        gl.activeTexture(gl.TEXTURE0 + 2);
+        gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
+        gl.uniform1i(u(radVolProg, "uDepthMap"), 2);
+        if (ptShadowTex) {
+          gl.activeTexture(gl.TEXTURE0 + 3);
+          gl.bindTexture(gl.TEXTURE_2D, ptShadowTex);
+          gl.uniform1i(u(radVolProg, "uPtShadowMap"), 3);
+        }
+        gl.uniform3f(u(radVolProg, "uVolOrigin"), radOrigin[0], radOrigin[1], radOrigin[2]);
+        gl.uniform3f(u(radVolProg, "uPrevOrigin"), prevRadOrigin[0], prevRadOrigin[1], prevRadOrigin[2]);
+        gl.uniform3f(u(radVolProg, "uVoxelStep"), RAD_VOXEL_XY, RAD_VOXEL_XY, RAD_VOXEL_Z);
+        gl.uniform3f(u(radVolProg, "uInvExtent"), 1 / RAD_EXTENT_X, 1 / RAD_EXTENT_Y, 1 / RAD_EXTENT_Z);
+        gl.uniform1f(u(radVolProg, "uHasPrev"), hasRadVol ? 1 : 0);
+        gl.uniform3f(u(radVolProg, "uEye"), camU.eye[0], camU.eye[1], camU.eye[2]);
+        gl.uniform3f(u(radVolProg, "uRight"), camU.right[0], camU.right[1], camU.right[2]);
+        gl.uniform3f(u(radVolProg, "uUp"), camU.up[0], camU.up[1], camU.up[2]);
+        gl.uniform3f(u(radVolProg, "uFwd"), camU.fwd[0], camU.fwd[1], camU.fwd[2]);
+        gl.uniform1f(u(radVolProg, "uFocal"), camU.focal);
+        gl.uniform1f(u(radVolProg, "uHw"), camU.hw);
+        gl.uniform1f(u(radVolProg, "uHh"), camU.hh);
+        gl.uniform1f(u(radVolProg, "uNear"), camU.near);
+        gl.uniform1f(u(radVolProg, "uFar"), camU.far);
+        applyPtShadows(radVolProg);
+        const pts = lastRig?.pts ?? [];
+        const pn = Math.min(16, pts.length);
+        gl.uniform1i(u(radVolProg, "uPtCount"), pn);
+        for (let i = 0; i < pn; i++) {
+          gl.uniform3f(u(radVolProg, U_PT_POS[i]), ...pts[i].pos);
+          gl.uniform3f(u(radVolProg, U_PT_COL[i]), ...pts[i].col);
+          gl.uniform3f(u(radVolProg, U_PT_PRM[i]), ...pts[i].prm);
+        }
+        const sliceLoc = u(radVolProg, "uSlice");
+        const dstTex = radVolTex[writeIdx];
+        for (let z = 0; z < RAD_VOL_D; z++) {
+          gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, dstTex, 0, z);
+          gl.uniform1i(sliceLoc, z);
+          drawTriArrays(0, 3);
+        }
+        radVolIdx = writeIdx;
+        hasRadVol = true;
+      } else {
+        hasRadVol = false;
+      }
+
       markPass("ao-gi");
       // Full-res GTAO + SSGI -> aoGiFbo, H bilateral -> aoGiBlurFbo,
       // V bilateral + temporal reprojection resolve -> aoGiHistFbo[writeIdx].
@@ -2093,6 +2225,7 @@ export function makePortRenderer(
         if (noAo !== aoHistNoAo) { hasAoHist = false; aoHistNoAo = noAo; }
         gl.uniform1f(u(aoGiProg, "uNoAo"), noAo ? 1 : 0);
         gl.uniform1i(u(aoGiProg, "uSlices"), quality >= 2 ? 5 : 3);
+        bindRadVol(aoGiProg, radVolActive);
         gl.uniform1f(u(aoGiProg, "uBounce"), litByGi || !hasAoHist ? 0 : GI_BOUNCE);
         gl.uniform2f(u(aoGiProg, "uDstSize"), aoW, aoH);
         gl.uniform1f(u(aoGiProg, "uDetailScale"), detailK);
@@ -2403,6 +2536,7 @@ export function makePortRenderer(
       gl.uniform1f(u(compProg, "uGiGain"), post?.gi ?? 1);
       gl.uniform1f(u(compProg, "uGiEnc"), faintEnc());
       gl.uniform1f(u(compProg, "uIndirect"), aoGiRuns && aoHistIndirect ? 1 : 0);
+      bindRadVol(compProg, radVolActive);
       gl.uniform1i(u(compProg, "uMute"), auditMute & 95);
       gl.uniform1f(u(compProg, "uSkyOn"), frameSky ? 1 : 0);
       if (frameSky) {
