@@ -823,6 +823,8 @@ export class LittleFireSim implements RendererPort {
   bannerColor = "#fff2a0";
   bannerTimer = 0;
   bannerDuration = 160;
+  /** Frames left to show the bottom-left autosave icon after a successful persist. */
+  saveToastTimer = 0;
   /** The story's line of the day: its own ticker under the banner, which event banners never replace. */
   storyText = "";
   storyTimer = 0;
@@ -3605,8 +3607,10 @@ export class LittleFireSim implements RendererPort {
       this.saveRetry--;
       return;
     }
-    if (write(this.pendingSave)) this.pendingSave = undefined;
-    else this.saveRetry = 120;
+    if (write(this.pendingSave)) {
+      if (this.pendingSave !== null && this.state === "play") this.saveToastTimer = 110;
+      this.pendingSave = undefined;
+    } else this.saveRetry = 120;
   }
 
   /**
@@ -3799,6 +3803,7 @@ export class LittleFireSim implements RendererPort {
     else if (this.caveRewardOpenedT < 0) this.caveRewardOpenedT = this.t;
     else if (this.t - this.caveRewardOpenedT > 24) this.caveRewardArmed = true;
     if (this.bannerTimer > 0) this.bannerTimer--;
+    if (this.saveToastTimer > 0) this.saveToastTimer--;
     if (this.storyTimer > 0 && !this.storyCard) this.storyTimer--;
     if (this.shake > 0) this.shake = Math.max(0, this.shake - 0.35);
     if (this.flash > 0) this.flash = Math.max(0, this.flash - 0.5);

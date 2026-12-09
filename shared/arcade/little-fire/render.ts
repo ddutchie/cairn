@@ -58,7 +58,7 @@ import {
 import { CYCLE_FRAMES, WORLD_R, type LittleFireSim, type WandererCamp, type WeatherKind } from "./sim";
 import { forFires, drawParticleFx, drawWaterGlints } from "./passes/fx";
 import { drawWorldOverlays, drawColliders } from "./passes/hud/overlays";
-import { drawHud } from "./passes/hud/hud";
+import { drawAutosaveBadge, drawHud } from "./passes/hud/hud";
 import { drawMapOverlay } from "./passes/hud/map-overlay";
 import { drawCharacterSheet, drawTitle, drawGameOver } from "./passes/hud/panels";
 import { drawSettingsPanel } from "./passes/hud/settings-panel";
@@ -1251,6 +1251,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       if (!s.showSheet && !s.showMap && !s.showSettings) drawHud(this.passFrame);
       if (s.showSheet) drawCharacterSheet(this.passFrame);
       if (s.showSettings) drawSettingsPanel(this.passFrame);
+      if (s.saveToastTimer > 0) drawAutosaveBadge(this.passFrame);
       // The cavern fall fades the whole frame to black and back.
       const fade = s.fallFade;
       if (fade > 0) this.rect(0, 0, this.W, this.H, "#000000", fade);
