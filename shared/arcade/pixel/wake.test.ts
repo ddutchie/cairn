@@ -40,6 +40,23 @@ describe("WakeField & interactive ground fog (slice 36/37)", () => {
     expect(dynamicBx).toBeLessThan(out.bx);
   });
 
+  it("lets cloth react to moving wakes while vegetation still parts around a standing character", () => {
+    const wake = new WakeField(8);
+    const bend = { bx: 0, by: 0, bz: 0 };
+    wake.stamp(0, 0, 0, 0, 15, 0.75, 18, false);
+    wake.bendAt(4, 0, false, bend);
+    expect(bend.bx).toBeGreaterThan(0);
+    wake.bendAt(4, 0, false, bend, true);
+    expect(bend).toEqual({ bx: 0, by: 0, bz: 0 });
+
+    wake.stamp(0, 0, 2, 0, 28, 1, 110);
+    wake.bendAt(4, 0, false, bend, true);
+    expect(bend.bx).toBeGreaterThan(0);
+    wake.step(110);
+    wake.bendAt(4, 0, false, bend, true);
+    expect(bend).toEqual({ bx: 0, by: 0, bz: 0 });
+  });
+
   it("clears evalMist inside clearing domes and slightly thickens along the rim", () => {
     const cam = makeCam3D({ x: 0, y: -200, z: 40 }, { x: 0, y: 0, z: 0 }, 64, 64);
     const sample = (cx: number, clearing?: WakeClearing[]) => {
