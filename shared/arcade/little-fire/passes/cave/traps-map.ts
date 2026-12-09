@@ -316,6 +316,19 @@ export function drawCaveMap(f: TrapsMapFrame, cave: NonNullable<LittleFireSim["c
       }
       flush();
     }
+    // Figure-8 skybridges: gold overpass highlight over the lower chamber so crossings read clearly on the map.
+    for (const sb of cave.skybridges) {
+      const heroOnBridge = s.hero.z >= sb.bridgeZ - CAVE_STEP * 2;
+      for (const key of sb.tiles) {
+        const deck = decks.get(key);
+        if (!deck) continue;
+        const seen = s.caveSeen.has(key);
+        if (!seen && !glimpsed.has(key)) continue;
+        const color = seen && heroOnBridge ? "#ffd36b" : "#f5b963";
+        const alpha = !seen ? 0.3 : heroOnBridge ? 0.9 : 0.48;
+        f.rect(sx(deck.x), sy(deck.y + CAVE_TILE), cell, cell, color, alpha);
+      }
+    }
     // Closed gates (horizontal "ew" or vertical "ns").
     for (const gate of cave.gates) {
       if (s.isCaveGateOpen(gate)) continue;
@@ -379,6 +392,7 @@ export function drawCaveMap(f: TrapsMapFrame, cave: NonNullable<LittleFireSim["c
   // Legend in the routes' own light colours, then how to work it.
   const legend: [string, string][] = [
     ["STAIRS", CAVE_MAP_COLORS.stair], ["TUNNEL", CAVE_MAP_COLORS.tunnel], ["HIGH ROAD", CAVE_MAP_COLORS.overpass],
+    ...(cave.skybridges.length > 0 ? [["BRIDGE", "#ffd36b"] as [string, string]] : []),
     ...(cave.index >= CRYPT_FROM - 1 ? [["CRYPT", CAVE_MAP_COLORS.crypt] as [string, string]] : []),
   ];
   const gap = 8;
@@ -418,7 +432,9 @@ export function caveMapGlimpsed(f: TrapsMapFrame, cave: NonNullable<LittleFireSi
     cache.glimpsed = new Set();
     for (const route of routes) {
       const band = Number(route.slice(1));
-      const tiles = route[0] === "t" ? cave.tunnels[band]?.tiles : cave.overpasses[band]?.tiles;
+      const tiles = route[0] === "t" ? cave.tunnels[band]?.tiles
+        : route[0] === "s" ? cave.skybridges[band]?.tiles
+        : cave.overpasses[band]?.tiles;
       for (const tile of tiles ?? []) cache.glimpsed.add(tile);
     }
   }

@@ -654,6 +654,7 @@ export class CaveMode {
     this.caveRouteTiles.clear();
     this.cave.tunnels.forEach((tunnel, band) => tunnel?.tiles.forEach(key => this.caveRouteTiles.set(key, `t${band}`)));
     this.cave.overpasses.forEach((overpass, band) => overpass?.tiles.forEach(key => this.caveRouteTiles.set(key, `o${band}`)));
+    this.cave.skybridges.forEach((sb, idx) => sb.tiles.forEach(key => this.caveRouteTiles.set(key, `s${idx}`)));
     this.caveSightKey = -1;
     this.revealCave();
     this.ctx.cancel();

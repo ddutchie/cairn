@@ -33,6 +33,7 @@ const roomCounts = new Map<number, number>();
 let withLoop = 0;
 let withKeyLock = 0;
 let withDrop = 0;
+let withSkybridge = 0;
 const dropSteps = new Map<number, number>();
 const signatures = new Set<string>();
 const firstViolationDetails: string[] = [];
@@ -55,6 +56,7 @@ for (let s = 1; s <= totalSeeds; s++) {
   if (g.edges.some(e => e.shortcut || e.kind === "loop")) withLoop++;
   if (g.edges.some(e => e.lock && !e.openFromFar)) withKeyLock++;
   const drop = g.edges.find(e => e.oneWay || e.kind === "drop");
+  if (g.edges.some(e => e.kind === "skybridge")) withSkybridge++;
   if (drop) {
     withDrop++;
     const dzSteps = g.rooms[drop.to].depth - g.rooms[drop.from].depth;
@@ -72,6 +74,7 @@ for (let s = 1; s <= totalSeeds; s++) {
   if (g.rooms.some(r => r.index !== g.sanctumIndex && r.depth >= sanctum.depth)) bad.push("sanctum not deepest");
   if (g.edges.some(e => {
     const a = g.rooms[e.from], b = g.rooms[e.to];
+    if (e.kind === "skybridge") return Math.abs(a.gx - b.gx) + Math.abs(a.gy - b.gy) !== 2;
     return Math.abs(a.gx - b.gx) + Math.abs(a.gy - b.gy) !== 1 && g.archetype === "rewritten";
   })) bad.push("non-cardinal rewritten edge");
   if (bad.length > 0) {
@@ -92,6 +95,7 @@ console.log(`Room counts          : ${[...roomCounts.entries()].sort((a, b) => a
 console.log(`With loop            : ${withLoop} (${((withLoop / totalSeeds) * 100).toFixed(1)}%)`);
 console.log(`With keyLock         : ${withKeyLock} (${((withKeyLock / totalSeeds) * 100).toFixed(1)}%)`);
 console.log(`With overlook drop   : ${withDrop} (${((withDrop / totalSeeds) * 100).toFixed(1)}%)`);
+console.log(`With Figure-8 bridge : ${withSkybridge} (${((withSkybridge / totalSeeds) * 100).toFixed(1)}%)`);
 console.log(`Drop depth deltas    : ${[...dropSteps.entries()].sort((a, b) => a[0] - b[0]).map(([k, v]) => `${k}step:${v}`).join(", ")}`);
 if (firstViolationDetails.length) {
   console.error("Sample violations:\n  " + firstViolationDetails.join("\n  "));

@@ -12,7 +12,7 @@
 import { mulberry32 } from "../pixel/terrain";
 
 export type RewriteRole = "entry" | "combat" | "sanctuary" | "side_wing" | "sanctum";
-export type RewriteEdgeKind = "main" | "branch" | "loop" | "drop";
+export type RewriteEdgeKind = "main" | "branch" | "loop" | "drop" | "skybridge";
 
 export interface GNode {
   id: number;
@@ -29,6 +29,8 @@ export interface GEdge {
   a: number;
   b: number;
   kind: RewriteEdgeKind;
+  /** For `kind === "skybridge"`: the room ID this high bridge spans over without touching its lower floor. */
+  over?: number;
   lock?: string;
   openFromFar?: boolean;
   oneWay?: boolean;
@@ -41,7 +43,7 @@ export interface RGraph {
 }
 
 type Rng = () => number;
-type RuleName = "branch" | "loop" | "keyLock" | "overlookLoop";
+type RuleName = "branch" | "loop" | "keyLock" | "overlookLoop" | "figureEight";
 
 export const MIN_ROOMS = 7;
 export const MAX_ROOMS = 9;
@@ -71,7 +73,15 @@ const freeNbrs = (g: RGraph, n: GNode): [number, number][] =>
     .filter(([x, y]) => inGrid(x, y) && !cellAt(g, x, y));
 
 const hasEdge = (g: RGraph, a: number, b: number): boolean =>
-  g.edges.some(e => (e.a === a && e.b === b) || (e.a === b && e.b === a));
+  g.edges.some(e =>
+    (e.a === a && e.b === b)
+    || (e.a === b && e.b === a)
+    // A skybridge between `e.a` and `e.b` over `e.over` occupies the shared walls `(e.a, e.over)` and `(e.b, e.over)`.
+    || (e.kind === "skybridge" && e.over !== undefined && (
+      (e.over === a && (e.a === b || e.b === b))
+      || (e.over === b && (e.a === a || e.b === a))
+    )),
+  );
 
 const degree = (g: RGraph, id: number): number =>
   g.edges.filter(e => e.a === id || e.b === id).length;
@@ -155,7 +165,19 @@ export function validateRewriteGraph(g: RGraph): string[] {
   const issues: string[] = [];
   if (g.nodes.length > MAX_ROOMS) issues.push("too many rooms");
   if (new Set(g.nodes.map(n => `${n.gx},${n.gy}`)).size !== g.nodes.length) issues.push("overlap");
-  if (g.edges.some(e => manh(g.nodes[e.a], g.nodes[e.b]) !== 1)) issues.push("non-cardinal edge");
+  if (g.edges.some(e => e.kind !== "skybridge" && manh(g.nodes[e.a], g.nodes[e.b]) !== 1)) issues.push("non-cardinal edge");
+  for (const e of g.edges) {
+    if (e.kind !== "skybridge") continue;
+    const a = g.nodes[e.a], b = g.nodes[e.b], over = e.over !== undefined ? g.nodes[e.over] : undefined;
+    if (!over || manh(a, over) !== 1 || manh(b, over) !== 1 || manh(a, b) !== 2) {
+      issues.push("invalid skybridge geometry");
+      break;
+    }
+    if ((a.gx !== b.gx && a.gy !== b.gy) || over.role === "sanctum" || over.role === "entry") {
+      issues.push("invalid skybridge alignment");
+      break;
+    }
+  }
   const s = g.nodes.find(n => n.role === "sanctum");
   if (!s) {
     issues.push("missing sanctum");
@@ -358,6 +380,61 @@ const RULES: Record<RuleName, (g: RGraph, rng: Rng) => boolean> = {
     chosen.w.overlooks = chosen.v.id;
     return true;
   },
+
+  /**
+   * True Figure-8 Skybridge Crossing: picks a room `over` whose existing connections run purely
+   * along one axis (N/S or E/W), and spans a high skybridge orthogonally across `over` between
+   * an existing room `a` on one side and either an existing room or a newly budded side wing `b`
+   * on the opposite side — with ZERO connection between the bridge and `over`'s lower floor.
+   */
+  figureEight(g, rng) {
+    if (g.edges.some(e => e.kind === "skybridge")) return false;
+    type Cand = { over: GNode; a: GNode; bExisting?: GNode; bPos?: [number, number] };
+    const cands: Cand[] = [];
+    for (const over of g.nodes) {
+      if (over.id === 0 || over.id === 1 || over.role === "sanctum" || over.relief) continue;
+      const incident = g.edges.filter(e => e.a === over.id || e.b === over.id);
+      if (incident.some(e => e.kind === "drop" || e.kind === "skybridge")) continue;
+      // Check whether all incident edges of `over` lie on a single axis (purely N/S or purely E/W).
+      const hasNS = incident.some(e => {
+        const o = g.nodes[e.a === over.id ? e.b : e.a];
+        return o.gy !== over.gy;
+      });
+      const hasEW = incident.some(e => {
+        const o = g.nodes[e.a === over.id ? e.b : e.a];
+        return o.gx !== over.gx;
+      });
+      if (hasNS === hasEW) continue; // need strictly one lower axis so the bridge crosses cleanly orthogonally
+      const bridgeOffsets: [number, number][] = hasNS ? [[-1, 0], [1, 0]] : [[0, -1], [0, 1]];
+      const [dx1, dy1] = bridgeOffsets[0];
+      const [dx2, dy2] = bridgeOffsets[1];
+      const x1 = over.gx + dx1, y1 = over.gy + dy1;
+      const x2 = over.gx + dx2, y2 = over.gy + dy2;
+      if (!inGrid(x1, y1) || !inGrid(x2, y2)) continue;
+      const n1 = cellAt(g, x1, y1);
+      const n2 = cellAt(g, x2, y2);
+      // Prefer connecting two existing rooms (true Figure-8 loop!), else bud a new high wing across `over`.
+      if (n1 && n2 && n1.role !== "sanctum" && n2.role !== "sanctum" && !hasEdge(g, n1.id, n2.id)) {
+        cands.push({ over, a: n1, bExisting: n2 });
+      } else if (g.nodes.length < MAX_ROOMS) {
+        if (n1 && !n2 && n1.role !== "sanctum") cands.push({ over, a: n1, bPos: [x2, y2] });
+        if (n2 && !n1 && n2.role !== "sanctum") cands.push({ over, a: n2, bPos: [x1, y1] });
+      }
+    }
+    if (!cands.length) return false;
+    // Prefer two-existing-room Figure-8 loops over dead-end skybridge wings when available
+    const loops = cands.filter(c => c.bExisting !== undefined);
+    const chosen = pick(rng, loops.length ? loops : cands);
+    let bId: number;
+    if (chosen.bExisting) {
+      bId = chosen.bExisting.id;
+    } else {
+      bId = g.nodes.length;
+      g.nodes.push({ id: bId, gx: chosen.bPos![0], gy: chosen.bPos![1], role: "side_wing", depth: 0 });
+    }
+    g.edges.push({ a: chosen.a.id, b: bId, kind: "skybridge", over: chosen.over.id });
+    return true;
+  },
 };
 
 function cloneGraph(g: RGraph): RGraph {
@@ -394,9 +471,18 @@ export function planGraphRewriteAttempt(
   let g = buildSpine(rng);
   if (!g) return null;
 
-  // Ensure at least one side wing exists early so keyLock / loop have richer targets
+  // Ensure at least one side wing exists early so keyLock / figureEight / loop have richer targets
   for (let t = 0; t < 6 && !g.nodes.some(n => n.role === "side_wing"); t++) {
     g = tryRule(g, "branch", rng) ?? g;
+  }
+
+  // Try adding a Figure-8 Skybridge Crossing early before orthogonal walls are taken by loops/branches
+  for (let t = 0; t < 6; t++) {
+    const next = tryRule(g, "figureEight", rng);
+    if (next) {
+      g = next;
+      break;
+    }
   }
 
   const rest: RuleName[] = rng() < 0.5 ? ["keyLock", "loop"] : ["loop", "keyLock"];
@@ -407,6 +493,17 @@ export function planGraphRewriteAttempt(
   for (const name of order) {
     for (let t = 0; t < 8; t++) {
       const next = tryRule(g, name, rng);
+      if (next) {
+        g = next;
+        break;
+      }
+    }
+  }
+
+  // Second chance for a Figure-8 Skybridge Crossing after overlookLoop / branches created new adjacent wings
+  if (!g.edges.some(e => e.kind === "skybridge")) {
+    for (let t = 0; t < 4; t++) {
+      const next = tryRule(g, "figureEight", rng);
       if (next) {
         g = next;
         break;

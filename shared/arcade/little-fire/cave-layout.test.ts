@@ -569,4 +569,24 @@ describe("cavern layout", () => {
       }
     }
   });
+
+  it("carves both center-span and perimeter-catwalk Figure-8 skybridges with continuous high decks", () => {
+    let spans = 0, catwalks = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      const cave = buildCave(seed);
+      for (const sb of cave.skybridges) {
+        if (sb.style === "span") spans++;
+        else catwalks++;
+        const over = cave.regions[sb.overRegion];
+        expect(sb.bridgeZ - over.level, `seed ${seed} skybridge clearance`).toBeGreaterThanOrEqual(27);
+        const midKey = caveTileKey(sb.x, sb.y);
+        const midTile = cave.world.decks.get(midKey) ?? cave.world.floor.get(midKey);
+        expect(midTile?.z, `seed ${seed} ${sb.style} midpoint z`).toBe(sb.bridgeZ);
+        const deckCount = sb.tiles.filter(k => cave.world.decks.has(k)).length;
+        expect(deckCount, `seed ${seed} ${sb.style} deck tiles`).toBeGreaterThanOrEqual(12);
+      }
+    }
+    expect(spans).toBeGreaterThan(0);
+    expect(catwalks).toBeGreaterThan(0);
+  });
 });
