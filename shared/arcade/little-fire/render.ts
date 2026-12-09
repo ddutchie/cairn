@@ -933,8 +933,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const r = this;
     return {
       get prints() { return r.prints; },
-      get chestRevealRoom() { return r.chestRevealRoom; },
-      set chestRevealRoom(v) { r.chestRevealRoom = v; },
+      get chestRevealTarget() { return r.chestRevealTarget; },
+      set chestRevealTarget(v) { r.chestRevealTarget = v; },
       get chestRevealStart() { return r.chestRevealStart; },
       set chestRevealStart(v) { r.chestRevealStart = v; },
       get caveCamRoom() { return r.caveCamRoom; },
@@ -1263,7 +1263,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     return this.snapshot();
   }
 
-  private chestRevealRoom: LittleFireSim["caveRoom"];
+  private chestRevealTarget: { x: number; y: number } | null = null;
   private chestRevealStart = 0;
 
   /**

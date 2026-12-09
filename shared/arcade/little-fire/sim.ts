@@ -34,7 +34,10 @@ import { Fog, FOG_SIGHT } from "./fog";
 import { checkSave, cloneSave, hasReachedValhalla, readMasteredClasses, SAVE_VERSION, type LittleFireSave, type SaveKind, type ValhallaRecord } from "./save";
 import { generateStandaloneWorld } from "./standalone-world";
 import { caveSurfaceAt } from "./cave-nav";
-import { ARMOR, WEAPONS, type ArmorId, type EquipmentId, type WeaponId } from "./equipment";
+import {
+  ARMOR, ARMOR_IDS, type GearRoll, isWeapon, readGearRolls, TRAILCOAT_DAY,
+  WEAPONS, WEAPON_IDS, type ArmorId, type EquipmentId, type WeaponId,
+} from "./equipment";
 import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
 import { GLASS_HERO_DAMAGE, inValhalla, OATH_BY_ID, oathMultiplier, oathOffer, type OathId } from "./oaths";
 import {
@@ -42,7 +45,7 @@ import {
   relicStats, type RelicStats, RUNE_AXE, STORMCALLER_JUMPS,
 } from "./relics";
 import { AXE_DAMAGE, AXE_RANGE, AXE_SPEED, BASH_STAGGER, EXPLOSIVE_SPLASH, ROPE_EVERY, skillsFor, skillTier, type Skill, type SkillId } from "./skills";
-import { FOES, foeIgnored, outOfBladeReach } from "./foes";
+import { FOES, FOE_MASS, altitudeOf, foeIgnored, outOfBladeReach } from "./foes";
 import { WARD_EVERY, WARD_RANGE } from "./foes/shaman";
 import { SPIT_SPLASH, SPIT_WINDUP } from "./foes/spitter";
 import type { SimCtx } from "./systems/ctx";
@@ -348,6 +351,7 @@ export interface Enemy {
   burn?: { t: number; dmg: number };
   /** Rope arrows: ticks left pinned in place. */
   pinned?: number;
+  chilled?: number;
 }
 
 /** A spitter's lobbed glob: flies from (x0, y0, z0) to its mark over `life` ticks. */
@@ -413,6 +417,14 @@ export interface Projectile {
   fromWisp?: boolean;
   forged?: boolean;
   pierce?: boolean;
+  bank?: boolean;
+  bankBurst?: boolean;
+  chill?: boolean;
+  longshot?: boolean;
+  legendary?: boolean;
+  volleyHits?: Set<number>;
+  originX?: number;
+  originY?: number;
   piercedFoe?: number;
   /** Class skills (`skills.ts`): a fire arrow, a rope arrow, the Warden's thrown axe. */
   burn?: boolean;
@@ -678,6 +690,11 @@ export class LittleFireSim implements RendererPort {
   private skillShots = 0;
   armor: ArmorId = "clothes";
   hasForgedWeapon = false;
+  gearRolls: Partial<Record<EquipmentId, GearRoll>> = {};
+  gearClaimDay = 0;
+  private legacyArmor: ArmorId[] = [];
+  private caveGearSave: LittleFireSave | null = null;
+  private chargedPatches: { x: number; y: number; z: number; damage: number; life: number; hit: Set<number> }[] = [];
   private keyboardColliders = false;
 
   /** Collision inspection follows the day-label freeze on touch. */
@@ -1187,7 +1204,7 @@ export class LittleFireSim implements RendererPort {
   /** Claim an action touch independently of the finger driving the drag. */
   pressActionButton(x: number, y: number): boolean {
     if (this.state !== "play" || this.showMap || this.showSheet || this.showSettings || this.npcUnlock || this.storyCard || this.oathChoices ||
-      this.npcTrade || this.nomadTrade || this.cozyMode || this.caveChestOpen || !this.isActionButtonHit(x, y)) return false;
+      this.npcTrade || this.nomadTrade || this.cozyMode || this.caveRewardOpen || !this.isActionButtonHit(x, y)) return false;
     this.performAction();
     // The button owns this touch even if the attack is still on cooldown.
     return true;
@@ -1226,19 +1243,56 @@ export class LittleFireSim implements RendererPort {
   }
 
   get ownedEquipment(): EquipmentId[] {
-    const weapons: WeaponId[] = this.hasForgedWeapon ? ["standard", "forge"] : ["standard"];
-    const armor: ArmorId[] = this.nightsSurvived >= 1 ? ["clothes", "trailcoat", "hearthplate"] : ["clothes"];
-    return [...weapons, ...armor];
+    return [
+      ...WEAPON_IDS.filter(id => id === "standard" || (id === "forge" && this.hasForgedWeapon) || this.gearRolls[id]),
+      ...ARMOR_IDS.filter(id => id === "clothes" || (id === "trailcoat" && this.day >= TRAILCOAT_DAY)
+        || this.legacyArmor.includes(id) || this.gearRolls[id]),
+    ];
   }
 
   equipItem(item: EquipmentId): boolean {
     if (this.state !== "play" || !this.ownedEquipment.includes(item) || item === this.weapon || item === this.armor) return false;
-    if (item === "standard" || item === "forge") {
+    if (isWeapon(item)) {
       this.weapon = item;
       if (item === "forge") this.weaponSeen = true;
     } else this.armor = item;
     this.events.push("select");
+    this.persistCaveGear();
     return true;
+  }
+
+  private claimCaveGear(roll?: GearRoll): void {
+    if (roll) {
+      this.gearRolls[roll.id] = roll;
+      this.selectedItem = roll.id;
+      this.gearSlot = isWeapon(roll.id) ? "weapon" : "armor";
+    }
+    this.gearClaimDay = this.day;
+    this.persistCaveGear();
+  }
+
+  /** Save gear against the surface checkpoint so resuming underground never awards another roll. */
+  private persistCaveGear(): void {
+    if (this.caveGearSave) this.pendingSave = {
+      ...this.caveGearSave,
+      gearRolls: Object.values(this.gearRolls),
+      gearClaimDay: this.gearClaimDay,
+      weapon: this.weapon,
+      armor: this.armor,
+      selectedItem: this.selectedItem,
+    };
+  }
+
+  guardFor(armor: ArmorId, roll = this.gearRolls[armor]): number {
+    return ARMOR[armor].guard + ((roll?.power ?? 0) + (roll?.affix === "guard" ? 3 : 0)) / 100;
+  }
+
+  private get legendaryOutfit(): boolean { return this.gearRolls[this.armor]?.rarity === "legendary"; }
+
+  get caveSightBonus(): number { return this.armor === "lamplighter" ? (this.legendaryOutfit ? 5 : 3) : 0; }
+
+  get caveTrapDamageMult(): number {
+    return this.armor === "delver" ? (this.legendaryOutfit ? 0.5 : 0.65) : 1;
   }
 
   sheetLayout() { return this.sheetSystem.sheetLayout(); }
@@ -1303,8 +1357,26 @@ export class LittleFireSim implements RendererPort {
   get hearthShieldUp(): boolean { return this.fireSystem.hearthShieldUp; }
 
   get heroAttackRange(): number {
-    return (HERO_SPECS[this.heroClass].range + WEAPONS[this.heroClass][this.weapon].cleave) * this.relicStats.reach;
+    const weapon = WEAPONS[this.heroClass][this.weapon];
+    const reach = (this.gearRolls[this.weapon]?.affix === "reach" ? 12 : 0)
+      + (this.beaconLit ? 18 : 0);
+    return (HERO_SPECS[this.heroClass].range + (weapon.cleave ?? 0) + (weapon.reach ?? 0) + reach) * this.relicStats.reach;
   }
+
+  private get beaconLit(): boolean {
+    return this.heroClass === "keeper" && this.weapon === "deep" && !this.cave && this.isWarmAt(this.hero.x, this.hero.y);
+  }
+
+  attackDelayFor(weapon: WeaponId): number {
+    return HERO_SPECS[this.heroClass].cooldown + WEAPONS[this.heroClass][weapon].cooldown
+      - (this.gearRolls[weapon]?.affix === "quick" ? 2 : 0);
+  }
+
+  private get weaponCooldownBonus(): number {
+    return this.attackDelayFor(this.weapon) - HERO_SPECS[this.heroClass].cooldown;
+  }
+
+  private get legendaryWeapon(): boolean { return this.gearRolls[this.weapon]?.rarity === "legendary"; }
 
   private unlockForgedWeapon(): boolean {
     if (this.hasForgedWeapon) return false;
@@ -1342,11 +1414,11 @@ export class LittleFireSim implements RendererPort {
     return this.attackDamageFor(this.weapon);
   }
 
-  attackDamageFor(weapon: WeaponId): number {
+  attackDamageFor(weapon: WeaponId, roll = this.gearRolls[weapon]): number {
     const spec = HERO_SPECS[this.heroClass];
     const growth = 1 + (this.heroLevel - 1) * 0.06 + this.upgrades.power * 0.22 + this.boons.meteor * 0.12;
     const glass = this.hasOath("glass-hero") ? GLASS_HERO_DAMAGE : 1;
-    return Math.round(spec.damage * growth * WEAPONS[this.heroClass][weapon].damage * this.relicStats.power * glass);
+    return Math.round(spec.damage * growth * WEAPONS[this.heroClass][weapon].damage * (1 + (roll?.power ?? 0) / 100) * this.relicStats.power * glass);
   }
 
   /** Current scaled tree-chop damage (single source of truth for chopping and HUD/sheet). */
@@ -1360,10 +1432,11 @@ export class LittleFireSim implements RendererPort {
     return this.speedFor(this.armor);
   }
 
-  speedFor(armor: ArmorId): number {
+  speedFor(armor: ArmorId, roll = this.gearRolls[armor]): number {
     let boots = 0;
     for (let tier = 0; tier < this.upgrades.boots; tier++) boots += BOOTS_STRIDE[Math.min(tier, BOOTS_STRIDE.length - 1)];
-    const raw = (1 + boots + this.boons.waystone * WAYSTONE_STRIDE) * ARMOR[armor].speed * this.relicStats.speed;
+    const stride = roll?.affix === "stride" ? 0.04 : 0;
+    const raw = (1 + boots + this.boons.waystone * WAYSTONE_STRIDE) * (ARMOR[armor].speed + stride) * this.relicStats.speed;
     return Math.min(raw, this.cave ? CAVE_SPEED_CAP : HERO_SPEED_CAP);
   }
 
@@ -1442,6 +1515,11 @@ export class LittleFireSim implements RendererPort {
     this.weapon = "standard";
     this.armor = "clothes";
     this.hasForgedWeapon = false;
+    this.gearRolls = {};
+    this.gearClaimDay = 0;
+    this.legacyArmor = [];
+    this.caveGearSave = null;
+    this.chargedPatches = [];
     this.foeSystem.taskCursor = 0;
     this.spawnTimer = 0;
     this.waveBudget = 0;
@@ -1474,7 +1552,8 @@ export class LittleFireSim implements RendererPort {
   private readonly ctx: SimCtx = ((sim: LittleFireSim): SimCtx => ({
     get seed() { return sim.seed; },
     stepHero: (...args) => sim.stepHero(...args),
-    stepProjectiles: (...args) => sim.projectileSystem.stepProjectiles(...args),
+    stepProjectiles: () => sim.stepProjectiles(),
+    gearBurst: (...args) => sim.gearBurst(...args),
     stepEnemies: (...args) => sim.stepEnemies(...args),
     stepEnemyCall: (...args) => sim.soundSystem.stepEnemyCall(...args),
     stepSoundscape: (...args) => sim.soundSystem.stepSoundscape(...args),
@@ -1556,6 +1635,13 @@ export class LittleFireSim implements RendererPort {
     get currentZone() { return sim.currentZone; },
     groundHeight: (...args) => sim.groundHeight(...args),
     get armor() { return sim.armor; },
+    get armorGuard() { return sim.guardFor(sim.armor); },
+    get caveSightBonus() { return sim.caveSightBonus; },
+    get caveTrapDamageMult() { return sim.caveTrapDamageMult; },
+    get gearClaimDay() { return sim.gearClaimDay; },
+    get ownedEquipment() { return sim.ownedEquipment; },
+    get afterlife() { return sim.afterlife; },
+    claimCaveGear: (roll) => sim.claimCaveGear(roll),
     get state() { return sim.state; },
     get nearbyNpc() { return sim.nearbyNpc; },
     get nearbyRimNomad() { return sim.nearbyRimNomad; },
@@ -1674,7 +1760,6 @@ export class LittleFireSim implements RendererPort {
     stepCaveBoss: (...args) => sim.caveMode.stepCaveBoss(...args),
     stepFoeShots: (...args) => sim.projectileSystem.stepFoeShots(...args),
     get taskPool() { return sim.taskPool; },
-    get afterlife() { return sim.afterlife; },
   }))(this);
 
   private readonly penguinSystem = new PenguinSystem(this.ctx);
@@ -1888,6 +1973,11 @@ export class LittleFireSim implements RendererPort {
   caveRewardRects(...args: Parameters<CaveMode["caveRewardRects"]>) { return this.caveMode.caveRewardRects(...args); }
   get cavePathOpen(): CaveMode["cavePathOpen"] { return this.caveMode.cavePathOpen; }
   get caveChestOpen() { return this.caveMode.caveChestOpen; }
+  private get caveRewardOpen(): boolean { return this.caveMode.caveRewardOpen; }
+  get caveGearOpen() { return this.caveMode.caveGearOpen; }
+  get caveGearOffer() { return this.caveMode.gearChoices; }
+  get caveGearZone() { return this.caveMode.gearZone; }
+  get caveGearChest() { return this.cave ? this.caveMode.gearCache : null; }
   /** Fixtures and the bench: allow another cavern visit today. */
   allowCaveVisit(): void { this.caveMode.caveAttempted = false; }
   chooseCaveReward(...args: Parameters<CaveMode["chooseCaveReward"]>) { return this.caveMode.chooseCaveReward(...args); }
@@ -2031,10 +2121,12 @@ export class LittleFireSim implements RendererPort {
   private stepChill(): void {
     const freezing = !this.cave && !this.cozyMode && this.state === "play" && (this.day >= 10 || this.weather === "blizzard");
     if (!freezing || this.isWarmAt(this.hero.x, this.hero.y)) {
-      this.chill = Math.max(0, this.chill - 1 / 90);
+      const recovery = this.armor === "rimeweave" && this.legendaryOutfit ? 1.75 : 1;
+      this.chill = Math.max(0, this.chill - recovery / 90);
       return;
     }
-    this.chill = Math.min(1, this.chill + (this.weather === "blizzard" ? 1 / 480 : 1 / 720));
+    const insulation = this.armor === "rimeweave" ? 0.55 : 1;
+    this.chill = Math.min(1, this.chill + insulation / (this.weather === "blizzard" ? 480 : 720));
   }
 
   /** Local ground snow depth (`0..1`) at `(x, y)` after accounting for warm melt rings around fires and torches. */
@@ -2292,7 +2384,7 @@ export class LittleFireSim implements RendererPort {
     this.events.push(sound);
     this.hero.forgedSwing = forged;
     if (this.heroClass === "keeper") {
-      this.performKeeperAttack({ aimEnemy, nearEnemy, pot, aimX, aimY, tx, ty, ux, uy, range, scaledDamage, forged, cooldown: weapon.cooldown });
+      this.performKeeperAttack({ aimEnemy, nearEnemy, pot, aimX, aimY, tx, ty, ux, uy, range, scaledDamage, forged, cooldown: this.weaponCooldownBonus });
       return true;
     }
 
@@ -2310,21 +2402,29 @@ export class LittleFireSim implements RendererPort {
     weapon: (typeof WEAPONS)[HeroClass][WeaponId];
     nearTree: { tr: TreeNode; d: number } | undefined;
   }): void {
-    this.hero.attackCd += a.weapon.cooldown;
+    this.hero.attackCd += this.weaponCooldownBonus;
     const cleaveR = a.range + 4;
     const bash = this.hasSkill("shield-bash");
     let hitAny = false;
-    for (const e of this.enemies) {
+    const hooking = this.weapon === "cave", maul = this.weapon === "deep";
+    const arc = hooking ? 0.55 : maul ? 0.3 : a.weapon.cleave ? -0.45 : -0.15;
+    const targets = hooking ? [...this.enemies].sort((l, r) =>
+      Math.hypot(l.x - this.hero.x, l.y - this.hero.y) - Math.hypot(r.x - this.hero.x, r.y - this.hero.y)) : this.enemies;
+    for (const e of targets) {
       if (e.hp <= 0 || foeIgnored(e) || outOfBladeReach(e)) continue;
       const ex = e.x - this.hero.x, ey = e.y - this.hero.y;
       const ed = Math.hypot(ex, ey);
       if (ed <= cleaveR) {
         // Wide forward cleave arc (~195°) plus point-blank ring so enemies right on top always connect
         const dot = ed > 0.01 ? (ex * a.ux + ey * a.uy) / ed : 1;
-        if ((ed <= 18 || dot >= (a.weapon.cleave ? -0.45 : -0.15)) && this.hasClearAttackLine(e.x, e.y)) {
-          this.damageEnemy(e, a.scaledDamage, ex / (ed || 1), ey / (ed || 1), true, false);
+        if ((ed <= 18 || dot >= arc) && this.hasClearAttackLine(e.x, e.y)) {
+          const push = maul ? (this.legendaryWeapon ? 3.1 : 2.4) : hooking && !e.isBoss && !e.caveBoss && !e.nest
+            && !FOES[e.kind].flies && FOE_MASS[e.kind] <= 1.5 ? (ed > 18 ? -2.4 : 0) : 1;
+          this.damageEnemy(e, a.scaledDamage, push * ex / (ed || 1), push * ey / (ed || 1), true, false);
+          if (!hitAny && this.legendaryWeapon && !maul && (!hooking || push < 0)) this.gearBurst(e, a.scaledDamage);
           if (bash && e.hp > 0) this.shieldBash(e);
           hitAny = true;
+          if (hooking) break;
         }
       }
     }
@@ -2350,7 +2450,7 @@ export class LittleFireSim implements RendererPort {
     spec: (typeof HERO_SPECS)[HeroClass];
     aimEnemy: Enemy | null;
   }): void {
-    this.hero.attackCd += a.weapon.cooldown;
+    this.hero.attackCd += this.weaponCooldownBonus;
     // Mystic bolts are quickened to land reliably on swooping bats and lunging stalkers.
     const speed = this.heroClass === "range" ? 6.2 : this.heroClass === "magic" ? 5.4 : 4.8;
     const startZ = this.hero.z + 11;
@@ -2361,21 +2461,33 @@ export class LittleFireSim implements RendererPort {
     if (!this.hasClearAttackLine(startX, startY)) return;
     const ranger = this.heroClass === "range";
     const rope = ranger && this.hasSkill("rope-arrows") && ++this.skillShots % ROPE_EVERY === 0;
-    this.projectiles.push({
-      id: this.nextId++,
-      cls: this.heroClass,
-      x: startX, y: startY, z: startZ,
-      vx: a.ux * speed, vy: a.uy * speed, vz,
-      damage: a.scaledDamage,
-      splash: this.heroClass === "magic" ? 34 + this.upgrades.power * 5 + a.weapon.splash
-        : ranger && this.hasSkill("explosive-tips") ? EXPLOSIVE_SPLASH * BLAST_SPLASH[this.relicLevel("blast-powder")] : 0,
-      forged: a.forged,
-      pierce: a.weapon.pierce,
-      burn: ranger && this.hasSkill("fire-arrows") ? true : undefined,
-      rope: rope || undefined,
-      life: Math.ceil(a.range / speed) + 8,
-      color: a.spec.accent,
-    });
+    const volley = ranger && this.weapon === "cave" ? new Set<number>() : undefined;
+    for (const angle of volley ? [0.22, -0.22, 0] : [0]) {
+      const vx = (a.ux * Math.cos(angle) - a.uy * Math.sin(angle)) * speed;
+      const vy = (a.uy * Math.cos(angle) + a.ux * Math.sin(angle)) * speed;
+      this.projectiles.push({
+        id: this.nextId++,
+        cls: this.heroClass,
+        x: startX, y: startY, z: startZ,
+        vx, vy, vz,
+        volleyHits: volley,
+        longshot: ranger && this.weapon === "deep",
+        originX: this.hero.x, originY: this.hero.y,
+        chill: !ranger && this.weapon === "cave",
+        bank: !ranger && this.weapon === "deep",
+        bankBurst: !ranger && this.weapon === "deep" && this.legendaryWeapon,
+        legendary: this.legendaryWeapon && angle === 0 && (ranger || this.weapon !== "deep"),
+        damage: a.scaledDamage,
+        splash: this.heroClass === "magic" ? 34 + this.upgrades.power * 5 + (a.weapon.splash ?? 0)
+          : ranger && this.hasSkill("explosive-tips") ? EXPLOSIVE_SPLASH * BLAST_SPLASH[this.relicLevel("blast-powder")] : 0,
+        forged: a.forged,
+        pierce: a.weapon.pierce,
+        burn: ranger && this.hasSkill("fire-arrows") ? true : undefined,
+        rope: (rope && angle === 0) || undefined,
+        life: Math.ceil(a.range / speed) + 8,
+        color: a.weapon.color ?? a.spec.accent,
+      });
+    }
     if (this.heroClass === "magic") {
       this.particleSystem.spawnBurst(this.hero.x + a.ux * 12, this.hero.y + a.uy * 12, this.hero.z + 10, a.forged ? "#ffad58" : "#2ee6c8", 12);
     }
@@ -2401,14 +2513,14 @@ export class LittleFireSim implements RendererPort {
     const dx = e.x - h.x, dy = e.y - h.y, dist = Math.hypot(dx, dy) || 1;
     const ux = dx / dist, uy = dy / dist;
     h.yaw = Math.atan2(dx, dy);
-    h.attackCd += WEAPONS.melee[this.weapon].cooldown;
+    h.attackCd += this.weaponCooldownBonus;
     const startZ = h.z + 11;
     const vz = clamp((e.z + (FOES[e.kind].flies ? 5 : 8) - startZ) / Math.max(4, dist / AXE_SPEED), -2.2, 2.2);
     this.projectiles.push({
       id: this.nextId++, cls: "melee",
       x: h.x + ux * 8, y: h.y + uy * 8, z: startZ, vx: ux * AXE_SPEED, vy: uy * AXE_SPEED, vz,
       damage: Math.round(this.heroAttackDamage * AXE_DAMAGE * RUNE_AXE[this.relicLevel("rune-axe")]), splash: 0,
-      life: Math.ceil(AXE_RANGE / AXE_SPEED) + 6, color: "#d8dde6", axe: true,
+      life: Math.ceil(AXE_RANGE / AXE_SPEED) + 6, color: "#d8dde6", axe: true, legendary: this.legendaryWeapon,
     });
     this.events.push("fire-blade");
   }
@@ -2424,12 +2536,19 @@ export class LittleFireSim implements RendererPort {
     range: number; scaledDamage: number; forged: boolean; cooldown: number;
   }): void {
     this.hero.attackCd += a.cooldown;
-    const target = a.aimEnemy ?? (a.nearEnemy && a.nearEnemy.d <= a.range && this.hasClearAttackLine(a.nearEnemy.e.x, a.nearEnemy.e.y) ? a.nearEnemy.e : null);
+    const aimed = a.aimEnemy && Math.hypot(a.aimEnemy.x - this.hero.x, a.aimEnemy.y - this.hero.y) <= a.range ? a.aimEnemy : null;
+    const target = aimed ?? (a.nearEnemy && a.nearEnemy.d <= a.range && this.hasClearAttackLine(a.nearEnemy.e.x, a.nearEnemy.e.y) ? a.nearEnemy.e : null);
     const hit = new Set<number>();
     const extraChains = STORMCALLER_JUMPS[this.relicLevel("stormcaller-coil")];
     const chains = (this.hasSkill("skyfire") ? 2 : 0) + extraChains;
     if (target) {
+      if (this.weapon === "cave") {
+        const z = this.surfaceZ(target.x, target.y, target.z - (altitudeOf(target) ?? 0));
+        this.chargeGround(target.x, target.y, z, a.scaledDamage, hit);
+      }
       this.smiteWithSkyBolt(target, a.scaledDamage, chains, hit);
+      if (this.legendaryWeapon && this.weapon !== "cave" && this.weapon !== "deep") this.gearBurst(target, a.scaledDamage);
+      if (this.beaconLit && target.hp > 0) this.smiteWithSkyBolt(target, Math.round(a.scaledDamage * (this.legendaryWeapon ? 0.64 : 0.43)), 0, hit);
       if (a.forged) {
         // Sunbreaker: twin sky bolt + wider solar shockwave ring
         const second = this.enemies
@@ -2470,9 +2589,44 @@ export class LittleFireSim implements RendererPort {
       this.caveMode.breakCavePot(hitPot as NonNullable<typeof this.caveRoom>["pots"][number]);
     } else {
       // Strike the ground ahead with a golden spark even when swinging into open air.
-      const sx = this.hero.x + a.ux * 42, sy = this.hero.y + a.uy * 42, sz = this.surfaceZ(sx, sy);
+      const sx = this.hero.x + a.ux * 42, sy = this.hero.y + a.uy * 42, sz = this.surfaceZ(sx, sy, this.hero.z);
       this.skyBolts.push({ x0: sx, y0: sy, z0: sz + 88, x1: sx, y1: sy, z1: sz + 4, life: 12, maxLife: 12, color: "#ffe066", seed: this.nextId++ });
       this.particleSystem.spawnBurst(sx, sy, sz + 6, "#ffe066", 8);
+      if (this.weapon === "cave" && this.hasClearAttackLine(sx, sy)) this.chargeGround(sx, sy, sz, a.scaledDamage, hit);
+    }
+  }
+
+  private chargeGround(x: number, y: number, z: number, damage: number, hit: Set<number>): void {
+    const life = this.legendaryWeapon ? 144 : 90;
+    this.chargedPatches.push({ x, y, z, damage: Math.max(1, Math.round(damage * 0.55)), life, hit });
+    this.shockwaves.push({ x, y, z: z + 2, r: 32, maxR: 32, life, maxLife: life, color: "#79e6e1" });
+  }
+
+  private stepProjectiles(): void {
+    this.projectileSystem.stepProjectiles();
+    for (let i = this.chargedPatches.length - 1; i >= 0; i--) {
+      const patch = this.chargedPatches[i];
+      if (--patch.life <= 0) {
+        this.chargedPatches.splice(i, 1);
+        continue;
+      }
+      for (const e of this.enemies) {
+        if (e.hp <= 0 || foeIgnored(e) || patch.hit.has(e.id) || Math.abs(e.z - patch.z) > 9
+          || Math.hypot(e.x - patch.x, e.y - patch.y) > 32
+          || !this.caveMode.caveLineIsClear(patch.x, patch.y, e.x, e.y)) continue;
+        patch.hit.add(e.id);
+        this.smiteWithSkyBolt(e, patch.damage, 0, patch.hit);
+      }
+    }
+  }
+
+  private gearBurst(target: Enemy, damage: number, excluded?: ReadonlySet<number>): void {
+    this.shockwaves.push({ x: target.x, y: target.y, z: target.z + 4, r: 5, maxR: 30, life: 14, maxLife: 14, color: "#ffbe62" });
+    for (const e of this.enemies) {
+      if (e === target || e.hp <= 0 || foeIgnored(e) || excluded?.has(e.id) || Math.abs(e.z - target.z) > 16
+        || Math.hypot(e.x - target.x, e.y - target.y) > 30
+        || !this.caveMode.caveLineIsClear(target.x, target.y, e.x, e.y)) continue;
+      this.damageEnemy(e, Math.max(1, Math.round(damage * 0.29)), 0, 0);
     }
   }
 
@@ -2667,7 +2821,7 @@ export class LittleFireSim implements RendererPort {
   }
 
   private onCaveDown(x: number, y: number): void {
-    if (this.caveChestOpen) {
+    if (this.caveRewardOpen) {
       const index = this.caveRewardRects().findIndex(rect => inRect(rect, x, y));
       this.chooseCaveReward(index);
     } else if (inRect(this.mapButtonRect(), x, y)) {
@@ -2779,7 +2933,7 @@ export class LittleFireSim implements RendererPort {
       this.caveMode.caveMapDrag = null;
       return;
     }
-    if (this.state === "play" && this.dragOrigin && !this.dragMoved && !this.dismissingTrade && !this.caveChestOpen) {
+    if (this.state === "play" && this.dragOrigin && !this.dragMoved && !this.dismissingTrade && !this.caveRewardOpen) {
       const w = this.raycast?.(this.dragOrigin.x, this.dragOrigin.y) ?? null;
       if (!w) {
         // In a cave, raycast returning null means the tap hit off-floor solid rock — ignore it so
@@ -2859,7 +3013,7 @@ export class LittleFireSim implements RendererPort {
     return Boolean(
       this.showSettings || this.showSheet || this.showMap ||
       this.storyCard || this.oathChoices || this.npcUnlock ||
-      this.npcTrade || this.nomadTrade || this.caveChestOpen,
+      this.npcTrade || this.nomadTrade || this.caveRewardOpen,
     );
   }
 
@@ -3139,7 +3293,7 @@ export class LittleFireSim implements RendererPort {
 
   /** Handles cave-mode keys; returns true only when a movement key should fall through to `keys`. */
   private onCaveKey(code: string, isDown: boolean, moveKey: boolean): boolean {
-    if (this.caveChestOpen) {
+    if (this.caveRewardOpen) {
       // The press that opened the chest (or an attack held through it) must come up before A / Space takes a card.
       if (!isDown) { this.caveRewardArmed = true; return false; }
       const n = this.caveRewardRects().length;
@@ -3157,9 +3311,9 @@ export class LittleFireSim implements RendererPort {
         this.chooseCaveReward(index);
       } else {
         const digit = ["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(code);
-        if (digit >= 0 || (code === "Escape" && this.pendingRelic)) {
+        if (digit >= 0 || (code === "Escape" && (this.pendingRelic || this.caveGearOpen))) {
           this.caveRewardFocus = 0;
-          this.chooseCaveReward(code === "Escape" ? MAX_RELICS : digit);
+          this.chooseCaveReward(code === "Escape" ? n - 1 : digit);
         }
       }
       return false;
@@ -3528,6 +3682,9 @@ export class LittleFireSim implements RendererPort {
       armor: this.armor,
       selectedItem: this.selectedItem,
       hasForgedWeapon: this.hasForgedWeapon,
+      gearRolls: Object.values(this.gearRolls),
+      gearClaimDay: this.gearClaimDay,
+      legacyArmor: this.legacyArmor,
       taskCursor: this.foeSystem.taskCursor,
       wispCd: this.wandererSystem.wispCd,
       lastEdgeKind: this.rimSystem.lastEdgeKind,
@@ -3581,6 +3738,13 @@ export class LittleFireSim implements RendererPort {
     this.relics = save.relics
       ? save.relics.filter(r => r.id in RELIC_BY_ID).slice(0, MAX_RELICS)
       : relicFromLegacyReward(save.caveReward);
+    this.gearRolls = readGearRolls(save.gearRolls);
+    this.gearClaimDay = typeof save.gearClaimDay === "number" && Number.isInteger(save.gearClaimDay)
+      ? Math.min(save.day, Math.max(0, save.gearClaimDay)) : 0;
+    this.legacyArmor = save.legacyArmor?.filter(id => ARMOR_IDS.includes(id))
+      ?? (save.gearRolls === undefined && save.nightsSurvived >= 1 ? ["trailcoat", "hearthplate"] : []);
+    if (!WEAPON_IDS.includes(this.weapon) || !this.ownedEquipment.includes(this.weapon)) this.weapon = "standard";
+    if (!ARMOR_IDS.includes(this.armor) || !this.ownedEquipment.includes(this.armor)) this.armor = "clothes";
     Object.assign(this.hero, save.hero);
     // A resumed run has seen its skills and forged weapon.
     this.skillsSeen = skillTier(save.day);
@@ -3631,7 +3795,7 @@ export class LittleFireSim implements RendererPort {
     // A story card still counts down its hold while frozen, so it can close; the world stays paused under it.
     if (this.frozen && !this.npcUnlock && !this.storyCard && !this.cave) return;
     this.t++;
-    if (!this.caveChestOpen) { this.caveRewardOpenedT = -1; this.caveRewardArmed = false; }
+    if (!this.caveRewardOpen) { this.caveRewardOpenedT = -1; this.caveRewardArmed = false; }
     else if (this.caveRewardOpenedT < 0) this.caveRewardOpenedT = this.t;
     else if (this.t - this.caveRewardOpenedT > 24) this.caveRewardArmed = true;
     if (this.bannerTimer > 0) this.bannerTimer--;
@@ -3701,7 +3865,7 @@ export class LittleFireSim implements RendererPort {
     this.wandererSystem.stepNpcsAndWisps();
     this.penguinSystem.step();
     this.woodlandSystem.stepTreesAndDrops();
-    this.projectileSystem.stepProjectiles();
+    this.stepProjectiles();
     this.stepEnemies();
     this.soundSystem.stepEnemyCall();
     this.soundSystem.stepSoundscape();
@@ -3736,10 +3900,15 @@ export class LittleFireSim implements RendererPort {
    * the RNG are blanked, and the returned function puts them all back.
    */
   private suspendSurface(seed: number): () => void {
+    this.caveGearSave = this.snapshotRun("day");
+    const surfacePatches = this.chargedPatches;
+    this.chargedPatches = [];
     const surfaceHero = { ...this.hero };
     const { enemies, projectiles, foeShots, particles, pops, shockwaves, scorches, skyBolts, drops, deaths, trees, rand } = this;
     const { t, animT, nextId, hitstop, shake, flash, furthestDist, killShotAt } = this;
     const restore = () => {
+      this.caveGearSave = null;
+      this.chargedPatches = surfacePatches;
       Object.assign(this, { t, animT, nextId, hitstop, shake, flash, furthestDist, killShotAt });
       Object.assign(this, { enemies, projectiles, foeShots, particles, pops, shockwaves, scorches, skyBolts, drops, deaths, trees, rand });
       const hp = this.hero.hp, maxHp = this.hero.maxHp;
@@ -3840,7 +4009,8 @@ export class LittleFireSim implements RendererPort {
     const l = Math.hypot(mx, my) || 1;
     if (l > 1) { mx /= l; my /= l; }
     const chillSlow = this.cave ? 1 : 1 - this.chill * 0.22;
-    const spd = spec.speed * this.heroSpeedMult * chillSlow * (this.isDirtPath(h.x, h.y) ? 1.12 : 1);
+    const roadBonus = this.armor === "trailcoat" && this.legendaryOutfit ? 1.2 : 1.12;
+    const spd = spec.speed * this.heroSpeedMult * chillSlow * (this.isDirtPath(h.x, h.y) ? roadBonus : 1);
     const nx = this.cave ? h.x + mx * spd : clamp(h.x + mx * spd, -WORLD_R, WORLD_R);
     const ny = this.cave ? h.y + my * spd : clamp(h.y + my * spd, -WORLD_R, WORLD_R);
     if (!this.trySlideHero(nx, ny, dragging && !this.cave)) this.moveTarget = null;
@@ -3973,7 +4143,11 @@ export class LittleFireSim implements RendererPort {
   private isEnemyBlocked(x: number, y: number, climber = false, z?: number): boolean {
     return this.foeSystem.isEnemyBlocked(x, y, climber, z);
   }
-  private knockHeroDown(x: number, y: number): void { this.foeSystem.knockHeroDown(x, y); }
+  private knockHeroDown(x: number, y: number): void {
+    const quickRecovery = (this.cave && this.armor === "delver") || (this.armor === "hearthplate" && this.legendaryOutfit);
+    const duration = quickRecovery ? 30 : 45;
+    this.foeSystem.knockHeroDown(x, y, duration);
+  }
   private stepEnemies(): void { this.foeSystem.stepEnemies(); }
   /** A foe's blow lands on the hero. True when it ends the run. */
   private strikeHero(damage: number, shake = 2.5): boolean { return this.foeSystem.strikeHero(damage, shake); }

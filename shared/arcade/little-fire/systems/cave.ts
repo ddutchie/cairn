@@ -15,6 +15,7 @@ import { CAVE_STEP } from "../cave-relief";
 import { CAVE_DRIP_LAND_TICK, caveDripCycle, nearbyCaveScenery } from "../cave-scenery";
 import { type CaveTrap, stepCaveTraps, TRAP_DAMAGE, type TrapWalker } from "../cave-traps";
 import { type BatBrain, FOES, type TitanBrain } from "../foes";
+import { gearBase, gearOffer, type GearRoll, RARITY_COLOR, RIMEWEAVE_DAY } from "../equipment";
 import type { Enemy } from "../sim";
 import {
   CAVE_BOSS_DAMAGE, CAVE_BOSS_DAMAGE_PER_DAY, CAVE_BOSS_DAZE, CAVE_BOSS_HP, CAVE_BOSS_HP_PER_DAY, CAVE_DEPTH_GROWTH,
@@ -66,7 +67,7 @@ export type CaveCtx = Pick<SimCtx,
   | "riverHalfWidth" | "seed" | "shake" | "shockwaves" | "showMap" | "showSheet" | "soundAt" | "spawnBoss" | "spawnWaveEnemy"
   | "state" | "stepEnemies" | "stepEnemyCall" | "stepHero" | "stepParticles" | "stepProjectiles" | "stepSkyBolts"
   | "stepSoundscape" | "stepWarnings" | "surfaceZ" | "suspendSurface" | "syncUpgradeStats" | "t" | "trees" | "relics"
-  | "startCutaway">;
+  | "startCutaway" | "afterlife" | "caveTrapDamageMult" | "caveSightBonus" | "gearClaimDay" | "claimCaveGear" | "ownedEquipment">;
 
 export class CaveMode {
   constructor(private readonly ctx: CaveCtx) {}
@@ -75,6 +76,13 @@ export class CaveMode {
 
   /** The chest's relics this visit (`relics.ts`), drawn on entering. */
   chestOffer: RelicId[] = [];
+  gearChoices: GearRoll[] = [];
+  gearCache: CaveSideZone | null = null;
+  private gearSoundPlayed = false;
+
+  get gearZone(): CaveSideZone | null {
+    return this.cave && this.ctx.gearClaimDay !== this.ctx.day ? this.gearCache : null;
+  }
   /** A relic taken with three carried: waiting for the one to give up. */
   pendingRelic: RelicId | null = null;
 
@@ -92,6 +100,7 @@ export class CaveMode {
   private caveRouteTiles = new Map<number, string>();
 
   private caveSightKey = -1;
+  private caveSightRadius = CAVE_SIGHT_TILES;
 
   /** How far the cave map is dragged north/east of the hero, in screen pixels. */
   caveMapPan = 0;
@@ -291,7 +300,7 @@ export class CaveMode {
   /** One tick underground, in place of the surface's. */
   stepCave(): void {
     if (!this.cave) return;
-    if (this.caveChestOpen) {
+    if (this.caveRewardOpen) {
       this.soundCaveChest();
       return;
     }
@@ -390,7 +399,7 @@ export class CaveMode {
         this.ctx.banner("KEY CLAIMED · SEALED GATE UNLOCKED", "#ffd36b");
       }
     }
-    if (this.caveChestOpen) this.soundCaveChest();
+    if (this.caveRewardOpen) this.soundCaveChest();
     if (this.cavePathOpen && this.cave.index < this.cave.regions.length - 1 && this.lastGateSound !== this.cave.index) {
       const region = this.cave.regions[this.cave.index];
       const gate = this.cave.gates.find(g => g.regionIndex === this.cave!.index);
@@ -638,6 +647,23 @@ export class CaveMode {
     this.lastGateSound = -1;
     this.chestSoundPlayed = false;
     this.cave = { ...buildCave(this.caveSeed, quadrant), index: 0, cleared: false };
+    const owned = this.ctx.ownedEquipment;
+    const wings = this.cave.sideZones.filter(zone => zone.kind === "side_wing");
+    const coldShrine = this.ctx.day >= RIMEWEAVE_DAY && !owned.includes("rimeweave");
+    const preferred = wings.filter(zone => zone.reward === (coldShrine ? "shrine" : "cache"));
+    const candidates = preferred.length ? preferred : wings;
+    const cacheRand = mulberry32(this.caveSeed ^ 0x47454152);
+    const fallback = this.cave.regions.findIndex(region => region.role === "sanctuary");
+    const regionIndex = fallback >= 0 ? fallback : 0;
+    const region = this.cave.regions[regionIndex];
+    this.gearCache = candidates[Math.floor(cacheRand() * candidates.length)] ?? {
+      id: `gear-${regionIndex}`, kind: "side_wing", regionIndex, x: region.x, y: region.origin,
+      z: region.level, radius: 28, claimed: false,
+    };
+    this.gearCache = this.placeGearCache(this.gearCache);
+    this.gearChoices = gearOffer(this.caveSeed ^ Math.imul(this.gearCache.regionIndex + 1, 0x27d4eb2d),
+      this.ctx.day, this.ctx.afterlife, owned.includes("hearthplate"), owned.includes("rimeweave"));
+    this.gearSoundPlayed = false;
     this.visitedRegions.clear();
     this.clearedRegions.clear();
     this.collectedKeys.clear();
@@ -665,6 +691,24 @@ export class CaveMode {
     return true;
   }
 
+  /** Give the chest a clear tile on the wing's active floor. */
+  private placeGearCache(zone: CaveSideZone): CaveSideZone {
+    const cave = this.cave!;
+    const region = cave.regions[zone.regionIndex];
+    let tile: { x: number; y: number; z: number } | undefined;
+    let best = Infinity;
+    for (const cell of cave.world.floor.values()) {
+      const x = cell.x + CAVE_TILE / 2, y = cell.y + CAVE_TILE / 2;
+      if (Math.abs(x - region.x) >= region.width - 14 || Math.abs(y - region.origin) >= region.depth - 18
+        || !onRegionStory(region, cell.z)) continue;
+      const distance = Math.hypot(x - zone.x, y - zone.y);
+      if (distance >= best || cave.blocked.has(caveTileKey(x, y))) continue;
+      best = distance;
+      tile = { x, y, z: cell.z };
+    }
+    return tile ? { ...zone, ...tile } : zone;
+  }
+
   /** Opens or closes the cave map. The sim holds still while it is open, as on the surface. */
   toggleCaveMap(): void {
     this.ctx.showMap = !this.ctx.showMap;
@@ -686,11 +730,13 @@ export class CaveMode {
     const floor = this.cave!.world.floor;
     const column = Math.floor(this.ctx.hero.x / CAVE_TILE), row = Math.floor(this.ctx.hero.y / CAVE_TILE);
     const here = caveCellKey(column, row);
-    if (here === this.caveSightKey) return;
+    const sight = CAVE_SIGHT_TILES + this.ctx.caveSightBonus;
+    if (here === this.caveSightKey && sight === this.caveSightRadius) return;
     this.caveSightKey = here;
-    for (let dr = -CAVE_SIGHT_TILES; dr <= CAVE_SIGHT_TILES; dr++) {
-      for (let dc = -CAVE_SIGHT_TILES; dc <= CAVE_SIGHT_TILES; dc++) {
-        if (dc * dc + dr * dr > CAVE_SIGHT_TILES * CAVE_SIGHT_TILES) continue;
+    this.caveSightRadius = sight;
+    for (let dr = -sight; dr <= sight; dr++) {
+      for (let dc = -sight; dc <= sight; dc++) {
+        if (dc * dc + dr * dr > sight * sight) continue;
         const key = caveCellKey(column + dc, row + dr);
         if (!floor.has(key)) continue;
         this.caveSeen.add(key);
@@ -996,9 +1042,11 @@ export class CaveMode {
   /** The chest's cards: its relics, or, while one waits, the relics carried and a fourth to leave it. */
   caveRewardRects() {
     const { bottom } = hudFrame(this.ctx.hud, this.ctx.W, this.ctx.H);
-    const w = Math.min(164, bottom.rx - bottom.lx - 16);
-    const n = this.pendingRelic ? MAX_RELICS + 1 : this.chestOffer.length;
-    return Array.from({ length: n }, (_, i) => ({ x: bottom.cx - w / 2, y: bottom.y - 29 - (n - 1) * 27 + i * 27, w, h: 23 }));
+    const w = Math.min(this.caveGearOpen ? 198 : 164, bottom.rx - bottom.lx - 16);
+    const n = this.caveGearOpen ? this.gearChoices.length + 1 : this.pendingRelic ? MAX_RELICS + 1 : this.chestOffer.length;
+    const h = this.caveGearOpen ? 38 : 23;
+    const gap = this.caveGearOpen ? 18 : 6;
+    return Array.from({ length: n }, (_, i) => ({ x: bottom.cx - w / 2, y: bottom.y - h - gap - (n - 1 - i) * (h + 4), w, h }));
   }
 
   get cavePathOpen(): boolean {
@@ -1009,6 +1057,14 @@ export class CaveMode {
     return !ward || ward.lit;
   }
 
+  get caveGearOpen(): boolean {
+    const cache = this.gearZone, hero = this.ctx.hero;
+    return !!cache && this.cave?.index === cache.regionIndex && this.cave.cleared
+      && Math.hypot(hero.x - cache.x, hero.y - cache.y) <= 48 && Math.abs(hero.z - cache.z) <= 15;
+  }
+
+  get caveRewardOpen(): boolean { return this.caveGearOpen || this.caveChestOpen; }
+
   get caveChestOpen(): boolean {
     const cave = this.cave;
     return !!cave?.cleared && cave.index === cave.regions.length - 1
@@ -1016,6 +1072,11 @@ export class CaveMode {
   }
 
   private soundCaveChest(): void {
+    if (this.caveGearOpen && this.gearZone) {
+      if (!this.gearSoundPlayed) this.ctx.soundAt("world-chest", this.gearZone);
+      this.gearSoundPlayed = true;
+      return;
+    }
     if (!this.cave || this.chestSoundPlayed) return;
     this.chestSoundPlayed = true;
     this.ctx.soundAt("world-chest", this.cave.chest);
@@ -1027,7 +1088,20 @@ export class CaveMode {
    * three to give up for it, and a fourth that leaves the new one in the chest.
    */
   chooseCaveReward(index: number): boolean {
-    if (this.ctx.state !== "play" || !this.caveChestOpen) return false;
+    if (this.ctx.state !== "play" || !this.caveRewardOpen) return false;
+    if (this.caveGearOpen) {
+      if (!Number.isInteger(index) || index < 0 || index > this.gearChoices.length) return false;
+      const roll = this.gearChoices[index];
+      this.ctx.claimCaveGear(roll);
+      this.ctx.cancel();
+      this.ctx.moveTarget = null;
+      this.ctx.keys.clear();
+      if (roll) {
+        this.ctx.events.push("boon", "sting-relic");
+        this.ctx.banner(`FOUND ${gearBase(this.ctx.heroClass, roll.id).name.toUpperCase()} · ${roll.rarity.toUpperCase()}`, RARITY_COLOR[roll.rarity]);
+      }
+      return true;
+    }
     let id: RelicId, taken: OwnedRelic[] | null;
     if (this.pendingRelic) {
       if (index < 0 || index > MAX_RELICS) return false;
@@ -1324,7 +1398,7 @@ export class CaveMode {
     }
     const hero = this.ctx.hero;
     if (this.ctx.state !== "play" || hero.hurtTimer > 0) return;
-    const taken = this.ctx.damageToHero(damage.hero, 1);
+    const taken = this.ctx.damageToHero(damage.hero, this.ctx.caveTrapDamageMult);
     hero.hp = Math.max(0, hero.hp - taken);
     hero.hurtTimer = 18;
     this.ctx.events.push("hero-hurt");

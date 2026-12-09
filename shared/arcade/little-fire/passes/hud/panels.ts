@@ -8,6 +8,7 @@ import { INK, PixelPainter } from "../../../pixel/painter";
 import { HERO_SPECS, type HeroClass } from "../../models";
 import type { LittleFireSim } from "../../sim";
 import type { FrameCtx } from "../frame";
+import { drawMasteryCrown } from "./gear-icons";
 
 export { drawMap } from "./map-panel";
 export { drawCharacterSheet } from "./sheet-panel";
@@ -87,22 +88,6 @@ export function drawCharacterFrame(
 }
 
 
-/** A small golden laurel wreath framing a mastered class's emblem on the title screen. */
-function drawMasteryWreath(f: PanelsFrame, ix: number, iy: number): void {
-  // Left & right curved golden laurel branches hugging the emblem disc (radius ~11).
-  const leaves: ReadonlyArray<readonly [number, number, string]> = [
-    [-10, -4, "#ffe066"], [-11, -1, "#d99e26"], [-10, 2, "#ffe066"], [-9, 5, "#d99e26"], [-6, 8, "#ffe066"], [-3, 9, "#d99e26"],
-    [-8, -6, "#fff2a0"], [-12, 1, "#fff2a0"], [-8, 7, "#fff2a0"],
-    [10, -4, "#ffe066"], [11, -1, "#d99e26"], [10, 2, "#ffe066"], [9, 5, "#d99e26"], [6, 8, "#ffe066"], [3, 9, "#d99e26"],
-    [8, -6, "#fff2a0"], [12, 1, "#fff2a0"], [8, 7, "#fff2a0"],
-  ];
-  for (const [dx, dy, color] of leaves) {
-    f.px(ix + dx, iy + dy, color, 2);
-  }
-  // Small tied gold knot at the base of the wreath.
-  f.rect(ix - 2, iy + 9, 4, 2, "#fff2a0");
-}
-
 /** A class's emblem in a disc of its cloak colour: the bow, the staff, the axe, or the keeper's sun. */
 function drawClassEmblem(f: PanelsFrame, cls: HeroClass, ix: number, iy: number): void {
   const spec = HERO_SPECS[cls];
@@ -154,14 +139,13 @@ export function drawTitle(f: PanelsFrame): void {
     });
 
     // The class's name, its emblem and what it is good at: the card says each once.
-    f.textC(spec.name, c.x + c.w / 2, c.y + 6, sel ? spec.accent : "#ffffff");
-
-    const ix = c.x + c.w / 2, iy = c.y + 22;
-    drawClassEmblem(f, c.id, ix, iy);
-    if (mastered) drawMasteryWreath(f, ix, iy);
+    const classCenter = c.x + c.w / 2;
+    f.textC(spec.name, classCenter, c.y + 6, sel ? spec.accent : "#ffffff");
+    drawClassEmblem(f, c.id, classCenter, c.y + 22);
+    if (mastered) drawMasteryCrown(f, classCenter, c.y + 1);
 
     const stat = c.id === "range" ? "LONG RANGE" : c.id === "magic" ? "AOE MAGIC" : c.id === "keeper" ? "SKY BOLTS" : "FAST CHOP";
-    f.textC(stat, c.x + c.w / 2, c.y + 35, sel ? spec.accent : "#8b98bc");
+    f.textC(stat, classCenter, c.y + 35, sel ? spec.accent : "#8b98bc");
   }
 
   const sb = s.startButtonRect();

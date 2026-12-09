@@ -12,7 +12,7 @@
 import type { OathId } from "./oaths";
 import type { OwnedRelic } from "./relics";
 import type { ArcadeProject } from "../pixel/arcade-data";
-import type { EquipmentId, ArmorId, WeaponId } from "./equipment";
+import type { EquipmentId, ArmorId, GearRoll, WeaponId } from "./equipment";
 import type { HeroClass } from "./models";
 import type { EdgeEventKind, LittleFireSim, RimNomad, TorchWard, WoodDrop, EdgeEvent, WeatherKind } from "./sim";
 import type { Penguin } from "./systems/penguins";
@@ -105,6 +105,10 @@ export interface LittleFireSave {
   armor: ArmorId;
   selectedItem: EquipmentId;
   hasForgedWeapon: boolean;
+  gearRolls?: GearRoll[];
+  gearClaimDay?: number;
+  /** Outfits unlocked by the first dawn in saves that predate cave loot. */
+  legacyArmor?: ArmorId[];
   taskCursor: number;
   wispCd: number;
   lastEdgeKind: EdgeEventKind | null;

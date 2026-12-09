@@ -9,6 +9,7 @@
  * The bot fights well and never panics, so read the numbers as a floor on how
  * easy a cavern is: if the bot reaches the boss near full health, a player will too.
  */
+import { HEARTHPLATE_DAY, TRAILCOAT_DAY } from "../../shared/arcade/little-fire/equipment";
 import { DEMO_ARCADE_PROJECTS } from "@cairn/shared/arcade/pixel/arcade-data";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import { caveBotStep } from "@cairn/shared/arcade/little-fire/autopilot";
@@ -61,7 +62,7 @@ function equip(sim: LittleFireSim, day: number, tier: Tier, world: number): void
   sim.nightsSurvived = day - 1;
   const crafts = tier === "lean" ? 0 : tier === "par" ? Math.floor(day / 3) : Math.floor(day / 2) + 1;
   for (const npc of sim.npcs) npc.level = Math.min(npc.maxLevel, crafts);
-  if (tier !== "lean" && day >= 2) sim.armor = tier === "strong" && day >= 3 ? "hearthplate" : "trailcoat";
+  if (tier !== "lean" && day >= TRAILCOAT_DAY) sim.armor = tier === "strong" && day >= HEARTHPLATE_DAY ? "hearthplate" : "trailcoat";
   if ((tier === "par" && day >= 4) || (tier === "strong" && day >= 3)) {
     sim.hasForgedWeapon = true;
     sim.weapon = "forge";
@@ -103,6 +104,7 @@ function runCave(cls: HeroClass, day: number, tier: Tier, world: number): RunRep
       result = "fell";
       break;
     }
+    if (sim.caveGearOpen) { sim.chooseCaveReward(sim.caveGearOffer.length); continue; }
     if (sim.caveChestOpen) {
       result = "cleared";
       break;

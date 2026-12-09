@@ -2,6 +2,7 @@
  * The hero: walk and swing poses, the forged weapon's swing, and the knockdown
  * pose and its stars (the cave and overlay passes share those).
  */
+import { isWeapon } from "../equipment";
 import { clamp } from "../../pixel/kinds";
 import type { Cam3D } from "../../pixel/raster3d";
 import { drawMovingRig, humanoidPose, idleLayer, posePart, type RigKit, type RigPose } from "../../pixel/rig";
@@ -34,8 +35,9 @@ export function evaluateHero(f: HeroPoseFrame): HeroLookNow {
   const lungeX = h.swingTimer > 0 ? Math.sin(h.yaw) * 3.5 : 0;
   const lungeY = h.swingTimer > 0 ? Math.cos(h.yaw) * 3.5 : 0;
   const preview = s.gearPreview;
-  const weaponPreview = preview === "standard" || preview === "forge";
-  const kit = f.rigs.heroRig(s.heroClass, preview && !weaponPreview ? preview : s.armor, weaponPreview ? preview : s.weapon);
+  const weapon = preview && isWeapon(preview) ? preview : s.weapon;
+  const armor = preview && !isWeapon(preview) ? preview : s.armor;
+  const kit = f.rigs.heroRig(s.heroClass, armor, weapon);
   const forgedSwing = h.forgedSwing && h.swingTimer > 0 && !s.calm;
   const pose = humanoidPose(kit.parts.length, kit.slot, h.walkPhase, s.calm ? 0 : f.heroMove,
     h.swingTimer > 0 && !forgedSwing ? 1 - h.swingTimer / 12 : -1, h.hurtTimer > 0 ? h.hurtTimer / 14 : 0);

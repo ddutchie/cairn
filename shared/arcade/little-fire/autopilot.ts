@@ -76,8 +76,9 @@ export class Autopilot {
     }
     if (sim.state !== "play" || sim.cozyMode || sim.npcUnlock || sim.npcTrade || sim.nomadTrade || sim.showMap || sim.showSheet) return;
     if (sim.hasForgedWeapon && sim.weapon !== "forge") sim.equipItem("forge");
-    if (sim.nightsSurvived > 0 && sim.armor === "clothes") {
-      sim.equipItem(sim.heroClass === "melee" ? "hearthplate" : "trailcoat");
+    if (sim.ownedEquipment.includes("trailcoat") && sim.armor === "clothes") {
+      const armor = sim.heroClass === "melee" && sim.ownedEquipment.includes("hearthplate") ? "hearthplate" : "trailcoat";
+      sim.equipItem(armor);
     }
 
     if (this.day !== sim.day) {
@@ -520,6 +521,7 @@ export function playCaveFixture(sim: LittleFireSim, retreat: boolean): { result:
   let frame = 0;
   let result = "timed out";
   for (; frame < 36000 && sim.cave && sim.state === "play"; frame++) {
+    if (sim.caveGearOpen) { sim.chooseCaveReward(0); continue; }
     if (sim.caveChestOpen) {
       if (sim.chooseCaveReward(0)) result = sim.relics.at(-1)?.id ?? "relic";
       break;

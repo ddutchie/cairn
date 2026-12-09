@@ -12,9 +12,9 @@ import { charTint, drawMeshFlames, type MeshFlameOpts } from "./afterlife";
 import type { FrameCtx } from "./frame";
 
 export type CampFrame = Pick<FrameCtx,
-  | "afterlife" | "cam" | "crumbles" | "cx" | "cy" | "cz" | "fb" | "foregroundFade" | "heightAt" | "liveTorch" | "pitBaseZ"
+  | "afterlife" | "bendOut" | "cam" | "crumbles" | "cx" | "cy" | "cz" | "fb" | "foregroundFade" | "heightAt" | "liveTorch" | "pitBaseZ"
   | "pitLit" | "pitPieces" | "pitUnlit" | "propR2" | "propRadius" | "runStartT" | "sim" | "tentCloth" | "tentMesh" | "torchAt"
-  | "torchBorn" | "torchMesh" | "torchPieces">;
+  | "torchBorn" | "torchMesh" | "torchPieces" | "wake">;
 
 /** In the afterlife the tent's ridge burns. */
 const TENT_FLAMES: MeshFlameOpts = { count: 4, size: 0.45, topFrac: 0.6 };
@@ -99,6 +99,14 @@ function drawClothTent(f: CampFrame, tentZ: number): void {
     ty + lx * sy + ly * cy,
     tentZ + lz,
   ];
+  const localWake = (lx: number, ly: number): [number, number] => {
+    if (s.calm || s.state !== "play") return [0, 0];
+    const [x, y] = toWorld(lx, ly, 0);
+    // The standing-hero stamp parts grass and fog, but shouldn't hold the cloth open.
+    f.wake.bendAt(x, y, false, f.bendOut, true);
+    const { bx, by } = f.bendOut;
+    return [bx * cy + by * sy, -bx * sy + by * cy];
+  };
 
   // Step bump & gust shudder once per sim tick.
   const cloth = f.tentCloth;
@@ -174,6 +182,9 @@ function drawClothTent(f: CampFrame, tentZ: number): void {
     const nz = w / nLen;
     const facesFire = side * toFireX > 0;
     const slopeSnow = clamp(localSnow * (facesFire ? 0.55 : 1.05), 0, 1);
+    // Sample near the eave, then let the pull fade along the length of the canvas.
+    const [frontWake] = localWake(side * w * 0.75, -d * 0.55);
+    const [backWake] = localWake(side * w * 0.75, d * 0.55);
 
     const grid: [number, number, number][][] = [];
     for (let r = 0; r <= rows; r++) {
@@ -185,12 +196,13 @@ function drawClothTent(f: CampFrame, tentZ: number): void {
         const ly = -d + u * (2 * d) + (v * (u < 0.5 ? 1 : -1));
         const lz = h * v;
         // Interior cloth billows freely; ground stakes (v=0) and ridge pole (v=1) stay pinned.
-        const pin = Math.sin(v * Math.PI) * (0.25 + 0.75 * Math.sin(u * Math.PI));
+        const pin = r === 0 || r === rows ? 0 : Math.sin(v * Math.PI) * (0.25 + 0.75 * Math.sin(u * Math.PI));
         const wave = s.calm ? 0 : (
           Math.sin(t * cw.speed + u * 3.8 + v * 2.1 + side * 1.1) * cw.amp
           + Math.sin(t * cw.speed * 1.9 - u * 5.2) * cw.amp * 0.35
         );
-        const disp = (wave + shudder * (side === 1 ? 1 : -0.8)) * pin;
+        const wakeRipple = clamp((frontWake * (1 - u) + backWake * u) * nx * 0.8, -2, 2);
+        const disp = (wave + shudder * (side === 1 ? 1 : -0.8) + wakeRipple) * pin;
         rowPts.push(toWorld(lx + nx * disp, ly, lz + nz * disp));
       }
       grid.push(rowPts);
@@ -232,12 +244,16 @@ function drawClothTent(f: CampFrame, tentZ: number): void {
   fb.drawTri(cam, bl[0], bl[1], bl[2], brP[0], brP[1], brP[2], tb[0], tb[1], tb[2], trR, trG, trB, true);
   fb.drawTri(cam, fl[0], fl[1], fl[2], fr[0], fr[1], fr[2], tf[0], tf[1], tf[2], 38, 26, 18, true);
 
-  // Two fluttering front door flaps that swing with the wind and puff when the hero walks past.
-  const heroNearDoor = Math.hypot(s.hero.x - fl[0], s.hero.y - fl[1]) < 32 || Math.hypot(s.hero.x - fr[0], s.hero.y - fr[1]) < 32;
+  // The free corners follow the local wake while each flap's outer seam stays anchored.
   for (const side of [-1, 1] as const) {
-    const flapWave = s.calm ? 0 : Math.sin(t * (cw.speed * 1.4 + 0.08) + side * 1.4) * (0.9 + cw.amp * 1.4) + (heroNearDoor ? 1.8 : 0);
+    const flapWave = s.calm ? 0 : Math.sin(t * (cw.speed * 1.4 + 0.08) + side * 1.4) * (0.9 + cw.amp * 1.4);
+    const [wakeX, wakeY] = localWake(side * w * 0.48, -d - 5);
     const outer = toWorld(side * w, -d, 0);
-    const inner = toWorld(side * (w * 0.42 + flapWave * 0.65), -d - 1.2 - Math.abs(flapWave) * 0.7, 0.5);
+    const inner = toWorld(
+      side * (w * 0.42 + flapWave * 0.65) + clamp(wakeX * 0.9, -3, 3),
+      -d - 1.2 - Math.abs(flapWave) * 0.7 + clamp(wakeY * 0.85, -2.5, 2.5),
+      0.5,
+    );
     const fR = Math.round(br * 0.86 * charK), fG = Math.round(bg * 0.86 * charK), fB = Math.round(bb * 0.86 * charK);
     fb.drawTri(cam, outer[0], outer[1], outer[2], inner[0], inner[1], inner[2], tf[0], tf[1], tf[2], fR, fG, fB, true);
   }

@@ -8,7 +8,7 @@ import { arcadeFx } from "../../../pixel/fx-settings";
 import { clamp } from "../../../pixel/kinds";
 import { INK, PixelPainter } from "../../../pixel/painter";
 import { actForDay, ACTS } from "../../acts";
-import { ARMOR, type ArmorId, WEAPONS, type WeaponId } from "../../equipment";
+import { gearBase, isWeapon, legendaryPerk, RARITY_COLOR } from "../../equipment";
 import { HERO_SPECS } from "../../models";
 import { OATH_BY_ID } from "../../oaths";
 import { MAX_RELICS, RELIC_BY_ID, relicColor } from "../../relics";
@@ -154,7 +154,7 @@ function drawHeroSheet(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLa
     const cy = Math.round(y + gearStripH / 2);
     drawEquipmentIcon(f, s.heroClass, s.weapon, colX + 10, cy);
     drawEquipmentIcon(f, s.heroClass, s.armor, colX + 25, cy);
-    const guardPct = Math.round(ARMOR[s.armor].guard * 100);
+    const guardPct = Math.round(s.guardFor(s.armor) * 100);
     f.text(`GUARD ${guardPct}%`, colX + 36, cy - 2, guardPct > 0 ? "#8dff9a" : "#8b98bc");
     for (let i = 0; i < MAX_RELICS; i++) {
       const rx = colX + colW - 10 - (MAX_RELICS - 1 - i) * 14;
@@ -324,7 +324,7 @@ function drawEquipment(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLa
     f.rect(win.x, win.y, win.w, 14, INK, 0.65);
     f.textC(fit(`${spec.name} · LEVEL ${s.heroLevel}`, win.w - 8), win.x + win.w / 2, win.y + 5, "#fff2a0");
     if (preview) {
-      const item = preview === "standard" || preview === "forge" ? WEAPONS[s.heroClass][preview] : ARMOR[preview];
+      const item = gearBase(s.heroClass, preview);
       f.rect(win.x, win.y + win.h - 15, win.w, 15, INK, 0.78);
       f.textC(fit(`TRYING ON · ${item.name.toUpperCase()}`, win.w - 8), win.x + win.w / 2, win.y + win.h - 10, "#fff2a0");
     }
@@ -359,34 +359,52 @@ function drawEquipment(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLa
 
   const weaponSlot = s.gearSlot === "weapon";
   const worn = weaponSlot ? s.weapon : s.armor;
-  const item = selected === "standard" || selected === "forge" ? WEAPONS[s.heroClass][selected] : ARMOR[selected];
+  const item = gearBase(s.heroClass, selected);
   items.forEach(row => {
     const active = row.id === selected;
-    const color = active ? "#fff2a0" : "#ecf2ff";
+    const color = RARITY_COLOR[s.gearRolls[row.id]?.rarity ?? "common"];
     const cy = Math.round(row.y + row.h / 2);
-    const info = row.id === "standard" || row.id === "forge" ? WEAPONS[s.heroClass][row.id] : ARMOR[row.id];
-    const label = row.id === worn ? "EQUIPPED" : active ? "PREVIEW" : "";
+    const info = gearBase(s.heroClass, row.id);
+    const grid = row.w < equip.w;
+    const label = row.id === worn && !grid ? "EQUIPPED" : "";
     const labelWidth = label ? textWidth(label) + 6 : 0;
     const name = info.name.toUpperCase();
-    const stack = row.h >= 19 && textWidth(name) + labelWidth > row.w - 27;
-    const nameWidth = row.w - 27 - (stack ? 0 : labelWidth);
-    f.bevelPanel(row, { bg: active ? "#2b354c" : "#182136", border: active ? "#fff2a0" : "#4a5a7a", shadow: false });
+    const stack = !grid && row.h >= 19 && textWidth(name) + labelWidth > row.w - 27;
+    const nameWidth = row.w - 27 - (grid && row.id === worn ? 8 : stack ? 0 : labelWidth);
+    f.bevelPanel(row, { bg: active ? "#2b354c" : "#182136", border: active ? "#fff2a0" : color, shadow: false });
     drawEquipmentIcon(f, s.heroClass, row.id, row.x + 11, cy);
-    f.text(fit(name, nameWidth), row.x + 22, cy - (stack ? 7 : 2), color);
-    if (label) f.text(label, stack ? row.x + 22 : row.x + row.w - labelWidth, cy + (stack ? 2 : -2), row.id === worn ? "#8dff9a" : "#fff2a0");
+    if (grid && row.h >= 19) {
+      const lines = wrap(name, Math.max(1, Math.floor(nameWidth / ADVANCE))).slice(0, 2);
+      lines.forEach((line, i) => f.text(line, row.x + 22, cy - (lines.length > 1 ? 6 : 2) + i * 8, color));
+    } else {
+      f.text(fit(name, nameWidth), row.x + 22, cy - (stack ? 7 : 2), color);
+      if (label) f.text(label, stack ? row.x + 22 : row.x + row.w - labelWidth, cy + (stack ? 2 : -2), "#8dff9a");
+    }
+    if (grid && row.id === worn) f.circle(row.x + row.w - 7, cy, 2, "#8dff9a");
   });
 
   detail(item.effect.toUpperCase(), detailY, "#c7d4e6");
-  if (preview && weaponSlot) {
-    f.textC(`ATK ${s.heroAttackDamage} > ${s.attackDamageFor(preview as WeaponId)}`, center, detailY + 21, "#fff2a0");
-  } else if (preview) {
-    const oldSpeed = Math.round(s.heroSpeedMult * 100), newSpeed = Math.round(s.speedFor(preview as ArmorId) * 100);
-    const oldGuard = Math.round(ARMOR[s.armor].guard * 100), newGuard = Math.round(ARMOR[preview as ArmorId].guard * 100);
-    f.text(`SPD ${oldSpeed}% > ${newSpeed}%`, equip.x + 3, detailY + 19, newSpeed >= oldSpeed ? "#8dff9a" : "#ff9b87");
-    const guard = `GUARD ${oldGuard}% > ${newGuard}%`;
-    f.text(guard, equip.x + equip.w - 3 - textWidth(guard), detailY + (equip.w < 160 ? 27 : 19), newGuard >= oldGuard ? "#8dff9a" : "#ff9b87");
-  } else if (items.length === 1) {
-    detail(weaponSlot ? "FORGE AT TORIN OR FELL A TITAN" : "ARMOR UNLOCKS AFTER NIGHT 1", detailY + 17, "#a7b6d8");
+  const roll = s.gearRolls[selected];
+  if (roll) {
+    const source = roll.rarity === "legendary" ? legendaryPerk(s.heroClass, selected) : "CAVE FIND";
+    f.textC(fit(`${roll.rarity.toUpperCase()} · ${source}`), center, detailY + 16, RARITY_COLOR[roll.rarity]);
+  } else {
+    const source = selected === "forge" ? "TORIN OR SURFACE TITAN" : selected === "trailcoat" ? "DAY 3 REWARD"
+      : selected === "hearthplate" ? "EARLIER RUN REWARD" : "STARTING GEAR";
+    const hint = items.length === 1 ? (weaponSlot ? "TORIN · TITANS · CAVE CACHES" : "CAVE CACHES · TRAILCOAT DAY 3") : source;
+    f.textC(fit(hint), center, detailY + 16, "#a7b6d8");
+  }
+  if (isWeapon(selected)) {
+    const damage = s.attackDamageFor(selected);
+    const comparison = preview ? `ATK ${s.heroAttackDamage} > ${damage}` : `ATK ${damage}`;
+    const delay = (s.attackDelayFor(selected) / 60).toFixed(2);
+    const reach = roll?.affix === "reach" ? " · +12 REACH" : "";
+    f.textC(fit(`${comparison} · ${delay}S${reach}`), center, detailY + 26, "#fff2a0");
+  } else {
+    const speed = Math.round(s.speedFor(selected) * 100), guard = Math.round(s.guardFor(selected) * 100);
+    const oldSpeed = Math.round(s.heroSpeedMult * 100), oldGuard = Math.round(s.guardFor(s.armor) * 100);
+    const stats = preview ? `SPD ${oldSpeed}>${speed}% · GRD ${oldGuard}>${guard}%` : `SPD ${speed}% · GUARD ${guard}%`;
+    f.textC(fit(stats), center, detailY + 26, "#fff2a0");
   }
   if (preview) f.pill(equip, fit(`EQUIP ${item.name.toUpperCase()}`), { active: true, border: spec.accent });
   else f.textC("CURRENTLY EQUIPPED", center, equip.y + 8, "#8b98bc");

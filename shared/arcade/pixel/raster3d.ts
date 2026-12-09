@@ -757,6 +757,8 @@ export class Framebuffer3D {
    * bridge decks and overhead props itself so they don't hide the hero.
    */
   shaderCutaway = false;
+  /** Cave deck clearance requested by the shared renderer for the current native frame. */
+  overheadDeckCutaway = false;
   /**
    * When true alongside `gpuOnly`, `clearSky` still paints the CPU sky into
    * `buf32` so pre-3D pixel backdrops (starfields, mountain ridges, planets)

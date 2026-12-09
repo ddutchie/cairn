@@ -5,6 +5,7 @@ import { CharacterRigs, FOE_RIG_SCALE } from "./character-rigs";
 import type { FoeCtx } from "./foes";
 import { castWard } from "./foes/shaman";
 import type { FoeKind } from "./models";
+import { FROST_SLOW } from "./skills";
 import { LittleFireSim, SPIT_WINDUP, type Enemy } from "./sim";
 
 /** A daytime field with the hero by the fire and no wave running. */
@@ -60,6 +61,21 @@ describe("A Little Fire foes", () => {
       expect(sim.foeShots).toHaveLength(0);
       expect(sim.hero.hp < hp).toBe(!dodge);
     }
+  });
+
+  it("slows a chilled bat on its flying movement path", () => {
+    const distance = (chilled: number) => {
+      const sim = field();
+      const bat = foe(sim, "bat", 0, 100);
+      bat.speed = 2;
+      bat.chilled = chilled;
+      const { x, y } = bat;
+      sim.step();
+      return Math.hypot(bat.x - x, bat.y - y);
+    };
+    const normal = distance(0);
+    expect(normal).toBeCloseTo(2);
+    expect(distance(20)).toBeCloseTo(normal * FROST_SLOW);
   });
 
   it("lets a shaman ward its allies so they take half damage", () => {

@@ -3,6 +3,7 @@
  * come with them, and each night's waves and boss. The clock's state stays on
  * the sim, which the renderer, saves and a cave expedition all read.
  */
+import { TRAILCOAT_DAY } from "../equipment";
 import { CINDER_TRIAL_NIGHT, raidersForNight, SURVIVE_NIGHTS } from "../night-waves";
 import type { DayPhase } from "../sim";
 import { isGusty, isRainy, isSnowy, weatherBurn, weatherForDay } from "../weather";
@@ -222,7 +223,7 @@ export class ClockSystem {
       this.ctx.caveAttempted = false;
       this.ctx.discoverCave(false);
       if (this.ctx.heroLevel !== oldLevel) this.ctx.syncUpgradeStats();
-      if (this.ctx.nightsSurvived === 1 && this.ctx.selectedItem === "standard") this.ctx.selectedItem = "trailcoat";
+
       this.ctx.addScore(150 * this.ctx.nightsSurvived + Math.round(this.ctx.fire.fuel));
       this.ctx.hero.hp = Math.min(this.ctx.hero.maxHp, this.ctx.hero.hp + 35 + this.ctx.relicStats.heal);
 
@@ -260,7 +261,10 @@ export class ClockSystem {
         this.ctx.addScore(1000);
       } else if (this.ctx.nightsSurvived === 1) {
         this.ctx.events.push("sting-level");
-        this.ctx.banner("LEVEL 2 · ARMOR UNLOCKED IN HERO", "#ffe49e");
+        this.ctx.banner("DAWN · HERO LEVEL 2", "#ffe49e");
+      } else if (this.ctx.day === TRAILCOAT_DAY) {
+        this.ctx.events.push("sting-level");
+        this.ctx.banner("TRAILCOAT UNLOCKED IN HERO", "#ffe49e");
       } else if (this.ctx.heroLevel !== oldLevel) {
         this.ctx.events.push("sting-level");
         this.ctx.banner(`DAWN · HERO LEVEL ${this.ctx.heroLevel}`, "#ffe49e");

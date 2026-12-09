@@ -135,15 +135,15 @@ export class WakeField {
     }
   }
 
-  /** Evaluate radial parting, directional lean, underfoot flatten, and spring recoil at `(x, y)`. */
-  bendAt(x: number, y: number, calm: boolean, out: WakeBend): void {
+  /** Evaluate bending at a point. Cloth can ignore the still footprints that hold grass apart. */
+  bendAt(x: number, y: number, calm: boolean, out: WakeBend, movingOnly = false): void {
     out.bx = 0;
     out.by = 0;
     out.bz = 0;
     const s = this.stamps;
     for (let i = 0; i < s.length; i++) {
       const st = s[i];
-      if (st.trail) continue;
+      if (st.trail || (movingOnly && st.vx === 0 && st.vy === 0)) continue;
       const dx = x - st.x, dy = y - st.y;
       const r = st.r;
       if (Math.abs(dx) > r || Math.abs(dy) > r) continue;

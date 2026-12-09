@@ -35,13 +35,17 @@ describe("A Little Fire progression", () => {
     expect(sim.hero.wood).toBeLessThan(2);
   });
 
-  it("unlocks and equips armor through the Hero sheet after the first night", () => {
+  it("unlocks the Trailcoat on Day 3 and equips it through the Hero sheet", () => {
     const sim = new LittleFireSim({ width: 233, height: 320, inputMode: "touch" });
     sim.startGame("range");
     expect(sim.equipItem("trailcoat")).toBe(false);
     dawn(sim);
     expect(sim.heroLevel).toBe(2);
     expect(sim.hero.maxHp).toBe(110);
+    expect(sim.ownedEquipment).not.toContain("trailcoat");
+    dawn(sim);
+    expect(sim.ownedEquipment).toContain("trailcoat");
+    expect(sim.ownedEquipment).not.toContain("hearthplate");
 
     tap(sim, sim.sheetButtonRect());
     tap(sim, sim.sheetLayout().equipment);

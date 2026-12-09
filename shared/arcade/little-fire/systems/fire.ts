@@ -4,7 +4,6 @@
  * the hero. The fire and torches stay on the sim.
  */
 import { clamp } from "../../pixel/kinds";
-import { ARMOR } from "../equipment";
 import { SURVIVE_NIGHTS } from "../night-waves";
 import { FIRE_FEED_RANGE, FIRE_MAX, FIRE_START, MAX_TORCHES, TORCH_COST, WOOD_FUEL, WORLD_R } from "../tuning";
 import { HEARTH_IRON_BLOCK, HEARTH_IRON_REACH } from "../relics";
@@ -12,7 +11,7 @@ import { HEARTH_SHIELD_BLOCK, HEARTH_SHIELD_R } from "../skills";
 import type { SimCtx } from "./ctx";
 
 export type FireCtx = Pick<SimCtx,
-  | "addScore" | "armor" | "burst" | "calm" | "canWalkTo" | "cave" | "relicLevel" | "relicStats" | "endRun" | "events" | "fire"
+  | "addScore" | "armorGuard" | "burst" | "calm" | "canWalkTo" | "cave" | "relicLevel" | "relicStats" | "endRun" | "events" | "fire"
   | "hasOath" | "hasSkill" | "hero" | "heroClass" | "phase"
   | "nearbyEdgeEvent" | "nearbyNpc" | "nearbyRimNomad" | "nextId" | "nightsSurvived" | "particles" | "pops"
   | "rand" | "shake" | "soundAt" | "state" | "surfaceZ" | "torches">;
@@ -36,7 +35,7 @@ export class FireSystem {
   }
 
   damageToHero(damage: number, classMultiplier: number): number {
-    return Math.max(1, Math.round(damage * classMultiplier * (1 - ARMOR[this.ctx.armor].guard) * this.ctx.relicStats.guard));
+    return Math.max(1, Math.round(damage * classMultiplier * (1 - this.ctx.armorGuard) * this.ctx.relicStats.guard));
   }
 
   /** Distance from hero to the main campfire. */

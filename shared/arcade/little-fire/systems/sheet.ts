@@ -5,7 +5,7 @@
 import { hudFrame, type PixelHud } from "../../pixel/hud";
 import { clamp } from "../../pixel/kinds";
 import { inRect } from "../../pixel/ui";
-import type { ArmorId, EquipmentId, WeaponId } from "../equipment";
+import { isWeapon, type ArmorId, type EquipmentId, type WeaponId } from "../equipment";
 import type { Fog } from "../fog";
 import { skillTier } from "../skills";
 import type { CampId, RimNomad, WandererCamp } from "../sim";
@@ -101,12 +101,15 @@ export class SheetSystem {
     const tab = (i: number) => ({ x: controlsX + bumperSpan + i * (tabW + tabGap) + (i === tabs.length ? bumperSpan : 0), y: y + 8, w: tabW, h: 21 });
     const lb = s.bumperHints ? { x: controlsX, y: y + 8, w: bumperW, h: 21 } : null;
     const rb = s.bumperHints ? { x: tab(tabs.length - 1).x + tabW + tabGap, y: y + 8, w: bumperW, h: 21 } : null;
-    const rowH = h >= 274 ? 23 : h >= 222 ? 19 : 15;
-    const gearHeight = 25 + 3 * (rowH + 3) + 5 + 36;
+    const choices = this.gearChoices;
+    const split = choices.length > 3 && (!wide || h < 250);
+    const gearRows = Math.max(3, split ? Math.ceil(choices.length / 2) : choices.length);
+    const rowH = gearRows > 3 ? 16 : h >= 274 ? 23 : h >= 222 ? 19 : 15;
+    const gearHeight = 25 + gearRows * (rowH + 3) + 5 + 36;
     const equipY = wide ? Math.min(y + h - 30, y + 54 + gearHeight) : y + h - 30;
     const equip = { x: controlsX, y: equipY, w: controlsW, h: 22 };
     const detailY = equipY - 36;
-    const rowsY = detailY - 5 - 3 * (rowH + 3);
+    const rowsY = detailY - 5 - gearRows * (rowH + 3);
     const categoryY = equipY - gearHeight;
     const window = wide
       ? { x: x + 4, y: y + 26, w: controlsX - x - 12, h: h - 31 }
@@ -116,7 +119,11 @@ export class SheetSystem {
       id, x: controlsX + i * (categoryW + 3), y: categoryY, w: categoryW, h: 21,
     }));
     const row = (i: number) => ({ x: controlsX, y: rowsY + i * (rowH + 3), w: controlsW, h: rowH });
-    const items = this.gearChoices.map((id, i) => ({ id, ...row(i) }));
+    const items = choices.map((id, i) => {
+      if (!split) return { id, ...row(i) };
+      const w = Math.floor((controlsW - 3) / 2);
+      return { id, ...row(i % gearRows), x: controlsX + Math.floor(i / gearRows) * (w + 3), w };
+    });
     const relicRows = (["relic0", "relic1", "relic2"] as const).map((id, i) => ({ id, ...row(i) }));
     const gfxTop = y + 36;
     const gfxAvailH = h - 54;
@@ -177,8 +184,8 @@ export class SheetSystem {
   /** What the selected gear slot can wear: the owned weapons or armor; a relic slot has no choices. */
   get gearChoices(): EquipmentId[] {
     const owned = this.ctx.ownedEquipment;
-    if (this.ctx.gearSlot === "weapon") return owned.filter(id => id === "standard" || id === "forge");
-    if (this.ctx.gearSlot === "armor") return owned.filter(id => id !== "standard" && id !== "forge");
+    if (this.ctx.gearSlot === "weapon") return owned.filter(isWeapon);
+    if (this.ctx.gearSlot === "armor") return owned.filter(id => !isWeapon(id));
     return [];
   }
 

@@ -29,7 +29,7 @@ export type FoeSystemCtx = Pick<SimCtx,
   | "addScore" | "addScorch" | "animT" | "banner" | "bridgeWaypoint" | "burst" | "calm" | "canWalkTo" | "cave"
   | "caveFoeWaypoint" | "caveLineIsClear" | "cleared" | "crossesBridgeRail" | "damageToFire" | "damageToHero"
   | "day" | "deaths" | "endRun" | "enemies" | "events" | "fire" | "foesSlain" | "hasOath" | "hasSkill" | "hero" | "relicLevel" | "heroClass" | "hitstop"
-  | "isCaveEntranceBlocked" | "isWater" | "launchFoeShot" | "moveTarget" | "nextId" | "particles" | "phase"
+  | "isCaveEntranceBlocked" | "isWater" | "knockHeroDown" | "launchFoeShot" | "moveTarget" | "nextId" | "particles" | "phase"
   | "pops" | "pushDrop" | "rand" | "riverCenterY" | "riverHalfWidth" | "riverSide" | "rocks" | "shake"
   | "caveEntrance" | "shockwaves" | "killShot" | "slowMotion" | "startCutaway" | "soundAt" | "state" | "stepCaveBoss" | "stepFoeShots" | "shieldFire" | "climbingGuardian" | "slayGuardian" | "strikeFire" | "surfaceZ" | "npcs"
   | "t" | "taskPool" | "tent" | "unlockForgedWeapon" | "waveBudget" | "weather">;
@@ -60,7 +60,7 @@ function foeContext(sys: FoeSystem, ctx: FoeSystemCtx): FoeCtx {
     shake: (amount) => { if (!ctx.calm) ctx.shake = Math.max(ctx.shake, amount); },
     damageToHero: (damage, classMultiplier) => ctx.damageToHero(damage, classMultiplier),
     damageToFire: (damage) => ctx.damageToFire(damage),
-    knockHeroDown: (x, y) => sys.knockHeroDown(x, y),
+    knockHeroDown: (x, y) => ctx.knockHeroDown(x, y),
     emit: (event) => { ctx.events.push(event); },
     endRun: (reason, focus) => ctx.endRun(reason, focus),
     banner: (text, color) => ctx.banner(text, color),
@@ -518,15 +518,15 @@ export class FoeSystem {
     return false;
   }
 
-  knockHeroDown(x: number, y: number): void {
+  knockHeroDown(x: number, y: number, duration = 45): void {
     const hero = this.ctx.hero;
     if (hero.knockGrace > 0) return;
     this.ctx.soundAt("body-fall", hero);
     const distance = Math.hypot(hero.x - x, hero.y - y);
     const dx = distance > 0.1 ? (hero.x - x) / distance : 0;
     const dy = distance > 0.1 ? (hero.y - y) / distance : -1;
-    hero.knockdownTimer = 45;
-    hero.knockdownFrom = 45;
+    hero.knockdownTimer = duration;
+    hero.knockdownFrom = duration;
     hero.knockGrace = 150;
     hero.knockVx = dx * 3.4;
     hero.knockVy = dy * 3.4;
@@ -551,6 +551,7 @@ export class FoeSystem {
       if (e.struck) e.struck--;
       if (e.burn && this.stepBurn(e)) continue;
       if (e.pinned && e.pinned > 0) e.pinned--;
+      if (e.chilled) e.chilled--;
       // The guardian's escape is scripted by the cavern (`CaveMode.stepGuardian`).
       if (e.fleeing) continue;
       if (e.attackCd > 0) e.attackCd--;
@@ -665,7 +666,7 @@ export class FoeSystem {
       let moveSpeed = def.speed ? def.speed(e, brain, e.speed) : e.speed;
       // A rope arrow holds it; the Mystic's frost ward slows it.
       if (e.pinned) moveSpeed = 0;
-      else if (frostWard && !def.flies && dHero <= FROST_R) moveSpeed *= FROST_SLOW;
+      else if (e.chilled || (frostWard && !def.flies && dHero <= FROST_R)) moveSpeed *= FROST_SLOW;
 
       const blocked = (bx: number, by: number) => this.isEnemyBlocked(bx, by, climber, e.z) ||
         (hasCollapse && backOff && !!collapsedAt(bx, by));
