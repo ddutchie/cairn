@@ -1,9 +1,15 @@
 import type { CamUniforms } from "./types";
 
 export const SUN_SHADOW_SIZE = 1024;
+export const SUN_SHADOW_SIZE_HIGH = 2048;
 
 /** Build column-major orthographic light VP matrix centered on the camera's visible ground focus. */
-export function buildLightVP(cam: Pick<CamUniforms, "eye" | "fwd">, sunDir: [number, number, number], out: Float32Array): void {
+export function buildLightVP(
+  cam: Pick<CamUniforms, "eye" | "fwd">,
+  sunDir: [number, number, number],
+  out: Float32Array,
+  shadowSize = SUN_SHADOW_SIZE,
+): void {
   // Light forward points FROM light toward scene (-sunDir).
   const fx = -sunDir[0], fy = -sunDir[1], fz = -sunDir[2];
   const fl = Math.hypot(fx, fy, fz) || 1;
@@ -30,7 +36,7 @@ export function buildLightVP(cam: Pick<CamUniforms, "eye" | "fwd">, sunDir: [num
   const invZ = 1 / halfZ;
 
   // Snap center to shadow texel grid to prevent shimmering while camera moves.
-  const texelWorld = (2 * half) / SUN_SHADOW_SIZE;
+  const texelWorld = (2 * half) / shadowSize;
   const tx = -Math.round((rx * cx + ry * cy + rz * cz) / texelWorld) * texelWorld;
   const ty = -Math.round((ux * cx + uy * cy + uz * cz) / texelWorld) * texelWorld;
   const tz = -(zx * cx + zy * cy + zz * cz);

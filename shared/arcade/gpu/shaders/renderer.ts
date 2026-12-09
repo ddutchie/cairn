@@ -1,4 +1,4 @@
-import { buildLightVP, SUN_SHADOW_SIZE } from "./sun-shadow";
+import { buildLightVP, SUN_SHADOW_SIZE, SUN_SHADOW_SIZE_HIGH } from "./sun-shadow";
 /**
  * WebGL2 forward renderer for Cairn Arcade 3D games: raw WebGL2, no three.js.
  * Replicates the engine's pinhole projection (`sx = hw + x·focal/z`,
@@ -344,6 +344,8 @@ export function makePortRenderer(
   let lastAmbient: [number, number, number] = [0.25, 0.28, 0.35];
   let lastVolPts: RigUniforms["pts"] = [];
   let hasShadow = false;
+  let curSunShadowSize = 0;
+  let lastQuality = 2;
   let hasPtShadow = false;
   /** Point lights shadowed this frame, in atlas row order. */
   const ptSlots: Array<{ light: number; pos: [number, number, number]; range: number; strength: number }> = [];
@@ -909,14 +911,18 @@ export function makePortRenderer(
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, volHistTex[i], 0);
     }
 
-    if (!shadowFbo) {
-      shadowFbo = gl.createFramebuffer();
-      shadowTex = mkTex(SUN_SHADOW_SIZE, SUN_SHADOW_SIZE, gl.NEAREST);
+    const wantShadowSize = lastQuality >= 2 ? SUN_SHADOW_SIZE_HIGH : SUN_SHADOW_SIZE;
+    if (!shadowFbo || curSunShadowSize !== wantShadowSize) {
+      if (shadowTex) gl.deleteTexture(shadowTex);
+      if (shadowDepth) gl.deleteRenderbuffer(shadowDepth);
+      if (!shadowFbo) shadowFbo = gl.createFramebuffer();
+      curSunShadowSize = wantShadowSize;
+      shadowTex = mkTex(curSunShadowSize, curSunShadowSize, gl.NEAREST);
       shadowDepth = gl.createRenderbuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, shadowTex, 0);
       gl.bindRenderbuffer(gl.RENDERBUFFER, shadowDepth);
-      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, SUN_SHADOW_SIZE, SUN_SHADOW_SIZE);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, curSunShadowSize, curSunShadowSize);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, shadowDepth);
     }
 
@@ -1143,10 +1149,23 @@ export function makePortRenderer(
     }
 
     if (sunRig && shadowProg && shadowFbo) {
-      buildLightVP(camU, sunRig.sunDir, lightVP);
+      const wantShadowSize = lastQuality >= 2 ? SUN_SHADOW_SIZE_HIGH : SUN_SHADOW_SIZE;
+      if (curSunShadowSize !== wantShadowSize) {
+        if (shadowTex) gl.deleteTexture(shadowTex);
+        if (shadowDepth) gl.deleteRenderbuffer(shadowDepth);
+        curSunShadowSize = wantShadowSize;
+        shadowTex = mkTex(curSunShadowSize, curSunShadowSize, gl.NEAREST);
+        shadowDepth = gl.createRenderbuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, shadowTex, 0);
+        gl.bindRenderbuffer(gl.RENDERBUFFER, shadowDepth);
+        gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, curSunShadowSize, curSunShadowSize);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, shadowDepth);
+      }
+      buildLightVP(camU, sunRig.sunDir, lightVP, curSunShadowSize);
       disableAttribs();
       gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
-      gl.viewport(0, 0, SUN_SHADOW_SIZE, SUN_SHADOW_SIZE);
+      gl.viewport(0, 0, curSunShadowSize, curSunShadowSize);
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LESS);
       gl.depthMask(true);
@@ -1795,6 +1814,7 @@ export function makePortRenderer(
       const bloomWide = bloomAmt > 0.005 ? Math.max(0, post?.bloomWide ?? 0) : 0;
       const debugView = post?.debug ?? 0;
       const quality = post?.quality ?? 2;
+      lastQuality = quality;
       // 1.35 in extended sRGB is about twice SDR reference white in light.
       const outputPeak = post?.hdrOutput && canHalfFloat() && debugView === 0 ? 1.35 : 1;
       const outputScale = post?.packHdrOutput && debugView === 0 ? 0.5 : 1;
@@ -1945,6 +1965,7 @@ export function makePortRenderer(
         const noAo = (auditMute & 1) !== 0;
         if (noAo !== aoHistNoAo) { hasAoHist = false; aoHistNoAo = noAo; }
         gl.uniform1f(u(aoGiProg, "uNoAo"), noAo ? 1 : 0);
+        gl.uniform1i(u(aoGiProg, "uSlices"), quality >= 2 ? 5 : 3);
         gl.uniform1f(u(aoGiProg, "uBounce"), litByGi || !hasAoHist ? 0 : GI_BOUNCE);
         gl.uniform2f(u(aoGiProg, "uDstSize"), aoW, aoH);
         gl.uniform1f(u(aoGiProg, "uDetailScale"), detailK);
@@ -2088,7 +2109,7 @@ export function makePortRenderer(
           gl.uniform3f(u(volProg, U_PT_PRM[i]), ...lastVolPts[i].prm);
         }
         gl.uniform1f(u(volProg, "uMistAmt"), mistU ? mistU.amount : 0);
-        gl.uniform1i(u(volProg, "uSteps"), volSteps(mistU ? mistU.amount : 0));
+        gl.uniform1i(u(volProg, "uSteps"), volSteps(mistU ? mistU.amount : 0, quality >= 2));
         gl.uniform1f(u(volProg, "uMistTop"), mistU ? mistU.top : 0);
         gl.uniform1f(u(volProg, "uMistDepth"), mistU ? mistU.depth : 14);
         gl.uniform3f(u(volProg, "uMistCol"), ...(mistU ? mistU.col : fog.col));

@@ -10,10 +10,11 @@
  * jitter plus the temporal resolve hide the coarser march. `amount` is the
  * mist's `PortMistUniforms.amount`; the shader's `volK` uses the same ramp.
  */
-export function volSteps(amount: number): number {
+export function volSteps(amount: number, high = false): number {
   const x = Math.min(1, Math.max(0, (amount - 0.2) / 0.32));
   const volK = x * x * (3 - 2 * x);
-  return Math.round(6 + 6 * volK);
+  const base = Math.round(6 + 6 * volK);
+  return high ? base * 2 : base;
 }
 
 // Half-res 3D world-space volumetric fog & shadow-map light-scattering pass.
@@ -190,7 +191,7 @@ void main() {
   float T = 1.0;
   vec3 scatter = vec3(0.0);
 
-  for (int i = 0; i < 12; i++) {
+  for (int i = 0; i < 24; i++) {
     if (i >= uSteps) break;
     float t = tBegin + (float(i) + jitter) * dt;
     vec3 Q = uEye + rayDir * t;

@@ -5,7 +5,7 @@
  */
 
 export const MAX_PT_SHADOWS = 3;
-export const PT_SHADOW_TILE = 256;
+export const PT_SHADOW_TILE = 384;
 
 type Axis = [number, number, number];
 

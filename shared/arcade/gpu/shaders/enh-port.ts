@@ -155,8 +155,9 @@ float sampleShadow(vec3 wp, vec3 n) {
   vec3 p = lp.xyz * 0.5 + 0.5;
   if (p.x <= 0.01 || p.x >= 0.99 || p.y <= 0.01 || p.y >= 0.99 || p.z <= 0.0 || p.z >= 1.0) return 1.0;
   float bias = 0.0038;
-  // A 2.5-texel penumbra on the 1024 sun map.
-  mat2 rot = pcfRotation(2.5 / 1024.0);
+  // A 2.5-texel penumbra on the active sun shadow map (1024 on Low/Balanced, 2048 on High).
+  float shadowSz = float(textureSize(uShadowMap, 0).x);
+  mat2 rot = pcfRotation(2.5 / shadowSz);
   float vis = 0.0;
   for (int i = 0; i < 8; i++) {
     vis += (p.z - bias <= unpackDepth(texture(uShadowMap, p.xy + rot * PCF_DISK[i]).rg)) ? 1.0 : 0.0;

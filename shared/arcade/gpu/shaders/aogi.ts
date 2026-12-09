@@ -109,6 +109,8 @@ uniform vec3 uSkySunCol;
 uniform float uBentView;
 // Pass audit: 1 while AO is muted, so the GI-lit ambient carries no AO either.
 uniform float uNoAo;
+// Horizon slices per pixel: 3 on Balanced, 5 on High.
+uniform int uSlices;
 out vec4 oAoGi;
 ${GI_CODEC_GLSL}${SKY_DOME_GLSL}
 
@@ -184,8 +186,11 @@ void main() {
   vec3 giAcc = vec3(0.0);
   vec3 bentAcc = vec3(0.0);
 
-  for (int k = 0; k < 3; k++) {
-    float ang = ang0 + float(k) * (PI / 3.0);
+  int slices = clamp(uSlices, 1, 5);
+  float sliceStep = PI / float(slices);
+  for (int k = 0; k < 5; k++) {
+    if (k >= slices) break;
+    float ang = ang0 + float(k) * sliceStep;
     vec2 d2 = vec2(cos(ang), sin(ang));
     // Isotropic screen-plane direction in world space (uHw/uHh cancel out).
     vec3 dirW = uRight * d2.x + uUp * d2.y;
