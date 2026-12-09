@@ -8,8 +8,8 @@
 
 export type VignetteLevel = "off" | "soft" | "strong";
 export type QualityTier = "low" | "balanced" | "high";
-/** WebGL2 3D supersample factor (0 = native pixels, 2/4 = sharper low-poly). */
-export type CrispLevel = 0 | 2 | 4;
+/** WebGL2 3D supersample factor (0 = native pixels, 2/3/4 = sharper low-poly). */
+export type CrispLevel = 0 | 2 | 3 | 4;
 export type Res3d = "game" | "double" | "full";
 export const RES3D_LEVELS: readonly Res3d[] = ["game", "double", "full"];
 
@@ -205,7 +205,7 @@ export function parseArcadeFx(raw: unknown, defaults: ArcadeFx = DEFAULT_ARCADE_
     grain: typeof o.grain === "boolean" ? o.grain : defaults.grain,
     weather: typeof o.weather === "boolean" ? o.weather : defaults.weather,
     // A saved Off (0, or the old `false`) stays off even where the default is on.
-    crisp: o.crisp === 0 || o.crisp === 2 || o.crisp === 4 ? o.crisp : o.crisp === true ? 2 : o.crisp === false ? 0 : defaults.crisp,
+    crisp: o.crisp === 0 || o.crisp === 2 || o.crisp === 3 || o.crisp === 4 ? o.crisp : o.crisp === true ? 2 : o.crisp === false ? 0 : defaults.crisp,
     // `fullRes` was the on/off switch this replaced.
     res3d: o.res3d === "game" || o.res3d === "double" || o.res3d === "full" ? o.res3d : o.fullRes === true ? "full" : defaults.res3d,
     upscale: o.upscale === true,

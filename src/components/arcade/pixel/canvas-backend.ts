@@ -448,7 +448,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     // Temporal upscaling draws the scene smaller and lets TAA rebuild the
     // Crisp size; debug views show the raw passes, so they skip it.
     const renK = debugIdx === 0 && ren.setOutputSize ? renderScale(arcadeFx()) : resK;
-    ren.setSize(fb.w * renK, fb.h * renK);
+    ren.setSize(Math.round(fb.w * renK), Math.round(fb.h * renK));
     ren.setOutputSize?.(glW, glH);
     lastHdr = ren.hdrTargets?.() ?? null;
     ren.setDebugView(debugIdx);
