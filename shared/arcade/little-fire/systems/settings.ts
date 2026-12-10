@@ -25,7 +25,7 @@ export interface SettingsRowDef {
   step: (fx: ArcadeFx, dir: 1 | -1) => Partial<ArcadeFx>;
 }
 
-const CRISP_LEVELS: readonly CrispLevel[] = [0, 2, 4];
+const CRISP_LEVELS: readonly CrispLevel[] = [0, 2, 3, 4];
 const VIGNETTE_LEVELS: readonly VignetteLevel[] = ["off", "soft", "strong"];
 const VOLUME_VALUES: readonly VolumeLevel[] = VOLUME_LEVELS.map(([v]) => v);
 const volumeLabel = (v: VolumeLevel): string => (VOLUME_LEVELS.find(([k]) => k === v)?.[1] ?? "FULL").toUpperCase();
@@ -46,7 +46,7 @@ const ALL_GRAPHICS_SETTINGS_ROWS: readonly SettingsRowDef[] = [
   {
     id: "crisp",
     label: "RESOLUTION",
-    value: (fx) => (fx.crisp === 4 ? "4X" : fx.crisp === 2 ? "2X" : "1X"),
+    value: (fx) => (fx.crisp ? `${fx.crisp}X` : "1X"),
     step: (fx, dir) => ({ crisp: cycle(CRISP_LEVELS, fx.crisp, dir) }),
   },
   {

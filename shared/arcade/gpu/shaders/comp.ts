@@ -7,6 +7,7 @@ import { DEPTH_BOUNDS_GLSL } from "./depth-pyramid";
 import { GI_CODEC_GLSL } from "./aogi";
 import { MOTION_DECODE_GLSL } from "./motion";
 import { BLUE_NOISE_GLSL } from "./noise";
+import { RAD_VOL_SAMPLE_GLSL } from "./radiance-vol";
 import { SKY_DOME_GLSL } from "./sky";
 
 /**
@@ -105,7 +106,7 @@ out vec4 oCol;
 
 ${POST_FINISH_GLSL}
 
-${BLUE_NOISE_GLSL}${GI_CODEC_GLSL}
+${BLUE_NOISE_GLSL}${GI_CODEC_GLSL}${RAD_VOL_SAMPLE_GLSL}
 // Window depth (custom projection) back to linear view Z (world units).
 float viewZ(vec2 uuv) {
   float t = 1.0 - texture(uDepthMap, uuv).r;
@@ -306,16 +307,23 @@ void main() {
           hitCol = textureLod(uScene, hitUv, ssrLod).rgb + texture(uBloom, hitUv).rgb * 0.65;
           hitK = edge * distFade;
         }
+        vec4 volRefl = hitK < 0.99 && uRadOn > 0.5 ? traceRadVol(P + N * 3.0, R) : vec4(0.0);
+        // The trace returns colour premultiplied by coverage; the blends below apply coverage themselves.
+        vec3 volCol = min(volRefl.rgb / max(volRefl.a, 1e-4) * 1.25, vec3(1.6));
         if (uSkyOn > 0.5) {
           // A ray that leaves the screen (most of them, from a high camera) sees the sky:
           // the same gradient and clouds as overhead, so water mirrors the weather.
+          // World-space radiance volume fills in off-screen fires, trees and cliffs ahead of the sky.
           vec4 cl = skyClouds(R, uSkyTop, uSkyHor, uSkySunDir, uSkySunCol, uSkyTime, uSkyClouds);
           vec3 skyR = mix(skyGradient(R, uSkyTop, uSkyHor) + skyScatter(R, uSkySunDir, uSkySunCol) + skyStars(R, uSkyTop, uSkyTime, 2.0 / uFocal), cl.rgb, cl.a) * (1.0 / 255.0);
-          ssrCol = mix(skyR, hitCol, hitK);
+          vec3 envR = mix(skyR, volCol, volRefl.a * 0.85);
+          ssrCol = mix(envR, hitCol, hitK);
           ssrWeight = fresnel * reflStrength;
         } else {
-          ssrCol = hitCol;
-          ssrWeight = hitK * fresnel * reflStrength;
+          // Underground (no sky dome): off-screen radiance volume reflects cave walls, torches and crystals in water.
+          float envK = max(hitK, volRefl.a * 0.85);
+          ssrCol = mix(volCol, hitCol, hitK / max(envK, 1e-4));
+          ssrWeight = envK * fresnel * reflStrength;
         }
       }
     }
@@ -425,8 +433,16 @@ void main() {
   if ((uMute & 8) != 0) bl = vec3(0.0);
 
   // Debug / G-Buffer pass isolation:
-  // 1 scene · 2 depth · 3 normal · 4 ao · 5 gi · 6 ssr · 7 bloom · 8 rays · 9 shadow · 11 wakes · 12 albedo · 13 bent normals · 14 motion
+  // 1 scene · 2 depth · 3 normal · 4 ao · 5 gi · 6 ssr · 7 bloom · 8 rays · 9 shadow · 11 wakes · 12 albedo · 13 bent normals · 14 motion · 15 radiance volume (probes)
   if (uDebugView > 0.5) {
+    if (uDebugView > 14.5) {
+      if (!hasGeom) { oCol = vec4(0.0, 0.0, 0.0, 1.0); return; }
+      vec3 Pw = worldPosAt(uv, z0);
+      vec3 Vw = normalize(uEye - Pw);
+      vec4 rv = mat > 0.97 ? traceRadVol(Pw + N * 3.0, reflect(-Vw, N)) : sampleRadVol(Pw + N * 4.0);
+      oCol = vec4(clamp(rv.rgb * 1.6, 0.0, 1.0), 1.0);
+      return;
+    }
     if (uDebugView > 13.5) {
       // Motion: grey where still, tinted by where the pixel came from
       // (red/green = screen x/y, about 6 px to full), blue where a mover's own

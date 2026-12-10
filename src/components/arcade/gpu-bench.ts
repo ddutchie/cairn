@@ -57,7 +57,7 @@ export const BENCH_PASSES: readonly { label: string; mute: number; taaOff?: bool
   { label: "Foam", mute: 64 },
 ];
 const ALL_MUTED = 127;
-export const BENCH_CRISP: readonly CrispLevel[] = [0, 2, 4];
+export const BENCH_CRISP: readonly CrispLevel[] = [0, 2, 3, 4];
 /** Quality tiers are timed at this Crisp level only. */
 const QUALITY_CRISP: CrispLevel = 2;
 

@@ -442,13 +442,12 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     // Isolated pass for the tri programs (shadow-on-world reads it here;
     // the composite pass reads the same index in present()).
     const debugAcoustics = arcadeFx().debug3d === "acoustics";
-    // "probes" is the native renderer's GI probe grid; WebGL has none, so it shows the final image.
-    const debugView = arcadeFx().debug3d === "probes" ? "off" : arcadeFx().debug3d;
+    const debugView = arcadeFx().debug3d;
     const debugIdx = debugAcoustics ? 1 : Math.max(0, DEBUG3D_VIEWS.indexOf(debugView));
     // Temporal upscaling draws the scene smaller and lets TAA rebuild the
     // Crisp size; debug views show the raw passes, so they skip it.
     const renK = debugIdx === 0 && ren.setOutputSize ? renderScale(arcadeFx()) : resK;
-    ren.setSize(fb.w * renK, fb.h * renK);
+    ren.setSize(Math.round(fb.w * renK), Math.round(fb.h * renK));
     ren.setOutputSize?.(glW, glH);
     lastHdr = ren.hdrTargets?.() ?? null;
     ren.setDebugView(debugIdx);
@@ -532,8 +531,8 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     let uploadedTris = 0;
     // A frame that returns early below uploaded nothing.
     lastUploadKb = 0;
+    const frameRig = portRig(fb.lights);
     if (st?.chunks) {
-      const rig = portRig(fb.lights);
       if (st.key !== this.lastStaticKey || st.version !== this.lastStaticVersion) {
         if (this.lastStaticKey && !this.terrainChunks.size) ren.resetStatic?.();
         const next = new Map<string, PortTerrainChunk>();
@@ -546,7 +545,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
           if (previous === chunk) continue;
           const soup = bakePortSoup(chunk.records, this.staticBakeScratch);
           // All land triangles use one scene rig.
-          ren.upload(key, rig, soup.groups[0], false, chunk.bounds, true);
+          ren.upload(key, frameRig, soup.groups[0], false, chunk.bounds, true);
           uploadedTris += soup.triCount;
         }
         for (const key of this.terrainChunks.keys()) if (!next.has(key)) ren.removeStatic(key);
@@ -554,7 +553,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         this.lastStaticKey = st.key;
         this.lastStaticVersion = st.version;
       }
-      ren.setTerrainRig(rig);
+      ren.setTerrainRig(frameRig);
     } else {
       for (const key of this.terrainChunks.keys()) ren.removeStatic(key);
       this.terrainChunks.clear();
@@ -591,7 +590,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         const soup = bakePortSoup(records, this.bakeScratch);
         for (let i = 0; i < soup.groups.length; i++) {
           const g = soup.groups[i];
-          ren.upload(`g${i}`, portRig(g.rig), g, true);
+          ren.upload(`g${i}`, g.rig === fb.lights ? frameRig : portRig(g.rig), g, true);
         }
         streamTris = soup.triCount;
         uploadedTris += soup.triCount;
@@ -640,7 +639,9 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     this.ctx.globalAlpha = alpha;
     // Crisp frames bigger than the canvas are averaged down on the GPU: the
     // browser's bilinear downscale reads only 4 of every 16 samples at 4×.
-    const down = Math.round(resK / this.outK);
+    // Only whole ratios can be box-averaged; Crisp 3 on Double (1.5) is resampled by the canvas.
+    const ratio = resK / this.outK;
+    const down = Number.isInteger(ratio) ? ratio : 1;
     if (nativeOutput) {
       if (packHdrOutput && this.nativeHdr && this.gl) {
         const start = performance.now();
@@ -662,7 +663,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       const sw = Math.floor(glW / down), sh = Math.floor(glH / down);
       this.ctx.drawImage(this.glCanvas!, 0, glH - sh, sw, sh, dx, dy, dw, dh);
     } else {
-      if (down > 1) this.ctx.imageSmoothingEnabled = true;
+      if (ratio > 1) this.ctx.imageSmoothingEnabled = true;
       this.ctx.drawImage(this.glCanvas!, 0, 0, glW, glH, dx, dy, dw, dh);
       this.ctx.imageSmoothingEnabled = false;
     }

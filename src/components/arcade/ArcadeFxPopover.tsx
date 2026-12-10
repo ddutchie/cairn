@@ -43,6 +43,7 @@ const RES3D: { value: Res3d; label: string }[] = [
 const CRISP: { value: CrispLevel; label: string }[] = [
   { value: 0, label: "Off" },
   { value: 2, label: "2×" },
+  { value: 3, label: "3×" },
   { value: 4, label: "4×" },
 ];
 

@@ -66,6 +66,7 @@ export interface PortSoup {
 /** Reusable per-group backing arrays so steady-state frames allocate zero Float32Arrays. */
 export interface PortGroupSlot {
   cap: number;
+  preDirty?: boolean;
   pos: Float32Array; ctr: Float32Array; nrm: Float32Array;
   base: Float32Array; preA: Float32Array; preB: Float32Array;
   mist: Float32Array; flags: Float32Array; emit: Float32Array; vel: Float32Array;
@@ -138,38 +139,77 @@ export function bakePortSoup(records: PortTri[], scratch?: PortSoupScratch): Por
     const emit = slot.cap === n ? slot.emit : slot.emit.subarray(0, n * 12);
     const vel = slot.cap === n ? slot.vel : slot.vel.subarray(0, n * 9);
     const g: PortGroup = { rig, pos, ctr, nrm, base, preA, preB, mist, flags, emit, vel, triCount: n };
+    const needClearPre = Boolean(slot.preDirty);
+    let wrotePre = false;
     for (let i = 0; i < n; i++) {
       const t = tris[i];
       const vo = i * 9, fo = i * 12;
-      g.pos[vo] = t.ax; g.pos[vo + 1] = t.ay; g.pos[vo + 2] = t.az;
-      g.pos[vo + 3] = t.bx; g.pos[vo + 4] = t.by; g.pos[vo + 5] = t.bz;
-      g.pos[vo + 6] = t.cx; g.pos[vo + 7] = t.cy; g.pos[vo + 8] = t.cz;
-      const mx = (t.ax + t.bx + t.cx) / 3, my = (t.ay + t.by + t.cy) / 3, mz = (t.az + t.bz + t.cz) / 3;
-      const e1x = t.bx - t.ax, e1y = t.by - t.ay, e1z = t.bz - t.az;
-      const e2x = t.cx - t.ax, e2y = t.cy - t.ay, e2z = t.cz - t.az;
+      const ax = t.ax, ay = t.ay, az = t.az;
+      const bx = t.bx, by = t.by, bz = t.bz;
+      const cx = t.cx, cy = t.cy, cz = t.cz;
+      pos[vo] = ax; pos[vo + 1] = ay; pos[vo + 2] = az;
+      pos[vo + 3] = bx; pos[vo + 4] = by; pos[vo + 5] = bz;
+      pos[vo + 6] = cx; pos[vo + 7] = cy; pos[vo + 8] = cz;
+      const mx = (ax + bx + cx) * (1 / 3), my = (ay + by + cy) * (1 / 3), mz = (az + bz + cz) * (1 / 3);
+      const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
+      const e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
       let nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
       const nl = Math.sqrt(nx * nx + ny * ny + nz * nz);
-      if (nl > 1e-9) { nx /= nl; ny /= nl; nz /= nl; } else { nx = 0; ny = 0; nz = 1; }
-      for (let k = 0; k < 3; k++) {
-        g.ctr[vo + k * 3] = mx; g.ctr[vo + k * 3 + 1] = my; g.ctr[vo + k * 3 + 2] = mz;
-        g.nrm[vo + k * 3] = nx; g.nrm[vo + k * 3 + 1] = ny; g.nrm[vo + k * 3 + 2] = nz;
-        g.base[vo + k * 3] = t.r; g.base[vo + k * 3 + 1] = t.g; g.base[vo + k * 3 + 2] = t.b;
-        if (t.pre) {
-          g.preA[vo + k * 3] = t.pre.lr; g.preA[vo + k * 3 + 1] = t.pre.lg; g.preA[vo + k * 3 + 2] = t.pre.lb;
-          g.preB[vo + k * 3] = t.pre.sr; g.preB[vo + k * 3 + 1] = t.pre.sg; g.preB[vo + k * 3 + 2] = t.pre.sb;
-        } else {
-          g.preA[vo + k * 3] = 0; g.preA[vo + k * 3 + 1] = 0; g.preA[vo + k * 3 + 2] = 0;
-          g.preB[vo + k * 3] = 0; g.preB[vo + k * 3 + 1] = 0; g.preB[vo + k * 3 + 2] = 0;
-        }
-        g.mist[fo + k * 4] = t.mist; g.mist[fo + k * 4 + 1] = t.mistR;
-        g.mist[fo + k * 4 + 2] = t.mistG; g.mist[fo + k * 4 + 3] = t.mistB;
-        g.flags[fo + k * 4] = t.lights ? 1 : 0; g.flags[fo + k * 4 + 1] = t.pre ? 1 : 0;
-        g.flags[fo + k * 4 + 2] = t.maxPoints; g.flags[fo + k * 4 + 3] = t.stipple ? 1 : 0;
-        g.emit[fo + k * 4] = t.emit; g.emit[fo + k * 4 + 1] = t.sunMul;
-        g.emit[fo + k * 4 + 2] = t.spec; g.emit[fo + k * 4 + 3] = t.shin;
-        g.vel[vo + k * 3] = t.mvx; g.vel[vo + k * 3 + 1] = t.mvy; g.vel[vo + k * 3 + 2] = t.mvz;
+      if (nl > 1e-9) { const inv = 1 / nl; nx *= inv; ny *= inv; nz *= inv; } else { nx = 0; ny = 0; nz = 1; }
+      const r = t.r, gr = t.g, b = t.b;
+      const tm = t.mist, tmr = t.mistR, tmg = t.mistG, tmb = t.mistB;
+      const fl0 = t.lights ? 1 : 0, fl1 = t.pre ? 1 : 0, fl2 = t.maxPoints, fl3 = t.stipple ? 1 : 0;
+      const em0 = t.emit, em1 = t.sunMul, em2 = t.spec, em3 = t.shin;
+      const mvx = t.mvx, mvy = t.mvy, mvz = t.mvz;
+
+      ctr[vo] = mx; ctr[vo + 1] = my; ctr[vo + 2] = mz;
+      ctr[vo + 3] = mx; ctr[vo + 4] = my; ctr[vo + 5] = mz;
+      ctr[vo + 6] = mx; ctr[vo + 7] = my; ctr[vo + 8] = mz;
+
+      nrm[vo] = nx; nrm[vo + 1] = ny; nrm[vo + 2] = nz;
+      nrm[vo + 3] = nx; nrm[vo + 4] = ny; nrm[vo + 5] = nz;
+      nrm[vo + 6] = nx; nrm[vo + 7] = ny; nrm[vo + 8] = nz;
+
+      base[vo] = r; base[vo + 1] = gr; base[vo + 2] = b;
+      base[vo + 3] = r; base[vo + 4] = gr; base[vo + 5] = b;
+      base[vo + 6] = r; base[vo + 7] = gr; base[vo + 8] = b;
+
+      if (t.pre) {
+        wrotePre = true;
+        const lr = t.pre.lr, lg = t.pre.lg, lb = t.pre.lb;
+        const sr = t.pre.sr, sg = t.pre.sg, sb = t.pre.sb;
+        preA[vo] = lr; preA[vo + 1] = lg; preA[vo + 2] = lb;
+        preA[vo + 3] = lr; preA[vo + 4] = lg; preA[vo + 5] = lb;
+        preA[vo + 6] = lr; preA[vo + 7] = lg; preA[vo + 8] = lb;
+        preB[vo] = sr; preB[vo + 1] = sg; preB[vo + 2] = sb;
+        preB[vo + 3] = sr; preB[vo + 4] = sg; preB[vo + 5] = sb;
+        preB[vo + 6] = sr; preB[vo + 7] = sg; preB[vo + 8] = sb;
+      } else if (needClearPre) {
+        preA[vo] = 0; preA[vo + 1] = 0; preA[vo + 2] = 0;
+        preA[vo + 3] = 0; preA[vo + 4] = 0; preA[vo + 5] = 0;
+        preA[vo + 6] = 0; preA[vo + 7] = 0; preA[vo + 8] = 0;
+        preB[vo] = 0; preB[vo + 1] = 0; preB[vo + 2] = 0;
+        preB[vo + 3] = 0; preB[vo + 4] = 0; preB[vo + 5] = 0;
+        preB[vo + 6] = 0; preB[vo + 7] = 0; preB[vo + 8] = 0;
       }
+
+      mist[fo] = tm; mist[fo + 1] = tmr; mist[fo + 2] = tmg; mist[fo + 3] = tmb;
+      mist[fo + 4] = tm; mist[fo + 5] = tmr; mist[fo + 6] = tmg; mist[fo + 7] = tmb;
+      mist[fo + 8] = tm; mist[fo + 9] = tmr; mist[fo + 10] = tmg; mist[fo + 11] = tmb;
+
+      flags[fo] = fl0; flags[fo + 1] = fl1; flags[fo + 2] = fl2; flags[fo + 3] = fl3;
+      flags[fo + 4] = fl0; flags[fo + 5] = fl1; flags[fo + 6] = fl2; flags[fo + 7] = fl3;
+      flags[fo + 8] = fl0; flags[fo + 9] = fl1; flags[fo + 10] = fl2; flags[fo + 11] = fl3;
+
+      emit[fo] = em0; emit[fo + 1] = em1; emit[fo + 2] = em2; emit[fo + 3] = em3;
+      emit[fo + 4] = em0; emit[fo + 5] = em1; emit[fo + 6] = em2; emit[fo + 7] = em3;
+      emit[fo + 8] = em0; emit[fo + 9] = em1; emit[fo + 10] = em2; emit[fo + 11] = em3;
+
+      vel[vo] = mvx; vel[vo + 1] = mvy; vel[vo + 2] = mvz;
+      vel[vo + 3] = mvx; vel[vo + 4] = mvy; vel[vo + 5] = mvz;
+      vel[vo + 6] = mvx; vel[vo + 7] = mvy; vel[vo + 8] = mvz;
     }
+    slot.preDirty = wrotePre;
     groups.push(g);
     triCount += n;
   }

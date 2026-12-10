@@ -10,6 +10,7 @@
 // then joint-bilateral upsampled in COMP_FS using full-res depth + G-Buffer normals.
 import { MOTION_DECODE_GLSL } from "./motion";
 import { BLUE_NOISE_GLSL } from "./noise";
+import { RAD_VOL_SAMPLE_GLSL } from "./radiance-vol";
 import { SKY_DOME_GLSL } from "./sky";
 
 /**
@@ -109,8 +110,10 @@ uniform vec3 uSkySunCol;
 uniform float uBentView;
 // Pass audit: 1 while AO is muted, so the GI-lit ambient carries no AO either.
 uniform float uNoAo;
+// Horizon slices per pixel: 3 on Balanced, 5 on High.
+uniform int uSlices;
 out vec4 oAoGi;
-${GI_CODEC_GLSL}${SKY_DOME_GLSL}
+${GI_CODEC_GLSL}${SKY_DOME_GLSL}${RAD_VOL_SAMPLE_GLSL}
 
 const float PI = 3.14159265;
 // Tap distance bands (world units) for the GI/AO horizon march.
@@ -184,8 +187,11 @@ void main() {
   vec3 giAcc = vec3(0.0);
   vec3 bentAcc = vec3(0.0);
 
-  for (int k = 0; k < 3; k++) {
-    float ang = ang0 + float(k) * (PI / 3.0);
+  int slices = clamp(uSlices, 1, 5);
+  float sliceStep = PI / float(slices);
+  for (int k = 0; k < 5; k++) {
+    if (k >= slices) break;
+    float ang = ang0 + float(k) * sliceStep;
     vec2 d2 = vec2(cos(ang), sin(ang));
     // Isotropic screen-plane direction in world space (uHw/uHh cancel out).
     vec3 dirW = uRight * d2.x + uUp * d2.y;
@@ -312,10 +318,27 @@ void main() {
     aoF = mix(1.0, pow(rawAo, 1.35), 0.78);
   }
   vec3 bounce = giAcc * (1.6 / max(wSum, 1e-4));
-  vec3 outLight = bounce;
   float bl = length(bentAcc);
   vec3 bent = bl > 1e-4 ? bentAcc / bl : N;
   if (dot(bent, N) < 0.05) bent = normalize(bent + N * (0.05 - dot(bent, N)));
+  if (uRadOn > 0.5) {
+    // World-space radiance volume bounce: sample 4 rotated hemisphere directions biased
+    // slightly above the tangent plane (not straight up into carved sky air) so warm
+    // campfire/torch light wraps around trees, tents, rocks and cave walls even off-screen.
+    vec3 tA = normalize(abs(N.z) < 0.9 ? cross(N, vec3(0.0, 0.0, 1.0)) : cross(N, vec3(1.0, 0.0, 0.0)));
+    vec3 tB = cross(N, tA);
+    vec3 worldBounce = vec3(0.0);
+    for (int j = 0; j < 4; j++) {
+      float a = ang0 * 2.0 + float(j) * (PI * 0.5);
+      vec3 dir = normalize(tA * cos(a) + tB * sin(a) + N * 0.42);
+      vec4 s1 = sampleRadVol(P + N * 3.0 + dir * 16.0);
+      vec4 s2 = sampleRadVol(P + N * 3.0 + dir * 34.0);
+      // Use radiance even when occupancy is partial (point-light glow in volume).
+      worldBounce += s1.rgb * (0.35 + 0.65 * s1.a) * 0.65 + s2.rgb * (0.35 + 0.65 * s2.a) * 0.45;
+    }
+    bounce += min(worldBounce * 0.42, vec3(1.1));
+  }
+  vec3 outLight = bounce;
   // Bent-normal debug view: the unoccluded direction, coloured like the normal view.
   if (uBentView > 0.5) { oAoGi = vec4(bent * 0.5 + 0.5, aoF); return; }
   if (uIndirect > 0.5) {

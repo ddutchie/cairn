@@ -24,7 +24,8 @@ import { StepClock } from "@cairn/shared/arcade/pixel/step-clock";
 
 const SAVE_KEY = "littleFire:save";
 const BEST_KEY = "littleFire:best";
-const FX_KEY = "littleFire:fx:v2";
+const FX_KEY = "littleFire:fx:v3";
+const OLD_FX_KEY = "littleFire:fx:v2";
 
 declare global {
   interface Window {
@@ -38,7 +39,7 @@ declare global {
 
 function defaultFx(isTouch: boolean): ArcadeFx {
   if (window.__littleFireApp) {
-    return { ...DESKTOP_ARCADE_FX, quality: "high", crisp: 4, res3d: "full", taa: true, grain: true, acoustics: true };
+    return { ...DESKTOP_ARCADE_FX, quality: "high", crisp: 3, res3d: "full", taa: true, upscale: false, grain: true, acoustics: true };
   }
   if (isTouch) {
     return { ...DESKTOP_ARCADE_FX, quality: "low", crisp: 0, res3d: "game", taa: true, grain: false };
@@ -70,6 +71,15 @@ function writeJson(key: string, value: unknown): boolean {
   } catch {
     return false;
   }
+}
+
+/** Saved settings. v3 reset the graphics defaults, so only the volumes carry over from v2. */
+function loadFx(isTouch: boolean): ArcadeFx {
+  const defaults = defaultFx(isTouch);
+  const saved = readJson<unknown>(FX_KEY);
+  if (saved !== null) return parseArcadeFx(saved, defaults);
+  const { sfxVolume, ambienceVolume, musicVolume } = parseArcadeFx(readJson<unknown>(OLD_FX_KEY), defaults);
+  return { ...defaults, sfxVolume, ambienceVolume, musicVolume };
 }
 
 function readBest(): number {
@@ -113,7 +123,7 @@ function readSafeHud(scale: number): PixelHud {
 
 function boot(): void {
   const isTouch = detectTouch();
-  const initialFx = parseArcadeFx(readJson<unknown>(FX_KEY), defaultFx(isTouch));
+  const initialFx = loadFx(isTouch);
   setArcadeFx(initialFx);
 
   const stage = document.getElementById("stage") ?? document.body;

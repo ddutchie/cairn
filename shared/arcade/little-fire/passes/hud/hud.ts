@@ -429,3 +429,62 @@ export function drawCompassStrip(f: HudFrame, cam: Cam3D, lx: number, rx: number
   }
   f.drawCompass(y, lx, rx, cam, markers, s.hero.x, s.hero.y, s.calm, s.t, 22, 0.22);
 }
+
+/**
+ * Subtle bottom-left autosave badge (animated pixel campfire + "SAVED"), drawn
+ * across all renderers whenever a run snapshot is written to disk.
+ */
+export function drawAutosaveBadge(f: HudFrame): void {
+  const s = f.sim;
+  const t = s.saveToastTimer;
+  if (t <= 0) return;
+  // Fade in over 10 frames (110..100), hold, then fade out over 28 frames (28..0).
+  const fadeIn = clamp((110 - t) / 10, 0, 1);
+  const fadeOut = clamp(t / 28, 0, 1);
+  const a = Math.min(fadeIn, fadeOut);
+  if (a <= 0.02) return;
+
+  const frameRect = hudFrame(s.hud, f.W, f.H);
+  const label = "SAVED";
+  const padX = 4;
+  const iconW = 8;
+  const gap = 3;
+  const w = padX + iconW + gap + textWidth(label) + padX;
+  const h = 12;
+  const x = Math.round(frameRect.bottom.rx - w);
+  const y = Math.round(
+    s.controllerMode === "remote" ? frameRect.bottom.y - h - 2 : s.actionButtonRect().y - h - 4,
+  );
+
+  // Dark translucent pill with a warm amber rim.
+  f.rect(x, y, w, h, INK, 0.68 * a);
+  f.rect(x, y, w, 1, "#ffb347", 0.42 * a);
+  f.rect(x, y + h - 1, w, 1, "#ffb347", 0.25 * a);
+  f.rect(x, y, 1, h, "#ffb347", 0.3 * a);
+  f.rect(x + w - 1, y, 1, h, "#ffb347", 0.3 * a);
+
+  // Tiny 7x8 pixel campfire (flickers gently unless Reduce Motion is on).
+  const ix = x + padX;
+  const iy = y + 2;
+  const flick = s.calm ? 0 : (s.t >> 2) & 3;
+  // Crossed firewood logs
+  f.rect(ix + 1, iy + 6, 5, 1, "#8c5630", a);
+  f.rect(ix, iy + 7, 7, 1, "#5c361d", a);
+  // Outer flame
+  const tipX = ix + 3 + (flick === 1 ? -1 : flick === 3 ? 1 : 0);
+  f.rect(ix + 1, iy + 4, 5, 2, "#ff6b2b", a);
+  f.rect(ix + 2, iy + 2, 3, 2, "#ff9e3d", a);
+  f.rect(tipX, iy + 1, 1, 1, "#ffb347", a);
+  // Bright inner core
+  f.rect(ix + 2, iy + 4, 3, 2, "#fff2a0", a);
+  f.rect(ix + 3, iy + 3, 1, 1, "#ffffff", 0.9 * a);
+  // Tiny rising spark pixel
+  if (!s.calm) {
+    const sparkPhase = (s.t >> 3) % 4;
+    if (sparkPhase < 3) {
+      f.rect(ix + 3 + (sparkPhase === 1 ? 1 : 0), iy - sparkPhase, 1, 1, "#ffe89e", (1 - sparkPhase / 3) * 0.85 * a);
+    }
+  }
+
+  f.text(label, ix + iconW + gap, y + 3, "#ffe8b0", 1, INK, a);
+}

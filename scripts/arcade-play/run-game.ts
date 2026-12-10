@@ -6,7 +6,7 @@
  * Console: window.sim, window.ren, window.paused, window.measure(n), window.calls(), window.landAt(i) (Wayfinder),
  * window.clearSave() (forget a saved Little Fire run), window.passAudit() (GPU pass cost and contribution)
  */
-import { createCanvasBackend, gpuNote, gpuPath, gpuRenderStats } from "@app/components/arcade/pixel/canvas-backend";
+import { createCanvasBackend, gpuNote, gpuPath, gpuRenderStats, setGpuAudit } from "@app/components/arcade/pixel/canvas-backend";
 import { runGpuBench } from "@app/components/arcade/gpu-bench";
 import { mountPerfOverlay } from "@app/components/arcade/perf-overlay";
 import { createFrameProbe } from "@cairn/shared/arcade/pixel/hitch";
@@ -146,6 +146,7 @@ addEventListener("pagehide", () => {
 win.fx = () => ({ ...arcadeFx() });
 win.prof = () => prof.sample();
 win.gpuStats = gpuRenderStats;
+win.setGpuAudit = setGpuAudit;
 
 /** Wayfinder: sail alongside island `i` (default: the first unexplored), settle the camera, and land. */
 win.landAt = (i?: number): void => {
