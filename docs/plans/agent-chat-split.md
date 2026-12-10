@@ -87,14 +87,20 @@ view-independent coding dock (competes with the chat drawer).
 
 Each phase should land on its own and leave the app working.
 
-## Open questions
+## Decisions on the open questions (2026-12-10)
 
-- **Pty terminals** share the drawer tab strip today. Proposal: move them to the Agent view's bottom
-  terminal (`AgentBottomTerminal`). Do model-run terminals need to stay visible from chat?
-- **Pop-out window** supports both kinds. Keep as is; confirm the pop-in target is the right
-  surface per kind.
-- **No-codebase projects:** the Agent view shows an empty state. Should it hide from the sidebar
-  until a codebase is connected?
-- **Peek style:** editor-area tab, or a split beside the agent pane? (Leaning tab, so the agent pane
-  keeps its width.)
-- **Naming:** keep "Agent" for the view and "Chat" for the drawer, or rename the view "Code"?
+- **Terminals** move to the Agent view's bottom panel (`AgentBottomTerminal`), next to the code they
+  act on. The drawer holds chat only.
+- **No-codebase projects** keep the Agent view and its sidebar entry, with the existing empty state
+  and a "Choose folder" action. Navigation does not appear or disappear per project.
+- **Peek style** is a tab in the editor area, beside editor, diff, git and architecture, so the agent
+  pane keeps its width. One preview tab at a time, replaced by the next click.
+- **Naming** stays: "Chat" for the drawer, "Agent" for the view. Clarity comes from the split itself
+  and a kind badge on each session in the session list.
+- **Pop-out window** stays as is, for both kinds. Phase 1 only needs to check that pop-in returns to
+  the right surface per kind.
+
+## Still open
+
+- Whether model-run terminals started from a chat turn need to stay visible from chat (the drawer
+  would then link to the Agent view's terminal instead of showing it).
