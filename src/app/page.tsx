@@ -48,6 +48,7 @@ import { clearOnboardingInProgress, isOnboardingInProgress, readPendingImport } 
 import { QuickCapture } from "@/components/layout/QuickCapture";
 import { isMacPlatform, visibleNumberedViews } from "@/components/layout/sidebar-utils";
 import { isGlobalShortcutCandidate } from "@/lib/global-shortcuts";
+import { ensureCodingSessionSync } from "@/components/agent/coding-session-sync";
 import { persist, reportIpcError } from "@/lib/ipc/client";
 import { appClient } from "@/lib/ipc/app";
 import { hasElectron } from "@/lib/ipc/client";
@@ -117,6 +118,10 @@ export default function Home() {
   const onboardingStateRef = useRef<"workspace" | "create" | "dev" | "resume" | false | null>(null);
   // Keep ref in sync whenever state changes
   useEffect(() => { onboardingStateRef.current = onboardingState; }, [onboardingState]);
+
+  // Coding-session output is written to the store by one app-level subscriber,
+  // so it keeps arriving while the session's pane is not mounted.
+  useEffect(() => { ensureCodingSessionSync(); }, []);
 
   // Expose the chat panel width as a :root CSS variable so the fixed chat panel
   // and the centered content margin share one live source. The drag writes the

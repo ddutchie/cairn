@@ -180,8 +180,12 @@ Each phase lands alone and leaves the app working.
 0. **Done.** Agent view no longer opens the drawer on a project without a codebase.
 0.5 **Done.** Keyboard handler fix (macOS `metaKey` only, `defaultPrevented`, composition).
    Fixes ⌘/ in the editor and Ctrl text keys on macOS; no layout change.
-1a. **Store-level session subscribers** for coding and chat (Architecture 1). No visible change.
-    Fixes lost output on project switch.
+1a. **Coding half done.** One app-level subscriber (`components/agent/coding-session-sync.ts`)
+    writes coding output, approvals, subagents, todos, jobs, mode and compaction to the store;
+    busy, retry and compaction state moved to `codingLive` in the store. `AgentChatPane` writes
+    nothing for events. Fixes lost output on project switch, pop-out and closing the Develop modal.
+    Still to do: the chat half (`useChatStream` unscoped events, ChatPanel unmounting behind the
+    pop-out placeholder). A prompt queued while the pane is unmounted still waits for the pane.
 1b. **`openCodingSession` and per-project selection**, every caller routed through it
     (Architecture 2). Still rendered in the drawer. Fixes the card badge and notification bugs.
 1c. **Move the coding host and the pty tabs into the Agent view**, outside its codebase branch; in

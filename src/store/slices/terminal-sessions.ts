@@ -72,6 +72,14 @@ export type { AgentMessage, AgentSubagentMessage, TerminalSession, CodingSession
 
 // ── Slice ────────────────────────────────────────────────────────────────────
 
+export interface CodingLiveState {
+  running: boolean;
+  retry: { attempt: number; maxRetries: number; delayMs: number } | null;
+  compacting: boolean;
+}
+
+const IDLE_CODING_LIVE: CodingLiveState = { running: false, retry: null, compacting: false };
+
 export interface TerminalSessionsSlice {
   terminalSessions: TerminalSession[];
   activeSessionId: string | null;
@@ -140,6 +148,12 @@ export interface TerminalSessionsSlice {
   setSessionTodos: (sessionId: string, todos: SessionTodo[]) => void;
   /** Replace a session's background-job list (from jobs-bridge projections). */
   setSessionJobs: (sessionId: string, jobs: JobSummary[]) => void;
+  /** Live turn state of each coding session (busy, retry back-off, compaction), kept by
+   *  the app-level subscriber (`components/agent/coding-session-sync.ts`) so it survives
+   *  the session's pane being unmounted. */
+  codingLive: Record<string, CodingLiveState>;
+  /** Merge a patch into a coding session's live state. */
+  setCodingLive: (sessionId: string, patch: Partial<CodingLiveState>) => void;
   /** Fetch session history from SQLite for the given project */
   fetchCodingSessionHistory: (projectId: string) => Promise<void>;
   /** Fetch and merge session history for the projects visible in the sidebar. */
@@ -211,6 +225,7 @@ export const createTerminalSessionsSlice: StateCreator<CairnStore, [], [], Termi
   codingSessionHistory: [],
   sessionTodos: {},
   sessionJobs: {},
+  codingLive: {},
   sessionLoad: { status: "idle" },
 
   addTerminalSession(session) {
@@ -235,7 +250,8 @@ export const createTerminalSessionsSlice: StateCreator<CairnStore, [], [], Termi
         s.activeSessionId === sessionId
           ? (remaining[remaining.length - 1]?.sessionId ?? null)
           : s.activeSessionId;
-      return { terminalSessions: remaining, activeSessionId: nextActive };
+      const { [sessionId]: _dropped, ...codingLive } = s.codingLive;
+      return { terminalSessions: remaining, activeSessionId: nextActive, codingLive };
     });
   },
 
@@ -529,6 +545,15 @@ export const createTerminalSessionsSlice: StateCreator<CairnStore, [], [], Termi
     set((s) => ({
       sessionTodos: { ...s.sessionTodos, [sessionId]: todos },
     }));
+  },
+
+  setCodingLive(sessionId, patch) {
+    set((s) => {
+      const prev = s.codingLive[sessionId] ?? IDLE_CODING_LIVE;
+      const next = { ...prev, ...patch };
+      if (next.running === prev.running && next.retry === prev.retry && next.compacting === prev.compacting && s.codingLive[sessionId]) return s;
+      return { codingLive: { ...s.codingLive, [sessionId]: next } };
+    });
   },
 
   setSessionJobs(sessionId, jobs) {
