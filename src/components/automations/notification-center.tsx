@@ -103,7 +103,7 @@ export function NotificationCenter({ onClose }: { onClose: () => void }) {
                   else if (n.targetType === "session") {
                     const id = n.targetId!;
                     if (id.startsWith("chat-")) { openSession(id.slice("chat-".length), "chat"); const st = useCairnStore.getState(); if (!st.chatOpen) st.toggleChat(); }
-                    else void openCodingSession(id, { reveal: true });
+                    else void openCodingSession(id);
                   }
                   void markNotificationRead(n.id);
                 }

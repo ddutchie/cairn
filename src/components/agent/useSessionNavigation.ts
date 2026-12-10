@@ -40,13 +40,19 @@ export function useSessionNavigation() {
     const request = ++requestRef.current;
     if (target.kind === "coding") {
       const summary = codingSessionHistory.find((candidate) => candidate.id === target.sourceId);
-      const opened = await openCodingSession(target.sourceId, { projectId: target.projectId || undefined, summary, presentation });
+      const opened = await openCodingSession(target.sourceId, { projectId: target.projectId || undefined, summary });
       return opened && request === requestRef.current;
     }
     if (target.projectId && target.projectId !== activeProjectId) {
       setActiveProject(target.projectId);
     }
-    selectSession(target.sourceId, target.kind, presentation);
+    if (target.kind === "terminal") {
+      // External agents' terminals are tabs in the Agent view.
+      useCairnStore.getState().setActiveSession(target.sourceId);
+      useCairnStore.getState().setView("agent");
+    } else {
+      selectSession(target.sourceId, target.kind, presentation);
+    }
     setSessionLoad({ status: "ready", sessionId: target.sourceId });
     return true;
   }

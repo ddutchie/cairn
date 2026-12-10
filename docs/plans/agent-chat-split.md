@@ -196,10 +196,16 @@ Each phase lands alone and leaves the app working.
     Automation Develop sessions are never restored as a project's session. Deleting the open
     session still shows the empty state; picking the next one is left for 1c. No `setView("agent")`
     and no Back link yet: both need the host in the Agent view (1c, 2).
-1c. **Move the coding host and the pty tabs into the Agent view**, outside its codebase branch; in
-    the same change, send file and diff links to the editor and diff tabs and stop the agent surface
-    setting the centred presentation. Remove the drawer's coding panes in the same commit. Remove the
-    Agent-view auto-open. Own width key.
+1c. **Done.** `AgentSessionHost` is the Agent view's right column (own width key
+    `agent-pane-width`): the project's coding session and external agents' terminal tabs, its own
+    session menu (coding only), "New agent session" and "External agent…". It shows in the
+    no-codebase branch too when the project has a loaded session. The drawer (`SessionPane`) is chat
+    only; its session menu lists chats. `openCodingSession` goes to the Agent view and never uses the
+    centred presentation. "Open file" / "View diff" on a coding tool call open the editor or the Diff
+    tab scrolled to that file (`ConversationSurfaceContext`, `showInAgentWorkbench`). The Agent-view
+    auto-open is gone. `poppedOutSessionId` decides which surface shows the pop-out placeholder.
+    Left for later phases: `activeSessionId` still holds "chat" / coding / pty ids (phase 2), note and
+    task chips still navigate (phase 3), narrow windows and focus mode (phase 4).
 2. **Chat-only `activeSessionId`**, the sidebar toggle, search across kinds, fork links, Back link.
 3. **One tab strip with preview tabs**, link routing by surface (Architecture 3), Touched tab,
    session-scoped Diff.

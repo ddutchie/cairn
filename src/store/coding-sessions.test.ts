@@ -88,10 +88,11 @@ describe("openCodingSession", () => {
     expect(s().activeCodingSessionId).toBe("fast");
   });
 
-  it("opens the drawer when asked to reveal", async () => {
-    useCairnStore.setState({ terminalSessions: [makeCodingTerminalSession({ sessionId: "s1", projectId: "p1" })] });
-    await openCodingSession("s1", { reveal: true });
-    expect(s().chatOpen).toBe(true);
+  it("shows the session in the Agent view, not the chat drawer", async () => {
+    useCairnStore.setState({ activeView: "board", lastContentView: "board", terminalSessions: [makeCodingTerminalSession({ sessionId: "s1", projectId: "p1" })] });
+    await openCodingSession("s1");
+    expect(s().activeView).toBe("agent");
+    expect(s().chatOpen).toBe(false);
     expect(s().activeSessionId).toBe("s1");
   });
 });

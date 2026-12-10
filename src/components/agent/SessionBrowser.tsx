@@ -7,6 +7,7 @@ import { useShallow } from "zustand/react/shallow";
 import { cn } from "@/lib/utils";
 import { isView } from "@/lib/views";
 import { buildSessionRegistry, type SessionSummary } from "@/lib/session-registry";
+import type { SessionKind } from "@/types";
 import { useSessionNavigation } from "./useSessionNavigation";
 import { useListboxNavigation, sanitizeAriaId } from "@/hooks/useListboxNavigation";
 import { useSessionRunningIds } from "@/hooks/useSessionRunningIds";
@@ -30,6 +31,8 @@ interface SessionBrowserProps {
   limit?: number;
   /** When true, render only the list (no trigger pill) — used inside a parent collapsible section. */
   inline?: boolean;
+  /** Only list these kinds (the chat drawer lists chats, the Agent view coding sessions). Default: all. */
+  kinds?: SessionKind[];
 }
 
 function matchesQuery(session: SessionSummary, query: string): boolean {
@@ -38,7 +41,9 @@ function matchesQuery(session: SessionSummary, query: string): boolean {
   return value.includes(query.toLowerCase());
 }
 
-export function SessionBrowser({ activeSessionId, projectId, variant = "dropdown", limit = 5, inline = false }: SessionBrowserProps) {
+export function SessionBrowser({ activeSessionId, projectId, variant = "dropdown", limit = 5, inline = false, kinds }: SessionBrowserProps) {
+  const kindsKey = kinds?.join(",") ?? "";
+  const keepKind = (session: SessionSummary) => !kindsKey || kindsKey.split(",").includes(session.kind);
   const {
     chatThreads,
     chatMessages,
@@ -96,8 +101,10 @@ export function SessionBrowser({ activeSessionId, projectId, variant = "dropdown
       codingSessions: codingSessionHistory,
       terminalSessions,
       projectId: scopedProjectId,
-    });
-  }, [activeProjectId, chatMessages, chatThreads, codingSessionHistory, projectId, terminalSessions]);
+    }).filter(keepKind);
+    // keepKind reads only kindsKey.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeProjectId, chatMessages, chatThreads, codingSessionHistory, projectId, terminalSessions, kindsKey]);
 
   const visibleSessions = sessions.filter((session) => matchesQuery(session, query.trim()));
 
@@ -138,11 +145,13 @@ export function SessionBrowser({ activeSessionId, projectId, variant = "dropdown
             codingSessions: codingByProject.get(p.id) ?? [],
             terminalSessions,
             projectId: p.id,
-          }),
+          }).filter(keepKind),
         };
       })
       .filter((g) => g.sessions.length > 0);
-  }, [variant, open, projects, activeWorkspaceId, scopedProjectId, chatThreads, chatMessages, codingSessionHistory, terminalSessions]);
+    // keepKind reads only kindsKey.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [variant, open, projects, activeWorkspaceId, scopedProjectId, chatThreads, chatMessages, codingSessionHistory, terminalSessions, kindsKey]);
   const currentProjectName = projects.find((p) => p.id === scopedProjectId)?.name;
   const groups = [
     { id: scopedProjectId ?? "_", name: currentProjectName, sessions: visibleSessions },
@@ -156,10 +165,11 @@ export function SessionBrowser({ activeSessionId, projectId, variant = "dropdown
   // chat match on the chat surface actually being the active, open one — the
   // drawer when it's open, or the centred chat view (which ignores `chatOpen`).
   const chatSurfaceVisible = chatOpen || (sessionPresentation === "center" && isView(activeView, "chat"));
-  const chatSurfaceActive = chatSurfaceVisible && activeSessionId === "chat";
-  // The coding pane is on screen when the active tab is the pinned coding
-  // session (either the literal id or the "agent" alias).
-  const codingSurfaceActive = activeSessionId === "agent" || (activeCodingSessionId !== null && activeSessionId === activeCodingSessionId);
+  // The drawer only shows chat, so the chat surface is active whenever it is visible.
+  const chatSurfaceActive = chatSurfaceVisible;
+  // Coding sessions show in the Agent view, on its coding tab (not an external agent's tab).
+  const codingSurfaceActive = isView(activeView, "agent")
+    && !terminalSessions.some((t) => t.sessionType === "pty" && t.sessionId === activeSessionId);
   const active = sessions.find((session) =>
     session.kind === "chat"
       ? chatSurfaceActive && session.sourceId === activeChatThreadId
@@ -218,7 +228,9 @@ export function SessionBrowser({ activeSessionId, projectId, variant = "dropdown
       kind: session.kind,
       projectId: session.projectId,
     }, presentation);
-    if (!opened) return;
+    // Coding sessions open in the Agent view (openCodingSession goes there);
+    // only a chat opens the drawer or the centred chat.
+    if (!opened || session.kind !== "chat") return;
     if (variant === "preview") {
       setView("chat");
     } else if (!chatOpen) {

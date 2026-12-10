@@ -45,9 +45,17 @@ const MODE_LABELS: { mode: ViewMode; label: string }[] = [
 
 interface DiffViewerProps {
   cwd: string;
+  /** Scroll to (and expand) this file when it is in the diff. Absolute or relative to `cwd`. */
+  focusPath?: { path: string; at: number } | null;
 }
 
-export function DiffViewer({ cwd }: DiffViewerProps) {
+/** Whether a diff file key (repo-relative) names `path` (absolute, or relative to the repo). */
+export function diffKeyMatchesPath(key: string, path: string): boolean {
+  const clean = path.replace(/\\/g, "/");
+  return clean === key || clean.endsWith(`/${key}`);
+}
+
+export function DiffViewer({ cwd, focusPath }: DiffViewerProps) {
   const palette = usePalette();
 
   const [diffText, setDiffText] = useState("");
@@ -105,6 +113,21 @@ export function DiffViewer({ cwd }: DiffViewerProps) {
   }, [files]);
 
   const expandAll = useCallback(() => setCollapsed(new Set()), []);
+
+  // "View diff" on a tool call: bring that file into view, expanded.
+  const listRef = useRef<HTMLDivElement>(null);
+  const focusAt = focusPath?.at;
+  const focusTarget = focusPath?.path;
+  useEffect(() => {
+    if (!focusTarget) return;
+    const index = files.findIndex((f, i) => diffKeyMatchesPath(diffFileKey(f, i), focusTarget));
+    if (index === -1) return;
+    const key = diffFileKey(files[index], index);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setCollapsed((prev) => { if (!prev.has(key)) return prev; const next = new Set(prev); next.delete(key); return next; });
+    const el = Array.from(listRef.current?.querySelectorAll<HTMLElement>("[data-diff-file]") ?? []).find((node) => node.dataset.diffFile === key);
+    el?.scrollIntoView({ block: "start" });
+  }, [focusAt, focusTarget, files]);
 
   const handleCopy = useCallback(() => {
     copy(diffText);
@@ -213,19 +236,20 @@ export function DiffViewer({ cwd }: DiffViewerProps) {
   return (
     <div className="flex flex-col h-full overflow-hidden">
       {toolbar}
-      <div className="flex-1 overflow-y-auto">
+      <div ref={listRef} className="flex-1 overflow-y-auto">
         {files.map((file, fi) => {
           const fileKey = diffFileKey(file, fi);
           return (
-            <FileDiff
-              key={fileKey}
-              file={file}
-              fileKey={fileKey}
-              collapsed={collapsed.has(fileKey)}
-              onToggle={toggleCollapse}
-              mode={mode}
-              palette={palette}
-            />
+            <div key={fileKey} data-diff-file={fileKey}>
+              <FileDiff
+                file={file}
+                fileKey={fileKey}
+                collapsed={collapsed.has(fileKey)}
+                onToggle={toggleCollapse}
+                mode={mode}
+                palette={palette}
+              />
+            </div>
           );
         })}
       </div>

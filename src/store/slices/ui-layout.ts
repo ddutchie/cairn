@@ -129,7 +129,10 @@ export interface LayoutSlice extends AppUIState {
 
   // Pop-out chat
   chatPoppedOut: boolean;
-  setChatPoppedOut: (popped: boolean) => void;
+  /** The session the pop-out was opened with (`chat-<thread>` or a coding id), so
+   *  only that surface shows the "in a pop-out window" placeholder. */
+  poppedOutSessionId: string | null;
+  setChatPoppedOut: (popped: boolean, sessionId?: string | null) => void;
 
   // Active preview item for chat-centric layout
   activePreviewItem: { type: "note" | "task" | "person"; id: ID } | null;
@@ -265,6 +268,7 @@ export const createLayoutSlice: StateCreator<CairnStore, [], [], LayoutSlice> = 
   overviewCollapsedSections: {},
   boardViews: {},
   chatPoppedOut: false,
+  poppedOutSessionId: null,
   notesFullscreen: false,
 
   // ── View visibility ─────────────────────────────
@@ -380,8 +384,8 @@ export const createLayoutSlice: StateCreator<CairnStore, [], [], LayoutSlice> = 
   },
 
   // ── Pop-out chat ───────────────────────────────
-  setChatPoppedOut(popped) {
-    set({ chatPoppedOut: popped });
+  setChatPoppedOut(popped, sessionId = null) {
+    set({ chatPoppedOut: popped, poppedOutSessionId: popped ? sessionId : null });
   },
 
   // ── Selections ─────────────────────────────────

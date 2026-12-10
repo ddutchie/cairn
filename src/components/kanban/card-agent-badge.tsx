@@ -38,7 +38,7 @@ export function CardAgentBadge({ cardId }: { cardId: string }) {
       <button
         type="button"
         onPointerDown={(e) => e.stopPropagation()}
-        onClick={(e) => { e.stopPropagation(); void openCodingSession(sessionId, { reveal: true }); }}
+        onClick={(e) => { e.stopPropagation(); void openCodingSession(sessionId); }}
         className={cn(
           "inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-2xs font-medium flex-shrink-0",
           waiting ? "text-[var(--warning)]" : "text-[var(--accent)]",

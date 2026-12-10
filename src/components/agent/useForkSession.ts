@@ -93,7 +93,7 @@ export function useForkSession(source: ForkSource) {
     }
     store.upsertCodingSessionSummary(summary);
     // Resuming reads the transcript back from the copied log.
-    await openCodingSession(summary.id, { summary, presentation: store.sessionPresentation });
+    await openCodingSession(summary.id, { summary });
   }
 
   async function fork(target: ForkTarget) {

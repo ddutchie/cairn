@@ -15,7 +15,7 @@ import { useCairnStore } from "@/store";
 import { hasElectron } from "@/lib/ipc/client";
 import { sessionClient } from "@/lib/ipc/session";
 import { normalizeAgentSessionPayload } from "@/lib/conversation/session";
-import type { CodingSessionSummary, SessionPresentation, TerminalSession } from "@/types";
+import type { CodingSessionSummary, TerminalSession } from "@/types";
 
 type Store = ReturnType<typeof useCairnStore.getState>;
 const store = (): Store => useCairnStore.getState();
@@ -97,19 +97,16 @@ export interface OpenCodingSessionOptions {
   projectId?: string;
   /** The session's summary, when the caller has it (saves a lookup). */
   summary?: CodingSessionSummary;
-  presentation?: SessionPresentation;
-  /** Open the drawer when the session is shown there and it is closed. */
-  reveal?: boolean;
 }
 
 /**
  * Show a coding session: switch to its workspace and project, load it if
- * needed, select it as its project's session and show it. Resolves false when
+ * needed, select it as its project's session and show it in the Agent view
+ * (coding sessions live there, not in the chat drawer). Resolves false when
  * the session cannot be found or a later open replaced this one.
  */
 export async function openCodingSession(sessionId: string, opts: OpenCodingSessionOptions = {}): Promise<boolean> {
   const request = ++openToken;
-  const presentation = opts.presentation ?? "drawer";
   const loaded = store().terminalSessions.find((t) => t.sessionId === sessionId && t.sessionType === "coding");
   let summary = opts.summary;
   let projectId = opts.projectId ?? summary?.projectId ?? loaded?.projectId;
@@ -131,8 +128,7 @@ export async function openCodingSession(sessionId: string, opts: OpenCodingSessi
     if (project && project.workspaceId !== store().activeWorkspaceId) store().setActiveWorkspace(project.workspaceId);
     if (store().activeProjectId !== projectId) store().setActiveProject(projectId);
   }
-  store().setActiveCodingSession(sessionId, projectId);
-  store().openSession(sessionId, "coding", presentation);
+  showCodingSession(sessionId, projectId);
 
   try {
     if (!loaded && summary) await loadCodingSession(summary);
@@ -147,11 +143,18 @@ export async function openCodingSession(sessionId: string, opts: OpenCodingSessi
   if (request !== openToken) return false;
 
   // Re-assert after loading: an older request may have selected meanwhile.
-  store().setActiveCodingSession(sessionId, projectId);
-  store().openSession(sessionId, "coding", presentation);
+  showCodingSession(sessionId, projectId);
   store().setSessionLoad({ status: "ready", sessionId });
-  if (opts.reveal && presentation === "drawer" && !store().chatOpen) store().toggleChat();
   return true;
+}
+
+/** Select a coding session as its project's session and show it in the Agent view. */
+function showCodingSession(sessionId: string, projectId: string | undefined): void {
+  const s = store();
+  s.setActiveCodingSession(sessionId, projectId);
+  // The Agent view's tab strip shows the coding session (not an external agent's tab).
+  s.setActiveSession(sessionId);
+  if (s.activeView !== "agent") s.setView("agent");
 }
 
 /**

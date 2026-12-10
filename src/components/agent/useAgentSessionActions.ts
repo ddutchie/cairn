@@ -3,7 +3,7 @@
 import { useShallow } from "zustand/react/shallow";
 import { useCairnStore } from "@/store";
 import { id } from "@/lib/utils";
-import type { CodingSessionSummary, SessionPresentation } from "@/types";
+import type { CodingSessionSummary } from "@/types";
 import { sessionClient } from "@/lib/ipc/session";
 import { loadCodingSession, openCodingSession } from "@/store/coding-sessions";
 
@@ -26,10 +26,8 @@ export function useAgentSessionActions() {
 
   const project = projects.find((p) => p.id === activeProjectId) ?? null;
 
-  async function handleNewSession(
-    presentation: SessionPresentation = "drawer",
-    initialPrompt?: string,
-  ) {
+  /** Start a coding session in the active project and show it in the Agent view. */
+  async function handleNewSession(initialPrompt?: string) {
     if (!project?.codeDirectory || !activeProjectId) return;
     const sessionId = id();
     const now = new Date().toISOString();
@@ -57,17 +55,13 @@ export function useAgentSessionActions() {
        sessionType: "coding", messages: [], mode: "execute", initialPrompt,
     });
     upsertCodingSessionSummary(summary);
-    await openCodingSession(sessionId, { summary, presentation });
+    await openCodingSession(sessionId, { summary });
   }
 
 
   /** Load a persisted session and (unless `activate` is false) show it. */
-  async function handleResumeSession(
-    summary: CodingSessionSummary,
-    presentation: SessionPresentation = "drawer",
-    activate = true,
-  ) {
-    if (activate) await openCodingSession(summary.id, { summary, presentation });
+  async function handleResumeSession(summary: CodingSessionSummary, activate = true) {
+    if (activate) await openCodingSession(summary.id, { summary });
     else await loadCodingSession(summary);
   }
 

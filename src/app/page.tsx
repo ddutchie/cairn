@@ -375,23 +375,8 @@ export default function Home() {
     };
   }, [toggleSearch, toggleChat, toggleSidebar, setView, openCalendar, activeProjectId, createNote, chatOpen, hiddenViews, ORDERED_VIEWS, activeView, lastContentView]);
 
-  // Entering the Agent view with a codebase opens the drawer, because the coding session is
-  // rendered there. A project with no codebase has no coding session, so the drawer stays
-  // closed — chat is something the user opens, not something the Agent view forces.
-  useEffect(() => {
-    if (isView(activeView, "agent")) {
-      const state = useCairnStore.getState();
-      const hasCodeDirectory = !!state.projects.find((p) => p.id === state.activeProjectId)?.codeDirectory;
-      if (hasCodeDirectory && !state.chatOpen) {
-        state.toggleChat();
-      }
-      if (hasCodeDirectory && (state.activeSessionId === null || state.activeSessionId === "chat")) {
-        if (state.activeCodingSessionId) {
-          state.setActiveSession(state.activeCodingSessionId);
-        }
-      }
-    }
-  }, [activeView]);
+  // The Agent view hosts coding sessions itself (AgentSessionHost), so entering
+  // it never opens the chat drawer: chat is something the user opens.
 
   // Still loading
   if (onboardingState === null) {

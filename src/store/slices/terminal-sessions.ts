@@ -76,6 +76,8 @@ export type { AgentMessage, AgentSubagentMessage, TerminalSession, CodingSession
 
 // ── Slice ────────────────────────────────────────────────────────────────────
 
+export type AgentWorkbenchTab = "editor" | "diff" | "git" | "architecture";
+
 export interface CodingLiveState {
   running: boolean;
   retry: { attempt: number; maxRetries: number; delayMs: number } | null;
@@ -171,6 +173,13 @@ export interface TerminalSessionsSlice {
   deleteCodingSessionFromHistory: (sessionId: string) => Promise<boolean>;
   /** Add or update a session in the local history list (optimistic) */
   upsertCodingSessionSummary: (summary: CodingSessionSummary) => void;
+  /** Which tab the Agent view's workbench shows. */
+  agentWorkbenchTab: AgentWorkbenchTab;
+  setAgentWorkbenchTab: (tab: AgentWorkbenchTab) => void;
+  /** The file the Diff tab should scroll to (`at` changes on every request, so the same file can be asked for twice). */
+  agentDiffFocus: { path: string; at: number } | null;
+  /** Show a file (editor tab) or its diff (Diff tab) in the Agent view's workbench. */
+  showInAgentWorkbench: (target: { type: "file" | "diff"; path: string }) => void;
   /** Open a file tab (no-op if already open) and make it active. */
   openEditorFile: (path: string) => void;
   /** Close a file tab; activates the nearest remaining tab. */
@@ -243,6 +252,8 @@ export const createTerminalSessionsSlice: StateCreator<CairnStore, [], [], Termi
   sessionTodos: {},
   sessionJobs: {},
   codingLive: {},
+  agentWorkbenchTab: "editor",
+  agentDiffFocus: null,
   sessionLoad: { status: "idle" },
 
   addTerminalSession(session) {
@@ -910,6 +921,19 @@ export const createTerminalSessionsSlice: StateCreator<CairnStore, [], [], Termi
         codingSessionHistory: [summary, ...s.codingSessionHistory],
       };
     });
+  },
+
+  setAgentWorkbenchTab(tab) {
+    set({ agentWorkbenchTab: tab });
+  },
+
+  showInAgentWorkbench(target) {
+    if (target.type === "file") {
+      get().openEditorFile(target.path);
+      set({ agentWorkbenchTab: "editor" });
+    } else {
+      set({ agentWorkbenchTab: "diff", agentDiffFocus: { path: target.path, at: Date.now() } });
+    }
   },
 
   openEditorFile(path) {

@@ -1,5 +1,6 @@
 "use client";
 
+import { useConversationSurface } from "./conversation-surface";
 import { useState } from "react";
 import { useOpenedCard } from "@/lib/conversation/opened-cards";
 import { CheckCircle, ChevronDown, ChevronRight, Globe2, ShieldAlert, XCircle } from "lucide-react";
@@ -162,6 +163,8 @@ function ToolCallBody({ toolCall }: { toolCall: ConversationToolCall }) {
   const [expanded, setExpanded] = useOpenedCard(toolCall.callId);
   const setActiveContextPanel = useCairnStore((state) => state.setActiveContextPanel);
   const setSessionPresentation = useCairnStore((state) => state.setSessionPresentation);
+  const showInAgentWorkbench = useCairnStore((state) => state.showInAgentWorkbench);
+  const surface = useConversationSurface();
   const rv = toolCall.resultView;
   // Tool-authored title (engine `presentCall`, e.g. bash's command or
   // "Read output from background job X") beats the hand-mapped humanizer;
@@ -212,6 +215,12 @@ function ToolCallBody({ toolCall }: { toolCall: ConversationToolCall }) {
         <button
           type="button"
           onClick={() => {
+            // In the Agent view the file opens beside the session (editor or Diff tab);
+            // in chat it opens in the preview pane of the centred view.
+            if (surface === "agent") {
+              showInAgentWorkbench({ type: contextType, path });
+              return;
+            }
             setActiveContextPanel(contextType === "file" ? { type: "file", path } : { type: "diff", path });
             setSessionPresentation("center");
           }}

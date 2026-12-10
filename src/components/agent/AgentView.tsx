@@ -1,7 +1,9 @@
 "use client";
 
 /**
- * AgentView — full-screen three-pane coding agent workspace (⌘7).
+ * AgentView — the coding workspace: file tree, workbench (editor, diff, git,
+ * architecture), bottom shell, and on the right the agent session column
+ * (`AgentSessionHost`: Cairn coding sessions and external agents' terminals).
  *
  * Pane resizing is done via direct DOM style mutation (no React state during
  * drag) so the terminal reflows in the same event tick as the mouse move.
@@ -28,6 +30,13 @@ import { cn } from "@/lib/utils";
 import { ProjectSettingsModal } from "./ProjectSettingsModal";
 import { useResizableDivider } from "@/hooks/useResizableDivider";
 import { IconButton } from "@/components/ui/icon-button";
+import { storage } from "@/lib/storage";
+import { AgentSessionHost } from "./AgentSessionHost";
+
+const MIN_AGENT_PANE_WIDTH = 320;
+const DEFAULT_AGENT_PANE_WIDTH = 440;
+/** The agent column's own width (not `--chat-panel-width`, which also sets the main column's margin). */
+const AGENT_PANE_WIDTH_KEY = "agent-pane-width";
 
 const MIN_TREE_WIDTH = 160;
 const DEFAULT_TREE_WIDTH = 220;
@@ -36,10 +45,21 @@ const MIN_BOTTOM_HEIGHT = 80;
 const MAX_BOTTOM_HEIGHT = 600;
 const DEFAULT_BOTTOM_HEIGHT = 220;
 
-type CentreTab = "editor" | "diff" | "git" | "architecture";
-
 export function AgentView() {
-  const { activeProjectId, projects, updateProject } = useCairnStore(useShallow((s) => ({ activeProjectId: s.activeProjectId, projects: s.projects, updateProject: s.updateProject })));
+  const { activeProjectId, projects, updateProject, centreTab, setCentreTab, agentDiffFocus } = useCairnStore(useShallow((s) => ({
+    activeProjectId: s.activeProjectId,
+    projects: s.projects,
+    updateProject: s.updateProject,
+    // In the store so "Open file" / "View diff" in the session can switch it.
+    centreTab: s.agentWorkbenchTab,
+    setCentreTab: s.setAgentWorkbenchTab,
+    agentDiffFocus: s.agentDiffFocus,
+  })));
+  const visible = useCairnStore((s) => s.lastContentView === "agent");
+  // A project without a codebase still shows its coding sessions (read them,
+  // keep talking to them); the column only hides when there is none.
+  const hasProjectSession = useCairnStore((s) => s.terminalSessions.some((t) =>
+    t.sessionType === "coding" && t.role !== "automation-dev" && t.projectId === s.activeProjectId && t.sessionId === s.activeCodingSessionId));
   // The structure panel only has something to show once a file is open; until
   // then the editor's own empty state says what to do.
   const hasOpenFile = useCairnStore((s) => s.openEditorFiles.length > 0);
@@ -52,7 +72,6 @@ export function AgentView() {
     if (picked) updateProject(project.id, { codeDirectory: picked });
   }
 
-  const [centreTab, setCentreTab] = useState<CentreTab>("editor");
   // Bottom terminal height lives in React state so AgentBottomTerminal re-renders with the new height
   const [bottomHeight, setBottomHeight] = useState(DEFAULT_BOTTOM_HEIGHT);
   const [projectSettingsOpen, setProjectSettingsOpen] = useState(false);
@@ -60,8 +79,27 @@ export function AgentView() {
   // DOM refs for the resizable tree pane — mutated directly,
   // never stored in React state, so no re-render occurs during drag.
   const treePaneRef      = useRef<HTMLDivElement>(null);
+  const agentPaneRef     = useRef<HTMLDivElement>(null);
+  const agentDividerRef  = useRef<HTMLDivElement>(null);
   const leftDividerRef   = useRef<HTMLDivElement>(null);
   const bottomDividerRef = useRef<HTMLDivElement>(null);
+
+  // The agent column keeps its width across restarts.
+  useEffect(() => {
+    if (agentPaneRef.current) agentPaneRef.current.style.width = `${storage.get<number>(AGENT_PANE_WIDTH_KEY) ?? DEFAULT_AGENT_PANE_WIDTH}px`;
+  }, [codeDirectory, hasProjectSession]);
+  useResizableDivider(agentDividerRef, {
+    axis: "x",
+    startSize: () => agentPaneRef.current?.offsetWidth ?? DEFAULT_AGENT_PANE_WIDTH,
+    // Dragging left (negative delta) widens the column on the right.
+    onMove: (delta, start) => {
+      if (agentPaneRef.current) agentPaneRef.current.style.width = `${Math.max(MIN_AGENT_PANE_WIDTH, start - delta)}px`;
+    },
+    onEnd: () => {
+      if (agentPaneRef.current) storage.set(AGENT_PANE_WIDTH_KEY, agentPaneRef.current.offsetWidth);
+      TerminalManager.fitAll();
+    },
+  }, [codeDirectory, hasProjectSession]);
 
   // Set initial widths once on mount via DOM (avoids a React render cycle)
   useEffect(() => {
@@ -92,10 +130,25 @@ export function AgentView() {
     onEnd: () => TerminalManager.fitAll(),
   }, [codeDirectory]);
 
-  // No codebase on this project — show only chat, not the coding-agent workspace.
-  // Chat lives in the drawer (not auto-opened here; see page.tsx), so we must NOT
-  // render a SessionPane here — doing so double-mounts ChatPanel/useChatStream and
-  // causes duplicate assistant messages (both onDone subscriptions call addMessage).
+  // The agent column: a resize handle and the session host. Chat stays in the
+  // drawer: this view never renders a SessionPane (that would mount ChatPanel twice).
+  const agentColumn = (
+    <>
+      <div
+        ref={agentDividerRef}
+        className="group w-1.5 flex-shrink-0 cursor-col-resize bg-[var(--background)] flex justify-center hover:bg-[color-mix(in_srgb,var(--accent)_50%,transparent)] transition-colors"
+        role="separator"
+        aria-label="Resize agent sessions"
+      >
+        <div className="w-px h-full bg-[var(--border)] group-hover:bg-transparent transition-colors" />
+      </div>
+      <div ref={agentPaneRef} className="flex-shrink-0 flex flex-col min-h-0 overflow-hidden max-w-[70%]">
+        <AgentSessionHost visible={visible} />
+      </div>
+    </>
+  );
+
+  // No codebase on this project: say so, and still show its coding session if it has one.
   if (!codeDirectory) {
     return (
       <div className="flex flex-1 min-h-0 overflow-hidden bg-[var(--background)]">
@@ -103,7 +156,7 @@ export function AgentView() {
           icon={Bot}
           iconTone="accent"
           title="No codebase connected"
-          description="This project has no code directory. Set one to launch the coding agent workspace. You can still open Chat from the sidebar."
+          description="This project has no code directory. Choose one to start coding sessions here. Chat works without one: open it from the sidebar."
           action={
             project ? (
               <Button variant="accent" size="sm" onClick={handlePickCodeDir}>
@@ -112,14 +165,16 @@ export function AgentView() {
               </Button>
             ) : undefined
           }
-          className="p-6"
+          className="flex-1 p-6"
         />
+        {hasProjectSession && agentColumn}
       </div>
     );
   }
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 overflow-hidden bg-[var(--background)]">
+    <div className="flex flex-row flex-1 min-h-0 overflow-hidden bg-[var(--background)]">
+    <div className="flex flex-col flex-1 min-w-0 min-h-0 overflow-hidden">
       {/* ── Main layout row ── */}
       <div className="flex flex-1 min-h-0 overflow-hidden flex-row">
 
@@ -222,7 +277,7 @@ export function AgentView() {
           {/* Diff content */}
           {codeDirectory && (
             <div className={cn("flex-1 min-h-0 overflow-hidden flex flex-col", centreTab !== "diff" && "hidden")}>
-              <DiffViewer cwd={codeDirectory} />
+              <DiffViewer cwd={codeDirectory} focusPath={agentDiffFocus} />
             </div>
           )}
 
@@ -262,6 +317,9 @@ export function AgentView() {
           </div>
         </>
       )}
+
+    </div>
+      {agentColumn}
 
       {/* Project settings modal */}
       <ProjectSettingsModal open={projectSettingsOpen} onClose={() => setProjectSettingsOpen(false)} />

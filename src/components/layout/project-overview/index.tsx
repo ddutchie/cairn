@@ -129,7 +129,7 @@ export function ProjectOverview() {
     if (!text) return;
     setChatInput("");
     if (sessionKind === "coding" && project?.codeDirectory) {
-      void handleNewAgentSession("center", text);
+      void handleNewAgentSession(text);
       return;
     }
     setView("chat");
@@ -741,7 +741,7 @@ export function ProjectOverview() {
                     New chat
                   </Button>
                   <Button variant="accent" size="sm" className="w-full" onClick={() => {
-                    if (project.codeDirectory) void handleNewAgentSession("center", "");
+                    if (project.codeDirectory) void handleNewAgentSession();
                     else setView("chat");
                   }}>
                     New coding agent

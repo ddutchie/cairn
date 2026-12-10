@@ -24,7 +24,7 @@ import { hasElectron } from "@/lib/ipc/client";
 import type { PendingQuestion } from "@/lib/conversation/message";
 import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
-import { cn, id } from "@/lib/utils";
+import { id } from "@/lib/utils";
 import { getCommandsForScope } from "@/lib/slash-commands";
 import { useRegistryCommands } from "@/hooks/useRegistryCommands";
 import { resolveMaxOutputTokens, supportsImageInput, normalizeContextLimit } from "../../../shared/models/model-catalog";
@@ -56,6 +56,7 @@ import type { SessionProjection } from "../../../shared/agent/session-projection
 import { useSessionConversation } from "@/hooks/useSessionConversation";
 import { ensureCodingSessionSync } from "./coding-session-sync";
 import { IconButton } from "@/components/ui/icon-button";
+import { ConversationSurfaceContext } from "@/components/conversation/conversation-surface";
 
 interface AgentChatPaneProps {
   session: TerminalSession;
@@ -89,7 +90,6 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
     mcpServers:        s.mcpServers,
     customServices:    s.customServices,
   })));
-  const sessionPresentation = useCairnStore((s) => s.sessionPresentation);
   const sessionTodos = useCairnStore((s) => s.sessionTodos[session.sessionId]);
   const sessionJobs = useCairnStore((s) => s.sessionJobs[session.sessionId]);
   const customCommands = useCairnStore((s) => s.customCommands);
@@ -615,7 +615,10 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
   // applies the mode exit at the next step boundary.
 
 
+  // Links in a coding session open beside it in the Agent view. The automation
+  // Develop modal is not the Agent view, so its links keep chat's behaviour.
   return (
+    <ConversationSurfaceContext.Provider value={session.role === "automation-dev" ? "chat" : "agent"}>
     <ConversationPane
       className="h-full bg-[var(--surface)]"
       sessionId={session.sessionId}
@@ -632,7 +635,6 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
       usage={session.lastUsage}
       contextLimit={normalizeContextLimit(agentConfig.contextLimit)}
       connectors={connectorMap}
-      centered={sessionPresentation === "center"}
       title={session.taskTitle !== "Ad-hoc session" ? session.taskTitle : project?.name ?? "Cairn Agent"}
       emptyState={(
         <ConversationEmptyState
@@ -654,7 +656,7 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
         </>
       )}
       composerBefore={(
-        <div className={cn("flex-shrink-0", sessionPresentation === "center" && "max-w-3xl mx-auto w-full")}>
+        <div className="flex-shrink-0">
           {pendingApprovals.length > 0 && (
             <div className="max-h-[50vh] overflow-y-auto px-3 pt-2 space-y-2">
               {pendingApprovals.map(({ call, subagentId }) => (
@@ -677,7 +679,6 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
         </div>
       )}
       composerProps={{
-        centered: sessionPresentation === "center",
         queueWhileBusy: isLoading,
         queuedCount: queued.length,
         commands: agentCommands,
@@ -693,5 +694,6 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
         statusText: retryInfo ? `Transient error — retrying (${retryInfo.attempt}/${retryInfo.maxRetries}) in ${Math.round(retryInfo.delayMs / 1000)}s…` : pendingQuestions ? "Waiting for your answers…" : pendingApprovals.length > 0 ? "Waiting for your approval…" : isCompacting ? "Compacting context…" : isLoading ? "Working… click ◼ to stop" : "Shift+Enter for new line · Enter to send",
       }}
     />
+    </ConversationSurfaceContext.Provider>
   );
 }
