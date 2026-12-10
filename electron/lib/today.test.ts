@@ -351,6 +351,17 @@ describe("Today ticks on the board", () => {
     expect(getCardById(db, "k1")?.completedAt).toBeFalsy();
   });
 
+  it("is undone with its transaction, so a failed save leaves the card where it was", () => {
+    const db = seed();
+    // The today:mark handler saves where the card came from inside the same transaction.
+    expect(() => db.transaction(() => {
+      syncTodayTicksToBoard(db, "ws1", { "card-k1": true }, {});
+      throw new Error("couldn't save the marks");
+    })()).toThrow();
+    expect(getCardById(db, "k1")).toMatchObject({ columnId: "c-prog" });
+    expect(getCardById(db, "k1")?.completedAt).toBeFalsy();
+  });
+
   it("puts an unticked card at the end of the column it left", () => {
     const db = seed();
     createCard(db, { id: "k3", columnId: "c-prog", projectId: "p1", workspaceId: "ws1", title: "Other", order: 4 });

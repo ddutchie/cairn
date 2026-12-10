@@ -156,12 +156,18 @@ export function registerAutomationHandlers(ctx: DbContext): void {
     const a = todayRow(workspaceId);
     // Saved first: this also checks the date before anything on the board changes.
     const marks = updateTodayMarks(ctx.workspacePath, a, date, { done, edits });
+    if (!done) return marks;
     // A ticked board card is completed on the board too, so tomorrow's run doesn't bring it back.
-    const moved = done ? syncTodayTicksToBoard(ctx.db, workspaceId, done, marks.moved ?? {}) : {};
-    if (Object.keys(moved).length === 0) return marks;
+    // One transaction: if saving where a card came from fails, its move is undone too, so an untick
+    // can always put it back.
+    const synced = ctx.db.transaction(() => {
+      const moved = syncTodayTicksToBoard(ctx.db, workspaceId, done, marks.moved ?? {});
+      return Object.keys(moved).length === 0 ? null : updateTodayMarks(ctx.workspacePath, a, date, { moved });
+    })();
+    if (!synced) return marks;
     // The board changed: windows reload it (only db:* channels broadcast on their own).
     broadcastEvent("db:changed", null);
-    return updateTodayMarks(ctx.workspacePath, a, date, { moved });
+    return synced;
   }));
   registerContractHandle("today:history", (_e, { workspaceId }) => handle(() => {
     const a = findTodayAutomation(ctx.db, workspaceId);
