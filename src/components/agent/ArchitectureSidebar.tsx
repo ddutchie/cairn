@@ -14,6 +14,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { useCairnStore } from "@/store";
 import { activeFilePath } from "@/lib/workbench-tabs";
+import { selectVisibleWorkbenchTabs } from "@/store/slices/terminal-sessions";
 import {
   Boxes,
   ChevronRight,
@@ -53,14 +54,19 @@ function baseName(filePath: string): string {
   return filePath.split(/[/\\]/).pop() ?? filePath;
 }
 
-export function ArchitectureSidebar() {
-  // The selected file tab; with a note or task selected, the first open file.
+export function ArchitectureSidebar({ indexPathOf }: {
+  /** Where the index has a file: a worktree file is looked up as its checkout copy. */
+  indexPathOf?: (path: string) => string;
+} = {}) {
+  // The selected file tab; with a note or task selected, the first open file in the folder.
   const filePath = useCairnStore((s) => {
     const active = activeFilePath({ tabs: s.workbenchTabs, activeKey: s.activeWorkbenchKey });
     if (active) return active;
-    const first = s.workbenchTabs.find((t) => t.item.kind === "file")?.item;
+    const first = selectVisibleWorkbenchTabs(s).find((t) => t.item.kind === "file")?.item;
     return first?.kind === "file" ? first.path : null;
   });
+  const indexPath = filePath ? (indexPathOf?.(filePath) ?? filePath) : null;
+  const fromCheckout = !!filePath && indexPath !== filePath;
 
   const [collapsed, setCollapsed] = useState(false);
   const [symbols, setSymbols] = useState<CodebaseSymbol[]>([]);
@@ -71,12 +77,12 @@ export function ArchitectureSidebar() {
 
   const loadSymbols = useCallback((keepExpansion = false) => {
     if (!keepExpansion) { setExpanded(null); setRelations({}); }
-    if (!filePath) { setSymbols([]); setNotIndexed(false); return () => {}; }
+    if (!indexPath) { setSymbols([]); setNotIndexed(false); return () => {}; }
     let cancelled = false;
     setLoading(true);
     setNotIndexed(false);
     agentClient
-      .codebaseFileSymbols(filePath)
+      .codebaseFileSymbols(indexPath)
       .then((data) => {
         if (cancelled) return;
         setSymbols(data ?? []);
@@ -85,7 +91,7 @@ export function ArchitectureSidebar() {
       .catch(() => { if (!cancelled) { setSymbols([]); setNotIndexed(true); } })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [filePath]);
+  }, [indexPath]);
 
   // eslint-disable-next-line react-hooks/set-state-in-effect -- loads/resets symbol state when the active file changes
   useEffect(() => loadSymbols(), [loadSymbols]);
@@ -153,6 +159,7 @@ export function ArchitectureSidebar() {
           </div>
           <div className="text-2xs text-[var(--text-tertiary)]">
             {symbols.length} symbol{symbols.length === 1 ? "" : "s"}
+            {fromCheckout && " · as in the main checkout"}
           </div>
         </div>
       )}

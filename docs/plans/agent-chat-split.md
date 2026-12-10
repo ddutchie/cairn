@@ -277,6 +277,12 @@ Each phase lands alone and leaves the app working.
   count as code directories (`allowedCodeRoots`). The Agent view's tree, Diff, Git and new shells
   follow the shown session's worktree; `SessionWorktreeBar` shows the branch and the actions.
   The spawn dialog's "New worktree" switch overrides the project setting for one session.
+  Folder switching (3.3.7): `WorkbenchFolderSwitch` follows the shown session or pins a folder
+  (`workbenchFollowFolder` / `workbenchPinnedFolder` in the terminal-sessions slice); file tabs and
+  bottom shells belong to their folder (`lib/workbench-tabs.ts` `folderOfPath`/`switchFolder`,
+  `shellVisibleIn`); session rows show branch and counts (`lib/worktree-status.ts`); Architecture
+  keeps indexing the checkout and says so, and the editor's symbol panel maps worktree files to
+  their checkout copy.
   Still open: worktrees for CLI agents spawned in terminal tabs, a per-project setup command
   (install dependencies in a new worktree), and copying ignored files such as `.env`.
 - **Keep/undo per change and "rewind to before this turn"**, starting with per-file and per-hunk

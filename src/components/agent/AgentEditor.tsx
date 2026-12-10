@@ -14,7 +14,7 @@
  * - Dirty dot per tab.
  */
 
-import { useState, useCallback, useRef, useEffect } from "react";
+import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { X, Save, FileCode, Eye, ImageIcon, FileText, SquareCheck, User, Pin, ArrowUpRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useIsDark } from "@/hooks/useIsDark";
@@ -36,6 +36,7 @@ import { CardDetailPanel } from "@/components/kanban/card-detail-panel";
 import { PersonPanel } from "@/components/people/PersonPanel";
 import { revealCard, revealNote } from "@/lib/events";
 import type { WorkbenchTab } from "@/lib/workbench-tabs";
+import { selectVisibleWorkbenchTabs } from "@/store/slices/terminal-sessions";
 
 const isMarkdown = (p: string) => p.endsWith(".md") || p.endsWith(".mdx");
 const isImage = (p: string) => /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif|tiff?)$/i.test(p);
@@ -45,10 +46,13 @@ const KIND_NAME = { note: "Note", task: "Task", person: "Person" } as const;
 
 export function AgentEditor() {
   const {
-    tabs, activeKey, closeWorkbenchTab, keepWorkbenchTab, setActiveWorkbenchKey, activeProjectId, projects,
+    allTabs, folders, followFolder, pinnedFolder, activeKey, closeWorkbenchTab, keepWorkbenchTab, setActiveWorkbenchKey, activeProjectId, projects,
     notes, cards, people, setView, selectPerson,
   } = useCairnStore(useShallow((s) => ({
-    tabs: s.workbenchTabs,
+    allTabs: s.workbenchTabs,
+    folders: s.workbenchFolders,
+    followFolder: s.workbenchFollowFolder,
+    pinnedFolder: s.workbenchPinnedFolder,
     activeKey: s.activeWorkbenchKey,
     closeWorkbenchTab: s.closeWorkbenchTab,
     keepWorkbenchTab: s.keepWorkbenchTab,
@@ -61,8 +65,13 @@ export function AgentEditor() {
     setView: s.setView,
     selectPerson: s.selectPerson,
   })));
+  // The strip shows the workbench folder's tabs (and notes, tasks, people).
+  const tabs = useMemo(() => selectVisibleWorkbenchTabs({
+    workbenchTabs: allTabs, workbenchFolders: folders, workbenchFollowFolder: followFolder, workbenchPinnedFolder: pinnedFolder,
+  }), [allTabs, folders, followFolder, pinnedFolder]);
   const filePathOf = (tab: WorkbenchTab) => (tab.item.kind === "file" ? tab.item.path : null);
-  const fileTabs = tabs.filter((t) => t.item.kind === "file");
+  // Every open file keeps its editor mounted, in any folder, so unsaved changes survive a folder switch.
+  const fileTabs = allTabs.filter((t) => t.item.kind === "file");
 
   // Dirty state per file path
   const [dirtyFiles, setDirtyFiles] = useState<Set<string>>(new Set());
@@ -75,6 +84,10 @@ export function AgentEditor() {
   const [mod] = useState(() => modKey());
 
   const isDark = useIsDark();
+
+  // The folder switch marks folders with unsaved files.
+  const setDirtyWorkbenchFiles = useCairnStore((s) => s.setDirtyWorkbenchFiles);
+  useEffect(() => { setDirtyWorkbenchFiles([...dirtyFiles]); }, [dirtyFiles, setDirtyWorkbenchFiles]);
 
   const handleDirtyChange = useCallback((path: string, dirty: boolean) => {
     // Editing a preview tab keeps it.
@@ -97,6 +110,8 @@ export function AgentEditor() {
   const scheduleReindex = useCallback((path: string) => {
     const root = projects.find((p) => p.id === activeProjectId)?.codeDirectory;
     if (!root || !hasElectron()) return;
+    // The index covers the checkout; a worktree's files are indexed once merged.
+    if (!path.startsWith(root.replace(/[\\/]+$/, "") + "/") && !path.startsWith(root.replace(/[\\/]+$/, "") + "\\")) return;
     const timers = reindexTimers.current;
     const existing = timers.get(path);
     if (existing) clearTimeout(existing);
@@ -150,7 +165,7 @@ export function AgentEditor() {
   }, [closeWorkbenchTab]);
 
   // ── Empty state ──────────────────────────────────────────────────────────
-  if (tabs.length === 0) {
+  if (allTabs.length === 0) {
     return (
       <EmptyState
         icon={FileCode}
@@ -161,9 +176,10 @@ export function AgentEditor() {
     );
   }
 
-  const activeTab = tabs.find((t) => t.key === activeKey) ?? tabs[0];
-  const activeFile = filePathOf(activeTab);
-  const activeEntityId = activeTab.item.kind !== "file" ? activeTab.item.id : null;
+  // Null when this folder has nothing open (other folders' editors stay mounted, hidden).
+  const activeTab: WorkbenchTab | null = tabs.find((t) => t.key === activeKey) ?? tabs[0] ?? null;
+  const activeFile = activeTab ? filePathOf(activeTab) : null;
+  const activeEntityId = activeTab && activeTab.item.kind !== "file" ? activeTab.item.id : null;
 
   function titleOf(tab: WorkbenchTab): string {
     const item = tab.item;
@@ -192,7 +208,7 @@ export function AgentEditor() {
         {tabs.map((tab) => {
           const filePath = filePathOf(tab);
           const name = titleOf(tab);
-          const isActive = tab.key === activeTab.key;
+          const isActive = tab.key === activeTab?.key;
           const isDirty = !!filePath && dirtyFiles.has(filePath);
           const isSaving = !!filePath && savingFiles.has(filePath);
           const inPreview = !!filePath && previewFiles.has(filePath);
@@ -266,7 +282,7 @@ export function AgentEditor() {
 
         {/* Save button for the active file; "Open in …" for a note, task or person */}
         <div className="ml-auto flex items-center px-2 flex-shrink-0">
-          {activeTab.item.kind !== "file" && (
+          {activeTab && activeTab.item.kind !== "file" && (
             <button
               type="button"
               onClick={() => openInOwnView(activeTab)}
@@ -296,26 +312,34 @@ export function AgentEditor() {
       <div
         className="flex-1 min-h-0 relative overflow-hidden"
         // Typing in a preview tab (a note, a task field) keeps it.
-        onKeyDownCapture={(e) => { if (activeTab.preview && e.key.length === 1 && !e.metaKey && !e.ctrlKey) keepWorkbenchTab(activeTab.key); }}
+        onKeyDownCapture={(e) => { if (activeTab?.preview && e.key.length === 1 && !e.metaKey && !e.ctrlKey) keepWorkbenchTab(activeTab.key); }}
       >
-        {activeTab.item.kind === "note" && (() => {
+        {!activeTab && (
+          <EmptyState
+            icon={FileCode}
+            title="Nothing open in this folder"
+            description="Files you open here stay with this folder. Choose one in the tree on the left."
+            className="p-8"
+          />
+        )}
+        {activeTab?.item.kind === "note" && (() => {
           const note = notes.find((n) => n.id === activeEntityId);
           return note
             ? <div className="absolute inset-0 overflow-auto"><NoteEditor key={note.id} note={note} /></div>
             : <EmptyState title="Note not found or deleted" className="p-8" />;
         })()}
-        {activeTab.item.kind === "task" && (() => {
+        {activeTab?.item.kind === "task" && (() => {
           const card = cards.find((c) => c.id === activeEntityId);
           return card
             ? <div className="absolute inset-0 flex flex-col overflow-hidden"><CardDetailPanel key={card.id} cardId={card.id} onClose={() => closeWorkbenchTab(activeTab.key)} /></div>
             : <EmptyState title="Task not found or deleted" className="p-8" />;
         })()}
-        {activeTab.item.kind === "person" && activeEntityId && (
+        {activeTab?.item.kind === "person" && activeEntityId && (
           <div className="absolute inset-0 overflow-auto"><PersonPanel personId={activeEntityId} /></div>
         )}
         {fileTabs.map((tab) => {
           const filePath = filePathOf(tab)!;
-          const isActive = tab.key === activeTab.key;
+          const isActive = tab.key === activeTab?.key;
           const inPreview = previewFiles.has(filePath);
 
           return (

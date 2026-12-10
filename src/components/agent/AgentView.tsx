@@ -16,6 +16,10 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
+import { currentWorkbenchFolder, selectVisibleWorkbenchTabs } from "@/store/slices/terminal-sessions";
+import { checkoutPathOf, workbenchFolderList } from "@/lib/session-worktree";
+import { folderOfPath } from "@/lib/workbench-tabs";
+import { WorkbenchFolderSwitch, folderLabel } from "./WorkbenchFolderSwitch";
 import { agentClient } from "@/lib/ipc/agent";
 import { FileTree } from "./FileTree";
 import { AgentEditor } from "./AgentEditor";
@@ -111,15 +115,33 @@ export function AgentView() {
     t.sessionType === "coding" && t.role !== "automation-dev" && t.projectId === s.activeProjectId && t.sessionId === s.activeCodingSessionId));
   // The structure panel only has something to show once a file is open; until
   // then the editor's own empty state says what to do.
-  const hasOpenFile = useCairnStore((s) => s.workbenchTabs.some((t) => t.item.kind === "file"));
+  const hasOpenFile = useCairnStore((s) => selectVisibleWorkbenchTabs(s).some((t) => t.item.kind === "file"));
   const project = projects.find((p) => p.id === activeProjectId) ?? null;
   const codeDirectory = project?.codeDirectory ?? null;
   // What the shown session changed: the Touched tab's list, and the Diff tab's "This session".
   const { session: shownSession, items: touched } = useShownSessionTouched();
   const sessionPaths = useMemo(() => (shownSession ? touchedFilePaths(touched) : null), [shownSession, touched]);
-  // A session with its own worktree: the tree, Diff, Git and new shells work in its folder.
+  // ── Workbench folder ──────────────────────────────────────────────────────
+  // The checkout or one of the project's session worktrees. It follows the shown session unless
+  // a folder is pinned; the tree, editor tabs, Diff, Git and the shell all work in it.
   const shownWorktree = useCairnStore((s) => (shownSession ? s.codingSessionHistory.find((h) => h.id === shownSession.sessionId)?.worktree ?? null : null));
-  const workDir = shownWorktree && shownSession?.cwd ? shownSession.cwd : codeDirectory;
+  const projectSessions = useCairnStore(useShallow((s) => s.codingSessionHistory.filter((h) => h.projectId === activeProjectId)));
+  const folders = useMemo(() => (codeDirectory ? workbenchFolderList(codeDirectory, projectSessions) : []), [codeDirectory, projectSessions]);
+  const folderKeys = useMemo(() => folders.map((f) => f.key), [folders]);
+  const followFolder = codeDirectory ? (shownWorktree && folderKeys.includes(shownWorktree.path) ? shownWorktree.path : codeDirectory) : null;
+  const setWorkbenchFolders = useCairnStore((s) => s.setWorkbenchFolders);
+  const setPinnedFolder = useCairnStore((s) => s.setWorkbenchPinnedFolder);
+  useEffect(() => { setWorkbenchFolders(folderKeys, followFolder); }, [setWorkbenchFolders, folderKeys, followFolder]);
+  const { currentFolder, pinnedFolder, dirtyFiles } = useCairnStore(useShallow((s) => ({
+    currentFolder: currentWorkbenchFolder(s),
+    pinnedFolder: s.workbenchPinnedFolder,
+    dirtyFiles: s.dirtyWorkbenchFiles,
+  })));
+  const folder = folders.find((f) => f.key === currentFolder) ?? folders[0] ?? null;
+  const workDir = folder?.root ?? codeDirectory;
+  const dirtyFolders = useMemo(() => new Set(dirtyFiles.map((p) => folderOfPath(p, folderKeys)).filter((k): k is string => !!k)), [dirtyFiles, folderKeys]);
+  // The codebase index covers the checkout: a worktree file's symbols are looked up there.
+  const indexPathOf = useMemo(() => (codeDirectory ? (path: string) => checkoutPathOf(path, folders, codeDirectory) ?? path : undefined), [folders, codeDirectory]);
 
   async function handlePickCodeDir() {
     if (!project) return;
@@ -291,7 +313,7 @@ export function AgentView() {
           data-agent-hideable
           className={cn("flex-shrink-0 flex flex-col overflow-hidden", treeHidden && "hidden")}
         >
-          <FileTree project={project} root={workDir} branch={shownWorktree?.branch ?? null} />
+          <FileTree project={project} root={workDir} branch={folder?.branch ?? null} />
         </div>
 
         {/* Left resize divider — a real 1.5-wide column with a centred 1px line.
@@ -373,6 +395,7 @@ export function AgentView() {
               </button>
             )}
             <span aria-hidden className="flex-1" />
+            <WorkbenchFolderSwitch folders={folders} current={folder?.key ?? null} pinned={pinnedFolder} onChange={setPinnedFolder} dirty={dirtyFolders} />
             {narrow && !focusMode && (
               <IconButton
                 label={treeShownNarrow ? "Hide files" : "Show files"}
@@ -409,7 +432,7 @@ export function AgentView() {
             </div>
             {codeDirectory && hasOpenFile && (
               <div className="hidden lg:flex">
-                <ArchitectureSidebar />
+                <ArchitectureSidebar indexPathOf={indexPathOf} />
               </div>
             )}
           </div>
@@ -438,6 +461,13 @@ export function AgentView() {
           {/* Architecture content */}
           {codeDirectory && (
             <div className={cn("flex-1 min-h-0 overflow-hidden flex flex-col", centreTab !== "architecture" && "hidden")}>
+              {folder?.branch && (
+                <div role="note" className="flex items-center gap-1.5 px-4 py-1.5 border-b border-[var(--border)] bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] text-xs text-[var(--text-secondary)] flex-shrink-0">
+                  <span>
+                    Architecture shows the main checkout, not <span className="font-mono">{folderLabel(folder)}</span>. Merge the branch to see its changes here.
+                  </span>
+                </div>
+              )}
               <ArchitectureView key={codeDirectory} cwd={codeDirectory} />
             </div>
           )}
@@ -461,7 +491,7 @@ export function AgentView() {
             <div className="h-px w-full bg-[var(--border)] group-hover:bg-transparent transition-colors" />
           </div>
           <div className="flex-shrink-0 flex w-full">
-            <AgentBottomTerminal cwd={workDir ?? codeDirectory} height={bottomHeight} />
+            <AgentBottomTerminal cwd={workDir ?? codeDirectory} folder={folder?.key ?? codeDirectory} folders={folderKeys} height={bottomHeight} />
           </div>
         </div>
       )}

@@ -329,7 +329,7 @@ const FEATURES = [
       "Switch on New worktree when you spawn an agent from a task, or turn it on for every session in Project settings. The session works on its own branch, in its own copy of the repository, so several can run at once without editing the same files.",
     highlights: [
       "Its own branch: Each session gets a cairn/… branch made from the branch you're on, in a folder outside your repository.",
-      "Follows the session: The file tree, Diff, Git tab and new shells show the worktree of the session you're looking at.",
+      "Switch folders: The tree, editor, Diff, Git and shell follow the session you're looking at, or stay on the checkout or worktree you pick.",
       "Finish your way: Merge the branch back from the session's header, keep it for later, or discard it.",
       "Nothing lost: Removing a worktree or deleting the session commits unfinished work to its branch first.",
     ],

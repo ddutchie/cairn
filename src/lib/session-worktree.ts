@@ -36,3 +36,43 @@ export async function prepareSessionFolder(project: Project, sessionId: string, 
   const w = await gitClient.worktreeCreate(codeDirectory, sessionId, title);
   return { cwd: w.cwd, worktree: { path: w.path, branch: w.branch, baseBranch: w.baseBranch } };
 }
+
+/** A folder the Agent view's workbench can work in. */
+export interface WorkbenchFolder {
+  /** The folder's root (the checkout's code folder, or the worktree's path): its file tabs live under it. */
+  key: string;
+  /** Where the file tree, Diff, Git and new shells start: the session's folder inside the worktree. */
+  root: string;
+  /** null for the main checkout. */
+  branch: string | null;
+  /** The sessions that work in it, newest first (worktrees only). */
+  sessions: string[];
+}
+
+/**
+ * The project's checkout, then one folder per live session worktree (a forked session can share
+ * its parent's), newest first. `sessions` is the project's coding history, newest first.
+ */
+export function workbenchFolderList(
+  codeDirectory: string,
+  sessions: ReadonlyArray<{ cwd: string; taskTitle: string; worktree?: SessionWorktreeInfo | null }>,
+): WorkbenchFolder[] {
+  const folders: WorkbenchFolder[] = [{ key: codeDirectory, root: codeDirectory, branch: null, sessions: [] }];
+  for (const s of sessions) {
+    if (!s.worktree) continue;
+    const existing = folders.find((f) => f.key === s.worktree!.path);
+    if (existing) { existing.sessions.push(s.taskTitle); continue; }
+    folders.push({ key: s.worktree.path, root: s.cwd || s.worktree.path, branch: s.worktree.branch, sessions: [s.taskTitle] });
+  }
+  return folders;
+}
+
+/**
+ * The checkout's copy of a worktree file, for what only the checkout has (the codebase index).
+ * Null when the file is not in a worktree folder or lies outside the folder the project maps.
+ */
+export function checkoutPathOf(path: string, folders: readonly WorkbenchFolder[], codeDirectory: string): string | null {
+  const folder = folders.find((f) => f.branch !== null && (path === f.root || path.startsWith(f.root + "/") || path.startsWith(f.root + "\\")));
+  if (!folder) return null;
+  return codeDirectory + path.slice(folder.root.length);
+}

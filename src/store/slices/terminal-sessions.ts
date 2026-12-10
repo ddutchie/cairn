@@ -19,7 +19,7 @@ import { id } from "../../lib/utils";
 import { sessionClient } from "@/lib/ipc/session";
 import { hasElectron } from "@/lib/ipc/client";
 import { storage } from "@/lib/storage";
-import { closeTab, keepTab, openTab, type WorkbenchItem, type WorkbenchTab } from "@/lib/workbench-tabs";
+import { closeTab, folderOfPath, keepTab, openTab, switchFolder, tabVisibleIn, type WorkbenchItem, type WorkbenchTab } from "@/lib/workbench-tabs";
 
 /** localStorage key for the coding session last shown in each project. */
 export const ACTIVE_CODING_BY_PROJECT_KEY = "active-coding-by-project";
@@ -97,6 +97,24 @@ export interface TerminalSessionsSlice {
   workbenchTabs: WorkbenchTab[];
   /** The selected workbench tab's key (`workbenchKey`), or null. */
   activeWorkbenchKey: string | null;
+  /**
+   * The folders the workbench can work in: the project's checkout and its sessions' worktrees.
+   * File tabs belong to the folder that holds them (`lib/workbench-tabs.ts`).
+   */
+  workbenchFolders: string[];
+  /** The shown session's folder: the workbench follows it unless a folder is pinned. */
+  workbenchFollowFolder: string | null;
+  /** A folder chosen in the workbench's folder switch; it stays while sessions change. */
+  workbenchPinnedFolder: string | null;
+  /** The tab last selected in each folder, restored when the workbench comes back to it. */
+  workbenchActiveByFolder: Record<string, string | null>;
+  /** Files open in the workbench with unsaved changes (the folder switch marks their folders). */
+  dirtyWorkbenchFiles: string[];
+  setDirtyWorkbenchFiles: (paths: string[]) => void;
+  /** The Agent view reports its folders and the shown session's folder. */
+  setWorkbenchFolders: (folders: string[], follow: string | null) => void;
+  /** Pin the workbench to a folder, or `null` to follow the shown session again. */
+  setWorkbenchPinnedFolder: (folder: string | null) => void;
 
   addTerminalSession: (session: TerminalSession) => void;
   removeTerminalSession: (sessionId: string) => void;
@@ -260,6 +278,33 @@ function appendSubagentDelta(
   return next;
 }
 
+type WorkbenchFolderState = Pick<TerminalSessionsSlice,
+  "workbenchTabs" | "activeWorkbenchKey" | "workbenchFolders" | "workbenchFollowFolder" | "workbenchPinnedFolder" | "workbenchActiveByFolder">;
+
+/** The folder the workbench works in: the pinned one, else the shown session's. */
+export function currentWorkbenchFolder(s: Pick<TerminalSessionsSlice, "workbenchFollowFolder" | "workbenchPinnedFolder">): string | null {
+  return s.workbenchPinnedFolder ?? s.workbenchFollowFolder;
+}
+
+/** Which workbench tabs show in the current folder. */
+function visibleIn(s: Pick<WorkbenchFolderState, "workbenchFolders" | "workbenchFollowFolder" | "workbenchPinnedFolder">) {
+  const folder = currentWorkbenchFolder(s);
+  return (tab: WorkbenchTab) => tabVisibleIn(tab, folder, s.workbenchFolders);
+}
+
+/** The workbench tabs shown in the current folder (the strip, the editors to mount). */
+export function selectVisibleWorkbenchTabs(s: Pick<WorkbenchFolderState, "workbenchTabs" | "workbenchFolders" | "workbenchFollowFolder" | "workbenchPinnedFolder">): WorkbenchTab[] {
+  return s.workbenchTabs.filter(visibleIn(s));
+}
+
+/** After the workbench's folder may have changed from `from`: the tab to select, and what to remember. */
+function folderMove(s: WorkbenchFolderState, from: string | null): Partial<WorkbenchFolderState> {
+  const to = currentWorkbenchFolder(s);
+  if (to === from) return {};
+  const next = switchFolder({ tabs: s.workbenchTabs, activeKey: s.activeWorkbenchKey }, from, to, s.workbenchFolders, s.workbenchActiveByFolder);
+  return { activeWorkbenchKey: next.activeKey, workbenchActiveByFolder: next.remembered };
+}
+
 export const createTerminalSessionsSlice: StateCreator<CairnStore, [], [], TerminalSessionsSlice> = (
   set,
   get
@@ -268,6 +313,11 @@ export const createTerminalSessionsSlice: StateCreator<CairnStore, [], [], Termi
   activeAgentTab: null,
   workbenchTabs: [],
   activeWorkbenchKey: null,
+  workbenchFolders: [],
+  workbenchFollowFolder: null,
+  workbenchPinnedFolder: null,
+  workbenchActiveByFolder: {},
+  dirtyWorkbenchFiles: [],
   agentShellCollapsed: storage.get<boolean>(SHELL_COLLAPSED_KEY) ?? false,
   agentFocusMode: readFocusMode(),
   activeCodingSessionId: null,
@@ -953,9 +1003,42 @@ export const createTerminalSessionsSlice: StateCreator<CairnStore, [], [], Termi
     }
   },
 
+  setDirtyWorkbenchFiles(paths) {
+    set({ dirtyWorkbenchFiles: paths });
+  },
+
+  setWorkbenchFolders(folders, follow) {
+    const s = get();
+    const same = s.workbenchFollowFolder === follow && s.workbenchFolders.length === folders.length
+      && s.workbenchFolders.every((f, i) => f === folders[i]);
+    if (same) return;
+    const from = currentWorkbenchFolder(s);
+    // A pinned folder that went away (its worktree was removed) lets go.
+    const pinned = s.workbenchPinnedFolder && folders.includes(s.workbenchPinnedFolder) && s.workbenchPinnedFolder !== follow
+      ? s.workbenchPinnedFolder : null;
+    set({ workbenchFolders: folders, workbenchFollowFolder: follow, workbenchPinnedFolder: pinned });
+    set(folderMove(get(), from));
+  },
+
+  setWorkbenchPinnedFolder(folder) {
+    const s = get();
+    const from = currentWorkbenchFolder(s);
+    const pinned = folder && folder !== s.workbenchFollowFolder && s.workbenchFolders.includes(folder) ? folder : null;
+    if (pinned === s.workbenchPinnedFolder) return;
+    set({ workbenchPinnedFolder: pinned });
+    set(folderMove(get(), from));
+  },
+
   openWorkbenchItem(item, opts) {
+    // A file in another of the workbench's folders takes the workbench there first.
+    if (item.kind === "file") {
+      const s = get();
+      const own = folderOfPath(item.path, s.workbenchFolders);
+      if (own && own !== currentWorkbenchFolder(s)) get().setWorkbenchPinnedFolder(own);
+    }
     set((s) => {
-      const next = openTab({ tabs: s.workbenchTabs, activeKey: s.activeWorkbenchKey }, item, opts);
+      const visible = visibleIn(s);
+      const next = openTab({ tabs: s.workbenchTabs, activeKey: s.activeWorkbenchKey }, item, { ...opts, visible });
       return { workbenchTabs: next.tabs, activeWorkbenchKey: next.activeKey };
     });
   },
@@ -966,13 +1049,15 @@ export const createTerminalSessionsSlice: StateCreator<CairnStore, [], [], Termi
 
   closeWorkbenchTab(key) {
     set((s) => {
-      const next = closeTab({ tabs: s.workbenchTabs, activeKey: s.activeWorkbenchKey }, key);
+      const next = closeTab({ tabs: s.workbenchTabs, activeKey: s.activeWorkbenchKey }, key, visibleIn(s));
       return { workbenchTabs: next.tabs, activeWorkbenchKey: next.activeKey };
     });
   },
 
   setActiveWorkbenchKey(key) {
-    if (get().workbenchTabs.some((t) => t.key === key)) set({ activeWorkbenchKey: key });
+    const s = get();
+    const tab = s.workbenchTabs.find((t) => t.key === key);
+    if (tab && visibleIn(s)(tab)) set({ activeWorkbenchKey: key });
   },
 
   openEditorFile(path) {

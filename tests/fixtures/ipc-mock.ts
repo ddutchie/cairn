@@ -502,7 +502,7 @@ export function buildIpcMock(opts?: { needsWorkspaceSetup?: boolean }): string {
       spawn:            () => Promise.resolve({ sessionId: "mock-session" }),
       input:            noop,
       resize:           noop,
-      spawnShell:       () => Promise.resolve({ sessionId: "mock-shell-session" }),
+      spawnShell:       () => Promise.resolve({ sessionId: "mock-shell-session-" + Math.random().toString(36).slice(2, 8) }),
       kill:             () => Promise.resolve(),
       onData:           makeListener("agent.onData"),
       onExit:           makeListener("agent.onExit"),

@@ -204,7 +204,7 @@ Before writing a helper, look here. If the thing exists, use it; if it almost fi
 | Tool schemas (Cairn data tools) | `electron/lib/tool-schemas.ts` (`TOOL_SCHEMAS`) | |
 | Per-surface toolsets | `electron/agent/tools/index.ts` (`buildToolset`), shown by `electron/lib/tool-inventory.ts` | |
 | Shell sandbox | `electron/agent/sandbox.ts` | |
-| Session worktrees | `electron/lib/session-worktree.ts`, `electron/ipc/worktree-handlers.ts` (`git:worktree*`) | Main writes `session_worktrees`; `allowedCodeRoots` (`sessions-queries.ts`) is the one list of folders file and git IPC may reach. Renderer: `src/lib/session-worktree.ts` (`prepareSessionFolder`). |
+| Session worktrees | `electron/lib/session-worktree.ts`, `electron/ipc/worktree-handlers.ts` (`git:worktree*`) | Main writes `session_worktrees`; `allowedCodeRoots` (`sessions-queries.ts`) is the one list of folders file and git IPC may reach. Renderer: `src/lib/session-worktree.ts` (`prepareSessionFolder`, `workbenchFolderList`); the workbench's folder (checkout or worktree) is `currentWorkbenchFolder` in the terminal-sessions slice; shared status reads in `src/lib/worktree-status.ts`. |
 | DB access | `electron/db/*-queries.ts` on the handle from `electron/db/client.ts` | |
 | UI primitives | `src/components/ui/` | See "Styling rules". |
 | Viz hooks and colour helpers | `src/lib/viz/` | |

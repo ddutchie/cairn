@@ -1,7 +1,7 @@
 "use client";
 
 import type { KeyboardEvent as ReactKeyboardEvent, ReactElement, SyntheticEvent } from "react";
-import { Code2, Copy, ExternalLink, Hash, MessageSquare, Terminal, Trash2 } from "lucide-react";
+import { Code2, Copy, ExternalLink, GitBranch, Hash, MessageSquare, Terminal, Trash2 } from "lucide-react";
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
   ContextMenuTrigger, CONTEXT_MENU_DANGER,
@@ -10,6 +10,7 @@ import { cn, formatDateCompact } from "@/lib/utils";
 import type { SessionKind } from "@/types";
 import type { SessionSummary } from "@/lib/session-registry";
 import { IconButton } from "@/components/ui/icon-button";
+import { useWorktreeStatus, worktreeCountLabel } from "@/lib/worktree-status";
 
 export function kindLabel(kind: SessionKind): string {
   if (kind === "chat") return "Chat";
@@ -21,6 +22,22 @@ export function SessionTypeIcon({ kind, size }: { kind: SessionKind; size: numbe
   if (kind === "chat") return <MessageSquare size={size} />;
   if (kind === "coding") return <Code2 size={size} />;
   return <Terminal size={size} />;
+}
+
+/**
+ * A session with its own worktree: its branch and what it changed. Compact rows show the
+ * branch icon and the count (the branch is in the row's label); full rows show the branch too.
+ */
+function WorktreeBadge({ sessionId, branch, compact }: { sessionId: string; branch: string; compact: boolean }) {
+  const count = worktreeCountLabel(useWorktreeStatus(sessionId, true));
+  return (
+    <span data-testid="session-row-worktree" className="flex items-center gap-1 min-w-0 flex-shrink text-2xs text-[var(--text-tertiary)]">
+      <GitBranch size={10} className="flex-shrink-0" aria-hidden />
+      {!compact && <span className="font-mono truncate">{branch}</span>}
+      {count && <span className="flex-shrink-0 font-mono">{compact ? count.replace(" changed", "") : count}</span>}
+      {compact && !count && <span className="sr-only">{branch}</span>}
+    </span>
+  );
 }
 
 export interface SessionRowProps {
@@ -56,7 +73,8 @@ export function SessionRow({ session, selected, running, onSelect, onRemove: onR
     }
   }
   const optionTabIndex = tabIndex !== undefined ? tabIndex : (selected ? 0 : -1);
-  const fullLabel = `${session.title} — ${kindLabel(session.kind)} · ${formatDateCompact(session.updatedAt)}${session.mode === "plan" ? " · plan" : ""}`;
+  const branch = session.kind === "coding" ? session.worktreeBranch ?? null : null;
+  const fullLabel = `${session.title} — ${kindLabel(session.kind)} · ${formatDateCompact(session.updatedAt)}${session.mode === "plan" ? " · plan" : ""}${branch ? ` · branch ${branch}` : ""}`;
   const withMenu = (row: ReactElement) => (
     <ContextMenu>
       <ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
@@ -106,6 +124,7 @@ export function SessionRow({ session, selected, running, onSelect, onRemove: onR
             <SessionTypeIcon kind={session.kind} size={13} />
           </span>
           <span className="min-w-0 flex-1 truncate">{session.title}</span>
+          {branch && <WorktreeBadge sessionId={session.sourceId} branch={branch} compact />}
           <span className="ml-auto flex-shrink-0 text-2xs tabular-nums text-[var(--text-tertiary)] group-hover:opacity-0 transition-opacity">
             {formatDateCompact(session.updatedAt)}
           </span>
@@ -165,6 +184,7 @@ export function SessionRow({ session, selected, running, onSelect, onRemove: onR
               <span aria-hidden>·</span>
               <span>{formatDateCompact(session.updatedAt)}</span>
               {session.mode === "plan" && <span className="text-[var(--warning)]">plan</span>}
+              {branch && <><span aria-hidden>·</span><WorktreeBadge sessionId={session.sourceId} branch={branch} compact={false} /></>}
             </span>
           </span>
           </div>

@@ -6,10 +6,11 @@
  * the branch for later, or discard it. Renders nothing for other sessions.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { GitBranch, GitMerge, MoreHorizontal, Trash2, Archive } from "lucide-react";
 import { useCairnStore } from "@/store";
 import { gitClient } from "@/lib/ipc/git";
+import { clearWorktreeStatus, refreshWorktreeStatus, useWorktreeStatus } from "@/lib/worktree-status";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown";
@@ -36,26 +37,16 @@ function leaveWorktree(sessionId: string, cwd: string | null) {
 
 export function SessionWorktreeBar({ session }: { session: TerminalSession }) {
   const worktree = useCairnStore((s) => s.codingSessionHistory.find((h) => h.id === session.sessionId)?.worktree ?? null);
-  const [status, setStatus] = useState<SessionWorktreeStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const discard = useConfirmAction();
   const sessionId = session.sessionId;
   const title = session.taskTitle;
 
-  const refresh = useCallback(async () => {
-    try { setStatus(await gitClient.worktreeStatus(sessionId)); } catch { /* shown as no status */ }
-  }, [sessionId]);
-
-  // Re-read after each turn (the transcript grows) and when the window comes back.
+  // Re-read after each turn (the transcript grows) and when the window comes back (shared with the session rows).
   const turns = session.messages?.length ?? 0;
-  useEffect(() => {
-    if (!worktree) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- reads git once per turn
-    void refresh();
-    window.addEventListener("focus", refresh);
-    return () => window.removeEventListener("focus", refresh);
-  }, [worktree, refresh, turns]);
+  const status = useWorktreeStatus(sessionId, !!worktree, turns);
+  const refresh = () => refreshWorktreeStatus(sessionId);
 
   if (!worktree) return null;
   const base = worktree.baseBranch;
@@ -80,6 +71,7 @@ export function SessionWorktreeBar({ session }: { session: TerminalSession }) {
     setNotice(null);
     try {
       const { cwd } = await gitClient.worktreeRemove(sessionId, title, discardBranch);
+      clearWorktreeStatus(sessionId);
       leaveWorktree(sessionId, cwd);
     } catch (e) {
       setNotice({ tone: "error", text: e instanceof Error ? e.message : String(e) });
