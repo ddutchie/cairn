@@ -93,8 +93,7 @@ export function AgentView() {
   }, [codeDirectory]);
 
   // No codebase on this project — show only chat, not the coding-agent workspace.
-  // Chat is provided by the RightPanel drawer (auto-opened on agent view in page.tsx),
-  // so we must NOT
+  // Chat lives in the drawer (not auto-opened here; see page.tsx), so we must NOT
   // render a SessionPane here — doing so double-mounts ChatPanel/useChatStream and
   // causes duplicate assistant messages (both onDone subscriptions call addMessage).
   if (!codeDirectory) {
@@ -104,7 +103,7 @@ export function AgentView() {
           icon={Bot}
           iconTone="accent"
           title="No codebase connected"
-          description="This project has no code directory. Set one to launch the coding agent workspace. Chat is available in the side panel."
+          description="This project has no code directory. Set one to launch the coding agent workspace. You can still open Chat from the sidebar."
           action={
             project ? (
               <Button variant="accent" size="sm" onClick={handlePickCodeDir}>

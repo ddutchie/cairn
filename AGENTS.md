@@ -63,6 +63,8 @@ Whenever you make a user-facing change, record it in a changelog **without being
 - **Desktop**: changelogs live in `changelogs/`; the current version is `version` in `package.json`.
 - **Mobile**: changelogs live in `mobile/changelogs/`; the current version is `expo.version` in `mobile/app.json` (not `mobile/package.json`, which is stale).
 
+**Exception — games.** Work on the arcade games (`shared/arcade/`, `ArcadeView`, game assets, and the mobile game builds such as A Little Fire) is not app-facing: never add it to a changelog (`changelogs/` or `mobile/changelogs/`) or to the What's New modal (`scripts/features.config.js`). A change that touches both a game and the app records only the app part.
+
 Procedure for the relevant target (desktop and/or mobile):
 
 1. Find the highest `changelogs/v*.md` file and compare its version to the current package version.

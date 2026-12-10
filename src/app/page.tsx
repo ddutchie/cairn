@@ -399,15 +399,16 @@ export default function Home() {
     };
   }, [toggleSearch, toggleChat, toggleSidebar, setView, openCalendar, activeProjectId, createNote, chatOpen, hiddenViews, ORDERED_VIEWS, activeView, lastContentView]);
 
-  // Auto-activate Cairn Agent tab and auto-open right panel drawer if we switch to Agent view
+  // Entering the Agent view with a codebase opens the drawer, because the coding session is
+  // rendered there. A project with no codebase has no coding session, so the drawer stays
+  // closed — chat is something the user opens, not something the Agent view forces.
   useEffect(() => {
     if (isView(activeView, "agent")) {
       const state = useCairnStore.getState();
-      if (!state.chatOpen) {
+      const hasCodeDirectory = !!state.projects.find((p) => p.id === state.activeProjectId)?.codeDirectory;
+      if (hasCodeDirectory && !state.chatOpen) {
         state.toggleChat();
       }
-      // Only auto-activate the Cairn Agent (coding) session when the project has a codebase.
-      const hasCodeDirectory = !!state.projects.find((p) => p.id === state.activeProjectId)?.codeDirectory;
       if (hasCodeDirectory && (state.activeSessionId === null || state.activeSessionId === "chat")) {
         if (state.activeCodingSessionId) {
           state.setActiveSession(state.activeCodingSessionId);
