@@ -606,6 +606,18 @@ describe("narrow windows show chat expanded", () => {
     expect(get().lastContentView).toBe("board"); // the view to come back to is untouched
   });
 
+  it("keeps the Agent view when the window narrows: the drawer floats over it", () => {
+    const get = makeStore();
+    get().setView("agent");
+    get().toggleChat();
+    get().setWindowNarrow(true);
+    get().reconcileNarrowChat();
+    expect(get().activeView).toBe("agent");
+    expect(get().sessionPresentation).toBe("drawer");
+    expect(get().chatOpen).toBe(true);
+    expect(get().chatAutoExpanded).toBe(false);
+  });
+
   it("leaves a closed chat alone, and expands it when opened while narrow", () => {
     const get = makeStore();
     get().setView("board");

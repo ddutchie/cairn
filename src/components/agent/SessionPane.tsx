@@ -29,7 +29,7 @@ import { useAgentSessionActions } from "./useAgentSessionActions";
 import { SessionBrowser } from "./SessionBrowser";
 import { ChatForkLink } from "./SessionLinks";
 import { useResizeObserver } from "@/lib/viz/hooks";
-import { popOutSession, reloadPoppedChat, requestPopIn } from "./session-popout";
+import { handlePoppedIn, handlePoppedOutClosed, popOutSession, requestPopIn } from "./session-popout";
 
 interface SessionPaneProps {
   isRightPanel?: boolean;
@@ -45,7 +45,6 @@ export function SessionPane({ isRightPanel = false, chatPrefill = null, onPrefil
     chatOpen,
     projects,
     poppedOutSessionId,
-    setChatPoppedOut,
     setView,
     lastContentView,
     activeChatThreadId,
@@ -56,7 +55,6 @@ export function SessionPane({ isRightPanel = false, chatPrefill = null, onPrefil
     chatOpen: s.chatOpen,
     projects: s.projects,
     poppedOutSessionId: s.poppedOutSessionId,
-    setChatPoppedOut: s.setChatPoppedOut,
     setView: s.setView,
     lastContentView: s.lastContentView,
     activeChatThreadId: s.activeChatThreadId,
@@ -134,23 +132,16 @@ export function SessionPane({ isRightPanel = false, chatPrefill = null, onPrefil
   // Listen for pop-in final state from the main process
   useEffect(() => {
     if (!hasElectron()) return;
-    const unsub = chatClient.onChatPoppedIn((payload) => {
-      setChatPoppedOut(false);
-      reloadPoppedChat(payload?.sessionId);
-    });
+    const unsub = chatClient.onChatPoppedIn(handlePoppedIn);
     return () => { unsub(); };
-  }, [setChatPoppedOut]);
+  }, []);
 
   // Pop-out window closed unexpectedly (e.g. Cmd+W)
   useEffect(() => {
     if (!hasElectron()) return;
-    const unsub = chatClient.onChatPoppedOutClosed(() => {
-      const popped = useCairnStore.getState().poppedOutSessionId;
-      setChatPoppedOut(false);
-      reloadPoppedChat(popped);
-    });
+    const unsub = chatClient.onChatPoppedOutClosed(handlePoppedOutClosed);
     return () => { unsub(); };
-  }, [setChatPoppedOut]);
+  }, []);
 
 
   return (

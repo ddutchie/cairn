@@ -892,8 +892,11 @@ export interface IpcEvents {
   "agent:codebase-index-progress": { requestId: string; progress: CodebaseIndexProgress };
   /** Agent-owned terminals, broadcast to every window (observe only). */
   "agent:model-terminal": ModelPtyEvent;
-  "chat:poppedIn": { sessionId: string };
-  "chat:poppedOutClosed": undefined;
+  /** A session left the pop-out: popped back in (the one on screen there), or
+   *  `replaced` by a later pop-out while the window stayed open. */
+  "chat:poppedIn": { sessionId: string; replaced?: boolean };
+  /** The pop-out window closed on its own (e.g. ⌘W); `sessionId` is the last one handed to it. */
+  "chat:poppedOutClosed": { sessionId: string | null };
   "chat:sessionUpdated": ChatPopoutPayload;
   "chat:requestPopIn": undefined;
   /** Streaming writing-style generation (`user-style:generateStream`). */

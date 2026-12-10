@@ -6,6 +6,7 @@ import { useCairnStore } from "@/store";
 import { chatClient } from "@/lib/ipc/chat";
 import { hasElectron } from "@/lib/ipc/client";
 import { chatSessionId, chatThreadId } from "../../../shared/agent/session-identity";
+import { openCodingSession } from "@/store/coding-sessions";
 
 /** Pop out the active chat thread (`"chat"`) or the given coding session. */
 export async function popOutSession(target: "chat" | { codingSessionId: string }): Promise<void> {
@@ -62,4 +63,39 @@ export function reloadPoppedChat(sessionId: string | undefined | null): void {
     ? (sessionId.startsWith("chat-") ? chatThreadId(sessionId) : null)
     : state.activeChatThreadId;
   if (threadId) void state.reloadThreadMessages(threadId);
+}
+
+/**
+ * A session came back from the pop-out. `replaced`: a later pop-out took the
+ * window, so the one now popped out stays marked. Otherwise the window popped
+ * in, reporting the session it was showing; when the user had switched to
+ * another session there, the main window shows that one.
+ */
+export function handlePoppedIn(payload: { sessionId: string; replaced?: boolean } | undefined): void {
+  const state = useCairnStore.getState();
+  const handedOff = state.poppedOutSessionId;
+  if (payload?.replaced) {
+    reloadPoppedChat(payload.sessionId);
+    return;
+  }
+  state.setChatPoppedOut(false);
+  reloadPoppedChat(handedOff);
+  const shown = payload?.sessionId;
+  if (!shown || shown === handedOff) return;
+  if (shown.startsWith("chat-")) {
+    reloadPoppedChat(shown);
+    state.setActiveChatThreadId(chatThreadId(shown));
+  } else {
+    void openCodingSession(shown);
+  }
+}
+
+/** The pop-out window closed on its own (⌘W). After a pop-in nothing is marked, so there is nothing to do. */
+export function handlePoppedOutClosed(payload: { sessionId: string | null } | undefined): void {
+  const state = useCairnStore.getState();
+  const popped = state.poppedOutSessionId;
+  if (!popped) return;
+  state.setChatPoppedOut(false);
+  reloadPoppedChat(popped);
+  if (payload?.sessionId && payload.sessionId !== popped) reloadPoppedChat(payload.sessionId);
 }

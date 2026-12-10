@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
 import { SessionPopoutView } from "@/components/chat/SessionPopoutView";
@@ -75,8 +75,12 @@ export default function ChatPopoutPage() {
     return () => { (unsub as unknown as (()=>void) | undefined)?.(); };
   }, []);
 
+  // The session on screen: the handoff until the user picks another one here.
+  const shownSessionIdRef = useRef<string | null>(null);
+  const handleSelectionChange = useCallback((id: string) => { shownSessionIdRef.current = id; }, []);
   const handlePopIn = useCallback(async () => {
-    if (session?.sessionId) await chatClient.popIn({ sessionId: session.sessionId }).catch(() => {});
+    const id = shownSessionIdRef.current || session?.sessionId;
+    if (id) await chatClient.popIn({ sessionId: id }).catch(() => {});
   }, [session]);
 
   // Listen for main window's "Pop in" request (relayed via main process)
@@ -114,7 +118,7 @@ export default function ChatPopoutPage() {
           </button>
         </div>
       )}
-      {ready && session && <SessionPopoutView key={session.sessionId} {...session} onPopIn={handlePopIn} />}
+      {ready && session && <SessionPopoutView key={session.sessionId} {...session} onPopIn={handlePopIn} onSelectionChange={handleSelectionChange} />}
       {notificationOpen && <NotificationCenter onClose={() => setNotificationOpen(false)} />}
     </main>
   );

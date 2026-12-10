@@ -25,7 +25,10 @@ import { GitView } from "./GitView";
 import { ArchitectureView } from "./ArchitectureView";
 import { ArchitectureSidebar } from "./ArchitectureSidebar";
 import { TerminalManager } from "./TerminalManager";
-import { Bot, FolderOpen, PanelBottom, Settings } from "lucide-react";
+import { Bot, FolderOpen, FolderTree, PanelBottom, Settings } from "lucide-react";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { useResizeObserver } from "@/lib/viz/hooks";
+import { AGENT_COMPOSER_FOCUS_EVENT } from "./editor-registry";
 import { modKey } from "@/components/layout/sidebar-utils";
 import { cn } from "@/lib/utils";
 import { ProjectSettingsModal } from "./ProjectSettingsModal";
@@ -38,6 +41,10 @@ import { touchedFilePaths } from "@/lib/conversation/session-touched";
 
 const MIN_AGENT_PANE_WIDTH = 320;
 const DEFAULT_AGENT_PANE_WIDTH = 440;
+/** Below this view width the file tree folds away. */
+const NARROW_VIEW_WIDTH = 960;
+/** Below this view width the agent pane and the workbench take turns. */
+const COMPACT_VIEW_WIDTH = 768;
 /** The agent column's own width (not `--chat-panel-width`, which also sets the main column's margin). */
 const AGENT_PANE_WIDTH_KEY = "agent-pane-width";
 
@@ -59,11 +66,45 @@ export function AgentView() {
     agentDiffFocus: s.agentDiffFocus,
   })));
   const visible = useCairnStore((s) => s.lastContentView === "agent");
-  const { shellCollapsed, focusMode, toggleAgentShell } = useCairnStore(useShallow((s) => ({
+  const { shellCollapsed, focusMode: focusSetting, toggleAgentShell, officeOpen, activeWorkbenchKey } = useCairnStore(useShallow((s) => ({
     shellCollapsed: s.agentShellCollapsed,
     focusMode: s.agentFocusMode,
     toggleAgentShell: s.toggleAgentShell,
+    // The Workspace's pixel skin reaches the agent pane too, as it does the chat drawer.
+    officeOpen: s.officeOpen,
+    activeWorkbenchKey: s.activeWorkbenchKey,
   })));
+
+  // ── Narrow windows ─────────────────────────────────────────────────────────
+  // Below NARROW_VIEW_WIDTH the file tree folds away first (a button brings it
+  // back); below COMPACT_VIEW_WIDTH one pane shows at a time. The view never
+  // gives way to the chat: the chat drawer floats over it instead.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [viewWidth, setViewWidth] = useState(0);
+  // 0 while hidden (display: none): keep the last real width.
+  useResizeObserver(rootRef, (el) => { if (el.clientWidth > 0) setViewWidth(el.clientWidth); });
+  // Only with a codebase: without one there is no workbench to switch to.
+  const hasCodebase = !!projects.find((p) => p.id === activeProjectId)?.codeDirectory;
+  const compact = hasCodebase && viewWidth > 0 && viewWidth < COMPACT_VIEW_WIDTH;
+  const narrow = viewWidth > 0 && viewWidth < NARROW_VIEW_WIDTH;
+  const [compactPane, setCompactPane] = useState<"agent" | "workbench">("agent");
+  const [treeShownNarrow, setTreeShownNarrow] = useState(false);
+  // Focus mode is a side-by-side layout; a compact view already shows one pane.
+  const focusMode = focusSetting && !compact;
+  const treeHidden = focusMode || (narrow && !treeShownNarrow);
+  // ⌘L asks for the composer; opening something from the session shows the workbench.
+  useEffect(() => {
+    const onComposer = () => setCompactPane("agent");
+    window.addEventListener(AGENT_COMPOSER_FOCUS_EVENT, onComposer);
+    return () => window.removeEventListener(AGENT_COMPOSER_FOCUS_EVENT, onComposer);
+  }, []);
+  const shownItem = `${activeWorkbenchKey ?? ""}|${centreTab}`;
+  const lastShownItem = useRef(shownItem);
+  useEffect(() => {
+    if (lastShownItem.current === shownItem) return;
+    lastShownItem.current = shownItem;
+    queueMicrotask(() => setCompactPane("workbench"));
+  }, [shownItem]);
   // A project without a codebase still shows its coding sessions (read them,
   // keep talking to them); the column only hides when there is none.
   const hasProjectSession = useCairnStore((s) => s.terminalSessions.some((t) =>
@@ -112,6 +153,25 @@ export function AgentView() {
     },
   }, [codeDirectory, hasProjectSession]);
 
+  // The chat drawer floats over the workbench, left of the agent column: publish
+  // how much of the window's right edge that column takes. In focus mode the
+  // workbench is on the right, so the drawer goes to the window's edge.
+  const sideBySide = !(focusMode && codeDirectory) && !(compact && compactPane === "workbench");
+  useEffect(() => {
+    const root = document.documentElement;
+    const divider = agentDividerRef.current;
+    const publish = () => {
+      const left = divider?.getBoundingClientRect().left ?? 0;
+      const width = sideBySide && left > 0 ? Math.max(0, window.innerWidth - left) : 0;
+      root.style.setProperty("--agent-pane-w", `${width}px`);
+    };
+    publish();
+    const ro = new ResizeObserver(publish);
+    if (agentPaneRef.current) ro.observe(agentPaneRef.current);
+    window.addEventListener("resize", publish);
+    return () => { ro.disconnect(); window.removeEventListener("resize", publish); root.style.removeProperty("--agent-pane-w"); };
+  }, [sideBySide, codeDirectory, hasProjectSession, visible]);
+
   // Set initial widths once on mount via DOM (avoids a React render cycle)
   useEffect(() => {
     if (treePaneRef.current) treePaneRef.current.style.width = `${DEFAULT_TREE_WIDTH}px`;
@@ -149,7 +209,7 @@ export function AgentView() {
         ref={agentDividerRef}
         className={cn(
           "group w-1.5 flex-shrink-0 cursor-col-resize bg-[var(--background)] flex justify-center hover:bg-[color-mix(in_srgb,var(--accent)_50%,transparent)] transition-colors",
-          focusMode && codeDirectory && "hidden",
+          ((focusMode && codeDirectory) || compact) && "hidden",
         )}
         role="separator"
         aria-label="Resize agent sessions"
@@ -158,10 +218,13 @@ export function AgentView() {
       </div>
       <div
         ref={agentPaneRef}
+        data-pixel={officeOpen ? "office" : undefined}
         className={cn(
           "flex-shrink-0 flex flex-col min-h-0 overflow-hidden max-w-[70%]",
           // Focus mode: the conversation takes the room, in a readable column (scales with the font size).
           focusMode && codeDirectory && "order-1 !w-auto flex-1 max-w-none items-center bg-[var(--surface)]",
+          // Compact: the agent pane fills the view, or steps aside for the workbench.
+          compact && (compactPane === "agent" ? "!w-auto flex-1 max-w-none" : "hidden"),
         )}
       >
         <div className={cn("flex flex-col flex-1 min-h-0 w-full", focusMode && codeDirectory && "max-w-[52rem]")}>
@@ -196,11 +259,24 @@ export function AgentView() {
   }
 
   return (
-    <div className="flex flex-row flex-1 min-h-0 overflow-hidden bg-[var(--background)]" data-focus-mode={focusMode || undefined}>
+    <div ref={rootRef} className="flex flex-col flex-1 min-h-0 overflow-hidden bg-[var(--background)]" data-focus-mode={focusMode || undefined} data-compact={compact || undefined}>
+    {compact && (
+      <div className="flex items-center px-3 h-9 border-b border-[var(--border)] bg-[var(--surface-2)] flex-shrink-0">
+        <SegmentedControl
+          size="sm"
+          ariaLabel="Shown pane"
+          value={compactPane}
+          onChange={setCompactPane}
+          options={[{ value: "agent", label: "Agent" }, { value: "workbench", label: "Workbench" }]}
+        />
+      </div>
+    )}
+    <div className="flex flex-row flex-1 min-h-0 overflow-hidden">
     <div className={cn(
       "flex flex-col flex-1 min-w-0 min-h-0 overflow-hidden",
       // Focus mode: the workbench (its tab strip and the open tabs) is a panel on the right.
       focusMode && "order-2 flex-none w-[42%] min-w-[320px] border-l border-[var(--border)]",
+      compact && compactPane === "agent" && "hidden",
     )}>
       {/* ── Main layout row ── */}
       <div className="flex flex-1 min-h-0 overflow-hidden flex-row">
@@ -210,7 +286,7 @@ export function AgentView() {
         <div
           ref={treePaneRef}
           data-agent-hideable
-          className={cn("flex-shrink-0 flex flex-col overflow-hidden", focusMode && "hidden")}
+          className={cn("flex-shrink-0 flex flex-col overflow-hidden", treeHidden && "hidden")}
         >
           <FileTree project={project} />
         </div>
@@ -220,7 +296,7 @@ export function AgentView() {
             handle in the app (see PreviewPane / UnifiedChatPanel). */}
         <div
           ref={leftDividerRef}
-          className={cn("group w-1.5 flex-shrink-0 cursor-col-resize bg-[var(--background)] flex justify-center hover:bg-[color-mix(in_srgb,var(--accent)_50%,transparent)] transition-colors", focusMode && "hidden")}
+          className={cn("group w-1.5 flex-shrink-0 cursor-col-resize bg-[var(--background)] flex justify-center hover:bg-[color-mix(in_srgb,var(--accent)_50%,transparent)] transition-colors", treeHidden && "hidden")}
           role="separator"
           aria-label="Resize file tree"
         >
@@ -293,13 +369,24 @@ export function AgentView() {
                 Architecture
               </button>
             )}
+            <span aria-hidden className="flex-1" />
+            {narrow && !focusMode && (
+              <IconButton
+                label={treeShownNarrow ? "Hide files" : "Show files"}
+                pressed={treeShownNarrow}
+                onClick={() => setTreeShownNarrow((v) => !v)}
+                className="size-auto p-1.5 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-3)]"
+              >
+                <FolderTree size={14} />
+              </IconButton>
+            )}
             <IconButton
               label={shellCollapsed ? "Show shell" : "Hide shell"}
               shortcut={`${modKey()}J`}
               pressed={!shellCollapsed && !focusMode}
               disabled={focusMode}
               onClick={toggleAgentShell}
-              className="size-auto ml-auto p-1.5 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-3)]"
+              className="size-auto p-1.5 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-3)]"
             >
               <PanelBottom size={14} />
             </IconButton>
@@ -378,6 +465,7 @@ export function AgentView() {
 
     </div>
       {agentColumn}
+    </div>
 
       {/* Project settings modal */}
       <ProjectSettingsModal open={projectSettingsOpen} onClose={() => setProjectSettingsOpen(false)} />

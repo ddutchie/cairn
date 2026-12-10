@@ -3,7 +3,7 @@
  * is open, absent otherwise. The look itself is CSS (`[data-pixel]`).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import { useCairnStore } from "@/store";
 import { UnifiedChatPanel } from "./UnifiedChatPanel";
 
@@ -21,5 +21,30 @@ describe("UnifiedChatPanel pixel theme", () => {
     expect(panel).toHaveAttribute("data-pixel", "office");
     act(() => useCairnStore.getState().setOfficeOpen(false));
     expect(panel).not.toHaveAttribute("data-pixel");
+  });
+});
+
+describe("UnifiedChatPanel over the Agent view", () => {
+  afterEach(() => act(() => useCairnStore.setState({ activeView: "overview", chatOpen: false, sessionPresentation: "drawer" })));
+
+  it("floats left of the agent pane and closes on Esc", () => {
+    act(() => useCairnStore.setState({ activeView: "agent", chatOpen: true, sessionPresentation: "drawer" }));
+    const { container } = render(<UnifiedChatPanel />);
+    const panel = container.querySelector("aside")!;
+    expect(panel).toHaveAttribute("data-over-agent");
+    expect(panel.style.left).toContain("--agent-pane-w");
+    const inside = document.createElement("button");
+    panel.appendChild(inside);
+    fireEvent.keyDown(inside, { key: "Escape" });
+    expect(useCairnStore.getState().chatOpen).toBe(false);
+  });
+
+  it("stays an ordinary drawer on other views", () => {
+    act(() => useCairnStore.setState({ activeView: "board", chatOpen: true, sessionPresentation: "drawer" }));
+    const { container } = render(<UnifiedChatPanel />);
+    const panel = container.querySelector("aside")!;
+    expect(panel).not.toHaveAttribute("data-over-agent");
+    fireEvent.keyDown(panel, { key: "Escape" });
+    expect(useCairnStore.getState().chatOpen).toBe(true);
   });
 });

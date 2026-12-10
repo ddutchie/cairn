@@ -1,6 +1,6 @@
 # Chat drawer and Agent view — separating chat from coding
 
-> 2026-12-10 · Status: **in progress** (phases 0–3 built; 4 and 5 planned)
+> 2026-12-10 · Status: **in progress** (phases 0–4 built; 5 planned)
 > Builds on `unified-agent-session.md` (fork, not a merged session type). No engine changes.
 > v2 folds in four reviews (project manager, developer, architecture against the code,
 > accessibility and edge cases) and a check of CodeMirror's keymap.
@@ -244,6 +244,16 @@ Each phase lands alone and leaves the app working.
    macOS here). Focus mode (`agentFocusMode`, per window): tree and shell hidden, the session in a
    52 rem column, the workbench a panel on the right; if focus was in the hidden part it moves to
    the composer. Listed in Settings → Shortcuts.
+   4c **done**: on the Agent view the chat drawer floats over the workbench, left of the agent
+   pane (AgentView publishes `--agent-pane-w`; the main column keeps no margin), with modal
+   elevation; Esc inside it closes it. `reconcileNarrowChat` never leaves the Agent view. Below a
+   960px view the tree folds away ("Show files" brings it back); below 768px the agent pane and
+   the workbench take turns ("Agent | Workbench"; ⌘L shows the agent, opening something shows
+   the workbench). Pop-out: main tracks the handed-off session, sends `poppedIn{old, replaced}`
+   on replace and `poppedOutClosed{sessionId}`; the pop-out reports the session on screen at
+   pop-in and the main window shows it (`handlePoppedIn` / `handlePoppedOutClosed` in
+   `session-popout.ts`). The agent pane takes the pixel skin with the drawer. Tutorial copy
+   updated. Not done: a focus trap in the floating drawer (it is marked, not inert).
 5. **Release**: changelog per user-facing phase, What's New card with phase 3, marketing site pages
    and screenshots, a line on preview tabs in `docs/design-language.md`.
 

@@ -34,7 +34,7 @@ export const chatClient = {
   onChatPoppedIn: (cb: (payload: IpcEvents["chat:poppedIn"]) => void): (() => void) =>
     window.electron?.chat?.onChatPoppedIn?.(cb) ?? (() => {}),
   /** Listener on the main window: pop-out closed unexpectedly (e.g. Cmd+W). */
-  onChatPoppedOutClosed: (cb: () => void): (() => void) =>
+  onChatPoppedOutClosed: (cb: (payload: IpcEvents["chat:poppedOutClosed"] | undefined) => void): (() => void) =>
     window.electron?.chat?.onChatPoppedOutClosed?.(cb) ?? (() => {}),
   /** Listener on the pop-out page: received when main window requests pop-in. */
   onChatRequestPopIn: (cb: () => void): (() => void) =>

@@ -523,7 +523,8 @@ export default function Home() {
         <div
           data-chat-margin
           className={cn("flex flex-col flex-1 min-w-0 overflow-hidden", !chatPanelResizing && "transition-[margin-right] duration-300 ease-in-out")}
-          style={{ marginRight: (sessionPresentation !== "center" && chatOpen) ? "var(--chat-panel-eff, 320px)" : "0px" }}
+          // The Agent view keeps its width: there the drawer floats over the workbench.
+          style={{ marginRight: (sessionPresentation !== "center" && chatOpen && activeView !== "agent") ? "var(--chat-panel-eff, 320px)" : "0px" }}
         >
           {mainViews}
         </div>
