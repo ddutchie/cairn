@@ -25,6 +25,7 @@ import { StepClock } from "@cairn/shared/arcade/pixel/step-clock";
 const SAVE_KEY = "littleFire:save";
 const BEST_KEY = "littleFire:best";
 const FX_KEY = "littleFire:fx:v3";
+const OLD_FX_KEY = "littleFire:fx:v2";
 
 declare global {
   interface Window {
@@ -72,6 +73,15 @@ function writeJson(key: string, value: unknown): boolean {
   }
 }
 
+/** Saved settings. v3 reset the graphics defaults, so only the volumes carry over from v2. */
+function loadFx(isTouch: boolean): ArcadeFx {
+  const defaults = defaultFx(isTouch);
+  const saved = readJson<unknown>(FX_KEY);
+  if (saved !== null) return parseArcadeFx(saved, defaults);
+  const { sfxVolume, ambienceVolume, musicVolume } = parseArcadeFx(readJson<unknown>(OLD_FX_KEY), defaults);
+  return { ...defaults, sfxVolume, ambienceVolume, musicVolume };
+}
+
 function readBest(): number {
   const n = readJson<unknown>(BEST_KEY);
   return typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0;
@@ -113,7 +123,7 @@ function readSafeHud(scale: number): PixelHud {
 
 function boot(): void {
   const isTouch = detectTouch();
-  const initialFx = parseArcadeFx(readJson<unknown>(FX_KEY), defaultFx(isTouch));
+  const initialFx = loadFx(isTouch);
   setArcadeFx(initialFx);
 
   const stage = document.getElementById("stage") ?? document.body;

@@ -1592,7 +1592,7 @@ export function makePortRenderer(
     },
     /** Isolated pass for the tri programs (used before drawing each frame). */
     setDetailScale(k: number): void {
-      detailK = Math.max(1, Math.round(k));
+      detailK = Math.max(1, k);
     },
     setDebugView(v: number): void {
       // The tri shaders know 9 (shadow) and 12 (albedo); the rest are

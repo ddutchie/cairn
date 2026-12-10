@@ -486,5 +486,5 @@ export function drawAutosaveBadge(f: HudFrame): void {
     }
   }
 
-  f.text(label, ix + iconW + gap, y + 3, "#ffe8b0", a);
+  f.text(label, ix + iconW + gap, y + 3, "#ffe8b0", 1, INK, a);
 }

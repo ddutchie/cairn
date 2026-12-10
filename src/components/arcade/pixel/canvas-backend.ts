@@ -639,7 +639,9 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     this.ctx.globalAlpha = alpha;
     // Crisp frames bigger than the canvas are averaged down on the GPU: the
     // browser's bilinear downscale reads only 4 of every 16 samples at 4×.
-    const down = Math.round(resK / this.outK);
+    // Only whole ratios can be box-averaged; Crisp 3 on Double (1.5) is resampled by the canvas.
+    const ratio = resK / this.outK;
+    const down = Number.isInteger(ratio) ? ratio : 1;
     if (nativeOutput) {
       if (packHdrOutput && this.nativeHdr && this.gl) {
         const start = performance.now();
@@ -661,7 +663,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       const sw = Math.floor(glW / down), sh = Math.floor(glH / down);
       this.ctx.drawImage(this.glCanvas!, 0, glH - sh, sw, sh, dx, dy, dw, dh);
     } else {
-      if (down > 1) this.ctx.imageSmoothingEnabled = true;
+      if (ratio > 1) this.ctx.imageSmoothingEnabled = true;
       this.ctx.drawImage(this.glCanvas!, 0, 0, glW, glH, dx, dy, dw, dh);
       this.ctx.imageSmoothingEnabled = false;
     }

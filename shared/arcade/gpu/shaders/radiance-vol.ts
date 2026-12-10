@@ -169,7 +169,7 @@ void main() {
       vis = mix(1.0, samplePtShadowRad(s, wp), uPtShadowPrm[s].y);
     }
     // Emissive core right around the flame/torch so off-screen fires reflect in water.
-    float core = smoothstep(11.0, 2.0, d);
+    float core = 1.0 - smoothstep(2.0, 11.0, d);
     lightCore += uPtCol[i] * (atten * vis * (0.12 + 0.65 * core));
     lightOcc = max(lightOcc, core * 0.75);
   }

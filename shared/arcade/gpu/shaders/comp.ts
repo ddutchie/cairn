@@ -308,20 +308,21 @@ void main() {
           hitK = edge * distFade;
         }
         vec4 volRefl = hitK < 0.99 && uRadOn > 0.5 ? traceRadVol(P + N * 3.0, R) : vec4(0.0);
+        // The trace returns colour premultiplied by coverage; the blends below apply coverage themselves.
+        vec3 volCol = min(volRefl.rgb / max(volRefl.a, 1e-4) * 1.25, vec3(1.6));
         if (uSkyOn > 0.5) {
           // A ray that leaves the screen (most of them, from a high camera) sees the sky:
           // the same gradient and clouds as overhead, so water mirrors the weather.
           // World-space radiance volume fills in off-screen fires, trees and cliffs ahead of the sky.
           vec4 cl = skyClouds(R, uSkyTop, uSkyHor, uSkySunDir, uSkySunCol, uSkyTime, uSkyClouds);
           vec3 skyR = mix(skyGradient(R, uSkyTop, uSkyHor) + skyScatter(R, uSkySunDir, uSkySunCol) + skyStars(R, uSkyTop, uSkyTime, 2.0 / uFocal), cl.rgb, cl.a) * (1.0 / 255.0);
-          vec3 envR = mix(skyR, min(volRefl.rgb * 1.25, vec3(1.6)), volRefl.a * 0.85);
+          vec3 envR = mix(skyR, volCol, volRefl.a * 0.85);
           ssrCol = mix(envR, hitCol, hitK);
           ssrWeight = fresnel * reflStrength;
         } else {
           // Underground (no sky dome): off-screen radiance volume reflects cave walls, torches and crystals in water.
-          vec3 envR = min(volRefl.rgb * 1.25, vec3(1.6));
           float envK = max(hitK, volRefl.a * 0.85);
-          ssrCol = mix(envR, hitCol, hitK / max(envK, 1e-4));
+          ssrCol = mix(volCol, hitCol, hitK / max(envK, 1e-4));
           ssrWeight = envK * fresnel * reflStrength;
         }
       }

@@ -494,11 +494,11 @@ export abstract class PixelPainter<Img = unknown, Frame = unknown> {
     this.surface.drawSprite(img, sx, sy, w, h, Math.round(cx) + this.SX, Math.round(cy) + this.SY, ang, alpha);
   }
 
-  protected text(s: string, x: number, y: number, color: string, k = 1, shadow: string | null = INK): void {
+  protected text(s: string, x: number, y: number, color: string, k = 1, shadow: string | null = INK, alpha = 1): void {
     const idx = glyphIndices(s);
     if (!idx.length) return;
-    if (shadow) this.surface.drawGlyphs(this.fontImg, idx, Math.round(x + k), Math.round(y + k), k, shadow);
-    this.surface.drawGlyphs(this.fontImg, idx, Math.round(x), Math.round(y), k, color);
+    if (shadow) this.surface.drawGlyphs(this.fontImg, idx, Math.round(x + k), Math.round(y + k), k, shadow, alpha);
+    this.surface.drawGlyphs(this.fontImg, idx, Math.round(x), Math.round(y), k, color, alpha);
   }
   protected textC(s: string, cx: number, y: number, color: string, k = 1, shadow: string | null = INK): void {
     this.text(s, cx - textWidth(s, k) / 2, y, color, k, shadow);

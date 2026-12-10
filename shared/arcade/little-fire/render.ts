@@ -1117,6 +1117,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       fb.heatHaze = null;
       drawCave(this.passFrame);
       if (s.showSheet && s.state === "play") drawCharacterSheet(this.passFrame);
+      if (s.saveToastTimer > 0 && s.state === "play") drawAutosaveBadge(this.passFrame);
       return this.snapshot();
     }
     const day = s.daylight;
