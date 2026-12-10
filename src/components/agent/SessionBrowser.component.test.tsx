@@ -92,6 +92,21 @@ describe("SessionBrowser — sidebar Chats | Agent toggle", () => {
     expect(within(screen.getByRole("group", { name: "Recent" })).getAllByRole("option")).toHaveLength(12);
   });
 
+  it("puts sessions that need you first, and says so on the switch", () => {
+    setup({ codingSessions: [coding("c1", "Fix routing"), coding("c2", "Waiting one")] });
+    act(() => {
+      useCairnStore.setState({ terminalSessions: [{
+        sessionId: "c2", sessionType: "coding", projectId: "p1", taskId: "c2", taskTitle: "Waiting one", agentId: "a", agentName: "A",
+        status: "running", exitCode: null, spawnedAt: "",
+        messages: [{ id: "m", role: "assistant", content: "", timestamp: "", toolCalls: [{ callId: "x", name: "bash", label: "bash", running: true, ok: true, confirmRequired: true }] }],
+      } as never] });
+    });
+    const toggle = screen.getByRole("button", { name: "Agent, 1 needs you" });
+    fireEvent.click(toggle);
+    expect(within(screen.getByRole("group", { name: "Needs you" })).getByText("Waiting one")).toBeInTheDocument();
+    expect(within(screen.getByRole("group", { name: "Recent" })).queryByText("Waiting one")).not.toBeInTheDocument();
+  });
+
   it("opens an agent row through session navigation (which shows the Agent view)", () => {
     setup();
     fireEvent.click(screen.getByRole("button", { name: "Agent" }));

@@ -17,6 +17,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { FOCUS_RING } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { StatusDot } from "@/components/ui/status-dot";
+import { useNeedsYou } from "@/hooks/useNeedsYou";
 import { TopicGroupList } from "./TopicGroupList";
 import { useTopicGroups } from "./useTopicGroups";
 
@@ -107,6 +109,9 @@ export function SessionBrowser({ projectId, variant = "dropdown", limit = 5, inl
     setListKindState(kind);
   };
   const [showAllAgent, setShowAllAgent] = useState(false);
+  // Coding sessions waiting on an approval or an answer.
+  const asks = useNeedsYou();
+  const needsYouIds = useMemo(() => new Set(asks.map((a) => a.sessionId)), [asks]);
   const liveActive = variant === "preview" || open || (inline && listKind === "agent");
   const runningIds = useSessionRunningIds(liveActive);
 
@@ -317,8 +322,9 @@ export function SessionBrowser({ projectId, variant = "dropdown", limit = 5, inl
   if (inline) {
     const q = query.trim();
     const agentSessions = sessions.filter((x) => x.kind !== "chat");
-    const runningAgent = agentSessions.filter(isRunning);
-    const recentAgent = agentSessions.filter((x) => !isRunning(x));
+    const needsYouAgent = agentSessions.filter((x) => x.kind === "coding" && needsYouIds.has(x.sourceId));
+    const runningAgent = agentSessions.filter((x) => isRunning(x) && !needsYouAgent.includes(x));
+    const recentAgent = agentSessions.filter((x) => !isRunning(x) && !needsYouAgent.includes(x));
     const hiddenRecent = showAllAgent ? 0 : Math.max(0, recentAgent.length - AGENT_RECENT_CAP);
     // A search covers both kinds, grouped (people remember the topic, not the kind of session).
     // Without a search the toggle picks the kind; agent sessions group as Running, then Recent.
@@ -329,6 +335,7 @@ export function SessionBrowser({ projectId, variant = "dropdown", limit = 5, inl
       ]
       : !q && shownKind === "agent"
         ? [
+          { id: "needs-you", label: "Needs you", sessions: needsYouAgent },
           { id: "running", label: "Running", sessions: runningAgent },
           { id: "recent", label: "Recent", sessions: hiddenRecent ? recentAgent.slice(0, AGENT_RECENT_CAP) : recentAgent },
         ]
@@ -342,7 +349,15 @@ export function SessionBrowser({ projectId, variant = "dropdown", limit = 5, inl
             size="sm"
             value={shownKind}
             onChange={setListKind}
-            options={[{ value: "chat", label: "Chats" }, { value: "agent", label: "Agent" }]}
+            options={[
+              { value: "chat", label: "Chats" },
+              {
+                value: "agent",
+                label: "Agent",
+                ariaLabel: needsYouAgent.length > 0 ? `Agent, ${needsYouAgent.length} need${needsYouAgent.length === 1 ? "s" : ""} you` : undefined,
+                badge: needsYouAgent.length > 0 ? <StatusDot color="var(--warning)" /> : undefined,
+              },
+            ]}
           />
         )}
         <div className="flex items-center gap-0.5">

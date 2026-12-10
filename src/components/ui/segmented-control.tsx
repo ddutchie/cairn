@@ -7,6 +7,10 @@ export interface SegmentedControlOption<T> {
   value: T;
   label: string;
   icon?: React.ReactNode;
+  /** Accessible name when the segment says more than its label (e.g. "Agent, 1 needs you"). */
+  ariaLabel?: string;
+  /** Shown after the label (a status dot). Decorative: say the same in `ariaLabel`. */
+  badge?: React.ReactNode;
 }
 
 export interface SegmentedControlProps<T> {
@@ -38,6 +42,7 @@ export function SegmentedControl<T extends string | number>({
             key={String(opt.value)}
             type="button"
             aria-pressed={active}
+            aria-label={opt.ariaLabel}
             onClick={() => onChange(opt.value)}
             className={cn(
               "flex-1 flex items-center justify-center gap-1 border-0",
@@ -49,6 +54,7 @@ export function SegmentedControl<T extends string | number>({
           >
             {opt.icon}
             {opt.label}
+            {opt.badge}
           </button>
         );
       })}

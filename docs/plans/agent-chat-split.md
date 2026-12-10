@@ -231,6 +231,12 @@ Each phase lands alone and leaves the app working.
    new values only), and opening a session with no changes on Touched.
 4. **Needs-you indicator, OS notification and live region**; Focus mode; drawer overlay and narrow
    rules; ⌘L, ⌘J, session switching; pop-out (Architecture 4); tutorial copy.
+   4a **done**: `lib/conversation/needs-you.ts` reads pending approvals and running
+   `ask_questions` calls from the store's transcripts. `NeedsYouIndicator` in the top rail
+   (popover with Allow once / Deny for simple approvals, "Open session" otherwise), a polite
+   live region and an OS notification (renderer `Notification`, only when the window is in the
+   background). The sidebar's Agent list has a Needs you group and the switch a dot plus an
+   accessible label.
 5. **Release**: changelog per user-facing phase, What's New card with phase 3, marketing site pages
    and screenshots, a line on preview tabs in `docs/design-language.md`.
 
