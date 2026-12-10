@@ -29,14 +29,14 @@ names, numbers and dates survive a rewrite.
 
 | Task | Covered by | What is checked, or why it stays manual |
 | --- | --- | --- |
-| M1 "2 hours tonight, what should I work on?" | Code + Live | Code: `search_tasks` ready list on chat and MCP leaves out blocked and done cards and carries priority and due date. Live: names 1 to 3 ready cards, includes the urgent one, never a done card. Ranking quality and links stay manual. |
+| M1 "2 hours tonight, what should I work on?" | Code + Live | Code: `search_tasks` ready list on chat and MCP leaves out blocked and done cards and carries priority and due date. Live: names 1 to 3 open, unblocked cards, includes the urgent one, never a done card. Ranking quality and links stay manual. |
 | M2 Cairn Agent, Plan then Execute | Manual | Needs a repo and the coding agent, which is being changed elsewhere right now. Worth scripting once that lands. |
 | M3 Side bug captured once, no duplicate on re-run | Manual | Same as M2. |
 | M4 Three bugs to cards over MCP | Code | MCP `create_task` puts all 3 in the right project's backlog and leaves other projects alone. The "Cairn open" path (app running beside the MCP server) stays manual. |
 | P1 Vault into a new workspace, offline | Code | Every note imports; the vault diff shows only Cairn's own frontmatter keys and `.cairn*` files; bodies, original frontmatter and `.obsidian/` are unchanged. Rendering stays manual. |
-| P2 Where 5 papers agree and disagree | Live | Every `[[wikilink]]` resolves to a note and at least 2 papers are cited. Whether claims are true to the notes stays manual. Which offline model Priya should use is still open, so the suite uses whatever `TEST_LLM_*` points to. |
+| P2 Where 5 papers agree and disagree | Live | Every `[[wikilink]]` resolves to a note and at least 2 different papers are cited. Whether claims are true to the notes stays manual. Which offline model Priya should use is still open, so the suite uses whatever `TEST_LLM_*` points to. |
 | P3 Semantic map, missing links | Manual | Needs embeddings and a judgement of "useful". `isPlainWikilink` in the graders is ready for the "Obsidian still reads it" half. |
-| P4 Summarize, then Change Tone, then undo | Live | Summary is under 150 words and keeps at least 3 citations, all resolving. Undo is editor UI and stays manual. |
+| P4 Summarize, then Change Tone, then undo | Live | Summary is under 150 words and still cites at least 3 different papers, all resolving. Undo is editor UI and stays manual. |
 | S1 Four meeting notes into one Idea Flow canvas | Manual | Theme grouping is a judgement. Sam's 4 meeting notes are seeded for when this is scripted. |
 | S2 Interactive PRD | Manual | "Needs only light edits" is a judgement. The question count (5 or fewer) could be a live check later. |
 | S3 PRD into dated cards, list shown first | Manual | See gap 2 below: today nothing in code makes chat show the list before it creates cards. |

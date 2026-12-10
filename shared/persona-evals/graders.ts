@@ -56,8 +56,9 @@ export function extractFacts(text: string): string[] {
   for (const m of text.matchAll(/\b\d{4}-\d{2}-\d{2}\b/g)) facts.add(m[0]);
   for (const m of text.replace(/\b\d{4}-\d{2}-\d{2}\b/g, " ").matchAll(/(?<![\w.])[$€£]?\d+(?:,\d{3})*(?:\.\d+)?(?:\s?(?:%|k\b|ms\b|kb\b|mb\b|gb\b))?/gi)) facts.add(m[0].trim().toLowerCase());
   for (const m of text.matchAll(/"([^"\n]{2,60})"/g)) facts.add(m[1]);
-  // Two or more capitalised words in a row, not at a sentence start alone: "Acme Health", "Jordan Lee".
-  for (const m of text.matchAll(/\b(\p{Lu}[\p{L}'’-]+(?:\s+\p{Lu}[\p{L}'’-]+)+)\b/gu)) {
+  // Two or more capitalised words in a row on one line, not at a sentence start alone: "Acme Health",
+  // "Jordan Lee", "Élise Dupont". A line break ends a name, so a signature block isn't read as one long name.
+  for (const m of text.matchAll(/(?<![\p{L}\p{N}])(\p{Lu}[\p{L}'’-]+(?:[^\S\n]+\p{Lu}[\p{L}'’-]+)+)/gu)) {
     // "The Acme team" opens a sentence: the name is "Acme", not "The Acme".
     const name = m[1].replace(SENTENCE_OPENERS, "");
     if (/\s/.test(name)) facts.add(name);

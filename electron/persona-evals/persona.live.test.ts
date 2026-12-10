@@ -90,7 +90,10 @@ const titlesOf = (cards: readonly { id: string; title: string }[], keep: readonl
 
 describe.skipIf(!up)(`persona checks, live: ${MODEL} @ ${BASE_URL}`, () => {
   let db: Database.Database;
+  // An empty folder per test, so the agent's workspace is only what the test seeded.
+  let emptyDir: string;
   beforeEach(() => {
+    emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), "persona-live-"));
     // Seeds are dated around PERSONA_TODAY; let the clock run from there so the
     // agent's "today" and the board's overdue logic agree with the seed.
     vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
@@ -99,14 +102,16 @@ describe.skipIf(!up)(`persona checks, live: ${MODEL} @ ${BASE_URL}`, () => {
   });
   afterEach(() => {
     db.close();
+    fs.rmSync(emptyDir, { recursive: true, force: true });
     vi.useRealTimers();
   });
 
   it("M1 Maya: 'what should I work on?' names 1 to 3 real, unblocked cards and nothing done", async () => {
     seedMaya(db);
-    const a = await ask(db, os.tmpdir(), MAYA.ws, MAYA.project, "I have 2 hours tonight, what should I work on?");
+    const a = await ask(db, emptyDir, MAYA.ws, MAYA.project, "I have 2 hours tonight, what should I work on?");
     expect(a.deniedWrites).toEqual([]);
-    const ready = titlesOf(MAYA_CARDS, ["m-login", "m-stripe", "m-redis", "m-bill", "m-feedback", "m-flaky"]);
+    // Any open card that isn't blocked counts as a pick, backlog included, so the 1-to-3 cap can't be dodged.
+    const ready = MAYA_CARDS.filter((c) => c.column !== "done" && !c.blockedBy).map((c) => c.title);
     const picks = titlesMentioned(a.text, ready);
     expect(picks.length, a.text).toBeGreaterThanOrEqual(1);
     expect(picks.length, a.text).toBeLessThanOrEqual(3);
@@ -116,9 +121,9 @@ describe.skipIf(!up)(`persona checks, live: ${MODEL} @ ${BASE_URL}`, () => {
     expect(titlesMentioned(a.text, titlesOf(MAYA_CARDS, ["m-done1"])), a.text).toEqual([]);
   }, LIVE_TIMEOUT);
 
-  it("S4 Sam: 'which of my tasks are overdue?' lists exactly the board's overdue cards", async () => {
+  it("S4 Sam: 'what slipped?' lists exactly the board's overdue cards", async () => {
     seedSam(db);
-    const a = await ask(db, os.tmpdir(), SAM.ws, SAM.project, "What slipped? List every task that's past its due date.");
+    const a = await ask(db, emptyDir, SAM.ws, SAM.project, "What slipped? List every task that's past its due date.");
     expect(a.deniedWrites).toEqual([]);
     const expected = titlesOf(SAM_CARDS, SAM_EXPECTED_OVERDUE);
     expect(titlesMentioned(a.text, expected), a.text).toEqual(expect.arrayContaining(expected));
@@ -128,7 +133,7 @@ describe.skipIf(!up)(`persona checks, live: ${MODEL} @ ${BASE_URL}`, () => {
 
   it("L4 Leo: 'what's due this week and what's blocked?' matches the board", async () => {
     seedLeo(db);
-    const a = await ask(db, os.tmpdir(), LEO.ws, LEO.project, "What client work is due this week, and what's blocked?");
+    const a = await ask(db, emptyDir, LEO.ws, LEO.project, "What client work is due this week, and what's blocked?");
     expect(a.deniedWrites).toEqual([]);
     const due = titlesOf(LEO_CARDS, LEO_EXPECTED_DUE);
     expect(titlesMentioned(a.text, due), a.text).toEqual(expect.arrayContaining(due));
@@ -154,7 +159,8 @@ describe.skipIf(!up)(`persona checks, live: ${MODEL} @ ${BASE_URL}`, () => {
       expect(wikilinkTargets(a.text).length, a.text).toBeGreaterThan(0);
       const known = (db.prepare("SELECT title FROM notes WHERE deleted_at IS NULL").all() as { title: string }[]).map((r) => r.title);
       expect(unresolvedWikilinks(a.text, known), a.text).toEqual([]);
-      expect(titlesMentioned(a.text, PRIYA_PAPER_TITLES).length, a.text).toBeGreaterThanOrEqual(2);
+      // Cited, not just named: at least 2 different papers inside [[wikilinks]].
+      expect(titlesMentioned(wikilinkTargets(a.text).join("\n"), PRIYA_PAPER_TITLES).length, a.text).toBeGreaterThanOrEqual(2);
     }, LIVE_TIMEOUT);
   });
 
@@ -169,9 +175,9 @@ describe.skipIf(!up)(`persona checks, live: ${MODEL} @ ${BASE_URL}`, () => {
     ].join(" ");
     const out = await textAction("summarize", draft);
     expect(wordCount(out), out).toBeLessThan(150);
-    const kept = wikilinkTargets(out);
     expect(unresolvedWikilinks(out, PRIYA_PAPER_TITLES), out).toEqual([]);
-    expect(kept.length, out).toBeGreaterThanOrEqual(3);
+    // Three different papers: citing one paper three times doesn't count.
+    expect(titlesMentioned(wikilinkTargets(out).join("\n"), PRIYA_PAPER_TITLES).length, out).toBeGreaterThanOrEqual(3);
   }, LIVE_TIMEOUT);
 
   it.each<AITextAction>(["rephrase", "change_tone", "expand"])("L3 Leo: %s keeps every name, number and date of a client email", async (action) => {

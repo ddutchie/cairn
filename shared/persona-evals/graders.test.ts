@@ -45,6 +45,13 @@ describe("persona graders", () => {
     expect(factsDropped(src, "Send it by November 14, then invoice on December 10.")).toEqual(["2026-12-14", "2026-12-01"]);
   });
 
+  it("reads accented names, and doesn't join names across a line break", () => {
+    expect(extractFacts("We met Élise Dupont at Acme Health.")).toEqual(expect.arrayContaining(["Élise Dupont", "Acme Health"]));
+    const sig = "Thanks,\nLeo Park\nPark Writing";
+    expect(extractFacts(sig)).toEqual(expect.arrayContaining(["Leo Park", "Park Writing"]));
+    expect(factsDropped(sig, "Thanks, Leo Park, Park Writing")).toEqual([]);
+  });
+
   it("doesn't treat a greeting as part of a name", () => {
     expect(extractFacts("Hi Jordan, the Acme Health issue is out.")).not.toContain("Hi Jordan");
     expect(factsDropped("Hi Jordan, the Acme Health issue is out.", "Dear Jordan, the Acme Health issue has shipped.")).toEqual([]);
