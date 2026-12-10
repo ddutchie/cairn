@@ -146,6 +146,12 @@ export interface LayoutSlice extends AppUIState {
 
   // Last content view before entering chat or search mode
   lastContentView: AppUIState["lastContentView"];
+  /** The view a jump to an agent session came from (a board badge, a notification, a session row),
+   *  for the agent pane's "Back to …" link. Cleared by any other navigation. */
+  agentReturnView: AppUIState["lastContentView"] | null;
+  /** Go to the Agent view, remembering where from (see `agentReturnView`). `from` defaults to the
+   *  current content view; pass it when a project switch has already reset the view. */
+  jumpToAgentView: (from?: AppUIState["lastContentView"]) => void;
 
   /** Transient placement of the selected conversation; intentionally not persisted. */
   sessionPresentation: SessionPresentation;
@@ -245,6 +251,7 @@ export const createLayoutSlice: StateCreator<CairnStore, [], [], LayoutSlice> = 
   activeContextPanel: null,
   chatPanelResizing: false,
   lastContentView: "overview",
+  agentReturnView: null,
   sessionPresentation: "drawer",
   chatSliding: false,
   officeOpen: false,
@@ -398,6 +405,7 @@ export const createLayoutSlice: StateCreator<CairnStore, [], [], LayoutSlice> = 
       activePreviewItem: null,
       activeContextPanel: null,
   lastContentView: "overview",
+      agentReturnView: null,
       // People data is per workspace: clear it so the old one can't show.
       people: [], peopleSuggestions: [], teams: [], teamMemberships: [], peopleLoaded: false, selectedPersonId: null, personPage: null, personaNoteIds: [],
     });
@@ -408,10 +416,16 @@ export const createLayoutSlice: StateCreator<CairnStore, [], [], LayoutSlice> = 
   },
 
   setActiveProject(projId) {
-    set({ activeProjectId: projId, activeView: "overview", activePreviewItem: null, activeContextPanel: null, lastContentView: "overview" });
+    set({ activeProjectId: projId, activeView: "overview", activePreviewItem: null, activeContextPanel: null, lastContentView: "overview", agentReturnView: null });
     // No project: forget the saved one too, so a restart can't reopen it.
     if (projId) storage.set(ACTIVE_PROJECT_KEY, projId);
     else storage.delete(ACTIVE_PROJECT_KEY);
+  },
+
+  jumpToAgentView(from = get().lastContentView) {
+    if (get().activeView === "agent" && get().lastContentView === "agent") return;
+    get().setView("agent");
+    set({ agentReturnView: from === "agent" ? null : from });
   },
 
   setView(view) {
@@ -426,6 +440,7 @@ export const createLayoutSlice: StateCreator<CairnStore, [], [], LayoutSlice> = 
       set({
         activeView: view,
         lastContentView: view as AppUIState["lastContentView"],
+        ...(view !== "agent" ? { agentReturnView: null } : {}),
         // The center presentation is a fullscreen overlay that only makes sense
         // for the chat view. Navigating anywhere else (sidebar, shortcuts,
         // topbar Chat toggle, ⌘/) must drop back to the drawer, otherwise the

@@ -117,6 +117,8 @@ export interface CodingSessionSummary {
   status: "running" | "exited";
   spawnedAt: string;
   updatedAt: string;
+  /** The session this one was forked from (`chat-<threadId>` or a coding session id). */
+  forkedFrom?: string | null;
 }
 
 // ── User writing style ──────────────────────

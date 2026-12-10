@@ -80,7 +80,7 @@ import {
 describe("session_profiles migration and queries", () => {
   it("creates v53 metadata and upserts it by session id", () => {
     const db = makeDb();
-    expect(db.pragma("user_version", { simple: true })).toBe(71);
+    expect(db.pragma("user_version", { simple: true })).toBe(72);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'session_profiles'").get()).toBeTruthy();
 
     const first = upsertSessionProfile(db, {
@@ -1303,6 +1303,13 @@ describe("reconcileInterruptedCodingSessions", () => {
     expect(reconciled).toBe(1);
     expect(getCodingSessionById(db, "live")!.status).toBe("exited");
     expect(getCodingSessionById(db, "closed")!.status).toBe("exited");
+  });
+
+  it("keeps the session a fork came from", () => {
+    createCodingSession(db, { id: "fork", projectId: "proj1", taskTitle: "Fork", cwd: "/tmp", mode: "execute", spawnedAt: "2026-08-10T00:00:00.000Z", forkedFrom: "chat-t1" });
+    createCodingSession(db, { id: "plain", projectId: "proj1", taskTitle: "Plain", cwd: "/tmp", mode: "execute", spawnedAt: "2026-08-10T00:00:00.000Z" });
+    expect(getCodingSessionById(db, "fork")!.forkedFrom).toBe("chat-t1");
+    expect(getCodingSessionById(db, "plain")!.forkedFrom).toBeNull();
   });
 
   it("returns 0 when nothing is running", () => {

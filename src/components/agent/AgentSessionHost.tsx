@@ -26,6 +26,7 @@ import { agentClient } from "@/lib/ipc/agent";
 import { AgentChatPane } from "./AgentChatPane";
 import { AgentEmptyState } from "./AgentEmptyState";
 import { SessionBrowser } from "./SessionBrowser";
+import { AgentBackLink, AgentForkOrigin } from "./SessionLinks";
 import { SessionMount } from "./SessionMount";
 import { SpawnAgentModal } from "./SpawnAgentModal";
 import { TerminalManager } from "./TerminalManager";
@@ -100,6 +101,7 @@ export function AgentSessionHost({ visible }: { visible: boolean }) {
   return (
     <div className="flex flex-col flex-1 min-h-0 min-w-0 overflow-hidden bg-[var(--surface)]" data-testid="agent-session-host">
       <div className="flex items-center h-11 px-1.5 gap-1.5 border-b border-[var(--border)] flex-shrink-0 min-w-0 relative z-20">
+        <AgentBackLink />
         <div className="flex-1 min-w-0 max-w-[220px] overflow-visible">
           <SessionBrowser variant="dropdown" kinds={["coding"]} />
         </div>
@@ -194,7 +196,10 @@ export function AgentSessionHost({ visible }: { visible: boolean }) {
                   </button>
                 </div>
               ) : (
-                <AgentChatPane session={session} isActive={shown && visible} />
+                <>
+                  <AgentForkOrigin sessionId={session.sessionId} />
+                  <AgentChatPane session={session} isActive={shown && visible} />
+                </>
               )}
             </div>
           );

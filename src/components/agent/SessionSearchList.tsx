@@ -68,8 +68,17 @@ export function SessionSearchInput({
 
 // ── Row list ─────────────────────────────────────────────────────────────────
 
+/** A titled run of rows inside the list ("Chats", "Running", …). */
+export interface SessionListGroup {
+  id: string;
+  label: string;
+  sessions: SessionSummary[];
+}
+
 interface SessionSearchListProps {
   sessions: SessionSummary[];
+  /** Show the rows under these headings instead of as one flat list (`sessions` is then ignored). */
+  groups?: SessionListGroup[];
   activeId?: string | null;
   isRunning: (session: SessionSummary) => boolean;
   onSelect: (session: SessionSummary) => void;
@@ -85,7 +94,8 @@ interface SessionSearchListProps {
 }
 
 export function SessionSearchList({
-  sessions,
+  sessions: flatSessions,
+  groups,
   activeId,
   isRunning,
   onSelect,
@@ -101,7 +111,25 @@ export function SessionSearchList({
 }: SessionSearchListProps) {
   // The active session may be filtered out (or beyond the preview limit):
   // only treat it as the Tab entry point when it is actually rendered.
+  const shownGroups = groups?.filter((g) => g.sessions.length > 0);
+  const sessions = shownGroups ? shownGroups.flatMap((g) => g.sessions) : flatSessions;
   const hasActive = activeId != null && sessions.some((session) => session.id === activeId);
+  const row = (session: SessionSummary, index: number) => {
+    const selected = activeId === session.id;
+    return (
+      <SessionRow
+        key={session.id}
+        session={session}
+        selected={selected}
+        running={isRunning(session)}
+        tabIndex={selected ? 0 : !hasActive && index === 0 ? 0 : -1}
+        onSelect={() => void onSelect(session)}
+        onRemove={onRemove ? (event) => onRemove(event, session) : undefined}
+        compact={compact}
+      />
+    );
+  };
+  let offset = 0;
   return (
     <div
       ref={listRef}
@@ -115,21 +143,16 @@ export function SessionSearchList({
     >
       {sessions.length === 0 ? (
         <p className={emptyClassName}>{emptyText}</p>
-      ) : sessions.map((session, index) => {
-        const selected = activeId === session.id;
+      ) : shownGroups ? shownGroups.map((g) => {
+        const start = offset;
+        offset += g.sessions.length;
         return (
-          <SessionRow
-            key={session.id}
-            session={session}
-            selected={selected}
-            running={isRunning(session)}
-            tabIndex={selected ? 0 : !hasActive && index === 0 ? 0 : -1}
-            onSelect={() => void onSelect(session)}
-            onRemove={onRemove ? (event) => onRemove(event, session) : undefined}
-            compact={compact}
-          />
+          <div key={g.id} role="group" aria-label={g.label} className="space-y-0.5 [&+&]:mt-1.5">
+            <div className="px-2 pt-1 pb-0.5 text-2xs font-medium text-[var(--text-tertiary)]" aria-hidden>{g.label}</div>
+            {g.sessions.map((session, i) => row(session, start + i))}
+          </div>
         );
-      })}
+      }) : sessions.map(row)}
     </div>
   );
 }

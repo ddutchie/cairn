@@ -169,6 +169,31 @@ describe("createUISlice", () => {
     expect(state.lastContentView).toBe("overview");
     expect(state.activePreviewItem).toBeNull();
   });
+  it("jumpToAgentView remembers the view it came from until the user navigates elsewhere", () => {
+    state.setView("board");
+    state.jumpToAgentView();
+    expect(state.activeView).toBe("agent");
+    expect(state.agentReturnView).toBe("board");
+
+    // Already on the Agent view: another jump keeps the way back.
+    state.jumpToAgentView();
+    expect(state.agentReturnView).toBe("board");
+
+    state.setView("notes");
+    expect(state.agentReturnView).toBeNull();
+
+    // Reaching the Agent view by plain navigation offers no Back link.
+    state.setView("agent");
+    expect(state.agentReturnView).toBeNull();
+  });
+
+  it("jumpToAgentView takes the view to return to when a project switch already reset it", () => {
+    state.setActiveProject("p1");
+    state.jumpToAgentView("calendar");
+    expect(state.agentReturnView).toBe("calendar");
+    state.setActiveProject("p2");
+    expect(state.agentReturnView).toBeNull();
+  });
 });
 
 // ── Tour / What's New feature state ──────────────────────────────────────────

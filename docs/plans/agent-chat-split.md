@@ -204,9 +204,17 @@ Each phase lands alone and leaves the app working.
     centred presentation. "Open file" / "View diff" on a coding tool call open the editor or the Diff
     tab scrolled to that file (`ConversationSurfaceContext`, `showInAgentWorkbench`). The Agent-view
     auto-open is gone. `poppedOutSessionId` decides which surface shows the pop-out placeholder.
-    Left for later phases: `activeSessionId` still holds "chat" / coding / pty ids (phase 2), note and
+    Left for later phases: `activeSessionId` still held "chat" / coding / pty ids (done in 2), note and
     task chips still navigate (phase 3), narrow windows and focus mode (phase 4).
-2. **Chat-only `activeSessionId`**, the sidebar toggle, search across kinds, fork links, Back link.
+2. **Done.** `activeSessionId` is gone: chat selection is `activeChatThreadId`, the Agent view's tab
+    is `activeAgentTab` (null = the coding session, else an external agent's terminal id). The
+    sidebar's Conversations list has the Chats | Agent switch (per window, `sessionStorage`), hidden
+    on projects with no code folder and no agent sessions; Agent groups Running, then Recent (10,
+    "Show all"); a search covers both kinds, grouped. Topic grouping is chats only. Forks record
+    `forked_from` (migration v72), shown as "Continued in Agent" on the chat and "Started from chat"
+    / "Forked from" on the agent session. `jumpToAgentView` records `agentReturnView` for the
+    "Back to <view>" link; any other navigation clears it. Left for phase 4: "Needs you" as a
+    group and the toggle's status (with the indicator), the linked task on agent rows.
 3. **One tab strip with preview tabs**, link routing by surface (Architecture 3), Touched tab,
    session-scoped Diff.
 4. **Needs-you indicator, OS notification and live region**; Focus mode; drawer overlay and narrow
@@ -217,7 +225,7 @@ Each phase lands alone and leaves the app working.
 ## Tests
 
 - Break and move: `SessionPane.component.test.tsx` (to a host test), `terminal-sessions.test.ts`
-  (coding and pty ids in `activeSessionId`), `ui.test.ts` (`reconcileNarrowChat`),
+  (done in phase 2), `ui.test.ts` (`reconcileNarrowChat`),
   `useAgentSessionActions.component.test.tsx`, e2e `screenshots.spec.ts` and `design-audit.spec.ts`.
 - Add: output keeps arriving with no pane mounted and across a project switch (including to a
   project with no codebase); `openCodingSession` across workspaces and projects, ordering and

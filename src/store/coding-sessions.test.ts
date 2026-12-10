@@ -88,6 +88,14 @@ describe("openCodingSession", () => {
     expect(s().activeCodingSessionId).toBe("fast");
   });
 
+  it("remembers the view it came from for the Back link, across a project switch", async () => {
+    useCairnStore.setState({ activeView: "board", lastContentView: "board", activeProjectId: "p1", terminalSessions: [makeCodingTerminalSession({ sessionId: "s9", projectId: "p2" })] });
+    await openCodingSession("s9");
+    expect(s().activeProjectId).toBe("p2");
+    expect(s().activeView).toBe("agent");
+    expect(s().agentReturnView).toBe("board");
+  });
+
   it("shows the session in the Agent view, not the chat drawer", async () => {
     useCairnStore.setState({ activeView: "board", lastContentView: "board", terminalSessions: [makeCodingTerminalSession({ sessionId: "s1", projectId: "p1" })] });
     await openCodingSession("s1");

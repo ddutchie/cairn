@@ -81,6 +81,7 @@ export function useForkSession(source: ForkSource) {
       id: id(), projectId, cwd,
       taskTitle: forkTitle(coding ? coding.taskTitle : (thread && (state.projectedTitles[thread.id] ?? thread.title)), coding ? "Session" : "Chat"),
       taskId: null, mode: "execute", planNoteId: null, planContent: null, status: "running", spawnedAt: now, updatedAt: now,
+      forkedFrom: from,
     };
     const res = await ipcResult((e) => e.session.forkSession(from, summary.id, cwd));
     if ("error" in res) { fail(`Fork failed: ${res.error}`); return; }

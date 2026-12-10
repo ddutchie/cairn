@@ -30,6 +30,7 @@ function toCodingSession(row: any): CodingSessionRow {
     spawnedAt:   row.spawned_at as string,
     updatedAt:   row.updated_at as string,
     role:        normalizeSessionRole(row.role),
+    forkedFrom:  (row.forked_from ?? null) as string | null,
   };
 }
 
@@ -47,14 +48,14 @@ export function normalizeSessionRole(raw: unknown): "default" | "automation-dev"
 
 export function createCodingSession(
   db: Database.Database,
-  session: { id: string; projectId: string; taskTitle: string; taskId?: string | null; cwd: string; mode: "plan" | "execute"; spawnedAt: string; role?: "default" | "automation-dev" },
+  session: { id: string; projectId: string; taskTitle: string; taskId?: string | null; cwd: string; mode: "plan" | "execute"; spawnedAt: string; role?: "default" | "automation-dev"; forkedFrom?: string | null },
 ): CodingSessionRow {
   const now = ts();
   const role = normalizeSessionRole(session.role);
   db.prepare(`
-    INSERT INTO agent_session_metadata (id, project_id, task_title, task_id, cwd, mode, role, status, spawned_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?)
-  `).run(session.id, session.projectId, session.taskTitle, session.taskId ?? null, session.cwd, session.mode, role, session.spawnedAt, now);
+    INSERT INTO agent_session_metadata (id, project_id, task_title, task_id, cwd, mode, role, status, spawned_at, updated_at, forked_from)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)
+  `).run(session.id, session.projectId, session.taskTitle, session.taskId ?? null, session.cwd, session.mode, role, session.spawnedAt, now, session.forkedFrom ?? null);
   return getCodingSessionById(db, session.id)!;
 }
 

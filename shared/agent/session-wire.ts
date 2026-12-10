@@ -371,6 +371,8 @@ export interface CodingSessionRow {
   spawnedAt: string;
   updatedAt: string;
   role: "default" | "automation-dev";
+  /** The session this one was forked from (`chat-<threadId>` or a coding session id); null when not a fork. */
+  forkedFrom?: string | null;
 }
 
 // ── Coding Agent Session Todos ─────────────────────────────────────────────────
@@ -430,6 +432,8 @@ export interface CodingSessionCreateInput {
   mode: "plan" | "execute";
   spawnedAt: string;
   role?: "default" | "automation-dev";
+  /** The session this one was forked from (`chat-<threadId>` or a coding session id). */
+  forkedFrom?: string | null;
 }
 
 /** A topic group of a project's conversations (`session:groups`). */

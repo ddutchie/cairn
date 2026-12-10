@@ -1941,6 +1941,16 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_session_group_members_scope ON session_group_members(workspace_id, project_id, model);
     `);
   },
+
+  // v72: agent_session_metadata.forked_from — the session a fork was copied from
+  // (`chat-<threadId>` or a coding session id), so a chat can link to the agent
+  // session that continued it and the agent session back. NULL when not a fork.
+  (db) => {
+    const table = sessionMetadataTable(db);
+    if (!tableExists(db, table)) return;
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+    if (!cols.some((c) => c.name === "forked_from")) db.exec(`ALTER TABLE ${table} ADD COLUMN forked_from TEXT`);
+  },
 ];
 
 export function applySchema(db: Database.Database): void {
@@ -1984,6 +1994,7 @@ function ensureColumns(db: Database.Database): void {
   ensure("automation_runs", "run_dir", "run_dir TEXT");
   ensure("agent_session_metadata", "role", "role TEXT NOT NULL DEFAULT 'default'");
   ensure("agent_session_metadata", "plan_content", "plan_content TEXT");
+  ensure("agent_session_metadata", "forked_from", "forked_from TEXT");
   ensure("mcp_notifications", "target_type", "target_type TEXT");
   ensure("mcp_notifications", "target_id", "target_id TEXT");
   ensure("custom_services", "auth_mode", "auth_mode TEXT NOT NULL DEFAULT 'none'");

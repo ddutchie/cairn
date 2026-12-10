@@ -104,6 +104,8 @@ export interface OpenCodingSessionOptions {
  */
 export async function openCodingSession(sessionId: string, opts: OpenCodingSessionOptions = {}): Promise<boolean> {
   const request = ++openToken;
+  // Where the user came from, for the agent pane's "Back to …" link (read before a project switch resets it).
+  const returnView = store().lastContentView;
   const loaded = store().terminalSessions.find((t) => t.sessionId === sessionId && t.sessionType === "coding");
   let summary = opts.summary;
   let projectId = opts.projectId ?? summary?.projectId ?? loaded?.projectId;
@@ -125,7 +127,7 @@ export async function openCodingSession(sessionId: string, opts: OpenCodingSessi
     if (project && project.workspaceId !== store().activeWorkspaceId) store().setActiveWorkspace(project.workspaceId);
     if (store().activeProjectId !== projectId) store().setActiveProject(projectId);
   }
-  showCodingSession(sessionId, projectId);
+  showCodingSession(sessionId, projectId, returnView);
 
   try {
     if (!loaded && summary) await loadCodingSession(summary);
@@ -146,12 +148,12 @@ export async function openCodingSession(sessionId: string, opts: OpenCodingSessi
 }
 
 /** Select a coding session as its project's session and show it in the Agent view. */
-function showCodingSession(sessionId: string, projectId: string | undefined): void {
+function showCodingSession(sessionId: string, projectId: string | undefined, returnView?: ReturnType<typeof store>["lastContentView"]): void {
   const s = store();
   s.setActiveCodingSession(sessionId, projectId);
   // The Agent view shows its coding tab (not an external agent's terminal).
   s.setActiveAgentTab(null);
-  if (s.activeView !== "agent") s.setView("agent");
+  if (s.activeView !== "agent") s.jumpToAgentView(returnView);
 }
 
 /**

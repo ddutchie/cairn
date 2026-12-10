@@ -12,10 +12,11 @@ import { useSessionNavigation } from "./useSessionNavigation";
 import { useListboxNavigation, sanitizeAriaId } from "@/hooks/useListboxNavigation";
 import { useSessionRunningIds } from "@/hooks/useSessionRunningIds";
 import { kindLabel, SessionRow, SessionTypeIcon } from "./SessionRow";
-import { SessionSearchInput, SessionSearchList } from "./SessionSearchList";
+import { SessionSearchInput, SessionSearchList, type SessionListGroup } from "./SessionSearchList";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { FOCUS_RING } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { TopicGroupList } from "./TopicGroupList";
 import { useTopicGroups } from "./useTopicGroups";
 
@@ -23,6 +24,15 @@ const GROUPING_KEY = "cairn.conversations.groupByTopic";
 function readGrouping(): boolean {
   try { return localStorage.getItem(GROUPING_KEY) === "1"; } catch { return false; }
 }
+
+/** The sidebar list's Chats | Agent choice. Per window (sessionStorage), not switched by the view. */
+type ListKind = "chat" | "agent";
+const LIST_KIND_KEY = "cairn.conversations.kind";
+function readListKind(): ListKind {
+  try { return sessionStorage.getItem(LIST_KIND_KEY) === "agent" ? "agent" : "chat"; } catch { return "chat"; }
+}
+/** Agent rows shown before "Show all". */
+const AGENT_RECENT_CAP = 10;
 
 interface SessionBrowserProps {
   projectId?: string;
@@ -91,7 +101,13 @@ export function SessionBrowser({ projectId, variant = "dropdown", limit = 5, inl
 
   // Coalesced polling — one interval for all mounted browsers (sidebar has N
   // expanded projects). Backs off when the document is hidden.
-  const liveActive = variant === "preview" || open;
+  const [listKind, setListKindState] = useState<ListKind>(readListKind);
+  const setListKind = (kind: ListKind) => {
+    try { sessionStorage.setItem(LIST_KIND_KEY, kind); } catch { /* per-window convenience only */ }
+    setListKindState(kind);
+  };
+  const [showAllAgent, setShowAllAgent] = useState(false);
+  const liveActive = variant === "preview" || open || (inline && listKind === "agent");
   const runningIds = useSessionRunningIds(liveActive);
 
   const sessions = useMemo<SessionSummary[]>(() => {
@@ -111,8 +127,13 @@ export function SessionBrowser({ projectId, variant = "dropdown", limit = 5, inl
 
   // Sidebar list only: group the project's conversations by topic. A search shows flat results.
   const [byTopic, setByTopic] = useState(readGrouping);
-  const topicActive = inline && byTopic && query.trim() === "";
-  const topics = useTopicGroups(topicActive, activeWorkspaceId, projectId ?? activeProjectId, sessions);
+  // Sidebar list: the toggle shows when the project can have agent sessions (a code folder, or old ones).
+  const sidebarProject = projects.find((p) => p.id === (projectId ?? activeProjectId));
+  const showKindToggle = inline && (!!sidebarProject?.codeDirectory || sessions.some((x) => x.kind !== "chat"));
+  const shownKind: ListKind = showKindToggle ? listKind : "chat";
+  const chatSessions = useMemo(() => sessions.filter((x) => x.kind === "chat"), [sessions]);
+  const topicActive = inline && byTopic && query.trim() === "" && shownKind === "chat";
+  const topics = useTopicGroups(topicActive, activeWorkspaceId, projectId ?? activeProjectId, chatSessions);
   const toggleTopic = () => setByTopic((v) => {
     try { localStorage.setItem(GROUPING_KEY, v ? "0" : "1"); } catch { /* per-viewer convenience only */ }
     return !v;
@@ -294,8 +315,36 @@ export function SessionBrowser({ projectId, variant = "dropdown", limit = 5, inl
   // (e.g. DockSidebar Conversations). Render only the search + list, no trigger pill,
   // so we don't get a double "Conversations" label.
   if (inline) {
+    const q = query.trim();
+    const agentSessions = sessions.filter((x) => x.kind !== "chat");
+    const runningAgent = agentSessions.filter(isRunning);
+    const recentAgent = agentSessions.filter((x) => !isRunning(x));
+    const hiddenRecent = showAllAgent ? 0 : Math.max(0, recentAgent.length - AGENT_RECENT_CAP);
+    // A search covers both kinds, grouped (people remember the topic, not the kind of session).
+    // Without a search the toggle picks the kind; agent sessions group as Running, then Recent.
+    const listGroups: SessionListGroup[] | undefined = q && showKindToggle
+      ? [
+        { id: "chats", label: "Chats", sessions: visibleSessions.filter((x) => x.kind === "chat") },
+        { id: "agent", label: "Agent", sessions: visibleSessions.filter((x) => x.kind !== "chat") },
+      ]
+      : !q && shownKind === "agent"
+        ? [
+          { id: "running", label: "Running", sessions: runningAgent },
+          { id: "recent", label: "Recent", sessions: hiddenRecent ? recentAgent.slice(0, AGENT_RECENT_CAP) : recentAgent },
+        ]
+        : undefined;
+    const flatSessions = q ? visibleSessions : chatSessions;
     return (
       <div className="flex flex-col gap-1">
+        {showKindToggle && (
+          <SegmentedControl<ListKind>
+            ariaLabel="Show conversations"
+            size="sm"
+            value={shownKind}
+            onChange={setListKind}
+            options={[{ value: "chat", label: "Chats" }, { value: "agent", label: "Agent" }]}
+          />
+        )}
         <div className="flex items-center gap-0.5">
           <div className="min-w-0 flex-1">
             <SessionSearchInput
@@ -313,14 +362,16 @@ export function SessionBrowser({ projectId, variant = "dropdown", limit = 5, inl
               <RefreshCw size={12} />
             </IconButton>
           )}
-          <IconButton label="Group by topic" size="sm" pressed={byTopic} onClick={toggleTopic}>
-            <Shapes size={12} />
-          </IconButton>
+          {shownKind === "chat" && (
+            <IconButton label="Group by topic" size="sm" pressed={byTopic} onClick={toggleTopic}>
+              <Shapes size={12} />
+            </IconButton>
+          )}
         </div>
         {topicActive ? (
           <TopicGroupList
             state={topics.state}
-            sessions={sessions}
+            sessions={chatSessions}
             activeId={active?.id}
             isRunning={isRunning}
             onSelect={(session) => void selectSession(session)}
@@ -331,18 +382,28 @@ export function SessionBrowser({ projectId, variant = "dropdown", limit = 5, inl
             onKeyDown={handleListboxKeyDown}
           />
         ) : <SessionSearchList
-          sessions={visibleSessions}
+          sessions={flatSessions}
+          groups={listGroups}
           activeId={active?.id}
           isRunning={isRunning}
           onSelect={(session) => void selectSession(session)}
           onRemove={(event, session) => removeSession(event, session)}
           compact
           listboxId={sanitizedListboxId}
-          ariaLabel="Conversations"
-          emptyText="No conversations yet"
+          ariaLabel={shownKind === "agent" && !q ? "Agent sessions" : "Conversations"}
+          emptyText={q ? "No matching conversations" : shownKind === "agent" ? "No agent sessions yet" : "No conversations yet"}
           listRef={listboxRef}
           onKeyDown={handleListboxKeyDown}
         />}
+        {!q && shownKind === "agent" && (hiddenRecent > 0 || showAllAgent) && recentAgent.length > AGENT_RECENT_CAP && (
+          <button
+            type="button"
+            onClick={() => setShowAllAgent((v) => !v)}
+            className={cn("self-start rounded-sm px-2 text-xs text-[var(--text-tertiary)] hover:text-[var(--text-primary)]", FOCUS_RING)}
+          >
+            {showAllAgent ? "Show fewer" : `Show all (${hiddenRecent} more)`}
+          </button>
+        )}
       </div>
     );
   }

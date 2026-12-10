@@ -27,6 +27,7 @@ import {
 import { ChatPanel } from "@/components/chat/chat-panel";
 import { useAgentSessionActions } from "./useAgentSessionActions";
 import { SessionBrowser } from "./SessionBrowser";
+import { ChatForkLink } from "./SessionLinks";
 import { useResizeObserver } from "@/lib/viz/hooks";
 import { popOutSession, reloadPoppedChat, requestPopIn } from "./session-popout";
 
@@ -47,6 +48,7 @@ export function SessionPane({ isRightPanel = false, chatPrefill = null, onPrefil
     setChatPoppedOut,
     setView,
     lastContentView,
+    activeChatThreadId,
   } = useCairnStore(useShallow((s) => ({
     openSession: s.openSession,
     activeProjectId: s.activeProjectId,
@@ -57,6 +59,7 @@ export function SessionPane({ isRightPanel = false, chatPrefill = null, onPrefil
     setChatPoppedOut: s.setChatPoppedOut,
     setView: s.setView,
     lastContentView: s.lastContentView,
+    activeChatThreadId: s.activeChatThreadId,
   })));
   // Only a popped-out chat thread hides the chat here; a popped-out coding
   // session shows its placeholder in the Agent view.
@@ -270,6 +273,7 @@ export function SessionPane({ isRightPanel = false, chatPrefill = null, onPrefil
           aria-hidden={chatPoppedOut || undefined}
           {...(chatPoppedOut ? ({ inert: true } as unknown as React.HTMLAttributes<HTMLDivElement>) : {})}
         >
+          <ChatForkLink threadId={activeChatThreadId} />
           <ChatPanel prefill={chatPrefill} onPrefillConsumed={onPrefillConsumed} />
         </div>
       </div>
