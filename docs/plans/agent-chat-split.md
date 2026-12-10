@@ -59,9 +59,9 @@ the *surface* and the *session* are the same selector.
   A missing folder shows "Folder not found — choose again" and keeps the conversation readable.
 - **Sessions with no code changes yet** open on the Touched tab, not an empty editor.
 
-### Sidebar: Conversations with a Chats | Coding toggle
+### Sidebar: Conversations with a Chats | Agent toggle
 - `ui/segmented-control.tsx` (a `role="group"` of `aria-pressed` buttons, the right pattern for a
-  list filter). Extend its options with an accessible label so a segment reads "Coding, 1 needs
+  list filter). Extend its options with an accessible label so a segment reads "Agent, 1 needs
   you"; status uses `StatusDot` plus words, never colour alone.
 - Chat rows open the drawer and keep the view; coding rows open the Agent view on that session.
 - Choice remembered per window, not switched by view.
@@ -218,8 +218,9 @@ Each phase lands alone and leaves the app working.
 - **One window per project**, which the per-project selection is a step towards.
 - **"Needs you" for CLI agents** through their own hooks.
 
-## Open questions
+## Decided (2026-12-10)
 
-- Should the coding pane take the pixel "office" skin when it is on, or stay plain?
-- Is "Coding" the right label for the toggle when much of a session's work is notes and tasks?
-  ("Agent" matches the view's name.)
+- **Pixel skin:** when the office skin is on (`officeOpen`), the coding pane takes it too, the same
+  way the drawer does today (`data-pixel="office"` on its container), so both surfaces match.
+- **Toggle label:** "Chats | Agent", matching the view's name. Read "Coding" elsewhere in this plan
+  as the Agent segment.
