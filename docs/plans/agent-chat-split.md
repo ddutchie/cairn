@@ -188,8 +188,14 @@ Each phase lands alone and leaves the app working.
     the thread the pop-out showed is reloaded from the session log on pop-in or close, and
     `useChatStream` no longer accepts unscoped events (the engine scopes all of them).
     Left as is: a prompt queued while its pane is unmounted waits for the pane.
-1b. **`openCodingSession` and per-project selection**, every caller routed through it
-    (Architecture 2). Still rendered in the drawer. Fixes the card badge and notification bugs.
+1b. **Done.** `openCodingSession` and `restoreCodingForProject` in `src/store/coding-sessions.ts`;
+    `activeCodingByProject` (persisted) in the terminal-sessions slice. Routed: session browser
+    (via `useSessionNavigation`), new session, resume, fork, `SpawnAgentModal`, card badge,
+    notification centre, startup restore (now the `activeProjectId` effect in `page.tsx`).
+    The summary lookup reads `listSessions` without overwriting `codingSessionHistory`.
+    Automation Develop sessions are never restored as a project's session. Deleting the open
+    session still shows the empty state; picking the next one is left for 1c. No `setView("agent")`
+    and no Back link yet: both need the host in the Agent view (1c, 2).
 1c. **Move the coding host and the pty tabs into the Agent view**, outside its codebase branch; in
     the same change, send file and diff links to the editor and diff tabs and stop the agent surface
     setting the centred presentation. Remove the drawer's coding panes in the same commit. Remove the

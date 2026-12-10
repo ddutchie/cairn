@@ -3,9 +3,9 @@
 import { useShallow } from "zustand/react/shallow";
 import { useCairnStore } from "@/store";
 import { id } from "@/lib/utils";
-import type { AgentMessage, CodingSessionSummary, SessionPresentation, TerminalSession } from "@/types";
-import { normalizeAgentSessionPayload } from "@/lib/conversation/session";
+import type { CodingSessionSummary, SessionPresentation } from "@/types";
 import { sessionClient } from "@/lib/ipc/session";
+import { loadCodingSession, openCodingSession } from "@/store/coding-sessions";
 
 /**
  * Shared hook for creating new Cairn Agent sessions and resuming existing ones.
@@ -14,20 +14,14 @@ import { sessionClient } from "@/lib/ipc/session";
 export function useAgentSessionActions() {
   const {
     addTerminalSession,
-    openSession,
-    terminalSessions,
     activeProjectId,
     projects,
     upsertCodingSessionSummary,
-    setActiveCodingSession,
   } = useCairnStore(useShallow((s) => ({
     addTerminalSession: s.addTerminalSession,
-    openSession: s.openSession,
-    terminalSessions: s.terminalSessions,
     activeProjectId: s.activeProjectId,
     projects: s.projects,
     upsertCodingSessionSummary: s.upsertCodingSessionSummary,
-    setActiveCodingSession: s.setActiveCodingSession,
   })));
 
   const project = projects.find((p) => p.id === activeProjectId) ?? null;
@@ -63,49 +57,18 @@ export function useAgentSessionActions() {
        sessionType: "coding", messages: [], mode: "execute", initialPrompt,
     });
     upsertCodingSessionSummary(summary);
-    setActiveCodingSession(sessionId);
-    openSession(sessionId, "coding", presentation);
+    await openCodingSession(sessionId, { summary, presentation });
   }
 
 
+  /** Load a persisted session and (unless `activate` is false) show it. */
   async function handleResumeSession(
     summary: CodingSessionSummary,
     presentation: SessionPresentation = "drawer",
     activate = true,
   ) {
-    const alreadyLoaded = terminalSessions.find((t) => t.sessionId === summary.id);
-    if (!alreadyLoaded) {
-      let messages: AgentMessage[] = [];
-      let lastUsage: TerminalSession["lastUsage"] = undefined;
-      try {
-        const sessRes = await sessionClient.getSessionMessages(summary.id);
-        const payload = normalizeAgentSessionPayload(sessRes);
-        messages = payload.messages;
-        lastUsage = payload.usage as TerminalSession["lastUsage"];
-        if (payload.todos && payload.todos.length > 0) {
-          useCairnStore.getState().setSessionTodos(summary.id, payload.todos.map((t) => ({ content: t.title, status: t.status, priority: "medium" as const })));
-        }
-      } catch { /* ok */ }
-
-      void sessionClient.restoreContext(summary.id).catch(() => {});
-      addTerminalSession({
-        sessionId: summary.id, taskId: summary.taskId ?? summary.id,
-        taskTitle: summary.taskTitle, agentId: "cairn-agent", agentName: "Cairn Agent",
-        projectId: summary.projectId, cwd: summary.cwd, status: summary.status,
-        exitCode: null, spawnedAt: summary.spawnedAt, sessionType: "coding",
-        messages, mode: summary.mode, planNoteId: summary.planNoteId ?? undefined,
-        planContent: summary.planContent ?? undefined,
-        lastUsage,
-      });
-    } else {
-
-
-      void sessionClient.restoreContext(summary.id).catch(() => {});
-    }
-    if (activate) {
-      setActiveCodingSession(summary.id);
-      openSession(summary.id, "coding", presentation);
-    }
+    if (activate) await openCodingSession(summary.id, { summary, presentation });
+    else await loadCodingSession(summary);
   }
 
   return { handleNewSession, handleResumeSession, project };

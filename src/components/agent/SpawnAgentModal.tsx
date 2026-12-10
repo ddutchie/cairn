@@ -26,6 +26,7 @@ import { id } from "@/lib/utils";
 import { agentClient } from "@/lib/ipc/agent";
 import { sessionClient } from "@/lib/ipc/session";
 import type { TaskCard } from "@/types";
+import { openCodingSession } from "@/store/coding-sessions";
 
 interface SpawnAgentModalProps {
   card?: TaskCard;
@@ -37,7 +38,7 @@ export function SpawnAgentModal({ card, open, onClose }: SpawnAgentModalProps) {
   const {
     agents, fetchAgents, activeProjectId, projects,
     addTerminalSession, setActiveSession, setView, updateProject, agentConfig,
-    setActiveCodingSession, fetchCodingSessionHistory,
+    fetchCodingSessionHistoryForProjects,
   } = useCairnStore(useShallow((s) => ({
     agents:                  s.agents,
     fetchAgents:             s.fetchAgents,
@@ -48,8 +49,7 @@ export function SpawnAgentModal({ card, open, onClose }: SpawnAgentModalProps) {
     setView:                 s.setView,
     updateProject:           s.updateProject,
     agentConfig:             s.agentConfig,
-    setActiveCodingSession:  s.setActiveCodingSession,
-    fetchCodingSessionHistory:   s.fetchCodingSessionHistory,
+    fetchCodingSessionHistoryForProjects: s.fetchCodingSessionHistoryForProjects,
   })));
 
   const project      = projects.find((p) => p.id === activeProjectId) ?? null;
@@ -147,10 +147,11 @@ export function SpawnAgentModal({ card, open, onClose }: SpawnAgentModalProps) {
           initialPrompt: prompt.trim() || undefined,
         });
 
-        setActiveCodingSession(sessionId);
-        // Refresh history so the new session appears in the dropdown
-        fetchCodingSessionHistory(project.id);
-        setActiveSession(sessionId);
+        // Loaded already, so this selects it synchronously before the view change.
+        void openCodingSession(sessionId, { projectId: project.id });
+        // Refresh the workspace's history so the new session appears in the
+        // browser (a one-project fetch would replace the all-projects list).
+        void fetchCodingSessionHistoryForProjects(useCairnStore.getState().projects.filter((p) => p.workspaceId === project.workspaceId).map((p) => p.id));
         setView("agent");
         onClose();
 

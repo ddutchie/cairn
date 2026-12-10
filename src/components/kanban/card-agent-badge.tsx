@@ -5,6 +5,7 @@ import { Bot } from "lucide-react";
 import { useCairnStore } from "@/store";
 import { cn } from "@/lib/utils";
 import { Tooltip } from "@/components/ui/tooltip";
+import { openCodingSession } from "@/store/coding-sessions";
 
 /**
  * Running coding-session ids, provided once by the board (from the coalesced
@@ -28,7 +29,6 @@ export function CardAgentBadge({ cardId }: { cardId: string }) {
     const waiting = (t.messages ?? []).some((m) => m.toolCalls?.some((tc) => tc.confirmRequired));
     return `${t.sessionId}\u0000${waiting ? "waiting" : "running"}`;
   });
-  const openSession = useCairnStore((s) => s.openSession);
   if (!status) return null;
   const [sessionId, state] = status.split("\u0000");
   const waiting = state === "waiting";
@@ -38,7 +38,7 @@ export function CardAgentBadge({ cardId }: { cardId: string }) {
       <button
         type="button"
         onPointerDown={(e) => e.stopPropagation()}
-        onClick={(e) => { e.stopPropagation(); openSession(sessionId, "coding"); }}
+        onClick={(e) => { e.stopPropagation(); void openCodingSession(sessionId, { reveal: true }); }}
         className={cn(
           "inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-2xs font-medium flex-shrink-0",
           waiting ? "text-[var(--warning)]" : "text-[var(--accent)]",

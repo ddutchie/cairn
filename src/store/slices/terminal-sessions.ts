@@ -18,6 +18,10 @@ import { forgetSessionPrompts } from "./session-prompt-guard";
 import { id } from "../../lib/utils";
 import { sessionClient } from "@/lib/ipc/session";
 import { hasElectron } from "@/lib/ipc/client";
+import { storage } from "@/lib/storage";
+
+/** localStorage key for the coding session last shown in each project. */
+export const ACTIVE_CODING_BY_PROJECT_KEY = "active-coding-by-project";
 
 // ── Per-session token buffer (perf) ──────────────────────────────────────────
 //
@@ -142,8 +146,12 @@ export interface TerminalSessionsSlice {
   sessionTodos: Record<string, SessionTodo[]>;
   /** Per-session background-job snapshots (engine jobs bridge) keyed by session id. */
   sessionJobs: Record<string, JobSummary[]>;
-  /** Set the persistent coding session (switches what the pinned tab shows) */
-  setActiveCodingSession: (sessionId: string | null) => void;
+  /** The coding session last shown in each project (persisted), so switching
+   *  projects brings back that project's session. */
+  activeCodingByProject: Record<string, string>;
+  /** Set the persistent coding session (switches what the pinned tab shows).
+   *  Also records it as its project's session in `activeCodingByProject`. */
+  setActiveCodingSession: (sessionId: string | null, projectId?: string) => void;
   /** Replace a session's todo list (from coding-session todos events / load). */
   setSessionTodos: (sessionId: string, todos: SessionTodo[]) => void;
   /** Replace a session's background-job list (from jobs-bridge projections). */
@@ -172,6 +180,14 @@ export interface TerminalSessionsSlice {
 }
 
 // ── Slice creator ─────────────────────────────────────────────────────────────
+
+/** `map` without any project entry that points at `sessionId` (persisted when it changes). */
+function forgetCodingSelection(map: Record<string, string>, sessionId: string): Record<string, string> {
+  if (!Object.values(map).includes(sessionId)) return map;
+  const next = Object.fromEntries(Object.entries(map).filter(([, id]) => id !== sessionId));
+  storage.set(ACTIVE_CODING_BY_PROJECT_KEY, next);
+  return next;
+}
 
 /** Coding sessions with a delete in flight (see deleteCodingSessionFromHistory). */
 const deletingCodingSessions = new Set<string>();
@@ -222,6 +238,7 @@ export const createTerminalSessionsSlice: StateCreator<CairnStore, [], [], Termi
   openEditorFiles: [],
   activeEditorFile: null,
   activeCodingSessionId: null,
+  activeCodingByProject: storage.get<Record<string, string>>(ACTIVE_CODING_BY_PROJECT_KEY) ?? {},
   codingSessionHistory: [],
   sessionTodos: {},
   sessionJobs: {},
@@ -251,7 +268,11 @@ export const createTerminalSessionsSlice: StateCreator<CairnStore, [], [], Termi
           ? (remaining[remaining.length - 1]?.sessionId ?? null)
           : s.activeSessionId;
       const { [sessionId]: _dropped, ...codingLive } = s.codingLive;
-      return { terminalSessions: remaining, activeSessionId: nextActive, codingLive };
+      return {
+        terminalSessions: remaining, activeSessionId: nextActive, codingLive,
+        activeCodingSessionId: s.activeCodingSessionId === sessionId ? null : s.activeCodingSessionId,
+        activeCodingByProject: forgetCodingSelection(s.activeCodingByProject, sessionId),
+      };
     });
   },
 
@@ -785,7 +806,19 @@ export const createTerminalSessionsSlice: StateCreator<CairnStore, [], [], Termi
     }));
   },
 
-  setActiveCodingSession(sessionId) {
+  setActiveCodingSession(sessionId, projectId) {
+    const s = get();
+    const owner = sessionId
+      ? projectId
+        ?? s.terminalSessions.find((t) => t.sessionId === sessionId)?.projectId
+        ?? s.codingSessionHistory.find((h) => h.id === sessionId)?.projectId
+      : undefined;
+    if (owner && sessionId && s.activeCodingByProject[owner] !== sessionId) {
+      const activeCodingByProject = { ...s.activeCodingByProject, [owner]: sessionId };
+      storage.set(ACTIVE_CODING_BY_PROJECT_KEY, activeCodingByProject);
+      set({ activeCodingSessionId: sessionId, activeCodingByProject });
+      return;
+    }
     set({ activeCodingSessionId: sessionId });
   },
 
@@ -844,6 +877,7 @@ export const createTerminalSessionsSlice: StateCreator<CairnStore, [], [], Termi
       set((s) => ({
         codingSessionHistory: s.codingSessionHistory.filter((h) => h.id !== sessionId),
         activeCodingSessionId: s.activeCodingSessionId === sessionId ? null : s.activeCodingSessionId,
+        activeCodingByProject: forgetCodingSelection(s.activeCodingByProject, sessionId),
       }));
       try {
         await sessionClient.deleteSession(sessionId);

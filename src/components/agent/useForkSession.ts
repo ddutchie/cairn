@@ -7,7 +7,7 @@ import { ipcResult } from "@/store/ipc";
 import { id } from "@/lib/utils";
 import type { ChatMessage, CodingSessionSummary } from "@/types";
 import { chatSessionId } from "../../../shared/agent/session-identity";
-import { useAgentSessionActions } from "./useAgentSessionActions";
+import { openCodingSession } from "@/store/coding-sessions";
 
 export type ForkTarget = "chat" | "coding";
 
@@ -34,7 +34,6 @@ const fail = (message: string) => window.dispatchEvent(new CustomEvent("cairn:ip
  */
 export function useForkSession(source: ForkSource) {
   const [forking, setForking] = useState(false);
-  const { handleResumeSession } = useAgentSessionActions();
   const state = useCairnStore(useShallow((s) => ({
     activeProjectId: s.activeProjectId,
     chatThreads: s.chatThreads,
@@ -94,7 +93,7 @@ export function useForkSession(source: ForkSource) {
     }
     store.upsertCodingSessionSummary(summary);
     // Resuming reads the transcript back from the copied log.
-    await handleResumeSession(summary, store.sessionPresentation);
+    await openCodingSession(summary.id, { summary, presentation: store.sessionPresentation });
   }
 
   async function fork(target: ForkTarget) {

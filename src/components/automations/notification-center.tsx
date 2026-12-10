@@ -12,6 +12,7 @@ import { cn, formatRelative } from "@/lib/utils";
 import { revealNote, revealCard } from "@/lib/events";
 import { useClickOutside } from "@/hooks/useClickOutside";
 import { useEscapeKey } from "@/hooks/useEscapeKey";
+import { openCodingSession } from "@/store/coding-sessions";
 
 function toolIcon(tool: string): React.ReactNode {
   if (tool === "automation_run" || tool === "automation_approval") return <Zap size={13} className="text-[var(--accent)]" />;
@@ -102,7 +103,7 @@ export function NotificationCenter({ onClose }: { onClose: () => void }) {
                   else if (n.targetType === "session") {
                     const id = n.targetId!;
                     if (id.startsWith("chat-")) { openSession(id.slice("chat-".length), "chat"); const st = useCairnStore.getState(); if (!st.chatOpen) st.toggleChat(); }
-                    else openSession(id, "coding");
+                    else void openCodingSession(id, { reveal: true });
                   }
                   void markNotificationRead(n.id);
                 }
