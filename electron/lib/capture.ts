@@ -11,6 +11,7 @@ import type Database from "better-sqlite3";
 import { getProjects } from "../db/workspace-queries";
 import { getColumns } from "../db/board-queries";
 import { getTags } from "../db/tags-queries";
+import { getNoteProjectIds } from "../db/notes-queries";
 import { noteKeywordHits } from "../embeddings/hybrid";
 import { queryTerms } from "../../shared/notes/text";
 import { localDate } from "../../shared/today/brief";
@@ -67,14 +68,6 @@ function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
   });
 }
 
-function projectOf(db: Database.Database, noteIds: string[]): Map<string, string> {
-  if (noteIds.length === 0) return new Map();
-  const rows = db
-    .prepare(`SELECT id, project_id FROM notes WHERE id IN (${noteIds.map(() => "?").join(",")}) AND deleted_at IS NULL`)
-    .all(...noteIds) as { id: string; project_id: string }[];
-  return new Map(rows.map((r) => [r.id, r.project_id]));
-}
-
 async function findCandidates(
   db: Database.Database,
   workspaceId: string,
@@ -85,7 +78,7 @@ async function findCandidates(
   const query = text.slice(0, QUERY_CHARS);
   const terms = [...new Set(queryTerms(query).filter((t) => t.length >= 4))].slice(0, LEXICAL_TERMS);
   const toCandidates = (hits: RelatedHit[]): CaptureCandidate[] => {
-    const projects = projectOf(db, hits.map((h) => h.noteId));
+    const projects = getNoteProjectIds(db, hits.map((h) => h.noteId));
     const out: CaptureCandidate[] = [];
     for (const h of hits) {
       const projectId = projects.get(h.noteId);

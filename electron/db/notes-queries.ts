@@ -286,6 +286,15 @@ export function getNoteById(db: Database.Database, id: string) {
   return row ? toNote(row as DbRow) : null;
 }
 
+/** Project of each live note among `ids` (missing and deleted notes are left out). */
+export function getNoteProjectIds(db: Database.Database, ids: readonly string[]): Map<string, string> {
+  if (ids.length === 0) return new Map();
+  const rows = db
+    .prepare(`SELECT id, project_id FROM notes WHERE id IN (${ids.map(() => "?").join(",")}) AND deleted_at IS NULL`)
+    .all(...ids) as { id: string; project_id: string }[];
+  return new Map(rows.map((r) => [r.id, r.project_id]));
+}
+
 /** Fetch a note by id INCLUDING tombstoned rows (deleted_at set). For the few
  *  paths that must read a tombstone (e.g. cleanup / projection bookkeeping). */
 export function getNoteByIdIncludingTombstoned(db: Database.Database, id: string) {
