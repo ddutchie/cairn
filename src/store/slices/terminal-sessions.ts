@@ -77,7 +77,7 @@ export type { AgentMessage, AgentSubagentMessage, TerminalSession, CodingSession
 
 // ── Slice ────────────────────────────────────────────────────────────────────
 
-export type AgentWorkbenchTab = "editor" | "diff" | "git" | "architecture";
+export type AgentWorkbenchTab = "editor" | "touched" | "diff" | "git" | "architecture";
 
 export interface CodingLiveState {
   running: boolean;

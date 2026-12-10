@@ -1,6 +1,6 @@
 # Chat drawer and Agent view — separating chat from coding
 
-> 2026-12-10 · Status: **draft v2 for review** (step 0 built; everything else planned)
+> 2026-12-10 · Status: **in progress** (phases 0–3 built; 4 and 5 planned)
 > Builds on `unified-agent-session.md` (fork, not a merged session type). No engine changes.
 > v2 folds in four reviews (project manager, developer, architecture against the code,
 > accessibility and edge cases) and a check of CodeMirror's keymap.
@@ -223,6 +223,12 @@ Each phase lands alone and leaves the app working.
    (`store/open-ref.ts`) routes chips, `cairn://` links and the PRD button; chips show the hint.
    Diff, Git and Architecture stay mode tabs above the strip rather than tabs in it. The pop-out
    renders conversations as chat, so its links navigate as before.
+   3b **done**: the Touched tab (`SessionTouched`, `lib/conversation/session-touched.ts`) lists the
+   files the session wrote (`write`/`edit`, subagents included; shell commands can't be named) and
+   the notes and tasks it changed, with the action labels from the chips. The Diff tab has "This
+   session" / "All changes" (`DiffViewer` `sessionPaths`) and switches to All when asked to show
+   a file outside the session. Not done: before/after values for task fields (the log keeps the
+   new values only), and opening a session with no changes on Touched.
 4. **Needs-you indicator, OS notification and live region**; Focus mode; drawer overlay and narrow
    rules; ⌘L, ⌘J, session switching; pop-out (Architecture 4); tutorial copy.
 5. **Release**: changelog per user-facing phase, What's New card with phase 3, marketing site pages

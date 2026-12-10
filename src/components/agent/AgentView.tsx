@@ -11,7 +11,7 @@
  * xterm cols/rows update with zero lag.
  */
 
-import { useRef, useEffect, useState } from "react";
+import { useRef, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useCairnStore } from "@/store";
@@ -32,6 +32,8 @@ import { useResizableDivider } from "@/hooks/useResizableDivider";
 import { IconButton } from "@/components/ui/icon-button";
 import { storage } from "@/lib/storage";
 import { AgentSessionHost } from "./AgentSessionHost";
+import { SessionTouched, useShownSessionTouched } from "./SessionTouched";
+import { touchedFilePaths } from "@/lib/conversation/session-touched";
 
 const MIN_AGENT_PANE_WIDTH = 320;
 const DEFAULT_AGENT_PANE_WIDTH = 440;
@@ -65,6 +67,9 @@ export function AgentView() {
   const hasOpenFile = useCairnStore((s) => s.workbenchTabs.some((t) => t.item.kind === "file"));
   const project = projects.find((p) => p.id === activeProjectId) ?? null;
   const codeDirectory = project?.codeDirectory ?? null;
+  // What the shown session changed: the Touched tab's list, and the Diff tab's "This session".
+  const { session: shownSession, items: touched } = useShownSessionTouched();
+  const sessionPaths = useMemo(() => (shownSession ? touchedFilePaths(touched) : null), [shownSession, touched]);
 
   async function handlePickCodeDir() {
     if (!project) return;
@@ -214,6 +219,18 @@ export function AgentView() {
             >
               Editor
             </button>
+            <button
+              onClick={() => setCentreTab("touched")}
+              className={cn(
+                "flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold transition-colors",
+                centreTab === "touched"
+                  ? "text-[var(--text-primary)] bg-[var(--surface-2)]"
+                  : "text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]"
+              )}
+            >
+              Touched
+              {touched.length > 0 && <span className="font-mono font-normal text-2xs text-[var(--text-tertiary)]">{touched.length}</span>}
+            </button>
             {codeDirectory && (
               <button
                 onClick={() => setCentreTab("diff")}
@@ -274,10 +291,17 @@ export function AgentView() {
             )}
           </div>
 
+          {/* What the shown session changed */}
+          {centreTab === "touched" && (
+            <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
+              <SessionTouched />
+            </div>
+          )}
+
           {/* Diff content */}
           {codeDirectory && (
             <div className={cn("flex-1 min-h-0 overflow-hidden flex flex-col", centreTab !== "diff" && "hidden")}>
-              <DiffViewer cwd={codeDirectory} focusPath={agentDiffFocus} />
+              <DiffViewer cwd={codeDirectory} focusPath={agentDiffFocus} sessionPaths={sessionPaths} />
             </div>
           )}
 
