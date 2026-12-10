@@ -217,6 +217,12 @@ Each phase lands alone and leaves the app working.
     group and the toggle's status (with the indicator), the linked task on agent rows.
 3. **One tab strip with preview tabs**, link routing by surface (Architecture 3), Touched tab,
    session-scoped Diff.
+   3a **done**: `workbenchTabs` (`lib/workbench-tabs.ts`) replaces `openEditorFiles`; the Editor tab
+   strip holds files, notes, tasks and people, with preview tabs (single click; kept on
+   double-click, "Keep open", editing or typing in it). `openRef(target, surface)`
+   (`store/open-ref.ts`) routes chips, `cairn://` links and the PRD button; chips show the hint.
+   Diff, Git and Architecture stay mode tabs above the strip rather than tabs in it. The pop-out
+   renders conversations as chat, so its links navigate as before.
 4. **Needs-you indicator, OS notification and live region**; Focus mode; drawer overlay and narrow
    rules; ⌘L, ⌘J, session switching; pop-out (Architecture 4); tutorial copy.
 5. **Release**: changelog per user-facing phase, What's New card with phase 3, marketing site pages

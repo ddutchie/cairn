@@ -19,6 +19,7 @@ import { id } from "../../lib/utils";
 import { sessionClient } from "@/lib/ipc/session";
 import { hasElectron } from "@/lib/ipc/client";
 import { storage } from "@/lib/storage";
+import { closeTab, keepTab, openTab, type WorkbenchItem, type WorkbenchTab } from "@/lib/workbench-tabs";
 
 /** localStorage key for the coding session last shown in each project. */
 export const ACTIVE_CODING_BY_PROJECT_KEY = "active-coding-by-project";
@@ -92,10 +93,10 @@ export interface TerminalSessionsSlice {
    *  otherwise an external agent's terminal (pty) session id. Chat selection is
    *  `activeChatThreadId`, never this. */
   activeAgentTab: string | null;
-  /** Ordered list of open file paths in the editor tab strip. */
-  openEditorFiles: string[];
-  /** Currently active tab — always an element of openEditorFiles, or null. */
-  activeEditorFile: string | null;
+  /** The workbench's tab strip (files, notes, tasks, people), in order. */
+  workbenchTabs: WorkbenchTab[];
+  /** The selected workbench tab's key (`workbenchKey`), or null. */
+  activeWorkbenchKey: string | null;
 
   addTerminalSession: (session: TerminalSession) => void;
   removeTerminalSession: (sessionId: string) => void;
@@ -184,12 +185,15 @@ export interface TerminalSessionsSlice {
   agentDiffFocus: { path: string; at: number } | null;
   /** Show a file (editor tab) or its diff (Diff tab) in the Agent view's workbench. */
   showInAgentWorkbench: (target: { type: "file" | "diff"; path: string }) => void;
-  /** Open a file tab (no-op if already open) and make it active. */
+  /** Open a file, note, task or person as a workbench tab and select it; `preview` opens a preview tab. */
+  openWorkbenchItem: (item: WorkbenchItem, opts?: { preview?: boolean }) => void;
+  /** Make a preview tab a normal one. */
+  keepWorkbenchTab: (key: string) => void;
+  /** Close a workbench tab; its neighbour becomes active. */
+  closeWorkbenchTab: (key: string) => void;
+  setActiveWorkbenchKey: (key: string) => void;
+  /** Open a file as a kept tab (shorthand for `openWorkbenchItem`). */
   openEditorFile: (path: string) => void;
-  /** Close a file tab; activates the nearest remaining tab. */
-  closeEditorFile: (path: string) => void;
-  /** @deprecated use openEditorFile */
-  setActiveEditorFile: (path: string | null) => void;
 }
 
 // ── Slice creator ─────────────────────────────────────────────────────────────
@@ -248,8 +252,8 @@ export const createTerminalSessionsSlice: StateCreator<CairnStore, [], [], Termi
 ) => ({
   terminalSessions: [],
   activeAgentTab: null,
-  openEditorFiles: [],
-  activeEditorFile: null,
+  workbenchTabs: [],
+  activeWorkbenchKey: null,
   activeCodingSessionId: null,
   activeCodingByProject: storage.get<Record<string, string>>(ACTIVE_CODING_BY_PROJECT_KEY) ?? {},
   codingSessionHistory: [],
@@ -925,44 +929,37 @@ export const createTerminalSessionsSlice: StateCreator<CairnStore, [], [], Termi
 
   showInAgentWorkbench(target) {
     if (target.type === "file") {
-      get().openEditorFile(target.path);
+      // A link in the agent pane opens a preview tab: the next one replaces it.
+      get().openWorkbenchItem({ kind: "file", path: target.path }, { preview: true });
       set({ agentWorkbenchTab: "editor" });
     } else {
       set({ agentWorkbenchTab: "diff", agentDiffFocus: { path: target.path, at: Date.now() } });
     }
   },
 
-  openEditorFile(path) {
-    set((s) => ({
-      openEditorFiles: s.openEditorFiles.includes(path)
-        ? s.openEditorFiles
-        : [...s.openEditorFiles, path],
-      activeEditorFile: path,
-    }));
-  },
-
-  closeEditorFile(path) {
+  openWorkbenchItem(item, opts) {
     set((s) => {
-      const idx = s.openEditorFiles.indexOf(path);
-      if (idx === -1) return {};
-      const next = s.openEditorFiles.filter((f) => f !== path);
-      const nextActive =
-        s.activeEditorFile !== path
-          ? s.activeEditorFile
-          : (next[Math.min(idx, next.length - 1)] ?? null);
-      return { openEditorFiles: next, activeEditorFile: nextActive };
+      const next = openTab({ tabs: s.workbenchTabs, activeKey: s.activeWorkbenchKey }, item, opts);
+      return { workbenchTabs: next.tabs, activeWorkbenchKey: next.activeKey };
     });
   },
 
-  setActiveEditorFile(path) {
-    // Legacy: treat as openEditorFile when path given, no-op on null
-    if (path) {
-      set((s) => ({
-        openEditorFiles: s.openEditorFiles.includes(path)
-          ? s.openEditorFiles
-          : [...s.openEditorFiles, path],
-        activeEditorFile: path,
-      }));
-    }
+  keepWorkbenchTab(key) {
+    set((s) => ({ workbenchTabs: keepTab({ tabs: s.workbenchTabs, activeKey: s.activeWorkbenchKey }, key).tabs }));
+  },
+
+  closeWorkbenchTab(key) {
+    set((s) => {
+      const next = closeTab({ tabs: s.workbenchTabs, activeKey: s.activeWorkbenchKey }, key);
+      return { workbenchTabs: next.tabs, activeWorkbenchKey: next.activeKey };
+    });
+  },
+
+  setActiveWorkbenchKey(key) {
+    if (get().workbenchTabs.some((t) => t.key === key)) set({ activeWorkbenchKey: key });
+  },
+
+  openEditorFile(path) {
+    get().openWorkbenchItem({ kind: "file", path });
   },
 });

@@ -62,7 +62,7 @@ export function AgentView() {
     t.sessionType === "coding" && t.role !== "automation-dev" && t.projectId === s.activeProjectId && t.sessionId === s.activeCodingSessionId));
   // The structure panel only has something to show once a file is open; until
   // then the editor's own empty state says what to do.
-  const hasOpenFile = useCairnStore((s) => s.openEditorFiles.length > 0);
+  const hasOpenFile = useCairnStore((s) => s.workbenchTabs.some((t) => t.item.kind === "file"));
   const project = projects.find((p) => p.id === activeProjectId) ?? null;
   const codeDirectory = project?.codeDirectory ?? null;
 

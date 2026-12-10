@@ -151,13 +151,14 @@ describe("file and diff links by surface", () => {
   it("opens the file in the Agent view's editor when shown in a coding session", async () => {
     const { useCairnStore } = await import("@/store");
     const { ConversationSurfaceContext } = await import("./conversation-surface");
-    useCairnStore.setState({ openEditorFiles: [], activeEditorFile: null, agentWorkbenchTab: "git", sessionPresentation: "drawer", activeContextPanel: null });
+    useCairnStore.setState({ workbenchTabs: [], activeWorkbenchKey: null, agentWorkbenchTab: "git", sessionPresentation: "drawer", activeContextPanel: null });
     render(<TooltipProvider><ConversationSurfaceContext.Provider value="agent">
       <ConversationToolCall sessionId="s1" toolCall={call({ name: "read", args: { path: "/repo/src/a.ts" }, output: "x" })} />
     </ConversationSurfaceContext.Provider></TooltipProvider>);
     fireEvent.click(screen.getByText("Open file"));
     const s = useCairnStore.getState();
-    expect(s.activeEditorFile).toBe("/repo/src/a.ts");
+    expect(s.workbenchTabs).toEqual([{ key: "file:/repo/src/a.ts", item: { kind: "file", path: "/repo/src/a.ts" }, preview: true }]);
+    expect(s.activeWorkbenchKey).toBe("file:/repo/src/a.ts");
     expect(s.agentWorkbenchTab).toBe("editor");
     expect(s.sessionPresentation).toBe("drawer");
     expect(s.activeContextPanel).toBeNull();

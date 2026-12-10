@@ -13,7 +13,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { useCairnStore } from "@/store";
-import { useShallow } from "zustand/react/shallow";
+import { activeFilePath } from "@/lib/workbench-tabs";
 import {
   Boxes,
   ChevronRight,
@@ -54,10 +54,13 @@ function baseName(filePath: string): string {
 }
 
 export function ArchitectureSidebar() {
-  const { activeEditorFile, openEditorFiles } = useCairnStore(
-    useShallow((s) => ({ activeEditorFile: s.activeEditorFile, openEditorFiles: s.openEditorFiles })),
-  );
-  const filePath = activeEditorFile ?? openEditorFiles[0] ?? null;
+  // The selected file tab; with a note or task selected, the first open file.
+  const filePath = useCairnStore((s) => {
+    const active = activeFilePath({ tabs: s.workbenchTabs, activeKey: s.activeWorkbenchKey });
+    if (active) return active;
+    const first = s.workbenchTabs.find((t) => t.item.kind === "file")?.item;
+    return first?.kind === "file" ? first.path : null;
+  });
 
   const [collapsed, setCollapsed] = useState(false);
   const [symbols, setSymbols] = useState<CodebaseSymbol[]>([]);

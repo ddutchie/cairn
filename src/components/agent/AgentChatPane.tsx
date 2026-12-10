@@ -37,7 +37,6 @@ import { AgentJobsDock } from "./AgentJobsDock";
 import { AgentGoalChip } from "./AgentGoalChip";
 import type { GoalSummary } from "../../../shared/agent/session-projection";
 import { Tooltip } from "@/components/ui/tooltip";
-import { revealNote } from "@/lib/events";
 import { resolvePromptContext } from "@/lib/context-resolver";
 import { useChatMessageQueue, useQueueDrain, queuedFor, waitForSessionIdle } from "@/hooks/useChatMessageQueue";
 import { getModelInfo, prewarmModelCatalog, subscribeModelCatalog, getModelCatalogVersion, effectiveTemperatureForModel } from "@/lib/models-dev";
@@ -57,6 +56,7 @@ import { useSessionConversation } from "@/hooks/useSessionConversation";
 import { ensureCodingSessionSync } from "./coding-session-sync";
 import { IconButton } from "@/components/ui/icon-button";
 import { ConversationSurfaceContext } from "@/components/conversation/conversation-surface";
+import { openRef } from "@/store/open-ref";
 
 interface AgentChatPaneProps {
   session: TerminalSession;
@@ -79,7 +79,6 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
   const setAgentToolConfirmRequired = useCairnStore((s) => s.setAgentToolConfirmRequired);
   const setSessionTodos             = useCairnStore((s) => s.setSessionTodos);
   const setCodingLive               = useCairnStore((s) => s.setCodingLive);
-  const setView                  = useCairnStore((s) => s.setView);
 
   // Reactive state — only values that actually drive re-renders
   const { agentConfig, aiConfig, projects, activeWorkspaceId, mcpServers, customServices } = useCairnStore(useShallow((s) => ({
@@ -651,7 +650,7 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
         <>
           <SubagentCatalogAction parentSessionId={session.sessionId} />
           {session.mode === "plan" && <span className="flex items-center gap-1 text-2xs font-semibold px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--warning,#f59e0b)_15%,transparent)] text-[var(--warning,#f59e0b)]"><MapIcon size={9} /> PLAN</span>}
-          {session.planNoteId && <Tooltip content="Open plan note" side="left"><button onClick={() => revealNote(setView, session.planNoteId!)} className="flex items-center gap-1 text-2xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] px-1.5 py-0.5 rounded-full border border-[var(--border)] hover:bg-[var(--surface-2)] transition-colors"><FileText size={9} /> PRD</button></Tooltip>}
+          {session.planNoteId && <Tooltip content="Open plan note" side="left"><button onClick={() => openRef({ type: "note", id: session.planNoteId! }, session.role === "automation-dev" ? "chat" : "agent")} className="flex items-center gap-1 text-2xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] px-1.5 py-0.5 rounded-full border border-[var(--border)] hover:bg-[var(--surface-2)] transition-colors"><FileText size={9} /> PRD</button></Tooltip>}
           <IconButton label="Clear conversation" tooltipSide="left" onClick={handleClear} className="size-auto p-1 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]"><Trash2 size={12} /></IconButton>
         </>
       )}

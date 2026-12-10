@@ -4,7 +4,7 @@
  * FileTree — directory listing for the Agent view left pane.
  *
  * Reads the project's code_directory via agent:readDir IPC.
- * Expand/collapse directories on click. File click sets activeEditorFile.
+ * Expand/collapse directories on click. A file click opens a preview tab; a double-click keeps it.
  */
 
 import { useState, useEffect, useCallback, useRef } from "react";
@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useCairnStore } from "@/store";
+import { activeFilePath } from "@/lib/workbench-tabs";
 import { modKey } from "@/components/layout/sidebar-utils";
 import { useShallow } from "zustand/react/shallow";
 import type { Project } from "@/types";
@@ -35,7 +36,8 @@ interface TreeNodeProps {
   entry: DirEntry;
   depth: number;
   activePath: string | null;
-  onFileClick: (path: string) => void;
+  /** A click opens a preview tab; `keep` (double-click, "Open") opens it for keeps. */
+  onFileClick: (path: string, keep?: boolean) => void;
 }
 
 // ── File icon helper ──────────────────────────────────────────────────────────
@@ -147,9 +149,10 @@ function TreeNode({ entry, depth, activePath, onFileClick }: TreeNodeProps) {
   }
 
   return (
-    <EntryContextMenu entry={entry} onOpen={() => onFileClick(entry.path)}>
+    <EntryContextMenu entry={entry} onOpen={() => onFileClick(entry.path, true)}>
     <button
       onClick={() => onFileClick(entry.path)}
+      onDoubleClick={() => onFileClick(entry.path, true)}
       className={cn(
         "flex items-center gap-1.5 w-full px-2 py-0.5 text-sm transition-colors text-left rounded-sm",
         isActive
@@ -172,7 +175,12 @@ interface FileTreeProps {
 }
 
 export function FileTree({ project }: FileTreeProps) {
-  const { activeEditorFile, openEditorFile, updateProject } = useCairnStore(useShallow((s) => ({ activeEditorFile: s.activeEditorFile, openEditorFile: s.openEditorFile, updateProject: s.updateProject })));
+  const { activeEditorFile, openWorkbenchItem, updateProject } = useCairnStore(useShallow((s) => ({
+    activeEditorFile: activeFilePath({ tabs: s.workbenchTabs, activeKey: s.activeWorkbenchKey }),
+    openWorkbenchItem: s.openWorkbenchItem,
+    updateProject: s.updateProject,
+  })));
+  const openFile = (path: string, keep?: boolean) => openWorkbenchItem({ kind: "file", path }, { preview: !keep });
   const [rootEntries, setRootEntries] = useState<DirEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Bumped to force-remount tree nodes (clearing their cached `children`) on
@@ -373,7 +381,7 @@ export function FileTree({ project }: FileTreeProps) {
             {searchResults.map((result) => (
               <button
                 key={result.path}
-                onClick={() => { openEditorFile(result.path); setSearchActive(false); setSearchQuery(""); setSearchResults([]); }}
+                onClick={() => { openFile(result.path, true); setSearchActive(false); setSearchQuery(""); setSearchResults([]); }}
                 className={cn(
                   "flex flex-col w-full px-3 py-1 text-left transition-colors rounded-sm",
                   activeEditorFile === result.path
@@ -399,7 +407,7 @@ export function FileTree({ project }: FileTreeProps) {
                 entry={entry}
                 depth={0}
                 activePath={activeEditorFile}
-                onFileClick={openEditorFile}
+                onFileClick={openFile}
               />
             ))}
             {rootEntries.length === 0 && (

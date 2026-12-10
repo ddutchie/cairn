@@ -10,8 +10,8 @@ import { renderCodeFence } from "@/components/notes/markdown-code-fence";
 import { renderCellWithCheckboxes } from "@/components/notes/note-markdown-components";
 import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
-import { revealNote, revealCard } from "@/lib/events";
-import { isView } from "@/lib/views";
+import { openRef, openRefHint } from "@/store/open-ref";
+import { useConversationSurface } from "./conversation-surface";
 import { splitMarkdownBlocks } from "@/lib/markdown/split-blocks";
 import { safeDecodeURIComponent } from "@/lib/utils";
 import { stripComments } from "../../../shared/notes/comments";
@@ -104,16 +104,14 @@ export function MarkdownContent({ content, isUser }: { content: string; isUser?:
 }
 
 const MarkdownChunk = React.memo(function MarkdownChunk({ content, isUser }: { content: string; isUser?: boolean }) {
-  const { notes, cards, projects, activeProjectId, setView, openEditorFile, activeView, setActivePreviewItem } = useCairnStore(useShallow((s) => ({
+  const { notes, cards, projects, activeProjectId } = useCairnStore(useShallow((s) => ({
     notes: s.notes,
     cards: s.cards,
     projects: s.projects,
     activeProjectId: s.activeProjectId,
-    setView: s.setView,
-    openEditorFile: s.openEditorFile,
-    activeView: s.activeView,
-    setActivePreviewItem: s.setActivePreviewItem,
   })));
+  // Links open by surface: beside an agent session, or (from chat) in the item's own view.
+  const surface = useConversationSurface();
 
   const activeProject = useMemo(() => projects.find((p) => p.id === activeProjectId), [projects, activeProjectId]);
   const cwd = activeProject?.codeDirectory ?? null;
@@ -227,13 +225,8 @@ const MarkdownChunk = React.memo(function MarkdownChunk({ content, isUser }: { c
             return (
               <button
                 type="button"
-                onClick={() => {
-                  if (isView(activeView, "chat")) {
-                    setActivePreviewItem({ type: "note", id: noteId });
-                  } else {
-                    revealNote(setView, noteId, heading);
-                  }
-                }}
+                title={openRefHint({ type: "note" }, surface)}
+                onClick={() => openRef({ type: "note", id: noteId, heading }, surface)}
                 className={linkClass}
               >
                 {children}
@@ -245,13 +238,8 @@ const MarkdownChunk = React.memo(function MarkdownChunk({ content, isUser }: { c
             return (
               <button
                 type="button"
-                onClick={() => {
-                  if (isView(activeView, "chat")) {
-                    setActivePreviewItem({ type: "task", id: cardId });
-                  } else {
-                    revealCard(setView, cardId);
-                  }
-                }}
+                title={openRefHint({ type: "task" }, surface)}
+                onClick={() => openRef({ type: "task", id: cardId }, surface)}
                 className={linkClass}
               >
                 {children}
@@ -264,10 +252,7 @@ const MarkdownChunk = React.memo(function MarkdownChunk({ content, isUser }: { c
             return (
               <button
                 type="button"
-                onClick={() => {
-                  setView("agent");
-                  openEditorFile(absolutePath);
-                }}
+                onClick={() => openRef({ type: "file", path: absolutePath }, surface)}
                 className={linkClass}
               >
                 {children}
