@@ -80,6 +80,7 @@ import {
   snapshotTodayBrief, takeTodayRebuild, TODAY_SYSTEM_PROMPT, todayLookBackFrom, todayPrompt, todayReasoningEffort, todayToolFilter,
 } from "./today";
 import { projectFacts } from "./today-facts";
+import { withoutBoardCards } from "./today-board";
 import { todayBriefTools, type TodayBriefSession } from "./today-tools";
 import { finishBrief, startRefresh } from "../../shared/today/brief-edit";
 import { noteRunActivity } from "./run-activity";
@@ -695,7 +696,8 @@ export async function runAutomation(
     const now = new Date();
     // Marks first: pruning can delete the previous brief's marks file after a long gap.
     const marks = todayPrevious ? readTodayMarks(workspacePath, automation, todayPrevious.date) : null;
-    const settled = readTodayDoneBefore(workspacePath, automation, localDate(now));
+    // Earlier days' ticks, less the cards the board now answers for (a reopened card may come back).
+    const settled = withoutBoardCards(db, automation.workspaceId, readTodayDoneBefore(workspacePath, automation, localDate(now)));
     try {
       pruneTodayFiles(workspacePath, automation, now);
       // A refresh overwrites the day's file: keep the version it replaces for the history.

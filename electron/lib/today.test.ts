@@ -8,7 +8,7 @@ import {
   readTodayDoneBefore, readTodayMarks, readTodaySettings, saveTodayBrief, snapshotTodayBrief, requestTodayRebuild, takeTodayRebuild, todayAllowsTool, todayLookBackFrom, todayPrompt, todayReasoningEffort, todayToolFilter, updateTodayMarks, writeTodaySettings,
 } from "./today";
 import { factsForPrompt, projectFacts } from "./today-facts";
-import { syncTodayTicksToBoard, todayItemCardId } from "./today-board";
+import { syncTodayTicksToBoard, todayItemCardId, withoutBoardCards } from "./today-board";
 import { makeDb, seedProject, seedWorkspace } from "../test-support/db";
 import { createAutomation, createAutomationRun, listAutomations, updateAutomationRun } from "../db/automation-queries";
 import { createCard, createColumn, getCardById } from "../db/board-queries";
@@ -349,6 +349,21 @@ describe("Today ticks on the board", () => {
     expect(syncTodayTicksToBoard(db, "ws1", { "card-k1": false }, moved)).toEqual({ "card-k1": null });
     expect(getCardById(db, "k1")).toMatchObject({ columnId: "c-prog" });
     expect(getCardById(db, "k1")?.completedAt).toBeFalsy();
+  });
+
+  it("puts an unticked card at the end of the column it left", () => {
+    const db = seed();
+    createCard(db, { id: "k3", columnId: "c-prog", projectId: "p1", workspaceId: "ws1", title: "Other", order: 4 });
+    const moved = syncTodayTicksToBoard(db, "ws1", { "card-k1": true }, {}) as Record<string, string>;
+    syncTodayTicksToBoard(db, "ws1", { "card-k1": false }, moved);
+    expect(getCardById(db, "k1")).toMatchObject({ columnId: "c-prog", order: 5 });
+  });
+
+  it("lets the board decide for earlier ticks on cards it can mark done", () => {
+    const db = seed();
+    const settled = new Map([["card-k1", "2026-11-14"], ["card-k2", "2026-11-14"], ["card-gone", "2026-11-14"], ["slack-1", "2026-11-14"]]);
+    // k1's project has a done column, so a reopened k1 may come back; the rest stay held.
+    expect([...withoutBoardCards(db, "ws1", settled).keys()]).toEqual(["card-k2", "card-gone", "slack-1"]);
   });
 
   it("leaves alone a card with no done column, in another workspace, or moved since", () => {
