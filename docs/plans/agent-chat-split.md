@@ -63,6 +63,22 @@ view-independent coding dock (competes with the chat drawer).
 - **Blast radius.** About 24 non-test files read `activeSessionId`, `setActiveSession`, `openSession`,
   `sessionPresentation`, `chatOpen` or `toggleChat`.
 
+## Focus mode (the full-screen conversation stays)
+
+Today "Expand to central view" gives a full-width conversation with `PreviewPane` on the right for
+files, diffs, notes and tasks. That way of working is kept for coding sessions, inside the Agent view:
+
+- A **Focus** toggle in the agent pane's header. Focus hides the file tree and the shell, puts the
+  conversation full width with a readable column (about 720 px), and turns the workbench tabs
+  (Editor, Diff, Git, Architecture, Touched by agent, peek tabs) into a panel on the right.
+- It is the same tab set and the same peek rules, laid out differently, so links behave the same
+  in both layouts: a file opens in Editor, a change in Diff, a note or task in a peek tab.
+- Focus is remembered per window, like the file tree width.
+- The chat drawer keeps its own centred view (`activeView === "chat"`) with `PreviewPane`; nothing
+  changes for chat.
+- Phase 3 builds the tabs host-agnostic so both layouts use one component; the Focus toggle lands
+  in phase 4.
+
 ## Phases
 
 0. **Done.** The Agent view no longer opens the drawer on a project without a codebase
@@ -79,8 +95,8 @@ view-independent coding dock (competes with the chat drawer).
    or split inside `AgentView`, and give `useOpenCairnRef` a surface argument: agent → peek, chat
    drawer → navigate, center → existing preview.
 4. **Pin and cleanup.** Running coding-session pin on other views. Revisit `reconcileNarrowChat`
-   and `chatAutoExpanded`, which assume the drawer can hold either kind. Retire "expand coding
-   session to center" in favour of a focus mode in the Agent view that hides the editor.
+   and `chatAutoExpanded`, which assume the drawer can hold either kind. Replace "expand coding
+   session to center" with the Agent view's Focus toggle (see Focus mode).
 5. **Tests.** Update `SessionPane.component.test.tsx` and the `ui` slice tests; add tests for
    routing by kind and for chip clicks from each surface. No IPC changes, so the mock-parity
    test is unaffected.
@@ -179,5 +195,5 @@ slice) started from `SpawnAgentModal` via `agentClient.spawn`, which already cal
 ## Prototype
 
 Clickable mock in the app's dark theme: https://claude.ai/artifact/8npgopfEoKfMwubngt7hWf
-(peek tabs, chat-only drawer, file tree collapsing when chat opens, the running-session pin on
+(Focus mode, peek tabs, Diff tab, chat-only drawer, file tree collapsing when chat opens, the running-session pin on
 Board, an external CLI agent as a session tab).
