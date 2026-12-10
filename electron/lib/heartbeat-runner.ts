@@ -76,7 +76,7 @@ import { toSlug } from "../host-shared/text-utils";
 import type { SessionProjection } from "../../shared/agent/session-projection";
 import { errMsg } from "../host-shared/errors";
 import {
-  TODAY_RESULT_CHARS, includedProjects, isTodayAutomation, loadLatestTodayBrief, pruneTodayFiles, readTodayMarks, readTodaySettings, saveTodayBrief,
+  TODAY_RESULT_CHARS, includedProjects, isTodayAutomation, loadLatestTodayBrief, pruneTodayFiles, readTodayDoneBefore, readTodayMarks, readTodaySettings, saveTodayBrief,
   snapshotTodayBrief, takeTodayRebuild, TODAY_SYSTEM_PROMPT, todayLookBackFrom, todayPrompt, todayReasoningEffort, todayToolFilter,
 } from "./today";
 import { projectFacts } from "./today-facts";
@@ -695,6 +695,7 @@ export async function runAutomation(
     const now = new Date();
     // Marks first: pruning can delete the previous brief's marks file after a long gap.
     const marks = todayPrevious ? readTodayMarks(workspacePath, automation, todayPrevious.date) : null;
+    const settled = readTodayDoneBefore(workspacePath, automation, localDate(now));
     try {
       pruneTodayFiles(workspacePath, automation, now);
       // A refresh overwrites the day's file: keep the version it replaces for the history.
@@ -702,7 +703,7 @@ export async function runAutomation(
         snapshotTodayBrief(workspacePath, automation, todayPrevious);
       }
     } catch (err) { console.warn("[heartbeat] Today history upkeep failed:", err); }
-    todaySession = { brief: startRefresh(todayPrevious, marks, now), finished: false };
+    todaySession = { brief: startRefresh(todayPrevious, marks, now), finished: false, settled };
     saveToday(todaySession.brief);
     automationTools.push(...todayBriefTools(todaySession, saveToday, true));
   }

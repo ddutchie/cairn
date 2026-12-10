@@ -95,13 +95,23 @@ function withoutIdElsewhere(brief: TodayBrief, keep: keyof Lists, id: string): v
   if (keep !== "events") brief.events = brief.events.filter((x) => x.id !== id);
 }
 
-/** One line per item: what happened to it, so the model can fix a rejected one. */
-export function upsertItems(brief: TodayBrief, items: ReadonlyArray<Record<string, unknown>>, now: Date, people = false): string[] {
+/**
+ * One line per item: what happened to it, so the model can fix a rejected one.
+ * `settled`: ids the user marked done on an earlier day (id → that day). A decision, to-do or draft
+ * with one of them is left out, so ticking an item in Today sticks even when its source still looks open.
+ */
+export function upsertItems(
+  brief: TodayBrief, items: ReadonlyArray<Record<string, unknown>>, now: Date, people = false,
+  settled: ReadonlyMap<string, string> = new Map(),
+): string[] {
   const results = items.map((raw, i) => {
     const lane = typeof raw.lane === "string" ? raw.lane : "";
     const id = typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : "";
     const label = id || `item ${i + 1}`;
     if (!(TODAY_LANES as readonly string[]).includes(lane)) return `${label}: skipped, lane must be one of ${TODAY_LANES.join(", ")}.`;
+    if (settled.has(id) && (lane === "decision" || lane === "todo" || lane === "draft")) {
+      return `${label}: skipped, the user marked it done in Today on ${settled.get(id)}. Leave it out.`;
+    }
     if (!id && lane !== "event") return `${label}: skipped, give it an id built from its source (for example "slack-C123-1712") so a later refresh updates it.`;
     let result: string | null;
     switch (lane as TodayLane) {
@@ -186,10 +196,12 @@ export function finishBrief(brief: TodayBrief, o: Record<string, unknown>, now: 
 }
 
 /** A compact view of the brief for `today_read`: ids and the fields a model needs to decide what to update. */
-export function briefOutline(brief: TodayBrief): Record<string, unknown> {
+export function briefOutline(brief: TodayBrief, settled: ReadonlyMap<string, string> = new Map()): Record<string, unknown> {
   return {
     date: brief.date,
     status: brief.status,
+    // Ticked off by the user on an earlier day: never add these again.
+    ...(settled.size ? { markedDoneByUser: [...settled.keys()] } : {}),
     needYou: brief.needYou.map((n) => ({
       id: n.id, lane: n.kind, question: n.title, priority: n.priority ?? "normal", source: n.source, url: n.url, projectId: n.projectId,
       choices: n.choices.map((c) => c.label + (c.draftId ? ` → ${c.draftId}` : "")),

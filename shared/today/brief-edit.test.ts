@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { emptyBrief, finishBrief, removeItems, startRefresh, upsertItems } from "./brief-edit";
+import { briefOutline, emptyBrief, finishBrief, removeItems, startRefresh, upsertItems } from "./brief-edit";
 import { parseTodayBrief } from "./brief";
 
 const now = new Date(2026, 10, 16, 8, 0);
@@ -189,5 +189,37 @@ describe("upsertItems and the invite", () => {
     const off = emptyBrief(new Date(2026, 10, 18, 8)); upsertItems(off, [ev], new Date(2026, 10, 18, 8), false);
     expect(off.events[0]).not.toHaveProperty("attendees");
     expect(off.events[0]).not.toHaveProperty("seriesId");
+  });
+});
+
+describe("items the user ticked on an earlier day", () => {
+  const day1 = new Date(2026, 10, 16, 7, 0);
+  const day2 = new Date(2026, 10, 17, 7, 0);
+  const settled = new Map([["card-1", "2026-11-16"]]);
+
+  it("aren't added back when their source still looks open", () => {
+    const b = finishBrief((() => {
+      const x = emptyBrief(day1);
+      upsertItems(x, [{ lane: "todo", id: "card-1", question: "Ship the beta" }, { lane: "todo", id: "card-2", question: "Write the notes" }], day1);
+      return x;
+    })(), { headline: "h" }, day1);
+    const next = startRefresh(b, { done: ["card-1"], edits: {} }, day2);
+    expect(upsertItems(next, [
+      { lane: "todo", id: "card-1", question: "Ship the beta" },
+      { lane: "draft", id: "card-1", title: "Beta notes", draft: "Text" },
+      { lane: "todo", id: "card-2", question: "Write the notes" },
+    ], day2, false, settled)).toEqual([
+      "card-1: skipped, the user marked it done in Today on 2026-11-16. Leave it out.",
+      "card-1: skipped, the user marked it done in Today on 2026-11-16. Leave it out.",
+      "card-2: updated.",
+    ]);
+    expect(next.needYou.map((n) => [n.id, n.since])).toEqual([["card-2", b.date]]);
+  });
+
+  it("still get FYI and events, and today_read lists them", () => {
+    const b = emptyBrief(day2);
+    expect(upsertItems(b, [{ lane: "fyi", id: "card-1", title: "Beta shipped" }], day2, false, settled)).toEqual(["card-1: added."]);
+    expect(briefOutline(b, settled).markedDoneByUser).toEqual(["card-1"]);
+    expect(briefOutline(b)).not.toHaveProperty("markedDoneByUser");
   });
 });

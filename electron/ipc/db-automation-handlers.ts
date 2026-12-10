@@ -22,6 +22,7 @@ import {
 } from "../db/automation-queries";
 import { PREP_COMMUNITY_ID } from "../../shared/people/oneonone";
 import { runAutomationNow, resolveAutomationApproval, listPendingAutomationApprovals } from "../lib/heartbeat-runner";
+import { syncTodayTicksToBoard } from "../lib/today-board";
 import { checkRequirements, getExternalToolDefs, listScopedConnectors } from "../lib/external-tools";
 import { channelFor, channelLabel, sendCandidates } from "../../shared/today/route";
 import { parseSchedule, computeNextRun } from "../lib/automation-schedule";
@@ -151,8 +152,17 @@ export function registerAutomationHandlers(ctx: DbContext): void {
     if (!a) throw new Error("Turn Today on first.");
     return a;
   };
-  registerContractHandle("today:mark", (_e, { workspaceId, date, done, edits }) => handle(() =>
-    updateTodayMarks(ctx.workspacePath, todayRow(workspaceId), date, { done, edits })));
+  registerContractHandle("today:mark", (_e, { workspaceId, date, done, edits }) => handle(() => {
+    const a = todayRow(workspaceId);
+    // Saved first: this also checks the date before anything on the board changes.
+    const marks = updateTodayMarks(ctx.workspacePath, a, date, { done, edits });
+    // A ticked board card is completed on the board too, so tomorrow's run doesn't bring it back.
+    const moved = done ? syncTodayTicksToBoard(ctx.db, workspaceId, done, marks.moved ?? {}) : {};
+    if (Object.keys(moved).length === 0) return marks;
+    // The board changed: windows reload it (only db:* channels broadcast on their own).
+    broadcastEvent("db:changed", null);
+    return updateTodayMarks(ctx.workspacePath, a, date, { moved });
+  }));
   registerContractHandle("today:history", (_e, { workspaceId }) => handle(() => {
     const a = findTodayAutomation(ctx.db, workspaceId);
     return a ? listTodayHistory(ctx.workspacePath, a) : [];

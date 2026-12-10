@@ -5,12 +5,13 @@ import { describe, it, expect } from "vitest";
 import { localDate } from "../../shared/today/brief";
 import {
   enableToday, findTodayAutomation, getTodayState, includedProjects, listTodayHistory, loadTodaySnapshot, pruneTodayFiles,
-  readTodayMarks, readTodaySettings, saveTodayBrief, snapshotTodayBrief, requestTodayRebuild, takeTodayRebuild, todayAllowsTool, todayLookBackFrom, todayPrompt, todayReasoningEffort, todayToolFilter, updateTodayMarks, writeTodaySettings,
+  readTodayDoneBefore, readTodayMarks, readTodaySettings, saveTodayBrief, snapshotTodayBrief, requestTodayRebuild, takeTodayRebuild, todayAllowsTool, todayLookBackFrom, todayPrompt, todayReasoningEffort, todayToolFilter, updateTodayMarks, writeTodaySettings,
 } from "./today";
 import { factsForPrompt, projectFacts } from "./today-facts";
+import { syncTodayTicksToBoard, todayItemCardId } from "./today-board";
 import { makeDb, seedProject, seedWorkspace } from "../test-support/db";
 import { createAutomation, createAutomationRun, listAutomations, updateAutomationRun } from "../db/automation-queries";
-import { createCard, createColumn } from "../db/board-queries";
+import { createCard, createColumn, getCardById } from "../db/board-queries";
 import { TODAY_COMMUNITY_ID } from "../../shared/today/brief";
 import { addAttendee, createMeeting, createPerson } from "../db/people-queries";
 import { PREP_COMMUNITY_ID } from "../../shared/people/oneonone";
@@ -107,6 +108,18 @@ describe("workspace Today", () => {
     expect(updateTodayMarks(dir, a, "2026-11-16", { done: { n2: false }, edits: { d1: null } })).toEqual({ done: ["n1"], edits: {} });
     expect(readTodayMarks(dir, a, "2026-11-17")).toEqual({ done: [], edits: {} });
     expect(() => updateTodayMarks(dir, a, "../x", {})).toThrow();
+  });
+
+  it("remembers what was ticked on earlier days, and where Today moved a card from", () => {
+    const db = seed();
+    const dir = tmp();
+    const a = enableToday(db, { workspaceId: "ws1", time: "07:00", weekdaysOnly: true });
+    updateTodayMarks(dir, a, "2026-11-14", { done: { n1: true, n2: true } });
+    updateTodayMarks(dir, a, "2026-11-16", { done: { n2: true, n3: true }, moved: { n3: "c-prog" } });
+    updateTodayMarks(dir, a, "2026-11-17", { done: { n4: true } });
+    expect([...readTodayDoneBefore(dir, a, "2026-11-17")]).toEqual([["n1", "2026-11-14"], ["n2", "2026-11-16"], ["n3", "2026-11-16"]]);
+    expect(readTodayMarks(dir, a, "2026-11-16")).toEqual({ done: ["n2", "n3"], edits: {}, moved: { n3: "c-prog" } });
+    expect(updateTodayMarks(dir, a, "2026-11-16", { moved: { n3: null } })).toEqual({ done: ["n2", "n3"], edits: {} });
   });
 
   it("lists days and the versions refreshes replaced, and prunes old files", () => {
@@ -302,5 +315,50 @@ describe("Today and the People preview", () => {
     const prep = ensurePrepAutomation(db, "ws1");
     expect(prep.communityId).toBe(PREP_COMMUNITY_ID);
     expect(findTodayAutomation(db, "ws1")?.communityId).toBe(TODAY_COMMUNITY_ID);
+  });
+});
+
+describe("Today ticks on the board", () => {
+  const seed = () => {
+    const db = makeDb();
+    seedWorkspace(db);
+    seedProject(db, "ws1", "p1", "Alpha");
+    seedProject(db, "ws1", "p2", "Beta");
+    createColumn(db, { id: "c-prog", projectId: "p1", workspaceId: "ws1", name: "Doing", type: "in_progress" });
+    createColumn(db, { id: "c-done", projectId: "p1", workspaceId: "ws1", name: "Done", type: "done" });
+    createColumn(db, { id: "c-b", projectId: "p2", workspaceId: "ws1", name: "Todo", type: "todo" });
+    createCard(db, { id: "k1", columnId: "c-prog", projectId: "p1", workspaceId: "ws1", title: "Late", dueDate: "2026-11-10" });
+    createCard(db, { id: "k2", columnId: "c-b", projectId: "p2", workspaceId: "ws1", title: "No done column", dueDate: "2026-11-10" });
+    return db;
+  };
+
+  it("reads the card from a card item's id", () => {
+    expect(todayItemCardId("card-k1")).toBe("k1");
+    expect(todayItemCardId("slack-C1-1712")).toBeNull();
+  });
+
+  it("completes a ticked card, and an untick puts it back", () => {
+    const db = seed();
+    const moved = syncTodayTicksToBoard(db, "ws1", { "card-k1": true, "slack-1": true }, {}) as Record<string, string>;
+    expect(moved).toEqual({ "card-k1": "c-prog" });
+    expect(getCardById(db, "k1")).toMatchObject({ columnId: "c-done" });
+    expect(getCardById(db, "k1")?.completedAt).toBeTruthy();
+    // The next brief's facts no longer list it as overdue.
+    expect(projectFacts(db, "ws1", [{ id: "p1", name: "Alpha" }], new Date(2026, 10, 16))[0].overdue).toEqual([]);
+
+    expect(syncTodayTicksToBoard(db, "ws1", { "card-k1": false }, moved)).toEqual({ "card-k1": null });
+    expect(getCardById(db, "k1")).toMatchObject({ columnId: "c-prog" });
+    expect(getCardById(db, "k1")?.completedAt).toBeFalsy();
+  });
+
+  it("leaves alone a card with no done column, in another workspace, or moved since", () => {
+    const db = seed();
+    expect(syncTodayTicksToBoard(db, "ws1", { "card-k2": true }, {})).toEqual({});
+    expect(getCardById(db, "k2")).toMatchObject({ columnId: "c-b" });
+    expect(syncTodayTicksToBoard(db, "ws2", { "card-k1": true }, {})).toEqual({});
+    expect(getCardById(db, "k1")).toMatchObject({ columnId: "c-prog" });
+    // Unticking a card the user moved back by hand leaves it where they put it.
+    expect(syncTodayTicksToBoard(db, "ws1", { "card-k1": false }, { "card-k1": "c-done" })).toEqual({ "card-k1": null });
+    expect(getCardById(db, "k1")).toMatchObject({ columnId: "c-prog" });
   });
 });
