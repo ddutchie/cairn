@@ -5,7 +5,7 @@
  * and external CLI agents (pty), each a tab. Moved here from the chat drawer,
  * which now only shows chat.
  *
- * Which tab shows is `activeSessionId`: an external agent's id shows its
+ * Which tab shows is `activeAgentTab`: an external agent's id shows its
  * terminal; anything else shows the project's coding session
  * (`activeCodingSessionId`) or the empty state.
  */
@@ -43,21 +43,21 @@ const CODING_PANEL_ID = "agent-host-panel-coding";
 export function AgentSessionHost({ visible }: { visible: boolean }) {
   const {
     terminalSessions,
-    activeSessionId,
+    activeAgentTab,
     activeCodingSessionId,
     activeProjectId,
     projects,
     poppedOutSessionId,
-    setActiveSession,
+    setActiveAgentTab,
     removeTerminalSession,
   } = useCairnStore(useShallow((s) => ({
     terminalSessions: s.terminalSessions,
-    activeSessionId: s.activeSessionId,
+    activeAgentTab: s.activeAgentTab,
     activeCodingSessionId: s.activeCodingSessionId,
     activeProjectId: s.activeProjectId,
     projects: s.projects,
     poppedOutSessionId: s.poppedOutSessionId,
-    setActiveSession: s.setActiveSession,
+    setActiveAgentTab: s.setActiveAgentTab,
     removeTerminalSession: s.removeTerminalSession,
   })));
   const { handleNewSession } = useAgentSessionActions();
@@ -70,7 +70,7 @@ export function AgentSessionHost({ visible }: { visible: boolean }) {
   // receiving output) but is not shown here.
   const persistentSession = terminalSessions.find((t) =>
     t.sessionId === activeCodingSessionId && t.sessionType === "coding" && t.role !== "automation-dev" && t.projectId === activeProjectId);
-  const ptyActive = ptySessions.some((t) => t.sessionId === activeSessionId);
+  const ptyActive = ptySessions.some((t) => t.sessionId === activeAgentTab);
   const codingTabActive = !ptyActive;
 
   // Each coding session keeps its own pane once shown, hidden when another is
@@ -101,7 +101,7 @@ export function AgentSessionHost({ visible }: { visible: boolean }) {
     <div className="flex flex-col flex-1 min-h-0 min-w-0 overflow-hidden bg-[var(--surface)]" data-testid="agent-session-host">
       <div className="flex items-center h-11 px-1.5 gap-1.5 border-b border-[var(--border)] flex-shrink-0 min-w-0 relative z-20">
         <div className="flex-1 min-w-0 max-w-[220px] overflow-visible">
-          <SessionBrowser activeSessionId={activeSessionId} variant="dropdown" kinds={["coding"]} />
+          <SessionBrowser variant="dropdown" kinds={["coding"]} />
         </div>
         <div
           role="tablist"
@@ -116,7 +116,7 @@ export function AgentSessionHost({ visible }: { visible: boolean }) {
               id={CODING_TAB_ID}
               aria-selected={codingTabActive}
               aria-controls={CODING_PANEL_ID}
-              onClick={() => setActiveSession(activeCodingSessionId && persistentSession ? activeCodingSessionId : "agent")}
+              onClick={() => setActiveAgentTab(null)}
               className={cn(
                 "flex items-center gap-1.5 px-2 h-7 rounded-md text-xs max-w-[160px] transition-colors",
                 codingTabActive
@@ -132,8 +132,8 @@ export function AgentSessionHost({ visible }: { visible: boolean }) {
             <TerminalTab
               key={session.sessionId}
               session={session}
-              isActive={session.sessionId === activeSessionId}
-              onActivate={() => setActiveSession(session.sessionId)}
+              isActive={session.sessionId === activeAgentTab}
+              onActivate={() => setActiveAgentTab(session.sessionId)}
               onClose={(e) => handleCloseTerminal(session.sessionId, e)}
             />
           ))}
@@ -208,7 +208,7 @@ export function AgentSessionHost({ visible }: { visible: boolean }) {
         {ptySessions.map((session) => {
           const tabId = `tab-${sanitizeAriaId(session.sessionId)}`;
           const panelId = `panel-${sanitizeAriaId(session.sessionId)}`;
-          const isActive = session.sessionId === activeSessionId;
+          const isActive = session.sessionId === activeAgentTab;
           return (
             <div
               key={session.sessionId}

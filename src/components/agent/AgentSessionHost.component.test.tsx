@@ -68,7 +68,7 @@ function setSessions(sessions: TerminalSession[], activeId: string) {
       activeWorkspaceId: "w1",
       activeProjectId: "p1",
       terminalSessions: sessions,
-      activeSessionId: activeId,
+      activeAgentTab: null,
       activeCodingSessionId: activeId,
       chatOpen: false,
       chatPoppedOut: false,
@@ -110,7 +110,7 @@ describe("AgentSessionHost coding panes", () => {
 
 describe("AgentSessionHost selection", () => {
   it("shows only the active project's session, and the empty state otherwise", () => {
-    act(() => { useCairnStore.setState({ terminalSessions: [session({ sessionId: "other", projectId: "p2" })], activeCodingSessionId: "other", activeSessionId: "other" }); });
+    act(() => { useCairnStore.setState({ terminalSessions: [session({ sessionId: "other", projectId: "p2" })], activeCodingSessionId: "other" }); });
     render(<TooltipProvider><AgentSessionHost visible /></TooltipProvider>);
     expect(screen.queryByTestId("pane-other")).toBeNull();
     expect(screen.getByTestId("agent-empty")).toBeInTheDocument();

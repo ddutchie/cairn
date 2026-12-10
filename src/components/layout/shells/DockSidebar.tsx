@@ -36,7 +36,6 @@ export function DockSidebar() {
     toggleSidebar,
     activeWorkspaceId,
     activeProjectId,
-    activeSessionId,
     activeView,
     workspaces,
     projects: allProjects,
@@ -64,7 +63,6 @@ export function DockSidebar() {
       toggleSidebar: s.toggleSidebar,
       activeWorkspaceId: s.activeWorkspaceId,
       activeProjectId: s.activeProjectId,
-      activeSessionId: s.activeSessionId,
       activeView: s.activeView,
       workspaces: s.workspaces,
       projects: s.projects,
@@ -411,7 +409,7 @@ export function DockSidebar() {
                     >
                       <div className="overflow-hidden">
                         <div className="pt-1 px-1">
-                          <SessionBrowser projectId={activeProjectId} variant="project" activeSessionId={activeSessionId} inline />
+                          <SessionBrowser projectId={activeProjectId} variant="project" inline />
                         </div>
                       </div>
                     </div>

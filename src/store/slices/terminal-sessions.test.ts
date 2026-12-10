@@ -27,20 +27,17 @@ describe("createTerminalSessionsSlice — openSession", () => {
     get().openSession("thread-1", "chat", "center");
 
     expect(get().activeChatThreadId).toBe("thread-1");
-    expect(get().activeSessionId).toBe("chat");
     expect(get().sessionPresentation).toBe("center");
   });
 
-  it("selects Coding and Terminal sessions without rewriting their ids", () => {
+  it("shows a Terminal session as an Agent view tab, and a Coding session on the coding tab", () => {
     const { get } = setup();
 
-    get().openSession("coding-1", "coding");
-    expect(get().activeSessionId).toBe("coding-1");
-    expect(get().sessionPresentation).toBe("drawer");
+    get().openSession("pty-1", "terminal");
+    expect(get().activeAgentTab).toBe("pty-1");
 
-    get().openSession("pty-1", "terminal", "workbench");
-    expect(get().activeSessionId).toBe("pty-1");
-    expect(get().sessionPresentation).toBe("workbench");
+    get().openSession("coding-1", "coding");
+    expect(get().activeAgentTab).toBeNull();
   });
 
   it("keeps one mounted session when two resume requests finish for the same ID", () => {
@@ -60,12 +57,10 @@ describe("createTerminalSessionsSlice — openSession", () => {
       messages: [{ id: "message", role: "assistant", content: "Live reply", timestamp: "2026-11-30T00:00:01Z" }],
     };
     get().addTerminalSession(session);
-    get().setActiveSession("chat");
     get().addTerminalSession({ ...session, messages: [] });
 
     expect(get().terminalSessions).toEqual([session]);
     expect(get().terminalSessions[0]).toBe(session);
-    expect(get().activeSessionId).toBe(session.sessionId);
   });
 
   it("restores child approval nonces and continues a normalized child transcript", () => {

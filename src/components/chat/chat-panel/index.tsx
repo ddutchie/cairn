@@ -500,7 +500,8 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
     return withLiveTurn(settled, liveMessage);
   }, [conversationMessages, timelineRange, liveMessage]);
 
-  const isChatActive = useCairnStore((s) => s.activeSessionId === "chat");
+  // The chat is active whenever its surface shows: the drawer, or the centred chat view.
+  const isChatActive = useCairnStore((s) => s.chatOpen || s.activeView === "chat");
 
   // Scroll to the bottom when messages/loading change, and whenever the
   // ask_questions form appears — otherwise it can land out of view if the user

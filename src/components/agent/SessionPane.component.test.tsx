@@ -27,7 +27,6 @@ beforeEach(() => {
       activeWorkspaceId: null,
       activeProjectId: null,
       terminalSessions: [{ sessionId: "sess-a", sessionType: "coding", projectId: "p1" } as never],
-      activeSessionId: "sess-a",
       activeCodingSessionId: "sess-a",
       chatPoppedOut: false,
       poppedOutSessionId: null,

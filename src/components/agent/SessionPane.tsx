@@ -38,7 +38,6 @@ interface SessionPaneProps {
 
 export function SessionPane({ isRightPanel = false, chatPrefill = null, onPrefillConsumed }: SessionPaneProps = {}) {
   const {
-    activeSessionId,
     openSession,
     activeProjectId,
     toggleChat,
@@ -49,7 +48,6 @@ export function SessionPane({ isRightPanel = false, chatPrefill = null, onPrefil
     setView,
     lastContentView,
   } = useCairnStore(useShallow((s) => ({
-    activeSessionId: s.activeSessionId,
     openSession: s.openSession,
     activeProjectId: s.activeProjectId,
     toggleChat: s.toggleChat,
@@ -111,7 +109,7 @@ export function SessionPane({ isRightPanel = false, chatPrefill = null, onPrefil
 
   // Collapse to hamburger when the panel is narrow (<360) — a scrollWidth
   // check flickers when we hide content, so use a width threshold.
-  useResizeObserver(headerRef, (el) => setHeaderOverflows(el.clientWidth < 360), [activeSessionId]);
+  useResizeObserver(headerRef, (el) => setHeaderOverflows(el.clientWidth < 360), [chatOpen]);
 
   // ── Pop-out session ─────────────────────────────────────────────────────────────
   const handlePopOut = useCallback(() => { void popOutSession("chat"); }, []);
@@ -158,7 +156,7 @@ export function SessionPane({ isRightPanel = false, chatPrefill = null, onPrefil
       <div ref={headerRef} className="flex items-center h-11 px-1.5 gap-1.5 border-b border-[var(--border)] overflow-visible relative z-20 flex-shrink-0 bg-[var(--surface)] shadow-[inset_0_1px_0_color-mix(in_srgb,white_4%,transparent)] min-w-0 flex-nowrap">
         {/* Session switcher — flexes so + never gets pushed off (outer must be overflow-visible so dropdown isn't clipped) */}
         <div className="flex-1 min-w-0 max-w-[220px] overflow-visible">
-          <SessionBrowser activeSessionId={activeSessionId} variant="dropdown" kinds={["chat"]} />
+          <SessionBrowser variant="dropdown" kinds={["chat"]} />
         </div>
         {/* New chat thread / agent session menu */}
         <div className="flex-shrink-0 ml-auto">

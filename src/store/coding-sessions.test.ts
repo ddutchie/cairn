@@ -30,7 +30,7 @@ beforeEach(() => {
     activeWorkspaceId: "w1",
     activeProjectId: "p1",
     terminalSessions: [],
-    activeSessionId: null,
+    activeAgentTab: null,
     activeCodingSessionId: null,
     activeCodingByProject: {},
     codingSessionHistory: [],
@@ -49,7 +49,7 @@ describe("openCodingSession", () => {
     expect(s().activeProjectId).toBe("p2");
     expect(s().terminalSessions.map((t) => t.sessionId)).toEqual(["s2"]);
     expect(s().activeCodingSessionId).toBe("s2");
-    expect(s().activeSessionId).toBe("s2");
+    expect(s().activeAgentTab).toBeNull();
     expect(s().activeCodingByProject).toEqual({ p2: "s2" });
     expect(s().sessionLoad).toEqual({ status: "ready", sessionId: "s2" });
   });
@@ -93,7 +93,7 @@ describe("openCodingSession", () => {
     await openCodingSession("s1");
     expect(s().activeView).toBe("agent");
     expect(s().chatOpen).toBe(false);
-    expect(s().activeSessionId).toBe("s1");
+    expect(s().activeAgentTab).toBeNull();
   });
 });
 
@@ -105,13 +105,11 @@ describe("restoreCodingForProject", () => {
         makeCodingTerminalSession({ sessionId: "b1", projectId: "p2" }),
       ],
       activeCodingSessionId: "a1",
-      activeSessionId: "a1",
       activeCodingByProject: { p1: "a1", p2: "b1" },
       activeProjectId: "p2",
     });
     await restoreCodingForProject("p2");
     expect(s().activeCodingSessionId).toBe("b1");
-    expect(s().activeSessionId).toBe("b1");
   });
 
   it("loads the project's newest session (never an automation one) when it has none remembered", async () => {
@@ -130,12 +128,10 @@ describe("restoreCodingForProject", () => {
     useCairnStore.setState({
       terminalSessions: [makeCodingTerminalSession({ sessionId: "a1", projectId: "p1" })],
       activeCodingSessionId: "a1",
-      activeSessionId: "a1",
       activeProjectId: "p2",
     });
     await restoreCodingForProject("p2");
     expect(s().activeCodingSessionId).toBeNull();
-    expect(s().activeSessionId).toBe("agent");
   });
 
   it("does not override the session an open is switching to", async () => {

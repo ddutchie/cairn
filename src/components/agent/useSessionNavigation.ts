@@ -48,7 +48,7 @@ export function useSessionNavigation() {
     }
     if (target.kind === "terminal") {
       // External agents' terminals are tabs in the Agent view.
-      useCairnStore.getState().setActiveSession(target.sourceId);
+      useCairnStore.getState().setActiveAgentTab(target.sourceId);
       useCairnStore.getState().setView("agent");
     } else {
       selectSession(target.sourceId, target.kind, presentation);

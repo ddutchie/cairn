@@ -68,7 +68,7 @@ function setStore(agents: CodingAgent[]) {
       agentConfig: { model: "gpt-5.6-luna" } as never,
       fetchAgents: (async () => undefined) as never,
       addTerminalSession: vi.fn() as never,
-      setActiveSession: vi.fn() as never,
+      setActiveAgentTab: vi.fn() as never,
       setActiveCodingSession: vi.fn() as never,
       fetchCodingSessionHistory: (async () => undefined) as never,
       setView: vi.fn() as never,

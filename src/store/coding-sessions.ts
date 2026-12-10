@@ -77,8 +77,6 @@ export async function loadCodingSession(summary: CodingSessionSummary): Promise<
     }
   } catch { /* an unreadable log opens as an empty session */ }
   void sessionClient.restoreContext(summary.id).catch(() => {});
-  // addTerminalSession also selects the tab; keep whatever was selected (the caller decides).
-  const selected = store().activeSessionId;
   store().addTerminalSession({
     sessionId: summary.id, taskId: summary.taskId ?? summary.id,
     taskTitle: summary.taskTitle, agentId: "cairn-agent", agentName: "Cairn Agent",
@@ -89,7 +87,6 @@ export async function loadCodingSession(summary: CodingSessionSummary): Promise<
     lastUsage,
     ...(roleOf(summary) ? { role: roleOf(summary) } : {}),
   });
-  if (store().activeSessionId !== selected) store().setActiveSession(selected);
 }
 
 export interface OpenCodingSessionOptions {
@@ -152,8 +149,8 @@ export async function openCodingSession(sessionId: string, opts: OpenCodingSessi
 function showCodingSession(sessionId: string, projectId: string | undefined): void {
   const s = store();
   s.setActiveCodingSession(sessionId, projectId);
-  // The Agent view's tab strip shows the coding session (not an external agent's tab).
-  s.setActiveSession(sessionId);
+  // The Agent view shows its coding tab (not an external agent's terminal).
+  s.setActiveAgentTab(null);
   if (s.activeView !== "agent") s.setView("agent");
 }
 
@@ -185,12 +182,8 @@ export async function restoreCodingForProject(projectId: string | null): Promise
   const summary = history.find((h) => h.id === remembered) ?? history[0];
   if (!summary) {
     // The project has no sessions: don't keep showing another project's one.
-    if (current && current.projectId !== projectId) {
-      const showingCoding = store().activeSessionId === current.sessionId;
-      store().setActiveCodingSession(null);
-      // Keep the drawer on the Agent tab, which now shows the empty state.
-      if (showingCoding) store().setActiveSession("agent");
-    }
+    // (The Agent view's coding tab then shows the empty state.)
+    if (current && current.projectId !== projectId) store().setActiveCodingSession(null);
     return;
   }
   await loadCodingSession(summary);
@@ -198,11 +191,7 @@ export async function restoreCodingForProject(projectId: string | null): Promise
   selectRestored(summary.id, projectId);
 }
 
-/** Make a restored session its project's selection; if the drawer was on the
- *  previous coding session's tab (or on nothing yet), show the restored one there. */
+/** Make a restored session its project's selection (the Agent view's coding tab shows it). */
 function selectRestored(sessionId: string, projectId: string): void {
-  const s = store();
-  const showingCoding = s.activeSessionId === null || (s.activeSessionId !== null && s.activeSessionId === s.activeCodingSessionId);
-  s.setActiveCodingSession(sessionId, projectId);
-  if (showingCoding) s.setActiveSession(sessionId);
+  store().setActiveCodingSession(sessionId, projectId);
 }

@@ -88,7 +88,10 @@ const IDLE_CODING_LIVE: CodingLiveState = { running: false, retry: null, compact
 
 export interface TerminalSessionsSlice {
   terminalSessions: TerminalSession[];
-  activeSessionId: string | null;
+  /** The Agent view's selected tab: `null` is the project's coding session,
+   *  otherwise an external agent's terminal (pty) session id. Chat selection is
+   *  `activeChatThreadId`, never this. */
+  activeAgentTab: string | null;
   /** Ordered list of open file paths in the editor tab strip. */
   openEditorFiles: string[];
   /** Currently active tab — always an element of openEditorFiles, or null. */
@@ -96,7 +99,8 @@ export interface TerminalSessionsSlice {
 
   addTerminalSession: (session: TerminalSession) => void;
   removeTerminalSession: (sessionId: string) => void;
-  setActiveSession: (sessionId: string | null) => void;
+  /** Select an Agent-view tab: `null` for the coding session, or a pty session id. */
+  setActiveAgentTab: (tab: string | null) => void;
   /** Select one browser session and its presentation as a single intent. */
   openSession: (sessionId: string, kind: SessionKind, presentation?: SessionPresentation) => void;
   sessionLoad: SessionLoadState;
@@ -243,7 +247,7 @@ export const createTerminalSessionsSlice: StateCreator<CairnStore, [], [], Termi
   get
 ) => ({
   terminalSessions: [],
-  activeSessionId: null,
+  activeAgentTab: null,
   openEditorFiles: [],
   activeEditorFile: null,
   activeCodingSessionId: null,
@@ -257,48 +261,40 @@ export const createTerminalSessionsSlice: StateCreator<CairnStore, [], [], Termi
   sessionLoad: { status: "idle" },
 
   addTerminalSession(session) {
-    set((s) => {
-      // Startup restore and an explicit resume can finish for the same session.
-      // Keep the mounted session and any turn state it has collected.
-      if (s.terminalSessions.some((entry) => entry.sessionId === session.sessionId)) {
-        return s.activeSessionId === session.sessionId ? s : { activeSessionId: session.sessionId };
-      }
-      return {
-        terminalSessions: [...s.terminalSessions, session],
-        activeSessionId: session.sessionId,
-      };
-    });
+    // Startup restore and an explicit resume can finish for the same session:
+    // keep the mounted one and any turn state it has collected. Adding does not
+    // select; callers choose what to show (openCodingSession, the spawn dialog).
+    set((s) => (s.terminalSessions.some((entry) => entry.sessionId === session.sessionId)
+      ? s
+      : { terminalSessions: [...s.terminalSessions, session] }));
   },
 
   removeTerminalSession(sessionId) {
     forgetSessionPrompts(sessionId);
     set((s) => {
       const remaining = s.terminalSessions.filter((t) => t.sessionId !== sessionId);
-      const nextActive =
-        s.activeSessionId === sessionId
-          ? (remaining[remaining.length - 1]?.sessionId ?? null)
-          : s.activeSessionId;
+      const nextActive = s.activeAgentTab === sessionId ? null : s.activeAgentTab;
       const { [sessionId]: _dropped, ...codingLive } = s.codingLive;
       return {
-        terminalSessions: remaining, activeSessionId: nextActive, codingLive,
+        terminalSessions: remaining, activeAgentTab: nextActive, codingLive,
         activeCodingSessionId: s.activeCodingSessionId === sessionId ? null : s.activeCodingSessionId,
         activeCodingByProject: forgetCodingSelection(s.activeCodingByProject, sessionId),
       };
     });
   },
 
-  setActiveSession(sessionId) {
-    set({ activeSessionId: sessionId });
+  setActiveAgentTab(tab) {
+    set({ activeAgentTab: tab });
   },
 
   openSession(sessionId, kind, presentation = "drawer") {
     if (kind === "chat") {
       get().setActiveChatThreadId(sessionId);
-      get().setActiveSession("chat");
+      get().setSessionPresentation(presentation);
     } else {
-      get().setActiveSession(sessionId);
+      // Coding sessions and external agents are Agent-view tabs.
+      get().setActiveAgentTab(kind === "terminal" ? sessionId : null);
     }
-    get().setSessionPresentation(presentation);
   },
 
   setSessionLoad(state) {

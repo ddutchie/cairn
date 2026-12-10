@@ -37,7 +37,7 @@ interface SpawnAgentModalProps {
 export function SpawnAgentModal({ card, open, onClose }: SpawnAgentModalProps) {
   const {
     agents, fetchAgents, activeProjectId, projects,
-    addTerminalSession, setActiveSession, setView, updateProject, agentConfig,
+    addTerminalSession, setActiveAgentTab, setView, updateProject, agentConfig,
     fetchCodingSessionHistoryForProjects,
   } = useCairnStore(useShallow((s) => ({
     agents:                  s.agents,
@@ -45,7 +45,7 @@ export function SpawnAgentModal({ card, open, onClose }: SpawnAgentModalProps) {
     activeProjectId:         s.activeProjectId,
     projects:                s.projects,
     addTerminalSession:      s.addTerminalSession,
-    setActiveSession:        s.setActiveSession,
+    setActiveAgentTab:       s.setActiveAgentTab,
     setView:                 s.setView,
     updateProject:           s.updateProject,
     agentConfig:             s.agentConfig,
@@ -179,7 +179,7 @@ export function SpawnAgentModal({ card, open, onClose }: SpawnAgentModalProps) {
           spawnedAt:   new Date().toISOString(),
           sessionType: "pty",
         });
-        setActiveSession(ptySessionId);
+        setActiveAgentTab(ptySessionId);
         setView("agent");
         onClose();
       }

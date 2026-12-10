@@ -25,7 +25,6 @@ function readGrouping(): boolean {
 }
 
 interface SessionBrowserProps {
-  activeSessionId: string | null;
   projectId?: string;
   variant?: "dropdown" | "preview" | "project";
   limit?: number;
@@ -41,13 +40,14 @@ function matchesQuery(session: SessionSummary, query: string): boolean {
   return value.includes(query.toLowerCase());
 }
 
-export function SessionBrowser({ activeSessionId, projectId, variant = "dropdown", limit = 5, inline = false, kinds }: SessionBrowserProps) {
+export function SessionBrowser({ projectId, variant = "dropdown", limit = 5, inline = false, kinds }: SessionBrowserProps) {
   const kindsKey = kinds?.join(",") ?? "";
   const keepKind = (session: SessionSummary) => !kindsKey || kindsKey.split(",").includes(session.kind);
   const {
     chatThreads,
     chatMessages,
     activeChatThreadId,
+    activeAgentTab,
     activeProjectId,
     activeWorkspaceId,
     projects,
@@ -65,6 +65,7 @@ export function SessionBrowser({ activeSessionId, projectId, variant = "dropdown
     chatThreads: s.chatThreads,
     chatMessages: s.chatMessages,
     activeChatThreadId: s.activeChatThreadId,
+    activeAgentTab: s.activeAgentTab,
     activeProjectId: s.activeProjectId,
     activeWorkspaceId: s.activeWorkspaceId,
     projects: s.projects,
@@ -169,13 +170,13 @@ export function SessionBrowser({ activeSessionId, projectId, variant = "dropdown
   const chatSurfaceActive = chatSurfaceVisible;
   // Coding sessions show in the Agent view, on its coding tab (not an external agent's tab).
   const codingSurfaceActive = isView(activeView, "agent")
-    && !terminalSessions.some((t) => t.sessionType === "pty" && t.sessionId === activeSessionId);
+    && !terminalSessions.some((t) => t.sessionType === "pty" && t.sessionId === activeAgentTab);
   const active = sessions.find((session) =>
     session.kind === "chat"
       ? chatSurfaceActive && session.sourceId === activeChatThreadId
       : session.kind === "coding"
         ? codingSurfaceActive && session.sourceId === activeCodingSessionId
-        : session.sourceId === activeSessionId,
+        : isView(activeView, "agent") && session.sourceId === activeAgentTab,
   );
 
   // A session is genuinely running only if its loop is in the live set. The
