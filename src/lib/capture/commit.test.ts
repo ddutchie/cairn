@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { commitCapture, describeCommit, undoCapture, type CaptureStore } from "./commit";
+import { applyCaptureEdits, commitCapture, describeCommit, undoCapture, type CaptureStore } from "./commit";
 import type { CaptureProposal } from "../../../shared/capture/types";
 import type { BoardColumn, Note, Tag, TaskCard } from "@/types";
 
@@ -93,5 +93,44 @@ describe("undoCapture / describeCommit", () => {
     expect(describeCommit({ noteId: "n", cardIds: ["a", "b"] })).toBe("a note and 2 cards");
     expect(describeCommit({ noteId: null, cardIds: ["a"] })).toBe("1 card");
     expect(describeCommit({ noteId: "n", cardIds: [] })).toBe("a note");
+  });
+});
+
+describe("applyCaptureEdits", () => {
+  const reviewed: CaptureProposal = {
+    projectId: "p1",
+    note: { title: "Tiles", body: "Grey or white\n\nRelated: [[Tile quotes]], [[Grout]]" },
+    tasks: [{ title: "Call the tiler" }, { title: "Buy grout" }],
+    tagNames: ["Home"],
+    linkNoteIds: ["n-quotes", "n-grout"],
+    reason: "Mentions tiles",
+    source: "ai",
+  };
+  const titles = new Map([["n-quotes", "Tile quotes"], ["n-grout", "Grout"]]);
+
+  it("keeps the proposal as it is when nothing was changed", () => {
+    const edits = { projectId: "p1", noteTitle: "Tiles", keepTask: [true, true], tagNames: ["Home"], linkNoteIds: ["n-quotes", "n-grout"] };
+    expect(applyCaptureEdits(reviewed, edits, titles)).toEqual(reviewed);
+  });
+
+  it("applies the project, title, kept cards and tags the user chose", () => {
+    const edits = { projectId: "p2", noteTitle: "  ", keepTask: [false, true], tagNames: [], linkNoteIds: ["n-quotes", "n-grout"] };
+    const out = applyCaptureEdits(reviewed, edits, titles);
+    expect(out.projectId).toBe("p2");
+    expect(out.note!.title).toBe("Tiles");
+    expect(out.tasks).toEqual([{ title: "Buy grout" }]);
+    expect(out.tagNames).toEqual([]);
+  });
+
+  it("takes a removed link out of the note's Related line too", () => {
+    const edits = { projectId: "p1", noteTitle: "Tiles", keepTask: [true, true], tagNames: ["Home"], linkNoteIds: ["n-grout"] };
+    const out = applyCaptureEdits(reviewed, edits, titles);
+    expect(out.linkNoteIds).toEqual(["n-grout"]);
+    expect(out.note!.body).toBe("Grey or white\n\nRelated: [[Grout]]");
+  });
+
+  it("drops links to notes that are gone", () => {
+    const edits = { projectId: "p1", noteTitle: "Tiles", keepTask: [true, true], tagNames: ["Home"], linkNoteIds: ["n-quotes", "n-grout"] };
+    expect(applyCaptureEdits(reviewed, edits, new Map([["n-grout", "Grout"]])).linkNoteIds).toEqual(["n-grout"]);
   });
 });

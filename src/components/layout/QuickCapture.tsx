@@ -12,7 +12,15 @@ import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { MicroLabel } from "@/components/ui/labels";
 import { Spinner } from "@/components/ui/spinner";
-import { captureColumn, commitCapture, describeCommit, undoCapture, type CaptureCommitResult } from "@/lib/capture/commit";
+import {
+  applyCaptureEdits,
+  captureColumn,
+  commitCapture,
+  describeCommit,
+  undoCapture,
+  type CaptureCommitResult,
+  type CaptureEdits,
+} from "@/lib/capture/commit";
 import type { CaptureProposal } from "../../../shared/capture/types";
 import type { ID } from "@/types";
 
@@ -30,11 +38,8 @@ function readKind(): CaptureKind {
 }
 
 /** The proposal as the user is editing it on the review step. */
-interface Draft {
+interface Draft extends CaptureEdits {
   proposal: CaptureProposal;
-  projectId: ID;
-  noteTitle: string;
-  /** Per task: kept (true) or left out (false). */
   keepTask: boolean[];
   tagNames: string[];
   linkNoteIds: string[];
@@ -184,21 +189,13 @@ export function QuickCapture() {
 
   const saveDraft = () => {
     if (!draft) return;
-    const tasks = draft.proposal.tasks.filter((_, i) => draft.keepTask[i]);
-    const note = draft.proposal.note ? { ...draft.proposal.note, title: draft.noteTitle.trim() || draft.proposal.note.title } : null;
-    if (!note && tasks.length === 0) {
+    const reviewed = applyCaptureEdits(draft.proposal, draft, noteTitles);
+    if (!reviewed.note && reviewed.tasks.length === 0) {
       setError("Keep at least one card.");
       return;
     }
     try {
-      const result = commitCapture(useCairnStore.getState(), {
-        ...draft.proposal,
-        projectId: draft.projectId,
-        note,
-        tasks,
-        tagNames: draft.tagNames,
-        linkNoteIds: draft.linkNoteIds,
-      });
+      const result = commitCapture(useCairnStore.getState(), reviewed);
       setSaved({ message: `Filed ${describeCommit(result)} in ${result.projectName}`, result });
       setDraft(null);
       setBody("");
@@ -298,7 +295,7 @@ export function QuickCapture() {
         </div>
 
         {kind === "auto" && draft ? (
-          <CaptureReview draft={draft} setDraft={setDraft} projects={workspaceProjects} noteTitles={noteTitles} />
+          <CaptureReview draft={draft} setDraft={setDraft} projects={workspaceProjects} noteTitles={noteTitles} onSave={saveDraft} />
         ) : kind === "auto" ? (
           <textarea
             ref={textRef}
@@ -349,17 +346,31 @@ function CaptureReview({
   setDraft,
   projects,
   noteTitles,
+  onSave,
 }: {
   draft: Draft;
   setDraft: (d: Draft) => void;
   projects: readonly { id: ID; name: string; icon?: string }[];
   noteTitles: ReadonlyMap<ID, string>;
+  onSave: () => void;
 }) {
   const { proposal } = draft;
   const keptTasks = draft.keepTask.filter(Boolean).length;
   const links = draft.linkNoteIds.filter((id) => noteTitles.has(id));
+  const noteBody = applyCaptureEdits(proposal, draft, noteTitles).note?.body ?? "";
   return (
-    <div className="flex flex-col gap-3" data-testid="capture-review">
+    <div
+      className="flex flex-col gap-3"
+      data-testid="capture-review"
+      onKeyDown={(e) => {
+        // "↵ save" from anywhere on the review step except the project menu and buttons, which use Enter themselves.
+        const tag = (e.target as HTMLElement).tagName;
+        if (e.key === "Enter" && !e.nativeEvent.isComposing && tag !== "SELECT" && tag !== "BUTTON") {
+          e.preventDefault();
+          onSave();
+        }
+      }}
+    >
       <p className="text-xs text-[var(--text-secondary)]">
         {proposal.source === "ai" ? proposal.reason : `Filed without AI. ${proposal.reason}`}
       </p>
@@ -387,7 +398,7 @@ function CaptureReview({
             onChange={(e) => setDraft({ ...draft, noteTitle: e.target.value })}
             className={FIELD}
           />
-          <span className="text-xs text-[var(--text-tertiary)] line-clamp-2 whitespace-pre-line">{proposal.note.body}</span>
+          <span className="text-xs text-[var(--text-tertiary)] line-clamp-2 whitespace-pre-line">{noteBody}</span>
         </div>
       )}
 

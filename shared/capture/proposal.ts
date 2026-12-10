@@ -144,3 +144,21 @@ export function normalizeProposal(raw: unknown, ctx: CaptureContext, text: strin
     source: "ai",
   };
 }
+
+/**
+ * Take links the user removed while reviewing out of the trailing
+ * `Related: [[…]]` line that `normalizeProposal` adds, dropping the line when
+ * none are left. Leaves the body alone when it doesn't end with that line, so a
+ * `[[link]]` the model wrote inside the note itself is never edited.
+ */
+export function dropRelatedLinks(body: string, removedTitles: readonly string[]): string {
+  if (removedTitles.length === 0) return body;
+  const match = body.match(/\n\nRelated: ([^\n]*)$/);
+  if (!match || match.index === undefined) return body;
+  const links = match[1].match(/\[\[[^\]\n]*\]\]/g) ?? [];
+  if (links.join(", ") !== match[1]) return body;
+  const removed = new Set(removedTitles.map((t) => `[[${t}]]`));
+  const kept = links.filter((l) => !removed.has(l));
+  const head = body.slice(0, match.index);
+  return kept.length > 0 ? `${head}\n\nRelated: ${kept.join(", ")}` : head;
+}

@@ -6,6 +6,7 @@
  * note. Shares the no-board rule with mobile through `planCommit`.
  */
 import { planCommit } from "../../../shared/capture/plan";
+import { dropRelatedLinks } from "../../../shared/capture/proposal";
 import type { CaptureProposal } from "../../../shared/capture/types";
 import { TAG_PALETTE } from "@/lib/constants";
 import type { BoardColumn, ID, Note, Tag, TaskCard } from "@/types";
@@ -91,6 +92,43 @@ export function commitCapture(store: CaptureStore, proposal: CaptureProposal): C
     undoCapture(store, result);
     throw e;
   }
+}
+
+/** What the user changed on Quick Capture's review step. */
+export interface CaptureEdits {
+  projectId: ID;
+  noteTitle: string;
+  /** Per proposed task: kept (true) or left out (false). */
+  keepTask: readonly boolean[];
+  tagNames: readonly string[];
+  linkNoteIds: readonly string[];
+}
+
+/**
+ * The proposal as the user left it on the review step. Links to notes that are
+ * gone are dropped, and a link the user removed also leaves the note's
+ * `Related:` line, so the saved note doesn't still link it.
+ */
+export function applyCaptureEdits(
+  proposal: CaptureProposal,
+  edits: CaptureEdits,
+  noteTitles: ReadonlyMap<ID, string>,
+): CaptureProposal {
+  const links = edits.linkNoteIds.filter((id) => noteTitles.has(id));
+  const removedTitles = proposal.linkNoteIds
+    .filter((id) => !links.includes(id))
+    .flatMap((id) => noteTitles.get(id) ?? []);
+  const note = proposal.note
+    ? { title: edits.noteTitle.trim() || proposal.note.title, body: dropRelatedLinks(proposal.note.body, removedTitles) }
+    : null;
+  return {
+    ...proposal,
+    projectId: edits.projectId,
+    note,
+    tasks: proposal.tasks.filter((_, i) => edits.keepTask[i] !== false),
+    tagNames: [...edits.tagNames],
+    linkNoteIds: links,
+  };
 }
 
 /** Remove everything a commit created (the Undo on the saved line). */
