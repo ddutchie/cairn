@@ -12,7 +12,8 @@
 
 import { useCallback, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { ArrowLeftFromLine, Bot, Code2, ExternalLink, Plus, TerminalSquare } from "lucide-react";
+import { ArrowLeftFromLine, Bot, Code2, ExternalLink, Focus, Plus, TerminalSquare } from "lucide-react";
+import { requestAgentComposer } from "./editor-registry";
 import { useCairnStore } from "@/store";
 import { cn } from "@/lib/utils";
 import { IconButton } from "@/components/ui/icon-button";
@@ -51,6 +52,8 @@ export function AgentSessionHost({ visible }: { visible: boolean }) {
     poppedOutSessionId,
     setActiveAgentTab,
     removeTerminalSession,
+    focusMode,
+    toggleAgentFocusMode,
   } = useCairnStore(useShallow((s) => ({
     terminalSessions: s.terminalSessions,
     activeAgentTab: s.activeAgentTab,
@@ -60,6 +63,8 @@ export function AgentSessionHost({ visible }: { visible: boolean }) {
     poppedOutSessionId: s.poppedOutSessionId,
     setActiveAgentTab: s.setActiveAgentTab,
     removeTerminalSession: s.removeTerminalSession,
+    focusMode: s.agentFocusMode,
+    toggleAgentFocusMode: s.toggleAgentFocusMode,
   })));
   const { handleNewSession } = useAgentSessionActions();
   const [newMenuOpen, setNewMenuOpen] = useState(false);
@@ -164,6 +169,22 @@ export function AgentSessionHost({ visible }: { visible: boolean }) {
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+
+        {hasCodeDirectory && (
+          <IconButton
+            label="Focus mode"
+            tooltip={focusMode ? "Leave focus mode" : "Focus mode: hide the tree and shell, conversation in a readable column"}
+            pressed={focusMode}
+            onClick={() => {
+              // Focus stays on this button; if it was in the tree or shell that are about to hide, move it to the composer.
+              const hiding = !focusMode && !!document.activeElement?.closest("[data-agent-hideable]");
+              toggleAgentFocusMode();
+              if (hiding) requestAgentComposer();
+            }}
+          >
+            <Focus size={12} />
+          </IconButton>
+        )}
 
         {codingTabActive && persistentSession && poppedOutSessionId !== persistentSession.sessionId && (
           <IconButton label="Pop out session window" onClick={() => void popOutSession({ codingSessionId: persistentSession.sessionId })}>

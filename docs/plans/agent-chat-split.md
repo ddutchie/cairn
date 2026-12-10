@@ -237,6 +237,13 @@ Each phase lands alone and leaves the app working.
    live region and an OS notification (renderer `Notification`, only when the window is in the
    background). The sidebar's Agent list has a Needs you group and the switch a dot plus an
    accessible label.
+   4b **done**: ⌘L (`editor-registry.ts` reads the CodeMirror selection; the shown pane appends it
+   to the draft and focuses), Esc in an empty composer back to the editor, ⌘J and a workbench-bar
+   button fold the shell (`agentShellCollapsed`, remembered; hidden, not unmounted), ⌘⇧[ / ⌘⇧]
+   cycle the session tabs (`cycleAgentTab`; Ctrl+Tab left out, it is not a shortcut chord on
+   macOS here). Focus mode (`agentFocusMode`, per window): tree and shell hidden, the session in a
+   52 rem column, the workbench a panel on the right; if focus was in the hidden part it moves to
+   the composer. Listed in Settings → Shortcuts.
 5. **Release**: changelog per user-facing phase, What's New card with phase 3, marketing site pages
    and screenshots, a line on preview tabs in `docs/design-language.md`.
 

@@ -57,6 +57,8 @@ import { ensureCodingSessionSync } from "./coding-session-sync";
 import { IconButton } from "@/components/ui/icon-button";
 import { ConversationSurfaceContext } from "@/components/conversation/conversation-surface";
 import { openRef } from "@/store/open-ref";
+import { AGENT_COMPOSER_FOCUS_EVENT, focusEditor } from "./editor-registry";
+import { activeFilePath } from "@/lib/workbench-tabs";
 
 interface AgentChatPaneProps {
   session: TerminalSession;
@@ -220,6 +222,36 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
   useEffect(() => {
     if (isActive) textareaRef.current?.focus();
   }, [isActive]);
+
+  // ⌘L in the Agent view: focus this composer and add the editor selection to the draft.
+  useEffect(() => {
+    if (!isActive || session.role === "automation-dev") return;
+    const onFocus = (event: Event) => {
+      const context = (event as CustomEvent<{ context?: string }>).detail?.context;
+      if (context) setInput((current) => (current.trim() ? `${current.trimEnd()}\n\n${context}\n\n` : `${context}\n\n`));
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
+      });
+    };
+    window.addEventListener(AGENT_COMPOSER_FOCUS_EVENT, onFocus);
+    return () => window.removeEventListener(AGENT_COMPOSER_FOCUS_EVENT, onFocus);
+  }, [isActive, session.role]);
+
+  // Esc in an empty composer goes back to the open file (when the composer did nothing with it).
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el || session.role === "automation-dev") return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || el.value.trim()) return;
+      const st = useCairnStore.getState();
+      if (focusEditor(activeFilePath({ tabs: st.workbenchTabs, activeKey: st.activeWorkbenchKey }))) event.preventDefault();
+    };
+    el.addEventListener("keydown", onKey);
+    return () => el.removeEventListener("keydown", onKey);
+  }, [session.role]);
 
   // Restore the busy state when this pane (re)mounts. isLoading is local state,
   // so a session that kept working while its UI was unmounted (e.g. the

@@ -194,6 +194,20 @@ export interface TerminalSessionsSlice {
   setActiveWorkbenchKey: (key: string) => void;
   /** Open a file as a kept tab (shorthand for `openWorkbenchItem`). */
   openEditorFile: (path: string) => void;
+  /** The Agent view's bottom shell is folded away (⌘J). Remembered. */
+  agentShellCollapsed: boolean;
+  toggleAgentShell: () => void;
+  /** Focus mode: no tree or shell, the conversation in a readable column, the workbench on its right. Per window. */
+  agentFocusMode: boolean;
+  toggleAgentFocusMode: () => void;
+  /** Move to the next (1) or previous (-1) tab of the Agent view's session strip: the coding session, then external agents. */
+  cycleAgentTab: (direction: 1 | -1) => void;
+}
+
+const SHELL_COLLAPSED_KEY = "agent-shell-collapsed";
+const FOCUS_MODE_KEY = "cairn.agent.focusMode";
+function readFocusMode(): boolean {
+  try { return typeof sessionStorage !== "undefined" && sessionStorage.getItem(FOCUS_MODE_KEY) === "1"; } catch { return false; }
 }
 
 // ── Slice creator ─────────────────────────────────────────────────────────────
@@ -254,6 +268,8 @@ export const createTerminalSessionsSlice: StateCreator<CairnStore, [], [], Termi
   activeAgentTab: null,
   workbenchTabs: [],
   activeWorkbenchKey: null,
+  agentShellCollapsed: storage.get<boolean>(SHELL_COLLAPSED_KEY) ?? false,
+  agentFocusMode: readFocusMode(),
   activeCodingSessionId: null,
   activeCodingByProject: storage.get<Record<string, string>>(ACTIVE_CODING_BY_PROJECT_KEY) ?? {},
   codingSessionHistory: [],
@@ -961,5 +977,24 @@ export const createTerminalSessionsSlice: StateCreator<CairnStore, [], [], Termi
 
   openEditorFile(path) {
     get().openWorkbenchItem({ kind: "file", path });
+  },
+
+  toggleAgentShell() {
+    const next = !get().agentShellCollapsed;
+    storage.set(SHELL_COLLAPSED_KEY, next);
+    set({ agentShellCollapsed: next });
+  },
+
+  toggleAgentFocusMode() {
+    const next = !get().agentFocusMode;
+    try { sessionStorage.setItem(FOCUS_MODE_KEY, next ? "1" : "0"); } catch { /* per-window convenience only */ }
+    set({ agentFocusMode: next });
+  },
+
+  cycleAgentTab(direction) {
+    const tabs: (string | null)[] = [null, ...get().terminalSessions.filter((t) => t.sessionType === "pty").map((t) => t.sessionId)];
+    if (tabs.length < 2) return;
+    const index = Math.max(0, tabs.indexOf(get().activeAgentTab));
+    get().setActiveAgentTab(tabs[(index + direction + tabs.length) % tabs.length]);
   },
 });

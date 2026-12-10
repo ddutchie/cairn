@@ -63,6 +63,29 @@ describe("createTerminalSessionsSlice — openSession", () => {
     expect(get().terminalSessions[0]).toBe(session);
   });
 
+  it("cycles the Agent view's tabs: the coding session, then each external agent", () => {
+    const { get } = setup();
+    const pty = (sessionId: string) => ({ sessionId, sessionType: "pty", projectId: "p", taskId: sessionId, taskTitle: sessionId, agentId: "a", agentName: "A", status: "running", exitCode: null, spawnedAt: "" }) as TerminalSession;
+    get().addTerminalSession(pty("pty-1"));
+    get().addTerminalSession(pty("pty-2"));
+    get().cycleAgentTab(1);
+    expect(get().activeAgentTab).toBe("pty-1");
+    get().cycleAgentTab(1);
+    get().cycleAgentTab(1);
+    expect(get().activeAgentTab).toBeNull();
+    get().cycleAgentTab(-1);
+    expect(get().activeAgentTab).toBe("pty-2");
+  });
+
+  it("toggles the shell and focus mode", () => {
+    const { get } = setup();
+    const shell = get().agentShellCollapsed;
+    get().toggleAgentShell();
+    expect(get().agentShellCollapsed).toBe(!shell);
+    get().toggleAgentFocusMode();
+    expect(get().agentFocusMode).toBe(true);
+  });
+
   it("restores child approval nonces and continues a normalized child transcript", () => {
     const { get } = setup();
     const { messages } = normalizeAgentSessionPayload({ messages: [makeAgentSessionMessage()] });

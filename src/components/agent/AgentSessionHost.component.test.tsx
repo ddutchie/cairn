@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { TerminalSession } from "@/types";
 import { useCairnStore } from "@/store";
@@ -123,5 +123,17 @@ describe("AgentSessionHost selection", () => {
     act(() => { useCairnStore.setState({ poppedOutSessionId: "sess-a" }); });
     expect(screen.queryByTestId("pane-sess-a")).toBeNull();
     expect(screen.getByText("Session is in a pop-out window")).toBeInTheDocument();
+  });
+});
+
+describe("AgentSessionHost focus mode", () => {
+  it("toggles focus mode and shows it as pressed", () => {
+    act(() => { useCairnStore.setState({ agentFocusMode: false }); });
+    render(<TooltipProvider><AgentSessionHost visible /></TooltipProvider>);
+    const toggle = screen.getByRole("button", { name: "Focus mode" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(toggle);
+    expect(useCairnStore.getState().agentFocusMode).toBe(true);
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
   });
 });

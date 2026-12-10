@@ -47,6 +47,8 @@ import { clearOnboardingInProgress, isOnboardingInProgress, readPendingImport } 
 import { QuickCapture } from "@/components/layout/QuickCapture";
 import { isMacPlatform, visibleNumberedViews } from "@/components/layout/sidebar-utils";
 import { isGlobalShortcutCandidate } from "@/lib/global-shortcuts";
+import { activeFilePath } from "@/lib/workbench-tabs";
+import { editorSelection, requestAgentComposer, selectionAsContext } from "@/components/agent/editor-registry";
 import { ensureCodingSessionSync } from "@/components/agent/coding-session-sync";
 import { restoreCodingForProject } from "@/store/coding-sessions";
 import { persist, reportIpcError } from "@/lib/ipc/client";
@@ -330,6 +332,20 @@ export default function Home() {
         }
       }
       else if (mod && key === "\\") { e.preventDefault(); toggleSidebar(); }
+      // Agent view: ⌘L sends the editor selection to the agent and focuses its composer,
+      // ⌘J folds the shell, ⌘⇧[ / ⌘⇧] move between the session tabs.
+      else if (mod && key.toLowerCase() === "l" && !e.shiftKey && isView(activeView, "agent")) {
+        e.preventDefault();
+        const st = useCairnStore.getState();
+        const selection = editorSelection(activeFilePath({ tabs: st.workbenchTabs, activeKey: st.activeWorkbenchKey }));
+        const root = st.projects.find((p) => p.id === st.activeProjectId)?.codeDirectory;
+        requestAgentComposer(selection ? selectionAsContext(selection, root) : undefined);
+      }
+      else if (mod && key.toLowerCase() === "j" && !e.shiftKey && isView(activeView, "agent")) { e.preventDefault(); useCairnStore.getState().toggleAgentShell(); }
+      else if (mod && e.shiftKey && (e.code === "BracketLeft" || e.code === "BracketRight") && isView(activeView, "agent")) {
+        e.preventDefault();
+        useCairnStore.getState().cycleAgentTab(e.code === "BracketRight" ? 1 : -1);
+      }
       else if (mod && key === "1") { e.preventDefault(); setView("overview"); }
       else if (mod && key === "2") { e.preventDefault(); setView("notes"); }
       else if (mod && /^[3-9]$/.test(key)) {

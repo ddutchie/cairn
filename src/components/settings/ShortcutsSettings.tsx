@@ -51,6 +51,15 @@ export function ShortcutsSettings() {
       ],
     },
     {
+      heading: "Agent view",
+      shortcuts: [
+        { key: `${mod}L`, action: "Ask the agent (adds the editor selection)" },
+        { key: `${mod}J`, action: "Show or hide the shell" },
+        { key: `${mod}⇧[ / ${mod}⇧]`, action: "Previous or next session tab" },
+        { key: "Esc", action: "Back to the editor (empty composer)" },
+      ],
+    },
+    {
       heading: "Search",
       shortcuts: [
         { key: "Esc", action: "Close / cancel" },

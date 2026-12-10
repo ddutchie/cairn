@@ -25,7 +25,8 @@ import { GitView } from "./GitView";
 import { ArchitectureView } from "./ArchitectureView";
 import { ArchitectureSidebar } from "./ArchitectureSidebar";
 import { TerminalManager } from "./TerminalManager";
-import { Bot, FolderOpen, Settings } from "lucide-react";
+import { Bot, FolderOpen, PanelBottom, Settings } from "lucide-react";
+import { modKey } from "@/components/layout/sidebar-utils";
 import { cn } from "@/lib/utils";
 import { ProjectSettingsModal } from "./ProjectSettingsModal";
 import { useResizableDivider } from "@/hooks/useResizableDivider";
@@ -58,6 +59,11 @@ export function AgentView() {
     agentDiffFocus: s.agentDiffFocus,
   })));
   const visible = useCairnStore((s) => s.lastContentView === "agent");
+  const { shellCollapsed, focusMode, toggleAgentShell } = useCairnStore(useShallow((s) => ({
+    shellCollapsed: s.agentShellCollapsed,
+    focusMode: s.agentFocusMode,
+    toggleAgentShell: s.toggleAgentShell,
+  })));
   // A project without a codebase still shows its coding sessions (read them,
   // keep talking to them); the column only hides when there is none.
   const hasProjectSession = useCairnStore((s) => s.terminalSessions.some((t) =>
@@ -141,14 +147,26 @@ export function AgentView() {
     <>
       <div
         ref={agentDividerRef}
-        className="group w-1.5 flex-shrink-0 cursor-col-resize bg-[var(--background)] flex justify-center hover:bg-[color-mix(in_srgb,var(--accent)_50%,transparent)] transition-colors"
+        className={cn(
+          "group w-1.5 flex-shrink-0 cursor-col-resize bg-[var(--background)] flex justify-center hover:bg-[color-mix(in_srgb,var(--accent)_50%,transparent)] transition-colors",
+          focusMode && codeDirectory && "hidden",
+        )}
         role="separator"
         aria-label="Resize agent sessions"
       >
         <div className="w-px h-full bg-[var(--border)] group-hover:bg-transparent transition-colors" />
       </div>
-      <div ref={agentPaneRef} className="flex-shrink-0 flex flex-col min-h-0 overflow-hidden max-w-[70%]">
-        <AgentSessionHost visible={visible} />
+      <div
+        ref={agentPaneRef}
+        className={cn(
+          "flex-shrink-0 flex flex-col min-h-0 overflow-hidden max-w-[70%]",
+          // Focus mode: the conversation takes the room, in a readable column (scales with the font size).
+          focusMode && codeDirectory && "order-1 !w-auto flex-1 max-w-none items-center bg-[var(--surface)]",
+        )}
+      >
+        <div className={cn("flex flex-col flex-1 min-h-0 w-full", focusMode && codeDirectory && "max-w-[52rem]")}>
+          <AgentSessionHost visible={visible} />
+        </div>
       </div>
     </>
   );
@@ -178,8 +196,12 @@ export function AgentView() {
   }
 
   return (
-    <div className="flex flex-row flex-1 min-h-0 overflow-hidden bg-[var(--background)]">
-    <div className="flex flex-col flex-1 min-w-0 min-h-0 overflow-hidden">
+    <div className="flex flex-row flex-1 min-h-0 overflow-hidden bg-[var(--background)]" data-focus-mode={focusMode || undefined}>
+    <div className={cn(
+      "flex flex-col flex-1 min-w-0 min-h-0 overflow-hidden",
+      // Focus mode: the workbench (its tab strip and the open tabs) is a panel on the right.
+      focusMode && "order-2 flex-none w-[42%] min-w-[320px] border-l border-[var(--border)]",
+    )}>
       {/* ── Main layout row ── */}
       <div className="flex flex-1 min-h-0 overflow-hidden flex-row">
 
@@ -187,7 +209,8 @@ export function AgentView() {
             its right provides the visible separator (avoids a double line). */}
         <div
           ref={treePaneRef}
-          className="flex-shrink-0 flex flex-col overflow-hidden"
+          data-agent-hideable
+          className={cn("flex-shrink-0 flex flex-col overflow-hidden", focusMode && "hidden")}
         >
           <FileTree project={project} />
         </div>
@@ -197,7 +220,7 @@ export function AgentView() {
             handle in the app (see PreviewPane / UnifiedChatPanel). */}
         <div
           ref={leftDividerRef}
-          className="group w-1.5 flex-shrink-0 cursor-col-resize bg-[var(--background)] flex justify-center hover:bg-[color-mix(in_srgb,var(--accent)_50%,transparent)] transition-colors"
+          className={cn("group w-1.5 flex-shrink-0 cursor-col-resize bg-[var(--background)] flex justify-center hover:bg-[color-mix(in_srgb,var(--accent)_50%,transparent)] transition-colors", focusMode && "hidden")}
           role="separator"
           aria-label="Resize file tree"
         >
@@ -271,9 +294,19 @@ export function AgentView() {
               </button>
             )}
             <IconButton
+              label={shellCollapsed ? "Show shell" : "Hide shell"}
+              shortcut={`${modKey()}J`}
+              pressed={!shellCollapsed && !focusMode}
+              disabled={focusMode}
+              onClick={toggleAgentShell}
+              className="size-auto ml-auto p-1.5 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-3)]"
+            >
+              <PanelBottom size={14} />
+            </IconButton>
+            <IconButton
               label="Project settings"
               onClick={() => setProjectSettingsOpen(true)}
-              className="size-auto ml-auto p-1.5 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-3)]"
+              className="size-auto p-1.5 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-3)]"
             >
               <Settings size={14} />
             </IconButton>
@@ -323,7 +356,8 @@ export function AgentView() {
 
       {/* ── Bottom terminal (only when a codeDirectory is set) ─────────────── */}
       {codeDirectory && (
-        <>
+        // ⌘J folds the shell; Focus mode hides it. Hidden, not unmounted: its terminals keep running.
+        <div data-agent-hideable className={cn("contents", (shellCollapsed || focusMode) && "hidden")}>
           {/* Horizontal drag divider — a real 6px-tall row (no negative-margin
               overlap trick, so nothing can bleed across it) with a centred 1px
               line. Washes to a 50% accent glow on hover to match every other
@@ -339,7 +373,7 @@ export function AgentView() {
           <div className="flex-shrink-0 flex w-full">
             <AgentBottomTerminal cwd={codeDirectory} height={bottomHeight} />
           </div>
-        </>
+        </div>
       )}
 
     </div>
