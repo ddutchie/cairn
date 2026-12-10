@@ -42,7 +42,7 @@ export function wordCount(text: string): number {
   return plain.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
 }
 
-const SENTENCE_OPENERS = /^(?:The|A|An|In|On|At|For|And|But|Our|We|This|That|When|After|Before|If|So)\s+/;
+const SENTENCE_OPENERS = /^(?:The|A|An|In|On|At|For|And|But|Our|We|This|That|When|After|Before|If|So|Hi|Hello|Hey|Dear|Thanks)\s+/;
 
 /**
  * Facts a rewrite must keep: numbers (with their unit or % sign), ISO dates,
@@ -65,10 +65,26 @@ export function extractFacts(text: string): string[] {
   return [...facts];
 }
 
-/** Facts from `source` (see extractFacts) that `output` no longer contains. */
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+
+/** An ISO date written out the way a rewrite tends to: "December 11", "Dec 11th", "11 December". The year may be left off. */
+function spellsDate(hay: string, iso: string): boolean {
+  const [, m, d] = iso.split("-").map(Number);
+  const month = `(?:${MONTHS[m - 1]}|${MONTHS[m - 1].slice(0, 3)}\\.?)`;
+  const day = `0?${d}(?:st|nd|rd|th)?`;
+  return new RegExp(`\\b${month}\\s+${day}(?!\\d)|(?<!\\d)${day}\\s+(?:of\\s+)?${month}\\b`).test(hay);
+}
+
+/**
+ * Facts from `source` (see extractFacts) that `output` no longer contains. A thousands
+ * separator may come or go, and an ISO date may come back spelled out.
+ */
 export function factsDropped(source: string, output: string): string[] {
   const hay = fold(output).replace(/,(?=\d{3}\b)/g, "");
-  return extractFacts(source).filter((f) => !hay.includes(fold(f).replace(/,(?=\d{3}\b)/g, "")));
+  return extractFacts(source).filter((f) => {
+    if (hay.includes(fold(f).replace(/,(?=\d{3}\b)/g, ""))) return false;
+    return !(/^\d{4}-\d{2}-\d{2}$/.test(f) && spellsDate(hay, f));
+  });
 }
 
 /** A link a user accepts into a note must stay plain Obsidian syntax: `[[Title]]` or `[[Title|alias]]`, nothing Cairn-only. */

@@ -37,6 +37,19 @@ describe("persona graders", () => {
     expect(factsDropped(src, "Acme Health grew a lot to about a thousand readers.")).toEqual(["42%", "1,200"]);
   });
 
+  it("accepts an ISO date spelled out, but not a different day (L3: Change Tone writes dates out)", () => {
+    const src = "Send it by 2026-12-14, then invoice on 2026-12-01.";
+    expect(factsDropped(src, "Please send it by December 14, then invoice on Dec. 1st.")).toEqual([]);
+    expect(factsDropped(src, "Send it by 14 December 2026 and invoice on the 1st of December.")).toEqual([]);
+    expect(factsDropped(src, "Send it by December 15, then invoice on December 1.")).toEqual(["2026-12-14"]);
+    expect(factsDropped(src, "Send it by November 14, then invoice on December 10.")).toEqual(["2026-12-14", "2026-12-01"]);
+  });
+
+  it("doesn't treat a greeting as part of a name", () => {
+    expect(extractFacts("Hi Jordan, the Acme Health issue is out.")).not.toContain("Hi Jordan");
+    expect(factsDropped("Hi Jordan, the Acme Health issue is out.", "Dear Jordan, the Acme Health issue has shipped.")).toEqual([]);
+  });
+
   it("accepts only plain Obsidian wikilinks (P3)", () => {
     expect(isPlainWikilink("[[Ho 2020]]")).toBe(true);
     expect(isPlainWikilink("[[Ho 2020|Ho]]")).toBe(true);

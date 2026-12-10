@@ -62,6 +62,9 @@ async function ask(db: Database.Database, workspacePath: string, ws: string, pro
     profile: { id: "persona-live", interactive: false, mode: "ask" }, rules: createRuleStore(), gate: new Gate(),
     maxSteps: 12,
   }));
+  const end = events.at(-1);
+  // A turn that errored or ran out of steps has no answer to grade: say so instead of failing on an empty reply.
+  if (end?.type === "turn/end" && end.reason !== "stop") throw new Error(`turn ended with "${end.reason}" before an answer`);
   const text = (ofType(events, "assistant/message").at(-1)?.message.content ?? [])
     .map((b) => (b.type === "text" ? b.text : "")).join("");
   return {
@@ -77,6 +80,8 @@ async function textAction(action: AITextAction, selected: string): Promise<strin
   const stream = streamFn(model, { messages: [{ role: "user", content: buildAIActionPrompt(action, selected), timestamp: Date.now() }] }, {});
   for await (const ev of stream) void ev;
   const result = await stream.result();
+  // A failed request is a broken endpoint, not a rewrite that dropped every fact.
+  if (result.stopReason === "error") throw new Error(result.errorMessage || "Model request failed.");
   return result.content.map((b) => (b.type === "text" ? b.text : "")).join("").trim();
 }
 
