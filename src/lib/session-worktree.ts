@@ -19,11 +19,20 @@ export function worktreeTitle(taskTitle: string, prompt?: string): string {
   return words || "session";
 }
 
-/** Throws (with a message fit to show) when the project wants a worktree and one can't be made. */
-export async function prepareSessionFolder(project: Project, sessionId: string, title: string): Promise<SessionFolder> {
+/** Whether new sessions in this project get a worktree unless asked otherwise. */
+export function wantsWorktree(project: Project | null | undefined): boolean {
+  return !!project?.projectSettings?.sessionWorktrees;
+}
+
+/**
+ * `opts.worktree` overrides the project's setting for this one session (the
+ * spawn dialog's switch). Throws, with a message fit to show, when a worktree
+ * is wanted and can't be made.
+ */
+export async function prepareSessionFolder(project: Project, sessionId: string, title: string, opts: { worktree?: boolean } = {}): Promise<SessionFolder> {
   const codeDirectory = project.codeDirectory;
   if (!codeDirectory) throw new Error("This project has no code folder.");
-  if (!project.projectSettings?.sessionWorktrees) return { cwd: codeDirectory, worktree: null };
+  if (!(opts.worktree ?? wantsWorktree(project))) return { cwd: codeDirectory, worktree: null };
   const w = await gitClient.worktreeCreate(codeDirectory, sessionId, title);
   return { cwd: w.cwd, worktree: { path: w.path, branch: w.branch, baseBranch: w.baseBranch } };
 }

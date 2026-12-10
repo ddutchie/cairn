@@ -13,7 +13,7 @@
  */
 
 import { useState, useEffect, useRef } from "react";
-import { Terminal, MessageSquare, AlertTriangle } from "lucide-react";
+import { Terminal, MessageSquare, AlertTriangle, GitBranch } from "lucide-react";
 import { DialogClose } from "@/components/ui/dialog";
 import { ModalShell } from "@/components/ui/modal-shell";
 import { Button } from "@/components/ui/button";
@@ -27,7 +27,8 @@ import { agentClient } from "@/lib/ipc/agent";
 import { sessionClient } from "@/lib/ipc/session";
 import type { TaskCard } from "@/types";
 import { openCodingSession } from "@/store/coding-sessions";
-import { prepareSessionFolder, worktreeTitle } from "@/lib/session-worktree";
+import { prepareSessionFolder, wantsWorktree, worktreeTitle } from "@/lib/session-worktree";
+import { Toggle } from "@/components/ui/toggle";
 
 interface SpawnAgentModalProps {
   card?: TaskCard;
@@ -61,6 +62,8 @@ export function SpawnAgentModal({ card, open, onClose }: SpawnAgentModalProps) {
   const [prompt, setPrompt]             = useState("");
   const [spawning, setSpawning]         = useState(false);
   const [spawnError, setSpawnError]     = useState<string | null>(null);
+  // This session in its own worktree; starts from the project's setting each time the dialog opens.
+  const [newWorktree, setNewWorktree]   = useState(false);
   // The tab default is chosen once per open: a user with a default external
   // CLI (pi.dev, Claude Code, …) means that CLI, not the built-in agent.
   const tabInitialised = useRef(false);
@@ -84,6 +87,13 @@ export function SpawnAgentModal({ card, open, onClose }: SpawnAgentModalProps) {
     }
     setSpawnError(null);
   }, [open, agents, card]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset per open
+    if (open) setNewWorktree(wantsWorktree(project));
+    // Only on open: a project change while open keeps the user's choice.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   const canSpawnPty = agents.length > 0 && !!codeDirectory && !!selectedAgentId && hasElectron();
   const canSpawnCoding = !!codeDirectory && hasElectron();
@@ -116,7 +126,7 @@ export function SpawnAgentModal({ card, open, onClose }: SpawnAgentModalProps) {
     try {
       if (sessionType === "coding") {
         // A worktree when the project asks for one; an error here stops the spawn and is shown.
-        const folder = await prepareSessionFolder(project, sessionId, worktreeTitle(taskTitle, prompt));
+        const folder = await prepareSessionFolder(project, sessionId, worktreeTitle(taskTitle, prompt), { worktree: newWorktree });
         const now = new Date().toISOString();
         // Persist the session row to SQLite immediately
         try {
@@ -266,6 +276,22 @@ export function SpawnAgentModal({ card, open, onClose }: SpawnAgentModalProps) {
                   Choose folder
                 </button>
               </div>
+            </div>
+          )}
+
+          {/* Cairn Agent: this session on its own branch, in its own folder */}
+          {sessionType === "coding" && codeDirectory && (
+            <div className="flex items-start justify-between gap-3 rounded-lg border border-[var(--border)] px-3 py-2.5">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+                  <GitBranch size={12} className="text-[var(--text-tertiary)]" aria-hidden />
+                  New worktree
+                </p>
+                <p className="text-xs text-[var(--text-tertiary)] mt-0.5">
+                  Work on a new branch in a separate copy of the repository, so other sessions&apos; edits don&apos;t mix with this one. Merge it back from the session when it&apos;s done.
+                </p>
+              </div>
+              <Toggle checked={newWorktree} onCheckedChange={setNewWorktree} label="New worktree" className="flex-shrink-0 mt-0.5" />
             </div>
           )}
 

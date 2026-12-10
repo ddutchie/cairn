@@ -326,7 +326,7 @@ const FEATURES = [
     title: "A worktree for each agent session",
     category: "Coding",
     description:
-      "Turn it on in Project settings and every new agent session works on its own branch, in its own copy of the repository. Run several at once without them editing the same files.",
+      "Switch on New worktree when you spawn an agent from a task, or turn it on for every session in Project settings. The session works on its own branch, in its own copy of the repository, so several can run at once without editing the same files.",
     highlights: [
       "Its own branch: Each session gets a cairn/… branch made from the branch you're on, in a folder outside your repository.",
       "Follows the session: The file tree, Diff, Git tab and new shells show the worktree of the session you're looking at.",
