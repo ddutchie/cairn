@@ -37,8 +37,22 @@ import { TerminalTab } from "./TerminalTab";
 import { AgentEmptyState } from "./AgentEmptyState";
 import { useAgentSessionActions } from "./useAgentSessionActions";
 import { SessionBrowser } from "./SessionBrowser";
-import { chatSessionId } from "../../../shared/agent/session-identity";
+import { chatSessionId, chatThreadId } from "../../../shared/agent/session-identity";
 import { useResizeObserver } from "@/lib/viz/hooks";
+
+/**
+ * After a pop-out comes back, read the chat thread it showed from the session
+ * log: turns sent from the pop-out (or in a thread this window never had open)
+ * were only saved in the pop-out's own store. Coding sessions need nothing
+ * here: coding-session-sync keeps them in this window's store.
+ */
+function reloadPoppedChat(sessionId: string | undefined): void {
+  const state = useCairnStore.getState();
+  const threadId = sessionId
+    ? (sessionId.startsWith("chat-") ? chatThreadId(sessionId) : null)
+    : state.activeChatThreadId;
+  if (threadId) void state.reloadThreadMessages(threadId);
+}
 
 function sanitizeAriaId(value: string): string {
   return value.replace(/[^a-zA-Z0-9_-]/g, "_");
@@ -253,8 +267,9 @@ export function SessionPane({ isRightPanel = false, chatPrefill = null, onPrefil
   // Listen for pop-in final state from the main process
   useEffect(() => {
     if (!hasElectron()) return;
-    const unsub = chatClient.onChatPoppedIn((_payload) => {
+    const unsub = chatClient.onChatPoppedIn((payload) => {
       setChatPoppedOut(false);
+      reloadPoppedChat(payload?.sessionId);
     });
     return () => { unsub(); };
   }, [setChatPoppedOut]);
@@ -264,6 +279,7 @@ export function SessionPane({ isRightPanel = false, chatPrefill = null, onPrefil
     if (!hasElectron()) return;
     const unsub = chatClient.onChatPoppedOutClosed(() => {
       setChatPoppedOut(false);
+      reloadPoppedChat(undefined);
     });
     return () => { unsub(); };
   }, [setChatPoppedOut]);
@@ -404,7 +420,7 @@ export function SessionPane({ isRightPanel = false, chatPrefill = null, onPrefil
           {...(activeSessionId !== "chat" ? ({ inert: true } as unknown as React.HTMLAttributes<HTMLDivElement>) : {})}
           className={activeSessionId === "chat" ? "flex flex-1 flex-col min-h-0 overflow-hidden" : "hidden"}
         >
-          {chatPoppedOut ? (
+          {chatPoppedOut && (
             <div className="flex flex-col items-center justify-center flex-1 gap-2 text-center px-6">
               <ExternalLink size={20} className="text-[var(--text-tertiary)]" />
               <p className="text-xs text-[var(--text-secondary)]">Session is in a pop-out window</p>
@@ -416,9 +432,17 @@ export function SessionPane({ isRightPanel = false, chatPrefill = null, onPrefil
                 Pop in
               </button>
             </div>
-          ) : (
-            <ChatPanel prefill={chatPrefill} onPrefillConsumed={onPrefillConsumed} />
           )}
+          {/* Stays mounted (hidden) while popped out: it saves each chat turn
+              into this window's store, so a reply that finishes while the
+              session is in the pop-out is not lost here. */}
+          <div
+            className={chatPoppedOut ? "hidden" : "flex flex-1 flex-col min-h-0 overflow-hidden"}
+            aria-hidden={chatPoppedOut || undefined}
+            {...(chatPoppedOut ? ({ inert: true } as unknown as React.HTMLAttributes<HTMLDivElement>) : {})}
+          >
+            <ChatPanel prefill={chatPrefill} onPrefillConsumed={onPrefillConsumed} />
+          </div>
         </div>
 
         {hasCodeDirectory && mountedSessions.map((session) => {

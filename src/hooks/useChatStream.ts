@@ -85,7 +85,9 @@ export function useChatStream(
   };
   const controller = useSessionConversation({
     sessionId: threadId ? `chat-${threadId}` : null,
-    acceptUnscopedEvents: true,
+    // Every engine event names its session. An unscoped one would be taken by
+    // every chat surface at once (drawer, Today, PRD modal) and saved by each.
+    acceptUnscopedEvents: false,
     adapter: {
       trackToolCall: (call) => call.name !== "ask_questions",
       onToolCall: (call, sessionId) => {

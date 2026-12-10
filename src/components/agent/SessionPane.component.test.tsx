@@ -21,7 +21,7 @@ vi.mock("./SpawnAgentModal", () => ({ SpawnAgentModal: () => null }));
 vi.mock("./TerminalManager", () => ({ TerminalManager: { delete: vi.fn() } }));
 vi.mock("./TerminalTab", () => ({ TerminalTab: () => null }));
 vi.mock("./SessionMount", () => ({ SessionMount: () => null }));
-vi.mock("@/components/chat/chat-panel", () => ({ ChatPanel: () => null }));
+vi.mock("@/components/chat/chat-panel", () => ({ ChatPanel: () => <div data-testid="chat-panel" /> }));
 vi.mock("./useAgentSessionActions", () => ({ useAgentSessionActions: () => ({ handleNewSession: vi.fn() }) }));
 vi.mock("@/lib/ipc/agent", () => ({ agentClient: { kill: vi.fn(async () => undefined) } }));
 vi.mock("@/lib/ipc/chat", () => ({
@@ -108,5 +108,16 @@ describe("SessionPane coding panes", () => {
 
     expect(screen.queryByTestId("pane-sess-auto")).toBeNull();
     expect(screen.getByTestId("pane-sess-b")).toBeInTheDocument();
+  });
+});
+
+describe("SessionPane chat while popped out", () => {
+  it("keeps the chat panel mounted (hidden) behind the pop-out placeholder", () => {
+    act(() => { useCairnStore.setState({ activeSessionId: "chat", chatPoppedOut: true }); });
+    render(<TooltipProvider><SessionPane isRightPanel /></TooltipProvider>);
+    expect(screen.getByText("Session is in a pop-out window")).toBeInTheDocument();
+    const panel = screen.getByTestId("chat-panel");
+    expect(panel.parentElement).toHaveClass("hidden");
+    expect(panel.parentElement).toHaveAttribute("inert");
   });
 });
