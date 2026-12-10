@@ -165,7 +165,19 @@ slice) started from `SpawnAgentModal` via `agentClient.spawn`, which already cal
 - Phase 4 also covers pop-out (gap 5), width (gap 6), the shortcut (gap 7), the pin state (gap 8)
   and the tutorial (gap 10).
 
-## Still open
+## Answered after review
 
-- The composer shortcut (`⌘L` proposed; check it is unused).
-- Whether the Overview's recent-sessions preview should still open chat sessions in the centred view.
+- **Composer shortcut: `⌘J`, not `⌘L`.** No app shortcut uses `⌘L`, but the Agent view's editor
+  (`FileEditorInner`) loads CodeMirror's `defaultKeymap`, where `Mod-l` selects the line, so `⌘L`
+  would do two things depending on focus. `⌘J` is unused in the app (only the arcade games read
+  letter keys) and, as far as checked, not in CodeMirror's default keymap. Confirm it against
+  `@codemirror/commands` once `node_modules` is installed.
+- **Overview's recent sessions:** route by kind, like everywhere else. Chat sessions keep opening in
+  the centred chat view; coding sessions open the Agent view. The "New agent" button there
+  (`handleNewAgentSession("center", …)`) opens a new session in the Agent view instead of the centre.
+
+## Prototype
+
+Clickable mock in the app's dark theme: https://claude.ai/artifact/8npgopfEoKfMwubngt7hWf
+(peek tabs, chat-only drawer, file tree collapsing when chat opens, the running-session pin on
+Board, an external CLI agent as a session tab).
