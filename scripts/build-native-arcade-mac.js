@@ -137,6 +137,9 @@ function main() {
         "-O",
         "-whole-module-optimization",
         "-parse-as-library",
+        // Hides the game's own GFX menu: Cairn has its own graphics settings.
+        "-D",
+        "CAIRN_EMBEDDED",
         "-emit-library",
         "-module-name",
         "CairnNativeArcade",

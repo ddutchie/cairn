@@ -481,8 +481,8 @@ final class NativeGameView: PlatformView {
         #if os(tvOS)
         // Apple TV picks quality and resolution per model; the menu keeps only the look toggles.
         context.evaluateScript("globalThis.nativeLockedGraphics = true")
-        #elseif os(iOS)
-        // Embedded Expo iOS app exposes its own JS-side settings UI; hide the in-game GFX menu.
+        #elseif os(iOS) || CAIRN_EMBEDDED
+        // The Expo iOS app and Cairn desktop have their own settings UI; hide the in-game GFX menu.
         context.evaluateScript("globalThis.nativeHideGraphicsMenu = true")
         #else
         // The Mac prototype can run as each Apple TV (GFX → DEVICE), to look at and bench each one.

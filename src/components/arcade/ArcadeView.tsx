@@ -35,6 +35,10 @@ const NATIVE_METAL_GAMES = new Set<string>(["little-fire", "powder-run", "tidegl
 const RENDERER_KEY = "arcadeRenderer";
 const CAP60_KEY = "arcadeCap60";
 
+// Cairn has its own graphics settings (ArcadeFxPopover), so A Little Fire hides its GFX menu.
+// The Metal build sets the same flag in NativeGameView.swift.
+(globalThis as { nativeHideGraphicsMenu?: boolean }).nativeHideGraphicsMenu = true;
+
 function isNativeMetalGame(id: ArcadeGameId | null): id is Gpu3DGameId {
   return id !== null && NATIVE_METAL_GAMES.has(id);
 }
