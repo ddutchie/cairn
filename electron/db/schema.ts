@@ -1951,6 +1951,23 @@ const MIGRATIONS: Migration[] = [
     const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
     if (!cols.some((c) => c.name === "forked_from")) db.exec(`ALTER TABLE ${table} ADD COLUMN forked_from TEXT`);
   },
+
+  // v73: session_worktrees — an agent session that runs in its own git worktree
+  // (a branch checked out in a folder of its own). Written by the main process
+  // only: these folders count as code directories for file and git access.
+  (db) => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS session_worktrees (
+        session_id   TEXT NOT NULL PRIMARY KEY,
+        path         TEXT NOT NULL,
+        branch       TEXT NOT NULL,
+        base_branch  TEXT,
+        base_commit  TEXT NOT NULL,
+        repo_dir     TEXT NOT NULL,
+        created_at   TEXT NOT NULL
+      );
+    `);
+  },
 ];
 
 export function applySchema(db: Database.Database): void {

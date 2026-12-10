@@ -1,6 +1,6 @@
 # Chat drawer and Agent view — separating chat from coding
 
-> 2026-12-10 · Status: **in progress** (phases 0–4 built; 5 planned)
+> 2026-12-10 · Status: **in progress** (phases 0–4 built; 5 in progress: What's New card done)
 > Builds on `unified-agent-session.md` (fork, not a merged session type). No engine changes.
 > v2 folds in four reviews (project manager, developer, architecture against the code,
 > accessibility and edge cases) and a check of CodeMirror's keymap.
@@ -270,8 +270,14 @@ Each phase lands alone and leaves the app working.
 
 ## Follow-ups, not in this plan
 
-- **A git worktree per agent session**, so parallel agents (Cairn and CLI) don't edit one tree.
-  The biggest developer ask; its own plan.
+- ~~**A git worktree per agent session**~~ **done (3.3.7)** for Cairn's own sessions: the project
+  setting `sessionWorktrees`; `electron/lib/session-worktree.ts` makes `cairn/<title>-<id>`
+  branches in folders under the app's data (`<userData>/worktrees/<repo>-<hash>/<id>`) and
+  merges, keeps or discards them; `session_worktrees` (v73, main-written) makes those folders
+  count as code directories (`allowedCodeRoots`). The Agent view's tree, Diff, Git and new shells
+  follow the shown session's worktree; `SessionWorktreeBar` shows the branch and the actions.
+  Still open: worktrees for CLI agents spawned in terminal tabs, a per-project setup command
+  (install dependencies in a new worktree), and copying ignored files such as `.env`.
 - **Keep/undo per change and "rewind to before this turn"**, starting with per-file and per-hunk
   revert from the session-scoped Diff.
 - **Reload on change for open editor files** (a "changed on disk" bar for unsaved buffers).

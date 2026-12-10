@@ -18,6 +18,14 @@ export interface AgentPromptContext {
   role?: "default" | "automation-dev";
   /** How shell commands are confined (see `sandboxPolicyNote`); omitted or empty adds nothing. */
   sandboxNote?: string;
+  /** Set when the session works in its own git worktree. */
+  worktree?: { branch: string; baseBranch: string | null };
+}
+
+/** What a session in its own worktree needs to know about it. */
+export function worktreeNote(w: { branch: string; baseBranch: string | null }): string {
+  return `## Your worktree
+This session works in its own git worktree, on the branch \`${w.branch}\`${w.baseBranch ? ` (made from \`${w.baseBranch}\`)` : ""}. Other sessions work in other folders, so you won't see their changes and they won't see yours. Dependencies and build output (such as node_modules) aren't copied into a new worktree: install them here before running builds or tests. Commit your work to this branch with clear messages; the user merges it back${w.baseBranch ? ` into \`${w.baseBranch}\`` : ""}. Don't switch branches, and don't push or merge unless the user asks.`;
 }
 
 export function buildAgentSystemPrompt(ctx: AgentPromptContext): string {
@@ -97,7 +105,7 @@ You are not just a code executor. You are an active participant in the project: 
 **Code directory:** ${ctx.cwd}
 **Date:** ${date}${taskSection}
 
-All file tools are scoped to the code directory above. Use relative paths such as \`src/...\` with \`read\`, \`grep\`, and \`glob\`; do not invent or query another checkout with an absolute path. If an optional tool path is not needed, omit the field entirely rather than sending an empty string. If a path is not under this code directory, it is outside this session's workspace.${ctx.sandboxNote ? `\n\n${ctx.sandboxNote}` : ""}
+All file tools are scoped to the code directory above. Use relative paths such as \`src/...\` with \`read\`, \`grep\`, and \`glob\`; do not invent or query another checkout with an absolute path. If an optional tool path is not needed, omit the field entirely rather than sending an empty string. If a path is not under this code directory, it is outside this session's workspace.${ctx.sandboxNote ? `\n\n${ctx.sandboxNote}` : ""}${ctx.worktree ? `\n\n${worktreeNote(ctx.worktree)}` : ""}
 
 ## Mandatory Cairn workflow
 

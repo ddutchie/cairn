@@ -320,6 +320,20 @@ const FEATURES = [
       "Focus and keys: Focus mode gives the conversation the room. ⌘L sends your editor selection to the agent, ⌘J folds the shell.",
     ],
   },
+  {
+    id: "v3.3.7-session-worktrees",
+    version: "v3.3.7",
+    title: "A worktree for each agent session",
+    category: "Coding",
+    description:
+      "Turn it on in Project settings and every new agent session works on its own branch, in its own copy of the repository. Run several at once without them editing the same files.",
+    highlights: [
+      "Its own branch: Each session gets a cairn/… branch made from the branch you're on, in a folder outside your repository.",
+      "Follows the session: The file tree, Diff, Git tab and new shells show the worktree of the session you're looking at.",
+      "Finish your way: Merge the branch back from the session's header, keep it for later, or discard it.",
+      "Nothing lost: Removing a worktree or deleting the session commits unfinished work to its branch first.",
+    ],
+  },
 ];
 
 module.exports = { FEATURES };

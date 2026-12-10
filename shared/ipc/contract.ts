@@ -37,7 +37,7 @@ import type {
 } from "../agent/session-wire";
 import type { ChatMessage, ChatThread, ChatThreadUpsertInput } from "../types/chat";
 import type {
-  GitBranchList, GitFileDiff, GitLogEntry, GitPathSelection, GitPrStatus, GitStashAction, GitStatus,
+  GitBranchList, GitFileDiff, GitLogEntry, GitPathSelection, GitPrStatus, GitStashAction, GitStatus, SessionWorktreeStatus,
 } from "../types/git";
 import type {
   Automation, AutomationEnvSpec, AutomationFolderFile, AutomationInput, AutomationPatch, AutomationRequirement,
@@ -517,6 +517,22 @@ export interface IpcContract {
   "git:prStatus": { args: [req: { cwd: string }]; result: GitPrStatus | null };
   /** Restores a tracked file or deletes an untracked one. */
   "git:discard": { args: [req: { cwd: string; filePath: string }]; result: { ok: boolean } };
+  /**
+   * Session worktrees. `worktreeCreate` makes a branch and folder for a new
+   * session from a project's code directory and records it (main only); the
+   * others act on a session's recorded worktree, never on a renderer path.
+   */
+  "git:worktreeCreate": {
+    args: [req: { codeDirectory: string; sessionId: string; title: string }];
+    result: { cwd: string; path: string; branch: string; baseBranch: string | null };
+  };
+  /** null when the session has no worktree. */
+  "git:worktreeStatus": { args: [req: { sessionId: string }]; result: SessionWorktreeStatus | null };
+  /** Commits pending work, then merges the session's branch into its base in the main checkout. */
+  "git:worktreeMerge": { args: [req: { sessionId: string; title: string }]; result: { commits: number } };
+  /** Removes the folder; `discard` also deletes the branch, otherwise pending work is committed to it. */
+  /** `cwd`: the session's folder in the main checkout, where it carries on (null when it had no worktree). */
+  "git:worktreeRemove": { args: [req: { sessionId: string; title: string; discard: boolean }]; result: { ok: boolean; cwd: string | null } };
 
   // ── External tools: MCP servers ──────────────────────────────────────────
   "tools:listMcpServers": { args: [req: { workspaceId: string }]; result: McpServerConfig[] };
@@ -1174,6 +1190,10 @@ const CHANNELS: ChannelRecord = {
   "git:createPr": "read",
   "git:prStatus": "read",
   "git:discard": "read",
+  "git:worktreeCreate": "read",
+  "git:worktreeStatus": "read",
+  "git:worktreeMerge": "read",
+  "git:worktreeRemove": "read",
   "tools:listMcpServers": "read",
   "tools:saveMcpServer": "read",
   "tools:deleteMcpServer": "read",

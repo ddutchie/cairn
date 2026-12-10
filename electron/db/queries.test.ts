@@ -13,6 +13,7 @@ import { makeDb, seedProject, seedWorkspace } from "../test-support/db";
 import * as os from "os";
 import * as path from "path";
 import { applySchema } from "./schema";
+import * as q from "./queries";
 import {
   createWorkspace,
   createProject,
@@ -80,7 +81,7 @@ import {
 describe("session_profiles migration and queries", () => {
   it("creates v53 metadata and upserts it by session id", () => {
     const db = makeDb();
-    expect(db.pragma("user_version", { simple: true })).toBe(72);
+    expect(db.pragma("user_version", { simple: true })).toBe(73);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'session_profiles'").get()).toBeTruthy();
 
     const first = upsertSessionProfile(db, {
@@ -1310,6 +1311,20 @@ describe("reconcileInterruptedCodingSessions", () => {
     createCodingSession(db, { id: "plain", projectId: "proj1", taskTitle: "Plain", cwd: "/tmp", mode: "execute", spawnedAt: "2026-08-10T00:00:00.000Z" });
     expect(getCodingSessionById(db, "fork")!.forkedFrom).toBe("chat-t1");
     expect(getCodingSessionById(db, "plain")!.forkedFrom).toBeNull();
+  });
+
+  it("reads a session's worktree, and counts worktrees as code folders until removed", () => {
+    createCodingSession(db, { id: "wt", projectId: "proj1", taskTitle: "WT", cwd: "/wt/app", mode: "execute", spawnedAt: "2026-08-10T00:00:00.000Z" });
+    q.insertSessionWorktree(db, { sessionId: "wt", path: "/wt", branch: "cairn/wt-1", baseBranch: "main", baseCommit: "abc", repoDir: "/repo" });
+    expect(getCodingSessionById(db, "wt")!.worktree).toEqual({ path: "/wt", branch: "cairn/wt-1", baseBranch: "main" });
+    expect(q.getCodingSessions(db, "proj1").find((r) => r.id === "wt")!.worktree?.branch).toBe("cairn/wt-1");
+    expect(q.allowedCodeRoots(db)).toContain("/wt");
+
+    q.deleteSessionWorktree(db, "wt");
+    q.setCodingSessionCwd(db, "wt", "/repo/app");
+    expect(getCodingSessionById(db, "wt")!.worktree).toBeNull();
+    expect(getCodingSessionById(db, "wt")!.cwd).toBe("/repo/app");
+    expect(q.allowedCodeRoots(db)).not.toContain("/wt");
   });
 
   it("returns 0 when nothing is running", () => {

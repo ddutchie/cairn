@@ -117,6 +117,9 @@ export function AgentView() {
   // What the shown session changed: the Touched tab's list, and the Diff tab's "This session".
   const { session: shownSession, items: touched } = useShownSessionTouched();
   const sessionPaths = useMemo(() => (shownSession ? touchedFilePaths(touched) : null), [shownSession, touched]);
+  // A session with its own worktree: the tree, Diff, Git and new shells work in its folder.
+  const shownWorktree = useCairnStore((s) => (shownSession ? s.codingSessionHistory.find((h) => h.id === shownSession.sessionId)?.worktree ?? null : null));
+  const workDir = shownWorktree && shownSession?.cwd ? shownSession.cwd : codeDirectory;
 
   async function handlePickCodeDir() {
     if (!project) return;
@@ -288,7 +291,7 @@ export function AgentView() {
           data-agent-hideable
           className={cn("flex-shrink-0 flex flex-col overflow-hidden", treeHidden && "hidden")}
         >
-          <FileTree project={project} />
+          <FileTree project={project} root={workDir} branch={shownWorktree?.branch ?? null} />
         </div>
 
         {/* Left resize divider — a real 1.5-wide column with a centred 1px line.
@@ -421,14 +424,14 @@ export function AgentView() {
           {/* Diff content */}
           {codeDirectory && (
             <div className={cn("flex-1 min-h-0 overflow-hidden flex flex-col", centreTab !== "diff" && "hidden")}>
-              <DiffViewer cwd={codeDirectory} focusPath={agentDiffFocus} sessionPaths={sessionPaths} />
+              <DiffViewer cwd={workDir ?? codeDirectory} focusPath={agentDiffFocus} sessionPaths={sessionPaths} />
             </div>
           )}
 
           {/* Git content */}
           {codeDirectory && (
             <div className={cn("flex-1 min-h-0 overflow-hidden flex flex-col", centreTab !== "git" && "hidden")}>
-              <GitView cwd={codeDirectory} />
+              <GitView key={workDir ?? codeDirectory} cwd={workDir ?? codeDirectory} />
             </div>
           )}
 
@@ -458,7 +461,7 @@ export function AgentView() {
             <div className="h-px w-full bg-[var(--border)] group-hover:bg-transparent transition-colors" />
           </div>
           <div className="flex-shrink-0 flex w-full">
-            <AgentBottomTerminal cwd={codeDirectory} height={bottomHeight} />
+            <AgentBottomTerminal cwd={workDir ?? codeDirectory} height={bottomHeight} />
           </div>
         </div>
       )}

@@ -31,8 +31,14 @@ function toCodingSession(row: any): CodingSessionRow {
     updatedAt:   row.updated_at as string,
     role:        normalizeSessionRole(row.role),
     forkedFrom:  (row.forked_from ?? null) as string | null,
+    worktree:    row.wt_path ? { path: row.wt_path as string, branch: row.wt_branch as string, baseBranch: (row.wt_base_branch ?? null) as string | null } : null,
   };
 }
+
+/** Session rows with their worktree, when they have one. */
+const SESSION_SELECT = `
+  SELECT m.*, w.path AS wt_path, w.branch AS wt_branch, w.base_branch AS wt_base_branch
+  FROM agent_session_metadata m LEFT JOIN session_worktrees w ON w.session_id = m.id`;
 
 /**
  * Validate a persisted session persona. Absent → "default" (existing behavior);
@@ -60,12 +66,12 @@ export function createCodingSession(
 }
 
 export function getCodingSessionById(db: Database.Database, id: string): CodingSessionRow | null {
-  const row = db.prepare("SELECT * FROM agent_session_metadata WHERE id = ?").get(id);
+  const row = db.prepare(`${SESSION_SELECT} WHERE m.id = ?`).get(id);
   return row ? toCodingSession(row) : null;
 }
 
 export function getCodingSessions(db: Database.Database, projectId: string): CodingSessionRow[] {
-  return (db.prepare("SELECT * FROM agent_session_metadata WHERE project_id = ? ORDER BY updated_at DESC LIMIT 50").all(projectId) as unknown[])
+  return (db.prepare(`${SESSION_SELECT} WHERE m.project_id = ? ORDER BY m.updated_at DESC LIMIT 50`).all(projectId) as unknown[])
     .map(toCodingSession);
 }
 
@@ -145,4 +151,50 @@ export function saveSessionTodos(db: Database.Database, sessionId: string, todos
 export function getSessionTodos(db: Database.Database, sessionId: string): SessionTodo[] {
   return (db.prepare("SELECT content, status, priority FROM session_todos WHERE session_id = ? ORDER BY position ASC").all(sessionId) as SessionTodoRow[])
     .map(toSessionTodo);
+}
+
+// ── Session worktrees ─────────────────────────────────────────────────────────
+
+export interface SessionWorktreeRow {
+  sessionId: string;
+  path: string;
+  branch: string;
+  baseBranch: string | null;
+  baseCommit: string;
+  repoDir: string;
+  createdAt: string;
+}
+
+export function insertSessionWorktree(db: Database.Database, w: Omit<SessionWorktreeRow, "createdAt">): void {
+  db.prepare(`INSERT OR REPLACE INTO session_worktrees (session_id, path, branch, base_branch, base_commit, repo_dir, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+    .run(w.sessionId, w.path, w.branch, w.baseBranch, w.baseCommit, w.repoDir, ts());
+}
+
+export function getSessionWorktree(db: Database.Database, sessionId: string): SessionWorktreeRow | null {
+  const row = db.prepare("SELECT * FROM session_worktrees WHERE session_id = ?").get(sessionId) as
+    { session_id: string; path: string; branch: string; base_branch: string | null; base_commit: string; repo_dir: string; created_at: string } | undefined;
+  return row ? { sessionId: row.session_id, path: row.path, branch: row.branch, baseBranch: row.base_branch, baseCommit: row.base_commit, repoDir: row.repo_dir, createdAt: row.created_at } : null;
+}
+
+/** Point a session at another folder (its worktree went, so back to the main checkout). */
+export function setCodingSessionCwd(db: Database.Database, sessionId: string, cwd: string): void {
+  db.prepare("UPDATE agent_session_metadata SET cwd = ?, updated_at = ? WHERE id = ?").run(cwd, ts(), sessionId);
+}
+
+export function deleteSessionWorktree(db: Database.Database, sessionId: string): void {
+  db.prepare("DELETE FROM session_worktrees WHERE session_id = ?").run(sessionId);
+}
+
+/**
+ * Folders file and git access may reach: every project's code directory plus
+ * every live session worktree (main-process rows only; the renderer cannot add one).
+ */
+export function allowedCodeRoots(db: Database.Database): string[] {
+  const dirs = (db.prepare("SELECT code_directory FROM projects WHERE code_directory IS NOT NULL").all() as { code_directory: string }[])
+    .map((r) => r.code_directory);
+  let worktrees: string[] = [];
+  try {
+    worktrees = (db.prepare("SELECT path FROM session_worktrees").all() as { path: string }[]).map((r) => r.path);
+  } catch { /* table not created yet */ }
+  return [...dirs, ...worktrees];
 }

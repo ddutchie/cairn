@@ -8,6 +8,7 @@ import { id } from "@/lib/utils";
 import type { ChatMessage, CodingSessionSummary } from "@/types";
 import { chatSessionId } from "../../../shared/agent/session-identity";
 import { openCodingSession } from "@/store/coding-sessions";
+import { prepareSessionFolder, worktreeTitle } from "@/lib/session-worktree";
 
 export type ForkTarget = "chat" | "coding";
 
@@ -72,14 +73,28 @@ export function useForkSession(source: ForkSource) {
 
   async function forkToCoding() {
     const projectId = coding?.projectId ?? codeProject?.id;
-    const cwd = coding?.cwd ?? codeProject?.codeDirectory;
     const from = coding?.sessionId ?? (thread ? chatSessionId(thread.id) : undefined);
-    if (!projectId || !cwd || !from) return;
+    if (!projectId || !from) return;
+    const sessionId = id();
+    const taskTitle = forkTitle(coding ? coding.taskTitle : (thread && (state.projectedTitles[thread.id] ?? thread.title)), coding ? "Session" : "Chat");
+    // A fork of a coding session stays in its folder (and worktree); a chat
+    // continued in Agent starts where any new session would.
+    let cwd = coding?.cwd;
+    let worktree: CodingSessionSummary["worktree"] = null;
+    if (!cwd) {
+      if (!codeProject?.codeDirectory) return;
+      try {
+        ({ cwd, worktree } = await prepareSessionFolder(codeProject, sessionId, worktreeTitle(taskTitle)));
+      } catch (e) {
+        fail(`Fork failed: ${e instanceof Error ? e.message : String(e)}`);
+        return;
+      }
+    }
     const store = useCairnStore.getState();
     const now = new Date().toISOString();
     const summary: CodingSessionSummary = {
-      id: id(), projectId, cwd,
-      taskTitle: forkTitle(coding ? coding.taskTitle : (thread && (state.projectedTitles[thread.id] ?? thread.title)), coding ? "Session" : "Chat"),
+      id: sessionId, projectId, cwd, worktree,
+      taskTitle,
       taskId: null, mode: "execute", planNoteId: null, planContent: null, status: "running", spawnedAt: now, updatedAt: now,
       forkedFrom: from,
     };

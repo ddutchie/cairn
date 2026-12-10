@@ -3,6 +3,14 @@ import { buildAgentSystemPrompt } from "./coding-session-prompt";
 import { buildInventory } from "./tool-inventory";
 
 describe("buildAgentSystemPrompt", () => {
+  it("tells a session in a worktree which branch it is on, and nothing to others", () => {
+    const context = { projectName: "Cairn", cwd: "/tmp/cairn", taskTitle: "T", workspaceId: "w", projectId: "p" };
+    const inWorktree = buildAgentSystemPrompt({ ...context, worktree: { branch: "cairn/t-1", baseBranch: "main" } });
+    expect(inWorktree).toContain("## Your worktree");
+    expect(inWorktree).toContain("`cairn/t-1` (made from `main`)");
+    expect(buildAgentSystemPrompt(context)).not.toContain("## Your worktree");
+  });
+
   it("keeps Cairn's base prompt stable across engine plan-mode transitions", () => {
     const context = {
       projectName: "Cairn",

@@ -4,7 +4,7 @@
  */
 
 import type {
-  GitBranchList, GitFileDiff, GitLogEntry, GitPrStatus, GitStashAction, GitStatus,
+  GitBranchList, GitFileDiff, GitLogEntry, GitPrStatus, GitStashAction, GitStatus, SessionWorktreeStatus,
 } from "../../../shared/types/git";
 import { domainCall, type ElectronApi } from "./client";
 
@@ -36,4 +36,13 @@ export const gitClient = {
   async discard(cwd: string, paths: string[]): Promise<void> {
     for (const p of paths) await git((g) => g.discard(cwd, p));
   },
+  /** Make a branch and folder for a new session from the project's code folder. */
+  worktreeCreate: (codeDirectory: string, sessionId: string, title: string) =>
+    git((g) => g.worktreeCreate(codeDirectory, sessionId, title)),
+  /** null when the session has no worktree. */
+  worktreeStatus: (sessionId: string): Promise<SessionWorktreeStatus | null> => git((g) => g.worktreeStatus(sessionId)),
+  /** Merge the session's branch into its base branch in the main checkout. */
+  worktreeMerge: (sessionId: string, title: string) => git((g) => g.worktreeMerge(sessionId, title)),
+  /** Remove the session's folder; `discard` also deletes its branch. */
+  worktreeRemove: (sessionId: string, title: string, discard: boolean) => git((g) => g.worktreeRemove(sessionId, title, discard)),
 };

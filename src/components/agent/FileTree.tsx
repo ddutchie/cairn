@@ -11,7 +11,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import {
   ChevronRight, ChevronDown, FolderOpen, Folder,
   FileText, FileCode, FileJson, Settings, AlertCircle, Search, X,
-  Copy, ExternalLink, FolderSearch,
+  Copy, ExternalLink, FolderSearch, GitBranch,
 } from "lucide-react";
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
@@ -172,9 +172,13 @@ function TreeNode({ entry, depth, activePath, onFileClick }: TreeNodeProps) {
 
 interface FileTreeProps {
   project: Project | null;
+  /** The folder to list instead of the project's code folder (the shown session's worktree). */
+  root?: string | null;
+  /** The worktree's branch, shown beside the folder name. */
+  branch?: string | null;
 }
 
-export function FileTree({ project }: FileTreeProps) {
+export function FileTree({ project, root, branch }: FileTreeProps) {
   const { activeEditorFile, openWorkbenchItem, updateProject } = useCairnStore(useShallow((s) => ({
     activeEditorFile: activeFilePath({ tabs: s.workbenchTabs, activeKey: s.activeWorkbenchKey }),
     openWorkbenchItem: s.openWorkbenchItem,
@@ -196,7 +200,9 @@ export function FileTree({ project }: FileTreeProps) {
   const [searching, setSearching]       = useState(false);
   const searchInputRef                  = useRef<HTMLInputElement>(null);
 
-  const codeDirectory = project?.codeDirectory ?? null;
+  const codeDirectory = root ?? project?.codeDirectory ?? null;
+  // Named after the project's folder even when listing a worktree (whose folder name is an id).
+  const folderName = (project?.codeDirectory ?? codeDirectory ?? "").split(/[\\/]/).filter(Boolean).pop() ?? "Files";
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -344,8 +350,13 @@ export function FileTree({ project }: FileTreeProps) {
       ) : (
         <div className="flex items-center gap-1.5 px-3 h-9 border-b border-[var(--border)] bg-[var(--surface-2)] flex-shrink-0">
           <FolderOpen size={12} className="text-[var(--text-tertiary)]" />
-          <span className="text-xs font-medium text-[var(--text-tertiary)] truncate flex-1">
-            {codeDirectory.split("/").pop() ?? "Files"}
+          <span className="text-xs font-medium text-[var(--text-tertiary)] truncate flex-1 min-w-0">
+            {folderName}
+            {branch && (
+              <span className="ml-1.5 inline-flex items-center gap-0.5 font-mono font-normal text-2xs text-[var(--text-tertiary)]">
+                <GitBranch size={10} aria-hidden />{branch}
+              </span>
+            )}
           </span>
           <IconButton
             label="Refresh file tree" tooltip="Refresh"

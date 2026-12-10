@@ -27,6 +27,7 @@ import { agentClient } from "@/lib/ipc/agent";
 import { sessionClient } from "@/lib/ipc/session";
 import type { TaskCard } from "@/types";
 import { openCodingSession } from "@/store/coding-sessions";
+import { prepareSessionFolder, worktreeTitle } from "@/lib/session-worktree";
 
 interface SpawnAgentModalProps {
   card?: TaskCard;
@@ -114,6 +115,8 @@ export function SpawnAgentModal({ card, open, onClose }: SpawnAgentModalProps) {
 
     try {
       if (sessionType === "coding") {
+        // A worktree when the project asks for one; an error here stops the spawn and is shown.
+        const folder = await prepareSessionFolder(project, sessionId, worktreeTitle(taskTitle, prompt));
         const now = new Date().toISOString();
         // Persist the session row to SQLite immediately
         try {
@@ -122,7 +125,7 @@ export function SpawnAgentModal({ card, open, onClose }: SpawnAgentModalProps) {
             projectId: project.id,
             taskTitle,
             taskId: card?.id ?? null,
-            cwd: codeDirectory,
+            cwd: folder.cwd,
             mode: "execute",
             spawnedAt: now,
           });
@@ -137,7 +140,7 @@ export function SpawnAgentModal({ card, open, onClose }: SpawnAgentModalProps) {
           agentId:       "cairn-agent",
           agentName:     "Cairn Agent",
           projectId:     project.id,
-          cwd:           codeDirectory,
+          cwd:           folder.cwd,
           status:        "running",
           exitCode:      null,
           spawnedAt:     now,
@@ -184,7 +187,7 @@ export function SpawnAgentModal({ card, open, onClose }: SpawnAgentModalProps) {
         onClose();
       }
     } catch (e) {
-      setSpawnError(String(e));
+      setSpawnError(e instanceof Error ? e.message : String(e));
     } finally {
       setSpawning(false);
     }

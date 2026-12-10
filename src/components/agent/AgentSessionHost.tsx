@@ -14,6 +14,7 @@ import { useCallback, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { ArrowLeftFromLine, Bot, Code2, ExternalLink, Focus, Plus, TerminalSquare } from "lucide-react";
 import { requestAgentComposer } from "./editor-registry";
+import { SessionWorktreeBar } from "./SessionWorktreeBar";
 import { useCairnStore } from "@/store";
 import { cn } from "@/lib/utils";
 import { IconButton } from "@/components/ui/icon-button";
@@ -219,6 +220,7 @@ export function AgentSessionHost({ visible }: { visible: boolean }) {
               ) : (
                 <>
                   <AgentForkOrigin sessionId={session.sessionId} />
+                  <SessionWorktreeBar session={session} />
                   <AgentChatPane session={session} isActive={shown && visible} />
                 </>
               )}

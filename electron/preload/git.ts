@@ -21,5 +21,9 @@ export const gitApi = {
     createPr: (cwd: string, opts: { title: string; body?: string; base?: string }) => invokeContract("git:createPr", { cwd, ...opts }),
     prStatus: (cwd: string) => invokeContract("git:prStatus", { cwd }),
     discard:  (cwd: string, filePath: string) => invokeContract("git:discard", { cwd, filePath }),
+    worktreeCreate: (codeDirectory: string, sessionId: string, title: string) => invokeContract("git:worktreeCreate", { codeDirectory, sessionId, title }),
+    worktreeStatus: (sessionId: string) => invokeContract("git:worktreeStatus", { sessionId }),
+    worktreeMerge:  (sessionId: string, title: string) => invokeContract("git:worktreeMerge", { sessionId, title }),
+    worktreeRemove: (sessionId: string, title: string, discard: boolean) => invokeContract("git:worktreeRemove", { sessionId, title, discard }),
   },
 } as const;
