@@ -89,8 +89,8 @@ Each phase should land on its own and leave the app working.
 
 ## Decisions on the open questions (2026-12-10)
 
-- **Terminals** move to the Agent view's bottom panel (`AgentBottomTerminal`), next to the code they
-  act on. The drawer holds chat only.
+- **Terminals** leave the drawer, which holds chat only. Revised after review (see below): the
+  external agent sessions join the Agent view's session tabs, and the bottom panel stays a plain shell.
 - **No-codebase projects** keep the Agent view and its sidebar entry, with the existing empty state
   and a "Choose folder" action. Navigation does not appear or disappear per project.
 - **Peek style** is a tab in the editor area, beside editor, diff, git and architecture, so the agent
@@ -100,7 +100,68 @@ Each phase should land on its own and leave the app working.
 - **Pop-out window** stays as is, for both kinds. Phase 1 only needs to check that pop-in returns to
   the right surface per kind.
 
-## Still open
+## Review findings (2026-12-10, second pass)
 
-- Whether model-run terminals started from a chat turn need to stay visible from chat (the drawer
-  would then link to the Agent view's terminal instead of showing it).
+### Correction: the drawer's "terminals" are external coding agents
+
+The pty tabs in the drawer are not plain shells. They are CLI coding agents (the `coding-agents`
+slice) started from `SpawnAgentModal` via `agentClient.spawn`, which already calls `setView("agent")`.
+`AgentBottomTerminal` is a different thing: one plain login shell in the code folder, outside
+`TerminalManager`. So the terminals decision is revised:
+
+- **External agent sessions (pty) join the Agent view's session tabs**, next to Cairn coding sessions,
+  rendered with `SessionMount`. They are agents, so they sit where agents sit.
+- **The bottom panel stays the user's own shell.** Unchanged.
+- The earlier open question about terminals started from chat is moot: the chat toolset has no
+  `bash` or terminal tools (see "Agent tools & surfaces" in `AGENTS.md`), so chat never owns one.
+
+### Gaps the phases must cover
+
+1. **Selection is global, the view is per project.** `activeCodingSessionId` is not reset or scoped
+   when the project changes, and the drawer today can show project A's coding session while project B
+   is active. In the Agent view that becomes a visible mismatch (B's file tree, A's agent). Make the
+   selection per project (`projectId → sessionId`) and show only the active project's sessions.
+2. **Cross-project opens are order-sensitive.** `setActiveProject` forces `activeView: "overview"`, so
+   opening a coding session from another project must switch project *then* `setView("agent")`.
+   Put this in one store action (`openCodingSession(projectId, sessionId)`) instead of every caller.
+3. **Every caller that opens a coding session**, to route through that action:
+   `SessionBrowser` (dropdown, sidebar `project` variant, Overview `preview` variant, which today
+   sends coding sessions to the centred "chat" view), `useSessionNavigation`, `useAgentSessionActions`
+   (new and resume), `SpawnAgentModal`, `card-agent-badge`, `notification-center`, the startup
+   restore in `page.tsx`, and the Agent-view effect in `page.tsx`.
+   `card-agent-badge` and `notification-center` already call `openSession(id, "coding")` without
+   opening the drawer or switching project, so today they can select a session nobody can see. The
+   new action fixes both.
+4. **File and diff links, not only notes and tasks.** `ConversationToolCall`'s "Open file" and "View
+   diff" set a context panel and force the centred presentation. In the Agent view they should open
+   in the existing editor and diff tabs (`CairnEvents.openFileAtLine`, `DiffViewer`) instead.
+5. **Pop-out state is one flag.** `chatPoppedOut` is a single boolean shared by both kinds, and the
+   pop-in listener lives in `SessionPane`. Track the popped-out session id instead, have each host
+   listen, and route `chat:poppedIn` by the session's kind (the payload already carries `sessionId`).
+6. **Width.** With the chat drawer open over the Agent view there are five columns (sidebar, tree,
+   editor, agent pane, drawer). Define the narrow behaviour: collapse the file tree first, then let
+   the agent pane take the editor's place, and replace `reconcileNarrowChat`'s assumption that the
+   drawer may hold a coding session.
+7. **Keyboard.** `⌘/` stays the chat toggle. Add a shortcut that focuses the agent composer in the
+   Agent view (proposal: `⌘L`, if free). `⌘⇧F` is already left to the editor in the Agent view.
+8. **Running-session pin should also show "needs you".** A coding turn waiting on an approval or a
+   question matters more than one that is merely running. Read both from the session state, not
+   only `useSessionRunningIds`.
+9. **Automation-dev sessions** keep their own modal (`automation-dev-modal.tsx` mounts
+   `AgentChatPane`); the coding host must keep excluding `role === "automation-dev"`, as
+   `SessionPane` does now.
+10. **Tutorial.** The `agent-view` and `chat-toggle` steps in `AppTutorial` need new copy, and the
+    final step's auto-open of the drawer should stay chat-only.
+11. **Release work.** A changelog entry per phase that users can see, a What's New card
+    (`scripts/features.config.js`) when phase 3 lands, and a marketing-site pass: the Agent and Chat
+    pages and the Agent view screenshots (`npm run screenshots`). `docs/design-language.md` should
+    gain a line on peek tabs.
+
+### Phase changes
+
+- Phase 1 also adds the per-project selection and `openCodingSession` (gaps 1–3), since the host
+  cannot render the right session without them.
+- Phase 3 also covers file and diff links (gap 4).
+- Phase 4 also covers pop-out (gap 5), width (gap 6), the shortcut (gap 7), the pin state (gap 8)
+  and the tutorial (gap 10).
+
