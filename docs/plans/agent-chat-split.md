@@ -88,11 +88,11 @@ the *surface* and the *session* are the same selector.
   (whatever the previous view was) in the agent pane header.
 
 ### Keyboard
-- **Fix the global handler first** (`page.tsx`, the `keydown` effect). It treats Ctrl as ⌘ on macOS
-  and ignores `defaultPrevented`, so today ⌘/ in the editor both comments the line (CodeMirror's
-  `Mod-/`) and toggles chat, and Ctrl+K in a terminal opens Search. Use `metaKey` only on macOS;
-  skip when the event was handled or the target is in `.cm-editor` or `.xterm`, except for an
-  explicit list of global shortcuts.
+- **Global handler fixed (phase 0.5, done).** It treated Ctrl as ⌘ on macOS and ignored
+  `defaultPrevented`, so ⌘/ in the editor both commented the line (CodeMirror's `Mod-/`) and toggled
+  chat, and Ctrl+K in a macOS text field opened Search instead of deleting to the end of the line.
+  Now `lib/global-shortcuts.ts`: ⌘ on macOS, Ctrl elsewhere, never both; handled and composing
+  keys are skipped. Terminals were never affected: xterm cancels and stops the keys it uses.
 - **⌘L focuses the agent composer** in the Agent view and adds the editor selection as context
   (Cursor's convention). Verified free: CodeMirror 6.11.2's `selectLine` is Ctrl-L on macOS and
   Alt-L elsewhere, and the app binds nothing to it.
@@ -178,8 +178,8 @@ from the host); the mobile app (no coding sessions).
 Each phase lands alone and leaves the app working.
 
 0. **Done.** Agent view no longer opens the drawer on a project without a codebase.
-0.5 **Keyboard handler fix** (macOS `metaKey`, `defaultPrevented`, editor and terminal targets).
-   Fixes today's ⌘/ and Ctrl+K bugs; no layout change.
+0.5 **Done.** Keyboard handler fix (macOS `metaKey` only, `defaultPrevented`, composition).
+   Fixes ⌘/ in the editor and Ctrl text keys on macOS; no layout change.
 1a. **Store-level session subscribers** for coding and chat (Architecture 1). No visible change.
     Fixes lost output on project switch.
 1b. **`openCodingSession` and per-project selection**, every caller routed through it
@@ -205,7 +205,7 @@ Each phase lands alone and leaves the app working.
   project with no codebase); `openCodingSession` across workspaces and projects, ordering and
   races, unloaded sessions; link routing from each surface; pop-out replace and close with
   `sessionId`; deleting the open session; IPC mock parity for the new payloads; keyboard handler
-  cases (⌘/ in the editor, Ctrl+K in a terminal).
+  cases (done: `lib/global-shortcuts.test.ts`).
 
 ## Follow-ups, not in this plan
 

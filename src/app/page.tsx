@@ -46,7 +46,8 @@ import { NEW_FEATURES_REGISTRY } from "@/lib/new-features-registry";
 import { completeOnboarding } from "@/lib/complete-onboarding";
 import { clearOnboardingInProgress, isOnboardingInProgress, readPendingImport } from "@/lib/onboarding-progress";
 import { QuickCapture } from "@/components/layout/QuickCapture";
-import { visibleNumberedViews } from "@/components/layout/sidebar-utils";
+import { isMacPlatform, visibleNumberedViews } from "@/components/layout/sidebar-utils";
+import { isGlobalShortcutCandidate } from "@/lib/global-shortcuts";
 import { persist, reportIpcError } from "@/lib/ipc/client";
 import { appClient } from "@/lib/ipc/app";
 import { hasElectron } from "@/lib/ipc/client";
@@ -334,9 +335,12 @@ export default function Home() {
 
   // Global keyboard shortcuts
   useEffect(() => {
+    const isMac = isMacPlatform();
     function handleKeyDown(e: KeyboardEvent) {
-      const { key, metaKey, ctrlKey } = e;
-      const mod = metaKey || ctrlKey;
+      const { key } = e;
+      // ⌘ on macOS, Ctrl elsewhere; skips keys a focused control already handled
+      // (e.g. CodeMirror's ⌘/ toggle comment). See lib/global-shortcuts.ts.
+      const mod = isGlobalShortcutCandidate(e, isMac);
       // Skip if focus is inside an input/textarea/contenteditable
       const tag = (e.target as HTMLElement)?.tagName;
       const inInput = tag === "INPUT" || tag === "TEXTAREA" || (e.target as HTMLElement)?.isContentEditable;
