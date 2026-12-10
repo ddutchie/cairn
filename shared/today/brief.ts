@@ -504,6 +504,8 @@ export interface TodayApp {
 export interface TodayMarks {
   done: string[];
   edits: Record<string, string>;
+  /** Board cards a tick completed: item id → the column the card was in, so unticking can put it back. */
+  moved?: Record<string, string>;
 }
 
 export const EMPTY_TODAY_MARKS: TodayMarks = { done: [], edits: {} };

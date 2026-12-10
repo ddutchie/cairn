@@ -22,6 +22,8 @@ export interface TodayBriefSession {
   finished: boolean;
   /** Why the last save failed; cleared by the next save that works. */
   saveError?: string;
+  /** Ids the user marked done on an earlier day (id → day); upserts leave them out. */
+  settled?: ReadonlyMap<string, string>;
 }
 
 function itemSchema(people: boolean) {
@@ -29,7 +31,7 @@ function itemSchema(people: boolean) {
   type: "object",
   properties: {
     lane: { type: "string", enum: [...TODAY_LANES], description: "decision: the user has to choose (give choices). todo: an action to take, no choice. draft: text you wrote for the user to send. fyi: progress worth knowing, no action. event: a meeting today." },
-    id: { type: "string", description: "Stable id built from where the item came from, e.g. \"slack-C08AB-1712345.67\", \"jira-CAIRN-212\", \"card-<cardId>\", \"mail-<messageId>\". Reuse it to update an item; a refresh later today keeps the user's done and dismissed state by id. Optional for events." + (people ? " An event with attendees needs the calendar's own event id here, or it is not linked to people." : "") },
+    id: { type: "string", description: "Stable id built from where the item came from, e.g. \"slack-C08AB-1712345.67\", \"jira-CAIRN-212\", \"card-<cardId>\", \"mail-<messageId>\". Reuse it to update an item; the user's done and dismissed state is kept by id, on later days too. Optional for events." + (people ? " An event with attendees needs the calendar's own event id here, or it is not linked to people." : "") },
     projectId: { type: "string", description: "The Cairn project this belongs to (ids are in the project facts), when it clearly belongs to one." },
     question: { type: "string", description: "decision/todo: the question (yes/no or either/or) or the action, verb first." },
     body: { type: "string", description: "decision/todo: at most 30 words of context." },
@@ -93,11 +95,11 @@ export function todayBriefTools(session: TodayBriefSession, onChange: (brief: To
     tool("today_read",
       "Read the Today brief as it stands: the ids, lanes and titles of every item. Call it first on a refresh, so you update items already there instead of adding copies.",
       { type: "object", properties: {} },
-      () => JSON.stringify(briefOutline(session.brief))),
+      () => JSON.stringify(briefOutline(session.brief, session.settled))),
     tool("today_upsert",
       "Add or update items on the Today brief, several per call. An id that already exists is replaced, even in another lane. The user sees each item as soon as you add it, so add items as you find them rather than all at the end. Items that fail a check come back with the reason; fix and resend them.",
       { type: "object", properties: { items: { type: "array", items: ITEM_SCHEMA, minItems: 1, maxItems: 12 } }, required: ["items"] },
-      (a) => changed(upsertItems(session.brief, Array.isArray(a.items) ? a.items as Record<string, unknown>[] : [], new Date(), people))),
+      (a) => changed(upsertItems(session.brief, Array.isArray(a.items) ? a.items as Record<string, unknown>[] : [], new Date(), people, session.settled))),
     tool("today_remove",
       "Remove items from the Today brief by id, only when they were handled or are no longer true (answered, merged, closed, cancelled). Never remove an open item to make room: a removed item is gone from the next day's brief too. An item carried from an earlier day needs a reason.",
       {

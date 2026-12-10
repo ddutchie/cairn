@@ -58,18 +58,42 @@ export function readTodayMarks(workspacePath: string, automation: Automation, da
   try {
     const o = JSON.parse(fs.readFileSync(marksPath(workspacePath, automation, date), "utf8")) as Partial<TodayMarks>;
     const done = Array.isArray(o.done) ? o.done.filter((x): x is string => typeof x === "string") : [];
-    const edits: Record<string, string> = {};
-    if (o.edits && typeof o.edits === "object") for (const [k, v] of Object.entries(o.edits)) if (typeof v === "string") edits[k] = v;
-    return { done, edits };
+    const strings = (v: unknown) => {
+      const out: Record<string, string> = {};
+      if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) if (typeof x === "string") out[k] = x;
+      return out;
+    };
+    const edits = strings(o.edits);
+    const moved = strings(o.moved);
+    return Object.keys(moved).length ? { done, edits, moved } : { done, edits };
   } catch {
     return { done: [], edits: {} };
   }
 }
 
-/** Mark items done (true) or not (false), and set (text) or drop (null) draft edits, for one day. */
+/**
+ * Every id the user marked done on a day before `date`, with the latest such day. Read from the marks
+ * files still on disk (the last TODAY_KEEP_DAYS), so a tick holds after the day it was made.
+ */
+export function readTodayDoneBefore(workspacePath: string, automation: Automation, date: string): Map<string, string> {
+  const settled = new Map<string, string>();
+  let files: string[];
+  try { files = fs.readdirSync(todayDir(workspacePath, automation)); } catch { return settled; }
+  for (const f of files.sort()) {
+    const m = f.match(/^(\d{4}-\d{2}-\d{2})\.marks\.json$/);
+    if (!m || m[1] >= date) continue;
+    for (const id of readTodayMarks(workspacePath, automation, m[1]).done) settled.set(id, m[1]);
+  }
+  return settled;
+}
+
+/**
+ * Mark items done (true) or not (false), set (text) or drop (null) draft edits, and record (column) or
+ * forget (null) the board column a tick moved a card from, for one day.
+ */
 export function updateTodayMarks(
   workspacePath: string, automation: Automation, date: string,
-  patch: { done?: Record<string, boolean>; edits?: Record<string, string | null> },
+  patch: { done?: Record<string, boolean>; edits?: Record<string, string | null>; moved?: Record<string, string | null> },
 ): TodayMarks {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Invalid date.");
   const marks = readTodayMarks(workspacePath, automation, date);
@@ -77,7 +101,9 @@ export function updateTodayMarks(
   for (const [id, on] of Object.entries(patch.done ?? {})) { if (on) done.add(id); else done.delete(id); }
   const edits = { ...marks.edits };
   for (const [id, text] of Object.entries(patch.edits ?? {})) { if (text === null) delete edits[id]; else edits[id] = text; }
-  const next = { done: [...done], edits };
+  const moved = { ...marks.moved };
+  for (const [id, column] of Object.entries(patch.moved ?? {})) { if (column === null) delete moved[id]; else moved[id] = column; }
+  const next: TodayMarks = Object.keys(moved).length ? { done: [...done], edits, moved } : { done: [...done], edits };
   const file = marksPath(workspacePath, automation, date);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   // Write then rename, as saveTodayBrief does: get_today (MCP) can read while the app saves.

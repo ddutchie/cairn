@@ -45,7 +45,7 @@ import { isTodayBriefTool } from "./today-tools";
 // The saved files and the row lookup live in today-files.ts, so the MCP runtime can read them too.
 export {
   TODAY_KEEP_DAYS, findTodayAutomation, isTodayAutomation, listTodayHistory, loadLatestTodayBrief, loadTodaySnapshot,
-  pruneTodayFiles, readTodayMarks, saveTodayBrief, snapshotTodayBrief, updateTodayMarks,
+  pruneTodayFiles, readTodayDoneBefore, readTodayMarks, saveTodayBrief, snapshotTodayBrief, updateTodayMarks,
 } from "./today-files";
 
 /**
@@ -170,7 +170,7 @@ export const TODAY_RECIPE = `Prepare the user's Today brief: one short page, rea
 - Call get_item only for cards you will turn into an item; the facts already have their titles and dates.
 
 ## Carried items
-Items with "carriedSince" are still open from an earlier day. Don't look each one up: the searches above show what changed. Remove one if those results or the project facts show it was handled (answered, merged, closed, moved on), update it if something changed, and otherwise leave it as it is. Don't add a second copy.
+Items with "carriedSince" are still open from an earlier day. Don't look each one up: the searches above show what changed. Remove one if those results or the project facts show it was handled (answered, merged, closed, moved on), update it if something changed, and otherwise leave it as it is. Don't add a second copy. today_read's "markedDoneByUser" lists items the user ticked off on an earlier day: never add those again as a decision, to-do or draft, even if the source still shows them open.
 
 ## Drafts
 For up to 4 items that need a written answer (a reply, review notes, a card breakdown), write the draft yourself (lane "draft") and link it from the decision choice it carries out with draftId.
