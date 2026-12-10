@@ -306,6 +306,20 @@ const FEATURES = [
       "Three rarities: Legendary gear can drop from Day 1, and Valhalla makes it much easier to find.",
     ],
   },
+  {
+    id: "v3.3.7-agent-workbench",
+    version: "v3.3.7",
+    title: "Chat and Agent, side by side",
+    category: "Coding",
+    description:
+      "Chat is for questions and planning; the Agent view is where code gets written. Agent sessions now sit beside a workbench that shows what they open and change, and you hear about an agent that needs you from any view.",
+    highlights: [
+      "Chats | Agent: The sidebar switches between your chats and your agent sessions, with running ones first. Continue a chat in Agent and each links to the other.",
+      "Workbench tabs: Files, notes, tasks and people the agent links to open as preview tabs beside the session. The Touched tab and This session diff show what it changed.",
+      "Needs you: A button in the top bar shows when an agent is waiting for an approval or an answer, on any view, and lets you allow a simple one in place.",
+      "Focus and keys: Focus mode gives the conversation the room. ⌘L sends your editor selection to the agent, ⌘J folds the shell.",
+    ],
+  },
 ];
 
 module.exports = { FEATURES };
