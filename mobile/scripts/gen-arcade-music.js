@@ -18,11 +18,16 @@ const ROOT = path.resolve(__dirname, "..", "..");
 const ASSETS = path.join(ROOT, "prototypes", "little-fire-tv", "AudioAssets");
 const OUT = path.join(__dirname, "..", "src", "games", "pixel", "music-assets.generated.js");
 
+// This runs inside Xcode's bundle phase, where any "error:" in the output fails
+// the whole build, even when the script exits 0. So a failed bake must not print one.
 if (process.platform === "darwin") {
   try {
-    execFileSync(process.execPath, [path.join(ROOT, "scripts", "bake-little-fire-audio.mjs")], { stdio: "inherit" });
+    execFileSync(process.execPath, [path.join(ROOT, "scripts", "bake-little-fire-audio.mjs")], {
+      stdio: ["ignore", "inherit", "pipe"],
+    });
   } catch (e) {
-    console.warn(`[gen-arcade-music] bake failed (${e.message}); using whatever is already baked`);
+    const detail = String(e.stderr || e.message).replace(/error:/gi, "error -");
+    console.warn(`[gen-arcade-music] bake failed; using whatever is already baked\n${detail}`);
   }
 }
 

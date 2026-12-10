@@ -66,8 +66,13 @@ if (process.platform !== "darwin") {
 console.log(`[audio-bake] baking Nordic audio assets (version ${version})...`);
 const bundlePath = path.join(ROOT, "node_modules/.cache/audio-bake.mjs");
 fs.mkdirSync(path.dirname(bundlePath), { recursive: true });
+// The root install has esbuild; on EAS only mobile/ is installed.
+const esbuild = ["node_modules/.bin/esbuild", "mobile/node_modules/.bin/esbuild"]
+  .map((rel) => path.join(ROOT, rel))
+  .find((file) => fs.existsSync(file));
+if (!esbuild) throw new Error("[audio-bake] esbuild is not installed");
 execFileSync(
-  path.join(ROOT, "node_modules/.bin/esbuild"),
+  esbuild,
   [
     path.join(ROOT, "scripts/audio-bake/render-all.ts"),
     "--bundle",
