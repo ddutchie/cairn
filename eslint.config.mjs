@@ -128,11 +128,10 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
-    // Compiled Electron + MCP bundles — not source
-    "dist-electron/**",
+    // Build output (dist-electron, dist-mcp, dist-steamdeck, …) — not source
+    "dist*/**",
     // Native addons and the generated arcade game script staged by the build (gitignored)
     "electron-native/**",
-    "dist-mcp/**",
     // Mobile (Expo/React Native) has its own RN-aware ESLint config
     // (mobile/eslint.config.js). The Next.js/web rules here flag valid RN
     // patterns, so it is linted separately.
@@ -144,6 +143,9 @@ const eslintConfig = defineConfig([
     "scratch/**",
     // Playwright scratch probes, also gitignored.
     ".pw-scratch/**",
+    // Agent worktrees are full repo copies. The root-relative ignores here don't
+    // reach into them, and their .cjs files crash ESLint (no react-hooks plugin).
+    ".claude/**",
     // Plain Node.js CJS build/helper scripts
     "scripts/**",
     // Vitest SQLite shim — CJS, require() is intentional
