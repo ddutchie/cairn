@@ -165,3 +165,7 @@ slice) started from `SpawnAgentModal` via `agentClient.spawn`, which already cal
 - Phase 4 also covers pop-out (gap 5), width (gap 6), the shortcut (gap 7), the pin state (gap 8)
   and the tutorial (gap 10).
 
+## Still open
+
+- The composer shortcut (`⌘L` proposed; check it is unused).
+- Whether the Overview's recent-sessions preview should still open chat sessions in the centred view.
