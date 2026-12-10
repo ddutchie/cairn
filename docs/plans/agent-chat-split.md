@@ -79,6 +79,27 @@ files, diffs, notes and tasks. That way of working is kept for coding sessions, 
 - Phase 3 builds the tabs host-agnostic so both layouts use one component; the Focus toggle lands
   in phase 4.
 
+## Sidebar: Conversations with a Chats | Coding toggle
+
+The sidebar's Conversations section (`DockSidebar`, `SessionBrowser variant="project"`) lists chat
+threads, coding sessions and external agent sessions together. It gets a two-way toggle:
+
+- **Chats | Coding**, built on `ui/segmented-control.tsx`. Coding covers Cairn coding sessions and
+  external CLI agents (pty), each with its kind badge.
+- **Routing by kind:** a chat opens in the drawer and leaves the current view alone; a coding row
+  opens the Agent view on that session (`openCodingSession`).
+- **Nothing hides silently:** the segment you are not on shows a dot when one of its sessions is
+  running (green) or needs you (amber), so an approval is never behind the toggle.
+- **Choice is remembered** per window (like the existing topic grouping), not switched by the
+  current view; switching the list when you change view would move rows under the pointer.
+- **Grouping:** chats keep topic grouping (`useTopicGroups`). Coding groups as Needs you, Running,
+  Recent, and shows the linked task when a session has one.
+- **Search** covers the active segment, with a "2 matches in Coding" link to the other.
+- **No codebase:** the toggle is hidden and the list is chats only, unless the project still has old
+  coding sessions.
+- The dropdown in the Agent pane header lists coding sessions only; the drawer's lists chats only.
+- Lands with phase 2, where routing by kind is built.
+
 ## Phases
 
 0. **Done.** The Agent view no longer opens the drawer on a project without a codebase
@@ -195,5 +216,5 @@ slice) started from `SpawnAgentModal` via `agentClient.spawn`, which already cal
 ## Prototype
 
 Clickable mock in the app's dark theme: https://claude.ai/artifact/8npgopfEoKfMwubngt7hWf
-(Focus mode, peek tabs, Diff tab, chat-only drawer, file tree collapsing when chat opens, the running-session pin on
+(sidebar Chats | Coding toggle, Focus mode, peek tabs, Diff tab, chat-only drawer, file tree collapsing when chat opens, the running-session pin on
 Board, an external CLI agent as a session tab).
