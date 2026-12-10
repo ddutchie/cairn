@@ -20,6 +20,8 @@ export const aiApi = {
     fetchKeyInfo: (args: AiEndpoint) => invokeContract("ai:fetchKeyInfo", args),
     /** Which wire protocols the endpoint offers for a model (no generation). */
     probeProtocols: (args: AiEndpoint & { model: string }) => invokeContract("ai:probeProtocols", args),
+    /** Quick Capture: where captured text should go and what it becomes. Writes nothing. */
+    proposeCapture: (args: IpcArgs<"ai:capture:propose">[0]) => invokeContract("ai:capture:propose", args),
   },
 
   // ── Usage statistics (LLM/agent usage log) ─────

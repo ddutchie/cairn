@@ -7,10 +7,10 @@ import { listWorkspaceIds } from "@/db/embeddings-queries";
 import { getCairnContext, getNote, searchNotes } from "@/db/queries";
 import { finalizeRanking, semanticSearch, type SemanticHit } from "@/notes/embeddings";
 import { CAPTURE_RECENT_PROJECT_KEY } from "./commit";
-import { buildCapturePrompt, FILE_CAPTURE_TOOL } from "./prompt";
-import { fallbackProposal, normalizeProposal } from "./proposal";
-import { scoreProjects, termOverlap } from "./rank";
-import type { CaptureCandidate, CaptureContext, CaptureProposal } from "./types";
+import { buildCapturePrompt, FILE_CAPTURE_TOOL } from "@cairn/shared/capture/prompt";
+import { fallbackProposal, normalizeProposal } from "@cairn/shared/capture/proposal";
+import { scoreProjects, termOverlap } from "@cairn/shared/capture/rank";
+import type { CaptureCandidate, CaptureContext, CaptureProposal } from "@cairn/shared/capture/types";
 
 /** Past this the model is too slow for a "quick" capture: show the plain-note fallback. */
 export const CAPTURE_AI_TIMEOUT_MS = 8000;

@@ -25,6 +25,8 @@ export const aiClient = {
   fetchKeyInfo: (args: AiEndpoint) => ai((a) => a.fetchKeyInfo(args)),
   /** Which wire protocols the endpoint offers for a model (no generation). */
   probeProtocols: (args: AiEndpoint & { model: string }) => ai((a) => a.probeProtocols(args)),
+  /** Quick Capture: where captured text should go and what it becomes. Writes nothing. */
+  proposeCapture: (args: IpcArgs<"ai:capture:propose">[0]) => ai((a) => a.proposeCapture(args)),
 };
 
 type UsageApi = NonNullable<ElectronApi["usage"]>;

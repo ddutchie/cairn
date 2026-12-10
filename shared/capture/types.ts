@@ -1,8 +1,9 @@
 /**
  * Shared shapes for "capture that files itself": raw text goes in, a validated
  * `CaptureProposal` comes out, and the user confirms it with one tap. Pure types
- * only — no framework imports, so everything under `src/capture/*.ts` that is
- * not marked impure stays unit-testable in plain Node.
+ * only — no framework imports, so everything under `shared/capture/` stays
+ * unit-testable in plain Node. Shared by the mobile capture sheet and desktop
+ * Quick Capture.
  */
 
 export const PRIORITIES = ["low", "medium", "high", "urgent"] as const;
