@@ -5,7 +5,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const openCodingSession = vi.fn(async () => true);
+const openCodingSession = vi.fn(async (_id: string) => true);
 vi.mock("@/store/coding-sessions", () => ({ openCodingSession: (id: string) => openCodingSession(id) }));
 
 import { useCairnStore } from "@/store";
