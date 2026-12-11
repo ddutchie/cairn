@@ -17,6 +17,9 @@ import { safeDecodeURIComponent } from "@/lib/utils";
 import { stripComments } from "../../../shared/notes/comments";
 import { parseWikilinks, resolveWikilinkRef } from "@/lib/wikilink-parser";
 import type { Note, TaskCard } from "@/types";
+import { CitationChip, CitationContext, CitationSources, useCitations, type CitationContextValue } from "./CitationChip";
+import { citationFor, collectCitations, collectTurnSources } from "../../../shared/notes/citations";
+import type { ConversationToolCall } from "@/lib/conversation/message";
 
 /**
  * Pre-processes markdown text, replacing [[Note Title]] and file backticks with custom URI markdown links.
@@ -97,10 +100,37 @@ function preprocessMarkdown(
  * heading boundaries into memoized chunks, so while a reply streams only the
  * trailing chunk re-parses per token (completed sections are skipped).
  */
-export function MarkdownContent({ content, isUser }: { content: string; isUser?: boolean }) {
+const NO_IDS: ReadonlySet<string> = new Set();
+
+export function MarkdownContent({ content, isUser, toolCalls, streaming }: {
+  content: string;
+  isUser?: boolean;
+  /** The reply's tool calls (empty when it made none): what it searched and read, for its citation chips. */
+  toolCalls?: readonly ConversationToolCall[];
+  /** While the reply streams, no chip is flagged as unread yet. */
+  streaming?: boolean;
+}) {
   const chunks = useMemo(() => splitMarkdownBlocks(content), [content]);
-  if (chunks.length === 1) return <MarkdownChunk content={content} isUser={isUser} />;
-  return <>{chunks.map((chunk, i) => <MarkdownChunk key={i} content={chunk} isUser={isUser} />)}</>;
+  const citations = useMemo(() => (isUser ? [] : collectCitations(stripComments(content))), [content, isUser]);
+  const surface = useConversationSurface();
+  // Judge what a reply read only for a finished chat reply whose tool calls we
+  // were given: an agent session can spread one turn's calls over several messages.
+  const judge = !streaming && citations.length > 0 && toolCalls !== undefined && surface === "chat";
+  const sources = useMemo(() => (judge ? collectTurnSources(toolCalls) : null), [judge, toolCalls]);
+  const notes = useCairnStore((s) => s.notes);
+  const hasCitations = citations.length > 0;
+  const liveNoteIds = useMemo(() => (hasCitations ? new Set(notes.filter((n) => !n.archivedAt).map((n) => n.id)) : NO_IDS), [hasCitations, notes]);
+  const ctx = useMemo<CitationContextValue>(() => ({ citations, sources, liveNoteIds }), [citations, sources, liveNoteIds]);
+  const body = chunks.length === 1
+    ? <MarkdownChunk content={content} isUser={isUser} />
+    : <>{chunks.map((chunk, i) => <MarkdownChunk key={i} content={chunk} isUser={isUser} />)}</>;
+  if (citations.length === 0) return body;
+  return (
+    <CitationContext.Provider value={ctx}>
+      {body}
+      {!streaming && <CitationSources surface={surface} />}
+    </CitationContext.Provider>
+  );
 }
 
 const MarkdownChunk = React.memo(function MarkdownChunk({ content, isUser }: { content: string; isUser?: boolean }) {
@@ -112,6 +142,7 @@ const MarkdownChunk = React.memo(function MarkdownChunk({ content, isUser }: { c
   })));
   // Links open by surface: beside an agent session, or (from chat) in the item's own view.
   const surface = useConversationSurface();
+  const { citations } = useCitations();
 
   const activeProject = useMemo(() => projects.find((p) => p.id === activeProjectId), [projects, activeProjectId]);
   const cwd = activeProject?.codeDirectory ?? null;
@@ -208,7 +239,10 @@ const MarkdownChunk = React.memo(function MarkdownChunk({ content, isUser }: { c
             {children}
           </blockquote>
         ),
-        a: ({ href, children }) => {
+        a: ({ href, title, children }) => {
+          // A `cite` link from note search shows as a numbered source chip.
+          const cite = isUser ? null : citationFor(citations, href, title);
+          if (cite) return <CitationChip cite={cite} surface={surface} />;
           // User-bubble links use the chat foreground token (with accent-fg
           // fallback), matching bubbleFg — on a non-default theme the user
           // bubble text colour isn't the global accent foreground.

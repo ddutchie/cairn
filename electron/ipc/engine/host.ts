@@ -16,6 +16,7 @@ import { deleteSessionEmbeddings } from "../../db/embeddings-queries";
 import { getWorkspaceApprovalGrants } from "../../db/approval-grant-queries";
 import { addWorkspaceApprovalGrant } from "../../db/approval-grant-queries";
 import { notifyAgentAttention } from "../../lib/agent-attention";
+import { ensureAiConsent } from "../../lib/ai-consent";
 import { makeSessionProjection } from "../../../shared/agent/session-projection";
 import { grantsToRules, resolveEngineProfile } from "./permissions";
 import { adoptLegacySession, hostRoot, removeLegacySessions } from "./legacy-sessions";
@@ -66,6 +67,8 @@ export function getEngineHost(ctx: DbContext): AgentHost {
       if (tap) tap(channel, payload); else broadcastEvent(channel, payload);
     },
     askTtlMs: undefined,
+    // Ask once per cloud host before notes leave (electron/lib/ai-consent.ts).
+    consent: (route, { unattended }) => ensureAiConsent(route.baseUrl, { unattended }),
     resolveProfile: resolveEngineProfile,
     globalRules: (sessionId) => {
       const st = getSessionState(sessionId);

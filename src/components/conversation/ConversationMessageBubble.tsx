@@ -25,6 +25,10 @@ import { useCairnStore } from "@/store";
 import { pointsToAISettings } from "../../../shared/agent/turn-end-reason";
 import { useVoiceSettings } from "@/lib/voice/settings";
 import { readAloud, stopReadingAloud, useReadingAloud } from "@/lib/voice/read-aloud";
+import type { ConversationToolCall as ConversationToolCallRecord } from "@/lib/conversation/message";
+
+/** A finished reply that made no tool calls: its citations are judged against nothing read. */
+const NO_TOOL_CALLS: readonly ConversationToolCallRecord[] = [];
 
 interface ConversationMessageBubbleProps {
   message: ConversationMessage;
@@ -139,7 +143,7 @@ const ConversationMessageBubbleBody = React.memo(function ConversationMessageBub
                 }}
                 className={cn("px-3 py-2.5 rounded-xl text-xs leading-relaxed max-w-full", isUser ? "chat-bubble-user rounded-tr-sm" : "chat-bubble-ai rounded-tl-sm")}
               >
-                <MarkdownContent content={message.content} isUser={isUser} />
+                <MarkdownContent content={message.content} isUser={isUser} toolCalls={isUser ? undefined : message.toolCalls ?? NO_TOOL_CALLS} streaming={message.isStreaming} />
               </div>
             </ContextMenuTrigger>
             <ContextMenuContent>

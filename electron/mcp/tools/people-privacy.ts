@@ -25,3 +25,20 @@ export function scrubAgentPrivate(db: Database.Database, result: unknown, args: 
 export function refusesHiddenWrite(db: Database.Database, name: string, args: Record<string, unknown>): { error: string } | null {
   return refusesHiddenNoteWrite(agentHiddenNoteIds(db), name, args, (projectId, title) => findLiveNoteByTitle(db, projectId, title)?.id);
 }
+
+/**
+ * Run a tool that isn't one of the consolidated tools (they guard themselves
+ * in `runConsolidatedTool`) with the same protection: a call naming a hidden
+ * note is refused, and the result is scrubbed of hidden notes. Covers the
+ * per-operation tools the chat executor and the MCP server call directly
+ * (`get_idea_flow`, `get_neighbors`, the semantic searches…).
+ */
+export function guardHiddenNotes(db: Database.Database, name: string, args: Record<string, unknown>, run: () => unknown): unknown {
+  const refused = refusesHiddenWrite(db, name, args);
+  if (refused) return refused;
+  const result = run();
+  if (result && typeof (result as PromiseLike<unknown>).then === "function") {
+    return (result as Promise<unknown>).then((r) => scrubAgentPrivate(db, r, args));
+  }
+  return scrubAgentPrivate(db, result, args);
+}

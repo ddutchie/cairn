@@ -4,12 +4,11 @@ import { useRouter } from "expo-router";
 import { StreamdownText } from "react-native-streamdown";
 import { useTheme, withAlpha, type Theme } from "@/theme";
 import { findNoteIdByTitle, findCardIdByTitle, liveNoteTitleById, liveCardTitleById } from "@/db/queries";
-import { preprocessCairnMarkdown, noteTitleFromUrl, cardIdFromUrl, type WikilinkResolver } from "@cairn/shared/notes/markdown";
-import { resolveWikilinkRef } from "@cairn/shared/notes/wikilinks";
+import { preprocessCairnMarkdown, cardIdFromUrl, type WikilinkResolver } from "@cairn/shared/notes/markdown";
 import { SyncedImage } from "@/components/SyncedImage";
 import {
   calloutsToAlerts, adaptMathAndDetails, colorLiteralsToLinks, escapeRegExp, escapeSpoilers, findColorLiterals,
-  inlineEmbedsToText, markDeadWikilinks, splitSegments, COLOR_SCHEME,
+  inlineEmbedsToText, markDeadWikilinks, splitSegments, COLOR_SCHEME, CITE_SCHEME, citationsToNumbers, noteLinkTarget,
 } from "@/chat/native-markdown";
 
 // Mermaid ships its renderer as a ~1 MB inline string, so only load it when a diagram appears.
@@ -49,6 +48,8 @@ function markdownStyle(t: Theme, fontFamily: string | undefined, fontWeight: num
       "^cairn://": { color: t.accent, underline: true, backgroundColor: withAlpha(t.accent, 0.12) },
       // A wikilink that resolves to nothing: dimmed, and the tap is ignored.
       "^cairn://dead/": { color: t.textTertiary, underline: false, backgroundColor: "transparent" },
+      // A citation from note search: a small source number that opens the note at the cited heading.
+      [`^${escapeRegExp(CITE_SCHEME)}`]: { color: t.accent, underline: false, backgroundColor: withAlpha(t.accent, 0.18) },
       // Colour literals: a blank link whose background is the colour, followed by the literal as inline code.
       ...Object.fromEntries(
         colors.map((c) => [`^${escapeRegExp(`${COLOR_SCHEME}${encodeURIComponent(c)}`)}$`, { color: c, underline: false, backgroundColor: c }]),
@@ -83,7 +84,8 @@ function markdownStyle(t: Theme, fontFamily: string | undefined, fontWeight: num
 
 /**
  * Chat markdown on the native renderer: remend repairs the half-finished text off the JS thread
- * (react-native-streamdown), `preprocessCairnMarkdown` turns wikilinks into cairn:// links, and
+ * (react-native-streamdown), `preprocessCairnMarkdown` turns wikilinks into cairn:// links, citations
+ * from note search become numbered source links with a Sources list, and
  * the pieces it cannot draw (mermaid, synced images) are rendered by their own components between native segments.
  */
 export function ChatMarkdown({ content, fontFamily, fontWeight, lineHeight }: { content: string; fontFamily?: string; fontWeight?: number; lineHeight?: number }) {
@@ -97,7 +99,7 @@ export function ChatMarkdown({ content, fontFamily, fontWeight, lineHeight }: { 
       if (!hit) dead.add(ref);
       return hit;
     };
-    let src = preprocessCairnMarkdown(adaptMathAndDetails(calloutsToAlerts(content)), resolve, { imageEmbeds: true });
+    let src = preprocessCairnMarkdown(adaptMathAndDetails(calloutsToAlerts(citationsToNumbers(content))), resolve, { imageEmbeds: true });
     src = markDeadWikilinks(colorLiteralsToLinks(escapeSpoilers(src)), dead);
     return { segments: splitSegments(src), colors: findColorLiterals(content) };
   }, [content]);
@@ -113,11 +115,10 @@ export function ChatMarkdown({ content, fontFamily, fontWeight, lineHeight }: { 
       if (id) router.push(`/card/${id}`);
       return;
     }
-    const noteRef = noteTitleFromUrl(url);
-    if (noteRef != null) {
-      // A dead wikilink must not navigate.
-      const id = resolveWikilinkRef(noteRef, findNoteIdByTitle).hit ?? (liveNoteTitleById(noteRef) ? noteRef : null);
-      if (id) router.push(`/note/${id}`);
+    if (url.startsWith("cairn://note/") || url.startsWith(CITE_SCHEME)) {
+      // A dead link must not navigate. A citation or `#Heading` link opens the note at that heading.
+      const target = noteLinkTarget(url, (ref) => (liveNoteTitleById(ref) != null ? ref : findNoteIdByTitle(ref)));
+      if (target) router.push({ pathname: "/note/[id]", params: { id: target.id, ...(target.heading ? { heading: target.heading } : {}) } });
       return;
     }
     Linking.openURL(url).catch(() => {});

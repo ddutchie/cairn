@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  extractFacts, factsDropped, isPlainWikilink, sameMembers, titlesMentioned, unresolvedWikilinks, wikilinkTargets, wordCount,
+  citedNotes, extractFacts, factsDropped, isPlainWikilink, noteLinkTargets, sameMembers, titlesMentioned, unresolvedWikilinks, wikilinkTargets, wordCount,
 } from "./graders";
 
 describe("persona graders", () => {
@@ -13,6 +13,25 @@ describe("persona graders", () => {
     const titles = ["Vaswani 2017", "Ho 2020"];
     expect(unresolvedWikilinks("Both agree ([[vaswani 2017]], [[Ho 2020|Ho]]).", titles)).toEqual([]);
     expect(unresolvedWikilinks("Smith disagrees [[Smith 2019]] [[Smith 2019]].", titles)).toEqual(["Smith 2019"]);
+  });
+
+  it("reads the note-id links chat writes as citations, with their headings", () => {
+    const text = "Self-attention won [Vaswani 2017 \u203a Results](cairn://note/n-vas#Results \"source\"). "
+      + "See [Lit review \u203a Open %28gaps%29](cairn://note/n%2Dlit#Open%20%28gaps%29) and [Dao 2022](cairn://note/n-dao).";
+    expect(noteLinkTargets(text)).toEqual([
+      { noteId: "n-vas", heading: "Results" },
+      { noteId: "n-lit", heading: "Open (gaps)" },
+      { noteId: "n-dao" },
+    ]);
+    expect(noteLinkTargets("[site](https://example.com) and [[Vaswani 2017]]")).toEqual([]);
+  });
+
+  it("grades citations in either form, by id for links so a renamed note still counts (P2)", () => {
+    const notes = [{ id: "n-vas", title: "Vaswani 2017 (renamed)" }, { id: "n-dao", title: "Dao 2022" }];
+    const text = "Dao keeps full attention [[Dao 2022]]; so did [Vaswani 2017](cairn://note/n-vas \"source\"). "
+      + "Again [Dao](cairn://note/n-dao). Smith disagrees [[Smith 2019]] [made up](cairn://note/n-ghost).";
+    expect(citedNotes(text, notes)).toEqual({ cited: ["Dao 2022", "Vaswani 2017 (renamed)"], unresolved: ["Smith 2019", "n-ghost"] });
+    expect(citedNotes("No sources here.", notes)).toEqual({ cited: [], unresolved: [] });
   });
 
   it("finds which real card titles an answer names (M1, S4, L4)", () => {

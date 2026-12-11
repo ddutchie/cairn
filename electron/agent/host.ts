@@ -48,6 +48,12 @@ export interface HostDeps {
   onWorkspaceGrant?: (sessionId: string, rule: Rule) => void;
   /** Override the model transport (tests inject a faux one). */
   routeStream?: (route: ModelRoute) => RoutedStream;
+  /**
+   * Runs before any request leaves for `route`; throws to stop it (the per-host
+   * ask in `electron/lib/ai-consent.ts`). `unattended` is true for an
+   * automation run, which may have nobody to ask.
+   */
+  consent?: (route: ModelRoute, opts: { unattended: boolean }) => Promise<void>;
   reviewer?: Reviewer;
   askTtlMs?: number;
   /** Runs before a session is first opened in memory (e.g. import a retired log). */
@@ -279,6 +285,7 @@ export class AgentHost {
     const link = () => controller.abort();
     if (req.signal?.aborted) controller.abort(); else req.signal?.addEventListener("abort", link, { once: true });
     try {
+      await this.deps.consent?.(req.route, { unattended: req.profile?.id === "automation" });
       const { model, streamFn } = (this.deps.routeStream ?? createRouteStream)(req.route);
       const reasoning = reasoningOption(model, req.reasoningEffort);
       const threshold = compactionThreshold(model.contextWindow, model.maxTokens);
@@ -343,6 +350,7 @@ export class AgentHost {
     if (session.running) throw new SessionBusyError();
     session.running = true;
     try {
+      await this.deps.consent?.(route, { unattended: false });
       const { model, streamFn } = (this.deps.routeStream ?? createRouteStream)(route);
       const result = await compactHistory(session.history, "manual", { model, streamFn: streamFn as StreamFn, keepRecentTokens: MANUAL_KEEP_RECENT_TOKENS });
       if (!result) return false;

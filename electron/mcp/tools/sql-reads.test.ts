@@ -67,7 +67,7 @@ describe("searchNotesSql", () => {
     expect(searchNotesSql(db, { query: "engineers" })).toEqual([
       {
         id: "n", title: "Spec",
-        passage: "Two engineers.", heading: "Hiring", cite: "[Spec › Hiring](cairn://note/n#Hiring)",
+        passage: "Two engineers.", heading: "Hiring", cite: "[Spec › Hiring](cairn://note/n#Hiring \"source\")",
         projectId: "p", folder: "", updatedAt: expect.any(String),
       },
     ]);

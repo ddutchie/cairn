@@ -88,6 +88,18 @@ describe("mobile consolidated tools route to the right queries", () => {
     expect((await run("get_item", { id: "zz" })).error).toMatch(/No note or task/);
   });
 
+  it("search_notes returns the matching passage and a cite link by note id", async () => {
+    q.searchNotes.mockReturnValueOnce([
+      { id: "n-42", title: "Plan", content: "# Plan\n\n## Intro\n\nHello.\n\n## Pricing\n\nTwelve dollars a month from May.", folder: "", project_id: "p1" },
+    ]);
+    const [hit] = await run("search_notes", { query: "twelve dollars" }) as unknown as Record<string, unknown>[];
+    expect(hit).toMatchObject({ id: "n-42", title: "Plan", heading: "Pricing", cite: '[Plan › Pricing](cairn://note/n-42#Pricing "source")', projectId: "p1" });
+    expect(String(hit.passage)).toContain("Twelve dollars a month");
+    // A plain listing has no passage.
+    q.listNotes.mockReturnValueOnce([{ id: "n-42", title: "Plan", content: "x", folder: "", project_id: "p1" }]);
+    expect(await run("search_notes", { query: "" })).toEqual([{ id: "n-42", title: "Plan", folder: "", projectId: "p1" }]);
+  });
+
   it("upsert_project creates with a name, updates only given fields, and needs a name to create", async () => {
     q.listColumns.mockReturnValue([{ id: "col1", name: "Backlog", type: "backlog" }]);
     expect(await run("upsert_project", { name: "Garden", priority: "high" })).toMatchObject({ id: "p-new", created: true, columns: [{ id: "col1" }] });
@@ -372,9 +384,9 @@ describe("People layer: the tools write through the shared code", () => {
 
   it("a People failure after the note is written is reported, not thrown", async () => {
     q.ensureNote.mockReturnValue("n1");
-    // The privacy lookup still works; the attendee write does not.
+    // The privacy lookups (private people, #no-ai notes) still work; the attendee write does not.
     people.db = {
-      prepare: (sql: string) => (/agent_private/i.test(sql) ? db.prepare(sql) : (() => { throw new Error("db locked"); })()),
+      prepare: (sql: string) => (/agent_private|FROM tags|json_each/i.test(sql) ? db.prepare(sql) : (() => { throw new Error("db locked"); })()),
       transaction: () => () => { throw new Error("db locked"); },
     };
     const r = await call("ensure_note", { projectId: "p1", title: "Weekly sync", content: "x", attendees: ["Ana Ruiz"] });

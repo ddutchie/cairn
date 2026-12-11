@@ -29,6 +29,11 @@ export const aiClient = {
   proposeCapture: (args: IpcArgs<"ai:capture:propose">[0]) => ai((a) => a.proposeCapture(args)),
   /** Turn a note (or a selection in it) into task drafts for the preview. Writes nothing. */
   proposeNoteTasks: (args: IpcArgs<"ai:tasks:proposeFromNote">[0]) => ai((a) => a.proposeNoteTasks(args)),
+  /** Settings → AI → Privacy: the ask before a new cloud host, and the hosts allowed. */
+  privacyGet: () => ai((a) => a.privacyGet()),
+  privacySetAsk: (on: boolean) => ai((a) => a.privacySetAsk(on)),
+  privacyAllowHost: (baseUrlOrHost: string) => ai((a) => a.privacyAllowHost(baseUrlOrHost)),
+  privacyRevokeHost: (host: string) => ai((a) => a.privacyRevokeHost(host)),
 };
 
 type UsageApi = NonNullable<ElectronApi["usage"]>;

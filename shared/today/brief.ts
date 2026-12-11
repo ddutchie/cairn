@@ -476,8 +476,8 @@ export interface TodayProjectFacts {
   counts: { dueToday: number; overdue: number; inReview: number; stale: number };
   /** Automations whose latest runs failed. */
   failingAutomations: Array<{ id: string; name: string; failures: number }>;
-  /** Notes changed since yesterday. */
-  notesChanged: Array<{ id: string; title: string }>;
+  /** Notes changed since yesterday. `noAi` ones show in the app but stay out of the model's prompt. */
+  notesChanged: Array<{ id: string; title: string; noAi?: boolean }>;
 }
 
 /** Which projects and apps Today reads. Stored as exclusions, so a new project or app is read by default. */

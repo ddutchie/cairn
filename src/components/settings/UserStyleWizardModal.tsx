@@ -17,6 +17,7 @@
  */
 
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
+import { isNoteAiExcluded } from "../../../shared/agent/ai-privacy";
 import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
 import { Sparkles, Plus, Trash2, X, FileText, PenLine, Check, Wand2, Copy } from "lucide-react";
@@ -167,7 +168,10 @@ export function UserStyleWizardModal({
   }, [context, sampleText]);
 
   const addNotesAsSamples = useCallback(async () => {
-    const recent = [...notes]
+    // Notes tagged no-ai ("never send to AI") are never used as samples: the samples go to the model.
+    const tagName = new Map(useCairnStore.getState().tags.map((t) => [t.id, t.name]));
+    const recent = notes
+      .filter((n) => !isNoteAiExcluded(n.tagIds, (id) => tagName.get(id)))
       .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
       .slice(0, 5);
     // Bodies load lazily (Electron): fetch just these five.

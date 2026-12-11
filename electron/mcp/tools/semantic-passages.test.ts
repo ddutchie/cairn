@@ -32,14 +32,14 @@ describe("withPassages", () => {
       sectionTitle: "Pricing",
       passage: "We charge twelve dollars a month.",
       heading: "Pricing",
-      cite: "[Launch plan › Pricing](cairn://note/n1#Pricing)",
+      cite: "[Launch plan › Pricing](cairn://note/n1#Pricing \"source\")",
     });
   });
 
   it("keeps the citation on the note id after a rename", () => {
     updateNote(db, "n1", { title: "Spring launch" });
     const [hit] = withPassages(db, "risks", [{ noteId: "n1", title: "Spring launch", score: 0.5, sectionTitle: "Risks" }]);
-    expect(hit.cite).toBe("[Spring launch › Risks](cairn://note/n1#Risks)");
+    expect(hit.cite).toBe("[Spring launch › Risks](cairn://note/n1#Risks \"source\")");
   });
 
   it("leaves a hit alone when its note is gone", () => {
