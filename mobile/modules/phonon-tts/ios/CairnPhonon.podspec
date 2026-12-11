@@ -3,7 +3,7 @@ require 'json'
 package = JSON.parse(File.read(File.join(__dir__, '..', 'package.json')))
 
 Pod::Spec.new do |s|
-  s.name           = 'KokoroTts'
+  s.name           = 'CairnPhonon'
   s.version        = package['version']
   s.summary        = package['description']
   s.description    = package['description']
@@ -11,20 +11,20 @@ Pod::Spec.new do |s|
   s.author         = 'Cairn'
   s.homepage       = 'https://github.com/ddutchie/cairn'
   s.platforms      = {
-    :ios => '17.0'
+    :ios => '18.0'
   }
   s.swift_version  = '5.9'
   s.source         = { git: '' }
   s.static_framework = true
 
   s.dependency 'ExpoModulesCore'
-  # Comes from vendor/onnxruntime-c.podspec (see extraPods in app.json).
-  s.dependency 'onnxruntime-c', '1.24.3'
+  # Comes from vendor/phonon-tts.podspec (see extraPods in app.json).
+  s.dependency 'PhononTTS', '0.8.4'
 
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
     'SWIFT_COMPILATION_MODE' => 'wholemodule',
-    'CLANG_CXX_LANGUAGE_STANDARD' => 'c++20'
+    'SWIFT_INCLUDE_PATHS' => '"${PODS_XCFRAMEWORKS_BUILD_DIR}/PhononTTS/Headers"'
   }
 
   s.source_files = "**/*.{h,m,mm,swift}"

@@ -7,8 +7,9 @@ import { useSyncExternalStore } from "react";
 import { Platform } from "react-native";
 
 import { getMeta, setMeta } from "@/db";
-import { DEFAULT_KOKORO_VOICE, isKokoroVoice } from "@cairn/shared/voice/kokoro";
 import { VoiceSession } from "@modules/voice-session";
+
+import { DEFAULT_NATURAL_VOICE, isNaturalVoiceId } from "./phonon-voices";
 
 function makeSetting<T>(key: string, parse: (stored: string | null) => T, store: (value: T) => string) {
   let value: T | null = null;
@@ -49,9 +50,9 @@ const makeSwitch = (key: string) => makeSetting<boolean>(key, (s) => s === "1", 
 
 const conversations = makeSwitch("voice.conversations");
 const natural = makeSwitch("voice.naturalVoice");
-const kokoroVoice = makeSetting<string>(
-  "voice.kokoroVoice",
-  (s) => (s && isKokoroVoice(s) ? s : DEFAULT_KOKORO_VOICE),
+const voiceId = makeSetting<string>(
+  "voice.phononVoice",
+  (s) => (s && isNaturalVoiceId(s) ? s : DEFAULT_NATURAL_VOICE),
   (id) => id,
 );
 
@@ -63,12 +64,12 @@ export const getVoiceConversations = (): boolean => voiceConversationsSupported 
 export const setVoiceConversations = conversations.set;
 export const useVoiceConversations = (): boolean => conversations.use() && voiceConversationsSupported;
 
-/** Speak with Kokoro when it's installed; the system voice otherwise. */
+/** Speak with the natural voice when it's installed; the system voice otherwise. */
 export const getNaturalVoice = natural.get;
 export const setNaturalVoice = natural.set;
 export const useNaturalVoice = natural.use;
 
 /** Which of the natural voices speaks. */
-export const getKokoroVoice = kokoroVoice.get;
-export const setKokoroVoice = kokoroVoice.set;
-export const useKokoroVoice = kokoroVoice.use;
+export const getVoiceId = voiceId.get;
+export const setVoiceId = voiceId.set;
+export const useVoiceId = voiceId.use;

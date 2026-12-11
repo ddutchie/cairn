@@ -1,0 +1,7 @@
+{
+  "name": "phonon-tts",
+  "version": "0.1.0",
+  "description": "Cairn's natural voice on iPhone: Phonon text to speech on Core ML. Local Expo module (iOS only).",
+  "main": "index.ts",
+  "private": true
+}

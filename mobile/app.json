@@ -10,7 +10,7 @@
     "ios": {
       "icon": "./assets/CairnMacIcon.icon",
       "supportsTablet": true,
-      "deploymentTarget": "17.0",
+      "deploymentTarget": "18.0",
       "bundleIdentifier": "com.gerardslee.cairn",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
@@ -121,11 +121,11 @@
         "expo-build-properties",
         {
           "ios": {
-            "deploymentTarget": "17.0",
+            "deploymentTarget": "18.0",
             "extraPods": [
               {
-                "name": "onnxruntime-c",
-                "podspec": "../vendor/onnxruntime-c.podspec"
+                "name": "PhononTTS",
+                "podspec": "../vendor/phonon-tts.podspec"
               }
             ]
           }

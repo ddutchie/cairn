@@ -1,12 +1,12 @@
 /**
- * "Play a sample" in voice settings: one line in the chosen natural voice.
+ * "Play a sample" in voice settings: one line in a natural voice or the iPhone's own.
  * It borrows the voice-chat audio session for as long as the line takes, so it
  * stays out of the way of a conversation that is using it.
  */
-import { playPcm, VoiceSession } from "@modules/voice-session";
-import { KOKORO_SAMPLE_RATE, KOKORO_SAMPLE_TEXT } from "@cairn/shared/voice/kokoro";
+import { playPcm, speakText, VoiceSession } from "@modules/voice-session";
 
 import { synthesizeNatural } from "./natural-voice";
+import { NATURAL_SAMPLE_RATE, NATURAL_SAMPLE_TEXT } from "./phonon-voices";
 
 let conversation = false;
 /** Only the newest sample plays. */
@@ -23,18 +23,21 @@ export function setConversationRunning(running: boolean): void {
   }
 }
 
-/** Resolves when the sample has played or a newer one replaced it. */
-export async function previewVoice(voiceId: string): Promise<void> {
+/**
+ * `voiceId` is a natural voice, or null for the iPhone's built-in one.
+ * Resolves when the sample has played or a newer one replaced it.
+ */
+export async function previewVoice(voiceId: string | null): Promise<void> {
   if (!VoiceSession) return;
   if (conversation) throw new Error("End the voice conversation to hear a sample.");
   const mine = ++latest;
   VoiceSession.stopSpeaking();
   try {
-    const pcm = await synthesizeNatural(KOKORO_SAMPLE_TEXT, voiceId, 1);
+    const pcm = voiceId === null ? null : await synthesizeNatural(NATURAL_SAMPLE_TEXT, voiceId);
     if (mine !== latest) return;
     VoiceSession.activate();
     holding = true;
-    const played = await playPcm(pcm, KOKORO_SAMPLE_RATE);
+    const played = pcm ? await playPcm(pcm, NATURAL_SAMPLE_RATE) : await speakText(NATURAL_SAMPLE_TEXT);
     // A sample cut off by a newer one is expected; one that wouldn't play is not.
     if (!played && mine === latest) throw new Error("Couldn't play the sample.");
   } finally {
