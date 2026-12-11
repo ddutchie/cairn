@@ -5,7 +5,7 @@ import type Database from "better-sqlite3";
 import * as q from "./db/queries";
 import { newId } from "./db/utils";
 import { toSlug, stripMarkdown } from "./host-shared/text-utils";
-import { readExistingFrontmatter, notesDir, projectNotesDir, noteDir, resolveNoteFilePath, findNoteFilePath, NoteFileData as NoteData, writeNoteFile, deleteNoteFile, hardDeleteNoteFile, deleteProjectNotesDir, renameProjectNotesDir, parseNoteFile, pruneEmptyDirsUpTo, setPathRemover, CAIRN_FRONTMATTER_KEYS } from "./host-shared/notes-io";
+import { readExistingFrontmatter, notesDir, projectNotesDir, noteDir, resolveNoteFilePath, findNoteFilePath, NoteFileData as NoteData, writeNoteFile, deleteNoteFile, hardDeleteNoteFile, deleteProjectNotesDir, renameProjectNotesDir, parseNoteFile, pruneEmptyDirsUpTo, setPathRemover, CAIRN_FRONTMATTER_KEYS, stringifyNoteFile, parseExternalMarkdown } from "./host-shared/notes-io";
 import {
   isSkippedMarkdown,
   isSkippedDirectory,
@@ -81,7 +81,7 @@ function stripCairnFrontmatterFromFile(filePath: string): void {
       if (!CAIRN_FRONTMATTER_KEYS.has(key)) clean[key] = value;
     }
     const body = Object.keys(clean).length > 0
-      ? matter.stringify(content, clean)
+      ? stringifyNoteFile(content, clean)
       : (content ?? "").trimStart();
     fs.writeFileSync(filePath, body, "utf-8");
   } catch {
@@ -668,7 +668,7 @@ export function adoptExternalNoteFile(
 
     // Read file content and any existing frontmatter (Obsidian fields, etc.)
     const raw = fs.readFileSync(filePath, "utf-8");
-    const { data: existingData, content } = matter(raw);
+    const { data: existingData, content } = parseExternalMarkdown(raw);
 
     // Title resolution: prefer existing frontmatter title (Obsidian convention),
     // then fall back to filename (strip .md extension).
@@ -736,12 +736,12 @@ export function adoptExternalNoteFile(
 
     // Non-Cairn keys first, then Cairn keys on top (Cairn always wins on conflict)
     const mergedFrontmatter = { ...existingExtra, ...cairnFields };
-    fs.writeFileSync(filePath, matter.stringify(content, mergedFrontmatter), "utf-8");
+    fs.writeFileSync(filePath, stringifyNoteFile(content, mergedFrontmatter), "utf-8");
 
     // Record the adoption in the workspace ledger (flushed once per scan by
     // flushAdoptedLedger) so a later re-scan has the body baseline for the
     // 3-way conflict check. Hash the body AS ROUND-TRIPPED through the file
-    // (matter.stringify normalises it — trailing newline, etc.), so a re-scan
+    // (stringifyNoteFile normalises it — trailing newline), so a re-scan
     // of the freshly-written file sees an unchanged baseline instead of a
     // spurious "external edit".
     const canonical = parseNoteFile(filePath);
