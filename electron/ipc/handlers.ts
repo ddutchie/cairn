@@ -52,7 +52,7 @@ import { initUsageRecorder } from "../lib/usage-recorder";
 import { runStartupHygiene } from "../lib/db-hygiene";
 import { markUpdaterQuitRequested } from "../lib/updater-quit";
 
-import { readWorkspaceConfig, writeWorkspaceConfig } from "../workspace-config";
+import { readWorkspaceConfig, writeWorkspaceConfig, listKnownWorkspaces, rememberWorkspaceName, forgetWorkspace, getDbPathForWorkspace } from "../workspace-config";
 import { markMcpNotificationsRead } from "../db/queries";
 import * as q from "../db/queries";
 import { deleteNoteFile, importVaultProjects, previewVaultImport, saveImportExclusions, setImportUnmanaged, syncNotesFromDisk, rollbackImport } from "../notes-files";
@@ -174,6 +174,39 @@ export function registerAppHandlers(
     }
     writeWorkspaceConfig(userDataPath, newPath);
     return { ok: true };
+  }));
+
+  // ── Known workspaces (Settings → General switcher) ──────────────────────
+  // Every folder opened through app:initWorkspace / app:switchWorkspace / a
+  // sync join is remembered in workspace-config.json, so switching back needs
+  // no folder dialog. Each folder keeps its own cairn.db; nothing is merged.
+  registerContractHandle("app:listWorkspaces", () => handle(() => {
+    // Record the open workspace's current name so the list shows it after a rename.
+    const open = ctx.db.prepare("SELECT name FROM workspaces ORDER BY created_at LIMIT 1").get() as { name?: string } | undefined;
+    if (open?.name) rememberWorkspaceName(userDataPath, ctx.workspacePath, open.name);
+    return listKnownWorkspaces(userDataPath).map((w) => ({
+      path: w.path,
+      name: w.name ?? null,
+      lastOpenedAt: w.lastOpenedAt ?? null,
+      current: path.resolve(w.path) === path.resolve(ctx.workspacePath),
+      exists: fs.existsSync(getDbPathForWorkspace(w.path)),
+    }));
+  }));
+
+  registerContractHandle("app:switchWorkspace", (_e, { workspacePath: target }) => handle(async () => {
+    // Only an existing workspace: an empty folder goes through app:initWorkspace
+    // (onboarding / Open folder), which sets up a new one.
+    if (!fs.existsSync(getDbPathForWorkspace(target))) {
+      throw new Error("That folder no longer holds a Cairn workspace. It may have been moved or deleted.");
+    }
+    if (onReinitialise) await onReinitialise(target);
+    writeWorkspaceConfig(userDataPath, target);
+    return { ok: true as const };
+  }));
+
+  registerContractHandle("app:forgetWorkspace", (_e, { workspacePath: target }) => handle(() => {
+    forgetWorkspace(userDataPath, target);
+    return { ok: true as const };
   }));
 
   // Re-scan the current workspace for on-disk projects and notes. Used by the
@@ -375,6 +408,13 @@ export function registerAppHandlers(
         },
       },
       broadcastDbChanged: () => broadcastEvent("db:changed", null),
+      // Joining a workspace from the sync folder swaps onto a new local folder.
+      getWorkspacePath: () => ctx.workspacePath,
+      reinitialise: async (workspacePath: string) => {
+        if (!onReinitialise) throw new Error("Switching workspaces isn't available yet.");
+        await onReinitialise(workspacePath);
+      },
+      persistWorkspace: (workspacePath: string) => writeWorkspaceConfig(userDataPath, workspacePath),
     },
     registerContractHandle,
     handle,

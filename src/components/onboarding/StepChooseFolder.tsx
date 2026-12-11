@@ -1,7 +1,9 @@
 "use client";
 
-import { ArrowLeft, FolderOpen } from "lucide-react";
+import { useRef, useState } from "react";
+import { ArrowLeft, FolderOpen, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { JoinWorkspaceDialog } from "@/components/settings/JoinWorkspaceDialog";
 import { Shell } from "./shared";
 
 interface Props {
@@ -12,6 +14,8 @@ interface Props {
 }
 
 export function StepChooseFolder({ chosenFolder, submitting, onChoose, onBack }: Props) {
+  const [joinOpen, setJoinOpen] = useState(false);
+  const joinButtonRef = useRef<HTMLButtonElement>(null);
   return (
     <Shell step="choose-folder">
       <div className="w-full max-w-sm bg-[var(--surface)] border border-[var(--border)] rounded-xl p-6 flex flex-col gap-5">
@@ -21,7 +25,8 @@ export function StepChooseFolder({ chosenFolder, submitting, onChoose, onBack }:
           </h2>
           <p className="text-xs text-[var(--text-tertiary)] leading-relaxed">
             This is where Cairn will save your notes as Markdown files and store project data.
-            Pick a folder you can find easily — like Documents or iCloud Drive.
+            Pick a folder on this computer that you can find easily, like Documents. To use Cairn on
+            other devices too, turn on sync in Settings → Device sync once you're set up.
           </p>
         </div>
 
@@ -46,6 +51,19 @@ export function StepChooseFolder({ chosenFolder, submitting, onChoose, onBack }:
           {submitting ? "Opening…" : "Choose folder"}
         </Button>
 
+        <Button
+          ref={joinButtonRef}
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="w-full"
+          disabled={submitting}
+          onClick={() => setJoinOpen(true)}
+        >
+          <Users size={12} />
+          Join a workspace from another computer
+        </Button>
+
         {onBack && (
           <button
             type="button"
@@ -59,6 +77,7 @@ export function StepChooseFolder({ chosenFolder, submitting, onChoose, onBack }:
           </button>
         )}
       </div>
+      <JoinWorkspaceDialog open={joinOpen} onClose={() => setJoinOpen(false)} returnFocusRef={joinButtonRef} />
     </Shell>
   );
 }

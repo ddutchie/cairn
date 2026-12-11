@@ -9,6 +9,11 @@ export const syncApi = {
     getFolder: () => invokeContract("sync:getFolder"),
     selectFolder: () => invokeContract("sync:selectFolder"),
     clearFolder: () => invokeContract("sync:clearFolder"),
+    // Joining a workspace another computer publishes (nothing is connected by picking).
+    pickFolder: () => invokeContract("sync:pickFolder"),
+    listFolderWorkspaces: (folder: string) => invokeContract("sync:listFolderWorkspaces", { folder }),
+    joinWorkspace: (syncFolder: string, workspaceId: string, workspacePath: string) =>
+      invokeContract("sync:joinWorkspace", { syncFolder, workspaceId, workspacePath }),
     removeFromFolder: () => invokeContract("sync:removeFromFolder"),
     now: () => invokeContract("sync:now"),
     // Current live status snapshot (state + pending/conflict counts + lastSyncAt).

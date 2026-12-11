@@ -26,6 +26,7 @@ import { oplogFileName, isOplogForWorkspace, parseWorkspaceIdFromOplogName } fro
 import { isOplogEntry } from "./oplog-guard";
 import { removalMarkerName, serializeRemovalMarker } from "./removal-marker";
 import { blobsDirName } from "./attachments";
+import { listFolderSources, type SyncSource } from "./folder-scan";
 
 // Re-export the pure filename helpers so existing importers of "./transport"
 // keep working; the definitions live in the Node-free ./oplog-name module so
@@ -227,4 +228,27 @@ export async function clearRemovalMarker(syncFolder: string, workspaceId: string
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
     throw err;
   }
+}
+
+/**
+ * The workspaces published in `syncFolder`, with their names (see
+ * ./folder-scan). Files written by `selfDeviceId` are skipped when it is given.
+ * A missing or unreadable folder lists nothing; a file that can't be read only
+ * loses its name.
+ */
+export async function listFolderWorkspacesAsync(syncFolder: string, selfDeviceId?: string | null): Promise<SyncSource[]> {
+  let names: string[];
+  try {
+    names = await fs.promises.readdir(syncFolder);
+  } catch {
+    return [];
+  }
+  const entries = names.map((name) => ({ name, raw: name }));
+  return listFolderSources(entries, selfDeviceId, async (f) => {
+    try {
+      return await fs.promises.readFile(path.join(syncFolder, f.name), "utf-8");
+    } catch {
+      return "";
+    }
+  });
 }

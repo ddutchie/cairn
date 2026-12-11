@@ -28,6 +28,7 @@ import {
   listPeerProtocols,
   type ConflictResolveDeps,
 } from "./desktop-sync";
+import { joinSyncedWorkspace, listJoinableWorkspaces } from "./workspace-join";
 
 interface SyncHandlerCtx {
   db: Database.Database;
@@ -41,6 +42,12 @@ interface SyncHandlerCtx {
   conflictDeps: ConflictResolveDeps;
   /** Ask the renderer/mobile to re-hydrate after a resolution changed rows. */
   broadcastDbChanged: () => void;
+  /** The open workspace folder (live: it changes when the workspace swaps). */
+  getWorkspacePath: () => string;
+  /** Swap the app onto another workspace folder (main.ts reinitialise). */
+  reinitialise: (workspacePath: string) => Promise<void>;
+  /** Persist a folder as the workspace to open at launch (workspace-config). */
+  persistWorkspace: (workspacePath: string) => void;
 }
 
 // Typed against the IPC contract so each handler's args/result are checked, but
@@ -78,6 +85,40 @@ export function registerSyncHandlers(
       setSyncFolder(ctx.db, chosen);
       refreshSyncStatus(ctx.db);
       return chosen;
+    }),
+  );
+
+  // Pick a sync folder to look in WITHOUT connecting it (joining a workspace
+  // from another computer); sync:selectFolder connects the open workspace.
+  register("sync:pickFolder", () =>
+    wrap(async () => {
+      const win = ctx.getWin();
+      const result = await dialog.showOpenDialog(win ?? undefined!, {
+        title: "Select the shared Cairn sync folder your other devices use",
+        message: "Cairn lists the workspaces it finds there. Only sync files live in this folder, never the database.",
+        buttonLabel: "Look in This Folder",
+        properties: ["openDirectory"],
+      });
+      if (result.canceled || result.filePaths.length === 0) return null;
+      return result.filePaths[0];
+    }),
+  );
+
+  register("sync:listFolderWorkspaces", (_e, { folder }) => wrap(() => listJoinableWorkspaces(folder, ctx.db)));
+
+  register("sync:joinWorkspace", (_e, req) =>
+    wrap(async () => {
+      const result = await joinSyncedWorkspace(
+        {
+          getDb: () => ctx.db,
+          getWorkspacePath: ctx.getWorkspacePath,
+          reinitialise: ctx.reinitialise,
+          persistWorkspace: ctx.persistWorkspace,
+        },
+        req,
+      );
+      refreshSyncStatus(ctx.db);
+      return result;
     }),
   );
 

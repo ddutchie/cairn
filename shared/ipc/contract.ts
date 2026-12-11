@@ -68,7 +68,7 @@ import type { Note, NoteBody, NoteCreateInput, NotePatch } from "../types/notes"
 import type { McpNotification } from "../types/notifications";
 import type {
   AiEndpoint, AiRequestConfig, LlmLeftovers, MigrationProgress, MigrationStatus, ModelPrice, PrdResult,
-  UpdateAvailableInfo, VaultImportPreview, WorkspaceRescanResult,
+  UpdateAvailableInfo, VaultImportPreview, WorkspaceRescanResult, KnownWorkspace,
 } from "../types/app";
 import type { CreditInfo } from "../chat/provider-credits";
 import type {
@@ -96,7 +96,7 @@ import type {
 import type { ApprovalGrant } from "../types/approval";
 import type {
   ConflictCopy, ConflictResolution, DesktopSyncResult, PeerProtocol, RestorableRow, SyncActivityRow,
-  SyncPendingBreakdown, SyncStatus,
+  SyncPendingBreakdown, SyncStatus, SyncFolderWorkspace,
 } from "../types/sync";
 import type {
   AutomationsFetchResult, ChatThemesFetchResult, PersonalitiesFetchResult, ProvidersFetchResult, RegistryFetchResult,
@@ -605,6 +605,12 @@ export interface IpcContract {
   "app:needsWorkspaceSetup": { args: []; result: boolean };
   /** Creates the folder, re-initialises on it, then persists it as the workspace. */
   "app:initWorkspace": { args: [req: { workspacePath: string; excludedFolders?: string[] }]; result: { ok: true } };
+  /** Workspace folders opened on this computer, the open one first. */
+  "app:listWorkspaces": { args: []; result: KnownWorkspace[] };
+  /** Re-initialises on a known workspace folder that already holds a cairn.db, then persists it. */
+  "app:switchWorkspace": { args: [req: { workspacePath: string }]; result: { ok: true } };
+  /** Drops a folder from the list; its files are untouched. Refuses the open workspace. */
+  "app:forgetWorkspace": { args: [req: { workspacePath: string }]; result: { ok: true } };
   "app:rescanWorkspace": {
     args: [req: { workspaceId?: string; excludedFolders?: string[]; reimport?: boolean }];
     result: WorkspaceRescanResult;
@@ -805,6 +811,18 @@ export interface IpcContract {
   /** null when the dialog is cancelled. */
   "sync:selectFolder": { args: []; result: string | null };
   "sync:clearFolder": { args: []; result: { ok: true } };
+  /** Folder dialog that only returns the path (null when cancelled); nothing is connected. */
+  "sync:pickFolder": { args: []; result: string | null };
+  /** Workspaces other devices publish in `folder`. */
+  "sync:listFolderWorkspaces": { args: [req: { folder: string }]; result: SyncFolderWorkspace[] };
+  /**
+   * Joins a workspace from the sync folder into a new, empty local folder, beside this
+   * computer's other workspaces, and switches to it. Goes back to the open workspace on failure.
+   */
+  "sync:joinWorkspace": {
+    args: [req: { syncFolder: string; workspaceId: string; workspacePath: string }];
+    result: { name: string | null };
+  };
   /** Disconnect and delete this desktop's oplog/blobs for the workspace from the folder; phones are told via a marker. */
   "sync:removeFromFolder": { args: []; result: { removed: boolean } };
   "sync:now": { args: []; result: DesktopSyncResult };
@@ -1280,6 +1298,9 @@ const CHANNELS: ChannelRecord = {
   "app:getWorkspacePath": "read",
   "app:needsWorkspaceSetup": "read",
   "app:initWorkspace": "read",
+  "app:listWorkspaces": "read",
+  "app:switchWorkspace": "read",
+  "app:forgetWorkspace": "read",
   "app:rescanWorkspace": "read",
   "app:rollbackImport": "read",
   "app:probeWorkspaceFolder": "read",
@@ -1375,6 +1396,9 @@ const CHANNELS: ChannelRecord = {
   "sync:getFolder": "read",
   "sync:selectFolder": "read",
   "sync:clearFolder": "read",
+  "sync:pickFolder": "read",
+  "sync:listFolderWorkspaces": "read",
+  "sync:joinWorkspace": "read",
   "sync:removeFromFolder": "read",
   "sync:now": "read",
   "sync:status": "read",

@@ -199,18 +199,38 @@ export function tombstoneNotesViaSync(db: Database.Database, ids: string[]): num
   return n;
 }
 
+const SOURCE_KEY = "source_workspace_id";
+
 /**
- * The workspace this desktop syncs as its SOURCE. The desktop is single-source:
- * it takes the first/oldest workspace (matching main.ts boot resolution). Used
- * as the `<workspaceId>` suffix on the oplog filename so many devices AND
- * workspaces can share one folder while each reader selects only its workspace.
- * Returns "" if no workspace exists yet (falls back to legacy unsuffixed name).
+ * The workspace this desktop syncs as its SOURCE. Each workspace folder has its
+ * own cairn.db, so a database normally holds one workspace and that is the one
+ * it publishes. A database that joined a workspace from the sync folder pins
+ * its id (`source_workspace_id`), and the pin wins even before the first sync
+ * has created the workspace row. That keeps a fresh join reading only that
+ * workspace's files instead of every workspace in the folder.
+ *
+ * Without a pin it takes the first/oldest workspace (matching main.ts boot
+ * resolution). Used as the `<workspaceId>` suffix on the oplog filename so many
+ * devices AND workspaces can share one folder while each reader selects only
+ * its workspace. Returns "" if there is no workspace yet (falls back to the
+ * legacy unsuffixed name).
  */
-function getSourceWorkspaceId(db: Database.Database): string {
+export function getSourceWorkspaceId(db: Database.Database): string {
+  const pinned = db.prepare("SELECT value FROM sync_state WHERE key = ?").get(SOURCE_KEY) as
+    | { value?: string }
+    | undefined;
+  if (pinned?.value) return pinned.value;
   const row = db.prepare("SELECT id FROM workspaces ORDER BY created_at LIMIT 1").get() as
     | { id?: string }
     | undefined;
   return row?.id ?? "";
+}
+
+/** Pin the workspace this database publishes and reads in the sync folder. */
+export function setSourceWorkspaceId(db: Database.Database, workspaceId: string): void {
+  db.prepare(
+    "INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+  ).run(SOURCE_KEY, workspaceId);
 }
 
 // ── sync-folder persistence (in sync_state) ─────────────────────────────────

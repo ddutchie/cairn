@@ -12,6 +12,13 @@ export const syncClient = {
   getFolder: () => sync((s) => s.getFolder()),
   selectFolder: () => sync((s) => s.selectFolder()),
   clearFolder: () => sync((s) => s.clearFolder()),
+  /** Folder dialog that only returns the path; nothing is connected. */
+  pickFolder: () => sync((s) => s.pickFolder()),
+  /** Workspaces other devices publish in a sync folder. */
+  listFolderWorkspaces: (folder: string) => sync((s) => s.listFolderWorkspaces(folder)),
+  /** Join a workspace from the sync folder into a new empty local folder and switch to it. Reload afterwards. */
+  joinWorkspace: (syncFolder: string, workspaceId: string, workspacePath: string) =>
+    sync((s) => s.joinWorkspace(syncFolder, workspaceId, workspacePath)),
   /** Disconnect and remove this workspace's published files (oplog + blobs) from the shared folder. */
   removeFromFolder: () => sync((s) => s.removeFromFolder()),
   now: () => sync((s) => s.now()),

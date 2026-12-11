@@ -12,7 +12,7 @@ import { SETTINGS_INDEX, SETTINGS_PAGES, resolveSettingsPage, searchSettings, ty
 
 const DIR = __dirname;
 const PAGE_FILES: Record<SettingsPage, string[]> = {
-  general: ["GeneralSettings.tsx"],
+  general: ["GeneralSettings.tsx", "WorkspaceSwitcher.tsx"], // the workspace list lives in WorkspaceSwitcher
   views: ["ViewVisibilitySettings.tsx"],
   tags: ["TagsSettings.tsx"],
   shortcuts: ["ShortcutsSettings.tsx"],
