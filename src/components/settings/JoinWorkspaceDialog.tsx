@@ -2,7 +2,7 @@
 
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CheckCircle, FolderOpen } from "lucide-react";
+import { CheckCircle, Cloud, FolderOpen } from "lucide-react";
 import { ModalShell } from "@/components/ui/modal-shell";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -18,14 +18,18 @@ interface Props {
   returnFocusRef?: React.RefObject<HTMLElement | null>;
 }
 
+/** Where to look: a sync folder on this computer, or the signed-in Dropbox. */
+type Source = { kind: "folder"; folder: string } | { kind: "dropbox" };
+
 /**
  * Join a workspace another computer (or the phone) publishes in the sync
- * folder. The joined workspace gets its own empty local folder and database,
+ * folder or in Dropbox. The joined workspace gets its own empty local folder and database,
  * next to this computer's other workspaces, and nothing is merged. Cairn
  * switches to it and reloads once its data has arrived.
  */
 export function JoinWorkspaceDialog({ open, onClose, returnFocusRef }: Props) {
-  const [folder, setFolder] = useState<string | null>(null);
+  const [source, setSource] = useState<Source | null>(null);
+  const [dropboxReady, setDropboxReady] = useState(false);
   const [workspaces, setWorkspaces] = useState<SyncFolderWorkspace[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [joiningId, setJoiningId] = useState<string | null>(null);
@@ -36,16 +40,17 @@ export function JoinWorkspaceDialog({ open, onClose, returnFocusRef }: Props) {
   // in the open dialog may change what it shows.
   const scanRef = useRef(0);
 
-  const look = useCallback(async (inFolder: string) => {
+  const look = useCallback(async (from: Source) => {
     const scan = ++scanRef.current;
-    setFolder(inFolder);
+    setSource(from);
     // Drop the last folder's list, so a lookup that's cut short (the dialog
     // closed) never leaves it showing beside this folder.
     setWorkspaces(null);
     setLoading(true);
     setError(null);
     try {
-      const found = await syncClient.listFolderWorkspaces(inFolder);
+      const found =
+        from.kind === "dropbox" ? await syncClient.listDropboxWorkspaces() : await syncClient.listFolderWorkspaces(from.folder);
       if (scanRef.current === scan) setWorkspaces(found);
     } catch (err) {
       if (scanRef.current === scan) {
@@ -57,17 +62,22 @@ export function JoinWorkspaceDialog({ open, onClose, returnFocusRef }: Props) {
     }
   }, []);
 
-  // Start in the folder this workspace already syncs with, if any.
+  // Start where this workspace already syncs (Dropbox or a folder), if anywhere.
   useEffect(() => {
     if (!open) return;
     const scan = scanRef.current;
     let cancelled = false;
-    syncClient.getFolder()
-      .then((f) => {
-        // Skip it if the user has picked a folder (started a lookup) meanwhile.
-        if (!cancelled && f && scanRef.current === scan) void look(f);
-      })
-      .catch(() => { /* not connected: the user picks a folder */ });
+    void Promise.all([
+      syncClient.dropboxStatus().catch(() => null),
+      syncClient.getFolder().catch(() => null), // not connected: the user picks a folder
+    ]).then(([dropbox, f]) => {
+      if (cancelled) return;
+      setDropboxReady(!!dropbox?.signedIn);
+      // Skip it if the user has started a lookup meanwhile.
+      if (scanRef.current !== scan) return;
+      if (dropbox?.connected && dropbox.signedIn) void look({ kind: "dropbox" });
+      else if (f) void look({ kind: "folder", folder: f });
+    });
     return () => { cancelled = true; };
   }, [open, look]);
 
@@ -83,21 +93,24 @@ export function JoinWorkspaceDialog({ open, onClose, returnFocusRef }: Props) {
     // folder starts a new lookup, which supersedes it.
     try {
       const chosen = await syncClient.pickFolder();
-      if (chosen) await look(chosen);
+      if (chosen) await look({ kind: "folder", folder: chosen });
     } catch (err) {
       setError(errorMessage(err));
     }
   }
 
   async function join(ws: SyncFolderWorkspace) {
-    if (!folder) return;
+    if (!source) return;
     setError(null);
     // Busy from the start, so the dialog can't be closed behind the folder picker.
     setJoiningId(ws.workspaceId);
     try {
       const target = await appClient.selectWorkspaceFolder();
       if (!target) return;
-      const result = await syncClient.joinWorkspace(folder, ws.workspaceId, target);
+      const result =
+        source.kind === "dropbox"
+          ? await syncClient.joinFromDropbox(ws.workspaceId, target)
+          : await syncClient.joinWorkspace(source.folder, ws.workspaceId, target);
       setJoined(result.name ?? ws.name ?? "the workspace");
       setTimeout(() => window.location.reload(), 1000);
     } catch (err) {
@@ -108,6 +121,8 @@ export function JoinWorkspaceDialog({ open, onClose, returnFocusRef }: Props) {
   }
 
   const busy = joiningId !== null || joined !== null;
+  const folder = source?.kind === "folder" ? source.folder : null;
+  const sourceLabel = source?.kind === "dropbox" ? "Dropbox" : (folder ?? "No sync folder chosen");
 
   return (
     <ModalShell
@@ -116,7 +131,7 @@ export function JoinWorkspaceDialog({ open, onClose, returnFocusRef }: Props) {
       dismissGuard={() => !busy}
       returnFocusRef={returnFocusRef}
       size="md"
-      title="Join a workspace from your sync folder"
+      title="Join a workspace from another device"
       description="Pick a workspace another device syncs, then an empty folder on this computer to keep it in."
     >
       <div className="px-5 py-4 space-y-4">
@@ -127,8 +142,13 @@ export function JoinWorkspaceDialog({ open, onClose, returnFocusRef }: Props) {
 
         <div className="flex items-center gap-2">
           <span className="flex-1 min-w-0 text-xs font-mono text-[var(--text-tertiary)] truncate" title={folder ?? undefined}>
-            {folder ?? "No sync folder chosen"}
+            {sourceLabel}
           </span>
+          {dropboxReady && source?.kind !== "dropbox" && (
+            <Button variant="default" size="sm" onClick={() => void look({ kind: "dropbox" })} disabled={busy}>
+              <Cloud size={12} /> Look in Dropbox
+            </Button>
+          )}
           <Button variant="default" size="sm" onClick={() => void pickFolder()} disabled={busy}>
             <FolderOpen size={12} /> {folder ? "Change" : "Choose sync folder"}
           </Button>
@@ -142,8 +162,9 @@ export function JoinWorkspaceDialog({ open, onClose, returnFocusRef }: Props) {
 
         {!loading && workspaces && workspaces.length === 0 && (
           <p className="text-xs text-[var(--text-tertiary)]">
-            No workspaces in this folder yet. On the other computer, connect the same folder in Settings → Device sync and
-            wait for it to finish syncing.
+            {source?.kind === "dropbox"
+              ? "No workspaces in Dropbox yet. On the other computer, sign in to Dropbox in Settings → Device sync, choose Use for this workspace and wait for it to finish syncing."
+              : "No workspaces in this folder yet. On the other computer, connect the same folder in Settings → Device sync and wait for it to finish syncing."}
           </p>
         )}
 

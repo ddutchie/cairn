@@ -1,5 +1,6 @@
 /**
- * Join a workspace that another device publishes in the sync folder.
+ * Join a workspace that another device publishes in the sync folder, or in the
+ * signed-in Dropbox.
  *
  * The joined workspace gets its own local folder and its own cairn.db, next to
  * whatever workspaces this computer already has. Nothing is merged: the new
@@ -16,10 +17,21 @@ import fs from "fs";
 import path from "path";
 import type Database from "better-sqlite3";
 import { assertSafeId, oplogFileName } from "../../shared/sync/oplog-name";
-import { listFolderWorkspacesAsync } from "../../shared/sync/transport";
 import type { SyncSource } from "../../shared/sync/folder-scan";
+import { FolderStore } from "../../shared/sync/folder-store";
+import type { SyncStore } from "../../shared/sync/store";
+import { listStoreWorkspaces } from "../../shared/sync/store-transport";
 import { getAllWorkspaces } from "../db/workspace-queries";
-import { getDesktopEngine, getSourceWorkspaceId, setSourceWorkspaceId, setSyncFolder, syncDesktop } from "./desktop-sync";
+import {
+  getDesktopEngine,
+  getServiceStore,
+  getSourceWorkspaceId,
+  setSourceWorkspaceId,
+  setSyncFolder,
+  setSyncService,
+  syncDesktop,
+  type SyncService,
+} from "./desktop-sync";
 
 export interface JoinDeps {
   /** The live app database (read at call time: it changes when the workspace swaps). */
@@ -31,10 +43,22 @@ export interface JoinDeps {
   persistWorkspace: (workspacePath: string) => void;
 }
 
-export interface JoinRequest {
-  syncFolder: string;
+/** Where the workspace to join is published: a sync folder, or a sync service. */
+export type JoinSource = { syncFolder: string; service?: undefined } | { service: SyncService; syncFolder?: undefined };
+
+export type JoinRequest = JoinSource & {
   workspaceId: string;
   workspacePath: string;
+};
+
+/** The store a join reads from. Throws when a service is signed out. */
+function sourceStore(source: JoinSource): SyncStore {
+  if (source.service) {
+    const store = getServiceStore(source.service);
+    if (!store) throw new Error("Sign in to Dropbox first.");
+    return store;
+  }
+  return new FolderStore(source.syncFolder);
 }
 
 /** Files an OS drops into folders on its own; a folder holding only these counts as empty. */
@@ -72,18 +96,21 @@ function canonicalPath(p: string): string {
  * Why `workspacePath` can't hold a joined workspace, or null when it can. The
  * folder has to be empty (a folder of notes would be imported into the joined
  * workspace) and must not sit inside the sync folder, or the other way round:
- * the database never goes in the sync folder.
+ * the database never goes in the sync folder. Pass a null sync folder when
+ * joining from a service (Dropbox), which has no local folder to clash with.
  */
-export function joinTargetProblem(syncFolder: string, workspacePath: string): string | null {
-  if (!path.isAbsolute(syncFolder) || !path.isAbsolute(workspacePath)) {
+export function joinTargetProblem(syncFolder: string | null, workspacePath: string): string | null {
+  if ((syncFolder !== null && !path.isAbsolute(syncFolder)) || !path.isAbsolute(workspacePath)) {
     return "Pick a full folder path.";
   }
-  // Compare real locations, so a link to the sync folder can't hide that the
-  // target is inside it.
-  const sync = canonicalPath(syncFolder);
-  const target = canonicalPath(workspacePath);
-  if (isInside(target, sync) || isInside(sync, target)) {
-    return "Pick a folder outside the sync folder. Cairn keeps the workspace's database on this computer and only puts sync files in the sync folder.";
+  if (syncFolder !== null) {
+    // Compare real locations, so a link to the sync folder can't hide that the
+    // target is inside it.
+    const sync = canonicalPath(syncFolder);
+    const target = canonicalPath(workspacePath);
+    if (isInside(target, sync) || isInside(sync, target)) {
+      return "Pick a folder outside the sync folder. Cairn keeps the workspace's database on this computer and only puts sync files in the sync folder.";
+    }
   }
   let names: string[];
   try {
@@ -99,15 +126,15 @@ export function joinTargetProblem(syncFolder: string, workspacePath: string): st
 }
 
 /**
- * The workspaces in `syncFolder` this computer can join, marking the one the
- * open workspace already syncs as (`current`).
+ * The workspaces in a sync folder or service this computer can join, marking
+ * the one the open workspace already syncs as (`current`).
  */
 export async function listJoinableWorkspaces(
-  syncFolder: string,
+  source: JoinSource,
   db: Database.Database,
 ): Promise<Array<SyncSource & { current: boolean }>> {
   const current = getSourceWorkspaceId(db);
-  const sources = await listFolderWorkspacesAsync(syncFolder);
+  const sources = await listStoreWorkspaces(sourceStore(source));
   return sources.map((s) => ({ ...s, current: s.workspaceId === current }));
 }
 
@@ -119,11 +146,12 @@ export async function listJoinableWorkspaces(
  */
 export async function joinSyncedWorkspace(deps: JoinDeps, req: JoinRequest): Promise<{ name: string | null }> {
   assertSafeId(req.workspaceId, "workspaceId");
-  const problem = joinTargetProblem(req.syncFolder, req.workspacePath);
+  const problem = joinTargetProblem(req.service ? null : req.syncFolder, req.workspacePath);
   if (problem) throw new Error(problem);
-  const available = await listFolderWorkspacesAsync(req.syncFolder);
+  const store = sourceStore(req);
+  const available = await listStoreWorkspaces(store);
   if (!available.some((s) => s.workspaceId === req.workspaceId)) {
-    throw new Error("That workspace isn't in the sync folder any more.");
+    throw new Error(req.service ? "That workspace isn't in Dropbox any more." : "That workspace isn't in the sync folder any more.");
   }
 
   const workspacePath = path.resolve(req.workspacePath);
@@ -137,16 +165,21 @@ export async function joinSyncedWorkspace(deps: JoinDeps, req: JoinRequest): Pro
     // Pin first: until the first sync creates the workspace row, the database
     // would otherwise have no source id and read every workspace in the folder.
     setSourceWorkspaceId(joinedDb, req.workspaceId);
-    setSyncFolder(joinedDb, req.syncFolder);
+    if (req.service) setSyncService(joinedDb, req.service);
+    else setSyncFolder(joinedDb, req.syncFolder);
     await syncDesktop(joinedDb);
     const row = getAllWorkspaces(joinedDb).find((w) => w.id === req.workspaceId);
     if (!row) {
-      throw new Error("Nothing from that workspace has arrived yet. If the sync folder is still downloading, try again in a minute.");
+      throw new Error(
+        req.service
+          ? "Nothing from that workspace has arrived yet. Try again in a minute."
+          : "Nothing from that workspace has arrived yet. If the sync folder is still downloading, try again in a minute.",
+      );
     }
     deps.persistWorkspace(workspacePath);
     return { name: row.name };
   } catch (err) {
-    await undoJoin(deps, { previous, previousDb, workspacePath, folderExisted, syncFolder: req.syncFolder, workspaceId: req.workspaceId }, err);
+    await undoJoin(deps, { previous, previousDb, workspacePath, folderExisted, store, workspaceId: req.workspaceId }, err);
     throw err;
   }
 }
@@ -164,7 +197,7 @@ function messageOf(err: unknown): string {
  */
 async function undoJoin(
   deps: JoinDeps,
-  ctx: { previous: string; previousDb: Database.Database; workspacePath: string; folderExisted: boolean; syncFolder: string; workspaceId: string },
+  ctx: { previous: string; previousDb: Database.Database; workspacePath: string; folderExisted: boolean; store: SyncStore; workspaceId: string },
   joinError: unknown,
 ): Promise<void> {
   // The swap may have failed before it took the new database live.
@@ -191,7 +224,7 @@ async function undoJoin(
   // the workspace; take it back so a failed join leaves no stray device behind.
   if (deviceId) {
     try {
-      fs.rmSync(path.join(ctx.syncFolder, oplogFileName(deviceId, ctx.workspaceId)), { force: true });
+      await ctx.store.remove(oplogFileName(deviceId, ctx.workspaceId));
     } catch {
       /* best effort */
     }

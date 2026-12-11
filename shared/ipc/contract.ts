@@ -96,7 +96,7 @@ import type {
 import type { ApprovalGrant } from "../types/approval";
 import type {
   ConflictCopy, ConflictResolution, DesktopSyncResult, PeerProtocol, RestorableRow, SyncActivityRow,
-  SyncPendingBreakdown, SyncStatus, SyncFolderWorkspace,
+  SyncPendingBreakdown, SyncStatus, SyncFolderWorkspace, DropboxSyncStatus, DropboxSignInResult, JoinWorkspaceRequest,
 } from "../types/sync";
 import type {
   AutomationsFetchResult, ChatThemesFetchResult, PersonalitiesFetchResult, ProvidersFetchResult, RegistryFetchResult,
@@ -816,13 +816,23 @@ export interface IpcContract {
   /** Workspaces other devices publish in `folder`. */
   "sync:listFolderWorkspaces": { args: [req: { folder: string }]; result: SyncFolderWorkspace[] };
   /**
-   * Joins a workspace from the sync folder into a new, empty local folder, beside this
-   * computer's other workspaces, and switches to it. Goes back to the open workspace on failure.
+   * Joins a workspace from the sync folder (or Dropbox) into a new, empty local folder, beside
+   * this computer's other workspaces, and switches to it. Goes back to the open workspace on failure.
    */
   "sync:joinWorkspace": {
-    args: [req: { syncFolder: string; workspaceId: string; workspacePath: string }];
+    args: [req: JoinWorkspaceRequest];
     result: { name: string | null };
   };
+  /** This computer's Dropbox sign-in, and whether the open workspace syncs through it. */
+  "sync:dropboxStatus": { args: []; result: DropboxSyncStatus };
+  /** Opens the browser to sign in to Dropbox; resolves when the user finishes or cancels there. */
+  "sync:dropboxSignIn": { args: []; result: DropboxSignInResult };
+  /** Signs this computer out of Dropbox. Workspaces set to Dropbox wait offline until the next sign-in. */
+  "sync:dropboxSignOut": { args: []; result: { ok: true } };
+  /** Syncs the open workspace through the signed-in Dropbox (replaces a connected folder). */
+  "sync:connectDropbox": { args: []; result: { ok: true } };
+  /** Workspaces other devices publish in the signed-in Dropbox. */
+  "sync:listDropboxWorkspaces": { args: []; result: SyncFolderWorkspace[] };
   /** Disconnect and delete this desktop's oplog/blobs for the workspace from the folder; phones are told via a marker. */
   "sync:removeFromFolder": { args: []; result: { removed: boolean } };
   "sync:now": { args: []; result: DesktopSyncResult };
@@ -1399,6 +1409,11 @@ const CHANNELS: ChannelRecord = {
   "sync:pickFolder": "read",
   "sync:listFolderWorkspaces": "read",
   "sync:joinWorkspace": "read",
+  "sync:dropboxStatus": "read",
+  "sync:dropboxSignIn": "read",
+  "sync:dropboxSignOut": "read",
+  "sync:connectDropbox": "read",
+  "sync:listDropboxWorkspaces": "read",
   "sync:removeFromFolder": "read",
   "sync:now": "read",
   "sync:status": "read",

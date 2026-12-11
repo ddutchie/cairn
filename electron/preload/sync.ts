@@ -15,6 +15,14 @@ export const syncApi = {
     joinWorkspace: (syncFolder: string, workspaceId: string, workspacePath: string) =>
       invokeContract("sync:joinWorkspace", { syncFolder, workspaceId, workspacePath }),
     removeFromFolder: () => invokeContract("sync:removeFromFolder"),
+    // Dropbox: one sign-in per computer; each workspace chooses to sync through it.
+    dropboxStatus: () => invokeContract("sync:dropboxStatus"),
+    dropboxSignIn: () => invokeContract("sync:dropboxSignIn"),
+    dropboxSignOut: () => invokeContract("sync:dropboxSignOut"),
+    connectDropbox: () => invokeContract("sync:connectDropbox"),
+    listDropboxWorkspaces: () => invokeContract("sync:listDropboxWorkspaces"),
+    joinFromDropbox: (workspaceId: string, workspacePath: string) =>
+      invokeContract("sync:joinWorkspace", { service: "dropbox", workspaceId, workspacePath }),
     now: () => invokeContract("sync:now"),
     // Current live status snapshot (state + pending/conflict counts + lastSyncAt).
     status: () => invokeContract("sync:status"),

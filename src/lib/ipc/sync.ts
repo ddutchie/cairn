@@ -21,6 +21,18 @@ export const syncClient = {
     sync((s) => s.joinWorkspace(syncFolder, workspaceId, workspacePath)),
   /** Disconnect and remove this workspace's published files (oplog + blobs) from the shared folder. */
   removeFromFolder: () => sync((s) => s.removeFromFolder()),
+  /** This computer's Dropbox sign-in, and whether the open workspace syncs through it. */
+  dropboxStatus: () => sync((s) => s.dropboxStatus()),
+  /** Opens the browser to sign in; resolves when the user finishes or cancels there. */
+  dropboxSignIn: () => sync((s) => s.dropboxSignIn()),
+  dropboxSignOut: () => sync((s) => s.dropboxSignOut()),
+  /** Sync the open workspace through Dropbox (replaces a connected folder). */
+  connectDropbox: () => sync((s) => s.connectDropbox()),
+  /** Workspaces other devices publish in the signed-in Dropbox. */
+  listDropboxWorkspaces: () => sync((s) => s.listDropboxWorkspaces()),
+  /** Join a workspace from Dropbox into a new empty local folder and switch to it. Reload afterwards. */
+  joinFromDropbox: (workspaceId: string, workspacePath: string) =>
+    sync((s) => s.joinFromDropbox(workspaceId, workspacePath)),
   now: () => sync((s) => s.now()),
   /** Current live status snapshot (state + pending/conflict counts + lastSyncAt). */
   status: () => sync((s) => s.status()),

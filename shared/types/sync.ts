@@ -75,6 +75,29 @@ export interface ConflictCopy {
 
 export type ConflictResolution = "keepCopy" | "keepOriginal" | "keepMerged";
 
+/** `sync:dropboxStatus`: this computer's Dropbox sign-in and whether the open workspace uses it. */
+export interface DropboxSyncStatus {
+  /** This build has a Dropbox app key. False until the app is registered with Dropbox. */
+  available: boolean;
+  signedIn: boolean;
+  email: string | null;
+  displayName: string | null;
+  /** The open workspace syncs through Dropbox. */
+  connected: boolean;
+}
+
+/** `sync:dropboxSignIn`: how the browser sign-in ended. */
+export type DropboxSignInResult =
+  | { status: "signed-in"; email: string; displayName: string }
+  | { status: "cancelled" }
+  | { status: "error"; error: string };
+
+/** `sync:joinWorkspace`: where the workspace is published, and the empty local folder to put it in. */
+export type JoinWorkspaceRequest = (
+  | { syncFolder: string; service?: undefined }
+  | { service: "dropbox"; syncFolder?: undefined }
+) & { workspaceId: string; workspacePath: string };
+
 /** `sync:listFolderWorkspaces`: a workspace another device publishes in the sync folder. */
 export interface SyncFolderWorkspace {
   workspaceId: string;

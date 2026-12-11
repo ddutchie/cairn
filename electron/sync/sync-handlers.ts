@@ -1,6 +1,6 @@
 /**
- * IPC handlers for desktop sync (folder connect + manual sync + status +
- * conflict resolution).
+ * IPC handlers for desktop sync (folder or Dropbox connect + manual sync +
+ * status + conflict resolution).
  *
  * Lives under electron/sync/ (type-checked via tsconfig.shared.json) so it can
  * import the repo-root shared sync engine without tripping the electron
@@ -14,6 +14,9 @@ import {
   getSyncFolder,
   setSyncFolder,
   clearSyncFolder,
+  getSyncService,
+  getServiceStore,
+  setSyncService,
   removeWorkspaceFromSyncFolder,
   syncDesktop,
   getSyncStatus,
@@ -29,6 +32,7 @@ import {
   type ConflictResolveDeps,
 } from "./desktop-sync";
 import { joinSyncedWorkspace, listJoinableWorkspaces } from "./workspace-join";
+import type { DropboxSignInResult, DropboxSyncStatus } from "../../shared/types/sync";
 
 interface SyncHandlerCtx {
   db: Database.Database;
@@ -48,6 +52,12 @@ interface SyncHandlerCtx {
   reinitialise: (workspacePath: string) => Promise<void>;
   /** Persist a folder as the workspace to open at launch (workspace-config). */
   persistWorkspace: (workspacePath: string) => void;
+  /** This computer's Dropbox sign-in (electron/lib/dropbox-account.ts). */
+  dropbox: {
+    status: () => Omit<DropboxSyncStatus, "connected">;
+    signIn: () => Promise<DropboxSignInResult>;
+    signOut: () => Promise<void>;
+  };
 }
 
 // Typed against the IPC contract so each handler's args/result are checked, but
@@ -104,7 +114,40 @@ export function registerSyncHandlers(
     }),
   );
 
-  register("sync:listFolderWorkspaces", (_e, { folder }) => wrap(() => listJoinableWorkspaces(folder, ctx.db)));
+  register("sync:listFolderWorkspaces", (_e, { folder }) => wrap(() => listJoinableWorkspaces({ syncFolder: folder }, ctx.db)));
+
+  // ── Dropbox ──
+  register("sync:dropboxStatus", () =>
+    wrap(() => ({ ...ctx.dropbox.status(), connected: getSyncService(ctx.db) === "dropbox" })),
+  );
+
+  register("sync:dropboxSignIn", () =>
+    wrap(async () => {
+      const result = await ctx.dropbox.signIn();
+      // A workspace that was waiting for the sign-in can sync again.
+      refreshSyncStatus(ctx.db);
+      return result;
+    }),
+  );
+
+  register("sync:dropboxSignOut", () =>
+    wrap(async () => {
+      await ctx.dropbox.signOut();
+      refreshSyncStatus(ctx.db);
+      return { ok: true as const };
+    }),
+  );
+
+  register("sync:connectDropbox", () =>
+    wrap(() => {
+      if (!getServiceStore("dropbox")) throw new Error("Sign in to Dropbox first.");
+      setSyncService(ctx.db, "dropbox");
+      refreshSyncStatus(ctx.db);
+      return { ok: true as const };
+    }),
+  );
+
+  register("sync:listDropboxWorkspaces", () => wrap(() => listJoinableWorkspaces({ service: "dropbox" }, ctx.db)));
 
   register("sync:joinWorkspace", (_e, req) =>
     wrap(async () => {

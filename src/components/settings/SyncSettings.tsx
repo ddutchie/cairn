@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { FolderSync, FolderOpen, AlertCircle, CheckCircle2 } from "lucide-react";
+import { FolderSync, FolderOpen, AlertCircle, CheckCircle2, Cloud } from "lucide-react";
 import { RefreshSpin } from "@/components/ui/spinner";
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/ui/confirm-button";
@@ -19,17 +19,66 @@ interface SyncNowResult {
 
 import { syncClient } from "@/lib/ipc/sync";
 import { hasElectron } from "@/lib/ipc/client";
+import type { DropboxSyncStatus } from "../../../shared/types/sync";
 
 export function SyncSettings() {
   const [folder, setFolder] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [last, setLast] = useState<SyncNowResult | null>(null);
   const [removeError, setRemoveError] = useState<string | null>(null);
+  const [dropbox, setDropbox] = useState<DropboxSyncStatus | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+  const [dropboxError, setDropboxError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const refresh = () => {
     if (!hasElectron("sync")) return;
     syncClient.getFolder().then(setFolder).catch(() => {});
-  }, []);
+    syncClient.dropboxStatus().then(setDropbox).catch(() => {});
+  };
+  useEffect(refresh, []);
+
+  const onDropboxSignIn = async () => {
+    if (!hasElectron("sync")) return;
+    setSigningIn(true);
+    setDropboxError(null);
+    try {
+      const result = await syncClient.dropboxSignIn();
+      if (result.status === "error") setDropboxError(result.error);
+    } catch (err) {
+      setDropboxError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSigningIn(false);
+      refresh();
+    }
+  };
+
+  const onDropboxSignOut = async () => {
+    if (!hasElectron("sync")) return;
+    setBusy(true);
+    try {
+      await syncClient.dropboxSignOut();
+    } finally {
+      setBusy(false);
+      refresh();
+    }
+  };
+
+  const onUseDropbox = async () => {
+    if (!hasElectron("sync")) return;
+    setBusy(true);
+    setDropboxError(null);
+    try {
+      await syncClient.connectDropbox();
+      setLast(null);
+      // Start right away instead of waiting for the next background round.
+      setLast(await syncClient.now());
+    } catch (err) {
+      setDropboxError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+      refresh();
+    }
+  };
 
   const onConnect = async () => {
     if (!hasElectron("sync")) return;
@@ -39,6 +88,7 @@ export function SyncSettings() {
       if (chosen) setFolder(chosen);
     } finally {
       setBusy(false);
+      refresh();
     }
   };
 
@@ -47,6 +97,7 @@ export function SyncSettings() {
     await syncClient.clearFolder();
     setFolder(null);
     setLast(null);
+    refresh();
   };
 
   // Disconnect AND delete this workspace's oplog + blobs from the shared folder.
@@ -59,6 +110,7 @@ export function SyncSettings() {
       await syncClient.removeFromFolder();
       setFolder(null);
       setLast(null);
+      refresh();
     } catch (err) {
       // Some files may already be gone; the folder stays connected so this can be retried.
       setRemoveError(err instanceof Error ? err.message : String(err));
@@ -77,15 +129,52 @@ export function SyncSettings() {
     }
   };
 
-  const connected = !!folder;
+  const viaDropbox = !!dropbox?.connected;
+  const connected = !!folder || viaDropbox;
+  const dropboxWaiting = viaDropbox && !dropbox?.signedIn;
+  const where = viaDropbox ? "Dropbox" : "the folder";
 
   return (
     <SettingsGroup
       title="Mobile app sync"
-      description="Syncs with the Cairn mobile app through a shared cloud folder (iCloud Drive, Dropbox or Syncthing). Only change logs pass through the folder, never the database."
+      description="Syncs this workspace with your other computers and the Cairn mobile app, through Dropbox or a shared cloud folder (iCloud Drive, Syncthing). Only change logs pass through, never the database."
     >
-      <SettingsRow label="Shared sync folder" description="Pick the same folder your phone syncs with.">
-        {connected ? (
+      <SettingsRow
+        label="Dropbox"
+        description={
+          !dropbox?.available
+            ? "Not available in this version yet."
+            : dropbox.signedIn
+              ? `Signed in as ${dropbox.email || dropbox.displayName || "your Dropbox account"}. Cairn only uses its own folder in your Dropbox.`
+              : "Sign in once on each computer. Cairn only gets its own folder in your Dropbox."
+        }
+      >
+        {dropbox?.signedIn ? (
+          <div className="flex gap-2">
+            {!viaDropbox && (
+              <Button variant="default" size="sm" onClick={onUseDropbox} disabled={busy}>
+                Use for this workspace
+              </Button>
+            )}
+            <Button variant="ghost" size="sm" onClick={onDropboxSignOut} disabled={busy}>
+              Sign out
+            </Button>
+          </div>
+        ) : (
+          <Button variant="default" size="sm" onClick={onDropboxSignIn} disabled={!dropbox?.available || busy}>
+            <Cloud size={13} className="mr-1.5" />
+            {signingIn ? "Finish in your browser…" : "Sign in with Dropbox"}
+          </Button>
+        )}
+      </SettingsRow>
+      {dropboxError && (
+        <p role="alert" className="text-xs text-[var(--danger)] mt-1">
+          {dropboxError}
+        </p>
+      )}
+
+      <SettingsRow label="Shared sync folder" description="Or pick a cloud folder your phone also syncs with.">
+        {folder ? (
           <Button variant="ghost" size="sm" onClick={onDisconnect} disabled={busy}>
             Disconnect
           </Button>
@@ -99,10 +188,28 @@ export function SyncSettings() {
 
       {connected && (
         <div className="mt-4 p-4 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] space-y-4 animate-fade-in">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 size={14} className="text-[var(--success)] shrink-0" />
-            <span className="text-sm font-mono text-[var(--text-primary)] break-all select-all">{folder}</span>
-          </div>
+          {viaDropbox ? (
+            <div className="flex items-center gap-2">
+              {dropboxWaiting ? (
+                <AlertCircle size={14} className="text-[var(--warning)] shrink-0" />
+              ) : (
+                <CheckCircle2 size={14} className="text-[var(--success)] shrink-0" />
+              )}
+              <span className="text-sm text-[var(--text-primary)]">
+                {dropboxWaiting
+                  ? "This workspace syncs through Dropbox, which is signed out. Sign in to resume."
+                  : "This workspace syncs through Dropbox."}
+              </span>
+              <Button variant="ghost" size="sm" className="ml-auto" onClick={onDisconnect} disabled={busy}>
+                Disconnect
+              </Button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <CheckCircle2 size={14} className="text-[var(--success)] shrink-0" />
+              <span className="text-sm font-mono text-[var(--text-primary)] break-all select-all">{folder}</span>
+            </div>
+          )}
 
           <hr className="border-[var(--border)] opacity-30" />
 
@@ -145,10 +252,10 @@ export function SyncSettings() {
 
           <div className="flex items-center justify-between gap-4">
             <div>
-              <div className="text-xs font-semibold text-[var(--text-primary)]">Disconnect and remove from folder</div>
+              <div className="text-xs font-semibold text-[var(--text-primary)]">Disconnect and remove from {where}</div>
               <p className="text-xs text-[var(--text-tertiary)] mt-0.5 max-w-sm">
-                Deletes this workspace&apos;s sync files (change log and images) from the folder and tells your phone it
-                was removed. Your workspace here is untouched. Choose the same folder again to re-sync it.
+                Deletes this workspace&apos;s sync files (change log and images) from {where} and tells your other devices
+                it was removed. Your workspace here is untouched. Connect {where} again to re-sync it.
               </p>
             </div>
             <ConfirmButton variant="ghost" size="sm" onConfirm={onRemove} disabled={busy} confirmLabel="Remove files?" showCancel>
@@ -157,7 +264,7 @@ export function SyncSettings() {
           </div>
           {removeError && (
             <p role="alert" className="text-xs text-[var(--danger)]">
-              Couldn&apos;t remove the sync files: {removeError}. The folder is still connected — try again.
+              Couldn&apos;t remove the sync files: {removeError}. Sync is still connected, so you can try again.
             </p>
           )}
 
