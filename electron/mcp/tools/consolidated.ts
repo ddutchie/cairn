@@ -20,6 +20,7 @@ import type Database from "better-sqlite3";
 import { refusesHiddenWrite, scrubAgentPrivate } from "./people-privacy";
 import { isReadCall } from "../../../shared/agent/people-privacy";
 import { cardChanges, type CardSnapshot, type ToolChange } from "../../../shared/conversation/tool-view";
+import { resolveOwnerArg } from "../../../shared/people/tool";
 
 type Args = Record<string, any>;
 /** Run one internal (per-operation) handler by name. */
@@ -151,7 +152,7 @@ async function ensureNote(args: Args, call: HandlerCall): Promise<unknown> {
   const plain = withoutPeopleArgs(args);
   if (!args.templateId) return call("ensure_note", plain);
   const created = await call("instantiate_template", {
-    projectId: args.projectId, templateId: args.templateId, title: args.title, folder: args.folder,
+    projectId: args.projectId, templateId: args.templateId, title: args.title, folder: args.folder, content: args.content,
   }) as Args;
   if (isErr(created) || (!args.tagNames && args.isPinned === undefined)) return created;
   const tagged = await call("ensure_note", { projectId: args.projectId, title: created.title, tagNames: args.tagNames, isPinned: args.isPinned });
@@ -180,6 +181,16 @@ async function applyCardOwner(db: Database.Database, call: HandlerCall, cardIds:
     if (isErr(last)) errors.push(`owner ${cardId}: ${last.error}`);
   }
   return isErr(last) ? undefined : (last as Args | undefined)?.owner;
+}
+
+/** The error for an `owner` no single person matches, checked before create_task writes the card. */
+function ownerError(db: Database.Database, args: Args): Args | undefined {
+  const owner = typeof args.owner === "string" ? args.owner.trim() : "";
+  if (!owner) return undefined;
+  const project = db.prepare("SELECT workspace_id AS ws FROM projects WHERE id = ?").get(args.projectId) as { ws: string } | undefined;
+  if (!project) return undefined;
+  const p = resolveOwnerArg(db, project.ws, owner);
+  return isErr(p) ? { error: `owner: ${p.error}` } : undefined;
 }
 
 const PEOPLE_ARG_KEYS = ["attendees", "date", "owner"];
@@ -341,6 +352,8 @@ async function runTool(
         columnId = columnOfType(db, args.projectId, args.columnType ?? "backlog") ?? firstColumn(db, args.projectId);
         if (!columnId) return { error: `Project ${args.projectId} has no board columns` };
       }
+      const badOwner = ownerError(db, args);
+      if (badOwner) return badOwner;
       const { columnType: _ct, linkNoteIds: _l, ...rest } = withoutPeopleArgs(args);
       const card = await call("create_task", { ...rest, columnId }) as Args;
       if (isErr(card)) return card;
