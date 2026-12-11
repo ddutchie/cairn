@@ -27,6 +27,7 @@ import { routeFromConfig } from "../../agent/route";
 import type { AgentLLMConfig } from "../../lib/session-runtime-types";
 import type { ChatApprovalPolicy } from "../../../shared/agent/chat-approval";
 import { makeSessionProjection } from "../../../shared/agent/session-projection";
+import { aiExcludedIndex } from "../../../shared/agent/ai-privacy";
 import { failedTurnEnd } from "../../agent/session/adapter";
 import { rejectBusy } from "../session-guards";
 import { adoptLegacySession, hostRoot } from "./legacy-sessions";
@@ -176,7 +177,7 @@ async function runEnginePromptInner(a: EnginePromptArgs): Promise<void> {
       }),
     },
     external: role === "automation-dev" || !a.workspaceId ? undefined : { db: a.ctx.db, workspaceId: a.workspaceId, projectId: a.externalExclude?.length ? { projects: a.externalProjectIds ?? [a.projectId ?? ""], exclude: a.externalExclude } : a.externalProjectIds ?? a.projectId ?? "", maxResultChars: a.externalResultChars, parallel: a.externalParallel, getOnly: a.externalGetOnly },
-    fs: { cwd: a.cwd, rgPath, observed, sandbox: () => ({ mode: a.forceSandbox ? "workspace-write" : getSandboxMode() }), jobs: { registry: getJobRegistry(), owner: a.sessionId } },
+    fs: { cwd: a.cwd, rgPath, observed, noAi: () => aiExcludedIndex(a.ctx.db), sandbox: () => ({ mode: a.forceSandbox ? "workspace-write" : getSandboxMode() }), jobs: { registry: getJobRegistry(), owner: a.sessionId } },
     jobs: { registry: getJobRegistry(), owner: a.sessionId },
     sessions: role === "automation-dev" || !a.workspaceId ? undefined : {
       root: hostRoot(), currentSession: a.sessionId,

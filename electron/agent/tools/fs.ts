@@ -5,12 +5,13 @@
  * the model has actually seen).
  */
 import { realpathSync } from "node:fs";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Type } from "typebox";
 import { defineTool, type AgentTool } from "../tool-types";
 import { runProcess } from "../../lib/proc";
 import { clampMiddle, fail, ok } from "./schema";
+import { EMPTY_NO_AI_INDEX, markdownIsNoAi, NO_AI_FILE_REFUSAL, type NoAiIndex } from "../../../shared/agent/ai-privacy";
 
 export interface FsDeps {
   /** Session working directory; relative paths resolve against it. */
@@ -19,6 +20,8 @@ export interface FsDeps {
   observed?: Set<string>;
   /** Absolute path of the ripgrep binary. */
   rgPath: string;
+  /** The notes the person marked no-ai, so their files stay closed. Read per call. */
+  noAi?: () => NoAiIndex;
 }
 
 const DEFAULT_READ_LIMIT = 2000;
@@ -47,6 +50,29 @@ function rg(deps: FsDeps, args: string[], cwd: string, signal?: AbortSignal): Pr
   });
 }
 
+const NOTE_FILE = /\.(md|markdown)$/i;
+const FRONTMATTER_BYTES = 16 * 1024;
+
+/**
+ * True when `file` is a markdown note the person marked no-ai ("never send to AI"),
+ * judged by its frontmatter. Files that aren't markdown or can't be read are not.
+ */
+export async function isNoAiNoteFile(file: string, index: NoAiIndex = EMPTY_NO_AI_INDEX): Promise<boolean> {
+  if (!NOTE_FILE.test(file)) return false;
+  try {
+    const fh = await open(file, "r");
+    try {
+      const buf = Buffer.alloc(FRONTMATTER_BYTES);
+      const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+      return markdownIsNoAi(buf.subarray(0, bytesRead).toString("utf8"), index);
+    } finally {
+      await fh.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
 /** `p` with symlinks resolved; the part that does not exist yet (a file about to be written) is kept as given. */
 function realPath(p: string): string {
   let head = p;
@@ -73,10 +99,36 @@ export function riskPath(cwd: string, p: string): string {
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel)) ? path.join(cwd, rel) : real;
 }
 
+/**
+ * ripgrep output without the lines that come from no-ai notes. A line starts with
+ * its file's path (`path:12:text`, `path-13-context`, `path:3` for counts, or the
+ * bare path with -l), so each `.md` prefix of a line is checked.
+ */
+async function dropNoAiLines(stdout: string, bare: boolean, cwd: string, index: NoAiIndex): Promise<string> {
+  if (!/\.(md|markdown)/i.test(stdout)) return stdout;
+  const seen = new Map<string, Promise<boolean>>();
+  const check = (p: string) => {
+    const file = path.resolve(cwd, p);
+    let hit = seen.get(file);
+    if (!hit) { hit = isNoAiNoteFile(file, index); seen.set(file, hit); }
+    return hit;
+  };
+  const lines = stdout.split("\n");
+  const keep = await Promise.all(lines.map(async (line) => {
+    if (bare) return !(await check(line));
+    for (const m of line.matchAll(/\.(md|markdown)(?=[:-])/gi)) {
+      if (await check(line.slice(0, m.index + m[0].length))) return false;
+    }
+    return true;
+  }));
+  return lines.filter((_, i) => keep[i]).join("\n");
+}
+
 export function fsTools(deps: FsDeps, opts: { readOnly?: boolean } = {}): AgentTool[] {
   const observed = deps.observed ?? new Set<string>();
   const abs = (p: string) => path.resolve(deps.cwd, p);
   const judged = (p: string) => riskPath(deps.cwd, p);
+  const noAiIndex = () => { try { return deps.noAi?.() ?? EMPTY_NO_AI_INDEX; } catch { return EMPTY_NO_AI_INDEX; } };
 
   const read = defineTool({
     name: "read",
@@ -90,6 +142,7 @@ export function fsTools(deps: FsDeps, opts: { readOnly?: boolean } = {}): AgentT
     concurrency: "parallel",
     async execute(a) {
       const file = abs(a.file_path);
+      if (await isNoAiNoteFile(file, noAiIndex())) return fail(NO_AI_FILE_REFUSAL);
       try {
         const buf = await readFile(file);
         if (buf.subarray(0, 8192).includes(0)) return fail(`${a.file_path} looks like a binary file`);
@@ -140,7 +193,10 @@ export function fsTools(deps: FsDeps, opts: { readOnly?: boolean } = {}): AgentT
         const dir = abs(a.path ?? ".");
         const r = await rg(deps, ["--files", "--hidden", "--glob", "!.git", "--glob", a.pattern, "--sort", "path"], dir, ctx.signal);
         if (r.code !== 0 && r.code !== 1) return fail(r.stderr.trim() || `glob failed (exit ${r.code})`);
-        const files = r.stdout.split("\n").filter(Boolean);
+        const listed = r.stdout.split("\n").filter(Boolean);
+        const index = noAiIndex();
+        const hidden = await Promise.all(listed.map((f) => isNoAiNoteFile(path.resolve(dir, f), index)));
+        const files = listed.filter((_, i) => !hidden[i]);
         if (files.length === 0) return ok("No files matched");
         const shown = files.slice(0, MAX_GLOB_RESULTS);
         return ok(shown.join("\n") + (files.length > shown.length || r.truncated ? `\n… more matches; narrow the pattern` : ""));
@@ -171,12 +227,17 @@ export function fsTools(deps: FsDeps, opts: { readOnly?: boolean } = {}): AgentT
       if (mode === "files_with_matches") args.push("-l");
       else if (mode === "count") args.push("-c");
       else { args.push("-n", "--no-heading"); if (a.context) args.push("-C", String(Math.min(10, Math.max(0, Math.floor(a.context))))); }
-      args.push("-e", a.pattern, "--", abs(a.path ?? "."));
+      const target = abs(a.path ?? ".");
+      args.push("-e", a.pattern, "--", target);
+      const index = noAiIndex();
+      if (await isNoAiNoteFile(target, index)) return fail(NO_AI_FILE_REFUSAL);
       try {
         const r = await rg(deps, args, deps.cwd, ctx.signal);
         if (r.code === 1 && !r.stdout) return ok("No matches");
         if (r.code !== 0 && r.code !== 1 && !r.truncated) return fail(r.stderr.trim() || `grep failed (exit ${r.code})`);
-        return ok(clampMiddle(r.stdout, MAX_SEARCH_BYTES) + (r.truncated ? "\n… output truncated; narrow the search" : ""));
+        const stdout = await dropNoAiLines(r.stdout, mode === "files_with_matches", deps.cwd, index);
+        if (!stdout.trim()) return ok("No matches");
+        return ok(clampMiddle(stdout, MAX_SEARCH_BYTES) + (r.truncated ? "\n… output truncated; narrow the search" : ""));
       } catch (err) {
         return fail(`grep failed: ${errText(err)}`);
       }
