@@ -18,6 +18,7 @@ import type Database from "better-sqlite3";
 import { assertSafeId, oplogFileName } from "../../shared/sync/oplog-name";
 import { listFolderWorkspacesAsync } from "../../shared/sync/transport";
 import type { SyncSource } from "../../shared/sync/folder-scan";
+import { getAllWorkspaces } from "../db/workspace-queries";
 import { getDesktopEngine, getSourceWorkspaceId, setSourceWorkspaceId, setSyncFolder, syncDesktop } from "./desktop-sync";
 
 export interface JoinDeps {
@@ -112,9 +113,7 @@ export async function joinSyncedWorkspace(deps: JoinDeps, req: JoinRequest): Pro
     setSourceWorkspaceId(joinedDb, req.workspaceId);
     setSyncFolder(joinedDb, req.syncFolder);
     await syncDesktop(joinedDb);
-    const row = joinedDb.prepare("SELECT name FROM workspaces WHERE id = ?").get(req.workspaceId) as
-      | { name: string }
-      | undefined;
+    const row = getAllWorkspaces(joinedDb).find((w) => w.id === req.workspaceId);
     if (!row) {
       throw new Error("Nothing from that workspace has arrived yet. If the sync folder is still downloading, try again in a minute.");
     }

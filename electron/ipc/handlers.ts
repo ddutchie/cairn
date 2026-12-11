@@ -182,7 +182,7 @@ export function registerAppHandlers(
   // no folder dialog. Each folder keeps its own cairn.db; nothing is merged.
   registerContractHandle("app:listWorkspaces", () => handle(() => {
     // Record the open workspace's current name so the list shows it after a rename.
-    const open = ctx.db.prepare("SELECT name FROM workspaces ORDER BY created_at LIMIT 1").get() as { name?: string } | undefined;
+    const open = q.getAllWorkspaces(ctx.db)[0];
     if (open?.name) rememberWorkspaceName(userDataPath, ctx.workspacePath, open.name);
     return listKnownWorkspaces(userDataPath).map((w) => ({
       path: w.path,
