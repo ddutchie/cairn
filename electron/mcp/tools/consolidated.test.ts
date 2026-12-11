@@ -96,6 +96,7 @@ describe("consolidated toolset", () => {
     const card = await run("create_task", { projectId: "p", title: "Ship", columnType: "todo", linkNoteIds: ["n1"] });
     expect(getCardById(db, card.id)!.columnId).toBe("c-todo");
     expect(getCardById(db, card.id)!.linkedNoteIds).toEqual(["n1"]);
+    expect(card.linkedNoteIds).toEqual(["n1"]);
     const fallback = await run("create_task", { projectId: "p", title: "Later" });
     expect(getCardById(db, fallback.id)!.columnId).toBe("c-back");
   });
