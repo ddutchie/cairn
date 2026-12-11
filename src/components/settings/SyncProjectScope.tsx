@@ -115,7 +115,13 @@ export function SyncProjectScope({ disabled, onChanged }: { disabled?: boolean; 
             {info.projects.map((p) => (
               <li key={p.id}>
                 <label className="flex items-center gap-2 text-sm text-[var(--text-primary)]">
-                  <input type="checkbox" checked={chosen.has(p.id)} onChange={() => toggle(p.id)} disabled={saving} />
+                  <input
+                    type="checkbox"
+                    aria-label={p.name}
+                    checked={chosen.has(p.id)}
+                    onChange={() => toggle(p.id)}
+                    disabled={saving}
+                  />
                   <span className="truncate">{p.name}</span>
                   {!p.onThisComputer && <span className="text-xs text-[var(--text-tertiary)]">on your other devices</span>}
                 </label>

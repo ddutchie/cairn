@@ -45,6 +45,7 @@ import {
   setPathRemover,
   reconcileProjectFolders,
 } from "./notes-files";
+import type { RowOutOfScope } from "./sync/desktop-sync";
 import { markMcpNotificationsRead, getNoteByIdIncludingTombstoned, findNestedConflictCopies, reconcileInterruptedCodingSessions, changeFeedHead, recordOwnWrite, pruneChangeFeed, noteChangeBaseHead, discardNoteChangeBasesSince, pruneNoteChangeBases } from "./db/queries";
 import { recoverInterruptedRuns } from "./db/automation-queries";
 import { getProjectName } from "./ipc/result-helpers";
@@ -580,7 +581,7 @@ app.whenReady().then(async () => {
   // delete. Note files are removed outright: each is a copy of a note the
   // other devices hold. Left-out project folders then go to the OS trash, since
   // they can still hold files Cairn doesn't sync.
-  desktopSync.setScopeFileCleaner((rows) => {
+  desktopSync.setScopeFileCleaner((rows: readonly RowOutOfScope[]) => {
     const droppedProjects = new Map<string, string>();
     for (const r of rows) {
       if (r.entity === "projects" && typeof r.row.name === "string") droppedProjects.set(r.entity_id, r.row.name);
