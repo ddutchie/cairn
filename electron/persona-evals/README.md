@@ -34,7 +34,7 @@ names, numbers and dates survive a rewrite.
 | M3 Side bug captured once, no duplicate on re-run | Manual | Same as M2. |
 | M4 Three bugs to cards over MCP | Code | MCP `create_task` puts all 3 in the right project's backlog and leaves other projects alone. The "Cairn open" path (app running beside the MCP server) stays manual. |
 | P1 Vault into a new workspace, offline | Code | Every note imports; the vault diff shows only Cairn's own frontmatter keys and `.cairn*` files; bodies, original frontmatter and `.obsidian/` are unchanged. Rendering stays manual. |
-| P2 Where 5 papers agree and disagree | Live | Every `[[wikilink]]` resolves to a note and at least 2 different papers are cited. Whether claims are true to the notes stays manual. Which offline model Priya should use is still open, so the suite uses whatever `TEST_LLM_*` points to. |
+| P2 Where 5 papers agree and disagree | Live | Every citation resolves to a note, whether a `[[wikilink]]` (by title) or the note-id link chat writes from search results (by id, so a renamed note still counts), and at least 2 different papers are cited. Whether claims are true to the notes stays manual. Which offline model Priya should use is still open, so the suite uses whatever `TEST_LLM_*` points to. |
 | P3 Semantic map, missing links | Manual | Needs embeddings and a judgement of "useful". `isPlainWikilink` in the graders is ready for the "Obsidian still reads it" half. |
 | P4 Summarize, then Change Tone, then undo | Live | Summary is under 150 words and still cites at least 3 different papers, all resolving. Undo is editor UI and stays manual. |
 | S1 Four meeting notes into one Idea Flow canvas | Manual | Theme grouping is a judgement. Sam's 4 meeting notes are seeded for when this is scripted. |

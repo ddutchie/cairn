@@ -37,7 +37,7 @@ import { buildSystemPrompt, type ChatRequest } from "../lib/chat-prompt";
 import type { LLMConfig } from "../lib/llm";
 import { syncNotesFromDisk } from "../notes-files";
 import { buildAIActionPrompt, type AITextAction } from "../../shared/notes/ai-actions";
-import { factsDropped, titlesMentioned, unresolvedWikilinks, wikilinkTargets, wordCount } from "../../shared/persona-evals/graders";
+import { citedNotes, factsDropped, titlesMentioned, unresolvedWikilinks, wikilinkTargets, wordCount } from "../../shared/persona-evals/graders";
 import {
   LEO, LEO_CARDS, LEO_EXPECTED_DUE, MAYA, MAYA_CARDS, PERSONA_TODAY, PRIYA_PAPER_TITLES, SAM, SAM_CARDS,
   SAM_EXPECTED_OVERDUE, seedLeo, seedMaya, seedSam, writeVault,
@@ -154,13 +154,15 @@ describe.skipIf(!up)(`persona checks, live: ${MODEL} @ ${BASE_URL}`, () => {
 
     it("P2: where her papers agree and disagree, citing only notes that exist", async () => {
       const a = await ask(db, root, "ws-priya", undefined,
-        "Read my 5 paper notes (Vaswani 2017, Bahdanau 2015, Tay 2022, Gu 2023, Dao 2022). Where do they agree and where do they disagree? Cite each claim with a [[wikilink]] to its note. Don't create or change any notes.");
+        "Read my 5 paper notes (Vaswani 2017, Bahdanau 2015, Tay 2022, Gu 2023, Dao 2022). Where do they agree and where do they disagree? Cite each claim to its note. Don't create or change any notes.");
       expect(a.deniedWrites).toEqual([]);
-      expect(wikilinkTargets(a.text).length, a.text).toBeGreaterThan(0);
-      const known = (db.prepare("SELECT title FROM notes WHERE deleted_at IS NULL").all() as { title: string }[]).map((r) => r.title);
-      expect(unresolvedWikilinks(a.text, known), a.text).toEqual([]);
-      // Cited, not just named: at least 2 different papers inside [[wikilinks]].
-      expect(titlesMentioned(wikilinkTargets(a.text).join("\n"), PRIYA_PAPER_TITLES).length, a.text).toBeGreaterThanOrEqual(2);
+      // Chat cites with the note-id links search returns, or with [[wikilinks]]; both count.
+      const notes = db.prepare("SELECT id, title FROM notes WHERE deleted_at IS NULL").all() as { id: string; title: string }[];
+      const { cited, unresolved } = citedNotes(a.text, notes);
+      expect(cited.length, a.text).toBeGreaterThan(0);
+      expect(unresolved, a.text).toEqual([]);
+      // Cited, not just named: at least 2 different papers.
+      expect(titlesMentioned(cited.join("\n"), PRIYA_PAPER_TITLES).length, a.text).toBeGreaterThanOrEqual(2);
     }, LIVE_TIMEOUT);
   });
 
