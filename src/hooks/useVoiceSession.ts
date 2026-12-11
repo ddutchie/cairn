@@ -32,6 +32,7 @@ import {
   type VoiceState,
 } from "../../shared/voice/session-machine";
 import { StatusLineThrottle } from "../../shared/voice/status-lines";
+import { loudness } from "../../shared/voice/pill";
 import { EnergyVad } from "../../shared/voice/vad";
 
 export interface UseVoiceSessionOptions {
@@ -50,6 +51,10 @@ export interface VoiceSessionApi {
   /** Push-to-talk: press and release. */
   pressTalk: () => void;
   releaseTalk: () => void;
+  /** Cut Cairn off mid-sentence; the reply carries on in the thread. */
+  interrupt: () => void;
+  /** How loud it is right now (0..1): Cairn's voice while it speaks, the microphone otherwise. */
+  level: () => number;
 }
 
 const RISKS: ReadonlySet<string> = new Set(["READ", "WRITE_CAIRN", "WRITE_LOCAL", "EXEC", "EXTERNAL"]);
@@ -70,6 +75,7 @@ export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): Vo
   const sessionRef = useRef(sessionId);
   const sendRef = useRef(send);
   const micRef = useRef<MicCapture | null>(null);
+  const micLevel = useRef(0);
   const vadRef = useRef<EnergyVad | null>(null);
   const playerRef = useRef<SentencePlayer | null>(null);
   const dispatchRef = useRef<(e: VoiceEvent) => void>(() => {});
@@ -222,6 +228,7 @@ export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): Vo
     micRef.current?.stop();
     micRef.current = null;
     vadRef.current = null;
+    micLevel.current = 0;
     playerRef.current?.stop();
   }, []);
 
@@ -250,6 +257,7 @@ export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): Vo
       const vad = new EnergyVad({ sampleRate: MIC_RATE });
       mic = new MicCapture(
         (frame) => {
+          micLevel.current = loudness(frame);
           if (getVoiceSettings().mode !== "hands-free") return;
           const event = vad.process(frame);
           if (event) dispatchRef.current({ type: event });
@@ -297,6 +305,12 @@ export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): Vo
     dispatchRef.current({ type: "speech-end" });
   }, []);
 
+  const interrupt = useCallback(() => {
+    dispatchRef.current({ type: "interrupt" });
+  }, []);
+
+  const level = useCallback(() => (state.current.phase === "speaking" ? (playerRef.current?.level() ?? 0) : micLevel.current), []);
+
   // Turn everything off when the panel goes away.
   useEffect(
     () => () => {
@@ -309,5 +323,5 @@ export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): Vo
     [],
   );
 
-  return { phase, error, start, stop, pressTalk, releaseTalk };
+  return { phase, error, start, stop, pressTalk, releaseTalk, interrupt, level };
 }

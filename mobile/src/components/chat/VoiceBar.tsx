@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { Mic, MicOff, PhoneOff } from "lucide-react-native";
+import { AudioLines, Mic, MicOff, PhoneOff } from "lucide-react-native";
 
 import { haptics } from "@/haptics";
 import { type as typeScale, useTheme, type Theme } from "@/theme";
@@ -9,17 +9,22 @@ import type { VoiceActivityProps } from "@/voice/activity-content";
 /**
  * The voice conversation at the end of the transcript: what Cairn is doing, the
  * current step, and Mute and End (the same controls the lock screen shows).
+ * Shown while the user is typing during voice; otherwise the voice pill stands
+ * in for the composer (VoiceComposer).
  */
 export function VoiceBar({
   display,
   error,
   onMute,
   onEnd,
+  onShowPill,
 }: {
   display: VoiceActivityProps;
   error: string | null;
   onMute: () => void;
   onEnd: () => void;
+  /** Put the voice pill back in place of the composer. */
+  onShowPill: () => void;
 }) {
   const t = useTheme();
   const styles = useMemo(() => makeStyles(t), [t]);
@@ -31,6 +36,18 @@ export function VoiceBar({
           {error ?? display.detail}
         </Text>
       </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Show voice"
+        hitSlop={8}
+        onPress={() => {
+          haptics.selection();
+          onShowPill();
+        }}
+        style={styles.button}
+      >
+        <AudioLines size={18} color={t.textSecondary} />
+      </Pressable>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={display.muted ? "Unmute" : "Mute"}

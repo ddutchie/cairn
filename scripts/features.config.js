@@ -356,7 +356,7 @@ const FEATURES = [
     description:
       "Turn on Voice in Settings, then talk to the chat thread and hear the answer. Listening and speaking both run on your computer, after a one-time download.",
     highlights: [
-      "Your way: Hold to talk, or go hands-free and just speak when you're ready.",
+      "Your way: Just speak, hands-free, or switch to hold to talk.",
       "Interrupt: Talk over Cairn to cut in, or say stop to cancel the reply.",
       "On your computer: Your voice is written down and replies are spoken locally.",
       "You stay in charge: Deletes, connectors and the shell still need a click.",

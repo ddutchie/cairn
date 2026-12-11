@@ -27,7 +27,7 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   engine: "kokoro",
   voice: DEFAULT_KOKORO_VOICE,
   speed: 1,
-  mode: "push-to-talk",
+  mode: "hands-free",
   keepAwake: true,
   statusLines: true,
 };
@@ -43,7 +43,7 @@ function normalize(raw: Partial<VoiceSettings> | null): VoiceSettings {
     engine: s.engine === "system" ? "system" : "kokoro",
     voice: isKokoroVoice(s.voice) ? s.voice : DEFAULT_KOKORO_VOICE,
     speed: clampSpeed(Number(s.speed)),
-    mode: s.mode === "hands-free" ? "hands-free" : "push-to-talk",
+    mode: s.mode === "push-to-talk" ? "push-to-talk" : "hands-free",
     keepAwake: s.keepAwake !== false,
     statusLines: s.statusLines !== false,
   };

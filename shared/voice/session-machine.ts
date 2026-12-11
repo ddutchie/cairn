@@ -68,6 +68,8 @@ export type VoiceEvent =
   /** The chat moved to another thread: what was known about the last one's turn no longer applies. */
   | { type: "session-changed" }
   | { type: "speech-start" }
+  /** The user tapped to cut Cairn off. Like talking over it, but nothing is being said. */
+  | { type: "interrupt" }
   /** `limit`: the recording reached its longest length and was cut there. */
   | { type: "speech-end"; limit?: boolean }
   | { type: "transcript"; text: string }
@@ -168,6 +170,13 @@ export function stepVoice(state: VoiceState, event: VoiceEvent, opts: MachineOpt
       effects.push({ type: "begin-recording" });
       const answering = s.approval?.asked ? s.approval.ask.callId : null;
       return { state: { ...s, phase: "hearing", answering }, effects };
+    }
+
+    case "interrupt": {
+      // An approval question has to finish before it can be answered, so it isn't cut off.
+      if (s.speakingCount === 0 || (s.approval && !s.approval.asked)) return { state: s, effects };
+      effects.push({ type: "stop-playback" });
+      return settle({ ...s, speakingCount: 0, replyCapped: s.turnRunning }, effects);
     }
 
     case "speech-end": {

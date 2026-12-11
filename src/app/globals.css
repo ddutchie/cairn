@@ -15,6 +15,10 @@
   --surface-3: #222222;
   --border: #2a2a2a;
   --border-subtle: #1f1f1f;
+  /* The voice pill: a little black display here, a pale stone one in the light theme. */
+  --voice-pill: #050505;
+  --voice-pill-dot: #fff6e3;
+  --voice-pill-you: color-mix(in srgb, var(--accent) 55%, #ffffff);
   /* Today tab: the cairn stack's slabs. Derived, so every theme gets matching blocks. */
   --stone-1: color-mix(in srgb, var(--text-primary) 16%, var(--surface));
   --stone-2: color-mix(in srgb, var(--text-primary) 30%, var(--surface));
@@ -101,6 +105,9 @@
   --node-project: #7c5cd6;
   --node-person: #db2777;
   --node-meeting: #0d9488;
+  --voice-pill: #e9e6df;
+  --voice-pill-dot: #3b3934;
+  --voice-pill-you: var(--accent);
 }
 
 /* models.dev provider logos are single-colour dark-ink SVGs — invert them on
