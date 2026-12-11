@@ -263,6 +263,11 @@ export async function runAgent(
     conversation.push(assistant);
     done += 1;
     onEvent?.({ type: "step", step: done });
+    // Stopped while those calls ran: say so, even if this was the last round allowed.
+    if (signal?.aborted) {
+      onEvent?.({ type: "error", text: STOPPED_TEXT });
+      return STOPPED_TEXT;
+    }
   }
 
   for (let turn = done; turn < maxSteps; turn++) {

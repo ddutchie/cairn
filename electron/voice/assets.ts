@@ -124,6 +124,9 @@ async function installSpeech(report: (p: number) => void, signal?: AbortSignal):
   const weight = (f: string) => (f === KOKORO_MODEL_FILE ? 90 : 1);
   const total = files.reduce((n, f) => n + weight(f), 0) + 4;
   let done = 0;
+  // The pack isn't verified while it's being checked or repaired: a failed replacement must not
+  // leave the old marker vouching for the file it was replacing.
+  fs.rmSync(kokoroMarker(), { force: true });
   for (const f of files) {
     const dest = path.join(k, f);
     // A file that's already here is kept only if it is the pinned one.

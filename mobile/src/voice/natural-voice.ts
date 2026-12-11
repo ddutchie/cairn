@@ -181,12 +181,14 @@ async function ensureLoaded(): Promise<void> {
 
 async function voiceData(id: string): Promise<Float32Array> {
   const voiceId = isKokoroVoice(id) ? id : DEFAULT_KOKORO_VOICE;
+  const gen = generation;
   const cached = voices.get(voiceId);
   if (cached) return cached;
   const buf = await new File(kokoroDir(), kokoroVoiceFile(voiceId)).arrayBuffer();
   if (buf.byteLength !== KOKORO_VOICE_BYTES) throw new Error(`Voice ${voiceId} looks damaged.`);
   const data = new Float32Array(buf);
-  voices.set(voiceId, data);
+  // Unloaded while it was being read: don't put it back in the cache.
+  if (gen === generation) voices.set(voiceId, data);
   return data;
 }
 
@@ -200,13 +202,19 @@ let queue: Promise<unknown> = Promise.resolve();
  */
 export function synthesizeNatural(text: string, voiceId: string, speed: number, unwanted?: () => boolean): Promise<Float32Array> {
   const gen = generation;
-  const job = queue.then(async () => {
+  const stopIfUnwanted = () => {
     if (gen !== generation) throw new Error(UNLOADED);
     if (unwanted?.()) throw new Error("The reply was interrupted.");
+  };
+  const job = queue.then(async () => {
+    stopIfUnwanted();
     await ensureLoaded();
+    stopIfUnwanted();
     const voice = await voiceData(voiceId);
     const parts: Float32Array[] = [];
     for (const chunk of kokoroChunks(text, g2p!, voice)) {
+      // Checked before each piece: an interrupted reply mustn't hold up the next one.
+      stopIfUnwanted();
       parts.push(pcmFromBytes(await KokoroTts!.synthesize(chunk.ids, chunk.style, clampSpeed(speed))));
     }
     return concatFloat32(parts);

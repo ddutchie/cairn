@@ -199,4 +199,18 @@ describe("runAgent resume points within a round", () => {
     const parts = conversation.at(-1)!.parts as { state?: string }[];
     expect(parts.map((p) => p.state)).toEqual(["output-available", "output-available"]);
   });
+
+  it("reports a stop that arrives while the resumed calls run, even on the last round", async () => {
+    const ac = new AbortController();
+    h.tools = new Map([["confirm", { run: async () => { ac.abort(); return { cancelled: true }; } }]]);
+    h.attempts = [answers("never")];
+    const conversation = [
+      userMessage("hi"),
+      { id: "a", role: "assistant" as const, parts: [{ type: "tool-confirm", toolCallId: "c1", toolName: "confirm", state: "input-available" as const, input: {} }] },
+    ];
+    const promise = runAgent(conversation, undefined, ac.signal, 4);
+    await vi.runAllTimersAsync();
+    expect(await promise).not.toContain("maximum of 5 steps");
+    expect((conversation.at(-1)!.parts as { state?: string }[])[0].state).toBe("output-available");
+  });
 });

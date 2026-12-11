@@ -302,8 +302,10 @@ const remove: View = (args, _out, ctx) => {
   // The item's name, never its id: an id tells the person approving nothing.
   const found = id ? ctx.nameFor?.(id) : undefined;
   const name = found && redactSensitiveText(found);
-  const parts: SentencePart[] = name
-    ? [{ text: ctx.pending ? `This will delete the ${kind} ` : `The ${kind} ` }, { text: name, strong: true }, { text: ctx.pending ? "." : " was deleted." }]
+  // With no name to show, the end of the id still tells two of them apart.
+  const label = name ?? (id ? `ending …${id.slice(-6)}` : undefined);
+  const parts: SentencePart[] = label
+    ? [{ text: ctx.pending ? `This will delete the ${kind} ` : `The ${kind} ` }, { text: label, strong: true }, { text: ctx.pending ? "." : " was deleted." }]
     : [{ text: ctx.pending ? `This will delete the ${kind}.` : `A ${kind} was deleted.` }];
   return [panel(ctx.pending ? "Will delete" : "Removed", [{ type: "sentence", parts }], "danger")];
 };

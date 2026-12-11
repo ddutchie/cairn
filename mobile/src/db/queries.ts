@@ -313,6 +313,16 @@ export function listProjects(): ProjectRow[] {
   );
 }
 
+/** The name of every note, task and project, by id. */
+export function listEntityNames(): Map<string, string> {
+  const rows = getDb().getAllSync<{ id: string; name: string | null }>(
+    `SELECT id, name FROM projects WHERE ${LIVE}
+     UNION ALL SELECT id, title AS name FROM task_cards
+     UNION ALL SELECT id, title AS name FROM notes`,
+  );
+  return new Map(rows.flatMap((r) => (r.name ? [[r.id, r.name] as const] : [])));
+}
+
 export function getProject(id: string): ProjectRow | null {
   return (
     getDb().getFirstSync<ProjectRow>(

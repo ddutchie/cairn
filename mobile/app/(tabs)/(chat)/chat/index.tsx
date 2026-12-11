@@ -87,13 +87,19 @@ import { useFold, useTopHalf } from "@/lib/use-fold";
 /** A run that ended through `runAgent`'s error path, which reports failures as an event plus a returned message instead of throwing. */
 class RunFailure extends Error {}
 
-/** Resolves once the app is in the foreground (immediately if it already is). */
-function waitForForeground(): Promise<void> {
-  if (AppState.currentState === "active") return Promise.resolve();
+/** Resolves once the app is in the foreground (immediately if it already is), or the turn is stopped. */
+function waitForForeground(signal: AbortSignal): Promise<void> {
+  if (signal.aborted || AppState.currentState === "active") return Promise.resolve();
   return new Promise((resolve) => {
+    const done = () => {
+      sub.remove();
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
     const sub = AppState.addEventListener("change", (st) => {
-      if (st === "active") { sub.remove(); resolve(); }
+      if (st === "active") done();
     });
+    signal.addEventListener("abort", done);
   });
 }
 
@@ -515,7 +521,10 @@ export default function ChatScreen() {
     let reasoningSummaryAcc = "";
     const toolTrail: ToolCall[] = resume ? [...resume.tools] : [];
     // The last finished step: the conversation and text up to it, to carry on from if iOS stops the turn.
-    let lastStep: { conversation: UIMessage[]; acc: string; steps: number } | null = null;
+    // A resumed task starts with one: the checkpoint it came from.
+    let lastStep: { conversation: UIMessage[]; acc: string; steps: number } | null = resume
+      ? { conversation: conversation.current.slice(), acc: "", steps: resume.steps }
+      : null;
     // Steps of this turn finished before the current run (a resumed task, or one carried on after iOS stopped it).
     let stepsDone = resume?.steps ?? 0;
     let stepLine: string | null = resume?.stepLine ?? null;
@@ -645,7 +654,7 @@ export default function ChatScreen() {
             toolTrail.splice(0, toolTrail.length, ...toolTrail.map((c) => ({ ...c, running: false })));
             patchAssistant({ tools: [...toolTrail] });
             stepsDone = step.steps;
-            await waitForForeground();
+            await waitForForeground(abort.signal);
             continue;
           }
           const retryable = attempt === 0 && away && toolTrail.length === 0;
@@ -656,7 +665,7 @@ export default function ChatScreen() {
           reasoningSummaryAcc = "";
           streamStore.reset();
           patchAssistant({ reasoning: undefined, reasoningSummary: undefined });
-          await waitForForeground();
+          await waitForForeground(abort.signal);
         } finally {
           sub.remove();
         }

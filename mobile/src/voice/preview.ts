@@ -34,7 +34,9 @@ export async function previewVoice(voiceId: string): Promise<void> {
     if (mine !== latest) return;
     VoiceSession.activate();
     holding = true;
-    await playPcm(pcm, KOKORO_SAMPLE_RATE);
+    const played = await playPcm(pcm, KOKORO_SAMPLE_RATE);
+    // A sample cut off by a newer one is expected; one that wouldn't play is not.
+    if (!played && mine === latest) throw new Error("Couldn't play the sample.");
   } finally {
     // A newer sample, or a conversation that has started since, owns the audio now. The newest
     // one releases it even if it failed after cutting an earlier sample off.

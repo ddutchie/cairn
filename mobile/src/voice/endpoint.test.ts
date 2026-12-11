@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { looksLikeEcho, UtteranceTracker } from "./endpoint";
+import { EchoReference, looksLikeEcho, UtteranceTracker } from "./endpoint";
 
 const quiet = { speaking: false };
 
@@ -78,5 +78,28 @@ describe("looksLikeEcho and corrections", () => {
   it("still treats Cairn's own sentence as echo", () => {
     expect(looksLikeEcho("I will move the three cards to Done", spoken)).toBe(true);
     expect(looksLikeEcho("I will not move them", "I will not move them.")).toBe(true);
+  });
+});
+
+describe("looksLikeEcho and word order", () => {
+  const spoken = "Move the card to Done, not Archive.";
+  it("hears the same words rearranged as the user", () => {
+    expect(looksLikeEcho("Move the card to Archive, not Done", spoken)).toBe(false);
+  });
+  it("still treats a repeat, or a stretch of it, as echo", () => {
+    expect(looksLikeEcho("Move the card to Done not Archive", spoken)).toBe(true);
+    expect(looksLikeEcho("card to Done", spoken)).toBe(true);
+  });
+});
+
+describe("EchoReference", () => {
+  it("holds the sentence playing and the one before, and nothing queued", () => {
+    const echo = new EchoReference();
+    echo.started("One.");
+    echo.started("Two.");
+    echo.started("Three.");
+    expect(echo.text).toBe("Two. Three.");
+    echo.clear();
+    expect(echo.text).toBe("");
   });
 });

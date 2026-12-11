@@ -42,18 +42,55 @@ const words = (text: string): string[] =>
 
 const isNegation = (word: string): boolean => /^(no|not|never|nope|dont)$|n't$/.test(word);
 
+/** How many of `got` appear in `said` in the same order (the longest common subsequence). */
+function inOrder(got: string[], said: string[]): number {
+  let row = new Array<number>(said.length + 1).fill(0);
+  for (const word of got) {
+    const next = new Array<number>(said.length + 1).fill(0);
+    for (let j = 1; j <= said.length; j++) {
+      next[j] = said[j - 1] === word ? row[j - 1]! + 1 : Math.max(next[j - 1]!, row[j]!);
+    }
+    row = next;
+  }
+  return row[said.length]!;
+}
+
 /**
- * True when most of what was heard is words Cairn is saying right now. A "no" or
- * "never" that Cairn didn't say is the user correcting it, however much else matches.
+ * True when most of what was heard is words Cairn is saying right now, in the order
+ * it says them: the same words rearranged ("to Archive, not Done") are the user. So
+ * is a "no" or "never" that Cairn didn't say, however much else matches.
  */
 export function looksLikeEcho(heard: string, spoken: string | undefined): boolean {
   if (!spoken) return false;
-  const said = new Set(words(spoken));
+  const said = words(spoken);
   const got = words(heard);
-  if (got.length === 0 || said.size === 0) return false;
-  if (got.some((w) => isNegation(w) && !said.has(w))) return false;
-  const shared = got.filter((w) => said.has(w)).length;
-  return shared / got.length >= 0.8;
+  if (got.length === 0 || said.length === 0) return false;
+  if (got.some((w) => isNegation(w) && !said.includes(w))) return false;
+  return inOrder(got, said) / got.length >= 0.8;
+}
+
+/**
+ * What the microphone could be hearing of Cairn: the sentence playing now and the
+ * one before it (the recognizer runs a little behind). Sentences still waiting to
+ * be played are left out, so their words can't swallow the user's.
+ */
+export class EchoReference {
+  private before = "";
+  private now = "";
+
+  started(sentence: string): void {
+    this.before = this.now;
+    this.now = sentence;
+  }
+
+  clear(): void {
+    this.before = "";
+    this.now = "";
+  }
+
+  get text(): string {
+    return `${this.before} ${this.now}`.trim();
+  }
 }
 
 export class UtteranceTracker {

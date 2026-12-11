@@ -27,6 +27,7 @@ import { holdBackgroundTime } from "@modules/background-time";
 import { VoiceSession, playPcm, speakText } from "@modules/voice-session";
 import { VOICE_PROMPT_CONTEXT } from "@cairn/shared/voice/context";
 import { KOKORO_SAMPLE_RATE } from "@cairn/shared/voice/kokoro";
+import { isStopCommand } from "@cairn/shared/voice/approvals";
 import { spokenToolLine } from "@cairn/shared/voice/ids";
 import { SpeechStream } from "@cairn/shared/voice/sentences";
 import { initialVoiceState, stepVoice, type VoiceEffect, type VoiceEvent, type VoicePhase } from "@cairn/shared/voice/session-machine";
@@ -35,7 +36,7 @@ import type { AgentEvent } from "@/chat/agent";
 import type { PendingConfirm } from "@/chat/confirm-store";
 import { humanizeToolCall, type HumanizeLookup } from "@/chat/humanize-tool";
 import { toast } from "@/components/Toast";
-import { getCard, getNote, getProject } from "@/db/queries";
+import { getCard, getNote, getProject, listEntityNames } from "@/db/queries";
 import { deviceLocale, notifyDenied, speechNative, wantOnDevice } from "@/dictation/useDictation";
 import { dictationVocabulary } from "@/dictation/vocabulary";
 import { VOICE_ACTIVITY_END, VOICE_ACTIVITY_MUTE, voiceActivity, type VoiceActivityWidgetProps } from "@/widgets/voice-activity";
@@ -43,7 +44,7 @@ import { withActivityLook } from "@/widgets/voice-activity-look";
 
 import { activityProps, type ActivityPause, type VoiceActivityProps } from "./activity-content";
 import { confirmCallId, spokenAskFor } from "./asks";
-import { UtteranceTracker } from "./endpoint";
+import { EchoReference, UtteranceTracker } from "./endpoint";
 import { isNaturalVoiceInstalled, synthesizeNatural, unloadNaturalVoice } from "./natural-voice";
 import { setConversationRunning } from "./preview";
 import { RecognizerRetry } from "./recognizer-retry";
@@ -92,7 +93,16 @@ const lookup: HumanizeLookup = {
   projectName: (id) => getProject(id)?.name ?? undefined,
 };
 
-const nameForId = (id: string) => getNote(id)?.title ?? getCard(id)?.title ?? getProject(id)?.name ?? undefined;
+/**
+ * Every id's name, held in memory: speech looks up each long word to see whether it
+ * is an id, which is too many database reads to make one at a time. Dropped when a
+ * turn starts and after each tool call, so the next lookup reads current names.
+ */
+let names: Map<string, string> | null = null;
+const forgetNames = () => {
+  names = null;
+};
+const nameForId = (id: string) => (names ??= listEntityNames()).get(id);
 
 export function stepLineFor(tool: string, args: unknown): string {
   const record = args && typeof args === "object" ? (args as Record<string, unknown>) : {};
@@ -134,7 +144,9 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
   const playChain = useRef<Promise<unknown>>(Promise.resolve());
   /** Settles once the sentence before has been heard to the end. */
   const lastPlayed = useRef<Promise<unknown>>(Promise.resolve());
-  const speaking = useRef<string[]>([]);
+  const echo = useRef(new EchoReference());
+  /** The utterance being heard started while the machine wasn't taking speech. */
+  const unheard = useRef(false);
   /** Headphones went away mid-reply: say nothing more from the loudspeaker until the user talks or they're back. */
   const holdOutput = useRef(false);
   const voiceTurn = useRef(false);
@@ -153,10 +165,14 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
 
   const say = useCallback((text: string, gen: number): Promise<boolean> => {
     if (holdOutput.current) return Promise.resolve(false);
+    // Called as this sentence's playback begins, unless it has been cut off since.
+    const started = () => {
+      if (gen === playGen.current) echo.current.started(text);
+    };
+    const prevPlayed = lastPlayed.current;
     if (getNaturalVoice() && isNaturalVoiceInstalled()) {
       const pcm = synthesizeNatural(text, getKokoroVoice(), SPEECH_RATE, () => gen !== playGen.current).catch(() => null);
       const prevHanded = playChain.current;
-      const prevPlayed = lastPlayed.current;
       let markHanded = () => {};
       const handed = new Promise<void>((resolve) => (markHanded = resolve));
       // Hand each sentence to the player as soon as it's made, rather than after the one
@@ -170,12 +186,14 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
           if (samples) {
             const done = playPcm(samples, KOKORO_SAMPLE_RATE);
             markHanded();
+            void prevPlayed.then(started);
             return await done;
           }
           // The system voice doesn't share the player's queue: wait for what's ahead of it,
           // and hold the next sentence back until it has spoken.
           await prevPlayed;
           if (gen !== playGen.current || holdOutput.current) return false;
+          started();
           return await speakText(text, SPEECH_RATE);
         } finally {
           markHanded();
@@ -185,7 +203,10 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
       lastPlayed.current = played.catch(() => undefined);
       return played;
     }
-    return speakText(text, SPEECH_RATE);
+    void prevPlayed.then(started);
+    const spoken = speakText(text, SPEECH_RATE);
+    lastPlayed.current = spoken.catch(() => undefined);
+    return spoken;
   }, []);
 
   const dispatchRef = useRef<(event: VoiceEvent) => void>(() => {});
@@ -205,19 +226,16 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
           break;
         case "speak": {
           const gen = playGen.current;
-          speaking.current.push(effect.text);
           void say(effect.text, gen).finally(() => {
-            // A cut-off piece was already cleared, and the same words may be playing again.
+            // A cut-off piece was already cleared.
             if (gen !== playGen.current) return;
-            const i = speaking.current.indexOf(effect.text);
-            if (i >= 0) speaking.current.splice(i, 1);
             dispatchRef.current({ type: "sentence-done" });
           });
           break;
         }
         case "stop-playback":
           playGen.current += 1;
-          speaking.current = [];
+          echo.current.clear();
           playChain.current = Promise.resolve();
           lastPlayed.current = Promise.resolve();
           VoiceSession?.stopSpeaking();
@@ -253,6 +271,16 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     if (machine.current.phase !== "hearing") return;
     dispatchRef.current({ type: "speech-end" });
     dispatchRef.current({ type: "transcript", text: "" });
+  }, []);
+
+  // A finished utterance. One that began while Cairn was still asking about a card was not
+  // taken, so it isn't sent as a new request; "stop" on its own always counts.
+  const heardUtterance = useCallback((text: string) => {
+    const ignored = unheard.current && !isStopCommand(text);
+    unheard.current = false;
+    if (ignored) return;
+    dispatchRef.current({ type: "speech-end" });
+    dispatchRef.current({ type: "transcript", text });
   }, []);
 
   const startRecognizer = useCallback(async () => {
@@ -325,15 +353,15 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
         const transcript = ev.results[0]?.transcript ?? "";
         const signals = tracker.current.result(transcript, ev.isFinal, Date.now(), {
           speaking: machine.current.phase === "speaking",
-          spoken: speaking.current.join(" "),
+          spoken: echo.current.text,
         });
         for (const s of signals) {
           if (s.type === "speech-start") {
             holdOutput.current = false;
             dispatchRef.current({ type: "speech-start" });
+            unheard.current = machine.current.phase !== "hearing";
           } else {
-            dispatchRef.current({ type: "speech-end" });
-            dispatchRef.current({ type: "transcript", text: s.text });
+            heardUtterance(s.text);
             restartRecognizer();
           }
         }
@@ -366,7 +394,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
       }),
     ];
     return () => subs.forEach((s) => s.remove());
-  }, [dropHearing, restartRecognizer, startRecognizer]);
+  }, [dropHearing, heardUtterance, restartRecognizer, startRecognizer]);
 
   // Complete an utterance once the words stop changing.
   useEffect(() => {
@@ -376,13 +404,12 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
       if (!active.current || mutedRef.current || pausedRef.current) return;
       for (const s of tracker.current.tick(Date.now())) {
         if (s.type !== "utterance") continue;
-        dispatchRef.current({ type: "speech-end" });
-        dispatchRef.current({ type: "transcript", text: s.text });
+        heardUtterance(s.text);
         restartRecognizer();
       }
     }, TICK_MS);
     return () => clearInterval(id);
-  }, [phase, restartRecognizer]);
+  }, [phase, heardUtterance, restartRecognizer]);
 
   // ── Lock screen ─────────────────────────────────────────────────────────────
 
@@ -426,7 +453,8 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
   /** Tell the machine about the open card, so a spoken no reaches it. */
   const askCard = useCallback(() => {
     const card = confirmRef.current;
-    if (!card || !active.current) return;
+    // During a call nothing can be said or heard: the card is read out when voice resumes.
+    if (!card || !active.current || pausedRef.current) return;
     const { ask, action, prompt } = spokenAskFor(card);
     dispatchRef.current({ type: "approval-asked", ask, action, prompt });
   }, []);
@@ -464,7 +492,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     tracker.current.reset();
     dispatchRef.current({ type: "stop" });
     playGen.current += 1;
-    speaking.current = [];
+    echo.current.clear();
     try {
       speechNative?.abort();
     } catch {
@@ -572,7 +600,10 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     mutedRef.current = next;
     setMuted(next);
     tracker.current.reset();
-    if (next && machine.current.phase === "hearing") {
+    if (!next) {
+      // The recognizer's task still holds what was said while muted: start a fresh one.
+      restartRecognizer();
+    } else if (machine.current.phase === "hearing") {
       dropHearing();
       restartRecognizer();
     }
@@ -677,6 +708,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     setTurnRunning(true);
     setSteps(0);
     setStepLine(null);
+    forgetNames();
     speech.current = new SpeechStream({ nameForId });
     throttle.current.reset();
     dispatchRef.current({ type: "turn-start" });
@@ -685,6 +717,9 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
   const agentEvent = useCallback((e: AgentEvent) => {
     if (e.type === "text-delta" && e.delta) {
       for (const text of speech.current.push(e.delta)) dispatchRef.current({ type: "reply-sentence", text });
+    } else if (e.type === "tool") {
+      // It may have created or renamed something the reply is about to mention.
+      forgetNames();
     } else if (e.type === "tool-start" && e.tool) {
       const line = stepLineFor(e.tool, e.args);
       setStepLine(line);
