@@ -60,6 +60,7 @@ import { commitWithNoteFile } from "../lib/note-commit";
 import { suppressNextChange } from "../file-watcher";
 import { getProjectName } from "./result-helpers";
 import { broadcastEvent } from "./registry";
+import { getDropboxStatus, signInWithDropbox, signOutOfDropbox } from "../lib/dropbox-account";
 
 /**
  * Register the DB + chat + flow + ai + llama + graph IPC handlers.
@@ -432,6 +433,12 @@ export function registerAppHandlers(
         await onReinitialise(workspacePath);
       },
       persistWorkspace: (workspacePath: string) => writeWorkspaceConfig(userDataPath, workspacePath),
+      // The Dropbox sign-in lives in electron/lib (keychain, browser, loopback).
+      dropbox: {
+        status: getDropboxStatus,
+        signIn: signInWithDropbox,
+        signOut: signOutOfDropbox,
+      },
     },
     registerContractHandle,
     handle,

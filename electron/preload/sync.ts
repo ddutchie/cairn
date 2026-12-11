@@ -1,7 +1,7 @@
 /** Desktop sync (synced-folder oplog). */
 
 import { invokeContract, onIpcEvent } from "./ipc";
-import type { ConflictResolution, SyncStatus } from "../../shared/types/sync";
+import type { ConflictResolution, SyncServiceName, SyncStatus } from "../../shared/types/sync";
 
 export const syncApi = {
   // ── Desktop sync (synced-folder oplog: connect folder + manual sync) ──
@@ -15,6 +15,15 @@ export const syncApi = {
     joinWorkspace: (syncFolder: string, workspaceId: string, workspacePath: string) =>
       invokeContract("sync:joinWorkspace", { syncFolder, workspaceId, workspacePath }),
     removeFromFolder: () => invokeContract("sync:removeFromFolder"),
+    // Dropbox: one sign-in per computer; each workspace chooses to sync through it.
+    dropboxStatus: () => invokeContract("sync:dropboxStatus"),
+    dropboxSignIn: () => invokeContract("sync:dropboxSignIn"),
+    dropboxSignOut: () => invokeContract("sync:dropboxSignOut"),
+    // Any sync service (Dropbox): use it for the open workspace, list and join its workspaces.
+    connectService: (service: SyncServiceName) => invokeContract("sync:connectService", { service }),
+    listServiceWorkspaces: (service: SyncServiceName) => invokeContract("sync:listServiceWorkspaces", { service }),
+    joinFromService: (service: SyncServiceName, workspaceId: string, workspacePath: string) =>
+      invokeContract("sync:joinWorkspace", { service, workspaceId, workspacePath }),
     now: () => invokeContract("sync:now"),
     // Current live status snapshot (state + pending/conflict counts + lastSyncAt).
     status: () => invokeContract("sync:status"),

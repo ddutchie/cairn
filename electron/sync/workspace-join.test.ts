@@ -12,7 +12,21 @@ import os from "os";
 import path from "path";
 import { applySchema } from "../db/schema";
 import * as q from "../db/queries";
-import { getSourceWorkspaceId, getSyncFolder, getSyncStatus, resetDesktopEngine, resetSyncStatus, setSourceWorkspaceId, setSyncFolder, syncDesktop } from "./desktop-sync";
+import {
+  getSourceWorkspaceId,
+  getSyncFolder,
+  getSyncService,
+  getSyncStatus,
+  resetDesktopEngine,
+  resetSyncStatus,
+  setServiceStoreProvider,
+  setSourceWorkspaceId,
+  setSyncFolder,
+  setSyncService,
+  syncDesktop,
+} from "./desktop-sync";
+import { MemoryStore } from "../../shared/sync/memory-store";
+import { resetStoreCaches } from "../../shared/sync/store-transport";
 import { joinSyncedWorkspace, joinTargetProblem, listJoinableWorkspaces, type JoinDeps } from "./workspace-join";
 
 function freshDb(): Database.Database {
@@ -76,7 +90,7 @@ describe("join a workspace from the sync folder", () => {
   it("lists the folder's workspaces and marks the one open here", async () => {
     const own = freshDb();
     q.createWorkspace(own, { id: "ws-home", name: "Home" });
-    const listed = await listJoinableWorkspaces(syncFolder, own);
+    const listed = await listJoinableWorkspaces({ syncFolder }, own);
     expect(listed).toEqual([
       { workspaceId: "ws-home", name: "Home", current: true },
       { workspaceId: "ws-team", name: "Team", current: false },
@@ -278,5 +292,82 @@ describe("source workspace pin", () => {
     const db = freshDb();
     q.createWorkspace(db, { id: "ws-a", name: "A" });
     expect(getSourceWorkspaceId(db)).toBe("ws-a");
+  });
+});
+
+describe("join a workspace from Dropbox", () => {
+  let root: string;
+  let dropbox: MemoryStore | null;
+
+  beforeEach(async () => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "cairn-join-dbx-"));
+    dropbox = new MemoryStore("dbid:test");
+    resetStoreCaches();
+    setServiceStoreProvider((service) => (service === "dropbox" ? dropbox : null));
+    // Another computer publishes "Team" through Dropbox.
+    const db = freshDb();
+    q.createWorkspace(db, { id: "ws-team", name: "Team" });
+    q.createProject(db, { id: "ws-team-p", workspaceId: "ws-team", name: "Roadmap" });
+    setSyncService(db, "dropbox");
+    resetDesktopEngine();
+    await syncDesktop(db);
+    resetDesktopEngine();
+    db.close();
+  });
+  afterEach(() => {
+    setServiceStoreProvider(null);
+    resetDesktopEngine();
+    resetStoreCaches();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("lists, joins and keeps syncing the workspace through Dropbox", async () => {
+    const own = freshDb();
+    q.createWorkspace(own, { id: "ws-mine", name: "Mine" });
+    expect(await listJoinableWorkspaces({ service: "dropbox" }, own)).toEqual([
+      { workspaceId: "ws-team", name: "Team", current: false },
+    ]);
+
+    const { deps, state } = makeDeps(path.join(root, "mine"), own);
+    const target = path.join(root, "team-here");
+    expect(await joinSyncedWorkspace(deps, { service: "dropbox", workspaceId: "ws-team", workspacePath: target })).toEqual({ name: "Team" });
+
+    const joined = state.db;
+    expect((joined.prepare("SELECT name FROM projects").all() as { name: string }[]).map((r) => r.name)).toEqual(["Roadmap"]);
+    expect(getSyncService(joined)).toBe("dropbox");
+    expect(getSyncFolder(joined)).toBeNull();
+    expect([...dropbox!.files.keys()].filter((f) => f.endsWith("-ws-team.ndjson"))).toHaveLength(2);
+  });
+
+  it("asks for a sign-in when Dropbox is signed out, and syncing waits offline", async () => {
+    dropbox = null;
+    const own = freshDb();
+    q.createWorkspace(own, { id: "ws-mine", name: "Mine" });
+    await expect(listJoinableWorkspaces({ service: "dropbox" }, own)).rejects.toThrow(/Sign in to Dropbox/);
+
+    setSyncService(own, "dropbox");
+    const result = await syncDesktop(own);
+    expect(result).toMatchObject({ connected: true, drained: 0 });
+    expect(getSyncStatus()).toMatchObject({ connected: true, state: "offline" });
+  });
+
+  it("removes the oplog it published when the join is undone", async () => {
+    const own = freshDb();
+    q.createWorkspace(own, { id: "ws-mine", name: "Mine" });
+    const { deps } = makeDeps(path.join(root, "mine"), own);
+    const before = [...dropbox!.files.keys()];
+    // Dropbox lists the workspace, but its oplog vanishes before the first sync reads it.
+    const store = dropbox!;
+    const realList = store.list.bind(store);
+    let lists = 0;
+    store.list = async (dir?: string) => {
+      const entries = await realList(dir);
+      if (++lists === 1) return entries;
+      return entries.filter((e) => !e.name.startsWith("oplog-") || !before.includes(e.name));
+    };
+    await expect(
+      joinSyncedWorkspace(deps, { service: "dropbox", workspaceId: "ws-team", workspacePath: path.join(root, "t") }),
+    ).rejects.toThrow(/Nothing from that workspace/);
+    expect([...store.files.keys()].sort()).toEqual([...before].sort());
   });
 });

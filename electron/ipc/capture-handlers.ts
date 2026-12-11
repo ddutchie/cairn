@@ -1,5 +1,6 @@
 /**
- * Cairn — Quick Capture that files itself (`ai:capture:propose`). Wires the
+ * Cairn — Quick Capture that files itself (`ai:capture:propose`) and "turn a
+ * note into tasks" (`ai:tasks:proposeFromNote`). Wires the
  * real related-note search and the saved AI connection into
  * `lib/capture.ts`; the proposal logic and its fallbacks live there.
  */
@@ -7,6 +8,8 @@
 import { registerContractHandle } from "./registry";
 import { handle, type DbContext } from "./result-helpers";
 import { proposeCapture, type CaptureDeps } from "../lib/capture";
+import { proposeNoteTasks } from "../lib/note-tasks";
+import { NOTE_TASKS_SYSTEM_PROMPT } from "../../shared/capture/note-tasks";
 import { savedAiOneShotConfig } from "../lib/ai-oneshot-config";
 import { getEmbeddingsSettingsCached } from "../lib/config-cache";
 import * as embeddingsClient from "../embeddings/client";
@@ -44,5 +47,22 @@ function captureDeps(ctx: DbContext, workspaceId: string): CaptureDeps {
 export function registerCaptureHandlers(ctx: DbContext): void {
   registerContractHandle("ai:capture:propose", (_e, req) =>
     handle(() => proposeCapture(ctx.db, req, captureDeps(ctx, req.workspaceId))),
+  );
+  // "Turn a note into tasks": drafts only. The renderer previews them and creates what the user keeps.
+  registerContractHandle("ai:tasks:proposeFromNote", (_e, req) =>
+    handle(() => proposeNoteTasks(ctx.db, req, {
+      async ask(prompt) {
+        const config = savedAiOneShotConfig();
+        if (!config) return null;
+        return runOneShot({
+          systemPrompt: NOTE_TASKS_SYSTEM_PROMPT,
+          userPrompt: prompt,
+          config,
+          source: "chat",
+          maxTokens: 3000,
+          temperature: 0.2,
+        });
+      },
+    })),
   );
 }
