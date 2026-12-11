@@ -19,7 +19,8 @@ export type UsageSource =
   | "writing-style"
   | "today"
   | "chat-title"
-  | "quick-capture";
+  | "quick-capture"
+  | "note-ai";
 
 /** Human label for a source, used by the renderer (kept here so it never drifts). */
 export const USAGE_SOURCE_LABELS: Record<UsageSource, string> = {
@@ -39,6 +40,7 @@ export const USAGE_SOURCE_LABELS: Record<UsageSource, string> = {
   today: "Today brief",
   "chat-title": "Chat title",
   "quick-capture": "Quick capture",
+  "note-ai": "Write in note",
 };
 
 export interface UsageTotals {

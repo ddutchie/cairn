@@ -22,10 +22,10 @@ import { Button } from "@/components/ui/button";
 import type { Note } from "@/types";
 import { TableOfContents } from "./TableOfContents";
 import { findSectionTitleAtOffset, extractSectionTextAtOffset } from "./toc-utils";
-import { AITextToolbar, buildAIActionPrompt, applyFormat, type AITextAction, type FormatAction } from "./ai-text-toolbar";
+import { AITextToolbar, applyFormat, type AITextAction, type FormatAction } from "./ai-text-toolbar";
+import { InlineAIBar, useInlineAI } from "./inline-ai";
 import { MarkdownEditor, type MarkdownEditorHandle } from "./markdown-editor";
 import { makeLatexPlugins, makeRehypeChangedLines, buildNoteRemarkPlugins, buildNoteRehypePlugins, contentHasMath, contentHasHighlight } from "@/lib/markdown/pipeline";
-import { sessionClient } from "@/lib/ipc/session";
 import { noteFilesClient } from "@/lib/ipc/notes";
 import { hasElectron } from "@/lib/ipc/client";
 import { BacklinksPanel, NoteTagBar } from "./BacklinksPanel";
@@ -38,9 +38,6 @@ import { countWords, toggleCheckboxInSource, diffChangedLines, extractStructured
 import { useNoteMarkdownComponents } from "./note-markdown-components";
 import { storage } from "@/lib/storage";
 import { NOTE_EDITOR_MODE_KEY, NOTE_LIVE_PREVIEW_KEY } from "@/lib/constants";
-import { isBenignTurnEnd } from "../../../shared/agent/turn-end-reason";
-import { reportIpcError } from "@/lib/ipc/client";
-import { createSessionEventFold } from "../../../shared/agent/session-event-fold";
 import { excerptFor } from "@/lib/note-text";
 import { useNoteBody } from "@/hooks/useNoteBody";
 import { IconButton } from "@/components/ui/icon-button";
@@ -230,7 +227,6 @@ function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) 
   const [taskSource, setTaskSource] = useState<{ text?: string } | null>(null);
 
   // AI toolbar state
-  const [aiLoading, setAiLoading] = useState(false);
   const [hasSelection, setHasSelection] = useState(false);
   const selectionRef = useRef<{ text: string } | null>(null);
 
@@ -450,53 +446,25 @@ function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) 
     []
   );
 
+  // ── Write with AI in the editor (⌘J, toolbar actions) ─────────────────────
+  // Replies stream in as a suggestion the user accepts or discards; nothing
+  // reaches the note until they accept. See inline-ai.tsx.
+  const inlineAI = useInlineAI({
+    getView: () => editorRef.current?.getView() ?? null,
+    noteId: note.id,
+    noteTitle: localTitle,
+    workspaceId: activeWorkspaceId,
+    projectId: note.projectId,
+    enabled: aiEnabled && mode !== "read" && !isAiWriting && hasElectron(),
+  });
+  const aiLoading = inlineAI.phase.kind === "running";
+
   const handleAIAction = useCallback(
-    async (action: AITextAction, customPrompt?: string) => {
-      const sel = selectionRef.current;
-      if (!sel) return;
-      if (!hasElectron()) return;
-      if (noteIsNoAi) return;
-
-       setAiLoading(true);
-       try {
-         const prompt = buildAIActionPrompt(action, sel.text, customPrompt);
-         const result = await new Promise<{ content: string }>((resolve) => {
-           let content = "";
-           const fold = createSessionEventFold({
-             onAssistantMessage: (message) => { content = message.text; },
-             onTurnEnd: (reason, detail) => {
-               unsub();
-               if (!isBenignTurnEnd(reason)) {
-                 // Partial output from a failed turn must not replace the user's text.
-                 reportIpcError(new Error(detail ?? "The AI request failed."));
-                 resolve({ content: "" });
-                 return;
-               }
-               resolve({ content });
-             },
-           });
-           const unsub = sessionClient.onEvent((e) => {
-             if (e.sessionId === "chat-ai-text-action") fold(e.event);
-           });
-            void sessionClient.prompt({
-              sessionId: "chat-ai-text-action",
-              profile: "chat",
-              prompt,
-             config: { provider: aiConfig.provider, baseUrl: aiConfig.baseUrl, model: aiConfig.model, apiKey: aiConfig.apiKey },
-           }).catch(() => {});
-        });
-
-        const replacement = result.content?.trim();
-        if (!replacement) return;
-
-        editorRef.current?.replaceSelection(replacement);
-      } finally {
-        setAiLoading(false);
-        setPreviewText(null);
-        selectionRef.current = null;
-      }
+    (action: AITextAction, customPrompt?: string) => {
+      inlineAI.runAction(action, customPrompt);
+      setPreviewText(null);
     },
-    [aiConfig.baseUrl, aiConfig.model, aiConfig.apiKey, aiConfig.provider, noteIsNoAi]
+    [inlineAI],
   );
 
   // Insert [[Title]] replacing the typed `[[query` trigger text
@@ -805,6 +773,7 @@ function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) 
           loading={aiLoading}
           hasSelection={hasSelection}
           aiEnabled={aiEnabled}
+          onWrite={() => { inlineAI.open(); }}
           onDismiss={() => {
             setPreviewText(null);
             selectionRef.current = null;
@@ -878,8 +847,13 @@ function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) 
             readOnly={isAiWriting}
             changedLines={changedLines}
             livePreview={mode === "edit" && livePreviewOn}
+            onAiRequest={inlineAI.open}
+            onAiResolved={inlineAI.onResolved}
           />
         </div>
+
+        {/* Write with AI (⌘J): prompt, then the suggestion's Accept / Discard */}
+        {mode !== "read" && <InlineAIBar ai={inlineAI} />}
 
         {/* Wikilink autocomplete picker — rendered in a portal at fixed viewport coords */}
         {wikilinkPicker && mode !== "read" && (

@@ -254,12 +254,28 @@ function blockWidgetLineSet(state: EditorState): Set<number> {
   return set;
 }
 
+/**
+ * Ranges that must stay as source while something sits in them (the note
+ * editor's AI draft), so a block preview never hides it.
+ */
+export const previewSourceRanges = Facet.define<(state: EditorState) => readonly { from: number; to: number }[]>();
+
+function heldRanges(state: EditorState): { from: number; to: number }[] {
+  return state.facet(previewSourceRanges).flatMap((f) => [...f(state)]);
+}
+
+function sameRanges(a: { from: number; to: number }[], b: { from: number; to: number }[]): boolean {
+  return a.length === b.length && a.every((r, i) => r.from === b[i].from && r.to === b[i].to);
+}
+
 const blockWidgetField = StateField.define<DecorationSet>({
   create(state) {
     return buildBlockWidgetDecorations(state);
   },
   update(deco, tr) {
-    if (tr.docChanged || tr.selection) return buildBlockWidgetDecorations(tr.state);
+    if (tr.docChanged || tr.selection || !sameRanges(heldRanges(tr.startState), heldRanges(tr.state))) {
+      return buildBlockWidgetDecorations(tr.state);
+    }
     return deco.map(tr.changes);
   },
   provide: (f) => EditorView.decorations.from(f),
@@ -267,6 +283,7 @@ const blockWidgetField = StateField.define<DecorationSet>({
 
 function buildBlockWidgetDecorations(state: EditorState): DecorationSet {
   const active = activeLines(state);
+  const held = heldRanges(state);
   const decos: Range<Decoration>[] = [];
   // Sort by start so overlapping candidates can be dropped deterministically —
   // block replace decorations must never overlap or Decoration.set throws.
@@ -282,6 +299,7 @@ function buildBlockWidgetDecorations(state: EditorState): DecorationSet {
     // overlapping candidate is still dropped.
     lastTo = Math.max(lastTo, block.to);
     if (cursorInside) continue; // show raw source for editing
+    if (held.some((r) => r.from <= block.to && r.to >= block.from)) continue; // an AI draft sits here
     decos.push(
       Decoration.replace({ widget: block.makeWidget(), block: true }).range(block.from, block.to),
     );

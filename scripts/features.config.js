@@ -362,6 +362,20 @@ const FEATURES = [
       "You stay in charge: Deletes, connectors and the shell still need a click.",
     ],
   },
+  {
+    id: "v3.3.7-write-in-note",
+    version: "v3.3.7",
+    title: "AI that writes in your note",
+    category: "AI",
+    description:
+      "Press ⌘J (Ctrl+J) in a note, or Write on selected text, and say what you want. The draft streams in place and nothing changes until you keep it.",
+    highlights: [
+      "From the cursor: Continue writing, summarize the note, or list next steps where you are.",
+      "Over a selection: Rephrase, shorten, expand, fix grammar, or describe your own change.",
+      "You decide: Tab keeps the draft as one undoable edit, Esc drops it, a follow-up redrafts it.",
+      "Sounds like you: Uses the text around the cursor and your writing style.",
+    ],
+  },
 ];
 
 module.exports = { FEATURES };
