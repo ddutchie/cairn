@@ -352,7 +352,10 @@ export async function runAgent(
 
       const tool = toolMap.get(call.name);
       let result: unknown;
-      if (!tool) {
+      if (signal?.aborted) {
+        // Stopped while an earlier call in this round ran (a spoken "stop" during its card): don't start the rest.
+        result = { error: "Not run: the user stopped the task." };
+      } else if (!tool) {
         result = { error: `Unknown tool: ${call.name}` };
       } else {
         try {
@@ -369,6 +372,10 @@ export async function runAgent(
 
     conversation.push(assistant);
     onEvent?.({ type: "step", step: turn + 1 });
+    if (signal?.aborted) {
+      onEvent?.({ type: "error", text: STOPPED_TEXT });
+      return STOPPED_TEXT;
+    }
     // Loop for the model's follow-up turn (it now sees the tool outputs).
     if (finishReason === "stop") {
       onEvent?.({ type: "final", text: finalText, reasoning: reasoning || undefined, reasoningSummary: reasoningSummary || undefined, usage: withBreakdown(usage) });

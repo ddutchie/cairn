@@ -318,7 +318,8 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
   useEffect(() => {
     if (phase === "off") return;
     const id = setInterval(() => {
-      if (!active.current || mutedRef.current) return;
+      // Paused for a call: whatever was half-heard before it is not a request.
+      if (!active.current || mutedRef.current || pausedRef.current) return;
       for (const s of tracker.current.tick(Date.now())) {
         if (s.type !== "utterance") continue;
         dispatchRef.current({ type: "speech-end" });
@@ -504,6 +505,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
         if (e.phase === "began") {
           pausedRef.current = "call";
           setPaused("call");
+          tracker.current.reset();
           dispatchRef.current({ type: "stop" });
           dispatchRef.current({ type: "start", mode: "hands-free", turnRunning: turnRunningRef.current });
           try {

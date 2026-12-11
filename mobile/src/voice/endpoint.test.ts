@@ -35,6 +35,17 @@ describe("UtteranceTracker", () => {
     expect(t.result("wait actually", false, 100, speaking)).toEqual([{ type: "speech-start" }]);
   });
 
+  it("lets a lone stop talk over Cairn, unless Cairn said it", () => {
+    const t = new UtteranceTracker();
+    expect(t.result("stop", true, 0, { speaking: true, spoken: "I moved three cards to Done." })).toEqual([
+      { type: "speech-start" },
+      { type: "utterance", text: "stop" },
+    ]);
+    const u = new UtteranceTracker();
+    expect(u.result("cancel", false, 0, { speaking: true, spoken: "I can cancel the meeting." })).toEqual([]);
+    expect(u.result("uh", false, 0, { speaking: true, spoken: "I moved three cards to Done." })).toEqual([]);
+  });
+
   it("ignores Cairn's own sentence leaking back", () => {
     const t = new UtteranceTracker();
     const speaking = { speaking: true, spoken: "I moved three cards to Done." };

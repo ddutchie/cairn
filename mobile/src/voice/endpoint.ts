@@ -10,9 +10,11 @@
  * recognizer says it's final or the words stop changing for a moment).
  *
  * While Cairn is speaking, a stricter test applies before the user counts as
- * talking over it: at least `bargeInWords` words, and not just Cairn's own
+ * talking over it: at least `bargeInWords` words (or a lone "stop"), and not just Cairn's own
  * sentence leaking back through the speaker. Pure.
  */
+
+import { isStopCommand } from "@cairn/shared/voice/approvals";
 
 export interface EndpointOptions {
   /** Quiet time after the last change before an utterance is complete (default 900 ms). */
@@ -76,7 +78,9 @@ export class UtteranceTracker {
     const out: EndpointSignal[] = [];
     if (!text) return out;
     if (!this.started) {
-      if (ctx.speaking && (words(text).length < this.bargeInWords || looksLikeEcho(text, ctx.spoken))) return out;
+      // "Stop" on its own still talks over Cairn; the echo check keeps Cairn from stopping itself.
+      const tooShort = words(text).length < this.bargeInWords && !isStopCommand(text);
+      if (ctx.speaking && (tooShort || looksLikeEcho(text, ctx.spoken))) return out;
       this.started = true;
       out.push({ type: "speech-start" });
     }

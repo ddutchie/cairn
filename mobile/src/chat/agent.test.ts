@@ -4,7 +4,11 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ attempts: [] as (() => AsyncGenerator<unknown>)[], calls: 0 }));
+const h = vi.hoisted(() => ({
+  attempts: [] as (() => AsyncGenerator<unknown>)[],
+  calls: 0,
+  tools: new Map<string, { run: (input: Record<string, unknown>) => Promise<unknown> }>(),
+}));
 
 vi.mock("./providers", () => ({
   resolveProvider: async () => ({
@@ -14,7 +18,7 @@ vi.mock("./providers", () => ({
     },
   }),
 }));
-vi.mock("./tools", () => ({ toolsForAgent: () => ({}), allToolMap: () => new Map() }));
+vi.mock("./tools", () => ({ toolsForAgent: () => ({}), allToolMap: () => h.tools }));
 vi.mock("./token-breakdown", () => ({ computeBreakdown: () => ({}), scaleBreakdown: (b: unknown) => b }));
 vi.mock("./ai-config", () => ({ getChatPersonalityId: () => null, getChatMaxSteps: () => 5, getChatTemperature: () => undefined }));
 vi.mock("./personalities-registry", () => ({ getCachedPersonalitiesManifest: () => null }));
@@ -38,7 +42,7 @@ const run = async (signal?: AbortSignal) => {
   return { text: await promise, events };
 };
 
-beforeEach(() => { h.calls = 0; h.attempts = []; vi.useFakeTimers(); });
+beforeEach(() => { h.calls = 0; h.attempts = []; h.tools = new Map(); vi.useFakeTimers(); });
 afterEach(() => vi.useRealTimers());
 
 describe("runAgent retries", () => {
@@ -112,5 +116,29 @@ describe("runAgent steps already done", () => {
     await vi.runAllTimersAsync();
     expect(await promise).toContain("maximum of 5 steps");
     expect(h.calls).toBe(0);
+  });
+});
+
+describe("runAgent stop during a round", () => {
+  it("doesn't start the round's other tool calls once the task is stopped", async () => {
+    const ac = new AbortController();
+    const ran: string[] = [];
+    h.tools = new Map([
+      ["first", { run: async () => { ran.push("first"); ac.abort(); return { ok: true }; } }],
+      ["second", { run: async () => { ran.push("second"); return { ok: true }; } }],
+    ]);
+    h.attempts = [async function* () {
+      yield { type: "tool-input-available", toolCallId: "c1", toolName: "first", input: {} };
+      yield { type: "tool-input-available", toolCallId: "c2", toolName: "second", input: {} };
+      yield { type: "finish", finishReason: "tool-calls" };
+    }];
+    const events: { type: string; [k: string]: unknown }[] = [];
+    const promise = runAgent([userMessage("hi")], (e) => events.push(e as never), ac.signal);
+    await vi.runAllTimersAsync();
+    await promise;
+    expect(ran).toEqual(["first"]);
+    expect(h.calls).toBe(1);
+    expect(events.filter((e) => e.type === "tool").map((e) => e.tool)).toEqual(["first", "second"]);
+    expect(events.at(-1)?.type).toBe("error");
   });
 });
