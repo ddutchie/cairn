@@ -19,6 +19,7 @@ import path from "path";
 import fs from "fs";
 import { autoUpdater } from "electron-updater";
 import { initDb } from "./db/client";
+import { closeOnFailure } from "./db/close-on-failure";
 import { registerIpcHandlers, registerAppHandlers } from "./ipc/handlers";
 import { broadcastEvent, sendIpcEvent, setWriteObserver } from "./ipc/registry";
 import { registerAgentHandlers } from "./ipc/agent-handlers";
@@ -317,8 +318,9 @@ app.whenReady().then(async () => {
     const newDbPath = getDbPathForWorkspace(newWorkspacePath);
     const newDb = initDb(newDbPath);
 
-    // Recover any notes on disk not yet in SQLite before swapping context
-    syncNotesFromDisk(newDb, newWorkspacePath);
+    // Recover any notes on disk not yet in SQLite before swapping context. If
+    // that fails, close the new database so the caller can clean up its files.
+    closeOnFailure(newDb, () => syncNotesFromDisk(newDb, newWorkspacePath));
 
     // Swap context — all handlers read from ctx at call time
     ctx.db = newDb;
