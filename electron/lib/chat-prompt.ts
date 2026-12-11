@@ -66,6 +66,7 @@ export const TOOL_LABELS: Record<string, (args: ToolArgs) => string> = {
   ask_questions:          (a) => `Asking ${(a.questions as unknown[])?.length ?? ""} question${(a.questions as unknown[])?.length !== 1 ? "s" : ""}`,
   suggest_connections:    (a) => `Suggesting ${(a.actions as unknown[])?.length ?? ""} connection${(a.actions as unknown[])?.length !== 1 ? "s" : ""}`,
   spawn_tasks_from_note:  () => "Spawning tasks from note",
+  propose_tasks:          (a) => `Proposing ${(a.tasks as unknown[])?.length ?? ""} task${(a.tasks as unknown[])?.length !== 1 ? "s" : ""}`,
 };
 
 // Tool definitions for the AI (OpenAI function calling format)
