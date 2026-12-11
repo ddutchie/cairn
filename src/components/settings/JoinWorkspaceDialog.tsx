@@ -39,6 +39,9 @@ export function JoinWorkspaceDialog({ open, onClose, returnFocusRef }: Props) {
   const look = useCallback(async (inFolder: string) => {
     const scan = ++scanRef.current;
     setFolder(inFolder);
+    // Drop the last folder's list, so a lookup that's cut short (the dialog
+    // closed) never leaves it showing beside this folder.
+    setWorkspaces(null);
     setLoading(true);
     setError(null);
     try {
