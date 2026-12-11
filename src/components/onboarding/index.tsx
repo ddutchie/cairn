@@ -8,7 +8,7 @@ import { DEFAULT_WORKSPACE_ICON, DEFAULT_PROJECT_ICON } from "@/lib/workspace-ic
 import { clearPendingImport, markOnboardingInProgress, readPendingImport, savePendingImport } from "@/lib/onboarding-progress";
 import { modKey } from "@/components/layout/sidebar-utils";
 import { appClient } from "@/lib/ipc/app";
-import type { OnboardingStep } from "./shared";
+import { onboardingFeatures, type OnboardingStep } from "./shared";
 import { StepChooseFolder } from "./StepChooseFolder";
 import { StepWorkspaceDetails } from "./StepWorkspaceDetails";
 import { StepWelcome } from "./StepWelcome";
@@ -20,8 +20,6 @@ import { StepAI, activeProviderLabel } from "./StepAI";
 import { StepTools } from "./StepTools";
 import { StepPanels } from "./StepPanels";
 import { StepVoice } from "./StepVoice";
-import { voiceClient } from "@/lib/ipc/voice";
-import { hasElectron } from "@/lib/ipc/client";
 import { useVoiceSettings } from "@/lib/voice/settings";
 import { localSearchAvailable, readLocalSearch } from "@/lib/local-search";
 
@@ -100,7 +98,9 @@ export function Onboarding({ onComplete, initialStep = "choose-folder" }: Props)
   const [hasProject, setHasProject] = useState(initialStep === "done" || initialStep === "ai");
   const providerLabel = useCairnStore((s) => activeProviderLabel(s.aiConfig));
   const voiceOn = useVoiceSettings().enabled;
-  const hasVoiceStep = voiceClient.isAvailable();
+  // Tools and voice need their desktop bridges, which the web build lacks. The
+  // progress dots read the same check, so they count only the steps shown here.
+  const { tools: hasToolsStep, voice: hasVoiceStep } = onboardingFeatures();
   // Local search ("Let chat search your notes" on the AI step). Read once, so
   // resuming at the last step still reports a switch turned on before quitting.
   const hasLocalSearch = localSearchAvailable();
@@ -108,8 +108,6 @@ export function Onboarding({ onComplete, initialStep = "choose-folder" }: Props)
   useEffect(() => {
     if (hasLocalSearch) void readLocalSearch().then((s) => setSearchOn(s.enabled));
   }, [hasLocalSearch]);
-  // Installing connectors needs the tools IPC, which the web build lacks.
-  const hasToolsStep = hasElectron("tools");
   // Set when the starter project is created, so the done step can offer to remove it.
   const [projectError, setProjectError] = useState<string | null>(null);
 
