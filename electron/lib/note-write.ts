@@ -26,6 +26,8 @@ export interface NoteWriteDeps {
   config(): LLMConfig | null;
   /** The user's saved writing-style cheat sheet, if any. */
   styleCheatsheet(): string | null;
+  /** True when the note is tagged #no-ai (never sent to AI). */
+  isNoAiNote?(noteId: string): boolean;
   run(opts: {
     systemPrompt: string;
     userPrompt: string;
@@ -57,6 +59,7 @@ export function sanitizeNoteWriteRequest(raw: unknown): NoteWriteRequest {
     requestId,
     workspaceId: str(r.workspaceId, 200) || null,
     projectId: str(r.projectId, 200) || null,
+    noteId: typeof r.noteId === "string" ? r.noteId : null,
     noteTitle: str(r.noteTitle, 500),
     // The prompt builder trims these to the window it sends; bound the IPC payload too.
     before: typeof r.before === "string" ? r.before.slice(-50_000) : "",
@@ -79,6 +82,9 @@ export async function runNoteWrite(
   onDelta: (delta: string) => void,
 ): Promise<{ text: string }> {
   const req = sanitizeNoteWriteRequest(raw);
+  if (req.noteId && deps.isNoAiNote?.(req.noteId)) {
+    throw new Error("This note is tagged #no-ai, so Cairn doesn't send it to AI.");
+  }
   const config = deps.config();
   if (!config) throw new Error("Set up AI in Settings → AI & Chat to write with AI.");
   if (!req.selection.trim() && !req.before.trim() && !req.after.trim() && !req.instruction?.trim()) {

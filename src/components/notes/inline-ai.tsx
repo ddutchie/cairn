@@ -80,6 +80,7 @@ function newRequestId(): string {
 
 export interface UseInlineAIArgs {
   getView: () => EditorView | null;
+  noteId?: string | null;
   noteTitle: string;
   workspaceId?: string | null;
   projectId?: string | null;
@@ -87,13 +88,13 @@ export interface UseInlineAIArgs {
   enabled: boolean;
 }
 
-export function useInlineAI({ getView, noteTitle, workspaceId, projectId, enabled }: UseInlineAIArgs) {
+export function useInlineAI({ getView, noteId, noteTitle, workspaceId, projectId, enabled }: UseInlineAIArgs) {
   const [phase, setPhaseState] = useState<Phase>({ kind: "closed" });
   // Event handlers (deltas, the editor's resolve callback) read the live phase.
   const phaseRef = useRef<Phase>(phase);
   const setPhase = useCallback((p: Phase) => { phaseRef.current = p; setPhaseState(p); }, []);
-  const contextRef = useRef({ noteTitle, workspaceId, projectId });
-  useEffect(() => { contextRef.current = { noteTitle, workspaceId, projectId }; }, [noteTitle, workspaceId, projectId]);
+  const contextRef = useRef({ noteId, noteTitle, workspaceId, projectId });
+  useEffect(() => { contextRef.current = { noteId, noteTitle, workspaceId, projectId }; }, [noteId, noteTitle, workspaceId, projectId]);
 
   const abortRunning = useCallback(() => {
     const p = phaseRef.current;
@@ -140,11 +141,12 @@ export function useInlineAI({ getView, noteTitle, workspaceId, projectId, enable
       showAiSuggestion(v, { from: target.from, to: target.to, text: shape(streamed), status: "streaming" });
     });
     try {
-      const { workspaceId: ws, projectId: pr, noteTitle: title } = contextRef.current;
+      const { workspaceId: ws, projectId: pr, noteTitle: title, noteId: id } = contextRef.current;
       const { text } = await aiClient.noteWrite({
         requestId,
         workspaceId: ws ?? null,
         projectId: pr ?? null,
+        noteId: id ?? null,
         noteTitle: title,
         before: target.before,
         selection: target.selection,

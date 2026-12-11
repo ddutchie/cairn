@@ -23,6 +23,8 @@ export interface NoteWriteRequest {
   requestId: string;
   workspaceId?: string | null;
   projectId?: string | null;
+  /** The note being written in; the main process refuses a note tagged #no-ai. */
+  noteId?: string | null;
   noteTitle: string;
   /** Note text before the cursor or selection (trimmed to the last NOTE_WRITE_BEFORE_CHARS). */
   before: string;

@@ -87,4 +87,10 @@ describe("runNoteWrite", () => {
       vi.useRealTimers();
     }
   });
+
+  it("refuses a note tagged #no-ai before calling the model", async () => {
+    const run = vi.fn(async () => "x");
+    await expect(runNoteWrite({ ...req, noteId: "n1" }, deps({ run, isNoAiNote: (id) => id === "n1" }), () => {})).rejects.toThrow(/#no-ai/);
+    expect(run).not.toHaveBeenCalled();
+  });
 });

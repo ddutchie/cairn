@@ -451,6 +451,7 @@ function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) 
   // reaches the note until they accept. See inline-ai.tsx.
   const inlineAI = useInlineAI({
     getView: () => editorRef.current?.getView() ?? null,
+    noteId: note.id,
     noteTitle: localTitle,
     workspaceId: activeWorkspaceId,
     projectId: note.projectId,

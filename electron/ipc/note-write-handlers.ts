@@ -12,6 +12,7 @@ import { savedAiOneShotConfig } from "../lib/ai-oneshot-config";
 import { getCachedConfig } from "../lib/config-cache";
 import { resolveTemperatureForModel } from "../lib/model-pricing";
 import { getUserStyle } from "../db/user-style-queries";
+import { agentHiddenNoteIds } from "../db/people-queries";
 import { runOneShot } from "../agent/index";
 
 function noteWriteDeps(ctx: DbContext): NoteWriteDeps {
@@ -19,6 +20,9 @@ function noteWriteDeps(ctx: DbContext): NoteWriteDeps {
     config() {
       if (getCachedConfig().aiConfig?.aiEnabled === false) return null;
       return savedAiOneShotConfig();
+    },
+    isNoAiNote(noteId) {
+      return agentHiddenNoteIds(ctx.db).has(noteId);
     },
     styleCheatsheet() {
       try { return getUserStyle(ctx.db)?.cheatsheet ?? null; } catch { return null; }
