@@ -21,7 +21,7 @@
 
 ## Overview
 
-Cairn is a desktop app (Electron + Next.js) that combines markdown notes with a kanban board. It is fully compatible with Obsidian vaults, allowing you to point a workspace directly to any existing Obsidian folder. Notes are saved as plain `.md` files directly in your vault; project and task data lives in a local SQLite database alongside them. No accounts, no cloud, no backend. An embedded AI assistant and a standalone MCP server let AI agents read and write your workspace directly.
+Cairn is a desktop app (Electron + Next.js), with an iOS companion app, that combines markdown notes with a kanban board. It is fully compatible with Obsidian vaults, allowing you to point a workspace directly to any existing Obsidian folder. Notes are saved as plain `.md` files directly in your vault; project and task data lives in a local SQLite database alongside them. No accounts, no cloud, no backend. An embedded AI assistant and a standalone MCP server let AI agents read and write your workspace directly.
 
 ## Features
 
@@ -37,9 +37,16 @@ Cairn is a desktop app (Electron + Next.js) that combines markdown notes with a 
 - **Idea Flow** — Freeform node canvas per project (`⌘5` by default): ideas, note/task refs, groups, URLs, AI summaries — connected with labelled edges
 - **MCP server** — Exposes your workspace to external AI agents (OpenCode, Claude Desktop, etc.) via the Model Context Protocol
 - **Cairn Agent** — Native coding agent (Agent view) with board and notes integration: moves tasks, writes session notes, captures discovered work; delegates to subagents for deep sub-tasks; Plan / Execute mode toggle; interactive tool confirmations with mobile-desktop sync; automatic retry on transient API errors; automatic context compaction for long sessions (`/compact` on demand); context usage ring; works with any OpenAI-compatible endpoint. Runs on Cairn's own agent engine — see [Architecture](#architecture).
-- **Agent workspace** — Three-pane view for running external AI coding agents (Claude Code, OpenCode, Aider, or any CLI) connected to project tasks; file tree, multi-file CodeMirror 6 editor, xterm.js terminal, and git diff viewer
+- **Agent workspace** — Cairn Agent sessions in a column beside the editor, with external AI coding agents (Claude Code, OpenCode, Aider, or any CLI) as tabs next to them, connected to project tasks; file tree, multi-file CodeMirror 6 editor, xterm.js terminal, and git diff viewer. A project can give each agent session its own git worktree so parallel sessions never edit the same files
 - **Knowledge Graph** — Workspace-wide graph of every note, card, project, and tag; Force-directed, 3D and Radial tree layouts; auto-discovered relationships
 - **Insights** — Analytics view: Ridgeline joy plot, Beeswarm, Bullet health bars, Sankey pipeline flow, Timeline, Matrix heatmap, Table, Semantic map (notes plotted by similarity), plus Relationships and Org chart for people
+- **Today** — Daily brief built by a morning automation from your boards, notes and connected apps, with to-dos you tick off in place
+- **People** — People and teams you work with, their meetings, notes and 1:1s
+- **Calendar** — Tasks by due date for one project or the whole workspace
+- **Automations** — Scheduled agent runs that work on your notes and board, with a run history
+- **Quick Capture** — OS-wide shortcut to capture a note or card from anywhere; Auto mode suggests the project, note or cards, tags and links, and you check each part before it's saved
+- **Voice mode** — Talk to the chat panel and hear the answer; speech to text and text to speech run on your computer (off by default, Settings → Voice)
+- **Mobile companion** — iOS app (Expo) for projects, notes and cards, calendar, people, chat and capture, kept in step with the desktop through Device Sync (see `mobile/README.md`)
 - **Font scaling** — Five-step UI font size preference (XS–XL, default M) in Settings → General
 - **Obsidian Vault Compatibility** — Works side-by-side with Obsidian vaults; renders standard double-bracket embeds (`![[image.png]]`), uploads files to custom attachment folders, resolves local media via sequential-fallback protocol, and merges YAML frontmatter non-destructively
 - **Local-first** — Notes as `.md` files, project data in SQLite; no network required
@@ -179,7 +186,7 @@ Add to `~/Library/Application Support/Claude/claude_desktop_config.json`:
 
 ### Available MCP tools
 
-The MCP surface is derived from the same schemas the in-app agents use (`electron/lib/tool-schemas.ts` — everything except chat-only tools such as `ask_questions` and `suggest_connections`), across notes, tasks, projects, Idea Flow, the knowledge graph, and codebase search — one tool per intent (about 20 in all). The authoritative live list is always in the app under **Settings → Connect other agents**, which shows every tool with its read/write/delete category — this file does not duplicate that list so it can't rot.
+The MCP surface is derived from the same schemas the in-app agents use (`electron/lib/tool-schemas.ts` — everything except chat-only tools such as `ask_questions` and `suggest_connections`), across notes, tasks, projects, Idea Flow, the knowledge graph, and codebase search — one tool per intent (about two dozen). The authoritative live list is always in the app under **Settings → Connect other agents**, which shows every tool with its read/write/delete category — this file does not duplicate that list so it can't rot.
 
 > **Agent tip:** call `get_context` at the start of a session for all workspace/project/column IDs. Use `search_tasks` with `filter: "ready"` when you want to know what work can actually start — it skips anything blocked by an unresolved dependency. Use `update_tasks` with `blockedBy`/`unblockFrom` to manage task dependencies.
 
@@ -213,6 +220,9 @@ Two processes share a single SQLite database (WAL mode):
 - **Main process** (`electron/`) — Node.js. Owns SQLite, file I/O, the agent engine, and PTY sessions for coding agents. IPC handlers are split into per-domain registrars (`db-handlers.ts`, `flow-handlers.ts`, `chat-handlers.ts`, `session-runtime-handlers.ts`, `runtime-handlers.ts`, etc.), most of them called from `handlers.ts`.
 - **Agent engine** (`electron/agent/`) — one engine drives chat, coding and automation turns: model↔tool loop (pi-ai), JSONL sessions, approvals (`decide()` policy), subagents, background jobs, terminals, skills, auto-compaction, and an OS sandbox for shell commands. Cairn contributes its workspace tools, the board-aware coding prompt (`lib/coding-session-prompt.ts`) and renderer bridges (`ipc/engine-bridge.ts`). App I/O crosses into the engine only through the HostStore seam (`host-store.ts`). See `docs/plans/agent-engine-design.md`.
 - **MCP server** (`electron/mcp-server.ts`) — self-contained binary; connects external agents to the same DB via WAL polling. SQL query helpers are shared with the Electron main process via `electron/db/queries.ts` (single source of truth).
+- **Local sidecars** — a local embeddings server (`electron/runtime/` with `electron/embeddings/`, packaged as its own binary) downloads and checks its model, then answers semantic search for both the app and the MCP server over localhost HTTP. Voice speech to text (Moonshine) and text to speech (Kokoro) run inside the main process (`electron/voice/`), with models downloaded on first use.
+- **Shared code** (`shared/`) — pure TypeScript used by the main process, the renderer and the mobile app: types, the IPC contract, capture, Today, people, sync and the arcade games.
+- **Mobile app** (`mobile/`) — Expo React Native companion with native Swift modules; syncs with the desktop through a shared folder (`electron/sync/` on the desktop side).
 
 Notes are plain `.md` files (YAML frontmatter); SQLite is the read/search cache. A chokidar watcher syncs external edits at runtime. `notes` and `task_cards` carry a `version` integer that increments on every write.
 
@@ -229,7 +239,7 @@ npm run test:e2e:ui      # Playwright UI mode
 npm run test:e2e:headed  # headed for local debugging
 ```
 
-Unit/integration tests (`electron/**/*.test.ts`) cover SQLite queries, file I/O, MCP tools end-to-end, chat executor tool cases, IPC handlers, and MCP↔chat tool parity. The E2E suite runs against the Next.js dev server with a full IPC mock — covers boot, the main views, the sidebar, onboarding and the What's New modal.
+Unit/integration tests (`electron/`, `shared/` and `src/`, as `*.test.ts`; React component tests as `*.component.test.tsx`) cover SQLite queries, file I/O, MCP tools end-to-end, chat executor tool cases, IPC handlers, and MCP↔chat tool parity. The E2E suite runs against the Next.js dev server with a full IPC mock — covers boot, the main views, the sidebar, onboarding and the What's New modal. Persona checks for the AI features live in `electron/persona-evals/` (see its README); the live ones run with `npm run test:live`.
 
 **Run `npm run test:e2e` before cutting a release** to catch renderer crashes unit tests can't reach.
 
