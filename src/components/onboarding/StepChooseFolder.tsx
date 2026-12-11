@@ -26,7 +26,7 @@ export function StepChooseFolder({ chosenFolder, submitting, onChoose, onBack }:
           <p className="text-xs text-[var(--text-tertiary)] leading-relaxed">
             This is where Cairn will save your notes as Markdown files and store project data.
             Pick a folder on this computer that you can find easily, like Documents. To use Cairn on
-            other devices too, turn on sync in Settings → Device sync once you're set up.
+            other devices too, turn on sync in Settings → Device sync once you&apos;re set up.
           </p>
         </div>
 

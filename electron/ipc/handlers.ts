@@ -199,7 +199,9 @@ export function registerAppHandlers(
     if (!fs.existsSync(getDbPathForWorkspace(target))) {
       throw new Error("That folder no longer holds a Cairn workspace. It may have been moved or deleted.");
     }
-    if (onReinitialise) await onReinitialise(target);
+    // Without the swap, persisting the folder would only change the next launch.
+    if (!onReinitialise) throw new Error("Switching workspaces isn't available yet.");
+    await onReinitialise(target);
     writeWorkspaceConfig(userDataPath, target);
     return { ok: true as const };
   }));
