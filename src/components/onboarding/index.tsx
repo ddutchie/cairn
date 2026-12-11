@@ -55,10 +55,10 @@ interface Props {
 
 /**
  * The wizard is welcome → appearance → folder → workspace → project → AI →
- * views → voice → done. The last three are optional setup: each reuses the
- * controls from its Settings page, and Skip leaves the default (no provider,
- * every view on, voice off). Voice is left out where the voice bridge isn't
- * there (the web build).
+ * tools → views → voice → done. The four after the project are optional setup:
+ * each reuses the controls from its Settings page, and Skip leaves the default
+ * (no provider, no connectors, the first-run views, voice off). Tools and voice
+ * are left out where their bridge isn't there (the web build).
  */
 export function Onboarding({ onComplete, initialStep = "choose-folder" }: Props) {
   const { theme, setTheme, fontScale, setFontScale, fontFamily, setFontFamily, createWorkspace, updateWorkspace, initWorkspacePath, getWorkspacePath, createProject, deleteProject, createNote, createCard, setActiveProject, activeWorkspaceId } = useCairnStore(useShallow((s) => ({ theme: s.theme, setTheme: s.setTheme, fontScale: s.fontScale, setFontScale: s.setFontScale, fontFamily: s.fontFamily, setFontFamily: s.setFontFamily, createWorkspace: s.createWorkspace, updateWorkspace: s.updateWorkspace, initWorkspacePath: s.initWorkspacePath, getWorkspacePath: s.getWorkspacePath, createProject: s.createProject, deleteProject: s.deleteProject, createNote: s.createNote, createCard: s.createCard, setActiveProject: s.setActiveProject, activeWorkspaceId: s.activeWorkspaceId })));
