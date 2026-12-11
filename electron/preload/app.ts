@@ -25,6 +25,9 @@ export const appApi = {
   setAccent: (accent: string) => invokeContract("app:setAccent", accent),
   initWorkspace: (workspacePath: string, excludedFolders?: string[]) =>
     invokeContract("app:initWorkspace", { workspacePath, excludedFolders }),
+  listWorkspaces: () => invokeContract("app:listWorkspaces"),
+  switchWorkspace: (workspacePath: string) => invokeContract("app:switchWorkspace", { workspacePath }),
+  forgetWorkspace: (workspacePath: string) => invokeContract("app:forgetWorkspace", { workspacePath }),
   rescanWorkspace: (workspaceId?: string, excludedFolders?: string[], reimport?: boolean) =>
     invokeContract("app:rescanWorkspace", { workspaceId, excludedFolders, reimport }),
   rollbackImport: (projectIds: string[]) => invokeContract("app:rollbackImport", { projectIds }),

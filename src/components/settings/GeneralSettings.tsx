@@ -1,9 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
-import { Sun, Moon, Monitor, CheckCircle } from "lucide-react";
-import { Spinner } from "@/components/ui/spinner";
-import { Button } from "@/components/ui/button";
+import React from "react";
+import { Sun, Moon, Monitor } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { useCairnStore, type Theme, type FontScale, type FontFamilyId } from "@/store";
 import { useShallow } from "zustand/react/shallow";
@@ -13,6 +11,7 @@ import { AccentPicker } from "@/components/ui/accent-picker";
 import { ChatThemePicker } from "@/components/ui/chat-theme-picker";
 import { FONT_PRESETS } from "../../../shared/ui/fonts";
 import { Tooltip } from "@/components/ui/tooltip";
+import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
 
 const FONT_SCALE_OPTIONS: { value: FontScale; label: string; description: string }[] = [
   { value: 1,   label: "XS", description: "100%" },
@@ -117,39 +116,8 @@ export function GeneralSettings() {
           ))}
         </div>
       </SettingsRow>
-      <ChangeWorkspaceRow selectAndInitWorkspace={selectAndInitWorkspace} />
+      <WorkspaceSwitcher selectAndInitWorkspace={selectAndInitWorkspace} currentName={workspace?.name} />
     </SettingsGroup>
     </>
-  );
-}
-
-function ChangeWorkspaceRow({ selectAndInitWorkspace }: { selectAndInitWorkspace: () => Promise<string | null> }) {
-  const [changing, setChanging] = useState(false);
-  const [done, setDone] = useState(false);
-
-  async function handleChange() {
-    setChanging(true);
-    try {
-      const folder = await selectAndInitWorkspace();
-      if (!folder) return;
-      setDone(true);
-      setTimeout(() => window.location.reload(), 1000);
-    } finally {
-      setChanging(false);
-    }
-  }
-
-  return (
-    <SettingsRow label="Workspace folder" description="Move your workspace to a different folder">
-      <Button variant="default" size="sm" onClick={handleChange} disabled={changing}>
-        {done ? (
-          <><CheckCircle size={12} className="text-[var(--success)]" /> Changed</>
-        ) : changing ? (
-          <><Spinner size={12} /> Selecting…</>
-        ) : (
-          <>Change folder</>
-        )}
-      </Button>
-    </SettingsRow>
   );
 }

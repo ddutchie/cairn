@@ -74,3 +74,12 @@ export interface ConflictCopy {
 }
 
 export type ConflictResolution = "keepCopy" | "keepOriginal" | "keepMerged";
+
+/** `sync:listFolderWorkspaces`: a workspace another device publishes in the sync folder. */
+export interface SyncFolderWorkspace {
+  workspaceId: string;
+  /** From the workspace's oplog; null until a file that names it has synced. */
+  name: string | null;
+  /** The workspace open on this computer already syncs as this one. */
+  current: boolean;
+}
