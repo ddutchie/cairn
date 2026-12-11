@@ -386,6 +386,7 @@ export function buildIpcMock(opts?: { needsWorkspaceSetup?: boolean }): string {
       fetchKeyInfo: () => Promise.resolve(null),
       probeProtocols: () => Promise.resolve([]),
       proposeCapture: () => Promise.resolve(null),
+      proposeNoteTasks: () => Promise.resolve({ noteId: "", projectId: "", drafts: [] }),
     },
 
     // ── App helpers ───────────────────────────────────────────
