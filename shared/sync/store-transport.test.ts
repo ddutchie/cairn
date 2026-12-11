@@ -136,6 +136,28 @@ describe("store transport on a remote-style store", () => {
     expect(store.calls.put).toBe(0);
   });
 
+  it("asks a remote store to delete the removal marker only when the last listing showed one", async () => {
+    const store = new MemoryStore();
+    await publishOplog(store, "pc", [put("a")], "ws1");
+    await readPeerOplogs(store, "pc", "ws1");
+    store.calls.remove = 0;
+    expect(await clearRemovalMarker(store, "ws1")).toBe(false);
+    expect(store.calls.remove).toBe(0);
+
+    await removeWorkspaceFromStore(store, "phone", "ws1"); // a phone marks it removed
+    await readPeerOplogs(store, "pc", "ws1");
+    expect(await clearRemovalMarker(store, "ws1")).toBe(true);
+    expect(await hasRemovalMarker(store, "ws1")).toBe(false);
+  });
+
+  it("clears a marker this device wrote on its very next publish", async () => {
+    const store = new MemoryStore();
+    await publishOplog(store, "pc", [put("a")], "ws1");
+    await readPeerOplogs(store, "pc", "ws1");
+    await removeWorkspaceFromStore(store, "pc", "ws1");
+    expect(await clearRemovalMarker(store, "ws1")).toBe(true);
+  });
+
   it("uploads its own file again after it was deleted from the store", async () => {
     const store = new MemoryStore();
     await publishOplog(store, "pc", [put("a")], "ws1");

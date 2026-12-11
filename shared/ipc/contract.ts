@@ -28,7 +28,7 @@ import type { MigrationApprovals, MigrationInventory, MigrationResult } from "..
 import type { TodayBrief, TodayHistoryEntry, TodayMarks, TodaySettings, TodayState } from "../today/brief";
 import type { TodayRoute } from "../today/route";
 import type { ChatPopoutPayload } from "../agent/chat-popout";
-import type { CaptureProposal } from "../capture/types";
+import type { CaptureProposal, CaptureTaskDraft } from "../capture/types";
 import type {
   VoiceDownloadProgress,
   VoicePackId,
@@ -96,7 +96,7 @@ import type {
 import type { ApprovalGrant } from "../types/approval";
 import type {
   ConflictCopy, ConflictResolution, DesktopSyncResult, PeerProtocol, RestorableRow, SyncActivityRow,
-  SyncPendingBreakdown, SyncStatus, SyncFolderWorkspace,
+  SyncPendingBreakdown, SyncStatus, SyncFolderWorkspace, DropboxSyncStatus, DropboxSignInResult, JoinWorkspaceRequest, SyncServiceName,
 } from "../types/sync";
 import type {
   AutomationsFetchResult, ChatThemesFetchResult, PersonalitiesFetchResult, ProvidersFetchResult, RegistryFetchResult,
@@ -703,6 +703,15 @@ export interface IpcContract {
     args: [req: { workspaceId: string; text: string; activeProjectId?: string | null }];
     result: CaptureProposal | null;
   };
+  /**
+   * "Turn a note into tasks": task drafts from a note, or from `text` (the part the user
+   * selected), for the preview. Writes nothing; the renderer creates the cards the user keeps.
+   * Rejects when AI isn't set up, the note is gone or empty, or the reply isn't a task list.
+   */
+  "ai:tasks:proposeFromNote": {
+    args: [req: { noteId: string; text?: string }];
+    result: { noteId: string; projectId: string; drafts: CaptureTaskDraft[] };
+  };
 
   // ── Auto-updater ─────────────────────────────────────────────────────────
   /** Quits and installs the downloaded update. */
@@ -816,13 +825,23 @@ export interface IpcContract {
   /** Workspaces other devices publish in `folder`. */
   "sync:listFolderWorkspaces": { args: [req: { folder: string }]; result: SyncFolderWorkspace[] };
   /**
-   * Joins a workspace from the sync folder into a new, empty local folder, beside this
-   * computer's other workspaces, and switches to it. Goes back to the open workspace on failure.
+   * Joins a workspace from the sync folder (or Dropbox) into a new, empty local folder, beside
+   * this computer's other workspaces, and switches to it. Goes back to the open workspace on failure.
    */
   "sync:joinWorkspace": {
-    args: [req: { syncFolder: string; workspaceId: string; workspacePath: string }];
+    args: [req: JoinWorkspaceRequest];
     result: { name: string | null };
   };
+  /** This computer's Dropbox sign-in, and whether the open workspace syncs through it. */
+  "sync:dropboxStatus": { args: []; result: DropboxSyncStatus };
+  /** Opens the browser to sign in to Dropbox; resolves when the user finishes or cancels there. */
+  "sync:dropboxSignIn": { args: []; result: DropboxSignInResult };
+  /** Signs this computer out of Dropbox. Workspaces set to Dropbox wait offline until the next sign-in. */
+  "sync:dropboxSignOut": { args: []; result: { ok: true } };
+  /** Syncs the open workspace through a signed-in service (replaces a connected folder). */
+  "sync:connectService": { args: [req: { service: SyncServiceName }]; result: { ok: true } };
+  /** Workspaces other devices publish through a signed-in service. */
+  "sync:listServiceWorkspaces": { args: [req: { service: SyncServiceName }]; result: SyncFolderWorkspace[] };
   /** Disconnect and delete this desktop's oplog/blobs for the workspace from the folder; phones are told via a marker. */
   "sync:removeFromFolder": { args: []; result: { removed: boolean } };
   "sync:now": { args: []; result: DesktopSyncResult };
@@ -1341,6 +1360,7 @@ const CHANNELS: ChannelRecord = {
   "ai:fetchKeyInfo": "read",
   "ai:probeProtocols": "read",
   "ai:capture:propose": "read",
+  "ai:tasks:proposeFromNote": "read",
   "updater:install": "read",
   "agent:getCodingAgents": "read",
   "agent:saveCodingAgent": "read",
@@ -1399,6 +1419,11 @@ const CHANNELS: ChannelRecord = {
   "sync:pickFolder": "read",
   "sync:listFolderWorkspaces": "read",
   "sync:joinWorkspace": "read",
+  "sync:dropboxStatus": "read",
+  "sync:dropboxSignIn": "read",
+  "sync:dropboxSignOut": "read",
+  "sync:connectService": "read",
+  "sync:listServiceWorkspaces": "read",
   "sync:removeFromFolder": "read",
   "sync:now": "read",
   "sync:status": "read",

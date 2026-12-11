@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   Wand2, RefreshCw, AlignLeft, Expand, SpellCheck, MessageSquare, X,
   Bold, Italic, Strikethrough, Code, Code2, Link, Link2, Quote, List, ListOrdered,
-  Heading1, Heading2, Heading3, Highlighter, CheckSquare, Minus,
+  Heading1, Heading2, Heading3, Highlighter, CheckSquare, Minus, ListChecks,
 } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import { Button } from "@/components/ui/button";
@@ -43,6 +43,8 @@ interface AITextToolbarProps {
   onDismiss: () => void;
   hasSelection: boolean;
   aiEnabled: boolean;
+  /** "Turn into tasks" for the selected text (desktop only; it opens the task preview). */
+  onMakeTasks?: () => void;
 }
 
 // ── AI action definitions ─────────────────────────────────────────────────────
@@ -94,7 +96,7 @@ const FORMAT_GROUPS: { id: FormatAction; label: string; shortcut?: string; icon:
 // Inline actions require a selection; line-level actions work on the cursor line
 const REQUIRES_SELECTION = new Set<FormatAction>(["bold", "italic", "strikethrough", "highlight", "code", "link"]);
 
-export function AITextToolbar({ onAction, onFormat, loading, onDismiss, hasSelection, aiEnabled }: AITextToolbarProps) {
+export function AITextToolbar({ onAction, onFormat, loading, onDismiss, hasSelection, aiEnabled, onMakeTasks }: AITextToolbarProps) {
   const [showCustom, setShowCustom] = useState(false);
   const [customPrompt, setCustomPrompt] = useState("");
   const [mod] = useState(() => modKey());
@@ -152,6 +154,22 @@ export function AITextToolbar({ onAction, onFormat, loading, onDismiss, hasSelec
                 {action.label}
               </button>
             ))}
+            {onMakeTasks && (
+              <button
+                onClick={onMakeTasks}
+                disabled={!hasSelection}
+                data-testid="ai-toolbar-make-tasks"
+                className={cn(
+                  "flex items-center gap-1.5 px-2 py-1 rounded-md text-sm transition-colors whitespace-nowrap",
+                  hasSelection
+                    ? "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface)]"
+                    : "text-[var(--text-tertiary)] opacity-40 cursor-not-allowed",
+                )}
+              >
+                <ListChecks size={11} />
+                Turn into tasks
+              </button>
+            )}
             <div className="flex-1" />
             <div className="w-px h-4 bg-[var(--border)] mx-0.5" />
             <IconButton

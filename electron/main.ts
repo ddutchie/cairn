@@ -58,6 +58,7 @@ import { isUpdaterQuitRequested } from "./lib/updater-quit";
 import { errMsg } from "./host-shared/errors";
 import type { SyncStatus } from "../shared/types/sync";
 import { registerQuickCapture } from "./lib/quick-capture";
+import { getDropboxStore } from "./lib/dropbox-account";
 import { createWindow, isMainWindow } from "./main-window";
 import { registerDeepLinks, markRendererReadyForDeepLinks } from "./deep-links";
 
@@ -521,7 +522,8 @@ app.whenReady().then(async () => {
   const desktopSync = require("./sync/desktop-sync");
   const drainDesktop: (db: unknown) => number = desktopSync.drainDesktop;
   const syncDesktop: (db: unknown, projectNote?: (noteId: string, op: "put" | "delete") => void) => Promise<{ seeded: number; drained: number; peerOpsApplied: number; peerOpsRead: number; conflictCopies: number; connected: boolean; attachments?: { registered: number; published: number; fetched: number; pending: number; collisions: number } }> = desktopSync.syncDesktop;
-  const getSyncFolder: (db: unknown) => string | null = desktopSync.getSyncFolder;
+  // True when the workspace syncs anywhere: a folder, or a service like Dropbox.
+  const isSyncConnected: (db: unknown) => boolean = desktopSync.isSyncConnected;
   const setSyncStatusListener: (fn: ((s: SyncStatus) => void) | null) => void = desktopSync.setSyncStatusListener;
   const refreshSyncStatus: (db: unknown) => void = desktopSync.refreshSyncStatus;
   const resetSyncStatus: (db: unknown) => void = desktopSync.resetSyncStatus;
@@ -564,6 +566,8 @@ app.whenReady().then(async () => {
   // re-emit .md files for inbound note changes.
   desktopSync.setNoteFileProjector(projectNoteToDisk);
   desktopSync.setAttachmentWorkspaceProvider(() => ctx.workspacePath);
+  // A workspace set to sync through Dropbox gets the signed-in app folder (null when signed out).
+  desktopSync.setServiceStoreProvider((service: string) => (service === "dropbox" ? getDropboxStore() : null));
   // People layer: keep meeting notes' attendees/date frontmatter in line with
   // attendee rows that arrived from other devices (no-op while the flag is off).
   // Notes whose write failed (or whose file wasn't there yet) are retried on
@@ -606,7 +610,7 @@ app.whenReady().then(async () => {
   function cleanupNestedConflictCopies(): number {
     let total = 0;
     try {
-      if (!getSyncFolder(ctx.db)) return 0; // no peer to converge with
+      if (!isSyncConnected(ctx.db)) return 0; // no peer to converge with
       // Each pass tombstones the current candidates (which then drop out of the
       // deleted_at-filtered finder); a handful of passes covers anything that
       // becomes visible as prior tombstones settle. Cap guards against a bug.
@@ -658,7 +662,7 @@ app.whenReady().then(async () => {
   }
   async function runFullSyncOnce(reason: string) {
     try {
-      if (!getSyncFolder(ctx.db)) {
+      if (!isSyncConnected(ctx.db)) {
         // Device Sync not enabled: do nothing. We deliberately DON'T drain here —
         // building the oplog while disconnected is wasted work and grows
         // sync_oplog for users who never sync. sync_pending simply accumulates
@@ -696,7 +700,7 @@ app.whenReady().then(async () => {
     // sync folder is connected. When disabled, skip it so the oplog isn't built.
     const drainInterval = setInterval(() => {
       try {
-        if (!getSyncFolder(ctx.db)) return;
+        if (!isSyncConnected(ctx.db)) return;
         const drained = drainDesktop(ctx.db);
         if (drained > 0) {
           // Reflect the updated pending/conflict counts in the title-bar indicator.
@@ -720,7 +724,7 @@ app.whenReady().then(async () => {
       if (!quitSyncStarted) {
         quitSyncStarted = true;
         try {
-          if (getSyncFolder(ctx.db)) { drainDesktop(ctx.db); quitSyncWork = runFullSync("before-quit"); }
+          if (isSyncConnected(ctx.db)) { drainDesktop(ctx.db); quitSyncWork = runFullSync("before-quit"); }
         } catch { /* ignore */ }
       }
       // Stop the heartbeat scheduler so no background automation fires during teardown.

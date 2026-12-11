@@ -9,7 +9,7 @@
  */
 
 import { Type } from "typebox";
-import { CHAT_ONLY_TOOLS, CHAT_EXCLUDED_TOOLS, toolCategory, TOOL_SCHEMAS } from "./tool-schemas";
+import { CHAT_ONLY_TOOLS, cairnToolExclusions, toolCategory, TOOL_SCHEMAS } from "./tool-schemas";
 import { isCairnReadTool } from "../../shared/agent/tool-names";
 import { type AgentTool, buildToolset, type ToolsetDeps, type ToolSurface } from "../agent/index";
 import type { InventoryCategory, InventorySource, InventorySurface, InventoryTool } from "../../shared/types/runtime";
@@ -52,7 +52,7 @@ function inertDeps(surface: ToolSurface): ToolsetDeps {
   return {
     surface,
     cairn: surface === "automation-dev" ? undefined : {
-      exclude: surface === "chat" ? new Set<string>(CHAT_EXCLUDED_TOOLS) : undefined,
+      exclude: cairnToolExclusions({ chat: surface === "chat", interactive: true }),
       getDb: unused, req: { message: "", threadId: "inventory" } as never, workspacePath: "", llmConfig: {} as never,
     },
     fs: { cwd: process.cwd(), rgPath: "rg" },
