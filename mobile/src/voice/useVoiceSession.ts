@@ -291,12 +291,13 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     const subs = [
       native.addListener("result", (ev) => {
         if (!active.current || restarting.current || pausedRef.current) return;
+        // Muted or not, a result means the recognizer is working.
+        retry.current.reset();
         if (mutedRef.current) {
           tracker.current.reset();
           dropHearing();
           return;
         }
-        retry.current.reset();
         const transcript = ev.results[0]?.transcript ?? "";
         const signals = tracker.current.result(transcript, ev.isFinal, Date.now(), {
           speaking: machine.current.phase === "speaking",

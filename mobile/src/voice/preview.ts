@@ -11,11 +11,16 @@ import { synthesizeNatural } from "./natural-voice";
 let conversation = false;
 /** Only the newest sample plays. */
 let latest = 0;
+/** A sample activated the audio session and nothing has given it back yet. */
+let holding = false;
 
 /** The voice session says when a conversation starts and ends. */
 export function setConversationRunning(running: boolean): void {
   conversation = running;
-  if (running) latest += 1;
+  if (running) {
+    latest += 1;
+    holding = false; // the conversation owns the audio now
+  }
 }
 
 /** Resolves when the sample has played or a newer one replaced it. */
@@ -24,13 +29,18 @@ export async function previewVoice(voiceId: string): Promise<void> {
   if (conversation) throw new Error("End the voice conversation to hear a sample.");
   const mine = ++latest;
   VoiceSession.stopSpeaking();
-  const pcm = await synthesizeNatural(KOKORO_SAMPLE_TEXT, voiceId, 1);
-  if (mine !== latest) return;
-  VoiceSession.activate();
   try {
+    const pcm = await synthesizeNatural(KOKORO_SAMPLE_TEXT, voiceId, 1);
+    if (mine !== latest) return;
+    VoiceSession.activate();
+    holding = true;
     await playPcm(pcm, KOKORO_SAMPLE_RATE);
   } finally {
-    // A newer sample, or a conversation that has started since, owns the audio now.
-    if (mine === latest) VoiceSession.deactivate();
+    // A newer sample, or a conversation that has started since, owns the audio now. The newest
+    // one releases it even if it failed after cutting an earlier sample off.
+    if (mine === latest && holding) {
+      holding = false;
+      VoiceSession.deactivate();
+    }
   }
 }

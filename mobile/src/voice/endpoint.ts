@@ -35,16 +35,23 @@ export interface HeardContext {
 const words = (text: string): string[] =>
   text
     .toLowerCase()
+    .replace(/’/g, "'")
     .replace(/[^\p{L}\p{N}' ]+/gu, " ")
     .split(/\s+/)
     .filter(Boolean);
 
-/** True when most of what was heard is words Cairn is saying right now. */
+const isNegation = (word: string): boolean => /^(no|not|never|nope|dont)$|n't$/.test(word);
+
+/**
+ * True when most of what was heard is words Cairn is saying right now. A "no" or
+ * "never" that Cairn didn't say is the user correcting it, however much else matches.
+ */
 export function looksLikeEcho(heard: string, spoken: string | undefined): boolean {
   if (!spoken) return false;
   const said = new Set(words(spoken));
   const got = words(heard);
   if (got.length === 0 || said.size === 0) return false;
+  if (got.some((w) => isNegation(w) && !said.has(w))) return false;
   const shared = got.filter((w) => said.has(w)).length;
   return shared / got.length >= 0.8;
 }

@@ -11,20 +11,21 @@ export type NameForId = (id: string) => string | undefined;
 const TOKEN = "[A-Za-z0-9_-]{8,40}";
 const KINDS = "(?:note|task|card|project|column|person)";
 
-/** Whether a token could be an id (not an ordinary long word), so lookups are only made for those. */
+/** Whether an unknown token is clearly an id rather than an ordinary long word, so it can be dropped. */
 function looksLikeId(token: string): boolean {
   return /\d|_|[a-z][A-Z]/.test(token);
 }
 
 export function replaceIds(text: string, nameFor: NameForId = () => undefined): string {
-  const known = (token: string) => (looksLikeId(token) ? nameFor(token)?.trim() || undefined : undefined);
+  // The lookup decides what is an id: some real ones look like words ("ABCDEFGHIJKL").
+  const known = (token: string) => nameFor(token)?.trim() || undefined;
   return text
     // "(d0nVS0tQRGex)", "(id: d0nVS0tQRGex)": an aside that only identifies the thing just named.
     .replace(new RegExp(`[ \\t]*[(\\[]\\s*(${KINDS}?[ _]?id\\s*[:=#]?\\s*)?\`?(${TOKEN})\`?\\s*[)\\]]`, "gi"),
       (match, label: string | undefined, token: string) => ((label && looksLikeId(token)) || known(token) ? "" : match))
     // "id: d0nVS0tQRGex" in running text: the name if there is one, else nothing.
     .replace(new RegExp(`\\b(?:with\\s+)?(?:${KINDS}[ _]?)?id\\s*[:=#]\\s*\`?(${TOKEN})\`?`, "gi"),
-      (match, token: string) => (looksLikeId(token) ? known(token) ?? "" : match))
+      (match, token: string) => known(token) ?? (looksLikeId(token) ? "" : match))
     // A bare id the app knows.
     .replace(new RegExp(`(?<![\\w/-])\`?(${TOKEN})\`?(?![\\w-])`, "g"), (match, token: string) => known(token) ?? match);
 }
@@ -38,8 +39,9 @@ export function spokenToolLine(line: string, args: Record<string, unknown> | und
   for (const [key, value] of Object.entries(args ?? {})) {
     if (!/^id$|Id$|Ids$/.test(key)) continue;
     for (const id of Array.isArray(value) ? value : [value]) {
-      if (typeof id !== "string" || !looksLikeId(id)) continue;
-      out = out.split(id).join(nameFor(id)?.trim() ?? "");
+      if (typeof id !== "string" || !new RegExp(`^${TOKEN}$`).test(id)) continue;
+      const name = nameFor(id)?.trim();
+      if (name || looksLikeId(id)) out = out.split(id).join(name ?? "");
     }
   }
   return out.replace(/\s+/g, " ").trim();

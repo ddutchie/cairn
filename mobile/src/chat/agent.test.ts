@@ -164,7 +164,7 @@ describe("runAgent resume points within a round", () => {
     });
     await vi.runAllTimersAsync();
     expect(await promise).toBe("done");
-    expect(seen.map((s) => [s.step, s.partial])).toEqual([[1, true], [1, undefined]]);
+    expect(seen.map((s) => [s.step, s.partial])).toEqual([[0, true], [1, undefined]]);
     expect(seen[0].last.role).toBe("assistant");
     expect(seen[0].last.parts.map((p) => [p.toolCallId, p.state])).toEqual([["c1", "output-available"]]);
     expect(seen[1].last.parts.map((p) => p.toolCallId)).toEqual(["c1", "c2"]);

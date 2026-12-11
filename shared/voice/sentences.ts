@@ -124,18 +124,20 @@ export class SentenceSplitter {
       }
       if (this.emitted === 0 && (ch === "," || ch === ";" || ch === ":" || ch === "—")) {
         const words = wordCount(text.slice(0, i));
-        if (words >= this.opts.firstClauseMinWords && i + 1 < text.length && /\s/.test(text[i + 1])) return i + 1;
+        // "id: x7Kq…" stays whole, so the id can be recognised and left out.
+        const idLabel = ch === ":" && /\bid\s*$/i.test(text.slice(0, i));
+        if (!idLabel && words >= this.opts.firstClauseMinWords && i + 1 < text.length && /\s/.test(text[i + 1])) return i + 1;
       }
     }
     if (inBlock) return -1;
     if (this.emitted === 0 && wordCount(text) > this.opts.firstClauseTargetWords * 2) {
       // A long opening with no punctuation yet: cut after the target word count.
       const m = new RegExp(`^(\\s*\\S+){${this.opts.firstClauseTargetWords * 2}}\\s`).exec(text);
-      if (m) return m[0].length;
+      if (m) return beforeIdLabel(text, m[0].length);
     }
     if (text.length > this.opts.maxChars) {
       const space = text.lastIndexOf(" ", this.opts.maxChars);
-      return space > 0 ? space + 1 : this.opts.maxChars;
+      return space > 0 ? beforeIdLabel(text, space + 1) : this.opts.maxChars;
     }
     return -1;
   }
@@ -156,6 +158,12 @@ export class SentenceSplitter {
       end = nl + 1;
     }
   }
+}
+
+/** A cut that would part "id:" from what follows moves back to before the label. */
+function beforeIdLabel(text: string, cut: number): number {
+  const label = /\bid\s*[:=#]\s*$/i.exec(text.slice(0, cut));
+  return label && label.index > 0 ? label.index : cut;
 }
 
 /**

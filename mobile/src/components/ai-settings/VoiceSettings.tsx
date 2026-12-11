@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Switch, Text, View } from "react-native";
 import { AudioLines, Check, Play } from "lucide-react-native";
 
@@ -41,12 +41,17 @@ export function VoiceSettings({ styles }: { styles: AiSettingsStyles }) {
   const voice = useKokoroVoice();
   /** The voice whose sample is being made or played. */
   const [playing, setPlaying] = useState<string | null>(null);
+  const playRequest = useRef(0);
   const play = (id: string) => {
     haptics.selection();
     setPlaying(id);
+    const request = ++playRequest.current;
     previewVoice(id)
       .catch((e: unknown) => toast.warning(e instanceof Error ? e.message : "Couldn't play the sample."))
-      .finally(() => setPlaying((current) => (current === id ? null : current)));
+      .finally(() => {
+        // The same voice may have been asked for again since.
+        if (request === playRequest.current) setPlaying(null);
+      });
   };
   const download = useNaturalVoiceDownload();
   const installed = download.state === "ready";

@@ -5,7 +5,7 @@
  * rows, +/- diff lines, lists), and a call with nothing better than the raw
  * Arguments / Result gets `null` (the card falls back to those).
  */
-import { redactValue } from "../chat/redaction";
+import { redactSensitiveText, redactValue } from "../chat/redaction";
 
 type Rec = Record<string, unknown>;
 
@@ -300,7 +300,8 @@ const remove: View = (args, _out, ctx) => {
   if (!kind) return null;
   const id = str(args.id);
   // The item's name, never its id: an id tells the person approving nothing.
-  const name = id ? ctx.nameFor?.(id) : undefined;
+  const found = id ? ctx.nameFor?.(id) : undefined;
+  const name = found && redactSensitiveText(found);
   const parts: SentencePart[] = name
     ? [{ text: ctx.pending ? `This will delete the ${kind} ` : `The ${kind} ` }, { text: name, strong: true }, { text: ctx.pending ? "." : " was deleted." }]
     : [{ text: ctx.pending ? `This will delete the ${kind}.` : `A ${kind} was deleted.` }];

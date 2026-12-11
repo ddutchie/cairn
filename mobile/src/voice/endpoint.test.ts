@@ -68,3 +68,15 @@ describe("looksLikeEcho", () => {
     expect(looksLikeEcho("anything", undefined)).toBe(false);
   });
 });
+
+describe("looksLikeEcho and corrections", () => {
+  const spoken = "I will move the three cards to Done.";
+  it("hears a negation Cairn didn't say", () => {
+    expect(looksLikeEcho("Never move the three cards to Done", spoken)).toBe(false);
+    expect(looksLikeEcho("Don’t move the three cards to Done", spoken)).toBe(false);
+  });
+  it("still treats Cairn's own sentence as echo", () => {
+    expect(looksLikeEcho("I will move the three cards to Done", spoken)).toBe(true);
+    expect(looksLikeEcho("I will not move them", "I will not move them.")).toBe(true);
+  });
+});

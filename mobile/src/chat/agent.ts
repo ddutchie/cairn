@@ -376,7 +376,9 @@ export async function runAgent(
       // on a later call (say, waiting on its card) carries on after this call's effect instead of repeating it.
       if (call !== toolCalls[toolCalls.length - 1]) {
         conversation.push({ ...assistant, parts: assistant.parts.slice() });
-        onEvent?.({ type: "step", step: turn + 1, partial: true });
+        // The round isn't over, so it doesn't count yet: resuming gets it back for the calls left out,
+        // even when it was the last one allowed.
+        onEvent?.({ type: "step", step: turn, partial: true });
         conversation.pop();
       }
     }
