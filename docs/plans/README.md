@@ -16,6 +16,11 @@ dropped, move it to `../archive/` so this directory only holds live work.
   (in progress), `mcp-payload-optimization.md`, `mobile-app-viability.md` (draft),
   `mobile-capture-and-widgets.md`, `mobile-skia-graph.md`, `sync-attachments.md`,
   `sync-lifecycle-hardening.md` — feature plans with their own status headers.
+- Also here: `codebase-map.md`, `the-workspace.md`, `workspace-3d.md`, `mobile-desktop-parity.md`,
+  `mobile-routing-analysis.md`, `mobile-tab-bar.md`, `mobile-today.md`, and the arcade and
+  graphics plans (`arcade-improvements.md`, `arcade-overhaul.md`, `native-metal-arcade.md`,
+  `gpu-rendering.md`, `gpu-visuals-next.md`, `gpu-world-scale.md`, `cinderwatch-realism.md`,
+  `little-fire-cave-network.md`, `little-fire-tv-surround.md`).
 
 ## Retired (`../archive/`)
 

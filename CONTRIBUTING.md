@@ -106,6 +106,8 @@ cairn/
 │   ├── lib/                # Main-process helpers: tool schemas, prompts, LLM, pollers, tray…
 │   ├── host-shared/        # Used by both the app and the MCP server: note file I/O, mappers, text utils
 │   ├── embeddings/         # Local embeddings server
+│   ├── voice/              # On-device speech to text (Moonshine) and text to speech (Kokoro)
+│   ├── persona-evals/      # Persona checks for the AI features (see its README)
 │   ├── runtime/            # Local model runtime server
 │   ├── sync/               # Desktop side of device sync
 │   └── test-support/       # Shared test fixtures (makeDb etc.)
@@ -142,7 +144,7 @@ cairn/
 | Board | by position | Project | Kanban with drag-and-drop |
 | Calendar | by position | Project or workspace | Tasks by due date |
 | Idea Flow | by position | Project | Freeform node canvas |
-| Agent | by position | Project | Coding agent workspace — Cairn's own agent or an external PTY agent (Claude Code, OpenCode, Aider); file tree, editor, terminal, git view |
+| Agent | by position | Project | Coding agent workspace — Cairn's own agent sessions beside the editor (optionally a git worktree per session), with external PTY agents (Claude Code, OpenCode, Aider) as tabs; file tree, editor, terminal, git view |
 | People | by position | Workspace | People you work with, their meetings and notes |
 | Knowledge Graph | by position | Workspace | Force-directed, 3D and Radial views of the workspace graph |
 | Insights | by position | Workspace | Analytics canvases (Ridgeline, Beeswarm, Bullet, Sankey, Timeline, Matrix, Table, Semantic) plus the People canvases (Relationships, Org chart) |
@@ -154,7 +156,7 @@ cairn/
 
 ### Process model
 
-The Electron app and the standalone MCP server share the same `cairn.db` (SQLite, WAL mode). The app also runs local sidecar servers for embeddings and models.
+The Electron app and the standalone MCP server share the same `cairn.db` (SQLite, WAL mode). The app also runs local sidecar servers for embeddings and models. Voice models run inside the main process (`electron/voice/`), downloaded on first use.
 
 **Renderer** (Next.js + React) — everything in `src/`. Never touches the filesystem or database directly. Calls go through the typed clients in `src/lib/ipc/` to `window.electron`, which is defined in `electron/preload/<domain>.ts` (composed by `electron/preload.ts`). Channels and payloads are typed in `shared/ipc/contract.ts` and registered in `electron/ipc/` with `registerContractHandle`.
 
