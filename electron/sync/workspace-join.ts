@@ -43,7 +43,29 @@ const DB_FILES = ["cairn.db", "cairn.db-wal", "cairn.db-shm"];
 
 function isInside(child: string, parent: string): boolean {
   const rel = path.relative(parent, child);
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  if (rel === "") return true;
+  // Only a ".." segment leaves `parent`; a child named "..notes" is still inside.
+  return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+/**
+ * The real location of `p`, following symlinks and aliases. A path that doesn't
+ * exist yet resolves through its nearest existing ancestor, so a new folder
+ * under a link still compares by where it will really be created.
+ */
+function canonicalPath(p: string): string {
+  const missing: string[] = [];
+  let current = path.resolve(p);
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync.native(current), ...missing.reverse());
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) return path.resolve(p);
+      missing.push(path.basename(current));
+      current = parent;
+    }
+  }
 }
 
 /**
@@ -56,14 +78,16 @@ export function joinTargetProblem(syncFolder: string, workspacePath: string): st
   if (!path.isAbsolute(syncFolder) || !path.isAbsolute(workspacePath)) {
     return "Pick a full folder path.";
   }
-  const sync = path.resolve(syncFolder);
-  const target = path.resolve(workspacePath);
+  // Compare real locations, so a link to the sync folder can't hide that the
+  // target is inside it.
+  const sync = canonicalPath(syncFolder);
+  const target = canonicalPath(workspacePath);
   if (isInside(target, sync) || isInside(sync, target)) {
     return "Pick a folder outside the sync folder. Cairn keeps the workspace's database on this computer and only puts sync files in the sync folder.";
   }
   let names: string[];
   try {
-    names = fs.readdirSync(target);
+    names = fs.readdirSync(workspacePath);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
     return "Cairn can't read that folder.";
@@ -104,10 +128,12 @@ export async function joinSyncedWorkspace(deps: JoinDeps, req: JoinRequest): Pro
 
   const workspacePath = path.resolve(req.workspacePath);
   const previous = deps.getWorkspacePath();
+  const previousDb = deps.getDb();
   const folderExisted = fs.existsSync(workspacePath);
-  await deps.reinitialise(workspacePath);
-  const joinedDb = deps.getDb();
   try {
+    // Inside the try: a swap that fails partway still gets cleaned up below.
+    await deps.reinitialise(workspacePath);
+    const joinedDb = deps.getDb();
     // Pin first: until the first sync creates the workspace row, the database
     // would otherwise have no source id and read every workspace in the folder.
     setSourceWorkspaceId(joinedDb, req.workspaceId);
@@ -120,42 +146,87 @@ export async function joinSyncedWorkspace(deps: JoinDeps, req: JoinRequest): Pro
     deps.persistWorkspace(workspacePath);
     return { name: row.name };
   } catch (err) {
-    // The first sync may already have published this device's (empty) oplog for
-    // the workspace; take it back so a failed join leaves no stray device behind.
-    let deviceId: string | null = null;
+    await undoJoin(deps, { previous, previousDb, workspacePath, folderExisted, syncFolder: req.syncFolder, workspaceId: req.workspaceId }, err);
+    throw err;
+  }
+}
+
+function messageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * Put the previous workspace back and remove what a failed join made: this
+ * device's oplog for the workspace, the new database and, if the join created
+ * it, the folder. Each step runs on its own, so one failing doesn't skip the
+ * rest. If the previous workspace can't be reopened, the error says so along
+ * with why the join failed.
+ */
+async function undoJoin(
+  deps: JoinDeps,
+  ctx: { previous: string; previousDb: Database.Database; workspacePath: string; folderExisted: boolean; syncFolder: string; workspaceId: string },
+  joinError: unknown,
+): Promise<void> {
+  // The swap may have failed before it took the new database live.
+  const joinedDb = deps.getDb() !== ctx.previousDb ? deps.getDb() : null;
+  let deviceId: string | null = null;
+  if (joinedDb) {
     try {
       deviceId = getDesktopEngine(joinedDb).deviceId;
     } catch {
       /* no engine: nothing was published */
     }
-    await deps.reinitialise(previous);
-    if (deviceId) {
-      try {
-        fs.rmSync(path.join(req.syncFolder, oplogFileName(deviceId, req.workspaceId)), { force: true });
-      } catch {
-        /* best effort */
-      }
-    }
+  }
+
+  let restoreError: unknown = null;
+  if (joinedDb || path.resolve(deps.getWorkspacePath()) !== path.resolve(ctx.previous)) {
     try {
-      joinedDb.close();
+      await deps.reinitialise(ctx.previous);
+    } catch (err) {
+      restoreError = err;
+    }
+  }
+
+  // The first sync may already have published this device's (empty) oplog for
+  // the workspace; take it back so a failed join leaves no stray device behind.
+  if (deviceId) {
+    try {
+      fs.rmSync(path.join(ctx.syncFolder, oplogFileName(deviceId, ctx.workspaceId)), { force: true });
     } catch {
-      /* already closed */
+      /* best effort */
+    }
+  }
+
+  // Only dispose of the new database once the app no longer uses it.
+  const stillLive = joinedDb !== null && deps.getDb() === joinedDb;
+  if (!stillLive) {
+    if (joinedDb) {
+      try {
+        joinedDb.close();
+      } catch {
+        /* already closed */
+      }
     }
     // Remove only what the join made, so the same folder can be tried again.
     for (const f of DB_FILES) {
       try {
-        fs.rmSync(path.join(workspacePath, f), { force: true });
+        fs.rmSync(path.join(ctx.workspacePath, f), { force: true });
       } catch {
         /* best effort */
       }
     }
-    if (!folderExisted) {
+    if (!ctx.folderExisted) {
       try {
-        fs.rmdirSync(workspacePath);
+        fs.rmdirSync(ctx.workspacePath);
       } catch {
         /* not empty (notes already written) or gone */
       }
     }
-    throw err;
+  }
+
+  if (restoreError) {
+    throw new Error(
+      `${messageOf(joinError)} Cairn also couldn't reopen your previous workspace (${messageOf(restoreError)}). Restart Cairn to open it again.`,
+    );
   }
 }

@@ -108,17 +108,20 @@ export function registerSyncHandlers(
 
   register("sync:joinWorkspace", (_e, req) =>
     wrap(async () => {
-      const result = await joinSyncedWorkspace(
-        {
-          getDb: () => ctx.db,
-          getWorkspacePath: ctx.getWorkspacePath,
-          reinitialise: ctx.reinitialise,
-          persistWorkspace: ctx.persistWorkspace,
-        },
-        req,
-      );
-      refreshSyncStatus(ctx.db);
-      return result;
+      try {
+        return await joinSyncedWorkspace(
+          {
+            getDb: () => ctx.db,
+            getWorkspacePath: ctx.getWorkspacePath,
+            reinitialise: ctx.reinitialise,
+            persistWorkspace: ctx.persistWorkspace,
+          },
+          req,
+        );
+      } finally {
+        // Joined or rolled back, report the status of whichever database is open now.
+        refreshSyncStatus(ctx.db);
+      }
     }),
   );
 

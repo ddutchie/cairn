@@ -22,7 +22,14 @@ function folderName(p: string): string {
  * different computer syncs. Each workspace keeps its own folder and database;
  * switching reloads the window on the chosen one.
  */
-export function WorkspaceSwitcher({ selectAndInitWorkspace }: { selectAndInitWorkspace: () => Promise<string | null> }) {
+export function WorkspaceSwitcher({
+  selectAndInitWorkspace,
+  currentName,
+}: {
+  selectAndInitWorkspace: () => Promise<string | null>;
+  /** The open workspace's name; the list is read again when it changes. */
+  currentName?: string;
+}) {
   const [workspaces, setWorkspaces] = useState<KnownWorkspace[]>([]);
   const [pending, setPending] = useState<string | null>(null);
   const [opened, setOpened] = useState(false);
@@ -33,7 +40,10 @@ export function WorkspaceSwitcher({ selectAndInitWorkspace }: { selectAndInitWor
   const refresh = useCallback(() => {
     appClient.listWorkspaces().then(setWorkspaces).catch((err) => setError(errorMessage(err)));
   }, []);
-  useEffect(refresh, [refresh]);
+  // Read again after a rename, so the open workspace's new name is recorded.
+  useEffect(() => {
+    refresh();
+  }, [refresh, currentName]);
 
   async function switchTo(ws: KnownWorkspace) {
     setPending(ws.path);

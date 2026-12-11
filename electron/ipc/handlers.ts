@@ -201,8 +201,23 @@ export function registerAppHandlers(
     }
     // Without the swap, persisting the folder would only change the next launch.
     if (!onReinitialise) throw new Error("Switching workspaces isn't available yet.");
+    const previous = ctx.workspacePath;
+    // Keep the outgoing workspace's latest name (it may have been renamed since
+    // the list was read), so the list shows it correctly after the switch.
+    try {
+      const outgoing = q.getAllWorkspaces(ctx.db)[0];
+      if (outgoing?.name) rememberWorkspaceName(userDataPath, previous, outgoing.name);
+    } catch {
+      /* the name is only a label; switching matters more */
+    }
     await onReinitialise(target);
-    writeWorkspaceConfig(userDataPath, target);
+    try {
+      writeWorkspaceConfig(userDataPath, target);
+    } catch (err) {
+      // Next launch would still open the previous workspace, so go back to it now.
+      await onReinitialise(previous);
+      throw err;
+    }
     return { ok: true as const };
   }));
 

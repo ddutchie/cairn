@@ -1,7 +1,7 @@
 "use client";
 
 import type React from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle, FolderOpen } from "lucide-react";
 import { ModalShell } from "@/components/ui/modal-shell";
 import { Button } from "@/components/ui/button";
@@ -32,36 +32,51 @@ export function JoinWorkspaceDialog({ open, onClose, returnFocusRef }: Props) {
   const [joined, setJoined] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Bumped for every folder lookup, a new folder pick and each close, so only
+  // the newest lookup in the open dialog may change what it shows.
+  const scanRef = useRef(0);
+
   const look = useCallback(async (inFolder: string) => {
+    const scan = ++scanRef.current;
     setFolder(inFolder);
     setLoading(true);
     setError(null);
     try {
-      setWorkspaces(await syncClient.listFolderWorkspaces(inFolder));
+      const found = await syncClient.listFolderWorkspaces(inFolder);
+      if (scanRef.current === scan) setWorkspaces(found);
     } catch (err) {
-      setWorkspaces(null);
-      setError(errorMessage(err));
+      if (scanRef.current === scan) {
+        setWorkspaces(null);
+        setError(errorMessage(err));
+      }
     } finally {
-      setLoading(false);
+      if (scanRef.current === scan) setLoading(false);
     }
   }, []);
 
   // Start in the folder this workspace already syncs with, if any.
   useEffect(() => {
     if (!open) return;
+    const scan = scanRef.current;
     let cancelled = false;
     syncClient.getFolder()
-      .then((f) => { if (!cancelled && f) void look(f); })
+      .then((f) => {
+        // Skip it if the user has picked a folder meanwhile.
+        if (!cancelled && f && scanRef.current === scan) void look(f);
+      })
       .catch(() => { /* not connected: the user picks a folder */ });
     return () => { cancelled = true; };
   }, [open, look]);
 
   function close() {
+    scanRef.current++;
+    setLoading(false);
     setError(null);
     onClose();
   }
 
   async function pickFolder() {
+    scanRef.current++;
     try {
       const chosen = await syncClient.pickFolder();
       if (chosen) await look(chosen);
@@ -73,10 +88,11 @@ export function JoinWorkspaceDialog({ open, onClose, returnFocusRef }: Props) {
   async function join(ws: SyncFolderWorkspace) {
     if (!folder) return;
     setError(null);
+    // Busy from the start, so the dialog can't be closed behind the folder picker.
+    setJoiningId(ws.workspaceId);
     try {
       const target = await appClient.selectWorkspaceFolder();
       if (!target) return;
-      setJoiningId(ws.workspaceId);
       const result = await syncClient.joinWorkspace(folder, ws.workspaceId, target);
       setJoined(result.name ?? ws.name ?? "the workspace");
       setTimeout(() => window.location.reload(), 1000);

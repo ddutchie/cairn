@@ -116,7 +116,7 @@ export function GeneralSettings() {
           ))}
         </div>
       </SettingsRow>
-      <WorkspaceSwitcher selectAndInitWorkspace={selectAndInitWorkspace} />
+      <WorkspaceSwitcher selectAndInitWorkspace={selectAndInitWorkspace} currentName={workspace?.name} />
     </SettingsGroup>
     </>
   );

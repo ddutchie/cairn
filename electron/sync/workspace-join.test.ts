@@ -156,6 +156,84 @@ describe("join a workspace from the sync folder", () => {
   });
 });
 
+describe("join edge cases", () => {
+  let root: string;
+  let syncFolder: string;
+
+  beforeEach(async () => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "cairn-join-edge-"));
+    syncFolder = path.join(root, "sync");
+    fs.mkdirSync(syncFolder);
+    await publish(syncFolder, "ws-team", "Team", "Roadmap");
+  });
+  afterEach(() => {
+    resetDesktopEngine();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("counts a child named with two leading dots as inside the sync folder", () => {
+    expect(joinTargetProblem(syncFolder, path.join(syncFolder, "..notes"))).toMatch(/outside the sync folder/);
+    expect(joinTargetProblem(syncFolder, path.join(root, "..notes"))).toBeNull();
+  });
+
+  it("follows links before deciding whether the target is inside the sync folder", () => {
+    const link = path.join(root, "sync-link");
+    fs.symlinkSync(syncFolder, link, "dir");
+    // Sync folder reached through a link, target given by its real path.
+    expect(joinTargetProblem(link, path.join(syncFolder, "new"))).toMatch(/outside the sync folder/);
+    // Real sync folder, target (not created yet) under the link.
+    expect(joinTargetProblem(syncFolder, path.join(link, "new", "deeper"))).toMatch(/outside the sync folder/);
+    // A folder elsewhere is still fine.
+    expect(joinTargetProblem(link, path.join(root, "elsewhere"))).toBeNull();
+  });
+
+  it("cleans up when the swap onto the new folder fails partway", async () => {
+    const own = freshDb();
+    const ownPath = path.join(root, "mine");
+    const { deps, state } = makeDeps(ownPath, own);
+    const target = path.join(root, "broken-here");
+    const swap = deps.reinitialise;
+    deps.reinitialise = async (p) => {
+      if (p !== target) return swap(p);
+      fs.mkdirSync(p, { recursive: true });
+      fs.writeFileSync(path.join(p, "cairn.db"), ""); // created, then setup fails
+      throw new Error("schema setup failed");
+    };
+
+    await expect(
+      joinSyncedWorkspace(deps, { syncFolder, workspaceId: "ws-team", workspacePath: target }),
+    ).rejects.toThrow("schema setup failed");
+    expect(state.path).toBe(ownPath);
+    expect(state.db).toBe(own);
+    expect(state.persisted).toEqual([]);
+    // The same folder can be tried again.
+    expect(fs.existsSync(target)).toBe(false);
+  });
+
+  it("still takes its oplog back and keeps both errors when the previous workspace can't reopen", async () => {
+    fs.writeFileSync(path.join(syncFolder, "oplog-desktop_zz-ws-empty.ndjson"), "");
+    const own = freshDb();
+    const ownPath = path.join(root, "mine");
+    const { deps, state } = makeDeps(ownPath, own);
+    const target = path.join(root, "empty-here");
+    const swap = deps.reinitialise;
+    deps.reinitialise = async (p) => {
+      if (p === ownPath) throw new Error("volume unavailable");
+      return swap(p);
+    };
+
+    const failure = joinSyncedWorkspace(deps, { syncFolder, workspaceId: "ws-empty", workspacePath: target });
+    await expect(failure).rejects.toThrow(/Nothing from that workspace has arrived/);
+    await expect(failure).rejects.toThrow(/couldn't reopen your previous workspace \(volume unavailable\)/);
+    expect(state.persisted).toEqual([]);
+    expect(fs.readdirSync(syncFolder).filter((f) => f.endsWith("-ws-empty.ndjson"))).toEqual(["oplog-desktop_zz-ws-empty.ndjson"]);
+    // The app still runs on the joined database, so it isn't deleted under it.
+    expect(state.path).toBe(target);
+    expect(state.db.open).toBe(true);
+    expect(fs.existsSync(path.join(target, "cairn.db"))).toBe(true);
+  });
+});
+
 describe("source workspace pin", () => {
   it("wins over the oldest workspace, even before its row exists", () => {
     const db = freshDb();
