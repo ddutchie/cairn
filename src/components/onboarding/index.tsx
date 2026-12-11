@@ -23,6 +23,7 @@ import { StepVoice } from "./StepVoice";
 import { voiceClient } from "@/lib/ipc/voice";
 import { hasElectron } from "@/lib/ipc/client";
 import { useVoiceSettings } from "@/lib/voice/settings";
+import { localSearchAvailable, readLocalSearch } from "@/lib/local-search";
 
 type ImportPreview = Awaited<ReturnType<NonNullable<typeof window.electron>["probeWorkspaceFolder"]>>;
 
@@ -100,6 +101,13 @@ export function Onboarding({ onComplete, initialStep = "choose-folder" }: Props)
   const providerLabel = useCairnStore((s) => activeProviderLabel(s.aiConfig));
   const voiceOn = useVoiceSettings().enabled;
   const hasVoiceStep = voiceClient.isAvailable();
+  // Local search ("Let chat search your notes" on the AI step). Read once, so
+  // resuming at the last step still reports a switch turned on before quitting.
+  const hasLocalSearch = localSearchAvailable();
+  const [searchOn, setSearchOn] = useState(false);
+  useEffect(() => {
+    if (hasLocalSearch) void readLocalSearch().then((s) => setSearchOn(s.enabled));
+  }, [hasLocalSearch]);
   // Installing connectors needs the tools IPC, which the web build lacks.
   const hasToolsStep = hasElectron("tools");
   // Set when the starter project is created, so the done step can offer to remove it.
@@ -364,6 +372,7 @@ export function Onboarding({ onComplete, initialStep = "choose-folder" }: Props)
         // second one. Back stays for a skipped project and the vault import review.
         onBack={!hasProject || importedProjects.length > 0 ? () => setStep("create-project") : undefined}
         onNext={() => setStep(hasToolsStep ? "tools" : "panels")}
+        onLocalSearchChange={setSearchOn}
       />
     );
   }
@@ -386,6 +395,7 @@ export function Onboarding({ onComplete, initialStep = "choose-folder" }: Props)
       hasProject={hasProject}
       providerLabel={providerLabel}
       voiceOn={hasVoiceStep && voiceOn}
+      searchOn={hasLocalSearch ? searchOn : undefined}
       onBack={() => setStep(hasVoiceStep ? "voice" : "panels")}
       onComplete={onComplete}
     />
