@@ -3,6 +3,7 @@
  * Starting another message stops the first; pressing again stops it.
  */
 import { useSyncExternalStore } from "react";
+import { cairnNameForId } from "@/lib/cairn-name-lookup";
 import { splitSpeakable } from "../../../shared/voice/sentences";
 import { SentencePlayer } from "./player";
 import { getVoiceSettings, onVoiceSettingsChange } from "./settings";
@@ -25,7 +26,7 @@ export function stopReadingAloud(): void {
 /** Read a message's text aloud; `key` identifies the message for the button state. */
 export function readAloud(key: string, markdown: string): void {
   stopReadingAloud();
-  const sentences = splitSpeakable(markdown);
+  const sentences = splitSpeakable(markdown, cairnNameForId);
   if (!sentences.length) return;
   player ??= new SentencePlayer(getVoiceSettings);
   if (!watchingSettings) {

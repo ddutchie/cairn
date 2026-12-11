@@ -11,6 +11,7 @@ import { sessionClient } from "@/lib/ipc/session";
 import { voiceClient } from "@/lib/ipc/voice";
 import { errorMessage } from "@/lib/ipc/client";
 import { humanizedText } from "@/lib/humanize-tool";
+import { cairnNameForId, cairnNameLookup } from "@/lib/cairn-name-lookup";
 import { MicCapture, MIC_RATE } from "@/lib/voice/mic";
 import { SentencePlayer } from "@/lib/voice/player";
 import { getVoiceSettings } from "@/lib/voice/settings";
@@ -18,6 +19,7 @@ import { stopReadingAloud } from "@/lib/voice/read-aloud";
 import { createSessionEventFold } from "../../shared/agent/session-event-fold";
 import { isBenignTurnEnd } from "../../shared/agent/turn-end-reason";
 import type { RiskClass } from "../../shared/agent/risk";
+import { spokenToolLine } from "../../shared/voice/ids";
 import { actionForApproval, approvalPrompt, type VoiceAsk } from "../../shared/voice/approvals";
 import { trimSilence } from "../../shared/voice/pcm";
 import { SpeechStream } from "../../shared/voice/sentences";
@@ -54,6 +56,11 @@ const RISKS: ReadonlySet<string> = new Set(["READ", "WRITE_CAIRN", "WRITE_LOCAL"
 
 function str(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined;
+}
+
+/** The step in words, with names where the arguments hold ids. */
+function spokenStep(tool: string, args: Record<string, unknown> | undefined): string {
+  return spokenToolLine(humanizedText(tool, args, cairnNameLookup), args, cairnNameForId);
 }
 
 export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): VoiceSessionApi {
@@ -150,7 +157,7 @@ export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): Vo
     if (sessionRef.current !== sessionId) dispatchRef.current({ type: "session-changed" });
     sessionRef.current = sessionId;
     if (!sessionId) return;
-    let speech = new SpeechStream();
+    let speech = new SpeechStream({ nameForId: cairnNameForId });
     const throttle = new StatusLineThrottle();
     const callArgs = new Map<string, Record<string, unknown> | undefined>();
     const speakAll = (sentences: string[]) => {
@@ -158,7 +165,7 @@ export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): Vo
     };
     const fold = createSessionEventFold({
       onTurnStart: () => {
-        speech = new SpeechStream();
+        speech = new SpeechStream({ nameForId: cairnNameForId });
         throttle.reset();
         dispatchRef.current({ type: "turn-start" });
       },
@@ -166,7 +173,7 @@ export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): Vo
       onToolCall: (call) => {
         if (call.callId) callArgs.set(call.callId, call.args);
         if (!getVoiceSettings().statusLines) return;
-        const line = throttle.offer(humanizedText(call.name, call.args), Date.now());
+        const line = throttle.offer(spokenStep(call.name, call.args), Date.now());
         if (line) dispatchRef.current({ type: "tool-status", text: line });
       },
       onTurnEnd: (reason) => {
@@ -200,7 +207,7 @@ export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): Vo
         escalation: data.escalation === true,
         args: callArgs.get(callId),
       };
-      const action = actionForApproval(humanizedText(tool, ask.args));
+      const action = actionForApproval(spokenStep(tool, ask.args));
       dispatchRef.current({ type: "approval-asked", ask, action, prompt: approvalPrompt(ask, action) });
     });
     return () => {

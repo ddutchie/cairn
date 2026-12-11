@@ -27,6 +27,7 @@ import { holdBackgroundTime } from "@modules/background-time";
 import { VoiceSession, playPcm, speakText } from "@modules/voice-session";
 import { VOICE_PROMPT_CONTEXT } from "@cairn/shared/voice/context";
 import { KOKORO_SAMPLE_RATE } from "@cairn/shared/voice/kokoro";
+import { spokenToolLine } from "@cairn/shared/voice/ids";
 import { SpeechStream } from "@cairn/shared/voice/sentences";
 import { initialVoiceState, stepVoice, type VoiceEffect, type VoiceEvent, type VoicePhase } from "@cairn/shared/voice/session-machine";
 import { StatusLineThrottle } from "@cairn/shared/voice/status-lines";
@@ -87,8 +88,11 @@ const lookup: HumanizeLookup = {
   projectName: (id) => getProject(id)?.name ?? undefined,
 };
 
+const nameForId = (id: string) => getNote(id)?.title ?? getCard(id)?.title ?? getProject(id)?.name ?? undefined;
+
 export function stepLineFor(tool: string, args: unknown): string {
-  return humanizeToolCall(tool, args && typeof args === "object" ? (args as Record<string, unknown>) : {}, undefined, lookup);
+  const record = args && typeof args === "object" ? (args as Record<string, unknown>) : {};
+  return spokenToolLine(humanizeToolCall(tool, record, undefined, lookup), record, nameForId);
 }
 
 export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm | null): VoiceSessionApi {
@@ -128,7 +132,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
   const activity = useRef<LiveActivity<VoiceActivityProps> | null>(null);
   const releaseTime = useRef<(() => void) | null>(null);
   const endTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const speech = useRef(new SpeechStream());
+  const speech = useRef(new SpeechStream({ nameForId }));
   const throttle = useRef(new StatusLineThrottle());
   const turnRunningRef = useRef(false);
   const stepsRef = useRef(0);
@@ -598,7 +602,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     setTurnRunning(true);
     setSteps(0);
     setStepLine(null);
-    speech.current = new SpeechStream();
+    speech.current = new SpeechStream({ nameForId });
     throttle.current.reset();
     dispatchRef.current({ type: "turn-start" });
   }, []);

@@ -75,6 +75,13 @@ describe("cairnToolView", () => {
     const panels = cairnToolView({ name: "delete", args: { type: "task", id: "c1" }, ok: true }, { pending: true });
     expect(panels?.[0]).toMatchObject({ label: "Will delete", tone: "danger" });
   });
+  it("names what a delete removes, and never shows its id", () => {
+    const call = { name: "delete", args: { type: "note", id: "d0nVS0tQRGex" }, ok: true };
+    const named = cairnToolView(call, { pending: true, nameFor: () => "Budget" });
+    expect(JSON.stringify(named)).toContain("Budget");
+    expect(JSON.stringify(named)).not.toContain("d0nVS0tQRGex");
+    expect(JSON.stringify(cairnToolView(call, { pending: true }))).not.toContain("d0nVS0tQRGex");
+  });
   it("summarises idea-flow ops", () => {
     const panels = cairnToolView(call("edit_idea_flow", { ops: [{ op: "add_node", data: { label: "A" } }, { op: "add_node", data: { label: "B" } }, { op: "delete_edge" }] }));
     expect(panels?.[0].blocks[0]).toMatchObject({ text: "2 nodes added · 1 connection removed" });

@@ -108,6 +108,8 @@ function timeToWords(hours: string, minutes: string, suffix = ""): string {
   return `${h} ${underHundred(m)}${spokenSuffix}`;
 }
 
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
 /** A number with optional thousands commas and decimals; a comma after it stays punctuation. */
 const NUM = String.raw`(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?`;
 
@@ -117,6 +119,9 @@ const NUM = String.raw`(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?`;
  */
 export function numbersToWords(text: string): string {
   return text
+    // An ISO date, before it can be read as a pair of ranges.
+    .replace(/(?<![\d-])((?:19|20)\d\d)-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?![\d-])/g, (_m, y: string, mo: string, d: string) =>
+      `${MONTHS[Number(mo) - 1]} ${ordinalToWords(String(Number(d)))}, ${yearToWords(y)}`)
     // A minus sign before a number. Not a range like 5-10 or 5 -10, which has a digit before it.
     .replace(/(^|[\s(\[=:,;])(?<!\d\s*)[-−](?=[$£€]?\.?\d)/g, "$1minus ")
     .replace(new RegExp(`([$£€])(${NUM})(\\s?[kKmMbB]\\b)?`, "g"), (_m, symbol: string, amount: string, scale?: string) => {

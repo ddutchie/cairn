@@ -7,6 +7,7 @@
  * Code fences and tables are held until they close so the speakable pass sees
  * them whole. Pure; no platform APIs.
  */
+import { replaceIds, type NameForId } from "./ids";
 import { blockDelimiter, isTableDelimiterRow, SPOKEN_CODE_NOTE, SPOKEN_TABLE_NOTE, speakableText } from "./speakable";
 
 const ABBREVIATIONS = new Set([
@@ -165,9 +166,12 @@ export class SpeechStream {
   private readonly splitter: SentenceSplitter;
   private saidCode = false;
   private saidTable = false;
+  private readonly nameForId?: NameForId;
 
-  constructor(opts?: SentenceSplitterOptions) {
+  /** `nameForId` lets the voice say an item's name where the reply wrote its id. */
+  constructor(opts?: SentenceSplitterOptions & { nameForId?: NameForId }) {
     this.splitter = new SentenceSplitter(opts);
+    this.nameForId = opts?.nameForId;
   }
 
   push(delta: string): string[] {
@@ -181,7 +185,7 @@ export class SpeechStream {
   private speak(pieces: string[]): string[] {
     const out: string[] = [];
     for (const piece of pieces) {
-      let text = speakableText(piece);
+      let text = speakableText(replaceIds(piece, this.nameForId));
       if (text.includes(SPOKEN_CODE_NOTE)) {
         text = this.saidCode ? text.replace(SPOKEN_CODE_NOTE, "").trim() : text;
         this.saidCode = true;
@@ -197,7 +201,7 @@ export class SpeechStream {
 }
 
 /** Split finished text into sentences (for "read aloud" on a whole message). */
-export function splitSpeakable(markdown: string): string[] {
-  const stream = new SpeechStream({ firstClauseMinWords: 4 });
+export function splitSpeakable(markdown: string, nameForId?: NameForId): string[] {
+  const stream = new SpeechStream({ firstClauseMinWords: 4, nameForId });
   return [...stream.push(markdown), ...stream.flush()];
 }

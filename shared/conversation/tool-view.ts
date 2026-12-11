@@ -163,7 +163,7 @@ const textPanel = (label: string, text: string): ToolPanelData => panel(label, [
 // ── Views ───────────────────────────────────────────────────────────────────
 
 /** `pending`: the call has not run (approval card), so wording must not claim it happened. */
-interface ViewContext { pending: boolean }
+interface ViewContext { pending: boolean; nameFor?: (id: string) => string | undefined }
 type View = (args: Rec, out: Rec | undefined, ctx: ViewContext) => ToolPanelData[] | null;
 
 const writingStyle: View = (args, out) => {
@@ -299,10 +299,12 @@ const remove: View = (args, _out, ctx) => {
   const kind = str(args.type)?.replace("_", " ");
   if (!kind) return null;
   const id = str(args.id);
-  return [panel(ctx.pending ? "Will delete" : "Removed", [{
-    type: "sentence",
-    parts: [{ text: `${ctx.pending ? `This will delete the ${kind}.` : `A ${kind} was deleted.`} ` }, ...(id ? [{ text: id }] : [])],
-  }], "danger")];
+  // The item's name, never its id: an id tells the person approving nothing.
+  const name = id ? ctx.nameFor?.(id) : undefined;
+  const parts: SentencePart[] = name
+    ? [{ text: ctx.pending ? `This will delete the ${kind} ` : `The ${kind} ` }, { text: name, strong: true }, { text: ctx.pending ? "." : " was deleted." }]
+    : [{ text: ctx.pending ? `This will delete the ${kind}.` : `A ${kind} was deleted.` }];
+  return [panel(ctx.pending ? "Will delete" : "Removed", [{ type: "sentence", parts }], "danger")];
 };
 
 // ── People ──────────────────────────────────────────────────────────────────
@@ -469,7 +471,7 @@ function reportsApplied(out: Rec): boolean {
  * wording is future tense. A failed call still gets its view when it returned a
  * structured result (e.g. the part of a bulk update that did apply).
  */
-export function cairnToolView(tc: ToolCallInput, opts: { pending?: boolean } = {}): ToolPanelData[] | null {
+export function cairnToolView(tc: ToolCallInput, opts: { pending?: boolean; nameFor?: (id: string) => string | undefined } = {}): ToolPanelData[] | null {
   const view = VIEWS[tc.name];
   if (!view) return null;
   const out = parseToolResult(tc.output ?? (tc.ok ? undefined : tc.error));
@@ -477,7 +479,7 @@ export function cairnToolView(tc: ToolCallInput, opts: { pending?: boolean } = {
   try {
     // Same redaction as the Raw call panel, so a secret in an argument is masked here too.
     const args = (redactValue(tc.args ?? {}) as Rec | undefined) ?? {};
-    const panels = view(args, out && (redactValue(out) as Rec), { pending: opts.pending === true });
+    const panels = view(args, out && (redactValue(out) as Rec), { pending: opts.pending === true, nameFor: opts.nameFor });
     return panels && panels.length > 0 ? panels : null;
   } catch {
     return null;

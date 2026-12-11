@@ -13,3 +13,9 @@ export const cairnNameLookup: CairnNameLookup = {
   project: (id) => useCairnStore.getState().projects.find((p) => p.id === id)?.name,
   column: (id) => useCairnStore.getState().columns.find((c) => c.id === id)?.name,
 };
+
+/** The name behind any id the app holds, whatever kind it is. */
+export function cairnNameForId(id: string): string | undefined {
+  return cairnNameLookup.note?.(id) ?? cairnNameLookup.task?.(id) ?? cairnNameLookup.project?.(id)
+    ?? cairnNameLookup.column?.(id) ?? useCairnStore.getState().people.find((p) => p.id === id)?.name;
+}
