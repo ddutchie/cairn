@@ -144,7 +144,7 @@ describe("runAgent stop during a round", () => {
 });
 
 describe("runAgent resume points within a round", () => {
-  it("offers a resume point after each call that has run, leaving out the calls still to run", async () => {
+  it("offers a resume point after each call, holding the calls still to run", async () => {
     h.tools = new Map([
       ["create", { run: async () => ({ id: "t1" }) }],
       ["confirm", { run: async () => ({ ok: true }) }],
@@ -166,9 +166,37 @@ describe("runAgent resume points within a round", () => {
     expect(await promise).toBe("done");
     expect(seen.map((s) => [s.step, s.partial])).toEqual([[0, true], [1, undefined]]);
     expect(seen[0].last.role).toBe("assistant");
-    expect(seen[0].last.parts.map((p) => [p.toolCallId, p.state])).toEqual([["c1", "output-available"]]);
+    expect(seen[0].last.parts.map((p) => [p.toolCallId, p.state])).toEqual([["c1", "output-available"], ["c2", "input-available"]]);
     expect(seen[1].last.parts.map((p) => p.toolCallId)).toEqual(["c1", "c2"]);
     // The resume point was only offered, not kept: the conversation has the one finished round.
     expect(conversation.filter((m) => m.role === "assistant")).toHaveLength(2);
+  });
+
+  it("resumes the last permitted round by running only the calls left, with no new model call", async () => {
+    const ran: string[] = [];
+    h.tools = new Map([
+      ["create", { run: async () => { ran.push("create"); return { id: "t1" }; } }],
+      ["confirm", { run: async () => { ran.push("confirm"); return { ok: true }; } }],
+    ]);
+    h.attempts = [answers("never")];
+    const cutOff = {
+      id: "a",
+      role: "assistant" as const,
+      parts: [
+        { type: "tool-create", toolCallId: "c1", toolName: "create", state: "output-available" as const, input: {}, output: { type: "text", value: "{}" } },
+        { type: "tool-confirm", toolCallId: "c2", toolName: "confirm", state: "input-available" as const, input: {} },
+      ],
+    };
+    const conversation = [userMessage("hi"), cutOff];
+    const events: { type: string; [k: string]: unknown }[] = [];
+    // The limit is 5 and four rounds finished: this is the fifth, partly done.
+    const promise = runAgent(conversation, (e) => events.push(e as never), undefined, 4);
+    await vi.runAllTimersAsync();
+    expect(await promise).toContain("maximum of 5 steps");
+    expect(ran).toEqual(["confirm"]);
+    expect(h.calls).toBe(0);
+    expect(events.filter((e) => e.type === "step").map((e) => e.step)).toEqual([5]);
+    const parts = conversation.at(-1)!.parts as { state?: string }[];
+    expect(parts.map((p) => p.state)).toEqual(["output-available", "output-available"]);
   });
 });

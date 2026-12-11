@@ -212,7 +212,60 @@ export async function runAgent(
   const maxSteps = getChatMaxSteps();
   const streamOptions = { temperature: getChatTemperature(), maxSteps };
 
-  for (let turn = Math.max(0, Math.floor(stepsDone)); turn < maxSteps; turn++) {
+  /** Run the calls in `assistant` that have no result yet. `round` is the number of rounds finished before this one. */
+  async function runCalls(assistant: UIMessage, round: number): Promise<void> {
+    const waiting = assistant.parts.filter(isUnrunCall);
+    for (const toolPart of waiting) {
+      const name = toolPart.toolName ?? toolPart.type.slice("tool-".length);
+
+      // Announce the call BEFORE running it, so the UI can show a "running" chip
+      // for slow tools (MCP/web search can take seconds) instead of nothing until
+      // the result lands.
+      onEvent?.({ type: "tool-start", tool: name, toolCallId: toolPart.toolCallId, args: toolPart.input });
+
+      const tool = toolMap.get(name);
+      let result: unknown;
+      if (signal?.aborted) {
+        // Stopped while an earlier call in this round ran (a spoken "stop" during its card): don't start the rest.
+        result = { error: "Not run: the user stopped the task." };
+      } else if (!tool) {
+        result = { error: `Unknown tool: ${name}` };
+      } else {
+        try {
+          result = await tool.run((toolPart.input as Record<string, unknown>) ?? {});
+        } catch (err) {
+          result = { error: err instanceof Error ? err.message : String(err) };
+        }
+      }
+      onEvent?.({ type: "tool", tool: name, toolCallId: toolPart.toolCallId, args: toolPart.input, result });
+
+      toolPart.state = "output-available";
+      toolPart.output = { type: "text", value: JSON.stringify(result) };
+
+      // More calls to run in this round: offer a resume point holding what has run and what hasn't, so a
+      // task cut off on a later call (say, waiting on its card) carries on with exactly the calls left.
+      // The round isn't over, so it doesn't count yet.
+      if (toolPart !== waiting[waiting.length - 1]) {
+        conversation.push({ ...assistant, parts: assistant.parts.map((p) => ({ ...p })) });
+        onEvent?.({ type: "step", step: round, partial: true });
+        conversation.pop();
+      }
+    }
+  }
+
+  let done = Math.max(0, Math.floor(stepsDone));
+  // Resumed partway through a round: finish its calls first. They need no new model call.
+  const cutOff = conversation[conversation.length - 1];
+  if (cutOff?.role === "assistant" && cutOff.parts.some(isUnrunCall)) {
+    conversation.pop();
+    const assistant: UIMessage = { ...cutOff, parts: cutOff.parts.map((p) => ({ ...p })) };
+    await runCalls(assistant, done);
+    conversation.push(assistant);
+    done += 1;
+    onEvent?.({ type: "step", step: done });
+  }
+
+  for (let turn = done; turn < maxSteps; turn++) {
     // Stopped between rounds (a tool was running when the stop came): end here, with every result recorded.
     if (signal?.aborted) {
       onEvent?.({ type: "error", text: STOPPED_TEXT });
@@ -336,8 +389,8 @@ export async function runAgent(
       return finalText;
     }
 
-    // Execute each tool locally, appending an input-available part then filling
-    // in its output (state:"output-available") — the shape /agent/chat expects.
+    // Add every call as input-available, then run them, filling in each output
+    // (state:"output-available") — the shape /agent/chat expects.
     for (const call of toolCalls) {
       const toolPart: ToolPart = {
         type: `tool-${call.name}`,
@@ -347,41 +400,8 @@ export async function runAgent(
         input: call.input,
       };
       assistant.parts.push(toolPart as UIPart);
-
-      // Announce the call BEFORE running it, so the UI can show a "running" chip
-      // for slow tools (MCP/web search can take seconds) instead of nothing until
-      // the result lands.
-      onEvent?.({ type: "tool-start", tool: call.name, toolCallId: call.id, args: call.input });
-
-      const tool = toolMap.get(call.name);
-      let result: unknown;
-      if (signal?.aborted) {
-        // Stopped while an earlier call in this round ran (a spoken "stop" during its card): don't start the rest.
-        result = { error: "Not run: the user stopped the task." };
-      } else if (!tool) {
-        result = { error: `Unknown tool: ${call.name}` };
-      } else {
-        try {
-          result = await tool.run((call.input as Record<string, unknown>) ?? {});
-        } catch (err) {
-          result = { error: err instanceof Error ? err.message : String(err) };
-        }
-      }
-       onEvent?.({ type: "tool", tool: call.name, toolCallId: call.id, args: call.input, result });
-
-      toolPart.state = "output-available";
-      toolPart.output = { type: "text", value: JSON.stringify(result) };
-
-      // More calls to run in this round: offer what has run so far as a resume point, so a task cut off
-      // on a later call (say, waiting on its card) carries on after this call's effect instead of repeating it.
-      if (call !== toolCalls[toolCalls.length - 1]) {
-        conversation.push({ ...assistant, parts: assistant.parts.slice() });
-        // The round isn't over, so it doesn't count yet: resuming gets it back for the calls left out,
-        // even when it was the last one allowed.
-        onEvent?.({ type: "step", step: turn, partial: true });
-        conversation.pop();
-      }
     }
+    await runCalls(assistant, turn);
 
     conversation.push(assistant);
     onEvent?.({ type: "step", step: turn + 1 });
@@ -404,6 +424,11 @@ export async function runAgent(
   const msg = finalText ? `${finalText}\n\n${limitNote}` : limitNote;
   onEvent?.({ type: "final", text: msg, reasoning: reasoning || undefined, reasoningSummary: reasoningSummary || undefined, usage: withBreakdown(usage) });
   return msg;
+}
+
+/** A tool call that is in the conversation but hasn't run. */
+function isUnrunCall(part: UIPart): part is ToolPart {
+  return part.type.startsWith("tool-") && (part as ToolPart).state === "input-available";
 }
 
 /**
