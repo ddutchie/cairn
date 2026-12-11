@@ -59,7 +59,7 @@ describe("citationsToNumberedLinks", () => {
     const md = `Prices rise ${noteCitation("n-1", "Plan", "Pricing")}. Again ${noteCitation("n-1", "Plan", "Pricing")}. Ordinary [Plan](cairn://note/n-1).`;
     expect(citationsToNumberedLinks(md, "cairn://cite/")).toBe(
       "Prices rise [1](cairn://cite/n-1#Pricing). Again [1](cairn://cite/n-1#Pricing). Ordinary [Plan](cairn://note/n-1).\n\n"
-      + "**Sources**\n\n1. [Plan › Pricing](cairn://cite/n-1#Pricing)\n",
+      + "**Sources**\n\n1. [Plan › Pricing](cairn://note/n-1#Pricing)\n",
     );
   });
 

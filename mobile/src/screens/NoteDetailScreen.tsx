@@ -32,7 +32,7 @@ import { loadNoteDraft, saveNoteDraft, clearNoteDraft, draftDiffers } from "@/no
 import { reindexNote, relatedNotes, type RelatedNote } from "@/notes/embeddings";
 import { exportNoteToPdf } from "@/notes/note-pdf";
 import { haptics, toolbarPress } from "@/haptics";
-import { extractHeadings } from "@cairn/shared/notes/toc";
+import { extractHeadings, headingSlug } from "@cairn/shared/notes/toc";
 import { splitLeadingTitleHeading } from "@cairn/shared/notes/markdown";
 import { resolveFontPreset } from "@cairn/shared/ui/fonts";
 import { isAppleEmbeddingsSupported } from "@modules/apple-embeddings";
@@ -53,7 +53,7 @@ export function NoteDetailScreen({
   /** Split-view column: called instead of popping the route (e.g. after delete). */
   onClose?: () => void;
 }) {
-  const params = useLocalSearchParams<{ id: string }>();
+  const params = useLocalSearchParams<{ id: string; heading?: string }>();
   const id = noteId ?? params.id;
   const router = useRouter();
   const close = useCallback(() => (onClose ? onClose() : router.back()), [onClose, router]);
@@ -170,6 +170,16 @@ export function NoteDetailScreen({
     const y = Math.max(0, mdOffsetY.current + local - 12);
     scrollRef.current?.scrollTo({ y, animated: true });
   }, []);
+
+  // A chat citation opens the note at the cited heading, once that heading is laid out.
+  const pendingHeading = useRef(noteId == null && params.heading ? headingSlug(params.heading) : null);
+  const onHeadingLayout = useCallback((headingId: string, y: number) => {
+    headingY.current.set(headingId, y);
+    if (headingId !== pendingHeading.current) return;
+    pendingHeading.current = null;
+    // Wait a frame so the body's own offset in the scroll content is known too.
+    requestAnimationFrame(() => scrollToHeading(headingId));
+  }, [scrollToHeading]);
 
   const styles = useMemo(() => makeStyles(t), [t]);
 
@@ -353,7 +363,7 @@ export function NoteDetailScreen({
             <MarkdownView
               content={titleSplit.body}
               onChangeContent={onToggleCheckbox}
-              onHeadingLayout={(headingId, y) => headingY.current.set(headingId, y)}
+              onHeadingLayout={onHeadingLayout}
             />
           </View>
           <RelatedNotes

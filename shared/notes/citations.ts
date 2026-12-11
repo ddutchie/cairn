@@ -95,21 +95,21 @@ export function citationFor(citations: readonly Citation[], href: string | undef
 /**
  * For renderers that can't draw a chip from a link (the iPhone's native
  * markdown): each citation becomes a short numbered link `[1](<scheme><id>#heading)`
- * and a Sources list is added at the end. `scheme` lets the caller give
- * citations their own link style; it defaults to the note scheme.
+ * and a Sources list of ordinary note links is added at the end. `scheme` lets
+ * the caller give the numbers their own link style; it defaults to the note scheme.
  */
 export function citationsToNumberedLinks(markdown: string, scheme = NOTE_SCHEME): string {
   const citations = collectCitations(markdown);
   if (citations.length === 0) return markdown;
-  const target = (c: NoteHref) =>
-    `${scheme}${encodeURIComponent(c.noteId)}${c.heading ? `#${encodeURIComponent(c.heading)}` : ""}`.replace(/\(/g, "%28").replace(/\)/g, "%29");
+  const target = (c: NoteHref, base = scheme) =>
+    `${base}${encodeURIComponent(c.noteId)}${c.heading ? `#${encodeURIComponent(c.heading)}` : ""}`.replace(/\(/g, "%28").replace(/\)/g, "%29");
   const body = markdown.replace(CITE_LINK, (whole, _label: string, href: string) => {
     const parsed = parseNoteHref(href);
     const c = parsed ? citations.find((x) => citationKey(x) === citationKey(parsed)) : undefined;
     return c ? `[${c.n}](${target(c)})` : whole;
   });
   const escape = (s: string) => s.replace(/([\\[\]])/g, "\\$1");
-  const list = citations.map((c) => `${c.n}. [${escape(c.label)}](${target(c)})`).join("\n");
+  const list = citations.map((c) => `${c.n}. [${escape(c.label)}](${target(c, NOTE_SCHEME)})`).join("\n");
   return `${body.trimEnd()}\n\n**Sources**\n\n${list}\n`;
 }
 

@@ -17,6 +17,7 @@ import * as mcpClient from "./mcp-client";
 import { parseToolName } from "@cairn/shared/chat/mcp-namespace";
 import { parseServiceToolName } from "@cairn/shared/chat/service-exec";
 import { isOverdue, isDueWithin } from "@cairn/shared/notes/due";
+import { citedPassage } from "@cairn/shared/notes/passages";
 import { PEOPLE_ARG_DESCRIPTIONS, PEOPLE_PARAM_DESCRIPTIONS as PD, PEOPLE_TOOL_DESCRIPTION } from "@cairn/shared/agent/people-tools";
 import { isReadCall, refusesHiddenNoteWrite, scrubHidden } from "@cairn/shared/agent/people-privacy";
 import { peopleTool, setCardOwnerArg, setNoteAttendees, type PeopleToolContext } from "@cairn/shared/people/tool";
@@ -240,7 +241,7 @@ const BASE_TOOLS: ToolDef[] = [
   {
     name: "search_notes",
     description:
-      "Find notes. mode 'keyword' (default) matches words; 'semantic' finds notes by meaning (on-device). Empty query lists a project's notes.",
+      "Find notes. mode 'keyword' (default) matches words; 'semantic' finds notes by meaning (on-device). Each hit has the matching `passage` and a `cite` link (by note id) to put after a claim drawn from it; get_item reads the whole note. Empty query lists a project's notes.",
     params: '{ "query": string, "mode"?: "keyword"|"semantic", "projectId"?: string, "folder"?: string, "limit"?: number }',
     jsonSchema: obj({ query: S, mode: { type: "string", enum: ["keyword", "semantic"] }, projectId: S, folder: S, limit: { type: "number" } }, ["query"]),
     run: async (a) => {
@@ -250,17 +251,23 @@ const BASE_TOOLS: ToolDef[] = [
       const folder = a.folder !== undefined ? str(a.folder).toLowerCase() : undefined;
       if (a.mode === "semantic") {
         const hits = await semanticHits("notes", query, projectId || folder !== undefined ? 50 : Math.min(limit, 20));
-        if (isErr(hits) || (!projectId && folder === undefined)) return isErr(hits) ? hits : hits.slice(0, limit);
-        return hits.filter((h) => {
+        if (isErr(hits)) return hits;
+        // Each hit carries the matching passage and a `cite` link by note id, as on desktop.
+        return hits.flatMap((h) => {
           const n = q.getNote(h.id);
-          return n && (!projectId || n.project_id === projectId) && (folder === undefined || (n.folder ?? "").toLowerCase() === folder);
+          if (!n || (projectId && n.project_id !== projectId) || (folder !== undefined && (n.folder ?? "").toLowerCase() !== folder)) return [];
+          const cited = citedPassage(n.id, n.title, n.content ?? "", { query, sectionTitle: h.section });
+          return [cited ? { ...h, ...cited } : h];
         }).slice(0, limit);
       }
       const notes = query ? q.searchNotes(query) : q.listNotes(projectId);
       return notes
         .filter((n) => (!projectId || n.project_id === projectId) && (folder === undefined || (n.folder ?? "").toLowerCase() === folder))
         .slice(0, limit)
-        .map((n) => ({ id: n.id, title: n.title, folder: n.folder, projectId: n.project_id }));
+        .map((n) => {
+          const cited = query ? citedPassage(n.id, n.title, n.content ?? "", { query }) : null;
+          return { id: n.id, title: n.title, ...cited, folder: n.folder, projectId: n.project_id };
+        });
     },
   },
   {
