@@ -32,6 +32,7 @@ import {
   type VoiceState,
 } from "../../shared/voice/session-machine";
 import { StatusLineThrottle } from "../../shared/voice/status-lines";
+import { addOverlayLine, type VoiceOverlayLine } from "../../shared/voice/overlay";
 import { loudness } from "../../shared/voice/pill";
 import { EnergyVad } from "../../shared/voice/vad";
 
@@ -55,6 +56,8 @@ export interface VoiceSessionApi {
   interrupt: () => void;
   /** How loud it is right now (0..1): Cairn's voice while it speaks, the microphone otherwise. */
   level: () => number;
+  /** The latest things said, by either side, for the floating window. */
+  lines: () => VoiceOverlayLine[];
 }
 
 const RISKS: ReadonlySet<string> = new Set(["READ", "WRITE_CAIRN", "WRITE_LOCAL", "EXEC", "EXTERNAL"]);
@@ -76,6 +79,8 @@ export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): Vo
   const sendRef = useRef(send);
   const micRef = useRef<MicCapture | null>(null);
   const micLevel = useRef(0);
+  const said = useRef<VoiceOverlayLine[]>([]);
+  const lineId = useRef(0);
   const vadRef = useRef<EnergyVad | null>(null);
   const playerRef = useRef<SentencePlayer | null>(null);
   const dispatchRef = useRef<(e: VoiceEvent) => void>(() => {});
@@ -86,14 +91,22 @@ export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): Vo
     sendRef.current = send;
   }, [send]);
 
+  const addLine = useCallback((from: VoiceOverlayLine["from"], text: string) => {
+    said.current = addOverlayLine(said.current, { id: ++lineId.current, from, text });
+  }, []);
+
   const player = useCallback((): SentencePlayer => {
     if (!playerRef.current) {
-      playerRef.current = new SentencePlayer(getVoiceSettings, (playing) => {
-        if (vadRef.current) vadRef.current.strict = playing;
-      });
+      playerRef.current = new SentencePlayer(
+        getVoiceSettings,
+        (playing) => {
+          if (vadRef.current) vadRef.current.strict = playing;
+        },
+        (text) => addLine("cairn", text),
+      );
     }
     return playerRef.current;
-  }, []);
+  }, [addLine]);
 
   const transcribe = useCallback(async (pcm: Float32Array | null) => {
     // A result that comes back after Stop, a restart or a thread switch belongs to nobody.
@@ -126,6 +139,7 @@ export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): Vo
           break;
         }
         case "prompt":
+          addLine("you", effect.text);
           sendRef.current(effect.text);
           break;
         case "abort-turn":
@@ -142,7 +156,7 @@ export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): Vo
           break;
       }
     },
-    [player, transcribe],
+    [addLine, player, transcribe],
   );
 
   const dispatch = useCallback(
@@ -229,6 +243,7 @@ export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): Vo
     micRef.current = null;
     vadRef.current = null;
     micLevel.current = 0;
+    said.current = [];
     playerRef.current?.stop();
   }, []);
 
@@ -311,6 +326,8 @@ export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): Vo
 
   const level = useCallback(() => (state.current.phase === "speaking" ? (playerRef.current?.level() ?? 0) : micLevel.current), []);
 
+  const lines = useCallback(() => said.current, []);
+
   // Turn everything off when the panel goes away.
   useEffect(
     () => () => {
@@ -323,5 +340,5 @@ export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): Vo
     [],
   );
 
-  return { phase, error, start, stop, pressTalk, releaseTalk, interrupt, level };
+  return { phase, error, start, stop, pressTalk, releaseTalk, interrupt, level, lines };
 }

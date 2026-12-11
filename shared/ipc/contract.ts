@@ -37,6 +37,7 @@ import type {
   VoiceStatus,
   VoiceTranscribeRequest,
 } from "../voice/types";
+import type { VoiceOverlayAction, VoiceOverlayState } from "../voice/overlay";
 import type { WireProtocol } from "../models/model-catalog";
 import type { ProbeProtocol, ProtocolAvailability } from "../chat/protocol-probe";
 import type {
@@ -908,6 +909,12 @@ export interface IpcContract {
   "voice:keepAwake": { args: [req: { on: boolean }]; result: { ok: true } };
   /** Ask the OS for the microphone; false when refused. */
   "voice:requestMic": { args: []; result: { granted: boolean } };
+  /** The main window's conversation, for the floating window; null when voice ends. */
+  "voice:overlayState": { args: [req: { state: VoiceOverlayState | null }]; result: { ok: true } };
+  /** The floating window has loaded: what it should show. */
+  "voice:overlayReady": { args: []; result: { state: VoiceOverlayState | null } };
+  /** A click (or the pointer) in the floating window. */
+  "voice:overlayAction": { args: [req: { action: VoiceOverlayAction }]; result: { ok: true } };
 }
 
 /** Main → renderer push events (webContents.send / broadcast) and their payloads. */
@@ -987,6 +994,10 @@ export interface IpcEvents {
   "arcade:error": NativeArcadeErrorEvent;
   /** Voice pack download progress (`voice:install`). */
   "voice:download-progress": VoiceDownloadProgress;
+  /** To the floating voice window. */
+  "voice:overlay-state": VoiceOverlayState;
+  /** From the floating voice window, to the main window. */
+  "voice:overlay-action": "interrupt" | "end";
 }
 
 /**
@@ -1424,6 +1435,9 @@ const CHANNELS: ChannelRecord = {
   "voice:transcribe": "read",
   "voice:keepAwake": "read",
   "voice:requestMic": "read",
+  "voice:overlayState": "read",
+  "voice:overlayReady": "read",
+  "voice:overlayAction": "read",
 };
 
 export const IPC_CONTRACT_CHANNELS = Object.keys(CHANNELS) as IpcChannel[];

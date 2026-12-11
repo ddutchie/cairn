@@ -29,7 +29,12 @@ export class SentencePlayer {
   /** Set when Kokoro failed once this session, so we stop trying it. */
   private kokoroFailed = false;
 
-  constructor(private readonly settings: () => VoiceSettings, private readonly onLevel?: (playing: boolean) => void) {}
+  constructor(
+    private readonly settings: () => VoiceSettings,
+    private readonly onLevel?: (playing: boolean) => void,
+    /** A sentence has started to be heard. */
+    private readonly onSentence?: (text: string) => void,
+  ) {}
 
   get playing(): boolean {
     return this.current !== null || this.queue.length > 0;
@@ -114,7 +119,7 @@ export class SentencePlayer {
     try {
       const audio = this.useKokoro() || item.audio ? await (item.audio ?? this.synth(item)) : null;
       if (gen !== this.generation) return;
-      if (audio && audio.pcm.length > 0) await this.playPcm(audio, gen);
+      if (audio && audio.pcm.length > 0) await this.playPcm(audio, item.text, gen);
       else await this.speakSystem(item.text, gen);
     } catch (e) {
       console.warn("[cairn:voice] playback failed", e);
@@ -126,7 +131,7 @@ export class SentencePlayer {
     void this.next();
   }
 
-  private playPcm(audio: VoiceSpeakResult, gen: number): Promise<void> {
+  private playPcm(audio: VoiceSpeakResult, text: string, gen: number): Promise<void> {
     if (!this.ctx) this.ctx = new AudioContext();
     const ctx = this.ctx;
     const buffer = ctx.createBuffer(1, audio.pcm.length, audio.sampleRate);
@@ -150,6 +155,7 @@ export class SentencePlayer {
           }
           this.sounding = { audio, startedAt: ctx.currentTime };
           source.start();
+          this.onSentence?.(text);
         },
         // No audio device to play on: move on rather than wait for a sentence that never plays.
         () => resolve(),
@@ -166,6 +172,9 @@ export class SentencePlayer {
       }
       const u = new SpeechSynthesisUtterance(text);
       u.rate = this.settings().speed;
+      u.onstart = () => {
+        if (gen === this.generation) this.onSentence?.(text);
+      };
       u.onend = () => resolve();
       u.onerror = () => resolve();
       this.sounding = "system";
