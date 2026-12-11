@@ -1,6 +1,6 @@
 import { Button, Circle, HStack, Image, Spacer, Text, VStack } from "@expo/ui/swift-ui";
-import { background, buttonStyle, controlSize, font, foregroundStyle, frame, lineLimit, opacity, padding, shapes, tint } from "@expo/ui/swift-ui/modifiers";
-import { createLiveActivity, type LiveActivityEnvironment } from "expo-widgets";
+import { activityBackgroundTint, background, buttonStyle, controlSize, font, foregroundStyle, frame, lineLimit, opacity, padding, shapes, tint } from "@expo/ui/swift-ui/modifiers";
+import { createLiveActivity } from "expo-widgets";
 
 import type { VoiceActivityProps } from "@/voice/activity-content";
 
@@ -12,8 +12,10 @@ export const VOICE_ACTIVITY_NAME = "CairnVoice";
 export type VoiceActivityWidgetProps = VoiceActivityProps & {
   /** A still frame of the voice pill (see `waveFrame`). */
   wave: string;
-  light: { accent: string; danger: string; pill: string; dot: string };
-  dark: { accent: string; danger: string; pill: string; dot: string };
+  /** The phone's light or dark mode, for the Lock Screen card. */
+  appearance: "light" | "dark";
+  light: { accent: string; danger: string; card: string; text: string; pill: string; dot: string };
+  dark: { accent: string; danger: string; card: string; text: string; pill: string; dot: string };
   sizes: { status: number; detail: number; compact: number };
 };
 
@@ -22,20 +24,20 @@ export type VoiceActivityWidgetProps = VoiceActivityProps & {
  * doing, the current step of the task, and Mute and End. Self-contained (the
  * widget runtime is isolated), so the strings arrive ready-made as props.
  */
-function VoiceActivity(props: VoiceActivityWidgetProps, env: LiveActivityEnvironment) {
+function VoiceActivity(props: VoiceActivityWidgetProps) {
   "widget";
-  const colors = env.colorScheme === "dark" ? props.dark : props.light;
-  const accent = colors.accent;
+  // The Lock Screen card follows the phone; the Dynamic Island is always black.
+  const card = props.appearance === "light" ? props.light : props.dark;
+  const island = props.dark;
+  const accent = island.accent;
   const icon = props.ended ? "pause.circle" : props.muted ? "mic.slash.fill" : "waveform";
-  const dotColor = props.mood === "you" ? accent : colors.dot;
-  // The Dynamic Island is always black, whatever the phone's appearance.
-  const islandDotColor = props.mood === "you" ? props.dark.accent : props.dark.dot;
   // The dot-matrix pill: `size` is a dot, `gap` the space around it.
-  const wave = (color: string, behind: string, size: number, gap: number) => {
+  const wave = (colors: typeof card, size: number, gap: number) => {
+    const color = props.mood === "you" ? colors.accent : colors.dot;
     const columns: number[] = [];
     for (let c = 0; c < props.wave.length / 7; c++) columns.push(c);
     return (
-      <HStack spacing={gap} modifiers={[padding({ horizontal: 12, vertical: 6 }), background(behind, shapes.capsule())]}>
+      <HStack spacing={gap} modifiers={[padding({ horizontal: 12, vertical: 6 }), background(colors.pill, shapes.capsule())]}>
         {columns.map((c) => (
           <VStack key={c} spacing={gap}>
             {[0, 1, 2, 3, 4, 5, 6].map((r) => (
@@ -46,13 +48,13 @@ function VoiceActivity(props: VoiceActivityWidgetProps, env: LiveActivityEnviron
       </HStack>
     );
   };
-  const controls = props.ended ? null : (
+  const controls = (colors: typeof card) => props.ended ? null : (
     <HStack spacing={8}>
       <Button
         target="voice-mute"
         label={props.muted ? "Unmute" : "Mute"}
         systemImage={props.muted ? "mic.fill" : "mic.slash"}
-        modifiers={[buttonStyle("bordered"), controlSize("small"), tint(accent)]}
+        modifiers={[buttonStyle("bordered"), controlSize("small"), tint(colors.accent)]}
       />
       <Button target="voice-end" label="End" systemImage="xmark" modifiers={[buttonStyle("bordered"), controlSize("small"), tint(colors.danger)]} />
     </HStack>
@@ -69,17 +71,17 @@ function VoiceActivity(props: VoiceActivityWidgetProps, env: LiveActivityEnviron
   );
   return {
     banner: (
-      <VStack alignment="leading" spacing={8} modifiers={[padding({ all: 14 })]}>
+      <VStack alignment="leading" spacing={8} modifiers={[padding({ all: 14 }), foregroundStyle(card.text), activityBackgroundTint(card.card)]}>
         <HStack spacing={10}>
-          <Image systemName={icon} size={20} color={accent} />
+          <Image systemName={icon} size={20} color={card.accent} />
           <VStack alignment="leading" spacing={2}>
             {status}
             {detail}
           </VStack>
           <Spacer />
         </HStack>
-        {props.ended ? null : wave(dotColor, colors.pill, 4, 4)}
-        {controls}
+        {props.ended ? null : wave(card, 4, 4)}
+        {controls(card)}
       </VStack>
     ),
     compactLeading: <Image systemName={icon} size={14} color={accent} />,
@@ -94,8 +96,8 @@ function VoiceActivity(props: VoiceActivityWidgetProps, env: LiveActivityEnviron
     expandedBottom: (
       <VStack alignment="leading" spacing={8}>
         {detail}
-        {props.ended ? null : wave(islandDotColor, props.dark.pill, 3.5, 3.5)}
-        {controls}
+        {props.ended ? null : wave(island, 3.5, 3.5)}
+        {controls(island)}
       </VStack>
     ),
   };
