@@ -4,7 +4,9 @@
  * AgentChatPane — chat UI for Cairn native agent sessions.
  *
  * Rendered inside SessionPane when session.sessionType === "coding".
- * Subscribes to session:* IPC events and updates Zustand store.
+ * A view of the store: the session's transcript, todos, jobs and live state are
+ * written by the app-level subscriber in `coding-session-sync.ts`, so output keeps
+ * arriving while this pane is unmounted. The pane owns only its own UI state.
  * Multi-turn: each new message continues the same session's history.
  */
 
@@ -20,10 +22,9 @@ import { runtimeClient } from "@/lib/ipc/runtime";
 import { sessionClient } from "@/lib/ipc/session";
 import { hasElectron } from "@/lib/ipc/client";
 import type { PendingQuestion } from "@/lib/conversation/message";
-import { normalizeAgentSessionPayload } from "@/lib/conversation/session";
 import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
-import { cn, id } from "@/lib/utils";
+import { id } from "@/lib/utils";
 import { getCommandsForScope } from "@/lib/slash-commands";
 import { useRegistryCommands } from "@/hooks/useRegistryCommands";
 import { resolveMaxOutputTokens, supportsImageInput, normalizeContextLimit } from "../../../shared/models/model-catalog";
@@ -36,13 +37,11 @@ import { AgentJobsDock } from "./AgentJobsDock";
 import { AgentGoalChip } from "./AgentGoalChip";
 import type { GoalSummary } from "../../../shared/agent/session-projection";
 import { Tooltip } from "@/components/ui/tooltip";
-import { revealNote } from "@/lib/events";
-import { isBenignTurnEnd } from "../../../shared/agent/turn-end-reason";
 import { resolvePromptContext } from "@/lib/context-resolver";
 import { useChatMessageQueue, useQueueDrain, queuedFor, waitForSessionIdle } from "@/hooks/useChatMessageQueue";
 import { getModelInfo, prewarmModelCatalog, subscribeModelCatalog, getModelCatalogVersion, effectiveTemperatureForModel } from "@/lib/models-dev";
 import { hasPromptFired, markPromptFired } from "@/lib/agent-prompt-guard";
-import type { TerminalSession, TokenBreakdown, RegistryFetchResult } from "@/types";
+import type { TerminalSession, RegistryFetchResult } from "@/types";
 import { toConversationMessage, toConversationToolCall } from "@/lib/conversation/message";
 import { collectPendingApprovals, suppressInlineApprovals } from "@/lib/conversation/docked-approvals";
 import { ConversationToolCall } from "@/components/conversation/ConversationToolCall";
@@ -54,8 +53,12 @@ import { SubagentCatalogAction } from "@/components/conversation/SubagentCatalog
 import { AgentPermissionSelect } from "./AgentPermissionSelect";
 import type { SessionProjection } from "../../../shared/agent/session-projection";
 import { useSessionConversation } from "@/hooks/useSessionConversation";
-import { subagentToolDonePatch, toolResultPatch } from "./agent-tool-results";
+import { ensureCodingSessionSync } from "./coding-session-sync";
 import { IconButton } from "@/components/ui/icon-button";
+import { ConversationSurfaceContext } from "@/components/conversation/conversation-surface";
+import { openRef } from "@/store/open-ref";
+import { AGENT_COMPOSER_FOCUS_EVENT, focusEditor } from "./editor-registry";
+import { activeFilePath } from "@/lib/workbench-tabs";
 
 interface AgentChatPaneProps {
   session: TerminalSession;
@@ -73,26 +76,11 @@ interface AgentChatPaneProps {
 export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
   // Actions — stable Zustand references, never trigger re-renders
   const addAgentMessage             = useCairnStore((s) => s.addAgentMessage);
-  const appendAgentToken            = useCairnStore((s) => s.appendAgentToken);
-  const appendAgentThought          = useCairnStore((s) => s.appendAgentThought);
   const finaliseAgentMessage        = useCairnStore((s) => s.finaliseAgentMessage);
-  const addAgentToolCall             = useCairnStore((s) => s.addAgentToolCall);
   const clearAgentMessages          = useCairnStore((s) => s.clearAgentMessages);
-  const updateAgentUsage            = useCairnStore((s) => s.updateAgentUsage);
-  const updateAgentSubagentUsage    = useCairnStore((s) => s.updateAgentSubagentUsage);
-  const updateAgentToolCall         = useCairnStore((s) => s.updateAgentToolCall);
-  const updateAgentSubagentToolCall = useCairnStore((s) => s.updateAgentSubagentToolCall);
-  const addAgentSubagentToolCall    = useCairnStore((s) => s.addAgentSubagentToolCall);
-  const ensureAgentSubagent         = useCairnStore((s) => s.ensureAgentSubagent);
-  const endAgentSubagent            = useCairnStore((s) => s.endAgentSubagent);
-  const appendAgentSubagentToken    = useCairnStore((s) => s.appendAgentSubagentToken);
-  const appendAgentSubagentThought  = useCairnStore((s) => s.appendAgentSubagentThought);
-  const setAgentMode                = useCairnStore((s) => s.setAgentMode);
-  const _setAgentAutoApprove         = useCairnStore((s) => s.setAgentAutoApprove);
   const setAgentToolConfirmRequired = useCairnStore((s) => s.setAgentToolConfirmRequired);
-  const setSessionTodos          = useCairnStore((s) => s.setSessionTodos);
-  const setSessionJobs           = useCairnStore((s) => s.setSessionJobs);
-  const setView                  = useCairnStore((s) => s.setView);
+  const setSessionTodos             = useCairnStore((s) => s.setSessionTodos);
+  const setCodingLive               = useCairnStore((s) => s.setCodingLive);
 
   // Reactive state — only values that actually drive re-renders
   const { agentConfig, aiConfig, projects, activeWorkspaceId, mcpServers, customServices } = useCairnStore(useShallow((s) => ({
@@ -103,7 +91,6 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
     mcpServers:        s.mcpServers,
     customServices:    s.customServices,
   })));
-  const sessionPresentation = useCairnStore((s) => s.sessionPresentation);
   const sessionTodos = useCairnStore((s) => s.sessionTodos[session.sessionId]);
   const sessionJobs = useCairnStore((s) => s.sessionJobs[session.sessionId]);
   const customCommands = useCairnStore((s) => s.customCommands);
@@ -147,39 +134,30 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
   const project     = projects.find((p) => p.id === session.projectId);
 
   const [input, setInput]                         = useState("");
-  const [isLoading, setIsLoading]                 = useState(false);
+  // Live turn state (busy, retry back-off, compaction) is kept in the store by
+  // coding-session-sync, so it is right even for a turn that ran while this pane
+  // was unmounted.
+  const live = useCairnStore((s) => s.codingLive[session.sessionId]);
+  const isLoading = live?.running ?? false;
+  const retryInfo = live?.retry ?? null;
+  const isCompacting = live?.compacting ?? false;
+  const setIsLoading = useCallback((running: boolean) => setCodingLive(session.sessionId, { running }), [setCodingLive, session.sessionId]);
   // Live PRD note content — updated whenever the agent writes to the plan note
   const [planNoteContent, setPlanNoteContent]     = useState<string | null>(null);
-  // Retry state — shown in status bar when the loop is backing off after a transient error
-  const [retryInfo, setRetryInfo]                 = useState<{ attempt: number; maxRetries: number; delayMs: number } | null>(null);
-  // Compaction state — shown in status bar while an LLM summary call is in flight
-  const [isCompacting, setIsCompacting]           = useState(false);
   // Current same-session goal (engine goal domain) — snapshot on mount, live via
   // session:projection kind:"goal". Null = no current goal → chip hides.
   const [sessionGoal, setSessionGoal]             = useState<GoalSummary | null>(null);
   const [connectorEntries, setConnectorEntries]   = useState<RegistryFetchResult["manifest"] | null>(null);
 
-  // The shared controller owns canonical session:event folding and transport
-  // filtering. Coding persistence remains an adapter because it is transcript-
-  // oriented, unlike Chat's single assistant-message commit.
+  // The store writer is app-level (also safe to call here: it subscribes once).
+  useEffect(() => { ensureCodingSessionSync(); }, []);
+
+  // The shared controller is used here for question forms, abort and the
+  // prompt watch; it writes nothing to the store (coding-session-sync does).
   const sessionConversation = useSessionConversation({
     sessionId: session.sessionId,
     adapter: {
-      onTurnStart: () => { setIsLoading(true); finaliseAgentMessage(session.sessionId); },
-      onText: (delta) => appendAgentToken(session.sessionId, delta),
-      onReasoning: (delta) => appendAgentThought(session.sessionId, delta),
-      onUsage: (usage) => updateAgentUsage(session.sessionId, usage.promptTokens, usage.completionTokens, usage.reasoningTokens, usage.breakdown as TokenBreakdown | undefined, usage.cacheReadTokens, usage.cacheCreationTokens),
-      onToolCall: (call) => addAgentToolCall(session.sessionId, { callId: call.callId ?? `${call.name}:${Date.now()}`, name: call.name, label: call.name, ...(typeof call.view?.title === "string" && call.view.title ? { viewTitle: call.view.title } : {}), args: call.args, running: true, ok: true }),
-      onToolResult: (result) => {
-        if (!result.callId) return;
-        updateAgentToolCall(session.sessionId, result.callId, toolResultPatch(result));
-      },
-      onTurnEnd: (reason, _snapshot, detail) => {
-        finaliseAgentMessage(session.sessionId); setIsLoading(false); setRetryInfo(null); setIsCompacting(false); sessionConversation.setQuestions(null);
-        // `detail` carries the structured failure message; `reason` alone only
-        // ever said "(error)" and hid the actual cause.
-        if (reason && !isBenignTurnEnd(reason)) addAgentMessage(session.sessionId, { id: id(), role: "error", content: detail ?? `Agent turn ended abnormally (${reason})`, timestamp: new Date().toISOString() });
-      },
+      onTurnEnd: () => { sessionConversation.setQuestions(null); },
     },
   });
   const { pendingQuestions, pendingQuestionCallId, pendingQuestionNonce } = sessionConversation as typeof sessionConversation & { pendingQuestionNonce?: string };
@@ -245,6 +223,36 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
     if (isActive) textareaRef.current?.focus();
   }, [isActive]);
 
+  // ⌘L in the Agent view: focus this composer and add the editor selection to the draft.
+  useEffect(() => {
+    if (!isActive || session.role === "automation-dev") return;
+    const onFocus = (event: Event) => {
+      const context = (event as CustomEvent<{ context?: string }>).detail?.context;
+      if (context) setInput((current) => (current.trim() ? `${current.trimEnd()}\n\n${context}\n\n` : `${context}\n\n`));
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
+      });
+    };
+    window.addEventListener(AGENT_COMPOSER_FOCUS_EVENT, onFocus);
+    return () => window.removeEventListener(AGENT_COMPOSER_FOCUS_EVENT, onFocus);
+  }, [isActive, session.role]);
+
+  // Esc in an empty composer goes back to the open file (when the composer did nothing with it).
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el || session.role === "automation-dev") return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || el.value.trim()) return;
+      const st = useCairnStore.getState();
+      if (focusEditor(activeFilePath({ tabs: st.workbenchTabs, activeKey: st.activeWorkbenchKey }))) event.preventDefault();
+    };
+    el.addEventListener("keydown", onKey);
+    return () => el.removeEventListener("keydown", onKey);
+  }, [session.role]);
+
   // Restore the busy state when this pane (re)mounts. isLoading is local state,
   // so a session that kept working while its UI was unmounted (e.g. the
   // automation Develop modal closed mid-run) would otherwise come back showing
@@ -291,9 +299,8 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
       // Not running: anything still streaming is stale — the loop ended while
       // this pane was unmounted (session:done was missed). Finalise it so no
       // ghost bubble lingers, and show the idle input.
-      setIsLoading(false);
+      setCodingLive(session.sessionId, { running: false, retry: null });
       finaliseAgentMessage(session.sessionId);
-      setRetryInfo(null);
       sessionConversation.setQuestions(null);
       } catch {
         // Off-Electron (web/test-shim) — isRunning rejects with
@@ -306,7 +313,7 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
   // the hook result object is intentionally not a dependency because it is a
   // fresh view-model object on each render.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session.sessionId, finaliseAgentMessage, setAgentToolConfirmRequired]);
+  }, [session.sessionId, finaliseAgentMessage, setAgentToolConfirmRequired, setCodingLive, setIsLoading]);
 
   // Fire initialPrompt once when the session is loaded (set by SpawnAgentModal).
   // Uses a ref so we always call the current sendPrompt (not a stale closure).
@@ -344,50 +351,17 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
       }
     }).catch(() => undefined);
 
-    const attachedSubagents = new Set<string>();
+    // Pane-local projections only: everything that belongs in the store is
+    // written by coding-session-sync.
     const unsubProjection = sessionClient.onProjection((projection: SessionProjection) => {
       if (projection.sessionId !== sessionId) return;
       const e = projection.data as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
-      if (projection.kind === "subagent-trace" && e.parentSession === sessionId) {
-        // Create the inline block before any update touches it (the pane may
-        // also mount mid-run and miss the "start" trace).
-        if (e.trace === "status" && e.status === "start") { attachedSubagents.add(e.childId); ensureAgentSubagent(sessionId, e.childId); }
-        else if (e.trace !== "status" && !attachedSubagents.has(e.childId)) { attachedSubagents.add(e.childId); ensureAgentSubagent(sessionId, e.childId); }
-        if (e.trace === "token") appendAgentSubagentToken(sessionId, e.childId, e.delta);
-        else if (e.trace === "thought") appendAgentSubagentThought(sessionId, e.childId, e.delta);
-        else if (e.trace === "tool-call") addAgentSubagentToolCall(sessionId, e.childId, { callId: e.callId ?? `${e.tool}:${Date.now()}`, name: e.tool, label: e.label, args: e.args, running: true, ok: true });
-        else if (e.trace === "tool-done") updateAgentSubagentToolCall(sessionId, e.childId, e.callId ?? `${e.tool}:unknown`, subagentToolDonePatch({ tool: e.tool, ok: e.ok, output: e.output, error: e.error, cairnRef: e.cairnRef }));
-        else if (e.trace === "usage") updateAgentSubagentUsage(sessionId, e.childId, e.promptTokens, e.completionTokens, e.reasoningTokens ?? 0, e.breakdown as TokenBreakdown | undefined, e.cacheReadTokens, e.cacheCreationTokens);
-        else if (e.trace === "status" && e.status === "done") { attachedSubagents.delete(e.childId); endAgentSubagent(sessionId, e.childId, e.error ? `Subagent ended: ${e.error}` : undefined); }
-        else if (e.trace === "status" && e.status === "start") addAgentSubagentToolCall(sessionId, e.childId, { callId: `${e.childId}:start`, name: "subagent", label: e.role ?? "subagent", running: false, ok: true });
-        return;
-      }
-      if (projection.kind === "plan-note") { if (e.planContent) setPlanNoteContent(e.planContent); setAgentMode(sessionId, "plan", e.noteId); }
-      else if (projection.kind === "mode-change") setAgentMode(sessionId, e.mode, e.planNoteId);
-      else if (projection.kind === "approval") setAgentToolConfirmRequired(sessionId, e.callId, e.status === "required", e.nonce, e.reason);
+      if (projection.kind === "plan-note") { if (e.planContent) setPlanNoteContent(e.planContent); }
       else if (projection.kind === "note-updated") {
         const planId = useCairnStore.getState().terminalSessions.find((t) => t.sessionId === sessionId)?.planNoteId;
         if (planId && e.noteId === planId) setPlanNoteContent(e.content);
-      } else if (projection.kind === "todos") setSessionTodos(sessionId, e.todos as never);
-      else if (projection.kind === "jobs") {
-        // Bridge emits the owner's full visible set (owned + unowned); the
-        // dock filters to this session's jobs plus unowned ones.
-        const jobs = (e.jobs ?? []) as { ownerSession?: string }[];
-        setSessionJobs(sessionId, jobs.filter((j) => j.ownerSession == null || j.ownerSession === sessionId) as never);
       }
       else if (projection.kind === "goal") { liveUpdate = true; setSessionGoal((e.goal ?? null) as GoalSummary | null); }
-      else if (projection.kind === "retry") { setRetryInfo({ attempt: e.attempt, maxRetries: e.maxRetries, delayMs: e.delayMs }); setTimeout(() => setRetryInfo(null), e.delayMs + 500); }
-      else if (projection.kind === "compact") { setIsCompacting(e.status === "start"); if (e.status === "end" && e.auto) addAgentMessage(sessionId, { id: id(), role: "system" as const, content: "----- Session Compacted -----", timestamp: new Date().toISOString() }); }
-      else if (projection.kind === "compact-result") {
-        void (async () => {
-          try {
-            const result = await sessionClient.getSessionMessages(sessionId);
-            const messages = normalizeAgentSessionPayload(result).messages;
-            if (messages.length) useCairnStore.setState((s) => ({ terminalSessions: s.terminalSessions.map((t) => t.sessionId === sessionId ? { ...t, messages } : t) }));
-          } catch (err) { console.warn("[AgentChatPane] compact reload failed", err); }
-          addAgentMessage(sessionId, { id: id(), role: "system" as const, content: e.messageCount > 0 ? `Context compacted — session history summarised into ${e.messageCount} messages.` : "Nothing to compact — session history is too short.", timestamp: new Date().toISOString() });
-        })();
-      }
     });
 
     return () => {
@@ -479,6 +453,9 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
     setInput("");
     sessionConversation.startPrompt(() => undefined);
     sessionConversation.setQuestions(null);
+    // Busy from the moment of sending: turn/start only arrives once the tools
+    // are loaded, and a prompt typed in between must queue, not race this one.
+    setIsLoading(true);
 
     // Add user message to store (attachments rendered as thumbnails in transcript)
     addAgentMessage(session.sessionId, {
@@ -563,8 +540,12 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
           apiMode: (aiConfig.savedProviders?.find((p) => p.id === agentConfig.activeProviderId)?.apiMode) ?? "completions",
        },
     };
-    void sessionClient.prompt(promptPayload).catch(() => {});
-  }, [isLoading, session, agentConfig, aiConfig, activeWorkspaceId, addAgentMessage, setInput, enqueue, registryCommands, sessionConversation]);
+    void sessionClient.prompt(promptPayload).catch(() => {
+      // Refused before any turn ran: nothing will end it, so drop the busy state.
+      setIsLoading(false);
+      finaliseAgentMessage(session.sessionId);
+    });
+  }, [isLoading, session, agentConfig, aiConfig, activeWorkspaceId, addAgentMessage, setInput, enqueue, registryCommands, sessionConversation, setIsLoading, finaliseAgentMessage]);
 
   // Keep ref current so the initialPrompt effect always calls the latest version.
   // useLayoutEffect runs synchronously after render, keeping the ref up-to-date
@@ -665,7 +646,10 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
   // applies the mode exit at the next step boundary.
 
 
+  // Links in a coding session open beside it in the Agent view. The automation
+  // Develop modal is not the Agent view, so its links keep chat's behaviour.
   return (
+    <ConversationSurfaceContext.Provider value={session.role === "automation-dev" ? "chat" : "agent"}>
     <ConversationPane
       className="h-full bg-[var(--surface)]"
       sessionId={session.sessionId}
@@ -682,7 +666,6 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
       usage={session.lastUsage}
       contextLimit={normalizeContextLimit(agentConfig.contextLimit)}
       connectors={connectorMap}
-      centered={sessionPresentation === "center"}
       title={session.taskTitle !== "Ad-hoc session" ? session.taskTitle : project?.name ?? "Cairn Agent"}
       emptyState={(
         <ConversationEmptyState
@@ -699,12 +682,12 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
         <>
           <SubagentCatalogAction parentSessionId={session.sessionId} />
           {session.mode === "plan" && <span className="flex items-center gap-1 text-2xs font-semibold px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--warning,#f59e0b)_15%,transparent)] text-[var(--warning,#f59e0b)]"><MapIcon size={9} /> PLAN</span>}
-          {session.planNoteId && <Tooltip content="Open plan note" side="left"><button onClick={() => revealNote(setView, session.planNoteId!)} className="flex items-center gap-1 text-2xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] px-1.5 py-0.5 rounded-full border border-[var(--border)] hover:bg-[var(--surface-2)] transition-colors"><FileText size={9} /> PRD</button></Tooltip>}
+          {session.planNoteId && <Tooltip content="Open plan note" side="left"><button onClick={() => openRef({ type: "note", id: session.planNoteId! }, session.role === "automation-dev" ? "chat" : "agent")} className="flex items-center gap-1 text-2xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] px-1.5 py-0.5 rounded-full border border-[var(--border)] hover:bg-[var(--surface-2)] transition-colors"><FileText size={9} /> PRD</button></Tooltip>}
           <IconButton label="Clear conversation" tooltipSide="left" onClick={handleClear} className="size-auto p-1 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]"><Trash2 size={12} /></IconButton>
         </>
       )}
       composerBefore={(
-        <div className={cn("flex-shrink-0", sessionPresentation === "center" && "max-w-3xl mx-auto w-full")}>
+        <div className="flex-shrink-0">
           {pendingApprovals.length > 0 && (
             <div className="max-h-[50vh] overflow-y-auto px-3 pt-2 space-y-2">
               {pendingApprovals.map(({ call, subagentId }) => (
@@ -727,7 +710,6 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
         </div>
       )}
       composerProps={{
-        centered: sessionPresentation === "center",
         queueWhileBusy: isLoading,
         queuedCount: queued.length,
         commands: agentCommands,
@@ -743,5 +725,6 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
         statusText: retryInfo ? `Transient error — retrying (${retryInfo.attempt}/${retryInfo.maxRetries}) in ${Math.round(retryInfo.delayMs / 1000)}s…` : pendingQuestions ? "Waiting for your answers…" : pendingApprovals.length > 0 ? "Waiting for your approval…" : isCompacting ? "Compacting context…" : isLoading ? "Working… click ◼ to stop" : "Shift+Enter for new line · Enter to send",
       }}
     />
+    </ConversationSurfaceContext.Provider>
   );
 }

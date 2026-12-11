@@ -10,6 +10,8 @@ export interface SessionSummary {
   status?: "running" | "exited";
   mode?: "plan" | "execute";
   messageCount?: number;
+  /** A coding session's own worktree branch, when it has one. */
+  worktreeBranch?: string | null;
 }
 
 interface SessionRegistryInput {
@@ -64,6 +66,7 @@ export function buildSessionRegistry({
       updatedAt: session.updatedAt,
       status: session.status,
       mode: session.mode,
+      worktreeBranch: session.worktree?.branch ?? null,
     }));
   const terminals: SessionSummary[] = terminalSessions
     .filter((session) => session.sessionType === "pty" && sameProject(session.projectId, normalizedProjectId))

@@ -1,6 +1,7 @@
 /** Agent messages, coding sessions and user writing style. */
 
 import type { TokenBreakdown, MessageStats } from "./chat";
+import type { SessionWorktreeInfo } from "../../shared/agent/session-wire";
 
 // ── Agent message + session types ────────────────────────────────────────────
 // Moved here from store/slices/terminal-sessions.ts (P5-1 of the cleanup plan)
@@ -117,6 +118,10 @@ export interface CodingSessionSummary {
   status: "running" | "exited";
   spawnedAt: string;
   updatedAt: string;
+  /** The session this one was forked from (`chat-<threadId>` or a coding session id). */
+  forkedFrom?: string | null;
+  /** Set when the session runs in its own git worktree. */
+  worktree?: SessionWorktreeInfo | null;
 }
 
 // ── User writing style ──────────────────────

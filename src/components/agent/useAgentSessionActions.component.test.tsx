@@ -17,7 +17,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   useCairnStore.setState({
     terminalSessions: [],
-    activeSessionId: null,
+    activeAgentTab: null,
     activeCodingSessionId: null,
     sessionTodos: {},
   });

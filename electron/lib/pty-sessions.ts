@@ -25,6 +25,7 @@ import { createRequire } from "node:module";
 import type { Database } from "better-sqlite3";
 import type * as nodePty from "node-pty";
 import { newId } from "../db/utils";
+import { allowedCodeRoots } from "../db/sessions-queries";
 import { sandboxUnavailable, wrapSandboxed } from "../agent/index";
 import type { ModelPtyEvent, ModelTerminal } from "../../shared/types/coding-agent";
 
@@ -232,9 +233,8 @@ export async function assertWithinCodeDirectory(
     // `path.relative` handles both separators and drive letters.
     return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
   };
-  const codeDirs = db
-    .prepare("SELECT code_directory FROM projects WHERE code_directory IS NOT NULL")
-    .all() as { code_directory: string }[];
+  // Project code directories and session worktrees.
+  const codeDirs = allowedCodeRoots(db).map((code_directory) => ({ code_directory }));
   const checkAllowed = await Promise.all(
     codeDirs.map(async ({ code_directory }) => {
       try {

@@ -23,6 +23,7 @@ import { useCopyToClipboard } from "@/hooks/useCopyToClipboard";
 import { FileDiff } from "./DiffFile";
 import type { ViewMode } from "./DiffFile";
 import { IconButton } from "@/components/ui/icon-button";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -45,9 +46,34 @@ const MODE_LABELS: { mode: ViewMode; label: string }[] = [
 
 interface DiffViewerProps {
   cwd: string;
+  /** Scroll to (and expand) this file when it is in the diff. Absolute or relative to `cwd`. */
+  focusPath?: { path: string; at: number } | null;
+  /**
+   * The files the shown agent session wrote. When given, the diff starts on just those
+   * ("This session"), with "All changes" a click away: parallel sessions share one working tree.
+   */
+  sessionPaths?: readonly string[] | null;
 }
 
-export function DiffViewer({ cwd }: DiffViewerProps) {
+type DiffScope = "session" | "all";
+
+/**
+ * Whether a diff file key (repo-relative) names `path` (absolute, or relative to the repo).
+ * With `cwd` (the folder the diff was read in), an absolute path must lie in a repository that
+ * holds `cwd`: `/repo/a.ts` names the key `a.ts` for a diff of `/repo`, `/repo/src/a.ts` doesn't.
+ */
+export function diffKeyMatchesPath(key: string, path: string, cwd?: string): boolean {
+  const clean = path.replace(/\\/g, "/");
+  if (clean === key) return true;
+  if (!clean.endsWith(`/${key}`)) return false;
+  // A relative path can't say which repository it is in.
+  if (!cwd || !(clean.startsWith("/") || /^[A-Za-z]:\//.test(clean))) return true;
+  const root = clean.slice(0, -(key.length + 1));
+  const dir = cwd.replace(/\\/g, "/").replace(/\/+$/, "");
+  return dir === root || dir.startsWith(`${root}/`);
+}
+
+export function DiffViewer({ cwd, focusPath, sessionPaths }: DiffViewerProps) {
   const palette = usePalette();
 
   const [diffText, setDiffText] = useState("");
@@ -87,10 +113,17 @@ export function DiffViewer({ cwd }: DiffViewerProps) {
     return () => { isMounted.current = false; clearInterval(id); };
   }, [fetchDiff]);
 
-  const files = useMemo(() => {
+  const allFiles = useMemo(() => {
     if (!deferredDiffText) return [];
     try { return parseDiff(deferredDiffText); } catch { return []; }
   }, [deferredDiffText]);
+
+  const [scope, setScope] = useState<DiffScope>("session");
+  const scoped = !!sessionPaths && scope === "session";
+  const files = useMemo(() => {
+    if (!scoped) return allFiles;
+    return allFiles.filter((f, i) => sessionPaths!.some((p) => diffKeyMatchesPath(diffFileKey(f, i), p, cwd)));
+  }, [allFiles, scoped, sessionPaths, cwd]);
 
   const toggleCollapse = useCallback((key: string) => {
     setCollapsed((prev) => {
@@ -106,6 +139,27 @@ export function DiffViewer({ cwd }: DiffViewerProps) {
 
   const expandAll = useCallback(() => setCollapsed(new Set()), []);
 
+  // "View diff" on a tool call: bring that file into view, expanded.
+  const listRef = useRef<HTMLDivElement>(null);
+  const focusAt = focusPath?.at;
+  const focusTarget = focusPath?.path;
+  useEffect(() => {
+    if (!focusTarget) return;
+    // A file outside the session's own changes shows under "All changes".
+    if (scoped && !files.some((f, i) => diffKeyMatchesPath(diffFileKey(f, i), focusTarget))
+      && allFiles.some((f, i) => diffKeyMatchesPath(diffFileKey(f, i), focusTarget))) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setScope("all");
+      return;
+    }
+    const index = files.findIndex((f, i) => diffKeyMatchesPath(diffFileKey(f, i), focusTarget));
+    if (index === -1) return;
+    const key = diffFileKey(files[index], index);
+    setCollapsed((prev) => { if (!prev.has(key)) return prev; const next = new Set(prev); next.delete(key); return next; });
+    const el = Array.from(listRef.current?.querySelectorAll<HTMLElement>("[data-diff-file]") ?? []).find((node) => node.dataset.diffFile === key);
+    el?.scrollIntoView({ block: "start" });
+  }, [focusAt, focusTarget, files, allFiles, scoped]);
+
   const handleCopy = useCallback(() => {
     copy(diffText);
   }, [diffText, copy]);
@@ -116,9 +170,19 @@ export function DiffViewer({ cwd }: DiffViewerProps) {
       <FolderGit2 size={13} className="text-[var(--text-tertiary)] flex-shrink-0" />
       <span className="text-xs text-[var(--text-tertiary)] flex-1 truncate" title={cwd}>
         {files.length > 0
-          ? `${files.length} file${files.length !== 1 ? "s" : ""} changed`
+          ? `${files.length} file${files.length !== 1 ? "s" : ""} changed${scoped && allFiles.length > files.length ? ` (${allFiles.length} in all)` : ""}`
           : "Working tree diff"}
       </span>
+
+      {sessionPaths && (
+        <SegmentedControl<DiffScope>
+          ariaLabel="Diff scope"
+          size="sm"
+          value={scope}
+          onChange={setScope}
+          options={[{ value: "session", label: "This session" }, { value: "all", label: "All changes" }]}
+        />
+      )}
 
       {/* View mode toggle */}
       {files.length > 0 && (
@@ -203,7 +267,7 @@ export function DiffViewer({ cwd }: DiffViewerProps) {
         {toolbar}
         <div className="flex items-center justify-center flex-1 p-8">
           <p className="text-xs text-[var(--text-tertiary)] text-center">
-            {loading ? "Loading…" : "No uncommitted changes"}
+            {loading ? "Loading…" : scoped && allFiles.length > 0 ? "This session has no uncommitted changes" : "No uncommitted changes"}
           </p>
         </div>
       </div>
@@ -213,19 +277,20 @@ export function DiffViewer({ cwd }: DiffViewerProps) {
   return (
     <div className="flex flex-col h-full overflow-hidden">
       {toolbar}
-      <div className="flex-1 overflow-y-auto">
+      <div ref={listRef} className="flex-1 overflow-y-auto">
         {files.map((file, fi) => {
           const fileKey = diffFileKey(file, fi);
           return (
-            <FileDiff
-              key={fileKey}
-              file={file}
-              fileKey={fileKey}
-              collapsed={collapsed.has(fileKey)}
-              onToggle={toggleCollapse}
-              mode={mode}
-              palette={palette}
-            />
+            <div key={fileKey} data-diff-file={fileKey}>
+              <FileDiff
+                file={file}
+                fileKey={fileKey}
+                collapsed={collapsed.has(fileKey)}
+                onToggle={toggleCollapse}
+                mode={mode}
+                palette={palette}
+              />
+            </div>
           );
         })}
       </div>

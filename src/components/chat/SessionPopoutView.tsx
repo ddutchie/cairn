@@ -19,7 +19,11 @@ import { chatClient } from "@/lib/ipc/chat";
 import { useListboxNavigation, sanitizeAriaId } from "@/hooks/useListboxNavigation";
 import { IconButton } from "@/components/ui/icon-button";
 
-type Props = ChatPopoutPayload & { onPopIn: () => void };
+type Props = ChatPopoutPayload & {
+  onPopIn: () => void;
+  /** Tells the page which session is on screen, so a pop-in hands back that one. */
+  onSelectionChange?: (sessionId: string) => void;
+};
 
 /** The session the popout is currently bound to. Starts from the handoff and
  *  changes as the user picks another project/session in the left panel. */
@@ -45,7 +49,7 @@ function toSelection(session: SessionSummary, workspaceId: string | null): Popou
   };
 }
 
-export function SessionPopoutView({ sessionId, activeProjectId, profile, workspaceId, cwd, onPopIn }: Props) {
+export function SessionPopoutView({ sessionId, activeProjectId, profile, workspaceId, cwd, onPopIn, onSelectionChange }: Props) {
   const { projects, workspaces, chatThreads, chatMessages, codingSessionHistory, terminalSessions, fetchCodingSessionHistoryForProjects, loadChatFromDb, deleteThread, deleteCodingSessionFromHistory } = useCairnStore(useShallow((s) => ({
     projects: s.projects,
     workspaces: s.workspaces,
@@ -69,6 +73,10 @@ export function SessionPopoutView({ sessionId, activeProjectId, profile, workspa
   useEffect(() => {
     queueMicrotask(() => setSelection({ sessionId, profile, activeProjectId, workspaceId, cwd }));
   }, [sessionId, profile, activeProjectId, workspaceId, cwd]);
+
+  useEffect(() => {
+    onSelectionChange?.(selection.sessionId);
+  }, [selection.sessionId, onSelectionChange]);
 
   // The popout hydrates via the refresh path, which skips chat-thread loading
   // (that only runs on a cold hydrate). Load this workspace's chat threads so

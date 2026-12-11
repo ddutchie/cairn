@@ -28,7 +28,7 @@ export const chatApi = {
     /** Listener on the main window: received when pop-in completes with final state. */
     onChatPoppedIn: (cb: (payload: IpcEvents["chat:poppedIn"]) => void) => onIpcEvent("chat:poppedIn", cb),
     /** Listener on the main window: pop-out closed unexpectedly (e.g. Cmd+W). */
-    onChatPoppedOutClosed: (cb: () => void) => onIpcEvent("chat:poppedOutClosed", () => cb()),
+    onChatPoppedOutClosed: (cb: (payload: IpcEvents["chat:poppedOutClosed"]) => void) => onIpcEvent("chat:poppedOutClosed", cb),
     /** Listener on the pop-out page: received when main window requests pop-in. */
     onChatRequestPopIn: (cb: () => void) => onIpcEvent("chat:requestPopIn", () => cb()),
     /** Listener on the pop-out page: received when main window pushes an updated session (C2 race fix). */

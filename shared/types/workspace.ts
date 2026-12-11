@@ -80,6 +80,8 @@ export interface ProjectSettings {
   defaultBranch?: string;
   autoStageOnCommit?: boolean;
   useRepoPrTemplate?: boolean;
+  /** Each new agent session gets its own git worktree (a branch in a folder of its own). */
+  sessionWorktrees?: boolean;
 }
 
 export interface Project {

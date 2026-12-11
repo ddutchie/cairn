@@ -16,6 +16,7 @@ import { useShallow } from "zustand/react/shallow";
 import { cn } from "@/lib/utils";
 import { isView } from "@/lib/views";
 import { SyncStatusIndicator } from "../sync-status-indicator";
+import { NeedsYouIndicator } from "@/components/agent/NeedsYouIndicator";
 import { QuickSettings } from "../QuickSettings";
 import { Tooltip } from "@/components/ui/tooltip";
 import { platformName } from "@/lib/ipc/platform";
@@ -164,6 +165,9 @@ export function UnifiedRail() {
             </Button>
           </Tooltip>
         )}
+
+        {/* A coding session waiting on an approval or an answer, on every view. */}
+        <NeedsYouIndicator />
 
         <QuickSettings />
 

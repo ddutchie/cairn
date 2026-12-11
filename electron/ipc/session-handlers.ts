@@ -17,6 +17,8 @@ import { assertSafeId } from "./path-safety";
 import type { ReplayMessage, ReplaySubagent } from "../../shared/agent/session-wire";
 import { destroyEngineSession, engineOwns, getEngineHost, readEnginePermissions, setEnginePermission } from "./engine-bridge";
 import { getCachedConfig } from "../lib/config-cache";
+import { removeSessionWorktree } from "../lib/session-worktree";
+import { errMsg } from "../host-shared/errors";
 import type { ApprovalMode } from "../../shared/agent/approval-mode";
 import type { AgentSessionMessage } from "../../shared/agent/session-wire";
 
@@ -48,6 +50,26 @@ export function registerSessionHandlers(ctx: DbContext): void {
     assertSafeId(id, "sessionId");
     await destroyEngineSession(ctx, id);
     q.saveSessionTodos(ctx.db, id, []);
+    // Its worktree folder goes too; the branch stays, with any unfinished work committed to it.
+    // A fork still working in the folder keeps it: the row passes to the fork. (A fork's own
+    // delete leaves its parent's worktree alone: it has no row.)
+    const worktree = q.getSessionWorktree(ctx.db, id);
+    if (worktree) {
+      const heir = q.sessionsInWorktree(ctx.db, worktree.path).find((s) => s.id !== id);
+      if (heir) {
+        q.reassignSessionWorktree(ctx.db, id, heir.id);
+      } else {
+        const title = q.getCodingSessionById(ctx.db, id)?.taskTitle ?? "";
+        try {
+          await removeSessionWorktree(worktree, { discard: false, title });
+        } catch (err) {
+          // Don't let a git failure (a commit hook, signing, a lock) make the session undeletable.
+          // The folder stays on disk with its work; `git worktree list` in the repository shows it.
+          console.warn(`[session:delete] kept worktree ${worktree.path}: ${errMsg(err)}`);
+        }
+        q.deleteSessionWorktree(ctx.db, id);
+      }
+    }
     q.deleteCodingSession(ctx.db, id);
   }));
   // Fork: the new session starts as a copy of another one's conversation. Chat → chat, chat → coding

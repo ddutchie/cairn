@@ -146,3 +146,42 @@ describe("tool card call estimate", () => {
     expect(screen.getByTestId("tool-token-estimate").textContent).toContain("2K for the call");
   });
 });
+
+describe("file and diff links by surface", () => {
+  it("opens the file in the Agent view's editor when shown in a coding session", async () => {
+    const { useCairnStore } = await import("@/store");
+    const { ConversationSurfaceContext } = await import("./conversation-surface");
+    useCairnStore.setState({ workbenchTabs: [], activeWorkbenchKey: null, agentWorkbenchTab: "git", sessionPresentation: "drawer", activeContextPanel: null });
+    render(<TooltipProvider><ConversationSurfaceContext.Provider value="agent">
+      <ConversationToolCall sessionId="s1" toolCall={call({ name: "read", args: { path: "/repo/src/a.ts" }, output: "x" })} />
+    </ConversationSurfaceContext.Provider></TooltipProvider>);
+    fireEvent.click(screen.getByText("Open file"));
+    const s = useCairnStore.getState();
+    expect(s.workbenchTabs).toEqual([{ key: "file:/repo/src/a.ts", item: { kind: "file", path: "/repo/src/a.ts" }, preview: true }]);
+    expect(s.activeWorkbenchKey).toBe("file:/repo/src/a.ts");
+    expect(s.agentWorkbenchTab).toBe("editor");
+    expect(s.sessionPresentation).toBe("drawer");
+    expect(s.activeContextPanel).toBeNull();
+  });
+
+  it("opens the Diff tab on that file from a coding session", async () => {
+    const { useCairnStore } = await import("@/store");
+    const { ConversationSurfaceContext } = await import("./conversation-surface");
+    useCairnStore.setState({ agentWorkbenchTab: "editor", agentDiffFocus: null });
+    render(<TooltipProvider><ConversationSurfaceContext.Provider value="agent">
+      <ConversationToolCall sessionId="s1" toolCall={call({ name: "edit", args: { path: "/repo/src/b.ts" }, output: "ok" })} />
+    </ConversationSurfaceContext.Provider></TooltipProvider>);
+    fireEvent.click(screen.getByText("View diff"));
+    expect(useCairnStore.getState().agentWorkbenchTab).toBe("diff");
+    expect(useCairnStore.getState().agentDiffFocus?.path).toBe("/repo/src/b.ts");
+  });
+
+  it("keeps chat's behaviour (preview pane, centred) outside the Agent view", async () => {
+    const { useCairnStore } = await import("@/store");
+    useCairnStore.setState({ sessionPresentation: "drawer", activeContextPanel: null });
+    render(<TooltipProvider><ConversationToolCall sessionId="s1" toolCall={call({ name: "read", args: { path: "/repo/src/c.ts" }, output: "x" })} /></TooltipProvider>);
+    fireEvent.click(screen.getByText("Open file"));
+    expect(useCairnStore.getState().activeContextPanel).toEqual({ type: "file", path: "/repo/src/c.ts" });
+    expect(useCairnStore.getState().sessionPresentation).toBe("center");
+  });
+});

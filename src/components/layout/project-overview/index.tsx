@@ -50,7 +50,6 @@ export function ProjectOverview() {
   const {
     activeProjectId,
     activeWorkspaceId,
-    activeSessionId,
     activeChatThreadId,
     projects,
     openSession,
@@ -66,7 +65,6 @@ export function ProjectOverview() {
     useShallow((s) => ({
       activeProjectId: s.activeProjectId,
       activeWorkspaceId: s.activeWorkspaceId,
-      activeSessionId: s.activeSessionId,
       activeChatThreadId: s.activeChatThreadId,
       projects: s.projects,
       openSession: s.openSession,
@@ -129,7 +127,7 @@ export function ProjectOverview() {
     if (!text) return;
     setChatInput("");
     if (sessionKind === "coding" && project?.codeDirectory) {
-      void handleNewAgentSession("center", text);
+      void handleNewAgentSession(text);
       return;
     }
     setView("chat");
@@ -735,13 +733,13 @@ export function ProjectOverview() {
               collapsedView={<span className="text-xs text-[var(--text-secondary)]">Resume where you left</span>}
             >
               <div>
-                <SessionBrowser variant="preview" limit={4} activeSessionId={activeSessionId} />
+                <SessionBrowser variant="preview" limit={4} />
                 <div className="grid grid-cols-2 gap-2 mt-3">
                   <Button variant="default" size="sm" className="w-full" onClick={() => setView("chat")}>
                     New chat
                   </Button>
                   <Button variant="accent" size="sm" className="w-full" onClick={() => {
-                    if (project.codeDirectory) void handleNewAgentSession("center", "");
+                    if (project.codeDirectory) void handleNewAgentSession();
                     else setView("chat");
                   }}>
                     New coding agent

@@ -3,7 +3,6 @@
 import { MIN_CHAT_PANEL_WIDTH, MIN_MAIN_CONTENT_WIDTH } from "@/store/slices/ui-layout";
 import React, { useEffect, useState, useRef } from "react";
 import { useCairnStore } from "@/store";
-import { normalizeAgentSessionPayload } from "@/lib/conversation/session";
 import { sessionClient } from "@/lib/ipc/session";
 import { noteFilesClient } from "@/lib/ipc/notes";
 import { changesClient } from "@/lib/ipc/workspace";
@@ -46,7 +45,12 @@ import { NEW_FEATURES_REGISTRY } from "@/lib/new-features-registry";
 import { completeOnboarding } from "@/lib/complete-onboarding";
 import { clearOnboardingInProgress, isOnboardingInProgress, readPendingImport } from "@/lib/onboarding-progress";
 import { QuickCapture } from "@/components/layout/QuickCapture";
-import { visibleNumberedViews } from "@/components/layout/sidebar-utils";
+import { isMacPlatform, visibleNumberedViews } from "@/components/layout/sidebar-utils";
+import { isGlobalShortcutCandidate } from "@/lib/global-shortcuts";
+import { activeFilePath } from "@/lib/workbench-tabs";
+import { editorSelection, requestAgentComposer, selectionAsContext } from "@/components/agent/editor-registry";
+import { ensureCodingSessionSync } from "@/components/agent/coding-session-sync";
+import { restoreCodingForProject } from "@/store/coding-sessions";
 import { persist, reportIpcError } from "@/lib/ipc/client";
 import { appClient } from "@/lib/ipc/app";
 import { hasElectron } from "@/lib/ipc/client";
@@ -116,6 +120,17 @@ export default function Home() {
   const onboardingStateRef = useRef<"workspace" | "create" | "dev" | "resume" | false | null>(null);
   // Keep ref in sync whenever state changes
   useEffect(() => { onboardingStateRef.current = onboardingState; }, [onboardingState]);
+
+  // Coding-session output is written to the store by one app-level subscriber,
+  // so it keeps arriving while the session's pane is not mounted.
+  useEffect(() => { ensureCodingSessionSync(); }, []);
+
+  // Each project shows its own coding session: the one it last showed, else its
+  // newest. Runs at startup (once projects load) and on every project switch.
+  const activeProjectHasCode = useCairnStore((s) => !!s.projects.find((p) => p.id === s.activeProjectId)?.codeDirectory);
+  useEffect(() => {
+    if (activeProjectHasCode) void restoreCodingForProject(activeProjectId);
+  }, [activeProjectId, activeProjectHasCode]);
 
   // Expose the chat panel width as a :root CSS variable so the fixed chat panel
   // and the centered content margin share one live source. The drag writes the
@@ -228,48 +243,8 @@ export default function Home() {
           setOnboardingState(ws.length === 0 ? "create" : isOnboardingInProgress() ? "resume" : false);
         }
 
-        // Restore the last coding session for the active project
-        const state = useCairnStore.getState();
-        const projId = state.activeProjectId;
-        if (projId && hasElectron()) {
-          try {
-            await state.fetchCodingSessionHistory(projId);
-            const history = useCairnStore.getState().codingSessionHistory;
-            if (history.length > 0) {
-              const latest = history[0];
-              // Normalize engine replay into the coding store's live transcript shape.
-              const sessRes = await sessionClient.getSessionMessages(latest.id);
-              const payload = normalizeAgentSessionPayload(sessRes);
-              const lastUsage = payload.usage as import("@/store/slices/terminal-sessions").TerminalSession["lastUsage"];
-              if (payload.todos && payload.todos.length > 0) {
-                state.setSessionTodos(latest.id, payload.todos.map((t) => ({ content: t.title, status: t.status, priority: "medium" as const })));
-              }
-              state.addTerminalSession({
-                sessionId:   latest.id,
-                taskId:      latest.taskId ?? latest.id,
-                taskTitle:   latest.taskTitle,
-                agentId:     "cairn-agent",
-                agentName:   "Cairn Agent",
-                projectId:   latest.projectId,
-                cwd:         latest.cwd,
-                status:      latest.status,
-                exitCode:    null,
-                spawnedAt:   latest.spawnedAt,
-                 sessionType: "coding",
-                 messages: payload.messages,
-                mode:        latest.mode,
-                planNoteId:  latest.planNoteId ?? undefined,
-                planContent: latest.planContent ?? undefined,
-                lastUsage,
-              });
-                    state.setActiveCodingSession(latest.id);
-              // Restore LLM context in main process
-              void sessionClient.restoreContext(latest.id).catch(() => {});
-            }
-          } catch (e) {
-            console.error("[startup] failed to restore coding session", e);
-          }
-        }
+        // The coding session for the active project is restored by the
+        // activeProjectId effect below (restoreCodingForProject).
       });
 
       // Track AI note writes (in-app chat executor + standalone MCP server) so
@@ -334,9 +309,12 @@ export default function Home() {
 
   // Global keyboard shortcuts
   useEffect(() => {
+    const isMac = isMacPlatform();
     function handleKeyDown(e: KeyboardEvent) {
-      const { key, metaKey, ctrlKey } = e;
-      const mod = metaKey || ctrlKey;
+      const { key } = e;
+      // ⌘ on macOS, Ctrl elsewhere; skips keys a focused control already handled
+      // (e.g. CodeMirror's ⌘/ toggle comment). See lib/global-shortcuts.ts.
+      const mod = isGlobalShortcutCandidate(e, isMac);
       // Skip if focus is inside an input/textarea/contenteditable
       const tag = (e.target as HTMLElement)?.tagName;
       const inInput = tag === "INPUT" || tag === "TEXTAREA" || (e.target as HTMLElement)?.isContentEditable;
@@ -354,6 +332,20 @@ export default function Home() {
         }
       }
       else if (mod && key === "\\") { e.preventDefault(); toggleSidebar(); }
+      // Agent view: ⌘L sends the editor selection to the agent and focuses its composer,
+      // ⌘J folds the shell, ⌘⇧[ / ⌘⇧] move between the session tabs.
+      else if (mod && key.toLowerCase() === "l" && !e.shiftKey && isView(activeView, "agent")) {
+        e.preventDefault();
+        const st = useCairnStore.getState();
+        const selection = editorSelection(activeFilePath({ tabs: st.workbenchTabs, activeKey: st.activeWorkbenchKey }));
+        const root = st.projects.find((p) => p.id === st.activeProjectId)?.codeDirectory;
+        requestAgentComposer(selection ? selectionAsContext(selection, root) : undefined);
+      }
+      else if (mod && key.toLowerCase() === "j" && !e.shiftKey && isView(activeView, "agent")) { e.preventDefault(); useCairnStore.getState().toggleAgentShell(); }
+      else if (mod && e.shiftKey && (e.code === "BracketLeft" || e.code === "BracketRight") && isView(activeView, "agent")) {
+        e.preventDefault();
+        useCairnStore.getState().cycleAgentTab(e.code === "BracketRight" ? 1 : -1);
+      }
       else if (mod && key === "1") { e.preventDefault(); setView("overview"); }
       else if (mod && key === "2") { e.preventDefault(); setView("notes"); }
       else if (mod && /^[3-9]$/.test(key)) {
@@ -399,22 +391,8 @@ export default function Home() {
     };
   }, [toggleSearch, toggleChat, toggleSidebar, setView, openCalendar, activeProjectId, createNote, chatOpen, hiddenViews, ORDERED_VIEWS, activeView, lastContentView]);
 
-  // Auto-activate Cairn Agent tab and auto-open right panel drawer if we switch to Agent view
-  useEffect(() => {
-    if (isView(activeView, "agent")) {
-      const state = useCairnStore.getState();
-      if (!state.chatOpen) {
-        state.toggleChat();
-      }
-      // Only auto-activate the Cairn Agent (coding) session when the project has a codebase.
-      const hasCodeDirectory = !!state.projects.find((p) => p.id === state.activeProjectId)?.codeDirectory;
-      if (hasCodeDirectory && (state.activeSessionId === null || state.activeSessionId === "chat")) {
-        if (state.activeCodingSessionId) {
-          state.setActiveSession(state.activeCodingSessionId);
-        }
-      }
-    }
-  }, [activeView]);
+  // The Agent view hosts coding sessions itself (AgentSessionHost), so entering
+  // it never opens the chat drawer: chat is something the user opens.
 
   // Still loading
   if (onboardingState === null) {
@@ -545,7 +523,8 @@ export default function Home() {
         <div
           data-chat-margin
           className={cn("flex flex-col flex-1 min-w-0 overflow-hidden", !chatPanelResizing && "transition-[margin-right] duration-300 ease-in-out")}
-          style={{ marginRight: (sessionPresentation !== "center" && chatOpen) ? "var(--chat-panel-eff, 320px)" : "0px" }}
+          // The Agent view keeps its width: there the drawer floats over the workbench.
+          style={{ marginRight: (sessionPresentation !== "center" && chatOpen && activeView !== "agent") ? "var(--chat-panel-eff, 320px)" : "0px" }}
         >
           {mainViews}
         </div>

@@ -30,6 +30,8 @@ const isDev = !app.isPackaged;
  */
 const chatParticipants = new Set<number>();
 
+/** The session last handed to the pop-out window (null once it closes). */
+let popoutSessionId: string | null = null;
 /** Pending pop-out payloads keyed by generation. Replaces the old singleton which raced on double popOut. */
 let pendingGenerationCounter = 0;
 const pendingByGeneration = new Map<number, ChatPopoutPayload>();
@@ -129,8 +131,9 @@ export function createChatPopoutWindow(): BrowserWindow {
     // Notify the main window that the pop-out closed unexpectedly (e.g. Cmd+W)
     const mainWin = findMainWindow();
     if (mainWin) {
-      sendIpcEvent(mainWin.webContents, "chat:poppedOutClosed");
+      sendIpcEvent(mainWin.webContents, "chat:poppedOutClosed", { sessionId: popoutSessionId });
     }
+    popoutSessionId = null;
     popoutWindow = null;
   });
 
@@ -144,6 +147,8 @@ export function closeChatPopoutWindow(): void {
     pendingByGeneration.delete(pendingGenerationForWindow);
     pendingGenerationForWindow = null;
   }
+  // Cleared first: a pop-in already told the main window which session came back.
+  popoutSessionId = null;
   if (popoutWindow && !popoutWindow.isDestroyed()) {
     popoutWindow.close();
   }
@@ -213,6 +218,12 @@ export function registerChatPopoutHandlers(ctx: DbContext): void {
         // If a pop-out window already exists, focus it and push the updated session
       // directly instead of losing the payload in a singleton overwrite.
       if (popoutWindow && !popoutWindow.isDestroyed()) {
+        // One pop-out at a time: the session it showed comes back to the main window.
+        const replaced = popoutSessionId;
+        popoutSessionId = canonical.sessionId;
+        if (replaced && replaced !== canonical.sessionId) {
+          sendIpcEvent(event.sender, "chat:poppedIn", { sessionId: replaced, replaced: true });
+        }
         popoutWindow.focus();
         // If the pop-out renderer is already loaded, deliver immediately; otherwise
         // the pending map will be consumed by the next popoutReady.
@@ -227,6 +238,7 @@ export function registerChatPopoutHandlers(ctx: DbContext): void {
       }
 
       createChatPopoutWindow();
+      popoutSessionId = canonical.sessionId;
       return { ok: true } as const;
     }),
   );

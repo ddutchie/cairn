@@ -5,15 +5,16 @@ import { registerContractHandle } from "./registry";
 import { handle, type DbContext } from "./result-helpers";
 import type { Database } from "better-sqlite3";
 import { git, gitExecEnv, gitSafe } from "../lib/git-exec";
+import { allowedCodeRoots } from "../db/sessions-queries";
+import { registerWorktreeHandlers } from "./worktree-handlers";
 
 function assertWithinCodeDirectory(db: Database, cwd: string): void {
   if (!cwd || !fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) {
     throw new Error(`Not a valid directory: ${cwd}`);
   }
   const normalised = fs.realpathSync(cwd);
-  const codeDirs = db
-    .prepare("SELECT code_directory FROM projects WHERE code_directory IS NOT NULL")
-    .all() as { code_directory: string }[];
+  // Project code directories and session worktrees.
+  const codeDirs = allowedCodeRoots(db).map((code_directory) => ({ code_directory }));
   const allowed = codeDirs.some(({ code_directory }) => {
     try {
       if (!fs.existsSync(code_directory)) return false;
@@ -60,6 +61,8 @@ function isSafePathspec(file: string): boolean {
 
 /** Reads `ctx.db` at call time so a workspace swap (`reinitialise`) is transparent. */
 export function registerGitHandlers(ctx: DbContext): void {
+  registerWorktreeHandlers(ctx);
+
   // ── git status ──────────────────────────────────────────────────────────
   registerContractHandle("git:status", (_e, { cwd }) =>
     handle(async () => {

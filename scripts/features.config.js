@@ -307,6 +307,34 @@ const FEATURES = [
     ],
   },
   {
+    id: "v3.3.7-agent-workbench",
+    version: "v3.3.7",
+    title: "Chat and Agent, side by side",
+    category: "Coding",
+    description:
+      "Chat is for questions and planning; the Agent view is where code gets written. Agent sessions now sit beside a workbench that shows what they open and change, and you hear about an agent that needs you from any view.",
+    highlights: [
+      "Chats | Agent: The sidebar switches between your chats and your agent sessions, with running ones first. Continue a chat in Agent and each links to the other.",
+      "Workbench tabs: Files, notes, tasks and people the agent links to open as preview tabs beside the session. The Touched tab and This session diff show what it changed.",
+      "Needs you: A button in the top bar shows when an agent is waiting for an approval or an answer, on any view, and lets you allow a simple one in place.",
+      "Focus and keys: Focus mode gives the conversation the room. ⌘L sends your editor selection to the agent, ⌘J folds the shell.",
+    ],
+  },
+  {
+    id: "v3.3.7-session-worktrees",
+    version: "v3.3.7",
+    title: "A worktree for each agent session",
+    category: "Coding",
+    description:
+      "Switch on New worktree when you spawn an agent from a task, or turn it on for every session in Project settings. The session works on its own branch, in its own copy of the repository, so several can run at once without editing the same files.",
+    highlights: [
+      "Its own branch: Each session gets a cairn/… branch made from the branch you're on, in a folder outside your repository.",
+      "Switch folders: The tree, editor, Diff, Git and shell follow the session you're looking at, or stay on the checkout or worktree you pick.",
+      "Finish your way: Merge the branch back from the session's header, keep it for later, or discard it.",
+      "Nothing lost: Removing a worktree or deleting the session commits unfinished work to its branch first.",
+    ],
+  },
+  {
     id: "v3.3.7-quick-capture-files-itself",
     version: "v3.3.7",
     title: "Quick Capture that files itself",

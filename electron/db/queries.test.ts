@@ -13,6 +13,7 @@ import { makeDb, seedProject, seedWorkspace } from "../test-support/db";
 import * as os from "os";
 import * as path from "path";
 import { applySchema } from "./schema";
+import * as q from "./queries";
 import {
   createWorkspace,
   createProject,
@@ -80,7 +81,7 @@ import {
 describe("session_profiles migration and queries", () => {
   it("creates v53 metadata and upserts it by session id", () => {
     const db = makeDb();
-    expect(db.pragma("user_version", { simple: true })).toBe(71);
+    expect(db.pragma("user_version", { simple: true })).toBe(73);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'session_profiles'").get()).toBeTruthy();
 
     const first = upsertSessionProfile(db, {
@@ -1303,6 +1304,43 @@ describe("reconcileInterruptedCodingSessions", () => {
     expect(reconciled).toBe(1);
     expect(getCodingSessionById(db, "live")!.status).toBe("exited");
     expect(getCodingSessionById(db, "closed")!.status).toBe("exited");
+  });
+
+  it("keeps the session a fork came from", () => {
+    createCodingSession(db, { id: "fork", projectId: "proj1", taskTitle: "Fork", cwd: "/tmp", mode: "execute", spawnedAt: "2026-08-10T00:00:00.000Z", forkedFrom: "chat-t1" });
+    createCodingSession(db, { id: "plain", projectId: "proj1", taskTitle: "Plain", cwd: "/tmp", mode: "execute", spawnedAt: "2026-08-10T00:00:00.000Z" });
+    expect(getCodingSessionById(db, "fork")!.forkedFrom).toBe("chat-t1");
+    expect(getCodingSessionById(db, "plain")!.forkedFrom).toBeNull();
+  });
+
+  it("reads a session's worktree, and counts worktrees as code folders until removed", () => {
+    createCodingSession(db, { id: "wt", projectId: "proj1", taskTitle: "WT", cwd: "/wt/app", mode: "execute", spawnedAt: "2026-08-10T00:00:00.000Z" });
+    q.insertSessionWorktree(db, { sessionId: "wt", path: "/wt", branch: "cairn/wt-1", baseBranch: "main", baseCommit: "abc", repoDir: "/repo" });
+    expect(getCodingSessionById(db, "wt")!.worktree).toEqual({ path: "/wt", branch: "cairn/wt-1", baseBranch: "main" });
+    expect(q.getCodingSessions(db, "proj1").find((r) => r.id === "wt")!.worktree?.branch).toBe("cairn/wt-1");
+    expect(q.allowedCodeRoots(db)).toContain("/wt");
+
+    q.deleteSessionWorktree(db, "wt");
+    q.setCodingSessionCwd(db, "wt", "/repo/app");
+    expect(getCodingSessionById(db, "wt")!.worktree).toBeNull();
+    expect(getCodingSessionById(db, "wt")!.cwd).toBe("/repo/app");
+    expect(q.allowedCodeRoots(db)).not.toContain("/wt");
+  });
+
+  it("gives a fork in its parent's worktree folder that worktree, and finds everyone sharing it", () => {
+    createCodingSession(db, { id: "parent", projectId: "proj1", taskTitle: "P", cwd: "/wt/app", mode: "execute", spawnedAt: "2026-08-10T00:00:00.000Z" });
+    q.insertSessionWorktree(db, { sessionId: "parent", path: "/wt", branch: "cairn/p-1", baseBranch: "main", baseCommit: "abc", repoDir: "/repo" });
+    createCodingSession(db, { id: "fork", projectId: "proj1", taskTitle: "F", cwd: "/wt/app", mode: "execute", spawnedAt: "2026-08-10T00:00:00.000Z", forkedFrom: "parent" });
+    createCodingSession(db, { id: "near", projectId: "proj1", taskTitle: "N", cwd: "/wt2", mode: "execute", spawnedAt: "2026-08-10T00:00:00.000Z" });
+    expect(getCodingSessionById(db, "fork")!.worktree?.branch).toBe("cairn/p-1");
+    expect(getCodingSessionById(db, "near")!.worktree).toBeNull();
+    expect(q.getSessionWorktreeFor(db, "fork")?.sessionId).toBe("parent");
+    expect(q.getSessionWorktreeFor(db, "near")).toBeNull();
+    expect(q.sessionsInWorktree(db, "/wt").map((s) => s.id).sort()).toEqual(["fork", "parent"]);
+
+    q.reassignSessionWorktree(db, "parent", "fork");
+    expect(q.getSessionWorktree(db, "fork")?.path).toBe("/wt");
+    expect(q.getSessionWorktree(db, "parent")).toBeNull();
   });
 
   it("returns 0 when nothing is running", () => {

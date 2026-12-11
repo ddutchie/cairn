@@ -7,7 +7,9 @@ import { ipcResult } from "@/store/ipc";
 import { id } from "@/lib/utils";
 import type { ChatMessage, CodingSessionSummary } from "@/types";
 import { chatSessionId } from "../../../shared/agent/session-identity";
-import { useAgentSessionActions } from "./useAgentSessionActions";
+import { openCodingSession } from "@/store/coding-sessions";
+import { prepareSessionFolder, worktreeTitle } from "@/lib/session-worktree";
+import { gitClient } from "@/lib/ipc/git";
 
 export type ForkTarget = "chat" | "coding";
 
@@ -34,7 +36,6 @@ const fail = (message: string) => window.dispatchEvent(new CustomEvent("cairn:ip
  */
 export function useForkSession(source: ForkSource) {
   const [forking, setForking] = useState(false);
-  const { handleResumeSession } = useAgentSessionActions();
   const state = useCairnStore(useShallow((s) => ({
     activeProjectId: s.activeProjectId,
     chatThreads: s.chatThreads,
@@ -73,28 +74,51 @@ export function useForkSession(source: ForkSource) {
 
   async function forkToCoding() {
     const projectId = coding?.projectId ?? codeProject?.id;
-    const cwd = coding?.cwd ?? codeProject?.codeDirectory;
     const from = coding?.sessionId ?? (thread ? chatSessionId(thread.id) : undefined);
-    if (!projectId || !cwd || !from) return;
+    if (!projectId || !from) return;
+    const sessionId = id();
+    const taskTitle = forkTitle(coding ? coding.taskTitle : (thread && (state.projectedTitles[thread.id] ?? thread.title)), coding ? "Session" : "Chat");
+    // A fork of a coding session stays in its folder (and worktree); a chat
+    // continued in Agent starts where any new session would.
+    let cwd = coding?.cwd;
+    // The fork shares its parent's worktree (the main process finds it by folder, too).
+    let worktree: CodingSessionSummary["worktree"] = coding
+      ? useCairnStore.getState().codingSessionHistory.find((h) => h.id === coding.sessionId)?.worktree ?? null
+      : null;
+    let madeWorktree = false;
+    if (!cwd) {
+      if (!codeProject?.codeDirectory) return;
+      try {
+        ({ cwd, worktree } = await prepareSessionFolder(codeProject, sessionId, worktreeTitle(taskTitle)));
+        madeWorktree = !!worktree;
+      } catch (e) {
+        fail(`Fork failed: ${e instanceof Error ? e.message : String(e)}`);
+        return;
+      }
+    }
     const store = useCairnStore.getState();
     const now = new Date().toISOString();
     const summary: CodingSessionSummary = {
-      id: id(), projectId, cwd,
-      taskTitle: forkTitle(coding ? coding.taskTitle : (thread && (state.projectedTitles[thread.id] ?? thread.title)), coding ? "Session" : "Chat"),
+      id: sessionId, projectId, cwd, worktree,
+      taskTitle,
       taskId: null, mode: "execute", planNoteId: null, planContent: null, status: "running", spawnedAt: now, updatedAt: now,
+      forkedFrom: from,
     };
+    // A worktree made for this fork goes again if the fork fails: no session would ever remove it.
+    const dropWorktree = () => (madeWorktree ? gitClient.worktreeRemove(sessionId, taskTitle, true).catch(() => {}) : Promise.resolve());
     const res = await ipcResult((e) => e.session.forkSession(from, summary.id, cwd));
-    if ("error" in res) { fail(`Fork failed: ${res.error}`); return; }
+    if ("error" in res) { await dropWorktree(); fail(`Fork failed: ${res.error}`); return; }
     const row = await ipcResult((e) => e.session.createSession(summary));
     if ("error" in row) {
       // The log is already copied: remove it, or it stays on disk and searchable with no session to open.
+      await dropWorktree();
       void ipcResult((e) => e.session.deleteSession(summary.id));
       fail(`Fork failed: ${row.error}`);
       return;
     }
     store.upsertCodingSessionSummary(summary);
     // Resuming reads the transcript back from the copied log.
-    await handleResumeSession(summary, store.sessionPresentation);
+    await openCodingSession(summary.id, { summary });
   }
 
   async function fork(target: ForkTarget) {

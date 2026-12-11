@@ -44,6 +44,18 @@ export function UnifiedChatPanel({ prefill, onPrefillConsumed }: UnifiedChatPane
   const dividerRef = useRef<HTMLDivElement>(null);
 
   const isCenterMode = sessionPresentation === "center";
+  // On the Agent view the drawer floats over the workbench, left of the agent
+  // pane (AgentView publishes --agent-pane-w), so the agent pane keeps its width.
+  const overAgent = !isCenterMode && activeView === "agent";
+
+  // The floating drawer is modal: Esc inside it closes it.
+  function handleKeyDown(e: React.KeyboardEvent) {
+    if (!overAgent || !chatOpen || e.key !== "Escape" || e.defaultPrevented) return;
+    // Menus and popovers portal out of the panel; their Esc is theirs.
+    if (!panelRef.current?.contains(e.target as Node)) return;
+    e.preventDefault();
+    useCairnStore.getState().toggleChat();
+  }
 
   // ── Drawer ↔ center slide ───────────────────────────────────────────────
   // Both modes pin explicit left+width (drawer: right-anchored via
@@ -137,6 +149,8 @@ export function UnifiedChatPanel({ prefill, onPrefillConsumed }: UnifiedChatPane
   // DockSidebar: collapsed w-12 (3rem), expanded w-[244px] (15.25rem at 16px root).
   const widthStyle = {
     "--sidebar-width": sidebarCollapsed ? "3rem" : "15.25rem",
+    // Never past the dock sidebar, even when the agent pane leaves less room than the drawer's width.
+    ...(overAgent ? { left: "max(var(--dock-sidebar-width, 0px), calc(100vw - var(--agent-pane-w, 0px) - var(--chat-panel-eff, 320px)))" } : {}),
   } as React.CSSProperties;
 
   let positioningClasses = "";
@@ -155,7 +169,11 @@ export function UnifiedChatPanel({ prefill, onPrefillConsumed }: UnifiedChatPane
     // top -1px overlaps header's border-b (both 1px at y=43-44) -> single 1px
     // line continuous across the window. border-t + border-l meet at a clean
     // 90° corner (same element, same color, overlapping pixel, no step).
-    positioningClasses = "top-[calc(var(--chrome-top)-1px)] left-[calc(100vw_-_var(--chat-panel-eff,320px))] w-[var(--chat-panel-eff,320px)] border-t border-l border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow)]";
+    positioningClasses = cn(
+      "top-[calc(var(--chrome-top)-1px)] left-[calc(100vw_-_var(--chat-panel-eff,320px))] w-[var(--chat-panel-eff,320px)] border-t border-l border-[var(--border)] bg-[var(--surface)]",
+      // Over the Agent view it floats above the workbench: a modal panel's elevation, and an edge on both sides.
+      overAgent ? "shadow-elev-3 border-r" : "shadow-[var(--shadow)]",
+    );
     if (chatOpen) {
       positioningClasses += " opacity-100 translate-x-0";
     } else {
@@ -167,6 +185,8 @@ export function UnifiedChatPanel({ prefill, onPrefillConsumed }: UnifiedChatPane
     <aside
       ref={panelRef}
       data-pixel={officeOpen ? "office" : undefined}
+      data-over-agent={overAgent || undefined}
+      onKeyDown={handleKeyDown}
       className={cn(
         "fixed bottom-0 z-30 flex overflow-hidden",
         // Drawer open/close always slides+fades; left/width join the transition

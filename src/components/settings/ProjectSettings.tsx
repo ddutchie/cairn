@@ -106,6 +106,7 @@ export function ProjectSettingsSection({ showHeader = true }: ProjectSettingsSec
         defaultBranch: settings.defaultBranch !== undefined ? settings.defaultBranch : null,
         autoStageOnCommit: settings.autoStageOnCommit !== undefined ? settings.autoStageOnCommit : null,
         useRepoPrTemplate: settings.useRepoPrTemplate !== undefined ? settings.useRepoPrTemplate : null,
+        sessionWorktrees: settings.sessionWorktrees ? true : null,
       };
       await projectClient.updateSettings(activeProject.id, payload);
       
@@ -114,6 +115,7 @@ export function ProjectSettingsSection({ showHeader = true }: ProjectSettingsSec
       if (payload.defaultBranch !== null) cleanProjectSettings.defaultBranch = payload.defaultBranch;
       if (payload.autoStageOnCommit !== null) cleanProjectSettings.autoStageOnCommit = payload.autoStageOnCommit;
       if (payload.useRepoPrTemplate !== null) cleanProjectSettings.useRepoPrTemplate = payload.useRepoPrTemplate;
+      if (payload.sessionWorktrees) cleanProjectSettings.sessionWorktrees = true;
 
       updateProject(activeProject.id, { projectSettings: cleanProjectSettings as unknown as Record<string, unknown> });
     } finally {
@@ -127,6 +129,7 @@ export function ProjectSettingsSection({ showHeader = true }: ProjectSettingsSec
       defaultBranch: undefined,
       autoStageOnCommit: undefined,
       useRepoPrTemplate: undefined,
+      sessionWorktrees: undefined,
     });
   }
 
@@ -136,6 +139,7 @@ export function ProjectSettingsSection({ showHeader = true }: ProjectSettingsSec
       defaultBranch: s.defaultBranch || undefined,
       autoStageOnCommit: s.autoStageOnCommit !== undefined ? s.autoStageOnCommit : undefined,
       useRepoPrTemplate: s.useRepoPrTemplate !== undefined ? s.useRepoPrTemplate : undefined,
+      sessionWorktrees: s.sessionWorktrees || undefined,
     };
   };
 
@@ -180,6 +184,22 @@ export function ProjectSettingsSection({ showHeader = true }: ProjectSettingsSec
             </Tooltip>
           )}
         </div>
+      </SettingsGroup>
+
+      <SettingsGroup title="Agent sessions" description="How the coding agent works in this project's code folder.">
+        <SettingsRow
+          label="A worktree for each session"
+          description="Each new session works on its own branch, in a separate copy of the repository, so sessions running at the same time never edit the same files. Merge a session's branch back from its header when it's done. Dependencies (node_modules and the like) aren't copied: the agent installs what it needs."
+        >
+          <input
+            id="sessionWorktrees"
+            type="checkbox"
+            checked={settings.sessionWorktrees ?? false}
+            disabled={!activeProject.codeDirectory}
+            onChange={(e) => update("sessionWorktrees", e.target.checked)}
+            className="w-4 h-4 rounded border-[var(--border)] bg-[var(--surface-2)] text-[var(--accent)] accent-[var(--accent)] cursor-pointer disabled:cursor-not-allowed"
+          />
+        </SettingsRow>
       </SettingsGroup>
 
       <SettingsGroup title="Git & PR" description="Settings for commit messages, PR descriptions, and git workflow.">

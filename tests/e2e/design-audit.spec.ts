@@ -60,6 +60,8 @@ const SHOTS: Shot[] = [
   { file: "07-graph.png", view: "graph" },
   { file: "08-insights.png", view: "insights", setup: async (p) => { await p.waitForTimeout(800); } },
   { file: "09-agent.png", view: "agent" },
+  // The chat drawer floats over the workbench; the agent pane keeps its width.
+  { file: "09a-agent-chat-drawer.png", view: "agent", setup: openChat },
   { file: "10-automations.png", view: "automations" },
   { file: "11-usage.png", view: "usage" },
   { file: "12-chat-view.png", view: "chat" },
@@ -138,6 +140,9 @@ const SHOTS: Shot[] = [
   { file: "62-narrow-notes.png", view: "notes", viewport: NARROW },
   { file: "63-narrow-chat-drawer.png", view: "board", viewport: NARROW, setup: openChat },
   { file: "64-narrow-settings.png", view: "settings", viewport: NARROW, setup: settingsPage("Chat") },
+  // At 900px the Agent view shows one pane at a time (Agent | Workbench).
+  { file: "64a-narrow-agent.png", view: "agent", viewport: NARROW },
+  { file: "64b-narrow-agent-chat.png", view: "agent", viewport: NARROW, setup: openChat },
 ];
 
 // ONLY=14,20 limits a run to shots whose filename starts with those prefixes.
@@ -273,7 +278,8 @@ test.describe("design audit", () => {
           if (shot.panel) {
             // Open the first person the picture offers, so the side panel sits beside it.
             await page.locator(shot.mode === "Time zones" ? "[role='table'] [role='row'] button" : "section[aria-label] ul button").first().click();
-            await page.waitForSelector("aside[aria-label='Person']", { timeout: 5000 });
+            // Teams mode opens the team's panel, the other modes a person's.
+            await page.waitForSelector(shot.mode === "Teams" ? "aside[aria-label='Team']" : "aside[aria-label='Person']", { timeout: 5000 });
           }
           if (shot.edit) await page.getByRole("button", { name: "Edit details" }).click();
           await page.waitForTimeout(700);

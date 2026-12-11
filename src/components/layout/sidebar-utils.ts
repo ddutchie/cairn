@@ -4,6 +4,26 @@
  * severity bucketing can be unit-tested without rendering the sidebar.
  */
 import { platformName } from "@/lib/ipc/platform";
+import type { AppUIState } from "@/types";
+
+/** Display names of the content views, for links such as the agent pane's "Back to Board". */
+export const CONTENT_VIEW_LABELS: Record<AppUIState["lastContentView"], string> = {
+  overview: "Overview",
+  notes: "Notes",
+  board: "Board",
+  flow: "Idea Flow",
+  calendar: "Calendar",
+  "calendar-all": "Calendar",
+  graph: "Knowledge Graph",
+  insights: "Insights",
+  automations: "Automations",
+  today: "Today",
+  usage: "Usage",
+  people: "People",
+  settings: "Settings",
+  agent: "Agent",
+  arcade: "Arcade",
+};
 
 /**
  * True on macOS, where the modifier key is ⌘ (Command). Prefers the Electron
@@ -22,8 +42,8 @@ export function isMacPlatform(): boolean {
 /**
  * The platform-appropriate modifier symbol/label: "⌘" on macOS, "Ctrl+"
  * elsewhere. Use so shortcut hints (tooltips, kbd chips) match whichever key
- * the user actually presses — the page.tsx handler accepts both `metaKey`
- * and `ctrlKey`, but the displayed hint must not hardcode ⌘ on Windows/Linux.
+ * the user actually presses: the page.tsx handler takes ⌘ on macOS and Ctrl
+ * elsewhere (`lib/global-shortcuts.ts`), so the hint must not hardcode ⌘.
  */
 export function modKey(isMac = isMacPlatform()): string {
   return isMac ? "\u2318" : "Ctrl+";
@@ -75,9 +95,8 @@ export function buildViewShortcutMap(
  * Overview is ⌘1 and Notes is ⌘2, so views start at `base` (3). Shortcuts past
  * ⌘9 are dropped (empty string) since there's no single-digit key for them.
  *
- * The modifier symbol matches the platform: ⌘ on macOS, Ctrl elsewhere — the
- * page.tsx shortcut handler accepts both `metaKey` and `ctrlKey`, so the label
- * must reflect whichever the user actually presses.
+ * The modifier symbol matches the platform: ⌘ on macOS, Ctrl elsewhere, the
+ * same key the page.tsx shortcut handler accepts (`lib/global-shortcuts.ts`).
  */
 export function buildShortcutMap(
   visibleNavItems: Array<{ view: string }>,

@@ -63,6 +63,8 @@ Whenever you make a user-facing change, record it in a changelog **without being
 - **Desktop**: changelogs live in `changelogs/`; the current version is `version` in `package.json`.
 - **Mobile**: changelogs live in `mobile/changelogs/`; the current version is `expo.version` in `mobile/app.json` (not `mobile/package.json`, which is stale).
 
+**Exception — games.** Work on the arcade games (`shared/arcade/`, `ArcadeView`, game assets, and the mobile game builds such as A Little Fire) is not app-facing: never add it to a changelog (`changelogs/` or `mobile/changelogs/`) or to the What's New modal (`scripts/features.config.js`). A change that touches both a game and the app records only the app part.
+
 Procedure for the relevant target (desktop and/or mobile):
 
 1. Find the highest `changelogs/v*.md` file and compare its version to the current package version.
@@ -202,6 +204,7 @@ Before writing a helper, look here. If the thing exists, use it; if it almost fi
 | Tool schemas (Cairn data tools) | `electron/lib/tool-schemas.ts` (`TOOL_SCHEMAS`) | |
 | Per-surface toolsets | `electron/agent/tools/index.ts` (`buildToolset`), shown by `electron/lib/tool-inventory.ts` | |
 | Shell sandbox | `electron/agent/sandbox.ts` | |
+| Session worktrees | `electron/lib/session-worktree.ts`, `electron/ipc/worktree-handlers.ts` (`git:worktree*`) | Main writes `session_worktrees`; `allowedCodeRoots` (`sessions-queries.ts`) is the one list of folders file and git IPC may reach. Renderer: `src/lib/session-worktree.ts` (`prepareSessionFolder`, `workbenchFolderList`); the workbench's folder (checkout or worktree) is `currentWorkbenchFolder` in the terminal-sessions slice; shared status reads in `src/lib/worktree-status.ts`. |
 | DB access | `electron/db/*-queries.ts` on the handle from `electron/db/client.ts` | |
 | UI primitives | `src/components/ui/` | See "Styling rules". |
 | Viz hooks and colour helpers | `src/lib/viz/` | |

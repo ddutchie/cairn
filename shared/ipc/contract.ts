@@ -38,7 +38,7 @@ import type {
 } from "../agent/session-wire";
 import type { ChatMessage, ChatThread, ChatThreadUpsertInput } from "../types/chat";
 import type {
-  GitBranchList, GitFileDiff, GitLogEntry, GitPathSelection, GitPrStatus, GitStashAction, GitStatus,
+  GitBranchList, GitFileDiff, GitLogEntry, GitPathSelection, GitPrStatus, GitStashAction, GitStatus, SessionWorktreeStatus,
 } from "../types/git";
 import type {
   Automation, AutomationEnvSpec, AutomationFolderFile, AutomationInput, AutomationPatch, AutomationRequirement,
@@ -518,6 +518,28 @@ export interface IpcContract {
   "git:prStatus": { args: [req: { cwd: string }]; result: GitPrStatus | null };
   /** Restores a tracked file or deletes an untracked one. */
   "git:discard": { args: [req: { cwd: string; filePath: string }]; result: { ok: boolean } };
+  /**
+   * Session worktrees. `worktreeCreate` makes a branch and folder for a new
+   * session from a project's code directory and records it (main only); the
+   * others act on a session's recorded worktree, never on a renderer path.
+   */
+  "git:worktreeCreate": {
+    args: [req: { codeDirectory: string; sessionId: string; title: string }];
+    result: { cwd: string; path: string; branch: string; baseBranch: string | null };
+  };
+  /** null when the session has no worktree. */
+  "git:worktreeStatus": { args: [req: { sessionId: string }]; result: SessionWorktreeStatus | null };
+  /** Commits pending work, then merges the session's branch into its base in the main checkout. */
+  "git:worktreeMerge": { args: [req: { sessionId: string; title: string }]; result: { commits: number } };
+  /** Removes the folder; `discard` also deletes the branch, otherwise pending work is committed to it. */
+  /**
+   * `cwd`: the session's folder in the main checkout, where it carries on (null when it had no worktree).
+   * `moved`: every session that worked in the folder (forks share their parent's) and its new folder.
+   */
+  "git:worktreeRemove": {
+    args: [req: { sessionId: string; title: string; discard: boolean }];
+    result: { ok: boolean; cwd: string | null; moved?: { sessionId: string; cwd: string }[] };
+  };
 
   // ── External tools: MCP servers ──────────────────────────────────────────
   "tools:listMcpServers": { args: [req: { workspaceId: string }]; result: McpServerConfig[] };
@@ -903,8 +925,11 @@ export interface IpcEvents {
   "agent:codebase-index-progress": { requestId: string; progress: CodebaseIndexProgress };
   /** Agent-owned terminals, broadcast to every window (observe only). */
   "agent:model-terminal": ModelPtyEvent;
-  "chat:poppedIn": { sessionId: string };
-  "chat:poppedOutClosed": undefined;
+  /** A session left the pop-out: popped back in (the one on screen there), or
+   *  `replaced` by a later pop-out while the window stayed open. */
+  "chat:poppedIn": { sessionId: string; replaced?: boolean };
+  /** The pop-out window closed on its own (e.g. ⌘W); `sessionId` is the last one handed to it. */
+  "chat:poppedOutClosed": { sessionId: string | null };
   "chat:sessionUpdated": ChatPopoutPayload;
   "chat:requestPopIn": undefined;
   /** Streaming writing-style generation (`user-style:generateStream`). */
@@ -1182,6 +1207,10 @@ const CHANNELS: ChannelRecord = {
   "git:createPr": "read",
   "git:prStatus": "read",
   "git:discard": "read",
+  "git:worktreeCreate": "read",
+  "git:worktreeStatus": "read",
+  "git:worktreeMerge": "read",
+  "git:worktreeRemove": "read",
   "tools:listMcpServers": "read",
   "tools:saveMcpServer": "read",
   "tools:deleteMcpServer": "read",

@@ -7,6 +7,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { EditorView, keymap } from "@codemirror/view";
+import { registerEditorView } from "./editor-registry";
 import { EditorState } from "@codemirror/state";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { search, searchKeymap } from "@codemirror/search";
@@ -37,6 +38,7 @@ export function FileEditorInner({ filePath, isActive, isDark, onDirtyChange, onS
   useEffect(() => {
     if (!hasElectron()) return;
     let unmounted = false;
+    let unregister: (() => void) | undefined;
     const fontScale = parseFloat(
       getComputedStyle(document.documentElement).getPropertyValue("--font-scale").trim() || "1"
     ) || 1;
@@ -79,12 +81,15 @@ export function FileEditorInner({ filePath, isActive, isDark, onDirtyChange, onS
         });
 
         viewRef.current?.destroy();
+        unregister?.();
         viewRef.current = new EditorView({ state, parent: containerRef.current });
+        unregister = registerEditorView(filePath, viewRef.current);
       })
       .catch((e: unknown) => { if (!unmounted) setLoadError(String(e)); });
 
     return () => {
       unmounted = true;
+      unregister?.();
       viewRef.current?.destroy();
       viewRef.current = null;
     };

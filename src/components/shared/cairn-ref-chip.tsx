@@ -9,12 +9,13 @@
  * Previously duplicated across the Chat and Agent message bubbles.
  */
 
-import { FileText, SquareCheck, CheckCircle, ExternalLink } from "lucide-react";
+import { FileText, SquareCheck, CheckCircle, ExternalLink, Eye, ArrowUpRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { prettifyToolLabel } from "@/lib/utils";
-import { revealNote, revealCard } from "@/lib/events";
 import { appClient } from "@/lib/ipc/app";
-import { useCairnStore } from "@/store";
+import { openRef, openRefHint } from "@/store/open-ref";
+import { useConversationSurface } from "@/components/conversation/conversation-surface";
+import { Tooltip } from "@/components/ui/tooltip";
 import { IconButton } from "@/components/ui/icon-button";
 
 // ── Action label lookup ──────────────────────────────────────────────────────
@@ -119,32 +120,26 @@ export function extractCairnRef(
 }
 
 
-/** Opens a note or task where the user works with it: the preview pane when the session is centred, else its own view. */
+/**
+ * Opens a note or task by the surface it is clicked in (`openRef`): a preview tab beside an agent
+ * session, the preview pane in the centred chat, or its own view from the chat drawer.
+ */
 export function useOpenCairnRef(cairnRef: CairnRef): () => void {
-  const setView = useCairnStore((s) => s.setView);
-  const sessionPresentation = useCairnStore((s) => s.sessionPresentation);
-  const setActivePreviewItem = useCairnStore((s) => s.setActivePreviewItem);
-  return () => {
-    if (sessionPresentation === "center") {
-      setActivePreviewItem({ type: cairnRef.type, id: cairnRef.id });
-    } else if (cairnRef.type === "note") {
-      revealNote(setView, cairnRef.id);
-    } else {
-      revealCard(setView, cairnRef.id);
-    }
-  };
+  const surface = useConversationSurface();
+  return () => openRef({ type: cairnRef.type, id: cairnRef.id }, surface);
 }
 
 /** Small icon button that opens the note or task a collapsed tool card touched. */
 export function CairnRefOpenButton({ cairnRef }: { cairnRef: CairnRef }) {
   const open = useOpenCairnRef(cairnRef);
+  const surface = useConversationSurface();
   const isNote = cairnRef.type === "note";
   return (
     <IconButton
       size="sm"
       variant="outline"
       label={isNote ? "Open note" : "Open task"}
-      tooltip={`Open ${isNote ? "note" : "task"}: ${cairnRef.title}`}
+      tooltip={`${openRefHint(cairnRef, surface)}: ${cairnRef.title}`}
       tooltipSide="top"
       onClick={open}
       data-testid="cairn-ref-open"
@@ -162,10 +157,13 @@ export function CairnRefChip({ toolName, cairnRef, ok = true }: {
   ok?: boolean;
 }) {
   const handleClick = useOpenCairnRef(cairnRef);
+  const surface = useConversationSurface();
   const isNote = cairnRef.type === "note";
   const actionLabel = cairnActionLabel(toolName, cairnRef.type);
+  const hint = openRefHint(cairnRef, surface);
 
   return (
+    <Tooltip content={hint} side="top">
     <button
       onClick={handleClick}
       className={cn(
@@ -195,7 +193,12 @@ export function CairnRefChip({ toolName, cairnRef, ok = true }: {
       </div>
 
       <CheckCircle size={9} className={cn("shrink-0 ml-auto", ok ? "text-[var(--accent)]" : "text-[var(--danger)]")} />
+      {/* What a click does: preview beside the agent, or go to the item's own view from chat. */}
+      {surface === "agent"
+        ? <Eye size={10} className="shrink-0 text-[var(--text-tertiary)] group-hover:text-[var(--accent)]" aria-hidden />
+        : <ArrowUpRight size={10} className="shrink-0 text-[var(--text-tertiary)] group-hover:text-[var(--accent)]" aria-hidden />}
     </button>
+    </Tooltip>
   );
 }
 

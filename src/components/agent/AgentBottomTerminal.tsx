@@ -9,6 +9,9 @@
  * - Manages its own xterm Terminal instance (not registered in TerminalManager so
  *   AgentView's fitAll() doesn't interfere).
  * - Height is controlled by the parent via a draggable divider in AgentView.
+ * - Shells belong to the workbench folder they started in (the checkout or a session worktree):
+ *   the strip shows the current folder's shells, and a folder gets its first shell when the
+ *   workbench first goes there. Switching back brings back that folder's shells, still running.
  */
 
 import { registerTerminal, terminalTheme } from "@/lib/terminal-registry";
@@ -19,9 +22,14 @@ import { cn } from "@/lib/utils";
 import { IconButton } from "@/components/ui/icon-button";
 import { agentClient } from "@/lib/ipc/agent";
 import { hasElectron } from "@/lib/ipc/client";
+import { folderOfPath } from "@/lib/workbench-tabs";
 
 interface AgentBottomTerminalProps {
   cwd: string;
+  /** The workbench folder `cwd` is in: the checkout or a session worktree. */
+  folder?: string;
+  /** Every folder the workbench knows, to place an agent's shell by its cwd. */
+  folders?: readonly string[];
   /** Controlled height in px — set by the parent drag divider */
   height: number;
 }
@@ -37,6 +45,13 @@ interface ShellTab {
   exited: boolean;
   /** Agent-owned PTY: read-only view, closing the tab never kills the process. */
   observed?: boolean;
+  /** The workbench folder it runs in; null when it is in none (shown in every folder). */
+  folder: string | null;
+}
+
+/** Whether a shell tab shows while the workbench is in `folder`. A folder that went away frees its shells. */
+export function shellVisibleIn(tab: Pick<ShellTab, "folder">, folder: string | null, folders: readonly string[]): boolean {
+  return !tab.folder || !folder || tab.folder === folder || !folders.includes(tab.folder);
 }
 
 /** Fixed width of model PTYs (see spawnShellPty) — observer tabs match it. */
@@ -57,11 +72,23 @@ function fitTerm(m: TermMount, observed: boolean) {
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
-export function AgentBottomTerminal({ cwd, height }: AgentBottomTerminalProps) {
+const NO_FOLDERS: readonly string[] = [];
+
+export function AgentBottomTerminal({ cwd, folder: folderProp, folders = NO_FOLDERS, height }: AgentBottomTerminalProps) {
   const fontScale = useCairnStore((s) => s.fontScale);
+  const folder = folderProp ?? null;
 
   const [tabs, setTabs]           = useState<ShellTab[]>([]);
   const [activeId, setActiveId]   = useState<string | null>(null);
+  const shownTabs = tabs.filter((t) => shellVisibleIn(t, folder, folders));
+
+  // The agent observer is set up once: it reads the folders through a ref.
+  const foldersRef = useRef(folders);
+  useEffect(() => { foldersRef.current = folders; }, [folders]);
+  // The shell last selected in each folder, and the folders that got their first shell.
+  const activeByFolder = useRef<Map<string | null, string | null>>(new Map());
+  const spawnedFolders = useRef<Set<string | null>>(new Set());
+  const lastFolder = useRef(folder);
 
   // StrictMode guard — prevents the double-invoke of the mount effect from
   // spawning two shells. Mirrors the initStarted pattern in SessionMount.
@@ -107,9 +134,27 @@ export function AgentBottomTerminal({ cwd, height }: AgentBottomTerminalProps) {
     if (!hasElectron()) return;
     if (spawnStarted.current) return;
     spawnStarted.current = true;
+    spawnedFolders.current.add(folder);
     spawnShell();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // The workbench moved to another folder: show its shells (its first one, the first time).
+  useEffect(() => {
+    const from = lastFolder.current;
+    if (from === folder) return;
+    lastFolder.current = folder;
+    activeByFolder.current.set(from, activeId);
+    const shown = tabs.filter((t) => shellVisibleIn(t, folder, folders));
+    const want = activeByFolder.current.get(folder);
+    const next = shown.find((t) => t.id === want) ?? shown.findLast((t) => t.folder === folder) ?? shown[shown.length - 1] ?? null;
+    queueMicrotask(() => setActiveId(next?.id ?? null));
+    if (hasElectron() && !spawnedFolders.current.has(folder) && !shown.some((t) => !t.observed && t.folder === folder)) {
+      spawnedFolders.current.add(folder);
+      void spawnShell();
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- runs on a folder change only; reads the tabs as they are then
+  }, [folder]);
 
   // Observe agent-owned terminals: list the live ones (with scrollback) on
   // mount, then follow spawn/exit. Output is buffered here until the tab's
@@ -120,9 +165,10 @@ export function AgentBottomTerminal({ cwd, height }: AgentBottomTerminalProps) {
       if (dismissedIds.current.has(sessionId)) return;
       if (scrollback) observedBuffers.current.set(sessionId, scrollback);
       const base = cwd.split(/[\\/]/).filter(Boolean).pop() ?? "shell";
+      const own = folderOfPath(cwd, foldersRef.current);
       setTabs((prev) => prev.some((t) => t.id === sessionId)
         ? prev
-        : [...prev, { id: sessionId, label: `Agent · ${base}`, exited: false, observed: true }]);
+        : [...prev, { id: sessionId, label: `Agent · ${base}`, exited: false, observed: true, folder: own }]);
     };
     const off = agentClient.onModelTerminal((e) => {
       if (e.type === "spawn") addTab(e.sessionId, e.cwd);
@@ -149,7 +195,7 @@ export function AgentBottomTerminal({ cwd, height }: AgentBottomTerminalProps) {
     try {
       const result = await agentClient.spawnShell(cwd);
       if (!result?.sessionId) return;
-      const tab: ShellTab = { id: result.sessionId, label: nextLabel(), exited: false };
+      const tab: ShellTab = { id: result.sessionId, label: nextLabel(), exited: false, folder };
       setTabs((prev) => [...prev, tab]);
       setActiveId(result.sessionId);
     } catch (e) {
@@ -299,7 +345,9 @@ export function AgentBottomTerminal({ cwd, height }: AgentBottomTerminalProps) {
     containerRefs.current.delete(sessionId);
     setTabs((prev) => {
       const next = prev.filter((t) => t.id !== sessionId);
-      if (activeId === sessionId) setActiveId(next[next.length - 1]?.id ?? null);
+      // The folder's other shell (the last one) takes its place.
+      const shown = next.filter((t) => shellVisibleIn(t, folder, folders));
+      if (activeId === sessionId) setActiveId(shown[shown.length - 1]?.id ?? null);
       return next;
     });
   }
@@ -315,7 +363,7 @@ export function AgentBottomTerminal({ cwd, height }: AgentBottomTerminalProps) {
           <TerminalIcon size={11} className="text-[var(--text-tertiary)]" />
         </div>
 
-        {tabs.map((tab) => (
+        {shownTabs.map((tab) => (
           <div
             key={tab.id}
             className={cn(
@@ -360,12 +408,12 @@ export function AgentBottomTerminal({ cwd, height }: AgentBottomTerminalProps) {
             }}
             className={cn(
               "absolute inset-0 overflow-hidden",
-              tab.id !== activeId && "hidden",
+              (tab.id !== activeId || !shellVisibleIn(tab, folder, folders)) && "hidden",
             )}
             style={{ background: "var(--background)" }}
           />
         ))}
-        {tabs.length === 0 && (
+        {shownTabs.length === 0 && (
           <div className="flex items-center justify-center h-full text-xs text-[var(--text-tertiary)]">
             No terminal running
           </div>

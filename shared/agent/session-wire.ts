@@ -371,6 +371,18 @@ export interface CodingSessionRow {
   spawnedAt: string;
   updatedAt: string;
   role: "default" | "automation-dev";
+  /** The session this one was forked from (`chat-<threadId>` or a coding session id); null when not a fork. */
+  forkedFrom?: string | null;
+  /** Set when the session runs in its own git worktree; `cwd` is inside `path`. */
+  worktree?: SessionWorktreeInfo | null;
+}
+
+/** A session's own git worktree: its folder, its branch, and the branch it came from. */
+export interface SessionWorktreeInfo {
+  path: string;
+  branch: string;
+  /** The branch the worktree was made from (null when the checkout was detached). */
+  baseBranch: string | null;
 }
 
 // ── Coding Agent Session Todos ─────────────────────────────────────────────────
@@ -430,6 +442,8 @@ export interface CodingSessionCreateInput {
   mode: "plan" | "execute";
   spawnedAt: string;
   role?: "default" | "automation-dev";
+  /** The session this one was forked from (`chat-<threadId>` or a coding session id). */
+  forkedFrom?: string | null;
 }
 
 /** A topic group of a project's conversations (`session:groups`). */
