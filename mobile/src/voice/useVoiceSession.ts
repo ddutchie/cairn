@@ -130,7 +130,10 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** Bumped by stop-playback; pieces from before it don't count as finished sentences. */
   const playGen = useRef(0);
+  /** Settles once the sentence before has been handed to the player (or, for the system voice, spoken). */
   const playChain = useRef<Promise<unknown>>(Promise.resolve());
+  /** Settles once the sentence before has been heard to the end. */
+  const lastPlayed = useRef<Promise<unknown>>(Promise.resolve());
   const speaking = useRef<string[]>([]);
   /** Headphones went away mid-reply: say nothing more from the loudspeaker until the user talks or they're back. */
   const holdOutput = useRef(false);
@@ -152,14 +155,34 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     if (holdOutput.current) return Promise.resolve(false);
     if (getNaturalVoice() && isNaturalVoiceInstalled()) {
       const pcm = synthesizeNatural(text, getKokoroVoice(), SPEECH_RATE, () => gen !== playGen.current).catch(() => null);
-      const prev = playChain.current;
+      const prevHanded = playChain.current;
+      const prevPlayed = lastPlayed.current;
+      let markHanded = () => {};
+      const handed = new Promise<void>((resolve) => (markHanded = resolve));
+      // Hand each sentence to the player as soon as it's made, rather than after the one
+      // before has finished playing: the player queues them, so there's no gap between
+      // sentences while the app is slowed down in the background.
       const played = (async () => {
-        await prev;
-        const samples = await pcm;
-        if (gen !== playGen.current || holdOutput.current) return false;
-        return samples ? playPcm(samples, KOKORO_SAMPLE_RATE) : speakText(text, SPEECH_RATE);
+        try {
+          await prevHanded;
+          const samples = await pcm;
+          if (gen !== playGen.current || holdOutput.current) return false;
+          if (samples) {
+            const done = playPcm(samples, KOKORO_SAMPLE_RATE);
+            markHanded();
+            return await done;
+          }
+          // The system voice doesn't share the player's queue: wait for what's ahead of it,
+          // and hold the next sentence back until it has spoken.
+          await prevPlayed;
+          if (gen !== playGen.current || holdOutput.current) return false;
+          return await speakText(text, SPEECH_RATE);
+        } finally {
+          markHanded();
+        }
       })();
-      playChain.current = played.catch(() => undefined);
+      playChain.current = handed;
+      lastPlayed.current = played.catch(() => undefined);
       return played;
     }
     return speakText(text, SPEECH_RATE);
@@ -196,6 +219,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
           playGen.current += 1;
           speaking.current = [];
           playChain.current = Promise.resolve();
+          lastPlayed.current = Promise.resolve();
           VoiceSession?.stopSpeaking();
           break;
         case "respond-approval":

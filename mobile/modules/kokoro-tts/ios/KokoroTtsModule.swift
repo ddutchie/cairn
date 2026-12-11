@@ -11,7 +11,9 @@ import ExpoModulesCore
 /// would be slow and memory-hungry to do in JS for a 90 MB file.
 public class KokoroTtsModule: Module {
   private var model: KokoroOrt?
-  private let queue = DispatchQueue(label: "cairn.kokoro-tts")
+  // User-initiated: someone is waiting to hear this. At the default priority iOS lets the
+  // work fall behind once the app is in the background, and the voice breaks up.
+  private let queue = DispatchQueue(label: "cairn.kokoro-tts", qos: .userInitiated)
 
   public func definition() -> ModuleDefinition {
     Name("KokoroTts")

@@ -26,9 +26,19 @@ public class VoiceSessionModule: Module {
   private lazy var speechDelegate = SpeechDelegate { [weak self] id, finished in
     self?.sendEvent(EVENT_SPEECH_DONE, ["id": id, "finished": finished])
   }
+  // The natural voice's player. `engineLock` guards the engine and player, which the
+  // JS thread and the main queue (audio changes) both touch. `pcmLock` guards what's
+  // queued; the player's completion handlers take only that one, so stopping a player
+  // while holding `engineLock` can't deadlock with them.
   private var engine: AVAudioEngine?
   private var player: AVAudioPlayerNode?
-  private var pendingPcm: Set<String> = []
+  private var engineObserver: NSObjectProtocol?
+  private let engineLock = NSRecursiveLock()
+  /// Pieces handed to the player and not yet heard, in order, so they can be scheduled
+  /// again on a new engine when iOS stops the old one.
+  private var queuedPcm: [(id: String, buffer: AVAudioPCMBuffer)] = []
+  /// Bumped for each new player; completions from an older one are ignored.
+  private var playerGen = 0
   private let pcmLock = NSLock()
 
   public func definition() -> ModuleDefinition {
@@ -71,9 +81,9 @@ public class VoiceSessionModule: Module {
     Function("deactivate") {
       self.stopAll()
       self.removeObservers()
-      self.engine?.stop()
-      self.engine = nil
-      self.player = nil
+      self.engineLock.lock()
+      self.dropEngine()
+      self.engineLock.unlock()
       try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
@@ -108,14 +118,15 @@ public class VoiceSessionModule: Module {
       }
       buffer.frameLength = AVAudioFrameCount(pcm.length)
       channel.update(from: pcm.rawPointer.assumingMemoryBound(to: Float.self), count: pcm.length)
+      self.engineLock.lock()
+      defer { self.engineLock.unlock() }
       do {
         let player = try self.pcmPlayer(format: format)
         self.pcmLock.lock()
-        self.pendingPcm.insert(id)
+        self.queuedPcm.append((id: id, buffer: buffer))
+        let gen = self.playerGen
         self.pcmLock.unlock()
-        player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-          self?.finishPcm(id, finished: true)
-        }
+        self.schedule(id, buffer, on: player, gen: gen)
         if !player.isPlaying { player.play() }
       } catch {
         self.sendEvent(EVENT_SPEECH_DONE, ["id": id, "finished": false])
@@ -130,31 +141,124 @@ public class VoiceSessionModule: Module {
     OnDestroy {
       self.stopAll()
       self.removeObservers()
+      self.engineLock.lock()
+      self.dropEngine()
+      self.engineLock.unlock()
     }
   }
 
   // MARK: Speaking
 
+  /// The player for `format`, on a running engine. When the engine has stopped (iOS
+  /// stops it when the audio setup changes, as when the speech recognizer restarts) a
+  /// new one is built and whatever was waiting to be heard is scheduled on it, so the
+  /// reply carries on instead of waiting forever for pieces that will never finish.
+  /// Call with `engineLock` held.
   private func pcmPlayer(format: AVAudioFormat) throws -> AVAudioPlayerNode {
     if let engine, let player, engine.isRunning, player.outputFormat(forBus: 0) == format {
       return player
     }
-    engine?.stop()
+    return try rebuild(format: format)
+  }
+
+  /// A new engine and player, with the queued pieces scheduled again from the start of
+  /// the one that was playing. Call with `engineLock` held.
+  @discardableResult
+  private func rebuild(format: AVAudioFormat) throws -> AVAudioPlayerNode {
+    pcmLock.lock()
+    playerGen += 1
+    let gen = playerGen
+    let waiting = queuedPcm
+    pcmLock.unlock()
+    // Completions this fires belong to the old generation and are ignored.
+    dropEngine()
+
     let engine = AVAudioEngine()
     let player = AVAudioPlayerNode()
     engine.attach(player)
     engine.connect(player, to: engine.mainMixerNode, format: format)
-    try engine.start()
+    do {
+      try engine.start()
+    } catch {
+      failQueued()
+      throw error
+    }
     self.engine = engine
     self.player = player
+    engineObserver = NotificationCenter.default.addObserver(
+      forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+    ) { [weak self] _ in
+      self?.recoverFromEngineChange()
+    }
+
+    var replayed = false
+    for piece in waiting where piece.buffer.format == format {
+      schedule(piece.id, piece.buffer, on: player, gen: gen)
+      replayed = true
+    }
+    // Pieces in another format can't go on this player: report them cut off.
+    let mismatched = waiting.filter { $0.buffer.format != format }.map { $0.id }
+    if !mismatched.isEmpty {
+      pcmLock.lock()
+      queuedPcm.removeAll { mismatched.contains($0.id) }
+      pcmLock.unlock()
+      for id in mismatched { sendEvent(EVENT_SPEECH_DONE, ["id": id, "finished": false]) }
+    }
+    if replayed { player.play() }
     return player
   }
 
-  private func finishPcm(_ id: String, finished: Bool) {
+  /// iOS stopped the engine (a route or category change, another engine turning on
+  /// voice processing). Start again on a fresh one if anything is still to be heard.
+  private func recoverFromEngineChange() {
+    engineLock.lock()
+    defer { engineLock.unlock() }
     pcmLock.lock()
-    let wasPending = pendingPcm.remove(id) != nil
+    let format = queuedPcm.first?.buffer.format
     pcmLock.unlock()
-    if wasPending { sendEvent(EVENT_SPEECH_DONE, ["id": id, "finished": finished]) }
+    guard let format else {
+      // Nothing waiting: the next piece builds a new engine when it needs one.
+      dropEngine()
+      return
+    }
+    _ = try? rebuild(format: format)
+  }
+
+  /// Stop and forget the engine. Call with `engineLock` held (or when nothing else runs).
+  private func dropEngine() {
+    if let engineObserver { NotificationCenter.default.removeObserver(engineObserver) }
+    engineObserver = nil
+    player?.stop()
+    engine?.stop()
+    engine = nil
+    player = nil
+  }
+
+  private func schedule(_ id: String, _ buffer: AVAudioPCMBuffer, on player: AVAudioPlayerNode, gen: Int) {
+    player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+      self?.finishPcm(id, gen: gen)
+    }
+  }
+
+  /// A piece was heard to the end on the current player.
+  private func finishPcm(_ id: String, gen: Int) {
+    pcmLock.lock()
+    guard gen == playerGen, let index = queuedPcm.firstIndex(where: { $0.id == id }) else {
+      pcmLock.unlock()
+      return
+    }
+    queuedPcm.remove(at: index)
+    pcmLock.unlock()
+    sendEvent(EVENT_SPEECH_DONE, ["id": id, "finished": true])
+  }
+
+  /// Report every queued piece as cut off and forget them.
+  private func failQueued() {
+    pcmLock.lock()
+    let cut = queuedPcm.map { $0.id }
+    queuedPcm.removeAll()
+    pcmLock.unlock()
+    for id in cut { sendEvent(EVENT_SPEECH_DONE, ["id": id, "finished": false]) }
   }
 
   private func stopAll() {
@@ -162,13 +266,12 @@ public class VoiceSessionModule: Module {
     // Taking them first means a cancel callback that does arrive finds nothing.
     let spoken = speechDelegate.drain()
     synthesizer.stopSpeaking(at: .immediate)
-    pcmLock.lock()
-    let cut = pendingPcm
-    pendingPcm.removeAll()
-    pcmLock.unlock()
-    // Stopping the node also fires the scheduled completions; they find nothing pending.
+    // Taking the queue first means the completions that stopping the node fires find nothing.
+    failQueued()
+    engineLock.lock()
     player?.stop()
-    for id in spoken + Array(cut) { sendEvent(EVENT_SPEECH_DONE, ["id": id, "finished": false]) }
+    engineLock.unlock()
+    for id in spoken { sendEvent(EVENT_SPEECH_DONE, ["id": id, "finished": false]) }
   }
 
   // MARK: Session events
@@ -213,9 +316,13 @@ public class VoiceSessionModule: Module {
     })
 
     observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: session, queue: .main) { [weak self] _ in
-      self?.engine = nil
-      self?.player = nil
-      self?.sendEvent(EVENT_MEDIA_RESET, [:])
+      guard let self else { return }
+      self.engineLock.lock()
+      // The old engine is gone with the media services; its pieces won't finish.
+      self.failQueued()
+      self.dropEngine()
+      self.engineLock.unlock()
+      self.sendEvent(EVENT_MEDIA_RESET, [:])
     })
   }
 

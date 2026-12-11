@@ -27,6 +27,10 @@ static NSError *KokoroOrtError(const char *message) {
       options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
       // Leave cores for audio and the interface.
       options.SetIntraOpNumThreads((int)MAX((NSUInteger)2, NSProcessInfo.processInfo.activeProcessorCount / 2));
+      // Let idle worker threads sleep instead of spinning between runs. Spinning burns the
+      // CPU while the voice plays, and iOS ends background apps that use too much of it.
+      options.AddConfigEntry("session.intra_op.allow_spinning", "0");
+      options.AddConfigEntry("session.inter_op.allow_spinning", "0");
       _session = std::make_unique<Ort::Session>(*_env, path.fileSystemRepresentation, options);
     } catch (const std::exception &e) {
       if (error) *error = KokoroOrtError(e.what());
