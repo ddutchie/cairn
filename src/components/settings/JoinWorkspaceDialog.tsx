@@ -50,7 +50,7 @@ export function JoinWorkspaceDialog({ open, onClose, returnFocusRef }: Props) {
     setError(null);
     try {
       const found =
-        from.kind === "dropbox" ? await syncClient.listDropboxWorkspaces() : await syncClient.listFolderWorkspaces(from.folder);
+        from.kind === "dropbox" ? await syncClient.listServiceWorkspaces("dropbox") : await syncClient.listFolderWorkspaces(from.folder);
       if (scanRef.current === scan) setWorkspaces(found);
     } catch (err) {
       if (scanRef.current === scan) {
@@ -109,7 +109,7 @@ export function JoinWorkspaceDialog({ open, onClose, returnFocusRef }: Props) {
       if (!target) return;
       const result =
         source.kind === "dropbox"
-          ? await syncClient.joinFromDropbox(ws.workspaceId, target)
+          ? await syncClient.joinFromService("dropbox", ws.workspaceId, target)
           : await syncClient.joinWorkspace(source.folder, ws.workspaceId, target);
       setJoined(result.name ?? ws.name ?? "the workspace");
       setTimeout(() => window.location.reload(), 1000);

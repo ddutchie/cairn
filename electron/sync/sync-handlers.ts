@@ -17,6 +17,7 @@ import {
   getSyncService,
   getServiceStore,
   setSyncService,
+  serviceNotReadyMessage,
   removeWorkspaceFromSyncFolder,
   syncDesktop,
   getSyncStatus,
@@ -138,16 +139,16 @@ export function registerSyncHandlers(
     }),
   );
 
-  register("sync:connectDropbox", () =>
+  register("sync:connectService", (_e, { service }) =>
     wrap(() => {
-      if (!getServiceStore("dropbox")) throw new Error("Sign in to Dropbox first.");
-      setSyncService(ctx.db, "dropbox");
+      if (!getServiceStore(service)) throw new Error(serviceNotReadyMessage(service));
+      setSyncService(ctx.db, service);
       refreshSyncStatus(ctx.db);
       return { ok: true as const };
     }),
   );
 
-  register("sync:listDropboxWorkspaces", () => wrap(() => listJoinableWorkspaces({ service: "dropbox" }, ctx.db)));
+  register("sync:listServiceWorkspaces", (_e, { service }) => wrap(() => listJoinableWorkspaces({ service }, ctx.db)));
 
   register("sync:joinWorkspace", (_e, req) =>
     wrap(async () => {

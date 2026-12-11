@@ -75,6 +75,9 @@ export interface ConflictCopy {
 
 export type ConflictResolution = "keepCopy" | "keepOriginal" | "keepMerged";
 
+/** Sync services a workspace can use instead of a folder. */
+export type SyncServiceName = "dropbox";
+
 /** `sync:dropboxStatus`: this computer's Dropbox sign-in and whether the open workspace uses it. */
 export interface DropboxSyncStatus {
   /** This build has a Dropbox app key. False until the app is registered with Dropbox. */
@@ -95,7 +98,7 @@ export type DropboxSignInResult =
 /** `sync:joinWorkspace`: where the workspace is published, and the empty local folder to put it in. */
 export type JoinWorkspaceRequest = (
   | { syncFolder: string; service?: undefined }
-  | { service: "dropbox"; syncFolder?: undefined }
+  | { service: SyncServiceName; syncFolder?: undefined }
 ) & { workspaceId: string; workspacePath: string };
 
 /** `sync:listFolderWorkspaces`: a workspace another device publishes in the sync folder. */

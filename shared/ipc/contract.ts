@@ -96,7 +96,7 @@ import type {
 import type { ApprovalGrant } from "../types/approval";
 import type {
   ConflictCopy, ConflictResolution, DesktopSyncResult, PeerProtocol, RestorableRow, SyncActivityRow,
-  SyncPendingBreakdown, SyncStatus, SyncFolderWorkspace, DropboxSyncStatus, DropboxSignInResult, JoinWorkspaceRequest,
+  SyncPendingBreakdown, SyncStatus, SyncFolderWorkspace, DropboxSyncStatus, DropboxSignInResult, JoinWorkspaceRequest, SyncServiceName,
 } from "../types/sync";
 import type {
   AutomationsFetchResult, ChatThemesFetchResult, PersonalitiesFetchResult, ProvidersFetchResult, RegistryFetchResult,
@@ -829,10 +829,10 @@ export interface IpcContract {
   "sync:dropboxSignIn": { args: []; result: DropboxSignInResult };
   /** Signs this computer out of Dropbox. Workspaces set to Dropbox wait offline until the next sign-in. */
   "sync:dropboxSignOut": { args: []; result: { ok: true } };
-  /** Syncs the open workspace through the signed-in Dropbox (replaces a connected folder). */
-  "sync:connectDropbox": { args: []; result: { ok: true } };
-  /** Workspaces other devices publish in the signed-in Dropbox. */
-  "sync:listDropboxWorkspaces": { args: []; result: SyncFolderWorkspace[] };
+  /** Syncs the open workspace through a signed-in service (replaces a connected folder). */
+  "sync:connectService": { args: [req: { service: SyncServiceName }]; result: { ok: true } };
+  /** Workspaces other devices publish through a signed-in service. */
+  "sync:listServiceWorkspaces": { args: [req: { service: SyncServiceName }]; result: SyncFolderWorkspace[] };
   /** Disconnect and delete this desktop's oplog/blobs for the workspace from the folder; phones are told via a marker. */
   "sync:removeFromFolder": { args: []; result: { removed: boolean } };
   "sync:now": { args: []; result: DesktopSyncResult };
@@ -1412,8 +1412,8 @@ const CHANNELS: ChannelRecord = {
   "sync:dropboxStatus": "read",
   "sync:dropboxSignIn": "read",
   "sync:dropboxSignOut": "read",
-  "sync:connectDropbox": "read",
-  "sync:listDropboxWorkspaces": "read",
+  "sync:connectService": "read",
+  "sync:listServiceWorkspaces": "read",
   "sync:removeFromFolder": "read",
   "sync:now": "read",
   "sync:status": "read",

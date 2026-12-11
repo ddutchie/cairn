@@ -21,8 +21,8 @@ vi.mock("@/lib/ipc/sync", () => ({
     listFolderWorkspaces: vi.fn((folder: string) => ipc.lists[folder]),
     joinWorkspace: vi.fn(),
     dropboxStatus: vi.fn(async () => ipc.dropbox),
-    listDropboxWorkspaces: vi.fn(async () => ipc.dropboxList),
-    joinFromDropbox: vi.fn(),
+    listServiceWorkspaces: vi.fn(async () => ipc.dropboxList),
+    joinFromService: vi.fn(),
   },
 }));
 vi.mock("@/lib/ipc/app", () => ({ appClient: { selectWorkspaceFolder: vi.fn() } }));

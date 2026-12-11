@@ -25,7 +25,7 @@ import type { SyncStore } from "../../shared/sync/store";
 import { inspectConflict, cleanConflictTitle } from "../../shared/sync/conflict";
 import { errMsg } from "../host-shared/errors";
 import { registerAttachments, syncAttachments, type AttachmentSyncResult } from "./attachments";
-import type { ConflictCopy, DesktopSyncResult, SyncPendingBreakdown, SyncState, SyncStatus } from "../../shared/types/sync";
+import type { ConflictCopy, DesktopSyncResult, SyncPendingBreakdown, SyncServiceName, SyncState, SyncStatus } from "../../shared/types/sync";
 
 export type { ConflictCopy, DesktopSyncResult, SyncState, SyncStatus };
 
@@ -288,14 +288,30 @@ export function clearSyncFolder(db: Database.Database): void {
 // ── sync through a service (Dropbox) ─────────────────────────────────────────
 
 /** Sync services a workspace can use instead of a folder. */
-export type SyncService = "dropbox";
+export type SyncService = SyncServiceName;
+
+const SERVICE_LABELS: Record<SyncService, string> = { dropbox: "Dropbox" };
+
+/** The service's name as the user sees it. */
+export function serviceLabel(service: SyncService): string {
+  return SERVICE_LABELS[service];
+}
+
+/** What to tell the user when a service isn't signed in or set up on this computer. */
+export function serviceNotReadyMessage(service: SyncService): string {
+  return service === "dropbox" ? "Sign in to Dropbox first." : `Set up ${serviceLabel(service)} on this computer first.`;
+}
+
+function isSyncService(value: string | undefined): value is SyncService {
+  return !!value && Object.prototype.hasOwnProperty.call(SERVICE_LABELS, value);
+}
 
 export function getSyncService(db: Database.Database): SyncService | null {
   if (syncServiceCache.has(db)) return syncServiceCache.get(db) ?? null;
   const row = db.prepare("SELECT value FROM sync_state WHERE key = ?").get(SERVICE_KEY) as
     | { value: string }
     | undefined;
-  const val: SyncService | null = row?.value === "dropbox" ? "dropbox" : null;
+  const val: SyncService | null = row && isSyncService(row.value) ? row.value : null;
   syncServiceCache.set(db, val);
   return val;
 }

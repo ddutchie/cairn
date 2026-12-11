@@ -2,7 +2,7 @@
  * Typed client for desktop sync (`sync:*`). Every failure rejects with the
  * main-process message; off-Electron calls reject with `IpcUnavailableError`.
  */
-import type { ConflictResolution, SyncStatus } from "../../../shared/types/sync";
+import type { ConflictResolution, SyncServiceName, SyncStatus } from "../../../shared/types/sync";
 import { domainCall, type ElectronApi } from "./client";
 
 type SyncApi = NonNullable<ElectronApi["sync"]>;
@@ -26,13 +26,13 @@ export const syncClient = {
   /** Opens the browser to sign in; resolves when the user finishes or cancels there. */
   dropboxSignIn: () => sync((s) => s.dropboxSignIn()),
   dropboxSignOut: () => sync((s) => s.dropboxSignOut()),
-  /** Sync the open workspace through Dropbox (replaces a connected folder). */
-  connectDropbox: () => sync((s) => s.connectDropbox()),
-  /** Workspaces other devices publish in the signed-in Dropbox. */
-  listDropboxWorkspaces: () => sync((s) => s.listDropboxWorkspaces()),
-  /** Join a workspace from Dropbox into a new empty local folder and switch to it. Reload afterwards. */
-  joinFromDropbox: (workspaceId: string, workspacePath: string) =>
-    sync((s) => s.joinFromDropbox(workspaceId, workspacePath)),
+  /** Sync the open workspace through a service (replaces a connected folder). */
+  connectService: (service: SyncServiceName) => sync((s) => s.connectService(service)),
+  /** Workspaces other devices publish through a service. */
+  listServiceWorkspaces: (service: SyncServiceName) => sync((s) => s.listServiceWorkspaces(service)),
+  /** Join a workspace from a service into a new empty local folder and switch to it. Reload afterwards. */
+  joinFromService: (service: SyncServiceName, workspaceId: string, workspacePath: string) =>
+    sync((s) => s.joinFromService(service, workspaceId, workspacePath)),
   now: () => sync((s) => s.now()),
   /** Current live status snapshot (state + pending/conflict counts + lastSyncAt). */
   status: () => sync((s) => s.status()),

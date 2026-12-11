@@ -68,7 +68,7 @@ export function SyncSettings() {
     setBusy(true);
     setDropboxError(null);
     try {
-      await syncClient.connectDropbox();
+      await syncClient.connectService("dropbox");
       setLast(null);
       // Start right away instead of waiting for the next background round.
       setLast(await syncClient.now());

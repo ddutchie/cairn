@@ -26,6 +26,8 @@ import {
   getDesktopEngine,
   getServiceStore,
   getSourceWorkspaceId,
+  serviceLabel,
+  serviceNotReadyMessage,
   setSourceWorkspaceId,
   setSyncFolder,
   setSyncService,
@@ -55,7 +57,7 @@ export type JoinRequest = JoinSource & {
 function sourceStore(source: JoinSource): SyncStore {
   if (source.service) {
     const store = getServiceStore(source.service);
-    if (!store) throw new Error("Sign in to Dropbox first.");
+    if (!store) throw new Error(serviceNotReadyMessage(source.service));
     return store;
   }
   return new FolderStore(source.syncFolder);
@@ -151,7 +153,7 @@ export async function joinSyncedWorkspace(deps: JoinDeps, req: JoinRequest): Pro
   const store = sourceStore(req);
   const available = await listStoreWorkspaces(store);
   if (!available.some((s) => s.workspaceId === req.workspaceId)) {
-    throw new Error(req.service ? "That workspace isn't in Dropbox any more." : "That workspace isn't in the sync folder any more.");
+    throw new Error(req.service ? `That workspace isn't in ${serviceLabel(req.service)} any more.` : "That workspace isn't in the sync folder any more.");
   }
 
   const workspacePath = path.resolve(req.workspacePath);
