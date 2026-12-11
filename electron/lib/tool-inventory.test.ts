@@ -1,17 +1,25 @@
 import { describe, it, expect } from "vitest";
 import { buildInventory, CHAT_GATED_TOOLS } from "./tool-inventory";
-import { CHAT_ONLY_TOOLS, CHAT_EXCLUDED_TOOLS, TOOL_SCHEMAS } from "./tool-schemas";
+import { CHAT_ONLY_TOOLS, CHAT_EXCLUDED_TOOLS, CHAT_DIRECT_CARD_TOOLS, TOOL_SCHEMAS } from "./tool-schemas";
 
 describe("tool-inventory", () => {
   it("chat registers the Cairn data tools except the codebase index, with deletes gated", async () => {
     const inv = await buildInventory();
     const cairn = inv.chat.filter((t) => t.source === "cairn");
-    expect(cairn.length).toBe(Object.keys(TOOL_SCHEMAS).length - CHAT_EXCLUDED_TOOLS.length);
-    for (const name of CHAT_EXCLUDED_TOOLS) {
+    expect(cairn.length).toBe(Object.keys(TOOL_SCHEMAS).length - CHAT_EXCLUDED_TOOLS.length - CHAT_DIRECT_CARD_TOOLS.length);
+    for (const name of [...CHAT_EXCLUDED_TOOLS, ...CHAT_DIRECT_CARD_TOOLS]) {
       expect(cairn.some((t) => t.name === name)).toBe(false);
       expect(inv.coding.some((t) => t.name === name)).toBe(true);
     }
     for (const name of CHAT_GATED_TOOLS) expect(cairn.find((t) => t.name === name)?.gated).toBe(true);
+  });
+
+  it("chat with a person watching proposes cards instead of creating them", async () => {
+    const inv = await buildInventory();
+    const chat = new Set(inv.chat.map((t) => t.name));
+    expect(chat.has("propose_tasks")).toBe(true);
+    expect(chat.has("create_task")).toBe(false);
+    expect(chat.has("spawn_tasks_from_note")).toBe(false);
   });
 
   it("coding adds the filesystem and exec tools chat never mounts", async () => {

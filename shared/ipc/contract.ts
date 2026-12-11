@@ -28,7 +28,7 @@ import type { MigrationApprovals, MigrationInventory, MigrationResult } from "..
 import type { TodayBrief, TodayHistoryEntry, TodayMarks, TodaySettings, TodayState } from "../today/brief";
 import type { TodayRoute } from "../today/route";
 import type { ChatPopoutPayload } from "../agent/chat-popout";
-import type { CaptureProposal } from "../capture/types";
+import type { CaptureProposal, CaptureTaskDraft } from "../capture/types";
 import type {
   VoiceDownloadProgress,
   VoicePackId,
@@ -703,6 +703,15 @@ export interface IpcContract {
     args: [req: { workspaceId: string; text: string; activeProjectId?: string | null }];
     result: CaptureProposal | null;
   };
+  /**
+   * "Turn a note into tasks": task drafts from a note, or from `text` (the part the user
+   * selected), for the preview. Writes nothing; the renderer creates the cards the user keeps.
+   * Rejects when AI isn't set up, the note is gone or empty, or the reply isn't a task list.
+   */
+  "ai:tasks:proposeFromNote": {
+    args: [req: { noteId: string; text?: string }];
+    result: { noteId: string; projectId: string; drafts: CaptureTaskDraft[] };
+  };
 
   // ── Auto-updater ─────────────────────────────────────────────────────────
   /** Quits and installs the downloaded update. */
@@ -1341,6 +1350,7 @@ const CHANNELS: ChannelRecord = {
   "ai:fetchKeyInfo": "read",
   "ai:probeProtocols": "read",
   "ai:capture:propose": "read",
+  "ai:tasks:proposeFromNote": "read",
   "updater:install": "read",
   "agent:getCodingAgents": "read",
   "agent:saveCodingAgent": "read",

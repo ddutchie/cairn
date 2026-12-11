@@ -160,6 +160,7 @@ export function humanizeTool(name: string, args: ToolArgs = {}, lookup: CairnNam
     case "instantiate_template": return { pre: "Created note from template", obj: short(args.title ?? args.templateName, "a template") };
     // ── Cairn tasks ──
     case "create_task": return { pre: "Created task", obj: short(args.title) };
+    case "propose_tasks": return { pre: "Proposed", obj: count(args.tasks, "task") };
     case "get_task": return { pre: "Read task", obj: task() };
     case "update_task": {
       // One normalized lookup feeds both the display and the rename check.

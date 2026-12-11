@@ -3,15 +3,16 @@
 import React, { useRef, useCallback, useState, useEffect, useMemo } from "react";
 import ReactMarkdown from "react-markdown";
 import "katex/dist/katex.min.css";
-import { Pin, PinOff, Calendar, Eye, Pencil, Code, Wand2, CheckCircle2, ChevronLeft, Sparkles, Maximize2, Minimize2 } from "lucide-react";
+import { Pin, PinOff, Calendar, Eye, Pencil, Code, ListChecks, ChevronLeft, Sparkles, Maximize2, Minimize2 } from "lucide-react";
 import { WikilinkPicker } from "./WikilinkPicker";
 import { useHiddenPersonaIds } from "@/lib/persona-notes";
 import { Spinner } from "@/components/ui/spinner";
+import { NoteTasksDialog } from "@/components/tasks/NoteTasksDialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { getActiveWikilink } from "@/lib/wikilink-parser";
 import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
-import { cn, formatRelative, plural, urlTransform } from "@/lib/utils";
+import { cn, formatRelative, urlTransform } from "@/lib/utils";
 import { NoteExportMenu } from "./note-export-menu";
 import { NoteInsertMenu } from "./note-insert-menu";
 import { TemplateBar } from "./template-bar";
@@ -88,11 +89,9 @@ export function NoteBodyLoading({ failed = false, onRetry }: { failed?: boolean;
 }
 
 function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) {
-  const { updateNote, aiConfig, activeProjectId, getProjectColumns, tags, createTag, getTagById, activeWorkspaceId, setView, notes, projects, noteChangeMarks, clearNoteChangeMark, notesFullscreen, toggleNotesFullscreen, fontFamily: fontFamilyId } = useCairnStore(useShallow((s) => ({
+  const { updateNote, aiConfig, tags, createTag, getTagById, activeWorkspaceId, setView, notes, projects, noteChangeMarks, clearNoteChangeMark, notesFullscreen, toggleNotesFullscreen, fontFamily: fontFamilyId } = useCairnStore(useShallow((s) => ({
     updateNote:        s.updateNote,
     aiConfig:          s.aiConfig,
-    activeProjectId:   s.activeProjectId,
-    getProjectColumns: s.getProjectColumns,
     tags:              s.tags,
     createTag:         s.createTag,
     getTagById:        s.getTagById,
@@ -223,10 +222,8 @@ function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) 
     return () => { offStarted(); offEnded(); };
   }, [note.id]);
 
-  // Spawn tasks state
-  const [spawnLoading, setSpawnLoading] = useState(false);
-  const [spawnResult, setSpawnResult] = useState<{ count: number } | null>(null);
-  const [spawnToolCalls, setSpawnToolCalls] = useState<string[]>([]);
+  // "Turn into tasks": the preview dialog, for the whole note or the selected text.
+  const [taskSource, setTaskSource] = useState<{ text?: string } | null>(null);
 
   // AI toolbar state
   const [aiLoading, setAiLoading] = useState(false);
@@ -545,57 +542,6 @@ function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) 
     }
   }, [openWikilinkPicker]);
 
-  const handleSpawnTasks = useCallback(async () => {
-    if (!hasElectron() || !activeProjectId) return;
-
-    const projectColumns = getProjectColumns(activeProjectId);
-    const backlogCol = projectColumns.find((c) => c.type === "backlog") ?? projectColumns[0];
-    if (!backlogCol) return;
-
-    setSpawnLoading(true);
-    setSpawnResult(null);
-    setSpawnToolCalls([]);
-    let failed = false;
-    try {
-      const result = await new Promise<{ content: string }>((resolve) => {
-        let content = "";
-        const fold = createSessionEventFold({
-          onToolCall: (call) => {
-            if (call.name === "create_task") {
-              const title = typeof call.args?.title === "string" ? call.args.title : "";
-              setSpawnToolCalls((prev) => [...prev, `Creating task "${title}"`]);
-            }
-          },
-          onAssistantMessage: (message) => { content = message.text; },
-          onTurnEnd: (reason, detail) => {
-            unsub();
-            failed = !isBenignTurnEnd(reason);
-            if (failed) reportIpcError(new Error(detail ?? "The AI request failed."));
-            resolve({ content });
-          },
-        });
-        const unsub = sessionClient.onEvent((e) => {
-          if (e.sessionId === "chat-spawn-tasks") fold(e.event);
-        });
-         void sessionClient.prompt({
-           sessionId: "chat-spawn-tasks",
-           profile: "chat",
-           prompt: `Spawn tasks from the note with id="${note.id}" into column "${backlogCol.id}". Use the spawn_tasks_from_note tool.`,
-          projectId: activeProjectId,
-          config: { provider: aiConfig.provider, baseUrl: aiConfig.baseUrl, model: aiConfig.model, apiKey: aiConfig.apiKey },
-        }).catch(() => {});
-      });
-
-      if (failed) return;
-      // Try to parse task count from the tool result embedded in the response
-      const match = result.content?.match(/(\d+)\s+task/i);
-      const count = match ? parseInt(match[1], 10) : null;
-      setSpawnResult({ count: count ?? 0 });
-      setTimeout(() => setSpawnResult(null), 4000);
-    } finally {
-      setSpawnLoading(false);
-    }
-  }, [note.id, activeProjectId, getProjectColumns, aiConfig]);
 
   // ── Stable ReactMarkdown component overrides ──────────────────────────────
   // Toggle the Nth checkbox (document order) in the raw markdown source.
@@ -738,34 +684,19 @@ function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) 
 
         {/* Meta */}
         <div className="flex items-center gap-2 flex-wrap md:flex-nowrap">
-          {aiEnabled && (spawnLoading ? (
-            <div role="status" className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-[var(--surface-2)] border border-[var(--border)]">
-              <Spinner size={11} tone="accent" />
-              <span className="text-sm text-[var(--text-tertiary)]">
-                {spawnToolCalls.length === 0
-                  ? "Analysing…"
-                  : spawnToolCalls[spawnToolCalls.length - 1].replace("Creating task ", "").replace(/^"|"$/g, "")}
-              </span>
-              {spawnToolCalls.length > 0 && (
-                <span className="text-xs text-[var(--accent)] font-medium">{spawnToolCalls.length}</span>
-              )}
-            </div>
-          ) : (
-            <Tooltip content="Spawn tasks from this note">
+          {aiEnabled && hasElectron() && (
+            <Tooltip content="Review tasks from this note before they're created">
               <button
-                onClick={handleSpawnTasks}
-                className={cn(
-                  "flex items-center gap-1.5 px-2 py-1 rounded-md text-xs transition-colors whitespace-nowrap",
-                  spawnResult
-                    ? "text-[var(--success)] bg-[var(--success)]/10"
-                    : "text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]"
-                )}
+                // Save the latest edits first: the proposal reads the note as stored.
+                onClick={() => { flushPending(); setTaskSource({}); }}
+                data-testid="note-turn-into-tasks"
+                className="flex items-center gap-1.5 px-2 py-1 rounded-md text-xs transition-colors whitespace-nowrap text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]"
               >
-                {spawnResult ? <CheckCircle2 size={12} /> : <Wand2 size={12} />}
-                {spawnResult ? `${plural(spawnResult.count, "task")} added` : "Spawn tasks"}
+                <ListChecks size={12} />
+                Turn into tasks
               </button>
             </Tooltip>
-          ))}
+          )}
 
           {mode === "read" && <NoteExportMenu noteId={note.id} title={note.title} proseRef={proseRef} fontFamilyId={fontFamilyId} />}
           <div className="flex items-center gap-1">
@@ -835,6 +766,13 @@ function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) 
       {mode !== "read" && (
         <AITextToolbar
           onAction={handleAIAction}
+          onMakeTasks={hasElectron() ? () => {
+            const text = selectionRef.current?.text;
+            setPreviewText(null);
+            selectionRef.current = null;
+            if (!text) flushPending();
+            setTaskSource(text ? { text } : {});
+          } : undefined}
           onFormat={handleFormat}
           loading={aiLoading}
           hasSelection={hasSelection}
@@ -992,6 +930,10 @@ function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) 
         }
         return null;
       })()}
+
+      {taskSource && (
+        <NoteTasksDialog noteId={note.id} noteTitle={note.title} text={taskSource.text} onClose={() => setTaskSource(null)} />
+      )}
      </div>
    );
  }

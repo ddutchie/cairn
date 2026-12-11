@@ -23,6 +23,8 @@ import { executeHandler as executeMcpTool } from "../../mcp/tools";
 import { CONSOLIDATED_TOOLS, runConsolidatedTool } from "../../mcp/tools/consolidated";
 import { lazy } from "../../host-shared/lazy";
 import { get_today } from "../../mcp/tools/today";
+import { parseProposedTasks } from "../../../shared/capture/note-tasks";
+import { localDate } from "../../../shared/today/brief";
 
 /**
  * Execute one chat tool. Consolidated (model-facing) tools are translated onto
@@ -296,6 +298,30 @@ export async function executeTool(
         title: args.title as string,
         requirements: args.requirements as string,
       }, llmConfig);
+    }
+    case "propose_tasks": {
+      // Writes nothing: the chat shows these as a preview and creates the cards the user keeps.
+      if (!getWin?.()) {
+        return { error: "propose_tasks needs a person to review the preview, and this is a background run. Use create_task instead." };
+      }
+      const project = snap.projects.find((p) => p.id === args.projectId);
+      if (!project) return { error: `Project not found: ${String(args.projectId)}` };
+      if (!snap.columns.some((c) => c.projectId === project.id)) return { error: `Project "${project.name}" has no board columns to add tasks to.` };
+      const linkNoteId = typeof args.linkNoteId === "string" && args.linkNoteId ? args.linkNoteId : undefined;
+      const note = linkNoteId ? snap.notes.find((n) => n.id === linkNoteId) : undefined;
+      if (linkNoteId && !note) return { error: `Note not found: ${linkNoteId}` };
+      const parsed = parseProposedTasks(args.tasks, localDate(new Date()));
+      if ("error" in parsed) return { error: `propose_tasks: ${parsed.error}` };
+      return {
+        ok: true,
+        status: "awaiting_review",
+        projectId: project.id,
+        projectName: project.name,
+        ...(note ? { linkNoteId: note.id, noteTitle: note.title } : {}),
+        ...(typeof args.columnType === "string" ? { columnType: args.columnType } : {}),
+        tasks: parsed.tasks,
+        message: `Showing ${parsed.tasks.length} proposed task${parsed.tasks.length === 1 ? "" : "s"} for review. Nothing is created until the user confirms them in the preview.`,
+      };
     }
     case "spawn_tasks_from_note": {
       const note = snap.notes.find((n) => n.id === args.noteId);
