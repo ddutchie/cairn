@@ -92,11 +92,11 @@ export function VoiceSettings() {
         <SettingsRow label="Enable voice mode" description="Adds voice controls above the chat box and a read aloud button on replies.">
           <Toggle checked={settings.enabled} onChange={(enabled) => updateVoiceSettings({ enabled })} />
         </SettingsRow>
-        <SettingsRow label="How to talk" description="Hold to talk works anywhere. Hands-free listens for when you start and stop speaking; headphones help.">
+        <SettingsRow label="How to talk" description="Hands-free listens for when you start and stop speaking; headphones help. Hold to talk suits noisy rooms.">
           <Select<VoiceMode>
             ariaLabel="How to talk"
             value={settings.mode}
-            options={[{ value: "push-to-talk", label: "Hold to talk" }, { value: "hands-free", label: "Hands-free" }]}
+            options={[{ value: "hands-free", label: "Hands-free" }, { value: "push-to-talk", label: "Hold to talk" }]}
             onChange={(mode) => updateVoiceSettings({ mode })}
           />
         </SettingsRow>
