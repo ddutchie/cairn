@@ -1,7 +1,7 @@
 /** Desktop sync (synced-folder oplog). */
 
 import { invokeContract, onIpcEvent } from "./ipc";
-import type { ConflictResolution, SyncServiceName, SyncStatus } from "../../shared/types/sync";
+import type { ConflictResolution, SyncServiceName, S3SaveRequest, SyncStatus } from "../../shared/types/sync";
 
 export const syncApi = {
   // ── Desktop sync (synced-folder oplog: connect folder + manual sync) ──
@@ -19,7 +19,11 @@ export const syncApi = {
     dropboxStatus: () => invokeContract("sync:dropboxStatus"),
     dropboxSignIn: () => invokeContract("sync:dropboxSignIn"),
     dropboxSignOut: () => invokeContract("sync:dropboxSignOut"),
-    // Any sync service (Dropbox): use it for the open workspace, list and join its workspaces.
+    // S3-compatible bucket: one per computer, tested before its keys are kept.
+    s3Status: () => invokeContract("sync:s3Status"),
+    s3Save: (req: S3SaveRequest) => invokeContract("sync:s3Save", req),
+    s3Forget: () => invokeContract("sync:s3Forget"),
+    // Any sync service (Dropbox, S3): use it for the open workspace, list and join its workspaces.
     connectService: (service: SyncServiceName) => invokeContract("sync:connectService", { service }),
     listServiceWorkspaces: (service: SyncServiceName) => invokeContract("sync:listServiceWorkspaces", { service }),
     joinFromService: (service: SyncServiceName, workspaceId: string, workspacePath: string) =>

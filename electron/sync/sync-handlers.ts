@@ -1,5 +1,5 @@
 /**
- * IPC handlers for desktop sync (folder or Dropbox connect + manual sync +
+ * IPC handlers for desktop sync (folder, Dropbox or S3 connect + manual sync +
  * status + conflict resolution).
  *
  * Lives under electron/sync/ (type-checked via tsconfig.shared.json) so it can
@@ -33,7 +33,7 @@ import {
   type ConflictResolveDeps,
 } from "./desktop-sync";
 import { joinSyncedWorkspace, listJoinableWorkspaces } from "./workspace-join";
-import type { DropboxSignInResult, DropboxSyncStatus } from "../../shared/types/sync";
+import type { DropboxSignInResult, DropboxSyncStatus, S3SaveRequest, S3SaveResult, S3SyncStatus } from "../../shared/types/sync";
 
 interface SyncHandlerCtx {
   db: Database.Database;
@@ -58,6 +58,12 @@ interface SyncHandlerCtx {
     status: () => Omit<DropboxSyncStatus, "connected">;
     signIn: () => Promise<DropboxSignInResult>;
     signOut: () => Promise<void>;
+  };
+  /** This computer's S3-compatible bucket (electron/lib/s3-account.ts). */
+  s3: {
+    status: () => Omit<S3SyncStatus, "connected">;
+    save: (req: S3SaveRequest) => Promise<S3SaveResult>;
+    forget: () => void;
   };
 }
 
@@ -134,6 +140,26 @@ export function registerSyncHandlers(
   register("sync:dropboxSignOut", () =>
     wrap(async () => {
       await ctx.dropbox.signOut();
+      refreshSyncStatus(ctx.db);
+      return { ok: true as const };
+    }),
+  );
+
+  // ── S3-compatible bucket ──
+  register("sync:s3Status", () => wrap(() => ({ ...ctx.s3.status(), connected: getSyncService(ctx.db) === "s3" })));
+
+  register("sync:s3Save", (_e, req) =>
+    wrap(async () => {
+      const result = await ctx.s3.save(req);
+      // A workspace that was waiting for its bucket can sync again.
+      refreshSyncStatus(ctx.db);
+      return result;
+    }),
+  );
+
+  register("sync:s3Forget", () =>
+    wrap(() => {
+      ctx.s3.forget();
       refreshSyncStatus(ctx.db);
       return { ok: true as const };
     }),

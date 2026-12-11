@@ -8,6 +8,7 @@ import { ConfirmButton } from "@/components/ui/confirm-button";
 import { SettingsGroup, SettingsRow } from "./shared";
 import { openConflictModal } from "@/lib/sync-client";
 import { SyncActivityPanel } from "./SyncActivityPanel";
+import { S3BucketForm } from "./S3BucketForm";
 
 interface SyncNowResult {
   drained: number;
@@ -19,7 +20,7 @@ interface SyncNowResult {
 
 import { syncClient } from "@/lib/ipc/sync";
 import { hasElectron } from "@/lib/ipc/client";
-import type { DropboxSyncStatus } from "../../../shared/types/sync";
+import type { DropboxSyncStatus, S3SyncStatus, SyncServiceName } from "../../../shared/types/sync";
 
 export function SyncSettings() {
   const [folder, setFolder] = useState<string | null>(null);
@@ -29,11 +30,15 @@ export function SyncSettings() {
   const [dropbox, setDropbox] = useState<DropboxSyncStatus | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   const [dropboxError, setDropboxError] = useState<string | null>(null);
+  const [s3, setS3] = useState<S3SyncStatus | null>(null);
+  const [addingBucket, setAddingBucket] = useState(false);
+  const [s3Error, setS3Error] = useState<string | null>(null);
 
   const refresh = () => {
     if (!hasElectron("sync")) return;
     syncClient.getFolder().then(setFolder).catch(() => {});
     syncClient.dropboxStatus().then(setDropbox).catch(() => {});
+    syncClient.s3Status().then(setS3).catch(() => {});
   };
   useEffect(refresh, []);
 
@@ -63,17 +68,29 @@ export function SyncSettings() {
     }
   };
 
-  const onUseDropbox = async () => {
+  const onUseService = async (service: SyncServiceName) => {
     if (!hasElectron("sync")) return;
+    const setError = service === "dropbox" ? setDropboxError : setS3Error;
     setBusy(true);
-    setDropboxError(null);
+    setError(null);
     try {
-      await syncClient.connectService("dropbox");
+      await syncClient.connectService(service);
       setLast(null);
       // Start right away instead of waiting for the next background round.
       setLast(await syncClient.now());
     } catch (err) {
-      setDropboxError(err instanceof Error ? err.message : String(err));
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+      refresh();
+    }
+  };
+
+  const onForgetBucket = async () => {
+    if (!hasElectron("sync")) return;
+    setBusy(true);
+    try {
+      await syncClient.s3Forget();
     } finally {
       setBusy(false);
       refresh();
@@ -130,14 +147,17 @@ export function SyncSettings() {
   };
 
   const viaDropbox = !!dropbox?.connected;
-  const connected = !!folder || viaDropbox;
-  const dropboxWaiting = viaDropbox && !dropbox?.signedIn;
-  const where = viaDropbox ? "Dropbox" : "the folder";
+  const viaS3 = !!s3?.connected;
+  const viaService = viaDropbox || viaS3;
+  const connected = !!folder || viaService;
+  const serviceWaiting = (viaDropbox && !dropbox?.signedIn) || (viaS3 && !s3?.saved);
+  const where = viaDropbox ? "Dropbox" : viaS3 ? "the bucket" : "the folder";
+  const bucketLabel = s3?.saved ? `${s3.bucket}${s3.prefix ? `/${s3.prefix}` : ""}` : "";
 
   return (
     <SettingsGroup
       title="Mobile app sync"
-      description="Syncs this workspace with your other computers and the Cairn mobile app, through Dropbox or a shared cloud folder (iCloud Drive, Syncthing). Only change logs pass through, never the database."
+      description="Syncs this workspace with your other computers and the Cairn mobile app, through Dropbox, your own S3-compatible bucket or a shared cloud folder (iCloud Drive, Syncthing). Only change logs pass through, never the database."
     >
       <SettingsRow
         label="Dropbox"
@@ -152,7 +172,7 @@ export function SyncSettings() {
         {dropbox?.signedIn ? (
           <div className="flex gap-2">
             {!viaDropbox && (
-              <Button variant="default" size="sm" onClick={onUseDropbox} disabled={busy}>
+              <Button variant="default" size="sm" onClick={() => onUseService("dropbox")} disabled={busy}>
                 Use for this workspace
               </Button>
             )}
@@ -173,6 +193,47 @@ export function SyncSettings() {
         </p>
       )}
 
+      <SettingsRow
+        label="S3-compatible storage"
+        description={
+          s3?.saved
+            ? `Bucket ${bucketLabel} (key ending ${s3.accessKeyHint}). Your keys stay in this computer's keychain.`
+            : "Your own bucket on Cloudflare R2, Backblaze B2, Supabase, Amazon S3 or MinIO. Add it once on each computer."
+        }
+      >
+        {s3?.saved ? (
+          <div className="flex gap-2">
+            {!viaS3 && (
+              <Button variant="default" size="sm" onClick={() => onUseService("s3")} disabled={busy}>
+                Use for this workspace
+              </Button>
+            )}
+            <Button variant="ghost" size="sm" onClick={onForgetBucket} disabled={busy}>
+              Forget
+            </Button>
+          </div>
+        ) : (
+          <Button variant="default" size="sm" onClick={() => setAddingBucket(true)} disabled={!s3?.available || busy || addingBucket}>
+            <Cloud size={13} className="mr-1.5" />
+            Add a bucket
+          </Button>
+        )}
+      </SettingsRow>
+      {addingBucket && !s3?.saved && (
+        <S3BucketForm
+          onSaved={() => {
+            setAddingBucket(false);
+            refresh();
+          }}
+          onCancel={() => setAddingBucket(false)}
+        />
+      )}
+      {s3Error && (
+        <p role="alert" className="text-xs text-[var(--danger)] mt-1">
+          {s3Error}
+        </p>
+      )}
+
       <SettingsRow label="Shared sync folder" description="Or pick a cloud folder your phone also syncs with.">
         {folder ? (
           <Button variant="ghost" size="sm" onClick={onDisconnect} disabled={busy}>
@@ -188,17 +249,21 @@ export function SyncSettings() {
 
       {connected && (
         <div className="mt-4 p-4 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] space-y-4 animate-fade-in">
-          {viaDropbox ? (
+          {viaService ? (
             <div className="flex items-center gap-2">
-              {dropboxWaiting ? (
+              {serviceWaiting ? (
                 <AlertCircle size={14} className="text-[var(--warning)] shrink-0" />
               ) : (
                 <CheckCircle2 size={14} className="text-[var(--success)] shrink-0" />
               )}
               <span className="text-sm text-[var(--text-primary)]">
-                {dropboxWaiting
-                  ? "This workspace syncs through Dropbox, which is signed out. Sign in to resume."
-                  : "This workspace syncs through Dropbox."}
+                {viaDropbox
+                  ? serviceWaiting
+                    ? "This workspace syncs through Dropbox, which is signed out. Sign in to resume."
+                    : "This workspace syncs through Dropbox."
+                  : serviceWaiting
+                    ? "This workspace syncs through an S3 bucket that isn't set up on this computer. Add it to resume."
+                    : `This workspace syncs through ${bucketLabel}.`}
               </span>
               <Button variant="ghost" size="sm" className="ml-auto" onClick={onDisconnect} disabled={busy}>
                 Disconnect

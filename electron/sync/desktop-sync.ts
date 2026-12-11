@@ -290,7 +290,7 @@ export function clearSyncFolder(db: Database.Database): void {
 /** Sync services a workspace can use instead of a folder. */
 export type SyncService = SyncServiceName;
 
-const SERVICE_LABELS: Record<SyncService, string> = { dropbox: "Dropbox" };
+const SERVICE_LABELS: Record<SyncService, string> = { dropbox: "Dropbox", s3: "your S3 bucket" };
 
 /** The service's name as the user sees it. */
 export function serviceLabel(service: SyncService): string {
@@ -299,7 +299,9 @@ export function serviceLabel(service: SyncService): string {
 
 /** What to tell the user when a service isn't signed in or set up on this computer. */
 export function serviceNotReadyMessage(service: SyncService): string {
-  return service === "dropbox" ? "Sign in to Dropbox first." : `Set up ${serviceLabel(service)} on this computer first.`;
+  if (service === "dropbox") return "Sign in to Dropbox first.";
+  if (service === "s3") return "Add your S3 bucket on this computer first.";
+  return `Set up ${serviceLabel(service)} on this computer first.`;
 }
 
 function isSyncService(value: string | undefined): value is SyncService {

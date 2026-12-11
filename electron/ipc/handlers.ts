@@ -61,6 +61,7 @@ import { suppressNextChange } from "../file-watcher";
 import { getProjectName } from "./result-helpers";
 import { broadcastEvent } from "./registry";
 import { getDropboxStatus, signInWithDropbox, signOutOfDropbox } from "../lib/dropbox-account";
+import { forgetS3Bucket, getS3Status, saveS3Bucket } from "../lib/s3-account";
 
 /**
  * Register the DB + chat + flow + ai + llama + graph IPC handlers.
@@ -438,6 +439,12 @@ export function registerAppHandlers(
         status: getDropboxStatus,
         signIn: signInWithDropbox,
         signOut: signOutOfDropbox,
+      },
+      // The S3 bucket and keys live in electron/lib (keychain).
+      s3: {
+        status: getS3Status,
+        save: saveS3Bucket,
+        forget: forgetS3Bucket,
       },
     },
     registerContractHandle,

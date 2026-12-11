@@ -120,6 +120,7 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
   { page: "mcp", label: "MCP server", keywords: "claude desktop opencode config json" },
   { page: "mcp", label: "MCP tools" },
   { page: "sync", label: "Dropbox", keywords: "sign in cloud sync other computer" },
+  { page: "sync", label: "S3-compatible storage", keywords: "bucket r2 cloudflare backblaze b2 supabase amazon aws minio keys" },
   { page: "sync", label: "Shared sync folder", keywords: "mobile phone icloud dropbox syncthing" },
   { page: "data", label: "Export data", keywords: "backup json" },
   { page: "data", label: "Assets folder", keywords: "images attachments" },

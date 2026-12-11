@@ -96,7 +96,7 @@ import type {
 import type { ApprovalGrant } from "../types/approval";
 import type {
   ConflictCopy, ConflictResolution, DesktopSyncResult, PeerProtocol, RestorableRow, SyncActivityRow,
-  SyncPendingBreakdown, SyncStatus, SyncFolderWorkspace, DropboxSyncStatus, DropboxSignInResult, JoinWorkspaceRequest, SyncServiceName,
+  SyncPendingBreakdown, SyncStatus, SyncFolderWorkspace, DropboxSyncStatus, DropboxSignInResult, JoinWorkspaceRequest, SyncServiceName, S3SyncStatus, S3SaveRequest, S3SaveResult,
 } from "../types/sync";
 import type {
   AutomationsFetchResult, ChatThemesFetchResult, PersonalitiesFetchResult, ProvidersFetchResult, RegistryFetchResult,
@@ -838,6 +838,12 @@ export interface IpcContract {
   "sync:dropboxSignIn": { args: []; result: DropboxSignInResult };
   /** Signs this computer out of Dropbox. Workspaces set to Dropbox wait offline until the next sign-in. */
   "sync:dropboxSignOut": { args: []; result: { ok: true } };
+  /** This computer's saved S3-compatible bucket (no secret), and whether the open workspace syncs through it. */
+  "sync:s3Status": { args: []; result: S3SyncStatus };
+  /** Tests a bucket and its keys (list, write, delete a check file) and keeps them in the keychain only if that works. */
+  "sync:s3Save": { args: [req: S3SaveRequest]; result: S3SaveResult };
+  /** Forgets this computer's bucket and keys. Workspaces set to S3 wait offline until a bucket is saved again. */
+  "sync:s3Forget": { args: []; result: { ok: true } };
   /** Syncs the open workspace through a signed-in service (replaces a connected folder). */
   "sync:connectService": { args: [req: { service: SyncServiceName }]; result: { ok: true } };
   /** Workspaces other devices publish through a signed-in service. */
@@ -1422,6 +1428,9 @@ const CHANNELS: ChannelRecord = {
   "sync:dropboxStatus": "read",
   "sync:dropboxSignIn": "read",
   "sync:dropboxSignOut": "read",
+  "sync:s3Status": "read",
+  "sync:s3Save": "read",
+  "sync:s3Forget": "read",
   "sync:connectService": "read",
   "sync:listServiceWorkspaces": "read",
   "sync:removeFromFolder": "read",

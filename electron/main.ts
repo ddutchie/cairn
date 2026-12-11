@@ -59,6 +59,7 @@ import { errMsg } from "./host-shared/errors";
 import type { SyncStatus } from "../shared/types/sync";
 import { registerQuickCapture } from "./lib/quick-capture";
 import { getDropboxStore } from "./lib/dropbox-account";
+import { getS3Store } from "./lib/s3-account";
 import { createWindow, isMainWindow } from "./main-window";
 import { registerDeepLinks, markRendererReadyForDeepLinks } from "./deep-links";
 
@@ -566,8 +567,10 @@ app.whenReady().then(async () => {
   // re-emit .md files for inbound note changes.
   desktopSync.setNoteFileProjector(projectNoteToDisk);
   desktopSync.setAttachmentWorkspaceProvider(() => ctx.workspacePath);
-  // A workspace set to sync through Dropbox gets the signed-in app folder (null when signed out).
-  desktopSync.setServiceStoreProvider((service: string) => (service === "dropbox" ? getDropboxStore() : null));
+  // A workspace set to sync through a service gets this computer's account for it (null when signed out).
+  desktopSync.setServiceStoreProvider((service: string) =>
+    service === "dropbox" ? getDropboxStore() : service === "s3" ? getS3Store() : null,
+  );
   // People layer: keep meeting notes' attendees/date frontmatter in line with
   // attendee rows that arrived from other devices (no-op while the flag is off).
   // Notes whose write failed (or whose file wasn't there yet) are retried on
