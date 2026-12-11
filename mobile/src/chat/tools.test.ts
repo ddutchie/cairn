@@ -15,7 +15,6 @@ import { createExpoSyncDb } from "../db/expo-sync-db";
 const PEOPLE_TOOL_ARGS: Readonly<Record<string, readonly string[]>> = {
   ensure_note: ["attendees", "date"],
   update_notes: ["attendees", "date"],
-  create_task: ["owner"],
   update_tasks: ["owner"],
 };
 
@@ -45,6 +44,9 @@ vi.mock("./services", () => ({ serviceToolDefs: () => [] }));
 vi.mock("./tool-toggles", () => ({ isToolEnabled: () => true }));
 vi.mock("./mcp-store", () => ({ getCachedMcpToolDefs: () => [], getInstalledMcpServer: () => undefined, toRuntimeConfig: () => ({}) }));
 vi.mock("./mcp-client", () => ({}));
+// The preview card: each test says what the user did with it.
+const preview = vi.hoisted(() => ({ askTaskPreview: vi.fn() }));
+vi.mock("./task-preview-store", () => preview);
 
 const { TOOLS, WRITE_TOOL_NAMES, TOOL_MAP, builtinTools } = await import("./tools");
 const run = (name: string, args: Record<string, unknown>) => TOOL_MAP.get(name)!.run(args) as Promise<Record<string, unknown>> | Record<string, unknown>;
@@ -160,13 +162,69 @@ describe("mobile consolidated tools route to the right queries", () => {
     expect(res.changes).toEqual([{ id: "n1", title: "New", field: "title", from: "Old", to: "New" }]);
   });
 
-  it("create_task defaults to the backlog column and applies due date, tags and links", async () => {
-    q.listColumns.mockReturnValue([{ id: "todo", type: "todo" }, { id: "back", type: "backlog" }]);
-    const res = await run("create_task", { projectId: "p", title: "Ship", dueDate: "2026-11-01", tagNames: ["x"], linkNoteIds: ["n1"] });
-    expect(q.createTask).toHaveBeenCalledWith("p", "back", "Ship", { description: undefined, priority: undefined });
-    expect(q.updateTask).toHaveBeenCalledWith("new-card", { dueDate: "2026-11-01" });
-    expect(q.linkNoteToTask).toHaveBeenCalledWith("n1", "new-card");
-    expect(res).toMatchObject({ id: "new-card", columnId: "back" });
+  describe("propose_tasks", () => {
+    beforeEach(() => {
+      q.listProjects.mockReturnValue([{ id: "p", name: "Garden" }]);
+      q.listColumns.mockReturnValue([{ id: "todo", name: "To do", type: "todo" }, { id: "back", name: "Backlog", type: "backlog" }]);
+      q.listCards.mockReturnValue([{ title: "Water the beds" }]);
+      q.getNote.mockImplementation((id: string) => (id === "n1" ? { id: "n1", title: "Spring plan" } : null));
+      q.createTask.mockReset();
+      q.updateTask.mockClear();
+      q.linkNoteToTask.mockClear();
+      q.deleteCard.mockClear();
+      preview.askTaskPreview.mockReset();
+    });
+
+    it("shows the preview first and creates only the cards the user kept", async () => {
+      preview.askTaskPreview.mockImplementation(async () => {
+        expect(q.createTask).not.toHaveBeenCalled();
+        return { drafts: [{ title: "Order seeds", dueDate: "2999-11-01" }] };
+      });
+      q.createTask.mockReturnValue("c1");
+      const res = await run("propose_tasks", {
+        projectId: "p",
+        linkNoteId: "n1",
+        tasks: [{ title: "Order seeds", dueDate: "2999-11-01" }, { title: "Water the beds" }],
+      });
+      const req = preview.askTaskPreview.mock.calls[0][0];
+      expect(req).toMatchObject({ projectName: "Garden", noteTitle: "Spring plan" });
+      // A card with the same title already on the board starts unticked.
+      expect(req.rows.map((r: { title: string; keep: boolean }) => [r.title, r.keep])).toEqual([["Order seeds", true], ["Water the beds", false]]);
+      expect(q.createTask).toHaveBeenCalledTimes(1);
+      expect(q.createTask).toHaveBeenCalledWith("p", "back", "Order seeds", { description: undefined, priority: undefined });
+      expect(q.updateTask).toHaveBeenCalledWith("c1", { dueDate: "2999-11-01" });
+      expect(q.linkNoteToTask).toHaveBeenCalledWith("n1", "c1");
+      expect(res).toEqual({ ok: true, projectName: "Garden", created: [{ id: "c1", title: "Order seeds" }] });
+    });
+
+    it("creates nothing when the user dismisses the preview", async () => {
+      preview.askTaskPreview.mockResolvedValue({ dismissed: true });
+      const res = await run("propose_tasks", { projectId: "p", tasks: [{ title: "Order seeds" }] });
+      expect(q.createTask).not.toHaveBeenCalled();
+      expect(res).toMatchObject({ dismissed: true, created: [] });
+    });
+
+    it("places the cards in the column asked for", async () => {
+      preview.askTaskPreview.mockResolvedValue({ drafts: [{ title: "Order seeds" }] });
+      q.createTask.mockReturnValue("c1");
+      await run("propose_tasks", { projectId: "p", columnType: "todo", tasks: [{ title: "Order seeds" }] });
+      expect(q.createTask).toHaveBeenCalledWith("p", "todo", "Order seeds", expect.anything());
+    });
+
+    it("removes the cards already made when a later one fails", async () => {
+      preview.askTaskPreview.mockResolvedValue({ drafts: [{ title: "One" }, { title: "Two" }] });
+      q.createTask.mockReturnValueOnce("c1").mockImplementationOnce(() => { throw new Error("disk full"); });
+      const res = await run("propose_tasks", { projectId: "p", tasks: [{ title: "One" }, { title: "Two" }] });
+      expect(q.deleteCard).toHaveBeenCalledWith("c1");
+      expect(String(res.error)).toMatch(/disk full.*Nothing was created/);
+    });
+
+    it("refuses bad arguments before showing anything", async () => {
+      expect(String((await run("propose_tasks", { projectId: "nope", tasks: [{ title: "A" }] })).error)).toMatch(/Project not found/);
+      expect(String((await run("propose_tasks", { projectId: "p", linkNoteId: "gone", tasks: [{ title: "A" }] })).error)).toMatch(/Note not found/);
+      expect((await run("propose_tasks", { projectId: "p", tasks: [] })).error).toBeDefined();
+      expect(preview.askTaskPreview).not.toHaveBeenCalled();
+    });
   });
 
   it("search_tasks filter:'overdue' keeps open past-due cards only", async () => {
@@ -445,7 +503,7 @@ describe("People layer: the tools write through the shared code", () => {
     expect(db.prepare("SELECT COUNT(*) AS n FROM meeting_attendees WHERE deleted_at IS NULL").get()).toEqual({ n: 1 });
   });
 
-  it("update_tasks and create_task set the owner; an empty owner clears it", async () => {
+  it("update_tasks sets the owner; an empty owner clears it", async () => {
     q.getCard.mockImplementation((id: string) => (id === "c1" ? { id: "c1", title: "Card", project_id: "p1", column_id: "col" } : null));
     expect(await call("update_tasks", { cardIds: ["c1"], owner: "Ana Ruiz" })).toMatchObject({ owner: { id: "ana" } });
     expect((db.prepare("SELECT owner_person_id AS o FROM task_cards WHERE id = 'c1'").get() as { o: string }).o).toBe("ana");
