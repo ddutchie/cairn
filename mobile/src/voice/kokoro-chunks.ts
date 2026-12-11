@@ -1,7 +1,7 @@
 /**
  * The text side of the natural voice on iPhone: the same shared steps the
  * desktop runs before Kokoro (English phonemes, Kokoro's token ids, the voice's
- * style vector for that length), shaped for the Core ML module.
+ * style vector for that length), shaped for the native module.
  */
 import { chunkPhonemes, kokoroTokenIds, styleVector } from "@cairn/shared/voice/kokoro";
 

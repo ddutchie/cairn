@@ -1,45 +1,147 @@
 /**
- * The natural voice on iPhone: Kokoro, converted to Core ML, run on the phone.
+ * The natural voice on iPhone: Kokoro, run on the phone with ONNX Runtime.
  *
- * Nothing downloads it yet: Kokoro has no published Core ML build to pin, so
- * the model has to be converted with Xcode's tools and copied in. It's looked
- * for in the app's documents under `voice/kokoro/`:
- *
- *   Kokoro.mlmodelc/          the compiled model
- *   voices/<voice>.bin        the voice files the desktop downloads
- *   us_gold.json, us_silver.json   the pronunciation dictionaries
- *
- * Until those are there the system voice speaks, which needs nothing.
+ * It's downloaded from AI settings into the app's documents under
+ * `voice/kokoro/`: the same model and voice file the desktop uses, and the
+ * pronunciation dictionaries. Each file is pinned and checked against its
+ * SHA-256. Until it's there the system voice speaks, which needs nothing.
  */
+import { useSyncExternalStore } from "react";
 import { Directory, File, Paths } from "expo-file-system";
 
 import { KokoroTts } from "@modules/kokoro-tts";
 import { EnglishG2P, mergeLexicons, type Lexicon } from "@cairn/shared/voice/g2p-en";
-import { clampSpeed, DEFAULT_KOKORO_VOICE, isKokoroVoice, KOKORO_VOICE_BYTES, kokoroVoiceFile } from "@cairn/shared/voice/kokoro";
+import {
+  clampSpeed,
+  DEFAULT_KOKORO_VOICE,
+  isKokoroVoice,
+  KOKORO_MODEL_FILE,
+  KOKORO_SHA256,
+  KOKORO_VOICE_BYTES,
+  kokoroFileUrl,
+  kokoroVoiceFile,
+  MISAKI_DICTIONARIES,
+} from "@cairn/shared/voice/kokoro";
 import { concatFloat32 } from "@cairn/shared/voice/pcm";
 
 import { kokoroChunks, pcmFromBytes } from "./kokoro-chunks";
 
-const MODEL = "Kokoro.mlmodelc";
+/** Rough size shown before downloading. */
+export const NATURAL_VOICE_MB = 99;
 
 function kokoroDir(): Directory {
   return new Directory(Paths.document, "voice", "kokoro");
+}
+
+/** A `file://` URI as the plain path native code wants. */
+const pathOf = (file: File): string => decodeURIComponent(file.uri.replace(/^file:\/\//, ""));
+
+/** What the download fetches: where from, where to, its checksum and its share of the progress bar. */
+function downloads(): { url: string; name: string; sha256: string; weight: number }[] {
+  const voice = kokoroVoiceFile(DEFAULT_KOKORO_VOICE);
+  return [
+    { url: kokoroFileUrl(KOKORO_MODEL_FILE), name: KOKORO_MODEL_FILE, sha256: KOKORO_SHA256[KOKORO_MODEL_FILE]!, weight: 92 },
+    { url: kokoroFileUrl(voice), name: voice, sha256: KOKORO_SHA256[voice]!, weight: 1 },
+    ...MISAKI_DICTIONARIES.map((d) => ({ url: d.url, name: d.file, sha256: d.sha256, weight: 3 })),
+  ];
 }
 
 /** Whether the model, the dictionaries and the default voice are all on the phone. */
 export function isNaturalVoiceInstalled(): boolean {
   if (!KokoroTts) return false;
   try {
-    const dir = kokoroDir();
-    return (
-      new Directory(dir, MODEL).exists &&
-      new File(dir, "us_gold.json").exists &&
-      new File(dir, "us_silver.json").exists &&
-      new File(dir, kokoroVoiceFile(DEFAULT_KOKORO_VOICE)).exists
-    );
+    // A file only gets its name once its checksum has passed.
+    return downloads().every((d) => new File(kokoroDir(), d.name).exists);
   } catch {
     return false;
   }
+}
+
+export interface NaturalVoiceDownload {
+  state: "missing" | "downloading" | "ready" | "error";
+  /** 0–100 while downloading. */
+  progress: number;
+  error?: string;
+}
+
+let download: NaturalVoiceDownload | null = null;
+const watchers = new Set<() => void>();
+
+function current(): NaturalVoiceDownload {
+  download ??= isNaturalVoiceInstalled() ? { state: "ready", progress: 100 } : { state: "missing", progress: 0 };
+  return download;
+}
+
+function publish(next: NaturalVoiceDownload): void {
+  download = next;
+  watchers.forEach((w) => w());
+}
+
+export function useNaturalVoiceDownload(): NaturalVoiceDownload {
+  return useSyncExternalStore(
+    (w) => {
+      watchers.add(w);
+      return () => {
+        watchers.delete(w);
+      };
+    },
+    current,
+    current,
+  );
+}
+
+/** Download whatever is missing. Resolves true once the voice is ready to use. */
+export async function downloadNaturalVoice(): Promise<boolean> {
+  if (!KokoroTts || current().state === "downloading") return false;
+  publish({ state: "downloading", progress: 0 });
+  try {
+    const files = downloads();
+    const total = files.reduce((n, f) => n + f.weight, 0);
+    let done = 0;
+    let shown = 0;
+    const report = (units: number) => {
+      const progress = Math.min(99, Math.floor((units / total) * 100));
+      if (progress > shown) publish({ state: "downloading", progress: (shown = progress) });
+    };
+    for (const f of files) {
+      const dest = new File(kokoroDir(), f.name);
+      if (!dest.exists) {
+        dest.parentDirectory.create({ intermediates: true, idempotent: true });
+        const part = new File(kokoroDir(), `${f.name}.part`);
+        try {
+          await File.downloadFileAsync(f.url, part, {
+            idempotent: true,
+            onProgress: ({ bytesWritten, totalBytes }) => {
+              if (totalBytes > 0) report(done + (bytesWritten / totalBytes) * f.weight);
+            },
+          });
+          if ((await KokoroTts.sha256(pathOf(part))) !== f.sha256) {
+            throw new Error("The download didn't match its checksum.");
+          }
+          await part.move(dest);
+        } finally {
+          const leftover = new File(kokoroDir(), `${f.name}.part`);
+          if (leftover.exists) leftover.delete();
+        }
+      }
+      done += f.weight;
+      report(done);
+    }
+    publish({ state: "ready", progress: 100 });
+    return true;
+  } catch (e) {
+    publish({ state: "error", progress: 0, error: e instanceof Error ? e.message : String(e) });
+    return false;
+  }
+}
+
+/** Delete the downloaded voice; the system voice takes over. */
+export function removeNaturalVoice(): void {
+  if (current().state === "downloading") return;
+  unloadNaturalVoice();
+  const dir = kokoroDir();
+  if (dir.exists) dir.delete();
+  publish({ state: "missing", progress: 0 });
 }
 
 let g2p: EnglishG2P | null = null;
@@ -60,7 +162,7 @@ async function ensureLoaded(): Promise<void> {
     const lexicon = mergeLexicons(await read("us_gold.json"), await read("us_silver.json"));
     if (gen !== generation) throw new Error(UNLOADED);
     g2p = new EnglishG2P(lexicon);
-    await KokoroTts!.load(decodeURIComponent(new Directory(dir, MODEL).uri.replace(/^file:\/\//, "")));
+    await KokoroTts!.load(pathOf(new File(dir, KOKORO_MODEL_FILE)));
     // Ended while the model loaded: let it go again.
     if (gen !== generation) {
       KokoroTts!.unload();

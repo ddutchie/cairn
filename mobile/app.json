@@ -121,7 +121,13 @@
         "expo-build-properties",
         {
           "ios": {
-            "deploymentTarget": "17.0"
+            "deploymentTarget": "17.0",
+            "extraPods": [
+              {
+                "name": "onnxruntime-c",
+                "podspec": "../vendor/onnxruntime-c.podspec"
+              }
+            ]
           }
         }
       ],

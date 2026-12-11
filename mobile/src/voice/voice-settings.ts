@@ -1,7 +1,7 @@
 /**
  * Voice conversation settings, on this device only (the meta table, never synced).
  * Both start off: voice conversations are new on iPhone and need a real phone to
- * try, and the natural voice needs a converted model copied in first.
+ * try, and the natural voice is a download.
  */
 import { useSyncExternalStore } from "react";
 import { Platform } from "react-native";
