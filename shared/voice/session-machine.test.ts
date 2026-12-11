@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialVoiceState, stepVoice, type VoiceEffect, type VoiceEvent, type VoiceState } from "./session-machine";
+import { initialVoiceState, LIMIT_NOTICE, stepVoice, type VoiceEffect, type VoiceEvent, type VoiceState } from "./session-machine";
 import { REST_IN_THREAD } from "./context";
 import type { VoiceAsk } from "./approvals";
 
@@ -134,6 +134,10 @@ describe("voice session machine", () => {
     const { effects } = run([{ type: "start", mode: "hands-free" }, { type: "turn-start" }, ...askedAndAnswering(ask), { type: "transcript", text: "stop" }]);
     expect(effects).toContainEqual({ type: "respond-approval", callId: "c1", nonce: "n1", approved: false });
     expect(effects.some((e) => e.type === "abort-turn")).toBe(true);
+    // The cancel goes first, so declining can't let another prepared call start.
+    const abortAt = effects.findIndex((e) => e.type === "abort-turn");
+    const declineAt = effects.findIndex((e) => e.type === "respond-approval");
+    expect(abortAt).toBeLessThan(declineAt);
   });
 
   it("a plain no declines without cancelling the turn", () => {
@@ -160,5 +164,11 @@ describe("voice session machine", () => {
       { type: "tool-status", text: "Opening Budget 2026." },
     ]);
     expect(effects).toContainEqual({ type: "speak", text: "Opening Budget twenty twenty six.", kind: "status" });
+  });
+
+  it("says so when a recording is cut at the length limit, and still sends it", () => {
+    const { effects } = run([{ type: "start", mode: "push-to-talk" }, { type: "speech-start" }, { type: "speech-end", limit: true }]);
+    expect(effects).toContainEqual({ type: "end-recording", transcribe: true });
+    expect(effects.some((e) => e.type === "speak" && e.text === LIMIT_NOTICE)).toBe(true);
   });
 });

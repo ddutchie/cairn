@@ -58,11 +58,15 @@ export interface VoiceState {
   answering: string | null;
 }
 
+/** Said when a recording reaches its longest length (two minutes). */
+export const LIMIT_NOTICE = "That's the two minute limit, so I stopped listening there and sent what you said.";
+
 export type VoiceEvent =
   | { type: "start"; mode: VoiceMode }
   | { type: "stop" }
   | { type: "speech-start" }
-  | { type: "speech-end" }
+  /** `limit`: the recording reached its longest length and was cut there. */
+  | { type: "speech-end"; limit?: boolean }
   | { type: "transcript"; text: string }
   | { type: "turn-start" }
   | { type: "reply-sentence"; text: string }
@@ -160,7 +164,9 @@ export function stepVoice(state: VoiceState, event: VoiceEvent, opts: MachineOpt
     case "speech-end": {
       if (s.phase !== "hearing") return { state: s, effects };
       effects.push({ type: "end-recording", transcribe: true });
-      return { state: { ...s, phase: "transcribing" }, effects };
+      s = { ...s, phase: "transcribing" };
+      if (event.limit) s = speak(s, effects, LIMIT_NOTICE, "notice");
+      return { state: s, effects };
     }
 
     case "transcript": {
@@ -173,11 +179,13 @@ export function stepVoice(state: VoiceState, event: VoiceEvent, opts: MachineOpt
 
       // "Stop" on its own always stops: the ask is declined and the turn is cancelled.
       if (isStopCommand(text)) {
+        // Cancel the turn before declining, so the decline can't let another
+        // prepared tool call through before the cancel lands.
+        if (s.turnRunning) effects.push({ type: "abort-turn" });
         if (approval) {
           effects.push({ type: "respond-approval", callId: approval.ask.callId, nonce: approval.ask.nonce, approved: false });
           s = { ...s, approval: null };
         }
-        if (s.turnRunning) effects.push({ type: "abort-turn" });
         if (s.speakingCount > 0) effects.push({ type: "stop-playback" });
         s = speak({ ...s, speakingCount: 0 }, effects, "Stopped.", "notice");
         return settle(s, effects);

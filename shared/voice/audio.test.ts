@@ -101,6 +101,28 @@ describe("energy VAD with steady background sound", () => {
     expect(events).toEqual(["speech-start"]);
   });
 
+  for (const strict of [false, true]) {
+    it(`keeps listening to speech over a loud hum${strict ? " while Cairn is speaking" : ""}, then ends`, () => {
+      const vad = new EnergyVad({ sampleRate: rate });
+      vad.strict = strict;
+      for (let i = 0; i < 25; i += 1) vad.process(frame(0.001));
+      const hum = 0.03;
+      // Words over the hum: the gaps between them stay at the hum's level, never quiet.
+      const events: string[] = [];
+      for (let i = 0; i < 400; i += 1) {
+        const e = vad.process(frame(i % 19 < 15 ? 0.4 : hum));
+        if (e) events.push(e);
+      }
+      expect(events).toEqual(["speech-start"]);
+      // Once only the hum is left, the utterance ends.
+      for (let i = 0; i < 400 && vad.isSpeaking; i += 1) {
+        const e = vad.process(frame(hum));
+        if (e) events.push(e);
+      }
+      expect(events).toEqual(["speech-start", "speech-end"]);
+    });
+  }
+
   it("ends a very long utterance at the cap", () => {
     const vad = new EnergyVad({ sampleRate: rate, maxSpeechMs: 2000 });
     for (let i = 0; i < 25; i += 1) vad.process(frame(0.001));

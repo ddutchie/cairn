@@ -117,8 +117,8 @@ const NUM = String.raw`(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?`;
  */
 export function numbersToWords(text: string): string {
   return text
-    // A minus sign before a number (not a range like 5-10, which has a digit before it).
-    .replace(/(^|[\s(\[=:,;])[-−](?=[$£€]?\d)/g, "$1minus ")
+    // A minus sign before a number. Not a range like 5-10 or 5 -10, which has a digit before it.
+    .replace(/(^|[\s(\[=:,;])(?<!\d\s*)[-−](?=[$£€]?\.?\d)/g, "$1minus ")
     .replace(new RegExp(`([$£€])(${NUM})(\\s?[kKmMbB]\\b)?`, "g"), (_m, symbol: string, amount: string, scale?: string) => {
       const scaleWord = scale ? { k: " thousand", m: " million", b: " billion" }[scale.trim().toLowerCase()] ?? "" : "";
       if (scaleWord) {

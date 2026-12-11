@@ -71,10 +71,12 @@ function voiceData(tts: LoadedTts, id: string): Float32Array {
 
 /** Synthesis runs one at a time; ORT sessions aren't meant for parallel runs here. */
 let queue: Promise<unknown> = Promise.resolve();
-let closing = false;
+/** Removals run one at a time; no new work starts until every pending one has finished. */
+let removals: Promise<unknown> = Promise.resolve();
+let removing = 0;
 
 export function speak(req: VoiceSpeakRequest): Promise<VoiceSpeakResult> {
-  if (closing) return Promise.reject(new Error("The natural voice is being removed."));
+  if (removing > 0) return Promise.reject(new Error("The natural voice is being removed."));
   const job = queue.then(async () => {
     const tts = await loadTts();
     const voice = voiceData(tts, req.voice);
@@ -99,23 +101,27 @@ export function speak(req: VoiceSpeakRequest): Promise<VoiceSpeakResult> {
 }
 
 /**
- * Drop the loaded model and free its memory. Called before the speech pack's
- * files are removed, since Windows won't delete a file that's still open.
+ * Let running synthesis finish, drop the loaded model and free its memory, then
+ * run `removeFiles` (if given) while new work is still refused. Windows won't
+ * delete a file that's still open, so the model is closed first.
  */
-export async function unloadTts(): Promise<void> {
-  // No new work starts while the model is being closed for removal.
-  closing = true;
-  try {
+export function unloadTts(removeFiles?: () => void | Promise<void>): Promise<void> {
+  removing += 1;
+  const run = removals.then(async () => {
     await queue;
     const current = loading;
     loading = null;
-    if (!current) return;
-    try {
-      await (await current).session.release();
-    } catch {
-      /* never loaded, or already closed */
+    if (current) {
+      try {
+        await (await current).session.release();
+      } catch {
+        /* never loaded, or already closed */
+      }
     }
-  } finally {
-    closing = false;
-  }
+    await removeFiles?.();
+  });
+  removals = run.catch(() => undefined);
+  return run.finally(() => {
+    removing -= 1;
+  });
 }

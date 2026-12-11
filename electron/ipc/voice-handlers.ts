@@ -36,10 +36,11 @@ export function registerVoiceHandlers(): void {
     handle(async () => {
       const pack = checkPack(req?.pack);
       if (isInstalling(pack)) throw new Error("That voice download is still running.");
-      // Close the model first: Windows won't delete files that are still open.
-      if (pack === "speech") await (await import("../voice/tts")).unloadTts();
-      else await (await import("../voice/stt")).unloadRecognizer();
-      removePack(pack);
+      // Close the model first (Windows won't delete files that are still open),
+      // and delete while new voice work is still refused.
+      const remove = () => removePack(pack);
+      if (pack === "speech") await (await import("../voice/tts")).unloadTts(remove);
+      else await (await import("../voice/stt")).unloadRecognizer(remove);
       return { ok: true as const };
     }),
   );

@@ -107,7 +107,7 @@ export function VoiceBar({ sessionId, onSend }: { sessionId: string | null; onSe
                 voice.phase === "speaking" && "bg-[var(--success)]",
               )}
             />
-            <span className="truncate">{PHASE_LABEL[voice.phase]}</span>
+            <span className="truncate">{voice.error ?? PHASE_LABEL[voice.phase]}</span>
           </span>
           {pushToTalk && (
             <Button size="xs" variant={voice.phase === "hearing" ? "accent" : "default"} {...hold}>
@@ -128,7 +128,11 @@ export function VoiceBar({ sessionId, onSend }: { sessionId: string | null; onSe
           </Button>
         </>
       )}
-      {on && voice.error && <span className="sr-only">{voice.error}</span>}
+      {on && voice.error && (
+        <span className="sr-only" role="status">
+          {voice.error}
+        </span>
+      )}
     </div>
   );
 }

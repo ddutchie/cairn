@@ -102,6 +102,8 @@ export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): Vo
       const sid = sessionRef.current;
       switch (effect.type) {
         case "begin-recording":
+          // A new recording replaces any earlier notice.
+          setError(null);
           micRef.current?.beginRecording();
           break;
         case "end-recording": {
@@ -245,8 +247,11 @@ export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): Vo
           stop();
           setError("The microphone stopped. Check it's connected, then start voice again.");
         },
-        // The longest utterance kept: end it here and write down what was said.
-        () => dispatchRef.current({ type: "speech-end" }),
+        // The longest utterance kept: end it here, say so, and write down what was said.
+        () => {
+          setError("Recordings stop at two minutes, so Cairn sent what you said up to then.");
+          dispatchRef.current({ type: "speech-end", limit: true });
+        },
       );
       micRef.current?.stop();
       micRef.current = mic;

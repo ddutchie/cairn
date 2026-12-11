@@ -72,6 +72,8 @@ describe("review fixes for speakable text", () => {
     expect(numbersToWords("The temperature is -5 degrees.")).toBe("The temperature is minus five degrees.");
     expect(numbersToWords("There are 2, not 3.")).toBe("There are two, not three.");
     expect(numbersToWords("5-10 days")).toBe("five to ten days");
+    expect(numbersToWords("5 -10 days")).toBe("five to ten days");
+    expect(numbersToWords("It moved -.5 points.")).toBe("It moved minus zero point five points.");
     expect(numbersToWords("1,234")).toBe("one thousand two hundred thirty four");
   });
 
