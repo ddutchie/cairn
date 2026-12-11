@@ -188,7 +188,8 @@ export interface IpcContract {
   // ── Coding sessions ──────────────────────────────────────────────────────
   "db:session:list": { args: [req: { projectId: string }]; result: CodingSessionRow[] };
   "db:session:create": { writes: true; args: [input: CodingSessionCreateInput]; result: CodingSessionRow };
-  "db:session:delete": { writes: true; args: [req: { id: string }]; result: void };
+  /** `keptWorktree`: the session went, but its worktree folder couldn't be removed and is still on disk. */
+  "db:session:delete": { writes: true; args: [req: { id: string }]; result: { keptWorktree: { path: string; branch: string; reason: string } | null } };
   /**
    * Copy one engine session's conversation into a new one. `from`/`to` are engine session ids
    * (`chat-<threadId>` for a chat). A coding session cannot be forked into a chat; the caller

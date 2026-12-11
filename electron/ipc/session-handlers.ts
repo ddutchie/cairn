@@ -54,6 +54,7 @@ export function registerSessionHandlers(ctx: DbContext): void {
     // A fork still working in the folder keeps it: the row passes to the fork. (A fork's own
     // delete leaves its parent's worktree alone: it has no row.)
     const worktree = q.getSessionWorktree(ctx.db, id);
+    let keptWorktree: { path: string; branch: string; reason: string } | null = null;
     if (worktree) {
       const heir = q.sessionsInWorktree(ctx.db, worktree.path).find((s) => s.id !== id);
       if (heir) {
@@ -64,13 +65,15 @@ export function registerSessionHandlers(ctx: DbContext): void {
           await removeSessionWorktree(worktree, { discard: false, title });
         } catch (err) {
           // Don't let a git failure (a commit hook, signing, a lock) make the session undeletable.
-          // The folder stays on disk with its work; `git worktree list` in the repository shows it.
+          // The folder stays on disk with its work, and the user is told where.
           console.warn(`[session:delete] kept worktree ${worktree.path}: ${errMsg(err)}`);
+          keptWorktree = { path: worktree.path, branch: worktree.branch, reason: errMsg(err) };
         }
         q.deleteSessionWorktree(ctx.db, id);
       }
     }
     q.deleteCodingSession(ctx.db, id);
+    return { keptWorktree };
   }));
   // Fork: the new session starts as a copy of another one's conversation. Chat → chat, chat → coding
   // and coding → coding only: a coding history is full of file and shell tool calls a chat cannot make.
