@@ -185,10 +185,13 @@ public class VoiceSessionModule: Module {
     }
     self.engine = engine
     self.player = player
+    // The handler runs on the engine's own queue, and releasing the engine from inside it
+    // can deadlock, so the recovery runs on a later main-queue turn.
+    let notifying = ObjectIdentifier(engine)
     engineObserver = NotificationCenter.default.addObserver(
-      forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+      forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
     ) { [weak self] _ in
-      self?.recoverFromEngineChange()
+      DispatchQueue.main.async { self?.recoverFromEngineChange(of: notifying) }
     }
 
     var replayed = false
@@ -210,9 +213,11 @@ public class VoiceSessionModule: Module {
 
   /// iOS stopped the engine (a route or category change, another engine turning on
   /// voice processing). Start again on a fresh one if anything is still to be heard.
-  private func recoverFromEngineChange() {
+  private func recoverFromEngineChange(of notifying: ObjectIdentifier) {
     engineLock.lock()
     defer { engineLock.unlock() }
+    // An engine that has since been replaced has nothing left to recover.
+    guard let engine, ObjectIdentifier(engine) == notifying else { return }
     pcmLock.lock()
     let format = queuedPcm.first?.buffer.format
     pcmLock.unlock()
@@ -266,9 +271,11 @@ public class VoiceSessionModule: Module {
     // Taking them first means a cancel callback that does arrive finds nothing.
     let spoken = speechDelegate.drain()
     synthesizer.stopSpeaking(at: .immediate)
-    // Taking the queue first means the completions that stopping the node fires find nothing.
-    failQueued()
+    // Held across both steps so a piece queued by playPcm can't slip in between and be cut off
+    // unreported. Taking the queue first means the completions that stopping the node fires
+    // find nothing.
     engineLock.lock()
+    failQueued()
     player?.stop()
     engineLock.unlock()
     for id in spoken { sendEvent(EVENT_SPEECH_DONE, ["id": id, "finished": false]) }

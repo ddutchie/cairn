@@ -11,6 +11,15 @@ import ExpoModulesCore
 /// would be slow and memory-hungry to do in JS for a 90 MB file.
 public class KokoroTtsModule: Module {
   private var model: KokoroOrt?
+  /// Mirrors whether `model` is set, readable from the JS thread without waiting behind a run.
+  private var loaded = false
+  private let loadedLock = NSLock()
+
+  private func setLoaded(_ value: Bool) {
+    loadedLock.lock()
+    loaded = value
+    loadedLock.unlock()
+  }
   // User-initiated: someone is waiting to hear this. At the default priority iOS lets the
   // work fall behind once the app is in the background, and the voice breaks up.
   private let queue = DispatchQueue(label: "cairn.kokoro-tts", qos: .userInitiated)
@@ -22,6 +31,7 @@ public class KokoroTtsModule: Module {
       self.queue.async {
         do {
           self.model = try KokoroOrt(modelPath: path)
+          self.setLoaded(true)
           promise.resolve(nil)
         } catch {
           promise.reject("ERR_KOKORO_LOAD", "Couldn't load the natural voice: \(error.localizedDescription)")
@@ -30,11 +40,17 @@ public class KokoroTtsModule: Module {
     }
 
     Function("isLoaded") { () -> Bool in
-      self.model != nil
+      self.loadedLock.lock()
+      defer { self.loadedLock.unlock() }
+      return self.loaded
     }
 
     Function("unload") {
-      self.queue.async { self.model = nil }
+      self.setLoaded(false)
+      self.queue.async {
+        self.model = nil
+        self.setLoaded(false)
+      }
     }
 
     /// Run one chunk. `ids` already carries Kokoro's start and end padding tokens.
