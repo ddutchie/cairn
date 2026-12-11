@@ -93,8 +93,10 @@ export async function createSessionWorktree(opts: { codeDirectory: string; sessi
   await git(["worktree", "add", "-b", branch, dir, baseCommit], repoDir, 120_000);
   const realDir = fs.realpathSync(dir);
   // The project may point at a subfolder of the repository: keep the session in the same one.
+  // A subfolder that isn't committed (new, or ignored) isn't in the worktree: start at its root then.
   const sub = path.relative(repoDir, fs.realpathSync(opts.codeDirectory));
-  const cwd = sub && !sub.startsWith("..") ? path.join(realDir, sub) : realDir;
+  const subDir = sub && !sub.startsWith("..") && !path.isAbsolute(sub) ? path.join(realDir, sub) : realDir;
+  const cwd = fs.existsSync(subDir) ? subDir : realDir;
   return { cwd, path: realDir, branch, baseBranch, baseCommit, repoDir };
 }
 
@@ -132,21 +134,28 @@ async function commitPending(worktreePath: string, message: string): Promise<boo
  */
 export async function mergeSessionWorktree(w: { path: string; branch: string; baseBranch: string | null; repoDir: string }, title: string): Promise<{ commits: number }> {
   if (!w.baseBranch) throw new Error("This session's worktree was made from a detached checkout, so there's no branch to merge into. Merge its branch yourself.");
-  if (fs.existsSync(w.path)) await commitPending(w.path, `Cairn session: ${title}`);
+  // Check the checkout first: a merge that can't happen must not commit the session's work.
   const current = await gitSafe(["rev-parse", "--abbrev-ref", "HEAD"], w.repoDir);
   if (current.stdout.trim() !== w.baseBranch) {
     throw new Error(`Your checkout is on ${current.stdout.trim() || "a detached commit"}. Switch it to ${w.baseBranch} to merge this session.`);
   }
   const dirty = await gitSafe(["status", "--porcelain", "--untracked-files=no"], w.repoDir);
   if (dirty.stdout) throw new Error(`Your checkout of ${w.baseBranch} has uncommitted changes. Commit or stash them, then merge.`);
+  if (fs.existsSync(w.path)) await commitPending(w.path, `Cairn session: ${title}`);
   const count = await gitSafe(["rev-list", "--count", `${w.baseBranch}..${w.branch}`], w.repoDir);
   const commits = Number.parseInt(count.stdout, 10) || 0;
   if (commits === 0) return { commits: 0 };
   const merge = await gitSafe(["merge", "--no-ff", "--no-edit", w.branch], w.repoDir, 120_000);
   if (merge.status !== 0) {
-    await gitSafe(["merge", "--abort"], w.repoDir);
+    // Only a merge that started (and stopped on conflicts) leaves MERGE_HEAD to undo.
+    const started = (await gitSafe(["rev-parse", "-q", "--verify", "MERGE_HEAD"], w.repoDir)).status === 0;
+    if (started) {
+      await gitSafe(["merge", "--abort"], w.repoDir);
+      throw new Error(`Merging ${w.branch} into ${w.baseBranch} hit conflicts, so it was undone. Ask the agent to rebase onto ${w.baseBranch}, or merge it yourself.`);
+    }
     if (/tell me who you are/i.test(merge.stderr)) throw new Error("Git has no name and email set for this repository, so it can't make the merge commit. Set user.name and user.email, then merge.");
-    throw new Error(`Merging ${w.branch} into ${w.baseBranch} hit conflicts, so it was undone. Ask the agent to rebase onto ${w.baseBranch}, or merge it yourself.`);
+    // Refused before it began (e.g. untracked files in the checkout it would overwrite): say why.
+    throw new Error(`Git couldn't merge ${w.branch} into ${w.baseBranch}: ${merge.stderr.trim() || "no reason given"}`);
   }
   return { commits };
 }

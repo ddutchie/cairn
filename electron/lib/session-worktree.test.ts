@@ -60,6 +60,12 @@ describe("createSessionWorktree", () => {
     expect(w.branch).toBe("cairn/add-login-sion0001-2");
   });
 
+  it("starts at the worktree's root when the project's subfolder isn't committed", async () => {
+    fs.mkdirSync(path.join(repo, "fresh"));
+    const w = await createSessionWorktree({ codeDirectory: path.join(repo, "fresh"), sessionId: "pi-fresh0001", title: "New", baseDir: base });
+    expect(w.cwd).toBe(w.path);
+  });
+
   it("says why a folder without git can't have one", async () => {
     const plain = path.join(tmp, "plain");
     fs.mkdirSync(plain);
@@ -83,6 +89,22 @@ describe("status, merge and remove", () => {
     fs.writeFileSync(path.join(w.path, "app", "a.txt"), "two\n");
     fs.writeFileSync(path.join(repo, "app", "a.txt"), "local\n");
     await expect(mergeSessionWorktree(w, "Edit")).rejects.toThrow(/uncommitted changes/);
+  });
+
+  it("leaves the session's work uncommitted when the checkout is on another branch", async () => {
+    const w = await createSessionWorktree({ codeDirectory: repo, sessionId: "pi-other001", title: "Edit", baseDir: base });
+    fs.writeFileSync(path.join(w.path, "app", "a.txt"), "two\n");
+    run(["checkout", "-q", "-b", "elsewhere"], repo);
+    await expect(mergeSessionWorktree(w, "Edit")).rejects.toThrow(/Switch it to main/);
+    expect(await sessionWorktreeStatus(w)).toEqual({ exists: true, changedFiles: 1, commitsAhead: 0 });
+  });
+
+  it("gives git's reason when the merge is refused before it starts", async () => {
+    const w = await createSessionWorktree({ codeDirectory: repo, sessionId: "pi-untrk001", title: "Edit", baseDir: base });
+    fs.writeFileSync(path.join(w.path, "app", "b.txt"), "theirs\n");
+    fs.writeFileSync(path.join(repo, "app", "b.txt"), "untracked here\n");
+    await expect(mergeSessionWorktree(w, "Edit")).rejects.toThrow(/untracked working tree files would be overwritten/);
+    expect(fs.readFileSync(path.join(repo, "app", "b.txt"), "utf8")).toBe("untracked here\n");
   });
 
   it("undoes a merge with conflicts", async () => {
