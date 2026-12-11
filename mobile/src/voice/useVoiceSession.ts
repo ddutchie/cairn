@@ -86,6 +86,8 @@ const TICK_MS = 200;
 /** How long after End a running task keeps going before the lock screen says it paused (iOS gives about 30 s). */
 const END_GRACE_MS = 25_000;
 const SPEECH_RATE = 1;
+/** How long after Cairn stops speaking a result can still be its own voice arriving late. */
+const ECHO_TAIL_MS = 2_000;
 
 const lookup: HumanizeLookup = {
   noteTitle: (id) => getNote(id)?.title ?? undefined,
@@ -145,6 +147,8 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
   /** Settles once the sentence before has been heard to the end. */
   const lastPlayed = useRef<Promise<unknown>>(Promise.resolve());
   const echo = useRef(new EchoReference());
+  /** When Cairn last stopped speaking: the recognizer can still be catching up on its voice. */
+  const spokeUntil = useRef(0);
   /** The utterance being heard started while the machine wasn't taking speech. */
   const unheard = useRef(false);
   /** Headphones went away mid-reply: say nothing more from the loudspeaker until the user talks or they're back. */
@@ -164,7 +168,9 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
   // ── Speaking ────────────────────────────────────────────────────────────────
 
   const say = useCallback((text: string, gen: number): Promise<boolean> => {
-    if (holdOutput.current) return Promise.resolve(false);
+    // Nothing may play: headphones went away, or a call has the audio.
+    const silenced = () => holdOutput.current || pausedRef.current === "call";
+    if (silenced()) return Promise.resolve(false);
     // Called as this sentence's playback begins, unless it has been cut off since.
     const started = () => {
       if (gen === playGen.current) echo.current.started(text);
@@ -182,7 +188,8 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
         try {
           await prevHanded;
           const samples = await pcm;
-          if (gen !== playGen.current || holdOutput.current) return false;
+          // A call may have started while this sentence was being made.
+          if (gen !== playGen.current || silenced()) return false;
           if (samples) {
             const done = playPcm(samples, KOKORO_SAMPLE_RATE);
             markHanded();
@@ -192,7 +199,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
           // The system voice doesn't share the player's queue: wait for what's ahead of it,
           // and hold the next sentence back until it has spoken.
           await prevPlayed;
-          if (gen !== playGen.current || holdOutput.current) return false;
+          if (gen !== playGen.current || silenced()) return false;
           started();
           return await speakText(text, SPEECH_RATE);
         } finally {
@@ -252,6 +259,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
   const dispatch = useCallback(
     (event: VoiceEvent) => {
       const result = stepVoice(machine.current, event, { cardAction: "tap" });
+      if (machine.current.phase === "speaking" && result.state.phase !== "speaking") spokeUntil.current = Date.now();
       machine.current = result.state;
       setPhase(result.state.phase);
       for (const effect of result.effects) apply(effect);
@@ -351,9 +359,13 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
           return;
         }
         const transcript = ev.results[0]?.transcript ?? "";
-        const signals = tracker.current.result(transcript, ev.isFinal, Date.now(), {
-          speaking: machine.current.phase === "speaking",
+        const now = Date.now();
+        const speaking = machine.current.phase === "speaking";
+        const signals = tracker.current.result(transcript, ev.isFinal, now, {
+          speaking,
           spoken: echo.current.text,
+          // Just after Cairn stops, a result that is only its last sentence is still its own voice.
+          trailing: !speaking && now - spokeUntil.current < ECHO_TAIL_MS ? echo.current.text : undefined,
         });
         for (const s of signals) {
           if (s.type === "speech-start") {
@@ -652,6 +664,8 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
           // Speech already stopped natively. Run the machine through a heard-nothing
           // utterance, which is how it drops the rest of a reply (it stays in the thread).
           holdOutput.current = true;
+          // Words already being tracked belong to the reply that just stopped, not to the user.
+          tracker.current.reset();
           dispatchRef.current({ type: "speech-start" });
           dispatchRef.current({ type: "speech-end" });
           dispatchRef.current({ type: "transcript", text: "" });
@@ -715,8 +729,10 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
   }, []);
 
   const agentEvent = useCallback((e: AgentEvent) => {
+    // During a call the task carries on, but nothing is said: the reply stays in the thread.
+    const quiet = pausedRef.current === "call";
     if (e.type === "text-delta" && e.delta) {
-      for (const text of speech.current.push(e.delta)) dispatchRef.current({ type: "reply-sentence", text });
+      for (const text of speech.current.push(e.delta)) if (!quiet) dispatchRef.current({ type: "reply-sentence", text });
     } else if (e.type === "tool") {
       // It may have created or renamed something the reply is about to mention.
       forgetNames();
@@ -724,7 +740,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
       const line = stepLineFor(e.tool, e.args);
       setStepLine(line);
       const spoken = throttle.current.offer(line, Date.now());
-      if (spoken) dispatchRef.current({ type: "tool-status", text: spoken });
+      if (spoken && !quiet) dispatchRef.current({ type: "tool-status", text: spoken });
     } else if (e.type === "step" && typeof e.step === "number" && !e.partial) {
       stepsRef.current = e.step;
       setSteps(e.step);
@@ -733,7 +749,8 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
 
   const turnEnded = useCallback(
     (ok: boolean) => {
-      for (const text of speech.current.flush()) dispatchRef.current({ type: "reply-sentence", text });
+      const quiet = pausedRef.current === "call";
+      for (const text of speech.current.flush()) if (!quiet) dispatchRef.current({ type: "reply-sentence", text });
       turnRunningRef.current = false;
       voiceTurn.current = false;
       setTurnRunning(false);

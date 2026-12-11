@@ -127,3 +127,62 @@ export function resumeConversation(cp: TurnCheckpoint, conversation: readonly UI
   if (!checkpointFits(cp, conversation)) return null;
   return [...conversation, ...(JSON.parse(JSON.stringify(cp.tail)) as UIMessage[])];
 }
+
+/**
+ * A tool call this turn started, saved apart from the checkpoint and before the call
+ * runs. A call that finished after the last saved step (or whose step couldn't be
+ * saved) is in here but not in the checkpoint, so Continue can tell the model it may
+ * already have run rather than let it make, say, the same card twice.
+ */
+export interface StartedCall {
+  id: string;
+  /** The call in words, as the step line shows it. */
+  line: string;
+}
+
+export interface CallLedger {
+  ask: string;
+  calls: StartedCall[];
+}
+
+export function parseLedger(raw: string | null | undefined): CallLedger | null {
+  if (!raw) return null;
+  try {
+    const l = JSON.parse(raw) as Partial<CallLedger>;
+    if (typeof l.ask !== "string" || !Array.isArray(l.calls)) return null;
+    const calls = l.calls.filter(
+      (c): c is StartedCall => isRecord(c) && typeof c.id === "string" && typeof c.line === "string",
+    );
+    return { ask: l.ask, calls };
+  } catch {
+    return null;
+  }
+}
+
+/** Calls started after the checkpoint's last saved step: they may have run. */
+export function callsAfterCheckpoint(cp: TurnCheckpoint, ledger: CallLedger | null): StartedCall[] {
+  if (!ledger || ledger.ask.trim() !== cp.ask.trim()) return [];
+  const saved = new Set(cp.tools.map((t) => t.id).filter((id): id is string => typeof id === "string"));
+  return ledger.calls.filter((c) => !saved.has(c.id));
+}
+
+/**
+ * The resumed conversation with a model-only note on the request about calls that may
+ * already have run. The note goes on the request itself, so the saved steps still
+ * follow it and a later checkpoint keeps them.
+ */
+export function withRanNote(conversation: UIMessage[], calls: readonly StartedCall[]): UIMessage[] {
+  if (calls.length === 0) return conversation;
+  const at = lastUserIndex(conversation);
+  if (at < 0) return conversation;
+  const note = [
+    "This task was stopped partway through and is being carried on.",
+    "These tool calls had started after the last saved step, so they may already have run:",
+    ...calls.map((c) => `- ${c.line}`),
+    "Check whether each one went through before doing it again, and don't repeat one that did.",
+  ].join("\n");
+  const request = conversation[at]!;
+  const copy = conversation.slice();
+  copy[at] = { ...request, parts: [...request.parts, { type: "text", text: `<session_context>\n${note}\n</session_context>` }] };
+  return copy;
+}

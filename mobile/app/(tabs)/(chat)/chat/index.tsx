@@ -23,8 +23,17 @@ import { useTheme, withAlpha, type as typeScale, type Theme, KEYBOARD_OPEN_GAP }
 import { runAgent, userMessage, type AgentEvent, type Attachment } from "@/chat/agent";
 import { stepLineFor, useVoiceSession, type VoiceHost, type VoiceSessionApi } from "@/voice/useVoiceSession";
 import { useVoiceConversations } from "@/voice/voice-settings";
-import { checkpointFits, makeCheckpoint, resumeConversation, type TurnCheckpoint } from "@/voice/checkpoint";
-import { clearCheckpoint, isCheckpointTurnLive, loadCheckpoint, saveCheckpoint, setCheckpointTurnLive } from "@/voice/checkpoint-store";
+import { callsAfterCheckpoint, checkpointFits, makeCheckpoint, resumeConversation, withRanNote, type TurnCheckpoint } from "@/voice/checkpoint";
+import {
+  beginNewTask,
+  clearCheckpoint,
+  isCheckpointTurnLive,
+  loadCheckpoint,
+  loadStartedCalls,
+  recordStartedCall,
+  saveCheckpoint,
+  setCheckpointTurnLive,
+} from "@/voice/checkpoint-store";
 import { ResumeTaskCard, VoiceBar } from "@/components/chat/VoiceBar";
 import { toast } from "@/components/Toast";
 import { skipQuestions, usePendingQuestions } from "@/chat/questions-store";
@@ -488,7 +497,7 @@ export default function ChatScreen() {
     setBusy(true);
     setLeftover(null);
     // A new turn replaces any paused task: its checkpoint belongs to a request the chat has moved past.
-    if (!resume) clearCheckpoint();
+    if (!resume) beginNewTask();
     const abort = new AbortController();
     abortRef.current = abort;
     const voice = voiceRef.current;
@@ -501,7 +510,8 @@ export default function ChatScreen() {
     streamStore.reset();
     if (resume) {
       // The user's message is already in the chat; the task carries on from its last finished step.
-      conversation.current = resumed ?? conversation.current;
+      // Calls that started after the last saved step may have run: the model is told to check first.
+      conversation.current = resumed ? withRanNote(resumed, callsAfterCheckpoint(resume, loadStartedCalls())) : conversation.current;
       setMessages((prev) => [...prev, { id: nextMessageId(), role: "assistant", content: "", tools: resume.tools, streaming: true }]);
     } else {
       setMessages((prev) => [
@@ -569,6 +579,8 @@ export default function ChatScreen() {
           // aren't invisible until they finish.
           toolTrail.push({ tool: e.tool, ok: true, id: e.toolCallId, running: true });
           stepLine = stepLineFor(e.tool, e.args);
+          // Recorded before the call runs, apart from the checkpoint (which is saved only at the step's end).
+          if (checkpointing && e.toolCallId) recordStartedCall(text, { id: e.toolCallId, line: stepLine });
           patchAssistant({ tools: [...toolTrail] });
           haptics.impact(); // agent started a tool
         } else if (e.type === "tool" && e.tool) {

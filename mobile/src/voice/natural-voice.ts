@@ -211,11 +211,15 @@ export function synthesizeNatural(text: string, voiceId: string, speed: number, 
     await ensureLoaded();
     stopIfUnwanted();
     const voice = await voiceData(voiceId);
+    // End may have run during the read and cleared the phonemizer.
+    stopIfUnwanted();
     const parts: Float32Array[] = [];
     for (const chunk of kokoroChunks(text, g2p!, voice)) {
       // Checked before each piece: an interrupted reply mustn't hold up the next one.
       stopIfUnwanted();
-      parts.push(pcmFromBytes(await KokoroTts!.synthesize(chunk.ids, chunk.style, clampSpeed(speed))));
+      const bytes = await KokoroTts!.synthesize(chunk.ids, chunk.style, clampSpeed(speed));
+      stopIfUnwanted();
+      parts.push(pcmFromBytes(bytes));
     }
     return concatFloat32(parts);
   });

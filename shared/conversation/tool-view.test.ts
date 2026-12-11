@@ -82,6 +82,10 @@ describe("cairnToolView", () => {
     expect(JSON.stringify(named)).not.toContain("d0nVS0tQRGex");
     expect(JSON.stringify(cairnToolView(call, { pending: true }))).not.toContain("d0nVS0tQRGex");
   });
+  it("treats a blank name as no name", () => {
+    const call = { name: "delete", args: { type: "note", id: "d0nVS0tQRGex" }, ok: true };
+    expect(JSON.stringify(cairnToolView(call, { pending: true, nameFor: () => "   " }))).toContain("ending …tQRGex");
+  });
   it("summarises idea-flow ops", () => {
     const panels = cairnToolView(call("edit_idea_flow", { ops: [{ op: "add_node", data: { label: "A" } }, { op: "add_node", data: { label: "B" } }, { op: "delete_edge" }] }));
     expect(panels?.[0].blocks[0]).toMatchObject({ text: "2 nodes added · 1 connection removed" });

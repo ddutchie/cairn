@@ -30,7 +30,10 @@ export interface HeardContext {
   speaking: boolean;
   /** What Cairn is saying, to tell its own voice leaking back from the user's. */
   spoken?: string;
+  /** What Cairn finished saying a moment ago, when it isn't speaking any more. */
+  trailing?: string;
 }
+
 
 const words = (text: string): string[] =>
   text
@@ -41,6 +44,12 @@ const words = (text: string): string[] =>
     .filter(Boolean);
 
 const isNegation = (word: string): boolean => /^(no|not|never|nope|dont)$|n't$/.test(word);
+
+/** Short answers that stay the user's even when Cairn's last sentence held the same word. */
+const isShortReply = (text: string): boolean => {
+  const w = words(text);
+  return w.length === 1 && /^(yes|yeah|yep|no|nope|ok|okay|sure|stop)$/.test(w[0]!);
+};
 
 /** How many of `got` appear in `said` in the same order (the longest common subsequence). */
 function inOrder(got: string[], said: string[]): number {
@@ -70,9 +79,30 @@ function inBoth(got: string[], said: string[]): number {
 }
 
 /**
+ * True when what was heard runs across a "not" or "never" that Cairn said but skips it:
+ * Cairn said "do not move it", the user said "do move it". Matched in order, first word
+ * found first; a fragment from after the negation ("move it") doesn't cross it.
+ */
+function dropsNegation(got: string[], said: string[]): boolean {
+  let first = -1;
+  let last = -1;
+  let at = 0;
+  for (const word of got) {
+    const i = said.indexOf(word, at);
+    if (i < 0) continue;
+    if (first < 0) first = i;
+    last = i;
+    at = i + 1;
+  }
+  if (first < 0) return false;
+  return said.slice(first + 1, last).some((w) => isNegation(w) && !got.includes(w));
+}
+
+/**
  * True when most of what was heard is words Cairn is saying right now, in the order
  * it says them: the same words rearranged ("to Archive, not Done") are the user. So
- * is a "no" or "never" that Cairn didn't say, however much else matches.
+ * is a "no" or "never" that Cairn didn't say, however much else matches, and Cairn's
+ * sentence with its "not" left out.
  */
 export function looksLikeEcho(heard: string, spoken: string | undefined): boolean {
   if (!spoken) return false;
@@ -80,6 +110,7 @@ export function looksLikeEcho(heard: string, spoken: string | undefined): boolea
   const got = words(heard);
   if (got.length === 0 || said.length === 0) return false;
   if (got.some((w) => isNegation(w) && !said.includes(w))) return false;
+  if (dropsNegation(got, said)) return false;
   const matched = inOrder(got, said);
   // A word Cairn did say, but not at that point, was moved by the user, however long the rest.
   // Words it didn't say at all are the recognizer mishearing, and a few are allowed.
@@ -143,6 +174,8 @@ export class UtteranceTracker {
       // "Stop" on its own still talks over Cairn; the echo check keeps Cairn from stopping itself.
       const tooShort = words(text).length < this.bargeInWords && !isStopCommand(text);
       if (ctx.speaking && (tooShort || looksLikeEcho(text, ctx.spoken))) return out;
+      // The recognizer can deliver Cairn's last sentence after it has finished playing.
+      if (!ctx.speaking && !isShortReply(text) && looksLikeEcho(text, ctx.trailing)) return out;
       this.started = true;
       out.push({ type: "speech-start" });
     }

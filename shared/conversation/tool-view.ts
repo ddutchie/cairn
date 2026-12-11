@@ -301,7 +301,8 @@ const remove: View = (args, _out, ctx) => {
   const id = str(args.id);
   // The item's name, never its id: an id tells the person approving nothing.
   const found = id ? ctx.nameFor?.(id) : undefined;
-  const name = found && redactSensitiveText(found);
+  // A blank title is no name: fall back to the id's end.
+  const name = found?.trim() ? redactSensitiveText(found) : undefined;
   // With no name to show, the end of the id still tells two of them apart.
   const label = name ?? (id ? `ending …${id.slice(-6)}` : undefined);
   const parts: SentencePart[] = label

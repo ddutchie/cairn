@@ -5,10 +5,13 @@ import type { UIMessage } from "@/chat/providers/types";
 import {
   CHECKPOINT_MAX_AGE_MS,
   FILE_LEFT_OUT,
+  callsAfterCheckpoint,
   checkpointFits,
   makeCheckpoint,
   parseCheckpoint,
+  parseLedger,
   resumeConversation,
+  withRanNote,
 } from "./checkpoint";
 
 const earlier: UIMessage[] = [
@@ -121,5 +124,39 @@ describe("resuming", () => {
     const otherRequest = [...earlier, { id: "u2", role: "user", parts: [{ type: "text", text: "Something else" }] } as UIMessage];
     expect(resumeConversation(make(), otherRequest)).toBeNull();
     expect(resumeConversation(make(), [])).toBeNull();
+  });
+});
+
+describe("calls started after the last saved step", () => {
+  const cp = makeCheckpoint({
+    savedAt: 1,
+    steps: 1,
+    stepLine: null,
+    ask: "File this receipt",
+    conversation: [request, step],
+    tools: [{ tool: "search", ok: true, id: "c1" }],
+  });
+
+  it("are the recorded calls the checkpoint doesn't hold", () => {
+    const ledger = parseLedger(JSON.stringify({ ask: "File this receipt", calls: [{ id: "c1", line: "Searching" }, { id: "c2", line: "Creating the task Receipt" }] }));
+    expect(callsAfterCheckpoint(cp, ledger)).toEqual([{ id: "c2", line: "Creating the task Receipt" }]);
+  });
+
+  it("are none for another request or an unreadable record", () => {
+    expect(callsAfterCheckpoint(cp, { ask: "Something else", calls: [{ id: "c2", line: "x" }] })).toEqual([]);
+    expect(parseLedger("not json")).toBeNull();
+    expect(callsAfterCheckpoint(cp, null)).toEqual([]);
+  });
+
+  it("go to the model as a note on the request, with the saved steps still after it", () => {
+    const resumed = resumeConversation(cp, [...earlier, request])!;
+    const noted = withRanNote(resumed, [{ id: "c2", line: "Creating the task Receipt" }]);
+    const req = noted[earlier.length]!;
+    expect(req.parts.at(-1)).toMatchObject({ type: "text" });
+    expect(JSON.stringify(req.parts.at(-1))).toContain("Creating the task Receipt");
+    expect(noted.slice(earlier.length + 1)).toEqual(resumed.slice(earlier.length + 1));
+    // The request still reads the same, so a later checkpoint fits.
+    expect(checkpointFits(cp, noted.slice(0, earlier.length + 1))).toBe(true);
+    expect(withRanNote(resumed, [])).toBe(resumed);
   });
 });

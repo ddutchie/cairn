@@ -53,6 +53,14 @@ describe("UtteranceTracker", () => {
     expect(t.hearing).toBe(false);
   });
 
+  it("ignores Cairn's last sentence arriving just after it stopped, but not a short answer", () => {
+    const t = new UtteranceTracker();
+    const after = { speaking: false, trailing: "Should I move three cards to Done? Say yes or no." };
+    expect(t.result("move three cards to done", false, 0, after)).toEqual([]);
+    expect(t.result("yes", true, 100, after)).toEqual([{ type: "speech-start" }, { type: "utterance", text: "yes" }]);
+    expect(t.result("put them in Archive", false, 200, after)).toEqual([{ type: "speech-start" }]);
+  });
+
   it("reset drops a half-heard utterance", () => {
     const t = new UtteranceTracker();
     t.result("add a task", false, 0, quiet);
@@ -78,6 +86,13 @@ describe("looksLikeEcho and corrections", () => {
   it("still treats Cairn's own sentence as echo", () => {
     expect(looksLikeEcho("I will move the three cards to Done", spoken)).toBe(true);
     expect(looksLikeEcho("I will not move them", "I will not move them.")).toBe(true);
+  });
+
+  it("hears Cairn's sentence with its negation left out", () => {
+    expect(looksLikeEcho("do move it to done", "Do not move it to Done.")).toBe(false);
+    expect(looksLikeEcho("I will move them", "I will not move them.")).toBe(false);
+    // A piece from after the negation is still Cairn's.
+    expect(looksLikeEcho("move it to done", "Do not move it to Done.")).toBe(true);
   });
 });
 

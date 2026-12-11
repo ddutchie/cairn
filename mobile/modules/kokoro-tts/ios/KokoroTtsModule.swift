@@ -15,10 +15,20 @@ public class KokoroTtsModule: Module {
   private var loaded = false
   private let loadedLock = NSLock()
 
+  /// Bumped by each unload. A load that started before the latest unload is stale: it
+  /// must not install its model, or a voice the user ended would stay loaded.
+  private var generation = 0
+
   private func setLoaded(_ value: Bool) {
     loadedLock.lock()
     loaded = value
     loadedLock.unlock()
+  }
+
+  private func currentGeneration() -> Int {
+    loadedLock.lock()
+    defer { loadedLock.unlock() }
+    return generation
   }
   // User-initiated: someone is waiting to hear this. At the default priority iOS lets the
   // work fall behind once the app is in the background, and the voice breaks up.
@@ -28,9 +38,15 @@ public class KokoroTtsModule: Module {
     Name("KokoroTts")
 
     AsyncFunction("load") { (path: String, promise: Promise) in
+      let gen = self.currentGeneration()
       self.queue.async {
         do {
-          self.model = try KokoroOrt(modelPath: path)
+          let model = try KokoroOrt(modelPath: path)
+          guard self.currentGeneration() == gen else {
+            promise.reject("ERR_KOKORO_UNLOADED", "The natural voice was turned off while it loaded.")
+            return
+          }
+          self.model = model
           self.setLoaded(true)
           promise.resolve(nil)
         } catch {
@@ -46,8 +62,14 @@ public class KokoroTtsModule: Module {
     }
 
     Function("unload") {
-      self.setLoaded(false)
+      self.loadedLock.lock()
+      self.generation += 1
+      let gen = self.generation
+      self.loaded = false
+      self.loadedLock.unlock()
       self.queue.async {
+        // A load that started after this unload has its own model: leave it alone.
+        guard self.currentGeneration() == gen else { return }
         self.model = nil
         self.setLoaded(false)
       }
