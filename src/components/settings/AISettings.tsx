@@ -57,7 +57,12 @@ async function probeLocalServer(baseUrl: string): Promise<{ ok: boolean; models:
 // loop ("Maximum update depth exceeded") when no providers are saved yet.
 const NO_PROVIDERS: NonNullable<ReturnType<typeof useCairnStore.getState>["aiConfig"]["savedProviders"]> = [];
 
-export function LocalServersCard() {
+/**
+ * `selectFor` says which surfaces a detected server becomes active for. The
+ * Models page adds it to the shared list only ("none"); onboarding makes it the
+ * provider for Chat and the coding agent ("both").
+ */
+export function LocalServersCard({ selectFor = "none" }: { selectFor?: "none" | "both" } = {}) {
   const addSavedProvider = useCairnStore((s) => s.addSavedProvider);
   const savedProviders = useCairnStore((s) => s.aiConfig.savedProviders ?? NO_PROVIDERS);
   const [scanning, setScanning] = useState(false);
@@ -95,8 +100,8 @@ export function LocalServersCard() {
         apiMode: "completions",
       },
       // Models page: add to the shared list without changing what Chat or the
-      // coding agent currently uses.
-      "none",
+      // coding agent currently uses. Onboarding selects it for both.
+      selectFor,
     );
   }
 

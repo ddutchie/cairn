@@ -343,7 +343,7 @@ export function ProviderManager({ kind = "ai" }: { kind?: "ai" | "agent" }) {
  */
 export async function saveNewProvider(
   data: { name: string; baseUrl: string; model: string; rawKey: string; keyDirty: boolean; apiMode: ApiMode },
-  kind: "ai" | "agent",
+  kind: "ai" | "agent" | "both",
   actions: {
     addSavedProvider: (provider: Omit<SavedProvider, "id">, selectFor?: "ai" | "agent" | "both" | "none") => string;
     updateSavedProvider: (id: string, patch: Partial<Omit<SavedProvider, "id">>) => void;

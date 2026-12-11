@@ -16,6 +16,13 @@ import { StepAppearance } from "./StepAppearance";
 import { StepCreateProject } from "./StepCreateProject";
 import { StepImportedProjects, type ImportedProject } from "./StepImportedProjects";
 import { StepDone } from "./StepDone";
+import { StepAI, activeProviderLabel } from "./StepAI";
+import { StepTools } from "./StepTools";
+import { StepPanels } from "./StepPanels";
+import { StepVoice } from "./StepVoice";
+import { voiceClient } from "@/lib/ipc/voice";
+import { hasElectron } from "@/lib/ipc/client";
+import { useVoiceSettings } from "@/lib/voice/settings";
 
 type ImportPreview = Awaited<ReturnType<NonNullable<typeof window.electron>["probeWorkspaceFolder"]>>;
 
@@ -47,9 +54,11 @@ interface Props {
 // ── Onboarding wizard ─────────────────────────────────────────────────────────
 
 /**
- * The wizard is welcome → appearance → folder → workspace → project → done. AI
- * setup is not part of it: the key is added later in Settings → AI, and the chat
- * shows a prompt until it is set.
+ * The wizard is welcome → appearance → folder → workspace → project → AI →
+ * tools → views → voice → done. The four after the project are optional setup:
+ * each reuses the controls from its Settings page, and Skip leaves the default
+ * (no provider, no connectors, the first-run views, voice off). Tools and voice
+ * are left out where their bridge isn't there (the web build).
  */
 export function Onboarding({ onComplete, initialStep = "choose-folder" }: Props) {
   const { theme, setTheme, fontScale, setFontScale, fontFamily, setFontFamily, createWorkspace, updateWorkspace, initWorkspacePath, getWorkspacePath, createProject, deleteProject, createNote, createCard, setActiveProject, activeWorkspaceId } = useCairnStore(useShallow((s) => ({ theme: s.theme, setTheme: s.setTheme, fontScale: s.fontScale, setFontScale: s.setFontScale, fontFamily: s.fontFamily, setFontFamily: s.setFontFamily, createWorkspace: s.createWorkspace, updateWorkspace: s.updateWorkspace, initWorkspacePath: s.initWorkspacePath, getWorkspacePath: s.getWorkspacePath, createProject: s.createProject, deleteProject: s.deleteProject, createNote: s.createNote, createCard: s.createCard, setActiveProject: s.setActiveProject, activeWorkspaceId: s.activeWorkspaceId })));
@@ -86,8 +95,13 @@ export function Onboarding({ onComplete, initialStep = "choose-folder" }: Props)
   const [projectName, setProjectName] = useState("");
   const [projectIcon, setProjectIcon] = useState(DEFAULT_PROJECT_ICON);
   const [creatingProject, setCreatingProject] = useState(false);
-  // Resuming on the done step means the project was made before the app quit.
-  const [hasProject, setHasProject] = useState(initialStep === "done");
+  // Resuming on the AI or done step means the project was made before the app quit.
+  const [hasProject, setHasProject] = useState(initialStep === "done" || initialStep === "ai");
+  const providerLabel = useCairnStore((s) => activeProviderLabel(s.aiConfig));
+  const voiceOn = useVoiceSettings().enabled;
+  const hasVoiceStep = voiceClient.isAvailable();
+  // Installing connectors needs the tools IPC, which the web build lacks.
+  const hasToolsStep = hasElectron("tools");
   // Set when the starter project is created, so the done step can offer to remove it.
   const [projectError, setProjectError] = useState<string | null>(null);
 
@@ -102,7 +116,7 @@ export function Onboarding({ onComplete, initialStep = "choose-folder" }: Props)
       const proj = await createProject(activeWorkspaceId, trimmed, projectIcon);
       setActiveProject(proj.id);
       setHasProject(true);
-      setStep("done");
+      setStep("ai");
     } catch (err) {
       setProjectError(projectErrorMessage(err));
     } finally {
@@ -139,7 +153,7 @@ export function Onboarding({ onComplete, initialStep = "choose-folder" }: Props)
       }
       setActiveProject(proj.id);
       setHasProject(true);
-      setStep("done");
+      setStep("ai");
     } catch (err) {
       setProjectError(projectErrorMessage(err));
     } finally {
@@ -324,7 +338,7 @@ export function Onboarding({ onComplete, initialStep = "choose-folder" }: Props)
           projects={importedProjects}
           busy={submitting}
           error={rollbackError}
-          onContinue={() => { setHasProject(true); setStep("done"); }}
+          onContinue={() => { setHasProject(true); setStep("ai"); }}
           onUndo={handleRollbackImport}
         />
       );
@@ -343,13 +357,36 @@ export function Onboarding({ onComplete, initialStep = "choose-folder" }: Props)
     );
   }
 
+  if (step === "ai") {
+    return (
+      <StepAI
+        // Going back to the project form after creating a project would create a
+        // second one. Back stays for a skipped project and the vault import review.
+        onBack={!hasProject || importedProjects.length > 0 ? () => setStep("create-project") : undefined}
+        onNext={() => setStep(hasToolsStep ? "tools" : "panels")}
+      />
+    );
+  }
+
+  if (step === "tools") {
+    return <StepTools onBack={() => setStep("ai")} onNext={() => setStep("panels")} />;
+  }
+
+  if (step === "panels") {
+    return <StepPanels onBack={() => setStep(hasToolsStep ? "tools" : "ai")} onNext={() => setStep(hasVoiceStep ? "voice" : "done")} />;
+  }
+
+  if (step === "voice") {
+    return <StepVoice onBack={() => setStep("panels")} onNext={() => setStep("done")} />;
+  }
+
   // step === "done"
   return (
     <StepDone
       hasProject={hasProject}
-      // Going back to the project form after creating a project would create a
-      // second one. Back stays for a skipped project and the vault import review.
-      onBack={!hasProject || importedProjects.length > 0 ? () => setStep("create-project") : undefined}
+      providerLabel={providerLabel}
+      voiceOn={hasVoiceStep && voiceOn}
+      onBack={() => setStep(hasVoiceStep ? "voice" : "panels")}
       onComplete={onComplete}
     />
   );

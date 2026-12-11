@@ -27,7 +27,7 @@ const POINTS = [
   {
     icon: <MessageSquare size={16} className="text-[var(--accent)]" />,
     title: "AI that works on your workspace",
-    body: "Chat with a provider you choose, or a local model. It can read and edit your notes and tasks.",
+    body: "Chat with a provider you choose, or a local model, by typing or by voice. It can read and edit your notes and tasks.",
   },
 ];
 
