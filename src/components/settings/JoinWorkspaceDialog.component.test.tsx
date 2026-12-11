@@ -5,11 +5,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
-import type { SyncFolderWorkspace } from "../../../shared/types/sync";
+import type { DropboxSyncStatus, SyncFolderWorkspace } from "../../../shared/types/sync";
 
 const ipc = vi.hoisted(() => ({
   picks: [] as string[],
   lists: {} as Record<string, Promise<SyncFolderWorkspace[]>>,
+  dropbox: { available: true, signedIn: false, email: null, displayName: null, connected: false } as DropboxSyncStatus,
+  dropboxList: [] as SyncFolderWorkspace[],
 }));
 
 vi.mock("@/lib/ipc/sync", () => ({
@@ -18,6 +20,9 @@ vi.mock("@/lib/ipc/sync", () => ({
     pickFolder: vi.fn(async () => ipc.picks.shift() ?? null),
     listFolderWorkspaces: vi.fn((folder: string) => ipc.lists[folder]),
     joinWorkspace: vi.fn(),
+    dropboxStatus: vi.fn(async () => ipc.dropbox),
+    listServiceWorkspaces: vi.fn(async () => ipc.dropboxList),
+    joinFromService: vi.fn(),
   },
 }));
 vi.mock("@/lib/ipc/app", () => ({ appClient: { selectWorkspaceFolder: vi.fn() } }));
@@ -36,7 +41,24 @@ function Harness() {
 }
 
 describe("JoinWorkspaceDialog", () => {
+  it("opens on Dropbox when this workspace syncs through it, and can switch to a folder", async () => {
+    ipc.dropbox = { available: true, signedIn: true, email: "a@example.com", displayName: "A", connected: true };
+    ipc.dropboxList = [{ workspaceId: "ws-d", name: "From Dropbox", current: false }];
+    ipc.picks = ["/sync/f"];
+    ipc.lists = { "/sync/f": Promise.resolve([{ workspaceId: "ws-f", name: "From folder", current: false }]) };
+    render(<Harness />);
+
+    expect(await screen.findByText("From Dropbox")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Look in Dropbox/ })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Choose sync folder/ }));
+    expect(await screen.findByText("From folder")).toBeInTheDocument();
+    expect(screen.queryByText("From Dropbox")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Look in Dropbox/ })).toBeInTheDocument();
+  });
+
   it("doesn't show the last folder's workspaces after closing during a new lookup", async () => {
+    ipc.dropbox = { available: true, signedIn: false, email: null, displayName: null, connected: false };
     ipc.picks = ["/sync/a", "/sync/b"];
     ipc.lists = {
       "/sync/a": Promise.resolve([{ workspaceId: "ws-a", name: "Alpha", current: false } as SyncFolderWorkspace]),

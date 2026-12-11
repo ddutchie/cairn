@@ -35,6 +35,8 @@ interface StoreCaches {
   published: Map<string, string>;
   /** file name → parsed entries at an etag. */
   peers: Map<string, { etag: string; entries: OplogEntry[] }>;
+  /** Top-level names at the last listing, so a remote store isn't asked to delete what isn't there. */
+  root: Set<string> | null;
 }
 
 const caches = new Map<string, StoreCaches>();
@@ -43,7 +45,7 @@ function cachesFor(store: SyncStore): StoreCaches {
   const key = `${store.kind}:${store.id}`;
   let c = caches.get(key);
   if (!c) {
-    c = { published: new Map(), peers: new Map() };
+    c = { published: new Map(), peers: new Map(), root: null };
     caches.set(key, c);
   }
   return c;
@@ -99,7 +101,9 @@ export async function readPeerOplogs(store: SyncStore, selfDeviceId: string, wor
   const out: OplogEntry[] = [];
   const seen = new Set<string>();
   let selfListed = false;
-  for (const entry of await store.list("")) {
+  const listing = await store.list("");
+  cache.root = new Set(listing.map((e) => e.name));
+  for (const entry of listing) {
     const file = entry.name;
     if (file === selfFile) selfListed = true;
     const matches = workspaceId
@@ -124,7 +128,8 @@ export async function readPeerOplogs(store: SyncStore, selfDeviceId: string, wor
   // Drop cache entries for files that are gone, so the cache can't grow without bound.
   for (const file of [...cache.peers.keys()]) {
     const ours = workspaceId ? isOplogForWorkspace(file, workspaceId) : true;
-    if (ours && !seen.has(file)) cache.peers.delete(file);
+    // Our own file is never in `seen`; leave its entry, which another reader of the same store may own.
+    if (ours && file !== selfFile && !seen.has(file)) cache.peers.delete(file);
   }
   return out;
 }
@@ -147,15 +152,27 @@ export async function removeWorkspaceFromStore(store: SyncStore, deviceId: strin
     textBytes(serializeRemovalMarker({ workspaceId, removedAt: new Date().toISOString(), deviceId })),
   );
   const name = oplogFileName(deviceId, workspaceId);
-  cachesFor(store).published.delete(name);
+  const cache = cachesFor(store);
+  cache.published.delete(name);
+  cache.root = null; // this device wrote the marker, so its next clear must ask
   const deleted = (await store.remove(name)) ? 1 : 0;
   await store.removeDir(blobsDirName(workspaceId));
   return deleted;
 }
 
-/** Delete the workspace's removal marker (this device is publishing it again). True if one existed. */
+/**
+ * Delete the workspace's removal marker (this device is publishing it again).
+ * True if one existed. A remote store is only asked when its last listing
+ * showed the marker, so a quiet tick costs no delete call; a marker written
+ * since then is cleared on the tick after it is listed.
+ */
 export async function clearRemovalMarker(store: SyncStore, workspaceId: string): Promise<boolean> {
-  return store.remove(removalMarkerName(workspaceId));
+  const marker = removalMarkerName(workspaceId);
+  const cache = cachesFor(store);
+  if (!store.cheapReads && cache.root && !cache.root.has(marker)) return false;
+  const removed = await store.remove(marker);
+  cache.root?.delete(marker);
+  return removed;
 }
 
 /**
