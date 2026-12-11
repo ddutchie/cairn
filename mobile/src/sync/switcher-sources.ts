@@ -32,3 +32,20 @@ export function mergeSwitcherSources(
     (a.name ?? a.workspaceId).localeCompare(b.name ?? b.workspaceId),
   );
 }
+
+/** A discovered workspace and where it was found. */
+export interface FoundSource extends SwitcherSource {
+  via: "icloud" | "s3";
+}
+
+/**
+ * Join what the iCloud folder and the user's bucket hold. A workspace in both
+ * stays an iCloud one (how this phone already syncs it); one only in the
+ * bucket syncs through the bucket.
+ */
+export function mergeFoundSources(icloud: SwitcherSource[], bucket: SwitcherSource[]): FoundSource[] {
+  const byId = new Map<string, FoundSource>();
+  for (const s of icloud) byId.set(s.workspaceId, { ...s, via: "icloud" });
+  for (const s of bucket) if (!byId.has(s.workspaceId)) byId.set(s.workspaceId, { ...s, via: "s3" });
+  return [...byId.values()];
+}

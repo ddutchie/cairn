@@ -1,16 +1,23 @@
 /**
- * Bidirectional sync orchestration (iCloud container).
+ * Bidirectional sync orchestration (iCloud container, or the user's own bucket).
  *
  * One "Sync Now" runs the full round-trip on the shared SyncEngine against the
  * app's iCloud container sync folder (no picker — auto-persisting):
  *   drainPending -> writeOwnOplog -> readPeerOplogs -> applyRemote -> re-publish
  * Async because iCloud I/O is async.
+ *
+ * A workspace found in the user's own S3-compatible bucket syncs through it
+ * instead (same steps, on the shared store transport; see store-sync.ts).
  */
 
 import { getDb, getEngine, getActiveSource, getMeta, setMeta, isSourceForgotten, getSourceDb } from "@/db";
 import { getSyncFolderPath, iCloudAvailable } from "./folder";
 import { writeOwnOplog, readSourceOplog, readOwnOplog, hasRemovalMarker } from "./fs-transport";
-import { requestMissingBlobs } from "./blobs";
+import { requestMissingBlobs, syncBucketBlobs } from "./blobs";
+import { getBucketStore, getSourceVia } from "./bucket";
+import { syncThroughStore } from "./store-sync";
+import { explainS3Error } from "@cairn/shared/sync/s3-store";
+import type { SyncEngine } from "@cairn/shared/sync/engine";
 import { isDemoSource } from "@/dev/demo-seed";
 
 export interface SyncResult {
@@ -61,6 +68,8 @@ export async function syncNow(): Promise<SyncResult> {
     return { drained: 0, peerOpsApplied: 0, peerOpsRead: 0, conflictCopies: 0, connected: false, reason: "Sample data stays on this phone." };
   }
   const engine = getEngine();
+
+  if (getSourceVia(workspaceId) === "s3") return syncViaBucket(workspaceId, engine);
 
   if (!(await iCloudAvailable())) {
     return { drained: 0, peerOpsApplied: 0, peerOpsRead: 0, conflictCopies: 0, connected: false, reason: "iCloud not available — sign in to iCloud in Settings." };
@@ -138,6 +147,42 @@ export async function syncNow(): Promise<SyncResult> {
     // (controller.requestSync) clears its in-flight guard and can retry later.
     const reason = e instanceof TimeoutError ? e.message : `Sync failed: ${e instanceof Error ? e.message : String(e)}`;
     return { drained: 0, peerOpsApplied: 0, peerOpsRead: 0, conflictCopies: 0, connected: false, reason };
+  }
+}
+
+/** Max time for one whole round-trip through the bucket before it counts as stalled. */
+const BUCKET_TIMEOUT_MS = 90_000;
+
+function offline(reason: string, removedFromFolder = false): SyncResult {
+  return { drained: 0, peerOpsApplied: 0, peerOpsRead: 0, conflictCopies: 0, connected: false, reason, ...(removedFromFolder ? { removedFromFolder } : {}) };
+}
+
+/** One round-trip for a workspace that syncs through the user's own bucket. */
+async function syncViaBucket(workspaceId: string, engine: SyncEngine): Promise<SyncResult> {
+  const store = await getBucketStore();
+  if (!store) return offline("This workspace syncs through your own bucket. Add the bucket again in Settings → Sync.");
+  const recoverKey = `oplog_recover.${workspaceId}`;
+  try {
+    const out = await withTimeout(
+      syncThroughStore(store, engine, workspaceId, {
+        recoverOwnOplog: getMeta(recoverKey) === "1",
+        clearRecover: () => setMeta(recoverKey, ""),
+        isForgotten: () => isSourceForgotten(workspaceId),
+      }),
+      BUCKET_TIMEOUT_MS,
+      "Syncing with your bucket",
+    );
+    if (out.removed) {
+      return offline(
+        "This workspace was removed from your bucket. Remove it from this phone, or reconnect the desktop to the bucket to bring it back.",
+        true,
+      );
+    }
+    // Images move after the oplog, and never hold it up.
+    void syncBucketBlobs(workspaceId, true).catch(() => {});
+    return { drained: out.drained, peerOpsApplied: out.applied, peerOpsRead: out.read, conflictCopies: out.conflictCopies, connected: true };
+  } catch (e) {
+    return offline(e instanceof TimeoutError ? e.message : `Sync failed: ${explainS3Error(e)}`);
   }
 }
 

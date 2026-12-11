@@ -32,6 +32,8 @@ import {
 import { getActiveSource, getDb } from "@/db";
 import { notifyLocalWrite } from "@/sync/write-signal";
 import { syncFolderPathSync } from "@/sync/folder";
+import { getSourceVia } from "@/sync/bucket";
+import { bucketBlobDir } from "@/sync/blobs";
 import { isDemoSource } from "@/dev/demo-seed";
 
 /** Longest edge after downscaling. Plenty for a phone/desktop note, small on disk. */
@@ -100,6 +102,22 @@ function toHex(buf: ArrayBuffer): string {
   return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** Publish an image's bytes to the iCloud folder (content-addressed: skipped when already there). */
+async function publishToICloud(folder: string, workspaceId: string, uri: string, hash: string, ext: string): Promise<void> {
+  const blobDir = PathUtils.join(folder, blobsDirName(workspaceId));
+  const blobPath = PathUtils.join(blobDir, blobFileName(hash, ext));
+  try {
+    if (!(await exist(blobDir))) await createDir(blobDir);
+  } catch {
+    /* createDir throws when it already exists in some cases */
+  }
+  try {
+    if (!(await exist(blobPath))) await upload(uri.replace(/^file:\/\//, ""), blobPath);
+  } catch (e) {
+    throw new InsertImageError(`Couldn't save the image to iCloud${e instanceof Error ? `: ${e.message}` : "."}`);
+  }
+}
+
 /**
  * Add an image to the active workspace's synced attachments and return the
  * `![[name]]` embed to insert, or null when the user cancelled the picker.
@@ -111,7 +129,8 @@ export async function addImageFromSource(source: ImageSource): Promise<string | 
   if (!workspaceId) throw new InsertImageError("Pick a workspace before adding images.");
   // Images publish straight to iCloud; the sample workspace never leaves the phone.
   if (isDemoSource(workspaceId)) throw new InsertImageError("Images can't be added to the sample workspace.");
-  if (!folder) throw new InsertImageError("Images sync through iCloud. Sign in to iCloud to add images.");
+  const viaBucket = getSourceVia(workspaceId) === "s3";
+  if (!folder && !viaBucket) throw new InsertImageError("Images sync through iCloud. Sign in to iCloud to add images.");
 
   const raw =
     source === "library" ? await fromLibrary() : source === "camera" ? await fromCamera() : await fromClipboard();
@@ -125,18 +144,18 @@ export async function addImageFromSource(source: ImageSource): Promise<string | 
   const hash = toHex(await ExpoCrypto.digest(ExpoCrypto.CryptoDigestAlgorithm.SHA256, bytes));
   const name = `photo-${hash.slice(0, 8)}.${ext}`;
 
-  // Publish the bytes (content-addressed: skip when already there).
-  const blobDir = PathUtils.join(folder, blobsDirName(workspaceId));
-  const blobPath = PathUtils.join(blobDir, blobFileName(hash, ext));
-  try {
-    if (!(await exist(blobDir))) await createDir(blobDir);
-  } catch {
-    /* createDir throws when it already exists in some cases */
-  }
-  try {
-    if (!(await exist(blobPath))) await upload(uri.replace(/^file:\/\//, ""), blobPath);
-  } catch (e) {
-    throw new InsertImageError(`Couldn't save the image to iCloud${e instanceof Error ? `: ${e.message}` : "."}`);
+  if (viaBucket) {
+    // A bucket workspace keeps its images on the phone; the next sync uploads this one.
+    try {
+      const dir = bucketBlobDir(workspaceId);
+      dir.create({ intermediates: true, idempotent: true });
+      const target = new File(dir, blobFileName(hash, ext));
+      if (!target.exists) target.write(new Uint8Array(bytes));
+    } catch (e) {
+      throw new InsertImageError(`Couldn't save the image${e instanceof Error ? `: ${e.message}` : "."}`);
+    }
+  } else if (folder) {
+    await publishToICloud(folder, workspaceId, uri, hash, ext);
   }
 
   // Register in the synced manifest (INSERT OR IGNORE: re-adding the same image is a no-op).

@@ -1,8 +1,13 @@
 import { describe, it, expect, beforeEach } from "vitest";
+import { createHash, createHmac } from "node:crypto";
 import {
   S3ApiError,
   S3Store,
+  checkS3Store,
+  explainS3Error,
+  hmacSha256,
   parseListObjects,
+  s3ConfigFromRequest,
   presetEndpoint,
   sha256Hex,
   signV4,
@@ -13,6 +18,7 @@ import {
 } from "./s3-store";
 import { publishOplog, readPeerOplogs, resetStoreCaches } from "./store-transport";
 import { bytesText, textBytes } from "./store";
+import { MemoryStore } from "./memory-store";
 import type { OplogEntry } from "./engine";
 
 const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -112,6 +118,29 @@ describe("SigV4 signing", () => {
     expect(headers.host).toBeUndefined();
   });
 
+  it("signs the same with a SHA-256 that isn't Web Crypto (the phone's)", async () => {
+    const nodeSha256 = async (data: Uint8Array) => new Uint8Array(createHash("sha256").update(data).digest());
+    const headers = await signV4({
+      method: "GET",
+      url: new URL("https://examplebucket.s3.amazonaws.com/test.txt"),
+      headers: { range: "bytes=0-9" },
+      payloadHash: await sha256Hex("", nodeSha256),
+      region: "us-east-1",
+      credentials: { accessKeyId: "AKIAIOSFODNN7EXAMPLE", secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" },
+      now: new Date("2013-05-24T00:00:00Z"),
+      sha256: nodeSha256,
+    });
+    expect(headers.authorization).toMatch(/Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41$/);
+  });
+
+  it("computes HMAC-SHA256 like Node, for short and over-long keys", async () => {
+    for (const key of [new Uint8Array([1, 2, 3]), new Uint8Array(64).fill(7), new Uint8Array(100).fill(9)]) {
+      const expected = createHmac("sha256", key).update("what do ya want for nothing?").digest("hex");
+      const mac = await hmacSha256(key, "what do ya want for nothing?");
+      expect(Buffer.from(mac).toString("hex")).toBe(expected);
+    }
+  });
+
   it("encodes like RFC 3986, keeping / only in paths", () => {
     expect(uriEncode("a b/c~d+é", true)).toBe("a%20b/c~d%2B%C3%A9");
     expect(uriEncode("a/b", false)).toBe("a%2Fb");
@@ -209,5 +238,29 @@ describe("S3 locations", () => {
       "<ListBucketResult><IsTruncated>true</IsTruncated><Contents><Key>a&amp;b.json</Key><ETag>&quot;x1&quot;</ETag><Size>3</Size></Contents><NextContinuationToken>tok+/=</NextContinuationToken></ListBucketResult>",
     );
     expect(page).toEqual({ objects: [{ key: "a&b.json", etag: "x1", size: 3 }], truncated: true, nextToken: "tok+/=" });
+  });
+});
+
+describe("checking a bucket", () => {
+  it("passes when it can list, write and delete, and leaves nothing behind", async () => {
+    const store = new MemoryStore();
+    expect(await checkS3Store(store, "cairn-check-1.txt")).toBeNull();
+    expect(store.files.size).toBe(0);
+  });
+
+  it("says in plain words why the keys didn't work", async () => {
+    const denied = new MemoryStore();
+    denied.put = async () => {
+      throw new S3ApiError(403, "AccessDenied", "");
+    };
+    expect(await checkS3Store(denied, "c.txt")).toMatch(/can't read and write/);
+    expect(explainS3Error(new S3ApiError(403, "SignatureDoesNotMatch", ""))).toMatch(/keys weren't accepted/);
+    expect(explainS3Error(new TypeError("Network request failed"))).toMatch(/Couldn't reach the endpoint/);
+  });
+
+  it("keeps the bucket in the path for every service but Amazon S3", () => {
+    const req = { provider: "r2" as const, endpoint: "https://a.r2.cloudflarestorage.com/", region: " auto ", bucket: "notes", prefix: "/cairn/", accessKeyId: " k ", secretAccessKey: "s" };
+    expect(s3ConfigFromRequest(req)).toMatchObject({ endpoint: "https://a.r2.cloudflarestorage.com", region: "auto", prefix: "cairn", pathStyle: true, accessKeyId: "k" });
+    expect(s3ConfigFromRequest({ ...req, provider: "aws" }).pathStyle).toBe(false);
   });
 });

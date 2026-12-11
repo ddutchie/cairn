@@ -26,6 +26,8 @@ import { setActiveSource, getActiveSource, getDeviceId, forgetSource, isSourceFo
 import { clearWorkspaceDrafts } from "@/notes/note-draft";
 import { getSyncFolderPath, iCloudAvailable } from "./folder";
 import { removeWorkspaceFromFolder } from "./fs-transport";
+import { forgetSourceVia, getBucketStore, getSourceVia } from "./bucket";
+import { removeWorkspaceFromStore } from "@cairn/shared/sync/store-transport";
 import { isDemoSource, openDemoWorkspace } from "@/dev/demo-seed";
 
 const INTERVAL_MS = 25_000; // light periodic sync while foregrounded
@@ -121,7 +123,7 @@ export function onActiveSourceRemoved(fn: ActiveRemovedListener): () => void {
 }
 
 export interface RemoveSourceResult {
-  /** Oplog files deleted from the shared folder; null when iCloud wasn't reachable. */
+  /** Oplog files deleted from the shared folder (or bucket); null when it wasn't reachable. */
   deletedFromFolder: number | null;
 }
 
@@ -147,12 +149,22 @@ let removalQueue: Promise<unknown> = Promise.resolve();
 
 async function removeSourceNow(workspaceId: string, fallback?: string): Promise<RemoveSourceResult> {
   let deletedFromFolder: number | null = null;
-  if (await iCloudAvailable()) {
+  if (getSourceVia(workspaceId) === "s3") {
+    const store = await getBucketStore();
+    if (store) {
+      try {
+        deletedFromFolder = await removeWorkspaceFromStore(store, getDeviceId(), workspaceId);
+      } catch {
+        // Bucket unreachable: the local copy still goes, as with iCloud.
+      }
+    }
+  } else if (await iCloudAvailable()) {
     const folder = await getSyncFolderPath();
     if (folder) deletedFromFolder = await removeWorkspaceFromFolder(folder, getDeviceId(), workspaceId);
   }
   const wasActive = getActiveSource() === workspaceId;
   forgetSource(workspaceId);
+  forgetSourceVia(workspaceId);
   clearWorkspaceDrafts(workspaceId);
   if (wasActive) {
     // The fallback was picked before the folder work; only use it if it survived.

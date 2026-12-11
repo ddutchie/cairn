@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mergeSwitcherSources } from "./switcher-sources";
+import { mergeFoundSources, mergeSwitcherSources } from "./switcher-sources";
 
 const a = { workspaceId: "ws-a", name: "Alpha" };
 const b = { workspaceId: "ws-b", name: "Beta" };
@@ -23,5 +23,22 @@ describe("mergeSwitcherSources", () => {
     expect(mergeSwitcherSources([], null)).toEqual([]);
     const unnamed = { workspaceId: "aaa", name: null };
     expect(mergeSwitcherSources([b], unnamed)).toEqual([unnamed, b]);
+  });
+});
+
+describe("mergeFoundSources", () => {
+  it("keeps a workspace in both places on iCloud and marks bucket-only ones", () => {
+    expect(
+      mergeFoundSources(
+        [{ workspaceId: "a", name: "Home" }],
+        [
+          { workspaceId: "a", name: "Home (bucket)" },
+          { workspaceId: "b", name: "Work" },
+        ],
+      ),
+    ).toEqual([
+      { workspaceId: "a", name: "Home", via: "icloud" },
+      { workspaceId: "b", name: "Work", via: "s3" },
+    ]);
   });
 });

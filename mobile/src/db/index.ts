@@ -243,6 +243,11 @@ export function forgetSource(ws: string): void {
   if (_activeWorkspaceId === ws) _activeWorkspaceId = null;
 }
 
+/** Remove one meta key. */
+export function deleteMeta(key: string): void {
+  metaDb().runSync("DELETE FROM meta WHERE key = ?", key);
+}
+
 /** Remove every meta key starting with `prefix` (LIKE wildcards in it are escaped). */
 export function deleteMetaPrefix(prefix: string): void {
   const escaped = prefix.replace(/[\\%_]/g, (c) => `\\${c}`);
