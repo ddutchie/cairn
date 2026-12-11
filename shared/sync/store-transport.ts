@@ -128,7 +128,8 @@ export async function readPeerOplogs(store: SyncStore, selfDeviceId: string, wor
   // Drop cache entries for files that are gone, so the cache can't grow without bound.
   for (const file of [...cache.peers.keys()]) {
     const ours = workspaceId ? isOplogForWorkspace(file, workspaceId) : true;
-    if (ours && !seen.has(file)) cache.peers.delete(file);
+    // Our own file is never in `seen`; leave its entry, which another reader of the same store may own.
+    if (ours && file !== selfFile && !seen.has(file)) cache.peers.delete(file);
   }
   return out;
 }
