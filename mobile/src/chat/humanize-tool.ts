@@ -111,6 +111,10 @@ function labelFor(tool: string, args: Args, ref: HumanizeRef | null | undefined,
     }
     case "create_task":
       return `Created task ${str(args.title).trim() || "a task"}`;
+    case "propose_tasks": {
+      const n = Array.isArray(args.tasks) ? args.tasks.length : 0;
+      return n === 1 ? "Proposed 1 task" : `Proposed ${n} tasks`;
+    }
     case "update_tasks": {
       const ids = strArray(args.cardIds);
       const one = ids.length === 1 ? taskName(lookup, ids[0]) : `${ids.length} tasks`;

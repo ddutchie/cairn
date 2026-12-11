@@ -232,6 +232,22 @@ const upsertish: View = (args, out) => {
   return [panel("Details", [rowsBlock(rows)])];
 };
 
+/**
+ * The phone's blocking `propose_tasks`, once the user acted on its preview: the
+ * cards they created, or none. (The desktop's call returns the proposal itself
+ * and draws its own card, so its result has neither field and shows nothing here.)
+ */
+const proposedTasks: View = (_args, out) => {
+  if (out?.dismissed === true) return [textPanel("Tasks", "None created.")];
+  if (!Array.isArray(out?.created)) return null;
+  const made = recs(out.created).map((c) => str(c.title)).filter((t): t is string => !!t);
+  if (made.length === 0) return null;
+  return [panel(made.length === 1 ? "Created 1 task" : `Created ${made.length} tasks`, [
+    ...made.slice(0, 8).map((t): ToolBlock => ({ type: "text", text: t })),
+    ...(made.length > 8 ? [{ type: "caption" as const, text: `+${made.length - 8} more` }] : []),
+  ])];
+};
+
 const ideaFlow: View = (args, out, ctx) => {
   const ops = Array.isArray(args.ops) ? args.ops.filter((o): o is Rec => !!asRec(o)) : [];
   if (ops.length === 0) return null;
@@ -451,6 +467,7 @@ const VIEWS: Record<string, View> = {
   edit_note: editNote,
   ensure_note: upsertish,
   create_task: upsertish,
+  propose_tasks: proposedTasks,
   upsert_project: upsertish,
   edit_idea_flow: ideaFlow,
   task_progress: progress,
