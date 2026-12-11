@@ -85,4 +85,18 @@ describe("review fixes for speakable text", () => {
     expect(splitSpeakable("Name | Value\n--- | ---\nalpha | 1\n\nDone.\n").join(" ")).toBe(`${SPOKEN_TABLE_NOTE} Done.`);
     expect(splitSpeakable("Pick a or b | c.\nDone.\n").join(" ")).toContain("Done.");
   });
+
+  it("doesn't read a table row that arrives split across deltas", async () => {
+    const { SpeechStream } = await import("./sentences");
+    const { SPOKEN_TABLE_NOTE } = await import("./speakable");
+    const stream = new SpeechStream();
+    const out = [
+      ...stream.push("Here it is.\n\nName | Value\n--- | ---\nalpha"),
+      ...stream.push(" | 1\n\nThat's all."),
+      ...stream.flush(),
+    ];
+    expect(out.join(" ")).not.toMatch(/alpha/);
+    expect(out).toContain(SPOKEN_TABLE_NOTE);
+    expect(out.join(" ")).toMatch(/That's all/);
+  });
 });

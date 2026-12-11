@@ -149,7 +149,8 @@ export class SentenceSplitter {
       if (!next.length) return -1;
       const nextNl = next.indexOf("\n");
       const nextLine = nextNl === -1 ? next : next.slice(0, nextNl);
-      if (nextNl === -1 && nextLine.includes("|")) return -1; // row still arriving
+      // The next line is still arriving: it may yet turn out to be a row.
+      if (nextNl === -1) return -1;
       if (!nextLine.includes("|")) return nl + 1;
       end = nl + 1;
     }
