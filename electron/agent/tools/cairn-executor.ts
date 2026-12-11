@@ -7,11 +7,11 @@
 
 import type Database from "better-sqlite3";
 import type { BrowserWindow } from "electron";
-import { writeNoteFile } from "../../notes-files";
 import type { CairnSnapshot } from "../../lib/read-tools";
 import { type LLMConfig } from "../../lib/llm";
 import type { ChatRequest, ToolArgs } from "../../lib/chat-prompt";
 import {
+  commitWithNoteFile,
   createHostStore,
   newId,
   TOOL_LABELS,
@@ -331,32 +331,35 @@ export async function executeTool(
         return { error: `Could not parse task list from AI response: ${tasksRaw.slice(0, 200)}` };
       }
 
-      const createdCards = [];
-      for (let i = 0; i < tasks.length; i++) {
-        const task = tasks[i];
-        const taskTitle = (task.title as string | null | undefined)?.trim();
-        if (!taskTitle) continue;
-        
-        const card = executeMcpTool(db, workspacePath, "create_task", {
-          columnId: args.columnId,
-          projectId: col.projectId,
-          title: taskTitle,
-          description: task.description?.trim() || null,
-          priority: task.priority ?? "medium",
-        }) as { id: string; title: string; priority: string };
-        
-        // Link card → note
-        host.updateCard(card.id, { linkedNoteIds: [args.noteId as string] });
-        createdCards.push({ id: card.id, title: card.title, priority: card.priority });
-      }
+      // Cards, links and the note file commit together: if the file can't be
+      // written, no cards are left behind and a retry doesn't duplicate them.
+      const createdCards: Array<{ id: string; title: string; priority: string }> = [];
+      commitWithNoteFile(db, workspacePath, () => {
+        for (let i = 0; i < tasks.length; i++) {
+          const task = tasks[i];
+          const taskTitle = (task.title as string | null | undefined)?.trim();
+          if (!taskTitle) continue;
 
-      // Link note → all created cards
-      const existingCardIds = note.linkedCardIds ?? [];
-      const newCardIds = createdCards.map((c) => c.id);
-      const updatedNote = host.updateNote(args.noteId as string, {
-        linkedCardIds: [...existingCardIds, ...newCardIds],
-      });
-      writeNoteFile(workspacePath, { ...updatedNote, projectName: project?.name ?? col.projectId });
+          const card = executeMcpTool(db, workspacePath, "create_task", {
+            columnId: args.columnId,
+            projectId: col.projectId,
+            title: taskTitle,
+            description: task.description?.trim() || null,
+            priority: task.priority ?? "medium",
+          }) as { id: string; title: string; priority: string };
+
+          // Link card → note
+          host.updateCard(card.id, { linkedNoteIds: [args.noteId as string] });
+          createdCards.push({ id: card.id, title: card.title, priority: card.priority });
+        }
+
+        // Link note → all created cards
+        const existingCardIds = note.linkedCardIds ?? [];
+        const newCardIds = createdCards.map((c) => c.id);
+        return host.updateNote(args.noteId as string, {
+          linkedCardIds: [...existingCardIds, ...newCardIds],
+        });
+      }, (updatedNote) => ({ ...updatedNote, projectName: project?.name ?? col.projectId }));
 
       return { tasksCreated: createdCards.length, tasks: createdCards, noteId: args.noteId };
     }

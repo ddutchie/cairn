@@ -7,8 +7,9 @@ import { registerContractHandle, registerIpcOn } from "./registry";
 import { resolveAttachmentDir } from "../host-shared/attachment-dir";
 import { handle, getProjectName, type DbContext } from "./result-helpers";
 import * as q from "../db/queries";
-import { writeNoteFile, deleteNoteFile, hardDeleteNoteFile, findNoteFilePath } from "../notes-files";
+import { deleteNoteFile, hardDeleteNoteFile, findNoteFilePath } from "../notes-files";
 import { suppressNextChange } from "../file-watcher";
+import { commitWithNoteFile, relinkWithNoteFiles } from "../lib/note-commit";
 import { invalidateRelationshipCache, computeAutoRelationships, computeSemanticRelationships } from "../db/graph-queries";
 import { reindexSingleNoteEmbedding } from "./embedding-reindex";
 
@@ -18,32 +19,23 @@ export function registerNoteHandlers(ctx: DbContext): void {
   registerContractHandle("db:note:list", (_e, { projectId }) => handle(() => q.getNotes(ctx.db, projectId)));
 
   registerContractHandle("db:note:create", (_e, args: Parameters<typeof q.createNote>[1]) => handle(() => {
-    const note = q.createNote(ctx.db, {
+    suppressNextChange(args.id);
+    return commitWithNoteFile(ctx.db, ctx.workspacePath, () => q.createNote(ctx.db, {
       ...args,
-    });
-    suppressNextChange(note.id);
-    writeNoteFile(ctx.workspacePath, {
-      ...note,
-      projectName: getProjectName(ctx.db, note.projectId),
-    });
-    return note;
+    }), (note) => ({ ...note, projectName: getProjectName(ctx.db, note.projectId) }));
   }));
 
   registerContractHandle("db:note:update", (_e, { id, patch }) => handle(() => {
     // archivedAt: null means "restore" — COALESCE cannot clear to NULL
     const { archivedAt, ...rest } = patch;
     if (archivedAt === null) {
-      // Wrap both SQL writes in a transaction so a crash between them leaves
-      // the DB in a consistent state (either both applied or neither).
-      const note = ctx.db.transaction(() => {
+      suppressNextChange(id);
+      return commitWithNoteFile(ctx.db, ctx.workspacePath, () => {
         if (Object.keys(rest).length > 0) {
           q.updateNote(ctx.db, id, rest);
         }
         return q.restoreNote(ctx.db, id);
-      })();
-      suppressNextChange(id);
-      writeNoteFile(ctx.workspacePath, { ...note, projectName: getProjectName(ctx.db, note.projectId) });
-      return note;
+      }, (note) => ({ ...note, projectName: getProjectName(ctx.db, note.projectId) }));
     }
     // Did the title actually change? A title edit is an explicit rename → the
     // .md filename should be re-derived (renameFile:true) AND inbound
@@ -59,12 +51,9 @@ export function registerNoteHandlers(ctx: DbContext): void {
     // writeNoteFile renames the file) is ignored before it can delete the row.
     suppressNextChange(id);
 
-    // Rewrite inbound wikilinks + apply the update in one transaction so a crash
-    // can't leave the title changed but links dangling (or vice-versa).
     // Old link targets = the old title AND the note's on-disk filename stem
     // (adopted vault notes are often linked by filename, not title). Resolve the
     // filename before the update relocates it.
-    let relinked: ReturnType<typeof q.updateNote>[] = [];
     let oldTargets: string[] = [];
     if (titleChanged && prevTitle) {
       const projName = getProjectName(ctx.db, prevNote!.projectId);
@@ -72,34 +61,28 @@ export function registerNoteHandlers(ctx: DbContext): void {
       const stem = fp ? path.basename(fp, ".md") : null;
       oldTargets = [prevTitle, ...(stem ? [stem] : [])];
     }
+
+    // The note and its file commit first, then each linked note with its own,
+    // all inside one transaction so a crash can't leave the title changed but
+    // links dangling (or vice-versa).
+    let relinked: ReturnType<typeof q.updateNote>[] = [];
     const note = ctx.db.transaction(() => {
-      const u = q.updateNote(ctx.db, id, archivedAt === undefined ? rest : { ...rest, archivedAt });
+      const u = commitWithNoteFile(
+        ctx.db,
+        ctx.workspacePath,
+        () => q.updateNote(ctx.db, id, archivedAt === undefined ? rest : { ...rest, archivedAt }),
+        (n) => ({ ...n, projectName: getProjectName(ctx.db, n.projectId), renameFile: titleChanged }),
+      );
       if (oldTargets.length > 0) {
-        relinked = q.rewriteInboundWikilinks(ctx.db, id, oldTargets, patch.title as string);
+        // Suppress each so the watcher doesn't echo our own write back.
+        relinked = relinkWithNoteFiles(ctx.db, ctx.workspacePath, id, oldTargets, patch.title as string, (other) => {
+          suppressNextChange(other.id);
+          return { ...other, projectName: getProjectName(ctx.db, other.projectId) };
+        }).updated;
       }
       return u;
-    })();
+    }).immediate();
 
-    writeNoteFile(ctx.workspacePath, {
-      ...note,
-      projectName: getProjectName(ctx.db, note.projectId),
-      renameFile: titleChanged,
-    });
-    // Persist the .md files of every note whose wikilinks we rewrote. Suppress
-    // each so the watcher doesn't echo our own write back into the DB. Each write
-    // is isolated — a single failure must not abort the rest (the DB rewrite is
-    // already committed; mirrors the db:project:merge relocation loop).
-    for (const other of relinked) {
-      try {
-        suppressNextChange(other.id);
-        writeNoteFile(ctx.workspacePath, {
-          ...other,
-          projectName: getProjectName(ctx.db, other.projectId),
-        });
-      } catch (e) {
-        console.warn("[note:update] failed to persist relinked note file:", e instanceof Error ? e.message : e);
-      }
-    }
     invalidateRelationshipCache(ctx.db, id);
     if (note.workspaceId) {
       // Relinked notes' bodies changed too (their [[Old]] became [[New]]).
@@ -120,9 +103,12 @@ export function registerNoteHandlers(ctx: DbContext): void {
     // Use moveNoteFolder (direct SET) rather than updateNote (COALESCE) so that
     // moving a note to root (folder="") is never silently ignored.
     suppressNextChange(id);
-    const note = q.moveNoteFolder(ctx.db, id, folder ?? "");
-    writeNoteFile(ctx.workspacePath, { ...note, projectName: getProjectName(ctx.db, note.projectId) });
-    return note;
+    return commitWithNoteFile(
+      ctx.db,
+      ctx.workspacePath,
+      () => q.moveNoteFolder(ctx.db, id, folder ?? ""),
+      (note) => ({ ...note, projectName: getProjectName(ctx.db, note.projectId) }),
+    );
   }));
 
   registerContractHandle(
@@ -140,26 +126,22 @@ export function registerNoteHandlers(ctx: DbContext): void {
         // project.
         const before = q.getNoteById(ctx.db, id);
         if (!before) throw new Error(`Note not found: ${id}`);
-        const oldProjectId = before.projectId;
-        const oldProjectName = getProjectName(ctx.db, oldProjectId);
+        const oldProjectName = getProjectName(ctx.db, before.projectId);
 
         // moveNoteToProject rejects a missing target project (and resolves the
         // authoritative workspace itself), so the DB move is validated before we
         // touch any files.
         suppressNextChange(id);
-        const note = q.moveNoteToProject(ctx.db, id, projectId);
+        const move = () => q.moveNoteToProject(ctx.db, id, projectId);
+        const relocates = oldProjectName !== getProjectName(ctx.db, projectId);
+        // Write the note into the NEW project folder FIRST, then remove the old
+        // copy. If the write throws, the move rolls back and the old file stays
+        // authoritative.
+        const note = relocates
+          ? commitWithNoteFile(ctx.db, ctx.workspacePath, move, (n) => ({ ...n, projectName: getProjectName(ctx.db, n.projectId) }))
+          : move();
 
-        if (oldProjectName !== getProjectName(ctx.db, projectId)) {
-          // Failure-safe relocation: write the note into the NEW project folder
-          // FIRST, then remove the old copy. If the write throws, roll the DB
-          // row back to the old project so ownership and the on-disk file stay
-          // consistent (the old file is still present and authoritative).
-          try {
-            writeNoteFile(ctx.workspacePath, { ...note, projectName: getProjectName(ctx.db, note.projectId) });
-          } catch (e) {
-            q.moveNoteToProject(ctx.db, id, oldProjectId);
-            throw e;
-          }
+        if (relocates) {
           // New file is in place; deleting the stale old copy is best-effort
           // (a failure here only leaves a duplicate that the watcher would
           // re-import into the old project — non-fatal, and the DB move stands).
