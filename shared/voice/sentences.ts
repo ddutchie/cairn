@@ -5,8 +5,10 @@
  * to speak; `flush()` returns the rest when the turn ends. The first piece is
  * kept short (one clause) so the voice can start before the sentence is done.
  * Code fences and tables are held until they close so the speakable pass sees
- * them whole. Pure; no platform APIs.
+ * them whole. Secrets in the text (keys, tokens, passwords, codes) are never
+ * spoken: `SpeechStream` says what they are instead. Pure; no platform APIs.
  */
+import { endsWithSecretLabel, secretLabelStart, spokenWithoutSecrets } from "../security/secrets";
 import { replaceIds, type NameForId } from "./ids";
 import { blockDelimiter, isTableDelimiterRow, SPOKEN_CODE_NOTE, SPOKEN_TABLE_NOTE, speakableText } from "./speakable";
 
@@ -126,7 +128,9 @@ export class SentenceSplitter {
         const words = wordCount(text.slice(0, i));
         // "id: x7Kq…" stays whole, so the id can be recognised and left out.
         const idLabel = ch === ":" && /\bid\s*$/i.test(text.slice(0, i));
-        if (!idLabel && words >= this.opts.firstClauseMinWords && i + 1 < text.length && /\s/.test(text[i + 1])) return i + 1;
+        // "The Wi-Fi password for the office: …" stays whole too, so the value is recognised and left out.
+        const secretLabel = ch === ":" && endsWithSecretLabel(text.slice(0, i));
+        if (!idLabel && !secretLabel && words >= this.opts.firstClauseMinWords && i + 1 < text.length && /\s/.test(text[i + 1])) return i + 1;
       }
     }
     if (inBlock) return -1;
@@ -160,10 +164,16 @@ export class SentenceSplitter {
   }
 }
 
-/** A cut that would part "id:" from what follows moves back to before the label. */
+/**
+ * A cut that would part "id:" or a secret's label ("password is") from what
+ * follows moves back to before the label, so the value is judged with it.
+ */
 function beforeIdLabel(text: string, cut: number): number {
-  const label = /\bid\s*[:=#]\s*$/i.exec(text.slice(0, cut));
-  return label && label.index > 0 ? label.index : cut;
+  const head = text.slice(0, cut);
+  const label = /\bid\s*[:=#]\s*$/i.exec(head);
+  if (label && label.index > 0) return label.index;
+  const secret = secretLabelStart(head);
+  return secret > 0 ? secret : cut;
 }
 
 /**
@@ -193,7 +203,8 @@ export class SpeechStream {
   private speak(pieces: string[]): string[] {
     const out: string[] = [];
     for (const piece of pieces) {
-      let text = speakableText(replaceIds(piece, this.nameForId));
+      // Secrets go first, while keys and codes still have their shape (speakableText turns digits into words).
+      let text = speakableText(replaceIds(spokenWithoutSecrets(piece), this.nameForId));
       if (text.includes(SPOKEN_CODE_NOTE)) {
         text = this.saidCode ? text.replace(SPOKEN_CODE_NOTE, "").trim() : text;
         this.saidCode = true;

@@ -47,3 +47,37 @@ describe("splitSpeakable", () => {
     expect(splitSpeakable("The card lives in 8SOuMHjjoFkD.", nameFor).join(" ")).toBe("The card lives in Kitchen renovation.");
   });
 });
+
+describe("secrets in what the voice says", () => {
+  // Built at run time so the file itself holds nothing a secret scanner would flag.
+  const key = "sk-proj-" + "abc123DEF456ghi789JKL012mno";
+
+  it("never reads a key aloud, streamed or whole", () => {
+    const whole = splitSpeakable(`I saved it. Your new key is ${key}, so you can paste it into Settings.`, nameFor).join(" ");
+    expect(whole).not.toContain("abc123");
+    expect(whole).toContain("a secret key");
+    const stream = new SpeechStream({ nameForId: nameFor });
+    const streamed = [...`Done. The API key is \`${key}\` now.`].flatMap((c) => stream.push(c));
+    const said = [...streamed, ...stream.flush()].join(" ");
+    expect(said).not.toContain("abc123");
+    expect(said).not.toMatch(/one two three/);
+  });
+
+  it("keeps a secret's label and value in one piece, so the value is still recognised", () => {
+    const stream = new SpeechStream({ nameForId: nameFor });
+    const text = "The Wi-Fi password for the office: Tr0ub4dor&3 and then the guest one.";
+    const pieces = [...[...text].flatMap((c) => stream.push(c)), ...stream.flush()];
+    expect(pieces.join(" ")).not.toMatch(/Tr0ub4dor|troubador|four dor/i);
+  });
+
+  it("leaves a long opening's label with its value when the first piece is cut", () => {
+    const stream = new SpeechStream({ nameForId: nameFor });
+    const text = "Okay so here is everything you asked for and your new router password is h4ppyD4ys right there.";
+    const pieces = [...[...text].flatMap((c) => stream.push(c)), ...stream.flush()];
+    expect(pieces.join(" ")).not.toMatch(/h4ppy|happy/i);
+  });
+
+  it("leaves a key out of a tool line, which also shows on the lock screen", () => {
+    expect(spokenToolLine(`Set header Authorization to ${key}`, { header: key }, nameFor)).toBe("Set header Authorization to a secret key");
+  });
+});

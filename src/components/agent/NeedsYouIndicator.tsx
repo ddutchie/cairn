@@ -18,14 +18,18 @@ import { sessionClient } from "@/lib/ipc/session";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Button, FOCUS_RING } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { redactSensitiveText } from "@/lib/redact-agent-transcript";
 
 const askKey = (ask: SessionAsk) => `${ask.sessionId}:${ask.call?.callId ?? ask.kind}`;
 
-/** Raise an OS notification for an ask while the window is in the background. Click opens the session. */
+/**
+ * Raise an OS notification for an ask while the window is in the background. Click opens the session.
+ * The label can quote a command, and notifications show on the lock screen, so secrets are hidden.
+ */
 function notifyInBackground(ask: SessionAsk, projectName: string | undefined): void {
   if (typeof Notification === "undefined" || typeof document === "undefined" || document.hasFocus()) return;
   const show = () => {
-    const n = new Notification(askAnnouncement(ask), { body: [projectName, ask.label].filter(Boolean).join(" · "), tag: askKey(ask) });
+    const n = new Notification(askAnnouncement(ask), { body: [projectName, ask.label && redactSensitiveText(ask.label)].filter(Boolean).join(" · "), tag: askKey(ask) });
     n.onclick = () => { window.focus(); void openCodingSession(ask.sessionId); n.close(); };
   };
   if (Notification.permission === "granted") show();

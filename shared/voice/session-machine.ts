@@ -18,6 +18,7 @@
  */
 import { canApproveBySpeech, isStopCommand, needsCardLine, parseSpokenAnswer, type CardAction, type VoiceAsk } from "./approvals";
 import { REST_IN_THREAD } from "./context";
+import { spokenWithoutSecrets } from "../security/secrets";
 import { numbersToWords } from "./numbers";
 
 export type VoiceMode = "push-to-talk" | "hands-free";
@@ -121,7 +122,8 @@ function settle(state: VoiceState, effects: VoiceEffect[]): Result {
 }
 
 function speak(state: VoiceState, effects: VoiceEffect[], text: string, kind: "reply" | "status" | "notice" | "approval"): VoiceState {
-  effects.push({ type: "speak", text, kind });
+  // Every line the voice says passes here, so no secret is spoken whichever path it came by.
+  effects.push({ type: "speak", text: spokenWithoutSecrets(text), kind });
   return { ...state, speakingCount: state.speakingCount + 1 };
 }
 
@@ -254,12 +256,12 @@ export function stepVoice(state: VoiceState, event: VoiceEvent, opts: MachineOpt
     case "tool-status": {
       // Status lines fill silence only: never over a reply, an approval or the user.
       if (s.speakingCount > 0 || s.approval || s.phase === "hearing" || s.phase === "transcribing") return { state: s, effects };
-      s = speak(s, effects, numbersToWords(event.text), "status");
+      s = speak(s, effects, numbersToWords(spokenWithoutSecrets(event.text)), "status");
       return settle(s, effects);
     }
 
     case "approval-asked": {
-      s = speak({ ...s, approval: { ask: event.ask, asked: false } }, effects, numbersToWords(event.prompt), "approval");
+      s = speak({ ...s, approval: { ask: event.ask, asked: false } }, effects, numbersToWords(spokenWithoutSecrets(event.prompt)), "approval");
       return settle(s, effects);
     }
 
