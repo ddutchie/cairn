@@ -6,6 +6,7 @@
  */
 import type Database from "better-sqlite3";
 import { getNoteById } from "../db/notes-queries";
+import { agentHiddenNoteIds } from "../db/people-queries";
 import { getCards } from "../db/board-queries";
 import { localDate } from "../../shared/today/brief";
 import { buildNoteTasksPrompt, parseNoteTasksReply } from "../../shared/capture/note-tasks";
@@ -32,6 +33,7 @@ export interface NoteTasksDeps {
 export async function proposeNoteTasks(db: Database.Database, req: NoteTasksRequest, deps: NoteTasksDeps): Promise<NoteTasksResult> {
   const note = getNoteById(db, req.noteId);
   if (!note) throw new Error("That note no longer exists.");
+  if (agentHiddenNoteIds(db).has(note.id)) throw new Error("This note is tagged #no-ai, so Cairn doesn't send it to AI.");
   const text = (req.text?.trim() || note.content || note.contentText || "").trim();
   if (!text) throw new Error("There's nothing in this note to turn into tasks yet.");
   const today = localDate(deps.now?.() ?? new Date());

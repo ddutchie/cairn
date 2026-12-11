@@ -5,7 +5,7 @@
  * A person marked agent-private is never sent to a model.
  */
 import type Database from "better-sqlite3";
-import { getPerson } from "../../db/people-queries";
+import { agentHiddenNoteIds, getPerson } from "../../db/people-queries";
 import { getNoteById } from "../../db/notes-queries";
 import { runOneShot } from "../../agent/index";
 import { savedAiOneShotConfig } from "../ai-oneshot-config";
@@ -22,6 +22,8 @@ export async function proposeProfileFields(db: Database.Database, personId: stri
   if (person.agentPrivate) return { skipped: "private" };
   const note = person.personaNoteId ? getNoteById(db, person.personaNoteId) : null;
   if (!note) return { skipped: "no-persona" };
+  // A persona note tagged no-ai is as private as a private person.
+  if (agentHiddenNoteIds(db).has(note.id)) return { skipped: "private" };
   const body = String(note.content ?? "").trim();
   if (!body) return { skipped: "empty" };
 

@@ -97,6 +97,7 @@
       "./plugins/withPrivateCloudCompute",
       "./plugins/withPodDeploymentTarget",
       "./plugins/withStatusBarStyle",
+      "./plugins/withAppIntents",
       "@react-native-community/datetimepicker",
       [
         "expo-secure-store",

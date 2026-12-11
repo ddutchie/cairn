@@ -384,9 +384,9 @@ describe("People layer: the tools write through the shared code", () => {
 
   it("a People failure after the note is written is reported, not thrown", async () => {
     q.ensureNote.mockReturnValue("n1");
-    // The privacy lookup still works; the attendee write does not.
+    // The privacy lookups (private people, #no-ai notes) still work; the attendee write does not.
     people.db = {
-      prepare: (sql: string) => (/agent_private/i.test(sql) ? db.prepare(sql) : (() => { throw new Error("db locked"); })()),
+      prepare: (sql: string) => (/agent_private|FROM tags|json_each/i.test(sql) ? db.prepare(sql) : (() => { throw new Error("db locked"); })()),
       transaction: () => () => { throw new Error("db locked"); },
     };
     const r = await call("ensure_note", { projectId: "p1", title: "Weekly sync", content: "x", attendees: ["Ana Ruiz"] });

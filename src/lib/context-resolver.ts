@@ -2,6 +2,7 @@ import { parseWikilinks, resolveWikilinkRef } from "./wikilink-parser";
 import type { Note, TaskCard, BoardColumn } from "@/types";
 import { agentClient } from "./ipc/agent";
 import { hasElectron } from "./ipc/client";
+import { isNoteAiExcluded, markdownHasNoAiTag, NO_AI_TAG } from "../../shared/agent/ai-privacy";
 
 /**
  * Parses raw prompt text for wikilinks [[Title]] and backticked paths `path`.
@@ -19,7 +20,10 @@ export async function resolvePromptContext(
   cwd: string | null,
   /** Loads a note body that isn't in memory yet (Electron loads bodies lazily). */
   loadNoteBody?: (noteId: string) => Promise<string | undefined>,
+  /** The workspace's tags, to spot notes tagged no-ai ("never send to AI"). */
+  tags: ReadonlyArray<{ id: string; name: string }> = [],
 ): Promise<string> {
+  const tagName = new Map(tags.map((t) => [t.id, t.name]));
   const wikilinks = parseWikilinks(prompt);
 
   // Extract backticked paths
@@ -45,6 +49,13 @@ export async function resolvePromptContext(
     const note = notes.find(
       (n) => n.title.toLowerCase() === title.toLowerCase() && !n.archivedAt
     );
+    if (note && isNoteAiExcluded(note.tagIds, (id) => tagName.get(id))) {
+      // The person marked this note "never send to AI": say so, send nothing of it.
+      attachedContext.push(`[[${note.title}]]:
+---
+(This note is tagged #${NO_AI_TAG}, so Cairn doesn't send its content to AI.)`);
+      continue;
+    }
     if (note) {
       // A body that failed to load is reported as such — never as "(empty)".
       const body = note.content ?? (await loadNoteBody?.(note.id));
@@ -90,6 +101,12 @@ ${card.description || "(no description)"}`);
           const absolutePath = `${cleanCwd}/${cleanPath}`;
 
           const content = await agentClient.readFile(absolutePath);
+          if (/\.md$/i.test(fileMatch) && markdownHasNoAiTag(content)) {
+            attachedContext.push(`\`${fileMatch}\`:
+---
+(This note is tagged #${NO_AI_TAG}, so Cairn doesn't send its content to AI.)`);
+            continue;
+          }
           attachedContext.push(`\`${fileMatch}\`:
 ---
 ${content}`);

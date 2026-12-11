@@ -96,7 +96,7 @@ import type {
 import type { ApprovalGrant } from "../types/approval";
 import type {
   ConflictCopy, ConflictResolution, DesktopSyncResult, PeerProtocol, RestorableRow, SyncActivityRow,
-  SyncPendingBreakdown, SyncStatus, SyncFolderWorkspace, DropboxSyncStatus, DropboxSignInResult, JoinWorkspaceRequest, SyncServiceName,
+  SyncPendingBreakdown, SyncStatus, SyncFolderWorkspace, DropboxSyncStatus, DropboxSignInResult, JoinWorkspaceRequest, SyncServiceName, S3SyncStatus, S3SaveRequest, S3SaveResult,
 } from "../types/sync";
 import type {
   AutomationsFetchResult, ChatThemesFetchResult, PersonalitiesFetchResult, ProvidersFetchResult, RegistryFetchResult,
@@ -106,6 +106,7 @@ import type {
   ProjectionResult, ReindexResult, RuntimeEmbeddingModel, RuntimeStatus,
 } from "../types/embeddings";
 import type { SystemPromptPreview, ToolInventory } from "../types/runtime";
+import type { AiConsentState } from "../agent/ai-privacy";
 import type { SessionEventEnvelope } from "../agent/session-event";
 import type { SessionProjection } from "../agent/session-projection";
 import type {
@@ -693,6 +694,13 @@ export interface IpcContract {
   "ai:fetchKeyInfo": { args: [endpoint: AiEndpoint]; result: CreditInfo | null };
   /** Which wire protocols the endpoint offers for `model` (validation-only probes, no generation). */
   "ai:probeProtocols": { args: [req: AiEndpoint & { model: string }]; result: Record<ProbeProtocol, ProtocolAvailability> };
+  /** AI privacy (Settings → AI → Privacy): whether Cairn asks before a new cloud host, and the hosts allowed. */
+  "ai:privacy:get": { args: []; result: AiConsentState };
+  "ai:privacy:setAsk": { args: [on: boolean]; result: AiConsentState };
+  /** Allow a provider ahead of time (a base URL or a host), e.g. so automations can use it. */
+  "ai:privacy:allowHost": { args: [baseUrlOrHost: string]; result: AiConsentState };
+  /** Forget a host: the next request to it asks again. */
+  "ai:privacy:revokeHost": { args: [host: string]; result: AiConsentState };
   /**
    * Quick Capture that files itself: propose the project, note, tasks, tags and links for
    * captured text. Unlike the helpers above it never rejects for AI reasons: with no AI, or a
@@ -838,6 +846,12 @@ export interface IpcContract {
   "sync:dropboxSignIn": { args: []; result: DropboxSignInResult };
   /** Signs this computer out of Dropbox. Workspaces set to Dropbox wait offline until the next sign-in. */
   "sync:dropboxSignOut": { args: []; result: { ok: true } };
+  /** This computer's saved S3-compatible bucket (no secret), and whether the open workspace syncs through it. */
+  "sync:s3Status": { args: []; result: S3SyncStatus };
+  /** Tests a bucket and its keys (list, write, delete a check file) and keeps them in the keychain only if that works. */
+  "sync:s3Save": { args: [req: S3SaveRequest]; result: S3SaveResult };
+  /** Forgets this computer's bucket and keys. Workspaces set to S3 wait offline until a bucket is saved again. */
+  "sync:s3Forget": { args: []; result: { ok: true } };
   /** Syncs the open workspace through a signed-in service (replaces a connected folder). */
   "sync:connectService": { args: [req: { service: SyncServiceName }]; result: { ok: true } };
   /** Workspaces other devices publish through a signed-in service. */
@@ -1361,6 +1375,10 @@ const CHANNELS: ChannelRecord = {
   "ai:probeProtocols": "read",
   "ai:capture:propose": "read",
   "ai:tasks:proposeFromNote": "read",
+  "ai:privacy:get": "read",
+  "ai:privacy:setAsk": "read",
+  "ai:privacy:allowHost": "read",
+  "ai:privacy:revokeHost": "read",
   "updater:install": "read",
   "agent:getCodingAgents": "read",
   "agent:saveCodingAgent": "read",
@@ -1422,6 +1440,9 @@ const CHANNELS: ChannelRecord = {
   "sync:dropboxStatus": "read",
   "sync:dropboxSignIn": "read",
   "sync:dropboxSignOut": "read",
+  "sync:s3Status": "read",
+  "sync:s3Save": "read",
+  "sync:s3Forget": "read",
   "sync:connectService": "read",
   "sync:listServiceWorkspaces": "read",
   "sync:removeFromFolder": "read",

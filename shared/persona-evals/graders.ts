@@ -26,6 +26,58 @@ export function unresolvedWikilinks(text: string, knownTitles: readonly string[]
   return [...new Set(wikilinkTargets(text).filter((t) => !known.has(fold(t))))];
 }
 
+/**
+ * Every note link chat writes when it cites a note by id (`[Title › Heading](cairn://note/<id>#Heading "source")`,
+ * the `cite` that note search returns), as the note id and the decoded heading. Wikilinks are not included.
+ */
+export function noteLinkTargets(text: string): { noteId: string; heading?: string }[] {
+  const out: { noteId: string; heading?: string }[] = [];
+  for (const m of text.matchAll(/\]\(cairn:\/\/note\/([^)#\s]+)(?:#([^)\s]*))?(?:\s+"[^"]*")?\)/g)) {
+    const noteId = safeDecode(m[1]);
+    const heading = m[2] ? safeDecode(m[2]) : "";
+    out.push(heading ? { noteId, heading } : { noteId });
+  }
+  return out;
+}
+
+function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
+/**
+ * The notes an answer cites, in either form: `[[Title]]` wikilinks (resolved by title) and
+ * note-id links (resolved by id, so a renamed note still counts). `cited` holds the cited
+ * notes' titles, once each, in the order first cited; `unresolved` holds every citation that
+ * points at no note (the wikilink's title, or the link's id). Empty `unresolved` = nothing invented.
+ */
+export function citedNotes(text: string, notes: readonly { id: string; title: string }[]): { cited: string[]; unresolved: string[] } {
+  const byTitle = new Map(notes.map((n) => [fold(n.title), n.title]));
+  const byId = new Map(notes.map((n) => [n.id, n.title]));
+  const cited: string[] = [];
+  const unresolved: string[] = [];
+  const add = (list: string[], v: string) => { if (!list.includes(v)) list.push(v); };
+  // In the order they appear: collect both kinds with their positions, then walk them.
+  const hits: { at: number; title?: string; raw: string }[] = [];
+  for (const m of text.matchAll(/!?\[\[([^\]\n]+?)\]\]/g)) {
+    const target = m[1].split("|")[0].split("#")[0].trim();
+    if (target) hits.push({ at: m.index ?? 0, title: byTitle.get(fold(target)), raw: target });
+  }
+  for (const m of text.matchAll(/\]\(cairn:\/\/note\/([^)#\s]+)/g)) {
+    const id = safeDecode(m[1]);
+    hits.push({ at: m.index ?? 0, title: byId.get(id), raw: id });
+  }
+  hits.sort((a, b) => a.at - b.at);
+  for (const h of hits) {
+    if (h.title) add(cited, h.title);
+    else add(unresolved, h.raw);
+  }
+  return { cited, unresolved };
+}
+
 /** Titles from `titles` that `text` mentions verbatim (case-insensitive), in the order given. */
 export function titlesMentioned(text: string, titles: readonly string[]): string[] {
   const hay = fold(text);

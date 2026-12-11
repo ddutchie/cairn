@@ -9,7 +9,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { syncClient } from "@/lib/ipc/sync";
 import { appClient } from "@/lib/ipc/app";
 import { errorMessage } from "@/lib/ipc/client";
-import type { SyncFolderWorkspace } from "../../../shared/types/sync";
+import type { SyncFolderWorkspace, SyncServiceName } from "../../../shared/types/sync";
 
 interface Props {
   open: boolean;
@@ -18,18 +18,26 @@ interface Props {
   returnFocusRef?: React.RefObject<HTMLElement | null>;
 }
 
-/** Where to look: a sync folder on this computer, or the signed-in Dropbox. */
-type Source = { kind: "folder"; folder: string } | { kind: "dropbox" };
+/** Where to look: a sync folder on this computer, or a service set up on it (Dropbox, an S3 bucket). */
+type Source = { kind: "folder"; folder: string } | { kind: "service"; service: SyncServiceName };
+
+const SERVICE_NAMES: Record<SyncServiceName, string> = { dropbox: "Dropbox", s3: "your S3 bucket" };
+
+const EMPTY_HINT: Record<SyncServiceName, string> = {
+  dropbox:
+    "No workspaces in Dropbox yet. On the other computer, sign in to Dropbox in Settings → Device sync, choose Use for this workspace and wait for it to finish syncing.",
+  s3: "No workspaces in this bucket yet. On the other computer, add the same bucket and folder in Settings → Device sync, choose Use for this workspace and wait for it to finish syncing.",
+};
 
 /**
  * Join a workspace another computer (or the phone) publishes in the sync
- * folder or in Dropbox. The joined workspace gets its own empty local folder and database,
+ * folder, in Dropbox or in an S3 bucket. The joined workspace gets its own empty local folder and database,
  * next to this computer's other workspaces, and nothing is merged. Cairn
  * switches to it and reloads once its data has arrived.
  */
 export function JoinWorkspaceDialog({ open, onClose, returnFocusRef }: Props) {
   const [source, setSource] = useState<Source | null>(null);
-  const [dropboxReady, setDropboxReady] = useState(false);
+  const [ready, setReady] = useState<SyncServiceName[]>([]);
   const [workspaces, setWorkspaces] = useState<SyncFolderWorkspace[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [joiningId, setJoiningId] = useState<string | null>(null);
@@ -50,7 +58,7 @@ export function JoinWorkspaceDialog({ open, onClose, returnFocusRef }: Props) {
     setError(null);
     try {
       const found =
-        from.kind === "dropbox" ? await syncClient.listServiceWorkspaces("dropbox") : await syncClient.listFolderWorkspaces(from.folder);
+        from.kind === "service" ? await syncClient.listServiceWorkspaces(from.service) : await syncClient.listFolderWorkspaces(from.folder);
       if (scanRef.current === scan) setWorkspaces(found);
     } catch (err) {
       if (scanRef.current === scan) {
@@ -62,20 +70,25 @@ export function JoinWorkspaceDialog({ open, onClose, returnFocusRef }: Props) {
     }
   }, []);
 
-  // Start where this workspace already syncs (Dropbox or a folder), if anywhere.
+  // Start where this workspace already syncs (a service or a folder), if anywhere.
   useEffect(() => {
     if (!open) return;
     const scan = scanRef.current;
     let cancelled = false;
     void Promise.all([
       syncClient.dropboxStatus().catch(() => null),
+      syncClient.s3Status().catch(() => null),
       syncClient.getFolder().catch(() => null), // not connected: the user picks a folder
-    ]).then(([dropbox, f]) => {
+    ]).then(([dropbox, s3, f]) => {
       if (cancelled) return;
-      setDropboxReady(!!dropbox?.signedIn);
+      const usable: SyncServiceName[] = [];
+      if (dropbox?.signedIn) usable.push("dropbox");
+      if (s3?.saved) usable.push("s3");
+      setReady(usable);
       // Skip it if the user has started a lookup meanwhile.
       if (scanRef.current !== scan) return;
-      if (dropbox?.connected && dropbox.signedIn) void look({ kind: "dropbox" });
+      if (dropbox?.connected && dropbox.signedIn) void look({ kind: "service", service: "dropbox" });
+      else if (s3?.connected && s3.saved) void look({ kind: "service", service: "s3" });
       else if (f) void look({ kind: "folder", folder: f });
     });
     return () => { cancelled = true; };
@@ -108,8 +121,8 @@ export function JoinWorkspaceDialog({ open, onClose, returnFocusRef }: Props) {
       const target = await appClient.selectWorkspaceFolder();
       if (!target) return;
       const result =
-        source.kind === "dropbox"
-          ? await syncClient.joinFromService("dropbox", ws.workspaceId, target)
+        source.kind === "service"
+          ? await syncClient.joinFromService(source.service, ws.workspaceId, target)
           : await syncClient.joinWorkspace(source.folder, ws.workspaceId, target);
       setJoined(result.name ?? ws.name ?? "the workspace");
       setTimeout(() => window.location.reload(), 1000);
@@ -122,7 +135,8 @@ export function JoinWorkspaceDialog({ open, onClose, returnFocusRef }: Props) {
 
   const busy = joiningId !== null || joined !== null;
   const folder = source?.kind === "folder" ? source.folder : null;
-  const sourceLabel = source?.kind === "dropbox" ? "Dropbox" : (folder ?? "No sync folder chosen");
+  const service = source?.kind === "service" ? source.service : null;
+  const sourceLabel = service ? SERVICE_NAMES[service] : (folder ?? "No sync folder chosen");
 
   return (
     <ModalShell
@@ -144,11 +158,13 @@ export function JoinWorkspaceDialog({ open, onClose, returnFocusRef }: Props) {
           <span className="flex-1 min-w-0 text-xs font-mono text-[var(--text-tertiary)] truncate" title={folder ?? undefined}>
             {sourceLabel}
           </span>
-          {dropboxReady && source?.kind !== "dropbox" && (
-            <Button variant="default" size="sm" onClick={() => void look({ kind: "dropbox" })} disabled={busy}>
-              <Cloud size={12} /> Look in Dropbox
-            </Button>
-          )}
+          {ready
+            .filter((s) => s !== service)
+            .map((s) => (
+              <Button key={s} variant="default" size="sm" onClick={() => void look({ kind: "service", service: s })} disabled={busy}>
+                <Cloud size={12} /> Look in {SERVICE_NAMES[s]}
+              </Button>
+            ))}
           <Button variant="default" size="sm" onClick={() => void pickFolder()} disabled={busy}>
             <FolderOpen size={12} /> {folder ? "Change" : "Choose sync folder"}
           </Button>
@@ -162,8 +178,8 @@ export function JoinWorkspaceDialog({ open, onClose, returnFocusRef }: Props) {
 
         {!loading && workspaces && workspaces.length === 0 && (
           <p className="text-xs text-[var(--text-tertiary)]">
-            {source?.kind === "dropbox"
-              ? "No workspaces in Dropbox yet. On the other computer, sign in to Dropbox in Settings → Device sync, choose Use for this workspace and wait for it to finish syncing."
+            {service
+              ? EMPTY_HINT[service]
               : "No workspaces in this folder yet. On the other computer, connect the same folder in Settings → Device sync and wait for it to finish syncing."}
           </p>
         )}

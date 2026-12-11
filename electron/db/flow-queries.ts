@@ -13,6 +13,7 @@ import type Database from "better-sqlite3";
 import { ts, newId } from "./utils";
 import { toIdeaFlow, toIdeaFlowNode, toIdeaFlowEdge, type DbRow } from "../host-shared/db-mappers";
 import { stripMarkdown } from "../host-shared/text-utils";
+import { agentHiddenNoteIds } from "../../shared/people/queries";
 import type { ResolvedIdeaFlow, ResolvedIdeaFlowNode } from "../../shared/types/flow";
 
 // ── Idea Flow ─────────────────────────────────
@@ -242,6 +243,8 @@ export function collectFlowSummaryInputs(db: Database.Database, nodeId: string):
   if (visited.size === 0) throw new Error("Connect this node to other nodes first — nothing to summarise yet.");
 
   const noteStmt = db.prepare("SELECT title, content FROM notes WHERE id = ?");
+  // No-ai and private notes stay on the canvas but never reach the summary model.
+  const hidden = agentHiddenNoteIds(db);
   const cardStmt = db.prepare(
     "SELECT tc.title, tc.description, tc.priority, bc.name as col FROM task_cards tc LEFT JOIN board_columns bc ON tc.column_id = bc.id WHERE tc.id = ?",
   );
@@ -256,7 +259,7 @@ export function collectFlowSummaryInputs(db: Database.Database, nodeId: string):
       const title = data.title as string | undefined;
       const body = data.body as string | undefined;
       parts.push(`[Idea] ${title ?? "Untitled"}${body ? `: ${body}` : ""}`);
-    } else if (type === "note_ref" && data.noteId) {
+    } else if (type === "note_ref" && data.noteId && !hidden.has(String(data.noteId))) {
       const note = noteStmt.get(data.noteId) as { title: string; content: string } | undefined;
       if (note) parts.push(`[Note] ${note.title}: ${stripMarkdown(note.content ?? "").slice(0, 600)}`);
     } else if (type === "task_ref" && data.cardId) {

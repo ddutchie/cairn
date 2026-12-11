@@ -28,6 +28,17 @@ const deps = (over: Partial<CaptureDeps> = {}): CaptureDeps => ({
   ...over,
 });
 
+describe("buildCaptureContext and #no-ai notes", () => {
+  it("never offers a no-ai note as a candidate", async () => {
+    createTag(db, { id: "t-noai", workspaceId: "ws1", name: "no-ai", color: "#000" });
+    db.prepare("UPDATE notes SET tag_ids = ? WHERE id = 'n-tiles'").run(JSON.stringify(["t-noai"]));
+    const ctx = await buildCaptureContext(db, { workspaceId: "ws1", text: "new tiles" }, deps({
+      related: async () => [{ noteId: "n-tiles", title: "Tile options", score: 0.85 }],
+    }));
+    expect(ctx.candidates).toEqual([]);
+  });
+});
+
 describe("buildCaptureContext", () => {
   it("lists live projects with columns, tags, and the project on screen", async () => {
     const ctx = await buildCaptureContext(db, { workspaceId: "ws1", text: "x", activeProjectId: "work" }, deps());

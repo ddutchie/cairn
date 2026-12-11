@@ -35,6 +35,7 @@ import { registerSessionHandlers } from "./session-handlers";
 import { registerFlowHandlers } from "./flow-handlers";
 import { registerAiHandlers } from "./ai-handlers";
 import { registerCaptureHandlers } from "./capture-handlers";
+import { registerAiPrivacyHandlers } from "./ai-privacy-handlers";
 import { registerGraphHandlers } from "./graph-handlers";
 import { registerEmbeddingsHandlers } from "./embeddings-handlers";
 import { registerRuntimeHandlers } from "./runtime-handlers";
@@ -61,6 +62,7 @@ import { suppressNextChange } from "../file-watcher";
 import { getProjectName } from "./result-helpers";
 import { broadcastEvent } from "./registry";
 import { getDropboxStatus, signInWithDropbox, signOutOfDropbox } from "../lib/dropbox-account";
+import { forgetS3Bucket, getS3Status, saveS3Bucket } from "../lib/s3-account";
 
 /**
  * Register the DB + chat + flow + ai + llama + graph IPC handlers.
@@ -78,6 +80,7 @@ export function registerIpcHandlers(ctx: DbContext): void {
   registerFlowHandlers(ctx);
   registerAiHandlers(ctx);
   registerCaptureHandlers(ctx);
+  registerAiPrivacyHandlers();
   registerGraphHandlers(ctx);
   registerEmbeddingsHandlers(ctx);
   registerRuntimeHandlers(ctx);
@@ -438,6 +441,12 @@ export function registerAppHandlers(
         status: getDropboxStatus,
         signIn: signInWithDropbox,
         signOut: signOutOfDropbox,
+      },
+      // The S3 bucket and keys live in electron/lib (keychain).
+      s3: {
+        status: getS3Status,
+        save: saveS3Bucket,
+        forget: forgetS3Bucket,
       },
     },
     registerContractHandle,

@@ -29,6 +29,7 @@ import { CONSOLIDATED_TOOLS, runConsolidatedTool } from "./consolidated";
 import { get_today } from "./today";
 import { people_tool, set_card_owner, set_note_attendees } from "./people";
 import { lazy } from "../../host-shared/lazy";
+import { guardHiddenNotes } from "./people-privacy";
 import {
   RELATIONSHIP_AFFECTING_TOOLS,
   collectEntityIds,
@@ -43,7 +44,7 @@ import {
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function executeTool(db: Database.Database, workspacePath: string, toolName: string, args: Record<string, any>): unknown {
-  if (!CONSOLIDATED_TOOLS.has(toolName)) return executeHandler(db, workspacePath, toolName, args);
+  if (!CONSOLIDATED_TOOLS.has(toolName)) return guardHiddenNotes(db, toolName, args, () => executeHandler(db, workspacePath, toolName, args));
   return runConsolidatedTool(db, toolName, args, (name, a) => executeHandler(db, workspacePath, name, a), { surface: "mcp" });
 }
 
