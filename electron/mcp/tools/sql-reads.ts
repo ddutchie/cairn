@@ -16,6 +16,7 @@
 import type Database from "better-sqlite3";
 import { ftsMatchQuery, matchesQuery, queryTerms } from "../../../shared/notes/text";
 import { noteExcerpt } from "../../../shared/notes/excerpt";
+import { citedPassage } from "../../../shared/notes/passages";
 import { isOverdue, isDueWithin } from "../../../shared/notes/due";
 import { stripMarkdown } from "../../host-shared/text-utils";
 
@@ -113,19 +114,26 @@ export function searchNotesSql(db: Database.Database, args: Args): unknown {
     ids = ranked.slice(offset, offset + limit);
   }
   if (ids.length === 0) return [];
+  // A search returns the matching passage and a citation (keyed by note id);
+  // a plain listing (no query) keeps the short opening snippet.
+  const withPassage = queryTerms(query).length > 0;
   const rows = db.prepare(
-    `SELECT id, title, project_id AS projectId, folder, updated_at AS updatedAt, substr(coalesce(content, ''), 1, 600) AS head
+    `SELECT id, title, project_id AS projectId, folder, updated_at AS updatedAt,
+            ${withPassage ? "coalesce(content, '')" : "substr(coalesce(content, ''), 1, 600)"} AS head
        FROM notes WHERE id IN (${ids.map(() => "?").join(",")})`,
   ).all(...ids) as { id: string; title: string; projectId: string; folder: string | null; updatedAt: string; head: string }[];
   const byId = new Map(rows.map((r) => [r.id, r]));
-  return ids.map((id) => byId.get(id)!).filter(Boolean).map((r) => ({
-    id: r.id,
-    title: r.title,
-    snippet: noteExcerpt(r.head, stripMarkdown).slice(0, 120),
-    projectId: r.projectId,
-    folder: r.folder ?? "",
-    updatedAt: r.updatedAt,
-  }));
+  return ids.map((id) => byId.get(id)!).filter(Boolean).map((r) => {
+    const cited = withPassage ? citedPassage(r.id, r.title, r.head, { query }) : null;
+    return {
+      id: r.id,
+      title: r.title,
+      ...(cited ?? { snippet: noteExcerpt(r.head.slice(0, 600), stripMarkdown).slice(0, 120) }),
+      projectId: r.projectId,
+      folder: r.folder ?? "",
+      updatedAt: r.updatedAt,
+    };
+  });
 }
 
 // ── Tasks ──────────────────────────────────────────────────────────────────
