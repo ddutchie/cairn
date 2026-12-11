@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { hasElectron } from "@/lib/ipc/client";
 import type { FontScale } from "@/store/slices/ui";
 
 // ── Step type ─────────────────────────────────────────────────────────────────
@@ -27,6 +28,22 @@ export type OnboardingStep =
  *  done; the four after the project are setup the user can skip, each reusing
  *  its Settings controls. */
 export const PROGRESS_STEPS: OnboardingStep[] = ["appearance", "workspace-details", "create-project", "ai", "tools", "panels", "voice", "done"];
+
+/** Optional steps that need a desktop bridge: the web build has neither. */
+export interface OnboardingFeatures {
+  tools: boolean;
+  voice: boolean;
+}
+
+/** Which bridge-backed steps this build can show. The wizard and its dots both read this. */
+export function onboardingFeatures(): OnboardingFeatures {
+  return { tools: hasElectron("tools"), voice: hasElectron("voice") };
+}
+
+/** The steps that get a dot here: PROGRESS_STEPS less any step this build skips. */
+export function progressStepsFor(features: OnboardingFeatures): OnboardingStep[] {
+  return PROGRESS_STEPS.filter((s) => (s !== "tools" || features.tools) && (s !== "voice" || features.voice));
+}
 
 // ── Font scale options ────────────────────────────────────────────────────────
 
@@ -96,7 +113,10 @@ export function Shell({
   children: React.ReactNode;
   step: OnboardingStep;
 }) {
-  const idx = PROGRESS_STEPS.indexOf(step);
+  // Dots for the steps this build actually shows, so the web build (no tools or
+  // voice step) doesn't count two steps it never reaches.
+  const steps = progressStepsFor(onboardingFeatures());
+  const idx = steps.indexOf(step);
   const showProgress = idx >= 0;
   // useState (not useRef) so that NavRow re-renders when the footer mounts.
   const [footerEl, setFooterEl] = useState<HTMLDivElement | null>(null);
@@ -118,7 +138,7 @@ export function Shell({
           {/* Progress dots */}
           {showProgress && (
             <div className="flex items-center justify-center gap-2 mt-6">
-              {PROGRESS_STEPS.map((s, i) => (
+              {steps.map((s, i) => (
                 <div
                   key={s}
                   className={cn(
