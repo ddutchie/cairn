@@ -14,7 +14,7 @@ import { voiceClient } from "@/lib/ipc/voice";
 import { errorMessage, reportIpcError } from "@/lib/ipc/client";
 import { updateVoiceSettings, useVoiceSettings, type VoiceEngine } from "@/lib/voice/settings";
 import { readAloud } from "@/lib/voice/read-aloud";
-import { KOKORO_VOICES } from "../../../shared/voice/kokoro";
+import { KOKORO_SAMPLE_TEXT, KOKORO_VOICES, kokoroVoiceName } from "../../../shared/voice/kokoro";
 import type { VoiceMode } from "../../../shared/voice/session-machine";
 import type { VoicePackId, VoicePackStatus } from "../../../shared/voice/types";
 
@@ -122,14 +122,14 @@ export function VoiceSettings() {
             <Select<string>
               ariaLabel="Natural voice"
               value={settings.voice}
-              options={KOKORO_VOICES.map((v) => ({ value: v.id, label: `${v.label} (${v.accent})` }))}
+              options={KOKORO_VOICES.map((v) => ({ value: v.id, label: kokoroVoiceName(v) }))}
               onChange={(voice) => updateVoiceSettings({ voice })}
               disabled={settings.engine !== "kokoro"}
             />
             <IconButton
               label="Play a sample"
               disabled={settings.engine === "kokoro" && !speechReady}
-              onClick={() => readAloud("voice-settings-sample", "Hi, I'm Cairn. Ask me anything about your notes and tasks.")}
+              onClick={() => readAloud("voice-settings-sample", KOKORO_SAMPLE_TEXT)}
             >
               <Play size={14} />
             </IconButton>

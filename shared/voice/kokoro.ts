@@ -54,18 +54,27 @@ export interface KokoroVoice {
   id: string;
   label: string;
   accent: "American" | "British";
+  gender: "female" | "male";
 }
 
 /** The few voices Cairn offers; the best-rated ones from Kokoro's voice list. */
 export const KOKORO_VOICES: readonly KokoroVoice[] = [
-  { id: "af_heart", label: "Heart", accent: "American" },
-  { id: "af_bella", label: "Bella", accent: "American" },
-  { id: "am_michael", label: "Michael", accent: "American" },
-  { id: "bf_emma", label: "Emma", accent: "British" },
-  { id: "bm_george", label: "George", accent: "British" },
+  { id: "af_heart", label: "Heart", accent: "American", gender: "female" },
+  { id: "af_bella", label: "Bella", accent: "American", gender: "female" },
+  { id: "am_michael", label: "Michael", accent: "American", gender: "male" },
+  { id: "bf_emma", label: "Emma", accent: "British", gender: "female" },
+  { id: "bm_george", label: "George", accent: "British", gender: "male" },
 ] as const;
 
 export const DEFAULT_KOKORO_VOICE = "af_heart";
+
+/** What "Play a sample" says. */
+export const KOKORO_SAMPLE_TEXT = "Hi, I'm Cairn. Ask me anything about your notes and tasks.";
+
+/** How a voice is listed in settings: "Heart (female, American)". */
+export function kokoroVoiceName(v: KokoroVoice): string {
+  return `${v.label} (${v.gender}, ${v.accent})`;
+}
 
 export function isKokoroVoice(id: string): boolean {
   return KOKORO_VOICES.some((v) => v.id === id);

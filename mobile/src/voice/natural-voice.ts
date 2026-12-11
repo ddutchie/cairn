@@ -18,6 +18,7 @@ import {
   KOKORO_MODEL_FILE,
   KOKORO_SHA256,
   KOKORO_VOICE_BYTES,
+  KOKORO_VOICES,
   kokoroFileUrl,
   kokoroVoiceFile,
   MISAKI_DICTIONARIES,
@@ -27,7 +28,7 @@ import { concatFloat32 } from "@cairn/shared/voice/pcm";
 import { kokoroChunks, pcmFromBytes } from "./kokoro-chunks";
 
 /** Rough size shown before downloading. */
-export const NATURAL_VOICE_MB = 99;
+export const NATURAL_VOICE_MB = 101;
 
 function kokoroDir(): Directory {
   return new Directory(Paths.document, "voice", "kokoro");
@@ -38,15 +39,16 @@ const pathOf = (file: File): string => decodeURIComponent(file.uri.replace(/^fil
 
 /** What the download fetches: where from, where to, its checksum and its share of the progress bar. */
 function downloads(): { url: string; name: string; sha256: string; weight: number }[] {
-  const voice = kokoroVoiceFile(DEFAULT_KOKORO_VOICE);
+  // Every voice: they're half a megabyte each, so switching never waits on a download.
+  const voices = KOKORO_VOICES.map((v) => kokoroVoiceFile(v.id));
   return [
     { url: kokoroFileUrl(KOKORO_MODEL_FILE), name: KOKORO_MODEL_FILE, sha256: KOKORO_SHA256[KOKORO_MODEL_FILE]!, weight: 92 },
-    { url: kokoroFileUrl(voice), name: voice, sha256: KOKORO_SHA256[voice]!, weight: 1 },
+    ...voices.map((name) => ({ url: kokoroFileUrl(name), name, sha256: KOKORO_SHA256[name]!, weight: 0.5 })),
     ...MISAKI_DICTIONARIES.map((d) => ({ url: d.url, name: d.file, sha256: d.sha256, weight: 3 })),
   ];
 }
 
-/** Whether the model, the dictionaries and the default voice are all on the phone. */
+/** Whether the model, the dictionaries and the voices are all on the phone. */
 export function isNaturalVoiceInstalled(): boolean {
   if (!KokoroTts) return false;
   try {

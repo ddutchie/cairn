@@ -43,8 +43,9 @@ import { activityProps, type ActivityPause, type VoiceActivityProps } from "./ac
 import { confirmCallId, spokenAskFor } from "./asks";
 import { UtteranceTracker } from "./endpoint";
 import { isNaturalVoiceInstalled, synthesizeNatural, unloadNaturalVoice } from "./natural-voice";
+import { setConversationRunning } from "./preview";
 import { RecognizerRetry } from "./recognizer-retry";
-import { getNaturalVoice } from "./voice-settings";
+import { getKokoroVoice, getNaturalVoice } from "./voice-settings";
 
 /** What the chat screen does for the voice session. */
 export interface VoiceHost {
@@ -145,7 +146,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
   const say = useCallback((text: string, gen: number): Promise<boolean> => {
     if (holdOutput.current) return Promise.resolve(false);
     if (getNaturalVoice() && isNaturalVoiceInstalled()) {
-      const pcm = synthesizeNatural(text, "", SPEECH_RATE).catch(() => null);
+      const pcm = synthesizeNatural(text, getKokoroVoice(), SPEECH_RATE).catch(() => null);
       const prev = playChain.current;
       const played = (async () => {
         await prev;
@@ -400,6 +401,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
 
   const shutDown = useCallback(() => {
     active.current = false;
+    setConversationRunning(false);
     restarting.current = false;
     if (restartTimer.current) clearTimeout(restartTimer.current);
     restartTimer.current = null;
@@ -478,6 +480,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     endOtherActivities();
     setFinishing(false);
     active.current = true;
+    setConversationRunning(true);
     mutedRef.current = false;
     pausedRef.current = null;
     holdOutput.current = false;

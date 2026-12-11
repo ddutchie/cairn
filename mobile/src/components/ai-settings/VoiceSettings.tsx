@@ -1,18 +1,24 @@
-import { Pressable, Switch, Text, View } from "react-native";
-import { AudioLines } from "lucide-react-native";
+import { useState } from "react";
+import { ActivityIndicator, Pressable, Switch, Text, View } from "react-native";
+import { AudioLines, Check, Play } from "lucide-react-native";
 
+import { toast } from "@/components/Toast";
 import { haptics } from "@/haptics";
 import { useTheme } from "@/theme";
 import { KokoroTts } from "@modules/kokoro-tts";
+import { KOKORO_VOICES, kokoroVoiceName } from "@cairn/shared/voice/kokoro";
 import {
   downloadNaturalVoice,
   NATURAL_VOICE_MB,
   removeNaturalVoice,
   useNaturalVoiceDownload,
 } from "@/voice/natural-voice";
+import { previewVoice } from "@/voice/preview";
 import {
+  setKokoroVoice,
   setNaturalVoice,
   setVoiceConversations,
+  useKokoroVoice,
   useNaturalVoice,
   useVoiceConversations,
   voiceConversationsSupported,
@@ -28,6 +34,16 @@ export function VoiceSettings({ styles }: { styles: AiSettingsStyles }) {
   const t = useTheme();
   const on = useVoiceConversations();
   const natural = useNaturalVoice();
+  const voice = useKokoroVoice();
+  /** The voice whose sample is being made or played. */
+  const [playing, setPlaying] = useState<string | null>(null);
+  const play = (id: string) => {
+    haptics.selection();
+    setPlaying(id);
+    previewVoice(id)
+      .catch((e: unknown) => toast.warning(e instanceof Error ? e.message : "Couldn't play the sample."))
+      .finally(() => setPlaying((current) => (current === id ? null : current)));
+  };
   const download = useNaturalVoiceDownload();
   const installed = download.state === "ready";
   const get = () => {
@@ -101,6 +117,39 @@ export function VoiceSettings({ styles }: { styles: AiSettingsStyles }) {
               </Text>
             </Pressable>
           ) : null}
+        </View>
+      ) : null}
+      {on && installed && natural ? (
+        <View style={styles.list} accessibilityRole="radiogroup" accessibilityLabel="Voice">
+          <Text style={styles.sectionLabel}>VOICE</Text>
+          {KOKORO_VOICES.map((v) => (
+            <View key={v.id} style={[styles.navRow, v.id === voice && styles.themeRowActive]}>
+              <Pressable
+                style={styles.navRowMain}
+                onPress={() => {
+                  haptics.selection();
+                  setKokoroVoice(v.id);
+                }}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: v.id === voice }}
+                accessibilityLabel={kokoroVoiceName(v)}
+              >
+                <Text style={styles.navRowTitle}>{v.label}</Text>
+                <Text style={styles.navRowSub}>
+                  {v.gender === "female" ? "Female" : "Male"}, {v.accent}
+                </Text>
+              </Pressable>
+              {v.id === voice ? <Check size={16} color={t.accent} /> : null}
+              <Pressable
+                onPress={() => play(v.id)}
+                hitSlop={12}
+                accessibilityRole="button"
+                accessibilityLabel={`Play a sample of ${v.label}`}
+              >
+                {playing === v.id ? <ActivityIndicator size="small" color={t.accent} /> : <Play size={18} color={t.accent} />}
+              </Pressable>
+            </View>
+          ))}
         </View>
       ) : null}
     </>
