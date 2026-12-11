@@ -29,6 +29,7 @@ import type { TodayBrief, TodayHistoryEntry, TodayMarks, TodaySettings, TodaySta
 import type { TodayRoute } from "../today/route";
 import type { ChatPopoutPayload } from "../agent/chat-popout";
 import type { CaptureProposal, CaptureTaskDraft } from "../capture/types";
+import type { NoteWriteRequest } from "../notes/ai-write";
 import type {
   VoiceDownloadProgress,
   VoicePackId,
@@ -720,6 +721,15 @@ export interface IpcContract {
     args: [req: { noteId: string; text?: string }];
     result: { noteId: string; projectId: string; drafts: CaptureTaskDraft[] };
   };
+  /**
+   * Write in a note (⌘J, the editor's AI actions): one model call with no tools and no
+   * session, over the note's title and the text around the cursor. Reply text streams on
+   * `ai:noteWrite:delta` and the cleaned reply is the result. Rejects when AI isn't set up
+   * or the call fails; an abort resolves with whatever had arrived. Writes nothing.
+   */
+  "ai:noteWrite": { args: [req: NoteWriteRequest]; result: { text: string } };
+  /** Stop a running `ai:noteWrite` (the user discarded the draft). */
+  "ai:noteWriteAbort": { args: [req: { requestId: string }]; result: { ok: true } };
 
   // ── Auto-updater ─────────────────────────────────────────────────────────
   /** Quits and installs the downloaded update. */
@@ -1032,6 +1042,8 @@ export interface IpcEvents {
   "note:aiWriteEnded": { noteId: string };
   /** Canonical raw engine session/event stream shared by Chat and Coding. */
   "session:event": SessionEventEnvelope;
+  /** Reply text of a running `ai:noteWrite`, piece by piece. */
+  "ai:noteWrite:delta": { requestId: string; text: string };
   "session:projection": SessionProjection;
   /** AI Tool Builder stream (`tool-builder:prompt`). */
   "tool-builder:token": ToolBuilderTokenEvent;
@@ -1379,6 +1391,8 @@ const CHANNELS: ChannelRecord = {
   "ai:privacy:setAsk": "read",
   "ai:privacy:allowHost": "read",
   "ai:privacy:revokeHost": "read",
+  "ai:noteWrite": "read",
+  "ai:noteWriteAbort": "read",
   "updater:install": "read",
   "agent:getCodingAgents": "read",
   "agent:saveCodingAgent": "read",

@@ -21,6 +21,8 @@ export interface OneShotOptions {
   maxTokens?: number;
   temperature?: number;
   signal?: AbortSignal;
+  /** Called with each piece of reply text as it streams in. */
+  onText?: (delta: string) => void;
 }
 
 /**
@@ -28,7 +30,7 @@ export interface OneShotOptions {
  * with whatever text had arrived.
  */
 export async function runOneShot(opts: OneShotOptions): Promise<string> {
-  const { systemPrompt, userPrompt, config, source, projectId, workspaceId, sessionId, maxTokens, temperature, signal } = opts;
+  const { systemPrompt, userPrompt, config, source, projectId, workspaceId, sessionId, maxTokens, temperature, signal, onText } = opts;
   const route = routeFromConfig(config);
   // First request to a new cloud host asks the person (shared/agent/ai-privacy.ts).
   await ensureAiConsent(route.baseUrl);
@@ -39,7 +41,9 @@ export async function runOneShot(opts: OneShotOptions): Promise<string> {
     ...(maxTokens ? { maxTokens } : {}),
     ...(temperature !== undefined ? { temperature } : {}),
   });
-  for await (const ev of stream) void ev;
+  for await (const ev of stream) {
+    if (onText && ev.type === "text_delta" && ev.delta) onText(ev.delta);
+  }
   const result: AssistantMessage = await stream.result();
 
   try {

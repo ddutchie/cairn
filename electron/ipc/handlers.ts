@@ -36,6 +36,7 @@ import { registerFlowHandlers } from "./flow-handlers";
 import { registerAiHandlers } from "./ai-handlers";
 import { registerCaptureHandlers } from "./capture-handlers";
 import { registerAiPrivacyHandlers } from "./ai-privacy-handlers";
+import { registerNoteWriteHandlers } from "./note-write-handlers";
 import { registerGraphHandlers } from "./graph-handlers";
 import { registerEmbeddingsHandlers } from "./embeddings-handlers";
 import { registerRuntimeHandlers } from "./runtime-handlers";
@@ -81,6 +82,7 @@ export function registerIpcHandlers(ctx: DbContext): void {
   registerAiHandlers(ctx);
   registerCaptureHandlers(ctx);
   registerAiPrivacyHandlers();
+  registerNoteWriteHandlers(ctx);
   registerGraphHandlers(ctx);
   registerEmbeddingsHandlers(ctx);
   registerRuntimeHandlers(ctx);

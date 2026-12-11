@@ -23,6 +23,16 @@ export const AI_ACTIONS: { id: AITextAction; label: string }[] = [
   { id: "custom", label: "Custom" },
 ];
 
+/** What each preset asks the model to do in the desktop in-editor writer (ai-write.ts). */
+export const AI_ACTION_INSTRUCTIONS: Record<AITextAction, string> = {
+  rephrase: "Rephrase this text to say the same thing in a different, clearer way.",
+  summarize: "Summarize this text concisely.",
+  expand: "Expand this text with more detail and depth.",
+  fix_grammar: "Fix any grammar, spelling, and punctuation errors in this text.",
+  change_tone: "Rewrite this text in a more professional and polished tone.",
+  custom: "Rewrite this text as the user asks.",
+};
+
 /** Build the instruction prompt for an AI text action over `selectedText`. */
 export function buildAIActionPrompt(
   action: AITextAction,

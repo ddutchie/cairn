@@ -1,7 +1,7 @@
 /** AI helpers and usage statistics. */
 
-import { invokeContract } from "./ipc";
-import type { IpcArgs } from "../../shared/ipc/contract";
+import { invokeContract, onIpcEvent } from "./ipc";
+import type { IpcArgs, IpcEvents } from "../../shared/ipc/contract";
 import type { AiEndpoint, AiRequestConfig, ModelPrice } from "../../shared/types/app";
 import type { UsageRangeArgs } from "../../shared/types/usage";
 import type { WireProtocol } from "../../shared/models/model-catalog";
@@ -29,6 +29,10 @@ export const aiApi = {
     privacySetAsk: (on: boolean) => invokeContract("ai:privacy:setAsk", on),
     privacyAllowHost: (baseUrlOrHost: string) => invokeContract("ai:privacy:allowHost", baseUrlOrHost),
     privacyRevokeHost: (host: string) => invokeContract("ai:privacy:revokeHost", host),
+    /** Write in a note (⌘J / AI actions): reply text streams on onNoteWriteDelta. */
+    noteWrite: (args: IpcArgs<"ai:noteWrite">[0]) => invokeContract("ai:noteWrite", args),
+    noteWriteAbort: (requestId: string) => invokeContract("ai:noteWriteAbort", { requestId }),
+    onNoteWriteDelta: (cb: (e: IpcEvents["ai:noteWrite:delta"]) => void) => onIpcEvent("ai:noteWrite:delta", cb),
   },
 
   // ── Usage statistics (LLM/agent usage log) ─────
