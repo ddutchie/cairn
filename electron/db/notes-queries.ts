@@ -90,12 +90,20 @@ export function findLiveNoteByTitle(db: Database.Database, projectId: string, ti
  * caller can persist them to disk (the caller owns file I/O, watcher
  * suppression, and locking). Must be run inside the same transaction as the
  * title update. Returns [] when nothing links to the note.
+ *
+ * `apply` wraps each note's update, for a caller that has to pair it with the
+ * file write (and can skip a note by not calling `rewrite`, or by rolling it
+ * back and returning null).
  */
 export function rewriteInboundWikilinks(
   db: Database.Database,
   renamedNoteId: string,
   oldTargets: string | string[],
   newTitle: string,
+  apply: (
+    noteId: string,
+    rewrite: () => ReturnType<typeof toNote>,
+  ) => ReturnType<typeof toNote> | null = (_id, rewrite) => rewrite(),
 ): ReturnType<typeof toNote>[] {
   // Distinct, non-empty old targets that actually differ from the new title.
   const targets = Array.from(
@@ -134,10 +142,9 @@ export function rewriteInboundWikilinks(
     const content = String(row.content ?? "");
     const next = content.replace(re, `[[${newTitle}`);
     if (next === content) continue; // LIKE matched but no real wikilink — skip
-    const u = updateNote(db, String(row.id), {
-      content: next,
-    });
-    updated.push(u);
+    const id = String(row.id);
+    const u = apply(id, () => updateNote(db, id, { content: next }));
+    if (u) updated.push(u);
   }
   return updated;
 }

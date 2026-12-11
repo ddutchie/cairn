@@ -6,8 +6,10 @@
 
 import path from "path";
 import fs from "fs";
-import matter from "gray-matter";
 import { toSlug } from "./text-utils";
+import { parseFrontmatter, stringifyNoteFile } from "./frontmatter";
+
+export { stringifyNoteFile };
 
 // ── Pluggable path removal (OS trash vs hard delete) ──────────────────────
 //
@@ -79,7 +81,7 @@ export const CAIRN_FRONTMATTER_KEYS = new Set([
 export function readExistingFrontmatter(filePath: string): Record<string, unknown> {
   try {
     if (!fs.existsSync(filePath)) return {};
-    const { data } = matter(fs.readFileSync(filePath, "utf-8"));
+    const { data } = parseFrontmatter(fs.readFileSync(filePath, "utf-8"));
     const extra: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(data)) {
       if (!CAIRN_FRONTMATTER_KEYS.has(key)) {
@@ -90,6 +92,24 @@ export function readExistingFrontmatter(filePath: string): Record<string, unknow
   } catch {
     return {};
   }
+}
+
+/**
+ * Split a file Cairn didn't write into frontmatter and body.
+ *
+ * gray-matter treats any leading `---` as frontmatter, including a markdown
+ * horizontal rule. Unless the block really holds keys (or is blank), the whole
+ * file is body. That includes a header that won't parse.
+ */
+export function parseExternalMarkdown(raw: string): { data: Record<string, unknown>; content: string } {
+  try {
+    const { data, content } = parseFrontmatter(raw);
+    if (Object.prototype.toString.call(data) === "[object Object]") {
+      const removed = raw.slice(0, raw.length - content.length);
+      if (Object.keys(data).length > 0 || /^[-\s]*$/.test(removed)) return { data, content };
+    }
+  } catch { /* invalid YAML, or a language we won't run */ }
+  return { data: {}, content: raw };
 }
 
 // ── Path helpers ──────────────────────────────
@@ -139,7 +159,7 @@ export function resolveNoteFilePath(
 
   // File exists — check if it belongs to this note
   try {
-    const { data } = matter(fs.readFileSync(candidate, "utf-8"));
+    const { data } = parseFrontmatter(fs.readFileSync(candidate, "utf-8"));
     if (data.id === noteId) return candidate; // same note, reuse path
   } catch { /* unreadable — treat as collision */ }
 
@@ -173,7 +193,7 @@ function findInDir(dir: string, noteId: string): string | null {
       if (found) return found;
     } else if (entry.endsWith(".md")) {
       try {
-        const { data } = matter(fs.readFileSync(fp, "utf-8"));
+        const { data } = parseFrontmatter(fs.readFileSync(fp, "utf-8"));
         if (data.id === noteId) return fp;
       } catch { /* skip unreadable */ }
     }
@@ -313,7 +333,7 @@ export function writeNoteFile(workspacePath: string, note: NoteFileData): void {
   // Merge: non-Cairn keys first, then Cairn keys on top (Cairn always wins).
   const frontmatter: Record<string, unknown> = { ...existingExtra, ...cairnFields };
 
-  const serialized = matter.stringify(note.content ?? "", frontmatter);
+  const serialized = stringifyNoteFile(note.content ?? "", frontmatter);
 
   // Same-location rewrite (the common case: content/metadata edit, or a
   // link/tag/pin change that doesn't move the file) → write IN PLACE.
@@ -628,8 +648,8 @@ function mergeDirInto(src: string, dst: string): void {
 function isStaleDuplicate(from: string, to: string): boolean {
   try {
     if (!from.endsWith(".md") || !to.endsWith(".md")) return false;
-    const fromId = matter(fs.readFileSync(from, "utf-8")).data?.id;
-    const toId = matter(fs.readFileSync(to, "utf-8")).data?.id;
+    const fromId = parseFrontmatter(fs.readFileSync(from, "utf-8")).data?.id;
+    const toId = parseFrontmatter(fs.readFileSync(to, "utf-8")).data?.id;
     return typeof fromId === "string" && fromId.length > 0 && fromId === toId;
   } catch {
     return false;
@@ -687,7 +707,7 @@ function dirContainsRealData(dir: string): boolean {
 export function parseNoteFile(filePath: string): NoteFileData | null {
   try {
     const raw = fs.readFileSync(filePath, "utf-8");
-    const { data, content } = matter(raw);
+    const { data, content } = parseFrontmatter(raw);
 
     // A valid Cairn note file must have at minimum an id and projectId
     if (typeof data.id !== "string" || typeof data.projectId !== "string") {

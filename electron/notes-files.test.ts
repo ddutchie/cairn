@@ -760,3 +760,53 @@ describe("empty-folder pruning", () => {
     });
   });
 });
+
+// ── Bodies that start with --- ────────────────────────────────────────────
+
+describe("notes whose body starts with ---", () => {
+  const RULED = "---\n\nIntro after a rule\n\n---\n\nMore\n";
+  let db: Database.Database;
+
+  beforeEach(() => {
+    db = makeDb();
+    createWorkspace(db, { id: "ws1", name: "WS" });
+    createProject(db, { id: "p1", workspaceId: "ws1", name: "Alpha" });
+    fs.mkdirSync(path.join(tmpDir, "Alpha"));
+  });
+
+  afterEach(() => db.close());
+
+  const contentOf = (id: string) => (db.prepare("SELECT content FROM notes WHERE id = ?").get(id) as { content: string }).content;
+
+  it("is read back whole by a disk rescan", () => {
+    const note = makeNote({ id: "n1", projectId: "p1", workspaceId: "ws1", projectName: "Alpha", content: RULED });
+    writeNoteFile(tmpDir, note);
+    syncNotesFromDisk(db, tmpDir, "ws1"); // no row yet, so the body comes from the file
+    expect(contentOf("n1")).toBe(RULED);
+  });
+
+  it("adopts a plain file that opens with a horizontal rule without losing the intro", () => {
+    const fp = path.join(tmpDir, "Alpha", "Ruled.md");
+    fs.writeFileSync(fp, RULED);
+    const adopted = adoptExternalNoteFile(db, tmpDir, fp);
+    expect(adopted!.content).toBe(RULED);
+    expect(parseNoteFile(fp)!.content).toBe(RULED);
+  });
+
+  it("keeps a heading between two rules when adopting", () => {
+    const body = "---\n# Heading\n---\nMore\n";
+    const fp = path.join(tmpDir, "Alpha", "Heading.md");
+    fs.writeFileSync(fp, body);
+    adoptExternalNoteFile(db, tmpDir, fp);
+    expect(parseNoteFile(fp)!.content).toBe(body);
+  });
+
+  it("still reads real frontmatter as frontmatter when adopting", () => {
+    const fp = path.join(tmpDir, "Alpha", "Obsidian.md");
+    fs.writeFileSync(fp, "---\ntitle: Custom\ncssclass: wide\n---\nBody\n");
+    const adopted = adoptExternalNoteFile(db, tmpDir, fp);
+    expect(adopted!.title).toBe("Custom");
+    expect(adopted!.content).toBe("Body\n");
+    expect(fs.readFileSync(fp, "utf-8")).toContain("cssclass: wide");
+  });
+});

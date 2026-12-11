@@ -27,7 +27,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
-import matter from "gray-matter";
+import { parseFrontmatter, type ParsedFrontmatter } from "../host-shared/frontmatter";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -144,9 +144,9 @@ function parseSkillFile(filePath: string, dirName: string): SkillMeta | null {
     return null;
   }
 
-  let parsed: matter.GrayMatterFile<string>;
+  let parsed: ParsedFrontmatter;
   try {
-    parsed = matter(raw);
+    parsed = parseFrontmatter(raw);
   } catch {
     return null;
   }
@@ -269,9 +269,9 @@ export function loadSkill(name: string, skills: SkillMeta[]): SkillContent | nul
     return null;
   }
 
-  let parsed: matter.GrayMatterFile<string>;
+  let parsed: ParsedFrontmatter;
   try {
-    parsed = matter(raw);
+    parsed = parseFrontmatter(raw);
   } catch {
     return null;
   }

@@ -362,6 +362,10 @@ async function runTool(
         const r = await call("link_note_to_task", { noteId, cardId: card.id });
         if (isErr(r)) errors.push(`link ${noteId}: ${r.error}`);
       }
+      if (list(args.linkNoteIds).length > 0) {
+        const row = db.prepare("SELECT linked_note_ids AS ids FROM task_cards WHERE id = ?").get(card.id) as { ids: string } | undefined;
+        if (row) card.linkedNoteIds = JSON.parse(row.ids);
+      }
       const owner = await applyCardOwner(db, call, [card.id], args, errors);
       return summarize(owner !== undefined ? { ...card, owner } : card, errors);
     }
