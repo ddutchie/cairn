@@ -55,6 +55,20 @@ function inOrder(got: string[], said: string[]): number {
   return row[said.length]!;
 }
 
+/** How many of `got` are words that appear in `said`, each counted no more often than it does there. */
+function inBoth(got: string[], said: string[]): number {
+  const left = new Map<string, number>();
+  for (const word of said) left.set(word, (left.get(word) ?? 0) + 1);
+  let count = 0;
+  for (const word of got) {
+    const n = left.get(word) ?? 0;
+    if (n === 0) continue;
+    left.set(word, n - 1);
+    count += 1;
+  }
+  return count;
+}
+
 /**
  * True when most of what was heard is words Cairn is saying right now, in the order
  * it says them: the same words rearranged ("to Archive, not Done") are the user. So
@@ -66,7 +80,11 @@ export function looksLikeEcho(heard: string, spoken: string | undefined): boolea
   const got = words(heard);
   if (got.length === 0 || said.length === 0) return false;
   if (got.some((w) => isNegation(w) && !said.includes(w))) return false;
-  return inOrder(got, said) / got.length >= 0.8;
+  const matched = inOrder(got, said);
+  // A word Cairn did say, but not at that point, was moved by the user, however long the rest.
+  // Words it didn't say at all are the recognizer mishearing, and a few are allowed.
+  if (matched < inBoth(got, said)) return false;
+  return matched / got.length >= 0.8;
 }
 
 /**

@@ -86,6 +86,13 @@ describe("looksLikeEcho and word order", () => {
   it("hears the same words rearranged as the user", () => {
     expect(looksLikeEcho("Move the card to Archive, not Done", spoken)).toBe(false);
   });
+  it("hears a swap inside a long sentence, where most words still line up", () => {
+    const long = "Please move the card for this task to Done, not Archive.";
+    expect(looksLikeEcho("Please move the card for this task to Archive, not Done", long)).toBe(false);
+    expect(looksLikeEcho("Please move the card for this task to Done not Archive", long)).toBe(true);
+    // One misheard word is still Cairn's own voice.
+    expect(looksLikeEcho("Please move the cart for this task to Done not Archive", long)).toBe(true);
+  });
   it("still treats a repeat, or a stretch of it, as echo", () => {
     expect(looksLikeEcho("Move the card to Done not Archive", spoken)).toBe(true);
     expect(looksLikeEcho("card to Done", spoken)).toBe(true);
