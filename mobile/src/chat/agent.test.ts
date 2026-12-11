@@ -142,3 +142,33 @@ describe("runAgent stop during a round", () => {
     expect(events.at(-1)?.type).toBe("error");
   });
 });
+
+describe("runAgent resume points within a round", () => {
+  it("offers a resume point after each call that has run, leaving out the calls still to run", async () => {
+    h.tools = new Map([
+      ["create", { run: async () => ({ id: "t1" }) }],
+      ["confirm", { run: async () => ({ ok: true }) }],
+    ]);
+    h.attempts = [
+      async function* () {
+        yield { type: "tool-input-available", toolCallId: "c1", toolName: "create", input: {} };
+        yield { type: "tool-input-available", toolCallId: "c2", toolName: "confirm", input: {} };
+        yield { type: "finish", finishReason: "tool-calls" };
+      },
+      answers("done"),
+    ];
+    const conversation = [userMessage("hi")];
+    const seen: { step: unknown; partial: unknown; last: { role: string; parts: { state?: string; toolCallId?: string }[] } }[] = [];
+    const promise = runAgent(conversation, (e) => {
+      if (e.type === "step") seen.push({ step: e.step, partial: e.partial, last: structuredClone(conversation.at(-1)) as never });
+    });
+    await vi.runAllTimersAsync();
+    expect(await promise).toBe("done");
+    expect(seen.map((s) => [s.step, s.partial])).toEqual([[1, true], [1, undefined]]);
+    expect(seen[0].last.role).toBe("assistant");
+    expect(seen[0].last.parts.map((p) => [p.toolCallId, p.state])).toEqual([["c1", "output-available"]]);
+    expect(seen[1].last.parts.map((p) => p.toolCallId)).toEqual(["c1", "c2"]);
+    // The resume point was only offered, not kept: the conversation has the one finished round.
+    expect(conversation.filter((m) => m.role === "assistant")).toHaveLength(2);
+  });
+});

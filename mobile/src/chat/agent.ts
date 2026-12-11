@@ -47,6 +47,7 @@ export interface AgentEvent {
   reasoningSummary?: string; // condensed reasoning summary, on "final"
   usage?: ChatUsage; // context-window usage — per-turn on "usage", final round on "final"
   step?: number; // "step": rounds whose tools have run; the conversation is consistent and can be resumed from here
+  partial?: boolean; // "step": only some of this round's tool calls have run (the rest are left out of the conversation)
 }
 
 /** What a turn stopped with an AbortSignal returns. */
@@ -368,6 +369,14 @@ export async function runAgent(
 
       toolPart.state = "output-available";
       toolPart.output = { type: "text", value: JSON.stringify(result) };
+
+      // More calls to run in this round: offer what has run so far as a resume point, so a task cut off
+      // on a later call (say, waiting on its card) carries on after this call's effect instead of repeating it.
+      if (call !== toolCalls[toolCalls.length - 1]) {
+        conversation.push({ ...assistant, parts: assistant.parts.slice() });
+        onEvent?.({ type: "step", step: turn + 1, partial: true });
+        conversation.pop();
+      }
     }
 
     conversation.push(assistant);

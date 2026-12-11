@@ -611,7 +611,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
       setStepLine(line);
       const spoken = throttle.current.offer(line, Date.now());
       if (spoken) dispatchRef.current({ type: "tool-status", text: spoken });
-    } else if (e.type === "step" && typeof e.step === "number") {
+    } else if (e.type === "step" && typeof e.step === "number" && !e.partial) {
       stepsRef.current = e.step;
       setSteps(e.step);
     }
