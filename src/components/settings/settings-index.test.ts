@@ -21,6 +21,7 @@ const PAGE_FILES: Record<SettingsPage, string[]> = {
   agents: ["AgentSettings.tsx"],
   "writing-style": ["UserStyleSettings.tsx"],
   embeddings: ["EmbeddingsSettings.tsx"],
+  voice: ["VoiceSettings.tsx"],
   tools: ["ToolsSettings.tsx"],
   commands: ["CommandsSettings.tsx"],
   mcp: ["MCPSettings.tsx"],

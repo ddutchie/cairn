@@ -26,6 +26,8 @@ export interface QueuedMessage {
   /** Chat panel: the thread the message was queued for — the drain only sends
    *  into that thread so a thread switch can't post it into the wrong one. */
   threadId?: string;
+  /** Text only the model sees with this message (voice mode's speaking guidance). */
+  context?: string;
 }
 
 // One queue per thread/session, held outside React: it survives switching

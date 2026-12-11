@@ -104,6 +104,8 @@ mac:
   gatekeeperAssess: false
   entitlements: build-resources/entitlements.mac.plist
   entitlementsInherit: build-resources/entitlements.mac.plist
+  extendInfo:
+    NSMicrophoneUsageDescription: "Cairn listens when you use voice mode, so you can talk to it in chat."
   # Notarization is triggered automatically by electron-builder when
   # APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, and APPLE_TEAM_ID are set in the environment.
   # No config needed here — presence of those env vars is the switch.

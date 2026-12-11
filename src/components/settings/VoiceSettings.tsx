@@ -1,0 +1,157 @@
+"use client";
+
+/**
+ * Settings → Voice: turn voice mode on, pick a voice, and download the models
+ * it runs on (all on this machine; nothing is sent anywhere to speak or listen).
+ */
+import React, { useCallback, useEffect, useState } from "react";
+import { Download, Play, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
+import { IconButton } from "@/components/ui/icon-button";
+import { SettingsGroup, SettingsRow, Toggle } from "./shared";
+import { voiceClient } from "@/lib/ipc/voice";
+import { errorMessage, reportIpcError } from "@/lib/ipc/client";
+import { updateVoiceSettings, useVoiceSettings, type VoiceEngine } from "@/lib/voice/settings";
+import { readAloud } from "@/lib/voice/read-aloud";
+import { KOKORO_VOICES } from "../../../shared/voice/kokoro";
+import type { VoiceMode } from "../../../shared/voice/session-machine";
+import type { VoicePackId, VoicePackStatus } from "../../../shared/voice/types";
+
+const PACK_TEXT: Record<VoicePackId, { label: string; description: string }> = {
+  speech: {
+    label: "Natural voice",
+    description: "Kokoro, a small open voice model, plus an English pronunciation dictionary.",
+  },
+  listening: {
+    label: "Listening",
+    description: "Moonshine, a small open speech recognition model. Needed to talk to Cairn.",
+  },
+};
+
+const SPEEDS = [0.8, 0.9, 1, 1.1, 1.25].map((v) => ({ value: v, label: v === 1 ? "Normal" : `${v}×` }));
+
+function PackRow({ pack, onChange }: { pack: VoicePackStatus; onChange: () => void }) {
+  const text = PACK_TEXT[pack.id];
+  const [busy, setBusy] = useState(false);
+  const install = () => {
+    setBusy(true);
+    voiceClient.install(pack.id).catch((e) => reportIpcError(e, "voice install")).finally(() => setBusy(false));
+    onChange();
+  };
+  const remove = () => {
+    voiceClient.remove(pack.id).then(onChange, (e) => reportIpcError(e, "voice remove"));
+  };
+  const status =
+    pack.state === "ready" ? "Downloaded" :
+    pack.state === "downloading" ? `Downloading, ${pack.progress}%` :
+    pack.state === "error" ? `Download failed: ${pack.error ?? "unknown error"}` :
+    `About ${pack.approxMb} MB`;
+  return (
+    <SettingsRow label={text.label} description={`${text.description} ${status}.`}>
+      {pack.state === "ready" ? (
+        <IconButton label={`Remove ${text.label.toLowerCase()}`} onClick={remove}>
+          <Trash2 size={14} />
+        </IconButton>
+      ) : (
+        <Button size="sm" variant="default" disabled={busy || pack.state === "downloading"} onClick={install}>
+          <Download size={12} /> {pack.state === "error" ? "Try again" : "Download"}
+        </Button>
+      )}
+    </SettingsRow>
+  );
+}
+
+export function VoiceSettings() {
+  const settings = useVoiceSettings();
+  const [packs, setPacks] = useState<VoicePackStatus[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const available = voiceClient.isAvailable();
+
+  const refresh = useCallback(() => {
+    if (!voiceClient.isAvailable()) return;
+    voiceClient.status().then((s) => setPacks(s.packs), (e) => setError(errorMessage(e)));
+  }, []);
+
+  useEffect(() => {
+    refresh();
+    return voiceClient.onDownloadProgress((p) => {
+      setPacks((prev) => prev.map((x) => (x.id === p.pack ? { ...x, state: p.state, progress: p.progress, error: p.error } : x)));
+    });
+  }, [refresh]);
+
+  if (!available) {
+    return <p className="text-sm text-[var(--text-tertiary)]">Voice mode needs the Cairn desktop app.</p>;
+  }
+
+  const speechReady = packs.find((p) => p.id === "speech")?.state === "ready";
+
+  return (
+    <div className="space-y-8">
+      <SettingsGroup title="Voice mode" description="Talk to Cairn in the chat panel and hear the answer. Speech and listening run on this computer.">
+        <SettingsRow label="Enable voice mode" description="Adds voice controls above the chat box and a read aloud button on replies.">
+          <Toggle checked={settings.enabled} onChange={(enabled) => updateVoiceSettings({ enabled })} />
+        </SettingsRow>
+        <SettingsRow label="How to talk" description="Hold to talk works anywhere. Hands-free listens for when you start and stop speaking; headphones help.">
+          <Select<VoiceMode>
+            ariaLabel="How to talk"
+            value={settings.mode}
+            options={[{ value: "push-to-talk", label: "Hold to talk" }, { value: "hands-free", label: "Hands-free" }]}
+            onChange={(mode) => updateVoiceSettings({ mode })}
+          />
+        </SettingsRow>
+        <SettingsRow label="Keep the computer awake" description="Stops the computer from sleeping while voice mode is on. The screen can still turn off.">
+          <Toggle checked={settings.keepAwake} onChange={(keepAwake) => updateVoiceSettings({ keepAwake })} />
+        </SettingsRow>
+        <SettingsRow label="Say what Cairn is doing" description="Short spoken updates such as searching your notes while a reply is on its way.">
+          <Toggle checked={settings.statusLines} onChange={(statusLines) => updateVoiceSettings({ statusLines })} />
+        </SettingsRow>
+      </SettingsGroup>
+
+      <SettingsGroup title="Voice" description="Which voice reads replies aloud.">
+        <SettingsRow label="Voice engine" description="The natural voice sounds like a person once downloaded. The system voice is built in.">
+          <Select<VoiceEngine>
+            ariaLabel="Voice engine"
+            value={settings.engine}
+            options={[{ value: "kokoro", label: "Natural voice" }, { value: "system", label: "System voice" }]}
+            onChange={(engine) => updateVoiceSettings({ engine })}
+          />
+        </SettingsRow>
+        <SettingsRow label="Natural voice" description="American and British English voices.">
+          <div className="flex items-center gap-1">
+            <Select<string>
+              ariaLabel="Natural voice"
+              value={settings.voice}
+              options={KOKORO_VOICES.map((v) => ({ value: v.id, label: `${v.label} (${v.accent})` }))}
+              onChange={(voice) => updateVoiceSettings({ voice })}
+              disabled={settings.engine !== "kokoro"}
+            />
+            <IconButton
+              label="Play a sample"
+              disabled={settings.engine === "kokoro" && !speechReady}
+              onClick={() => readAloud("voice-settings-sample", "Hi, I'm Cairn. Ask me anything about your notes and tasks.")}
+            >
+              <Play size={14} />
+            </IconButton>
+          </div>
+        </SettingsRow>
+        <SettingsRow label="Speaking speed">
+          <Select<number>
+            ariaLabel="Speaking speed"
+            value={settings.speed}
+            options={SPEEDS}
+            onChange={(speed) => updateVoiceSettings({ speed })}
+          />
+        </SettingsRow>
+      </SettingsGroup>
+
+      <SettingsGroup title="Voice downloads" description="Downloaded once from Hugging Face and PyPI, then used offline.">
+        {packs.map((pack) => <PackRow key={pack.id} pack={pack} onChange={refresh} />)}
+        {error && <p className="text-xs text-[var(--danger)]">{error}</p>}
+        <p className="text-2xs text-[var(--text-tertiary)]">
+          Kokoro-82M and Misaki are Apache-2.0 licensed by hexgrad. Moonshine is MIT licensed by Useful Sensors.
+        </p>
+      </SettingsGroup>
+    </div>
+  );
+}

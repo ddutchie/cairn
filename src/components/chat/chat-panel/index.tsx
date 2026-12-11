@@ -27,6 +27,8 @@ import { usePersonSuggestions } from "../usePersonSuggestions";
 import { ChatQuickSettings } from "./ChatQuickSettings";
 import { SubagentCatalogAction } from "@/components/conversation/SubagentCatalogAction";
 import { SuggestedPrompts } from "./SuggestedPrompts";
+import { VoiceBar } from "../VoiceBar";
+import { VOICE_PROMPT_CONTEXT } from "../../../../shared/voice/context";
 import { AIProviderModal } from "@/components/chat/AIProviderModal";
 import { isAIProviderReady } from "@/lib/ai-provider-ready";
 import { useCommunityConnectorMap } from "./connector-context";
@@ -120,6 +122,10 @@ interface SendOptions {
   threadId?: string;
   /** The message came off the queue: send even though the thread just ended a turn, and leave the input alone. */
   fromQueue?: boolean;
+  /** Text only the model sees with this message (voice mode asks for spoken-style replies). */
+  context?: string;
+  /** Leave the input box alone (voice mode sends what was said, not what is typed). */
+  keepInput?: boolean;
 }
 
 export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelProps = {}) {
@@ -187,7 +193,7 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
       // has let go of the turn. Still busy after that → its turn end drains.
       if (!(await waitForSessionIdle(`chat-${id}`))) return;
       const next = drainNext(id);
-      if (next) await handleSendRef.current(next.content, next.attachments ?? [], { threadId: id, fromQueue: true });
+      if (next) await handleSendRef.current(next.content, next.attachments ?? [], { threadId: id, fromQueue: true, context: next.context });
     } finally {
       drainingRef.current.delete(id);
     }
@@ -543,15 +549,15 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
     // queued alongside the text so staged images/PDFs are never silently dropped.
     if (!fromQueue && isLoadingRef.current) {
       if (!content.trim() && attachments.length === 0) return;
-      enqueue({ id: id(), content, threadId: targetThreadId!, attachments }, targetThreadId!);
-      setInput("");
+      enqueue({ id: id(), content, threadId: targetThreadId!, attachments, context: opts.context }, targetThreadId!);
+      if (!opts.keepInput) setInput("");
       return;
     }
     // A queued message may be sent into a thread that is not on screen: its
     // project, history and input box are that thread's, not the visible one's.
     const background = targetThreadId !== threadId;
     // A queued send leaves the input alone: it may hold what the user is typing next.
-    const clearInput = () => { if (!fromQueue) setInput(""); };
+    const clearInput = () => { if (!fromQueue && !opts.keepInput) setInput(""); };
 
     const trimmed = content.trim();
     if (!attachments.length) {
@@ -594,7 +600,7 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
     const { aiConfig: currentAi } = useCairnStore.getState();
     if (!isAIProviderReady(currentAi, currentAi.savedProviders)) {
       // A queued message goes back to the head of its queue instead of into the input.
-      if (fromQueue) enqueue({ id: id(), content, threadId: targetThreadId!, attachments }, targetThreadId!, true);
+      if (fromQueue) enqueue({ id: id(), content, threadId: targetThreadId!, attachments, context: opts.context }, targetThreadId!, true);
       else setInput(content);
       if (!background) setProviderDialogOpen(true);
       return;
@@ -753,6 +759,7 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
       // Subagents is now a GLOBAL AI setting (aiConfig.subagentsEnabled), not a
       // per-thread flag.
       useSubagents: (aiConfig.subagentsEnabled ?? false),
+      ...(opts.context ? { context: opts.context } : {}),
     });
   }, [input, threadId, addMessage, sendStream, activeProjectId, activeWorkspaceId, aiConfig, activeView, graphData, selectedNode, handleArchiveChat, project, enqueue, registryCommands, setActiveChatThreadId]);
 
@@ -762,6 +769,11 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
 
   // "Send now" on a queued message: it goes to the head of the queue; a
   // running reply is stopped, and the turn's real end sends it.
+  // Voice mode: what was said goes into this thread, with model-only guidance to answer for speech.
+  const handleVoiceSend = useCallback((text: string) => {
+    void handleSendRef.current(text, [], { context: VOICE_PROMPT_CONTEXT, keepInput: true });
+  }, []);
+
   const handleSendQueuedNow = useCallback((qid: string) => {
     if (!threadId) return;
     promoteQueued(qid);
@@ -884,6 +896,7 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
           transcriptFooter={ChatTranscriptPadding}
           composerBefore={(
             <div className={cn("flex-shrink-0 border-t border-[var(--border)] bg-[var(--surface)]", isView(activeView, "chat") && "max-w-3xl mx-auto w-full")}>
+              {!popoutMode && <VoiceBar sessionId={threadId ? chatSessionId(threadId) : null} onSend={handleVoiceSend} />}
               {isLoading && <ConversationWorkingStatus label="Cairn is working — you can queue messages below" />}
               <ConversationQueueDock items={queued as ConversationQueuedItem[]} expanded={queueExpanded} onToggle={() => setQueueExpanded((v) => !v)} onRemove={removeQueued} onSendNow={handleSendQueuedNow} busy={isLoading} noun="message" />
             </div>

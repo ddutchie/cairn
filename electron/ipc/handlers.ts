@@ -39,6 +39,7 @@ import { registerGraphHandlers } from "./graph-handlers";
 import { registerEmbeddingsHandlers } from "./embeddings-handlers";
 import { registerRuntimeHandlers } from "./runtime-handlers";
 import { registerArcadeHandlers } from "./arcade-handlers";
+import { registerVoiceHandlers } from "./voice-handlers";
 import { registerChatHandler } from "./chat-handlers";
 import { registerPdfExportHandler } from "./pdf-export";
 import { registerMarkdownExportHandler } from "./markdown-export";
@@ -79,6 +80,7 @@ export function registerIpcHandlers(ctx: DbContext): void {
   registerEmbeddingsHandlers(ctx);
   registerRuntimeHandlers(ctx);
   registerArcadeHandlers();
+  registerVoiceHandlers();
   registerUsageHandlers(ctx);
 
   // DB file-size hygiene: switch to incremental auto-vacuum + reclaim bloat
