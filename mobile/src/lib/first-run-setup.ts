@@ -25,3 +25,12 @@ export function aiStatusLine(o: {
   const parts = [o.name?.trim(), o.model?.trim()].filter(Boolean);
   return parts.length > 0 ? parts.join(" · ") : "Set up";
 }
+
+/** What the setup screen says about installed connectors (MCP servers and services). */
+export function connectionsLine(names: string[]): string {
+  const clean = names.map((n) => n.trim()).filter(Boolean);
+  if (clean.length === 0) return "None yet. Add GitHub, Linear, Notion and more.";
+  if (clean.length === 1) return clean[0];
+  if (clean.length === 2) return `${clean[0]} and ${clean[1]}`;
+  return `${clean[0]}, ${clean[1]} and ${clean.length - 2} more`;
+}

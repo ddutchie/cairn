@@ -15,7 +15,7 @@ const GROUPS: Group[] = [
   {
     title: "App",
     rows: [
-      { key: "setup", title: "Set up Cairn", line: "AI provider, a pinned tool and voice", href: "/settings/setup" as Href, icon: ListChecks },
+      { key: "setup", title: "Set up Cairn", line: "AI, tools, a pinned tool and voice", href: "/settings/setup" as Href, icon: ListChecks },
       { key: "appearance", title: "Appearance", line: "Theme and text size", href: "/settings/appearance" as Href, icon: Palette },
     ],
   },

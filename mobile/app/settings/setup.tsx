@@ -1,15 +1,17 @@
 import { useCallback, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { Stack, useFocusEffect, useRouter, type Href } from "expo-router";
-import { Check, ChevronRight, Cpu, Pin, Server } from "lucide-react-native";
+import { Check, ChevronRight, Cpu, Pin, Server, Wrench } from "lucide-react-native";
 
 import { useAiSettingsStyles } from "@/components/ai-settings/styles";
 import { VoiceSettings } from "@/components/ai-settings/VoiceSettings";
 import { ModalSafeView } from "@/components/ModalSafeView";
 import { ICON_CHECK } from "@/components/toolbar-icons";
 import { getActiveProvider, getOpenAIModel, getProviderPref, isOpenAIConfigured } from "@/chat/ai-config";
+import { listInstalledMcpServers } from "@/chat/mcp-store";
+import { listInstalledServices } from "@/chat/services";
 import { haptics, toolbarPress } from "@/haptics";
-import { aiStatusLine } from "@/lib/first-run-setup";
+import { aiStatusLine, connectionsLine } from "@/lib/first-run-setup";
 import { useEdgePad } from "@/lib/use-edge-pad";
 import { PINNABLE, setPinnedTool, usePinnedTool, WORKSPACE_TOOLS, type ToolId } from "@/lib/workspace-tools";
 import { useTheme } from "@/theme";
@@ -21,8 +23,9 @@ import { voiceConversationsSupported } from "@/voice/voice-settings";
  * `src/lib/first-run-setup.ts`), and from the settings hub after that.
  *
  * Every row is the existing control or a link to the existing screen: the AI
- * provider and model screen, the community provider catalog, the pinned
- * workspace tool, and the voice switches with their explicit download.
+ * provider and model screen, the community provider catalog, the Tools &
+ * Services screen for MCP servers and connectors, the pinned workspace tool,
+ * and the voice switches with their explicit download. Done skips the rest.
  */
 export default function SetupScreen() {
   const t = useTheme();
@@ -31,11 +34,13 @@ export default function SetupScreen() {
   const router = useRouter();
   const pinned = usePinnedTool();
   const [aiLine, setAiLine] = useState("Checking…");
+  const [toolsLine, setToolsLine] = useState("");
 
   // Re-read when coming back from the provider screens.
   useFocusEffect(
     useCallback(() => {
       let live = true;
+      setToolsLine(connectionsLine([...listInstalledMcpServers(), ...listInstalledServices()].map((c) => c.name)));
       const pref = getProviderPref();
       void isOpenAIConfigured()
         .catch(() => false)
@@ -88,6 +93,16 @@ export default function SetupScreen() {
             <View style={styles.navRowMain}>
               <Text style={styles.navRowTitle}>Browse providers</Text>
               <Text style={styles.navRowSub}>Add a ready-made provider, then paste your API key. Keys stay in this iPhone&apos;s keychain.</Text>
+            </View>
+            <ChevronRight size={18} color={t.textTertiary} />
+          </Pressable>
+
+          <Text style={[styles.sectionLabel, { marginTop: 12 }]}>TOOLS FOR CHAT</Text>
+          <Pressable style={styles.navRow} onPress={() => go("/settings/tools")} accessibilityRole="button" accessibilityLabel={`Connect tools, ${toolsLine}`}>
+            <Wrench size={16} color={t.textSecondary} />
+            <View style={styles.navRowMain}>
+              <Text style={styles.navRowTitle}>Connect tools</Text>
+              <Text style={styles.navRowSub} numberOfLines={2}>{toolsLine}</Text>
             </View>
             <ChevronRight size={18} color={t.textTertiary} />
           </Pressable>
