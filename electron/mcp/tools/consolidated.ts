@@ -152,7 +152,7 @@ async function ensureNote(args: Args, call: HandlerCall): Promise<unknown> {
   const plain = withoutPeopleArgs(args);
   if (!args.templateId) return call("ensure_note", plain);
   const created = await call("instantiate_template", {
-    projectId: args.projectId, templateId: args.templateId, title: args.title, folder: args.folder,
+    projectId: args.projectId, templateId: args.templateId, title: args.title, folder: args.folder, content: args.content,
   }) as Args;
   if (isErr(created) || (!args.tagNames && args.isPinned === undefined)) return created;
   const tagged = await call("ensure_note", { projectId: args.projectId, title: created.title, tagNames: args.tagNames, isPinned: args.isPinned });
@@ -361,6 +361,10 @@ async function runTool(
       for (const noteId of list(args.linkNoteIds)) {
         const r = await call("link_note_to_task", { noteId, cardId: card.id });
         if (isErr(r)) errors.push(`link ${noteId}: ${r.error}`);
+      }
+      if (list(args.linkNoteIds).length > 0) {
+        const row = db.prepare("SELECT linked_note_ids AS ids FROM task_cards WHERE id = ?").get(card.id) as { ids: string } | undefined;
+        if (row) card.linkedNoteIds = JSON.parse(row.ids);
       }
       const owner = await applyCardOwner(db, call, [card.id], args, errors);
       return summarize(owner !== undefined ? { ...card, owner } : card, errors);

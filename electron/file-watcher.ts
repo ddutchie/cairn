@@ -18,7 +18,7 @@
 import chokidar, { type FSWatcher } from "chokidar";
 import fs from "fs";
 import path from "path";
-import matter from "gray-matter";
+import { parseFrontmatter } from "./host-shared/frontmatter";
 import type Database from "better-sqlite3";
 import { parseNoteFile, adoptExternalNoteFile, importVaultProjects, isImportPathExcluded, reconcileOwnedNote, touchAdoptedBaseline, flushAdoptedLedger, readImportConfig } from "./notes-files";
 import { findNoteFilePath, noteDir } from "./host-shared/notes-io";
@@ -336,7 +336,7 @@ function idPresentInDir(dir: string, noteId: string): boolean {
   for (const entry of entries) {
     if (!entry.endsWith(".md")) continue;
     try {
-      const { data } = matter(fs.readFileSync(path.join(dir, entry), "utf-8"));
+      const { data } = parseFrontmatter(fs.readFileSync(path.join(dir, entry), "utf-8"));
       if (data.id === noteId) return true;
     } catch { /* skip unreadable */ }
   }

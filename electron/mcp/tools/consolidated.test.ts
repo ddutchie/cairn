@@ -96,6 +96,7 @@ describe("consolidated toolset", () => {
     const card = await run("create_task", { projectId: "p", title: "Ship", columnType: "todo", linkNoteIds: ["n1"] });
     expect(getCardById(db, card.id)!.columnId).toBe("c-todo");
     expect(getCardById(db, card.id)!.linkedNoteIds).toEqual(["n1"]);
+    expect(card.linkedNoteIds).toEqual(["n1"]);
     const fallback = await run("create_task", { projectId: "p", title: "Later" });
     expect(getCardById(db, fallback.id)!.columnId).toBe("c-back");
   });
@@ -158,6 +159,14 @@ describe("consolidated toolset", () => {
   it("update_notes reports a rename", async () => {
     const res = await run("update_notes", { noteIds: ["n1"], title: "Auth v2" });
     expect(res.changes).toEqual([{ id: "n1", title: "Auth v2", field: "title", from: "Auth design", to: "Auth v2" }]);
+  });
+
+  it("ensure_note with templateId keeps the given content, on the new note only", async () => {
+    createNote(db, { id: "tpl", projectId: "p", workspaceId: "ws", title: "Decision", content: "# {{title}}\n\nA template body long enough to be longer than the given content.", type: "template" });
+    const res = await run("ensure_note", { projectId: "p", templateId: "tpl", title: "Auth design", content: "Mine" });
+    expect(res.error).toBeUndefined();
+    expect(getNoteById(db, res.id)!.content).toBe("Mine");
+    expect(getNoteById(db, "n1")!.content).toBe("# Auth\n\nTokens rotate hourly.");
   });
 
   it("task_progress claims then logs", async () => {

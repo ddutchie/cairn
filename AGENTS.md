@@ -198,6 +198,7 @@ Before writing a helper, look here. If the thing exists, use it; if it almost fi
 | Dates and relative time | `shared/format/date.ts` | Includes `formatRelative`, `formatWhenAbsent`, `formatWhenRelative`. |
 | Numbers, tokens, bytes, durations | `shared/format/number.ts` | `formatCompact` (`upper` for `K` vs `k`), `formatCompactWithMillion`, `formatBytesBinary`, `formatBytesSI`, `formatMegabytes`, `formatDurationMs`. No rendered string changes — pick the function that matches. |
 | Error to message | `errMsg` (`electron/host-shared/errors.ts`) | |
+| Frontmatter read and write | `electron/host-shared/frontmatter.ts` (`parseFrontmatter`, `stringifyNoteFile`) | The only module that imports `gray-matter`: called directly, it runs `---js` headers. |
 | Markdown to text, wikilinks | `shared/notes/text.ts`, `shared/notes/wikilinks.ts` | |
 | LLM base URL, defaults | `electron/lib/llm.ts` (`normaliseBaseUrl`, `buildApiUrl`) | Do not resolve keys/models outside the handler that owns them (see F4; `llm-config.ts` lands in B2). |
 | Model calls | `electron/agent/provider.ts` (streaming), `electron/agent/one-shot.ts` (single reply) | There is no other transport. |
