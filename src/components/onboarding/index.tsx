@@ -17,9 +17,11 @@ import { StepCreateProject } from "./StepCreateProject";
 import { StepImportedProjects, type ImportedProject } from "./StepImportedProjects";
 import { StepDone } from "./StepDone";
 import { StepAI, activeProviderLabel } from "./StepAI";
+import { StepTools } from "./StepTools";
 import { StepPanels } from "./StepPanels";
 import { StepVoice } from "./StepVoice";
 import { voiceClient } from "@/lib/ipc/voice";
+import { hasElectron } from "@/lib/ipc/client";
 import { useVoiceSettings } from "@/lib/voice/settings";
 
 type ImportPreview = Awaited<ReturnType<NonNullable<typeof window.electron>["probeWorkspaceFolder"]>>;
@@ -98,6 +100,8 @@ export function Onboarding({ onComplete, initialStep = "choose-folder" }: Props)
   const providerLabel = useCairnStore((s) => activeProviderLabel(s.aiConfig));
   const voiceOn = useVoiceSettings().enabled;
   const hasVoiceStep = voiceClient.isAvailable();
+  // Installing connectors needs the tools IPC, which the web build lacks.
+  const hasToolsStep = hasElectron("tools");
   // Set when the starter project is created, so the done step can offer to remove it.
   const [projectError, setProjectError] = useState<string | null>(null);
 
@@ -359,13 +363,17 @@ export function Onboarding({ onComplete, initialStep = "choose-folder" }: Props)
         // Going back to the project form after creating a project would create a
         // second one. Back stays for a skipped project and the vault import review.
         onBack={!hasProject || importedProjects.length > 0 ? () => setStep("create-project") : undefined}
-        onNext={() => setStep("panels")}
+        onNext={() => setStep(hasToolsStep ? "tools" : "panels")}
       />
     );
   }
 
+  if (step === "tools") {
+    return <StepTools onBack={() => setStep("ai")} onNext={() => setStep("panels")} />;
+  }
+
   if (step === "panels") {
-    return <StepPanels onBack={() => setStep("ai")} onNext={() => setStep(hasVoiceStep ? "voice" : "done")} />;
+    return <StepPanels onBack={() => setStep(hasToolsStep ? "tools" : "ai")} onNext={() => setStep(hasVoiceStep ? "voice" : "done")} />;
   }
 
   if (step === "voice") {
