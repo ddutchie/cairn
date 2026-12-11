@@ -18,7 +18,7 @@ import fs from "node:fs";
 import matter from "gray-matter";
 import type Database from "better-sqlite3";
 import path from "node:path";
-import { findNoteFilePath, projectNotesDir } from "./host-shared/notes-io";
+import { findNoteFilePath, projectNotesDir, stringifyNoteFile } from "./host-shared/notes-io";
 import type { NoteFrontmatterHints } from "../shared/people/inventory";
 import { listAttendees } from "./db/people-queries";
 import { captureNoteMeeting, notesAffectedBy, pinUnreferenced, rememberPersonaTitles, renderMeetingFrontmatter, type CaptureResult, type MeetingFrontmatter } from "./db/people-capture";
@@ -165,7 +165,7 @@ export function writeMeetingFrontmatter(filePath: string, fm: MeetingFrontmatter
     if (!("attendees" in data)) return false;
     delete data.attendees;
   }
-  const next = matter.stringify(parsed.content, data);
+  const next = stringifyNoteFile(parsed.content, data);
   if (next === raw) return false;
   fs.writeFileSync(filePath, next, "utf-8");
   return true;

@@ -92,6 +92,34 @@ export function readExistingFrontmatter(filePath: string): Record<string, unknow
   }
 }
 
+/**
+ * Put a frontmatter header on a note body, keeping the body verbatim.
+ *
+ * Always use this rather than `matter.stringify(body, data)`: given a string,
+ * gray-matter first parses it, so a body that starts with `---` (a horizontal
+ * rule, or the user's own frontmatter block) is merged into the header and
+ * disappears from the file. The object form skips that parse.
+ */
+export function stringifyNoteFile(body: string, frontmatter: Record<string, unknown>): string {
+  return matter.stringify({ content: body }, frontmatter);
+}
+
+/**
+ * Split a file Cairn didn't write into frontmatter and body.
+ *
+ * gray-matter treats any leading `---` as frontmatter, including a markdown
+ * horizontal rule. Unless the block really holds keys (or is blank), the whole
+ * file is body.
+ */
+export function parseExternalMarkdown(raw: string): { data: Record<string, unknown>; content: string } {
+  const { data, content } = matter(raw);
+  if (Object.prototype.toString.call(data) === "[object Object]") {
+    const removed = raw.slice(0, raw.length - content.length);
+    if (Object.keys(data).length > 0 || /^[-\s]*$/.test(removed)) return { data, content };
+  }
+  return { data: {}, content: raw };
+}
+
 // ── Path helpers ──────────────────────────────
 
 export function notesDir(workspacePath: string): string {
@@ -313,7 +341,7 @@ export function writeNoteFile(workspacePath: string, note: NoteFileData): void {
   // Merge: non-Cairn keys first, then Cairn keys on top (Cairn always wins).
   const frontmatter: Record<string, unknown> = { ...existingExtra, ...cairnFields };
 
-  const serialized = matter.stringify(note.content ?? "", frontmatter);
+  const serialized = stringifyNoteFile(note.content ?? "", frontmatter);
 
   // Same-location rewrite (the common case: content/metadata edit, or a
   // link/tag/pin change that doesn't move the file) → write IN PLACE.

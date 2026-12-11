@@ -16,8 +16,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "fs";
 import path from "path";
 import os from "os";
+import matter from "gray-matter";
 import { toSlug } from "./text-utils";
-import { renameProjectNotesDir, writeNoteFile, deleteProjectNotesDir, deleteNoteFile, hardDeleteNoteFile, setPathRemover, type NoteFileData, type PathRemover } from "./notes-io";
+import { renameProjectNotesDir, writeNoteFile, deleteProjectNotesDir, deleteNoteFile, hardDeleteNoteFile, setPathRemover, parseNoteFile, type NoteFileData, type PathRemover } from "./notes-io";
 
 let tmpDir: string;
 
@@ -43,6 +44,42 @@ beforeEach(() => {
 
 afterEach(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+describe("writeNoteFile with a body that starts with ---", () => {
+  const BODIES = {
+    "a user frontmatter block": "---\ntitle: custom\ntags: [a]\n---\nBody\n",
+    "a horizontal rule": "---\n\nIntro after a rule\n\n---\n\nMore\n",
+    "an unclosed rule": "---\nOnly text\n",
+    "invalid YAML between rules": "---\n: : [oops\n---\nBody\n",
+  };
+  const fp = () => path.join(tmpDir, "My Project", "My Note.md");
+
+  for (const [name, content] of Object.entries(BODIES)) {
+    it(`keeps ${name} verbatim, on create and on rewrite`, () => {
+      for (let i = 0; i < 2; i++) {
+        writeNoteFile(tmpDir, { ...BASE, content });
+        expect(parseNoteFile(fp())!.content).toBe(content);
+        const { data } = matter(fs.readFileSync(fp(), "utf-8"));
+        expect(data.title).toBe("My Note");
+        expect(Object.keys(data)).not.toContain("tags");
+        expect(Object.keys(data)).not.toContain("0");
+      }
+    });
+  }
+
+  it("still preserves non-Cairn frontmatter already in the file", () => {
+    writeNoteFile(tmpDir, BASE);
+    const withExtra = fs.readFileSync(fp(), "utf-8").replace("---\n", "---\naliases:\n  - mine\n");
+    fs.writeFileSync(fp(), withExtra);
+
+    const content = BODIES["a user frontmatter block"];
+    writeNoteFile(tmpDir, { ...BASE, content });
+
+    const parsed = matter(fs.readFileSync(fp(), "utf-8"));
+    expect(parsed.data.aliases).toEqual(["mine"]);
+    expect(parsed.content).toBe(content);
+  });
 });
 
 describe("writeNoteFile write strategy", () => {

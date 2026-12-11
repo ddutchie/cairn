@@ -8,7 +8,7 @@ import { makeDb, seedProject, seedWorkspace } from "./test-support/db";
 import { createNote } from "./db/notes-queries";
 import { addAttendee, createPerson, listAttendees } from "./db/people-queries";
 import { findNoteFilePath, writeNoteFile } from "./host-shared/notes-io";
-import { FrontmatterRetryQueue, backfillMeetingCapture, capturePeopleFromFile, meetingNotesForSync, refreshMeetingFrontmatter } from "./people-files";
+import { writeMeetingFrontmatter, FrontmatterRetryQueue, backfillMeetingCapture, capturePeopleFromFile, meetingNotesForSync, refreshMeetingFrontmatter } from "./people-files";
 
 let db: Database.Database;
 let ws: string;
@@ -90,6 +90,15 @@ describe("refreshMeetingFrontmatter", () => {
     const before = fs.readFileSync(file, "utf-8");
     expect(refreshMeetingFrontmatter(db, ws, ["n1"]).written).toEqual([]);
     expect(fs.readFileSync(file, "utf-8")).toBe(before);
+  });
+});
+
+describe("writeMeetingFrontmatter", () => {
+  it("keeps a body that starts with a horizontal rule", () => {
+    const body = "---\n\nIntro after a rule\n\n---\n\nMore\n";
+    const file = noteWithFile("n1", {}, body);
+    expect(writeMeetingFrontmatter(file, { meetingId: "m1", attendees: ["Ana"], date: "2026-11-10", unreferenced: [] })).toBe(true);
+    expect(matter(fs.readFileSync(file, "utf-8")).content).toBe(body);
   });
 });
 
