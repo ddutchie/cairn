@@ -20,8 +20,8 @@ Mirrors `mobile/src/chat/ai-consent.ts`: the first request to a new cloud host a
 
 ## Known gaps
 
-- Coding sessions with file and shell tools can still read a note's `.md` file directly.
-- Commit and PR descriptions send git diffs, which can include note files.
-- Text sent before a note was marked stays in earlier sessions and their summaries.
+- Coding sessions: `read`, `glob` and `grep` skip a no-ai note's file (judged by its frontmatter: a `tags:` name, or a Cairn `id:`/`tagIds:` matched against the database), and `bash` refuses a command that names one. A shell can still reach a file in ways the command line doesn't show (a glob like `cat *.md`, a variable, a script, the terminal tool), so the shell check is best effort.
+- Commit and PR descriptions: the diff sent to the model has each no-ai note's changes replaced by one line, judged by the frontmatter the diff shows and by the file in the repository.
+- Text sent before a note was marked stays in earlier sessions and their summaries. The toolbar button and Settings → AI → Privacy say the mark applies from now on.
 - The MCP server can't know an external agent's provider, so it only scrubs no-ai notes from its output.
 - Marking a whole folder as never-send is a possible follow-up.

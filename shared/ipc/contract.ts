@@ -677,11 +677,12 @@ export interface IpcContract {
     result: PrdResult;
   };
   "ai:generateCommitMessage": {
-    args: [req: { diff: string; config: AiRequestConfig }];
+    /** `cwd` is the repository, so changes to notes tagged no-ai can be left out. */
+    args: [req: { diff: string; config: AiRequestConfig; cwd?: string }];
     result: { subject: string; body: string };
   };
   "ai:generatePrDescription": {
-    args: [req: { diff: string; config: AiRequestConfig; template?: string }];
+    args: [req: { diff: string; config: AiRequestConfig; template?: string; cwd?: string }];
     result: { title: string; description: string };
   };
   "ai:explainArchitecture": {
