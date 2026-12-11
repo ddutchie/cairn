@@ -60,15 +60,15 @@ describe("trimPassage", () => {
 
 describe("noteCitation", () => {
   it("links the note by id, with the heading as the fragment", () => {
-    expect(noteCitation("n-1", "Plan", "Pricing")).toBe("[Plan › Pricing](cairn://note/n-1#Pricing)");
-    expect(noteCitation("n-1", "Plan")).toBe("[Plan](cairn://note/n-1)");
+    expect(noteCitation("n-1", "Plan", "Pricing")).toBe("[Plan › Pricing](cairn://note/n-1#Pricing \"source\")");
+    expect(noteCitation("n-1", "Plan")).toBe("[Plan](cairn://note/n-1 \"source\")");
   });
 
   it("keeps brackets and parentheses from breaking the markdown link", () => {
     const cite = noteCitation("n-2", "Roadmap [WIP]", "Q3 (draft)");
-    expect(cite).toBe("[Roadmap \\[WIP\\] › Q3 (draft)](cairn://note/n-2#Q3%20%28draft%29)");
+    expect(cite).toBe("[Roadmap \\[WIP\\] › Q3 (draft)](cairn://note/n-2#Q3%20%28draft%29 \"source\")");
     // The target decodes back to the heading.
-    const href = cite.slice(cite.indexOf("](") + 2, -1);
+    const href = cite.slice(cite.indexOf("](") + 2, cite.lastIndexOf(" \""));
     expect(decodeURIComponent(href.split("#")[1])).toBe("Q3 (draft)");
   });
 
@@ -86,7 +86,7 @@ describe("citedPassage", () => {
     expect(citedPassage("n-1", "Plan", NOTE, { query: "dollars" })).toEqual({
       passage: "We settled on 12 dollars a month after the March review.",
       heading: "Pricing",
-      cite: "[Plan › Pricing](cairn://note/n-1#Pricing)",
+      cite: "[Plan › Pricing](cairn://note/n-1#Pricing \"source\")",
     });
   });
 });

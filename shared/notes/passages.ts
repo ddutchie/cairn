@@ -14,6 +14,7 @@
  */
 import { splitIntoSections, type NoteSection } from "./sections";
 import { queryTerms } from "./text";
+import { CITE_LINK_TITLE } from "./citations";
 
 /** Longest passage returned for one hit, in characters. */
 export const PASSAGE_MAX_CHARS = 400;
@@ -113,14 +114,15 @@ function escapeLinkText(s: string): string {
 
 /**
  * A citation for a note (and optionally one of its headings), keyed by the
- * note's ID: `[Title › Heading](cairn://note/<id>#Heading)`. Chat renders it as
- * a link that opens the note at that heading, and it keeps working after the
- * note is renamed.
+ * note's ID: `[Title › Heading](cairn://note/<id>#Heading "source")`. The
+ * "source" link title marks it as a citation, so chat shows it as a numbered
+ * chip that opens the note at that heading; it keeps working after the note is
+ * renamed.
  */
 export function noteCitation(noteId: string, title: string, heading?: string): string {
   const label = heading ? `${title} › ${heading}` : title;
   const href = `cairn://note/${encodeLinkPart(noteId)}${heading ? `#${encodeLinkPart(heading)}` : ""}`;
-  return `[${escapeLinkText(label || "Untitled")}](${href})`;
+  return `[${escapeLinkText(label || "Untitled")}](${href} "${CITE_LINK_TITLE}")`;
 }
 
 /** The fields a search hit gains: the passage, its heading, and its citation. */
