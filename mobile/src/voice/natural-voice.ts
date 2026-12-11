@@ -165,14 +165,15 @@ async function ensureLoaded(): Promise<void> {
     if (gen !== generation) throw new Error(UNLOADED);
     g2p = new EnglishG2P(lexicon);
     await KokoroTts!.load(pathOf(new File(dir, KOKORO_MODEL_FILE)));
-    // Ended while the model loaded: let it go again.
-    if (gen !== generation) {
-      KokoroTts!.unload();
-      throw new Error(UNLOADED);
-    }
+    // Ended while the model loaded. The unload End asked for runs after this load on the module's
+    // queue, so there's nothing to free here, and a newer session's model must be left alone.
+    if (gen !== generation) throw new Error(UNLOADED);
   })().catch((e: unknown) => {
-    loading = null;
-    g2p = null;
+    // A stale load's failure mustn't clear what a newer one has set up.
+    if (gen === generation) {
+      loading = null;
+      g2p = null;
+    }
     throw e;
   });
   await loading;
@@ -192,11 +193,16 @@ async function voiceData(id: string): Promise<Float32Array> {
 /** Synthesis runs one sentence at a time. */
 let queue: Promise<unknown> = Promise.resolve();
 
-/** Speak `text` with Kokoro: mono float32 PCM at 24 kHz. */
-export function synthesizeNatural(text: string, voiceId: string, speed: number): Promise<Float32Array> {
+/**
+ * Speak `text` with Kokoro: mono float32 PCM at 24 kHz. A sentence nobody will
+ * hear (`unwanted`, once the reply is interrupted) is skipped, so the next
+ * reply doesn't wait behind it.
+ */
+export function synthesizeNatural(text: string, voiceId: string, speed: number, unwanted?: () => boolean): Promise<Float32Array> {
   const gen = generation;
   const job = queue.then(async () => {
     if (gen !== generation) throw new Error(UNLOADED);
+    if (unwanted?.()) throw new Error("The reply was interrupted.");
     await ensureLoaded();
     const voice = await voiceData(voiceId);
     const parts: Float32Array[] = [];

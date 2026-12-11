@@ -294,6 +294,8 @@ export async function runAgent(
           onEvent?.({ type: "retry", attempt, maxAttempts: RETRY.maxRetries, delayMs, text: detail });
           await abortableSleep(delayMs, signal);
           if (!signal?.aborted) continue;
+          onEvent?.({ type: "error", text: STOPPED_TEXT });
+          return STOPPED_TEXT;
         }
         // AppleLLMError already carries a user-friendly message (quota, PCC network,
         // unavailable, etc.) — pass it through verbatim rather than prefixing

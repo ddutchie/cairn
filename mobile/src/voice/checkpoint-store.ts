@@ -40,10 +40,12 @@ export function loadCheckpoint(now = Date.now()): TurnCheckpoint | null {
   }
 }
 
-export function clearCheckpoint(): void {
+/** False when a saved task may still be there (the database refused). */
+export function clearCheckpoint(): boolean {
   try {
     if (getMeta(KEY)) setMeta(KEY, "");
+    return true;
   } catch {
-    /* nothing saved */
+    return false;
   }
 }

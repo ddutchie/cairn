@@ -29,14 +29,17 @@ function makeSetting<T>(key: string, parse: (stored: string | null) => T, store:
     }
     return value;
   };
-  const set = (next: T): void => {
+  /** False when it couldn't be saved; the choice still holds until Cairn restarts. */
+  const set = (next: T): boolean => {
     value = next;
+    let saved = true;
     try {
       setMeta(key, store(next));
     } catch {
-      // the in-memory value still drives this session
+      saved = false;
     }
     listeners.forEach((l) => l());
+    return saved;
   };
   const use = (): T => useSyncExternalStore(subscribe, get, get);
   return { get, set, use };

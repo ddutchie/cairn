@@ -158,6 +158,9 @@ public class VoiceSessionModule: Module {
   }
 
   private func stopAll() {
+    // iOS reports no cancel for utterances still waiting to be spoken, so settle every one here.
+    // Taking them first means a cancel callback that does arrive finds nothing.
+    let spoken = speechDelegate.drain()
     synthesizer.stopSpeaking(at: .immediate)
     pcmLock.lock()
     let cut = pendingPcm
@@ -165,7 +168,7 @@ public class VoiceSessionModule: Module {
     pcmLock.unlock()
     // Stopping the node also fires the scheduled completions; they find nothing pending.
     player?.stop()
-    for id in cut { sendEvent(EVENT_SPEECH_DONE, ["id": id, "finished": false]) }
+    for id in spoken + Array(cut) { sendEvent(EVENT_SPEECH_DONE, ["id": id, "finished": false]) }
   }
 
   // MARK: Session events
@@ -260,6 +263,15 @@ private final class SpeechDelegate: NSObject, AVSpeechSynthesizerDelegate {
     lock.lock()
     ids[ObjectIdentifier(utterance)] = id
     lock.unlock()
+  }
+
+  /// Every id still waiting to be reported, forgotten as it's handed over.
+  func drain() -> [String] {
+    lock.lock()
+    defer { lock.unlock() }
+    let waiting = Array(ids.values)
+    ids.removeAll()
+    return waiting
   }
 
   private func take(_ utterance: AVSpeechUtterance) -> String? {

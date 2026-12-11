@@ -26,6 +26,7 @@ import { useVoiceConversations } from "@/voice/voice-settings";
 import { checkpointFits, makeCheckpoint, resumeConversation, type TurnCheckpoint } from "@/voice/checkpoint";
 import { clearCheckpoint, isCheckpointTurnLive, loadCheckpoint, saveCheckpoint, setCheckpointTurnLive } from "@/voice/checkpoint-store";
 import { ResumeTaskCard, VoiceBar } from "@/components/chat/VoiceBar";
+import { toast } from "@/components/Toast";
 import { skipQuestions, usePendingQuestions } from "@/chat/questions-store";
 import { QuestionCard } from "@/components/chat/QuestionCard";
 import { cancelConfirm, clearSessionAllows, usePendingConfirm } from "@/chat/confirm-store";
@@ -733,8 +734,11 @@ export default function ChatScreen() {
     sendRef.current();
   }, [leftover, busy]);
   const dismissLeftover = useCallback(() => {
+    if (!clearCheckpoint()) {
+      toast.warning("Couldn't dismiss that task. Try again.");
+      return;
+    }
     setLeftover(null);
-    clearCheckpoint();
     voice.clearPaused();
   }, [voice]);
   // A "Paused at step N" left on the lock screen by an earlier launch goes once there is no task to continue.
@@ -1078,8 +1082,9 @@ export default function ChatScreen() {
                 voice.active
                   ? voice.end
                   : () => {
-                      // Voice and dictation share the speech recognizer: dictation stops first.
-                      if (dictation.listening) dictation.cancel();
+                      // Voice and dictation share the speech recognizer: dictation stops first,
+                      // including one still waiting to start. Does nothing when there's none.
+                      dictation.cancel();
                       void voice.start();
                     },
               )()

@@ -26,6 +26,10 @@ import {
 import type { AiSettingsStyles } from "./styles";
 
 
+function warnIfNotSaved(saved: boolean): void {
+  if (!saved) toast.warning("Couldn't save that setting. It will reset when Cairn restarts.");
+}
+
 /**
  * Voice conversation switches for the AI settings hub, iPhone only. Voice is off
  * by default; once it's on, the natural voice can be downloaded and switched on.
@@ -49,7 +53,7 @@ export function VoiceSettings({ styles }: { styles: AiSettingsStyles }) {
   const get = () => {
     haptics.selection();
     void downloadNaturalVoice().then((ok) => {
-      if (ok) setNaturalVoice(true);
+      if (ok) warnIfNotSaved(setNaturalVoice(true));
     });
   };
   if (!voiceConversationsSupported) return null;
@@ -68,7 +72,7 @@ export function VoiceSettings({ styles }: { styles: AiSettingsStyles }) {
           value={on}
           onValueChange={(v) => {
             haptics.selection();
-            setVoiceConversations(v);
+            warnIfNotSaved(setVoiceConversations(v));
           }}
           accessibilityLabel="Voice conversations"
         />
@@ -91,7 +95,7 @@ export function VoiceSettings({ styles }: { styles: AiSettingsStyles }) {
               <Pressable
                 onPress={() => {
                   haptics.selection();
-                  setNaturalVoice(false);
+                  warnIfNotSaved(setNaturalVoice(false));
                   removeNaturalVoice();
                 }}
                 hitSlop={8}
@@ -106,7 +110,7 @@ export function VoiceSettings({ styles }: { styles: AiSettingsStyles }) {
               value={natural}
               onValueChange={(v) => {
                 haptics.selection();
-                setNaturalVoice(v);
+                warnIfNotSaved(setNaturalVoice(v));
               }}
               accessibilityLabel="Natural voice"
             />
@@ -128,7 +132,7 @@ export function VoiceSettings({ styles }: { styles: AiSettingsStyles }) {
                 style={styles.navRowMain}
                 onPress={() => {
                   haptics.selection();
-                  setKokoroVoice(v.id);
+                  warnIfNotSaved(setKokoroVoice(v.id));
                 }}
                 accessibilityRole="radio"
                 accessibilityState={{ checked: v.id === voice }}

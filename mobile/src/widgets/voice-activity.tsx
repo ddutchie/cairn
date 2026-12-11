@@ -9,15 +9,21 @@ export const VOICE_ACTIVITY_MUTE = "voice-mute";
 export const VOICE_ACTIVITY_END = "voice-end";
 export const VOICE_ACTIVITY_NAME = "CairnVoice";
 
+export type VoiceActivityWidgetProps = VoiceActivityProps & {
+  light: { accent: string; danger: string };
+  dark: { accent: string; danger: string };
+  sizes: { status: number; detail: number; compact: number };
+};
+
 /**
  * The voice session on the lock screen and in the Dynamic Island: what Cairn is
  * doing, the current step of the task, and Mute and End. Self-contained (the
  * widget runtime is isolated), so the strings arrive ready-made as props.
  */
-function VoiceActivity(props: VoiceActivityProps, env: LiveActivityEnvironment) {
+function VoiceActivity(props: VoiceActivityWidgetProps, env: LiveActivityEnvironment) {
   "widget";
-  const dark = env.colorScheme === "dark";
-  const accent = dark ? "#8faf6f" : "#5c7a3f";
+  const colors = env.colorScheme === "dark" ? props.dark : props.light;
+  const accent = colors.accent;
   const icon = props.ended ? "pause.circle" : props.muted ? "mic.slash.fill" : "waveform";
   const controls = props.ended ? null : (
     <HStack spacing={8}>
@@ -27,16 +33,16 @@ function VoiceActivity(props: VoiceActivityProps, env: LiveActivityEnvironment) 
         systemImage={props.muted ? "mic.fill" : "mic.slash"}
         modifiers={[buttonStyle("bordered"), controlSize("small"), tint(accent)]}
       />
-      <Button target="voice-end" label="End" systemImage="xmark" modifiers={[buttonStyle("bordered"), controlSize("small"), tint("#d0453a")]} />
+      <Button target="voice-end" label="End" systemImage="xmark" modifiers={[buttonStyle("bordered"), controlSize("small"), tint(colors.danger)]} />
     </HStack>
   );
   const status = (
-    <Text modifiers={[font({ size: 15, weight: "semibold" }), lineLimit(1)]}>
+    <Text modifiers={[font({ size: props.sizes.status, weight: "semibold" }), lineLimit(1)]}>
       {props.status}
     </Text>
   );
   const detail = (
-    <Text modifiers={[font({ size: 13 }), opacity(0.75), lineLimit(2)]}>
+    <Text modifiers={[font({ size: props.sizes.detail }), opacity(0.75), lineLimit(2)]}>
       {props.detail}
     </Text>
   );
@@ -56,7 +62,7 @@ function VoiceActivity(props: VoiceActivityProps, env: LiveActivityEnvironment) 
     ),
     compactLeading: <Image systemName={icon} size={14} color={accent} />,
     compactTrailing: (
-      <Text modifiers={[font({ size: 12, weight: "medium" }), foregroundStyle(accent), lineLimit(1)]}>
+      <Text modifiers={[font({ size: props.sizes.compact, weight: "medium" }), foregroundStyle(accent), lineLimit(1)]}>
         {props.status}
       </Text>
     ),
@@ -72,4 +78,4 @@ function VoiceActivity(props: VoiceActivityProps, env: LiveActivityEnvironment) 
   };
 }
 
-export const voiceActivity = createLiveActivity<VoiceActivityProps>(VOICE_ACTIVITY_NAME, VoiceActivity);
+export const voiceActivity = createLiveActivity<VoiceActivityWidgetProps>(VOICE_ACTIVITY_NAME, VoiceActivity);

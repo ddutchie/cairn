@@ -34,10 +34,12 @@ import { StatusLineThrottle } from "@cairn/shared/voice/status-lines";
 import type { AgentEvent } from "@/chat/agent";
 import type { PendingConfirm } from "@/chat/confirm-store";
 import { humanizeToolCall, type HumanizeLookup } from "@/chat/humanize-tool";
+import { toast } from "@/components/Toast";
 import { getCard, getNote, getProject } from "@/db/queries";
 import { deviceLocale, notifyDenied, speechNative, wantOnDevice } from "@/dictation/useDictation";
 import { dictationVocabulary } from "@/dictation/vocabulary";
-import { VOICE_ACTIVITY_END, VOICE_ACTIVITY_MUTE, voiceActivity } from "@/widgets/voice-activity";
+import { VOICE_ACTIVITY_END, VOICE_ACTIVITY_MUTE, voiceActivity, type VoiceActivityWidgetProps } from "@/widgets/voice-activity";
+import { withActivityLook } from "@/widgets/voice-activity-look";
 
 import { activityProps, type ActivityPause, type VoiceActivityProps } from "./activity-content";
 import { confirmCallId, spokenAskFor } from "./asks";
@@ -133,7 +135,10 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
   /** Headphones went away mid-reply: say nothing more from the loudspeaker until the user talks or they're back. */
   const holdOutput = useRef(false);
   const voiceTurn = useRef(false);
-  const activity = useRef<LiveActivity<VoiceActivityProps> | null>(null);
+  /** A session start is waiting on permissions: a second tap must not start another. */
+  const startingSession = useRef(false);
+  const unmounted = useRef(false);
+  const activity = useRef<LiveActivity<VoiceActivityWidgetProps> | null>(null);
   const releaseTime = useRef<(() => void) | null>(null);
   const endTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const speech = useRef(new SpeechStream({ nameForId }));
@@ -146,7 +151,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
   const say = useCallback((text: string, gen: number): Promise<boolean> => {
     if (holdOutput.current) return Promise.resolve(false);
     if (getNaturalVoice() && isNaturalVoiceInstalled()) {
-      const pcm = synthesizeNatural(text, getKokoroVoice(), SPEECH_RATE).catch(() => null);
+      const pcm = synthesizeNatural(text, getKokoroVoice(), SPEECH_RATE, () => gen !== playGen.current).catch(() => null);
       const prev = playChain.current;
       const played = (async () => {
         await prev;
@@ -179,9 +184,11 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
           const gen = playGen.current;
           speaking.current.push(effect.text);
           void say(effect.text, gen).finally(() => {
+            // A cut-off piece was already cleared, and the same words may be playing again.
+            if (gen !== playGen.current) return;
             const i = speaking.current.indexOf(effect.text);
             if (i >= 0) speaking.current.splice(i, 1);
-            if (gen === playGen.current) dispatchRef.current({ type: "sentence-done" });
+            dispatchRef.current({ type: "sentence-done" });
           });
           break;
         }
@@ -362,7 +369,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
   useEffect(() => {
     propsRef.current = props;
     if (!activity.current) return;
-    void activity.current.update(props).catch(() => {});
+    void activity.current.update(withActivityLook(props)).catch(() => {});
   }, [props]);
 
   const endActivity = useCallback((final: VoiceActivityProps) => {
@@ -370,12 +377,12 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     activity.current = null;
     if (!current) return;
     // A paused task stays on the lock screen as the reminder to open Cairn; otherwise it goes at once.
-    void current.end(final.ended && turnRunningRef.current ? "default" : "immediate", final).catch(() => {});
+    void current.end(final.ended && turnRunningRef.current ? "default" : "immediate", withActivityLook(final)).catch(() => {});
   }, []);
 
   /** End every voice Live Activity except the live one, including a paused one left by an earlier launch. */
   const endOtherActivities = useCallback(() => {
-    let others: LiveActivity<VoiceActivityProps>[] = [];
+    let others: LiveActivity<VoiceActivityWidgetProps>[] = [];
     try {
       others = voiceActivity.getInstances();
     } catch {
@@ -386,6 +393,28 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
       void a.end("immediate").catch(() => {});
     }
   }, []);
+
+  // ── The confirmation card ───────────────────────────────────────────────────
+
+  const askedCard = useRef<number | null>(null);
+  const confirmRef = useRef(pendingConfirm);
+  /** Tell the machine about the open card, so a spoken no reaches it. */
+  const askCard = useCallback(() => {
+    const card = confirmRef.current;
+    if (!card || !active.current) return;
+    const { ask, action, prompt } = spokenAskFor(card);
+    dispatchRef.current({ type: "approval-asked", ask, action, prompt });
+  }, []);
+  useEffect(() => {
+    confirmRef.current = pendingConfirm;
+    if (pendingConfirm && askedCard.current !== pendingConfirm.id) {
+      askedCard.current = pendingConfirm.id;
+      askCard();
+    } else if (!pendingConfirm && askedCard.current !== null) {
+      dispatchRef.current({ type: "approval-resolved", callId: confirmCallId(askedCard.current) });
+      askedCard.current = null;
+    }
+  }, [pendingConfirm, askCard]);
 
   // ── Session ─────────────────────────────────────────────────────────────────
 
@@ -452,15 +481,23 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
   }, [endActivity, shutDown]);
 
   const start = useCallback(async () => {
-    if (active.current) return;
+    if (active.current || startingSession.current) return;
     setError(null);
+    // The voice bar isn't up yet, so a failure to start has to say so itself.
+    const fail = (message: string) => {
+      setError(message);
+      toast.warning(message);
+    };
     if (!VoiceSession || !speechNative) {
-      setError("Voice conversations need a newer build of Cairn.");
+      fail("Voice conversations need a newer build of Cairn.");
       return;
     }
+    startingSession.current = true;
     try {
       let perm = await speechNative.getPermissionsAsync();
       if (!perm.granted) perm = await speechNative.requestPermissionsAsync();
+      // The chat closed while iOS was asking.
+      if (unmounted.current) return;
       if (!perm.granted) {
         notifyDenied();
         setError("Allow microphone and speech recognition to talk to Cairn.");
@@ -468,8 +505,10 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
       }
       VoiceSession.activate();
     } catch {
-      setError("The microphone is busy. Finish the call or recording, then try again.");
+      fail("The microphone is busy. Finish the call or recording, then try again.");
       return;
+    } finally {
+      startingSession.current = false;
     }
     clearEndTimer();
     releaseBackgroundTime();
@@ -489,9 +528,10 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     tracker.current = new UtteranceTracker();
     retry.current.reset();
     dispatchRef.current({ type: "start", mode: "hands-free", turnRunning: turnRunningRef.current });
+    askCard();
     try {
       activity.current = voiceActivity.start(
-        activityProps({ phase: "listening", muted: false, turnRunning: turnRunningRef.current, steps: stepsRef.current, stepLine: null }),
+        withActivityLook(activityProps({ phase: "listening", muted: false, turnRunning: turnRunningRef.current, steps: stepsRef.current, stepLine: null })),
         "cairn://chat",
       );
     } catch {
@@ -499,7 +539,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
       activity.current = null;
     }
     await startRecognizer();
-  }, [endOtherActivities, startRecognizer]);
+  }, [askCard, endOtherActivities, startRecognizer]);
 
   const toggleMute = useCallback(() => {
     if (!active.current) return;
@@ -546,6 +586,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
         if (native.reactivate()) {
           pausedRef.current = null;
           setPaused(null);
+          askCard();
           void startRecognizer();
         }
       }),
@@ -574,7 +615,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
       }),
     ];
     return () => subs.forEach((s) => s.remove());
-  }, [end, restartRecognizer, startRecognizer]);
+  }, [askCard, end, restartRecognizer, startRecognizer]);
 
   // Opening Cairn after a call: take the audio back.
   useEffect(() => {
@@ -583,38 +624,24 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
       if (VoiceSession.reactivate()) {
         pausedRef.current = null;
         setPaused(null);
+        askCard();
         void startRecognizer();
       }
     });
     return () => sub.remove();
-  }, [startRecognizer]);
+  }, [askCard, startRecognizer]);
 
   // Leaving the chat screen ends the session.
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    unmounted.current = false;
+    return () => {
+      unmounted.current = true;
       clearEndTimer();
       releaseBackgroundTime();
       if (active.current) shutDown();
       endActivity(propsRef.current);
-    },
-    [endActivity, shutDown],
-  );
-
-  // ── The confirmation card ───────────────────────────────────────────────────
-
-  const askedCard = useRef<number | null>(null);
-  useEffect(() => {
-    if (pendingConfirm && askedCard.current !== pendingConfirm.id) {
-      askedCard.current = pendingConfirm.id;
-      if (active.current) {
-        const { ask, action, prompt } = spokenAskFor(pendingConfirm);
-        dispatchRef.current({ type: "approval-asked", ask, action, prompt });
-      }
-    } else if (!pendingConfirm && askedCard.current !== null) {
-      dispatchRef.current({ type: "approval-resolved", callId: confirmCallId(askedCard.current) });
-      askedCard.current = null;
-    }
-  }, [pendingConfirm]);
+    };
+  }, [endActivity, shutDown]);
 
   // ── The running turn ────────────────────────────────────────────────────────
 

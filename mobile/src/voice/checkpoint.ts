@@ -70,6 +70,22 @@ export function makeCheckpoint(
   };
 }
 
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
+
+/** A saved step: an assistant message whose parts can go back to the model. */
+function isStepMessage(m: unknown): boolean {
+  return (
+    isRecord(m) &&
+    typeof m.id === "string" &&
+    m.role === "assistant" &&
+    Array.isArray(m.parts) &&
+    m.parts.every((p) => isRecord(p) && typeof p.type === "string")
+  );
+}
+
+/** A tool trail entry the chat can draw. */
+const isToolEntry = (t: unknown): boolean => isRecord(t) && typeof t.tool === "string" && typeof t.ok === "boolean";
+
 /** The saved checkpoint, or null when there is none, it's unreadable or it's too old. */
 export function parseCheckpoint(raw: string | null | undefined, now: number): TurnCheckpoint | null {
   if (!raw) return null;
@@ -78,9 +94,8 @@ export function parseCheckpoint(raw: string | null | undefined, now: number): Tu
     if (cp.v !== 2 || typeof cp.savedAt !== "number" || !Array.isArray(cp.tail) || !Array.isArray(cp.tools)) return null;
     if (typeof cp.ask !== "string" || !cp.ask.trim()) return null;
     if (now - cp.savedAt > CHECKPOINT_MAX_AGE_MS || cp.savedAt > now + 60_000) return null;
-    const last = cp.tail[cp.tail.length - 1];
     // Only a turn that ends on a step's results can be carried on.
-    if (!last || last.role !== "assistant" || cp.tail.some((m) => m.role !== "assistant")) return null;
+    if (cp.tail.length === 0 || !cp.tail.every(isStepMessage) || !cp.tools.every(isToolEntry)) return null;
     return {
       v: 2,
       savedAt: cp.savedAt,

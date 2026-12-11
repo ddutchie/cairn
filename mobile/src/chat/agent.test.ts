@@ -87,7 +87,7 @@ describe("runAgent retries", () => {
     await vi.advanceTimersByTimeAsync(0);
     ac.abort();
     await vi.runAllTimersAsync();
-    await promise;
+    expect(await promise).toBe("Stopped.");
     expect(h.calls).toBe(1);
   });
 });

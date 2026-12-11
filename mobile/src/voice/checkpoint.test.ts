@@ -53,6 +53,17 @@ const make = (savedAt = 1000) =>
     tools: [{ tool: "search", ok: true, id: "c1", running: true }],
   });
 
+describe("parseCheckpoint entries", () => {
+  it("rejects a record whose steps or tool trail can't be used", () => {
+    const broken = [
+      { ...make(), tail: [{ role: "assistant" }] },
+      { ...make(), tail: [{ id: "a", role: "assistant", parts: [null] }] },
+      { ...make(), tools: [null] },
+    ];
+    for (const cp of broken) expect(parseCheckpoint(JSON.stringify(cp), 1000)).toBeNull();
+  });
+});
+
 describe("makeCheckpoint", () => {
   it("saves only this turn's steps after the request", () => {
     const cp = make();
