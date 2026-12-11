@@ -77,6 +77,11 @@ export default defineConfig({
           exclude: ["src/**/*.component.test.tsx"],
           env: {
             BETTER_SQLITE3_BINDING: path.resolve(__dirname, "vitest-native/better_sqlite3.node"),
+            // Outside Electron, loading "electron" only yields the binary's path, but
+            // downloads the binary first if it is missing: parallel workers then race
+            // to unpack it ("File exists (os error 17)"). With this set it returns the
+            // path and never downloads. No test runs the binary.
+            ELECTRON_OVERRIDE_DIST_PATH: path.resolve(__dirname, "node_modules/electron/dist"),
           },
         },
       },
