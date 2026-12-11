@@ -38,6 +38,7 @@ export const SETTINGS_NAV: { group: string; items: SettingsNavItem[] }[] = [
       { id: "agents", label: "Coding agent", description: "Cairn's coding agent, plus external coding CLIs." },
       { id: "writing-style", label: "Writing style", description: "Teach Cairn how you write." },
       { id: "embeddings", label: "Embeddings", description: "Search your notes and tasks by meaning, on this machine." },
+      { id: "voice", label: "Voice", description: "Talk to Cairn and hear replies, on this machine." },
     ],
   },
   {
@@ -107,6 +108,10 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
   { page: "agents", label: "Coding prompt and tools", keywords: "system prompt preview" },
   { page: "writing-style", label: "Your writing style", keywords: "voice persona" },
   { page: "embeddings", label: "Enable embeddings", keywords: "semantic search vectors" },
+  { page: "voice", label: "Enable voice mode", keywords: "speech talk microphone speak listen" },
+  { page: "voice", label: "Natural voice", keywords: "kokoro tts read aloud" },
+  { page: "voice", label: "Voice downloads", keywords: "moonshine kokoro listening speech to text transcribe models" },
+  { page: "voice", label: "Keep the computer awake", keywords: "sleep caffeinate" },
   { page: "tools", label: "MCP servers", keywords: "integrations connectors jira linear github" },
   { page: "tools", label: "Custom HTTP services", keywords: "api webhook" },
   { page: "commands", label: "Your commands", keywords: "slash" },

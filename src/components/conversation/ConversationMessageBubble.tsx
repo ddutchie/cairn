@@ -2,7 +2,7 @@
 
 import React from "react";
 import { ReportIssueControl } from "@/components/conversation/ReportIssueControl";
-import { Check, Copy, FileCode, FileText, Link2, FolderOpen, Info, Kanban, RotateCcw, Search } from "lucide-react";
+import { Check, Copy, FileCode, FileText, Link2, FolderOpen, Info, Kanban, RotateCcw, Search, Square, Volume2 } from "lucide-react";
 import { useCopyToClipboard } from "@/hooks/useCopyToClipboard";
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
@@ -23,6 +23,8 @@ import type { ConnectorMeta } from "@/components/shared/ConnectorToolCard";
 import { IconButton } from "@/components/ui/icon-button";
 import { useCairnStore } from "@/store";
 import { pointsToAISettings } from "../../../shared/agent/turn-end-reason";
+import { useVoiceSettings } from "@/lib/voice/settings";
+import { readAloud, stopReadingAloud, useReadingAloud } from "@/lib/voice/read-aloud";
 
 interface ConversationMessageBubbleProps {
   message: ConversationMessage;
@@ -193,6 +195,7 @@ const ConversationMessageBubbleBody = React.memo(function ConversationMessageBub
                 <IconButton label="Copy" tooltip={copied ? "Copied" : "Copy"} tooltipSide="top" onClick={() => copy(message.content)} className={iconBtn}>
                   {copied ? <Check size={10} className="text-[var(--success)]" /> : <Copy size={10} />}
                 </IconButton>
+                {!isUser && !message.isStreaming && <ReadAloudButton messageId={message.id} content={message.content} className={iconBtn} />}
                 {!isUser && !message.isStreaming && <ReportIssueControl message={message} />}
                 {statsSegments.length > 0 && (
                   <IconButton
@@ -264,3 +267,20 @@ export const ConversationMessageBubble = React.memo(function ConversationMessage
     ? <LiveConversationMessageBubble {...props} />
     : <ConversationMessageBubbleBody {...props} />;
 }, (previous, next) => previous.message === next.message && previous.sessionId === next.sessionId && previous.onRetry === next.onRetry && previous.connectors === next.connectors);
+
+/** Reads a reply aloud with the voice from Settings → Voice; shown once voice is turned on. */
+function ReadAloudButton({ messageId, content, className }: { messageId: string; content: string; className: string }) {
+  const { enabled } = useVoiceSettings();
+  const reading = useReadingAloud(messageId);
+  if (!enabled) return null;
+  return (
+    <IconButton
+      label={reading ? "Stop reading" : "Read aloud"}
+      tooltipSide="top"
+      onClick={() => (reading ? stopReadingAloud() : readAloud(messageId, content))}
+      className={className}
+    >
+      {reading ? <Square size={10} /> : <Volume2 size={10} />}
+    </IconButton>
+  );
+}

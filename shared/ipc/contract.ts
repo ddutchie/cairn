@@ -29,6 +29,14 @@ import type { TodayBrief, TodayHistoryEntry, TodayMarks, TodaySettings, TodaySta
 import type { TodayRoute } from "../today/route";
 import type { ChatPopoutPayload } from "../agent/chat-popout";
 import type { CaptureProposal } from "../capture/types";
+import type {
+  VoiceDownloadProgress,
+  VoicePackId,
+  VoiceSpeakRequest,
+  VoiceSpeakResult,
+  VoiceStatus,
+  VoiceTranscribeRequest,
+} from "../voice/types";
 import type { WireProtocol } from "../models/model-catalog";
 import type { ProbeProtocol, ProtocolAvailability } from "../chat/protocol-probe";
 import type {
@@ -885,6 +893,20 @@ export interface IpcContract {
   "arcade:command": { args: [req: { handle: number; json: string }]; result: void };
   "arcade:key": { args: [req: { handle: number; code: string; down: boolean }]; result: void };
   "arcade:destroy": { args: [req: { handle: number }]; result: void };
+
+  // ── Voice mode ───────────────────────────────────────────────────────────
+  "voice:status": { args: []; result: VoiceStatus };
+  /** Starts a download; progress (and the end) arrives on `voice:download-progress`. */
+  "voice:install": { args: [req: { pack: VoicePackId }]; result: { ok: true } };
+  "voice:remove": { args: [req: { pack: VoicePackId }]; result: { ok: true } };
+  /** One sentence of speakable text to 24 kHz mono samples (Kokoro). */
+  "voice:speak": { args: [req: VoiceSpeakRequest]; result: VoiceSpeakResult };
+  /** 16 kHz mono samples to text (Moonshine). */
+  "voice:transcribe": { args: [req: VoiceTranscribeRequest]; result: { text: string } };
+  /** Keep the computer awake while voice mode is on. */
+  "voice:keepAwake": { args: [req: { on: boolean }]; result: { ok: true } };
+  /** Ask the OS for the microphone; false when refused. */
+  "voice:requestMic": { args: []; result: { granted: boolean } };
 }
 
 /** Main → renderer push events (webContents.send / broadcast) and their payloads. */
@@ -962,6 +984,8 @@ export interface IpcEvents {
   "arcade:message": NativeArcadeMessageEvent;
   "arcade:perf": NativeArcadePerfEvent;
   "arcade:error": NativeArcadeErrorEvent;
+  /** Voice pack download progress (`voice:install`). */
+  "voice:download-progress": VoiceDownloadProgress;
 }
 
 /**
@@ -1392,6 +1416,13 @@ const CHANNELS: ChannelRecord = {
   "arcade:command": "read",
   "arcade:key": "read",
   "arcade:destroy": "read",
+  "voice:status": "read",
+  "voice:install": "read",
+  "voice:remove": "read",
+  "voice:speak": "read",
+  "voice:transcribe": "read",
+  "voice:keepAwake": "read",
+  "voice:requestMic": "read",
 };
 
 export const IPC_CONTRACT_CHANNELS = Object.keys(CHANNELS) as IpcChannel[];

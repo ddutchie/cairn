@@ -16,6 +16,7 @@ export type SettingsSection =
   | "agents"
   | "writing-style"
   | "embeddings"
+  | "voice"
   | "tools"
   | "commands"
   | "mcp"

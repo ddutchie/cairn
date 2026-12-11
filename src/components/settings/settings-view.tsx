@@ -18,6 +18,7 @@ import { AgentSettings } from "./AgentSettings";
 import { McpSettingsTab } from "./MCPSettings";
 import { SyncSettings } from "./SyncSettings";
 import { EmbeddingsSettings } from "./EmbeddingsSettings";
+import { VoiceSettings } from "./VoiceSettings";
 import { ToolsSettings } from "./ToolsSettings";
 import { CommandsSettings } from "./CommandsSettings";
 import { UserStyleSettings } from "./UserStyleSettings";
@@ -193,6 +194,7 @@ export function SettingsView() {
           {page === "agents" && <AgentSettings />}
           {page === "writing-style" && <UserStyleSettings />}
           {page === "embeddings" && <EmbeddingsSettings />}
+          {page === "voice" && <VoiceSettings />}
           {page === "tools" && <ToolsSettings />}
           {page === "commands" && <CommandsSettings />}
           {page === "mcp" && <McpSettingsTab />}
