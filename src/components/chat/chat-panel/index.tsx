@@ -787,6 +787,8 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
   }, [handleSend]);
 
   const autoSendTextRef = useRef<string | null>(null);
+  /** The voice pill is standing in for the text box. */
+  const [voicePill, setVoicePill] = useState(false);
 
   // Pre-fill input when opened via cairn:open-chat event
   useEffect(() => {
@@ -897,12 +899,13 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
           transcriptFooter={ChatTranscriptPadding}
           composerBefore={(
             <div className={cn("flex-shrink-0 border-t border-[var(--border)] bg-[var(--surface)]", isView(activeView, "chat") && "max-w-3xl mx-auto w-full")}>
-              {!popoutMode && <VoiceBar sessionId={threadId ? chatSessionId(threadId) : null} onSend={handleVoiceSend} />}
+              {!popoutMode && <VoiceBar sessionId={threadId ? chatSessionId(threadId) : null} onSend={handleVoiceSend} onPillChange={setVoicePill} />}
               {isLoading && <ConversationWorkingStatus label="Cairn is working — you can queue messages below" />}
               <ConversationQueueDock items={queued as ConversationQueuedItem[]} expanded={queueExpanded} onToggle={() => setQueueExpanded((v) => !v)} onRemove={removeQueued} onSendNow={handleSendQueuedNow} busy={isLoading} noun="message" />
             </div>
           )}
           composerRef={inputRef}
+          hideComposer={voicePill}
           placeholder={isView(activeView, "graph") ? "Ask about your knowledge graph…" : "Ask about your project…"}
           composerProps={{ centered: isView(activeView, "chat"), commands: chatCommands, suggestions: mentionSuggestions, allowImages, allowPdf, providerModelTarget: "ai", variant: isView(activeView, "chat") ? "overview" : "default", showSparkles: isView(activeView, "chat"), statusText: isLoading ? "Working… click ◼ to stop" : "Shift+Enter for new line · Enter to send", queueWhileBusy: isLoading, queuedCount: queued.length }}
         />

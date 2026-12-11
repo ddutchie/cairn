@@ -28,6 +28,7 @@ import { VoiceSession, playPcm, speakText } from "@modules/voice-session";
 import { VOICE_PROMPT_CONTEXT } from "@cairn/shared/voice/context";
 import { KOKORO_SAMPLE_RATE } from "@cairn/shared/voice/kokoro";
 import { isStopCommand } from "@cairn/shared/voice/approvals";
+import { loudnessAt, pretendLoudness } from "@cairn/shared/voice/pill";
 import { spokenToolLine } from "@cairn/shared/voice/ids";
 import { SpeechStream } from "@cairn/shared/voice/sentences";
 import { initialVoiceState, stepVoice, type VoiceEffect, type VoiceEvent, type VoicePhase } from "@cairn/shared/voice/session-machine";
@@ -72,6 +73,10 @@ export interface VoiceSessionApi {
   start: () => Promise<void>;
   end: () => void;
   toggleMute: () => void;
+  /** Cut Cairn off mid-sentence; the reply carries on in the thread. */
+  interrupt: () => void;
+  /** How loud it is right now (0..1): Cairn's voice while it speaks, the microphone otherwise. */
+  level: () => number;
   /** Whether a turn started while voice was on (the chat checkpoints those). */
   isVoiceTurn: () => boolean;
   /** The chat calls these as its turn runs. */
@@ -147,6 +152,9 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
   /** Settles once the sentence before has been heard to the end. */
   const lastPlayed = useRef<Promise<unknown>>(Promise.resolve());
   const echo = useRef(new EchoReference());
+  /** What is playing, for the animation. `samples` is null for the system voice, which can't be measured. */
+  const sounding = useRef<{ samples: Float32Array | null; at: number } | null>(null);
+  const micLevel = useRef(0);
   /** When Cairn last stopped speaking: the recognizer can still be catching up on its voice. */
   const spokeUntil = useRef(0);
   /** The utterance being heard started while the machine wasn't taking speech. */
@@ -172,8 +180,10 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     const silenced = () => holdOutput.current || pausedRef.current === "call";
     if (silenced()) return Promise.resolve(false);
     // Called as this sentence's playback begins, unless it has been cut off since.
-    const started = () => {
-      if (gen === playGen.current) echo.current.started(text);
+    const started = (samples: Float32Array | null = null) => {
+      if (gen !== playGen.current) return;
+      echo.current.started(text);
+      sounding.current = { samples, at: Date.now() };
     };
     const prevPlayed = lastPlayed.current;
     if (getNaturalVoice() && isNaturalVoiceInstalled()) {
@@ -193,7 +203,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
           if (samples) {
             const done = playPcm(samples, KOKORO_SAMPLE_RATE);
             markHanded();
-            void prevPlayed.then(started);
+            void prevPlayed.then(() => started(samples));
             return await done;
           }
           // The system voice doesn't share the player's queue: wait for what's ahead of it,
@@ -210,7 +220,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
       lastPlayed.current = played.catch(() => undefined);
       return played;
     }
-    void prevPlayed.then(started);
+    void prevPlayed.then(() => started());
     const spoken = speakText(text, SPEECH_RATE);
     lastPlayed.current = spoken.catch(() => undefined);
     return spoken;
@@ -243,6 +253,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
         case "stop-playback":
           playGen.current += 1;
           echo.current.clear();
+          sounding.current = null;
           playChain.current = Promise.resolve();
           lastPlayed.current = Promise.resolve();
           VoiceSession?.stopSpeaking();
@@ -314,6 +325,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
         requiresOnDeviceRecognition: onDevice,
         contextualStrings: dictationVocabulary(),
         iosTaskHint: "dictation",
+        volumeChangeEventOptions: { enabled: true, intervalMillis: 100 },
         // Share the voice session's setup rather than replacing it.
         iosCategory: { category: "playAndRecord", categoryOptions: ["defaultToSpeaker", "allowBluetooth"], mode: "voiceChat" },
         iosVoiceProcessingEnabled: true,
@@ -349,6 +361,10 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     if (!speechNative) return;
     const native = speechNative;
     const subs = [
+      // -2 to 10, and anything below 0 is inaudible.
+      native.addListener("volumechange", (ev) => {
+        micLevel.current = active.current && !mutedRef.current ? Math.max(0, Math.min(1, ev.value / 8)) : 0;
+      }),
       native.addListener("result", (ev) => {
         if (!active.current || restarting.current || pausedRef.current) return;
         // Muted or not, a result means the recognizer is working.
@@ -777,6 +793,21 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
 
   const isVoiceTurn = useCallback(() => voiceTurn.current, []);
 
+  const interrupt = useCallback(() => {
+    if (machine.current.phase !== "speaking") return;
+    dispatchRef.current({ type: "interrupt" });
+    // Drop whatever the microphone caught of the sentence just cut off.
+    restartRecognizer();
+  }, [restartRecognizer]);
+
+  const level = useCallback(() => {
+    if (machine.current.phase !== "speaking") return micLevel.current;
+    const s = sounding.current;
+    if (!s) return 0;
+    const now = Date.now();
+    return s.samples ? loudnessAt(s.samples, KOKORO_SAMPLE_RATE, (now - s.at) / 1000) : pretendLoudness(now / 1000);
+  }, []);
+
   return {
     active: phase !== "off",
     display: props,
@@ -787,6 +818,8 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     start,
     end,
     toggleMute,
+    interrupt,
+    level,
     isVoiceTurn,
     turnStarted,
     agentEvent,

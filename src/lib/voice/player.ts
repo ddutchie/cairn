@@ -8,6 +8,7 @@
  * once; items dropped by `stop()` don't.
  */
 import { voiceClient } from "@/lib/ipc/voice";
+import { loudnessAt, pretendLoudness } from "../../../shared/voice/pill";
 import type { VoiceSpeakResult } from "../../../shared/voice/types";
 import type { VoiceSettings } from "./settings";
 
@@ -23,6 +24,8 @@ export class SentencePlayer {
   private queue: Item[] = [];
   private current: { item: Item; source?: AudioBufferSourceNode } | null = null;
   private generation = 0;
+  /** What is coming out of the speaker, for the animation. */
+  private sounding: { audio: VoiceSpeakResult; startedAt: number } | "system" | null = null;
   /** Set when Kokoro failed once this session, so we stop trying it. */
   private kokoroFailed = false;
 
@@ -30,6 +33,14 @@ export class SentencePlayer {
 
   get playing(): boolean {
     return this.current !== null || this.queue.length > 0;
+  }
+
+  /** How loud the voice is right now (0..1). */
+  level(): number {
+    const s = this.sounding;
+    if (!s || !this.current) return 0;
+    if (s === "system") return pretendLoudness(Date.now() / 1000);
+    return this.ctx ? loudnessAt(s.audio.pcm, s.audio.sampleRate, this.ctx.currentTime - s.startedAt) : 0;
   }
 
   enqueue(text: string, onDone: () => void): void {
@@ -52,6 +63,7 @@ export class SentencePlayer {
       /* already stopped */
     }
     this.current = null;
+    this.sounding = null;
     if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
     // Dropped items end quietly: whoever called stop() already knows they won't play.
     for (const item of dropped) item.done = true;
@@ -109,6 +121,7 @@ export class SentencePlayer {
     }
     if (gen !== this.generation) return;
     this.current = null;
+    this.sounding = null;
     this.finish(item);
     void this.next();
   }
@@ -135,6 +148,7 @@ export class SentencePlayer {
             resolve();
             return;
           }
+          this.sounding = { audio, startedAt: ctx.currentTime };
           source.start();
         },
         // No audio device to play on: move on rather than wait for a sentence that never plays.
@@ -154,6 +168,7 @@ export class SentencePlayer {
       u.rate = this.settings().speed;
       u.onend = () => resolve();
       u.onerror = () => resolve();
+      this.sounding = "system";
       window.speechSynthesis.speak(u);
     });
   }

@@ -215,3 +215,25 @@ describe("voice session machine", () => {
     expect(state.phase).toBe("thinking");
   });
 });
+
+describe("tapping to interrupt", () => {
+  it("stops the voice, drops the rest of the reply and keeps the turn running", () => {
+    const { state, effects } = run([
+      { type: "start", mode: "hands-free" },
+      { type: "turn-start" },
+      { type: "reply-sentence", text: "First." },
+      { type: "interrupt" },
+      { type: "reply-sentence", text: "Second." },
+    ]);
+    expect(effects.filter((e) => e.type === "stop-playback")).toHaveLength(1);
+    expect(effects.filter((e) => e.type === "speak")).toHaveLength(1);
+    expect(effects.some((e) => e.type === "abort-turn")).toBe(false);
+    expect(state.phase).toBe("thinking");
+  });
+
+  it("does nothing when Cairn isn't speaking", () => {
+    const { state, effects } = run([{ type: "start", mode: "hands-free" }, { type: "interrupt" }]);
+    expect(effects).toEqual([]);
+    expect(state.phase).toBe("listening");
+  });
+});

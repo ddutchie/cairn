@@ -51,6 +51,8 @@ export interface ConversationPaneProps {
   lastReplyActions?: React.ReactNode;
   composerRef?: React.Ref<HTMLTextAreaElement>;
   composerBefore?: React.ReactNode;
+  /** Hide the text box while something in `composerBefore` stands in for it (voice). */
+  hideComposer?: boolean;
   composerProps?: Partial<Omit<ConversationComposerProps, "value" | "onChange" | "onSubmit" | "onStop" | "isLoading" | "placeholder">>;
   className?: string;
   /**
@@ -66,7 +68,7 @@ export function ConversationPane({
   sessionId, profile, messages, input, onInputChange, onPrompt, onAbort, isLoading,
   historyLoader, onHistoryLoaded, projection, onAnswerQuestions, title, contextLimit,
   usage, actions, connectors, onRetry, centered = false, placeholder, emptyState, transcriptRef,
-  transcriptFooter, lastReplyActions, composerRef, composerBefore, composerProps, className, showSessionStatus = false,
+  transcriptFooter, lastReplyActions, composerRef, composerBefore, hideComposer, composerProps, className, showSessionStatus = false,
 }: ConversationPaneProps) {
   useEffect(() => {
     if (!historyLoader) return;
@@ -127,16 +129,19 @@ export function ConversationPane({
           <ConversationSessionStatus sessionId={sessionId} />
         </div>
       )}
-      <ConversationComposer
-        {...composerProps}
-        ref={composerRef}
-        value={input}
-        onChange={onInputChange}
-        onSubmit={onPrompt}
-        onStop={onAbort}
-        isLoading={isLoading}
-        placeholder={placeholder ?? `Ask the ${profile}…`}
-      />
+      {/* Hidden rather than removed, so a half-written message and its attachments survive. */}
+      <div className={hideComposer ? "hidden" : "contents"}>
+        <ConversationComposer
+          {...composerProps}
+          ref={composerRef}
+          value={input}
+          onChange={onInputChange}
+          onSubmit={onPrompt}
+          onStop={onAbort}
+          isLoading={isLoading}
+          placeholder={placeholder ?? `Ask the ${profile}…`}
+        />
+      </div>
     </div>
   );
 }
