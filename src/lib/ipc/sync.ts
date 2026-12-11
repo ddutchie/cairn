@@ -2,7 +2,7 @@
  * Typed client for desktop sync (`sync:*`). Every failure rejects with the
  * main-process message; off-Electron calls reject with `IpcUnavailableError`.
  */
-import type { ConflictResolution, SyncServiceName, SyncStatus } from "../../../shared/types/sync";
+import type { ConflictResolution, S3SaveRequest, SyncServiceName, SyncStatus } from "../../../shared/types/sync";
 import { domainCall, type ElectronApi } from "./client";
 
 type SyncApi = NonNullable<ElectronApi["sync"]>;
@@ -26,6 +26,12 @@ export const syncClient = {
   /** Opens the browser to sign in; resolves when the user finishes or cancels there. */
   dropboxSignIn: () => sync((s) => s.dropboxSignIn()),
   dropboxSignOut: () => sync((s) => s.dropboxSignOut()),
+  /** This computer's saved S3-compatible bucket (no secret), and whether the open workspace syncs through it. */
+  s3Status: () => sync((s) => s.s3Status()),
+  /** Test a bucket and its keys, and keep them only if that works. */
+  s3Save: (req: S3SaveRequest) => sync((s) => s.s3Save(req)),
+  /** Forget this computer's bucket and keys (nothing in the bucket is touched). */
+  s3Forget: () => sync((s) => s.s3Forget()),
   /** Sync the open workspace through a service (replaces a connected folder). */
   connectService: (service: SyncServiceName) => sync((s) => s.connectService(service)),
   /** Workspaces other devices publish through a service. */

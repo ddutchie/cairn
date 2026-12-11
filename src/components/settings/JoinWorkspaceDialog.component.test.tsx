@@ -5,13 +5,15 @@
 import { describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
-import type { DropboxSyncStatus, SyncFolderWorkspace } from "../../../shared/types/sync";
+import type { DropboxSyncStatus, S3SyncStatus, SyncFolderWorkspace } from "../../../shared/types/sync";
 
 const ipc = vi.hoisted(() => ({
   picks: [] as string[],
   lists: {} as Record<string, Promise<SyncFolderWorkspace[]>>,
   dropbox: { available: true, signedIn: false, email: null, displayName: null, connected: false } as DropboxSyncStatus,
   dropboxList: [] as SyncFolderWorkspace[],
+  s3: null as S3SyncStatus | null,
+  s3List: [] as SyncFolderWorkspace[],
 }));
 
 vi.mock("@/lib/ipc/sync", () => ({
@@ -21,7 +23,8 @@ vi.mock("@/lib/ipc/sync", () => ({
     listFolderWorkspaces: vi.fn((folder: string) => ipc.lists[folder]),
     joinWorkspace: vi.fn(),
     dropboxStatus: vi.fn(async () => ipc.dropbox),
-    listServiceWorkspaces: vi.fn(async () => ipc.dropboxList),
+    s3Status: vi.fn(async () => ipc.s3),
+    listServiceWorkspaces: vi.fn(async (service: string) => (service === "s3" ? ipc.s3List : ipc.dropboxList)),
     joinFromService: vi.fn(),
   },
 }));
@@ -55,6 +58,31 @@ describe("JoinWorkspaceDialog", () => {
     expect(await screen.findByText("From folder")).toBeInTheDocument();
     expect(screen.queryByText("From Dropbox")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Look in Dropbox/ })).toBeInTheDocument();
+  });
+
+  it("opens on the S3 bucket this workspace syncs through, and offers Dropbox beside it", async () => {
+    ipc.dropbox = { available: true, signedIn: true, email: "a@example.com", displayName: "A", connected: false };
+    ipc.dropboxList = [{ workspaceId: "ws-d", name: "From Dropbox", current: false }];
+    ipc.s3 = {
+      available: true,
+      saved: true,
+      provider: "r2",
+      endpoint: "https://acct.r2.cloudflarestorage.com",
+      region: "auto",
+      bucket: "notes",
+      prefix: "cairn",
+      accessKeyHint: "ABCD",
+      connected: true,
+    };
+    ipc.s3List = [{ workspaceId: "ws-s", name: "From the bucket", current: false }];
+    render(<Harness />);
+
+    expect(await screen.findByText("From the bucket")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Look in your S3 bucket/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Look in Dropbox/ }));
+    expect(await screen.findByText("From Dropbox")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Look in your S3 bucket/ })).toBeInTheDocument();
+    ipc.s3 = null;
   });
 
   it("doesn't show the last folder's workspaces after closing during a new lookup", async () => {

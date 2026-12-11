@@ -76,7 +76,7 @@ export interface ConflictCopy {
 export type ConflictResolution = "keepCopy" | "keepOriginal" | "keepMerged";
 
 /** Sync services a workspace can use instead of a folder. */
-export type SyncServiceName = "dropbox";
+export type SyncServiceName = "dropbox" | "s3";
 
 /** `sync:dropboxStatus`: this computer's Dropbox sign-in and whether the open workspace uses it. */
 export interface DropboxSyncStatus {
@@ -94,6 +94,38 @@ export type DropboxSignInResult =
   | { status: "signed-in"; email: string; displayName: string }
   | { status: "cancelled" }
   | { status: "error"; error: string };
+
+/** S3-compatible services the settings form knows how to fill in. */
+export type S3ProviderId = "r2" | "b2" | "supabase" | "aws" | "minio" | "other";
+
+/** `sync:s3Status`: this computer's saved bucket (never the secret key) and whether the open workspace uses it. */
+export interface S3SyncStatus {
+  /** This computer can keep the keys in its system keychain. */
+  available: boolean;
+  saved: boolean;
+  provider: S3ProviderId | null;
+  endpoint: string | null;
+  region: string | null;
+  bucket: string | null;
+  prefix: string | null;
+  /** The access key ID's last four characters, to tell keys apart. */
+  accessKeyHint: string | null;
+  /** The open workspace syncs through this bucket. */
+  connected: boolean;
+}
+
+/** `sync:s3Save`: a bucket and its keys. Tested before anything is kept. */
+export interface S3SaveRequest {
+  provider: S3ProviderId;
+  endpoint: string;
+  region: string;
+  bucket: string;
+  prefix: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+}
+
+export type S3SaveResult = { status: "saved" } | { status: "error"; error: string };
 
 /** `sync:joinWorkspace`: where the workspace is published, and the empty local folder to put it in. */
 export type JoinWorkspaceRequest = (
