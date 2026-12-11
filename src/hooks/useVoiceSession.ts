@@ -14,6 +14,7 @@ import { humanizedText } from "@/lib/humanize-tool";
 import { MicCapture, MIC_RATE } from "@/lib/voice/mic";
 import { SentencePlayer } from "@/lib/voice/player";
 import { getVoiceSettings } from "@/lib/voice/settings";
+import { stopReadingAloud } from "@/lib/voice/read-aloud";
 import { createSessionEventFold } from "../../shared/agent/session-event-fold";
 import { isBenignTurnEnd } from "../../shared/agent/turn-end-reason";
 import type { RiskClass } from "../../shared/agent/risk";
@@ -146,6 +147,7 @@ export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): Vo
 
   // Follow the chat session: reply text, tool steps, approvals and turn ends.
   useEffect(() => {
+    if (sessionRef.current !== sessionId) dispatchRef.current({ type: "session-changed" });
     sessionRef.current = sessionId;
     if (!sessionId) return;
     let speech = new SpeechStream();
@@ -220,6 +222,8 @@ export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): Vo
     const gen = ++generation.current;
     const current = () => gen === generation.current;
     setError(null);
+    // A reply being read aloud would talk over voice mode and be heard as speech.
+    stopReadingAloud();
     const settings = getVoiceSettings();
     let mic: MicCapture | null = null;
     try {
@@ -262,7 +266,14 @@ export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): Vo
         mic.stop();
         return;
       }
-      dispatchRef.current({ type: "start", mode: settings.mode });
+      // Voice may start while this thread's reply is still on its way.
+      const sid = sessionRef.current;
+      const running = sid ? await sessionClient.isRunning(sid).then((r) => r?.running === true, () => false) : false;
+      if (!current()) {
+        mic.stop();
+        return;
+      }
+      dispatchRef.current({ type: "start", mode: settings.mode, turnRunning: running });
     } catch (e) {
       mic?.stop();
       if (micRef.current === mic) micRef.current = null;

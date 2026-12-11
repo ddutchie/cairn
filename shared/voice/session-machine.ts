@@ -62,8 +62,11 @@ export interface VoiceState {
 export const LIMIT_NOTICE = "That's the two minute limit, so I stopped listening there and sent what you said.";
 
 export type VoiceEvent =
-  | { type: "start"; mode: VoiceMode }
+  /** `turnRunning`: the thread already has a reply on its way (asked at start). */
+  | { type: "start"; mode: VoiceMode; turnRunning?: boolean }
   | { type: "stop" }
+  /** The chat moved to another thread: what was known about the last one's turn no longer applies. */
+  | { type: "session-changed" }
   | { type: "speech-start" }
   /** `limit`: the recording reached its longest length and was cut there. */
   | { type: "speech-end"; limit?: boolean }
@@ -131,7 +134,11 @@ export function stepVoice(state: VoiceState, event: VoiceEvent, opts: MachineOpt
   let s = state;
 
   if (event.type === "start") {
-    return { state: { ...initialVoiceState(), mode: event.mode, phase: "listening", turnRunning: state.turnRunning }, effects };
+    const turnRunning = event.turnRunning === true || state.turnRunning;
+    return settle({ ...initialVoiceState(), mode: event.mode, phase: "listening", turnRunning }, effects);
+  }
+  if (event.type === "session-changed") {
+    return { state: { ...state, turnRunning: false, approval: null, answering: null }, effects };
   }
   if (s.phase === "off") {
     // Track the turn even while voice is off, so starting mid-turn knows it.

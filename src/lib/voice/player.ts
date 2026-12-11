@@ -128,14 +128,18 @@ export class SentencePlayer {
         resolve();
         return;
       }
-      void ctx.resume().then(() => {
-        // Stopped while the audio device was waking up: don't start a cancelled sentence.
-        if (gen !== this.generation) {
-          resolve();
-          return;
-        }
-        source.start();
-      });
+      ctx.resume().then(
+        () => {
+          // Stopped while the audio device was waking up: don't start a cancelled sentence.
+          if (gen !== this.generation) {
+            resolve();
+            return;
+          }
+          source.start();
+        },
+        // No audio device to play on: move on rather than wait for a sentence that never plays.
+        () => resolve(),
+      );
     });
   }
 

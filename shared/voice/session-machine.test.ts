@@ -171,4 +171,28 @@ describe("voice session machine", () => {
     expect(effects).toContainEqual({ type: "end-recording", transcribe: true });
     expect(effects.some((e) => e.type === "speak" && e.text === LIMIT_NOTICE)).toBe(true);
   });
+  it("forgets the last thread's running turn when the chat moves to another thread", () => {
+    // A turn was running in the old thread, voice was stopped, the chat switched threads.
+    const { state, effects } = run([
+      { type: "start", mode: "hands-free" },
+      { type: "turn-start" },
+      { type: "stop" },
+      { type: "session-changed" },
+      { type: "start", mode: "hands-free", turnRunning: false },
+      { type: "speech-start" },
+      { type: "speech-end" },
+      { type: "transcript", text: "What's next?" },
+    ]);
+    expect(state.turnRunning).toBe(false);
+    expect(state.phase).toBe("listening");
+    // Sent as a new prompt, not "I'll do that next".
+    expect(effects.filter((e) => e.type === "speak")).toEqual([]);
+    expect(effects.some((e) => e.type === "prompt")).toBe(true);
+  });
+
+  it("knows a reply is on its way when voice starts mid-turn", () => {
+    const { state } = run([{ type: "start", mode: "push-to-talk", turnRunning: true }]);
+    expect(state.turnRunning).toBe(true);
+    expect(state.phase).toBe("thinking");
+  });
 });
