@@ -34,6 +34,12 @@ export const appClient = {
   setAccent: (accent: string) => app((e) => e.setAccent(accent)),
   initWorkspace: (workspacePath: string, excludedFolders?: string[]) =>
     app((e) => e.initWorkspace(workspacePath, excludedFolders)),
+  /** Workspace folders opened on this computer, the open one first. */
+  listWorkspaces: () => app((e) => e.listWorkspaces()),
+  /** Re-initialise on a known workspace folder. Reload the window afterwards. */
+  switchWorkspace: (workspacePath: string) => app((e) => e.switchWorkspace(workspacePath)),
+  /** Drop a folder from the list (its files stay). */
+  forgetWorkspace: (workspacePath: string) => app((e) => e.forgetWorkspace(workspacePath)),
   rescanWorkspace: (workspaceId?: string, excludedFolders?: string[], reimport?: boolean) =>
     app((e) => e.rescanWorkspace(workspaceId, excludedFolders, reimport)),
   rollbackImport: (projectIds: string[]) => app((e) => e.rollbackImport(projectIds)),

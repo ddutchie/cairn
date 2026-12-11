@@ -24,6 +24,7 @@ import type { OplogEntry } from "@cairn/shared/sync/engine";
 import { parseWorkspaceIdFromOplogName } from "@cairn/shared/sync/oplog-name";
 import { isOplogEntry } from "@cairn/shared/sync/oplog-guard";
 import { parseRemovalMarkerName, removalMarkerName, serializeRemovalMarker } from "@cairn/shared/sync/removal-marker";
+import { listFolderSources, type SyncSource } from "@cairn/shared/sync/folder-scan";
 
 /** This device's oplog file for a given source workspace. */
 function oplogFileName(deviceId: string, workspaceId: string): string {
@@ -62,12 +63,9 @@ function parseNdjson(text: string): OplogEntry[] {
   return out;
 }
 
-/** A workspace discovered in the shared folder. `name` is the human workspace
- * name pulled from the oplog when available, else null (falls back in the UI). */
-export interface SyncSource {
-  workspaceId: string;
-  name: string | null;
-}
+// The folder scan (grouping, removal markers, names) is shared with the desktop,
+// which lists the same folder when a second computer joins a workspace.
+export type { SyncSource };
 
 /** Materialise (if an iCloud placeholder) and read a file's text, or "" on fail. */
 async function readFileMaterialised(folder: string, name: string, rawEntry: string): Promise<string> {
@@ -87,19 +85,6 @@ async function readFileMaterialised(folder: string, name: string, rawEntry: stri
   }
 }
 
-/** The workspace's own name from an oplog: the latest `put` on the `workspaces`
- * row whose id === workspaceId. Returns null if not present. */
-function workspaceNameFromEntries(entries: OplogEntry[], workspaceId: string): string | null {
-  let name: string | null = null;
-  for (const e of entries) {
-    if (e.entity !== "workspaces" || e.entity_id !== workspaceId) continue;
-    if (e.op === "put" && e.payload && typeof e.payload.name === "string") {
-      name = e.payload.name; // later entries win (oplog is HLC-ordered on export)
-    }
-  }
-  return name;
-}
-
 /**
  * Discover the sources (workspaces) present in the shared folder by scanning
  * oplog filenames and collecting the distinct <workspaceId> suffixes, resolving
@@ -115,42 +100,8 @@ export async function listSources(folder: string, selfDeviceId: string): Promise
   } catch {
     return [];
   }
-  const selfPrefix = `oplog-${selfDeviceId}-`;
-  // Workspaces the desktop removed from the folder: not offered for connecting.
-  const removed = new Set<string>();
-  for (const entryPath of entries) {
-    const id = parseRemovalMarkerName(baseName(entryPath));
-    if (id) removed.add(id);
-  }
-  // workspaceId -> the raw dir entries (files) that belong to it.
-  const filesByWorkspace = new Map<string, { name: string; raw: string }[]>();
-  for (const entryPath of entries) {
-    const name = baseName(entryPath);
-    if (name.startsWith(selfPrefix)) continue; // our own writeback file
-    // Derive the source workspaceId from the filename. Shared with desktop so
-    // the "-" delimiter rule (deviceId has no "-", workspaceId may) stays in
-    // one place; legacy unsuffixed files return null and are skipped.
-    const workspaceId = parseWorkspaceIdFromOplogName(name);
-    if (!workspaceId || removed.has(workspaceId)) continue;
-    const list = filesByWorkspace.get(workspaceId) ?? [];
-    list.push({ name, raw: entryPath });
-    filesByWorkspace.set(workspaceId, list);
-  }
-
-  const out: SyncSource[] = [];
-  for (const [workspaceId, files] of filesByWorkspace) {
-    let name: string | null = null;
-    // Read the workspace's files until we find its name (usually the first).
-    for (const f of files) {
-      const text = await readFileMaterialised(folder, f.name, f.raw);
-      if (!text) continue;
-      name = workspaceNameFromEntries(parseNdjson(text), workspaceId);
-      if (name) break;
-    }
-    out.push({ workspaceId, name });
-  }
-  out.sort((a, b) => (a.name ?? a.workspaceId).localeCompare(b.name ?? b.workspaceId));
-  return out;
+  const files = entries.map((raw) => ({ name: baseName(raw), raw }));
+  return listFolderSources(files, selfDeviceId, (f) => readFileMaterialised(folder, f.name, f.raw));
 }
 
 /**

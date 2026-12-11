@@ -20,6 +20,18 @@ export interface WorkspaceRescanResult {
   createdProjects: Array<{ id: string; name: string; noteCount: number }>;
 }
 
+/** `app:listWorkspaces`: a workspace folder opened on this computer. */
+export interface KnownWorkspace {
+  path: string;
+  /** The workspace's name when it was last open; null if never recorded. */
+  name: string | null;
+  lastOpenedAt: string | null;
+  /** The workspace open now. */
+  current: boolean;
+  /** False when the folder (or its cairn.db) is gone, e.g. a removed drive. */
+  exists: boolean;
+}
+
 /** A workspace migration and whether this workspace still needs it. */
 export interface MigrationStatus {
   id: string;

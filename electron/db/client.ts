@@ -17,6 +17,7 @@ import Database from "better-sqlite3";
 import path from "path";
 import fs from "fs";
 import { app } from "electron";
+import { closeOnFailure } from "./close-on-failure";
 import { applySchema } from "./schema";
 
 // Path to the native binary (provisioned per-arch by rebuild-native.js).
@@ -39,8 +40,9 @@ export function initDb(dbPath: string): Database.Database {
   // instead of the one it would find via `bindings` (the system-Node build).
   const db = new Database(dbPath, { nativeBinding: ELECTRON_BINDING } as ConstructorParameters<typeof Database>[1]);
 
-  // Apply schema (idempotent — uses CREATE IF NOT EXISTS)
-  applySchema(db);
+  // Apply schema (idempotent — uses CREATE IF NOT EXISTS). If it fails, close
+  // the handle so the caller can remove the file and try again.
+  closeOnFailure(db, () => applySchema(db));
 
   _db = db;
   return db;

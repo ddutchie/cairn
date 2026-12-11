@@ -19,6 +19,7 @@ import path from "path";
 import fs from "fs";
 import { autoUpdater } from "electron-updater";
 import { initDb } from "./db/client";
+import { closeOnFailure } from "./db/close-on-failure";
 import { registerIpcHandlers, registerAppHandlers } from "./ipc/handlers";
 import { broadcastEvent, sendIpcEvent, setWriteObserver } from "./ipc/registry";
 import { registerAgentHandlers } from "./ipc/agent-handlers";
@@ -317,8 +318,9 @@ app.whenReady().then(async () => {
     const newDbPath = getDbPathForWorkspace(newWorkspacePath);
     const newDb = initDb(newDbPath);
 
-    // Recover any notes on disk not yet in SQLite before swapping context
-    syncNotesFromDisk(newDb, newWorkspacePath);
+    // Recover any notes on disk not yet in SQLite before swapping context. If
+    // that fails, close the new database so the caller can clean up its files.
+    closeOnFailure(newDb, () => syncNotesFromDisk(newDb, newWorkspacePath));
 
     // Swap context — all handlers read from ctx at call time
     ctx.db = newDb;
@@ -342,6 +344,16 @@ app.whenReady().then(async () => {
 
     // Point the asset:// handler at the new workspace (no re-registration needed)
     setAssetWorkspacePath(newWorkspacePath);
+
+    // Sync status is held per process, not per database: start it over for the
+    // workspace now open, or it shows the last one's state and last sync time.
+    // (resetSyncStatus is bound below with the sync wiring; reinitialise only
+    // runs from IPC, after that.)
+    try {
+      resetSyncStatus(newDb);
+    } catch (err) {
+      console.error("[sync] status refresh after workspace swap:", err);
+    }
 
     // Tell the renderer to re-hydrate from the new DB
     if (!win.isDestroyed()) {
@@ -512,6 +524,7 @@ app.whenReady().then(async () => {
   const getSyncFolder: (db: unknown) => string | null = desktopSync.getSyncFolder;
   const setSyncStatusListener: (fn: ((s: SyncStatus) => void) | null) => void = desktopSync.setSyncStatusListener;
   const refreshSyncStatus: (db: unknown) => void = desktopSync.refreshSyncStatus;
+  const resetSyncStatus: (db: unknown) => void = desktopSync.resetSyncStatus;
 
   // Push every sync-status transition (idle/syncing/offline + pending/conflict
   // counts) to the renderer so the title-bar indicator stays live.

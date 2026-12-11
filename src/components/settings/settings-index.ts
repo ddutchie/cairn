@@ -83,7 +83,7 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
   { page: "general", label: "Chat theme", keywords: "bubbles" },
   { page: "general", label: "Font size", keywords: "text scale zoom" },
   { page: "general", label: "Note font", keywords: "serif mono typeface" },
-  { page: "general", label: "Workspace folder", keywords: "move location" },
+  { page: "general", label: "Workspaces on this computer", keywords: "workspace folder switch join open move location" },
   { page: "views", label: "Visible views", keywords: "hide show sidebar board calendar flow graph insights agent" },
   { page: "tags", label: "Workspace tags", keywords: "labels colour" },
   { page: "shortcuts", label: "Keyboard shortcuts", keywords: "hotkeys keys" },
