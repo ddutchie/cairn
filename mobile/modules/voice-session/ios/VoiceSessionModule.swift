@@ -38,7 +38,7 @@ private func bestSystemVoice() -> AVSpeechSynthesisVoice? {
 /// It reports interruptions (a phone call), route changes (AirPods taken out)
 /// and media-services resets to JS, and speaks replies: with the system voice
 /// (`AVSpeechSynthesizer`, writing into this same session) or, for the natural
-/// voice, by playing PCM that the Kokoro module produced. Each spoken piece has
+/// voice, by playing PCM that the Phonon module produced. Each spoken piece has
 /// an id; `onSpeechDone` fires once per id, finished or cut off.
 public class VoiceSessionModule: Module {
   private var observers: [NSObjectProtocol] = []

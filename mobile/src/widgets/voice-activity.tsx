@@ -31,13 +31,15 @@ function VoiceActivity(props: VoiceActivityWidgetProps) {
   const island = props.dark;
   const accent = island.accent;
   const icon = props.ended ? "pause.circle" : props.muted ? "mic.slash.fill" : "waveform";
-  // The dot-matrix pill: `size` is a dot, `gap` the space around it.
+  // The dot-matrix pill: `size` is a dot, `gap` the space around it. iOS cuts a Live
+  // Activity off above 160 pt, so the dots stay small and the detail keeps to one line
+  // while they show.
   const wave = (colors: typeof card, size: number, gap: number) => {
     const color = props.mood === "you" ? colors.accent : colors.dot;
     const columns: number[] = [];
     for (let c = 0; c < props.wave.length / 7; c++) columns.push(c);
     return (
-      <HStack spacing={gap} modifiers={[padding({ horizontal: 12, vertical: 6 }), background(colors.pill, shapes.capsule())]}>
+      <HStack spacing={gap} modifiers={[padding({ horizontal: 12, vertical: 4 }), background(colors.pill, shapes.capsule())]}>
         {columns.map((c) => (
           <VStack key={c} spacing={gap}>
             {[0, 1, 2, 3, 4, 5, 6].map((r) => (
@@ -65,7 +67,7 @@ function VoiceActivity(props: VoiceActivityWidgetProps) {
     </Text>
   );
   const detail = (
-    <Text modifiers={[font({ size: props.sizes.detail }), opacity(0.75), lineLimit(2)]}>
+    <Text modifiers={[font({ size: props.sizes.detail }), opacity(0.75), lineLimit(props.ended ? 2 : 1)]}>
       {props.detail}
     </Text>
   );
@@ -80,7 +82,7 @@ function VoiceActivity(props: VoiceActivityWidgetProps) {
           </VStack>
           <Spacer />
         </HStack>
-        {props.ended ? null : wave(card, 4, 4)}
+        {props.ended ? null : wave(card, 3, 2)}
         {controls(card)}
       </VStack>
     ),
@@ -96,7 +98,7 @@ function VoiceActivity(props: VoiceActivityWidgetProps) {
     expandedBottom: (
       <VStack alignment="leading" spacing={8}>
         {detail}
-        {props.ended ? null : wave(island, 3.5, 3.5)}
+        {props.ended ? null : wave(island, 3, 2)}
         {controls(island)}
       </VStack>
     ),

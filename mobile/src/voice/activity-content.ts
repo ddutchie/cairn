@@ -20,7 +20,7 @@ export interface VoiceActivityProps {
 }
 
 /** Columns of dots in the Live Activity's waveform. */
-export const WAVE_COLS = 31;
+export const WAVE_COLS = 43;
 
 /**
  * One still frame of the voice pill, a digit (brightness 0 to 9) per dot, column

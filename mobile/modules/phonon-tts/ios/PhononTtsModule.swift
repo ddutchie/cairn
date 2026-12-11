@@ -76,7 +76,8 @@ private actor PhononEngine {
     guard let tts else { throw PhononError(description: "The natural voice isn't loaded.") }
     if wanted != voice, tts.voices.contains(wanted) {
       try await tts.setVoice(wanted)
-      voice = wanted
+      // An unload and a new load can run during that wait; the new model hasn't been set.
+      if self.tts === tts { voice = wanted }
     }
     let samples = try await tts.synthesize(text)
     return samples.withUnsafeBufferPointer { Data(buffer: $0) }

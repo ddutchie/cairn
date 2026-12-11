@@ -25,9 +25,11 @@ const modelDir = (): Directory => new Directory(Paths.document, "voice", "phonon
 /** A `file://` URI as the plain path native code wants. */
 const pathOf = (entry: File | Directory): string => decodeURIComponent(entry.uri.replace(/^file:\/\//, "")).replace(/\/$/, "");
 
-/** Whether the model is on the phone. */
+/** Whether the model is on the phone and ready to use. */
 export function isNaturalVoiceInstalled(): boolean {
-  if (!PhononTts) return false;
+  // The folder is there before the download has finished loading it for the first
+  // time, and unloading afterwards would pull it out from under a conversation.
+  if (!PhononTts || download?.state === "downloading") return false;
   try {
     // The folder only gets its name once the archive has been checked and fully unpacked.
     return new File(modelDir(), "bundle.json").exists;
@@ -45,6 +47,8 @@ function deleteOldVoice(): void {
     /* nothing depends on it going */
   }
 }
+
+deleteOldVoice();
 
 export interface NaturalVoiceDownload {
   state: "missing" | "downloading" | "ready" | "error";
