@@ -18,6 +18,7 @@ import {
   findNoteFilePath,
   resolveTagNames
 } from "../db";
+import type { NoteFileData } from "../../host-shared/notes-io";
 import { traceTool } from "../../lib/tool-trace";
 
 /**
@@ -34,6 +35,31 @@ import { traceTool } from "../../lib/tool-trace";
  */
 export const CLOBBER_GUARD_MIN_EXISTING = 200;
 export const CLOBBER_GUARD_SHRINK_RATIO = 0.2;
+
+/**
+ * Run a note's DB write and its .md write as one unit. The file is written
+ * before the transaction commits, so if it throws, SQLite rolls back the row
+ * and everything the write triggered (sync capture, change baselines, FTS,
+ * notifications), and the error reaches the caller. Nothing is committed, so
+ * there is no compensating update or tombstone for peers to see.
+ *
+ * Nests as a savepoint inside an outer transaction. Take lockNote() before
+ * calling, so the file watcher (another process) can see the lock.
+ */
+function commitWithNoteFile<T>(
+  db: Database.Database,
+  workspacePath: string,
+  write: () => T,
+  toFile: (written: T) => NoteFileData,
+): T {
+  // IMMEDIATE: take the write lock up front, so we can't touch the file and
+  // then fail to upgrade a read transaction.
+  return db.transaction(() => {
+    const written = write();
+    writeNoteFile(workspacePath, toFile(written));
+    return written;
+  }).immediate();
+}
 
 export function get_note(db: Database.Database, _snap: Snapshot, args: Record<string, any>) {
   const note = q.getNoteById(db, args.noteId as string);
@@ -114,7 +140,7 @@ export function instantiate_template(db: Database.Database, snap: Snapshot, work
 
   lockNote(db, noteId);
   try {
-    const note = db.transaction(() => {
+    const note = commitWithNoteFile(db, workspacePath, () => {
       const n = q.createNote(db, {
         id: noteId,
         projectId: projectId as string,
@@ -127,13 +153,12 @@ export function instantiate_template(db: Database.Database, snap: Snapshot, work
       });
       insertNotification(db, "create_note", "Note created", `"${title}" created from template "${baseName}"`, { type: "note", id: noteId });
       return n;
-    })();
-    writeNoteFile(workspacePath, {
+    }, (n) => ({
       id: noteId, projectId, workspaceId: project.workspaceId, title, content,
       tagIds: (template.tagIds as string[]) ?? [], linkedNoteIds: [], linkedCardIds: [],
-      isPinned: false, folder: newFolder, createdAt: note.createdAt, updatedAt: note.updatedAt,
+      isPinned: false, folder: newFolder, createdAt: n.createdAt, updatedAt: n.updatedAt,
       projectName: project.name,
-    });
+    }));
     return { id: noteId, title, folder: newFolder, fromTemplate: baseName, action: "created", createdAt: note.createdAt };
   } finally {
     unlockNote(db, noteId);
@@ -212,26 +237,25 @@ export function ensure_note(db: Database.Database, snap: Snapshot, workspacePath
   lockNote(db, ensureNoteId);
   try {
     if (existing) {
-      let updatedNote: any;
-      db.transaction(() => {
-        updatedNote = q.updateNote(db, existing.id, {
+      const updatedNote = commitWithNoteFile(db, workspacePath, () => {
+        const u = q.updateNote(db, existing.id, {
           ...(content !== undefined ? { content } : {}),
           ...(ensureResolvedTagIds ? { tagIds: ensureResolvedTagIds } : {}),
           ...(ensureResolvedIsPinned !== undefined ? { isPinned: ensureResolvedIsPinned } : {}),
           ...(ensureFolder !== undefined ? { folder: ensureFolder } : {}),
         });
         insertNotification(db, "update_note", "Note updated", `"${title}" was updated (ensure_note)`, { type: "note", id: existing.id });
-      })();
-      writeNoteFile(workspacePath, {
+        return u;
+      }, (u) => ({
         id: existing.id, projectId, workspaceId: existing.workspaceId as string,
-        title: existing.title as string, content: updatedNote.content,
-        tagIds: updatedNote.tagIds, linkedNoteIds: updatedNote.linkedNoteIds,
-        linkedCardIds: updatedNote.linkedCardIds, isPinned: updatedNote.isPinned,
-        folder: updatedNote.folder,
-        createdAt: existing.createdAt as string, updatedAt: updatedNote.updatedAt,
+        title: existing.title as string, content: u.content,
+        tagIds: u.tagIds as string[], linkedNoteIds: u.linkedNoteIds as string[],
+        linkedCardIds: u.linkedCardIds as string[], isPinned: u.isPinned as boolean,
+        folder: u.folder as string,
+        createdAt: existing.createdAt as string, updatedAt: u.updatedAt as string,
         archivedAt: existing.archivedAt as string | undefined,
         projectName: project.name,
-      });
+      }));
       return { id: existing.id, title, folder: updatedNote.folder, action: "updated", updatedAt: updatedNote.updatedAt };
     } else {
       const newTagIds = ensureResolvedTagIds ?? [];
@@ -241,7 +265,7 @@ export function ensure_note(db: Database.Database, snap: Snapshot, workspacePath
       // action carries what the transaction actually did: a racing call that
       // created the row first turns this into an in-transaction update.
       let raceUpdate = false;
-      const note = db.transaction(() => {
+      const note = commitWithNoteFile(db, workspacePath, () => {
         // Re-check inside the transaction: if a concurrent ensure_note committed
         // the same-title note between our lookup and here, adopt it (update)
         // instead of inserting a duplicate. Atomic because better-sqlite3 runs
@@ -269,29 +293,12 @@ export function ensure_note(db: Database.Database, snap: Snapshot, workspacePath
         });
         insertNotification(db, "create_note", "Note created", `"${title}" added to ${project.name}${newFolder ? ` (${newFolder})` : ""} (ensure_note)`, { type: "note", id: n.id });
         return n;
-      })();
-      const resolvedId = note.id;
-      try {
-        writeNoteFile(workspacePath, {
-          id: resolvedId, projectId, workspaceId: project.workspaceId, title: note.title as string, content: note.content as string,
-          tagIds: note.tagIds as string[], linkedNoteIds: note.linkedNoteIds as string[], linkedCardIds: note.linkedCardIds as string[], isPinned: note.isPinned as boolean,
-          folder: note.folder as string, createdAt: note.createdAt as string, updatedAt: note.updatedAt as string, projectName: project.name,
-        });
-      } catch (fileErr) {
-        // The DB row committed but the .md file couldn't be written — roll the
-        // DB back so we don't leave an orphan note (and its create notification)
-        // that has no file. deleteNote also stages a sync tombstone. Only do this
-        // when WE created the row (not when we adopted a raced one).
-        if (!raceUpdate) {
-          try {
-            q.deleteNote(db, resolvedId);
-            db.prepare("DELETE FROM mcp_notifications WHERE tool = 'create_note' AND body LIKE ?")
-              .run(`"${title}"%`);
-          } catch { /* best-effort cleanup */ }
-        }
-        throw fileErr;
-      }
-      return { id: resolvedId, title, folder: note.folder, action: raceUpdate ? "updated" : "created", createdAt: note.createdAt };
+      }, (n) => ({
+        id: n.id, projectId, workspaceId: project.workspaceId, title: n.title as string, content: n.content as string,
+        tagIds: n.tagIds as string[], linkedNoteIds: n.linkedNoteIds as string[], linkedCardIds: n.linkedCardIds as string[], isPinned: n.isPinned as boolean,
+        folder: n.folder as string, createdAt: n.createdAt as string, updatedAt: n.updatedAt as string, projectName: project.name,
+      }));
+      return { id: note.id, title, folder: note.folder, action: raceUpdate ? "updated" : "created", createdAt: note.createdAt };
     }
   } finally {
     unlockNote(db, ensureNoteId);
@@ -309,23 +316,22 @@ export function append_to_note(db: Database.Database, snap: Snapshot, workspaceP
   lockNote(db, noteId as string);
   try {
     const proj = snap.projects.find((p) => p.id === note.projectId);
-    const updated = db.transaction(() => {
+    const updated = commitWithNoteFile(db, workspacePath, () => {
       q.updateNote(db, noteId as string, {
         content: newContent,
       });
       insertNotification(db, "update_note", "Note updated", `Content appended to "${note.title}"`, { type: "note", id: note.id });
       return q.getNoteById(db, noteId as string);
-    })();
-    writeNoteFile(workspacePath, {
+    }, (u) => ({
       id: noteId as string, projectId: note.projectId as string, workspaceId: note.workspaceId as string,
       title: note.title as string, content: newContent,
       tagIds: note.tagIds as string[], linkedNoteIds: note.linkedNoteIds as string[],
       linkedCardIds: note.linkedCardIds as string[], isPinned: note.isPinned as boolean,
-      createdAt: note.createdAt as string, updatedAt: updated?.updatedAt ?? new Date().toISOString(),
+      createdAt: note.createdAt as string, updatedAt: u?.updatedAt ?? new Date().toISOString(),
       archivedAt: note.archivedAt as string | undefined,
       projectName: proj?.name ?? note.projectId as string,
       folder: (note.folder as string) ?? "",
-    });
+    }));
     return { id: noteId, title: note.title, updatedAt: updated?.updatedAt, newLength: newContent.length };
   } finally {
     unlockNote(db, noteId as string);
@@ -346,23 +352,22 @@ export function patch_note(db: Database.Database, snap: Snapshot, workspacePath:
   lockNote(db, noteId);
   try {
     const proj = snap.projects.find((p) => p.id === note.projectId);
-    const updated = db.transaction(() => {
+    const updated = commitWithNoteFile(db, workspacePath, () => {
       q.updateNote(db, noteId, {
         content: newContent,
       });
       insertNotification(db, "update_note", "Note updated", `Patch applied to "${note.title}"`, { type: "note", id: note.id });
       return q.getNoteById(db, noteId);
-    })();
-    writeNoteFile(workspacePath, {
+    }, (u) => ({
       id: noteId, projectId: note.projectId as string, workspaceId: note.workspaceId as string,
       title: note.title as string, content: newContent,
       tagIds: note.tagIds as string[], linkedNoteIds: note.linkedNoteIds as string[],
       linkedCardIds: note.linkedCardIds as string[], isPinned: note.isPinned as boolean,
-      createdAt: note.createdAt as string, updatedAt: updated?.updatedAt ?? new Date().toISOString(),
+      createdAt: note.createdAt as string, updatedAt: u?.updatedAt ?? new Date().toISOString(),
       archivedAt: note.archivedAt as string | undefined,
       projectName: proj?.name ?? note.projectId as string,
       folder: (note.folder as string) ?? "",
-    });
+    }));
     return { id: noteId, title: note.title, updatedAt: updated?.updatedAt, replacements: all ? count : 1 };
   } finally {
     unlockNote(db, noteId);
@@ -413,72 +418,66 @@ export function rename_note(db: Database.Database, snap: Snapshot, workspacePath
   const filenameStem = existingFp ? path.basename(existingFp, ".md") : null;
   const oldTargets = [note.title as string, ...(filenameStem ? [filenameStem] : [])];
 
-  let relinked: ReturnType<typeof q.updateNote>[] = [];
-  const updatedNote = db.transaction(() => {
-    const u = q.updateNote(db, noteId, { title: newTitle });
-    relinked = q.rewriteInboundWikilinks(db, noteId as string, oldTargets, newTitle);
-    return u;
-  })();
-
-  // Write files to disk after the transaction commits — a failure here
-  // won't roll back SQLite while leaving files half-changed.
+  // The renamed note's file is written first: if that fails, the whole rename
+  // (title and inbound links) rolls back. Each linked note then commits with its
+  // own file, so one that can't be written keeps its old link in both places
+  // without aborting the rename.
   //
-  // Lock the renamed note across the file writes: the title change relocates
-  // its .md (new slug path), so writeNoteFile unlinks the old path. Without the
+  // Lock the renamed note across the file write: the title change relocates its
+  // .md (new slug path), so writeNoteFile unlinks the old path. Without the
   // lock, the file watcher would see that unlink, find no matching suppression,
   // and delete the row — destroying the note we just renamed.
   const failedRelinkIds: string[] = [];
+  let updatedNote: ReturnType<typeof q.updateNote> | undefined;
   lockNote(db, noteId as string);
   try {
-    for (const otherNote of relinked) {
-      // Isolate each relinked write — a single failure must not abort the loop
-      // or the primary rename below (the DB rewrite is already committed).
-      // Mirrors the db:project:merge / desktop db:note:update relocation loops.
-      try {
-        const otherProj = snap.projects.find((p) => p.id === otherNote.projectId);
-        writeNoteFile(workspacePath, {
-          id: otherNote.id,
-          projectId: otherNote.projectId,
-          workspaceId: otherNote.workspaceId as string,
-          title: otherNote.title as string,
-          content: otherNote.content,
-          tagIds: otherNote.tagIds as string[],
-          linkedNoteIds: otherNote.linkedNoteIds as string[],
-          linkedCardIds: otherNote.linkedCardIds as string[],
-          isPinned: otherNote.isPinned as boolean,
-          folder: (otherNote.folder as string) ?? "",
-          createdAt: otherNote.createdAt as string,
-          updatedAt: otherNote.updatedAt as string,
-          archivedAt: otherNote.archivedAt as string | undefined,
-          projectName: otherProj?.name ?? otherNote.projectId as string,
-        });
-      } catch (e) {
-        failedRelinkIds.push(otherNote.id as string);
-        console.warn("[rename_note] failed to persist relinked note file:", e instanceof Error ? e.message : e);
-      }
-    }
+    db.transaction(() => {
+      // renameFile:true — this is an explicit rename, so the .md filename is
+      // re-derived from the new title (inbound wikilinks are rewritten below).
+      // This is the ONE writer that intentionally renames files.
+      updatedNote = commitWithNoteFile(db, workspacePath, () => q.updateNote(db, noteId, { title: newTitle }), (u) => ({
+        id: note.id,
+        projectId: note.projectId,
+        workspaceId: note.workspaceId as string,
+        title: newTitle,
+        content: u.content,
+        tagIds: note.tagIds as string[],
+        linkedNoteIds: note.linkedNoteIds as string[],
+        linkedCardIds: note.linkedCardIds as string[],
+        isPinned: note.isPinned as boolean,
+        folder: (note.folder as string) ?? "",
+        createdAt: note.createdAt as string,
+        updatedAt: u.updatedAt as string,
+        archivedAt: note.archivedAt as string | undefined,
+        projectName: project?.name ?? note.projectId as string,
+        renameFile: true,
+      }));
 
-    // Write the renamed note file to disk. renameFile:true — this is an explicit
-    // rename, so the .md filename is re-derived from the new title (inbound
-    // wikilinks were rewritten above). This is the ONE writer that intentionally
-    // renames files.
-    writeNoteFile(workspacePath, {
-      id: note.id,
-      projectId: note.projectId,
-      workspaceId: note.workspaceId as string,
-      title: newTitle,
-      content: updatedNote?.content ?? note.content as string,
-      tagIds: note.tagIds as string[],
-      linkedNoteIds: note.linkedNoteIds as string[],
-      linkedCardIds: note.linkedCardIds as string[],
-      isPinned: note.isPinned as boolean,
-      folder: (note.folder as string) ?? "",
-      createdAt: note.createdAt as string,
-      updatedAt: updatedNote?.updatedAt ?? new Date().toISOString(),
-      archivedAt: note.archivedAt as string | undefined,
-      projectName: project?.name ?? note.projectId as string,
-      renameFile: true,
-    });
+      q.rewriteInboundWikilinks(db, noteId as string, oldTargets, newTitle, (otherId, rewrite) => {
+        try {
+          return commitWithNoteFile(db, workspacePath, rewrite, (other) => ({
+            id: other.id,
+            projectId: other.projectId,
+            workspaceId: other.workspaceId as string,
+            title: other.title as string,
+            content: other.content,
+            tagIds: other.tagIds as string[],
+            linkedNoteIds: other.linkedNoteIds as string[],
+            linkedCardIds: other.linkedCardIds as string[],
+            isPinned: other.isPinned as boolean,
+            folder: (other.folder as string) ?? "",
+            createdAt: other.createdAt as string,
+            updatedAt: other.updatedAt as string,
+            archivedAt: other.archivedAt as string | undefined,
+            projectName: snap.projects.find((p) => p.id === other.projectId)?.name ?? other.projectId as string,
+          }));
+        } catch (e) {
+          failedRelinkIds.push(otherId);
+          console.warn("[rename_note] failed to persist relinked note file:", e instanceof Error ? e.message : e);
+          return null;
+        }
+      });
+    }).immediate();
   } finally {
     unlockNote(db, noteId as string);
   }
@@ -489,12 +488,11 @@ export function rename_note(db: Database.Database, snap: Snapshot, workspacePath
     title: newTitle,
     action: "renamed",
     updatedAt: updatedNote?.updatedAt,
-    // Surface partial failure: the DB (title + inbound wikilinks) is committed,
-    // but these linked notes' .md files could not be rewritten on disk, so their
-    // on-disk links still point at the old title until the next successful save.
+    // Surface partial failure: the rename is committed, but these linked notes'
+    // .md files could not be rewritten, so they still link to the old title.
     ...(failedRelinkIds.length > 0
       ? {
-          partialWarning: `Renamed, but ${failedRelinkIds.length} linked note file(s) could not be updated on disk: ${failedRelinkIds.join(", ")}`,
+          partialWarning: `Renamed, but ${failedRelinkIds.length} linked note(s) could not be updated and still use the old title: ${failedRelinkIds.join(", ")}`,
           failedRelinkIds,
         }
       : {}),
@@ -522,8 +520,7 @@ export function bulk_move_notes(db: Database.Database, snap: Snapshot, workspace
       // Use moveNoteFolder (direct SET) rather than updateNote (COALESCE) so a
       // move to root (folder="") is never silently ignored — matching the
       // desktop db:note:moveToFolder handler.
-      const updatedNote = q.moveNoteFolder(db, noteId, targetFolder);
-      writeNoteFile(workspacePath, {
+      commitWithNoteFile(db, workspacePath, () => q.moveNoteFolder(db, noteId, targetFolder), (updatedNote) => ({
         id: note.id,
         projectId: note.projectId,
         workspaceId: note.workspaceId as string,
@@ -535,10 +532,10 @@ export function bulk_move_notes(db: Database.Database, snap: Snapshot, workspace
         isPinned: note.isPinned as boolean,
         folder: targetFolder,
         createdAt: note.createdAt as string,
-        updatedAt: updatedNote?.updatedAt ?? new Date().toISOString(),
+        updatedAt: updatedNote.updatedAt as string,
         archivedAt: note.archivedAt as string | undefined,
         projectName: project?.name ?? note.projectId as string,
-      });
+      }));
       results.push({ id: noteId, ok: true });
     } finally {
       unlockNote(db, noteId);
