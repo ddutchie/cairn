@@ -5,13 +5,20 @@
  * this never touches the global transformers.js settings that the embeddings
  * server uses in its own process.
  */
-import { MOONSHINE_MODEL, sttCacheDir } from "./assets";
+import { isPackReady, MOONSHINE_MODEL, sttCacheDir } from "./assets";
 
-type Recognizer = (audio: Float32Array) => Promise<{ text: string } | Array<{ text: string }>>;
+type Recognizer = ((audio: Float32Array) => Promise<{ text: string } | Array<{ text: string }>>) & {
+  dispose?: () => Promise<unknown>;
+};
 
 let loading: Promise<Recognizer> | null = null;
 
-export function loadRecognizer(onProgress?: (pct: number) => void): Promise<Recognizer> {
+/**
+ * Load Moonshine. Only the download in Settings may fetch it
+ * (`allowDownload`); otherwise it loads from the local cache or fails, so
+ * talking never starts a 65 MB download on its own.
+ */
+export function loadRecognizer(onProgress?: (pct: number) => void, allowDownload = false): Promise<Recognizer> {
   if (loading) return loading;
   loading = (async () => {
     const { pipeline } = await import("@huggingface/transformers");
@@ -20,6 +27,7 @@ export function loadRecognizer(onProgress?: (pct: number) => void): Promise<Reco
       dtype: "q8",
       device: "cpu",
       cache_dir: sttCacheDir(),
+      local_files_only: !allowDownload,
       progress_callback: (data: unknown) => {
         if (!onProgress || !data || typeof data !== "object") return;
         const d = data as { status?: string; file?: string; loaded?: number; total?: number };
@@ -47,6 +55,7 @@ let queue: Promise<unknown> = Promise.resolve();
 /** Transcribe 16 kHz mono audio. Empty audio gives empty text. */
 export function transcribe(pcm: Float32Array): Promise<string> {
   if (pcm.length < 1600) return Promise.resolve("");
+  if (!isPackReady("listening")) return Promise.reject(new Error("Listening isn't downloaded yet. Get it in Settings, Voice."));
   const job = queue.then(async () => {
     const asr = await loadRecognizer();
     const out = await asr(pcm);
@@ -57,6 +66,15 @@ export function transcribe(pcm: Float32Array): Promise<string> {
   return job;
 }
 
-export function unloadRecognizer(): void {
+/** Drop the loaded model and free its memory, before its files are removed. */
+export async function unloadRecognizer(): Promise<void> {
+  const current = loading;
   loading = null;
+  if (!current) return;
+  await queue;
+  try {
+    await (await current).dispose?.();
+  } catch {
+    /* never loaded, or already disposed */
+  }
 }

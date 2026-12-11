@@ -5,7 +5,7 @@
  */
 import { registerContractHandle, broadcastIpcEvent } from "./registry";
 import { handle } from "./result-helpers";
-import { installPack, packStatus, removePack } from "../voice/assets";
+import { installPack, isInstalling, packStatus, removePack } from "../voice/assets";
 import { micAccess, requestMic, setKeepAwake } from "../voice/system";
 import type { VoicePackId } from "../../shared/voice/types";
 
@@ -35,9 +35,11 @@ export function registerVoiceHandlers(): void {
   registerContractHandle("voice:remove", (_e, req) =>
     handle(async () => {
       const pack = checkPack(req?.pack);
+      if (isInstalling(pack)) throw new Error("That voice download is still running.");
+      // Close the model first: Windows won't delete files that are still open.
+      if (pack === "speech") await (await import("../voice/tts")).unloadTts();
+      else await (await import("../voice/stt")).unloadRecognizer();
       removePack(pack);
-      if (pack === "speech") (await import("../voice/tts")).unloadTts();
-      else (await import("../voice/stt")).unloadRecognizer();
       return { ok: true as const };
     }),
   );
@@ -61,9 +63,9 @@ export function registerVoiceHandlers(): void {
     }),
   );
 
-  registerContractHandle("voice:keepAwake", (_e, req) =>
+  registerContractHandle("voice:keepAwake", (e, req) =>
     handle(() => {
-      setKeepAwake(req?.on === true);
+      setKeepAwake(e.sender, req?.on === true);
       return { ok: true as const };
     }),
   );

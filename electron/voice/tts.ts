@@ -17,6 +17,7 @@ import {
   KOKORO_MODEL_FILE,
   KOKORO_SAMPLE_RATE,
   KOKORO_STYLE_DIM,
+  KOKORO_VOICE_BYTES,
   kokoroTokenIds,
   kokoroVoiceFile,
   styleVector,
@@ -62,8 +63,8 @@ function voiceData(tts: LoadedTts, id: string): Float32Array {
   const cached = tts.voices.get(voiceId);
   if (cached) return cached;
   const buf = fs.readFileSync(path.join(kokoroDir(), kokoroVoiceFile(voiceId)));
+  if (buf.byteLength !== KOKORO_VOICE_BYTES) throw new Error(`Voice ${voiceId} looks damaged.`);
   const data = new Float32Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
-  if (data.length % KOKORO_STYLE_DIM !== 0) throw new Error(`Voice ${voiceId} looks damaged.`);
   tts.voices.set(voiceId, data);
   return data;
 }
@@ -95,7 +96,18 @@ export function speak(req: VoiceSpeakRequest): Promise<VoiceSpeakResult> {
   return job;
 }
 
-/** Drop the loaded model (after the speech pack is removed). */
-export function unloadTts(): void {
+/**
+ * Drop the loaded model and free its memory. Called before the speech pack's
+ * files are removed, since Windows won't delete a file that's still open.
+ */
+export async function unloadTts(): Promise<void> {
+  const current = loading;
   loading = null;
+  if (!current) return;
+  await queue;
+  try {
+    await (await current).session.release();
+  } catch {
+    /* never loaded, or already released */
+  }
 }

@@ -17,17 +17,37 @@ export class MicCapture {
   /** Audio just before speech-start, so the first word isn't clipped. */
   private preroll: Float32Array[] = [];
 
-  constructor(private readonly onFrame: (frame: Float32Array) => void) {}
+  private stopped = false;
+
+  /**
+   * @param onFrame each 20 ms frame at 16 kHz
+   * @param onEnded the microphone went away (unplugged, or access revoked)
+   */
+  constructor(
+    private readonly onFrame: (frame: Float32Array) => void,
+    private readonly onEnded?: () => void,
+  ) {}
 
   get active(): boolean {
     return this.stream !== null;
   }
 
   async start(): Promise<void> {
-    if (this.stream) return;
-    this.stream = await navigator.mediaDevices.getUserMedia({
+    if (this.stream || this.stopped) return;
+    const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
     });
+    // Stopped while the permission prompt was up: let the microphone go at once.
+    if (this.stopped) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    this.stream = stream;
+    for (const track of stream.getAudioTracks()) {
+      track.addEventListener("ended", () => {
+        if (this.stream === stream) this.onEnded?.();
+      });
+    }
     this.ctx = new AudioContext();
     const source = this.ctx.createMediaStreamSource(this.stream);
     // ScriptProcessor keeps this dependency-free; an AudioWorklet is a follow-up.
@@ -43,6 +63,7 @@ export class MicCapture {
   }
 
   stop(): void {
+    this.stopped = true;
     this.node?.disconnect();
     this.node = null;
     this.stream?.getTracks().forEach((t) => t.stop());

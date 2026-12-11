@@ -15,6 +15,17 @@ export const KOKORO_MAX_PHONEMES = 510;
 /** Rough download size shown in settings (quantized model, tokenizer, one voice). */
 export const KOKORO_DOWNLOAD_MB = 93;
 
+/** A voice file holds 510 style vectors of 256 float32s: exactly this many bytes. */
+export const KOKORO_VOICE_BYTES = KOKORO_MAX_PHONEMES * KOKORO_STYLE_DIM * 4;
+/** The quantized model is about 92 MB; anything far smaller is an error page or a cut-off file. */
+export const KOKORO_MODEL_MIN_BYTES = 80 * 1024 * 1024;
+
+/** Whether a downloaded Kokoro file has the size it must have. */
+export function isKokoroFileSize(file: string, bytes: number): boolean {
+  if (file === KOKORO_MODEL_FILE) return bytes >= KOKORO_MODEL_MIN_BYTES;
+  return bytes === KOKORO_VOICE_BYTES;
+}
+
 export interface KokoroVoice {
   id: string;
   label: string;

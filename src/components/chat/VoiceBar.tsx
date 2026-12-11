@@ -5,7 +5,7 @@
  * doing, and the hold-to-talk button. Shown once voice is turned on in
  * Settings → Voice.
  */
-import React, { useEffect } from "react";
+import React, { useEffect, useRef } from "react";
 import { Mic, MicOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useVoiceSession } from "@/hooks/useVoiceSession";
@@ -34,6 +34,24 @@ export function VoiceBar({ sessionId, onSend }: { sessionId: string | null; onSe
   useEffect(() => {
     if (!settings.enabled && on) stop();
   }, [settings.enabled, on, stop]);
+
+  // Switching to another thread ends the session, so nothing said lands in the wrong thread.
+  const lastSession = useRef(sessionId);
+  useEffect(() => {
+    if (lastSession.current === sessionId) return;
+    lastSession.current = sessionId;
+    stop();
+  }, [sessionId, stop]);
+
+  // Keep the computer awake exactly while voice is on (and the setting allows it).
+  const awake = on && settings.keepAwake;
+  useEffect(() => {
+    if (!awake || !voiceClient.isAvailable()) return;
+    void voiceClient.keepAwake(true).catch(() => {});
+    return () => {
+      void voiceClient.keepAwake(false).catch(() => {});
+    };
+  }, [awake]);
 
   if (!settings.enabled || !voiceClient.isAvailable()) return null;
 

@@ -65,6 +65,8 @@ export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): Vo
   const vadRef = useRef<EnergyVad | null>(null);
   const playerRef = useRef<SentencePlayer | null>(null);
   const dispatchRef = useRef<(e: VoiceEvent) => void>(() => {});
+  /** Bumped by every start and stop, so a start that finishes after a stop does nothing. */
+  const generation = useRef(0);
 
   useEffect(() => {
     sendRef.current = send;
@@ -199,45 +201,62 @@ export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): Vo
   }, [sessionId]);
 
   const stop = useCallback(() => {
+    generation.current += 1;
     dispatchRef.current({ type: "stop" });
     micRef.current?.stop();
     micRef.current = null;
     vadRef.current = null;
     playerRef.current?.stop();
-    void voiceClient.keepAwake(false).catch(() => {});
   }, []);
 
   const start = useCallback(async () => {
+    const gen = ++generation.current;
+    const current = () => gen === generation.current;
     setError(null);
     const settings = getVoiceSettings();
+    let mic: MicCapture | null = null;
     try {
       const status = await voiceClient.status();
+      if (!current()) return;
       const listening = status.packs.find((p) => p.id === "listening");
       if (listening && listening.state !== "ready") {
         setError("Download listening in Settings, Voice, to talk to Cairn.");
         return;
       }
-      if (!(await voiceClient.requestMic())) {
+      const granted = await voiceClient.requestMic();
+      if (!current()) return;
+      if (!granted) {
         setError("Cairn can't use the microphone. Allow it in System Settings, Privacy & Security, Microphone.");
         return;
       }
       const vad = new EnergyVad({ sampleRate: MIC_RATE });
-      vadRef.current = vad;
-      const mic = new MicCapture((frame) => {
-        if (getVoiceSettings().mode !== "hands-free") return;
-        const event = vad.process(frame);
-        if (event) dispatchRef.current({ type: event });
-      });
+      mic = new MicCapture(
+        (frame) => {
+          if (getVoiceSettings().mode !== "hands-free") return;
+          const event = vad.process(frame);
+          if (event) dispatchRef.current({ type: event });
+        },
+        () => {
+          stop();
+          setError("The microphone stopped. Check it's connected, then start voice again.");
+        },
+      );
+      micRef.current?.stop();
       micRef.current = mic;
+      vadRef.current = vad;
       await mic.start();
-      if (settings.keepAwake) void voiceClient.keepAwake(true).catch(() => {});
+      // Stopped (or started again) while the microphone was opening.
+      if (!current()) {
+        mic.stop();
+        return;
+      }
       dispatchRef.current({ type: "start", mode: settings.mode });
     } catch (e) {
-      micRef.current?.stop();
-      micRef.current = null;
-      setError(errorMessage(e));
+      mic?.stop();
+      if (micRef.current === mic) micRef.current = null;
+      if (current()) setError(errorMessage(e));
     }
-  }, []);
+  }, [stop]);
 
   const pressTalk = useCallback(() => {
     if (state.current.phase === "off") return;
@@ -251,10 +270,11 @@ export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): Vo
   // Turn everything off when the panel goes away.
   useEffect(
     () => () => {
+      generation.current += 1;
       micRef.current?.stop();
+      micRef.current = null;
       playerRef.current?.dispose();
       playerRef.current = null;
-      if (state.current.phase !== "off") void voiceClient.keepAwake(false).catch(() => {});
     },
     [],
   );

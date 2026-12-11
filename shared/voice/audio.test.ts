@@ -52,3 +52,16 @@ describe("energy VAD", () => {
     expect(vad.isSpeaking).toBe(false);
   });
 });
+
+describe("Kokoro file sizes", () => {
+  it("accepts only full-size voices and a plausibly sized model", async () => {
+    const { isKokoroFileSize, KOKORO_MODEL_FILE, KOKORO_VOICE_BYTES, kokoroVoiceFile } = await import("./kokoro");
+    expect(KOKORO_VOICE_BYTES).toBe(522_240);
+    expect(isKokoroFileSize(kokoroVoiceFile("af_heart"), KOKORO_VOICE_BYTES)).toBe(true);
+    expect(isKokoroFileSize(kokoroVoiceFile("af_heart"), KOKORO_VOICE_BYTES - 4)).toBe(false);
+    expect(isKokoroFileSize(kokoroVoiceFile("af_heart"), -1)).toBe(false);
+    // A 404 page or a cut-off download is far smaller than the 92 MB model.
+    expect(isKokoroFileSize(KOKORO_MODEL_FILE, 4_096)).toBe(false);
+    expect(isKokoroFileSize(KOKORO_MODEL_FILE, 92_361_116)).toBe(true);
+  });
+});

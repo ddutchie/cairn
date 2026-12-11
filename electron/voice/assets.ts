@@ -11,7 +11,14 @@ import * as fs from "fs";
 import * as path from "path";
 import { downloadFile } from "../lib/download-file";
 import { computeFileSha256 } from "../runtime/model-manager";
-import { KOKORO_DOWNLOAD_MB, KOKORO_MODEL_FILE, KOKORO_REPO, KOKORO_VOICES, kokoroVoiceFile } from "../../shared/voice/kokoro";
+import {
+  isKokoroFileSize,
+  KOKORO_DOWNLOAD_MB,
+  KOKORO_MODEL_FILE,
+  KOKORO_REPO,
+  KOKORO_VOICES,
+  kokoroVoiceFile,
+} from "../../shared/voice/kokoro";
 import type { VoicePackId, VoicePackState, VoicePackStatus } from "../../shared/voice/types";
 import { readZipEntry } from "./zip";
 
@@ -46,11 +53,22 @@ function kokoroFiles(): string[] {
   return [KOKORO_MODEL_FILE, ...KOKORO_VOICES.map((v) => kokoroVoiceFile(v.id))];
 }
 
+function fileSize(file: string): number {
+  try {
+    return fs.statSync(file).size;
+  } catch {
+    return -1;
+  }
+}
+
+function kokoroFileOk(f: string): boolean {
+  return isKokoroFileSize(f, fileSize(path.join(kokoroDir(), f)));
+}
+
 function speechReady(): boolean {
-  const k = kokoroDir();
   const d = dictionaryDir();
   return (
-    kokoroFiles().every((f) => fs.existsSync(path.join(k, f))) &&
+    kokoroFiles().every(kokoroFileOk) &&
     Object.values(MISAKI_WHEEL.entries).every((f) => fs.existsSync(path.join(d, f)))
   );
 }
@@ -87,7 +105,7 @@ async function installSpeech(report: (p: number) => void, signal?: AbortSignal):
   let done = 0;
   for (const f of files) {
     const dest = path.join(k, f);
-    if (!fs.existsSync(dest)) {
+    if (!kokoroFileOk(f)) {
       const url = `https://huggingface.co/${KOKORO_REPO}/resolve/main/${f}`;
       await downloadFile(url, dest, {
         signal,
@@ -96,6 +114,10 @@ async function installSpeech(report: (p: number) => void, signal?: AbortSignal):
           report(((done + frac * weight(f)) / total) * 100);
         },
       });
+      if (!kokoroFileOk(f)) {
+        fs.rmSync(dest, { force: true });
+        throw new Error(`The natural voice download for ${f} came back the wrong size. Try again.`);
+      }
     }
     done += weight(f);
     report((done / total) * 100);
@@ -126,7 +148,7 @@ async function installSpeech(report: (p: number) => void, signal?: AbortSignal):
 
 async function installListening(report: (p: number) => void): Promise<void> {
   const { loadRecognizer } = await import("./stt");
-  await loadRecognizer(report);
+  await loadRecognizer(report, true);
   fs.writeFileSync(path.join(sttCacheDir(), ".ready"), MOONSHINE_MODEL);
   report(100);
 }
@@ -163,6 +185,10 @@ export function installPack(id: VoicePackId, onProgress: (p: Progress) => void):
     .finally(() => running.delete(id));
   running.set(id, job);
   return job;
+}
+
+export function isInstalling(id: VoicePackId): boolean {
+  return running.has(id);
 }
 
 export function removePack(id: VoicePackId): void {

@@ -12,10 +12,28 @@ export interface DownloadOptions {
   signal?: AbortSignal;
   /** Redirects to follow before giving up (default 5). */
   maxRedirects?: number;
+  /** Give up when no bytes arrive for this long (default 60 s). */
+  idleTimeoutMs?: number;
+}
+
+/**
+ * Where a redirect points, resolved against the URL that sent it. Only HTTPS
+ * is followed: `https.get` throws on any other protocol, and a downgrade
+ * would let anyone on the network swap the file.
+ */
+export function resolveRedirect(location: string, from: string): string {
+  const next = new URL(location, from);
+  if (next.protocol !== "https:") throw new Error(`Refusing to follow a redirect to ${next.protocol}//${next.host}`);
+  return next.toString();
+}
+
+/** A body that ends before its stated length is a cut-off download, not a file. */
+export function isCompleteBody(loaded: number, contentLength: number): boolean {
+  return contentLength <= 0 || loaded === contentLength;
 }
 
 export function downloadFile(url: string, dest: string, opts: DownloadOptions = {}): Promise<void> {
-  const { onProgress, signal, maxRedirects = 5 } = opts;
+  const { onProgress, signal, maxRedirects = 5, idleTimeoutMs = 60_000 } = opts;
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(new Error("Download cancelled"));
@@ -39,7 +57,13 @@ export function downloadFile(url: string, dest: string, opts: DownloadOptions = 
           reject(new Error(`Too many redirects for ${url}`));
           return;
         }
-        const next = new URL(res.headers.location, url).toString();
+        let next: string;
+        try {
+          next = resolveRedirect(res.headers.location, url);
+        } catch (err) {
+          reject(err);
+          return;
+        }
         downloadFile(next, dest, { ...opts, maxRedirects: maxRedirects - 1 }).then(resolve, reject);
         return;
       }
@@ -72,6 +96,11 @@ export function downloadFile(url: string, dest: string, opts: DownloadOptions = 
             reject(err);
             return;
           }
+          if (!isCompleteBody(loaded, total)) {
+            cleanup();
+            reject(new Error(`Download ended early: got ${loaded} of ${total} bytes from ${url}`));
+            return;
+          }
           try {
             fs.renameSync(partial, dest);
             resolve();
@@ -82,6 +111,10 @@ export function downloadFile(url: string, dest: string, opts: DownloadOptions = 
         });
       });
       res.pipe(file);
+    });
+
+    req.setTimeout(idleTimeoutMs, () => {
+      req.destroy(new Error(`Download stalled: nothing received for ${Math.round(idleTimeoutMs / 1000)} s from ${url}`));
     });
 
     const onAbort = () => {
