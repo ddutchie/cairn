@@ -44,16 +44,28 @@ export function isNaturalVoiceInstalled(): boolean {
 
 let g2p: EnglishG2P | null = null;
 let loading: Promise<void> | null = null;
+/** Bumped when the session ends: sentences queued before that are dropped rather than loading the model again. */
+let generation = 0;
+
+const UNLOADED = "The natural voice was unloaded.";
 const voices = new Map<string, Float32Array>();
 
 async function ensureLoaded(): Promise<void> {
   if (!KokoroTts) throw new Error("The natural voice isn't in this build.");
   if (g2p && KokoroTts.isLoaded()) return;
+  const gen = generation;
   loading ??= (async () => {
     const dir = kokoroDir();
     const read = async (name: string) => JSON.parse(await new File(dir, name).text()) as Lexicon;
-    g2p = new EnglishG2P(mergeLexicons(await read("us_gold.json"), await read("us_silver.json")));
+    const lexicon = mergeLexicons(await read("us_gold.json"), await read("us_silver.json"));
+    if (gen !== generation) throw new Error(UNLOADED);
+    g2p = new EnglishG2P(lexicon);
     await KokoroTts!.load(decodeURIComponent(new Directory(dir, MODEL).uri.replace(/^file:\/\//, "")));
+    // Ended while the model loaded: let it go again.
+    if (gen !== generation) {
+      KokoroTts!.unload();
+      throw new Error(UNLOADED);
+    }
   })().catch((e: unknown) => {
     loading = null;
     g2p = null;
@@ -78,7 +90,9 @@ let queue: Promise<unknown> = Promise.resolve();
 
 /** Speak `text` with Kokoro: mono float32 PCM at 24 kHz. */
 export function synthesizeNatural(text: string, voiceId: string, speed: number): Promise<Float32Array> {
+  const gen = generation;
   const job = queue.then(async () => {
+    if (gen !== generation) throw new Error(UNLOADED);
     await ensureLoaded();
     const voice = await voiceData(voiceId);
     const parts: Float32Array[] = [];
@@ -93,6 +107,8 @@ export function synthesizeNatural(text: string, voiceId: string, speed: number):
 
 /** Free the model's memory when the voice session ends. */
 export function unloadNaturalVoice(): void {
+  generation += 1;
+  queue = Promise.resolve();
   KokoroTts?.unload();
   loading = null;
   g2p = null;

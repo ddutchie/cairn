@@ -5,26 +5,31 @@
  *
  * The mobile agent loop keeps its turn in memory. After every step (a model
  * round whose tools have run and whose results are in the conversation) the
- * chat saves the conversation as it stands, with the tool trail shown so far.
- * Resuming sends that conversation back to the model, which carries on from
- * the last step's results; nothing that already ran runs again.
+ * chat saves this turn's messages so far, the ones after the user's request,
+ * with the tool trail shown so far. Resuming puts them back after that request
+ * and sends the conversation to the model, which carries on from the last
+ * step's results; nothing that already ran runs again.
  *
- * Attached files are left out of the saved copy (they can be megabytes of
- * image data); the model has already read them in the steps before. Pure.
+ * Only this turn is saved: the rest of the chat comes back from the chat
+ * history as usual, with its pictures. A checkpoint is resumed only while the
+ * chat still ends on the request it belongs to, so it can never rewind a chat
+ * that has moved on. Attached files inside this turn are left out (they can be
+ * megabytes of image data); the model has already read them. Pure.
  */
 import type { UIMessage, UIPart } from "@/chat/providers/types";
 import type { ToolCall } from "@/db/chat-store";
 
 export interface TurnCheckpoint {
-  v: 1;
+  v: 2;
   savedAt: number;
   /** Steps finished when it was saved. */
   steps: number;
   /** The last step in words, for "Paused at step 3" and the banner. */
   stepLine: string | null;
-  /** What the user asked, for the banner. */
+  /** What the user asked: the text of the request this turn answers. */
   ask: string;
-  conversation: UIMessage[];
+  /** This turn's messages after the request, ending on the last finished step. */
+  tail: UIMessage[];
   /** The tool trail shown under the reply so far. */
   tools: ToolCall[];
 }
@@ -38,15 +43,29 @@ function withoutFiles(parts: UIPart[]): UIPart[] {
   return parts.map((p) => (p.type === "file" ? { type: "text", text: FILE_LEFT_OUT } : p));
 }
 
-export function makeCheckpoint(input: Omit<TurnCheckpoint, "v" | "conversation"> & { conversation: readonly UIMessage[] }): TurnCheckpoint {
+function lastUserIndex(conversation: readonly UIMessage[]): number {
+  for (let i = conversation.length - 1; i >= 0; i--) if (conversation[i]!.role === "user") return i;
+  return -1;
+}
+
+/** The text the user typed or said, without model-only context. */
+function requestText(message: UIMessage): string {
+  for (const p of message.parts) if (p.type === "text") return (p as { text: string }).text.trim();
+  return "";
+}
+
+export function makeCheckpoint(
+  input: Omit<TurnCheckpoint, "v" | "tail"> & { conversation: readonly UIMessage[] },
+): TurnCheckpoint {
+  const tail = input.conversation.slice(lastUserIndex(input.conversation) + 1);
   return {
-    v: 1,
+    v: 2,
     savedAt: input.savedAt,
     steps: input.steps,
     stepLine: input.stepLine,
     ask: input.ask,
     // A deep copy, so later steps don't change what was saved.
-    conversation: JSON.parse(JSON.stringify(input.conversation.map((m) => ({ ...m, parts: withoutFiles(m.parts) })))) as UIMessage[],
+    tail: JSON.parse(JSON.stringify(tail.map((m) => ({ ...m, parts: withoutFiles(m.parts) })))) as UIMessage[],
     tools: input.tools.map((t) => ({ ...t, running: false })),
   };
 }
@@ -56,21 +75,40 @@ export function parseCheckpoint(raw: string | null | undefined, now: number): Tu
   if (!raw) return null;
   try {
     const cp = JSON.parse(raw) as Partial<TurnCheckpoint>;
-    if (cp.v !== 1 || typeof cp.savedAt !== "number" || !Array.isArray(cp.conversation) || !Array.isArray(cp.tools)) return null;
+    if (cp.v !== 2 || typeof cp.savedAt !== "number" || !Array.isArray(cp.tail) || !Array.isArray(cp.tools)) return null;
+    if (typeof cp.ask !== "string" || !cp.ask.trim()) return null;
     if (now - cp.savedAt > CHECKPOINT_MAX_AGE_MS || cp.savedAt > now + 60_000) return null;
-    const last = cp.conversation[cp.conversation.length - 1];
-    // Only a conversation that ends on a step's results can be carried on.
-    if (!last || last.role !== "assistant") return null;
+    const last = cp.tail[cp.tail.length - 1];
+    // Only a turn that ends on a step's results can be carried on.
+    if (!last || last.role !== "assistant" || cp.tail.some((m) => m.role !== "assistant")) return null;
     return {
-      v: 1,
+      v: 2,
       savedAt: cp.savedAt,
       steps: typeof cp.steps === "number" ? cp.steps : 0,
       stepLine: typeof cp.stepLine === "string" ? cp.stepLine : null,
-      ask: typeof cp.ask === "string" ? cp.ask : "",
-      conversation: cp.conversation,
+      ask: cp.ask,
+      tail: cp.tail,
       tools: cp.tools,
     };
   } catch {
     return null;
   }
+}
+
+/**
+ * True while the chat still ends on the request this checkpoint belongs to:
+ * nothing was said or answered after it.
+ */
+export function checkpointFits(cp: TurnCheckpoint, conversation: readonly UIMessage[]): boolean {
+  const last = conversation[conversation.length - 1];
+  return last?.role === "user" && requestText(last) === cp.ask.trim();
+}
+
+/**
+ * The conversation to carry on from: the chat as it stands, with this turn's
+ * saved steps after the request. Null when the checkpoint no longer fits.
+ */
+export function resumeConversation(cp: TurnCheckpoint, conversation: readonly UIMessage[]): UIMessage[] | null {
+  if (!checkpointFits(cp, conversation)) return null;
+  return [...conversation, ...(JSON.parse(JSON.stringify(cp.tail)) as UIMessage[])];
 }

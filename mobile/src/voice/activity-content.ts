@@ -28,6 +28,8 @@ export interface ActivityInput {
   stepLine: string | null;
   /** Why the session is paused, if it is. */
   pause?: ActivityPause | null;
+  /** Voice ended mid-task and the task is still finishing its step in the background. */
+  finishing?: boolean;
 }
 
 const MAX_DETAIL = 70;
@@ -44,10 +46,18 @@ export function pausedLine(steps: number): string {
   return steps > 0 ? `Paused at step ${steps}. Open Cairn to continue.` : "Paused. Open Cairn to continue.";
 }
 
+/** "Finishing step 4." while the task carries on after voice ended. */
+export function finishingLine(steps: number): string {
+  return `Finishing step ${steps + 1}.`;
+}
+
 export function activityProps(input: ActivityInput): VoiceActivityProps {
   const { phase, muted, turnRunning, steps, stepLine, pause } = input;
   if (pause === "call") {
     return { status: "Paused by your call", detail: turnRunning ? pausedLine(steps) : "Open Cairn to talk again.", muted, ended: false };
+  }
+  if (pause === "ended" && turnRunning && input.finishing) {
+    return { status: "Voice ended", detail: finishingLine(steps), muted, ended: true };
   }
   if (pause === "ended" || pause === "away") {
     return {

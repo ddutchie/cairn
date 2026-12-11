@@ -146,11 +146,15 @@ export function assistantMessage(text: string): UIMessage {
  * Run the agent to completion. `conversation` is the running UIMessage history
  * (system + prior user/assistant turns). Mutated in place with new turns.
  * Streams events via onEvent; returns the final assistant text.
+ * `stepsDone`: steps of this turn already finished in an earlier run (a task
+ * carried on from a checkpoint). They count toward the step limit, and step
+ * events go on numbering from there.
  */
 export async function runAgent(
   conversation: UIMessage[],
   onEvent?: (e: AgentEvent) => void,
   signal?: AbortSignal,
+  stepsDone = 0,
 ): Promise<string> {
   const tools = toolsForAgent();
   // Resolve the executable map ONCE for this run so the tools we advertise and
@@ -207,7 +211,7 @@ export async function runAgent(
   const maxSteps = getChatMaxSteps();
   const streamOptions = { temperature: getChatTemperature(), maxSteps };
 
-  for (let turn = 0; turn < maxSteps; turn++) {
+  for (let turn = Math.max(0, Math.floor(stepsDone)); turn < maxSteps; turn++) {
     // Stopped between rounds (a tool was running when the stop came): end here, with every result recorded.
     if (signal?.aborted) {
       onEvent?.({ type: "error", text: STOPPED_TEXT });

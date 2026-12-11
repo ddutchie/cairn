@@ -87,3 +87,30 @@ describe("runAgent retries", () => {
     expect(h.calls).toBe(1);
   });
 });
+
+const callsTool = async function* () {
+  yield { type: "tool-input-available", toolCallId: "c1", toolName: "lookup", input: {} };
+  yield { type: "finish", finishReason: "tool-calls" };
+};
+
+describe("runAgent steps already done", () => {
+  it("counts on from the steps a resumed task already took and keeps the same limit", async () => {
+    h.attempts = [callsTool];
+    const events: { type: string; [k: string]: unknown }[] = [];
+    const promise = runAgent([userMessage("hi")], (e) => events.push(e as never), undefined, 3);
+    await vi.runAllTimersAsync();
+    const text = await promise;
+    // Limit is 5: steps 4 and 5 run here, then the limit note.
+    expect(h.calls).toBe(2);
+    expect(events.filter((e) => e.type === "step").map((e) => e.step)).toEqual([4, 5]);
+    expect(text).toContain("maximum of 5 steps");
+  });
+
+  it("stops at once when the steps already done reach the limit", async () => {
+    h.attempts = [answers("never")];
+    const promise = runAgent([userMessage("hi")], undefined, undefined, 5);
+    await vi.runAllTimersAsync();
+    expect(await promise).toContain("maximum of 5 steps");
+    expect(h.calls).toBe(0);
+  });
+});

@@ -37,6 +37,17 @@ describe("activityProps", () => {
     expect(activityProps({ ...base, pause: "ended" }).status).toBe("Voice ended");
   });
 
+  it("says the step is still finishing right after End, not paused", () => {
+    expect(activityProps({ ...base, turnRunning: true, steps: 3, stepLine: "x", pause: "ended", finishing: true })).toEqual({
+      status: "Voice ended",
+      detail: "Finishing step 4.",
+      muted: false,
+      ended: true,
+    });
+    // Once the task has finished, finishing no longer applies.
+    expect(activityProps({ ...base, pause: "ended", finishing: true }).detail).toBe("Open Cairn to talk again.");
+  });
+
   it("says a phone call paused it", () => {
     expect(activityProps({ ...base, turnRunning: true, steps: 1, stepLine: "x", pause: "call" }).status).toBe("Paused by your call");
   });

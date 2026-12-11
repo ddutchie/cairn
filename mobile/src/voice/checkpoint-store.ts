@@ -5,6 +5,21 @@ import { parseCheckpoint, type TurnCheckpoint } from "./checkpoint";
 
 const KEY = "voice.turnCheckpoint";
 
+/**
+ * Set while a turn that saves checkpoints is running in this process. Its
+ * checkpoint is the live turn, not a paused one, so it isn't offered (the chat
+ * screen can open again while an earlier copy of it is still running the turn).
+ */
+let liveTurn = false;
+
+export function setCheckpointTurnLive(live: boolean): void {
+  liveTurn = live;
+}
+
+export function isCheckpointTurnLive(): boolean {
+  return liveTurn;
+}
+
 export function saveCheckpoint(cp: TurnCheckpoint): void {
   try {
     setMeta(KEY, JSON.stringify(cp));
@@ -13,7 +28,9 @@ export function saveCheckpoint(cp: TurnCheckpoint): void {
   }
 }
 
+/** The paused voice task to offer, if any. */
 export function loadCheckpoint(now = Date.now()): TurnCheckpoint | null {
+  if (liveTurn) return null;
   try {
     const cp = parseCheckpoint(getMeta(KEY), now);
     if (!cp) clearCheckpoint();

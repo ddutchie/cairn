@@ -72,6 +72,8 @@ export interface VoiceSessionApi {
   turnStarted: () => void;
   agentEvent: (e: AgentEvent) => void;
   turnEnded: (ok: boolean) => void;
+  /** Take a paused task off the lock screen (it was dismissed, finished, or no longer fits the chat). */
+  clearPaused: () => void;
 }
 
 const TICK_MS = 200;
@@ -97,6 +99,8 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
   const [steps, setSteps] = useState(0);
   const [stepLine, setStepLine] = useState<string | null>(null);
   const [turnRunning, setTurnRunning] = useState(false);
+  /** Voice ended while a task was running, and it is still finishing its step in the background. */
+  const [finishing, setFinishing] = useState(false);
 
   const hostRef = useRef(host);
   useEffect(() => {
@@ -111,6 +115,9 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
   /** Recognizer is between utterances: ignore results until it has restarted. */
   const restarting = useRef(false);
   const recognizing = useRef(false);
+  /** A start is on its way (it awaits the on-device check first). */
+  const starting = useRef(false);
+  const restartTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** Bumped by stop-playback; pieces from before it don't count as finished sentences. */
   const playGen = useRef(0);
   const playChain = useRef<Promise<unknown>>(Promise.resolve());
@@ -211,9 +218,15 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
 
   const startRecognizer = useCallback(async () => {
     if (!speechNative || !active.current || pausedRef.current) return;
+    // Starting a recognizer that is already running resets it, and the reset ends it, which
+    // would start it again: start only when it has stopped.
+    if (recognizing.current || starting.current) return;
+    starting.current = true;
     const lang = deviceLocale();
-    const onDevice = await wantOnDevice(lang);
-    if (!active.current || pausedRef.current) return;
+    const onDevice = await wantOnDevice(lang).finally(() => {
+      starting.current = false;
+    });
+    if (!active.current || pausedRef.current || recognizing.current) return;
     dropHearing();
     tracker.current.reset();
     restarting.current = false;
@@ -240,10 +253,19 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
   const restartRecognizer = useCallback(() => {
     restarting.current = true;
     tracker.current.reset();
+    if (restartTimer.current) clearTimeout(restartTimer.current);
+    // Its "end" event starts it again. If none comes (it had already stopped), start it here.
+    restartTimer.current = setTimeout(() => {
+      restartTimer.current = null;
+      if (!restarting.current || !active.current) return;
+      recognizing.current = false;
+      void startRecognizer();
+    }, 1500);
     try {
       // Abort, not stop: stop would deliver the same words again as a final result.
       speechNative?.abort();
     } catch {
+      recognizing.current = false;
       void startRecognizer();
     }
   }, [startRecognizer]);
@@ -310,8 +332,8 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
   // ── Lock screen ─────────────────────────────────────────────────────────────
 
   const props = useMemo(
-    () => activityProps({ phase, muted, turnRunning, steps, stepLine, pause: paused }),
-    [phase, muted, turnRunning, steps, stepLine, paused],
+    () => activityProps({ phase, muted, turnRunning, steps, stepLine, pause: paused, finishing }),
+    [phase, muted, turnRunning, steps, stepLine, paused, finishing],
   );
   const propsRef = useRef(props);
   useEffect(() => {
@@ -326,6 +348,20 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     if (!current) return;
     // A paused task stays on the lock screen as the reminder to open Cairn; otherwise it goes at once.
     void current.end(final.ended && turnRunningRef.current ? "default" : "immediate", final).catch(() => {});
+  }, []);
+
+  /** End every voice Live Activity except the live one, including a paused one left by an earlier launch. */
+  const endOtherActivities = useCallback(() => {
+    let others: LiveActivity<VoiceActivityProps>[] = [];
+    try {
+      others = voiceActivity.getInstances();
+    } catch {
+      return;
+    }
+    for (const a of others) {
+      if (a === activity.current) continue;
+      void a.end("immediate").catch(() => {});
+    }
   }, []);
 
   // ── Session ─────────────────────────────────────────────────────────────────
@@ -343,6 +379,8 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
   const shutDown = useCallback(() => {
     active.current = false;
     restarting.current = false;
+    if (restartTimer.current) clearTimeout(restartTimer.current);
+    restartTimer.current = null;
     tracker.current.reset();
     dispatchRef.current({ type: "stop" });
     playGen.current += 1;
@@ -375,11 +413,13 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     // the lock screen says where it paused, and the saved checkpoint resumes it when Cairn opens.
     pausedRef.current = "ended";
     setPaused("ended");
+    setFinishing(true);
     releaseBackgroundTime();
     releaseTime.current = holdBackgroundTime("voice-session-end");
     clearEndTimer();
     endTimer.current = setTimeout(() => {
       endTimer.current = null;
+      setFinishing(false);
       endActivity(activityProps({ phase: "off", muted: false, turnRunning: turnRunningRef.current, steps: stepsRef.current, stepLine: null, pause: "ended" }));
       releaseBackgroundTime();
     }, END_GRACE_MS);
@@ -407,10 +447,12 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     }
     clearEndTimer();
     releaseBackgroundTime();
-    // A paused activity from an earlier session is replaced by this one.
+    // A paused activity from an earlier session (or an earlier launch) is replaced by this one.
     const earlier = activity.current;
     activity.current = null;
     void earlier?.end("immediate").catch(() => {});
+    endOtherActivities();
+    setFinishing(false);
     active.current = true;
     mutedRef.current = false;
     pausedRef.current = null;
@@ -429,7 +471,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
       activity.current = null;
     }
     await startRecognizer();
-  }, [startRecognizer]);
+  }, [endOtherActivities, startRecognizer]);
 
   const toggleMute = useCallback(() => {
     if (!active.current) return;
@@ -495,14 +537,15 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
         if (!active.current) return;
         try {
           native.activate();
-          void startRecognizer();
+          // The reset may have left the recognizer running on the old audio setup: restart it.
+          restartRecognizer();
         } catch {
           end();
         }
       }),
     ];
     return () => subs.forEach((s) => s.remove());
-  }, [end, startRecognizer]);
+  }, [end, restartRecognizer, startRecognizer]);
 
   // Opening Cairn after a call: take the audio back.
   useEffect(() => {
@@ -579,17 +622,25 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
       voiceTurn.current = false;
       setTurnRunning(false);
       dispatchRef.current({ type: "turn-end", ok });
-      // Ended while the task finished its last steps: nothing is paused any more.
-      if (!active.current && pausedRef.current === "ended") {
+      // Ended while the task finished its last steps, or a paused task finished after Cairn opened:
+      // nothing is paused any more.
+      if (!active.current) {
         clearEndTimer();
         pausedRef.current = null;
         setPaused(null);
+        setFinishing(false);
         endActivity(activityProps({ phase: "off", muted: false, turnRunning: false, steps: 0, stepLine: null, pause: "ended" }));
+        endOtherActivities();
         releaseBackgroundTime();
       }
     },
-    [endActivity],
+    [endActivity, endOtherActivities],
   );
+
+  const clearPaused = useCallback(() => {
+    if (active.current || turnRunningRef.current) return;
+    endOtherActivities();
+  }, [endOtherActivities]);
 
   const isVoiceTurn = useCallback(() => voiceTurn.current, []);
 
@@ -607,5 +658,6 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     turnStarted,
     agentEvent,
     turnEnded,
+    clearPaused,
   };
 }

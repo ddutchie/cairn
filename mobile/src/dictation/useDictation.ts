@@ -128,7 +128,10 @@ export function useDictation({ text, setText }: { text: string; setText: (t: str
         setTextRef.current(mergeDictation(base.current, next.spoken));
       }),
       native.addListener("volumechange", (ev) => level.set(normalizeLevel(ev.value))),
-      native.addListener("end", finishSession),
+      // A voice conversation's recognizer ends after every utterance; only a dictation's own end counts.
+      native.addListener("end", () => {
+        if (active.current) finishSession();
+      }),
       native.addListener("error", (ev) => {
         if (!active.current) return;
         // Silence and our own abort are normal outcomes, not failures.
