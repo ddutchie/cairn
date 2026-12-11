@@ -39,6 +39,7 @@ export const SETTINGS_NAV: { group: string; items: SettingsNavItem[] }[] = [
       { id: "writing-style", label: "Writing style", description: "Teach Cairn how you write." },
       { id: "embeddings", label: "Embeddings", description: "Search your notes and tasks by meaning, on this machine." },
       { id: "voice", label: "Voice", description: "Talk to Cairn and hear replies, on this machine." },
+      { id: "privacy", label: "Privacy", description: "What Cairn sends to AI providers, and notes it never sends." },
     ],
   },
   {
@@ -112,6 +113,9 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
   { page: "voice", label: "Natural voice", keywords: "kokoro tts read aloud" },
   { page: "voice", label: "Voice downloads", keywords: "moonshine kokoro listening speech to text transcribe models" },
   { page: "voice", label: "Keep the computer awake", keywords: "sleep caffeinate" },
+  { page: "privacy", label: "Ask before sending notes", keywords: "consent cloud provider data permission" },
+  { page: "privacy", label: "Allowed providers", keywords: "consent cloud host revoke" },
+  { page: "privacy", label: "Notes tagged #no-ai", keywords: "never send ai exclude private hide" },
   { page: "tools", label: "MCP servers", keywords: "integrations connectors jira linear github" },
   { page: "tools", label: "Custom HTTP services", keywords: "api webhook" },
   { page: "commands", label: "Your commands", keywords: "slash" },

@@ -633,6 +633,7 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
       store.columns,
       codeDirectory,
       store.loadNoteBody,
+      store.tags,
     );
 
     let systemPrompt: string | undefined = undefined;

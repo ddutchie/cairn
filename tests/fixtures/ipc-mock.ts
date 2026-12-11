@@ -387,6 +387,10 @@ export function buildIpcMock(opts?: { needsWorkspaceSetup?: boolean }): string {
       probeProtocols: () => Promise.resolve([]),
       proposeCapture: () => Promise.resolve(null),
       proposeNoteTasks: () => Promise.resolve({ noteId: "", projectId: "", drafts: [] }),
+      privacyGet: () => Promise.resolve({ askBeforeSending: true, allowedHosts: [] }),
+      privacySetAsk: (on) => Promise.resolve({ askBeforeSending: on, allowedHosts: [] }),
+      privacyAllowHost: () => Promise.resolve({ askBeforeSending: true, allowedHosts: [] }),
+      privacyRevokeHost: () => Promise.resolve({ askBeforeSending: true, allowedHosts: [] }),
     },
 
     // ── App helpers ───────────────────────────────────────────

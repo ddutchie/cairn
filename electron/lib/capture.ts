@@ -12,6 +12,7 @@ import { getProjects } from "../db/workspace-queries";
 import { getColumns } from "../db/board-queries";
 import { getTags } from "../db/tags-queries";
 import { getNoteProjectIds } from "../db/notes-queries";
+import { agentHiddenNoteIds } from "../db/people-queries";
 import { noteKeywordHits } from "../embeddings/hybrid";
 import { queryTerms } from "../../shared/notes/text";
 import { localDate } from "../../shared/today/brief";
@@ -77,10 +78,13 @@ async function findCandidates(
 ): Promise<CaptureCandidate[]> {
   const query = text.slice(0, QUERY_CHARS);
   const terms = [...new Set(queryTerms(query).filter((t) => t.length >= 4))].slice(0, LEXICAL_TERMS);
+  const hidden = agentHiddenNoteIds(db);
   const toCandidates = (hits: RelatedHit[]): CaptureCandidate[] => {
     const projects = getNoteProjectIds(db, hits.map((h) => h.noteId));
     const out: CaptureCandidate[] = [];
     for (const h of hits) {
+      // No-ai and private notes are never offered to the model as related notes.
+      if (hidden.has(h.noteId)) continue;
       const projectId = projects.get(h.noteId);
       if (!projectId || !known.has(projectId)) continue;
       const dense = Math.min(1, Math.max(0, (h.score - COSINE_FLOOR) / COSINE_SPAN));

@@ -111,6 +111,8 @@ export { discoverSkills, loadSkill } from "../lib/skills";
 export type { SkillMeta, SkillContent } from "../lib/skills";
 export { getCachedConfig } from "../lib/config-cache";
 export { estimateCostUsd } from "../lib/model-pricing";
+export { ensureAiConsent } from "../lib/ai-consent";
+export { agentHiddenNoteIds } from "../db/people-queries";
 // Shared node-pty session table (`electron/lib/pty-sessions.ts`, lazy native
 // load — safe to import from unit tests). The engine terminal backend
 // (`./terminal-backend.ts`) reaches the manager ONLY through these

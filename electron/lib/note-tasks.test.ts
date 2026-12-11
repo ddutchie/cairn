@@ -4,6 +4,7 @@ import { makeDb, seedProject, seedWorkspace } from "../test-support/db";
 import { createCard, createColumn } from "../db/board-queries";
 import { createNote } from "../db/notes-queries";
 import { getCards } from "../db/board-queries";
+import { createTag } from "../db/tags-queries";
 import { proposeNoteTasks } from "./note-tasks";
 
 let db: Database.Database;
@@ -20,6 +21,14 @@ beforeEach(() => {
 });
 
 describe("proposeNoteTasks", () => {
+  it("refuses a note tagged #no-ai without asking the model", async () => {
+    createTag(db, { id: "t-noai", workspaceId: "ws1", name: "no-ai", color: "#000" });
+    createNote(db, { id: "secret", projectId: "p1", workspaceId: "ws1", title: "Private", content: "Call the lawyer", tagIds: ["t-noai"] });
+    let asked = false;
+    await expect(proposeNoteTasks(db, { noteId: "secret" }, { now, ask: async () => { asked = true; return '{"tasks":[]}'; } })).rejects.toThrow(/#no-ai/);
+    expect(asked).toBe(false);
+  });
+
   it("asks once with the note and the board's titles, and creates nothing", async () => {
     const prompts: string[] = [];
     const out = await proposeNoteTasks(db, { noteId: "n1" }, {

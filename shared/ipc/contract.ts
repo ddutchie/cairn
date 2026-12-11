@@ -106,6 +106,7 @@ import type {
   ProjectionResult, ReindexResult, RuntimeEmbeddingModel, RuntimeStatus,
 } from "../types/embeddings";
 import type { SystemPromptPreview, ToolInventory } from "../types/runtime";
+import type { AiConsentState } from "../agent/ai-privacy";
 import type { SessionEventEnvelope } from "../agent/session-event";
 import type { SessionProjection } from "../agent/session-projection";
 import type {
@@ -693,6 +694,13 @@ export interface IpcContract {
   "ai:fetchKeyInfo": { args: [endpoint: AiEndpoint]; result: CreditInfo | null };
   /** Which wire protocols the endpoint offers for `model` (validation-only probes, no generation). */
   "ai:probeProtocols": { args: [req: AiEndpoint & { model: string }]; result: Record<ProbeProtocol, ProtocolAvailability> };
+  /** AI privacy (Settings → AI → Privacy): whether Cairn asks before a new cloud host, and the hosts allowed. */
+  "ai:privacy:get": { args: []; result: AiConsentState };
+  "ai:privacy:setAsk": { args: [on: boolean]; result: AiConsentState };
+  /** Allow a provider ahead of time (a base URL or a host), e.g. so automations can use it. */
+  "ai:privacy:allowHost": { args: [baseUrlOrHost: string]; result: AiConsentState };
+  /** Forget a host: the next request to it asks again. */
+  "ai:privacy:revokeHost": { args: [host: string]; result: AiConsentState };
   /**
    * Quick Capture that files itself: propose the project, note, tasks, tags and links for
    * captured text. Unlike the helpers above it never rejects for AI reasons: with no AI, or a
@@ -1367,6 +1375,10 @@ const CHANNELS: ChannelRecord = {
   "ai:probeProtocols": "read",
   "ai:capture:propose": "read",
   "ai:tasks:proposeFromNote": "read",
+  "ai:privacy:get": "read",
+  "ai:privacy:setAsk": "read",
+  "ai:privacy:allowHost": "read",
+  "ai:privacy:revokeHost": "read",
   "updater:install": "read",
   "agent:getCodingAgents": "read",
   "agent:saveCodingAgent": "read",

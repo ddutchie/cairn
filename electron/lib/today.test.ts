@@ -8,6 +8,8 @@ import {
   readTodayDoneBefore, readTodayMarks, readTodaySettings, saveTodayBrief, snapshotTodayBrief, requestTodayRebuild, takeTodayRebuild, todayAllowsTool, todayLookBackFrom, todayPrompt, todayReasoningEffort, todayToolFilter, updateTodayMarks, writeTodaySettings,
 } from "./today";
 import { factsForPrompt, projectFacts } from "./today-facts";
+import { createNote } from "../db/notes-queries";
+import { createTag } from "../db/tags-queries";
 import { syncTodayTicksToBoard, todayItemCardId, withoutBoardCards } from "./today-board";
 import { makeDb, seedProject, seedWorkspace } from "../test-support/db";
 import { createAutomation, createAutomationRun, listAutomations, updateAutomationRun } from "../db/automation-queries";
@@ -265,6 +267,22 @@ describe("projectFacts", () => {
     expect(f.stale.map((c) => [c.id, c.days])).toEqual([["k3", 11]]);
     expect(f.failingAutomations).toEqual([{ id: auto.id, name: "Nightly", failures: 1 }]);
     expect(factsForPrompt([f])).toContain(`"Late" (card k2, due 2026-11-10)`);
+  });
+});
+
+describe("Today and #no-ai notes", () => {
+  it("lists a no-ai note for the person but leaves it out of the model's facts", () => {
+    const db = makeDb();
+    seedWorkspace(db);
+    seedProject(db, "ws1", "p1", "Alpha");
+    createTag(db, { id: "t-noai", workspaceId: "ws1", name: "no-ai", color: "#000" });
+    createNote(db, { id: "n-open", projectId: "p1", workspaceId: "ws1", title: "Roadmap" });
+    createNote(db, { id: "n-secret", projectId: "p1", workspaceId: "ws1", title: "Salary review", tagIds: ["t-noai"] });
+    const [f] = projectFacts(db, "ws1", [{ id: "p1", name: "Alpha" }], new Date(Date.now() + 60_000));
+    expect(f.notesChanged.map((n) => [n.id, n.noAi === true]).sort()).toEqual([["n-open", false], ["n-secret", true]]);
+    const prompt = factsForPrompt([f]);
+    expect(prompt).toContain("Roadmap");
+    expect(prompt).not.toContain("Salary review");
   });
 });
 
