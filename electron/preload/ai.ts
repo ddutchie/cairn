@@ -22,6 +22,8 @@ export const aiApi = {
     probeProtocols: (args: AiEndpoint & { model: string }) => invokeContract("ai:probeProtocols", args),
     /** Quick Capture: where captured text should go and what it becomes. Writes nothing. */
     proposeCapture: (args: IpcArgs<"ai:capture:propose">[0]) => invokeContract("ai:capture:propose", args),
+    /** Turn a note (or a selection in it) into task drafts for the preview. Writes nothing. */
+    proposeNoteTasks: (args: IpcArgs<"ai:tasks:proposeFromNote">[0]) => invokeContract("ai:tasks:proposeFromNote", args),
   },
 
   // ── Usage statistics (LLM/agent usage log) ─────

@@ -13,6 +13,8 @@ import { prettifyToolLabel } from "@/lib/utils";
 import { cairnToolView } from "./cairn-tool-views";
 import { searchResultCount } from "../../../shared/conversation/tool-view";
 import { ToolTokenEstimate } from "@/components/shared/ToolTokenEstimate";
+import { ProposedTasksCard, proposedTasksFromArgs, proposedTasksFromResult } from "@/components/tasks/ProposedTasksCard";
+import { localDate } from "../../../shared/today/brief";
 
 const MAX_DETAIL_LENGTH = 8_000;
 
@@ -53,7 +55,11 @@ export function CairnToolCard({ toolCall, cairnRef }: { toolCall: ConversationTo
       {output && <ToolPayload label="Result" value={output} />}
     </>
   );
-  return (
+  // propose_tasks: the preview sits under the chip, open, so the user sees the cards before any exist.
+  const proposal = toolCall.name === "propose_tasks" && toolCall.ok
+    ? proposedTasksFromResult(parsed) ?? proposedTasksFromArgs(toolCall.args, localDate(new Date()))
+    : null;
+  const card = (
     <ToolCard
       testId="cairn-tool-card"
       summaryTestId="cairn-tool-summary"
@@ -82,6 +88,7 @@ export function CairnToolCard({ toolCall, cairnRef }: { toolCall: ConversationTo
       <ToolTokenEstimate name={toolCall.name} args={toolCall.args} output={resultText} resultTokens={toolCall.resultTokens} callTokens={toolCall.callTokens} />
     </ToolCard>
   );
+  return proposal ? <>{card}<ProposedTasksCard callId={toolCall.callId} proposal={proposal} /></> : card;
 }
 
 /** The call's arguments with `name` filled in from the result (person, edge source or attendee) when the call only had an id. */
