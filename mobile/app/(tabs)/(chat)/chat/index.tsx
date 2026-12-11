@@ -35,6 +35,7 @@ import {
   setCheckpointTurnLive,
 } from "@/voice/checkpoint-store";
 import { ResumeTaskCard, VoiceBar } from "@/components/chat/VoiceBar";
+import { VoiceComposer } from "@/components/chat/VoiceComposer";
 import { toast } from "@/components/Toast";
 import { skipQuestions, usePendingQuestions } from "@/chat/questions-store";
 import { QuestionCard } from "@/components/chat/QuestionCard";
@@ -744,6 +745,23 @@ export default function ChatScreen() {
     [],
   );
   const voice = useVoiceSession(voiceHost, pendingConfirm);
+  /** Voice stays on, but the composer is back. */
+  const [voiceTyping, setVoiceTyping] = useState(false);
+  const voicePill = voice.active && !voiceTyping;
+  // The composer and the voice pill take turns at the bottom; the transcript makes room for whichever is there.
+  const [boxHeight, setBoxHeight] = useState(0);
+  const [pillHeight, setPillHeight] = useState(0);
+  const showVoicePill = () => {
+    composerInputRef.current?.blur();
+    setVoiceTyping(false);
+  };
+  const bottomHeight = voicePill && pillHeight > 0 ? pillHeight : boxHeight;
+  useEffect(() => {
+    if (bottomHeight <= 0) return;
+    setComposerH(bottomHeight);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- copies a measured layout height
+    setComposerHeight(bottomHeight);
+  }, [bottomHeight, setComposerH]);
   useEffect(() => {
     voiceRef.current = voice;
   }, [voice]);
@@ -1106,6 +1124,7 @@ export default function ChatScreen() {
                       // Voice and dictation share the speech recognizer: dictation stops first,
                       // including one still waiting to start. Does nothing when there's none.
                       dictation.cancel();
+                      showVoicePill();
                       void voice.start();
                     },
               )()
@@ -1237,7 +1256,9 @@ export default function ChatScreen() {
                 {leftover && !busy ? (
                   <ResumeTaskCard steps={leftover.steps} ask={leftover.ask} onContinue={continueLeftover} onDismiss={dismissLeftover} />
                 ) : null}
-                {voice.active ? <VoiceBar display={voice.display} error={voice.error} onMute={voice.toggleMute} onEnd={voice.end} /> : null}
+                {voice.active && voiceTyping ? (
+                  <VoiceBar display={voice.display} error={voice.error} onMute={voice.toggleMute} onEnd={voice.end} onShowPill={showVoicePill} />
+                ) : null}
               </View>
               </StreamingStoreContext.Provider>
             )}
@@ -1267,9 +1288,9 @@ export default function ChatScreen() {
                   <Text style={styles.configureBtnText}>Set up AI</Text>
                 </Pressable>
               ) : null}
-              {voice.active ? (
+              {voice.active && voiceTyping ? (
                 <View style={styles.emptyVoice}>
-                  <VoiceBar display={voice.display} error={voice.error} onMute={voice.toggleMute} onEnd={voice.end} />
+                  <VoiceBar display={voice.display} error={voice.error} onMute={voice.toggleMute} onEnd={voice.end} onShowPill={showVoicePill} />
                 </View>
               ) : null}
             </EmptyState>
@@ -1298,18 +1319,34 @@ export default function ChatScreen() {
             followEnd();
           }}
           onInputBlur={() => setInputFocused(false)}
-          hidden={hideComposer}
+          hidden={hideComposer || voicePill}
           leftInset={composerLeftInset}
           closedLift={closedLift}
-          onLayoutHeight={(h) => {
-            setComposerH(h);
-            setComposerHeight(h);
-          }}
+          onLayoutHeight={setBoxHeight}
           queuedCount={queued.length}
           modelChip={modelChip}
           rowsHeight={composerRows}
         />
-        <MentionStrip people={mentionMatches} composerHeight={composerHeight} closedLift={closedLift} leftInset={composerLeftInset} onPick={pickMention} />
+        {voicePill ? (
+          <VoiceComposer
+            phase={voice.phase}
+            display={voice.display}
+            paused={voice.paused !== null}
+            error={voice.error}
+            level={voice.level}
+            onInterrupt={voice.interrupt}
+            onMute={voice.toggleMute}
+            onEnd={voice.end}
+            onType={() => {
+              setVoiceTyping(true);
+              requestAnimationFrame(() => composerInputRef.current?.focus());
+            }}
+            leftInset={composerLeftInset}
+            closedLift={closedLift}
+            onLayoutHeight={setPillHeight}
+          />
+        ) : null}
+        <MentionStrip people={voicePill ? [] : mentionMatches} composerHeight={composerHeight} closedLift={closedLift} leftInset={composerLeftInset} onPick={pickMention} />
         <ScrollToBottomButton
           visible={showScrollButton && !hideComposer}
           composerHeight={composerHeight}
