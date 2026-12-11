@@ -662,6 +662,11 @@ export function setNoteAttendees(db: Db, ctx: PeopleToolContext, args: Args): un
   }
 }
 
+/** Resolve a card's `owner` argument (person id, name or email) without writing anything. */
+export function resolveOwnerArg(db: Db, workspaceId: string, owner: string): Person | { error: string } {
+  return findPerson(db, workspaceId, getPerson(db, owner) ? { personId: owner } : { name: owner });
+}
+
 /**
  * `owner` on `create_task` / `update_tasks`: a person id, email or exact name; empty clears.
  * `keepAssignee` is set when the same call passed its own `assignee`.
@@ -677,7 +682,7 @@ export function setCardOwnerArg(db: Db, ctx: PeopleToolContext, args: Args): unk
     setCardOwner(db, cardId, null, opts);
     return { owner: null };
   }
-  const p = findPerson(db, card.ws, getPerson(db, owner) ? { personId: owner } : { name: owner });
+  const p = resolveOwnerArg(db, card.ws, owner);
   if (isErr(p)) return { error: `owner: ${p.error}` };
   setCardOwner(db, cardId, p.id, opts);
   return { owner: { id: p.id, name: p.name } };

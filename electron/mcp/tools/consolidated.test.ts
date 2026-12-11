@@ -100,6 +100,12 @@ describe("consolidated toolset", () => {
     expect(getCardById(db, fallback.id)!.columnId).toBe("c-back");
   });
 
+  it("create_task with an unknown owner creates no card", async () => {
+    const res = await run("create_task", { projectId: "p", title: "Orphan", owner: "Nobody" });
+    expect(res.error).toContain("Nobody");
+    expect(db.prepare("SELECT id FROM task_cards WHERE title = 'Orphan'").get()).toBeUndefined();
+  });
+
   it("update_tasks moves several cards by columnType, blocks, and reports per-card failures", async () => {
     await run("update_tasks", { cardIds: ["k1", "k2"], columnType: "in_progress", priority: "high" });
     expect(getCardById(db, "k1")!.columnId).toBe("c-prog");
