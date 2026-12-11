@@ -9,6 +9,7 @@ import { SettingsGroup, SettingsRow } from "./shared";
 import { openConflictModal } from "@/lib/sync-client";
 import { SyncActivityPanel } from "./SyncActivityPanel";
 import { S3BucketForm } from "./S3BucketForm";
+import { SyncProjectScope } from "./SyncProjectScope";
 
 interface SyncNowResult {
   drained: number;
@@ -312,6 +313,10 @@ export function SyncSettings() {
               Review {last.conflictCopies} {last.conflictCopies === 1 ? "conflict" : "conflicts"}…
             </button>
           )}
+
+          <hr className="border-[var(--border)] opacity-30" />
+
+          <SyncProjectScope disabled={busy || serviceWaiting} />
 
           <hr className="border-[var(--border)] opacity-30" />
 

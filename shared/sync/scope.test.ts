@@ -114,6 +114,8 @@ describe("project scopes", () => {
     expect(liveIds(B.db, "notes")).toEqual(["n1"]);
     expect(liveIds(B.db, "people")).toEqual([]);
     expect(liveIds(B.db, "user_style")).toEqual([]);
+    // Only the image a note in scope embeds, so the other project's images aren't downloaded.
+    expect(liveIds(B.db, "attachments")).toEqual(["att-1"]);
     // Nothing outside the scope is forwarded back out either.
     const back = B.engine.exportOplog({ scope: P1 });
     expect(ids(back, "notes")).toEqual(["n1"]);
@@ -132,7 +134,7 @@ describe("project scopes", () => {
     A.engine.put("notes", { id: "n1", project_id: "p2" });
     const res = B.engine.applyRemote(A.engine.exportOplog(), { scope: P1 });
 
-    expect(res.left).toEqual([{ entity: "notes", entity_id: "n1" }]);
+    expect(res.left.map((l) => [l.entity, l.entity_id, l.row.project_id])).toEqual([["notes", "n1", "p1"]]);
     expect(res.applied.some((a) => a.entity_id === "n1")).toBe(false);
     expect(allIds(B.db, "notes")).toEqual([]);
     expect(B.db.prepare("SELECT COUNT(*) c FROM note_extra").get()).toEqual({ c: 0 });
@@ -172,6 +174,17 @@ describe("project scopes", () => {
     const res = B.engine.applyRemote(old, { scope: P1 });
     expect(res.left).toEqual([]);
     expect(liveIds(B.db, "notes")).toEqual(["n1", "n2"]);
+  });
+
+  it("takes an image embedded by a note that arrives in the same batch", () => {
+    const A = makeDevice("A", 1_000_000);
+    const B = makeDevice("B", 1_000_000);
+    seedTwoProjects(A.engine);
+    B.engine.applyRemote(A.engine.exportOplog(), { scope: P1 });
+    A.clock.advance(10);
+    A.engine.put("notes", { id: "n1", content: "now with ![[secret.png]]" });
+    B.engine.applyRemote(A.engine.exportOplog(), { scope: P1 });
+    expect(liveIds(B.db, "attachments")).toEqual(["att-1", "att-2"]);
   });
 
   it("picks up a note that moved into the scope", () => {
@@ -216,7 +229,13 @@ describe("project scopes", () => {
     B.engine.applyRemote(A.engine.exportOplog());
     expect(liveIds(B.db, "projects")).toEqual(["p1", "p2"]);
 
+    const outside = B.engine.rowsOutsideScope(P1).map((r) => `${r.entity}/${r.entity_id}`).sort();
+    expect(outside).toEqual([
+      "board_columns/c-p2", "notes/n2", "people/pe1", "projects/p2", "task_cards/k-p2", "user_style/style",
+    ]);
     const res = B.engine.pruneToScope(P1);
+    expect(res.dropped.map((d) => `${d.entity}/${d.entity_id}`).sort()).toEqual(outside);
+    expect(res.dropped.find((d) => d.entity === "projects")?.row.name).toBe("p2");
     expect(res.pending).toBe(0);
     expect(res.removed).toBe(6); // p2, its column, card and note, the person, the style
     expect(allIds(B.db, "projects")).toEqual(["p1"]);

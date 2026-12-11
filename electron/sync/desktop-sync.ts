@@ -18,14 +18,26 @@
  */
 
 import type Database from "better-sqlite3";
-import { SyncEngine } from "../../shared/sync/engine";
+import { SyncEngine, type OplogEntry } from "../../shared/sync/engine";
+import { compareHlc } from "../../shared/sync/hlc";
+import type { ProjectScope } from "../../shared/sync/scope";
+import type { SyncableTable } from "../../shared/sync/schema";
 import { publishOplog, readPeerOplogs, removeWorkspaceFromStore, clearRemovalMarker } from "../../shared/sync/store-transport";
 import { FolderStore } from "../../shared/sync/folder-store";
 import type { SyncStore } from "../../shared/sync/store";
 import { inspectConflict, cleanConflictTitle } from "../../shared/sync/conflict";
 import { errMsg } from "../host-shared/errors";
 import { registerAttachments, syncAttachments, type AttachmentSyncResult } from "./attachments";
-import type { ConflictCopy, DesktopSyncResult, SyncPendingBreakdown, SyncServiceName, SyncState, SyncStatus } from "../../shared/types/sync";
+import type {
+  ConflictCopy,
+  DesktopSyncResult,
+  SyncPendingBreakdown,
+  SyncProjectScopeChange,
+  SyncProjectScopeInfo,
+  SyncServiceName,
+  SyncState,
+  SyncStatus,
+} from "../../shared/types/sync";
 
 export type { ConflictCopy, DesktopSyncResult, SyncState, SyncStatus };
 
@@ -55,6 +67,25 @@ export type AppliedRowsHook = (applied: readonly { entity: string; entity_id: st
 let _appliedHook: AppliedRowsHook | null = null;
 export function setAppliedRowsHook(fn: AppliedRowsHook | null): void {
   _appliedHook = fn;
+}
+
+/** A row this computer stopped keeping because it's outside the projects it syncs. */
+export interface RowOutOfScope {
+  entity: SyncableTable;
+  entity_id: string;
+  /** The row as it was just before it was removed. */
+  row: Record<string, unknown>;
+}
+
+/**
+ * Removes the files of rows this computer stopped keeping: a note that moved to
+ * a project it doesn't sync, or the projects it was just told to leave out.
+ * Registered by main.ts, which owns the workspace folder and the file watcher.
+ */
+export type ScopeFileCleaner = (rows: readonly RowOutOfScope[]) => void | Promise<void>;
+let _scopeFileCleaner: ScopeFileCleaner | null = null;
+export function setScopeFileCleaner(fn: ScopeFileCleaner | null): void {
+  _scopeFileCleaner = fn;
 }
 
 // Workspace folder that holds attachment binaries. Registered once by main.ts
@@ -283,6 +314,128 @@ export function clearSyncFolder(db: Database.Database): void {
   syncFolderCache.set(db, null);
   syncServiceCache.set(db, null);
   db.prepare("DELETE FROM sync_state WHERE key IN (?, ?)").run(FOLDER_KEY, SERVICE_KEY);
+}
+
+// ── projects this computer syncs (per-project sync) ─────────────────────────
+
+const SCOPE_KEY = "sync_project_scope";
+
+/** The projects this computer syncs, or null for the whole workspace. */
+export function getProjectScope(db: Database.Database): ProjectScope | null {
+  const row = db.prepare("SELECT value FROM sync_state WHERE key = ?").get(SCOPE_KEY) as { value: string } | undefined;
+  if (!row) return null;
+  try {
+    const parsed: unknown = JSON.parse(row.value);
+    if (Array.isArray(parsed) && parsed.every((p) => typeof p === "string")) return { projects: parsed as string[] };
+  } catch {
+    /* unreadable: treat as the whole workspace, the safe side */
+  }
+  return null;
+}
+
+function saveProjectScope(db: Database.Database, scope: ProjectScope | null): void {
+  if (!scope) {
+    db.prepare("DELETE FROM sync_state WHERE key = ?").run(SCOPE_KEY);
+    return;
+  }
+  db.prepare(
+    "INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+  ).run(SCOPE_KEY, JSON.stringify(scope.projects));
+}
+
+/**
+ * The projects to choose from: those on this computer plus those the other
+ * devices publish, so a project left out earlier can be added back.
+ */
+export async function listScopeProjects(db: Database.Database): Promise<SyncProjectScopeInfo> {
+  const workspaceId = getSourceWorkspaceId(db);
+  const scope = getProjectScope(db);
+  const byId = new Map<string, { id: string; name: string; onThisComputer: boolean }>();
+  const local = db
+    .prepare("SELECT id, name, workspace_id FROM projects WHERE deleted_at IS NULL")
+    .all() as Array<{ id: string; name: string; workspace_id: string }>;
+  for (const p of local) {
+    if (workspaceId && p.workspace_id !== workspaceId) continue;
+    byId.set(p.id, { id: p.id, name: p.name, onThisComputer: true });
+  }
+  const store = getSyncStore(db);
+  if (store) {
+    const engine = getDesktopEngine(db);
+    const latest = new Map<string, OplogEntry>();
+    for (const e of await readPeerOplogs(store, engine.deviceId, workspaceId)) {
+      if (e.entity !== "projects") continue;
+      const prev = latest.get(e.entity_id);
+      if (!prev || compareHlc(e.hlc, prev.hlc) > 0) latest.set(e.entity_id, e);
+    }
+    for (const [id, e] of latest) {
+      if (byId.has(id) || e.op !== "put" || !e.payload || e.payload.deleted_at) continue;
+      const name = typeof e.payload.name === "string" ? e.payload.name : "Untitled project";
+      byId.set(id, { id, name, onThisComputer: false });
+    }
+  }
+  const projects = [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
+  return { scope: scope ? [...scope.projects] : null, projects };
+}
+
+/**
+ * Choose which projects this computer syncs (null: the whole workspace).
+ *
+ * Narrowing removes the other projects, and the workspace-wide data (people,
+ * teams, meetings, writing style), from this computer only: nothing is deleted
+ * on other devices. Because this computer's copy goes away, the change is
+ * refused unless another device already holds every one of those live rows at
+ * least as new as this computer's version. It syncs first, so local edits are
+ * published before that check.
+ */
+export function changeProjectScope(db: Database.Database, projects: string[] | null): Promise<SyncProjectScopeChange> {
+  return withFolderLock(async () => {
+    if (projects === null) {
+      saveProjectScope(db, null);
+      return { ok: true, removedProjects: 0 };
+    }
+    const store = getSyncStore(db);
+    if (!store) return { ok: false, message: "Turn on sync for this workspace first, so your other devices keep what this computer leaves out." };
+    const scope: ProjectScope = { projects: [...new Set(projects)] };
+
+    // Publish what's waiting here, then see what the other devices hold.
+    await syncDesktopLocked(db);
+    const engine = getDesktopEngine(db);
+    const held = new Map<string, string>();
+    for (const e of await readPeerOplogs(store, engine.deviceId, getSourceWorkspaceId(db))) {
+      const key = `${e.entity}\u0000${e.entity_id}`;
+      const prev = held.get(key);
+      if (!prev || compareHlc(e.hlc, prev) > 0) held.set(key, e.hlc);
+    }
+    const outside = engine.rowsOutsideScope(scope);
+    const notHeld = outside.filter(({ entity, entity_id, row }) => {
+      if (row.deleted_at) return false; // a tombstone holds nothing to lose
+      const mine = typeof row.hlc === "string" ? row.hlc : null;
+      const theirs = held.get(`${entity}\u0000${entity_id}`);
+      return !theirs || (mine !== null && compareHlc(theirs, mine) < 0);
+    });
+    if (notHeld.length > 0) {
+      return {
+        ok: false,
+        message:
+          notHeld.length === 1
+            ? "1 item outside those projects isn't on your other devices yet, so it would be lost from this computer. Let them sync, then try again."
+            : `${notHeld.length} items outside those projects aren't on your other devices yet, so they would be lost from this computer. Let them sync, then try again.`,
+      };
+    }
+
+    const { dropped } = engine.pruneToScope(scope);
+    saveProjectScope(db, scope);
+    if (dropped.length > 0 && _scopeFileCleaner) {
+      try {
+        await _scopeFileCleaner(dropped);
+      } catch (err) {
+        console.error("[sync] removing files of projects left out failed:", err);
+      }
+    }
+    refreshSyncStatus(db);
+    const removedProjects = dropped.filter((d) => d.entity === "projects" && !d.row.deleted_at).length;
+    return { ok: true, removedProjects };
+  });
 }
 
 // ── sync through a service (Dropbox) ─────────────────────────────────────────
@@ -700,13 +853,25 @@ async function syncDesktopLocked(db: Database.Database, projectNote?: NoteFilePr
     if (workspaceId) await clearRemovalMarker(store, workspaceId).catch(() => {});
     // Publish our full oplog. Store I/O is async so a slow or remote store
     // (iCloud, Dropbox) doesn't block the Electron main loop.
-    await publishOplog(store, engine.deviceId, engine.exportOplog(), workspaceId);
+    // With some projects chosen, this computer publishes, takes in and keeps only those.
+    const scope = getProjectScope(db);
+    const scoped = scope ? { scope } : undefined;
+    await publishOplog(store, engine.deviceId, engine.exportOplog(scoped), workspaceId);
     // Read + reconcile peers — only files for OUR workspace (source isolation).
     const peerEntries = await readPeerOplogs(store, engine.deviceId, workspaceId);
-    const { conflictCopies, applied } = engine.applyRemote(peerEntries);
+    const { conflictCopies, applied, left } = engine.applyRemote(peerEntries, scoped);
     // Re-publish if reconcile forwarded peer ops / minted conflict copies.
     if (peerEntries.length > 0) {
-      await publishOplog(store, engine.deviceId, engine.exportOplog(), workspaceId);
+      await publishOplog(store, engine.deviceId, engine.exportOplog(scoped), workspaceId);
+    }
+    // Notes that moved to a project this computer doesn't sync: their rows are
+    // gone, so remove their files before the watcher sees them.
+    if (left.length > 0 && _scopeFileCleaner) {
+      try {
+        await _scopeFileCleaner(left);
+      } catch (err) {
+        console.error("[sync] removing files of notes that left the synced projects failed:", err);
+      }
     }
 
     // Project inbound note changes onto disk (.md dual-write parity). Conflict
