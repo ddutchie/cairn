@@ -26,7 +26,8 @@ import { hasElectron } from "@/lib/ipc/client";
 import { modKey } from "@/components/layout/sidebar-utils";
 import type { AITextAction } from "../../../shared/notes/ai-actions";
 import {
-  NOTE_WRITE_MAX_SELECTION, joinContinuation, noteWriteKind, trimNoteContext, type NoteWriteKind,
+  NOTE_WRITE_MAX_SELECTION, cleanStreamingNoteWrite, joinContinuation, noteWriteKind, trimNoteContext, wrapLikeSelection,
+  type NoteWriteKind,
 } from "../../../shared/notes/ai-write";
 import {
   acceptAiSuggestion, discardAiSuggestion, getAiSuggestion, showAiSuggestion, type AiSuggestionOutcome,
@@ -72,10 +73,9 @@ function freshTarget(view: EditorView, target: InlineAITarget): InlineAITarget {
   return view.state.doc === target.doc ? target : targetFromView(view);
 }
 
-let requestSeq = 0;
 function newRequestId(): string {
-  requestSeq += 1;
-  return `note-ai-${Date.now().toString(36)}-${requestSeq}`;
+  // Unique across windows: the main process keeps one map of running requests.
+  return `note-ai-${crypto.randomUUID()}`;
 }
 
 export interface UseInlineAIArgs {
@@ -120,9 +120,10 @@ export function useInlineAI({ getView, noteTitle, workspaceId, projectId, enable
     }
     const requestId = newRequestId();
     const kind = noteWriteKind({ selection: target.selection, instruction: ask.instruction, action: ask.action });
-    const shape = (raw: string) => {
-      const text = raw.replace(/^\n+/, "");
-      return kind === "rewrite" ? text : joinContinuation(target.before, text);
+    // Streamed text is cleaned as it arrives so a think block or wrapping fence never shows.
+    const shape = (raw: string, final = false) => {
+      const text = final ? raw : cleanStreamingNoteWrite(raw, target.selection);
+      return kind === "rewrite" ? wrapLikeSelection(target.selection, text) : joinContinuation(target.before, text);
     };
     setPhase({ kind: "running", target, ask, requestId });
     showAiSuggestion(view, { from: target.from, to: target.to, text: "", status: "streaming" });
@@ -161,7 +162,7 @@ export function useInlineAI({ getView, noteTitle, workspaceId, projectId, enable
         discardAiSuggestion(v);
         return;
       }
-      const final = shape(text);
+      const final = shape(text, true);
       setPhase({ kind: "ready", target, ask, requestId, text: final });
       showAiSuggestion(v, { from: target.from, to: target.to, text: final, status: "ready" });
     } catch (err) {
@@ -301,6 +302,8 @@ function InlineAIBarBody({ ai }: InlineAIBarProps) {
 
   function onKeyDown(e: React.KeyboardEvent) {
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); ai.close(); return; }
+    // Focus is in this box once the draft is ready, so Tab accepts here (the editor's Tab can't).
+    if (e.key === "Tab" && !e.shiftKey && phase.kind === "ready" && !value.trim()) { e.preventDefault(); ai.accept(); return; }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       if (phase.kind === "ready" && (e.metaKey || e.ctrlKey)) { ai.accept(); return; }

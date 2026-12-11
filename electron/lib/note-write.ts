@@ -70,8 +70,8 @@ export function sanitizeNoteWriteRequest(raw: unknown): NoteWriteRequest {
 
 /**
  * Run one note-write request. `onDelta` gets raw reply text as it arrives; the
- * result is the cleaned reply. An abort (abortNoteWrite or the timeout) resolves
- * with whatever text had arrived.
+ * result is the cleaned reply. abortNoteWrite (the user's Stop) resolves with
+ * whatever text had arrived; the timeout rejects, so a cut-off reply isn't offered as a draft.
  */
 export async function runNoteWrite(
   raw: unknown,
@@ -88,7 +88,8 @@ export async function runNoteWrite(
   running.get(req.requestId)?.abort();
   const controller = new AbortController();
   running.set(req.requestId, controller);
-  const timer = setTimeout(() => controller.abort(), NOTE_WRITE_TIMEOUT_MS);
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, NOTE_WRITE_TIMEOUT_MS);
   try {
     const reply = await deps.run({
       systemPrompt: NOTE_WRITE_SYSTEM_PROMPT + styleSection(deps.styleCheatsheet()),
@@ -99,6 +100,8 @@ export async function runNoteWrite(
       workspaceId: req.workspaceId ?? undefined,
       projectId: req.projectId ?? undefined,
     });
+    // A reply cut off by the timeout isn't a draft to accept; a Stop by the user is.
+    if (timedOut) throw new Error("The AI took too long and stopped partway. Try again, or ask for less.");
     return { text: cleanNoteWriteReply(reply, req.selection) };
   } finally {
     clearTimeout(timer);

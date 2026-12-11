@@ -70,4 +70,21 @@ describe("runNoteWrite", () => {
     await expect(p).resolves.toEqual({ text: "first" });
     expect(deltas).toEqual(["first"]);
   });
+
+  it("rejects a reply cut off by the timeout instead of offering half a draft", async () => {
+    vi.useFakeTimers();
+    try {
+      const p = runNoteWrite({ ...req, requestId: "r2" }, deps({
+        run: ({ signal, onText }) => new Promise((resolve) => {
+          onText("half a");
+          signal.addEventListener("abort", () => resolve("half a"));
+        }),
+      }), () => {});
+      const check = expect(p).rejects.toThrow(/took too long/);
+      await vi.advanceTimersByTimeAsync(121_000);
+      await check;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

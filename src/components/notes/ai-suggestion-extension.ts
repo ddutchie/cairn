@@ -171,7 +171,8 @@ export function aiSuggestion(options: AiSuggestionOptions = {}): Extension {
     theme,
     Prec.highest(keymap.of([
       { key: "Mod-j", run: () => options.onRequest?.() ?? false, preventDefault: true },
-      { key: "Tab", run: acceptAiSuggestion },
+      // While a draft streams, Tab does nothing (indenting would throw the draft away).
+      { key: "Tab", run: (v) => acceptAiSuggestion(v) || getAiSuggestion(v)?.status === "streaming" },
       { key: "Escape", run: discardAiSuggestion },
     ])),
     EditorView.updateListener.of((u) => {

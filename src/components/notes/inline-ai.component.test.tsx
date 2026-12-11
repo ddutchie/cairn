@@ -94,6 +94,17 @@ describe("Write with AI", () => {
     expect(view!.state.doc.toString()).toBe("The plan");
   });
 
+  it("accepts with Tab from the prompt box and keeps the selection's line break", async () => {
+    noteWrite.mockResolvedValue({ text: "The plan" });
+    render(<Harness doc={"teh plan\n## Risks"} cursor={0} />);
+    act(() => { view!.dispatch({ selection: { anchor: 0, head: 9 } }); });
+    fireEvent.click(screen.getByText("open"));
+    fireEvent.click(screen.getByText("Fix grammar"));
+    await screen.findByTestId("inline-ai-accept");
+    fireEvent.keyDown(screen.getByPlaceholderText(/Ask for a change/), { key: "Tab" });
+    expect(view!.state.doc.toString()).toBe("The plan\n## Risks");
+  });
+
   it("shows why it failed and leaves the note alone", async () => {
     noteWrite.mockRejectedValue(new Error("Set up AI in Settings → AI & Chat to write with AI."));
     render(<Harness doc="Hello" cursor={5} />);

@@ -94,8 +94,10 @@ export function buildNoteWritePrompt(req: NoteWriteRequest): string {
       "<selection>\n" + req.selection + "\n</selection>",
       "<after_selection>\n" + after + "\n</after_selection>",
     );
-    const task = req.action && req.action !== "custom"
-      ? AI_ACTION_INSTRUCTIONS[req.action]
+    const preset = req.action && req.action !== "custom" ? AI_ACTION_INSTRUCTIONS[req.action] : "";
+    // A typed follow-up on a preset goes in <change_request> below; without a draft it joins the preset.
+    const task = preset
+      ? (instruction && !req.previous?.trim() ? `${preset}\nAlso: ${instruction}` : preset)
       : instruction || AI_ACTION_INSTRUCTIONS.rephrase;
     parts.push(`Task: ${task}\nReply with the text that replaces <selection>, and nothing else. Keep its markdown structure unless the task says otherwise.`);
   } else {
@@ -110,26 +112,41 @@ export function buildNoteWritePrompt(req: NoteWriteRequest): string {
         "or the next few items if the cursor is in a list. Do not restate what is already written, and lead into <after_cursor> if there is any.",
       );
     } else {
-      const task = req.action && req.action !== "custom" ? AI_ACTION_INSTRUCTIONS[req.action] : instruction;
+      const preset = req.action && req.action !== "custom" ? AI_ACTION_INSTRUCTIONS[req.action] : "";
+      const task = preset
+        ? (instruction && !req.previous?.trim() ? `${preset}\nAlso: ${instruction}` : preset)
+        : instruction;
       parts.push(`Task: ${task}\nReply with the text to insert at the cursor, and nothing else.`);
     }
   }
 
   const previous = (req.previous ?? "").trim();
   if (previous) {
-    parts.push(
-      "<previous_draft>\n" + previous + "\n</previous_draft>\n" +
-      "The user saw this draft and asked for a change. Apply their request to the draft and reply with the full new version.",
-    );
+    const change = instruction
+      ? "<change_request>\n" + instruction + "\n</change_request>\n" +
+        "The user saw this draft and asked for the change in <change_request>. Apply it to the draft and reply with the full new version."
+      : "The user saw this draft and asked for another version. Reply with the full new version.";
+    parts.push("<previous_draft>\n" + previous + "\n</previous_draft>\n" + change);
   }
 
   return parts.join("\n\n");
 }
 
+/** A code fence that wraps the whole reply, and only one fence. */
+function wholeReplyFence(trimmed: string): string | null {
+  const m = trimmed.match(/^```[\w-]*\n([\s\S]*?)\n```$/);
+  if (!m) return null;
+  return /^```/m.test(m[1]) ? null : m[1];
+}
+
+const QUOTE_PAIRS: Record<string, string> = { '"': '"', "“": "”", "'": "'" };
+
 /**
  * Clean a model reply before it becomes a suggestion: drop a code fence that
  * wraps the whole reply (unless the selection itself was a fenced block), a
  * leading "Here is…:" line, and matching quotes around a one-line reply.
+ * Leading line breaks are kept (a reply can start a new paragraph or list);
+ * trailing whitespace is dropped.
  */
 export function cleanNoteWriteReply(raw: string, selection = ""): string {
   let text = raw.replace(/\r\n/g, "\n");
@@ -137,25 +154,73 @@ export function cleanNoteWriteReply(raw: string, selection = ""): string {
   text = text.replace(/^\s*<think>[\s\S]*?<\/think>\s*/i, "");
   const trimmed = text.trim();
   const selectionIsFence = /^\s*```/.test(selection);
-  const fence = trimmed.match(/^```[\w-]*\n([\s\S]*?)\n```$/);
-  if (fence && !selectionIsFence) text = fence[1];
+  const fenced = selectionIsFence ? null : wholeReplyFence(trimmed);
+  if (fenced !== null) text = fenced;
   text = text.replace(/^\s*(?:sure[,!.]?\s*)?(?:here(?:'s| is| are)\b[^\n]*:)\s*\n/i, "");
   const one = text.trim();
   if (!one.includes("\n") && one.length > 1) {
-    const q = one.match(/^(["“'])([\s\S]*)(["”'])$/);
-    if (q && !selection.trim().startsWith(q[1])) text = q[2];
+    const close = QUOTE_PAIRS[one[0]];
+    if (close && one.endsWith(close) && !selection.trim().startsWith(one[0])) {
+      const inner = one.slice(1, -1);
+      // Not a wrapper when the same quote also appears inside ("Done," she said, "ok").
+      if (!inner.includes(one[0]) && !inner.includes(close)) text = inner;
+    }
   }
-  return text.replace(/^\n+/, "").replace(/\s+$/, "");
+  return text.replace(/\s+$/, "");
 }
 
 /**
- * The text to insert at the cursor for a continuation, with the spacing a
- * human would type: a space after a word, nothing after a space or line break.
+ * Clean a reply that is still streaming: hide a think block that hasn't closed,
+ * a wrapping fence's opening line and a "Here is…:" line, so they never flash
+ * into the note. The final reply goes through cleanNoteWriteReply.
+ */
+export function cleanStreamingNoteWrite(raw: string, selection = ""): string {
+  let text = raw.replace(/\r\n/g, "\n");
+  if (/^\s*<think>/i.test(text)) {
+    const end = text.search(/<\/think>/i);
+    if (end < 0) return "";
+    text = text.slice(end + "</think>".length).replace(/^\s+/, "");
+  }
+  if (!/^\s*```/.test(selection)) {
+    const t = text.replace(/^\s+/, "");
+    if (t.startsWith("```")) {
+      const nl = t.indexOf("\n");
+      if (nl < 0) return "";
+      text = t.slice(nl + 1).replace(/\n```\s*$/, "");
+    }
+  }
+  if (/^\s*(?:sure[,!.]?\s*)?here(?:'s| is| are)\b/i.test(text)) {
+    const nl = text.indexOf("\n");
+    if (nl < 0) return "";
+    if (/:\s*$/.test(text.slice(0, nl))) text = text.slice(nl + 1);
+  }
+  return text;
+}
+
+/**
+ * The text to insert at the cursor, with the spacing a human would type: a
+ * space after a word, a line break before a list item or heading that starts
+ * on a line that already has text, and no more blank lines than the reply asked for.
  */
 export function joinContinuation(before: string, text: string): string {
   if (!text) return text;
+  const leading = (text.match(/^\n*/) ?? [""])[0].length;
+  if (leading > 0) {
+    const have = (before.match(/\n*$/) ?? [""])[0].length;
+    if (!before) return text.slice(leading);
+    return "\n".repeat(Math.max(0, leading - have)) + text.slice(leading);
+  }
   const last = before.slice(-1);
   if (!last || /\s/.test(last)) return text;
+  if (/^(?:[-*+] |\d+[.)] |#{1,6} |> |```)/.test(text)) return "\n" + text;
   if (/^[\s.,;:!?)\]]/.test(text)) return text;
   return " " + text;
+}
+
+/** A rewrite keeps the selection's own leading and trailing whitespace (its line breaks). */
+export function wrapLikeSelection(selection: string, text: string): string {
+  const lead = (selection.match(/^\s*/) ?? [""])[0];
+  const trail = (selection.match(/\s*$/) ?? [""])[0];
+  if (lead.length === selection.length) return text;
+  return lead + text.trim() + trail;
 }

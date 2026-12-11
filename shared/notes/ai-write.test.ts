@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import {
   NOTE_WRITE_AFTER_CHARS, NOTE_WRITE_BEFORE_CHARS, buildNoteWritePrompt, cleanNoteWriteReply,
-  joinContinuation, noteWriteKind, styleSection, trimNoteContext, type NoteWriteRequest,
+  cleanStreamingNoteWrite, joinContinuation, noteWriteKind, styleSection, trimNoteContext, wrapLikeSelection,
+  type NoteWriteRequest,
 } from "./ai-write";
 
 const base: NoteWriteRequest = { requestId: "r1", noteTitle: "Launch plan", before: "We ship on Friday", selection: "", after: "" };
@@ -123,5 +124,57 @@ describe("styleSection", () => {
   });
   it("includes the cheat sheet", () => {
     expect(styleSection("Short sentences.")).toContain("Short sentences.");
+  });
+});
+
+describe("review fixes", () => {
+  it("sends a typed follow-up on a preset rewrite as the change to make", () => {
+    const prompt = buildNoteWritePrompt({
+      requestId: "r", noteTitle: "T", before: "", selection: "teh plan", after: "",
+      action: "rephrase", instruction: "make it a bulleted list", previous: "The plan",
+    });
+    expect(prompt).toContain("<change_request>\nmake it a bulleted list\n</change_request>");
+    expect(prompt).toContain("<previous_draft>\nThe plan\n</previous_draft>");
+  });
+
+  it("adds typed words to a preset when there is no draft yet", () => {
+    const prompt = buildNoteWritePrompt({
+      requestId: "r", noteTitle: "T", before: "", selection: "teh plan", after: "",
+      action: "fix_grammar", instruction: "British spelling",
+    });
+    expect(prompt).toContain("Also: British spelling");
+  });
+
+  it("keeps a reply's leading line break and starts a list on its own line", () => {
+    expect(cleanNoteWriteReply("\n\n- [ ] Book room\n- [ ] Send invite\n")).toBe("\n\n- [ ] Book room\n- [ ] Send invite");
+    expect(joinContinuation("We ship Friday.", "\n\n- [ ] Book room")).toBe("\n\n- [ ] Book room");
+    expect(joinContinuation("We ship Friday.\n", "\n\n- [ ] Book room")).toBe("\n- [ ] Book room");
+    expect(joinContinuation("We ship Friday.", "- [ ] Book room")).toBe("\n- [ ] Book room");
+    expect(joinContinuation("", "\n\nHello")).toBe("Hello");
+  });
+
+  it("keeps a selection's own line breaks around a rewrite", () => {
+    expect(wrapLikeSelection("teh plan\n", "The plan")).toBe("The plan\n");
+    expect(wrapLikeSelection("  teh plan\n\n", "\nThe plan  ")).toBe("  The plan\n\n");
+    expect(wrapLikeSelection("teh plan", "The plan")).toBe("The plan");
+  });
+
+  it("only unwraps a fence that wraps the whole reply", () => {
+    const reply = "```js\na()\n```\nThen:\n```js\nb()\n```";
+    expect(cleanNoteWriteReply(reply)).toBe(reply);
+  });
+
+  it("only strips quotes that pair up", () => {
+    expect(cleanNoteWriteReply(`"Done," she said, 'finally'`)).toBe(`"Done," she said, 'finally'`);
+    expect(cleanNoteWriteReply("“Better words.”")).toBe("Better words.");
+  });
+
+  it("hides a think block, a wrapping fence and a preamble while streaming", () => {
+    expect(cleanStreamingNoteWrite("<think>The user wants")).toBe("");
+    expect(cleanStreamingNoteWrite("<think>x</think>\nAnswer so")).toBe("Answer so");
+    expect(cleanStreamingNoteWrite("```markdown\n- one")).toBe("- one");
+    expect(cleanStreamingNoteWrite("Here is the text")).toBe("");
+    expect(cleanStreamingNoteWrite("Here is the text:\nBetter")).toBe("Better");
+    expect(cleanStreamingNoteWrite("```ts\nconst a", "```ts\nold\n```")).toBe("```ts\nconst a");
   });
 });
