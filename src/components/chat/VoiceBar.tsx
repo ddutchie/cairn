@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { VoicePill } from "./VoicePill";
 import { useVoiceSession } from "@/hooks/useVoiceSession";
+import { useVoiceOverlay } from "@/hooks/useVoiceOverlay";
 import { useVoiceSettings } from "@/lib/voice/settings";
 import { voiceClient } from "@/lib/ipc/voice";
 import { cn } from "@/lib/utils";
@@ -49,6 +50,13 @@ export function VoiceBar({
     onPillChange?.(showPill);
     return () => onPillChange?.(false);
   }, [showPill, onPillChange]);
+
+  const status = voice.error ?? PHASE_LABEL[voice.phase];
+  const endVoice = () => {
+    setTyping(false);
+    voice.stop();
+  };
+  useVoiceOverlay(voice, status, endVoice);
 
   // Turning voice off in Settings ends a running session.
   useEffect(() => {
@@ -114,11 +122,6 @@ export function VoiceBar({
     },
   };
 
-  const status = voice.error ?? PHASE_LABEL[voice.phase];
-  const endVoice = () => {
-    setTyping(false);
-    voice.stop();
-  };
 
   if (showPill) {
     const speaking = voice.phase === "speaking";

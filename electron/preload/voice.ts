@@ -7,6 +7,7 @@ import type {
   VoiceSpeakRequest,
   VoiceTranscribeRequest,
 } from "../../shared/voice/types";
+import type { VoiceOverlayAction, VoiceOverlayState } from "../../shared/voice/overlay";
 
 export const voiceApi = {
   voice: {
@@ -17,6 +18,11 @@ export const voiceApi = {
     transcribe: (req: VoiceTranscribeRequest) => invokeContract("voice:transcribe", req),
     keepAwake: (req: { on: boolean }) => invokeContract("voice:keepAwake", req),
     requestMic: () => invokeContract("voice:requestMic"),
+    overlayState: (req: { state: VoiceOverlayState | null }) => invokeContract("voice:overlayState", req),
+    overlayReady: () => invokeContract("voice:overlayReady"),
+    overlayAction: (req: { action: VoiceOverlayAction }) => invokeContract("voice:overlayAction", req),
+    onOverlayState: (cb: (state: VoiceOverlayState) => void) => onIpcEvent("voice:overlay-state", cb),
+    onOverlayAction: (cb: (action: "interrupt" | "end") => void) => onIpcEvent("voice:overlay-action", cb),
     onDownloadProgress: (cb: (e: VoiceDownloadProgress) => void) => onIpcEvent("voice:download-progress", cb),
   },
 } as const;

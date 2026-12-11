@@ -51,6 +51,7 @@ import * as runtime from "./runtime/client";
 import { BootSplash } from "./splash/bootsplash";
 import { runBootSequence } from "./splash/boot-sequence";
 import { registerChatPopoutHandlers } from "./chat-popout";
+import { registerVoiceOverlayHandlers } from "./voice-overlay";
 import { initUsageRecorder } from "./lib/usage-recorder";
 import { isUpdaterQuitRequested } from "./lib/updater-quit";
 import { errMsg } from "./host-shared/errors";
@@ -217,6 +218,7 @@ app.whenReady().then(async () => {
   registerGitHandlers(ctx);
   registerSessionRuntimeHandlers(ctx);
   registerChatPopoutHandlers(ctx);
+  registerVoiceOverlayHandlers();
 
   // ── Splash + boot sequence ────────────────────────────────────────────
   // Create the splash window immediately so the user sees something while

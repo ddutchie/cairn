@@ -29,7 +29,12 @@ export class SentencePlayer {
   /** Set when Kokoro failed once this session, so we stop trying it. */
   private kokoroFailed = false;
 
-  constructor(private readonly settings: () => VoiceSettings, private readonly onLevel?: (playing: boolean) => void) {}
+  constructor(
+    private readonly settings: () => VoiceSettings,
+    private readonly onLevel?: (playing: boolean) => void,
+    /** A sentence has started to be heard. */
+    private readonly onSentence?: (text: string) => void,
+  ) {}
 
   get playing(): boolean {
     return this.current !== null || this.queue.length > 0;
@@ -114,6 +119,7 @@ export class SentencePlayer {
     try {
       const audio = this.useKokoro() || item.audio ? await (item.audio ?? this.synth(item)) : null;
       if (gen !== this.generation) return;
+      this.onSentence?.(item.text);
       if (audio && audio.pcm.length > 0) await this.playPcm(audio, gen);
       else await this.speakSystem(item.text, gen);
     } catch (e) {
