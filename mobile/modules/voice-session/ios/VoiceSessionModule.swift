@@ -5,6 +5,15 @@ private let EVENT_INTERRUPTION = "onInterruption"
 private let EVENT_ROUTE_CHANGE = "onRouteChange"
 private let EVENT_MEDIA_RESET = "onMediaReset"
 private let EVENT_SPEECH_DONE = "onSpeechDone"
+private let EVENT_START_REQUESTED = "onStartRequested"
+
+/// Left by the Talk to Cairn shortcut (plugins/app-intents/TalkToCairnIntent.swift, in the
+/// app target): when it ran, and a notification for a Cairn that is already running.
+private let START_REQUEST_KEY = "cairn.voice.startRequestedAt"
+private let START_REQUEST_NOTIFICATION = Notification.Name("CairnVoiceStartRequested")
+/// A request older than this is dropped rather than starting voice long after the press
+/// (Cairn was closed before Chat could take it). Long enough for a slow cold launch.
+private let START_REQUEST_MAX_AGE: TimeInterval = 120
 
 /// The best built-in voice on this phone for its language. iOS speaks with a small
 /// "compact" voice unless asked otherwise, even when the user has downloaded an
@@ -42,6 +51,8 @@ private func bestSystemVoice() -> AVSpeechSynthesisVoice? {
 /// an id; `onSpeechDone` fires once per id, finished or cut off.
 public class VoiceSessionModule: Module {
   private var observers: [NSObjectProtocol] = []
+  /// The Talk to Cairn shortcut's notification, kept apart from the audio observers.
+  private var startRequestObserver: NSObjectProtocol?
   private let synthesizer = AVSpeechSynthesizer()
   private lazy var speechDelegate = SpeechDelegate { [weak self] id, finished in
     self?.sendEvent(EVENT_SPEECH_DONE, ["id": id, "finished": finished])
@@ -64,9 +75,14 @@ public class VoiceSessionModule: Module {
   public func definition() -> ModuleDefinition {
     Name("VoiceSession")
 
-    Events(EVENT_INTERRUPTION, EVENT_ROUTE_CHANGE, EVENT_MEDIA_RESET, EVENT_SPEECH_DONE)
+    Events(EVENT_INTERRUPTION, EVENT_ROUTE_CHANGE, EVENT_MEDIA_RESET, EVENT_SPEECH_DONE, EVENT_START_REQUESTED)
 
     OnCreate {
+      self.startRequestObserver = NotificationCenter.default.addObserver(
+        forName: START_REQUEST_NOTIFICATION, object: nil, queue: .main
+      ) { [weak self] _ in
+        self?.sendEvent(EVENT_START_REQUESTED, [:])
+      }
       self.synthesizer.delegate = self.speechDelegate
       // Write into the voice-chat session rather than one of its own, so echo
       // cancellation sees what Cairn says.
@@ -158,7 +174,22 @@ public class VoiceSessionModule: Module {
       self.stopAll()
     }
 
+    /// Whether the Talk to Cairn shortcut asked for a voice conversation in the last
+    /// two minutes. Clears the request, so only one caller gets true.
+    Function("takeStartRequest") { () -> Bool in
+      let defaults = UserDefaults.standard
+      let at = defaults.double(forKey: START_REQUEST_KEY)
+      guard at > 0 else { return false }
+      defaults.removeObject(forKey: START_REQUEST_KEY)
+      let age = Date().timeIntervalSince1970 - at
+      return age >= -5 && age <= START_REQUEST_MAX_AGE
+    }
+
     OnDestroy {
+      if let observer = self.startRequestObserver {
+        NotificationCenter.default.removeObserver(observer)
+        self.startRequestObserver = nil
+      }
       self.stopAll()
       self.removeObservers()
       self.engineLock.lock()
