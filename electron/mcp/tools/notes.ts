@@ -13,12 +13,11 @@ import {
   lockNote,
   unlockNote,
   getNoteVersion,
-  writeNoteFile,
   deleteNoteFile,
   findNoteFilePath,
   resolveTagNames
 } from "../db";
-import type { NoteFileData } from "../../host-shared/notes-io";
+import { commitWithNoteFile, relinkWithNoteFiles } from "../../lib/note-commit";
 import { traceTool } from "../../lib/tool-trace";
 
 /**
@@ -35,31 +34,6 @@ import { traceTool } from "../../lib/tool-trace";
  */
 export const CLOBBER_GUARD_MIN_EXISTING = 200;
 export const CLOBBER_GUARD_SHRINK_RATIO = 0.2;
-
-/**
- * Run a note's DB write and its .md write as one unit. The file is written
- * before the transaction commits, so if it throws, SQLite rolls back the row
- * and everything the write triggered (sync capture, change baselines, FTS,
- * notifications), and the error reaches the caller. Nothing is committed, so
- * there is no compensating update or tombstone for peers to see.
- *
- * Nests as a savepoint inside an outer transaction. Take lockNote() before
- * calling, so the file watcher (another process) can see the lock.
- */
-function commitWithNoteFile<T>(
-  db: Database.Database,
-  workspacePath: string,
-  write: () => T,
-  toFile: (written: T) => NoteFileData,
-): T {
-  // IMMEDIATE: take the write lock up front, so we can't touch the file and
-  // then fail to upgrade a read transaction.
-  return db.transaction(() => {
-    const written = write();
-    writeNoteFile(workspacePath, toFile(written));
-    return written;
-  }).immediate();
-}
 
 export function get_note(db: Database.Database, _snap: Snapshot, args: Record<string, any>) {
   const note = q.getNoteById(db, args.noteId as string);
@@ -427,7 +401,7 @@ export function rename_note(db: Database.Database, snap: Snapshot, workspacePath
   // .md (new slug path), so writeNoteFile unlinks the old path. Without the
   // lock, the file watcher would see that unlink, find no matching suppression,
   // and delete the row — destroying the note we just renamed.
-  const failedRelinkIds: string[] = [];
+  let failedRelinkIds: string[] = [];
   let updatedNote: ReturnType<typeof q.updateNote> | undefined;
   lockNote(db, noteId as string);
   try {
@@ -453,30 +427,10 @@ export function rename_note(db: Database.Database, snap: Snapshot, workspacePath
         renameFile: true,
       }));
 
-      q.rewriteInboundWikilinks(db, noteId as string, oldTargets, newTitle, (otherId, rewrite) => {
-        try {
-          return commitWithNoteFile(db, workspacePath, rewrite, (other) => ({
-            id: other.id,
-            projectId: other.projectId,
-            workspaceId: other.workspaceId as string,
-            title: other.title as string,
-            content: other.content,
-            tagIds: other.tagIds as string[],
-            linkedNoteIds: other.linkedNoteIds as string[],
-            linkedCardIds: other.linkedCardIds as string[],
-            isPinned: other.isPinned as boolean,
-            folder: (other.folder as string) ?? "",
-            createdAt: other.createdAt as string,
-            updatedAt: other.updatedAt as string,
-            archivedAt: other.archivedAt as string | undefined,
-            projectName: snap.projects.find((p) => p.id === other.projectId)?.name ?? other.projectId as string,
-          }));
-        } catch (e) {
-          failedRelinkIds.push(otherId);
-          console.warn("[rename_note] failed to persist relinked note file:", e instanceof Error ? e.message : e);
-          return null;
-        }
-      });
+      ({ failedIds: failedRelinkIds } = relinkWithNoteFiles(db, workspacePath, noteId as string, oldTargets, newTitle, (other) => ({
+        ...other,
+        projectName: snap.projects.find((p) => p.id === other.projectId)?.name ?? other.projectId as string,
+      })));
     }).immediate();
   } finally {
     unlockNote(db, noteId as string);

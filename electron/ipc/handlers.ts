@@ -55,7 +55,8 @@ import { markUpdaterQuitRequested } from "../lib/updater-quit";
 import { readWorkspaceConfig, writeWorkspaceConfig } from "../workspace-config";
 import { markMcpNotificationsRead } from "../db/queries";
 import * as q from "../db/queries";
-import { writeNoteFile, deleteNoteFile, importVaultProjects, previewVaultImport, saveImportExclusions, setImportUnmanaged, syncNotesFromDisk, rollbackImport } from "../notes-files";
+import { deleteNoteFile, importVaultProjects, previewVaultImport, saveImportExclusions, setImportUnmanaged, syncNotesFromDisk, rollbackImport } from "../notes-files";
+import { commitWithNoteFile } from "../lib/note-commit";
 import { suppressNextChange } from "../file-watcher";
 import { getProjectName } from "./result-helpers";
 import { broadcastEvent } from "./registry";
@@ -357,10 +358,12 @@ export function registerAppHandlers(
       conflictDeps: {
         updateNoteBody: (id: string, title: string, content: string) => {
           suppressNextChange(id);
-          const note = q.updateNote(ctx.db, id, { title, content });
-          if (note) {
-            writeNoteFile(ctx.workspacePath, { ...note, projectName: getProjectName(ctx.db, note.projectId) });
-          }
+          commitWithNoteFile(
+            ctx.db,
+            ctx.workspacePath,
+            () => q.updateNote(ctx.db, id, { title, content }),
+            (note) => ({ ...note, projectName: getProjectName(ctx.db, note.projectId) }),
+          );
         },
         deleteNoteRow: (id: string) => {
           const note = q.getNoteById(ctx.db, id);

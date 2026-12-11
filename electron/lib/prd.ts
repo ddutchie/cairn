@@ -1,6 +1,6 @@
 import type Database from "better-sqlite3";
 import * as q from "../db/queries";
-import { writeNoteFile } from "../notes-files";
+import { commitWithNoteFile } from "./note-commit";
 import { type LLMConfig } from "./llm";
 import { newId } from "../db/utils";
 
@@ -42,14 +42,13 @@ export async function generatePrd(
   }
 
   const noteId = newId();
-  const note = q.createNote(db, {
+  const note = commitWithNoteFile(db, workspacePath, () => q.createNote(db, {
     id: noteId,
     projectId: args.projectId,
     workspaceId: project.workspaceId,
     title: args.title,
     content: prdMarkdown,
-  });
-  writeNoteFile(workspacePath, { ...note, projectName: project.name });
+  }), (n) => ({ ...n, projectName: project.name }));
 
   insertNotification?.("generate_prd", "PRD created", `"${args.title}" added to ${project.name}`);
 

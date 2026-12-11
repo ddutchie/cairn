@@ -106,6 +106,7 @@ export { CAIRN_APP_IDENTITY, setCurrentOpencodeSessionId, getCurrentOpencodeSess
 export { wireApiFor, wireBaseUrlFor, type PiApi } from "../lib/model-pricing";
 export { isSecretFile, bashReferencesSecretFile } from "../lib/coding-tools/secrets";
 export { getBashExecutable } from "../lib/proc";
+export { commitWithNoteFile } from "../lib/note-commit";
 export { discoverSkills, loadSkill } from "../lib/skills";
 export type { SkillMeta, SkillContent } from "../lib/skills";
 export { getCachedConfig } from "../lib/config-cache";
