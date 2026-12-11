@@ -918,3 +918,30 @@ html[data-window-resizing] [data-chat-margin] {
   .cairn-stack.is-drop .cairn-slab { animation: none; }
   .cairn-stack.is-busy .cairn-shine { animation: none; opacity: 0.25; }
 }
+
+/* ── Floating voice window ──────────────────────────────────────────────────
+   See-through: the desktop shows behind the pill and the messages. */
+.voice-overlay-pill {
+  background: color-mix(in srgb, var(--voice-pill) 82%, transparent);
+}
+.voice-overlay-line {
+  animation: voice-overlay-in 320ms ease-out;
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  border: 1px solid color-mix(in srgb, var(--text-primary) 10%, transparent);
+}
+.voice-overlay-you {
+  background: color-mix(in srgb, var(--accent) 85%, transparent);
+  color: var(--accent-fg);
+}
+@keyframes voice-overlay-in {
+  from {
+    opacity: 0;
+    translate: 0 14px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-overlay-line {
+    animation: none;
+  }
+}
