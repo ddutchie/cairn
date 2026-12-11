@@ -29,8 +29,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 
 let view: EditorView | null = null;
 
-function Harness({ doc, cursor }: { doc: string; cursor: number }) {
-  const ai = useInlineAI({ getView: () => view, noteTitle: "Launch plan", workspaceId: "ws", projectId: "p", enabled: true });
+function Harness({ doc, cursor, noteId = "n1" }: { doc: string; cursor: number; noteId?: string }) {
+  const ai = useInlineAI({ getView: () => view, noteId, noteTitle: "Launch plan", workspaceId: "ws", projectId: "p", enabled: true });
   const aiRef = useRef(ai);
   useEffect(() => { aiRef.current = ai; });
   const mount = useCallback((host: HTMLDivElement | null) => {
@@ -103,6 +103,25 @@ describe("Write with AI", () => {
     await screen.findByTestId("inline-ai-accept");
     fireEvent.keyDown(screen.getByPlaceholderText(/Ask for a change/), { key: "Tab" });
     expect(view!.state.doc.toString()).toBe("The plan\n## Risks");
+  });
+
+  it("drops the draft and stops the request when another note opens", async () => {
+    noteWrite.mockImplementation(() => new Promise(() => {}));
+    const { rerender } = render(<Harness doc="Hello" cursor={5} noteId="a" />);
+    fireEvent.click(screen.getByText("open"));
+    fireEvent.keyDown(screen.getByPlaceholderText(/continue writing/), { key: "Enter" });
+    expect(await screen.findByText("Writing…")).toBeTruthy();
+    const id = noteWrite.mock.calls[0][0].requestId;
+    rerender(<Harness doc="Hello" cursor={5} noteId="b" />);
+    await waitFor(() => expect(screen.queryByTestId("inline-ai-bar")).toBeNull());
+    expect(noteWriteAbort).toHaveBeenCalledWith(id);
+  });
+
+  it("ignores Enter that confirms an IME candidate", () => {
+    render(<Harness doc="Hello" cursor={5} />);
+    fireEvent.click(screen.getByText("open"));
+    fireEvent.keyDown(screen.getByPlaceholderText(/continue writing/), { key: "Enter", keyCode: 229 });
+    expect(noteWrite).not.toHaveBeenCalled();
   });
 
   it("shows why it failed and leaves the note alone", async () => {

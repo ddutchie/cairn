@@ -101,6 +101,17 @@ export function useInlineAI({ getView, noteId, noteTitle, workspaceId, projectId
     if (p.kind === "running" && hasElectron()) void aiClient.noteWriteAbort(p.requestId).catch(() => {});
   }, []);
 
+  // Another note opened in this editor (or it closed): the draft was for the old note.
+  const [shownNoteId, setShownNoteId] = useState(noteId);
+  if (shownNoteId !== noteId) {
+    setShownNoteId(noteId);
+    setPhaseState({ kind: "closed" });
+  }
+  useEffect(() => () => {
+    abortRunning();
+    phaseRef.current = { kind: "closed" };
+  }, [noteId, abortRunning]);
+
   const close = useCallback(() => {
     abortRunning();
     const view = getView();
@@ -124,7 +135,7 @@ export function useInlineAI({ getView, noteId, noteTitle, workspaceId, projectId
     // Streamed text is cleaned as it arrives so a think block or wrapping fence never shows.
     const shape = (raw: string, final = false) => {
       const text = final ? raw : cleanStreamingNoteWrite(raw, target.selection);
-      return kind === "rewrite" ? wrapLikeSelection(target.selection, text) : joinContinuation(target.before, text);
+      return kind === "rewrite" ? wrapLikeSelection(target.selection, text) : joinContinuation(target.before, text, target.after);
     };
     setPhase({ kind: "running", target, ask, requestId });
     showAiSuggestion(view, { from: target.from, to: target.to, text: "", status: "streaming" });
@@ -303,6 +314,8 @@ function InlineAIBarBody({ ai }: InlineAIBarProps) {
       : "Ask the AI to write, or press Enter to continue writing…";
 
   function onKeyDown(e: React.KeyboardEvent) {
+    // Enter or Escape that confirms an IME candidate belongs to the IME.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); ai.close(); return; }
     // Focus is in this box once the draft is ready, so Tab accepts here (the editor's Tab can't).
     if (e.key === "Tab" && !e.shiftKey && phase.kind === "ready" && !value.trim()) { e.preventDefault(); ai.accept(); return; }

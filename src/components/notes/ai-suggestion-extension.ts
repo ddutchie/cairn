@@ -11,6 +11,8 @@
 
 import { Annotation, EditorSelection, Prec, StateEffect, StateField, type Extension, type Transaction } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, keymap, type DecorationSet } from "@codemirror/view";
+import { isolateHistory } from "@codemirror/commands";
+import { previewSourceRanges } from "@/lib/livePreview";
 
 export interface AiSuggestion {
   /** Start of the replaced range, or the insertion point. */
@@ -52,6 +54,8 @@ class SuggestionWidget extends WidgetType {
   eq(other: SuggestionWidget) {
     return other.text === this.text && other.streaming === this.streaming && other.replacing === this.replacing;
   }
+  /** A multi-line draft adds line breaks; CodeMirror needs the count to measure heights. */
+  get lineBreaks() { return this.text.split("\n").length - 1; }
   toDOM() {
     const el = document.createElement("span");
     el.className = "cm-ai-suggestion" + (this.replacing ? " cm-ai-suggestion-replace" : "");
@@ -103,8 +107,9 @@ export function acceptAiSuggestion(view: EditorView): boolean {
     changes: { from: s.from, to: s.to, insert: s.text },
     selection: EditorSelection.cursor(end),
     effects: [setAiSuggestion.of(null), EditorView.scrollIntoView(end, { y: "nearest" })],
-    annotations: outcomeAnnotation.of("accepted"),
     userEvent: "input.ai",
+    // Typing straight after accepting is its own undo step.
+    annotations: [outcomeAnnotation.of("accepted"), isolateHistory.of("full")],
   });
   view.focus();
   return true;
@@ -168,6 +173,10 @@ export function aiSuggestion(options: AiSuggestionOptions = {}): Extension {
   return [
     aiSuggestionField,
     suggestionDecorations,
+    previewSourceRanges.of((state) => {
+      const s = state.field(aiSuggestionField, false);
+      return s ? [{ from: s.from, to: s.to }] : [];
+    }),
     theme,
     Prec.highest(keymap.of([
       { key: "Mod-j", run: () => options.onRequest?.() ?? false, preventDefault: true },

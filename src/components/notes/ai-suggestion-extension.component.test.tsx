@@ -51,6 +51,15 @@ describe("aiSuggestion", () => {
     expect(v.state.doc.toString()).toBe("We ship");
   });
 
+  it("keeps typing right after accepting as its own undo step", () => {
+    const v = make("We ship");
+    showAiSuggestion(v, { from: 7, to: 7, text: " on Friday.", status: "ready" });
+    acceptAiSuggestion(v);
+    v.dispatch({ changes: { from: 18, insert: " Yay" }, userEvent: "input.type" });
+    undo(v);
+    expect(v.state.doc.toString()).toBe("We ship on Friday.");
+  });
+
   it("strikes through and replaces a selection", () => {
     const v = make("teh plan is good");
     showAiSuggestion(v, { from: 0, to: 8, text: "The plan", status: "ready" });

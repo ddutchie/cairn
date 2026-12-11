@@ -33,7 +33,9 @@ export async function runOneShot(opts: OneShotOptions): Promise<string> {
   const { systemPrompt, userPrompt, config, source, projectId, workspaceId, sessionId, maxTokens, temperature, signal, onText } = opts;
   const route = routeFromConfig(config);
   // First request to a new cloud host asks the person (shared/agent/ai-privacy.ts).
-  await ensureAiConsent(route.baseUrl);
+  // A caller abort (Stop, a timeout) ends the wait for that answer; the dialog itself stays.
+  await untilAborted(ensureAiConsent(route.baseUrl), signal);
+  if (signal?.aborted) return "";
   const { model, streamFn } = createRouteStream(route);
 
   const stream = streamFn(model, { systemPrompt, messages: [{ role: "user", content: userPrompt, timestamp: Date.now() }] }, {
@@ -67,4 +69,18 @@ export async function runOneShot(opts: OneShotOptions): Promise<string> {
   if (result.stopReason === "aborted") return text;
   if (!text.trim()) throw new Error("The model returned an empty response.");
   return text;
+}
+
+/** Settle with `p`, or with nothing as soon as `signal` aborts. */
+function untilAborted<T>(p: Promise<T>, signal?: AbortSignal): Promise<T | void> {
+  if (!signal) return p;
+  if (signal.aborted) return Promise.resolve();
+  return new Promise<T | void>((resolve, reject) => {
+    const onAbort = () => resolve();
+    signal.addEventListener("abort", onAbort, { once: true });
+    p.then(
+      (v) => { signal.removeEventListener("abort", onAbort); resolve(v); },
+      (e) => { signal.removeEventListener("abort", onAbort); reject(e); },
+    );
+  });
 }

@@ -154,6 +154,8 @@ export function cleanNoteWriteReply(raw: string, selection = ""): string {
   let text = raw.replace(/\r\n/g, "\n");
   // Reasoning models sometimes leak a think block into the text.
   text = text.replace(/^\s*<think>[\s\S]*?<\/think>\s*/i, "");
+  // One that never closed (the user pressed Stop mid-reasoning) is all reasoning.
+  if (/^\s*<think>/i.test(text)) text = "";
   const trimmed = text.trim();
   const selectionIsFence = /^\s*```/.test(selection);
   const fenced = selectionIsFence ? null : wholeReplyFence(trimmed);
@@ -199,24 +201,40 @@ export function cleanStreamingNoteWrite(raw: string, selection = ""): string {
   return text;
 }
 
+const BLOCK_START = /^(?:[-*+] |\d+[.)] |#{1,6} |> |```)/;
+
 /**
  * The text to insert at the cursor, with the spacing a human would type: a
- * space after a word, a line break before a list item or heading that starts
- * on a line that already has text, and no more blank lines than the reply asked for.
+ * space after a word, a line break before a list item or heading when the
+ * line already has text, no more blank lines than the reply asked for, and a
+ * space or line break before text that follows the cursor.
  */
-export function joinContinuation(before: string, text: string): string {
+export function joinContinuation(before: string, text: string, after = ""): string {
   if (!text) return text;
+  return joinBefore(before, text) + joinAfter(text, after);
+}
+
+function joinBefore(before: string, text: string): string {
   const leading = (text.match(/^\n*/) ?? [""])[0].length;
   if (leading > 0) {
     const have = (before.match(/\n*$/) ?? [""])[0].length;
     if (!before) return text.slice(leading);
     return "\n".repeat(Math.max(0, leading - have)) + text.slice(leading);
   }
+  const line = before.slice(before.lastIndexOf("\n") + 1);
+  if (BLOCK_START.test(text) && line.trim()) return "\n" + text;
   const last = before.slice(-1);
   if (!last || /\s/.test(last)) return text;
-  if (/^(?:[-*+] |\d+[.)] |#{1,6} |> |```)/.test(text)) return "\n" + text;
   if (/^[\s.,;:!?)\]]/.test(text)) return text;
   return " " + text;
+}
+
+function joinAfter(text: string, after: string): string {
+  if (!after || /\s$/.test(text)) return "";
+  const next = after[0];
+  if (next === "\n") return "";
+  if (text.includes("\n")) return "\n";
+  return /[\p{L}\p{N}([{"“'`*_]/u.test(next) ? " " : "";
 }
 
 /** A rewrite keeps the selection's own leading and trailing whitespace (its line breaks). */

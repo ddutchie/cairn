@@ -177,4 +177,20 @@ describe("review fixes", () => {
     expect(cleanStreamingNoteWrite("Here is the text:\nBetter")).toBe("Better");
     expect(cleanStreamingNoteWrite("```ts\nconst a", "```ts\nold\n```")).toBe("```ts\nconst a");
   });
+
+  it("drops reasoning that never finished (Stop mid-think)", () => {
+    expect(cleanNoteWriteReply("<think>The user wants a list")).toBe("");
+  });
+
+  it("starts a block on its own line after a trailing space", () => {
+    expect(joinContinuation("We ship Friday. ", "- [ ] Book room")).toBe("\n- [ ] Book room");
+    expect(joinContinuation("- ", "Book room")).toBe("Book room");
+  });
+
+  it("leaves a space before text that follows the cursor", () => {
+    expect(joinContinuation("Hello ", "brave", "world")).toBe("brave ");
+    expect(joinContinuation("Hello ", "brave", ". Bye")).toBe("brave");
+    expect(joinContinuation("Hello ", "brave", "\nNext")).toBe("brave");
+    expect(joinContinuation("Intro", "\n\n- a\n- b", "Outro")).toBe("\n\n- a\n- b\n");
+  });
 });
