@@ -6,6 +6,8 @@ vi.mock("@/lib/ipc/session", () => ({
     getSessionMessages: vi.fn(async () => ({ messages: [] })),
     restoreContext: vi.fn(async () => undefined),
     listSessions: vi.fn(async () => []),
+    isRunning: vi.fn(async () => ({ running: false })),
+    deleteSession: vi.fn(async () => undefined),
   },
 }));
 
@@ -169,5 +171,17 @@ describe("activeCodingByProject", () => {
     s().removeTerminalSession("a1");
     expect(s().activeCodingByProject).toEqual({});
     expect(s().activeCodingSessionId).toBeNull();
+  });
+
+  it("brings a project's session back when deleting it fails", async () => {
+    vi.mocked(sessionClient.deleteSession).mockRejectedValueOnce(new Error("git said no"));
+    useCairnStore.setState({
+      codingSessionHistory: [makeCodingSessionSummary({ id: "a1", projectId: "p1" })],
+      activeCodingSessionId: "a1",
+      activeCodingByProject: { p1: "a1", p2: "b1" },
+    });
+    expect(await s().deleteCodingSessionFromHistory("a1")).toBe(false);
+    expect(s().activeCodingByProject).toEqual({ p1: "a1", p2: "b1" });
+    expect(s().activeCodingSessionId).toBe("a1");
   });
 });

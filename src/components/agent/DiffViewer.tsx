@@ -57,10 +57,20 @@ interface DiffViewerProps {
 
 type DiffScope = "session" | "all";
 
-/** Whether a diff file key (repo-relative) names `path` (absolute, or relative to the repo). */
-export function diffKeyMatchesPath(key: string, path: string): boolean {
+/**
+ * Whether a diff file key (repo-relative) names `path` (absolute, or relative to the repo).
+ * With `cwd` (the folder the diff was read in), an absolute path must lie in a repository that
+ * holds `cwd`: `/repo/a.ts` names the key `a.ts` for a diff of `/repo`, `/repo/src/a.ts` doesn't.
+ */
+export function diffKeyMatchesPath(key: string, path: string, cwd?: string): boolean {
   const clean = path.replace(/\\/g, "/");
-  return clean === key || clean.endsWith(`/${key}`);
+  if (clean === key) return true;
+  if (!clean.endsWith(`/${key}`)) return false;
+  // A relative path can't say which repository it is in.
+  if (!cwd || !(clean.startsWith("/") || /^[A-Za-z]:\//.test(clean))) return true;
+  const root = clean.slice(0, -(key.length + 1));
+  const dir = cwd.replace(/\\/g, "/").replace(/\/+$/, "");
+  return dir === root || dir.startsWith(`${root}/`);
 }
 
 export function DiffViewer({ cwd, focusPath, sessionPaths }: DiffViewerProps) {
@@ -112,8 +122,8 @@ export function DiffViewer({ cwd, focusPath, sessionPaths }: DiffViewerProps) {
   const scoped = !!sessionPaths && scope === "session";
   const files = useMemo(() => {
     if (!scoped) return allFiles;
-    return allFiles.filter((f, i) => sessionPaths!.some((p) => diffKeyMatchesPath(diffFileKey(f, i), p)));
-  }, [allFiles, scoped, sessionPaths]);
+    return allFiles.filter((f, i) => sessionPaths!.some((p) => diffKeyMatchesPath(diffFileKey(f, i), p, cwd)));
+  }, [allFiles, scoped, sessionPaths, cwd]);
 
   const toggleCollapse = useCallback((key: string) => {
     setCollapsed((prev) => {

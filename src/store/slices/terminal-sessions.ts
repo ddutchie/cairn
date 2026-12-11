@@ -238,6 +238,18 @@ function forgetCodingSelection(map: Record<string, string>, sessionId: string): 
   return next;
 }
 
+/**
+ * After a failed delete: put back the project entries that pointed at `sessionId` and that nothing
+ * has replaced since (persisted when it changes).
+ */
+function restoreCodingSelection(current: Record<string, string>, before: Record<string, string>, sessionId: string): Record<string, string> {
+  const back = Object.entries(before).filter(([project, id]) => id === sessionId && !(project in current));
+  if (back.length === 0) return current;
+  const next = { ...current, ...Object.fromEntries(back) };
+  storage.set(ACTIVE_CODING_BY_PROJECT_KEY, next);
+  return next;
+}
+
 /** Coding sessions with a delete in flight (see deleteCodingSessionFromHistory). */
 const deletingCodingSessions = new Set<string>();
 
@@ -951,6 +963,7 @@ export const createTerminalSessionsSlice: StateCreator<CairnStore, [], [], Termi
       const before = get();
       const removed = before.codingSessionHistory.find((h) => h.id === sessionId);
       const wasActive = before.activeCodingSessionId === sessionId;
+      const selectionBefore = before.activeCodingByProject;
       set((s) => ({
         codingSessionHistory: s.codingSessionHistory.filter((h) => h.id !== sessionId),
         activeCodingSessionId: s.activeCodingSessionId === sessionId ? null : s.activeCodingSessionId,
@@ -965,6 +978,8 @@ export const createTerminalSessionsSlice: StateCreator<CairnStore, [], [], Termi
             ? [...s.codingSessionHistory, removed].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
             : s.codingSessionHistory,
           activeCodingSessionId: wasActive && s.activeCodingSessionId === null ? sessionId : s.activeCodingSessionId,
+          // Each project's session as it was, unless another selection was made meanwhile.
+          activeCodingByProject: restoreCodingSelection(s.activeCodingByProject, selectionBefore, sessionId),
         }));
         window.dispatchEvent(new CustomEvent("cairn:ipc-error", { detail: { message: "Couldn't delete the session. It's still in the list, so you can try again." } }));
         return false;

@@ -11,4 +11,12 @@ describe("diffKeyMatchesPath", () => {
     expect(diffKeyMatchesPath("a.ts", "/repo/src/ba.ts")).toBe(false);
     expect(diffKeyMatchesPath("src/a.ts", "/repo/lib/a.ts")).toBe(false);
   });
+  it("with the diff's folder, only matches absolute paths in a repository that holds it", () => {
+    expect(diffKeyMatchesPath("a.ts", "/repo/a.ts", "/repo")).toBe(true);
+    expect(diffKeyMatchesPath("app/a.ts", "/repo/app/a.ts", "/repo/app")).toBe(true);
+    expect(diffKeyMatchesPath("index.ts", "/repo/src/lib/index.ts", "/repo")).toBe(false);
+    expect(diffKeyMatchesPath("src/x.ts", "/repo/packages/a/src/x.ts", "/repo")).toBe(false);
+    expect(diffKeyMatchesPath("a.ts", "/wt/a.ts", "/repo")).toBe(false);
+    expect(diffKeyMatchesPath("a.ts", "C:\\repo\\a.ts", "C:\\repo")).toBe(true);
+  });
 });
