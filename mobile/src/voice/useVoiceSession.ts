@@ -452,12 +452,18 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     void activity.current.update(withActivityLook(props)).catch(() => {});
   }, [props]);
 
-  // The card is told whether the phone is light or dark, so tell it again when that changes.
+  // The card is told whether the phone is light or dark, so tell it again when that changes,
+  // and on coming back to Cairn in case a change went by while it was in the background.
   useEffect(() => {
-    const sub = Appearance.addChangeListener(() => {
-      void activity.current?.update(withActivityLook(propsRef.current)).catch(() => {});
+    const refresh = () => void activity.current?.update(withActivityLook(propsRef.current)).catch(() => {});
+    const appearance = Appearance.addChangeListener(refresh);
+    const foreground = AppState.addEventListener("change", (state) => {
+      if (state === "active") refresh();
     });
-    return () => sub.remove();
+    return () => {
+      appearance.remove();
+      foreground.remove();
+    };
   }, []);
 
   const endActivity = useCallback((final: VoiceActivityProps) => {
