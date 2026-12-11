@@ -6,8 +6,9 @@
 
 import { mapOutsideInlineCode, stepFence, type Fence } from "@cairn/shared/notes/code";
 import { replaceEmojiCodes } from "@cairn/shared/notes/emoji";
-import { flattenDetails } from "@cairn/shared/notes/markdown";
-import { WIKILINK_RE } from "@cairn/shared/notes/wikilinks";
+import { CAIRN_NOTE_SCHEME, flattenDetails, noteTitleFromUrl } from "@cairn/shared/notes/markdown";
+import { WIKILINK_RE, resolveWikilinkRef } from "@cairn/shared/notes/wikilinks";
+import { citationsToNumberedLinks } from "@cairn/shared/notes/citations";
 
 export type GithubAlert = "NOTE" | "TIP" | "IMPORTANT" | "WARNING" | "CAUTION";
 
@@ -199,4 +200,27 @@ export function colorLiteralsToLinks(src: string): string {
 
 export function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Numbered citation links get their own scheme, so they can be styled as small source numbers. */
+export const CITE_SCHEME = "cairn://cite/";
+
+/**
+ * Citations from note search (`[Title › Heading](cairn://note/<id>#Heading "source")`)
+ * become short numbered links, with a Sources list of note links at the end.
+ */
+export function citationsToNumbers(src: string): string {
+  return citationsToNumberedLinks(src, CITE_SCHEME);
+}
+
+/**
+ * The note a tapped link opens, and the heading to scroll to: a citation
+ * (`cairn://cite/<id>#Heading`), or a note link by id or title, with or
+ * without `#Heading`. `find` resolves an id or title to a live note id.
+ */
+export function noteLinkTarget(url: string, find: (ref: string) => string | null | undefined): { id: string; heading?: string } | null {
+  const noteRef = noteTitleFromUrl(url.startsWith(CITE_SCHEME) ? CAIRN_NOTE_SCHEME + url.slice(CITE_SCHEME.length) : url);
+  if (noteRef == null) return null;
+  const { hit, heading } = resolveWikilinkRef(noteRef, find);
+  return hit ? { id: hit, ...(heading ? { heading } : {}) } : null;
 }

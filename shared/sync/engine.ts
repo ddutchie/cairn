@@ -18,6 +18,8 @@ import { Hlc, compareHlc, decodeHlc, encodeHlc } from "./hlc";
 import { SYNCABLE_TABLES, type SyncableTable } from "./schema";
 import { inspectConflict } from "./conflict";
 import { claimsDifferFrom, mergeClaims } from "../people/claims";
+import { extractEmbedNames } from "./attachments";
+import { PROJECT_OWNED_TABLES, SCOPE_RULES, projectIdOf, type ProjectScope } from "./scope";
 
 export type Op = "put" | "delete";
 export type ObservationFrontier = Record<string, string>;
@@ -318,6 +320,8 @@ export class SyncEngine {
   private now: () => number;
   /** Per-instance FK metadata cache (see `foreignKeys`). */
   private fkCache = new Map<string, Array<{ table: string; from: string; to: string | null }>>();
+  /** Local-only tables that cascade from a parent table (see `cascadeDependents`). */
+  private cascadeCache: Map<string, Array<{ table: string; from: string }>> | null = null;
 
   constructor(db: SyncDb, deviceId: string, opts?: { now?: () => number }) {
     this.db = db;
@@ -858,8 +862,13 @@ export class SyncEngine {
    * All oplog entries this device has, in HLC order (for a full peer sync).
    * Compacts first so the exported changelog carries one entry per live row,
    * not the full edit history.
+   *
+   * With `scope`, only rows that belong to those projects are exported (see
+   * ./scope.ts): the workspace row, the projects themselves, their columns,
+   * notes and cards, the tags they use and the images their notes embed.
+   * Workspace-wide data (people, teams, meetings, writing style) is left out.
    */
-  exportOplog(): OplogEntry[] {
+  exportOplog(opts?: { scope?: ProjectScope }): OplogEntry[] {
     this.compactOplog();
     const rows = this.db.prepare("SELECT * FROM sync_oplog ORDER BY seq ASC").all() as Array<{
       hlc: string;
@@ -870,7 +879,7 @@ export class SyncEngine {
       payload: string | null;
       observed: string | null;
     }>;
-    return rows.map((r) => {
+    const all = rows.map((r) => {
       const base = this.getRowBase(r.entity, r.entity_id);
       const observed = parseFrontier(r.observed);
       const tombstone = r.op === "put" && base?.delete_hlc && base.delete_origin
@@ -882,6 +891,229 @@ export class SyncEngine {
       // we are ahead of or behind them.
       return { ...r, payload: r.payload ? (JSON.parse(r.payload) as Record<string, unknown>) : null, observed, tombstone, v: SYNC_PROTOCOL_VERSION };
     });
+    return opts?.scope ? all.filter(this.scopeExportFilter(opts.scope)) : all;
+  }
+
+  /** Which exported entries a scope keeps. Built once per export from the current rows. */
+  private scopeExportFilter(scope: ProjectScope): (e: OplogEntry) => boolean {
+    const projects = new Set(scope.projects);
+    const ids = [...projects];
+    const tagIds = new Set<string>();
+    const embedNames = new Set<string>();
+    for (const table of ["notes", "task_cards", "projects"] as const) {
+      const idCol = table === "projects" ? "id" : "project_id";
+      const extra = table === "notes" ? ", content" : "";
+      for (const row of this.selectIn(table, idCol, ids, `tag_ids${extra}`, "deleted_at IS NULL")) {
+        for (const t of parseArray(row.tag_ids)) tagIds.add(t);
+        if (table === "notes") for (const n of extractEmbedNames(row.content as string | null)) embedNames.add(n);
+      }
+    }
+    return (e) => {
+      switch (SCOPE_RULES[e.entity]) {
+        case "workspace":
+          return true;
+        case "project":
+          return projects.has(e.entity_id);
+        case "owned": {
+          // The row as it is now decides, so a note that moved out is no longer published here.
+          const local = readRow(this.db, e.entity, e.entity_id);
+          const project = local ? projectIdOf(local) : projectIdOf(e.payload);
+          return project !== null && projects.has(project);
+        }
+        case "tag":
+          return tagIds.has(e.entity_id);
+        case "attachment": {
+          const local = readRow(this.db, e.entity, e.entity_id) ?? e.payload;
+          return typeof local?.name === "string" && embedNames.has(local.name);
+        }
+        case "workspaceWide":
+          return false;
+      }
+    };
+  }
+
+  /** Rows of `table` whose `col` is one of `values`, chunked to stay inside SQLite's parameter limit. */
+  private selectIn(table: string, col: string, values: string[], cols: string, where: string): Record<string, unknown>[] {
+    const out: Record<string, unknown>[] = [];
+    const CHUNK = 500;
+    for (let i = 0; i < values.length; i += CHUNK) {
+      const batch = values.slice(i, i + CHUNK);
+      const placeholders = batch.map(() => "?").join(",");
+      out.push(
+        ...(this.db
+          .prepare(`SELECT ${cols} FROM ${table} WHERE ${col} IN (${placeholders}) AND ${where}`)
+          .all(...batch) as Record<string, unknown>[]),
+      );
+    }
+    return out;
+  }
+
+  /**
+   * What a scoped device does with one incoming entry.
+   *
+   * - `apply`: reconcile it as usual.
+   * - `skip`: not this device's business.
+   * - `leave`: a newer put moved a row this device holds into a project outside
+   *   its scope, so the local copy goes away without sending a delete.
+   *
+   * Tags and image manifests are applied as they come: a scoped stream only
+   * carries the ones its projects use. A delete for a row this device never
+   * had is applied too, as a tombstone shell, so a late stale put can't bring
+   * the row back; the shell has no project and is never published.
+   */
+  private scopeApplyVerdict(projects: ReadonlySet<string>, entry: OplogEntry): "apply" | "skip" | "leave" {
+    switch (SCOPE_RULES[entry.entity]) {
+      case "workspace":
+      case "tag":
+      case "attachment":
+        return "apply";
+      case "workspaceWide":
+        return "skip";
+      case "project":
+        return projects.has(entry.entity_id) ? "apply" : "skip";
+      case "owned": {
+        if (entry.op === "delete") return "apply";
+        const local = readRow(this.db, entry.entity, entry.entity_id);
+        const target = projectIdOf(entry.payload) ?? projectIdOf(local);
+        if (target !== null && projects.has(target)) return "apply";
+        const localProject = projectIdOf(local);
+        const movedOut =
+          local !== undefined &&
+          !local.deleted_at &&
+          localProject !== null &&
+          projects.has(localProject) &&
+          typeof local.hlc === "string" &&
+          compareHlc(entry.hlc, local.hlc) > 0;
+        if (!movedOut) return "skip";
+        // A local change not yet stamped might be newer than this put; keep the
+        // row until it is published and let the next round decide.
+        const pending = this.db
+          .prepare("SELECT 1 FROM sync_pending WHERE entity = ? AND entity_id = ? LIMIT 1")
+          .get(entry.entity, entry.entity_id);
+        return pending ? "skip" : "leave";
+      }
+    }
+  }
+
+  /**
+   * Remove a row from this device only: no delete op, nothing staged, and its
+   * sync bookkeeping goes with it, so the device stops publishing the row.
+   * Local data that hangs off the row (search embeddings, history) is removed
+   * too. Callers must have the capture triggers suppressed.
+   */
+  private dropLocalRow(entity: SyncableTable, id: string): void {
+    this.deleteLocalDependents(entity, id);
+    this.db.prepare(`DELETE FROM ${entity} WHERE id = ?`).run(id);
+    this.db.prepare("DELETE FROM sync_oplog WHERE entity = ? AND entity_id = ?").run(entity, id);
+    this.db.prepare("DELETE FROM sync_row_base WHERE entity = ? AND entity_id = ?").run(entity, id);
+    this.db.prepare("DELETE FROM sync_pending WHERE entity = ? AND entity_id = ?").run(entity, id);
+    this.db.prepare("DELETE FROM sync_state WHERE key = ?").run(`observed-${this.deleteObservationKey(entity, id)}`);
+  }
+
+  /**
+   * Delete rows in local-only tables that point at `entity`/`id` with ON DELETE
+   * CASCADE. Done by hand because reconcile runs with foreign keys off. Synced
+   * tables are left to the caller, which decides row by row.
+   */
+  private deleteLocalDependents(entity: string, id: string, depth = 0): void {
+    if (depth > 3) return;
+    for (const dep of this.cascadeDependents(entity)) {
+      if (depth < 3 && this.cascadeDependents(dep.table).length > 0) {
+        const hasId = tableColumns(this.db, dep.table).includes("id");
+        if (hasId) {
+          const childIds = this.db.prepare(`SELECT id FROM ${dep.table} WHERE ${dep.from} = ?`).all(id) as Array<{ id: string }>;
+          for (const c of childIds) this.deleteLocalDependents(dep.table, c.id, depth + 1);
+        }
+      }
+      this.db.prepare(`DELETE FROM ${dep.table} WHERE ${dep.from} = ?`).run(id);
+    }
+  }
+
+  /** Local-only tables with a cascading foreign key to `parent`'s id. */
+  private cascadeDependents(parent: string): Array<{ table: string; from: string }> {
+    if (!this.cascadeCache) {
+      this.cascadeCache = new Map();
+      const tables = this.db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+        .all() as Array<{ name: string }>;
+      const synced = new Set<string>(SYNCABLE_TABLES);
+      for (const { name } of tables) {
+        if (synced.has(name)) continue;
+        const fks = this.db.prepare(`PRAGMA foreign_key_list(${name})`).all() as Array<{
+          table: string;
+          from: string;
+          to: string | null;
+          on_delete?: string;
+        }>;
+        for (const fk of fks) {
+          if ((fk.on_delete ?? "").toUpperCase() !== "CASCADE") continue;
+          if (fk.to && fk.to !== "id") continue;
+          const list = this.cascadeCache.get(fk.table) ?? [];
+          list.push({ table: name, from: fk.from });
+          this.cascadeCache.set(fk.table, list);
+        }
+      }
+    }
+    return this.cascadeCache.get(parent) ?? [];
+  }
+
+  /**
+   * Narrow this device to `scope`: remove every row outside it from this device
+   * only, without sending deletes, so the other devices keep their copies. Used
+   * when a device switches from the whole workspace to some projects, or drops
+   * a project from its scope.
+   *
+   * Rows with local changes that haven't been staged into the oplog yet are
+   * kept and counted in `pending`; publish, then prune again. Tags and image
+   * manifests are kept: they are small and hold no project content.
+   */
+  pruneToScope(scope: ProjectScope): { removed: number; pending: number } {
+    const projects = new Set(scope.projects);
+    const existing = new Set(
+      (this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((r) => r.name),
+    );
+    const pendingRows = new Set(
+      (this.db.prepare("SELECT entity, entity_id FROM sync_pending").all() as Array<{ entity: string; entity_id: string }>).map(
+        (r) => `${r.entity}\u0000${r.entity_id}`,
+      ),
+    );
+    const doomed: Array<{ entity: SyncableTable; id: string }> = [];
+    let pending = 0;
+    const consider = (entity: SyncableTable, id: string) => {
+      if (pendingRows.has(`${entity}\u0000${id}`)) pending++;
+      else doomed.push({ entity, id });
+    };
+    for (const table of PROJECT_OWNED_TABLES) {
+      if (!existing.has(table)) continue;
+      for (const r of this.db.prepare(`SELECT id, project_id FROM ${table}`).all() as Array<{ id: string; project_id: unknown }>) {
+        const p = projectIdOf(r);
+        if (p === null || !projects.has(p)) consider(table, r.id);
+      }
+    }
+    if (existing.has("projects")) {
+      for (const r of this.db.prepare("SELECT id FROM projects").all() as Array<{ id: string }>) {
+        if (!projects.has(r.id)) consider("projects", r.id);
+      }
+    }
+    for (const table of SYNCABLE_TABLES) {
+      if (SCOPE_RULES[table] !== "workspaceWide" || !existing.has(table)) continue;
+      for (const r of this.db.prepare(`SELECT id FROM ${table}`).all() as Array<{ id: string }>) consider(table, r.id);
+    }
+    if (doomed.length === 0) return { removed: 0, pending };
+
+    const fkRow = this.db.prepare("PRAGMA foreign_keys").get() as { foreign_keys?: number } | undefined;
+    const fkWasOn = fkRow?.foreign_keys === 1;
+    if (fkWasOn) this.db.prepare("PRAGMA foreign_keys = OFF").run();
+    try {
+      this.db.transaction(() => {
+        this.setSuppress(true);
+        for (const d of doomed) this.dropLocalRow(d.entity, d.id);
+        this.setSuppress(false);
+      })();
+    } finally {
+      if (fkWasOn) this.db.prepare("PRAGMA foreign_keys = ON").run();
+    }
+    return { removed: doomed.length, pending };
   }
 
   /**
@@ -892,13 +1124,21 @@ export class SyncEngine {
    * Returns `conflictCopies` (new conflict-copy row ids) and `applied` — the
    * ops that actually changed local state (skipped stale ops are omitted). The
    * desktop uses `applied` to project note changes back into their .md files.
+   *
+   * With `scope`, entries outside those projects are ignored, and a row that a
+   * newer put moved into a project outside the scope is removed from this
+   * device only. Those rows are listed in `left`, apart from `applied`, so a
+   * caller can tidy up (a note's .md file) without treating it as a delete.
    */
-  applyRemote(entries: OplogEntry[]): {
+  applyRemote(entries: OplogEntry[], opts?: { scope?: ProjectScope }): {
     conflictCopies: string[];
     applied: Array<{ entity: SyncableTable; entity_id: string; op: Op }>;
+    left: Array<{ entity: SyncableTable; entity_id: string }>;
   } {
     const conflictCopies: string[] = [];
     const applied: Array<{ entity: SyncableTable; entity_id: string; op: Op }> = [];
+    const left: Array<{ entity: SyncableTable; entity_id: string }> = [];
+    const scopeProjects = opts?.scope ? new Set(opts.scope.projects) : null;
     let recorded = false;
     const sorted = [...entries].sort((a, b) => compareHlc(a.hlc, b.hlc));
 
@@ -929,6 +1169,15 @@ export class SyncEngine {
         // keeping the loop alive. Skipping makes the un-sync self-healing.
         if (!(SYNCABLE_TABLES as readonly string[]).includes(entry.entity)) continue;
         this.hlc.receive(entry.hlc);
+        if (scopeProjects) {
+          const verdict = this.scopeApplyVerdict(scopeProjects, entry);
+          if (verdict === "skip") continue;
+          if (verdict === "leave") {
+            this.dropLocalRow(entry.entity, entry.entity_id);
+            left.push({ entity: entry.entity, entity_id: entry.entity_id });
+            continue;
+          }
+        }
         if (entry.op === "delete") this.markObservedDelete(entry.entity, entry.entity_id, entry.hlc);
         let res;
         try {
@@ -980,7 +1229,7 @@ export class SyncEngine {
     } finally {
       if (fkWasOn) this.db.prepare("PRAGMA foreign_keys = ON").run();
     }
-    return { conflictCopies, applied };
+    return { conflictCopies, applied, left };
   }
 
   private reconcileOne(entry: OplogEntry): { applied: boolean; conflictCopyId: string | null; outcome: SyncOutcome } {

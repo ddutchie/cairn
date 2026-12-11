@@ -2,7 +2,7 @@ import { parseWikilinks, resolveWikilinkRef } from "./wikilink-parser";
 import type { Note, TaskCard, BoardColumn } from "@/types";
 import { agentClient } from "./ipc/agent";
 import { hasElectron } from "./ipc/client";
-import { isNoteAiExcluded, markdownHasNoAiTag, NO_AI_TAG } from "../../shared/agent/ai-privacy";
+import { isNoAiTagName, isNoteAiExcluded, markdownIsNoAi, NO_AI_TAG } from "../../shared/agent/ai-privacy";
 
 /**
  * Parses raw prompt text for wikilinks [[Title]] and backticked paths `path`.
@@ -24,6 +24,11 @@ export async function resolvePromptContext(
   tags: ReadonlyArray<{ id: string; name: string }> = [],
 ): Promise<string> {
   const tagName = new Map(tags.map((t) => [t.id, t.name]));
+  // Cairn writes a note's tag ids, not names, into its file, so a file is judged by these too.
+  const noAiIndex = {
+    tagIds: new Set(tags.filter((t) => isNoAiTagName(t.name)).map((t) => t.id)),
+    noteIds: new Set(notes.filter((n) => isNoteAiExcluded(n.tagIds, (id) => tagName.get(id))).map((n) => n.id)),
+  };
   const wikilinks = parseWikilinks(prompt);
 
   // Extract backticked paths
@@ -101,7 +106,7 @@ ${card.description || "(no description)"}`);
           const absolutePath = `${cleanCwd}/${cleanPath}`;
 
           const content = await agentClient.readFile(absolutePath);
-          if (/\.md$/i.test(fileMatch) && markdownHasNoAiTag(content)) {
+          if (/\.md$/i.test(fileMatch) && markdownIsNoAi(content, noAiIndex)) {
             attachedContext.push(`\`${fileMatch}\`:
 ---
 (This note is tagged #${NO_AI_TAG}, so Cairn doesn't send its content to AI.)`);

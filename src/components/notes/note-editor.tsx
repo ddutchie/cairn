@@ -694,7 +694,9 @@ function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) 
             {note.isPinned ? <PinOff size={13} /> : <Pin size={13} />}
           </IconButton>
           <IconButton
-            label={noteIsNoAi ? "Never sent to AI. Click to allow AI again" : "Never send this note to AI"} tooltipSide="top"
+            label={noteIsNoAi
+              ? "Never sent to AI from now on. Chats that already read it keep that text. Click to allow AI again"
+              : "Never send this note to AI from now on. Chats that already read it keep that text"} tooltipSide="top"
             pressed={noteIsNoAi}
             onClick={toggleNoAi}
             className={cn("size-auto p-1.5", noteIsNoAi

@@ -15,9 +15,9 @@ const ai = <T>(fn: (api: AiApi) => Promise<T>) => domainCall("ai", fn);
 
 export const aiClient = {
   generatePrd: (args: IpcArgs<"ai:generatePrd">[0]) => ai((a) => a.generatePrd(args)),
-  generateCommitMessage: (args: { diff: string; config: AiRequestConfig }) =>
+  generateCommitMessage: (args: { diff: string; config: AiRequestConfig; cwd?: string }) =>
     ai((a) => a.generateCommitMessage(args)),
-  generatePrDescription: (args: { diff: string; config: AiRequestConfig; template?: string }) =>
+  generatePrDescription: (args: { diff: string; config: AiRequestConfig; template?: string; cwd?: string }) =>
     ai((a) => a.generatePrDescription(args)),
   explainArchitecture: (args: { summary: string; config: AiRequestConfig }) =>
     ai((a) => a.explainArchitecture(args)),

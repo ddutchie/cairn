@@ -10,9 +10,9 @@ export const aiApi = {
   // ── AI helpers ────────────────────────────────
   ai: {
     generatePrd: (args: IpcArgs<"ai:generatePrd">[0]) => invokeContract("ai:generatePrd", args),
-    generateCommitMessage: (args: { diff: string; config: AiRequestConfig }) =>
+    generateCommitMessage: (args: { diff: string; config: AiRequestConfig; cwd?: string }) =>
       invokeContract("ai:generateCommitMessage", args),
-    generatePrDescription: (args: { diff: string; config: AiRequestConfig; template?: string }) =>
+    generatePrDescription: (args: { diff: string; config: AiRequestConfig; template?: string; cwd?: string }) =>
       invokeContract("ai:generatePrDescription", args),
     explainArchitecture: (args: { summary: string; config: AiRequestConfig }) =>
       invokeContract("ai:explainArchitecture", args),
