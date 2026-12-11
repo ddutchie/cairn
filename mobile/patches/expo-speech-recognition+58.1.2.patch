@@ -1,5 +1,5 @@
 diff --git a/node_modules/expo-speech-recognition/ios/ExpoSpeechRecognizer.swift b/node_modules/expo-speech-recognition/ios/ExpoSpeechRecognizer.swift
-index 6cde665..a215e71 100644
+index 6cde665..94ebf4d 100644
 --- a/node_modules/expo-speech-recognition/ios/ExpoSpeechRecognizer.swift
 +++ b/node_modules/expo-speech-recognition/ios/ExpoSpeechRecognizer.swift
 @@ -773,10 +773,12 @@ actor ExpoSpeechRecognizer: ObservableObject {
@@ -54,21 +54,3 @@ index 6cde665..a215e71 100644
        }
        guard !restartAudioEngineForRouteChange() else {
          return
-@@ -842,6 +855,17 @@ actor ExpoSpeechRecognizer: ObservableObject {
-     newEngine.attach(mixerNode)
-     newEngine.connect(inputNode, to: mixerNode, format: audioFormat)
- 
-+    // Cairn patch: the new engine needs echo cancellation too, or a hands-free
-+    // conversation hears itself after headphones or a car connect.
-+    if options.iosVoiceProcessingEnabled == true {
-+      do {
-+        try newEngine.inputNode.setVoiceProcessingEnabled(true)
-+        try newEngine.outputNode.setVoiceProcessingEnabled(true)
-+      } catch {
-+        print("expo-speech-recognition: WARNING - Failed to set voice processing: \(error)")
-+      }
-+    }
-+
-     do {
-       try Self.prepareEngine(
-         audioEngine: newEngine,
