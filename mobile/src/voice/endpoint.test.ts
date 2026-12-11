@@ -61,6 +61,16 @@ describe("UtteranceTracker", () => {
     expect(t.result("put them in Archive", false, 200, after)).toEqual([{ type: "speech-start" }]);
   });
 
+  it("drops an utterance that starts on a short word and turns out to be Cairn's sentence", () => {
+    const t = new UtteranceTracker();
+    const after = { speaking: false, trailing: "Okay, I moved the cards." };
+    expect(t.result("okay", false, 0, after)).toEqual([{ type: "speech-start" }]);
+    expect(t.result("okay I moved the cards", true, 300, after)).toEqual([{ type: "utterance", text: "" }]);
+    expect(t.result("okay", true, 1000, after)).toEqual([{ type: "speech-start" }, { type: "utterance", text: "okay" }]);
+    expect(t.result("okay", false, 2000, after)).toEqual([{ type: "speech-start" }]);
+    expect(t.result("okay put them in Archive", true, 2300, after)).toEqual([{ type: "utterance", text: "okay put them in Archive" }]);
+  });
+
   it("reset drops a half-heard utterance", () => {
     const t = new UtteranceTracker();
     t.result("add a task", false, 0, quiet);

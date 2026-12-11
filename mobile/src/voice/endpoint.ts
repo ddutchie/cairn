@@ -147,6 +147,8 @@ export class UtteranceTracker {
   private readonly bargeInWords: number;
   private started = false;
   private text = "";
+  /** What Cairn was saying (or had just said) when this utterance started. */
+  private heardOver: string | undefined;
   private lastChange = 0;
 
   constructor(opts: EndpointOptions = {}) {
@@ -163,6 +165,7 @@ export class UtteranceTracker {
   reset(): void {
     this.started = false;
     this.text = "";
+    this.heardOver = undefined;
   }
 
   /** A recognizer result: the whole transcript so far, and whether the recognizer called it final. */
@@ -177,6 +180,7 @@ export class UtteranceTracker {
       // The recognizer can deliver Cairn's last sentence after it has finished playing.
       if (!ctx.speaking && !isShortReply(text) && looksLikeEcho(text, ctx.trailing)) return out;
       this.started = true;
+      this.heardOver = ctx.speaking ? ctx.spoken : ctx.trailing;
       out.push({ type: "speech-start" });
     }
     if (text !== this.text) {
@@ -195,7 +199,12 @@ export class UtteranceTracker {
 
   private finish(): EndpointSignal[] {
     const text = this.text;
+    const heardOver = this.heardOver;
     this.reset();
-    return text ? [{ type: "utterance", text }] : [];
+    if (!text) return [];
+    // It started on a word or two ("okay") and grew into Cairn's own sentence: an empty
+    // utterance, so the machine goes back to listening without a prompt.
+    if (!isShortReply(text) && !isStopCommand(text) && looksLikeEcho(text, heardOver)) return [{ type: "utterance", text: "" }];
+    return [{ type: "utterance", text }];
   }
 }
