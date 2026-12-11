@@ -8,7 +8,7 @@ import { DEFAULT_WORKSPACE_ICON, DEFAULT_PROJECT_ICON } from "@/lib/workspace-ic
 import { clearPendingImport, markOnboardingInProgress, readPendingImport, savePendingImport } from "@/lib/onboarding-progress";
 import { modKey } from "@/components/layout/sidebar-utils";
 import { appClient } from "@/lib/ipc/app";
-import type { OnboardingStep } from "./shared";
+import { onboardingFeatures, type OnboardingStep } from "./shared";
 import { StepChooseFolder } from "./StepChooseFolder";
 import { StepWorkspaceDetails } from "./StepWorkspaceDetails";
 import { StepWelcome } from "./StepWelcome";
@@ -20,8 +20,6 @@ import { StepAI, activeProviderLabel } from "./StepAI";
 import { StepTools } from "./StepTools";
 import { StepPanels } from "./StepPanels";
 import { StepVoice } from "./StepVoice";
-import { voiceClient } from "@/lib/ipc/voice";
-import { hasElectron } from "@/lib/ipc/client";
 import { useVoiceSettings } from "@/lib/voice/settings";
 
 type ImportPreview = Awaited<ReturnType<NonNullable<typeof window.electron>["probeWorkspaceFolder"]>>;
@@ -99,9 +97,9 @@ export function Onboarding({ onComplete, initialStep = "choose-folder" }: Props)
   const [hasProject, setHasProject] = useState(initialStep === "done" || initialStep === "ai");
   const providerLabel = useCairnStore((s) => activeProviderLabel(s.aiConfig));
   const voiceOn = useVoiceSettings().enabled;
-  const hasVoiceStep = voiceClient.isAvailable();
-  // Installing connectors needs the tools IPC, which the web build lacks.
-  const hasToolsStep = hasElectron("tools");
+  // Tools and voice need their desktop bridges, which the web build lacks. The
+  // progress dots read the same check, so they count only the steps shown here.
+  const { tools: hasToolsStep, voice: hasVoiceStep } = onboardingFeatures();
   // Set when the starter project is created, so the done step can offer to remove it.
   const [projectError, setProjectError] = useState<string | null>(null);
 
