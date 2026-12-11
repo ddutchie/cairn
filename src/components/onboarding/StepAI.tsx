@@ -6,12 +6,16 @@ import { useCairnStore } from "@/store";
 import { Button } from "@/components/ui/button";
 import { AIProviderModal } from "@/components/chat/AIProviderModal";
 import { LocalServersCard } from "@/components/settings/AISettings";
+import { localSearchAvailable } from "@/lib/local-search";
 import { Shell, NavRow } from "./shared";
+import { LocalSearchCard } from "./LocalSearchCard";
 
 interface Props {
   /** Omitted when going back would create a second project. */
   onBack?: () => void;
   onNext: () => void;
+  /** Told when "Let chat search your notes" changes. */
+  onLocalSearchChange?: (enabled: boolean) => void;
 }
 
 /** The provider Chat uses right now, as "Name · model", or null when none is set. */
@@ -29,10 +33,11 @@ export function activeProviderLabel(config: {
 /**
  * Onboarding: connect an AI provider for Chat and the coding agent. Reuses the
  * chat's "Add an AI provider" dialog (same form, community catalog and keychain
- * storage as Settings) and the Models page's local server detection. Skippable;
- * the chat keeps prompting until a provider is set.
+ * storage as Settings) and the Models page's local server detection, then offers
+ * local search so chat can find and cite notes. Skippable; the chat keeps
+ * prompting until a provider is set.
  */
-export function StepAI({ onBack, onNext }: Props) {
+export function StepAI({ onBack, onNext, onLocalSearchChange }: Props) {
   const label = useCairnStore((s) => activeProviderLabel(s.aiConfig));
   const [adding, setAdding] = useState(false);
 
@@ -67,6 +72,8 @@ export function StepAI({ onBack, onNext }: Props) {
           <p className="text-xs font-medium text-[var(--text-secondary)]">Or use a model on this computer</p>
           <LocalServersCard selectFor="both" />
         </div>
+
+        {localSearchAvailable() && <LocalSearchCard onChange={onLocalSearchChange} />}
 
         <p className="flex items-start gap-2 text-2xs text-[var(--text-tertiary)] leading-relaxed">
           <KeyRound size={12} className="mt-0.5 shrink-0" />
