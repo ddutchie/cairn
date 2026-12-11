@@ -1,0 +1,56 @@
+diff --git a/node_modules/expo-speech-recognition/ios/ExpoSpeechRecognizer.swift b/node_modules/expo-speech-recognition/ios/ExpoSpeechRecognizer.swift
+index 6cde665..94ebf4d 100644
+--- a/node_modules/expo-speech-recognition/ios/ExpoSpeechRecognizer.swift
++++ b/node_modules/expo-speech-recognition/ios/ExpoSpeechRecognizer.swift
+@@ -773,10 +773,12 @@ actor ExpoSpeechRecognizer: ObservableObject {
+       forName: AVAudioSession.routeChangeNotification,
+       object: AVAudioSession.sharedInstance(),
+       queue: .main
+-    ) { [weak self] _ in
++    ) { [weak self] notification in
+       let appState = UIApplication.shared.applicationState
++      let reason = (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt)
++        .flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
+       Task { [weak self] in
+-        await self?.handleAudioRouteChange(appState: appState)
++        await self?.handleAudioRouteChange(appState: appState, reason: reason)
+       }
+     }
+ 
+@@ -794,7 +796,9 @@ actor ExpoSpeechRecognizer: ObservableObject {
+     reset(andEmitEnd: true)
+   }
+ 
+-  private func handleAudioRouteChange(appState: UIApplication.State) {
++  private func handleAudioRouteChange(
++    appState: UIApplication.State, reason: AVAudioSession.RouteChangeReason?
++  ) {
+     // Read the task state here, on the actor, so it can't go stale before we act on it
+     let taskState = task?.state
+     // We only care about route changes when the recognizer is active
+@@ -802,11 +806,20 @@ actor ExpoSpeechRecognizer: ObservableObject {
+       // App deactivation can emit a route change while the audio session is
+       // being torn down. In that case we should stop recognition instead of
+       // trying to reconnect the engine again.
+-      guard appState == .active else {
+-        emitError(.audioSessionInterrupted)
+-        stopListening()
+-        reset(andEmitEnd: true)
+-        return
++      if appState != .active {
++        // Cairn patch: a hands-free conversation (voice processing on) keeps listening in
++        // the background and with the screen locked. Starting the recognizer posts route
++        // changes of its own, so only act when a device came or went or the engine stopped.
++        guard options?.iosVoiceProcessingEnabled == true else {
++          emitError(.audioSessionInterrupted)
++          stopListening()
++          reset(andEmitEnd: true)
++          return
++        }
++        let deviceChanged = reason == .newDeviceAvailable || reason == .oldDeviceUnavailable
++        if !deviceChanged && audioEngine?.isRunning == true {
++          return
++        }
+       }
+       guard !restartAudioEngineForRouteChange() else {
+         return
