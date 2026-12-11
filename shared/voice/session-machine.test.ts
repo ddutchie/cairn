@@ -95,6 +95,23 @@ describe("voice session machine", () => {
     expect(effects.some((e) => e.type === "respond-approval")).toBe(false);
   });
 
+  it("says tap when the card is answered on a phone", () => {
+    let state = initialVoiceState();
+    const effects: VoiceEffect[] = [];
+    for (const e of [
+      { type: "start", mode: "hands-free" },
+      { type: "approval-asked", ask: { ...ask, tool: "delete" }, prompt: "Needs a tap." },
+      { type: "sentence-done" },
+      { type: "transcript", text: "yes" },
+    ] as VoiceEvent[]) {
+      const r = stepVoice(state, e, { cardAction: "tap" });
+      state = r.state;
+      effects.push(...r.effects);
+    }
+    expect(effects).toContainEqual({ type: "speak", text: "That one needs a tap on the card.", kind: "notice" });
+    expect(effects.some((e) => e.type === "respond-approval")).toBe(false);
+  });
+
   it("queues speech said during a turn as the next prompt", () => {
     const { effects } = run([
       { type: "start", mode: "push-to-talk" },

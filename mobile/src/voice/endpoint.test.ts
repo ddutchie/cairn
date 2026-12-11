@@ -1,0 +1,59 @@
+import { describe, expect, it } from "vitest";
+
+import { looksLikeEcho, UtteranceTracker } from "./endpoint";
+
+const quiet = { speaking: false };
+
+describe("UtteranceTracker", () => {
+  it("starts on the first words and completes after the quiet time", () => {
+    const t = new UtteranceTracker({ silenceMs: 900 });
+    expect(t.result("", false, 0, quiet)).toEqual([]);
+    expect(t.result("add milk", false, 100, quiet)).toEqual([{ type: "speech-start" }]);
+    expect(t.result("add milk to", false, 400, quiet)).toEqual([]);
+    expect(t.tick(1200)).toEqual([]);
+    expect(t.tick(1300)).toEqual([{ type: "utterance", text: "add milk to" }]);
+    expect(t.hearing).toBe(false);
+    expect(t.tick(5000)).toEqual([]);
+  });
+
+  it("an unchanged repeat doesn't push the end back", () => {
+    const t = new UtteranceTracker({ silenceMs: 500 });
+    t.result("hello there", false, 0, quiet);
+    t.result("hello there", false, 400, quiet);
+    expect(t.tick(500)).toEqual([{ type: "utterance", text: "hello there" }]);
+  });
+
+  it("completes at once when the recognizer says final", () => {
+    const t = new UtteranceTracker();
+    expect(t.result("stop", true, 0, quiet)).toEqual([{ type: "speech-start" }, { type: "utterance", text: "stop" }]);
+  });
+
+  it("needs two words to talk over Cairn", () => {
+    const t = new UtteranceTracker();
+    const speaking = { speaking: true, spoken: "I moved three cards to Done." };
+    expect(t.result("uh", false, 0, speaking)).toEqual([]);
+    expect(t.result("wait actually", false, 100, speaking)).toEqual([{ type: "speech-start" }]);
+  });
+
+  it("ignores Cairn's own sentence leaking back", () => {
+    const t = new UtteranceTracker();
+    const speaking = { speaking: true, spoken: "I moved three cards to Done." };
+    expect(t.result("three cards to done", false, 0, speaking)).toEqual([]);
+    expect(t.hearing).toBe(false);
+  });
+
+  it("reset drops a half-heard utterance", () => {
+    const t = new UtteranceTracker();
+    t.result("add a task", false, 0, quiet);
+    t.reset();
+    expect(t.tick(10_000)).toEqual([]);
+  });
+});
+
+describe("looksLikeEcho", () => {
+  it("compares words, ignoring case and punctuation", () => {
+    expect(looksLikeEcho("Moved three cards", "I moved three cards to Done.")).toBe(true);
+    expect(looksLikeEcho("no wait stop", "I moved three cards to Done.")).toBe(false);
+    expect(looksLikeEcho("anything", undefined)).toBe(false);
+  });
+});

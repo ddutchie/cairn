@@ -33,7 +33,7 @@ import { getCachedPersonalitiesManifest } from "./personalities-registry";
 // desktop default (DEFAULT_AGENT_CONFIG.maxSteps in src/lib/constants.ts).
 
 export interface AgentEvent {
-  type: "text-delta" | "reasoning-delta" | "reasoning-summary-delta" | "tool-start" | "tool" | "usage" | "retry" | "final" | "error";
+  type: "text-delta" | "reasoning-delta" | "reasoning-summary-delta" | "tool-start" | "tool" | "step" | "usage" | "retry" | "final" | "error";
   delta?: string; // for text-delta / reasoning-delta / reasoning-summary-delta
   tool?: string;
   toolCallId?: string; // correlates a "tool-start" with its later "tool"
@@ -46,7 +46,11 @@ export interface AgentEvent {
   reasoning?: string; // accumulated reasoning text, on "final"
   reasoningSummary?: string; // condensed reasoning summary, on "final"
   usage?: ChatUsage; // context-window usage — per-turn on "usage", final round on "final"
+  step?: number; // "step": rounds whose tools have run; the conversation is consistent and can be resumed from here
 }
+
+/** What a turn stopped with an AbortSignal returns. */
+export const STOPPED_TEXT = "Stopped.";
 
 /** Build the system message (as a UIMessage part). */
 function systemMessage(): UIMessage {
@@ -204,6 +208,11 @@ export async function runAgent(
   const streamOptions = { temperature: getChatTemperature(), maxSteps };
 
   for (let turn = 0; turn < maxSteps; turn++) {
+    // Stopped between rounds (a tool was running when the stop came): end here, with every result recorded.
+    if (signal?.aborted) {
+      onEvent?.({ type: "error", text: STOPPED_TEXT });
+      return STOPPED_TEXT;
+    }
     // Build the assistant message we're producing this turn.
     const assistant: UIMessage = { id: msgId(), role: "assistant", parts: [] };
     let text = "";
@@ -268,6 +277,10 @@ export async function runAgent(
         }
         break;
       } catch (e) {
+        if (signal?.aborted) {
+          onEvent?.({ type: "error", text: STOPPED_TEXT });
+          return STOPPED_TEXT;
+        }
         const isAppleErr = e instanceof Error && e.name === "AppleLLMError";
         const detail = e instanceof Error ? e.message : String(e);
         if (!isAppleErr && !emitted && !signal?.aborted && attempt < RETRY.maxRetries && isRetryableErrorMessage(detail)) {
@@ -351,6 +364,7 @@ export async function runAgent(
     }
 
     conversation.push(assistant);
+    onEvent?.({ type: "step", step: turn + 1 });
     // Loop for the model's follow-up turn (it now sees the tool outputs).
     if (finishReason === "stop") {
       onEvent?.({ type: "final", text: finalText, reasoning: reasoning || undefined, reasoningSummary: reasoningSummary || undefined, usage: withBreakdown(usage) });

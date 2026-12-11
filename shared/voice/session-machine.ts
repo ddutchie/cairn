@@ -16,7 +16,7 @@
  *   only where `canApproveBySpeech` allows; unclear answers leave the card.
  * - A long reply is read up to `maxSpokenChars`, then "The rest is in the thread."
  */
-import { canApproveBySpeech, isStopCommand, parseSpokenAnswer, type VoiceAsk } from "./approvals";
+import { canApproveBySpeech, isStopCommand, needsCardLine, parseSpokenAnswer, type CardAction, type VoiceAsk } from "./approvals";
 import { REST_IN_THREAD } from "./context";
 import { numbersToWords } from "./numbers";
 
@@ -92,6 +92,8 @@ export type VoiceEffect =
 export interface MachineOptions {
   /** Characters of one reply read aloud before "The rest is in the thread." (default 600). */
   maxSpokenChars?: number;
+  /** How the card is answered here, for "That one needs a … on the card." (default "click"). */
+  cardAction?: CardAction;
 }
 
 export function initialVoiceState(): VoiceState {
@@ -208,7 +210,7 @@ export function stepVoice(state: VoiceState, event: VoiceEvent, opts: MachineOpt
           return settle(s, effects);
         }
         if (!canApproveBySpeech(ask)) {
-          s = speak(s, effects, "That one needs a click on the card.", "notice");
+          s = speak(s, effects, needsCardLine(opts.cardAction), "notice");
           return settle(s, effects);
         }
         if (parseSpokenAnswer(text) === "yes") {

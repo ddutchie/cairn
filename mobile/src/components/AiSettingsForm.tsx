@@ -81,6 +81,7 @@ import {
 } from "@/chat/models-dev";
 import { useAiSettingsStyles } from "./ai-settings/styles";
 import { SegmentButton } from "./ai-settings/SegmentButton";
+import { VoiceSettings } from "./ai-settings/VoiceSettings";
 import { Field } from "./ai-settings/Field";
 import { QuotaBar } from "./ai-settings/QuotaBar";
 import { PresetStepperRow } from "./ai-settings/PresetStepperRow";
@@ -1211,6 +1212,8 @@ export function AiSettingsForm({ onClose, section = "hub" }: { onClose: () => vo
                 </View>
                 <ChevronRight size={18} color={t.textTertiary} />
               </Pressable>
+
+              <VoiceSettings styles={styles} />
 
               {__DEV__ ? (
                 <>

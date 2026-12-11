@@ -1,0 +1,597 @@
+/**
+ * A voice conversation on iPhone, driving the same shared voice machine as the
+ * desktop (`@cairn/shared/voice/session-machine`) against the mobile agent loop.
+ *
+ * - Listening: the phone's speech recognizer (the same one dictation uses, with
+ *   its vocabulary and on-device preference) runs for the whole session inside
+ *   the voice-chat audio session, so Apple's echo cancellation keeps Cairn from
+ *   hearing itself. `UtteranceTracker` turns its partial results into "started
+ *   speaking" and "finished an utterance".
+ * - Speaking: the system voice, or Kokoro on the phone when the natural voice
+ *   is on and installed.
+ * - Keeping going with the phone locked: the session holds the microphone, which
+ *   the `audio` background mode allows; Mute keeps the microphone open and
+ *   ignores what it hears, so iOS doesn't suspend Cairn.
+ * - Lock screen: a Live Activity with the status, the current step, Mute and End.
+ * - End stops listening and speaking but not the task. Cairn asks iOS for its
+ *   extra background time to finish the current step; the chat saves a
+ *   checkpoint after every step, so a task iOS cuts off resumes when Cairn opens.
+ * - A phone call pauses the session; Cairn tries once to take the audio back
+ *   when it ends, and otherwise shows "Paused by your call" until it's opened.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AppState } from "react-native";
+import { addUserInteractionListener, type LiveActivity } from "expo-widgets";
+
+import { holdBackgroundTime } from "@modules/background-time";
+import { VoiceSession, playPcm, speakText } from "@modules/voice-session";
+import { VOICE_PROMPT_CONTEXT } from "@cairn/shared/voice/context";
+import { KOKORO_SAMPLE_RATE } from "@cairn/shared/voice/kokoro";
+import { SpeechStream } from "@cairn/shared/voice/sentences";
+import { initialVoiceState, stepVoice, type VoiceEffect, type VoiceEvent, type VoicePhase } from "@cairn/shared/voice/session-machine";
+import { StatusLineThrottle } from "@cairn/shared/voice/status-lines";
+import type { AgentEvent } from "@/chat/agent";
+import type { PendingConfirm } from "@/chat/confirm-store";
+import { humanizeToolCall, type HumanizeLookup } from "@/chat/humanize-tool";
+import { getCard, getNote, getProject } from "@/db/queries";
+import { deviceLocale, notifyDenied, speechNative, wantOnDevice } from "@/dictation/useDictation";
+import { dictationVocabulary } from "@/dictation/vocabulary";
+import { VOICE_ACTIVITY_END, VOICE_ACTIVITY_MUTE, voiceActivity } from "@/widgets/voice-activity";
+
+import { activityProps, type ActivityPause, type VoiceActivityProps } from "./activity-content";
+import { confirmCallId, spokenAskFor } from "./asks";
+import { UtteranceTracker } from "./endpoint";
+import { isNaturalVoiceInstalled, synthesizeNatural, unloadNaturalVoice } from "./natural-voice";
+import { getNaturalVoice } from "./voice-settings";
+
+/** What the chat screen does for the voice session. */
+export interface VoiceHost {
+  /** Send what the user said, with the voice context for the model (queued while a turn runs). */
+  sendPrompt: (text: string, context: string) => void;
+  /** Stop the running turn ("stop" said on its own). */
+  abortTurn: () => void;
+  /** Cancel the open confirmation card (a spoken no). */
+  cancelConfirm: () => void;
+}
+
+export interface VoiceSessionApi {
+  active: boolean;
+  /** The same status and step lines the lock screen shows. */
+  display: VoiceActivityProps;
+  phase: VoicePhase;
+  muted: boolean;
+  /** Why the session is paused (a phone call), if it is. */
+  paused: ActivityPause | null;
+  error: string | null;
+  start: () => Promise<void>;
+  end: () => void;
+  toggleMute: () => void;
+  /** Whether a turn started while voice was on (the chat checkpoints those). */
+  isVoiceTurn: () => boolean;
+  /** The chat calls these as its turn runs. */
+  turnStarted: () => void;
+  agentEvent: (e: AgentEvent) => void;
+  turnEnded: (ok: boolean) => void;
+}
+
+const TICK_MS = 200;
+/** How long after End a running task keeps going before the lock screen says it paused (iOS gives about 30 s). */
+const END_GRACE_MS = 25_000;
+const SPEECH_RATE = 1;
+
+const lookup: HumanizeLookup = {
+  noteTitle: (id) => getNote(id)?.title ?? undefined,
+  taskTitle: (id) => getCard(id)?.title ?? undefined,
+  projectName: (id) => getProject(id)?.name ?? undefined,
+};
+
+export function stepLineFor(tool: string, args: unknown): string {
+  return humanizeToolCall(tool, args && typeof args === "object" ? (args as Record<string, unknown>) : {}, undefined, lookup);
+}
+
+export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm | null): VoiceSessionApi {
+  const [phase, setPhase] = useState<VoicePhase>("off");
+  const [muted, setMuted] = useState(false);
+  const [paused, setPaused] = useState<ActivityPause | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [steps, setSteps] = useState(0);
+  const [stepLine, setStepLine] = useState<string | null>(null);
+  const [turnRunning, setTurnRunning] = useState(false);
+
+  const hostRef = useRef(host);
+  useEffect(() => {
+    hostRef.current = host;
+  }, [host]);
+
+  const machine = useRef(initialVoiceState());
+  const active = useRef(false);
+  const mutedRef = useRef(false);
+  const pausedRef = useRef<ActivityPause | null>(null);
+  const tracker = useRef(new UtteranceTracker());
+  /** Recognizer is between utterances: ignore results until it has restarted. */
+  const restarting = useRef(false);
+  const recognizing = useRef(false);
+  /** Bumped by stop-playback; pieces from before it don't count as finished sentences. */
+  const playGen = useRef(0);
+  const playChain = useRef<Promise<unknown>>(Promise.resolve());
+  const speaking = useRef<string[]>([]);
+  /** Headphones went away mid-reply: say nothing more from the loudspeaker until the user talks or they're back. */
+  const holdOutput = useRef(false);
+  const voiceTurn = useRef(false);
+  const activity = useRef<LiveActivity<VoiceActivityProps> | null>(null);
+  const releaseTime = useRef<(() => void) | null>(null);
+  const endTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const speech = useRef(new SpeechStream());
+  const throttle = useRef(new StatusLineThrottle());
+  const turnRunningRef = useRef(false);
+  const stepsRef = useRef(0);
+
+  // ── Speaking ────────────────────────────────────────────────────────────────
+
+  const say = useCallback((text: string, gen: number): Promise<boolean> => {
+    if (holdOutput.current) return Promise.resolve(false);
+    if (getNaturalVoice() && isNaturalVoiceInstalled()) {
+      const pcm = synthesizeNatural(text, "", SPEECH_RATE).catch(() => null);
+      const prev = playChain.current;
+      const played = (async () => {
+        await prev;
+        const samples = await pcm;
+        if (gen !== playGen.current || holdOutput.current) return false;
+        return samples ? playPcm(samples, KOKORO_SAMPLE_RATE) : speakText(text, SPEECH_RATE);
+      })();
+      playChain.current = played.catch(() => undefined);
+      return played;
+    }
+    return speakText(text, SPEECH_RATE);
+  }, []);
+
+  const dispatchRef = useRef<(event: VoiceEvent) => void>(() => {});
+
+  const apply = useCallback(
+    (effect: VoiceEffect) => {
+      switch (effect.type) {
+        case "begin-recording":
+        case "end-recording":
+          // The recognizer runs the whole session; the transcript arrives with the utterance.
+          break;
+        case "prompt":
+          hostRef.current.sendPrompt(effect.text, VOICE_PROMPT_CONTEXT);
+          break;
+        case "abort-turn":
+          hostRef.current.abortTurn();
+          break;
+        case "speak": {
+          const gen = playGen.current;
+          speaking.current.push(effect.text);
+          void say(effect.text, gen).finally(() => {
+            const i = speaking.current.indexOf(effect.text);
+            if (i >= 0) speaking.current.splice(i, 1);
+            if (gen === playGen.current) dispatchRef.current({ type: "sentence-done" });
+          });
+          break;
+        }
+        case "stop-playback":
+          playGen.current += 1;
+          speaking.current = [];
+          playChain.current = Promise.resolve();
+          VoiceSession?.stopSpeaking();
+          break;
+        case "respond-approval":
+          // Cards on the phone only ever take a spoken no (see asks.ts).
+          if (!effect.approved) hostRef.current.cancelConfirm();
+          break;
+      }
+    },
+    [say],
+  );
+
+  const dispatch = useCallback(
+    (event: VoiceEvent) => {
+      const result = stepVoice(machine.current, event, { cardAction: "tap" });
+      machine.current = result.state;
+      setPhase(result.state.phase);
+      for (const effect of result.effects) apply(effect);
+    },
+    [apply],
+  );
+  useEffect(() => {
+    dispatchRef.current = dispatch;
+  }, [dispatch]);
+
+  // ── Listening ───────────────────────────────────────────────────────────────
+
+  const startRecognizer = useCallback(async () => {
+    if (!speechNative || !active.current || pausedRef.current) return;
+    const lang = deviceLocale();
+    const onDevice = await wantOnDevice(lang);
+    if (!active.current || pausedRef.current) return;
+    tracker.current.reset();
+    restarting.current = false;
+    try {
+      speechNative.start({
+        lang,
+        interimResults: true,
+        continuous: true,
+        addsPunctuation: true,
+        requiresOnDeviceRecognition: onDevice,
+        contextualStrings: dictationVocabulary(),
+        iosTaskHint: "dictation",
+        // Share the voice session's setup rather than replacing it.
+        iosCategory: { category: "playAndRecord", categoryOptions: ["defaultToSpeaker", "allowBluetooth"], mode: "voiceChat" },
+        iosVoiceProcessingEnabled: true,
+      });
+      recognizing.current = true;
+    } catch {
+      recognizing.current = false;
+      setError("Cairn couldn't start listening. End voice and try again.");
+    }
+  }, []);
+
+  const restartRecognizer = useCallback(() => {
+    restarting.current = true;
+    tracker.current.reset();
+    try {
+      // Abort, not stop: stop would deliver the same words again as a final result.
+      speechNative?.abort();
+    } catch {
+      void startRecognizer();
+    }
+  }, [startRecognizer]);
+
+  useEffect(() => {
+    if (!speechNative) return;
+    const native = speechNative;
+    const subs = [
+      native.addListener("result", (ev) => {
+        if (!active.current || restarting.current || pausedRef.current) return;
+        if (mutedRef.current) {
+          tracker.current.reset();
+          return;
+        }
+        const transcript = ev.results[0]?.transcript ?? "";
+        const signals = tracker.current.result(transcript, ev.isFinal, Date.now(), {
+          speaking: machine.current.phase === "speaking",
+          spoken: speaking.current.join(" "),
+        });
+        for (const s of signals) {
+          if (s.type === "speech-start") {
+            holdOutput.current = false;
+            dispatchRef.current({ type: "speech-start" });
+          } else {
+            dispatchRef.current({ type: "speech-end" });
+            dispatchRef.current({ type: "transcript", text: s.text });
+            restartRecognizer();
+          }
+        }
+      }),
+      native.addListener("end", () => {
+        recognizing.current = false;
+        // The recognizer ends after each utterance (we abort it) and on its own after long silences.
+        if (active.current && !pausedRef.current) void startRecognizer();
+      }),
+      native.addListener("error", (ev) => {
+        if (!active.current) return;
+        if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
+          notifyDenied();
+          setError("Allow microphone and speech recognition to talk to Cairn.");
+        }
+        // Everything else ("no-speech", "aborted", an interruption) is followed by "end", which restarts it.
+      }),
+    ];
+    return () => subs.forEach((s) => s.remove());
+  }, [restartRecognizer, startRecognizer]);
+
+  // Complete an utterance once the words stop changing.
+  useEffect(() => {
+    if (phase === "off") return;
+    const id = setInterval(() => {
+      if (!active.current || mutedRef.current) return;
+      for (const s of tracker.current.tick(Date.now())) {
+        if (s.type !== "utterance") continue;
+        dispatchRef.current({ type: "speech-end" });
+        dispatchRef.current({ type: "transcript", text: s.text });
+        restartRecognizer();
+      }
+    }, TICK_MS);
+    return () => clearInterval(id);
+  }, [phase, restartRecognizer]);
+
+  // ── Lock screen ─────────────────────────────────────────────────────────────
+
+  const props = useMemo(
+    () => activityProps({ phase, muted, turnRunning, steps, stepLine, pause: paused }),
+    [phase, muted, turnRunning, steps, stepLine, paused],
+  );
+  const propsRef = useRef(props);
+  useEffect(() => {
+    propsRef.current = props;
+    if (!activity.current) return;
+    void activity.current.update(props).catch(() => {});
+  }, [props]);
+
+  const endActivity = useCallback((final: VoiceActivityProps) => {
+    const current = activity.current;
+    activity.current = null;
+    if (!current) return;
+    // A paused task stays on the lock screen as the reminder to open Cairn; otherwise it goes at once.
+    void current.end(final.ended && turnRunningRef.current ? "default" : "immediate", final).catch(() => {});
+  }, []);
+
+  // ── Session ─────────────────────────────────────────────────────────────────
+
+  const clearEndTimer = () => {
+    if (endTimer.current) clearTimeout(endTimer.current);
+    endTimer.current = null;
+  };
+
+  const releaseBackgroundTime = () => {
+    releaseTime.current?.();
+    releaseTime.current = null;
+  };
+
+  const shutDown = useCallback(() => {
+    active.current = false;
+    restarting.current = false;
+    tracker.current.reset();
+    dispatchRef.current({ type: "stop" });
+    playGen.current += 1;
+    speaking.current = [];
+    try {
+      speechNative?.abort();
+    } catch {
+      /* not running */
+    }
+    try {
+      VoiceSession?.deactivate();
+    } catch {
+      /* already inactive */
+    }
+    unloadNaturalVoice();
+  }, []);
+
+  const end = useCallback(() => {
+    if (!active.current) return;
+    shutDown();
+    mutedRef.current = false;
+    setMuted(false);
+    if (!turnRunningRef.current) {
+      pausedRef.current = null;
+      setPaused(null);
+      endActivity(activityProps({ phase: "off", muted: false, turnRunning: false, steps: 0, stepLine: null, pause: "ended" }));
+      return;
+    }
+    // The task keeps going. iOS gives an app about 30 seconds once it has no audio; after that
+    // the lock screen says where it paused, and the saved checkpoint resumes it when Cairn opens.
+    pausedRef.current = "ended";
+    setPaused("ended");
+    releaseBackgroundTime();
+    releaseTime.current = holdBackgroundTime("voice-session-end");
+    clearEndTimer();
+    endTimer.current = setTimeout(() => {
+      endTimer.current = null;
+      endActivity(activityProps({ phase: "off", muted: false, turnRunning: turnRunningRef.current, steps: stepsRef.current, stepLine: null, pause: "ended" }));
+      releaseBackgroundTime();
+    }, END_GRACE_MS);
+  }, [endActivity, shutDown]);
+
+  const start = useCallback(async () => {
+    if (active.current) return;
+    setError(null);
+    if (!VoiceSession || !speechNative) {
+      setError("Voice conversations need a newer build of Cairn.");
+      return;
+    }
+    try {
+      let perm = await speechNative.getPermissionsAsync();
+      if (!perm.granted) perm = await speechNative.requestPermissionsAsync();
+      if (!perm.granted) {
+        notifyDenied();
+        setError("Allow microphone and speech recognition to talk to Cairn.");
+        return;
+      }
+      VoiceSession.activate();
+    } catch {
+      setError("The microphone is busy. Finish the call or recording, then try again.");
+      return;
+    }
+    clearEndTimer();
+    releaseBackgroundTime();
+    // A paused activity from an earlier session is replaced by this one.
+    const earlier = activity.current;
+    activity.current = null;
+    void earlier?.end("immediate").catch(() => {});
+    active.current = true;
+    mutedRef.current = false;
+    pausedRef.current = null;
+    holdOutput.current = false;
+    setMuted(false);
+    setPaused(null);
+    tracker.current = new UtteranceTracker();
+    dispatchRef.current({ type: "start", mode: "hands-free" });
+    try {
+      activity.current = voiceActivity.start(
+        activityProps({ phase: "listening", muted: false, turnRunning: turnRunningRef.current, steps: stepsRef.current, stepLine: null }),
+        "cairn://chat",
+      );
+    } catch {
+      // Live Activities off in Settings, or an older build: the session still works.
+      activity.current = null;
+    }
+    await startRecognizer();
+  }, [startRecognizer]);
+
+  const toggleMute = useCallback(() => {
+    if (!active.current) return;
+    const next = !mutedRef.current;
+    mutedRef.current = next;
+    setMuted(next);
+    tracker.current.reset();
+    if (next && machine.current.phase === "hearing") restartRecognizer();
+  }, [restartRecognizer]);
+
+  // Mute and End on the lock screen and in the Dynamic Island.
+  useEffect(() => {
+    const sub = addUserInteractionListener((ev) => {
+      if (ev.target === VOICE_ACTIVITY_MUTE) toggleMute();
+      else if (ev.target === VOICE_ACTIVITY_END) end();
+    });
+    return () => sub.remove();
+  }, [end, toggleMute]);
+
+  // Phone calls, AirPods coming and going, and audio resets.
+  useEffect(() => {
+    if (!VoiceSession) return;
+    const native = VoiceSession;
+    const subs = [
+      native.addListener("onInterruption", (e) => {
+        if (!active.current) return;
+        if (e.phase === "began") {
+          pausedRef.current = "call";
+          setPaused("call");
+          dispatchRef.current({ type: "stop" });
+          dispatchRef.current({ type: "start", mode: "hands-free" });
+          try {
+            speechNative?.abort();
+          } catch {
+            /* stopped by the call already */
+          }
+          return;
+        }
+        // Try once to take the audio back; iOS often refuses in the background until Cairn is opened.
+        if (native.reactivate()) {
+          pausedRef.current = null;
+          setPaused(null);
+          void startRecognizer();
+        }
+      }),
+      native.addListener("onRouteChange", (e) => {
+        if (!active.current) return;
+        if (e.headsetLost) {
+          // Speech already stopped natively. Run the machine through a heard-nothing
+          // utterance, which is how it drops the rest of a reply (it stays in the thread).
+          holdOutput.current = true;
+          dispatchRef.current({ type: "speech-start" });
+          dispatchRef.current({ type: "speech-end" });
+          dispatchRef.current({ type: "transcript", text: "" });
+        } else if (e.headset) {
+          holdOutput.current = false;
+        }
+      }),
+      native.addListener("onMediaReset", () => {
+        if (!active.current) return;
+        try {
+          native.activate();
+          void startRecognizer();
+        } catch {
+          end();
+        }
+      }),
+    ];
+    return () => subs.forEach((s) => s.remove());
+  }, [end, startRecognizer]);
+
+  // Opening Cairn after a call: take the audio back.
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (st) => {
+      if (st !== "active" || !active.current || pausedRef.current !== "call" || !VoiceSession) return;
+      if (VoiceSession.reactivate()) {
+        pausedRef.current = null;
+        setPaused(null);
+        void startRecognizer();
+      }
+    });
+    return () => sub.remove();
+  }, [startRecognizer]);
+
+  // Leaving the chat screen ends the session.
+  useEffect(
+    () => () => {
+      clearEndTimer();
+      releaseBackgroundTime();
+      if (active.current) shutDown();
+      endActivity(propsRef.current);
+    },
+    [endActivity, shutDown],
+  );
+
+  // ── The confirmation card ───────────────────────────────────────────────────
+
+  const askedCard = useRef<number | null>(null);
+  useEffect(() => {
+    if (pendingConfirm && askedCard.current !== pendingConfirm.id) {
+      askedCard.current = pendingConfirm.id;
+      if (active.current) {
+        const { ask, action, prompt } = spokenAskFor(pendingConfirm);
+        dispatchRef.current({ type: "approval-asked", ask, action, prompt });
+      }
+    } else if (!pendingConfirm && askedCard.current !== null) {
+      dispatchRef.current({ type: "approval-resolved", callId: confirmCallId(askedCard.current) });
+      askedCard.current = null;
+    }
+  }, [pendingConfirm]);
+
+  // ── The running turn ────────────────────────────────────────────────────────
+
+  const turnStarted = useCallback(() => {
+    voiceTurn.current = active.current;
+    turnRunningRef.current = true;
+    stepsRef.current = 0;
+    setTurnRunning(true);
+    setSteps(0);
+    setStepLine(null);
+    speech.current = new SpeechStream();
+    throttle.current.reset();
+    dispatchRef.current({ type: "turn-start" });
+  }, []);
+
+  const agentEvent = useCallback((e: AgentEvent) => {
+    if (e.type === "text-delta" && e.delta) {
+      for (const text of speech.current.push(e.delta)) dispatchRef.current({ type: "reply-sentence", text });
+    } else if (e.type === "tool-start" && e.tool) {
+      const line = stepLineFor(e.tool, e.args);
+      setStepLine(line);
+      const spoken = throttle.current.offer(line, Date.now());
+      if (spoken) dispatchRef.current({ type: "tool-status", text: spoken });
+    } else if (e.type === "step" && typeof e.step === "number") {
+      stepsRef.current = e.step;
+      setSteps(e.step);
+    }
+  }, []);
+
+  const turnEnded = useCallback(
+    (ok: boolean) => {
+      for (const text of speech.current.flush()) dispatchRef.current({ type: "reply-sentence", text });
+      turnRunningRef.current = false;
+      voiceTurn.current = false;
+      setTurnRunning(false);
+      dispatchRef.current({ type: "turn-end", ok });
+      // Ended while the task finished its last steps: nothing is paused any more.
+      if (!active.current && pausedRef.current === "ended") {
+        clearEndTimer();
+        pausedRef.current = null;
+        setPaused(null);
+        endActivity(activityProps({ phase: "off", muted: false, turnRunning: false, steps: 0, stepLine: null, pause: "ended" }));
+        releaseBackgroundTime();
+      }
+    },
+    [endActivity],
+  );
+
+  const isVoiceTurn = useCallback(() => voiceTurn.current, []);
+
+  return {
+    active: phase !== "off",
+    display: props,
+    phase,
+    muted,
+    paused,
+    error,
+    start,
+    end,
+    toggleMute,
+    isVoiceTurn,
+    turnStarted,
+    agentEvent,
+    turnEnded,
+  };
+}

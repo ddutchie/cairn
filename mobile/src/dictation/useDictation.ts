@@ -14,12 +14,15 @@ type SpeechNative = typeof ExpoSpeechRecognitionModule;
 // before this module existed (or Expo Go) simply reports dictation as unavailable.
 const native: SpeechNative | null = requireOptionalNativeModule<SpeechNative>("ExpoSpeechRecognition");
 
+/** The speech recognizer, shared with voice conversations (which reuse dictation's setup). */
+export const speechNative = native;
+
 /** Safety stop so a forgotten toggle can't keep the microphone open. */
 const MAX_LISTEN_MS = 2 * 60 * 1000;
 /** If the recognizer never reports `end` after we stop it, stop showing "listening". */
 const STOP_GRACE_MS = 2000;
 
-function isAvailable(): boolean {
+export function isAvailable(): boolean {
   try {
     return native != null && native.isRecognitionAvailable();
   } catch {
@@ -27,7 +30,7 @@ function isAvailable(): boolean {
   }
 }
 
-function deviceLocale(): string {
+export function deviceLocale(): string {
   try {
     return Intl.DateTimeFormat().resolvedOptions().locale || "en-US";
   } catch {
@@ -41,7 +44,7 @@ function deviceLocale(): string {
  * language is installed (a missing one fails with `language-not-supported`), so check the
  * installed locales and otherwise use the system service.
  */
-async function wantOnDevice(lang: string): Promise<boolean> {
+export async function wantOnDevice(lang: string): Promise<boolean> {
   if (!native) return false;
   try {
     if (!native.supportsOnDeviceRecognition()) return false;
@@ -116,8 +119,9 @@ export function useDictation({ text, setText }: { text: string; setText: (t: str
   useEffect(() => {
     if (!native) return;
     const subs = [
+      // The recognizer is shared with voice conversations: only results from a dictation this hook started count.
       native.addListener("result", (ev) => {
-        if (ignoreResults.current) return;
+        if (ignoreResults.current || !active.current) return;
         const transcript = ev.results[0]?.transcript ?? "";
         const next = applyResult(committed.current, transcript, ev.isFinal);
         committed.current = next.committed;
@@ -126,6 +130,7 @@ export function useDictation({ text, setText }: { text: string; setText: (t: str
       native.addListener("volumechange", (ev) => level.set(normalizeLevel(ev.value))),
       native.addListener("end", finishSession),
       native.addListener("error", (ev) => {
+        if (!active.current) return;
         // Silence and our own abort are normal outcomes, not failures.
         if (ev.error === "no-speech" || ev.error === "aborted" || ev.error === "speech-timeout") return;
         if (ev.error === "not-allowed" || ev.error === "service-not-allowed") notifyDenied();
@@ -245,7 +250,7 @@ export function useDictation({ text, setText }: { text: string; setText: (t: str
   return { available, listening, level, start, stop, cancel };
 }
 
-function notifyDenied() {
+export function notifyDenied() {
   toast.warning("Allow microphone and speech recognition to dictate.", {
     actionText: "Settings",
     onActionPress: () => void Linking.openSettings(),
