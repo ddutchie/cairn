@@ -3,6 +3,7 @@ import { ThemeProvider, DarkTheme, DefaultTheme, usePathname } from "expo-router
 import { useColorScheme } from "react-native";
 import { resetProjectsSelection } from "@/components/ProjectsSplitView";
 import { useAppQuickActions } from "@/quick-actions";
+import { useVoiceStartRequests } from "@/voice/start-request";
 import { useTheme } from "@/theme";
 import { PinnedAccessory } from "@/components/PinnedAccessory";
 import { useAccessoryVisible, usePinnedTool } from "@/lib/workspace-tools";
@@ -20,6 +21,8 @@ export default function TabsLayout() {
   const colorScheme = useColorScheme();
   const t = useTheme();
   useAppQuickActions();
+  // The Talk to Cairn shortcut (Action button, Siri): opens Chat and starts voice there.
+  useVoiceStartRequests();
   // Re-tapping the Projects tab while it's already showing goes back to the
   // project list. The tab hosts a SwiftUI split view whose collapsed "stack" is
   // our own selection state, so the tab bar's built-in pop-to-root has nothing to

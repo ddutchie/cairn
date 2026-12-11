@@ -26,6 +26,8 @@ export type VoiceSessionEvents = {
   onRouteChange: (e: RouteChangeEvent) => void;
   onMediaReset: () => void;
   onSpeechDone: (e: SpeechDoneEvent) => void;
+  /** The Talk to Cairn shortcut ran while Cairn was running: call `takeStartRequest`. */
+  onStartRequested: () => void;
 };
 
 declare class VoiceSessionNativeModule extends NativeModule<VoiceSessionEvents> {
@@ -42,6 +44,11 @@ declare class VoiceSessionNativeModule extends NativeModule<VoiceSessionEvents> 
   playPcm(id: string, pcm: Float32Array, sampleRate: number): void;
   /** Cut off everything said or queued; each piece reports `finished: false`. */
   stopSpeaking(): void;
+  /**
+   * Whether the Talk to Cairn shortcut (Action button, Siri, Shortcuts) asked for a voice
+   * conversation in the last two minutes. Clears the request. Missing in builds before it.
+   */
+  takeStartRequest?(): boolean;
 }
 
 /**

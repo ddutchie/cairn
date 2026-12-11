@@ -23,6 +23,7 @@ import { useTheme, withAlpha, type as typeScale, type Theme, KEYBOARD_OPEN_GAP }
 import { runAgent, userMessage, type AgentEvent, type Attachment } from "@/chat/agent";
 import { stepLineFor, useVoiceSession, type VoiceHost, type VoiceSessionApi } from "@/voice/useVoiceSession";
 import { useVoiceConversations } from "@/voice/voice-settings";
+import { takeVoiceStart, useVoiceStartPending } from "@/voice/start-request";
 import { callsAfterCheckpoint, checkpointFits, makeCheckpoint, resumeConversation, withRanNote, type TurnCheckpoint } from "@/voice/checkpoint";
 import {
   beginNewTask,
@@ -765,6 +766,38 @@ export default function ChatScreen() {
   useEffect(() => {
     voiceRef.current = voice;
   }, [voice]);
+  // The Talk to Cairn shortcut (Action button, Siri) opened Chat to start a voice conversation.
+  const voiceStartPending = useVoiceStartPending();
+  const startFromShortcut = useRef<() => void>(() => {});
+  useEffect(() => {
+    startFromShortcut.current = () => {
+      if (!voiceEnabled) {
+        toast.info("Turn on Voice conversations in AI settings to talk to Cairn from the Action button.");
+        return;
+      }
+      if (voice.active) {
+        // Already talking, maybe with the composer up: bring the pill back.
+        showVoicePill();
+        return;
+      }
+      // The Talk button waits for this check too; it can still be running on a cold launch.
+      hasProvider()
+        .then((ok) => {
+          if (!ok) {
+            toast.warning("Set up AI first, then try the Action button again.");
+            return;
+          }
+          // As the Talk button does: dictation stops first, then the pill replaces the composer.
+          dictation.cancel();
+          showVoicePill();
+          void voice.start();
+        })
+        .catch(() => toast.warning("Cairn couldn't start voice. Tap Talk to try again."));
+    };
+  });
+  useEffect(() => {
+    if (voiceStartPending && takeVoiceStart()) startFromShortcut.current();
+  }, [voiceStartPending]);
   const continueLeftover = useCallback(() => {
     const cp = leftover;
     if (!cp || busy) return;
