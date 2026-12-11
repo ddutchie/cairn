@@ -18,7 +18,8 @@ export type UsageSource =
   | "tool-builder"
   | "writing-style"
   | "today"
-  | "chat-title";
+  | "chat-title"
+  | "quick-capture";
 
 /** Human label for a source, used by the renderer (kept here so it never drifts). */
 export const USAGE_SOURCE_LABELS: Record<UsageSource, string> = {
@@ -37,6 +38,7 @@ export const USAGE_SOURCE_LABELS: Record<UsageSource, string> = {
   "writing-style": "Writing style",
   today: "Today brief",
   "chat-title": "Chat title",
+  "quick-capture": "Quick capture",
 };
 
 export interface UsageTotals {

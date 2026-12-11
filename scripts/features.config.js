@@ -334,6 +334,20 @@ const FEATURES = [
       "Nothing lost: Removing a worktree or deleting the session commits unfinished work to its branch first.",
     ],
   },
+  {
+    id: "v3.3.7-quick-capture-files-itself",
+    version: "v3.3.7",
+    title: "Quick Capture that files itself",
+    category: "AI",
+    description:
+      "Press ⌘⇧Space (Ctrl⇧Space on Windows and Linux), type anything, and Cairn suggests where it goes and what it becomes. You confirm or adjust before anything is saved.",
+    highlights: [
+      "Right project: Picked from your related notes, or the project you're in when nothing matches.",
+      "Notes and cards: Information becomes a note, to-dos become cards with due dates and priority.",
+      "Tags and links: Reuses your existing tags and links the related notes it found.",
+      "Works offline: Without AI it suggests a plain note in the closest project.",
+    ],
+  },
 ];
 
 module.exports = { FEATURES };

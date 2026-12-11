@@ -8,10 +8,7 @@ import type Database from "better-sqlite3";
 import { getPerson } from "../../db/people-queries";
 import { getNoteById } from "../../db/notes-queries";
 import { runOneShot } from "../../agent/index";
-import { getCachedConfig } from "../config-cache";
-import { isLocalEndpoint, normaliseBaseUrl } from "../llm";
-import { DEFAULT_LLM } from "../llm-config";
-import { resolveLlmApiKey } from "../secure-store";
+import { savedAiOneShotConfig } from "../ai-oneshot-config";
 import "../../../shared/people/place-data";
 import { AUTOFILL_SYSTEM_PROMPT, buildAutofillPrompt, parseAutofill, type AutofillProposal } from "../../../shared/people/autofill";
 
@@ -28,19 +25,14 @@ export async function proposeProfileFields(db: Database.Database, personId: stri
   const body = String(note.content ?? "").trim();
   if (!body) return { skipped: "empty" };
 
-  const cached = getCachedConfig().aiConfig;
-  const baseUrl = normaliseBaseUrl(cached?.baseUrl || DEFAULT_LLM.baseUrl);
-  const model = cached?.model || DEFAULT_LLM.model;
-  const keyRef = cached?.apiKey || "";
-  if (!keyRef && !isLocalEndpoint(baseUrl)) return { skipped: "no-ai" };
-  const apiMode = cached?.savedProviders?.find((p) => p.id === cached?.activeProviderId)?.apiMode as
-    ("responses" | "completions" | "anthropic-messages" | undefined);
+  const config = savedAiOneShotConfig();
+  if (!config) return { skipped: "no-ai" };
 
   try {
     const reply = await runOneShot({
       systemPrompt: AUTOFILL_SYSTEM_PROMPT,
       userPrompt: buildAutofillPrompt(person.name, body),
-      config: { baseUrl, model, apiKey: resolveLlmApiKey(keyRef), apiMode },
+      config,
       source: "people-autofill",
       workspaceId: person.workspaceId,
       maxTokens: 600,

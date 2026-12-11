@@ -12,8 +12,9 @@ import {
 } from "@/db/queries";
 import { setMeta } from "@/db";
 import { reindexNote } from "@/notes/embeddings";
-import { columnIdFor } from "./proposal";
-import type { CaptureProposal } from "./types";
+import { planCommit } from "@cairn/shared/capture/plan";
+import { columnIdFor } from "@cairn/shared/capture/proposal";
+import type { CaptureProposal } from "@cairn/shared/capture/types";
 
 /** Device-local (never synced) memory of the last project a capture was filed into. */
 export const CAPTURE_RECENT_PROJECT_KEY = "capture_last_project";
@@ -40,13 +41,7 @@ export function commitProposal(proposal: CaptureProposal): CommitResult {
   const columns = listColumns(project.id);
   const board = { id: project.id, name: project.name, columns: columns.map((c) => ({ id: c.id, name: c.name, type: c.type })) };
 
-  let note = proposal.note;
-  let tasks = proposal.tasks;
-  if (columns.length === 0 && tasks.length > 0) {
-    const checklist = tasks.map((t) => `- [ ] ${t.title}${t.dueDate ? ` (due ${t.dueDate})` : ""}`).join("\n");
-    note = note ? { ...note, body: `${note.body}\n\n${checklist}` } : { title: tasks[0].title, body: checklist };
-    tasks = [];
-  }
+  const { note, tasks } = planCommit(proposal, columns.length > 0);
 
   const result: CommitResult = { projectId: project.id, projectName: project.name, noteId: null, taskIds: [] };
   try {
