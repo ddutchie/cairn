@@ -25,7 +25,7 @@ import type { SyncStore } from "../../shared/sync/store";
 import { inspectConflict, cleanConflictTitle } from "../../shared/sync/conflict";
 import { errMsg } from "../host-shared/errors";
 import { registerAttachments, syncAttachments, type AttachmentSyncResult } from "./attachments";
-import type { ConflictCopy, DesktopSyncResult, SyncPendingBreakdown, SyncState, SyncStatus } from "../../shared/types/sync";
+import type { ConflictCopy, DesktopSyncResult, SyncPendingBreakdown, SyncServiceName, SyncState, SyncStatus } from "../../shared/types/sync";
 
 export type { ConflictCopy, DesktopSyncResult, SyncState, SyncStatus };
 
@@ -108,7 +108,7 @@ function updateStatus(db: Database.Database, patch: Partial<SyncStatus>): void {
 
 /** Recompute + broadcast status from current DB state (folder connect/disconnect, post-write). */
 export function refreshSyncStatus(db: Database.Database): void {
-  const connected = !!getSyncFolder(db);
+  const connected = isSyncConnected(db);
   updateStatus(db, {
     connected,
     state: connected ? (_status.state === "syncing" ? "syncing" : _status.state === "offline" ? "offline" : "idle") : "disabled",
@@ -122,7 +122,7 @@ export function refreshSyncStatus(db: Database.Database): void {
  * time and syncing/offline state.
  */
 export function resetSyncStatus(db: Database.Database): void {
-  const connected = !!getSyncFolder(db);
+  const connected = isSyncConnected(db);
   updateStatus(db, { connected, state: connected ? "idle" : "disabled", lastSyncAt: null });
 }
 
@@ -250,6 +250,9 @@ export function setSourceWorkspaceId(db: Database.Database, workspaceId: string)
 
 const FOLDER_KEY = "sync_folder_path";
 const syncFolderCache = new WeakMap<Database.Database, string | null>();
+/** Set instead of the folder when the workspace syncs through a service (Dropbox). */
+const SERVICE_KEY = "sync_service";
+const syncServiceCache = new WeakMap<Database.Database, SyncService | null>();
 
 export function getSyncFolder(db: Database.Database): string | null {
   if (syncFolderCache.has(db)) {
@@ -263,25 +266,98 @@ export function getSyncFolder(db: Database.Database): string | null {
   return val;
 }
 
+/** Connect a folder. A workspace syncs through one place, so this replaces a Dropbox connection. */
 export function setSyncFolder(db: Database.Database, folderPath: string): void {
   syncFolderCache.set(db, folderPath);
-  db.prepare(
-    "INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-  ).run(FOLDER_KEY, folderPath);
+  syncServiceCache.set(db, null);
+  db.transaction(() => {
+    db.prepare("DELETE FROM sync_state WHERE key = ?").run(SERVICE_KEY);
+    db.prepare(
+      "INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    ).run(FOLDER_KEY, folderPath);
+  })();
 }
 
+/** Disconnect: the workspace stops syncing, whether through a folder or a service. */
 export function clearSyncFolder(db: Database.Database): void {
   syncFolderCache.set(db, null);
-  db.prepare("DELETE FROM sync_state WHERE key = ?").run(FOLDER_KEY);
+  syncServiceCache.set(db, null);
+  db.prepare("DELETE FROM sync_state WHERE key IN (?, ?)").run(FOLDER_KEY, SERVICE_KEY);
+}
+
+// ── sync through a service (Dropbox) ─────────────────────────────────────────
+
+/** Sync services a workspace can use instead of a folder. */
+export type SyncService = SyncServiceName;
+
+const SERVICE_LABELS: Record<SyncService, string> = { dropbox: "Dropbox" };
+
+/** The service's name as the user sees it. */
+export function serviceLabel(service: SyncService): string {
+  return SERVICE_LABELS[service];
+}
+
+/** What to tell the user when a service isn't signed in or set up on this computer. */
+export function serviceNotReadyMessage(service: SyncService): string {
+  return service === "dropbox" ? "Sign in to Dropbox first." : `Set up ${serviceLabel(service)} on this computer first.`;
+}
+
+function isSyncService(value: string | undefined): value is SyncService {
+  return !!value && Object.prototype.hasOwnProperty.call(SERVICE_LABELS, value);
+}
+
+export function getSyncService(db: Database.Database): SyncService | null {
+  if (syncServiceCache.has(db)) return syncServiceCache.get(db) ?? null;
+  const row = db.prepare("SELECT value FROM sync_state WHERE key = ?").get(SERVICE_KEY) as
+    | { value: string }
+    | undefined;
+  const val: SyncService | null = row && isSyncService(row.value) ? row.value : null;
+  syncServiceCache.set(db, val);
+  return val;
+}
+
+/** Sync this workspace through a service. Replaces a connected folder. */
+export function setSyncService(db: Database.Database, service: SyncService): void {
+  syncServiceCache.set(db, service);
+  syncFolderCache.set(db, null);
+  db.transaction(() => {
+    db.prepare("DELETE FROM sync_state WHERE key = ?").run(FOLDER_KEY);
+    db.prepare(
+      "INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    ).run(SERVICE_KEY, service);
+  })();
+}
+
+/** True when this workspace syncs anywhere (a folder or a service). */
+export function isSyncConnected(db: Database.Database): boolean {
+  return !!getSyncFolder(db) || !!getSyncService(db);
+}
+
+/**
+ * Hands out the signed-in store for a service, or null when signed out. Set by
+ * the main process, which owns the sign-in (electron/lib/dropbox-account.ts),
+ * so this module stays free of Electron imports.
+ */
+export type ServiceStoreProvider = (service: SyncService) => SyncStore | null;
+let _serviceStoreProvider: ServiceStoreProvider | null = null;
+export function setServiceStoreProvider(fn: ServiceStoreProvider | null): void {
+  _serviceStoreProvider = fn;
+}
+
+/** The signed-in store for a service, or null when signed out or not wired. */
+export function getServiceStore(service: SyncService): SyncStore | null {
+  return _serviceStoreProvider?.(service) ?? null;
 }
 
 const folderStores = new Map<string, FolderStore>();
 
 /**
- * Where this workspace syncs, as a SyncStore, or null when sync isn't set up.
- * Today that is always the connected folder.
+ * Where this workspace syncs, as a SyncStore, or null when sync isn't set up
+ * or its service is signed out.
  */
 export function getSyncStore(db: Database.Database): SyncStore | null {
+  const service = getSyncService(db);
+  if (service) return getServiceStore(service);
   const folder = getSyncFolder(db);
   if (!folder) return null;
   let store = folderStores.get(folder);
@@ -588,8 +664,11 @@ export function syncDesktop(db: Database.Database, projectNote?: NoteFileProject
 async function syncDesktopLocked(db: Database.Database, projectNote?: NoteFileProjector): Promise<DesktopSyncResult> {
   const store = getSyncStore(db);
   if (!store) {
-    updateStatus(db, { connected: false, state: "disabled" });
-    return { drained: 0, seeded: 0, peerOpsApplied: 0, peerOpsRead: 0, conflictCopies: 0, connected: false };
+    // Set to sync through a service that is signed out: offline until the user
+    // signs in again. Nothing is drained or published meanwhile.
+    const connected = isSyncConnected(db);
+    updateStatus(db, { connected, state: connected ? "offline" : "disabled" });
+    return { drained: 0, seeded: 0, peerOpsApplied: 0, peerOpsRead: 0, conflictCopies: 0, connected };
   }
   const engine = getDesktopEngine(db);
   const project = projectNote ?? _projector;
