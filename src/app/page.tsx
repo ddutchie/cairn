@@ -416,8 +416,9 @@ export default function Home() {
       // Quit during an import review: go back to it, with its Undo. The project
       // step shows the review when there is a pending import.
       onboardingState === "resume" && readPendingImport(allProjects).length > 0 ? "create-project" :
-      // Quit after making a project: only "Open Cairn" is left.
-      onboardingState === "resume" && allProjects.some((p) => p.workspaceId === wsId && !p.archivedAt) ? "done" :
+      // Quit after making a project: pick up at the optional setup (AI, views,
+      // voice). Anything already set there shows as set, and each step can be skipped.
+      onboardingState === "resume" && allProjects.some((p) => p.workspaceId === wsId && !p.archivedAt) ? "ai" :
       "create-project"; // "dev" and "resume" — skip the workspace steps straight to the project step
 
     return (

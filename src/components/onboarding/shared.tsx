@@ -15,12 +15,16 @@ export type OnboardingStep =
   | "workspace-details"
   | "appearance"
   | "create-project"
+  | "ai"
+  | "panels"
+  | "voice"
   | "done";
 
 /** Steps that show the progress dots. Folder selection has no dot. The vault
- *  import review uses the create-project slot. AI and MCP live in Settings, so
- *  the wizard is welcome → appearance → folder → workspace → project → done. */
-export const PROGRESS_STEPS: OnboardingStep[] = ["appearance", "workspace-details", "create-project", "done"];
+ *  import review uses the create-project slot. The wizard is welcome →
+ *  appearance → folder → workspace → project → AI → views → voice → done; the
+ *  last three are setup the user can skip, each reusing its Settings controls. */
+export const PROGRESS_STEPS: OnboardingStep[] = ["appearance", "workspace-details", "create-project", "ai", "panels", "voice", "done"];
 
 // ── Font scale options ────────────────────────────────────────────────────────
 

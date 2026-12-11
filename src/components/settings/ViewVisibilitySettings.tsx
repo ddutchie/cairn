@@ -11,14 +11,15 @@ import { useShallow } from "zustand/react/shallow";
 import type { ToggleableView } from "@/store/slices/ui";
 import { SettingsGroup, Toggle } from "./shared";
 
-interface ViewOption {
+export interface ViewOption {
   view: ToggleableView;
   label: string;
   description: string;
   icon: React.ReactNode;
 }
 
-const VIEW_OPTIONS: ViewOption[] = [
+/** The views a user can switch on or off, in sidebar order. Also listed in onboarding. */
+export const VIEW_OPTIONS: ViewOption[] = [
   { view: "board",    label: "Board",           description: "Kanban task board",               icon: <Kanban size={13} /> },
   { view: "calendar", label: "Calendar",         description: "Schedule tasks by due date",      icon: <CalendarDays size={13} /> },
   { view: "flow",     label: "Idea Flow",        description: "Visual node graph for ideas",     icon: <Workflow size={13} /> },

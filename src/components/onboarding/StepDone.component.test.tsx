@@ -48,4 +48,15 @@ describe("StepDone", () => {
     expect(onComplete).toHaveBeenCalledWith(false);
   });
 
+  it("summarises the AI provider and voice when given", () => {
+    render(<StepDone onComplete={vi.fn()} hasProject providerLabel="OpenRouter · m1" voiceOn />);
+    expect(screen.getByText("AI: OpenRouter · m1")).toBeInTheDocument();
+    expect(screen.getByText("Voice mode is on.")).toBeInTheDocument();
+  });
+
+  it("says where to finish setup when the AI provider and voice were skipped", () => {
+    render(<StepDone onComplete={vi.fn()} hasProject providerLabel={null} voiceOn={false} />);
+    expect(screen.getByText(/No AI provider yet/)).toBeInTheDocument();
+    expect(screen.getByText(/Voice mode is off/)).toBeInTheDocument();
+  });
 });

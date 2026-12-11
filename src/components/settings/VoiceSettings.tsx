@@ -31,7 +31,8 @@ const PACK_TEXT: Record<VoicePackId, { label: string; description: string }> = {
 
 const SPEEDS = [0.8, 0.9, 1, 1.1, 1.25].map((v) => ({ value: v, label: v === 1 ? "Normal" : `${v}×` }));
 
-function PackRow({ pack, onChange }: { pack: VoicePackStatus; onChange: () => void }) {
+/** One downloadable voice model with its Download / Remove control. Also used in onboarding. */
+export function PackRow({ pack, onChange }: { pack: VoicePackStatus; onChange: () => void }) {
   const text = PACK_TEXT[pack.id];
   const [busy, setBusy] = useState(false);
   const install = () => {

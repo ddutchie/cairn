@@ -11,8 +11,8 @@ import type { RegistryProviderEntry } from "@/types";
 const DEFAULT_MODEL = "gpt-5.6-luna";
 
 interface Props {
-  /** The surface the new provider becomes active for. */
-  kind?: "ai" | "agent";
+  /** The surface the new provider becomes active for. "both" (onboarding) sets Chat and the coding agent. */
+  kind?: "ai" | "agent" | "both";
   onClose: () => void;
 }
 
@@ -34,8 +34,12 @@ export function AIProviderModal({ kind = "ai", onClose }: Props) {
     })),
   );
   const [browseOpen, setBrowseOpen] = useState(false);
-  const selectProvider = kind === "agent" ? selectAgentProvider : selectSavedProvider;
-  const surface = kind === "agent" ? "The coding agent" : "Chat";
+  const selectProvider = (id: string) => {
+    if (kind !== "agent") selectSavedProvider(id);
+    if (kind !== "ai") selectAgentProvider(id);
+  };
+  const surface = kind === "agent" ? "The coding agent" : kind === "both" ? "Chat and the coding agent" : "Chat";
+  const needs = kind === "both" ? "need" : "needs";
 
   /** A community provider was installed: make it this surface's active provider. */
   function handleInstalled(entry: RegistryProviderEntry) {
@@ -55,7 +59,7 @@ export function AIProviderModal({ kind = "ai", onClose }: Props) {
       >
         <div className="flex flex-col gap-3 px-6 pt-4 pb-2">
           <p className="text-xs text-[var(--text-tertiary)]">
-            {surface} needs a provider. {savedProviders?.length ? "Use a saved one, pick" : "Pick"} a community one or enter your own.
+            {surface} {needs} a provider. {savedProviders?.length ? "Use a saved one, pick" : "Pick"} a community one or enter your own.
           </p>
 
           {!!savedProviders?.length && (
