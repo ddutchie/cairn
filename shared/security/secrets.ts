@@ -240,6 +240,12 @@ function looksRandom(value: string): boolean {
 
 const RANDOM_CANDIDATE = /(?<![A-Za-z0-9_+/=-])[A-Za-z0-9_+/-]{32,}={0,2}(?![A-Za-z0-9_+/=-])/g;
 
+/** Whether `index` falls inside a "scheme://…" address (same run of non-space characters). */
+function insideLink(text: string, index: number): boolean {
+  const wordStart = Math.max(text.lastIndexOf(" ", index), text.lastIndexOf("\n", index), text.lastIndexOf("\t", index)) + 1;
+  return text.slice(wordStart, index).includes("://");
+}
+
 function luhn(digits: string): boolean {
   let sum = 0;
   let double = false;
@@ -293,7 +299,12 @@ export function findSecrets(text: string, opts: FindSecretsOptions = {}): Secret
     return digits.length >= 13 && digits.length <= 19 && luhn(digits);
   });
   if (opts.labels !== false) findLabelled(text, found);
-  if (opts.entropy !== false) collect(text, RANDOM_CANDIDATE, "token", found, looksRandom);
+  if (opts.entropy !== false) {
+    const guesses: SecretMatch[] = [];
+    collect(text, RANDOM_CANDIDATE, "token", guesses, looksRandom);
+    // A long id in a link's path ("docs.google.com/document/d/1AbC…") is part of the address, not a key.
+    for (const g of guesses) if (!insideLink(text, g.start)) found.push(g);
+  }
 
   found.sort((a, b) => a.start - b.start || Number(!!b.label) - Number(!!a.label) || b.end - a.end);
   const out: SecretMatch[] = [];
