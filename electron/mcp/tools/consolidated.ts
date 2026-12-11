@@ -20,6 +20,7 @@ import type Database from "better-sqlite3";
 import { refusesHiddenWrite, scrubAgentPrivate } from "./people-privacy";
 import { isReadCall } from "../../../shared/agent/people-privacy";
 import { cardChanges, type CardSnapshot, type ToolChange } from "../../../shared/conversation/tool-view";
+import { resolveOwnerArg } from "../../../shared/people/tool";
 
 type Args = Record<string, any>;
 /** Run one internal (per-operation) handler by name. */
@@ -182,6 +183,16 @@ async function applyCardOwner(db: Database.Database, call: HandlerCall, cardIds:
   return isErr(last) ? undefined : (last as Args | undefined)?.owner;
 }
 
+/** The error for an `owner` no single person matches, checked before create_task writes the card. */
+function ownerError(db: Database.Database, args: Args): Args | undefined {
+  const owner = typeof args.owner === "string" ? args.owner.trim() : "";
+  if (!owner) return undefined;
+  const project = db.prepare("SELECT workspace_id AS ws FROM projects WHERE id = ?").get(args.projectId) as { ws: string } | undefined;
+  if (!project) return undefined;
+  const p = resolveOwnerArg(db, project.ws, owner);
+  return isErr(p) ? { error: `owner: ${p.error}` } : undefined;
+}
+
 const PEOPLE_ARG_KEYS = ["attendees", "date", "owner"];
 const withoutPeopleArgs = (a: Args): Args => Object.fromEntries(Object.entries(a).filter(([k]) => !PEOPLE_ARG_KEYS.includes(k)));
 
@@ -341,6 +352,8 @@ async function runTool(
         columnId = columnOfType(db, args.projectId, args.columnType ?? "backlog") ?? firstColumn(db, args.projectId);
         if (!columnId) return { error: `Project ${args.projectId} has no board columns` };
       }
+      const badOwner = ownerError(db, args);
+      if (badOwner) return badOwner;
       const { columnType: _ct, linkNoteIds: _l, ...rest } = withoutPeopleArgs(args);
       const card = await call("create_task", { ...rest, columnId }) as Args;
       if (isErr(card)) return card;
