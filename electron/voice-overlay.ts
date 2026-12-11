@@ -31,6 +31,8 @@ let owner: BrowserWindow | null = null;
 let latest: VoiceOverlayState | null = null;
 let unwatch: (() => void) | null = null;
 let switching: ReturnType<typeof setTimeout> | null = null;
+/** Another app has been in front for long enough, and still is. */
+let switched = false;
 
 function createOverlay(): BrowserWindow {
   const { workArea } = screen.getDisplayMatching(owner!.getBounds());
@@ -85,9 +87,13 @@ function markDrawn(win: BrowserWindow): void {
 
 /** Minimised or hidden: show at once. Another app in front: show shortly. Otherwise Cairn is being used. */
 function whereIsCairn(win: BrowserWindow): "gone" | "behind" | "front" {
-  if (win.isMinimized() || !win.isVisible()) return "gone";
-  // Any Cairn window counts, such as a popped-out chat. The floating one never takes focus.
-  return BrowserWindow.getFocusedWindow() ? "front" : "behind";
+  const gone = win.isMinimized() || !win.isVisible();
+  // Using any Cairn window counts, such as a popped-out chat while the main one is
+  // minimised. The floating one never takes focus, and a window on its way down can
+  // still report it.
+  const focused = BrowserWindow.getFocusedWindow();
+  if (focused && !(gone && focused === win)) return "front";
+  return gone ? "gone" : "behind";
 }
 
 function show(): void {
@@ -98,6 +104,7 @@ function show(): void {
 function cancelSwitch(): void {
   if (switching) clearTimeout(switching);
   switching = null;
+  switched = false;
 }
 
 /** Show the floating window only while the user is somewhere else. */
@@ -107,13 +114,14 @@ function sync(): void {
   if (where === "front") {
     cancelSwitch();
     overlay?.hide();
-  } else if (where === "gone" || overlay?.isVisible()) {
-    cancelSwitch();
+  } else if (where === "gone" || switched || overlay?.isVisible()) {
     show();
   } else if (!switching) {
     switching = setTimeout(() => {
       switching = null;
-      if (owner && !owner.isDestroyed() && latest && whereIsCairn(owner) !== "front") show();
+      // Remembered, so a window that is still loading shows as soon as it's drawn.
+      switched = true;
+      sync();
     }, SWITCH_MS);
   }
 }
