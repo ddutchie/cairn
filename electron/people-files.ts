@@ -15,7 +15,7 @@
  */
 
 import fs from "node:fs";
-import matter from "gray-matter";
+import { parseFrontmatter } from "./host-shared/frontmatter";
 import type Database from "better-sqlite3";
 import path from "node:path";
 import { findNoteFilePath, projectNotesDir, stringifyNoteFile } from "./host-shared/notes-io";
@@ -35,7 +35,7 @@ interface FileMeetingProps {
 
 function readMeetingProps(filePath: string): FileMeetingProps | null {
   try {
-    const { data } = matter(fs.readFileSync(filePath, "utf-8"));
+    const { data } = parseFrontmatter(fs.readFileSync(filePath, "utf-8"));
     return {
       hasAttendees: Object.prototype.hasOwnProperty.call(data, "attendees"),
       attendees: data.attendees,
@@ -126,7 +126,7 @@ export async function backfillMeetingCapture(db: Database.Database, workspacePat
         try {
           const raw = fs.readFileSync(fp, "utf-8");
           if (!raw.includes("attendees")) continue;
-          const { data } = matter(raw);
+          const { data } = parseFrontmatter(raw);
           if (typeof data.id !== "string" || !Object.prototype.hasOwnProperty.call(data, "attendees") || !liveNote.get(data.id)) continue;
           if (capturePeopleFromFile(db, fp, data.id)) captured++;
         } catch (err) {
@@ -155,7 +155,7 @@ export async function backfillMeetingCapture(db: Database.Database, workspacePat
 export function writeMeetingFrontmatter(filePath: string, fm: MeetingFrontmatter | null): boolean {
   // A read failure throws (the caller retries); `false` only ever means "already as wanted".
   const raw = fs.readFileSync(filePath, "utf-8");
-  const parsed = matter(raw);
+  const parsed = parseFrontmatter(raw);
   const data: Record<string, unknown> = { ...parsed.data };
   if (fm) {
     data.attendees = fm.attendees;
@@ -306,7 +306,7 @@ export function makeFrontmatterReader(db: Database.Database, workspacePath: stri
         const stat = fs.lstatSync(fp); // never follow symlinks
         if (stat.isDirectory()) { walk(fp, out); continue; }
         if (!entry.endsWith(".md") || !stat.isFile()) continue;
-        const { data } = matter(fs.readFileSync(fp, "utf-8"));
+        const { data } = parseFrontmatter(fs.readFileSync(fp, "utf-8"));
         if (typeof data.id !== "string") continue;
         out.set(data.id, {
           type: typeof data.type === "string" ? data.type : undefined,
