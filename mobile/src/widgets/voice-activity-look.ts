@@ -2,7 +2,7 @@
 import { PixelRatio } from "react-native";
 
 import { applyAccentToTheme, darkTheme, getAccentId, lightTheme, type as typeScale } from "@/theme";
-import type { VoiceActivityProps } from "@/voice/activity-content";
+import { waveFrame, type VoiceActivityProps } from "@/voice/activity-content";
 
 import type { VoiceActivityWidgetProps } from "./voice-activity";
 
@@ -14,8 +14,10 @@ export function withActivityLook(props: VoiceActivityProps): VoiceActivityWidget
   const scale = Math.min(1.3, Math.max(1, PixelRatio.getFontScale()));
   return {
     ...props,
-    light: { accent: light.accent, danger: light.danger },
-    dark: { accent: dark.accent, danger: dark.danger },
+    wave: waveFrame(props.mood),
+    // Your voice is drawn in the accent colour, everything else in the pill's own dot colour.
+    light: { accent: light.accent, danger: light.danger, pill: "#e9e6df", dot: "#3b3934" },
+    dark: { accent: dark.accent, danger: dark.danger, pill: "#050505", dot: "#fff6e3" },
     sizes: {
       status: typeScale.label.fontSize * scale,
       detail: typeScale.caption.fontSize * scale,

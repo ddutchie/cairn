@@ -1,5 +1,5 @@
-import { Button, HStack, Image, Spacer, Text, VStack } from "@expo/ui/swift-ui";
-import { buttonStyle, controlSize, font, foregroundStyle, lineLimit, opacity, padding, tint } from "@expo/ui/swift-ui/modifiers";
+import { Button, Circle, HStack, Image, Spacer, Text, VStack } from "@expo/ui/swift-ui";
+import { background, buttonStyle, controlSize, font, foregroundStyle, frame, lineLimit, opacity, padding, shapes, tint } from "@expo/ui/swift-ui/modifiers";
 import { createLiveActivity, type LiveActivityEnvironment } from "expo-widgets";
 
 import type { VoiceActivityProps } from "@/voice/activity-content";
@@ -10,8 +10,10 @@ export const VOICE_ACTIVITY_END = "voice-end";
 export const VOICE_ACTIVITY_NAME = "CairnVoice";
 
 export type VoiceActivityWidgetProps = VoiceActivityProps & {
-  light: { accent: string; danger: string };
-  dark: { accent: string; danger: string };
+  /** A still frame of the voice pill (see `waveFrame`). */
+  wave: string;
+  light: { accent: string; danger: string; pill: string; dot: string };
+  dark: { accent: string; danger: string; pill: string; dot: string };
   sizes: { status: number; detail: number; compact: number };
 };
 
@@ -25,6 +27,25 @@ function VoiceActivity(props: VoiceActivityWidgetProps, env: LiveActivityEnviron
   const colors = env.colorScheme === "dark" ? props.dark : props.light;
   const accent = colors.accent;
   const icon = props.ended ? "pause.circle" : props.muted ? "mic.slash.fill" : "waveform";
+  const dotColor = props.mood === "you" ? accent : colors.dot;
+  // The Dynamic Island is always black, whatever the phone's appearance.
+  const islandDotColor = props.mood === "you" ? props.dark.accent : props.dark.dot;
+  // The dot-matrix pill: `size` is a dot, `gap` the space around it.
+  const wave = (color: string, behind: string, size: number, gap: number) => {
+    const columns: number[] = [];
+    for (let c = 0; c < props.wave.length / 7; c++) columns.push(c);
+    return (
+      <HStack spacing={gap} modifiers={[padding({ horizontal: 12, vertical: 6 }), background(behind, shapes.capsule())]}>
+        {columns.map((c) => (
+          <VStack key={c} spacing={gap}>
+            {[0, 1, 2, 3, 4, 5, 6].map((r) => (
+              <Circle key={r} modifiers={[frame({ width: size, height: size }), foregroundStyle(color), opacity(Number(props.wave[c * 7 + r]) / 9)]} />
+            ))}
+          </VStack>
+        ))}
+      </HStack>
+    );
+  };
   const controls = props.ended ? null : (
     <HStack spacing={8}>
       <Button
@@ -57,6 +78,7 @@ function VoiceActivity(props: VoiceActivityWidgetProps, env: LiveActivityEnviron
           </VStack>
           <Spacer />
         </HStack>
+        {props.ended ? null : wave(dotColor, colors.pill, 4, 4)}
         {controls}
       </VStack>
     ),
@@ -72,6 +94,7 @@ function VoiceActivity(props: VoiceActivityWidgetProps, env: LiveActivityEnviron
     expandedBottom: (
       <VStack alignment="leading" spacing={8}>
         {detail}
+        {props.ended ? null : wave(islandDotColor, props.dark.pill, 3.5, 3.5)}
         {controls}
       </VStack>
     ),
