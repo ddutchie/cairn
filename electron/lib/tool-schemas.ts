@@ -407,6 +407,20 @@ export const TOOL_SCHEMAS = {
       })).describe("List of suggested connection actions, max 8"),
     }),
   },
+  propose_tasks: {
+    description: "Propose new task cards. The user sees them as a preview in the chat, can edit or untick each one, and only the cards they confirm are created. This is how chat makes cards: use it for one task or many, including tasks drawn from a note (pass linkNoteId). It returns at once without creating anything; tell the user to review the preview, and don't propose the same tasks again.",
+    schema: z.object({
+      projectId:  sId,
+      tasks:      z.array(z.object({
+        title:       sStr.describe("Short, starts with a verb"),
+        description: sStrOpt,
+        priority:    sPriority,
+        dueDate:     sStrOpt.describe("YYYY-MM-DD, only when known"),
+      })).describe("1–20 tasks"),
+      columnType: sColType.describe("Column for the new cards (default backlog)"),
+      linkNoteId: sIdOpt.describe("Note the tasks come from; each created card is linked to it"),
+    }),
+  },
   spawn_tasks_from_note: {
     description: "Read a PRD/spec note and create task cards from it. Links tasks to the note.",
     schema: z.object({
@@ -432,6 +446,28 @@ export const CHAT_EXCLUDED_TOOLS: ToolName[] = [
   "codebase_annotate",
 ];
 
+/**
+ * In a chat with a person watching, new cards go through `propose_tasks`: they
+ * appear as a preview the user confirms, so chat never makes a card unseen.
+ * The tools that create cards straight away are withheld there. Coding
+ * sessions, automations and MCP keep them (no preview to show, or a board the
+ * agent manages itself).
+ */
+export const CHAT_DIRECT_CARD_TOOLS: ToolName[] = ["create_task", "spawn_tasks_from_note"];
+
+/**
+ * Cairn tools a session doesn't get. Chat drops the codebase tools and, with a
+ * person watching, the direct card tools; a run nobody watches (an automation)
+ * drops `propose_tasks`, whose preview no one would see.
+ */
+export function cairnToolExclusions(opts: { chat: boolean; interactive: boolean }): Set<string> | undefined {
+  const out = new Set<string>();
+  if (opts.chat) for (const t of CHAT_EXCLUDED_TOOLS) out.add(t);
+  if (opts.chat && opts.interactive) for (const t of CHAT_DIRECT_CARD_TOOLS) out.add(t);
+  if (!opts.interactive) out.add("propose_tasks");
+  return out.size > 0 ? out : undefined;
+}
+
 // Chat-only tools (not exposed via MCP)
 /**
  * Arguments older clients still send. They are accepted when a tool is called
@@ -447,7 +483,7 @@ export const LEGACY_TOOL_ARGS: Record<string, z.ZodRawShape> = {
   },
 };
 
-export const CHAT_ONLY_TOOLS: ToolName[] = ["spawn_tasks_from_note", "ask_questions", "suggest_connections"];
+export const CHAT_ONLY_TOOLS: ToolName[] = ["spawn_tasks_from_note", "ask_questions", "suggest_connections", "propose_tasks"];
 
 export type ToolSchemaEntry = { description: string; schema: z.ZodObject<z.ZodRawShape> };
 

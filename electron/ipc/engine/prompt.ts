@@ -21,7 +21,7 @@ import { createHostStore, getSandboxMode, isScheduleEnabled } from "../../agent/
 import { listSessionIdsForWorkspace } from "../../db/workspace-queries";
 import { indexSessions, runtimeEmbed, searchSessionsSemantic, type SessionIndexDeps } from "../../agent/session-search";
 import { getEmbeddingsSettingsCached } from "../../lib/config-cache";
-import { CHAT_EXCLUDED_TOOLS } from "../../lib/tool-schemas";
+import { cairnToolExclusions } from "../../lib/tool-schemas";
 import type { ChatRequest } from "../../lib/chat-prompt";
 import { routeFromConfig } from "../../agent/route";
 import type { AgentLLMConfig } from "../../lib/session-runtime-types";
@@ -162,7 +162,7 @@ async function runEnginePromptInner(a: EnginePromptArgs): Promise<void> {
     surface: chat ? "chat" : role === "automation-dev" ? "automation-dev" : "coding",
     // Develop sessions edit scripts only: no Cairn data tools.
     cairn: role === "automation-dev" ? undefined : {
-      exclude: chat ? new Set<string>(CHAT_EXCLUDED_TOOLS) : undefined,
+      exclude: cairnToolExclusions({ chat: !!chat, interactive: !a.noQuestions }),
       getDb: () => a.ctx.db,
       req: { message: a.prompt, threadId: a.sessionId, projectId: a.projectId, workspaceId: a.workspaceId, config: { baseUrl: a.llmConfig.baseUrl, model: a.llmConfig.model, apiKey: a.llmConfig.apiKey } },
       workspacePath: a.ctx.workspacePath,

@@ -27,6 +27,8 @@ export const aiClient = {
   probeProtocols: (args: AiEndpoint & { model: string }) => ai((a) => a.probeProtocols(args)),
   /** Quick Capture: where captured text should go and what it becomes. Writes nothing. */
   proposeCapture: (args: IpcArgs<"ai:capture:propose">[0]) => ai((a) => a.proposeCapture(args)),
+  /** Turn a note (or a selection in it) into task drafts for the preview. Writes nothing. */
+  proposeNoteTasks: (args: IpcArgs<"ai:tasks:proposeFromNote">[0]) => ai((a) => a.proposeNoteTasks(args)),
 };
 
 type UsageApi = NonNullable<ElectronApi["usage"]>;

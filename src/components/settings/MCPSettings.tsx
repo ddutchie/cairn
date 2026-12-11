@@ -35,7 +35,7 @@ export function McpSettingsTab() {
           <div className="space-y-3">
             <SurfaceToolsPanel
               tools={mcpTools}
-              footnote="External clients get every Cairn tool except the chat-only ones (ask_questions, suggest_connections, spawn_tasks_from_note)."
+              footnote="External clients get every Cairn tool except the chat-only ones (ask_questions, suggest_connections, spawn_tasks_from_note, propose_tasks)."
             />
             <ToolsLegend />
           </div>

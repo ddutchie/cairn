@@ -62,7 +62,12 @@ function cleanTags(v: unknown): string[] {
   return out;
 }
 
-function cleanTasks(v: unknown, today: string): CaptureTaskDraft[] {
+/**
+ * The model's task list as clean drafts: untitled and non-object items dropped,
+ * unknown priorities and columns left unset, past or invalid due dates removed,
+ * at most `max` kept. Shared by Quick Capture and "turn a note into tasks".
+ */
+export function cleanTaskDrafts(v: unknown, today: string, max = MAX_TASKS): CaptureTaskDraft[] {
   if (!Array.isArray(v)) return [];
   const out: CaptureTaskDraft[] = [];
   for (const raw of v) {
@@ -79,7 +84,7 @@ function cleanTasks(v: unknown, today: string): CaptureTaskDraft[] {
     const dueDate = validDueDate(raw.dueDate, today);
     if (dueDate) task.dueDate = dueDate;
     out.push(task);
-    if (out.length >= MAX_TASKS) break;
+    if (out.length >= max) break;
   }
   return out;
 }
@@ -112,7 +117,7 @@ export function normalizeProposal(raw: unknown, ctx: CaptureContext, text: strin
   if (!isObj(raw)) return fallback;
 
   const projectId = ctx.projects.some((p) => p.id === str(raw.projectId)) ? str(raw.projectId) : fallback.projectId;
-  const tasks = cleanTasks(raw.tasks, ctx.today);
+  const tasks = cleanTaskDrafts(raw.tasks, ctx.today);
 
   let note = null as CaptureProposal["note"];
   if (isObj(raw.note)) {
