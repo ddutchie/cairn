@@ -98,8 +98,10 @@ export async function readPeerOplogs(store: SyncStore, selfDeviceId: string, wor
   const cache = cachesFor(store);
   const out: OplogEntry[] = [];
   const seen = new Set<string>();
+  let selfListed = false;
   for (const entry of await store.list("")) {
     const file = entry.name;
+    if (file === selfFile) selfListed = true;
     const matches = workspaceId
       ? isOplogForWorkspace(file, workspaceId)
       : file.startsWith("oplog-") && file.endsWith(".ndjson");
@@ -116,6 +118,9 @@ export async function readPeerOplogs(store: SyncStore, selfDeviceId: string, wor
     if (!store.cheapReads && entry.etag) cache.peers.set(file, { etag: entry.etag, entries });
     for (const e of entries) out.push(e);
   }
+  // Our own file is gone (deleted by hand, or by another app): forget what we
+  // published there, so the next publish uploads it again instead of skipping.
+  if (!selfListed) cache.published.delete(selfFile);
   // Drop cache entries for files that are gone, so the cache can't grow without bound.
   for (const file of [...cache.peers.keys()]) {
     const ours = workspaceId ? isOplogForWorkspace(file, workspaceId) : true;

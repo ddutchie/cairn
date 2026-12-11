@@ -136,6 +136,15 @@ describe("store transport on a remote-style store", () => {
     expect(store.calls.put).toBe(0);
   });
 
+  it("uploads its own file again after it was deleted from the store", async () => {
+    const store = new MemoryStore();
+    await publishOplog(store, "pc", [put("a")], "ws1");
+    store.files.delete("oplog-pc-ws1.ndjson");
+    await readPeerOplogs(store, "pc", "ws1");
+    expect(await publishOplog(store, "pc", [put("a")], "ws1")).toBe(true);
+    expect(store.files.has("oplog-pc-ws1.ndjson")).toBe(true);
+  });
+
   it("reads only the asked workspace and skips its own file", async () => {
     const store = new MemoryStore();
     await publishOplog(store, "pc", [put("pcRow")], "wsWork");
