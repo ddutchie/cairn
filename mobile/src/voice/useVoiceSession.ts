@@ -200,11 +200,21 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
 
   // ── Listening ───────────────────────────────────────────────────────────────
 
+  // The machine holds "hearing" until the utterance ends. When the words we were
+  // tracking are thrown away (mute, the recognizer restarting), close it with an
+  // empty utterance so it goes back to listening.
+  const dropHearing = useCallback(() => {
+    if (machine.current.phase !== "hearing") return;
+    dispatchRef.current({ type: "speech-end" });
+    dispatchRef.current({ type: "transcript", text: "" });
+  }, []);
+
   const startRecognizer = useCallback(async () => {
     if (!speechNative || !active.current || pausedRef.current) return;
     const lang = deviceLocale();
     const onDevice = await wantOnDevice(lang);
     if (!active.current || pausedRef.current) return;
+    dropHearing();
     tracker.current.reset();
     restarting.current = false;
     try {
@@ -225,7 +235,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
       recognizing.current = false;
       setError("Cairn couldn't start listening. End voice and try again.");
     }
-  }, []);
+  }, [dropHearing]);
 
   const restartRecognizer = useCallback(() => {
     restarting.current = true;
@@ -246,6 +256,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
         if (!active.current || restarting.current || pausedRef.current) return;
         if (mutedRef.current) {
           tracker.current.reset();
+          dropHearing();
           return;
         }
         const transcript = ev.results[0]?.transcript ?? "";
@@ -279,7 +290,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
       }),
     ];
     return () => subs.forEach((s) => s.remove());
-  }, [restartRecognizer, startRecognizer]);
+  }, [dropHearing, restartRecognizer, startRecognizer]);
 
   // Complete an utterance once the words stop changing.
   useEffect(() => {
@@ -407,7 +418,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     setMuted(false);
     setPaused(null);
     tracker.current = new UtteranceTracker();
-    dispatchRef.current({ type: "start", mode: "hands-free" });
+    dispatchRef.current({ type: "start", mode: "hands-free", turnRunning: turnRunningRef.current });
     try {
       activity.current = voiceActivity.start(
         activityProps({ phase: "listening", muted: false, turnRunning: turnRunningRef.current, steps: stepsRef.current, stepLine: null }),
@@ -426,8 +437,11 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     mutedRef.current = next;
     setMuted(next);
     tracker.current.reset();
-    if (next && machine.current.phase === "hearing") restartRecognizer();
-  }, [restartRecognizer]);
+    if (next && machine.current.phase === "hearing") {
+      dropHearing();
+      restartRecognizer();
+    }
+  }, [dropHearing, restartRecognizer]);
 
   // Mute and End on the lock screen and in the Dynamic Island.
   useEffect(() => {
@@ -449,7 +463,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
           pausedRef.current = "call";
           setPaused("call");
           dispatchRef.current({ type: "stop" });
-          dispatchRef.current({ type: "start", mode: "hands-free" });
+          dispatchRef.current({ type: "start", mode: "hands-free", turnRunning: turnRunningRef.current });
           try {
             speechNative?.abort();
           } catch {

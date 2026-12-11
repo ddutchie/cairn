@@ -102,6 +102,8 @@ describe("voice session machine", () => {
       { type: "start", mode: "hands-free" },
       { type: "approval-asked", ask: { ...ask, tool: "delete" }, prompt: "Needs a tap." },
       { type: "sentence-done" },
+      { type: "speech-start" },
+      { type: "speech-end" },
       { type: "transcript", text: "yes" },
     ] as VoiceEvent[]) {
       const r = stepVoice(state, e, { cardAction: "tap" });
