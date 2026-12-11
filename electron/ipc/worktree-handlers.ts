@@ -9,12 +9,28 @@ import { registerContractHandle } from "./registry";
 import { handle, type DbContext } from "./result-helpers";
 import { assertSafeId } from "./path-safety";
 import { assertWithinCodeDirectory } from "../lib/pty-sessions";
-import { deleteSessionWorktree, getCodingSessionById, getSessionWorktree, insertSessionWorktree, setCodingSessionCwd } from "../db/sessions-queries";
+import { getEngineHost } from "./engine-bridge";
+import { deleteSessionWorktree, getCodingSessionById, getSessionWorktreeFor, insertSessionWorktree, sessionsInWorktree, setCodingSessionCwd } from "../db/sessions-queries";
 import { createSessionWorktree, mergeSessionWorktree, removeSessionWorktree, sessionWorktreeStatus } from "../lib/session-worktree";
 
 /** Session worktrees live under the app's data folder, outside every repository. */
 function worktreesDir(): string {
   return path.join(app.getPath("userData"), "worktrees");
+}
+
+/**
+ * Merging or removing a worktree under a running turn would commit half-done work, or pull the
+ * folder out from under the agent. Every session in the folder (its owner and any forks) counts.
+ */
+function assertNoneRunning(ctx: DbContext, sessions: readonly { id: string }[], what: string): void {
+  const engine = getEngineHost(ctx);
+  if (sessions.some((s) => engine.isRunning(s.id))) throw new Error(`A session is still working in this worktree. Stop it, then ${what}.`);
+}
+
+/** The same place relative to `repoDir` that `cwd` has inside the worktree `wtPath` (its root when outside). */
+function checkoutFolderFor(cwd: string, wtPath: string, repoDir: string): string {
+  const rel = path.relative(wtPath, cwd);
+  return rel && !rel.startsWith("..") && !path.isAbsolute(rel) ? path.join(repoDir, rel) : repoDir;
 }
 
 export function registerWorktreeHandlers(ctx: DbContext): void {
@@ -31,7 +47,7 @@ export function registerWorktreeHandlers(ctx: DbContext): void {
   registerContractHandle("git:worktreeStatus", (_e, { sessionId }) =>
     handle(async () => {
       assertSafeId(sessionId, "session id");
-      const w = getSessionWorktree(ctx.db, sessionId);
+      const w = getSessionWorktreeFor(ctx.db, sessionId);
       if (!w) return null;
       return { branch: w.branch, baseBranch: w.baseBranch, ...(await sessionWorktreeStatus(w)) };
     }),
@@ -40,8 +56,9 @@ export function registerWorktreeHandlers(ctx: DbContext): void {
   registerContractHandle("git:worktreeMerge", (_e, { sessionId, title }) =>
     handle(async () => {
       assertSafeId(sessionId, "session id");
-      const w = getSessionWorktree(ctx.db, sessionId);
+      const w = getSessionWorktreeFor(ctx.db, sessionId);
       if (!w) throw new Error("This session has no worktree.");
+      assertNoneRunning(ctx, sessionsInWorktree(ctx.db, w.path), "merge");
       return mergeSessionWorktree(w, String(title ?? ""));
     }),
   );
@@ -49,16 +66,19 @@ export function registerWorktreeHandlers(ctx: DbContext): void {
   registerContractHandle("git:worktreeRemove", (_e, { sessionId, title, discard }) =>
     handle(async () => {
       assertSafeId(sessionId, "session id");
-      const w = getSessionWorktree(ctx.db, sessionId);
-      if (!w) return { ok: true, cwd: null };
+      const w = getSessionWorktreeFor(ctx.db, sessionId);
+      if (!w) return { ok: true, cwd: null, moved: [] };
+      const sharing = sessionsInWorktree(ctx.db, w.path);
+      assertNoneRunning(ctx, sharing, discard === true ? "discard it" : "remove it");
       await removeSessionWorktree(w, { discard: discard === true, title: String(title ?? "") });
-      deleteSessionWorktree(ctx.db, sessionId);
-      // The session goes on in the main checkout, in the same subfolder it had in the worktree.
+      deleteSessionWorktree(ctx.db, w.sessionId);
+      // Every session in the folder (forks share their parent's) goes on in the main
+      // checkout, in the same subfolder it had in the worktree.
+      const moved = sharing.map((s) => ({ sessionId: s.id, cwd: checkoutFolderFor(s.cwd, w.path, w.repoDir) }));
+      for (const m of moved) setCodingSessionCwd(ctx.db, m.sessionId, m.cwd);
       const row = getCodingSessionById(ctx.db, sessionId);
-      const rel = row ? path.relative(w.path, row.cwd) : "";
-      const cwd = rel && !rel.startsWith("..") && !path.isAbsolute(rel) ? path.join(w.repoDir, rel) : w.repoDir;
-      if (row) setCodingSessionCwd(ctx.db, sessionId, cwd);
-      return { ok: true, cwd };
+      const cwd = moved.find((m) => m.sessionId === sessionId)?.cwd ?? (row ? checkoutFolderFor(row.cwd, w.path, w.repoDir) : w.repoDir);
+      return { ok: true, cwd, moved };
     }),
   );
 }

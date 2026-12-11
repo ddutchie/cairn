@@ -33,7 +33,7 @@ beforeEach(() => {
   worktreeStatus.mockReset().mockResolvedValue({ branch: "cairn/add-login-1", baseBranch: "main", exists: true, changedFiles: 2, commitsAhead: 1 });
   worktreeMerge.mockReset().mockResolvedValue({ commits: 2 });
   worktreeRemove.mockReset().mockResolvedValue({ ok: true, cwd: "/repo/app" });
-  act(() => useCairnStore.setState({ codingSessionHistory: [summary()], terminalSessions: [session] }));
+  act(() => useCairnStore.setState({ codingSessionHistory: [summary()], terminalSessions: [session], codingLive: {} }));
 });
 
 describe("worktreeSummary", () => {
@@ -76,5 +76,28 @@ describe("SessionWorktreeBar", () => {
     await waitFor(() => expect(worktreeRemove).toHaveBeenCalledWith("s1", "Add login", false));
     await waitFor(() => expect(useCairnStore.getState().codingSessionHistory[0].worktree).toBeNull());
     expect(useCairnStore.getState().terminalSessions[0].cwd).toBe("/repo/app");
+  });
+
+  it("moves a fork sharing the worktree to the main checkout too", async () => {
+    const fork = { ...session, sessionId: "s2", taskTitle: "Add login (fork)" } as TerminalSession;
+    act(() => useCairnStore.setState({
+      codingSessionHistory: [summary(), summary({ id: "s2", taskTitle: "Add login (fork)" })],
+      terminalSessions: [session, fork],
+    }));
+    worktreeRemove.mockResolvedValue({ ok: true, cwd: "/repo/app", moved: [{ sessionId: "s1", cwd: "/repo/app" }, { sessionId: "s2", cwd: "/repo/app" }] });
+    render(<SessionWorktreeBar session={session} />, { wrapper: TooltipProvider });
+    await screen.findByText(/2 files changed/);
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Worktree actions" }), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByText("Remove worktree, keep branch"));
+    await waitFor(() => expect(useCairnStore.getState().codingSessionHistory.every((h) => h.worktree === null)).toBe(true));
+    expect(useCairnStore.getState().terminalSessions.map((t) => t.cwd)).toEqual(["/repo/app", "/repo/app"]);
+  });
+
+  it("keeps merge and remove off while the session is working", async () => {
+    act(() => useCairnStore.setState({ codingLive: { s1: { running: true, retry: null, compacting: false } } }));
+    render(<SessionWorktreeBar session={session} />, { wrapper: TooltipProvider });
+    await screen.findByText(/2 files changed/);
+    expect(screen.getByRole("button", { name: /Merge into main/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Worktree actions" })).toBeDisabled();
   });
 });

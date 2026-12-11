@@ -531,8 +531,14 @@ export interface IpcContract {
   /** Commits pending work, then merges the session's branch into its base in the main checkout. */
   "git:worktreeMerge": { args: [req: { sessionId: string; title: string }]; result: { commits: number } };
   /** Removes the folder; `discard` also deletes the branch, otherwise pending work is committed to it. */
-  /** `cwd`: the session's folder in the main checkout, where it carries on (null when it had no worktree). */
-  "git:worktreeRemove": { args: [req: { sessionId: string; title: string; discard: boolean }]; result: { ok: boolean; cwd: string | null } };
+  /**
+   * `cwd`: the session's folder in the main checkout, where it carries on (null when it had no worktree).
+   * `moved`: every session that worked in the folder (forks share their parent's) and its new folder.
+   */
+  "git:worktreeRemove": {
+    args: [req: { sessionId: string; title: string; discard: boolean }];
+    result: { ok: boolean; cwd: string | null; moved?: { sessionId: string; cwd: string }[] };
+  };
 
   // ── External tools: MCP servers ──────────────────────────────────────────
   "tools:listMcpServers": { args: [req: { workspaceId: string }]; result: McpServerConfig[] };

@@ -1327,6 +1327,22 @@ describe("reconcileInterruptedCodingSessions", () => {
     expect(q.allowedCodeRoots(db)).not.toContain("/wt");
   });
 
+  it("gives a fork in its parent's worktree folder that worktree, and finds everyone sharing it", () => {
+    createCodingSession(db, { id: "parent", projectId: "proj1", taskTitle: "P", cwd: "/wt/app", mode: "execute", spawnedAt: "2026-08-10T00:00:00.000Z" });
+    q.insertSessionWorktree(db, { sessionId: "parent", path: "/wt", branch: "cairn/p-1", baseBranch: "main", baseCommit: "abc", repoDir: "/repo" });
+    createCodingSession(db, { id: "fork", projectId: "proj1", taskTitle: "F", cwd: "/wt/app", mode: "execute", spawnedAt: "2026-08-10T00:00:00.000Z", forkedFrom: "parent" });
+    createCodingSession(db, { id: "near", projectId: "proj1", taskTitle: "N", cwd: "/wt2", mode: "execute", spawnedAt: "2026-08-10T00:00:00.000Z" });
+    expect(getCodingSessionById(db, "fork")!.worktree?.branch).toBe("cairn/p-1");
+    expect(getCodingSessionById(db, "near")!.worktree).toBeNull();
+    expect(q.getSessionWorktreeFor(db, "fork")?.sessionId).toBe("parent");
+    expect(q.getSessionWorktreeFor(db, "near")).toBeNull();
+    expect(q.sessionsInWorktree(db, "/wt").map((s) => s.id).sort()).toEqual(["fork", "parent"]);
+
+    q.reassignSessionWorktree(db, "parent", "fork");
+    expect(q.getSessionWorktree(db, "fork")?.path).toBe("/wt");
+    expect(q.getSessionWorktree(db, "parent")).toBeNull();
+  });
+
   it("returns 0 when nothing is running", () => {
     createCodingSession(db, { id: "s1", projectId: "proj1", taskTitle: "S1", cwd: "/tmp", mode: "execute", spawnedAt: "2026-08-10T00:00:00.000Z" });
     updateCodingSession(db, "s1", { status: "exited" });

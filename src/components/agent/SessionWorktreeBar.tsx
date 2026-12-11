@@ -27,16 +27,32 @@ export function worktreeSummary(status: Pick<SessionWorktreeStatus, "changedFile
   return parts.length ? parts.join(" · ") : "No changes yet";
 }
 
-/** The session now works in `cwd` (its worktree went): store and history follow. */
-function leaveWorktree(sessionId: string, cwd: string | null) {
+/**
+ * The worktree went: each session that worked in it (a fork shares its parent's) now works in
+ * its folder in the main checkout. Store and history follow.
+ */
+function leaveWorktree(sessionId: string, cwd: string | null, moved: readonly { sessionId: string; cwd: string }[] = []) {
+  const next = new Map<string, string | null>(moved.map((m) => [m.sessionId, m.cwd]));
+  if (!next.has(sessionId)) next.set(sessionId, cwd);
   useCairnStore.setState((s) => ({
-    terminalSessions: s.terminalSessions.map((t) => (t.sessionId === sessionId && cwd ? { ...t, cwd } : t)),
-    codingSessionHistory: s.codingSessionHistory.map((h) => (h.id === sessionId ? { ...h, worktree: null, ...(cwd ? { cwd } : {}) } : h)),
+    terminalSessions: s.terminalSessions.map((t) => {
+      const to = next.get(t.sessionId);
+      return to ? { ...t, cwd: to } : t;
+    }),
+    codingSessionHistory: s.codingSessionHistory.map((h) => {
+      if (!next.has(h.id)) return h;
+      const to = next.get(h.id);
+      return { ...h, worktree: null, ...(to ? { cwd: to } : {}) };
+    }),
   }));
+  for (const id of next.keys()) clearWorktreeStatus(id);
 }
 
 export function SessionWorktreeBar({ session }: { session: TerminalSession }) {
   const worktree = useCairnStore((s) => s.codingSessionHistory.find((h) => h.id === session.sessionId)?.worktree ?? null);
+  // A running turn is writing in the folder: merging would commit half-done work, removing
+  // would pull the folder out from under it. (The main process refuses too.)
+  const running = useCairnStore((s) => s.codingLive[session.sessionId]?.running ?? false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const discard = useConfirmAction();
@@ -70,9 +86,8 @@ export function SessionWorktreeBar({ session }: { session: TerminalSession }) {
     setBusy(true);
     setNotice(null);
     try {
-      const { cwd } = await gitClient.worktreeRemove(sessionId, title, discardBranch);
-      clearWorktreeStatus(sessionId);
-      leaveWorktree(sessionId, cwd);
+      const { cwd, moved } = await gitClient.worktreeRemove(sessionId, title, discardBranch);
+      leaveWorktree(sessionId, cwd, moved);
     } catch (e) {
       setNotice({ tone: "error", text: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -90,13 +105,13 @@ export function SessionWorktreeBar({ session }: { session: TerminalSession }) {
         {status?.exists && <span className="flex-shrink-0 truncate">· {worktreeSummary(status)}</span>}
         <span className="flex-1" aria-hidden />
         {base && (
-          <Button size="sm" variant="outline" className="h-6 px-2 text-xs flex-shrink-0" disabled={busy || nothing || (status ? !status.exists : false)} onClick={() => void merge()}>
+          <Button size="sm" variant="outline" className="h-6 px-2 text-xs flex-shrink-0" disabled={busy || running || nothing || (status ? !status.exists : false)} onClick={() => void merge()}>
             <GitMerge size={11} aria-hidden /> Merge into {base}
           </Button>
         )}
         <DropdownMenu onOpenChange={(open) => { if (!open) discard.disarm(); }}>
           <DropdownMenuTrigger asChild>
-            <IconButton label="Worktree actions" disabled={busy} className="size-6 flex-shrink-0">
+            <IconButton label="Worktree actions" disabled={busy || running} className="size-6 flex-shrink-0">
               <MoreHorizontal size={12} />
             </IconButton>
           </DropdownMenuTrigger>

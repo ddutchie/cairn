@@ -333,7 +333,7 @@ export function registerSessionRuntimeHandlers(
 
     const systemPrompt = buildAgentSystemPrompt({
       projectName, cwd, taskTitle, workspaceId, projectId, mode,
-       role, sandboxNote: sandboxPolicyNote(getSandboxMode()), worktree: q.getSessionWorktree(ctx.db, sessionId) ?? undefined,
+       role, sandboxNote: sandboxPolicyNote(getSandboxMode()), worktree: q.getSessionWorktreeFor(ctx.db, sessionId) ?? undefined,
     });
     // The approved plan rides with the prompt (once, and again if a compaction folds it away)
     // instead of sitting in the system prompt, which must not change during a session.
@@ -399,7 +399,7 @@ export function registerSessionRuntimeHandlers(
       const approvedPlan = approvedPlanContext(sessionRow?.planContent?.trim() ? { content: sessionRow.planContent } : { noteId: planContent.trim() ? planNoteId ?? undefined : undefined });
       await runEnginePrompt({
         ctx, sessionId, cwd, projectId, workspaceId, llmConfig, role, sessionMode: "execute",
-        systemPrompt: buildAgentSystemPrompt({ projectName, cwd, taskTitle, workspaceId, projectId, mode: "execute", role, sandboxNote: sandboxPolicyNote(getSandboxMode()), worktree: q.getSessionWorktree(ctx.db, sessionId) ?? undefined }),
+        systemPrompt: buildAgentSystemPrompt({ projectName, cwd, taskTitle, workspaceId, projectId, mode: "execute", role, sandboxNote: sandboxPolicyNote(getSandboxMode()), worktree: q.getSessionWorktreeFor(ctx.db, sessionId) ?? undefined }),
         standingContext: approvedPlan && role === "default" ? [approvedPlan] : undefined,
         prompt: planNoteId
           ? `The plan has been approved. Begin implementation now, following the approved PRD exactly. The PRD note ID is ${planNoteId} — you can re-read it via get_item if needed.`

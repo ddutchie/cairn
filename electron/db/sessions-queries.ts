@@ -35,10 +35,22 @@ function toCodingSession(row: any): CodingSessionRow {
   };
 }
 
-/** Session rows with their worktree, when they have one. */
+/**
+ * SQL: whether a session's folder `cwd` is the worktree folder `path` or inside it (either
+ * separator). A fork of a worktree session keeps working in its parent's folder without a row of
+ * its own, so "the session's worktree" is the one its folder lies in.
+ */
+const CWD_IN_WORKTREE = (cwd: string, path: string) =>
+  `(${cwd} = ${path} OR substr(${cwd}, 1, length(${path}) + 1) IN (${path} || '/', ${path} || '\\'))`;
+
+/** Session rows with their worktree (their own row, else the one their folder lies in). */
 const SESSION_SELECT = `
   SELECT m.*, w.path AS wt_path, w.branch AS wt_branch, w.base_branch AS wt_base_branch
-  FROM agent_session_metadata m LEFT JOIN session_worktrees w ON w.session_id = m.id`;
+  FROM agent_session_metadata m LEFT JOIN session_worktrees w ON w.session_id = (
+    SELECT x.session_id FROM session_worktrees x
+    WHERE x.session_id = m.id OR ${CWD_IN_WORKTREE("m.cwd", "x.path")}
+    ORDER BY (x.session_id = m.id) DESC LIMIT 1
+  )`;
 
 /**
  * Validate a persisted session persona. Absent → "default" (existing behavior);
@@ -174,6 +186,32 @@ export function getSessionWorktree(db: Database.Database, sessionId: string): Se
   const row = db.prepare("SELECT * FROM session_worktrees WHERE session_id = ?").get(sessionId) as
     { session_id: string; path: string; branch: string; base_branch: string | null; base_commit: string; repo_dir: string; created_at: string } | undefined;
   return row ? { sessionId: row.session_id, path: row.path, branch: row.branch, baseBranch: row.base_branch, baseCommit: row.base_commit, repoDir: row.repo_dir, createdAt: row.created_at } : null;
+}
+
+/**
+ * The worktree a session works in: its own, or (for a fork) the one its folder lies in.
+ * Merge, remove and status act on this row whichever of the sessions sharing it asks.
+ */
+export function getSessionWorktreeFor(db: Database.Database, sessionId: string): SessionWorktreeRow | null {
+  const own = getSessionWorktree(db, sessionId);
+  if (own) return own;
+  const row = db.prepare(`
+    SELECT x.session_id FROM agent_session_metadata m JOIN session_worktrees x ON ${CWD_IN_WORKTREE("m.cwd", "x.path")}
+    WHERE m.id = ? LIMIT 1`).get(sessionId) as { session_id: string } | undefined;
+  return row ? getSessionWorktree(db, row.session_id) : null;
+}
+
+/** The sessions working in a worktree folder (its owner and any forks), newest first. */
+export function sessionsInWorktree(db: Database.Database, worktreePath: string): { id: string; cwd: string }[] {
+  return db.prepare(`
+    SELECT m.id, m.cwd FROM agent_session_metadata m
+    WHERE ${CWD_IN_WORKTREE("m.cwd", "@path")} ORDER BY m.updated_at DESC`)
+    .all({ path: worktreePath }) as { id: string; cwd: string }[];
+}
+
+/** Hand a worktree's row to another session that works in it (its owner went). */
+export function reassignSessionWorktree(db: Database.Database, fromSessionId: string, toSessionId: string): void {
+  db.prepare("UPDATE session_worktrees SET session_id = ? WHERE session_id = ?").run(toSessionId, fromSessionId);
 }
 
 /** Point a session at another folder (its worktree went, so back to the main checkout). */

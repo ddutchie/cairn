@@ -9,6 +9,7 @@ import type { ChatMessage, CodingSessionSummary } from "@/types";
 import { chatSessionId } from "../../../shared/agent/session-identity";
 import { openCodingSession } from "@/store/coding-sessions";
 import { prepareSessionFolder, worktreeTitle } from "@/lib/session-worktree";
+import { gitClient } from "@/lib/ipc/git";
 
 export type ForkTarget = "chat" | "coding";
 
@@ -80,11 +81,16 @@ export function useForkSession(source: ForkSource) {
     // A fork of a coding session stays in its folder (and worktree); a chat
     // continued in Agent starts where any new session would.
     let cwd = coding?.cwd;
-    let worktree: CodingSessionSummary["worktree"] = null;
+    // The fork shares its parent's worktree (the main process finds it by folder, too).
+    let worktree: CodingSessionSummary["worktree"] = coding
+      ? useCairnStore.getState().codingSessionHistory.find((h) => h.id === coding.sessionId)?.worktree ?? null
+      : null;
+    let madeWorktree = false;
     if (!cwd) {
       if (!codeProject?.codeDirectory) return;
       try {
         ({ cwd, worktree } = await prepareSessionFolder(codeProject, sessionId, worktreeTitle(taskTitle)));
+        madeWorktree = !!worktree;
       } catch (e) {
         fail(`Fork failed: ${e instanceof Error ? e.message : String(e)}`);
         return;
@@ -98,11 +104,14 @@ export function useForkSession(source: ForkSource) {
       taskId: null, mode: "execute", planNoteId: null, planContent: null, status: "running", spawnedAt: now, updatedAt: now,
       forkedFrom: from,
     };
+    // A worktree made for this fork goes again if the fork fails: no session would ever remove it.
+    const dropWorktree = () => (madeWorktree ? gitClient.worktreeRemove(sessionId, taskTitle, true).catch(() => {}) : Promise.resolve());
     const res = await ipcResult((e) => e.session.forkSession(from, summary.id, cwd));
-    if ("error" in res) { fail(`Fork failed: ${res.error}`); return; }
+    if ("error" in res) { await dropWorktree(); fail(`Fork failed: ${res.error}`); return; }
     const row = await ipcResult((e) => e.session.createSession(summary));
     if ("error" in row) {
       // The log is already copied: remove it, or it stays on disk and searchable with no session to open.
+      await dropWorktree();
       void ipcResult((e) => e.session.deleteSession(summary.id));
       fail(`Fork failed: ${row.error}`);
       return;
