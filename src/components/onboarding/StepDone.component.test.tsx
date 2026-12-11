@@ -59,4 +59,13 @@ describe("StepDone", () => {
     expect(screen.getByText(/No AI provider yet/)).toBeInTheDocument();
     expect(screen.getByText(/Voice mode is off/)).toBeInTheDocument();
   });
+
+  it("says whether chat can search notes when the build supports it", () => {
+    const { rerender } = render(<StepDone onComplete={vi.fn()} hasProject providerLabel={null} searchOn />);
+    expect(screen.getByText("Chat can search your notes.")).toBeInTheDocument();
+    rerender(<StepDone onComplete={vi.fn()} hasProject providerLabel={null} searchOn={false} />);
+    expect(screen.getByText(/Turn on search by meaning in Settings → Embeddings/)).toBeInTheDocument();
+    rerender(<StepDone onComplete={vi.fn()} hasProject providerLabel={null} />);
+    expect(screen.queryByText(/search/i)).toBeNull();
+  });
 });

@@ -15,10 +15,12 @@ interface Props {
   providerLabel?: string | null;
   /** Whether voice mode was turned on. */
   voiceOn?: boolean;
+  /** Whether local search was turned on; omit where the build can't run it. */
+  searchOn?: boolean;
 }
 
 /** Last step of the first run: confirm setup and choose whether to start the demo. */
-export function StepDone({ onBack, onComplete, hasProject, providerLabel, voiceOn }: Props) {
+export function StepDone({ onBack, onComplete, hasProject, providerLabel, voiceOn, searchOn }: Props) {
   const [startDemo, setStartDemo] = useState(true);
   const demoOn = hasProject && startDemo;
 
@@ -37,6 +39,11 @@ export function StepDone({ onBack, onComplete, hasProject, providerLabel, voiceO
             <SummaryLine done={!!providerLabel}>
               {providerLabel ? `AI: ${providerLabel}` : "No AI provider yet. Add one in Settings → Models, or from the chat."}
             </SummaryLine>
+            {searchOn !== undefined && (
+              <SummaryLine done={searchOn}>
+                {searchOn ? "Chat can search your notes." : "Chat searches notes by exact words. Turn on search by meaning in Settings → Embeddings."}
+              </SummaryLine>
+            )}
             <SummaryLine done={!!voiceOn}>
               {voiceOn ? "Voice mode is on." : "Voice mode is off. Turn it on in Settings → Voice."}
             </SummaryLine>
