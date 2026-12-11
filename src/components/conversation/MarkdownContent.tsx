@@ -100,6 +100,8 @@ function preprocessMarkdown(
  * heading boundaries into memoized chunks, so while a reply streams only the
  * trailing chunk re-parses per token (completed sections are skipped).
  */
+const NO_IDS: ReadonlySet<string> = new Set();
+
 export function MarkdownContent({ content, isUser, toolCalls, streaming }: {
   content: string;
   isUser?: boolean;
@@ -116,7 +118,8 @@ export function MarkdownContent({ content, isUser, toolCalls, streaming }: {
   const judge = !streaming && citations.length > 0 && toolCalls !== undefined && surface === "chat";
   const sources = useMemo(() => (judge ? collectTurnSources(toolCalls) : null), [judge, toolCalls]);
   const notes = useCairnStore((s) => s.notes);
-  const liveNoteIds = useMemo(() => new Set(notes.filter((n) => !n.archivedAt).map((n) => n.id)), [notes]);
+  const hasCitations = citations.length > 0;
+  const liveNoteIds = useMemo(() => (hasCitations ? new Set(notes.filter((n) => !n.archivedAt).map((n) => n.id)) : NO_IDS), [hasCitations, notes]);
   const ctx = useMemo<CitationContextValue>(() => ({ citations, sources, liveNoteIds }), [citations, sources, liveNoteIds]);
   const body = chunks.length === 1
     ? <MarkdownChunk content={content} isUser={isUser} />
