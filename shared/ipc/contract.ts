@@ -28,6 +28,7 @@ import type { MigrationApprovals, MigrationInventory, MigrationResult } from "..
 import type { TodayBrief, TodayHistoryEntry, TodayMarks, TodaySettings, TodayState } from "../today/brief";
 import type { TodayRoute } from "../today/route";
 import type { ChatPopoutPayload } from "../agent/chat-popout";
+import type { CaptureProposal } from "../capture/types";
 import type { WireProtocol } from "../models/model-catalog";
 import type { ProbeProtocol, ProtocolAvailability } from "../chat/protocol-probe";
 import type {
@@ -654,6 +655,16 @@ export interface IpcContract {
   "ai:fetchKeyInfo": { args: [endpoint: AiEndpoint]; result: CreditInfo | null };
   /** Which wire protocols the endpoint offers for `model` (validation-only probes, no generation). */
   "ai:probeProtocols": { args: [req: AiEndpoint & { model: string }]; result: Record<ProbeProtocol, ProtocolAvailability> };
+  /**
+   * Quick Capture that files itself: propose the project, note, tasks, tags and links for
+   * captured text. Unlike the helpers above it never rejects for AI reasons: with no AI, or a
+   * failed or slow call, it proposes a plain note in the best-matching project (`source:
+   * "fallback"`). Null when the workspace has no projects. Writes nothing.
+   */
+  "ai:capture:propose": {
+    args: [req: { workspaceId: string; text: string; activeProjectId?: string | null }];
+    result: CaptureProposal | null;
+  };
 
   // ── Auto-updater ─────────────────────────────────────────────────────────
   /** Quits and installs the downloaded update. */
@@ -1243,6 +1254,7 @@ const CHANNELS: ChannelRecord = {
   "ai:fetchModels": "read",
   "ai:fetchKeyInfo": "read",
   "ai:probeProtocols": "read",
+  "ai:capture:propose": "read",
   "updater:install": "read",
   "agent:getCodingAgents": "read",
   "agent:saveCodingAgent": "read",

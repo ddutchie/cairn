@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { columnIdFor, deriveTitle, fallbackProposal, normalizeProposal } from "./proposal";
+import { columnIdFor, deriveTitle, dropRelatedLinks, fallbackProposal, normalizeProposal } from "./proposal";
 import type { CaptureContext } from "./types";
 
 const ctx: CaptureContext = {
@@ -129,5 +129,27 @@ describe("normalizeProposal", () => {
   it("falls back for non-object output and is null with no projects", () => {
     expect(normalizeProposal("garbage", ctx, "x")!.source).toBe("fallback");
     expect(normalizeProposal({}, { ...ctx, projects: [], projectScores: [], recentProjectId: null }, "x")).toBeNull();
+  });
+});
+
+describe("dropRelatedLinks", () => {
+  const body = "Call the tiler\n\nRelated: [[Tile quotes]], [[Kitchen, phase 2]]";
+
+  it("takes a removed link out of the Related line", () => {
+    expect(dropRelatedLinks(body, ["Tile quotes"])).toBe("Call the tiler\n\nRelated: [[Kitchen, phase 2]]");
+  });
+
+  it("drops the line when no links are left", () => {
+    expect(dropRelatedLinks(body, ["Tile quotes", "Kitchen, phase 2"])).toBe("Call the tiler");
+  });
+
+  it("leaves the body alone with nothing removed or no Related line", () => {
+    expect(dropRelatedLinks(body, [])).toBe(body);
+    expect(dropRelatedLinks("See [[Tile quotes]] first", ["Tile quotes"])).toBe("See [[Tile quotes]] first");
+  });
+
+  it("leaves a Related line that holds more than links alone", () => {
+    const prose = "Notes\n\nRelated: [[Tile quotes]] and the old plan";
+    expect(dropRelatedLinks(prose, ["Tile quotes"])).toBe(prose);
   });
 });

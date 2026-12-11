@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { captureColumn } from "./QuickCapture";
+import { captureColumn } from "@/lib/capture/commit";
 import type { BoardColumn } from "@/types";
 
 const col = (id: string, type: BoardColumn["type"], order: number): BoardColumn =>
