@@ -894,14 +894,14 @@ html[data-window-resizing] [data-chat-margin] {
 }
 
 
-/* Settings search: briefly tint the row a result jumped to. */
+/* Settings search and note-heading links: briefly tint the row or heading jumped to. */
 @keyframes settings-flash {
   0%, 30% { background-color: var(--accent-dim); }
   100% { background-color: transparent; }
 }
-[data-settings-flash] { animation: settings-flash 1.6s ease-out; }
+[data-settings-flash], [data-heading-flash] { animation: settings-flash 1.6s ease-out; }
 @media (prefers-reduced-motion: reduce) {
-  [data-settings-flash] { animation: none; background-color: var(--accent-dim); }
+  [data-settings-flash], [data-heading-flash] { animation: none; background-color: var(--accent-dim); }
 }
 
 /* Today stack (today-stack.tsx): busy = the top block bobs and a light sweeps it

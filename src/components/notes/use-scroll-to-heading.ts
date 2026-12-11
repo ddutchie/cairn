@@ -8,6 +8,13 @@ import type { MarkdownEditorHandle } from "./markdown-editor";
 /** How many frames to wait for the preview or editor to appear. */
 const MAX_FRAMES = 60;
 
+/** Briefly tint the heading a link jumped to, so the eye finds it. */
+const FLASH_MS = 1600;
+function flash(el: Element): void {
+  el.setAttribute("data-heading-flash", "");
+  window.setTimeout(() => el.removeAttribute("data-heading-flash"), FLASH_MS);
+}
+
 /** Scroll the open note to a heading asked for through `requestNoteHeading`. */
 export function useScrollToHeading(
   noteId: string,
@@ -28,7 +35,8 @@ export function useScrollToHeading(
           .find((el) => headingKey(el.textContent ?? "") === headingKey(heading));
         if (found) {
           clearNoteHeading(noteId);
-          return found.scrollIntoView({ block: "start" });
+          found.scrollIntoView({ block: "start" });
+          return flash(found);
         }
       } else {
         const view = editorRef.current?.getView();
