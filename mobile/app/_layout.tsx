@@ -1,15 +1,16 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 // Install the WebCrypto shim (crypto.getRandomValues + subtle.digest via
 // expo-crypto) BEFORE anything else, so the MCP OAuth PKCE path has it. Side-
 // effect import; must stay at the very top.
 import "@/chat/crypto-polyfill";
-import { Stack, ThemeProvider, DarkTheme, DefaultTheme } from "expo-router";
+import { Stack, ThemeProvider, DarkTheme, DefaultTheme, useRouter, type Href } from "expo-router";
 import { View, Text, ActivityIndicator, StyleSheet, useColorScheme, AppState, Alert, Pressable } from "react-native";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import * as SplashScreen from "expo-splash-screen";
-import { initDatabase, getActiveSource, resetActiveSource } from "@/db";
+import { initDatabase, getActiveSource, resetActiveSource, getMeta, setMeta } from "@/db";
+import { SETUP_SHOWN_KEY, shouldOfferSetup } from "@/lib/first-run-setup";
 import { isDemoSource, seedChat } from "@/dev/demo-seed";
 import { startAutoSync, onDataChanged, onActiveSourceRemoved } from "@/sync/controller";
 // Also defines the background task at load, before React mounts (see the module).
@@ -72,6 +73,21 @@ export default function RootLayout() {
       return false;
     }
   });
+
+  // Set when a workspace is connected from onboarding in this launch, so the
+  // optional setup (AI, pinned tool, voice) opens once on top of the app.
+  const [offerSetup, setOfferSetup] = useState(false);
+  const onSetupOpened = useCallback(() => setOfferSetup(false), []);
+  const onConnected = () => {
+    let shownBefore: string | null = null;
+    try {
+      shownBefore = getMeta(SETUP_SHOWN_KEY);
+    } catch {
+      shownBefore = null;
+    }
+    setOfferSetup(shouldOfferSetup({ connectedNow: true, shownBefore }));
+    setHasSource(true);
+  };
 
   // The active workspace was removed (swipe-to-delete in the sync modal) with no
   // other workspace to fall back to: return to onboarding.
@@ -195,7 +211,7 @@ export default function RootLayout() {
     return (
       <GestureHandlerRootView style={{ flex: 1 }}>
         <SafeAreaProvider>
-          <OnboardingGuide onConnected={() => setHasSource(true)} />
+          <OnboardingGuide onConnected={onConnected} />
         </SafeAreaProvider>
       </GestureHandlerRootView>
     );
@@ -216,7 +232,7 @@ export default function RootLayout() {
               in dark mode (see Expo "Stack Toolbar → Common problems"). */}
           <ThemeProvider value={scheme === "dark" ? DarkTheme : DefaultTheme}>
             <ToastProvider>
-              <RootNavigator headerStyle={headerStyle} backgroundColor={t.background} />
+              <RootNavigator headerStyle={headerStyle} backgroundColor={t.background} openSetup={offerSetup} onSetupOpened={onSetupOpened} />
             </ToastProvider>
           </ThemeProvider>
           <UpdateBanner />
@@ -244,7 +260,12 @@ export default function RootLayout() {
 function RootNavigator({
   headerStyle,
   backgroundColor,
+  openSetup = false,
+  onSetupOpened,
 }: {
+  /** Open Settings → Set up Cairn once the navigator is up (first connect only). */
+  openSetup?: boolean;
+  onSetupOpened?: () => void;
   headerStyle: {
     headerStyle: { backgroundColor: string };
     headerTintColor: string;
@@ -253,6 +274,21 @@ function RootNavigator({
   backgroundColor: string;
 }) {
   const { left, right } = useSafeAreaInsets();
+  const router = useRouter();
+  useEffect(() => {
+    if (!openSetup) return;
+    // Wait a beat so the tabs mount first and the modal opens over them.
+    const id = setTimeout(() => {
+      try {
+        setMeta(SETUP_SHOWN_KEY, "1");
+      } catch {
+        // Not saved: it may open once more on the next first connect. Harmless.
+      }
+      router.push("/settings/setup" as Href);
+      onSetupOpened?.();
+    }, 400);
+    return () => clearTimeout(id);
+  }, [openSetup, router, onSetupOpened]);
   const contentStyle = { backgroundColor, paddingLeft: left, paddingRight: right };
   // No side insets: partial card/sheet presentations that never reach the rail.
   const cardStyle = { backgroundColor };

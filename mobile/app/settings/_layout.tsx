@@ -25,6 +25,7 @@ export default function SettingsLayout() {
         }}
       >
         <Stack.Screen name="index" options={{ title: "Settings" }} />
+        <Stack.Screen name="setup" options={{ title: "Set up Cairn" }} />
         <Stack.Screen name="ai" options={{ title: "AI settings" }} />
         <Stack.Screen name="model" options={{ title: "Provider & model" }} />
         <Stack.Screen name="providers" options={{ title: "AI Providers" }} />

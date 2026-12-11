@@ -2,7 +2,7 @@ import { useMemo, type ReactNode } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { useRouter, type Href } from "expo-router";
 import Constants from "expo-constants";
-import { Database, Info, PenLine, Palette, RefreshCw, Sparkles, Tags, Wrench } from "lucide-react-native";
+import { Database, Info, ListChecks, PenLine, Palette, RefreshCw, Sparkles, Tags, Wrench } from "lucide-react-native";
 import { PressableScale } from "@/components/PressableScale";
 import { TabScreen } from "@/components/TabScreen";
 import { useTheme, type as typeScale, type Theme } from "@/theme";
@@ -12,7 +12,13 @@ type Group = { title: string; rows: Row[] };
 
 /** Same groups, same names and same order as the desktop Settings rail (App, AI, Extensions, Data). */
 const GROUPS: Group[] = [
-  { title: "App", rows: [{ key: "appearance", title: "Appearance", line: "Theme and text size", href: "/settings/appearance" as Href, icon: Palette }] },
+  {
+    title: "App",
+    rows: [
+      { key: "setup", title: "Set up Cairn", line: "AI provider, a pinned tool and voice", href: "/settings/setup" as Href, icon: ListChecks },
+      { key: "appearance", title: "Appearance", line: "Theme and text size", href: "/settings/appearance" as Href, icon: Palette },
+    ],
+  },
   {
     title: "AI",
     rows: [
