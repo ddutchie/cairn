@@ -26,6 +26,9 @@ describe("replaceIds", () => {
 });
 
 describe("spokenToolLine", () => {
+  it("leaves out an unknown id argument even when it looks like a word", () => {
+    expect(spokenToolLine("delete note ABCDEFGHIJKL", { id: "ABCDEFGHIJKL" }, nameFor)).toBe("delete note");
+  });
   it("names known ids and leaves out unknown ones", () => {
     expect(spokenToolLine("delete note d0nVS0tQRGex", { type: "note", id: "d0nVS0tQRGex" }, nameFor)).toBe("delete note Budget");
     expect(spokenToolLine("Read project context for Qq11unknown9", { projectId: "Qq11unknown9" }, nameFor)).toBe("Read project context for");

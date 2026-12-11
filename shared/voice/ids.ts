@@ -40,8 +40,8 @@ export function spokenToolLine(line: string, args: Record<string, unknown> | und
     if (!/^id$|Id$|Ids$/.test(key)) continue;
     for (const id of Array.isArray(value) ? value : [value]) {
       if (typeof id !== "string" || !new RegExp(`^${TOKEN}$`).test(id)) continue;
-      const name = nameFor(id)?.trim();
-      if (name || looksLikeId(id)) out = out.split(id).join(name ?? "");
+      // The argument's name says it's an id, so one that can't be named is left out whatever it looks like.
+      out = out.split(id).join(nameFor(id)?.trim() ?? "");
     }
   }
   return out.replace(/\s+/g, " ").trim();
