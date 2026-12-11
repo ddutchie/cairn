@@ -6,6 +6,26 @@ private let EVENT_ROUTE_CHANGE = "onRouteChange"
 private let EVENT_MEDIA_RESET = "onMediaReset"
 private let EVENT_SPEECH_DONE = "onSpeechDone"
 
+/// The best built-in voice on this phone for its language. iOS speaks with a small
+/// "compact" voice unless asked otherwise, even when the user has downloaded an
+/// Enhanced or Premium one in Settings.
+private func bestSystemVoice() -> AVSpeechSynthesisVoice? {
+  let code = AVSpeechSynthesisVoice.currentLanguageCode()
+  let language = code.prefix { $0 != "-" }
+  let better = AVSpeechSynthesisVoice.speechVoices().filter { voice in
+    voice.language.prefix { $0 != "-" } == language
+      && voice.quality.rawValue > AVSpeechSynthesisVoiceQuality.default.rawValue
+      && !voice.voiceTraits.contains(.isNoveltyVoice)
+      && !voice.voiceTraits.contains(.isPersonalVoice)
+  }
+  // Quality first, then the phone's own accent; the identifier keeps the pick steady.
+  let best = better.max { a, b in
+    (a.quality.rawValue, a.language == code ? 1 : 0, b.identifier)
+      < (b.quality.rawValue, b.language == code ? 1 : 0, a.identifier)
+  }
+  return best ?? AVSpeechSynthesisVoice(language: code)
+}
+
 /// The iPhone voice session's audio.
 ///
 /// One owner for the shared `AVAudioSession` while a voice session is live:
@@ -18,7 +38,7 @@ private let EVENT_SPEECH_DONE = "onSpeechDone"
 /// It reports interruptions (a phone call), route changes (AirPods taken out)
 /// and media-services resets to JS, and speaks replies: with the system voice
 /// (`AVSpeechSynthesizer`, writing into this same session) or, for the natural
-/// voice, by playing PCM that the Kokoro module produced. Each spoken piece has
+/// voice, by playing PCM that the Phonon module produced. Each spoken piece has
 /// an id; `onSpeechDone` fires once per id, finished or cut off.
 public class VoiceSessionModule: Module {
   private var observers: [NSObjectProtocol] = []
@@ -101,7 +121,7 @@ public class VoiceSessionModule: Module {
       if let voiceId, let voice = AVSpeechSynthesisVoice(identifier: voiceId) {
         utterance.voice = voice
       } else {
-        utterance.voice = AVSpeechSynthesisVoice(language: AVSpeechSynthesisVoice.currentLanguageCode())
+        utterance.voice = bestSystemVoice()
       }
       self.speechDelegate.track(utterance, id: id)
       self.synthesizer.speak(utterance)

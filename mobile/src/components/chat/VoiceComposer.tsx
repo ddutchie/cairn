@@ -7,18 +7,13 @@ import { useReducedMotion } from "react-native-reanimated";
 import { easeLevel, PILL_OFF, PILL_ROWS, pillDots, pillGrid, pillMood, type PillMood } from "@cairn/shared/voice/pill";
 import type { VoicePhase } from "@cairn/shared/voice/session-machine";
 import { haptics } from "@/haptics";
-import { KEYBOARD_OPEN_GAP, type as typeScale, useIsDark, useTheme, withAlpha, type Theme } from "@/theme";
+import { KEYBOARD_OPEN_GAP, type as typeScale, useTheme, withAlpha, type Theme } from "@/theme";
 import type { VoiceActivityProps } from "@/voice/activity-content";
 
 import { GUTTER } from "./attachment-panel/constants";
 import { Glass } from "./attachment-panel/glass";
 import { RestingStickyView } from "./RestingStickyView";
 
-/** The pill is a little black display in the dark theme and a pale stone one in the light theme (as on desktop). */
-const PILL_LOOK = {
-  dark: { background: "#050505", dot: "#fff6e3" },
-  light: { background: "#e9e6df", dot: "#3b3934" },
-};
 const FRAME_MS = 33;
 
 /**
@@ -54,7 +49,6 @@ export function VoiceComposer({
   onLayoutHeight: (h: number) => void;
 }) {
   const t = useTheme();
-  const look = PILL_LOOK[useIsDark() ? "dark" : "light"];
   const styles = useMemo(() => makeStyles(t), [t]);
   const overlayStyle = useMemo(() => ({ position: "absolute" as const, left: leftInset, right: 0, bottom: 0 }), [leftInset]);
   const speaking = phase === "speaking" && !display.muted && !paused;
@@ -88,9 +82,9 @@ export function VoiceComposer({
                   if (speaking) onInterrupt();
                   else onMute();
                 }}
-                style={[styles.pill, { backgroundColor: look.background }]}
+                style={[styles.pill, { backgroundColor: t.voicePill }]}
               >
-                <Dots mood={pillMood(phase, display.muted || paused)} level={level} dot={look.dot} accent={t.accent} />
+                <Dots mood={pillMood(phase, display.muted || paused)} level={level} dot={t.voicePillDot} accent={t.accent} />
               </Pressable>
               <RoundButton label={display.muted ? "Unmute" : "Mute"} onPress={onMute} styles={styles}>
                 {display.muted ? <MicOff size={18} color={t.textSecondary} /> : <Mic size={18} color={t.accent} />}

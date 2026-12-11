@@ -1,63 +1,54 @@
 /**
- * The natural voice on iPhone: Kokoro, run on the phone with ONNX Runtime.
+ * The natural voice on iPhone: Phonon, run on the phone's Neural Engine.
  *
  * It's downloaded from AI settings into the app's documents under
- * `voice/kokoro/`: the same model and voice file the desktop uses, and the
- * pronunciation dictionaries. Each file is pinned and checked against its
- * SHA-256. Until it's there the system voice speaks, which needs nothing.
+ * `voice/phonon/`: one archive from Phonon's own release, pinned and checked
+ * against its SHA-256, then unpacked. Until it's there the system voice speaks,
+ * which needs nothing.
  */
 import { useSyncExternalStore } from "react";
 import { Directory, File, Paths } from "expo-file-system";
 
-import { KokoroTts } from "@modules/kokoro-tts";
-import { EnglishG2P, mergeLexicons, type Lexicon } from "@cairn/shared/voice/g2p-en";
-import {
-  clampSpeed,
-  DEFAULT_KOKORO_VOICE,
-  isKokoroVoice,
-  KOKORO_MODEL_FILE,
-  KOKORO_SHA256,
-  KOKORO_VOICE_BYTES,
-  KOKORO_VOICES,
-  kokoroFileUrl,
-  kokoroVoiceFile,
-  MISAKI_DICTIONARIES,
-} from "@cairn/shared/voice/kokoro";
-import { concatFloat32 } from "@cairn/shared/voice/pcm";
+import { PhononTts } from "@modules/phonon-tts";
 
-import { kokoroChunks, pcmFromBytes } from "./kokoro-chunks";
+import { pcmFromBytes } from "./pcm-bytes";
+import { DEFAULT_NATURAL_VOICE, isNaturalVoiceId } from "./phonon-voices";
 
 /** Rough size shown before downloading. */
-export const NATURAL_VOICE_MB = 101;
+export const NATURAL_VOICE_MB = 94;
 
-function kokoroDir(): Directory {
-  return new Directory(Paths.document, "voice", "kokoro");
-}
+const MODEL_URL = "https://github.com/gradium-ai/xn-ptts/releases/download/v0.8.4/phonon-31m-en-coreml.zip";
+const MODEL_SHA256 = "843f9b39bed2068861777b121f12b9a233c2595d0175317ed2f12c55ea78217f";
+
+const modelDir = (): Directory => new Directory(Paths.document, "voice", "phonon");
 
 /** A `file://` URI as the plain path native code wants. */
-const pathOf = (file: File): string => decodeURIComponent(file.uri.replace(/^file:\/\//, ""));
+const pathOf = (entry: File | Directory): string => decodeURIComponent(entry.uri.replace(/^file:\/\//, "")).replace(/\/$/, "");
 
-/** What the download fetches: where from, where to, its checksum and its share of the progress bar. */
-function downloads(): { url: string; name: string; sha256: string; weight: number }[] {
-  // Every voice: they're half a megabyte each, so switching never waits on a download.
-  const voices = KOKORO_VOICES.map((v) => kokoroVoiceFile(v.id));
-  return [
-    { url: kokoroFileUrl(KOKORO_MODEL_FILE), name: KOKORO_MODEL_FILE, sha256: KOKORO_SHA256[KOKORO_MODEL_FILE]!, weight: 92 },
-    ...voices.map((name) => ({ url: kokoroFileUrl(name), name, sha256: KOKORO_SHA256[name]!, weight: 0.5 })),
-    ...MISAKI_DICTIONARIES.map((d) => ({ url: d.url, name: d.file, sha256: d.sha256, weight: 3 })),
-  ];
-}
-
-/** Whether the model, the dictionaries and the voices are all on the phone. */
+/** Whether the model is on the phone and ready to use. */
 export function isNaturalVoiceInstalled(): boolean {
-  if (!KokoroTts) return false;
+  // The folder is there before the download has finished loading it for the first
+  // time, and unloading afterwards would pull it out from under a conversation.
+  if (!PhononTts || download?.state === "downloading") return false;
   try {
-    // A file only gets its name once its checksum has passed.
-    return downloads().every((d) => new File(kokoroDir(), d.name).exists);
+    // The folder only gets its name once the archive has been checked and fully unpacked.
+    return new File(modelDir(), "bundle.json").exists;
   } catch {
     return false;
   }
 }
+
+/** The voice this replaced left about 100 MB behind on phones that had it. */
+function deleteOldVoice(): void {
+  try {
+    const old = new Directory(Paths.document, "voice", "kokoro");
+    if (old.exists) old.delete();
+  } catch {
+    /* nothing depends on it going */
+  }
+}
+
+deleteOldVoice();
 
 export interface NaturalVoiceDownload {
   state: "missing" | "downloading" | "ready" | "error";
@@ -92,48 +83,45 @@ export function useNaturalVoiceDownload(): NaturalVoiceDownload {
   );
 }
 
-/** Download whatever is missing. Resolves true once the voice is ready to use. */
+/** Download the voice and get it ready. Resolves true once it can be used. */
 export async function downloadNaturalVoice(): Promise<boolean> {
-  if (!KokoroTts || current().state === "downloading") return false;
+  if (!PhononTts || current().state === "downloading") return false;
   publish({ state: "downloading", progress: 0 });
+  const archive = new File(Paths.cache, "natural-voice.zip");
   try {
-    const files = downloads();
-    const total = files.reduce((n, f) => n + f.weight, 0);
-    let done = 0;
+    deleteOldVoice();
     let shown = 0;
-    const report = (units: number) => {
-      const progress = Math.min(99, Math.floor((units / total) * 100));
-      if (progress > shown) publish({ state: "downloading", progress: (shown = progress) });
-    };
-    for (const f of files) {
-      const dest = new File(kokoroDir(), f.name);
-      if (!dest.exists) {
-        dest.parentDirectory.create({ intermediates: true, idempotent: true });
-        const part = new File(kokoroDir(), `${f.name}.part`);
-        try {
-          await File.downloadFileAsync(f.url, part, {
-            idempotent: true,
-            onProgress: ({ bytesWritten, totalBytes }) => {
-              if (totalBytes > 0) report(done + (bytesWritten / totalBytes) * f.weight);
-            },
-          });
-          if ((await KokoroTts.sha256(pathOf(part))) !== f.sha256) {
-            throw new Error("The download didn't match its checksum.");
-          }
-          await part.move(dest);
-        } finally {
-          const leftover = new File(kokoroDir(), `${f.name}.part`);
-          if (leftover.exists) leftover.delete();
-        }
-      }
-      done += f.weight;
-      report(done);
+    await File.downloadFileAsync(MODEL_URL, archive, {
+      idempotent: true,
+      onProgress: ({ bytesWritten, totalBytes }) => {
+        const progress = totalBytes > 0 ? Math.floor((bytesWritten / totalBytes) * 90) : 0;
+        if (progress > shown) publish({ state: "downloading", progress: (shown = progress) });
+      },
+    });
+    new Directory(Paths.document, "voice").create({ intermediates: true, idempotent: true });
+    await PhononTts.install(pathOf(archive), MODEL_SHA256, pathOf(modelDir()));
+    publish({ state: "downloading", progress: 95 });
+    // The first load compiles the models for this phone, which takes a while: do it now,
+    // not in front of the first sentence.
+    try {
+      await PhononTts.load(pathOf(modelDir()));
+      await PhononTts.unload();
+    } catch (e) {
+      modelDir().delete();
+      throw e;
     }
     publish({ state: "ready", progress: 100 });
     return true;
   } catch (e) {
     publish({ state: "error", progress: 0, error: e instanceof Error ? e.message : String(e) });
     return false;
+  } finally {
+    // Tidying up mustn't turn a finished download into a failure.
+    try {
+      if (archive.exists) archive.delete();
+    } catch {
+      /* it's in the cache folder; iOS clears that */
+    }
   }
 }
 
@@ -141,66 +129,44 @@ export async function downloadNaturalVoice(): Promise<boolean> {
 export function removeNaturalVoice(): void {
   if (current().state === "downloading") return;
   unloadNaturalVoice();
-  const dir = kokoroDir();
+  deleteOldVoice();
+  const dir = modelDir();
   if (dir.exists) dir.delete();
   publish({ state: "missing", progress: 0 });
 }
 
-let g2p: EnglishG2P | null = null;
 let loading: Promise<void> | null = null;
+/** The latest unload. A load started before it finishes would be thrown away by it. */
+let unloading: Promise<unknown> = Promise.resolve();
 /** Bumped when the session ends: sentences queued before that are dropped rather than loading the model again. */
 let generation = 0;
 
 const UNLOADED = "The natural voice was unloaded.";
-const voices = new Map<string, Float32Array>();
 
 async function ensureLoaded(): Promise<void> {
-  if (!KokoroTts) throw new Error("The natural voice isn't in this build.");
-  if (g2p && KokoroTts.isLoaded()) return;
+  if (!PhononTts) throw new Error("The natural voice isn't in this build.");
+  // The load's promise is the record of readiness: it's cleared on unload and when a load fails.
   const gen = generation;
-  loading ??= (async () => {
-    const dir = kokoroDir();
-    const read = async (name: string) => JSON.parse(await new File(dir, name).text()) as Lexicon;
-    const lexicon = mergeLexicons(await read("us_gold.json"), await read("us_silver.json"));
-    if (gen !== generation) throw new Error(UNLOADED);
-    g2p = new EnglishG2P(lexicon);
-    await KokoroTts!.load(pathOf(new File(dir, KOKORO_MODEL_FILE)));
-    // Ended while the model loaded. The unload End asked for runs after this load on the module's
-    // queue, so there's nothing to free here, and a newer session's model must be left alone.
-    if (gen !== generation) throw new Error(UNLOADED);
-  })().catch((e: unknown) => {
-    // A stale load's failure mustn't clear what a newer one has set up.
-    if (gen === generation) {
-      loading = null;
-      g2p = null;
-    }
-    throw e;
-  });
+  const native = PhononTts;
+  loading ??= unloading
+    .then(() => native.load(pathOf(modelDir())))
+    .catch((e: unknown) => {
+      // A stale load's failure mustn't clear what a newer one has set up.
+      if (gen === generation) loading = null;
+      throw e;
+    });
   await loading;
-}
-
-async function voiceData(id: string): Promise<Float32Array> {
-  const voiceId = isKokoroVoice(id) ? id : DEFAULT_KOKORO_VOICE;
-  const gen = generation;
-  const cached = voices.get(voiceId);
-  if (cached) return cached;
-  const buf = await new File(kokoroDir(), kokoroVoiceFile(voiceId)).arrayBuffer();
-  if (buf.byteLength !== KOKORO_VOICE_BYTES) throw new Error(`Voice ${voiceId} looks damaged.`);
-  const data = new Float32Array(buf);
-  // Unloaded while it was being read: don't put it back in the cache.
-  if (gen === generation) voices.set(voiceId, data);
-  return data;
 }
 
 /** Synthesis runs one sentence at a time. */
 let queue: Promise<unknown> = Promise.resolve();
 
 /**
- * Speak `text` with Kokoro: mono float32 PCM at 24 kHz. A sentence nobody will
- * hear (`unwanted`, once the reply is interrupted) is skipped, so the next
- * reply doesn't wait behind it.
+ * Speak `text`: mono float32 PCM at 24 kHz. A sentence nobody will hear
+ * (`unwanted`, once the reply is interrupted) is skipped, so the next reply
+ * doesn't wait behind it.
  */
-export function synthesizeNatural(text: string, voiceId: string, speed: number, unwanted?: () => boolean): Promise<Float32Array> {
+export function synthesizeNatural(text: string, voiceId: string, unwanted?: () => boolean): Promise<Float32Array> {
   const gen = generation;
   const stopIfUnwanted = () => {
     if (gen !== generation) throw new Error(UNLOADED);
@@ -210,18 +176,11 @@ export function synthesizeNatural(text: string, voiceId: string, speed: number, 
     stopIfUnwanted();
     await ensureLoaded();
     stopIfUnwanted();
-    const voice = await voiceData(voiceId);
-    // End may have run during the read and cleared the phonemizer.
+    const voice = isNaturalVoiceId(voiceId) ? voiceId : DEFAULT_NATURAL_VOICE;
+    const bytes = await PhononTts!.synthesize(text, voice);
+    // End or an interruption may have come while the sentence was being made.
     stopIfUnwanted();
-    const parts: Float32Array[] = [];
-    for (const chunk of kokoroChunks(text, g2p!, voice)) {
-      // Checked before each piece: an interrupted reply mustn't hold up the next one.
-      stopIfUnwanted();
-      const bytes = await KokoroTts!.synthesize(chunk.ids, chunk.style, clampSpeed(speed));
-      stopIfUnwanted();
-      parts.push(pcmFromBytes(bytes));
-    }
-    return concatFloat32(parts);
+    return pcmFromBytes(bytes);
   });
   queue = job.catch(() => undefined);
   return job;
@@ -231,8 +190,6 @@ export function synthesizeNatural(text: string, voiceId: string, speed: number, 
 export function unloadNaturalVoice(): void {
   generation += 1;
   queue = Promise.resolve();
-  KokoroTts?.unload();
   loading = null;
-  g2p = null;
-  voices.clear();
+  unloading = PhononTts?.unload().catch(() => {}) ?? Promise.resolve();
 }

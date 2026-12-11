@@ -7,7 +7,7 @@
  *   the voice-chat audio session, so Apple's echo cancellation keeps Cairn from
  *   hearing itself. `UtteranceTracker` turns its partial results into "started
  *   speaking" and "finished an utterance".
- * - Speaking: the system voice, or Kokoro on the phone when the natural voice
+ * - Speaking: the system voice, or Phonon on the phone when the natural voice
  *   is on and installed.
  * - Keeping going with the phone locked: the session holds the microphone, which
  *   the `audio` background mode allows; Mute keeps the microphone open and
@@ -20,13 +20,12 @@
  *   when it ends, and otherwise shows "Paused by your call" until it's opened.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AppState } from "react-native";
+import { Appearance, AppState } from "react-native";
 import { addUserInteractionListener, type LiveActivity } from "expo-widgets";
 
 import { holdBackgroundTime } from "@modules/background-time";
 import { VoiceSession, playPcm, speakText } from "@modules/voice-session";
 import { VOICE_PROMPT_CONTEXT } from "@cairn/shared/voice/context";
-import { KOKORO_SAMPLE_RATE } from "@cairn/shared/voice/kokoro";
 import { isStopCommand } from "@cairn/shared/voice/approvals";
 import { loudnessAt, pretendLoudness } from "@cairn/shared/voice/pill";
 import { spokenToolLine } from "@cairn/shared/voice/ids";
@@ -47,9 +46,10 @@ import { activityProps, type ActivityPause, type VoiceActivityProps } from "./ac
 import { confirmCallId, spokenAskFor } from "./asks";
 import { EchoReference, UtteranceTracker } from "./endpoint";
 import { isNaturalVoiceInstalled, synthesizeNatural, unloadNaturalVoice } from "./natural-voice";
+import { NATURAL_SAMPLE_RATE } from "./phonon-voices";
 import { setConversationRunning } from "./preview";
 import { RecognizerRetry } from "./recognizer-retry";
-import { getKokoroVoice, getNaturalVoice } from "./voice-settings";
+import { getNaturalVoice, getVoiceId } from "./voice-settings";
 
 /** What the chat screen does for the voice session. */
 export interface VoiceHost {
@@ -187,7 +187,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     };
     const prevPlayed = lastPlayed.current;
     if (getNaturalVoice() && isNaturalVoiceInstalled()) {
-      const pcm = synthesizeNatural(text, getKokoroVoice(), SPEECH_RATE, () => gen !== playGen.current).catch(() => null);
+      const pcm = synthesizeNatural(text, getVoiceId(), () => gen !== playGen.current).catch(() => null);
       const prevHanded = playChain.current;
       let markHanded = () => {};
       const handed = new Promise<void>((resolve) => (markHanded = resolve));
@@ -201,7 +201,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
           // A call may have started while this sentence was being made.
           if (gen !== playGen.current || silenced()) return false;
           if (samples) {
-            const done = playPcm(samples, KOKORO_SAMPLE_RATE);
+            const done = playPcm(samples, NATURAL_SAMPLE_RATE);
             markHanded();
             void prevPlayed.then(() => started(samples));
             return await done;
@@ -451,6 +451,20 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     if (!activity.current) return;
     void activity.current.update(withActivityLook(props)).catch(() => {});
   }, [props]);
+
+  // The card is told whether the phone is light or dark, so tell it again when that changes,
+  // and on coming back to Cairn in case a change went by while it was in the background.
+  useEffect(() => {
+    const refresh = () => void activity.current?.update(withActivityLook(propsRef.current)).catch(() => {});
+    const appearance = Appearance.addChangeListener(refresh);
+    const foreground = AppState.addEventListener("change", (state) => {
+      if (state === "active") refresh();
+    });
+    return () => {
+      appearance.remove();
+      foreground.remove();
+    };
+  }, []);
 
   const endActivity = useCallback((final: VoiceActivityProps) => {
     const current = activity.current;
@@ -805,7 +819,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     const s = sounding.current;
     if (!s) return 0;
     const now = Date.now();
-    return s.samples ? loudnessAt(s.samples, KOKORO_SAMPLE_RATE, (now - s.at) / 1000) : pretendLoudness(now / 1000);
+    return s.samples ? loudnessAt(s.samples, NATURAL_SAMPLE_RATE, (now - s.at) / 1000) : pretendLoudness(now / 1000);
   }, []);
 
   return {

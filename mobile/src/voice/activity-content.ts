@@ -4,6 +4,7 @@
  * the microphone is muted. Kept pure so the wording is testable; the widget
  * itself only lays these strings out.
  */
+import { PILL_ROWS, pillDots, pillMood, type PillMood } from "@cairn/shared/voice/pill";
 import type { VoicePhase } from "@cairn/shared/voice/session-machine";
 
 export interface VoiceActivityProps {
@@ -14,6 +15,24 @@ export interface VoiceActivityProps {
   muted: boolean;
   /** The session has ended; the activity shows no Mute or End. */
   ended: boolean;
+  /** Which shape the waveform takes. */
+  mood: PillMood;
+}
+
+/** Columns of dots in the Live Activity's waveform. */
+export const WAVE_COLS = 43;
+
+/**
+ * One still frame of the voice pill, a digit (brightness 0 to 9) per dot, column
+ * by column. A Live Activity can't run an animation, so each mood gets the
+ * moment of it that reads best.
+ */
+export function waveFrame(mood: PillMood, cols = WAVE_COLS): string {
+  // The sweep is mid-pill at 1 s; the voices are near a peak at 1.3 s.
+  const time = mood === "thinking" ? 1 : 1.3;
+  const level = mood === "you" || mood === "cairn" ? 0.85 : 0.15;
+  const dots = pillDots(mood, time, level, cols, new Float32Array(cols * PILL_ROWS));
+  return Array.from(dots, (bright) => String(Math.round(bright * 9))).join("");
 }
 
 export type ActivityPause = "ended" | "call" | "away";
@@ -54,10 +73,10 @@ export function finishingLine(steps: number): string {
 export function activityProps(input: ActivityInput): VoiceActivityProps {
   const { phase, muted, turnRunning, steps, stepLine, pause } = input;
   if (pause === "call") {
-    return { status: "Paused by your call", detail: turnRunning ? pausedLine(steps) : "Open Cairn to talk again.", muted, ended: false };
+    return { status: "Paused by your call", detail: turnRunning ? pausedLine(steps) : "Open Cairn to talk again.", muted, ended: false, mood: "quiet" };
   }
   if (pause === "ended" && turnRunning && input.finishing) {
-    return { status: "Voice ended", detail: finishingLine(steps), muted, ended: true };
+    return { status: "Voice ended", detail: finishingLine(steps), muted, ended: true, mood: "quiet" };
   }
   if (pause === "ended" || pause === "away") {
     return {
@@ -65,6 +84,7 @@ export function activityProps(input: ActivityInput): VoiceActivityProps {
       detail: turnRunning ? pausedLine(steps) : "Open Cairn to talk again.",
       muted,
       ended: true,
+      mood: "quiet",
     };
   }
   const status = muted
@@ -83,5 +103,5 @@ export function activityProps(input: ActivityInput): VoiceActivityProps {
     : muted
       ? "Tap Mute again to talk."
       : "Say what you need.";
-  return { status, detail, muted, ended: false };
+  return { status, detail, muted, ended: false, mood: pillMood(phase, muted) };
 }
