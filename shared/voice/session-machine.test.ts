@@ -237,3 +237,24 @@ describe("tapping to interrupt", () => {
     expect(state.phase).toBe("listening");
   });
 });
+
+describe("secrets", () => {
+  const key = "ghp_" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+  const said = (effects: VoiceEffect[]) => effects.flatMap((e) => (e.type === "speak" ? [e.text] : [])).join(" ");
+
+  it("never speaks a secret in a reply, a status line or an approval", () => {
+    const { effects } = run([
+      { type: "start", mode: "hands-free" },
+      { type: "turn-start" },
+      { type: "reply-sentence", text: `Use ${key}.` },
+      { type: "sentence-done" },
+      { type: "tool-status", text: `Calling the API with ${key}` },
+      { type: "sentence-done" },
+      { type: "approval-asked", ask, action: `run curl with token ${key}`, prompt: `I need your OK for this: run curl with ${key}.` },
+    ]);
+    expect(said(effects)).not.toContain("ABCDEF");
+    expect(said(effects)).not.toMatch(/zero one two three/);
+    expect(said(effects)).toContain("a secret token");
+  });
+});
+

@@ -4,6 +4,7 @@
  * letters. Known ids become the item's name, labelled ids ("id: …") are dropped,
  * and anything else is left alone. Pure.
  */
+import { spokenWithoutSecrets } from "../security/secrets";
 
 /** The name of the note, task, project, column or person with this id, if there is one. */
 export type NameForId = (id: string) => string | undefined;
@@ -32,7 +33,8 @@ export function replaceIds(text: string, nameFor: NameForId = () => undefined): 
 
 /**
  * A tool label ("Delete note x7Kq…") safe to say: ids passed as arguments are
- * replaced by names, and any that can't be named are left out.
+ * replaced by names, any that can't be named are left out, and secrets are
+ * replaced by what they are ("a secret key").
  */
 export function spokenToolLine(line: string, args: Record<string, unknown> | undefined, nameFor: NameForId): string {
   let out = line;
@@ -44,5 +46,6 @@ export function spokenToolLine(line: string, args: Record<string, unknown> | und
       out = out.split(id).join(nameFor(id)?.trim() ?? "");
     }
   }
-  return out.replace(/\s+/g, " ").trim();
+  // The line also shows on the iPhone lock screen, so a key or password in an argument never appears.
+  return spokenWithoutSecrets(out).replace(/\s+/g, " ").trim();
 }
