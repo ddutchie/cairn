@@ -87,7 +87,7 @@ export default function VoiceSettingsScreen() {
           <VoiceRow
             styles={styles}
             name="iPhone voice"
-            detail="Built in. For a better one, download a Premium voice in iPhone Settings → Accessibility → Read & Speak → Voices."
+            detail="Built in. For a better one, download a Premium voice in iPhone Settings → Accessibility → Read & Speak (Spoken Content on iOS 18) → Voices."
             label="iPhone voice, built in"
             selected={!usingNatural}
             playing={playing === BUILT_IN}

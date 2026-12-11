@@ -20,7 +20,7 @@
  *   when it ends, and otherwise shows "Paused by your call" until it's opened.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AppState } from "react-native";
+import { Appearance, AppState } from "react-native";
 import { addUserInteractionListener, type LiveActivity } from "expo-widgets";
 
 import { holdBackgroundTime } from "@modules/background-time";
@@ -451,6 +451,14 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     if (!activity.current) return;
     void activity.current.update(withActivityLook(props)).catch(() => {});
   }, [props]);
+
+  // The card is told whether the phone is light or dark, so tell it again when that changes.
+  useEffect(() => {
+    const sub = Appearance.addChangeListener(() => {
+      void activity.current?.update(withActivityLook(propsRef.current)).catch(() => {});
+    });
+    return () => sub.remove();
+  }, []);
 
   const endActivity = useCallback((final: VoiceActivityProps) => {
     const current = activity.current;

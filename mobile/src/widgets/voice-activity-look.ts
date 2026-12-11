@@ -18,8 +18,8 @@ export function withActivityLook(props: VoiceActivityProps): VoiceActivityWidget
     // iOS tells a Lock Screen activity it's dark even on a light phone, so the app says which it is.
     appearance: Appearance.getColorScheme() === "light" ? "light" : "dark",
     // Your voice is drawn in the accent colour, everything else in the pill's own dot colour.
-    light: { accent: light.accent, danger: light.danger, card: light.surface, text: light.textPrimary, pill: "#e9e6df", dot: "#3b3934" },
-    dark: { accent: dark.accent, danger: dark.danger, card: dark.surface, text: dark.textPrimary, pill: "#050505", dot: "#fff6e3" },
+    light: { accent: light.accent, danger: light.danger, card: light.surface, text: light.textPrimary, pill: light.voicePill, dot: light.voicePillDot },
+    dark: { accent: dark.accent, danger: dark.danger, card: dark.surface, text: dark.textPrimary, pill: dark.voicePill, dot: dark.voicePillDot },
     sizes: {
       status: typeScale.label.fontSize * scale,
       detail: typeScale.caption.fontSize * scale,

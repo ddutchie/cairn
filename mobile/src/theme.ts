@@ -32,6 +32,9 @@ export interface Theme {
   success: string;
   warning: string;
   danger: string;
+  /** The voice pill's background and its dots. */
+  voicePill: string;
+  voicePillDot: string;
   /** Foreground (icons/text) drawn on a `danger` background. */
   dangerFg: string;
   info: string;
@@ -86,6 +89,8 @@ export const darkTheme: Theme = {
   success: "#3ecf8e",
   warning: "#f59e0b",
   danger: "#ef4444",
+  voicePill: "#050505",
+  voicePillDot: "#fff6e3",
   dangerFg: "#ffffff",
   info: "#60a5fa",
   nodeProject: "#a78bfa",
@@ -130,6 +135,8 @@ export const lightTheme: Theme = {
   success: "#1a9e68",
   warning: "#d97706",
   danger: "#dc2626",
+  voicePill: "#e9e6df",
+  voicePillDot: "#3b3934",
   dangerFg: "#ffffff",
   info: "#2563eb",
   nodeProject: "#7c5cd6",

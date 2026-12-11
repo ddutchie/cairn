@@ -19,6 +19,8 @@ export function setConversationRunning(running: boolean): void {
   conversation = running;
   if (running) {
     latest += 1;
+    // A sample still playing would talk over the conversation.
+    if (holding) VoiceSession?.stopSpeaking();
     holding = false; // the conversation owns the audio now
   }
 }

@@ -116,7 +116,12 @@ export async function downloadNaturalVoice(): Promise<boolean> {
     publish({ state: "error", progress: 0, error: e instanceof Error ? e.message : String(e) });
     return false;
   } finally {
-    if (archive.exists) archive.delete();
+    // Tidying up mustn't turn a finished download into a failure.
+    try {
+      if (archive.exists) archive.delete();
+    } catch {
+      /* it's in the cache folder; iOS clears that */
+    }
   }
 }
 
@@ -131,6 +136,8 @@ export function removeNaturalVoice(): void {
 }
 
 let loading: Promise<void> | null = null;
+/** The latest unload. A load started before it finishes would be thrown away by it. */
+let unloading: Promise<unknown> = Promise.resolve();
 /** Bumped when the session ends: sentences queued before that are dropped rather than loading the model again. */
 let generation = 0;
 
@@ -140,11 +147,14 @@ async function ensureLoaded(): Promise<void> {
   if (!PhononTts) throw new Error("The natural voice isn't in this build.");
   // The load's promise is the record of readiness: it's cleared on unload and when a load fails.
   const gen = generation;
-  loading ??= PhononTts.load(pathOf(modelDir())).catch((e: unknown) => {
-    // A stale load's failure mustn't clear what a newer one has set up.
-    if (gen === generation) loading = null;
-    throw e;
-  });
+  const native = PhononTts;
+  loading ??= unloading
+    .then(() => native.load(pathOf(modelDir())))
+    .catch((e: unknown) => {
+      // A stale load's failure mustn't clear what a newer one has set up.
+      if (gen === generation) loading = null;
+      throw e;
+    });
   await loading;
 }
 
@@ -181,5 +191,5 @@ export function unloadNaturalVoice(): void {
   generation += 1;
   queue = Promise.resolve();
   loading = null;
-  void PhononTts?.unload().catch(() => {});
+  unloading = PhononTts?.unload().catch(() => {}) ?? Promise.resolve();
 }
