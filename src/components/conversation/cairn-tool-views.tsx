@@ -5,6 +5,7 @@ import { ArrowRight } from "lucide-react";
 import { ToolPanel } from "@/components/shared/ToolCard";
 import type { ConversationToolCall } from "@/lib/conversation/message";
 import { cn } from "@/lib/utils";
+import { cairnNameForId } from "@/lib/cairn-name-lookup";
 import {
   cairnToolView as cairnToolViewModel,
   type ChangeRowData,
@@ -137,7 +138,7 @@ function Panel({ data }: { data: ToolPanelData }) {
  * `pending` is for an approval card: nothing has run, so wording is future tense.
  */
 export function cairnToolView(tc: ConversationToolCall, opts: { pending?: boolean } = {}): ReactNode | null {
-  const panels = cairnToolViewModel(tc, opts);
+  const panels = cairnToolViewModel(tc, { ...opts, nameFor: cairnNameForId });
   if (!panels) return null;
   return <>{panels.map((p, i) => <Panel key={i} data={p} />)}</>;
 }

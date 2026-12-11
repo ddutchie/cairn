@@ -28,6 +28,14 @@ export interface VoiceAsk {
 
 export type SpokenAnswer = "yes" | "no" | "unclear";
 
+/** How the card is answered on this device: a click on desktop, a tap on the phone. */
+export type CardAction = "click" | "tap";
+
+/** Said when an ask needs the card rather than a spoken yes. */
+export function needsCardLine(cardAction: CardAction = "click"): string {
+  return `That one needs a ${cardAction} on the card.`;
+}
+
 /** True when a spoken yes may approve this ask. Everything else needs a click. */
 export function canApproveBySpeech(ask: VoiceAsk): boolean {
   if (ask.escalation) return false;
@@ -84,9 +92,9 @@ function trimForSpeech(text: string, max: number): string {
  * passes the humanized tool line, e.g. "Editing note Q1 Planning"); the ask's
  * own title is only the tool name.
  */
-export function approvalPrompt(ask: VoiceAsk, action?: string): string {
+export function approvalPrompt(ask: VoiceAsk, action?: string, cardAction: CardAction = "click"): string {
   const step = trimForSpeech(action?.trim() || ask.title || ask.tool, 120).replace(/[.?!…]+$/, "");
-  const how = canApproveBySpeech(ask) ? "Say yes to go ahead, or no." : "That one needs a click on the card.";
+  const how = canApproveBySpeech(ask) ? "Say yes to go ahead, or no." : needsCardLine(cardAction);
   return `I need your OK for this: ${lowerFirst(step)}. ${how}`;
 }
 

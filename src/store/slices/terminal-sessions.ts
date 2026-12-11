@@ -970,7 +970,10 @@ export const createTerminalSessionsSlice: StateCreator<CairnStore, [], [], Termi
         activeCodingByProject: forgetCodingSelection(s.activeCodingByProject, sessionId),
       }));
       try {
-        await sessionClient.deleteSession(sessionId);
+        const kept = (await sessionClient.deleteSession(sessionId))?.keptWorktree;
+        if (kept) {
+          window.dispatchEvent(new CustomEvent("cairn:ipc-error", { detail: { message: `Session deleted, but its worktree couldn't be removed. Its work is still in ${kept.path} (branch ${kept.branch}).` } }));
+        }
       } catch (err) {
         console.error("[coding-sessions] deleteCodingSessionFromHistory error", err);
         set((s) => ({

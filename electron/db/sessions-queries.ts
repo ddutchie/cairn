@@ -82,8 +82,16 @@ export function getCodingSessionById(db: Database.Database, id: string): CodingS
   return row ? toCodingSession(row) : null;
 }
 
+/**
+ * The project's 50 most recently updated sessions, plus any older one that works in a worktree:
+ * the Agent view lists worktree folders from these, and one that dropped off would be unreachable.
+ */
 export function getCodingSessions(db: Database.Database, projectId: string): CodingSessionRow[] {
-  return (db.prepare(`${SESSION_SELECT} WHERE m.project_id = ? ORDER BY m.updated_at DESC LIMIT 50`).all(projectId) as unknown[])
+  return (db.prepare(`${SESSION_SELECT}
+    WHERE m.project_id = @projectId AND (w.session_id IS NOT NULL OR m.id IN (
+      SELECT id FROM agent_session_metadata WHERE project_id = @projectId ORDER BY updated_at DESC LIMIT 50
+    ))
+    ORDER BY m.updated_at DESC`).all({ projectId }) as unknown[])
     .map(toCodingSession);
 }
 

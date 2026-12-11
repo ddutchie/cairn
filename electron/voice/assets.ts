@@ -3,8 +3,8 @@
  *
  * Everything is downloaded on first use into `<userData>/voice/`, never
  * bundled: Kokoro and its voices from Hugging Face, the pronunciation
- * dictionaries out of Misaki's wheel on PyPI (pinned and hash-checked), and
- * Moonshine through transformers.js's own cache.
+ * dictionaries out of Misaki's wheel on PyPI (both pinned and hash-checked),
+ * and Moonshine through transformers.js's own cache.
  */
 import { app } from "electron";
 import * as fs from "fs";
@@ -15,8 +15,10 @@ import {
   isKokoroFileSize,
   KOKORO_DOWNLOAD_MB,
   KOKORO_MODEL_FILE,
-  KOKORO_REPO,
+  KOKORO_REVISION,
+  KOKORO_SHA256,
   KOKORO_VOICES,
+  kokoroFileUrl,
   kokoroVoiceFile,
 } from "../../shared/voice/kokoro";
 import type { VoicePackId, VoicePackState, VoicePackStatus } from "../../shared/voice/types";
@@ -30,7 +32,11 @@ const MISAKI_WHEEL = {
 };
 
 export const MOONSHINE_MODEL = "onnx-community/moonshine-base-ONNX";
+/** The exact commit downloaded, so the model can't change under us. transformers.js checks nothing else. */
+export const MOONSHINE_REVISION = "b1e9b6aae3c3c7298f10c3798393fdf38e8fbbad";
 const MOONSHINE_APPROX_MB = 65;
+/** What the listening marker holds once exactly this model is cached. */
+const MOONSHINE_PIN = `${MOONSHINE_MODEL}@${MOONSHINE_REVISION}`;
 
 export function voiceDir(): string {
   return path.join(app.getPath("userData"), "voice");
@@ -65,16 +71,31 @@ function kokoroFileOk(f: string): boolean {
   return isKokoroFileSize(f, fileSize(path.join(kokoroDir(), f)));
 }
 
+/** Written once every Kokoro file has matched its checksum, so status checks don't hash 90 MB each time. */
+function kokoroMarker(): string {
+  return path.join(kokoroDir(), ".verified");
+}
+
+function markerHolds(file: string, pin: string): boolean {
+  try {
+    return fs.readFileSync(file, "utf8") === pin;
+  } catch {
+    return false;
+  }
+}
+
 function speechReady(): boolean {
   const d = dictionaryDir();
   return (
+    markerHolds(kokoroMarker(), KOKORO_REVISION) &&
     kokoroFiles().every(kokoroFileOk) &&
     Object.values(MISAKI_WHEEL.entries).every((f) => fs.existsSync(path.join(d, f)))
   );
 }
 
 function listeningReady(): boolean {
-  return fs.existsSync(path.join(sttCacheDir(), ".ready"));
+  // An older download is cached under another revision, which loading (offline) wouldn't find.
+  return markerHolds(path.join(sttCacheDir(), ".ready"), MOONSHINE_PIN);
 }
 
 export function isPackReady(id: VoicePackId): boolean {
@@ -103,25 +124,29 @@ async function installSpeech(report: (p: number) => void, signal?: AbortSignal):
   const weight = (f: string) => (f === KOKORO_MODEL_FILE ? 90 : 1);
   const total = files.reduce((n, f) => n + weight(f), 0) + 4;
   let done = 0;
+  // The pack isn't verified while it's being checked or repaired: a failed replacement must not
+  // leave the old marker vouching for the file it was replacing.
+  fs.rmSync(kokoroMarker(), { force: true });
   for (const f of files) {
     const dest = path.join(k, f);
-    if (!kokoroFileOk(f)) {
-      const url = `https://huggingface.co/${KOKORO_REPO}/resolve/main/${f}`;
-      await downloadFile(url, dest, {
+    // A file that's already here is kept only if it is the pinned one.
+    if (!kokoroFileOk(f) || computeFileSha256(dest) !== KOKORO_SHA256[f]) {
+      await downloadFile(kokoroFileUrl(f), dest, {
         signal,
         onProgress: (loaded, size) => {
           const frac = size > 0 ? loaded / size : 0;
           report(((done + frac * weight(f)) / total) * 100);
         },
       });
-      if (!kokoroFileOk(f)) {
+      if (!kokoroFileOk(f) || computeFileSha256(dest) !== KOKORO_SHA256[f]) {
         fs.rmSync(dest, { force: true });
-        throw new Error(`The natural voice download for ${f} came back the wrong size. Try again.`);
+        throw new Error(`The natural voice download for ${f} didn't match its checksum. Try again.`);
       }
     }
     done += weight(f);
     report((done / total) * 100);
   }
+  fs.writeFileSync(kokoroMarker(), KOKORO_REVISION);
 
   const d = dictionaryDir();
   if (!Object.values(MISAKI_WHEEL.entries).every((f) => fs.existsSync(path.join(d, f)))) {
@@ -157,7 +182,7 @@ async function installSpeech(report: (p: number) => void, signal?: AbortSignal):
 async function installListening(report: (p: number) => void): Promise<void> {
   const { loadRecognizer } = await import("./stt");
   await loadRecognizer(report, true);
-  fs.writeFileSync(path.join(sttCacheDir(), ".ready"), MOONSHINE_MODEL);
+  fs.writeFileSync(path.join(sttCacheDir(), ".ready"), MOONSHINE_PIN);
   report(100);
 }
 

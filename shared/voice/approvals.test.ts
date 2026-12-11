@@ -33,6 +33,12 @@ describe("voice approvals", () => {
     );
     expect(approvalPrompt({ ...base, risk: "EXEC" }, "Run a command")).toContain("needs a click on the card");
   });
+
+  it("says tap on the phone", () => {
+    expect(approvalPrompt({ ...base, tool: "delete", risk: "WRITE_CAIRN" }, "Delete the note Plan", "tap")).toBe(
+      "I need your OK for this: delete the note Plan. That one needs a tap on the card.",
+    );
+  });
 });
 
 describe("approval wording", () => {

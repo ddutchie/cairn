@@ -348,6 +348,20 @@ const FEATURES = [
       "Works offline: Without AI it suggests a plain note in the closest project.",
     ],
   },
+  {
+    id: "v3.3.7-voice-mode",
+    version: "v3.3.7",
+    title: "Talk to Cairn",
+    category: "AI",
+    description:
+      "Turn on Voice in Settings, then talk to the chat thread and hear the answer. Listening and speaking both run on your computer, after a one-time download.",
+    highlights: [
+      "Your way: Hold to talk, or go hands-free and just speak when you're ready.",
+      "Interrupt: Talk over Cairn to cut in, or say stop to cancel the reply.",
+      "On your computer: Your voice is written down and replies are spoken locally.",
+      "You stay in charge: Deletes, connectors and the shell still need a click.",
+    ],
+  },
 ];
 
 module.exports = { FEATURES };

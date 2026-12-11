@@ -33,7 +33,7 @@ import { getCachedPersonalitiesManifest } from "./personalities-registry";
 // desktop default (DEFAULT_AGENT_CONFIG.maxSteps in src/lib/constants.ts).
 
 export interface AgentEvent {
-  type: "text-delta" | "reasoning-delta" | "reasoning-summary-delta" | "tool-start" | "tool" | "usage" | "retry" | "final" | "error";
+  type: "text-delta" | "reasoning-delta" | "reasoning-summary-delta" | "tool-start" | "tool" | "step" | "usage" | "retry" | "final" | "error";
   delta?: string; // for text-delta / reasoning-delta / reasoning-summary-delta
   tool?: string;
   toolCallId?: string; // correlates a "tool-start" with its later "tool"
@@ -46,7 +46,12 @@ export interface AgentEvent {
   reasoning?: string; // accumulated reasoning text, on "final"
   reasoningSummary?: string; // condensed reasoning summary, on "final"
   usage?: ChatUsage; // context-window usage — per-turn on "usage", final round on "final"
+  step?: number; // "step": rounds whose tools have run; the conversation is consistent and can be resumed from here
+  partial?: boolean; // "step": only some of this round's tool calls have run (the rest are left out of the conversation)
 }
+
+/** What a turn stopped with an AbortSignal returns. */
+export const STOPPED_TEXT = "Stopped.";
 
 /** Build the system message (as a UIMessage part). */
 function systemMessage(): UIMessage {
@@ -142,11 +147,15 @@ export function assistantMessage(text: string): UIMessage {
  * Run the agent to completion. `conversation` is the running UIMessage history
  * (system + prior user/assistant turns). Mutated in place with new turns.
  * Streams events via onEvent; returns the final assistant text.
+ * `stepsDone`: steps of this turn already finished in an earlier run (a task
+ * carried on from a checkpoint). They count toward the step limit, and step
+ * events go on numbering from there.
  */
 export async function runAgent(
   conversation: UIMessage[],
   onEvent?: (e: AgentEvent) => void,
   signal?: AbortSignal,
+  stepsDone = 0,
 ): Promise<string> {
   const tools = toolsForAgent();
   // Resolve the executable map ONCE for this run so the tools we advertise and
@@ -203,7 +212,70 @@ export async function runAgent(
   const maxSteps = getChatMaxSteps();
   const streamOptions = { temperature: getChatTemperature(), maxSteps };
 
-  for (let turn = 0; turn < maxSteps; turn++) {
+  /** Run the calls in `assistant` that have no result yet. `round` is the number of rounds finished before this one. */
+  async function runCalls(assistant: UIMessage, round: number): Promise<void> {
+    const waiting = assistant.parts.filter(isUnrunCall);
+    for (const toolPart of waiting) {
+      const name = toolPart.toolName ?? toolPart.type.slice("tool-".length);
+
+      // Announce the call BEFORE running it, so the UI can show a "running" chip
+      // for slow tools (MCP/web search can take seconds) instead of nothing until
+      // the result lands.
+      onEvent?.({ type: "tool-start", tool: name, toolCallId: toolPart.toolCallId, args: toolPart.input });
+
+      const tool = toolMap.get(name);
+      let result: unknown;
+      if (signal?.aborted) {
+        // Stopped while an earlier call in this round ran (a spoken "stop" during its card): don't start the rest.
+        result = { error: "Not run: the user stopped the task." };
+      } else if (!tool) {
+        result = { error: `Unknown tool: ${name}` };
+      } else {
+        try {
+          result = await tool.run((toolPart.input as Record<string, unknown>) ?? {});
+        } catch (err) {
+          result = { error: err instanceof Error ? err.message : String(err) };
+        }
+      }
+      onEvent?.({ type: "tool", tool: name, toolCallId: toolPart.toolCallId, args: toolPart.input, result });
+
+      toolPart.state = "output-available";
+      toolPart.output = { type: "text", value: JSON.stringify(result) };
+
+      // More calls to run in this round: offer a resume point holding what has run and what hasn't, so a
+      // task cut off on a later call (say, waiting on its card) carries on with exactly the calls left.
+      // The round isn't over, so it doesn't count yet.
+      if (toolPart !== waiting[waiting.length - 1]) {
+        conversation.push({ ...assistant, parts: assistant.parts.map((p) => ({ ...p })) });
+        onEvent?.({ type: "step", step: round, partial: true });
+        conversation.pop();
+      }
+    }
+  }
+
+  let done = Math.max(0, Math.floor(stepsDone));
+  // Resumed partway through a round: finish its calls first. They need no new model call.
+  const cutOff = conversation[conversation.length - 1];
+  if (cutOff?.role === "assistant" && cutOff.parts.some(isUnrunCall)) {
+    conversation.pop();
+    const assistant: UIMessage = { ...cutOff, parts: cutOff.parts.map((p) => ({ ...p })) };
+    await runCalls(assistant, done);
+    conversation.push(assistant);
+    done += 1;
+    onEvent?.({ type: "step", step: done });
+    // Stopped while those calls ran: say so, even if this was the last round allowed.
+    if (signal?.aborted) {
+      onEvent?.({ type: "error", text: STOPPED_TEXT });
+      return STOPPED_TEXT;
+    }
+  }
+
+  for (let turn = done; turn < maxSteps; turn++) {
+    // Stopped between rounds (a tool was running when the stop came): end here, with every result recorded.
+    if (signal?.aborted) {
+      onEvent?.({ type: "error", text: STOPPED_TEXT });
+      return STOPPED_TEXT;
+    }
     // Build the assistant message we're producing this turn.
     const assistant: UIMessage = { id: msgId(), role: "assistant", parts: [] };
     let text = "";
@@ -268,6 +340,10 @@ export async function runAgent(
         }
         break;
       } catch (e) {
+        if (signal?.aborted) {
+          onEvent?.({ type: "error", text: STOPPED_TEXT });
+          return STOPPED_TEXT;
+        }
         const isAppleErr = e instanceof Error && e.name === "AppleLLMError";
         const detail = e instanceof Error ? e.message : String(e);
         if (!isAppleErr && !emitted && !signal?.aborted && attempt < RETRY.maxRetries && isRetryableErrorMessage(detail)) {
@@ -276,6 +352,8 @@ export async function runAgent(
           onEvent?.({ type: "retry", attempt, maxAttempts: RETRY.maxRetries, delayMs, text: detail });
           await abortableSleep(delayMs, signal);
           if (!signal?.aborted) continue;
+          onEvent?.({ type: "error", text: STOPPED_TEXT });
+          return STOPPED_TEXT;
         }
         // AppleLLMError already carries a user-friendly message (quota, PCC network,
         // unavailable, etc.) — pass it through verbatim rather than prefixing
@@ -316,8 +394,8 @@ export async function runAgent(
       return finalText;
     }
 
-    // Execute each tool locally, appending an input-available part then filling
-    // in its output (state:"output-available") — the shape /agent/chat expects.
+    // Add every call as input-available, then run them, filling in each output
+    // (state:"output-available") — the shape /agent/chat expects.
     for (const call of toolCalls) {
       const toolPart: ToolPart = {
         type: `tool-${call.name}`,
@@ -327,30 +405,15 @@ export async function runAgent(
         input: call.input,
       };
       assistant.parts.push(toolPart as UIPart);
-
-      // Announce the call BEFORE running it, so the UI can show a "running" chip
-      // for slow tools (MCP/web search can take seconds) instead of nothing until
-      // the result lands.
-      onEvent?.({ type: "tool-start", tool: call.name, toolCallId: call.id, args: call.input });
-
-      const tool = toolMap.get(call.name);
-      let result: unknown;
-      if (!tool) {
-        result = { error: `Unknown tool: ${call.name}` };
-      } else {
-        try {
-          result = await tool.run((call.input as Record<string, unknown>) ?? {});
-        } catch (err) {
-          result = { error: err instanceof Error ? err.message : String(err) };
-        }
-      }
-       onEvent?.({ type: "tool", tool: call.name, toolCallId: call.id, args: call.input, result });
-
-      toolPart.state = "output-available";
-      toolPart.output = { type: "text", value: JSON.stringify(result) };
     }
+    await runCalls(assistant, turn);
 
     conversation.push(assistant);
+    onEvent?.({ type: "step", step: turn + 1 });
+    if (signal?.aborted) {
+      onEvent?.({ type: "error", text: STOPPED_TEXT });
+      return STOPPED_TEXT;
+    }
     // Loop for the model's follow-up turn (it now sees the tool outputs).
     if (finishReason === "stop") {
       onEvent?.({ type: "final", text: finalText, reasoning: reasoning || undefined, reasoningSummary: reasoningSummary || undefined, usage: withBreakdown(usage) });
@@ -366,6 +429,11 @@ export async function runAgent(
   const msg = finalText ? `${finalText}\n\n${limitNote}` : limitNote;
   onEvent?.({ type: "final", text: msg, reasoning: reasoning || undefined, reasoningSummary: reasoningSummary || undefined, usage: withBreakdown(usage) });
   return msg;
+}
+
+/** A tool call that is in the conversation but hasn't run. */
+function isUnrunCall(part: UIPart): part is ToolPart {
+  return part.type.startsWith("tool-") && (part as ToolPart).state === "input-available";
 }
 
 /**

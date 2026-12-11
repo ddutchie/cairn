@@ -8,6 +8,30 @@
 
 export const KOKORO_REPO = "onnx-community/Kokoro-82M-v1.0-ONNX";
 export const KOKORO_MODEL_FILE = "onnx/model_quantized.onnx";
+/** The exact commit of that repo Cairn downloads from, so the files can't change under us. */
+export const KOKORO_REVISION = "1939ad2a8e416c0acfeecc08a694d14ef25f2231";
+
+/** SHA-256 of every Kokoro file Cairn downloads, checked after each download. */
+export const KOKORO_SHA256: Readonly<Record<string, string>> = {
+  "onnx/model_quantized.onnx": "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478",
+  "voices/af_heart.bin": "d583ccff3cdca2f7fae535cb998ac07e9fcb90f09737b9a41fa2734ec44a8f0b",
+  "voices/af_bella.bin": "f69d836209b78eb8c66e75e3cda491e26ea838a3674257e9d4e5703cbaf55c8b",
+  "voices/am_michael.bin": "1d1f21dd8da39c30705cd4c75d039d265e9bc4a2a93ed09bc9e1b1225eb95ba1",
+  "voices/bf_emma.bin": "669fe0647f9dd04fcab92f1439a40eeb4c8b4ab1f82e4996fe3d918ce4a63b73",
+  "voices/bm_george.bin": "c4b235a4c1f2cd3b939fed08b899ce9385638b763f7b73a59616c4fc9bd6c9bc",
+};
+
+export function kokoroFileUrl(file: string): string {
+  return `https://huggingface.co/${KOKORO_REPO}/resolve/${KOKORO_REVISION}/${file}`;
+}
+
+const MISAKI_DATA = "https://raw.githubusercontent.com/hexgrad/misaki/8ac66283bda70bfa63b5bb71dd838ae6b737abf4/misaki/data";
+
+/** Misaki's American English dictionaries (Apache-2.0) as plain files, for the iPhone, which can't open the wheel. */
+export const MISAKI_DICTIONARIES: readonly { file: string; url: string; sha256: string }[] = [
+  { file: "us_gold.json", url: `${MISAKI_DATA}/us_gold.json`, sha256: "363673890e892285fb12c66fc10591a520db4c427943ec14f18df5e5976a242d" },
+  { file: "us_silver.json", url: `${MISAKI_DATA}/us_silver.json`, sha256: "01e066a4af73c60b96178cd1c81862b812b811d1dac72d26a37b420597aa8859" },
+];
 export const KOKORO_SAMPLE_RATE = 24_000;
 export const KOKORO_STYLE_DIM = 256;
 /** Phoneme tokens per call; the model's context is 512 including the two pad tokens. */
@@ -30,18 +54,27 @@ export interface KokoroVoice {
   id: string;
   label: string;
   accent: "American" | "British";
+  gender: "female" | "male";
 }
 
 /** The few voices Cairn offers; the best-rated ones from Kokoro's voice list. */
 export const KOKORO_VOICES: readonly KokoroVoice[] = [
-  { id: "af_heart", label: "Heart", accent: "American" },
-  { id: "af_bella", label: "Bella", accent: "American" },
-  { id: "am_michael", label: "Michael", accent: "American" },
-  { id: "bf_emma", label: "Emma", accent: "British" },
-  { id: "bm_george", label: "George", accent: "British" },
+  { id: "af_heart", label: "Heart", accent: "American", gender: "female" },
+  { id: "af_bella", label: "Bella", accent: "American", gender: "female" },
+  { id: "am_michael", label: "Michael", accent: "American", gender: "male" },
+  { id: "bf_emma", label: "Emma", accent: "British", gender: "female" },
+  { id: "bm_george", label: "George", accent: "British", gender: "male" },
 ] as const;
 
 export const DEFAULT_KOKORO_VOICE = "af_heart";
+
+/** What "Play a sample" says. */
+export const KOKORO_SAMPLE_TEXT = "Hi, I'm Cairn. Ask me anything about your notes and tasks.";
+
+/** How a voice is listed in settings: "Heart (female, American)". */
+export function kokoroVoiceName(v: KokoroVoice): string {
+  return `${v.label} (${v.gender}, ${v.accent})`;
+}
 
 export function isKokoroVoice(id: string): boolean {
   return KOKORO_VOICES.some((v) => v.id === id);

@@ -1,0 +1,7 @@
+{
+  "name": "voice-session",
+  "version": "0.1.0",
+  "description": "The iPhone voice session's audio: one voice-chat audio session (echo cancellation, Bluetooth, interruptions, route changes) and the speaker for spoken replies. Local Expo module (iOS only).",
+  "main": "index.ts",
+  "private": true
+}

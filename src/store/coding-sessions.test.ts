@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/ipc/client", async (orig) => ({ ...(await orig<object>()), hasElectron: () => true }));
 vi.mock("@/lib/ipc/session", () => ({
@@ -22,6 +22,8 @@ const project = (id: string, workspaceId = "w1", codeDirectory: string | null = 
 const s = () => useCairnStore.getState();
 /** A listed row, as the session list returns it (with its role). */
 const row = (over: Parameters<typeof makeCodingSessionSummary>[0]) => ({ role: "default" as const, ...makeCodingSessionSummary(over) });
+
+afterEach(() => vi.unstubAllGlobals());
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -174,6 +176,7 @@ describe("activeCodingByProject", () => {
   });
 
   it("brings a project's session back when deleting it fails", async () => {
+    vi.stubGlobal("window", new EventTarget());
     vi.mocked(sessionClient.deleteSession).mockRejectedValueOnce(new Error("git said no"));
     useCairnStore.setState({
       codingSessionHistory: [makeCodingSessionSummary({ id: "a1", projectId: "p1" })],
@@ -181,7 +184,22 @@ describe("activeCodingByProject", () => {
       activeCodingByProject: { p1: "a1", p2: "b1" },
     });
     expect(await s().deleteCodingSessionFromHistory("a1")).toBe(false);
+    expect(sessionClient.deleteSession).toHaveBeenCalled();
     expect(s().activeCodingByProject).toEqual({ p1: "a1", p2: "b1" });
     expect(s().activeCodingSessionId).toBe("a1");
+  });
+
+  it("says where the work is when the session's worktree couldn't be removed", async () => {
+    vi.mocked(sessionClient.deleteSession).mockResolvedValueOnce({ keptWorktree: { path: "/wt/abc", branch: "cairn/fix-abc", reason: "locked" } });
+    const heard: string[] = [];
+    const listen = (e: Event) => heard.push((e as CustomEvent<{ message: string }>).detail.message);
+    vi.stubGlobal("window", new EventTarget());
+    window.addEventListener("cairn:ipc-error", listen);
+    useCairnStore.setState({ codingSessionHistory: [makeCodingSessionSummary({ id: "a1", projectId: "p1" })] });
+    expect(await s().deleteCodingSessionFromHistory("a1")).toBe(true);
+    expect(s().codingSessionHistory).toEqual([]);
+    expect(heard).toHaveLength(1);
+    expect(heard[0]).toContain("/wt/abc");
+    expect(heard[0]).toContain("cairn/fix-abc");
   });
 });

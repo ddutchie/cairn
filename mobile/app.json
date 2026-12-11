@@ -14,7 +14,8 @@
       "bundleIdentifier": "com.gerardslee.cairn",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
-        "CADisableMinimumFrameDurationOnPhone": true
+        "CADisableMinimumFrameDurationOnPhone": true,
+        "UIBackgroundModes": ["audio"]
       },
       "privacyManifests": {
         "NSPrivacyTracking": false,
@@ -120,7 +121,13 @@
         "expo-build-properties",
         {
           "ios": {
-            "deploymentTarget": "17.0"
+            "deploymentTarget": "17.0",
+            "extraPods": [
+              {
+                "name": "onnxruntime-c",
+                "podspec": "../vendor/onnxruntime-c.podspec"
+              }
+            ]
           }
         }
       ],

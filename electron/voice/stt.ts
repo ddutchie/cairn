@@ -5,7 +5,7 @@
  * this never touches the global transformers.js settings that the embeddings
  * server uses in its own process.
  */
-import { isPackReady, MOONSHINE_MODEL, sttCacheDir } from "./assets";
+import { isPackReady, MOONSHINE_MODEL, MOONSHINE_REVISION, sttCacheDir } from "./assets";
 
 type Recognizer = ((audio: Float32Array) => Promise<{ text: string } | Array<{ text: string }>>) & {
   dispose?: () => Promise<unknown>;
@@ -24,6 +24,7 @@ export function loadRecognizer(onProgress?: (pct: number) => void, allowDownload
     const { pipeline } = await import("@huggingface/transformers");
     const files = new Map<string, { loaded: number; total: number }>();
     const asr = await pipeline("automatic-speech-recognition", MOONSHINE_MODEL, {
+      revision: MOONSHINE_REVISION,
       dtype: "q8",
       device: "cpu",
       cache_dir: sttCacheDir(),

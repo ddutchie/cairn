@@ -21,6 +21,21 @@ import { EmptyState } from "@/components/EmptyState";
 import { railToolbar, useTightSideRail } from "@/components/screen-chrome";
 import { useTheme, withAlpha, type as typeScale, type Theme, KEYBOARD_OPEN_GAP } from "@/theme";
 import { runAgent, userMessage, type AgentEvent, type Attachment } from "@/chat/agent";
+import { stepLineFor, useVoiceSession, type VoiceHost, type VoiceSessionApi } from "@/voice/useVoiceSession";
+import { useVoiceConversations } from "@/voice/voice-settings";
+import { callsAfterCheckpoint, checkpointFits, makeCheckpoint, resumeConversation, withRanNote, type TurnCheckpoint } from "@/voice/checkpoint";
+import {
+  beginNewTask,
+  clearCheckpoint,
+  isCheckpointTurnLive,
+  loadCheckpoint,
+  loadStartedCalls,
+  recordStartedCall,
+  saveCheckpoint,
+  setCheckpointTurnLive,
+} from "@/voice/checkpoint-store";
+import { ResumeTaskCard, VoiceBar } from "@/components/chat/VoiceBar";
+import { toast } from "@/components/Toast";
 import { skipQuestions, usePendingQuestions } from "@/chat/questions-store";
 import { QuestionCard } from "@/components/chat/QuestionCard";
 import { cancelConfirm, clearSessionAllows, usePendingConfirm } from "@/chat/confirm-store";
@@ -81,13 +96,19 @@ import { useFold, useTopHalf } from "@/lib/use-fold";
 /** A run that ended through `runAgent`'s error path, which reports failures as an event plus a returned message instead of throwing. */
 class RunFailure extends Error {}
 
-/** Resolves once the app is in the foreground (immediately if it already is). */
-function waitForForeground(): Promise<void> {
-  if (AppState.currentState === "active") return Promise.resolve();
+/** Resolves once the app is in the foreground (immediately if it already is), or the turn is stopped. */
+function waitForForeground(signal: AbortSignal): Promise<void> {
+  if (signal.aborted || AppState.currentState === "active") return Promise.resolve();
   return new Promise((resolve) => {
+    const done = () => {
+      sub.remove();
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
     const sub = AppState.addEventListener("change", (st) => {
-      if (st === "active") { sub.remove(); resolve(); }
+      if (st === "active") done();
     });
+    signal.addEventListener("abort", done);
   });
 }
 
@@ -182,12 +203,26 @@ export default function ChatScreen() {
   // Messages the user queued while a turn was running — sent (FIFO) when the
   // current reply finishes. Attachments are stored alongside so staged
   // images/PDFs are never silently dropped. Session-scoped.
-  const [queued, setQueued] = useState<{ id: string; content: string; attachments?: Attachment[]; picks?: ReadonlyMap<string, string> }[]>([]);
+  // `context` is model-only text sent with the message (a voice prompt carries the voice context).
+  const [queued, setQueued] = useState<{ id: string; content: string; attachments?: Attachment[]; picks?: ReadonlyMap<string, string>; context?: string }[]>([]);
   const queuedRef = useRef<typeof queued>([]);
   useEffect(() => { queuedRef.current = queued; }, [queued]);
   // Content + attachments for the next queued send — read by `send` when the
   // queue drains.
-  const pendingSendRef = useRef<{ content: string; attachments?: Attachment[]; picks?: ReadonlyMap<string, string> } | null>(null);
+  // `resume` carries on a voice task from its saved checkpoint instead of sending a new message.
+  const pendingSendRef = useRef<{ content: string; attachments?: Attachment[]; picks?: ReadonlyMap<string, string>; context?: string; resume?: TurnCheckpoint } | null>(null);
+  // Stops the running turn ("stop" said in a voice conversation).
+  const abortRef = useRef<AbortController | null>(null);
+  // The voice conversation, for `send` (the hook is set up below, after `send`).
+  const voiceRef = useRef<VoiceSessionApi | null>(null);
+  // A voice task that stopped before finishing, offered once when the chat opens.
+  const [leftover, setLeftover] = useState<TurnCheckpoint | null>(() => {
+    const cp = loadCheckpoint();
+    if (!cp || checkpointFits(cp, initial.conversation)) return cp;
+    // The chat moved on after the task stopped: the saved steps no longer fit.
+    clearCheckpoint();
+    return null;
+  });
   const [configured, setConfigured] = useState(true);
   // Context-window usage for the ring (Apple provider reports it per turn).
   // Seeded from the last persisted value so the ring survives closing/reopening
@@ -398,6 +433,9 @@ export default function ChatScreen() {
 
   const clearNow = useCallback(() => {
     clearChatHistory();
+    // A paused voice task belongs to the conversation being cleared.
+    clearCheckpoint();
+    setLeftover(null);
     // At the chat boundary, so a grant given during a deferred clear's last turn doesn't carry into the next chat.
     clearSessionAllows();
     conversation.current = [];
@@ -413,9 +451,11 @@ export default function ChatScreen() {
   const send = useCallback(async () => {
     const queuedSend = pendingSendRef.current;
     pendingSendRef.current = null;
-    const text = (queuedSend?.content ?? input).trim();
-    const atts = queuedSend?.attachments ?? attachments;
-    if (!text && atts.length === 0) return;
+    const resume = queuedSend?.resume;
+    const text = (resume ? resume.ask : (queuedSend?.content ?? input)).trim();
+    // A queued or spoken message carries only its own files, never what is staged in the composer.
+    const atts = resume ? [] : queuedSend ? (queuedSend.attachments ?? []) : attachments;
+    if (!resume && !text && atts.length === 0) return;
     // A turn is already running — queue this message instead of interrupting
     // it. The queue drains (FIFO) when the current reply finishes.
     if (busy) {
@@ -423,11 +463,16 @@ export default function ChatScreen() {
       // The draft stays in the composer to send afterwards.
       if (clearAfterTurn.current) return;
       // The chips picked for this draft travel with it, so a later draft can't change who it means.
-      const picks = pickedMentions.current; // captured now: the updater below runs later
-      pickedMentions.current = new Map();
-      setQueued((prev) => [...prev, { id: msgId(), content: text, attachments: atts, picks }]);
-      setInput("");
-      setAttachments([]);
+      if (resume) return;
+      const picks = queuedSend ? queuedSend.picks : pickedMentions.current; // captured now: the updater below runs later
+      const context = queuedSend?.context;
+      if (!queuedSend) pickedMentions.current = new Map();
+      setQueued((prev) => [...prev, { id: msgId(), content: text, attachments: atts, picks, context }]);
+      // A spoken message queues without touching the draft in the composer.
+      if (!queuedSend) {
+        setInput("");
+        setAttachments([]);
+      }
       return;
     }
     haptics.selection(); // message sent
@@ -442,24 +487,57 @@ export default function ChatScreen() {
       setInput("");
       setAttachments([]);
     }
+    // Carry on only while the chat still ends on the task's request; otherwise the steps no longer fit.
+    const resumed = resume ? resumeConversation(resume, conversation.current) : null;
+    if (resume && !resumed) {
+      clearCheckpoint();
+      setLeftover(null);
+      return;
+    }
     setBusy(true);
+    setLeftover(null);
+    // A new turn replaces any paused task: its checkpoint belongs to a request the chat has moved past.
+    if (!resume) beginNewTask();
+    const abort = new AbortController();
+    abortRef.current = abort;
+    const voice = voiceRef.current;
+    voice?.turnStarted();
+    // A task started by voice saves a checkpoint after every step, so it can resume if voice ends mid-task.
+    const checkpointing = resume != null || voice?.isVoiceTurn() === true;
+    if (checkpointing) setCheckpointTurnLive(true);
 
     // UI: add the user bubble + an empty streaming assistant bubble.
     streamStore.reset();
-    setMessages((prev) => [
-      ...prev,
-      { id: nextMessageId(), role: "user", content: text, images: atts.map((a) => a.url) },
-      { id: nextMessageId(), role: "assistant", content: "", tools: [], streaming: true },
-    ]);
-
-    conversation.current.push(userMessage(text, atts, mentionContext(text, chosenInText(text, queuedSend ? queuedSend.picks ?? new Map() : pickedMentions.current))));
-    if (!queuedSend) pickedMentions.current = new Map();
-    // Persist the user turn locally (on-device only — chat never syncs).
-    saveChatMessage({ role: "user", content: text, images: atts.map((a) => a.url) });
+    if (resume) {
+      // The user's message is already in the chat; the task carries on from its last finished step.
+      // Calls that started after the last saved step may have run: the model is told to check first.
+      conversation.current = resumed ? withRanNote(resumed, callsAfterCheckpoint(resume, loadStartedCalls())) : conversation.current;
+      setMessages((prev) => [...prev, { id: nextMessageId(), role: "assistant", content: "", tools: resume.tools, streaming: true }]);
+    } else {
+      setMessages((prev) => [
+        ...prev,
+        { id: nextMessageId(), role: "user", content: text, images: atts.map((a) => a.url) },
+        { id: nextMessageId(), role: "assistant", content: "", tools: [], streaming: true },
+      ]);
+      const mentions = mentionContext(text, chosenInText(text, queuedSend ? queuedSend.picks ?? new Map() : pickedMentions.current));
+      const context = [mentions, queuedSend?.context].filter(Boolean).join("\n\n") || undefined;
+      conversation.current.push(userMessage(text, atts, context));
+      if (!queuedSend) pickedMentions.current = new Map();
+      // Persist the user turn locally (on-device only — chat never syncs).
+      saveChatMessage({ role: "user", content: text, images: atts.map((a) => a.url) });
+    }
     let acc = "";
     let reasoningAcc = "";
     let reasoningSummaryAcc = "";
-    const toolTrail: ToolCall[] = [];
+    const toolTrail: ToolCall[] = resume ? [...resume.tools] : [];
+    // The last finished step: the conversation and text up to it, to carry on from if iOS stops the turn.
+    // A resumed task starts with one: the checkpoint it came from.
+    let lastStep: { conversation: UIMessage[]; acc: string; steps: number } | null = resume
+      ? { conversation: conversation.current.slice(), acc: "", steps: resume.steps }
+      : null;
+    // Steps of this turn finished before the current run (a resumed task, or one carried on after iOS stopped it).
+    let stepsDone = resume?.steps ?? 0;
+    let stepLine: string | null = resume?.stepLine ?? null;
     // Sum of per-round usage across the run (tool-calling turns emit one usage
     // event per round; the ring uses the final round, the history uses this sum).
     let usageTotal: ChatUsage | undefined = undefined;
@@ -480,7 +558,14 @@ export default function ChatScreen() {
     try {
       let runError: string | null = null;
       const onEvent = (e: AgentEvent) => {
-        if (e.type === "text-delta" && e.delta) {
+        voiceRef.current?.agentEvent(e);
+        if (e.type === "step" && e.step != null) {
+          const steps = e.step;
+          lastStep = { conversation: conversation.current.slice(), acc, steps };
+          if (checkpointing) {
+            saveCheckpoint(makeCheckpoint({ savedAt: Date.now(), steps, stepLine, ask: text, conversation: conversation.current, tools: toolTrail }));
+          }
+        } else if (e.type === "text-delta" && e.delta) {
           acc += e.delta;
           streamStore.push(acc);
         } else if (e.type === "reasoning-delta" && e.delta) {
@@ -493,6 +578,9 @@ export default function ChatScreen() {
           // Show a "running" chip immediately so slow tools (MCP / web search)
           // aren't invisible until they finish.
           toolTrail.push({ tool: e.tool, ok: true, id: e.toolCallId, running: true });
+          stepLine = stepLineFor(e.tool, e.args);
+          // Recorded before the call runs, apart from the checkpoint (which is saved only at the step's end).
+          if (checkpointing && e.toolCallId) recordStartedCall(text, { id: e.toolCallId, line: stepLine });
           patchAssistant({ tools: [...toolTrail] });
           haptics.impact(); // agent started a tool
         } else if (e.type === "tool" && e.tool) {
@@ -563,11 +651,25 @@ export default function ChatScreen() {
         const wasAway = { current: false };
         const sub = AppState.addEventListener("change", (st) => { if (st !== "active") wasAway.current = true; });
         try {
-          answer = await runAgent(conversation.current, onEvent);
+          answer = await runAgent(conversation.current, onEvent, abort.signal, stepsDone);
           if (runError !== null) throw new RunFailure(runError);
           break;
         } catch (err) {
-          const retryable = attempt === 0 && (wasAway.current || AppState.currentState !== "active") && toolTrail.length === 0;
+          const away = !abort.signal.aborted && (wasAway.current || AppState.currentState !== "active");
+          // Tools already ran: carry on from the last finished step rather than from the start,
+          // so nothing runs twice (a voice task that iOS stopped after voice ended).
+          const step = lastStep as { conversation: UIMessage[]; acc: string; steps: number } | null;
+          if (away && attempt < 3 && toolTrail.length > 0 && step) {
+            conversation.current.splice(0, conversation.current.length, ...step.conversation);
+            acc = step.acc;
+            streamStore.push(acc);
+            toolTrail.splice(0, toolTrail.length, ...toolTrail.map((c) => ({ ...c, running: false })));
+            patchAssistant({ tools: [...toolTrail] });
+            stepsDone = step.steps;
+            await waitForForeground(abort.signal);
+            continue;
+          }
+          const retryable = attempt === 0 && away && toolTrail.length === 0;
           if (!retryable) throw err;
           conversation.current.splice(0, conversation.current.length, ...before); // drop the half-run's messages
           acc = "";
@@ -575,7 +677,7 @@ export default function ChatScreen() {
           reasoningSummaryAcc = "";
           streamStore.reset();
           patchAssistant({ reasoning: undefined, reasoningSummary: undefined });
-          await waitForForeground();
+          await waitForForeground(abort.signal);
         } finally {
           sub.remove();
         }
@@ -584,6 +686,7 @@ export default function ChatScreen() {
       const finalText = answer || acc;
       patchAssistant({ content: finalText, streaming: false, tools: toolTrail.length ? toolTrail : undefined });
       saveChatMessage({ role: "assistant", content: finalText, tools: toolTrail.length ? toolTrail : undefined });
+      voiceRef.current?.turnEnded(true);
       haptics.success(); // response received
     } catch (e) {
       const note = e instanceof RunFailure
@@ -595,8 +698,16 @@ export default function ChatScreen() {
       const msg = acc.trim() ? `${acc}\n\n_${note}_` : note;
       patchAssistant({ content: msg, streaming: false, tools: toolTrail.length ? toolTrail : undefined });
       saveChatMessage({ role: "assistant", content: msg, tools: toolTrail.length ? toolTrail : undefined });
+      // A stop the user asked for isn't a failure to announce.
+      voiceRef.current?.turnEnded(abort.signal.aborted);
       haptics.error(); // request failed
     } finally {
+      // The turn is over and its reply saved: nothing left to resume.
+      if (checkpointing) {
+        clearCheckpoint();
+        setCheckpointTurnLive(false);
+      }
+      if (abortRef.current === abort) abortRef.current = null;
       // Clear chat was chosen while this turn waited on a card: now that its reply is saved, clear.
       // Done here, not in an effect, so it still happens if the screen was left mid-turn.
       if (clearAfterTurn.current) {
@@ -612,6 +723,51 @@ export default function ChatScreen() {
   // next queued message. Keeps the queue on Stop and drains after errors too.
   const sendRef = useRef<() => void>(() => {});
   useEffect(() => { sendRef.current = send; }, [send]);
+
+  // Voice conversations (iPhone): what the user says is sent like a typed message (queued while a
+  // turn runs), and the reply, steps and confirmation cards are spoken.
+  const voiceEnabled = useVoiceConversations();
+  const voiceHost = useMemo<VoiceHost>(
+    () => ({
+      sendPrompt: (content, context) => {
+        pendingSendRef.current = { content, context };
+        sendRef.current();
+      },
+      // A turn waiting on a card only notices the stop once the card is answered, so close it too.
+      abortTurn: () => {
+        abortRef.current?.abort();
+        cancelConfirm();
+        skipQuestions();
+      },
+      cancelConfirm: () => void cancelConfirm(),
+    }),
+    [],
+  );
+  const voice = useVoiceSession(voiceHost, pendingConfirm);
+  useEffect(() => {
+    voiceRef.current = voice;
+  }, [voice]);
+  const continueLeftover = useCallback(() => {
+    const cp = leftover;
+    if (!cp || busy) return;
+    setLeftover(null);
+    pendingSendRef.current = { content: cp.ask, resume: cp };
+    sendRef.current();
+  }, [leftover, busy]);
+  const dismissLeftover = useCallback(() => {
+    if (!clearCheckpoint()) {
+      toast.warning("Couldn't dismiss that task. Try again.");
+      return;
+    }
+    setLeftover(null);
+    voice.clearPaused();
+  }, [voice]);
+  // A "Paused at step N" left on the lock screen by an earlier launch goes once there is no task to continue.
+  const hadLeftoverAtOpen = useRef(leftover != null);
+  const clearPausedOnOpen = voice.clearPaused;
+  useEffect(() => {
+    if (!hadLeftoverAtOpen.current && !isCheckpointTurnLive()) clearPausedOnOpen();
+  }, [clearPausedOnOpen]);
   const prevBusyRef = useRef(busy);
   useEffect(() => {
     const wasBusy = prevBusyRef.current;
@@ -619,7 +775,7 @@ export default function ChatScreen() {
     if (wasBusy && !busy && queuedRef.current.length > 0) {
       const [next, ...rest] = queuedRef.current;
       setQueued(rest);
-      pendingSendRef.current = { content: next.content, attachments: next.attachments, picks: next.picks };
+      pendingSendRef.current = { content: next.content, attachments: next.attachments, picks: next.picks, context: next.context };
       sendRef.current();
     }
   }, [busy]);
@@ -937,6 +1093,27 @@ export default function ChatScreen() {
         {railToolbar(
           tightRail,
           <Stack.Toolbar.Button
+            key="voice"
+            icon={voice.active ? "waveform.slash" : "waveform"}
+            hidden={!voiceEnabled}
+            disabled={!configured}
+            accessibilityLabel={voice.active ? "End voice" : "Talk to Cairn"}
+            onPress={() =>
+              toolbarPress(
+                voice.active
+                  ? voice.end
+                  : () => {
+                      // Voice and dictation share the speech recognizer: dictation stops first,
+                      // including one still waiting to start. Does nothing when there's none.
+                      dictation.cancel();
+                      void voice.start();
+                    },
+              )()
+            }
+          >
+            {voice.active ? "End voice" : "Talk"}
+          </Stack.Toolbar.Button>,
+          <Stack.Toolbar.Button
             key="clear"
             icon={ICON_DELETE}
             hidden={messages.length === 0}
@@ -1057,6 +1234,10 @@ export default function ChatScreen() {
                     </View>
                   </View>
                 ))}
+                {leftover && !busy ? (
+                  <ResumeTaskCard steps={leftover.steps} ask={leftover.ask} onContinue={continueLeftover} onDismiss={dismissLeftover} />
+                ) : null}
+                {voice.active ? <VoiceBar display={voice.display} error={voice.error} onMute={voice.toggleMute} onEnd={voice.end} /> : null}
               </View>
               </StreamingStoreContext.Provider>
             )}
@@ -1086,6 +1267,11 @@ export default function ChatScreen() {
                   <Text style={styles.configureBtnText}>Set up AI</Text>
                 </Pressable>
               ) : null}
+              {voice.active ? (
+                <View style={styles.emptyVoice}>
+                  <VoiceBar display={voice.display} error={voice.error} onMute={voice.toggleMute} onEnd={voice.end} />
+                </View>
+              ) : null}
             </EmptyState>
           </View>
         ) : null}
@@ -1094,7 +1280,7 @@ export default function ChatScreen() {
           ref={composerInputRef}
           input={input}
           onChangeInput={setInput}
-          mic={dictation.available ? <DictationMic dictation={dictation} /> : undefined}
+          mic={dictation.available && !voice.active ? <DictationMic dictation={dictation} /> : undefined}
           orb={orbOn ? <ListeningOrb listening={dictation.listening} level={dictation.level} size={36} /> : undefined}
           micActive={dictation.listening}
           attachments={attachments}
@@ -1197,6 +1383,7 @@ function makeStyles(t: Theme) {
     queuedLabel: { ...typeScale.caption, color: t.textTertiary, flexShrink: 1 },
     queuedRemove: { ...typeScale.caption, color: t.textTertiary, fontWeight: "600" },
     earlierButton: { alignSelf: "center", paddingVertical: 8, paddingHorizontal: 14, marginBottom: 8 },
+    emptyVoice: { alignSelf: "stretch", marginTop: 18, paddingHorizontal: 14 },
     earlierText: { ...typeScale.label, color: t.accent },
   });
 }

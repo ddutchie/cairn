@@ -1,0 +1,7 @@
+{
+  "name": "kokoro-tts",
+  "version": "0.1.0",
+  "description": "Cairn's natural voice on iPhone: runs the Kokoro text-to-speech model on ONNX Runtime. Local Expo module (iOS only).",
+  "main": "index.ts",
+  "private": true
+}
