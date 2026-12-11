@@ -1,6 +1,6 @@
 import path from "path";
 import fs from "fs";
-import matter from "gray-matter";
+import { parseFrontmatter } from "./host-shared/frontmatter";
 import type Database from "better-sqlite3";
 import * as q from "./db/queries";
 import { newId } from "./db/utils";
@@ -75,7 +75,7 @@ function setSyncSuppressed(db: Database.Database, on: boolean): void {
 function stripCairnFrontmatterFromFile(filePath: string): void {
   try {
     const raw = fs.readFileSync(filePath, "utf-8");
-    const { data, content } = matter(raw);
+    const { data, content } = parseFrontmatter(raw);
     const clean: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(data)) {
       if (!CAIRN_FRONTMATTER_KEYS.has(key)) clean[key] = value;
@@ -158,7 +158,7 @@ function adoptedNoteFile(workspacePath: string, relativePath: string | undefined
   const fp = path.resolve(workspacePath, relativePath);
   if (!isPhysicallyInside(workspacePath, fp)) return null;
   try {
-    return matter(fs.readFileSync(fp, "utf-8")).data.id === noteId ? fp : null;
+    return parseFrontmatter(fs.readFileSync(fp, "utf-8")).data.id === noteId ? fp : null;
   } catch {
     return null;
   }
