@@ -18,10 +18,12 @@ import {
   TOOL_SCHEMAS,
   aiWriteLock,
   toolResultError,
+  agentHiddenNoteIds,
 } from "../host-store";
 import { executeHandler as executeMcpTool } from "../../mcp/tools";
 import { CONSOLIDATED_TOOLS, runConsolidatedTool } from "../../mcp/tools/consolidated";
 import { lazy } from "../../host-shared/lazy";
+import { guardHiddenNotes } from "../../mcp/tools/people-privacy";
 import { get_today } from "../../mcp/tools/today";
 import { parseProposedTasks } from "../../../shared/capture/note-tasks";
 import { localDate } from "../../../shared/today/brief";
@@ -175,7 +177,7 @@ export async function executeTool(
     case "people":
     case "set_note_attendees":
     case "set_card_owner": {
-      return executeMcpTool(db, workspacePath, name, args);
+      return guardHiddenNotes(db, name, args, () => executeMcpTool(db, workspacePath, name, args));
     }
     case "ensure_note": {
       // Use the same authoritative live-DB lookup ensure_note uses, so the
@@ -325,7 +327,8 @@ export async function executeTool(
     }
     case "spawn_tasks_from_note": {
       const note = snap.notes.find((n) => n.id === args.noteId);
-      if (!note) return { error: "Note not found" };
+      // A no-ai or private note answers like a missing one: its text never reaches the model.
+      if (!note || agentHiddenNoteIds(db).has(note.id)) return { error: "Note not found" };
       const col = snap.columns.find((c) => c.id === args.columnId);
       if (!col) return { error: "Column not found" };
       const project = snap.projects.find((p) => p.id === col.projectId);

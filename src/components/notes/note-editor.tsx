@@ -3,7 +3,8 @@
 import React, { useRef, useCallback, useState, useEffect, useMemo } from "react";
 import ReactMarkdown from "react-markdown";
 import "katex/dist/katex.min.css";
-import { Pin, PinOff, Calendar, Eye, Pencil, Code, ListChecks, ChevronLeft, Sparkles, Maximize2, Minimize2 } from "lucide-react";
+import { Pin, PinOff, Calendar, Eye, Pencil, Code, ListChecks, ChevronLeft, Sparkles, Maximize2, Minimize2, BotOff } from "lucide-react";
+import { isNoAiTagName, NO_AI_TAG } from "../../../shared/agent/ai-privacy";
 import { WikilinkPicker } from "./WikilinkPicker";
 import { useHiddenPersonaIds } from "@/lib/persona-notes";
 import { Spinner } from "@/components/ui/spinner";
@@ -105,7 +106,10 @@ function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) 
     toggleNotesFullscreen: s.toggleNotesFullscreen,
     fontFamily:        s.fontFamily,
   })));
-  const aiEnabled = aiConfig.aiEnabled ?? true;
+  // A note tagged no-ai ("never send to AI") gets no AI actions: nothing of it reaches a model.
+  const noAiTag = tags.find((t) => t.workspaceId === activeWorkspaceId && isNoAiTagName(t.name));
+  const noteIsNoAi = note.tagIds.some((id) => isNoAiTagName(getTagById(id)?.name));
+  const aiEnabled = (aiConfig.aiEnabled ?? true) && !noteIsNoAi;
   const editorRef = useRef<MarkdownEditorHandle>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -451,6 +455,7 @@ function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) 
       const sel = selectionRef.current;
       if (!sel) return;
       if (!hasElectron()) return;
+      if (noteIsNoAi) return;
 
        setAiLoading(true);
        try {
@@ -491,7 +496,7 @@ function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) 
         selectionRef.current = null;
       }
     },
-    [aiConfig.baseUrl, aiConfig.model, aiConfig.apiKey, aiConfig.provider]
+    [aiConfig.baseUrl, aiConfig.model, aiConfig.apiKey, aiConfig.provider, noteIsNoAi]
   );
 
   // Insert [[Title]] replacing the typed `[[query` trigger text
@@ -591,6 +596,17 @@ function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) 
     const has = note.tagIds.includes(tagId);
     updateNote(note.id, { tagIds: has ? note.tagIds.filter((id) => id !== tagId) : [...note.tagIds, tagId] });
   }, [note.id, note.tagIds, updateNote]);
+
+  /** Mark or unmark the note "never send to AI" (the no-ai tag, made on first use). */
+  const toggleNoAi = useCallback(() => {
+    if (noteIsNoAi) {
+      updateNote(note.id, { tagIds: note.tagIds.filter((id) => !isNoAiTagName(getTagById(id)?.name)) });
+      return;
+    }
+    if (!activeWorkspaceId) return;
+    const tag = noAiTag ?? createTag(activeWorkspaceId, NO_AI_TAG);
+    updateNote(note.id, { tagIds: [...note.tagIds, tag.id] });
+  }, [noteIsNoAi, noAiTag, activeWorkspaceId, note.id, note.tagIds, getTagById, createTag, updateNote]);
 
   const handleCreateTag = useCallback((name: string) => {
     if (!activeWorkspaceId) return;
@@ -708,6 +724,16 @@ function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) 
                 : "text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]")}
           >
             {note.isPinned ? <PinOff size={13} /> : <Pin size={13} />}
+          </IconButton>
+          <IconButton
+            label={noteIsNoAi ? "Never sent to AI. Click to allow AI again" : "Never send this note to AI"} tooltipSide="top"
+            pressed={noteIsNoAi}
+            onClick={toggleNoAi}
+            className={cn("size-auto p-1.5", noteIsNoAi
+                ? "text-[var(--accent)] bg-[var(--accent-dim)]"
+                : "text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]")}
+          >
+            <BotOff size={13} />
           </IconButton>
           <IconButton
             label={showSemanticPanel ? "Hide semantic hubs" : "Show semantic hubs (similar notes)"} tooltipSide="top"

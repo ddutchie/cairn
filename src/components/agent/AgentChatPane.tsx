@@ -484,6 +484,7 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
       store.columns,
       session.cwd || null,
       store.loadNoteBody,
+      store.tags,
     );
 
     const promptPayload = {

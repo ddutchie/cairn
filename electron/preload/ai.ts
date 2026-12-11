@@ -24,6 +24,11 @@ export const aiApi = {
     proposeCapture: (args: IpcArgs<"ai:capture:propose">[0]) => invokeContract("ai:capture:propose", args),
     /** Turn a note (or a selection in it) into task drafts for the preview. Writes nothing. */
     proposeNoteTasks: (args: IpcArgs<"ai:tasks:proposeFromNote">[0]) => invokeContract("ai:tasks:proposeFromNote", args),
+    /** Settings → AI → Privacy: the ask before a new cloud host, and the hosts allowed. */
+    privacyGet: () => invokeContract("ai:privacy:get"),
+    privacySetAsk: (on: boolean) => invokeContract("ai:privacy:setAsk", on),
+    privacyAllowHost: (baseUrlOrHost: string) => invokeContract("ai:privacy:allowHost", baseUrlOrHost),
+    privacyRevokeHost: (host: string) => invokeContract("ai:privacy:revokeHost", host),
   },
 
   // ── Usage statistics (LLM/agent usage log) ─────

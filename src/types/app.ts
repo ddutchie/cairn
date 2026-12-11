@@ -17,6 +17,7 @@ export type SettingsSection =
   | "writing-style"
   | "embeddings"
   | "voice"
+  | "privacy"
   | "tools"
   | "commands"
   | "mcp"

@@ -19,6 +19,7 @@
  */
 
 import type { SyncDb } from "../sync/db-adapter";
+import { aiExcludedNoteIds } from "../agent/ai-privacy";
 import { newId, ts } from "./clock";
 import {
   CADENCES, PEOPLE_STATUSES, PERSON_EDGE_TYPES, PROVENANCES, RELATIONSHIP_TYPES,
@@ -899,7 +900,8 @@ export function listOwnedCardIds(db: Db, personId: string): string[] {
 
 /**
  * Notes no agent may read: the persona notes of people marked private
- * (`agent_private`). Every agent read path filters these out
+ * (`agent_private`), and every note tagged no-ai ("never send to AI",
+ * `shared/agent/ai-privacy.ts`). Every agent read path filters these out
  * (`scrubAgentPrivate` in `electron/mcp/tools/people-privacy.ts`); the user
  * still sees them in the app.
  */
@@ -908,5 +910,7 @@ export function agentHiddenNoteIds(db: Db): Set<string> {
     SELECT persona_note_id AS id FROM people
     WHERE agent_private = 1 AND deleted_at IS NULL AND persona_note_id IS NOT NULL
   `).all() as { id: string }[];
-  return new Set(rows.map((r) => r.id));
+  const hidden = aiExcludedNoteIds(db);
+  for (const r of rows) hidden.add(r.id);
+  return hidden;
 }

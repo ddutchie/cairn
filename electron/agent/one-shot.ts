@@ -6,7 +6,7 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { createRouteStream } from "./provider";
 import type { LLMConfig } from "../lib/llm";
-import { recordUsage } from "./host-store";
+import { ensureAiConsent, recordUsage } from "./host-store";
 import { routeFromConfig } from "./route";
 
 export interface OneShotOptions {
@@ -29,7 +29,10 @@ export interface OneShotOptions {
  */
 export async function runOneShot(opts: OneShotOptions): Promise<string> {
   const { systemPrompt, userPrompt, config, source, projectId, workspaceId, sessionId, maxTokens, temperature, signal } = opts;
-  const { model, streamFn } = createRouteStream(routeFromConfig(config));
+  const route = routeFromConfig(config);
+  // First request to a new cloud host asks the person (shared/agent/ai-privacy.ts).
+  await ensureAiConsent(route.baseUrl);
+  const { model, streamFn } = createRouteStream(route);
 
   const stream = streamFn(model, { systemPrompt, messages: [{ role: "user", content: userPrompt, timestamp: Date.now() }] }, {
     signal,

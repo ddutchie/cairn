@@ -195,6 +195,22 @@ describe("AgentHost", () => {
     expect(t.proj("compact").at(-1)?.payload.data).toMatchObject({ status: "end", auto: false });
   });
 
+  it("asks for consent before a turn reaches the model, and a no stops the turn", async () => {
+    const asked: Array<{ baseUrl: string; unattended: boolean }> = [];
+    const t = await setup({
+      consent: async (route, { unattended }) => {
+        asked.push({ baseUrl: route.baseUrl, unattended });
+        throw new Error("You chose not to send your notes and messages to x.");
+      },
+    });
+    t.h.faux.setResponses([fauxAssistantMessage("should not be sent")]);
+    await t.host.prompt(t.req({ profile: { id: "automation", interactive: true, mode: "ask" } }));
+    expect(asked).toEqual([{ baseUrl: "http://x", unattended: true }]);
+    expect(t.of("assistant/message")).toHaveLength(0);
+    expect(JSON.stringify(t.of("turn/end"))).toContain("chose not to send");
+    expect(t.host.isRunning("s1")).toBe(false);
+  });
+
   it("refuses to compact a session that is mid-turn", async () => {
     const t = await setup();
     t.h.faux.setResponses([fauxAssistantMessage("slow")]);
