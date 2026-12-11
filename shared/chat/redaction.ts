@@ -1,3 +1,5 @@
+import { redactSecrets } from "../security/secrets";
+
 const SENSITIVE_KEY = /(?:api[_-]?key|access[_-]?token|auth(?:orization)?|cookie|credential|password|private[_-]?key|secret|token)/i;
 const SENSITIVE_ASSIGNMENT = /(["']?)((api[_-]?key|access[_-]?token|auth(?:orization)?|cookie|credential|password|private[_-]?key|secret|token)["']?\s*[:=]\s*)/gi;
 
@@ -24,7 +26,10 @@ export function redactSensitiveText(value: string): string {
     }
   }
   result += value.slice(cursor);
-  return result;
+  // Keys, tokens, private keys and passwords in addresses that aren't written as
+  // "name=value" ("use sk-… here"). Only shapes that are certain: tool output
+  // keeps long ids, hashes, long numbers and prose as they are.
+  return redactSecrets(result, { labels: false, entropy: false, cards: false });
 }
 
 function consumeSensitiveValue(text: string, start: number, key: string): number {
