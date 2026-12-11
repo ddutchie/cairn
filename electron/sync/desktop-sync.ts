@@ -19,7 +19,9 @@
 
 import type Database from "better-sqlite3";
 import { SyncEngine } from "../../shared/sync/engine";
-import { writeOplogFileAsync, readPeerOplogsAsync, removeWorkspaceFromFolder, clearRemovalMarker } from "../../shared/sync/transport";
+import { publishOplog, readPeerOplogs, removeWorkspaceFromStore, clearRemovalMarker } from "../../shared/sync/store-transport";
+import { FolderStore } from "../../shared/sync/folder-store";
+import type { SyncStore } from "../../shared/sync/store";
 import { inspectConflict, cleanConflictTitle } from "../../shared/sync/conflict";
 import { errMsg } from "../host-shared/errors";
 import { registerAttachments, syncAttachments, type AttachmentSyncResult } from "./attachments";
@@ -273,6 +275,23 @@ export function clearSyncFolder(db: Database.Database): void {
   db.prepare("DELETE FROM sync_state WHERE key = ?").run(FOLDER_KEY);
 }
 
+const folderStores = new Map<string, FolderStore>();
+
+/**
+ * Where this workspace syncs, as a SyncStore, or null when sync isn't set up.
+ * Today that is always the connected folder.
+ */
+export function getSyncStore(db: Database.Database): SyncStore | null {
+  const folder = getSyncFolder(db);
+  if (!folder) return null;
+  let store = folderStores.get(folder);
+  if (!store) {
+    store = new FolderStore(folder);
+    folderStores.set(folder, store);
+  }
+  return store;
+}
+
 /**
  * Disconnect AND take this workspace out of the shared folder: deletes this
  * desktop's oplog + attachment blobs for it and leaves a removal marker so
@@ -285,11 +304,11 @@ export function removeWorkspaceFromSyncFolder(db: Database.Database): Promise<{ 
 }
 
 async function removeWorkspaceFromSyncFolderLocked(db: Database.Database): Promise<{ removed: boolean }> {
-  const folder = getSyncFolder(db);
+  const store = getSyncStore(db);
   const workspaceId = getSourceWorkspaceId(db);
   let removed = false;
-  if (folder && workspaceId) {
-    await removeWorkspaceFromFolder(folder, getDesktopEngine(db).deviceId, workspaceId);
+  if (store && workspaceId) {
+    await removeWorkspaceFromStore(store, getDesktopEngine(db).deviceId, workspaceId);
     removed = true;
   }
   clearSyncFolder(db);
@@ -567,8 +586,8 @@ export function syncDesktop(db: Database.Database, projectNote?: NoteFileProject
 }
 
 async function syncDesktopLocked(db: Database.Database, projectNote?: NoteFileProjector): Promise<DesktopSyncResult> {
-  const folder = getSyncFolder(db);
-  if (!folder) {
+  const store = getSyncStore(db);
+  if (!store) {
     updateStatus(db, { connected: false, state: "disabled" });
     return { drained: 0, seeded: 0, peerOpsApplied: 0, peerOpsRead: 0, conflictCopies: 0, connected: false };
   }
@@ -597,16 +616,16 @@ async function syncDesktopLocked(db: Database.Database, projectNote?: NoteFilePr
     // We are publishing this workspace, so it is no longer "removed" (a previous
     // disconnect-and-remove, or a phone deleting it). Clearing the marker lets
     // phones resume and re-sync it. Best effort — a marker we can't delete is retried next tick.
-    if (workspaceId) await clearRemovalMarker(folder, workspaceId).catch(() => {});
-    // Publish our full oplog. Folder I/O is async so a slow/network-backed folder
-    // (iCloud/Dropbox) doesn't block the Electron main loop.
-    await writeOplogFileAsync(folder, engine.deviceId, engine.exportOplog(), workspaceId);
+    if (workspaceId) await clearRemovalMarker(store, workspaceId).catch(() => {});
+    // Publish our full oplog. Store I/O is async so a slow or remote store
+    // (iCloud, Dropbox) doesn't block the Electron main loop.
+    await publishOplog(store, engine.deviceId, engine.exportOplog(), workspaceId);
     // Read + reconcile peers — only files for OUR workspace (source isolation).
-    const peerEntries = await readPeerOplogsAsync(folder, engine.deviceId, workspaceId);
+    const peerEntries = await readPeerOplogs(store, engine.deviceId, workspaceId);
     const { conflictCopies, applied } = engine.applyRemote(peerEntries);
     // Re-publish if reconcile forwarded peer ops / minted conflict copies.
     if (peerEntries.length > 0) {
-      await writeOplogFileAsync(folder, engine.deviceId, engine.exportOplog(), workspaceId);
+      await publishOplog(store, engine.deviceId, engine.exportOplog(), workspaceId);
     }
 
     // Project inbound note changes onto disk (.md dual-write parity). Conflict
@@ -636,13 +655,13 @@ async function syncDesktopLocked(db: Database.Database, projectNote?: NoteFilePr
       }
     }
 
-    // Move image bytes through <syncFolder>/blobs-<workspaceId>/ (after the oplog
+    // Move image bytes through the store's blobs-<workspaceId>/ (after the oplog
     // so manifest rows applied this tick are fetched immediately).
     // A brand-new device had no workspace when the tick began (workspaceId ""),
     // but applyRemote may have just created it — resolve again so images follow.
     const attWorkspaceId = workspaceId || getSourceWorkspaceId(db);
     const attachments: AttachmentSyncResult = workspacePath
-      ? await syncAttachments(db, folder, workspacePath, attWorkspaceId)
+      ? await syncAttachments(db, store, workspacePath, attWorkspaceId)
       : { registered: 0, published: 0, fetched: 0, pending: 0, collisions: 0 };
     attachments.registered = registered;
 

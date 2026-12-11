@@ -9,7 +9,7 @@
  *      scan walks every note (this IS the backfill for pre-existing images);
  *      later scans only look at notes edited since the previous scan.
  *   2. publishBlobs / fetchBlobs — copy bytes between the workspace attachment
- *      folder and `<syncFolder>/blobs-<workspaceId>/<sha256>.<ext>`. Content
+ *      folder and the sync store's `blobs-<workspaceId>/<sha256>.<ext>`. Content
  *      addressed + write-once, so no two devices ever write the same file with
  *      different bytes, and iCloud/Dropbox never has to merge anything.
  *
@@ -26,7 +26,6 @@ import {
   MAX_ATTACHMENT_BYTES,
   attachmentId,
   blobFileName,
-  blobsDirName,
   collisionName,
   extOf,
   extractEmbedNames,
@@ -34,6 +33,8 @@ import {
   isSyncableAttachmentName,
 } from "../../shared/sync/attachments";
 import { findAttachmentFile, resolveAttachmentDir } from "../host-shared/attachment-dir";
+import type { SyncStore } from "../../shared/sync/store";
+import { getBlob, listBlobNames, putBlob } from "../../shared/sync/store-transport";
 
 const SCAN_KEY = "attachments_scan_at";
 /** local path → "size:mtime:hash" of files already verified equal to their manifest row. */
@@ -70,12 +71,10 @@ function setState(db: Database.Database, key: string, value: string): void {
 }
 
 /**
- * Write bytes to `target` without ever exposing a half-written file to a cloud
- * provider. The temp file lives in the TARGET's directory so the rename is
- * atomic on every volume (a temp dir on another volume would force a direct
- * write, which iCloud/Dropbox can upload mid-write — and blobs are write-once,
- * so a partial upload would stay stuck). Leading dot + `.tmp` keeps it out of
- * the way of readers, which only look for `<sha256>.<ext>` names.
+ * Write bytes to `target` without ever exposing a half-written file. The temp
+ * file lives in the TARGET's directory so the rename is atomic on every volume.
+ * Leading dot + `.tmp` keeps it out of the way of readers. (Writes into the
+ * sync store stage the same way: see FolderStore.)
  */
 async function writeFileStaged(target: string, buf: Buffer): Promise<void> {
   const dir = path.dirname(target);
@@ -162,16 +161,15 @@ function liveManifest(db: Database.Database, workspaceId: string): ManifestRow[]
   );
 }
 
-/** Copy local attachments that the sync folder doesn't hold yet. */
+/** Copy local attachments that the sync store doesn't hold yet. */
 export async function publishBlobs(
   db: Database.Database,
-  syncFolder: string,
+  store: SyncStore,
   workspacePath: string,
   workspaceId: string,
 ): Promise<{ published: number; pending: number }> {
   if (!workspaceId) return { published: 0, pending: 0 };
-  const blobDir = path.join(syncFolder, blobsDirName(workspaceId));
-  const have = new Set<string>(await fs.promises.readdir(blobDir).catch(() => [] as string[]));
+  const have = await listBlobNames(store, workspaceId);
   let published = 0;
   let pending = 0;
   for (const row of liveManifest(db, workspaceId)) {
@@ -183,7 +181,7 @@ export async function publishBlobs(
     try {
       const buf = await fs.promises.readFile(local);
       if (sha256(buf) !== row.hash) continue; // file was edited after registration; a newer row covers it
-      await writeFileStaged(path.join(blobDir, blob), buf);
+      await putBlob(store, workspaceId, blob, buf);
       published++;
     } catch {
       pending++;
@@ -192,16 +190,15 @@ export async function publishBlobs(
   return { published, pending };
 }
 
-/** Copy blobs the sync folder holds into the workspace for manifest rows we lack bytes for. */
+/** Copy blobs the sync store holds into the workspace for manifest rows we lack bytes for. */
 export async function fetchBlobs(
   db: Database.Database,
-  syncFolder: string,
+  store: SyncStore,
   workspacePath: string,
   workspaceId: string,
 ): Promise<{ fetched: number; pending: number; collisions: number }> {
   if (!workspaceId) return { fetched: 0, pending: 0, collisions: 0 };
-  const blobDir = path.join(syncFolder, blobsDirName(workspaceId));
-  const have = new Set<string>(await fs.promises.readdir(blobDir).catch(() => [] as string[]));
+  const have = await listBlobNames(store, workspaceId);
   const destDir = resolveAttachmentDir(workspacePath);
   let fetched = 0;
   let pending = 0;
@@ -236,7 +233,9 @@ export async function fetchBlobs(
     if (!have.has(blob)) { pending++; continue; }
     if (fetched >= MAX_COPIES_PER_TICK) { pending++; continue; }
     try {
-      const buf = await fs.promises.readFile(path.join(blobDir, blob));
+      const bytes = await getBlob(store, workspaceId, blob);
+      if (!bytes) { pending++; continue; }
+      const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
       // A cloud provider can expose a file before it is fully downloaded: never install a short read.
       if (sha256(buf) !== row.hash) { pending++; continue; }
       await writeFileStaged(path.join(destDir, targetName), buf);
@@ -252,14 +251,14 @@ export async function fetchBlobs(
 /** Full attachment pass for one sync tick. Never throws. */
 export async function syncAttachments(
   db: Database.Database,
-  syncFolder: string,
+  store: SyncStore,
   workspacePath: string,
   workspaceId: string,
 ): Promise<AttachmentSyncResult> {
   const out: AttachmentSyncResult = { registered: 0, published: 0, fetched: 0, pending: 0, collisions: 0 };
   try {
-    const pub = await publishBlobs(db, syncFolder, workspacePath, workspaceId);
-    const fet = await fetchBlobs(db, syncFolder, workspacePath, workspaceId);
+    const pub = await publishBlobs(db, store, workspacePath, workspaceId);
+    const fet = await fetchBlobs(db, store, workspacePath, workspaceId);
     out.published = pub.published;
     out.fetched = fet.fetched;
     out.collisions = fet.collisions;
