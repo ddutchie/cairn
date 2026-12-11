@@ -3,8 +3,8 @@
  *
  * Everything is downloaded on first use into `<userData>/voice/`, never
  * bundled: Kokoro and its voices from Hugging Face, the pronunciation
- * dictionaries out of Misaki's wheel on PyPI (pinned and hash-checked), and
- * Moonshine through transformers.js's own cache.
+ * dictionaries out of Misaki's wheel on PyPI (both pinned and hash-checked),
+ * and Moonshine through transformers.js's own cache.
  */
 import { app } from "electron";
 import * as fs from "fs";
@@ -15,8 +15,9 @@ import {
   isKokoroFileSize,
   KOKORO_DOWNLOAD_MB,
   KOKORO_MODEL_FILE,
-  KOKORO_REPO,
+  KOKORO_SHA256,
   KOKORO_VOICES,
+  kokoroFileUrl,
   kokoroVoiceFile,
 } from "../../shared/voice/kokoro";
 import type { VoicePackId, VoicePackState, VoicePackStatus } from "../../shared/voice/types";
@@ -30,6 +31,8 @@ const MISAKI_WHEEL = {
 };
 
 export const MOONSHINE_MODEL = "onnx-community/moonshine-base-ONNX";
+/** The exact commit downloaded, so the model can't change under us. transformers.js checks nothing else. */
+export const MOONSHINE_REVISION = "b1e9b6aae3c3c7298f10c3798393fdf38e8fbbad";
 const MOONSHINE_APPROX_MB = 65;
 
 export function voiceDir(): string {
@@ -106,17 +109,16 @@ async function installSpeech(report: (p: number) => void, signal?: AbortSignal):
   for (const f of files) {
     const dest = path.join(k, f);
     if (!kokoroFileOk(f)) {
-      const url = `https://huggingface.co/${KOKORO_REPO}/resolve/main/${f}`;
-      await downloadFile(url, dest, {
+      await downloadFile(kokoroFileUrl(f), dest, {
         signal,
         onProgress: (loaded, size) => {
           const frac = size > 0 ? loaded / size : 0;
           report(((done + frac * weight(f)) / total) * 100);
         },
       });
-      if (!kokoroFileOk(f)) {
+      if (!kokoroFileOk(f) || computeFileSha256(dest) !== KOKORO_SHA256[f]) {
         fs.rmSync(dest, { force: true });
-        throw new Error(`The natural voice download for ${f} came back the wrong size. Try again.`);
+        throw new Error(`The natural voice download for ${f} didn't match its checksum. Try again.`);
       }
     }
     done += weight(f);

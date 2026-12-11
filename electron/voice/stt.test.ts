@@ -9,7 +9,7 @@ vi.mock("@huggingface/transformers", () => ({
     return Object.assign(asr, { dispose });
   }),
 }));
-vi.mock("./assets", () => ({ isPackReady: () => true, MOONSHINE_MODEL: "m", sttCacheDir: () => "/tmp/stt" }));
+vi.mock("./assets", () => ({ isPackReady: () => true, MOONSHINE_MODEL: "m", MOONSHINE_REVISION: "r", sttCacheDir: () => "/tmp/stt" }));
 
 import { transcribe, unloadRecognizer } from "./stt";
 
