@@ -1327,6 +1327,22 @@ describe("reconcileInterruptedCodingSessions", () => {
     expect(q.allowedCodeRoots(db)).not.toContain("/wt");
   });
 
+  it("lists a worktree session even when 50 newer sessions would push it off the history", () => {
+    createCodingSession(db, { id: "old-wt", projectId: "proj1", taskTitle: "Old", cwd: "/wt", mode: "execute", spawnedAt: "2026-08-10T00:00:00.000Z" });
+    q.insertSessionWorktree(db, { sessionId: "old-wt", path: "/wt", branch: "cairn/old-1", baseBranch: "main", baseCommit: "abc", repoDir: "/repo" });
+    createCodingSession(db, { id: "old-plain", projectId: "proj1", taskTitle: "Plain", cwd: "/repo", mode: "execute", spawnedAt: "2026-08-10T00:00:00.000Z" });
+    updateCodingSession(db, "old-wt", { updatedAt: "2026-01-01T00:00:00.000Z" });
+    updateCodingSession(db, "old-plain", { updatedAt: "2026-01-01T00:00:00.000Z" });
+    for (let i = 0; i < 50; i++) {
+      createCodingSession(db, { id: `new-${i}`, projectId: "proj1", taskTitle: "New", cwd: "/repo", mode: "execute", spawnedAt: "2026-08-10T00:00:00.000Z" });
+    }
+
+    const ids = q.getCodingSessions(db, "proj1").map((r) => r.id);
+    expect(ids).toHaveLength(51);
+    expect(ids.at(-1)).toBe("old-wt");
+    expect(ids).not.toContain("old-plain");
+  });
+
   it("gives a fork in its parent's worktree folder that worktree, and finds everyone sharing it", () => {
     createCodingSession(db, { id: "parent", projectId: "proj1", taskTitle: "P", cwd: "/wt/app", mode: "execute", spawnedAt: "2026-08-10T00:00:00.000Z" });
     q.insertSessionWorktree(db, { sessionId: "parent", path: "/wt", branch: "cairn/p-1", baseBranch: "main", baseCommit: "abc", repoDir: "/repo" });
