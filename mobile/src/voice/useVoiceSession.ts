@@ -43,6 +43,7 @@ import { activityProps, type ActivityPause, type VoiceActivityProps } from "./ac
 import { confirmCallId, spokenAskFor } from "./asks";
 import { UtteranceTracker } from "./endpoint";
 import { isNaturalVoiceInstalled, synthesizeNatural, unloadNaturalVoice } from "./natural-voice";
+import { RecognizerRetry } from "./recognizer-retry";
 import { getNaturalVoice } from "./voice-settings";
 
 /** What the chat screen does for the voice session. */
@@ -122,6 +123,8 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
   /** A start is on its way (it awaits the on-device check first). */
   const starting = useRef(false);
   const restartTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retry = useRef(new RecognizerRetry());
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** Bumped by stop-playback; pieces from before it don't count as finished sentences. */
   const playGen = useRef(0);
   const playChain = useRef<Promise<unknown>>(Promise.resolve());
@@ -285,6 +288,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
           dropHearing();
           return;
         }
+        retry.current.reset();
         const transcript = ev.results[0]?.transcript ?? "";
         const signals = tracker.current.result(transcript, ev.isFinal, Date.now(), {
           speaking: machine.current.phase === "speaking",
@@ -304,15 +308,28 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
       native.addListener("end", () => {
         recognizing.current = false;
         // The recognizer ends after each utterance (we abort it) and on its own after long silences.
-        if (active.current && !pausedRef.current) void startRecognizer();
+        if (!active.current || pausedRef.current) return;
+        const wait = retry.current.delay();
+        if (wait === null) {
+          setError("Speech recognition isn't working right now. End voice and try again.");
+        } else if (wait === 0) {
+          void startRecognizer();
+        } else {
+          if (retryTimer.current) clearTimeout(retryTimer.current);
+          retryTimer.current = setTimeout(() => {
+            retryTimer.current = null;
+            void startRecognizer();
+          }, wait);
+        }
       }),
       native.addListener("error", (ev) => {
         if (!active.current) return;
+        retry.current.error(ev.error);
         if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
           notifyDenied();
           setError("Allow microphone and speech recognition to talk to Cairn.");
         }
-        // Everything else ("no-speech", "aborted", an interruption) is followed by "end", which restarts it.
+        // Every error is followed by "end", which restarts it unless it keeps failing.
       }),
     ];
     return () => subs.forEach((s) => s.remove());
@@ -386,6 +403,8 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     restarting.current = false;
     if (restartTimer.current) clearTimeout(restartTimer.current);
     restartTimer.current = null;
+    if (retryTimer.current) clearTimeout(retryTimer.current);
+    retryTimer.current = null;
     tracker.current.reset();
     dispatchRef.current({ type: "stop" });
     playGen.current += 1;
@@ -465,6 +484,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     setMuted(false);
     setPaused(null);
     tracker.current = new UtteranceTracker();
+    retry.current.reset();
     dispatchRef.current({ type: "start", mode: "hands-free", turnRunning: turnRunningRef.current });
     try {
       activity.current = voiceActivity.start(
