@@ -108,7 +108,7 @@ export function instantiate_template(db: Database.Database, snap: Snapshot, work
   const title = (typeof args.title === "string" && args.title.trim())
     ? args.title.trim()
     : defaultTitleFromTemplate(baseName, { now });
-  const content = instantiateTemplate((template.content as string) ?? "", { title, now });
+  const content = typeof args.content === "string" ? args.content : instantiateTemplate((template.content as string) ?? "", { title, now });
   const newFolder = normalizeFolderPath(folder);
   const noteId = newId();
 
