@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { calloutsToAlerts, adaptMathAndDetails, colorLiteralsToLinks, findColorLiterals, escapeSpoilers, inlineEmbedsToText, markDeadWikilinks, splitSegments } from "./native-markdown";
+import { calloutsToAlerts, adaptMathAndDetails, citationsToNumbers, colorLiteralsToLinks, findColorLiterals, escapeSpoilers, inlineEmbedsToText, markDeadWikilinks, noteLinkTarget, splitSegments } from "./native-markdown";
+import { noteCitation } from "@cairn/shared/notes/passages";
 
 describe("calloutsToAlerts", () => {
   it("maps Obsidian types to GitHub alerts and keeps the title", () => {
@@ -113,5 +114,21 @@ describe("adaptMathAndDetails", () => {
 
   it("flattens a collapsible section", () => {
     expect(adaptMathAndDetails("<details>\n<summary>More</summary>\nbody\n</details>")).toBe("\n**More**\nbody\n");
+  });
+});
+
+describe("citations", () => {
+  it("become numbered source links with a Sources list", () => {
+    const out = citationsToNumbers(`Twelve dollars ${noteCitation("n-42", "Plan", "Pricing (v2)")}.`);
+    expect(out).toBe("Twelve dollars [1](cairn://cite/n-42#Pricing%20%28v2%29).\n\n**Sources**\n\n1. [Plan › Pricing (v2)](cairn://note/n-42#Pricing%20%28v2%29)\n");
+  });
+
+  it("open the cited note at the cited heading", () => {
+    const find = (ref: string) => ({ "n-42": "n-42", Roadmap: "n-7" } as Record<string, string>)[ref] ?? null;
+    expect(noteLinkTarget("cairn://cite/n-42#Pricing%20%28v2%29", find)).toEqual({ id: "n-42", heading: "Pricing (v2)" });
+    expect(noteLinkTarget("cairn://note/n-42#Pricing%20%28v2%29", find)).toEqual({ id: "n-42", heading: "Pricing (v2)" });
+    expect(noteLinkTarget("cairn://note/Roadmap", find)).toEqual({ id: "n-7" });
+    expect(noteLinkTarget("cairn://note/Gone", find)).toBeNull();
+    expect(noteLinkTarget("https://example.com", find)).toBeNull();
   });
 });
