@@ -345,12 +345,12 @@ app.whenReady().then(async () => {
     // Point the asset:// handler at the new workspace (no re-registration needed)
     setAssetWorkspacePath(newWorkspacePath);
 
-    // Sync status is held per process, not per database: recompute it for the
-    // workspace now open, or a workspace without sync shows the last one's state.
-    // (refreshSyncStatus is bound below with the sync wiring; reinitialise only
+    // Sync status is held per process, not per database: start it over for the
+    // workspace now open, or it shows the last one's state and last sync time.
+    // (resetSyncStatus is bound below with the sync wiring; reinitialise only
     // runs from IPC, after that.)
     try {
-      refreshSyncStatus(newDb);
+      resetSyncStatus(newDb);
     } catch (err) {
       console.error("[sync] status refresh after workspace swap:", err);
     }
@@ -524,6 +524,7 @@ app.whenReady().then(async () => {
   const getSyncFolder: (db: unknown) => string | null = desktopSync.getSyncFolder;
   const setSyncStatusListener: (fn: ((s: SyncStatus) => void) | null) => void = desktopSync.setSyncStatusListener;
   const refreshSyncStatus: (db: unknown) => void = desktopSync.refreshSyncStatus;
+  const resetSyncStatus: (db: unknown) => void = desktopSync.resetSyncStatus;
 
   // Push every sync-status transition (idle/syncing/offline + pending/conflict
   // counts) to the renderer so the title-bar indicator stays live.

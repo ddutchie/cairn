@@ -113,6 +113,17 @@ export function refreshSyncStatus(db: Database.Database): void {
   });
 }
 
+/**
+ * Start the status over for a database that was just opened (workspace switch
+ * or join). The status lives in this process, not in the database, so without
+ * a reset the newly opened workspace would show the previous one's last sync
+ * time and syncing/offline state.
+ */
+export function resetSyncStatus(db: Database.Database): void {
+  const connected = !!getSyncFolder(db);
+  updateStatus(db, { connected, state: connected ? "idle" : "disabled", lastSyncAt: null });
+}
+
 /** Count of local writes staged but not yet drained into the oplog. */
 export function pendingCount(db: Database.Database): number {
   const row = db.prepare("SELECT COUNT(*) c FROM sync_pending").get() as { c: number } | undefined;

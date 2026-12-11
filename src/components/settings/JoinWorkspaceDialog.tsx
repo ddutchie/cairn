@@ -32,8 +32,8 @@ export function JoinWorkspaceDialog({ open, onClose, returnFocusRef }: Props) {
   const [joined, setJoined] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Bumped for every folder lookup, a new folder pick and each close, so only
-  // the newest lookup in the open dialog may change what it shows.
+  // Bumped for every folder lookup and each close, so only the newest lookup
+  // in the open dialog may change what it shows.
   const scanRef = useRef(0);
 
   const look = useCallback(async (inFolder: string) => {
@@ -61,7 +61,7 @@ export function JoinWorkspaceDialog({ open, onClose, returnFocusRef }: Props) {
     let cancelled = false;
     syncClient.getFolder()
       .then((f) => {
-        // Skip it if the user has picked a folder meanwhile.
+        // Skip it if the user has picked a folder (started a lookup) meanwhile.
         if (!cancelled && f && scanRef.current === scan) void look(f);
       })
       .catch(() => { /* not connected: the user picks a folder */ });
@@ -76,7 +76,8 @@ export function JoinWorkspaceDialog({ open, onClose, returnFocusRef }: Props) {
   }
 
   async function pickFolder() {
-    scanRef.current++;
+    // A lookup still running carries on if the picker is cancelled; picking a
+    // folder starts a new lookup, which supersedes it.
     try {
       const chosen = await syncClient.pickFolder();
       if (chosen) await look(chosen);

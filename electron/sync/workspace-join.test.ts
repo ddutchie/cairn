@@ -12,7 +12,7 @@ import os from "os";
 import path from "path";
 import { applySchema } from "../db/schema";
 import * as q from "../db/queries";
-import { getSourceWorkspaceId, getSyncFolder, resetDesktopEngine, setSourceWorkspaceId, setSyncFolder, syncDesktop } from "./desktop-sync";
+import { getSourceWorkspaceId, getSyncFolder, getSyncStatus, resetDesktopEngine, resetSyncStatus, setSourceWorkspaceId, setSyncFolder, syncDesktop } from "./desktop-sync";
 import { joinSyncedWorkspace, joinTargetProblem, listJoinableWorkspaces, type JoinDeps } from "./workspace-join";
 
 function freshDb(): Database.Database {
@@ -231,6 +231,36 @@ describe("join edge cases", () => {
     expect(state.path).toBe(target);
     expect(state.db.open).toBe(true);
     expect(fs.existsSync(path.join(target, "cairn.db"))).toBe(true);
+  });
+});
+
+describe("sync status after a workspace swap", () => {
+  let root: string;
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "cairn-status-"));
+  });
+  afterEach(() => {
+    resetDesktopEngine();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("drops the previous workspace's last sync time and state", async () => {
+    const syncFolder = path.join(root, "sync");
+    fs.mkdirSync(syncFolder);
+    const synced = freshDb();
+    q.createWorkspace(synced, { id: "ws-a", name: "A" });
+    setSyncFolder(synced, syncFolder);
+    await syncDesktop(synced);
+    expect(getSyncStatus().lastSyncAt).not.toBeNull();
+
+    const unsynced = freshDb();
+    resetSyncStatus(unsynced);
+    expect(getSyncStatus()).toMatchObject({ connected: false, state: "disabled", lastSyncAt: null });
+
+    const otherSynced = freshDb();
+    setSyncFolder(otherSynced, syncFolder);
+    resetSyncStatus(otherSynced);
+    expect(getSyncStatus()).toMatchObject({ connected: true, state: "idle", lastSyncAt: null });
   });
 });
 
