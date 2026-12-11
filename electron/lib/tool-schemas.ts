@@ -62,7 +62,7 @@ export const TOOL_SCHEMAS = {
   },
 
   search_notes: {
-    description: "Find notes. mode 'keyword' (default) matches words in title/body; 'semantic' finds related meaning via local embeddings. Empty query lists notes, newest first. type 'template' lists note templates.",
+    description: "Find notes. mode 'keyword' (default) matches words in title/body; 'semantic' finds related meaning via local embeddings. Each hit has the matching `passage` and a `cite` link (by note id) to put after a claim drawn from it; get_item reads the whole note. Empty query lists notes, newest first. type 'template' lists note templates.",
     schema: z.object({
       query:        sStr,
       mode:         z.enum(["keyword", "semantic"]).optional(),

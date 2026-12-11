@@ -13,6 +13,8 @@ import {
 } from "../../db/graph-queries";
 import { insertNotification } from "../db";
 import { errMsg } from "../../host-shared/errors";
+import { citedPassage } from "../../../shared/notes/passages";
+import type { AdjacentNote } from "../../../shared/types/embeddings";
 
 /**
  * Compact a `GraphNode` for the MCP return surface.
@@ -318,7 +320,26 @@ export async function search_notes_semantic(db: Database.Database, args: Record<
   return runSemanticSearch(db, args, {
     toolName: "search_notes_semantic",
     notifyTitle: "Semantic search",
-    search: (workspaceId, query, k, model, embed) => searchAdjacent(db, workspaceId, query, k, [], model, embed),
+    search: async (workspaceId, query, k, model, embed) =>
+      withPassages(db, query, await searchAdjacent(db, workspaceId, query, k, [], model, embed)),
+  });
+}
+
+/**
+ * Add each hit's matching passage (the section the index ranked best) and a
+ * citation keyed by note id, so a reply can quote and link the source without
+ * reading every note in full.
+ */
+export function withPassages(db: Database.Database, query: string, hits: AdjacentNote[]): Array<AdjacentNote & { passage?: string; heading?: string; cite?: string }> {
+  if (hits.length === 0) return hits;
+  const ids = hits.map((h) => h.noteId);
+  const rows = db.prepare(`SELECT id, title, coalesce(content, '') AS content FROM notes WHERE id IN (${ids.map(() => "?").join(",")})`)
+    .all(...ids) as { id: string; title: string; content: string }[];
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  return hits.map((h) => {
+    const note = byId.get(h.noteId);
+    const cited = note ? citedPassage(note.id, note.title, note.content, { query, sectionTitle: h.sectionTitle }) : null;
+    return cited ? { ...h, ...cited } : h;
   });
 }
 

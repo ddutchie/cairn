@@ -52,11 +52,32 @@ describe("searchNotesSql", () => {
     expect(ids(searchNotesSql(db, { query: "plan", limit: 50 }))).not.toContain("gone");
   });
 
-  it("returns the documented shape with a plain-text snippet", () => {
+  it("lists notes with a plain-text snippet when there is no query", () => {
     createNote(db, { id: "n", projectId: "p", workspaceId: "ws", title: "Spec", content: "# Heading\n\n**Bold** text" });
-    expect(searchNotesSql(db, { query: "spec" })).toEqual([
+    expect(searchNotesSql(db, { query: "" })).toEqual([
       { id: "n", title: "Spec", snippet: expect.not.stringContaining("**"), projectId: "p", folder: "", updatedAt: expect.any(String) },
     ]);
+  });
+
+  it("returns the matching passage and an id-keyed citation for a search", () => {
+    createNote(db, {
+      id: "n", projectId: "p", workspaceId: "ws", title: "Spec",
+      content: "Opening words.\n\n## Pricing\nTwelve dollars a month.\n\n## Hiring\nTwo engineers.",
+    });
+    expect(searchNotesSql(db, { query: "engineers" })).toEqual([
+      {
+        id: "n", title: "Spec",
+        passage: "Two engineers.", heading: "Hiring", cite: "[Spec › Hiring](cairn://note/n#Hiring)",
+        projectId: "p", folder: "", updatedAt: expect.any(String),
+      },
+    ]);
+  });
+
+  it("finds the passage past the first 600 characters", () => {
+    createNote(db, { id: "long", projectId: "p", workspaceId: "ws", title: "Log", content: `${"filler ".repeat(200)}\n\n## Late\nthe zebra decision` });
+    const [hit] = searchNotesSql(db, { query: "zebra" }) as Array<{ passage: string; heading: string }>;
+    expect(hit.heading).toBe("Late");
+    expect(hit.passage).toContain("zebra");
   });
 });
 
