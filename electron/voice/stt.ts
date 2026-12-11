@@ -51,10 +51,12 @@ export function loadRecognizer(onProgress?: (pct: number) => void, allowDownload
 }
 
 let queue: Promise<unknown> = Promise.resolve();
+let closing = false;
 
 /** Transcribe 16 kHz mono audio. Empty audio gives empty text. */
 export function transcribe(pcm: Float32Array): Promise<string> {
   if (pcm.length < 1600) return Promise.resolve("");
+  if (closing) return Promise.reject(new Error("Listening is being removed."));
   if (!isPackReady("listening")) return Promise.reject(new Error("Listening isn't downloaded yet. Get it in Settings, Voice."));
   const job = queue.then(async () => {
     const asr = await loadRecognizer();
@@ -68,13 +70,19 @@ export function transcribe(pcm: Float32Array): Promise<string> {
 
 /** Drop the loaded model and free its memory, before its files are removed. */
 export async function unloadRecognizer(): Promise<void> {
-  const current = loading;
-  loading = null;
-  if (!current) return;
-  await queue;
+  // No new work starts while the model is being closed for removal.
+  closing = true;
   try {
-    await (await current).dispose?.();
-  } catch {
-    /* never loaded, or already disposed */
+    await queue;
+    const current = loading;
+    loading = null;
+    if (!current) return;
+    try {
+      await (await current).dispose?.();
+    } catch {
+      /* never loaded, or already closed */
+    }
+  } finally {
+    closing = false;
   }
 }

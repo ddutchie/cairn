@@ -51,7 +51,7 @@ export function createTraceAdapter(parentId: string, childId: string) {
         const a = event.ask;
         projections.push(makeSessionProjection(parentId, "approval", {
           sessionId: parentId, status: "required", callId: a.callId, nonce: a.nonce, name: a.tool, label: `Subagent: ${a.title}`, preview: a.preview,
-          reason: a.reason, risk: a.risk, grants: a.grants, expiresAt: a.expiresAt,
+          reason: a.reason, risk: a.risk, grants: a.grants, expiresAt: a.expiresAt, by: a.source, ...(a.escalation ? { escalation: true } : {}),
         }));
         break;
       }

@@ -5,7 +5,7 @@ import * as path from "path";
 import { PassThrough } from "stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-type Reply = { status: number; headers?: Record<string, string>; body?: Buffer; endEarly?: boolean; stall?: boolean };
+type Reply = { status: number; headers?: Record<string, string>; body?: Buffer; stall?: boolean; timeoutLater?: boolean };
 const replies: Reply[] = [];
 const requested: string[] = [];
 
@@ -13,12 +13,12 @@ vi.mock("https", () => ({
   get: (url: string, onResponse: (res: unknown) => void) => {
     requested.push(url);
     const req = new EventEmitter() as EventEmitter & {
-      setTimeout: (ms: number, cb: () => void) => void;
+      setTimeout: (ms: number, cb?: () => void) => void;
       destroy: (err?: Error) => void;
     };
     let timeoutCb: (() => void) | null = null;
-    req.setTimeout = (_ms, cb) => {
-      timeoutCb = cb;
+    req.setTimeout = (ms, cb) => {
+      timeoutCb = ms > 0 ? (cb ?? null) : null;
     };
     req.destroy = (err?: Error) => {
       setImmediate(() => req.emit("error", err ?? new Error("destroyed")));
@@ -34,6 +34,8 @@ vi.mock("https", () => ({
       res.statusCode = reply.status;
       res.headers = reply.headers ?? {};
       onResponse(res);
+      // The redirect hop's idle timer firing after it has handed over.
+      if (reply.timeoutLater) setImmediate(() => timeoutCb?.());
       if (reply.body) res.write(reply.body);
       res.end();
     });
@@ -96,5 +98,13 @@ describe("downloadFile", () => {
     await expect(downloadFile("https://example.com/f", path.join(dir, "f.bin"), { idleTimeoutMs: 10 })).rejects.toThrow(
       /stalled/,
     );
+  });
+
+  it("a redirect hop's timeout doesn't touch the download it handed over to", async () => {
+    replies.push({ status: 302, headers: { location: "https://cdn.example.com/f" }, timeoutLater: true });
+    replies.push({ status: 200, headers: { "content-length": "5" }, body: Buffer.from("hello") });
+    const dest = path.join(dir, "f.bin");
+    await downloadFile("https://example.com/f", dest);
+    expect(fs.readFileSync(dest, "utf8")).toBe("hello");
   });
 });

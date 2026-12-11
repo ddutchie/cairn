@@ -41,7 +41,10 @@ export function downloadFile(url: string, dest: string, opts: DownloadOptions = 
     }
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     const partial = `${dest}.part`;
+    /** Set once this hop hands over to a redirect; the next hop owns the file and the timeout. */
+    let handedOff = false;
     const cleanup = () => {
+      if (handedOff) return;
       try {
         fs.rmSync(partial, { force: true });
       } catch {
@@ -52,7 +55,11 @@ export function downloadFile(url: string, dest: string, opts: DownloadOptions = 
     const req = https.get(url, (res) => {
       const status = res.statusCode ?? 0;
       if (status >= 300 && status < 400 && res.headers.location) {
-        res.resume();
+        // This hop is done: its timeout, errors and cleanup must not touch the next one.
+        handedOff = true;
+        req.setTimeout(0);
+        signal?.removeEventListener("abort", onAbort);
+        res.destroy();
         if (maxRedirects <= 0) {
           reject(new Error(`Too many redirects for ${url}`));
           return;
@@ -122,6 +129,7 @@ export function downloadFile(url: string, dest: string, opts: DownloadOptions = 
     };
     signal?.addEventListener("abort", onAbort, { once: true });
     req.on("error", (err) => {
+      if (handedOff) return;
       signal?.removeEventListener("abort", onAbort);
       cleanup();
       reject(err);

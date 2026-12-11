@@ -42,6 +42,8 @@ export class SentencePlayer {
   /** Stop at once and drop everything queued. */
   stop(): void {
     this.generation += 1;
+    // Each new start may try the natural voice again (it may have been downloaded since).
+    this.kokoroFailed = false;
     const dropped = [...(this.current ? [this.current.item] : []), ...this.queue];
     this.queue = [];
     try {
@@ -126,7 +128,14 @@ export class SentencePlayer {
         resolve();
         return;
       }
-      void ctx.resume().then(() => source.start());
+      void ctx.resume().then(() => {
+        // Stopped while the audio device was waking up: don't start a cancelled sentence.
+        if (gen !== this.generation) {
+          resolve();
+          return;
+        }
+        source.start();
+      });
     });
   }
 

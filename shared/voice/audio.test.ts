@@ -65,3 +65,50 @@ describe("Kokoro file sizes", () => {
     expect(isKokoroFileSize(KOKORO_MODEL_FILE, 92_361_116)).toBe(true);
   });
 });
+
+describe("energy VAD with steady background sound", () => {
+  const rate = 16000;
+  const frame = (amp: number) => tone(20, rate, amp);
+
+  it("learns a steady sound as background instead of hearing it forever", () => {
+    const vad = new EnergyVad({ sampleRate: rate });
+    const events: string[] = [];
+    // 10 s of a steady hum loud enough to pass the starting threshold.
+    for (let i = 0; i < 500; i += 1) {
+      const e = vad.process(frame(0.02));
+      if (e) events.push(e);
+    }
+    expect(events).toEqual(["speech-start", "speech-end"]);
+    expect(vad.isSpeaking).toBe(false);
+    // Speech well above the hum still counts afterwards.
+    const after: string[] = [];
+    for (let i = 0; i < 25; i += 1) {
+      const e = vad.process(frame(0.3));
+      if (e) after.push(e);
+    }
+    expect(after).toEqual(["speech-start"]);
+  });
+
+  it("keeps listening through ordinary speech with gaps between words", () => {
+    const vad = new EnergyVad({ sampleRate: rate });
+    for (let i = 0; i < 25; i += 1) vad.process(frame(0.001));
+    const events: string[] = [];
+    // 8 s of words (300 ms loud) with short gaps (80 ms quiet).
+    for (let i = 0; i < 400; i += 1) {
+      const e = vad.process(frame(i % 19 < 15 ? 0.3 : 0.001));
+      if (e) events.push(e);
+    }
+    expect(events).toEqual(["speech-start"]);
+  });
+
+  it("ends a very long utterance at the cap", () => {
+    const vad = new EnergyVad({ sampleRate: rate, maxSpeechMs: 2000 });
+    for (let i = 0; i < 25; i += 1) vad.process(frame(0.001));
+    const events: string[] = [];
+    for (let i = 0; i < 200; i += 1) {
+      const e = vad.process(frame(i % 19 < 15 ? 0.3 : 0.001));
+      if (e) events.push(e);
+    }
+    expect(events.slice(0, 2)).toEqual(["speech-start", "speech-end"]);
+  });
+});

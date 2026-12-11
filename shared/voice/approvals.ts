@@ -31,7 +31,9 @@ export type SpokenAnswer = "yes" | "no" | "unclear";
 /** True when a spoken yes may approve this ask. Everything else needs a click. */
 export function canApproveBySpeech(ask: VoiceAsk): boolean {
   if (ask.escalation) return false;
-  if (ask.source !== undefined && ask.source !== "mode") return false;
+  // Only an ask raised by the user's approval mode is routine. A missing source
+  // (e.g. a projection that lost it) is treated as not routine.
+  if (ask.source !== "mode") return false;
   if (ask.risk !== "WRITE_CAIRN") return false;
   if (confirmsByDefault(ask.tool, ask.args ?? {})) return false;
   return true;

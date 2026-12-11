@@ -108,13 +108,18 @@ function timeToWords(hours: string, minutes: string, suffix = ""): string {
   return `${h} ${underHundred(m)}${spokenSuffix}`;
 }
 
+/** A number with optional thousands commas and decimals; a comma after it stays punctuation. */
+const NUM = String.raw`(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?`;
+
 /**
  * Replace every number in `text` with words: money, percentages, times,
  * ordinals, years, decimals, ranges and plain integers (with thousands commas).
  */
 export function numbersToWords(text: string): string {
   return text
-    .replace(/([$£€])(\d[\d,]*(?:\.\d+)?)(\s?[kKmMbB]\b)?/g, (_m, symbol: string, amount: string, scale?: string) => {
+    // A minus sign before a number (not a range like 5-10, which has a digit before it).
+    .replace(/(^|[\s(\[=:,;])[-−](?=[$£€]?\d)/g, "$1minus ")
+    .replace(new RegExp(`([$£€])(${NUM})(\\s?[kKmMbB]\\b)?`, "g"), (_m, symbol: string, amount: string, scale?: string) => {
       const scaleWord = scale ? { k: " thousand", m: " million", b: " billion" }[scale.trim().toLowerCase()] ?? "" : "";
       if (scaleWord) {
         const unit = symbol === "£" ? "pounds" : symbol === "€" ? "euros" : "dollars";
@@ -124,12 +129,12 @@ export function numbersToWords(text: string): string {
       return moneyToWords(symbol, amount);
     })
     .replace(/\b(\d{1,2}):([0-5]\d)(?:\s?([ap]\.?m\.?))?(?![\d:])/gi, (_m, h: string, min: string, suffix?: string) => timeToWords(h, min, suffix))
-    .replace(/(\d[\d,]*(?:\.\d+)?)\s?%/g, (_m, n: string) => `${numberToken(n)} percent`)
+    .replace(new RegExp(`(${NUM})\\s?%`, "g"), (_m, n: string) => `${numberToken(n)} percent`)
     .replace(/\b(\d+)(st|nd|rd|th)\b/gi, (_m, n: string) => ordinalToWords(n))
     .replace(/\b(\d+)\s?(?:-|–|to)\s?(\d+)\b/g, (m, a: string, b: string) => (m.includes("to") ? m : `${numberToken(a)} to ${numberToken(b)}`))
     .replace(/\b(1[1-9]\d\d|20\d\d)s\b/g, (_m, y: string) => pluralYear(yearToWords(y)))
     .replace(/(?<![\d.])\b(1[1-9]\d\d|20\d\d)\b(?![\d,.]\d)/g, (_m, y: string) => yearToWords(y))
-    .replace(/\d[\d,]*(?:\.\d+)?|\.\d+/g, (n) => numberToken(n));
+    .replace(new RegExp(`${NUM}|\\.\\d+`, "g"), (n) => numberToken(n));
 }
 
 function pluralYear(words: string): string {

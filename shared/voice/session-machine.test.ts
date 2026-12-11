@@ -37,10 +37,14 @@ describe("voice session machine", () => {
       { type: "reply-sentence", text: "Here is a long answer." },
       { type: "speech-start" },
       { type: "reply-sentence", text: "More of it." },
+      { type: "speech-end" },
     ]);
     expect(effects.some((e) => e.type === "stop-playback")).toBe(true);
     expect(effects.some((e) => e.type === "abort-turn")).toBe(false);
     expect(effects.filter((e) => e.type === "speak")).toHaveLength(1);
+    // The reply arriving mid-sentence doesn't lose what the user was saying.
+    expect(effects).toContainEqual({ type: "end-recording", transcribe: true });
+    expect(state.phase).toBe("transcribing");
     expect(state.turnRunning).toBe(true);
   });
 
@@ -98,5 +102,63 @@ describe("voice session machine", () => {
       { type: "transcript", text: "Also add milk" },
     ]);
     expect(effects).toContainEqual({ type: "prompt", text: "Also add milk" });
+  });
+
+  const askedAndAnswering = (a: VoiceAsk): VoiceEvent[] => [
+    { type: "approval-asked", ask: a, prompt: "Should I save note Groceries?" },
+    { type: "sentence-done" },
+    { type: "speech-start" },
+    { type: "speech-end" },
+  ];
+
+  it("doesn't apply a late yes to a different approval", () => {
+    const other: VoiceAsk = { ...ask, callId: "c2", nonce: "n2" };
+    const { effects } = run([
+      { type: "start", mode: "hands-free" },
+      { type: "turn-start" },
+      ...askedAndAnswering(ask),
+      { type: "approval-resolved", callId: "c1" },
+      { type: "approval-asked", ask: other, prompt: "Should I save note Budget?" },
+      { type: "transcript", text: "yes" },
+    ]);
+    expect(effects.some((e) => e.type === "respond-approval")).toBe(false);
+    expect(effects.some((e) => e.type === "prompt")).toBe(false);
+  });
+
+  it("still applies a yes to the approval it answers", () => {
+    const { effects } = run([{ type: "start", mode: "hands-free" }, { type: "turn-start" }, ...askedAndAnswering(ask), { type: "transcript", text: "yes" }]);
+    expect(effects).toContainEqual({ type: "respond-approval", callId: "c1", nonce: "n1", approved: true });
+  });
+
+  it("stop during an approval declines it and cancels the turn", () => {
+    const { effects } = run([{ type: "start", mode: "hands-free" }, { type: "turn-start" }, ...askedAndAnswering(ask), { type: "transcript", text: "stop" }]);
+    expect(effects).toContainEqual({ type: "respond-approval", callId: "c1", nonce: "n1", approved: false });
+    expect(effects.some((e) => e.type === "abort-turn")).toBe(true);
+  });
+
+  it("a plain no declines without cancelling the turn", () => {
+    const { effects } = run([{ type: "start", mode: "hands-free" }, { type: "turn-start" }, ...askedAndAnswering(ask), { type: "transcript", text: "no" }]);
+    expect(effects).toContainEqual({ type: "respond-approval", callId: "c1", nonce: "n1", approved: false });
+    expect(effects.some((e) => e.type === "abort-turn")).toBe(false);
+  });
+
+  it("caps an oversized first sentence too", () => {
+    const { effects } = run([
+      { type: "start", mode: "hands-free" },
+      { type: "turn-start" },
+      { type: "reply-sentence", text: `${"word ".repeat(30)}end.` },
+    ]);
+    const spoken = effects.filter((e): e is Extract<VoiceEffect, { type: "speak" }> => e.type === "speak");
+    expect(spoken[0].text.length).toBeLessThanOrEqual(60);
+    expect(spoken.at(-1)?.text).toBe(REST_IN_THREAD);
+  });
+
+  it("says numbers in status lines and approval questions as words", () => {
+    const { effects } = run([
+      { type: "start", mode: "hands-free" },
+      { type: "turn-start" },
+      { type: "tool-status", text: "Opening Budget 2026." },
+    ]);
+    expect(effects).toContainEqual({ type: "speak", text: "Opening Budget twenty twenty six.", kind: "status" });
   });
 });

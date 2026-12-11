@@ -3,10 +3,13 @@
  * echo cancellation on, plus a recording buffer for the current utterance.
  */
 import { concatFloat32, resample } from "../../../shared/voice/pcm";
+import { MAX_UTTERANCE_SECONDS } from "../../../shared/voice/types";
 
 export const MIC_RATE = 16_000;
 /** 20 ms frames at 16 kHz. */
 const FRAME = 320;
+/** Frames in the longest utterance the recorder keeps. */
+const MAX_RECORDING_FRAMES = (MAX_UTTERANCE_SECONDS * MIC_RATE) / FRAME;
 
 export class MicCapture {
   private stream: MediaStream | null = null;
@@ -22,10 +25,12 @@ export class MicCapture {
   /**
    * @param onFrame each 20 ms frame at 16 kHz
    * @param onEnded the microphone went away (unplugged, or access revoked)
+   * @param onLimit the current recording reached the longest utterance kept
    */
   constructor(
     private readonly onFrame: (frame: Float32Array) => void,
     private readonly onEnded?: () => void,
+    private readonly onLimit?: () => void,
   ) {}
 
   get active(): boolean {
@@ -91,7 +96,12 @@ export class MicCapture {
     while (this.pending.length >= FRAME) {
       const frame = this.pending.slice(0, FRAME);
       this.pending = this.pending.slice(FRAME);
-      if (this.recording) this.recording.push(frame);
+      if (this.recording) {
+        if (this.recording.length < MAX_RECORDING_FRAMES) {
+          this.recording.push(frame);
+          if (this.recording.length === MAX_RECORDING_FRAMES) this.onLimit?.();
+        }
+      }
       this.preroll.push(frame);
       if (this.preroll.length > 15) this.preroll.shift();
       this.onFrame(frame);

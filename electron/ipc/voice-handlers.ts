@@ -7,7 +7,7 @@ import { registerContractHandle, broadcastIpcEvent } from "./registry";
 import { handle } from "./result-helpers";
 import { installPack, isInstalling, packStatus, removePack } from "../voice/assets";
 import { micAccess, requestMic, setKeepAwake } from "../voice/system";
-import type { VoicePackId } from "../../shared/voice/types";
+import { MAX_UTTERANCE_SECONDS, type VoicePackId } from "../../shared/voice/types";
 
 const PACKS: VoicePackId[] = ["speech", "listening"];
 
@@ -56,8 +56,9 @@ export function registerVoiceHandlers(): void {
   registerContractHandle("voice:transcribe", (_e, req) =>
     handle(async () => {
       if (!(req?.pcm instanceof Float32Array)) throw new Error("Audio must be 16 kHz float samples.");
-      // Two minutes at 16 kHz is plenty for one utterance.
-      const pcm = req.pcm.length > 16_000 * 120 ? req.pcm.subarray(0, 16_000 * 120) : req.pcm;
+      // The recorder stops at this length, so anything longer isn't from voice mode.
+      if (req.pcm.length > 16_000 * MAX_UTTERANCE_SECONDS) throw new Error("That recording is too long to write down.");
+      const pcm = req.pcm;
       const { transcribe } = await import("../voice/stt");
       return { text: await transcribe(pcm) };
     }),

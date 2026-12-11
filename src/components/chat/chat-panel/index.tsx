@@ -600,7 +600,8 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
     const { aiConfig: currentAi } = useCairnStore.getState();
     if (!isAIProviderReady(currentAi, currentAi.savedProviders)) {
       // A queued message goes back to the head of its queue instead of into the input.
-      if (fromQueue) enqueue({ id: id(), content, threadId: targetThreadId!, attachments, context: opts.context }, targetThreadId!, true);
+      // So does a spoken one, so it doesn't replace a draft that's being typed.
+      if (fromQueue || opts.keepInput) enqueue({ id: id(), content, threadId: targetThreadId!, attachments, context: opts.context }, targetThreadId!, true);
       else setInput(content);
       if (!background) setProviderDialogOpen(true);
       return;

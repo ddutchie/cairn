@@ -65,3 +65,22 @@ describe("status line throttle", () => {
     expect(t.offer("Reading a note", 5000)).toBe("Reading a note.");
   });
 });
+
+describe("review fixes for speakable text", () => {
+  it("keeps negatives and punctuation after numbers", async () => {
+    const { numbersToWords } = await import("./numbers");
+    expect(numbersToWords("The temperature is -5 degrees.")).toBe("The temperature is minus five degrees.");
+    expect(numbersToWords("There are 2, not 3.")).toBe("There are two, not three.");
+    expect(numbersToWords("5-10 days")).toBe("five to ten days");
+    expect(numbersToWords("1,234")).toBe("one thousand two hundred thirty four");
+  });
+
+  it("doesn't read indented code, display math or tables without outer pipes", async () => {
+    const { splitSpeakable } = await import("./sentences");
+    const { SPOKEN_CODE_NOTE, SPOKEN_TABLE_NOTE } = await import("./speakable");
+    expect(splitSpeakable("  ```js\nconst n = 1;\n  ```\nDone.\n").join(" ")).toBe(`${SPOKEN_CODE_NOTE} Done.`);
+    expect(splitSpeakable("$$\nx = 1\n$$\nDone.\n").join(" ")).toBe("Done.");
+    expect(splitSpeakable("Name | Value\n--- | ---\nalpha | 1\n\nDone.\n").join(" ")).toBe(`${SPOKEN_TABLE_NOTE} Done.`);
+    expect(splitSpeakable("Pick a or b | c.\nDone.\n").join(" ")).toContain("Done.");
+  });
+});

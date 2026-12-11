@@ -61,10 +61,13 @@ export function updateVoiceSettings(patch: Partial<VoiceSettings>): VoiceSetting
   return cached;
 }
 
-function subscribe(listener: () => void): () => void {
+/** Called whenever voice settings change. Returns an unsubscribe function. */
+export function onVoiceSettingsChange(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
+
+const subscribe = onVoiceSettingsChange;
 
 export function useVoiceSettings(): VoiceSettings {
   return useSyncExternalStore(subscribe, getVoiceSettings, () => DEFAULT_VOICE_SETTINGS);

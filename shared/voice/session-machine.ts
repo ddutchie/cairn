@@ -18,6 +18,7 @@
  */
 import { canApproveBySpeech, isStopCommand, parseSpokenAnswer, type VoiceAsk } from "./approvals";
 import { REST_IN_THREAD } from "./context";
+import { numbersToWords } from "./numbers";
 
 export type VoiceMode = "push-to-talk" | "hands-free";
 
@@ -50,6 +51,11 @@ export interface VoiceState {
   /** Set when the reply passed the spoken limit; the rest of it is skipped. */
   replyCapped: boolean;
   approval: PendingApproval | null;
+  /**
+   * The approval the user was answering when they started speaking (its
+   * callId), so a late transcript can't answer a different ask.
+   */
+  answering: string | null;
 }
 
 export type VoiceEvent =
@@ -82,7 +88,7 @@ export interface MachineOptions {
 }
 
 export function initialVoiceState(): VoiceState {
-  return { phase: "off", mode: "push-to-talk", turnRunning: false, speakingCount: 0, spokenChars: 0, replyCapped: false, approval: null };
+  return { phase: "off", mode: "push-to-talk", turnRunning: false, speakingCount: 0, spokenChars: 0, replyCapped: false, approval: null, answering: null };
 }
 
 interface Result {
@@ -92,6 +98,8 @@ interface Result {
 
 function idlePhase(s: VoiceState): VoicePhase {
   if (s.phase === "off") return "off";
+  // A recording or a transcription in flight ends only with its own event.
+  if (s.phase === "hearing" || s.phase === "transcribing") return s.phase;
   if (s.speakingCount > 0) return "speaking";
   if (s.turnRunning && !s.approval) return "thinking";
   return "listening";
@@ -104,6 +112,13 @@ function settle(state: VoiceState, effects: VoiceEffect[]): Result {
 function speak(state: VoiceState, effects: VoiceEffect[], text: string, kind: "reply" | "status" | "notice" | "approval"): VoiceState {
   effects.push({ type: "speak", text, kind });
   return { ...state, speakingCount: state.speakingCount + 1 };
+}
+
+/** The start of `text`, at most `max` characters, ending on a whole word. */
+function cutAtWord(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const space = text.lastIndexOf(" ", max);
+  return text.slice(0, space > 0 ? space : max).trim();
 }
 
 export function stepVoice(state: VoiceState, event: VoiceEvent, opts: MachineOptions = {}): Result {
@@ -138,7 +153,8 @@ export function stepVoice(state: VoiceState, event: VoiceEvent, opts: MachineOpt
         s = { ...s, speakingCount: 0, replyCapped: s.turnRunning };
       }
       effects.push({ type: "begin-recording" });
-      return { state: { ...s, phase: "hearing" }, effects };
+      const answering = s.approval?.asked ? s.approval.ask.callId : null;
+      return { state: { ...s, phase: "hearing", answering }, effects };
     }
 
     case "speech-end": {
@@ -149,12 +165,29 @@ export function stepVoice(state: VoiceState, event: VoiceEvent, opts: MachineOpt
 
     case "transcript": {
       const text = event.text.trim();
-      s = { ...s, phase: "listening" };
+      const answering = s.answering;
+      s = { ...s, phase: "listening", answering: null };
       if (!text) return settle(s, effects);
+      // The approval this speech answers, if it is still the one waiting.
+      const approval = answering && s.approval?.ask.callId === answering ? s.approval : null;
 
-      if (s.approval) {
-        const { ask } = s.approval;
-        if (isStopCommand(text) || parseSpokenAnswer(text) === "no") {
+      // "Stop" on its own always stops: the ask is declined and the turn is cancelled.
+      if (isStopCommand(text)) {
+        if (approval) {
+          effects.push({ type: "respond-approval", callId: approval.ask.callId, nonce: approval.ask.nonce, approved: false });
+          s = { ...s, approval: null };
+        }
+        if (s.turnRunning) effects.push({ type: "abort-turn" });
+        if (s.speakingCount > 0) effects.push({ type: "stop-playback" });
+        s = speak({ ...s, speakingCount: 0 }, effects, "Stopped.", "notice");
+        return settle(s, effects);
+      }
+
+      if (answering) {
+        // Answered on the card, or a different ask came up while this was being written down.
+        if (!approval) return settle(s, effects);
+        const { ask } = approval;
+        if (parseSpokenAnswer(text) === "no") {
           effects.push({ type: "respond-approval", callId: ask.callId, nonce: ask.nonce, approved: false });
           s = speak({ ...s, approval: null }, effects, "Okay, I won't.", "notice");
           return settle(s, effects);
@@ -171,13 +204,6 @@ export function stepVoice(state: VoiceState, event: VoiceEvent, opts: MachineOpt
         return settle(s, effects);
       }
 
-      if (isStopCommand(text)) {
-        if (s.turnRunning) effects.push({ type: "abort-turn" });
-        if (s.speakingCount > 0) effects.push({ type: "stop-playback" });
-        s = speak({ ...s, speakingCount: 0 }, effects, "Stopped.", "notice");
-        return settle(s, effects);
-      }
-
       effects.push({ type: "prompt", text });
       if (s.turnRunning) s = speak(s, effects, "Got it, I'll do that next.", "notice");
       return settle(s, effects);
@@ -188,7 +214,10 @@ export function stepVoice(state: VoiceState, event: VoiceEvent, opts: MachineOpt
 
     case "reply-sentence": {
       if (s.replyCapped) return settle(s, effects);
-      if (s.spokenChars + event.text.length > maxChars && s.spokenChars > 0) {
+      if (s.spokenChars + event.text.length > maxChars) {
+        // An oversized first piece is read up to the limit, at a word boundary.
+        const head = s.spokenChars === 0 ? cutAtWord(event.text, maxChars) : "";
+        if (head) s = speak({ ...s, spokenChars: head.length }, effects, head, "reply");
         s = speak({ ...s, replyCapped: true }, effects, REST_IN_THREAD, "notice");
         return settle(s, effects);
       }
@@ -199,12 +228,12 @@ export function stepVoice(state: VoiceState, event: VoiceEvent, opts: MachineOpt
     case "tool-status": {
       // Status lines fill silence only: never over a reply, an approval or the user.
       if (s.speakingCount > 0 || s.approval || s.phase === "hearing" || s.phase === "transcribing") return { state: s, effects };
-      s = speak(s, effects, event.text, "status");
+      s = speak(s, effects, numbersToWords(event.text), "status");
       return settle(s, effects);
     }
 
     case "approval-asked": {
-      s = speak({ ...s, approval: { ask: event.ask, asked: false } }, effects, event.prompt, "approval");
+      s = speak({ ...s, approval: { ask: event.ask, asked: false } }, effects, numbersToWords(event.prompt), "approval");
       return settle(s, effects);
     }
 

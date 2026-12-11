@@ -43,6 +43,23 @@ export function VoiceBar({ sessionId, onSend }: { sessionId: string | null; onSe
     stop();
   }, [sessionId, stop]);
 
+  // Switching between hands-free and hold-to-talk finishes what was being said.
+  const lastMode = useRef(settings.mode);
+  const { releaseTalk } = voice;
+  useEffect(() => {
+    if (lastMode.current === settings.mode) return;
+    lastMode.current = settings.mode;
+    releaseTalk();
+  }, [settings.mode, releaseTalk]);
+
+  // A key held on the talk button ends if focus or the window goes elsewhere.
+  useEffect(() => {
+    if (!on || !pushToTalk) return;
+    const onBlur = () => releaseTalk();
+    window.addEventListener("blur", onBlur);
+    return () => window.removeEventListener("blur", onBlur);
+  }, [on, pushToTalk, releaseTalk]);
+
   // Keep the computer awake exactly while voice is on (and the setting allows it).
   const awake = on && settings.keepAwake;
   useEffect(() => {
@@ -62,6 +79,7 @@ export function VoiceBar({ sessionId, onSend }: { sessionId: string | null; onSe
     },
     onPointerUp: () => voice.releaseTalk(),
     onPointerCancel: () => voice.releaseTalk(),
+    onBlur: () => voice.releaseTalk(),
     onKeyDown: (e: React.KeyboardEvent) => {
       if ((e.key === " " || e.key === "Enter") && !e.repeat) {
         e.preventDefault();

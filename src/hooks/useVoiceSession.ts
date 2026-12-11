@@ -65,7 +65,7 @@ export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): Vo
   const vadRef = useRef<EnergyVad | null>(null);
   const playerRef = useRef<SentencePlayer | null>(null);
   const dispatchRef = useRef<(e: VoiceEvent) => void>(() => {});
-  /** Bumped by every start and stop, so a start that finishes after a stop does nothing. */
+  /** Bumped by every start and stop, so work that finishes after a stop does nothing. */
   const generation = useRef(0);
 
   useEffect(() => {
@@ -82,11 +82,16 @@ export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): Vo
   }, []);
 
   const transcribe = useCallback(async (pcm: Float32Array | null) => {
+    // A result that comes back after Stop, a restart or a thread switch belongs to nobody.
+    const gen = generation.current;
+    const sid = sessionRef.current;
+    const stillCurrent = () => gen === generation.current && sid === sessionRef.current;
     const audio = pcm ? trimSilence(pcm, MIC_RATE) : new Float32Array(0);
     try {
       const text = audio.length > MIC_RATE / 4 ? await voiceClient.transcribe(audio) : "";
-      dispatchRef.current({ type: "transcript", text });
+      if (stillCurrent()) dispatchRef.current({ type: "transcript", text });
     } catch (e) {
+      if (!stillCurrent()) return;
       setError(errorMessage(e));
       dispatchRef.current({ type: "transcript", text: "" });
     }
@@ -240,6 +245,8 @@ export function useVoiceSession({ sessionId, send }: UseVoiceSessionOptions): Vo
           stop();
           setError("The microphone stopped. Check it's connected, then start voice again.");
         },
+        // The longest utterance kept: end it here and write down what was said.
+        () => dispatchRef.current({ type: "speech-end" }),
       );
       micRef.current?.stop();
       micRef.current = mic;

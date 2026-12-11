@@ -22,6 +22,18 @@ function isTableLine(line: string): boolean {
   return /^\s*\|.*\|\s*$/.test(line);
 }
 
+/** A GFM table's delimiter row ("--- | :---:"), with or without outer pipes. */
+export function isTableDelimiterRow(line: string): boolean {
+  return line.includes("|") && /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(line);
+}
+
+/** A fenced code line (```/~~~) or a display-math delimiter line ($$), indented or not. */
+export function blockDelimiter(line: string): "fence" | "math" | null {
+  if (/^\s*(```|~~~)/.test(line)) return "fence";
+  if (/^\s*\$\$/.test(line) && !/^\s*\$\$.*\S.*\$\$\s*$/.test(line)) return "math";
+  return null;
+}
+
 /** Remove inline markdown, keeping the words. */
 function stripInline(text: string): string {
   return text
@@ -55,8 +67,9 @@ export function speakableText(markdown: string): string {
   let inMath = false;
   let saidCode = false;
   let saidTable = false;
-  for (const raw of lines) {
-    const line = raw.trimEnd();
+  let inPipeTable = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trimEnd();
     if (/^\s*(```|~~~)/.test(line)) {
       if (!inFence && !saidCode) { out.push(SPOKEN_CODE_NOTE); saidCode = true; }
       inFence = !inFence;
@@ -66,7 +79,10 @@ export function speakableText(markdown: string): string {
     if (/^\s*\$\$.*\$\$\s*$/.test(line)) continue; // one-line math block
     if (/^\s*\$\$/.test(line)) { inMath = !inMath; continue; }
     if (inMath) continue;
-    if (isTableLine(line)) {
+    // A table without outer pipes: a header row, then a delimiter row, then rows with pipes.
+    if (!inPipeTable && line.includes("|") && isTableDelimiterRow(lines[i + 1] ?? "")) inPipeTable = true;
+    else if (inPipeTable && !line.includes("|")) inPipeTable = false;
+    if (inPipeTable || isTableLine(line)) {
       if (!saidTable) { out.push(SPOKEN_TABLE_NOTE); saidTable = true; }
       continue;
     }

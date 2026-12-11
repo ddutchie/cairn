@@ -71,8 +71,10 @@ function voiceData(tts: LoadedTts, id: string): Float32Array {
 
 /** Synthesis runs one at a time; ORT sessions aren't meant for parallel runs here. */
 let queue: Promise<unknown> = Promise.resolve();
+let closing = false;
 
 export function speak(req: VoiceSpeakRequest): Promise<VoiceSpeakResult> {
+  if (closing) return Promise.reject(new Error("The natural voice is being removed."));
   const job = queue.then(async () => {
     const tts = await loadTts();
     const voice = voiceData(tts, req.voice);
@@ -101,13 +103,19 @@ export function speak(req: VoiceSpeakRequest): Promise<VoiceSpeakResult> {
  * files are removed, since Windows won't delete a file that's still open.
  */
 export async function unloadTts(): Promise<void> {
-  const current = loading;
-  loading = null;
-  if (!current) return;
-  await queue;
+  // No new work starts while the model is being closed for removal.
+  closing = true;
   try {
-    await (await current).session.release();
-  } catch {
-    /* never loaded, or already released */
+    await queue;
+    const current = loading;
+    loading = null;
+    if (!current) return;
+    try {
+      await (await current).session.release();
+    } catch {
+      /* never loaded, or already closed */
+    }
+  } finally {
+    closing = false;
   }
 }

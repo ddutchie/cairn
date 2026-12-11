@@ -5,9 +5,10 @@
 import { useSyncExternalStore } from "react";
 import { splitSpeakable } from "../../../shared/voice/sentences";
 import { SentencePlayer } from "./player";
-import { getVoiceSettings } from "./settings";
+import { getVoiceSettings, onVoiceSettingsChange } from "./settings";
 
 let player: SentencePlayer | null = null;
+let watchingSettings = false;
 let readingKey: string | null = null;
 const listeners = new Set<() => void>();
 
@@ -27,6 +28,13 @@ export function readAloud(key: string, markdown: string): void {
   const sentences = splitSpeakable(markdown);
   if (!sentences.length) return;
   player ??= new SentencePlayer(getVoiceSettings);
+  if (!watchingSettings) {
+    watchingSettings = true;
+    // Turning voice mode off stops reading too (its Stop button disappears with it).
+    onVoiceSettingsChange(() => {
+      if (!getVoiceSettings().enabled && readingKey !== null) stopReadingAloud();
+    });
+  }
   setReading(key);
   let left = sentences.length;
   for (const text of sentences) {

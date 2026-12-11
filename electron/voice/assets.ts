@@ -137,7 +137,15 @@ async function installSpeech(report: (p: number) => void, signal?: AbortSignal):
         const data = readZipEntry(buf, entry);
         if (!data) throw new Error(`The dictionary package is missing ${entry}.`);
         JSON.parse(data.toString("utf8"));
-        fs.writeFileSync(path.join(d, out), data);
+        // Write beside, then rename: a failed write never leaves a half file that looks installed.
+        const target = path.join(d, out);
+        const temp = `${target}.part`;
+        try {
+          fs.writeFileSync(temp, data);
+          fs.renameSync(temp, target);
+        } finally {
+          fs.rmSync(temp, { force: true });
+        }
       }
     } finally {
       fs.rmSync(wheel, { force: true });

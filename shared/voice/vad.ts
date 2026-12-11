@@ -20,6 +20,14 @@ export interface VadOptions {
   marginDb?: number;
   /** Never treat anything quieter than this as speech (default -50 dBFS). */
   floorDb?: number;
+  /**
+   * Speech always has quieter gaps between words. Sound that stays above the
+   * threshold this long without one is background (a fan, music), so it is
+   * learned as the new noise floor and the utterance ends (default 3000 ms).
+   */
+  sustainMs?: number;
+  /** End an utterance after this long however it sounds (default 60 s). */
+  maxSpeechMs?: number;
 }
 
 export type VadEvent = "speech-start" | "speech-end";
@@ -30,7 +38,13 @@ export class EnergyVad {
   private readonly marginDb: number;
   private readonly floorDb: number;
   private readonly sampleRate: number;
+  private readonly sustainMs: number;
+  private readonly maxSpeechMs: number;
   private noiseDb = -60;
+  private speechMs = 0;
+  /** Quietest frame in the current sustain window, and how long the window has run. */
+  private windowMinDb = Infinity;
+  private windowMs = 0;
   private speaking = false;
   private voicedMs = 0;
   private quietMs = 0;
@@ -43,6 +57,8 @@ export class EnergyVad {
     this.minSpeechMs = opts.minSpeechMs ?? 200;
     this.marginDb = opts.marginDb ?? 12;
     this.floorDb = opts.floorDb ?? -50;
+    this.sustainMs = opts.sustainMs ?? 3000;
+    this.maxSpeechMs = opts.maxSpeechMs ?? 60_000;
   }
 
   get isSpeaking(): boolean {
@@ -78,16 +94,36 @@ export class EnergyVad {
       if (this.voicedMs >= needed) {
         this.speaking = true;
         this.quietMs = 0;
+        this.speechMs = 0;
+        this.windowMinDb = Infinity;
+        this.windowMs = 0;
         return "speech-start";
       }
       return null;
     }
-    this.quietMs = voiced ? 0 : this.quietMs + ms;
-    if (this.quietMs >= this.silenceMs) {
-      this.speaking = false;
-      this.voicedMs = 0;
-      return "speech-end";
+    this.speechMs += ms;
+    this.windowMinDb = Math.min(this.windowMinDb, level);
+    this.windowMs += ms;
+    if (this.windowMs >= this.sustainMs) {
+      const threshold = Math.max(this.floorDb, this.noiseDb + this.marginDb);
+      if (this.windowMinDb > threshold) {
+        // No gap at all for the whole window: that's the room, not a voice.
+        this.noiseDb = this.windowMinDb;
+        return this.end();
+      }
+      this.windowMinDb = Infinity;
+      this.windowMs = 0;
     }
+    if (this.speechMs >= this.maxSpeechMs) return this.end();
+    this.quietMs = voiced ? 0 : this.quietMs + ms;
+    if (this.quietMs >= this.silenceMs) return this.end();
     return null;
+  }
+
+  private end(): VadEvent {
+    this.speaking = false;
+    this.voicedMs = 0;
+    this.quietMs = 0;
+    return "speech-end";
   }
 }

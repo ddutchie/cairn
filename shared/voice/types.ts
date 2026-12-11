@@ -49,3 +49,6 @@ export interface VoiceTranscribeRequest {
   /** Mono float PCM at 16 kHz. */
   pcm: Float32Array;
 }
+
+/** The longest single utterance voice mode records and transcribes, in seconds. */
+export const MAX_UTTERANCE_SECONDS = 120;

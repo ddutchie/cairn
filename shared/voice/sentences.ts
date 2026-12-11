@@ -7,7 +7,7 @@
  * Code fences and tables are held until they close so the speakable pass sees
  * them whole. Pure; no platform APIs.
  */
-import { SPOKEN_CODE_NOTE, SPOKEN_TABLE_NOTE, speakableText } from "./speakable";
+import { blockDelimiter, isTableDelimiterRow, SPOKEN_CODE_NOTE, SPOKEN_TABLE_NOTE, speakableText } from "./speakable";
 
 const ABBREVIATIONS = new Set([
   "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "mt", "vs", "etc", "inc", "ltd", "co", "dept",
@@ -71,41 +71,48 @@ export class SentenceSplitter {
   /** Index just after the next complete piece, or -1 while more text is needed. */
   private findCut(final: boolean): number {
     const text = this.buffer;
-    let inFence = false;
+    /** Inside a code fence or a display-math block: held until its closing line. */
+    let inBlock: "fence" | "math" | null = null;
     let lineStart = 0;
     for (let i = 0; i < text.length; i++) {
       const ch = text[i];
       if (i === lineStart) {
-        if (text.startsWith("```", i) || text.startsWith("~~~", i)) {
-          const close = text.indexOf("\n", i);
-          if (close === -1) return -1; // fence line still arriving
-          inFence = !inFence;
-          if (!inFence) return close + 1; // a whole fenced block is one piece
-          i = close;
-          lineStart = close + 1;
+        const nl = text.indexOf("\n", i);
+        const line = nl === -1 ? text.slice(i) : text.slice(i, nl);
+        const delimiter = blockDelimiter(line);
+        if (delimiter && (inBlock === null || inBlock === delimiter)) {
+          if (nl === -1) return -1; // delimiter line still arriving
+          if (inBlock) return nl + 1; // a whole block is one piece
+          inBlock = delimiter;
+          i = nl;
+          lineStart = nl + 1;
           continue;
         }
-        if (!inFence && text[i] === "|") {
-          // A table runs until a line that isn't one.
-          let end = i;
-          for (;;) {
-            const nl = text.indexOf("\n", end);
+        if (!inBlock && line.includes("|")) {
+          // A table, with or without outer pipes, runs until a line without a pipe.
+          const pipeStart = /^\s*\|/.test(line);
+          if (!pipeStart) {
             if (nl === -1) return -1;
-            const next = text.slice(nl + 1);
-            if (!next.length) return -1;
-            if (!/^\s*\|/.test(next)) return nl + 1;
-            end = nl + 1;
+            const after = text.indexOf("\n", nl + 1);
+            if (after === -1) return -1; // need the next line to know
+            if (!isTableDelimiterRow(text.slice(nl + 1, after))) {
+              // Not a table; fall through to ordinary splitting.
+            } else {
+              return this.tableEnd(text, i);
+            }
+          } else {
+            return this.tableEnd(text, i);
           }
         }
       }
       if (ch === "\n") {
         lineStart = i + 1;
-        if (inFence) continue;
+        if (inBlock) continue;
         // A line break ends a heading, list item or paragraph line.
         if (text.slice(0, i).trim()) return i + 1;
         continue;
       }
-      if (inFence) continue;
+      if (inBlock) continue;
       if (ch === "." || ch === "!" || ch === "?" || ch === "…") {
         let end = i + 1;
         while (end < text.length && /[.!?…"'”’)\]*_]/.test(text[end])) end++;
@@ -119,7 +126,7 @@ export class SentenceSplitter {
         if (words >= this.opts.firstClauseMinWords && i + 1 < text.length && /\s/.test(text[i + 1])) return i + 1;
       }
     }
-    if (inFence) return -1;
+    if (inBlock) return -1;
     if (this.emitted === 0 && wordCount(text) > this.opts.firstClauseTargetWords * 2) {
       // A long opening with no punctuation yet: cut after the target word count.
       const m = new RegExp(`^(\\s*\\S+){${this.opts.firstClauseTargetWords * 2}}\\s`).exec(text);
@@ -130,6 +137,22 @@ export class SentenceSplitter {
       return space > 0 ? space + 1 : this.opts.maxChars;
     }
     return -1;
+  }
+
+  /** Index just after the table that starts at `start`, or -1 until it has ended. */
+  private tableEnd(text: string, start: number): number {
+    let end = start;
+    for (;;) {
+      const nl = text.indexOf("\n", end);
+      if (nl === -1) return -1;
+      const next = text.slice(nl + 1);
+      if (!next.length) return -1;
+      const nextNl = next.indexOf("\n");
+      const nextLine = nextNl === -1 ? next : next.slice(0, nextNl);
+      if (nextNl === -1 && nextLine.includes("|")) return -1; // row still arriving
+      if (!nextLine.includes("|")) return nl + 1;
+      end = nl + 1;
+    }
   }
 }
 
