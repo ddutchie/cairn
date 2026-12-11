@@ -153,8 +153,8 @@ async function ensureNote(args: Args, call: HandlerCall): Promise<unknown> {
   const created = await call("instantiate_template", {
     projectId: args.projectId, templateId: args.templateId, title: args.title, folder: args.folder,
   }) as Args;
-  if (isErr(created) || (!args.tagNames && args.isPinned === undefined)) return created;
-  const tagged = await call("ensure_note", { projectId: args.projectId, title: created.title, tagNames: args.tagNames, isPinned: args.isPinned });
+  if (isErr(created) || (!args.tagNames && args.isPinned === undefined && args.content === undefined)) return created;
+  const tagged = await call("ensure_note", { projectId: args.projectId, title: created.title, tagNames: args.tagNames, isPinned: args.isPinned, content: args.content, overwrite: args.content !== undefined });
   return isErr(tagged) ? { ...created, error: tagged.error } : created;
 }
 

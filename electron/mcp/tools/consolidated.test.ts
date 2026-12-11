@@ -154,6 +154,13 @@ describe("consolidated toolset", () => {
     expect(res.changes).toEqual([{ id: "n1", title: "Auth v2", field: "title", from: "Auth design", to: "Auth v2" }]);
   });
 
+  it("ensure_note with templateId keeps the given content", async () => {
+    createNote(db, { id: "tpl", projectId: "p", workspaceId: "ws", title: "Decision", content: "# {{title}}\n\nA template body long enough to be longer than the given content.", type: "template" });
+    const res = await run("ensure_note", { projectId: "p", templateId: "tpl", title: "Decision 1", content: "Mine" });
+    expect(res.error).toBeUndefined();
+    expect(getNoteById(db, res.id)!.content).toBe("Mine");
+  });
+
   it("task_progress claims then logs", async () => {
     const claimed = await run("task_progress", { cardId: "k1", action: "claim", agent: "Claude Code" });
     expect(claimed.error).toBeUndefined();
