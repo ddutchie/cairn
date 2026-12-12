@@ -152,6 +152,8 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
   const playChain = useRef<Promise<unknown>>(Promise.resolve());
   /** Settles once the sentence before has been heard to the end. */
   const lastPlayed = useRef<Promise<unknown>>(Promise.resolve());
+  /** When the sentence before was heard to the end (null while it's still to come), for the keep-up log. */
+  const lastDone = useRef<{ at: number | null }>({ at: 0 });
   const echo = useRef(new EchoReference());
   /** What is playing, for the animation. `samples` is null for the system voice, which can't be measured. */
   const sounding = useRef<{ samples: Float32Array | null; at: number } | null>(null);
@@ -197,9 +199,12 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
         () => gen !== playGen.current,
         (audioMs, madeMs) => keepUp.current.made(audioMs, madeMs, AppState.currentState !== "active"),
       ).catch(() => null);
-      // When the sentence before finished playing, to tell whether the player ran dry waiting for this one.
-      let prevDoneAt: number | null = null;
-      void prevPlayed.then(() => (prevDoneAt = Date.now()));
+      // Whether the player was already quiet when this sentence was asked for: a wait then is
+      // the model's, not the voice's, so only a sentence before still to finish can show a gap.
+      const prevDone = lastDone.current;
+      const prevAlreadyDone = prevDone.at !== null;
+      const thisDone: { at: number | null } = { at: null };
+      lastDone.current = thisDone;
       const prevHanded = playChain.current;
       let markHanded = () => {};
       const handed = new Promise<void>((resolve) => (markHanded = resolve));
@@ -213,7 +218,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
           // A call may have started while this sentence was being made.
           if (gen !== playGen.current || silenced()) return false;
           if (samples) {
-            keepUp.current.handed(askedAt, prevDoneAt, Date.now());
+            keepUp.current.handed(askedAt, prevAlreadyDone ? null : prevDone.at, Date.now());
             const done = playPcm(samples, NATURAL_SAMPLE_RATE);
             markHanded();
             void prevPlayed.then(() => started(samples));
@@ -227,6 +232,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
           return await speakText(text, SPEECH_RATE);
         } finally {
           markHanded();
+          thisDone.at = Date.now();
         }
       })();
       playChain.current = handed;
@@ -234,6 +240,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
       return played;
     }
     void prevPlayed.then(() => started());
+    lastDone.current = { at: 0 };
     const spoken = speakText(text, SPEECH_RATE);
     lastPlayed.current = spoken.catch(() => undefined);
     return spoken;
@@ -269,6 +276,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
           sounding.current = null;
           playChain.current = Promise.resolve();
           lastPlayed.current = Promise.resolve();
+          lastDone.current = { at: 0 };
           VoiceSession?.stopSpeaking();
           break;
         case "respond-approval":

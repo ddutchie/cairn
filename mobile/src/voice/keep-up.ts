@@ -45,7 +45,8 @@ export class KeepUp {
 
   /**
    * A sentence reached the player. `askedAt` is when it was asked for, `prevDoneAt` when
-   * the one before it finished playing (null if it hadn't by the time this one arrived).
+   * the one before it finished playing: null if it hadn't by the time this one arrived, or
+   * if the player was already quiet when this one was asked for.
    * Only a wait for a sentence that was already asked for when the player went quiet is a
    * gap: a pause while the model is still writing the next sentence isn't the voice's.
    */
