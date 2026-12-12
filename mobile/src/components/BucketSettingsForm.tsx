@@ -154,7 +154,7 @@ export function BucketSettingsForm({ onChanged }: { onChanged?: () => void }) {
       <Field s={s} t={t} label="Folder in the bucket" value={prefix} onChange={setPrefix} />
       <Field s={s} t={t} label="Access key ID" value={accessKeyId} onChange={setAccessKeyId} />
       <Field s={s} t={t} label="Secret access key" value={secret} onChange={setSecret} secure />
-      <Text style={s.help}>Use the same bucket and folder as your computer. The keys stay in this phone's keychain.</Text>
+      <Text style={s.help}>Use the same bucket and folder as your computer. The keys stay in this phone&apos;s keychain.</Text>
 
       {error && (
         <Text style={s.error} accessibilityRole="alert">
