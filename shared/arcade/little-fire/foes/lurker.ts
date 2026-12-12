@@ -23,7 +23,7 @@ export interface LurkerBrain {
 export const lurker = defineFoe<LurkerBrain>({
   kind: "lurker",
   ambientCall: "foe-ambient-lurker",
-  tuning: { hp: [40, 4], speed: 1.0, damage: 12, windup: 14, reach: 24, mass: 1.3, score: 70, deathCue: "foe-death-small" },
+  tuning: { hp: [40, 4], speed: 1.0, damage: 12, windup: 14, recovery: 7, reach: 24, mass: 1.3, score: 70, deathCue: "foe-death-small" },
   look: {
     rigScale: 1.4, hitSquash: 0.16, deathStyle: { spread: 1.2, up: 0.8, life: 0.9 },
     decal: { r: 10, color: [210, 225, 240] },

@@ -11,7 +11,7 @@ import type { LittleFireCue } from "../../pixel/sound";
 import { caveTileKey } from "../cave";
 import { FOE_MASS, FOES, STRIKE_REACH, STRIKE_WINDUP, type FoeCtx } from "../foes";
 import type { FoeKind } from "../models";
-import { STRIKE_TICKS } from "../foes/types";
+import { recovering, STRIKE_TICKS } from "../foes/types";
 import { SWIFT_FOES_SPEED } from "../oaths";
 import { isSnowy, MIST_SPAWN } from "../weather";
 import { CHAMPION_HP, CHAMPION_SCORE, HULKING_HP, SWIFT_SPEED, WARDED_TAKE, championName, rollChampion } from "../champions";
@@ -605,6 +605,7 @@ export class FoeSystem {
         continue;
       }
       // A kind's own reaction (the stalker's crouch, then spring).
+      if (recovering(e, def.tuning)) continue;
       if (def.react?.(e, brain, this.foeCtx)) continue;
 
       // A kind that moves its own way (the bat's swoops) does so here.

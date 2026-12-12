@@ -14,7 +14,7 @@ const NOTICE = 130;
 export const spitter = defineFoe({
   kind: "spitter",
   ambientCall: "foe-ambient-spitter",
-  tuning: { hp: [26, 3], speed: 0.95, damage: 9, windup: 12, reach: 22, mass: 0.8, score: 70, deathCue: "foe-death-spitter" },
+  tuning: { hp: [26, 3], speed: 0.95, damage: 9, windup: 12, recovery: 5, reach: 22, mass: 0.8, score: 70, deathCue: "foe-death-spitter" },
   look: {
     rigScale: 1.4, hitSquash: 0.3, deathStyle: { spread: 1.4, up: 1.5, life: 0.75 },
     deathFlash: { dz: 8, rgb: [1, 0.6, 0.2], power: 1.5, size: 24, radius: 125 },

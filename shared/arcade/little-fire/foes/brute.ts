@@ -9,7 +9,7 @@ const BLOCKING = 42;
 
 export const brute = defineFoe({
   kind: "brute",
-  tuning: { hp: [70, 9], speed: 0.8, damage: 14, windup: 24, reach: 27, mass: 6.0, score: 120, deathCue: "foe-death-brute" },
+  tuning: { hp: [70, 9], speed: 0.8, damage: 14, windup: 24, recovery: 10, reach: 27, mass: 6.0, score: 120, deathCue: "foe-death-brute" },
   look: {
     rigScale: 1.6, hitSquash: 0.12, deathStyle: { spread: 0.6, up: 0.55, life: 1.2 },
     deathFlash: { dz: 10, rgb: [1, 0.72, 0.35], power: 1.45, size: 26, radius: 130 },

@@ -16,7 +16,7 @@ const NOTICE = 72, RETALIATE = 120;
 export const imp = defineFoe<ImpBrain>({
   kind: "imp",
   ambientCall: "foe-ambient-imp",
-  tuning: { hp: [22, 3], speed: 1.42, damage: 6, windup: 12, reach: 22, mass: 0.55, score: 40, deathCue: "foe-death-small" },
+  tuning: { hp: [22, 3], speed: 1.42, damage: 6, windup: 12, recovery: 4, reach: 22, mass: 0.55, score: 40, deathCue: "foe-death-small" },
   look: {
     rigScale: 1.4, hitSquash: 0.28, deathStyle: { spread: 1.7, up: 1.1, life: 0.55 },
     deathFlash: { dz: 10, rgb: [1, 0.55, 0.18], power: 1.35, size: 22, radius: 115 },

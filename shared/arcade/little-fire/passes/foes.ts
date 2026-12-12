@@ -16,7 +16,7 @@ import type { FrameCtx } from "./frame";
 import { DEATH_STYLE, LiveFoe } from "./shared";
 import { clamp } from "../../pixel/kinds";
 import { fadePose } from "../../pixel/pose-fade";
-import { STRIKE_TICKS } from "../foes/types";
+import { recovering, STRIKE_TICKS } from "../foes/types";
 
 /** How far a foe flattens when struck (lighter kinds give more). */
 const DEFAULT_DEATH_FLASH: NonNullable<FoeLook["deathFlash"]> = { dz: 10, rgb: [0.55, 0.8, 1.0], power: 1.1, size: 20, radius: 105 };
@@ -106,7 +106,7 @@ export function evaluateFoe(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs
   const strideRate = anim?.stride?.(brain) ?? 0.2;
   const ph = opts.asleep ? e.id : s.calm ? 0 : s.animT * strideRate + e.id;
   const telling = !!e.windup || !!def.telling?.(brain);
-  const planted = s.calm || !!opts.asleep || !!e.pinned || telling || !!anim?.planted?.(brain);
+  const planted = s.calm || !!opts.asleep || !!e.pinned || telling || recovering(e, def.tuning) || !!anim?.planted?.(brain);
   const mv = opts.moving === undefined ? walkWeight(e, s.animT, planted) : opts.moving && !planted ? 1 : 0;
   // A quick recoil with a softer return. Heavy bodies give less on impact.
   const hit = s.calm || opts.asleep ? 0 : clamp(e.hitFlash / 8, 0, 1);

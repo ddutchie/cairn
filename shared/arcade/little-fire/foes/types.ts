@@ -29,6 +29,8 @@ export interface FoeTuning {
   damage: number;
   /** Ticks of visible wind-up before a melee strike (0 strikes at once). */
   windup: number;
+  /** Planted ticks including impact. Omit for foes with their own attack rhythm. */
+  recovery?: number;
   /** How far a wound-up strike still reaches when it lands. */
   reach: number;
   /** Knockback ∝ 1/√mass. */
@@ -296,6 +298,11 @@ export interface FoeAnim<B> {
 
 /** Ticks of the follow-through after a wound-up blow lands (visual only). */
 export const STRIKE_TICKS = 10;
+
+/** Use the same follow-through clock for pursuit and foot planting. */
+export function recovering(e: Enemy, tuning: FoeTuning): boolean {
+  return (e.struck ?? 0) > STRIKE_TICKS - (tuning.recovery ?? 0);
+}
 
 /**
  * A move the model browser can show: it sets the foe and its brain as if the

@@ -57,6 +57,27 @@ describe("A Little Fire foes", () => {
     expect(brain.cooldown).toBeGreaterThan(0);
   });
 
+  it.each([["brute", 10], ["imp", 4]] as const)("holds a missed %s strike before turning to pursue", (kind, ticks) => {
+    const sim = field();
+    const e = foe(sim, kind, 12, 0);
+    e.speed = 1;
+    e.aggroTimer = 100;
+    e.windup = e.windupMax = 1;
+    sim.hero.x -= 18;
+    const hp = sim.hero.hp;
+    sim.step();
+    const impact = [e.x, e.y, e.yaw];
+    sim.hero.y += 20;
+    for (let i = 1; i < ticks; i++) {
+      sim.step();
+      expect([e.x, e.y, e.yaw]).toEqual(impact);
+    }
+    expect(sim.hero.hp).toBe(hp);
+    sim.step();
+    expect(e.y).toBeGreaterThan(impact[1]);
+    expect(e.attackCd).toBe(45 - ticks);
+  });
+
   it("winds up every melee strike, and the hero can step out of its reach", () => {
     for (const dodge of [false, true]) {
       const sim = field();
