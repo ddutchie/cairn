@@ -74,7 +74,7 @@ In a separate experiment, changing only the bot's guard radius from 30 to 14 rai
 
 ## Next polish pass — player awareness and game feel
 
-Planned, not yet implemented. Resume on `codex/little-fire-polish` from the twelve-day review above. The Living Room Apple TV has the Release through `d62b1967`. Physical playtesting is pending. Keep combat tuning unchanged while evaluating these cues.
+HUD changes implemented on `codex/little-fire-polish`. The Living Room Apple TV has the signed Release through `ae987ebd`. Physical playtesting is pending. Keep combat tuning unchanged while evaluating these cues.
 
 1. **Campfire under attack.** Check existing cues with the fire behind the camera on nights 6 and 9. If the direction is unclear, prototype a brief directional marker that follows the camera, groups repeated hits and clears when the threat ends.
 2. **Low fuel during combat.** Check whether the player can tell when to return, whether they have wood and which action is available. Distinguish fuel loss from incoming damage. Avoid repeated alerts at the threshold and clear the warning after refuelling.
@@ -82,3 +82,11 @@ Planned, not yet implemented. Resume on `codex/little-fire-polish` from the twel
 4. **Apple TV controls and HUD.** Check clickpad prompts against the action actually triggered, controller feedback, safe areas and readability from the couch. Verify calm mode and check that warnings remain understandable with audio muted.
 
 Commit each verified step separately. Regenerate the tracked native bundle with `node mobile/scripts/gen-native-arcade.js` for runtime changes. Run `npm run type-check:all`, relevant game tests and the campaign checks above. Build and install the signed tvOS Release on the Living Room Apple TV. Record physical checks separately from simulation and software captures. Preserve the original read and unread runes.
+
+### Awareness checkpoint and next pass
+
+- `d24aebb5` gives actual campfire strikes one backed, camera-relative compass label for 60 simulation ticks. Further hits refresh it independently of invulnerability.
+- `da77f3d2` uses that same space for low fuel below 25. Recovery advice accounts for wood, distance, Cold Hearth and interaction priority. Hits take precedence.
+- `41ebf60f` splits the boss bar for twins and keeps attack warnings on named guardians. `ae987ebd` suppresses interaction pulses in calm mode and tests remote clickpad and gamepad X at the hearth.
+- All type checks passed, 365 tests passed and one skipped. The 20 automated campaign reports matched the prior baseline byte for byte. Native bundle verified and installed. Still check crowd occlusion, snow contrast, overscan and readability from the couch on hardware, including muted play.
+- **Proposed controller pass** — there is no controller vibration in the tvOS driver. Try one firm pulse for hero damage and two lighter taps for hearth hits on supported gamepads. Separate the underlying signals first because both currently emit `hero-hurt`. Include an independent toggle, rate limiting, disconnect handling and silent fallback. Keep the visual cues for remote play.
