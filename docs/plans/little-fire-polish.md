@@ -18,3 +18,8 @@ Give each of the eleven enemies a distinct sound between attacks. Keep the stalk
 In Audio Studio, audition each voice next to its attack cue. On TV, listen from both sides of a mixed pack, approach a lone enemy, then retreat behind a wall. Check that a buried lurker and a collapsed skeleton stay silent and that a windup takes priority over a nearby idle call. Compare stereo and surround at the same volume.
 
 For movement, walk from grass onto a bridge, then cross a cave deck and splash through shallow water. Check step timing against foot contact and listen for identical hits. Review attack recovery and flinches with reduced motion both enabled and disabled.
+
+## Progress checkpoint
+On branch `codex/little-fire-polish`, the camp, heroes, NPCs, foliage, original runestone carvings, spatial ambience, enemy voices and footstep passes are in place. Run `node scripts/little-fire-sheets.mjs` for review sheets and `npm run audio:studio` for sound previews. Commit each tested step separately and refresh the Apple TV bundle with `node mobile/scripts/gen-native-arcade.js` before building for Living Room.
+
+Enemy decisions run through `systems/foes.ts` and per-kind brains in `foes/`. Bats have explicit flight phases. Other behaviors use timers and ordered hooks. The movement and impact passes now plant feet on windup and vary recoil without changing AI timing. Next review death motion and verify chase, windup, strike, interruption and recovery in mixed waves. Check the live game on TV before judging animation, surround balance or frame time.
