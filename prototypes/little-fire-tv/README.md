@@ -127,6 +127,7 @@ From the repository root with Node 22.2 or newer, run `node scripts/little-fire-
 Open `tmp/little-fire-sheets/` for labeled front and back PNGs of heroes, NPCs, surface foes
 and cave foes. The additional `props.png` uses the software renderer for two fixed views of the static camp meshes, without cloth motion or flame effects.
 `forest.png` shows the stump, pillar, cave entrance and both runestone states.
+`deaths.png` samples the seeded model viewer at six ticks after defeat. The camera follows the expected travel and widens with time. Selecting specific foes also generates this sheet.
 `trees.png` compares the five tree species and `ground.png` shows saplings, rocks and flowers. The default output directory is ignored by Git. Rerunning replaces those files.
 
 For a comparison, save the same lineup in two directories before and after editing the models.

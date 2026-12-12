@@ -13,6 +13,8 @@ const bundle = buildSync({
     export { getForestMeshes, buildLogMesh, buildFirePitMesh, buildTentMesh, buildBridgeMesh } from "./little-fire/models";
     export { Framebuffer3D, makeCam3D } from "./pixel/raster3d";
     export { getFlora } from "./little-fire/flora";
+    export { CharacterRigs } from "./little-fire/character-rigs";
+    export { foePreview } from "./model-viewer/little-fire-foes";
     export { FOES } from "./little-fire/foes";
     export { npcAccents } from "./model-viewer/little-fire-catalogue";
     export { FONT, ADVANCE, GLYPH_W, textWidth } from "./pixel/font";
@@ -32,12 +34,13 @@ function chunk(type, data) {
   const body = Buffer.concat([Buffer.from(type), data]);
   return Buffer.concat([uint(data.length), body, uint(crc32(body))]);
 }
-function sheet(name, entries, props = false) {
+function sheet(name, entries, props = false, previews = null) {
+  const gutter = previews ? 114 : 84;
   const scale = 6;
   const cell = props ? 240 : 162;
-  const width = 84 + cell * entries.length;
+  const width = gutter + cell * entries.length;
   const row = props ? 210 : 162;
-  const height = 42 + row * 2;
+  const height = 42 + row * (previews?.length ?? 2);
   const stride = width * 3 + 1;
   const pixels = Buffer.alloc(stride * height, 30);
   for (let y = 0; y < height; y++) pixels[y * stride] = 0;
@@ -55,20 +58,29 @@ function sheet(name, entries, props = false) {
       });
     });
   }
-  label("FRONT", 42, 118, [235, 170, 90]);
-  label("BACK", 42, 118 + row, [235, 170, 90]);
+  const rows = previews?.map(p => p.kind) ?? ["FRONT", "BACK"];
+  rows.forEach((title, i) => label(title, gutter / 2, 42 + row * (i + 0.5) - 6, [235, 170, 90]));
   entries.forEach(([title, model, distance, zCenter], i) => {
-    const center = 84 + cell * i + cell / 2;
+    const center = gutter + cell * i + cell / 2;
     label(title, center, 20, [230, 225, 213]);
-    if (props) {
-      for (const side of [0, 1]) {
+    if (props || previews) {
+      for (const side of rows.keys()) {
         const fb = new game.Framebuffer3D(cell, row);
-        const sign = side ? -1 : 1;
-        const cam = game.makeCam3D(
+        const sign = side && !previews ? -1 : 1;
+        // Follow the nominal impulse, widening as the pieces separate.
+        const offset = previews ? -model * 1.4 / Math.sqrt(game.FOES[rows[side]].tuning.mass) : 0;
+        const cam = previews ? game.makeCam3D(
+          { x: distance * 0.36, y: offset - distance, z: zCenter + distance * 0.55 },
+          { x: 0, y: offset, z: zCenter }, cell, row, 48, 0.5,
+        ) : game.makeCam3D(
           { x: sign * distance * 0.8, y: -sign * distance, z: zCenter + distance * 0.8 },
           { x: 0, y: 0, z: zCenter }, cell, row, 40, 0.5,
         );
-        for (const mesh of [model].flat()) fb.drawMesh(cam, mesh, 0, 0, 0);
+        if (previews) {
+          const { preview, start } = previews[side];
+          fb.drawBox(cam, -250, -250, -4, 250, 250, -0.1, 43, 49, 64);
+          preview.draw(fb, cam, start + model);
+        } else for (const mesh of [model].flat()) fb.drawMesh(cam, mesh, 0, 0, 0);
         for (let y = 0; y < row; y++) for (let x = 0; x < cell; x++) {
           const index = y * cell + x;
           if (fb.zbuf[index]) square(center - cell / 2 + x, 42 + side * row + y, 1, fb.rgba.subarray(index * 4, index * 4 + 3));
@@ -105,6 +117,13 @@ const kinds = Object.keys(game.FOES);
 for (const kind of selection) if (!kinds.includes(kind)) throw new Error("Choose from " + kinds.join(", "));
 mkdirSync(directory, { recursive: true });
 sheet("foes", (selection.length ? selection : kinds).map(k => [k, game.foeModel(k)]));
+const rigs = new game.CharacterRigs();
+const previews = (selection.length ? selection : kinds).map(kind => {
+  const preview = game.foePreview(rigs, kind, false);
+  const start = preview.moves().slice(0, -1).reduce((n, move) => n + move.ticks, 0);
+  return { kind, preview, start };
+});
+sheet("deaths", [0, 4, 9, 15, 23, 32].map(t => ["T " + t, t, 46 + t * 2.6, 12]), false, previews);
 if (!selection.length) {
   // Fixed camera distances keep before/after captures aligned.
   sheet("props", [
