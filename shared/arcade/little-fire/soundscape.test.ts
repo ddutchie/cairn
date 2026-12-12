@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { LittleFireSim } from "./sim";
+import { SoundSystem } from "./systems/soundscape";
 import { mulberry32 } from "../pixel/terrain";
 import { SOUNDS } from "../pixel/sound";
 import { nextAmbientCall, soundscapePool, type SoundscapeContext } from "./soundscape";
@@ -28,6 +30,35 @@ describe("Little Fire soundscape", () => {
     expect(names({ ...woods, space: "cave" })).not.toContain("amb-leaves");
     expect(nextAmbientCall(woods, () => 0, "amb-bird-chirp").call).toBe("amb-bird-trill");
     expect(nextAmbientCall(open({ weather: "blizzard" }), () => 0, "amb-wind-gust").call).toBe("amb-wind-gust");
+  });
+
+  it("keeps nearby surface accents out of storms and caves", () => {
+    const near = open({ nearHearth: true, nearRiver: true });
+    for (const cue of ["amb-ember-pop", "amb-river-ripple"]) {
+      expect(names(near)).toContain(cue);
+      expect(names(open())).not.toContain(cue);
+      expect(names({ ...near, weather: "storm" })).not.toContain(cue);
+      expect(names({ ...near, space: "cave" })).not.toContain(cue);
+    }
+  });
+
+  it("anchors pops and ripples to their sources and leaves low fuel to the warning", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320 });
+    sim.startGame("melee");
+    const fire = { ...sim.fire, lit: true, fuel: sim.fire.maxFuel };
+    const ctx = { ...sim["ctx"], fire, hero: { ...sim.hero, x: fire.x + 50, y: fire.y },
+      animT: 300, state: "play" as const, phase: "day" as const, weather: "clear" as const,
+      enemies: [], rocks: [], soundRand: () => 0.99, riverCenterY: () => fire.y + 200 };
+    const play = () => {
+      const audio = new SoundSystem(ctx);
+      audio.stepSoundscape();
+      return audio.soundCues[0];
+    };
+    expect(play()).toMatchObject({ event: "amb-ember-pop", x: fire.x, y: fire.y });
+    fire.fuel = 1;
+    expect(play().event).not.toBe("amb-ember-pop");
+    ctx.riverCenterY = () => fire.y + 30;
+    expect(play()).toMatchObject({ event: "amb-river-ripple", y: fire.y + 30 });
   });
 
   it("only picks calls that have a sound, spaced 3–11 seconds apart and placed in hearing range", () => {

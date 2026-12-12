@@ -183,6 +183,17 @@ const LITTLE_FIRE_CUES = {
   "penguin-flap": [0, 0.05, 0.1].map((at) => shape("noise", 900, 0.035, 0.12, at, undefined, { filter: "band", q: 1.5, a: 0.003 })),
   "penguin-splash": [tone("noise", 2600, 0.2, 0.24, 0, 600), shape("sine", 340, 0.12, 0.12, 0.05, 820, { a: 0.005 })],
   // Distant one-offs (little-fire/soundscape.ts): quiet, and placed in the world.
+  "amb-ember-pop": [
+    shape("noise", 960, 0.08, 0.27, 0, 340, { filter: "band", q: 1.4, a: 0.002 }),
+    shape("noise", 3100, 0.055, 0.16, 0.095, 1400, { filter: "band", q: 2, a: 0.002 }),
+    shape("noise", 2200, 0.42, 0.14, 0.11, 800, { filter: "band", q: 1.2, a: 0.035 }),
+  ],
+  "amb-river-ripple": [
+    shape("noise", 730, 0.54, 0.29, 0, 1650, { filter: "band", q: 1.5, a: 0.09 }),
+    shape("sine", 365, 0.09, 0.075, 0.12, 670, { a: 0.01 }),
+    shape("sine", 490, 0.07, 0.055, 0.21, 790, { a: 0.006 }),
+    shape("noise", 1480, 0.39, 0.23, 0.27, 470, { filter: "band", q: 1.6, a: 0.06 }),
+  ],
   "amb-leaves": [
     shape("noise", 1250, 0.68, 0.29, 0, 2500, { filter: "band", q: 1.3, a: 0.15 }),
     shape("noise", 3100, 0.46, 0.18, 0.31, 1650, { filter: "band", q: 2, a: 0.08 }),

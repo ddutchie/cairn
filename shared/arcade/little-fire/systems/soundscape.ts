@@ -384,15 +384,27 @@ export class SoundSystem {
     }
     if (this.ctx.state !== "play" || this.ctx.animT < this.nextAmbientCallAt) return;
     const zone = this.ctx.cave ? this.ctx.currentZone : this.ctx.zoneAt(this.ctx.hero.x, this.ctx.hero.y);
+    const { hero, fire } = this.ctx;
+    const riverY = this.ctx.cave ? Infinity : this.ctx.riverCenterY(hero.x);
+    // Leave room for combat tells and the existing low-fuel sputter.
+    const quietSurface = !this.ctx.cave && this.danger === 0;
     const pick = nextAmbientCall({
       space: this.acousticSpace,
       phase: this.ctx.phase,
       weather: this.ctx.weather,
       wooded: zone === "woods" || zone === "hollow",
+      nearHearth: quietSurface && fire.lit && fire.fuel > fire.maxFuel * 0.2
+        && Math.hypot(hero.x - fire.x, hero.y - fire.y) < 85,
+      nearRiver: quietSurface && Math.abs(hero.y - riverY) < 70,
     }, this.ctx.soundRand, this.previousCall);
     this.previousCall = pick.call;
     this.nextAmbientCallAt = this.ctx.animT + pick.wait;
     if (!pick.call) return;
+    if (pick.call === "amb-ember-pop") return this.soundAt(pick.call, fire);
+    if (pick.call === "amb-river-ripple") {
+      const x = hero.x + Math.cos(pick.angle) * 32;
+      return this.soundAt(pick.call, { x, y: this.ctx.riverCenterY(x) });
+    }
     const at = {
       x: this.ctx.hero.x + Math.cos(pick.angle) * pick.distance,
       y: this.ctx.hero.y + Math.sin(pick.angle) * pick.distance,

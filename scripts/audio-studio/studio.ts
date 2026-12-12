@@ -594,7 +594,7 @@ function buildUI(): void {
   const sfxList = [
     "fire-bow", "fire-blade", "fire-magic", "chop", "feed",
     "foe-stalker-tell", "foe-titan-slam", "hero-hurt", "penguin-noot",
-    "amb-leaves", "amb-cave-drip",
+    "amb-ember-pop", "amb-river-ripple", "amb-leaves", "amb-cave-drip",
     "amb-bird-chirp", "amb-owl", "amb-howl", "amb-thunder", "amb-cave-groan",
   ];
   const sfxRow = document.getElementById("sfx-row")!;

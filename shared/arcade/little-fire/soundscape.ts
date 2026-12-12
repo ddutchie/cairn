@@ -11,6 +11,7 @@ import type { AcousticSpace } from "../pixel/acoustics";
 import type { WeatherKind } from "./sim";
 
 export type AmbientCall =
+  | "amb-ember-pop" | "amb-river-ripple"
   | "amb-leaves" | "amb-cave-drip"
   | "amb-bird-chirp" | "amb-bird-trill" | "amb-woodpecker" | "amb-evening-song"
   | "amb-owl" | "amb-howl" | "amb-branch-creak" | "amb-wind-gust" | "amb-thunder"
@@ -22,6 +23,8 @@ export interface SoundscapeContext {
   weather: WeatherKind;
   /** The hero is among trees (woods, hollow). */
   wooded: boolean;
+  nearHearth?: boolean;
+  nearRiver?: boolean;
 }
 
 /** Weighted choices for the hero's surroundings. */
@@ -40,6 +43,10 @@ export function soundscapePool(ctx: SoundscapeContext): [AmbientCall, number][] 
   } else {
     pool.push(["amb-owl", 2], ["amb-howl", rainy ? 0.4 : 1]);
     if (ctx.wooded) pool.push(["amb-branch-creak", 1]);
+  }
+  if (!rainy && ctx.weather !== "blizzard") {
+    if (ctx.nearHearth) pool.push(["amb-ember-pop", 2]);
+    if (ctx.nearRiver) pool.push(["amb-river-ripple", 2]);
   }
   if (ctx.wooded && (ctx.weather === "clear" || ctx.weather === "breeze" || ctx.weather === "mist")) pool.push(["amb-leaves", 1.5]);
   if (ctx.weather === "breeze" || ctx.weather === "snow") pool.push(["amb-wind-gust", 1.5]);
