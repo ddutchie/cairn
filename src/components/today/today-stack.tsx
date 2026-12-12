@@ -1,113 +1,32 @@
 "use client";
 
 /**
- * The Today stack, drawn in the style of the app icon: rounded slabs with a
- * lit top band and a dark lip, the accent block (with the sparkle) on top.
+ * The Today stack, drawn like the app icon: square slabs seen from above at an
+ * angle (`IsoStack`, the same slabs as onboarding and the iPhone app), the
+ * accent slab with the sparkle on top.
  *
- * - `CairnStack`: the Today header. Slabs are weighted by lane count.
+ * - `CairnStack`: the Today header. Each lane's slab is thicker the more items
+ *   it has; click one to jump to that lane.
  * - `MiniStack`: the same mark at 12–28px (the Today tab, the Automations row,
  *   the Refresh button while a run is gathering).
  *
  * Motion (`globals.css`, off under prefers-reduced-motion): `busy` bobs the
- * top block and sweeps a light over it; `drop` stacks the slabs bottom-up once,
+ * top slab and sweeps a light over it; `drop` stacks the slabs bottom-up once,
  * used when a brief the user hasn't seen arrives.
  */
 
-import { useId } from "react";
-import { cn } from "@/lib/utils";
+import { IsoStack, slabGrey, sparklePath, type IsoSlab } from "@/components/ui/iso-stack";
+import type { Slab } from "@cairn/shared/ui/slabs";
 
 export type StackLane = "focus" | "need" | "prep" | "fyi";
 
-interface Layer { lane: StackLane; h: number; w: number; fill: string }
+/** Lanes bottom-up, each on the grey for its place in the pile. */
+const LANES: Exclude<StackLane, "focus">[] = ["fyi", "prep", "need"];
 
-const FILL: Record<StackLane, string> = {
-  fyi: "var(--stone-1)",
-  prep: "var(--stone-2)",
-  need: "var(--stone-3)",
-  focus: "var(--accent)",
-};
-
-function sparklePath(cx: number, cy: number, k: number): string {
-  const j = k * 0.28;
-  return `M${cx} ${cy - k} L${cx + j} ${cy - j} L${cx + k} ${cy} L${cx + j} ${cy + j} L${cx} ${cy + k} L${cx - j} ${cy + j} L${cx - k} ${cy} L${cx - j} ${cy - j}Z`;
-}
-
-/** Bottom-up positions: each layer sits `gap` above the one below it, centred. */
-function placeLayers(layers: Layer[], width: number, gap: number, bottom: number) {
-  const out: Array<Layer & { x: number; y: number }> = [];
-  for (const l of layers) {
-    const prev = out[out.length - 1];
-    const y = (prev ? prev.y - gap : bottom) - l.h;
-    out.push({ ...l, x: (width - l.w) / 2, y });
-  }
-  return out;
-}
-
-function Slabs({ layers, width, gap, pad, radius, sparkle, dot, busy, drop, onPick, className, label }: {
-  layers: Layer[];
-  width: number;
-  gap: number;
-  pad: number;
-  radius: (h: number) => number;
-  sparkle: boolean;
-  dot?: boolean;
-  busy?: boolean;
-  drop?: boolean;
-  onPick?: (lane: StackLane) => void;
-  className?: string;
-  /** Accessible name; when absent the mark is decorative. */
-  label?: string;
-}) {
-  const uid = useId().replace(/:/g, "");
-  const total = layers.reduce((sum, l) => sum + l.h, 0) + gap * (layers.length - 1);
-  const shadow = Math.max(1.5, width * 0.02);
-  const H = total + pad * 2 + shadow * 2;
-  const placed = placeLayers(layers, width, gap, H - pad - shadow);
-
-  return (
-    <svg
-      viewBox={`0 0 ${width} ${H}`}
-      width={width}
-      height={H}
-      className={cn("cairn-stack shrink-0 overflow-visible", busy && "is-busy", drop && "is-drop", className)}
-      role={label ? "img" : undefined}
-      aria-label={label}
-      aria-hidden={label ? undefined : true}
-    >
-      <ellipse cx={width / 2} cy={H - shadow} rx={width * 0.42} ry={shadow} fill="color-mix(in srgb, black 25%, transparent)" />
-      {placed.map((l, i) => {
-        const rx = radius(l.h);
-        const band = Math.max(l.h * 0.22, Math.min(l.h * 0.34, 10));
-        const lip = Math.max(l.h * 0.12, Math.min(l.h * 0.18, 5));
-        const clip = `${uid}-${l.lane}`;
-        const top = i === placed.length - 1;
-        return (
-          <g
-            key={l.lane}
-            className={cn("cairn-slab", top && "is-top", onPick && "cursor-pointer transition-[filter] hover:brightness-125")}
-            style={drop ? { animationDelay: `${i * 110}ms` } : undefined}
-            onClick={onPick ? () => onPick(l.lane) : undefined}
-          >
-            <clipPath id={clip}><rect x={l.x} y={l.y} width={l.w} height={l.h} rx={rx} /></clipPath>
-            <rect x={l.x} y={l.y + Math.max(0.6, l.h * 0.06)} width={l.w} height={l.h} rx={rx} fill="color-mix(in srgb, black 28%, transparent)" />
-            <rect x={l.x} y={l.y} width={l.w} height={l.h} rx={rx} fill={l.fill} />
-            <g clipPath={`url(#${clip})`}>
-              <rect x={l.x} y={l.y} width={l.w} height={band} fill="color-mix(in srgb, white 16%, transparent)" />
-              <rect x={l.x} y={l.y + l.h - lip} width={l.w} height={lip} fill="color-mix(in srgb, black 22%, transparent)" />
-              {top && <rect className="cairn-shine" x={l.x} y={l.y} width={l.w} height={l.h} fill="color-mix(in srgb, white 55%, transparent)" opacity={0} />}
-            </g>
-            {top && sparkle && (
-              <path d={sparklePath(l.x + l.w / 2, l.y + l.h / 2 - 0.3, Math.min(l.h, l.w) * 0.28)} fill="color-mix(in srgb, white 92%, transparent)" />
-            )}
-            {top && dot && (
-              <circle cx={l.x + l.w - 1} cy={l.y + 0.5} r={Math.max(2.4, l.h * 0.42)} fill="var(--accent)" stroke="var(--background)" strokeWidth={1.2} />
-            )}
-          </g>
-        );
-      })}
-    </svg>
-  );
-}
+/** The icon's sparkle, upright on the top face. */
+const sparkle = (g: Slab) => (
+  <path d={sparklePath(g.cx, g.cy, Math.min(g.w * 0.17, g.h * 0.32))} fill="color-mix(in srgb, white 92%, transparent)" />
+);
 
 /** The Today header: slabs weighted by lane count, focus on top. */
 export function CairnStack({ counts, onPick, muted, busy, drop, className }: {
@@ -119,31 +38,27 @@ export function CairnStack({ counts, onPick, muted, busy, drop, className }: {
   drop?: boolean;
   className?: string;
 }) {
-  // An empty lane stays a thin plate so the silhouette never breaks.
-  const h = (n: number) => 9 + Math.min(n, 6) * 4.5;
+  // An empty lane stays a thin slab so the silhouette never breaks.
+  const depth = (n: number) => 9 + Math.min(n, 6) * 2.6;
+  const pick = (lane: StackLane) => (onPick ? () => onPick(lane) : undefined);
   return (
-    <Slabs
-      layers={[
-        { lane: "fyi", h: h(counts.fyi), w: 116, fill: FILL.fyi },
-        { lane: "prep", h: h(counts.prep), w: 110, fill: FILL.prep },
-        { lane: "need", h: h(counts.need), w: 104, fill: FILL.need },
-        { lane: "focus", h: 24, w: 96, fill: muted ? FILL.need : FILL.focus },
+    <IsoStack
+      slabs={[
+        ...LANES.map((lane, i): IsoSlab => ({ id: lane, fill: slabGrey(i), depth: depth(counts[lane]), onClick: pick(lane) })),
+        { id: "focus", fill: muted ? slabGrey(3) : "var(--accent)", depth: 17, onClick: pick("focus"), glyph: sparkle },
       ]}
-      width={132}
-      gap={3}
-      pad={6}
-      radius={(lh) => Math.min(10, lh * 0.42)}
-      sparkle
+      width={124}
+      layout={{ taper: 22 }}
+      outline={1.25}
       busy={busy}
       drop={drop}
-      onPick={onPick}
       className={className}
     />
   );
 }
 
 /**
- * The mark at icon size. Three equal slabs; `dot` marks a brief the user hasn't
+ * The mark at icon size. Three slabs; `dot` marks a brief the user hasn't
  * opened, `busy` animates while a run is gathering.
  */
 export function MiniStack({ size = 16, dot, busy, muted, label, className }: {
@@ -154,19 +69,17 @@ export function MiniStack({ size = 16, dot, busy, muted, label, className }: {
   label?: string;
   className?: string;
 }) {
-  const s = size / 20;
   return (
-    <Slabs
-      layers={[
-        { lane: "fyi", h: 4.6 * s, w: 18 * s, fill: FILL.fyi },
-        { lane: "prep", h: 4.6 * s, w: 17 * s, fill: FILL.prep },
-        { lane: "focus", h: 5.2 * s, w: 16 * s, fill: muted ? FILL.need : FILL.focus },
+    <IsoStack
+      slabs={[
+        { id: "fyi", fill: slabGrey(0) },
+        { id: "prep", fill: slabGrey(2) },
+        { id: "focus", fill: muted ? slabGrey(4) : "var(--accent)", glyph: size >= 24 ? sparkle : undefined },
       ]}
-      width={20 * s}
-      gap={1 * s}
-      pad={0.5 * s}
-      radius={(lh) => lh * 0.36}
-      sparkle={size >= 24}
+      width={size}
+      // Chunkier slabs than the big stacks, so the mark still reads at 12px.
+      layout={{ base: 168, taper: 34, depth: 30 }}
+      outline={Math.max(0.5, size / 28)}
       dot={dot}
       busy={busy}
       label={label}

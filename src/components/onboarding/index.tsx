@@ -9,6 +9,7 @@ import { clearPendingImport, markOnboardingInProgress, readPendingImport, savePe
 import { modKey } from "@/components/layout/sidebar-utils";
 import { appClient } from "@/lib/ipc/app";
 import { onboardingFeatures, type OnboardingStep } from "./shared";
+import { CairnDropContext, landingStep } from "./OnboardingCairn";
 import { StepChooseFolder } from "./StepChooseFolder";
 import { StepWorkspaceDetails } from "./StepWorkspaceDetails";
 import { StepWelcome } from "./StepWelcome";
@@ -66,6 +67,14 @@ export function Onboarding({ onComplete, initialStep = "choose-folder" }: Props)
   // First run starts on the welcome panel. The other entry points (existing
   // workspace, dev shortcut) skip it.
   const [step, setStep] = useState<OnboardingStep>(initialStep === "choose-folder" ? "welcome" : initialStep);
+  // Which step's slab lands on the progress cairn: the new step when the user
+  // moves forward, none when they go back (its slab is already on the pile).
+  const [shownStep, setShownStep] = useState(step);
+  const [dropStep, setDropStep] = useState<OnboardingStep | null>(null);
+  if (step !== shownStep) {
+    setShownStep(step);
+    setDropStep(landingStep(shownStep, step));
+  }
 
   // ── Workspace ────────────────────────────────────────────────────────────────
   const [chosenFolder, setChosenFolder] = useState<string | null>(null);
@@ -99,7 +108,7 @@ export function Onboarding({ onComplete, initialStep = "choose-folder" }: Props)
   const providerLabel = useCairnStore((s) => activeProviderLabel(s.aiConfig));
   const voiceOn = useVoiceSettings().enabled;
   // Tools and voice need their desktop bridges, which the web build lacks. The
-  // progress dots read the same check, so they count only the steps shown here.
+  // progress cairn reads the same check, so it counts only the steps shown here.
   const { tools: hasToolsStep, voice: hasVoiceStep } = onboardingFeatures();
   // Local search ("Let chat search your notes" on the AI step). Read once, so
   // resuming at the last step still reports a switch turned on before quitting.
@@ -279,123 +288,128 @@ export function Onboarding({ onComplete, initialStep = "choose-folder" }: Props)
 
   // ── Routing ───────────────────────────────────────────────────────────────────
 
-  if (step === "welcome") {
-    return <StepWelcome onNext={() => setStep("appearance")} />;
-  }
+  // The progress cairn drops the new slab only when the user moves forward.
+  const renderStep = () => {
+    if (step === "welcome") {
+      return <StepWelcome onNext={() => setStep("appearance")} />;
+    }
 
-  if (step === "choose-folder") {
-    return (
-      <StepChooseFolder
-        chosenFolder={chosenFolder}
-        submitting={submitting}
-        onChoose={handleChooseFolder}
-        onBack={picksFolder ? () => setStep("appearance") : undefined}
-      />
-    );
-  }
-
-  if (step === "workspace-details") {
-    return (
-      <StepWorkspaceDetails
-        chosenFolder={chosenFolder}
-        name={wsName}
-        icon={wsIcon}
-        submitting={submitting}
-        showBack={picksFolder}
-        isObsidianVault={isObsidianVault}
-        importPreview={importPreview}
-        previewReady={previewReady}
-        excludedFolders={excludedFolders}
-        onBack={() => setStep("choose-folder")}
-        onNameChange={setWsName}
-        onIconChange={setWsIcon}
-        onToggleExcludedFolder={(folder) => setExcludedFolders((current) => {
-          const next = new Set(current);
-          if (next.has(folder)) next.delete(folder); else next.add(folder);
-          return next;
-        })}
-        onRetryPreview={() => chosenFolder && void loadImportPreview(chosenFolder)}
-        onSubmit={handleCreateWorkspace}
-      />
-    );
-  }
-
-  if (step === "appearance") {
-    return (
-      <StepAppearance
-        theme={theme}
-        fontScale={fontScale}
-        fontFamily={fontFamily}
-        onThemeChange={setTheme}
-        onFontScaleChange={setFontScale}
-        onFontFamilyChange={setFontFamily}
-        onBack={picksFolder ? () => setStep("welcome") : undefined}
-        onNext={() => setStep(picksFolder ? "choose-folder" : "create-project")}
-      />
-    );
-  }
-
-  if (step === "create-project") {
-    // A vault import already created projects: review them here, with no back
-    // step (going back would create a second workspace on resubmit).
-    if (importedProjects.length > 0) {
+    if (step === "choose-folder") {
       return (
-        <StepImportedProjects
-          projects={importedProjects}
-          busy={submitting}
-          error={rollbackError}
-          onContinue={() => { setHasProject(true); setStep("ai"); }}
-          onUndo={handleRollbackImport}
+        <StepChooseFolder
+          chosenFolder={chosenFolder}
+          submitting={submitting}
+          onChoose={handleChooseFolder}
+          onBack={picksFolder ? () => setStep("appearance") : undefined}
         />
       );
     }
+
+    if (step === "workspace-details") {
+      return (
+        <StepWorkspaceDetails
+          chosenFolder={chosenFolder}
+          name={wsName}
+          icon={wsIcon}
+          submitting={submitting}
+          showBack={picksFolder}
+          isObsidianVault={isObsidianVault}
+          importPreview={importPreview}
+          previewReady={previewReady}
+          excludedFolders={excludedFolders}
+          onBack={() => setStep("choose-folder")}
+          onNameChange={setWsName}
+          onIconChange={setWsIcon}
+          onToggleExcludedFolder={(folder) => setExcludedFolders((current) => {
+            const next = new Set(current);
+            if (next.has(folder)) next.delete(folder); else next.add(folder);
+            return next;
+          })}
+          onRetryPreview={() => chosenFolder && void loadImportPreview(chosenFolder)}
+          onSubmit={handleCreateWorkspace}
+        />
+      );
+    }
+
+    if (step === "appearance") {
+      return (
+        <StepAppearance
+          theme={theme}
+          fontScale={fontScale}
+          fontFamily={fontFamily}
+          onThemeChange={setTheme}
+          onFontScaleChange={setFontScale}
+          onFontFamilyChange={setFontFamily}
+          onBack={picksFolder ? () => setStep("welcome") : undefined}
+          onNext={() => setStep(picksFolder ? "choose-folder" : "create-project")}
+        />
+      );
+    }
+
+    if (step === "create-project") {
+      // A vault import already created projects: review them here, with no back
+      // step (going back would create a second workspace on resubmit).
+      if (importedProjects.length > 0) {
+        return (
+          <StepImportedProjects
+            projects={importedProjects}
+            busy={submitting}
+            error={rollbackError}
+            onContinue={() => { setHasProject(true); setStep("ai"); }}
+            onUndo={handleRollbackImport}
+          />
+        );
+      }
+      return (
+        <StepCreateProject
+          name={projectName}
+          icon={projectIcon}
+          submitting={creatingProject}
+          onNameChange={setProjectName}
+          onIconChange={setProjectIcon}
+          error={projectError}
+          onSubmit={handleCreateProject}
+          onSample={handleStarterProject}
+        />
+      );
+    }
+
+    if (step === "ai") {
+      return (
+        <StepAI
+          // Going back to the project form after creating a project would create a
+          // second one. Back stays for a skipped project and the vault import review.
+          onBack={!hasProject || importedProjects.length > 0 ? () => setStep("create-project") : undefined}
+          onNext={() => setStep(hasToolsStep ? "tools" : "panels")}
+          onLocalSearchChange={setSearchOn}
+        />
+      );
+    }
+
+    if (step === "tools") {
+      return <StepTools onBack={() => setStep("ai")} onNext={() => setStep("panels")} />;
+    }
+
+    if (step === "panels") {
+      return <StepPanels onBack={() => setStep(hasToolsStep ? "tools" : "ai")} onNext={() => setStep(hasVoiceStep ? "voice" : "done")} />;
+    }
+
+    if (step === "voice") {
+      return <StepVoice onBack={() => setStep("panels")} onNext={() => setStep("done")} />;
+    }
+
+    // step === "done"
     return (
-      <StepCreateProject
-        name={projectName}
-        icon={projectIcon}
-        submitting={creatingProject}
-        onNameChange={setProjectName}
-        onIconChange={setProjectIcon}
-        error={projectError}
-        onSubmit={handleCreateProject}
-        onSample={handleStarterProject}
+      <StepDone
+        hasProject={hasProject}
+        providerLabel={providerLabel}
+        voiceOn={hasVoiceStep && voiceOn}
+        searchOn={hasLocalSearch ? searchOn : undefined}
+        onBack={() => setStep(hasVoiceStep ? "voice" : "panels")}
+        onComplete={onComplete}
       />
     );
-  }
+  };
 
-  if (step === "ai") {
-    return (
-      <StepAI
-        // Going back to the project form after creating a project would create a
-        // second one. Back stays for a skipped project and the vault import review.
-        onBack={!hasProject || importedProjects.length > 0 ? () => setStep("create-project") : undefined}
-        onNext={() => setStep(hasToolsStep ? "tools" : "panels")}
-        onLocalSearchChange={setSearchOn}
-      />
-    );
-  }
-
-  if (step === "tools") {
-    return <StepTools onBack={() => setStep("ai")} onNext={() => setStep("panels")} />;
-  }
-
-  if (step === "panels") {
-    return <StepPanels onBack={() => setStep(hasToolsStep ? "tools" : "ai")} onNext={() => setStep(hasVoiceStep ? "voice" : "done")} />;
-  }
-
-  if (step === "voice") {
-    return <StepVoice onBack={() => setStep("panels")} onNext={() => setStep("done")} />;
-  }
-
-  // step === "done"
-  return (
-    <StepDone
-      hasProject={hasProject}
-      providerLabel={providerLabel}
-      voiceOn={hasVoiceStep && voiceOn}
-      searchOn={hasLocalSearch ? searchOn : undefined}
-      onBack={() => setStep(hasVoiceStep ? "voice" : "panels")}
-      onComplete={onComplete}
-    />
-  );
+  return <CairnDropContext.Provider value={dropStep}>{renderStep()}</CairnDropContext.Provider>;
 }

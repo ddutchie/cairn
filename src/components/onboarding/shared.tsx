@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { hasElectron } from "@/lib/ipc/client";
 import type { FontScale } from "@/store/slices/ui";
+import { CairnDropContext, OnboardingCairn } from "./OnboardingCairn";
 
 // ── Step type ─────────────────────────────────────────────────────────────────
 
@@ -22,7 +23,7 @@ export type OnboardingStep =
   | "voice"
   | "done";
 
-/** Steps that show the progress dots. Folder selection has no dot. The vault
+/** Steps that show the progress cairn, a slab each. Folder selection has none. The vault
  *  import review uses the create-project slot. The wizard is welcome →
  *  appearance → folder → workspace → project → AI → tools → views → voice →
  *  done; the four after the project are setup the user can skip, each reusing
@@ -35,12 +36,12 @@ export interface OnboardingFeatures {
   voice: boolean;
 }
 
-/** Which bridge-backed steps this build can show. The wizard and its dots both read this. */
+/** Which bridge-backed steps this build can show. The wizard and its cairn both read this. */
 export function onboardingFeatures(): OnboardingFeatures {
   return { tools: hasElectron("tools"), voice: hasElectron("voice") };
 }
 
-/** The steps that get a dot here: PROGRESS_STEPS less any step this build skips. */
+/** The steps that get a slab here: PROGRESS_STEPS less any step this build skips. */
 export function progressStepsFor(features: OnboardingFeatures): OnboardingStep[] {
   return PROGRESS_STEPS.filter((s) => (s !== "tools" || features.tools) && (s !== "voice" || features.voice));
 }
@@ -113,11 +114,12 @@ export function Shell({
   children: React.ReactNode;
   step: OnboardingStep;
 }) {
-  // Dots for the steps this build actually shows, so the web build (no tools or
-  // voice step) doesn't count two steps it never reaches.
+  // A slab for each step this build actually shows, so the web build (no tools
+  // or voice step) doesn't count two steps it never reaches.
   const steps = progressStepsFor(onboardingFeatures());
   const idx = steps.indexOf(step);
   const showProgress = idx >= 0;
+  const dropStep = useContext(CairnDropContext);
   // useState (not useRef) so that NavRow re-renders when the footer mounts.
   const [footerEl, setFooterEl] = useState<HTMLDivElement | null>(null);
   const footerCbRef = useCallback((node: HTMLDivElement | null) => setFooterEl(node), []);
@@ -135,22 +137,10 @@ export function Shell({
           </h1>
           <p className="text-sm text-[var(--text-tertiary)]">Your personal knowledge base</p>
 
-          {/* Progress dots */}
+          {/* Progress: a cairn that gains a slab per step */}
           {showProgress && (
-            <div className="flex items-center justify-center gap-2 mt-6">
-              {steps.map((s, i) => (
-                <div
-                  key={s}
-                  className={cn(
-                    "rounded-full transition-all duration-200",
-                    i === idx
-                      ? "w-5 h-1.5 bg-[var(--accent)]"
-                      : i < idx
-                      ? "w-1.5 h-1.5 bg-[var(--accent)] opacity-40"
-                      : "w-1.5 h-1.5 bg-[var(--border)]"
-                  )}
-                />
-              ))}
+            <div className="flex justify-center mt-5">
+              <OnboardingCairn steps={steps} current={idx} drop={dropStep === step} />
             </div>
           )}
         </div>
