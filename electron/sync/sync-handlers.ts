@@ -30,6 +30,8 @@ import {
   restoreDeletedNote,
   repairNoteFile,
   listPeerProtocols,
+  listScopeProjects,
+  changeProjectScope,
   type ConflictResolveDeps,
 } from "./desktop-sync";
 import { joinSyncedWorkspace, listJoinableWorkspaces } from "./workspace-join";
@@ -162,6 +164,19 @@ export function registerSyncHandlers(
       ctx.s3.forget();
       refreshSyncStatus(ctx.db);
       return { ok: true as const };
+    }),
+  );
+
+  register("sync:projectScope", () => wrap(() => listScopeProjects(ctx.db)));
+
+  register("sync:setProjectScope", (_e, { projects }) =>
+    wrap(async () => {
+      if (projects !== null && (!Array.isArray(projects) || projects.some((p) => typeof p !== "string"))) {
+        throw new Error("Choose projects by their ids.");
+      }
+      const result = await changeProjectScope(ctx.db, projects);
+      if (result.ok) ctx.broadcastDbChanged();
+      return result;
     }),
   );
 
