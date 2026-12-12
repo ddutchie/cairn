@@ -2,7 +2,8 @@
  * The village through its three stages: cottages, burning pyre, and ruined remnants.
  */
 import { clamp } from "../../pixel/kinds";
-import { chimneyOf, cottageSize, doorOf, ruinSign, type VillageStage } from "../systems/village";
+import { chimneyOf, cottageSize, doorOf, ruinSign, type Cottage, type Village, type VillageStage } from "../systems/village";
+import type { Mesh3D, Tri3D } from "../../pixel/raster3d";
 import type { CampFrame } from "./camp";
 
 /** Cottage colours by variant: plaster, timber, roof. Sizes live with the village (`COTTAGE_SIZES`). */
@@ -11,6 +12,64 @@ const COTTAGE_PAINT = [
   { wall: [196, 184, 164], timber: [84, 62, 46], roof: [104, 88, 76] },
   { wall: [222, 204, 170], timber: [110, 76, 46], roof: [132, 96, 58] },
 ] as const;
+
+/**
+ * A baked village box: static geometry plus how its glow animates.
+ * The village never moves within a stage — only glow flickers — so the
+ * whole village is recorded once per (world, stage) and replayed per frame.
+ * Culling stays live: each box carries its object's cull test.
+ */
+interface VillageBox {
+  x0: number; y0: number; z0: number; x1: number; y1: number; z1: number;
+  r: number; g: number; b: number; unlit: boolean;
+  /** Glow kind: 0 = fixed e0; 1 = e0 + e1·sin(t·e2+e3); 2 = lantern flicker (e1 = cottage id). */
+  ek: 0 | 1 | 2; e0: number; e1: number; e2: number; e3: number;
+  /** Cull group: 0 = cottage radius (propR2+900 about gx,gy), 1 = near (propR2), 2 = always. */
+  gk: 0 | 1 | 2; gx: number; gy: number;
+}
+
+interface VillageBeamWork {
+  x: number; y: number; c: Cottage;
+}
+
+interface VillageBake {
+  key: string;
+  boxes: VillageBox[];
+  beams: VillageBeamWork[];
+  burning: boolean;
+  /** Static (non-glowing) boxes as one resident mesh: geometry uploads once, per frame is one instance. */
+  mesh: Mesh3D | null;
+}
+
+/** World-space identity for the static village mesh (verts are already placed). */
+const VILLAGE_IDENT = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
+
+/** drawBox's 12 tris for one box, with its face shading — the static mesh path. */
+function boxTris(b: VillageBox, out: Tri3D[]): void {
+  const { x0, y0, z0, x1, y1, z1, r, g, b: bb } = b;
+  const sh = (v: number, k: number) => Math.round(v * k);
+  const fr = sh(r, 0.84), fg = sh(g, 0.84), fb = sh(bb, 0.84);
+  const sr = sh(r, 0.72), sg = sh(g, 0.72), sb = sh(bb, 0.72);
+  const T = (ax: number, ay: number, az: number, bx: number, by: number, bz: number,
+    cx: number, cy: number, cz: number, cr: number, cg: number, cb: number) =>
+    out.push({ ax, ay, az, bx, by, bz, cx, cy, cz, r: cr, g: cg, b: cb });
+  T(x0, y0, z1, x1, y0, z1, x1, y1, z1, r, g, bb);
+  T(x0, y0, z1, x1, y1, z1, x0, y1, z1, r, g, bb);
+  T(x0, y0, z0, x1, y0, z0, x1, y0, z1, fr, fg, fb);
+  T(x0, y0, z0, x1, y0, z1, x0, y0, z1, fr, fg, fb);
+  T(x1, y1, z0, x0, y1, z0, x0, y1, z1, fr, fg, fb);
+  T(x1, y1, z0, x0, y1, z1, x1, y1, z1, fr, fg, fb);
+  T(x0, y1, z0, x0, y0, z0, x0, y0, z1, sr, sg, sb);
+  T(x0, y1, z0, x0, y0, z1, x0, y1, z1, sr, sg, sb);
+  T(x1, y0, z0, x1, y1, z0, x1, y1, z1, sr, sg, sb);
+  T(x1, y0, z0, x1, y1, z1, x1, y0, z1, sr, sg, sb);
+}
+
+const villageBakes = new WeakMap<object, VillageBake>();
+
+function villageKey(s: { worldVersion: number }, stage: VillageStage, cutKind: string, noteRead: boolean): string {
+  return `${s.worldVersion}:${stage}:${cutKind}:${noteRead ? 1 : 0}`;
+}
 
 /**
  * The village through the run: half-timbered cottages on stone footings with
@@ -23,49 +82,124 @@ export function drawVillage(f: CampFrame): void {
   const s = f.sim, v = s.village;
   if (!v) return;
   if ((v.x - f.cx) ** 2 + (v.y - f.cy) ** 2 > (Math.sqrt(f.propR2) + 80) ** 2) return;
-  const { cam, fb } = f;
   const stage = s.villageStage;
-  const t = s.t;
-  drawVillageDressing(f, stage);
-  if (stage === "burning") {
-    drawVillagePyre(f, v.x, v.y, s.cutaway?.kind === "village" ? "blazing" : "smoldering");
+  const cutKind = s.cutaway?.kind ?? "";
+  const key = villageKey(s, stage, cutKind, !!v.noteRead);
+  let bake = villageBakes.get(v);
+  if (!bake || bake.key !== key) {
+    bake = buildVillageBake(f, v, stage, cutKind);
+    bake.key = key;
+    villageBakes.set(v, bake);
+  }
+  replayVillage(f, bake);
+}
+
+type VillagePut = (
+  x0: number, y0: number, z0: number, x1: number, y1: number, z1: number,
+  r: number, g: number, b: number, unlit?: boolean,
+  ek?: 0 | 1 | 2, e0?: number, e1?: number, e2?: number, e3?: number,
+) => void;
+
+/** Boxes that follow share one cull test: record them under it. */
+function villageGroup(out: VillageBox[], gk: 0 | 1 | 2, gx: number, gy: number): VillagePut {
+  return (x0, y0, z0, x1, y1, z1, r, g, b, unlit = false,
+    ek: 0 | 1 | 2 = 0, e0 = 0, e1 = 0, e2 = 0, e3 = 0) => {
+    out.push({ x0, y0, z0, x1, y1, z1, r, g, b, unlit, ek, e0, e1, e2, e3, gk, gx, gy });
+  };
+}
+
+function replayVillage(f: CampFrame, bake: VillageBake): void {
+  const { cam, fb } = f;
+  const t = f.sim.t;
+  const nightK = clamp((0.6 - f.sim.daylight) / 0.4, 0, 1);
+  const cx = f.cx, cy = f.cy;
+  const cottageR2 = f.propR2 + 900, nearR2 = f.propR2;
+  // The static mesh carries every non-glowing box in one instance; glowing
+  // boxes still draw singly so each flickers on its own.
+  let staticOk = false;
+  if (bake.mesh && fb.drawResidentMesh) {
+    if (fb.gpuOnly) fb.recordCam = cam;
+    staticOk = fb.drawResidentMesh(bake.mesh, VILLAGE_IDENT, 1, 0, 1, false, 0, 0, 0, 0, 0, 0);
+  }
+  let gk = -1, show = true;
+  for (const b of bake.boxes) {
+    if (staticOk && b.ek === 0) continue;
+    if (b.gk !== gk) {
+      gk = b.gk;
+      show = gk === 2 || (b.gx - cx) ** 2 + (b.gy - cy) ** 2 <= (gk === 0 ? cottageR2 : nearR2);
+    }
+    if (!show) continue;
+    const emit = b.ek === 0 ? b.e0
+      : b.ek === 1 ? b.e0 + b.e1 * Math.sin(t * b.e2 + b.e3)
+      : (0.15 + 0.85 * nightK) * (0.85 + 0.15 * Math.sin(t * 0.21 + b.e1 * 3) * Math.sin(t * 0.07 + b.e1));
+    fb.drawBox(cam, b.x0, b.y0, b.z0, b.x1, b.y1, b.z1, b.r, b.g, b.b, b.unlit, emit);
+  }
+  // Beams stay live: their hp and shake change as the raid plays out.
+  const burning = bake.burning;
+  for (const w of bake.beams) {
+    const c = w.c;
+    if ((c.x - cx) ** 2 + (c.y - cy) ** 2 > cottageR2) continue;
+    for (const bm of c.beams) {
+      if (bm.hp <= 0) continue;
+      const jig = bm.shake > 0 ? Math.sin(bm.shake * 2.4) * 0.6 : 0;
+      const dx = Math.cos(bm.yaw), dy = Math.sin(bm.yaw);
+      const glow = burning ? 0.35 + 0.25 * Math.sin(t * 0.09 + bm.id) : 0;
+      const [br, bg, bb] = burning ? [44, 32, 26] : [92, 74, 58];
+      for (let k = -4; k <= 4; k++) {
+        const px = bm.x + dx * k * 2.4 + jig, py = bm.y + dy * k * 2.4;
+        const pz = bm.z + 2 + (k + 4) * 0.35;
+        fb.drawBox(cam, px - 1.6, py - 1.6, pz, px + 1.6, py + 1.6, pz + 2.8, br, bg, bb);
+        // A glowing seam along the top while it smoulders.
+        if (burning && (k + bm.id) % 2 === 0) fb.drawBox(cam, px - 0.7, py - 0.7, pz + 2.8, px + 0.7, py + 0.7, pz + 3.3, 255, 130, 50, false, glow);
+      }
+    }
+  }
+}
+function buildVillageBake(f: CampFrame, v: Village, stage: VillageStage, cutKind: string): VillageBake {
+  const boxes: VillageBox[] = [];
+  const beams: VillageBeamWork[] = [];
+  const burning = stage === "burning";
+  buildVillageDressing(f, stage, v, boxes);
+  if (burning) {
+    buildVillagePyre(f, v.x, v.y, cutKind === "village" ? "blazing" : "smoldering", villageGroup(boxes, 2, v.x, v.y));
   } else if (stage === "remnants") {
-    drawVillagePyre(f, v.x, v.y, "remnants");
+    buildVillagePyre(f, v.x, v.y, "remnants", villageGroup(boxes, 2, v.x, v.y));
   }
   // Act III on: a charred sign on the square, an ember still glowing in it until it has been read.
   if (stage === "remnants") {
+    const put = villageGroup(boxes, 2, v.x, v.y);
     const sg = ruinSign(v), gz = f.heightAt(sg.x, sg.y);
-    fb.drawBox(cam, sg.x - 0.8, sg.y - 0.8, gz, sg.x + 0.8, sg.y + 0.8, gz + 12, 46, 38, 34);
-    fb.drawBox(cam, sg.x - 5, sg.y - 0.6, gz + 7, sg.x + 5, sg.y + 0.6, gz + 12.5, 70, 58, 50);
-    fb.drawBox(cam, sg.x + 2.6, sg.y - 0.7, gz + 11, sg.x + 5, sg.y + 0.7, gz + 12.6, 24, 20, 18);
+    put(sg.x - 0.8, sg.y - 0.8, gz, sg.x + 0.8, sg.y + 0.8, gz + 12, 46, 38, 34);
+    put(sg.x - 5, sg.y - 0.6, gz + 7, sg.x + 5, sg.y + 0.6, gz + 12.5, 70, 58, 50);
+    put(sg.x + 2.6, sg.y - 0.7, gz + 11, sg.x + 5, sg.y + 0.7, gz + 12.6, 24, 20, 18);
     if (!v.noteRead) {
-      const glow = 0.6 + 0.4 * Math.sin(t * 0.09);
-      fb.drawBox(cam, sg.x - 1.2, sg.y - 0.8, gz + 9, sg.x + 0.2, sg.y + 0.8, gz + 10.2, 255, 140, 60, false, glow);
+      put(sg.x - 1.2, sg.y - 0.8, gz + 9, sg.x + 0.2, sg.y + 0.8, gz + 10.2, 255, 140, 60, false, 1, 0.6, 0.4, 0.09, 0);
     }
   }
   for (const c of v.cottages) {
-    if ((c.x - f.cx) ** 2 + (c.y - f.cy) ** 2 > f.propR2 + 900) continue;
+    const put = villageGroup(boxes, 0, c.x, c.y);
     const sz = cottageSize(c), paint = COTTAGE_PAINT[c.variant % COTTAGE_PAINT.length];
     const door = doorOf(c, v);
     const z = c.z;
     const x0 = c.x - sz.hx, x1 = c.x + sz.hx, y0 = c.y - sz.hy, y1 = c.y + sz.hy;
     /** A box set into the wall with outward normal (nx, ny), `along` from its middle. */
-    const onWall = (nx: number, ny: number, along: number, w: number, za: number, zb: number, rgb: readonly number[], emit = 0) => {
+    const onWall = (nx: number, ny: number, along: number, w: number, za: number, zb: number, rgb: readonly number[],
+      ek: 0 | 1 | 2 = 0, e0 = 0, e1 = 0, e2 = 0, e3 = 0) => {
       const wx = nx ? c.x + nx * sz.hx : c.x + along, wy = ny ? c.y + ny * sz.hy : c.y + along;
       const hx = nx ? 0.7 : w / 2, hy = ny ? 0.7 : w / 2;
-      fb.drawBox(cam, wx - hx, wy - hy, za, wx + hx, wy + hy, zb, rgb[0], rgb[1], rgb[2], false, emit);
+      put(wx - hx, wy - hy, za, wx + hx, wy + hy, zb, rgb[0], rgb[1], rgb[2], false, ek, e0, e1, e2, e3);
     };
     // The stone footing outlasts everything.
     const stoneShade = stage === "standing" ? 128 : stage === "burning" ? 70 : 112;
-    fb.drawBox(cam, x0 - 1, y0 - 1, z - 1, x1 + 1, y1 + 1, z + 2, stoneShade, stoneShade - 6, stoneShade - 14);
+    put(x0 - 1, y0 - 1, z - 1, x1 + 1, y1 + 1, z + 2, stoneShade, stoneShade - 6, stoneShade - 14);
     if (stage === "standing") {
       const [wr, wg, wb] = paint.wall, [rr, rg, rb] = paint.roof, [tr, tg, tb] = paint.timber;
-      fb.drawBox(cam, x0, y0, z + 2, x1, y1, z + sz.h, wr, wg, wb);
+      put(x0, y0, z + 2, x1, y1, z + sz.h, wr, wg, wb);
       // Timber frame: corner posts and a beam under the eaves.
       for (const [px, py] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]] as const) {
-        fb.drawBox(cam, px - 1, py - 1, z + 2, px + 1, py + 1, z + sz.h, tr, tg, tb);
+        put(px - 1, py - 1, z + 2, px + 1, py + 1, z + sz.h, tr, tg, tb);
       }
-      fb.drawBox(cam, x0 - 0.4, y0 - 0.4, z + sz.h - 1.6, x1 + 0.4, y1 + 0.4, z + sz.h, tr, tg, tb);
+      put(x0 - 0.4, y0 - 0.4, z + sz.h - 1.6, x1 + 0.4, y1 + 0.4, z + sz.h, tr, tg, tb);
       // A pitched roof along the long side, overhanging the walls.
       const alongX = sz.hx >= sz.hy;
       const steps = 6, half = (alongX ? sz.hy : sz.hx) + 2;
@@ -73,43 +207,42 @@ export function drawVillage(f: CampFrame): void {
         const inset = (k / steps) * half;
         const kz = z + sz.h + k * 2.2;
         const shade = k * 5;
-        if (alongX) fb.drawBox(cam, x0 - 2, c.y - half + inset, kz, x1 + 2, c.y + half - inset, kz + 2.2, rr - shade, rg - shade, rb - shade);
-        else fb.drawBox(cam, c.x - half + inset, y0 - 2, kz, c.x + half - inset, y1 + 2, kz + 2.2, rr - shade, rg - shade, rb - shade);
+        if (alongX) put(x0 - 2, c.y - half + inset, kz, x1 + 2, c.y + half - inset, kz + 2.2, rr - shade, rg - shade, rb - shade);
+        else put(c.x - half + inset, y0 - 2, kz, c.x + half - inset, y1 + 2, kz + 2.2, rr - shade, rg - shade, rb - shade);
       }
       // The door faces the square, with a warm window either side; more windows round the sides.
       onWall(door.nx, door.ny, 0, 4, z + 2, z + 11, [84, 56, 36]);
-      const glow = 0.75 + 0.1 * Math.sin(t * 0.05 + c.id);
       const doorSpan = door.nx ? sz.hy : sz.hx;
-      for (const side of [-1, 1]) onWall(door.nx, door.ny, side * doorSpan * 0.55, 3.5, z + 6, z + 10, [255, 206, 120], glow);
-      onWall(-door.nx, -door.ny, 0, 3.5, z + 6, z + 10, [255, 206, 120], glow);
-      onWall(door.ny, door.nx, 0, 3.5, z + 6, z + 10, [255, 196, 110], glow);
+      for (const side of [-1, 1]) onWall(door.nx, door.ny, side * doorSpan * 0.55, 3.5, z + 6, z + 10, [255, 206, 120], 1, 0.75, 0.1, 0.05, c.id);
+      onWall(-door.nx, -door.ny, 0, 3.5, z + 6, z + 10, [255, 206, 120], 1, 0.75, 0.1, 0.05, c.id);
+      onWall(door.ny, door.nx, 0, 3.5, z + 6, z + 10, [255, 196, 110], 1, 0.75, 0.1, 0.05, c.id);
       // A lantern on a post beside the door, lit from dusk.
       {
-        const nightK = clamp((0.6 - s.daylight) / 0.4, 0, 1);
         const span = door.nx ? sz.hy : sz.hx, out = (door.nx ? sz.hx : sz.hy) + 4, side = (c.id & 1) ? 1 : -1;
         const px = door.nx ? c.x + door.nx * out : c.x + side * span * 0.85;
         const py = door.ny ? c.y + door.ny * out : c.y + side * span * 0.85;
         const pz = f.heightAt(px, py);
-        fb.drawBox(cam, px - 0.7, py - 0.7, pz, px + 0.7, py + 0.7, pz + 13, 74, 52, 34);
+        put(px - 0.7, py - 0.7, pz, px + 0.7, py + 0.7, pz + 13, 74, 52, 34);
         const lx = px - door.nx * 2.2, ly = py - door.ny * 2.2;
-        fb.drawBox(cam, px - 0.4 - Math.abs(door.nx) * 1.8, py - 0.4 - Math.abs(door.ny) * 1.8, pz + 12.4, px + 0.4 + Math.abs(door.nx) * 0.2, py + 0.4 + Math.abs(door.ny) * 0.2, pz + 13.2, 74, 52, 34);
-        const flick = 0.85 + 0.15 * Math.sin(t * 0.21 + c.id * 3) * Math.sin(t * 0.07 + c.id);
-        fb.drawBox(cam, lx - 1.2, ly - 1.2, pz + 9, lx + 1.2, ly + 1.2, pz + 12, 255, 200, 112, false, (0.15 + 0.85 * nightK) * flick);
-        fb.drawBox(cam, lx - 1.5, ly - 1.5, pz + 12, lx + 1.5, ly + 1.5, pz + 12.6, 40, 36, 34);
+        put(px - 0.4 - Math.abs(door.nx) * 1.8, py - 0.4 - Math.abs(door.ny) * 1.8, pz + 12.4, px + 0.4 + Math.abs(door.nx) * 0.2, py + 0.4 + Math.abs(door.ny) * 0.2, pz + 13.2, 74, 52, 34);
+        put(lx - 1.2, ly - 1.2, pz + 9, lx + 1.2, ly + 1.2, pz + 12, 255, 200, 112, false, 2, 0, c.id);
+        put(lx - 1.5, ly - 1.5, pz + 12, lx + 1.5, ly + 1.5, pz + 12.6, 40, 36, 34);
       }
       // A chimney through the roof at one end (its smoke is the sim's).
       const ch = chimneyOf(c);
-      fb.drawBox(cam, ch.x - 1.8, ch.y - 1.8, z + sz.h, ch.x + 1.8, ch.y + 1.8, ch.z, 132, 116, 104);
+      put(ch.x - 1.8, ch.y - 1.8, z + sz.h, ch.x + 1.8, ch.y + 1.8, ch.z, 132, 116, 104);
       continue;
     }
     const burning = stage === "burning";
     // The walls that are left: posts at the corners and broken runs of wall between, lower once cold.
     const stub = burning ? 1 : 0.5;
     const [wr, wg, wb] = burning ? [58, 46, 40] : [104, 98, 90];
-    [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].forEach(([px, py], i) => {
-      const h = (7 + ((i * 7 + c.variant * 3) % 7)) * stub;
-      fb.drawBox(cam, px - 1.3, py - 1.3, z + 2, px + 1.3, py + 1.3, z + 2 + h, wr, wg, wb);
-    });
+    const corners = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]];
+    for (let pi = 0; pi < 4; pi++) {
+      const px = corners[pi][0], py = corners[pi][1];
+      const h = (7 + ((pi * 7 + c.variant * 3) % 7)) * stub;
+      put(px - 1.3, py - 1.3, z + 2, px + 1.3, py + 1.3, z + 2 + h, wr, wg, wb);
+    }
     for (const [nx, ny] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
       const span = nx ? sz.hy : sz.hx;
       for (let k = -2; k <= 2; k++) {
@@ -125,8 +258,8 @@ export function drawVillage(f: CampFrame): void {
       for (let k = 0; k < 9; k++) {
         const a = k * 2.399 + c.id, r = e.r * (0.25 + ((k * 37) % 10) / 14);
         const ex = e.x + Math.cos(a) * r, ey = e.y + Math.sin(a) * r;
-        const glow = 0.45 + 0.35 * Math.sin(t * 0.13 + k * 1.7);
-        fb.drawBox(cam, ex - 1.4, ey - 1.4, f.heightAt(ex, ey), ex + 1.4, ey + 1.4, f.heightAt(ex, ey) + 0.7, 255, 120 + k * 6, 40, false, glow);
+        const gz = f.heightAt(ex, ey);
+        put(ex - 1.4, ey - 1.4, gz, ex + 1.4, ey + 1.4, gz + 0.7, 255, 120 + k * 6, 40, false, 1, 0.45, 0.35, 0.13, k * 1.7);
       }
     } else {
       // Grass back between the stones.
@@ -134,45 +267,53 @@ export function drawVillage(f: CampFrame): void {
         const a = k * 2.399 + c.id, r = 5 + ((k * 29) % 11);
         const gx = c.x + Math.cos(a) * r, gy = c.y + Math.sin(a) * r;
         const gz = f.heightAt(gx, gy);
-        fb.drawBox(cam, gx - 0.8, gy - 0.8, gz, gx + 0.8, gy + 0.8, gz + 2.5 + (k % 3), 96, 150, 70);
+        put(gx - 0.8, gy - 0.8, gz, gx + 0.8, gy + 0.8, gz + 2.5 + (k % 3), 96, 150, 70);
       }
     }
-    for (const b of c.beams) {
-      if (b.hp <= 0) continue;
-      const jig = b.shake > 0 ? Math.sin(b.shake * 2.4) * 0.6 : 0;
-      const dx = Math.cos(b.yaw), dy = Math.sin(b.yaw);
-      const glow = burning ? 0.35 + 0.25 * Math.sin(t * 0.09 + b.id) : 0;
-      const [br, bg, bb] = burning ? [44, 32, 26] : [92, 74, 58];
-      for (let k = -4; k <= 4; k++) {
-        const px = b.x + dx * k * 2.4 + jig, py = b.y + dy * k * 2.4;
-        const pz = b.z + 2 + (k + 4) * 0.35;
-        fb.drawBox(cam, px - 1.6, py - 1.6, pz, px + 1.6, py + 1.6, pz + 2.8, br, bg, bb);
-        // A glowing seam along the top while it smoulders.
-        if (burning && (k + b.id) % 2 === 0) fb.drawBox(cam, px - 0.7, py - 0.7, pz + 2.8, px + 0.7, py + 0.7, pz + 3.3, 255, 130, 50, false, glow);
-      }
+    // Fallen beams draw live: their hp and shake change during raids.
+    beams.push({ x: c.x, y: c.y, c });
+  }
+  // Static boxes become one resident mesh: uploaded once, one instance a frame.
+  // Only built where a resident-mesh hook exists (native/WebGL record paths);
+  // the software rasterizer keeps the per-box fallback.
+  let mesh: Mesh3D | null = null;
+  if (f.fb.drawResidentMesh) {
+    const tris: Tri3D[] = [];
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+    for (const b of boxes) {
+      if (b.ek !== 0) continue;
+      boxTris(b, tris);
+      if (b.x0 < x0) x0 = b.x0; if (b.y0 < y0) y0 = b.y0; if (b.z0 < z0) z0 = b.z0;
+      if (b.x1 > x1) x1 = b.x1; if (b.y1 > y1) y1 = b.y1; if (b.z1 > z1) z1 = b.z1;
+    }
+    if (tris.length) {
+      mesh = {
+        tris,
+        cz: (z0 + z1) / 2,
+        rad: Math.sqrt((x1 - x0) ** 2 + (y1 - y0) ** 2 + (z1 - z0) ** 2) * 0.5,
+      };
     }
   }
+  return { key: "", boxes, beams, burning, mesh };
 }
 
 /** The village square's timber pyre: blazing in the Act II cutaway, smoldering through Act II, and charred remnants after. */
-function drawVillagePyre(f: CampFrame, x: number, y: number, mode: "blazing" | "smoldering" | "remnants"): void {
-  const { cam, fb } = f;
+function buildVillagePyre(f: CampFrame, x: number, y: number, mode: "blazing" | "smoldering" | "remnants", put: VillagePut): void {
   const z = f.heightAt(x, y);
-  const t = f.sim.t;
   if (mode === "blazing") {
-    fb.drawBox(cam, x - 1, y - 1, z, x + 1, y + 1, z + 49, 65, 43, 30);
-    fb.drawBox(cam, x - 1.7, y - 1.3, z + 46, x + 1.7, y + 1.3, z + 51, 45, 33, 27);
+    put(x - 1, y - 1, z, x + 1, y + 1, z + 49, 65, 43, 30);
+    put(x - 1.7, y - 1.3, z + 46, x + 1.7, y + 1.3, z + 51, 45, 33, 27);
     for (let i = 0; i < 6; i++) {
       const length = 13 - i * 1.6, spread = 8 - i * 1.1, h = z + i * 2.85;
       const width = 1.65 - i * 0.09;
       for (const side of [-1, 1]) {
         const offset = side * spread;
         if (i % 2 === 0) {
-          fb.drawBox(cam, x - length, y + offset - width, h, x + length, y + offset + width, h + 2.8, 82 + i * 4, 48 + i * 3, 28);
-          fb.drawBox(cam, x + length - 0.3, y + offset - width + 0.2, h + 0.2, x + length + 0.1, y + offset + width - 0.2, h + 2.6, 142, 85, 44);
+          put(x - length, y + offset - width, h, x + length, y + offset + width, h + 2.8, 82 + i * 4, 48 + i * 3, 28);
+          put(x + length - 0.3, y + offset - width + 0.2, h + 0.2, x + length + 0.1, y + offset + width - 0.2, h + 2.6, 142, 85, 44);
         } else {
-          fb.drawBox(cam, x + offset - width, y - length, h, x + offset + width, y + length, h + 2.8, 93 + i * 4, 54 + i * 3, 29);
-          fb.drawBox(cam, x + offset - width + 0.2, y - length - 0.1, h + 0.2, x + offset + width - 0.2, y - length + 0.3, h + 2.6, 147, 87, 44);
+          put(x + offset - width, y - length, h, x + offset + width, y + length, h + 2.8, 93 + i * 4, 54 + i * 3, 29);
+          put(x + offset - width + 0.2, y - length - 0.1, h + 0.2, x + offset + width - 0.2, y - length + 0.3, h + 2.6, 147, 87, 44);
         }
       }
     }
@@ -181,11 +322,11 @@ function drawVillagePyre(f: CampFrame, x: number, y: number, mode: "blazing" | "
 
   // Charred ash bed under the pyre.
   const ashR = mode === "smoldering" ? 11 : 9.5;
-  fb.drawBox(cam, x - ashR, y - ashR, z - 0.2, x + ashR, y + ashR, z + 0.7, 34, 30, 28);
+  put(x - ashR, y - ashR, z - 0.2, x + ashR, y + ashR, z + 0.7, 34, 30, 28);
   // Blackened, broken center stake — taller while smoldering, stump once cold.
   const stakeH = mode === "smoldering" ? 31 : 18;
-  fb.drawBox(cam, x - 1, y - 1, z, x + 1, y + 1, z + stakeH, 42, 32, 26);
-  fb.drawBox(cam, x - 0.7, y - 0.9, z + stakeH - 2, x + 1.1, y + 0.6, z + stakeH + 2.5, 30, 24, 21);
+  put(x - 1, y - 1, z, x + 1, y + 1, z + stakeH, 42, 32, 26);
+  put(x - 0.7, y - 0.9, z + stakeH - 2, x + 1.1, y + 0.6, z + stakeH + 2.5, 30, 24, 21);
 
   // Collapsed charred timber tiers: 4 while smoldering in Act II, 2 as cold bandit remnants from Act III on.
   const layers = mode === "smoldering" ? 4 : 2;
@@ -198,9 +339,9 @@ function drawVillagePyre(f: CampFrame, x: number, y: number, mode: "blazing" | "
     for (const side of [-1, 1]) {
       const offset = side * spread;
       if (i % 2 === 0) {
-        fb.drawBox(cam, x - length, y + offset - width, h, x + length, y + offset + width, h + 2.3, cr + i * 2, cg + i * 2, cb + i * 2);
+        put(x - length, y + offset - width, h, x + length, y + offset + width, h + 2.3, cr + i * 2, cg + i * 2, cb + i * 2);
       } else {
-        fb.drawBox(cam, x + offset - width, y - length, h, x + offset + width, y + length, h + 2.3, cr + 4 + i * 2, cg + 3 + i * 2, cb + 2 + i * 2);
+        put(x + offset - width, y - length, h, x + offset + width, y + length, h + 2.3, cr + 4 + i * 2, cg + 3 + i * 2, cb + 2 + i * 2);
       }
     }
   }
@@ -210,8 +351,7 @@ function drawVillagePyre(f: CampFrame, x: number, y: number, mode: "blazing" | "
     for (let k = 0; k < 7; k++) {
       const a = k * 2.399, r = 1.8 + (k % 4) * 1.7;
       const ex = x + Math.cos(a) * r, ey = y + Math.sin(a) * r;
-      const glow = 0.5 + 0.35 * Math.sin(t * 0.14 + k * 1.9);
-      fb.drawBox(cam, ex - 1.3, ey - 1.3, z + 0.6, ex + 1.3, ey + 1.3, z + 1.8 + (k % 2) * 0.8, 255, 115 + k * 8, 38, false, glow);
+      put(ex - 1.3, ey - 1.3, z + 0.6, ex + 1.3, ey + 1.3, z + 1.8 + (k % 2) * 0.8, 255, 115 + k * 8, 38, false, 1, 0.5, 0.35, 0.14, k * 1.9);
     }
   }
 }
@@ -221,34 +361,37 @@ function drawVillagePyre(f: CampFrame, x: number, y: number, mode: "blazing" | "
  * the gardens, the stacked wood and most of the fence in Act II; by Act III
  * only posts, the well's stones and weeds are left.
  */
-function drawVillageDressing(f: CampFrame, stage: VillageStage): void {
-  const s = f.sim, d = s.villageDressing, v = s.village;
+function buildVillageDressing(f: CampFrame, stage: VillageStage, v: Village, boxes: VillageBox[]): void {
+  const s = f.sim, d = s.villageDressing;
   if (!d || !v) return;
-  const { cam, fb } = f;
-  const near = (x: number, y: number) => (x - f.cx) ** 2 + (y - f.cy) ** 2 <= f.propR2;
   const standing = stage === "standing", burning = stage === "burning";
   // Fences: posts and two rails; charred and broken in the ruins, bare posts after.
   const [fr, fg, fbl] = standing ? [140, 98, 56] : burning ? [56, 44, 36] : [104, 96, 84];
-  d.fences.forEach((fe, i) => {
-    if (!near(fe.ax, fe.ay)) return;
-    const byHouse = v.cottages.some(c => Math.hypot(fe.ax - c.x, fe.ay - c.y) < 34);
-    if (burning && (byHouse || i % 3 === 0)) return;
-    if (stage === "remnants" && (byHouse ? i % 2 === 0 : i % 4 === 0)) return;
+  for (let i = 0; i < d.fences.length; i++) {
+    const fe = d.fences[i];
+    let byHouse = false;
+    for (const c of v.cottages) {
+      const dx = fe.ax - c.x, dy = fe.ay - c.y;
+      if (dx * dx + dy * dy < 34 * 34) { byHouse = true; break; }
+    }
+    if (burning && (byHouse || i % 3 === 0)) continue;
+    if (stage === "remnants" && (byHouse ? i % 2 === 0 : i % 4 === 0)) continue;
+    const put = villageGroup(boxes, 1, fe.ax, fe.ay);
     const za = f.heightAt(fe.ax, fe.ay), zb = f.heightAt(fe.bx, fe.by);
     const postH = standing ? 9 : burning ? 6 : 5;
-    fb.drawBox(cam, fe.ax - 1.2, fe.ay - 1.2, za, fe.ax + 1.2, fe.ay + 1.2, za + postH, fr, fg, fbl);
-    if (stage === "remnants") return;
+    put(fe.ax - 1.2, fe.ay - 1.2, za, fe.ax + 1.2, fe.ay + 1.2, za + postH, fr, fg, fbl);
+    if (stage === "remnants") continue;
     for (const h of burning ? [3.2] : [3.4, 6.8]) {
       for (let k = 0; k < 5; k++) {
         const u = (k + 0.5) / 5;
         const rx = fe.ax + (fe.bx - fe.ax) * u, ry = fe.ay + (fe.by - fe.ay) * u, rz = za + (zb - za) * u + h;
-        fb.drawBox(cam, rx - 1.2, ry - 1.2, rz - 0.7, rx + 1.2, ry + 1.2, rz + 0.7, fr + 12, fg + 8, fbl + 6);
+        put(rx - 1.2, ry - 1.2, rz - 0.7, rx + 1.2, ry + 1.2, rz + 0.7, fr + 12, fg + 8, fbl + 6);
       }
     }
-  });
+  }
   // Gardens: tilled rows with crops, ash, then weeds.
   for (const g of d.gardens) {
-    if (!near((g.x0 + g.x1) / 2, (g.y0 + g.y1) / 2)) continue;
+    const put = villageGroup(boxes, 1, (g.x0 + g.x1) / 2, (g.y0 + g.y1) / 2);
     const rows = 4;
     for (let r = 0; r < rows; r++) {
       const u = (r + 0.5) / rows;
@@ -258,19 +401,19 @@ function drawVillageDressing(f: CampFrame, stage: VillageStage): void {
         const y = g.alongX ? g.y0 + 2 + (g.y1 - g.y0 - 4) * u : g.y0 + 2 + (g.y1 - g.y0 - 4) * w;
         const z = f.heightAt(x, y);
         if (standing) {
-          fb.drawBox(cam, x - 1.8, y - 1.8, z, x + 1.8, y + 1.8, z + 0.8, 112, 78, 50);
+          put(x - 1.8, y - 1.8, z, x + 1.8, y + 1.8, z + 0.8, 112, 78, 50);
           const tall = 2 + ((r * 3 + k) % 3);
-          fb.drawBox(cam, x - 1, y - 1, z + 0.8, x + 1, y + 1, z + 0.8 + tall, 86 + r * 10, 152, 64);
+          put(x - 1, y - 1, z + 0.8, x + 1, y + 1, z + 0.8 + tall, 86 + r * 10, 152, 64);
         } else if (burning) {
-          fb.drawBox(cam, x - 1.8, y - 1.8, z, x + 1.8, y + 1.8, z + 0.6, 40, 34, 30);
+          put(x - 1.8, y - 1.8, z, x + 1.8, y + 1.8, z + 0.6, 40, 34, 30);
         } else if ((r + k) % 2 === 0) {
-          fb.drawBox(cam, x - 0.9, y - 0.9, z, x + 0.9, y + 0.9, z + 2.5 + (k % 3), 100, 148, 72);
+          put(x - 0.9, y - 0.9, z, x + 0.9, y + 0.9, z + 2.5 + (k % 3), 100, 148, 72);
         }
       }
     }
   }
   for (const p of d.props) {
-    if (!near(p.x, p.y)) continue;
+    const put = villageGroup(boxes, 1, p.x, p.y);
     const z = f.heightAt(p.x, p.y);
     if (p.kind === "well") {
       // A ring of stones, posts and a little roof while the village stands.
@@ -278,21 +421,21 @@ function drawVillageDressing(f: CampFrame, stage: VillageStage): void {
       for (let k = 0; k < 10; k++) {
         const a = (k / 10) * Math.PI * 2;
         const x = p.x + Math.cos(a) * 4.6, y = p.y + Math.sin(a) * 4.6;
-        fb.drawBox(cam, x - 1.6, y - 1.6, z, x + 1.6, y + 1.6, z + 4.5 - (k % 2) * 0.6, sh, sh - 4, sh - 10);
+        put(x - 1.6, y - 1.6, z, x + 1.6, y + 1.6, z + 4.5 - (k % 2) * 0.6, sh, sh - 4, sh - 10);
       }
-      fb.drawBox(cam, p.x - 3.4, p.y - 3.4, z, p.x + 3.4, p.y + 3.4, z + 1, 30, 46, 64);
+      put(p.x - 3.4, p.y - 3.4, z, p.x + 3.4, p.y + 3.4, z + 1, 30, 46, 64);
       if (stage === "remnants") {
-        fb.drawBox(cam, p.x + 3.6, p.y - 1, z + 4, p.x + 5.4, p.y + 1, z + 4.8, 96, 140, 70);
+        put(p.x + 3.6, p.y - 1, z + 4, p.x + 5.4, p.y + 1, z + 4.8, 96, 140, 70);
         continue;
       }
       const [pr, pg, pb] = standing ? [120, 84, 50] : [48, 38, 32];
-      fb.drawBox(cam, p.x - 5, p.y - 0.9, z, p.x - 3.4, p.y + 0.9, z + (standing ? 13 : 7), pr, pg, pb);
-      fb.drawBox(cam, p.x + 3.4, p.y - 0.9, z, p.x + 5, p.y + 0.9, z + (standing ? 13 : 5), pr, pg, pb);
+      put(p.x - 5, p.y - 0.9, z, p.x - 3.4, p.y + 0.9, z + (standing ? 13 : 7), pr, pg, pb);
+      put(p.x + 3.4, p.y - 0.9, z, p.x + 5, p.y + 0.9, z + (standing ? 13 : 5), pr, pg, pb);
       if (standing) {
-        fb.drawBox(cam, p.x - 5, p.y - 0.6, z + 11, p.x + 5, p.y + 0.6, z + 12.2, pr, pg, pb);
-        fb.drawBox(cam, p.x - 6.5, p.y - 4, z + 13, p.x + 6.5, p.y + 4, z + 14.5, 150, 74, 52);
-        fb.drawBox(cam, p.x - 5, p.y - 2.5, z + 14.5, p.x + 5, p.y + 2.5, z + 16, 136, 66, 46);
-        fb.drawBox(cam, p.x - 1.1, p.y - 1.1, z + 7, p.x + 1.1, p.y + 1.1, z + 9.5, 104, 80, 56);
+        put(p.x - 5, p.y - 0.6, z + 11, p.x + 5, p.y + 0.6, z + 12.2, pr, pg, pb);
+        put(p.x - 6.5, p.y - 4, z + 13, p.x + 6.5, p.y + 4, z + 14.5, 150, 74, 52);
+        put(p.x - 5, p.y - 2.5, z + 14.5, p.x + 5, p.y + 2.5, z + 16, 136, 66, 46);
+        put(p.x - 1.1, p.y - 1.1, z + 7, p.x + 1.1, p.y + 1.1, z + 9.5, 104, 80, 56);
       }
       continue;
     }
@@ -300,10 +443,10 @@ function drawVillageDressing(f: CampFrame, stage: VillageStage): void {
       if (!standing) continue;
       const ax = Math.cos(p.yaw), ay = Math.sin(p.yaw);
       for (let row = 0; row < 3; row++) {
-        for (let k = -2 + (row ? 0 : 0); k <= 2 - row; k++) {
+        for (let k = -2; k <= 2 - row; k++) {
           const off = (k + row * 0.5) * 2.6;
           const x = p.x + ax * off, y = p.y + ay * off;
-          fb.drawBox(cam, x - 1.2, y - 1.2, z + row * 2.2, x + 1.2, y + 1.2, z + row * 2.2 + 2.2, 150 - row * 8, 104 - row * 6, 60);
+          put(x - 1.2, y - 1.2, z + row * 2.2, x + 1.2, y + 1.2, z + row * 2.2 + 2.2, 150 - row * 8, 104 - row * 6, 60);
         }
       }
       continue;
@@ -314,14 +457,14 @@ function drawVillageDressing(f: CampFrame, stage: VillageStage): void {
         const x = p.x + ox, y = p.y + oy;
         const h = burning ? 2.4 : 6;
         const [br, bg, bb] = burning ? [44, 36, 30] : [128, 88, 52];
-        fb.drawBox(cam, x - 1.5, y - 1.5, z, x + 1.5, y + 1.5, z + h, br, bg, bb);
-        if (!burning) fb.drawBox(cam, x - 1.7, y - 1.7, z + h * 0.55, x + 1.7, y + 1.7, z + h * 0.55 + 0.8, 70, 64, 60);
+        put(x - 1.5, y - 1.5, z, x + 1.5, y + 1.5, z + h, br, bg, bb);
+        if (!burning) put(x - 1.7, y - 1.7, z + h * 0.55, x + 1.7, y + 1.7, z + h * 0.55 + 0.8, 70, 64, 60);
       }
       continue;
     }
     if (p.kind === "hay" && standing) {
-      fb.drawBox(cam, p.x - 5, p.y - 4, z, p.x + 5, p.y + 4, z + 4, 214, 182, 92);
-      fb.drawBox(cam, p.x - 3.6, p.y - 2.8, z + 4, p.x + 3.6, p.y + 2.8, z + 6.5, 226, 196, 104);
+      put(p.x - 5, p.y - 4, z, p.x + 5, p.y + 4, z + 4, 214, 182, 92);
+      put(p.x - 3.6, p.y - 2.8, z + 4, p.x + 3.6, p.y + 2.8, z + 6.5, 226, 196, 104);
     }
   }
 }
