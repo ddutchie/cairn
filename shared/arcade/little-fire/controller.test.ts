@@ -45,3 +45,18 @@ it("opens a camp and upgrades or tops up with the remote center button", () => {
   press(sim);
   expect(camp.stackFuel).toBeGreaterThan(1);
 });
+
+it("opens on tab navigation and returns there from the first settings row", () => {
+  const sim = remote();
+  sim.startGame();
+  press(sim, "KeyC");
+  expect(sim.sheetTabFocus).toBe(true);
+  press(sim, "ArrowLeft");
+  expect(sim.sheetTab).toBe("graphics");
+  press(sim);
+  expect(sim.sheetTabFocus).toBe(false);
+  press(sim, "ArrowUp");
+  expect(sim.sheetTabFocus).toBe(true);
+  press(sim, "ArrowRight");
+  expect(sim.sheetTab).toBe("hero");
+});
