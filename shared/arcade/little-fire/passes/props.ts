@@ -62,14 +62,161 @@ function nearbyScenery(list: readonly SceneryPoint[], cx: number, cy: number, ra
 }
 
 export function drawRocks(f: PropsFrame): void {
-  const { cx, cy, propR2 } = f;
+  const { cam } = f;
   const s = f.sim;
+  const fb = f.fb;
+  const { cx, cy, propR2, cx: focusX, cy: focusY, cz: focusZ } = f;
   const forest = getForestMeshes();
-  for (const index of nearbyScenery(s.rocks, cx, cy, Math.sqrt(propR2))) {
+  const bake = getRockBake(s, forest);
+  const lit = fb.lights !== null;
+  const viewR = Math.sqrt(propR2);
+  for (const cell of bake.cells.values()) {
+    const dx = cell.cx - cx, dy = cell.cy - cy;
+    if (dx * dx + dy * dy > propR2 + cell.r * cell.r + 2 * viewR * cell.r) continue;
+    const fade = f.foregroundFade(cam, focusX, focusY, focusZ, cell.cx, cell.cy, cell.top, cell.r);
+    if (fade === "hide") continue;
+    if (fade !== "none" || !fb.drawResidentMesh) {
+      for (const r of cell.rocks) {
+        if (r.kind === "flower" || r.kind === "runestone" || (r.kind === "ruin" && r.variant === 1)) continue;
+        drawRockSingle(f, forest, r);
+      }
+      continue;
+    }
+    if (fb.sphereHidden(cam, cell.cx, cell.cy, cell.cz, cell.r)) {
+      if (fb.gpuOnly && lit && fb.inShadowZone(cam, cell.cx, cell.cy, cell.cz, cell.r)) {
+        const draw = fb.drawResidentMesh;
+        if (draw) for (const g of cell.groups) draw(g.mesh, ROCK_IDENT, 1, g.emit, 1, lit, 0, 0, 0, 0, g.spec, g.shin);
+      }
+      continue;
+    }
+    const draw = fb.drawResidentMesh;
+    if (draw) {
+      let ok = true;
+      for (const g of cell.groups) {
+        if (!draw(g.mesh, ROCK_IDENT, 1, g.emit, 1, lit, 0, 0, 0, 0, g.spec, g.shin)) { ok = false; break; }
+      }
+      if (ok) continue;
+    }
+    for (const r of cell.rocks) {
+      if (r.kind === "flower" || r.kind === "runestone" || (r.kind === "ruin" && r.variant === 1)) continue;
+      drawRockSingle(f, forest, r);
+    }
+  }
+  // Flowers sway, runestones glow, ruin fountains flow, afterlife flames flicker: still live.
+  for (const index of nearbyScenery(s.rocks, cx, cy, viewR)) {
     const r = s.rocks[index];
-    if ((r.x - cx) ** 2 + (r.y - cy) ** 2 > propR2) continue;
+    if (r.kind !== "flower" && r.kind !== "runestone" && !(r.kind === "ruin" && r.variant === 1)) continue;
     drawRockSingle(f, forest, r);
   }
+  if (f.afterlife > 0.05) {
+    for (const index of nearbyScenery(s.rocks, cx, cy, viewR)) {
+      const r = s.rocks[index];
+      const mesh = rockFlameMesh(r, forest);
+      if (!mesh) continue;
+      if ((r.x - cx) ** 2 + (r.y - cy) ** 2 > propR2) continue;
+      const fade = f.foregroundFade(cam, focusX, focusY, focusZ, r.x, r.y, r.z + mesh.cz * r.scale, mesh.rad * r.scale);
+      if (fade !== "none") continue;
+      drawMeshFlames(fb, cam, s, mesh, r.x, r.y, r.z, r.yaw, r.scale, f.afterlife, STONE_FLAMES);
+    }
+  }
+}
+
+/** Static rock geometry per coarse cell: one resident mesh per (mesh, emit) combo. */
+interface RockBakeGroup {
+  mesh: Mesh3D;
+  emit: number; spec: number; shin: number;
+  x0: number; y0: number; z0: number; x1: number; y1: number; z1: number;
+}
+interface RockBakeCell {
+  cx: number; cy: number; cz: number; top: number; r: number;
+  groups: RockBakeGroup[];
+  rocks: RockProp[];
+}
+interface RockBake { version: number; cells: Map<string, RockBakeCell>; }
+const rockBakes = new WeakMap<readonly RockProp[], RockBake>();
+/** World-space identity for baked rock instances (verts are already placed). */
+const ROCK_IDENT = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
+
+/** Mesh + instance params for one rock, exactly as drawRockSingle submits it. Null when live. */
+function rockStaticMesh(r: RockProp, forest: ReturnType<typeof getForestMeshes>): { mesh: Mesh3D; emit: number; spec: number; shin: number } | null {
+  if (r.kind === "flower" || r.kind === "runestone") return null;
+  if (r.kind === "cavern-arch") return { mesh: forest.cavernArch, emit: 0, spec: 0, shin: 0 };
+  if (r.kind === "crystal") return { mesh: forest.crystalCluster, emit: 0.55, spec: 1.0, shin: 42 };
+  if (r.kind === "crag") return { mesh: forest.amberCrag, emit: 0, spec: 0, shin: 0 };
+  if (r.kind === "ruin") {
+    if (r.variant === 1) return null; // fountain draws live via drawCaveRuin
+    return { mesh: r.variant === 4 ? ruinMeshes.arch : r.variant % 2 ? ruinMeshes.column : forest.ruinPillar, emit: 0, spec: 0, shin: 0 };
+  }
+  return { mesh: forest.rocks[r.variant % forest.rocks.length], emit: 0, spec: 0, shin: 0 };
+}
+
+/** Mesh for a burning rock's afterlife flames (null when the rock draws live). */
+function rockFlameMesh(r: RockProp, forest: ReturnType<typeof getForestMeshes>): Mesh3D | null {
+  const sm = rockStaticMesh(r, forest);
+  return r.kind === "crag" || r.kind === "cavern-arch" || (r.kind === "ruin" && sm) ? sm!.mesh : null;
+}
+
+function bakeRockTris(mesh: Mesh3D, x: number, y: number, z: number, yaw: number, scale: number, out: Tri3D[]): void {
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  for (const t of mesh.tris) {
+    out.push({
+      ax: (t.ax * c - t.ay * s) * scale + x, ay: (t.ax * s + t.ay * c) * scale + y, az: t.az * scale + z,
+      bx: (t.bx * c - t.by * s) * scale + x, by: (t.bx * s + t.by * c) * scale + y, bz: t.bz * scale + z,
+      cx: (t.cx * c - t.cy * s) * scale + x, cy: (t.cx * s + t.cy * c) * scale + y, cz: t.cz * scale + z,
+      r: t.r, g: t.g, b: t.b,
+    });
+  }
+}
+
+function getRockBake(s: LittleFireSim, forest: ReturnType<typeof getForestMeshes>): RockBake {
+  let bake = rockBakes.get(s.rocks);
+  if (!bake || bake.version !== s.worldVersion) {
+    const cells = new Map<string, RockBakeCell>();
+    for (const r of s.rocks) {
+      const key = `${Math.floor(r.x / SCENERY_CELL)}:${Math.floor(r.y / SCENERY_CELL)}`;
+      let cell = cells.get(key);
+      if (!cell) {
+        const gx = Math.floor(r.x / SCENERY_CELL) * SCENERY_CELL + SCENERY_CELL / 2;
+        const gy = Math.floor(r.y / SCENERY_CELL) * SCENERY_CELL + SCENERY_CELL / 2;
+        cell = { cx: gx, cy: gy, cz: 0, top: -Infinity, r: SCENERY_CELL, groups: [], rocks: [] };
+        cells.set(key, cell);
+      }
+      cell.rocks.push(r);
+      const sm = rockStaticMesh(r, forest);
+      if (!sm) continue;
+      let g = cell.groups.find((h) => h.mesh === sm.mesh && h.emit === sm.emit);
+      if (!g) {
+        g = { mesh: { tris: [], cz: 0, rad: 0 }, emit: sm.emit, spec: sm.spec, shin: sm.shin, x0: Infinity, y0: Infinity, z0: Infinity, x1: -Infinity, y1: -Infinity, z1: -Infinity };
+        cell.groups.push(g);
+      }
+      const before = g.mesh.tris.length;
+      bakeRockTris(sm.mesh, r.x, r.y, r.z, r.yaw, r.scale, g.mesh.tris);
+      for (let i = before; i < g.mesh.tris.length; i++) {
+        const t = g.mesh.tris[i];
+        if (t.ax < g.x0) g.x0 = t.ax; if (t.bx < g.x0) g.x0 = t.bx; if (t.cx < g.x0) g.x0 = t.cx;
+        if (t.ay < g.y0) g.y0 = t.ay; if (t.by < g.y0) g.y0 = t.by; if (t.cy < g.y0) g.y0 = t.cy;
+        if (t.az < g.z0) g.z0 = t.az; if (t.bz < g.z0) g.z0 = t.bz; if (t.cz < g.z0) g.z0 = t.cz;
+        if (t.ax > g.x1) g.x1 = t.ax; if (t.bx > g.x1) g.x1 = t.bx; if (t.cx > g.x1) g.x1 = t.cx;
+        if (t.ay > g.y1) g.y1 = t.ay; if (t.by > g.y1) g.y1 = t.by; if (t.cy > g.y1) g.y1 = t.cy;
+        if (t.az > g.z1) g.z1 = t.az; if (t.bz > g.z1) g.z1 = t.bz; if (t.cz > g.z1) g.z1 = t.cz;
+      }
+    }
+    for (const cell of cells.values()) {
+      let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+      for (const g of cell.groups) {
+        g.mesh.cz = (g.z0 + g.z1) / 2;
+        g.mesh.rad = Math.sqrt((g.x1 - g.x0) ** 2 + (g.y1 - g.y0) ** 2 + (g.z1 - g.z0) ** 2) * 0.5;
+        if (g.x0 < x0) x0 = g.x0; if (g.y0 < y0) y0 = g.y0; if (g.z0 < z0) z0 = g.z0;
+        if (g.x1 > x1) x1 = g.x1; if (g.y1 > y1) y1 = g.y1; if (g.z1 > z1) z1 = g.z1;
+      }
+      cell.cz = (z0 + z1) / 2;
+      cell.top = z1;
+      cell.r = Math.sqrt((x1 - x0) ** 2 + (y1 - y0) ** 2 + (z1 - z0) ** 2) * 0.5 + 8;
+    }
+    bake = { version: s.worldVersion, cells };
+    rockBakes.set(s.rocks, bake);
+  }
+  return bake;
 }
 
 /** One rock, exactly as drawn before the static bake: cull, sway, mesh, flames. */
@@ -77,7 +224,8 @@ function drawRockSingle(f: PropsFrame, forest: ReturnType<typeof getForestMeshes
   const { cam } = f;
   const s = f.sim;
   const fb = f.fb;
-  const { cx: focusX, cy: focusY, cz: focusZ } = f;
+  const { cx, cy, propR2, cx: focusX, cy: focusY, cz: focusZ } = f;
+  if ((r.x - cx) ** 2 + (r.y - cy) ** 2 > propR2) return;
     let mesh: Mesh3D;
     const tint = 1;
     let emit = 0, spec = 0, shin = 0;

@@ -1651,7 +1651,8 @@ export class Framebuffer3D {
    * True when an off-screen lit mesh still lies inside the GPU sun shadow box
    * or primary point-light shadow range so its shadow shouldn't pop out.
    */
-  private inShadowZone(cam: Cam3D, wx: number, wy: number, wz: number, rad: number): boolean {
+  /** Whether a world sphere can throw a shadow map texel: public so passes can pre-submit static geometry. */
+  inShadowZone(cam: Cam3D, wx: number, wy: number, wz: number, rad: number): boolean {
     const focusDist = cam.fz < -0.05
       ? Math.max(140, Math.min(290, cam.ez / Math.max(0.25, -cam.fz)))
       : 180;
