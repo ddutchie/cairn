@@ -43,4 +43,29 @@ describe("layoutSlabs", () => {
     expect(layoutSlabs(0, 6).slabs).toEqual([]);
     expect(slabStackHeight(0)).toBe(0);
   });
+
+  it("lets each slab have its own thickness and still fills the box", () => {
+    const thickness = [30, 10, 24];
+    const { slabs, height } = layoutSlabs(3, 3, SLAB_DEFAULTS, thickness);
+    expect(slabs.map((s) => s.depth)).toEqual(thickness);
+    expect(slabs[0].cy - slabs[1].cy).toBe(10);
+    expect(slabs[1].cy - slabs[2].cy).toBe(24);
+    const ys = slabs.map(slabFaces).flatMap((f) => f.outline.map((p) => p.y));
+    expect(Math.min(...ys)).toBeCloseTo(0, 5);
+    expect(Math.max(...ys)).toBeCloseTo(height, 5);
+  });
+
+  it("falls back to the shared thickness for missing or bad entries", () => {
+    const plain = layoutSlabs(3, 3);
+    const odd = layoutSlabs(3, 3, SLAB_DEFAULTS, [Number.NaN, -4]);
+    expect(odd).toEqual(plain);
+  });
+});
+
+describe("slabFaces", () => {
+  it("gives four top corners and a six-point outline", () => {
+    const f = slabFaces(layoutSlabs(1, 1).slabs[0]);
+    expect(f.top).toHaveLength(4);
+    expect(f.outline).toHaveLength(6);
+  });
 });

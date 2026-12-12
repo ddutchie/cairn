@@ -46,31 +46,58 @@ export interface Point {
 /** Narrowest a slab gets, however many steps there are. */
 const MIN_W = 44;
 
-/** Height of a box that holds `total` slabs. */
-export function slabStackHeight(total: number, opts: SlabOptions = SLAB_DEFAULTS): number {
+/**
+ * Thickness of slab `i`: its entry in `thickness` when given (a desktop stack can
+ * weight each slab, say by how much it holds), otherwise the shared `depth`.
+ */
+function depthAt(i: number, opts: SlabOptions, thickness?: readonly number[]): number {
+  const d = thickness?.[i];
+  return typeof d === "number" && Number.isFinite(d) && d > 0 ? d : opts.depth;
+}
+
+function widthAt(i: number, opts: SlabOptions): number {
+  return Math.max(MIN_W, opts.base - opts.taper * i);
+}
+
+/** Height of a box that holds `total` slabs, with optional per-slab thickness. */
+export function slabStackHeight(total: number, opts: SlabOptions = SLAB_DEFAULTS, thickness?: readonly number[]): number {
   if (total <= 0) return 0;
-  const first = opts.base;
-  const last = Math.max(MIN_W, opts.base - opts.taper * (total - 1));
-  return (first * opts.squash) / 2 + opts.depth * total + (last * opts.squash) / 2;
+  let sides = 0;
+  for (let i = 0; i < total; i += 1) sides += depthAt(i, opts, thickness);
+  return (opts.base * opts.squash) / 2 + sides + (widthAt(total - 1, opts) * opts.squash) / 2;
 }
 
 /**
  * The first `count` slabs of a pile of `total`, bottom first. The box is laid out
  * for all `total` so the bottom slab sits in the same place from the first step.
+ * Each slab rests on the one below, so a thicker slab lifts everything above it;
+ * `thickness` is optional, one entry per slab, and missing entries use `depth`.
  */
-export function layoutSlabs(count: number, total: number, opts: SlabOptions = SLAB_DEFAULTS): { slabs: Slab[]; height: number } {
+export function layoutSlabs(
+  count: number,
+  total: number,
+  opts: SlabOptions = SLAB_DEFAULTS,
+  thickness?: readonly number[],
+): { slabs: Slab[]; height: number } {
   const n = Math.max(0, Math.min(count, total));
-  const height = slabStackHeight(total, opts);
-  const baseCy = height - opts.depth - (opts.base * opts.squash) / 2;
+  const height = slabStackHeight(total, opts, thickness);
   const slabs: Slab[] = [];
+  let cy = height - depthAt(0, opts, thickness) - (opts.base * opts.squash) / 2;
   for (let i = 0; i < n; i += 1) {
-    const w = Math.max(MIN_W, opts.base - opts.taper * i);
-    slabs.push({ index: i, cx: opts.width / 2, cy: baseCy - opts.depth * i, w, h: w * opts.squash, depth: opts.depth, top: i === n - 1 });
+    const depth = depthAt(i, opts, thickness);
+    if (i > 0) cy -= depth;
+    const w = widthAt(i, opts);
+    slabs.push({ index: i, cx: opts.width / 2, cy, w, h: w * opts.squash, depth, top: i === n - 1 });
   }
   return { slabs, height };
 }
 
-/** The faces of a slab as closed polygons: the diamond on top and the two sides under it. */
+/**
+ * The faces of a slab as closed polygons, for any renderer (Skia on iPhone, SVG
+ * on desktop): `top` is the diamond's four corners (left, top, right, bottom),
+ * `left` and `right` the side faces under it, and `outline` the six-point
+ * silhouette of the whole slab.
+ */
 export function slabFaces(s: Slab): { top: Point[]; left: Point[]; right: Point[]; outline: Point[] } {
   const l = { x: s.cx - s.w / 2, y: s.cy };
   const t = { x: s.cx, y: s.cy - s.h / 2 };
