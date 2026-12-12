@@ -3901,10 +3901,14 @@ final class NativeGameView: PlatformView {
             viewSun = sunFacing > 0.0 ? visibility : 0.0;
             light += u[8].xyz * sunFacing * in.flags.x * mix(0.42, 1.0, visibility);
             for (int i = 0; i < int(u[10].w); i++) {
-                float4 p = nativeLightPos(i, u), c = nativeLightCol(i, u);
+                float4 p = nativeLightPos(i, u);
                 float3 delta = p.xyz - in.world;
                 float d = length(delta);
                 float reach = saturate(1.0 - d / max(p.w, 0.01));
+                // Reject whole groups so every lane participating in the
+                // checkerboard shadow shuffle still reaches it together.
+                if (simd_all(reach == 0.0)) continue;
+                float4 c = nativeLightCol(i, u);
                 float face = 0.45 + 0.55 * max(0.0, dot(delta / max(d, 0.01), n));
                 float pointVisibility = 1.0;
                 if (!tracedShadows && i + 1 == int(u[27].z) && reach > 0.0) {
