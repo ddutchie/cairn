@@ -6,13 +6,16 @@ import { fileURLToPath } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
 
 const [, , directory = "tmp/little-fire-sheets", ...selection] = process.argv;
-const lighting = selection.includes("--lighting");
+const campaign = selection.includes("--campaign");
+const lighting = campaign || selection.includes("--lighting");
 const root = fileURLToPath(new URL("../shared/arcade/", import.meta.url));
 const bundle = buildSync({
   stdin: { resolveDir: root, contents: `
     ${lighting ? `
       export { LittleFireRenderer } from "./little-fire/render";
       export { LittleFireSim } from "./little-fire/sim";
+      export { Autopilot, playDay } from "./little-fire/autopilot";
+      export { ACT_DAYS, FINAL_NIGHT } from "./little-fire/acts";
       export { CYCLE_FRAMES } from "./little-fire/tuning";
     ` : ""}
     export { foeModel, HERO_SPECS, heroModel, npcModel } from "./little-fire/models";
@@ -127,29 +130,18 @@ function writeSheet(name, width, height, pixels) {
 if (lighting) {
   mkdirSync(directory, { recursive: true });
   const width = 288, height = 162;
-  const stride = width * 2 * 3 + 1;
-  const pixels = Buffer.alloc(stride * height * 2);
-  for (const [index, time] of [0.38, 0.625, 0.8, 0.38].entries()) {
-    const sim = new game.LittleFireSim({ width, height });
-    sim.startGame("melee");
-    sim.cycleTick = Math.round(game.CYCLE_FRAMES * time);
-    sim.phase = index === 2 ? "night" : index === 1 ? "dusk" : "day";
-    if (index === 3) {
-      sim.discoverCave();
-      Object.assign(sim.hero, sim.caveEntrance);
-      if (!sim.enterCave()) throw new Error("Cave fixture unavailable");
-    } else {
-      for (const [kind, x, y] of [["brute", -40, 4], ["imp", 64, 22], ["stalker", -84, 55]]) {
-        Object.assign(sim.spawnWaveEnemy(kind), { x, y, z: sim.surfaceZ(x, y), yaw: Math.atan2(-x, -y) });
-      }
-    }
+  const columns = campaign ? 3 : 2, rows = campaign ? game.ACT_DAYS : 2;
+  const stride = width * columns * 3 + 1;
+  const pixels = Buffer.alloc(stride * height * rows);
+  function capture(sim, index = -1) {
     let captured = false;
     const surface = new Proxy({
       drawRGBA(w, h, rgba) {
         if (w !== width || h !== height) throw new Error("Unexpected framebuffer size " + w + "x" + h);
+        if (index < 0) return;
         captured = true;
         for (let y = 0; y < h; y++) {
-          let dst = 1 + (y + (index >> 1) * h) * stride + (index % 2) * w * 3;
+          let dst = 1 + (y + Math.floor(index / columns) * h) * stride + (index % columns) * w * 3;
           for (let x = 0; x < w; x++) {
             const src = (y * w + x) * 4;
             for (let c = 0; c < 3; c++) pixels[dst++] = rgba[src + c];
@@ -160,10 +152,66 @@ if (lighting) {
     const renderer = new game.LittleFireRenderer({
       createSurface: () => surface, makeImage: () => null, makeAtlas: model => ({ model }),
     }, sim);
-    renderer.draw();
-    if (!captured) throw new Error("Missing software frame");
+    return (slot = index) => {
+      index = slot;
+      captured = false;
+      renderer.draw();
+      if (slot >= 0 && !captured) throw new Error("Missing software frame");
+    };
   }
-  writeSheet("lighting", width * 2, height * 2, pixels);
+  if (campaign) {
+    const sim = new game.LittleFireSim({ width, height, standalone: true });
+    sim.standaloneSeed = 1;
+    sim.startGame("melee");
+    let draw;
+
+    const times = [0.34, 0.625, 0.81].map(t => Math.round(t * game.CYCLE_FRAMES));
+    let column = 0;
+    class ReviewPilot extends game.Autopilot {
+      tick(state) {
+        super.tick(state);
+        // Drain transient queues just as the host does between frames.
+        state.events.length = state.soundCues.length = 0;
+        const until = (times[column] ?? Infinity) - state.cycleTick;
+        if (until <= 0) {
+          draw(((state.day - 1) % rows) * columns + column++);
+        } else if (until <= 90 && until % 3 === 0) {
+          draw(-1);
+        } else if (until > 90) {
+          // Do not play old deaths when rendering resumes after a long gap.
+          state.deaths.length = 0;
+        }
+      }
+    }
+    const bot = new ReviewPilot();
+    for (let day = 1; day <= game.FINAL_NIGHT; day++) {
+      column = 0;
+      draw = capture(sim);
+      const weather = sim.weather;
+      const report = game.playDay(sim, bot);
+      console.log(day, weather, report.endState, report.kills);
+      if (column !== columns || !report.survived) throw new Error("Incomplete run on day " + day);
+      if (day % rows === 0) writeSheet("act-" + day / rows, width * columns, height * rows, pixels);
+    }
+  } else {
+    for (const [index, time] of [0.38, 0.625, 0.8, 0.38].entries()) {
+      const sim = new game.LittleFireSim({ width, height });
+      sim.startGame("melee");
+      sim.cycleTick = Math.round(game.CYCLE_FRAMES * time);
+      sim.phase = index === 2 ? "night" : index === 1 ? "dusk" : "day";
+      if (index === 3) {
+        sim.discoverCave();
+        Object.assign(sim.hero, sim.caveEntrance);
+        if (!sim.enterCave()) throw new Error("Cave fixture unavailable");
+      } else {
+        for (const [kind, x, y] of [["brute", -40, 4], ["imp", 64, 22], ["stalker", -84, 55]]) {
+          Object.assign(sim.spawnWaveEnemy(kind), { x, y, z: sim.surfaceZ(x, y), yaw: Math.atan2(-x, -y) });
+        }
+      }
+      capture(sim, index)();
+    }
+    writeSheet("lighting", width * columns, height * rows, pixels);
+  }
   process.exit(0);
 }
 

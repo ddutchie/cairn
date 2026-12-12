@@ -129,6 +129,7 @@ and cave foes. The additional `props.png` uses the software renderer for two fix
 `forest.png` shows the stump, pillar, cave entrance and both runestone states.
 `deaths.png` samples the seeded model viewer at six ticks after defeat. The camera follows the expected travel and widens with time. Selecting specific foes also generates this sheet.
 For a fixed lighting comparison, run `node scripts/little-fire-sheets.mjs tmp/little-fire-sheets --lighting`. The four panels of `lighting.png` show day, dusk, night and the cave entrance in reading order. These are software 3D frames before interface overlays. Check Metal bloom, shadows and fog on the TV.
+For a continuous Warden playthrough on standalone seed 1, run `node scripts/little-fire-sheets.mjs tmp/little-fire-sheets --campaign`. Each `act-1.png` through `act-4.png` has one day per row, with daylight, dusk and battle from left to right. The software renderer samples the run without the HUD or screen overlays, warming up for 90 ticks before each frame. Use the TV for weather particles, UI legibility and performance.
 `trees.png` compares the five tree species and `ground.png` shows saplings, rocks and flowers. The default output directory is ignored by Git. Rerunning replaces those files.
 
 For a comparison, save the same lineup in two directories before and after editing the models.
