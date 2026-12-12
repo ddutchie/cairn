@@ -1,3 +1,4 @@
+import { AttractMode } from "./attract";
 import { type AcousticProbe, type AcousticReflection } from "../pixel/acoustics";
 import { CharacterRigs } from "./character-rigs";
 import { CAVE_IMPACT_TICKS, DECOR_RADIUS, LiveFoe, PROP_RADIUS, treeWind } from "./passes/shared";
@@ -139,7 +140,8 @@ export function pickWeather(weather: WeatherKind, zone: string, height: number, 
 }
 
 export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPainter<Img, Frame> {
-  private readonly sim: LittleFireSim;
+  private readonly host: LittleFireSim;
+  private get sim(): LittleFireSim { return this.host.attract?.guest ?? this.host; }
   private fb: Framebuffer3D;
   private readonly post = new PostFx(4);
   private readonly weather = new WeatherFx(140, 7, 233 * 320);
@@ -332,7 +334,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
   constructor(backend: PixelBackend<Img, Frame>, sim: LittleFireSim) {
     super(backend, sim.W, sim.H);
-    this.sim = sim;
+    this.host = sim;
+    sim.attract ??= new AttractMode();
     this.sampleRenderHeight = createRenderHeightSampler(sim.createGroundSampler());
     this.fb = ensureFB(null, sim.W, sim.H, 48_000);
     this.fb.enableGlow(true);
@@ -348,7 +351,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   }
 
   override resize(width: number, height: number, hud?: PixelHud): void {
-    this.sim.resize(width, height, hud);
+    this.host.resize(width, height, hud);
+    this.host.attract?.guest?.resize(width, height, hud);
     super.resize(width, height);
     this.fb = ensureFB(this.fb, width, height, 48_000);
   }
@@ -1265,6 +1269,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       drawHud(this.passFrame);
       drawGameOver(this.passFrame);
     }
+    const fade = this.host.attract?.fade;
+    if (fade) this.rect(0, 0, this.W, this.H, "#000000", fade);
     prof?.end("hud");
 
     return this.snapshot();

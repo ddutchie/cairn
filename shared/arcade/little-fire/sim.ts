@@ -1,3 +1,4 @@
+import type { AttractMode } from "./attract";
 import { ScrollView } from "../pixel/scroll-view";
 import { SlowMotion } from "../pixel/slow-motion";
 import { caveBossFor, type CaveBossAttack } from "./cave-boss";
@@ -746,6 +747,7 @@ export class LittleFireSim implements RendererPort {
   /** Bram's trade panel, open with the camera on him. */
   nomadTrade: RimNomad | null = null;
   /** Debug freeze: pauses the clock, AI, fire and particles for inspection (KeyP or tap the phase label). */
+  attract?: AttractMode;
   frozen = false;
   /** Classes that have survived 5 nights in this session, displayed as mastery banners by the tent. */
   masteredClasses = new Set<HeroClass>();
@@ -2721,6 +2723,7 @@ export class LittleFireSim implements RendererPort {
   }
 
   down(x: number, y: number): void {
+    if (this.attract?.wake()) return;
     if (this.showSettings) {
       this.settingsSystem.onDown(x, y);
       return;
@@ -3102,6 +3105,7 @@ export class LittleFireSim implements RendererPort {
   }
 
   setKey(code: string, isDown: boolean): boolean {
+    if (isDown && this.attract?.wake()) return true;
     // Always release held movement keys on key-up, even while a modal/menu owns input.
     if (!isDown) this.keys.delete(code);
 
@@ -3608,6 +3612,7 @@ export class LittleFireSim implements RendererPort {
    * stands, so the night or the cave trip is played again from before it.
    */
   suspend(): void {
+    this.attract?.wake();
     if (this.canSaveNow) this.pendingSave = this.snapshotRun("day");
   }
 
@@ -3810,6 +3815,7 @@ export class LittleFireSim implements RendererPort {
   // ── Simulation Step ────────────────────────────────────────────────────────
 
   step(): void {
+    this.attract?.step(this);
     // A story card still counts down its hold while frozen, so it can close; the world stays paused under it.
     if (this.frozen && !this.npcUnlock && !this.storyCard && !this.cave) return;
     this.t++;
