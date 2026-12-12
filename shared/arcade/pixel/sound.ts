@@ -127,10 +127,24 @@ const LITTLE_FIRE_CUES = {
   "trap-crumble": [tone("noise", 900, 0.3, 0.3, 0, 300), tone("noise", 2200, 0.12, 0.2, 0.12, 700), tone("noise", 1500, 0.12, 0.2, 0.22, 500)],
   "trap-crash": [tone("noise", 420, 0.45, 0.5, 0, 120), tone("triangle", 70, 0.35, 0.42, 0, 40)],
   "world-chest": [tone("noise", 650, 0.19, 0.27, 0, 1200), ...run([392, 523, 659, 784], 0.105, 0.24, "triangle").map(t => ({ ...t, at: t.at + 0.17 }))],
-  "step-dirt": [tone("noise", 520, 0.10, 0.15, 0, 220)],
-  "step-stone": [tone("noise", 2200, 0.055, 0.13, 0, 490), tone("triangle", 290, 0.065, 0.09, 0, 130)],
-  "step-wood": [tone("triangle", 148, 0.085, 0.17, 0, 91), tone("noise", 1900, 0.04, 0.08)],
-  "step-water": [tone("noise", 3200, 0.14, 0.18, 0, 530)],
+  // Keep heel contact on the walk beat. The short tail carries the surface.
+  "step-dirt": [
+    tone("noise", 520, 0.10, 0.15, 0, 220),
+    shape("noise", 1350, 0.065, 0.07, 0.038, 610, { filter: "band", q: 1.2 }),
+  ],
+  "step-stone": [
+    tone("noise", 2200, 0.055, 0.13, 0, 490), tone("triangle", 290, 0.065, 0.09, 0, 130),
+    shape("noise", 3100, 0.035, 0.06, 0.049, 1200, { filter: "band", q: 2 }),
+  ],
+  "step-wood": [
+    tone("triangle", 148, 0.085, 0.17, 0, 91), tone("noise", 1900, 0.04, 0.08),
+    shape("triangle", 315, 0.12, 0.045, 0.014, 276, { a: 0.006 }),
+  ],
+  "step-water": [
+    tone("noise", 3200, 0.14, 0.18, 0, 530),
+    shape("noise", 1640, 0.10, 0.11, 0.062, 760, { filter: "band", q: 1.3, a: 0.012 }),
+    shape("sine", 310, 0.053, 0.05, 0.084, 610, { a: 0.004 }),
+  ],
   "impact-stone": [tone("noise", 3400, 0.14, 0.38, 0, 440), tone("triangle", 260, 0.10, 0.18, 0, 100)],
   "impact-magic": [tone("noise", 3400, 0.25, 0.33, 0, 340), tone("triangle", 590, 0.24, 0.24, 0, 160)],
   "impact-wood": [tone("noise", 1100, 0.12, 0.34, 0, 380), tone("triangle", 150, 0.14, 0.26, 0, 82)],
@@ -186,7 +200,10 @@ const LITTLE_FIRE_CUES = {
   ],
   "foe-melee-strike": [tone("noise", 1000, 0.12, 0.26, 0, 180)],
   "step-snow": [shape("noise", 1300, 0.12, 0.17, 0, 600, { filter: "band", q: 0.9, a: 0.02 }), shape("noise", 3600, 0.05, 0.06, 0.01, undefined, { filter: "high" })],
-  "step-grass": [shape("noise", 1900, 0.09, 0.13, 0, 900, { filter: "band", q: 0.8, a: 0.01 })],
+  "step-grass": [
+    tone("noise", 430, 0.072, 0.11, 0, 215),
+    shape("noise", 1900, 0.105, 0.13, 0.019, 900, { filter: "band", q: 0.8, a: 0.01 }),
+  ],
   "step-gravel": [shape("noise", 2600, 0.07, 0.16, 0, undefined, { filter: "band", q: 1.5 }), shape("noise", 4200, 0.04, 0.1, 0.02, undefined, { filter: "high" })],
   "body-fall": [tone("triangle", 110, 0.25, 0.45, 0, 45), tone("noise", 700, 0.25, 0.35, 0, 150)],
   "fire-sputter": [tone("noise", 900, 0.25, 0.22, 0, 300), shape("noise", 3500, 0.06, 0.15, 0.08, undefined, { filter: "band", q: 2 }), tone("triangle", 120, 0.15, 0.15, 0.02, 70)],

@@ -594,6 +594,7 @@ function buildUI(): void {
   // Test SFX & ambient one-offs
   const sfxList = [
     ...Object.values(FOES).map(foe => foe.ambientCall),
+    "step-grass", "step-dirt", "step-wood", "step-stone", "step-water", "step-gravel", "step-snow",
     "fire-bow", "fire-blade", "fire-magic", "chop", "feed",
     "foe-stalker-tell", "foe-titan-slam", "hero-hurt", "penguin-noot",
     "amb-ember-pop", "amb-river-ripple", "amb-leaves", "amb-cave-drip",
