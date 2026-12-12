@@ -2,6 +2,7 @@
  * The village through its three stages: cottages, burning pyre, and ruined remnants.
  */
 import { clamp } from "../../pixel/kinds";
+import { propMesh } from "../../pixel/props";
 import { chimneyOf, cottageSize, doorOf, ruinSign, type Cottage, type Village, type VillageStage } from "../systems/village";
 import type { Mesh3D, Tri3D } from "../../pixel/raster3d";
 import type { CampFrame } from "./camp";
@@ -36,9 +37,44 @@ interface VillageBake {
   key: string;
   boxes: VillageBox[];
   beams: VillageBeamWork[];
+  /** Standing-stage fence runs: the decor fence model, baked into the static mesh. */
+  fenceRuns: VillageFenceRun[];
   burning: boolean;
-  /** Static (non-glowing) boxes as one resident mesh: geometry uploads once, per frame is one instance. */
+  /** Static (non-glowing) boxes + fence models as one resident mesh: geometry uploads once, one instance a frame. */
   mesh: Mesh3D | null;
+}
+
+/** One village fence run: rendered as the shared decor fence model (17u span). */
+interface VillageFenceRun {
+  ax: number; ay: number; bx: number; by: number; za: number; zb: number;
+}
+
+/** The roadside fence model, shared with terrain + decor: thin yawed rails, not boxes. */
+const VILLAGE_FENCE_MESH = propMesh("fence", 0);
+/** The model's span: runs scale to it (village runs are ~8u, so about half scale). */
+const FENCE_MODEL_SPAN = 17;
+
+/** Yawed rigid transform of one fence model into world space (colors ride through). */
+function fenceModelTris(m: Mesh3D, yaw: number, sc: number, tx: number, ty: number, tz: number, out: Tri3D[]): void {
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  for (const t of m.tris) {
+    out.push({
+      ax: (t.ax * c - t.ay * s) * sc + tx, ay: (t.ax * s + t.ay * c) * sc + ty, az: t.az * sc + tz,
+      bx: (t.bx * c - t.by * s) * sc + tx, by: (t.bx * s + t.by * c) * sc + ty, bz: t.bz * sc + tz,
+      cx: (t.cx * c - t.cy * s) * sc + tx, cy: (t.cx * s + t.cy * c) * sc + ty, cz: t.cz * sc + tz,
+      r: t.r, g: t.g, b: t.b,
+    });
+  }
+}
+
+/** Fence run placement shared by the static bake and the software fallback. */
+function fenceRunPlacement(r: VillageFenceRun): { mx: number; my: number; tz: number; yaw: number; sc: number } {
+  const dx = r.bx - r.ax, dy = r.by - r.ay;
+  const len = Math.hypot(dx, dy) || 1;
+  return {
+    mx: (r.ax + r.bx) * 0.5, my: (r.ay + r.by) * 0.5, tz: Math.min(r.za, r.zb) - 0.4,
+    yaw: Math.atan2(dy, dx), sc: len / FENCE_MODEL_SPAN,
+  };
 }
 
 /** World-space identity for the static village mesh (verts are already placed). */
@@ -134,6 +170,15 @@ function replayVillage(f: CampFrame, bake: VillageBake): void {
       : (0.15 + 0.85 * nightK) * (0.85 + 0.15 * Math.sin(t * 0.21 + b.e1 * 3) * Math.sin(t * 0.07 + b.e1));
     fb.drawBox(cam, b.x0, b.y0, b.z0, b.x1, b.y1, b.z1, b.r, b.g, b.b, b.unlit, emit);
   }
+  // Fence runs ride in the static mesh; without one they draw as the shared
+  // decor fence model, one yawed instance per run.
+  if (!staticOk) {
+    for (const r of bake.fenceRuns) {
+      if ((r.ax - cx) ** 2 + (r.ay - cy) ** 2 > nearR2) continue;
+      const p = fenceRunPlacement(r);
+      fb.drawMesh(cam, VILLAGE_FENCE_MESH, p.mx, p.my, p.tz, p.yaw, p.sc, 1);
+    }
+  }
   // Beams stay live: their hp and shake change as the raid plays out.
   const burning = bake.burning;
   for (const w of bake.beams) {
@@ -158,8 +203,9 @@ function replayVillage(f: CampFrame, bake: VillageBake): void {
 function buildVillageBake(f: CampFrame, v: Village, stage: VillageStage, cutKind: string): VillageBake {
   const boxes: VillageBox[] = [];
   const beams: VillageBeamWork[] = [];
+  const fenceRuns: VillageFenceRun[] = [];
   const burning = stage === "burning";
-  buildVillageDressing(f, stage, v, boxes);
+  buildVillageDressing(f, stage, v, boxes, fenceRuns);
   if (burning) {
     buildVillagePyre(f, v.x, v.y, cutKind === "village" ? "blazing" : "smoldering", villageGroup(boxes, 2, v.x, v.y));
   } else if (stage === "remnants") {
@@ -280,11 +326,26 @@ function buildVillageBake(f: CampFrame, v: Village, stage: VillageStage, cutKind
   if (f.fb.drawResidentMesh) {
     const tris: Tri3D[] = [];
     let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+    const eat = (t: Tri3D) => {
+      if (t.ax < x0) x0 = t.ax; if (t.bx < x0) x0 = t.bx; if (t.cx < x0) x0 = t.cx;
+      if (t.ay < y0) y0 = t.ay; if (t.by < y0) y0 = t.by; if (t.cy < y0) y0 = t.cy;
+      if (t.az < z0) z0 = t.az; if (t.bz < z0) z0 = t.bz; if (t.cz < z0) z0 = t.cz;
+      if (t.ax > x1) x1 = t.ax; if (t.bx > x1) x1 = t.bx; if (t.cx > x1) x1 = t.cx;
+      if (t.ay > y1) y1 = t.ay; if (t.by > y1) y1 = t.by; if (t.cy > y1) y1 = t.cy;
+      if (t.az > z1) z1 = t.az; if (t.bz > z1) z1 = t.bz; if (t.cz > z1) z1 = t.cz;
+    };
     for (const b of boxes) {
       if (b.ek !== 0) continue;
       boxTris(b, tris);
       if (b.x0 < x0) x0 = b.x0; if (b.y0 < y0) y0 = b.y0; if (b.z0 < z0) z0 = b.z0;
       if (b.x1 > x1) x1 = b.x1; if (b.y1 > y1) y1 = b.y1; if (b.z1 > z1) z1 = b.z1;
+    }
+    // Standing fence runs bake as the shared decor model, yawed per run.
+    for (const r of fenceRuns) {
+      const p = fenceRunPlacement(r);
+      const before = tris.length;
+      fenceModelTris(VILLAGE_FENCE_MESH, p.yaw, p.sc, p.mx, p.my, p.tz, tris);
+      for (let i = before; i < tris.length; i++) eat(tris[i]);
     }
     if (tris.length) {
       mesh = {
@@ -294,7 +355,7 @@ function buildVillageBake(f: CampFrame, v: Village, stage: VillageStage, cutKind
       };
     }
   }
-  return { key: "", boxes, beams, burning, mesh };
+  return { key: "", boxes, beams, fenceRuns, burning, mesh };
 }
 
 /** The village square's timber pyre: blazing in the Act II cutaway, smoldering through Act II, and charred remnants after. */
@@ -361,7 +422,7 @@ function buildVillagePyre(f: CampFrame, x: number, y: number, mode: "blazing" | 
  * the gardens, the stacked wood and most of the fence in Act II; by Act III
  * only posts, the well's stones and weeds are left.
  */
-function buildVillageDressing(f: CampFrame, stage: VillageStage, v: Village, boxes: VillageBox[]): void {
+function buildVillageDressing(f: CampFrame, stage: VillageStage, v: Village, boxes: VillageBox[], fenceRuns: VillageFenceRun[]): void {
   const s = f.sim, d = s.villageDressing;
   if (!d || !v) return;
   const standing = stage === "standing", burning = stage === "burning";
@@ -376,17 +437,22 @@ function buildVillageDressing(f: CampFrame, stage: VillageStage, v: Village, box
     }
     if (burning && (byHouse || i % 3 === 0)) continue;
     if (stage === "remnants" && (byHouse ? i % 2 === 0 : i % 4 === 0)) continue;
-    const put = villageGroup(boxes, 1, fe.ax, fe.ay);
     const za = f.heightAt(fe.ax, fe.ay), zb = f.heightAt(fe.bx, fe.by);
-    const postH = standing ? 9 : burning ? 6 : 5;
+    // Standing fences are the shared decor model (baked per run, or one
+    // drawMesh on the software path); ruins keep their chunky boxes.
+    if (standing) {
+      fenceRuns.push({ ax: fe.ax, ay: fe.ay, bx: fe.bx, by: fe.by, za, zb });
+      continue;
+    }
+    const put = villageGroup(boxes, 1, fe.ax, fe.ay);
+    const postH = burning ? 6 : 5;
     put(fe.ax - 1.2, fe.ay - 1.2, za, fe.ax + 1.2, fe.ay + 1.2, za + postH, fr, fg, fbl);
     if (stage === "remnants") continue;
-    for (const h of burning ? [3.2] : [3.4, 6.8]) {
-      for (let k = 0; k < 5; k++) {
-        const u = (k + 0.5) / 5;
-        const rx = fe.ax + (fe.bx - fe.ax) * u, ry = fe.ay + (fe.by - fe.ay) * u, rz = za + (zb - za) * u + h;
-        put(rx - 1.2, ry - 1.2, rz - 0.7, rx + 1.2, ry + 1.2, rz + 0.7, fr + 12, fg + 8, fbl + 6);
-      }
+    // The one surviving rail, charred.
+    for (let k = 0; k < 5; k++) {
+      const u = (k + 0.5) / 5;
+      const rx = fe.ax + (fe.bx - fe.ax) * u, ry = fe.ay + (fe.by - fe.ay) * u, rz = za + (zb - za) * u + 3.2;
+      put(rx - 1.2, ry - 1.2, rz - 0.7, rx + 1.2, ry + 1.2, rz + 0.7, fr + 12, fg + 8, fbl + 6);
     }
   }
   // Gardens: tilled rows with crops, ash, then weeds.

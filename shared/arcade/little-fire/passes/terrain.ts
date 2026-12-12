@@ -6,6 +6,7 @@ import { clamp } from "../../pixel/kinds";
 import type { Cam3D, PortStaticGeometry, PortTerrainChunk, PortTri } from "../../pixel/raster3d";
 import { mulberry32 } from "../../pixel/terrain";
 import { drawVoxelFlame } from "../../pixel/voxels";
+import { propMesh } from "../../pixel/props";
 import { BAKE_CELL, BAKE_N, BAKE_R, bakeIndex } from "../ground";
 import { getForestMeshes, getMountainRanges } from "../models";
 import type { BridgeSpec } from "../sim";
@@ -639,6 +640,9 @@ const BRIDGE_FLAMES: MeshFlameOpts = { count: 6, size: 0.45, topFrac: 0.55 };
 const BARRED_FLAMES: MeshFlameOpts = { count: 8, size: 0.6, topFrac: 0.4 };
 const ARCH_FLAMES: MeshFlameOpts = { count: 3, size: 0.5, topFrac: 0.6 };
 
+/** The roadside fence, shared with the biome decor fences (thin yawed rails, not boxes). Built once; runs only scale it. */
+const FENCE_MESH = propMesh("fence", 0);
+
 export function drawFences(f: TerrainFrame, cam: Cam3D, fx: number, fy: number, fz: number): void {
   const s = f.sim;
   const fb = f.fb;
@@ -659,21 +663,14 @@ export function drawFences(f: TerrainFrame, cam: Cam3D, fx: number, fy: number, 
     const fade = f.foregroundFade(cam, fx, fy, fz, mx, my, mz + 9, rad * 0.7);
     if (fade === "hide") continue;
     fb.stipple = fade === "stipple";
+    // One fence, one instance: the decor fence model (yawed thin rails and
+    // posts) instead of axis-aligned boxes, so diagonal runs read as a
+    // continuous fence like the biome fences do. Uniform scale keeps the
+    // model's proportions; it spans 17u, so runs stretch it a little.
     const ch = charTint(f.afterlife);
-    const r = Math.round(132 * ch), g = Math.round(92 * ch), b = Math.round(52 * ch);
-    // Posts
-    fb.drawBox(cam, fence.ax - 1.3, fence.ay - 1.3, za, fence.ax + 1.3, fence.ay + 1.3, za + 8.5, r, g, b, true);
-    fb.drawBox(cam, fence.bx - 1.3, fence.by - 1.3, zb, fence.bx + 1.3, fence.by + 1.3, zb + 8.5, r, g, b, true);
-    // Two solid horizontal rail beams (drawn as series of thick boxes so they never break into dotted lines)
-    for (const h of [3.4, 6.6]) {
-      for (let k = 0; k < 4; k++) {
-        const u = (k + 0.5) / 4;
-        const rx = fence.ax + (fence.bx - fence.ax) * u;
-        const ry = fence.ay + (fence.by - fence.ay) * u;
-        const rz = za + (zb - za) * u + h;
-        fb.drawBox(cam, rx - 1.6, ry - 2.6, rz - 0.8, rx + 1.6, ry + 2.6, rz + 0.8, r, g, b, true);
-      }
-    }
+    const runLen = Math.hypot(fence.bx - fence.ax, fence.by - fence.ay);
+    fb.drawMesh(cam, FENCE_MESH, mx, my, Math.min(za, zb) - 0.4,
+      Math.atan2(fence.by - fence.ay, fence.bx - fence.ax), runLen / 17, ch);
     // A flame on every other post.
     if (f.afterlife > 0.05 && fade === "none" && (Math.round(fence.ax * 7 + fence.ay * 3) & 1) === 0) {
       drawVoxelFlame(fb, cam, { x: fence.ax, y: fence.ay, baseZ: za + 8, size: 0.36 * f.afterlife, heat: 0.7, glowK: 0.75 * f.afterlife, daylight: s.daylight, windX: -0.6, t: s.t, calm: s.calm, emberBed: false, smoke: false, lite: true });
