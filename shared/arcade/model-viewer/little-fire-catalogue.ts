@@ -26,18 +26,19 @@ import {
 
 import type { CatalogueEntry } from "./catalogue";
 
+export const npcAccents: Record<NpcRole, string> = {
+  smith: "#ff9e44",
+  wayfarer: "#a8e05f",
+  keeper: "#ffb347",
+  mystic: "#2ee6c8",
+  peddler: "#c98bff",
+};
+
 /** Every inspectable model, grouped: heroes, NPCs, foes & critters, then set dressing. */
 export function littleFireCatalogue(): CatalogueEntry[] {
   const out: CatalogueEntry[] = [];
   const vox = (group: string, name: string, m: Model, sc: number): void => {
     out.push({ game: "little-fire", id: `${group}-${name}`, group, name, mesh: meshFromModel(m, sc, sc, true) });
-  };
-  const npcAccents: Record<NpcRole, string> = {
-    smith: "#ff9e44",
-    wayfarer: "#a8e05f",
-    keeper: "#ffb347",
-    mystic: "#2ee6c8",
-    peddler: "#c98bff",
   };
   (Object.keys(npcAccents) as NpcRole[]).forEach((role) => vox("NPC", role.toUpperCase(), npcModel(role, npcAccents[role]), 1.35));
   const rigs = new CharacterRigs();

@@ -120,3 +120,20 @@ All changes apply live to both Metal and JS and are saved automatically.
 - **Procedural worlds (`standalone: true`):** Every new run calls `generateStandaloneWorld()` (`shared/arcade/little-fire/standalone-world.ts`) to seed 4–6 game-specific Little Fire regions and omens. Continuing a saved run restores its saved world (`save.projects`) instead of re-seeding.
 - **Audio (`SoundEngine.swift`):** Uses `AVAudioEngine` with a 12-voice SFX pool + looping stereo ambience beds. Each sound is rendered once from Cairn's shared JS synth (`renderSfx` / `renderAmbience`) and cached as an `AVAudioPCMBuffer`.
 - **tvOS Home-button protection:** `LittleFireTVViewController` subclasses `GCEventViewController` with `controllerUserInteractionEnabled = false` so pressing **B / Menu** stays inside menus instead of exiting to the Apple TV Home Screen.
+
+## Capture voxel review sheets
+
+From the repository root with Node 22.2 or newer, run `node scripts/little-fire-sheets.mjs`.
+Open `tmp/little-fire-sheets/` for labeled front and back PNGs of heroes, NPCs, surface foes
+and cave foes. The default output directory is ignored by Git. Rerunning replaces those files.
+
+For a comparison, save the same lineup in two directories before and after editing the models.
+
+```sh
+node scripts/little-fire-sheets.mjs /tmp/before imp thief brute titan stalker shaman
+node scripts/little-fire-sheets.mjs /tmp/after imp thief brute titan stalker shaman
+```
+
+With a lineup only `foes.png` is written, in the requested order. Each voxel occupies six pixels.
+Both views preserve the same X axis so you can compare details vertically. These are static
+voxel projections. Check scale, motion, lighting, held items and low-poly props in the game.

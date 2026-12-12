@@ -1,0 +1,92 @@
+// Orthographic inspection of the game's unposed voxel layers. Node 22.2+.
+import { buildSync } from "esbuild";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { crc32, deflateSync } from "node:zlib";
+
+const [, , directory = "tmp/little-fire-sheets", ...selection] = process.argv;
+const root = fileURLToPath(new URL("../shared/arcade/", import.meta.url));
+const bundle = buildSync({
+  stdin: { resolveDir: root, contents: `
+    export { foeModel, HERO_SPECS, heroModel, npcModel } from "./little-fire/models";
+    export { FOES } from "./little-fire/foes";
+    export { npcAccents } from "./model-viewer/little-fire-catalogue";
+    export { FONT, ADVANCE, GLYPH_W, textWidth } from "./pixel/font";
+  ` },
+  bundle: true, platform: "node", format: "esm", write: false,
+});
+const game = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].contents).toString("base64"));
+const { FONT, ADVANCE, GLYPH_W, textWidth } = game;
+
+// RGB scanlines use PNG filter zero. No native image library or browser needed.
+function uint(n) {
+  const bytes = Buffer.alloc(4);
+  bytes.writeUInt32BE(n);
+  return bytes;
+}
+function chunk(type, data) {
+  const body = Buffer.concat([Buffer.from(type), data]);
+  return Buffer.concat([uint(data.length), body, uint(crc32(body))]);
+}
+function sheet(name, entries) {
+  const scale = 6;
+  const cell = 162;
+  const width = 84 + cell * entries.length;
+  const row = 162;
+  const height = 42 + row * 2;
+  const stride = width * 3 + 1;
+  const pixels = Buffer.alloc(stride * height, 30);
+  for (let y = 0; y < height; y++) pixels[y * stride] = 0;
+  function square(x, y, size, rgb) {
+    for (let j = y; j < y + size; j++) {
+      const start = j * stride + 1 + x * 3;
+      pixels.fill(rgb, start, start + size * 3);
+    }
+  }
+  function label(text, center, top, color) {
+    const start = center - textWidth(text, 2) / 2;
+    [...text.toUpperCase()].forEach((letter, i) => {
+      [...FONT[letter]].forEach((bit, k) => {
+        if (bit === "1") square(start + 2 * (i * ADVANCE + k % GLYPH_W), top + 2 * Math.floor(k / GLYPH_W), 2, Buffer.from(color));
+      });
+    });
+  }
+  label("FRONT", 42, 118, [235, 170, 90]);
+  label("BACK", 42, 118 + row, [235, 170, 90]);
+  entries.forEach(([title, { w, d, h, layers }], i) => {
+    const center = 84 + cell * i + cell / 2;
+    label(title, center, 20, [230, 225, 213]);
+    if (w * scale > cell || h * scale > row) throw new Error("Model exceeds sheet cell: " + title);
+    for (let side = 0; side < 2; side++) {
+      for (let z = 0; z < h; z++) for (let x = 0; x < w; x++) {
+        // Walk from the eye to the first solid voxel. Front faces negative Y.
+        for (let depth = 0; depth < d; depth++) {
+          const y = side ? d - depth - 1 : depth;
+          const offset = (y * w + x) * 4;
+          if (!layers[z][offset + 3]) continue;
+          square(center + (x - w / 2) * scale, 42 + row * (side + 1) - 18 - (z + 1) * scale,
+            scale, layers[z].subarray(offset, offset + 3));
+          break;
+        }
+      }
+    }
+  });
+  const file = resolve(directory, name + ".png");
+  writeFileSync(file, Buffer.concat([
+    Buffer.from("89504e470d0a1a0a", "hex"),
+    chunk("IHDR", Buffer.concat([uint(width), uint(height), Buffer.from([8, 2, 0, 0, 0])])),
+    chunk("IDAT", deflateSync(pixels)), chunk("IEND", Buffer.alloc(0)),
+  ]));
+  console.log(file);
+}
+
+const kinds = Object.keys(game.FOES);
+for (const kind of selection) if (!kinds.includes(kind)) throw new Error("Choose from " + kinds.join(", "));
+mkdirSync(directory, { recursive: true });
+sheet("foes", (selection.length ? selection : kinds).map(k => [k, game.foeModel(k)]));
+if (!selection.length) {
+  sheet("caves", kinds.filter(k => k !== "titan").map(k => [k, game.foeModel(k, true)]));
+  sheet("heroes", Object.entries(game.HERO_SPECS).map(([k, spec]) => [spec.name, game.heroModel(k)]));
+  sheet("npcs", Object.entries(game.npcAccents).map(([k, color]) => [k, game.npcModel(k, color)]));
+}
