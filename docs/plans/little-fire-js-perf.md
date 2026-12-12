@@ -135,3 +135,55 @@ terrain structures are cached. Removing flames would still leave dynamic
 geometry and would affect GI rays aimed at emitters. Measure RT-only
 ablation before changing representation. Physical A19 night/camp/cave
 playthrough and Metal visual inspection remain open.
+
+## Mac high-resolution follow-up (2026-12-12)
+
+Ran `JSC_useJIT=false npm run arcade:bench-tv -- --tiers a19 --scenario night8`
+with display awake, and also with `--extra="--crisp 3"` to force native 1920×1080
+instead of 960×540 upscaled to 1080p. The environment variable requests
+interpreter mode. The app does not report the effective JSC tier.
+Numbers below use the log's full night phase, not the wrapper's median
+of one-second p95 values. The Mac panel runs at 120 Hz. CPU and GPU
+overlap, so use presentation gaps for the 60 fps target.
+
+| A19 high / night | fps | CPU p95 ms | GPU p95 ms | scene mean ms |
+|---|---:|---:|---:|---:|
+| TAAU before | 105.8 | 9.04 | 6.39 | 1.85 |
+| TAAU box rejection | 109.8 | 8.53 | 6.35 | 1.90 |
+| TAAU box + light rejection | 112.0 | 8.21 | 6.31 | 1.84 |
+| Native 1080p before | 84.9 | 9.30 | 7.70 | 3.37 |
+| Native 1080p box + light rejection | 109.9 | 8.53 | 7.01 | 3.00 |
+
+All five night phases reported p95 presentation gaps of 16.67 ms,
+zero counted hitches, occasional longer intervals. Treat single runs as
+directional, especially FPS. GPU time depends on clock speed and load.
+
+Box back faces still cast. A 10,000-box randomized comparison matched the
+old native triangles and caster positions exactly. The resident 640×360
+stress probe with shadowActive and a counting captureGpuTriangle callback
+(240 frames, three runs) moved median effects 0.68 → 0.58 ms, draw p95
+4.84 → 4.72 ms. Flame and total dynamic counts stayed unchanged.
+The light test skips the entire SIMD group only when every lane has zero
+reach so checkerboard shadow shuffles stay intact. Both batches matched
+the four fence fingerprints. The shader itself is outside that oracle.
+
+### Cave entrance
+
+At native 1080p the first cave frame took 138.88 ms in JS (121.77 sim).
+Use packed neighbor keys for chamber interiors, shore, overpass BFS, growth
+and clutter. Across 32 seeds (i × 12347, i = 1…32), Node --jitless buildCave
+mean 60.79 → 39.56 ms. SHA-256 over the concatenated JSON (Map/Set expanded
+in iteration order) matched before and after:
+`9fab8e23a57f55307f48dca054540193a3079c69f21adc47f4f1e70108e40c76`.
+Three runs each of resident cave stress at 233×339, 240 frames, median
+draw avg/p95 1.72/4.28 → 1.70/4.34 ms. That loop starts after generation.
+
+Repeat with `--scenario cave --extra="--crisp 3"` gave 91.94 ms JS
+(75.44 sim) at entry, presentation gap 141.67 → 100.00 ms. The 45s repeat
+covered the walk and early cave (27 cave reports, median 115.9 fps), not
+the full route or exit. Cold start (~460 ms first JS call) and entry are
+still synchronous. If transitions must also sustain 60 fps, investigate
+preparing the deterministic layout off the render path. No device testing.
+Final standard night rerun after cave changes: 110.1 fps, CPU p95 8.58,
+GPU p95 6.39 ms, p95 presentation gap 16.67 ms, max 50 ms. All four
+fingerprints matched again.
