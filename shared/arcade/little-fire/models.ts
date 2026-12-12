@@ -1578,10 +1578,9 @@ export function getForestMeshes(): ForestMeshes {
   const sapLp = new LowPoly(rand, true);
   sapLp.column(0, 0, 0, 2.2, 1.6, 8, 5, { c: "#4a3220", vary: 0.04 });
   sapLp.blob(0, 0, 10, 6.5, 6.5, 6, { c: "#3d663a", top: "#5c8c51", topAt: 0.4, vary: 0.08 }, 0, 0.15);
-  const sapling = sapLp.build();
-  sapling.lod = undefined;
 
-  const rocks: Mesh3D[] = Array.from({ length: 4 }, (_, i) => {
+
+  const rockBuilders = Array.from({ length: 4 }, (_, i) => {
     const lp = new LowPoly(rand, true);
     const sz = 7 + (i % 2) * 4;
     lp.blob(
@@ -1595,20 +1594,20 @@ export function getForestMeshes(): ForestMeshes {
       1,
       0.26,
     );
-    return lp.build();
+    return { lp, sz };
   });
 
   const flowerCols = ["#d9534f", "#7a52aa", "#e8dfc5"];
-  const flowers: Mesh3D[] = flowerCols.map((col) => {
+  const flowerBuilders = flowerCols.map((col, variety) => {
     const lp = new LowPoly(rand, true);
-    for (let k = 0; k < 3; k++) {
-      const a = (k / 3) * Math.PI * 2 + 0.3;
-      const fx = Math.cos(a) * 3.5, fy = Math.sin(a) * 3.5;
-      lp.blob(fx, fy, 2.2, 2.2, 2.2, 1.8, { c: col, vary: 0.06 }, 0, 0.1);
-    }
-    const mesh = lp.build();
-    mesh.lod = undefined;
-    return mesh;
+    const blooms = Array.from({ length: 3 }, (_, k) => {
+      const a = (k / 3) * Math.PI * 2 + 0.3 + variety * 0.7;
+      const x = Math.cos(a) * 3, y = Math.sin(a) * 3;
+      const z = 3.2 + ((k + variety) % 3) * 0.85;
+      lp.blob(x, y, z, 1.9, 1.9, 1.25, { c: col, vary: 0.06 }, 0, 0.1);
+      return { x, y, z, a };
+    });
+    return { lp, blooms };
   });
 
   // Gloomstone Cavern Arch: buttressed slate portal frame with stepped keystone brow,
@@ -1708,6 +1707,32 @@ export function getForestMeshes(): ForestMeshes {
       const radius = 2.6 - t;
       lp.box(leanX * t, leanY * t, trunkH * t, 1.6, radius * 2.1, 0.75, { c: "#55594d" }, t * 3);
     }
+    return lp.build();
+  });
+
+  // Different heights keep the flowers readable from either side of the path.
+  const flowers = flowerBuilders.map(({ lp, blooms }) => {
+    for (const { x, y, z, a } of blooms) {
+      lp.seg([x * 0.5, y * 0.5, -0.5], [x, y, z], 0.42, 0.28, 3, { c: "#487039" }, { cap: false });
+      for (const side of [-1, 1]) {
+        lp.frond(x * 0.65, y * 0.65, (z + 0.5) * 0.3 - 0.5, a + side * 1.2, 2.8, 1.1, -1.8,
+          { c: side > 0 ? "#68863e" : "#416332" });
+      }
+    }
+    const mesh = lp.build();
+    mesh.lod = undefined;
+    return mesh;
+  });
+
+  sapLp.blob(-3.6, 0, 7.4, 3.5, 3.2, 3, { c: "#548439", top: "#88aa55", topAt: 0.45 });
+  sapLp.blob(3, 1, 8, 3, 3, 3.6, { c: "#355a33", top: "#73954b", topAt: 0.45 });
+  const sapling = sapLp.build();
+  sapling.lod = undefined;
+
+  const rocks = rockBuilders.map(({ lp, sz }, i) => {
+    const side = i < 2 ? 1 : -1;
+    lp.blob(side * sz * 0.71, -sz * 0.34, sz * 0.13, sz * 0.48, sz * 0.35, sz * 0.32,
+      { c: "#625d4b", top: "#788255", topAt: 0.55 }, 0);
     return lp.build();
   });
 
