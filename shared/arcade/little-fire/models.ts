@@ -365,6 +365,15 @@ export function npcModel(role: NpcRole, accent: string): Model {
     const dx = x - 5, dy = y - 5;
     const adx = Math.abs(dx), ady = Math.abs(dy);
 
+    // Roll and cargo project from the torso without crossing the arm joints.
+    if (role === "wayfarer" && dy === 3 && adx <= 2 && (z === 8 || z === 9)) {
+      return adx === 1 ? "#503522" : z === 9 ? "#d5bc86" : "#ae8a58";
+    }
+    if (role === "peddler" && dy === 3 && adx <= 2 && z >= 5 && z <= 10) {
+      if (z === 10 || z === 5 || (z === 8 && dx === 0)) return "#e8b75c";
+      return adx === 1 ? "#4b2d21" : z >= 8 ? "#ae6541" : "#885034";
+    }
+
     // Role prop held on side (hammer, lantern, staff)
     if (x === 8 && y === 3 && z >= 4 && z <= 11) {
       if (role === "smith") return z >= 9 ? "#a8b4c4" : "#6e4726";
@@ -382,9 +391,17 @@ export function npcModel(role: NpcRole, accent: string): Model {
     }
     if (z < 10) {
       if (adx > 3 || ady > 2 || (adx === 3 && ady === 2)) return null;
-      // Backpack / bedroll on back (+Y); peddler carries an oversized gold-trimmed pack
+      // Leather apron and steel rivets.
+      if (role === "smith" && dy === -2 && adx <= 1) {
+        if (z === 9 && adx === 1) return "#c4cbd3";
+        return z === 6 ? "#291b14" : "#563122";
+      }
+      // Back details remain visible as traders turn away.
       if (dy === 2 && adx <= 2 && z >= 6 && z <= 9) {
-        return role === "peddler" && z === 9 ? "#d49b4b" : "#6e4c2e";
+        if (role === "smith") return adx === Math.abs(z - 7) ? "#39251c" : cloak;
+        if (role === "mystic") return adx + Math.abs(z - 8) === 1 ? "#74ead7" : "#244459";
+        if (role === "keeper") return adx === 0 || z === 9 ? "#ffe397" : "#924620";
+        return adx === 1 ? "#503522" : "#805937";
       }
       if (z === 6) return "#4a2e1b";
       return (x + z) % 2 ? cloak : lerpHex(cloak, accent, 0.35);
