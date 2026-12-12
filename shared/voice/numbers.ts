@@ -142,9 +142,9 @@ function dottedWords(run: string): string {
 
 /**
  * Words after "5/16" that make it a quantity, not a date: "5/16 inch", "3/20 of the budget".
- * "in" and a closing quote are left out, so "12/14 in the office" and "12/14" stay dates.
+ * "in" and a straight quote are left out, so "12/14 in the office" and "12/14" stay dates; the inch mark ″ counts.
  */
-const FRACTION_CONTEXT = /^[\s-]*(?:of\b|inch(?:es)?\b|cups?\b|teaspoons?\b|tsp\b|tablespoons?\b|tbsp\b|miles?\b|mi\b|pounds?\b|lbs?\b|ounces?\b|oz\b|liters?\b|litres?\b|gallons?\b|feet\b|foot\b|ft\b|yards?\b|meters?\b|metres?\b|kilos?\b|kg\b|grams?\b|g\b|mm\b|cm\b|km\b|hours?\b|minutes?\b|seconds?\b|turns?\b|shares?\b)/i;
+const FRACTION_CONTEXT = /^[\s-]*(?:of\b|inch(?:es)?\b|″|cups?\b|teaspoons?\b|tsp\b|tablespoons?\b|tbsp\b|miles?\b|mi\b|pounds?\b|lbs?\b|ounces?\b|oz\b|liters?\b|litres?\b|gallons?\b|feet\b|foot\b|ft\b|yards?\b|meters?\b|metres?\b|kilos?\b|kg\b|grams?\b|g\b|mm\b|cm\b|km\b|hours?\b|minutes?\b|seconds?\b|turns?\b|shares?\b)/i;
 
 /** A slash between numbers: a date, a fraction, or just two numbers. */
 function slashWords(a: string, b: string, year?: string, after = ""): string {
