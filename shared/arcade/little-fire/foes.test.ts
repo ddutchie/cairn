@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CAVE_TILE, caveCellKey } from "./cave";
 import { CaveFlow } from "./cave-nav";
 import { CharacterRigs, FOE_RIG_SCALE } from "./character-rigs";
-import type { FoeCtx } from "./foes";
+import { STALKER_CROUCH, type StalkerBrain, type FoeCtx } from "./foes";
 import { castWard } from "./foes/shaman";
 import type { FoeKind } from "./models";
 import { FROST_SLOW } from "./skills";
@@ -32,6 +32,29 @@ describe("A Little Fire foes", () => {
         expect(tris.filter(tri => tri.emit).length, `${kind}${cave ? " (cave)" : ""}`).toBeGreaterThan(10);
       }
     }
+  });
+
+  it("lands a stalker before the bite tell and lets the hero dodge", () => {
+    const sim = field();
+    const wolf = foe(sim, "stalker", 50, 0);
+    const brain = wolf.brain as StalkerBrain;
+    brain.cooldown = 0;
+    sim.step();
+    expect(brain.crouch).toBe(STALKER_CROUCH);
+    expect(wolf.yaw).toBeCloseTo(-Math.PI / 2);
+    for (let i = 0; i < STALKER_CROUCH; i++) sim.step();
+    expect(brain.crouch).toBe(0);
+    expect(brain.pounce).toBeGreaterThan(0);
+    sim.hero.x = wolf.x - 15;
+    const hp = sim.hero.hp;
+    sim.step();
+    expect(wolf.windup).toBeGreaterThan(0);
+    expect(brain.pounce).toBe(0);
+    sim.hero.x -= 40;
+    for (let i = wolf.windup!; i > 0; i--) sim.step();
+    expect(wolf.struck).toBeGreaterThan(0);
+    expect(sim.hero.hp).toBe(hp);
+    expect(brain.cooldown).toBeGreaterThan(0);
   });
 
   it("winds up every melee strike, and the hero can step out of its reach", () => {

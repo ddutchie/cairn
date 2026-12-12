@@ -763,6 +763,7 @@ export class FoeSystem {
 
       if (dHero <= 20 && e.attackCd === 0 && this.ctx.hero.hurtTimer <= 0) {
         // Every melee foe winds up first (the renderer draws its reach on the ground).
+        def.beginMelee?.(brain);
         e.aim = undefined;
         e.windup = e.windupMax = STRIKE_WINDUP[e.kind];
         this.ctx.soundAt("foe-melee-tell", e);

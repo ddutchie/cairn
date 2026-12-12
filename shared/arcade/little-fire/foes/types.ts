@@ -180,6 +180,8 @@ export interface FoeArchetype<B = undefined> {
   holdRange?: (e: Enemy, b: B, ctx: FoeCtx, tx: number, ty: number, targetHero: boolean) => "plant" | { x: number; y: number } | undefined;
   /** Move speed this tick, from `speed` (apply factors one at a time: order matters to the bit). */
   speed?: (e: Enemy, b: B, speed: number) => number;
+  /** End movement abilities when the shared melee wind-up takes over. */
+  beginMelee?: (b: B) => void;
   /** Mid-tell: ambient calls skip it and the renderer marks it. */
   telling?: (b: B) => boolean;
 

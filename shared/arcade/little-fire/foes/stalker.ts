@@ -66,6 +66,7 @@ export const stalker = defineFoe<StalkerBrain>({
     const hunting = dHero < HUNT_RANGE || (e.aggroTimer ?? 0) > 0;
     if (hunting && dHero >= POUNCE_NEAR && dHero <= POUNCE_FAR && b.cooldown <= 0 && b.pounce <= 0) {
       b.crouch = STALKER_CROUCH;
+      e.yaw = Math.atan2(ctx.hero.x - e.x, ctx.hero.y - e.y);
       ctx.soundAt("foe-stalker-tell", e);
       b.cooldown = COOLDOWN;
       return "hold";
@@ -73,6 +74,7 @@ export const stalker = defineFoe<StalkerBrain>({
     return hunting;
   },
   speed: (_e, b, speed) => (b.pounce > 0 ? speed * POUNCE_SPEED : speed),
+  beginMelee: (b) => { b.pounce = 0; },
   telling: (b) => b.crouch > 0,
 
   drawTell: (e, b, hero, paint) => {
