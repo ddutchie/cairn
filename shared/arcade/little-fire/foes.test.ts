@@ -102,6 +102,25 @@ describe("A Little Fire foes", () => {
     }
   });
 
+  it("keeps an imp focused across the notice boundary until the hero pulls clear", () => {
+    const sim = field();
+    const imp = foe(sim, "imp", 0, 0);
+    imp.y = sim.fire.y + 80;
+    imp.aggroTimer = 0;
+    const facesHero = (distance: number) => {
+      sim.hero.y = imp.y + distance;
+      sim.step();
+      return Math.cos(imp.yaw) > 0;
+    };
+    expect(facesHero(74)).toBe(false);
+    expect(facesHero(71)).toBe(true);
+    expect(facesHero(74)).toBe(true);
+    expect(facesHero(81)).toBe(false);
+    expect(facesHero(74)).toBe(false);
+    imp.aggroTimer = 30;
+    expect(facesHero(105)).toBe(true);
+  });
+
   it("winds up every melee strike, and the hero can step out of its reach", () => {
     for (const dodge of [false, true]) {
       const sim = field();

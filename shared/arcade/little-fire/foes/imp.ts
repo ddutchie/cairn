@@ -8,6 +8,8 @@ import { defineFoe } from "./types";
 export interface ImpBrain {
   /** Which side it weaves round, so packs wrap the camp instead of lining up single-file. */
   flankSign: 1 | -1;
+  /** Keep sight of a noticed hero across small changes in relative distance. */
+  pursuing: boolean;
 }
 
 /** Hunts a hero this close (when also nearer than the fire is), or this close once struck. */
@@ -24,9 +26,13 @@ export const imp = defineFoe<ImpBrain>({
   rig: bipedRig(4, 2, 7, 3, [3, 6]),
   carriesTask: false,
 
-  brain: (id) => ({ flankSign: (id & 1) === 0 ? 1 : -1 }),
-  target: (e, _b, _ctx, dHero, dFire) =>
-    (dHero < NOTICE && dHero < dFire + 15) || ((e.aggroTimer ?? 0) > 0 && dHero < RETALIATE),
+  brain: (id) => ({ pursuing: false, flankSign: (id & 1) === 0 ? 1 : -1 }),
+  target: (e, b, _ctx, dHero, dFire) => {
+    // A little slack on both boundaries prevents flipping between hero and fire.
+    const slack = b.pursuing ? 8 : 0;
+    b.pursuing = dHero < NOTICE + slack && dHero < dFire + 15 + slack;
+    return b.pursuing || ((e.aggroTimer ?? 0) > 0 && dHero < RETALIATE);
+  },
   heading: (_e, b, angle, waypoint, dist) => (!waypoint && dist > 52 ? angle + b.flankSign * 0.42 : angle),
   onDeath: (e, ctx) => ctx.burst(e.x, e.y, e.z + 8, "#ff8a3d", 10),
 
