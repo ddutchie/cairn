@@ -15,7 +15,11 @@ import type { PixelBackend, PixelSurface } from "@cairn/shared/arcade/pixel/pain
 import { Profiler } from "@cairn/shared/arcade/pixel/prof";
 import { findGame, setupNight8 } from "./games";
 
-const [arg = "little-fire", w = "233", h = "339", n = "240"] = process.argv.slice(2);
+// --record matches fingerprint capture. --resident accepts meshes and rivers
+// without native packing/upload, isolating shared JS frame assembly.
+const resident = process.argv.includes("--resident");
+const record = resident || process.argv.includes("--record");
+const [arg = "little-fire", w = "233", h = "339", n = "240"] = process.argv.slice(2).filter(a => a !== "--resident" && a !== "--record");
 // `little-fire:cave` picks a named scenario of a game.
 const [name] = arg.split(":");
 const W = +w, H = +h, FRAMES = +n;
@@ -139,6 +143,12 @@ const prof = new Profiler();
 prof.enabled = true;
 if ((ren as any).fb) (ren as any).fb.prof = prof;
 
+const fb = (ren as any).fb;
+if (record && !fb?.gpuRecordArr) throw new Error("GPU recording requires a 3D framebuffer");
+if (resident) {
+  fb.drawResidentRiver = () => {};
+  fb.drawResidentMesh = () => true;
+}
 const times: number[] = [];
 let stepTime = 0, callSum = 0;
 const opSum: Record<string, number> = {};
@@ -150,6 +160,11 @@ for (let i = 0; i < FRAMES; i++) {
   scenario.drive?.(sim, i);
   for (const k of Object.keys(callBy)) delete callBy[k];
   const t0 = performance.now();
+  if (record) {
+    fb.gpuOnly = true;
+    fb.record = fb.gpuRecordArr;
+    fb.record.length = 0;
+  }
   ren.draw();
   times.push(performance.now() - t0);
   prof.frame();
@@ -162,7 +177,7 @@ const sample = prof.sample();
 times.sort((a, b) => a - b);
 const avg = times.reduce((a, b) => a + b, 0) / times.length;
 const pct = (p: number) => times[Math.min(times.length - 1, Math.floor(times.length * p))];
-console.log(`STRESS ${arg} ${W}x${H} (${scenario.describe(sim)}): draw avg ${avg.toFixed(2)} ms · p50 ${pct(0.5).toFixed(2)} · p95 ${pct(0.95).toFixed(2)} · max ${times[times.length - 1].toFixed(2)} · sim ${(stepTime / FRAMES).toFixed(2)} ms · ${(callSum / FRAMES).toFixed(0)} painter calls/frame`);
+console.log(`STRESS ${arg}${resident ? " (resident)" : record ? " (record)" : ""} ${W}x${H} (${scenario.describe(sim)}): draw avg ${avg.toFixed(2)} ms · p50 ${pct(0.5).toFixed(2)} · p95 ${pct(0.95).toFixed(2)} · max ${times[times.length - 1].toFixed(2)} · sim ${(stepTime / FRAMES).toFixed(2)} ms · ${(callSum / FRAMES).toFixed(0)} painter calls/frame`);
 const counts = Object.entries(sample.counts).sort((a, b) => b[1] - a[1]);
 if (counts.length) console.log(`  engine/frame: ${counts.map(([k, v]) => `${k}=${v.toFixed(v < 20 ? 1 : 0)}`).join(" ")}`);
 const spans = Object.entries(sample.spans).sort((a, b) => b[1] - a[1]);
