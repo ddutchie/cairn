@@ -1181,14 +1181,43 @@ export function getMountainRanges(): Mesh3D[] {
   return cachedRanges;
 }
 
-/** Dropped firewood log pickup. */
-export const LOG_MODEL: Model = makeModel(7, 5, 4, (x, y, z) => {
-  if (y < 1 || y > 3 || ((z === 0 || z === 3) && y !== 2)) return null;
-  if (x === 0 || x === 6) return y === 2 && (z === 1 || z === 2) ? "#ba7642" : "#edbf80";
-  // Long bark furrows with a broken strip of pale sapwood.
-  if (z === 3 && x >= 2 && x <= 4) return "#bd8851";
-  return z === 1 ? "#60391f" : "#8a5530";
-});
+/** Firewood for pickups and camp stacks. Both cut faces share the bark rim. */
+export function buildLogMesh(): Mesh3D {
+  const lp = new LowPoly(mulberry32(318), true);
+  type Point = [number, number, number];
+  const center: Point = [0, 0, 2];
+  const bark = ["#754122", "#925630", "#69381e", "#824823", "#61371f", "#794426", "#995f34", "#6d381d"];
+  const ring = (x: number, radius: number, z: number) => bark.map((_, i): Point => {
+    const angle = (i + 0.5) * Math.PI / 4;
+    return [x, Math.cos(angle) * radius, z + Math.sin(angle) * radius];
+  });
+  const ends = [-1, 1].map(side => {
+    const x = side * 4.9;
+    const r = side < 0 ? 2.2 : 1.95;
+    const z = r * Math.cos(Math.PI / 8);
+    const outer = ring(x, r, z);
+    const cut = ring(x, r * 0.81, z);
+    const heart = ring(x, r * 0.46, z + 0.1);
+    for (let i = 0; i < bark.length; i++) {
+      const j = (i + 1) % bark.length;
+      for (const [a, b, c] of [[outer, cut, "#59321e"], [cut, heart, "#efbc77"]] as const) {
+        lp.tri(a[i], a[j], b[j], { c }, center);
+        lp.tri(a[i], b[j], b[i], { c }, center);
+      }
+      lp.tri(heart[i], heart[j], [x, 0, z], { c: "#c57c40" }, center);
+    }
+    return outer;
+  });
+  for (let i = 0; i < bark.length; i++) {
+    const j = (i + 1) % bark.length;
+    const style = { c: bark[i], vary: 0 };
+    lp.tri(ends[0][i], ends[1][i], ends[1][j], style, center);
+    lp.tri(ends[0][i], ends[1][j], ends[0][j], style, center);
+  }
+  // A snapped branch breaks the straight silhouette.
+  lp.seg([-1.6, -0.8, 3], [-2.2, -1.65, 4.45], 0.82, 0.55, 5, { c: "#63351e", top: "#e1a664", topAt: 0.65 });
+  return lp.build();
+}
 
 /** Campfire stone ring & stacked kindling. */
 export function buildFirePitMesh(lit: boolean): Mesh3D {

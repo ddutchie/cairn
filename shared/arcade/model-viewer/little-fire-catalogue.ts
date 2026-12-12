@@ -16,7 +16,7 @@ import {
   foeModel,
   getForestMeshes,
   getMountainRanges,
-  LOG_MODEL,
+  buildLogMesh,
   npcModel,
   penguinModel,
   type FoeKind,
@@ -78,7 +78,7 @@ export function littleFireCatalogue(): CatalogueEntry[] {
     } } });
   }
   vox("CRITTER", "PENGUIN", penguinModel(), 1.1);
-  vox("PROP", "FIREWOOD LOG", LOG_MODEL, 1);
+  out.push({ game: "little-fire", id: "PROP-FIREWOOD LOG", group: "PROP", name: "FIREWOOD LOG", mesh: buildLogMesh() });
   out.push({ game: "little-fire", id: "", group: "PROP", name: "FIRE PIT · LIT", mesh: buildFirePitMesh(true) });
   out.push({ game: "little-fire", id: "", group: "PROP", name: "FIRE PIT · COLD", mesh: buildFirePitMesh(false) });
   out.push({ game: "little-fire", id: "", group: "PROP", name: "TENT", mesh: buildTentMesh() });

@@ -10,8 +10,8 @@ const root = fileURLToPath(new URL("../shared/arcade/", import.meta.url));
 const bundle = buildSync({
   stdin: { resolveDir: root, contents: `
     export { foeModel, HERO_SPECS, heroModel, npcModel } from "./little-fire/models";
-    export { LOG_MODEL, buildFirePitMesh, buildTentMesh, buildBridgeMesh } from "./little-fire/models";
-    export { Framebuffer3D, makeCam3D, meshFromModel } from "./pixel/raster3d";
+    export { buildLogMesh, buildFirePitMesh, buildTentMesh, buildBridgeMesh } from "./little-fire/models";
+    export { Framebuffer3D, makeCam3D } from "./pixel/raster3d";
     export { FOES } from "./little-fire/foes";
     export { npcAccents } from "./model-viewer/little-fire-catalogue";
     export { FONT, ADVANCE, GLYPH_W, textWidth } from "./pixel/font";
@@ -110,7 +110,7 @@ if (!selection.length) {
     ["COLD", game.buildFirePitMesh(false), 28, 3],
     ["LIT", game.buildFirePitMesh(true), 28, 3],
     ["TENT", game.buildTentMesh(), 53, 9],
-    ["LOG", game.meshFromModel(game.LOG_MODEL, 1.4, 1.4, true), 12, 3],
+    ["LOG", game.buildLogMesh(), 12, 3],
     ["BRIDGE", game.buildBridgeMesh(), 84, 9],
   ], true);
   sheet("caves", kinds.filter(k => k !== "titan").map(k => [k, game.foeModel(k, true)]));

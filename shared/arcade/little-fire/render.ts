@@ -42,7 +42,7 @@ import { GUST_WARN } from "./tuning";
 import { Debris, type RigKit } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
 import { WeatherFx, WorldFireflies, type WeatherLight, type WeatherType } from "../pixel/weather";
-import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, type Cam3D, type Mesh3D, type PortRiverCell, type RigPointLight } from "../pixel/raster3d";
+import { Framebuffer3D, ensureFB, makeCam3D, raycastHeightfield, type Cam3D, type Mesh3D, type PortRiverCell, type RigPointLight } from "../pixel/raster3d";
 import { assignShadows, budgetLights, edgeFade } from "../pixel/light-budget";
 import { rgb } from "../pixel/terrain";
 import { createRenderHeightSampler } from "./world/render-height";
@@ -53,7 +53,7 @@ import {
   buildBridgeMesh,
   buildFirePitMesh,
   buildTentMesh,
-  LOG_MODEL,
+  buildLogMesh,
 } from "./models";
 import { CYCLE_FRAMES, WORLD_R, type LittleFireSim, type WandererCamp, type WeatherKind } from "./sim";
 import { forFires, drawParticleFx, drawWaterGlints } from "./passes/fx";
@@ -340,7 +340,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.fb.dither = 1;
     sim.raycast = (sx, sy) => this.pickWorld(sx, sy);
 
-    this.logMesh = meshFromModel(LOG_MODEL, 1.4, 1.4, true);
+    this.logMesh = buildLogMesh();
     this.pitUnlit = buildFirePitMesh(false);
     this.pitLit = buildFirePitMesh(true);
     this.torchMesh = buildTorchMesh();
