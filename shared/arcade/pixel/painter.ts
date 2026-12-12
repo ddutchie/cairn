@@ -186,14 +186,14 @@ export abstract class PixelPainter<Img = unknown, Frame = unknown> {
     this.rect(x, y + c, w, h - c * 2, color, alpha);
   }
   /** Draw an embedded light 3D keycap badge inside a button face; returns edge coordinate just inside the chip. */
-  private drawKeyBadge(bx: number, by: number, bw: number, bh: number, label: string, alpha: number): void {
+  private drawKeyBadge(bx: number, by: number, bw: number, bh: number, label: string, alpha: number, scale = 1): void {
     this.rect(bx, by, bw, bh, INK, alpha);
     if (bw > 2 && bh > 3) {
       this.rect(bx + 1, by + bh - 2, bw - 2, 1, "#8c9ab8", alpha);
       this.rect(bx + 1, by + 1, bw - 2, Math.max(1, bh - 3), "#eef3fc", alpha);
       this.rect(bx + 1, by + 1, bw - 2, 1, "#ffffff", alpha);
     }
-    this.text(label, bx + 2, by + Math.max(1, Math.floor((bh - 5) / 2)), INK, 1, null);
+    this.text(label, bx + 2, by + Math.max(1, Math.floor((bh - 5 * scale) / 2)), INK, scale, null);
   }
   /** Draw a pseudo-3D raised beveled card/panel with chamfered corners, drop shadow, inner highlight, and optional accent strip. */
   protected bevelPanel(r: Rect, opts: BevelPanelOpts = {}): void {
@@ -324,16 +324,17 @@ export abstract class PixelPainter<Img = unknown, Frame = unknown> {
 
     // Optional embedded keycap badge (`1`/`2` on left, `E`/`SPC`/`ESC`/`R` on right)
     const kb = !disabled ? (opts.keyBadge ?? null) : null;
-    const kbW = kb ? kb.length * 4 + 4 : 0;
+    const scale = opts.largeText && !opts.subLabel && fh >= 14 && textWidth(label, 2) + (kb ? kb.length * 8 + 6 : 0) <= w - 6 - 2 * inCut ? 2 : 1;
+    const kbW = kb ? kb.length * 4 * scale + 4 : 0;
     const canBadge = Boolean(kb && fw >= kbW + 20 && fh >= 8);
     let textL = x + 3 + inCut;
     let textR = x + w - 3 - inCut;
     if (canBadge && kb) {
       const badgeLeft = /^[1-9]$/.test(kb);
-      const bh = Math.min(10, Math.max(8, fh - 2));
+      const bh = scale === 2 ? 14 : Math.min(10, Math.max(8, fh - 2));
       const by = Math.round(fy + (fh - bh) / 2);
       const bx = badgeLeft ? x + 2 + inCut : x + w - 2 - inCut - kbW;
-      this.drawKeyBadge(bx, by, kbW, bh, kb, alpha);
+      this.drawKeyBadge(bx, by, kbW, bh, kb, alpha, scale);
       if (badgeLeft) textL = bx + kbW + 2;
       else textR = bx - 2;
     }
@@ -346,8 +347,8 @@ export abstract class PixelPainter<Img = unknown, Frame = unknown> {
       this.textC(msg, textCx, ly, fg, 1, shadow);
       this.textC(clip(opts.subLabel, maxCh), textCx, ly + 8, disabled ? "#646e84" : (opts.subFg ?? "#d0ebff"), 1, null);
     } else {
-      const ly = opts.textY ?? Math.round(fy + Math.max(1, (fh - 5) / 2));
-      this.textC(msg, textCx, ly, fg, 1, shadow);
+      const ly = opts.textY ?? Math.round(fy + Math.max(1, (fh - 5 * scale) / 2));
+      this.textC(msg, textCx, ly, fg, scale, shadow);
     }
   }
   protected pill(r: Rect, label: string, opts: PillOpts = {}): void {

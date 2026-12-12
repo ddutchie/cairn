@@ -291,10 +291,11 @@ export class SettingsSystem {
     const availH = s.H - s.hud.top - s.hud.bottom - 16;
     const w = Math.max(168, Math.min(244, availW));
     const n = graphicsSettingsRows().length;
-    const rowH = availH >= 220 ? 17 : 14;
-    const gap = 3;
     const headerH = 26;
     const footerH = 18;
+    const stride = Math.floor((availH - headerH - footerH) / n);
+    const gap = stride >= 17 ? 3 : 1;
+    const rowH = Math.max(7, Math.min(17, stride - gap));
     const h = Math.min(availH, headerH + n * (rowH + gap) + footerH);
     const x = Math.round(f.content.cx - w / 2);
     const y = s.hud.top + Math.round((s.H - s.hud.top - s.hud.bottom - h) / 2);

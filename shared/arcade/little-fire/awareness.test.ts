@@ -118,3 +118,31 @@ it("keeps a small attack visible behind the giant and clears it on recovery", ()
   expect(labels).not.toContain("!");
   expect(labels.at(-1)).toBe("CHARGE!");
 });
+
+it.each([["remote", "Space"], ["gamepad", "KeyE"]] as const)(
+  "%s feeds a critical fire before buying a windbreak", (mode, key) => {
+    const sim = run(6);
+    sim.setControllerConnected(mode);
+    sim.storyCard = null;
+    sim.weather = "storm";
+    Object.assign(sim.hero, { x: 0, y: 0, wood: 4 });
+    Object.assign(sim.fire, { fuel: 18, lowFuel: true });
+    expect(sim.canBuildWindbreak).toBe(true);
+    expect(sim.promptWindbreak).toBe(false);
+    expect(compass(sim, 1).at(-1)).toBe("LOW · FEED FIRE");
+    sim.setKey(key, true);
+    sim.setKey(key, false);
+    expect(sim.hero.wood).toBe(3);
+    expect(sim.promptWindbreak).toBe(true);
+    sim.setKey(key, true);
+    expect(sim.windbreak).toBeTruthy();
+  },
+);
+
+it("keeps vibration and the final settings row above the footer in landscape", () => {
+  const sim = run(6);
+  sim.resize(418, 240);
+  const { rows, footerY } = sim.settingsLayout();
+  expect(rows.some(r => r.def.id === "vibration")).toBe(true);
+  expect(rows.every(r => r.y + r.h < footerY)).toBe(true);
+});

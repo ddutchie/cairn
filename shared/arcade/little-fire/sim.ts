@@ -1233,7 +1233,7 @@ export class LittleFireSim implements RendererPort {
     // Leave room for the prompt's 6 px hit padding and the action button's padding.
     const left = mb.x + mb.w + 6;
     const right = ab.x - 12;
-    const w = Math.min(154, Math.max(0, right - left));
+    const w = Math.min(this.controllerConnected && this.W >= 480 ? 200 : 154, Math.max(0, right - left));
     const x = Math.max(left, Math.min(Math.round(f.content.cx - w / 2 - 16), right - w));
     return { x, y: f.bottom.y - 24, w, h: 20 };
   }
@@ -1941,6 +1941,10 @@ export class LittleFireSim implements RendererPort {
   /** Ticks until an announced storm gust lands at the fire; 0 when none is coming. */
   get gustWarn(): number { return this.stormSystem.gustWarn; }
   get canBuildWindbreak(): boolean { return this.stormSystem.canBuildWindbreak; }
+  /** At critical fuel, leave the first log for the fire. Keep the prompt and input in sync. */
+  get promptWindbreak(): boolean {
+    return this.canBuildWindbreak && !(this.fire.lowFuel && this.canFeedFire);
+  }
   buildWindbreak(): boolean { return this.stormSystem.buildWindbreak(); }
 
   /** Campfire penguins (owned by `systems/penguins.ts`). */
@@ -2896,7 +2900,7 @@ export class LittleFireSim implements RendererPort {
     if (this.nearbyEdgeEvent) { this.claimEdgeEvent(this.nearbyEdgeEvent); return true; }
     if (this.nearbyRimNomad) { this.openNomadTrade(this.nearbyRimNomad); return true; }
     if (this.nearbyNpc) { this.openNpcTrade(this.nearbyNpc); return true; }
-    if (this.buildWindbreak()) return true;
+    if (this.promptWindbreak && this.buildWindbreak()) return true;
     if (this.canFeedFire) { this.feedFire(); return true; }
     if (this.readRunestone()) return true;
     if (this.nearbyBeam) { this.performAction(); return true; }
