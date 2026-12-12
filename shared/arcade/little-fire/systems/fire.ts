@@ -159,7 +159,7 @@ export class FireSystem {
       this.ctx.burst((hero.x + this.ctx.fire.x) / 2, (hero.y + this.ctx.fire.y) / 2, hero.z + 12, "#ffd58c", 8);
     }
     this.ctx.fire.fuel = Math.max(0, this.ctx.fire.fuel - fireDamage);
-    this.ctx.events.push("hero-hurt");
+    this.ctx.events.push("hearth-hit");
     if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, shake);
     this.ctx.pops.push({ text: `-${fireDamage} FIRE`, color: "#ff4d6d", x: this.ctx.fire.x, y: this.ctx.fire.y, z: 20, life: 45 });
     if (this.ctx.fire.fuel > 0) return false;

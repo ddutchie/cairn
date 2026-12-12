@@ -311,7 +311,7 @@ export interface LittleFireCue {
 }
 
 export function cuePriority(event: string): number {
-  if (event === "hurt" || event === "hero-hurt" || event === "heartbeat") return 3;
+  if (event === "hurt" || event === "hero-hurt" || event === "hearth-hit" || event === "heartbeat") return 3;
   if (event.startsWith("sting-")) return 2;
   if (event.startsWith("foe-") && event.endsWith("-tell")) return 2;
   if (event.startsWith("step-") || event.startsWith("foe-ambient-") || event.startsWith("water-drop-") || event.startsWith("amb-")) return 0;
@@ -392,6 +392,7 @@ export const SOUNDS: Record<string, Tone[]> = {
     tone("triangle", 310, 0.11, 0.23, 0.008, 126),
     tone("sine", 610, 0.11, 0.085, 0.047, 825),
   ],
+  "hearth-hit": [tone("triangle", 220, 0.11, 0.38, 0, 95), tone("noise", 1700, 0.13, 0.25, 0, 380), tone("triangle", 165, 0.12, 0.3, 0.105, 80)],
   "hero-hurt": [tone("triangle", 140, 0.12, 0.45, 0, 70), shape("sawtooth", 380, 0.18, 0.3, 0.01, 200, { filter: "band", cut: 900, q: 3, vib: 0.06, vibHz: 30 })],
   "wood-pickup": [tone("triangle", 330, 0.07, 0.3, 0, 260), tone("triangle", 420, 0.07, 0.25, 0.06, 330), shape("noise", 1500, 0.03, 0.15, 0, undefined, { filter: "band", q: 2 })],
   "ember-reclaim": [shape("sine", 880, 0.3, 0.2, 0, undefined, { a: 0.01 }), shape("sine", 1320, 0.3, 0.15, 0.08, undefined, { a: 0.01 }), shape("noise", 3000, 0.2, 0.1, 0, undefined, { filter: "band", q: 3 })],

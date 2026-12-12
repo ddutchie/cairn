@@ -59,6 +59,10 @@ final class PrototypeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
                 scriptURL: URL(fileURLWithPath: scriptPath),
                 boot: bootJson,
                 post: { [weak self] json in
+                    if json.contains("\"type\":\"feedback\"") {
+                        self?.controllerDriver?.playFeedback(json)
+                        return
+                    }
                     self?.gameView?.applyMetalFx(json)
                     self?.saveStore.handleHostMessage(json)
                     self?.soundEngine?.handleHostMessage(json)

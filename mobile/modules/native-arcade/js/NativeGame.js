@@ -852,7 +852,7 @@ function bootGame(boot) {
     setupNight8(sim, 233, 320);
     renderer = new LittleFireRenderer(backend, sim);
   }
-  outbox = createGameOutbox(sim, boot?.best ?? 0, postHost);
+  outbox = createGameOutbox(sim, boot?.best ?? 0, postHost, boot?.id);
 }
 
 // Touches by id, matching gpu-arcade-standalone.ts: either steer + hop button, or drag + action button.

@@ -105,6 +105,10 @@ final class LittleFireTVViewController: GCEventViewController {
                         self?.controllerUserInteractionEnabled = json.contains("\"root\":true")
                         return
                     }
+                    if json.contains("\"type\":\"feedback\"") {
+                        self?.controllerDriver?.playFeedback(json)
+                        return
+                    }
                     self?.gameView?.applyMetalFx(json)
                     self?.saveStore.handleHostMessage(json)
                     self?.soundEngine?.handleHostMessage(json)
@@ -148,6 +152,7 @@ final class LittleFireTVViewController: GCEventViewController {
     }
 
     func setActive(_ active: Bool, background: Bool = true) {
+        controllerDriver?.setFeedbackActive(active)
         gameView?.setRunning(active)
         if active { soundEngine?.resume() } else if background { soundEngine?.stop() }
     }

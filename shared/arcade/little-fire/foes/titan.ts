@@ -118,6 +118,8 @@ export const titan = defineFoe<TitanBrain>({
         if (dFire <= 58) {
           const fireDamage = ctx.damageToFire(e.damage * (1 - dFire / 75) * 0.7);
           fire.fuel = Math.max(0, fire.fuel - fireDamage);
+          fire.hitNotice = 60;
+          ctx.emit("hearth-hit");
           ctx.pop({ text: `-${fireDamage} FIRE`, color: "#ff4d6d", x: fire.x, y: fire.y, z: 20, life: 45 });
           if (fire.fuel <= 0) {
             ctx.endRun("THE LITTLE FIRE WAS EXTINGUISHED", "fire");

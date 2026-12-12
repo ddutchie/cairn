@@ -153,7 +153,7 @@ function start(boot: ArcadeBootPayload): void {
   setArcadeFx(capCrisp(boot.fx, PHONE_MAX_CRISP));
   const { sim, renderer } = createGame(boot.id, canvas, boot);
   /** Events, sounds, score, saves and ambience for the app (shared with the native runtime). */
-  const outbox = createGameOutbox(sim, boot.best, post);
+  const outbox = createGameOutbox(sim, boot.best, post, boot.id);
   sim.calm = boot.calm;
   const probeFrame = createFrameProbe(sim, renderer);
 

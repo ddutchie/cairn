@@ -67,7 +67,7 @@ export interface FoeRigSpec {
 /** The slice of the sim a behaviour may use. Kept narrow on purpose. */
 export interface FoeCtx {
   readonly hero: { x: number; y: number; z: number; hp: number; hurtTimer: number };
-  readonly fire: { x: number; y: number; fuel: number; hurtTimer: number };
+  readonly fire: { x: number; y: number; fuel: number; hitNotice: number; hurtTimer: number };
   /** Reduce Motion: skip decorative particles and shake. */
   readonly calm: boolean;
   /** Animation clock. */

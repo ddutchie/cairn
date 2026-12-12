@@ -56,6 +56,8 @@ export const thief = defineFoe<ThiefBrain>({
         b.carry = Math.min(THIEF_STEAL, ctx.fire.fuel - 1);
         ctx.fire.fuel -= b.carry;
         ctx.fire.hurtTimer = 18;
+        ctx.fire.hitNotice = 60;
+        ctx.emit("hearth-hit");
         ctx.burst(ctx.fire.x, ctx.fire.y, 10, "#ffb347", 12);
         ctx.soundAt("fire-sputter", e);
         ctx.pop({ text: "THIEF! FUEL STOLEN", color: "#ff9a3d", x: e.x, y: e.y, z: e.z + 22, life: 60 });

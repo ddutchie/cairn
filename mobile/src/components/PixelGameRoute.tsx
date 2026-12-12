@@ -118,6 +118,11 @@ export function PixelGameRoute({ children, pausable = true, gameId }: { children
                 </Stack.Toolbar.MenuAction>
               ))}
             </Stack.Toolbar.Menu>
+            {gameId === "little-fire" ? (
+              <Stack.Toolbar.MenuAction isOn={fx.vibration} onPress={() => updateFx({ vibration: !fx.vibration })}>
+                Vibration
+              </Stack.Toolbar.MenuAction>
+            ) : null}
             <Stack.Toolbar.Menu inline title="Effects">
               <Stack.Toolbar.MenuAction isOn={fx.bloom} onPress={() => updateFx({ bloom: !fx.bloom })}>
                 Bloom

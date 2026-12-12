@@ -104,6 +104,12 @@ const ALL_GRAPHICS_SETTINGS_ROWS: readonly SettingsRowDef[] = [
     step: (fx, dir) => ({ sfxVolume: cycle(VOLUME_VALUES, fx.sfxVolume, dir) }),
   },
   {
+    id: "vibration",
+    label: "VIBRATION",
+    value: fx => fx.vibration ? "ON" : "OFF",
+    step: fx => ({ vibration: !fx.vibration }),
+  },
+  {
     id: "perfOverlay",
     label: "PERF HUD",
     value: (fx) => (fx.perfOverlay ? "ON" : "OFF"),

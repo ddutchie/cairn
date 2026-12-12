@@ -1,5 +1,6 @@
 import Foundation
 import GameController
+import CoreHaptics
 
 /// Maps any MFi / Xbox / PlayStation / Switch Pro controller (`GCExtendedGamepad`)
 /// as well as the Apple TV Siri Remote (`GCMicroGamepad`) onto `NativeGameView`'s
@@ -19,6 +20,53 @@ final class GameControllerDriver {
     private var observers: [NSObjectProtocol] = []
     private var activeController: GCController?
     private var activeIsExtended = false
+    private var engine: CHHapticEngine?
+    private var player: CHHapticPatternPlayer?
+    private var acceptingFeedback = true
+
+    func setFeedbackActive(_ active: Bool) {
+        acceptingFeedback = active
+        if !active { stopFeedback() }
+    }
+
+    private func stopFeedback() {
+        try? player?.stop(atTime: CHHapticTimeImmediate)
+        player = nil
+        engine?.stop(completionHandler: nil)
+        engine = nil
+    }
+
+    private struct Feedback: Decodable {
+        struct Pulse: Decodable {
+            let delayMs, durationMs: Double
+            let intensity, sharpness: Float
+        }
+        let pulses: [Pulse]
+    }
+
+    /// Only use the controller that owns input. Siri Remote and unsupported pads stay silent.
+    func playFeedback(_ json: String) {
+        guard acceptingFeedback, activeIsExtended, let hardware = activeController?.haptics,
+              let feedback = try? JSONDecoder().decode(Feedback.self, from: Data(json.utf8)) else { return }
+        if engine == nil { engine = hardware.createEngine(withLocality: .default) }
+        guard let engine else { return }
+        do {
+            let events = feedback.pulses.map { pulse in
+                CHHapticEvent(eventType: .hapticContinuous, parameters: [
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: pulse.intensity),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: pulse.sharpness)
+                ], relativeTime: pulse.delayMs / 1000, duration: pulse.durationMs / 1000)
+            }
+            let pattern = try CHHapticPattern(events: events, parameters: [])
+            try engine.start()
+            try? player?.stop(atTime: CHHapticTimeImmediate)
+            player = try engine.makePlayer(with: pattern)
+            try player?.start(atTime: CHHapticTimeImmediate)
+        } catch {
+            // Interruptions and controller disconnects invalidate players. Recreate on demand.
+            stopFeedback()
+        }
+    }
     /// `"gamepad"` for an extended controller, `"remote"` for an Apple TV Siri Remote, or `"none"`.
     var currentMode: String {
         guard activeController != nil else { return "none" }
@@ -68,6 +116,7 @@ final class GameControllerDriver {
     }
 
     func stop() {
+        stopFeedback()
         GCController.stopWirelessControllerDiscovery()
         for obs in observers { NotificationCenter.default.removeObserver(obs) }
         observers.removeAll()
@@ -208,6 +257,7 @@ final class GameControllerDriver {
 
     private func detach(_ controller: GCController) {
         if activeController === controller {
+            stopFeedback()
             activeController = nil
             activeIsExtended = false
             // Release whatever was held, so a pad that dies mid-press doesn't leave the hero walking or attacking.

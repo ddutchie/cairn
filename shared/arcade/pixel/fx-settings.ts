@@ -84,6 +84,7 @@ export interface ArcadeFx {
   taa: boolean;
   /** Effects volume (hits, steps, cues). */
   sfxVolume: VolumeLevel;
+  vibration: boolean;
   /** Background volume (fire, wind, water, night and cave beds). */
   ambienceVolume: VolumeLevel;
   /** Music volume (adaptive Nordic soundtrack). */
@@ -148,7 +149,7 @@ export function debug3dLabel(v: Debug3dView): string {
 
 export const QUALITY_TIERS: readonly QualityTier[] = ["low", "balanced", "high"] as const;
 
-export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, res3d: "game", upscale: false, quality: "high", perfOverlay: false, passesOff: [], inset: "off", device: "custom", perfOpen: false, debug3d: "off", acoustics: false, colliders: false, debugPaths: false, debugAi: false, debugSounds: false, debugLights: false, debugChunks: false, hearingMap: false, slowMotion: false, skipNight: 0, taa: true, sfxVolume: 1, ambienceVolume: 1, musicVolume: 1 };
+export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, res3d: "game", upscale: false, quality: "high", perfOverlay: false, passesOff: [], inset: "off", device: "custom", perfOpen: false, debug3d: "off", acoustics: false, colliders: false, debugPaths: false, debugAi: false, debugSounds: false, debugLights: false, debugChunks: false, hearingMap: false, slowMotion: false, skipNight: 0, taa: true, vibration: true, sfxVolume: 1, ambienceVolume: 1, musicVolume: 1 };
 /**
  * Desktop (app and harness): supersampled edges by default, so captures come out clean. Phones keep
  * Crisp off for speed and smooth edges with Temporal AA instead (about a fifth of Crisp 4×'s cost).
@@ -227,6 +228,7 @@ export function parseArcadeFx(raw: unknown, defaults: ArcadeFx = DEFAULT_ARCADE_
     slowMotion: o.slowMotion === true,
     skipNight: typeof o.skipNight === "number" ? o.skipNight : 0,
     taa: typeof o.taa === "boolean" ? o.taa : defaults.taa,
+    vibration: typeof o.vibration === "boolean" ? o.vibration : defaults.vibration,
     sfxVolume: isVolume(o.sfxVolume) ? o.sfxVolume : defaults.sfxVolume,
     ambienceVolume: isVolume(o.ambienceVolume) ? o.ambienceVolume : defaults.ambienceVolume,
     musicVolume: isVolume(o.musicVolume) ? o.musicVolume : defaults.musicVolume,

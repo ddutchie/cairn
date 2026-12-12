@@ -177,6 +177,7 @@ export type LittleFireEvent =
   | "kill"
   | "foe-fell"
   | "hurt"
+  | "hearth-hit"
   | "hero-hurt"
   | "heartbeat"
   | "wave"
