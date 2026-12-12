@@ -20,3 +20,18 @@ it("counts a living Titan swept away at dawn as banished", () => {
   sim.spawnBoss();
   expect(playDay(sim, new Autopilot()).boss).toBe("banished");
 });
+
+it("holds a healthy Mystic near the hearth but retreats when wounded", () => {
+  const sim = new LittleFireSim({ width: 480, height: 270 });
+  setupNight(sim, "magic", 3, true);
+  sim.phase = "night";
+  sim.hero.y = -14;
+  const foe = sim.spawnWaveEnemy("imp");
+  Object.assign(foe, { x: 0, y: -25 });
+  const bot = new Autopilot();
+  bot.tick(sim);
+  expect(sim.moveTarget).toBeNull();
+  sim.hero.hp = 10;
+  bot.tick(sim);
+  expect(sim.moveTarget).not.toBeNull();
+});
