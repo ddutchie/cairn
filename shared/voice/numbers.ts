@@ -140,10 +140,14 @@ function dottedWords(run: string): string {
   return run.split(".").map((p) => (p.length > 1 && p.startsWith("0") ? digitsToWords(p) : integerToWords(p))).join(" point ");
 }
 
+/** Words after "5/16" that make it a quantity, not a date: "5/16 inch", "3/20 of the budget". */
+const FRACTION_CONTEXT = /^[\s-]*(?:of\b|inch(?:es)?\b|in\b|"|″|cups?\b|teaspoons?\b|tsp\b|tablespoons?\b|tbsp\b|miles?\b|mi\b|pounds?\b|lbs?\b|ounces?\b|oz\b|liters?\b|litres?\b|gallons?\b|feet\b|foot\b|ft\b|yards?\b|meters?\b|metres?\b|kilos?\b|kg\b|grams?\b|g\b|mm\b|cm\b|km\b|hours?\b|minutes?\b|seconds?\b|turns?\b|shares?\b)/i;
+
 /** A slash between numbers: a date, a fraction, or just two numbers. */
-function slashWords(a: string, b: string, year?: string): string {
+function slashWords(a: string, b: string, year?: string, after = ""): string {
   const x = Number(a);
   const y = Number(b);
+  if (!year && x >= 1 && x < y && FRACTION_CONTEXT.test(after)) return fractionWords(x, y);
   if (year) {
     if (x > 12 && y >= 1 && y <= 12) return dateWords(y, x, year);
     if (x >= 1 && x <= 12 && y >= 1 && y <= 31) return dateWords(x, y, year);
@@ -172,7 +176,8 @@ export function numbersToWords(text: string): string {
     .replace(/\bv(?=\d+(?:\.\d+)+\b)/g, "version ")
     .replace(/(?<![\d.])\d+(?:\.\d+){2,}(?![\d.]\d)/g, (run) => dottedWords(run))
     // A date or fraction written with slashes, not part of a path or a link.
-    .replace(/(?<![\w/.-])(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?(?![\w/])/g, (_m, a: string, b: string, year?: string) => slashWords(a, b, year))
+    .replace(/(?<![\w/.-])(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?(?![\w/])/g, (m: string, a: string, b: string, year: string | undefined, offset: number, all: string) =>
+      slashWords(a, b, year, all.slice(offset + m.length)))
     // "Dec 14" and "Mar 3, 2026": the month in full, the day as an ordinal.
     .replace(/\b(Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\.?\s(\d{1,2})(?:,?\s(\d{4}))?(?=[\s,.;:!?)]|$)(?!\s?(?:%|\d|st\b|nd\b|rd\b|th\b))/g,
       (m, mon: string, day: string, year?: string) => (Number(day) >= 1 && Number(day) <= 31 ? dateWords(MONTH_ABBREVIATIONS[mon.toLowerCase()], Number(day), year) : m))

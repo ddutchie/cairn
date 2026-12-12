@@ -251,17 +251,19 @@ export function stepVoice(state: VoiceState, event: VoiceEvent, opts: MachineOpt
     case "reply-sentence": {
       if (s.replyCapped) return settle(s, effects);
       // "I put the code in the thread." is a pointer, not the answer: it doesn't use up the reading budget.
-      if (event.text === SPOKEN_CODE_NOTE || event.text === SPOKEN_TABLE_NOTE) {
+      // The stream can join a pointer to the next sentence ("I put a table in the thread. Done."), so only the rest is charged.
+      const charged = event.text.replace(SPOKEN_CODE_NOTE, "").replace(SPOKEN_TABLE_NOTE, "").trim().length;
+      if (charged === 0) {
         return settle(speak(s, effects, event.text, "reply"), effects);
       }
-      if (s.spokenChars + event.text.length > maxChars) {
+      if (s.spokenChars + charged > maxChars) {
         // An oversized first piece is read up to the limit, at a word boundary.
         const head = s.spokenChars === 0 ? cutAtWord(event.text, maxChars) : "";
         if (head) s = speak({ ...s, spokenChars: head.length }, effects, head, "reply");
         s = speak({ ...s, replyCapped: true }, effects, REST_IN_THREAD, "notice");
         return settle(s, effects);
       }
-      s = speak({ ...s, spokenChars: s.spokenChars + event.text.length }, effects, event.text, "reply");
+      s = speak({ ...s, spokenChars: s.spokenChars + charged }, effects, event.text, "reply");
       return settle(s, effects);
     }
 

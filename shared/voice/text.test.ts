@@ -116,6 +116,8 @@ describe("numbers the voice used to mangle", () => {
     expect(say("3/4 of it")).toBe("three quarters of it");
     expect(say("1/2 cup")).toBe("one half cup");
     expect(say("24/7 support")).toBe("twenty four seven support");
+    expect(say("5/16 inch")).toBe("five sixteenths inch");
+    expect(say("3/20 of the budget")).toBe("three twentieths of the budget");
     expect(say("Dec 14.")).toBe("December fourteenth.");
     expect(say("on Mar 3, 2026 we")).toBe("on March third, twenty twenty six we");
   });
@@ -144,6 +146,7 @@ describe("numbers the voice used to mangle", () => {
 describe("what the voice leaves out of a reply", () => {
   it("drops emoji and says an email address as one", () => {
     expect(speakableText("Done 🎉 mail me at a.b@c.com")).toBe("Done mail me at an email address.");
+    expect(speakableText("Nice 👍🏽 work 🇺🇸 pick 1️⃣ and 👨‍👩‍👧 now")).toBe("Nice work pick and now.");
   });
   it("does not add a full stop after a closing quote", () => {
     expect(speakableText('He said "stop."')).toBe('He said "stop."');

@@ -43,7 +43,9 @@ function stripInline(text: string): string {
     .replace(/\[([^\]]+)\]\((?:[^)]*)\)/g, "$1") // [words](url) → words
     .replace(/<?https?:\/\/[^\s>)]+>?/g, "a link")
     .replace(/\b[\w.+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\b/g, "an email address")
-    .replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu, "")
+    // Whole emoji sequences: keycaps (1️⃣), flags (🇺🇸), skin tones (👍🏽) and joined emoji.
+    .replace(/[0-9#*]\ufe0f?\u20e3/gu, "")
+    .replace(/[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\u{E0020}-\u{E007F}\u200d\ufe0f]/gu, "")
     .replace(/`([^`]+)`/g, "$1")
     .replace(/(\*\*|__)(.+?)\1/g, "$2")
     .replace(/(^|[\s(])[*_](\S(?:.*?\S)?)[*_](?=[\s).,!?:;]|$)/g, "$1$2")
