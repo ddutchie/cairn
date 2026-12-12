@@ -281,6 +281,16 @@ describe("secrets", () => {
     expect(said).toEqual(["Here is the part that matters, in forty chars.", `${SPOKEN_TABLE_NOTE} Done.`]);
   });
 
+  it("cuts a long first sentence on its own budget when a pointer is joined to it", () => {
+    const { effects } = run([
+      { type: "start", mode: "hands-free" },
+      { type: "turn-start" },
+      { type: "reply-sentence", text: `${SPOKEN_TABLE_NOTE} Alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo.` },
+    ]);
+    const said = effects.filter((e) => e.type === "speak").map((e) => (e as { text: string }).text);
+    expect(said).toEqual([`${SPOKEN_TABLE_NOTE} Alpha bravo charlie delta echo foxtrot golf hotel india`, REST_IN_THREAD]);
+  });
+
   it("reads an ordinary long reply in full: the default limit is only a backstop", () => {
     let state = stepVoice(initialVoiceState(), { type: "start", mode: "hands-free" }).state;
     state = stepVoice(state, { type: "turn-start" }).state;

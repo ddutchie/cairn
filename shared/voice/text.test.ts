@@ -118,6 +118,8 @@ describe("numbers the voice used to mangle", () => {
     expect(say("24/7 support")).toBe("twenty four seven support");
     expect(say("5/16 inch")).toBe("five sixteenths inch");
     expect(say("3/20 of the budget")).toBe("three twentieths of the budget");
+    expect(say("Meet on 12/14 in the office.")).toBe("Meet on December fourteenth in the office.");
+    expect(say('Meet on "12/14".')).toBe('Meet on "December fourteenth".');
     expect(say("Dec 14.")).toBe("December fourteenth.");
     expect(say("on Mar 3, 2026 we")).toBe("on March third, twenty twenty six we");
   });

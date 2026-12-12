@@ -140,8 +140,11 @@ function dottedWords(run: string): string {
   return run.split(".").map((p) => (p.length > 1 && p.startsWith("0") ? digitsToWords(p) : integerToWords(p))).join(" point ");
 }
 
-/** Words after "5/16" that make it a quantity, not a date: "5/16 inch", "3/20 of the budget". */
-const FRACTION_CONTEXT = /^[\s-]*(?:of\b|inch(?:es)?\b|in\b|"|″|cups?\b|teaspoons?\b|tsp\b|tablespoons?\b|tbsp\b|miles?\b|mi\b|pounds?\b|lbs?\b|ounces?\b|oz\b|liters?\b|litres?\b|gallons?\b|feet\b|foot\b|ft\b|yards?\b|meters?\b|metres?\b|kilos?\b|kg\b|grams?\b|g\b|mm\b|cm\b|km\b|hours?\b|minutes?\b|seconds?\b|turns?\b|shares?\b)/i;
+/**
+ * Words after "5/16" that make it a quantity, not a date: "5/16 inch", "3/20 of the budget".
+ * "in" and a closing quote are left out, so "12/14 in the office" and "12/14" stay dates.
+ */
+const FRACTION_CONTEXT = /^[\s-]*(?:of\b|inch(?:es)?\b|cups?\b|teaspoons?\b|tsp\b|tablespoons?\b|tbsp\b|miles?\b|mi\b|pounds?\b|lbs?\b|ounces?\b|oz\b|liters?\b|litres?\b|gallons?\b|feet\b|foot\b|ft\b|yards?\b|meters?\b|metres?\b|kilos?\b|kg\b|grams?\b|g\b|mm\b|cm\b|km\b|hours?\b|minutes?\b|seconds?\b|turns?\b|shares?\b)/i;
 
 /** A slash between numbers: a date, a fraction, or just two numbers. */
 function slashWords(a: string, b: string, year?: string, after = ""): string {
