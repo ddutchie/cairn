@@ -1,16 +1,16 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 // Install the WebCrypto shim (crypto.getRandomValues + subtle.digest via
 // expo-crypto) BEFORE anything else, so the MCP OAuth PKCE path has it. Side-
 // effect import; must stay at the very top.
 import "@/chat/crypto-polyfill";
-import { Stack, ThemeProvider, DarkTheme, DefaultTheme, useRouter, type Href } from "expo-router";
+import { Stack, ThemeProvider, DarkTheme, DefaultTheme } from "expo-router";
 import { View, Text, ActivityIndicator, StyleSheet, useColorScheme, AppState, Alert, Pressable } from "react-native";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import * as SplashScreen from "expo-splash-screen";
 import { initDatabase, getActiveSource, resetActiveSource, getMeta, setMeta } from "@/db";
-import { SETUP_SHOWN_KEY, shouldOfferSetup } from "@/lib/first-run-setup";
+import { firstConnectStep, SETUP_PENDING_KEY, SETUP_SHOWN_KEY, shouldOfferSetup } from "@/lib/first-run-setup";
 import { isDemoSource, seedChat } from "@/dev/demo-seed";
 import { startAutoSync, onDataChanged, onActiveSourceRemoved } from "@/sync/controller";
 // Also defines the background task at load, before React mounts (see the module).
@@ -20,7 +20,7 @@ import { refreshWidgets } from "@/widgets";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { FoldDebugOverlay } from "@/components/FoldDebugOverlay";
 import { ToastProvider } from "@/components/Toast";
-import { OnboardingGuide } from "@/components/OnboardingGuide";
+import { FirstRunFlow } from "@/components/onboarding/FirstRunFlow";
 import { useTheme, type as typeScale } from "@/theme";
 import { RouteErrorBoundary } from "@/components/RouteErrorBoundary";
 import { clearWorkspaceDrafts } from "@/notes/note-draft";
@@ -56,7 +56,7 @@ export default function RootLayout() {
   const scheme = useColorScheme();
   // Bootstrap the meta DB and re-open a previously-selected source (if any)
   // during first render. Multi-source: a fresh install has NO active source yet,
-  // so we show the OnboardingGuide instead of the app until one is chosen.
+  // so we show the first-run flow instead of the app until one is chosen.
   const [{ ready, error }, setBoot] = useState<{ ready: boolean; error: string | null }>(() => {
     try {
       initDatabase();
@@ -74,18 +74,24 @@ export default function RootLayout() {
     }
   });
 
-  // Set when a workspace is connected from onboarding in this launch, so the
-  // optional setup (AI, pinned tool, voice) opens once on top of the app.
-  const [offerSetup, setOfferSetup] = useState(false);
-  const onSetupOpened = useCallback(() => setOfferSetup(false), []);
-  const onConnected = () => {
-    let shownBefore: string | null = null;
+  // Connecting the first workspace on this phone owes the rest of setup (AI,
+  // tools, voice). It's remembered in meta, so app/index.tsx opens the second
+  // half of the flow now and again on the next launch until it's finished.
+  const readShown = (): string | null => {
     try {
-      shownBefore = getMeta(SETUP_SHOWN_KEY);
+      return getMeta(SETUP_SHOWN_KEY);
     } catch {
-      shownBefore = null;
+      return null;
     }
-    setOfferSetup(shouldOfferSetup({ connectedNow: true, shownBefore }));
+  };
+  const onConnected = () => {
+    if (shouldOfferSetup({ connectedNow: true, shownBefore: readShown() })) {
+      try {
+        setMeta(SETUP_PENDING_KEY, "1");
+      } catch {
+        // Not saved: the app opens without the rest of setup, which is still in Settings.
+      }
+    }
     setHasSource(true);
   };
 
@@ -203,15 +209,14 @@ export default function RootLayout() {
     );
   }
 
-  // No source selected yet — show the guided onboarding (scans the shared
-  // folder, walks the user through connecting the desktop, and lets them tap a
-  // discovered workspace to connect). Once a source is chosen, getDb()/
+  // No source selected yet: show the first-run flow (a welcome, then how this
+  // phone reaches the workspace, with workspaces listed as they appear). Once a source is chosen, getDb()/
   // getEngine() resolve and the app proceeds.
   if (!hasSource) {
     return (
       <GestureHandlerRootView style={{ flex: 1 }}>
         <SafeAreaProvider>
-          <OnboardingGuide onConnected={onConnected} />
+          <FirstRunFlow startAt={firstConnectStep({ shownBefore: readShown() })} onConnected={onConnected} />
         </SafeAreaProvider>
       </GestureHandlerRootView>
     );
@@ -232,7 +237,7 @@ export default function RootLayout() {
               in dark mode (see Expo "Stack Toolbar → Common problems"). */}
           <ThemeProvider value={scheme === "dark" ? DarkTheme : DefaultTheme}>
             <ToastProvider>
-              <RootNavigator headerStyle={headerStyle} backgroundColor={t.background} openSetup={offerSetup} onSetupOpened={onSetupOpened} />
+              <RootNavigator headerStyle={headerStyle} backgroundColor={t.background} />
             </ToastProvider>
           </ThemeProvider>
           <UpdateBanner />
@@ -260,12 +265,7 @@ export default function RootLayout() {
 function RootNavigator({
   headerStyle,
   backgroundColor,
-  openSetup = false,
-  onSetupOpened,
 }: {
-  /** Open Settings → Set up Cairn once the navigator is up (first connect only). */
-  openSetup?: boolean;
-  onSetupOpened?: () => void;
   headerStyle: {
     headerStyle: { backgroundColor: string };
     headerTintColor: string;
@@ -274,21 +274,6 @@ function RootNavigator({
   backgroundColor: string;
 }) {
   const { left, right } = useSafeAreaInsets();
-  const router = useRouter();
-  useEffect(() => {
-    if (!openSetup) return;
-    // Wait a beat so the tabs mount first and the modal opens over them.
-    const id = setTimeout(() => {
-      try {
-        setMeta(SETUP_SHOWN_KEY, "1");
-      } catch {
-        // Not saved: it may open once more on the next first connect. Harmless.
-      }
-      router.push("/settings/setup" as Href);
-      onSetupOpened?.();
-    }, 400);
-    return () => clearTimeout(id);
-  }, [openSetup, router, onSetupOpened]);
   const contentStyle = { backgroundColor, paddingLeft: left, paddingRight: right };
   // No side insets: partial card/sheet presentations that never reach the rail.
   const cardStyle = { backgroundColor };
@@ -300,6 +285,7 @@ function RootNavigator({
           safe-zone padding must not inset the whole tab navigator twice. */}
       {/* The entry redirect to /projects: without this it gets the default header and flashes "index" at launch. */}
       <Stack.Screen name="index" options={{ headerShown: false }} />
+      <Stack.Screen name="onboarding" options={{ headerShown: false, gestureEnabled: false, animation: "fade" }} />
       <Stack.Screen
         name="(tabs)"
         options={{ headerShown: false, contentStyle: { backgroundColor } }}
