@@ -301,6 +301,8 @@ export interface Enemy {
   hitFlash: number;
   /** Signed lateral impulse in the rig's local frame at contact. */
   hitSide?: number;
+  /** Visual impulse only. Travel and collisions use the actual knockback. */
+  hitWeight?: number;
   attackCd: number;
   /** Associated workspace task title (clearing this foe clears the task). */
   taskTitle?: string;

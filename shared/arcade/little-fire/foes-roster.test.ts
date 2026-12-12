@@ -19,6 +19,23 @@ function field(): LittleFireSim {
 }
 
 describe("melee feedback", () => {
+  it("confirms one cleave and no damage on protected bones", () => {
+    const sim = field();
+    sim.weapon = "deep";
+    const brute = sim.spawnWaveEnemy("brute");
+    hit(sim, brute, 1);
+    hit(sim, sim.spawnWaveEnemy("imp"), 1);
+    expect(brute.hitWeight).toBeGreaterThan(1);
+    expect(sim.events.filter(e => e === "hit-maul")).toHaveLength(1);
+    const bones = sim.spawnWaveEnemy("skeleton");
+    Object.assign(bones.brain!, { pile: 10, guarded: true });
+    sim.events.length = 0;
+    hit(sim, bones, 10);
+    expect(bones.hitFlash).toBe(0);
+    expect(sim.events).not.toContain("hit-maul");
+    expect(sim.pops.at(-1)?.text).toBe("BLOCKED");
+  });
+
   it("projects contact onto the enemy's side at the moment of impact", () => {
     const sim = field();
     const e = sim.spawnWaveEnemy("brute");

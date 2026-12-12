@@ -114,7 +114,7 @@ export class FoeSystem {
     if (e.champion === "warded" && finalDmg > 0) finalDmg = Math.max(1, Math.round(finalDmg * WARDED_TAKE));
 
     e.hp -= finalDmg;
-    e.hitFlash = 8;
+    if (finalDmg > 0) e.hitFlash = 8;
     // The mesh faces negative Y locally and draws at PI - yaw.
     const impulse = Math.hypot(kx, ky);
     e.hitSide = impulse > 0 ? (ky * Math.sin(e.yaw) - kx * Math.cos(e.yaw)) / impulse : 0;
@@ -149,13 +149,20 @@ export class FoeSystem {
 
     const melee = fromHero && this.ctx.heroClass === "melee";
     const maul = melee && this.ctx.weapon === "deep";
-    this.ctx.events.push(!fromHero ? "fire-impact" : maul ? "hit-maul" : melee ? "hit-blade" :
-      this.ctx.heroClass === "magic" ? "hit-magic" : "hit-bow");
+    if (finalDmg > 0) {
+      const cue = !fromHero ? "fire-impact" : maul ? "hit-maul" : melee ? "hit-blade" :
+        this.ctx.heroClass === "magic" ? "hit-magic" : "hit-bow";
+      // A single cleave can contact several bodies in one frame.
+      if (!this.ctx.events.includes(cue)) this.ctx.events.push(cue);
+      e.hitWeight = unstoppable ? 0 : maul ? 1.24 : !fromHero ? 0.58 : 1;
+    } else if (fromHero) {
+      this.ctx.pops.push({ text: "BLOCKED", color: "#c9bfa3", x: e.x, y: e.y, z: e.z + 18, life: 28 });
+    }
     // A cleave takes the strongest contact once. Keep existing kill and boss impacts.
     if (melee && finalDmg > 0 && !this.ctx.calm) {
       this.ctx.shake = Math.max(this.ctx.shake, maul ? 1.15 : 0.45);
     }
-    this.ctx.burst(e.x, e.y, e.z + 10, this.ctx.heroClass === "magic" ? "#2ee6c8" : "#ffb347", 8);
+    this.ctx.burst(e.x, e.y, e.z + 10, !finalDmg ? "#c9bfa3" : this.ctx.heroClass === "magic" ? "#2ee6c8" : "#ffb347", 8);
 
     def.wounded?.(e, brain, this.foeCtx);
 

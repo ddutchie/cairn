@@ -29,8 +29,7 @@ export type FoesFrame = Pick<FrameCtx,
 /** Lift nearby silhouettes in shade. Keep the boost below hit flashes and
  * fade it out before the scenery cull so distant enemies stay in the haze. */
 export function foeTint(e: Enemy, glow: number, distance: number, darkness: number, cave: boolean, floor = 1, ao = 1): number {
-  if (e.hitFlash > 0) return cave ? 2 : 2.2;
-  if (e.dormant) return 0.75;
+  if (e.dormant && !e.hitFlash) return 0.75;
   const near = clamp((200 - distance) / 100, 0, 1);
   const shade = darkness * near;
   const base = cave ? 1.2 : 1.25 * floor * (ao + (1 - ao) * shade * 0.65);
@@ -38,7 +37,9 @@ export function foeTint(e: Enemy, glow: number, distance: number, darkness: numb
   const boost = glow * (!cave && e.champion ? 1.5 : 1);
   // Allow existing luminous attack poses through at their authored strength.
   const normal = base * boost;
-  return normal + Math.min(Math.max(0, (cave ? 1.8 : 2) - normal), lift * shade * Math.min(1, boost));
+  const lit = normal + Math.min(Math.max(0, (cave ? 1.8 : 2) - normal), lift * shade * Math.min(1, boost));
+  // Two bright contact frames, then settle back into the local light without dimming a tell.
+  return lit + Math.max(0, (cave ? 2 : 2.2) - lit) * clamp(e.hitFlash / 6, 0, 1);
 }
 
 export function drawFoes(f: FoesFrame): void {
@@ -134,7 +135,7 @@ export function evaluateFoe(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs
   const mv = opts.moving === undefined ? walkWeight(e, s.animT, planted) : opts.moving && !planted ? 1 : 0;
   // A quick recoil with a softer return. Heavy bodies give less on impact.
   const hit = s.calm || opts.asleep ? 0 : clamp(e.hitFlash / 8, 0, 1);
-  const flinch = hit * hit * (3 - 2 * hit) * clamp(HIT_SQUASH[e.kind] / 0.22, 0.35, 1.25);
+  const flinch = (e.hitWeight ?? 1) * hit * hit * (3 - 2 * hit) * clamp(HIT_SQUASH[e.kind] / 0.22, 0.35, 1.25);
   // Flying gaits sample animation time directly, independently of stride phase.
   const frame = opts.asleep ? { sim: { calm: s.calm, animT: 0 } } : f;
   const { pose, pitch } = foePose(frame, e, fr, ph, mv, flinch, !opts.asleep && !telling && !e.hitFlash);
@@ -219,7 +220,7 @@ export function foePose(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["fo
 /** Hit squash (lighter kinds give more), and any change of shape the kind makes. */
 export function foeSquash(f: PoseFrame, e: Enemy): number {
   if (f.sim.calm) return 1;
-  let squash = 1 - HIT_SQUASH[e.kind] * Math.min(1, e.hitFlash / 8);
+  let squash = 1 - (e.hitWeight ?? 1) * HIT_SQUASH[e.kind] * Math.min(1, e.hitFlash / 8);
   squash = FOES[e.kind].anim?.squash?.(e, e.brain as never, squash) ?? squash;
   return squash;
 }
