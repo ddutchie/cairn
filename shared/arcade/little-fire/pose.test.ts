@@ -91,8 +91,11 @@ describe("one pose path for every foe", () => {
 
   it("holds a sleeper and a planted foe's legs still", () => {
     const rig = rigs.foeRig("skeleton", true);
-    const at = (t: number) => evaluateFoe({ sim: { calm: false, animT: t } }, foe("brute"), rigs.foeRig("brute", true), { moving: true, asleep: true }).pose;
-    expect(at(10)).toEqual(at(30));
+    for (const kind of KINDS) {
+      const sleeper = foe(kind);
+      const at = (t: number) => evaluateFoe({ sim: { calm: false, animT: t } }, sleeper, rigs.foeRig(kind, true), { moving: true, asleep: true }).pose;
+      expect(at(10), kind).toEqual(at(30));
+    }
     const pile = foe("skeleton");
     (pile.brain as { pile: number }).pile = 100;
     expect(evaluateFoe({ sim: { calm: false, animT: 5 } }, pile, rig, { moving: true }).pose.lift).toBe(-6);

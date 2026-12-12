@@ -111,7 +111,9 @@ export function evaluateFoe(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs
   // A quick recoil with a softer return. Heavy bodies give less on impact.
   const hit = s.calm || opts.asleep ? 0 : clamp(e.hitFlash / 8, 0, 1);
   const flinch = hit * hit * (3 - 2 * hit) * clamp(HIT_SQUASH[e.kind] / 0.22, 0.35, 1.25);
-  const { pose, pitch } = foePose(f, e, fr, ph, mv, flinch, !opts.asleep && !telling && !e.hitFlash);
+  // Flying gaits sample animation time directly, independently of stride phase.
+  const frame = opts.asleep ? { sim: { calm: s.calm, animT: 0 } } : f;
+  const { pose, pitch } = foePose(frame, e, fr, ph, mv, flinch, !opts.asleep && !telling && !e.hitFlash);
   const state = anim?.state?.(e, brain) ?? null;
   state?.apply(pose, fr.kit);
   const out = fadePose(e, state?.key ?? null, pose, s.animT, state?.blend);
