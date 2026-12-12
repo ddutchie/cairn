@@ -21,13 +21,13 @@ import { drawDebugOverlays, recordDebugLights } from "./passes/hud/debug";
  * Peat Hollow), day-to-night lighting with warm multi-fire falloff, and particles.
  */
 
-import { type PixelHud } from "../pixel/hud";
+import { hudFrame, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { PixelPainter, type PixelBackend } from "../pixel/painter";
 import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { PostFx } from "../pixel/post";
 import { projectToScreen } from "../pixel/camera3d";
-import { getForestMeshes } from "./models";
+import { HERO_SPECS, getForestMeshes } from "./models";
 import { fireLightAtten, phaseGrade, rigSun, sunVisibility } from "../pixel/daycycle";
 import { GroundDecals } from "../pixel/decals";
 import { FxTicker } from "../pixel/scene3d";
@@ -1246,14 +1246,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     prof?.begin("world-overlay");
     // 10. Crisp 2D Overlays (Enemy & Tree health bars, NPC names & dialogue, bridge labels, HUD)
-    if (!s.showSheet && !s.showMap && !s.showSettings) drawWorldOverlays(this.passFrame);
+    if (s === this.host && !s.showSheet && !s.showMap && !s.showSettings) drawWorldOverlays(this.passFrame);
     // 10b. Debug collision overlay (Backquote) — drawn over the world but under panels.
     drawColliders(this.passFrame);
     drawDebugOverlays(this.passFrame, this.passFrame.cam);
     prof?.end("world-overlay");
 
     prof?.begin("hud");
-    if (s.state === "title") {
+    if (s !== this.host) this.drawAttract(s);
+    else if (s.state === "title") {
       if (s.showSettings) drawSettingsPanel(this.passFrame);
       else drawTitle(this.passFrame);
     } else if (s.state === "play") {
@@ -1274,6 +1275,21 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     prof?.end("hud");
 
     return this.snapshot();
+  }
+
+  private drawAttract(guest: LittleFireSim): void {
+    const { top, bottom } = hudFrame(this.host.hud, this.W, this.H);
+    const scale = this.W >= 480 && this.H >= 240 ? 2 : 1;
+    const prompt = this.host.controllerMode !== "none" ? "PRESS ANY BUTTON TO PLAY"
+      : this.host.inputMode === "touch" ? "TAP TO PLAY" : "PRESS ANY KEY TO PLAY";
+    const y = top.y + 6 * scale;
+    this.rect(top.cx - 52 * scale, y - 4 * scale, 104 * scale, 21 * scale, "#101424", 0.75);
+    this.textC("A LITTLE FIRE", top.cx, y, "#ffca76", scale);
+    this.textC(HERO_SPECS[guest.heroClass].name + " · DEMO", top.cx, y + 9 * scale, "#ede2cc", scale);
+    const width = (prompt.length * 6 + 12) * scale;
+    const base = bottom.y - 13 * scale;
+    this.rect(bottom.cx - width / 2, base - 4 * scale, width, 13 * scale, "#101424", 0.82);
+    this.textC(prompt, bottom.cx, base, "#fff1cd", scale);
   }
 
   private chestRevealTarget: { x: number; y: number } | null = null;

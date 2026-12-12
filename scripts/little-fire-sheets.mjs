@@ -7,12 +7,14 @@ import { crc32, deflateSync } from "node:zlib";
 
 const [, , directory = "tmp/little-fire-sheets", ...selection] = process.argv;
 const campaign = selection.includes("--campaign");
-const hud = selection.includes("--hud");
+const attract = selection.includes("--attract");
+const hud = attract || selection.includes("--hud");
 const lighting = hud || campaign || selection.includes("--lighting");
 const root = fileURLToPath(new URL("../shared/arcade/", import.meta.url));
 const bundle = buildSync({
   stdin: { resolveDir: root, contents: `
     ${lighting ? `
+      export { IDLE_TICKS, SCENE_TICKS } from "./little-fire/attract";
       export { LittleFireRenderer } from "./little-fire/render";
       export { LittleFireSim } from "./little-fire/sim";
       export { setupNight, Autopilot, playDay } from "./little-fire/autopilot";
@@ -136,31 +138,39 @@ if (hud) {
   const width = 640, height = 360, stride = width * 2 * 3 + 1;
   const pixels = Buffer.alloc(stride * height * 2);
   const insets = { top: 6, bottom: 6, left: 10, right: 10, topLeft: 10, topRight: 10, bottomLeft: 10, bottomRight: 10 };
+  const title = attract && new game.LittleFireSim({ width, height, hud: insets, controller: "gamepad" });
+  const demo = title && new game.LittleFireRenderer(new game.MemBackend(), title);
   for (const [i, day] of [6, 9, 12, 12].entries()) {
-    const sim = new game.LittleFireSim({ width, height, standalone: true, hud: insets, inputMode: "pointer" });
-    sim.standaloneSeed = 1;
-    game.setupNight(sim, ["range", "magic", "keeper", "melee"][i], day, true);
-    sim.setControllerConnected(i % 2 ? "gamepad" : "remote");
-    Object.assign(sim, { phase: "night", cycleTick: Math.round(game.CYCLE_FRAMES * .81),
-      storyCard: null, bannerTimer: 0, calm: i === 1, cutaway: null });
-    Object.assign(sim.fire, { fuel: 19, lowFuel: true, hitNotice: i === 0 ? 45 : 0 });
-    if (i === 1) sim.hero.wood = 0;
-    if (i === 2) sim.weather = "blizzard";
-    const place = (e, x, y) => Object.assign(e, { x, y, z: sim.surfaceZ(x, y), yaw: Math.atan2(-x, -y) });
-    const boss = place(sim.spawnBoss(), -30, 32);
-    boss.brain.slamWindup = 15;
-    if (i === 2) place(sim.spawnBoss({ allowGuardian: false }), 48, 18).brain.chargeTimer = 10;
-    for (const [kind, x, y] of [["imp", -19, 13], ["brute", 30, -10], ["stalker", -47, -15]]) {
-      const e = place(sim.spawnWaveEnemy(kind), x, y);
-      if (kind === "imp") Object.assign(e, { windup: 6, windupMax: 12 });
+    let renderer = demo;
+    if (title) {
+      const ticks = i ? game.SCENE_TICKS : game.IDLE_TICKS + 540;
+      for (let t = 0; t < ticks; t++) title.step();
+    } else {
+      const sim = new game.LittleFireSim({ width, height, standalone: true, hud: insets, inputMode: "pointer" });
+      sim.standaloneSeed = 1;
+      game.setupNight(sim, ["range", "magic", "keeper", "melee"][i], day, true);
+      sim.setControllerConnected(i % 2 ? "gamepad" : "remote");
+      Object.assign(sim, { phase: "night", cycleTick: Math.round(game.CYCLE_FRAMES * .81),
+        storyCard: null, bannerTimer: 0, calm: i === 1, cutaway: null });
+      Object.assign(sim.fire, { fuel: 19, lowFuel: true, hitNotice: i === 0 ? 45 : 0 });
+      if (i === 1) sim.hero.wood = 0;
+      if (i === 2) sim.weather = "blizzard";
+      const place = (e, x, y) => Object.assign(e, { x, y, z: sim.surfaceZ(x, y), yaw: Math.atan2(-x, -y) });
+      const boss = place(sim.spawnBoss(), -30, 32);
+      boss.brain.slamWindup = 15;
+      if (i === 2) place(sim.spawnBoss({ allowGuardian: false }), 48, 18).brain.chargeTimer = 10;
+      for (const [kind, x, y] of [["imp", -19, 13], ["brute", 30, -10], ["stalker", -47, -15]]) {
+        const e = place(sim.spawnWaveEnemy(kind), x, y);
+        if (kind === "imp") Object.assign(e, { windup: 6, windupMax: 12 });
+      }
+      sim.cutaway = null;
+      if (i === 3) {
+        sim.toggleSettings();
+        sim.settingsFocus = sim.settingsLayout().rows.find(r => r.def.id === "vibration").index;
+      }
+      const backend = new game.MemBackend();
+      renderer = new game.LittleFireRenderer(backend, sim);
     }
-    sim.cutaway = null;
-    if (i === 3) {
-      sim.toggleSettings();
-      sim.settingsFocus = sim.settingsLayout().rows.find(r => r.def.id === "vibration").index;
-    }
-    const backend = new game.MemBackend();
-    const renderer = new game.LittleFireRenderer(backend, sim);
     renderer.draw();
     const rgba = renderer.surface.buf;
     for (let y = 0; y < height; y++) {
@@ -171,7 +181,7 @@ if (hud) {
       }
     }
   }
-  writeSheet("hud", width * 2, height * 2, pixels);
+  writeSheet(attract ? "attract" : "hud", width * 2, height * 2, pixels);
   process.exit(0);
 }
 
