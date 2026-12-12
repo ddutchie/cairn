@@ -75,9 +75,9 @@ export class CharacterRigs {
         { name: "foreArmR", parent: "armR", pivot: "top", cap: 1 },
       ];
       k = buildRig(heroModel(cls, armor, "standard", false), heroParts, (x, _y, z) => {
+        if (z >= 10) return 3; // Wide hats turn with the head.
         if (x >= 8 && z >= 5) return z < 7 ? 9 : 5;
         if (z < 4) return (x < 5 ? 1 : 2) + (z < 2 ? 6 : 0);
-        if (z >= 10) return 3;
         if (x <= 2 && z >= 5) return z < 7 ? 6 : 4;
         return 0;
       }, 1.35, true, heroGlow(cls));

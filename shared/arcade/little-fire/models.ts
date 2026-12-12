@@ -284,8 +284,15 @@ export function heroModel(cls: HeroClass, armor: ArmorId = "clothes", weapon: We
         if (adx === 3) return z === 5 ? "#d99e26" : "#262038";
         return z >= 7 ? "#241e36" : "#1a1528";
       }
+      // Starter gear leaves the equipped armour silhouettes intact.
+      if (armor === "clothes" && cls === "melee" && adx >= 3 && adx <= 4 && ady <= 1 && z >= 8) {
+        return z === 9 ? "#b4b8bf" : "#586175";
+      }
       if (adx > 3 || ady > 2) return null;
       if (adx === 3 && ady === 2) return null;
+      if (z === 9 && adx <= 2 && dy === -2) return dx === 0 ? spec.accent : spec.cloak;
+      if (cls === "range" && dy === -2 && dx === z - 7) return "#b3814b";
+      if (cls === "magic" && dy === -2 && adx === 0 && z >= 7) return "#53bcad";
       if (z === 6 && adx <= 2 && ady <= 2) return "#52331c"; // belt
       // A split chevron on the back of the cloak.
       if (dy === 2 && adx <= 1 && z === 7 + adx) return spec.accent;
@@ -293,6 +300,10 @@ export function heroModel(cls: HeroClass, armor: ArmorId = "clothes", weapon: We
       return z % 2 ? "#4a3b2c" : "#5e4b38";
     }
 
+    // The Mystic's brim overhangs the shoulders. Keep it on the head joint.
+    if (cls === "magic" && z === 13 && adx <= 3 && ady <= 3 && adx + ady <= 4) {
+      return adx + ady >= 3 ? "#378f99" : "#173c57";
+    }
     // Head & hood/hat
     if (z < 14) {
       if (cls === "keeper" && z === 13 && adx <= 2 && ady <= 2 && !(adx === 2 && ady === 2)) {
@@ -306,6 +317,12 @@ export function heroModel(cls: HeroClass, armor: ArmorId = "clothes", weapon: We
         if (dy <= -1 && z <= 12) return "#221b30";
         return z === 12 ? "#d99e26" : "#2c243d";
       }
+      if (cls === "melee") {
+        if (z === 13 || dy >= 0) return adx === 0 ? "#a8b3be" : "#586175";
+        if (z === 12) return "#a8b3be";
+        if (dx === 0 && z === 11) return "#76849a";
+      }
+      if (cls === "range" && dy === -2 && z === 10) return "#36512a";
       if (dy <= -1 && z <= 12) return "#f0c8a0";
       return spec.cloak;
     }
@@ -320,8 +337,16 @@ export function heroModel(cls: HeroClass, armor: ArmorId = "clothes", weapon: We
       }
       return null;
     }
-    if (z === 14 && adx <= 1 && ady <= 1) return spec.accent;
-    if (z === 15 && cls === "magic" && adx === 0 && ady === 0) return "#2ee6c8";
+    if (cls === "range") {
+      // A pale leaf pinned to the left of the hood.
+      if (dy === 0 && (dx === -2 || (z === 15 && dx === -3))) return z === 15 ? "#e1ed98" : spec.accent;
+      if (z === 14 && adx <= 1 && ady <= 1) return spec.cloak;
+    } else if (cls === "magic") {
+      if (z === 14 && adx <= 1 && ady <= 1) return spec.accent;
+      if (z === 15 && adx === 0 && ady === 0) return "#74f9df";
+    } else if (dx === 0 && ady <= 1) {
+      return z === 14 ? "#bd5125" : spec.accent;
+    }
     return null;
   }, heroGlow(cls) ? { emissive: new Set(Object.keys(heroGlow(cls)!)) } : undefined);
 

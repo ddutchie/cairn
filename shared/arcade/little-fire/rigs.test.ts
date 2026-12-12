@@ -153,6 +153,14 @@ describe("sockets", () => {
 });
 
 describe("hero arms", () => {
+  it("keeps both edges of the Mystic's brim on the head joint", () => {
+    const kit = rigs.heroRig("magic", "clothes", "standard");
+    const head = kit.parts[kit.slot.head!].mesh.tris;
+    const xs = head.flatMap(t => [t.ax, t.bx, t.cx]);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(7 * 1.35);
+  });
+
+
   it("stand clear of the torso on a shoulder, with the forearm and weapon moving out with them", async () => {
     const { partTransforms, heldTransforms } = await import("../pixel/rig");
     const kit = rigs.heroRig("melee", "clothes", "standard");
