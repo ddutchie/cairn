@@ -101,15 +101,18 @@ If no Xbox/PlayStation/MFi controller is connected on Apple TV, the Siri Remote 
 
 ---
 
-## 4. Live In-Game Graphics Settings
+## 4. Live in-game settings
 
-Press **Options** (controller) or **`G`** (keyboard) on the Title screen or during a run to open the **Graphics** panel over the live 3D scene:
+Press **Options** (controller) or **`G`** (keyboard) on the Title screen or during a run to open **Settings**. Apple TV selects quality and resolution automatically.
 
 - **Quality:** `LOW` (direct + shadows + bloom) / `BALANCED` (+ GTAO + SSR) / `HIGH` (+ RTGI + volumetrics + dense grass)
 - **Resolution (Crisp):** `1X` / `2X` / `4X`
 - **Temporal AA (TAA):** `ON` / `OFF`
 - **Upscale (TAAU):** `ON` / `OFF`
 - **Bloom / Vignette / Film Grain / Weather FX / Perf HUD**
+- **Vibration** is on by default and independent of sound. Supported Apple TV and native Mac gamepads use Core Haptics. The Siri Remote keeps visual and audio cues. In the mobile game, use **Visual effects → Vibration** for device haptics.
+
+The shared cue selector in `shared/arcade/little-fire/feedback.ts` chooses one pattern per frame. Hero damage gives one firm pulse, hearth damage gives two lighter taps, nearby Titan slams give a low rumble and gathering gives a small tick. High priority warnings can interrupt ordinary contact feedback.
 
 All changes apply live to both Metal and JS and are saved automatically.
 

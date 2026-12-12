@@ -74,7 +74,7 @@ In a separate experiment, changing only the bot's guard radius from 30 to 14 rai
 
 ## Next polish pass — player awareness and game feel
 
-HUD changes implemented on `codex/little-fire-polish`. The Living Room Apple TV has the signed Release through `ae987ebd`. Physical playtesting is pending. Keep combat tuning unchanged while evaluating these cues.
+HUD changes implemented on `codex/little-fire-polish`. The latest signed Release is recorded below. Physical playtesting is pending. Keep combat tuning unchanged while evaluating these cues.
 
 1. **Campfire under attack.** Check existing cues with the fire behind the camera on nights 6 and 9. If the direction is unclear, prototype a brief directional marker that follows the camera, groups repeated hits and clears when the threat ends.
 2. **Low fuel during combat.** Check whether the player can tell when to return, whether they have wood and which action is available. Distinguish fuel loss from incoming damage. Avoid repeated alerts at the threshold and clear the warning after refuelling.
@@ -89,4 +89,15 @@ Commit each verified step separately. Regenerate the tracked native bundle with 
 - `da77f3d2` uses that same space for low fuel below 25. Recovery advice accounts for wood, distance, Cold Hearth and interaction priority. Hits take precedence.
 - `41ebf60f` splits the boss bar for twins and keeps attack warnings on named guardians. `ae987ebd` suppresses interaction pulses in calm mode and tests remote clickpad and gamepad X at the hearth.
 - All type checks passed, 365 tests passed and one skipped. The 20 automated campaign reports matched the prior baseline byte for byte. Native bundle verified and installed. Still check crowd occlusion, snow contrast, overscan and readability from the couch on hardware, including muted play.
-- **Proposed controller pass** — there is no controller vibration in the tvOS driver. Try one firm pulse for hero damage and two lighter taps for hearth hits on supported gamepads. Separate the underlying signals first because both currently emit `hero-hurt`. Include an independent toggle, rate limiting, disconnect handling and silent fallback. Keep the visual cues for remote play.
+
+### Five-pass checkpoint · December 12
+
+1. `4813ea6e` shares a prioritized vibration gate between native Apple controllers and mobile device haptics. The hearth has a distinct sound and two taps. Damage to the player has one firm pulse. Mute and vibration are independent. Remote play keeps HUD and audio.
+2. `aebb7fdd` weights visual recoil, fades contact light and coalesces cleaves. Guarded bone piles show BLOCKED. Damage, knockback distance and attack timing are unchanged.
+3. `872eb7fb` places backed warnings above nearby attacks and raises the giant's bar. Check overlapping alerts from the couch.
+4. `7ed47b4a` cycles native enemy calls, fades ambient loops and ducks weather near threats. The leaf effect fits the one-second limit. The hearth alarm measured −24 LUFS. The offline audio harness ran in stereo, 5.1, 7.1 and 5.1.2.
+5. `b1361881` adds the reusable `--hud` sheet. `c7392ae2` enlarges wide controller prompts and settings text, fits landscape settings rows and prioritizes feeding a critically low fire before windbreak construction. Signed Release verified and installed on Living Room Apple TV.
+
+Desktop and mobile type checks passed. Game, model viewer and pixel suites passed 542 tests with one skipped. Both checked-in bundles passed generation checks. The 20 standalone campaign reports matched the prior results exactly. Eight cave attempts gave five rewards and three defeats. In a 360-frame Node JIT night 8 software stress check at 640 × 360, the first draw took 130 ms. After 30 frames draw p95 was 4.89 ms and the maximum was 7.04 ms. These timings exclude TV hardware, Metal and display costs.
+
+**Next physical review** — play Ranger or Mystic on nights 6 and 9, then Keeper in the blizzard. Compare muted and unmuted, confirm hero versus hearth feedback, turn vibration off and relaunch, disconnect the pad mid-play and try the remote. Check cold-start hitching, couch readability, safe areas and the positional mix. On mobile, verify the toolbar switch and pause during a double tap on both Metal and WebGL. Device haptics and physical frame pacing remain unverified. Regenerate both native and mobile WebGL bundles with runtime changes.
