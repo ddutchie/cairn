@@ -1,3 +1,4 @@
+import { drawEnemyHealthBars, type OverlaysFrame } from "./passes/hud/overlays";
 import { expect, it } from "vitest";
 import { DEMO_DATA } from "../pixel/arcade-data";
 import { PixelPainter } from "../pixel/painter";
@@ -96,3 +97,24 @@ it.each([["remote", "Space"], ["gamepad", "KeyE"]] as const)(
     expect(sim.hero.wood).toBe(1);
   },
 );
+
+it("keeps a small attack visible behind the giant and clears it on recovery", () => {
+  const sim = run(6);
+  const imp = sim.spawnWaveEnemy("imp");
+  imp.windup = 5;
+  const giant = sim.spawnBoss();
+  giant.giant = true;
+  const labels: string[] = [];
+  const f = {
+    sim, rect() {}, textC(label: string) { labels.push(label); },
+    toScreen2D: () => ({ x: 90, y: 110 }),
+  } as unknown as OverlaysFrame;
+  drawEnemyHealthBars(f, {} as Cam3D);
+  expect(labels.at(-1)).toBe("!");
+  imp.windup = 0;
+  Object.assign(giant.brain!, { chargeTimer: 10 });
+  labels.length = 0;
+  drawEnemyHealthBars(f, {} as Cam3D);
+  expect(labels).not.toContain("!");
+  expect(labels.at(-1)).toBe("CHARGE!");
+});

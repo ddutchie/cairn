@@ -10,7 +10,8 @@ import { clamp } from "../../../pixel/kinds";
 import { INK, PixelPainter } from "../../../pixel/painter";
 import type { Cam3D } from "../../../pixel/raster3d";
 import { decorRadius } from "../../decor";
-import { FOES } from "../../foes";
+import { FOES, titanBrain } from "../../foes";
+import { GIANT_RIG_SCALE } from "../../character-rigs";
 import { OATH_BY_ID, oathTier, type OathId, type OathTier } from "../../oaths";
 import { bridgeBounds, type StoryCard, type NpcUnlock, type RimNomad, type WandererCamp } from "../../sim";
 import type { FrameCtx } from "../frame";
@@ -23,21 +24,34 @@ export type OverlaysFrame = Pick<FrameCtx,
 
 export function drawEnemyHealthBars(f: OverlaysFrame, cam: Cam3D): void {
   const s = f.sim;
+  // Paint danger last, including when a small attacker is behind a giant.
+  const alerts: { x: number; y: number; label: string }[] = [];
   for (const e of s.enemies) {
-    if (e.hp <= 0) continue;
+    if (e.hp <= 0 || e.dormant) continue;
     const bar = FOES[e.kind].look.bar;
-    const sp = f.toScreen2D(cam, e.x, e.y, e.z + (bar?.z ?? 24));
+    const sp = f.toScreen2D(cam, e.x, e.y, e.z + (bar?.z ?? 24) * (e.giant ? GIANT_RIG_SCALE : 1));
     if (!sp) continue;
     const w = bar?.w ?? 16;
     f.rect(sp.x - w / 2 - 1, sp.y - 1, w + 2, 4, INK, 0.85);
     f.rect(sp.x - w / 2, sp.y, Math.round((w * e.hp) / e.maxHp), 2, e.isBoss ? "#ff7242" : "#ff4d6d");
-    if (e.isBoss) {
+    const titan = titanBrain(e);
+    const alert = titan?.slamWindup ? "SLAM!" : titan?.chargeTimer ? "CHARGE!" :
+      e.caveAttack || e.windup || e.aim || FOES[e.kind].telling?.(e.brain as never) ? "!" : null;
+    if (alert) {
+      alerts.push({ x: sp.x, y: sp.y - 8, label: alert });
+    } else if (e.isBoss) {
       f.textC(e.caveBoss?.name.toUpperCase() ?? e.title ?? "CINDER TITAN", sp.x, sp.y - 8, "#ffb347");
     } else if (e.champion && Math.hypot(e.x - s.hero.x, e.y - s.hero.y) < 220) {
       f.textC(championName(e.kind, e.champion), sp.x, sp.y - 8, "#ffd27a");
     } else if (e.taskTitle && Math.hypot(e.x - s.hero.x, e.y - s.hero.y) < 140) {
       f.textC(PixelPainter.clip(e.taskTitle, 14), sp.x, sp.y - 8, e.accent);
     }
+  }
+  // Backed glyphs stay visible in snow and over bright impact effects.
+  for (const { x, y, label } of alerts) {
+    const w = textWidth(label);
+    f.rect(Math.round(x - w / 2) - 2, y - 1, w + 4, 8, "#501b24");
+    f.textC(label, x, y, "#fff2a0");
   }
 }
 
