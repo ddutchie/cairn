@@ -39,3 +39,25 @@ it.each([6, 9])("keeps one camera-relative hearth warning on night %i", day => {
   sim["clockSystem"].stepClock();
   expect(compass(sim, 1)).not.toContain("FIRE HIT!");
 });
+
+it("guides low fuel recovery without repeating alerts or overriding hits", () => {
+  const sim = run(6);
+  Object.assign(sim.fire, { fuel: 24, lit: true });
+  Object.assign(sim.hero, { x: 120, y: 0, wood: 0 });
+  sim["clockSystem"].stepClock();
+  expect(compass(sim, 1).at(-1)).toBe("LOW · GET WOOD");
+  sim.fire.fuel = 26;
+  sim["clockSystem"].stepClock();
+  sim.hero.wood = 2;
+  expect(compass(sim, 1).at(-1)).toBe("LOW · RETURN");
+  sim.hero.x = 0;
+  expect(compass(sim, 1).at(-1)).toBe("LOW · FEED FIRE");
+  sim.oaths.push("cold-hearth");
+  sim.phase = "night";
+  expect(compass(sim, 1).at(-1)).toBe("LOW · LOCKED");
+  sim.oaths.pop();
+  sim["fireSystem"].strikeFire(2);
+  expect(compass(sim, 1).at(-1)).toBe("FIRE HIT!");
+  sim.feedFire();
+  expect(sim.fire.lowFuel).toBe(false);
+});

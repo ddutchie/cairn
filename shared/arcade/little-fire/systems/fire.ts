@@ -110,6 +110,7 @@ export class FireSystem {
     this.ctx.fire.fuel = clamp((wasLit ? this.ctx.fire.fuel : FIRE_START - WOOD_FUEL) + WOOD_FUEL, 0, this.ctx.fire.maxFuel);
     this.ctx.fire.level = this.ctx.fire.fuel >= 85 ? 3 : this.ctx.fire.fuel >= 45 ? 2 : 1;
     this.ctx.fire.stoked = 25;
+    this.ctx.fire.lowFuel = this.ctx.fire.fuel < 25;
     this.ctx.addScore(wasLit ? 15 : 40);
     if (!wasLit) this.ctx.soundAt("world-fire-light", this.ctx.fire);
     this.ctx.events.push("feed");

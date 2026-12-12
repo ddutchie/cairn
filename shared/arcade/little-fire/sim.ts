@@ -632,7 +632,7 @@ export class LittleFireSim implements RendererPort {
     maxFuel: FIRE_MAX,
     level: 1,
     stoked: 0,
-    hitNotice: 0,
+    lowFuel: false, hitNotice: 0,
     hurtTimer: 0,
   };
 
@@ -1550,7 +1550,7 @@ export class LittleFireSim implements RendererPort {
   }
 
   private createInitialFire(): typeof this.fire {
-    return { x: 0, y: 0, lit: true, fuel: FIRE_START, maxFuel: FIRE_MAX, level: 2, stoked: 15, hitNotice: 0, hurtTimer: 0 };
+    return { x: 0, y: 0, lit: true, fuel: FIRE_START, maxFuel: FIRE_MAX, level: 2, stoked: 15, lowFuel: false, hitNotice: 0, hurtTimer: 0 };
   }
 
   /** Sound's own randomness, so the soundscape never shifts the seeded gameplay. */

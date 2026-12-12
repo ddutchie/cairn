@@ -110,7 +110,7 @@ export function drawHud(f: HudFrame): void {
 
   // Second row: Fire Fuel Bar, Wood Count, Hero HP
   const fireBarW = 48;
-  const fireCol = !s.fire.lit ? "#8b98bc" : s.fire.fuel < 25 ? "#ff4d6d" : "#ff9e44";
+  const fireCol = !s.fire.lit ? "#8b98bc" : s.fire.lowFuel ? "#ff4d6d" : "#ff9e44";
   f.text("FIRE", lx, ty + 10, fireCol);
   f.rect(lx + 19, ty + 11, fireBarW, 4, "#151c2e");
   const fuelW = s.fire.lit ? Math.round((fireBarW * clamp(s.fire.fuel, 0, s.fire.maxFuel)) / s.fire.maxFuel) : 0;
@@ -362,14 +362,22 @@ export function drawActionButton(f: HudFrame): void {
  */
 export function drawCompassStrip(f: HudFrame, cam: Cam3D, lx: number, rx: number, y: number): void {
   const s = f.sim;
+  // One persistent label, with incoming damage taking precedence over fuel advice.
   const hit = s.fire.hitNotice > 0;
+  const low = s.fire.lit && s.fire.lowFuel;
+  const advice = !low ? null
+    : s.phase === "night" && s.hasOath("cold-hearth") ? "LOW · LOCKED"
+    : !s.hero.wood ? "LOW · GET WOOD"
+    : !s.canFeedFire ? "LOW · RETURN"
+    : s.nearbyEdgeEvent || s.nearbyRimNomad || s.nearbyNpc || s.canBuildWindbreak ? "LOW FUEL"
+    : "LOW · FEED FIRE";
   const markers = [
     {
       x: s.fire.x,
       y: s.fire.y,
-      priority: hit,
-      label: hit ? "FIRE HIT!" : `CAMP ${Math.round(s.heroFireDist / 10)}M`,
-      col: hit ? "#fff2a0" : s.fire.fuel < 35 ? "#ff4d6d" : "#ffb347",
+      priority: hit || low,
+      label: hit ? "FIRE HIT!" : advice ?? `CAMP ${Math.round(s.heroFireDist / 10)}M`,
+      col: hit ? "#fff2a0" : low ? "#ffb347" : s.fire.fuel < 35 ? "#ff4d6d" : "#ffb347",
       hot: s.heroFireDist > 90 || s.phase !== "day" || s.fire.fuel < 40,
       showLabel: s.heroFireDist > 85,
     },
