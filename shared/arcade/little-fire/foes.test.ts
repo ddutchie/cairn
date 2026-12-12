@@ -88,6 +88,20 @@ describe("A Little Fire foes", () => {
     expect(b.x).toBeGreaterThan(38);
   });
 
+  it("fans out behind a camp attacker but keeps a clear approach direct", () => {
+    for (const crowded of [false, true]) {
+      const sim = field();
+      sim.hero.y = 160;
+      const rear = foe(sim, "brute", 0, 0);
+      Object.assign(rear, { x: sim.fire.x, y: sim.fire.y + 40, speed: 0.8 });
+      if (crowded) Object.assign(foe(sim, "brute", 0, 0), { x: sim.fire.x, y: sim.fire.y + 20 });
+      sim.step();
+      expect(Math.abs(rear.x - sim.fire.x) > 0.1).toBe(crowded);
+      for (let i = 0; i < 60; i++) sim.step();
+      expect(Math.hypot(rear.x - sim.fire.x, rear.y - sim.fire.y)).toBeLessThanOrEqual(22);
+    }
+  });
+
   it("winds up every melee strike, and the hero can step out of its reach", () => {
     for (const dodge of [false, true]) {
       const sim = field();

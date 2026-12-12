@@ -502,6 +502,25 @@ export class FoeSystem {
   }
 
 
+  /** Steer around a body ahead on the final approach, before separation has to push.
+   * Keep a forward component so the back rank can still reach the fire. */
+  private campTurn(e: Enemy, angle: number): number {
+    const ux = Math.cos(angle), uy = Math.sin(angle);
+    let nearest = 26, turn = 0;
+    for (const other of this.ctx.enemies) {
+      if (other === e || other.hp <= 0 || other.fleeing || FOES[other.kind].flies) continue;
+      const dx = other.x - e.x, dy = other.y - e.y;
+      const ahead = dx * ux + dy * uy;
+      if (ahead < 1 || ahead >= nearest) continue;
+      const side = ux * dy - uy * dx;
+      if (Math.abs(side) >= 15) continue;
+      nearest = ahead;
+      const sign = Math.abs(side) < 1 ? (e.id & 1 ? 1 : -1) : -Math.sign(side);
+      turn = sign * Math.min(1, (26 - ahead) / 10) * (1 - Math.abs(side) / 15);
+    }
+    return turn;
+  }
+
   isEnemyBlocked(x: number, y: number, climber = false, z?: number): boolean {
     if (this.ctx.cave) return !this.ctx.canWalkTo(x, y, climber, z);
     if (this.ctx.isWater(x, y)) return true;
@@ -684,6 +703,12 @@ export class FoeSystem {
         const prevX = e.x, prevY = e.y;
         let baseAng = Math.atan2(dy, dx);
         if (def.heading) baseAng = def.heading(e, brain, baseAng, !!waypoint, dist);
+        if (!targetHero && !waypoint && !backOff && !def.holdRange && !e.isBoss && !def.flies &&
+            dist > 22 && dist <= 52 && moveSpeed > 0) {
+          const turn = this.campTurn(e, baseAng);
+          baseAng += turn;
+          e.yaw -= turn;
+        }
         const ux = Math.cos(baseAng), uy = Math.sin(baseAng);
         const nx = e.x + ux * moveSpeed;
         const ny = e.y + uy * moveSpeed;
