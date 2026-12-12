@@ -8,7 +8,8 @@ export const VOICE_PROMPT_CONTEXT =
   "sentences, with no markdown, headings, bullet points, numbered lists, tables or code. Say steps in order in words " +
   "(\"first\u2026, then\u2026\"), read a comparison out as sentences, and describe commands and code by what they do, " +
   "spelling a short command out, unless they ask you to write code. Keep it as short as the question allows, and lead " +
-  "with the answer. Their message is a speech-to-text transcript, so read past small recognition mistakes.";
+  "with the answer. This is only about what you say: notes, tasks, files and code you write with tools keep their normal " +
+  "format and full content, exactly as if they had typed the request. Their message is a speech-to-text transcript, so read past small recognition mistakes.";
 
 /** Said when a reply is longer than the voice reads. */
 export const REST_IN_THREAD = "The rest is in the thread.";
