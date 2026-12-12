@@ -362,12 +362,14 @@ export function drawActionButton(f: HudFrame): void {
  */
 export function drawCompassStrip(f: HudFrame, cam: Cam3D, lx: number, rx: number, y: number): void {
   const s = f.sim;
+  const hit = s.fire.hitNotice > 0;
   const markers = [
     {
       x: s.fire.x,
       y: s.fire.y,
-      label: `CAMP ${Math.round(s.heroFireDist / 10)}M`,
-      col: s.fire.fuel < 35 ? "#ff4d6d" : "#ffb347",
+      priority: hit,
+      label: hit ? "FIRE HIT!" : `CAMP ${Math.round(s.heroFireDist / 10)}M`,
+      col: hit ? "#fff2a0" : s.fire.fuel < 35 ? "#ff4d6d" : "#ffb347",
       hot: s.heroFireDist > 90 || s.phase !== "day" || s.fire.fuel < 40,
       showLabel: s.heroFireDist > 85,
     },

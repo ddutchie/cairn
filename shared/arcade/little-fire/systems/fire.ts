@@ -151,6 +151,8 @@ export class FireSystem {
   /** A blow on the fire eats its fuel. True when it puts the fire out. */
   strikeFire(damage: number, shake = 0): boolean {
     const fireDamage = this.damageToFire(damage);
+    // Refresh one HUD cue independently of combat invulnerability.
+    this.ctx.fire.hitNotice = 60;
     if (this.hearthShieldUp) {
       const { hero } = this.ctx;
       this.ctx.burst((hero.x + this.ctx.fire.x) / 2, (hero.y + this.ctx.fire.y) / 2, hero.z + 12, "#ffd58c", 8);

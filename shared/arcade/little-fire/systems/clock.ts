@@ -121,6 +121,7 @@ export class ClockSystem {
       this.ctx.fire.fuel = Math.max(0, this.ctx.fire.fuel - rate);
       this.ctx.fire.level = this.ctx.fire.fuel >= 85 ? 3 : this.ctx.fire.fuel >= 45 ? 2 : 1;
       if (this.ctx.fire.stoked > 0) this.ctx.fire.stoked--;
+      if (this.ctx.fire.hitNotice > 0) this.ctx.fire.hitNotice--;
       if (this.ctx.fire.hurtTimer > 0) this.ctx.fire.hurtTimer--;
 
       if ((this.ctx.t & 1) === 0) {

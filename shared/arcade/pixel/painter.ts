@@ -461,12 +461,13 @@ export abstract class PixelPainter<Img = unknown, Frame = unknown> {
     const half = (rx - lx) / 2 - 6;
     this.rect(lx, y + 3, rx - lx, 1, "#c7e4ff", 0.35);
     this.rect(Math.round(mid), y + 1, 1, 5, "#c7e4ff", 0.6);
-    const ordered = [...markers].sort((a, b) => Number(!!a.hot) - Number(!!b.hot));
+    const rank = (m: CompassMarker) => m.priority ? 2 : m.hot ? 1 : 0;
+    const ordered = [...markers].sort((a, b) => rank(a) - rank(b));
     for (const m of ordered) {
       const dx = m.x - heroX, dy = m.y - heroY;
       const d = Math.hypot(dx, dy);
-      if (d < minDist) continue;
-      const a = Math.atan2(dx * cam.rx + dy * cam.ry, dx * cam.fx + dy * cam.fy);
+      if (d < minDist && !m.priority) continue;
+      const a = d === 0 ? 0 : Math.atan2(dx * cam.rx + dy * cam.ry, dx * cam.fx + dy * cam.fy);
       const k = a / (Math.PI / 2);
       const edge = Math.abs(k) > 1;
       const px = Math.round(mid + clamp(k, -1, 1) * half);
@@ -478,8 +479,9 @@ export abstract class PixelPainter<Img = unknown, Frame = unknown> {
         this.rect(px - 1 - pulse, y + 1 - pulse, 3 + pulse * 2, 5 + pulse * 2, col);
         this.px(px, y + 3, INK);
       }
-      if (m.showLabel || m.hot || (!edge && Math.abs(k) < labelThresh)) {
+      if (m.priority || m.showLabel || m.hot || (!edge && Math.abs(k) < labelThresh)) {
         const lbx = clamp(px, lx + textWidth(m.label) / 2, rx - textWidth(m.label) / 2);
+        if (m.priority) this.rect(Math.round(lbx - textWidth(m.label) / 2) - 1, y + 7, textWidth(m.label) + 2, 8, INK);
         this.textC(m.label, lbx, y + 8, col);
       }
     }
