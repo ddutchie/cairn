@@ -1,16 +1,23 @@
 /**
- * Bidirectional sync orchestration (iCloud container).
+ * Bidirectional sync orchestration (iCloud container, the user's own bucket, or their Dropbox).
  *
  * One "Sync Now" runs the full round-trip on the shared SyncEngine against the
  * app's iCloud container sync folder (no picker — auto-persisting):
  *   drainPending -> writeOwnOplog -> readPeerOplogs -> applyRemote -> re-publish
  * Async because iCloud I/O is async.
+ *
+ * A workspace found in the user's own S3-compatible bucket or their Dropbox syncs through it
+ * instead (same steps, on the shared store transport; see store-sync.ts).
  */
 
 import { getDb, getEngine, getActiveSource, getMeta, setMeta, isSourceForgotten, getSourceDb } from "@/db";
 import { getSyncFolderPath, iCloudAvailable } from "./folder";
 import { writeOwnOplog, readSourceOplog, readOwnOplog, hasRemovalMarker } from "./fs-transport";
-import { requestMissingBlobs } from "./blobs";
+import { requestMissingBlobs, syncStoreBlobs } from "./blobs";
+import { getSourceVia, isStoreVia, reconnectHint, storePlace, type StoreVia } from "./source-via";
+import { explainStoreError, storeFor } from "./remote-store";
+import { syncThroughStore } from "./store-sync";
+import type { SyncEngine } from "@cairn/shared/sync/engine";
 import { isDemoSource } from "@/dev/demo-seed";
 
 export interface SyncResult {
@@ -61,6 +68,9 @@ export async function syncNow(): Promise<SyncResult> {
     return { drained: 0, peerOpsApplied: 0, peerOpsRead: 0, conflictCopies: 0, connected: false, reason: "Sample data stays on this phone." };
   }
   const engine = getEngine();
+
+  const via = getSourceVia(workspaceId);
+  if (isStoreVia(via)) return syncViaStore(workspaceId, via, engine);
 
   if (!(await iCloudAvailable())) {
     return { drained: 0, peerOpsApplied: 0, peerOpsRead: 0, conflictCopies: 0, connected: false, reason: "iCloud not available — sign in to iCloud in Settings." };
@@ -138,6 +148,43 @@ export async function syncNow(): Promise<SyncResult> {
     // (controller.requestSync) clears its in-flight guard and can retry later.
     const reason = e instanceof TimeoutError ? e.message : `Sync failed: ${e instanceof Error ? e.message : String(e)}`;
     return { drained: 0, peerOpsApplied: 0, peerOpsRead: 0, conflictCopies: 0, connected: false, reason };
+  }
+}
+
+/** Max time for one whole round-trip through the bucket or Dropbox before it counts as stalled. */
+const STORE_TIMEOUT_MS = 90_000;
+
+function offline(reason: string, removedFromFolder = false): SyncResult {
+  return { drained: 0, peerOpsApplied: 0, peerOpsRead: 0, conflictCopies: 0, connected: false, reason, ...(removedFromFolder ? { removedFromFolder } : {}) };
+}
+
+/** One round-trip for a workspace that syncs through the user's own bucket or their Dropbox. */
+async function syncViaStore(workspaceId: string, via: StoreVia, engine: SyncEngine): Promise<SyncResult> {
+  const place = storePlace(via);
+  const store = await storeFor(via);
+  if (!store) return offline(`This workspace syncs through ${place}. ${reconnectHint(via)}`);
+  const recoverKey = `oplog_recover.${workspaceId}`;
+  try {
+    const out = await withTimeout(
+      syncThroughStore(store, engine, workspaceId, {
+        recoverOwnOplog: getMeta(recoverKey) === "1",
+        clearRecover: () => setMeta(recoverKey, ""),
+        isForgotten: () => isSourceForgotten(workspaceId),
+      }),
+      STORE_TIMEOUT_MS,
+      `Syncing with ${place}`,
+    );
+    if (out.removed) {
+      return offline(
+        `This workspace was removed from ${place}. Remove it from this phone, or reconnect the desktop to ${place} to bring it back.`,
+        true,
+      );
+    }
+    // Images move after the oplog, and never hold it up.
+    void syncStoreBlobs(workspaceId, true).catch(() => {});
+    return { drained: out.drained, peerOpsApplied: out.applied, peerOpsRead: out.read, conflictCopies: out.conflictCopies, connected: true };
+  } catch (e) {
+    return offline(e instanceof TimeoutError ? e.message : `Sync failed: ${explainStoreError(via, e)}`);
   }
 }
 

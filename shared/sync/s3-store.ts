@@ -8,13 +8,13 @@
  * object's ETag changes with its bytes, so a quiet tick is one list call (see
  * store-transport's caches).
  *
- * Platform-free: the caller supplies `fetch`; hashing uses Web Crypto
- * (`crypto.subtle`), which Node and Electron have. A phone build will need
- * Web Crypto before it can use this store.
+ * Platform-free: the caller supplies `fetch`. Signing needs only SHA-256
+ * (HMAC is built on it), which defaults to Web Crypto (`crypto.subtle`) as Node
+ * and Electron have it; the phone, which has no Web Crypto, passes its own.
  */
 
-import type { StoreEntry, SyncStore } from "./store";
-import type { S3ProviderId } from "../types/sync";
+import { textBytes, type StoreEntry, type SyncStore } from "./store";
+import type { S3ProviderId, S3SaveRequest } from "../types/sync";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -56,24 +56,20 @@ export class S3ApiError extends Error {
 
 const encoder = new TextEncoder();
 
+/** SHA-256 of some bytes. Signing needs nothing else from the platform. */
+export type Sha256 = (data: Uint8Array) => Promise<Uint8Array>;
+
 /** The slice of Web Crypto this file uses, typed locally so shared code needs no DOM types. */
 interface Subtle {
   digest(algorithm: string, data: Uint8Array): Promise<ArrayBuffer>;
-  importKey(
-    format: "raw",
-    keyData: Uint8Array,
-    algorithm: { name: "HMAC"; hash: "SHA-256" },
-    extractable: boolean,
-    usages: "sign"[],
-  ): Promise<unknown>;
-  sign(algorithm: "HMAC", key: unknown, data: Uint8Array): Promise<ArrayBuffer>;
 }
 
-function subtle(): Subtle {
+/** SHA-256 through Web Crypto (Node, Electron, browsers). */
+export const webCryptoSha256: Sha256 = async (data) => {
   const c = (globalThis as { crypto?: { subtle?: unknown } }).crypto;
   if (!c?.subtle) throw new Error("This platform has no Web Crypto, which S3 signing needs.");
-  return c.subtle as Subtle;
-}
+  return new Uint8Array(await (c.subtle as Subtle).digest("SHA-256", plain(data)));
+};
 
 function hex(bytes: Uint8Array | ArrayBuffer): string {
   return Array.from(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -86,14 +82,28 @@ function plain(bytes: Uint8Array): Uint8Array {
   return out;
 }
 
-export async function sha256Hex(data: Uint8Array | string): Promise<string> {
+export async function sha256Hex(data: Uint8Array | string, sha256: Sha256 = webCryptoSha256): Promise<string> {
   const bytes = typeof data === "string" ? encoder.encode(data) : data;
-  return hex(await subtle().digest("SHA-256", plain(bytes)));
+  return hex(await sha256(plain(bytes)));
 }
 
-async function hmac(key: Uint8Array, data: string): Promise<Uint8Array> {
-  const k = await subtle().importKey("raw", plain(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return new Uint8Array(await subtle().sign("HMAC", k, encoder.encode(data)));
+/** SHA-256's block size, which HMAC pads its key to. */
+const HMAC_BLOCK = 64;
+
+/** HMAC-SHA256 (RFC 2104), built on any SHA-256. */
+export async function hmacSha256(key: Uint8Array, data: Uint8Array | string, sha256: Sha256 = webCryptoSha256): Promise<Uint8Array> {
+  const message = typeof data === "string" ? encoder.encode(data) : data;
+  const k = new Uint8Array(HMAC_BLOCK);
+  k.set(key.byteLength > HMAC_BLOCK ? await sha256(plain(key)) : key);
+  const inner = new Uint8Array(HMAC_BLOCK + message.byteLength);
+  const outer = new Uint8Array(HMAC_BLOCK + 32);
+  for (let i = 0; i < HMAC_BLOCK; i++) {
+    inner[i] = k[i] ^ 0x36;
+    outer[i] = k[i] ^ 0x5c;
+  }
+  inner.set(message, HMAC_BLOCK);
+  outer.set(await sha256(inner), HMAC_BLOCK);
+  return sha256(outer);
 }
 
 /** RFC 3986 encoding, as SigV4 wants it ("/" kept in paths, encoded in query values). */
@@ -117,6 +127,8 @@ export interface SignInput {
   credentials: S3Credentials;
   /** The request time; defaults to now. */
   now?: Date;
+  /** SHA-256 to sign with; defaults to Web Crypto. */
+  sha256?: Sha256;
 }
 
 /**
@@ -125,6 +137,8 @@ export interface SignInput {
  */
 export async function signV4(input: SignInput): Promise<Record<string, string>> {
   const now = input.now ?? new Date();
+  const sha256 = input.sha256 ?? webCryptoSha256;
+  const hmac = (key: Uint8Array, data: string) => hmacSha256(key, data, sha256);
   const amzDate = now.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
   const day = amzDate.slice(0, 8);
   const scope = `${day}/${input.region}/s3/aws4_request`;
@@ -146,7 +160,7 @@ export async function signV4(input: SignInput): Promise<Record<string, string>> 
     .join("&");
 
   const canonical = [input.method, input.url.pathname || "/", query, canonicalHeaders, signedHeaders, input.payloadHash].join("\n");
-  const toSign = ["AWS4-HMAC-SHA256", amzDate, scope, await sha256Hex(canonical)].join("\n");
+  const toSign = ["AWS4-HMAC-SHA256", amzDate, scope, await sha256Hex(canonical, sha256)].join("\n");
 
   let key = await hmac(encoder.encode(`AWS4${input.credentials.secretAccessKey}`), day);
   for (const part of [input.region, "s3", "aws4_request"]) key = await hmac(key, part);
@@ -244,6 +258,7 @@ export class S3Store implements SyncStore {
     private readonly config: S3Config,
     private readonly fetchImpl: FetchLike,
     private readonly clock: () => Date = () => new Date(),
+    private readonly sha256: Sha256 = webCryptoSha256,
   ) {
     const problem = validateS3Location(config);
     if (problem) throw new Error(problem);
@@ -267,7 +282,7 @@ export class S3Store implements SyncStore {
   }
 
   private async send(method: string, url: URL, body?: Uint8Array): Promise<Response> {
-    const payloadHash = await sha256Hex(body ?? new Uint8Array());
+    const payloadHash = await sha256Hex(body ?? new Uint8Array(), this.sha256);
     const headers = await signV4({
       method,
       url,
@@ -275,6 +290,7 @@ export class S3Store implements SyncStore {
       region: this.config.region.trim(),
       credentials: this.config,
       now: this.clock(),
+      sha256: this.sha256,
     });
     return this.fetchImpl(url.toString(), { method, headers, body: body ? (plain(body) as RequestInit["body"]) : undefined });
   }
@@ -379,5 +395,58 @@ export function presetEndpoint(provider: S3Provider, region: string, account: st
       return r ? `https://s3.${r}.amazonaws.com` : null;
     default:
       return null;
+  }
+}
+
+// ── Saving a bucket ─────────────────────────────────────────────────────────
+
+/** A bucket as a device keeps it: the location, the keys and which service it is. */
+export interface SavedS3Bucket extends S3Config {
+  provider: S3ProviderId;
+}
+
+/** Amazon S3 wants bucket.s3.region.amazonaws.com; every other service wants the bucket in the path. */
+export function s3ConfigFromRequest(req: S3SaveRequest): SavedS3Bucket {
+  return {
+    provider: req.provider,
+    endpoint: req.endpoint.trim().replace(/\/+$/, ""),
+    region: req.region.trim(),
+    bucket: req.bucket.trim(),
+    prefix: req.prefix.trim().replace(/^\/+|\/+$/g, ""),
+    pathStyle: req.provider !== "aws",
+    accessKeyId: req.accessKeyId.trim(),
+    secretAccessKey: req.secretAccessKey.trim(),
+  };
+}
+
+/** Plain words for what a bucket check ran into. */
+export function explainS3Error(err: unknown): string {
+  const code = (err as { code?: string }).code;
+  const status = (err as { status?: number }).status;
+  if (code === "NoSuchBucket") return "That bucket doesn't exist at this endpoint. Check the bucket name and region.";
+  if (code === "SignatureDoesNotMatch" || code === "InvalidAccessKeyId" || status === 401) {
+    return "The keys weren't accepted. Check the access key ID and secret.";
+  }
+  if (code === "AccessDenied" || status === 403) return "The keys work but can't read and write this bucket. Give them read and write access to it.";
+  if (code === "AuthorizationHeaderMalformed" || code === "IllegalLocationConstraintException") return "The region doesn't match this bucket.";
+  const message = err instanceof Error ? err.message : String(err);
+  return /fetch failed|network request failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT/i.test(message)
+    ? "Couldn't reach the endpoint. Check the address."
+    : message;
+}
+
+/**
+ * Check a bucket before keeping its keys: list it, write a small check file
+ * and delete it. Returns null when all of that worked, or the problem in
+ * plain words. `checkName` must be unique (the caller supplies the randomness).
+ */
+export async function checkS3Store(store: SyncStore, checkName: string): Promise<string | null> {
+  try {
+    await store.list("");
+    await store.put(checkName, textBytes("Cairn checks it can write here. Safe to delete."));
+    await store.remove(checkName);
+    return null;
+  } catch (err) {
+    return explainS3Error(err);
   }
 }

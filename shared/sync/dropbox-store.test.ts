@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { DropboxStore, dropboxApiArg } from "./dropbox-store";
+import { DropboxApiError, DropboxStore, dropboxApiArg, explainDropboxError } from "./dropbox-store";
 import {
   DropboxAuthRevokedError,
   DropboxTokenSource,
@@ -8,7 +8,7 @@ import {
   exchangeCode,
   type FetchLike,
 } from "./dropbox-oauth";
-import { resolveDropboxAppKey, DROPBOX_REDIRECT_URI } from "./dropbox-config";
+import { resolveDropboxAppKey, DROPBOX_MOBILE_REDIRECT_URI, DROPBOX_REDIRECT_URI } from "./dropbox-config";
 import { publishOplog, readPeerOplogs, resetStoreCaches } from "./store-transport";
 import { bytesText, textBytes } from "./store";
 import type { OplogEntry } from "./engine";
@@ -233,5 +233,23 @@ describe("Dropbox sign-in", () => {
   it("uses an override key, else the built-in one, else reports none", () => {
     expect(resolveDropboxAppKey(" abc ")).toBe("abc");
     expect(resolveDropboxAppKey("")).toBe(resolveDropboxAppKey(undefined));
+  });
+});
+
+describe("Dropbox on the iPhone", () => {
+  it("signs in through an https redirect, which Dropbox requires", () => {
+    expect(DROPBOX_MOBILE_REDIRECT_URI.startsWith("https://")).toBe(true);
+    const url = new URL(buildAuthorizeUrl({ appKey: "key", redirectUri: DROPBOX_MOBILE_REDIRECT_URI, codeChallenge: "a+b/c", state: "s t" }));
+    expect(url.searchParams.get("redirect_uri")).toBe(DROPBOX_MOBILE_REDIRECT_URI);
+    expect(url.searchParams.get("code_challenge")).toBe("a+b/c");
+    expect(url.searchParams.get("state")).toBe("s t");
+  });
+
+  it("explains Dropbox failures in plain words", () => {
+    expect(explainDropboxError(new DropboxAuthRevokedError())).toMatch(/Sign in to Dropbox again/);
+    expect(explainDropboxError(new DropboxApiError(409, "path/insufficient_space/.."))).toMatch(/Dropbox is full/);
+    expect(explainDropboxError(new DropboxApiError(429, "too_many_requests"))).toMatch(/slow down/);
+    expect(explainDropboxError(new TypeError("Network request failed"))).toBe("Couldn't reach Dropbox. Check your connection.");
+    expect(explainDropboxError(new Error("something else"))).toBe("something else");
   });
 });

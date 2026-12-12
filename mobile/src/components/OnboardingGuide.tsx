@@ -17,9 +17,13 @@ import {
   ArrowRight,
 } from "lucide-react-native";
 import { useTheme, type as typeScale, withAlpha, type Theme } from "@/theme";
-import { setActiveSource, getDeviceId } from "@/db";
-import { iCloudAvailable, getSyncFolderPath, syncFolderLabel } from "@/sync/folder";
-import { listSources, type SyncSource } from "@/sync/fs-transport";
+import { setActiveSource } from "@/db";
+import { syncFolderLabel } from "@/sync/folder";
+import type { SyncSource } from "@/sync/fs-transport";
+import { scanSources } from "@/sync/sources";
+import { BucketSettingsForm } from "@/components/BucketSettingsForm";
+import { DropboxSettingsCard } from "@/components/DropboxSettingsCard";
+import { resolveDropboxAppKey } from "@cairn/shared/sync/dropbox-config";
 import { PressableScale } from "@/components/PressableScale";
 import { haptics } from "@/haptics";
 import { openDemoWorkspace, DEMO_WORKSPACE_ID } from "@/dev/demo-seed";
@@ -78,27 +82,25 @@ export function OnboardingGuide({
     sources: [],
   });
   const [scanning, setScanning] = useState(false);
+  const [showBucket, setShowBucket] = useState(false);
+  const [showDropbox, setShowDropbox] = useState(false);
 
   const scan = useCallback(async () => {
     setScanning(true);
     try {
-      if (!(await iCloudAvailable())) {
+      // Resolving the iCloud folder path creates `Documents/sync` inside the
+      // app's iCloud container if it doesn't exist — this is the side-effect
+      // that surfaces `iCloud Drive › Cairn › sync` for the desktop to find.
+      // The user's own bucket and Dropbox, when added, are scanned alongside it.
+      const scan = await scanSources();
+      if (!scan.icloudReady && !scan.bucketSaved && !scan.dropboxSignedIn) {
         setProbe({ phase: "no-icloud", folderReady: false, sources: [] });
         return;
       }
-      // Resolving the folder path creates `Documents/sync` inside the app's
-      // iCloud container if it doesn't exist — this is the side-effect that
-      // surfaces `iCloud Drive › Cairn › sync` for the desktop to find.
-      const folder = await getSyncFolderPath();
-      if (!folder) {
-        setProbe({ phase: "no-icloud", folderReady: false, sources: [] });
-        return;
-      }
-      const found = await listSources(folder, getDeviceId());
       setProbe({
-        phase: found.length > 0 ? "found" : "waiting",
-        folderReady: true,
-        sources: found,
+        phase: scan.sources.length > 0 ? "found" : "waiting",
+        folderReady: scan.icloudReady,
+        sources: scan.sources,
       });
     } catch {
       // Treat scan failures as "still waiting" — the folder may just not have
@@ -143,6 +145,8 @@ export function OnboardingGuide({
       <ScrollView
         contentContainerStyle={s.scroll}
         showsVerticalScrollIndicator={false}
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
       >
         <View style={s.brand}>
           <Image source={CAIRN_ICON} style={s.icon} resizeMode="contain" />
@@ -155,6 +159,30 @@ export function OnboardingGuide({
               : "Cairn keeps your phone and computer in step through a shared iCloud folder. Let's connect them — it takes a minute."}
           </Text>
         </View>
+
+        {showBucket && (
+          <View style={[s.card, { backgroundColor: t.surface, borderColor: t.border, marginBottom: 16 }]}>
+            <Text style={[s.wsName, { color: t.textPrimary }]}>Your own bucket</Text>
+            <BucketSettingsForm
+              onChanged={() => {
+                setShowBucket(false);
+                void scan();
+              }}
+            />
+          </View>
+        )}
+
+        {showDropbox && (
+          <View style={[s.card, { backgroundColor: t.surface, borderColor: t.border, marginBottom: 16 }]}>
+            <Text style={[s.wsName, { color: t.textPrimary }]}>Dropbox</Text>
+            <DropboxSettingsCard
+              onChanged={() => {
+                setShowDropbox(false);
+                void scan();
+              }}
+            />
+          </View>
+        )}
 
         <View style={s.steps}>
           {/* Step 1 — iCloud + folder. Done automatically by opening the app. */}
@@ -280,6 +308,26 @@ export function OnboardingGuide({
             {scanning ? "Checking…" : "Refresh"}
           </Text>
         </PressableScale>
+        {!showBucket && (
+          <PressableScale
+            style={s.demo}
+            accessibilityRole="button"
+            accessibilityHint="Add the S3-compatible bucket your computer syncs through"
+            onPress={() => setShowBucket(true)}
+          >
+            <Text style={[s.demoText, { color: t.accent }]}>Sync through your own bucket</Text>
+          </PressableScale>
+        )}
+        {!showDropbox && resolveDropboxAppKey() && (
+          <PressableScale
+            style={s.demo}
+            accessibilityRole="button"
+            accessibilityHint="Sign in to the Dropbox account your computer syncs through"
+            onPress={() => setShowDropbox(true)}
+          >
+            <Text style={[s.demoText, { color: t.accent }]}>Sync through Dropbox</Text>
+          </PressableScale>
+        )}
         {/* No desktop yet (or reviewing the app): explore a local sample
             workspace. It never syncs; a real workspace can be connected later
             from the workspace menu once the desktop publishes. */}

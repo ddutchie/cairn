@@ -49,6 +49,16 @@ export function base64Url(bytes: Uint8Array): string {
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+/**
+ * `a=1&b=2`, percent-encoded. Built by hand because the iPhone's JavaScript
+ * engine doesn't fully implement URL and URLSearchParams.
+ */
+export function formEncode(fields: Record<string, string>): string {
+  return Object.entries(fields)
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .join("&");
+}
+
 export function buildAuthorizeUrl(opts: {
   appKey: string;
   redirectUri: string;
@@ -56,17 +66,17 @@ export function buildAuthorizeUrl(opts: {
   codeChallenge: string;
   state: string;
 }): string {
-  const url = new URL(DROPBOX_AUTHORIZE_URL);
-  url.searchParams.set("client_id", opts.appKey);
-  url.searchParams.set("response_type", "code");
-  url.searchParams.set("redirect_uri", opts.redirectUri);
-  url.searchParams.set("code_challenge", opts.codeChallenge);
-  url.searchParams.set("code_challenge_method", "S256");
-  // "offline" returns a refresh token, so the user signs in once.
-  url.searchParams.set("token_access_type", "offline");
-  url.searchParams.set("scope", DROPBOX_SCOPES.join(" "));
-  url.searchParams.set("state", opts.state);
-  return url.toString();
+  return `${DROPBOX_AUTHORIZE_URL}?${formEncode({
+    client_id: opts.appKey,
+    response_type: "code",
+    redirect_uri: opts.redirectUri,
+    code_challenge: opts.codeChallenge,
+    code_challenge_method: "S256",
+    // "offline" returns a refresh token, so the user signs in once.
+    token_access_type: "offline",
+    scope: DROPBOX_SCOPES.join(" "),
+    state: opts.state,
+  })}`;
 }
 
 interface TokenResponse {
@@ -82,7 +92,7 @@ async function postToken(fetchImpl: FetchLike, form: Record<string, string>): Pr
   const res = await fetchImpl(DROPBOX_TOKEN_URL, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams(form).toString(),
+    body: formEncode(form),
   });
   let body: TokenResponse = {};
   try {
