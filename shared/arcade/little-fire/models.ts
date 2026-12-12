@@ -1347,12 +1347,15 @@ export function buildBridgeMesh(halfW = 16, halfLen = 40, archH = 10): Mesh3D {
   }
 
   // 2. Thick transverse deck planks with subtle chinks
+  const weathered = { c: "#755338", top: "#987050", topAt: 0.5, vary: 0.035 };
+  const boards = [plankLight, weathered, plankDark, plankLight, plankLight, weathered, plankDark];
   const planks = 11;
   const pStep = (halfLen * 2) / planks;
   for (let i = 0; i < planks; i++) {
     const y0 = -halfLen + i * pStep + 0.35;
     const y1 = y0 + pStep - 0.7;
-    spanBox(-halfW, halfW, y0, y1, 0, 0, 1.8, i % 2 === 0 ? plankLight : plankDark);
+    // Uneven sawn ends outside the rails leave the path and arch untouched.
+    spanBox(-halfW - rand() * 0.85, halfW + rand() * 0.85, y0, y1, 0, 0, 1.8, boards[i % boards.length]);
   }
 
   // 3. Vertical railing posts + double arched handrails on left & right sides
@@ -1362,7 +1365,14 @@ export function buildBridgeMesh(halfW = 16, halfLen = 40, archH = 10): Mesh3D {
     for (let p = 0; p < posts; p++) {
       const py = -halfLen + 3 + (p / (posts - 1)) * (halfLen * 2 - 6);
       const pz = archZ(py) + 1.5;
-      lp.column(rx, py, pz, 1.6, 1.4, 9.5, 4, beamStyle);
+      const end = p === 0 || p === posts - 1;
+      const height = end ? 12 : 10;
+      lp.column(rx, py, pz, end ? 2.1 : 1.6, 1.6, height, 4, beamStyle);
+      if (end) {
+        // Pale lashings mark each entrance against the darker handrail.
+        lp.column(rx, py, pz + 6, 2.05, 2.05, 1.6, 6, { c: "#d6ac70" });
+        lp.column(rx, py, pz + height - 0.4, 2.45, 1.85, 1.6, 4, { c: "#473634", top: "#ac8051", topAt: 0.8 });
+      }
     }
     // Upper and mid curved rails
     for (let s = 0; s < segs; s++) {
