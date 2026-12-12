@@ -4343,12 +4343,19 @@ final class NativeGameView: PlatformView {
         // Likewise the lights: one whose reach misses the whole segment adds nothing at any step
         // (its burn sphere is a quarter of that reach), so the march skips it.
         float3 segA = eye + ray * start;
-        uint lightMask = 0;
+        uint lightMask = 0, burnMask = 0;
         for (int j = 0; j < min(4, int(u[10].w)); j++) {
             float4 pos = u[11 + j * 2];
             float t = clamp(dot(pos.xyz - segA, ray), 0.0, span);
             float3 gap = segA + ray * t - pos.xyz;
-            if (dot(gap, gap) < pos.w * pos.w) lightMask |= 1u << j;
+            float gap2 = dot(gap, gap);
+            if (gap2 < pos.w * pos.w) {
+                lightMask |= 1u << j;
+                // Most rays reach the light but miss its much smaller clearing.
+                // Pad the segment test for rounding at the smoothstep boundary.
+                float clearR = clamp(pos.w * 0.25, 1.0, 50.0) + 0.01;
+                if (gap2 < clearR * clearR) burnMask |= 1u << j;
+            }
         }
 
         float thick = smoothstep(0.20, 0.52, u[46].w);
@@ -4409,8 +4416,8 @@ final class NativeGameView: PlatformView {
             // Flames burn the air around them clear: a sphere around each point light, a quarter of its
             // reach (at most 50 units), so the flame reads crisply and its glow stays a halo further out.
             float burn = 1.0;
-            for (int j = 0; j < min(4, int(u[10].w)); j++) {
-                if (!(lightMask & (1u << j))) continue;
+            for (uint remaining = burnMask; remaining != 0; remaining &= remaining - 1) {
+                uint j = ctz(remaining);
                 float4 pos = u[11 + j * 2];
                 float clearR = min(pos.w * 0.25, 50.0);
                 burn *= smoothstep(0.35, 1.0, distance(p, pos.xyz) / max(clearR, 1.0));
