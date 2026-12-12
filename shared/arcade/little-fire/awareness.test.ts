@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { DEMO_DATA } from "../pixel/arcade-data";
 import { PixelPainter } from "../pixel/painter";
 import type { Cam3D } from "../pixel/raster3d";
-import { drawCompassStrip, type HudFrame } from "./passes/hud/hud";
+import { drawBossBar, drawCompassStrip, type HudFrame } from "./passes/hud/hud";
 import { LittleFireSim } from "./sim";
 
 function run(day: number) {
@@ -60,4 +60,22 @@ it("guides low fuel recovery without repeating alerts or overriding hits", () =>
   expect(compass(sim, 1).at(-1)).toBe("FIRE HIT!");
   sim.feedFire();
   expect(sim.fire.lowFuel).toBe(false);
+});
+
+it("shows both attacks and retains the named guardian warning when the twin falls", () => {
+  const sim = run(9);
+  const guardian = sim.spawnBoss();
+  guardian.title = "GUARDIAN";
+  const twin = sim.spawnBoss({ allowGuardian: false });
+  Object.assign(guardian.brain!, { slamWindup: 10 });
+  Object.assign(twin.brain!, { chargeTimer: 12 });
+  const labels: string[] = [];
+  const f = { sim, rect() {}, text(label: string) { labels.push(label); } } as unknown as HudFrame;
+  const hud = { content: { lx: 8, rx: 225, cx: 116 } } as Parameters<typeof drawBossBar>[1];
+  drawBossBar(f, hud, 40, "TITAN");
+  expect(labels.join(" ")).toMatch(/SLAM!.*CHARGE!/);
+  twin.hp = 0;
+  labels.length = 0;
+  drawBossBar(f, hud, 40, "TITAN");
+  expect(labels[0]).toBe("GUARDIAN · SLAM!");
 });

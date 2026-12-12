@@ -318,21 +318,29 @@ export function drawHudHealth(f: HudFrame, rx: number, y: number): void {
 
 export function drawBossBar(f: HudFrame, hud: ReturnType<typeof hudFrame>, y: number, name: string): boolean {
   const s = f.sim;
-  const boss = s.enemies.find(e => e.isBoss && e.hp > 0);
-  if (!boss) return false;
-  const state = titanBrain(boss)!;
-  const width = Math.min(168, hud.content.rx - hud.content.lx - 8);
-  const x = Math.round(hud.content.cx - width / 2);
-  const windup = state.slamWindup > 0;
-  const charging = state.chargeTimer > 0;
-  const hpColor = boss.caveBoss?.color ?? (windup && ((s.t >> 2) & 1) ? "#ffb347" : state.enraged ? "#ff3b2f" : "#ff5a2a");
-  const label = boss.caveBoss?.name.toUpperCase() ?? boss.title ?? (name + (windup ? " · SLAM!" : charging ? " · CHARGE!" : state.enraged ? " · ENRAGED" : ""));
-  const hp = `${Math.ceil(boss.hp)}/${boss.maxHp}`;
-  f.text(label, x, y, windup ? "#ffb347" : state.enraged ? "#ff6b4a" : "#ff8d5c");
-  f.text(hp, x + width - textWidth(hp), y, "#fff2a0");
-  f.rect(x - 1, y + 7, width + 2, 5, INK, 0.9);
-  f.rect(x, y + 8, Math.max(2, Math.round(width * clamp(boss.hp / boss.maxHp, 0, 1))), 3, hpColor);
-  if (boss.caveAttack) f.textC(boss.caveAttack.shape.toUpperCase(), hud.content.cx, y + 15, hpColor);
+  const bosses = s.enemies.filter(e => e.isBoss && e.hp > 0).slice(0, 2);
+  if (!bosses.length) return false;
+  // Share the existing row so simultaneous attacks never push the gust or story down.
+  const total = Math.min(168, hud.content.rx - hud.content.lx - 8);
+  const twin = bosses.length > 1;
+  const width = twin ? Math.floor((total - 6) / 2) : total;
+  for (const [i, boss] of bosses.entries()) {
+    const x = Math.round(hud.content.cx - total / 2) + i * (width + 6);
+    const state = titanBrain(boss)!;
+    const windup = state.slamWindup > 0;
+    const charging = state.chargeTimer > 0;
+    const warning = windup ? "SLAM!" : charging ? "CHARGE!" : state.enraged ? "ENRAGED" : "";
+    const hpColor = boss.caveBoss?.color ?? (windup && (s.calm || ((s.t >> 2) & 1)) ? "#ffb347" : state.enraged ? "#ff3b2f" : "#ff5a2a");
+    const title = boss.caveBoss?.name.toUpperCase() ?? boss.title ?? (twin ? `TITAN ${i + 1}` : name);
+    const hp = `${Math.ceil(boss.hp)}/${boss.maxHp}`;
+    const full = warning ? `${title} · ${warning}` : title;
+    const label = warning && textWidth(full) > width ? warning : full;
+    f.rect(x - 1, y - 1, width + 2, 13, INK, 0.85);
+    f.text(label, x, y, windup || charging ? "#fff2a0" : state.enraged ? "#ff6b4a" : "#ff8d5c");
+    if (textWidth(label) + 4 + textWidth(hp) <= width) f.text(hp, x + width - textWidth(hp), y, "#fff2a0");
+    f.rect(x, y + 8, Math.max(2, Math.round(width * clamp(boss.hp / boss.maxHp, 0, 1))), 3, hpColor);
+    if (boss.caveAttack) f.textC(boss.caveAttack.shape.toUpperCase(), hud.content.cx, y + 15, hpColor);
+  }
   return true;
 }
 
