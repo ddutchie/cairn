@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
-import { useFocusEffect, useRouter, type Href } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from "expo-router";
 import { AudioLines, Cpu, FolderCheck, Pin, Server, Smartphone, Sparkles, Wrench } from "lucide-react-native";
 
 import { ChoiceCard } from "@/components/onboarding/ChoiceCard";
@@ -22,10 +22,10 @@ import {
   nextStep,
   onboardingSteps,
   prevStep,
-  resumeStep,
   SETUP_PENDING_KEY,
   SETUP_SHOWN_KEY,
   SETUP_STEP_KEY,
+  setupStartStep,
   setupSteps,
   voiceStatusLine,
   type OnboardingStep,
@@ -46,23 +46,29 @@ import { setVoiceConversations, useNaturalVoice, useVoiceConversations, voiceCon
  * `app/index.tsx` sends a launch here while setup is still owed (see
  * `src/lib/first-run-setup.ts`), so closing the app midway picks it up again.
  * Finishing, or Skip setup on any step, marks it done and opens the app.
+ *
+ * Settings › Set up Cairn › Run setup again opens it with `?replay=1`: the same
+ * steps from the start, closed with Close or Done back to where they were,
+ * leaving the first-run bookkeeping alone.
  */
 export default function OnboardingScreen() {
   const t = useTheme();
   const router = useRouter();
+  const replay = useLocalSearchParams<{ replay?: string }>().replay === "1";
   const aiStyles = useAiSettingsStyles();
   const all = useMemo(() => onboardingSteps({ voice: voiceConversationsSupported }), []);
   const setup = useMemo(() => setupSteps({ voice: voiceConversationsSupported }), []);
   const [step, setStepState] = useState<OnboardingStep>(() => {
     try {
-      return resumeStep(setup, getMeta(SETUP_STEP_KEY));
+      return setupStartStep({ steps: setup, saved: replay ? null : getMeta(SETUP_STEP_KEY), replay });
     } catch {
       return setup[0];
     }
   });
-  // Remember the step, so closing the app midway picks up here.
+  // Remember the step, so closing the app midway picks up here. A replay isn't resumed.
   const setStep = (s: OnboardingStep) => {
     setStepState(s);
+    if (replay) return;
     try {
       setMeta(SETUP_STEP_KEY, s);
     } catch {
@@ -107,6 +113,12 @@ export default function OnboardingScreen() {
   };
   const back = prevStep(setup, step);
   const finish = () => {
+    if (replay) {
+      haptics.success();
+      if (router.canGoBack()) router.back();
+      else router.replace("/projects" as Href);
+      return;
+    }
     try {
       setMeta(SETUP_SHOWN_KEY, "1");
       deleteMeta(SETUP_PENDING_KEY);
@@ -144,6 +156,7 @@ export default function OnboardingScreen() {
     }
   };
 
+  const skipLabel = replay ? "Close" : "Skip setup";
   const frame = { steps: all, step, screenKey: step, onBack: back ? () => setStep(back) : undefined };
   const pinTitle = pinned ? WORKSPACE_TOOLS[pinned].title : null;
 
@@ -154,7 +167,7 @@ export default function OnboardingScreen() {
         title="Choose the AI for chat"
         subtitle="Chat reads, drafts and edits your notes with the model you pick. You can change it any time."
         onSkip={finish}
-        skipLabel="Skip setup"
+        skipLabel={skipLabel}
         primary={{ label: "Continue", onPress: next }}
       >
         <ChoiceCard
@@ -189,7 +202,7 @@ export default function OnboardingScreen() {
         title="Connect your tools"
         subtitle="Let chat reach GitHub, Linear, Notion and more, and keep one view a tap away."
         onSkip={finish}
-        skipLabel="Skip setup"
+        skipLabel={skipLabel}
         primary={{ label: "Continue", onPress: next }}
       >
         <ChoiceCard icon={<Wrench size={20} color={t.accent} />} title="Connect tools" detail={toolsLine} onPress={() => go("/settings/tools")} />
@@ -218,7 +231,7 @@ export default function OnboardingScreen() {
         title="Talk to Cairn"
         subtitle="Have a conversation with your notes hands-free, with the screen locked or AirPods in."
         onSkip={finish}
-        skipLabel="Skip setup"
+        skipLabel={skipLabel}
         primary={voiceOn ? { label: "Continue", onPress: next } : { label: "Turn on voice", busy: asking, onPress: () => void turnOnVoice() }}
         secondary={voiceOn ? undefined : { label: "Not now", onPress: next }}
       >
@@ -235,7 +248,7 @@ export default function OnboardingScreen() {
       {...frame}
       title="You're all set"
       subtitle="Change any of this later in Settings › Set up Cairn."
-      primary={{ label: "Start using Cairn", onPress: finish }}
+      primary={{ label: replay ? "Done" : "Start using Cairn", onPress: finish }}
     >
       <InfoRow icon={<FolderCheck size={20} color={t.accent} />} title="Workspace" detail={getActiveSourceName() ?? "Your workspace"} />
       <InfoRow icon={<Sparkles size={20} color={t.accent} />} title="AI" detail={aiLine} />

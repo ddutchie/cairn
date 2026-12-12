@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
-import { Stack, useFocusEffect, useRouter, type Href } from "expo-router";
-import { Check, ChevronRight, Cpu, Pin, Server, Wrench } from "lucide-react-native";
+import { Stack, useFocusEffect, useNavigation, useRouter, type Href } from "expo-router";
+import { Check, ChevronRight, Cpu, Pin, RotateCcw, Server, Wrench } from "lucide-react-native";
 
 import { useAiSettingsStyles } from "@/components/ai-settings/styles";
 import { VoiceSettings } from "@/components/ai-settings/VoiceSettings";
@@ -27,12 +27,14 @@ import { voiceConversationsSupported } from "@/voice/voice-settings";
  * provider and model screen, the community provider catalog, the Tools &
  * Services screen for MCP servers and connectors, the pinned workspace tool,
  * and the voice switches with their explicit download. Done skips the rest.
+ * Run setup again replays the full-screen steps for someone past their first run.
  */
 export default function SetupScreen() {
   const t = useTheme();
   const styles = useAiSettingsStyles();
   const edge = useEdgePad(18);
   const router = useRouter();
+  const navigation = useNavigation();
   const pinned = usePinnedTool();
   const [aiLine, setAiLine] = useState("Checking…");
   const [toolsLine, setToolsLine] = useState("");
@@ -62,6 +64,13 @@ export default function SetupScreen() {
     haptics.selection();
     router.push(href as Href);
   };
+  // Close the settings modal first, so the steps open full screen over the app
+  // (as on a first run) and their links into settings open as a sheet on top.
+  const replaySetup = () => {
+    haptics.selection();
+    navigation.getParent()?.goBack();
+    router.push("/onboarding?replay=1" as Href);
+  };
   const pin = (id: ToolId | null) => {
     haptics.selection();
     setPinnedTool(id);
@@ -79,6 +88,15 @@ export default function SetupScreen() {
           <Text style={styles.navRowSub}>
             A few optional things to get the most out of Cairn on this iPhone. You can change each one later in Settings.
           </Text>
+
+          <Pressable style={styles.navRow} onPress={replaySetup} accessibilityRole="button" accessibilityLabel="Run setup again, full screen">
+            <RotateCcw size={16} color={t.textSecondary} />
+            <View style={styles.navRowMain}>
+              <Text style={styles.navRowTitle}>Run setup again</Text>
+              <Text style={styles.navRowSub}>The full-screen steps for AI, tools and voice, from the start.</Text>
+            </View>
+            <ChevronRight size={18} color={t.textTertiary} />
+          </Pressable>
 
           <Text style={[styles.sectionLabel, { marginTop: 12 }]}>AI FOR CHAT</Text>
           <Pressable style={styles.navRow} onPress={() => go("/settings/model")} accessibilityRole="button" accessibilityLabel={`Provider and model, ${aiLine}`}>

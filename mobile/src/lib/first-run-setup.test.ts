@@ -7,6 +7,7 @@ import {
   onboardingSteps,
   prevStep,
   resumeStep,
+  setupStartStep,
   setupSteps,
   shouldOfferSetup,
   shouldResumeSetup,
@@ -126,5 +127,16 @@ describe("resumeStep", () => {
   it("starts over when this build no longer has the saved step", () => {
     expect(resumeStep(steps, "voice")).toBe("ai");
     expect(resumeStep(steps, "workspace")).toBe("ai");
+  });
+});
+
+describe("setupStartStep", () => {
+  const steps = setupSteps({ voice: true });
+  it("resumes a first run at the saved step", () => {
+    expect(setupStartStep({ steps, saved: "voice", replay: false })).toBe("voice");
+  });
+  it("starts a replay from Settings at the first step, whatever was saved", () => {
+    expect(setupStartStep({ steps, saved: "voice", replay: true })).toBe("ai");
+    expect(setupStartStep({ steps, saved: null, replay: true })).toBe("ai");
   });
 });
