@@ -930,15 +930,15 @@ export function drawCave(f: CaveFrame): void {
     }
     if (s.canDrainCaveLake) {
       f.bevelButton(s.feedButtonRect(), "DRAIN FLOODED PASSAGE", {
-        shape: "chamfer", bg: "#204664", accent: "#74e8ff", fg: "#fff2a0", keyBadge: kbE, pulse: ((s.t >> 4) & 1) === 1, depth: 3,
+        shape: "chamfer", bg: "#204664", accent: "#74e8ff", fg: "#fff2a0", keyBadge: kbE, pulse: !s.calm && ((s.t >> 4) & 1) === 1, depth: 3,
       });
     } else if (s.nearbyGateLever) {
       f.bevelButton(s.feedButtonRect(), "UNBAR GATE", {
-        shape: "chamfer", bg: "#4a3c1c", accent: "#ffd36b", fg: "#fff2a0", keyBadge: kbE, pulse: ((s.t >> 4) & 1) === 1, depth: 3,
+        shape: "chamfer", bg: "#4a3c1c", accent: "#ffd36b", fg: "#fff2a0", keyBadge: kbE, pulse: !s.calm && ((s.t >> 4) & 1) === 1, depth: 3,
       });
     } else if (s.nearbyCaveDrop) {
       f.bevelButton(s.feedButtonRect(), "DROP DOWN", {
-        shape: "chamfer", bg: "#1c3f58", accent: "#74e8ff", fg: "#e8fbff", keyBadge: kbE, pulse: ((s.t >> 4) & 1) === 1, depth: 3,
+        shape: "chamfer", bg: "#1c3f58", accent: "#74e8ff", fg: "#e8fbff", keyBadge: kbE, pulse: !s.calm && ((s.t >> 4) & 1) === 1, depth: 3,
       });
     } else if (s.nearbyCrackedWall) {
       f.bevelButton(s.feedButtonRect(), "BREAK CRACKED WALL", {

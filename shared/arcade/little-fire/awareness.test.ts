@@ -79,3 +79,20 @@ it("shows both attacks and retains the named guardian warning when the twin fall
   drawBossBar(f, hud, 40, "TITAN");
   expect(labels[0]).toBe("GUARDIAN · SLAM!");
 });
+
+it.each([["remote", "Space"], ["gamepad", "KeyE"]] as const)(
+  "%s spends one log for the feed prompt and none at capacity", (mode, key) => {
+    const sim = run(6);
+    sim.setControllerConnected(mode);
+    Object.assign(sim.hero, { x: 0, y: 0, wood: 2 });
+    sim.fire.fuel = sim.fire.maxFuel - 10;
+    sim.storyCard = null;
+    expect(sim.canFeedFire).toBe(true);
+    sim.setKey(key, true);
+    sim.setKey(key, false);
+    expect(sim.fire.fuel).toBe(sim.fire.maxFuel);
+    expect(sim.canFeedFire).toBe(false);
+    sim.setKey(key, true);
+    expect(sim.hero.wood).toBe(1);
+  },
+);

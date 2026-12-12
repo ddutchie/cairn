@@ -232,7 +232,7 @@ export function drawHud(f: HudFrame): void {
       accent: ev.accent,
       fg: "#fff2a0",
       keyBadge: kbE,
-      pulse: ((s.t >> 4) & 1) === 1,
+      pulse: !s.calm && ((s.t >> 4) & 1) === 1,
       depth: 3,
     });
   } else if (nomad) {
@@ -255,7 +255,7 @@ export function drawHud(f: HudFrame): void {
     });
   } else if (s.canBuildWindbreak) {
     f.bevelButton(s.feedButtonRect(), `BUILD WINDBREAK (${WINDBREAK_COST}W)`, {
-      shape: "chamfer", bg: "#2b4560", accent: "#c9e6ff", fg: "#fff2a0", keyBadge: kbE, pulse: ((s.t >> 4) & 1) === 1, depth: 3,
+      shape: "chamfer", bg: "#2b4560", accent: "#c9e6ff", fg: "#fff2a0", keyBadge: kbE, pulse: !s.calm && ((s.t >> 4) & 1) === 1, depth: 3,
     });
   } else if (s.canFeedFire) {
     const fb = s.feedButtonRect();
@@ -377,7 +377,7 @@ export function drawCompassStrip(f: HudFrame, cam: Cam3D, lx: number, rx: number
     : s.phase === "night" && s.hasOath("cold-hearth") ? "LOW · LOCKED"
     : !s.hero.wood ? "LOW · GET WOOD"
     : !s.canFeedFire ? "LOW · RETURN"
-    : s.nearbyEdgeEvent || s.nearbyRimNomad || s.nearbyNpc || s.canBuildWindbreak ? "LOW FUEL"
+    : s.canEnterCave || s.nearbyEdgeEvent || s.nearbyRimNomad || s.nearbyNpc || s.canBuildWindbreak ? "LOW FUEL"
     : "LOW · FEED FIRE";
   const markers = [
     {
