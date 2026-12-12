@@ -23,6 +23,9 @@ export const syncApi = {
     s3Status: () => invokeContract("sync:s3Status"),
     s3Save: (req: S3SaveRequest) => invokeContract("sync:s3Save", req),
     s3Forget: () => invokeContract("sync:s3Forget"),
+    // Per-project sync: which projects this computer keeps.
+    projectScope: () => invokeContract("sync:projectScope"),
+    setProjectScope: (projects: string[] | null) => invokeContract("sync:setProjectScope", { projects }),
     // Any sync service (Dropbox, S3): use it for the open workspace, list and join its workspaces.
     connectService: (service: SyncServiceName) => invokeContract("sync:connectService", { service }),
     listServiceWorkspaces: (service: SyncServiceName) => invokeContract("sync:listServiceWorkspaces", { service }),

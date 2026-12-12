@@ -32,6 +32,10 @@ export const syncClient = {
   s3Save: (req: S3SaveRequest) => sync((s) => s.s3Save(req)),
   /** Forget this computer's bucket and keys (nothing in the bucket is touched). */
   s3Forget: () => sync((s) => s.s3Forget()),
+  /** Which projects this computer syncs, and every project there is to choose from. */
+  projectScope: () => sync((s) => s.projectScope()),
+  /** Sync only these projects here (null: the whole workspace). Others are removed from this computer only. */
+  setProjectScope: (projects: string[] | null) => sync((s) => s.setProjectScope(projects)),
   /** Sync the open workspace through a service (replaces a connected folder). */
   connectService: (service: SyncServiceName) => sync((s) => s.connectService(service)),
   /** Workspaces other devices publish through a service. */
