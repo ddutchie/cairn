@@ -52,7 +52,7 @@ export function drawNpcs(f: NpcsFrame): void {
     // Camp banner in the wanderer's colours (slice 20), snapping in the wind.
     const bx = n.fireX - 20, by = n.fireY + 10; // back-left of the fire, clear of the name label
     if (!s.calm) {
-      const sw = treeWind(s.weather) * 1.4 * (0.7 + 0.3 * Math.sin(s.t * 0.27 + n.fireX * 0.07));
+      const sw = treeWind(s.weather, s.gustWarn) * 1.4 * (0.7 + 0.3 * Math.sin(s.t * 0.27 + n.fireX * 0.07));
       fb.swayX = sw;
       fb.swayY = sw * 0.5 * Math.sin(s.t * 0.19 + n.fireY * 0.05);
     }
@@ -84,7 +84,7 @@ export function drawRimNomad(f: NpcsFrame): void {
     drawMovingRig(nm, fb, cam, rigKit, pose, nm.x, nm.y, nm.z, -nm.yaw + Math.PI, 1.12);
     const bx = nm.fireX - 20, by = nm.fireY + 10;
     if (!s.calm) {
-      const sw = treeWind(s.weather) * 1.4 * (0.7 + 0.3 * Math.sin(s.t * 0.27 + nm.fireX * 0.07));
+      const sw = treeWind(s.weather, s.gustWarn) * 1.4 * (0.7 + 0.3 * Math.sin(s.t * 0.27 + nm.fireX * 0.07));
       fb.swayX = sw;
       fb.swayY = sw * 0.5 * Math.sin(s.t * 0.19 + nm.fireY * 0.05);
     }

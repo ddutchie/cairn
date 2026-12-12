@@ -36,9 +36,8 @@ import { GroundFog, WakeField, type WakeClearing } from "../pixel/wake";
 import { type AsmPiece } from "../pixel/assemble";
 import { LowPoly } from "../pixel/lowpoly";
 import { decorRadius } from "./decor";
-import { auroraTonight, isRainy, isSnowy, SNOW_LINE } from "./weather";
+import { gustBuild, auroraTonight, isRainy, isSnowy, SNOW_LINE } from "./weather";
 import { Wildlife, type WildlifeEnv } from "./wildlife";
-import { GUST_WARN } from "./tuning";
 import { Debris, type RigKit } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
 import { WeatherFx, WorldFireflies, type WeatherLight, type WeatherType } from "../pixel/weather";
@@ -1304,7 +1303,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const type: WeatherType = !fxOn ? "none" : hell && !isSnowy(s.weather) && !isRainy(s.weather) ? "ash" : pick.type;
     const screenType: WeatherType = type === "firefly" ? "none" : type;
     const blizzardLike = s.weather === "blizzard" || (s.weather === "storm" && heroHeight > SNOW_LINE);
-    const wind = blizzardLike ? (s.gustWarn > 0 ? -1.4 - 0.5 * (1 - s.gustWarn / GUST_WARN) : -1.3) : s.weather === "storm" ? (s.gustWarn > 0 ? -1.1 - 0.5 * (1 - s.gustWarn / GUST_WARN) : -1.1) : s.weather === "squall" ? -0.9 : s.weather === "breeze" ? -0.5 : s.weather === "snow" ? -0.35 : -0.15;
+    const gust = gustBuild(s.gustWarn);
+    const wind = blizzardLike ? (s.gustWarn > 0 ? -1.4 - 0.5 * gust : -1.3)
+      : s.weather === "storm" ? -1.1 - 0.5 * gust : s.weather === "squall" ? -0.9
+      : s.weather === "breeze" ? -0.5 : s.weather === "snow" ? -0.35 : -0.15;
     for (let i = 0; i < steps; i++) {
       this.weather.step(screenType, screenType === "none" ? 0 : type === "ash" && s.cutaway?.kind === "village" ? 0.9 : hell && type === "ash" ? 0.8 : pick.intensity, wind, this.fb.w, this.fb.h, this.W * this.H);
       this.fireflies.step(type === "firefly", cx, cy, 195, 1);
@@ -1371,7 +1373,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       flowers: s.rocks.filter((r) => r.kind === "flower" && close(r.x, r.y)),
       fires,
       threats: s.enemies.filter((e) => e.hp > 0 && close(e.x, e.y)),
-      wind: treeWind(s.weather),
+      wind: treeWind(s.weather, s.gustWarn),
       trees: this.leafyTrees(hx, hy),
       ruins: s.villageStage === "remnants" && s.village ? s.village.cottages : [],
     };

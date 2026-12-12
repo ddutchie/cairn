@@ -4,7 +4,16 @@ import type { LittleFireSave } from "./save";
 import { LittleFireSim } from "./sim";
 import { StormSystem, type StormCtx } from "./systems/storm";
 import { GUST_GAP_MIN, GUST_GAP_SPREAD, GUST_WARN, SQUALL_BURN, STORM_BURN, WINDBREAK_COST, WINDBREAK_HP } from "./tuning";
-import { weatherBurn, weatherForDay } from "./weather";
+import { treeWind, weatherBurn, weatherForDay } from "./weather";
+
+it("builds foliage sway with the gust warning and returns to the prevailing wind", () => {
+  const base = treeWind("storm");
+  expect(treeWind("storm", GUST_WARN)).toBe(base);
+  const mid = treeWind("storm", GUST_WARN / 2);
+  expect(mid).toBeLessThan(base);
+  expect(treeWind("storm", 1)).toBeLessThan(mid);
+  expect(treeWind("storm", 0)).toBe(base);
+});
 
 const SIZE = { width: 233, height: 320 };
 

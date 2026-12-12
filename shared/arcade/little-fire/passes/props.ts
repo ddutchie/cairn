@@ -94,7 +94,7 @@ export function drawRocks(f: PropsFrame): void {
     } else if (r.kind === "flower") {
       mesh = forest.flowers[r.variant % forest.flowers.length];
       if (!s.calm) {
-        const w = treeWind(s.weather) * 0.45 * (0.6 + 0.4 * Math.sin(s.t * 0.08 + r.x * 0.04));
+        const w = treeWind(s.weather, s.gustWarn) * 0.45 * (0.6 + 0.4 * Math.sin(s.t * 0.08 + r.x * 0.04));
         fb.swayX = w;
         fb.swayY = w * 0.35;
       }
@@ -155,7 +155,7 @@ export function drawScatter(f: PropsFrame): void {
       }
     }
   }
-  const wind = s.calm ? 0 : treeWind(s.weather);
+  const wind = s.calm ? 0 : treeWind(s.weather, s.gustWarn);
   const bakedGrass = f.ground().grass;
   for (let si = 0; si < f.scatterCache.length; si++) {
     const sc = f.scatterCache[si];
@@ -253,7 +253,7 @@ export function drawGrass(f: PropsFrame): void {
   const s = f.sim;
   const fb = f.fb;
   const { cx, cy } = f;
-  const wind = s.calm ? 0 : treeWind(s.weather);
+  const wind = s.calm ? 0 : treeWind(s.weather, s.gustWarn);
   const bakedGrass = f.ground().grass;
   if (fb.gpuOnly) {
     const grassCell = GRASS_CELL;
@@ -393,7 +393,7 @@ function drawDecorList(f: PropsFrame, list: readonly DecorProp[], decorR: number
   const s = f.sim;
   const fb = f.fb;
   const { cx, cy, cx: focusX, cy: focusY, cz: focusZ } = f;
-  const wind = s.calm ? 0 : treeWind(s.weather);
+  const wind = s.calm ? 0 : treeWind(s.weather, s.gustWarn);
   for (const index of nearbyScenery(list, cx, cy, decorR)) {
     const d = list[index];
     if (Math.abs(d.x - cx) > decorR || Math.abs(d.y - cy) > decorR) continue;
@@ -427,7 +427,7 @@ export function drawTrees(f: PropsFrame): void {
   const fb = f.fb;
   const { cx, cy, propR2, cx: focusX, cy: focusY, cz: focusZ } = f;
   const forest = getForestMeshes();
-  const wind = s.calm ? 0 : treeWind(s.weather);
+  const wind = s.calm ? 0 : treeWind(s.weather, s.gustWarn);
   for (const index of nearbyScenery(s.trees, cx, cy, Math.sqrt(propR2))) {
     const tr = s.trees[index];
     if ((tr.x - cx) ** 2 + (tr.y - cy) ** 2 > propR2) continue;
