@@ -183,6 +183,16 @@ const LITTLE_FIRE_CUES = {
   "penguin-flap": [0, 0.05, 0.1].map((at) => shape("noise", 900, 0.035, 0.12, at, undefined, { filter: "band", q: 1.5, a: 0.003 })),
   "penguin-splash": [tone("noise", 2600, 0.2, 0.24, 0, 600), shape("sine", 340, 0.12, 0.12, 0.05, 820, { a: 0.005 })],
   // Distant one-offs (little-fire/soundscape.ts): quiet, and placed in the world.
+  "amb-leaves": [
+    shape("noise", 1250, 0.68, 0.29, 0, 2500, { filter: "band", q: 1.3, a: 0.15 }),
+    shape("noise", 3100, 0.46, 0.18, 0.31, 1650, { filter: "band", q: 2, a: 0.08 }),
+    shape("noise", 2200, 0.29, 0.13, 0.74, 1300, { filter: "band", q: 1.2, a: 0.06 }),
+  ],
+  "amb-cave-drip": [
+    shape("noise", 2400, 0.045, 0.22, 0, 850, { filter: "band", q: 2, a: 0.002 }),
+    shape("sine", 610, 0.11, 0.18, 0.006, 1050, { a: 0.003 }),
+    shape("sine", 820, 0.08, 0.09, 0.37, 1350, { a: 0.002 }),
+  ],
   "amb-bird-chirp": [shape("sine", 3200, 0.06, 0.12, 0, 4300, { a: 0.008 }), shape("sine", 3450, 0.05, 0.1, 0.09, 4600, { a: 0.006 })],
   "amb-bird-trill": [shape("sine", 2850, 0.34, 0.1, 0, 2950, { a: 0.02, hold: 0.2, vib: 0.07, vibHz: 27 }), shape("sine", 3650, 0.12, 0.09, 0.38, 3200, { a: 0.01 })],
   "amb-woodpecker": [0, 0.055, 0.105, 0.15, 0.19, 0.23].map((at, i) => shape("noise", 1900, 0.028, 0.22 - i * 0.02, at, undefined, { filter: "band", q: 4, a: 0.001 })),

@@ -13,7 +13,7 @@ import { CAVE_TILE, caveTileKey, CRYPT_FROM } from "../cave";
 import { nearbyCaveScenery } from "../cave-scenery";
 import { FOES } from "../foes";
 import type { Enemy } from "../sim";
-import { nextAmbientCall } from "../soundscape";
+import { nextAmbientCall, type AmbientCall } from "../soundscape";
 import { isGusty, isRainy, isSnowy, SNOW_LINE } from "../weather";
 import { actForDay } from "../acts";
 import type { SimCtx } from "./ctx";
@@ -59,6 +59,7 @@ export class SoundSystem {
   readonly debugLog: { event: string; x: number; y: number; gain: number; muffle: number; blocked: boolean; at: number }[] = [];
 
   private nextAmbientCallAt = 240;
+  private previousCall?: AmbientCall;
 
   nextEnemyCall = 0;
 
@@ -388,7 +389,8 @@ export class SoundSystem {
       phase: this.ctx.phase,
       weather: this.ctx.weather,
       wooded: zone === "woods" || zone === "hollow",
-    }, this.ctx.soundRand);
+    }, this.ctx.soundRand, this.previousCall);
+    this.previousCall = pick.call;
     this.nextAmbientCallAt = this.ctx.animT + pick.wait;
     if (!pick.call) return;
     const at = {

@@ -17,8 +17,17 @@ describe("Little Fire soundscape", () => {
     // No birds in a squall, but thunder.
     expect(names(open({ weather: "squall" }))).not.toContain("amb-bird-chirp");
     expect(names(open({ weather: "squall" }))).toContain("amb-thunder");
-    expect(names(open({ space: "cave" }))).toEqual(["amb-cave-pebbles", "amb-cave-groan", "amb-cave-moan"]);
+    expect(names(open({ space: "cave" }))).toEqual(["amb-cave-pebbles", "amb-cave-drip", "amb-cave-groan", "amb-cave-moan"]);
     expect(names(open({ space: "crypt" }))).toContain("amb-crypt-settle");
+  });
+
+  it("varies calls without introducing leaves in snow or underground", () => {
+    const woods = open({ wooded: true });
+    expect(names(woods)).toContain("amb-leaves");
+    expect(names({ ...woods, weather: "snow" })).not.toContain("amb-leaves");
+    expect(names({ ...woods, space: "cave" })).not.toContain("amb-leaves");
+    expect(nextAmbientCall(woods, () => 0, "amb-bird-chirp").call).toBe("amb-bird-trill");
+    expect(nextAmbientCall(open({ weather: "blizzard" }), () => 0, "amb-wind-gust").call).toBe("amb-wind-gust");
   });
 
   it("only picks calls that have a sound, spaced 3–11 seconds apart and placed in hearing range", () => {
