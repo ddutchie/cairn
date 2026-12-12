@@ -1495,15 +1495,19 @@ function runestoneVoxel(x: number, y: number, z: number): { color: string; carve
   const maxY = z >= 18 ? 4 : adx >= halfW - 0.8 ? 4 : 5;
   if (y < minY || y > maxY) return null;
 
-  // Leave a granite channel around the carved double diamond so the lit
-  // version still reads as a glyph when viewed from across the clearing.
-  if (y === 1 || y === 5) {
-    const ring = adx + Math.abs(z - 12) === 3 || adx + Math.abs(z - 6) === 3;
-    const stem = dx === 0 && z >= 5 && z <= 13;
-    if (ring || stem) return stem ? cut("#b05a32", 0) : cut("#843522", 2);
-    if (y === 1 && ((adx === 4 && z >= 4 && z <= 9) || (z === 16 && adx === 1))) {
-      return cut("#64261d", 1);
+  // Carved crimson-ochre Nordic knotwork & runes on the front face (y = 1) and subtle rear echo (y = 5)
+  const carvedFace = y === 1 || (y === 5 && z >= 6 && z <= 14);
+  if (carvedFace) {
+    const borderBand = z >= 2 && z <= 17 && (Math.abs(adx - (halfW - 1.1)) < 0.7 || z === 3 || (z >= 15 && z <= 16 && adx <= 2));
+    // Interlaced serpent / figure-8 rings down the heart of the stone
+    const r1 = Math.hypot(dx, (z - 12.2) * 0.95);
+    const r2 = Math.hypot(dx, (z - 7.4) * 0.95);
+    const serpentLoop = (r1 >= 1.9 && r1 <= 3.1) || (r2 >= 1.9 && r2 <= 3.1);
+    const runeTicks = adx <= 1 && ((z >= 5 && z <= 14 && (z + adx) % 2 === 0) || (z === 4 && adx === 1));
+    if (y === 1 && (borderBand || serpentLoop || runeTicks)) {
+      return z >= 8 && z <= 13 && (serpentLoop || runeTicks) ? cut("#994330", 0) : (x + z) % 3 === 0 ? cut("#522119", 1) : cut("#7a3122", 2);
     }
+    if (y === 5 && serpentLoop && adx <= 2) return cut("#6b3126", 1);
   }
 
   // Weathered Nordic granite + subtle damp foot & moss flecks
