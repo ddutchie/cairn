@@ -6,9 +6,15 @@ import { fileURLToPath } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
 
 const [, , directory = "tmp/little-fire-sheets", ...selection] = process.argv;
+const lighting = selection.includes("--lighting");
 const root = fileURLToPath(new URL("../shared/arcade/", import.meta.url));
 const bundle = buildSync({
   stdin: { resolveDir: root, contents: `
+    ${lighting ? `
+      export { LittleFireRenderer } from "./little-fire/render";
+      export { LittleFireSim } from "./little-fire/sim";
+      export { CYCLE_FRAMES } from "./little-fire/tuning";
+    ` : ""}
     export { foeModel, HERO_SPECS, heroModel, npcModel } from "./little-fire/models";
     export { getForestMeshes, buildLogMesh, buildFirePitMesh, buildTentMesh, buildBridgeMesh } from "./little-fire/models";
     export { Framebuffer3D, makeCam3D } from "./pixel/raster3d";
@@ -104,6 +110,10 @@ function sheet(name, entries, props = false, previews = null) {
       }
     }
   });
+  writeSheet(name, width, height, pixels);
+}
+
+function writeSheet(name, width, height, pixels) {
   const file = resolve(directory, name + ".png");
   writeFileSync(file, Buffer.concat([
     Buffer.from("89504e470d0a1a0a", "hex"),
@@ -111,6 +121,50 @@ function sheet(name, entries, props = false, previews = null) {
     chunk("IDAT", deflateSync(pixels)), chunk("IEND", Buffer.alloc(0)),
   ]));
   console.log(file);
+}
+
+// Capture the software 3D pass before the interface is composited.
+if (lighting) {
+  mkdirSync(directory, { recursive: true });
+  const width = 288, height = 162;
+  const stride = width * 2 * 3 + 1;
+  const pixels = Buffer.alloc(stride * height * 2);
+  for (const [index, time] of [0.38, 0.625, 0.8, 0.38].entries()) {
+    const sim = new game.LittleFireSim({ width, height });
+    sim.startGame("melee");
+    sim.cycleTick = Math.round(game.CYCLE_FRAMES * time);
+    sim.phase = index === 2 ? "night" : index === 1 ? "dusk" : "day";
+    if (index === 3) {
+      sim.discoverCave();
+      Object.assign(sim.hero, sim.caveEntrance);
+      if (!sim.enterCave()) throw new Error("Cave fixture unavailable");
+    } else {
+      for (const [kind, x, y] of [["brute", -40, 4], ["imp", 64, 22], ["stalker", -84, 55]]) {
+        Object.assign(sim.spawnWaveEnemy(kind), { x, y, z: sim.surfaceZ(x, y), yaw: Math.atan2(-x, -y) });
+      }
+    }
+    let captured = false;
+    const surface = new Proxy({
+      drawRGBA(w, h, rgba) {
+        if (w !== width || h !== height) throw new Error("Unexpected framebuffer size " + w + "x" + h);
+        captured = true;
+        for (let y = 0; y < h; y++) {
+          let dst = 1 + (y + (index >> 1) * h) * stride + (index % 2) * w * 3;
+          for (let x = 0; x < w; x++) {
+            const src = (y * w + x) * 4;
+            for (let c = 0; c < 3; c++) pixels[dst++] = rgba[src + c];
+          }
+        }
+      },
+    }, { get: (obj, key) => obj[key] ?? (() => undefined) });
+    const renderer = new game.LittleFireRenderer({
+      createSurface: () => surface, makeImage: () => null, makeAtlas: model => ({ model }),
+    }, sim);
+    renderer.draw();
+    if (!captured) throw new Error("Missing software frame");
+  }
+  writeSheet("lighting", width * 2, height * 2, pixels);
+  process.exit(0);
 }
 
 const kinds = Object.keys(game.FOES);
