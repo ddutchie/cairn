@@ -1014,10 +1014,11 @@ globalThis.nativeGame = {
   stick(x, y) { if (!paused) sim.setStick?.(x, y); },
   setController(mode) { sim?.setControllerConnected?.(mode); },
   /** Render one SFX event to mono Float32 PCM at `RATE` Hz for native AVAudioEngine playback. */
-  renderSfx(event) {
+  renderSfx(key) {
+    const [event, variant] = key.split("#");
     const takes = soundTakes(event);
     if (!takes.length) return null;
-    return { rate: RATE, pcm: renderPcm(takes[0], MASTER_RENDER_GAIN, RATE) };
+    return { rate: RATE, pcm: renderPcm(takes[Number(variant)] ?? takes[0], MASTER_RENDER_GAIN, RATE) };
   },
   /** Render one looping ambience bed to mono Float32 PCM at `RATE` Hz for native AVAudioEngine playback,
    *  with its mix level (`LAYER_GAIN`) baked in, so the native player's volume is the game's 0–1 level. */

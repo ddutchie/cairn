@@ -8,7 +8,7 @@ import { type AcousticEcho, type AcousticProbe, type AcousticReflection, type Ac
 import type { AmbienceLevels } from "../../pixel/ambience";
 import { arcadeFx } from "../../pixel/fx-settings";
 import { clamp } from "../../pixel/kinds";
-import type { LittleFireCue } from "../../pixel/sound";
+import { TAKES, type LittleFireCue } from "../../pixel/sound";
 import { CAVE_TILE, caveTileKey, CRYPT_FROM } from "../cave";
 import { nearbyCaveScenery } from "../cave-scenery";
 import { FOES } from "../foes";
@@ -62,6 +62,7 @@ export class SoundSystem {
   private previousCall?: AmbientCall;
 
   nextEnemyCall = 0;
+  private readonly voiceTakes = new Map<string, number>();
   private lastCaller?: Enemy["kind"];
 
   soundAt(event: LittleFireCue["event"], source: { x: number; y: number; z?: number }): void {
@@ -81,7 +82,12 @@ export class SoundSystem {
     const dx = clamp((x - this.ctx.hero.x) / 240, -1, 1);
     const dy = clamp((y - this.ctx.hero.y) / 240, -1, 1);
     const dz = source.z !== undefined ? clamp((source.z - this.ctx.hero.z) / 120, -1, 1) : 0;
-    this.soundCues.push({ event, x, y, gain, pan: this.soundPan(x, y), muffle, dx, dy, dz });
+    const cue: LittleFireCue = { event, x, y, gain, pan: this.soundPan(x, y), muffle, dx, dy, dz };
+    if (event.startsWith("foe-ambient-")) {
+      cue.take = this.voiceTakes.get(event) ?? 0;
+      this.voiceTakes.set(event, (cue.take + 1) % TAKES);
+    }
+    this.soundCues.push(cue);
     if (arcadeFx().debugSounds) {
       this.debugLog.push({ event, x, y, gain, muffle, blocked, at: Date.now() });
       if (this.debugLog.length > 40) this.debugLog.shift();
@@ -201,7 +207,16 @@ export class SoundSystem {
   }
 
   get ambience(): AmbienceLevels {
-    return { ...this.ambienceBeds, space: this.acousticSpace };
+    const levels = this.ambienceBeds;
+    // Let location and attack information through dense weather, then ease back
+    // into the full bed. Leave directional sources and tension alone.
+    if (this.ctx.state === "play" && !this.ctx.cave) {
+      const scale = 1 - Math.min(0.32, this.danger * 0.08);
+      for (const layer of ["wind", "rain", "blizzard", "snow", "night"] as const) {
+        if (levels[layer]) levels[layer] *= scale;
+      }
+    }
+    return { ...levels, space: this.acousticSpace };
   }
 
   /** Adaptive Nordic music targets for the hero's current situation. */
@@ -354,7 +369,8 @@ export class SoundSystem {
       if (distance >= 175) continue;
       const def = FOES[foe.kind];
       // Give the whole pack a beat of silence during a warning or strike.
-      if (foe.windup || foe.struck || foe.caveAttack || def.telling?.(foe.brain as never)) return;
+      if (foe.windup || foe.struck || foe.aim || foe.caveAttack || def.telling?.(foe.brain as never)
+        || (foe.isBoss && def.unstoppable?.(foe, foe.brain as never))) return;
       if (foe.hitFlash || def.busy?.(foe.brain as never)) continue;
       // Prefer a different voice within 45 units of the nearest candidate.
       const score = distance + (previous === foe.kind ? 45 : 0);

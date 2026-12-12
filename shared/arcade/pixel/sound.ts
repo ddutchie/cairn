@@ -245,7 +245,7 @@ const LITTLE_FIRE_CUES = {
   "amb-leaves": [
     shape("noise", 1250, 0.68, 0.29, 0, 2500, { filter: "band", q: 1.3, a: 0.15 }),
     shape("noise", 3100, 0.46, 0.18, 0.31, 1650, { filter: "band", q: 2, a: 0.08 }),
-    shape("noise", 2200, 0.29, 0.13, 0.74, 1300, { filter: "band", q: 1.2, a: 0.06 }),
+    shape("noise", 2200, 0.26, 0.13, 0.74, 1300, { filter: "band", q: 1.2, a: 0.06 }),
   ],
   "amb-cave-drip": [
     shape("noise", 2400, 0.045, 0.22, 0, 850, { filter: "band", q: 2, a: 0.002 }),
@@ -297,6 +297,8 @@ const LITTLE_FIRE_CUES = {
 };
 
 export interface LittleFireCue {
+  /** Native buffer variant for repeated creature calls. */
+  take?: number;
   event: keyof typeof LITTLE_FIRE_CUES | VoiceCue;
   x: number;
   y: number;

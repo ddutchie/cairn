@@ -115,3 +115,21 @@ describe("enemy voices", () => {
     expect(audio.nextEnemyCall - ctx.animT).toBeGreaterThanOrEqual(210);
   });
 });
+
+it("cycles native idle takes per voice and makes room for threats in a blizzard", () => {
+  const sim = new LittleFireSim({ width: 480, height: 270 });
+  sim.startGame("range");
+  sim.weather = "blizzard";
+  sim.enemies = [];
+  const calmWeather = sim.ambience.blizzard!;
+  const titan = sim.spawnBoss();
+  Object.assign(titan, { x: sim.hero.x + 40, y: sim.hero.y });
+  expect(sim.ambience.blizzard!).toBeLessThan(calmWeather);
+  const audio = sim["soundSystem"];
+  audio.soundCues.length = 0;
+  for (let i = 0; i < 4; i++) audio.soundAt(FOES.titan.ambientCall, titan);
+  expect(audio.soundCues.map(c => c.take)).toEqual([0, 1, 2, 0]);
+  Object.assign(titan.brain!, { chargeTimer: 10 });
+  audio.stepEnemyCall();
+  expect(audio.soundCues).toHaveLength(4);
+});
