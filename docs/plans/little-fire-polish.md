@@ -11,3 +11,10 @@ Inspect tent, bridge feet, fire stones and runestone bases on sloped terrain. Ch
 
 ## 4. Hardware acceptance
 On Living Room Apple TV 4K, compare the same save and graphics preset against main. Orbit camp, trade, feed twice, defend a wave and enter a cave. Check controller prompts and resume. Record frame time and worst hitches during a wave. Keep changes only if silhouettes read at seating distance and performance holds against baseline.
+
+## 5. Enemy voices and movement
+Give each of the eleven enemies a distinct sound between attacks. Keep the stalker's growl, the brute's low grunt and the bat's chirp as reference points. Use material sounds for the skeleton, crawler and thief. Keep idle calls quieter than attack warnings and let only one nearby creature call at a time.
+
+In Audio Studio, audition each voice next to its attack cue. On TV, listen from both sides of a mixed pack, approach a lone enemy, then retreat behind a wall. Check that a buried lurker and a collapsed skeleton stay silent and that a windup takes priority over a nearby idle call. Compare stereo and surround at the same volume.
+
+For movement, walk from grass onto a bridge, then cross a cave deck and splash through shallow water. Check step timing against foot contact and listen for identical hits. Review attack recovery and flinches with reduced motion both enabled and disabled.

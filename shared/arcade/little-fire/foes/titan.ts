@@ -53,7 +53,7 @@ export const titan = defineFoe<TitanBrain>({
   },
   rig: bipedRig(7, 4, 14, 4, undefined, { kneeZ: 2, elbowZ: 9 }),
   menace: 3,
-  ambientCall: "foe-ambient-heavy",
+  ambientCall: "foe-ambient-titan",
   killImpact: { hitstop: 6, shake: 4.0 },
 
   brain: () => ({

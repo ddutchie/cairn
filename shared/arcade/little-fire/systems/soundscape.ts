@@ -353,7 +353,7 @@ export class SoundSystem {
     }
     if (!nearest) return;
     this.nextEnemyCall = this.ctx.animT + 105 + (this.ctx.animT + nearest.id * 17) % 83;
-    this.soundAt(FOES[nearest.kind].ambientCall ?? "foe-ambient-growl", nearest);
+    this.soundAt(FOES[nearest.kind].ambientCall, nearest);
   }
 
   /** The last lightning strike (animT and where), for the renderer's flash. Its thunder follows later. */

@@ -34,6 +34,7 @@ export function castWard(shaman: Enemy, ctx: FoeCtx): void {
 
 export const shaman = defineFoe({
   kind: "shaman",
+  ambientCall: "foe-ambient-shaman",
   tuning: { hp: [30, 4], speed: 0.8, damage: 5, windup: 12, reach: 22, mass: 0.7, score: 90, deathCue: "foe-death-shaman" },
   look: {
     rigScale: 1.4, hitSquash: 0.2, deathStyle: { spread: 0.8, up: 1.7, life: 1.1 },

@@ -3,6 +3,7 @@
  * Imports the real shared TypeScript audio engines directly so any edit
  * rebuilds immediately on refresh.
  */
+import { FOES } from "@cairn/shared/arcade/little-fire/foes";
 import { SPACES, type AcousticSpace } from "@cairn/shared/arcade/pixel/acoustics";
 import {
   AMBIENCE_LAYERS,
@@ -592,6 +593,7 @@ function buildUI(): void {
 
   // Test SFX & ambient one-offs
   const sfxList = [
+    ...Object.values(FOES).map(foe => foe.ambientCall),
     "fire-bow", "fire-blade", "fire-magic", "chop", "feed",
     "foe-stalker-tell", "foe-titan-slam", "hero-hurt", "penguin-noot",
     "amb-ember-pop", "amb-river-ripple", "amb-leaves", "amb-cave-drip",

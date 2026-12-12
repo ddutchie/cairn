@@ -46,6 +46,7 @@ export function danceBeat(t: number): { beat: number; inBeat: number } {
 
 export const skeleton = defineFoe<SkeletonBrain>({
   kind: "skeleton",
+  ambientCall: "foe-ambient-skeleton",
   tuning: { hp: [20, 3], speed: 0.95, damage: 8, windup: DANCE_BEAT, reach: 26, mass: 0.6, score: 45, deathCue: "foe-death-small" },
   look: {
     rigScale: 1.35, hitSquash: 0.22, deathStyle: { spread: 1.5, up: 0.9, life: 0.9 },

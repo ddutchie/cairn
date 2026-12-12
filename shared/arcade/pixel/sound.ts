@@ -134,6 +134,37 @@ const LITTLE_FIRE_CUES = {
   "impact-stone": [tone("noise", 3400, 0.14, 0.38, 0, 440), tone("triangle", 260, 0.10, 0.18, 0, 100)],
   "impact-magic": [tone("noise", 3400, 0.25, 0.33, 0, 340), tone("triangle", 590, 0.24, 0.24, 0, 160)],
   "impact-wood": [tone("noise", 1100, 0.12, 0.34, 0, 380), tone("triangle", 150, 0.14, 0.26, 0, 82)],
+  // Short, low-level signatures between attacks. Keep rising warning sweeps distinct.
+  "foe-ambient-imp": [0, 0.115].map((at, i) =>
+    shape("triangle", 630 - i * 95, 0.095, 0.16, at, 370 - i * 55, { a: 0.008, vib: 0.04, vibHz: 28 })),
+  "foe-ambient-spitter": [
+    shape("noise", 580, 0.32, 0.3, 0, 290, { filter: "band", q: 4, a: 0.045 }),
+    shape("sine", 220, 0.18, 0.16, 0.055, 109, { vib: 0.18, vibHz: 19 }),
+  ],
+  "foe-ambient-crawler": [0, 0.048, 0.136, 0.22].map((at, i) =>
+    shape("noise", 1750 + (i % 2) * 690, 0.047, 0.27 - i * 0.03, at, 920, { filter: "band", q: 3, a: 0.002 })),
+  "foe-ambient-shaman": [
+    shape("sine", 201, 0.63, 0.14, 0, 182, { a: 0.12, hold: 0.14, vib: 0.016, vibHz: 5 }),
+    shape("triangle", 303, 0.46, 0.07, 0.085, 272, { a: 0.09 }),
+  ],
+  "foe-ambient-skeleton": [0, 0.085, 0.235].flatMap((at, i) => [
+    shape("noise", 1680, 0.045, 0.18, at, 810, { filter: "band", q: 2 }),
+    tone("sine", [805, 590, 720][i], 0.065, 0.13, at, 450),
+  ]),
+  "foe-ambient-thief": [
+    shape("noise", 1450, 0.29, 0.27, 0, 680, { filter: "band", q: 1.4, a: 0.045 }),
+    tone("triangle", 1060, 0.055, 0.075, 0.095, 870),
+    tone("triangle", 1470, 0.04, 0.06, 0.158, 1300),
+  ],
+  "foe-ambient-lurker": [
+    shape("noise", 2200, 0.5, 0.26, 0, 720, { filter: "band", q: 5, a: 0.13 }),
+    shape("noise", 930, 0.26, 0.18, 0.22, 460, { filter: "band", q: 3, a: 0.05 }),
+  ],
+  "foe-ambient-titan": [
+    shape("triangle", 82, 0.61, 0.21, 0, 65, { a: 0.11, vib: 0.025, vibHz: 8 }),
+    shape("noise", 230, 0.52, 0.36, 0.06, 135, { filter: "band", q: 2, a: 0.075 }),
+    shape("sine", 164, 0.42, 0.12, 0.12, 130, { a: 0.09 }),
+  ],
   "foe-ambient-growl": [tone("noise", 370, 0.27, 0.24, 0, 190), tone("triangle", 120, 0.22, 0.14, 0.04, 83)],
   "foe-ambient-bat": [tone("triangle", 1250, 0.075, 0.14, 0, 1950), tone("noise", 950, 0.13, 0.14, 0.04, 360)],
   "foe-ambient-heavy": [tone("triangle", 104, 0.22, 0.24, 0, 63), tone("noise", 265, 0.26, 0.24, 0.015, 105)],

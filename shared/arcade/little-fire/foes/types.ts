@@ -150,8 +150,8 @@ export interface FoeArchetype<B = undefined> {
   fireBite?: number;
   /** Weight in the sim's sense of nearby danger (default 1). */
   menace?: number;
-  /** Its ambient voice (default a growl). */
-  ambientCall?: FoeCue;
+  /** Its voice between attacks. */
+  ambientCall: Extract<FoeCue, `foe-ambient-${string}`>;
   /** Chance it drops wood; "always" draws nothing from the RNG (default 0.28). */
   woodChance?: number | "always";
   /** Frames of hit-stop and the screen shake its death causes (default 2 and none). */
