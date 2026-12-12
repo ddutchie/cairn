@@ -1,4 +1,6 @@
 import { expect, it } from "vitest";
+import { foeTint } from "./passes/foes";
+import { showcaseFoe } from "./foes/showcase";
 import { hearthLight, skyTarget } from "./biomes";
 
 it("reaches moonlit blue after the amber horizon fades", () => {
@@ -16,4 +18,17 @@ it("warms dying coals and suppresses the feed flare in calm mode", () => {
   expect(low.intensity).toBeLessThan(full.intensity);
   expect(hearthLight(85, 25, false).intensity).toBeGreaterThan(full.intensity);
   expect(hearthLight(85, 25, true)).toEqual(full);
+});
+
+it("keeps nearby foes readable without lifting distant or sleeping foes", () => {
+  const e = showcaseFoe("stalker");
+  const noon = foeTint(e, 1, 50, 0, false, 1, 0.6);
+  const night = foeTint(e, 1, 50, 1, false, 1, 0.6);
+  expect(night).toBeGreaterThan(noon);
+  expect(foeTint(e, 1, 210, 1, false, 1, 0.6)).toBe(noon);
+  const awake = foeTint(e, 1, 50, 1, true);
+  e.dormant = 80;
+  expect(foeTint(e, 1, 50, 1, true)).toBeLessThan(awake);
+  e.hitFlash = 5;
+  expect(foeTint(e, 1, 50, 1, true)).toBeGreaterThan(awake);
 });

@@ -26,12 +26,28 @@ export type FoesFrame = Pick<FrameCtx,
   | "aoAt" | "cam" | "cx" | "cy" | "debris" | "debrisTick" | "decals" | "fb" | "flashes" | "heightFn" | "liveFoes"
   | "propR2" | "rigs" | "sim" | "sunExposure">;
 
+/** Lift nearby silhouettes in shade. Keep the boost below hit flashes and
+ * fade it out before the scenery cull so distant enemies stay in the haze. */
+export function foeTint(e: Enemy, glow: number, distance: number, darkness: number, cave: boolean, floor = 1, ao = 1): number {
+  if (e.hitFlash > 0) return cave ? 2 : 2.2;
+  if (e.dormant) return 0.75;
+  const near = clamp((200 - distance) / 100, 0, 1);
+  const shade = darkness * near;
+  const base = cave ? 1.2 : 1.25 * floor * (ao + (1 - ao) * shade * 0.65);
+  const lift = cave ? 0.19 : 0.34;
+  const boost = glow * (!cave && e.champion ? 1.5 : 1);
+  // Allow existing luminous attack poses through at their authored strength.
+  const normal = base * boost;
+  return normal + Math.min(Math.max(0, (cave ? 1.8 : 2) - normal), lift * shade * Math.min(1, boost));
+}
+
 export function drawFoes(f: FoesFrame): void {
   const { cam } = f;
   const s = f.sim;
   const fb = f.fb;
   const { cx, cy, propR2 } = f;
   const seen = new Map<number, LiveFoe>();
+  const darkness = clamp((1 - s.daylight) / 0.84, 0, 1);
   if (!s.cozyMode) for (const e of s.enemies) {
     if (e.hp <= 0 || (e.x - cx) ** 2 + (e.y - cy) ** 2 > propR2) continue;
     const reveal = s.cutaway;
@@ -43,8 +59,7 @@ export function drawFoes(f: FoesFrame): void {
     // Part rig (slice 21): legs stride, arms swing, the body rocks back when hit.
     const fr = f.rigs.foeRig(e.kind, false, e.giant);
     const look = evaluateFoe(f, e, fr, { asleep: (e.dormant ?? 0) > 0 });
-    const boost = look.glow * (e.champion ? 1.5 : 1);
-    const tint = e.hitFlash > 0 ? 2.2 : 1.25 * fl * boost * f.aoAt(e.x, e.y); // flat floor; the rig darkens with distance
+    const tint = foeTint(e, look.glow, Math.hypot(e.x - s.hero.x, e.y - s.hero.y), darkness, false, fl, f.aoAt(e.x, e.y));
     const fyaw = -e.yaw + Math.PI;
     const xf = drawMovingRig(e, fb, cam, fr.kit, look.pose, e.x, e.y, e.z + bob, fyaw, tint, f.sunExposure(e.x, e.y, e.z + bob + 8), look.pitch, 0, look.squash);
     seen.set(e.id, { kind: e.kind, cave: false, giant: e.giant, x: e.x, y: e.y, z: e.z + bob, yaw: fyaw, xf });

@@ -27,7 +27,7 @@ import { getForestMeshes } from "../../models";
 import { MAX_RELICS, RELIC_BY_ID, relicColor, relicLine } from "../../relics";
 import { FOES } from "../../foes";
 import type { LittleFireSim } from "../../sim";
-import { evaluateFoe, shatterFoe } from "../foes";
+import { evaluateFoe, foeTint, shatterFoe } from "../foes";
 import type { FrameCtx } from "../frame";
 import { appendSkyBoltLights, drawSkyBolts, skyBoltFlash } from "../projectiles";
 import { drawHearingDebug, drawSlamRings } from "../fx";
@@ -792,7 +792,8 @@ export function drawCave(f: CaveFrame): void {
     const look = evaluateFoe(f, e, rig, { asleep });
     const yaw = -e.yaw + Math.PI;
     const drawZ = FOES[e.kind].climb ? Math.max(e.z, s.surfaceZ(e.x, e.y, e.z)) : e.z;
-    const xf = drawMovingRig(e, fb, cam, rig.kit, look.pose, e.x, e.y, drawZ, yaw, e.hitFlash ? 2 : asleep ? 0.75 : 1.2 * look.glow, 1, look.pitch, 0, look.squash);
+    const tint = foeTint(e, look.glow, Math.hypot(e.x - hero.x, e.y - hero.y), 1, true);
+    const xf = drawMovingRig(e, fb, cam, rig.kit, look.pose, e.x, e.y, drawZ, yaw, tint, 1, look.pitch, 0, look.squash);
     caveSeen.set(e.id, { kind: e.kind, cave: !!e.cave, x: e.x, y: e.y, z: drawZ, yaw, xf });
   }
   // Cavern kills shatter too, in the crystal breed's colours.
