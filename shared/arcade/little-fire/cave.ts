@@ -138,6 +138,12 @@ export interface CaveSideZone {
 
 /** Tile columns and rows stay well inside ±2048. */
 export const KEY_SPAN = 4096;
+// One tile is one column or one row in the packed key. Keep E/W/N/S
+// order for the first missing wall used to position cave clutter.
+const NEIGHBOR_KEYS = [1, -1, KEY_SPAN, -KEY_SPAN];
+function touchesTile(tiles: ReadonlySet<number>, key: number): boolean {
+  return tiles.has(key + 1) || tiles.has(key - 1) || tiles.has(key + KEY_SPAN) || tiles.has(key - KEY_SPAN);
+}
 export const KEY_BIAS = 2048;
 
 /** Numeric tile key: no string allocation on the per-frame collision and render paths. */
@@ -462,8 +468,9 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
       if (dirs.has("S") && Math.abs(x + 6) < 42 && y + 6 < -chamberDepth + 54) return false;
       if (dirs.has("E") && Math.abs(y + 6) < 42 && x + 6 > chamberWidth - 54) return false;
       if (dirs.has("W") && Math.abs(y + 6) < 42 && x + 6 < -chamberWidth + 54) return false;
-      for (let dy = -24; dy <= 24; dy += CAVE_TILE) {
-        for (let dx = -24; dx <= 24; dx += CAVE_TILE) if (!chamber.has(caveTileKey(x + dx, y + dy))) return false;
+      const center = caveTileKey(x, y);
+      for (let row = center - 2 * KEY_SPAN; row <= center + 2 * KEY_SPAN; row += KEY_SPAN) {
+        for (let key = row - 2; key <= row + 2; key++) if (!chamber.has(key)) return false;
       }
       return true;
     };
@@ -666,9 +673,9 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
         if (cell.ring) shaftRing.add(caveTileKey(px, py));
         continue;
       }
-      const inLake = room.lake.has(caveTileKey(tile.x, tile.y));
-      const shore = !inLake && [[0, 12], [12, 0], [0, -12], [-12, 0]]
-        .some(([dx, dy]) => room.lake.has(caveTileKey(tile.x + dx, tile.y + dy)));
+      const localKey = caveTileKey(tile.x, tile.y);
+      const inLake = room.lake.has(localKey);
+      const shore = !inLake && touchesTile(room.lake, localKey);
       const raised = room.relief.get(`${tile.x},${tile.y}`);
       const stairZ = room.hasWardPocket ? caveHeight(room, tile.x + CAVE_TILE / 2) : 0;
       floor.set(caveTileKey(px, py), {
@@ -1658,27 +1665,34 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
         }
       }
       // Verify BFS connectivity from start to end
-      const surfaces = (key: number) => {
-        const out: { node: number; cell: { z: number; x: number; y: number } }[] = [];
-        const ground = carved.get(key) ?? floor.get(key);
-        if (ground && (carved.has(key) || !inGap(ground.y))) out.push({ node: key, cell: ground });
-        const deck = planned.get(key);
-        if (deck) out.push({ node: -key - 1, cell: deck });
-        return out;
-      };
-      const startKey = caveTileKey(sx, startY), goal = caveTileKey(ex, endY);
-      const queue = surfaces(startKey);
-      const seen = new Set(queue.map(item => item.node));
-      for (let i = 0; i < queue.length; i++) {
-        const { node, cell } = queue[i];
-        if (node === goal) return { carved, decks: planned };
-        for (const [dx, dy] of [[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]]) {
-          for (const item of surfaces(caveTileKey(cell.x + dx, cell.y + dy))) {
-            if (seen.has(item.node) || Math.abs(item.cell.z - cell.z) > CAVE_STEP) continue;
-            seen.add(item.node);
-            queue.push(item);
+      // Queue each reachable surface once. Negative node IDs denote
+      // raised decks, so both levels can share the same tile key.
+      const queue: number[] = [];
+      const seen = new Set<number>();
+      const enqueue = (key: number, z?: number) => {
+        if (!seen.has(key)) {
+          const cut = carved.get(key);
+          const ground = cut ?? floor.get(key);
+          if (ground && (cut || !inGap(ground.y)) && (z === undefined || Math.abs(ground.z - z) <= CAVE_STEP)) {
+            seen.add(key);
+            queue.push(key);
           }
         }
+        const deck = planned.get(key);
+        const upper = -key - 1;
+        if (deck && !seen.has(upper) && (z === undefined || Math.abs(deck.z - z) <= CAVE_STEP)) {
+          seen.add(upper);
+          queue.push(upper);
+        }
+      };
+      const goal = caveTileKey(ex, endY);
+      enqueue(caveTileKey(sx, startY));
+      for (let i = 0; i < queue.length; i++) {
+        const node = queue[i];
+        if (node === goal) return { carved, decks: planned };
+        const key = node < 0 ? -node - 1 : node;
+        const cell = node < 0 ? planned.get(key)! : (carved.get(key) ?? floor.get(key)!);
+        for (const offset of NEIGHBOR_KEYS) enqueue(key + offset, cell.z);
       }
       return null;
     };
@@ -2109,8 +2123,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   const growth: { x: number; y: number; z: number; kind: CaveGrowth; variant: number; scale: number }[] = [...world.floor.values()].flatMap(cell => {
     const { x, y, z } = cell;
     const key = caveTileKey(x, y);
-    if (wetTiles.has(key) || plazaTiles.has(key) || ![[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]]
-      .some(([dx, dy]) => wetTiles.has(caveTileKey(x + dx, y + dy)))) return [];
+    if (wetTiles.has(key) || plazaTiles.has(key) || !touchesTile(wetTiles, key)) return [];
     if (crossingTiles.has(key)) return [];
     const patch = hash2(Math.floor(x / 36), Math.floor(y / 36), seed ^ 0x6d6f7373);
     const detail = hash2(x, y, seed ^ 0x72656564);
@@ -2184,9 +2197,17 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     if (wetTiles.has(key) || plazaTiles.has(key) || tunnelTiles.has(key) || overpassTiles.has(key) || decks.has(key) ||
       mainPassage.has(key) || blocked.has(key) || potTiles.has(key) || trapTiles.has(key) || crossingTiles.has(key)) continue;
     if (y > world.halfLength - 72) continue;
-    const sides = [[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]].map(([dx, dy]) => world.floor.get(caveTileKey(x + dx, y + dy)));
-    const wall = sides.findIndex(s => !s);
-    if (sides.some(s => s && Math.abs(s.z - z) > 4)) continue;
+    let wall = -1, steep = false;
+    for (let i = 0; i < NEIGHBOR_KEYS.length; i++) {
+      const neighbor = world.floor.get(key + NEIGHBOR_KEYS[i]);
+      if (!neighbor) {
+        if (wall < 0) wall = i;
+      } else if (Math.abs(neighbor.z - z) > 4) {
+        steep = true;
+        break;
+      }
+    }
+    if (steep) continue;
     const r = hash2(x, y, seed ^ 0x636c7574);
     const patch = hash2(Math.floor(x / 48), Math.floor(y / 48), seed ^ 0x72756262);
     if (wall < 0) {
