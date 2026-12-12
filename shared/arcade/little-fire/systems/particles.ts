@@ -5,9 +5,11 @@
  * throws new sparks.
  */
 import { PARTICLE_CAP } from "../tuning";
+import { treeWind } from "../weather";
 import type { SimCtx } from "./ctx";
 
 export type ParticleCtx = Pick<SimCtx,
+  | "weather" | "gustWarn" | "windbreak" | "calm"
   | "heroClass" | "particles" | "pops" | "rand" | "scorches" | "shockwaves">;
 
 export class ParticleSystem {
@@ -48,8 +50,14 @@ export class ParticleSystem {
   }
 
   stepParticles(): void {
+    const wind = this.ctx.calm ? 0 : treeWind(this.ctx.weather, this.ctx.gustWarn);
     for (let i = this.ctx.particles.length - 1; i >= 0; i--) {
       const p = this.ctx.particles[i];
+      if (p.hearth && wind) {
+        // The stakes shelter low sparks. Smoke catches the breeze above them.
+        const exposure = this.ctx.windbreak ? Math.min(1, 0.2 + Math.max(0, p.z - 12) / 14) : 1;
+        p.vx += wind * exposure * (p.kind === "smoke" ? 0.014 : 0.009);
+      }
       p.x += p.vx;
       p.y += p.vy;
       p.z += p.vz;

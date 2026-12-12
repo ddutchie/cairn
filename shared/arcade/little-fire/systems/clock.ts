@@ -135,7 +135,7 @@ export class ClockSystem {
           color: this.ctx.rand() < 0.45 ? "#fff2a0" : this.ctx.rand() < 0.8 ? "#ff9e44" : "#ff5232",
           life: 22,
           maxLife: 22,
-          kind: "ember",
+          kind: "ember", hearth: true,
         });
       }
 
@@ -153,7 +153,7 @@ export class ClockSystem {
           color: steamy ? "#c8d8ea" : "#5a5a62",
           life: 60,
           maxLife: 60,
-          kind: "smoke",
+          kind: "smoke", hearth: true,
         });
       }
 

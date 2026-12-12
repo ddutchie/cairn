@@ -31,6 +31,7 @@ export interface SimCtx {
   readonly npcs: LittleFireSim["npcs"];
   rimNomad: LittleFireSim["rimNomad"];
   phase: LittleFireSim["phase"];
+  readonly gustWarn: number;
   weather: LittleFireSim["weather"];
   snowCover: LittleFireSim["snowCover"];
   readonly calm: LittleFireSim["calm"];

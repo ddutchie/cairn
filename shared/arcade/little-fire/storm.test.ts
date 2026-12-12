@@ -17,6 +17,27 @@ it("builds foliage sway with the gust warning and returns to the prevailing wind
 
 const SIZE = { width: 233, height: 320 };
 
+it("shelters low hearth sparks and leaves combat sparks alone", () => {
+  const sim = new LittleFireSim(SIZE);
+  sim.startGame("melee");
+  sim.weather = "storm";
+  Object.assign(sim.hero, { x: 6, y: 0, wood: 5 });
+  const drift = (hearth: boolean) => {
+    const spark = { x: 0, y: 0, z: 5, vx: 0, vy: 0, vz: 1, life: 22, maxLife: 22,
+      kind: "ember" as const, hearth, color: "#fff2a0", size: 2 };
+    sim.particles.push(spark);
+    sim.step();
+    return spark.vx;
+  };
+  const open = drift(true);
+  expect(open).toBeLessThan(0);
+  expect(drift(false)).toBe(0);
+  expect(sim.buildWindbreak()).toBe(true);
+  expect(drift(true)).toBeCloseTo(open * 0.2);
+  sim.calm = true;
+  expect(drift(true)).toBe(0);
+});
+
 /** A storm night by a lit fire, with the hero standing at it. */
 function stormCtx(more: Partial<StormCtx> = {}) {
   const ctx = {

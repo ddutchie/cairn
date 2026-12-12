@@ -451,6 +451,8 @@ export interface Particle3D {
   maxLife: number;
   /** Render behavior; unset behaves like "box" (a tumbling 3D cube). */
   kind?: ParticleKind;
+  /** Only particles rising from the hearth catch the camp wind. */
+  hearth?: boolean;
 }
 
 
@@ -1717,6 +1719,7 @@ export class LittleFireSim implements RendererPort {
     set rimNomad(v) { sim.rimNomad = v; },
     get phase() { return sim.phase; },
     set phase(v) { sim.phase = v; },
+    get gustWarn() { return sim.gustWarn; },
     get weather() { return sim.weather; },
     set weather(v) { sim.weather = v; },
     get snowCover() { return sim.snowCover; },

@@ -131,7 +131,7 @@ export class FireSystem {
         color: i % 2 ? "#ffb347" : "#fff2a0",
         life: 32,
         maxLife: 32,
-        kind: "ember",
+        kind: "ember", hearth: true,
       });
     }
     return true;
