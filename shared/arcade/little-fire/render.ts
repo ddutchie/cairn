@@ -1390,7 +1390,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** The exact settings the CPU post stage uses; the GPU path mirrors them. */
   private postSettings(): { bloom: number; vignette: number; grain: number; seed: number } {
     const s = this.sim;
-    const dark = 1 - s.daylight;
+    const dark = s.cave ? 0.62 : 1 - s.daylight;
     const fx = arcadeFx();
     return { bloom: fx.bloom ? 0.38 + 0.34 * dark : 0, vignette: vignetteFor(s.calm ? 0.9 : 1.1), grain: s.calm || !fx.grain ? 0 : 180, seed: s.t >> 1 };
   }
@@ -1443,6 +1443,18 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** Per-tri grade + valley mist for this frame (before clearSky, which grades the sky too). */
   private configurePost(hr: number, hg: number, hb: number): void {
     const s = this.sim, fb = this.fb;
+    if (s.cave) {
+      // The chamber supplies its own mist and lights. Keep the surface weather
+      // and time of entry out of the lantern bloom and shadow colours.
+      fb.glowFloor = 330;
+      fb.giGain = 2.45;
+      fb.bloomWide = 0.48;
+      this.post.setGrade(fb, {
+        lift: [0.009, 0.019, 0.035], gamma: [0.98, 1, 1.02],
+        gain: [1, 1.025, 1.055], sat: 0.98, filmic: 0.78,
+      });
+      return;
+    }
     const dark = 1 - s.daylight;
     const sun = rigSun(s.daylight, s.cycleTick / CYCLE_FRAMES);
     const warm = clamp((sun.r - sun.b) * 1.6, 0, 1);

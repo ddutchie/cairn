@@ -183,7 +183,7 @@ export function drawCave(f: CaveFrame): void {
   const [fr, fg, fbBlue] = style.floor;
   const [wr, wg, wb] = style.wall;
   const [tr, tg, tb] = style.trim;
-  fb.fogR = fr >> 2; fb.fogG = fg >> 2; fb.fogB = fbBlue >> 2;
+  fb.fogR = (fr >> 2) + 2; fb.fogG = (fg >> 2) + 9; fb.fogB = (fbBlue >> 2) + 17;
   fb.fogStart = 235 + 140 * overlook; fb.fogEnd = 440 + 160 * overlook;
   // The cave camera is close: outdoor-sized ripples read as huge swells on its pools.
   fb.waterScale = 2.2;
@@ -262,7 +262,7 @@ export function drawCave(f: CaveFrame): void {
     z: lanternZ + 2.2,
     // The hole only clears the lantern's own frame: the hero stays fully outside it (the
     // nearest point of the body is ~6 away), so the hero never casts a broken shadow.
-    r: 1, g: 0.68, b: 0.38, intensity: 1.05, range: 118 + s.caveSightBonus * 12, shadow: 1, shadowHole: 3,
+    r: 1, g: 0.75, b: 0.49, intensity: 0.99, range: 118 + s.caveSightBonus * 12, shadow: 1, shadowHole: 3,
   };
   const points = [torch, ...chosen];
   if (gear) points.push({ x: hero.x + 3, y: hero.y - 4, z: hero.z + 24,
@@ -279,18 +279,21 @@ export function drawCave(f: CaveFrame): void {
   recordDebugLights(points);
   const bfl = skyBoltFlash(s) * 0.28;
   fb.setLights({
-    ambientR: 0.20 + bfl * 1.0, ambientG: 0.22 + bfl * 0.9, ambientB: 0.28 + bfl * 0.65,
-    groundR: 0.13, groundG: 0.15, groundB: 0.18,
+    ambientR: 0.20 + bfl * 1.0, ambientG: 0.265 + bfl * 0.9, ambientB: 0.36 + bfl * 0.65,
+    groundR: 0.13, groundG: 0.17, groundB: 0.235,
     sunDirX: 0.3, sunDirY: 0.3, sunDirZ: 0.9,
     sunR: 0.09, sunG: 0.10, sunB: 0.14,
     points,
   });
   f.configurePost(fb.fogR, fb.fogG, fb.fogB);
-  // configurePost sizes the valley mist from overworld terrain; underground it
-  // pools as a low haze over the water and sunken floors instead. Over a shaft it thickens with depth, so the
-  // drop reads as deep: the cliff fades into haze toward the floor far below.
-  if (fb.mist) Object.assign(fb.mist, { top: level - 1, depth: 7 + 80 * overlook, amount: 0.38 + 0.04 * overlook, near: 120, clearings: f.clearings });
-  fb.clearSky(fr >> 3, fg >> 3, fbBlue >> 3, fr >> 2, fg >> 2, fbBlue >> 2, 0.35);
+  // Set both fog layers from the chamber floor, including stacked overlooks.
+  fb.mist = {
+    r: fb.fogR, g: fb.fogG, b: fb.fogB, top: level - 1, depth: 7 + 80 * overlook,
+    amount: 0.38 + 0.04 * overlook, near: 120, patch: 0.3, lightGain: 0.7,
+    volTop: level - 1, volAmount: 0.32 + 0.08 * overlook,
+    haze: 0.46, density: 1.22, shafts: 1.12, glow: 1.6, clearings: f.clearings,
+  };
+  fb.clearSky(fr >> 3, fg >> 3, fbBlue >> 3, fb.fogR, fb.fogG, fb.fogB, 0.35);
   // Natural daylight beam pouring through the nearest visible ceiling skylight into a stacked chamber.
   // Set after clearSky, which resets gpuSpot, so native frame packing still receives it.
   const activeSky = cave.skylights.find(sky => sky.kind !== "shaft" && Math.abs(sky.x - lookX) < viewHalfX + 40 && Math.abs(sky.y - lookY) < viewHalfY + 40);
