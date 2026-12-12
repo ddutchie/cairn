@@ -71,3 +71,14 @@ In a separate experiment, changing only the bot's guard radius from 30 to 14 rai
 - Cooled storm and snow horizons and softened direct daylight under thick clouds. Kept night colours intact.
 - **First TV priority** — play Ranger or Mystic on nights 6 and 9. Check whether attackers at the fire remain visible behind the boss, whether the low-fuel cue arrives in time, and whether the player can tell which interaction the clickpad will trigger. Consider a directional hearth warning only if those cues are hard to follow.
 - **Second TV priority** — compare dusk and night on days 10–12. Check snow glare, lightning, frame pacing and whether attack sounds carry above the blizzard. Compare the Keeper's two boss warnings against the ordinary finale.
+
+## Next polish pass — player awareness and game feel
+
+Planned, not yet implemented. Resume on `codex/little-fire-polish` from the twelve-day review above. The Living Room Apple TV has the Release through `d62b1967`. Physical playtesting is pending. Keep combat tuning unchanged while evaluating these cues.
+
+1. **Campfire under attack.** Check existing cues with the fire behind the camera on nights 6 and 9. If the direction is unclear, prototype a brief directional marker that follows the camera, groups repeated hits and clears when the threat ends.
+2. **Low fuel during combat.** Check whether the player can tell when to return, whether they have wood and which action is available. Distinguish fuel loss from incoming damage. Avoid repeated alerts at the threshold and clear the warning after refuelling.
+3. **Boss visibility.** Check the giant, guardian and twin Titans against crowded scenes. Keep the hearth, smaller attackers and attack warnings readable through overlapping silhouettes, bright effects and snow.
+4. **Apple TV controls and HUD.** Check clickpad prompts against the action actually triggered, controller feedback, safe areas and readability from the couch. Verify calm mode and check that warnings remain understandable with audio muted.
+
+Commit each verified step separately. Regenerate the tracked native bundle with `node mobile/scripts/gen-native-arcade.js` for runtime changes. Run `npm run type-check:all`, relevant game tests and the campaign checks above. Build and install the signed tvOS Release on the Living Room Apple TV. Record physical checks separately from simulation and software captures. Preserve the original read and unread runes.
