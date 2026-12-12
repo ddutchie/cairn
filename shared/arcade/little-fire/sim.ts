@@ -744,6 +744,7 @@ export class LittleFireSim implements RendererPort {
   /** Sim tick the story card opened, so a held key or stray tap does not skip it at once. */
   storyCardAt = 0;
   npcTrade: WandererCamp | null = null;
+  tradeFocus: "primary" | "secondary" | "close" = "primary";
   /** Bram's trade panel, open with the camera on him. */
   nomadTrade: RimNomad | null = null;
   /** Debug freeze: pauses the clock, AI, fire and particles for inspection (KeyP or tap the phase label). */
@@ -2045,6 +2046,7 @@ export class LittleFireSim implements RendererPort {
   private openNomadTrade(nomad: RimNomad): void {
     if (this.refuseLoneRoad(nomad)) return;
     this.clearMovementInput();
+    this.tradeFocus = this.nomadTradeReady(nomad) ? "primary" : "secondary";
     this.rimSystem.openNomadTrade(nomad);
   }
 
@@ -2072,6 +2074,8 @@ export class LittleFireSim implements RendererPort {
   private openNpcTrade(npc: WandererCamp): void {
     if (this.refuseLoneRoad(npc)) return;
     this.clearMovementInput();
+    const { upgrade, topup } = this.npcTradeOptions(npc);
+    this.tradeFocus = upgrade.enabled ? "primary" : topup.enabled ? "secondary" : "close";
     this.wandererSystem.openNpcTrade(npc);
   }
   private setNpcSay(...args: Parameters<WandererSystem["setNpcSay"]>) { return this.wandererSystem.setNpcSay(...args); }
@@ -3232,8 +3236,10 @@ export class LittleFireSim implements RendererPort {
       if (this.enterCave() || this.triggerNearbyInteract()) return true;
     }
     if (isDown && (code === "Space" || code === "Enter" || code === "KeyJ")) {
-      // On the Apple TV Siri Remote (1-button mode), Clickpad Center triggers any nearby
-      // contextual interactable first, and otherwise falls back to a manual swing.
+      // A can also open a trade or tend the hearth. Keep portable torch spending on X.
+      if (this.controllerMode === "gamepad" && code === "Space" &&
+          (this.nearbyNpc || this.nearbyRimNomad || this.canFeedFire || this.promptWindbreak) &&
+          this.triggerNearbyInteract()) return true;
       if (this.controllerMode === "remote" && (this.enterCave() || this.triggerNearbyInteract())) return true;
       this.performAction();
       return true;
@@ -3399,23 +3405,36 @@ export class LittleFireSim implements RendererPort {
     return moveKey;
   }
 
-  /** Handles trade-panel keys; returns false when a movement key closes the panel so movement starts immediately. */
   private onTradeKey(code: string, isDown: boolean, moveKey: boolean): boolean {
-    if (this.nomadTrade) {
-      if (isDown && moveKey) { this.nomadTrade = null; return false; }
-      if (isDown && code === "Escape") this.nomadTrade = null;
-      else if (isDown && (code === "Digit1" || code === "Enter" || code === "Space")) this.rimSystem.confirmNomadTrade();
-      else if (isDown && (code === "Digit2" || code === "KeyE")) this.rimSystem.askNomadNews();
+    if (!isDown) return true;
+    const confirm = code === "Enter" || code === "Space";
+    const pad = this.controllerConnected;
+    const options = this.npcTrade && this.npcTradeOptions(this.npcTrade);
+    const primary = this.nomadTrade ? this.nomadTradeReady(this.nomadTrade) : options?.upgrade.enabled;
+    const secondary = this.nomadTrade || options?.topup.enabled;
+    if (pad && moveKey) {
+      const previous = this.tradeFocus;
+      if (code === "ArrowDown" || code === "KeyS") this.tradeFocus = "close";
+      else if ((code === "ArrowRight" || code === "KeyD") && secondary) this.tradeFocus = "secondary";
+      else if (primary) this.tradeFocus = "primary";
+      else if (secondary) this.tradeFocus = "secondary";
+      if (previous !== this.tradeFocus) this.events.push("select");
       return true;
     }
-    if (this.npcTrade) {
-      if (isDown && moveKey) { this.npcTrade = null; return false; }
-      if (isDown && code === "Escape") this.npcTrade = null;
-      else if (isDown && (code === "Digit1" || code === "Enter" || code === "Space")) this.tradeWithNpc("upgrade", this.npcTrade);
-      else if (isDown && (code === "Digit2" || code === "KeyE")) this.tradeWithNpc("topup", this.npcTrade);
-      return true;
+    if (moveKey || code === "Escape" || (pad && confirm && this.tradeFocus === "close")) {
+      this.npcTrade = this.nomadTrade = null;
+      return !moveKey;
     }
-    return false;
+    const alternate = code === "Digit2" || code === "KeyE" || (this.controllerMode === "remote" && code === "KeyC")
+      || (pad && confirm && this.tradeFocus === "secondary");
+    if (alternate && secondary) {
+      if (this.nomadTrade) this.rimSystem.askNomadNews();
+      else this.tradeWithNpc("topup", this.npcTrade);
+    } else if (!alternate && primary && (confirm || code === "Digit1")) {
+      if (this.nomadTrade) this.rimSystem.confirmNomadTrade();
+      else this.tradeWithNpc("upgrade", this.npcTrade);
+    }
+    return true;
   }
 
   /**

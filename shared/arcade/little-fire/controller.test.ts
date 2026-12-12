@@ -27,3 +27,21 @@ it("uses ring clicks only for navigation in either hardware event order", () => 
   press(sim);
   expect(sim.state).toBe("play");
 });
+
+it("opens a camp and upgrades or tops up with the remote center button", () => {
+  const sim = remote();
+  sim.startGame();
+  const camp = sim.npcs[0];
+  Object.assign(sim.hero, { x: camp.x, y: camp.y, wood: 99 });
+  press(sim);
+  expect(sim.npcTrade).toBe(camp);
+  press(sim);
+  expect(camp.level).toBe(1);
+  press(sim);
+  camp.stackFuel = 1;
+  sim.setStick(1, 0);
+  sim.setStick(0, 0);
+  expect(sim.tradeFocus).toBe("secondary");
+  press(sim);
+  expect(camp.stackFuel).toBeGreaterThan(1);
+});
