@@ -4,7 +4,7 @@
  * Every failure rejects with the main-process message; off-Electron calls
  * reject with `IpcUnavailableError`.
  */
-import type { IpcArgs } from "../../../shared/ipc/contract";
+import type { IpcArgs, IpcEvents } from "../../../shared/ipc/contract";
 import type { AiEndpoint, AiRequestConfig, ModelPrice } from "../../../shared/types/app";
 import type { UsageRangeArgs } from "../../../shared/types/usage";
 import type { WireProtocol } from "../../../shared/models/model-catalog";
@@ -15,9 +15,9 @@ const ai = <T>(fn: (api: AiApi) => Promise<T>) => domainCall("ai", fn);
 
 export const aiClient = {
   generatePrd: (args: IpcArgs<"ai:generatePrd">[0]) => ai((a) => a.generatePrd(args)),
-  generateCommitMessage: (args: { diff: string; config: AiRequestConfig }) =>
+  generateCommitMessage: (args: { diff: string; config: AiRequestConfig; cwd?: string }) =>
     ai((a) => a.generateCommitMessage(args)),
-  generatePrDescription: (args: { diff: string; config: AiRequestConfig; template?: string }) =>
+  generatePrDescription: (args: { diff: string; config: AiRequestConfig; template?: string; cwd?: string }) =>
     ai((a) => a.generatePrDescription(args)),
   explainArchitecture: (args: { summary: string; config: AiRequestConfig }) =>
     ai((a) => a.explainArchitecture(args)),
@@ -34,6 +34,12 @@ export const aiClient = {
   privacySetAsk: (on: boolean) => ai((a) => a.privacySetAsk(on)),
   privacyAllowHost: (baseUrlOrHost: string) => ai((a) => a.privacyAllowHost(baseUrlOrHost)),
   privacyRevokeHost: (host: string) => ai((a) => a.privacyRevokeHost(host)),
+  /** Write in a note (⌘J / AI actions). Resolves with the cleaned reply; text streams on onNoteWriteDelta. */
+  noteWrite: (args: IpcArgs<"ai:noteWrite">[0]) => ai((a) => a.noteWrite(args)),
+  /** Stop a running noteWrite. */
+  noteWriteAbort: (requestId: string) => ai((a) => a.noteWriteAbort(requestId)),
+  onNoteWriteDelta: (cb: (e: IpcEvents["ai:noteWrite:delta"]) => void): (() => void) =>
+    window.electron?.ai?.onNoteWriteDelta?.(cb) ?? (() => {}),
 };
 
 type UsageApi = NonNullable<ElectronApi["usage"]>;

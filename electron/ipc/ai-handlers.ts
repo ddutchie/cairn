@@ -21,6 +21,7 @@ import { resolveLlmApiKey } from "../lib/secure-store";
 import { fetchProvidersManifest } from "../lib/community-registry";
 import { resolveCreditSpec, probeCredits } from "../lib/provider-credits";
 import { runOneShot } from "../agent/index";
+import { diffWithoutNoAiNotes } from "../lib/no-ai-diff";
 import { CAIRN_USER_AGENT } from "../lib/cairn-identity";
 import { PROBE_PROTOCOLS, classifyProtocolProbe, protocolProbeRequest, type ProbeProtocol, type ProtocolAvailability } from "../../shared/chat/protocol-probe";
 
@@ -232,7 +233,8 @@ export function registerAiHandlers(ctx: DbContext): void {
         + "The subject should be formatted as conventional commits: type(scope): description. "
         + "Use types: feat, fix, refactor, chore, docs, style, test, perf.";
 
-      const userPrompt = `Generate a commit message for the following diff:\n\n${args.diff.slice(0, 8000)}`;
+      const diff = await diffWithoutNoAiNotes(ctx.db, args.diff, args.cwd);
+      const userPrompt = `Generate a commit message for the following diff:\n\n${diff.slice(0, 8000)}`;
        const result = await runOneShot({ systemPrompt, userPrompt, config: resolved, source: "commit-message" });
       const parsed = parseLLMResponse(result, { primary: "SUBJECT", secondary: "BODY" }, { primary: "Update", secondary: "" });
       return { subject: parsed.primary, body: parsed.secondary };
@@ -250,7 +252,8 @@ export function registerAiHandlers(ctx: DbContext): void {
             : "The description should include: Summary of changes, Context/Why, and Key changes list. ")
         + "Respond in this format:\n\nTITLE\n<title>\n\nDESCRIPTION\n<markdown description>\n\n";
 
-      const userPrompt = `Generate a PR description for the following branch diff:\n\n${args.diff.slice(0, 8000)}`;
+      const diff = await diffWithoutNoAiNotes(ctx.db, args.diff, args.cwd);
+      const userPrompt = `Generate a PR description for the following branch diff:\n\n${diff.slice(0, 8000)}`;
        const result = await runOneShot({ systemPrompt, userPrompt, config: resolved, source: "pr-description" });
       const parsed = parseLLMResponse(result, { primary: "TITLE", secondary: "DESCRIPTION" }, { primary: "Pull Request", secondary: "" });
       return { title: parsed.primary, description: parsed.secondary };

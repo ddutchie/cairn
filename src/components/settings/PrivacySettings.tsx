@@ -110,7 +110,7 @@ export function PrivacySettings() {
       <SettingsGroup title="Never send to AI" description="Keep a note away from every model, local ones included.">
         <SettingsRow
           label="Notes tagged #no-ai"
-          description={`Use the AI-off button in a note's toolbar, or tag the note #${NO_AI_TAG}. Chat, the coding agent, text actions, automations, the Today brief and the MCP server for other agents all leave it out. Search on this computer still finds it.`}
+          description={`Use the AI-off button in a note's toolbar, or tag the note #${NO_AI_TAG}. Chat, the coding agent, text actions, automations, the Today brief and the MCP server for other agents all leave it out. Search on this computer still finds it. The mark applies from now on: chats that already read the note keep that text.`}
         >
           <BotOff size={16} className="text-[var(--text-tertiary)]" aria-hidden />
         </SettingsRow>

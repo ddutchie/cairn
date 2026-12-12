@@ -391,6 +391,9 @@ export function buildIpcMock(opts?: { needsWorkspaceSetup?: boolean }): string {
       privacySetAsk: (on) => Promise.resolve({ askBeforeSending: on, allowedHosts: [] }),
       privacyAllowHost: () => Promise.resolve({ askBeforeSending: true, allowedHosts: [] }),
       privacyRevokeHost: () => Promise.resolve({ askBeforeSending: true, allowedHosts: [] }),
+      noteWrite: () => Promise.resolve({ text: "" }),
+      noteWriteAbort: () => Promise.resolve({ ok: true }),
+      onNoteWriteDelta: makeListener("ai.onNoteWriteDelta"),
     },
 
     // ── App helpers ───────────────────────────────────────────

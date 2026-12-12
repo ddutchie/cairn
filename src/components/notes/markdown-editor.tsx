@@ -23,6 +23,7 @@ import { defaultKeymap, indentWithTab, history, historyKeymap } from "@codemirro
 import { selectNextOccurrence, selectSelectionMatches } from "@codemirror/search";
 import { noteFindExtension } from "./note-find-extension";
 import { renumberOnListDelete } from "./list-renumber";
+import { aiSuggestion, type AiSuggestionOutcome } from "./ai-suggestion-extension";
 import { livePreview, noteTitleExists } from "@/lib/livePreview";
 import { useCairnStore } from "@/store";
 import { noteFilesClient } from "@/lib/ipc/notes";
@@ -57,6 +58,10 @@ interface MarkdownEditorProps {
    * The raw document is untouched; only rendering changes. Defaults to false.
    */
   livePreview?: boolean;
+  /** ⌘J in the editor: open the in-editor AI prompt. Return true when handled. */
+  onAiRequest?: () => boolean;
+  /** An in-editor AI suggestion was accepted, discarded or dropped by an edit. */
+  onAiResolved?: (outcome: AiSuggestionOutcome) => void;
 }
 
 // ── Changed-line highlight (StateField + effect) ───────────────────────────
@@ -217,8 +222,16 @@ function buildTheme() {
 }
 
 const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(
-  ({ initialValue, onChange, onSelectionChange, onCursorActivity, placeholder = "Write here…", className, readOnly = false, changedLines, livePreview: livePreviewEnabled = false }, ref) => {
+  ({ initialValue, onChange, onSelectionChange, onCursorActivity, placeholder = "Write here…", className, readOnly = false, changedLines, livePreview: livePreviewEnabled = false, onAiRequest, onAiResolved }, ref) => {
     const containerRef = useRef<HTMLDivElement>(null);
+    // The editor is built once on mount; the AI callbacks are read through refs
+    // so the parent can pass fresh closures without rebuilding editor state.
+    const aiRequestRef = useRef(onAiRequest);
+    const aiResolvedRef = useRef(onAiResolved);
+    useEffect(() => {
+      aiRequestRef.current = onAiRequest;
+      aiResolvedRef.current = onAiResolved;
+    }, [onAiRequest, onAiResolved]);
     const viewRef = useRef<EditorView | null>(null);
     // Compartment allows reconfiguring editability after the editor is created
     // without destroying and recreating the full EditorState.
@@ -375,6 +388,11 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(
           // CodeMirror turns spellcheck off by default; notes are prose.
           EditorView.contentAttributes.of({ spellcheck: "true" }),
           changedLineField,
+          // In-editor AI: ⌘J prompt, streamed suggestion shown in place, Tab / Esc.
+          aiSuggestion({
+            onRequest: () => aiRequestRef.current?.() ?? false,
+            onResolved: (outcome) => aiResolvedRef.current?.(outcome),
+          }),
           // Live Preview marker-hiding — compartment-controlled so it can be
           // toggled without recreating editor state.
           livePreviewCompartment.current.of(livePreviewEnabled ? livePreview() : []),

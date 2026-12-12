@@ -10,6 +10,8 @@ import type { JobRegistry } from "../jobs";
 import { platformShell, runProcess } from "../../lib/proc";
 import { sandboxDenialHint, sandboxStatus, sandboxUnavailable, wrapSandboxed, type SandboxOptions } from "../sandbox";
 import { clampMiddle, fail, ok } from "./schema";
+import { isNoAiNoteFile } from "./fs";
+import { EMPTY_NO_AI_INDEX, type NoAiIndex } from "../../../shared/agent/ai-privacy";
 
 export interface BashDeps {
   cwd: string;
@@ -18,6 +20,29 @@ export interface BashDeps {
   jobs?: { registry: JobRegistry; owner: string };
   /** Confinement for commands; omitted means unconfined (tests, automation-dev). */
   sandbox?: SandboxOptions | (() => SandboxOptions);
+  /** The notes the person marked no-ai; a command that names one of their files is refused. */
+  noAi?: () => NoAiIndex;
+}
+
+/** Why a command that names a no-ai note's file doesn't run. */
+export const NO_AI_COMMAND_REFUSAL = "This command opens a note tagged #no-ai, so Cairn doesn't run it. Notes tagged #no-ai are never sent to AI.";
+
+/**
+ * True when a command names a markdown file that is a no-ai note (`cat notes/plan.md`,
+ * `grep x "My note.md"`). Best effort: a shell can reach a file in ways no check of
+ * the command line sees (a glob, a variable, a script), so this catches the plain case.
+ */
+export async function commandOpensNoAiNote(command: string, cwd: string, index: NoAiIndex = EMPTY_NO_AI_INDEX): Promise<boolean> {
+  const quoted = [...command.matchAll(/"([^"]+)"|'([^']+)'/g)].map((m) => m[1] ?? m[2]);
+  const bare = command.split(/[\s"'`<>|;&()]+/);
+  const home = process.env.HOME ?? process.env.USERPROFILE ?? "";
+  const candidates = [...new Set([...quoted, ...bare])]
+    .map((t) => t.trim().replace(/^~(?=[\\/])/, home))
+    .filter((t) => /\.(md|markdown)$/i.test(t));
+  for (const t of candidates) {
+    if (await isNoAiNoteFile(path.resolve(cwd, t), index)) return true;
+  }
+  return false;
 }
 
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -56,16 +81,19 @@ export function bashTool(deps: BashDeps): AgentTool {
       };
     },
     preview: (a) => a.command,
-    execute(a, ctx) {
+    async execute(a, ctx) {
       // Plan mode: the policy let this through only because it can be confined read-only; never run it any other way.
-      if (ctx.readOnly && (a.unsandboxed || !sandboxOf() || !sandboxStatus(sandboxOf()!.mode).active)) return Promise.resolve(fail("Plan mode only allows shell commands inside the read-only sandbox, which is not available."));
+      if (ctx.readOnly && (a.unsandboxed || !sandboxOf() || !sandboxStatus(sandboxOf()!.mode).active)) return fail("Plan mode only allows shell commands inside the read-only sandbox, which is not available.");
       const cwd = a.workdir ? path.resolve(deps.cwd, a.workdir) : deps.cwd;
+      let index = EMPTY_NO_AI_INDEX;
+      try { index = deps.noAi?.() ?? EMPTY_NO_AI_INDEX; } catch { /* no database: tag names in the files still count */ }
+      if (await commandOpensNoAiNote(a.command, cwd, index)) return fail(NO_AI_COMMAND_REFUSAL);
       const timeout = Math.min(MAX_TIMEOUT_MS, Math.max(1, Math.floor(a.timeoutMs ?? DEFAULT_TIMEOUT_MS)));
       const raw = platformShell(a.command);
       const { file, args } = sandboxOf() && !a.unsandboxed ? wrapSandboxed(raw, cwd, { ...sandboxOf()!, ...(ctx.readOnly ? { mode: "read-only" as const } : {}), root: deps.cwd }) : raw;
       if (a.run_in_background && deps.jobs) {
         const job = deps.jobs.registry.start({ owner: deps.jobs.owner, label: a.description || a.command, file, args, cwd, env: deps.env });
-        return Promise.resolve(ok(`Started background job ${job.id}. Use job_output to read it and job_kill to stop it.`));
+        return ok(`Started background job ${job.id}. Use job_output to read it and job_kill to stop it.`);
       }
       return runProcess({
         file, args, cwd, env: deps.env ?? process.env,

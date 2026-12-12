@@ -49,4 +49,8 @@ describe("humanizeToolCall", () => {
     expect(humanizeToolCall("mcp__srv__read_file", {}, undefined, lookup)).toBe("Read file");
     expect(humanizeToolCall("mystery_tool", {}, undefined, lookup)).toBe("Mystery tool");
   });
+  it("counts the tasks a propose_tasks call put in the preview", () => {
+    expect(humanizeToolCall("propose_tasks", { tasks: [{ title: "A" }] }, undefined, lookup)).toBe("Proposed 1 task");
+    expect(humanizeToolCall("propose_tasks", { tasks: [{ title: "A" }, { title: "B" }] }, undefined, lookup)).toBe("Proposed 2 tasks");
+  });
 });
