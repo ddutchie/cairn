@@ -88,6 +88,10 @@ committed. Revive only if a wave-heavy profile shows far-foe pose time.
   9bc32f0d` unchanged; new baselines `pixels 4f9b2582`, `screens ab9b7aff`
   (record counts per scene unchanged). Geometry changes are intentional
   here — perf batches must still move neither.
+- Run lengths now match the model span (~17u: `FENCE_SPAN 8→17`, roadside
+  extent 22→17), so roadside, village and biome fences all render at ~1.0
+  scale. New baselines: `world 2dfbaf0d`, `pixels 331faf03`, `screens
+  35bfc9d6` (`hash` still `b6eb3c32`).
 
 ## Measurement protocol (every batch)
 
