@@ -1,6 +1,6 @@
 # Little Fire JS frame-build performance plan
 
-Status: investigation done 2026-12-12, ablation bench running. Next: implement B1, measure, then B2.
+Status: B1/B2 and village delivered. See the latest resident-path measurements and Metal fog results below.
 
 ## Why this helps Metal and WebGL alike
 
@@ -106,3 +106,32 @@ committed. Revive only if a wave-heavy profile shows far-foe pose time.
 ## Order
 
 B1 → measure → B2 → measure → ablation-informed B3 → measure → B4 spike (time-boxed, droppable). Stop when night-8 jitless is comfortably under frame budget with headroom for waves +25%.
+
+## Resident path and flame investigation (2026-12-12)
+
+Use `npm run arcade:stress -- little-fire 233 339 240 --resident` for shared
+JS with no-op mesh and river consumers. It excludes native packing, leaves
+blob shadows enabled and includes cold setup. Plain stress rasterizes in JS.
+`--record` streams triangles like fingerprint (river alone ~4.6 ms).
+None of these times is a device frame time. The land-material span measures
+rebuilds, not steady material setup. It averaged 0.09 ms here and steady
+Mac terrain was often 0.06 ms, so defer further material caching.
+
+Three resident jitless runs before/after numeric prop variant slots, median
+draw avg/p95 5.98/4.83 → 5.90/4.77 ms, decor 0.33 → 0.30 ms. Small local
+saving only. Mac A19 night8 60s each, 20 steady reports per run, in order
+(baseline, props, props + fog clearing mask), JS p95 6.72/7.29/7.51 ms,
+GPU p95 6.28/6.38/6.29 ms, mean fog 1.10/1.10/1.03 ms. No demonstrated
+whole-frame speedup. Both changes matched all four fence fingerprints.
+These fingerprints do not render Metal shaders.
+
+A temporary stress probe counted captureGpuTriangle callbacks around
+drawVoxelFlames with resident callbacks and shadowActive=true. In 240
+night8 frames, main flame pass / all dynamic triangles averaged 130/824
+at 233×339 and 242/1270 at 640×360. This excludes other flame sites from
+the numerator. NativeRayScene rebuilds the nonempty dynamic structure and
+top level every traced frame regardless of flame motion. Static mesh and
+terrain structures are cached. Removing flames would still leave dynamic
+geometry and would affect GI rays aimed at emitters. Measure RT-only
+ablation before changing representation. Physical A19 night/camp/cave
+playthrough and Metal visual inspection remain open.
