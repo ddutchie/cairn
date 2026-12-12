@@ -751,6 +751,7 @@ export class LittleFireSim implements RendererPort {
   private wakeKey?: string;
   private wakeTouch = false;
   private wakeStick = false;
+  private centerPending = false;
   frozen = false;
   /** Classes that have survived 5 nights in this session, displayed as mastery banners by the tent. */
   masteredClasses = new Set<HeroClass>();
@@ -3057,6 +3058,7 @@ export class LittleFireSim implements RendererPort {
 
   /** Update active hardware controller mode (boolean for gamepad on/off, or `"none" | "gamepad" | "remote"`). */
   setControllerConnected(connected: boolean | ControllerMode): void {
+    if (connected !== "remote") this.centerPending = false;
     if (connected === "remote" || connected === "gamepad" || connected === "none") {
       this.controllerMode = connected;
     } else {
@@ -3075,6 +3077,8 @@ export class LittleFireSim implements RendererPort {
 
   /** Set analog movement vector from a game controller's left thumbstick (`-1..1`, positive `y` = up). */
   setStick(x: number, y: number): void {
+    const magnitude = Math.max(Math.abs(x), Math.abs(y));
+    if (magnitude > 0.35) this.centerPending = false;
     if (this.state === "title" && this.attract) {
       if (Math.hypot(x, y) > 0.35) {
         if (this.attract.wake()) this.wakeStick = true;
@@ -3084,15 +3088,14 @@ export class LittleFireSim implements RendererPort {
     if (this.state === "title" || this.hasModalOpen) {
       this.stick.x = 0;
       this.stick.y = 0;
-      const nx = x > 0.62 ? 1 : x < -0.62 ? -1 : Math.abs(x) < 0.35 ? 0 : this.stickNav.x;
-      const ny = y > 0.62 ? 1 : y < -0.62 ? -1 : Math.abs(y) < 0.35 ? 0 : this.stickNav.y;
-      if (nx !== this.stickNav.x) {
-        this.stickNav.x = nx;
-        if (nx !== 0) this.tapKey(nx === -1 ? "ArrowLeft" : "ArrowRight");
-      }
-      if (ny !== this.stickNav.y) {
-        this.stickNav.y = ny;
-        if (ny !== 0) this.tapKey(ny === 1 ? "ArrowUp" : "ArrowDown");
+      // One direction per deflection, even when a thumb lands diagonally.
+      if (magnitude < 0.35) {
+        this.stickNav.x = this.stickNav.y = 0;
+      } else if (magnitude > 0.62 && !this.stickNav.x && !this.stickNav.y) {
+        const horizontal = Math.abs(x) >= Math.abs(y);
+        this.stickNav.x = horizontal ? Math.sign(x) : 0;
+        this.stickNav.y = horizontal ? 0 : Math.sign(y);
+        this.tapKey(horizontal ? (x < 0 ? "ArrowLeft" : "ArrowRight") : (y > 0 ? "ArrowUp" : "ArrowDown"));
       }
       return;
     }
@@ -3118,6 +3121,18 @@ export class LittleFireSim implements RendererPort {
   }
 
   setKey(code: string, isDown: boolean): boolean {
+    if (code === "RemoteClick") {
+      if (isDown) {
+        if (this.attract?.wake() || this.wakeStick) return true;
+        // Gameplay responds on press. In menus a direction can cancel OK until release.
+        if (this.state === "play" && !this.hasModalOpen && !this.cutaway) this.tapKey("Space");
+        else this.centerPending = !this.stickNav.x && !this.stickNav.y;
+      } else if (this.centerPending) {
+        this.centerPending = false;
+        this.tapKey("Space");
+      }
+      return true;
+    }
     if (this.wakeKey === code) {
       if (!isDown) this.wakeKey = undefined;
       return true;
@@ -3635,6 +3650,7 @@ export class LittleFireSim implements RendererPort {
     this.attract?.wake();
     this.wakeKey = undefined;
     this.wakeStick = false;
+    this.centerPending = false;
     if (this.canSaveNow) this.pendingSave = this.snapshotRun("day");
   }
 

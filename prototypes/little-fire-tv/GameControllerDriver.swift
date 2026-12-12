@@ -230,8 +230,10 @@ final class GameControllerDriver {
                 self?.stick(id, Double(x), Double(y))
             }
         }
+        // A ring click can report both a direction and buttonA, in either order.
+        // Keep the physical click distinct until the menu has seen the whole gesture.
         mg.buttonA.pressedChangedHandler = { [weak self] _, _, pressed in
-            Task { @MainActor in self?.key(id, "Space", pressed) }
+            Task { @MainActor in self?.key(id, "RemoteClick", pressed) }
         }
         mg.buttonX.pressedChangedHandler = { [weak self] _, _, pressed in
             Task { @MainActor in self?.key(id, "KeyC", pressed) }
@@ -261,7 +263,7 @@ final class GameControllerDriver {
             activeController = nil
             activeIsExtended = false
             // Release whatever was held, so a pad that dies mid-press doesn't leave the hero walking or attacking.
-            for (code, n) in held { for _ in 0..<n { sendKey(code, false) } }
+            for (code, n) in held where code != "RemoteClick" { for _ in 0..<n { sendKey(code, false) } }
             held.removeAll()
             rtDown = false
             ltDown = false
