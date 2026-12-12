@@ -35,6 +35,7 @@ import { useContainerDims, useFontScale, useNow } from "@/lib/viz/hooks";
 import { layoutDayLanes } from "@/lib/today-lanes";
 import { TodayActPanel, type TodayActTarget } from "./today-act-panel";
 import { CairnStack, MiniStack, TODAY_SEEN_EVENT, markTodaySeen, todaySeenAt, type StackLane } from "./today-stack";
+import { slabGrey } from "@/components/ui/iso-stack";
 import { TodayPastBanner, TodayRail } from "./today-rail";
 import { compareTodayBriefs, groupTodayHistory, type TodayComparison } from "../../../shared/today/history";
 import { TODAY_NEED_SHOWN } from "../../../shared/today/brief-edit";
@@ -598,7 +599,7 @@ function BriefView({ state, workspaceId, liveTool, error, past, peek, stack, onR
       )}
 
       <div className="grid gap-x-8 gap-y-8 mt-9 items-start grid-cols-1 @4xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-        <LaneBox id="need" title="Need you" count={openNeed.length} tone="var(--stone-3)" flash={flash === "need" || flash === "focus"}>
+        <LaneBox id="need" title="Need you" count={openNeed.length} tone={slabGrey(2)} flash={flash === "need" || flash === "focus"}>
           {needYou.length === 0 && !(state.nudges?.length) && <Empty>Nothing is waiting on you.</Empty>}
           {!readOnly && <TodayNudges nudges={state.nudges ?? []} workspaceId={workspaceId} />}
           {shownNeed.map((n) => (
@@ -622,7 +623,7 @@ function BriefView({ state, workspaceId, liveTool, error, past, peek, stack, onR
           )}
         </LaneBox>
         <div className="space-y-8 min-w-0">
-        <LaneBox id="prep" title="Prepared for you" count={openPrep} tone="var(--stone-2)" note="Nothing sent" flash={flash === "prep"}>
+        <LaneBox id="prep" title="Prepared for you" count={openPrep} tone={slabGrey(1)} note="Nothing sent" flash={flash === "prep"}>
           {lanePrepared.length === 0 && (
             <Empty>{linked.size ? "Every draft answers a decision, so each one sits on that decision's choices." : "No drafts this time."}</Empty>
           )}
@@ -649,7 +650,7 @@ function BriefView({ state, workspaceId, liveTool, error, past, peek, stack, onR
             </p>
           )}
         </LaneBox>
-        <LaneBox id="fyi" title="Moving without you" count={brief.fyi.length} tone="var(--stone-1)" flash={flash === "fyi"}>
+        <LaneBox id="fyi" title="Moving without you" count={brief.fyi.length} tone={slabGrey(0)} flash={flash === "fyi"}>
           {brief.fyi.length === 0 && <Empty>Quiet.</Empty>}
           {brief.fyi.map((f) => <FyiRow key={f.id} item={f} />)}
         </LaneBox>
