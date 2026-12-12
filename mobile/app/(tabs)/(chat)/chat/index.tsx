@@ -42,6 +42,8 @@ import { skipQuestions, usePendingQuestions } from "@/chat/questions-store";
 import { QuestionCard } from "@/components/chat/QuestionCard";
 import { cancelConfirm, clearSessionAllows, usePendingConfirm } from "@/chat/confirm-store";
 import { ConfirmCard } from "@/components/chat/ConfirmCard";
+import { dismissTaskPreview, taskPreviewVoiceCard, usePendingTaskPreview } from "@/chat/task-preview-store";
+import { TaskPreviewCard } from "@/components/chat/TaskPreviewCard";
 import { haptics, toolbarPress } from "@/haptics";
 import { saveChatMessage, clearChatHistory, loadLastChatUsage, saveLastChatUsage, recordChatUsage, type ToolCall } from "@/db/chat-store";
 import { redactValue } from "@cairn/shared/chat/redaction";
@@ -149,7 +151,9 @@ export default function ChatScreen() {
   // A card left open when the chat screen goes away is skipped, so the turn can finish.
   // A delete the running turn is waiting on the user to confirm.
   const pendingConfirm = usePendingConfirm();
-  useEffect(() => () => { skipQuestions(); cancelConfirm(); }, []);
+  // Tasks the assistant proposed, waiting for Create or Dismiss.
+  const pendingTasks = usePendingTaskPreview();
+  useEffect(() => () => { skipQuestions(); cancelConfirm(); dismissTaskPreview(); }, []);
   const router = useRouter();
   const tightRail = useTightSideRail();
 
@@ -254,8 +258,12 @@ export default function ChatScreen() {
     if (pendingQuestionsId != null) scrollToEndSoon();
   }, [pendingQuestionsId, scrollToEndSoon]);
   const pendingConfirmId = pendingConfirm?.id;
+  const pendingTasksId = pendingTasks?.id;
+  useEffect(() => {
+    if (pendingTasksId != null) scrollToEndSoon();
+  }, [pendingTasksId, scrollToEndSoon]);
   // Clear chat stays available mid-turn only when the turn is stuck waiting on a card.
-  const clearDisabled = busy && pendingQuestionsId == null && pendingConfirmId == null;
+  const clearDisabled = busy && pendingQuestionsId == null && pendingConfirmId == null && pendingTasksId == null;
   useEffect(() => {
     if (pendingConfirmId != null) scrollToEndSoon();
   }, [pendingConfirmId, scrollToEndSoon]);
@@ -740,12 +748,15 @@ export default function ChatScreen() {
         abortRef.current?.abort();
         cancelConfirm();
         skipQuestions();
+        dismissTaskPreview();
       },
-      cancelConfirm: () => void cancelConfirm(),
+      // A spoken no closes whichever card is being read out.
+      cancelConfirm: () => { if (!cancelConfirm()) dismissTaskPreview(); },
     }),
     [],
   );
-  const voice = useVoiceSession(voiceHost, pendingConfirm);
+  const voiceCard = useMemo(() => pendingConfirm ?? (pendingTasks ? taskPreviewVoiceCard(pendingTasks) : null), [pendingConfirm, pendingTasks]);
+  const voice = useVoiceSession(voiceHost, voiceCard);
   /** Voice stays on, but the composer is back. */
   const [voiceTyping, setVoiceTyping] = useState(false);
   const voicePill = voice.active && !voiceTyping;
@@ -843,7 +854,7 @@ export default function ChatScreen() {
 
   const onClear = useCallback(() => {
     // A turn waiting on a question or delete card can't finish by itself, so Clear is allowed then.
-    const waitingOnCard = busy && (pendingQuestionsId != null || pendingConfirmId != null);
+    const waitingOnCard = busy && (pendingQuestionsId != null || pendingConfirmId != null || pendingTasksId != null);
     if (messages.length === 0 || (busy && !waitingOnCard)) return;
     Alert.alert("Clear chat?", "This deletes the on-device conversation history. It only affects this device.", [
       { text: "Cancel", style: "cancel" },
@@ -860,12 +871,13 @@ export default function ChatScreen() {
           }
           skipQuestions();
           cancelConfirm();
+          dismissTaskPreview();
           clearSessionAllows();
           if (!busy) clearNow();
         },
       },
     ]);
-  }, [messages.length, busy, pendingQuestionsId, pendingConfirmId, clearNow]);
+  }, [messages.length, busy, pendingQuestionsId, pendingConfirmId, pendingTasksId, clearNow]);
 
   // canSend stays true while busy so sending queues the message instead of
   // being blocked — the queue drains when the current reply finishes.
@@ -1270,6 +1282,7 @@ export default function ChatScreen() {
                 {visibleMessages.map((m) => <MessageBubble key={m.id} m={m} />)}
                 {pendingQuestions ? <QuestionCard key={pendingQuestions.id} pending={pendingQuestions} onFocusAnswer={followEnd} /> : null}
                 {pendingConfirm ? <ConfirmCard key={pendingConfirm.id} pending={pendingConfirm} /> : null}
+                {pendingTasks ? <TaskPreviewCard key={pendingTasks.id} pending={pendingTasks} /> : null}
                 {queued.map((q) => (
                   <View key={q.id} style={styles.queuedRow}>
                     <View style={styles.queuedBubble}>

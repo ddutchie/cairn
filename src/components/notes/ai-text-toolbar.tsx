@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import {
-  Wand2, RefreshCw, AlignLeft, Expand, SpellCheck, MessageSquare, X,
+  Wand2, Sparkles, RefreshCw, AlignLeft, Expand, SpellCheck, MessageSquare, X,
   Bold, Italic, Strikethrough, Code, Code2, Link, Link2, Quote, List, ListOrdered,
   Heading1, Heading2, Heading3, Highlighter, CheckSquare, Minus, ListChecks,
 } from "lucide-react";
@@ -45,6 +45,8 @@ interface AITextToolbarProps {
   aiEnabled: boolean;
   /** "Turn into tasks" for the selected text (desktop only; it opens the task preview). */
   onMakeTasks?: () => void;
+  /** Open Write with AI (⌘J) at the cursor or on the selection. */
+  onWrite?: () => void;
 }
 
 // ── AI action definitions ─────────────────────────────────────────────────────
@@ -96,7 +98,7 @@ const FORMAT_GROUPS: { id: FormatAction; label: string; shortcut?: string; icon:
 // Inline actions require a selection; line-level actions work on the cursor line
 const REQUIRES_SELECTION = new Set<FormatAction>(["bold", "italic", "strikethrough", "highlight", "code", "link"]);
 
-export function AITextToolbar({ onAction, onFormat, loading, onDismiss, hasSelection, aiEnabled, onMakeTasks }: AITextToolbarProps) {
+export function AITextToolbar({ onAction, onFormat, loading, onDismiss, hasSelection, aiEnabled, onMakeTasks, onWrite }: AITextToolbarProps) {
   const [showCustom, setShowCustom] = useState(false);
   const [customPrompt, setCustomPrompt] = useState("");
   const [mod] = useState(() => modKey());
@@ -137,6 +139,20 @@ export function AITextToolbar({ onAction, onFormat, loading, onDismiss, hasSelec
           </div>
         ) : (
           <>
+            {onWrite && (
+              <Tooltip content={`Write with AI at the cursor, or change the selection (${mod}J)`} side="bottom">
+                <button
+                  data-testid="ai-write-button"
+                  onClick={onWrite}
+                  onMouseDown={(e) => e.preventDefault()} // keep CM selection and focus
+                  className="flex items-center gap-1.5 px-2 py-1 rounded-md text-sm transition-colors whitespace-nowrap text-[var(--accent)] hover:bg-[var(--surface)]"
+                >
+                  <Sparkles size={11} />
+                  Write
+                </button>
+              </Tooltip>
+            )}
+            {onWrite && <div className="w-px h-4 bg-[var(--border)] mx-0.5" />}
             {AI_ACTIONS.map((action) => (
               <button
                 key={action.id}

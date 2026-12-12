@@ -2,7 +2,7 @@
   "expo": {
     "name": "Cairn",
     "slug": "cairn-mobile",
-    "version": "0.1.24",
+    "version": "0.1.25",
     "orientation": "portrait",
     "scheme": "cairn",
     "userInterfaceStyle": "automatic",
@@ -15,7 +15,9 @@
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "CADisableMinimumFrameDurationOnPhone": true,
-        "UIBackgroundModes": ["audio"]
+        "UIBackgroundModes": [
+          "audio"
+        ]
       },
       "privacyManifests": {
         "NSPrivacyTracking": false,

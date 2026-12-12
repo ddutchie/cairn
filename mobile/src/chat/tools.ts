@@ -30,6 +30,10 @@ import { notifyLocalWrite } from "@/sync/write-signal";
 import { parseQuestions, formatAnswers } from "@cairn/shared/chat/questions";
 import { askQuestions } from "./questions-store";
 import { askConfirm, isAllowedForSession } from "./confirm-store";
+import { askTaskPreview } from "./task-preview-store";
+import { parseProposedTasks, previewRows } from "@cairn/shared/capture/note-tasks";
+import { COLUMN_TYPES } from "@cairn/shared/capture/types";
+import { createKeptTasks, phoneToday, projectTaskTitles } from "@/tasks/task-preview";
 import { CANCELLED_RESULT, confirmRequestFor, type ConfirmLookup } from "./confirm-gate";
 
 export interface ToolDef {
@@ -382,40 +386,49 @@ const BASE_TOOLS: ToolDef[] = [
     },
   },
   {
-    name: "create_task",
-    description: "Create a task card. Place it with columnType (default backlog) or an explicit columnId. priority = low|medium|high|urgent; dueDate as YYYY-MM-DD.",
-    params: '{ "projectId": string, "title": string, "description"?: string, "columnType"?: string, "columnId"?: string, "priority"?: string, "dueDate"?: string, "tagNames"?: string[], "linkNoteIds"?: string[], "owner"?: string }',
+    name: "propose_tasks",
+    description:
+      "Propose new task cards. The user sees them as a preview card in the chat, can edit or untick each one, and only the cards they keep are created. This is how chat makes cards: use it for one task or many, including tasks drawn from a note (pass linkNoteId). It waits for the user and returns the cards created, or dismissed:true when they created none; never create dismissed tasks another way or propose the same ones again. To add tags, an owner or more note links, call update_tasks on the ids it returns.",
+    params: '{ "projectId": string, "tasks": { "title": string, "description"?: string, "priority"?: string, "dueDate"?: string }[], "columnType"?: string, "linkNoteId"?: string }',
     jsonSchema: obj({
-      projectId: S, title: S, description: S,
-      columnType: { type: "string", enum: ["backlog", "todo", "in_progress", "review", "done"] },
-      columnId: S, priority: { type: "string", enum: ["low", "medium", "high", "urgent"] }, dueDate: S,
-      tagNames: A, linkNoteIds: A, owner: OWNER_ARG,
-    }, ["projectId", "title"]),
-    run: (a) => {
-      const projectId = str(a.projectId);
-      const columnId = str(a.columnId) || columnOfType(projectId, str(a.columnType) || "backlog") || q.listColumns(projectId)[0]?.id;
-      if (!columnId) return { error: `Project ${projectId} has no board columns` };
-      let id: string;
+      projectId: S,
+      tasks: {
+        type: "array",
+        description: "1–20 tasks",
+        items: obj({
+          title: { type: "string", description: "Short, starts with a verb" },
+          description: S,
+          priority: { type: "string", enum: ["low", "medium", "high", "urgent"] },
+          dueDate: { type: "string", description: "YYYY-MM-DD, only when known" },
+        }, ["title"]),
+      },
+      columnType: { type: "string", enum: ["backlog", "todo", "in_progress", "review", "done"], description: "Column for the new cards (default backlog)" },
+      linkNoteId: { type: "string", description: "Note the tasks come from; each created card is linked to it" },
+    }, ["projectId", "tasks"]),
+    run: async (a) => {
+      const project = q.listProjects().find((p) => p.id === str(a.projectId));
+      if (!project) return { error: `Project not found: ${str(a.projectId)}` };
+      if (q.listColumns(project.id).length === 0) return { error: `Project "${project.name}" has no board columns to add tasks to.` };
+      const linkNoteId = str(a.linkNoteId) || undefined;
+      const note = linkNoteId ? q.getNote(linkNoteId) : null;
+      if (linkNoteId && !note) return { error: `Note not found: ${linkNoteId}` };
+      const parsed = parseProposedTasks(a.tasks, phoneToday());
+      if ("error" in parsed) return { error: `propose_tasks: ${parsed.error}` };
+      const columnType = COLUMN_TYPES.find((c) => c === a.columnType);
+      const outcome = await askTaskPreview({
+        projectName: project.name,
+        noteTitle: note?.title ?? undefined,
+        rows: previewRows(parsed.tasks, projectTaskTitles(project.id)),
+      });
+      if ("dismissed" in outcome || outcome.drafts.length === 0) {
+        return { dismissed: true, created: [], note: "The user created none of the proposed tasks. Don't create them another way or propose them again unless they ask." };
+      }
       try {
-        id = q.createTask(projectId, columnId, str(a.title), {
-          description: a.description ? str(a.description) : undefined,
-          priority: a.priority ? str(a.priority) : undefined,
-        });
+        const ids = createKeptTasks({ projectId: project.id, linkNoteId, columnType }, outcome.drafts);
+        return { ok: true, projectName: project.name, created: ids.map((id, i) => ({ id, title: outcome.drafts[i].title })) };
       } catch (e) {
-        return { error: (e as Error).message };
+        return { error: `Couldn't create the tasks: ${(e as Error).message}. Nothing was created.` };
       }
-      const errors: string[] = [];
-      if (str(a.dueDate)) q.updateTask(id, { dueDate: str(a.dueDate) });
-      if (strArray(a.tagNames).length > 0) {
-        const r = q.tagTask(id, strArray(a.tagNames), "add");
-        if (isErr(r)) errors.push(`tags: ${r.error}`);
-      }
-      for (const noteId of strArray(a.linkNoteIds)) {
-        const r = q.linkNoteToTask(noteId, id);
-        if (isErr(r)) errors.push(`link ${noteId}: ${r.error}`);
-      }
-      const owner = applyCardOwner([id], a, errors);
-      return summarize({ id, title: str(a.title), columnId, ...(owner !== undefined ? { owner } : {}) }, errors);
     },
   },
   {
@@ -687,7 +700,7 @@ export const WRITE_TOOL_NAMES = new Set<string>([
   "ensure_note",
   "edit_note",
   "update_notes",
-  "create_task",
+  "propose_tasks",
   "update_tasks",
   "upsert_project",
   "delete",

@@ -23,10 +23,11 @@ import { ResultRow } from "@/components/ResultRow";
 import { NotFound } from "@/components/NotFound";
 import { BottomSheet, BottomSheetHeader } from "@/components/BottomSheet";
 import { GlassBar, glassActive } from "@/components/GlassBar";
-import { ICON_CHECK, ICON_CLOSE, ICON_EDIT, ICON_MORE, ICON_PIN, ICON_UNPIN, ICON_TAG, ICON_PEOPLE, ICON_DELETE, ICON_EXPORT, ICON_PDF } from "@/components/toolbar-icons";
+import { ICON_CHECK, ICON_CLOSE, ICON_EDIT, ICON_MORE, ICON_PIN, ICON_UNPIN, ICON_TAG, ICON_PEOPLE, ICON_DELETE, ICON_EXPORT, ICON_PDF, ICON_TASK } from "@/components/toolbar-icons";
 import { useNoteFormattingToolbar } from "@/notes/useNoteFormattingToolbar";
 import { AttendeeStrip } from "@/components/people/AttendeeStrip";
 import { toast } from "@/components/Toast";
+import { NoteTasksSheet } from "@/components/tasks/NoteTasksSheet";
 import { getActiveSource } from "@/db";
 import { loadNoteDraft, saveNoteDraft, clearNoteDraft, draftDiffers } from "@/notes/note-draft";
 import { reindexNote, relatedNotes, type RelatedNote } from "@/notes/embeddings";
@@ -86,6 +87,8 @@ export function NoteDetailScreen({
     return d && draftDiffers(d, note) ? d : null;
   });
   const [editing, setEditing] = useState(restoredDraft != null);
+  // "Turn into tasks": the AI proposes cards from the note, created only on Create.
+  const [tasksOpen, setTasksOpen] = useState(false);
   const [title, setTitle] = useState(restoredDraft?.title ?? note?.title ?? "");
   const [body, setBody] = useState(restoredDraft?.body ?? note?.content ?? "");
   // Set by "Discard" so the leave guard turns off before navigation repeats.
@@ -325,6 +328,7 @@ export function NoteDetailScreen({
                     { label: isPinned ? "Unpin" : "Pin", icon: isPinned ? ICON_UNPIN : ICON_PIN, isOn: isPinned, onPress: toolbarPress(onPin) },
                     { label: "Edit tags", icon: ICON_TAG, onPress: toolbarPress(openTagPicker) },
                     { label: "Add attendees", icon: ICON_PEOPLE, onPress: toolbarPress(() => setAddAttendees((n) => n + 1)) },
+                    { label: "Turn into tasks", icon: ICON_TASK, onPress: toolbarPress(() => setTasksOpen(true)) },
                     { label: "Export as Markdown", icon: ICON_EXPORT, onPress: toolbarPress(onExport) },
                     { label: "Export as PDF", icon: ICON_PDF, onPress: toolbarPress(onExportPdf) },
                     { label: "Delete", icon: ICON_DELETE, destructive: true, onPress: toolbarPress(onDelete) },
@@ -395,6 +399,7 @@ export function NoteDetailScreen({
         </View>
       ) : null}
 
+      {note && tasksOpen ? <NoteTasksSheet noteId={note.id} noteTitle={note.title ?? ""} onClose={() => setTasksOpen(false)} /> : null}
       <BottomSheet visible={tocOpen} onClose={() => setTocOpen(false)} maxHeight="70%">
         <BottomSheetHeader title="On this page" onCancel={() => setTocOpen(false)} />
         <ScrollView style={styles.tocList} contentContainerStyle={styles.tocListContent}>

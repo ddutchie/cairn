@@ -27,6 +27,57 @@ async function workspace() {
   return dir;
 }
 
+describe("notes tagged no-ai", () => {
+  const SECRET = "the merger closes friday";
+  async function notes() {
+    const dir = await workspace();
+    await writeFile(path.join(dir, "secret.md"), `---\nid: n-secret\ntagIds:\n  - t-noai\n---\n${SECRET}\nneedle here\n`);
+    await writeFile(path.join(dir, "named.md"), `---\ntags: [no-ai]\n---\n${SECRET}\n`);
+    return dir;
+  }
+  const noAi = () => ({ noteIds: new Set(["n-secret"]), tagIds: new Set(["t-noai"]) });
+
+  it("won't read a no-ai note's file", async () => {
+    const dir = await notes();
+    const t = fsTools({ cwd: dir, rgPath, noAi });
+    for (const file of ["secret.md", "named.md"]) {
+      const out = await run(get(t, "read"), { file_path: file });
+      expect(out.isError).toBe(true);
+      expect(text(out)).toContain("#no-ai");
+      expect(text(out)).not.toContain(SECRET);
+    }
+    expect(text(await run(get(t, "read"), { file_path: "notes.md" }))).toContain("needle here");
+  });
+
+  it("leaves no-ai notes out of glob and grep", async () => {
+    const dir = await notes();
+    const t = fsTools({ cwd: dir, rgPath, noAi });
+    const listed = text(await run(get(t, "glob"), { pattern: "*.md" }));
+    expect(listed).toContain("notes.md");
+    expect(listed).not.toContain("secret.md");
+    expect(listed).not.toContain("named.md");
+    for (const output_mode of ["content", "files_with_matches", "count"]) {
+      const found = text(await run(get(t, "grep"), { pattern: "needle|merger", output_mode, context: 1 }));
+      expect(found).toContain("notes.md");
+      expect(found).not.toContain("secret.md");
+      expect(found).not.toContain(SECRET);
+    }
+    expect(text(await run(get(t, "grep"), { pattern: "merger" }))).toBe("No matches");
+    expect((await run(get(t, "grep"), { pattern: "merger", path: "secret.md" })).isError).toBe(true);
+  });
+
+  it.skipIf(process.platform === "win32")("won't run a command that names a no-ai note's file", async () => {
+    const dir = await notes();
+    const b = bashTool({ cwd: dir, noAi });
+    for (const command of ["cat secret.md", "grep merger \"./named.md\"", `head -1 ${path.join(dir, "secret.md")}`]) {
+      const out = await run(b, { command, description: "read" });
+      expect(out.isError).toBe(true);
+      expect(text(out)).not.toContain(SECRET);
+    }
+    expect(text(await run(b, { command: "cat notes.md", description: "read" }))).toContain("needle here");
+  });
+});
+
 describe("fs tools", () => {
   it.skipIf(!CAN_SYMLINK)("judges a call by where a symlink really leads", async () => {
     const dir = await workspace();

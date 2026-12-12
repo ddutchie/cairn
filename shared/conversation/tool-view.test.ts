@@ -59,6 +59,12 @@ describe("cairnToolView", () => {
     const panels = cairnToolView({ name: "update_tasks", args: { cardIds: ["1"], priority: "high", columnType: "in_progress" }, ok: true }, { pending: true });
     expect(panels?.[0]).toMatchObject({ label: "Requested", blocks: [{ type: "rows", rows: [{ field: "priority", to: "high" }, { field: "column", to: "in progress" }] }] });
   });
+  it("shows the phone's propose_tasks outcome, and nothing for the desktop's proposal", () => {
+    const made = cairnToolView(call("propose_tasks", { projectId: "p" }, { ok: true, created: [{ id: "c1", title: "Order seeds" }, { id: "c2", title: "Rake" }] }));
+    expect(made?.[0]).toMatchObject({ label: "Created 2 tasks", blocks: [{ type: "text", text: "Order seeds" }, { type: "text", text: "Rake" }] });
+    expect(cairnToolView(call("propose_tasks", { projectId: "p" }, { dismissed: true, created: [] }))?.[0]).toMatchObject({ label: "Tasks" });
+    expect(cairnToolView(call("propose_tasks", { projectId: "p" }, { proposed: true, tasks: [{ title: "A" }] }))).toBeNull();
+  });
   it("shows an edit as a diff and an append as added only", () => {
     expect(cairnToolView(call("edit_note", { noteId: "n", oldString: "a", newString: "b" }))?.[0]).toMatchObject({ label: "Edit" });
     expect(cairnToolView(call("edit_note", { noteId: "n", newString: "b" }))?.[0]).toMatchObject({ label: "Appended" });

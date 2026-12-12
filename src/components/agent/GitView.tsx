@@ -248,7 +248,7 @@ export function GitView({ cwd }: GitViewProps) {
         model: agentConfig.model,
         apiKey: agentConfig.apiKey,
       };
-      const msg = await aiClient.generateCommitMessage({ diff, config });
+      const msg = await aiClient.generateCommitMessage({ diff, config, cwd });
       setCommitSubject(msg.subject);
       setCommitBody(msg.body);
     } catch (e) {
@@ -301,6 +301,7 @@ export function GitView({ cwd }: GitViewProps) {
       const result = await aiClient.generatePrDescription({ 
         diff, 
         config, 
+        cwd,
         template: template || undefined 
       });
       setPrTitle(result.title);
