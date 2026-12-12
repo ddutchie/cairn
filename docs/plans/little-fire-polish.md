@@ -23,3 +23,51 @@ For movement, walk from grass onto a bridge, then cross a cave deck and splash t
 On branch `codex/little-fire-polish`, the camp, heroes, NPCs, foliage, original runestone carvings, spatial ambience, enemy voices and footstep passes are in place. Run `node scripts/little-fire-sheets.mjs` for review sheets and `npm run audio:studio` for sound previews. Commit each tested step separately and refresh the Apple TV bundle with `node mobile/scripts/gen-native-arcade.js` before building for Living Room.
 
 Enemy decisions run through `systems/foes.ts` and per-kind brains in `foes/`. Bats have explicit flight phases. Other behaviors use timers and ordered hooks. The movement and impact passes now plant feet on windup and vary recoil without changing AI timing. Next review death motion and verify chase, windup, strike, interruption and recovery in mixed waves. Check the live game on TV before judging animation, surround balance or frame time.
+
+## Twelve-day review · 12 December 2026
+
+Reviewed through `d62b1967`. The signed Release was installed on the Living Room Apple TV. The observations below come from the simulation and software renderer. Controller feel, TV contrast, Metal effects, frame pacing and surround playback still need a hands-on pass.
+
+### Reproduce
+
+- Run `npm run arcade:sim -- --standalone --run 12 all 5` for all four heroes across seeds 1–5. Each run carries its supplies, equipment and camp upgrades until defeat or the dawn after night 12.
+- Run `npm run arcade:sim -- --standalone --run 12 all 2 clear` to add a day-two cave attempt. The fixture skips travel to the entrance and selects the first reward.
+- Run `node scripts/little-fire-sheets.mjs tmp/little-fire-sheets --campaign` to capture 36 frames from a continuous Warden run on seed 1. Open `act-1.png` through `act-4.png`. Rows follow the days. Columns show daylight, dusk and night. The captures omit the HUD and screen overlays and sample camera and weather motion intermittently.
+
+### Pacing
+
+The standard bot completed 11 of 20 runs. All nine losses came from fire depletion on boss nights. The totals matched a rerun of the earlier `7bb59c6f` gameplay with the same review tools, although individual seeds and loss nights changed. Repeating the runs after the fire prompt and overcast lighting fixes yielded identical reports to the initial standalone review.
+
+| Hero | Clears out of five | Lost on nights | Interpretation |
+| --- | --- | --- | --- |
+| Ranger | 1 | 6, 9, 9, 9 | Test the Guardian's approach while moving back to camp. |
+| Mystic | 0 | 6, 6, 9, 12, 12 | Check how clearly the player can see attackers at the fire while casting. |
+| Warden | 5 | None | The close guard works well. One night-nine run fell to 34 of 170 HP. |
+| Keeper | 5 | None | Check whether the twin bosses remain legible in a dense pack. |
+
+The following counts include every hero. A failed campaign contributes no later nights. Median kills exclude the Keeper because its doubled wave budget changes the comparison.
+
+| Day | Weather | Reached dawn / attempted | Median kills | Review note |
+| --- | --- | --- | --- | --- |
+| 1 | Clear | 20/20 | 10 | The first dusk gives a clear change from gathering to defending. |
+| 2 | Breeze | 20/20 | 12 | The river crossing and first excursion still leave room to prepare. |
+| 3 | Mist | 20/20 | 16 | First Titan. Check the warning against mist and torch bloom on TV. |
+| 4 | Ash | 20/20 | 15 | A short lull. Ash and mist look similar in still frames without falling particles. |
+| 5 | Squall | 20/20 | 17 | The first camp raid competes with the return to the hearth. |
+| 6 | Storm | 17/20 | 22 | First losses. The giant can obscure the fire from the normal camera. |
+| 7 | Mist | 17/17 | 21.5 | Softer lighting after the giant, with little drop in enemy volume. |
+| 8 | Storm | 17/17 | 21 | A useful test of the windbreak and fuel warnings before night nine. |
+| 9 | Storm | 13/17 | 26 | Four losses. Eight surviving runs reached dawn with a boss still alive. |
+| 10 | Snow | 13/13 | 22 | Snow makes the act change clear and the warm camp easy to locate. |
+| 11 | Snow | 13/13 | 24.5 | The repeat weather puts more weight on the higher enemy pressure. |
+| 12 | Blizzard | 11/13 | 31.5 | Up to six simultaneous attackers within 26 units of the hearth among the three standard heroes. |
+
+In a separate experiment, changing only the bot's guard radius from 30 to 14 raised Ranger clears to 3/5 and Mystic clears to 2/5. These are strategy-sensitive samples. Keep combat values unchanged pending player testing. In eight extra day-two cave attempts, five reached a reward and three ended in defeat. The Ranger lost both attempts. No cave attempt timed out.
+
+### Changes and next checks
+
+- Fixed the isolated dusk fixture's missing weather and snow. Boss reports now use actual health so the dawn shatter cannot count as a kill. Added the Keeper and standalone seeds to the lab.
+- Corrected the controller prompt to show one wood spent. A full fire or a top-up that rounds to zero keeps the wood and awards no score. Direct feeding now respects the same distance and Cold Hearth checks as the prompt.
+- Cooled storm and snow horizons and softened direct daylight under thick clouds. Kept night colours intact.
+- **First TV priority** — play Ranger or Mystic on nights 6 and 9. Check whether attackers at the fire remain visible behind the boss, whether the low-fuel cue arrives in time, and whether the player can tell which interaction the clickpad will trigger. Consider a directional hearth warning only if those cues are hard to follow.
+- **Second TV priority** — compare dusk and night on days 10–12. Check snow glare, lightning, frame pacing and whether attack sounds carry above the blizzard. Compare the Keeper's two boss warnings against the ordinary finale.
