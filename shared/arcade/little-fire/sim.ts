@@ -1104,7 +1104,7 @@ export class LittleFireSim implements RendererPort {
   }
 
   /** Classes selectable on the title screen (Hearth Keeper unlocks once Valhalla is reached). */
-  private availableClasses(): HeroClass[] {
+  availableClasses(): HeroClass[] {
     return this.valhallaReached ? ["range", "magic", "melee", "keeper"] : ["range", "magic", "melee"];
   }
 
