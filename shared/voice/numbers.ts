@@ -184,7 +184,7 @@ export function numbersToWords(text: string): string {
     .replace(new RegExp(`([$£€¥])(${NUM})(\\s?[kKmMbB]\\b)?`, "g"), (_m, symbol: string, amount: string, scale?: string) => {
       const scaleWord = scale ? { k: " thousand", m: " million", b: " billion" }[scale.trim().toLowerCase()] ?? "" : "";
       if (scaleWord) {
-        const unit = symbol === "£" ? "pounds" : symbol === "€" ? "euros" : "dollars";
+        const unit = symbol === "£" ? "pounds" : symbol === "€" ? "euros" : symbol === "¥" ? "yen" : "dollars";
         const [w, f] = amount.replace(/,/g, "").split(".");
         return `${f ? decimalToWords(w, f) : integerToWords(w)}${scaleWord} ${unit}`;
       }

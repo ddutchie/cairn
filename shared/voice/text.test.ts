@@ -46,6 +46,11 @@ describe("sentence splitting", () => {
     expect(pieces.some((p) => p.includes("three point five"))).toBe(true);
   });
 
+  it("speaks a number that starts a sentence mid-line, and still drops list markers", () => {
+    expect(splitSpeakable("How many came? 12. That's a lot.")).toEqual(["How many came?", "twelve.", "That's a lot."]);
+    expect(splitSpeakable("Two steps:\n1. Open the note.\n2. Tap share.")).toEqual(["Two steps:", "Open the note.", "Tap share."]);
+  });
+
   it("streams deltas and says the code note once per reply", () => {
     const stream = new SpeechStream();
     const said = [
@@ -132,6 +137,7 @@ describe("numbers the voice used to mangle", () => {
   it("reads small money and yen", () => {
     expect(say("$0.99")).toBe("ninety nine cents");
     expect(say("¥500")).toBe("five hundred yen");
+    expect(say("¥5k")).toBe("five thousand yen");
   });
 });
 
