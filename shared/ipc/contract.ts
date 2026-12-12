@@ -97,7 +97,7 @@ import type {
 import type { ApprovalGrant } from "../types/approval";
 import type {
   ConflictCopy, ConflictResolution, DesktopSyncResult, PeerProtocol, RestorableRow, SyncActivityRow,
-  SyncPendingBreakdown, SyncStatus, SyncFolderWorkspace, DropboxSyncStatus, DropboxSignInResult, JoinWorkspaceRequest, SyncServiceName, S3SyncStatus, S3SaveRequest, S3SaveResult,
+  SyncPendingBreakdown, SyncStatus, SyncFolderWorkspace, DropboxSyncStatus, DropboxSignInResult, JoinWorkspaceRequest, SyncServiceName, S3SyncStatus, S3SaveRequest, S3SaveResult, SyncProjectScopeInfo, SyncProjectScopeChange,
 } from "../types/sync";
 import type {
   AutomationsFetchResult, ChatThemesFetchResult, PersonalitiesFetchResult, ProvidersFetchResult, RegistryFetchResult,
@@ -863,6 +863,10 @@ export interface IpcContract {
   "sync:s3Save": { args: [req: S3SaveRequest]; result: S3SaveResult };
   /** Forgets this computer's bucket and keys. Workspaces set to S3 wait offline until a bucket is saved again. */
   "sync:s3Forget": { args: []; result: { ok: true } };
+  /** Which projects this computer syncs, with every project there is to choose from. */
+  "sync:projectScope": { args: []; result: SyncProjectScopeInfo };
+  /** Sync only these projects on this computer (null: the whole workspace). Refused while another device lacks one of the rest. */
+  "sync:setProjectScope": { args: [req: { projects: string[] | null }]; result: SyncProjectScopeChange };
   /** Syncs the open workspace through a signed-in service (replaces a connected folder). */
   "sync:connectService": { args: [req: { service: SyncServiceName }]; result: { ok: true } };
   /** Workspaces other devices publish through a signed-in service. */
@@ -1458,6 +1462,8 @@ const CHANNELS: ChannelRecord = {
   "sync:s3Status": "read",
   "sync:s3Save": "read",
   "sync:s3Forget": "read",
+  "sync:projectScope": "read",
+  "sync:setProjectScope": "read",
   "sync:connectService": "read",
   "sync:listServiceWorkspaces": "read",
   "sync:removeFromFolder": "read",

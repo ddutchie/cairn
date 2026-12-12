@@ -932,6 +932,21 @@ export class SyncEngine {
     };
   }
 
+  /** Image names embedded by notes in scope: the live ones here, and in-scope note puts in `incoming`. */
+  private scopeEmbedNames(projects: ReadonlySet<string>, incoming: readonly OplogEntry[]): Set<string> {
+    const names = new Set<string>();
+    for (const row of this.selectIn("notes", "project_id", [...projects], "content", "deleted_at IS NULL")) {
+      for (const n of extractEmbedNames(row.content as string | null)) names.add(n);
+    }
+    for (const e of incoming) {
+      if (e.entity !== "notes" || e.op !== "put") continue;
+      const p = projectIdOf(e.payload);
+      if (p === null || !projects.has(p)) continue;
+      for (const n of extractEmbedNames(e.payload?.content as string | null)) names.add(n);
+    }
+    return names;
+  }
+
   /** Rows of `table` whose `col` is one of `values`, chunked to stay inside SQLite's parameter limit. */
   private selectIn(table: string, col: string, values: string[], cols: string, where: string): Record<string, unknown>[] {
     const out: Record<string, unknown>[] = [];
@@ -956,17 +971,27 @@ export class SyncEngine {
    * - `leave`: a newer put moved a row this device holds into a project outside
    *   its scope, so the local copy goes away without sending a delete.
    *
-   * Tags and image manifests are applied as they come: a scoped stream only
-   * carries the ones its projects use. A delete for a row this device never
+   * Tags are applied as they come: they are small and hold no project content.
+   * An image manifest is applied only when a note in scope embeds it, here or
+   * in this same batch, so a scoped device reading a whole-workspace stream
+   * doesn't download every image. A delete for a row this device never
    * had is applied too, as a tombstone shell, so a late stale put can't bring
    * the row back; the shell has no project and is never published.
    */
-  private scopeApplyVerdict(projects: ReadonlySet<string>, entry: OplogEntry): "apply" | "skip" | "leave" {
+  private scopeApplyVerdict(
+    projects: ReadonlySet<string>,
+    embedNames: ReadonlySet<string>,
+    entry: OplogEntry,
+  ): "apply" | "skip" | "leave" {
     switch (SCOPE_RULES[entry.entity]) {
       case "workspace":
       case "tag":
-      case "attachment":
         return "apply";
+      case "attachment": {
+        if (entry.op === "delete") return "apply";
+        const name = entry.payload?.name ?? readRow(this.db, entry.entity, entry.entity_id)?.name;
+        return typeof name === "string" && embedNames.has(name) ? "apply" : "skip";
+      }
       case "workspaceWide":
         return "skip";
       case "project":
@@ -1067,39 +1092,23 @@ export class SyncEngine {
    * kept and counted in `pending`; publish, then prune again. Tags and image
    * manifests are kept: they are small and hold no project content.
    */
-  pruneToScope(scope: ProjectScope): { removed: number; pending: number } {
-    const projects = new Set(scope.projects);
-    const existing = new Set(
-      (this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((r) => r.name),
-    );
+  pruneToScope(scope: ProjectScope): {
+    removed: number;
+    pending: number;
+    dropped: Array<{ entity: SyncableTable; entity_id: string; row: Record<string, unknown> }>;
+  } {
     const pendingRows = new Set(
       (this.db.prepare("SELECT entity, entity_id FROM sync_pending").all() as Array<{ entity: string; entity_id: string }>).map(
         (r) => `${r.entity}\u0000${r.entity_id}`,
       ),
     );
-    const doomed: Array<{ entity: SyncableTable; id: string }> = [];
+    const doomed: Array<{ entity: SyncableTable; entity_id: string; row: Record<string, unknown> }> = [];
     let pending = 0;
-    const consider = (entity: SyncableTable, id: string) => {
-      if (pendingRows.has(`${entity}\u0000${id}`)) pending++;
-      else doomed.push({ entity, id });
-    };
-    for (const table of PROJECT_OWNED_TABLES) {
-      if (!existing.has(table)) continue;
-      for (const r of this.db.prepare(`SELECT id, project_id FROM ${table}`).all() as Array<{ id: string; project_id: unknown }>) {
-        const p = projectIdOf(r);
-        if (p === null || !projects.has(p)) consider(table, r.id);
-      }
+    for (const r of this.rowsOutsideScope(scope)) {
+      if (pendingRows.has(`${r.entity}\u0000${r.entity_id}`)) pending++;
+      else doomed.push(r);
     }
-    if (existing.has("projects")) {
-      for (const r of this.db.prepare("SELECT id FROM projects").all() as Array<{ id: string }>) {
-        if (!projects.has(r.id)) consider("projects", r.id);
-      }
-    }
-    for (const table of SYNCABLE_TABLES) {
-      if (SCOPE_RULES[table] !== "workspaceWide" || !existing.has(table)) continue;
-      for (const r of this.db.prepare(`SELECT id FROM ${table}`).all() as Array<{ id: string }>) consider(table, r.id);
-    }
-    if (doomed.length === 0) return { removed: 0, pending };
+    if (doomed.length === 0) return { removed: 0, pending, dropped: [] };
 
     const fkRow = this.db.prepare("PRAGMA foreign_keys").get() as { foreign_keys?: number } | undefined;
     const fkWasOn = fkRow?.foreign_keys === 1;
@@ -1107,13 +1116,45 @@ export class SyncEngine {
     try {
       this.db.transaction(() => {
         this.setSuppress(true);
-        for (const d of doomed) this.dropLocalRow(d.entity, d.id);
+        for (const d of doomed) this.dropLocalRow(d.entity, d.entity_id);
         this.setSuppress(false);
       })();
     } finally {
       if (fkWasOn) this.db.prepare("PRAGMA foreign_keys = ON").run();
     }
-    return { removed: doomed.length, pending };
+    return { removed: doomed.length, pending, dropped: doomed };
+  }
+
+  /**
+   * Every row this device holds that `scope` leaves out, tombstones included,
+   * children before their project. What `pruneToScope` would remove, so a
+   * caller can check first that other devices already hold the live ones.
+   */
+  rowsOutsideScope(scope: ProjectScope): Array<{ entity: SyncableTable; entity_id: string; row: Record<string, unknown> }> {
+    const projects = new Set(scope.projects);
+    const existing = new Set(
+      (this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((r) => r.name),
+    );
+    const out: Array<{ entity: SyncableTable; entity_id: string; row: Record<string, unknown> }> = [];
+    for (const table of PROJECT_OWNED_TABLES) {
+      if (!existing.has(table)) continue;
+      for (const r of this.db.prepare(`SELECT * FROM ${table}`).all() as Array<Record<string, unknown>>) {
+        const p = projectIdOf(r);
+        if (p === null || !projects.has(p)) out.push({ entity: table, entity_id: String(r.id), row: r });
+      }
+    }
+    if (existing.has("projects")) {
+      for (const r of this.db.prepare("SELECT * FROM projects").all() as Array<Record<string, unknown>>) {
+        if (!projects.has(String(r.id))) out.push({ entity: "projects", entity_id: String(r.id), row: r });
+      }
+    }
+    for (const table of SYNCABLE_TABLES) {
+      if (SCOPE_RULES[table] !== "workspaceWide" || !existing.has(table)) continue;
+      for (const r of this.db.prepare(`SELECT * FROM ${table}`).all() as Array<Record<string, unknown>>) {
+        out.push({ entity: table, entity_id: String(r.id), row: r });
+      }
+    }
+    return out;
   }
 
   /**
@@ -1128,17 +1169,19 @@ export class SyncEngine {
    * With `scope`, entries outside those projects are ignored, and a row that a
    * newer put moved into a project outside the scope is removed from this
    * device only. Those rows are listed in `left`, apart from `applied`, so a
-   * caller can tidy up (a note's .md file) without treating it as a delete.
+   * caller can tidy up (a note's .md file) without treating it as a delete;
+   * each carries the row as it was just before it was removed.
    */
   applyRemote(entries: OplogEntry[], opts?: { scope?: ProjectScope }): {
     conflictCopies: string[];
     applied: Array<{ entity: SyncableTable; entity_id: string; op: Op }>;
-    left: Array<{ entity: SyncableTable; entity_id: string }>;
+    left: Array<{ entity: SyncableTable; entity_id: string; row: Record<string, unknown> }>;
   } {
     const conflictCopies: string[] = [];
     const applied: Array<{ entity: SyncableTable; entity_id: string; op: Op }> = [];
-    const left: Array<{ entity: SyncableTable; entity_id: string }> = [];
+    const left: Array<{ entity: SyncableTable; entity_id: string; row: Record<string, unknown> }> = [];
     const scopeProjects = opts?.scope ? new Set(opts.scope.projects) : null;
+    const scopeEmbeds = scopeProjects ? this.scopeEmbedNames(scopeProjects, entries) : null;
     let recorded = false;
     const sorted = [...entries].sort((a, b) => compareHlc(a.hlc, b.hlc));
 
@@ -1170,11 +1213,12 @@ export class SyncEngine {
         if (!(SYNCABLE_TABLES as readonly string[]).includes(entry.entity)) continue;
         this.hlc.receive(entry.hlc);
         if (scopeProjects) {
-          const verdict = this.scopeApplyVerdict(scopeProjects, entry);
+          const verdict = this.scopeApplyVerdict(scopeProjects, scopeEmbeds ?? new Set(), entry);
           if (verdict === "skip") continue;
           if (verdict === "leave") {
+            const row = readRow(this.db, entry.entity, entry.entity_id) ?? {};
             this.dropLocalRow(entry.entity, entry.entity_id);
-            left.push({ entity: entry.entity, entity_id: entry.entity_id });
+            left.push({ entity: entry.entity, entity_id: entry.entity_id, row });
             continue;
           }
         }

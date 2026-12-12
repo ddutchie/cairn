@@ -21,7 +21,7 @@
  */
 
 /** The registered Dropbox app key. Empty until the app is registered. */
-export const DROPBOX_APP_KEY = "";
+export const DROPBOX_APP_KEY = "504hvlkc6kve7nk";
 
 /** Fixed loopback port, because Dropbox only accepts a pre-registered redirect URI. */
 export const DROPBOX_REDIRECT_PORT = 48765;

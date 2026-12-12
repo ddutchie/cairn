@@ -127,6 +127,26 @@ export interface S3SaveRequest {
 
 export type S3SaveResult = { status: "saved" } | { status: "error"; error: string };
 
+/** A project the open workspace has, here or on the other devices it syncs with. */
+export interface SyncScopeProject {
+  id: string;
+  name: string;
+  /** True when this computer holds the project now. */
+  onThisComputer: boolean;
+}
+
+/** Which projects this computer syncs, and the projects there are to choose from. */
+export interface SyncProjectScopeInfo {
+  /** Chosen project ids, or null for the whole workspace. */
+  scope: string[] | null;
+  projects: SyncScopeProject[];
+}
+
+/** The result of choosing which projects this computer syncs. */
+export type SyncProjectScopeChange =
+  | { ok: true; removedProjects: number }
+  | { ok: false; message: string };
+
 /** `sync:joinWorkspace`: where the workspace is published, and the empty local folder to put it in. */
 export type JoinWorkspaceRequest = (
   | { syncFolder: string; service?: undefined }

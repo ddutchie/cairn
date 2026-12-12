@@ -36,7 +36,16 @@ import { readWorkspaceConfig, getDbPathForWorkspace } from "./workspace-config";
 import { startFileWatcher, suppressNextChange } from "./file-watcher";
 import { indexNotesPeople } from "./db/people-indexing";
 import { FrontmatterRetryQueue, meetingNotesForSync, refreshMeetingFrontmatter } from "./people-files";
-import { syncNotesFromDisk, writeNoteFile, deleteNoteFile, setPathRemover, reconcileProjectFolders } from "./notes-files";
+import {
+  syncNotesFromDisk,
+  writeNoteFile,
+  deleteNoteFile,
+  hardDeleteNoteFile,
+  deleteProjectNotesDir,
+  setPathRemover,
+  reconcileProjectFolders,
+} from "./notes-files";
+import type { RowOutOfScope } from "./sync/desktop-sync";
 import { markMcpNotificationsRead, getNoteByIdIncludingTombstoned, findNestedConflictCopies, reconcileInterruptedCodingSessions, changeFeedHead, recordOwnWrite, pruneChangeFeed, noteChangeBaseHead, discardNoteChangeBasesSince, pruneNoteChangeBases } from "./db/queries";
 import { recoverInterruptedRuns } from "./db/automation-queries";
 import { getProjectName } from "./ipc/result-helpers";
@@ -566,6 +575,27 @@ app.whenReady().then(async () => {
   // Register once so both the periodic loop and the manual sync:now IPC handler
   // re-emit .md files for inbound note changes.
   desktopSync.setNoteFileProjector(projectNoteToDisk);
+  // Per-project sync: when this computer stops keeping some rows (a note moved
+  // to a project it doesn't sync, or projects left out in Settings), remove
+  // their files. The rows are already gone, so the watcher can't read this as a
+  // delete. Note files are removed outright: each is a copy of a note the
+  // other devices hold. Left-out project folders then go to the OS trash, since
+  // they can still hold files Cairn doesn't sync.
+  desktopSync.setScopeFileCleaner((rows: readonly RowOutOfScope[]) => {
+    const droppedProjects = new Map<string, string>();
+    for (const r of rows) {
+      if (r.entity === "projects" && typeof r.row.name === "string") droppedProjects.set(r.entity_id, r.row.name);
+    }
+    const remainingNames = (ctx.db.prepare("SELECT name FROM projects").all() as Array<{ name: string }>).map((p) => p.name);
+    for (const r of rows) {
+      if (r.entity !== "notes") continue;
+      const projectId = typeof r.row.project_id === "string" ? r.row.project_id : "";
+      const projectName = droppedProjects.get(projectId) ?? getProjectName(ctx.db, projectId);
+      suppressNextChange(r.entity_id);
+      hardDeleteNoteFile(ctx.workspacePath, projectName, r.entity_id);
+    }
+    for (const name of droppedProjects.values()) deleteProjectNotesDir(ctx.workspacePath, name, remainingNames);
+  });
   desktopSync.setAttachmentWorkspaceProvider(() => ctx.workspacePath);
   // A workspace set to sync through a service gets this computer's account for it (null when signed out).
   desktopSync.setServiceStoreProvider((service: string) =>
