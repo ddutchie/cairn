@@ -10,7 +10,7 @@ const root = fileURLToPath(new URL("../shared/arcade/", import.meta.url));
 const bundle = buildSync({
   stdin: { resolveDir: root, contents: `
     export { foeModel, HERO_SPECS, heroModel, npcModel } from "./little-fire/models";
-    export { buildLogMesh, buildFirePitMesh, buildTentMesh, buildBridgeMesh } from "./little-fire/models";
+    export { getForestMeshes, buildLogMesh, buildFirePitMesh, buildTentMesh, buildBridgeMesh } from "./little-fire/models";
     export { Framebuffer3D, makeCam3D } from "./pixel/raster3d";
     export { FOES } from "./little-fire/foes";
     export { npcAccents } from "./model-viewer/little-fire-catalogue";
@@ -67,7 +67,7 @@ function sheet(name, entries, props = false) {
           { x: sign * distance * 0.8, y: -sign * distance, z: zCenter + distance * 0.8 },
           { x: 0, y: 0, z: zCenter }, cell, row, 40, 0.5,
         );
-        fb.drawMesh(cam, model, 0, 0, 0);
+        for (const mesh of [model].flat()) fb.drawMesh(cam, mesh, 0, 0, 0);
         for (let y = 0; y < row; y++) for (let x = 0; x < cell; x++) {
           const index = y * cell + x;
           if (fb.zbuf[index]) square(center - cell / 2 + x, 42 + side * row + y, 1, fb.rgba.subarray(index * 4, index * 4 + 3));
@@ -112,6 +112,15 @@ if (!selection.length) {
     ["TENT", game.buildTentMesh(), 53, 9],
     ["LOG", game.buildLogMesh(), 12, 3],
     ["BRIDGE", game.buildBridgeMesh(), 84, 9],
+  ], true);
+  const forest = game.getForestMeshes();
+  const { body, runes, runesLit } = forest.runestoneParts;
+  sheet("forest", [
+    ["STUMP", forest.stump, 15, 2.5],
+    ["RUIN", forest.ruinPillar, 32, 12],
+    ["CAVE", forest.cavernArch, 65, 14],
+    ["READ", [body, runes], 34, 13],
+    ["UNREAD", [body, runesLit], 34, 13],
   ], true);
   sheet("caves", kinds.filter(k => k !== "titan").map(k => [k, game.foeModel(k, true)]));
   sheet("heroes", Object.entries(game.HERO_SPECS).map(([k, spec]) => [spec.name, game.heroModel(k)]));

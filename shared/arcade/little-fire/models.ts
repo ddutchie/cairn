@@ -1495,19 +1495,15 @@ function runestoneVoxel(x: number, y: number, z: number): { color: string; carve
   const maxY = z >= 18 ? 4 : adx >= halfW - 0.8 ? 4 : 5;
   if (y < minY || y > maxY) return null;
 
-  // Carved crimson-ochre Nordic knotwork & runes on the front face (y = 1) and subtle rear echo (y = 5)
-  const carvedFace = y === 1 || (y === 5 && z >= 6 && z <= 14);
-  if (carvedFace) {
-    const borderBand = z >= 2 && z <= 17 && (Math.abs(adx - (halfW - 1.1)) < 0.7 || z === 3 || (z >= 15 && z <= 16 && adx <= 2));
-    // Interlaced serpent / figure-8 rings down the heart of the stone
-    const r1 = Math.hypot(dx, (z - 12.2) * 0.95);
-    const r2 = Math.hypot(dx, (z - 7.4) * 0.95);
-    const serpentLoop = (r1 >= 1.9 && r1 <= 3.1) || (r2 >= 1.9 && r2 <= 3.1);
-    const runeTicks = adx <= 1 && ((z >= 5 && z <= 14 && (z + adx) % 2 === 0) || (z === 4 && adx === 1));
-    if (y === 1 && (borderBand || serpentLoop || runeTicks)) {
-      return z >= 8 && z <= 13 && (serpentLoop || runeTicks) ? cut("#994330", 0) : (x + z) % 3 === 0 ? cut("#522119", 1) : cut("#7a3122", 2);
+  // Leave a granite channel around the carved double diamond so the lit
+  // version still reads as a glyph when viewed from across the clearing.
+  if (y === 1 || y === 5) {
+    const ring = adx + Math.abs(z - 12) === 3 || adx + Math.abs(z - 6) === 3;
+    const stem = dx === 0 && z >= 5 && z <= 13;
+    if (ring || stem) return stem ? cut("#b05a32", 0) : cut("#843522", 2);
+    if (y === 1 && ((adx === 4 && z >= 4 && z <= 9) || (z === 16 && adx === 1))) {
+      return cut("#64261d", 1);
     }
-    if (y === 5 && serpentLoop && adx <= 2) return cut("#6b3126", 1);
   }
 
   // Weathered Nordic granite + subtle damp foot & moss flecks
@@ -1573,8 +1569,7 @@ export function getForestMeshes(): ForestMeshes {
 
   const stumpLp = new LowPoly(rand, true);
   stumpLp.column(0, 0, 0, 4.2, 3.5, 5.5, 6, { c: "#4a3220", top: "#c89d66", topAt: 0.75, vary: 0.05 });
-  const stump = stumpLp.build();
-  stump.lod = undefined;
+
 
   const sapLp = new LowPoly(rand, true);
   sapLp.column(0, 0, 0, 2.2, 1.6, 8, 5, { c: "#4a3220", vary: 0.04 });
@@ -1640,11 +1635,11 @@ export function getForestMeshes(): ForestMeshes {
     },
   });
   // Recessed pitch-dark cave throat tucked cleanly behind the jambs
-  cavLp.box(0, 5.2, -0.5, 18.5, 5.5, 22.5, { c: "#0f131d", vary: 0.02 });
+  cavLp.box(0, 3, -0.5, 18.5, 6, 22.5, { c: "#0f131d", vary: 0.02 });
   // Low flanking threshold cairn stones outside the portal beacon spots
   cavLp.blob(-13.5, -6.5, 1.4, 3.6, 2.8, 2.4, slateDark, 0, 0.2);
   cavLp.blob(13.5, -6.5, 1.4, 3.6, 2.8, 2.4, slateDark, 0, 0.2);
-  const cavernArch = cavLp.build();
+
 
   // Glowing cavern crystal spires
   const cryLp = new LowPoly(rand, true);
@@ -1667,7 +1662,34 @@ export function getForestMeshes(): ForestMeshes {
   ruinLp.column(0, 0, 0, 6.5, 6.0, 4, 6, stone);
   ruinLp.column(0, 0, 4, 4.8, 4.4, 17, 6, stone, { lean: [1.2, -0.8], jitter: 0.1 });
   ruinLp.column(0, 0, 21, 5.8, 5.4, 3.5, 6, stone);
+  // Add wear after all base shapes so the shared seeded sequence stays stable.
+  const moss = { c: "#49603b", top: "#74814b", topAt: 0.55 };
+  ruinLp.column(1, -0.7, 18.8, 4.9, 5.2, 1.4, 6, { c: "#51574e" });
+  ruinLp.blob(-2.4, -2, 24.3, 3.3, 2.7, 1.3, moss);
+  ruinLp.blob(-4, -2.4, 22.2, 1.5, 1.5, 3.2, moss);
+  ruinLp.blob(4, 2, 3, 3.2, 2.8, 2.2, stone);
   const ruinPillar = ruinLp.build();
+
+  // Splayed roots and exposed heartwood tie a felled tree to its pickup.
+  stumpLp.column(0.2, 0, 5.38, 1.8, 1.7, 0.2, 8, { c: "#b16c39", vary: 0.025 });
+  for (let i = 0; i < 5; i++) {
+    const angle = i * Math.PI * 0.4;
+    const x = Math.cos(angle), y = Math.sin(angle);
+    stumpLp.seg([2.5 * x, 2.5 * y, 1.65], [5.3 * x, 5.3 * y, -0.55],
+      1.8, 0.55, 5, { c: i % 2 ? "#51331e" : "#613b21" });
+  }
+  const stump = stumpLp.build();
+  stump.lod = undefined;
+
+  // Stack slate markers clear of the doorway and its beacon positions.
+  for (const side of [-1, 1]) {
+    const x = side * 16;
+    cavLp.blob(x, -9, 1.6, 5, 4, 3, slate);
+    cavLp.blob(x + 0.5, -9, 4.6, 3.6, 3, 1.9, slateDark);
+    cavLp.blob(x, -9, 6.7, 2.6, 2.2, 1.3, slateMoss);
+  }
+  cavLp.blob(-8, -4, 28.8, 6, 4.5, 2.8, moss);
+  const cavernArch = cavLp.build();
   const runestone = buildRunestoneMesh();
   const runestoneParts = buildRunestoneParts();
 
