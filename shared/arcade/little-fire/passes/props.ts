@@ -6,13 +6,13 @@ import { LIGHTNING_BURN } from "../tuning";
 import { getFlora, speciesFor } from "../../pixel/flora";
 import { clamp } from "../../pixel/kinds";
 import { propMesh } from "../../pixel/props";
-import type { Mesh3D, PortStaticGeometry } from "../../pixel/raster3d";
+import type { Mesh3D, PortStaticGeometry, Tri3D } from "../../pixel/raster3d";
 import { hash2, vnoise } from "../../pixel/terrain";
 import { drawCaveRuin, ruinMeshes } from "../cave-ruin-models";
 import { BAKE_R, bakeIndex } from "../ground";
 import { getForestMeshes } from "../models";
 import type { DecorProp } from "../decor";
-import { CYCLE_FRAMES, WORLD_R, type LittleFireSim } from "../sim";
+import { CYCLE_FRAMES, WORLD_R, type LittleFireSim, type RockProp } from "../sim";
 import { placeUndergrowth } from "../undergrowth";
 import { charTint, drawMeshFlames, type MeshFlameOpts } from "./afterlife";
 import type { FrameCtx } from "./frame";
@@ -62,14 +62,22 @@ function nearbyScenery(list: readonly SceneryPoint[], cx: number, cy: number, ra
 }
 
 export function drawRocks(f: PropsFrame): void {
-  const { cam } = f;
+  const { cx, cy, propR2 } = f;
   const s = f.sim;
-  const fb = f.fb;
-  const { cx, cy, propR2, cx: focusX, cy: focusY, cz: focusZ } = f;
   const forest = getForestMeshes();
   for (const index of nearbyScenery(s.rocks, cx, cy, Math.sqrt(propR2))) {
     const r = s.rocks[index];
     if ((r.x - cx) ** 2 + (r.y - cy) ** 2 > propR2) continue;
+    drawRockSingle(f, forest, r);
+  }
+}
+
+/** One rock, exactly as drawn before the static bake: cull, sway, mesh, flames. */
+function drawRockSingle(f: PropsFrame, forest: ReturnType<typeof getForestMeshes>, r: RockProp): void {
+  const { cam } = f;
+  const s = f.sim;
+  const fb = f.fb;
+  const { cx: focusX, cy: focusY, cz: focusZ } = f;
     let mesh: Mesh3D;
     const tint = 1;
     let emit = 0, spec = 0, shin = 0;
@@ -86,7 +94,7 @@ export function drawRocks(f: PropsFrame): void {
     } else if (r.kind === "ruin") {
       if (r.variant === 1) {
         drawCaveRuin(fb, cam, { x: r.x, y: r.y, kind: "fountain" }, r.z, s.calm ? 0 : s.animT, false);
-        continue;
+        return;
       }
       mesh = r.variant === 4 ? ruinMeshes.arch : r.variant % 2 ? ruinMeshes.column : forest.ruinPillar;
     } else if (r.kind === "runestone") {
@@ -109,7 +117,7 @@ export function drawRocks(f: PropsFrame): void {
     const rockFade = r.kind === "flower"
       ? "none"
       : f.foregroundFade(cam, focusX, focusY, focusZ, r.x, r.y, r.z + (mesh.cz + mesh.rad) * r.scale, mesh.rad * r.scale);
-    if (rockFade === "hide") { fb.swayX = fb.swayY = fb.swayZ = 0; continue; }
+    if (rockFade === "hide") { fb.swayX = fb.swayY = fb.swayZ = 0; return; }
     fb.stipple = rockFade === "stipple";
     if (r.kind === "runestone") {
       // A story line waits unread: the carvings light rune green and breathe (steady under Reduce Motion).
@@ -128,7 +136,6 @@ export function drawRocks(f: PropsFrame): void {
     if (burns && rockFade === "none") drawMeshFlames(fb, cam, s, mesh, r.x, r.y, r.z, r.yaw, r.scale, f.afterlife, STONE_FLAMES);
     fb.stipple = false;
     fb.swayX = fb.swayY = fb.swayZ = 0;
-  }
 }
 
 /** Camp scatter: pebbles and dry tufts seeded around the clearing to break the ground grid where it is barest. Render-only, deterministic, no sim state. */
