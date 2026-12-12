@@ -46,7 +46,7 @@ export const titan = defineFoe<TitanBrain>({
   kind: "titan",
   tuning: { hp: [22, 3], speed: 0.8, damage: 6, windup: 0, reach: 30, mass: 25, score: 350, deathCue: "foe-death-titan" },
   look: {
-    rigScale: 1.85, hitSquash: 0.06, deathStyle: { spread: 0.75, up: 0.7, life: 1.4 },
+    rigScale: 1.85, hitSquash: 0.06, deathStyle: { spin: 0.25, bounce: 0.08, spread: 0.75, up: 0.7, life: 1.4 },
     deathFlash: { dz: 12, rgb: [1, 0.45, 0.18], power: 1.8, size: 34, radius: 175 },
     decal: { r: 16, color: [46, 38, 30] },
     bar: { z: 34, w: 32 },

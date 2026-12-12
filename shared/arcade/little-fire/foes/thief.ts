@@ -28,7 +28,7 @@ export const thief = defineFoe<ThiefBrain>({
   ambientCall: "foe-ambient-thief",
   tuning: { hp: [18, 2], speed: 1.3, damage: 4, windup: 10, recovery: 3, reach: 20, mass: 0.5, score: 55, deathCue: "foe-death-small" },
   look: {
-    rigScale: 1.35, hitSquash: 0.3, deathStyle: { spread: 1.6, up: 1.0, life: 0.6 },
+    rigScale: 1.35, hitSquash: 0.3, deathStyle: { spin: 1.38, bounce: 0.42, spread: 1.6, up: 1.0, life: 0.6 },
     deathFlash: { dz: 8, rgb: [1, 0.6, 0.2], power: 1.2, size: 20, radius: 100 },
   },
   rig: bipedRig(4, 3, 9, 3, [4, 7]),

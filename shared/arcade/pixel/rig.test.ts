@@ -72,6 +72,25 @@ describe("buildRig / partTransforms", () => {
 });
 
 describe("Debris", () => {
+  it("scales tumble and rebound independently and keeps the original defaults", () => {
+    const kit = columnKit();
+    const xf = partTransforms(kit, { parts: kit.parts.map(() => ({ pitch: 0, roll: 0, yaw: 0 })), lift: 0 });
+    function sample(spin?: number, bounce?: number) {
+      const debris = new Debris(5, () => 0.75);
+      debris.shatter(kit, xf, 0, 0, 0, 0, 0, 0, 1, { spin, bounce });
+      const poses: number[][] = [];
+      const fb = { drawMeshPose: (_cam: unknown, _mesh: unknown, ...pose: number[]) => poses.push(pose) };
+      for (let i = 0; i < 32; i++) debris.step(() => 0);
+      debris.draw(fb as unknown as Framebuffer3D, {} as ReturnType<typeof makeCam3D>);
+      return poses[0];
+    }
+    const normal = sample();
+    expect(normal).toEqual(sample(1, 0.35));
+    expect(sample(0, 0).slice(2, 6)).toEqual([0, 0, 0, 0]);
+    expect(sample(2, 0.35)[3]).toBeCloseTo(normal[3] * 2);
+    expect(sample(1, 0.6)[2]).toBeGreaterThan(normal[2]);
+  });
+
   it("caps the pool, lands on the ground and expires", () => {
     const kit = columnKit();
     const xf = partTransforms(kit, { parts: kit.parts.map(() => ({ pitch: 0, roll: 0, yaw: 0 })), lift: 0 });

@@ -11,7 +11,7 @@ import { CharacterRigs } from "../character-rigs";
 import { type FoeLook, FOES, foeTable } from "../foes";
 import type { FoeKind } from "../models";
 import { FOE_MASS } from "../foes";
-import type { Enemy } from "../sim";
+import type { Enemy, FoeDeath } from "../sim";
 import type { FrameCtx } from "./frame";
 import { DEATH_STYLE, LiveFoe } from "./shared";
 import { clamp } from "../../pixel/kinds";
@@ -53,10 +53,7 @@ export function drawFoes(f: FoesFrame): void {
   for (const d of s.deaths) {
     const was = f.liveFoes.get(d.id) ?? seen.get(d.id);
     if (!was?.xf) continue;
-    const k = 1.4 / Math.sqrt(FOE_MASS[d.kind]);
-    const baseStyle = DEATH_STYLE[d.kind];
-    const style = d.boss ? { ...baseStyle, life: (baseStyle?.life ?? 1) * 6 } : baseStyle;
-    f.debris.shatter(f.rigs.foeRig(was.kind, was.cave, was.giant).kit, was.xf, was.x, was.y, was.z, was.yaw, d.kx * k, d.ky * k, 1, style);
+    shatterFoe(f, was, d);
     const { deathFlash: flash = DEFAULT_DEATH_FLASH, decal } = FOES[d.kind].look;
     if (!s.calm) f.flashes.add(was.x, was.y, was.z + flash.dz, ...flash.rgb, flash.power, flash.size, flash.radius);
     if (decal) f.decals.add(was.x, was.y, decal.r, 420, decal.color);
@@ -69,6 +66,18 @@ export function drawFoes(f: FoesFrame): void {
     for (let left = steps; left > 1e-6; left -= 1) f.debris.step(f.heightFn, Math.min(1, left));
     f.debris.draw(fb, cam);
   }
+}
+
+/** Both worlds use the last visible rig, including custom cave kits. */
+export function shatterFoe(f: Pick<FrameCtx, "sim" | "rigs" | "debris">, was: LiveFoe, d: FoeDeath): void {
+  if (!was.xf) return;
+  const kit = was.kit ?? f.rigs.foeRig(was.kind, was.cave, was.giant).kit;
+  const base = DEATH_STYLE[d.kind];
+  const style = f.sim.calm
+    ? { spin: 0, bounce: 0, spread: 0.12, up: 0.1, life: 0.28 }
+    : d.boss ? { ...base, life: (base.life ?? 1) * 6 } : base;
+  const k = f.sim.calm ? 0 : 1.4 / Math.sqrt(FOE_MASS[d.kind]);
+  f.debris.shatter(kit, was.xf, was.x, was.y, was.z, was.yaw, d.kx * k, d.ky * k, 1, style);
 }
 
 /** What posing a foe reads, so the model viewer can pose one without a run. */

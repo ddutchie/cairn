@@ -25,9 +25,9 @@ import { gearAffixLine, gearBase, isWeapon, legendaryPerk, RARITY_COLOR } from "
 import { titanBrain } from "../../foes";
 import { getForestMeshes } from "../../models";
 import { MAX_RELICS, RELIC_BY_ID, relicColor, relicLine } from "../../relics";
-import { FOE_MASS, FOES } from "../../foes";
+import { FOES } from "../../foes";
 import type { LittleFireSim } from "../../sim";
-import { evaluateFoe } from "../foes";
+import { evaluateFoe, shatterFoe } from "../foes";
 import type { FrameCtx } from "../frame";
 import { appendSkyBoltLights, drawSkyBolts, skyBoltFlash } from "../projectiles";
 import { drawHearingDebug, drawSlamRings } from "../fx";
@@ -36,7 +36,7 @@ import { drawActionButton, drawBossBar, drawHudHealth } from "../hud/hud";
 import { drawDebugOverlays, recordDebugLights } from "../hud/debug";
 import { drawEnemyHealthBars } from "../hud/overlays";
 import { drawGameOver } from "../hud/panels";
-import { CAVE_IMPACT_TICKS, DEATH_STYLE, LiveFoe } from "../shared";
+import { CAVE_IMPACT_TICKS, LiveFoe } from "../shared";
 import { drawCaveTraps } from "./traps-map";
 
 /**
@@ -796,10 +796,7 @@ export function drawCave(f: CaveFrame): void {
   for (const d of s.deaths) {
     const was = f.liveFoes.get(d.id) ?? caveSeen.get(d.id);
     if (!was?.xf) continue;
-    const k = 1.4 / Math.sqrt(FOE_MASS[d.kind]);
-    const baseStyle = DEATH_STYLE[d.kind];
-    const style = d.boss ? { ...baseStyle, life: (baseStyle?.life ?? 1) * 6 } : baseStyle;
-    f.debris.shatter(was.kit ?? f.rigs.foeRig(was.kind, was.cave).kit, was.xf, was.x, was.y, was.z, was.yaw, d.kx * k, d.ky * k, 1, style);
+    shatterFoe(f, was, d);
     const flash = FOES[d.kind].look.deathFlash ?? { dz: 10, rgb: [0.55, 0.8, 1.0] as const, power: 1.1, size: 20, radius: 105 };
     if (!s.calm) f.flashes.add(was.x, was.y, was.z + flash.dz, ...flash.rgb, flash.power, flash.size, flash.radius);
   }

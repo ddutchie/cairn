@@ -430,6 +430,9 @@ export interface ShatterStyle {
   spread?: number;
   up?: number;
   life?: number;
+  /** Angular speed multiplier and fraction of vertical speed retained on landing. */
+  spin?: number;
+  bounce?: number;
 }
 
 interface Piece {
@@ -437,7 +440,7 @@ interface Piece {
   x: number; y: number; z: number;
   vx: number; vy: number; vz: number;
   yaw: number; pitch: number; roll: number;
-  wy: number; wp: number; wr: number;
+  wy: number; wp: number; wr: number; bounce: number;
   life: number;
   tint: number;
 }
@@ -462,18 +465,18 @@ export class Debris {
     const spread = style.spread ?? 1, up = style.up ?? 1, lifeK = style.life ?? 1;
     for (let i = 0; i < kit.parts.length; i++) {
       if (!kit.parts[i].mesh.tris.length) continue;
-      this.fling(kit.parts[i].mesh, xf[i].t, c, s, x, y, z, yaw, ix, iy, tint, spread, up, lifeK);
+      this.fling(kit.parts[i].mesh, xf[i].t, c, s, x, y, z, yaw, ix, iy, tint, spread, up, lifeK, style);
     }
     // What it held breaks away on its own (transforms `drawRig` appended after the parts).
     // Only held items whose socket the rig has were given a transform, in order (`heldTransforms`).
     const held = (kit.held ?? []).filter((h) => kit.sockets?.[h.socket]);
     for (let h = 0; h < held.length && kit.parts.length + h < xf.length; h++) {
-      this.fling(held[h].mesh, xf[kit.parts.length + h].t, c, s, x, y, z, yaw, ix, iy, tint, spread, up * 1.3, lifeK);
+      this.fling(held[h].mesh, xf[kit.parts.length + h].t, c, s, x, y, z, yaw, ix, iy, tint, spread, up * 1.3, lifeK, style);
     }
   }
 
   private fling(mesh: Mesh3D, t: V3, c: number, s: number, x: number, y: number, z: number, yaw: number,
-    ix: number, iy: number, tint: number, spread: number, up: number, lifeK: number): void {
+    ix: number, iy: number, tint: number, spread: number, up: number, lifeK: number, { spin = 1, bounce = 0.35 }: ShatterStyle): void {
     const r = this.rand;
     if (this.pieces.length >= this.cap) this.pieces.shift();
     this.pieces.push({
@@ -481,7 +484,7 @@ export class Debris {
       x: t[0] * c - t[1] * s + x, y: t[0] * s + t[1] * c + y, z: t[2] + z,
       vx: ix * (0.8 + r() * 0.8) + (r() - 0.5) * 1.6 * spread, vy: iy * (0.8 + r() * 0.8) + (r() - 0.5) * 1.6 * spread, vz: (1.4 + r() * 2.2) * up,
       yaw, pitch: 0, roll: 0,
-      wy: (r() - 0.5) * 0.5, wp: (r() - 0.5) * 0.6, wr: (r() - 0.5) * 0.6,
+      wy: (r() - 0.5) * 0.5 * spin, wp: (r() - 0.5) * 0.6 * spin, wr: (r() - 0.5) * 0.6 * spin, bounce,
       life: Math.round((70 + Math.floor(r() * 30)) * lifeK), tint,
     });
   }
@@ -497,7 +500,7 @@ export class Debris {
       const g = ground(p.x, p.y);
       if (p.z < g) {
         p.z = g;
-        p.vz = Math.abs(p.vz) * 0.35;
+        p.vz = Math.abs(p.vz) * p.bounce;
         p.vx *= 0.6; p.vy *= 0.6; p.wy *= 0.6; p.wp *= 0.5; p.wr *= 0.5;
       }
       if ((p.life -= dt) <= 0) ps.splice(i, 1);

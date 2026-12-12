@@ -50,7 +50,7 @@ export const bat = defineFoe<BatBrain>({
   kind: "bat",
   tuning: { hp: [22, 3], speed: 1.48, damage: 8, windup: 0, reach: 22, mass: 0.45, score: 55, deathCue: "foe-death-bat" },
   look: {
-    rigScale: 1.5, hitSquash: 0.2, deathStyle: { spread: 1.5, up: 1.4, life: 0.7 },
+    rigScale: 1.5, hitSquash: 0.2, deathStyle: { spin: 1.28, bounce: 0.16, spread: 1.5, up: 1.4, life: 0.7 },
     deathFlash: { dz: 10, rgb: [0.85, 0.35, 1], power: 1.35, size: 22, radius: 120 },
   },
   rig: {
