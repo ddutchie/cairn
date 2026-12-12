@@ -786,7 +786,7 @@ export function drawCave(f: CaveFrame): void {
     const rig = f.rigs.foeRig(e.kind, !!e.cave);
     // Sleepers hold still and sit darker until they stir.
     const asleep = (e.dormant ?? 0) > 0;
-    const look = evaluateFoe(f, e, rig, { moving: true, asleep });
+    const look = evaluateFoe(f, e, rig, { asleep });
     const yaw = -e.yaw + Math.PI;
     const drawZ = FOES[e.kind].climb ? Math.max(e.z, s.surfaceZ(e.x, e.y, e.z)) : e.z;
     const xf = drawMovingRig(e, fb, cam, rig.kit, look.pose, e.x, e.y, drawZ, yaw, e.hitFlash ? 2 : asleep ? 0.75 : 1.2 * look.glow, 1, look.pitch, 0, look.squash);

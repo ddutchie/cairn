@@ -42,7 +42,7 @@ export function drawFoes(f: FoesFrame): void {
     const fl = lookOf(s.zoneAt(e.x, e.y)).foeFloor;
     // Part rig (slice 21): legs stride, arms swing, the body rocks back when hit.
     const fr = f.rigs.foeRig(e.kind, false, e.giant);
-    const look = evaluateFoe(f, e, fr, { moving: true });
+    const look = evaluateFoe(f, e, fr, { asleep: (e.dormant ?? 0) > 0 });
     const boost = look.glow * (e.champion ? 1.5 : 1);
     const tint = e.hitFlash > 0 ? 2.2 : 1.25 * fl * boost * f.aoAt(e.x, e.y); // flat floor; the rig darkens with distance
     const fyaw = -e.yaw + Math.PI;
@@ -77,20 +77,39 @@ export interface PoseFrame { readonly sim: { readonly calm: boolean; readonly an
 /** How a foe looks this frame: its pose, whole-body pitch, squash and tint boost. */
 export interface FoeLookNow { pose: RigPose; pitch: number; squash: number; glow: number }
 
-/**
- * Everything about a foe's look, in one place, built from the layers of its
- * `anim` (see `FoeAnim`). `moving` is whether it may walk at all (false for a
- * still preview); `planted` stops its legs on top of that. A sleeper holds a
- * fixed phase. State changes cross-fade (`fadePose`).
- */
-export function evaluateFoe(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["foeRig"]>, opts: { moving: boolean; asleep?: boolean }): FoeLookNow {
+// Render-only history. Repeated draws of a tick must not change the pose.
+const strides = new WeakMap<Enemy, { x: number; y: number; tick: number; weight: number }>();
+
+function walkWeight(e: Enemy, tick: number, planted: boolean): number {
+  const last = strides.get(e);
+  if (!last || tick < last.tick || tick - last.tick > 8) {
+    strides.set(e, { x: e.x, y: e.y, tick, weight: 0 });
+    return 0;
+  }
+  const dt = tick - last.tick;
+  if (planted) last.weight = 0;
+  else if (dt > 0) {
+    const speed = Math.hypot(e.x - last.x, e.y - last.y) / dt;
+    const target = clamp(speed / Math.max(0.1, e.speed), 0, 1);
+    last.weight += clamp(target - last.weight, -dt / 4, dt / 4);
+  }
+  last.tick = tick;
+  last.x = e.x;
+  last.y = e.y;
+  return last.weight;
+}
+
+/** The viewer specifies motion explicitly. Gameplay uses actual travel between draws. */
+export function evaluateFoe(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["foeRig"]>, opts: { moving?: boolean; asleep?: boolean }): FoeLookNow {
   const s = f.sim;
-  const anim = FOES[e.kind].anim, brain = e.brain as never;
+  const def = FOES[e.kind], anim = def.anim, brain = e.brain as never;
   const strideRate = anim?.stride?.(brain) ?? 0.2;
   const ph = opts.asleep ? e.id : s.calm ? 0 : s.animT * strideRate + e.id;
-  const mv = s.calm || !opts.moving || opts.asleep || anim?.planted?.(brain) ? 0 : 1;
+  const telling = !!e.windup || !!def.telling?.(brain);
+  const planted = s.calm || !!opts.asleep || !!e.pinned || telling || !!anim?.planted?.(brain);
+  const mv = opts.moving === undefined ? walkWeight(e, s.animT, planted) : opts.moving && !planted ? 1 : 0;
   const flinch = e.hitFlash > 0 ? e.hitFlash / 8 : 0;
-  const { pose, pitch } = foePose(f, e, fr, ph, mv, flinch, !opts.asleep);
+  const { pose, pitch } = foePose(f, e, fr, ph, mv, flinch, !opts.asleep && !telling && !e.hitFlash);
   const state = anim?.state?.(e, brain) ?? null;
   state?.apply(pose, fr.kit);
   const out = fadePose(e, state?.key ?? null, pose, s.animT, state?.blend);
@@ -113,9 +132,9 @@ export function foePose(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["fo
   anim?.base?.(e, brain, pose, s.calm);
   if (s.calm) return { pose, pitch: worldPitch };
   // Standing still, a foe breathes and looks about (its own gait or a strike takes over).
-  if (idle && mv === 0 && !anim?.gait && !e.windup && !e.struck) {
-    if (fr.quad) quadIdleLayer(pose, QUAD_SLOTS, s.animT, 1, e.id * 97);
-    else idleLayer(pose, fr.slots, s.animT, 1, e.id * 97);
+  if (idle && mv < 1 && !anim?.gait && !e.windup && !e.struck) {
+    if (fr.quad) quadIdleLayer(pose, QUAD_SLOTS, s.animT, 1 - mv, e.id * 97);
+    else idleLayer(pose, fr.slots, s.animT, 1 - mv, e.id * 97);
   }
   // Tells: every strike rears back before it lands, so it can be read and dodged.
   const windup = e.windup && e.windupMax ? 1 - e.windup / e.windupMax : 0;

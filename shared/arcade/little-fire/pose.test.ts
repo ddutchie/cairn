@@ -16,6 +16,24 @@ const finite = (n: number) => Number.isFinite(n);
 
 describe("one pose path for every foe", () => {
   const rigs = new CharacterRigs();
+  it("settles stopped feet, holds through windup and resumes on travel", () => {
+    const e = foe("brute", { speed: 1 });
+    const rig = rigs.foeRig("brute");
+    const leg = (animT: number) => evaluateFoe({ sim: { calm: false, animT } }, e, rig, {}).pose.parts[rig.slots.legL!].pitch;
+    expect(Math.abs(leg(0))).toBe(0);
+    e.x += 4;
+    const walking = leg(4);
+    expect(Math.abs(walking)).toBeGreaterThan(0.1);
+    expect(leg(4)).toBe(walking);
+    expect(Math.abs(leg(8))).toBe(0);
+    e.windup = e.windupMax = 24;
+    e.x += 2;
+    expect(Math.abs(leg(10))).toBe(0);
+    e.windup = 0;
+    e.x += 4;
+    expect(Math.abs(leg(14))).toBeGreaterThan(0.1);
+  });
+
   it("heats the brute's fists through windup and resets on interruption", () => {
     const rig = rigs.foeRig("brute");
     const heat = (windup: number) => evaluateFoe(
