@@ -33,7 +33,9 @@ export function fadePose(who: object, key: string | null, pose: RigPose, now: nu
   const k = fade.from && fade.ticks > 0 ? (now - fade.at) / fade.ticks : 1;
   const out = k < 1 && fade.from ? blendPose(fade.from, pose, Math.max(0, k)) : pose;
   if (k >= 1) fade.from = null;
-  fade.last = clonePose(out);
+  // Poses are rebuilt fresh every draw, so with no fade in flight the
+  // reference is safe to keep; clone only while blending toward `from`.
+  fade.last = fade.from ? clonePose(out) : out;
   fade.seen = now;
   return out;
 }

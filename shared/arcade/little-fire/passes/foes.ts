@@ -60,7 +60,7 @@ export function drawFoes(f: FoesFrame): void {
     // Part rig (slice 21): legs stride, arms swing, the body rocks back when hit.
     const fr = f.rigs.foeRig(e.kind, false, e.giant);
     const look = evaluateFoe(f, e, fr, { asleep: (e.dormant ?? 0) > 0 });
-    const tint = foeTint(e, look.glow, Math.hypot(e.x - s.hero.x, e.y - s.hero.y), darkness, false, fl, f.aoAt(e.x, e.y));
+    const tint = foeTint(e, look.glow, Math.sqrt((e.x - s.hero.x) ** 2 + (e.y - s.hero.y) ** 2), darkness, false, fl, f.aoAt(e.x, e.y));
     const fyaw = -e.yaw + Math.PI;
     const xf = drawMovingRig(e, fb, cam, fr.kit, look.pose, e.x, e.y, e.z + bob, fyaw, tint, f.sunExposure(e.x, e.y, e.z + bob + 8), look.pitch, 0, look.squash);
     seen.set(e.id, { kind: e.kind, cave: false, giant: e.giant, x: e.x, y: e.y, z: e.z + bob, yaw: fyaw, xf });
@@ -114,7 +114,7 @@ function walkWeight(e: Enemy, tick: number, planted: boolean): number {
   const dt = tick - last.tick;
   if (planted) last.weight = 0;
   else if (dt > 0) {
-    const speed = Math.hypot(e.x - last.x, e.y - last.y) / dt;
+    const speed = Math.sqrt((e.x - last.x) ** 2 + (e.y - last.y) ** 2) / dt;
     const target = clamp(speed / Math.max(0.1, e.speed), 0, 1);
     last.weight += clamp(target - last.weight, -dt / 4, dt / 4);
   }

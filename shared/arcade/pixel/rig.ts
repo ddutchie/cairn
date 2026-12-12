@@ -303,10 +303,10 @@ export interface Xf { r: number[]; t: V3 }
 
 export function partTransforms(kit: RigKit, pose: RigPose): Xf[] {
   const out: Xf[] = [];
-  const tmp = new Array(9).fill(0);
   for (let i = 0; i < kit.parts.length; i++) {
     const part = kit.parts[i];
-    const local = rot(pose.parts[i] ?? ZERO, tmp.slice());
+    // `rot` overwrites all 9 entries, so one fresh array per part (no slice of a shared tmp).
+    const local = rot(pose.parts[i] ?? ZERO, new Array(9));
     if (part.parent < 0) {
       out.push({ r: local, t: [part.pivot[0], part.pivot[1], part.pivot[2] + pose.lift] });
       continue;
@@ -376,17 +376,24 @@ export function drawRig(fb: Framebuffer3D, cam: Cam3D, kit: RigKit, pose: RigPos
     if (!mesh.tris.length) continue;
     if (fb.gpuOnly && fb.drawResidentMesh && !fb.stipple) {
       // Compose the posed part, squash and world yaw/tilt once per part.
+      // One flat array, no per-row closures or spreads (hot on the interpreter).
       const tx = t[0] * wide, ty = t[1] * wide, tz = t[2] * squash - pz;
-      const worldRow = (a: number, b: number, c: number, d: number) => [
-        a * wide * r[0] + b * wide * r[3] + c * squash * r[6],
-        a * wide * r[1] + b * wide * r[4] + c * squash * r[7],
-        a * wide * r[2] + b * wide * r[5] + c * squash * r[8],
-        a * tx + b * ty + c * tz + d,
-      ];
+      const r0 = r[0] * wide, r1 = r[1] * wide, r2 = r[2] * wide;
+      const r3 = r[3] * wide, r4 = r[4] * wide, r5 = r[5] * wide;
+      const r6 = r[6] * squash, r7 = r[7] * squash, r8 = r[8] * squash;
       if (fb.drawResidentMesh(mesh, [
-        ...worldRow(m00, m01, m02, x),
-        ...worldRow(m10, m11, m12, y),
-        ...worldRow(m20, m21, m22, z + pz),
+        m00 * r0 + m01 * r3 + m02 * r6,
+        m00 * r1 + m01 * r4 + m02 * r7,
+        m00 * r2 + m01 * r5 + m02 * r8,
+        m00 * tx + m01 * ty + m02 * tz + x,
+        m10 * r0 + m11 * r3 + m12 * r6,
+        m10 * r1 + m11 * r4 + m12 * r7,
+        m10 * r2 + m11 * r5 + m12 * r8,
+        m10 * tx + m11 * ty + m12 * tz + y,
+        m20 * r0 + m21 * r3 + m22 * r6,
+        m20 * r1 + m21 * r4 + m22 * r7,
+        m20 * r2 + m21 * r5 + m22 * r8,
+        m20 * tx + m21 * ty + m22 * tz + z + pz,
       ], tint, undefined, sunMul, fb.lights !== null)) continue;
     }
     const tris = mesh.tris;
