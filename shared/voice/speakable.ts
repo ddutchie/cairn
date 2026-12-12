@@ -15,7 +15,7 @@ export const SPOKEN_TABLE_NOTE = "I put a table in the thread.";
 function asSentence(line: string): string {
   const t = line.trim();
   if (!t) return "";
-  return /[.!?:;…]["'”’)\]]*$/.test(t) ? t : `${t}.`;
+  return /[.!?:;,…]["'”’)\]]*$/.test(t) ? t : `${t}.`;
 }
 
 function isTableLine(line: string): boolean {

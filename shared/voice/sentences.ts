@@ -122,6 +122,8 @@ export class SentenceSplitter {
         if (end >= text.length) return final ? end : -1; // might be "3." of "3.5", or "..." still coming
         if (!/\s/.test(text[end])) continue; // "3.5", "file.ts"
         if (ch === "." && isAbbreviation(text.slice(0, i))) continue;
+        // "1." at the start of a line is a list marker, not the end of a sentence.
+        if (ch === "." && /(^|\n)\s*\d{1,2}$/.test(text.slice(0, i))) continue;
         return end;
       }
       if (this.emitted === 0 && (ch === "," || ch === ";" || ch === ":" || ch === "—")) {

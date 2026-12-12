@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { integerToWords, numbersToWords, yearToWords } from "./numbers";
+import { VOICE_PROMPT_CONTEXT } from "./context";
 import { speakableText, SPOKEN_CODE_NOTE, SPOKEN_TABLE_NOTE } from "./speakable";
 import { SentenceSplitter, SpeechStream, splitSpeakable } from "./sentences";
 import { StatusLineThrottle } from "./status-lines";
@@ -140,5 +141,20 @@ describe("what the voice leaves out of a reply", () => {
   });
   it("does not add a full stop after a closing quote", () => {
     expect(speakableText('He said "stop."')).toBe('He said "stop."');
+  });
+});
+
+describe("hands-free voice replies", () => {
+  it("keeps a comma where the first clause is cut, instead of adding a full stop", () => {
+    expect(speakableText("Work backwards from Friday,")).toBe("Work backwards from Friday,");
+  });
+  it("doesn't take a numbered list marker for the end of a sentence", () => {
+    const stream = new SpeechStream();
+    const out = [...stream.push("Steps:\n1. Check your Node version.\n2. Run the command.\n"), ...stream.flush()];
+    expect(out.join(" ")).not.toMatch(/(^|\s)(one|two)\.(\s|$)/);
+  });
+  it("asks the model for the whole answer in spoken words, not a pointer to the thread", () => {
+    expect(VOICE_PROMPT_CONTEXT).toMatch(/never send them to the thread/);
+    expect(VOICE_PROMPT_CONTEXT).not.toMatch(/details are in the thread/);
   });
 });

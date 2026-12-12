@@ -14,7 +14,7 @@
  * - An approval is read aloud and listened for only after the question has
  *   finished playing, so Cairn's own voice can't answer it. A spoken yes counts
  *   only where `canApproveBySpeech` allows; unclear answers leave the card.
- * - A long reply is read up to `maxSpokenChars`, then "The rest is in the thread."
+ * - A long reply is read in full up to `maxSpokenChars` (a backstop), then "The rest is in the thread."
  */
 import { canApproveBySpeech, isStopCommand, needsCardLine, parseSpokenAnswer, type CardAction, type VoiceAsk } from "./approvals";
 import { REST_IN_THREAD } from "./context";
@@ -93,8 +93,15 @@ export type VoiceEffect =
   | { type: "stop-playback" }
   | { type: "respond-approval"; callId: string; nonce: string; approved: boolean };
 
+/**
+ * The voice is for hands-free use, so a reply is read in full. This is only a
+ * backstop for a runaway reply (about four minutes of speech); the model is
+ * asked for short, complete spoken answers instead (see `VOICE_PROMPT_CONTEXT`).
+ */
+export const DEFAULT_MAX_SPOKEN_CHARS = 4000;
+
 export interface MachineOptions {
-  /** Characters of one reply read aloud before "The rest is in the thread." (default 600). */
+  /** Characters of one reply read aloud before "The rest is in the thread." (default DEFAULT_MAX_SPOKEN_CHARS). */
   maxSpokenChars?: number;
   /** How the card is answered here, for "That one needs a … on the card." (default "click"). */
   cardAction?: CardAction;
@@ -136,7 +143,7 @@ function cutAtWord(text: string, max: number): string {
 }
 
 export function stepVoice(state: VoiceState, event: VoiceEvent, opts: MachineOptions = {}): Result {
-  const maxChars = opts.maxSpokenChars ?? 600;
+  const maxChars = opts.maxSpokenChars ?? DEFAULT_MAX_SPOKEN_CHARS;
   const effects: VoiceEffect[] = [];
   let s = state;
 
