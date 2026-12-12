@@ -9,6 +9,9 @@ import { restorableCount, stalePeerCount, stalePeerVersions, getUserStyle, type 
 import { SYNC_PROTOCOL_VERSION } from "@cairn/shared/sync/engine";
 import { EmbeddingsCard } from "@/components/EmbeddingsCard";
 import { WorkspacesCard } from "@/components/WorkspacesCard";
+import { BucketSettingsForm } from "@/components/BucketSettingsForm";
+import { getActiveSource } from "@/db";
+import { getSourceVia } from "@/sync/bucket";
 import { ModalSafeView } from "@/components/ModalSafeView";
 import { SectionLabel } from "@/components/SectionLabel";
 import { ICON_CHECK } from "@/components/toolbar-icons";
@@ -54,11 +57,14 @@ export default function SyncScreen() {
   const [stalePeers, setStalePeers] = useState(0);
   const [staleVersions, setStaleVersions] = useState<number[]>([]);
   const [userStyle, setUserStyle] = useState<UserStyleRow | null>(null);
+  const [viaBucket, setViaBucket] = useState(false);
   const styles = useMemo(() => makeStyles(t), [t]);
   const busy = state === "syncing";
 
   const refresh = useCallback(() => {
     iCloudAvailable().then(setAvailable).catch(() => setAvailable(false));
+    const active = getActiveSource();
+    setViaBucket(!!active && getSourceVia(active) === "s3");
     // Peer deletions are only discoverable after a sync applies them, so read
     // the count on focus rather than once at mount.
     try {
@@ -102,7 +108,15 @@ export default function SyncScreen() {
           Done
         </Stack.Toolbar.Button>
       </Stack.Toolbar>
-      <ScrollView contentContainerStyle={[styles.container, edge]} contentInsetAdjustmentBehavior="automatic">
+      <ScrollView
+        contentContainerStyle={[styles.container, edge]}
+        contentInsetAdjustmentBehavior="automatic"
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
+      >
+        {viaBucket && (
+          <Text style={styles.viaNote}>This workspace syncs through your own bucket, below.</Text>
+        )}
         <View style={styles.card}>
           <SectionLabel>iCloud sync folder</SectionLabel>
           <View style={styles.statusRow}>
@@ -114,6 +128,11 @@ export default function SyncScreen() {
               ? "iCloud isn't available. Sign in to iCloud and enable iCloud Drive in iOS Settings."
               : "Automatic — this folder is your app's iCloud storage, shared with the desktop. No setup needed."}
           </Text>
+        </View>
+
+        <View style={[styles.card, styles.cardGap]}>
+          <SectionLabel>Your own bucket</SectionLabel>
+          <BucketSettingsForm onChanged={refresh} />
         </View>
 
         <Pressable style={[styles.syncButton, busy && styles.buttonDisabled]} onPress={onSync} disabled={busy}>
@@ -233,6 +252,8 @@ function makeStyles(t: Theme) {
     root: { flex: 1 },
     container: { padding: 18 },
     card: { padding: 16, backgroundColor: t.surface2, borderRadius: 12, borderWidth: 1, borderColor: t.border },
+    cardGap: { marginTop: 16 },
+    viaNote: { ...typeScale.caption, color: t.textSecondary, marginBottom: 12, lineHeight: 18 },
 
     statusRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 10 },
     dot: { width: 9, height: 9, borderRadius: 5 },

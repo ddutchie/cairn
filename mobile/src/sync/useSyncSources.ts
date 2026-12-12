@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
-import { getActiveSource, getActiveSourceName, getDeviceId } from "@/db";
-import { getSyncFolderPath, iCloudAvailable } from "@/sync/folder";
-import { listSources, type SyncSource } from "@/sync/fs-transport";
+import { getActiveSource, getActiveSourceName } from "@/db";
+import type { SyncSource } from "@/sync/fs-transport";
+import { scanSources } from "@/sync/sources";
 import { mergeSwitcherSources } from "@/sync/switcher-sources";
 import { DEMO_WORKSPACE_ID, hasDemoWorkspace } from "@/dev/demo-seed";
 
@@ -31,8 +31,8 @@ interface UseSyncSourcesResult {
 }
 
 /**
- * Scan the shared iCloud folder for published workspaces (sources) — the common
- * `getSyncFolderPath()` + `listSources(folder, getDeviceId())` round-trip shared
+ * Scan the shared iCloud folder (and the user's own bucket, when added) for
+ * published workspaces (sources) — the common `scanSources()` round-trip shared
  * by the header WorkspaceHeaderMenu (the first-run OnboardingGuide runs its own
  * scan so it can drive the guided-checklist phases directly).
  *
@@ -52,20 +52,15 @@ export function useSyncSources(opts: UseSyncSourcesOptions = {}): UseSyncSources
     setLoading(true);
     setError(null);
     try {
-      if (gateOnICloud && !(await iCloudAvailable())) {
-        setError("iCloud isn't available. Sign in to iCloud in Settings, then reopen Cairn.");
-        setSources([]);
-        return;
-      }
-      const folder = await getSyncFolderPath();
-      if (!folder) {
+      const scan = await scanSources();
+      if (!scan.icloudReady && !scan.bucketSaved) {
         if (gateOnICloud) {
-          setError("Couldn't open the iCloud Cairn folder.");
+          setError("iCloud isn't available. Sign in to iCloud in Settings, then reopen Cairn.");
           setSources([]);
         } else if (mergeActive) setSources(withActiveMerged([]));
         return;
       }
-      const found = await listSources(folder, getDeviceId());
+      const found = scan.sources.map(({ workspaceId, name }) => ({ workspaceId, name }));
       setSources(mergeActive ? withActiveMerged(found) : found);
     } catch (e) {
       // The picker shows the error; the header switcher silently keeps its list.
