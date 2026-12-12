@@ -1183,10 +1183,11 @@ export function getMountainRanges(): Mesh3D[] {
 
 /** Dropped firewood log pickup. */
 export const LOG_MODEL: Model = makeModel(7, 5, 4, (x, y, z) => {
-  if (z === 0 || z === 3) return y >= 1 && y <= 3 && x >= 1 && x <= 5 ? "#6e4726" : null;
-  if (y < 1 || y > 3) return null;
-  if (x === 0 || x === 6) return "#d9b078";
-  return (x + z) % 2 ? "#8a5a32" : "#6e4726";
+  if (y < 1 || y > 3 || ((z === 0 || z === 3) && y !== 2)) return null;
+  if (x === 0 || x === 6) return y === 2 && (z === 1 || z === 2) ? "#ba7642" : "#edbf80";
+  // Long bark furrows with a broken strip of pale sapwood.
+  if (z === 3 && x >= 2 && x <= 4) return "#bd8851";
+  return z === 1 ? "#60391f" : "#8a5530";
 });
 
 /** Campfire stone ring & stacked kindling. */
@@ -1196,7 +1197,7 @@ export function buildFirePitMesh(lit: boolean): Mesh3D {
   // 8 stones in a circle, raised slightly so tops stay proud of uneven camp ground.
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2;
-    lp.blob(Math.cos(a) * 10, Math.sin(a) * 10, 2.6, 4.2, 3.6, 3.2, { c: i % 2 ? "#6e737b" : "#555a63", top: "#8e949e", topAt: 0.65 }, 0, 0.2);
+    lp.blob(Math.cos(a) * 10, Math.sin(a) * 10, 2.1, 4.5, 4.1, 2.9 + (i % 3) * 0.35, { c: i % 2 ? "#6e737b" : "#555a63", top: "#999995", topAt: 0.65 }, 1, 0.13);
   }
   // Ash bed
   lp.column(0, 0, 0, 9.5, 8.5, 1.5, 7, { c: lit ? "#4a2a1c" : "#2c2e33" });
@@ -1207,16 +1208,48 @@ export function buildFirePitMesh(lit: boolean): Mesh3D {
     const c = Math.cos(a), s = Math.sin(a);
     lp.seg([c * 6.8, s * 6.8, 1.3], [c * 1, s * 1, 6.2], 1.5, 1.1, 5, { c: lit ? (i % 2 ? "#7a4022" : "#8a4b26") : "#5c4028" });
   }
+  // Keep the coal bed in place when the last flame dies.
+  for (let i = 0; i < 10; i++) {
+    const angle = i * Math.PI / 5 + 0.8;
+    const r = i % 2 ? 5.2 : 3.7;
+    lp.blob(Math.cos(angle) * r, Math.sin(angle) * r, 1.6, 1.9, 1.5, 1.1,
+      { c: lit ? (i % 3 ? "#d94a1d" : "#ffac3c") : "#575254" }, 0);
+  }
   const mesh = lp.build();
   mesh.lod = undefined;
   return mesh;
+}
+
+export const TENT_SIZE = { w: 16, d: 19, h: 21 } as const;
+
+function addTentFrame(lp: LowPoly): void {
+  const { w, d, h } = TENT_SIZE;
+  const wood = { c: "#754324" };
+  const rope = { c: "#e9c48a" };
+  lp.seg([0, -d - 2, h], [0, d + 2, h], 1.1, 1.1, 6, wood);
+  for (const end of [-1, 1]) {
+    lp.seg([0, end * (d - 1), h], [0, end * (d + 0.6), h], 1.4, 1.4, 6, rope);
+    for (const side of [-1, 1]) {
+      const x = side * w, y = end * d;
+      lp.seg([0, y - end, h], [x, y, 0], 0.72, 0.9, 4, wood);
+      lp.column(x, y, -1, 1, 0.9, 5, 5, wood);
+      lp.column(x, y, 1.6, 1.15, 1.15, 1.2, 5, rope);
+    }
+  }
+}
+
+/** Rigid parts drawn alongside the moving cloth in camp. */
+export function buildTentFrame(): Mesh3D {
+  const lp = new LowPoly(mulberry32(912), true);
+  addTentFrame(lp);
+  return lp.build();
 }
 
 /** Camp A-frame tent beside the fire, warm gold/ochre canvas like the original game. */
 export function buildTentMesh(accent = "#d49b4b"): Mesh3D {
   const rand = mulberry32(911);
   const lp = new LowPoly(rand, true);
-  const w = 16, d = 19, h = 21;
+  const { w, d, h } = TENT_SIZE;
   const canvas = { c: accent, top: lerpHex(accent, "#fff2a0", 0.12), topAt: 0.6, vary: 0.05 };
   const dark = { c: "#2b1d14", vary: 0.04 };
   const trim = { c: "#7a4e28", vary: 0.04 };
@@ -1242,8 +1275,7 @@ export function buildTentMesh(accent = "#d49b4b"): Mesh3D {
   lp.tri(left, right, tf, dark, [0, 0, 6]);
   lp.tri(right, fr, tf, canvas, [0, 0, 6]);
   for (const edge of [left, right]) lp.seg(edge, tf, 0.65, 0.45, 4, trim);
-  // Wooden ridge pole sticking out
-  lp.seg([0, -d - 2, h], [0, d + 2, h], 1.1, 1.1, 6, trim);
+  addTentFrame(lp);
   const mesh = lp.build();
   mesh.lod = undefined;
   return mesh;
