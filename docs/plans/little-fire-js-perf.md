@@ -63,7 +63,7 @@ Verify: `arcade:stress` jitless before/after (interpreter-proportional), `arcade
 - [x] Village bake (per world/stage/cutaway/noteRead spec cache, group culling, live beams) — fingerprint identical.
 - [x] Village static mesh (flat lit=0, uploaded once, one instance/frame; glowing boxes replay; beams live) — Mac bench: village 2.8 → 0.8 ms; boxTris verified tri-for-tri vs drawBox; fingerprint identical.
 - [x] Rocks: bake per 80u cell (static mesh per mesh/emit combo, live flowers/runestones/fountains/flames, corridor fallback, shadow pre-submit preserved). Fingerprint pixels identical (screens reordered by batching, as designed).
-- [ ] Mac bench number for rocks + village mesh visual check (blocked: needs display awake — headless runs stall the display link).
+- [x] Rocks A/B on the Metal prototype (60s night8, baked ae9b9607 vs per-rock 60e91072): dense-phase rocks means **1.682 vs 1.676 ms — nil**. Diagnosis: (a) groups-per-cell ≈ rocks-per-cell (one (mesh,emit) combo each, so no fewer instance records), (b) the cell-level fade test (r≈65) over-triggers stipple vs per-rock precision, so dense views take the fallback anyway. B3d idea (open): 2 buckets/cell (plain + emissive — only crystal differs), tight per-bucket bounds for fade/cull, rock refs per bucket for fallback; keep the global afterlife-flames loop (it already covers baked crags — no visual bug there). Software path unaffected either way.
 - [ ] Cave enter/exit transition bench (static caches must invalidate on worldVersion — covered by key, verify once).
 
 ### B4 — distant-entity rate (tried, dropped — foes chase the hero)
@@ -72,6 +72,22 @@ Far (`>240u`), non-fighting foes reusing last tick's pose: micro A/B showed
 nil gain (foes converge on the hero, so the skip rarely fires) and the
 fingerprint scenes were pixel-identical either way. Reverted; code never
 committed. Revive only if a wave-heavy profile shows far-foe pose time.
+
+### Fences — unified on the decor model (done, visual fix, not a perf batch)
+
+- Roadside `drawFences` built rails as 4 axis-aligned boxes per 22u run →
+  dotted gaps on some headings. Now one yawed decor-model instance per run
+  (`propMesh("fence")`, scale `runLen/17`, charred tint kept, afterlife
+  flames/top posts unchanged). One drawMesh replaces ~20 boxes: cheaper too.
+- Village ring/garden fences (standing stage) now bake the same model per
+  run into the village static mesh — Metal stays at one instance; the
+  software fallback draws one yawed mesh per run (~7k tris vs ~8.4k box
+  tris before, roughly neutral). Burning/remnants keep their chunky boxes
+  (single charred rail / posts only — no dotted look there to fix).
+- Fingerprint gate for everything below: sim `hash b6eb3c32`, `world
+  9bc32f0d` unchanged; new baselines `pixels 4f9b2582`, `screens ab9b7aff`
+  (record counts per scene unchanged). Geometry changes are intentional
+  here — perf batches must still move neither.
 
 ## Measurement protocol (every batch)
 
