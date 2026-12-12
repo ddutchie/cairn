@@ -8,6 +8,8 @@ import { createRouteStream } from "./provider";
 import type { LLMConfig } from "../lib/llm";
 import { ensureAiConsent, recordUsage } from "./host-store";
 import { routeFromConfig } from "./route";
+import { randomUUID } from "node:crypto";
+import { isOpencodeEndpoint } from "../../shared/agent/app-identity";
 
 export interface OneShotOptions {
   systemPrompt: string;
@@ -36,10 +38,16 @@ export async function runOneShot(opts: OneShotOptions): Promise<string> {
   // A caller abort (Stop, a timeout) ends the wait for that answer; the dialog itself stays.
   await untilAborted(ensureAiConsent(route.baseUrl), signal);
   if (signal?.aborted) return "";
-  const { model, streamFn } = createRouteStream(route);
+  // OpenCode rejects a request with no x-opencode-session (400 MissingSessionID).
+  // A one-shot has no session, so it gets one id of its own for this call.
+  const opencodeSession = isOpencodeEndpoint(route.baseUrl) ? sessionId ?? randomUUID() : undefined;
+  const { model, streamFn } = createRouteStream(
+    opencodeSession ? { ...route, headers: { ...route.headers, "x-opencode-session": opencodeSession } } : route,
+  );
 
   const stream = streamFn(model, { systemPrompt, messages: [{ role: "user", content: userPrompt, timestamp: Date.now() }] }, {
     signal,
+    ...(opencodeSession ? { sessionId: opencodeSession } : {}),
     ...(maxTokens ? { maxTokens } : {}),
     ...(temperature !== undefined ? { temperature } : {}),
   });
