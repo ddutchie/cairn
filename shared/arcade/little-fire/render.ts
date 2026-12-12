@@ -47,7 +47,7 @@ import { rgb } from "../pixel/terrain";
 import { createRenderHeightSampler } from "./world/render-height";
 import { aoBilinear, BAKE_CELL, BAKE_N, BAKE_R, bakeGround, bakeIndex, type BakedGround } from "./ground";
 import type { LandCellCache } from "./passes/terrain";
-import { easeSky, lookOf, skyTarget, type SkyState } from "./biomes";
+import { hearthLight, easeSky, lookOf, skyTarget, type SkyState } from "./biomes";
 import {
   buildBridgeMesh,
   buildFirePitMesh,
@@ -804,7 +804,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const s = this.sim;
     const day = s.daylight;
     const f = s.cycleTick / CYCLE_FRAMES;
-    const flicker = 1 + Math.sin(s.t * 0.22) * 0.04 + Math.sin(s.t * 0.53 + 1.3) * 0.03;
+    const flicker = s.calm ? 1 : 1 + Math.sin(s.t * 0.22) * 0.04 + Math.sin(s.t * 0.53 + 1.3) * 0.03;
     const df = this.detailFocus();
     const cx = df.x;
     const cy = df.y;
@@ -815,7 +815,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // Fires that can throw shadows: the camp's, the camps along the road, torches.
     const fires: RigPointLight[] = [];
     if (s.fire.lit && s.fire.fuel > 0) {
-      fires.push({ x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10, r: 1, g: 0.64, b: 0.27, intensity: 1.4 * flicker * fa.fire, range: s.fireLightRadius * fa.range });
+      const light = hearthLight(s.fire.fuel, s.fire.stoked, s.calm);
+      fires.push({ x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10, ...light, intensity: light.intensity * flicker * fa.fire, range: s.fireLightRadius * fa.range });
       pts.push(fires[0]);
     }
     // Lantern Bearer (a Valhalla oath): no torches, but a warm light goes with the hero.
@@ -876,13 +877,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const sun = rigSun(day, f);
     const lt = lookOf(s.zoneAt(cx, cy));
     // Ambient picks up a warm kiss at dusk, peaking mid-transition.
-    const duskK = clamp(1 - Math.abs(day - 0.5) / 0.35, 0, 1);
-    const ambR = ((0.11 + day * 0.89) * ambK + 0.07 * duskK) * lt.ambTint[0];
+    const dusk = clamp(1 - Math.abs(day - 0.56) / 0.4, 0, 1);
+    const duskK = dusk * dusk * (3 - 2 * dusk);
+    const ambR = ((0.11 + day * 0.89) * ambK + 0.09 * duskK) * lt.ambTint[0];
     const ambG = ((0.13 + day * 0.87) * ambK + 0.02 * duskK) * lt.ambTint[1];
-    const ambB = ((0.22 + day * 0.78) * ambK - 0.04 * duskK) * lt.ambTint[2];
+    const ambB = ((0.22 + day * 0.78) * ambK + 0.012 * duskK) * lt.ambTint[2];
     const fdx = -sun.dirX * 0.8, fdy = 0.55, fdz = 0.35;
     const fl = Math.hypot(fdx, fdy, fdz) || 1;
-    const fillK = 0.05 + 0.04 * day;
+    const fillK = 0.09 + 0.015 * duskK;
     // Lightning: a cold flash over everything, strongest from the sky; Keeper sky bolts add a warm golden flash.
     const fl2 = this.flash * 0.85;
     const bfl = skyBoltFlash(s) * 0.42;
