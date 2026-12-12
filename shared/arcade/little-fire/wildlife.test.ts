@@ -97,6 +97,21 @@ describe("Wildlife", () => {
     for (const b of crows.birds) expect(Math.hypot(b.x - 100, b.y + 60)).toBeLessThan(30);
   });
 
+  it("brushes leaves to either side of a stride and lets them settle and expire", () => {
+    const w = new Wildlife(1);
+    for (const y of [-2, 2]) w.leaves.push({ x: 3, y, z: 4.2, phase: 0, vx: 0, vy: 0,
+      state: "ground", life: 90, color: [217, 130, 59] });
+    w.step(env());
+    expect(w.leaves.map(l => l.x)).toEqual([3, 3]);
+    w.step(env({ strideX: 1 }));
+    expect(w.leaves[0].y).toBeLessThan(-2);
+    expect(w.leaves[1].y).toBeGreaterThan(2);
+    for (let i = 0; i < 30; i++) w.step(env());
+    expect(w.leaves[0].vx).toBe(0);
+    for (let i = 0; i < 60; i++) w.step(env());
+    expect(w.leaves).toHaveLength(0);
+  });
+
   it("drops leaves from the trees, more in a wind, to lie on the ground or float", () => {
     const calm = new Wildlife(6), windy = new Wildlife(6);
     const trees = [{ x: 0, y: 84, top: 30 }, { x: 30, y: -20, top: 30 }];

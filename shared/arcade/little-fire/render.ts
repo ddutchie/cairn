@@ -1358,7 +1358,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     for (const tc of s.torches) if (close(tc.x, tc.y)) fires.push({ x: tc.x, y: tc.y, z: tc.z + 10 });
     const w = s.weather;
     const env: WildlifeEnv = {
-      x: hx, y: hy,
+      x: hx, y: hy, strideX: s.hero.vx || this.heroVx, strideY: s.hero.vy || this.heroVy,
       daylight: s.daylight,
       fair: w === "clear" ? 1 : w === "breeze" ? 0.75 : w === "mist" ? 0.55 : w === "ash" ? 0.35 : 0,
       isWater: (x, y) => s.isWater(x, y),
