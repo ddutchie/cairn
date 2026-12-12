@@ -298,6 +298,8 @@ export interface Enemy {
   speed: number;
   damage: number;
   hitFlash: number;
+  /** Signed lateral impulse in the rig's local frame at contact. */
+  hitSide?: number;
   attackCd: number;
   /** Associated workspace task title (clearing this foe clears the task). */
   taskTitle?: string;

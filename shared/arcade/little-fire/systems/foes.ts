@@ -115,6 +115,9 @@ export class FoeSystem {
 
     e.hp -= finalDmg;
     e.hitFlash = 8;
+    // The mesh faces negative Y locally and draws at PI - yaw.
+    const impulse = Math.hypot(kx, ky);
+    e.hitSide = impulse > 0 ? (ky * Math.sin(e.yaw) - kx * Math.cos(e.yaw)) / impulse : 0;
 
     if (fromHero) {
       e.aggroTimer = 150;

@@ -53,6 +53,16 @@ describe("one pose path for every foe", () => {
     expect(body("brute", 8, true)).toEqual(body("brute", 0, true));
   });
 
+  it("leans with lateral hits but preserves a committed warning", () => {
+    const roll = (hitSide: number, windup = 0) => evaluateFoe(
+      { sim: { calm: false, animT: 0 } },
+      foe("brute", { hitFlash: 8, hitSide, windup, windupMax: 24 }), rigs.foeRig("brute"), { moving: false },
+    ).pose.parts[0].roll;
+    expect(roll(-1)).toBeLessThan(roll(0));
+    expect(roll(1)).toBeGreaterThan(roll(0));
+    expect(roll(-1, 8)).toBe(roll(1, 8));
+  });
+
   it("heats the brute's fists through windup and resets on interruption", () => {
     const rig = rigs.foeRig("brute");
     const heat = (windup: number) => evaluateFoe(

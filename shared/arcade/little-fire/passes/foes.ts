@@ -189,8 +189,9 @@ export function foePose(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["fo
       if (armR) armR.pitch = -1.25 * k;
     }
   }
-  if (flinch && !e.windup && !e.struck) {
-    const twist = (e.id % 2 ? 1 : -1) * flinch;
+  if (flinch && !e.windup && !e.struck && !FOES[e.kind].telling?.(brain)) {
+    // Staged previews have no incoming impulse.
+    const twist = (e.hitSide ?? (e.id % 2 ? 1 : -1)) * flinch;
     body.roll += 0.14 * twist;
     const head = posePart(fr.kit, pose, "head");
     if (head) head.yaw -= 0.22 * twist;

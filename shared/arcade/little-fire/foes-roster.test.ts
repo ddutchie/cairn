@@ -19,6 +19,22 @@ function field(): LittleFireSim {
 }
 
 describe("melee feedback", () => {
+  it("projects contact onto the enemy's side at the moment of impact", () => {
+    const sim = field();
+    const e = sim.spawnWaveEnemy("brute");
+    Object.assign(e, { x: 0, y: 70, yaw: 0 });
+    const combat = sim as unknown as Hit;
+    combat.damageEnemy(e, 1, 1, 0);
+    expect(e.hitSide).toBeCloseTo(-1);
+    e.yaw = Math.PI / 2;
+    combat.damageEnemy(e, 1, 1, 0);
+    expect(e.hitSide).toBeCloseTo(0);
+    combat.damageEnemy(e, 1, 0, 2);
+    expect(e.hitSide).toBeCloseTo(1);
+    hit(sim, e, 1);
+    expect(e.hitSide).toBe(0);
+  });
+
   it("weights the maul, caps a cleave and keeps calm mode still", () => {
     const sim = field();
     const e = sim.spawnWaveEnemy("brute");
