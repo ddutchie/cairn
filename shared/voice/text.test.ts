@@ -100,3 +100,45 @@ describe("review fixes for speakable text", () => {
     expect(out.join(" ")).toMatch(/That's all/);
   });
 });
+
+describe("numbers the voice used to mangle", () => {
+  const say = numbersToWords;
+  it("reads slash dates and fractions", () => {
+    expect(say("due 12/14")).toBe("due December fourteenth");
+    expect(say("on 12/14/2026")).toBe("on December fourteenth, twenty twenty six");
+    expect(say("on 14/12/2026")).toBe("on December fourteenth, twenty twenty six");
+    expect(say("3/4 of it")).toBe("three quarters of it");
+    expect(say("1/2 cup")).toBe("one half cup");
+    expect(say("24/7 support")).toBe("twenty four seven support");
+    expect(say("Dec 14.")).toBe("December fourteenth.");
+    expect(say("on Mar 3, 2026 we")).toBe("on March third, twenty twenty six we");
+  });
+  it("reads versions and addresses part by part", () => {
+    expect(say("v3.3.7")).toBe("version three point three point seven");
+    expect(say("10.0.0.1")).toBe("ten point zero point zero point one");
+    expect(say("3.14")).toBe("three point one four");
+  });
+  it("reads a phone number digit by digit and not as a range", () => {
+    expect(say("call 555-123-4567")).toBe("call five five five, one two three, four five six seven");
+  });
+  it("keeps letters and digits apart, and says common units", () => {
+    expect(say("Q4")).toBe("Q four");
+    expect(say("H2O")).toBe("H two O");
+    expect(say("10GB and 5km")).toBe("ten gigabytes and five kilometers");
+    expect(say("1.5k users, 3x faster")).toBe("one point five thousand users, three times faster");
+    expect(say("9am-5pm")).toBe("nine A M to five P M");
+  });
+  it("reads small money and yen", () => {
+    expect(say("$0.99")).toBe("ninety nine cents");
+    expect(say("¥500")).toBe("five hundred yen");
+  });
+});
+
+describe("what the voice leaves out of a reply", () => {
+  it("drops emoji and says an email address as one", () => {
+    expect(speakableText("Done 🎉 mail me at a.b@c.com")).toBe("Done mail me at an email address.");
+  });
+  it("does not add a full stop after a closing quote", () => {
+    expect(speakableText('He said "stop."')).toBe('He said "stop."');
+  });
+});

@@ -18,6 +18,7 @@
  */
 import { canApproveBySpeech, isStopCommand, needsCardLine, parseSpokenAnswer, type CardAction, type VoiceAsk } from "./approvals";
 import { REST_IN_THREAD } from "./context";
+import { SPOKEN_CODE_NOTE, SPOKEN_TABLE_NOTE } from "./speakable";
 import { spokenWithoutSecrets } from "../security/secrets";
 import { numbersToWords } from "./numbers";
 
@@ -242,6 +243,10 @@ export function stepVoice(state: VoiceState, event: VoiceEvent, opts: MachineOpt
 
     case "reply-sentence": {
       if (s.replyCapped) return settle(s, effects);
+      // "I put the code in the thread." is a pointer, not the answer: it doesn't use up the reading budget.
+      if (event.text === SPOKEN_CODE_NOTE || event.text === SPOKEN_TABLE_NOTE) {
+        return settle(speak(s, effects, event.text, "reply"), effects);
+      }
       if (s.spokenChars + event.text.length > maxChars) {
         // An oversized first piece is read up to the limit, at a word boundary.
         const head = s.spokenChars === 0 ? cutAtWord(event.text, maxChars) : "";

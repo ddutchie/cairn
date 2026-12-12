@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { initialVoiceState, LIMIT_NOTICE, stepVoice, type VoiceEffect, type VoiceEvent, type VoiceState } from "./session-machine";
 import { REST_IN_THREAD } from "./context";
+import { SPOKEN_CODE_NOTE, SPOKEN_TABLE_NOTE } from "./speakable";
 import type { VoiceAsk } from "./approvals";
 
 function run(events: VoiceEvent[], start: VoiceState = initialVoiceState()) {
@@ -256,5 +257,16 @@ describe("secrets", () => {
     expect(said(effects)).not.toMatch(/zero one two three/);
     expect(said(effects)).toContain("a secret token");
   });
-});
 
+  it("doesn't count the code or table pointer against the reading limit", () => {
+    const { effects } = run([
+      { type: "start", mode: "hands-free" },
+      { type: "turn-start" },
+      { type: "reply-sentence", text: SPOKEN_CODE_NOTE },
+      { type: "reply-sentence", text: SPOKEN_TABLE_NOTE },
+      { type: "reply-sentence", text: "Here is the part that matters, in forty chars." },
+    ]);
+    const said = effects.filter((e) => e.type === "speak").map((e) => (e as { text: string }).text);
+    expect(said).toEqual([SPOKEN_CODE_NOTE, SPOKEN_TABLE_NOTE, "Here is the part that matters, in forty chars."]);
+  });
+});

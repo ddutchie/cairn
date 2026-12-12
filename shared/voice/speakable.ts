@@ -15,7 +15,7 @@ export const SPOKEN_TABLE_NOTE = "I put a table in the thread.";
 function asSentence(line: string): string {
   const t = line.trim();
   if (!t) return "";
-  return /[.!?:;…]$/.test(t) ? t : `${t}.`;
+  return /[.!?:;…]["'”’)\]]*$/.test(t) ? t : `${t}.`;
 }
 
 function isTableLine(line: string): boolean {
@@ -42,6 +42,8 @@ function stripInline(text: string): string {
     .replace(/\[\[([^\]]+)\]\]/g, "$1") // [[note]] → note
     .replace(/\[([^\]]+)\]\((?:[^)]*)\)/g, "$1") // [words](url) → words
     .replace(/<?https?:\/\/[^\s>)]+>?/g, "a link")
+    .replace(/\b[\w.+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\b/g, "an email address")
+    .replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu, "")
     .replace(/`([^`]+)`/g, "$1")
     .replace(/(\*\*|__)(.+?)\1/g, "$2")
     .replace(/(^|[\s(])[*_](\S(?:.*?\S)?)[*_](?=[\s).,!?:;]|$)/g, "$1$2")
