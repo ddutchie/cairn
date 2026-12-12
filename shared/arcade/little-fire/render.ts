@@ -873,6 +873,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // Stark range: full ambient by day, crushed floor at night so the dark
     // between fires goes near-black while cores stay hot. The hero's biome
     // tints the light (cool cavern, warm crags).
+    // Shift part of the direct beam into cool diffuse fill as cloud rolls in.
+    const overcast = clamp((this.skyCover - 0.62) / 0.38, 0, 1) * clamp((day - 0.16) / 0.84, 0, 1);
+    const beam = 1 - 0.46 * overcast;
     const ambK = 0.42 + 0.13 * day;
     const sun = rigSun(day, f);
     const lt = lookOf(s.zoneAt(cx, cy));
@@ -890,17 +893,17 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const bfl = skyBoltFlash(s) * 0.42;
     this.fb.setLights({
       ambientR: ambR + fl2 * 0.78 + bfl * 1.0,
-      ambientG: ambG + fl2 * 0.84 + bfl * 0.92,
-      ambientB: ambB + fl2 * 1.0 + bfl * 0.65,
+      ambientG: ambG + 0.025 * overcast + fl2 * 0.84 + bfl * 0.92,
+      ambientB: ambB + 0.075 * overcast + fl2 * 1.0 + bfl * 0.65,
       groundR: ambR * 0.56 + 0.03 * duskK,
       groundG: ambG * 0.5,
       groundB: ambB * 0.42,
       sunDirX: sun.dirX,
       sunDirY: sun.dirY,
       sunDirZ: sun.dirZ,
-      sunR: sun.r * lt.sunTint[0],
-      sunG: sun.g * lt.sunTint[1],
-      sunB: sun.b * lt.sunTint[2],
+      sunR: sun.r * lt.sunTint[0] * beam,
+      sunG: sun.g * lt.sunTint[1] * beam,
+      sunB: sun.b * lt.sunTint[2] * beam,
       fillDirX: fdx / fl,
       fillDirY: fdy / fl,
       fillDirZ: fdz / fl,
@@ -1126,7 +1129,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // Sky follows the hero's biome with an eased transition (no pops crossing borders).
     const dfSky = this.detailFocus();
     const zHero = s.zoneAt(dfSky.x, dfSky.y);
-    const skyT = skyTarget(zHero, day);
+    const skyT = skyTarget(zHero, day, s.weather);
     if (!this.sky) {
       this.sky = { top: [...skyT.top] as [number, number, number], hor: [...skyT.hor] as [number, number, number] };
     } else {

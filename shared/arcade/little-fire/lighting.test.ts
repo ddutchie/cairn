@@ -32,3 +32,12 @@ it("keeps nearby foes readable without lifting distant or sleeping foes", () => 
   e.hitFlash = 5;
   expect(foeTint(e, 1, 50, 1, true)).toBeGreaterThan(awake);
 });
+
+it("cools overcast horizons in daylight without washing out moonlight", () => {
+  const clear = skyTarget("clearing", 1);
+  const rain = skyTarget("clearing", 1, "storm");
+  expect(rain.hor[0]).toBeLessThan(clear.hor[0]);
+  expect(rain.hor[2]).toBeGreaterThan(rain.hor[0]);
+  expect(skyTarget("clearing", 1, "blizzard").hor[2]).toBeGreaterThan(rain.hor[2]);
+  expect(skyTarget("clearing", 0.16, "storm")).toEqual(skyTarget("clearing", 0.16));
+});

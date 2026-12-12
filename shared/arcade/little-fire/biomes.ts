@@ -8,7 +8,7 @@
 import { clamp } from "../pixel/kinds";
 import type { PropKind } from "../pixel/props";
 import { easeSky, skyBandTarget, type SkyState } from "../pixel/daycycle";
-import type { TerrainZone } from "./sim";
+import type { TerrainZone, WeatherKind } from "./sim";
 
 export { easeSky, type SkyState };
 
@@ -103,7 +103,7 @@ export function lookOf(zone: TerrainZone): BiomeLook {
   return BIOMES[zone] ?? BIOMES.woods;
 }
 
-export function skyTarget(zone: TerrainZone, day: number): SkyState {
+export function skyTarget(zone: TerrainZone, day: number, weather: WeatherKind = "clear"): SkyState {
   const L = lookOf(zone);
   // Daylight bottoms out at 0.16. Reach the actual night palette there.
   const t = clamp((day - 0.16) / (0.6 - 0.16), 0, 1);
@@ -113,6 +113,19 @@ export function skyTarget(zone: TerrainZone, day: number): SkyState {
   const afterglow = 4 * t * (1 - t);
   sky.hor[0] += 18 * afterglow;
   sky.hor[2] += 12 * afterglow;
+  // Clouds cool the horizon reflected in the river. Preserve the moonlit palette.
+  const cloud = weather === "storm" || weather === "blizzard" ? 0.72
+    : weather === "squall" || weather === "snow" ? 0.42 : 0;
+  if (cloud) {
+    const snow = weather === "snow" || weather === "blizzard";
+    const grey = snow ? 164 : 100;
+    const k = cloud * clamp((day - 0.16) / 0.84, 0, 1);
+    for (let i = 0; i < 3; i++) {
+      const channel = grey + i * 14;
+      sky.top[i] += (channel * 0.58 - sky.top[i]) * k;
+      sky.hor[i] += (channel - sky.hor[i]) * k;
+    }
+  }
   return sky;
 }
 
