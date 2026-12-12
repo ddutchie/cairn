@@ -50,9 +50,6 @@ export function drawSettingsRow(f: PanelsFrame, row: Rect & { def: SettingsRowDe
   const valText = focused ? `< ${val} >` : val;
   f.rect(row.x, row.y, row.w, row.h, focused ? "#2a3550" : "#1b2132", focused ? 0.96 : 0.78);
   if (focused) f.strokeRect(row.x, row.y, row.w, row.h, "#ffb347");
-  const large = f.sim.controllerConnected && row.h >= 14 && textWidth(row.def.label + " " + valText, 2) <= row.w - 12;
-  const scale = large ? 2 : 1;
-  const y = large ? row.y + Math.floor((row.h - 10) / 2) : ty;
-  f.text(row.def.label, row.x + 6, y, focused ? "#fff2a0" : "#c7d4e6", scale);
-  f.text(valText, row.x + row.w - 6 - textWidth(valText, scale), y, focused ? "#8dff9a" : "#9ec4ff", scale);
+  f.text(row.def.label, row.x + 6, ty, focused ? "#fff2a0" : "#c7d4e6");
+  f.text(valText, row.x + row.w - 6 - textWidth(valText), ty, focused ? "#8dff9a" : "#9ec4ff");
 }

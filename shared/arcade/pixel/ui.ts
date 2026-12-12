@@ -73,7 +73,6 @@ export interface ActionPillOpts {
 export type BevelBtnShape = "chamfer" | "pill" | "dome";
 
 export interface BevelBtnOpts {
-  largeText?: boolean;
   shape?: BevelBtnShape;
   bg?: string;
   accent?: string;
