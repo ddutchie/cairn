@@ -155,3 +155,15 @@ Run `node scripts/little-fire-sheets.mjs tmp/little-fire-sheets --hud` for `hud.
 Leave the class cards focused for 20 seconds. Every 24 seconds the game switches to another live seeded scene. Only unlocked heroes appear. The first button, stick gesture or tap returns to the existing selection. Settings, new-run confirmation and save previews suppress the demo. The title retains audio, save and feedback ownership.
 
 Run `node scripts/little-fire-sheets.mjs tmp/little-fire-sheets --attract` to sample each scene nine seconds in. The four panels in `attract.png` use the software renderer and the locked starting roster. Check fades, Menu, stick release and the first live frame on Metal separately.
+
+## 6. Performance bench harness
+
+```bash
+npm run arcade:bench-tv -- --list
+npm run arcade:bench-tv -- --tiers a19 --scenario night8 --duration 60
+npm run arcade:bench-tv -- --tiers a19,a15,a12 --ablate
+```
+
+`scripts/bench-little-fire-tv.mjs` drives the macOS prototype (`scripts/run-little-fire-tv.js --build-only` first) one config per run with `--perf-log --gpu-timers`, time-boxes each run (default 60 s, first 15 s warmup) and writes `tmp/little-fire-tv-bench/<timestamp>/summary.md` with fps, GPU/JS p95 and per-pass GPU ms. `--scenario cave` runs the camp→cavern bench instead of night 8; `--full` waits for the BENCH summary (`--bench-exit`); `--no-build` skips the rebuild.
+
+Bench on the Mac, not the Apple TV simulator: the simulator runs Metal on the host GPU with no ray tracing (`Ray tracing: off (supported false)`), so its GPU times don't predict any Apple TV. The `--tier a12|a15|a19` flags reproduce each box's resolution/quality path on the Mac. Use the simulator only to verify boot and bench flow (`xcrun simctl launch --console … --bench-night 8 --perf-log --gpu-timers`); use a physical Apple TV for absolute numbers.
