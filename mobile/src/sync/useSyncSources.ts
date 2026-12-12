@@ -33,8 +33,8 @@ interface UseSyncSourcesResult {
 /**
  * Scan the shared iCloud folder (and the user's own bucket, when added) for
  * published workspaces (sources) — the common `scanSources()` round-trip shared
- * by the header WorkspaceHeaderMenu (the first-run OnboardingGuide runs its own
- * scan so it can drive the guided-checklist phases directly).
+ * by the header WorkspaceHeaderMenu (the first-run FirstRunFlow runs its own
+ * scan so it can list workspaces as they appear).
  *
  * The two call sites differ only in options: the picker gates on iCloud
  * availability and shows errors (`gateOnICloud`), while the header switcher
