@@ -22,6 +22,8 @@ import { syncFolderLabel } from "@/sync/folder";
 import type { SyncSource } from "@/sync/fs-transport";
 import { scanSources } from "@/sync/sources";
 import { BucketSettingsForm } from "@/components/BucketSettingsForm";
+import { DropboxSettingsCard } from "@/components/DropboxSettingsCard";
+import { resolveDropboxAppKey } from "@cairn/shared/sync/dropbox-config";
 import { PressableScale } from "@/components/PressableScale";
 import { haptics } from "@/haptics";
 import { openDemoWorkspace, DEMO_WORKSPACE_ID } from "@/dev/demo-seed";
@@ -81,6 +83,7 @@ export function OnboardingGuide({
   });
   const [scanning, setScanning] = useState(false);
   const [showBucket, setShowBucket] = useState(false);
+  const [showDropbox, setShowDropbox] = useState(false);
 
   const scan = useCallback(async () => {
     setScanning(true);
@@ -88,9 +91,9 @@ export function OnboardingGuide({
       // Resolving the iCloud folder path creates `Documents/sync` inside the
       // app's iCloud container if it doesn't exist — this is the side-effect
       // that surfaces `iCloud Drive › Cairn › sync` for the desktop to find.
-      // The user's own bucket, when added, is scanned alongside it.
+      // The user's own bucket and Dropbox, when added, are scanned alongside it.
       const scan = await scanSources();
-      if (!scan.icloudReady && !scan.bucketSaved) {
+      if (!scan.icloudReady && !scan.bucketSaved && !scan.dropboxSignedIn) {
         setProbe({ phase: "no-icloud", folderReady: false, sources: [] });
         return;
       }
@@ -163,6 +166,18 @@ export function OnboardingGuide({
             <BucketSettingsForm
               onChanged={() => {
                 setShowBucket(false);
+                void scan();
+              }}
+            />
+          </View>
+        )}
+
+        {showDropbox && (
+          <View style={[s.card, { backgroundColor: t.surface, borderColor: t.border, marginBottom: 16 }]}>
+            <Text style={[s.wsName, { color: t.textPrimary }]}>Dropbox</Text>
+            <DropboxSettingsCard
+              onChanged={() => {
+                setShowDropbox(false);
                 void scan();
               }}
             />
@@ -301,6 +316,16 @@ export function OnboardingGuide({
             onPress={() => setShowBucket(true)}
           >
             <Text style={[s.demoText, { color: t.accent }]}>Sync through your own bucket</Text>
+          </PressableScale>
+        )}
+        {!showDropbox && resolveDropboxAppKey() && (
+          <PressableScale
+            style={s.demo}
+            accessibilityRole="button"
+            accessibilityHint="Sign in to the Dropbox account your computer syncs through"
+            onPress={() => setShowDropbox(true)}
+          >
+            <Text style={[s.demoText, { color: t.accent }]}>Sync through Dropbox</Text>
           </PressableScale>
         )}
         {/* No desktop yet (or reviewing the app): explore a local sample

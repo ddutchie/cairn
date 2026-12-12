@@ -11,7 +11,7 @@
  */
 
 import type { StoreEntry, SyncStore } from "./store";
-import { DROPBOX_API, type FetchLike } from "./dropbox-oauth";
+import { DROPBOX_API, DropboxAuthRevokedError, type FetchLike } from "./dropbox-oauth";
 
 const DROPBOX_CONTENT = "https://content.dropboxapi.com/2";
 /** Dropbox's single-request upload limit. Attachments are capped well below it. */
@@ -34,6 +34,23 @@ export class DropboxApiError extends Error {
   get notFound(): boolean {
     return this.status === 409 && /(^|\/)not_found(\/|$)/.test(this.summary);
   }
+}
+
+/** A Dropbox failure in plain words, for the sync status line. */
+export function explainDropboxError(err: unknown): string {
+  if (err instanceof DropboxAuthRevokedError || (err as { revoked?: boolean })?.revoked) {
+    return "Dropbox sign-in has expired. Sign in to Dropbox again in Settings, Sync.";
+  }
+  if (err instanceof DropboxApiError) {
+    if (/insufficient_space/.test(err.summary)) return "Your Dropbox is full, so Cairn can't save changes there.";
+    if (err.status === 429) return "Dropbox asked Cairn to slow down. It will try again shortly.";
+    if (err.status === 401) return "Dropbox didn't accept the sign-in. Sign in to Dropbox again in Settings, Sync.";
+    if (err.status >= 500) return "Dropbox is having trouble right now. Cairn will try again shortly.";
+  }
+  const message = err instanceof Error ? err.message : String(err);
+  return /fetch failed|network request failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT/i.test(message)
+    ? "Couldn't reach Dropbox. Check your connection."
+    : message;
 }
 
 /**

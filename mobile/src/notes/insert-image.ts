@@ -32,8 +32,8 @@ import {
 import { getActiveSource, getDb } from "@/db";
 import { notifyLocalWrite } from "@/sync/write-signal";
 import { syncFolderPathSync } from "@/sync/folder";
-import { getSourceVia } from "@/sync/bucket";
-import { bucketBlobDir } from "@/sync/blobs";
+import { getSourceVia, isStoreVia } from "@/sync/source-via";
+import { storeBlobDir } from "@/sync/blobs";
 import { isDemoSource } from "@/dev/demo-seed";
 
 /** Longest edge after downscaling. Plenty for a phone/desktop note, small on disk. */
@@ -129,8 +129,8 @@ export async function addImageFromSource(source: ImageSource): Promise<string | 
   if (!workspaceId) throw new InsertImageError("Pick a workspace before adding images.");
   // Images publish straight to iCloud; the sample workspace never leaves the phone.
   if (isDemoSource(workspaceId)) throw new InsertImageError("Images can't be added to the sample workspace.");
-  const viaBucket = getSourceVia(workspaceId) === "s3";
-  if (!folder && !viaBucket) throw new InsertImageError("Images sync through iCloud. Sign in to iCloud to add images.");
+  const viaStore = isStoreVia(getSourceVia(workspaceId));
+  if (!folder && !viaStore) throw new InsertImageError("Images sync through iCloud. Sign in to iCloud to add images.");
 
   const raw =
     source === "library" ? await fromLibrary() : source === "camera" ? await fromCamera() : await fromClipboard();
@@ -144,10 +144,10 @@ export async function addImageFromSource(source: ImageSource): Promise<string | 
   const hash = toHex(await ExpoCrypto.digest(ExpoCrypto.CryptoDigestAlgorithm.SHA256, bytes));
   const name = `photo-${hash.slice(0, 8)}.${ext}`;
 
-  if (viaBucket) {
-    // A bucket workspace keeps its images on the phone; the next sync uploads this one.
+  if (viaStore) {
+    // A bucket or Dropbox workspace keeps its images on the phone; the next sync uploads this one.
     try {
-      const dir = bucketBlobDir(workspaceId);
+      const dir = storeBlobDir(workspaceId);
       dir.create({ intermediates: true, idempotent: true });
       const target = new File(dir, blobFileName(hash, ext));
       if (!target.exists) target.write(new Uint8Array(bytes));
