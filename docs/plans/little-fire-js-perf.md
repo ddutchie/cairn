@@ -57,18 +57,21 @@ Verify: `arcade:stress` jitless before/after (interpreter-proportional), `arcade
 - [x] `humanoidPose`, `quadrupedPose`: plain loop + direct field stores, identical values.
 - [ ] Re-run B1 verification + `little-fire-sheets` lineup diff (before/after PNGs must match) + foes/model-viewer eyeball.
 
-### B3 — static content caching (village done; rocks/tofu open)
+### B3 — static contentCaching (village done; rocks done, Mac number pending display)
 
 - [x] Camp sub-spans + span table 27→32 (both layers) — found village = 2.8 of 3.6 ms camp.
 - [x] Village bake (per world/stage/cutaway/noteRead spec cache, group culling, live beams) — fingerprint identical.
-- [x] Village static mesh (flat lit=0, uploaded once, one instance/frame; glowing boxes replay; beams live) — measuring.
-- [ ] Rocks: same treatment if still warranted after the village number lands.
-- [ ] Same verification as B1, plus cave-enter/exit transition bench (static caches must invalidate).
+- [x] Village static mesh (flat lit=0, uploaded once, one instance/frame; glowing boxes replay; beams live) — Mac bench: village 2.8 → 0.8 ms; boxTris verified tri-for-tri vs drawBox; fingerprint identical.
+- [x] Rocks: bake per 80u cell (static mesh per mesh/emit combo, live flowers/runestones/fountains/flames, corridor fallback, shadow pre-submit preserved). Fingerprint pixels identical (screens reordered by batching, as designed).
+- [ ] Mac bench number for rocks + village mesh visual check (blocked: needs display awake — headless runs stall the display link).
+- [ ] Cave enter/exit transition bench (static caches must invalidate on worldVersion — covered by key, verify once).
 
-### B4 — distant-entity rate (investigatory, needs feel sign-off)
+### B4 — distant-entity rate (tried, dropped — foes chase the hero)
 
-- [ ] Prototype: half-rate pose updates past a distance cut, TAA-friendly (no popping: blend, don't snap). The old ledger rejected 30 Hz poses for the *software* path (per-tri transform must run per frame); the gpuOnly path only needs matrices, so re-test on Metal.
-- [ ] Gate: A/B eyeball on device + wave-fight feel. Drop if any shimmer.
+Far (`>240u`), non-fighting foes reusing last tick's pose: micro A/B showed
+nil gain (foes converge on the hero, so the skip rarely fires) and the
+fingerprint scenes were pixel-identical either way. Reverted; code never
+committed. Revive only if a wave-heavy profile shows far-foe pose time.
 
 ## Measurement protocol (every batch)
 
