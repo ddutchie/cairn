@@ -18,9 +18,10 @@ import { useTheme } from "@/theme";
 import { voiceConversationsSupported } from "@/voice/voice-settings";
 
 /**
- * Settings, Set up Cairn: the optional setup in one place. Opens by itself once,
- * right after the first workspace is connected on this phone (see
- * `src/lib/first-run-setup.ts`), and from the settings hub after that.
+ * Settings, Set up Cairn: the optional setup in one place, from the settings
+ * hub. The first time a workspace is connected on this phone the same choices
+ * come as full-screen steps instead (`app/onboarding.tsx`); this page is where
+ * to change them afterwards.
  *
  * Every row is the existing control or a link to the existing screen: the AI
  * provider and model screen, the community provider catalog, the Tools &
