@@ -12,7 +12,7 @@ import { Directory, File, Paths } from "expo-file-system";
 import { PhononTts } from "@modules/phonon-tts";
 
 import { pcmFromBytes } from "./pcm-bytes";
-import { DEFAULT_NATURAL_VOICE, isNaturalVoiceId } from "./phonon-voices";
+import { DEFAULT_NATURAL_VOICE, isNaturalVoiceId, NATURAL_SAMPLE_RATE } from "./phonon-voices";
 
 /** Rough size shown before downloading. */
 export const NATURAL_VOICE_MB = 94;
@@ -164,9 +164,15 @@ let queue: Promise<unknown> = Promise.resolve();
 /**
  * Speak `text`: mono float32 PCM at 24 kHz. A sentence nobody will hear
  * (`unwanted`, once the reply is interrupted) is skipped, so the next reply
- * doesn't wait behind it.
+ * doesn't wait behind it. `onMade` hears how long the sentence took to make
+ * (from its turn in the queue) and how long it lasts.
  */
-export function synthesizeNatural(text: string, voiceId: string, unwanted?: () => boolean): Promise<Float32Array> {
+export function synthesizeNatural(
+  text: string,
+  voiceId: string,
+  unwanted?: () => boolean,
+  onMade?: (audioMs: number, madeMs: number) => void,
+): Promise<Float32Array> {
   const gen = generation;
   const stopIfUnwanted = () => {
     if (gen !== generation) throw new Error(UNLOADED);
@@ -177,10 +183,13 @@ export function synthesizeNatural(text: string, voiceId: string, unwanted?: () =
     await ensureLoaded();
     stopIfUnwanted();
     const voice = isNaturalVoiceId(voiceId) ? voiceId : DEFAULT_NATURAL_VOICE;
+    const startedAt = Date.now();
     const bytes = await PhononTts!.synthesize(text, voice);
     // End or an interruption may have come while the sentence was being made.
     stopIfUnwanted();
-    return pcmFromBytes(bytes);
+    const pcm = pcmFromBytes(bytes);
+    onMade?.((pcm.length / NATURAL_SAMPLE_RATE) * 1000, Date.now() - startedAt);
+    return pcm;
   });
   queue = job.catch(() => undefined);
   return job;

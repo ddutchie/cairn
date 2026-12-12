@@ -45,6 +45,7 @@ import { withActivityLook } from "@/widgets/voice-activity-look";
 import { activityProps, type ActivityPause, type VoiceActivityProps } from "./activity-content";
 import { confirmCallId, spokenAskFor } from "./asks";
 import { EchoReference, UtteranceTracker } from "./endpoint";
+import { KeepUp, keepUpLine } from "./keep-up";
 import { isNaturalVoiceInstalled, synthesizeNatural, unloadNaturalVoice } from "./natural-voice";
 import { NATURAL_SAMPLE_RATE } from "./phonon-voices";
 import { setConversationRunning } from "./preview";
@@ -169,6 +170,8 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
   const releaseTime = useRef<(() => void) | null>(null);
   const endTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const speech = useRef(new SpeechStream({ nameForId }));
+  /** How well the natural voice kept up with the reply, for the development console. */
+  const keepUp = useRef(new KeepUp());
   const throttle = useRef(new StatusLineThrottle());
   const turnRunningRef = useRef(false);
   const stepsRef = useRef(0);
@@ -187,7 +190,16 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     };
     const prevPlayed = lastPlayed.current;
     if (getNaturalVoice() && isNaturalVoiceInstalled()) {
-      const pcm = synthesizeNatural(text, getVoiceId(), () => gen !== playGen.current).catch(() => null);
+      const askedAt = Date.now();
+      const pcm = synthesizeNatural(
+        text,
+        getVoiceId(),
+        () => gen !== playGen.current,
+        (audioMs, madeMs) => keepUp.current.made(audioMs, madeMs, AppState.currentState !== "active"),
+      ).catch(() => null);
+      // When the sentence before finished playing, to tell whether the player ran dry waiting for this one.
+      let prevDoneAt: number | null = null;
+      void prevPlayed.then(() => (prevDoneAt = Date.now()));
       const prevHanded = playChain.current;
       let markHanded = () => {};
       const handed = new Promise<void>((resolve) => (markHanded = resolve));
@@ -201,6 +213,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
           // A call may have started while this sentence was being made.
           if (gen !== playGen.current || silenced()) return false;
           if (samples) {
+            keepUp.current.handed(askedAt, prevDoneAt, Date.now());
             const done = playPcm(samples, NATURAL_SAMPLE_RATE);
             markHanded();
             void prevPlayed.then(() => started(samples));
@@ -754,6 +767,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     setStepLine(null);
     forgetNames();
     speech.current = new SpeechStream({ nameForId });
+    keepUp.current = new KeepUp();
     throttle.current.reset();
     dispatchRef.current({ type: "turn-start" });
   }, []);
@@ -781,6 +795,14 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     (ok: boolean) => {
       const quiet = pausedRef.current === "call";
       for (const text of speech.current.flush()) if (!quiet) dispatchRef.current({ type: "reply-sentence", text });
+      if (__DEV__) {
+        // Once the last sentence has played, so its gap (if any) is counted.
+        const stats = keepUp.current;
+        void lastPlayed.current.then(() => {
+          const summary = stats.summary();
+          if (summary) console.log(keepUpLine(summary));
+        });
+      }
       turnRunningRef.current = false;
       voiceTurn.current = false;
       setTurnRunning(false);

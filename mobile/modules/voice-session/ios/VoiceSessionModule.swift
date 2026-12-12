@@ -15,6 +15,23 @@ private let START_REQUEST_NOTIFICATION = Notification.Name("CairnVoiceStartReque
 /// (Cairn was closed before Chat could take it). Long enough for a slow cold launch.
 private let START_REQUEST_MAX_AGE: TimeInterval = 120
 
+/// A cut-off piece carries on from the quietest moment in this many seconds before the cut.
+private let RESUME_LOOKBACK: TimeInterval = 0.6
+/// The stretch measured for quietness when looking for that moment, in seconds.
+private let RESUME_WINDOW: TimeInterval = 0.02
+/// A piece with less than this many seconds left when it was cut off counts as heard.
+private let RESUME_MIN_LEFT: TimeInterval = 0.08
+
+/// A piece of the natural voice handed to the player.
+private struct QueuedPiece {
+  let id: String
+  var buffer: AVAudioPCMBuffer
+  /// When it starts (or started) playing, in system uptime seconds.
+  var startsAt: TimeInterval = 0
+
+  var duration: TimeInterval { Double(buffer.frameLength) / buffer.format.sampleRate }
+}
+
 /// The best built-in voice on this phone for its language. iOS speaks with a small
 /// "compact" voice unless asked otherwise, even when the user has downloaded an
 /// Enhanced or Premium one in Settings.
@@ -67,9 +84,15 @@ public class VoiceSessionModule: Module {
   private let engineLock = NSRecursiveLock()
   /// Pieces handed to the player and not yet heard, in order, so they can be scheduled
   /// again on a new engine when iOS stops the old one.
-  private var queuedPcm: [(id: String, buffer: AVAudioPCMBuffer)] = []
+  private var queuedPcm: [QueuedPiece] = []
+  /// When the last piece handed to the player will have played (system uptime, seconds).
+  private var playheadEnd: TimeInterval = 0
+  /// When iOS stopped an engine. Noted on the engine's own queue as it happens, because the
+  /// recovery runs later on the main queue and the piece playing stopped at this moment.
+  private var engineStop: (engine: ObjectIdentifier, at: TimeInterval)?
   /// Bumped for each new player; completions from an older one are ignored.
   private var playerGen = 0
+  /// Guards `queuedPcm`, `playheadEnd`, `engineStop` and `playerGen`.
   private let pcmLock = NSLock()
 
   public func definition() -> ModuleDefinition {
@@ -159,7 +182,11 @@ public class VoiceSessionModule: Module {
       do {
         let player = try self.pcmPlayer(format: format)
         self.pcmLock.lock()
-        self.queuedPcm.append((id: id, buffer: buffer))
+        // It starts once everything ahead of it has played, or now if the player has run dry.
+        var piece = QueuedPiece(id: id, buffer: buffer)
+        piece.startsAt = max(Self.uptime(), self.playheadEnd)
+        self.playheadEnd = piece.startsAt + piece.duration
+        self.queuedPcm.append(piece)
         let gen = self.playerGen
         self.pcmLock.unlock()
         self.schedule(id, buffer, on: player, gen: gen)
@@ -212,15 +239,25 @@ public class VoiceSessionModule: Module {
     return try rebuild(format: format)
   }
 
-  /// A new engine and player, with the queued pieces scheduled again from the start of
-  /// the one that was playing. Call with `engineLock` held.
+  /// A new engine and player, with the queued pieces scheduled again. The one that was
+  /// playing carries on from a pause just before where it stopped, rather than from its
+  /// start: in a long reply iOS stops the engine each time the speech recognizer restarts,
+  /// and starting the sentence over every time put the voice further and further behind.
+  /// Call with `engineLock` held.
   @discardableResult
   private func rebuild(format: AVAudioFormat) throws -> AVAudioPlayerNode {
+    // How far the old engine got. A running engine (another format) stops now; a stopped
+    // one stopped when iOS said so. What is still in the output's buffers wasn't heard.
+    let stoppedAt = stopTime() - AVAudioSession.sharedInstance().outputLatency
     pcmLock.lock()
     playerGen += 1
     let gen = playerGen
-    let waiting = queuedPcm
+    let resumed = Self.resume(queuedPcm, stoppedAt: stoppedAt)
+    queuedPcm = resumed.waiting
+    engineStop = nil
     pcmLock.unlock()
+    // Pieces that had already played to the end before the engine stopped.
+    for id in resumed.heard { sendEvent(EVENT_SPEECH_DONE, ["id": id, "finished": true]) }
     // Completions this fires belong to the old generation and are ignored.
     dropEngine()
 
@@ -242,24 +279,116 @@ public class VoiceSessionModule: Module {
     engineObserver = NotificationCenter.default.addObserver(
       forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
     ) { [weak self] _ in
+      // Only `pcmLock` here: this is the engine's queue (see above).
+      self?.noteEngineStopped(notifying)
       DispatchQueue.main.async { self?.recoverFromEngineChange(of: notifying) }
     }
 
-    var replayed = false
-    for piece in waiting where piece.buffer.format == format {
+    // Pieces in another format can't go on this player: report them cut off. The rest play
+    // back to back from now.
+    pcmLock.lock()
+    let mismatched = queuedPcm.filter { $0.buffer.format != format }.map { $0.id }
+    queuedPcm.removeAll { $0.buffer.format != format }
+    // A notice from the engine just dropped mustn't be taken for one from this engine.
+    engineStop = nil
+    var at = Self.uptime()
+    for index in queuedPcm.indices {
+      queuedPcm[index].startsAt = at
+      at += queuedPcm[index].duration
+    }
+    playheadEnd = at
+    let waiting = queuedPcm
+    pcmLock.unlock()
+    for id in mismatched { sendEvent(EVENT_SPEECH_DONE, ["id": id, "finished": false]) }
+
+    for piece in waiting {
       schedule(piece.id, piece.buffer, on: player, gen: gen)
-      replayed = true
     }
-    // Pieces in another format can't go on this player: report them cut off.
-    let mismatched = waiting.filter { $0.buffer.format != format }.map { $0.id }
-    if !mismatched.isEmpty {
-      pcmLock.lock()
-      queuedPcm.removeAll { mismatched.contains($0.id) }
-      pcmLock.unlock()
-      for id in mismatched { sendEvent(EVENT_SPEECH_DONE, ["id": id, "finished": false]) }
-    }
-    if replayed { player.play() }
+    if !waiting.isEmpty { player.play() }
     return player
+  }
+
+  /// When the current engine stopped: when iOS said so, or now if it hasn't stopped.
+  /// Call with `engineLock` held.
+  private func stopTime() -> TimeInterval {
+    pcmLock.lock()
+    defer { pcmLock.unlock() }
+    if let engine, let stop = engineStop, stop.engine == ObjectIdentifier(engine) { return stop.at }
+    return Self.uptime()
+  }
+
+  /// Runs on the engine's own queue as iOS stops it. The first notice is the one that counts.
+  private func noteEngineStopped(_ engine: ObjectIdentifier) {
+    let now = Self.uptime()
+    pcmLock.lock()
+    if engineStop?.engine != engine { engineStop = (engine: engine, at: now) }
+    pcmLock.unlock()
+  }
+
+  private static func uptime() -> TimeInterval {
+    ProcessInfo.processInfo.systemUptime
+  }
+
+  /// Split the queue at the moment playback stopped: pieces heard to the end, and the
+  /// pieces still to hear, with the one cut off trimmed to start at a pause before the cut.
+  private static func resume(_ queue: [QueuedPiece], stoppedAt: TimeInterval) -> (heard: [String], waiting: [QueuedPiece]) {
+    var heard: [String] = []
+    var waiting: [QueuedPiece] = []
+    for var piece in queue {
+      let played = stoppedAt - piece.startsAt
+      if played <= 0 {
+        waiting.append(piece)
+      } else if played >= piece.duration - RESUME_MIN_LEFT {
+        heard.append(piece.id)
+      } else {
+        let cut = AVAudioFrameCount(played * piece.buffer.format.sampleRate)
+        if let rest = tail(of: piece.buffer, from: pauseBefore(cut, in: piece.buffer)) { piece.buffer = rest }
+        waiting.append(piece)
+      }
+    }
+    return (heard, waiting)
+  }
+
+  /// The frame to carry on from: the quietest moment (the gap between two words) in the
+  /// stretch just before `frame`, so a word cut in half is heard again whole.
+  private static func pauseBefore(_ frame: AVAudioFrameCount, in buffer: AVAudioPCMBuffer) -> AVAudioFrameCount {
+    guard let samples = buffer.floatChannelData?[0] else { return 0 }
+    let rate = buffer.format.sampleRate
+    let window = max(1, Int(rate * RESUME_WINDOW))
+    let step = max(1, window / 2)
+    let end = Int(min(frame, buffer.frameLength))
+    let start = max(0, end - Int(rate * RESUME_LOOKBACK))
+    guard end - start >= window else { return AVAudioFrameCount(start) }
+    var best = start
+    var quietest = Float.greatestFiniteMagnitude
+    // From the cut backwards, so of equally quiet moments the latest wins.
+    var at = end - window
+    while at >= start {
+      var energy: Float = 0
+      for i in at..<(at + window) { energy += samples[i] * samples[i] }
+      if energy < quietest {
+        quietest = energy
+        best = at
+      }
+      at -= step
+    }
+    return AVAudioFrameCount(best + window / 2)
+  }
+
+  /// A copy of `buffer` from `frame` on, or nil when nothing is left of it.
+  private static func tail(of buffer: AVAudioPCMBuffer, from frame: AVAudioFrameCount) -> AVAudioPCMBuffer? {
+    guard frame < buffer.frameLength else { return nil }
+    if frame == 0 { return buffer }
+    let left = buffer.frameLength - frame
+    guard let out = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: left),
+          let from = buffer.floatChannelData,
+          let to = out.floatChannelData
+    else { return nil }
+    out.frameLength = left
+    for channel in 0..<Int(buffer.format.channelCount) {
+      to[channel].update(from: from[channel].advanced(by: Int(frame)), count: Int(left))
+    }
+    return out
   }
 
   /// iOS stopped the engine (a route or category change, another engine turning on
@@ -313,6 +442,7 @@ public class VoiceSessionModule: Module {
     pcmLock.lock()
     let cut = queuedPcm.map { $0.id }
     queuedPcm.removeAll()
+    playheadEnd = 0
     pcmLock.unlock()
     for id in cut { sendEvent(EVENT_SPEECH_DONE, ["id": id, "finished": false]) }
   }
