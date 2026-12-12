@@ -43,6 +43,14 @@ export function resumeStep(steps: readonly OnboardingStep[], saved: string | nul
   return found ?? steps[0];
 }
 
+/**
+ * Where the setup screen opens. A replay from Settings always starts at the
+ * first step and ignores any saved one, since that belongs to a first run.
+ */
+export function setupStartStep(o: { steps: readonly OnboardingStep[]; saved: string | null; replay: boolean }): OnboardingStep {
+  return o.replay ? o.steps[0] : resumeStep(o.steps, o.saved);
+}
+
 export function setupSteps(o: { voice: boolean }): OnboardingStep[] {
   return o.voice ? ["ai", "tools", "voice", "done"] : ["ai", "tools", "done"];
 }
