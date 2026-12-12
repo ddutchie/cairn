@@ -50,6 +50,29 @@ describe("Wildlife", () => {
     expect(b.z).toBeGreaterThan(10);
   });
 
+  it("keeps a delayed flock visible until lift-off and carries it downwind", () => {
+    function flight(wind: number) {
+      const w = new Wildlife(2);
+      const bird = { x: 20, y: 0, z: 4, vx: 0, vy: 2, vz: 1, yaw: 0, flying: false,
+        timer: -3, hop: 0, phase: 0, dark: false };
+      const flock = { x: 20, y: 0, birds: [bird], flushed: true };
+      w.flocks.push(flock);
+      const e = env({ wind, fair: 0 });
+      for (let i = 0; i < 3; i++) w.step(e);
+      expect(w.flocks).toContain(flock);
+      expect(bird.flying).toBe(false);
+      expect(bird.z).toBe(4);
+      for (let i = 0; i < 30; i++) w.step(e);
+      expect(bird.flying).toBe(true);
+      expect(bird.z).toBeGreaterThan(4);
+      const x = bird.x;
+      for (let i = 0; i < 240; i++) w.step(e);
+      expect(w.flocks).not.toContain(flock);
+      return x;
+    }
+    expect(flight(-4)).toBeLessThan(flight(0));
+  });
+
   it("sends a scared frog into the river with a ripple", () => {
     const w = new Wildlife(3);
     const frog = { x: 0, y: 76, z: WATER_Z + 1, hopT: 0, fromX: 0, fromY: 76, fromZ: 0, toX: 0, toY: 76, toZ: 0, yaw: 0, fleeing: false, idle: 999, gone: false };

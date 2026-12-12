@@ -16,7 +16,7 @@ export function drawWildlife(f: FrameCtx): void {
   for (const fl of w.flocks) {
     if (!near(fl.x, fl.y) && !fl.flushed) continue;
     const sun = f.sunExposure(fl.x, fl.y, fl.birds[0]?.z ?? 0);
-    for (const b of fl.birds) if (b.timer > 0 || !b.flying) if (near(b.x, b.y)) drawBird(fb, cam, b, t, sun);
+    for (const b of fl.birds) if (near(b.x, b.y)) drawBird(fb, cam, b, t, sun);
   }
   for (const fu of w.flutterers) if (near(fu.x, fu.y)) drawFlutterer(fb, cam, fu, t);
   for (const j of w.jumps) if (near(j.x, j.y)) drawFish(fb, cam, j);

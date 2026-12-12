@@ -50,7 +50,7 @@ export interface Bird {
   vx: number; vy: number; vz: number;
   yaw: number;
   flying: boolean;
-  /** Frames since it took off (flying), or until its next hop (perched). */
+  /** Flight ticks, negative takeoff delay when flushed, or ticks to next hop. */
   timer: number;
   hop: number;
   phase: number;
@@ -249,7 +249,6 @@ export class Wildlife {
             const a = Math.atan2(ay, ax) + (r() - 0.5) * 0.9;
             const sp = 1.5 + r() * 0.7;
             b.vx = Math.cos(a) * sp; b.vy = Math.sin(a) * sp; b.vz = 1.1 + r() * 0.5;
-            b.flying = true;
             b.timer = -Math.floor(r() * 6); // a ragged take-off, not all at once
             b.yaw = a;
           }
@@ -260,10 +259,13 @@ export class Wildlife {
       }
       let alive = 0;
       for (const b of f.birds) {
-        if (b.flying) {
+        if (f.flushed) {
           b.timer++;
-          if (b.timer <= 0) continue;
-          b.x += b.vx; b.y += b.vy; b.z += b.vz;
+          // Keep delayed birds perched and visible, even when none has lifted off yet.
+          if (b.timer <= 0) { alive++; continue; }
+          b.flying = true;
+          const drift = e.wind * 0.09 * Math.min(1, b.timer / 30);
+          b.x += b.vx + drift; b.y += b.vy; b.z += b.vz;
           b.vz = Math.max(0.12, b.vz * 0.97);
           b.yaw = Math.atan2(b.vy, b.vx);
           // Drift as a loose group: a slow turn shared by the flock.
