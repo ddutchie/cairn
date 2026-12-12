@@ -10,6 +10,8 @@ const root = fileURLToPath(new URL("../shared/arcade/", import.meta.url));
 const bundle = buildSync({
   stdin: { resolveDir: root, contents: `
     export { foeModel, HERO_SPECS, heroModel, npcModel } from "./little-fire/models";
+    export { LOG_MODEL, buildFirePitMesh, buildTentMesh, buildBridgeMesh } from "./little-fire/models";
+    export { Framebuffer3D, makeCam3D, meshFromModel } from "./pixel/raster3d";
     export { FOES } from "./little-fire/foes";
     export { npcAccents } from "./model-viewer/little-fire-catalogue";
     export { FONT, ADVANCE, GLYPH_W, textWidth } from "./pixel/font";
@@ -29,11 +31,11 @@ function chunk(type, data) {
   const body = Buffer.concat([Buffer.from(type), data]);
   return Buffer.concat([uint(data.length), body, uint(crc32(body))]);
 }
-function sheet(name, entries) {
+function sheet(name, entries, props = false) {
   const scale = 6;
-  const cell = 162;
+  const cell = props ? 240 : 162;
   const width = 84 + cell * entries.length;
-  const row = 162;
+  const row = props ? 210 : 162;
   const height = 42 + row * 2;
   const stride = width * 3 + 1;
   const pixels = Buffer.alloc(stride * height, 30);
@@ -54,9 +56,26 @@ function sheet(name, entries) {
   }
   label("FRONT", 42, 118, [235, 170, 90]);
   label("BACK", 42, 118 + row, [235, 170, 90]);
-  entries.forEach(([title, { w, d, h, layers }], i) => {
+  entries.forEach(([title, model, distance, zCenter], i) => {
     const center = 84 + cell * i + cell / 2;
     label(title, center, 20, [230, 225, 213]);
+    if (props) {
+      for (const side of [0, 1]) {
+        const fb = new game.Framebuffer3D(cell, row);
+        const sign = side ? -1 : 1;
+        const cam = game.makeCam3D(
+          { x: sign * distance * 0.8, y: -sign * distance, z: zCenter + distance * 0.8 },
+          { x: 0, y: 0, z: zCenter }, cell, row, 40, 0.5,
+        );
+        fb.drawMesh(cam, model, 0, 0, 0);
+        for (let y = 0; y < row; y++) for (let x = 0; x < cell; x++) {
+          const index = y * cell + x;
+          if (fb.zbuf[index]) square(center - cell / 2 + x, 42 + side * row + y, 1, fb.rgba.subarray(index * 4, index * 4 + 3));
+        }
+      }
+      return;
+    }
+    const { w, d, h, layers } = model;
     if (w * scale > cell || h * scale > row) throw new Error("Model exceeds sheet cell: " + title);
     for (let side = 0; side < 2; side++) {
       for (let z = 0; z < h; z++) for (let x = 0; x < w; x++) {
@@ -86,6 +105,14 @@ for (const kind of selection) if (!kinds.includes(kind)) throw new Error("Choose
 mkdirSync(directory, { recursive: true });
 sheet("foes", (selection.length ? selection : kinds).map(k => [k, game.foeModel(k)]));
 if (!selection.length) {
+  // Fixed camera distances keep before/after captures aligned.
+  sheet("props", [
+    ["COLD", game.buildFirePitMesh(false), 28, 3],
+    ["LIT", game.buildFirePitMesh(true), 28, 3],
+    ["TENT", game.buildTentMesh(), 53, 9],
+    ["LOG", game.meshFromModel(game.LOG_MODEL, 1.4, 1.4, true), 12, 3],
+    ["BRIDGE", game.buildBridgeMesh(), 84, 9],
+  ], true);
   sheet("caves", kinds.filter(k => k !== "titan").map(k => [k, game.foeModel(k, true)]));
   sheet("heroes", Object.entries(game.HERO_SPECS).map(([k, spec]) => [spec.name, game.heroModel(k)]));
   sheet("npcs", Object.entries(game.npcAccents).map(([k, color]) => [k, game.npcModel(k, color)]));
