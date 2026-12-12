@@ -1545,7 +1545,7 @@ export function getForestMeshes(): ForestMeshes {
     return lp.build();
   });
 
-  const birchTrees: Mesh3D[] = Array.from({ length: 3 }, () => {
+  const birchBuilders = Array.from({ length: 3 }, () => {
     const lp = new LowPoly(rand, true);
     const trunkH = r(24, 32);
     const leanX = r(-3, 3), leanY = r(-3, 3);
@@ -1568,7 +1568,7 @@ export function getForestMeshes(): ForestMeshes {
     const leaf = { c: "#355234", top: "#53784c", topAt: 0.4, vary: 0.08 };
     lp.blob(leanX, leanY, trunkH + 8, 12, 12, 10, leaf, 1, 0.15);
     lp.blob(leanX - 6, leanY + 4, trunkH + 2, 8, 8, 7, leaf, 0, 0.15);
-    return lp.build();
+    return { lp, leanX, leanY, trunkH };
   });
 
   const stumpLp = new LowPoly(rand, true);
@@ -1696,6 +1696,20 @@ export function getForestMeshes(): ForestMeshes {
   const cavernArch = cavLp.build();
   const runestone = buildRunestoneMesh();
   const runestoneParts = buildRunestoneParts();
+
+  const birchTrees = birchBuilders.map(({ lp, leanX, leanY, trunkH }, index) => {
+    const side = index % 2 ? -1 : 1;
+    const x = leanX + side * 7, y = leanY - 4;
+    lp.seg([leanX * 0.55, leanY * 0.55, trunkH * 0.55], [x, y, trunkH - 1],
+      1.35, 0.6, 4, { c: "#a4ab99" }, { cap: false });
+    lp.blob(x, y, trunkH, 6.8, 6, 5.4, { c: "#436335", top: "#73904c", topAt: 0.45 });
+    // Short dark bark scars break up the silver trunk.
+    for (const t of [0.18, 0.47, 0.68]) {
+      const radius = 2.6 - t;
+      lp.box(leanX * t, leanY * t, trunkH * t, 1.6, radius * 2.1, 0.75, { c: "#55594d" }, t * 3);
+    }
+    return lp.build();
+  });
 
   cachedForest = {
     oakTrees,

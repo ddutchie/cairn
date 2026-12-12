@@ -34,7 +34,7 @@ function pine(rand: () => number, flat: boolean): Mesh3D {
     const u = k / (tiers - 1);
     const z = h * (0.2 + 0.62 * u), rad = h * (0.3 - 0.2 * u) * r(0.9, 1.08), th = h * (0.3 - 0.12 * u);
     const ph = rand() * 6.283;
-    const tone = { c: u > 0.6 ? "#2f5a38" : "#24452c", top: "#3f7046", topAt: 0.55, vary: 0.08 };
+    const tone = { c: u > 0.6 ? "#2f5a38" : "#24452c", top: flat ? ["#295237", "#315d3b", "#386842", "#407349", "#50814c"][k] : "#3f7046", topAt: 0.55, vary: 0.08 };
     const cx = lx * (z / h), cy = ly * (z / h);
     lp.column(cx, cy, z, rad, 0, th, 7, tone, {
       deform: (v) => {
@@ -108,9 +108,10 @@ function willow(rand: () => number, flat: boolean): Mesh3D {
       sway: () => 0.55,
     });
     for (let i = 0; i < 5; i++) {
-      const a = rand() * 6.283, rr = s * r(0.7, 0.95);
-      const x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr, z = cz - s * 0.2;
-      lp.frond(x, y, z, a, r(2.5, 4), r(1, 1.6), r(12, 18), strand, { sway: (v) => Math.min(1, 0.5 + (z - v[2]) / 18) });
+      // Start inside the faceted crown and let the strand reach out past its edge.
+      const a = rand() * 6.283, rr = s * (flat ? r(0.48, 0.62) : r(0.7, 0.95));
+      const x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr, z = cz - s * (flat ? 0.08 : 0.2);
+      lp.frond(x, y, z, a, flat ? r(5, 7) : r(2.5, 4), r(1, 1.6), r(12, 18), strand, { sway: (v) => Math.min(1, 0.5 + (z - v[2]) / 18) });
     }
   }
   return lp.build();

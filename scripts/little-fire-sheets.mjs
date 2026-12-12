@@ -12,6 +12,7 @@ const bundle = buildSync({
     export { foeModel, HERO_SPECS, heroModel, npcModel } from "./little-fire/models";
     export { getForestMeshes, buildLogMesh, buildFirePitMesh, buildTentMesh, buildBridgeMesh } from "./little-fire/models";
     export { Framebuffer3D, makeCam3D } from "./pixel/raster3d";
+    export { getFlora } from "./little-fire/flora";
     export { FOES } from "./little-fire/foes";
     export { npcAccents } from "./model-viewer/little-fire-catalogue";
     export { FONT, ADVANCE, GLYPH_W, textWidth } from "./pixel/font";
@@ -115,6 +116,16 @@ if (!selection.length) {
   ], true);
   const forest = game.getForestMeshes();
   const { body, runes, runesLit } = forest.runestoneParts;
+  const trees = game.getFlora();
+  sheet("trees", [
+    ["BIRCH", forest.birchTrees[0], 53, 22],
+    ...Object.entries(trees).map(([species, variants]) => [species, variants[0], 53, 22]),
+  ], true);
+  sheet("ground", [
+    ["SAPLING", forest.sapling, 20, 7],
+    ["ROCK", forest.rocks[0], 19, 3],
+    ...forest.flowers.map((mesh, i) => [["RED", "VIOLET", "CREAM"][i], mesh, 15, 3]),
+  ], true);
   sheet("forest", [
     ["STUMP", forest.stump, 15, 2.5],
     ["RUIN", forest.ruinPillar, 32, 12],
