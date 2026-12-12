@@ -6,6 +6,7 @@ import {
   nextStep,
   onboardingSteps,
   prevStep,
+  resumeStep,
   setupSteps,
   shouldOfferSetup,
   shouldResumeSetup,
@@ -111,5 +112,19 @@ describe("voiceStatusLine", () => {
     expect(voiceStatusLine({ supported: true, on: false, naturalVoice: false })).toBe("Off. Turn it on any time in Settings.");
     expect(voiceStatusLine({ supported: true, on: true, naturalVoice: false })).toBe("On, with the iPhone voice");
     expect(voiceStatusLine({ supported: true, on: true, naturalVoice: true })).toBe("On, with the natural voice");
+  });
+});
+
+describe("resumeStep", () => {
+  const steps = setupSteps({ voice: false });
+  it("starts at the first setup step with nothing saved", () => {
+    expect(resumeStep(steps, null)).toBe("ai");
+  });
+  it("picks up at the saved step", () => {
+    expect(resumeStep(steps, "tools")).toBe("tools");
+  });
+  it("starts over when this build no longer has the saved step", () => {
+    expect(resumeStep(steps, "voice")).toBe("ai");
+    expect(resumeStep(steps, "workspace")).toBe("ai");
   });
 });

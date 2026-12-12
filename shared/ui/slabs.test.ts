@@ -55,6 +55,14 @@ describe("layoutSlabs", () => {
     expect(Math.max(...ys)).toBeCloseTo(height, 5);
   });
 
+  it("fits a thick low slab that sticks up past thin ones above it", () => {
+    const { slabs, height } = layoutSlabs(3, 3, SLAB_DEFAULTS, [30, 1, 1]);
+    const ys = slabs.map(slabFaces).flatMap((f) => f.outline.map((p) => p.y));
+    expect(Math.min(...ys)).toBeCloseTo(0, 5);
+    expect(Math.max(...ys)).toBeCloseTo(height, 5);
+    expect(layoutSlabs(1, 3, SLAB_DEFAULTS, [30, 1, 1]).slabs[0].cy).toBe(slabs[0].cy);
+  });
+
   it("falls back to the shared thickness for missing or bad entries", () => {
     const plain = layoutSlabs(3, 3);
     const odd = layoutSlabs(3, 3, SLAB_DEFAULTS, [Number.NaN, -4]);

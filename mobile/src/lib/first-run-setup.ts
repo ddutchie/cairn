@@ -34,6 +34,15 @@ export type OnboardingStep = "welcome" | "workspace" | "ai" | "tools" | "voice" 
 export const CONNECT_STEPS = ["welcome", "workspace"] as const;
 
 /** The setup steps after connecting. Voice is left out where the build can't hold a conversation. */
+/** The setup step the user was on, so a relaunch midway picks up there. */
+export const SETUP_STEP_KEY = "onboarding.setupStep";
+
+/** Where setup starts: the saved step if this build still has it, else the first. */
+export function resumeStep(steps: readonly OnboardingStep[], saved: string | null): OnboardingStep {
+  const found = steps.find((s) => s === saved);
+  return found ?? steps[0];
+}
+
 export function setupSteps(o: { voice: boolean }): OnboardingStep[] {
   return o.voice ? ["ai", "tools", "voice", "done"] : ["ai", "tools", "done"];
 }

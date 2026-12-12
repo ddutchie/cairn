@@ -11,9 +11,9 @@ import { VoiceSettings } from "@/components/ai-settings/VoiceSettings";
 import { toast } from "@/components/Toast";
 import { getActiveProvider, getOpenAIModel, getProviderPref, isOpenAIConfigured, setProviderPref } from "@/chat/ai-config";
 import { listInstalledMcpServers } from "@/chat/mcp-store";
-import { isAppleProviderAvailable } from "@/chat/providers/apple";
+import { isAppleProviderAvailable, isAppleServerProviderAvailable } from "@/chat/providers/apple";
 import { listInstalledServices } from "@/chat/services";
-import { deleteMeta, getActiveSourceName, setMeta } from "@/db";
+import { deleteMeta, getActiveSourceName, getMeta, setMeta } from "@/db";
 import { notifyDenied, speechNative } from "@/dictation/useDictation";
 import { haptics } from "@/haptics";
 import {
@@ -22,8 +22,10 @@ import {
   nextStep,
   onboardingSteps,
   prevStep,
+  resumeStep,
   SETUP_PENDING_KEY,
   SETUP_SHOWN_KEY,
+  SETUP_STEP_KEY,
   setupSteps,
   voiceStatusLine,
   type OnboardingStep,
@@ -43,7 +45,7 @@ import { setVoiceConversations, useNaturalVoice, useVoiceConversations, voiceCon
  *
  * `app/index.tsx` sends a launch here while setup is still owed (see
  * `src/lib/first-run-setup.ts`), so closing the app midway picks it up again.
- * Finishing or skipping marks it done and opens the app.
+ * Finishing, or Skip setup on any step, marks it done and opens the app.
  */
 export default function OnboardingScreen() {
   const t = useTheme();
@@ -51,7 +53,22 @@ export default function OnboardingScreen() {
   const aiStyles = useAiSettingsStyles();
   const all = useMemo(() => onboardingSteps({ voice: voiceConversationsSupported }), []);
   const setup = useMemo(() => setupSteps({ voice: voiceConversationsSupported }), []);
-  const [step, setStep] = useState<OnboardingStep>(setup[0]);
+  const [step, setStepState] = useState<OnboardingStep>(() => {
+    try {
+      return resumeStep(setup, getMeta(SETUP_STEP_KEY));
+    } catch {
+      return setup[0];
+    }
+  });
+  // Remember the step, so closing the app midway picks up here.
+  const setStep = (s: OnboardingStep) => {
+    setStepState(s);
+    try {
+      setMeta(SETUP_STEP_KEY, s);
+    } catch {
+      // Not saved: a relaunch starts setup from the first step. Harmless.
+    }
+  };
 
   const [pref, setPref] = useState(getProviderPref);
   const [aiLine, setAiLine] = useState("Checking…");
@@ -93,13 +110,13 @@ export default function OnboardingScreen() {
     try {
       setMeta(SETUP_SHOWN_KEY, "1");
       deleteMeta(SETUP_PENDING_KEY);
+      deleteMeta(SETUP_STEP_KEY);
     } catch {
       // Not saved: setup shows once more on the next launch. Harmless.
     }
     haptics.success();
     router.replace("/projects" as Href);
   };
-  const skipAll = () => setStep("done");
 
   const toggleApple = () => {
     const nextPref = pref === "apple" ? "openai" : "apple";
@@ -136,7 +153,7 @@ export default function OnboardingScreen() {
         {...frame}
         title="Choose the AI for chat"
         subtitle="Chat reads, drafts and edits your notes with the model you pick. You can change it any time."
-        onSkip={skipAll}
+        onSkip={finish}
         skipLabel="Skip setup"
         primary={{ label: "Continue", onPress: next }}
       >
@@ -153,7 +170,11 @@ export default function OnboardingScreen() {
             selected={pref === "apple"}
             icon={<Sparkles size={20} color={t.accent} />}
             title="Apple Intelligence"
-            detail="Runs on this iPhone, with no key needed"
+            detail={
+              isAppleServerProviderAvailable()
+                ? "Runs on Apple's Private Cloud Compute, with no key needed"
+                : "Runs on this iPhone, with no key needed"
+            }
             onPress={toggleApple}
           />
         ) : null}
@@ -167,7 +188,7 @@ export default function OnboardingScreen() {
         {...frame}
         title="Connect your tools"
         subtitle="Let chat reach GitHub, Linear, Notion and more, and keep one view a tap away."
-        onSkip={skipAll}
+        onSkip={finish}
         skipLabel="Skip setup"
         primary={{ label: "Continue", onPress: next }}
       >
@@ -196,7 +217,7 @@ export default function OnboardingScreen() {
         {...frame}
         title="Talk to Cairn"
         subtitle="Have a conversation with your notes hands-free, with the screen locked or AirPods in."
-        onSkip={skipAll}
+        onSkip={finish}
         skipLabel="Skip setup"
         primary={voiceOn ? { label: "Continue", onPress: next } : { label: "Turn on voice", busy: asking, onPress: () => void turnOnVoice() }}
         secondary={voiceOn ? undefined : { label: "Not now", onPress: next }}

@@ -59,12 +59,30 @@ function widthAt(i: number, opts: SlabOptions): number {
   return Math.max(MIN_W, opts.base - opts.taper * i);
 }
 
+/**
+ * Where each slab's top-face centre sits relative to the bottom slab's (which is
+ * at 0, with higher slabs at negative y), and the pile's top and bottom edges on
+ * that scale. Every slab counts towards the top edge, because a thick slab low
+ * down can stick up past thin ones above it.
+ */
+function pileExtents(total: number, opts: SlabOptions, thickness?: readonly number[]): { centres: number[]; top: number; bottom: number } {
+  const centres: number[] = [];
+  let cy = 0;
+  let top = 0;
+  for (let i = 0; i < total; i += 1) {
+    if (i > 0) cy -= depthAt(i, opts, thickness);
+    centres.push(cy);
+    top = Math.min(top, cy - (widthAt(i, opts) * opts.squash) / 2);
+  }
+  const bottom = (opts.base * opts.squash) / 2 + depthAt(0, opts, thickness);
+  return { centres, top, bottom };
+}
+
 /** Height of a box that holds `total` slabs, with optional per-slab thickness. */
 export function slabStackHeight(total: number, opts: SlabOptions = SLAB_DEFAULTS, thickness?: readonly number[]): number {
   if (total <= 0) return 0;
-  let sides = 0;
-  for (let i = 0; i < total; i += 1) sides += depthAt(i, opts, thickness);
-  return (opts.base * opts.squash) / 2 + sides + (widthAt(total - 1, opts) * opts.squash) / 2;
+  const { top, bottom } = pileExtents(total, opts, thickness);
+  return bottom - top;
 }
 
 /**
@@ -79,17 +97,15 @@ export function layoutSlabs(
   opts: SlabOptions = SLAB_DEFAULTS,
   thickness?: readonly number[],
 ): { slabs: Slab[]; height: number } {
+  if (total <= 0) return { slabs: [], height: 0 };
   const n = Math.max(0, Math.min(count, total));
-  const height = slabStackHeight(total, opts, thickness);
+  const { centres, top, bottom } = pileExtents(total, opts, thickness);
   const slabs: Slab[] = [];
-  let cy = height - depthAt(0, opts, thickness) - (opts.base * opts.squash) / 2;
   for (let i = 0; i < n; i += 1) {
-    const depth = depthAt(i, opts, thickness);
-    if (i > 0) cy -= depth;
     const w = widthAt(i, opts);
-    slabs.push({ index: i, cx: opts.width / 2, cy, w, h: w * opts.squash, depth, top: i === n - 1 });
+    slabs.push({ index: i, cx: opts.width / 2, cy: centres[i] - top, w, h: w * opts.squash, depth: depthAt(i, opts, thickness), top: i === n - 1 });
   }
-  return { slabs, height };
+  return { slabs, height: bottom - top };
 }
 
 /**
