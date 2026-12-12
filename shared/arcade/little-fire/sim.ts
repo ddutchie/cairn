@@ -173,7 +173,7 @@ export type LittleFireEvent =
   | "feed"
   | "upgrade"
   | `fire-${"blade" | "bow" | "forge" | "magic" | "impact"}`
-  | `hit-${"bow" | "blade" | "magic"}`
+  | `hit-${"bow" | "blade" | "maul" | "magic"}`
   | "kill"
   | "foe-fell"
   | "hurt"
@@ -1700,6 +1700,7 @@ export class LittleFireSim implements RendererPort {
     set treesChopped(v) { sim.treesChopped = v; },
     get trees() { return sim.trees; },
     set trees(v) { sim.trees = v; },
+    get weapon() { return sim.weapon; },
     get heroClass() { return sim.heroClass; },
     get scorches() { return sim.scorches; },
     get shockwaves() { return sim.shockwaves; },

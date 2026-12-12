@@ -18,6 +18,28 @@ function field(): LittleFireSim {
   return sim;
 }
 
+describe("melee feedback", () => {
+  it("weights the maul, caps a cleave and keeps calm mode still", () => {
+    const sim = field();
+    const e = sim.spawnWaveEnemy("brute");
+    hit(sim, e, 2);
+    const light = sim.shake;
+    expect(light).toBeGreaterThan(0);
+    expect(sim.events).toContain("hit-blade");
+    sim.weapon = "deep";
+    hit(sim, e, 2);
+    const heavy = sim.shake;
+    expect(heavy).toBeGreaterThan(light);
+    expect(sim.events).toContain("hit-maul");
+    hit(sim, e, 2);
+    expect(sim.shake).toBe(heavy);
+    sim.shake = 0;
+    sim.calm = true;
+    hit(sim, e, 2);
+    expect(sim.shake).toBe(0);
+  });
+});
+
 describe("bone dancers", () => {
   it("keep one four-beat phrase off the clock, so a troupe moves as one", () => {
     expect(danceBeat(0).beat).toBe(0);

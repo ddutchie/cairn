@@ -52,6 +52,7 @@ export interface SimCtx {
   readonly isEnemyBlocked: LittleFireSim["isEnemyBlocked"];
   readonly surfaceZ: LittleFireSim["surfaceZ"];
   readonly riverCenterY: LittleFireSim["riverCenterY"];
+  readonly weapon: LittleFireSim["weapon"];
   readonly heroClass: LittleFireSim["heroClass"];
   readonly scorches: LittleFireSim["scorches"];
   shockwaves: LittleFireSim["shockwaves"];

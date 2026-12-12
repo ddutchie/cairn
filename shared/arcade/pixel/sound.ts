@@ -381,6 +381,11 @@ export const SOUNDS: Record<string, Tone[]> = {
     tone("triangle", 185, 0.125, 0.36, 0.005, 68),
     tone("sine", 1180, 0.077, 0.075, 0.012, 970),
   ],
+  "hit-maul": [
+    shape("noise", 1200, 0.08, 0.32, 0, 290, { filter: "band", q: 0.9 }),
+    tone("triangle", 155, 0.18, 0.4, 0.004, 54),
+    tone("sine", 330, 0.09, 0.14, 0.012, 170),
+  ],
   "hit-magic": [
     shape("noise", 4200, 0.056, 0.19, 0, undefined, { filter: "high" }),
     tone("sine", 920, 0.14, 0.21, 0, 400),
@@ -544,6 +549,7 @@ export const HAPTICS: Record<string, HapticKind> = {
   "fire-impact": "warning",
   "hit-bow": "impact",
   "hit-blade": "impact",
+  "hit-maul": "impactHeavy",
   "hit-magic": "impact",
   "hero-hurt": "warning",
   "foe-fell": "impact",

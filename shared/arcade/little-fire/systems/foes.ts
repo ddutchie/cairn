@@ -28,7 +28,7 @@ import type { SimCtx } from "./ctx";
 export type FoeSystemCtx = Pick<SimCtx,
   | "addScore" | "addScorch" | "animT" | "banner" | "bridgeWaypoint" | "burst" | "calm" | "canWalkTo" | "cave"
   | "caveFoeWaypoint" | "caveLineIsClear" | "cleared" | "crossesBridgeRail" | "damageToFire" | "damageToHero"
-  | "day" | "deaths" | "endRun" | "enemies" | "events" | "fire" | "foesSlain" | "hasOath" | "hasSkill" | "hero" | "relicLevel" | "heroClass" | "hitstop"
+  | "day" | "deaths" | "endRun" | "enemies" | "events" | "fire" | "foesSlain" | "hasOath" | "hasSkill" | "hero" | "relicLevel" | "heroClass" | "weapon" | "hitstop"
   | "isCaveEntranceBlocked" | "isWater" | "knockHeroDown" | "launchFoeShot" | "moveTarget" | "nextId" | "particles" | "phase"
   | "pops" | "pushDrop" | "rand" | "riverCenterY" | "riverHalfWidth" | "riverSide" | "rocks" | "shake"
   | "caveEntrance" | "shockwaves" | "killShot" | "slowMotion" | "startCutaway" | "soundAt" | "state" | "stepCaveBoss" | "stepFoeShots" | "shieldFire" | "climbingGuardian" | "slayGuardian" | "strikeFire" | "surfaceZ" | "npcs"
@@ -144,7 +144,14 @@ export class FoeSystem {
       }
     }
 
-    this.ctx.events.push(!fromHero ? "fire-impact" : this.ctx.heroClass === "magic" ? "hit-magic" : this.ctx.heroClass === "melee" ? "hit-blade" : "hit-bow");
+    const melee = fromHero && this.ctx.heroClass === "melee";
+    const maul = melee && this.ctx.weapon === "deep";
+    this.ctx.events.push(!fromHero ? "fire-impact" : maul ? "hit-maul" : melee ? "hit-blade" :
+      this.ctx.heroClass === "magic" ? "hit-magic" : "hit-bow");
+    // A cleave takes the strongest contact once. Keep existing kill and boss impacts.
+    if (melee && finalDmg > 0 && !this.ctx.calm) {
+      this.ctx.shake = Math.max(this.ctx.shake, maul ? 1.15 : 0.45);
+    }
     this.ctx.burst(e.x, e.y, e.z + 10, this.ctx.heroClass === "magic" ? "#2ee6c8" : "#ffb347", 8);
 
     def.wounded?.(e, brain, this.foeCtx);
