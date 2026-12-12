@@ -7,17 +7,19 @@ import { crc32, deflateSync } from "node:zlib";
 
 const [, , directory = "tmp/little-fire-sheets", ...selection] = process.argv;
 const campaign = selection.includes("--campaign");
-const lighting = campaign || selection.includes("--lighting");
+const hud = selection.includes("--hud");
+const lighting = hud || campaign || selection.includes("--lighting");
 const root = fileURLToPath(new URL("../shared/arcade/", import.meta.url));
 const bundle = buildSync({
   stdin: { resolveDir: root, contents: `
     ${lighting ? `
       export { LittleFireRenderer } from "./little-fire/render";
       export { LittleFireSim } from "./little-fire/sim";
-      export { Autopilot, playDay } from "./little-fire/autopilot";
+      export { setupNight, Autopilot, playDay } from "./little-fire/autopilot";
       export { ACT_DAYS, FINAL_NIGHT } from "./little-fire/acts";
       export { CYCLE_FRAMES } from "./little-fire/tuning";
     ` : ""}
+    ${hud ? 'export { MemBackend } from "../../scripts/arcade-play/memory-backend";' : ""}
     export { foeModel, HERO_SPECS, heroModel, npcModel } from "./little-fire/models";
     export { getForestMeshes, buildLogMesh, buildFirePitMesh, buildTentMesh, buildBridgeMesh } from "./little-fire/models";
     export { Framebuffer3D, makeCam3D } from "./pixel/raster3d";
@@ -28,8 +30,10 @@ const bundle = buildSync({
     export { npcAccents } from "./model-viewer/little-fire-catalogue";
     export { FONT, ADVANCE, GLYPH_W, textWidth } from "./pixel/font";
   ` },
+  alias: { "@cairn/shared": resolve(root, "..") },
   bundle: true, platform: "node", format: "esm", write: false,
 });
+if (hud) globalThis.nativeLockedGraphics = true;
 const game = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].contents).toString("base64"));
 const { FONT, ADVANCE, GLYPH_W, textWidth } = game;
 
@@ -124,6 +128,51 @@ function writeSheet(name, width, height, pixels) {
     chunk("IDAT", deflateSync(pixels)), chunk("IEND", Buffer.alloc(0)),
   ]));
   console.log(file);
+}
+
+// Staged controller checks at the logical 1080p TV size, including the real HUD.
+if (hud) {
+  mkdirSync(directory, { recursive: true });
+  const width = 640, height = 360, stride = width * 2 * 3 + 1;
+  const pixels = Buffer.alloc(stride * height * 2);
+  const insets = { top: 6, bottom: 6, left: 10, right: 10, topLeft: 10, topRight: 10, bottomLeft: 10, bottomRight: 10 };
+  for (const [i, day] of [6, 9, 12, 12].entries()) {
+    const sim = new game.LittleFireSim({ width, height, standalone: true, hud: insets, inputMode: "pointer" });
+    sim.standaloneSeed = 1;
+    game.setupNight(sim, ["range", "magic", "keeper", "melee"][i], day, true);
+    sim.setControllerConnected(i % 2 ? "gamepad" : "remote");
+    Object.assign(sim, { phase: "night", cycleTick: Math.round(game.CYCLE_FRAMES * .81),
+      storyCard: null, bannerTimer: 0, calm: i === 1, cutaway: null });
+    Object.assign(sim.fire, { fuel: 19, lowFuel: true, hitNotice: i === 0 ? 45 : 0 });
+    if (i === 1) sim.hero.wood = 0;
+    if (i === 2) sim.weather = "blizzard";
+    const place = (e, x, y) => Object.assign(e, { x, y, z: sim.surfaceZ(x, y), yaw: Math.atan2(-x, -y) });
+    const boss = place(sim.spawnBoss(), -30, 32);
+    boss.brain.slamWindup = 15;
+    if (i === 2) place(sim.spawnBoss({ allowGuardian: false }), 48, 18).brain.chargeTimer = 10;
+    for (const [kind, x, y] of [["imp", -19, 13], ["brute", 30, -10], ["stalker", -47, -15]]) {
+      const e = place(sim.spawnWaveEnemy(kind), x, y);
+      if (kind === "imp") Object.assign(e, { windup: 6, windupMax: 12 });
+    }
+    sim.cutaway = null;
+    if (i === 3) {
+      sim.toggleSettings();
+      sim.settingsFocus = sim.settingsLayout().rows.find(r => r.def.id === "vibration").index;
+    }
+    const backend = new game.MemBackend();
+    const renderer = new game.LittleFireRenderer(backend, sim);
+    renderer.draw();
+    const rgba = renderer.surface.buf;
+    for (let y = 0; y < height; y++) {
+      let dst = 1 + (y + (i >> 1) * height) * stride + (i % 2) * width * 3;
+      for (let x = 0; x < width; x++) {
+        const src = (y * width + x) * 4;
+        for (let c = 0; c < 3; c++) pixels[dst++] = rgba[src + c];
+      }
+    }
+  }
+  writeSheet("hud", width * 2, height * 2, pixels);
+  process.exit(0);
 }
 
 // Capture the software 3D pass before the interface is composited.
