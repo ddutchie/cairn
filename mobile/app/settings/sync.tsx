@@ -10,8 +10,9 @@ import { SYNC_PROTOCOL_VERSION } from "@cairn/shared/sync/engine";
 import { EmbeddingsCard } from "@/components/EmbeddingsCard";
 import { WorkspacesCard } from "@/components/WorkspacesCard";
 import { BucketSettingsForm } from "@/components/BucketSettingsForm";
+import { DropboxSettingsCard } from "@/components/DropboxSettingsCard";
 import { getActiveSource } from "@/db";
-import { getSourceVia } from "@/sync/bucket";
+import { getSourceVia, type SourceVia } from "@/sync/source-via";
 import { ModalSafeView } from "@/components/ModalSafeView";
 import { SectionLabel } from "@/components/SectionLabel";
 import { ICON_CHECK } from "@/components/toolbar-icons";
@@ -57,14 +58,14 @@ export default function SyncScreen() {
   const [stalePeers, setStalePeers] = useState(0);
   const [staleVersions, setStaleVersions] = useState<number[]>([]);
   const [userStyle, setUserStyle] = useState<UserStyleRow | null>(null);
-  const [viaBucket, setViaBucket] = useState(false);
+  const [via, setVia] = useState<SourceVia>("icloud");
   const styles = useMemo(() => makeStyles(t), [t]);
   const busy = state === "syncing";
 
   const refresh = useCallback(() => {
     iCloudAvailable().then(setAvailable).catch(() => setAvailable(false));
     const active = getActiveSource();
-    setViaBucket(!!active && getSourceVia(active) === "s3");
+    setVia(active ? getSourceVia(active) : "icloud");
     // Peer deletions are only discoverable after a sync applies them, so read
     // the count on focus rather than once at mount.
     try {
@@ -114,8 +115,10 @@ export default function SyncScreen() {
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
       >
-        {viaBucket && (
-          <Text style={styles.viaNote}>This workspace syncs through your own bucket, below.</Text>
+        {via !== "icloud" && (
+          <Text style={styles.viaNote}>
+            This workspace syncs through {via === "s3" ? "your own bucket" : "Dropbox"}, below.
+          </Text>
         )}
         <View style={styles.card}>
           <SectionLabel>iCloud sync folder</SectionLabel>
@@ -133,6 +136,11 @@ export default function SyncScreen() {
         <View style={[styles.card, styles.cardGap]}>
           <SectionLabel>Your own bucket</SectionLabel>
           <BucketSettingsForm onChanged={refresh} />
+        </View>
+
+        <View style={[styles.card, styles.cardGap]}>
+          <SectionLabel>Dropbox</SectionLabel>
+          <DropboxSettingsCard onChanged={refresh} />
         </View>
 
         <Pressable style={[styles.syncButton, busy && styles.buttonDisabled]} onPress={onSync} disabled={busy}>

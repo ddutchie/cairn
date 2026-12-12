@@ -35,17 +35,29 @@ export function mergeSwitcherSources(
 
 /** A discovered workspace and where it was found. */
 export interface FoundSource extends SwitcherSource {
-  via: "icloud" | "s3";
+  via: "icloud" | "s3" | "dropbox";
 }
 
 /**
- * Join what the iCloud folder and the user's bucket hold. A workspace in both
- * stays an iCloud one (how this phone already syncs it); one only in the
- * bucket syncs through the bucket.
+ * Join what the iCloud folder, the user's bucket and their Dropbox hold. A
+ * workspace in iCloud stays an iCloud one (how this phone already syncs it);
+ * one only in a store syncs through the first store that has it, unless the
+ * phone already syncs it through another store that has it too.
  */
-export function mergeFoundSources(icloud: SwitcherSource[], bucket: SwitcherSource[]): FoundSource[] {
+export function mergeFoundSources(
+  icloud: SwitcherSource[],
+  stores: { via: "s3" | "dropbox"; sources: SwitcherSource[] }[],
+  current: (workspaceId: string) => FoundSource["via"] = () => "icloud",
+): FoundSource[] {
   const byId = new Map<string, FoundSource>();
   for (const s of icloud) byId.set(s.workspaceId, { ...s, via: "icloud" });
-  for (const s of bucket) if (!byId.has(s.workspaceId)) byId.set(s.workspaceId, { ...s, via: "s3" });
+  for (const { via, sources } of stores) {
+    for (const s of sources) {
+      const seen = byId.get(s.workspaceId);
+      if (!seen || (seen.via !== "icloud" && seen.via !== via && current(s.workspaceId) === via)) {
+        byId.set(s.workspaceId, { ...s, via });
+      }
+    }
+  }
   return [...byId.values()];
 }

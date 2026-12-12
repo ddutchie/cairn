@@ -73,8 +73,8 @@ export function WorkspacesCard({ removedFromFolder }: { removedFromFolder: boole
       <SectionLabel>Workspaces on this phone</SectionLabel>
       {removedFromFolder && (
         <Text style={[styles.warn, { color: t.warning }]}>
-          The current workspace was removed from its sync folder or bucket, so syncing is paused. Swipe it left to
-          delete it from this phone, or reconnect your computer to the same folder or bucket to bring it back.
+          The current workspace was removed from its sync folder, bucket or Dropbox, so syncing is paused. Swipe it left to
+          delete it from this phone, or reconnect your computer to the same place to bring it back.
         </Text>
       )}
       {sources.map((s) => (

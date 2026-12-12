@@ -11,9 +11,10 @@
  * This module only READS that store (lookup, URIs, download requests); images
  * added on the phone are written by notes/insert-image.ts.
  *
- * A workspace that syncs through the user's own bucket keeps its images in
- * the app's documents instead (`bucket-blobs/blobs-<workspaceId>/`): sync
- * downloads the ones notes use and uploads the ones added on this phone.
+ * A workspace that syncs through the user's own bucket or their Dropbox keeps
+ * its images in the app's documents instead (`bucket-blobs/blobs-<workspaceId>/`,
+ * the same folder for both): sync downloads the ones notes use and uploads the
+ * ones added on this phone.
  */
 
 import { readDir, startDownloadingUbiquitousItem, PathUtils } from "react-native-cloud-store";
@@ -23,7 +24,8 @@ import { blobFileName, blobsDirName, isSha256Hex } from "@cairn/shared/sync/atta
 import { getBlob, listBlobNames, putBlob } from "@cairn/shared/sync/store-transport";
 import { getActiveSource, getDb, getSourceDb } from "@/db";
 import { syncFolderPathSync } from "./folder";
-import { getBucketStore, getSourceVia } from "./bucket";
+import { getSourceVia, isStoreVia } from "./source-via";
+import { storeFor } from "./remote-store";
 import { planBlobTransfers } from "./store-sync";
 
 /** Max placeholder downloads requested per call (keeps a first sync gentle). */
@@ -57,16 +59,16 @@ function blobDirPath(workspaceId: string): string | null {
   return folder ? PathUtils.join(folder, blobsDirName(workspaceId)) : null;
 }
 
-/** Where a bucket workspace keeps its images on this phone. */
-export function bucketBlobDir(workspaceId: string): Directory {
+/** Where a bucket or Dropbox workspace keeps its images on this phone. */
+export function storeBlobDir(workspaceId: string): Directory {
   return new Directory(Paths.document, "bucket-blobs", blobsDirName(workspaceId));
 }
 
 /** file:// URI of a downloaded blob, or null when it isn't on this device (yet). */
 export function blobFileUri(workspaceId: string, hash: string, ext: string): string | null {
-  if (getSourceVia(workspaceId) === "s3") {
+  if (isStoreVia(getSourceVia(workspaceId))) {
     try {
-      const file = new File(bucketBlobDir(workspaceId), blobFileName(hash, ext));
+      const file = new File(storeBlobDir(workspaceId), blobFileName(hash, ext));
       return file.exists ? file.uri : null;
     } catch {
       return null;
@@ -96,7 +98,7 @@ export function resolveEmbedUri(name: string): string | null {
  * image component notices the file appearing. Best effort, never throws.
  */
 export async function requestMissingBlobs(workspaceId: string): Promise<number> {
-  if (getSourceVia(workspaceId) === "s3") return syncBucketBlobs(workspaceId);
+  if (isStoreVia(getSourceVia(workspaceId))) return syncStoreBlobs(workspaceId);
   const dir = blobDirPath(workspaceId);
   if (!dir) return 0;
   let entries: string[];
@@ -153,37 +155,39 @@ function hexOf(buf: ArrayBuffer): string {
 }
 
 /** Images notes use are seldom many; a quiet check is one list call, at most once a minute per workspace. */
-const BUCKET_BLOB_INTERVAL_MS = 60_000;
-const bucketBlobRuns = new Map<string, { at: number; run: Promise<number> | null }>();
+const STORE_BLOB_INTERVAL_MS = 60_000;
+const storeBlobRuns = new Map<string, { at: number; run: Promise<number> | null }>();
 
 /**
- * Bring a bucket workspace's images up to date: download the ones live notes
- * use that aren't on this phone (checked against their hash before they're
- * kept), and upload the ones added here that the bucket doesn't have.
+ * Bring a bucket or Dropbox workspace's images up to date: download the ones
+ * live notes use that aren't on this phone (checked against their hash before
+ * they're kept), and upload the ones added here that the store doesn't have.
  * Returns the number of files moved. Best effort, never throws; `force`
  * skips the once-a-minute limit (a sync just ran).
  */
-export function syncBucketBlobs(workspaceId: string, force = false): Promise<number> {
-  const last = bucketBlobRuns.get(workspaceId);
+export function syncStoreBlobs(workspaceId: string, force = false): Promise<number> {
+  const last = storeBlobRuns.get(workspaceId);
   if (last?.run) return last.run;
-  if (!force && last && Date.now() - last.at < BUCKET_BLOB_INTERVAL_MS) return Promise.resolve(0);
-  const run = syncBucketBlobsNow(workspaceId)
+  if (!force && last && Date.now() - last.at < STORE_BLOB_INTERVAL_MS) return Promise.resolve(0);
+  const run = syncStoreBlobsNow(workspaceId)
     .catch(() => 0)
-    .finally(() => bucketBlobRuns.set(workspaceId, { at: Date.now(), run: null }));
-  bucketBlobRuns.set(workspaceId, { at: Date.now(), run });
+    .finally(() => storeBlobRuns.set(workspaceId, { at: Date.now(), run: null }));
+  storeBlobRuns.set(workspaceId, { at: Date.now(), run });
   return run;
 }
 
-async function syncBucketBlobsNow(workspaceId: string): Promise<number> {
-  const store = await getBucketStore();
+async function syncStoreBlobsNow(workspaceId: string): Promise<number> {
+  const via = getSourceVia(workspaceId);
+  if (!isStoreVia(via)) return 0;
+  const store = await storeFor(via);
   if (!store) return 0;
   const wanted = wantedBlobNames(workspaceId);
   if (wanted.size === 0) return 0;
-  const dir = bucketBlobDir(workspaceId);
+  const dir = storeBlobDir(workspaceId);
   dir.create({ intermediates: true, idempotent: true });
   const onPhone = new Set(dir.list().filter((e): e is File => e instanceof File).map((f) => f.name));
-  const inBucket = await listBlobNames(store, workspaceId);
-  const plan = planBlobTransfers(inBucket, onPhone, wanted, MAX_DOWNLOADS_PER_CALL);
+  const inStore = await listBlobNames(store, workspaceId);
+  const plan = planBlobTransfers(inStore, onPhone, wanted, MAX_DOWNLOADS_PER_CALL);
   let moved = 0;
   for (const name of plan.download) {
     try {

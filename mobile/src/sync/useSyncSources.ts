@@ -53,7 +53,7 @@ export function useSyncSources(opts: UseSyncSourcesOptions = {}): UseSyncSources
     setError(null);
     try {
       const scan = await scanSources();
-      if (!scan.icloudReady && !scan.bucketSaved) {
+      if (!scan.icloudReady && !scan.bucketSaved && !scan.dropboxSignedIn) {
         if (gateOnICloud) {
           setError("iCloud isn't available. Sign in to iCloud in Settings, then reopen Cairn.");
           setSources([]);

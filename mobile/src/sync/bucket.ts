@@ -7,8 +7,7 @@
  * keeps the whole bucket entry (keys included) in the iOS keychain. It is
  * readable after the first unlock so the background sync can use it.
  *
- * Each workspace on the phone remembers where it syncs (`source_via.<id>` in
- * the meta DB): "s3" for one found in the bucket, nothing for iCloud.
+ * Each workspace remembers where it syncs: see source-via.ts.
  */
 
 import * as SecureStore from "expo-secure-store";
@@ -25,29 +24,9 @@ import {
 } from "@cairn/shared/sync/s3-store";
 import { resetStoreCaches } from "@cairn/shared/sync/store-transport";
 import type { S3ProviderId, S3SaveRequest } from "@cairn/shared/types/sync";
-import { deleteMeta, getMeta, setMeta } from "@/db";
 
 const SECRET_KEY = "sync.s3.bucket";
 const SECRET_OPTS: SecureStore.SecureStoreOptions = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK };
-
-export type SourceVia = "icloud" | "s3";
-
-const viaKey = (workspaceId: string) => `source_via.${workspaceId}`;
-
-/** Where a workspace on this phone syncs. */
-export function getSourceVia(workspaceId: string): SourceVia {
-  return getMeta(viaKey(workspaceId)) === "s3" ? "s3" : "icloud";
-}
-
-/** Remember where a workspace syncs. */
-export function setSourceVia(workspaceId: string, via: SourceVia): void {
-  setMeta(viaKey(workspaceId), via);
-}
-
-/** Forget where a removed workspace synced. */
-export function forgetSourceVia(workspaceId: string): void {
-  deleteMeta(viaKey(workspaceId));
-}
 
 /** SHA-256 through the native expo-crypto (Hermes has no Web Crypto). */
 const nativeSha256: Sha256 = async (data) =>

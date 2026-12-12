@@ -44,7 +44,8 @@ vi.mock("@/db", () => ({
 }));
 vi.mock("@/notes/note-draft", () => ({ clearWorkspaceDrafts: () => {} }));
 vi.mock("./folder", () => ({ getSyncFolderPath: async () => "folder", iCloudAvailable: async () => h.icloud }));
-vi.mock("./bucket", () => ({ getSourceVia: () => "icloud", getBucketStore: async () => null, forgetSourceVia: () => {} }));
+vi.mock("./source-via", () => ({ getSourceVia: () => "icloud", isStoreVia: () => false, forgetSourceVia: () => {} }));
+vi.mock("./remote-store", () => ({ storeFor: async () => null }));
 vi.mock("./fs-transport", () => ({ removeWorkspaceFromFolder: (...a: unknown[]) => (h.removeFiles as (...x: unknown[]) => Promise<number>)(...a) }));
 vi.mock("@modules/background-time", () => {
   const holdBackgroundTime = () => {
