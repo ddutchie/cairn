@@ -287,6 +287,8 @@ export function heroModel(cls: HeroClass, armor: ArmorId = "clothes", weapon: We
       if (adx > 3 || ady > 2) return null;
       if (adx === 3 && ady === 2) return null;
       if (z === 6 && adx <= 2 && ady <= 2) return "#52331c"; // belt
+      // A split chevron on the back of the cloak.
+      if (dy === 2 && adx <= 1 && z === 7 + adx) return spec.accent;
       if (dy >= 1 || adx === 3) return z % 2 ? spec.cloak : lerpHex(spec.cloak, "#0a0f1e", 0.2);
       return z % 2 ? "#4a3b2c" : "#5e4b38";
     }
@@ -393,6 +395,9 @@ export function npcModel(role: NpcRole, accent: string): Model {
       if (dy <= -1 && z <= 12) return "#ecc49c";
       return accent;
     }
+    // A close iron cap and a tapered hood break up the wide traveler brims.
+    if (role === "smith") return z === 14 && adx + ady <= 3 && adx <= 2 && ady <= 2 ? "#687384" : null;
+    if (role === "mystic") return adx + ady <= 16 - z ? (z === 15 ? "#2ee6c8" : cloak) : null;
     // Wide traveler hat brim & crown
     if (z === 14 && adx <= 3 && ady <= 3 && adx + ady <= 4) return accent;
     if (z === 15 && adx <= 1 && ady <= 1) return lerpHex(accent, "#fff2a0", 0.3);
@@ -480,6 +485,8 @@ const FOE_VOXELS: Record<FoeKind, Voxel> = {
       if (z === 3 && y === 2) return "#ff8a3d"; // glowing claw tips
       return null;
     }
+    // A dimmer ember seam stays visible when the pack turns away.
+    if (y === 6 && dx === 0 && (z === 4 || z === 5)) return "#ff5a2a";
     // Tapered body with glowing ember belly
     if (z < 7) {
       if (dx > 2 || dy > 2 || (dx === 2 && dy === 2)) return null;
@@ -549,6 +556,11 @@ const FOE_VOXELS: Record<FoeKind, Voxel> = {
     const dx = Math.abs(x - 6), dy = Math.abs(y - 6);
     if (z < 3) return dx >= 1 && dx <= 3 && dy <= 2 ? "#22161c" : null;
     if (z < 11) {
+      // Stepped basalt fists with a hot seam just below each wrist.
+      if (dx >= 5 && z <= 7 && dy <= 1 && (dx === 5 || (z >= 4 && z <= 6))) {
+        if (z === 6 && dx === 6) return "#ff7242";
+        return z === 7 ? "#7a4450" : "#492331";
+      }
       if (z >= 9 && dx >= 4 && dx <= 5 && dy <= 2) return z === 10 ? "#7a4450" : "#5e333e";
       if (dx > 4 || dy > 3 || (dx === 4 && dy === 3)) return null;
       if (z === 7 || z === 8) return dx === 4 || (y === 3 && dx <= 1) ? "#ff7242" : "#592832";
@@ -686,7 +698,10 @@ const FOE_VOXELS: Record<FoeKind, Voxel> = {
     if (dy >= 2 && dy <= 5 && z >= 3 && z <= 9) {
       const r = Math.abs(dy - 3.5) + dx * 0.9 + Math.abs(z - 6) * 0.6;
       if (r > 3.6) return null;
-      if (z === 9 && dx === 0) return "#5a4630"; // the tied neck
+      // Cinch the sack and leave strips of scorched leather over the coals.
+      if (z === 9) return dx === 0 ? "#a47b49" : null;
+      if (z === 8) return "#5a3824";
+      if (dx === 1 && dy >= 3) return z === 5 ? "#d49b4b" : "#693e29";
       return (x + z) % 3 === 0 ? "#ffd36b" : r < 2.4 ? "#ffb347" : "#ff6a2a";
     }
     // Legs, bent and quick.
@@ -1179,9 +1194,14 @@ export function buildTentMesh(accent = "#d49b4b"): Mesh3D {
   // Back gable
   lp.tri(bl, br, tb, trim, [0, 0, 6]);
   // Front door opening (dark interior + flaps)
-  lp.tri(fl, fr, tf, dark, [0, 0, 6]);
+  const left: [number, number, number] = [-7, -d, 0];
+  const right: [number, number, number] = [7, -d, 0];
+  lp.tri(fl, left, tf, canvas, [0, 0, 6]);
+  lp.tri(left, right, tf, dark, [0, 0, 6]);
+  lp.tri(right, fr, tf, canvas, [0, 0, 6]);
+  for (const edge of [left, right]) lp.seg(edge, tf, 0.65, 0.45, 4, trim);
   // Wooden ridge pole sticking out
-  lp.column(0, -d - 2, h - 1.5, 1.1, 1.1, 3, 4, trim);
+  lp.seg([0, -d - 2, h], [0, d + 2, h], 1.1, 1.1, 6, trim);
   const mesh = lp.build();
   mesh.lod = undefined;
   return mesh;

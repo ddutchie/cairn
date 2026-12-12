@@ -17,6 +17,10 @@ export const brute = defineFoe({
     bar: { w: 24 },
   },
   rig: bipedRig(6, 3, 11, 4),
+  anim: {
+    // Heat builds as the fists rise, then drops immediately on interruption.
+    glow: (e) => e.windup && e.windupMax ? 1 + 0.85 * (1 - e.windup / e.windupMax) : 1,
+  },
   target: (_e, _b, _ctx, dHero) => dHero < BLOCKING,
   fireBite: 0.88,
   menace: 1.5,

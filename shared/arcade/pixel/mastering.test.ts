@@ -11,7 +11,6 @@ import { RATE, renderPcm } from "./synth";
  */
 const KNOWN_QUIET: Record<string, number> = {
   cast: 4, dispel: 4, flare: 4, release: 4, sluice: 4, trick: 4,
-  "foe-melee-tell": 7,
   "penguin-pat": 10,
 };
 

@@ -16,6 +16,15 @@ const finite = (n: number) => Number.isFinite(n);
 
 describe("one pose path for every foe", () => {
   const rigs = new CharacterRigs();
+  it("heats the brute's fists through windup and resets on interruption", () => {
+    const rig = rigs.foeRig("brute");
+    const heat = (windup: number) => evaluateFoe(
+      { sim: { calm: false, animT: 0 } }, foe("brute", { windup, windupMax: 24 }), rig, { moving: false },
+    ).glow;
+    expect(heat(12)).toBeGreaterThan(heat(24));
+    expect(heat(1)).toBeGreaterThan(heat(12));
+    expect(heat(0)).toBe(1);
+  });
   for (const kind of KINDS) {
     it(`${kind}: poses finitely in every frame state, above ground and below`, () => {
       for (const cave of [false, true]) {

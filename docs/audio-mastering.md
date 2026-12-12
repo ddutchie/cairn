@@ -73,10 +73,9 @@ Before mastering (raw, render gain 0.55 as the native hosts used):
 - Hosts disagreed: native rendered at 0.55, desktop at 1 × 0.35, mobile at 0.8, and the Swift
   engine kept its own copy of `LAYER_GAIN`.
 
-After the pass: 212 of 220 effects are within 3 LU of target, and every bed is on its target
+After the pass: 213 of 220 effects are within 3 LU of target, and every bed is on its target
 (boss −1 LU, peak-limited). Off target, at the trim cap (`KNOWN_QUIET`):
 - `cast`, `dispel`, `flare`, `release`, `sluice`, `trick` (shared `run` tones from the other games) −3.3
-- `foe-melee-tell` −6
 - `penguin-pat` −9
 
 ## Next steps
