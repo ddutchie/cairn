@@ -78,6 +78,16 @@ describe("A Little Fire foes", () => {
     expect(e.attackCd).toBe(45 - ticks);
   });
 
+  it.each(["windup", "pinned", "struck"] as const)("makes the pack yield during %s", state => {
+    const sim = field();
+    const a = foe(sim, "brute", 32, 0);
+    const b = foe(sim, "imp", 38, 0);
+    a[state] = 8;
+    sim.step();
+    expect(a.x).toBe(32);
+    expect(b.x).toBeGreaterThan(38);
+  });
+
   it("winds up every melee strike, and the hero can step out of its reach", () => {
     for (const dodge of [false, true]) {
       const sim = field();

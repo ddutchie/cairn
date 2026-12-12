@@ -34,6 +34,13 @@ export type FoeSystemCtx = Pick<SimCtx,
   | "caveEntrance" | "shockwaves" | "killShot" | "slowMotion" | "startCutaway" | "soundAt" | "state" | "stepCaveBoss" | "stepFoeShots" | "shieldFire" | "climbingGuardian" | "slayGuardian" | "strikeFire" | "surfaceZ" | "npcs"
   | "t" | "taskPool" | "tent" | "unlockForgedWeapon" | "waveBudget" | "weather">;
 
+/** Neighbours must yield to a planted foe so warnings stay where they started. */
+function holdsGround(e: Enemy): boolean {
+  const def = FOES[e.kind];
+  return !!(e.isBoss || e.nest || e.dormant || e.pinned || e.windup || e.fleeing ||
+    recovering(e, def.tuning) || def.telling?.(e.brain as never));
+}
+
 /** Each kind of foe falls with its own sound. */
 /** Kill-shot lengths in real ticks: a boss's (titans, cave bosses, the guardian) and a champion's. */
 const KILL_SHOT_BOSS = 100;
@@ -782,6 +789,7 @@ export class FoeSystem {
     for (let i = 0; i < len; i++) {
       const a = this.ctx.enemies[i];
       if (a.hp <= 0 || FOES[a.kind].flies || FOES[a.kind].braced?.(a.brain as never)) continue;
+      const fixed = holdsGround(a);
       for (let j = i + 1; j < len; j++) {
         const b = this.ctx.enemies[j];
         if (b.hp <= 0 || FOES[b.kind].flies || FOES[b.kind].braced?.(b.brain as never)) continue;
@@ -795,9 +803,8 @@ export class FoeSystem {
         const uy = d > 0.05 ? dy / d : Math.sin(a.id + b.id);
         const ax = a.x - ux * push, ay = a.y - uy * push;
         const bx = b.x + ux * push, by = b.y + uy * push;
-        // Burrows are rooted in the rock.
-        if (!a.isBoss && !a.nest && !this.isEnemyBlocked(ax, ay) && !this.ctx.crossesBridgeRail(a.x, a.y, ax, ay)) { a.x = ax; a.y = ay; }
-        if (!b.isBoss && !b.nest && !this.isEnemyBlocked(bx, by) && !this.ctx.crossesBridgeRail(b.x, b.y, bx, by)) { b.x = bx; b.y = by; }
+        if (!fixed && !this.isEnemyBlocked(ax, ay) && !this.ctx.crossesBridgeRail(a.x, a.y, ax, ay)) { a.x = ax; a.y = ay; }
+        if (!holdsGround(b) && !this.isEnemyBlocked(bx, by) && !this.ctx.crossesBridgeRail(b.x, b.y, bx, by)) { b.x = bx; b.y = by; }
       }
     }
   }
