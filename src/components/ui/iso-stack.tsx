@@ -86,9 +86,14 @@ export function IsoStack({
   const scale = width / opts.width;
   const stroke = outline / scale;
   const pad = stroke;
-  const vbH = placed.height + pad * 2;
-  const height = vbH * scale;
   const bottom = placed.slabs[0];
+  // The pile's shadow: the bottom slab's footprint on the ground, nudged down
+  // and to the right (light from the upper left, as on the app icon), so it
+  // shows as a sliver along the base in the same isometric angle.
+  const shadowDx = bottom.w * 0.05;
+  const shadowDy = bottom.h * 0.12;
+  const vbH = placed.height + pad * 2 + shadowDy;
+  const height = vbH * scale;
   const top = placed.slabs[placed.slabs.length - 1];
   const shade = (pct: number, face: string) => `color-mix(in srgb, var(--slab-edge) ${pct}%, ${face})`;
 
@@ -103,11 +108,9 @@ export function IsoStack({
       aria-hidden={label ? undefined : true}
       data-testid={testId}
     >
-      <ellipse
-        cx={bottom.cx}
-        cy={bottom.cy + bottom.h / 2 + bottom.depth - stroke}
-        rx={bottom.w * 0.46}
-        ry={bottom.h * 0.16}
+      <path
+        className="cairn-ground"
+        d={path(groundDiamond(bottom, shadowDx, shadowDy))}
         fill="color-mix(in srgb, black 22%, transparent)"
       />
       {placed.slabs.map((g, i) => {
@@ -143,6 +146,18 @@ export function IsoStack({
       })}
     </svg>
   );
+}
+
+/** The diamond a slab stands on, moved by (dx, dy). */
+function groundDiamond(s: Slab, dx: number, dy: number): Point[] {
+  const x = s.cx + dx;
+  const y = s.cy + s.depth + dy;
+  return [
+    { x: x - s.w / 2, y },
+    { x, y: y - s.h / 2 },
+    { x: x + s.w / 2, y },
+    { x, y: y + s.h / 2 },
+  ];
 }
 
 /** A four-point sparkle, the mark on the app icon's top slab. */
