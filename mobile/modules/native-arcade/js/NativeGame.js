@@ -157,9 +157,9 @@ let pointShadows = false;
 let pointDebug = false;
 let shadowCasters = null;
 let capturing = false;
-const profile = new Float32Array(27);
+const profile = new Float32Array(32);
 const spanStarts = new Float64Array(profile.length);
-const spanIndex = { setup: 1, terrain: 2, camp: 3, props: 4, actors: 5, fx: 6, blit: 7, river: 10, "land-cache": 11, "blob-shadows": 12, "props-rocks": 13, "props-scatter": 14, "props-grass": 15, "props-decor": 16, "props-trees": 17, "props-drops": 18, "world-overlay": 19, hud: 20, "land-material": 21, "land-coverage": 22, "actors-foes": 23, "actors-wildlife": 24, "actors-fx": 25, "actors-hero": 26 };
+const spanIndex = { setup: 1, terrain: 2, camp: 3, props: 4, actors: 5, fx: 6, blit: 7, river: 10, "land-cache": 11, "blob-shadows": 12, "props-rocks": 13, "props-scatter": 14, "props-grass": 15, "props-decor": 16, "props-trees": 17, "props-drops": 18, "world-overlay": 19, hud: 20, "land-material": 21, "land-coverage": 22, "actors-foes": 23, "actors-wildlife": 24, "actors-fx": 25, "actors-hero": 26, "camp-tent": 27, "camp-fire": 28, "camp-village": 29, "camp-npcs": 30, "camp-torches": 31 };
 /** Whether span timings are wanted: the perf overlay is showing or a bench is running. */
 function profiling() { return !!bench || !!arcadeFx().perfOverlay; }
 const profiler = {

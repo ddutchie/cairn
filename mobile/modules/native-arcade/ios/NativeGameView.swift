@@ -391,7 +391,9 @@ final class NativeGameView: PlatformView {
     private var reportStart: CFTimeInterval = 0
     private var buildTimes: [Double] = []
     private var recordTimes: [Double] = []
-    private var profileTotals = [Double](repeating: 0, count: 27)
+    /// JS profile spans per frame (NativeGame.js `spanIndex` writes these; both sides grow together).
+    private static let profileSpans = 32
+    private var profileTotals = [Double](repeating: 0, count: profileSpans)
     /// `--bench-cave`: per-phase timings of the scripted camp → cavern run, summarised at "done".
     private struct BenchPhase {
         var start: CFTimeInterval = 0, end: CFTimeInterval = 0
@@ -403,7 +405,7 @@ final class NativeGameView: PlatformView {
         /// The slowest frame's whole draw, its packing after the draw, and how many meshes it first sent.
         var peakExtra: [Double] = []
         var missed = 0
-        var profile = [Double](repeating: 0, count: 27)
+        var profile = [Double](repeating: 0, count: NativeGameView.profileSpans)
         var profileFrames = 0
         /// GPU time per pass over the phase (`NativeGPUTimers.report`).
         var passes: String?
@@ -2392,6 +2394,8 @@ final class NativeGameView: PlatformView {
             + "\n" + breakdown + riverReport + String(format: " · blobs %.2f ms · bloom %@ · sway %@ · sun map %@ · point map %@", mean[12], bloomEnabled ? "on" : "off", metalSway ? "Metal" : "CPU", directionalShadows ? "on" : "off", pointShadows ? "on" : "off")
         let props = String(format: "Props mean ms: rocks %.2f · scatter %.2f · grass %.2f (%d tufts) · decor %.2f · trees %.2f · drops %.2f",
                            mean[13], mean[14], mean[15], grassCount, mean[16], mean[17], mean[18])
+        let camp = String(format: "Camp mean ms: tent %.2f · fire %.2f · village %.2f · npcs %.2f · torches %.2f",
+                          mean[27], mean[28], mean[29], mean[30], mean[31])
         var peak = ""
         if peakProfile.count == profileTotals.count + 1 {
             peak = String(format: "\nSlowest JS frame %.2f ms · sim %.2f · terrain %.2f (land rebuild %.2f) · props %.2f · actors %.2f · world overlay %.2f · HUD %.2f · terrain pack %.2f",
@@ -2418,7 +2422,7 @@ final class NativeGameView: PlatformView {
                            a[5], a[23], a[24], a[25], a[26])
         }
         let terrainStatus = script.terrainStatus
-        let fullReport = message + "\n" + paceReport() + "\n" + script.drainQueueReport() + "\n" + props + peak + "\nRay tracing \(rayScene == nil ? "off" : "\(rayScene!.instanceCount) instances, \(rayScene!.bentCount) bent, \(rayScene!.bentRebuilds) rebuilds") · Terrain buffers \(terrainChunks.count) · uploaded \(uploadedTerrainVertices / 3) tris · \(terrainStatus)"
+        let fullReport = message + "\n" + paceReport() + "\n" + script.drainQueueReport() + "\n" + props + "\n" + camp + peak + "\nRay tracing \(rayScene == nil ? "off" : "\(rayScene!.instanceCount) instances, \(rayScene!.bentCount) bent, \(rayScene!.bentRebuilds) rebuilds") · Terrain buffers \(terrainChunks.count) · uploaded \(uploadedTerrainVertices / 3) tris · \(terrainStatus)"
         report?(fullReport)
         perf?([
             "fps": fps,
@@ -2773,11 +2777,11 @@ final class NativeGameView: PlatformView {
         benchStats[name]?.cpu.append(cpuMS)
         benchStats[name]?.js.append(jsMS)
         benchStats[name]?.upload.append(uploadMS)
-        if let profile, profile.count == 27, cpuMS > (benchStats[name]?.peak.first ?? 0) {
+        if let profile, profile.count == Self.profileSpans, cpuMS > (benchStats[name]?.peak.first ?? 0) {
             benchStats[name]?.peak = [cpuMS, jsMS, uploadMS] + profile
             benchStats[name]?.peakExtra = benchFrameExtra
         }
-        if let profile, profile.count == 27 {
+        if let profile, profile.count == Self.profileSpans {
             for i in profile.indices { benchStats[name]?.profile[i] += profile[i] }
             benchStats[name]?.profileFrames += 1
         }
@@ -2814,7 +2818,7 @@ final class NativeGameView: PlatformView {
             if let passes = b.passes { text += "  \(passes)\n" }
             text += String(format: "  JS p95 %.2f p99 %.2f · upload+encode p95 %.2f p99 %.2f ms\n",
                            pct(b.js, 0.95), pct(b.js, 0.99), pct(b.upload, 0.95), pct(b.upload, 0.99))
-            if b.peak.count == 30 {
+            if b.peak.count == Self.profileSpans + 3 {
                 let k = Array(b.peak[3...])
                 text += String(format: "  Slowest frame %.2f ms (JS %.2f, upload %.2f): sim %.2f · terrain %.2f (land cache %.2f) · props %.2f · actors %.2f · effects %.2f · blit %.2f\n",
                                b.peak[0], b.peak[1], b.peak[2], k[0], k[2], k[11], k[4], k[5], k[6], k[7])
