@@ -38,26 +38,31 @@ Deliberately out of scope: sim tick (0.26 ms, never the problem), GPU passes
 (ablation will rank; separate lever set: `--fog-full`, grids, shadow maps),
 mesh batching / line batching (see `docs/arcade-performance.md` ledger).
 
-## Batches
+## Batches (measured: record-mode night-8, `--jitless`, 240 frames → draw avg/p95)
 
-### B1 — allocation kills (no behavior change possible)
+Before (pre-B1 @3f4bd732): 11.38 / 13.08. After B1+B2: 11.14 / 12.03.
+So ≈ −2% avg, −8% p95 — the p95 move is fewer allocation spikes, which is what judder is.
 
-- [ ] `fadePose`: store `out` by reference when `fade.from == null`; clone only while blending. Poses are rebuilt fresh each frame, nothing mutates them post-call.
-- [ ] `drawRig`: build the 12-float matrix directly, no `...spread`s.
-- [ ] `partTransforms`: shared scratch for `rot` output (`tmp.slice()` → module `TMP9`; all 9 entries overwritten).
-- [ ] `foeTint`/`walkWeight`: manual `sqrt` instead of `Math.hypot`.
+### B1 — allocation kills (done, committed)
+
+- [x] `fadePose`: store `out` by reference when `fade.from == null`; clone only while blending.
+- [x] `drawRig`: build the 12-float matrix directly, no per-row closures or spreads.
+- [x] `partTransforms`: drop the redundant `tmp` array (one fresh array per part).
+- [x] `foeTint`/`walkWeight`: manual `sqrt` instead of `Math.hypot`.
 
 Verify: `arcade:stress` jitless before/after (interpreter-proportional), `arcade:bench-tv` re-run, `arcade:fingerprint` bit-identical.
 
-### B2 — pose builders without `Object.assign`
+### B2 — pose builders without `Object.assign` (done, committed)
 
-- [ ] `humanoidPose`, `quadrupedPose` (and check `boarderPose`): plain loop + direct field stores, identical values.
+- [x] `humanoidPose`, `quadrupedPose`: plain loop + direct field stores, identical values.
 - [ ] Re-run B1 verification + `little-fire-sheets` lineup diff (before/after PNGs must match) + foes/model-viewer eyeball.
 
-### B3 — static content caching (pending ablation numbers)
+### B3 — static content caching (village done; rocks/tofu open)
 
-- [ ] Rocks: cache the recorded instance list, rebuild on world change only. Flowers/runestone keep the dynamic path.
-- [ ] Camp: quantify tent cloth vs torches vs NPCs from ablation deltas first; cache what's static (torch/pit pieces already exist as `AsmPiece` — check reuse).
+- [x] Camp sub-spans + span table 27→32 (both layers) — found village = 2.8 of 3.6 ms camp.
+- [x] Village bake (per world/stage/cutaway/noteRead spec cache, group culling, live beams) — fingerprint identical.
+- [x] Village static mesh (flat lit=0, uploaded once, one instance/frame; glowing boxes replay; beams live) — measuring.
+- [ ] Rocks: same treatment if still warranted after the village number lands.
 - [ ] Same verification as B1, plus cave-enter/exit transition bench (static caches must invalidate).
 
 ### B4 — distant-entity rate (investigatory, needs feel sign-off)
