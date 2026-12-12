@@ -260,8 +260,8 @@ export function drawHud(f: HudFrame): void {
   } else if (s.canFeedFire) {
     const fb = s.feedButtonRect();
     const label = !s.fire.lit
-      ? (s.inputMode === "pointer" || s.controllerConnected) ? "LIGHT FIRE" : "TAP: LIGHT FIRE"
-      : (s.inputMode === "pointer" || s.controllerConnected) ? "FEED FIRE +1W" : "TAP: FEED FIRE";
+      ? (s.inputMode === "pointer" || s.controllerConnected) ? "LIGHT FIRE (1W)" : "TAP: LIGHT FIRE"
+      : (s.inputMode === "pointer" || s.controllerConnected) ? "FEED FIRE (1W)" : "TAP: FEED FIRE";
     f.bevelButton(fb, label, { shape: "chamfer", bg: "#7e401c", accent: "#ffb347", fg: "#fff2a0", keyBadge: kbE, depth: 3 });
   } else if (s.nearbyRunestone) {
     f.bevelButton(s.feedButtonRect(), "READ THE RUNESTONE", {

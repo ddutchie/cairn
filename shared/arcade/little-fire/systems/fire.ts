@@ -47,6 +47,10 @@ export class FireSystem {
   get canFeedFire(): boolean {
     // Cold Hearth (a Valhalla oath): the fire takes no wood after dark.
     if (this.ctx.hasOath("cold-hearth") && this.ctx.phase === "night") return false;
+    // Fuel burns in fractions. A second press at capacity must not spend
+    // another log for a rounded "+0 FIRE" or award points.
+    const { lit, fuel, maxFuel } = this.ctx.fire;
+    if (lit && Math.round(maxFuel - fuel) < 1) return false;
     return this.ctx.state === "play" && this.ctx.hero.wood > 0 && this.heroFireDist <= FIRE_FEED_RANGE;
   }
 
@@ -98,7 +102,7 @@ export class FireSystem {
 
   /** Light or feed the main fire with 1 wood. */
   feedFire(): boolean {
-    if (this.ctx.state !== "play" || this.ctx.hero.wood <= 0 || this.heroFireDist > 64) return false;
+    if (!this.canFeedFire) return false;
     this.ctx.hero.wood--;
     const wasLit = this.ctx.fire.lit;
     const before = this.ctx.fire.fuel;
