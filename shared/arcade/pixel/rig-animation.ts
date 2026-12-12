@@ -16,17 +16,18 @@ export interface HumanoidSlots {
  * (cinderwatch's eased three-phase arc); `flinch` 0..1 rocks the torso back.
  */
 export function humanoidPose(n: number, slots: Partial<HumanoidSlots>, phase: number, move: number, attack: number, flinch: number): RigPose {
-  const parts: PartPose[] = Array.from({ length: n }, () => ({ pitch: 0, roll: 0, yaw: 0 }));
+  // Plain loop + direct stores: this runs per character per frame, and the
+  // old Array.from/closure + Object.assign-per-slot form was megamorphic
+  // overhead on the interpreter. Values are unchanged.
+  const parts: PartPose[] = new Array(n);
+  for (let i = 0; i < n; i++) parts[i] = { pitch: 0, roll: 0, yaw: 0 };
   const sw = Math.sin(phase) * move;
-  const set = (slot: keyof HumanoidSlots, p: Partial<PartPose>) => {
-    const i = slots[slot];
-    if (i !== undefined && i >= 0) Object.assign(parts[i], p);
-  };
-  // Facing −Y: positive pitch swings a hanging limb's lower end back (+Y) and up,
-  // and tips a standing part's (torso, head) top forward.
-  set("legL", { pitch: sw * 0.7 });
-  set("legR", { pitch: -sw * 0.7 });
-  set("armL", { pitch: -sw * 0.55, roll: -0.08 });
+  let i = slots.legL;
+  if (i !== undefined && i >= 0) parts[i].pitch = sw * 0.7;
+  i = slots.legR;
+  if (i !== undefined && i >= 0) parts[i].pitch = -sw * 0.7;
+  i = slots.armL;
+  if (i !== undefined && i >= 0) { parts[i].pitch = -sw * 0.55; parts[i].roll = -0.08; }
   let armR = sw * 0.45, twist = Math.sin(phase) * 0.1 * move, lean = 0.06 * move;
   if (attack >= 0 && attack <= 1) {
     if (attack < 0.38) {
@@ -40,15 +41,23 @@ export function humanoidPose(n: number, slots: Partial<HumanoidSlots>, phase: nu
       armR = -1.2 * (1 - u) + armR * u; twist = 0.35 * (1 - u) + twist * u; lean += 0.18 * (1 - u);
     }
   }
-  set("armR", { pitch: armR });
+  i = slots.armR;
+  if (i !== undefined && i >= 0) parts[i].pitch = armR;
   // Knees fold as each leg swings through (lower end back), elbows hold a slight forward bend.
   const c = Math.cos(phase) * move;
-  set("shinL", { pitch: Math.max(0, c) * 0.9 });
-  set("shinR", { pitch: Math.max(0, -c) * 0.9 });
-  set("foreArmL", { pitch: -0.25 - 0.2 * Math.abs(sw) });
-  set("foreArmR", { pitch: attack >= 0 && attack <= 1 ? 0 : -0.25 - 0.2 * Math.abs(sw) });
-  set("torso", { pitch: lean - flinch * 0.35, yaw: twist });
-  set("head", { pitch: -lean * 0.6 + flinch * 0.2, yaw: -twist * 0.5 });
+  const aws = 0.25 + 0.2 * Math.abs(sw);
+  i = slots.shinL;
+  if (i !== undefined && i >= 0) parts[i].pitch = Math.max(0, c) * 0.9;
+  i = slots.shinR;
+  if (i !== undefined && i >= 0) parts[i].pitch = Math.max(0, -c) * 0.9;
+  i = slots.foreArmL;
+  if (i !== undefined && i >= 0) parts[i].pitch = -aws;
+  i = slots.foreArmR;
+  if (i !== undefined && i >= 0) parts[i].pitch = attack >= 0 && attack <= 1 ? 0 : -aws;
+  i = slots.torso;
+  if (i !== undefined && i >= 0) { parts[i].pitch = lean - flinch * 0.35; parts[i].yaw = twist; }
+  i = slots.head;
+  if (i !== undefined && i >= 0) { parts[i].pitch = -lean * 0.6 + flinch * 0.2; parts[i].yaw = -twist * 0.5; }
   return { parts, lift: Math.abs(Math.sin(phase)) * 0.9 * move };
 }
 
@@ -66,20 +75,25 @@ export interface QuadrupedSlots {
  * a beat behind. `flinch` 0..1 rears the body back.
  */
 export function quadrupedPose(n: number, slots: Partial<QuadrupedSlots>, phase: number, move: number, flinch: number): RigPose {
-  const parts: PartPose[] = Array.from({ length: n }, () => ({ pitch: 0, roll: 0, yaw: 0 }));
-  const set = (slot: keyof QuadrupedSlots, p: Partial<PartPose>) => {
-    const i = slots[slot];
-    if (i !== undefined && i >= 0) Object.assign(parts[i], p);
-  };
+  // As above: plain loop + direct stores, values unchanged.
+  const parts: PartPose[] = new Array(n);
+  for (let i = 0; i < n; i++) parts[i] = { pitch: 0, roll: 0, yaw: 0 };
   const a = Math.sin(phase) * 0.75 * move, g = Math.sin(phase * 2);
-  set("legFL", { pitch: a });
-  set("legBR", { pitch: a });
-  set("legFR", { pitch: -a });
-  set("legBL", { pitch: -a });
+  let i = slots.legFL;
+  if (i !== undefined && i >= 0) parts[i].pitch = a;
+  i = slots.legBR;
+  if (i !== undefined && i >= 0) parts[i].pitch = a;
+  i = slots.legFR;
+  if (i !== undefined && i >= 0) parts[i].pitch = -a;
+  i = slots.legBL;
+  if (i !== undefined && i >= 0) parts[i].pitch = -a;
   const body = g * 0.05 * move - flinch * 0.4;
-  set("body", { pitch: body, roll: Math.sin(phase) * 0.04 * move });
-  set("head", { pitch: -body * 0.8 + flinch * 0.15, yaw: Math.sin(phase * 0.5) * 0.12 * move });
-  set("tail", { pitch: -0.25 + Math.sin(phase * 2 + 1) * 0.18 * move, yaw: Math.sin(phase + 1) * 0.3 * Math.max(0.3, move) });
+  i = slots.body;
+  if (i !== undefined && i >= 0) { parts[i].pitch = body; parts[i].roll = Math.sin(phase) * 0.04 * move; }
+  i = slots.head;
+  if (i !== undefined && i >= 0) { parts[i].pitch = -body * 0.8 + flinch * 0.15; parts[i].yaw = Math.sin(phase * 0.5) * 0.12 * move; }
+  i = slots.tail;
+  if (i !== undefined && i >= 0) { parts[i].pitch = -0.25 + Math.sin(phase * 2 + 1) * 0.18 * move; parts[i].yaw = Math.sin(phase + 1) * 0.3 * Math.max(0.3, move); }
   return { parts, lift: Math.abs(g) * 0.7 * move };
 }
 
