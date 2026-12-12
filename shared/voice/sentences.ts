@@ -42,6 +42,8 @@ function isAbbreviation(textBeforeDot: string): boolean {
 export class SentenceSplitter {
   private buffer = "";
   private emitted = 0;
+  /** Whether the buffer starts at the start of a line, so "12." there can be a list marker. */
+  private atLineStart = true;
   private readonly opts: Required<SentenceSplitterOptions>;
 
   constructor(opts: SentenceSplitterOptions = {}) {
@@ -55,8 +57,10 @@ export class SentenceSplitter {
     for (;;) {
       const cut = this.findCut(false);
       if (cut <= 0) break;
-      const piece = this.buffer.slice(0, cut).trim();
+      const consumed = this.buffer.slice(0, cut);
+      const piece = consumed.trim();
       this.buffer = this.buffer.slice(cut);
+      this.atLineStart = /\n[^\S\n]*$/.test(consumed) || (this.atLineStart && !piece);
       if (piece) { out.push(piece); this.emitted++; }
     }
     return out;
@@ -66,6 +70,7 @@ export class SentenceSplitter {
   flush(): string[] {
     const rest = this.buffer.trim();
     this.buffer = "";
+    this.atLineStart = true;
     if (!rest) return [];
     this.emitted++;
     return [rest];
@@ -122,6 +127,10 @@ export class SentenceSplitter {
         if (end >= text.length) return final ? end : -1; // might be "3." of "3.5", or "..." still coming
         if (!/\s/.test(text[end])) continue; // "3.5", "file.ts"
         if (ch === "." && isAbbreviation(text.slice(0, i))) continue;
+        // "1." at the start of a line is a list marker, not the end of a sentence.
+        // The buffer's own start only counts as a line start when nothing came before it on that line:
+        // after "How many came? " is cut off, "12. That's a lot." is a sentence, not a list.
+        if (ch === "." && (this.atLineStart ? /(^|\n)[^\S\n]*\d{1,2}$/ : /\n[^\S\n]*\d{1,2}$/).test(text.slice(0, i))) continue;
         return end;
       }
       if (this.emitted === 0 && (ch === "," || ch === ";" || ch === ":" || ch === "—")) {

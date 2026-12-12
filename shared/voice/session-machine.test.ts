@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { initialVoiceState, LIMIT_NOTICE, stepVoice, type VoiceEffect, type VoiceEvent, type VoiceState } from "./session-machine";
 import { REST_IN_THREAD } from "./context";
+import { SPOKEN_CODE_NOTE, SPOKEN_TABLE_NOTE } from "./speakable";
 import type { VoiceAsk } from "./approvals";
 
 function run(events: VoiceEvent[], start: VoiceState = initialVoiceState()) {
@@ -256,5 +257,50 @@ describe("secrets", () => {
     expect(said(effects)).not.toMatch(/zero one two three/);
     expect(said(effects)).toContain("a secret token");
   });
-});
 
+  it("doesn't count the code or table pointer against the reading limit", () => {
+    const { effects } = run([
+      { type: "start", mode: "hands-free" },
+      { type: "turn-start" },
+      { type: "reply-sentence", text: SPOKEN_CODE_NOTE },
+      { type: "reply-sentence", text: SPOKEN_TABLE_NOTE },
+      { type: "reply-sentence", text: "Here is the part that matters, in forty chars." },
+    ]);
+    const said = effects.filter((e) => e.type === "speak").map((e) => (e as { text: string }).text);
+    expect(said).toEqual([SPOKEN_CODE_NOTE, SPOKEN_TABLE_NOTE, "Here is the part that matters, in forty chars."]);
+  });
+
+  it("doesn't count a pointer that the stream joined to the next sentence", () => {
+    const { effects } = run([
+      { type: "start", mode: "hands-free" },
+      { type: "turn-start" },
+      { type: "reply-sentence", text: "Here is the part that matters, in forty chars." },
+      { type: "reply-sentence", text: `${SPOKEN_TABLE_NOTE} Done.` },
+    ]);
+    const said = effects.filter((e) => e.type === "speak").map((e) => (e as { text: string }).text);
+    expect(said).toEqual(["Here is the part that matters, in forty chars.", `${SPOKEN_TABLE_NOTE} Done.`]);
+  });
+
+  it("cuts a long first sentence on its own budget when a pointer is joined to it", () => {
+    const { effects } = run([
+      { type: "start", mode: "hands-free" },
+      { type: "turn-start" },
+      { type: "reply-sentence", text: `${SPOKEN_TABLE_NOTE} Alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo.` },
+    ]);
+    const said = effects.filter((e) => e.type === "speak").map((e) => (e as { text: string }).text);
+    expect(said).toEqual([`${SPOKEN_TABLE_NOTE} Alpha bravo charlie delta echo foxtrot golf hotel india`, REST_IN_THREAD]);
+  });
+
+  it("reads an ordinary long reply in full: the default limit is only a backstop", () => {
+    let state = stepVoice(initialVoiceState(), { type: "start", mode: "hands-free" }).state;
+    state = stepVoice(state, { type: "turn-start" }).state;
+    const said: string[] = [];
+    for (let i = 0; i < 40; i++) {
+      const r = stepVoice(state, { type: "reply-sentence", text: `Sentence number ${i} of a fairly long spoken answer, about this long.` });
+      state = r.state;
+      said.push(...r.effects.filter((e) => e.type === "speak").map((e) => (e as { text: string }).text));
+    }
+    expect(said).toHaveLength(40);
+    expect(said).not.toContain(REST_IN_THREAD);
+  });
+});

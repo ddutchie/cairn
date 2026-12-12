@@ -14,10 +14,11 @@
  * - An approval is read aloud and listened for only after the question has
  *   finished playing, so Cairn's own voice can't answer it. A spoken yes counts
  *   only where `canApproveBySpeech` allows; unclear answers leave the card.
- * - A long reply is read up to `maxSpokenChars`, then "The rest is in the thread."
+ * - A long reply is read in full up to `maxSpokenChars` (a backstop), then "The rest is in the thread."
  */
 import { canApproveBySpeech, isStopCommand, needsCardLine, parseSpokenAnswer, type CardAction, type VoiceAsk } from "./approvals";
 import { REST_IN_THREAD } from "./context";
+import { SPOKEN_CODE_NOTE, SPOKEN_TABLE_NOTE } from "./speakable";
 import { spokenWithoutSecrets } from "../security/secrets";
 import { numbersToWords } from "./numbers";
 
@@ -92,8 +93,15 @@ export type VoiceEffect =
   | { type: "stop-playback" }
   | { type: "respond-approval"; callId: string; nonce: string; approved: boolean };
 
+/**
+ * The voice is for hands-free use, so a reply is read in full. This is only a
+ * backstop for a runaway reply (about four minutes of speech); the model is
+ * asked for short, complete spoken answers instead (see `VOICE_PROMPT_CONTEXT`).
+ */
+export const DEFAULT_MAX_SPOKEN_CHARS = 4000;
+
 export interface MachineOptions {
-  /** Characters of one reply read aloud before "The rest is in the thread." (default 600). */
+  /** Characters of one reply read aloud before "The rest is in the thread." (default DEFAULT_MAX_SPOKEN_CHARS). */
   maxSpokenChars?: number;
   /** How the card is answered here, for "That one needs a … on the card." (default "click"). */
   cardAction?: CardAction;
@@ -135,7 +143,7 @@ function cutAtWord(text: string, max: number): string {
 }
 
 export function stepVoice(state: VoiceState, event: VoiceEvent, opts: MachineOptions = {}): Result {
-  const maxChars = opts.maxSpokenChars ?? 600;
+  const maxChars = opts.maxSpokenChars ?? DEFAULT_MAX_SPOKEN_CHARS;
   const effects: VoiceEffect[] = [];
   let s = state;
 
@@ -242,14 +250,23 @@ export function stepVoice(state: VoiceState, event: VoiceEvent, opts: MachineOpt
 
     case "reply-sentence": {
       if (s.replyCapped) return settle(s, effects);
-      if (s.spokenChars + event.text.length > maxChars) {
+      // "I put the code in the thread." is a pointer, not the answer: it doesn't use up the reading budget.
+      // The stream can join a pointer to the next sentence ("I put a table in the thread. Done."), so only the rest is charged.
+      const pointers = [SPOKEN_CODE_NOTE, SPOKEN_TABLE_NOTE].filter((note) => event.text.includes(note));
+      const prose = event.text.replace(SPOKEN_CODE_NOTE, "").replace(SPOKEN_TABLE_NOTE, "").trim();
+      const charged = prose.length;
+      if (charged === 0) {
+        return settle(speak(s, effects, event.text, "reply"), effects);
+      }
+      if (s.spokenChars + charged > maxChars) {
         // An oversized first piece is read up to the limit, at a word boundary.
-        const head = s.spokenChars === 0 ? cutAtWord(event.text, maxChars) : "";
-        if (head) s = speak({ ...s, spokenChars: head.length }, effects, head, "reply");
+        // The pointer is said in full and the prose is cut on its own budget.
+        const proseHead = s.spokenChars === 0 ? cutAtWord(prose, maxChars) : "";
+        if (proseHead) s = speak({ ...s, spokenChars: proseHead.length }, effects, [...pointers, proseHead].join(" "), "reply");
         s = speak({ ...s, replyCapped: true }, effects, REST_IN_THREAD, "notice");
         return settle(s, effects);
       }
-      s = speak({ ...s, spokenChars: s.spokenChars + event.text.length }, effects, event.text, "reply");
+      s = speak({ ...s, spokenChars: s.spokenChars + charged }, effects, event.text, "reply");
       return settle(s, effects);
     }
 
