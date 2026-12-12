@@ -142,6 +142,7 @@ const surf2d = new Surface2D();
 let mode2d = false;
 let was2d = false;
 let wasCave = false;
+let demoWorld;
 let cachedPuddles = null;
 let puddleMap = null;
 const lightVP = uniforms.subarray(112, 128);
@@ -290,7 +291,7 @@ let deckCutaway = 0;
 /** True once Metal returns a full hearing map: ray tracing is running, so its shader does the camera cutaway. */
 let shaderCutaway = false;
 function requestHearing() {
-  const hero = sim?.hero;
+  const hero = sim?.attract?.guest?.hero ?? sim?.hero;
   if (!hero || typeof sim.setTracedHearing !== "function") return null;
   if (hearingPending && performance.now() - hearingPending.at > 500) hearingPending = null;
   if (hearingPending || ++hearingFrame % 8 !== 0) return null;
@@ -638,8 +639,9 @@ function captureWorld(fb) {
   if (pointShadows) {
     for (let i = 0; i < uniforms[43]; i++) {
       const p = rig.points[i];
-      const campfire = !sim.cave && sim.fire?.lit && sim.fire.fuel > 0 &&
-        p.x === sim.fire.x && p.y === sim.fire.y && i === 0;
+      const fire = sim.attract?.guest?.fire ?? sim.fire;
+      const campfire = !sim.cave && fire?.lit && fire.fuel > 0 &&
+        p.x === fire.x && p.y === fire.y && i === 0;
       const priority = campfire ? 2 : p.shadow ?? 0;
       if (p.intensity > 0.04 && p.range > 16 && priority > bestPriority) {
         bestPriority = priority;
@@ -1201,7 +1203,7 @@ globalThis.nativeGame = {
     outbox.afterDraw(arcadeFx(), paused);
     outbox.ambience(performance.now(), paused);
     // At the top of the title screen the Apple TV's Menu button belongs to the system (Home).
-    const menuRoot = sim.state === "title" && !sim.showSettings && !sim.confirmNewRun && (sim.titleFocus ?? "class") === "class";
+    const menuRoot = sim.state === "title" && !sim.attract?.guest && !sim.showSettings && !sim.confirmNewRun && (sim.titleFocus ?? "class") === "class";
     if (menuRoot !== lastMenuRoot) {
       lastMenuRoot = menuRoot;
       postHost({ type: "menuRoot", root: menuRoot });
@@ -1211,7 +1213,9 @@ globalThis.nativeGame = {
       probe = undefined;
     }
     const isCave = !!sim.cave;
-    const cut = isCave !== wasCave || mode2d !== was2d;
+    const demo = sim.attract?.guest;
+    const cut = isCave !== wasCave || mode2d !== was2d || demoWorld !== demo?.worldVersion;
+    demoWorld = demo?.worldVersion;
     wasCave = isCave;
     was2d = mode2d;
     if (mode2d) {
@@ -1246,7 +1250,7 @@ globalThis.nativeGame = {
     const deckTarget = shaderCutaway && fb.overheadDeckCutaway ? 1 : 0;
     deckCutaway += (deckTarget - deckCutaway) * 0.18;
     cutaway += (Math.max(cutawayTarget, deckTarget) - cutaway) * 0.12;
-    const hero = sim?.hero;
+    const hero = sim?.attract?.guest?.hero ?? sim?.hero;
     const backdrop = fb.customBackdrop ? new Uint8Array(fb.buf32.buffer, fb.buf32.byteOffset, fb.w * fb.h * 4) : null;
     return { profile: profiling() ? Array.from(profile) : null, uniforms, extraLights: uniforms[43] > 8 ? extraLights : null, cut,
       terrainUpdates, terrainRemovals,
@@ -1277,6 +1281,6 @@ globalThis.nativeGame = {
       heat: fb.heatHaze ? Array.from(fb.heatHaze) : null,
       cutaway: hero && cutaway > 0.01 ? [hero.x, hero.y, hero.z + 7, cutaway] : null,
       deckCutaway,
-      probeCenter: sim?.hero ? [sim.hero.x, sim.hero.y, sim.hero.z ?? 0] : null };
+      probeCenter: hero ? [hero.x, hero.y, hero.z ?? 0] : null };
   }
 };

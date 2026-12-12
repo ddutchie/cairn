@@ -67,3 +67,45 @@ it("only features the Hearth Keeper after the title has unlocked the class", () 
   }
   expect(heroes).toEqual(new Set(["magic", "range", "melee", "keeper"]));
 });
+
+it("consumes a complete wake gesture including stick diagonals and touch drags", () => {
+  const sim = title();
+  const selected = sim.heroClass;
+  advance(sim, IDLE_TICKS);
+  sim.setStick(0.05, 0);
+  expect(sim.attract?.guest).toBeDefined();
+  sim.setStick(1, 1);
+  sim.setStick(1, 0);
+  sim.setStick(0, 0);
+  expect(sim.attract?.guest).toBeUndefined();
+  expect(sim.heroClass).toBe(selected);
+  advance(sim, IDLE_TICKS);
+  const card = sim.classCardRects().find(c => c.id !== selected)!;
+  sim.down(card.x, card.y);
+  sim.move(card.x + 1, card.y + 1);
+  sim.up();
+  expect(sim.attract?.guest).toBeUndefined();
+  expect(sim.heroClass).toBe(selected);
+  expect(sim.state).toBe("title");
+});
+
+it("keeps the saved run intact until a second deliberate press previews it", () => {
+  const played = title();
+  played.startGame("range");
+  played.suspend();
+  let save: unknown;
+  played.persist(value => { save = value; return true; });
+  const sim = new LittleFireSim({ width: 640, height: 360, save, controller: "gamepad" });
+  sim.attract = new AttractMode();
+  expect(sim.savedRun).toBeTruthy();
+  advance(sim, IDLE_TICKS + SCENE_TICKS);
+  sim.setKey("Space", true);
+  sim.setKey("Space", true);
+  sim.setKey("Space", false);
+  expect(sim.previewingSave).toBe(false);
+  expect(sim.savedRun).toEqual(save);
+  sim.setKey("Space", true);
+  expect(sim.previewingSave).toBe(true);
+  advance(sim, IDLE_TICKS);
+  expect(sim.attract.guest).toBeUndefined();
+});

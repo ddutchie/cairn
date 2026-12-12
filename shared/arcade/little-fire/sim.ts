@@ -748,6 +748,9 @@ export class LittleFireSim implements RendererPort {
   nomadTrade: RimNomad | null = null;
   /** Debug freeze: pauses the clock, AI, fire and particles for inspection (KeyP or tap the phase label). */
   attract?: AttractMode;
+  private wakeKey?: string;
+  private wakeTouch = false;
+  private wakeStick = false;
   frozen = false;
   /** Classes that have survived 5 nights in this session, displayed as mastery banners by the tent. */
   masteredClasses = new Set<HeroClass>();
@@ -2723,7 +2726,8 @@ export class LittleFireSim implements RendererPort {
   }
 
   down(x: number, y: number): void {
-    if (this.attract?.wake()) return;
+    this.wakeTouch = !!this.attract?.wake();
+    if (this.wakeTouch) return;
     if (this.showSettings) {
       this.settingsSystem.onDown(x, y);
       return;
@@ -2913,6 +2917,7 @@ export class LittleFireSim implements RendererPort {
   }
 
   move(x: number, y: number): void {
+    if (this.wakeTouch || this.attract?.wake()) return;
     if (this.storyScroll.isDragging) {
       this.storyScroll.drag(y);
       return;
@@ -2942,6 +2947,7 @@ export class LittleFireSim implements RendererPort {
   }
 
   up(): void {
+    if (this.wakeTouch) { this.wakeTouch = false; return; }
     if (this.storyScroll.isDragging) {
       if (this.storyScroll.release() < STORY_TAP_SLOP) this.dismissStoryCard();
       return;
@@ -3019,6 +3025,7 @@ export class LittleFireSim implements RendererPort {
   }
 
   cancel(): void {
+    this.wakeTouch = false;
     this.storyScroll.cancel();
     this.caveMode.caveMapDrag = null;
     this.dismissingTrade = false;
@@ -3068,6 +3075,12 @@ export class LittleFireSim implements RendererPort {
 
   /** Set analog movement vector from a game controller's left thumbstick (`-1..1`, positive `y` = up). */
   setStick(x: number, y: number): void {
+    if (this.state === "title" && this.attract) {
+      if (Math.hypot(x, y) > 0.35) {
+        if (this.attract.wake()) this.wakeStick = true;
+        if (this.wakeStick) return;
+      } else this.wakeStick = false;
+    }
     if (this.state === "title" || this.hasModalOpen) {
       this.stick.x = 0;
       this.stick.y = 0;
@@ -3105,7 +3118,14 @@ export class LittleFireSim implements RendererPort {
   }
 
   setKey(code: string, isDown: boolean): boolean {
-    if (isDown && this.attract?.wake()) return true;
+    if (this.wakeKey === code) {
+      if (!isDown) this.wakeKey = undefined;
+      return true;
+    }
+    if (isDown && this.attract?.wake()) {
+      this.wakeKey = code;
+      return true;
+    }
     // Always release held movement keys on key-up, even while a modal/menu owns input.
     if (!isDown) this.keys.delete(code);
 
@@ -3613,6 +3633,8 @@ export class LittleFireSim implements RendererPort {
    */
   suspend(): void {
     this.attract?.wake();
+    this.wakeKey = undefined;
+    this.wakeStick = false;
     if (this.canSaveNow) this.pendingSave = this.snapshotRun("day");
   }
 

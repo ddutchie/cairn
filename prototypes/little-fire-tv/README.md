@@ -149,3 +149,9 @@ voxel projections. Check scale, motion, lighting, held items and low-poly props 
 ### Controller HUD review
 
 Run `node scripts/little-fire-sheets.mjs tmp/little-fire-sheets --hud` for `hud.png`. This uses the software renderer with the TV's 640 × 360 logical layout, overscan insets and locked quality settings. The staged scenes show a night 6 hearth hit, night 9 with no wood in calm mode, twin attacks in a blizzard and the vibration setting. The left column uses the remote and the right uses a gamepad. Check actual contrast, input, haptics and frame pacing on hardware.
+
+### Idle demo
+
+Leave the class cards focused for 20 seconds. Every 24 seconds the game switches to another live seeded scene. Only unlocked heroes appear. The first button, stick gesture or tap returns to the existing selection. Settings, new-run confirmation and save previews suppress the demo. The title retains audio, save and feedback ownership.
+
+Run `node scripts/little-fire-sheets.mjs tmp/little-fire-sheets --attract` to sample each scene nine seconds in. The four panels in `attract.png` use the software renderer and the locked starting roster. Check fades, Menu, stick release and the first live frame on Metal separately.

@@ -101,3 +101,11 @@ Commit each verified step separately. Regenerate the tracked native bundle with 
 Desktop and mobile type checks passed. Game, model viewer and pixel suites passed 542 tests with one skipped. Both checked-in bundles passed generation checks. The 20 standalone campaign reports matched the prior results exactly. Eight cave attempts gave five rewards and three defeats. In a 360-frame Node JIT night 8 software stress check at 640 × 360, the first draw took 130 ms. After 30 frames draw p95 was 4.89 ms and the maximum was 7.04 ms. These timings exclude TV hardware, Metal and display costs.
 
 **Next physical review** — play Ranger or Mystic on nights 6 and 9, then Keeper in the blizzard. Compare muted and unmuted, confirm hero versus hearth feedback, turn vibration off and relaunch, disconnect the pad mid-play and try the remote. Check cold-start hitching, couch readability, safe areas and the positional mix. On mobile, verify the toolbar switch and pause during a double tap on both Metal and WebGL. Device haptics and physical frame pacing remain unverified. Regenerate both native and mobile WebGL bundles with runtime changes.
+
+## Attract mode and ranged autopilot
+
+The idle demo uses a separate seeded world with live movement and combat. Dusk and night scenes use the upgraded test fixture. Hero choices come from the title roster, including Keeper only after Valhalla. Capture with `node scripts/little-fire-sheets.mjs tmp/little-fire-sheets --attract`.
+
+Standalone seeds 1–10 through night 12 gave Mystic 6 clears (previously 1), Ranger 9 (previously 4), Warden 10 and Keeper 10. Only the bot changed. Ranged heroes guard closer and invest in wood capacity. Healthy Mystics hold their position for splash damage. Repeat with `npm run arcade:sim -- --standalone --run 12 all 10`.
+
+Signed Release installed on Living Room Apple TV. Type checks and bundle checks passed, 548 tests passed and one skipped. Next physical check: leave class selection idle for a full rotation, wake with Menu, gamepad and remote separately, confirm the highlighted hero and Continue save, and check for stutters at world changes. Verify touch on a phone.

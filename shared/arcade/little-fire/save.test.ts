@@ -125,7 +125,11 @@ describe("Saved runs", () => {
     sim.persist(write);
     const a = resume(store.save!);
     const b = resume(store.save!);
+    // Independent pilots defend each fire. A hero left idle may lose before dawn.
+    const first = new Autopilot(), second = new Autopilot();
     for (let i = 0; i < CYCLE_FRAMES; i++) {
+      first.tick(a);
+      second.tick(b);
       a.step();
       b.step();
     }
