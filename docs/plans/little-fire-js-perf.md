@@ -79,11 +79,13 @@ committed. Revive only if a wave-heavy profile shows far-foe pose time.
   dotted gaps on some headings. Now one yawed decor-model instance per run
   (`propMesh("fence")`, scale `runLen/17`, charred tint kept, afterlife
   flames/top posts unchanged). One drawMesh replaces ~20 boxes: cheaper too.
-- Village ring/garden fences (standing stage) now bake the same model per
-  run into the village static mesh — Metal stays at one instance; the
-  software fallback draws one yawed mesh per run (~7k tris vs ~8.4k box
-  tris before, roughly neutral). Burning/remnants keep their chunky boxes
-  (single charred rail / posts only — no dotted look there to fix).
+- Village ring/garden fences (standing stage, plus burning at 0.7 char)
+  now bake the same model per run into the village static mesh — Metal stays
+  at one instance; the software fallback draws one yawed mesh per run (~7k
+  tris vs ~8.4k box tris before, roughly neutral). Remnants keep bare post
+  boxes; runs never scale below 3/4 (short gate fragments overhang slightly
+  instead of shrinking to toys). Burning verified headless (frames differ
+  from standing as designed).
 - Fingerprint gate for everything below: sim `hash b6eb3c32`, `world
   9bc32f0d` unchanged; new baselines `pixels 4f9b2582`, `screens ab9b7aff`
   (record counts per scene unchanged). Geometry changes are intentional
