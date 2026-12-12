@@ -1,0 +1,22 @@
+import { expect, it } from "vitest";
+import { Autopilot, playDay, setupNight } from "./autopilot";
+import { CYCLE_FRAMES, LittleFireSim } from "./sim";
+
+it("starts late dusk fixtures with the weather and snow of their act", () => {
+  const sim = new LittleFireSim({ width: 480, height: 270 });
+  setupNight(sim, "range", 12, true);
+  expect(sim.weather).toBe("blizzard");
+  expect(sim.snowCover).toBe(1);
+  setupNight(sim, "range", 4, true);
+  expect(sim.weather).toBe("ash");
+  expect(sim.snowCover).toBe(0);
+});
+
+it("counts a living Titan swept away at dawn as banished", () => {
+  const sim = new LittleFireSim({ width: 480, height: 270 });
+  setupNight(sim, "melee", 3, true);
+  sim.phase = "night";
+  sim.cycleTick = CYCLE_FRAMES - 1;
+  sim.spawnBoss();
+  expect(playDay(sim, new Autopilot()).boss).toBe("banished");
+});

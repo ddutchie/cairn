@@ -16,6 +16,7 @@ import { trapHoldsWay } from "./cave-traps";
  * routing across the river); the sim's own auto-attack/auto-chop handles
  * firing, so the policy only decides where to stand and when to spend wood.
  */
+import { isSnowy, weatherForDay } from "./weather";
 import { HERO_SPECS, type HeroClass } from "./models";
 import { CYCLE_FRAMES, DUSK_FRAC, FIRE_FEED_RANGE, NIGHT_FRAC, WOOD_FUEL, WORLD_R, type EdgeEvent, type LittleFireSim, type NpcTradeAction, type WandererCamp } from "./sim";
 
@@ -406,6 +407,8 @@ export interface NightReport {
 export function setupNight(sim: LittleFireSim, cls: HeroClass, day: number, upgraded: boolean): void {
   sim.startGame(cls);
   sim.day = day;
+  sim.weather = weatherForDay(day);
+  sim.snowCover = isSnowy(sim.weather) ? 1 : 0;
   sim.nightsSurvived = day - 1;
   if (upgraded) {
     sim.hasForgedWeapon = true;
@@ -558,9 +561,9 @@ export function playDay(sim: LittleFireSim, bot: Autopilot): NightReport {
   let lastShockwaves = 0;
   let maxAttackers = 0;
   let nightfall = sim.phase === "night" ? { wood: sim.hero.wood, torches: sim.torches.length } : null;
-  const bossIds = new Set<number>();
-  const slainBossIds = new Set<number>();
-  const priorDeaths = new Set(sim.deaths.map(death => death.id));
+  // Dawn also emits shatter effects. Track the actual bosses through removal,
+  // including both Titans on a Keeper night.
+  const bosses = new Set(sim.enemies.filter(e => e.kind === "titan"));
   const kills0 = sim.foesSlain;
   const upgrades0 = sim.tradesMade;
   const topUps0 = sim.campTopUps;
@@ -584,12 +587,9 @@ export function playDay(sim: LittleFireSim, bot: Autopilot): NightReport {
     lastShockwaves = sim.shockwaves.length;
     let attackers = 0;
     for (const e of sim.enemies) {
+      if (e.kind === "titan") bosses.add(e);
       if (e.hp <= 0) continue;
-      if (e.kind === "titan") bossIds.add(e.id);
       if (Math.hypot(e.x - sim.fire.x, e.y - sim.fire.y) <= 26) attackers++;
-    }
-    for (const death of sim.deaths) {
-      if (death.kind === "titan" && !priorDeaths.has(death.id)) slainBossIds.add(death.id);
     }
     if (attackers > maxAttackers) maxAttackers = attackers;
     if (sim.fire.fuel <= 0 || sim.hero.hp <= 0) break;
@@ -606,7 +606,7 @@ export function playDay(sim: LittleFireSim, bot: Autopilot): NightReport {
     maxFuel: maxFuelAtMin,
     kills: sim.foesSlain - kills0,
     slams,
-    boss: slainBossIds.size ? "slain" : bossIds.size === 0 ? "unseen" : survived ? "banished" : "alive",
+    boss: !bosses.size ? "unseen" : [...bosses].every(e => e.hp <= 0) ? "slain" : survived ? "banished" : "alive",
     maxAttackers,
     nightfall,
     upgrades: sim.tradesMade - upgrades0,
