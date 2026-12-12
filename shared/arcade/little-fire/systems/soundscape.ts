@@ -62,6 +62,7 @@ export class SoundSystem {
   private previousCall?: AmbientCall;
 
   nextEnemyCall = 0;
+  private lastCaller?: Enemy["kind"];
 
   soundAt(event: LittleFireCue["event"], source: { x: number; y: number; z?: number }): void {
     const { x, y } = source;
@@ -69,6 +70,8 @@ export class SoundSystem {
     if (distance >= 240 || this.soundCues.length >= 48) return;
     const blocked = this.soundObstructed(x, y);
     const warning = event.startsWith("foe-") && event.endsWith("-tell");
+    // Special attacks such as a bat dive have their own timers.
+    if (warning) this.nextEnemyCall = Math.max(this.nextEnemyCall, this.ctx.animT + 45);
     const foe = event.startsWith("foe-");
     const falloff = 1 - distance / (foe ? 340 : 280);
     const gain = warning ? Math.max(0.44, falloff * (blocked ? 0.64 : 1))
@@ -341,19 +344,29 @@ export class SoundSystem {
 
   stepEnemyCall(): void {
     if (this.ctx.state !== "play" || this.ctx.animT < this.nextEnemyCall) return;
+    const previous = this.nextEnemyCall ? this.lastCaller : undefined;
     this.nextEnemyCall = this.ctx.animT + 24;
-    let nearest: Enemy | undefined;
-    let range = 175;
+    let caller: Enemy | undefined;
+    let best = Infinity;
     for (const foe of this.ctx.enemies) {
-      if (foe.hp <= 0 || foe.dormant || foe.nest || foe.windup || FOES[foe.kind].telling?.(foe.brain as never) || foe.caveAttack || FOES[foe.kind].busy?.(foe.brain as never)) continue;
+      if (foe.hp <= 0 || foe.dormant || foe.nest) continue;
       const distance = Math.hypot(foe.x - this.ctx.hero.x, foe.y - this.ctx.hero.y);
-      if (distance >= range) continue;
-      nearest = foe;
-      range = distance;
+      if (distance >= 175) continue;
+      const def = FOES[foe.kind];
+      // Give the whole pack a beat of silence during a warning or strike.
+      if (foe.windup || foe.struck || foe.caveAttack || def.telling?.(foe.brain as never)) return;
+      if (foe.hitFlash || def.busy?.(foe.brain as never)) continue;
+      // Prefer a different voice within 45 units of the nearest candidate.
+      const score = distance + (previous === foe.kind ? 45 : 0);
+      if (score >= best) continue;
+      caller = foe;
+      best = score;
     }
-    if (!nearest) return;
-    this.nextEnemyCall = this.ctx.animT + 105 + (this.ctx.animT + nearest.id * 17) % 83;
-    this.soundAt(FOES[nearest.kind].ambientCall, nearest);
+    if (!caller) return;
+    const pause = previous === caller.kind ? 210 : 135;
+    this.nextEnemyCall = this.ctx.animT + pause + (this.ctx.animT + caller.id * 17) % 83;
+    this.lastCaller = caller.kind;
+    this.soundAt(FOES[caller.kind].ambientCall, caller);
   }
 
   /** The last lightning strike (animT and where), for the renderer's flash. Its thunder follows later. */

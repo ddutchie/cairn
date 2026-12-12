@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { FOES } from "./foes";
+import { showcaseFoe, stageMove } from "./foes/showcase";
 import { LittleFireSim } from "./sim";
 import { SoundSystem } from "./systems/soundscape";
 import { mulberry32 } from "../pixel/terrain";
@@ -73,5 +75,43 @@ describe("Little Fire soundscape", () => {
         expect(pick.distance).toBeLessThan(240);
       }
     }
+  });
+});
+
+describe("enemy voices", () => {
+  it("gives every kind its own playable ambient cue", () => {
+    const calls = Object.values(FOES).map(def => def.ambientCall);
+    expect(new Set(calls).size).toBe(calls.length);
+    for (const call of calls) expect(SOUNDS[call]?.length).toBeGreaterThan(0);
+  });
+
+  it("varies nearby voices and pauses the pack through an attack", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320 });
+    sim.startGame("melee");
+    const imp = showcaseFoe("imp"), brute = showcaseFoe("brute");
+    stageMove(imp, null, 0);
+    stageMove(brute, null, 0);
+    imp.x = -35;
+    brute.x = 49;
+    const ctx = { ...sim["ctx"], hero: { ...sim.hero, x: 0, y: 0 }, rocks: [],
+      enemies: [imp, brute], state: "play" as const, animT: 0 };
+    const audio = new SoundSystem(ctx);
+    const next = () => {
+      ctx.animT = audio.nextEnemyCall;
+      audio.stepEnemyCall();
+      return audio.soundCues.splice(0);
+    };
+    expect(next()).toMatchObject([{ event: FOES.imp.ambientCall, x: -35 }]);
+    expect(next()).toMatchObject([{ event: FOES.brute.ambientCall, x: 49 }]);
+    brute.windup = 5;
+    expect(next()).toEqual([]);
+    brute.windup = 0;
+    brute.struck = 3;
+    expect(next()).toEqual([]);
+    brute.struck = 0;
+    brute.dormant = 1;
+    expect(next()).toHaveLength(1);
+    expect(next()).toHaveLength(1);
+    expect(audio.nextEnemyCall - ctx.animT).toBeGreaterThanOrEqual(210);
   });
 });
