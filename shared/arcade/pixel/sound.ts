@@ -370,9 +370,23 @@ export const SOUNDS: Record<string, Tone[]> = {
   ...LITTLE_FIRE_CUES,
   ...voiceSounds(),
   "fire-impact": FIRE_IMPACT,
-  "hit-bow": [shape("noise", 2800, 0.06, 0.3, 0, 900, { filter: "band", q: 1.5 }), tone("triangle", 240, 0.07, 0.25, 0, 120)],
-  "hit-blade": [tone("noise", 1500, 0.1, 0.32, 0, 400), tone("triangle", 180, 0.09, 0.3, 0, 80)],
-  "hit-magic": [shape("sine", 900, 0.14, 0.22, 0, 400, {}), shape("noise", 4000, 0.1, 0.18, 0, undefined, { filter: "high" }), tone("triangle", 300, 0.1, 0.2, 0, 150)],
+  // A short leading edge, then the body of the hit a few milliseconds later.
+  "hit-bow": [
+    shape("noise", 3300, 0.035, 0.32, 0, 1150, { filter: "band", q: 1.5 }),
+    tone("triangle", 245, 0.082, 0.29, 0.006, 105),
+    tone("triangle", 510, 0.045, 0.09, 0.024, 365),
+  ],
+  "hit-blade": [
+    shape("noise", 2450, 0.062, 0.34, 0, 650, { filter: "band", q: 0.85 }),
+    tone("triangle", 185, 0.125, 0.36, 0.005, 68),
+    tone("sine", 1180, 0.077, 0.075, 0.012, 970),
+  ],
+  "hit-magic": [
+    shape("noise", 4200, 0.056, 0.19, 0, undefined, { filter: "high" }),
+    tone("sine", 920, 0.14, 0.21, 0, 400),
+    tone("triangle", 310, 0.11, 0.23, 0.008, 126),
+    tone("sine", 610, 0.11, 0.085, 0.047, 825),
+  ],
   "hero-hurt": [tone("triangle", 140, 0.12, 0.45, 0, 70), shape("sawtooth", 380, 0.18, 0.3, 0.01, 200, { filter: "band", cut: 900, q: 3, vib: 0.06, vibHz: 30 })],
   "wood-pickup": [tone("triangle", 330, 0.07, 0.3, 0, 260), tone("triangle", 420, 0.07, 0.25, 0.06, 330), shape("noise", 1500, 0.03, 0.15, 0, undefined, { filter: "band", q: 2 })],
   "ember-reclaim": [shape("sine", 880, 0.3, 0.2, 0, undefined, { a: 0.01 }), shape("sine", 1320, 0.3, 0.15, 0.08, undefined, { a: 0.01 }), shape("noise", 3000, 0.2, 0.1, 0, undefined, { filter: "band", q: 3 })],
