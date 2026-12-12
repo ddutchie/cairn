@@ -3,6 +3,7 @@ import { CharacterRigs } from "./character-rigs";
 import { FOES } from "./foes";
 import type { FoeKind } from "./models";
 import { evaluateFoe } from "./passes/foes";
+import { STRIKE_TICKS } from "./foes/types";
 import { showcaseFoe, stageMove } from "./foes/showcase";
 import type { Enemy } from "./sim";
 
@@ -32,6 +33,24 @@ describe("one pose path for every foe", () => {
     e.windup = 0;
     e.x += 4;
     expect(Math.abs(leg(14))).toBeGreaterThan(0.1);
+  });
+
+  it("holds the last windup pose and releases on the strike tick", () => {
+    const rig = rigs.foeRig("brute");
+    const arm = (windup: number, struck = 0) => evaluateFoe(
+      { sim: { calm: false, animT: 0 } }, foe("brute", { windup, windupMax: 24, struck }), rig, { moving: false },
+    ).pose.parts[rig.slots.armR!].pitch;
+    expect(arm(3)).toBe(arm(1));
+    expect(arm(1)).toBeLessThan(arm(12));
+    expect(arm(0, STRIKE_TICKS)).toBeGreaterThan(arm(1));
+  });
+
+  it("keeps heavy foes steadier on impact and suppresses recoil in calm mode", () => {
+    const body = (kind: FoeKind, hitFlash: number, calm = false) => evaluateFoe(
+      { sim: { calm, animT: 0 } }, foe(kind, { hitFlash }), rigs.foeRig(kind), { moving: true },
+    ).pose.parts[0];
+    expect(Math.abs(body("brute", 8).roll)).toBeLessThan(Math.abs(body("thief", 8).roll));
+    expect(body("brute", 8, true)).toEqual(body("brute", 0, true));
   });
 
   it("heats the brute's fists through windup and resets on interruption", () => {

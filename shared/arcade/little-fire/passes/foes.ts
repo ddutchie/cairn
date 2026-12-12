@@ -108,7 +108,9 @@ export function evaluateFoe(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs
   const telling = !!e.windup || !!def.telling?.(brain);
   const planted = s.calm || !!opts.asleep || !!e.pinned || telling || !!anim?.planted?.(brain);
   const mv = opts.moving === undefined ? walkWeight(e, s.animT, planted) : opts.moving && !planted ? 1 : 0;
-  const flinch = e.hitFlash > 0 ? e.hitFlash / 8 : 0;
+  // A quick recoil with a softer return. Heavy bodies give less on impact.
+  const hit = s.calm || opts.asleep ? 0 : clamp(e.hitFlash / 8, 0, 1);
+  const flinch = hit * hit * (3 - 2 * hit) * clamp(HIT_SQUASH[e.kind] / 0.22, 0.35, 1.25);
   const { pose, pitch } = foePose(f, e, fr, ph, mv, flinch, !opts.asleep && !telling && !e.hitFlash);
   const state = anim?.state?.(e, brain) ?? null;
   state?.apply(pose, fr.kit);
@@ -137,7 +139,9 @@ export function foePose(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["fo
     else idleLayer(pose, fr.slots, s.animT, 1 - mv, e.id * 97);
   }
   // Tells: every strike rears back before it lands, so it can be read and dodged.
-  const windup = e.windup && e.windupMax ? 1 - e.windup / e.windupMax : 0;
+  // Settle into the ready pose slightly early so the silhouette holds before contact.
+  const progress = e.windup && e.windupMax ? clamp((1 - e.windup / e.windupMax) / 0.85, 0, 1) : 0;
+  const windup = progress * progress * (3 - 2 * progress);
   const body = pose.parts[0];
   if (windup > 0) {
     if (fr.quad) {
@@ -173,6 +177,12 @@ export function foePose(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["fo
       if (armL) armL.pitch = -1.25 * k;
       if (armR) armR.pitch = -1.25 * k;
     }
+  }
+  if (flinch && !e.windup && !e.struck) {
+    const twist = (e.id % 2 ? 1 : -1) * flinch;
+    body.roll += 0.14 * twist;
+    const head = posePart(fr.kit, pose, "head");
+    if (head) head.yaw -= 0.22 * twist;
   }
   anim?.action?.(e, brain, pose, fr.kit);
   worldPitch = anim?.pitch?.(e, brain, worldPitch) ?? worldPitch;
