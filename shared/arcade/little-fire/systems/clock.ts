@@ -18,7 +18,7 @@ import type { SimCtx } from "./ctx";
 
 export type ClockCtx = Pick<SimCtx,
   | "addScore" | "banner" | "tellStory" | "bossSpawnedTonight" | "burst" | "caveAttempted" | "caveEntrance" | "relicLevel" | "relicStats"
-  | "cycleTick" | "day" | "deaths" | "hasOath" | "discoverCave" | "edgeEvent" | "endRun" | "enemies" | "events" | "fire" | "fireLightRadius" | "hero"
+  | "cycleTick" | "day" | "deaths" | "hasOath" | "prepareCave" | "discoverCave" | "edgeEvent" | "endRun" | "enemies" | "events" | "fire" | "fireLightRadius" | "hero"
   | "heroClass" | "heroLevel" | "masteredClasses" | "nightsSurvived" | "npcs" | "particles" | "phase" | "rand"
   | "relocateRimNomad" | "selectedItem" | "shockwaves" | "slowActive" | "snowCover" | "spawnBoss" | "spawnCampRaider" | "spawnDuskInterceptor" | "spawnEdgeEvent"
   | "spawnTimer" | "spawnWaveEnemy" | "syncUpgradeStats" | "t" | "torches" | "upgrades" | "waveBudget"
@@ -67,6 +67,8 @@ export class ClockSystem {
     if (this.ctx.cycleTick === 300 && !this.ctx.caveAttempted) {
       this.ctx.discoverCave();
     }
+
+    this.ctx.prepareCave?.();
 
     if (this.ctx.day >= 2 && this.ctx.cycleTick === 650 && !this.ctx.edgeEvent) {
       this.ctx.spawnEdgeEvent();

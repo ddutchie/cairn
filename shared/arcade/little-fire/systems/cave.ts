@@ -7,7 +7,7 @@
 import { hudFrame } from "../../pixel/hud";
 import { clamp } from "../../pixel/kinds";
 import { mulberry32 } from "../../pixel/terrain";
-import { buildCave, CAVE_TILE, caveBodyAt, caveCellKey, type CaveDrop, type CaveGate, type CaveSideZone, caveTileKey, onRegionStory } from "../cave";
+import { buildCave, caveSteps, finishCave, CAVE_TILE, caveBodyAt, caveCellKey, type CaveDrop, type CaveGate, type CaveSideZone, caveTileKey, onRegionStory } from "../cave";
 import { caveAttackHits, type CaveBossAttack, caveBossFollowUp, caveBossFor, caveGroundBlow, planCaveBossAttack } from "../cave-boss";
 import { type CaveFoePlan, PERCH_BANDS, planCaveEncounter, planSideEncounter } from "../cave-encounters";
 import { CaveFlow, onCliffLip } from "../cave-nav";
@@ -61,7 +61,7 @@ interface PendingWaves {
 const WAVE_WARNING = 75;
 
 export type CaveCtx = Pick<SimCtx,
-  | "H" | "W" | "addScore" | "animT" | "banner" | "burst" | "calm" | "canWalkTo" | "cancel" | "caveEntrance" | "caveEntrances"
+  | "H" | "W" | "addScore" | "animT" | "banner" | "burst" | "calm" | "canWalkTo" | "cancel" | "prepareCave" | "caveEntrance" | "caveEntrances"
   | "damageEnemy" | "damageToHero" | "day" | "endRun" | "enemies" | "events" | "groundHeight" | "hero"
   | "dust" | "healFxT" | "heroClass" | "hud" | "keys" | "knockHeroDown" | "moveTarget" | "phase" | "pops" | "rand" | "riverCenterY"
   | "riverHalfWidth" | "seed" | "shake" | "shockwaves" | "showMap" | "showSheet" | "soundAt" | "spawnBoss" | "spawnWaveEnemy"
@@ -70,7 +70,53 @@ export type CaveCtx = Pick<SimCtx,
   | "startCutaway" | "afterlife" | "caveTrapDamageMult" | "caveSightBonus" | "gearClaimDay" | "claimCaveGear" | "ownedEquipment">;
 
 export class CaveMode {
-  constructor(private readonly ctx: CaveCtx) {}
+  constructor(private readonly ctx: CaveCtx) {
+    ctx.prepareCave = () => this.prepareCave();
+  }
+
+  private preparation: {
+    seed: number;
+    quadrant: number;
+    steps: ReturnType<typeof caveSteps>;
+    ready?: ReturnType<typeof buildCave>;
+  } | null = null;
+
+  private quadrant(entrance: { x: number; y: number }): number {
+    return (entrance.x > 0 ? 2 : 0) + (entrance.y > 0 ? 1 : 0);
+  }
+
+  /** One bounded batch per surface tick. Keep the mutable layout private
+   * until entry, then transfer ownership exactly once. */
+  private prepareCave(): void {
+    const entrance = this.ctx.caveEntrance;
+    if (!entrance || this.caveAttempted || this.ctx.phase !== "day" || this.ctx.state !== "play") {
+      this.preparation = null;
+      return;
+    }
+    const dx = entrance.x - this.ctx.hero.x, dy = entrance.y - this.ctx.hero.y;
+    const distance2 = dx * dx + dy * dy;
+    // Start with enough walking time for ~150 batches. Allow some
+    // backtracking at the boundary without starting from scratch.
+    if (distance2 > 640 * 640) this.preparation = null;
+    if (distance2 > 480 * 480) return;
+    const seed = this.caveSeed, quadrant = this.quadrant(entrance);
+    if (this.preparation?.seed !== seed || this.preparation.quadrant !== quadrant) {
+      this.preparation = { seed, quadrant, steps: caveSteps(seed, quadrant) };
+    }
+    const job = this.preparation;
+    if (!job.ready) {
+      const result = job.steps.next();
+      if (result.done) job.ready = result.value;
+    }
+  }
+
+  private takeLayout() {
+    const job = this.preparation;
+    this.preparation = null;
+    const seed = this.caveSeed, quadrant = this.quadrant(this.ctx.caveEntrance!);
+    if (job?.seed !== seed || job.quadrant !== quadrant) return buildCave(seed, quadrant);
+    return job.ready ?? finishCave(job.steps);
+  }
 
   cave: (ReturnType<typeof buildCave> & { index: number; cleared: boolean }) | null = null;
 
@@ -643,10 +689,9 @@ export class CaveMode {
     this.restoreSurface = this.ctx.suspendSurface(this.caveSeed ^ 0xcafe);
     this.caveAttempted = true;
     this.resetRoutes();
-    const quadrant = (this.ctx.caveEntrance!.x > 0 ? 2 : 0) + (this.ctx.caveEntrance!.y > 0 ? 1 : 0);
     this.lastGateSound = -1;
     this.chestSoundPlayed = false;
-    this.cave = { ...buildCave(this.caveSeed, quadrant), index: 0, cleared: false };
+    this.cave = { ...this.takeLayout(), index: 0, cleared: false };
     const owned = this.ctx.ownedEquipment;
     const wings = this.cave.sideZones.filter(zone => zone.kind === "side_wing");
     const coldShrine = this.ctx.day >= RIMEWEAVE_DAY && !owned.includes("rimeweave");

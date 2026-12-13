@@ -63,6 +63,8 @@ export interface SimCtx {
   trees: LittleFireSim["trees"];
   cycleTick: LittleFireSim["cycleTick"];
   caveAttempted: LittleFireSim["caveMode"]["caveAttempted"];
+  /** Installed by CaveMode so surface ticks can prepare the next visit. */
+  prepareCave?: () => void;
   readonly discoverCave: LittleFireSim["discoverCave"];
   day: LittleFireSim["day"];
   edgeEvent: LittleFireSim["edgeEvent"];
