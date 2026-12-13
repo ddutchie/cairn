@@ -1524,6 +1524,7 @@ final class NativeGameView: PlatformView {
         // The probe and rays views are the final image with probes or the fog march drawn over it; the shaders see view 0.
         let raysView = passView == Self.raysView
         frameUniforms[316] = Float(passView == Self.probeView || raysView ? 0 : passView)
+        if passView != 0 { frameUniforms[292] = 0 }
         let giOn = !is2DOnly && traced && rtGI && taaActive && giHistory.count == 2 && giFinal != nil
         let ssgiOn = !giOn && !is2DOnly && Self.allowSSGI && aoEnabled && passOn("ssgi") && taaActive && !(traced && rtGI) &&
             ssgiPipeline != nil && giFinal != nil && giTemp != nil && !giCount.isEmpty
@@ -1614,7 +1615,6 @@ final class NativeGameView: PlatformView {
         sceneEncoder.setFragmentTexture(shadowDepth, index: 3)
         sceneEncoder.setFragmentTexture(pointDepth, index: 4)
         sceneEncoder.setFragmentTexture(puddleTexture, index: 5)
-        sceneEncoder.setFragmentTexture(gradeTexture ?? puddleTexture, index: 6)
         sceneEncoder.setFragmentTexture(blueNoise ?? puddleTexture, index: 7)
         sceneEncoder.setFragmentTexture(giFinal ?? puddleTexture, index: 8)
         sceneEncoder.setFragmentTexture(taa ? depthTargets[(taaFrame + 1) & 1] : shadowDepth, index: 9)
@@ -1804,6 +1804,7 @@ final class NativeGameView: PlatformView {
         encoder.setFragmentBuffer(uniformBuffer, offset: 0, index: 2)
         encoder.setFragmentTexture(dofB ?? source, index: 1)
         encoder.setFragmentTexture(dofCoc ?? source, index: 2)
+        encoder.setFragmentTexture(gradeTexture ?? source, index: 3)
         encoder.setFragmentTexture(source, index: 0)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         if !fgOn { drawInset(encoder, width: present.colorAttachments[0].texture!.width, height: present.colorAttachments[0].texture!.height) }

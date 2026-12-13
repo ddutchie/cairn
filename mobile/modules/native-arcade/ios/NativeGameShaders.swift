@@ -9,6 +9,10 @@ extension NativeGameView {
         rgb = max(rgb, 0.0);
         return select(rgb / 12.92, pow((rgb + 0.055) / 1.055, float3(2.4)), rgb > 0.04045);
     }
+    float3 nativeSRGB(float3 lin) {
+        float3 x = max(lin, 0.0);
+        return select(x * 12.92, 1.055 * pow(x, float3(1.0 / 2.4)) - 0.055, x > 0.0031308);
+    }
     struct WorldOut {
         // Invariant: the cutaway's depth prepass and the shading pass must land on the same depth.
         float4 position [[position, invariant]];
@@ -886,14 +890,16 @@ extension NativeGameView {
         p3 += dot(p3, p3.yzx + 33.33);
         return fract((p3.x + p3.y) * p3.z);
     }
-    float3 nativeGrade(float3 srgb, float3 lit, float fog, constant float4* u, texture2d<float> grade) {
+    float3 nativeGradeLinear(float3 rgb, constant float4* u, texture2d<float> grade) {
         float4 g = u[73];
-        float3 c = clamp(floor(srgb * 255.0 + 0.5), 0.0, g.z);
-        float3 headroom = max(lit - 1.0, 0.0) * (1.0 - fog);
-        if (g.x < 0.5) return c / 255.0 + headroom;
+        if (g.x < 0.5) return max(rgb, 0.0);
+        float3 base = saturate(rgb);
+        float3 headroom = max(rgb - 1.0, 0.0);
+        float3 c = clamp(floor(nativeSRGB(base) * 255.0 + 0.5), 0.0, g.z);
         float l = dot(c, float3(0.299, 0.587, 0.114));
         c = clamp(floor(l + (c - l) * g.y), 0.0, g.z);
-        return float3(grade.read(uint2(c.r, 0)).r, grade.read(uint2(c.g, 0)).g, grade.read(uint2(c.b, 0)).b) + headroom;
+        float3 gradedSrgb = float3(grade.read(uint2(c.r, 0)).r, grade.read(uint2(c.g, 0)).g, grade.read(uint2(c.b, 0)).b);
+        return nativeLinear(gradedSrgb) + headroom;
     }
     // The water surface's slope at `wp` (world xy times the water scale): a gentle swell plus three
     // finer ripple layers at turning angles, each about twice as fine and weaker. Wind (u[32].w,
@@ -952,7 +958,7 @@ extension NativeGameView {
     constant bool nativeInlineRTShadows [[function_constant(1)]];
     constant bool nativeWaterRT [[function_constant(2)]];
     half4 nativeWorldShade(WorldOut in, constant float4* u, depth2d<float> shadowMap,
-                           depth2d<float> pointMap, texture2d<float> puddleMap, texture2d<float> grade,
+                           depth2d<float> pointMap, texture2d<float> puddleMap,
                            texture2d<float> blueNoise, texture2d<float> giMap, depth2d<float> giDepth,
                            texture2d<float> giRaw, texture2d<float> prevColor, texture2d<half> rtShadowMap RT_PARAMS) {
         float3 n = in.normal;
@@ -1299,7 +1305,6 @@ extension NativeGameView {
                                               depth2d<float> shadowMap [[texture(3)]],
                                               depth2d<float> pointMap [[texture(4)]],
                                               texture2d<float> puddleMap [[texture(5)]],
-                                              texture2d<float> grade [[texture(6)]],
                                               texture2d<float> blueNoise [[texture(7)]],
                                               texture2d<float> giMap [[texture(8)]],
                                               depth2d<float> giDepth [[texture(9)]],
@@ -1315,7 +1320,7 @@ extension NativeGameView {
             else if (nativeCutHash(in.position.xy, blueNoise) < u[108].w * edge) discard_fragment();
         }
         WorldTargets out;
-        out.color = nativeWorldShade(in, u, shadowMap, pointMap, puddleMap, grade, blueNoise, giMap, giDepth, giRaw, prevColor, rtShadowMap RT_ARGS);
+        out.color = nativeWorldShade(in, u, shadowMap, pointMap, puddleMap, blueNoise, giMap, giDepth, giRaw, prevColor, rtShadowMap RT_ARGS);
         if (cutK > 0.0) out.color.rgb = mix(out.color.rgb, half3(0.2, 0.45, 1.0), half(0.7 * cutK));
         // A point that was behind last frame's camera has no history.
         if (in.prev.z <= u[70].w || in.cur.z <= 0.0) { out.motion = half4(0.0); return out; }
@@ -1361,7 +1366,6 @@ extension NativeGameView {
     struct SceneTargets { half4 color [[color(0)]]; half4 motion [[color(1)]]; };
     // u[75] = top + horizon row fraction, u[76] = horizon + dither, u[77].x = cloud cover, u[77].w = custom backdrop.
     fragment SceneTargets nativeSky(PresentOut in [[stage_in]], constant float4* u [[buffer(1)]],
-                                    texture2d<float> grade [[texture(6)]],
                                     texture2d<float> backdrop [[texture(11)]]) {
         if (u[77].w > 0.5) {
             constexpr sampler nearest(filter::nearest, address::clamp_to_edge);
@@ -1963,6 +1967,7 @@ extension NativeGameView {
     //    zw = depth-of-field focus (distance, amount; 0 = off).
     fragment half4 nativeFinish(PresentOut in [[stage_in]], texture2d<half> scene [[texture(0)]],
                                 texture2d<half> soft [[texture(1)]], texture2d<half> coc [[texture(2)]],
+                                texture2d<float> grade [[texture(3)]],
                                 constant float4& p [[buffer(0)]], constant float4& q [[buffer(1)]],
                                 constant float4* u [[buffer(2)]]) {
         int2 mx = int2(scene.get_width(), scene.get_height()) - 1;
@@ -2011,6 +2016,8 @@ extension NativeGameView {
             e = max(e, half3(0.0h));
             rgb = e * e;
         }
+        // Apply 1D LUT + saturation once per output pixel in linear HDR (preserving EDR headroom > 1.0).
+        rgb = half3(nativeGradeLinear(float3(rgb), u, grade));
         // Vignette and grain as POST_FINISH_GLSL (comp.ts), in perceptual (gamma-2) space.
         if (p.z > 0.0 || p.w > 0.0) {
             half3 e = sqrt(max(rgb, half3(0.0h)));
