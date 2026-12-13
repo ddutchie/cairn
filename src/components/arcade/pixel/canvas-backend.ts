@@ -141,6 +141,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
   private residentMeshMap = new WeakMap<Mesh3D, { id: number; triCount: number; data: Float32Array; count: number }>();
   private residentMeshNextId = 1;
   private activeResidentBatches: Array<{ id: number; triCount: number; data: Float32Array; count: number }> = [];
+  private activeFb: Framebuffer3D | null = null;
 
   private readonly captureResidentMesh = (
     mesh: Mesh3D,
@@ -193,17 +194,18 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       }
       const id = this.residentMeshNextId++;
       ren.uploadResidentMesh(id, verts, triCount);
-      entry = { id, triCount, data: new Float32Array(24 * 8), count: 0 };
+      entry = { id, triCount, data: new Float32Array(28 * 8), count: 0 };
       this.residentMeshMap.set(mesh, entry);
     }
     if (entry.count === 0) this.activeResidentBatches.push(entry);
-    const off = entry.count * 24;
-    if (off + 24 > entry.data.length) {
+    const off = entry.count * 28;
+    if (off + 28 > entry.data.length) {
       const next = new Float32Array(entry.data.length * 2);
       next.set(entry.data);
       entry.data = next;
     }
     const d = entry.data;
+    const fb = this.activeFb;
     for (let k = 0; k < 12; k++) d[off + k] = transform[k];
     d[off + 12] = tint;
     d[off + 13] = emit ?? -1;
@@ -217,6 +219,10 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     d[off + 21] = shin;
     d[off + 22] = 0;
     d[off + 23] = 0;
+    d[off + 24] = fb ? fb.motionX : 0;
+    d[off + 25] = fb ? fb.motionY : 0;
+    d[off + 26] = fb ? fb.motionZ : 0;
+    d[off + 27] = 0;
     entry.count++;
     return true;
   };
@@ -534,6 +540,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     lastHdr = ren.hdrTargets?.() ?? null;
     ren.setDebugView(debugIdx);
     ren.setDetailScale?.(renK);
+    this.activeFb = fb;
     if (!fb.gpuOnly) {
       // Frame 0 was already rendered on CPU before gpuOnly was armed; arm for
       // all subsequent frames and let blitFB present the CPU buffer once.
@@ -688,7 +695,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         for (let bi = 0; bi < this.activeResidentBatches.length; bi++) {
           const b = this.activeResidentBatches[bi];
           residentTris += b.triCount * b.count;
-          residentInstKb += (b.count * 96) / 1024;
+          residentInstKb += (b.count * 112) / 1024;
         }
       }
       ren.drawStream();

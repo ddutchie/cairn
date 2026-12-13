@@ -34,6 +34,7 @@ declare global {
       get?(key: string): unknown;
       set?(key: string, value: unknown): boolean;
       report?(text: string): void;
+      save?(name: string, dataUrl: string): void;
       done?(code?: number): void;
     };
   }
@@ -567,6 +568,30 @@ function boot(): void {
 
         sim.standaloneSeed = 42;
         sim.startGame("melee");
+        if (sceneName === "shot") {
+          sim.setPhase("day");
+          for (let i = 0; i < 40; i++) sim.step();
+          const modes: Array<{ name: string; patch: Partial<ArcadeFx> }> = [
+            { name: "3x-taau.png", patch: { quality: "high", crisp: 3, res3d: "full", taa: true, upscale: true } },
+            { name: "2x-native.png", patch: { quality: "high", crisp: 2, res3d: "full", taa: true, upscale: false } },
+            { name: "3x-native.png", patch: { quality: "high", crisp: 3, res3d: "full", taa: true, upscale: false } },
+          ];
+          for (const m of modes) {
+            setArcadeFx(m.patch);
+            // Walk right for 35 frames so TAAU/TAA motion & disocclusion are fully exercised.
+            sim.setStick(1, 0);
+            for (let f = 0; f < 35; f++) {
+              sim.step();
+              ren.draw(0);
+              await new Promise((r) => requestAnimationFrame(r));
+            }
+            window.__littleFireApp?.save?.(m.name, canvas.toDataURL("image/png"));
+            log(`[deck-bench] saved ${m.name}`);
+          }
+          sim.setStick(0, 0);
+          window.__littleFireApp?.done?.(0);
+          return;
+        }
         if (sceneName === "cave") {
           sim.setPhase("day");
           sim.discoverCave();

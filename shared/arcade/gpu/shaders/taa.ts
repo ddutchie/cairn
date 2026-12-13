@@ -265,9 +265,9 @@ void main() {
   float m = max(abs(rel.x), max(abs(rel.y), abs(rel.z)));
   if (m > 1.0) hist = ctr + (hist - ctr) / m;
 
-  // As TAA_FS, scaled by how close this frame's nearest sample landed.
+  // As TAA_FS, scaled by how close this frame's nearest sample landed; never suppress disocclusion refresh.
   float speedPx = length(off * rSz);
-  float a = max(mix(0.12, 0.4, clamp(speedPx / 8.0, 0.0, 1.0)), moved ? 0.3 : 0.0) * wMax;
+  float a = max(mix(0.12, 0.4, clamp(speedPx / 8.0, 0.0, 1.0)) * wMax, moved ? 0.45 : 0.0);
   a = mix(a, 0.85, smoothstep(0.02, 0.45, reactive));
   vec3 col = mix(fromYCoCg(hist), cur.rgb, a);
   oCol = vec4(clamp(col, 0.0, uOutputPeak), cur.a);

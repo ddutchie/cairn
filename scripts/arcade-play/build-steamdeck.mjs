@@ -164,6 +164,12 @@ app.whenReady().then(() => {
   ipcMain.on("bench-report", (_event, text) => {
     process.stdout.write(String(text) + "\\n");
   });
+  ipcMain.on("bench-save", (_event, name, dataUrl) => {
+    const dir = "/tmp/deck-shots";
+    fs.mkdirSync(dir, { recursive: true });
+    const b64 = String(dataUrl).replace(/^data:image\\/png;base64,/, "");
+    fs.writeFileSync(path.join(dir, String(name)), Buffer.from(b64, "base64"));
+  });
   ipcMain.on("bench-done", (_event, code) => {
     app.exit(typeof code === "number" ? code : 0);
   });
@@ -191,6 +197,7 @@ contextBridge.exposeInMainWorld("__littleFireApp", {
   get: (key) => ipcRenderer.sendSync("store-get", key),
   set: (key, value) => ipcRenderer.sendSync("store-set", key, value),
   report: (text) => ipcRenderer.send("bench-report", text),
+  save: (name, dataUrl) => ipcRenderer.send("bench-save", name, dataUrl),
   done: (code) => ipcRenderer.send("bench-done", code),
 });
 `;

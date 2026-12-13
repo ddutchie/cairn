@@ -72,6 +72,7 @@ in vec4 iRow2;
 in vec4 iStyle;
 in vec4 iSway;
 in vec4 iMat;
+in vec3 iVel;
 uniform vec3 uEye;
 uniform vec3 uRight;
 uniform vec3 uUp;
@@ -120,7 +121,7 @@ void main() {
   float cz = ((uFar + uNear) * z - 2.0 * uFar * uNear) / (uFar - uNear);
   gl_Position = vec4(cx, cy, cz, z);
   gl_Position.xy += uTaaJitter * z;
-  writeMotion(wp, vec3(0.0), uEye, uRight, uUp, uFwd, uFocal, uHw, uHh);
+  writeMotion(wp, iVel, uEye, uRight, uUp, uFwd, uFocal, uHw, uHh);
 }
 `;
 

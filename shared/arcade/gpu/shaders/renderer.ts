@@ -148,7 +148,7 @@ export function makePortRenderer(
   let meshProg: GLProgram | null = null;
   let meshShadowProg: GLProgram | null = null;
   let meshPtShadowProg: GLProgram | null = null;
-  let meshLocs = { aPos: -1, aNrm: -1, aCol: -1, aMeshMeta: -1, iRow0: -1, iRow1: -1, iRow2: -1, iStyle: -1, iSway: -1, iMat: -1 };
+  let meshLocs = { aPos: -1, aNrm: -1, aCol: -1, aMeshMeta: -1, iRow0: -1, iRow1: -1, iRow2: -1, iStyle: -1, iSway: -1, iMat: -1, iVel: -1 };
   let meshShadowLocs = { aPos: -1, aMeshMeta: -1, iRow0: -1, iRow1: -1, iRow2: -1, iSway: -1 };
   let meshPtShadowLocs = { aPos: -1, aMeshMeta: -1, iRow0: -1, iRow1: -1, iRow2: -1, iSway: -1 };
   const residentMeshes = new Map<number, { buf: GLBuffer; triCount: number }>();
@@ -228,6 +228,7 @@ export function makePortRenderer(
         iStyle: gl.getAttribLocation(meshProg, "iStyle"),
         iSway: gl.getAttribLocation(meshProg, "iSway"),
         iMat: gl.getAttribLocation(meshProg, "iMat"),
+        iVel: gl.getAttribLocation(meshProg, "iVel"),
       };
       meshShadowProg = gl.createProgram()!;
       compileInto(meshShadowProg, gl.VERTEX_SHADER, SHADOW_MESH_VS, "mesh shadow vs");
@@ -1388,10 +1389,10 @@ export function makePortRenderer(
         for (let bi = 0; bi < residentRanges.length; bi++) {
           const r = residentRanges[bi];
           gl.bindBuffer(gl.ARRAY_BUFFER, meshInstBuf);
-          if (ml.iRow0 >= 0) gl.vertexAttribPointer(ml.iRow0, 4, gl.FLOAT, false, 96, r.byteOffset);
-          if (ml.iRow1 >= 0) gl.vertexAttribPointer(ml.iRow1, 4, gl.FLOAT, false, 96, r.byteOffset + 16);
-          if (ml.iRow2 >= 0) gl.vertexAttribPointer(ml.iRow2, 4, gl.FLOAT, false, 96, r.byteOffset + 32);
-          if (ml.iSway >= 0) gl.vertexAttribPointer(ml.iSway, 4, gl.FLOAT, false, 96, r.byteOffset + 64);
+          if (ml.iRow0 >= 0) gl.vertexAttribPointer(ml.iRow0, 4, gl.FLOAT, false, 112, r.byteOffset);
+          if (ml.iRow1 >= 0) gl.vertexAttribPointer(ml.iRow1, 4, gl.FLOAT, false, 112, r.byteOffset + 16);
+          if (ml.iRow2 >= 0) gl.vertexAttribPointer(ml.iRow2, 4, gl.FLOAT, false, 112, r.byteOffset + 32);
+          if (ml.iSway >= 0) gl.vertexAttribPointer(ml.iSway, 4, gl.FLOAT, false, 112, r.byteOffset + 64);
           gl.bindBuffer(gl.ARRAY_BUFFER, r.buf);
           if (ml.aPos >= 0) gl.vertexAttribPointer(ml.aPos, 3, gl.FLOAT, false, 48, 0);
           if (ml.aMeshMeta >= 0) gl.vertexAttribPointer(ml.aMeshMeta, 3, gl.FLOAT, false, 48, 36);
@@ -1823,17 +1824,17 @@ export function makePortRenderer(
         const mesh = residentMeshes.get(b.id);
         if (!mesh || b.count <= 0) continue;
         residentRanges.push({ buf: mesh.buf, triCount: mesh.triCount, count: b.count, byteOffset: totalFloats * 4 });
-        totalFloats += b.count * 24;
+        totalFloats += b.count * 28;
       }
       if (totalFloats === 0) return;
       if (meshInstStaging.length < totalFloats) {
-        meshInstStaging = new Float32Array(Math.max(totalFloats, meshInstStaging.length * 2, 24 * 64));
+        meshInstStaging = new Float32Array(Math.max(totalFloats, meshInstStaging.length * 2, 28 * 64));
       }
       let off = 0;
       for (let i = 0; i < batches.length; i++) {
         const b = batches[i];
         if (!residentMeshes.has(b.id) || b.count <= 0) continue;
-        const len = b.count * 24;
+        const len = b.count * 28;
         meshInstStaging.set(b.data.subarray(0, len), off);
         off += len;
       }
@@ -1963,18 +1964,19 @@ export function makePortRenderer(
         for (const loc of [ml.aPos, ml.aNrm, ml.aCol, ml.aMeshMeta]) {
           if (loc >= 0) gl.enableVertexAttribArray(loc);
         }
-        for (const loc of [ml.iRow0, ml.iRow1, ml.iRow2, ml.iStyle, ml.iSway, ml.iMat]) {
+        for (const loc of [ml.iRow0, ml.iRow1, ml.iRow2, ml.iStyle, ml.iSway, ml.iMat, ml.iVel]) {
           if (loc >= 0) { gl.enableVertexAttribArray(loc); gl.vertexAttribDivisor(loc, 1); }
         }
         for (let bi = 0; bi < residentRanges.length; bi++) {
           const r = residentRanges[bi];
           gl.bindBuffer(gl.ARRAY_BUFFER, meshInstBuf);
-          if (ml.iRow0 >= 0) gl.vertexAttribPointer(ml.iRow0, 4, gl.FLOAT, false, 96, r.byteOffset);
-          if (ml.iRow1 >= 0) gl.vertexAttribPointer(ml.iRow1, 4, gl.FLOAT, false, 96, r.byteOffset + 16);
-          if (ml.iRow2 >= 0) gl.vertexAttribPointer(ml.iRow2, 4, gl.FLOAT, false, 96, r.byteOffset + 32);
-          if (ml.iStyle >= 0) gl.vertexAttribPointer(ml.iStyle, 4, gl.FLOAT, false, 96, r.byteOffset + 48);
-          if (ml.iSway >= 0) gl.vertexAttribPointer(ml.iSway, 4, gl.FLOAT, false, 96, r.byteOffset + 64);
-          if (ml.iMat >= 0) gl.vertexAttribPointer(ml.iMat, 4, gl.FLOAT, false, 96, r.byteOffset + 80);
+          if (ml.iRow0 >= 0) gl.vertexAttribPointer(ml.iRow0, 4, gl.FLOAT, false, 112, r.byteOffset);
+          if (ml.iRow1 >= 0) gl.vertexAttribPointer(ml.iRow1, 4, gl.FLOAT, false, 112, r.byteOffset + 16);
+          if (ml.iRow2 >= 0) gl.vertexAttribPointer(ml.iRow2, 4, gl.FLOAT, false, 112, r.byteOffset + 32);
+          if (ml.iStyle >= 0) gl.vertexAttribPointer(ml.iStyle, 4, gl.FLOAT, false, 112, r.byteOffset + 48);
+          if (ml.iSway >= 0) gl.vertexAttribPointer(ml.iSway, 4, gl.FLOAT, false, 112, r.byteOffset + 64);
+          if (ml.iMat >= 0) gl.vertexAttribPointer(ml.iMat, 4, gl.FLOAT, false, 112, r.byteOffset + 80);
+          if (ml.iVel >= 0) gl.vertexAttribPointer(ml.iVel, 3, gl.FLOAT, false, 112, r.byteOffset + 96);
           gl.bindBuffer(gl.ARRAY_BUFFER, r.buf);
           if (ml.aPos >= 0) gl.vertexAttribPointer(ml.aPos, 3, gl.FLOAT, false, 48, 0);
           if (ml.aNrm >= 0) gl.vertexAttribPointer(ml.aNrm, 3, gl.FLOAT, false, 48, 12);
@@ -1986,7 +1988,7 @@ export function makePortRenderer(
         for (const loc of [ml.aPos, ml.aNrm, ml.aCol, ml.aMeshMeta]) {
           if (loc >= 0) gl.disableVertexAttribArray(loc);
         }
-        for (const loc of [ml.iRow0, ml.iRow1, ml.iRow2, ml.iStyle, ml.iSway, ml.iMat]) {
+        for (const loc of [ml.iRow0, ml.iRow1, ml.iRow2, ml.iStyle, ml.iSway, ml.iMat, ml.iVel]) {
           if (loc >= 0) { gl.vertexAttribDivisor(loc, 0); gl.disableVertexAttribArray(loc); }
         }
       }
