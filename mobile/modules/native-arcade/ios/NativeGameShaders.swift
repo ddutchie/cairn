@@ -43,7 +43,7 @@ extension NativeGameView {
         float z = dot(d, u[3].xyz);
         float n = u[2].w, f = u[3].w;
         return {float4(dot(d, u[1].xyz) * u[0].w + u[67].x * z, dot(d, u[2].xyz) * u[1].w + u[67].y * z, f * (z - n) / (f - n), z),
-                p, normal, float4(float3(v[9], v[10], v[11]) / 255.0, v[12]), float3(v[13], v[14], land), z,
+                p, normal, float4(nativeLinear(float3(v[9], v[10], v[11]) / 255.0), v[12]), float3(v[13], v[14], land), z,
                 nativeNowClip(p, u), nativePrevClip(p - (land > 0.5 ? float3(0.0) : nativeMotion(v[15], u)), u)};
     }
     vertex WorldOut nativeWorldVertex(uint id [[vertex_id]], const device float* vertices [[buffer(0)]],
@@ -169,7 +169,7 @@ extension NativeGameView {
         float4 style = transform[3];
         float emission = style.y < 0.0 ? v[12] : style.y;
         float tint = style.y < 0.0 && emission > 0.0 ? max(style.x, 1.15) : style.x;
-        float3 color = saturate(float3(v[9], v[10], v[11]) * (tint / 255.0));
+        float3 color = nativeLinear(saturate(float3(v[9], v[10], v[11]) * (tint / 255.0)));
         bool waterMesh = transform[5].y > 0.5 && abs(normal.z) > 0.88;
         return {clip, p, normal, float4(color, waterMesh ? -1.0 : emission), float3(style.zw, 0.0), z,
                 nativeNowClip(p, u), nativePrevClip(p - nativeMotion(transform[5].x, u), u)};
@@ -184,7 +184,7 @@ extension NativeGameView {
         float z = dot(d, u[3].xyz);
         float n = u[2].w, f = u[3].w;
         return {float4(dot(d, u[1].xyz) * u[0].w + u[67].x * z, dot(d, u[2].xyz) * u[1].w + u[67].y * z, f * (z - n) / (f - n), z),
-                p, float3(0,0,1), float4(cells[instance * 2 + 1].xyz, -1.0), float3(1.0,1.0,0.0), z,
+                p, float3(0,0,1), float4(nativeLinear(cells[instance * 2 + 1].xyz), -1.0), float3(1.0,1.0,0.0), z,
                 nativeNowClip(p, u), nativePrevClip(p, u)};
     }
     // u[80...87] = wake velocities (two per float4), u[88...90] = spot (pos + on, dir + cos, colour + range).
@@ -235,7 +235,7 @@ extension NativeGameView {
         float3 root = reed ? float3(62,82,40) : tall ? float3(58,80,38) : float3(68,92,44);
         float3 tip = reed ? float3(138,146,74) : tall ? float3(156,164,82) : float3(134,168,78);
         float tint = 0.88 + 0.24 * fract(sin(dot(origin.xy, float2(12.9898, 78.233))) * 43758.5453);
-        float3 color = mix(root, tip, blade.w) * (tint / 255.0);
+        float3 color = nativeLinear(mix(root, tip, blade.w) * (tint / 255.0));
         float3 normal = normalize(float3((p.xy - origin.xy) * 0.14, 1.0));
         float3 d = p - u[0].xyz;
         float z = dot(d, u[3].xyz);
@@ -517,7 +517,7 @@ extension NativeGameView {
     float3 nativeSkyDetail(float3 col, float3 ray, float cell, constant float4* u, thread float3& glow) {
         float3 top = u[75].xyz, hor = u[76].xyz;
         float time = u[5].w;
-        float3 sunDir = u[7].xyz, sunCol = u[8].xyz;
+        float3 sunDir = u[7].xyz, sunCol = u[115].xyz;
         float sunLuma = dot(sunCol, float3(0.299, 0.587, 0.114));
         float sd = max(dot(ray, sunDir), 0.0);
         col += skyStars(ray, top, time, cell);
@@ -525,7 +525,7 @@ extension NativeGameView {
         col += aurora;
         glow += aurora * (0.35 / 255.0);
         col += skyScatter(ray, sunDir, sunCol);
-        if (sunLuma > 0.08) glow += sunCol * (pow(sd, 48.0) * 0.45);
+        if (sunLuma > 0.08) glow += u[8].xyz * (pow(sd, 48.0) * 0.45);
         // The sun by day, the moon by night.
         float moonK = clamp((0.3 - sunLuma) / 0.2, 0.0, 1.0);
         float cosR = mix(0.99939, 0.99896, moonK);
@@ -549,7 +549,7 @@ extension NativeGameView {
         col += nativeRainbow(ray, sunDir, u[77].y) * (1.0 - 0.5 * cloud.a);
         return col;
     }
-    // The sky a reflection or GI ray sees, 0..1 sRGB. With `glow` it gets the full sky, sun and
+    // The sky a reflection or GI ray sees, linear HDR. With `glow` it gets the full sky, sun and
     // moon included; the GI and sky-light callers use the overload without them, so a ray that
     // happens to hit the sun's disc doesn't light the ground like a lamp.
     float3 rtSky(float3 d, constant float4* u, thread float3& glow) {
@@ -558,14 +558,14 @@ extension NativeGameView {
         float3 col = mix(hor, top, smoothstep(0.0, 0.6, d.z));
         // About the screen's pixel size, so stars and the moon's face read as they do overhead.
         col = nativeSkyDetail(col, d, 2.0 / max(u[0].w * u[9].z * 0.5, 1.0), u, glow);
-        return saturate(col / 255.0);
+        return nativeLinear(saturate(col / 255.0));
     }
     float3 rtSky(float3 d, constant float4* u) {
         if (u[77].z < 0.5) return u[4].xyz;
         float3 top = u[75].xyz, hor = u[76].xyz;
-        float3 col = mix(hor, top, smoothstep(0.0, 0.6, d.z)) + skyScatter(d, u[7].xyz, u[8].xyz);
-        float4 cloud = skyClouds(d, top, hor, u[7].xyz, u[8].xyz, u[5].w, u[77].x);
-        return saturate(mix(col, cloud.rgb, cloud.a) / 255.0);
+        float3 col = mix(hor, top, smoothstep(0.0, 0.6, d.z)) + skyScatter(d, u[7].xyz, u[115].xyz);
+        float4 cloud = skyClouds(d, top, hor, u[7].xyz, u[115].xyz, u[5].w, u[77].x);
+        return nativeLinear(saturate(mix(col, cloud.rgb, cloud.a) / 255.0));
     }
     inline float4 nativeLightPos(int i, constant float4* u) { return i < 8 ? u[11 + i * 2] : u[92 + (i - 8) * 2]; }
     inline float4 nativeLightCol(int i, constant float4* u) { return i < 8 ? u[12 + i * 2] : u[93 + (i - 8) * 2]; }
@@ -607,12 +607,12 @@ extension NativeGameView {
         if (m.kind >= 1) {
             float emission = m.style.y < 0.0 ? v[12] : m.style.y;
             float tint = m.style.y < 0.0 && emission > 0.0 ? max(m.style.x, 1.15) : m.style.x;
-            out.color = saturate(float3(v[9], v[10], v[11]) * (tint / 255.0));
+            out.color = nativeLinear(saturate(float3(v[9], v[10], v[11]) * (tint / 255.0)));
             out.emission = emission;
             out.sunK = m.style.z;
             out.lit = m.style.w > 0.5;
         } else {
-            out.color = float3(v[9], v[10], v[11]) / 255.0;
+            out.color = nativeLinear(float3(v[9], v[10], v[11]) / 255.0);
             out.emission = v[12];
             out.sunK = v[13];
             out.lit = v[14] > 0.5;
@@ -995,7 +995,7 @@ extension NativeGameView {
             n = normalize(float3(nativeWaterSlope(wp, time, u) + ws, 1.0));
             float fresnel = 1.0 - saturate(normalize(u[0].xyz - in.world).z);
             if (!traced) base = mix(base, u[4].xyz, 0.08 + 0.34 * fresnel * fresnel);
-            base += wave * (float3(3.0, 7.0, 7.0) / 255.0);
+            base = max(base + wave * float3(0.004, 0.009, 0.009), 0.0);
         }
         if (dot(n, u[0].xyz - in.world) < 0.0) n = -n;
         if (u[27].w > 0.5) {
@@ -1261,7 +1261,8 @@ extension NativeGameView {
                      // 12 specular occlusion on wet ground and water (white sees the sky, black can't); dry ground dark blue.
                      : passView == 12 ? (viewSpecOcc < 0.0 ? float3(0.03, 0.04, 0.12) : float3(viewSpecOcc))
                      : light * 0.5;
-            return half4(half3(nativeLinear(saturate(v))), 1.0);
+            bool isLinearView = (passView == 2 || passView == 3 || passView == 4 || passView == 6 || passView == 8);
+            return half4(half3(isLinearView ? saturate(v) : nativeLinear(saturate(v))), 1.0);
         }
         float3 graded = nativeLinear(nativeGrade(srgb, lit, fog, u, grade));
         if (ssrK > 0.0) graded = mix(graded, min(ssrColor, 4.0), ssrK);
