@@ -848,8 +848,9 @@ export class LittleFireSim implements RendererPort {
   runestoneHit: { x: number; y: number; r: number } | null = null;
   /** How many of the story's lines the player has read off the runestone; the stone glows while more are waiting. */
   storyLinesRead = 0;
-  /** The runestone card's story: scrolls itself slowly, and a drag inside `storyScrollHit` scrolls it by hand. */
+  /** The runestone card's story: scrolls itself slowly, and a drag or stick/D-pad scrolls it by hand. */
   readonly storyScroll = new ScrollView({ autoSpeed: STORY_SCROLL_SPEED, startHold: 90, resumeAfter: 180 });
+  private storyStickY = 0;
   /** Where the story's scrolling window sits on screen this frame (set by the HUD), or null. */
   storyScrollHit: { x: number; y: number; w: number; h: number } | null = null;
   shake = 0;
@@ -3090,6 +3091,14 @@ export class LittleFireSim implements RendererPort {
         if (this.wakeStick) return;
       } else this.wakeStick = false;
     }
+    if (this.storyCard) {
+      this.stick.x = 0;
+      this.stick.y = 0;
+      this.stickNav.x = this.stickNav.y = 0;
+      this.storyStickY = Math.abs(y) > 0.14 ? y : 0;
+      return;
+    }
+    this.storyStickY = 0;
     if (this.state === "title" || this.hasModalOpen) {
       this.stick.x = 0;
       this.stick.y = 0;
@@ -3183,6 +3192,11 @@ export class LittleFireSim implements RendererPort {
       return true;
     }
     if (this.storyCard) {
+      if (code === "ArrowUp" || code === "ArrowDown" || code === "KeyW" || code === "KeyS") {
+        if (isDown) this.keys.add(code);
+        else this.keys.delete(code);
+        return true;
+      }
       if (isDown && (code === "Space" || code === "Enter" || code === "Escape")) this.dismissStoryCard();
       return true;
     }
@@ -3635,6 +3649,7 @@ export class LittleFireSim implements RendererPort {
   dismissStoryCard(): boolean {
     if (!this.storyCardReady) return false;
     this.storyCard = null;
+    this.storyStickY = 0;
     if (this.cutaway?.kind === "village") this.cutaway.t = Math.ceil(this.cutaway.len * 0.8);
     this.events.push("select");
     if (this.valhallaAfterCard) {
@@ -3900,7 +3915,15 @@ export class LittleFireSim implements RendererPort {
       return;
     }
     if (this.npcUnlock || this.storyCard || this.oathChoices) {
-      if (this.storyCard) this.storyScroll.step(!this.calm);
+      if (this.storyCard) {
+        const keyDir = (this.keys.has("ArrowDown") || this.keys.has("KeyS") ? 1 : 0)
+          - (this.keys.has("ArrowUp") || this.keys.has("KeyW") ? 1 : 0);
+        const scrollInput = keyDir !== 0 ? keyDir : -this.storyStickY;
+        if (scrollInput !== 0 && this.storyScroll.scrollable) {
+          this.storyScroll.scrollBy(scrollInput * 1.8);
+        }
+        this.storyScroll.step(!this.calm);
+      }
       this.animT++;
       this.stepAmbientFx();
       return;
