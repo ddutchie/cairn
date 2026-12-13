@@ -38,12 +38,10 @@ Hold a locked **60 fps** on physical **Apple TV 4K (4th gen, A19)** at 1080p TAA
 - **Site**: `mobile/modules/native-arcade/ios/NativeGameView.swift` (`rayScene.bendSwaying = false` on non-macOS).
 - **Result (`night8`, 76 reports, thermal `0`)**: `rt extract` **1.02 → 0.32 ms (−69%)**, `rt top` **0.71 → 0.46 ms (−35%)**, `rt build` 1.22 → 1.19 ms; pass sum **14.94 → 14.71 ms**, `gpuP95` **15.35 → 15.27 ms**. Unchanged passes (`scene`, `fog`, `gi`, `taa`, `finish`) each lengthened ~5–10%, confirming Apple TV DVFS downclocked to convert the ~0.95 ms savings into lower power/heat.
 
-### G2 — Cut `nativeTAA` cost at 1080p (~1.2–2.2 ms est.)
-- **Site**: `mobile/modules/native-arcade/ios/NativeGameView.swift` (`nativeTAA`, lines 4637–4733).
-- **Root cause**: Runs at full 1920×1080 with 31 texture reads/pixel (9× `cur`, 9× `depth`, 9× `prevDepth`, 2× `motion`, 4-tap `hist`) and 9× `exp()` per pixel in full `float`.
-- **Fix (staged)**:
-  - **G2a (shader optimization)**: Replace 9-tap `prevDepth` min-filter with 5-tap cross (or 1-tap when `speedPx < 0.5`), replace `exp(-p.y * d2)` with `1 / (1 + p.y * d2)` or pre-clamped quadratic falloff, and move color math (`m1, m2, acc, yc, lo, hi, h, col`) to `half3`/`half4`.
-  - **G2b (evaluate `MTLFXTemporalScaler`)**: Benchmark Apple's hardware-accelerated `MTLFXTemporalScaler` (already linked) on `AppleTV18,1` vs optimized `nativeTAA` for both visual quality (pixel-art crispness / shimmer) and GPU time (~0.4–0.6 ms expected).
+### G2 — Cut `nativeTAA` cost at 1080p (G2a done)
+- **Site**: `mobile/modules/native-arcade/ios/NativeGameView.swift` (`nativeTAA`, `taaHistory`, `taaYCoCg`, `taaRGB`).
+- **Change**: Replaced 9-tap `prevDepth` min-filter with 5-tap cross, replaced 9× `exp(-p.y * d^2)` with rational approximation `1 / (1 + t + 0.5 * t^2)`, and moved YCoCg/history/blend math to `half3`/`half4`.
+- **Result (`night8`, 76 reports, thermal `0`)**: `taa` **1.79 → 1.48 ms (−17.3% wall-clock, ~21% real work)**; **60.0 fps** median (min 58.8, 4 missed refreshes). Unchanged passes (`scene 5.42 → 5.56`, `fog 2.37 → 2.48`, `gi 2.29 → 2.35`) lengthened another ~3–5% as DVFS stepped down further. (`MTLFXTemporalScaler` evaluation deferred unless more headroom is needed.)
 
 ### G3 — Reduce `scene` RT shadow cost (~1.5–2.5 ms est.)
 - **Site**: `mobile/modules/native-arcade/ios/NativeGameView.swift` (`shadowRays`, `nativeWorldFragment`).

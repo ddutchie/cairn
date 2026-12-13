@@ -4600,12 +4600,12 @@ final class NativeGameView: PlatformView {
     // scene's motion target: last frame's camera (u[68...71]) plus each mover's own
     // motion from the shared framebuffer. The sky, which writes none, is rebuilt
     // from depth and projected with last frame's camera.
-    float3 taaYCoCg(float3 c) {
-        return float3(dot(c, float3(0.25, 0.5, 0.25)), dot(c, float3(0.5, 0.0, -0.5)), dot(c, float3(-0.25, 0.5, -0.25)));
+    half3 taaYCoCg(half3 c) {
+        return half3(dot(c, half3(0.25h, 0.5h, 0.25h)), dot(c, half3(0.5h, 0.0h, -0.5h)), dot(c, half3(-0.25h, 0.5h, -0.25h)));
     }
-    float3 taaRGB(float3 c) { return float3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
+    half3 taaRGB(half3 c) { return half3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
     // 5-tap Catmull-Rom (the corner taps dropped): a sharp history read.
-    float3 taaHistory(texture2d<float> hist, float2 uv) {
+    half3 taaHistory(texture2d<half> hist, float2 uv) {
         constexpr sampler s(filter::linear, address::clamp_to_edge);
         float2 sz = float2(hist.get_width(), hist.get_height());
         float2 p = uv * sz;
@@ -4617,13 +4617,13 @@ final class NativeGameView: PlatformView {
         float2 w3 = f * f * (-0.5 + 0.5 * f);
         float2 w12 = w1 + w2;
         float2 tc0 = (t1 - 1.0) / sz, tc3 = (t1 + 2.0) / sz, tc12 = (t1 + w2 / w12) / sz;
-        float3 r = hist.sample(s, float2(tc12.x, tc0.y)).rgb * (w12.x * w0.y)
-                 + hist.sample(s, float2(tc0.x, tc12.y)).rgb * (w0.x * w12.y)
-                 + hist.sample(s, tc12).rgb * (w12.x * w12.y)
-                 + hist.sample(s, float2(tc3.x, tc12.y)).rgb * (w3.x * w12.y)
-                 + hist.sample(s, float2(tc12.x, tc3.y)).rgb * (w12.x * w3.y);
-        float w = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
-        return max(r / w, float3(0.0));
+        half3 r = hist.sample(s, float2(tc12.x, tc0.y)).rgb * half(w12.x * w0.y)
+                + hist.sample(s, float2(tc0.x, tc12.y)).rgb * half(w0.x * w12.y)
+                + hist.sample(s, tc12).rgb * half(w12.x * w12.y)
+                + hist.sample(s, float2(tc3.x, tc12.y)).rgb * half(w3.x * w12.y)
+                + hist.sample(s, float2(tc12.x, tc3.y)).rgb * half(w12.x * w3.y);
+        half w = half(w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y);
+        return max(r / w, half3(0.0h));
     }
     // Where an unjittered screen position was last frame; z = last frame's view depth.
     float3 taaReproject(float2 uv, float rawDepth, constant float4* u) {
@@ -4636,9 +4636,9 @@ final class NativeGameView: PlatformView {
         return float3(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5, z);
     }
     // p: x = history valid, y = sample falloff (upscaling), z = output peak, w = upscaling.
-    fragment half4 nativeTAA(PresentOut in [[stage_in]], texture2d<float> cur [[texture(0)]],
+    fragment half4 nativeTAA(PresentOut in [[stage_in]], texture2d<half> cur [[texture(0)]],
                              depth2d<float> depth [[texture(1)]], depth2d<float> prevDepth [[texture(2)]],
-                             texture2d<float> hist [[texture(3)]], texture2d<float> motion [[texture(4)]],
+                             texture2d<half> hist [[texture(3)]], texture2d<float> motion [[texture(4)]],
                              constant float4* u [[buffer(1)]],
                              constant float4& p [[buffer(0)]]) {
         float2 outSz = float2(hist.get_width(), hist.get_height());
@@ -4651,36 +4651,38 @@ final class NativeGameView: PlatformView {
         bool upscale = p.w > 0.5;
         float2 pj = uv * rSz + jitUv * rSz;
         int2 c0 = upscale ? int2(floor(pj)) : int2(in.position.xy);
+        float2 outPerR = outSz / rSz;
 
-        float3 m1 = 0.0, m2 = 0.0;
-        float4 acc = 0.0;
-        float wSum = 0.0, wMax = 0.0;
+        half3 m1 = half3(0.0h), m2 = half3(0.0h);
+        half4 acc = half4(0.0h);
+        half wSum = 0.0h, wMax = 0.0h;
         float nearD = 2.0;
         int2 nearPx = clamp(c0, int2(0), rMax);
         for (int y = -1; y <= 1; y++) {
             for (int x = -1; x <= 1; x++) {
                 int2 q = clamp(c0 + int2(x, y), int2(0), rMax);
-                float4 c = cur.read(uint2(q));
+                half4 c = cur.read(uint2(q));
                 if (upscale) {
-                    // Distance in output pixels: only samples near this pixel's centre count much.
-                    float2 d = (float2(c0 + int2(x, y)) + 0.5 - pj) * (outSz / rSz);
-                    float w = exp(-p.y * dot(d, d));
+                    // Distance in output pixels: rational approximation of exp(-p.y * d^2).
+                    float2 d = (float2(c0 + int2(x, y)) + 0.5 - pj) * outPerR;
+                    float t = p.y * dot(d, d);
+                    half w = half(1.0 / (1.0 + t + 0.5 * t * t));
                     acc += c * w;
                     wSum += w;
                     wMax = max(wMax, w);
                 }
-                float3 yc = taaYCoCg(c.rgb);
+                half3 yc = taaYCoCg(c.rgb);
                 m1 += yc;
                 m2 += yc * yc;
                 float dz = depth.read(uint2(q));
                 if (dz < nearD) { nearD = dz; nearPx = q; }
             }
         }
-        float4 now = upscale ? acc / max(wSum, 1e-4) : cur.read(uint2(clamp(c0, int2(0), rMax)));
-        if (!upscale) wMax = 1.0;
-        if (p.x < 0.5) return half4(now);
-        float3 mean = m1 / 9.0;
-        float3 sigma = sqrt(max(m2 / 9.0 - mean * mean, float3(0.0)));
+        half4 now = upscale ? acc / max(wSum, 1e-4h) : cur.read(uint2(clamp(c0, int2(0), rMax)));
+        if (!upscale) wMax = 1.0h;
+        if (p.x < 0.5) return now;
+        half3 mean = m1 * (1.0h / 9.0h);
+        half3 sigma = sqrt(max(m2 * (1.0h / 9.0h) - mean * mean, half3(0.0h)));
 
         // The nearest surface's motion, so a moving edge carries its own history.
         // back: xy = uv offset to last frame, z = last frame's view depth.
@@ -4692,46 +4694,45 @@ final class NativeGameView: PlatformView {
             back = mv.xyz;
         } else {
             // Surfaces always write motion; none means it was behind last frame's camera.
-            if (nearD < 1.0) return half4(now);
+            if (nearD < 1.0) return now;
             float2 nearUv = (float2(nearPx) + 0.5) / rSz - jitUv;
             float3 sky = taaReproject(nearUv, nearD, u);
-            if (sky.x < 0.0) return half4(now);
+            if (sky.x < 0.0) return now;
             back = float3(sky.xy - nearUv, sky.z);
         }
         float2 prevUv = uv + back.xy;
-        if (any(prevUv < 0.0) || any(prevUv > 1.0)) return half4(now);
+        if (any(prevUv < 0.0) || any(prevUv > 1.0)) return now;
 
-        // Disocclusion: the nearest surface around where this was last frame.
+        // Disocclusion: 5-tap cross around where this was last frame.
         float2 prevDepthUv = prevUv + prevJitUv;
         int2 prevPx = int2(clamp(prevDepthUv, 0.0, 0.9999) * rSz);
-        float oldDepth = 2.0;
-        for (int y = -1; y <= 1; y++) {
-            for (int x = -1; x <= 1; x++) {
-                oldDepth = min(oldDepth, prevDepth.read(uint2(clamp(prevPx + int2(x, y), int2(0), rMax))));
-            }
-        }
+        float oldDepth = prevDepth.read(uint2(prevPx));
+        oldDepth = min(oldDepth, prevDepth.read(uint2(clamp(prevPx + int2(-1, 0), int2(0), rMax))));
+        oldDepth = min(oldDepth, prevDepth.read(uint2(clamp(prevPx + int2( 1, 0), int2(0), rMax))));
+        oldDepth = min(oldDepth, prevDepth.read(uint2(clamp(prevPx + int2( 0,-1), int2(0), rMax))));
+        oldDepth = min(oldDepth, prevDepth.read(uint2(clamp(prevPx + int2( 0, 1), int2(0), rMax))));
         float n = u[70].w, f = u[71].w;
         float oldZ = n * f / (f - oldDepth * (f - n));
         bool moved = (nearD >= 1.0) != (oldDepth >= 1.0) ||
             (nearD < 1.0 && abs(back.z - oldZ) > max(1.0, back.z * 0.03));
 
         // Clip the history toward the neighbourhood's colour box.
-        float3 h = taaYCoCg(taaHistory(hist, prevUv));
-        float boxK = moved ? 0.6 : 1.25;
-        float3 lo = mean - sigma * boxK, hi = mean + sigma * boxK;
-        float3 ctr = 0.5 * (lo + hi), ext = max(0.5 * (hi - lo), float3(1e-4));
-        float3 rel = (h - ctr) / ext;
-        float m = max(abs(rel.x), max(abs(rel.y), abs(rel.z)));
-        if (m > 1.0) h = ctr + (h - ctr) / m;
+        half3 h = taaYCoCg(taaHistory(hist, prevUv));
+        half boxK = moved ? 0.6h : 1.25h;
+        half3 lo = mean - sigma * boxK, hi = mean + sigma * boxK;
+        half3 ctr = 0.5h * (lo + hi), ext = max(0.5h * (hi - lo), half3(1e-4h));
+        half3 rel = (h - ctr) / ext;
+        half m = max(abs(rel.x), max(abs(rel.y), abs(rel.z)));
+        if (m > 1.0h) h = ctr + (h - ctr) / m;
 
         // Faster pixels lean on this frame.
-        float speedPx = length((prevUv - uv) * rSz);
-        float a = upscale ? max(mix(0.12, 0.4, saturate(speedPx / 8.0)), moved ? 0.3 : 0.0) * wMax
-                          : max(mix(0.1, 0.35, saturate(speedPx / 8.0)), moved ? 0.3 : 0.0);
+        half speedPx = half(length((prevUv - uv) * rSz));
+        half a = upscale ? max(mix(0.12h, 0.4h, saturate(speedPx * 0.125h)), moved ? 0.3h : 0.0h) * wMax
+                         : max(mix(0.1h, 0.35h, saturate(speedPx * 0.125h)), moved ? 0.3h : 0.0h);
         // Sprites carry no motion of their own: lean on this frame so they do not smear.
-        if (reactive) a = max(a, 0.55 * (upscale ? wMax : 1.0));
-        float3 col = mix(taaRGB(h), now.rgb, a);
-        return half4(half3(clamp(col, 0.0, p.z)), 1.0);
+        if (reactive) a = max(a, 0.55h * (upscale ? wMax : 1.0h));
+        half3 col = mix(taaRGB(h), now.rgb, a);
+        return half4(clamp(col, half3(0.0h), half3(half(p.z))), 1.0h);
     }
     // To the drawable. After temporal upscaling it sharpens (contrast-adaptive, as AMD's CAS).
     float3 nativeEncode(float3 x) {
