@@ -2064,12 +2064,14 @@ extension NativeGameView {
     // read by next frame's world shader: rgb = indirect light (plus half the sky light when there
     // is a sky, as the traced GI), a = ambient visibility.
     // params: xy = GI grid size, z = bounce gain, w = frame (blue-noise rotation).
-    // Convert linear scene/bloom radiance to sRGB bounce matching rtBounce's 1.6× chroma and HDR emissive punch.
+    // Exact linear→sRGB inverse of nativeLinear, with hue-preserving scalar peak boost for HDR emissives.
     float3 ssgiColor(float3 lin, float cap) {
-        float3 c = sqrt(max(lin, 0.0));
-        c += max(c - 0.85, 0.0) * 2.2;
+        float3 x = max(lin, 0.0);
+        float3 c = select(x * 12.92, 1.055 * pow(x, float3(1.0 / 2.4)) - 0.055, x > 0.0031308);
+        float peak = max(c.r, max(c.g, c.b));
+        if (peak > 0.85) c *= 1.0 + (peak - 0.85) * 1.8;
         float l = dot(c, float3(0.299, 0.587, 0.114));
-        return min(max(l + (c - l) * 1.6, 0.0), float3(cap));
+        return min(max(l + (c - l) * 1.35, 0.0), float3(cap));
     }
 
     // World-space 3D radiance volume (64×64×24) for the non-RT path: ports WebGL's radiance-vol.ts
