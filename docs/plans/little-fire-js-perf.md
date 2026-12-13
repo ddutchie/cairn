@@ -322,3 +322,15 @@ the presentation tail still misses the 120 Hz budget.
 - **Native 1080p `cave` (`--extra="--crisp 3"`, 60s)**:
   - First cave report slowest JS frame: **24.47 → 13.26 ms (−46%, now under the 16.67 ms 60 fps budget)** — `sim` **10.63 → 7.26 ms**, `actors` **9.02 → 1.05 ms (−88%)**, `terrain` **1.60 ms**, presentation gap p95/p99/max **16.67 / 25.00 / 58.33 ms** (vs 16.67 / 66.67 ms max before). Steady cave median: **112.0 fps**, JS p95 **3.74 ms**, GPU p95 **6.29 ms**.
 - **Remaining**: physical A19 device playthrough (night wave + camp + cave enter/exit) and Metal visual inspection.
+
+### Physical Apple TV 4K (4th gen, `AppleTV18,1` / A19, jitless tvOS, 2026-12-12)
+
+Deployed Release `ALittleFireTV.app` (`072c6c52`, 1080p TAAU `1.5× → 3×`, quality `high`, ray tracing on, 60 Hz panel, thermal state `0` throughout) and captured 60s `--perf-log --gpu-timers` runs via `devicectl`:
+
+- **`night8` (104 night-phase reports)**:
+  - **59.9 fps** median (min 57.9), **JS p95 9.34 ms** median (max 14.78 ms, slowest JS 19.94 ms), **GPU p95 15.18 ms** median (max 15.71 ms).
+  - **10 missed refreshes total** across the entire night phase (max gap 33.36 ms = 1 dropped refresh).
+  - Span means: **rocks 0.47 ms**, **actors 1.18 ms**, **effects 0.92 ms**.
+- **`cave` (walk + 98 cave reports)**:
+  - Steady cavern: **59.5 fps** median, **JS p95 9.39 ms** median (max 15.89 ms), **GPU p95 14.09 ms** median (max 16.24 ms), 46 missed refreshes total (max gap 50.05 ms).
+  - First cave entry frame: **32.45 ms** JS (`sim 21.37 · terrain 2.32 · props 1.20 · actors 1.45 · unmeasured 5.17`), 5 refreshes missed (50.05 ms max gap). Approach prep kept `terrain` (2.32 ms) and `actors` (1.45 ms) tiny on real jitless hardware; `sim` (21.37 ms) is the main remaining entry spike.
