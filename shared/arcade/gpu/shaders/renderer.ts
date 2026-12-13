@@ -155,7 +155,7 @@ export function makePortRenderer(
   let meshInstBuf: GLBuffer | null = null;
   let meshInstCap = 0;
   let meshInstStaging = new Float32Array(0);
-  let residentRanges: Array<{ buf: GLBuffer; triCount: number; count: number; byteOffset: number }> = [];
+  const residentRanges: Array<{ buf: GLBuffer; triCount: number; count: number; byteOffset: number }> = [];
   let residentRig: RigUniforms | null = null;
   let blurProg: GLProgram | null = null;
   let depthReduceProg: GLProgram | null = null;
