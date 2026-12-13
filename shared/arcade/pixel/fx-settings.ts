@@ -13,10 +13,22 @@ export type CrispLevel = 0 | 2 | 3 | 4;
 export type Res3d = "game" | "double" | "full";
 export const RES3D_LEVELS: readonly Res3d[] = ["game", "double", "full"];
 
-/** Scene pixels per game pixel: half of Crisp when temporally upscaling (it needs TAA), else Crisp (Off is 1). */
-export function renderScale(fx: Pick<ArcadeFx, "crisp" | "upscale" | "taa">): number {
+/**
+ * The most temporal upscaling stretches each side. At 2x the scene drew one
+ * sample per game pixel and thin edges lost their anti-aliasing; 1.5x is
+ * where it still rebuilds them (FSR 2's "Quality" ratio).
+ */
+export const MAX_UPSCALE = 1.5;
+
+/**
+ * Scene pixels per game pixel: with temporal upscaling (it needs TAA), the
+ * output size over `MAX_UPSCALE`, else Crisp (Off is 1). `output` is what TAA
+ * rebuilds, in pixels per game pixel; it defaults to Crisp.
+ */
+export function renderScale(fx: Pick<ArcadeFx, "crisp" | "upscale" | "taa">, output?: number): number {
   const k = fx.crisp || 1;
-  return fx.upscale && fx.taa && k >= 2 ? k / 2 : k;
+  if (!(fx.upscale && fx.taa && k >= 2)) return k;
+  return (output ?? k) / MAX_UPSCALE;
 }
 
 /** Canvas pixels per game pixel for the 3D: never more than Crisp renders. */
@@ -39,8 +51,8 @@ export interface ArcadeFx {
    */
   res3d: Res3d;
   /**
-   * Temporal upscaling: with Crisp and TAA on, the scene renders at half the
-   * Crisp size per side and TAA rebuilds the Crisp detail over frames.
+   * Temporal upscaling: with Crisp and TAA on, the scene renders
+   * `MAX_UPSCALE` (1.5x) smaller per side and TAA rebuilds the Crisp detail over frames.
    */
   upscale: boolean;
   /** GPU post-processing quality preset (low = direct+shadows+bloom, balanced = +GTAO+SSR, high = +SSGI+volumetric+dense grass). */

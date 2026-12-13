@@ -70,7 +70,7 @@ import { COMP_FS } from "./comp";
 import { BILLBOARD_FS, BILLBOARD_VS } from "./billboard";
 import { grassTemplate, GRASS_FS, GRASS_VS } from "./grass";
 import { MOTION_CLEAR } from "./motion";
-import { TAA_FINISH_FS, TAA_FS, TAAU_FS, taaJitter } from "./taa";
+import { TAA_FINISH_FS, TAA_FS, TAAU_FS, taaJitter, taaPhases } from "./taa";
 
 const SCORCH_UNIFORMS = Array.from({ length: 12 }, (_, i) => `uScorches[${i}]`);
 
@@ -2842,9 +2842,9 @@ export function makePortRenderer(
       // Save the offset of the frame whose depth will be read next.
       prevTaaJit[0] = taaJit[0];
       prevTaaJit[1] = taaJit[1];
-      // Next frame's scene offset (Halton 2,3 over 8 frames), or none.
+      // Next frame's scene offset (Halton 2,3 over 8 frames, more when upscaling), or none.
       if (taaOn) {
-        const [jx, jy] = taaJitter(taaPhase++);
+        const [jx, jy] = taaJitter(taaPhase++, taaPhases(upscaling ? outW() / Math.max(1, size.w) : 1));
         taaJit[0] = (2 * jx) / Math.max(1, size.w);
         taaJit[1] = (2 * jy) / Math.max(1, size.h);
       } else {

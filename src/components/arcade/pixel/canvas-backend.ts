@@ -551,7 +551,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     // Temporal upscaling draws the scene smaller and lets TAA rebuild the
     // Crisp size; debug views show the raw passes, so they skip it. On a
     // canvas fitted to whole screen pixels, TAA rebuilds no more than the
-    // screen shows (Crisp 3 on a Steam Deck: 960x600 rebuilt to 1280x800),
+    // screen shows (Crisp 3 on a Steam Deck: 853x533 rebuilt to 1280x800),
     // since anything past that would only be averaged away again.
     const upscaling = debugIdx === 0 && fx.upscale && fx.taa && resK >= 2;
     const screen = this.screenK();
@@ -564,7 +564,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       lastGpuPath = "cpu";
       return false;
     }
-    const renK = debugIdx === 0 && ren.setOutputSize ? Math.min(renderScale(fx), outRes) : outRes;
+    const renK = debugIdx === 0 && ren.setOutputSize ? Math.min(renderScale(fx, outRes), outRes) : outRes;
     ren.setSize(Math.round(fb.w * renK), Math.round(fb.h * renK));
     ren.setOutputSize?.(glW, glH);
     lastHdr = ren.hdrTargets?.() ?? null;

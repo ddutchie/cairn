@@ -75,9 +75,13 @@ describe("res3d", () => {
 });
 
 describe("renderScale", () => {
-  it("halves Crisp when upscaling with TAA, and only then", () => {
-    expect(renderScale({ crisp: 4, upscale: true, taa: true })).toBe(2);
-    expect(renderScale({ crisp: 2, upscale: true, taa: true })).toBe(1);
+  it("renders 1.5x smaller per side when upscaling with TAA, and only then", () => {
+    expect(renderScale({ crisp: 4, upscale: true, taa: true })).toBeCloseTo(4 / 1.5);
+    expect(renderScale({ crisp: 3, upscale: true, taa: true })).toBe(2);
+    expect(renderScale({ crisp: 2, upscale: true, taa: true })).toBeCloseTo(2 / 1.5);
+    // Rebuilding to a screen smaller than Crisp (Crisp 3 on a Steam Deck at 2x).
+    expect(renderScale({ crisp: 3, upscale: true, taa: true }, 2)).toBeCloseTo(2 / 1.5);
+    expect(renderScale({ crisp: 3, upscale: false, taa: true }, 2)).toBe(3);
     expect(renderScale({ crisp: 4, upscale: true, taa: false })).toBe(4);
     expect(renderScale({ crisp: 0, upscale: true, taa: true })).toBe(1);
     expect(renderScale({ crisp: 4, upscale: false, taa: true })).toBe(4);
