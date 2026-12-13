@@ -221,7 +221,14 @@ final class NativeGameView: PlatformView {
     /// Screen-space GI where there is no traced GI (no ray tracing, or Low on a device that has it).
     /// `--no-ssgi` turns it off (the screen-space AO pass comes back).
     private var ssgiPipeline: MTLRenderPipelineState?
+    /// World-space 3D radiance volume (64×64×24) for non-RT off-screen GI bounce (ports WebGL's radiance-vol.ts).
+    private var radVolPipeline: MTLComputePipelineState?
+    private var radVolTextures: [MTLTexture] = []
+    private var radVolIdx = 0
+    private var radVolOrigin = SIMD3<Float>.zero
+    private var radVolValid = false
     private static let allowSSGI = !ProcessInfo.processInfo.arguments.contains("--no-ssgi")
+    private static let allowRadVol = !ProcessInfo.processInfo.arguments.contains("--no-radvol")
     private static let allowSSR = !ProcessInfo.processInfo.arguments.contains("--no-ssr")
     /// The filter's frame counts for screen-space GI: one texture held at 8 (no accumulation).
     private var ssgiCountReady = false
@@ -809,6 +816,9 @@ final class NativeGameView: PlatformView {
         probeDebugPipeline = probeDebug
         giFilterPipeline = giFilter ?? (try? pipeline("nativeFullscreenVertex", "nativeGIFilter"))
         ssgiPipeline = try? pipeline("nativeFullscreenVertex", "nativeSSGI")
+        if let radFn = lib.makeFunction(name: "nativeRadVolUpdate") {
+            radVolPipeline = try? device.makeComputePipelineState(function: radFn)
+        }
         if !ProcessInfo.processInfo.arguments.contains("--sync-terrain"),
            let source = game.objectForKeyedSubscript("terrainWorkerSource")?.toString() {
             let worker = NativeTerrainWorker(source: source)
@@ -975,6 +985,7 @@ final class NativeGameView: PlatformView {
             giTemp = target(.rgba16Float, targetUse, gw, gh)
             giFinal = target(.rgba16Float, targetUse, gw, gh)
             giValid = false
+            radVolValid = false
             rtShadowValid = false
             shadowMapsValid = false
             ssgiScene = nil
@@ -993,11 +1004,13 @@ final class NativeGameView: PlatformView {
             ssgiScene = device.makeTexture(descriptor: sceneMips)
             ssgiCountReady = false
             giValid = false
+            radVolValid = false
             rtShadowValid = false
             shadowMapsValid = false
         } else {
             giHistory = []; giCount = []; giTemp = nil; giFinal = nil; ssgiScene = nil
             giValid = false
+            radVolValid = false
             rtShadowValid = false
             shadowMapsValid = false
         }
@@ -1284,6 +1297,7 @@ final class NativeGameView: PlatformView {
             historyValid = false
             fgHistory = false
             giValid = false
+            radVolValid = false
             rtShadowValid = false
             shadowMapsValid = false
             fogValid = false
@@ -2287,11 +2301,29 @@ final class NativeGameView: PlatformView {
         }
     }
 
+    private func ensureRadVol() -> Bool {
+        if radVolTextures.count == 2 { return true }
+        let d = MTLTextureDescriptor()
+        d.textureType = .type3D
+        d.pixelFormat = .rgba16Float
+        d.width = 64
+        d.height = 64
+        d.depth = 24
+        d.usage = [.shaderRead, .shaderWrite]
+        d.storageMode = .private
+        guard let a = device.makeTexture(descriptor: d), let b = device.makeTexture(descriptor: d) else { return false }
+        radVolTextures = [a, b]
+        radVolIdx = 0
+        radVolValid = false
+        return true
+    }
+
     /// Screen-space GI (nativeSSGI) into giTemp, then one edge-aware filter pass into giFinal.
     private func encodeSSGI(_ command: MTLCommandBuffer, scene: MTLTexture, depth: MTLTexture, prevDepth: MTLTexture,
                             uniforms: MTLBuffer) {
         guard let ssgiPipeline, let giFilterPipeline, let giTemp, let giFinal, let counts = giCount.first,
               let sceneMips = ssgiScene, sceneMips.width == scene.width, sceneMips.height == scene.height,
+              ensureRadVol(),
               let blit = command.makeBlitCommandEncoder() else { return }
         // A debug view draws itself into the scene target: keep gathering from the last lit frame,
         // or the GI view would show the bounce of its own grey picture.
@@ -2300,6 +2332,40 @@ final class NativeGameView: PlatformView {
             blit.generateMipmaps(for: sceneMips)
         }
         blit.endEncoding()
+        // Update the rolling 64×64×24 world-space radiance volume (single compute pass) for off-screen GI bounce.
+        if passView == 0, Self.allowRadVol, passOn("radvol"), let radVolPipeline,
+           let compute = command.makeComputeCommandEncoder() {
+            let u = uniforms.contents().assumingMemoryBound(to: Float.self)
+            let eye = SIMD3<Float>(u[0], u[1], u[2])
+            let fwd = SIMD3<Float>(u[12], u[13], u[14])
+            let focusDist: Float = fwd.z < -0.05 ? max(100, min(240, eye.z / max(0.25, -fwd.z))) : 140
+            let focus = eye + fwd * focusDist
+            let newOrigin = SIMD3<Float>(
+                ((focus.x - 160) / 5).rounded() * 5,
+                ((focus.y - 160) / 5).rounded() * 5,
+                ((focus.z - 96 * 0.28) / 4).rounded() * 4
+            )
+            let readIdx = radVolIdx
+            let writeIdx = 1 - radVolIdx
+            var radParams: [SIMD4<Float>] = [
+                SIMD4<Float>(newOrigin.x, newOrigin.y, newOrigin.z, radVolValid ? 1 : 0),
+                SIMD4<Float>(radVolOrigin.x, radVolOrigin.y, radVolOrigin.z, 0)
+            ]
+            compute.setComputePipelineState(radVolPipeline)
+            compute.setTexture(radVolTextures[readIdx], index: 0)
+            compute.setTexture(radVolTextures[writeIdx], index: 1)
+            compute.setTexture(sceneMips, index: 2)
+            compute.setTexture(depth, index: 3)
+            compute.setTexture(pointDepth, index: 4)
+            compute.setBytes(&radParams, length: MemoryLayout<SIMD4<Float>>.stride * 2, index: 0)
+            compute.setBuffer(uniforms, offset: 0, index: 1)
+            compute.dispatchThreadgroups(MTLSize(width: 8, height: 8, depth: 6),
+                                         threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 4))
+            compute.endEncoding()
+            radVolOrigin = newOrigin
+            radVolIdx = writeIdx
+            radVolValid = true
+        }
         if !ssgiCountReady {
             let clear = MTLRenderPassDescriptor()
             clear.colorAttachments[0].texture = counts
@@ -2333,8 +2399,12 @@ final class NativeGameView: PlatformView {
             e.setFragmentTexture(giFinal, index: 2)
             e.setFragmentTexture(prevDepth, index: 3)
             e.setFragmentTexture(blueNoise ?? puddleTexture, index: 7)
+            e.setFragmentTexture(radVolTextures[radVolIdx], index: 8)
             var valid: Float = giValid ? 1 : 0
             e.setFragmentBytes(&valid, length: 4, index: 2)
+            var radOrg = SIMD4<Float>(radVolOrigin.x, radVolOrigin.y, radVolOrigin.z,
+                                      (Self.allowRadVol && passOn("radvol") && radVolValid) ? 1 : 0)
+            e.setFragmentBytes(&radOrg, length: MemoryLayout<SIMD4<Float>>.size, index: 3)
         }
         pass(giFinal, giFilterPipeline) { e in
             e.setFragmentTexture(giTemp, index: 0)

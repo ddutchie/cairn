@@ -1608,7 +1608,7 @@ extension NativeGameView {
             float3 light = ambient * (0.20 + 0.32 * thick);
             float sunVis = 1.0;
             #if NATIVE_RT
-            if (u[79].w > 0.5) {
+            if (u[79].w > 0.5 || fogRT) {
                 if (trace) tracedSun = (u[27].x > 0.5 && rtOccluded(p, u[7].xyz, 300.0, rtScene)) ? 0.0 : 1.0;
                 sunVis = tracedSun;
             } else
@@ -1703,7 +1703,7 @@ extension NativeGameView {
         // Thin blades and silhouettes can miss all four half-resolution taps.
         // Integrate to the actual surface depth when the taps disagree.
         if (weights >= 0.12) return half4(sum / weights);
-        float4 local = nativeMarchFog(uv, rawDepth, sun, point, u, 0.5, false RT_ARGS);
+        float4 local = nativeMarchFog(uv, rawDepth, sun, point, u, 0.5, u[78].x > 0.5 RT_ARGS);
         float confidence = smoothstep(0.015, 0.12, weights);
         return half4(mix(local, sum / max(weights, 0.015), confidence));
     }
@@ -2064,6 +2064,116 @@ extension NativeGameView {
     // read by next frame's world shader: rgb = indirect light (plus half the sky light when there
     // is a sky, as the traced GI), a = ambient visibility.
     // params: xy = GI grid size, z = bounce gain, w = frame (blue-noise rotation).
+    // World-space 3D radiance volume (64×64×24) for the non-RT path: ports WebGL's radiance-vol.ts
+    // as a single Metal compute dispatch, giving SSGI true off-screen wrap-around fire/torch bounce.
+    constant float3 RAD_VOXEL_STEP = float3(5.0, 5.0, 4.0);
+    constant float3 RAD_INV_EXTENT = float3(1.0 / 320.0, 1.0 / 320.0, 1.0 / 96.0);
+    kernel void nativeRadVolUpdate(texture3d<half, access::sample> prevVol [[texture(0)]],
+                                   texture3d<half, access::write> nextVol [[texture(1)]],
+                                   texture2d<float> scene [[texture(2)]],
+                                   depth2d<float> depth [[texture(3)]],
+                                   depth2d<float> pointDepth [[texture(4)]],
+                                   constant float4* radParams [[buffer(0)]],
+                                   constant float4* u [[buffer(1)]],
+                                   uint3 gid [[thread_position_in_grid]]) {
+        if (gid.x >= 64 || gid.y >= 64 || gid.z >= 24) return;
+        constexpr sampler linear3d(filter::linear, address::clamp_to_edge);
+        constexpr sampler linear2d(filter::linear, mip_filter::linear, address::clamp_to_edge);
+        constexpr sampler nearest2d(filter::nearest, address::clamp_to_edge);
+        float3 origin = radParams[0].xyz;
+        float hasPrev = radParams[0].w;
+        float3 prevOrigin = radParams[1].xyz;
+        float3 wp = origin + (float3(gid) + 0.5) * RAD_VOXEL_STEP;
+
+        // 1. Reproject previous frame's radiance at this world position (clean decay so moving lights don't streak).
+        float4 prev = float4(0.0);
+        if (hasPrev > 0.5) {
+            float3 pUvw = (wp - prevOrigin) * RAD_INV_EXTENT;
+            if (all(pUvw > 0.005) && all(pUvw < 0.995)) {
+                prev = float4(prevVol.sample(linear3d, pUvw)) * float4(0.88, 0.88, 0.88, 0.92);
+            }
+        }
+
+        // 2. Project into current camera: inject visible lit surfaces or carve empty air.
+        float3 dCam = wp - u[0].xyz;
+        float z = dot(dCam, u[3].xyz);
+        float3 injRad = float3(0.0);
+        float injOcc = 0.0;
+        bool hitSurface = false;
+        bool inAir = false;
+        if (z > u[2].w && z < u[3].w * 0.95) {
+            float2 ndc = float2(dot(dCam, u[1].xyz) * u[0].w, dot(dCam, u[2].xyz) * u[1].w) / z;
+            float2 uv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+            if (all(uv > 0.005) && all(uv < 0.995)) {
+                float raw = depth.sample(nearest2d, uv);
+                if (raw < 1.0) {
+                    float surfZ = nativeViewDepth(raw, u);
+                    if (surfZ < u[3].w * 0.95) {
+                        float dz = z - surfZ;
+                        if (abs(dz) < 6.5) {
+                            hitSurface = true;
+                            float3 sCol = scene.sample(linear2d, uv, level(1.5)).rgb;
+                            injRad = all(isfinite(sCol)) ? min(sCol, float3(1.2)) : float3(0.0);
+                            injOcc = 1.0;
+                        } else if (dz < -7.5) {
+                            inAir = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Inject nearby point lights (campfires, torches, spells) even when off-screen or behind hills.
+        float3 lightCore = float3(0.0);
+        float lightOcc = 0.0;
+        int ptCount = min(8, int(u[10].w));
+        for (int i = 0; i < ptCount; i++) {
+            float4 pos = u[11 + i * 2];
+            float3 dv = wp - pos.xyz;
+            float d2 = dot(dv, dv);
+            if (d2 >= pos.w * pos.w) continue;
+            float d = sqrt(d2);
+            float range = 1.0 - d / max(pos.w, 1.0);
+            float4 rgb = u[12 + i * 2];
+            float atten = rgb.w * range * sqrt(max(range, 0.0));
+            if (atten <= 0.01) continue;
+            float vis = 1.0;
+            if (i + 1 == int(u[27].z)) {
+                vis = fogPointVisibility(dv, d, pos.w, pointDepth);
+            }
+            float core = 1.0 - smoothstep(2.0, 11.0, d);
+            lightCore += nativeLinear(rgb.xyz) * (atten * vis * (0.12 + 0.65 * core));
+            lightOcc = max(lightOcc, core * 0.75);
+        }
+        lightCore = min(lightCore, float3(1.2));
+
+        float4 outV = prev;
+        if (hitSurface) {
+            float4 target = float4(min(injRad + lightCore * 0.15, float3(1.3)), max(injOcc, lightOcc));
+            outV = mix(prev, target, hasPrev > 0.5 ? 0.35 : 1.0);
+        } else if (lightOcc > 0.05) {
+            float4 target = float4(lightCore, lightOcc);
+            outV = mix(prev, target, hasPrev > 0.5 ? 0.40 : 1.0);
+        } else if (inAir) {
+            outV = float4(prev.rgb * 0.65, prev.a * 0.65);
+        } else if (length(lightCore) > 0.02) {
+            outV.rgb = max(outV.rgb, lightCore * 0.25);
+            outV.a = max(outV.a, min(0.35, length(lightCore) * 0.20));
+        }
+        if (!all(isfinite(outV))) outV = float4(0.0);
+        nextVol.write(half4(half3(clamp(outV.rgb, 0.0, 1.5)), half(clamp(outV.a, 0.0, 1.0))), gid);
+    }
+
+    float4 sampleRadVol(texture3d<half> radVol, float3 wp, float3 origin) {
+        constexpr sampler linear3d(filter::linear, address::clamp_to_edge);
+        float3 uvw = (wp - origin) * RAD_INV_EXTENT;
+        if (any(uvw < 0.01) || any(uvw > 0.99)) return float4(0.0);
+        float3 edge = smoothstep(float3(0.01), float3(0.09), uvw) * smoothstep(float3(0.01), float3(0.09), 1.0 - uvw);
+        float mask = edge.x * edge.y * edge.z;
+        float4 v = float4(radVol.sample(linear3d, uvw));
+        return float4(v.rgb * mask, v.a * mask);
+    }
+
     // Emitter glow gain. Bloom feeds GI, GI lights the scene, the scene feeds bloom: the loop has to
     // lose energy, so the glow is clamped and kept weak.
     #define SSGI_GLOW 0.8
@@ -2071,8 +2181,10 @@ extension NativeGameView {
                               texture2d<float> scene [[texture(1)]], texture2d<float> hist [[texture(2)]],
                               depth2d<float> prevDepth [[texture(3)]], texture2d<float> bloom [[texture(4)]],
                               texture2d<float> blueNoise [[texture(7)]],
+                              texture3d<half> radVol [[texture(8)]],
                               constant float4* u [[buffer(1)]], constant float4& params [[buffer(0)]],
-                              constant float& histValid [[buffer(2)]]) {
+                              constant float& histValid [[buffer(2)]],
+                              constant float4& radOrigin [[buffer(3)]]) {
         // A port of WebGL's AOGI_FS (aogi.ts) in its GI-lit mode: GTAO visibility and bent normal,
         // horizon-visibility bounce over five distance bands per side, three slices a frame.
         // The scene it reads is already lit by last frame's GI, so light keeps bouncing.
@@ -2188,6 +2300,22 @@ extension NativeGameView {
         float rawAo = saturate(visSum / max(wSum, 1e-4));
         float aoF = mix(1.0, pow(rawAo, 1.35), 0.78);
         float3 bounce = giAcc * (1.6 / max(wSum, 1e-4)) + glowAcc * (SSGI_GLOW / max(glowW, 1.0));
+        if (radOrigin.w > 0.5) {
+            // World-space radiance volume bounce: sample 4 rotated hemisphere directions biased
+            // slightly above the tangent plane so warm campfire/torch light wraps around trees,
+            // rocks and cave walls even when off-screen or occluded.
+            float3 tA = normalize(abs(N.z) < 0.9 ? cross(N, float3(0.0, 0.0, 1.0)) : cross(N, float3(1.0, 0.0, 0.0)));
+            float3 tB = cross(N, tA);
+            float3 worldBounce = float3(0.0);
+            for (int j = 0; j < 4; j++) {
+                float a = ang0 * 2.0 + float(j) * (M_PI_F * 0.5);
+                float3 dir = normalize(tA * cos(a) + tB * sin(a) + N * 0.42);
+                float4 s1 = sampleRadVol(radVol, P + N * 3.0 + dir * 16.0, radOrigin.xyz);
+                float4 s2 = sampleRadVol(radVol, P + N * 3.0 + dir * 34.0, radOrigin.xyz);
+                worldBounce += s1.rgb * (0.35 + 0.65 * s1.a) * 0.65 + s2.rgb * (0.35 + 0.65 * s2.a) * 0.45;
+            }
+            bounce += min(worldBounce * 0.42, float3(1.1));
+        }
         float bl = length(bentAcc);
         float3 bent = bl > 1e-4 ? bentAcc / bl : N;
         if (dot(bent, N) < 0.05) bent = normalize(bent + N * (0.05 - dot(bent, N)));
