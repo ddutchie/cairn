@@ -46,14 +46,14 @@ export const titan = defineFoe<TitanBrain>({
   kind: "titan",
   tuning: { hp: [22, 3], speed: 0.8, damage: 6, windup: 0, reach: 30, mass: 25, score: 350, deathCue: "foe-death-titan" },
   look: {
-    rigScale: 1.85, hitSquash: 0.06, deathStyle: { spread: 0.75, up: 0.7, life: 1.4 },
+    rigScale: 1.85, hitSquash: 0.06, deathStyle: { spin: 0.25, bounce: 0.08, spread: 0.75, up: 0.7, life: 1.4 },
     deathFlash: { dz: 12, rgb: [1, 0.45, 0.18], power: 1.8, size: 34, radius: 175 },
     decal: { r: 16, color: [46, 38, 30] },
     bar: { z: 34, w: 32 },
   },
   rig: bipedRig(7, 4, 14, 4, undefined, { kneeZ: 2, elbowZ: 9 }),
   menace: 3,
-  ambientCall: "foe-ambient-heavy",
+  ambientCall: "foe-ambient-titan",
   killImpact: { hitstop: 6, shake: 4.0 },
 
   brain: () => ({
@@ -118,6 +118,8 @@ export const titan = defineFoe<TitanBrain>({
         if (dFire <= 58) {
           const fireDamage = ctx.damageToFire(e.damage * (1 - dFire / 75) * 0.7);
           fire.fuel = Math.max(0, fire.fuel - fireDamage);
+          fire.hitNotice = 60;
+          ctx.emit("hearth-hit");
           ctx.pop({ text: `-${fireDamage} FIRE`, color: "#ff4d6d", x: fire.x, y: fire.y, z: 20, life: 45 });
           if (fire.fuel <= 0) {
             ctx.endRun("THE LITTLE FIRE WAS EXTINGUISHED", "fire");

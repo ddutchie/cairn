@@ -16,6 +16,7 @@ import { inValhalla } from "../../oaths";
 import { drawOathPanel, drawStoryCard, drawNomadTrade, drawNpcTrade, drawNpcUnlock } from "./overlays";
 
 export type HudFrame = Pick<FrameCtx,
+  | "strokeRect"
   | "H" | "W" | "aoAt" | "band" | "bannerBar" | "bevelButton" | "bevelPanel" | "cam" | "circle" | "clip" | "drawCompass"
   | "fb" | "heightAt" | "heroMove" | "lastWalk" | "line" | "pill" | "px" | "rect" | "rigs" | "sim"
   | "speechBubble" | "sunExposure" | "text" | "textC" | "toScreen2D">;
@@ -110,7 +111,7 @@ export function drawHud(f: HudFrame): void {
 
   // Second row: Fire Fuel Bar, Wood Count, Hero HP
   const fireBarW = 48;
-  const fireCol = !s.fire.lit ? "#8b98bc" : s.fire.fuel < 25 ? "#ff4d6d" : "#ff9e44";
+  const fireCol = !s.fire.lit ? "#8b98bc" : s.fire.lowFuel ? "#ff4d6d" : "#ff9e44";
   f.text("FIRE", lx, ty + 10, fireCol);
   f.rect(lx + 19, ty + 11, fireBarW, 4, "#151c2e");
   const fuelW = s.fire.lit ? Math.round((fireBarW * clamp(s.fire.fuel, 0, s.fire.maxFuel)) / s.fire.maxFuel) : 0;
@@ -232,7 +233,7 @@ export function drawHud(f: HudFrame): void {
       accent: ev.accent,
       fg: "#fff2a0",
       keyBadge: kbE,
-      pulse: ((s.t >> 4) & 1) === 1,
+      pulse: !s.calm && ((s.t >> 4) & 1) === 1,
       depth: 3,
     });
   } else if (nomad) {
@@ -253,15 +254,15 @@ export function drawHud(f: HudFrame): void {
     f.bevelButton(fb, `TRADE WITH ${npc.name}`, {
       shape: "chamfer", bg: "#255372", accent: npc.accent, fg: "#fff2a0", keyBadge: kbE, depth: 3,
     });
-  } else if (s.canBuildWindbreak) {
+  } else if (s.promptWindbreak) {
     f.bevelButton(s.feedButtonRect(), `BUILD WINDBREAK (${WINDBREAK_COST}W)`, {
-      shape: "chamfer", bg: "#2b4560", accent: "#c9e6ff", fg: "#fff2a0", keyBadge: kbE, pulse: ((s.t >> 4) & 1) === 1, depth: 3,
+      shape: "chamfer", bg: "#2b4560", accent: "#c9e6ff", fg: "#fff2a0", keyBadge: kbE, pulse: !s.calm && ((s.t >> 4) & 1) === 1, depth: 3,
     });
   } else if (s.canFeedFire) {
     const fb = s.feedButtonRect();
     const label = !s.fire.lit
-      ? (s.inputMode === "pointer" || s.controllerConnected) ? "LIGHT FIRE" : "TAP: LIGHT FIRE"
-      : (s.inputMode === "pointer" || s.controllerConnected) ? "FEED FIRE +1W" : "TAP: FEED FIRE";
+      ? (s.inputMode === "pointer" || s.controllerConnected) ? "LIGHT FIRE (1W)" : "TAP: LIGHT FIRE"
+      : (s.inputMode === "pointer" || s.controllerConnected) ? "FEED FIRE (1W)" : "TAP: FEED FIRE";
     f.bevelButton(fb, label, { shape: "chamfer", bg: "#7e401c", accent: "#ffb347", fg: "#fff2a0", keyBadge: kbE, depth: 3 });
   } else if (s.nearbyRunestone) {
     f.bevelButton(s.feedButtonRect(), "READ THE RUNESTONE", {
@@ -318,21 +319,29 @@ export function drawHudHealth(f: HudFrame, rx: number, y: number): void {
 
 export function drawBossBar(f: HudFrame, hud: ReturnType<typeof hudFrame>, y: number, name: string): boolean {
   const s = f.sim;
-  const boss = s.enemies.find(e => e.isBoss && e.hp > 0);
-  if (!boss) return false;
-  const state = titanBrain(boss)!;
-  const width = Math.min(168, hud.content.rx - hud.content.lx - 8);
-  const x = Math.round(hud.content.cx - width / 2);
-  const windup = state.slamWindup > 0;
-  const charging = state.chargeTimer > 0;
-  const hpColor = boss.caveBoss?.color ?? (windup && ((s.t >> 2) & 1) ? "#ffb347" : state.enraged ? "#ff3b2f" : "#ff5a2a");
-  const label = boss.caveBoss?.name.toUpperCase() ?? boss.title ?? (name + (windup ? " · SLAM!" : charging ? " · CHARGE!" : state.enraged ? " · ENRAGED" : ""));
-  const hp = `${Math.ceil(boss.hp)}/${boss.maxHp}`;
-  f.text(label, x, y, windup ? "#ffb347" : state.enraged ? "#ff6b4a" : "#ff8d5c");
-  f.text(hp, x + width - textWidth(hp), y, "#fff2a0");
-  f.rect(x - 1, y + 7, width + 2, 5, INK, 0.9);
-  f.rect(x, y + 8, Math.max(2, Math.round(width * clamp(boss.hp / boss.maxHp, 0, 1))), 3, hpColor);
-  if (boss.caveAttack) f.textC(boss.caveAttack.shape.toUpperCase(), hud.content.cx, y + 15, hpColor);
+  const bosses = s.enemies.filter(e => e.isBoss && e.hp > 0).slice(0, 2);
+  if (!bosses.length) return false;
+  // Share the existing row so simultaneous attacks never push the gust or story down.
+  const total = Math.min(168, hud.content.rx - hud.content.lx - 8);
+  const twin = bosses.length > 1;
+  const width = twin ? Math.floor((total - 6) / 2) : total;
+  for (const [i, boss] of bosses.entries()) {
+    const x = Math.round(hud.content.cx - total / 2) + i * (width + 6);
+    const state = titanBrain(boss)!;
+    const windup = state.slamWindup > 0;
+    const charging = state.chargeTimer > 0;
+    const warning = windup ? "SLAM!" : charging ? "CHARGE!" : state.enraged ? "ENRAGED" : "";
+    const hpColor = boss.caveBoss?.color ?? (windup && (s.calm || ((s.t >> 2) & 1)) ? "#ffb347" : state.enraged ? "#ff3b2f" : "#ff5a2a");
+    const title = boss.caveBoss?.name.toUpperCase() ?? boss.title ?? (twin ? `TITAN ${i + 1}` : name);
+    const hp = `${Math.ceil(boss.hp)}/${boss.maxHp}`;
+    const full = warning ? `${title} · ${warning}` : title;
+    const label = warning && textWidth(full) > width ? warning : full;
+    f.rect(x - 1, y - 1, width + 2, 13, INK, 0.85);
+    f.text(label, x, y, windup || charging ? "#fff2a0" : state.enraged ? "#ff6b4a" : "#ff8d5c");
+    if (textWidth(label) + 4 + textWidth(hp) <= width) f.text(hp, x + width - textWidth(hp), y, "#fff2a0");
+    f.rect(x, y + 8, Math.max(2, Math.round(width * clamp(boss.hp / boss.maxHp, 0, 1))), 3, hpColor);
+    if (boss.caveAttack) f.textC(boss.caveAttack.shape.toUpperCase(), hud.content.cx, y + 15, hpColor);
+  }
   return true;
 }
 
@@ -362,12 +371,22 @@ export function drawActionButton(f: HudFrame): void {
  */
 export function drawCompassStrip(f: HudFrame, cam: Cam3D, lx: number, rx: number, y: number): void {
   const s = f.sim;
+  // One persistent label, with incoming damage taking precedence over fuel advice.
+  const hit = s.fire.hitNotice > 0;
+  const low = s.fire.lit && s.fire.lowFuel;
+  const advice = !low ? null
+    : s.phase === "night" && s.hasOath("cold-hearth") ? "LOW · LOCKED"
+    : !s.hero.wood ? "LOW · GET WOOD"
+    : !s.canFeedFire ? "LOW · RETURN"
+    : s.canEnterCave || s.nearbyEdgeEvent || s.nearbyRimNomad || s.nearbyNpc || s.promptWindbreak ? "LOW FUEL"
+    : "LOW · FEED FIRE";
   const markers = [
     {
       x: s.fire.x,
       y: s.fire.y,
-      label: `CAMP ${Math.round(s.heroFireDist / 10)}M`,
-      col: s.fire.fuel < 35 ? "#ff4d6d" : "#ffb347",
+      priority: hit || low,
+      label: hit ? "FIRE HIT!" : advice ?? `CAMP ${Math.round(s.heroFireDist / 10)}M`,
+      col: hit ? "#fff2a0" : low ? "#ffb347" : s.fire.fuel < 35 ? "#ff4d6d" : "#ffb347",
       hot: s.heroFireDist > 90 || s.phase !== "day" || s.fire.fuel < 40,
       showLabel: s.heroFireDist > 85,
     },

@@ -7,6 +7,7 @@ import {
   type RoomShape, type SideWingReward, planCaveGraph,
 } from "./cave-graph";
 import { hash2, mulberry32 } from "../pixel/terrain";
+import { rewriteSteps } from "./cave-graph-rewrite";
 import { placeCaveTraps } from "./cave-traps";
 
 export const CAVE_TILE = 12;
@@ -138,6 +139,12 @@ export interface CaveSideZone {
 
 /** Tile columns and rows stay well inside ±2048. */
 export const KEY_SPAN = 4096;
+// One tile is one column or one row in the packed key. Keep E/W/N/S
+// order for the first missing wall used to position cave clutter.
+const NEIGHBOR_KEYS = [1, -1, KEY_SPAN, -KEY_SPAN];
+function touchesTile(tiles: ReadonlySet<number>, key: number): boolean {
+  return tiles.has(key + 1) || tiles.has(key - 1) || tiles.has(key + KEY_SPAN) || tiles.has(key - KEY_SPAN);
+}
 export const KEY_BIAS = 2048;
 
 /** Numeric tile key: no string allocation on the per-frame collision and render paths. */
@@ -171,10 +178,22 @@ export const CAVE_STYLES = [
 
 const OPPOSITE: Record<CardinalDir, CardinalDir> = { N: "S", S: "N", E: "W", W: "E" };
 
-export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.length) {
+export function buildCave(seed: number, styleIndex?: number) {
+  return finishCave(caveSteps(seed, styleIndex));
+}
+
+/** The synchronous path also resumes a partially prepared layout on early entry. */
+export function finishCave(steps: ReturnType<typeof caveSteps>) {
+  let result = steps.next();
+  while (!result.done) result = steps.next();
+  return result.value;
+}
+
+/** Pure seeded layout work. Pause only between batches, never publish a partial cave. */
+export function* caveSteps(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.length) {
   const roll = mulberry32(seed ^ 0x526f636b);
   const mirrored = roll() < 0.5 ? -1 : 1;
-  const graph: CaveGraph = planCaveGraph(seed);
+  const graph: CaveGraph = planCaveGraph(seed, yield* rewriteSteps(seed));
 
   // Deal relief kinds to combat chambers from a shuffled deck.
   const reliefRoll = mulberry32(seed ^ 0x72656c66);
@@ -351,7 +370,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   }
 
   // Build local floor geometry for each room according to its RoomShape and doorway necks.
-  const rooms = graph.rooms.map((gr, index) => {
+  const makeRoom = (gr: CaveGraph["rooms"][number], index: number) => {
     const dirs = roomDirs[index];
     const springKind = gr.sanctuary
       ? (index === graph.sluiceIndex ? "lake" : "fountain")
@@ -462,8 +481,9 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
       if (dirs.has("S") && Math.abs(x + 6) < 42 && y + 6 < -chamberDepth + 54) return false;
       if (dirs.has("E") && Math.abs(y + 6) < 42 && x + 6 > chamberWidth - 54) return false;
       if (dirs.has("W") && Math.abs(y + 6) < 42 && x + 6 < -chamberWidth + 54) return false;
-      for (let dy = -24; dy <= 24; dy += CAVE_TILE) {
-        for (let dx = -24; dx <= 24; dx += CAVE_TILE) if (!chamber.has(caveTileKey(x + dx, y + dy))) return false;
+      const center = caveTileKey(x, y);
+      for (let row = center - 2 * KEY_SPAN; row <= center + 2 * KEY_SPAN; row += KEY_SPAN) {
+        for (let key = row - 2; key <= row + 2; key++) if (!chamber.has(key)) return false;
       }
       return true;
     };
@@ -471,7 +491,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     const kind = kinds[index];
     const reliefKind = shape === "ring" || index === shaftIdx ? null : (kind ?? (gr.role === "sanctum" ? "sanctum" : null));
     const relief = reliefKind
-      ? chamberRelief(reliefKind, chamberWidth, chamberDepth, reliefRoll, [...floor.values()], interior)
+      ? chamberRelief(reliefKind, chamberWidth, chamberDepth, reliefRoll, floor, KEY_SPAN, interior)
       : new Map<string, number>();
 
     // Optional wardstone raised pocket (at most 1 room per cave!)
@@ -598,7 +618,12 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
       hasWardPocket,
       dirs,
     };
-  });
+  };
+  const rooms: ReturnType<typeof makeRoom>[] = [];
+  for (const [index, room] of graph.rooms.entries()) {
+    yield;
+    rooms.push(makeRoom(room, index));
+  }
 
   // ------------------------------------------------------------------ 2D placement
   const floor = new Map<number, { x: number; y: number; z: number; base: number }>();
@@ -633,17 +658,22 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   const shaftCell = (room: (typeof rooms)[number], tx: number, ty: number): { z: number; base: number; ring: boolean } => {
     const plan = shaftPlan!;
     const floorZ = shaftTop - shaftDrop;
-    const inBody = (lx: number, ly: number) => room.floor.has(caveTileKey(lx, ly))
-      && Math.abs(lx + CAVE_TILE / 2) < room.chamberWidth && Math.abs(ly + CAVE_TILE / 2) < room.chamberDepth;
     const cx = tx + CAVE_TILE / 2, cy = ty + CAVE_TILE / 2;
-    if (!inBody(tx, ty)) {
+    if (Math.abs(cx) >= room.chamberWidth || Math.abs(cy) >= room.chamberDepth) {
       const dir: CardinalDir = Math.abs(cy) >= room.chamberDepth ? (cy > 0 ? "N" : "S") : (cx > 0 ? "E" : "W");
       const z = plan.entries.has(dir) ? shaftTop : floorZ;
       return { z, base: z, ring: false };
     }
-    let ring = false;
+    // Test the square's outer bounds once. Inside them only holes in the
+    // packed floor map can put this tile on the ring.
+    const pad = SHAFT_RING * CAVE_TILE;
+    let ring = Math.abs(cx) + pad >= room.chamberWidth || Math.abs(cy) + pad >= room.chamberDepth;
+    const center = caveTileKey(tx, ty);
     for (let dy = -SHAFT_RING; dy <= SHAFT_RING && !ring; dy++) {
-      for (let dx = -SHAFT_RING; dx <= SHAFT_RING && !ring; dx++) ring = !inBody(tx + dx * CAVE_TILE, ty + dy * CAVE_TILE);
+      const row = center + dy * KEY_SPAN;
+      for (let key = row - SHAFT_RING; key <= row + SHAFT_RING; key++) {
+        if (!room.floor.has(key)) { ring = true; break; }
+      }
     }
     if (!ring) return { z: floorZ, base: floorZ, ring: false };
     const u = wrapAngle((Math.atan2(cy, cx) - plan.start) * plan.turn);
@@ -655,7 +685,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   };
 
   // Stamp every room's floor into the global tile map.
-  const regions = graph.rooms.map((gr, index) => {
+  const placeRoom = (gr: CaveGraph["rooms"][number], index: number) => {
     const room = rooms[index];
     const { x, y: origin, level } = centers[index];
     for (const tile of room.floor.values()) {
@@ -666,9 +696,9 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
         if (cell.ring) shaftRing.add(caveTileKey(px, py));
         continue;
       }
-      const inLake = room.lake.has(caveTileKey(tile.x, tile.y));
-      const shore = !inLake && [[0, 12], [12, 0], [0, -12], [-12, 0]]
-        .some(([dx, dy]) => room.lake.has(caveTileKey(tile.x + dx, tile.y + dy)));
+      const localKey = caveTileKey(tile.x, tile.y);
+      const inLake = room.lake.has(localKey);
+      const shore = !inLake && touchesTile(room.lake, localKey);
       const raised = room.relief.get(`${tile.x},${tile.y}`);
       const stairZ = room.hasWardPocket ? caveHeight(room, tile.x + CAVE_TILE / 2) : 0;
       floor.set(caveTileKey(px, py), {
@@ -699,7 +729,12 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
       kind: room.kind,
       pack: Math.floor(roll() * 3),
     };
-  });
+  };
+  const regions: ReturnType<typeof placeRoom>[] = [];
+  for (const [index, room] of graph.rooms.entries()) {
+    yield;
+    regions.push(placeRoom(room, index));
+  }
 
   // ------------------------------------------------------------------ directional passages
   const edgeTiles: { edge: GraphEdge; tiles: Set<number>; passage: { x: number; y: number }[]; axis: "ns" | "ew" }[] = [];
@@ -725,6 +760,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     index === shaftIdx && !shaftBelow.has(other) ? shaftTop : regions[index].level;
 
   for (const edge of graph.edges) {
+    yield;
     const a = regions[edge.from], b = regions[edge.to];
     const aRoom = rooms[edge.from], bRoom = rooms[edge.to];
     const aLevel = portLevel(edge.from, edge.to), bLevel = portLevel(edge.to, edge.from);
@@ -1197,6 +1233,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     }
   }
 
+  yield;
   // ------------------------------------------------------------------ Open Sunken Chasm & Mezzanine (Chamber 1)
   // Instead of a closed "box under a room", Chamber 1 opens into a true double-volume
   // sunken canyon (~60% open air) 24 units deep:
@@ -1402,6 +1439,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     }
   }
 
+  yield;
   // ------------------------------------------------------------------ Interlocking Sunken Viaduct (Deep Chamber)
   // In the viaduct room (picked with the shaft, above),
   // and carve a sunken gorge underneath a high stone viaduct bridge with an open-air stair & skylight!
@@ -1526,6 +1564,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     );
   }
 
+  yield;
   // ------------------------------------------------------------------ The Great Shaft (dressing)
   // Lanterns down the ledge's wall, so the ramp reads as a lit spiral from the rim, and a skylight with a
   // hanging brazier over the middle of the drop.
@@ -1590,6 +1629,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
 
   // ------------------------------------------------------------------ High overpasses on N/S main passages
   for (const et of edgeTiles) {
+    yield;
     if (et.axis !== "ns" || et.edge.shortcut || et.edge.from === graph.sluiceIndex || et.edge.from === 0) continue;
     // A carved one-way drop is a deliberate cliff and must never receive a walkable overpass bridge.
     if (drops.some(d => d.fromRegion === et.edge.from && d.toRegion === et.edge.to)) continue;
@@ -1658,27 +1698,34 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
         }
       }
       // Verify BFS connectivity from start to end
-      const surfaces = (key: number) => {
-        const out: { node: number; cell: { z: number; x: number; y: number } }[] = [];
-        const ground = carved.get(key) ?? floor.get(key);
-        if (ground && (carved.has(key) || !inGap(ground.y))) out.push({ node: key, cell: ground });
-        const deck = planned.get(key);
-        if (deck) out.push({ node: -key - 1, cell: deck });
-        return out;
-      };
-      const startKey = caveTileKey(sx, startY), goal = caveTileKey(ex, endY);
-      const queue = surfaces(startKey);
-      const seen = new Set(queue.map(item => item.node));
-      for (let i = 0; i < queue.length; i++) {
-        const { node, cell } = queue[i];
-        if (node === goal) return { carved, decks: planned };
-        for (const [dx, dy] of [[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]]) {
-          for (const item of surfaces(caveTileKey(cell.x + dx, cell.y + dy))) {
-            if (seen.has(item.node) || Math.abs(item.cell.z - cell.z) > CAVE_STEP) continue;
-            seen.add(item.node);
-            queue.push(item);
+      // Queue each reachable surface once. Negative node IDs denote
+      // raised decks, so both levels can share the same tile key.
+      const queue: number[] = [];
+      const seen = new Set<number>();
+      const enqueue = (key: number, z?: number) => {
+        if (!seen.has(key)) {
+          const cut = carved.get(key);
+          const ground = cut ?? floor.get(key);
+          if (ground && (cut || !inGap(ground.y)) && (z === undefined || Math.abs(ground.z - z) <= CAVE_STEP)) {
+            seen.add(key);
+            queue.push(key);
           }
         }
+        const deck = planned.get(key);
+        const upper = -key - 1;
+        if (deck && !seen.has(upper) && (z === undefined || Math.abs(deck.z - z) <= CAVE_STEP)) {
+          seen.add(upper);
+          queue.push(upper);
+        }
+      };
+      const goal = caveTileKey(ex, endY);
+      enqueue(caveTileKey(sx, startY));
+      for (let i = 0; i < queue.length; i++) {
+        const node = queue[i];
+        if (node === goal) return { carved, decks: planned };
+        const key = node < 0 ? -node - 1 : node;
+        const cell = node < 0 ? planned.get(key)! : (carved.get(key) ?? floor.get(key)!);
+        for (const offset of NEIGHBOR_KEYS) enqueue(key + offset, cell.z);
       }
       return null;
     };
@@ -1689,6 +1736,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
       const endX = next.x - swing * (nextRoom.chamberWidth - inset);
       if (swing * (startX - endX) < 48) continue;
       for (let bridgeRow = 6; bridgeRow + 12 <= rows; bridgeRow++) {
+        yield;
         const plan = planOverpass(startX, endX, bridgeRow);
         if (!plan) continue;
         for (const [key, cell] of plan.carved) {
@@ -1716,6 +1764,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     }
   }
 
+  yield;
   // ------------------------------------------------------------------ Built Crypt & Side Vaults
   const built = new Set<number>();
   const cellPots: { x: number; y: number; healing: number; broken: boolean }[] = [];
@@ -1742,12 +1791,14 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     }
   }
   for (const et of edgeTiles) {
+    yield;
     if (et.edge.shortcut) continue;
     if (regions[et.edge.from].crypt || regions[et.edge.to].crypt) {
       for (const k of et.tiles) if (!tunnelTiles.has(k)) built.add(k);
     }
   }
   for (const band of stairBands) {
+    yield;
     const rows = new Map<number, number[]>();
     for (const key of band.tiles) {
       const cell = floor.get(key)!;
@@ -1796,7 +1847,9 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     }
   }
   // Collapses on crypt hall edges (never on stair passages, which hold crypt traps).
+  let collapseBatch = 0;
   for (const key of [...built]) {
+    if (++collapseBatch % 512 === 0) yield;
     if (vaultTiles.has(key) || mainPassage.has(key)) continue;
     const cell = floor.get(key)!;
     const blob = hash2(Math.floor(cell.x / 48), Math.floor(cell.y / 48), seed ^ 0x636f6c6c);
@@ -1810,6 +1863,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     if (nearWall) built.delete(key);
   }
 
+  yield;
   // ------------------------------------------------------------------ Ruined Courtyards
   const ruinRoll = mulberry32(seed ^ 0x7275696e);
   const plazaTiles = new Set<number>();
@@ -1843,6 +1897,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
 
   // ------------------------------------------------------------------ Standing water settle
   for (const [index, room] of rooms.entries()) {
+    yield;
     const region = regions[index];
     const key = (x: number, y: number) => caveTileKey(x + region.x, y + region.origin);
     const zAt = (x: number, y: number) => floor.get(key(x, y))?.z;
@@ -1902,6 +1957,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   };
 
   // Springs (sanctuaries + spring side wings + ward pockets)
+  yield;
   const springs = rooms.slice(0, -1).flatMap((room, index) => {
     const region = regions[index];
     if (region.sanctuary || (region.role === "side_wing" && region.reward === "spring")) {
@@ -1949,6 +2005,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   }
 
   // Wardstones: ONLY on rooms whose objective is "wardstone" (at most 1 per cave!)
+  yield;
   const wards = regions.map((region, index) => {
     const room = rooms[index];
     if (index === shaftIdx && shaftWard) return { ...shaftWard, lit: false };
@@ -2102,38 +2159,43 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     });
   });
 
+  yield;
   // ------------------------------------------------------------------ Ambience, Crystals, Clutter, Traps
   const minnows = world.water.filter(({ x, y }) => Math.abs(x + 7 * y + seed) % 11 === 0)
     .map(({ x, y }) => ({ x: x + 6, y: y + 6, phase: hash2(x, y, seed) * Math.PI * 2 }));
   const wetTiles = new Set(world.water.map(({ x, y }) => caveTileKey(x, y)));
-  const growth: { x: number; y: number; z: number; kind: CaveGrowth; variant: number; scale: number }[] = [...world.floor.values()].flatMap(cell => {
+  const growth: { x: number; y: number; z: number; kind: CaveGrowth; variant: number; scale: number }[] = [];
+  let batch = 0;
+  for (const cell of world.floor.values()) {
+    if (++batch % 512 === 0) yield;
     const { x, y, z } = cell;
     const key = caveTileKey(x, y);
-    if (wetTiles.has(key) || plazaTiles.has(key) || ![[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]]
-      .some(([dx, dy]) => wetTiles.has(caveTileKey(x + dx, y + dy)))) return [];
-    if (crossingTiles.has(key)) return [];
+    if (wetTiles.has(key) || plazaTiles.has(key) || !touchesTile(wetTiles, key)) continue;
+    if (crossingTiles.has(key)) continue;
     const patch = hash2(Math.floor(x / 36), Math.floor(y / 36), seed ^ 0x6d6f7373);
     const detail = hash2(x, y, seed ^ 0x72656564);
-    if (patch < 0.35 || detail < 0.26) return [];
+    if (patch < 0.35 || detail < 0.26) continue;
     const kind: CaveGrowth = patch > 0.63 ? "fungi" : "reeds";
-    return [{ x: x + 6, y: y + 6, z, kind, variant: Math.min(2, Math.floor(detail * 3)), scale: 0.75 + detail * 0.45 }];
-  });
+    growth.push({ x: x + 6, y: y + 6, z, kind, variant: Math.min(2, Math.floor(detail * 3)), scale: 0.75 + detail * 0.45 });
+  }
 
   const isLevel = (cell: { x: number; y: number; z: number; base: number }) => [[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]]
     .every(([dx, dy]) => floor.get(caveTileKey(cell.x + dx, cell.y + dy))?.z === cell.z);
-  const crystals = [...floor.values()].flatMap(cell => {
+  const crystals: { x: number; y: number; z: number; scale: number; yaw: number }[] = [];
+  for (const cell of floor.values()) {
+    if (++batch % 512 === 0) yield;
     const r = hash2(cell.x, cell.y, seed ^ 0x63727973);
     const perch = cell.z - cell.base >= 12 || cell.z - cell.base <= -12;
     if (!(perch ? r < 0.07 : r < 0.004) || wetTiles.has(caveTileKey(cell.x, cell.y)) ||
-      plazaTiles.has(caveTileKey(cell.x, cell.y)) || !isLevel(cell)) return [];
+      plazaTiles.has(caveTileKey(cell.x, cell.y)) || !isLevel(cell)) continue;
     const key = caveTileKey(cell.x, cell.y);
-    if (tunnelTiles.has(key) || overpassTiles.has(key) || decks.has(key) || mainPassage.has(key) || shaftRing.has(key)) return [];
+    if (tunnelTiles.has(key) || overpassTiles.has(key) || decks.has(key) || mainPassage.has(key) || shaftRing.has(key)) continue;
     const scale = 0.5 + r * 6;
-    if ([...springs, ...wards].some(point => point && Math.hypot(cell.x + 6 - point.x, cell.y + 6 - point.y) < 42)) return [];
+    if ([...springs, ...wards].some(point => point && Math.hypot(cell.x + 6 - point.x, cell.y + 6 - point.y) < 42)) continue;
     if (scale >= CRYSTAL_SOLID && ![-1, 0, 1].every(dy => [-1, 0, 1].every(dx =>
-      floor.has(caveTileKey(cell.x + dx * CAVE_TILE, cell.y + dy * CAVE_TILE))))) return [];
-    return [{ x: cell.x + 6, y: cell.y + 6, z: cell.z, scale, yaw: r * 90 }];
-  });
+      floor.has(caveTileKey(cell.x + dx * CAVE_TILE, cell.y + dy * CAVE_TILE))))) continue;
+    crystals.push({ x: cell.x + 6, y: cell.y + 6, z: cell.z, scale, yaw: r * 90 });
+  }
   for (const [i, wing] of wings.entries()) {
     crystals.push({ x: wing.x - 28, y: wing.y - 28, z: wing.z, scale: 0.85, yaw: i * 37 });
     crystals.push({ x: wing.x + 29, y: wing.y - 26, z: wing.z, scale: 0.65, yaw: i * 53 + 20 });
@@ -2166,6 +2228,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     for (const [dx, dy] of [[-5, -5], [5, -5], [-5, 5], [5, 5]]) potTiles.set(caveTileKey(pot.x + dx, pot.y + dy), pot);
   }
 
+  yield;
   const traps = placeCaveTraps({
     seed, from: CRYPT_FROM, key: caveTileKey, regions, floor, decks, mainPassage, built,
     occupied: key => blocked.has(key) || potTiles.has(key) || wetTiles.has(key) || plazaTiles.has(key),
@@ -2179,14 +2242,23 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     .map(cell => caveTileKey(cell.x, cell.y)));
   const landmarks = [...springs, ...wards.filter(w => w !== null), sluice, ...world.decor, ...ruins, ...world.pots];
   for (const cell of world.floor.values()) {
+    if (++batch % 512 === 0) yield;
     const { x, y, z } = cell;
     const key = caveTileKey(x, y);
     if (wetTiles.has(key) || plazaTiles.has(key) || tunnelTiles.has(key) || overpassTiles.has(key) || decks.has(key) ||
       mainPassage.has(key) || blocked.has(key) || potTiles.has(key) || trapTiles.has(key) || crossingTiles.has(key)) continue;
     if (y > world.halfLength - 72) continue;
-    const sides = [[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]].map(([dx, dy]) => world.floor.get(caveTileKey(x + dx, y + dy)));
-    const wall = sides.findIndex(s => !s);
-    if (sides.some(s => s && Math.abs(s.z - z) > 4)) continue;
+    let wall = -1, steep = false;
+    for (let i = 0; i < NEIGHBOR_KEYS.length; i++) {
+      const neighbor = world.floor.get(key + NEIGHBOR_KEYS[i]);
+      if (!neighbor) {
+        if (wall < 0) wall = i;
+      } else if (Math.abs(neighbor.z - z) > 4) {
+        steep = true;
+        break;
+      }
+    }
+    if (steep) continue;
     const r = hash2(x, y, seed ^ 0x636c7574);
     const patch = hash2(Math.floor(x / 48), Math.floor(y / 48), seed ^ 0x72756262);
     if (wall < 0) {
@@ -2207,6 +2279,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     });
   }
 
+  yield;
   const scenery = {
     growth: bucketCaveScenery(growth),
     water: bucketCaveScenery(world.water),
@@ -2252,6 +2325,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   };
 
   for (const edge of graph.edges) {
+    yield;
     if (edge.oneWay || edge.kind === "drop" || edge.kind === "skybridge") continue;
     if (!edge.gated && !edge.lock) continue;
     const fromRegion = regions[edge.from];

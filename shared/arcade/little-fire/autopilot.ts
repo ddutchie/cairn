@@ -16,6 +16,7 @@ import { trapHoldsWay } from "./cave-traps";
  * routing across the river); the sim's own auto-attack/auto-chop handles
  * firing, so the policy only decides where to stand and when to spend wood.
  */
+import { isSnowy, weatherForDay } from "./weather";
 import { HERO_SPECS, type HeroClass } from "./models";
 import { CYCLE_FRAMES, DUSK_FRAC, FIRE_FEED_RANGE, NIGHT_FRAC, WOOD_FUEL, WORLD_R, type EdgeEvent, type LittleFireSim, type NpcTradeAction, type WandererCamp } from "./sim";
 
@@ -26,19 +27,24 @@ export interface AutopilotOptions {
   placeTorches?: boolean;
   /** Claim free daytime edge-event boons when in range (default true). */
   claimEvents?: boolean;
-  /** Guard distance from the campfire at night (default 30). */
+  /** Guard distance from the campfire at night (default 14 for archers and mages, 30 otherwise). */
   guardRadius?: number;
   /** Wood to keep in reserve instead of spending (default 2). */
   feedReserve?: number;
-  /** Feed the fire while below this fraction of max fuel (default 0.55). */
+  /** Feed the fire while below this fraction of max fuel (default 0.78). */
   feedThreshold?: number;
+}
+
+// Projectile users need space to kite, but also enough wood to outlast a siege.
+function rangedGuard(cls: HeroClass): boolean {
+  return cls === "magic" || cls === "range";
 }
 
 export class Autopilot {
   private readonly tradeUpgrades: boolean;
   private readonly placeTorches: boolean;
   private readonly claimEvents: boolean;
-  private readonly guardRadius: number;
+  private readonly guardRadius?: number;
   private readonly feedReserve: number;
   private readonly feedThreshold: number;
   private day = 0;
@@ -54,7 +60,7 @@ export class Autopilot {
     this.tradeUpgrades = opts.tradeUpgrades ?? true;
     this.placeTorches = opts.placeTorches ?? true;
     this.claimEvents = opts.claimEvents ?? true;
-    this.guardRadius = opts.guardRadius ?? 30;
+    this.guardRadius = opts.guardRadius;
     this.feedReserve = opts.feedReserve ?? 2;
     this.feedThreshold = opts.feedThreshold ?? 0.78;
   }
@@ -158,7 +164,9 @@ export class Autopilot {
     // another pack. Move in short steps so the policy can react to a lunge.
     const wantsFuel = h.wood > 0 && sim.fire.fuel < sim.fire.maxFuel * 0.48;
     const kiteRadius = sim.heroClass === "melee" ? 22 : 39;
-    if (nearest && nearest.d < kiteRadius && (sim.heroClass !== "melee" || h.hp < h.maxHp * 0.55)) {
+    // Hold the hearth for splash damage while healthy. Slam avoidance still takes precedence.
+    const hold = sim.heroClass === "melee" || sim.heroClass === "magic";
+    if (nearest && nearest.d < kiteRadius && (!hold || h.hp < h.maxHp * 0.55)) {
       this.retreat(sim, nearest, wantsFuel);
       return;
     }
@@ -174,9 +182,10 @@ export class Autopilot {
 
     // Otherwise hold a guard spot near the fire (stand still so auto-attack fires).
     const fireD = Math.hypot(h.x - sim.fire.x, h.y - sim.fire.y);
-    if (fireD > this.guardRadius + 12) {
-      const gx = sim.fire.x + ((h.x - sim.fire.x) / (fireD || 1)) * this.guardRadius;
-      const gy = sim.fire.y + ((h.y - sim.fire.y) / (fireD || 1)) * this.guardRadius;
+    const radius = this.guardRadius ?? (rangedGuard(sim.heroClass) ? 14 : 30);
+    if (fireD > radius + 12) {
+      const gx = sim.fire.x + ((h.x - sim.fire.x) / (fireD || 1)) * radius;
+      const gy = sim.fire.y + ((h.y - sim.fire.y) / (fireD || 1)) * radius;
       this.routeTo(sim, gx, gy);
     } else if (!nearest || nearest.d > range) {
       sim.moveTarget = null;
@@ -291,7 +300,7 @@ export class Autopilot {
     const spareWood = sim.hero.wood - this.feedReserve;
     const canUpgrade = upgrade.enabled && upgrade.cost <= spareWood;
     const canTopUp = topup.enabled && topup.cost <= spareWood;
-    const desiredTier = npc.id === "keeper" ? 2 : 1;
+    const desiredTier = npc.id === "wayfarer" && rangedGuard(sim.heroClass) ? npc.maxLevel : npc.id === "keeper" ? 2 : 1;
     if (canTopUp && npc.stackFuel <= npc.stackMax * 0.62 && (npc.level >= desiredTier || !canUpgrade)) return "topup";
     if (canUpgrade && npc.level < desiredTier) return "upgrade";
     return null;
@@ -305,7 +314,8 @@ export class Autopilot {
     for (const npc of sim.npcs) {
       const action = this.chooseCampAction(sim, npc);
       if (!action) continue;
-      const priority = npc.id === "keeper" ? 2 : npc.id === "mystic" && sim.day >= 2 ? 1.92 : npc.id === "wayfarer" ? 1.72 : 1.6;
+      const priority = npc.id === "wayfarer" && rangedGuard(sim.heroClass) ? 4
+        : npc.id === "keeper" ? 2 : npc.id === "mystic" && sim.day >= 2 ? 1.92 : npc.id === "wayfarer" ? 1.72 : 1.6;
       const upkeep = action === "topup" ? 0.24 + (1 - npc.stackFuel / npc.stackMax) * 0.18 : 0;
       const score = priority - npc.level * 0.42 + upkeep + (npc.discovered ? 0 : 0.22) - Math.hypot(npc.x, npc.y) / 1100;
       if (score > bestScore) {
@@ -406,6 +416,8 @@ export interface NightReport {
 export function setupNight(sim: LittleFireSim, cls: HeroClass, day: number, upgraded: boolean): void {
   sim.startGame(cls);
   sim.day = day;
+  sim.weather = weatherForDay(day);
+  sim.snowCover = isSnowy(sim.weather) ? 1 : 0;
   sim.nightsSurvived = day - 1;
   if (upgraded) {
     sim.hasForgedWeapon = true;
@@ -558,9 +570,9 @@ export function playDay(sim: LittleFireSim, bot: Autopilot): NightReport {
   let lastShockwaves = 0;
   let maxAttackers = 0;
   let nightfall = sim.phase === "night" ? { wood: sim.hero.wood, torches: sim.torches.length } : null;
-  const bossIds = new Set<number>();
-  const slainBossIds = new Set<number>();
-  const priorDeaths = new Set(sim.deaths.map(death => death.id));
+  // Dawn also emits shatter effects. Track the actual bosses through removal,
+  // including both Titans on a Keeper night.
+  const bosses = new Set(sim.enemies.filter(e => e.kind === "titan"));
   const kills0 = sim.foesSlain;
   const upgrades0 = sim.tradesMade;
   const topUps0 = sim.campTopUps;
@@ -584,12 +596,9 @@ export function playDay(sim: LittleFireSim, bot: Autopilot): NightReport {
     lastShockwaves = sim.shockwaves.length;
     let attackers = 0;
     for (const e of sim.enemies) {
+      if (e.kind === "titan") bosses.add(e);
       if (e.hp <= 0) continue;
-      if (e.kind === "titan") bossIds.add(e.id);
       if (Math.hypot(e.x - sim.fire.x, e.y - sim.fire.y) <= 26) attackers++;
-    }
-    for (const death of sim.deaths) {
-      if (death.kind === "titan" && !priorDeaths.has(death.id)) slainBossIds.add(death.id);
     }
     if (attackers > maxAttackers) maxAttackers = attackers;
     if (sim.fire.fuel <= 0 || sim.hero.hp <= 0) break;
@@ -606,7 +615,7 @@ export function playDay(sim: LittleFireSim, bot: Autopilot): NightReport {
     maxFuel: maxFuelAtMin,
     kills: sim.foesSlain - kills0,
     slams,
-    boss: slainBossIds.size ? "slain" : bossIds.size === 0 ? "unseen" : survived ? "banished" : "alive",
+    boss: !bosses.size ? "unseen" : [...bosses].every(e => e.hp <= 0) ? "slain" : survived ? "banished" : "alive",
     maxAttackers,
     nightfall,
     upgrades: sim.tradesMade - upgrades0,

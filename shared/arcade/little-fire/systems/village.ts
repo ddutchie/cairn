@@ -495,7 +495,7 @@ export interface VillageDressing { fences: VillageFence[]; gardens: Garden[]; pr
 
 const dressings = new WeakMap<Village, VillageDressing>();
 /** Fence runs are at most this long between posts. */
-const FENCE_SPAN = 8;
+const FENCE_SPAN = 17;
 const WELL_R = 6;
 
 /**

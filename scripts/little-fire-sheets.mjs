@@ -1,0 +1,319 @@
+// Orthographic inspection of the game's unposed voxel layers. Node 22.2+.
+import { buildSync } from "esbuild";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { crc32, deflateSync } from "node:zlib";
+
+const [, , directory = "tmp/little-fire-sheets", ...selection] = process.argv;
+const campaign = selection.includes("--campaign");
+const attract = selection.includes("--attract");
+const hud = attract || selection.includes("--hud");
+const lighting = hud || campaign || selection.includes("--lighting");
+const root = fileURLToPath(new URL("../shared/arcade/", import.meta.url));
+const bundle = buildSync({
+  stdin: { resolveDir: root, contents: `
+    ${lighting ? `
+      export { IDLE_TICKS, SCENE_TICKS } from "./little-fire/attract";
+      export { LittleFireRenderer } from "./little-fire/render";
+      export { LittleFireSim } from "./little-fire/sim";
+      export { setupNight, Autopilot, playDay } from "./little-fire/autopilot";
+      export { ACT_DAYS, FINAL_NIGHT } from "./little-fire/acts";
+      export { CYCLE_FRAMES } from "./little-fire/tuning";
+    ` : ""}
+    ${hud ? 'export { MemBackend } from "../../scripts/arcade-play/memory-backend";' : ""}
+    export { foeModel, HERO_SPECS, heroModel, npcModel } from "./little-fire/models";
+    export { getForestMeshes, buildLogMesh, buildFirePitMesh, buildTentMesh, buildBridgeMesh } from "./little-fire/models";
+    export { Framebuffer3D, makeCam3D } from "./pixel/raster3d";
+    export { getFlora } from "./little-fire/flora";
+    export { CharacterRigs } from "./little-fire/character-rigs";
+    export { foePreview } from "./model-viewer/little-fire-foes";
+    export { FOES } from "./little-fire/foes";
+    export { npcAccents } from "./model-viewer/little-fire-catalogue";
+    export { FONT, ADVANCE, GLYPH_W, textWidth } from "./pixel/font";
+  ` },
+  alias: { "@cairn/shared": resolve(root, "..") },
+  bundle: true, platform: "node", format: "esm", write: false,
+});
+if (hud) globalThis.nativeLockedGraphics = true;
+const game = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].contents).toString("base64"));
+const { FONT, ADVANCE, GLYPH_W, textWidth } = game;
+
+// RGB scanlines use PNG filter zero. No native image library or browser needed.
+function uint(n) {
+  const bytes = Buffer.alloc(4);
+  bytes.writeUInt32BE(n);
+  return bytes;
+}
+function chunk(type, data) {
+  const body = Buffer.concat([Buffer.from(type), data]);
+  return Buffer.concat([uint(data.length), body, uint(crc32(body))]);
+}
+function sheet(name, entries, props = false, previews = null) {
+  const gutter = previews ? 114 : 84;
+  const scale = 6;
+  const cell = props ? 240 : 162;
+  const width = gutter + cell * entries.length;
+  const row = props ? 210 : 162;
+  const height = 42 + row * (previews?.length ?? 2);
+  const stride = width * 3 + 1;
+  const pixels = Buffer.alloc(stride * height, 30);
+  for (let y = 0; y < height; y++) pixels[y * stride] = 0;
+  function square(x, y, size, rgb) {
+    for (let j = y; j < y + size; j++) {
+      const start = j * stride + 1 + x * 3;
+      pixels.fill(rgb, start, start + size * 3);
+    }
+  }
+  function label(text, center, top, color) {
+    const start = center - textWidth(text, 2) / 2;
+    [...text.toUpperCase()].forEach((letter, i) => {
+      [...FONT[letter]].forEach((bit, k) => {
+        if (bit === "1") square(start + 2 * (i * ADVANCE + k % GLYPH_W), top + 2 * Math.floor(k / GLYPH_W), 2, Buffer.from(color));
+      });
+    });
+  }
+  const rows = previews?.map(p => p.kind) ?? ["FRONT", "BACK"];
+  rows.forEach((title, i) => label(title, gutter / 2, 42 + row * (i + 0.5) - 6, [235, 170, 90]));
+  entries.forEach(([title, model, distance, zCenter], i) => {
+    const center = gutter + cell * i + cell / 2;
+    label(title, center, 20, [230, 225, 213]);
+    if (props || previews) {
+      for (const side of rows.keys()) {
+        const fb = new game.Framebuffer3D(cell, row);
+        const sign = side && !previews ? -1 : 1;
+        // Follow the nominal impulse, widening as the pieces separate.
+        const offset = previews ? -model * 1.4 / Math.sqrt(game.FOES[rows[side]].tuning.mass) : 0;
+        const cam = previews ? game.makeCam3D(
+          { x: distance * 0.36, y: offset - distance, z: zCenter + distance * 0.55 },
+          { x: 0, y: offset, z: zCenter }, cell, row, 48, 0.5,
+        ) : game.makeCam3D(
+          { x: sign * distance * 0.8, y: -sign * distance, z: zCenter + distance * 0.8 },
+          { x: 0, y: 0, z: zCenter }, cell, row, 40, 0.5,
+        );
+        if (previews) {
+          const { preview, start } = previews[side];
+          fb.drawBox(cam, -250, -250, -4, 250, 250, -0.1, 43, 49, 64);
+          preview.draw(fb, cam, start + model);
+        } else for (const mesh of [model].flat()) fb.drawMesh(cam, mesh, 0, 0, 0);
+        for (let y = 0; y < row; y++) for (let x = 0; x < cell; x++) {
+          const index = y * cell + x;
+          if (fb.zbuf[index]) square(center - cell / 2 + x, 42 + side * row + y, 1, fb.rgba.subarray(index * 4, index * 4 + 3));
+        }
+      }
+      return;
+    }
+    const { w, d, h, layers } = model;
+    if (w * scale > cell || h * scale > row) throw new Error("Model exceeds sheet cell: " + title);
+    for (let side = 0; side < 2; side++) {
+      for (let z = 0; z < h; z++) for (let x = 0; x < w; x++) {
+        // Walk from the eye to the first solid voxel. Front faces negative Y.
+        for (let depth = 0; depth < d; depth++) {
+          const y = side ? d - depth - 1 : depth;
+          const offset = (y * w + x) * 4;
+          if (!layers[z][offset + 3]) continue;
+          square(center + (x - w / 2) * scale, 42 + row * (side + 1) - 18 - (z + 1) * scale,
+            scale, layers[z].subarray(offset, offset + 3));
+          break;
+        }
+      }
+    }
+  });
+  writeSheet(name, width, height, pixels);
+}
+
+function writeSheet(name, width, height, pixels) {
+  const file = resolve(directory, name + ".png");
+  writeFileSync(file, Buffer.concat([
+    Buffer.from("89504e470d0a1a0a", "hex"),
+    chunk("IHDR", Buffer.concat([uint(width), uint(height), Buffer.from([8, 2, 0, 0, 0])])),
+    chunk("IDAT", deflateSync(pixels)), chunk("IEND", Buffer.alloc(0)),
+  ]));
+  console.log(file);
+}
+
+// Staged controller checks at the logical 1080p TV size, including the real HUD.
+if (hud) {
+  mkdirSync(directory, { recursive: true });
+  const width = 640, height = 360, stride = width * 2 * 3 + 1;
+  const pixels = Buffer.alloc(stride * height * 2);
+  const insets = { top: 6, bottom: 6, left: 10, right: 10, topLeft: 10, topRight: 10, bottomLeft: 10, bottomRight: 10 };
+  const title = attract && new game.LittleFireSim({ width, height, hud: insets, controller: "gamepad" });
+  const demo = title && new game.LittleFireRenderer(new game.MemBackend(), title);
+  for (const [i, day] of [6, 9, 12, 12].entries()) {
+    let renderer = demo;
+    if (title) {
+      const ticks = i ? game.SCENE_TICKS : game.IDLE_TICKS + 540;
+      for (let t = 0; t < ticks; t++) title.step();
+    } else {
+      const sim = new game.LittleFireSim({ width, height, standalone: true, hud: insets, inputMode: "pointer" });
+      sim.standaloneSeed = 1;
+      game.setupNight(sim, ["range", "magic", "keeper", "melee"][i], day, true);
+      sim.setControllerConnected(i % 2 ? "gamepad" : "remote");
+      Object.assign(sim, { phase: "night", cycleTick: Math.round(game.CYCLE_FRAMES * .81),
+        storyCard: null, bannerTimer: 0, calm: i === 1, cutaway: null });
+      Object.assign(sim.fire, { fuel: 19, lowFuel: true, hitNotice: i === 0 ? 45 : 0 });
+      if (i === 1) sim.hero.wood = 0;
+      if (i === 2) sim.weather = "blizzard";
+      const place = (e, x, y) => Object.assign(e, { x, y, z: sim.surfaceZ(x, y), yaw: Math.atan2(-x, -y) });
+      const boss = place(sim.spawnBoss(), -30, 32);
+      boss.brain.slamWindup = 15;
+      if (i === 2) place(sim.spawnBoss({ allowGuardian: false }), 48, 18).brain.chargeTimer = 10;
+      for (const [kind, x, y] of [["imp", -19, 13], ["brute", 30, -10], ["stalker", -47, -15]]) {
+        const e = place(sim.spawnWaveEnemy(kind), x, y);
+        if (kind === "imp") Object.assign(e, { windup: 6, windupMax: 12 });
+      }
+      sim.cutaway = null;
+      if (i === 3) {
+        sim.toggleSettings();
+        sim.settingsFocus = sim.settingsLayout().rows.find(r => r.def.id === "vibration").index;
+      }
+      const backend = new game.MemBackend();
+      renderer = new game.LittleFireRenderer(backend, sim);
+    }
+    renderer.draw();
+    const rgba = renderer.surface.buf;
+    for (let y = 0; y < height; y++) {
+      let dst = 1 + (y + (i >> 1) * height) * stride + (i % 2) * width * 3;
+      for (let x = 0; x < width; x++) {
+        const src = (y * width + x) * 4;
+        for (let c = 0; c < 3; c++) pixels[dst++] = rgba[src + c];
+      }
+    }
+  }
+  writeSheet(attract ? "attract" : "hud", width * 2, height * 2, pixels);
+  process.exit(0);
+}
+
+// Capture the software 3D pass before the interface is composited.
+if (lighting) {
+  mkdirSync(directory, { recursive: true });
+  const width = 288, height = 162;
+  const columns = campaign ? 3 : 2, rows = campaign ? game.ACT_DAYS : 2;
+  const stride = width * columns * 3 + 1;
+  const pixels = Buffer.alloc(stride * height * rows);
+  function capture(sim, index = -1) {
+    let captured = false;
+    const surface = new Proxy({
+      drawRGBA(w, h, rgba) {
+        if (w !== width || h !== height) throw new Error("Unexpected framebuffer size " + w + "x" + h);
+        if (index < 0) return;
+        captured = true;
+        for (let y = 0; y < h; y++) {
+          let dst = 1 + (y + Math.floor(index / columns) * h) * stride + (index % columns) * w * 3;
+          for (let x = 0; x < w; x++) {
+            const src = (y * w + x) * 4;
+            for (let c = 0; c < 3; c++) pixels[dst++] = rgba[src + c];
+          }
+        }
+      },
+    }, { get: (obj, key) => obj[key] ?? (() => undefined) });
+    const renderer = new game.LittleFireRenderer({
+      createSurface: () => surface, makeImage: () => null, makeAtlas: model => ({ model }),
+    }, sim);
+    return (slot = index) => {
+      index = slot;
+      captured = false;
+      renderer.draw();
+      if (slot >= 0 && !captured) throw new Error("Missing software frame");
+    };
+  }
+  if (campaign) {
+    const sim = new game.LittleFireSim({ width, height, standalone: true });
+    sim.standaloneSeed = 1;
+    sim.startGame("melee");
+    let draw;
+
+    const times = [0.34, 0.625, 0.81].map(t => Math.round(t * game.CYCLE_FRAMES));
+    let column = 0;
+    class ReviewPilot extends game.Autopilot {
+      tick(state) {
+        super.tick(state);
+        // Drain transient queues just as the host does between frames.
+        state.events.length = state.soundCues.length = 0;
+        const until = (times[column] ?? Infinity) - state.cycleTick;
+        if (until <= 0) {
+          draw(((state.day - 1) % rows) * columns + column++);
+        } else if (until <= 90 && until % 3 === 0) {
+          draw(-1);
+        } else if (until > 90) {
+          // Do not play old deaths when rendering resumes after a long gap.
+          state.deaths.length = 0;
+        }
+      }
+    }
+    const bot = new ReviewPilot();
+    for (let day = 1; day <= game.FINAL_NIGHT; day++) {
+      column = 0;
+      draw = capture(sim);
+      const weather = sim.weather;
+      const report = game.playDay(sim, bot);
+      console.log(day, weather, report.endState, report.kills);
+      if (column !== columns || !report.survived) throw new Error("Incomplete run on day " + day);
+      if (day % rows === 0) writeSheet("act-" + day / rows, width * columns, height * rows, pixels);
+    }
+  } else {
+    for (const [index, time] of [0.38, 0.625, 0.8, 0.38].entries()) {
+      const sim = new game.LittleFireSim({ width, height });
+      sim.startGame("melee");
+      sim.cycleTick = Math.round(game.CYCLE_FRAMES * time);
+      sim.phase = index === 2 ? "night" : index === 1 ? "dusk" : "day";
+      if (index === 3) {
+        sim.discoverCave();
+        Object.assign(sim.hero, sim.caveEntrance);
+        if (!sim.enterCave()) throw new Error("Cave fixture unavailable");
+      } else {
+        for (const [kind, x, y] of [["brute", -40, 4], ["imp", 64, 22], ["stalker", -84, 55]]) {
+          Object.assign(sim.spawnWaveEnemy(kind), { x, y, z: sim.surfaceZ(x, y), yaw: Math.atan2(-x, -y) });
+        }
+      }
+      capture(sim, index)();
+    }
+    writeSheet("lighting", width * columns, height * rows, pixels);
+  }
+  process.exit(0);
+}
+
+const kinds = Object.keys(game.FOES);
+for (const kind of selection) if (!kinds.includes(kind)) throw new Error("Choose from " + kinds.join(", "));
+mkdirSync(directory, { recursive: true });
+sheet("foes", (selection.length ? selection : kinds).map(k => [k, game.foeModel(k)]));
+const rigs = new game.CharacterRigs();
+const previews = (selection.length ? selection : kinds).map(kind => {
+  const preview = game.foePreview(rigs, kind, false);
+  const start = preview.moves().slice(0, -1).reduce((n, move) => n + move.ticks, 0);
+  return { kind, preview, start };
+});
+sheet("deaths", [0, 4, 9, 15, 23, 32].map(t => ["T " + t, t, 46 + t * 2.6, 12]), false, previews);
+if (!selection.length) {
+  // Fixed camera distances keep before/after captures aligned.
+  sheet("props", [
+    ["COLD", game.buildFirePitMesh(false), 28, 3],
+    ["LIT", game.buildFirePitMesh(true), 28, 3],
+    ["TENT", game.buildTentMesh(), 53, 9],
+    ["LOG", game.buildLogMesh(), 12, 3],
+    ["BRIDGE", game.buildBridgeMesh(), 84, 9],
+  ], true);
+  const forest = game.getForestMeshes();
+  const { body, runes, runesLit } = forest.runestoneParts;
+  const trees = game.getFlora();
+  sheet("trees", [
+    ["BIRCH", forest.birchTrees[0], 53, 22],
+    ...Object.entries(trees).map(([species, variants]) => [species, variants[0], 53, 22]),
+  ], true);
+  sheet("ground", [
+    ["SAPLING", forest.sapling, 20, 7],
+    ["ROCK", forest.rocks[0], 19, 3],
+    ...forest.flowers.map((mesh, i) => [["RED", "VIOLET", "CREAM"][i], mesh, 15, 3]),
+  ], true);
+  sheet("forest", [
+    ["STUMP", forest.stump, 15, 2.5],
+    ["RUIN", forest.ruinPillar, 32, 12],
+    ["CAVE", forest.cavernArch, 65, 14],
+    ["READ", [body, runes], 34, 13],
+    ["UNREAD", [body, runesLit], 34, 13],
+  ], true);
+  sheet("caves", kinds.filter(k => k !== "titan").map(k => [k, game.foeModel(k, true)]));
+  sheet("heroes", Object.entries(game.HERO_SPECS).map(([k, spec]) => [spec.name, game.heroModel(k)]));
+  sheet("npcs", Object.entries(game.npcAccents).map(([k, color]) => [k, game.npcModel(k, color)]));
+}

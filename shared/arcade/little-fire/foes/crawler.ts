@@ -13,9 +13,10 @@ const NOTICE = 150;
 
 export const crawler = defineFoe<CrawlerBrain>({
   kind: "crawler",
-  tuning: { hp: [34, 4], speed: 1.2, damage: 9, windup: 14, reach: 24, mass: 0.9, score: 65, deathCue: "foe-death-small" },
+  ambientCall: "foe-ambient-crawler",
+  tuning: { hp: [34, 4], speed: 1.2, damage: 9, windup: 14, recovery: 5, reach: 24, mass: 0.9, score: 65, deathCue: "foe-death-small" },
   look: {
-    rigScale: 1.4, hitSquash: 0.18, deathStyle: { spread: 1.0, up: 0.7, life: 1.0 },
+    rigScale: 1.4, hitSquash: 0.18, deathStyle: { spin: 1.18, bounce: 0.3, spread: 1.0, up: 0.7, life: 1.0 },
     decal: { r: 9, color: [26, 16, 32] },
   },
   // Splayed legs by quarter, the head forward, the stinger tail behind.

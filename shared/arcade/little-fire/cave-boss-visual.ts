@@ -28,9 +28,10 @@ export function drawCaveBoss(
   const quadruped = boss.move === "ring";
   const floating = boss.move === "cross" || boss.move === "mark";
   const moving = attack || recovery || floating ? 0 : 1;
+  const recoil = fx.calm || attack ? 0 : hitFlash / 8;
   const pose = quadruped
-    ? quadrupedPose(rig.parts.length, rig.slot, phase, moving, hitFlash / 8)
-    : humanoidPose(rig.parts.length, rig.slot, phase, moving, -1, hitFlash / 8);
+    ? quadrupedPose(rig.parts.length, rig.slot, phase, moving, recoil)
+    : humanoidPose(rig.parts.length, rig.slot, phase, moving, -1, recoil);
   if (floating) pose.lift += 2 + Math.sin(phase * 0.48) * 1.8;
   if (attack && quadruped) {
     pose.parts[0].pitch = -0.32 * progress;
@@ -56,7 +57,8 @@ export function drawCaveBoss(
   const shown = fx.time === undefined ? pose : fadePose(boss, key, pose, fx.time, attack ? 0 : undefined);
   // The body heats as a blow gathers, flickering in the last beat before it lands.
   const flicker = !fx.calm && progress > 0.8 && Math.floor((fx.time ?? 0) / 3) % 2 === 0 ? 0.25 : 0;
-  const tint = hitFlash ? 2 : 1.25 + 0.45 * progress + flicker + (fx.enraged ? 0.15 : 0);
+  const lit = 1.25 + 0.45 * progress + flicker + (fx.enraged ? 0.15 : 0);
+  const tint = lit + (2 - lit) * Math.min(1, hitFlash / 6);
   const xf = drawMovingRig(boss, fb, cam, rig, shown, x, y, z, yaw, tint);
   drawBossAura(fb, cam, boss, x, y, z, progress, fx);
   if (fx.dazed) drawDazed(fb, cam, x, y, z + 42, fx.calm ? 0 : fx.time ?? 0);

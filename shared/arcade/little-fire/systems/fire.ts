@@ -47,6 +47,10 @@ export class FireSystem {
   get canFeedFire(): boolean {
     // Cold Hearth (a Valhalla oath): the fire takes no wood after dark.
     if (this.ctx.hasOath("cold-hearth") && this.ctx.phase === "night") return false;
+    // Fuel burns in fractions. A second press at capacity must not spend
+    // another log for a rounded "+0 FIRE" or award points.
+    const { lit, fuel, maxFuel } = this.ctx.fire;
+    if (lit && Math.round(maxFuel - fuel) < 1) return false;
     return this.ctx.state === "play" && this.ctx.hero.wood > 0 && this.heroFireDist <= FIRE_FEED_RANGE;
   }
 
@@ -98,7 +102,7 @@ export class FireSystem {
 
   /** Light or feed the main fire with 1 wood. */
   feedFire(): boolean {
-    if (this.ctx.state !== "play" || this.ctx.hero.wood <= 0 || this.heroFireDist > 64) return false;
+    if (!this.canFeedFire) return false;
     this.ctx.hero.wood--;
     const wasLit = this.ctx.fire.lit;
     const before = this.ctx.fire.fuel;
@@ -106,6 +110,7 @@ export class FireSystem {
     this.ctx.fire.fuel = clamp((wasLit ? this.ctx.fire.fuel : FIRE_START - WOOD_FUEL) + WOOD_FUEL, 0, this.ctx.fire.maxFuel);
     this.ctx.fire.level = this.ctx.fire.fuel >= 85 ? 3 : this.ctx.fire.fuel >= 45 ? 2 : 1;
     this.ctx.fire.stoked = 25;
+    this.ctx.fire.lowFuel = this.ctx.fire.fuel < 25;
     this.ctx.addScore(wasLit ? 15 : 40);
     if (!wasLit) this.ctx.soundAt("world-fire-light", this.ctx.fire);
     this.ctx.events.push("feed");
@@ -131,7 +136,7 @@ export class FireSystem {
         color: i % 2 ? "#ffb347" : "#fff2a0",
         life: 32,
         maxLife: 32,
-        kind: "ember",
+        kind: "ember", hearth: true,
       });
     }
     return true;
@@ -147,12 +152,14 @@ export class FireSystem {
   /** A blow on the fire eats its fuel. True when it puts the fire out. */
   strikeFire(damage: number, shake = 0): boolean {
     const fireDamage = this.damageToFire(damage);
+    // Refresh one HUD cue independently of combat invulnerability.
+    this.ctx.fire.hitNotice = 60;
     if (this.hearthShieldUp) {
       const { hero } = this.ctx;
       this.ctx.burst((hero.x + this.ctx.fire.x) / 2, (hero.y + this.ctx.fire.y) / 2, hero.z + 12, "#ffd58c", 8);
     }
     this.ctx.fire.fuel = Math.max(0, this.ctx.fire.fuel - fireDamage);
-    this.ctx.events.push("hero-hurt");
+    this.ctx.events.push("hearth-hit");
     if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, shake);
     this.ctx.pops.push({ text: `-${fireDamage} FIRE`, color: "#ff4d6d", x: this.ctx.fire.x, y: this.ctx.fire.y, z: 20, life: 45 });
     if (this.ctx.fire.fuel > 0) return false;

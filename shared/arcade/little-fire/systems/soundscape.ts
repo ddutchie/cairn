@@ -8,12 +8,12 @@ import { type AcousticEcho, type AcousticProbe, type AcousticReflection, type Ac
 import type { AmbienceLevels } from "../../pixel/ambience";
 import { arcadeFx } from "../../pixel/fx-settings";
 import { clamp } from "../../pixel/kinds";
-import type { LittleFireCue } from "../../pixel/sound";
+import { TAKES, type LittleFireCue } from "../../pixel/sound";
 import { CAVE_TILE, caveTileKey, CRYPT_FROM } from "../cave";
 import { nearbyCaveScenery } from "../cave-scenery";
 import { FOES } from "../foes";
 import type { Enemy } from "../sim";
-import { nextAmbientCall } from "../soundscape";
+import { nextAmbientCall, type AmbientCall } from "../soundscape";
 import { isGusty, isRainy, isSnowy, SNOW_LINE } from "../weather";
 import { actForDay } from "../acts";
 import type { SimCtx } from "./ctx";
@@ -59,8 +59,11 @@ export class SoundSystem {
   readonly debugLog: { event: string; x: number; y: number; gain: number; muffle: number; blocked: boolean; at: number }[] = [];
 
   private nextAmbientCallAt = 240;
+  private previousCall?: AmbientCall;
 
   nextEnemyCall = 0;
+  private readonly voiceTakes = new Map<string, number>();
+  private lastCaller?: Enemy["kind"];
 
   soundAt(event: LittleFireCue["event"], source: { x: number; y: number; z?: number }): void {
     const { x, y } = source;
@@ -68,6 +71,8 @@ export class SoundSystem {
     if (distance >= 240 || this.soundCues.length >= 48) return;
     const blocked = this.soundObstructed(x, y);
     const warning = event.startsWith("foe-") && event.endsWith("-tell");
+    // Special attacks such as a bat dive have their own timers.
+    if (warning) this.nextEnemyCall = Math.max(this.nextEnemyCall, this.ctx.animT + 45);
     const foe = event.startsWith("foe-");
     const falloff = 1 - distance / (foe ? 340 : 280);
     const gain = warning ? Math.max(0.44, falloff * (blocked ? 0.64 : 1))
@@ -77,7 +82,12 @@ export class SoundSystem {
     const dx = clamp((x - this.ctx.hero.x) / 240, -1, 1);
     const dy = clamp((y - this.ctx.hero.y) / 240, -1, 1);
     const dz = source.z !== undefined ? clamp((source.z - this.ctx.hero.z) / 120, -1, 1) : 0;
-    this.soundCues.push({ event, x, y, gain, pan: this.soundPan(x, y), muffle, dx, dy, dz });
+    const cue: LittleFireCue = { event, x, y, gain, pan: this.soundPan(x, y), muffle, dx, dy, dz };
+    if (event.startsWith("foe-ambient-")) {
+      cue.take = this.voiceTakes.get(event) ?? 0;
+      this.voiceTakes.set(event, (cue.take + 1) % TAKES);
+    }
+    this.soundCues.push(cue);
     if (arcadeFx().debugSounds) {
       this.debugLog.push({ event, x, y, gain, muffle, blocked, at: Date.now() });
       if (this.debugLog.length > 40) this.debugLog.shift();
@@ -197,7 +207,16 @@ export class SoundSystem {
   }
 
   get ambience(): AmbienceLevels {
-    return { ...this.ambienceBeds, space: this.acousticSpace };
+    const levels = this.ambienceBeds;
+    // Let location and attack information through dense weather, then ease back
+    // into the full bed. Leave directional sources and tension alone.
+    if (this.ctx.state === "play" && !this.ctx.cave) {
+      const scale = 1 - Math.min(0.32, this.danger * 0.08);
+      for (const layer of ["wind", "rain", "blizzard", "snow", "night"] as const) {
+        if (levels[layer]) levels[layer] *= scale;
+      }
+    }
+    return { ...levels, space: this.acousticSpace };
   }
 
   /** Adaptive Nordic music targets for the hero's current situation. */
@@ -340,19 +359,30 @@ export class SoundSystem {
 
   stepEnemyCall(): void {
     if (this.ctx.state !== "play" || this.ctx.animT < this.nextEnemyCall) return;
+    const previous = this.nextEnemyCall ? this.lastCaller : undefined;
     this.nextEnemyCall = this.ctx.animT + 24;
-    let nearest: Enemy | undefined;
-    let range = 175;
+    let caller: Enemy | undefined;
+    let best = Infinity;
     for (const foe of this.ctx.enemies) {
-      if (foe.hp <= 0 || foe.dormant || foe.nest || foe.windup || FOES[foe.kind].telling?.(foe.brain as never) || foe.caveAttack || FOES[foe.kind].busy?.(foe.brain as never)) continue;
+      if (foe.hp <= 0 || foe.dormant || foe.nest) continue;
       const distance = Math.hypot(foe.x - this.ctx.hero.x, foe.y - this.ctx.hero.y);
-      if (distance >= range) continue;
-      nearest = foe;
-      range = distance;
+      if (distance >= 175) continue;
+      const def = FOES[foe.kind];
+      // Give the whole pack a beat of silence during a warning or strike.
+      if (foe.windup || foe.struck || foe.aim || foe.caveAttack || def.telling?.(foe.brain as never)
+        || (foe.isBoss && def.unstoppable?.(foe, foe.brain as never))) return;
+      if (foe.hitFlash || def.busy?.(foe.brain as never)) continue;
+      // Prefer a different voice within 45 units of the nearest candidate.
+      const score = distance + (previous === foe.kind ? 45 : 0);
+      if (score >= best) continue;
+      caller = foe;
+      best = score;
     }
-    if (!nearest) return;
-    this.nextEnemyCall = this.ctx.animT + 105 + (this.ctx.animT + nearest.id * 17) % 83;
-    this.soundAt(FOES[nearest.kind].ambientCall ?? "foe-ambient-growl", nearest);
+    if (!caller) return;
+    const pause = previous === caller.kind ? 210 : 135;
+    this.nextEnemyCall = this.ctx.animT + pause + (this.ctx.animT + caller.id * 17) % 83;
+    this.lastCaller = caller.kind;
+    this.soundAt(FOES[caller.kind].ambientCall, caller);
   }
 
   /** The last lightning strike (animT and where), for the renderer's flash. Its thunder follows later. */
@@ -383,14 +413,27 @@ export class SoundSystem {
     }
     if (this.ctx.state !== "play" || this.ctx.animT < this.nextAmbientCallAt) return;
     const zone = this.ctx.cave ? this.ctx.currentZone : this.ctx.zoneAt(this.ctx.hero.x, this.ctx.hero.y);
+    const { hero, fire } = this.ctx;
+    const riverY = this.ctx.cave ? Infinity : this.ctx.riverCenterY(hero.x);
+    // Leave room for combat tells and the existing low-fuel sputter.
+    const quietSurface = !this.ctx.cave && this.danger === 0;
     const pick = nextAmbientCall({
       space: this.acousticSpace,
       phase: this.ctx.phase,
       weather: this.ctx.weather,
       wooded: zone === "woods" || zone === "hollow",
-    }, this.ctx.soundRand);
+      nearHearth: quietSurface && fire.lit && fire.fuel > fire.maxFuel * 0.2
+        && Math.hypot(hero.x - fire.x, hero.y - fire.y) < 85,
+      nearRiver: quietSurface && Math.abs(hero.y - riverY) < 70,
+    }, this.ctx.soundRand, this.previousCall);
+    this.previousCall = pick.call;
     this.nextAmbientCallAt = this.ctx.animT + pick.wait;
     if (!pick.call) return;
+    if (pick.call === "amb-ember-pop") return this.soundAt(pick.call, fire);
+    if (pick.call === "amb-river-ripple") {
+      const x = hero.x + Math.cos(pick.angle) * 32;
+      return this.soundAt(pick.call, { x, y: this.ctx.riverCenterY(x) });
+    }
     const at = {
       x: this.ctx.hero.x + Math.cos(pick.angle) * pick.distance,
       y: this.ctx.hero.y + Math.sin(pick.angle) * pick.distance,

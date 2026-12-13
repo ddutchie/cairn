@@ -14,6 +14,7 @@ import type { PixelHud } from "./pixel/hud";
 import { isRunOver } from "./pixel/results";
 import type { LittleFireCue } from "./pixel/sound";
 import { musicChanged, type MusicLevels } from "./little-fire/systems/music";
+import { FeedbackGate, type Pulse } from "./little-fire/feedback";
 import type { RegistrySim } from "./registry";
 
 export type Gpu3DGameId = "little-fire" | "powder-run" | "tideglass" | "astro-miner" | "wayfinder";
@@ -52,6 +53,7 @@ export type GameToHostMsg =
   | { type: "ready" }
   | { type: "frame"; probe: number }
   | { type: "impactEcho"; echo: AcousticEcho; audible: boolean; debug: boolean }
+  | { type: "feedback"; pulses: Pulse[] }
   | { type: "soundCues"; list: LittleFireCue[] }
   | { type: "events"; list: string[]; reflection?: AcousticReflection }
   | { type: "acoustics"; space: string; tick: number; reflection: AcousticReflection | null }
@@ -99,7 +101,9 @@ export interface GameOutbox {
 }
 
 /** Turns what a sim produces each frame into `GameToHostMsg`s, the same way in every runtime. */
-export function createGameOutbox(sim: OutboxSim, best: number, post: (msg: GameToHostMsg) => void): GameOutbox {
+export function createGameOutbox(sim: OutboxSim, best: number, post: (msg: GameToHostMsg) => void, game?: Gpu3DGameId): GameOutbox {
+  const feedback = game === "little-fire" ? new FeedbackGate() : undefined;
+  let vibration: boolean | undefined;
   let savedBest = best;
   let ended = false;
   let lastAmb: AmbienceLevels | undefined;
@@ -111,6 +115,14 @@ export function createGameOutbox(sim: OutboxSim, best: number, post: (msg: GameT
   });
   return {
     afterSteps(fx, audible) {
+      if (feedback && vibration !== undefined && vibration !== fx.vibration) {
+        post({ type: "fxPatch", patch: { vibration: fx.vibration } });
+      }
+      vibration = fx.vibration;
+      if (feedback && vibration && (sim.events.length || sim.soundCues?.length)) {
+        const pulses = feedback.take(sim.events, sim.soundCues ?? [], Date.now());
+        if (pulses) post({ type: "feedback", pulses });
+      }
       if (sim.events.length) {
         const isShot = sim.events.some(reflectedWeapon);
         const reflection = isShot ? sim.weaponReflection : undefined;

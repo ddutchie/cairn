@@ -34,6 +34,7 @@ export interface SheetCtx {
   readonly H: number;
   readonly hud: PixelHud;
   /** A gamepad is driving: the tab row makes room for LB / RB labels. */
+  readonly controllerConnected: boolean;
   readonly bumperHints: boolean;
   /** Embedded iOS app exposes its own JS-side settings sheet: omit the GFX tab. */
   readonly hideGraphicsMenu: boolean;
@@ -213,7 +214,7 @@ export class SheetSystem {
     const s = this.ctx;
     s.showSheet = !s.showSheet;
     if (s.showSheet) {
-      this.tabFocus = false;
+      this.tabFocus = s.controllerConnected;
       s.campSelection = "hearth";
       if (initialTab) {
         s.sheetTab = initialTab;
@@ -342,7 +343,13 @@ export class SheetSystem {
       return true;
     }
     // Tab bar navigation (lets Siri Remote / D-pad switch all 5 tabs without shoulder buttons).
-    if (s.sheetTab === "hero" || s.sheetTab === "map") {
+    if (!this.tabFocus && s.controllerConnected && (s.sheetTab === "hero" || s.sheetTab === "map")
+        && (code === "ArrowUp" || code === "KeyW")) {
+      this.tabFocus = true;
+      s.events.push("select");
+      return true;
+    }
+    if (!this.tabFocus && (s.sheetTab === "hero" || s.sheetTab === "map")) {
       // Cave-map panning first, so Left/Right pan the map instead of switching tabs there. While the tab bar
       // has focus, Left/Right keep moving through the tabs.
       if (s.sheetTab === "map" && s.cave) {

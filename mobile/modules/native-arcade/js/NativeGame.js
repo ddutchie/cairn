@@ -142,6 +142,7 @@ const surf2d = new Surface2D();
 let mode2d = false;
 let was2d = false;
 let wasCave = false;
+let demoWorld;
 let cachedPuddles = null;
 let puddleMap = null;
 const lightVP = uniforms.subarray(112, 128);
@@ -156,9 +157,9 @@ let pointShadows = false;
 let pointDebug = false;
 let shadowCasters = null;
 let capturing = false;
-const profile = new Float32Array(27);
+const profile = new Float32Array(32);
 const spanStarts = new Float64Array(profile.length);
-const spanIndex = { setup: 1, terrain: 2, camp: 3, props: 4, actors: 5, fx: 6, blit: 7, river: 10, "land-cache": 11, "blob-shadows": 12, "props-rocks": 13, "props-scatter": 14, "props-grass": 15, "props-decor": 16, "props-trees": 17, "props-drops": 18, "world-overlay": 19, hud: 20, "land-material": 21, "land-coverage": 22, "actors-foes": 23, "actors-wildlife": 24, "actors-fx": 25, "actors-hero": 26 };
+const spanIndex = { setup: 1, terrain: 2, camp: 3, props: 4, actors: 5, fx: 6, blit: 7, river: 10, "land-cache": 11, "blob-shadows": 12, "props-rocks": 13, "props-scatter": 14, "props-grass": 15, "props-decor": 16, "props-trees": 17, "props-drops": 18, "world-overlay": 19, hud: 20, "land-material": 21, "land-coverage": 22, "actors-foes": 23, "actors-wildlife": 24, "actors-fx": 25, "actors-hero": 26, "camp-tent": 27, "camp-fire": 28, "camp-village": 29, "camp-npcs": 30, "camp-torches": 31 };
 /** Whether span timings are wanted: the perf overlay is showing or a bench is running. */
 function profiling() { return !!bench || !!arcadeFx().perfOverlay; }
 const profiler = {
@@ -290,7 +291,7 @@ let deckCutaway = 0;
 /** True once Metal returns a full hearing map: ray tracing is running, so its shader does the camera cutaway. */
 let shaderCutaway = false;
 function requestHearing() {
-  const hero = sim?.hero;
+  const hero = sim?.attract?.guest?.hero ?? sim?.hero;
   if (!hero || typeof sim.setTracedHearing !== "function") return null;
   if (hearingPending && performance.now() - hearingPending.at > 500) hearingPending = null;
   if (hearingPending || ++hearingFrame % 8 !== 0) return null;
@@ -638,8 +639,9 @@ function captureWorld(fb) {
   if (pointShadows) {
     for (let i = 0; i < uniforms[43]; i++) {
       const p = rig.points[i];
-      const campfire = !sim.cave && sim.fire?.lit && sim.fire.fuel > 0 &&
-        p.x === sim.fire.x && p.y === sim.fire.y && i === 0;
+      const fire = sim.attract?.guest?.fire ?? sim.fire;
+      const campfire = !sim.cave && fire?.lit && fire.fuel > 0 &&
+        p.x === fire.x && p.y === fire.y && i === 0;
       const priority = campfire ? 2 : p.shadow ?? 0;
       if (p.intensity > 0.04 && p.range > 16 && priority > bestPriority) {
         bestPriority = priority;
@@ -852,7 +854,7 @@ function bootGame(boot) {
     setupNight8(sim, 233, 320);
     renderer = new LittleFireRenderer(backend, sim);
   }
-  outbox = createGameOutbox(sim, boot?.best ?? 0, postHost);
+  outbox = createGameOutbox(sim, boot?.best ?? 0, postHost, boot?.id);
 }
 
 // Touches by id, matching gpu-arcade-standalone.ts: either steer + hop button, or drag + action button.
@@ -1014,10 +1016,11 @@ globalThis.nativeGame = {
   stick(x, y) { if (!paused) sim.setStick?.(x, y); },
   setController(mode) { sim?.setControllerConnected?.(mode); },
   /** Render one SFX event to mono Float32 PCM at `RATE` Hz for native AVAudioEngine playback. */
-  renderSfx(event) {
+  renderSfx(key) {
+    const [event, variant] = key.split("#");
     const takes = soundTakes(event);
     if (!takes.length) return null;
-    return { rate: RATE, pcm: renderPcm(takes[0], MASTER_RENDER_GAIN, RATE) };
+    return { rate: RATE, pcm: renderPcm(takes[Number(variant)] ?? takes[0], MASTER_RENDER_GAIN, RATE) };
   },
   /** Render one looping ambience bed to mono Float32 PCM at `RATE` Hz for native AVAudioEngine playback,
    *  with its mix level (`LAYER_GAIN`) baked in, so the native player's volume is the game's 0–1 level. */
@@ -1088,7 +1091,13 @@ globalThis.nativeGame = {
     }
   },
   setCozyNight(exitAfterFrames) {
+    if (sim.state === "title") {
+      sim.standaloneSeed = 42;
+      sim.startGame("melee");
+    }
     sim.calm = true;
+    sim.weather = "clear";
+    sim.enemies.length = 0;
     if (enterCozyNight(0)) cozyExitFrames = exitAfterFrames;
   },
   setCozyCycle() { cozyCycleFrame = 0; },
@@ -1200,7 +1209,7 @@ globalThis.nativeGame = {
     outbox.afterDraw(arcadeFx(), paused);
     outbox.ambience(performance.now(), paused);
     // At the top of the title screen the Apple TV's Menu button belongs to the system (Home).
-    const menuRoot = sim.state === "title" && !sim.showSettings && !sim.confirmNewRun && (sim.titleFocus ?? "class") === "class";
+    const menuRoot = sim.state === "title" && !sim.attract?.guest && !sim.showSettings && !sim.confirmNewRun && (sim.titleFocus ?? "class") === "class";
     if (menuRoot !== lastMenuRoot) {
       lastMenuRoot = menuRoot;
       postHost({ type: "menuRoot", root: menuRoot });
@@ -1210,7 +1219,9 @@ globalThis.nativeGame = {
       probe = undefined;
     }
     const isCave = !!sim.cave;
-    const cut = isCave !== wasCave || mode2d !== was2d;
+    const demo = sim.attract?.guest;
+    const cut = isCave !== wasCave || mode2d !== was2d || demoWorld !== demo?.worldVersion;
+    demoWorld = demo?.worldVersion;
     wasCave = isCave;
     was2d = mode2d;
     if (mode2d) {
@@ -1245,7 +1256,7 @@ globalThis.nativeGame = {
     const deckTarget = shaderCutaway && fb.overheadDeckCutaway ? 1 : 0;
     deckCutaway += (deckTarget - deckCutaway) * 0.18;
     cutaway += (Math.max(cutawayTarget, deckTarget) - cutaway) * 0.12;
-    const hero = sim?.hero;
+    const hero = sim?.attract?.guest?.hero ?? sim?.hero;
     const backdrop = fb.customBackdrop ? new Uint8Array(fb.buf32.buffer, fb.buf32.byteOffset, fb.w * fb.h * 4) : null;
     return { profile: profiling() ? Array.from(profile) : null, uniforms, extraLights: uniforms[43] > 8 ? extraLights : null, cut,
       terrainUpdates, terrainRemovals,
@@ -1276,6 +1287,6 @@ globalThis.nativeGame = {
       heat: fb.heatHaze ? Array.from(fb.heatHaze) : null,
       cutaway: hero && cutaway > 0.01 ? [hero.x, hero.y, hero.z + 7, cutaway] : null,
       deckCutaway,
-      probeCenter: sim?.hero ? [sim.hero.x, sim.hero.y, sim.hero.z ?? 0] : null };
+      probeCenter: hero ? [hero.x, hero.y, hero.z ?? 0] : null };
   }
 };

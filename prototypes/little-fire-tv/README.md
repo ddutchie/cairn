@@ -63,6 +63,7 @@ xcrun -sdk appletvos swiftc -swift-version 6 -target arm64-apple-tvos17.0 \
   prototypes/little-fire-tv/SaveStore.swift \
   prototypes/little-fire-tv/SoundEngine.swift \
   mobile/modules/native-arcade/ios/NativeGameView.swift \
+  mobile/modules/native-arcade/ios/NativeGameShaders.swift \
   mobile/modules/native-arcade/ios/NativeRayScene.swift \
   mobile/modules/native-arcade/ios/NativeGameScript.swift \
   mobile/modules/native-arcade/ios/NativeGPUTimers.swift
@@ -101,15 +102,18 @@ If no Xbox/PlayStation/MFi controller is connected on Apple TV, the Siri Remote 
 
 ---
 
-## 4. Live In-Game Graphics Settings
+## 4. Live in-game settings
 
-Press **Options** (controller) or **`G`** (keyboard) on the Title screen or during a run to open the **Graphics** panel over the live 3D scene:
+Press **Options** (controller) or **`G`** (keyboard) on the Title screen or during a run to open **Settings**. Apple TV selects quality and resolution automatically.
 
 - **Quality:** `LOW` (direct + shadows + bloom) / `BALANCED` (+ GTAO + SSR) / `HIGH` (+ RTGI + volumetrics + dense grass)
 - **Resolution (Crisp):** `1X` / `2X` / `4X`
 - **Temporal AA (TAA):** `ON` / `OFF`
 - **Upscale (TAAU):** `ON` / `OFF`
 - **Bloom / Vignette / Film Grain / Weather FX / Perf HUD**
+- **Vibration** is on by default and independent of sound. Supported Apple TV and native Mac gamepads use Core Haptics. The Siri Remote keeps visual and audio cues. In the mobile game, use **Visual effects → Vibration** for device haptics.
+
+The shared cue selector in `shared/arcade/little-fire/feedback.ts` chooses one pattern per frame. Hero damage gives one firm pulse, hearth damage gives two lighter taps, nearby Titan slams give a low rumble and gathering gives a small tick. High priority warnings can interrupt ordinary contact feedback.
 
 All changes apply live to both Metal and JS and are saved automatically.
 
@@ -120,3 +124,47 @@ All changes apply live to both Metal and JS and are saved automatically.
 - **Procedural worlds (`standalone: true`):** Every new run calls `generateStandaloneWorld()` (`shared/arcade/little-fire/standalone-world.ts`) to seed 4–6 game-specific Little Fire regions and omens. Continuing a saved run restores its saved world (`save.projects`) instead of re-seeding.
 - **Audio (`SoundEngine.swift`):** Uses `AVAudioEngine` with a 12-voice SFX pool + looping stereo ambience beds. Each sound is rendered once from Cairn's shared JS synth (`renderSfx` / `renderAmbience`) and cached as an `AVAudioPCMBuffer`.
 - **tvOS Home-button protection:** `LittleFireTVViewController` subclasses `GCEventViewController` with `controllerUserInteractionEnabled = false` so pressing **B / Menu** stays inside menus instead of exiting to the Apple TV Home Screen.
+
+## Capture voxel review sheets
+
+From the repository root with Node 22.2 or newer, run `node scripts/little-fire-sheets.mjs`.
+Open `tmp/little-fire-sheets/` for labeled front and back PNGs of heroes, NPCs, surface foes
+and cave foes. The additional `props.png` uses the software renderer for two fixed views of the static camp meshes, without cloth motion or flame effects.
+`forest.png` shows the stump, pillar, cave entrance and both runestone states.
+`deaths.png` samples the seeded model viewer at six ticks after defeat. The camera follows the expected travel and widens with time. Selecting specific foes also generates this sheet.
+For a fixed lighting comparison, run `node scripts/little-fire-sheets.mjs tmp/little-fire-sheets --lighting`. The four panels of `lighting.png` show day, dusk, night and the cave entrance in reading order. These are software 3D frames before interface overlays. Check Metal bloom, shadows and fog on the TV.
+For a continuous Warden playthrough on standalone seed 1, run `node scripts/little-fire-sheets.mjs tmp/little-fire-sheets --campaign`. Each `act-1.png` through `act-4.png` has one day per row, with daylight, dusk and battle from left to right. The software renderer samples the run without the HUD or screen overlays, warming up for 90 ticks before each frame. Use the TV for weather particles, UI legibility and performance.
+`trees.png` compares the five tree species and `ground.png` shows saplings, rocks and flowers. The default output directory is ignored by Git. Rerunning replaces those files.
+
+For a comparison, save the same lineup in two directories before and after editing the models.
+
+```sh
+node scripts/little-fire-sheets.mjs /tmp/before imp thief brute titan stalker shaman
+node scripts/little-fire-sheets.mjs /tmp/after imp thief brute titan stalker shaman
+```
+
+With a lineup only `foes.png` is written, in the requested order. Each voxel occupies six pixels.
+Both views preserve the same X axis so you can compare details vertically. These are static
+voxel projections. Check scale, motion, lighting, held items and low-poly props in the game.
+
+### Controller HUD review
+
+Run `node scripts/little-fire-sheets.mjs tmp/little-fire-sheets --hud` for `hud.png`. This uses the software renderer with the TV's 640 × 360 logical layout, overscan insets and locked quality settings. The staged scenes show a night 6 hearth hit, night 9 with no wood in calm mode, twin attacks in a blizzard and the vibration setting. The left column uses the remote and the right uses a gamepad. Check actual contrast, input, haptics and frame pacing on hardware.
+
+### Idle demo
+
+Leave the class cards focused for 20 seconds. Every 24 seconds the game switches to another live seeded scene. Only unlocked heroes appear. The first button, stick gesture or tap returns to the existing selection. Settings, new-run confirmation and save previews suppress the demo. The title retains audio, save and feedback ownership.
+
+Run `node scripts/little-fire-sheets.mjs tmp/little-fire-sheets --attract` to sample each scene nine seconds in. The four panels in `attract.png` use the software renderer and the locked starting roster. Check fades, Menu, stick release and the first live frame on Metal separately.
+
+## 6. Performance bench harness
+
+```bash
+npm run arcade:bench-tv -- --list
+npm run arcade:bench-tv -- --tiers a19 --scenario night8 --duration 60
+npm run arcade:bench-tv -- --tiers a19,a15,a12 --ablate
+```
+
+`scripts/bench-little-fire-tv.mjs` drives the macOS prototype (`scripts/run-little-fire-tv.js --build-only` first) one config per run with `--perf-log --gpu-timers`, time-boxes each run (default 60 s, first 15 s warmup) and writes `tmp/little-fire-tv-bench/<timestamp>/summary.md` with fps, GPU/JS p95 and per-pass GPU ms. `--scenario cave` runs the camp→cavern bench instead of night 8; `--full` waits for the BENCH summary (`--bench-exit`); `--no-build` skips the rebuild.
+
+Bench on the Mac, not the Apple TV simulator: the simulator runs Metal on the host GPU with no ray tracing (`Ray tracing: off (supported false)`), so its GPU times don't predict any Apple TV. The `--tier a12|a15|a19` flags reproduce each box's resolution/quality path on the Mac. Use the simulator only to verify boot and bench flow (`xcrun simctl launch --console … --bench-night 8 --perf-log --gpu-timers`); use a physical Apple TV for absolute numbers.

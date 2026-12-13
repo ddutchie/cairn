@@ -78,6 +78,7 @@ final class SoundEngine {
 
     private var sfxCache: [String: AVAudioPCMBuffer] = [:]
     private var sfxPending: Set<String> = []
+    private var bedTargets: [String: Float] = [:]
     private var ambPlayers: [String: AVAudioPlayerNode] = [:]
     private var ambBuffers: [String: AVAudioPCMBuffer] = [:]
     /// Rear-left / rear-right surround wrap nodes for enveloping stereo beds on multichannel routes.
@@ -599,7 +600,7 @@ final class SoundEngine {
         musicTimer?.invalidate()
         musicTimer = nil
         for p in sfxPlayers { p.stop() }
-        for p in ambPlayers.values { p.stop() }
+        for p in ambPlayers.values { p.stop(); p.volume = 0 }
         for p in musicPlayers.values { p.stop() }
         stingerPlayer?.stop()
         engine.stop()
@@ -638,7 +639,10 @@ final class SoundEngine {
                     let dz = Float(cue["dz"] as? Double ?? 0)
                     // Map Little Fire world (+X right, +Y north/up, +Z elevation) into
                     // Apple 3D listener space (+X right, +Y up, -Z in front, +Z behind).
-                    playSfx(event, gain: gain * (1 - muffle * 0.45), x: dx * 8.0, y: dz * 4.0, z: -dy * 8.0, reverb: spaceReverbBlend)
+                    // Cache each rendered voice separately, including on surround routes.
+                    let take = cue["take"] as? Int ?? 0
+                    let key = take > 0 ? "\(event)#\(take)" : event
+                    playSfx(key, gain: gain * (1 - muffle * 0.45), x: dx * 8.0, y: dz * 4.0, z: -dy * 8.0, reverb: spaceReverbBlend)
                 }
             }
         case "ambience":
@@ -868,17 +872,15 @@ final class SoundEngine {
                 let envOut = max(0.001, environment.outputVolume)
                 if isSpatial {
                     let ambScale = ambVolumeLevel / envOut
-                    player.volume = max(0, min(1.8, targetVol * ambScale * 1.15))
+                    bedTargets[layer] = max(0, min(1.8, targetVol * ambScale * 1.15))
                     player.position = AVAudio3DPoint(x: pan * 6.0, y: 0, z: -dirY * 6.0)
                 } else {
-                    player.volume = max(0, min(1, targetVol * (spatializeBeds ? 0.82 : 1.0)))
+                    bedTargets[layer] = max(0, min(1, targetVol * (spatializeBeds ? 0.82 : 1.0)))
                     player.pan = max(-1, min(1, pan))
                 }
                 if targetVol > 0.004 && !player.isPlaying, ensureStarted(), let buf = ambBuffers[layer] {
                     player.scheduleBuffer(buf, at: nil, options: .loops, completionHandler: nil)
                     safePlay(player, "line 546")
-                } else if targetVol <= 0.004 && player.isPlaying {
-                    player.stop()
                 }
                 // Keep rear-surround wrap in lockstep for enveloping weather/room beds.
                 rear?.setTarget("bed:" + layer, targetVol > 0.004 ? targetVol * ambVolumeLevel * Self.bedRearLevel : 0)
@@ -917,6 +919,7 @@ final class SoundEngine {
             // so rain, blizzard, wind, night crickets, and cave air genuinely wrap around the room.
             rear?.add("bed:" + layer, stereoBuffer)
         }
+        node.volume = 0
         ambPlayers[layer] = node
     }
 
@@ -1046,6 +1049,17 @@ final class SoundEngine {
 
     private func stepMusicFade() {
         let dt: Float = 1.0 / 30.0
+        // Use the existing 30 Hz mixer clock. Stop a loop only once its tail is silent.
+        for (layer, player) in ambPlayers where player.isPlaying {
+            let target = bedTargets[layer] ?? 0
+            let current = player.volume
+            let rate: Float = target < current ? 6 : 3
+            player.volume = current + (target - current) * (1 - exp(-rate * dt))
+            if target <= 0.004 && player.volume <= 0.005 {
+                player.volume = 0
+                player.stop()
+            }
+        }
         let duckTarget: Float = CACurrentMediaTime() < musicDuckUntil ? 0.28 : 1.0
         let duckRate: Float = duckTarget < musicDuck ? 12.0 : 2.2
         musicDuck += (duckTarget - musicDuck) * (1 - exp(-duckRate * dt))

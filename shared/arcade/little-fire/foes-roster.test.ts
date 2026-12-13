@@ -18,6 +18,61 @@ function field(): LittleFireSim {
   return sim;
 }
 
+describe("melee feedback", () => {
+  it("confirms one cleave and no damage on protected bones", () => {
+    const sim = field();
+    sim.weapon = "deep";
+    const brute = sim.spawnWaveEnemy("brute");
+    hit(sim, brute, 1);
+    hit(sim, sim.spawnWaveEnemy("imp"), 1);
+    expect(brute.hitWeight).toBeGreaterThan(1);
+    expect(sim.events.filter(e => e === "hit-maul")).toHaveLength(1);
+    const bones = sim.spawnWaveEnemy("skeleton");
+    Object.assign(bones.brain!, { pile: 10, guarded: true });
+    sim.events.length = 0;
+    hit(sim, bones, 10);
+    expect(bones.hitFlash).toBe(0);
+    expect(sim.events).not.toContain("hit-maul");
+    expect(sim.pops.at(-1)?.text).toBe("BLOCKED");
+  });
+
+  it("projects contact onto the enemy's side at the moment of impact", () => {
+    const sim = field();
+    const e = sim.spawnWaveEnemy("brute");
+    Object.assign(e, { x: 0, y: 70, yaw: 0 });
+    const combat = sim as unknown as Hit;
+    combat.damageEnemy(e, 1, 1, 0);
+    expect(e.hitSide).toBeCloseTo(-1);
+    e.yaw = Math.PI / 2;
+    combat.damageEnemy(e, 1, 1, 0);
+    expect(e.hitSide).toBeCloseTo(0);
+    combat.damageEnemy(e, 1, 0, 2);
+    expect(e.hitSide).toBeCloseTo(1);
+    hit(sim, e, 1);
+    expect(e.hitSide).toBe(0);
+  });
+
+  it("weights the maul, caps a cleave and keeps calm mode still", () => {
+    const sim = field();
+    const e = sim.spawnWaveEnemy("brute");
+    hit(sim, e, 2);
+    const light = sim.shake;
+    expect(light).toBeGreaterThan(0);
+    expect(sim.events).toContain("hit-blade");
+    sim.weapon = "deep";
+    hit(sim, e, 2);
+    const heavy = sim.shake;
+    expect(heavy).toBeGreaterThan(light);
+    expect(sim.events).toContain("hit-maul");
+    hit(sim, e, 2);
+    expect(sim.shake).toBe(heavy);
+    sim.shake = 0;
+    sim.calm = true;
+    hit(sim, e, 2);
+    expect(sim.shake).toBe(0);
+  });
+});
+
 describe("bone dancers", () => {
   it("keep one four-beat phrase off the clock, so a troupe moves as one", () => {
     expect(danceBeat(0).beat).toBe(0);

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CAVE_TILE, caveCellKey } from "./cave";
 import { CaveFlow } from "./cave-nav";
 import { CharacterRigs, FOE_RIG_SCALE } from "./character-rigs";
-import type { FoeCtx } from "./foes";
+import { STALKER_CROUCH, type StalkerBrain, type FoeCtx } from "./foes";
 import { castWard } from "./foes/shaman";
 import type { FoeKind } from "./models";
 import { FROST_SLOW } from "./skills";
@@ -32,6 +32,93 @@ describe("A Little Fire foes", () => {
         expect(tris.filter(tri => tri.emit).length, `${kind}${cave ? " (cave)" : ""}`).toBeGreaterThan(10);
       }
     }
+  });
+
+  it("lands a stalker before the bite tell and lets the hero dodge", () => {
+    const sim = field();
+    const wolf = foe(sim, "stalker", 50, 0);
+    const brain = wolf.brain as StalkerBrain;
+    brain.cooldown = 0;
+    sim.step();
+    expect(brain.crouch).toBe(STALKER_CROUCH);
+    expect(wolf.yaw).toBeCloseTo(-Math.PI / 2);
+    for (let i = 0; i < STALKER_CROUCH; i++) sim.step();
+    expect(brain.crouch).toBe(0);
+    expect(brain.pounce).toBeGreaterThan(0);
+    sim.hero.x = wolf.x - 15;
+    const hp = sim.hero.hp;
+    sim.step();
+    expect(wolf.windup).toBeGreaterThan(0);
+    expect(brain.pounce).toBe(0);
+    sim.hero.x -= 40;
+    for (let i = wolf.windup!; i > 0; i--) sim.step();
+    expect(wolf.struck).toBeGreaterThan(0);
+    expect(sim.hero.hp).toBe(hp);
+    expect(brain.cooldown).toBeGreaterThan(0);
+  });
+
+  it.each([["brute", 10], ["imp", 4]] as const)("holds a missed %s strike before turning to pursue", (kind, ticks) => {
+    const sim = field();
+    const e = foe(sim, kind, 12, 0);
+    e.speed = 1;
+    e.aggroTimer = 100;
+    e.windup = e.windupMax = 1;
+    sim.hero.x -= 18;
+    const hp = sim.hero.hp;
+    sim.step();
+    const impact = [e.x, e.y, e.yaw];
+    sim.hero.y += 20;
+    for (let i = 1; i < ticks; i++) {
+      sim.step();
+      expect([e.x, e.y, e.yaw]).toEqual(impact);
+    }
+    expect(sim.hero.hp).toBe(hp);
+    sim.step();
+    expect(e.y).toBeGreaterThan(impact[1]);
+    expect(e.attackCd).toBe(45 - ticks);
+  });
+
+  it.each(["windup", "pinned", "struck"] as const)("makes the pack yield during %s", state => {
+    const sim = field();
+    const a = foe(sim, "brute", 32, 0);
+    const b = foe(sim, "imp", 38, 0);
+    a[state] = 8;
+    sim.step();
+    expect(a.x).toBe(32);
+    expect(b.x).toBeGreaterThan(38);
+  });
+
+  it("fans out behind a camp attacker but keeps a clear approach direct", () => {
+    for (const crowded of [false, true]) {
+      const sim = field();
+      sim.hero.y = 160;
+      const rear = foe(sim, "brute", 0, 0);
+      Object.assign(rear, { x: sim.fire.x, y: sim.fire.y + 40, speed: 0.8 });
+      if (crowded) Object.assign(foe(sim, "brute", 0, 0), { x: sim.fire.x, y: sim.fire.y + 20 });
+      sim.step();
+      expect(Math.abs(rear.x - sim.fire.x) > 0.1).toBe(crowded);
+      for (let i = 0; i < 60; i++) sim.step();
+      expect(Math.hypot(rear.x - sim.fire.x, rear.y - sim.fire.y)).toBeLessThanOrEqual(22);
+    }
+  });
+
+  it("keeps an imp focused across the notice boundary until the hero pulls clear", () => {
+    const sim = field();
+    const imp = foe(sim, "imp", 0, 0);
+    imp.y = sim.fire.y + 80;
+    imp.aggroTimer = 0;
+    const facesHero = (distance: number) => {
+      sim.hero.y = imp.y + distance;
+      sim.step();
+      return Math.cos(imp.yaw) > 0;
+    };
+    expect(facesHero(74)).toBe(false);
+    expect(facesHero(71)).toBe(true);
+    expect(facesHero(74)).toBe(true);
+    expect(facesHero(81)).toBe(false);
+    expect(facesHero(74)).toBe(false);
+    imp.aggroTimer = 30;
+    expect(facesHero(105)).toBe(true);
   });
 
   it("winds up every melee strike, and the hero can step out of its reach", () => {

@@ -5,9 +5,10 @@
  * drives sky, fog, light tint, water and foe readability.
  */
 
+import { clamp } from "../pixel/kinds";
 import type { PropKind } from "../pixel/props";
 import { easeSky, skyBandTarget, type SkyState } from "../pixel/daycycle";
-import type { TerrainZone } from "./sim";
+import type { TerrainZone, WeatherKind } from "./sim";
 
 export { easeSky, type SkyState };
 
@@ -31,7 +32,7 @@ export interface BiomeLook {
 export const BIOMES: Record<TerrainZone, BiomeLook> = {
   clearing: {
     skyTopNoon: "#4b7254", skyHorNoon: "#95ab7a",
-    skyTopDusk: "#2c4230", skyHorDusk: "#c2894e",
+    skyTopDusk: "#3f405d", skyHorDusk: "#df9360",
     skyTopNight: "#0b131e", skyHorNight: "#152432",
     sunTint: [1, 1, 1],
     ambTint: [1, 1, 1],
@@ -40,7 +41,7 @@ export const BIOMES: Record<TerrainZone, BiomeLook> = {
   },
   woods: {
     skyTopNoon: "#4b7254", skyHorNoon: "#95ab7a",
-    skyTopDusk: "#2c4230", skyHorDusk: "#c2894e",
+    skyTopDusk: "#3f405d", skyHorDusk: "#df9360",
     skyTopNight: "#0b131e", skyHorNight: "#152432",
     sunTint: [1, 1, 1],
     ambTint: [1, 1, 1],
@@ -102,9 +103,30 @@ export function lookOf(zone: TerrainZone): BiomeLook {
   return BIOMES[zone] ?? BIOMES.woods;
 }
 
-export function skyTarget(zone: TerrainZone, day: number): SkyState {
+export function skyTarget(zone: TerrainZone, day: number, weather: WeatherKind = "clear"): SkyState {
   const L = lookOf(zone);
-  return skyBandTarget([L.skyTopNoon, L.skyHorNoon], [L.skyTopDusk, L.skyHorDusk], [L.skyTopNight, L.skyHorNight], day);
+  // Daylight bottoms out at 0.16. Reach the actual night palette there.
+  const t = clamp((day - 0.16) / (0.6 - 0.16), 0, 1);
+  const band = day >= 0.6 ? day : 0.6 * t * t * (3 - 2 * t);
+  const sky = skyBandTarget([L.skyTopNoon, L.skyHorNoon], [L.skyTopDusk, L.skyHorDusk], [L.skyTopNight, L.skyHorNight], band);
+  // The upper sky cools before the last copper light leaves the horizon.
+  const afterglow = 4 * t * (1 - t);
+  sky.hor[0] += 18 * afterglow;
+  sky.hor[2] += 12 * afterglow;
+  // Clouds cool the horizon reflected in the river. Preserve the moonlit palette.
+  const cloud = weather === "storm" || weather === "blizzard" ? 0.72
+    : weather === "squall" || weather === "snow" ? 0.42 : 0;
+  if (cloud) {
+    const snow = weather === "snow" || weather === "blizzard";
+    const grey = snow ? 164 : 100;
+    const k = cloud * clamp((day - 0.16) / 0.84, 0, 1);
+    for (let i = 0; i < 3; i++) {
+      const channel = grey + i * 14;
+      sky.top[i] += (channel * 0.58 - sky.top[i]) * k;
+      sky.hor[i] += (channel - sky.hor[i]) * k;
+    }
+  }
+  return sky;
 }
 
 /**
@@ -130,4 +152,15 @@ export function propFor(zone: TerrainZone, h1: number, h2: number): PropKind | n
   let pick = h2 * sum;
   for (const [k, w] of t.kinds) if ((pick -= w) < 0) return k;
   return t.kinds[t.kinds.length - 1][0];
+}
+
+
+/** Warm low coals, a brighter flame on a full hearth and a short flare after feeding. */
+export function hearthLight(fuel: number, stoked: number, calm: boolean) {
+  const heat = clamp(fuel / 85, 0, 1);
+  const flare = calm ? 0 : clamp(stoked / 25, 0, 1) ** 2;
+  return {
+    r: 1, g: 0.46 + 0.14 * heat + 0.08 * flare, b: 0.17 + 0.07 * heat + 0.06 * flare,
+    intensity: 1.05 + 0.54 * heat + 0.28 * flare,
+  };
 }

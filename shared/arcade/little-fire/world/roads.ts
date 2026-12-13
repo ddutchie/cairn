@@ -35,7 +35,7 @@ export function placeFences(terrain: Terrain, draft: WorldDraft): void {
     const px = -uy * 24, py = ux * 24;
     for (const u of [0.42, 0.68]) {
       const ax = Math.round(bx * u + px), ay = Math.round(approachY * u + py);
-      const fx = Math.round(ax + ux * 22), fy = Math.round(ay + uy * 22);
+      const fx = Math.round(ax + ux * 17), fy = Math.round(ay + uy * 17);
       if (!terrain.waterAt(ax, ay) && !terrain.waterAt(fx, fy)) {
         draft.fences.push({ ax, ay, bx: fx, by: fy });
       }

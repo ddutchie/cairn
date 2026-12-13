@@ -25,9 +25,10 @@ export interface ThiefBrain {
 
 export const thief = defineFoe<ThiefBrain>({
   kind: "thief",
-  tuning: { hp: [18, 2], speed: 1.3, damage: 4, windup: 10, reach: 20, mass: 0.5, score: 55, deathCue: "foe-death-small" },
+  ambientCall: "foe-ambient-thief",
+  tuning: { hp: [18, 2], speed: 1.3, damage: 4, windup: 10, recovery: 3, reach: 20, mass: 0.5, score: 55, deathCue: "foe-death-small" },
   look: {
-    rigScale: 1.35, hitSquash: 0.3, deathStyle: { spread: 1.6, up: 1.0, life: 0.6 },
+    rigScale: 1.35, hitSquash: 0.3, deathStyle: { spin: 1.38, bounce: 0.42, spread: 1.6, up: 1.0, life: 0.6 },
     deathFlash: { dz: 8, rgb: [1, 0.6, 0.2], power: 1.2, size: 20, radius: 100 },
   },
   rig: bipedRig(4, 3, 9, 3, [4, 7]),
@@ -55,6 +56,8 @@ export const thief = defineFoe<ThiefBrain>({
         b.carry = Math.min(THIEF_STEAL, ctx.fire.fuel - 1);
         ctx.fire.fuel -= b.carry;
         ctx.fire.hurtTimer = 18;
+        ctx.fire.hitNotice = 60;
+        ctx.emit("hearth-hit");
         ctx.burst(ctx.fire.x, ctx.fire.y, 10, "#ffb347", 12);
         ctx.soundAt("fire-sputter", e);
         ctx.pop({ text: "THIEF! FUEL STOLEN", color: "#ff9a3d", x: e.x, y: e.y, z: e.z + 22, life: 60 });

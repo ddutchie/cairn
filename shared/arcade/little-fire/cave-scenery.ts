@@ -20,12 +20,22 @@ export function bucketCaveScenery<T extends Point>(items: readonly T[]): Map<num
   return buckets;
 }
 
+const EMPTY: readonly never[] = [];
+
 /** Yield scenery items in the 2D bucket square overlapping `(x ± range, y ± range)`. */
-export function* nearbyCaveScenery<T extends Point>(buckets: ReadonlyMap<number, T[]>, x: number, y: number, range = 240): IterableIterator<T> {
+export function nearbyCaveScenery<T extends Point>(buckets: ReadonlyMap<number, T[]>, x: number, y: number, range = 240): Iterable<T> {
+  if (!buckets.size) return EMPTY;
   const minBx = Math.floor((x - range) / BUCKET_SIZE);
   const maxBx = Math.floor((x + range) / BUCKET_SIZE);
   const minBy = Math.floor((y - range) / BUCKET_SIZE);
   const maxBy = Math.floor((y + range) / BUCKET_SIZE);
+  // Most collision checks touch one bucket. Let the caller iterate its
+  // array directly instead of constructing a generator for each prop type.
+  if (minBx === maxBx && minBy === maxBy) return buckets.get(bucketKey(minBx, minBy)) ?? EMPTY;
+  return scanBuckets(buckets, minBx, maxBx, minBy, maxBy);
+}
+
+function* scanBuckets<T>(buckets: ReadonlyMap<number, T[]>, minBx: number, maxBx: number, minBy: number, maxBy: number) {
   for (let by = minBy; by <= maxBy; by++) {
     for (let bx = minBx; bx <= maxBx; bx++) {
       const bucket = buckets.get(bucketKey(bx, by));

@@ -11,7 +11,7 @@ import type { LittleFireCue } from "../../pixel/sound";
 import { caveTileKey } from "../cave";
 import { FOE_MASS, FOES, STRIKE_REACH, STRIKE_WINDUP, type FoeCtx } from "../foes";
 import type { FoeKind } from "../models";
-import { STRIKE_TICKS } from "../foes/types";
+import { recovering, STRIKE_TICKS } from "../foes/types";
 import { SWIFT_FOES_SPEED } from "../oaths";
 import { isSnowy, MIST_SPAWN } from "../weather";
 import { CHAMPION_HP, CHAMPION_SCORE, HULKING_HP, SWIFT_SPEED, WARDED_TAKE, championName, rollChampion } from "../champions";
@@ -28,11 +28,18 @@ import type { SimCtx } from "./ctx";
 export type FoeSystemCtx = Pick<SimCtx,
   | "addScore" | "addScorch" | "animT" | "banner" | "bridgeWaypoint" | "burst" | "calm" | "canWalkTo" | "cave"
   | "caveFoeWaypoint" | "caveLineIsClear" | "cleared" | "crossesBridgeRail" | "damageToFire" | "damageToHero"
-  | "day" | "deaths" | "endRun" | "enemies" | "events" | "fire" | "foesSlain" | "hasOath" | "hasSkill" | "hero" | "relicLevel" | "heroClass" | "hitstop"
+  | "day" | "deaths" | "endRun" | "enemies" | "events" | "fire" | "foesSlain" | "hasOath" | "hasSkill" | "hero" | "relicLevel" | "heroClass" | "weapon" | "hitstop"
   | "isCaveEntranceBlocked" | "isWater" | "knockHeroDown" | "launchFoeShot" | "moveTarget" | "nextId" | "particles" | "phase"
   | "pops" | "pushDrop" | "rand" | "riverCenterY" | "riverHalfWidth" | "riverSide" | "rocks" | "shake"
   | "caveEntrance" | "shockwaves" | "killShot" | "slowMotion" | "startCutaway" | "soundAt" | "state" | "stepCaveBoss" | "stepFoeShots" | "shieldFire" | "climbingGuardian" | "slayGuardian" | "strikeFire" | "surfaceZ" | "npcs"
   | "t" | "taskPool" | "tent" | "unlockForgedWeapon" | "waveBudget" | "weather">;
+
+/** Neighbours must yield to a planted foe so warnings stay where they started. */
+function holdsGround(e: Enemy): boolean {
+  const def = FOES[e.kind];
+  return !!(e.isBoss || e.nest || e.dormant || e.pinned || e.windup || e.fleeing ||
+    recovering(e, def.tuning) || def.telling?.(e.brain as never));
+}
 
 /** Each kind of foe falls with its own sound. */
 /** Kill-shot lengths in real ticks: a boss's (titans, cave bosses, the guardian) and a champion's. */
@@ -107,7 +114,10 @@ export class FoeSystem {
     if (e.champion === "warded" && finalDmg > 0) finalDmg = Math.max(1, Math.round(finalDmg * WARDED_TAKE));
 
     e.hp -= finalDmg;
-    e.hitFlash = 8;
+    if (finalDmg > 0) e.hitFlash = 8;
+    // The mesh faces negative Y locally and draws at PI - yaw.
+    const impulse = Math.hypot(kx, ky);
+    e.hitSide = impulse > 0 ? (ky * Math.sin(e.yaw) - kx * Math.cos(e.yaw)) / impulse : 0;
 
     if (fromHero) {
       e.aggroTimer = 150;
@@ -137,8 +147,22 @@ export class FoeSystem {
       }
     }
 
-    this.ctx.events.push(!fromHero ? "fire-impact" : this.ctx.heroClass === "magic" ? "hit-magic" : this.ctx.heroClass === "melee" ? "hit-blade" : "hit-bow");
-    this.ctx.burst(e.x, e.y, e.z + 10, this.ctx.heroClass === "magic" ? "#2ee6c8" : "#ffb347", 8);
+    const melee = fromHero && this.ctx.heroClass === "melee";
+    const maul = melee && this.ctx.weapon === "deep";
+    if (finalDmg > 0) {
+      const cue = !fromHero ? "fire-impact" : maul ? "hit-maul" : melee ? "hit-blade" :
+        this.ctx.heroClass === "magic" ? "hit-magic" : "hit-bow";
+      // A single cleave can contact several bodies in one frame.
+      if (!this.ctx.events.includes(cue)) this.ctx.events.push(cue);
+      e.hitWeight = unstoppable ? 0 : maul ? 1.24 : !fromHero ? 0.58 : 1;
+    } else if (fromHero) {
+      this.ctx.pops.push({ text: "BLOCKED", color: "#c9bfa3", x: e.x, y: e.y, z: e.z + 18, life: 28 });
+    }
+    // A cleave takes the strongest contact once. Keep existing kill and boss impacts.
+    if (melee && finalDmg > 0 && !this.ctx.calm) {
+      this.ctx.shake = Math.max(this.ctx.shake, maul ? 1.15 : 0.45);
+    }
+    this.ctx.burst(e.x, e.y, e.z + 10, !finalDmg ? "#c9bfa3" : this.ctx.heroClass === "magic" ? "#2ee6c8" : "#ffb347", 8);
 
     def.wounded?.(e, brain, this.foeCtx);
 
@@ -495,6 +519,25 @@ export class FoeSystem {
   }
 
 
+  /** Steer around a body ahead on the final approach, before separation has to push.
+   * Keep a forward component so the back rank can still reach the fire. */
+  private campTurn(e: Enemy, angle: number): number {
+    const ux = Math.cos(angle), uy = Math.sin(angle);
+    let nearest = 26, turn = 0;
+    for (const other of this.ctx.enemies) {
+      if (other === e || other.hp <= 0 || other.fleeing || FOES[other.kind].flies) continue;
+      const dx = other.x - e.x, dy = other.y - e.y;
+      const ahead = dx * ux + dy * uy;
+      if (ahead < 1 || ahead >= nearest) continue;
+      const side = ux * dy - uy * dx;
+      if (Math.abs(side) >= 15) continue;
+      nearest = ahead;
+      const sign = Math.abs(side) < 1 ? (e.id & 1 ? 1 : -1) : -Math.sign(side);
+      turn = sign * Math.min(1, (26 - ahead) / 10) * (1 - Math.abs(side) / 15);
+    }
+    return turn;
+  }
+
   isEnemyBlocked(x: number, y: number, climber = false, z?: number): boolean {
     if (this.ctx.cave) return !this.ctx.canWalkTo(x, y, climber, z);
     if (this.ctx.isWater(x, y)) return true;
@@ -605,6 +648,7 @@ export class FoeSystem {
         continue;
       }
       // A kind's own reaction (the stalker's crouch, then spring).
+      if (recovering(e, def.tuning)) continue;
       if (def.react?.(e, brain, this.foeCtx)) continue;
 
       // A kind that moves its own way (the bat's swoops) does so here.
@@ -676,6 +720,12 @@ export class FoeSystem {
         const prevX = e.x, prevY = e.y;
         let baseAng = Math.atan2(dy, dx);
         if (def.heading) baseAng = def.heading(e, brain, baseAng, !!waypoint, dist);
+        if (!targetHero && !waypoint && !backOff && !def.holdRange && !e.isBoss && !def.flies &&
+            dist > 22 && dist <= 52 && moveSpeed > 0) {
+          const turn = this.campTurn(e, baseAng);
+          baseAng += turn;
+          e.yaw -= turn;
+        }
         const ux = Math.cos(baseAng), uy = Math.sin(baseAng);
         const nx = e.x + ux * moveSpeed;
         const ny = e.y + uy * moveSpeed;
@@ -763,6 +813,7 @@ export class FoeSystem {
 
       if (dHero <= 20 && e.attackCd === 0 && this.ctx.hero.hurtTimer <= 0) {
         // Every melee foe winds up first (the renderer draws its reach on the ground).
+        def.beginMelee?.(brain);
         e.aim = undefined;
         e.windup = e.windupMax = STRIKE_WINDUP[e.kind];
         this.ctx.soundAt("foe-melee-tell", e);
@@ -780,6 +831,7 @@ export class FoeSystem {
     for (let i = 0; i < len; i++) {
       const a = this.ctx.enemies[i];
       if (a.hp <= 0 || FOES[a.kind].flies || FOES[a.kind].braced?.(a.brain as never)) continue;
+      const fixed = holdsGround(a);
       for (let j = i + 1; j < len; j++) {
         const b = this.ctx.enemies[j];
         if (b.hp <= 0 || FOES[b.kind].flies || FOES[b.kind].braced?.(b.brain as never)) continue;
@@ -793,9 +845,8 @@ export class FoeSystem {
         const uy = d > 0.05 ? dy / d : Math.sin(a.id + b.id);
         const ax = a.x - ux * push, ay = a.y - uy * push;
         const bx = b.x + ux * push, by = b.y + uy * push;
-        // Burrows are rooted in the rock.
-        if (!a.isBoss && !a.nest && !this.isEnemyBlocked(ax, ay) && !this.ctx.crossesBridgeRail(a.x, a.y, ax, ay)) { a.x = ax; a.y = ay; }
-        if (!b.isBoss && !b.nest && !this.isEnemyBlocked(bx, by) && !this.ctx.crossesBridgeRail(b.x, b.y, bx, by)) { b.x = bx; b.y = by; }
+        if (!fixed && !this.isEnemyBlocked(ax, ay) && !this.ctx.crossesBridgeRail(a.x, a.y, ax, ay)) { a.x = ax; a.y = ay; }
+        if (!holdsGround(b) && !this.isEnemyBlocked(bx, by) && !this.ctx.crossesBridgeRail(b.x, b.y, bx, by)) { b.x = bx; b.y = by; }
       }
     }
   }

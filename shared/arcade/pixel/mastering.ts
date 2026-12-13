@@ -33,7 +33,7 @@ export const CATEGORY_TARGET: Record<MixCategory, number> = {
 };
 
 const BIG = new Set(["foe-death-titan", "foe-titan-slam", "kill-big", "boss-down", "trap-crash", "trap-rumble", "boss", "kraken", "aground"]);
-const ALARM = new Set(["hurt", "hero-hurt", "heartbeat"]);
+const ALARM = new Set(["hurt", "hero-hurt", "hearth-hit", "heartbeat"]);
 const UI = new Set(["page", "select", "panel", "turn", "spot", "pick", "note", "lock", "glass", "comms", "error"]);
 const COMBAT = new Set(["attack", "kill", "hit", "miss", "slice", "body-fall", "spark"]);
 

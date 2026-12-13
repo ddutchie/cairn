@@ -32,14 +32,25 @@ function drawTerrain(f: FrameCtx): void {
 }
 
 function drawCamp(f: FrameCtx): void {
+  const prof = f.fb.prof;
+  prof?.begin("camp-tent");
   drawTent(f);
+  prof?.end("camp-tent");
+  prof?.begin("camp-fire");
   drawFirePit(f);
+  prof?.end("camp-fire");
+  prof?.begin("camp-village");
   drawWindbreak(f);
   drawVillage(f);
+  prof?.end("camp-village");
+  prof?.begin("camp-npcs");
   drawNpcs(f);
   drawRimNomad(f);
   drawEdgeEvent(f);
+  prof?.end("camp-npcs");
+  prof?.begin("camp-torches");
   drawTorches(f);
+  prof?.end("camp-torches");
 }
 
 function drawProps(f: FrameCtx): void {

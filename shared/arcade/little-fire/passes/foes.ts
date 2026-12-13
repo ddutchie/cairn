@@ -11,12 +11,12 @@ import { CharacterRigs } from "../character-rigs";
 import { type FoeLook, FOES, foeTable } from "../foes";
 import type { FoeKind } from "../models";
 import { FOE_MASS } from "../foes";
-import type { Enemy } from "../sim";
+import type { Enemy, FoeDeath } from "../sim";
 import type { FrameCtx } from "./frame";
 import { DEATH_STYLE, LiveFoe } from "./shared";
 import { clamp } from "../../pixel/kinds";
 import { fadePose } from "../../pixel/pose-fade";
-import { STRIKE_TICKS } from "../foes/types";
+import { recovering, STRIKE_TICKS } from "../foes/types";
 
 /** How far a foe flattens when struck (lighter kinds give more). */
 const DEFAULT_DEATH_FLASH: NonNullable<FoeLook["deathFlash"]> = { dz: 10, rgb: [0.55, 0.8, 1.0], power: 1.1, size: 20, radius: 105 };
@@ -26,12 +26,29 @@ export type FoesFrame = Pick<FrameCtx,
   | "aoAt" | "cam" | "cx" | "cy" | "debris" | "debrisTick" | "decals" | "fb" | "flashes" | "heightFn" | "liveFoes"
   | "propR2" | "rigs" | "sim" | "sunExposure">;
 
+/** Lift nearby silhouettes in shade. Keep the boost below hit flashes and
+ * fade it out before the scenery cull so distant enemies stay in the haze. */
+export function foeTint(e: Enemy, glow: number, distance: number, darkness: number, cave: boolean, floor = 1, ao = 1): number {
+  if (e.dormant && !e.hitFlash) return 0.75;
+  const near = clamp((200 - distance) / 100, 0, 1);
+  const shade = darkness * near;
+  const base = cave ? 1.2 : 1.25 * floor * (ao + (1 - ao) * shade * 0.65);
+  const lift = cave ? 0.19 : 0.34;
+  const boost = glow * (!cave && e.champion ? 1.5 : 1);
+  // Allow existing luminous attack poses through at their authored strength.
+  const normal = base * boost;
+  const lit = normal + Math.min(Math.max(0, (cave ? 1.8 : 2) - normal), lift * shade * Math.min(1, boost));
+  // Two bright contact frames, then settle back into the local light without dimming a tell.
+  return lit + Math.max(0, (cave ? 2 : 2.2) - lit) * clamp(e.hitFlash / 6, 0, 1);
+}
+
 export function drawFoes(f: FoesFrame): void {
   const { cam } = f;
   const s = f.sim;
   const fb = f.fb;
   const { cx, cy, propR2 } = f;
   const seen = new Map<number, LiveFoe>();
+  const darkness = clamp((1 - s.daylight) / 0.84, 0, 1);
   if (!s.cozyMode) for (const e of s.enemies) {
     if (e.hp <= 0 || (e.x - cx) ** 2 + (e.y - cy) ** 2 > propR2) continue;
     const reveal = s.cutaway;
@@ -42,9 +59,8 @@ export function drawFoes(f: FoesFrame): void {
     const fl = lookOf(s.zoneAt(e.x, e.y)).foeFloor;
     // Part rig (slice 21): legs stride, arms swing, the body rocks back when hit.
     const fr = f.rigs.foeRig(e.kind, false, e.giant);
-    const look = evaluateFoe(f, e, fr, { moving: true });
-    const boost = look.glow * (e.champion ? 1.5 : 1);
-    const tint = e.hitFlash > 0 ? 2.2 : 1.25 * fl * boost * f.aoAt(e.x, e.y); // flat floor; the rig darkens with distance
+    const look = evaluateFoe(f, e, fr, { asleep: (e.dormant ?? 0) > 0 });
+    const tint = foeTint(e, look.glow, Math.sqrt((e.x - s.hero.x) ** 2 + (e.y - s.hero.y) ** 2), darkness, false, fl, f.aoAt(e.x, e.y));
     const fyaw = -e.yaw + Math.PI;
     const xf = drawMovingRig(e, fb, cam, fr.kit, look.pose, e.x, e.y, e.z + bob, fyaw, tint, f.sunExposure(e.x, e.y, e.z + bob + 8), look.pitch, 0, look.squash);
     seen.set(e.id, { kind: e.kind, cave: false, giant: e.giant, x: e.x, y: e.y, z: e.z + bob, yaw: fyaw, xf });
@@ -53,10 +69,7 @@ export function drawFoes(f: FoesFrame): void {
   for (const d of s.deaths) {
     const was = f.liveFoes.get(d.id) ?? seen.get(d.id);
     if (!was?.xf) continue;
-    const k = 1.4 / Math.sqrt(FOE_MASS[d.kind]);
-    const baseStyle = DEATH_STYLE[d.kind];
-    const style = d.boss ? { ...baseStyle, life: (baseStyle?.life ?? 1) * 6 } : baseStyle;
-    f.debris.shatter(f.rigs.foeRig(was.kind, was.cave, was.giant).kit, was.xf, was.x, was.y, was.z, was.yaw, d.kx * k, d.ky * k, 1, style);
+    shatterFoe(f, was, d);
     const { deathFlash: flash = DEFAULT_DEATH_FLASH, decal } = FOES[d.kind].look;
     if (!s.calm) f.flashes.add(was.x, was.y, was.z + flash.dz, ...flash.rgb, flash.power, flash.size, flash.radius);
     if (decal) f.decals.add(was.x, was.y, decal.r, 420, decal.color);
@@ -71,26 +84,61 @@ export function drawFoes(f: FoesFrame): void {
   }
 }
 
+/** Both worlds use the last visible rig, including custom cave kits. */
+export function shatterFoe(f: Pick<FrameCtx, "sim" | "rigs" | "debris">, was: LiveFoe, d: FoeDeath): void {
+  if (!was.xf) return;
+  const kit = was.kit ?? f.rigs.foeRig(was.kind, was.cave, was.giant).kit;
+  const base = DEATH_STYLE[d.kind];
+  const style = f.sim.calm
+    ? { spin: 0, bounce: 0, spread: 0.12, up: 0.1, life: 0.28 }
+    : d.boss ? { ...base, life: (base.life ?? 1) * 6 } : base;
+  const k = f.sim.calm ? 0 : 1.4 / Math.sqrt(FOE_MASS[d.kind]);
+  f.debris.shatter(kit, was.xf, was.x, was.y, was.z, was.yaw, d.kx * k, d.ky * k, 1, style);
+}
+
 /** What posing a foe reads, so the model viewer can pose one without a run. */
 export interface PoseFrame { readonly sim: { readonly calm: boolean; readonly animT: number } }
 
 /** How a foe looks this frame: its pose, whole-body pitch, squash and tint boost. */
 export interface FoeLookNow { pose: RigPose; pitch: number; squash: number; glow: number }
 
-/**
- * Everything about a foe's look, in one place, built from the layers of its
- * `anim` (see `FoeAnim`). `moving` is whether it may walk at all (false for a
- * still preview); `planted` stops its legs on top of that. A sleeper holds a
- * fixed phase. State changes cross-fade (`fadePose`).
- */
-export function evaluateFoe(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["foeRig"]>, opts: { moving: boolean; asleep?: boolean }): FoeLookNow {
+// Render-only history. Repeated draws of a tick must not change the pose.
+const strides = new WeakMap<Enemy, { x: number; y: number; tick: number; weight: number }>();
+
+function walkWeight(e: Enemy, tick: number, planted: boolean): number {
+  const last = strides.get(e);
+  if (!last || tick < last.tick || tick - last.tick > 8) {
+    strides.set(e, { x: e.x, y: e.y, tick, weight: 0 });
+    return 0;
+  }
+  const dt = tick - last.tick;
+  if (planted) last.weight = 0;
+  else if (dt > 0) {
+    const speed = Math.sqrt((e.x - last.x) ** 2 + (e.y - last.y) ** 2) / dt;
+    const target = clamp(speed / Math.max(0.1, e.speed), 0, 1);
+    last.weight += clamp(target - last.weight, -dt / 4, dt / 4);
+  }
+  last.tick = tick;
+  last.x = e.x;
+  last.y = e.y;
+  return last.weight;
+}
+
+/** The viewer specifies motion explicitly. Gameplay uses actual travel between draws. */
+export function evaluateFoe(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["foeRig"]>, opts: { moving?: boolean; asleep?: boolean }): FoeLookNow {
   const s = f.sim;
-  const anim = FOES[e.kind].anim, brain = e.brain as never;
+  const def = FOES[e.kind], anim = def.anim, brain = e.brain as never;
   const strideRate = anim?.stride?.(brain) ?? 0.2;
   const ph = opts.asleep ? e.id : s.calm ? 0 : s.animT * strideRate + e.id;
-  const mv = s.calm || !opts.moving || opts.asleep || anim?.planted?.(brain) ? 0 : 1;
-  const flinch = e.hitFlash > 0 ? e.hitFlash / 8 : 0;
-  const { pose, pitch } = foePose(f, e, fr, ph, mv, flinch, !opts.asleep);
+  const telling = !!e.windup || !!def.telling?.(brain);
+  const planted = s.calm || !!opts.asleep || !!e.pinned || telling || recovering(e, def.tuning) || !!anim?.planted?.(brain);
+  const mv = opts.moving === undefined ? walkWeight(e, s.animT, planted) : opts.moving && !planted ? 1 : 0;
+  // A quick recoil with a softer return. Heavy bodies give less on impact.
+  const hit = s.calm || opts.asleep ? 0 : clamp(e.hitFlash / 8, 0, 1);
+  const flinch = (e.hitWeight ?? 1) * hit * hit * (3 - 2 * hit) * clamp(HIT_SQUASH[e.kind] / 0.22, 0.35, 1.25);
+  // Flying gaits sample animation time directly, independently of stride phase.
+  const frame = opts.asleep ? { sim: { calm: s.calm, animT: 0 } } : f;
+  const { pose, pitch } = foePose(frame, e, fr, ph, mv, flinch, !opts.asleep && !telling && !e.hitFlash);
   const state = anim?.state?.(e, brain) ?? null;
   state?.apply(pose, fr.kit);
   const out = fadePose(e, state?.key ?? null, pose, s.animT, state?.blend);
@@ -113,12 +161,14 @@ export function foePose(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["fo
   anim?.base?.(e, brain, pose, s.calm);
   if (s.calm) return { pose, pitch: worldPitch };
   // Standing still, a foe breathes and looks about (its own gait or a strike takes over).
-  if (idle && mv === 0 && !anim?.gait && !e.windup && !e.struck) {
-    if (fr.quad) quadIdleLayer(pose, QUAD_SLOTS, s.animT, 1, e.id * 97);
-    else idleLayer(pose, fr.slots, s.animT, 1, e.id * 97);
+  if (idle && mv < 1 && !anim?.gait && !e.windup && !e.struck) {
+    if (fr.quad) quadIdleLayer(pose, QUAD_SLOTS, s.animT, 1 - mv, e.id * 97);
+    else idleLayer(pose, fr.slots, s.animT, 1 - mv, e.id * 97);
   }
   // Tells: every strike rears back before it lands, so it can be read and dodged.
-  const windup = e.windup && e.windupMax ? 1 - e.windup / e.windupMax : 0;
+  // Settle into the ready pose slightly early so the silhouette holds before contact.
+  const progress = e.windup && e.windupMax ? clamp((1 - e.windup / e.windupMax) / 0.85, 0, 1) : 0;
+  const windup = progress * progress * (3 - 2 * progress);
   const body = pose.parts[0];
   if (windup > 0) {
     if (fr.quad) {
@@ -155,6 +205,13 @@ export function foePose(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["fo
       if (armR) armR.pitch = -1.25 * k;
     }
   }
+  if (flinch && !e.windup && !e.struck && !FOES[e.kind].telling?.(brain)) {
+    // Staged previews have no incoming impulse.
+    const twist = (e.hitSide ?? (e.id % 2 ? 1 : -1)) * flinch;
+    body.roll += 0.14 * twist;
+    const head = posePart(fr.kit, pose, "head");
+    if (head) head.yaw -= 0.22 * twist;
+  }
   anim?.action?.(e, brain, pose, fr.kit);
   worldPitch = anim?.pitch?.(e, brain, worldPitch) ?? worldPitch;
   return { pose, pitch: worldPitch };
@@ -163,7 +220,7 @@ export function foePose(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["fo
 /** Hit squash (lighter kinds give more), and any change of shape the kind makes. */
 export function foeSquash(f: PoseFrame, e: Enemy): number {
   if (f.sim.calm) return 1;
-  let squash = 1 - HIT_SQUASH[e.kind] * Math.min(1, e.hitFlash / 8);
+  let squash = 1 - (e.hitWeight ?? 1) * HIT_SQUASH[e.kind] * Math.min(1, e.hitFlash / 8);
   squash = FOES[e.kind].anim?.squash?.(e, e.brain as never, squash) ?? squash;
   return squash;
 }

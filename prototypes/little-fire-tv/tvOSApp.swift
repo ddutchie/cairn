@@ -74,6 +74,8 @@ final class LittleFireTVViewController: GCEventViewController {
 
         // TV-safe overscan margins in logical game pixels (scale = 3 on 1080p, plus HUD_PAD = 4):
         // top/bottom 6 -> 30 pt, left/right 10 -> 42 pt.
+        let isBench = ProcessInfo.processInfo.arguments.contains("--bench-night") || ProcessInfo.processInfo.arguments.contains("--bench-cave")
+        let bootFx: [String: Any] = isBench ? ["crisp": 0] : (saveStore.fx ?? ["crisp": 0])
         var boot: [String: Any] = [
             "id": "little-fire",
             "width": 1920,
@@ -86,7 +88,7 @@ final class LittleFireTVViewController: GCEventViewController {
             "standalone": true,
             "controller": "remote",
             "best": saveStore.best,
-            "fx": saveStore.fx ?? ["crisp": 0],
+            "fx": bootFx,
         ]
         if let saved = saveStore.save {
             boot["save"] = saved
@@ -103,6 +105,10 @@ final class LittleFireTVViewController: GCEventViewController {
                     if json.contains("\"menuRoot\"") {
                         // tvOS HIG: Menu at an app's top level returns to the Home Screen.
                         self?.controllerUserInteractionEnabled = json.contains("\"root\":true")
+                        return
+                    }
+                    if json.contains("\"type\":\"feedback\"") {
+                        self?.controllerDriver?.playFeedback(json)
                         return
                     }
                     self?.gameView?.applyMetalFx(json)
@@ -148,6 +154,7 @@ final class LittleFireTVViewController: GCEventViewController {
     }
 
     func setActive(_ active: Bool, background: Bool = true) {
+        controllerDriver?.setFeedbackActive(active)
         gameView?.setRunning(active)
         if active { soundEngine?.resume() } else if background { soundEngine?.stop() }
     }

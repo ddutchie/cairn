@@ -133,6 +133,11 @@ function flowGrid(floor: Floor, decks: Decks): FlowGrid {
   return grid;
 }
 
+/** Pre-build the flat navigation grid for a prepared cave layout off the entry frame. */
+export function prepareFlowGrid(floor: Floor, decks: Decks): void {
+  flowGrid(floor, decks);
+}
+
 /**
  * A field's distances, read like a map keyed as the floor is (`+ DECK_NODE` for
  * a deck node). Backed by the flood's flat arrays; stamped, so a new flood

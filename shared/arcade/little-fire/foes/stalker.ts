@@ -29,9 +29,10 @@ const POUNCE_NEAR = 42, POUNCE_FAR = 95;
 
 export const stalker = defineFoe<StalkerBrain>({
   kind: "stalker",
-  tuning: { hp: [36, 5], speed: 1.1, damage: 10, windup: 14, reach: 24, mass: 1, score: 70, deathCue: "foe-death-stalker" },
+  ambientCall: "foe-ambient-growl",
+  tuning: { hp: [36, 5], speed: 1.1, damage: 10, windup: 14, recovery: 6, reach: 24, mass: 1, score: 70, deathCue: "foe-death-stalker" },
   look: {
-    rigScale: 1.45, hitSquash: 0.22, deathStyle: { spread: 1.2, up: 1.3, life: 0.9 },
+    rigScale: 1.45, hitSquash: 0.22, deathStyle: { spin: 0.86, bounce: 0.26, spread: 1.2, up: 1.3, life: 0.9 },
     decal: { r: 9, color: [26, 16, 32] },
   },
   // Four-legged wolf: legs by quarter, muzzle and ears the head, the tail behind.
@@ -65,6 +66,7 @@ export const stalker = defineFoe<StalkerBrain>({
     const hunting = dHero < HUNT_RANGE || (e.aggroTimer ?? 0) > 0;
     if (hunting && dHero >= POUNCE_NEAR && dHero <= POUNCE_FAR && b.cooldown <= 0 && b.pounce <= 0) {
       b.crouch = STALKER_CROUCH;
+      e.yaw = Math.atan2(ctx.hero.x - e.x, ctx.hero.y - e.y);
       ctx.soundAt("foe-stalker-tell", e);
       b.cooldown = COOLDOWN;
       return "hold";
@@ -72,6 +74,7 @@ export const stalker = defineFoe<StalkerBrain>({
     return hunting;
   },
   speed: (_e, b, speed) => (b.pounce > 0 ? speed * POUNCE_SPEED : speed),
+  beginMelee: (b) => { b.pounce = 0; },
   telling: (b) => b.crouch > 0,
 
   drawTell: (e, b, hero, paint) => {

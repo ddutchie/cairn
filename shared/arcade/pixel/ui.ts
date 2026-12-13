@@ -127,6 +127,8 @@ export interface CompassMarker {
   col: string;
   hot?: boolean;
   near?: boolean;
+  /** Draw last with a backed label, even inside the usual proximity cutoff. */
+  priority?: boolean;
   showLabel?: boolean;
 }
 

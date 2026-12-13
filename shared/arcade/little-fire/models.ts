@@ -284,13 +284,26 @@ export function heroModel(cls: HeroClass, armor: ArmorId = "clothes", weapon: We
         if (adx === 3) return z === 5 ? "#d99e26" : "#262038";
         return z >= 7 ? "#241e36" : "#1a1528";
       }
+      // Starter gear leaves the equipped armour silhouettes intact.
+      if (armor === "clothes" && cls === "melee" && adx >= 3 && adx <= 4 && ady <= 1 && z >= 8) {
+        return z === 9 ? "#b4b8bf" : "#586175";
+      }
       if (adx > 3 || ady > 2) return null;
       if (adx === 3 && ady === 2) return null;
+      if (z === 9 && adx <= 2 && dy === -2) return dx === 0 ? spec.accent : spec.cloak;
+      if (cls === "range" && dy === -2 && dx === z - 7) return "#b3814b";
+      if (cls === "magic" && dy === -2 && adx === 0 && z >= 7) return "#53bcad";
       if (z === 6 && adx <= 2 && ady <= 2) return "#52331c"; // belt
+      // A split chevron on the back of the cloak.
+      if (dy === 2 && adx <= 1 && z === 7 + adx) return spec.accent;
       if (dy >= 1 || adx === 3) return z % 2 ? spec.cloak : lerpHex(spec.cloak, "#0a0f1e", 0.2);
       return z % 2 ? "#4a3b2c" : "#5e4b38";
     }
 
+    // The Mystic's brim overhangs the shoulders. Keep it on the head joint.
+    if (cls === "magic" && z === 13 && adx <= 3 && ady <= 3 && adx + ady <= 4) {
+      return adx + ady >= 3 ? "#378f99" : "#173c57";
+    }
     // Head & hood/hat
     if (z < 14) {
       if (cls === "keeper" && z === 13 && adx <= 2 && ady <= 2 && !(adx === 2 && ady === 2)) {
@@ -304,6 +317,12 @@ export function heroModel(cls: HeroClass, armor: ArmorId = "clothes", weapon: We
         if (dy <= -1 && z <= 12) return "#221b30";
         return z === 12 ? "#d99e26" : "#2c243d";
       }
+      if (cls === "melee") {
+        if (z === 13 || dy >= 0) return adx === 0 ? "#a8b3be" : "#586175";
+        if (z === 12) return "#a8b3be";
+        if (dx === 0 && z === 11) return "#76849a";
+      }
+      if (cls === "range" && dy === -2 && z === 10) return "#36512a";
       if (dy <= -1 && z <= 12) return "#f0c8a0";
       return spec.cloak;
     }
@@ -318,8 +337,16 @@ export function heroModel(cls: HeroClass, armor: ArmorId = "clothes", weapon: We
       }
       return null;
     }
-    if (z === 14 && adx <= 1 && ady <= 1) return spec.accent;
-    if (z === 15 && cls === "magic" && adx === 0 && ady === 0) return "#2ee6c8";
+    if (cls === "range") {
+      // A pale leaf pinned to the left of the hood.
+      if (dy === 0 && (dx === -2 || (z === 15 && dx === -3))) return z === 15 ? "#e1ed98" : spec.accent;
+      if (z === 14 && adx <= 1 && ady <= 1) return spec.cloak;
+    } else if (cls === "magic") {
+      if (z === 14 && adx <= 1 && ady <= 1) return spec.accent;
+      if (z === 15 && adx === 0 && ady === 0) return "#74f9df";
+    } else if (dx === 0 && ady <= 1) {
+      return z === 14 ? "#bd5125" : spec.accent;
+    }
     return null;
   }, heroGlow(cls) ? { emissive: new Set(Object.keys(heroGlow(cls)!)) } : undefined);
 
@@ -363,6 +390,15 @@ export function npcModel(role: NpcRole, accent: string): Model {
     const dx = x - 5, dy = y - 5;
     const adx = Math.abs(dx), ady = Math.abs(dy);
 
+    // Roll and cargo project from the torso without crossing the arm joints.
+    if (role === "wayfarer" && dy === 3 && adx <= 2 && (z === 8 || z === 9)) {
+      return adx === 1 ? "#503522" : z === 9 ? "#d5bc86" : "#ae8a58";
+    }
+    if (role === "peddler" && dy === 3 && adx <= 2 && z >= 5 && z <= 10) {
+      if (z === 10 || z === 5 || (z === 8 && dx === 0)) return "#e8b75c";
+      return adx === 1 ? "#4b2d21" : z >= 8 ? "#ae6541" : "#885034";
+    }
+
     // Role prop held on side (hammer, lantern, staff)
     if (x === 8 && y === 3 && z >= 4 && z <= 11) {
       if (role === "smith") return z >= 9 ? "#a8b4c4" : "#6e4726";
@@ -380,9 +416,17 @@ export function npcModel(role: NpcRole, accent: string): Model {
     }
     if (z < 10) {
       if (adx > 3 || ady > 2 || (adx === 3 && ady === 2)) return null;
-      // Backpack / bedroll on back (+Y); peddler carries an oversized gold-trimmed pack
+      // Leather apron and steel rivets.
+      if (role === "smith" && dy === -2 && adx <= 1) {
+        if (z === 9 && adx === 1) return "#c4cbd3";
+        return z === 6 ? "#291b14" : "#563122";
+      }
+      // Back details remain visible as traders turn away.
       if (dy === 2 && adx <= 2 && z >= 6 && z <= 9) {
-        return role === "peddler" && z === 9 ? "#d49b4b" : "#6e4c2e";
+        if (role === "smith") return adx === Math.abs(z - 7) ? "#39251c" : cloak;
+        if (role === "mystic") return adx + Math.abs(z - 8) === 1 ? "#74ead7" : "#244459";
+        if (role === "keeper") return adx === 0 || z === 9 ? "#ffe397" : "#924620";
+        return adx === 1 ? "#503522" : "#805937";
       }
       if (z === 6) return "#4a2e1b";
       return (x + z) % 2 ? cloak : lerpHex(cloak, accent, 0.35);
@@ -393,6 +437,9 @@ export function npcModel(role: NpcRole, accent: string): Model {
       if (dy <= -1 && z <= 12) return "#ecc49c";
       return accent;
     }
+    // A close iron cap and a tapered hood break up the wide traveler brims.
+    if (role === "smith") return z === 14 && adx + ady <= 3 && adx <= 2 && ady <= 2 ? "#687384" : null;
+    if (role === "mystic") return adx + ady <= 16 - z ? (z === 15 ? "#2ee6c8" : cloak) : null;
     // Wide traveler hat brim & crown
     if (z === 14 && adx <= 3 && ady <= 3 && adx + ady <= 4) return accent;
     if (z === 15 && adx <= 1 && ady <= 1) return lerpHex(accent, "#fff2a0", 0.3);
@@ -480,6 +527,8 @@ const FOE_VOXELS: Record<FoeKind, Voxel> = {
       if (z === 3 && y === 2) return "#ff8a3d"; // glowing claw tips
       return null;
     }
+    // A dimmer ember seam stays visible when the pack turns away.
+    if (y === 6 && dx === 0 && (z === 4 || z === 5)) return "#ff5a2a";
     // Tapered body with glowing ember belly
     if (z < 7) {
       if (dx > 2 || dy > 2 || (dx === 2 && dy === 2)) return null;
@@ -549,6 +598,11 @@ const FOE_VOXELS: Record<FoeKind, Voxel> = {
     const dx = Math.abs(x - 6), dy = Math.abs(y - 6);
     if (z < 3) return dx >= 1 && dx <= 3 && dy <= 2 ? "#22161c" : null;
     if (z < 11) {
+      // Stepped basalt fists with a hot seam just below each wrist.
+      if (dx >= 5 && z <= 7 && dy <= 1 && (dx === 5 || (z >= 4 && z <= 6))) {
+        if (z === 6 && dx === 6) return "#ff7242";
+        return z === 7 ? "#7a4450" : "#492331";
+      }
       if (z >= 9 && dx >= 4 && dx <= 5 && dy <= 2) return z === 10 ? "#7a4450" : "#5e333e";
       if (dx > 4 || dy > 3 || (dx === 4 && dy === 3)) return null;
       if (z === 7 || z === 8) return dx === 4 || (y === 3 && dx <= 1) ? "#ff7242" : "#592832";
@@ -686,7 +740,10 @@ const FOE_VOXELS: Record<FoeKind, Voxel> = {
     if (dy >= 2 && dy <= 5 && z >= 3 && z <= 9) {
       const r = Math.abs(dy - 3.5) + dx * 0.9 + Math.abs(z - 6) * 0.6;
       if (r > 3.6) return null;
-      if (z === 9 && dx === 0) return "#5a4630"; // the tied neck
+      // Cinch the sack and leave strips of scorched leather over the coals.
+      if (z === 9) return dx === 0 ? "#a47b49" : null;
+      if (z === 8) return "#5a3824";
+      if (dx === 1 && dy >= 3) return z === 5 ? "#d49b4b" : "#693e29";
       return (x + z) % 3 === 0 ? "#ffd36b" : r < 2.4 ? "#ffb347" : "#ff6a2a";
     }
     // Legs, bent and quick.
@@ -1124,13 +1181,43 @@ export function getMountainRanges(): Mesh3D[] {
   return cachedRanges;
 }
 
-/** Dropped firewood log pickup. */
-export const LOG_MODEL: Model = makeModel(7, 5, 4, (x, y, z) => {
-  if (z === 0 || z === 3) return y >= 1 && y <= 3 && x >= 1 && x <= 5 ? "#6e4726" : null;
-  if (y < 1 || y > 3) return null;
-  if (x === 0 || x === 6) return "#d9b078";
-  return (x + z) % 2 ? "#8a5a32" : "#6e4726";
-});
+/** Firewood for pickups and camp stacks. Both cut faces share the bark rim. */
+export function buildLogMesh(): Mesh3D {
+  const lp = new LowPoly(mulberry32(318), true);
+  type Point = [number, number, number];
+  const center: Point = [0, 0, 2];
+  const bark = ["#754122", "#925630", "#69381e", "#824823", "#61371f", "#794426", "#995f34", "#6d381d"];
+  const ring = (x: number, radius: number, z: number) => bark.map((_, i): Point => {
+    const angle = (i + 0.5) * Math.PI / 4;
+    return [x, Math.cos(angle) * radius, z + Math.sin(angle) * radius];
+  });
+  const ends = [-1, 1].map(side => {
+    const x = side * 4.9;
+    const r = side < 0 ? 2.2 : 1.95;
+    const z = r * Math.cos(Math.PI / 8);
+    const outer = ring(x, r, z);
+    const cut = ring(x, r * 0.81, z);
+    const heart = ring(x, r * 0.46, z + 0.1);
+    for (let i = 0; i < bark.length; i++) {
+      const j = (i + 1) % bark.length;
+      for (const [a, b, c] of [[outer, cut, "#59321e"], [cut, heart, "#efbc77"]] as const) {
+        lp.tri(a[i], a[j], b[j], { c }, center);
+        lp.tri(a[i], b[j], b[i], { c }, center);
+      }
+      lp.tri(heart[i], heart[j], [x, 0, z], { c: "#c57c40" }, center);
+    }
+    return outer;
+  });
+  for (let i = 0; i < bark.length; i++) {
+    const j = (i + 1) % bark.length;
+    const style = { c: bark[i], vary: 0 };
+    lp.tri(ends[0][i], ends[1][i], ends[1][j], style, center);
+    lp.tri(ends[0][i], ends[1][j], ends[0][j], style, center);
+  }
+  // A snapped branch breaks the straight silhouette.
+  lp.seg([-1.6, -0.8, 3], [-2.2, -1.65, 4.45], 0.82, 0.55, 5, { c: "#63351e", top: "#e1a664", topAt: 0.65 });
+  return lp.build();
+}
 
 /** Campfire stone ring & stacked kindling. */
 export function buildFirePitMesh(lit: boolean): Mesh3D {
@@ -1139,7 +1226,7 @@ export function buildFirePitMesh(lit: boolean): Mesh3D {
   // 8 stones in a circle, raised slightly so tops stay proud of uneven camp ground.
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2;
-    lp.blob(Math.cos(a) * 10, Math.sin(a) * 10, 2.6, 4.2, 3.6, 3.2, { c: i % 2 ? "#6e737b" : "#555a63", top: "#8e949e", topAt: 0.65 }, 0, 0.2);
+    lp.blob(Math.cos(a) * 10, Math.sin(a) * 10, 2.1, 4.5, 4.1, 2.9 + (i % 3) * 0.35, { c: i % 2 ? "#6e737b" : "#555a63", top: "#999995", topAt: 0.65 }, 1, 0.13);
   }
   // Ash bed
   lp.column(0, 0, 0, 9.5, 8.5, 1.5, 7, { c: lit ? "#4a2a1c" : "#2c2e33" });
@@ -1150,16 +1237,48 @@ export function buildFirePitMesh(lit: boolean): Mesh3D {
     const c = Math.cos(a), s = Math.sin(a);
     lp.seg([c * 6.8, s * 6.8, 1.3], [c * 1, s * 1, 6.2], 1.5, 1.1, 5, { c: lit ? (i % 2 ? "#7a4022" : "#8a4b26") : "#5c4028" });
   }
+  // Keep the coal bed in place when the last flame dies.
+  for (let i = 0; i < 10; i++) {
+    const angle = i * Math.PI / 5 + 0.8;
+    const r = i % 2 ? 5.2 : 3.7;
+    lp.blob(Math.cos(angle) * r, Math.sin(angle) * r, 1.6, 1.9, 1.5, 1.1,
+      { c: lit ? (i % 3 ? "#d94a1d" : "#ffac3c") : "#575254" }, 0);
+  }
   const mesh = lp.build();
   mesh.lod = undefined;
   return mesh;
+}
+
+export const TENT_SIZE = { w: 16, d: 19, h: 21 } as const;
+
+function addTentFrame(lp: LowPoly): void {
+  const { w, d, h } = TENT_SIZE;
+  const wood = { c: "#754324" };
+  const rope = { c: "#e9c48a" };
+  lp.seg([0, -d - 2, h], [0, d + 2, h], 1.1, 1.1, 6, wood);
+  for (const end of [-1, 1]) {
+    lp.seg([0, end * (d - 1), h], [0, end * (d + 0.6), h], 1.4, 1.4, 6, rope);
+    for (const side of [-1, 1]) {
+      const x = side * w, y = end * d;
+      lp.seg([0, y - end, h], [x, y, 0], 0.72, 0.9, 4, wood);
+      lp.column(x, y, -1, 1, 0.9, 5, 5, wood);
+      lp.column(x, y, 1.6, 1.15, 1.15, 1.2, 5, rope);
+    }
+  }
+}
+
+/** Rigid parts drawn alongside the moving cloth in camp. */
+export function buildTentFrame(): Mesh3D {
+  const lp = new LowPoly(mulberry32(912), true);
+  addTentFrame(lp);
+  return lp.build();
 }
 
 /** Camp A-frame tent beside the fire, warm gold/ochre canvas like the original game. */
 export function buildTentMesh(accent = "#d49b4b"): Mesh3D {
   const rand = mulberry32(911);
   const lp = new LowPoly(rand, true);
-  const w = 16, d = 19, h = 21;
+  const { w, d, h } = TENT_SIZE;
   const canvas = { c: accent, top: lerpHex(accent, "#fff2a0", 0.12), topAt: 0.6, vary: 0.05 };
   const dark = { c: "#2b1d14", vary: 0.04 };
   const trim = { c: "#7a4e28", vary: 0.04 };
@@ -1179,9 +1298,13 @@ export function buildTentMesh(accent = "#d49b4b"): Mesh3D {
   // Back gable
   lp.tri(bl, br, tb, trim, [0, 0, 6]);
   // Front door opening (dark interior + flaps)
-  lp.tri(fl, fr, tf, dark, [0, 0, 6]);
-  // Wooden ridge pole sticking out
-  lp.column(0, -d - 2, h - 1.5, 1.1, 1.1, 3, 4, trim);
+  const left: [number, number, number] = [-7, -d, 0];
+  const right: [number, number, number] = [7, -d, 0];
+  lp.tri(fl, left, tf, canvas, [0, 0, 6]);
+  lp.tri(left, right, tf, dark, [0, 0, 6]);
+  lp.tri(right, fr, tf, canvas, [0, 0, 6]);
+  for (const edge of [left, right]) lp.seg(edge, tf, 0.65, 0.45, 4, trim);
+  addTentFrame(lp);
   const mesh = lp.build();
   mesh.lod = undefined;
   return mesh;
@@ -1253,12 +1376,15 @@ export function buildBridgeMesh(halfW = 16, halfLen = 40, archH = 10): Mesh3D {
   }
 
   // 2. Thick transverse deck planks with subtle chinks
+  const weathered = { c: "#755338", top: "#987050", topAt: 0.5, vary: 0.035 };
+  const boards = [plankLight, weathered, plankDark, plankLight, plankLight, weathered, plankDark];
   const planks = 11;
   const pStep = (halfLen * 2) / planks;
   for (let i = 0; i < planks; i++) {
     const y0 = -halfLen + i * pStep + 0.35;
     const y1 = y0 + pStep - 0.7;
-    spanBox(-halfW, halfW, y0, y1, 0, 0, 1.8, i % 2 === 0 ? plankLight : plankDark);
+    // Uneven sawn ends outside the rails leave the path and arch untouched.
+    spanBox(-halfW - rand() * 0.85, halfW + rand() * 0.85, y0, y1, 0, 0, 1.8, boards[i % boards.length]);
   }
 
   // 3. Vertical railing posts + double arched handrails on left & right sides
@@ -1268,7 +1394,14 @@ export function buildBridgeMesh(halfW = 16, halfLen = 40, archH = 10): Mesh3D {
     for (let p = 0; p < posts; p++) {
       const py = -halfLen + 3 + (p / (posts - 1)) * (halfLen * 2 - 6);
       const pz = archZ(py) + 1.5;
-      lp.column(rx, py, pz, 1.6, 1.4, 9.5, 4, beamStyle);
+      const end = p === 0 || p === posts - 1;
+      const height = end ? 12 : 10;
+      lp.column(rx, py, pz, end ? 2.1 : 1.6, 1.6, height, 4, beamStyle);
+      if (end) {
+        // Pale lashings mark each entrance against the darker handrail.
+        lp.column(rx, py, pz + 6, 2.05, 2.05, 1.6, 6, { c: "#d6ac70" });
+        lp.column(rx, py, pz + height - 0.4, 2.45, 1.85, 1.6, 4, { c: "#473634", top: "#ac8051", topAt: 0.8 });
+      }
     }
     // Upper and mid curved rails
     for (let s = 0; s < segs; s++) {
@@ -1412,7 +1545,7 @@ export function getForestMeshes(): ForestMeshes {
     return lp.build();
   });
 
-  const birchTrees: Mesh3D[] = Array.from({ length: 3 }, () => {
+  const birchBuilders = Array.from({ length: 3 }, () => {
     const lp = new LowPoly(rand, true);
     const trunkH = r(24, 32);
     const leanX = r(-3, 3), leanY = r(-3, 3);
@@ -1435,21 +1568,19 @@ export function getForestMeshes(): ForestMeshes {
     const leaf = { c: "#355234", top: "#53784c", topAt: 0.4, vary: 0.08 };
     lp.blob(leanX, leanY, trunkH + 8, 12, 12, 10, leaf, 1, 0.15);
     lp.blob(leanX - 6, leanY + 4, trunkH + 2, 8, 8, 7, leaf, 0, 0.15);
-    return lp.build();
+    return { lp, leanX, leanY, trunkH };
   });
 
   const stumpLp = new LowPoly(rand, true);
   stumpLp.column(0, 0, 0, 4.2, 3.5, 5.5, 6, { c: "#4a3220", top: "#c89d66", topAt: 0.75, vary: 0.05 });
-  const stump = stumpLp.build();
-  stump.lod = undefined;
+
 
   const sapLp = new LowPoly(rand, true);
   sapLp.column(0, 0, 0, 2.2, 1.6, 8, 5, { c: "#4a3220", vary: 0.04 });
   sapLp.blob(0, 0, 10, 6.5, 6.5, 6, { c: "#3d663a", top: "#5c8c51", topAt: 0.4, vary: 0.08 }, 0, 0.15);
-  const sapling = sapLp.build();
-  sapling.lod = undefined;
 
-  const rocks: Mesh3D[] = Array.from({ length: 4 }, (_, i) => {
+
+  const rockBuilders = Array.from({ length: 4 }, (_, i) => {
     const lp = new LowPoly(rand, true);
     const sz = 7 + (i % 2) * 4;
     lp.blob(
@@ -1463,20 +1594,20 @@ export function getForestMeshes(): ForestMeshes {
       1,
       0.26,
     );
-    return lp.build();
+    return { lp, sz };
   });
 
   const flowerCols = ["#d9534f", "#7a52aa", "#e8dfc5"];
-  const flowers: Mesh3D[] = flowerCols.map((col) => {
+  const flowerBuilders = flowerCols.map((col, variety) => {
     const lp = new LowPoly(rand, true);
-    for (let k = 0; k < 3; k++) {
-      const a = (k / 3) * Math.PI * 2 + 0.3;
-      const fx = Math.cos(a) * 3.5, fy = Math.sin(a) * 3.5;
-      lp.blob(fx, fy, 2.2, 2.2, 2.2, 1.8, { c: col, vary: 0.06 }, 0, 0.1);
-    }
-    const mesh = lp.build();
-    mesh.lod = undefined;
-    return mesh;
+    const blooms = Array.from({ length: 3 }, (_, k) => {
+      const a = (k / 3) * Math.PI * 2 + 0.3 + variety * 0.7;
+      const x = Math.cos(a) * 3, y = Math.sin(a) * 3;
+      const z = 3.2 + ((k + variety) % 3) * 0.85;
+      lp.blob(x, y, z, 1.9, 1.9, 1.25, { c: col, vary: 0.06 }, 0, 0.1);
+      return { x, y, z, a };
+    });
+    return { lp, blooms };
   });
 
   // Gloomstone Cavern Arch: buttressed slate portal frame with stepped keystone brow,
@@ -1507,11 +1638,11 @@ export function getForestMeshes(): ForestMeshes {
     },
   });
   // Recessed pitch-dark cave throat tucked cleanly behind the jambs
-  cavLp.box(0, 5.2, -0.5, 18.5, 5.5, 22.5, { c: "#0f131d", vary: 0.02 });
+  cavLp.box(0, 3, -0.5, 18.5, 6, 22.5, { c: "#0f131d", vary: 0.02 });
   // Low flanking threshold cairn stones outside the portal beacon spots
   cavLp.blob(-13.5, -6.5, 1.4, 3.6, 2.8, 2.4, slateDark, 0, 0.2);
   cavLp.blob(13.5, -6.5, 1.4, 3.6, 2.8, 2.4, slateDark, 0, 0.2);
-  const cavernArch = cavLp.build();
+
 
   // Glowing cavern crystal spires
   const cryLp = new LowPoly(rand, true);
@@ -1534,9 +1665,76 @@ export function getForestMeshes(): ForestMeshes {
   ruinLp.column(0, 0, 0, 6.5, 6.0, 4, 6, stone);
   ruinLp.column(0, 0, 4, 4.8, 4.4, 17, 6, stone, { lean: [1.2, -0.8], jitter: 0.1 });
   ruinLp.column(0, 0, 21, 5.8, 5.4, 3.5, 6, stone);
+  // Add wear after all base shapes so the shared seeded sequence stays stable.
+  const moss = { c: "#49603b", top: "#74814b", topAt: 0.55 };
+  ruinLp.column(1, -0.7, 18.8, 4.9, 5.2, 1.4, 6, { c: "#51574e" });
+  ruinLp.blob(-2.4, -2, 24.3, 3.3, 2.7, 1.3, moss);
+  ruinLp.blob(-4, -2.4, 22.2, 1.5, 1.5, 3.2, moss);
+  ruinLp.blob(4, 2, 3, 3.2, 2.8, 2.2, stone);
   const ruinPillar = ruinLp.build();
+
+  // Splayed roots and exposed heartwood tie a felled tree to its pickup.
+  stumpLp.column(0.2, 0, 5.38, 1.8, 1.7, 0.2, 8, { c: "#b16c39", vary: 0.025 });
+  for (let i = 0; i < 5; i++) {
+    const angle = i * Math.PI * 0.4;
+    const x = Math.cos(angle), y = Math.sin(angle);
+    stumpLp.seg([2.5 * x, 2.5 * y, 1.65], [5.3 * x, 5.3 * y, -0.55],
+      1.8, 0.55, 5, { c: i % 2 ? "#51331e" : "#613b21" });
+  }
+  const stump = stumpLp.build();
+  stump.lod = undefined;
+
+  // Stack slate markers clear of the doorway and its beacon positions.
+  for (const side of [-1, 1]) {
+    const x = side * 16;
+    cavLp.blob(x, -9, 1.6, 5, 4, 3, slate);
+    cavLp.blob(x + 0.5, -9, 4.6, 3.6, 3, 1.9, slateDark);
+    cavLp.blob(x, -9, 6.7, 2.6, 2.2, 1.3, slateMoss);
+  }
+  cavLp.blob(-8, -4, 28.8, 6, 4.5, 2.8, moss);
+  const cavernArch = cavLp.build();
   const runestone = buildRunestoneMesh();
   const runestoneParts = buildRunestoneParts();
+
+  const birchTrees = birchBuilders.map(({ lp, leanX, leanY, trunkH }, index) => {
+    const side = index % 2 ? -1 : 1;
+    const x = leanX + side * 7, y = leanY - 4;
+    lp.seg([leanX * 0.55, leanY * 0.55, trunkH * 0.55], [x, y, trunkH - 1],
+      1.35, 0.6, 4, { c: "#a4ab99" }, { cap: false });
+    lp.blob(x, y, trunkH, 6.8, 6, 5.4, { c: "#436335", top: "#73904c", topAt: 0.45 });
+    // Short dark bark scars break up the silver trunk.
+    for (const t of [0.18, 0.47, 0.68]) {
+      const radius = 2.6 - t;
+      lp.box(leanX * t, leanY * t, trunkH * t, 1.6, radius * 2.1, 0.75, { c: "#55594d" }, t * 3);
+    }
+    return lp.build();
+  });
+
+  // Different heights keep the flowers readable from either side of the path.
+  const flowers = flowerBuilders.map(({ lp, blooms }) => {
+    for (const { x, y, z, a } of blooms) {
+      lp.seg([x * 0.5, y * 0.5, -0.5], [x, y, z], 0.42, 0.28, 3, { c: "#487039" }, { cap: false });
+      for (const side of [-1, 1]) {
+        lp.frond(x * 0.65, y * 0.65, (z + 0.5) * 0.3 - 0.5, a + side * 1.2, 2.8, 1.1, -1.8,
+          { c: side > 0 ? "#68863e" : "#416332" });
+      }
+    }
+    const mesh = lp.build();
+    mesh.lod = undefined;
+    return mesh;
+  });
+
+  sapLp.blob(-3.6, 0, 7.4, 3.5, 3.2, 3, { c: "#548439", top: "#88aa55", topAt: 0.45 });
+  sapLp.blob(3, 1, 8, 3, 3, 3.6, { c: "#355a33", top: "#73954b", topAt: 0.45 });
+  const sapling = sapLp.build();
+  sapling.lod = undefined;
+
+  const rocks = rockBuilders.map(({ lp, sz }, i) => {
+    const side = i < 2 ? 1 : -1;
+    lp.blob(side * sz * 0.71, -sz * 0.34, sz * 0.13, sz * 0.48, sz * 0.35, sz * 0.32,
+      { c: "#625d4b", top: "#788255", topAt: 0.55 }, 0);
+    return lp.build();
+  });
 
   cachedForest = {
     oakTrees,

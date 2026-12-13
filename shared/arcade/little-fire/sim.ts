@@ -1,3 +1,4 @@
+import type { AttractMode } from "./attract";
 import { ScrollView } from "../pixel/scroll-view";
 import { SlowMotion } from "../pixel/slow-motion";
 import { caveBossFor, type CaveBossAttack } from "./cave-boss";
@@ -173,10 +174,11 @@ export type LittleFireEvent =
   | "feed"
   | "upgrade"
   | `fire-${"blade" | "bow" | "forge" | "magic" | "impact"}`
-  | `hit-${"bow" | "blade" | "magic"}`
+  | `hit-${"bow" | "blade" | "maul" | "magic"}`
   | "kill"
   | "foe-fell"
   | "hurt"
+  | "hearth-hit"
   | "hero-hurt"
   | "heartbeat"
   | "wave"
@@ -298,6 +300,10 @@ export interface Enemy {
   speed: number;
   damage: number;
   hitFlash: number;
+  /** Signed lateral impulse in the rig's local frame at contact. */
+  hitSide?: number;
+  /** Visual impulse only. Travel and collisions use the actual knockback. */
+  hitWeight?: number;
   attackCd: number;
   /** Associated workspace task title (clearing this foe clears the task). */
   taskTitle?: string;
@@ -449,6 +455,8 @@ export interface Particle3D {
   maxLife: number;
   /** Render behavior; unset behaves like "box" (a tumbling 3D cube). */
   kind?: ParticleKind;
+  /** Only particles rising from the hearth catch the camp wind. */
+  hearth?: boolean;
 }
 
 
@@ -628,6 +636,7 @@ export class LittleFireSim implements RendererPort {
     maxFuel: FIRE_MAX,
     level: 1,
     stoked: 0,
+    lowFuel: false, hitNotice: 0,
     hurtTimer: 0,
   };
 
@@ -735,9 +744,15 @@ export class LittleFireSim implements RendererPort {
   /** Sim tick the story card opened, so a held key or stray tap does not skip it at once. */
   storyCardAt = 0;
   npcTrade: WandererCamp | null = null;
+  tradeFocus: "primary" | "secondary" | "close" = "primary";
   /** Bram's trade panel, open with the camera on him. */
   nomadTrade: RimNomad | null = null;
   /** Debug freeze: pauses the clock, AI, fire and particles for inspection (KeyP or tap the phase label). */
+  attract?: AttractMode;
+  private wakeKey?: string;
+  private wakeTouch = false;
+  private wakeStick = false;
+  private centerPending = false;
   frozen = false;
   /** Classes that have survived 5 nights in this session, displayed as mastery banners by the tent. */
   masteredClasses = new Set<HeroClass>();
@@ -1094,7 +1109,7 @@ export class LittleFireSim implements RendererPort {
   }
 
   /** Classes selectable on the title screen (Hearth Keeper unlocks once Valhalla is reached). */
-  private availableClasses(): HeroClass[] {
+  availableClasses(): HeroClass[] {
     return this.valhallaReached ? ["range", "magic", "melee", "keeper"] : ["range", "magic", "melee"];
   }
 
@@ -1225,7 +1240,7 @@ export class LittleFireSim implements RendererPort {
     // Leave room for the prompt's 6 px hit padding and the action button's padding.
     const left = mb.x + mb.w + 6;
     const right = ab.x - 12;
-    const w = Math.min(154, Math.max(0, right - left));
+    const w = Math.min(this.controllerConnected && this.W >= 480 ? 200 : 154, Math.max(0, right - left));
     const x = Math.max(left, Math.min(Math.round(f.content.cx - w / 2 - 16), right - w));
     return { x, y: f.bottom.y - 24, w, h: 20 };
   }
@@ -1545,7 +1560,7 @@ export class LittleFireSim implements RendererPort {
   }
 
   private createInitialFire(): typeof this.fire {
-    return { x: 0, y: 0, lit: true, fuel: FIRE_START, maxFuel: FIRE_MAX, level: 2, stoked: 15, hurtTimer: 0 };
+    return { x: 0, y: 0, lit: true, fuel: FIRE_START, maxFuel: FIRE_MAX, level: 2, stoked: 15, lowFuel: false, hitNotice: 0, hurtTimer: 0 };
   }
 
   /** Sound's own randomness, so the soundscape never shifts the seeded gameplay. */
@@ -1700,6 +1715,7 @@ export class LittleFireSim implements RendererPort {
     set treesChopped(v) { sim.treesChopped = v; },
     get trees() { return sim.trees; },
     set trees(v) { sim.trees = v; },
+    get weapon() { return sim.weapon; },
     get heroClass() { return sim.heroClass; },
     get scorches() { return sim.scorches; },
     get shockwaves() { return sim.shockwaves; },
@@ -1714,6 +1730,7 @@ export class LittleFireSim implements RendererPort {
     set rimNomad(v) { sim.rimNomad = v; },
     get phase() { return sim.phase; },
     set phase(v) { sim.phase = v; },
+    get gustWarn() { return sim.gustWarn; },
     get weather() { return sim.weather; },
     set weather(v) { sim.weather = v; },
     get snowCover() { return sim.snowCover; },
@@ -1813,6 +1830,7 @@ export class LittleFireSim implements RendererPort {
       get W() { return sim.W; },
       get H() { return sim.H; },
       get hud() { return sim.hud; },
+      get controllerConnected() { return sim.controllerConnected; },
       get bumperHints() { return sim.controllerConnected && sim.controllerMode !== "remote"; },
       get hideGraphicsMenu() { return sim.hideGraphicsMenu; },
       get day() { return sim.day; },
@@ -1931,6 +1949,10 @@ export class LittleFireSim implements RendererPort {
   /** Ticks until an announced storm gust lands at the fire; 0 when none is coming. */
   get gustWarn(): number { return this.stormSystem.gustWarn; }
   get canBuildWindbreak(): boolean { return this.stormSystem.canBuildWindbreak; }
+  /** At critical fuel, leave the first log for the fire. Keep the prompt and input in sync. */
+  get promptWindbreak(): boolean {
+    return this.canBuildWindbreak && !(this.fire.lowFuel && this.canFeedFire);
+  }
   buildWindbreak(): boolean { return this.stormSystem.buildWindbreak(); }
 
   /** Campfire penguins (owned by `systems/penguins.ts`). */
@@ -2025,6 +2047,7 @@ export class LittleFireSim implements RendererPort {
   private openNomadTrade(nomad: RimNomad): void {
     if (this.refuseLoneRoad(nomad)) return;
     this.clearMovementInput();
+    this.tradeFocus = this.nomadTradeReady(nomad) ? "primary" : "secondary";
     this.rimSystem.openNomadTrade(nomad);
   }
 
@@ -2052,6 +2075,8 @@ export class LittleFireSim implements RendererPort {
   private openNpcTrade(npc: WandererCamp): void {
     if (this.refuseLoneRoad(npc)) return;
     this.clearMovementInput();
+    const { upgrade, topup } = this.npcTradeOptions(npc);
+    this.tradeFocus = upgrade.enabled ? "primary" : topup.enabled ? "secondary" : "close";
     this.wandererSystem.openNpcTrade(npc);
   }
   private setNpcSay(...args: Parameters<WandererSystem["setNpcSay"]>) { return this.wandererSystem.setNpcSay(...args); }
@@ -2707,6 +2732,8 @@ export class LittleFireSim implements RendererPort {
   }
 
   down(x: number, y: number): void {
+    this.wakeTouch = !!this.attract?.wake();
+    if (this.wakeTouch) return;
     if (this.showSettings) {
       this.settingsSystem.onDown(x, y);
       return;
@@ -2886,7 +2913,7 @@ export class LittleFireSim implements RendererPort {
     if (this.nearbyEdgeEvent) { this.claimEdgeEvent(this.nearbyEdgeEvent); return true; }
     if (this.nearbyRimNomad) { this.openNomadTrade(this.nearbyRimNomad); return true; }
     if (this.nearbyNpc) { this.openNpcTrade(this.nearbyNpc); return true; }
-    if (this.buildWindbreak()) return true;
+    if (this.promptWindbreak && this.buildWindbreak()) return true;
     if (this.canFeedFire) { this.feedFire(); return true; }
     if (this.readRunestone()) return true;
     if (this.nearbyBeam) { this.performAction(); return true; }
@@ -2896,6 +2923,7 @@ export class LittleFireSim implements RendererPort {
   }
 
   move(x: number, y: number): void {
+    if (this.wakeTouch || this.attract?.wake()) return;
     if (this.storyScroll.isDragging) {
       this.storyScroll.drag(y);
       return;
@@ -2925,6 +2953,7 @@ export class LittleFireSim implements RendererPort {
   }
 
   up(): void {
+    if (this.wakeTouch) { this.wakeTouch = false; return; }
     if (this.storyScroll.isDragging) {
       if (this.storyScroll.release() < STORY_TAP_SLOP) this.dismissStoryCard();
       return;
@@ -3002,6 +3031,7 @@ export class LittleFireSim implements RendererPort {
   }
 
   cancel(): void {
+    this.wakeTouch = false;
     this.storyScroll.cancel();
     this.caveMode.caveMapDrag = null;
     this.dismissingTrade = false;
@@ -3033,6 +3063,7 @@ export class LittleFireSim implements RendererPort {
 
   /** Update active hardware controller mode (boolean for gamepad on/off, or `"none" | "gamepad" | "remote"`). */
   setControllerConnected(connected: boolean | ControllerMode): void {
+    if (connected !== "remote") this.centerPending = false;
     if (connected === "remote" || connected === "gamepad" || connected === "none") {
       this.controllerMode = connected;
     } else {
@@ -3051,18 +3082,25 @@ export class LittleFireSim implements RendererPort {
 
   /** Set analog movement vector from a game controller's left thumbstick (`-1..1`, positive `y` = up). */
   setStick(x: number, y: number): void {
+    const magnitude = Math.max(Math.abs(x), Math.abs(y));
+    if (magnitude > 0.35) this.centerPending = false;
+    if (this.state === "title" && this.attract) {
+      if (Math.hypot(x, y) > 0.35) {
+        if (this.attract.wake()) this.wakeStick = true;
+        if (this.wakeStick) return;
+      } else this.wakeStick = false;
+    }
     if (this.state === "title" || this.hasModalOpen) {
       this.stick.x = 0;
       this.stick.y = 0;
-      const nx = x > 0.62 ? 1 : x < -0.62 ? -1 : Math.abs(x) < 0.35 ? 0 : this.stickNav.x;
-      const ny = y > 0.62 ? 1 : y < -0.62 ? -1 : Math.abs(y) < 0.35 ? 0 : this.stickNav.y;
-      if (nx !== this.stickNav.x) {
-        this.stickNav.x = nx;
-        if (nx !== 0) this.tapKey(nx === -1 ? "ArrowLeft" : "ArrowRight");
-      }
-      if (ny !== this.stickNav.y) {
-        this.stickNav.y = ny;
-        if (ny !== 0) this.tapKey(ny === 1 ? "ArrowUp" : "ArrowDown");
+      // One direction per deflection, even when a thumb lands diagonally.
+      if (magnitude < 0.35) {
+        this.stickNav.x = this.stickNav.y = 0;
+      } else if (magnitude > 0.62 && !this.stickNav.x && !this.stickNav.y) {
+        const horizontal = Math.abs(x) >= Math.abs(y);
+        this.stickNav.x = horizontal ? Math.sign(x) : 0;
+        this.stickNav.y = horizontal ? 0 : Math.sign(y);
+        this.tapKey(horizontal ? (x < 0 ? "ArrowLeft" : "ArrowRight") : (y > 0 ? "ArrowUp" : "ArrowDown"));
       }
       return;
     }
@@ -3088,6 +3126,26 @@ export class LittleFireSim implements RendererPort {
   }
 
   setKey(code: string, isDown: boolean): boolean {
+    if (code === "RemoteClick") {
+      if (isDown) {
+        if (this.attract?.wake() || this.wakeStick) return true;
+        // Gameplay responds on press. In menus a direction can cancel OK until release.
+        if (this.state === "play" && !this.hasModalOpen && !this.cutaway) this.tapKey("Space");
+        else this.centerPending = !this.stickNav.x && !this.stickNav.y;
+      } else if (this.centerPending) {
+        this.centerPending = false;
+        this.tapKey("Space");
+      }
+      return true;
+    }
+    if (this.wakeKey === code) {
+      if (!isDown) this.wakeKey = undefined;
+      return true;
+    }
+    if (isDown && this.attract?.wake()) {
+      this.wakeKey = code;
+      return true;
+    }
     // Always release held movement keys on key-up, even while a modal/menu owns input.
     if (!isDown) this.keys.delete(code);
 
@@ -3179,8 +3237,10 @@ export class LittleFireSim implements RendererPort {
       if (this.enterCave() || this.triggerNearbyInteract()) return true;
     }
     if (isDown && (code === "Space" || code === "Enter" || code === "KeyJ")) {
-      // On the Apple TV Siri Remote (1-button mode), Clickpad Center triggers any nearby
-      // contextual interactable first, and otherwise falls back to a manual swing.
+      // A can also open a trade or tend the hearth. Keep portable torch spending on X.
+      if (this.controllerMode === "gamepad" && code === "Space" &&
+          (this.nearbyNpc || this.nearbyRimNomad || this.canFeedFire || this.promptWindbreak) &&
+          this.triggerNearbyInteract()) return true;
       if (this.controllerMode === "remote" && (this.enterCave() || this.triggerNearbyInteract())) return true;
       this.performAction();
       return true;
@@ -3346,23 +3406,36 @@ export class LittleFireSim implements RendererPort {
     return moveKey;
   }
 
-  /** Handles trade-panel keys; returns false when a movement key closes the panel so movement starts immediately. */
   private onTradeKey(code: string, isDown: boolean, moveKey: boolean): boolean {
-    if (this.nomadTrade) {
-      if (isDown && moveKey) { this.nomadTrade = null; return false; }
-      if (isDown && code === "Escape") this.nomadTrade = null;
-      else if (isDown && (code === "Digit1" || code === "Enter" || code === "Space")) this.rimSystem.confirmNomadTrade();
-      else if (isDown && (code === "Digit2" || code === "KeyE")) this.rimSystem.askNomadNews();
+    if (!isDown) return true;
+    const confirm = code === "Enter" || code === "Space";
+    const pad = this.controllerConnected;
+    const options = this.npcTrade && this.npcTradeOptions(this.npcTrade);
+    const primary = this.nomadTrade ? this.nomadTradeReady(this.nomadTrade) : options?.upgrade.enabled;
+    const secondary = this.nomadTrade || options?.topup.enabled;
+    if (pad && moveKey) {
+      const previous = this.tradeFocus;
+      if (code === "ArrowDown" || code === "KeyS") this.tradeFocus = "close";
+      else if ((code === "ArrowRight" || code === "KeyD") && secondary) this.tradeFocus = "secondary";
+      else if (primary) this.tradeFocus = "primary";
+      else if (secondary) this.tradeFocus = "secondary";
+      if (previous !== this.tradeFocus) this.events.push("select");
       return true;
     }
-    if (this.npcTrade) {
-      if (isDown && moveKey) { this.npcTrade = null; return false; }
-      if (isDown && code === "Escape") this.npcTrade = null;
-      else if (isDown && (code === "Digit1" || code === "Enter" || code === "Space")) this.tradeWithNpc("upgrade", this.npcTrade);
-      else if (isDown && (code === "Digit2" || code === "KeyE")) this.tradeWithNpc("topup", this.npcTrade);
-      return true;
+    if (moveKey || code === "Escape" || (pad && confirm && this.tradeFocus === "close")) {
+      this.npcTrade = this.nomadTrade = null;
+      return !moveKey;
     }
-    return false;
+    const alternate = code === "Digit2" || code === "KeyE" || (this.controllerMode === "remote" && code === "KeyC")
+      || (pad && confirm && this.tradeFocus === "secondary");
+    if (alternate && secondary) {
+      if (this.nomadTrade) this.rimSystem.askNomadNews();
+      else this.tradeWithNpc("topup", this.npcTrade);
+    } else if (!alternate && primary && (confirm || code === "Digit1")) {
+      if (this.nomadTrade) this.rimSystem.confirmNomadTrade();
+      else this.tradeWithNpc("upgrade", this.npcTrade);
+    }
+    return true;
   }
 
   /**
@@ -3594,6 +3667,10 @@ export class LittleFireSim implements RendererPort {
    * stands, so the night or the cave trip is played again from before it.
    */
   suspend(): void {
+    this.attract?.wake();
+    this.wakeKey = undefined;
+    this.wakeStick = false;
+    this.centerPending = false;
     if (this.canSaveNow) this.pendingSave = this.snapshotRun("day");
   }
 
@@ -3796,6 +3873,7 @@ export class LittleFireSim implements RendererPort {
   // ── Simulation Step ────────────────────────────────────────────────────────
 
   step(): void {
+    this.attract?.step(this);
     // A story card still counts down its hold while frozen, so it can close; the world stays paused under it.
     if (this.frozen && !this.npcUnlock && !this.storyCard && !this.cave) return;
     this.t++;

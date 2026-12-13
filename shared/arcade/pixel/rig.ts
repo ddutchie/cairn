@@ -288,9 +288,23 @@ export function posePart(kit: RigKit, pose: RigPose, name: JointName): PartPose 
 
 /** 3×3 rotation (row-major) for yaw·pitch·roll as used by poses. */
 function rot(p: PartPose, out: number[]): number[] {
-  const cy = Math.cos(p.yaw), sy = Math.sin(p.yaw);
-  const cp = Math.cos(p.pitch), sp = Math.sin(p.pitch);
-  const cr = Math.cos(p.roll), sr = Math.sin(p.roll);
+  const yaw = p.yaw, pitch = p.pitch, roll = p.roll;
+  if (yaw === 0 && roll === 0) {
+    if (pitch === 0) {
+      out[0] = 1; out[1] = 0; out[2] = 0;
+      out[3] = 0; out[4] = 1; out[5] = 0;
+      out[6] = 0; out[7] = 0; out[8] = 1;
+      return out;
+    }
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    out[0] = 1; out[1] = 0; out[2] = 0;
+    out[3] = 0; out[4] = cp; out[5] = -sp;
+    out[6] = 0; out[7] = sp; out[8] = cp;
+    return out;
+  }
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const cr = Math.cos(roll), sr = Math.sin(roll);
   // Rz(yaw) · Rx(pitch) · Ry(roll)
   out[0] = cy * cr - sy * sp * sr; out[1] = -sy * cp; out[2] = cy * sr + sy * sp * cr;
   out[3] = sy * cr + cy * sp * sr; out[4] = cy * cp; out[5] = sy * sr - cy * sp * cr;
@@ -301,28 +315,44 @@ function rot(p: PartPose, out: number[]): number[] {
 /** World transform per part: R (3×3) and t (translation), parent before child. */
 export interface Xf { r: number[]; t: V3 }
 
+const LOCAL_ROT = new Array<number>(9);
+const RIG_XF = new Float32Array(12);
+
 export function partTransforms(kit: RigKit, pose: RigPose): Xf[] {
-  const out: Xf[] = [];
-  const tmp = new Array(9).fill(0);
-  for (let i = 0; i < kit.parts.length; i++) {
-    const part = kit.parts[i];
-    const local = rot(pose.parts[i] ?? ZERO, tmp.slice());
+  const parts = kit.parts;
+  const poseParts = pose.parts;
+  const n = parts.length;
+  const out: Xf[] = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const part = parts[i];
+    const pp = poseParts[i] ?? ZERO;
     if (part.parent < 0) {
-      out.push({ r: local, t: [part.pivot[0], part.pivot[1], part.pivot[2] + pose.lift] });
+      out[i] = { r: rot(pp, new Array(9)), t: [part.pivot[0], part.pivot[1], part.pivot[2] + pose.lift] };
       continue;
     }
-    const P = out[part.parent], pp = kit.parts[part.parent].pivot;
-    // Child pivot expressed relative to the parent's pivot, carried by the parent.
-    const d: V3 = [part.pivot[0] - pp[0], part.pivot[1] - pp[1], part.pivot[2] - pp[2]];
+    const P = out[part.parent], parPivot = parts[part.parent].pivot;
+    const dx = part.pivot[0] - parPivot[0], dy = part.pivot[1] - parPivot[1], dz = part.pivot[2] - parPivot[2];
     const r = P.r;
     const t: V3 = [
-      P.t[0] + r[0] * d[0] + r[1] * d[1] + r[2] * d[2],
-      P.t[1] + r[3] * d[0] + r[4] * d[1] + r[5] * d[2],
-      P.t[2] + r[6] * d[0] + r[7] * d[1] + r[8] * d[2],
+      P.t[0] + r[0] * dx + r[1] * dy + r[2] * dz,
+      P.t[1] + r[3] * dx + r[4] * dy + r[5] * dz,
+      P.t[2] + r[6] * dx + r[7] * dy + r[8] * dz,
     ];
-    const m = new Array(9);
-    for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) m[a * 3 + b] = r[a * 3] * local[b] + r[a * 3 + 1] * local[3 + b] + r[a * 3 + 2] * local[6 + b];
-    out.push({ r: m, t });
+    if (pp.yaw === 0 && pp.pitch === 0 && pp.roll === 0) {
+      out[i] = { r: [r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8]], t };
+      continue;
+    }
+    const l = rot(pp, LOCAL_ROT);
+    const l0 = l[0], l1 = l[1], l2 = l[2], l3 = l[3], l4 = l[4], l5 = l[5], l6 = l[6], l7 = l[7], l8 = l[8];
+    const r0 = r[0], r1 = r[1], r2 = r[2], r3 = r[3], r4 = r[4], r5 = r[5], r6 = r[6], r7 = r[7], r8 = r[8];
+    out[i] = {
+      r: [
+        r0 * l0 + r1 * l3 + r2 * l6, r0 * l1 + r1 * l4 + r2 * l7, r0 * l2 + r1 * l5 + r2 * l8,
+        r3 * l0 + r4 * l3 + r5 * l6, r3 * l1 + r4 * l4 + r5 * l7, r3 * l2 + r4 * l5 + r5 * l8,
+        r6 * l0 + r7 * l3 + r8 * l6, r6 * l1 + r7 * l4 + r8 * l7, r6 * l2 + r7 * l5 + r8 * l8,
+      ],
+      t,
+    };
   }
   return out;
 }
@@ -334,11 +364,15 @@ const ZERO: PartPose = { pitch: 0, roll: 0, yaw: 0 };
  * it moved since last frame, for the GPU's per-object motion vectors. \`key\`
  * must be the same object every frame, such as the entity being drawn.
  */
-export function drawMovingRig(key: object, ...args: Parameters<typeof drawRig>): Xf[] | null {
-  const [fb, , , , x, y, z] = args;
+export function drawMovingRig(
+  key: object,
+  fb: Framebuffer3D, cam: Cam3D, kit: RigKit, pose: RigPose,
+  x: number, y: number, z: number, yaw: number,
+  tint = 1, sunMul = 1, pitch = 0, roll = 0, squash = 1,
+): Xf[] | null {
   fb.beginMotion(key, x, y, z);
   try {
-    return drawRig(...args);
+    return drawRig(fb, cam, kit, pose, x, y, z, yaw, tint, sunMul, pitch, roll, squash);
   } finally {
     fb.endMotion();
   }
@@ -375,19 +409,24 @@ export function drawRig(fb: Framebuffer3D, cam: Cam3D, kit: RigKit, pose: RigPos
     const mesh = item ? item.mesh : kit.parts[i].mesh;
     if (!mesh.tris.length) continue;
     if (fb.gpuOnly && fb.drawResidentMesh && !fb.stipple) {
-      // Compose the posed part, squash and world yaw/tilt once per part.
+      // Compose the posed part, squash and world yaw/tilt once per part into a reused 3×4 buffer.
       const tx = t[0] * wide, ty = t[1] * wide, tz = t[2] * squash - pz;
-      const worldRow = (a: number, b: number, c: number, d: number) => [
-        a * wide * r[0] + b * wide * r[3] + c * squash * r[6],
-        a * wide * r[1] + b * wide * r[4] + c * squash * r[7],
-        a * wide * r[2] + b * wide * r[5] + c * squash * r[8],
-        a * tx + b * ty + c * tz + d,
-      ];
-      if (fb.drawResidentMesh(mesh, [
-        ...worldRow(m00, m01, m02, x),
-        ...worldRow(m10, m11, m12, y),
-        ...worldRow(m20, m21, m22, z + pz),
-      ], tint, undefined, sunMul, fb.lights !== null)) continue;
+      const r0 = r[0] * wide, r1 = r[1] * wide, r2 = r[2] * wide;
+      const r3 = r[3] * wide, r4 = r[4] * wide, r5 = r[5] * wide;
+      const r6 = r[6] * squash, r7 = r[7] * squash, r8 = r[8] * squash;
+      RIG_XF[0] = m00 * r0 + m01 * r3 + m02 * r6;
+      RIG_XF[1] = m00 * r1 + m01 * r4 + m02 * r7;
+      RIG_XF[2] = m00 * r2 + m01 * r5 + m02 * r8;
+      RIG_XF[3] = m00 * tx + m01 * ty + m02 * tz + x;
+      RIG_XF[4] = m10 * r0 + m11 * r3 + m12 * r6;
+      RIG_XF[5] = m10 * r1 + m11 * r4 + m12 * r7;
+      RIG_XF[6] = m10 * r2 + m11 * r5 + m12 * r8;
+      RIG_XF[7] = m10 * tx + m11 * ty + m12 * tz + y;
+      RIG_XF[8] = m20 * r0 + m21 * r3 + m22 * r6;
+      RIG_XF[9] = m20 * r1 + m21 * r4 + m22 * r7;
+      RIG_XF[10] = m20 * r2 + m21 * r5 + m22 * r8;
+      RIG_XF[11] = m20 * tx + m21 * ty + m22 * tz + z + pz;
+      if (fb.drawResidentMesh(mesh, RIG_XF, tint, undefined, sunMul, fb.lights !== null)) continue;
     }
     const tris = mesh.tris;
     // Per-part (not per-tri): one closure per limb instead of one per facet.
@@ -430,6 +469,9 @@ export interface ShatterStyle {
   spread?: number;
   up?: number;
   life?: number;
+  /** Angular speed multiplier and fraction of vertical speed retained on landing. */
+  spin?: number;
+  bounce?: number;
 }
 
 interface Piece {
@@ -437,7 +479,7 @@ interface Piece {
   x: number; y: number; z: number;
   vx: number; vy: number; vz: number;
   yaw: number; pitch: number; roll: number;
-  wy: number; wp: number; wr: number;
+  wy: number; wp: number; wr: number; bounce: number;
   life: number;
   tint: number;
 }
@@ -462,18 +504,18 @@ export class Debris {
     const spread = style.spread ?? 1, up = style.up ?? 1, lifeK = style.life ?? 1;
     for (let i = 0; i < kit.parts.length; i++) {
       if (!kit.parts[i].mesh.tris.length) continue;
-      this.fling(kit.parts[i].mesh, xf[i].t, c, s, x, y, z, yaw, ix, iy, tint, spread, up, lifeK);
+      this.fling(kit.parts[i].mesh, xf[i].t, c, s, x, y, z, yaw, ix, iy, tint, spread, up, lifeK, style);
     }
     // What it held breaks away on its own (transforms `drawRig` appended after the parts).
     // Only held items whose socket the rig has were given a transform, in order (`heldTransforms`).
     const held = (kit.held ?? []).filter((h) => kit.sockets?.[h.socket]);
     for (let h = 0; h < held.length && kit.parts.length + h < xf.length; h++) {
-      this.fling(held[h].mesh, xf[kit.parts.length + h].t, c, s, x, y, z, yaw, ix, iy, tint, spread, up * 1.3, lifeK);
+      this.fling(held[h].mesh, xf[kit.parts.length + h].t, c, s, x, y, z, yaw, ix, iy, tint, spread, up * 1.3, lifeK, style);
     }
   }
 
   private fling(mesh: Mesh3D, t: V3, c: number, s: number, x: number, y: number, z: number, yaw: number,
-    ix: number, iy: number, tint: number, spread: number, up: number, lifeK: number): void {
+    ix: number, iy: number, tint: number, spread: number, up: number, lifeK: number, { spin = 1, bounce = 0.35 }: ShatterStyle): void {
     const r = this.rand;
     if (this.pieces.length >= this.cap) this.pieces.shift();
     this.pieces.push({
@@ -481,7 +523,7 @@ export class Debris {
       x: t[0] * c - t[1] * s + x, y: t[0] * s + t[1] * c + y, z: t[2] + z,
       vx: ix * (0.8 + r() * 0.8) + (r() - 0.5) * 1.6 * spread, vy: iy * (0.8 + r() * 0.8) + (r() - 0.5) * 1.6 * spread, vz: (1.4 + r() * 2.2) * up,
       yaw, pitch: 0, roll: 0,
-      wy: (r() - 0.5) * 0.5, wp: (r() - 0.5) * 0.6, wr: (r() - 0.5) * 0.6,
+      wy: (r() - 0.5) * 0.5 * spin, wp: (r() - 0.5) * 0.6 * spin, wr: (r() - 0.5) * 0.6 * spin, bounce,
       life: Math.round((70 + Math.floor(r() * 30)) * lifeK), tint,
     });
   }
@@ -497,7 +539,7 @@ export class Debris {
       const g = ground(p.x, p.y);
       if (p.z < g) {
         p.z = g;
-        p.vz = Math.abs(p.vz) * 0.35;
+        p.vz = Math.abs(p.vz) * p.bounce;
         p.vx *= 0.6; p.vy *= 0.6; p.wy *= 0.6; p.wp *= 0.5; p.wr *= 0.5;
       }
       if ((p.life -= dt) <= 0) ps.splice(i, 1);

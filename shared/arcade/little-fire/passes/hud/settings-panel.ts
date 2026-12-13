@@ -19,7 +19,7 @@ export function drawSettingsPanel(f: PanelsFrame): void {
   f.rect(0, 0, f.W, f.H, INK, 0.38);
   f.bevelPanel(panel, { bg: "#141824", border: "#7d8fb3", accentBar: "#ffb347", cut: 3 });
 
-  f.text("GRAPHICS", panel.x + 9, panel.y + 9, "#fff2a0");
+  f.text("SETTINGS", panel.x + 9, panel.y + 9, "#fff2a0");
   f.pill(close, s.controllerMode === "remote" ? "BACK" : s.controllerConnected ? "B CLOSE" : "ESC", { border: "#657495", fg: "#d5c1a4" });
 
   for (const row of rows) drawSettingsRow(f, row, s.settingsFocus === row.index, fx);

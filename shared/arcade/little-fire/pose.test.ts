@@ -3,6 +3,7 @@ import { CharacterRigs } from "./character-rigs";
 import { FOES } from "./foes";
 import type { FoeKind } from "./models";
 import { evaluateFoe } from "./passes/foes";
+import { STRIKE_TICKS } from "./foes/types";
 import { showcaseFoe, stageMove } from "./foes/showcase";
 import type { Enemy } from "./sim";
 
@@ -16,6 +17,61 @@ const finite = (n: number) => Number.isFinite(n);
 
 describe("one pose path for every foe", () => {
   const rigs = new CharacterRigs();
+  it("settles stopped feet, holds through windup and resumes on travel", () => {
+    const e = foe("brute", { speed: 1 });
+    const rig = rigs.foeRig("brute");
+    const leg = (animT: number) => evaluateFoe({ sim: { calm: false, animT } }, e, rig, {}).pose.parts[rig.slots.legL!].pitch;
+    expect(Math.abs(leg(0))).toBe(0);
+    e.x += 4;
+    const walking = leg(4);
+    expect(Math.abs(walking)).toBeGreaterThan(0.1);
+    expect(leg(4)).toBe(walking);
+    expect(Math.abs(leg(8))).toBe(0);
+    e.windup = e.windupMax = 24;
+    e.x += 2;
+    expect(Math.abs(leg(10))).toBe(0);
+    e.windup = 0;
+    e.x += 4;
+    expect(Math.abs(leg(14))).toBeGreaterThan(0.1);
+  });
+
+  it("holds the last windup pose and releases on the strike tick", () => {
+    const rig = rigs.foeRig("brute");
+    const arm = (windup: number, struck = 0) => evaluateFoe(
+      { sim: { calm: false, animT: 0 } }, foe("brute", { windup, windupMax: 24, struck }), rig, { moving: false },
+    ).pose.parts[rig.slots.armR!].pitch;
+    expect(arm(3)).toBe(arm(1));
+    expect(arm(1)).toBeLessThan(arm(12));
+    expect(arm(0, STRIKE_TICKS)).toBeGreaterThan(arm(1));
+  });
+
+  it("keeps heavy foes steadier on impact and suppresses recoil in calm mode", () => {
+    const body = (kind: FoeKind, hitFlash: number, calm = false) => evaluateFoe(
+      { sim: { calm, animT: 0 } }, foe(kind, { hitFlash }), rigs.foeRig(kind), { moving: true },
+    ).pose.parts[0];
+    expect(Math.abs(body("brute", 8).roll)).toBeLessThan(Math.abs(body("thief", 8).roll));
+    expect(body("brute", 8, true)).toEqual(body("brute", 0, true));
+  });
+
+  it("leans with lateral hits but preserves a committed warning", () => {
+    const roll = (hitSide: number, windup = 0) => evaluateFoe(
+      { sim: { calm: false, animT: 0 } },
+      foe("brute", { hitFlash: 8, hitSide, windup, windupMax: 24 }), rigs.foeRig("brute"), { moving: false },
+    ).pose.parts[0].roll;
+    expect(roll(-1)).toBeLessThan(roll(0));
+    expect(roll(1)).toBeGreaterThan(roll(0));
+    expect(roll(-1, 8)).toBe(roll(1, 8));
+  });
+
+  it("heats the brute's fists through windup and resets on interruption", () => {
+    const rig = rigs.foeRig("brute");
+    const heat = (windup: number) => evaluateFoe(
+      { sim: { calm: false, animT: 0 } }, foe("brute", { windup, windupMax: 24 }), rig, { moving: false },
+    ).glow;
+    expect(heat(12)).toBeGreaterThan(heat(24));
+    expect(heat(1)).toBeGreaterThan(heat(12));
+    expect(heat(0)).toBe(1);
+  });
   for (const kind of KINDS) {
     it(`${kind}: poses finitely in every frame state, above ground and below`, () => {
       for (const cave of [false, true]) {
@@ -45,8 +101,11 @@ describe("one pose path for every foe", () => {
 
   it("holds a sleeper and a planted foe's legs still", () => {
     const rig = rigs.foeRig("skeleton", true);
-    const at = (t: number) => evaluateFoe({ sim: { calm: false, animT: t } }, foe("brute"), rigs.foeRig("brute", true), { moving: true, asleep: true }).pose;
-    expect(at(10)).toEqual(at(30));
+    for (const kind of KINDS) {
+      const sleeper = foe(kind);
+      const at = (t: number) => evaluateFoe({ sim: { calm: false, animT: t } }, sleeper, rigs.foeRig(kind, true), { moving: true, asleep: true }).pose;
+      expect(at(10), kind).toEqual(at(30));
+    }
     const pile = foe("skeleton");
     (pile.brain as { pile: number }).pile = 100;
     expect(evaluateFoe({ sim: { calm: false, animT: 5 } }, pile, rig, { moving: true }).pose.lift).toBe(-6);

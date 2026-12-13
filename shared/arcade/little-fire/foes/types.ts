@@ -29,6 +29,8 @@ export interface FoeTuning {
   damage: number;
   /** Ticks of visible wind-up before a melee strike (0 strikes at once). */
   windup: number;
+  /** Planted ticks including impact. Omit for foes with their own attack rhythm. */
+  recovery?: number;
   /** How far a wound-up strike still reaches when it lands. */
   reach: number;
   /** Knockback ∝ 1/√mass. */
@@ -65,7 +67,7 @@ export interface FoeRigSpec {
 /** The slice of the sim a behaviour may use. Kept narrow on purpose. */
 export interface FoeCtx {
   readonly hero: { x: number; y: number; z: number; hp: number; hurtTimer: number };
-  readonly fire: { x: number; y: number; fuel: number; hurtTimer: number };
+  readonly fire: { x: number; y: number; fuel: number; hitNotice: number; hurtTimer: number };
   /** Reduce Motion: skip decorative particles and shake. */
   readonly calm: boolean;
   /** Animation clock. */
@@ -150,8 +152,8 @@ export interface FoeArchetype<B = undefined> {
   fireBite?: number;
   /** Weight in the sim's sense of nearby danger (default 1). */
   menace?: number;
-  /** Its ambient voice (default a growl). */
-  ambientCall?: FoeCue;
+  /** Its voice between attacks. */
+  ambientCall: Extract<FoeCue, `foe-ambient-${string}`>;
   /** Chance it drops wood; "always" draws nothing from the RNG (default 0.28). */
   woodChance?: number | "always";
   /** Frames of hit-stop and the screen shake its death causes (default 2 and none). */
@@ -180,6 +182,8 @@ export interface FoeArchetype<B = undefined> {
   holdRange?: (e: Enemy, b: B, ctx: FoeCtx, tx: number, ty: number, targetHero: boolean) => "plant" | { x: number; y: number } | undefined;
   /** Move speed this tick, from `speed` (apply factors one at a time: order matters to the bit). */
   speed?: (e: Enemy, b: B, speed: number) => number;
+  /** End movement abilities when the shared melee wind-up takes over. */
+  beginMelee?: (b: B) => void;
   /** Mid-tell: ambient calls skip it and the renderer marks it. */
   telling?: (b: B) => boolean;
 
@@ -294,6 +298,11 @@ export interface FoeAnim<B> {
 
 /** Ticks of the follow-through after a wound-up blow lands (visual only). */
 export const STRIKE_TICKS = 10;
+
+/** Use the same follow-through clock for pursuit and foot planting. */
+export function recovering(e: Enemy, tuning: FoeTuning): boolean {
+  return (e.struck ?? 0) > STRIKE_TICKS - (tuning.recovery ?? 0);
+}
 
 /**
  * A move the model browser can show: it sets the foe and its brain as if the

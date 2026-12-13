@@ -11,7 +11,7 @@ import { isArcadeMuted, playArcadeImpactEcho, playArcadeSound, releaseArcadeSoun
 import { isMusicStinger, SUPERSEDED_BY_STINGER } from "@cairn/shared/arcade/little-fire/systems/music";
 import { playArcadeStinger, releaseArcadeMusic, setArcadeMusic, stepArcadeMusic } from "@/games/pixel/arcade-music";
 import { hudFromInsets } from "@/games/pixel/hud";
-import { useModalOpenHaptic } from "@/haptics";
+import { haptics, useModalOpenHaptic } from "@/haptics";
 import { useCornerSafeInsets } from "@/lib/use-corner-safe-insets";
 import { useMotion } from "@/lib/use-motion";
 import type { ArcadeBootPayload, GameToHostMsg, Gpu3DGameId, HostToGameMsg } from "@cairn/shared/arcade/bridge";
@@ -253,6 +253,13 @@ function WebHost({
 
   useEffect(() => () => { releaseArcadeSounds(); releaseArcadeMusic(); }, []);
 
+  const pendingPulse = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const cancelPulse = useCallback(() => {
+    clearTimeout(pendingPulse.current);
+    pendingPulse.current = undefined;
+  }, []);
+  useEffect(() => cancelPulse, [cancelPulse, effectivePaused, id]);
+
   const emitRef = useRef(onEvent);
   useEffect(() => {
     emitRef.current = onEvent;
@@ -280,11 +287,21 @@ function WebHost({
       if (msg.debug) console.debug("Arcade impact acoustics", msg.echo);
     } else if (msg.type === "soundCues") {
       if (!effectivePaused) for (const cue of msg.list) playArcadeSound(cue.event, undefined, cue.gain, cue.pan, cue.muffle);
+    } else if (msg.type === "feedback") {
+      cancelPulse();
+      if (id !== "little-fire" || effectivePaused || !arcadeFx().vibration) return;
+      for (const { style, delayMs } of msg.pulses) {
+        if (!Object.hasOwn(haptics, style)) continue;
+        if (!delayMs) haptics[style]();
+        else pendingPulse.current = setTimeout(() => {
+          if (arcadeFx().vibration && AppState.currentState === "active") haptics[style]();
+        }, delayMs);
+      }
     } else if (msg.type === "events") {
       // A stinger carries the moment: the short cue it replaces stays quiet.
       const stung = !effectivePaused && !isArcadeMuted() && msg.list.some(e => isMusicStinger(e) && playArcadeStinger(e));
       for (const e of msg.list) {
-        emitRef.current(e);
+        if (id !== "little-fire") emitRef.current(e);
         if (!effectivePaused && !(stung && SUPERSEDED_BY_STINGER.has(e))) playArcadeSound(e, msg.reflection);
       }
     } else if (msg.type === "best") {
@@ -297,6 +314,7 @@ function WebHost({
     } else if (msg.type === "save") {
       if (saveKey) setMeta(saveKey, msg.save === null ? "" : JSON.stringify(msg.save));
     } else if (msg.type === "fxPatch") {
+      if (msg.patch.vibration === false) cancelPulse();
       saveArcadeFx(msg.patch);
     } else if (msg.type === "copy") {
       const { id } = msg;

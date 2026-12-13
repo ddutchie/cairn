@@ -4,9 +4,39 @@ import type { LittleFireSave } from "./save";
 import { LittleFireSim } from "./sim";
 import { StormSystem, type StormCtx } from "./systems/storm";
 import { GUST_GAP_MIN, GUST_GAP_SPREAD, GUST_WARN, SQUALL_BURN, STORM_BURN, WINDBREAK_COST, WINDBREAK_HP } from "./tuning";
-import { weatherBurn, weatherForDay } from "./weather";
+import { treeWind, weatherBurn, weatherForDay } from "./weather";
+
+it("builds foliage sway with the gust warning and returns to the prevailing wind", () => {
+  const base = treeWind("storm");
+  expect(treeWind("storm", GUST_WARN)).toBe(base);
+  const mid = treeWind("storm", GUST_WARN / 2);
+  expect(mid).toBeLessThan(base);
+  expect(treeWind("storm", 1)).toBeLessThan(mid);
+  expect(treeWind("storm", 0)).toBe(base);
+});
 
 const SIZE = { width: 233, height: 320 };
+
+it("shelters low hearth sparks and leaves combat sparks alone", () => {
+  const sim = new LittleFireSim(SIZE);
+  sim.startGame("melee");
+  sim.weather = "storm";
+  Object.assign(sim.hero, { x: 6, y: 0, wood: 5 });
+  const drift = (hearth: boolean) => {
+    const spark = { x: 0, y: 0, z: 5, vx: 0, vy: 0, vz: 1, life: 22, maxLife: 22,
+      kind: "ember" as const, hearth, color: "#fff2a0", size: 2 };
+    sim.particles.push(spark);
+    sim.step();
+    return spark.vx;
+  };
+  const open = drift(true);
+  expect(open).toBeLessThan(0);
+  expect(drift(false)).toBe(0);
+  expect(sim.buildWindbreak()).toBe(true);
+  expect(drift(true)).toBeCloseTo(open * 0.2);
+  sim.calm = true;
+  expect(drift(true)).toBe(0);
+});
 
 /** A storm night by a lit fire, with the hero standing at it. */
 function stormCtx(more: Partial<StormCtx> = {}) {

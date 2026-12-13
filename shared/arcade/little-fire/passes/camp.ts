@@ -6,7 +6,7 @@
 import { assemblyTicks, drawAssembly, splitMesh } from "../../pixel/assemble";
 import { clamp } from "../../pixel/kinds";
 import { rgb } from "../../pixel/terrain";
-import { HERO_SPECS } from "../models";
+import { buildTentFrame, HERO_SPECS, TENT_SIZE } from "../models";
 import { WINDBREAK_OFFSET, WINDWARD_X } from "../systems/storm";
 import { charTint, drawMeshFlames, type MeshFlameOpts } from "./afterlife";
 import type { FrameCtx } from "./frame";
@@ -84,6 +84,8 @@ export function drawTent(f: CampFrame): void {
   }
 }
 
+const tentFrame = buildTentFrame();
+
 /**
  * Subdivided cloth A-frame tent: billows with weather & storm gusts, shudders when
  * bumped by hero/foes/shockwaves, collects snow away from the fire (shedding puffs on
@@ -159,7 +161,7 @@ function drawClothTent(f: CampFrame, tentZ: number): void {
     }
   }
 
-  const w = 16, d = 19, h = 21;
+  const { w, d, h } = TENT_SIZE;
   const cols = 4, rows = 3;
   const cw = s.calm ? { amp: 0, speed: 0 } : clothWind(s.weather, s.gustWarn);
   const t = s.animT;
@@ -258,9 +260,7 @@ function drawClothTent(f: CampFrame, tentZ: number): void {
     fb.drawTri(cam, outer[0], outer[1], outer[2], inner[0], inner[1], inner[2], tf[0], tf[1], tf[2], fR, fG, fB, true);
   }
 
-  // Wooden ridge pole sticking out front.
-  const [px, py, pz] = toWorld(0, -d - 1.2, h - 1.2);
-  fb.drawBox(cam, px - 1.1, py - 1.1, pz, px + 1.1, py + 1.1, pz + 2.6, trR, trG, trB, true);
+  fb.drawMesh(cam, tentFrame, tx, ty, tentZ, yaw, 1, charK);
 }
 
 export function drawFirePit(f: CampFrame): void {

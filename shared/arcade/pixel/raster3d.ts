@@ -1651,7 +1651,8 @@ export class Framebuffer3D {
    * True when an off-screen lit mesh still lies inside the GPU sun shadow box
    * or primary point-light shadow range so its shadow shouldn't pop out.
    */
-  private inShadowZone(cam: Cam3D, wx: number, wy: number, wz: number, rad: number): boolean {
+  /** Whether a world sphere can throw a shadow map texel: public so passes can pre-submit static geometry. */
+  inShadowZone(cam: Cam3D, wx: number, wy: number, wz: number, rad: number): boolean {
     const focusDist = cam.fz < -0.05
       ? Math.max(140, Math.min(290, cam.ez / Math.max(0.25, -cam.fz)))
       : 180;
@@ -2102,22 +2103,65 @@ export class Framebuffer3D {
         return;
       }
     }
+    // For a box entirely in front of the near plane, the eye's side of
+    // each face determines its winding. Keep back faces in the shadow
+    // stream in draw order, without projecting six vertices per face.
+    const reject = this.gpuOnly && x1 > x0 && y1 > y0 && z1 > z0 &&
+      ((cam.fx > 0 ? x0 : x1) - cam.ex) * cam.fx +
+      ((cam.fy > 0 ? y0 : y1) - cam.ey) * cam.fy +
+      ((cam.fz > 0 ? z0 : z1) - cam.ez) * cam.fz > cam.near;
+    const cast = reject && this.casting;
     const sh = (v: number, k: number) => Math.round(v * k);
     // top (+Z)
-    this.drawTri(cam, x0, y0, z1, x1, y0, z1, x1, y1, z1, r, g, b, false, null, emit);
-    this.drawTri(cam, x0, y0, z1, x1, y1, z1, x0, y1, z1, r, g, b, false, null, emit);
+    if (reject && cam.ez < z1) {
+      if (cast) {
+        this.cast(x0, y0, z1, x1, y0, z1, x1, y1, z1);
+        this.cast(x0, y0, z1, x1, y1, z1, x0, y1, z1);
+      }
+    } else {
+      this.drawTri(cam, x0, y0, z1, x1, y0, z1, x1, y1, z1, r, g, b, false, null, emit);
+      this.drawTri(cam, x0, y0, z1, x1, y1, z1, x0, y1, z1, r, g, b, false, null, emit);
+    }
     // front/back (+-y)
     const fr = flat ? r : sh(r, 0.84), fg = flat ? g : sh(g, 0.84), fb = flat ? b : sh(b, 0.84);
-    this.drawTri(cam, x0, y0, z0, x1, y0, z0, x1, y0, z1, fr, fg, fb, false, null, emit);
-    this.drawTri(cam, x0, y0, z0, x1, y0, z1, x0, y0, z1, fr, fg, fb, false, null, emit);
-    this.drawTri(cam, x1, y1, z0, x0, y1, z0, x0, y1, z1, fr, fg, fb, false, null, emit);
-    this.drawTri(cam, x1, y1, z0, x0, y1, z1, x1, y1, z1, fr, fg, fb, false, null, emit);
+    if (reject && cam.ey > y0) {
+      if (cast) {
+        this.cast(x0, y0, z0, x1, y0, z0, x1, y0, z1);
+        this.cast(x0, y0, z0, x1, y0, z1, x0, y0, z1);
+      }
+    } else {
+      this.drawTri(cam, x0, y0, z0, x1, y0, z0, x1, y0, z1, fr, fg, fb, false, null, emit);
+      this.drawTri(cam, x0, y0, z0, x1, y0, z1, x0, y0, z1, fr, fg, fb, false, null, emit);
+    }
+    if (reject && cam.ey < y1) {
+      if (cast) {
+        this.cast(x1, y1, z0, x0, y1, z0, x0, y1, z1);
+        this.cast(x1, y1, z0, x0, y1, z1, x1, y1, z1);
+      }
+    } else {
+      this.drawTri(cam, x1, y1, z0, x0, y1, z0, x0, y1, z1, fr, fg, fb, false, null, emit);
+      this.drawTri(cam, x1, y1, z0, x0, y1, z1, x1, y1, z1, fr, fg, fb, false, null, emit);
+    }
     // sides (+-x)
     const sr = flat ? r : sh(r, 0.72), sg = flat ? g : sh(g, 0.72), sb = flat ? b : sh(b, 0.72);
-    this.drawTri(cam, x0, y1, z0, x0, y0, z0, x0, y0, z1, sr, sg, sb, false, null, emit);
-    this.drawTri(cam, x0, y1, z0, x0, y0, z1, x0, y1, z1, sr, sg, sb, false, null, emit);
-    this.drawTri(cam, x1, y0, z0, x1, y1, z0, x1, y1, z1, sr, sg, sb, false, null, emit);
-    this.drawTri(cam, x1, y0, z0, x1, y1, z1, x1, y0, z1, sr, sg, sb, false, null, emit);
+    if (reject && cam.ex > x0) {
+      if (cast) {
+        this.cast(x0, y1, z0, x0, y0, z0, x0, y0, z1);
+        this.cast(x0, y1, z0, x0, y0, z1, x0, y1, z1);
+      }
+    } else {
+      this.drawTri(cam, x0, y1, z0, x0, y0, z0, x0, y0, z1, sr, sg, sb, false, null, emit);
+      this.drawTri(cam, x0, y1, z0, x0, y0, z1, x0, y1, z1, sr, sg, sb, false, null, emit);
+    }
+    if (reject && cam.ex < x1) {
+      if (cast) {
+        this.cast(x1, y0, z0, x1, y1, z0, x1, y1, z1);
+        this.cast(x1, y0, z0, x1, y1, z1, x1, y0, z1);
+      }
+    } else {
+      this.drawTri(cam, x1, y0, z0, x1, y1, z0, x1, y1, z1, sr, sg, sb, false, null, emit);
+      this.drawTri(cam, x1, y0, z0, x1, y1, z1, x1, y0, z1, sr, sg, sb, false, null, emit);
+    }
   }
 
   /** Draw a camera-facing glowing 3D quad ribbon between world points A and B (slice 34a). */

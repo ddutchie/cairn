@@ -12,6 +12,7 @@
 		AA0000030000000000000001 /* SaveStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000030000000000000001 /* SaveStore.swift */; };
 		AA00000F0000000000000001 /* PerfOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000F0000000000000001 /* PerfOverlay.swift */; };
 		AA0000040000000000000001 /* NativeGameView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000040000000000000001 /* NativeGameView.swift */; };
+		AA0000140000000000000001 /* NativeGameShaders.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000140000000000000001 /* NativeGameShaders.swift */; };
 		AA0000050000000000000001 /* NativeRayScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000050000000000000001 /* NativeRayScene.swift */; };
 		AA0000060000000000000001 /* NativeGameScript.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000060000000000000001 /* NativeGameScript.swift */; };
 		AA0000070000000000000001 /* NativeGPUTimers.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000070000000000000001 /* NativeGPUTimers.swift */; };
@@ -27,6 +28,7 @@
 		BB0000030000000000000001 /* SaveStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaveStore.swift; sourceTree = "<group>"; };
 		BB00000F0000000000000001 /* PerfOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerfOverlay.swift; sourceTree = "<group>"; };
 		BB0000040000000000000001 /* NativeGameView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeGameView.swift; path = "../../mobile/modules/native-arcade/ios/NativeGameView.swift"; sourceTree = "<group>"; };
+		BB0000140000000000000001 /* NativeGameShaders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeGameShaders.swift; path = "../../mobile/modules/native-arcade/ios/NativeGameShaders.swift"; sourceTree = "<group>"; };
 		BB0000050000000000000001 /* NativeRayScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeRayScene.swift; path = "../../mobile/modules/native-arcade/ios/NativeRayScene.swift"; sourceTree = "<group>"; };
 		BB0000060000000000000001 /* NativeGameScript.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeGameScript.swift; path = "../../mobile/modules/native-arcade/ios/NativeGameScript.swift"; sourceTree = "<group>"; };
 		BB0000070000000000000001 /* NativeGPUTimers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeGPUTimers.swift; path = "../../mobile/modules/native-arcade/ios/NativeGPUTimers.swift"; sourceTree = "<group>"; };
@@ -76,6 +78,7 @@
 			isa = PBXGroup;
 			children = (
 				BB0000040000000000000001 /* NativeGameView.swift */,
+				BB0000140000000000000001 /* NativeGameShaders.swift */,
 				BB0000050000000000000001 /* NativeRayScene.swift */,
 				BB0000060000000000000001 /* NativeGameScript.swift */,
 				BB0000070000000000000001 /* NativeGPUTimers.swift */,
@@ -162,6 +165,7 @@
 				AA00000F0000000000000001 /* PerfOverlay.swift in Sources */,
 				AA0000090000000000000001 /* SoundEngine.swift in Sources */,
 				AA0000040000000000000001 /* NativeGameView.swift in Sources */,
+				AA0000140000000000000001 /* NativeGameShaders.swift in Sources */,
 				AA0000050000000000000001 /* NativeRayScene.swift in Sources */,
 				AA0000060000000000000001 /* NativeGameScript.swift in Sources */,
 				AA0000070000000000000001 /* NativeGPUTimers.swift in Sources */,

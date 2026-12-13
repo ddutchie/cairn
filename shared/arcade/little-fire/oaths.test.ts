@@ -230,6 +230,8 @@ describe("the oath screen and the newer oaths", () => {
     expect(sim.canFeedFire).toBe(true);
     sim.phase = "night";
     expect(sim.canFeedFire).toBe(false);
+    expect(sim.feedFire()).toBe(false);
+    expect(sim.hero.wood).toBe(20);
     sim.weather = "storm";
     expect(sim.canBuildWindbreak).toBe(false);
     expect(sim.canPlaceTorch).toBe(false);

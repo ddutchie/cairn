@@ -127,13 +127,58 @@ const LITTLE_FIRE_CUES = {
   "trap-crumble": [tone("noise", 900, 0.3, 0.3, 0, 300), tone("noise", 2200, 0.12, 0.2, 0.12, 700), tone("noise", 1500, 0.12, 0.2, 0.22, 500)],
   "trap-crash": [tone("noise", 420, 0.45, 0.5, 0, 120), tone("triangle", 70, 0.35, 0.42, 0, 40)],
   "world-chest": [tone("noise", 650, 0.19, 0.27, 0, 1200), ...run([392, 523, 659, 784], 0.105, 0.24, "triangle").map(t => ({ ...t, at: t.at + 0.17 }))],
-  "step-dirt": [tone("noise", 520, 0.10, 0.15, 0, 220)],
-  "step-stone": [tone("noise", 2200, 0.055, 0.13, 0, 490), tone("triangle", 290, 0.065, 0.09, 0, 130)],
-  "step-wood": [tone("triangle", 148, 0.085, 0.17, 0, 91), tone("noise", 1900, 0.04, 0.08)],
-  "step-water": [tone("noise", 3200, 0.14, 0.18, 0, 530)],
+  // Keep heel contact on the walk beat. The short tail carries the surface.
+  "step-dirt": [
+    tone("noise", 520, 0.10, 0.15, 0, 220),
+    shape("noise", 1350, 0.065, 0.07, 0.038, 610, { filter: "band", q: 1.2 }),
+  ],
+  "step-stone": [
+    tone("noise", 2200, 0.055, 0.13, 0, 490), tone("triangle", 290, 0.065, 0.09, 0, 130),
+    shape("noise", 3100, 0.035, 0.06, 0.049, 1200, { filter: "band", q: 2 }),
+  ],
+  "step-wood": [
+    tone("triangle", 148, 0.085, 0.17, 0, 91), tone("noise", 1900, 0.04, 0.08),
+    shape("triangle", 315, 0.12, 0.045, 0.014, 276, { a: 0.006 }),
+  ],
+  "step-water": [
+    tone("noise", 3200, 0.14, 0.18, 0, 530),
+    shape("noise", 1640, 0.10, 0.11, 0.062, 760, { filter: "band", q: 1.3, a: 0.012 }),
+    shape("sine", 310, 0.053, 0.05, 0.084, 610, { a: 0.004 }),
+  ],
   "impact-stone": [tone("noise", 3400, 0.14, 0.38, 0, 440), tone("triangle", 260, 0.10, 0.18, 0, 100)],
   "impact-magic": [tone("noise", 3400, 0.25, 0.33, 0, 340), tone("triangle", 590, 0.24, 0.24, 0, 160)],
   "impact-wood": [tone("noise", 1100, 0.12, 0.34, 0, 380), tone("triangle", 150, 0.14, 0.26, 0, 82)],
+  // Short, low-level signatures between attacks. Keep rising warning sweeps distinct.
+  "foe-ambient-imp": [0, 0.115].map((at, i) =>
+    shape("triangle", 630 - i * 95, 0.095, 0.16, at, 370 - i * 55, { a: 0.008, vib: 0.04, vibHz: 28 })),
+  "foe-ambient-spitter": [
+    shape("noise", 580, 0.32, 0.3, 0, 290, { filter: "band", q: 4, a: 0.045 }),
+    shape("sine", 220, 0.18, 0.16, 0.055, 109, { vib: 0.18, vibHz: 19 }),
+  ],
+  "foe-ambient-crawler": [0, 0.048, 0.136, 0.22].map((at, i) =>
+    shape("noise", 1750 + (i % 2) * 690, 0.047, 0.27 - i * 0.03, at, 920, { filter: "band", q: 3, a: 0.002 })),
+  "foe-ambient-shaman": [
+    shape("sine", 201, 0.63, 0.14, 0, 182, { a: 0.12, hold: 0.14, vib: 0.016, vibHz: 5 }),
+    shape("triangle", 303, 0.46, 0.07, 0.085, 272, { a: 0.09 }),
+  ],
+  "foe-ambient-skeleton": [0, 0.085, 0.235].flatMap((at, i) => [
+    shape("noise", 1680, 0.045, 0.18, at, 810, { filter: "band", q: 2 }),
+    tone("sine", [805, 590, 720][i], 0.065, 0.13, at, 450),
+  ]),
+  "foe-ambient-thief": [
+    shape("noise", 1450, 0.29, 0.27, 0, 680, { filter: "band", q: 1.4, a: 0.045 }),
+    tone("triangle", 1060, 0.055, 0.075, 0.095, 870),
+    tone("triangle", 1470, 0.04, 0.06, 0.158, 1300),
+  ],
+  "foe-ambient-lurker": [
+    shape("noise", 2200, 0.5, 0.26, 0, 720, { filter: "band", q: 5, a: 0.13 }),
+    shape("noise", 930, 0.26, 0.18, 0.22, 460, { filter: "band", q: 3, a: 0.05 }),
+  ],
+  "foe-ambient-titan": [
+    shape("triangle", 82, 0.61, 0.21, 0, 65, { a: 0.11, vib: 0.025, vibHz: 8 }),
+    shape("noise", 230, 0.52, 0.36, 0.06, 135, { filter: "band", q: 2, a: 0.075 }),
+    shape("sine", 164, 0.42, 0.12, 0.12, 130, { a: 0.09 }),
+  ],
   "foe-ambient-growl": [tone("noise", 370, 0.27, 0.24, 0, 190), tone("triangle", 120, 0.22, 0.14, 0.04, 83)],
   "foe-ambient-bat": [tone("triangle", 1250, 0.075, 0.14, 0, 1950), tone("noise", 950, 0.13, 0.14, 0.04, 360)],
   "foe-ambient-heavy": [tone("triangle", 104, 0.22, 0.24, 0, 63), tone("noise", 265, 0.26, 0.24, 0.015, 105)],
@@ -149,10 +194,16 @@ const LITTLE_FIRE_CUES = {
   "foe-ward": [tone("triangle", 365, 0.34, 0.25, 0, 605), tone("triangle", 543, 0.3, 0.16, 0.075, 444)],
   "foe-titan-tell": [tone("triangle", 87, 0.48, 0.4, 0, 54), tone("noise", 310, 0.33, 0.34, 0.08, 135)],
   "foe-titan-slam": [tone("triangle", 124, 0.32, 0.5, 0, 45), tone("noise", 1600, 0.38, 0.5, 0, 180)],
-  "foe-melee-tell": [tone("noise", 310, 0.15, 0.24, 0, 700)],
+  "foe-melee-tell": [
+    tone("noise", 310, 0.15, 0.36, 0, 940),
+    tone("triangle", 175, 0.13, 0.17, 0.01, 345),
+  ],
   "foe-melee-strike": [tone("noise", 1000, 0.12, 0.26, 0, 180)],
   "step-snow": [shape("noise", 1300, 0.12, 0.17, 0, 600, { filter: "band", q: 0.9, a: 0.02 }), shape("noise", 3600, 0.05, 0.06, 0.01, undefined, { filter: "high" })],
-  "step-grass": [shape("noise", 1900, 0.09, 0.13, 0, 900, { filter: "band", q: 0.8, a: 0.01 })],
+  "step-grass": [
+    tone("noise", 430, 0.072, 0.11, 0, 215),
+    shape("noise", 1900, 0.105, 0.13, 0.019, 900, { filter: "band", q: 0.8, a: 0.01 }),
+  ],
   "step-gravel": [shape("noise", 2600, 0.07, 0.16, 0, undefined, { filter: "band", q: 1.5 }), shape("noise", 4200, 0.04, 0.1, 0.02, undefined, { filter: "high" })],
   "body-fall": [tone("triangle", 110, 0.25, 0.45, 0, 45), tone("noise", 700, 0.25, 0.35, 0, 150)],
   "fire-sputter": [tone("noise", 900, 0.25, 0.22, 0, 300), shape("noise", 3500, 0.06, 0.15, 0.08, undefined, { filter: "band", q: 2 }), tone("triangle", 120, 0.15, 0.15, 0.02, 70)],
@@ -180,6 +231,27 @@ const LITTLE_FIRE_CUES = {
   "penguin-flap": [0, 0.05, 0.1].map((at) => shape("noise", 900, 0.035, 0.12, at, undefined, { filter: "band", q: 1.5, a: 0.003 })),
   "penguin-splash": [tone("noise", 2600, 0.2, 0.24, 0, 600), shape("sine", 340, 0.12, 0.12, 0.05, 820, { a: 0.005 })],
   // Distant one-offs (little-fire/soundscape.ts): quiet, and placed in the world.
+  "amb-ember-pop": [
+    shape("noise", 960, 0.08, 0.27, 0, 340, { filter: "band", q: 1.4, a: 0.002 }),
+    shape("noise", 3100, 0.055, 0.16, 0.095, 1400, { filter: "band", q: 2, a: 0.002 }),
+    shape("noise", 2200, 0.42, 0.14, 0.11, 800, { filter: "band", q: 1.2, a: 0.035 }),
+  ],
+  "amb-river-ripple": [
+    shape("noise", 730, 0.54, 0.29, 0, 1650, { filter: "band", q: 1.5, a: 0.09 }),
+    shape("sine", 365, 0.09, 0.075, 0.12, 670, { a: 0.01 }),
+    shape("sine", 490, 0.07, 0.055, 0.21, 790, { a: 0.006 }),
+    shape("noise", 1480, 0.39, 0.23, 0.27, 470, { filter: "band", q: 1.6, a: 0.06 }),
+  ],
+  "amb-leaves": [
+    shape("noise", 1250, 0.68, 0.29, 0, 2500, { filter: "band", q: 1.3, a: 0.15 }),
+    shape("noise", 3100, 0.46, 0.18, 0.31, 1650, { filter: "band", q: 2, a: 0.08 }),
+    shape("noise", 2200, 0.26, 0.13, 0.74, 1300, { filter: "band", q: 1.2, a: 0.06 }),
+  ],
+  "amb-cave-drip": [
+    shape("noise", 2400, 0.045, 0.22, 0, 850, { filter: "band", q: 2, a: 0.002 }),
+    shape("sine", 610, 0.11, 0.18, 0.006, 1050, { a: 0.003 }),
+    shape("sine", 820, 0.08, 0.09, 0.37, 1350, { a: 0.002 }),
+  ],
   "amb-bird-chirp": [shape("sine", 3200, 0.06, 0.12, 0, 4300, { a: 0.008 }), shape("sine", 3450, 0.05, 0.1, 0.09, 4600, { a: 0.006 })],
   "amb-bird-trill": [shape("sine", 2850, 0.34, 0.1, 0, 2950, { a: 0.02, hold: 0.2, vib: 0.07, vibHz: 27 }), shape("sine", 3650, 0.12, 0.09, 0.38, 3200, { a: 0.01 })],
   "amb-woodpecker": [0, 0.055, 0.105, 0.15, 0.19, 0.23].map((at, i) => shape("noise", 1900, 0.028, 0.22 - i * 0.02, at, undefined, { filter: "band", q: 4, a: 0.001 })),
@@ -225,6 +297,8 @@ const LITTLE_FIRE_CUES = {
 };
 
 export interface LittleFireCue {
+  /** Native buffer variant for repeated creature calls. */
+  take?: number;
   event: keyof typeof LITTLE_FIRE_CUES | VoiceCue;
   x: number;
   y: number;
@@ -239,7 +313,7 @@ export interface LittleFireCue {
 }
 
 export function cuePriority(event: string): number {
-  if (event === "hurt" || event === "hero-hurt" || event === "heartbeat") return 3;
+  if (event === "hurt" || event === "hero-hurt" || event === "hearth-hit" || event === "heartbeat") return 3;
   if (event.startsWith("sting-")) return 2;
   if (event.startsWith("foe-") && event.endsWith("-tell")) return 2;
   if (event.startsWith("step-") || event.startsWith("foe-ambient-") || event.startsWith("water-drop-") || event.startsWith("amb-")) return 0;
@@ -298,9 +372,29 @@ export const SOUNDS: Record<string, Tone[]> = {
   ...LITTLE_FIRE_CUES,
   ...voiceSounds(),
   "fire-impact": FIRE_IMPACT,
-  "hit-bow": [shape("noise", 2800, 0.06, 0.3, 0, 900, { filter: "band", q: 1.5 }), tone("triangle", 240, 0.07, 0.25, 0, 120)],
-  "hit-blade": [tone("noise", 1500, 0.1, 0.32, 0, 400), tone("triangle", 180, 0.09, 0.3, 0, 80)],
-  "hit-magic": [shape("sine", 900, 0.14, 0.22, 0, 400, {}), shape("noise", 4000, 0.1, 0.18, 0, undefined, { filter: "high" }), tone("triangle", 300, 0.1, 0.2, 0, 150)],
+  // A short leading edge, then the body of the hit a few milliseconds later.
+  "hit-bow": [
+    shape("noise", 3300, 0.035, 0.32, 0, 1150, { filter: "band", q: 1.5 }),
+    tone("triangle", 245, 0.082, 0.29, 0.006, 105),
+    tone("triangle", 510, 0.045, 0.09, 0.024, 365),
+  ],
+  "hit-blade": [
+    shape("noise", 2450, 0.062, 0.34, 0, 650, { filter: "band", q: 0.85 }),
+    tone("triangle", 185, 0.125, 0.36, 0.005, 68),
+    tone("sine", 1180, 0.077, 0.075, 0.012, 970),
+  ],
+  "hit-maul": [
+    shape("noise", 1200, 0.08, 0.32, 0, 290, { filter: "band", q: 0.9 }),
+    tone("triangle", 155, 0.18, 0.4, 0.004, 54),
+    tone("sine", 330, 0.09, 0.14, 0.012, 170),
+  ],
+  "hit-magic": [
+    shape("noise", 4200, 0.056, 0.19, 0, undefined, { filter: "high" }),
+    tone("sine", 920, 0.14, 0.21, 0, 400),
+    tone("triangle", 310, 0.11, 0.23, 0.008, 126),
+    tone("sine", 610, 0.11, 0.085, 0.047, 825),
+  ],
+  "hearth-hit": [tone("triangle", 220, 0.11, 0.38, 0, 95), tone("noise", 1700, 0.13, 0.25, 0, 380), tone("triangle", 165, 0.12, 0.3, 0.105, 80)],
   "hero-hurt": [tone("triangle", 140, 0.12, 0.45, 0, 70), shape("sawtooth", 380, 0.18, 0.3, 0.01, 200, { filter: "band", cut: 900, q: 3, vib: 0.06, vibHz: 30 })],
   "wood-pickup": [tone("triangle", 330, 0.07, 0.3, 0, 260), tone("triangle", 420, 0.07, 0.25, 0.06, 330), shape("noise", 1500, 0.03, 0.15, 0, undefined, { filter: "band", q: 2 })],
   "ember-reclaim": [shape("sine", 880, 0.3, 0.2, 0, undefined, { a: 0.01 }), shape("sine", 1320, 0.3, 0.15, 0.08, undefined, { a: 0.01 }), shape("noise", 3000, 0.2, 0.1, 0, undefined, { filter: "band", q: 3 })],
@@ -340,7 +434,12 @@ export const SOUNDS: Record<string, Tone[]> = {
   sluice: WHOOSH,
   build: GOOD,
   secret: FANFARE,
-  feed: [tone("triangle", 112, 0.105, 0.33, 0, 58), tone("noise", 2000, 0.16, 0.32, 0.02, 480)],
+  feed: [
+    tone("triangle", 112, 0.105, 0.33, 0, 58),
+    tone("noise", 2000, 0.19, 0.26, 0.02, 480),
+    tone("noise", 3700, 0.035, 0.14, 0.128, 1200),
+    tone("noise", 2900, 0.045, 0.1, 0.215, 950),
+  ],
   dispel: WHOOSH,
   dim: BUZZ,
   endure: GOOD,
@@ -453,6 +552,7 @@ export const HAPTICS: Record<string, HapticKind> = {
   "fire-impact": "warning",
   "hit-bow": "impact",
   "hit-blade": "impact",
+  "hit-maul": "impactHeavy",
   "hit-magic": "impact",
   "hero-hurt": "warning",
   "foe-fell": "impact",

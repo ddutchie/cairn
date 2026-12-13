@@ -18,7 +18,7 @@ import type { SimCtx } from "./ctx";
 
 export type ClockCtx = Pick<SimCtx,
   | "addScore" | "banner" | "tellStory" | "bossSpawnedTonight" | "burst" | "caveAttempted" | "caveEntrance" | "relicLevel" | "relicStats"
-  | "cycleTick" | "day" | "deaths" | "hasOath" | "discoverCave" | "edgeEvent" | "endRun" | "enemies" | "events" | "fire" | "fireLightRadius" | "hero"
+  | "cycleTick" | "day" | "deaths" | "hasOath" | "prepareCave" | "discoverCave" | "edgeEvent" | "endRun" | "enemies" | "events" | "fire" | "fireLightRadius" | "hero"
   | "heroClass" | "heroLevel" | "masteredClasses" | "nightsSurvived" | "npcs" | "particles" | "phase" | "rand"
   | "relocateRimNomad" | "selectedItem" | "shockwaves" | "slowActive" | "snowCover" | "spawnBoss" | "spawnCampRaider" | "spawnDuskInterceptor" | "spawnEdgeEvent"
   | "spawnTimer" | "spawnWaveEnemy" | "syncUpgradeStats" | "t" | "torches" | "upgrades" | "waveBudget"
@@ -67,6 +67,8 @@ export class ClockSystem {
     if (this.ctx.cycleTick === 300 && !this.ctx.caveAttempted) {
       this.ctx.discoverCave();
     }
+
+    this.ctx.prepareCave?.();
 
     if (this.ctx.day >= 2 && this.ctx.cycleTick === 650 && !this.ctx.edgeEvent) {
       this.ctx.spawnEdgeEvent();
@@ -121,6 +123,9 @@ export class ClockSystem {
       this.ctx.fire.fuel = Math.max(0, this.ctx.fire.fuel - rate);
       this.ctx.fire.level = this.ctx.fire.fuel >= 85 ? 3 : this.ctx.fire.fuel >= 45 ? 2 : 1;
       if (this.ctx.fire.stoked > 0) this.ctx.fire.stoked--;
+      const fire = this.ctx.fire;
+      fire.lowFuel = fire.fuel < (fire.lowFuel ? 30 : 25);
+      if (this.ctx.fire.hitNotice > 0) this.ctx.fire.hitNotice--;
       if (this.ctx.fire.hurtTimer > 0) this.ctx.fire.hurtTimer--;
 
       if ((this.ctx.t & 1) === 0) {
@@ -135,7 +140,7 @@ export class ClockSystem {
           color: this.ctx.rand() < 0.45 ? "#fff2a0" : this.ctx.rand() < 0.8 ? "#ff9e44" : "#ff5232",
           life: 22,
           maxLife: 22,
-          kind: "ember",
+          kind: "ember", hearth: true,
         });
       }
 
@@ -153,7 +158,7 @@ export class ClockSystem {
           color: steamy ? "#c8d8ea" : "#5a5a62",
           life: 60,
           maxLife: 60,
-          kind: "smoke",
+          kind: "smoke", hearth: true,
         });
       }
 

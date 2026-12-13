@@ -53,6 +53,33 @@ describe("Software 3D Rasterizer", () => {
     expect(lit).toBeGreaterThan(5);
   });
 
+  it("keeps visible box faces and shadow casters in triangle order from either side", () => {
+    const corners = Array.from({ length: 8 }, (_, i) =>
+      [i & 1 ? 2 : -2, i & 2 ? 2 : -2, i & 4 ? 2 : -2] as const);
+    const faces = [[4, 5, 7, 6], [0, 1, 5, 4], [3, 2, 6, 7], [2, 0, 4, 6], [1, 3, 7, 5]];
+    for (const eye of [{ x: 10, y: -12, z: 9 }, { x: -10, y: 12, z: -9 }, { x: 0, y: -7, z: 0 }]) {
+      const cam = makeCam3D(eye, { x: 0, y: 0, z: 0 }, 128, 128);
+      const capture = (box: boolean) => {
+        const fb = new Framebuffer3D(128, 128);
+        fb.setLights(TEST_RIG);
+        fb.gpuOnly = true;
+        fb.clearSky(0, 0, 0, 0, 0, 0);
+        const visible: unknown[][] = [];
+        fb.captureGpuTriangle = (...args) => { visible.push(args); };
+        if (box) {
+          fb.drawBox(cam, -2, -2, -2, 2, 2, 2, 255, 90, 10, true, 0.75);
+        } else {
+          for (const [a, b, c, d] of faces) {
+            fb.drawTri(cam, ...corners[a], ...corners[b], ...corners[c], 255, 90, 10, false, null, 0.75);
+            fb.drawTri(cam, ...corners[a], ...corners[c], ...corners[d], 255, 90, 10, false, null, 0.75);
+          }
+        }
+        return { visible, shadows: fb.casterPos.slice(0, fb.casterCount * 9) };
+      };
+      expect(capture(true)).toEqual(capture(false));
+    }
+  });
+
   it("record mode logs kept tris without changing the image", () => {
     const mk = () => {
       const fb = new Framebuffer3D(48, 48);

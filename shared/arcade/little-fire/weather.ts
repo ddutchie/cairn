@@ -4,7 +4,18 @@
  */
 import type { WeatherKind } from "./sim";
 import { actWeather } from "./acts";
-import { SQUALL_BURN, STORM_BURN } from "./tuning";
+import { GUST_WARN, SQUALL_BURN, STORM_BURN } from "./tuning";
+
+/** Rise from the prevailing wind to the gust that hits the fire. */
+export function gustBuild(remaining: number): number {
+  return remaining > 0 ? 1 - Math.min(1, remaining / GUST_WARN) : 0;
+}
+
+/** Crown sway in world units at full gust for the day's weather (slice 16). Pure. */
+export function treeWind(weather: WeatherKind, gustWarn = 0): number {
+  const base = weather === "storm" || weather === "blizzard" ? -4.2 : weather === "squall" ? -3.2 : weather === "breeze" ? -2 : weather === "snow" ? -1.4 : -0.7;
+  return base * (1 + 0.32 * gustBuild(gustWarn));
+}
 
 /** Each act sets the weather for its three days (see `acts.ts`). */
 export function weatherForDay(day: number): WeatherKind {

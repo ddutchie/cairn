@@ -57,12 +57,14 @@ const RAMP_SPAN = 0.62;
  */
 export function chamberRelief(
   kind: ReliefKind, width: number, depth: number, roll: () => number,
-  tiles: Iterable<{ x: number; y: number }>, interior: (x: number, y: number) => boolean,
+  tiles: ReadonlyMap<number, { x: number; y: number }>, stride: number,
+  interior: (x: number, y: number) => boolean,
 ): Map<string, number> {
   const features = chamberFeatures(kind, width, depth, roll);
-  const heights = new Map<string, number>();
-  if (!features.length) return heights;
-  for (const { x, y } of tiles) {
+  const result = new Map<string, number>();
+  if (!features.length) return result;
+  const heights = new Map<number, number>();
+  for (const [key, { x, y }] of tiles) {
     if (!interior(x, y)) continue;
     const px = x + 6, py = y + 6;
     let z = 0;
@@ -70,10 +72,15 @@ export function chamberRelief(
       const h = featureHeight(feature, px, py, z);
       if (h !== null) z = h;
     }
-    if (z !== 0) heights.set(`${x},${y}`, z);
+    if (z !== 0) heights.set(key, z);
   }
-  settleStranded(heights, tiles);
-  return heights;
+  settleStranded(heights, tiles, stride);
+  // Keep the room's public coordinate keys and their insertion order.
+  for (const [key, z] of heights) {
+    const { x, y } = tiles.get(key)!;
+    result.set(`${x},${y}`, z);
+  }
+  return result;
 }
 
 /**
@@ -82,48 +89,50 @@ export function chamberRelief(
  * any stranded tile toward the reachable neighbour it touches, one tread at a
  * time, so it becomes a slope instead of an island.
  */
-function settleStranded(heights: Map<string, number>, tiles: Iterable<{ x: number; y: number }>): void {
-  const cells = new Map<string, { x: number; y: number }>();
-  for (const tile of tiles) cells.set(`${tile.x},${tile.y}`, tile);
-  const z = (key: string) => heights.get(key) ?? 0;
-  const reached = new Set<string>();
-  const queue: { x: number; y: number }[] = [];
-  for (const [key, tile] of cells) {
-    if (z(key) === 0) {
-      reached.add(key);
-      queue.push(tile);
-    }
-  }
-  const sides = [[12, 0], [-12, 0], [0, 12], [0, -12]];
-  for (let guard = 0; guard < 64 && reached.size < cells.size; guard++) {
-    for (let i = 0; i < queue.length; i++) {
-      const { x, y } = queue[i];
-      const here = z(`${x},${y}`);
-      for (const [dx, dy] of sides) {
-        const key = `${x + dx},${y + dy}`;
-        if (!cells.has(key) || reached.has(key) || Math.abs(z(key) - here) > CAVE_STEP) continue;
-        reached.add(key);
-        queue.push(cells.get(key)!);
-      }
-    }
-    // Grade one ring of stranded tiles toward the reached side, then flood again.
-    const graded: { x: number; y: number }[] = [];
-    for (const [key, tile] of cells) {
-      if (reached.has(key)) continue;
-      for (const [dx, dy] of sides) {
-        const from = `${tile.x + dx},${tile.y + dy}`;
-        if (!reached.has(from)) continue;
-        const base = z(from);
-        const level = base + Math.max(-CAVE_STEP, Math.min(CAVE_STEP, z(key) - base));
-        if (level === 0) heights.delete(key);
-        else heights.set(key, level);
-        graded.push(tile);
+function settleStranded(heights: Map<number, number>, cells: ReadonlyMap<number, unknown>, stride: number): void {
+  if (!heights.size) return;
+  const sides = [1, -1, stride, -stride];
+  // Every flat tile starts reachable. Only non-flat tiles need queue entries.
+  const pending = new Set(heights.keys());
+  const queue: number[] = [];
+  for (const [key, z] of heights) {
+    if (Math.abs(z) > CAVE_STEP) continue;
+    for (const offset of sides) {
+      const from = key + offset;
+      if (cells.has(from) && !heights.has(from)) {
+        pending.delete(key);
+        queue.push(key);
         break;
       }
     }
-    for (const tile of graded) reached.add(`${tile.x},${tile.y}`);
+  }
+  for (let guard = 0; guard < 64 && pending.size; guard++) {
+    for (let i = 0; i < queue.length; i++) {
+      const here = queue[i];
+      for (const offset of sides) {
+        const key = here + offset;
+        if (!pending.has(key) || Math.abs(heights.get(key)! - (heights.get(here) ?? 0)) > CAVE_STEP) continue;
+        pending.delete(key);
+        queue.push(key);
+      }
+    }
+    // Publish the entire ring together so newly graded tiles cannot
+    // influence their neighbours until the next flood.
     queue.length = 0;
-    queue.push(...graded);
+    for (const key of pending) {
+      for (const offset of sides) {
+        const from = key + offset;
+        if (!cells.has(from) || pending.has(from)) continue;
+        const base = heights.get(from) ?? 0;
+        const level = base + Math.max(-CAVE_STEP, Math.min(CAVE_STEP, heights.get(key)! - base));
+        if (level === 0) heights.delete(key);
+        else heights.set(key, level);
+        queue.push(key);
+        break;
+      }
+    }
+    if (!queue.length) break;
+    for (const key of queue) pending.delete(key);
   }
 }
 

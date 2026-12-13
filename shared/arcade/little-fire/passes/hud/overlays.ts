@@ -5,12 +5,14 @@
  */
 import { championName } from "../../champions";
 import { ADVANCE, textWidth, wrap } from "../../../pixel/font";
+import type { Rect } from "../../../pixel/ui";
 import type { HudRow } from "../../../pixel/hud";
 import { clamp } from "../../../pixel/kinds";
 import { INK, PixelPainter } from "../../../pixel/painter";
 import type { Cam3D } from "../../../pixel/raster3d";
 import { decorRadius } from "../../decor";
-import { FOES } from "../../foes";
+import { FOES, titanBrain } from "../../foes";
+import { GIANT_RIG_SCALE } from "../../character-rigs";
 import { OATH_BY_ID, oathTier, type OathId, type OathTier } from "../../oaths";
 import { bridgeBounds, type StoryCard, type NpcUnlock, type RimNomad, type WandererCamp } from "../../sim";
 import type { FrameCtx } from "../frame";
@@ -18,26 +20,39 @@ import { drawKnockdownStars } from "../hero";
 
 export type OverlaysFrame = Pick<FrameCtx,
   | "H" | "W" | "aoAt" | "bevelButton" | "bevelPanel" | "cam" | "circle" | "fb" | "heightAt" | "heroMove" | "lastWalk"
-  | "clip" | "line" | "pill" | "px" | "rect" | "rigs" | "sim" | "speechBubble" | "sunExposure" | "text" | "textC"
+  | "strokeRect" | "clip" | "line" | "pill" | "px" | "rect" | "rigs" | "sim" | "speechBubble" | "sunExposure" | "text" | "textC"
   | "toScreen2D">;
 
 export function drawEnemyHealthBars(f: OverlaysFrame, cam: Cam3D): void {
   const s = f.sim;
+  // Paint danger last, including when a small attacker is behind a giant.
+  const alerts: { x: number; y: number; label: string }[] = [];
   for (const e of s.enemies) {
-    if (e.hp <= 0) continue;
+    if (e.hp <= 0 || e.dormant) continue;
     const bar = FOES[e.kind].look.bar;
-    const sp = f.toScreen2D(cam, e.x, e.y, e.z + (bar?.z ?? 24));
+    const sp = f.toScreen2D(cam, e.x, e.y, e.z + (bar?.z ?? 24) * (e.giant ? GIANT_RIG_SCALE : 1));
     if (!sp) continue;
     const w = bar?.w ?? 16;
     f.rect(sp.x - w / 2 - 1, sp.y - 1, w + 2, 4, INK, 0.85);
     f.rect(sp.x - w / 2, sp.y, Math.round((w * e.hp) / e.maxHp), 2, e.isBoss ? "#ff7242" : "#ff4d6d");
-    if (e.isBoss) {
+    const titan = titanBrain(e);
+    const alert = titan?.slamWindup ? "SLAM!" : titan?.chargeTimer ? "CHARGE!" :
+      e.caveAttack || e.windup || e.aim || FOES[e.kind].telling?.(e.brain as never) ? "!" : null;
+    if (alert) {
+      alerts.push({ x: sp.x, y: sp.y - 8, label: alert });
+    } else if (e.isBoss) {
       f.textC(e.caveBoss?.name.toUpperCase() ?? e.title ?? "CINDER TITAN", sp.x, sp.y - 8, "#ffb347");
     } else if (e.champion && Math.hypot(e.x - s.hero.x, e.y - s.hero.y) < 220) {
       f.textC(championName(e.kind, e.champion), sp.x, sp.y - 8, "#ffd27a");
     } else if (e.taskTitle && Math.hypot(e.x - s.hero.x, e.y - s.hero.y) < 140) {
       f.textC(PixelPainter.clip(e.taskTitle, 14), sp.x, sp.y - 8, e.accent);
     }
+  }
+  // Backed glyphs stay visible in snow and over bright impact effects.
+  for (const { x, y, label } of alerts) {
+    const w = textWidth(label);
+    f.rect(Math.round(x - w / 2) - 2, y - 1, w + 4, 8, "#501b24");
+    f.textC(label, x, y, "#fff2a0");
   }
 }
 
@@ -117,6 +132,12 @@ export function drawStoryCard(f: OverlaysFrame, outcome: StoryCard, bottom: HudR
 /** The card's background, which the scrolling story fades into at its top and bottom edges. */
 const CARD_BG = "#171614";
 
+function tradeFocus(f: OverlaysFrame, primary: Rect, secondary: Rect, close: Rect): void {
+  if (!f.sim.controllerConnected) return;
+  const { x, y, w, h } = { primary, secondary, close }[f.sim.tradeFocus];
+  f.strokeRect(x - 2, y - 2, w + 4, h + 4, "#fff2a0");
+}
+
 /**
  * The story in a window `rows` lines tall, `sim.storyScroll.offset` pixels down,
  * with a scroll bar and soft top and bottom edges. Publishes the window so a
@@ -171,12 +192,13 @@ export function drawNpcTrade(f: OverlaysFrame, npc: WandererCamp): void {
   f.text(stackLabel, x + 9, y + 33, "#d5c1a4");
 
   f.bevelButton(layout.upgrade, upgrade.available ? `UPGRADE ${upgrade.cost}W` : "TIER MAXED", {
-    bg: "#4d3828", accent: "#efbd78", disabled: !upgrade.enabled, keyBadge: upgrade.enabled ? (remote ? "OK" : pad ? "A" : keyHints ? "1" : null) : null,
+    bg: "#4d3828", accent: "#efbd78", disabled: !upgrade.enabled, keyBadge: upgrade.enabled && (!pad || s.tradeFocus === "primary") ? (remote ? "OK" : pad ? "A" : keyHints ? "1" : null) : null,
   });
   f.bevelButton(layout.topup, npc.level > 0 && !topup.available ? "STACK FULL" : `TOP UP ${topup.cost}W`, {
-    bg: "#334a38", accent: "#9ecc8a", disabled: !topup.enabled, keyBadge: topup.enabled ? (remote ? "PLAY" : pad ? "X" : keyHints ? "2" : null) : null,
+    bg: "#334a38", accent: "#9ecc8a", disabled: !topup.enabled, keyBadge: topup.enabled ? (pad && s.tradeFocus === "secondary" ? (remote ? "OK" : "A") : remote ? "PLAY" : pad ? "X" : keyHints ? "2" : null) : null,
   });
-  f.pill(layout.close, remote ? "CLOSE · BACK" : pad ? "CLOSE · B" : keyHints ? "CLOSE · ESC" : "CLOSE", { border: "#65584c", fg: "#d5c1a4" });
+  tradeFocus(f, layout.upgrade, layout.topup, layout.close);
+  f.pill(layout.close, pad && s.tradeFocus === "close" ? (remote ? "OK · CLOSE" : "A · CLOSE") : remote ? "CLOSE · BACK" : pad ? "CLOSE · B" : keyHints ? "CLOSE · ESC" : "CLOSE", { border: "#65584c", fg: "#d5c1a4" });
 }
 
 /** Bram's panel: his one bargain of the day. */
@@ -199,10 +221,11 @@ export function drawNomadTrade(f: OverlaysFrame, nomad: RimNomad): void {
   const label = nomad.tradedToday ? "TRADED TODAY" : `TRADE ${nomad.offerCost}W`;
   // The same buttons as the camps' panels.
   f.bevelButton(layout.trade, label, {
-    bg: "#4d3828", accent: "#efbd78", disabled: !ready, keyBadge: ready ? (remote ? "OK" : pad ? "A" : keyHints ? "1" : null) : null,
+    bg: "#4d3828", accent: "#efbd78", disabled: !ready, keyBadge: ready && (!pad || s.tradeFocus === "primary") ? (remote ? "OK" : pad ? "A" : keyHints ? "1" : null) : null,
   });
-  f.bevelButton(layout.news, "NEWS", { bg: "#334a38", accent: "#9ecc8a", keyBadge: remote ? "PLAY" : pad ? "X" : keyHints ? "2" : null });
-  f.pill(layout.close, remote ? "CLOSE · BACK" : pad ? "CLOSE · B" : keyHints ? "CLOSE · ESC" : "CLOSE", { border: "#65584c", fg: "#d5c1a4" });
+  f.bevelButton(layout.news, "NEWS", { bg: "#334a38", accent: "#9ecc8a", keyBadge: pad && s.tradeFocus === "secondary" ? (remote ? "OK" : "A") : remote ? "PLAY" : pad ? "X" : keyHints ? "2" : null });
+  tradeFocus(f, layout.trade, layout.news, layout.close);
+  f.pill(layout.close, pad && s.tradeFocus === "close" ? (remote ? "OK · CLOSE" : "A · CLOSE") : remote ? "CLOSE · BACK" : pad ? "CLOSE · B" : keyHints ? "CLOSE · ESC" : "CLOSE", { border: "#65584c", fg: "#d5c1a4" });
 }
 
 export function drawWorldOverlays(f: OverlaysFrame): void {

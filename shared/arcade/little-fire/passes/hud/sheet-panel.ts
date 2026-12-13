@@ -28,12 +28,17 @@ export function drawCharacterSheet(f: PanelsFrame): void {
   const hasViewport = s.sheetTab === "hero" || s.sheetTab === "equipment" || s.sheetTab === "camp";
 
   drawCharacterFrame(f, layout, accent, hasViewport);
-  const tabBorder = (active: boolean) => (active && s.sheetTabFocus ? "#fff2a0" : accent);
-  f.pill(layout.hero, "HERO", { active: s.sheetTab === "hero", border: tabBorder(s.sheetTab === "hero") });
-  f.pill(layout.equipment, "GEAR", { active: s.sheetTab === "equipment", border: tabBorder(s.sheetTab === "equipment") });
-  f.pill(layout.camp, "CAMP", { active: s.sheetTab === "camp", border: tabBorder(s.sheetTab === "camp") });
-  f.pill(layout.map, "MAP", { active: s.sheetTab === "map", border: tabBorder(s.sheetTab === "map") });
-  if (layout.graphics) f.pill(layout.graphics, "GFX", { active: s.sheetTab === "graphics", border: tabBorder(s.sheetTab === "graphics") });
+  const tabs = [
+    ["hero", layout.hero, "HERO"], ["equipment", layout.equipment, "GEAR"],
+    ["camp", layout.camp, "CAMP"], ["map", layout.map, "MAP"], ["graphics", layout.graphics, "GFX"],
+  ] as const;
+  for (const [id, rect, label] of tabs) {
+    if (!rect) continue;
+    const active = s.sheetTab === id;
+    const focused = active && s.sheetTabFocus;
+    f.pill(rect, focused ? `< ${label} >` : label, { active, border: focused ? "#fff2a0" : accent });
+    if (focused) f.strokeRect(rect.x - 1, rect.y - 1, rect.w + 2, rect.h + 2, "#fff2a0");
+  }
   // Bumper hints in the tab row (the layout makes room with a gamepad): LB to the previous tab, RB to the next.
   for (const [rect, label] of [[layout.lb, "LB"], [layout.rb, "RB"]] as const) {
     if (rect) f.textC(label, rect.x + Math.round(rect.w / 2), rect.y + Math.round((rect.h - 6) / 2), "#8b98bc");

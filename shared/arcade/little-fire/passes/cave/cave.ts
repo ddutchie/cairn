@@ -16,7 +16,7 @@ import { CAVE_TILE, caveTileKey, CRYPT_FROM } from "../../cave";
 import { buildCaveBossRig } from "../../cave-boss-models";
 import { drawCaveBoss, drawCaveImpact, drawCaveTelegraph } from "../../cave-boss-visual";
 import { drawCaveChest } from "../../cave-chest-visual";
-import { CAVE_CHUNK } from "../../cave-chunks";
+import { CAVE_CHUNK, caveTerrain } from "../../cave-chunks";
 import { drawCaveBurrow, drawCaveCascade, drawCaveGrowth } from "../../cave-habitats";
 import { CAVE_STEP } from "../../cave-relief";
 import { drawCaveRuin } from "../../cave-ruin-models";
@@ -25,9 +25,9 @@ import { gearAffixLine, gearBase, isWeapon, legendaryPerk, RARITY_COLOR } from "
 import { titanBrain } from "../../foes";
 import { getForestMeshes } from "../../models";
 import { MAX_RELICS, RELIC_BY_ID, relicColor, relicLine } from "../../relics";
-import { FOE_MASS, FOES } from "../../foes";
+import { FOES } from "../../foes";
 import type { LittleFireSim } from "../../sim";
-import { evaluateFoe } from "../foes";
+import { evaluateFoe, foeTint, shatterFoe } from "../foes";
 import type { FrameCtx } from "../frame";
 import { appendSkyBoltLights, drawSkyBolts, skyBoltFlash } from "../projectiles";
 import { drawHearingDebug, drawSlamRings } from "../fx";
@@ -36,7 +36,7 @@ import { drawActionButton, drawBossBar, drawHudHealth } from "../hud/hud";
 import { drawDebugOverlays, recordDebugLights } from "../hud/debug";
 import { drawEnemyHealthBars } from "../hud/overlays";
 import { drawGameOver } from "../hud/panels";
-import { CAVE_IMPACT_TICKS, DEATH_STYLE, LiveFoe } from "../shared";
+import { CAVE_IMPACT_TICKS, LiveFoe } from "../shared";
 import { drawCaveTraps } from "./traps-map";
 
 /**
@@ -105,7 +105,7 @@ export function drawCave(f: CaveFrame): void {
   const viewHalfX = Math.max(170, Math.ceil(175 * aspect) + CAVE_CHUNK) + Math.round(70 * overlook);
   const viewHalfY = 210 + Math.round(120 * overlook);
   const sceneryRange = Math.max(240, viewHalfX + 24);
-  const drained = (x: number, y: number) => sluice.drained && sluice.lakeCells.has(caveTileKey(x, y));
+  const { drained, hidden, stamp, input: chunkInput } = caveTerrain(cave, s.seed);
 
   const cache = s.caveGearChest;
   const gearReveal = s.caveGearOpen && s.state === "play" ? cache : null;
@@ -183,7 +183,7 @@ export function drawCave(f: CaveFrame): void {
   const [fr, fg, fbBlue] = style.floor;
   const [wr, wg, wb] = style.wall;
   const [tr, tg, tb] = style.trim;
-  fb.fogR = fr >> 2; fb.fogG = fg >> 2; fb.fogB = fbBlue >> 2;
+  fb.fogR = (fr >> 2) + 2; fb.fogG = (fg >> 2) + 9; fb.fogB = (fbBlue >> 2) + 17;
   fb.fogStart = 235 + 140 * overlook; fb.fogEnd = 440 + 160 * overlook;
   // The cave camera is close: outdoor-sized ripples read as huge swells on its pools.
   fb.waterScale = 2.2;
@@ -262,7 +262,7 @@ export function drawCave(f: CaveFrame): void {
     z: lanternZ + 2.2,
     // The hole only clears the lantern's own frame: the hero stays fully outside it (the
     // nearest point of the body is ~6 away), so the hero never casts a broken shadow.
-    r: 1, g: 0.68, b: 0.38, intensity: 1.05, range: 118 + s.caveSightBonus * 12, shadow: 1, shadowHole: 3,
+    r: 1, g: 0.75, b: 0.49, intensity: 0.99, range: 118 + s.caveSightBonus * 12, shadow: 1, shadowHole: 3,
   };
   const points = [torch, ...chosen];
   if (gear) points.push({ x: hero.x + 3, y: hero.y - 4, z: hero.z + 24,
@@ -279,18 +279,21 @@ export function drawCave(f: CaveFrame): void {
   recordDebugLights(points);
   const bfl = skyBoltFlash(s) * 0.28;
   fb.setLights({
-    ambientR: 0.20 + bfl * 1.0, ambientG: 0.22 + bfl * 0.9, ambientB: 0.28 + bfl * 0.65,
-    groundR: 0.13, groundG: 0.15, groundB: 0.18,
+    ambientR: 0.20 + bfl * 1.0, ambientG: 0.265 + bfl * 0.9, ambientB: 0.36 + bfl * 0.65,
+    groundR: 0.13, groundG: 0.17, groundB: 0.235,
     sunDirX: 0.3, sunDirY: 0.3, sunDirZ: 0.9,
     sunR: 0.09, sunG: 0.10, sunB: 0.14,
     points,
   });
   f.configurePost(fb.fogR, fb.fogG, fb.fogB);
-  // configurePost sizes the valley mist from overworld terrain; underground it
-  // pools as a low haze over the water and sunken floors instead. Over a shaft it thickens with depth, so the
-  // drop reads as deep: the cliff fades into haze toward the floor far below.
-  if (fb.mist) Object.assign(fb.mist, { top: level - 1, depth: 7 + 80 * overlook, amount: 0.38 + 0.04 * overlook, near: 120, clearings: f.clearings });
-  fb.clearSky(fr >> 3, fg >> 3, fbBlue >> 3, fr >> 2, fg >> 2, fbBlue >> 2, 0.35);
+  // Set both fog layers from the chamber floor, including stacked overlooks.
+  fb.mist = {
+    r: fb.fogR, g: fb.fogG, b: fb.fogB, top: level - 1, depth: 7 + 80 * overlook,
+    amount: 0.38 + 0.04 * overlook, near: 120, patch: 0.3, lightGain: 0.7,
+    volTop: level - 1, volAmount: 0.32 + 0.08 * overlook,
+    haze: 0.46, density: 1.22, shafts: 1.12, glow: 1.6, clearings: f.clearings,
+  };
+  fb.clearSky(fr >> 3, fg >> 3, fbBlue >> 3, fb.fogR, fb.fogG, fb.fogB, 0.35);
   // Natural daylight beam pouring through the nearest visible ceiling skylight into a stacked chamber.
   // Set after clearSky, which resets gpuSpot, so native frame packing still receives it.
   const activeSky = cave.skylights.find(sky => sky.kind !== "shaft" && Math.abs(sky.x - lookX) < viewHalfX + 40 && Math.abs(sky.y - lookY) < viewHalfY + 40);
@@ -304,27 +307,9 @@ export function drawCave(f: CaveFrame): void {
     };
   }
 
-  // Every unbroken secret wall, not just the ones near the hero: this set is
-  // part of the chunk cache's stamp, so it must change only when a wall breaks.
-  // Filtering by distance made it flip as the hero ran past a wall, and each
-  // flip re-baked every visible chunk in one frame.
-  const sealed = [...scenery.secrets.values()].flat().filter(wall => wall.hits);
-  const hidden = (x: number, y: number) => sealed.some(wall => {
-    const depth = (x - wall.x) * wall.direction;
-    return depth > 4 && depth < 90 && Math.abs(y - wall.y) < 36;
-  });
   prof?.end("setup");
   prof?.begin("terrain");
   const tile = CAVE_TILE;
-  // Static terrain is baked per 4×4-tile chunk (see cave-chunks.ts); only
-  // what reshapes it — sealed walls, the sluice and collapsed floors — invalidates the cache.
-  const stamp = `${sealed.length}|${sluice.drained}|${cave.collapses}`;
-  const chunkInput = () => ({
-    floor: room.floor, decks: room.decks, built: cave.built, halfLength: room.halfLength, floorRgb: style.floor, wallRgb: style.wall,
-    trimRgb: style.trim, prop: style.prop, seed: s.seed, hidden, drained,
-    surfaceZ: (x: number, y: number) => s.surfaceZ(x, y),
-    water: scenery.water, plants: scenery.plants, growth: scenery.growth,
-  });
   const left = Math.floor((lookX - viewHalfX) / CAVE_CHUNK);
   const right = Math.floor((lookX + viewHalfX) / CAVE_CHUNK);
   const near = Math.floor((lookY - viewHalfY) / CAVE_CHUNK);
@@ -786,20 +771,18 @@ export function drawCave(f: CaveFrame): void {
     const rig = f.rigs.foeRig(e.kind, !!e.cave);
     // Sleepers hold still and sit darker until they stir.
     const asleep = (e.dormant ?? 0) > 0;
-    const look = evaluateFoe(f, e, rig, { moving: true, asleep });
+    const look = evaluateFoe(f, e, rig, { asleep });
     const yaw = -e.yaw + Math.PI;
     const drawZ = FOES[e.kind].climb ? Math.max(e.z, s.surfaceZ(e.x, e.y, e.z)) : e.z;
-    const xf = drawMovingRig(e, fb, cam, rig.kit, look.pose, e.x, e.y, drawZ, yaw, e.hitFlash ? 2 : asleep ? 0.75 : 1.2 * look.glow, 1, look.pitch, 0, look.squash);
+    const tint = foeTint(e, look.glow, Math.hypot(e.x - hero.x, e.y - hero.y), 1, true);
+    const xf = drawMovingRig(e, fb, cam, rig.kit, look.pose, e.x, e.y, drawZ, yaw, tint, 1, look.pitch, 0, look.squash);
     caveSeen.set(e.id, { kind: e.kind, cave: !!e.cave, x: e.x, y: e.y, z: drawZ, yaw, xf });
   }
   // Cavern kills shatter too, in the crystal breed's colours.
   for (const d of s.deaths) {
     const was = f.liveFoes.get(d.id) ?? caveSeen.get(d.id);
     if (!was?.xf) continue;
-    const k = 1.4 / Math.sqrt(FOE_MASS[d.kind]);
-    const baseStyle = DEATH_STYLE[d.kind];
-    const style = d.boss ? { ...baseStyle, life: (baseStyle?.life ?? 1) * 6 } : baseStyle;
-    f.debris.shatter(was.kit ?? f.rigs.foeRig(was.kind, was.cave).kit, was.xf, was.x, was.y, was.z, was.yaw, d.kx * k, d.ky * k, 1, style);
+    shatterFoe(f, was, d);
     const flash = FOES[d.kind].look.deathFlash ?? { dz: 10, rgb: [0.55, 0.8, 1.0] as const, power: 1.1, size: 20, radius: 105 };
     if (!s.calm) f.flashes.add(was.x, was.y, was.z + flash.dz, ...flash.rgb, flash.power, flash.size, flash.radius);
   }
@@ -929,15 +912,15 @@ export function drawCave(f: CaveFrame): void {
     }
     if (s.canDrainCaveLake) {
       f.bevelButton(s.feedButtonRect(), "DRAIN FLOODED PASSAGE", {
-        shape: "chamfer", bg: "#204664", accent: "#74e8ff", fg: "#fff2a0", keyBadge: kbE, pulse: ((s.t >> 4) & 1) === 1, depth: 3,
+        shape: "chamfer", bg: "#204664", accent: "#74e8ff", fg: "#fff2a0", keyBadge: kbE, pulse: !s.calm && ((s.t >> 4) & 1) === 1, depth: 3,
       });
     } else if (s.nearbyGateLever) {
       f.bevelButton(s.feedButtonRect(), "UNBAR GATE", {
-        shape: "chamfer", bg: "#4a3c1c", accent: "#ffd36b", fg: "#fff2a0", keyBadge: kbE, pulse: ((s.t >> 4) & 1) === 1, depth: 3,
+        shape: "chamfer", bg: "#4a3c1c", accent: "#ffd36b", fg: "#fff2a0", keyBadge: kbE, pulse: !s.calm && ((s.t >> 4) & 1) === 1, depth: 3,
       });
     } else if (s.nearbyCaveDrop) {
       f.bevelButton(s.feedButtonRect(), "DROP DOWN", {
-        shape: "chamfer", bg: "#1c3f58", accent: "#74e8ff", fg: "#e8fbff", keyBadge: kbE, pulse: ((s.t >> 4) & 1) === 1, depth: 3,
+        shape: "chamfer", bg: "#1c3f58", accent: "#74e8ff", fg: "#e8fbff", keyBadge: kbE, pulse: !s.calm && ((s.t >> 4) & 1) === 1, depth: 3,
       });
     } else if (s.nearbyCrackedWall) {
       f.bevelButton(s.feedButtonRect(), "BREAK CRACKED WALL", {

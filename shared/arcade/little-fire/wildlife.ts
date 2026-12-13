@@ -21,6 +21,9 @@ export interface WildlifeEnv {
   /** The hero's spot; wildlife lives in a ring round it. */
   x: number;
   y: number;
+  /** World movement per tick, excluding teleports. */
+  strideX?: number;
+  strideY?: number;
   /** 0 at midnight to 1 at noon. */
   daylight: number;
   /** 0..1: how much small life is out (0 in rain, snow and storms). */
@@ -50,7 +53,7 @@ export interface Bird {
   vx: number; vy: number; vz: number;
   yaw: number;
   flying: boolean;
-  /** Frames since it took off (flying), or until its next hop (perched). */
+  /** Flight ticks, negative takeoff delay when flushed, or ticks to next hop. */
   timer: number;
   hop: number;
   phase: number;
@@ -249,7 +252,6 @@ export class Wildlife {
             const a = Math.atan2(ay, ax) + (r() - 0.5) * 0.9;
             const sp = 1.5 + r() * 0.7;
             b.vx = Math.cos(a) * sp; b.vy = Math.sin(a) * sp; b.vz = 1.1 + r() * 0.5;
-            b.flying = true;
             b.timer = -Math.floor(r() * 6); // a ragged take-off, not all at once
             b.yaw = a;
           }
@@ -260,10 +262,13 @@ export class Wildlife {
       }
       let alive = 0;
       for (const b of f.birds) {
-        if (b.flying) {
+        if (f.flushed) {
           b.timer++;
-          if (b.timer <= 0) continue;
-          b.x += b.vx; b.y += b.vy; b.z += b.vz;
+          // Keep delayed birds perched and visible, even when none has lifted off yet.
+          if (b.timer <= 0) { alive++; continue; }
+          b.flying = true;
+          const drift = e.wind * 0.09 * Math.min(1, b.timer / 30);
+          b.x += b.vx + drift; b.y += b.vy; b.z += b.vz;
           b.vz = Math.max(0.12, b.vz * 0.97);
           b.yaw = Math.atan2(b.vy, b.vx);
           // Drift as a loose group: a slow turn shared by the flock.
@@ -415,6 +420,8 @@ export class Wildlife {
   // drift with it, then lie on the ground or float off down the river.
   private stepLeaves(e: WildlifeEnv): void {
     const r = this.rnd;
+    const sx = e.strideX ?? 0, sy = e.strideY ?? 0;
+    const speed = Math.hypot(sx, sy);
     const gust = Math.max(0, -e.wind);
     const rate = e.trees.length ? 0.02 + 0.06 * gust : 0;
     if (this.leaves.length < 70 && r() < rate) {
@@ -454,8 +461,30 @@ export class Wildlife {
         l.y += Math.sin(l.phase += 0.02) * 0.04;
         if (!e.isWater(l.x, l.y)) l.y += Math.sign(e.riverCenterY(l.x) - l.y) * 0.5;
         if (--l.life <= 0) this.leaves.splice(i, 1);
-      } else if (--l.life <= 0) {
-        this.leaves.splice(i, 1);
+      } else {
+        if (--l.life <= 0) { this.leaves.splice(i, 1); continue; }
+        const dx = l.x - e.x, dy = l.y - e.y;
+        // A passing foot brushes leaves forward and out to either side.
+        if (speed > 0.2 && speed < 6 && dx * dx + dy * dy < 49 && dx * sx + dy * sy >= 0 &&
+            l.life > 60 && !l.vx && !l.vy) {
+          const side = sx * dy - sy * dx >= 0 ? 1 : -1;
+          const kick = Math.min(1, speed) / speed;
+          l.vx = (sx * 0.65 - sy * side) * kick;
+          l.vy = (sy * 0.65 + sx * side) * kick;
+        }
+        if (l.vx || l.vy) {
+          l.x += l.vx; l.y += l.vy;
+          l.phase += l.vy * 0.28 + l.vx * 0.16;
+          l.vx *= 0.84; l.vy *= 0.84;
+          if (e.isWater(l.x, l.y)) {
+            l.state = "water";
+            l.z = WATER_Z + 0.05;
+            this.splash(l.x, l.y, 0.3);
+          } else {
+            l.z = e.groundAt(l.x, l.y) + 0.2;
+            if (l.vx * l.vx + l.vy * l.vy < 0.001) l.vx = l.vy = 0;
+          }
+        }
       }
     }
   }

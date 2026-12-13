@@ -1,3 +1,4 @@
+import { AttractMode } from "./attract";
 import { type AcousticProbe, type AcousticReflection } from "../pixel/acoustics";
 import { CharacterRigs } from "./character-rigs";
 import { CAVE_IMPACT_TICKS, DECOR_RADIUS, LiveFoe, PROP_RADIUS, treeWind } from "./passes/shared";
@@ -20,13 +21,13 @@ import { drawDebugOverlays, recordDebugLights } from "./passes/hud/debug";
  * Peat Hollow), day-to-night lighting with warm multi-fire falloff, and particles.
  */
 
-import { type PixelHud } from "../pixel/hud";
+import { hudFrame, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { PixelPainter, type PixelBackend } from "../pixel/painter";
 import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { PostFx } from "../pixel/post";
 import { projectToScreen } from "../pixel/camera3d";
-import { getForestMeshes } from "./models";
+import { HERO_SPECS, getForestMeshes } from "./models";
 import { fireLightAtten, phaseGrade, rigSun, sunVisibility } from "../pixel/daycycle";
 import { GroundDecals } from "../pixel/decals";
 import { FxTicker } from "../pixel/scene3d";
@@ -36,24 +37,23 @@ import { GroundFog, WakeField, type WakeClearing } from "../pixel/wake";
 import { type AsmPiece } from "../pixel/assemble";
 import { LowPoly } from "../pixel/lowpoly";
 import { decorRadius } from "./decor";
-import { auroraTonight, isRainy, isSnowy, SNOW_LINE } from "./weather";
+import { gustBuild, auroraTonight, isRainy, isSnowy, SNOW_LINE } from "./weather";
 import { Wildlife, type WildlifeEnv } from "./wildlife";
-import { GUST_WARN } from "./tuning";
 import { Debris, type RigKit } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
 import { WeatherFx, WorldFireflies, type WeatherLight, type WeatherType } from "../pixel/weather";
-import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, type Cam3D, type Mesh3D, type PortRiverCell, type RigPointLight } from "../pixel/raster3d";
+import { Framebuffer3D, ensureFB, makeCam3D, raycastHeightfield, type Cam3D, type Mesh3D, type PortRiverCell, type RigPointLight } from "../pixel/raster3d";
 import { assignShadows, budgetLights, edgeFade } from "../pixel/light-budget";
 import { rgb } from "../pixel/terrain";
 import { createRenderHeightSampler } from "./world/render-height";
 import { aoBilinear, BAKE_CELL, BAKE_N, BAKE_R, bakeGround, bakeIndex, type BakedGround } from "./ground";
 import type { LandCellCache } from "./passes/terrain";
-import { easeSky, lookOf, skyTarget, type SkyState } from "./biomes";
+import { hearthLight, easeSky, lookOf, skyTarget, type SkyState } from "./biomes";
 import {
   buildBridgeMesh,
   buildFirePitMesh,
   buildTentMesh,
-  LOG_MODEL,
+  buildLogMesh,
 } from "./models";
 import { CYCLE_FRAMES, WORLD_R, type LittleFireSim, type WandererCamp, type WeatherKind } from "./sim";
 import { forFires, drawParticleFx, drawWaterGlints } from "./passes/fx";
@@ -140,7 +140,8 @@ export function pickWeather(weather: WeatherKind, zone: string, height: number, 
 }
 
 export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPainter<Img, Frame> {
-  private readonly sim: LittleFireSim;
+  private readonly host: LittleFireSim;
+  private get sim(): LittleFireSim { return this.host.attract?.guest ?? this.host; }
   private fb: Framebuffer3D;
   private readonly post = new PostFx(4);
   private readonly weather = new WeatherFx(140, 7, 233 * 320);
@@ -333,14 +334,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
   constructor(backend: PixelBackend<Img, Frame>, sim: LittleFireSim) {
     super(backend, sim.W, sim.H);
-    this.sim = sim;
+    this.host = sim;
+    sim.attract ??= new AttractMode();
     this.sampleRenderHeight = createRenderHeightSampler(sim.createGroundSampler());
     this.fb = ensureFB(null, sim.W, sim.H, 48_000);
     this.fb.enableGlow(true);
     this.fb.dither = 1;
     sim.raycast = (sx, sy) => this.pickWorld(sx, sy);
 
-    this.logMesh = meshFromModel(LOG_MODEL, 1.4, 1.4, true);
+    this.logMesh = buildLogMesh();
     this.pitUnlit = buildFirePitMesh(false);
     this.pitLit = buildFirePitMesh(true);
     this.torchMesh = buildTorchMesh();
@@ -349,7 +351,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   }
 
   override resize(width: number, height: number, hud?: PixelHud): void {
-    this.sim.resize(width, height, hud);
+    this.host.resize(width, height, hud);
+    this.host.attract?.guest?.resize(width, height, hud);
     super.resize(width, height);
     this.fb = ensureFB(this.fb, width, height, 48_000);
   }
@@ -700,10 +703,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
    * The poor-man's GI probe — static terrain already bakes AO, so dynamics
    * only need visibility + the baked AO sample below.
    */
+  private readonly groundHeightFn = (x: number, y: number) => this.sim.groundHeight(x, y);
+
   private sunExposure(wx: number, wy: number, wz: number): number {
     const L = this.fb.lights;
     if (!L) return 1;
-    return sunVisibility(this.sim.groundHeight.bind(this.sim), L.sunDirX, L.sunDirY, L.sunDirZ, wx, wy, wz);
+    return sunVisibility(this.groundHeightFn, L.sunDirX, L.sunDirY, L.sunDirZ, wx, wy, wz);
   }
 
   /** Baked ambient occlusion under a world point (canopy shade, creases). */
@@ -805,7 +810,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const s = this.sim;
     const day = s.daylight;
     const f = s.cycleTick / CYCLE_FRAMES;
-    const flicker = 1 + Math.sin(s.t * 0.22) * 0.04 + Math.sin(s.t * 0.53 + 1.3) * 0.03;
+    const flicker = s.calm ? 1 : 1 + Math.sin(s.t * 0.22) * 0.04 + Math.sin(s.t * 0.53 + 1.3) * 0.03;
     const df = this.detailFocus();
     const cx = df.x;
     const cy = df.y;
@@ -816,7 +821,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // Fires that can throw shadows: the camp's, the camps along the road, torches.
     const fires: RigPointLight[] = [];
     if (s.fire.lit && s.fire.fuel > 0) {
-      fires.push({ x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10, r: 1, g: 0.64, b: 0.27, intensity: 1.4 * flicker * fa.fire, range: s.fireLightRadius * fa.range });
+      const light = hearthLight(s.fire.fuel, s.fire.stoked, s.calm);
+      fires.push({ x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10, ...light, intensity: light.intensity * flicker * fa.fire, range: s.fireLightRadius * fa.range });
       pts.push(fires[0]);
     }
     // Lantern Bearer (a Valhalla oath): no torches, but a warm light goes with the hero.
@@ -873,33 +879,37 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // Stark range: full ambient by day, crushed floor at night so the dark
     // between fires goes near-black while cores stay hot. The hero's biome
     // tints the light (cool cavern, warm crags).
+    // Shift part of the direct beam into cool diffuse fill as cloud rolls in.
+    const overcast = clamp((this.skyCover - 0.62) / 0.38, 0, 1) * clamp((day - 0.16) / 0.84, 0, 1);
+    const beam = 1 - 0.46 * overcast;
     const ambK = 0.42 + 0.13 * day;
     const sun = rigSun(day, f);
     const lt = lookOf(s.zoneAt(cx, cy));
     // Ambient picks up a warm kiss at dusk, peaking mid-transition.
-    const duskK = clamp(1 - Math.abs(day - 0.5) / 0.35, 0, 1);
-    const ambR = ((0.11 + day * 0.89) * ambK + 0.07 * duskK) * lt.ambTint[0];
+    const dusk = clamp(1 - Math.abs(day - 0.56) / 0.4, 0, 1);
+    const duskK = dusk * dusk * (3 - 2 * dusk);
+    const ambR = ((0.11 + day * 0.89) * ambK + 0.09 * duskK) * lt.ambTint[0];
     const ambG = ((0.13 + day * 0.87) * ambK + 0.02 * duskK) * lt.ambTint[1];
-    const ambB = ((0.22 + day * 0.78) * ambK - 0.04 * duskK) * lt.ambTint[2];
+    const ambB = ((0.22 + day * 0.78) * ambK + 0.012 * duskK) * lt.ambTint[2];
     const fdx = -sun.dirX * 0.8, fdy = 0.55, fdz = 0.35;
     const fl = Math.hypot(fdx, fdy, fdz) || 1;
-    const fillK = 0.05 + 0.04 * day;
+    const fillK = 0.09 + 0.015 * duskK;
     // Lightning: a cold flash over everything, strongest from the sky; Keeper sky bolts add a warm golden flash.
     const fl2 = this.flash * 0.85;
     const bfl = skyBoltFlash(s) * 0.42;
     this.fb.setLights({
       ambientR: ambR + fl2 * 0.78 + bfl * 1.0,
-      ambientG: ambG + fl2 * 0.84 + bfl * 0.92,
-      ambientB: ambB + fl2 * 1.0 + bfl * 0.65,
+      ambientG: ambG + 0.025 * overcast + fl2 * 0.84 + bfl * 0.92,
+      ambientB: ambB + 0.075 * overcast + fl2 * 1.0 + bfl * 0.65,
       groundR: ambR * 0.56 + 0.03 * duskK,
       groundG: ambG * 0.5,
       groundB: ambB * 0.42,
       sunDirX: sun.dirX,
       sunDirY: sun.dirY,
       sunDirZ: sun.dirZ,
-      sunR: sun.r * lt.sunTint[0],
-      sunG: sun.g * lt.sunTint[1],
-      sunB: sun.b * lt.sunTint[2],
+      sunR: sun.r * lt.sunTint[0] * beam,
+      sunG: sun.g * lt.sunTint[1] * beam,
+      sunB: sun.b * lt.sunTint[2] * beam,
       fillDirX: fdx / fl,
       fillDirY: fdy / fl,
       fillDirZ: fdz / fl,
@@ -1120,12 +1130,18 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       if (s.saveToastTimer > 0 && s.state === "play") drawAutosaveBadge(this.passFrame);
       return this.snapshot();
     }
+    // Pre-build cavern foe rigs one per frame while walking up to a discovered cave mouth.
+    const entrance = s.caveEntrance;
+    if (entrance && s.phase === "day" && s.state === "play") {
+      const dx = entrance.x - s.hero.x, dy = entrance.y - s.hero.y;
+      if (dx * dx + dy * dy <= 480 * 480) this.characterRigs.warmNextCaveFoeRig();
+    }
     const day = s.daylight;
 
     // Sky follows the hero's biome with an eased transition (no pops crossing borders).
     const dfSky = this.detailFocus();
     const zHero = s.zoneAt(dfSky.x, dfSky.y);
-    const skyT = skyTarget(zHero, day);
+    const skyT = skyTarget(zHero, day, s.weather);
     if (!this.sky) {
       this.sky = { top: [...skyT.top] as [number, number, number], hor: [...skyT.hor] as [number, number, number] };
     } else {
@@ -1237,14 +1253,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     prof?.begin("world-overlay");
     // 10. Crisp 2D Overlays (Enemy & Tree health bars, NPC names & dialogue, bridge labels, HUD)
-    if (!s.showSheet && !s.showMap && !s.showSettings) drawWorldOverlays(this.passFrame);
+    if (s === this.host && !s.showSheet && !s.showMap && !s.showSettings) drawWorldOverlays(this.passFrame);
     // 10b. Debug collision overlay (Backquote) — drawn over the world but under panels.
     drawColliders(this.passFrame);
     drawDebugOverlays(this.passFrame, this.passFrame.cam);
     prof?.end("world-overlay");
 
     prof?.begin("hud");
-    if (s.state === "title") {
+    if (s !== this.host) this.drawAttract(s);
+    else if (s.state === "title") {
       if (s.showSettings) drawSettingsPanel(this.passFrame);
       else drawTitle(this.passFrame);
     } else if (s.state === "play") {
@@ -1260,9 +1277,26 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       drawHud(this.passFrame);
       drawGameOver(this.passFrame);
     }
+    const fade = this.host.attract?.fade;
+    if (fade) this.rect(0, 0, this.W, this.H, "#000000", fade);
     prof?.end("hud");
 
     return this.snapshot();
+  }
+
+  private drawAttract(guest: LittleFireSim): void {
+    const { top, bottom } = hudFrame(this.host.hud, this.W, this.H);
+    const scale = this.W >= 480 && this.H >= 240 ? 2 : 1;
+    const prompt = this.host.controllerMode !== "none" ? "PRESS ANY BUTTON TO PLAY"
+      : this.host.inputMode === "touch" ? "TAP TO PLAY" : "PRESS ANY KEY TO PLAY";
+    const y = top.y + 6 * scale;
+    this.rect(top.cx - 52 * scale, y - 4 * scale, 104 * scale, 21 * scale, "#101424", 0.75);
+    this.textC("A LITTLE FIRE", top.cx, y, "#ffca76", scale);
+    this.textC(HERO_SPECS[guest.heroClass].name + " · DEMO", top.cx, y + 9 * scale, "#ede2cc", scale);
+    const width = (prompt.length * 6 + 12) * scale;
+    const base = bottom.y - 13 * scale;
+    this.rect(bottom.cx - width / 2, base - 4 * scale, width, 13 * scale, "#101424", 0.82);
+    this.textC(prompt, bottom.cx, base, "#fff1cd", scale);
   }
 
   private chestRevealTarget: { x: number; y: number } | null = null;
@@ -1304,7 +1338,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const type: WeatherType = !fxOn ? "none" : hell && !isSnowy(s.weather) && !isRainy(s.weather) ? "ash" : pick.type;
     const screenType: WeatherType = type === "firefly" ? "none" : type;
     const blizzardLike = s.weather === "blizzard" || (s.weather === "storm" && heroHeight > SNOW_LINE);
-    const wind = blizzardLike ? (s.gustWarn > 0 ? -1.4 - 0.5 * (1 - s.gustWarn / GUST_WARN) : -1.3) : s.weather === "storm" ? (s.gustWarn > 0 ? -1.1 - 0.5 * (1 - s.gustWarn / GUST_WARN) : -1.1) : s.weather === "squall" ? -0.9 : s.weather === "breeze" ? -0.5 : s.weather === "snow" ? -0.35 : -0.15;
+    const gust = gustBuild(s.gustWarn);
+    const wind = blizzardLike ? (s.gustWarn > 0 ? -1.4 - 0.5 * gust : -1.3)
+      : s.weather === "storm" ? -1.1 - 0.5 * gust : s.weather === "squall" ? -0.9
+      : s.weather === "breeze" ? -0.5 : s.weather === "snow" ? -0.35 : -0.15;
     for (let i = 0; i < steps; i++) {
       this.weather.step(screenType, screenType === "none" ? 0 : type === "ash" && s.cutaway?.kind === "village" ? 0.9 : hell && type === "ash" ? 0.8 : pick.intensity, wind, this.fb.w, this.fb.h, this.W * this.H);
       this.fireflies.step(type === "firefly", cx, cy, 195, 1);
@@ -1356,7 +1393,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     for (const tc of s.torches) if (close(tc.x, tc.y)) fires.push({ x: tc.x, y: tc.y, z: tc.z + 10 });
     const w = s.weather;
     const env: WildlifeEnv = {
-      x: hx, y: hy,
+      x: hx, y: hy, strideX: s.hero.vx || this.heroVx, strideY: s.hero.vy || this.heroVy,
       daylight: s.daylight,
       fair: w === "clear" ? 1 : w === "breeze" ? 0.75 : w === "mist" ? 0.55 : w === "ash" ? 0.35 : 0,
       isWater: (x, y) => s.isWater(x, y),
@@ -1371,7 +1408,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       flowers: s.rocks.filter((r) => r.kind === "flower" && close(r.x, r.y)),
       fires,
       threats: s.enemies.filter((e) => e.hp > 0 && close(e.x, e.y)),
-      wind: treeWind(s.weather),
+      wind: treeWind(s.weather, s.gustWarn),
       trees: this.leafyTrees(hx, hy),
       ruins: s.villageStage === "remnants" && s.village ? s.village.cottages : [],
     };
@@ -1386,7 +1423,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** The exact settings the CPU post stage uses; the GPU path mirrors them. */
   private postSettings(): { bloom: number; vignette: number; grain: number; seed: number } {
     const s = this.sim;
-    const dark = 1 - s.daylight;
+    const dark = s.cave ? 0.62 : 1 - s.daylight;
     const fx = arcadeFx();
     return { bloom: fx.bloom ? 0.38 + 0.34 * dark : 0, vignette: vignetteFor(s.calm ? 0.9 : 1.1), grain: s.calm || !fx.grain ? 0 : 180, seed: s.t >> 1 };
   }
@@ -1439,6 +1476,18 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** Per-tri grade + valley mist for this frame (before clearSky, which grades the sky too). */
   private configurePost(hr: number, hg: number, hb: number): void {
     const s = this.sim, fb = this.fb;
+    if (s.cave) {
+      // The chamber supplies its own mist and lights. Keep the surface weather
+      // and time of entry out of the lantern bloom and shadow colours.
+      fb.glowFloor = 330;
+      fb.giGain = 2.45;
+      fb.bloomWide = 0.48;
+      this.post.setGrade(fb, {
+        lift: [0.009, 0.019, 0.035], gamma: [0.98, 1, 1.02],
+        gain: [1, 1.025, 1.055], sat: 0.98, filmic: 0.78,
+      });
+      return;
+    }
     const dark = 1 - s.daylight;
     const sun = rigSun(s.daylight, s.cycleTick / CYCLE_FRAMES);
     const warm = clamp((sun.r - sun.b) * 1.6, 0, 1);

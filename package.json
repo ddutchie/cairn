@@ -62,7 +62,8 @@
     "screenshots:audit": "playwright test -c playwright.audit.config.ts",
     "screenshots:compare": "node scripts/design-audit-compare.js",
     "arcade:transition": "node scripts/arcade-play/run-ts.mjs scripts/arcade-play/transition.ts",
-    "arcade:transition:jitless": "node scripts/arcade-play/run-ts.mjs --jitless scripts/arcade-play/transition.ts"
+    "arcade:transition:jitless": "node scripts/arcade-play/run-ts.mjs --jitless scripts/arcade-play/transition.ts",
+    "arcade:bench-tv": "node scripts/bench-little-fire-tv.mjs"
   },
   "main": "dist-electron/main.js",
   "overrides": {

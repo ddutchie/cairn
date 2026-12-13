@@ -31,6 +31,7 @@ export interface SimCtx {
   readonly npcs: LittleFireSim["npcs"];
   rimNomad: LittleFireSim["rimNomad"];
   phase: LittleFireSim["phase"];
+  readonly gustWarn: number;
   weather: LittleFireSim["weather"];
   snowCover: LittleFireSim["snowCover"];
   readonly calm: LittleFireSim["calm"];
@@ -52,6 +53,7 @@ export interface SimCtx {
   readonly isEnemyBlocked: LittleFireSim["isEnemyBlocked"];
   readonly surfaceZ: LittleFireSim["surfaceZ"];
   readonly riverCenterY: LittleFireSim["riverCenterY"];
+  readonly weapon: LittleFireSim["weapon"];
   readonly heroClass: LittleFireSim["heroClass"];
   readonly scorches: LittleFireSim["scorches"];
   shockwaves: LittleFireSim["shockwaves"];
@@ -61,6 +63,8 @@ export interface SimCtx {
   trees: LittleFireSim["trees"];
   cycleTick: LittleFireSim["cycleTick"];
   caveAttempted: LittleFireSim["caveMode"]["caveAttempted"];
+  /** Installed by CaveMode so surface ticks can prepare the next visit. */
+  prepareCave?: () => void;
   readonly discoverCave: LittleFireSim["discoverCave"];
   day: LittleFireSim["day"];
   edgeEvent: LittleFireSim["edgeEvent"];
