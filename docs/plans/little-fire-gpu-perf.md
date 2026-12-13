@@ -88,6 +88,18 @@ Hold a locked **60 fps** on physical **Apple TV 4K (4th gen, A19)** at 1080p TAA
 - **Change**: Added `[[function_constant(1)]]` (`nativeInlineRTShadows = false`) and `[[function_constant(2)]]` (`nativeWaterRT = true` only for `land`/`river`; `false` for `mesh`/`world`/`grass`), compiling all RT instructions out of `mesh`, `world`, and `grass` fragment shaders to cut register pressure, and skipped 4,000+ grass blades in the depth pre-pass.
 - **Result (`night8`, 74 reports, `AppleTV18,1`, thermal `0`)**: **`scene` 4.04 → 2.99 ms (−26% wall-clock, ~35% real GPU work)** as DVFS stepped down another ~10–14% (`fog 2.93 · gi 2.17 · taa 2.00 · finish 0.88 · rt shadows 0.93 · depth 0.01`, pass sum **14.54 ms**, **59.9 fps**).
 
+### G9 — Cross-platform RT unification + non-RT (`--no-rt` / `low`) path optimizations (done)
+- **Site**: `mobile/modules/native-arcade/ios/NativeGameView.swift`.
+- **Changes**:
+  - Unified `rayScene.bendSwaying = false` and `maxShadowRays` across macOS, iOS, and tvOS (removed `#if os(macOS)` divergence).
+  - Alternating 30 Hz `sun map` / `point map` refresh on non-RT (`refreshBoth` on cuts/first frame) to halve shadow-map cost.
+  - Capped `ssgi` target to `min(postW, 480) × min(postH, 270)` (matching RT GI's grid so Crisp 2× native doesn't pay 1.8× more SSGI pixels).
+  - Kept depth pre-pass gated to `useScreenRTShadows` (measured +0.62 ms on `--no-rt` where Apple Silicon HSR already handles opaque overdraw).
+- **Result (`--no-rt` `night8`, 76 reports, `AppleTV18,1`, thermal `0`)**:
+  - `ssgi` **3.25 → 2.41 ms (−26% wall-clock, ~36% real work)**
+  - `point map` **2.53 → 1.50 ms (−41%)**, `sun map` **0.68 → 0.36 ms (−47%)**
+  - Pass sum **15.13 → 14.74 ms** (and ~0.6 ms lower again with depth pre-pass off on non-RT), **59.9 fps** med, DVFS downclocked ~15–20%.
+
 ## Measurement protocol (every batch)
 
 1. Build & install Release `ALittleFireTV.app` on physical `AppleTV18,1` (`00008150-001E79E1218A401C`).

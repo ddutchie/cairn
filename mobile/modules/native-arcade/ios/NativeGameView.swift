@@ -200,6 +200,8 @@ final class NativeGameView: PlatformView {
     private var rtShadowFinal: MTLTexture?
     private var rtShadowFrame = 0
     private var rtShadowValid = false
+    private var shadowMapFrame = 0
+    private var shadowMapsValid = false
     // GI probe grid (nativeProbeUpdate): two ping-pong ambient-cube textures round the hero.
     private var probePipeline: MTLComputePipelineState?
     private var probeTextures: [MTLTexture] = []
@@ -974,14 +976,16 @@ final class NativeGameView: PlatformView {
             giFinal = target(.rgba16Float, targetUse, gw, gh)
             giValid = false
             rtShadowValid = false
+            shadowMapsValid = false
             ssgiScene = nil
         } else if taaOn && Self.allowSSGI && aoEnabled {
-            // Screen-space GI: one result read by next frame's scene, a filter scratch and the
-            // filter's (constant) frame counts.
+            // Screen-space GI: cap to 480×270 (matching RT GI's half-res grid) so Crisp 2× native
+            // doesn't pay 1.8× more SSGI pixels than RT GI.
+            let sw = min(postW, 480), sh = min(postH, 270)
             giHistory = []
-            giCount = target(.rgba16Float, targetUse, postW, postH).map { [$0] } ?? []
-            giTemp = target(.rgba16Float, targetUse, postW, postH)
-            giFinal = target(.rgba16Float, targetUse, postW, postH)
+            giCount = target(.rgba16Float, targetUse, sw, sh).map { [$0] } ?? []
+            giTemp = target(.rgba16Float, targetUse, sw, sh)
+            giFinal = target(.rgba16Float, targetUse, sw, sh)
             let sceneMips = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: max(1, rw), height: max(1, rh), mipmapped: true)
             sceneMips.mipmapLevelCount = min(sceneMips.mipmapLevelCount, 6)
             sceneMips.usage = [.shaderRead, .renderTarget]
@@ -990,10 +994,12 @@ final class NativeGameView: PlatformView {
             ssgiCountReady = false
             giValid = false
             rtShadowValid = false
+            shadowMapsValid = false
         } else {
             giHistory = []; giCount = []; giTemp = nil; giFinal = nil; ssgiScene = nil
             giValid = false
             rtShadowValid = false
+            shadowMapsValid = false
         }
         if rayScene != nil && allowRTShadows {
             rtShadowHistory = (0..<2).compactMap { _ in target(.rgba8Unorm, targetUse, postW, postH) }
@@ -1279,6 +1285,7 @@ final class NativeGameView: PlatformView {
             fgHistory = false
             giValid = false
             rtShadowValid = false
+            shadowMapsValid = false
             fogValid = false
         }
         let frameUniforms = uniformBuffer.contents().assumingMemoryBound(to: Float.self)
@@ -1417,13 +1424,9 @@ final class NativeGameView: PlatformView {
 
         stepQuality()
         if !is2DOnly, let rayScene, quality >= .balanced {
-            #if os(macOS)
-            rayScene.bendSwaying = quality >= .high
-            #else
             // Static resident BLASes avoid 60+ bent-tree compute dispatches and ~28 BVH rebuilds/s
-            // on mobile/tvOS GPUs; raster rendering in `scene` still applies full Metal wind sway.
+            // across all platforms; raster rendering in `scene` still applies full Metal wind sway.
             rayScene.bendSwaying = false
-            #endif
             let focus = SIMD2<Float>(frameUniforms[0] + frameUniforms[12] * 140, frameUniforms[1] + frameUniforms[13] * 140)
             rayScene.update(command, slot: frameSlot,
                             terrain: terrainChunks.values.map { .init(buffer: $0.buffer, triangles: $0.vertices / 3, stride: 16) },
@@ -1438,13 +1441,23 @@ final class NativeGameView: PlatformView {
             rtShadowHistory.count == 2 && rtShadowFinal != nil
         // With RT shadows (screen-space or inline), both surface shadows and fog trace rtScene directly — skip shadow maps.
         let skipShadowMaps = is2DOnly || (traced && (rtShadows || useScreenRTShadows) && !shadowDebug && !pointDebug)
-        if !skipShadowMaps && frameUniforms[108] > 0.5 {
-            encodeShadowMap(command, point: false, uniforms: uniformBuffer, dynamicCount: dynamicCount,
-                            casterCount: casterCount, batches: batches, instanceCount: instanceCount)
-        }
-        if !skipShadowMaps && frameUniforms[110] > 0.5 {
-            encodeShadowMap(command, point: true, uniforms: uniformBuffer, dynamicCount: dynamicCount,
-                            casterCount: casterCount, batches: batches, instanceCount: instanceCount)
+        if skipShadowMaps {
+            shadowMapsValid = false
+        } else {
+            // Alternate sun and point shadow maps (30 Hz each) after initial populate to halve shadow-map cost on non-RT GPUs.
+            let refreshBoth = !shadowMapsValid || shadowDebug || pointDebug
+            let drawSun = frameUniforms[108] > 0.5 && (refreshBoth || (shadowMapFrame & 1) == 0)
+            let drawPoint = frameUniforms[110] > 0.5 && (refreshBoth || (shadowMapFrame & 1) == 1)
+            if drawSun {
+                encodeShadowMap(command, point: false, uniforms: uniformBuffer, dynamicCount: dynamicCount,
+                                casterCount: casterCount, batches: batches, instanceCount: instanceCount)
+            }
+            if drawPoint {
+                encodeShadowMap(command, point: true, uniforms: uniformBuffer, dynamicCount: dynamicCount,
+                                casterCount: casterCount, batches: batches, instanceCount: instanceCount)
+            }
+            shadowMapFrame += 1
+            shadowMapsValid = true
         }
         frameUniforms[312] = traced ? 1 : 0
         frameUniforms[313] = waterFoam
@@ -1482,12 +1495,7 @@ final class NativeGameView: PlatformView {
         let autoSlices = rayScene == nil ? 1 : 3
         frameUniforms[458] = Float(Self.ssgiSlicesArg ?? (passOff.contains("ssgi-1") ? 1 : passOff.contains("ssgi-2") ? 2 : passOff.contains("ssgi-3") ? 3 : autoSlices))
         // u[79].w: inline forward shadow rays (0 when using screen-space depth-buffer RT shadows or shadow maps).
-        #if os(macOS)
-        let maxShadowRays = Int(frame.num("shadowRays") ?? 4)
-        #else
-        // tvOS/iOS: 2 RT-shadowed point lights (matching caves), temporally accumulated by TAAU.
         let maxShadowRays = min(2, Int(frame.num("shadowRays") ?? 4))
-        #endif
         frameUniforms[319] = (!useScreenRTShadows && traced && rtShadows) ? Float(Self.shadowRaysArg.map { min($0, Int(frame.num("shadowRays") ?? 4)) } ?? maxShadowRays) : 0
         // u[114].w: half-res depth-buffer RT shadow mask (0 = off, 1 = sun + light 0, 2 = sun + lights 0..1).
         frameUniforms[459] = useScreenRTShadows ? (quality >= .high ? 2 : 1) : 0
@@ -1496,7 +1504,7 @@ final class NativeGameView: PlatformView {
         // The shadows view tints the cut instead of removing it, so it keeps the discarding shader.
         cutawayPass = cutawayOn && passView == 10 ? 1 : 0
         let depthPrePassOn = useScreenRTShadows && !isolateShadow
-        if !depthPrePassOn { rtShadowValid = false }
+        if !useScreenRTShadows || !depthPrePassOn { rtShadowValid = false }
         if depthPrePassOn {
             let prepass = MTLRenderPassDescriptor()
             prepass.depthAttachment.texture = depth
@@ -1530,7 +1538,9 @@ final class NativeGameView: PlatformView {
                 // so drawing them once in `scene` with `.less` saves double vertex work.
                 preEncoder.endEncoding()
             }
-            encodeRTShadows(command, depth: depth, prevDepth: depthTargets[(taaFrame + 1) & 1], uniforms: uniformBuffer)
+            if useScreenRTShadows {
+                encodeRTShadows(command, depth: depth, prevDepth: depthTargets[(taaFrame + 1) & 1], uniforms: uniformBuffer)
+            }
         }
         let scene = MTLRenderPassDescriptor()
         scene.colorAttachments[0].texture = color
