@@ -4791,68 +4791,72 @@ final class NativeGameView: PlatformView {
     // p: x = output peak, y = sharpen (0 = off), z = vignette, w = grain.
     // q: x = grain seed, y = history pixels per game pixel (the grain holds one value per game pixel),
     //    zw = depth-of-field focus (distance, amount; 0 = off).
-    fragment half4 nativeFinish(PresentOut in [[stage_in]], texture2d<float> scene [[texture(0)]],
-                                texture2d<float> soft [[texture(1)]], texture2d<float> coc [[texture(2)]],
+    fragment half4 nativeFinish(PresentOut in [[stage_in]], texture2d<half> scene [[texture(0)]],
+                                texture2d<half> soft [[texture(1)]], texture2d<half> coc [[texture(2)]],
                                 constant float4& p [[buffer(0)]], constant float4& q [[buffer(1)]],
                                 constant float4* u [[buffer(2)]]) {
         int2 mx = int2(scene.get_width(), scene.get_height()) - 1;
         int2 px = clamp(int2(in.uv * float2(mx + 1)), int2(0), mx);
         // Heat shimmer (u[110...113], as comp.ts): rows above a fire swim sideways a pixel or two.
-        float shimmer = 0.0;
-        for (int i = 0; i < 4; i++) {
-            float4 h = u[110 + i];
-            if (h.w <= 0.0) continue;
-            float up = (h.y - in.uv.y) / h.z;
-            float side = abs(in.uv.x - h.x) / max(h.z * 0.32 * float(mx.y + 1) / float(mx.x + 1), 1e-4);
-            shimmer += h.w * smoothstep(-0.05, 0.2, up) * (1.0 - smoothstep(0.6, 1.25, up)) * (1.0 - smoothstep(0.45, 1.0, side));
+        if (u[110].w > 0.0 || u[111].w > 0.0 || u[112].w > 0.0 || u[113].w > 0.0) {
+            float shimmer = 0.0;
+            for (int i = 0; i < 4; i++) {
+                float4 h = u[110 + i];
+                if (h.w <= 0.0) continue;
+                float up = (h.y - in.uv.y) / h.z;
+                float side = abs(in.uv.x - h.x) / max(h.z * 0.32 * float(mx.y + 1) / float(mx.x + 1), 1e-4);
+                shimmer += h.w * smoothstep(-0.05, 0.2, up) * (1.0 - smoothstep(0.6, 1.25, up)) * (1.0 - smoothstep(0.45, 1.0, side));
+            }
+            if (shimmer > 0.0) {
+                // In game rows (about 320 high), scaled to this target's supersampling.
+                float scale = float(mx.y + 1) / 320.0;
+                float wave = sin(in.uv.y * 320.0 * 0.55 - u[4].w * 9.0) * 1.6 * min(shimmer, 1.0) * scale;
+                px.x = clamp(px.x + int(floor(wave + 0.5)), 0, mx.x);
+            }
         }
-        if (shimmer > 0.0) {
-            // In game rows (about 320 high), scaled to this target's supersampling.
-            float scale = float(mx.y + 1) / 320.0;
-            float wave = sin(in.uv.y * 320.0 * 0.55 - u[4].w * 9.0) * 1.6 * min(shimmer, 1.0) * scale;
-            px.x = clamp(px.x + int(floor(wave + 0.5)), 0, mx.x);
-        }
-        float3 rgb = scene.read(uint2(px)).rgb;
+        half3 rgb = scene.read(uint2(px)).rgb;
         if (p.y > 0.0) {
-            float3 nn = scene.read(uint2(clamp(px + int2(0, 1), int2(0), mx))).rgb;
-            float3 ss = scene.read(uint2(clamp(px - int2(0, 1), int2(0), mx))).rgb;
-            float3 ee = scene.read(uint2(clamp(px + int2(1, 0), int2(0), mx))).rgb;
-            float3 ww = scene.read(uint2(clamp(px - int2(1, 0), int2(0), mx))).rgb;
-            float3 lo = min(rgb, min(min(nn, ss), min(ee, ww)));
-            float3 hi = max(rgb, max(max(nn, ss), max(ee, ww)));
-            float3 amp = sqrt(saturate(min(lo, 1.0 - hi) / max(hi, float3(1e-4))));
-            float3 k = amp * (-1.0 / mix(8.0, 5.0, p.y));
-            rgb = (rgb + (nn + ss + ee + ww) * k) / (1.0 + 4.0 * k);
+            half3 nn = scene.read(uint2(clamp(px + int2(0, 1), int2(0), mx))).rgb;
+            half3 ss = scene.read(uint2(clamp(px - int2(0, 1), int2(0), mx))).rgb;
+            half3 ee = scene.read(uint2(clamp(px + int2(1, 0), int2(0), mx))).rgb;
+            half3 ww = scene.read(uint2(clamp(px - int2(1, 0), int2(0), mx))).rgb;
+            half3 lo = min(rgb, min(min(nn, ss), min(ee, ww)));
+            half3 hi = max(rgb, max(max(nn, ss), max(ee, ww)));
+            half3 amp = sqrt(saturate(min(lo, 1.0h - hi) / max(hi, half3(1e-4h))));
+            half3 k = amp * half(-1.0 / mix(8.0, 5.0, p.y));
+            rgb = (rgb + (nn + ss + ee + ww) * k) / (1.0h + 4.0h * k);
         }
         if (q.w > 0.01) {
             constexpr sampler linear(filter::linear, address::clamp_to_edge);
-            float2 f = q.zw;
-            float4 blurred = soft.sample(linear, in.uv);
+            half fy = half(q.w);
+            half4 blurred = soft.sample(linear, in.uv);
             // Stay sharp where few soft texels were gathered; at most two thirds soft.
-            float k = coc.sample(linear, in.uv).r * 0.68 * smoothstep(0.05, 0.35, blurred.a);
-            float3 e = mix(nativeEncode(rgb), nativeEncode(blurred.rgb), k);
+            half k = coc.sample(linear, in.uv).r * 0.68h * smoothstep(0.05h, 0.35h, blurred.a);
+            half3 e = mix(sqrt(max(rgb, half3(0.0h))), sqrt(max(blurred.rgb, half3(0.0h))), k);
             // A miniature's colour: a touch more saturation and contrast.
-            float l = dot(e, float3(0.299, 0.587, 0.114));
-            e = mix(float3(l), e, 1.0 + 0.08 * f.y);
-            float3 dr = saturate(e);
-            e += (dr * dr * (3.0 - 2.0 * dr) - dr) * (0.08 * f.y);
-            rgb = nativeLinear(max(e, 0.0));
+            half l = dot(e, half3(0.299h, 0.587h, 0.114h));
+            e = mix(half3(l), e, 1.0h + 0.08h * fy);
+            half3 dr = saturate(e);
+            e += (dr * dr * (3.0h - 2.0h * dr) - dr) * (0.08h * fy);
+            e = max(e, half3(0.0h));
+            rgb = e * e;
         }
-        // Vignette and grain as POST_FINISH_GLSL (comp.ts), in display-encoded values.
+        // Vignette and grain as POST_FINISH_GLSL (comp.ts), in perceptual (gamma-2) space.
         if (p.z > 0.0 || p.w > 0.0) {
-            float3 e = nativeEncode(rgb);
+            half3 e = sqrt(max(rgb, half3(0.0h)));
             if (p.z > 0.0) {
                 float2 v = in.uv * 2.0 - 1.0;
-                e *= clamp(1.0 - smoothstep(0.32, 1.65, dot(v, v)) * min(0.65, p.z * 0.38), 0.25, 1.0);
+                e *= half(clamp(1.0 - smoothstep(0.32, 1.65, dot(v, v)) * min(0.65, p.z * 0.38), 0.25, 1.0));
             }
             if (p.w > 0.0) {
                 float2 cell = q.y < 0.0 ? floor(in.position.xy / -q.y) : floor(float2(px) / max(q.y, 1.0));
-                float n = nativeHash12(cell + float2(q.x * 17.3, q.x * 31.7)) - 0.5;
-                e += n * 0.045 * clamp(p.w / 180.0, 0.3, 1.0);
+                half n = half(nativeHash12(cell + float2(q.x * 17.3, q.x * 31.7)) - 0.5);
+                e += n * half(0.045 * clamp(p.w / 180.0, 0.3, 1.0));
             }
-            rgb = nativeLinear(e);
+            e = max(e, half3(0.0h));
+            rgb = e * e;
         }
-        return half4(half3(clamp(rgb, 0.0, p.x)), 1.0);
+        return half4(clamp(rgb, half3(0.0h), half3(half(p.x))), 1.0h);
     }
 
     // Denoised traced GI (WebGL's GI-lit mode, traced): trace from the depth buffer, accumulate

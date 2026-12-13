@@ -48,13 +48,10 @@ Hold a locked **60 fps** on physical **Apple TV 4K (4th gen, A19)** at 1080p TAA
 - **Change**: Capped surface `shadowRays` to **2** on tvOS/iOS (matching caves, temporally accumulated by TAAU), cutting both surface point-light shadow rays and volumetric fog shadow rays (`u[79].w <= 2` traces 1 fog light instead of 2).
 - **Result (`night8`, 76 reports, thermal `0`)**: `scene` **5.56 → 5.46 ms**, `fog` **2.48 → 2.44 ms**, pass sum **14.80 → 14.69 ms**, `gpuP95` **15.33 ms** (59.9 fps med; DVFS continues downclocking to hold ~14.7–15.3 ms).
 
-### G4 — Optimize or fuse `nativeFinish` (~0.4–0.7 ms est.)
-- **Site**: `mobile/modules/native-arcade/ios/NativeGameView.swift` (`nativeFinish`, lines 4785–4847).
-- **Root cause**: Full 1920×1080 pass doing 5× `scene.read()`, 4-iteration shimmer loop, and `pow(x, 1/2.4)` / `pow(x, 2.4)` per channel.
-- **Fix**:
-  - Uniform early-out for shimmer when no fire shimmer is active.
-  - Replace `pow()` sRGB encode/decode with fast `half3` piecewise/sqrt approximation (visually identical at 8/10-bit output).
-  - Run CAS + vignette + grain in `half3`; evaluate fusing `nativeFinish` into `nativeTAA` when DOF is off to save a full 1080p RGBA16F read+write (~32 MB/frame bandwidth).
+### G4 — Optimize `nativeFinish` at 1080p (done)
+- **Site**: `mobile/modules/native-arcade/ios/NativeGameView.swift` (`nativeFinish`).
+- **Change**: Switched `scene`, `soft`, `coc` textures to `texture2d<half>`, moved CAS sharpen, DOF blend, vignette, and grain to `half3`, replaced `pow()` sRGB encode/decode with exact inverse gamma-2 (`sqrt` / `x*x`), and added uniform early-out for the 4-fire shimmer loop.
+- **Result (`night8`, 76 reports, thermal `0`)**: `finish` **0.70 → 0.65 ms (−7%)**, `gpuP95` **15.33 → 15.25 ms**, 59.9 fps median.
 
 ### G5 — Sustained thermal soak verification
 - Run a **5-minute sustained `night8` + `cave` soak** on physical `AppleTV18,1` and record:
