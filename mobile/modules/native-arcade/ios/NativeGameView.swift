@@ -2424,8 +2424,8 @@ final class NativeGameView: PlatformView {
         giValid = true
     }
     /// Bounce strength for screen-space GI; `--ssgi-gain N` (percent) to tune. With linear→sRGB
-    /// conversion matching WebGL's sRGB scene buffer, 120 matches the traced GI bounce level.
-    private static let ssgiGain = Float(argInt("--ssgi-gain") ?? 120) / 100
+    /// conversion + rtBounce-matched chroma/emissive boost, 150 matches the traced GI bounce level.
+    private static let ssgiGain = Float(argInt("--ssgi-gain") ?? 150) / 100
 
     private func encodeAO(_ command: MTLCommandBuffer, scene: MTLTexture, depth: MTLTexture, uniforms: MTLBuffer) {
         let pass = MTLRenderPassDescriptor()

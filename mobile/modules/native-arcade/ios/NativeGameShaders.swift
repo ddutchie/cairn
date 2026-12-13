@@ -2064,6 +2064,14 @@ extension NativeGameView {
     // read by next frame's world shader: rgb = indirect light (plus half the sky light when there
     // is a sky, as the traced GI), a = ambient visibility.
     // params: xy = GI grid size, z = bounce gain, w = frame (blue-noise rotation).
+    // Convert linear scene/bloom radiance to sRGB bounce matching rtBounce's 1.6× chroma and HDR emissive punch.
+    float3 ssgiColor(float3 lin, float cap) {
+        float3 c = sqrt(max(lin, 0.0));
+        c += max(c - 0.85, 0.0) * 2.2;
+        float l = dot(c, float3(0.299, 0.587, 0.114));
+        return min(max(l + (c - l) * 1.6, 0.0), float3(cap));
+    }
+
     // World-space 3D radiance volume (64×64×24) for the non-RT path: ports WebGL's radiance-vol.ts
     // as a single Metal compute dispatch, giving SSGI true off-screen wrap-around fire/torch bounce.
     constant float3 RAD_VOXEL_STEP = float3(5.0, 5.0, 4.0);
@@ -2113,7 +2121,7 @@ extension NativeGameView {
                         if (abs(dz) < 6.5) {
                             hitSurface = true;
                             float3 sCol = scene.sample(linear2d, uv, level(1.5)).rgb;
-                            injRad = all(isfinite(sCol)) ? min(sqrt(max(sCol, 0.0)), float3(1.2)) : float3(0.0);
+                            injRad = all(isfinite(sCol)) ? ssgiColor(sCol, 4.0) : float3(0.0);
                             injOcc = 1.0;
                         } else if (dz < -7.5) {
                             inAir = true;
@@ -2142,14 +2150,16 @@ extension NativeGameView {
                 vis = fogPointVisibility(dv, d, pos.w, pointDepth);
             }
             float core = 1.0 - smoothstep(2.0, 11.0, d);
-            lightCore += rgb.xyz * (atten * vis * (0.12 + 0.65 * core));
+            float lc = dot(rgb.xyz, float3(0.299, 0.587, 0.114));
+            float3 lCol = max(lc + (rgb.xyz - lc) * 1.6, 0.0);
+            lightCore += lCol * (atten * vis * (0.14 + 0.85 * core));
             lightOcc = max(lightOcc, core * 0.75);
         }
-        lightCore = min(lightCore, float3(1.2));
+        lightCore = min(lightCore, float3(3.5));
 
         float4 outV = prev;
         if (hitSurface) {
-            float4 target = float4(min(injRad + lightCore * 0.15, float3(1.3)), max(injOcc, lightOcc));
+            float4 target = float4(min(injRad + lightCore * 0.20, float3(4.0)), max(injOcc, lightOcc));
             outV = mix(prev, target, hasPrev > 0.5 ? 0.35 : 1.0);
         } else if (lightOcc > 0.05) {
             float4 target = float4(lightCore, lightOcc);
@@ -2161,7 +2171,7 @@ extension NativeGameView {
             outV.a = max(outV.a, min(0.35, length(lightCore) * 0.20));
         }
         if (!all(isfinite(outV))) outV = float4(0.0);
-        nextVol.write(half4(half3(clamp(outV.rgb, 0.0, 1.5)), half(clamp(outV.a, 0.0, 1.0))), gid);
+        nextVol.write(half4(half3(clamp(outV.rgb, 0.0, 4.0)), half(clamp(outV.a, 0.0, 1.0))), gid);
     }
 
     float4 sampleRadVol(texture3d<half> radVol, float3 wp, float3 origin) {
@@ -2252,7 +2262,7 @@ extension NativeGameView {
                     // Glow of emitters drawn without depth (flames, glowing pickups are billboards the
                     // horizon march can't see): their bloom around the point spills onto it.
                     float ug0 = ws / R_gi, fall0 = (1.0 - ug0 * ug0) * (1.0 - ug0 * ug0);
-                    float3 glow = min(sqrt(max(bloom.sample(linear, suv).rgb, 0.0)), 1.5);
+                    float3 glow = ssgiColor(bloom.sample(linear, suv).rgb, 4.0);
                     if (all(isfinite(glow))) glowAcc += glow * fall0;
                     glowW += 1.0;
                     float sRaw = depth.sample(nearest, suv);
@@ -2273,7 +2283,7 @@ extension NativeGameView {
                             float ug = dist / R_gi;
                             float fallGi = (1.0 - ug * ug) * (1.0 - ug * ug);
                             float dVis = saturate(rawCos - cMaxGi[side]);
-                            float3 rad = min(sqrt(max(scene.sample(linear, suv, level(tapLod)).rgb, 0.0)), 2.5);
+                            float3 rad = ssgiColor(scene.sample(linear, suv, level(tapLod)).rgb, 5.0);
                             if (all(isfinite(rad))) giSlice += rad * (nDotL * fallGi * dVis);
                         }
                         cMaxGi[side] = rawCos;
@@ -2314,7 +2324,7 @@ extension NativeGameView {
                 float4 s2 = sampleRadVol(radVol, P + N * 3.0 + dir * 34.0, radOrigin.xyz);
                 worldBounce += s1.rgb * (0.35 + 0.65 * s1.a) * 0.65 + s2.rgb * (0.35 + 0.65 * s2.a) * 0.45;
             }
-            bounce += min(worldBounce * 0.42, float3(1.1));
+            bounce += min(worldBounce * 0.42, float3(2.8));
         }
         float bl = length(bentAcc);
         float3 bent = bl > 1e-4 ? bentAcc / bl : N;
