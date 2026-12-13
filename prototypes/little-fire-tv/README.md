@@ -63,6 +63,7 @@ xcrun -sdk appletvos swiftc -swift-version 6 -target arm64-apple-tvos17.0 \
   prototypes/little-fire-tv/SaveStore.swift \
   prototypes/little-fire-tv/SoundEngine.swift \
   mobile/modules/native-arcade/ios/NativeGameView.swift \
+  mobile/modules/native-arcade/ios/NativeGameShaders.swift \
   mobile/modules/native-arcade/ios/NativeRayScene.swift \
   mobile/modules/native-arcade/ios/NativeGameScript.swift \
   mobile/modules/native-arcade/ios/NativeGPUTimers.swift
