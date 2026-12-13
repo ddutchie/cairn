@@ -209,3 +209,43 @@ Metal experiment discarded. Skipping zero-weight GI bounces and checking
 flame proximity only for emissive hits moved native 1080p night GI from
 0.83 to 0.81 ms, GPU p95 6.90 to 6.88 ms and fps 111.0 to 109.7.
 Too small to distinguish from noise. Renderer restored.
+
+### Preparing the cave on approach
+
+The clock advances one batch per daytime simulation tick within 480 units
+of the selected entrance. Walking past 640 releases it. The layout belongs
+to one CaveMode, is keyed by seed and quadrant, and is consumed once.
+Arriving early drains the same generator. Direct entry and saved games
+without a matching job use the synchronous wrapper. No worker, serialization,
+save change or parallel execution. This spreads work across the approach.
+It does not remove it. A single frame can run more than one simulation tick.
+
+Mac high, native 1080p, same cave route as above, JSC_useJIT=false requested.
+These are the first cave report's slowest JS frame and largest presentation
+gap, not measurements of the same pipeline stage.
+
+| Change | JS ms | Sim ms | Max gap ms |
+|---|---:|---:|---:|
+| Before | 84.42 | 69.07 | 83.33 |
+| Incremental layout | 31.63 | 14.20 | 58.33 |
+| Direct single-bucket scenery iteration | 25.09 | 8.48 | 66.67 |
+| Split graph retries and crypt work, simplify shaft ring checks | 27.46 | 8.86 | 50.00 |
+
+The last change targets the walk. On 32 jitless seeds the slowest generator
+step fell from 5.94 to 2.70 ms, p95 from 1.12 to 1.06 ms. 107–168 steps per
+layout. The serialized layout digest still matched. Worst reported JS frame
+on the walk after startup 20.28 → 15.92 ms, though one presentation gap was
+33.33 ms. The first cold JS call still took ~458 ms. In 27 cave reports the
+median FPS was 113.1. Early cavern only, no full clear or exit timing.
+
+Three runs per side of resident jitless cave stress, 233×339 × 240 frames,
+medians of draw avg/p95 in ms. This loop starts after entering.
+- Preparation 1.70/4.26 → 1.73/4.33.
+- Scenery 1.77/4.55 → 1.74/4.26.
+- Batch sizing 1.73/4.29 → 1.74/4.52.
+No consistent steady-state gain. Entry still exceeds 16.7 ms. Terrain
+baking and actors were 6.42 and 5.10 ms of that frame respectively.
+
+Final standard night8 phase 108.9 fps, CPU/GPU p95 8.63/6.45 ms and
+presentation p95 16.67 ms. All four fingerprints matched after each batch.
+Shared typecheck and 87 cave/progression tests passed. Mac only.
