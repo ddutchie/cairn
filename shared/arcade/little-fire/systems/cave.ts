@@ -11,7 +11,7 @@ import { buildCave, caveSteps, finishCave, CAVE_TILE, caveBodyAt, caveCellKey, t
 import { caveAttackHits, type CaveBossAttack, caveBossFollowUp, caveBossFor, caveGroundBlow, planCaveBossAttack } from "../cave-boss";
 import { type CaveFoePlan, PERCH_BANDS, planCaveEncounter, planSideEncounter } from "../cave-encounters";
 import { prepareCaveEntryChunks } from "../cave-chunks";
-import { CaveFlow, onCliffLip } from "../cave-nav";
+import { CaveFlow, DECK_NODE, onCliffLip, prepareFlowGrid } from "../cave-nav";
 import { CAVE_STEP } from "../cave-relief";
 import { CAVE_DRIP_LAND_TICK, caveDripCycle, nearbyCaveScenery } from "../cave-scenery";
 import { type CaveTrap, stepCaveTraps, TRAP_DAMAGE, type TrapWalker } from "../cave-traps";
@@ -60,6 +60,32 @@ interface PendingWaves {
 }
 /** Ticks a reinforcement wave's marks flare before it pours in. */
 const WAVE_WARNING = 75;
+const HERO_REACH_DX = [CAVE_TILE, -CAVE_TILE, 0, 0] as const;
+const HERO_REACH_DY = [0, 0, CAVE_TILE, -CAVE_TILE] as const;
+
+type CaveFloorCell = ReturnType<typeof buildCave>["world"]["floor"] extends Map<number, infer V> ? V : never;
+type RegionFloorBuckets = { key: number; cell: CaveFloorCell }[][];
+const regionFloorCache = new WeakMap<object, RegionFloorBuckets>();
+
+/** Bucket floor tiles by region in exact `floor` iteration order so spawn/cache queries avoid full-map scans. */
+function getRegionFloorBuckets(cave: Pick<ReturnType<typeof buildCave>, "world" | "regions">): RegionFloorBuckets {
+  let buckets = regionFloorCache.get(cave.world.floor);
+  if (!buckets) {
+    const regions = cave.regions;
+    buckets = Array.from({ length: regions.length }, () => []);
+    for (const [key, cell] of cave.world.floor) {
+      const cx = cell.x + CAVE_TILE / 2, cy = cell.y + CAVE_TILE / 2;
+      for (let i = 0; i < regions.length; i++) {
+        const r = regions[i];
+        if (Math.abs(cx - r.x) < r.width - 14 && Math.abs(cy - r.origin) < r.depth - 18) {
+          buckets[i].push({ key, cell });
+        }
+      }
+    }
+    regionFloorCache.set(cave.world.floor, buckets);
+  }
+  return buckets;
+}
 
 export type CaveCtx = Pick<SimCtx,
   | "H" | "W" | "addScore" | "animT" | "banner" | "burst" | "calm" | "canWalkTo" | "cancel" | "prepareCave" | "caveEntrance" | "caveEntrances"
@@ -80,6 +106,7 @@ export class CaveMode {
     quadrant: number;
     steps: ReturnType<typeof caveSteps>;
     ready?: ReturnType<typeof buildCave>;
+    flowReady?: boolean;
     chunks?: ReturnType<typeof prepareCaveEntryChunks>;
   } | null = null;
 
@@ -116,6 +143,10 @@ export class CaveMode {
         job.ready = result.value;
         job.chunks = prepareCaveEntryChunks(job.ready, this.ctx.seed, this.entryY(job.ready));
       }
+    } else if (!job.flowReady) {
+      prepareFlowGrid(job.ready.world.floor, job.ready.world.decks);
+      getRegionFloorBuckets(job.ready);
+      job.flowReady = true;
     } else if (job.chunks?.next().done) {
       job.chunks = undefined;
     }
@@ -751,15 +782,17 @@ export class CaveMode {
   private placeGearCache(zone: CaveSideZone): CaveSideZone {
     const cave = this.cave!;
     const region = cave.regions[zone.regionIndex];
+    const bucket = getRegionFloorBuckets(cave)[zone.regionIndex] ?? [];
     let tile: { x: number; y: number; z: number } | undefined;
-    let best = Infinity;
-    for (const cell of cave.world.floor.values()) {
+    let best2 = Infinity;
+    for (let i = 0; i < bucket.length; i++) {
+      const { key, cell } = bucket[i];
+      if (!onRegionStory(region, cell.z)) continue;
       const x = cell.x + CAVE_TILE / 2, y = cell.y + CAVE_TILE / 2;
-      if (Math.abs(x - region.x) >= region.width - 14 || Math.abs(y - region.origin) >= region.depth - 18
-        || !onRegionStory(region, cell.z)) continue;
-      const distance = Math.hypot(x - zone.x, y - zone.y);
-      if (distance >= best || cave.blocked.has(caveTileKey(x, y))) continue;
-      best = distance;
+      const dx = x - zone.x, dy = y - zone.y;
+      const distance2 = dx * dx + dy * dy;
+      if (distance2 >= best2 || cave.blocked.has(key)) continue;
+      best2 = distance2;
       tile = { x, y, z: cell.z };
     }
     return tile ? { ...zone, ...tile } : zone;
@@ -912,24 +945,32 @@ export class CaveMode {
     const cave = this.cave!;
     const region = cave.regions[cave.index];
     const { origin } = region;
+    const maxDx = region.width - 18, maxDy = region.depth - 18;
+    const clear2 = clearance * clearance;
+    const hx = this.ctx.hero.x, hy = this.ctx.hero.y;
+    const bucket = getRegionFloorBuckets(cave)[cave.index] ?? [];
     // Candidate tiles inside the chamber on its active story (checks decks first for stacked upper chambers!).
-    const candidates: { x: number; y: number; z: number; base: number }[] = [];
-    for (const [key, floorCell] of cave.world.floor) {
+    const candidates: { key: number; deck: boolean; x: number; y: number; z: number; base: number }[] = [];
+    for (let i = 0; i < bucket.length; i++) {
+      const { key, cell: floorCell } = bucket[i];
+      const cx = floorCell.x + 6, cy = floorCell.y + 6;
+      if (Math.abs(cx - region.x) >= maxDx || Math.abs(cy - origin) >= maxDy) continue;
       const deckCell = cave.world.decks.get(key);
-      const cell = deckCell && Math.abs(deckCell.z - region.level) <= CAVE_STEP * 2 ? deckCell : floorCell;
+      const deck = !!deckCell && Math.abs(deckCell.z - region.level) <= CAVE_STEP * 2;
+      const cell = deck ? deckCell : floorCell;
       if (Math.abs(cell.z - region.level) > CAVE_STEP * 3) continue;
-      if (Math.abs(cell.x + 6 - region.x) < region.width - 18 && Math.abs(cell.y + 6 - origin) < region.depth - 18 &&
-        Math.hypot(cell.x + 6 - this.ctx.hero.x, cell.y + 6 - this.ctx.hero.y) > clearance &&
-        !cave.blocked.has(key) &&
-        this.ctx.canWalkTo(cell.x + 6, cell.y + 6, false, cell.z)) candidates.push(cell);
+      const dx = cx - hx, dy = cy - hy;
+      if (dx * dx + dy * dy > clear2 && !cave.blocked.has(key) && this.ctx.canWalkTo(cx, cy, false, cell.z)) {
+        candidates.push({ key, deck, x: cell.x, y: cell.y, z: cell.z, base: cell.base });
+      }
     }
     const reach = this.heroReach(region);
-    const reachable = candidates.filter(cell => reach.has(`${caveTileKey(cell.x, cell.y)}:${cell.z}`));
+    const reachable = candidates.filter(cell => reach.has(cell.deck ? cell.key + DECK_NODE : cell.key));
     // Should the walk find none (the hero outside the room's walls), keep every candidate rather than none.
     if (reachable.length) candidates.splice(0, candidates.length, ...reachable);
     return (low, high, nest = false) => {
       const pool = candidates.filter(cell => cell.z - cell.base >= low && cell.z - cell.base <= high &&
-        (!nest || !cave.trapAvoid.has(caveTileKey(cell.x, cell.y))));
+        (!nest || !cave.trapAvoid.has(cell.key)));
       if (!pool.length) return null;
       const cell = pool[Math.floor(this.ctx.rand() * pool.length)];
       for (let i = candidates.length - 1; i >= 0; i--) {
@@ -940,33 +981,43 @@ export class CaveMode {
   }
 
   /**
-   * The tiles (`key:z`) the hero can walk to within reach of a chamber: steps of up to `CAVE_STEP`,
-   * floor or deck, never through rock, blocked tiles or a shut gate.
+   * The tiles (`key` for floor, `key + DECK_NODE` for deck) the hero can walk to within reach of a chamber:
+   * steps of up to `CAVE_STEP`, floor or deck, never through rock, blocked tiles or a shut gate.
    */
-  private heroReach(region: { x: number; origin: number; width: number; depth: number }): Set<string> {
+  private heroReach(region: { x: number; origin: number; width: number; depth: number }): Set<number> {
     const { floor, decks } = this.cave!.world;
     const blocked = this.cave!.blocked;
     const hero = this.ctx.hero;
     const startKey = caveTileKey(hero.x, hero.y);
-    const deck = decks.get(startKey);
-    const start = deck && Math.abs(deck.z - hero.z) <= CAVE_STEP ? deck : floor.get(startKey);
-    const reach = new Set<string>();
+    const startDeck = decks.get(startKey);
+    const isStartDeck = !!startDeck && Math.abs(startDeck.z - hero.z) <= CAVE_STEP;
+    const start = isStartDeck ? startDeck : floor.get(startKey);
+    const reach = new Set<number>();
     if (!start) return reach;
+    const maxDx = region.width + 60, maxDy = region.depth + 60;
     const queue = [start];
-    reach.add(`${startKey}:${start.z}`);
+    reach.add(isStartDeck ? startKey + DECK_NODE : startKey);
     for (let i = 0; i < queue.length; i++) {
       const cur = queue[i];
-      for (const [dx, dy] of [[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]]) {
-        const x = cur.x + dx, y = cur.y + dy;
-        if (Math.abs(x + 6 - region.x) > region.width + 60 || Math.abs(y + 6 - region.origin) > region.depth + 60) continue;
+      for (let d = 0; d < 4; d++) {
+        const x = cur.x + HERO_REACH_DX[d], y = cur.y + HERO_REACH_DY[d];
+        if (Math.abs(x + 6 - region.x) > maxDx || Math.abs(y + 6 - region.origin) > maxDy) continue;
         const key = caveTileKey(x, y);
         if (blocked.has(key)) continue;
-        for (const cell of [decks.get(key), floor.get(key)]) {
-          if (!cell || Math.abs(cell.z - cur.z) > CAVE_STEP) continue;
-          const id = `${key}:${cell.z}`;
-          if (reach.has(id) || !this.ctx.canWalkTo(cell.x + 6, cell.y + 6, false, cell.z)) continue;
-          reach.add(id);
-          queue.push(cell);
+        const deckCell = decks.get(key);
+        if (deckCell && Math.abs(deckCell.z - cur.z) <= CAVE_STEP) {
+          const id = key + DECK_NODE;
+          if (!reach.has(id) && this.ctx.canWalkTo(deckCell.x + 6, deckCell.y + 6, false, deckCell.z)) {
+            reach.add(id);
+            queue.push(deckCell);
+          }
+        }
+        const floorCell = floor.get(key);
+        if (floorCell && Math.abs(floorCell.z - cur.z) <= CAVE_STEP) {
+          if (!reach.has(key) && this.ctx.canWalkTo(floorCell.x + 6, floorCell.y + 6, false, floorCell.z)) {
+            reach.add(key);
+            queue.push(floorCell);
+          }
         }
       }
     }

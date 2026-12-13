@@ -703,10 +703,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
    * The poor-man's GI probe — static terrain already bakes AO, so dynamics
    * only need visibility + the baked AO sample below.
    */
+  private readonly groundHeightFn = (x: number, y: number) => this.sim.groundHeight(x, y);
+
   private sunExposure(wx: number, wy: number, wz: number): number {
     const L = this.fb.lights;
     if (!L) return 1;
-    return sunVisibility(this.sim.groundHeight.bind(this.sim), L.sunDirX, L.sunDirY, L.sunDirZ, wx, wy, wz);
+    return sunVisibility(this.groundHeightFn, L.sunDirX, L.sunDirY, L.sunDirZ, wx, wy, wz);
   }
 
   /** Baked ambient occlusion under a world point (canopy shade, creases). */
@@ -1127,6 +1129,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       if (s.showSheet && s.state === "play") drawCharacterSheet(this.passFrame);
       if (s.saveToastTimer > 0 && s.state === "play") drawAutosaveBadge(this.passFrame);
       return this.snapshot();
+    }
+    // Pre-build cavern foe rigs one per frame while walking up to a discovered cave mouth.
+    const entrance = s.caveEntrance;
+    if (entrance && s.phase === "day" && s.state === "play") {
+      const dx = entrance.x - s.hero.x, dy = entrance.y - s.hero.y;
+      if (dx * dx + dy * dy <= 480 * 480) this.characterRigs.warmNextCaveFoeRig();
     }
     const day = s.daylight;
 

@@ -76,12 +76,18 @@ export class Terrain {
    * `clearing` at center, plus the 4 seeded Wanderer biome quadrants (`cavern`, `crags`, `ruins`, `hollow`).
    */
   zoneAt(x: number, y: number): TerrainZone {
-    if (Math.hypot(x, y) < 62) return "clearing";
+    if (x * x + y * y < 62 * 62) return "clearing";
     const z = this.zoneCenters;
-    if (Math.hypot(x - z.cavern.x, y - z.cavern.y) < 125 * WS) return "cavern";
-    if (Math.hypot(x - z.crags.x, y - z.crags.y) < 125 * WS) return "crags";
-    if (Math.hypot(x - z.ruins.x, y - z.ruins.y) < 115 * WS) return "ruins";
-    if (Math.hypot(x - z.hollow.x, y - z.hollow.y) < 115 * WS) return "hollow";
+    const r125 = 125 * WS, r125_2 = r125 * r125;
+    let dx = x - z.cavern.x, dy = y - z.cavern.y;
+    if (dx * dx + dy * dy < r125_2) return "cavern";
+    dx = x - z.crags.x; dy = y - z.crags.y;
+    if (dx * dx + dy * dy < r125_2) return "crags";
+    const r115 = 115 * WS, r115_2 = r115 * r115;
+    dx = x - z.ruins.x; dy = y - z.ruins.y;
+    if (dx * dx + dy * dy < r115_2) return "ruins";
+    dx = x - z.hollow.x; dy = y - z.hollow.y;
+    if (dx * dx + dy * dy < r115_2) return "hollow";
     return "woods";
   }
 

@@ -38,14 +38,32 @@ export const GIANT_RIG_SCALE = 1.4;
 
 export const FOE_RIG_SCALE: Record<FoeKind, number> = foeTable((_t, look) => look.rigScale);
 
+const CAVE_WARM_KINDS = Object.keys(FOES) as FoeKind[];
+
 /** Rig geometry and caches shared by the game renderer and previews. */
 export class CharacterRigs {
   private readonly heroRigs = new Map<string, RigKit>();
   private readonly heroBodies = new Map<string, RigKit>();
   private readonly heroWeapons = new Map<string, Mesh3D>();
-  private readonly foeRigs = new Map<string, FoeRig>();
+  private readonly surfaceFoeRigs = new Map<FoeKind, FoeRig>();
+  private readonly caveFoeRigs = new Map<FoeKind, FoeRig>();
+  private readonly giantFoeRigs = new Map<FoeKind, FoeRig>();
+  private readonly giantCaveFoeRigs = new Map<FoeKind, FoeRig>();
+  private nextCaveWarm = 0;
   private penguinRigKit: RigKit | null = null;
   private readonly npcRigs = new Map<string, RigKit>();
+
+  /** Pre-build one uncached cavern foe rig per call to spread entry cost across the approach walk. */
+  warmNextCaveFoeRig(): boolean {
+    while (this.nextCaveWarm < CAVE_WARM_KINDS.length) {
+      const kind = CAVE_WARM_KINDS[this.nextCaveWarm++];
+      if (!this.caveFoeRigs.has(kind)) {
+        this.foeRig(kind, true);
+        return true;
+      }
+    }
+    return false;
+  }
 
   /** The hero: body per class and armour, its weapon a separate mesh held at the right hand. */
   heroRig(cls: HeroClass, armor: ArmorId, weapon: WeaponId): RigKit {
@@ -99,15 +117,15 @@ export class CharacterRigs {
 
   /** A foe's part rig; `cave` gives the pale, crystal-lit cavern breed, `giant` Act II's giant Titan. */
   foeRig(kind: FoeKind, cave = false, giant = false): FoeRig {
-    const key = `${kind}${cave ? ":cave" : ""}${giant ? ":giant" : ""}`;
-    let r = this.foeRigs.get(key);
+    const cache = giant ? (cave ? this.giantCaveFoeRigs : this.giantFoeRigs) : (cave ? this.caveFoeRigs : this.surfaceFoeRigs);
+    let r = cache.get(kind);
     if (!r) {
       const sc = FOE_RIG_SCALE[kind] * (giant ? GIANT_RIG_SCALE : 1);
       const model = foeModel(kind, cave), glow = foeGlow(kind, cave);
       const spec = FOES[kind].rig;
       const kit = buildRig(model, spec.parts, spec.classify, sc, true, glow);
       r = { kit, slots: kit.slot, quad: spec.gait === "quad", winged: spec.gait === "winged" };
-      this.foeRigs.set(key, r);
+      cache.set(kind, r);
     }
     return r;
   }

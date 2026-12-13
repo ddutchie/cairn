@@ -192,19 +192,24 @@ export function drawSlamRings(f: FxFrame, cam: Cam3D): void {
   const ringHeight = s.cave ? (x: number, y: number) => s.surfaceZ(x, y) : f.heightFn;
   const drawGroundRing = (wx: number, wy: number, rIn: number, rOut: number, rCol: number, gCol: number, bCol: number, segs = 18) => {
     if (rOut <= rIn) return;
-    for (let i = 0; i < segs; i++) {
-      const a0 = (i / segs) * Math.PI * 2;
-      const a1 = ((i + 1) / segs) * Math.PI * 2;
-      const x0i = wx + Math.cos(a0) * rIn, y0i = wy + Math.sin(a0) * rIn;
-      const x1i = wx + Math.cos(a1) * rIn, y1i = wy + Math.sin(a1) * rIn;
-      const x0o = wx + Math.cos(a0) * rOut, y0o = wy + Math.sin(a0) * rOut;
-      const x1o = wx + Math.cos(a1) * rOut, y1o = wy + Math.sin(a1) * rOut;
-      const z0i = ringHeight(x0i, y0i) + 0.85;
+    let c0 = 1, s0 = 0;
+    let x0i = wx + rIn, y0i = wy;
+    let x0o = wx + rOut, y0o = wy;
+    let z0i = ringHeight(x0i, y0i) + 0.85;
+    let z0o = ringHeight(x0o, y0o) + 0.85;
+    const step = (Math.PI * 2) / segs;
+    for (let i = 1; i <= segs; i++) {
+      const a1 = i * step;
+      c0 = Math.cos(a1);
+      s0 = Math.sin(a1);
+      const x1i = wx + c0 * rIn, y1i = wy + s0 * rIn;
+      const x1o = wx + c0 * rOut, y1o = wy + s0 * rOut;
       const z1i = ringHeight(x1i, y1i) + 0.85;
-      const z0o = ringHeight(x0o, y0o) + 0.85;
       const z1o = ringHeight(x1o, y1o) + 0.85;
       fb.drawTri(cam, x0i, y0i, z0i, x0o, y0o, z0o, x1o, y1o, z1o, rCol, gCol, bCol, false, null);
       fb.drawTri(cam, x0i, y0i, z0i, x1o, y1o, z1o, x1i, y1i, z1i, rCol, gCol, bCol, false, null);
+      x0i = x1i; y0i = y1i; z0i = z1i;
+      x0o = x1o; y0o = y1o; z0o = z1o;
     }
   };
 

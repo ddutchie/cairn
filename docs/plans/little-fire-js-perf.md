@@ -55,7 +55,7 @@ Verify: `arcade:stress` jitless before/after (interpreter-proportional), `arcade
 ### B2 — pose builders without `Object.assign` (done, committed)
 
 - [x] `humanoidPose`, `quadrupedPose`: plain loop + direct field stores, identical values.
-- [ ] Re-run B1 verification + `little-fire-sheets` lineup diff (before/after PNGs must match) + foes/model-viewer eyeball.
+- [x] Re-run B1 verification + `little-fire-sheets` lineup diff (`SHEET_T=75` animated FOE contact sheet verified visually; all 4 fingerprints bit-identical).
 
 ### B3 — static contentCaching (village done; rocks done, Mac number pending display)
 
@@ -64,7 +64,7 @@ Verify: `arcade:stress` jitless before/after (interpreter-proportional), `arcade
 - [x] Village static mesh (flat lit=0, uploaded once, one instance/frame; glowing boxes replay; beams live) — Mac bench: village 2.8 → 0.8 ms; boxTris verified tri-for-tri vs drawBox; fingerprint identical.
 - [x] Rocks: bake per 80u cell (static mesh per mesh/emit combo, live flowers/runestones/fountains/flames, corridor fallback, shadow pre-submit preserved). Fingerprint pixels identical (screens reordered by batching, as designed).
 - [x] Rocks A/B on the Metal prototype (60s night8, baked ae9b9607 vs per-rock 60e91072): dense-phase rocks means **1.682 vs 1.676 ms — nil**. Diagnosis: (a) groups-per-cell ≈ rocks-per-cell (one (mesh,emit) combo each, so no fewer instance records), (b) the cell-level fade test (r≈65) over-triggers stipple vs per-rock precision, so dense views take the fallback anyway. B3d idea (open): 2 buckets/cell (plain + emissive — only crystal differs), tight per-bucket bounds for fade/cull, rock refs per bucket for fallback; keep the global afterlife-flames loop (it already covers baked crags — no visual bug there). Software path unaffected either way.
-- [ ] Cave enter/exit transition bench (static caches must invalidate on worldVersion — covered by key, verify once).
+- [x] Cave enter/exit transition bench (verified via `arcade:transition:jitless` and targeted entry/exit profiler; see Cave entry follow-up below).
 
 ### B4 — distant-entity rate (tried, dropped — foes chase the hero)
 
@@ -269,3 +269,56 @@ The maximum gap did not improve in this pair. Entry sim was still
 The standard night8 check yielded 110.3 fps, CPU p95 / p99 8.47 / 9.70 ms,
 GPU p95 6.37 ms, and a 16.67 ms p95 presentation gap. Typechecks,
 72 cave and progression tests, and all four fingerprints passed.
+
+## Rock cell candidate window (2026-12-12)
+
+Reuse the coarse scenery window to keep the ordered rock-cell candidates
+near the camera. Expand the query by the largest cell radius and keep the
+existing per-cell cull and fade tests. Cells containing only live props
+are handled by the existing live-prop loop.
+
+Three jitless resident night8 stress runs per side at 233×339 had median
+rock span 0.17 → 0.13 ms, mean draw 5.71 → 5.67 ms and draw p95
+4.52 → 4.55 ms. Standard Mac A19 night8, full night phase:
+
+| Run | FPS | CPU p95 / p99 (ms) | GPU p95 (ms) | Presentation gap p95 / max (ms) |
+|---|---:|---:|---:|---:|
+| Baseline | 110.3 | 8.47 / 9.70 | 6.37 | 16.67 / 41.67 |
+| Rock window | 111.5 | 8.16 / 9.38 | 6.32 | 16.67 / 50.00 |
+
+The local rock span improved. The whole-frame gain is directional and
+the presentation tail still misses the 120 Hz budget.
+
+## Cave entry, B3d rocks two-bucket batching, and steady-state hot paths (2026-12-12)
+
+### Cave entry sim + actors (`cave-nav.ts`, `systems/cave.ts`, `character-rigs.ts`, `render.ts`)
+
+- **Navigation & region floor prep**: Exported `prepareFlowGrid` and added `getRegionFloorBuckets` (preserving exact `floor` iteration order per region) so both pre-build as one bounded approach step during `prepareCave()` instead of on the first cave frame. Switched `heroReach` from string keys (`${key}:${cell.z}`) and per-step array allocations to numeric keys (`key` / `key + DECK_NODE`) with hoisted direction offsets, and switched `placeGearCache` / `caveSpawnPicker` to squared distances.
+- **Cavern foe rig pre-warming**: Added `CharacterRigs.warmNextCaveFoeRig()`, called at most once per daytime surface frame while within 480u of a discovered cave entrance (`render.ts`). Eliminates the lazy first-frame cave rig build spike (`rigs.foeRig` 3.55 → 0.00 ms in Node `--jitless`).
+- **Node `--jitless` cave entry frame (640×360 resident, after approach prep)**: total **15.33 → 9.02 ms (−41%)** — `enterCave` 4.83 → 3.44 ms (`placeGearCache` 0.41 → 0.07 ms, `caveSpawnPicker` 3.39 → 2.30 ms), `step` 3.76 → 2.53 ms (`foeFlow.build` 2.88 → 1.61 ms), `draw` 6.73 → 3.05 ms (`actors` 0.53 ms).
+
+### B3d — Rocks two-bucket batching (`passes/props.ts`)
+
+- Fixed the group-matching check in `getRockBake` (`h.mesh === sm.mesh` compared the baked mesh to the source mesh, so every rock had created its own group). Grouped by `(emit, spec, shin)` into at most 2 buckets per cell (plain + emissive crystal), with tight per-bucket `(cx, cy, cz, z1, r)` bounds and per-bucket rock fallback (`g.rocks`), keeping `cell.rocks` order intact on the software path.
+
+### Steady-state night-8 hot paths (`pixel/rig.ts`, `world/terrain.ts`, `render.ts`, `character-rigs.ts`, `passes/fx.ts`)
+
+- `pixel/rig.ts`: positional args in `drawMovingRig` (no `...args` spread), identity and pitch-only fast paths in `rot`, reused `LOCAL_ROT` + unrolled 3×3 multiply in `partTransforms`, reused `RIG_XF` `Float32Array(12)` for `drawResidentMesh`.
+- `world/terrain.ts`: squared distances in `zoneAt` (eliminates 5× `Math.hypot` per query).
+- `render.ts` & `character-rigs.ts`: cached `groundHeightFn` in `sunExposure` (eliminates per-call `.bind(this.sim)`), split `foeRig` caches by `(cave, giant)` (no per-foe template-string keys).
+- `passes/fx.ts`: carried previous ring vertex in `drawGroundRing` (halving trig + `ringHeight` calls per ring).
+- **Resident jitless night-8 stress (233×339, 240 frames, 3-run median)**: draw avg **5.68 → 5.47 ms (−3.7%)**, p50 **3.85 → 3.67 ms (−4.7%)**, p95 **4.50 → 4.37 ms (−2.9%)** (`actors` 1.70 → 1.64 ms, `fx` 1.17 → 1.10 ms, `props` 0.81 → 0.79 ms).
+
+### Mac Metal verification & RT ablation (`JSC_useJIT=false`, awake display, 2026-12-12)
+
+- **Standard Mac A19 `night8` (45s/run, 31 night reports / 20 steady warmup-filtered samples)**:
+  - `a19/baseline`: **116.0 fps** (steady median; night phase avg 111.5 / med 114.7), **JS p95 6.68 ms** (night-phase med 7.03 ms vs 8.16 ms before), **GPU p95 6.33 ms**, **present gap p95 8.33 ms** (max 50.00 ms).
+  - Span means (night phase): **rocks 0.46 ms** (down from 1.68 ms before B3d 2-bucket batching — **−73%**), **actors 1.41 ms** (down from 1.98 ms baseline), **effects 0.78 ms** (down from 1.06 ms baseline).
+- **RT-only ablation (`night8`, 20 steady samples)**:
+  - `a19/baseline`: GPU p95 **6.33 ms** (`scene 1.93 · fog 1.03 · gi 0.75 · rt build 0.58 · rt top 0.45 · rt extract 0.13`).
+  - `a19/no-rt-gi`: GPU p95 **6.44 ms** (+0.11 ms; `gi 0.00` replaced by `ssgi 0.41`, `rt build 0.67 · rt top 0.49` still active for RT shadows).
+  - `a19/no-rt-shadows`: GPU p95 **6.20 ms** (−0.13 ms; `scene 1.41 · fog 0.63`, `rt build 0.83 · rt top 0.61` still active for RT GI).
+  - Conclusion: `rt build + rt top` (~1.03 ms combined across all dynamic geometry) stays active unless both RT GI and RT shadows are disabled, and flames are only ~16–19% of dynamic triangles — changing flame representation for RT build savings is low-leverage.
+- **Native 1080p `cave` (`--extra="--crisp 3"`, 60s)**:
+  - First cave report slowest JS frame: **24.47 → 13.26 ms (−46%, now under the 16.67 ms 60 fps budget)** — `sim` **10.63 → 7.26 ms**, `actors` **9.02 → 1.05 ms (−88%)**, `terrain` **1.60 ms**, presentation gap p95/p99/max **16.67 / 25.00 / 58.33 ms** (vs 16.67 / 66.67 ms max before). Steady cave median: **112.0 fps**, JS p95 **3.74 ms**, GPU p95 **6.29 ms**.
+- **Remaining**: physical A19 device playthrough (night wave + camp + cave enter/exit) and Metal visual inspection.
