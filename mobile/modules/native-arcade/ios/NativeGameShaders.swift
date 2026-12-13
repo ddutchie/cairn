@@ -1119,12 +1119,12 @@ extension NativeGameView {
                     if (wants && pointHit > 0.5) pointVisibility = mix(1.0, 0.22, smoothstep(0.02, 0.05, strength));
                 }
                 #endif
-                light += c.xyz * (c.w * reach * reach * face * pointVisibility);
+                light += c.xyz * (c.w * 1.35 * reach * reach * face * pointVisibility);
                 if (reach > 0.05) viewPoint = min(viewPoint, pointVisibility);
             }
         }
         float fog = clamp((in.z - u[9].x) / max(1.0, u[9].y - u[9].x), 0.0, 0.85);
-        float3 lit = base * (light + max(0.0, in.material.w));
+        float3 lit = base * (light + max(0.0, in.material.w) * 1.85);
         float3 view = normalize(u[0].xyz - in.world);
         float fresnel = 1.0 - saturate(dot(n, view));
         float3 color;
@@ -1654,7 +1654,7 @@ extension NativeGameView {
                         visibility = fogPointVisibility(delta, d, pos.w, point);
                     }
                 }
-                light += rgb.xyz * (energy * visibility * (0.45 + thick * 0.38) * u[48].y);
+                light += rgb.xyz * (energy * 1.5 * visibility * (0.45 + thick * 0.38) * u[48].y);
             }
             scatter += light * weight;
             transmittance -= weight;
@@ -2331,7 +2331,7 @@ extension NativeGameView {
         if (dot(bent, N) < 0.05) bent = normalize(bent + N * (0.05 - dot(bent, N)));
         // Same output as the traced GI: rgb = bounce plus half the sky light (the world shader
         // keeps the other half of its ambient, times a), a = ambient visibility.
-        float3 rgb = bounce * (0.34 * params.z);
+        float3 rgb = bounce * (0.48 * params.z);
         if (u[77].z > 0.5) {
             // Match nativeGITrace's sky light: the sky dome along the bent normal, normalized to
             // the game's ambient luminance at zenith, so non-RT GI has the same cool sky hue as RT GI.
