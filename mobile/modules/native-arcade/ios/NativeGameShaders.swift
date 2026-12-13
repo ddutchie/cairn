@@ -651,7 +651,7 @@ extension NativeGameView {
         float4 lp = nativeLightPos(i, u), c = nativeLightCol(i, u);
         float d2 = max(distance_squared(lp.xyz, q), 1.0);
         if (d2 > lp.w * lp.w) return 0.0;
-        return max(0.0, c.w) * dot(c.xyz, float3(0.299, 0.587, 0.114)) / d2;
+        return max(0.0, c.w) * dot(c.xyz, float3(0.2126, 0.7152, 0.0722)) / d2;
     }
     float3 rtBounce(RTHit h, constant float4* u, float pointGain, bool skipGlow = false) {
         float3 light = float3(1.0);
@@ -667,8 +667,8 @@ extension NativeGameView {
                 light += c.xyz * (c.w * reach * reach * face * pointGain);
             }
         }
-        float l = dot(h.color, float3(0.299, 0.587, 0.114));
-        float3 tint = max(l + (h.color - l) * 1.6, 0.0);
+        float l = dot(h.color, float3(0.2126, 0.7152, 0.0722));
+        float3 tint = max(l + (h.color - l) * 1.25, 0.0);
         // Glowing cubes (flames, embers, lit windows) are far brighter than the walls they light:
         // in GI their glow counts several times over, more in the dark.
         float emit = skipGlow ? 0.0 : max(0.0, h.emission) * (1.0 + 2.0 * pointGain);
@@ -738,9 +738,9 @@ extension NativeGameView {
         int3 local = int3(int(id) % PROBE_N, (int(id) / PROBE_N) % PROBE_N, int(id) / (PROBE_N * PROBE_N));
         int3 cell = int3(grid[0].xyz) + local;
         float3 pos = probeCellPos(cell, grid);
-        float dark = 1.0 - saturate(dot(u[5].xyz, float3(0.299, 0.587, 0.114)) * 4.0);
-        float3 lumW = float3(0.299, 0.587, 0.114);
-        float skyScale = dot(u[5].xyz, lumW) / max(dot(rtSky(float3(0.0, 0.0, 1.0), u), lumW), 0.02);
+        float3 lumW = float3(0.2126, 0.7152, 0.0722);
+        float dark = 1.0 - saturate(sqrt(max(dot(u[5].xyz, lumW), 0.0)) * 4.0);
+        float skyScale = dot(u[5].xyz, lumW) / max(dot(rtSky(float3(0.0, 0.0, 1.0), u), lumW), 1e-4);
         float spin = fract(grid[1].y * 0.618034) * 6.2831853;
         float cs = cos(spin), sn = sin(spin);
         const int RAYS = 12;
@@ -763,7 +763,7 @@ extension NativeGameView {
                 L = h.back ? float3(0.0) : rtBounce(h, u, 1.0 + 1.5 * dark);
                 if (!h.back) {
                     float l = dot(h.color, lumW);
-                    L += max(l + (h.color - l) * 1.6, 0.0) * probeIrradiance(old, grid, h.p, h.n) * 0.9;
+                    L += max(l + (h.color - l) * 1.25, 0.0) * probeIrradiance(old, grid, h.p, h.n) * 0.9;
                 }
             }
             float3 axes[6] = {float3(1, 0, 0), float3(-1, 0, 0), float3(0, 1, 0), float3(0, -1, 0), float3(0, 0, 1), float3(0, 0, -1)};
@@ -2395,7 +2395,8 @@ extension NativeGameView {
         float open = 0.0;
         float3 bounce = 0.0, sky = 0.0;
         // How dark the scene's ambient is (night, caves): 0 in daylight, 1 in the dark.
-        float dark = 1.0 - saturate(dot(u[5].xyz, float3(0.299, 0.587, 0.114)) * 4.0);
+        float3 lumW = float3(0.2126, 0.7152, 0.0722);
+        float dark = 1.0 - saturate(sqrt(max(dot(u[5].xyz, lumW), 0.0)) * 4.0);
         // Rays per pixel from last frame: 2× base where enclosed (AO < 0.5) or history is new, else base.
         float2 here = (float2(px) + 0.5) / sz;
         int baseRays = max(1, int(params.w + 0.5));
@@ -2422,15 +2423,15 @@ extension NativeGameView {
                 float nz = u[70].w, fz = u[71].w;
                 float hz = nz * fz / (fz - hd * (fz - nz));
                 if (hd < 1.0 && abs(hz - hc.z) < max(0.8, hc.z * 0.04)) {
-                    float l = dot(h.color, float3(0.299, 0.587, 0.114));
-                    hitLight += max(l + (h.color - l) * 1.6, 0.0) * hist.sample(s, huv).rgb;
+                    float l = dot(h.color, lumW);
+                    hitLight += max(l + (h.color - l) * 1.25, 0.0) * hist.sample(s, huv).rgb;
                     onScreen = true;
                 }
             }
             // Off screen (or hidden last frame): the probe grid's light there instead.
             if (!onScreen) {
-                float l = dot(h.color, float3(0.299, 0.587, 0.114));
-                hitLight += max(l + (h.color - l) * 1.6, 0.0) * probeIrradiance(probes, grid, h.p, h.n);
+                float l = dot(h.color, lumW);
+                hitLight += max(l + (h.color - l) * 1.25, 0.0) * probeIrradiance(probes, grid, h.p, h.n);
             }
             bounce += hitLight * bounceW;
         }
@@ -2481,8 +2482,7 @@ extension NativeGameView {
         float3 add = bounce * (0.5 * 0.42 * u[78].z);
         if (u[77].z > 0.5) {
             // Sky through the open rays, at the game's ambient level (the zenith matches it): half the ambient.
-            float3 lumW = float3(0.299, 0.587, 0.114);
-            float scale = dot(u[5].xyz, lumW) / max(dot(rtSky(float3(0.0, 0.0, 1.0), u), lumW), 0.02);
+            float scale = dot(u[5].xyz, lumW) / max(dot(rtSky(float3(0.0, 0.0, 1.0), u), lumW), 1e-4);
             add += sky * 0.25 * scale;
         }
         // Occlusion eases off in the dark, where it would take away most of the little ambient left.
