@@ -2229,8 +2229,8 @@ final class NativeGameView: PlatformView {
         march.setFragmentTexture(pointDepth, index: 4)
         march.setFragmentTexture(blueNoise ?? puddleTexture, index: 7)
         march.setFragmentBuffer(uniforms, offset: 0, index: 1)
-        var valid: Float = temporal && fogValid ? 1 : 0
-        march.setFragmentBytes(&valid, length: 4, index: 0)
+        var params = SIMD2<Float>(temporal && fogValid ? 1 : 0, rayScene?.top != nil ? 1 : 0)
+        march.setFragmentBytes(&params, length: MemoryLayout<SIMD2<Float>>.size, index: 0)
         if let rayScene, let top = rayScene.top, let materials = rayScene.materials {
             march.setFragmentAccelerationStructure(top, bufferIndex: 2)
             march.setFragmentBuffer(materials, offset: 0, index: 3)
@@ -4344,7 +4344,7 @@ final class NativeGameView: PlatformView {
         return clamp(0.72 + 0.54 * n + 0.34 * sin(fine.x + fine.y * 0.7) * cos(fine.y - fine.x * 0.6 + fine.z), 0.12, 1.65);
     }
     float4 nativeMarchFog(float2 uv, float depthSample, depth2d<float> sun, depth2d<float> point, constant float4* u,
-                          float stepJitter RT_PARAMS) {
+                          float stepJitter, bool fogRT RT_PARAMS) {
         float3 view = nativeViewRay(uv, u);
         float rayScale = length(view);
         float3 ray = (u[1].xyz * view.x + u[2].xyz * view.y + u[3].xyz) / rayScale;
@@ -4489,7 +4489,7 @@ final class NativeGameView: PlatformView {
                 #endif
                 if (j + 1 == int(u[27].z)) {
                     #if NATIVE_RT
-                    if (u[79].w > 0.5) {
+                    if (u[79].w > 0.5 || fogRT) {
                         float hole = max(2.0, u[8].w);
                         if (trace) tracedPoint[j] = (d > hole && rtOccluded(p, -delta / d, d - hole, rtScene)) ? 0.0 : 1.0;
                         visibility = tracedPoint[j];
@@ -4511,14 +4511,14 @@ final class NativeGameView: PlatformView {
     fragment half4 nativeVolume(PresentOut in [[stage_in]], depth2d<float> depth [[texture(0)]],
                                 texture2d<half> hist [[texture(2)]], depth2d<float> sun [[texture(3)]],
                                 depth2d<float> point [[texture(4)]], texture2d<float> blueNoise [[texture(7)]],
-                                constant float4* u [[buffer(1)]], constant float& valid [[buffer(0)]] RT_BIND) {
+                                constant float4* u [[buffer(1)]], constant float2& params [[buffer(0)]] RT_BIND) {
         constexpr sampler nearest(filter::nearest, address::clamp_to_edge);
         constexpr sampler linear(filter::linear, address::clamp_to_edge);
         float raw = depth.sample(nearest, in.uv);
         float jitter = u[79].z > 0.5
             ? fract(blueNoise.read(uint2(in.position.xy) & 63u).r + u[78].w * 0.6180340) : 0.5;
-        float4 cur = nativeMarchFog(in.uv, raw, sun, point, u, jitter RT_ARGS);
-        if (valid < 0.5) return half4(cur);
+        float4 cur = nativeMarchFog(in.uv, raw, sun, point, u, jitter, params.y > 0.5 RT_ARGS);
+        if (params.x < 0.5) return half4(cur);
         float z = raw >= 1.0 ? 360.0 : min(nativeViewDepth(raw, u), 360.0);
         float3 v = nativeViewRay(in.uv, u) * z;
         float3 d = u[0].xyz + u[1].xyz * v.x + u[2].xyz * v.y + u[3].xyz * v.z - u[68].xyz;
@@ -4553,7 +4553,7 @@ final class NativeGameView: PlatformView {
         // Thin blades and silhouettes can miss all four half-resolution taps.
         // Integrate to the actual surface depth when the taps disagree.
         if (weights >= 0.12) return half4(sum / weights);
-        float4 local = nativeMarchFog(uv, rawDepth, sun, point, u, 0.5 RT_ARGS);
+        float4 local = nativeMarchFog(uv, rawDepth, sun, point, u, 0.5, false RT_ARGS);
         float confidence = smoothstep(0.015, 0.12, weights);
         return half4(mix(local, sum / max(weights, 0.015), confidence));
     }
