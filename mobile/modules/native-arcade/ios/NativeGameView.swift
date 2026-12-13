@@ -1421,7 +1421,13 @@ final class NativeGameView: PlatformView {
         let autoSlices = rayScene == nil ? 1 : 3
         frameUniforms[458] = Float(Self.ssgiSlicesArg ?? (passOff.contains("ssgi-1") ? 1 : passOff.contains("ssgi-2") ? 2 : passOff.contains("ssgi-3") ? 3 : autoSlices))
         // u[79].w: how many lights trace a shadow ray (0 = shadow maps).
-        frameUniforms[319] = traced && rtShadows ? Float(Self.shadowRaysArg.map { min($0, Int(frame.num("shadowRays") ?? 4)) } ?? Int(frame.num("shadowRays") ?? 4)) : 0
+        #if os(macOS)
+        let maxShadowRays = Int(frame.num("shadowRays") ?? 4)
+        #else
+        // tvOS/iOS: 2 RT-shadowed point lights (matching caves), temporally accumulated by TAAU.
+        let maxShadowRays = min(2, Int(frame.num("shadowRays") ?? 4))
+        #endif
+        frameUniforms[319] = traced && rtShadows ? Float(Self.shadowRaysArg.map { min($0, Int(frame.num("shadowRays") ?? 4)) } ?? maxShadowRays) : 0
         let scene = MTLRenderPassDescriptor()
         scene.colorAttachments[0].texture = color
         scene.colorAttachments[0].loadAction = .clear

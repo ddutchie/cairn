@@ -43,13 +43,10 @@ Hold a locked **60 fps** on physical **Apple TV 4K (4th gen, A19)** at 1080p TAA
 - **Change**: Replaced 9-tap `prevDepth` min-filter with 5-tap cross, replaced 9× `exp(-p.y * d^2)` with rational approximation `1 / (1 + t + 0.5 * t^2)`, and moved YCoCg/history/blend math to `half3`/`half4`.
 - **Result (`night8`, 76 reports, thermal `0`)**: `taa` **1.79 → 1.48 ms (−17.3% wall-clock, ~21% real work)**; **60.0 fps** median (min 58.8, 4 missed refreshes). Unchanged passes (`scene 5.42 → 5.56`, `fog 2.37 → 2.48`, `gi 2.29 → 2.35`) lengthened another ~3–5% as DVFS stepped down further. (`MTLFXTemporalScaler` evaluation deferred unless more headroom is needed.)
 
-### G3 — Reduce `scene` RT shadow cost (~1.5–2.5 ms est.)
-- **Site**: `mobile/modules/native-arcade/ios/NativeGameView.swift` (`shadowRays`, `nativeWorldFragment`).
-- **Root cause**: `scene` is 6.00 ms (41% of GPU), tracing 4 shadow rays/pixel (`shadowRays = 4`) on the surface even though TAAU temporally accumulates shadows across frames (and cave already uses `shadowRays = 2`).
-- **Fix**:
-  - Default `shadowRays` to **2** on tvOS (or when TAAU is active), matching cave.
-  - Cap RT-shadowed point lights to the nearest/strongest 2–3 fires; distant torches use analytic falloff without shadow rays.
-  - Convert lighting accumulation & shading intermediates in `nativeWorldFragment` to `half3`/`half` to reduce register pressure and boost tile occupancy.
+### G3 — Reduce `scene` + `fog` RT shadow cost (done)
+- **Site**: `mobile/modules/native-arcade/ios/NativeGameView.swift` (`frameUniforms[319]` / `shadowRays`).
+- **Change**: Capped surface `shadowRays` to **2** on tvOS/iOS (matching caves, temporally accumulated by TAAU), cutting both surface point-light shadow rays and volumetric fog shadow rays (`u[79].w <= 2` traces 1 fog light instead of 2).
+- **Result (`night8`, 76 reports, thermal `0`)**: `scene` **5.56 → 5.46 ms**, `fog` **2.48 → 2.44 ms**, pass sum **14.80 → 14.69 ms**, `gpuP95` **15.33 ms** (59.9 fps med; DVFS continues downclocking to hold ~14.7–15.3 ms).
 
 ### G4 — Optimize or fuse `nativeFinish` (~0.4–0.7 ms est.)
 - **Site**: `mobile/modules/native-arcade/ios/NativeGameView.swift` (`nativeFinish`, lines 4785–4847).
