@@ -2048,8 +2048,9 @@ final class NativeGameView: PlatformView {
             }
         }
         // Fused trace + temporal accumulation: avoids writing/reading an intermediate giRaw buffer.
+        let baseRays: Float = quality >= .high ? 2 : 1
         pass([giHistory[cur], giCount[cur]], giTracePipeline) { e in
-            var params = SIMD4<Float>(Float(giHistory[cur].width), Float(giHistory[cur].height), giValid ? 1 : 0, 0)
+            var params = SIMD4<Float>(Float(giHistory[cur].width), Float(giHistory[cur].height), giValid ? 1 : 0, baseRays)
             e.setFragmentBytes(&params, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
             e.setFragmentTexture(depth, index: 0)
             e.setFragmentTexture(prevDepth, index: 1)
@@ -5107,10 +5108,10 @@ final class NativeGameView: PlatformView {
         float3 bounce = 0.0, sky = 0.0;
         // How dark the scene's ambient is (night, caves): 0 in daylight, 1 in the dark.
         float dark = 1.0 - saturate(dot(u[5].xyz, float3(0.299, 0.587, 0.114)) * 4.0);
-        // Rays per pixel from last frame: 4 where the surface is enclosed (AO below half, so most of
-        // its light is bounce) or its history is new, else 2.
+        // Rays per pixel from last frame: 2× base where enclosed (AO < 0.5) or history is new, else base.
         float2 here = (float2(px) + 0.5) / sz;
-        int rays = (valid > 0.5 && hist.sample(s, here).a >= 0.5 && count.sample(s, here).r >= 4.0) ? 2 : 4;
+        int baseRays = max(1, int(params.w + 0.5));
+        int rays = (valid > 0.5 && hist.sample(s, here).a >= 0.5 && count.sample(s, here).r >= 4.0) ? baseRays : baseRays * 2;
         for (int k = 0; k < rays; k++) {
             float2 xi = fract(base2 + float(k) * float2(0.7548777, 0.5698403));
             float r = sqrt(xi.x), phi = 6.2831853 * xi.y;

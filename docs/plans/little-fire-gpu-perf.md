@@ -69,6 +69,7 @@ Hold a locked **60 fps** on physical **Apple TV 4K (4th gen, A19)** at 1080p TAA
   - **59.9 fps** median (min 54.8), **15 missed refreshes** across ~10,800 frames (0.14%, max gap 33.37 ms).
   - **JS p95 7.89 ms** median (CPU stayed at full clock), **GPU p95 15.19 ms** median (pass sum 14.81 ms: `scene 4.63 · gi 3.00 · taa 2.09 · fog 1.73 · rt build 0.98 · finish 0.95 · rt top 0.71 · point map 0.30 · bloom 0.14 · sun map 0.11 · rt extract 0.09 · bloom add 0.08` — untouched passes lengthened ~35–40%, confirming A19 GPU DVFS downclocked into a cool low-power bin).
 - **Follow-up (RT campfire fog wisps on `.balanced`)**: Enabled `rtOccluded` tracing for the campfire light inside `nativeMarchFog` whenever `rayScene.top != nil` (even when surface `rtShadows` is off at `.balanced`), restoring crisp volumetric fire wisps/shafts without paying for full-res surface RT shadow rays. Verified on `AppleTV18,1` (`night8`, 74 reports, thermal `0`): **59.9 fps** med (min 58.8, 4 missed), `gpuP95 15.28 ms` (`scene 4.27 · gi 2.81 · fog 2.48 · taa 1.67 · finish 0.74`).
+- **Follow-up (GI hemisphere ray trim on `.balanced`)**: Passed `baseRays = quality >= .high ? 2 : 1` in `encodeGI` (`params.w`) so `.balanced` traces 1 steady / 2 new-or-enclosed hemisphere rays + 1 NEE ray (with existing `2.0 / rays` normalization). Verified on `AppleTV18,1` (`night8`, 74 reports, thermal `0`): `gi` **2.81 → 2.08 ms (−26% wall-clock, ~33% real work with DVFS)**, **59.9 fps** med (min 58.9, 5 missed).
 
 ## Measurement protocol (every batch)
 
