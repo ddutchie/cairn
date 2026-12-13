@@ -83,6 +83,11 @@ Hold a locked **60 fps** on physical **Apple TV 4K (4th gen, A19)** at 1080p TAA
   - **GPU passes (sum = 14.69 ms)**: `scene 4.04 · fog 2.67 · gi 2.04 · taa 1.76 · rt build 1.54 · rt shadows 0.84 · finish 0.75 · rt top 0.59 · rt extract 0.25 · bloom 0.13 · bloom add 0.08 · depth 0.00`.
   - macOS Metal prototype verified compiling cleanly.
 
+### G8 — Function constants to strip dead RT from `scene` + grass-free depth pre-pass (done)
+- **Site**: `mobile/modules/native-arcade/ios/NativeGameView.swift` (`nativeInlineRTShadows`, `nativeWaterRT`, depth pre-pass).
+- **Change**: Added `[[function_constant(1)]]` (`nativeInlineRTShadows = false`) and `[[function_constant(2)]]` (`nativeWaterRT = true` only for `land`/`river`; `false` for `mesh`/`world`/`grass`), compiling all RT instructions out of `mesh`, `world`, and `grass` fragment shaders to cut register pressure, and skipped 4,000+ grass blades in the depth pre-pass.
+- **Result (`night8`, 74 reports, `AppleTV18,1`, thermal `0`)**: **`scene` 4.04 → 2.99 ms (−26% wall-clock, ~35% real GPU work)** as DVFS stepped down another ~10–14% (`fog 2.93 · gi 2.17 · taa 2.00 · finish 0.88 · rt shadows 0.93 · depth 0.01`, pass sum **14.54 ms**, **59.9 fps**).
+
 ## Measurement protocol (every batch)
 
 1. Build & install Release `ALittleFireTV.app` on physical `AppleTV18,1` (`00008150-001E79E1218A401C`).

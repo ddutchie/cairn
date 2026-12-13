@@ -611,12 +611,16 @@ final class NativeGameView: PlatformView {
         gpuTimers = args.contains("--gpu-timers") || args.contains("--bench-cave") || args.contains("--bench-night") ? NativeGPUTimers(device: device, slots: 3) : nil
         rayScene?.timers = gpuTimers
         print("Ray tracing: \(rt ? "on" : "off") (supported \(device.supportsRaytracing), from render \(device.supportsRaytracingFromRender))")
-        func pipeline(_ vertex: String, _ fragment: String, depth: Bool = false, motion: Bool = false, blend: Bool = false, additive: Bool = false, multiply: Bool = false, premultiplied: Bool = false, cutaway: Bool? = nil) throws -> MTLRenderPipelineState {
+        func pipeline(_ vertex: String, _ fragment: String, depth: Bool = false, motion: Bool = false, blend: Bool = false, additive: Bool = false, multiply: Bool = false, premultiplied: Bool = false, cutaway: Bool? = nil, inlineRTShadows: Bool = false, waterRT: Bool = false) throws -> MTLRenderPipelineState {
             let descriptor = MTLRenderPipelineDescriptor()
             descriptor.vertexFunction = lib.makeFunction(name: vertex)
             if var cut = cutaway {
                 let constants = MTLFunctionConstantValues()
                 constants.setConstantValue(&cut, type: .bool, index: 0)
+                var inlineShadows = inlineRTShadows
+                var waterReflections = waterRT
+                constants.setConstantValue(&inlineShadows, type: .bool, index: 1)
+                constants.setConstantValue(&waterReflections, type: .bool, index: 2)
                 descriptor.fragmentFunction = try lib.makeFunction(name: fragment, constantValues: constants)
             } else {
                 descriptor.fragmentFunction = lib.makeFunction(name: fragment)
@@ -661,12 +665,12 @@ final class NativeGameView: PlatformView {
         pointWorldPipeline = try shadowPipeline("nativePointWorld", point: true)
         pointCasterPipeline = try shadowPipeline("nativePointCaster", point: true)
         pointMeshPipeline = try shadowPipeline("nativePointMesh", point: true)
-        func scenePair(_ vertex: String) throws -> [MTLRenderPipelineState] {
-            try [false, true].map { try pipeline(vertex, "nativeWorldFragment", depth: true, motion: true, cutaway: $0) }
+        func scenePair(_ vertex: String, waterRT: Bool = false) throws -> [MTLRenderPipelineState] {
+            try [false, true].map { try pipeline(vertex, "nativeWorldFragment", depth: true, motion: true, cutaway: $0, inlineRTShadows: false, waterRT: waterRT) }
         }
         worldPipelines = try scenePair("nativeWorldVertex")
-        landPipelines = try scenePair("nativeLandVertex")
-        riverPipelines = try scenePair("nativeRiverVertex")
+        landPipelines = try scenePair("nativeLandVertex", waterRT: true)
+        riverPipelines = try scenePair("nativeRiverVertex", waterRT: true)
         grassPipelines = try scenePair("nativeGrassVertex")
         meshPipelines = try scenePair("nativeMeshVertex")
         var cutDepth: [String: MTLRenderPipelineState] = [:]
@@ -1522,12 +1526,8 @@ final class NativeGameView: PlatformView {
                 if let p = table["nativeMeshVertex"] {
                     drawMeshBatches(preEncoder, pipeline: p, batches: batches, instanceCount: instanceCount)
                 }
-                if let grass, let grassTemplate, grassCount > 0, grassTemplateCount > 0, let p = table["nativeGrassVertex"] {
-                    preEncoder.setRenderPipelineState(p)
-                    preEncoder.setVertexBuffer(grass, offset: 0, index: 0)
-                    preEncoder.setVertexBuffer(grassTemplate, offset: 0, index: 2)
-                    preEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: grassTemplateCount, instanceCount: grassCount)
-                }
+                // Skip grass in the depth pre-pass: 4,000+ blades don't occlude big geometry,
+                // so drawing them once in `scene` with `.less` saves double vertex work.
                 preEncoder.endEncoding()
             }
             encodeRTShadows(command, depth: depth, prevDepth: depthTargets[(taaFrame + 1) & 1], uniforms: uniformBuffer)
@@ -1582,7 +1582,7 @@ final class NativeGameView: PlatformView {
             sceneEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             sceneEncoder.setDepthStencilState(depthState)
         }
-        func drawGeometry(_ pick: (String, MTLRenderPipelineState) -> MTLRenderPipelineState) {
+        func drawGeometry(_ pick: (String, MTLRenderPipelineState) -> MTLRenderPipelineState, includeGrass: Bool = true) {
             sceneEncoder.setRenderPipelineState(pick("nativeLandVertex", landPipeline))
             drawTerrain(sceneEncoder)
             if let world, dynamicCount > 0 {
@@ -1596,7 +1596,7 @@ final class NativeGameView: PlatformView {
                 sceneEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: riverCount)
             }
             drawMeshBatches(sceneEncoder, pipeline: pick("nativeMeshVertex", meshPipeline), batches: batches, instanceCount: instanceCount)
-            if let grass, let grassTemplate, grassCount > 0, grassTemplateCount > 0 {
+            if includeGrass, let grass, let grassTemplate, grassCount > 0, grassTemplateCount > 0 {
                 sceneEncoder.setRenderPipelineState(pick("nativeGrassVertex", grassPipeline))
                 sceneEncoder.setVertexBuffer(grass, offset: 0, index: 0)
                 sceneEncoder.setVertexBuffer(grassTemplate, offset: 0, index: 2)
@@ -1604,10 +1604,17 @@ final class NativeGameView: PlatformView {
             }
         }
         if depthPrePassOn {
-            // Depth already populated by the pre-pass: shade only visible fragments (zero overdraw).
+            // Depth already populated for terrain, world, river, meshes: shade with Early-Z (.equal),
+            // then draw grass once with normal .less depth testing.
             sceneEncoder.setDepthStencilState(depthEqualState)
-            drawGeometry { _, shade in shade }
+            drawGeometry({ _, shade in shade }, includeGrass: false)
             sceneEncoder.setDepthStencilState(depthState)
+            if let grass, let grassTemplate, grassCount > 0, grassTemplateCount > 0 {
+                sceneEncoder.setRenderPipelineState(grassPipeline)
+                sceneEncoder.setVertexBuffer(grass, offset: 0, index: 0)
+                sceneEncoder.setVertexBuffer(grassTemplate, offset: 0, index: 2)
+                sceneEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: grassTemplateCount, instanceCount: grassCount)
+            }
         } else if cutawayOn && cutawayPass == 0 {
             // Depth first, with the cut; then shade only what survived, once per pixel.
             drawGeometry { vertex, shade in cutDepthPipelines[vertex] ?? shade }
@@ -3953,6 +3960,10 @@ final class NativeGameView: PlatformView {
         return clamp(slope, -0.45, 0.45);
     }
     float sunFacingView(float3 n, constant float4* u) { return 0.5 + 0.5 * max(dot(n, u[7].xyz), 0.0); }
+    // Compiled out of scene pipelines that don't need them (drops register pressure on TBDR GPUs).
+    constant bool nativeCutaway [[function_constant(0)]];
+    constant bool nativeInlineRTShadows [[function_constant(1)]];
+    constant bool nativeWaterRT [[function_constant(2)]];
     half4 nativeWorldShade(WorldOut in, constant float4* u, depth2d<float> shadowMap,
                            depth2d<float> pointMap, texture2d<float> puddleMap, texture2d<float> grade,
                            texture2d<float> blueNoise, texture2d<float> giMap, depth2d<float> giDepth,
@@ -4030,7 +4041,7 @@ final class NativeGameView: PlatformView {
             bool tracedShadows = false;
             float2 shadowXi = 0.5;
             #if NATIVE_RT
-            tracedShadows = traced && u[79].w > 0.5;
+            tracedShadows = nativeInlineRTShadows && traced && u[79].w > 0.5;
             // One ray per light per pixel, jittered by blue noise stepped each frame (R2): TAA
             // averages them into soft penumbrae.
             if (tracedShadows) shadowXi = fract(blueNoise.read(uint2(in.position.xy) & 63u).gr
@@ -4041,7 +4052,7 @@ final class NativeGameView: PlatformView {
             // sits outside any per-pixel branch, so the whole quad reaches it.
             bool checker = false, tracer = true;
             #if NATIVE_RT
-            checker = tracedShadows && u[114].y > 0.5;
+            checker = nativeInlineRTShadows && tracedShadows && u[114].y > 0.5;
             tracer = !checker || ((uint(in.position.x) ^ uint(in.position.y) ^ uint(u[78].w)) & 1u) == 0u;
             #endif
             float visibility = 1.0;
@@ -4056,18 +4067,20 @@ final class NativeGameView: PlatformView {
                 visibility = screenRT ? (u[27].x > 0.5 ? float(screenVis.r) : 1.0) : nativeSunVisibility(in.world, n, u, shadowMap);
             }
             #if NATIVE_RT
-            float sunHit = 0.0;
-            if (tracer && sunFacing > 0.0 && tracedShadows && u[27].x > 0.5) {
-                // The sun as a disc about 1.4° across.
-                float3 sd = u[7].xyz;
-                float3 t1 = normalize(cross(sd, abs(sd.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0)));
-                float3 t2 = cross(sd, t1);
-                float r = 0.012 * sqrt(shadowXi.x), phi = 6.2831853 * shadowXi.y;
-                float3 dir = normalize(sd + t1 * (r * cos(phi)) + t2 * (r * sin(phi)));
-                sunHit = rtOccluded(in.world + n * 0.15, dir, 400.0, rtScene) ? 1.0 : 0.0;
+            if (nativeInlineRTShadows) {
+                float sunHit = 0.0;
+                if (tracer && sunFacing > 0.0 && tracedShadows && u[27].x > 0.5) {
+                    // The sun as a disc about 1.4° across.
+                    float3 sd = u[7].xyz;
+                    float3 t1 = normalize(cross(sd, abs(sd.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0)));
+                    float3 t2 = cross(sd, t1);
+                    float r = 0.012 * sqrt(shadowXi.x), phi = 6.2831853 * shadowXi.y;
+                    float3 dir = normalize(sd + t1 * (r * cos(phi)) + t2 * (r * sin(phi)));
+                    sunHit = rtOccluded(in.world + n * 0.15, dir, 400.0, rtScene) ? 1.0 : 0.0;
+                }
+                if (checker) { float other = quad_shuffle_xor(sunHit, 1); if (!tracer) sunHit = other; }
+                if (sunFacing > 0.0 && tracedShadows && u[27].x > 0.5) visibility = 1.0 - sunHit;
             }
-            if (checker) { float other = quad_shuffle_xor(sunHit, 1); if (!tracer) sunHit = other; }
-            if (sunFacing > 0.0 && tracedShadows && u[27].x > 0.5) visibility = 1.0 - sunHit;
             #endif
             if (u[27].y > 0.5) return half4(half3(visibility), 1.0);
             viewSun = sunFacing > 0.0 ? visibility : 0.0;
@@ -4090,26 +4103,28 @@ final class NativeGameView: PlatformView {
                     pointVisibility = mix(0.22, 1.0, nativePointVisibility(in.world, n, p, pointMap));
                 }
                 #if NATIVE_RT
-                // Trace shadows for the top 4 lights (sorted by reach/priority); remaining cave lights shade without shadow rays.
-                // Weak light gets no ray, but the shadow fades out over 2-5% of full light instead of
-                // stopping at a hard edge: at dusk, with the sun gone, a hard cutoff showed as a pale,
-                // flickering cut-out where the shadow ended.
-                float hole = (i + 1 == int(u[27].z)) ? max(2.0, u[8].w) : 10.0;
-                float strength = c.w * reach * reach * face;
-                bool wants = tracedShadows && i < int(u[79].w) && d > hole + 2.0 && strength > 0.02;
-                float pointHit = 0.0;
-                if (tracer && wants) {
-                    float z = shadowXi.x * 2.0 - 1.0, phi = 6.2831853 * shadowXi.y;
-                    // Rays aim at a ball the size of the flame (wider for big fires), so shadows
-                    // soften with distance from the light like an area light's.
-                    float flame = mix(1.5, RT_FLAME_R, saturate((p.w - 40.0) / 80.0));
-                    float3 ball = float3(sqrt(max(0.0, 1.0 - z * z)) * float2(cos(phi), sin(phi)), z) * flame;
-                    float3 to = p.xyz + ball - in.world;
-                    float len = length(to);
-                    if (len > hole && rtOccluded(in.world + n * 0.15, to / len, len - hole, rtScene)) pointHit = 1.0;
+                if (nativeInlineRTShadows) {
+                    // Trace shadows for the top 4 lights (sorted by reach/priority); remaining cave lights shade without shadow rays.
+                    // Weak light gets no ray, but the shadow fades out over 2-5% of full light instead of
+                    // stopping at a hard edge: at dusk, with the sun gone, a hard cutoff showed as a pale,
+                    // flickering cut-out where the shadow ended.
+                    float hole = (i + 1 == int(u[27].z)) ? max(2.0, u[8].w) : 10.0;
+                    float strength = c.w * reach * reach * face;
+                    bool wants = tracedShadows && i < int(u[79].w) && d > hole + 2.0 && strength > 0.02;
+                    float pointHit = 0.0;
+                    if (tracer && wants) {
+                        float z = shadowXi.x * 2.0 - 1.0, phi = 6.2831853 * shadowXi.y;
+                        // Rays aim at a ball the size of the flame (wider for big fires), so shadows
+                        // soften with distance from the light like an area light's.
+                        float flame = mix(1.5, RT_FLAME_R, saturate((p.w - 40.0) / 80.0));
+                        float3 ball = float3(sqrt(max(0.0, 1.0 - z * z)) * float2(cos(phi), sin(phi)), z) * flame;
+                        float3 to = p.xyz + ball - in.world;
+                        float len = length(to);
+                        if (len > hole && rtOccluded(in.world + n * 0.15, to / len, len - hole, rtScene)) pointHit = 1.0;
+                    }
+                    if (checker && i < int(u[79].w)) { float other = quad_shuffle_xor(pointHit, 1); if (!tracer) pointHit = other; }
+                    if (wants && pointHit > 0.5) pointVisibility = mix(1.0, 0.22, smoothstep(0.02, 0.05, strength));
                 }
-                if (checker && i < int(u[79].w)) { float other = quad_shuffle_xor(pointHit, 1); if (!tracer) pointHit = other; }
-                if (wants && pointHit > 0.5) pointVisibility = mix(1.0, 0.22, smoothstep(0.02, 0.05, strength));
                 #endif
                 light += c.xyz * (c.w * reach * reach * face * pointVisibility);
                 if (reach > 0.05) viewPoint = min(viewPoint, pointVisibility);
@@ -4126,7 +4141,7 @@ final class NativeGameView: PlatformView {
         float3 ssrColor = 0.0;
         float ssrK = 0.0;
         #if NATIVE_RT
-        if (traced && (river || puddle > 0.02)) {
+        if (nativeWaterRT && traced && (river || puddle > 0.02)) {
             // As comp.ts SSR: water mirrors from 0.5 even seen from above, wet ground from 0.28.
             // A ray never leaves the screen here: what it misses is the sky.
             float3 r = reflect(-view, n);
@@ -4200,7 +4215,7 @@ final class NativeGameView: PlatformView {
                 float a = float(k) * 0.785398 + spin;
                 float c = 0.0;
                 #if NATIVE_RT
-                if (traced) {
+                if (nativeWaterRT && traced) {
                     RTHit h = rtCast(in.world + float3(0.0, 0.0, 1.0), float3(cos(a), sin(a), 0.0), 12.0, rtScene, rtMaterials);
                     if (h.hit) c = 1.0 - smoothstep(0.0, 12.0, h.t);
                 } else
@@ -4291,8 +4306,7 @@ final class NativeGameView: PlatformView {
                                  texture2d<float> blueNoise [[texture(7)]]) {
         if (nativeCutHash(in.position.xy, blueNoise) < u[108].w * nativeCutEdge(in.world, u)) discard_fragment();
     }
-    // Compiled out of the scene pipelines used while the camera cutaway is off (see worldPipelines).
-    constant bool nativeCutaway [[function_constant(0)]];
+    // Camera cutaway, inline RT shadow, and water RT function constants are declared above nativeWorldShade.
     fragment WorldTargets nativeWorldFragment(WorldOut in [[stage_in]], constant float4* u [[buffer(1)]],
                                               depth2d<float> shadowMap [[texture(3)]],
                                               depth2d<float> pointMap [[texture(4)]],
