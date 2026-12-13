@@ -110,6 +110,9 @@ final class NativeGameView: PlatformView {
     /// While the cutaway is on, a depth-only prepass (`nativeCutDepth`) does the cut, then the scene is
     /// shaded once per pixel by the discard-free pipelines against that depth (`depthEqualState`).
     private let cutDepthPipelines: [String: MTLRenderPipelineState]
+    /// Depth-only pre-pass pipelines (no color attachments) for same-frame depth-buffer RT shadows + Early-Z.
+    private let depthOnlyPipelines: [String: MTLRenderPipelineState]
+    private let cutDepthOnlyPipelines: [String: MTLRenderPipelineState]
     private let depthEqualState: MTLDepthStencilState
     private var worldPipeline: MTLRenderPipelineState { worldPipelines[cutawayPass] }
     private var landPipeline: MTLRenderPipelineState { landPipelines[cutawayPass] }
@@ -190,6 +193,13 @@ final class NativeGameView: PlatformView {
     private var giFrame = 0
     private var giValid = false
     private var giTracePipeline: MTLRenderPipelineState?
+    // Half-res same-frame depth-buffer RT shadows: ping-pong history + edge-aware filtered mask (.rgba8Unorm).
+    private var rtShadowTracePipeline: MTLRenderPipelineState?
+    private var rtShadowFilterPipeline: MTLRenderPipelineState?
+    private var rtShadowHistory: [MTLTexture] = []
+    private var rtShadowFinal: MTLTexture?
+    private var rtShadowFrame = 0
+    private var rtShadowValid = false
     // GI probe grid (nativeProbeUpdate): two ping-pong ambient-cube textures round the hero.
     private var probePipeline: MTLComputePipelineState?
     private var probeTextures: [MTLTexture] = []
@@ -672,9 +682,22 @@ final class NativeGameView: PlatformView {
             cutDepth[vertex] = try device.makeRenderPipelineState(descriptor: descriptor)
         }
         cutDepthPipelines = cutDepth
+        var depthOnly: [String: MTLRenderPipelineState] = [:]
+        var cutDepthOnly: [String: MTLRenderPipelineState] = [:]
+        for vertex in ["nativeWorldVertex", "nativeLandVertex", "nativeRiverVertex", "nativeGrassVertex", "nativeMeshVertex"] {
+            let d = MTLRenderPipelineDescriptor()
+            d.vertexFunction = lib.makeFunction(name: vertex)
+            d.depthAttachmentPixelFormat = .depth32Float
+            depthOnly[vertex] = try device.makeRenderPipelineState(descriptor: d)
+            d.fragmentFunction = lib.makeFunction(name: "nativeCutDepth")
+            cutDepthOnly[vertex] = try device.makeRenderPipelineState(descriptor: d)
+        }
+        depthOnlyPipelines = depthOnly
+        cutDepthOnlyPipelines = cutDepthOnly
         overlayPipeline = try pipeline("nativeHUDVertex", "nativeHUDFragment", blend: true)
         skyPipeline = try pipeline("nativeFullscreenVertex", "nativeSky", depth: true, motion: true)
         var giTrace: MTLRenderPipelineState?, giFilter: MTLRenderPipelineState?
+        var rtShadowTrace: MTLRenderPipelineState?, rtShadowFilter: MTLRenderPipelineState?
         var probeUpdate: MTLComputePipelineState?
         var acousticsUpdate: MTLComputePipelineState?
         var hearingUpdate: MTLComputePipelineState?
@@ -690,6 +713,15 @@ final class NativeGameView: PlatformView {
             }
             giTrace = try pipeline("nativeFullscreenVertex", "nativeGITrace", motion: true)
             giFilter = try pipeline("nativeFullscreenVertex", "nativeGIFilter")
+            func rtShadowPipe(_ frag: String) throws -> MTLRenderPipelineState {
+                let d = MTLRenderPipelineDescriptor()
+                d.vertexFunction = lib.makeFunction(name: "nativeFullscreenVertex")
+                d.fragmentFunction = lib.makeFunction(name: frag)
+                d.colorAttachments[0].pixelFormat = .rgba8Unorm
+                return try device.makeRenderPipelineState(descriptor: d)
+            }
+            rtShadowTrace = try rtShadowPipe("nativeRTShadowTrace")
+            rtShadowFilter = try rtShadowPipe("nativeRTShadowFilter")
         }
         let sprites = MTLRenderPipelineDescriptor()
         sprites.vertexFunction = lib.makeFunction(name: "nativeBillboardVertex")
@@ -763,6 +795,8 @@ final class NativeGameView: PlatformView {
         }
         Self.live += 1
         giTracePipeline = giTrace
+        rtShadowTracePipeline = rtShadowTrace
+        rtShadowFilterPipeline = rtShadowFilter
         probePipeline = probeUpdate
         acousticsPipeline = acousticsUpdate
         hearingPipeline = hearingUpdate
@@ -935,6 +969,7 @@ final class NativeGameView: PlatformView {
             giTemp = target(.rgba16Float, targetUse, gw, gh)
             giFinal = target(.rgba16Float, targetUse, gw, gh)
             giValid = false
+            rtShadowValid = false
             ssgiScene = nil
         } else if taaOn && Self.allowSSGI && aoEnabled {
             // Screen-space GI: one result read by next frame's scene, a filter scratch and the
@@ -950,9 +985,18 @@ final class NativeGameView: PlatformView {
             ssgiScene = device.makeTexture(descriptor: sceneMips)
             ssgiCountReady = false
             giValid = false
+            rtShadowValid = false
         } else {
             giHistory = []; giCount = []; giTemp = nil; giFinal = nil; ssgiScene = nil
             giValid = false
+            rtShadowValid = false
+        }
+        if rayScene != nil && allowRTShadows {
+            rtShadowHistory = (0..<2).compactMap { _ in target(.rgba8Unorm, targetUse, postW, postH) }
+            rtShadowFinal = target(.rgba8Unorm, targetUse, postW, postH)
+            rtShadowValid = false
+        } else {
+            rtShadowHistory = []; rtShadowFinal = nil; rtShadowValid = false
         }
         if bloomEnabled {
             bloomA = target(.rgba16Float, targetUse, postW, postH)
@@ -1230,6 +1274,7 @@ final class NativeGameView: PlatformView {
             historyValid = false
             fgHistory = false
             giValid = false
+            rtShadowValid = false
             fogValid = false
         }
         let frameUniforms = uniformBuffer.contents().assumingMemoryBound(to: Float.self)
@@ -1384,8 +1429,11 @@ final class NativeGameView: PlatformView {
                             focus: focus)
         }
         let traced = !is2DOnly && quality >= .balanced && rayScene?.top != nil
-        // On High with RT shadows, both surface shadows and fog visibility trace rtScene directly — skip shadow maps.
-        let skipShadowMaps = is2DOnly || (traced && rtShadows && !shadowDebug && !pointDebug)
+        let useScreenRTShadows = traced && allowRTShadows && quality >= .balanced && passOn("rtshadows") &&
+            !shadowDebug && !pointDebug && rtShadowTracePipeline != nil && rtShadowFilterPipeline != nil &&
+            rtShadowHistory.count == 2 && rtShadowFinal != nil
+        // With RT shadows (screen-space or inline), both surface shadows and fog trace rtScene directly — skip shadow maps.
+        let skipShadowMaps = is2DOnly || (traced && (rtShadows || useScreenRTShadows) && !shadowDebug && !pointDebug)
         if !skipShadowMaps && frameUniforms[108] > 0.5 {
             encodeShadowMap(command, point: false, uniforms: uniformBuffer, dynamicCount: dynamicCount,
                             casterCount: casterCount, batches: batches, instanceCount: instanceCount)
@@ -1429,14 +1477,61 @@ final class NativeGameView: PlatformView {
         // three where SSGI is only the fallback for RT GI.
         let autoSlices = rayScene == nil ? 1 : 3
         frameUniforms[458] = Float(Self.ssgiSlicesArg ?? (passOff.contains("ssgi-1") ? 1 : passOff.contains("ssgi-2") ? 2 : passOff.contains("ssgi-3") ? 3 : autoSlices))
-        // u[79].w: how many lights trace a shadow ray (0 = shadow maps).
+        // u[79].w: inline forward shadow rays (0 when using screen-space depth-buffer RT shadows or shadow maps).
         #if os(macOS)
         let maxShadowRays = Int(frame.num("shadowRays") ?? 4)
         #else
         // tvOS/iOS: 2 RT-shadowed point lights (matching caves), temporally accumulated by TAAU.
         let maxShadowRays = min(2, Int(frame.num("shadowRays") ?? 4))
         #endif
-        frameUniforms[319] = traced && rtShadows ? Float(Self.shadowRaysArg.map { min($0, Int(frame.num("shadowRays") ?? 4)) } ?? maxShadowRays) : 0
+        frameUniforms[319] = (!useScreenRTShadows && traced && rtShadows) ? Float(Self.shadowRaysArg.map { min($0, Int(frame.num("shadowRays") ?? 4)) } ?? maxShadowRays) : 0
+        // u[114].w: half-res depth-buffer RT shadow mask (0 = off, 1 = sun + light 0, 2 = sun + lights 0..1).
+        frameUniforms[459] = useScreenRTShadows ? (quality >= .high ? 2 : 1) : 0
+        let isolateShadow = shadowDebug || pointDebug || (passView != 0 && !raysView)
+        let cutawayOn = frameUniforms[435] > 0.01
+        // The shadows view tints the cut instead of removing it, so it keeps the discarding shader.
+        cutawayPass = cutawayOn && passView == 10 ? 1 : 0
+        let depthPrePassOn = useScreenRTShadows && !isolateShadow
+        if !depthPrePassOn { rtShadowValid = false }
+        if depthPrePassOn {
+            let prepass = MTLRenderPassDescriptor()
+            prepass.depthAttachment.texture = depth
+            prepass.depthAttachment.loadAction = .clear
+            prepass.depthAttachment.storeAction = .store
+            prepass.depthAttachment.clearDepth = 1
+            gpuTimers?.render(prepass, "depth")
+            if let preEncoder = command.makeRenderCommandEncoder(descriptor: prepass) {
+                preEncoder.setDepthStencilState(depthState)
+                preEncoder.setVertexBuffer(uniformBuffer, offset: 0, index: 1)
+                if cutawayOn && cutawayPass == 0 {
+                    preEncoder.setFragmentBuffer(uniformBuffer, offset: 0, index: 1)
+                    preEncoder.setFragmentTexture(blueNoise ?? puddleTexture, index: 7)
+                }
+                let table = (cutawayOn && cutawayPass == 0) ? cutDepthOnlyPipelines : depthOnlyPipelines
+                if let p = table["nativeLandVertex"] { preEncoder.setRenderPipelineState(p); drawTerrain(preEncoder) }
+                if let world, dynamicCount > 0, let p = table["nativeWorldVertex"] {
+                    preEncoder.setRenderPipelineState(p)
+                    preEncoder.setVertexBuffer(world, offset: 0, index: 0)
+                    preEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: dynamicCount)
+                }
+                if let river, riverCount > 0, let p = table["nativeRiverVertex"] {
+                    preEncoder.setRenderPipelineState(p)
+                    preEncoder.setVertexBuffer(river, offset: 0, index: 0)
+                    preEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: riverCount)
+                }
+                if let p = table["nativeMeshVertex"] {
+                    drawMeshBatches(preEncoder, pipeline: p, batches: batches, instanceCount: instanceCount)
+                }
+                if let grass, let grassTemplate, grassCount > 0, grassTemplateCount > 0, let p = table["nativeGrassVertex"] {
+                    preEncoder.setRenderPipelineState(p)
+                    preEncoder.setVertexBuffer(grass, offset: 0, index: 0)
+                    preEncoder.setVertexBuffer(grassTemplate, offset: 0, index: 2)
+                    preEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: grassTemplateCount, instanceCount: grassCount)
+                }
+                preEncoder.endEncoding()
+            }
+            encodeRTShadows(command, depth: depth, prevDepth: depthTargets[(taaFrame + 1) & 1], uniforms: uniformBuffer)
+        }
         let scene = MTLRenderPassDescriptor()
         scene.colorAttachments[0].texture = color
         scene.colorAttachments[0].loadAction = .clear
@@ -1448,8 +1543,7 @@ final class NativeGameView: PlatformView {
         scene.colorAttachments[1].loadAction = .clear
         scene.colorAttachments[1].clearColor = MTLClearColorMake(0, 0, 0, 0)
         scene.colorAttachments[1].storeAction = taa ? .store : .dontCare
-        scene.depthAttachment.loadAction = .clear
-        let isolateShadow = shadowDebug || pointDebug || (passView != 0 && !raysView)
+        scene.depthAttachment.loadAction = depthPrePassOn ? .load : .clear
         // Traced AO replaces the screen-space pass (`--no-rt-gi` brings it back).
         let drawAO = !is2DOnly && ((aoEnabled && passOn("ao")) || aoDebug) && !isolateShadow && !fogDebug && !(traced && rtGI && !aoDebug) && !(ssgiOn && !aoDebug)
         if let steps = Self.fogSteps { frameUniforms[194] = Float(steps) }
@@ -1474,6 +1568,7 @@ final class NativeGameView: PlatformView {
         sceneEncoder.setFragmentTexture(giHistory.first ?? puddleTexture, index: 10)
         sceneEncoder.setFragmentTexture(backdropTexture ?? puddleTexture, index: 11)
         sceneEncoder.setFragmentTexture(ssrOn ? history[(taaFrame + 1) & 1] : puddleTexture, index: 12)
+        sceneEncoder.setFragmentTexture(rtShadowFinal ?? puddleTexture, index: 13)
         if let rayScene, let top = rayScene.top, let materials = rayScene.materials {
             sceneEncoder.setFragmentAccelerationStructure(top, bufferIndex: 2)
             sceneEncoder.setFragmentBuffer(materials, offset: 0, index: 3)
@@ -1487,9 +1582,6 @@ final class NativeGameView: PlatformView {
             sceneEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             sceneEncoder.setDepthStencilState(depthState)
         }
-        let cutawayOn = frameUniforms[435] > 0.01
-        // The shadows view tints the cut instead of removing it, so it keeps the discarding shader.
-        cutawayPass = cutawayOn && passView == 10 ? 1 : 0
         func drawGeometry(_ pick: (String, MTLRenderPipelineState) -> MTLRenderPipelineState) {
             sceneEncoder.setRenderPipelineState(pick("nativeLandVertex", landPipeline))
             drawTerrain(sceneEncoder)
@@ -1511,7 +1603,12 @@ final class NativeGameView: PlatformView {
                 sceneEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: grassTemplateCount, instanceCount: grassCount)
             }
         }
-        if cutawayOn && cutawayPass == 0 {
+        if depthPrePassOn {
+            // Depth already populated by the pre-pass: shade only visible fragments (zero overdraw).
+            sceneEncoder.setDepthStencilState(depthEqualState)
+            drawGeometry { _, shade in shade }
+            sceneEncoder.setDepthStencilState(depthState)
+        } else if cutawayOn && cutawayPass == 0 {
             // Depth first, with the cut; then shade only what survived, once per pixel.
             drawGeometry { vertex, shade in cutDepthPipelines[vertex] ?? shade }
             sceneEncoder.setDepthStencilState(depthEqualState)
@@ -2075,6 +2172,44 @@ final class NativeGameView: PlatformView {
         }
         giFrame += 1
         giValid = true
+    }
+
+    private func encodeRTShadows(_ command: MTLCommandBuffer, depth: MTLTexture, prevDepth: MTLTexture, uniforms: MTLBuffer) {
+        guard let rayScene, let top = rayScene.top, let materials = rayScene.materials,
+              let rtShadowFinal, rtShadowHistory.count == 2,
+              let rtShadowTracePipeline, let rtShadowFilterPipeline else { return }
+        let cur = rtShadowFrame & 1, prev = (rtShadowFrame + 1) & 1
+        func pass(_ target: MTLTexture, _ pipeline: MTLRenderPipelineState, _ body: (MTLRenderCommandEncoder) -> Void) {
+            let desc = MTLRenderPassDescriptor()
+            desc.colorAttachments[0].texture = target
+            desc.colorAttachments[0].loadAction = .dontCare
+            desc.colorAttachments[0].storeAction = .store
+            gpuTimers?.render(desc, "rt shadows")
+            guard let e = command.makeRenderCommandEncoder(descriptor: desc) else { return }
+            e.setRenderPipelineState(pipeline)
+            e.setFragmentBuffer(uniforms, offset: 0, index: 1)
+            body(e)
+            e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            e.endEncoding()
+        }
+        let pointLights: Float = quality >= .high ? 2 : 1
+        pass(rtShadowHistory[cur], rtShadowTracePipeline) { e in
+            var params = SIMD4<Float>(Float(rtShadowHistory[cur].width), Float(rtShadowHistory[cur].height), rtShadowValid ? 1 : 0, pointLights)
+            e.setFragmentBytes(&params, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
+            e.setFragmentTexture(depth, index: 0)
+            e.setFragmentTexture(prevDepth, index: 1)
+            e.setFragmentTexture(rtShadowHistory[prev], index: 2)
+            e.setFragmentTexture(blueNoise ?? puddleTexture, index: 7)
+            e.setFragmentAccelerationStructure(top, bufferIndex: 2)
+            e.setFragmentBuffer(materials, offset: 0, index: 3)
+            e.useResources(rayScene.resident, usage: .read, stages: .fragment)
+        }
+        pass(rtShadowFinal, rtShadowFilterPipeline) { e in
+            e.setFragmentTexture(rtShadowHistory[cur], index: 0)
+            e.setFragmentTexture(depth, index: 1)
+        }
+        rtShadowFrame += 1
+        rtShadowValid = true
     }
 
     /// Answers the game's acoustic probe (NativeGame.js requestAcoustics) with the 16×16 echo grid,
@@ -3821,7 +3956,7 @@ final class NativeGameView: PlatformView {
     half4 nativeWorldShade(WorldOut in, constant float4* u, depth2d<float> shadowMap,
                            depth2d<float> pointMap, texture2d<float> puddleMap, texture2d<float> grade,
                            texture2d<float> blueNoise, texture2d<float> giMap, depth2d<float> giDepth,
-                           texture2d<float> giRaw, texture2d<float> prevColor RT_PARAMS) {
+                           texture2d<float> giRaw, texture2d<float> prevColor, texture2d<half> rtShadowMap RT_PARAMS) {
         float3 n = in.normal;
         bool traced = NATIVE_RT && u[78].x > 0.5;
         // Pass views (u[79].x): 1 AO, 2 GI (bounce + sky, denoised), 3 GI before denoising, 4 reflections, 5 foam, 6 albedo, 7 normal, 8 light.
@@ -3910,7 +4045,16 @@ final class NativeGameView: PlatformView {
             tracer = !checker || ((uint(in.position.x) ^ uint(in.position.y) ^ uint(u[78].w)) & 1u) == 0u;
             #endif
             float visibility = 1.0;
-            if (sunFacing > 0.0 && !tracedShadows) visibility = nativeSunVisibility(in.world, n, u, shadowMap);
+            bool screenRT = u[114].w > 0.5;
+            half3 screenVis = half3(1.0h);
+            if (screenRT) {
+                constexpr sampler rtS(filter::linear, address::clamp_to_edge);
+                float2 suv = in.position.xy / float2(giDepth.get_width(), giDepth.get_height());
+                screenVis = rtShadowMap.sample(rtS, suv).rgb;
+            }
+            if (sunFacing > 0.0 && !tracedShadows) {
+                visibility = screenRT ? (u[27].x > 0.5 ? float(screenVis.r) : 1.0) : nativeSunVisibility(in.world, n, u, shadowMap);
+            }
             #if NATIVE_RT
             float sunHit = 0.0;
             if (tracer && sunFacing > 0.0 && tracedShadows && u[27].x > 0.5) {
@@ -3939,7 +4083,10 @@ final class NativeGameView: PlatformView {
                 float4 c = nativeLightCol(i, u);
                 float face = 0.45 + 0.55 * max(0.0, dot(delta / max(d, 0.01), n));
                 float pointVisibility = 1.0;
-                if (!tracedShadows && i + 1 == int(u[27].z) && reach > 0.0) {
+                if (screenRT && reach > 0.0) {
+                    if (i == 0) pointVisibility = mix(0.22, 1.0, float(screenVis.g));
+                    else if (i == 1 && u[114].w > 1.5) pointVisibility = mix(0.22, 1.0, float(screenVis.b));
+                } else if (!tracedShadows && i + 1 == int(u[27].z) && reach > 0.0) {
                     pointVisibility = mix(0.22, 1.0, nativePointVisibility(in.world, n, p, pointMap));
                 }
                 #if NATIVE_RT
@@ -4155,7 +4302,8 @@ final class NativeGameView: PlatformView {
                                               texture2d<float> giMap [[texture(8)]],
                                               depth2d<float> giDepth [[texture(9)]],
                                               texture2d<float> giRaw [[texture(10)]],
-                                              texture2d<float> prevColor [[texture(12)]] RT_BIND) {
+                                              texture2d<float> prevColor [[texture(12)]],
+                                              texture2d<half> rtShadowMap [[texture(13)]] RT_BIND) {
         // Camera cutaway: see nativeCutEdge.
         float cutK = 0.0;
         if (nativeCutaway && u[108].w > 0.01) {
@@ -4165,7 +4313,7 @@ final class NativeGameView: PlatformView {
             else if (nativeCutHash(in.position.xy, blueNoise) < u[108].w * edge) discard_fragment();
         }
         WorldTargets out;
-        out.color = nativeWorldShade(in, u, shadowMap, pointMap, puddleMap, grade, blueNoise, giMap, giDepth, giRaw, prevColor RT_ARGS);
+        out.color = nativeWorldShade(in, u, shadowMap, pointMap, puddleMap, grade, blueNoise, giMap, giDepth, giRaw, prevColor, rtShadowMap RT_ARGS);
         if (cutK > 0.0) out.color.rgb = mix(out.color.rgb, half3(0.2, 0.45, 1.0), half(0.7 * cutK));
         // A point that was behind last frame's camera has no history.
         if (in.prev.z <= u[70].w || in.cur.z <= 0.0) { out.motion = half4(0.0); return out; }
@@ -5256,5 +5404,99 @@ final class NativeGameView: PlatformView {
         }
         return half4(wSum > 1e-5 ? sum / wSum : center);
     }
+    #if NATIVE_RT
+    // Half-res same-frame depth-buffer RT shadow trace: 1 sun ray + 1..2 point-light rays with zero
+    // overdraw, temporally accumulated (up to 8 frames) into rgba8Unorm (r=sun, g=light0, b=light1, a=count/8).
+    fragment half4 nativeRTShadowTrace(PresentOut in [[stage_in]], depth2d<float> depth [[texture(0)]],
+                                       depth2d<float> prevDepth [[texture(1)]], texture2d<half> hist [[texture(2)]],
+                                       texture2d<float> blueNoise [[texture(7)]], constant float4* u [[buffer(1)]],
+                                       constant float4& params [[buffer(0)]] RT_BIND) {
+        constexpr sampler s(filter::linear, address::clamp_to_edge);
+        float2 sz = params.xy;
+        int2 px = int2(in.position.xy);
+        float raw;
+        float3 p = giWorld(px, sz, depth, u, raw);
+        if (raw >= 1.0) return half4(1.0h, 1.0h, 1.0h, 0.125h);
+        float3 n = giNormal(px, sz, depth, u, p);
+        float z = dot(p - u[0].xyz, u[3].xyz);
+        float3 origin = p + n * (0.12 + z * 0.002);
+        uint frameN = uint(u[78].w);
+        float2 xi = fract(blueNoise.read(uint2(px) & 63u).gr + float(frameN) * float2(0.7548777, 0.5698403));
+
+        float sunVis = 1.0;
+        if (u[27].x > 0.5 && dot(n, u[7].xyz) > 0.0) {
+            float3 sd = u[7].xyz;
+            float3 t1 = normalize(cross(sd, abs(sd.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0)));
+            float3 t2 = cross(sd, t1);
+            float r = 0.012 * sqrt(xi.x), phi = 6.2831853 * xi.y;
+            float3 dir = normalize(sd + t1 * (r * cos(phi)) + t2 * (r * sin(phi)));
+            sunVis = rtOccluded(origin, dir, 400.0, rtScene) ? 0.0 : 1.0;
+        }
+
+        int maxLights = min(int(params.w + 0.5), int(u[10].w));
+        float pVis0 = 1.0, pVis1 = 1.0;
+        for (int i = 0; i < maxLights; i++) {
+            float4 lp = nativeLightPos(i, u);
+            float3 delta = lp.xyz - p;
+            float d = length(delta);
+            float reach = saturate(1.0 - d / max(lp.w, 0.01));
+            float hole = (i + 1 == int(u[27].z)) ? max(2.0, u[8].w) : 10.0;
+            if (reach <= 0.0 || d <= hole + 2.0) continue;
+            float2 lxi = fract(xi + float(i + 1) * float2(0.3819660, 0.7548777));
+            float jz = lxi.x * 2.0 - 1.0, jphi = 6.2831853 * lxi.y;
+            float jr = sqrt(max(0.0, 1.0 - jz * jz));
+            float spread = (i + 1 == int(u[27].z)) ? 3.5 : 2.5;
+            float3 target = lp.xyz + float3(jr * cos(jphi), jr * sin(jphi), jz) * spread;
+            float3 to = target - origin;
+            float td = length(to);
+            float vis = (td > hole + 1.0 && rtOccluded(origin, to / td, td - hole, rtScene)) ? 0.0 : 1.0;
+            if (i == 0) pVis0 = vis;
+            else pVis1 = vis;
+        }
+
+        half3 now = half3(half(sunVis), half(pVis0), half(pVis1));
+        if (params.z < 0.5) return half4(now, 0.125h);
+        float2 uv = (float2(px) + 0.5) / sz;
+        float2 jitUv = float2(u[67].x, -u[67].y) * 0.5, prevJitUv = float2(u[67].z, -u[67].w) * 0.5;
+        float3 back = taaReproject(uv - jitUv, raw, u);
+        if (back.x <= 0.0 || back.x >= 1.0 || back.y <= 0.0 || back.y >= 1.0) return half4(now, 0.125h);
+        float od = prevDepth.sample(s, back.xy + prevJitUv);
+        float nearZ = u[70].w, farZ = u[71].w;
+        float oldZ = nearZ * farZ / (farZ - od * (farZ - nearZ));
+        if (od >= 1.0 || abs(oldZ - back.z) > max(0.6, back.z * 0.025)) return half4(now, 0.125h);
+        half4 prev = hist.sample(s, back.xy);
+        float frames = min(float(prev.a) * 8.0 + 1.0, 8.0);
+        return half4(mix(prev.rgb, now, half(1.0 / frames)), half(frames * 0.125));
+    }
+    // Single 3×3 depth+normal edge-aware bilateral pass for half-res RT shadows.
+    fragment half4 nativeRTShadowFilter(PresentOut in [[stage_in]], texture2d<half> src [[texture(0)]],
+                                        depth2d<float> depth [[texture(1)]], constant float4* u [[buffer(1)]]) {
+        float2 sz = float2(src.get_width(), src.get_height());
+        int2 px = int2(in.position.xy);
+        float raw;
+        float3 p = giWorld(px, sz, depth, u, raw);
+        half4 center = src.read(uint2(px));
+        if (raw >= 1.0) return center;
+        float3 nrm = giNormal(px, sz, depth, u, p);
+        float z = dot(p - u[0].xyz, u[3].xyz);
+        constexpr half kw[2] = {0.5h, 0.25h};
+        half3 sum = half3(0.0h);
+        half wSum = 0.0h;
+        float invDenom = 1.0 / (0.12 + z * 0.004);
+        for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+                int2 q = clamp(px + int2(x, y), int2(0), int2(sz) - 1);
+                float qRaw;
+                float3 qp = giWorld(q, sz, depth, u, qRaw);
+                if (qRaw >= 1.0) continue;
+                float plane = abs(dot(qp - p, nrm)) + 0.25 * max(0.0, length(qp - p) - z * 0.01);
+                half w = kw[abs(x)] * kw[abs(y)] * half(exp(-plane * invDenom));
+                sum += src.read(uint2(q)).rgb * w;
+                wSum += w;
+            }
+        }
+        return half4(wSum > 1e-4h ? sum / wSum : center.rgb, center.a);
+    }
+    #endif
     """
 }

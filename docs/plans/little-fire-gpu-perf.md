@@ -71,6 +71,18 @@ Hold a locked **60 fps** on physical **Apple TV 4K (4th gen, A19)** at 1080p TAA
 - **Follow-up (RT campfire fog wisps on `.balanced`)**: Enabled `rtOccluded` tracing for the campfire light inside `nativeMarchFog` whenever `rayScene.top != nil` (even when surface `rtShadows` is off at `.balanced`), restoring crisp volumetric fire wisps/shafts without paying for full-res surface RT shadow rays. Verified on `AppleTV18,1` (`night8`, 74 reports, thermal `0`): **59.9 fps** med (min 58.8, 4 missed), `gpuP95 15.28 ms` (`scene 4.27 · gi 2.81 · fog 2.48 · taa 1.67 · finish 0.74`).
 - **Follow-up (GI hemisphere ray trim on `.balanced`)**: Passed `baseRays = quality >= .high ? 2 : 1` in `encodeGI` (`params.w`) so `.balanced` traces 1 steady / 2 new-or-enclosed hemisphere rays + 1 NEE ray (with existing `2.0 / rays` normalization). Verified on `AppleTV18,1` (`night8`, 74 reports, thermal `0`): `gi` **2.81 → 2.08 ms (−26% wall-clock, ~33% real work with DVFS)**, **59.9 fps** med (min 58.9, 5 missed).
 
+### G7 — Depth pre-pass + same-frame half-res RT shadows (Option B, done — sustained 60 fps at `thermal 0` WITH RT shadows)
+- **Site**: `mobile/modules/native-arcade/ios/NativeGameView.swift` (`depthOnlyPipelines`, `cutDepthOnlyPipelines`, `encodeRTShadows`, `nativeRTShadowTrace`, `nativeRTShadowFilter`, `nativeWorldShade`).
+- **Architecture**:
+  - Lightweight depth-only pre-pass (`depth` = **0.00–0.02 ms** on Apple Silicon TBDR) populates `depth` before `scene`, enabling `depthEqualState` Early-Z in `scene` (zero forward overdraw).
+  - Half-res (`480×270`) same-frame RT shadow pass (`rt shadows` = **0.84 ms**, zero overdraw, ~15× fewer rays than inline forward RT shadows): traces 1 sun/moon ray + 1 point-light ray (`.balanced`) or 2 point-light rays (`.high`), temporally accumulates up to 8 frames with depth-disocclusion rejection into `rgba8Unorm`, and runs one 3×3 depth+normal edge-aware bilateral filter pass.
+  - `scene` samples `rtShadowFinal` (`texture(13)`) with zero inline RT shadow rays, and both `sun map` and `point map` are skipped (`0.00 ms`).
+- **Result (3-minute sustained `night8` thermal soak on physical `AppleTV18,1`, 346 reports)**:
+  - **`thermal max = 0` (`Nominal`) for all 3 minutes** — true same-frame RT shadows + RT GI + RT campfire fog wisps + 1080p TAAU without thermal throttling!
+  - **59.9 fps** median, **16 missed refreshes** across ~10,800 frames (0.15%), **JS p95 8.09 ms**, **GPU p95 15.17 ms**.
+  - **GPU passes (sum = 14.69 ms)**: `scene 4.04 · fog 2.67 · gi 2.04 · taa 1.76 · rt build 1.54 · rt shadows 0.84 · finish 0.75 · rt top 0.59 · rt extract 0.25 · bloom 0.13 · bloom add 0.08 · depth 0.00`.
+  - macOS Metal prototype verified compiling cleanly.
+
 ## Measurement protocol (every batch)
 
 1. Build & install Release `ALittleFireTV.app` on physical `AppleTV18,1` (`00008150-001E79E1218A401C`).
