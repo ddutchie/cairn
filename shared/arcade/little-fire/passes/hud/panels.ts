@@ -126,8 +126,8 @@ export function drawTitle(f: PanelsFrame): void {
   f.textC("KEEP CAMP STACKS LIT · SEEK RIM EVENTS BY DAY", cx, top + 29, "#a8e05f");
 
   const cards = s.classCardRects();
-  // Dim only the bottom dock so the world action above stays visible.
-  f.rect(0, cards[0].y - 8, f.W, f.H - (cards[0].y - 8), INK, 0.55);
+  const saved = s.savedRun;
+  const vt = s.valhallaToggleRect();
   for (const c of cards) {
     const spec = HERO_SPECS[c.id];
     const sel = s.heroClass === c.id;
@@ -152,7 +152,6 @@ export function drawTitle(f: PanelsFrame): void {
   const pointer = s.inputMode === "pointer";
   const pad = s.controllerConnected;
   const remote = s.controllerMode === "remote";
-  const saved = s.savedRun;
   const newRunFocused = s.titleFocus === "new-run";
   const startLabel = s.confirmNewRun ? "SURE?"
     : saved ? "NEW RUN" : (pointer || pad) ? "SPARK THE FIRE" : "TAP TO SPARK THE FIRE";
@@ -201,17 +200,29 @@ export function drawTitle(f: PanelsFrame): void {
     });
   }
 
-  // One line above the dock: the start-over warning, an old save's notice, or the best score.
-  const noteY = cards[0].y - 16;
+  // One line above the cards: the start-over warning, an old save's notice, or Best + Valhalla.
+  const noteY = cards[0].y - 19;
   if (saved && s.confirmNewRun) {
-    f.textC(`YOUR DAY ${saved.day} RUN WILL BE LOST`, cx, noteY, "#ff5e8a");
+    const msg = `YOUR DAY ${saved.day} RUN WILL BE LOST`;
+    const mw = textWidth(msg) + 12;
+    f.pill({ x: Math.round(cx - mw / 2), y: noteY, w: mw, h: 14 }, msg, {
+      bg: "#2a121b", border: "#ff5e8a", fg: "#ff5e8a",
+    });
   } else if (s.saveNotice) {
-    f.textC(s.saveNotice, cx, noteY, "#ffab82");
+    const mw = textWidth(s.saveNotice) + 12;
+    f.pill({ x: Math.round(cx - mw / 2), y: noteY, w: mw, h: 14 }, s.saveNotice, {
+      bg: "#1b1824", border: "#7a5248", fg: "#ffab82",
+    });
   } else {
-    const vt = s.valhallaToggleRect();
     if (vt) {
       // Valhalla reached once: the toggle sits right, the best score left.
-      if (s.best > 0) f.text(`BEST ${s.best}`, cards[0].x, noteY, "#c7d4e6");
+      if (s.best > 0) {
+        const bestLabel = `BEST ${s.best}`;
+        const bw = textWidth(bestLabel) + 12;
+        f.pill({ x: cards[0].x, y: vt.y, w: bw, h: vt.h }, bestLabel, {
+          bg: "#111829", border: "#3a465e", fg: "#c7d4e6",
+        });
+      }
       const valFocused = s.titleFocus === "valhalla";
       if (valFocused) f.strokeRect(vt.x - 2, vt.y - 2, vt.w + 4, vt.h + 4, "#fff2a0");
       // Red: Valhalla is the harder game.
@@ -220,7 +231,11 @@ export function drawTitle(f: PanelsFrame): void {
         border: valFocused ? "#fff2a0" : s.valhallaMode ? "#ff5e8a" : "#7a3a48",
       });
     } else if (s.best > 0) {
-      f.textC(`BEST ${s.best}`, cx, noteY, "#c7d4e6");
+      const bestLabel = `BEST ${s.best}`;
+      const bw = textWidth(bestLabel) + 12;
+      f.pill({ x: Math.round(cx - bw / 2), y: noteY, w: bw, h: 14 }, bestLabel, {
+        bg: "#111829", border: "#3a465e", fg: "#c7d4e6",
+      });
     }
   }
 }
