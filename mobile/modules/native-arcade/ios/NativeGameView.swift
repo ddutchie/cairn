@@ -566,17 +566,13 @@ final class NativeGameView: PlatformView {
             targetQuality = q
             quality = q
         }
-        if let boot, let view = Self.passViewFromPayload(boot, nestedKey: "fx") {
-            requestedView = view
-        }
         if let boot, let fx = Self.fxFromPayload(boot) {
             // Launch flags (`--crisp N`, `--taau`) win over the saved settings, for benches.
+            // Diagnostic pass toggles (`passesOff`, `passView`, `inset`) always reset on launch.
             if let c = fx.crisp, !Self.crispForced { crisp = c }
             if let t = fx.taa { taaOn = t }
             if let u = fx.upscale, !Self.crispForced { upscaleOn = u }
             if let o = fx.perfOverlay { perfOverlay = o }
-            if let off = fx.passesOff { passOff = Set(off) }
-            if let i = fx.inset { inset = i }
         }
         #if os(tvOS)
         // See lockTVResolution (self isn't available before super.init).

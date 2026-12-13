@@ -30,7 +30,13 @@ final class SaveStore {
               let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
         self.best = dict["best"] as? Int ?? 0
         self.save = dict["save"]
-        self.fx = dict["fx"] as? [String: Any]
+        if var fxDict = dict["fx"] as? [String: Any] {
+            // Never carry diagnostic pass toggles across launches.
+            fxDict.removeValue(forKey: "passesOff")
+            fxDict.removeValue(forKey: "passView")
+            fxDict.removeValue(forKey: "inset")
+            self.fx = fxDict
+        }
     }
 
     private func persist() {
@@ -62,7 +68,10 @@ final class SaveStore {
         if type == "save" {
             self.save = msg["save"] is NSNull ? nil : msg["save"]
             persist()
-        } else if type == "fx", let fxDict = msg["fx"] as? [String: Any] {
+        } else if type == "fx", var fxDict = msg["fx"] as? [String: Any] {
+            fxDict.removeValue(forKey: "passesOff")
+            fxDict.removeValue(forKey: "passView")
+            fxDict.removeValue(forKey: "inset")
             self.fx = fxDict
             persist()
         } else if type == "score", let score = msg["score"] as? Int, score > best {

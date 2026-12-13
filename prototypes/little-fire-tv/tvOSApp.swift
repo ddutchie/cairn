@@ -74,6 +74,8 @@ final class LittleFireTVViewController: GCEventViewController {
 
         // TV-safe overscan margins in logical game pixels (scale = 3 on 1080p, plus HUD_PAD = 4):
         // top/bottom 6 -> 30 pt, left/right 10 -> 42 pt.
+        let isBench = ProcessInfo.processInfo.arguments.contains("--bench-night") || ProcessInfo.processInfo.arguments.contains("--bench-cave")
+        let bootFx: [String: Any] = isBench ? ["crisp": 0] : (saveStore.fx ?? ["crisp": 0])
         var boot: [String: Any] = [
             "id": "little-fire",
             "width": 1920,
@@ -86,7 +88,7 @@ final class LittleFireTVViewController: GCEventViewController {
             "standalone": true,
             "controller": "remote",
             "best": saveStore.best,
-            "fx": saveStore.fx ?? ["crisp": 0],
+            "fx": bootFx,
         ]
         if let saved = saveStore.save {
             boot["save"] = saved
