@@ -231,7 +231,15 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
   private hdrBuffer = false;
   private hdrPixels: Uint8Array | null = null;
 
-  constructor(canvas: HTMLCanvasElement, width: number, height: number, gpu3D = true, hdr = false, private readonly nativeHdr?: NativeHdrFrameSink) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    width: number,
+    height: number,
+    gpu3D = true,
+    hdr = false,
+    private readonly nativeHdr?: NativeHdrFrameSink,
+    private readonly screenScale?: () => number,
+  ) {
     this.canvas = canvas;
     this.gpu3DEnabled = gpu3D;
     this.W = width;
@@ -253,7 +261,22 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
 
   private wantOutK(): number {
     const fx = arcadeFx();
-    return this.glCanvas ? res3dScale(fx.res3d, fx.crisp) : 1;
+    const res = this.glCanvas ? res3dScale(fx.res3d, fx.crisp) : 1;
+    const screen = this.screenK();
+    if (!screen || !this.glCanvas) return res;
+    // The host shows each game pixel as `screen` device pixels. Full 3D pixels
+    // draw at that density, so the page shows the canvas 1:1. Coarser 3D
+    // pixels stay coarse when they divide the screen evenly (the page then
+    // enlarges them by a whole number, nearest neighbour); otherwise they
+    // draw at the screen's density too, rather than at uneven sizes.
+    if (fx.res3d === "full" && fx.crisp) return screen;
+    return screen % res === 0 ? res : screen;
+  }
+
+  /** Device pixels per game pixel when the host fits the canvas to whole screen pixels, else 0. */
+  private screenK(): number {
+    const k = this.screenScale?.() ?? 0;
+    return Number.isInteger(k) && k >= 1 ? k : 0;
   }
 
   /** Size the canvas for `k` and reset the drawing state a resize clears. */
@@ -517,24 +540,31 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       lastGlMs = null;
       return false;
     }
-    const crispK = arcadeFx().crisp;
+    const fx = arcadeFx();
+    const crispK = fx.crisp;
     const resK = crispK || 1;
-    const glW = fb.w * resK;
-    const glH = fb.h * resK;
+    // Isolated pass for the tri programs (shadow-on-world reads it here;
+    // the composite pass reads the same index in present()).
+    const debugAcoustics = fx.debug3d === "acoustics";
+    const debugView = fx.debug3d;
+    const debugIdx = debugAcoustics ? 1 : Math.max(0, DEBUG3D_VIEWS.indexOf(debugView));
+    // Temporal upscaling draws the scene smaller and lets TAA rebuild the
+    // Crisp size; debug views show the raw passes, so they skip it. On a
+    // canvas fitted to whole screen pixels, TAA rebuilds no more than the
+    // screen shows (Crisp 3 on a Steam Deck: 960x600 rebuilt to 1280x800),
+    // since anything past that would only be averaged away again.
+    const upscaling = debugIdx === 0 && fx.upscale && fx.taa && resK >= 2;
+    const screen = this.screenK();
+    const outRes = upscaling && screen && fx.res3d === "full" ? Math.min(resK, screen) : resK;
+    const glW = fb.w * outRes;
+    const glH = fb.h * outRes;
     const ren = this.ensureGpu(glW, glH);
     if (!ren) {
       fb.gpuOnly = false;
       lastGpuPath = "cpu";
       return false;
     }
-    // Isolated pass for the tri programs (shadow-on-world reads it here;
-    // the composite pass reads the same index in present()).
-    const debugAcoustics = arcadeFx().debug3d === "acoustics";
-    const debugView = arcadeFx().debug3d;
-    const debugIdx = debugAcoustics ? 1 : Math.max(0, DEBUG3D_VIEWS.indexOf(debugView));
-    // Temporal upscaling draws the scene smaller and lets TAA rebuild the
-    // Crisp size; debug views show the raw passes, so they skip it.
-    const renK = debugIdx === 0 && ren.setOutputSize ? renderScale(arcadeFx()) : resK;
+    const renK = debugIdx === 0 && ren.setOutputSize ? Math.min(renderScale(fx), outRes) : outRes;
     ren.setSize(Math.round(fb.w * renK), Math.round(fb.h * renK));
     ren.setOutputSize?.(glW, glH);
     lastHdr = ren.hdrTargets?.() ?? null;
@@ -723,7 +753,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       bloom: post?.bloom ?? 0,
       vignette: !post || fb.customBackdrop ? 0 : post.vignette,
       grain: !post || fb.customBackdrop ? 0 : post.grain,
-      grainCell: Math.max(1, Math.round(resK / this.outK)),
+      grainCell: Math.max(1, Math.round(outRes / this.outK)),
       seed: post?.seed ?? 0,
       debug: debugIdx,
       quality: qualIdx,
@@ -747,7 +777,9 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     // Crisp frames bigger than the canvas are averaged down on the GPU: the
     // browser's bilinear downscale reads only 4 of every 16 samples at 4×.
     // Only whole ratios can be box-averaged; Crisp 3 on Double (1.5) is resampled by the canvas.
-    const ratio = resK / this.outK;
+    // A frame smaller than the canvas (Crisp 4 on a 4K screen at 6x) is enlarged smoothly,
+    // so the 3D stays soft-edged while the 2D art on top keeps its exact pixels.
+    const ratio = outRes / this.outK;
     const down = Number.isInteger(ratio) ? ratio : 1;
     if (nativeOutput) {
       if (packHdrOutput && this.nativeHdr && this.gl) {
@@ -770,7 +802,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       const sw = Math.floor(glW / down), sh = Math.floor(glH / down);
       this.ctx.drawImage(this.glCanvas!, 0, glH - sh, sw, sh, dx, dy, dw, dh);
     } else {
-      if (ratio > 1) this.ctx.imageSmoothingEnabled = true;
+      if (ratio > 1 || (ratio < 1 && this.screenK())) this.ctx.imageSmoothingEnabled = true;
       this.ctx.drawImage(this.glCanvas!, 0, 0, glW, glH, dx, dy, dw, dh);
       this.ctx.imageSmoothingEnabled = false;
     }
@@ -994,7 +1026,17 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
 /** Create a Canvas2D PixelBackend bound to an existing screen `<canvas>`. */
 export function createCanvasBackend(
   canvas: HTMLCanvasElement,
-  opts?: { gpu3D?: boolean; hdr?: boolean; nativeHdr?: NativeHdrFrameSink },
+  opts?: {
+    gpu3D?: boolean;
+    hdr?: boolean;
+    nativeHdr?: NativeHdrFrameSink;
+    /**
+     * Device pixels per game pixel, when the host sizes the canvas to a whole
+     * number of them (see `fitScreen`); 0 or absent keeps the old sizing. The
+     * canvas then draws at the screen's own pixels and the page never rescales it.
+     */
+    screenScale?: () => number;
+  },
 ): PixelBackend<HTMLCanvasElement, void> {
   const gpu3D = opts?.gpu3D ?? true;
   // A new game starts with an empty census, so a 2D one never shows the last 3D game's.
@@ -1002,7 +1044,7 @@ export function createCanvasBackend(
   lastGpuMs = lastGlMs = null;
   lastUploadKb = 0;
   return {
-    createSurface: (w, h) => new CanvasPixelSurface(canvas, w, h, gpu3D, opts?.hdr, opts?.nativeHdr),
+    createSurface: (w, h) => new CanvasPixelSurface(canvas, w, h, gpu3D, opts?.hdr, opts?.nativeHdr, opts?.screenScale),
     makeImage: rgbaToCanvas,
     makeAtlas: makeStackAtlas,
   };

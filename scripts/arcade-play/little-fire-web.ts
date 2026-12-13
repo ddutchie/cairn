@@ -16,9 +16,9 @@ import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
 import { arcadeFx, DESKTOP_ARCADE_FX, parseArcadeFx, setArcadeFx, subscribeArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import { createFrameProbe } from "@cairn/shared/arcade/pixel/hitch";
 import { NO_HUD, type PixelHud } from "@cairn/shared/arcade/pixel/hud";
-import { clamp } from "@cairn/shared/arcade/pixel/kinds";
 import { INK } from "@cairn/shared/arcade/pixel/painter";
 import { canPause } from "@cairn/shared/arcade/pixel/pause";
+import { fitScreen, type ScreenFit } from "@cairn/shared/arcade/pixel/screen-fit";
 import { isRunOver } from "@cairn/shared/arcade/pixel/results";
 import { StepClock } from "@cairn/shared/arcade/pixel/step-clock";
 
@@ -98,19 +98,16 @@ function detectTouch(): boolean {
   return Boolean(window.matchMedia?.("(pointer: coarse)").matches && navigator.maxTouchPoints > 0);
 }
 
-function computeDims(vw: number, vh: number): { gw: number; gh: number; scale: number } {
-  const w = Math.max(1, vw);
-  const h = Math.max(1, vh);
-  if (h > w) {
-    const gw = 233;
-    const gh = Math.round(clamp(Math.round(gw * (h / w)), 320, 460));
-    const scale = Math.min(w / gw, h / gh);
-    return { gw, gh, scale };
-  }
-  const gh = 320;
-  const gw = Math.round(clamp(Math.round(gh * (w / h)), 180, 960));
-  const scale = Math.min(w / gw, h / gh);
-  return { gw, gh, scale };
+/** The stage's size in CSS pixels, fractional where the layout is. */
+function stageBox(stage: HTMLElement): { w: number; h: number } {
+  const r = stage.getBoundingClientRect();
+  return { w: r.width || window.innerWidth, h: r.height || window.innerHeight };
+}
+
+/** Grid and canvas box for the stage at the screen's real pixel density (see `fitScreen`). */
+function computeFit(stage: HTMLElement): ScreenFit {
+  const { w, h } = stageBox(stage);
+  return fitScreen(w, h, window.devicePixelRatio || 1);
 }
 
 function readSafeHud(scale: number): PixelHud {
@@ -132,14 +129,20 @@ function boot(): void {
   const stage = document.getElementById("stage") ?? document.body;
   const canvas = document.getElementById("game") as HTMLCanvasElement;
 
-  let { gw, gh, scale } = computeDims(stage.clientWidth || window.innerWidth, stage.clientHeight || window.innerHeight);
-  let hud = readSafeHud(scale);
+  let fit = computeFit(stage);
+  let { gw, gh } = fit;
+  let hud = readSafeHud(fit.cssScale);
 
   canvas.width = gw;
   canvas.height = gh;
+  // Placed by hand, not by the stage's flex centring, so the canvas starts on
+  // a whole device pixel and every game pixel covers exactly `fit.k` of them.
   const applyCanvasCss = () => {
-    canvas.style.width = `${Math.round(gw * scale)}px`;
-    canvas.style.height = `${Math.round(gh * scale)}px`;
+    canvas.style.position = "absolute";
+    canvas.style.left = `${fit.left}px`;
+    canvas.style.top = `${fit.top}px`;
+    canvas.style.width = `${fit.cssW}px`;
+    canvas.style.height = `${fit.cssH}px`;
   };
   applyCanvasCss();
 
@@ -156,7 +159,11 @@ function boot(): void {
     });
 
   let sim = createSim(readJson<unknown>(SAVE_KEY));
-  const backend = createCanvasBackend(canvas, { gpu3D: new URLSearchParams(location.search).get("cpu") !== "1" });
+  const backend = createCanvasBackend(canvas, {
+    gpu3D: new URLSearchParams(location.search).get("cpu") !== "1",
+    // Draw at the screen's own pixels, so the page never rescales the frame.
+    screenScale: () => (fit.exact ? fit.k : 0),
+  });
   let ren = new LittleFireRenderer(backend, sim);
 
   const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
@@ -288,19 +295,29 @@ function boot(): void {
 
   // Resize handling
   const onResize = () => {
-    const next = computeDims(stage.clientWidth || window.innerWidth, stage.clientHeight || window.innerHeight);
-    const nextHud = readSafeHud(next.scale);
+    const next = computeFit(stage);
+    const nextHud = readSafeHud(next.cssScale);
     const dimsChanged = next.gw !== gw || next.gh !== gh || nextHud.top !== hud.top || nextHud.bottom !== hud.bottom;
+    fit = next;
     gw = next.gw;
     gh = next.gh;
-    scale = next.scale;
     hud = nextHud;
     applyCanvasCss();
+    // The backend picks up a new scale at its next clear; a new grid needs the renderer too.
     if (dimsChanged) ren.resize(gw, gh, hud);
     ren.draw(0);
   };
   window.addEventListener("resize", onResize);
   window.visualViewport?.addEventListener("resize", onResize);
+  // Dragging the window to a screen with another pixel density fires no resize.
+  const watchDpr = () => {
+    const mq = window.matchMedia?.(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    mq?.addEventListener("change", () => {
+      onResize();
+      watchDpr();
+    }, { once: true });
+  };
+  watchDpr();
 
   // Coordinate mapping
   const clientToGame = (clientX: number, clientY: number): [number, number] => {
@@ -562,7 +579,7 @@ function boot(): void {
         gl?.getExtension("WEBGL_lose_context")?.loseContext();
         const quick = benchMode.endsWith("-quick") || benchMode === "quick";
         const sceneName = benchMode.replace(/-quick$/, "");
-        log(`[deck-bench] scene=${sceneName} quick=${quick} dims=${gw}x${gh} viewport=${window.innerWidth}x${window.innerHeight} dpr=${window.devicePixelRatio}`);
+        log(`[deck-bench] scene=${sceneName} quick=${quick} dims=${gw}x${gh} k=${fit.k}${fit.exact ? "" : " (fractional)"} viewport=${window.innerWidth}x${window.innerHeight} dpr=${window.devicePixelRatio}`);
         log(`[deck-bench] gl=${rendererStr}`);
         log(`[deck-bench] defaultFx=${JSON.stringify(initialFx)}`);
 
