@@ -478,7 +478,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     const kind = kinds[index];
     const reliefKind = shape === "ring" || index === shaftIdx ? null : (kind ?? (gr.role === "sanctum" ? "sanctum" : null));
     const relief = reliefKind
-      ? chamberRelief(reliefKind, chamberWidth, chamberDepth, reliefRoll, [...floor.values()], interior)
+      ? chamberRelief(reliefKind, chamberWidth, chamberDepth, reliefRoll, floor, KEY_SPAN, interior)
       : new Map<string, number>();
 
     // Optional wardstone raised pocket (at most 1 room per cave!)
