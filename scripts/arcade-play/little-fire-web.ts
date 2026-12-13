@@ -6,10 +6,10 @@
  */
 import { AmbiencePlayer } from "@app/components/arcade/ambience";
 import { createGamepadPoller } from "@app/components/arcade/gamepad";
-import { runGpuBench } from "@app/components/arcade/gpu-bench";
+import { benchText, runGpuBench } from "@app/components/arcade/gpu-bench";
 import { MusicPlayer, withStingers } from "@app/components/arcade/music";
 import { mountPerfOverlay } from "@app/components/arcade/perf-overlay";
-import { createCanvasBackend, gpuRenderStats } from "@app/components/arcade/pixel/canvas-backend";
+import { createCanvasBackend, gpuPassMs, gpuRenderStats, setGpuAudit } from "@app/components/arcade/pixel/canvas-backend";
 import { context, playEvents, playImpactEcho, playSound, setSoundPaused } from "@app/components/arcade/sound";
 import { LittleFireRenderer } from "@cairn/shared/arcade/little-fire/render";
 import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
@@ -33,13 +33,15 @@ declare global {
       quit(): void;
       get?(key: string): unknown;
       set?(key: string, value: unknown): boolean;
+      report?(text: string): void;
+      done?(code?: number): void;
     };
   }
 }
 
 function defaultFx(isTouch: boolean): ArcadeFx {
   if (window.__littleFireApp) {
-    return { ...DESKTOP_ARCADE_FX, quality: "high", crisp: 3, res3d: "full", taa: true, upscale: false, grain: true, acoustics: true };
+    return { ...DESKTOP_ARCADE_FX, quality: "high", crisp: 3, res3d: "full", taa: true, upscale: true, grain: true, acoustics: true };
   }
   if (isTouch) {
     return { ...DESKTOP_ARCADE_FX, quality: "low", crisp: 0, res3d: "game", taa: true, grain: false };
@@ -540,6 +542,116 @@ function boot(): void {
 
   document.documentElement.style.background = INK;
   document.body.style.background = INK;
+
+  const benchMode = new URLSearchParams(location.search).get("bench");
+  if (benchMode) {
+    const log = (line: string) => {
+      if (window.__littleFireApp?.report) window.__littleFireApp.report(line);
+      else console.log(line);
+    };
+    void (async () => {
+      try {
+        const probeCanvas = document.createElement("canvas");
+        const gl = probeCanvas.getContext("webgl2");
+        const dbg = gl?.getExtension("WEBGL_debug_renderer_info");
+        const hasTimer = Boolean(gl?.getExtension("EXT_disjoint_timer_query_webgl2"));
+        const rendererStr = gl
+          ? `${gl.getParameter(dbg ? dbg.UNMASKED_RENDERER_WEBGL : gl.RENDERER)} | ${gl.getParameter(gl.VERSION)} | timerQuery=${hasTimer}`
+          : "no-webgl2";
+        gl?.getExtension("WEBGL_lose_context")?.loseContext();
+        const quick = benchMode.endsWith("-quick") || benchMode === "quick";
+        const sceneName = benchMode.replace(/-quick$/, "");
+        log(`[deck-bench] scene=${sceneName} quick=${quick} dims=${gw}x${gh} viewport=${window.innerWidth}x${window.innerHeight} dpr=${window.devicePixelRatio}`);
+        log(`[deck-bench] gl=${rendererStr}`);
+        log(`[deck-bench] defaultFx=${JSON.stringify(initialFx)}`);
+
+        sim.standaloneSeed = 42;
+        sim.startGame("melee");
+        if (sceneName === "cave") {
+          sim.setPhase("day");
+          sim.discoverCave();
+          if (sim.caveEntrance) Object.assign(sim.hero, sim.caveEntrance);
+          sim.enterCave();
+        } else if (sceneName === "day") {
+          sim.setPhase("day");
+        } else {
+          sim.setPhase("night");
+        }
+        setGpuAudit(true, 0);
+        // Warm up terrain, meshes, shadows and shaders.
+        for (let i = 0; i < 60; i++) sim.step();
+        for (let i = 0; i < 25; i++) {
+          ren.draw(0);
+          await new Promise((r) => requestAnimationFrame(r));
+        }
+
+        // 1. Live gameplay sample (120 frames, tight loop + rAF) at current default settings.
+        const sampleFrames = quick ? 90 : 180;
+        const stepsArr: number[] = [];
+        const drawsArr: number[] = [];
+        const glArr: number[] = [];
+        const jsBuildArr: number[] = [];
+        let lastTris = 0;
+        let lastUploadKb = 0;
+        let lastGpuMs: number | null = null;
+        for (let f = 0; f < sampleFrames; f++) {
+          await new Promise<number>((r) => requestAnimationFrame(r));
+          const s0 = performance.now();
+          sim.step();
+          stepsArr.push(performance.now() - s0);
+          const d0 = performance.now();
+          ren.draw(0);
+          const dMs = performance.now() - d0;
+          drawsArr.push(dMs);
+          const st = gpuRenderStats();
+          const gMs = st.glMs ?? 0;
+          glArr.push(gMs);
+          jsBuildArr.push(Math.max(0, dMs - gMs));
+          lastTris = st.tris;
+          lastUploadKb = st.uploadKb;
+          lastGpuMs = st.gpuMs;
+        }
+        const pct = (arr: number[], p: number) => {
+          const sorted = [...arr].sort((a, b) => a - b);
+          return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] ?? 0;
+        };
+        log(
+          `[deck-bench] live (${sampleFrames}f): ` +
+          `step p50=${pct(stepsArr, 0.5).toFixed(2)}ms | ` +
+          `draw p50=${pct(drawsArr, 0.5).toFixed(2)} p95=${pct(drawsArr, 0.95).toFixed(2)}ms ` +
+          `(jsBuild p50=${pct(jsBuildArr, 0.5).toFixed(2)}ms, glSubmit+blit p50=${pct(glArr, 0.5).toFixed(2)}ms) | ` +
+          `hwGpuMs=${lastGpuMs?.toFixed(2) ?? "n/a"} tris=${lastTris} uploadKb=${lastUploadKb.toFixed(1)}`
+        );
+        const passes = gpuPassMs();
+        if (passes) {
+          const parts = Object.entries(passes)
+            .sort((a, b) => b[1] - a[1])
+            .map(([k, v]) => `${k}=${v.toFixed(2)}`)
+            .join(" ");
+          log(`[deck-bench] gpuPasses(ms): ${parts}`);
+        }
+        setGpuAudit(false, 0);
+
+        if (!quick) {
+          // 2. Full GPU pass-audit & Crisp/quality matrix benchmark.
+          log("[deck-bench] starting runGpuBench...");
+          const run = await runGpuBench({
+            draw: () => ren.draw(0),
+            progress: (done, total) => {
+              if (done === total || done % 10 === 0) log(`[deck-bench] progress ${done}/${total}`);
+            },
+          });
+          log(benchText(run, `little-fire ${gw}x${gh} (steamdeck ${sceneName})`));
+        }
+        window.__littleFireApp?.done?.(0);
+      } catch (err) {
+        log(`[deck-bench] ERROR: ${err instanceof Error ? err.stack ?? err.message : String(err)}`);
+        window.__littleFireApp?.done?.(1);
+      }
+    })();
+    return;
+  }
+
   requestAnimationFrame(frame);
 }
 

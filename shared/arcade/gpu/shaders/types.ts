@@ -137,6 +137,12 @@ export interface PortRenderer {
   resetStream(): void;
   /** Triangles drawn into the shadow maps only (`tris` × 9 position floats); cleared by `resetStream`. */
   uploadCasters?(pos: Float32Array, tris: number): void;
+  /** Upload a static local-space resident mesh VBO (12 floats/vertex: pos, nrm, col, meta). */
+  uploadResidentMesh?(id: number, verts: Float32Array, triCount: number): void;
+  /** Free a previously uploaded resident mesh VBO. */
+  removeResidentMesh?(id: number): void;
+  /** Submit this frame's resident mesh instance batches (24 floats/instance). */
+  setResidentInstances?(batches: ReadonlyArray<{ id: number; data: Float32Array; count: number }>, rig: RigUniforms | null): void;
   /** How many point lights may cast shadows (quality tier), up to `MAX_PT_SHADOWS`. */
   setShadowLights?(count: number): void;
   /** Reset resident static VBO groups when a new terrain chunk version is uploaded. */

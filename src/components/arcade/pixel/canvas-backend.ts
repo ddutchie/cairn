@@ -12,7 +12,7 @@ import type { Model } from "@cairn/shared/arcade/pixel/models";
 import type { AtlasHandle, PixelBackend, PixelSurface, StackOptions } from "@cairn/shared/arcade/pixel/painter";
 import { createBrowserTerrainBackground } from "./browser-terrain";
 import type { TerrainBackground } from "@cairn/shared/arcade/little-fire/passes/terrain-work";
-import type { Framebuffer3D, PortTerrainChunk } from "@cairn/shared/arcade/pixel/raster3d";
+import type { Framebuffer3D, Mesh3D, PortTerrainChunk } from "@cairn/shared/arcade/pixel/raster3d";
 import { bakePortSoup, createPortSoupScratch, portRig } from "@cairn/shared/arcade/gpu/port";
 import { makePortRenderer, type PortRenderer } from "@cairn/shared/arcade/gpu/shaders";
 
@@ -138,6 +138,88 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
   private terrainChunks = new Map<string, PortTerrainChunk>();
   private lastCalls = 0;
   private lastTris = 0;
+  private residentMeshMap = new WeakMap<Mesh3D, { id: number; triCount: number; data: Float32Array; count: number }>();
+  private residentMeshNextId = 1;
+  private activeResidentBatches: Array<{ id: number; triCount: number; data: Float32Array; count: number }> = [];
+
+  private readonly captureResidentMesh = (
+    mesh: Mesh3D,
+    transform: ArrayLike<number>,
+    tint: number,
+    emit: number | undefined,
+    sunMul: number,
+    lit: boolean,
+    swayX = 0,
+    swayY = 0,
+    swayZ = 0,
+    swayWeightScale = 0,
+    spec = 0,
+    shin = 0,
+  ): boolean => {
+    const ren = this.glRen;
+    if (!ren?.uploadResidentMesh) return false;
+    const tris = mesh.tris;
+    const triCount = tris.length;
+    if (triCount === 0) return true;
+    let entry = this.residentMeshMap.get(mesh);
+    if (!entry) {
+      const verts = new Float32Array(triCount * 36);
+      const swayW = mesh.sway;
+      for (let i = 0; i < triCount; i++) {
+        const t = tris[i];
+        const ux = t.bx - t.ax, uy = t.by - t.ay, uz = t.bz - t.az;
+        const vx = t.cx - t.ax, vy = t.cy - t.ay, vz = t.cz - t.az;
+        let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const nLen = Math.hypot(nx, ny, nz);
+        if (nLen > 1e-6) { nx /= nLen; ny /= nLen; nz /= nLen; }
+        else { nx = 0; ny = 0; nz = 1; }
+        const em = t.emit ?? 0;
+        const wa = swayW ? swayW[i * 3] : -1;
+        const wb = swayW ? swayW[i * 3 + 1] : -1;
+        const wc = swayW ? swayW[i * 3 + 2] : -1;
+        const o = i * 36;
+        verts[o] = t.ax; verts[o + 1] = t.ay; verts[o + 2] = t.az;
+        verts[o + 3] = nx; verts[o + 4] = ny; verts[o + 5] = nz;
+        verts[o + 6] = t.r; verts[o + 7] = t.g; verts[o + 8] = t.b;
+        verts[o + 9] = em; verts[o + 10] = wa; verts[o + 11] = 0;
+        verts[o + 12] = t.bx; verts[o + 13] = t.by; verts[o + 14] = t.bz;
+        verts[o + 15] = nx; verts[o + 16] = ny; verts[o + 17] = nz;
+        verts[o + 18] = t.r; verts[o + 19] = t.g; verts[o + 20] = t.b;
+        verts[o + 21] = em; verts[o + 22] = wb; verts[o + 23] = 0;
+        verts[o + 24] = t.cx; verts[o + 25] = t.cy; verts[o + 26] = t.cz;
+        verts[o + 27] = nx; verts[o + 28] = ny; verts[o + 29] = nz;
+        verts[o + 30] = t.r; verts[o + 31] = t.g; verts[o + 32] = t.b;
+        verts[o + 33] = em; verts[o + 34] = wc; verts[o + 35] = 0;
+      }
+      const id = this.residentMeshNextId++;
+      ren.uploadResidentMesh(id, verts, triCount);
+      entry = { id, triCount, data: new Float32Array(24 * 8), count: 0 };
+      this.residentMeshMap.set(mesh, entry);
+    }
+    if (entry.count === 0) this.activeResidentBatches.push(entry);
+    const off = entry.count * 24;
+    if (off + 24 > entry.data.length) {
+      const next = new Float32Array(entry.data.length * 2);
+      next.set(entry.data);
+      entry.data = next;
+    }
+    const d = entry.data;
+    for (let k = 0; k < 12; k++) d[off + k] = transform[k];
+    d[off + 12] = tint;
+    d[off + 13] = emit ?? -1;
+    d[off + 14] = sunMul;
+    d[off + 15] = lit ? 1 : 0;
+    d[off + 16] = swayX;
+    d[off + 17] = swayY;
+    d[off + 18] = swayZ;
+    d[off + 19] = swayWeightScale;
+    d[off + 20] = spec;
+    d[off + 21] = shin;
+    d[off + 22] = 0;
+    d[off + 23] = 0;
+    entry.count++;
+    return true;
+  };
 
   private readonly hdrDisplay: MediaQueryList | null;
   private hdrBuffer = false;
@@ -456,7 +538,11 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       // Frame 0 was already rendered on CPU before gpuOnly was armed; arm for
       // all subsequent frames and let blitFB present the CPU buffer once.
       fb.gpuOnly = true;
+      if (ren.uploadResidentMesh) fb.drawResidentMesh = this.captureResidentMesh;
       return false;
+    }
+    if (ren.uploadResidentMesh && fb.drawResidentMesh !== this.captureResidentMesh) {
+      fb.drawResidentMesh = this.captureResidentMesh;
     }
     lastGpuPath = "gpu";
     this.syncOutK();
@@ -581,7 +667,8 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       this.lastStaticVersion = -1;
       this.lastStaticTris = 0;
     }
-    if (cam && (records.length > 0 || this.lastStaticTris > 0)) {
+    let residentInstKb = 0;
+    if (cam && (records.length > 0 || this.lastStaticTris > 0 || this.activeResidentBatches.length > 0)) {
       ren.resetStream();
       ren.setShadowLights?.(qualIdx + 1);
       ren.uploadCasters?.(fb.casterPos, fb.casterCount);
@@ -595,7 +682,18 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         streamTris = soup.triCount;
         uploadedTris += soup.triCount;
       }
+      let residentTris = 0;
+      if (this.activeResidentBatches.length > 0) {
+        ren.setResidentInstances?.(this.activeResidentBatches, frameRig);
+        for (let bi = 0; bi < this.activeResidentBatches.length; bi++) {
+          const b = this.activeResidentBatches[bi];
+          residentTris += b.triCount * b.count;
+          residentInstKb += (b.count * 96) / 1024;
+        }
+      }
       ren.drawStream();
+      for (let bi = 0; bi < this.activeResidentBatches.length; bi++) this.activeResidentBatches[bi].count = 0;
+      this.activeResidentBatches.length = 0;
       let grassTris = 0;
       if (fb.gpuGrass && fb.gpuGrassCount > 0 && qualIdx >= 1) {
         const gCount = qualIdx >= 2 ? fb.gpuGrassCount : fb.gpuGrassBalancedCount;
@@ -603,11 +701,13 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         grassTris = gCount * 4;
       }
       if (fb.gpuBillboards.length > 0) ren.drawBillboards?.(fb.gpuBillboards);
-      this.lastTris = this.lastStaticTris + streamTris + grassTris;
+      this.lastTris = this.lastStaticTris + streamTris + residentTris + grassTris;
     } else {
+      for (let bi = 0; bi < this.activeResidentBatches.length; bi++) this.activeResidentBatches[bi].count = 0;
+      this.activeResidentBatches.length = 0;
       this.lastTris = 0;
     }
-    lastUploadKb = uploadedTris * TRI_KB;
+    lastUploadKb = uploadedTris * TRI_KB + residentInstKb;
     const post = fb.gpuPost;
     const acoustics = fb.gpuAcoustics;
     const nativeOutput = debugIdx === 0 && !fb.customBackdrop && alpha === 1 && !!this.nativeHdr?.enabled();
