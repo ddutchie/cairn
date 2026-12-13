@@ -187,3 +187,25 @@ preparing the deterministic layout off the render path. No device testing.
 Final standard night rerun after cave changes: 110.1 fps, CPU p95 8.58,
 GPU p95 6.39 ms, p95 presentation gap 16.67 ms, max 50 ms. All four
 fingerprints matched again.
+
+### Relief flood fill (8bad04cc)
+
+The flat floor is already reachable by definition. Start the flood at the
+non-flat tiles reachable from it, using the existing floor's numeric keys.
+Keep the room's coordinate strings at the output boundary. On the same 32
+seeds, mean jitless generation 40.67 → 36.59 ms and identical serialized hash.
+All 37 cave tests passed. Resident cave draw avg/p95 1.84/4.44 → 1.83/4.80
+ms (three-run medians). This measures play after generation, and showed no
+steady-state win. A19 Mac night8 at standard resolution 109.5 fps, CPU/GPU
+p95 8.62/6.28 ms. All four fingerprints unchanged.
+
+A native 1080p cave run with zero samples was discarded. The 60s repeat
+captured 27 cave reports, median 114 fps. Entry JS 91.94 → 84.42 ms,
+simulation 75.44 → 69.07 ms, max entry gap 100 → 83.33 ms versus the
+previous run. This is still a synchronous stall and the gap is quantized
+to display refreshes. No change to the cold-start path.
+
+Metal experiment discarded. Skipping zero-weight GI bounces and checking
+flame proximity only for emissive hits moved native 1080p night GI from
+0.83 to 0.81 ms, GPU p95 6.90 to 6.88 ms and fps 111.0 to 109.7.
+Too small to distinguish from noise. Renderer restored.
