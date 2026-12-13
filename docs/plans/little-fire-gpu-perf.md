@@ -53,11 +53,15 @@ Hold a locked **60 fps** on physical **Apple TV 4K (4th gen, A19)** at 1080p TAA
 - **Change**: Switched `scene`, `soft`, `coc` textures to `texture2d<half>`, moved CAS sharpen, DOF blend, vignette, and grain to `half3`, replaced `pow()` sRGB encode/decode with exact inverse gamma-2 (`sqrt` / `x*x`), and added uniform early-out for the 4-fire shimmer loop.
 - **Result (`night8`, 76 reports, thermal `0`)**: `finish` **0.70 → 0.65 ms (−7%)**, `gpuP95` **15.33 → 15.25 ms**, 59.9 fps median.
 
-### G5 — Sustained thermal soak verification
-- Run a **5-minute sustained `night8` + `cave` soak** on physical `AppleTV18,1` and record:
-  - `GPU Active Time` (target ≤ 10.5 ms / ~60% duty cycle)
-  - `GPU p95` and total missed refreshes (target 0 missed in steady state)
-  - `thermal` state throughout (target `0` / `Nominal` for full 5 minutes).
+### G5 — Sustained thermal soak verification (done — thermal throttling confirmed at `high`)
+- **Test**: 3-minute sustained `night8` run on physical `AppleTV18,1` (`48292431`, quality `high`, 1080p TAAU, `rtGI` + `rtShadows` + `fog` all on, immediately following G0–G4 runs).
+- **Result (342 reports)**:
+  - **0–76s**: Locked **60.0 fps** (`gpuP95 15.09–15.70 ms`, `jsP95 7.49–11.25 ms`, `thermal 0`, `quality high`).
+  - **At ~76s**: SoC crossed to **`thermal 2` (`serious`)**; `stepQuality()` stepped down to `quality low` and `30 Hz` cap (`fps med 30.3`, `gpuP95 22.42–28.68 ms`, `168` missed refreshes, stayed at `thermal 2` for the remainder of the 3-minute run).
+- **Diagnosis**: Even after G1–G4 (~1.6 ms real GPU work removed, absorbed by DVFS into lower clocks), running `rtShadows` + `rtGI` + volumetric `fog` + 1080p TAAU simultaneously at 60 Hz exceeds the fanless Apple TV 4K's sustained thermal envelope.
+- **Recommended next levers to hold sustained 60 fps at `thermal 0/1`**:
+  1. **Step down at `thermal == 1` (`fair`)** in `stepQuality()` (`high → balanced`, turning off `rtShadows` while keeping `rtGI` + 60 fps) instead of waiting for `thermal == 2` (`serious`) and dropping straight to `low` + 30 fps.
+  2. **Test `quality balanced` (no `rtShadows`, keeps `rtGI` + shadow maps)** or **half-rate `gi`/`fog` updates** in a 5-minute soak on `AppleTV18,1` to find the highest visual preset that stays `thermal 0/1` at 60 fps indefinitely.
 
 ## Measurement protocol (every batch)
 
