@@ -59,9 +59,15 @@ Hold a locked **60 fps** on physical **Apple TV 4K (4th gen, A19)** at 1080p TAA
   - **0–76s**: Locked **60.0 fps** (`gpuP95 15.09–15.70 ms`, `jsP95 7.49–11.25 ms`, `thermal 0`, `quality high`).
   - **At ~76s**: SoC crossed to **`thermal 2` (`serious`)**; `stepQuality()` stepped down to `quality low` and `30 Hz` cap (`fps med 30.3`, `gpuP95 22.42–28.68 ms`, `168` missed refreshes, stayed at `thermal 2` for the remainder of the 3-minute run).
 - **Diagnosis**: Even after G1–G4 (~1.6 ms real GPU work removed, absorbed by DVFS into lower clocks), running `rtShadows` + `rtGI` + volumetric `fog` + 1080p TAAU simultaneously at 60 Hz exceeds the fanless Apple TV 4K's sustained thermal envelope.
-- **Recommended next levers to hold sustained 60 fps at `thermal 0/1`**:
-  1. **Step down at `thermal == 1` (`fair`)** in `stepQuality()` (`high → balanced`, turning off `rtShadows` while keeping `rtGI` + 60 fps) instead of waiting for `thermal == 2` (`serious`) and dropping straight to `low` + 30 fps.
-  2. **Test `quality balanced` (no `rtShadows`, keeps `rtGI` + shadow maps)** or **half-rate `gi`/`fog` updates** in a 5-minute soak on `AppleTV18,1` to find the highest visual preset that stays `thermal 0/1` at 60 fps indefinitely.
+### G6 — Default tvOS RT to `.balanced` + stepped thermal cooldown (done — sustained 60 fps at `thermal 0`)
+- **Site**: `mobile/modules/native-arcade/ios/NativeGameView.swift` (`startQuality`, `stepQuality`).
+- **Changes**:
+  - Defaulted tvOS with ray tracing to `.balanced` (keeps **RT GI + volumetric fog + 1080p TAAU + shadow maps + bloom**, drops `rtShadows`).
+  - Taught `stepQuality()` to step `high → balanced` at `.fair` (`thermal 1`) on 60 Hz displays while keeping 60 fps, and added a 10 s `hotStepAt` cooldown between step-downs at `.serious`/`.critical` so it no longer slams `high → balanced → low → 30 Hz` in 3 consecutive frames.
+- **Result (3-minute sustained `night8` soak on physical `AppleTV18,1`, 346 reports)**:
+  - **`thermal max = 0` (`Nominal`) for the entire 3 minutes** (vs `thermal 2` + 30 fps at 76 s on `high`).
+  - **59.9 fps** median (min 54.8), **15 missed refreshes** across ~10,800 frames (0.14%, max gap 33.37 ms).
+  - **JS p95 7.89 ms** median (CPU stayed at full clock), **GPU p95 15.19 ms** median (pass sum 14.81 ms: `scene 4.63 · gi 3.00 · taa 2.09 · fog 1.73 · rt build 0.98 · finish 0.95 · rt top 0.71 · point map 0.30 · bloom 0.14 · sun map 0.11 · rt extract 0.09 · bloom add 0.08` — untouched passes lengthened ~35–40%, confirming A19 GPU DVFS downclocked into a cool low-power bin).
 
 ## Measurement protocol (every batch)
 

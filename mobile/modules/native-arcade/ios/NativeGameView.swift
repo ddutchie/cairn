@@ -156,13 +156,22 @@ final class NativeGameView: PlatformView {
     }
     private static let startQuality: Quality = {
         let args = ProcessInfo.processInfo.arguments
-        guard let i = args.firstIndex(of: "--quality"), i + 1 < args.count else { return .high }
-        return ["low": .low, "balanced": .balanced][args[i + 1]] ?? .high
+        if let i = args.firstIndex(of: "--quality"), i + 1 < args.count {
+            return ["low": .low, "balanced": .balanced][args[i + 1]] ?? .high
+        }
+        #if os(tvOS)
+        // Fanless Apple TV 4K holds sustained 60 fps without thermal throttling at balanced
+        // (keeps RT GI, volumetric fog, 1080p TAAU, and shadow maps; skips RT shadows).
+        return .balanced
+        #else
+        return .high
+        #endif
     }()
     private var targetQuality = startQuality
     private var quality = startQuality
     private let adaptiveQuality: Bool
     private var coolSince: CFTimeInterval = 0
+    private var hotStepAt: CFTimeInterval = 0
     private let allowRTGI = !ProcessInfo.processInfo.arguments.contains("--no-rt-gi")
     /// Passes switched off from the perf HUD's settings rows (fx.passesOff), to inspect each one.
     private var passOff: Set<String> = []
@@ -2254,9 +2263,9 @@ final class NativeGameView: PlatformView {
         resolve.endEncoding()
     }
 
-    /// Adaptive thermal control: step 120 → 60 Hz first at `.fair` (big power drop with zero
-    /// visual loss), then 40 Hz and then quality down at `.serious`/`.critical`, and recover in
-    /// reverse (quality, 40, 60) after 20 s cool each.
+    /// Adaptive thermal control: step 120 → 60 Hz first at `.fair` (or `high → balanced` on 60 Hz
+    /// displays to shed RT shadows before overheating), then step down at `.serious`/`.critical` with
+    /// a 10 s cooldown between steps so each tier has time to cool, and recover in reverse after 20 s.
     private func stepQuality() {
         guard adaptiveQuality else { return }
         let now = CACurrentMediaTime()
@@ -2265,13 +2274,20 @@ final class NativeGameView: PlatformView {
             coolSince = now
             if userMaxRate > 60 && !thermalCap60 {
                 thermalCap60 = true
+                hotStepAt = now
                 applyDisplayRate()
                 print("Pacing: 60 Hz (warm)")
+            } else if userMaxRate <= 60 && quality > .balanced && now - hotStepAt > 10 {
+                setLiveQuality(.balanced)
+                hotStepAt = now
+                print("Quality: \(quality.name) (warm)")
             }
         case .serious, .critical:
             coolSince = now
+            guard now - hotStepAt > 10 else { return }
             if userMaxRate > 60 && !thermalCap60 {
                 thermalCap60 = true
+                hotStepAt = now
                 applyDisplayRate()
                 print("Pacing: 60 Hz (hot)")
             } else if userMaxRate > 60 && !thermalCap40 {
@@ -2279,13 +2295,16 @@ final class NativeGameView: PlatformView {
                 // presents at 30, so a 60 Hz screen sheds quality first and
                 // drops to an even 30 only as a last resort.
                 thermalCap40 = true
+                hotStepAt = now
                 applyDisplayRate()
                 print("Pacing: 40 Hz (hot)")
             } else if quality > .low {
                 setLiveQuality(Quality(rawValue: quality.rawValue - 1)!)
+                hotStepAt = now
                 print("Quality: \(quality.name) (hot)")
             } else if userMaxRate <= 60 && !thermalCap30 {
                 thermalCap30 = true
+                hotStepAt = now
                 applyDisplayRate()
                 print("Pacing: 30 Hz (hot)")
             }
