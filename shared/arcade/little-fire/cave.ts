@@ -7,6 +7,7 @@ import {
   type RoomShape, type SideWingReward, planCaveGraph,
 } from "./cave-graph";
 import { hash2, mulberry32 } from "../pixel/terrain";
+import { rewriteSteps } from "./cave-graph-rewrite";
 import { placeCaveTraps } from "./cave-traps";
 
 export const CAVE_TILE = 12;
@@ -192,7 +193,7 @@ export function finishCave(steps: ReturnType<typeof caveSteps>) {
 export function* caveSteps(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.length) {
   const roll = mulberry32(seed ^ 0x526f636b);
   const mirrored = roll() < 0.5 ? -1 : 1;
-  const graph: CaveGraph = planCaveGraph(seed);
+  const graph: CaveGraph = planCaveGraph(seed, yield* rewriteSteps(seed));
 
   // Deal relief kinds to combat chambers from a shuffled deck.
   const reliefRoll = mulberry32(seed ^ 0x72656c66);
@@ -657,17 +658,22 @@ export function* caveSteps(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES
   const shaftCell = (room: (typeof rooms)[number], tx: number, ty: number): { z: number; base: number; ring: boolean } => {
     const plan = shaftPlan!;
     const floorZ = shaftTop - shaftDrop;
-    const inBody = (lx: number, ly: number) => room.floor.has(caveTileKey(lx, ly))
-      && Math.abs(lx + CAVE_TILE / 2) < room.chamberWidth && Math.abs(ly + CAVE_TILE / 2) < room.chamberDepth;
     const cx = tx + CAVE_TILE / 2, cy = ty + CAVE_TILE / 2;
-    if (!inBody(tx, ty)) {
+    if (Math.abs(cx) >= room.chamberWidth || Math.abs(cy) >= room.chamberDepth) {
       const dir: CardinalDir = Math.abs(cy) >= room.chamberDepth ? (cy > 0 ? "N" : "S") : (cx > 0 ? "E" : "W");
       const z = plan.entries.has(dir) ? shaftTop : floorZ;
       return { z, base: z, ring: false };
     }
-    let ring = false;
+    // Test the square's outer bounds once. Inside them only holes in the
+    // packed floor map can put this tile on the ring.
+    const pad = SHAFT_RING * CAVE_TILE;
+    let ring = Math.abs(cx) + pad >= room.chamberWidth || Math.abs(cy) + pad >= room.chamberDepth;
+    const center = caveTileKey(tx, ty);
     for (let dy = -SHAFT_RING; dy <= SHAFT_RING && !ring; dy++) {
-      for (let dx = -SHAFT_RING; dx <= SHAFT_RING && !ring; dx++) ring = !inBody(tx + dx * CAVE_TILE, ty + dy * CAVE_TILE);
+      const row = center + dy * KEY_SPAN;
+      for (let key = row - SHAFT_RING; key <= row + SHAFT_RING; key++) {
+        if (!room.floor.has(key)) { ring = true; break; }
+      }
     }
     if (!ring) return { z: floorZ, base: floorZ, ring: false };
     const u = wrapAngle((Math.atan2(cy, cx) - plan.start) * plan.turn);
@@ -1792,6 +1798,7 @@ export function* caveSteps(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES
     }
   }
   for (const band of stairBands) {
+    yield;
     const rows = new Map<number, number[]>();
     for (const key of band.tiles) {
       const cell = floor.get(key)!;
@@ -1840,7 +1847,9 @@ export function* caveSteps(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES
     }
   }
   // Collapses on crypt hall edges (never on stair passages, which hold crypt traps).
+  let collapseBatch = 0;
   for (const key of [...built]) {
+    if (++collapseBatch % 512 === 0) yield;
     if (vaultTiles.has(key) || mainPassage.has(key)) continue;
     const cell = floor.get(key)!;
     const blob = hash2(Math.floor(cell.x / 48), Math.floor(cell.y / 48), seed ^ 0x636f6c6c);

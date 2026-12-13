@@ -540,13 +540,18 @@ export function planGraphRewriteAttempt(
  * guaranteed across virtually all seeds while keeping high overlook-drop frequency.
  */
 export function planCaveGraphRewritten(seed: number): RGraph | null {
-  for (let a = 0; a < 6; a++) {
-    const g = planGraphRewriteAttempt(seed, a, { requireDrop: true });
+  const steps = rewriteSteps(seed);
+  let result = steps.next();
+  while (!result.done) result = steps.next();
+  return result.value;
+}
+
+/** Failed graph attempts are independent and can run on separate ticks. */
+export function* rewriteSteps(seed: number): Generator<void, RGraph | null> {
+  for (let a = 0; a < 12; a++) {
+    const g = planGraphRewriteAttempt(seed, a, { requireDrop: a < 6 });
     if (g) return g;
-  }
-  for (let a = 6; a < 12; a++) {
-    const g = planGraphRewriteAttempt(seed, a, { requireDrop: false });
-    if (g) return g;
+    yield;
   }
   return null;
 }

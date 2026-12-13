@@ -98,9 +98,8 @@ const COMBAT_SHAPES_CRYPT: readonly RoomShape[] = ["crypt", "colonnade", "ring",
  * lock-and-key loops, and overlook drop ledges), falling back to the 4 hand-authored
  * archetypes if a seed ever fails rewriting.
  */
-export function planCaveGraph(seed: number): CaveGraph {
+export function planCaveGraph(seed: number, rewritten = planCaveGraphRewritten(seed)): CaveGraph {
   const roll = mulberry32(seed ^ 0x67726170);
-  const rewritten = planCaveGraphRewritten(seed);
   if (rewritten) {
     // Stable sort putting `sanctum` at the last index while preserving rooms 0 and 1.
     const ordered = [...rewritten.nodes].sort(
