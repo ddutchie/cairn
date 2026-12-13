@@ -1091,7 +1091,13 @@ globalThis.nativeGame = {
     }
   },
   setCozyNight(exitAfterFrames) {
+    if (sim.state === "title") {
+      sim.standaloneSeed = 42;
+      sim.startGame("melee");
+    }
     sim.calm = true;
+    sim.weather = "clear";
+    sim.enemies.length = 0;
     if (enterCozyNight(0)) cozyExitFrames = exitAfterFrames;
   },
   setCozyCycle() { cozyCycleFrame = 0; },
