@@ -2113,7 +2113,7 @@ extension NativeGameView {
                         if (abs(dz) < 6.5) {
                             hitSurface = true;
                             float3 sCol = scene.sample(linear2d, uv, level(1.5)).rgb;
-                            injRad = all(isfinite(sCol)) ? min(sCol, float3(1.2)) : float3(0.0);
+                            injRad = all(isfinite(sCol)) ? min(sqrt(max(sCol, 0.0)), float3(1.2)) : float3(0.0);
                             injOcc = 1.0;
                         } else if (dz < -7.5) {
                             inAir = true;
@@ -2142,7 +2142,7 @@ extension NativeGameView {
                 vis = fogPointVisibility(dv, d, pos.w, pointDepth);
             }
             float core = 1.0 - smoothstep(2.0, 11.0, d);
-            lightCore += nativeLinear(rgb.xyz) * (atten * vis * (0.12 + 0.65 * core));
+            lightCore += rgb.xyz * (atten * vis * (0.12 + 0.65 * core));
             lightOcc = max(lightOcc, core * 0.75);
         }
         lightCore = min(lightCore, float3(1.2));
@@ -2252,7 +2252,7 @@ extension NativeGameView {
                     // Glow of emitters drawn without depth (flames, glowing pickups are billboards the
                     // horizon march can't see): their bloom around the point spills onto it.
                     float ug0 = ws / R_gi, fall0 = (1.0 - ug0 * ug0) * (1.0 - ug0 * ug0);
-                    float3 glow = min(bloom.sample(linear, suv).rgb, 1.5);
+                    float3 glow = min(sqrt(max(bloom.sample(linear, suv).rgb, 0.0)), 1.5);
                     if (all(isfinite(glow))) glowAcc += glow * fall0;
                     glowW += 1.0;
                     float sRaw = depth.sample(nearest, suv);
@@ -2273,7 +2273,7 @@ extension NativeGameView {
                             float ug = dist / R_gi;
                             float fallGi = (1.0 - ug * ug) * (1.0 - ug * ug);
                             float dVis = saturate(rawCos - cMaxGi[side]);
-                            float3 rad = min(scene.sample(linear, suv, level(tapLod)).rgb, 8.0);
+                            float3 rad = min(sqrt(max(scene.sample(linear, suv, level(tapLod)).rgb, 0.0)), 2.5);
                             if (all(isfinite(rad))) giSlice += rad * (nDotL * fallGi * dVis);
                         }
                         cMaxGi[side] = rawCos;
@@ -2323,13 +2323,11 @@ extension NativeGameView {
         // keeps the other half of its ambient, times a), a = ambient visibility.
         float3 rgb = bounce * (0.34 * params.z);
         if (u[77].z > 0.5) {
-            // The ground-to-sky ambient along the bent normal, tinted by the sky dome there relative
-            // to its average (warm toward a sunset, cool toward the moon, neutral on average).
-            float3 sky = mix(u[6].xyz, u[5].xyz, bent.z * 0.5 + 0.5);
-            float3 dome = mix(u[76].xyz, u[75].xyz, smoothstep(0.0, 0.6, bent.z)) + skyScatter(bent, u[7].xyz, u[8].xyz);
-            float3 avg = (u[75].xyz + u[76].xyz) * 0.5 + 1.0;
-            sky *= clamp((dome + 1.0) / avg, float3(0.6), float3(1.8));
-            rgb += 0.5 * sky * aoF;
+            // Match nativeGITrace's sky light: the sky dome along the bent normal, normalized to
+            // the game's ambient luminance at zenith, so non-RT GI has the same cool sky hue as RT GI.
+            float3 lumW = float3(0.299, 0.587, 0.114);
+            float scale = dot(u[5].xyz, lumW) / max(dot(rtSky(float3(0.0, 0.0, 1.0), u), lumW), 0.02);
+            rgb += 0.5 * rtSky(bent, u) * scale * aoF;
         }
         float4 now = float4(rgb, aoF);
         // One NaN would spread through the filter, the history and the lit scene it reads back.

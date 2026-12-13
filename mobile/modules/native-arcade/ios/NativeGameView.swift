@@ -1870,6 +1870,7 @@ final class NativeGameView: PlatformView {
                   sourceSize: MTLSize(width: w, height: h, depth: 1), to: buffer,
                   destinationOffset: 0, destinationBytesPerRow: row, destinationBytesPerImage: row * h)
         blit.endEncoding()
+        let autoExit = Self.captureViews && name == "view-" + (Self.passViews.last ?? "")
         command.addCompletedHandler { _ in
             func halfToFloat(_ h: UInt16) -> Float {
                 let sign = UInt32(h & 0x8000) << 16
@@ -1916,6 +1917,12 @@ final class NativeGameView: PlatformView {
                   let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
             try? png.write(to: docs.appendingPathComponent(name + ".png"))
             print("Captured \(name) (\(w)×\(h)), \(bad) non-finite pixels")
+            fflush(stdout)
+            #if os(macOS)
+            if autoExit {
+                DispatchQueue.main.async { NSApp.terminate(nil) }
+            }
+            #endif
         }
     }
 
@@ -2416,9 +2423,9 @@ final class NativeGameView: PlatformView {
         giFrame += 1
         giValid = true
     }
-    /// Bounce strength for screen-space GI; `--ssgi-gain N` (percent) to tune. At the WebGL scale
-    /// (100) nearby colour (grass, bark) was lost under the sky light; 250 matches the traced GI.
-    private static let ssgiGain = Float(argInt("--ssgi-gain") ?? 250) / 100
+    /// Bounce strength for screen-space GI; `--ssgi-gain N` (percent) to tune. With linear→sRGB
+    /// conversion matching WebGL's sRGB scene buffer, 120 matches the traced GI bounce level.
+    private static let ssgiGain = Float(argInt("--ssgi-gain") ?? 120) / 100
 
     private func encodeAO(_ command: MTLCommandBuffer, scene: MTLTexture, depth: MTLTexture, uniforms: MTLBuffer) {
         let pass = MTLRenderPassDescriptor()
