@@ -262,7 +262,8 @@ final class SkyLabController: UIViewController {
         uniforms[4] = SIMD4(row[11] / 255, row[12] / 255, row[13] / 255, 0)
         uniforms[5] = SIMD4(day, day, day, Float(labTime))
         uniforms[7] = SIMD4(row[2], row[3], row[4], 0)
-        uniforms[8] = SIMD4(row[5], row[6], row[7], 0)
+        uniforms[8] = SIMD4(NativeGameView.srgbToLinear(row[5]), NativeGameView.srgbToLinear(row[6]),
+                            NativeGameView.srgbToLinear(row[7]), 0)
         uniforms[9] = SIMD4(0, 0, w, h)
         uniforms[32] = SIMD4(0, 0, 0, wind)
         uniforms[73] = SIMD4(0, 1, 255, 0)
@@ -270,6 +271,7 @@ final class SkyLabController: UIViewController {
         uniforms[76] = SIMD4(row[11], row[12], row[13], 0)
         uniforms[77] = SIMD4(cover, 0, 1, 0)
         uniforms[109] = SIMD4(0, 0, aurora, 0)
+        uniforms[115] = SIMD4(row[5], row[6], row[7], 0) // sRGB for sky scattering and clouds
         // The lab's own slots: the previous real frame's camera (motion vectors) and the HUD clock.
         uniforms[120] = SIMD4(prev.0, 0)
         uniforms[121] = SIMD4(prev.1, 0)
@@ -461,18 +463,18 @@ final class SkyLabController: UIViewController {
             float3 reflection = rtSky(r, u, skyGlow);
             float fresnel = 1.0 - saturate(dot(n, -ray));
             float k = (0.5 + 0.5 * pow(fresnel, 4.0)) * 0.78;
-            float3 water = float3(0.10, 0.20, 0.24) * (0.25 + 0.75 * u[5].x);
+            float3 water = nativeLinear(float3(0.10, 0.20, 0.24)) * (0.25 + 0.75 * u[5].x);
             rgb = mix(water, reflection, k);
             glow = skyGlow * k;
             float haze = smoothstep(120.0, 2400.0, t);
-            rgb = mix(rgb, u[76].xyz / 255.0, haze);
+            rgb = mix(rgb, nativeLinear(u[76].xyz / 255.0), haze);
             glow *= 1.0 - haze;
         } else {
             float3 col = mix(u[76].xyz, u[75].xyz, smoothstep(0.0, 0.6, ray.z));
             col = nativeSkyDetail(col, ray, 2.0 / (u[0].w * u[9].z * 0.5), u, glow);
-            rgb = saturate(col / 255.0);
+            rgb = nativeLinear(saturate(col / 255.0));
         }
-        return float4(nativeLinear(rgb) + saturate(glow), 1.0);
+        return float4(rgb + saturate(glow), 1.0);
     }
     // The same scene for frame generation, plus what the interpolator needs: motion (pixels
     // to where this point was in the previous real frame; u[120..123] = that frame's camera)

@@ -366,7 +366,7 @@ final class NativeGameView: PlatformView {
     private var renderScale: Double { taau ? Double(crisp) / 2 : Double(crisp) }
     private static let sharpen = Float(argInt("--sharpen") ?? 25) / 100
     @inline(__always)
-    private static func srgbToLinear(_ x: Float) -> Float {
+    static func srgbToLinear(_ x: Float) -> Float {
         let v = max(0, x)
         return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
     }
@@ -1524,7 +1524,7 @@ final class NativeGameView: PlatformView {
         // The probe and rays views are the final image with probes or the fog march drawn over it; the shaders see view 0.
         let raysView = passView == Self.raysView
         frameUniforms[316] = Float(passView == Self.probeView || raysView ? 0 : passView)
-        if passView != 0 { frameUniforms[292] = 0 }
+        if passView != 0 || aoDebug || shadowDebug || pointDebug || fogDebug { frameUniforms[292] = 0 }
         let giOn = !is2DOnly && traced && rtGI && taaActive && giHistory.count == 2 && giFinal != nil
         let ssgiOn = !giOn && !is2DOnly && Self.allowSSGI && aoEnabled && passOn("ssgi") && taaActive && !(traced && rtGI) &&
             ssgiPipeline != nil && giFinal != nil && giTemp != nil && !giCount.isEmpty

@@ -1158,7 +1158,7 @@ export class LittleFireSim implements RendererPort {
 
   /** The title's Valhalla toggle, once Valhalla has been reached: right of the note line above the cards. */
   valhallaToggleRect(): { x: number; y: number; w: number; h: number } | null {
-    if (!this.valhallaReached) return null;
+    if (!this.valhallaReached || this.saveNotice || (this.savedRun && this.confirmNewRun)) return null;
     const row = this.titleRow();
     const w = 84;
     return { x: row.x + row.w - w, y: this.classCardRects()[0].y - 19, w, h: 14 };
