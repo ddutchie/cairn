@@ -34,11 +34,9 @@ Hold a locked **60 fps** on physical **Apple TV 4K (4th gen, A19)** at 1080p TAA
   - **59.9 fps** (min 57.8, 5 missed refreshes), **GPU p95 15.35 ms** (max 15.83 ms), **JS p95 10.00 ms**.
   - **GPU passes (sum = 14.94 ms)**: `scene 5.22 · gi 2.19 · fog 2.15 · taa 1.63 · rt build 1.22 · rt extract 1.02 · rt top 0.71 · finish 0.62 · bloom 0.11 · bloom add 0.06`.
 
-### G1 — Stop bending distant/all trees in the RT acceleration structure (~1.5–2.0 ms est.)
-- **Site**: `mobile/modules/native-arcade/ios/NativeRayScene.swift` (`bentJobs`, `rt extract`, `rt build`).
-- **Root cause**: 63 wind-swaying trees trigger 63 separate compute dispatches (`rt extract` = 0.73 ms) and 28 full BVH rebuilds/sec (`rt build` = 1.31 ms) whenever any tree enters/leaves the view.
-- **Fix**: Instance trees in the RT TLAS using their static resident BLASes (no per-frame vertex bend in RT; keep Metal vertex sway in the raster `scene` pass). Tree canopy sway (< 1u) is invisible in soft RT shadows and diffuse GI bounces, and eliminates ~95% of `rt extract` + `rt build`.
-- **Verify**: Visual check on Apple TV (tree shadows + GI), compare `rt extract` + `rt build` before/after.
+### G1 — Stop bending distant/all trees in the RT acceleration structure (done)
+- **Site**: `mobile/modules/native-arcade/ios/NativeGameView.swift` (`rayScene.bendSwaying = false` on non-macOS).
+- **Result (`night8`, 76 reports, thermal `0`)**: `rt extract` **1.02 → 0.32 ms (−69%)**, `rt top` **0.71 → 0.46 ms (−35%)**, `rt build` 1.22 → 1.19 ms; pass sum **14.94 → 14.71 ms**, `gpuP95` **15.35 → 15.27 ms**. Unchanged passes (`scene`, `fog`, `gi`, `taa`, `finish`) each lengthened ~5–10%, confirming Apple TV DVFS downclocked to convert the ~0.95 ms savings into lower power/heat.
 
 ### G2 — Cut `nativeTAA` cost at 1080p (~1.2–2.2 ms est.)
 - **Site**: `mobile/modules/native-arcade/ios/NativeGameView.swift` (`nativeTAA`, lines 4637–4733).

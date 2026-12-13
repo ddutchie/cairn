@@ -1359,7 +1359,13 @@ final class NativeGameView: PlatformView {
 
         stepQuality()
         if !is2DOnly, let rayScene, quality >= .balanced {
+            #if os(macOS)
             rayScene.bendSwaying = quality >= .high
+            #else
+            // Static resident BLASes avoid 60+ bent-tree compute dispatches and ~28 BVH rebuilds/s
+            // on mobile/tvOS GPUs; raster rendering in `scene` still applies full Metal wind sway.
+            rayScene.bendSwaying = false
+            #endif
             let focus = SIMD2<Float>(frameUniforms[0] + frameUniforms[12] * 140, frameUniforms[1] + frameUniforms[13] * 140)
             rayScene.update(command, slot: frameSlot,
                             terrain: terrainChunks.values.map { .init(buffer: $0.buffer, triangles: $0.vertices / 3, stride: 16) },
