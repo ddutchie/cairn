@@ -249,3 +249,23 @@ baking and actors were 6.42 and 5.10 ms of that frame respectively.
 Final standard night8 phase 108.9 fps, CPU/GPU p95 8.63/6.45 ms and
 presentation p95 16.67 ms. All four fingerprints matched after each batch.
 Shared typecheck and 87 cave/progression tests passed. Mac only.
+
+## Cave entrance mesh preparation (2026-12-12)
+
+After layout generation finishes on approach, bake one entry chunk per
+simulation tick, nearest first. The render cache reuses prepared meshes
+for the same layout and terrain stamp. Quick entry still bakes missing
+chunks on demand. The native 1080p cave A/B measured the following in
+the first cave report.
+
+| Run | Slowest JS (ms) | Terrain (ms) | Presentation gap p99 / max (ms) |
+|---|---:|---:|---:|
+| Baseline | 28.21 | 8.36 | 25.00 / 58.33 |
+| Prepared meshes | 24.47 | 1.47 | 16.67 / 66.67 |
+
+Preparation moved 6.89 ms of terrain work off the measured entry frame.
+The maximum gap did not improve in this pair. Entry sim was still
+10.63 ms and actors were 9.02 ms on the slow frame after the change.
+The standard night8 check yielded 110.3 fps, CPU p95 / p99 8.47 / 9.70 ms,
+GPU p95 6.37 ms, and a 16.67 ms p95 presentation gap. Typechecks,
+72 cave and progression tests, and all four fingerprints passed.

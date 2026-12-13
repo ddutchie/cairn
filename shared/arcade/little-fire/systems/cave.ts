@@ -10,6 +10,7 @@ import { mulberry32 } from "../../pixel/terrain";
 import { buildCave, caveSteps, finishCave, CAVE_TILE, caveBodyAt, caveCellKey, type CaveDrop, type CaveGate, type CaveSideZone, caveTileKey, onRegionStory } from "../cave";
 import { caveAttackHits, type CaveBossAttack, caveBossFollowUp, caveBossFor, caveGroundBlow, planCaveBossAttack } from "../cave-boss";
 import { type CaveFoePlan, PERCH_BANDS, planCaveEncounter, planSideEncounter } from "../cave-encounters";
+import { prepareCaveEntryChunks } from "../cave-chunks";
 import { CaveFlow, onCliffLip } from "../cave-nav";
 import { CAVE_STEP } from "../cave-relief";
 import { CAVE_DRIP_LAND_TICK, caveDripCycle, nearbyCaveScenery } from "../cave-scenery";
@@ -79,10 +80,15 @@ export class CaveMode {
     quadrant: number;
     steps: ReturnType<typeof caveSteps>;
     ready?: ReturnType<typeof buildCave>;
+    chunks?: ReturnType<typeof prepareCaveEntryChunks>;
   } | null = null;
 
   private quadrant(entrance: { x: number; y: number }): number {
     return (entrance.x > 0 ? 2 : 0) + (entrance.y > 0 ? 1 : 0);
+  }
+
+  private entryY(cave: ReturnType<typeof buildCave>): number {
+    return -cave.rooms[0].halfLength + 24;
   }
 
   /** One bounded batch per surface tick. Keep the mutable layout private
@@ -106,7 +112,12 @@ export class CaveMode {
     const job = this.preparation;
     if (!job.ready) {
       const result = job.steps.next();
-      if (result.done) job.ready = result.value;
+      if (result.done) {
+        job.ready = result.value;
+        job.chunks = prepareCaveEntryChunks(job.ready, this.ctx.seed, this.entryY(job.ready));
+      }
+    } else if (job.chunks?.next().done) {
+      job.chunks = undefined;
     }
   }
 
@@ -719,7 +730,7 @@ export class CaveMode {
     // Act III's chest is the guardian's, with the cursed crown in it.
     this.chestOffer = relicOffer(this.caveSeed ^ 0x52454c43, this.ctx.heroClass, this.ctx.relics, actForDay(this.ctx.day)?.number === 3);
     this.pendingRelic = null;
-    Object.assign(this.ctx.hero, { x: 0, y: -this.cave.rooms[0].halfLength + 24, z: 0, yaw: 0 });
+    Object.assign(this.ctx.hero, { x: 0, y: this.entryY(this.cave), z: 0, yaw: 0 });
     this.caveSeen.clear();
     this.caveGlimpsed.clear();
     this.caveRouteTiles.clear();

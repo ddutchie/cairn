@@ -1,6 +1,6 @@
 import type { Mesh3D, Tri3D } from "../pixel/raster3d";
 import { hash2 } from "../pixel/terrain";
-import { CAVE_TILE, caveCellKey, caveTileKey } from "./cave";
+import { CAVE_TILE, caveCellKey, caveTileKey, type buildCave } from "./cave";
 import { caveGrowthMesh, type CaveGrowth } from "./cave-habitats";
 import { CAVE_STEP } from "./cave-relief";
 import { nearbyCaveScenery } from "./cave-scenery";
@@ -503,6 +503,49 @@ function clamp8(v: number): number {
   return v < 0 ? 0 : v > 255 ? 255 : v;
 }
 
+type CaveLayout = ReturnType<typeof buildCave>;
+
+export function caveTerrain(cave: CaveLayout, seed: number) {
+  const { world, scenery, style, sluice } = cave;
+  // Keep every sealed wall in the stamp, including walls outside the view.
+  const sealed = [...scenery.secrets.values()].flat().filter(wall => wall.hits);
+  const hidden = (x: number, y: number) => sealed.some(wall => {
+    const depth = (x - wall.x) * wall.direction;
+    return depth > 4 && depth < 90 && Math.abs(y - wall.y) < 36;
+  });
+  const drained = (x: number, y: number) => sluice.drained && sluice.lakeCells.has(caveTileKey(x, y));
+  const stamp = `${seed}|${sealed.length}|${sluice.drained}|${cave.collapses}`;
+  const input = (): CaveChunkInput => ({
+    floor: world.floor, decks: world.decks, built: cave.built, halfLength: world.halfLength,
+    floorRgb: style.floor, wallRgb: style.wall, trimRgb: style.trim, prop: style.prop, seed, hidden, drained,
+    surfaceZ: (x, y) => world.floor.get(caveTileKey(x, y))?.z ?? 0,
+    water: scenery.water, plants: scenery.plants, growth: scenery.growth,
+  });
+  return { hidden, drained, stamp, input };
+}
+
+// Keep pre-bakes with the layout so discarding an approach also frees its meshes.
+const preparedChunks = new WeakMap<object, { stamp: string; chunks: Map<number, CaveChunk | null> }>();
+
+export function* prepareCaveEntryChunks(cave: CaveLayout, seed: number, entryY: number) {
+  const { stamp, input } = caveTerrain(cave, seed);
+  const chunks = new Map<number, CaveChunk | null>();
+  preparedChunks.set(cave.world, { stamp, chunks });
+  const terrain = input();
+  const focusRow = Math.floor(entryY / CAVE_CHUNK);
+  // Cover the usual 16:9 entrance view, with the forced camera ring first.
+  for (let ring = 0; ring <= 8; ring++) {
+    for (let dy = -Math.min(ring, 5); dy <= Math.min(ring, 5); dy++) {
+      for (let column = -ring; column <= ring; column++) {
+        if (Math.max(Math.abs(column), Math.abs(dy)) !== ring) continue;
+        const row = focusRow + dy;
+        chunks.set(caveCellKey(column, row), bakeCaveChunk(terrain, column, row));
+        yield;
+      }
+    }
+  }
+}
+
 /**
  * Lazily baked chunks for the current cavern. Everything that reshapes the
  * static terrain (a secret wall breaking, the sluice lowering the steps, a new
@@ -513,6 +556,7 @@ export class CaveChunkCache {
   private chunks = new Map<number, CaveChunk | null>();
   private stamp = "";
   private world: object | null = null;
+  private prepared: Map<number, CaveChunk | null> | undefined;
   /** Chunks baked so far, read by the performance overlay's hitch recorder. */
   bakes = 0;
   /** Debug: every chunk in the cache, with when it was baked (ms) and whether it had any terrain. */
@@ -537,17 +581,22 @@ export class CaveChunkCache {
     if (world !== this.world || stamp !== this.stamp) {
       this.world = world;
       this.stamp = stamp;
+      const prepared = preparedChunks.get(world);
+      this.prepared = prepared?.stamp === stamp ? prepared.chunks : undefined;
       this.chunks.clear();
       this.baked.clear();
     }
     const key = caveCellKey(column, row);
     let chunk = this.chunks.get(key);
     if (chunk === undefined) {
-      if (!force && this.spentMs >= this.budgetMs) return null;
-      const t0 = performance.now();
-      chunk = bakeCaveChunk(input(), column, row);
-      this.spentMs += performance.now() - t0;
-      this.bakes++;
+      chunk = this.prepared?.get(key);
+      if (chunk === undefined) {
+        if (!force && this.spentMs >= this.budgetMs) return null;
+        const t0 = performance.now();
+        chunk = bakeCaveChunk(input(), column, row);
+        this.spentMs += performance.now() - t0;
+        this.bakes++;
+      }
       this.chunks.set(key, chunk);
       this.baked.set(key, { column, row, at: Date.now(), empty: !chunk });
     }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildCave, CAVE_STYLES, caveTileKey } from "./cave";
-import { bakeCaveChunk, CAVE_CHUNK, type CaveChunkInput } from "./cave-chunks";
+import { bakeCaveChunk, CAVE_CHUNK, CaveChunkCache, caveTerrain, prepareCaveEntryChunks, type CaveChunkInput } from "./cave-chunks";
 
 type Tri = { ax: number; ay: number; az: number; bx: number; by: number; bz: number; cx: number; cy: number; cz: number; r: number; g: number; b: number };
 type Pt = [number, number];
@@ -33,6 +33,29 @@ function clip(subject: Pt[], clipper: Pt[]): Pt[] {
 }
 
 describe("cavern chunks", () => {
+  it("reuses partially prepared entry chunks and rebakes after terrain changes", () => {
+    const cave = buildCave(11, 0);
+    const seed = 7, entryY = -cave.rooms[0].halfLength + 24;
+    const row = Math.floor(entryY / CAVE_CHUNK);
+    const preparation = prepareCaveEntryChunks(cave, seed, entryY);
+    preparation.next();
+
+    const cache = new CaveChunkCache();
+    const terrain = caveTerrain(cave, seed);
+    const actual = cache.get(cave.world, terrain.stamp, terrain.input, 0, row);
+    expect(actual).not.toBeNull();
+    expect(actual).toEqual(bakeCaveChunk(terrain.input(), 0, row));
+    expect(cache.bakes).toBe(0);
+
+    cache.get(cave.world, terrain.stamp, terrain.input, 1, row);
+    expect(cache.bakes).toBe(1);
+
+    cave.collapses++;
+    const reshaped = caveTerrain(cave, seed);
+    cache.get(cave.world, reshaped.stamp, reshaped.input, 0, row);
+    expect(cache.bakes).toBe(2);
+  });
+
   // Two upward faces in one plane, overlapping, in different colours flicker as
   // the camera moves (z-fighting). The crypt made this common: every wall top
   // there is the same height, so corner slabs, capitals and lips lined up.

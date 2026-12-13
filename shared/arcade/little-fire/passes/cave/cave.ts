@@ -16,7 +16,7 @@ import { CAVE_TILE, caveTileKey, CRYPT_FROM } from "../../cave";
 import { buildCaveBossRig } from "../../cave-boss-models";
 import { drawCaveBoss, drawCaveImpact, drawCaveTelegraph } from "../../cave-boss-visual";
 import { drawCaveChest } from "../../cave-chest-visual";
-import { CAVE_CHUNK } from "../../cave-chunks";
+import { CAVE_CHUNK, caveTerrain } from "../../cave-chunks";
 import { drawCaveBurrow, drawCaveCascade, drawCaveGrowth } from "../../cave-habitats";
 import { CAVE_STEP } from "../../cave-relief";
 import { drawCaveRuin } from "../../cave-ruin-models";
@@ -105,7 +105,7 @@ export function drawCave(f: CaveFrame): void {
   const viewHalfX = Math.max(170, Math.ceil(175 * aspect) + CAVE_CHUNK) + Math.round(70 * overlook);
   const viewHalfY = 210 + Math.round(120 * overlook);
   const sceneryRange = Math.max(240, viewHalfX + 24);
-  const drained = (x: number, y: number) => sluice.drained && sluice.lakeCells.has(caveTileKey(x, y));
+  const { drained, hidden, stamp, input: chunkInput } = caveTerrain(cave, s.seed);
 
   const cache = s.caveGearChest;
   const gearReveal = s.caveGearOpen && s.state === "play" ? cache : null;
@@ -307,27 +307,9 @@ export function drawCave(f: CaveFrame): void {
     };
   }
 
-  // Every unbroken secret wall, not just the ones near the hero: this set is
-  // part of the chunk cache's stamp, so it must change only when a wall breaks.
-  // Filtering by distance made it flip as the hero ran past a wall, and each
-  // flip re-baked every visible chunk in one frame.
-  const sealed = [...scenery.secrets.values()].flat().filter(wall => wall.hits);
-  const hidden = (x: number, y: number) => sealed.some(wall => {
-    const depth = (x - wall.x) * wall.direction;
-    return depth > 4 && depth < 90 && Math.abs(y - wall.y) < 36;
-  });
   prof?.end("setup");
   prof?.begin("terrain");
   const tile = CAVE_TILE;
-  // Static terrain is baked per 4×4-tile chunk (see cave-chunks.ts); only
-  // what reshapes it — sealed walls, the sluice and collapsed floors — invalidates the cache.
-  const stamp = `${sealed.length}|${sluice.drained}|${cave.collapses}`;
-  const chunkInput = () => ({
-    floor: room.floor, decks: room.decks, built: cave.built, halfLength: room.halfLength, floorRgb: style.floor, wallRgb: style.wall,
-    trimRgb: style.trim, prop: style.prop, seed: s.seed, hidden, drained,
-    surfaceZ: (x: number, y: number) => s.surfaceZ(x, y),
-    water: scenery.water, plants: scenery.plants, growth: scenery.growth,
-  });
   const left = Math.floor((lookX - viewHalfX) / CAVE_CHUNK);
   const right = Math.floor((lookX + viewHalfX) / CAVE_CHUNK);
   const near = Math.floor((lookY - viewHalfY) / CAVE_CHUNK);
