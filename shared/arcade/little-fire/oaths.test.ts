@@ -4,7 +4,7 @@ import { FINAL_NIGHT } from "./acts";
 import { Autopilot } from "./autopilot";
 import { oathMultiplier, oathOffer, OATHS, oathTier, OATH_BY_ID } from "./oaths";
 import { valhallaLine } from "./acts";
-import type { LittleFireSave, ValhallaRecord } from "./save";
+import { SAVE_VERSION, type LittleFireSave, type ValhallaRecord } from "./save";
 import { LittleFireSim } from "./sim";
 
 const SIZE = { width: 233, height: 320 };
@@ -118,6 +118,19 @@ describe("Valhalla", () => {
     expect(next.saveNotice).toBeNull();
     expect(next.valhallaToggleRect()).not.toBeNull();
     expect(new LittleFireSim({ ...SIZE, projects: DEMO_DATA.projects }).valhallaToggleRect()).toBeNull();
+  });
+
+  it("ignores taps over the hidden Valhalla toggle while a save notice occupies its row", () => {
+    const title = new LittleFireSim({ ...SIZE, save: { v: SAVE_VERSION, kind: "record", valhalla: true } });
+    const withNotice = new LittleFireSim({ ...SIZE, save: { v: SAVE_VERSION + 1, kind: "dawn", valhalla: true } });
+    const toggle = title.valhallaToggleRect()!;
+    const x = toggle.x + toggle.w / 2, y = toggle.y + toggle.h / 2;
+
+    title.down(x, y);
+    expect(title.valhallaMode).toBe(true);
+    expect(withNotice.saveNotice).toBeTruthy();
+    withNotice.down(x, y);
+    expect(withNotice.valhallaMode).toBe(false);
   });
 
   it("offers a dawn's oaths again when the run was left before answering", () => {

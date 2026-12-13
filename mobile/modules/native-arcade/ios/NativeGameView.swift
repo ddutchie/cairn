@@ -365,6 +365,19 @@ final class NativeGameView: PlatformView {
     /// Scene size over game pixels: half the output under TAAU (Crisp 3× renders 1.5×), else the output.
     private var renderScale: Double { taau ? Double(crisp) / 2 : Double(crisp) }
     private static let sharpen = Float(argInt("--sharpen") ?? 25) / 100
+    @inline(__always)
+    static func srgbToLinear(_ x: Float) -> Float {
+        let v = max(0, x)
+        return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+    }
+
+    @inline(__always)
+    private static func linearizeRGB(_ u: UnsafeMutablePointer<Float>, _ i: Int) {
+        u[i] = srgbToLinear(u[i])
+        u[i + 1] = srgbToLinear(u[i + 1])
+        u[i + 2] = srgbToLinear(u[i + 2])
+    }
+
     private static let uniformFloats = 464
     // `--camera-motion` ignores each mover's own motion (u[72].x = 0), the control.
     private static let objectMotion: Float = ProcessInfo.processInfo.arguments.contains("--camera-motion") ? 0 : 1
@@ -1351,6 +1364,22 @@ final class NativeGameView: PlatformView {
         // u[80...90] = fog extras: wake velocities and the spot cone.
         let fogExtra = frame.doubles("fog")
         for i in 0..<48 { frameUniforms[320 + i] = Float(fogExtra?.count == 48 ? fogExtra![i] : 0) }
+        // Linearize all light & atmosphere color uniforms once per frame (u[115].xyz keeps sRGB sunCol for sky dome).
+        frameUniforms[460] = frameUniforms[32]
+        frameUniforms[461] = frameUniforms[33]
+        frameUniforms[462] = frameUniforms[34]
+        frameUniforms[463] = 0
+        Self.linearizeRGB(frameUniforms, 16)  // u[4]: water/cave fallback & clear
+        Self.linearizeRGB(frameUniforms, 20)  // u[5]: sky ambient
+        Self.linearizeRGB(frameUniforms, 24)  // u[6]: ground ambient
+        Self.linearizeRGB(frameUniforms, 32)  // u[8]: sun/moon directional
+        Self.linearizeRGB(frameUniforms, 40)  // u[10]: distance fog
+        Self.linearizeRGB(frameUniforms, 184) // u[46]: volumetric fog ambient
+        Self.linearizeRGB(frameUniforms, 360) // u[90]: volumetric spot cone
+        for i in 0..<8 {
+            Self.linearizeRGB(frameUniforms, 48 + i * 8)   // u[12 + i*2]: point lights 0..7
+            Self.linearizeRGB(frameUniforms, 372 + i * 8)  // u[93 + i*2]: extra point lights 8..15
+        }
         let billboardCount = copy(frame.bytes("billboards"), into: &billboards) / 48
         let waterFoam = Float(frame.num("foam") ?? 0)
         if let map = frame.bytes("puddleMap") {
@@ -1495,6 +1524,7 @@ final class NativeGameView: PlatformView {
         // The probe and rays views are the final image with probes or the fog march drawn over it; the shaders see view 0.
         let raysView = passView == Self.raysView
         frameUniforms[316] = Float(passView == Self.probeView || raysView ? 0 : passView)
+        if passView != 0 || aoDebug || shadowDebug || pointDebug || fogDebug { frameUniforms[292] = 0 }
         let giOn = !is2DOnly && traced && rtGI && taaActive && giHistory.count == 2 && giFinal != nil
         let ssgiOn = !giOn && !is2DOnly && Self.allowSSGI && aoEnabled && passOn("ssgi") && taaActive && !(traced && rtGI) &&
             ssgiPipeline != nil && giFinal != nil && giTemp != nil && !giCount.isEmpty
@@ -1560,8 +1590,8 @@ final class NativeGameView: PlatformView {
         scene.colorAttachments[0].texture = color
         scene.colorAttachments[0].loadAction = .clear
         scene.colorAttachments[0].storeAction = .store
-        func linear(_ x: Float) -> Double { x <= 0.04045 ? Double(x / 12.92) : pow(Double((x + 0.055) / 1.055), 2.4) }
-        scene.colorAttachments[0].clearColor = MTLClearColorMake(linear(frameUniforms[16]), linear(frameUniforms[17]), linear(frameUniforms[18]), 1)
+        // u[4].xyz is already linearized above.
+        scene.colorAttachments[0].clearColor = MTLClearColorMake(Double(frameUniforms[16]), Double(frameUniforms[17]), Double(frameUniforms[18]), 1)
         scene.depthAttachment.texture = depth
         scene.colorAttachments[1].texture = motion
         scene.colorAttachments[1].loadAction = .clear
@@ -1585,7 +1615,6 @@ final class NativeGameView: PlatformView {
         sceneEncoder.setFragmentTexture(shadowDepth, index: 3)
         sceneEncoder.setFragmentTexture(pointDepth, index: 4)
         sceneEncoder.setFragmentTexture(puddleTexture, index: 5)
-        sceneEncoder.setFragmentTexture(gradeTexture ?? puddleTexture, index: 6)
         sceneEncoder.setFragmentTexture(blueNoise ?? puddleTexture, index: 7)
         sceneEncoder.setFragmentTexture(giFinal ?? puddleTexture, index: 8)
         sceneEncoder.setFragmentTexture(taa ? depthTargets[(taaFrame + 1) & 1] : shadowDepth, index: 9)
@@ -1775,6 +1804,7 @@ final class NativeGameView: PlatformView {
         encoder.setFragmentBuffer(uniformBuffer, offset: 0, index: 2)
         encoder.setFragmentTexture(dofB ?? source, index: 1)
         encoder.setFragmentTexture(dofCoc ?? source, index: 2)
+        encoder.setFragmentTexture(gradeTexture ?? source, index: 3)
         encoder.setFragmentTexture(source, index: 0)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         if !fgOn { drawInset(encoder, width: present.colorAttachments[0].texture!.width, height: present.colorAttachments[0].texture!.height) }
