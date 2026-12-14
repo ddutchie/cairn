@@ -60,22 +60,39 @@ final class PerfOverlay: PerfOverlayBase {
 
     func update(_ stats: [String: Any]) {
         func num(_ key: String) -> Double { (stats[key] as? NSNumber)?.doubleValue ?? 0 }
+        let missed = Int(num("missed"))
+        let renderW = Int(num("renderW")), renderH = Int(num("renderH"))
+        let outW = Int(num("outW")), outH = Int(num("outH"))
+        let taa = (stats["taa"] as? Bool) ?? false
+        let taau = (stats["taau"] as? Bool) ?? false
+        let taauPct = Int(num("taauPct"))
+        let crisp = Int(num("crisp"))
+        let resLine: String
+        if renderW > 0, outW > 0, (renderW != outW || renderH != outH) {
+            resLine = "3D    \(renderW)×\(renderH) → \(outW)×\(outH)"
+        } else if renderW > 0 {
+            resLine = "3D    \(renderW)×\(renderH)"
+        } else {
+            resLine = "3D    \(Int(num("width")))×\(Int(num("height")))"
+        }
+        let aaLine = !taa ? "AA    OFF (\(crisp)×)" : taau ? "AA    TAAU \(taauPct)% (\(crisp)×)" : "AA    TAA (\(crisp)×)"
         var lines = [
-            String(format: "FPS   %5.1f", num("fps")),
+            String(format: "FPS   %5.1f  MISS %d", num("fps"), missed),
             String(format: "GPU   %5.2f ms", num("gpuMs")),
-            String(format: "JS    %5.2f ms", num("jsMs")),
-            String(format: "UPLD  %5.2f ms", num("uploadMs")),
+            String(format: "JS    %5.2f ms  UP %.2f", num("jsMs"), num("uploadMs")),
         ]
         if num("genFps") > 0 {
             lines.append(String(format: "REAL  %5.1f  GEN %5.1f", num("realFps"), num("genFps")))
         }
         lines.append("Q     \(stats["quality"] as? String ?? "?")  RT \((stats["rt"] as? Bool) == true ? "on" : "off")")
-        lines.append("RES   \(Int(num("width")))×\(Int(num("height")))")
+        lines.append(resLine)
+        lines.append(aaLine)
+        lines.append("GRID  \(Int(num("width")))×\(Int(num("height")))")
         lines.append("INST  \(Int(num("instances")))  THERM \(Int(num("thermal")))")
         let string = lines.joined(separator: "\n")
 
         let lineHeight: CGFloat = 18
-        let size = CGSize(width: 240, height: CGFloat(lines.count) * lineHeight + 16)
+        let size = CGSize(width: 280, height: CGFloat(lines.count) * lineHeight + 16)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         text.string = string

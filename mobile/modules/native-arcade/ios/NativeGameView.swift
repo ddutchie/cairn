@@ -2730,6 +2730,10 @@ final class NativeGameView: PlatformView {
         let terrainStatus = script.terrainStatus
         let fullReport = message + "\n" + paceReport() + "\n" + script.drainQueueReport() + "\n" + props + "\n" + camp + peak + "\nRay tracing \(rayScene == nil ? "off" : "\(rayScene!.instanceCount) instances, \(rayScene!.bentCount) bent, \(rayScene!.bentRebuilds) rebuilds") · Terrain buffers \(terrainChunks.count) · uploaded \(uploadedTerrainVertices / 3) tris · \(terrainStatus)"
         report?(fullReport)
+        let renderW = color?.width ?? width
+        let renderH = color?.height ?? height
+        let outW = history.first?.width ?? renderW
+        let outH = history.first?.height ?? renderH
         perf?([
             "fps": fps,
             "realFps": frameGenActive ? realFps : 0,
@@ -2738,11 +2742,20 @@ final class NativeGameView: PlatformView {
             "jsMs": p95(recordTimes),
             "uploadMs": p95(buildTimes),
             "gpuMs": p95(gpuTimes),
+            "missed": pace.missedPresents,
             "quality": quality.name,
             "thermal": ProcessInfo.processInfo.thermalState.rawValue,
             "rt": rayScene != nil && quality >= .balanced,
             "width": width,
             "height": height,
+            "renderW": renderW,
+            "renderH": renderH,
+            "outW": outW,
+            "outH": outH,
+            "taa": taaOn,
+            "taau": taau,
+            "taauPct": Int((Self.taauRatio * 100).rounded()),
+            "crisp": crisp,
             "instances": lastInstanceCount,
             "liveViews": Self.live,
             "report": fullReport,
