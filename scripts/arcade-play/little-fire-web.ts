@@ -587,6 +587,47 @@ function boot(): void {
 
         sim.standaloneSeed = 42;
         sim.startGame("melee");
+        if (sceneName === "modes") {
+          sim.setPhase("night");
+          setGpuAudit(true, 0);
+          for (let i = 0; i < 60; i++) sim.step();
+          const modes: Array<{ name: string; patch: Partial<ArcadeFx> }> = [
+            { name: "PIXEL (640x400)", patch: { quality: "high", crisp: 0, res3d: "game", taa: true, upscale: false } },
+            { name: "TAAU 67% (853x533->1280x800)", patch: { quality: "high", crisp: 4, res3d: "full", taa: true, upscale: true } },
+            { name: "NATIVE (1280x800)", patch: { quality: "high", crisp: 2, res3d: "full", taa: true, upscale: false } },
+            { name: "SUPER 1.5X (1920x1200)", patch: { quality: "high", crisp: 3, res3d: "full", taa: true, upscale: false } },
+            { name: "SUPER 2X (2560x1600)", patch: { quality: "high", crisp: 4, res3d: "full", taa: true, upscale: false } },
+          ];
+          const pct = (arr: number[], p: number) => {
+            const sorted = [...arr].sort((a, b) => a - b);
+            return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] ?? 0;
+          };
+          for (const m of modes) {
+            setArcadeFx(m.patch);
+            for (let i = 0; i < 15; i++) {
+              ren.draw(0);
+              await new Promise((r) => requestAnimationFrame(r));
+            }
+            const draws: number[] = [];
+            let hwGpuMs: number | null = null;
+            for (let f = 0; f < 60; f++) {
+              await new Promise((r) => requestAnimationFrame(r));
+              sim.step();
+              const d0 = performance.now();
+              ren.draw(0);
+              draws.push(performance.now() - d0);
+              hwGpuMs = gpuRenderStats().gpuMs;
+            }
+            const passes = gpuPassMs();
+            const passStr = passes
+              ? Object.entries(passes).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}=${v.toFixed(2)}`).join(" ")
+              : "";
+            log(`[modes] ${m.name.padEnd(30)} | draw p50=${pct(draws, 0.5).toFixed(2)} p95=${pct(draws, 0.95).toFixed(2)}ms | hwGpu=${hwGpuMs?.toFixed(2) ?? "n/a"}ms | ${passStr}`);
+          }
+          setGpuAudit(false, 0);
+          window.__littleFireApp?.done?.(0);
+          return;
+        }
         if (sceneName === "shot") {
           sim.setPhase("day");
           for (let i = 0; i < 40; i++) sim.step();
