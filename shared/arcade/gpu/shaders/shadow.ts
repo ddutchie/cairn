@@ -68,3 +68,61 @@ void main() {
   oCol = vec4(hi, lo, 0.0, 1.0);
 }
 `;
+
+export const SHADOW_MESH_VS = `#version 300 es
+in vec3 aPos;
+in vec3 aMeshMeta;
+in vec4 iRow0;
+in vec4 iRow1;
+in vec4 iRow2;
+in vec4 iSway;
+uniform mat4 uLightVP;
+out float vDepth;
+void main() {
+  vec4 lp = vec4(aPos, 1.0);
+  vec3 wp = vec3(dot(lp, iRow0), dot(lp, iRow1), dot(lp, iRow2));
+  if (any(notEqual(iSway.xyz, vec3(0.0)))) {
+    float h = max(0.0, aPos.z) * iSway.w;
+    float w = aMeshMeta.y < 0.0 ? h * h : aMeshMeta.y;
+    wp += iSway.xyz * w;
+    if (iSway.z != 0.0 && w > 0.0) wp.z = max(iRow2.w + 0.1, wp.z);
+  }
+  vec4 p = uLightVP * vec4(wp, 1.0);
+  gl_Position = p;
+  vDepth = p.z * 0.5 + 0.5;
+}
+`;
+
+export const PT_SHADOW_MESH_VS = `#version 300 es
+in vec3 aPos;
+in vec3 aMeshMeta;
+in vec4 iRow0;
+in vec4 iRow1;
+in vec4 iRow2;
+in vec4 iSway;
+uniform vec3 uPtOrigin;
+uniform vec3 uFaceRight;
+uniform vec3 uFaceUp;
+uniform vec3 uFaceFwd;
+uniform float uPtNear;
+uniform float uPtFar;
+out vec3 vRel;
+void main() {
+  vec4 lp = vec4(aPos, 1.0);
+  vec3 wp = vec3(dot(lp, iRow0), dot(lp, iRow1), dot(lp, iRow2));
+  if (any(notEqual(iSway.xyz, vec3(0.0)))) {
+    float h = max(0.0, aPos.z) * iSway.w;
+    float w = aMeshMeta.y < 0.0 ? h * h : aMeshMeta.y;
+    wp += iSway.xyz * w;
+    if (iSway.z != 0.0 && w > 0.0) wp.z = max(iRow2.w + 0.1, wp.z);
+  }
+  vec3 v = wp - uPtOrigin;
+  vRel = v;
+  float x = dot(v, uFaceRight);
+  float y = dot(v, uFaceUp);
+  float z = dot(v, uFaceFwd);
+  float zn = (uPtFar + uPtNear) / (uPtFar - uPtNear);
+  float zc = (-2.0 * uPtFar * uPtNear) / (uPtFar - uPtNear);
+  gl_Position = vec4(x, y, z * zn + zc, z);
+}
+`;

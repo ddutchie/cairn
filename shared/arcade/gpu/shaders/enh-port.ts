@@ -61,6 +61,70 @@ void main() {
 }
 `;
 
+export const ENH_MESH_VS = `#version 300 es
+in vec3 aPos;
+in vec3 aNrm;
+in vec3 aCol;
+in vec3 aMeshMeta;
+in vec4 iRow0;
+in vec4 iRow1;
+in vec4 iRow2;
+in vec4 iStyle;
+in vec4 iSway;
+in vec4 iMat;
+in vec3 iVel;
+uniform vec3 uEye;
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform vec3 uFwd;
+uniform float uFocal;
+uniform float uHw;
+uniform float uHh;
+uniform float uNear;
+uniform float uFar;
+uniform vec2 uTaaJitter;
+out vec3 vWorldPos;
+flat out vec3 vNrm;
+flat out vec3 vBase;
+flat out vec4 vMist;
+flat out vec4 vFlags;
+flat out vec4 vEmit;
+${MOTION_VS_GLSL}
+void main() {
+  vec4 lp = vec4(aPos, 1.0);
+  vec3 wp = vec3(dot(lp, iRow0), dot(lp, iRow1), dot(lp, iRow2));
+  if (any(notEqual(iSway.xyz, vec3(0.0)))) {
+    float h = max(0.0, aPos.z) * iSway.w;
+    float w = aMeshMeta.y < 0.0 ? h * h : aMeshMeta.y;
+    wp += iSway.xyz * w;
+    if (iSway.z != 0.0 && w > 0.0) wp.z = max(iRow2.w + 0.1, wp.z);
+  }
+  vec3 n = vec3(dot(aNrm, iRow0.xyz), dot(aNrm, iRow1.xyz), dot(aNrm, iRow2.xyz));
+  float n2 = dot(n, n);
+  n = n2 > 1e-12 ? n * inversesqrt(n2) : vec3(0.0, 0.0, 1.0);
+  if (dot(n, uEye - wp) < 0.0) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+  float emission = iStyle.y < 0.0 ? aMeshMeta.x : iStyle.y;
+  float tint = iStyle.y < 0.0 && emission > 0.0 ? max(iStyle.x, 1.15) : iStyle.x;
+  vWorldPos = wp;
+  vNrm = n;
+  vBase = clamp(aCol * tint, 0.0, 255.0);
+  vMist = vec4(0.0);
+  vFlags = vec4(iStyle.w, 0.0, 0.0, 0.0);
+  vEmit = vec4(emission, iStyle.z, iMat.x, iMat.y);
+  vec3 d = wp - uEye;
+  float z = dot(d, uFwd);
+  float cx = dot(d, uRight) * uFocal / uHw;
+  float cy = dot(d, uUp) * uFocal / uHh;
+  float cz = ((uFar + uNear) * z - 2.0 * uFar * uNear) / (uFar - uNear);
+  gl_Position = vec4(cx, cy, cz, z);
+  gl_Position.xy += uTaaJitter * z;
+  writeMotion(wp, iVel, uEye, uRight, uUp, uFwd, uFocal, uHw, uHh);
+}
+`;
+
 export const ENH_PORT_FS = `#version 300 es
 precision highp float;
 in vec3 vWorldPos;

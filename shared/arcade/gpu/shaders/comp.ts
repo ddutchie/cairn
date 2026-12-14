@@ -386,23 +386,26 @@ void main() {
     }
   }
 
-  // Depth-aware bilateral upsample of half-res 3D volumetric fog & light shafts.
+  // Depth-aware 4-tap bilinear-bilateral upsample of half-res 3D volumetric fog & light shafts.
   vec4 volSample = vec4(0.0, 0.0, 0.0, 1.0);
   if (uQuality > 1.5 || (uDebugView > 7.5 && uDebugView < 8.5)) {
     volSample = texture(uVol, uv);
     vec2 volSz = vec2(textureSize(uVol, 0));
-    vec2 baseV = floor(uv * volSz);
+    vec2 fPos = uv * volSz - 0.5;
+    vec2 baseV = floor(fPos);
+    vec2 fracV = clamp(fPos - baseV, 0.0, 1.0);
     vec4 vAcc = vec4(0.0);
     float vW = 0.0;
-    for (int dy = -1; dy <= 1; dy++) {
-      for (int dx = -1; dx <= 1; dx++) {
+    for (int dy = 0; dy <= 1; dy++) {
+      float wy = dy == 0 ? (1.0 - fracV.y) : fracV.y;
+      for (int dx = 0; dx <= 1; dx++) {
+        float wx = dx == 0 ? (1.0 - fracV.x) : fracV.x;
         vec2 vPx = clamp(baseV + vec2(float(dx), float(dy)), vec2(0.0), volSz - 1.0);
         vec2 vUv = (vPx + 0.5) / volSz;
         vec2 refUv = (floor(clamp(vUv * sz, vec2(0.0), sz - 1.0)) + 0.5) / sz;
         float zN = viewZ(refUv);
         float dzW = exp(-abs(zN - z0) / max(10.0, z0 * 0.14));
-        float spW = (dx == 0 && dy == 0) ? 1.0 : ((dx == 0 || dy == 0) ? 0.65 : 0.40);
-        float w = spW * dzW;
+        float w = wx * wy * dzW;
         vAcc += texelFetch(uVol, ivec2(vPx), 0) * w;
         vW += w;
       }

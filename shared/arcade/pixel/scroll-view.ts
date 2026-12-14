@@ -117,6 +117,16 @@ export class ScrollView {
     return this.moved;
   }
 
+  /** Scroll directly by `delta` pixels (stick, D-pad, or arrow keys), pausing auto-scroll briefly. */
+  scrollBy(delta: number): void {
+    if (delta === 0) return;
+    this.offset += delta;
+    this.velocity = 0;
+    this.idle = this.options.resumeAfter;
+    this.hold = 0;
+    this.clamp();
+  }
+
   /** The drag is cut off (pointer cancelled, screen resized): it stops where it is, with no flick. */
   cancel(): void {
     if (!this.dragging) return;

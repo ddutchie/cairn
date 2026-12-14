@@ -43,11 +43,11 @@ import { ACOUSTIC_GRID, type AcousticProbe } from "../../pixel/acoustics";
 import { ACOUSTICS_FS } from "./acoustics";
 import { FULLSCREEN_VS } from "./fullscreen";
 import { SHRINK_FS } from "./shrink";
-import { ENH_PORT_FS, ENH_PORT_VS } from "./enh-port";
+import { ENH_MESH_VS, ENH_PORT_FS, ENH_PORT_VS } from "./enh-port";
 import { PORT_FS, PORT_VS } from "./parity";
 import { ENH_SKY_FS, SKY_FS } from "./sky";
 import { MAX_PT_SHADOWS, PT_SHADOW_FACES, PT_SHADOW_HEIGHT, PT_SHADOW_TILE, PT_SHADOW_WIDTH, ptShadowCasters } from "./pt-shadow";
-import { PT_SHADOW_FS, PT_SHADOW_VS, SHADOW_FS, SHADOW_VS } from "./shadow";
+import { PT_SHADOW_FS, PT_SHADOW_MESH_VS, PT_SHADOW_VS, SHADOW_FS, SHADOW_MESH_VS, SHADOW_VS } from "./shadow";
 import { BLUR_FS } from "./blur";
 import { DEPTH_REDUCE_FS } from "./depth-pyramid";
 import { DOF_FINAL_FS, DOF_FS } from "./dof";
@@ -70,7 +70,7 @@ import { COMP_FS } from "./comp";
 import { BILLBOARD_FS, BILLBOARD_VS } from "./billboard";
 import { grassTemplate, GRASS_FS, GRASS_VS } from "./grass";
 import { MOTION_CLEAR } from "./motion";
-import { TAA_FINISH_FS, TAA_FS, TAAU_FS, taaJitter } from "./taa";
+import { TAA_FINISH_FS, TAA_FS, TAAU_FS, taaJitter, taaPhases } from "./taa";
 
 const SCORCH_UNIFORMS = Array.from({ length: 12 }, (_, i) => `uScorches[${i}]`);
 
@@ -145,6 +145,18 @@ export function makePortRenderer(
 
   let shadowProg: GLProgram | null = null;
   let ptShadowProg: GLProgram | null = null;
+  let meshProg: GLProgram | null = null;
+  let meshShadowProg: GLProgram | null = null;
+  let meshPtShadowProg: GLProgram | null = null;
+  let meshLocs = { aPos: -1, aNrm: -1, aCol: -1, aMeshMeta: -1, iRow0: -1, iRow1: -1, iRow2: -1, iStyle: -1, iSway: -1, iMat: -1, iVel: -1 };
+  let meshShadowLocs = { aPos: -1, aMeshMeta: -1, iRow0: -1, iRow1: -1, iRow2: -1, iSway: -1 };
+  let meshPtShadowLocs = { aPos: -1, aMeshMeta: -1, iRow0: -1, iRow1: -1, iRow2: -1, iSway: -1 };
+  const residentMeshes = new Map<number, { buf: GLBuffer; triCount: number }>();
+  let meshInstBuf: GLBuffer | null = null;
+  let meshInstCap = 0;
+  let meshInstStaging = new Float32Array(0);
+  const residentRanges: Array<{ buf: GLBuffer; triCount: number; count: number; byteOffset: number }> = [];
+  let residentRig: RigUniforms | null = null;
   let blurProg: GLProgram | null = null;
   let depthReduceProg: GLProgram | null = null;
   let dofProg: GLProgram | null = null;
@@ -199,6 +211,51 @@ export function makePortRenderer(
     compileInto(ptShadowProg, gl.FRAGMENT_SHADER, PT_SHADOW_FS, "pt shadow fs");
     link(ptShadowProg, "pt shadow");
     ptShadowPosLoc = gl.getAttribLocation(ptShadowProg, "aPos");
+
+    if (gl.drawArraysInstanced && gl.vertexAttribDivisor) {
+      meshProg = gl.createProgram()!;
+      compileInto(meshProg, gl.VERTEX_SHADER, ENH_MESH_VS, "mesh vs");
+      compileInto(meshProg, gl.FRAGMENT_SHADER, ENH_PORT_FS, "mesh fs");
+      link(meshProg, "mesh");
+      meshLocs = {
+        aPos: gl.getAttribLocation(meshProg, "aPos"),
+        aNrm: gl.getAttribLocation(meshProg, "aNrm"),
+        aCol: gl.getAttribLocation(meshProg, "aCol"),
+        aMeshMeta: gl.getAttribLocation(meshProg, "aMeshMeta"),
+        iRow0: gl.getAttribLocation(meshProg, "iRow0"),
+        iRow1: gl.getAttribLocation(meshProg, "iRow1"),
+        iRow2: gl.getAttribLocation(meshProg, "iRow2"),
+        iStyle: gl.getAttribLocation(meshProg, "iStyle"),
+        iSway: gl.getAttribLocation(meshProg, "iSway"),
+        iMat: gl.getAttribLocation(meshProg, "iMat"),
+        iVel: gl.getAttribLocation(meshProg, "iVel"),
+      };
+      meshShadowProg = gl.createProgram()!;
+      compileInto(meshShadowProg, gl.VERTEX_SHADER, SHADOW_MESH_VS, "mesh shadow vs");
+      compileInto(meshShadowProg, gl.FRAGMENT_SHADER, SHADOW_FS, "mesh shadow fs");
+      link(meshShadowProg, "mesh shadow");
+      meshShadowLocs = {
+        aPos: gl.getAttribLocation(meshShadowProg, "aPos"),
+        aMeshMeta: gl.getAttribLocation(meshShadowProg, "aMeshMeta"),
+        iRow0: gl.getAttribLocation(meshShadowProg, "iRow0"),
+        iRow1: gl.getAttribLocation(meshShadowProg, "iRow1"),
+        iRow2: gl.getAttribLocation(meshShadowProg, "iRow2"),
+        iSway: gl.getAttribLocation(meshShadowProg, "iSway"),
+      };
+      meshPtShadowProg = gl.createProgram()!;
+      compileInto(meshPtShadowProg, gl.VERTEX_SHADER, PT_SHADOW_MESH_VS, "mesh pt shadow vs");
+      compileInto(meshPtShadowProg, gl.FRAGMENT_SHADER, PT_SHADOW_FS, "mesh pt shadow fs");
+      link(meshPtShadowProg, "mesh pt shadow");
+      meshPtShadowLocs = {
+        aPos: gl.getAttribLocation(meshPtShadowProg, "aPos"),
+        aMeshMeta: gl.getAttribLocation(meshPtShadowProg, "aMeshMeta"),
+        iRow0: gl.getAttribLocation(meshPtShadowProg, "iRow0"),
+        iRow1: gl.getAttribLocation(meshPtShadowProg, "iRow1"),
+        iRow2: gl.getAttribLocation(meshPtShadowProg, "iRow2"),
+        iSway: gl.getAttribLocation(meshPtShadowProg, "iSway"),
+      };
+      meshInstBuf = gl.createBuffer();
+    }
 
     depthReduceProg = gl.createProgram()!;
     compileInto(depthReduceProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "depth reduce vs");
@@ -368,6 +425,9 @@ export function makePortRenderer(
   let curSunShadowSize = 0;
   let lastQuality = 2;
   let hasPtShadow = false;
+  let shadowFrame = 0;
+  let sunShadowValid = false;
+  let ptShadowValid = false;
   /** Point lights shadowed this frame, in atlas row order. */
   const ptSlots: Array<{ light: number; pos: [number, number, number]; range: number; strength: number }> = [];
   let maxPtShadows = MAX_PT_SHADOWS;
@@ -1021,75 +1081,75 @@ export function makePortRenderer(
     gl.uniform1f(u(prog, "uPrevHh"), prevCamU.hh);
   };
 
-  const applyPortWakes = () => {
+  const applyPortWakes = (prog: GLProgram = portProg) => {
     if (!wantEnhanced) return;
-    gl.useProgram(portProg);
+    gl.useProgram(prog);
     const wakes = mistU?.clearings ?? [];
     const wn = Math.min(MAX_WAKES, wakes.length);
-    gl.uniform1i(u(portProg, "uWakeCount"), wn);
-    gl.uniform1f(u(portProg, "uWaterScale"), mistU?.waterScale ?? 1);
+    gl.uniform1i(u(prog, "uWakeCount"), wn);
+    gl.uniform1f(u(prog, "uWaterScale"), mistU?.waterScale ?? 1);
     for (let i = 0; i < wn; i++) {
       const wk = wakes[i];
-      gl.uniform4f(u(portProg, U_WAKE_POS[i]), wk.x, wk.y, wk.r, wk.strength);
-      gl.uniform2f(u(portProg, U_WAKE_VEL[i]), wk.vx ?? 0, wk.vy ?? 0);
+      gl.uniform4f(u(prog, U_WAKE_POS[i]), wk.x, wk.y, wk.r, wk.strength);
+      gl.uniform2f(u(prog, U_WAKE_VEL[i]), wk.vx ?? 0, wk.vy ?? 0);
     }
   };
 
-  const applyCam = () => {
-    gl.useProgram(portProg);
-    applyPrevCam(portProg);
-    gl.uniform3f(u(portProg, "uEye"), ...camU.eye);
-    gl.uniform3f(u(portProg, "uRight"), ...camU.right);
-    gl.uniform3f(u(portProg, "uUp"), ...camU.up);
-    gl.uniform3f(u(portProg, "uFwd"), ...camU.fwd);
-    gl.uniform1f(u(portProg, "uFocal"), camU.focal);
-    gl.uniform1f(u(portProg, "uHw"), camU.hw);
-    gl.uniform1f(u(portProg, "uHh"), camU.hh);
-    gl.uniform2f(u(portProg, "uTaaJitter"), taaJit[0], taaJit[1]);
-    gl.uniform1f(u(portProg, "uNear"), camU.near);
-    gl.uniform1f(u(portProg, "uFar"), camU.far);
-    gl.uniform1f(u(portProg, "uFogStart"), fog.start);
-    gl.uniform1f(u(portProg, "uFogEnd"), fog.end);
-    gl.uniform3f(u(portProg, "uFogCol"), ...fog.col);
-    gl.uniform1f(u(portProg, "uStippleFlip"), (size.h - 1) & 1);
-    if (enhancedActive) gl.uniform1f(u(portProg, "uHdrHighlights"), canHalfFloat() ? 1 : 0);
+  const applyCam = (prog: GLProgram = portProg) => {
+    gl.useProgram(prog);
+    applyPrevCam(prog);
+    gl.uniform3f(u(prog, "uEye"), ...camU.eye);
+    gl.uniform3f(u(prog, "uRight"), ...camU.right);
+    gl.uniform3f(u(prog, "uUp"), ...camU.up);
+    gl.uniform3f(u(prog, "uFwd"), ...camU.fwd);
+    gl.uniform1f(u(prog, "uFocal"), camU.focal);
+    gl.uniform1f(u(prog, "uHw"), camU.hw);
+    gl.uniform1f(u(prog, "uHh"), camU.hh);
+    gl.uniform2f(u(prog, "uTaaJitter"), taaJit[0], taaJit[1]);
+    gl.uniform1f(u(prog, "uNear"), camU.near);
+    gl.uniform1f(u(prog, "uFar"), camU.far);
+    gl.uniform1f(u(prog, "uFogStart"), fog.start);
+    gl.uniform1f(u(prog, "uFogEnd"), fog.end);
+    gl.uniform3f(u(prog, "uFogCol"), ...fog.col);
+    gl.uniform1f(u(prog, "uStippleFlip"), (size.h - 1) & 1);
+    if (enhancedActive) gl.uniform1f(u(prog, "uHdrHighlights"), canHalfFloat() ? 1 : 0);
     if (wantEnhanced) {
-      gl.uniform1f(u(portProg, "uTime"), timeSec);
-      applyPortWakes();
+      gl.uniform1f(u(prog, "uTime"), timeSec);
+      applyPortWakes(prog);
     }
   };
 
-  const applyRig = (rig: RigUniforms | null) => {
-    gl.useProgram(portProg);
+  const applyRig = (rig: RigUniforms | null, prog: GLProgram = portProg) => {
+    gl.useProgram(prog);
     if (!rig) {
-      gl.uniform3f(u(portProg, "uAmbient"), 1, 1, 1);
-      gl.uniform3f(u(portProg, "uGround"), 0, 0, 0);
-      gl.uniform1f(u(portProg, "uIndirect"), 0);
-      gl.uniform3f(u(portProg, "uSunDir"), 0, 0, 1);
-      gl.uniform3f(u(portProg, "uSunCol"), 0, 0, 0);
-      gl.uniform1f(u(portProg, "uHasFill"), 0);
-      gl.uniform1i(u(portProg, "uPtCount"), 0);
+      gl.uniform3f(u(prog, "uAmbient"), 1, 1, 1);
+      gl.uniform3f(u(prog, "uGround"), 0, 0, 0);
+      gl.uniform1f(u(prog, "uIndirect"), 0);
+      gl.uniform3f(u(prog, "uSunDir"), 0, 0, 1);
+      gl.uniform3f(u(prog, "uSunCol"), 0, 0, 0);
+      gl.uniform1f(u(prog, "uHasFill"), 0);
+      gl.uniform1i(u(prog, "uPtCount"), 0);
     } else {
       lastRig = rig;
       lastSunDir = rig.sunDir;
       lastSunCol = rig.sunCol;
       lastAmbient = rig.ambient;
       lastVolPts = rig.pts.slice(0, 4);
-      gl.uniform3f(u(portProg, "uAmbient"), ...rig.ambient);
-      gl.uniform3f(u(portProg, "uGround"), ...rig.ground);
-      gl.uniform1f(u(portProg, "uIndirect"), giLit() ? 1 : 0);
-      if (giLit()) applyGiLight(portProg);
-      gl.uniform3f(u(portProg, "uSunDir"), ...rig.sunDir);
-      gl.uniform3f(u(portProg, "uSunCol"), ...rig.sunCol);
-      gl.uniform1f(u(portProg, "uHasFill"), rig.hasFill);
-      gl.uniform3f(u(portProg, "uFillDir"), ...rig.fillDir);
-      gl.uniform3f(u(portProg, "uFillCol"), ...rig.fillCol);
+      gl.uniform3f(u(prog, "uAmbient"), ...rig.ambient);
+      gl.uniform3f(u(prog, "uGround"), ...rig.ground);
+      gl.uniform1f(u(prog, "uIndirect"), giLit() ? 1 : 0);
+      if (giLit()) applyGiLight(prog);
+      gl.uniform3f(u(prog, "uSunDir"), ...rig.sunDir);
+      gl.uniform3f(u(prog, "uSunCol"), ...rig.sunCol);
+      gl.uniform1f(u(prog, "uHasFill"), rig.hasFill);
+      gl.uniform3f(u(prog, "uFillDir"), ...rig.fillDir);
+      gl.uniform3f(u(prog, "uFillCol"), ...rig.fillCol);
       const n = Math.min(16, rig.pts.length);
-      gl.uniform1i(u(portProg, "uPtCount"), n);
+      gl.uniform1i(u(prog, "uPtCount"), n);
       for (let i = 0; i < n; i++) {
-        gl.uniform3f(u(portProg, U_PT_POS[i]), ...rig.pts[i].pos);
-        gl.uniform3f(u(portProg, U_PT_COL[i]), ...rig.pts[i].col);
-        gl.uniform3f(u(portProg, U_PT_PRM[i]), ...rig.pts[i].prm);
+        gl.uniform3f(u(prog, U_PT_POS[i]), ...rig.pts[i].pos);
+        gl.uniform3f(u(prog, U_PT_COL[i]), ...rig.pts[i].col);
+        gl.uniform3f(u(prog, U_PT_PRM[i]), ...rig.pts[i].prm);
       }
     }
   };
@@ -1264,9 +1324,26 @@ export function makePortRenderer(
       }
       if (sunRig && ptRig) break;
     }
+    if ((!sunRig || !ptRig) && residentRig && residentRanges.length > 0) {
+      if (!sunRig) {
+        const lum = residentRig.sunCol[0] * 0.299 + residentRig.sunCol[1] * 0.587 + residentRig.sunCol[2] * 0.114;
+        if (lum > 0.045 && residentRig.sunDir[2] > 0.08) sunRig = residentRig;
+      }
+      if (!ptRig && ptShadowCasters(residentRig.pts).length > 0) ptRig = residentRig;
+    }
 
-    if (sunRig && shadowProg && shadowFbo) {
-      const wantShadowSize = lastQuality >= 2 ? SUN_SHADOW_SIZE_HIGH : SUN_SHADOW_SIZE;
+    const wantSun = Boolean(sunRig && shadowProg && shadowFbo);
+    const wantPt = Boolean(ptRig && ptShadowProg && ptShadowFbo);
+    const wantShadowSize = lastQuality >= 2 ? SUN_SHADOW_SIZE_HIGH : SUN_SHADOW_SIZE;
+    const sunResized = wantSun && curSunShadowSize !== wantShadowSize;
+    if (sunResized) sunShadowValid = false;
+    // Alternate sun vs point shadow maps at 30 Hz when both are active & warmed up (halves shadow CPU+GPU cost).
+    const alternate = wantSun && wantPt && sunShadowValid && ptShadowValid;
+    const drawSun = wantSun && (!alternate || (shadowFrame & 1) === 0);
+    const drawPt = wantPt && (!alternate || (shadowFrame & 1) === 1);
+    shadowFrame++;
+
+    if (drawSun && sunRig && shadowProg && shadowFbo) {
       if (curSunShadowSize !== wantShadowSize) {
         if (shadowTex) gl.deleteTexture(shadowTex);
         if (shadowDepth) gl.deleteRenderbuffer(shadowDepth);
@@ -1313,19 +1390,55 @@ export function makePortRenderer(
         drawTriArrays(0, casterTris * 3);
       }
       if (shadowPosLoc >= 0) gl.disableVertexAttribArray(shadowPosLoc);
+      if (meshShadowProg && meshInstBuf && residentRanges.length > 0 && gl.drawArraysInstanced && gl.vertexAttribDivisor) {
+        gl.useProgram(meshShadowProg);
+        gl.uniformMatrix4fv(u(meshShadowProg, "uLightVP"), false, lightVP);
+        const ml = meshShadowLocs;
+        if (ml.aPos >= 0) gl.enableVertexAttribArray(ml.aPos);
+        if (ml.aMeshMeta >= 0) gl.enableVertexAttribArray(ml.aMeshMeta);
+        for (const loc of [ml.iRow0, ml.iRow1, ml.iRow2, ml.iSway]) {
+          if (loc >= 0) { gl.enableVertexAttribArray(loc); gl.vertexAttribDivisor(loc, 1); }
+        }
+        for (let bi = 0; bi < residentRanges.length; bi++) {
+          const r = residentRanges[bi];
+          gl.bindBuffer(gl.ARRAY_BUFFER, meshInstBuf);
+          if (ml.iRow0 >= 0) gl.vertexAttribPointer(ml.iRow0, 4, gl.FLOAT, false, 112, r.byteOffset);
+          if (ml.iRow1 >= 0) gl.vertexAttribPointer(ml.iRow1, 4, gl.FLOAT, false, 112, r.byteOffset + 16);
+          if (ml.iRow2 >= 0) gl.vertexAttribPointer(ml.iRow2, 4, gl.FLOAT, false, 112, r.byteOffset + 32);
+          if (ml.iSway >= 0) gl.vertexAttribPointer(ml.iSway, 4, gl.FLOAT, false, 112, r.byteOffset + 64);
+          gl.bindBuffer(gl.ARRAY_BUFFER, r.buf);
+          if (ml.aPos >= 0) gl.vertexAttribPointer(ml.aPos, 3, gl.FLOAT, false, 48, 0);
+          if (ml.aMeshMeta >= 0) gl.vertexAttribPointer(ml.aMeshMeta, 3, gl.FLOAT, false, 48, 36);
+          gl.drawArraysInstanced(gl.TRIANGLES, 0, r.triCount * 3, r.count);
+          frameDrawCalls++;
+        }
+        if (ml.aPos >= 0) gl.disableVertexAttribArray(ml.aPos);
+        if (ml.aMeshMeta >= 0) gl.disableVertexAttribArray(ml.aMeshMeta);
+        for (const loc of [ml.iRow0, ml.iRow1, ml.iRow2, ml.iSway]) {
+          if (loc >= 0) { gl.vertexAttribDivisor(loc, 0); gl.disableVertexAttribArray(loc); }
+        }
+      }
       hasShadow = true;
+      sunShadowValid = true;
+    } else if (wantSun && sunShadowValid) {
+      hasShadow = true;
+    } else {
+      sunShadowValid = false;
     }
 
     // 2. Point-light shadow atlas: one row of radial faces per casting light.
-    ptSlots.length = 0;
-    if (ptRig && ptShadowProg && ptShadowFbo) {
+    if (drawPt && ptRig && ptShadowProg && ptShadowFbo) {
+      ptSlots.length = 0;
       const pts = ptRig.pts;
       for (const { light, strength } of ptShadowCasters(pts).slice(0, maxPtShadows)) {
         const p = pts[light];
         ptSlots.push({ light, pos: p.pos, range: Math.max(24, p.prm[1] > 0 ? 1 / p.prm[1] : 180), strength: Math.min(1, strength) });
       }
+    } else if (!wantPt) {
+      ptSlots.length = 0;
+      ptShadowValid = false;
     }
-    if (ptSlots.length > 0 && ptRig && ptShadowProg && ptShadowFbo) {
+    if (drawPt && ptSlots.length > 0 && ptRig && ptShadowProg && ptShadowFbo) {
       disableAttribs();
       gl.bindFramebuffer(gl.FRAMEBUFFER, ptShadowFbo);
       gl.viewport(0, 0, PT_SHADOW_WIDTH, PT_SHADOW_HEIGHT);
@@ -1375,6 +1488,49 @@ export function makePortRenderer(
         });
       }
       if (ptShadowPosLoc >= 0) gl.disableVertexAttribArray(ptShadowPosLoc);
+      if (meshPtShadowProg && meshInstBuf && residentRanges.length > 0 && gl.drawArraysInstanced && gl.vertexAttribDivisor) {
+        gl.useProgram(meshPtShadowProg);
+        gl.uniform1f(u(meshPtShadowProg, "uPtNear"), 4.0);
+        const ml = meshPtShadowLocs;
+        if (ml.aPos >= 0) gl.enableVertexAttribArray(ml.aPos);
+        if (ml.aMeshMeta >= 0) gl.enableVertexAttribArray(ml.aMeshMeta);
+        for (const loc of [ml.iRow0, ml.iRow1, ml.iRow2, ml.iSway]) {
+          if (loc >= 0) { gl.enableVertexAttribArray(loc); gl.vertexAttribDivisor(loc, 1); }
+        }
+        for (let row = 0; row < ptSlots.length; row++) {
+          const slot = ptSlots[row];
+          gl.uniform3f(u(meshPtShadowProg, "uPtOrigin"), ...slot.pos);
+          gl.uniform1f(u(meshPtShadowProg, "uPtFar"), slot.range);
+          gl.uniform1f(u(meshPtShadowProg, "uPtHole"), ptRig.pts[slot.light].hole ?? 0);
+          PT_SHADOW_FACES.forEach((face, column) => {
+            gl.viewport(column * PT_SHADOW_TILE, row * PT_SHADOW_TILE, PT_SHADOW_TILE, PT_SHADOW_TILE);
+            gl.uniform3f(u(meshPtShadowProg!, "uFaceRight"), ...face.r);
+            gl.uniform3f(u(meshPtShadowProg!, "uFaceUp"), ...face.u);
+            gl.uniform3f(u(meshPtShadowProg!, "uFaceFwd"), ...face.f);
+            for (let bi = 0; bi < residentRanges.length; bi++) {
+              const r = residentRanges[bi];
+              gl.bindBuffer(gl.ARRAY_BUFFER, meshInstBuf);
+              if (ml.iRow0 >= 0) gl.vertexAttribPointer(ml.iRow0, 4, gl.FLOAT, false, 112, r.byteOffset);
+              if (ml.iRow1 >= 0) gl.vertexAttribPointer(ml.iRow1, 4, gl.FLOAT, false, 112, r.byteOffset + 16);
+              if (ml.iRow2 >= 0) gl.vertexAttribPointer(ml.iRow2, 4, gl.FLOAT, false, 112, r.byteOffset + 32);
+              if (ml.iSway >= 0) gl.vertexAttribPointer(ml.iSway, 4, gl.FLOAT, false, 112, r.byteOffset + 64);
+              gl.bindBuffer(gl.ARRAY_BUFFER, r.buf);
+              if (ml.aPos >= 0) gl.vertexAttribPointer(ml.aPos, 3, gl.FLOAT, false, 48, 0);
+              if (ml.aMeshMeta >= 0) gl.vertexAttribPointer(ml.aMeshMeta, 3, gl.FLOAT, false, 48, 36);
+              gl.drawArraysInstanced!(gl.TRIANGLES, 0, r.triCount * 3, r.count);
+              frameDrawCalls++;
+            }
+          });
+        }
+        if (ml.aPos >= 0) gl.disableVertexAttribArray(ml.aPos);
+        if (ml.aMeshMeta >= 0) gl.disableVertexAttribArray(ml.aMeshMeta);
+        for (const loc of [ml.iRow0, ml.iRow1, ml.iRow2, ml.iSway]) {
+          if (loc >= 0) { gl.vertexAttribDivisor(loc, 0); gl.disableVertexAttribArray(loc); }
+        }
+      }
+      hasPtShadow = true;
+      ptShadowValid = true;
+    } else if (wantPt && ptShadowValid && ptSlots.length > 0) {
       hasPtShadow = true;
     }
 
@@ -1397,21 +1553,21 @@ export function makePortRenderer(
     }
   };
 
-  const bindShadowUniforms = () => {
+  const bindShadowUniforms = (prog: GLProgram = portProg) => {
     if (!enhancedActive) return;
-    gl.useProgram(portProg);
+    gl.useProgram(prog);
     if (shadowTex) {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, shadowTex);
-      gl.uniform1i(u(portProg, "uShadowMap"), 0);
-      gl.uniform1f(u(portProg, "uHasShadow"), hasShadow ? 1 : 0);
-      gl.uniformMatrix4fv(u(portProg, "uLightVP"), false, lightVP);
+      gl.uniform1i(u(prog, "uShadowMap"), 0);
+      gl.uniform1f(u(prog, "uHasShadow"), hasShadow ? 1 : 0);
+      gl.uniformMatrix4fv(u(prog, "uLightVP"), false, lightVP);
     }
     if (ptShadowTex) {
       gl.activeTexture(gl.TEXTURE0 + 1);
       gl.bindTexture(gl.TEXTURE_2D, ptShadowTex);
-      gl.uniform1i(u(portProg, "uPtShadowMap"), 1);
-      applyPtShadows(portProg);
+      gl.uniform1i(u(prog, "uPtShadowMap"), 1);
+      applyPtShadows(prog);
     }
     gl.activeTexture(gl.TEXTURE0);
   };
@@ -1669,11 +1825,60 @@ export function makePortRenderer(
         casterCap = view.byteLength;
       }
     },
+    uploadResidentMesh(id: number, verts: Float32Array, triCount: number): void {
+      const existing = residentMeshes.get(id);
+      const buf = existing?.buf ?? gl.createBuffer()!;
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
+      residentMeshes.set(id, { buf, triCount });
+    },
+    removeResidentMesh(id: number): void {
+      const existing = residentMeshes.get(id);
+      if (!existing) return;
+      gl.deleteBuffer(existing.buf);
+      residentMeshes.delete(id);
+    },
+    setResidentInstances(batches: ReadonlyArray<{ id: number; data: Float32Array; count: number }>, rig: RigUniforms | null): void {
+      residentRanges.length = 0;
+      residentRig = rig;
+      if (!meshInstBuf || batches.length === 0) return;
+      let totalFloats = 0;
+      for (let i = 0; i < batches.length; i++) {
+        const b = batches[i];
+        const mesh = residentMeshes.get(b.id);
+        if (!mesh || b.count <= 0) continue;
+        residentRanges.push({ buf: mesh.buf, triCount: mesh.triCount, count: b.count, byteOffset: totalFloats * 4 });
+        totalFloats += b.count * 28;
+      }
+      if (totalFloats === 0) return;
+      if (meshInstStaging.length < totalFloats) {
+        meshInstStaging = new Float32Array(Math.max(totalFloats, meshInstStaging.length * 2, 28 * 64));
+      }
+      let off = 0;
+      for (let i = 0; i < batches.length; i++) {
+        const b = batches[i];
+        if (!residentMeshes.has(b.id) || b.count <= 0) continue;
+        const len = b.count * 28;
+        meshInstStaging.set(b.data.subarray(0, len), off);
+        off += len;
+      }
+      const bytes = totalFloats * 4;
+      gl.bindBuffer(gl.ARRAY_BUFFER, meshInstBuf);
+      const view = meshInstStaging.subarray(0, totalFloats);
+      if (gl.bufferSubData && bytes <= meshInstCap) {
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, view);
+      } else {
+        meshInstCap = Math.max(bytes, meshInstCap * 2, 16384);
+        gl.bufferData(gl.ARRAY_BUFFER, meshInstCap, gl.STREAM_DRAW);
+        gl.bufferSubData?.(gl.ARRAY_BUFFER, 0, view);
+      }
+    },
     setShadowLights(count: number): void {
       maxPtShadows = Math.max(1, Math.min(MAX_PT_SHADOWS, count | 0));
     },
     resetStream(): void {
       casterTris = 0;
+      residentRanges.length = 0;
       for (const [, s] of sets) {
         if (s.stream) s.count = 0;
       }
@@ -1766,6 +1971,49 @@ export function makePortRenderer(
             gl.uniform2f(u(portProg, "uWetExtra"), landRain, s.bounds ? 0 : landWet[0]);
           }
           drawSet(s, true);
+        }
+      }
+      if (meshProg && meshInstBuf && residentRanges.length > 0 && gl.drawArraysInstanced && gl.vertexAttribDivisor) {
+        disableAttribs();
+        applyCam(meshProg);
+        applyRig(residentRig ?? lastRig ?? null, meshProg);
+        applyGrade(meshProg);
+        applyDebugView(meshProg);
+        bindShadowUniforms(meshProg);
+        gl.useProgram(meshProg);
+        gl.uniform1i(u(meshProg, "uScorchCount"), 0);
+        gl.uniform4f(u(meshProg, "uLandWet"), 0, landWet[1], landWet[2], 0);
+        gl.uniform2f(u(meshProg, "uWetExtra"), landRain, landWet[0]);
+        const ml = meshLocs;
+        for (const loc of [ml.aPos, ml.aNrm, ml.aCol, ml.aMeshMeta]) {
+          if (loc >= 0) gl.enableVertexAttribArray(loc);
+        }
+        for (const loc of [ml.iRow0, ml.iRow1, ml.iRow2, ml.iStyle, ml.iSway, ml.iMat, ml.iVel]) {
+          if (loc >= 0) { gl.enableVertexAttribArray(loc); gl.vertexAttribDivisor(loc, 1); }
+        }
+        for (let bi = 0; bi < residentRanges.length; bi++) {
+          const r = residentRanges[bi];
+          gl.bindBuffer(gl.ARRAY_BUFFER, meshInstBuf);
+          if (ml.iRow0 >= 0) gl.vertexAttribPointer(ml.iRow0, 4, gl.FLOAT, false, 112, r.byteOffset);
+          if (ml.iRow1 >= 0) gl.vertexAttribPointer(ml.iRow1, 4, gl.FLOAT, false, 112, r.byteOffset + 16);
+          if (ml.iRow2 >= 0) gl.vertexAttribPointer(ml.iRow2, 4, gl.FLOAT, false, 112, r.byteOffset + 32);
+          if (ml.iStyle >= 0) gl.vertexAttribPointer(ml.iStyle, 4, gl.FLOAT, false, 112, r.byteOffset + 48);
+          if (ml.iSway >= 0) gl.vertexAttribPointer(ml.iSway, 4, gl.FLOAT, false, 112, r.byteOffset + 64);
+          if (ml.iMat >= 0) gl.vertexAttribPointer(ml.iMat, 4, gl.FLOAT, false, 112, r.byteOffset + 80);
+          if (ml.iVel >= 0) gl.vertexAttribPointer(ml.iVel, 3, gl.FLOAT, false, 112, r.byteOffset + 96);
+          gl.bindBuffer(gl.ARRAY_BUFFER, r.buf);
+          if (ml.aPos >= 0) gl.vertexAttribPointer(ml.aPos, 3, gl.FLOAT, false, 48, 0);
+          if (ml.aNrm >= 0) gl.vertexAttribPointer(ml.aNrm, 3, gl.FLOAT, false, 48, 12);
+          if (ml.aCol >= 0) gl.vertexAttribPointer(ml.aCol, 3, gl.FLOAT, false, 48, 24);
+          if (ml.aMeshMeta >= 0) gl.vertexAttribPointer(ml.aMeshMeta, 3, gl.FLOAT, false, 48, 36);
+          gl.drawArraysInstanced(gl.TRIANGLES, 0, r.triCount * 3, r.count);
+          frameDrawCalls++;
+        }
+        for (const loc of [ml.aPos, ml.aNrm, ml.aCol, ml.aMeshMeta]) {
+          if (loc >= 0) gl.disableVertexAttribArray(loc);
+        }
+        for (const loc of [ml.iRow0, ml.iRow1, ml.iRow2, ml.iStyle, ml.iSway, ml.iMat, ml.iVel]) {
+          if (loc >= 0) { gl.vertexAttribDivisor(loc, 0); gl.disableVertexAttribArray(loc); }
         }
       }
     },
@@ -2225,7 +2473,7 @@ export function makePortRenderer(
         const noAo = (auditMute & 1) !== 0;
         if (noAo !== aoHistNoAo) { hasAoHist = false; aoHistNoAo = noAo; }
         gl.uniform1f(u(aoGiProg, "uNoAo"), noAo ? 1 : 0);
-        gl.uniform1i(u(aoGiProg, "uSlices"), quality >= 2 ? 5 : 3);
+        gl.uniform1i(u(aoGiProg, "uSlices"), 3);
         bindRadVol(aoGiProg, radVolActive);
         gl.uniform1f(u(aoGiProg, "uBounce"), litByGi || !hasAoHist ? 0 : GI_BOUNCE);
         gl.uniform2f(u(aoGiProg, "uDstSize"), aoW, aoH);
@@ -2618,9 +2866,9 @@ export function makePortRenderer(
       // Save the offset of the frame whose depth will be read next.
       prevTaaJit[0] = taaJit[0];
       prevTaaJit[1] = taaJit[1];
-      // Next frame's scene offset (Halton 2,3 over 8 frames), or none.
+      // Next frame's scene offset (Halton 2,3 over 8 frames, more when upscaling), or none.
       if (taaOn) {
-        const [jx, jy] = taaJitter(taaPhase++);
+        const [jx, jy] = taaJitter(taaPhase++, taaPhases(upscaling ? outW() / Math.max(1, size.w) : 1));
         taaJit[0] = (2 * jx) / Math.max(1, size.w);
         taaJit[1] = (2 * jy) / Math.max(1, size.h);
       } else {

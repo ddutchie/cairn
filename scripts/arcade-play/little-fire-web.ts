@@ -6,19 +6,19 @@
  */
 import { AmbiencePlayer } from "@app/components/arcade/ambience";
 import { createGamepadPoller } from "@app/components/arcade/gamepad";
-import { runGpuBench } from "@app/components/arcade/gpu-bench";
+import { benchText, runGpuBench } from "@app/components/arcade/gpu-bench";
 import { MusicPlayer, withStingers } from "@app/components/arcade/music";
 import { mountPerfOverlay } from "@app/components/arcade/perf-overlay";
-import { createCanvasBackend, gpuRenderStats } from "@app/components/arcade/pixel/canvas-backend";
+import { createCanvasBackend, gpuPassMs, gpuRenderStats, setGpuAudit } from "@app/components/arcade/pixel/canvas-backend";
 import { context, playEvents, playImpactEcho, playSound, setSoundPaused } from "@app/components/arcade/sound";
 import { LittleFireRenderer } from "@cairn/shared/arcade/little-fire/render";
 import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
 import { arcadeFx, DESKTOP_ARCADE_FX, parseArcadeFx, setArcadeFx, subscribeArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import { createFrameProbe } from "@cairn/shared/arcade/pixel/hitch";
 import { NO_HUD, type PixelHud } from "@cairn/shared/arcade/pixel/hud";
-import { clamp } from "@cairn/shared/arcade/pixel/kinds";
 import { INK } from "@cairn/shared/arcade/pixel/painter";
 import { canPause } from "@cairn/shared/arcade/pixel/pause";
+import { fitScreen, type ScreenFit } from "@cairn/shared/arcade/pixel/screen-fit";
 import { isRunOver } from "@cairn/shared/arcade/pixel/results";
 import { StepClock } from "@cairn/shared/arcade/pixel/step-clock";
 
@@ -33,13 +33,16 @@ declare global {
       quit(): void;
       get?(key: string): unknown;
       set?(key: string, value: unknown): boolean;
+      report?(text: string): void;
+      save?(name: string, dataUrl: string): boolean;
+      done?(code?: number): void;
     };
   }
 }
 
 function defaultFx(isTouch: boolean): ArcadeFx {
   if (window.__littleFireApp) {
-    return { ...DESKTOP_ARCADE_FX, quality: "high", crisp: 3, res3d: "full", taa: true, upscale: false, grain: true, acoustics: true };
+    return { ...DESKTOP_ARCADE_FX, quality: "high", crisp: 3, res3d: "full", taa: true, upscale: true, grain: true, acoustics: true };
   }
   if (isTouch) {
     return { ...DESKTOP_ARCADE_FX, quality: "low", crisp: 0, res3d: "game", taa: true, grain: false };
@@ -95,19 +98,16 @@ function detectTouch(): boolean {
   return Boolean(window.matchMedia?.("(pointer: coarse)").matches && navigator.maxTouchPoints > 0);
 }
 
-function computeDims(vw: number, vh: number): { gw: number; gh: number; scale: number } {
-  const w = Math.max(1, vw);
-  const h = Math.max(1, vh);
-  if (h > w) {
-    const gw = 233;
-    const gh = Math.round(clamp(Math.round(gw * (h / w)), 320, 460));
-    const scale = Math.min(w / gw, h / gh);
-    return { gw, gh, scale };
-  }
-  const gh = 320;
-  const gw = Math.round(clamp(Math.round(gh * (w / h)), 180, 960));
-  const scale = Math.min(w / gw, h / gh);
-  return { gw, gh, scale };
+/** The stage's size in CSS pixels, fractional where the layout is. */
+function stageBox(stage: HTMLElement): { w: number; h: number } {
+  const r = stage.getBoundingClientRect();
+  return { w: r.width || window.innerWidth, h: r.height || window.innerHeight };
+}
+
+/** Grid and canvas box for the stage at the screen's real pixel density (see `fitScreen`). */
+function computeFit(stage: HTMLElement): ScreenFit {
+  const { w, h } = stageBox(stage);
+  return fitScreen(w, h, window.devicePixelRatio || 1);
 }
 
 function readSafeHud(scale: number): PixelHud {
@@ -122,6 +122,7 @@ function readSafeHud(scale: number): PixelHud {
 }
 
 function boot(): void {
+  const benchMode = new URLSearchParams(location.search).get("bench");
   const isTouch = detectTouch();
   const initialFx = loadFx(isTouch);
   setArcadeFx(initialFx);
@@ -129,14 +130,20 @@ function boot(): void {
   const stage = document.getElementById("stage") ?? document.body;
   const canvas = document.getElementById("game") as HTMLCanvasElement;
 
-  let { gw, gh, scale } = computeDims(stage.clientWidth || window.innerWidth, stage.clientHeight || window.innerHeight);
-  let hud = readSafeHud(scale);
+  let fit = computeFit(stage);
+  let { gw, gh } = fit;
+  let hud = readSafeHud(fit.cssScale);
 
   canvas.width = gw;
   canvas.height = gh;
+  // Placed by hand, not by the stage's flex centring, so the canvas starts on
+  // a whole device pixel and every game pixel covers exactly `fit.k` of them.
   const applyCanvasCss = () => {
-    canvas.style.width = `${Math.round(gw * scale)}px`;
-    canvas.style.height = `${Math.round(gh * scale)}px`;
+    canvas.style.position = "absolute";
+    canvas.style.left = `${fit.left}px`;
+    canvas.style.top = `${fit.top}px`;
+    canvas.style.width = `${fit.cssW}px`;
+    canvas.style.height = `${fit.cssH}px`;
   };
   applyCanvasCss();
 
@@ -152,8 +159,12 @@ function boot(): void {
       save,
     });
 
-  let sim = createSim(readJson<unknown>(SAVE_KEY));
-  const backend = createCanvasBackend(canvas, { gpu3D: new URLSearchParams(location.search).get("cpu") !== "1" });
+  let sim = createSim(benchMode ? null : readJson<unknown>(SAVE_KEY));
+  const backend = createCanvasBackend(canvas, {
+    gpu3D: new URLSearchParams(location.search).get("cpu") !== "1",
+    // Draw at the screen's own pixels, so the page never rescales the frame.
+    screenScale: () => (fit.exact ? fit.k : 0),
+  });
   let ren = new LittleFireRenderer(backend, sim);
 
   const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
@@ -249,8 +260,9 @@ function boot(): void {
   };
 
   // Persist any changes made inside the game's own GFX/audio settings panel (G / View).
+  // Never overwrite the user's saved settings during automated --bench runs.
   subscribeArcadeFx(() => {
-    writeJson(FX_KEY, arcadeFx());
+    if (!benchMode) writeJson(FX_KEY, arcadeFx());
   });
   syncPauseUi();
   syncFullUi();
@@ -285,19 +297,29 @@ function boot(): void {
 
   // Resize handling
   const onResize = () => {
-    const next = computeDims(stage.clientWidth || window.innerWidth, stage.clientHeight || window.innerHeight);
-    const nextHud = readSafeHud(next.scale);
+    const next = computeFit(stage);
+    const nextHud = readSafeHud(next.cssScale);
     const dimsChanged = next.gw !== gw || next.gh !== gh || nextHud.top !== hud.top || nextHud.bottom !== hud.bottom;
+    fit = next;
     gw = next.gw;
     gh = next.gh;
-    scale = next.scale;
     hud = nextHud;
     applyCanvasCss();
+    // The backend picks up a new scale at its next clear; a new grid needs the renderer too.
     if (dimsChanged) ren.resize(gw, gh, hud);
     ren.draw(0);
   };
   window.addEventListener("resize", onResize);
   window.visualViewport?.addEventListener("resize", onResize);
+  // Dragging the window to a screen with another pixel density fires no resize.
+  const watchDpr = () => {
+    const mq = window.matchMedia?.(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    mq?.addEventListener("change", () => {
+      onResize();
+      watchDpr();
+    }, { once: true });
+  };
+  watchDpr();
 
   // Coordinate mapping
   const clientToGame = (clientX: number, clientY: number): [number, number] => {
@@ -540,6 +562,139 @@ function boot(): void {
 
   document.documentElement.style.background = INK;
   document.body.style.background = INK;
+
+  if (benchMode) {
+    const log = (line: string) => {
+      if (window.__littleFireApp?.report) window.__littleFireApp.report(line);
+      else console.log(line);
+    };
+    void (async () => {
+      try {
+        const probeCanvas = document.createElement("canvas");
+        const gl = probeCanvas.getContext("webgl2");
+        const dbg = gl?.getExtension("WEBGL_debug_renderer_info");
+        const hasTimer = Boolean(gl?.getExtension("EXT_disjoint_timer_query_webgl2"));
+        const rendererStr = gl
+          ? `${gl.getParameter(dbg ? dbg.UNMASKED_RENDERER_WEBGL : gl.RENDERER)} | ${gl.getParameter(gl.VERSION)} | timerQuery=${hasTimer}`
+          : "no-webgl2";
+        gl?.getExtension("WEBGL_lose_context")?.loseContext();
+        const quick = benchMode.endsWith("-quick") || benchMode === "quick";
+        const sceneName = benchMode.replace(/-quick$/, "");
+        log(`[deck-bench] scene=${sceneName} quick=${quick} dims=${gw}x${gh} k=${fit.k}${fit.exact ? "" : " (fractional)"} viewport=${window.innerWidth}x${window.innerHeight} dpr=${window.devicePixelRatio}`);
+        log(`[deck-bench] gl=${rendererStr}`);
+        log(`[deck-bench] defaultFx=${JSON.stringify(initialFx)}`);
+
+        sim.standaloneSeed = 42;
+        sim.startGame("melee");
+        if (sceneName === "shot") {
+          sim.setPhase("day");
+          for (let i = 0; i < 40; i++) sim.step();
+          const modes: Array<{ name: string; patch: Partial<ArcadeFx> }> = [
+            { name: "3x-taau.png", patch: { quality: "high", crisp: 3, res3d: "full", taa: true, upscale: true } },
+            { name: "2x-native.png", patch: { quality: "high", crisp: 2, res3d: "full", taa: true, upscale: false } },
+            { name: "3x-native.png", patch: { quality: "high", crisp: 3, res3d: "full", taa: true, upscale: false } },
+          ];
+          for (const m of modes) {
+            setArcadeFx(m.patch);
+            // Walk right for 35 frames so TAAU/TAA motion & disocclusion are fully exercised.
+            sim.setStick(1, 0);
+            for (let f = 0; f < 35; f++) {
+              sim.step();
+              ren.draw(0);
+              await new Promise((r) => requestAnimationFrame(r));
+            }
+            const ok = window.__littleFireApp?.save?.(m.name, canvas.toDataURL("image/png"));
+            log(`[deck-bench] ${ok === false ? "FAILED to save" : "saved"} ${m.name}`);
+          }
+          sim.setStick(0, 0);
+          window.__littleFireApp?.done?.(0);
+          return;
+        }
+        if (sceneName === "cave") {
+          sim.setPhase("day");
+          sim.discoverCave();
+          if (sim.caveEntrance) Object.assign(sim.hero, sim.caveEntrance);
+          sim.enterCave();
+        } else if (sceneName === "day") {
+          sim.setPhase("day");
+        } else {
+          sim.setPhase("night");
+        }
+        setGpuAudit(true, 0);
+        // Warm up terrain, meshes, shadows and shaders.
+        for (let i = 0; i < 60; i++) sim.step();
+        for (let i = 0; i < 25; i++) {
+          ren.draw(0);
+          await new Promise((r) => requestAnimationFrame(r));
+        }
+
+        // 1. Live gameplay sample (120 frames, tight loop + rAF) at current default settings.
+        const sampleFrames = quick ? 90 : 180;
+        const stepsArr: number[] = [];
+        const drawsArr: number[] = [];
+        const glArr: number[] = [];
+        const jsBuildArr: number[] = [];
+        let lastTris = 0;
+        let lastUploadKb = 0;
+        let lastGpuMs: number | null = null;
+        for (let f = 0; f < sampleFrames; f++) {
+          await new Promise<number>((r) => requestAnimationFrame(r));
+          const s0 = performance.now();
+          sim.step();
+          stepsArr.push(performance.now() - s0);
+          const d0 = performance.now();
+          ren.draw(0);
+          const dMs = performance.now() - d0;
+          drawsArr.push(dMs);
+          const st = gpuRenderStats();
+          const gMs = st.glMs ?? 0;
+          glArr.push(gMs);
+          jsBuildArr.push(Math.max(0, dMs - gMs));
+          lastTris = st.tris;
+          lastUploadKb = st.uploadKb;
+          lastGpuMs = st.gpuMs;
+        }
+        const pct = (arr: number[], p: number) => {
+          const sorted = [...arr].sort((a, b) => a - b);
+          return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] ?? 0;
+        };
+        log(
+          `[deck-bench] live (${sampleFrames}f): ` +
+          `step p50=${pct(stepsArr, 0.5).toFixed(2)}ms | ` +
+          `draw p50=${pct(drawsArr, 0.5).toFixed(2)} p95=${pct(drawsArr, 0.95).toFixed(2)}ms ` +
+          `(jsBuild p50=${pct(jsBuildArr, 0.5).toFixed(2)}ms, glSubmit+blit p50=${pct(glArr, 0.5).toFixed(2)}ms) | ` +
+          `hwGpuMs=${lastGpuMs?.toFixed(2) ?? "n/a"} tris=${lastTris} uploadKb=${lastUploadKb.toFixed(1)}`
+        );
+        const passes = gpuPassMs();
+        if (passes) {
+          const parts = Object.entries(passes)
+            .sort((a, b) => b[1] - a[1])
+            .map(([k, v]) => `${k}=${v.toFixed(2)}`)
+            .join(" ");
+          log(`[deck-bench] gpuPasses(ms): ${parts}`);
+        }
+        setGpuAudit(false, 0);
+
+        if (!quick) {
+          // 2. Full GPU pass-audit & Crisp/quality matrix benchmark.
+          log("[deck-bench] starting runGpuBench...");
+          const run = await runGpuBench({
+            draw: () => ren.draw(0),
+            progress: (done, total) => {
+              if (done === total || done % 10 === 0) log(`[deck-bench] progress ${done}/${total}`);
+            },
+          });
+          log(benchText(run, `little-fire ${gw}x${gh} (steamdeck ${sceneName})`));
+        }
+        window.__littleFireApp?.done?.(0);
+      } catch (err) {
+        log(`[deck-bench] ERROR: ${err instanceof Error ? err.stack ?? err.message : String(err)}`);
+        window.__littleFireApp?.done?.(1);
+      }
+    })();
+    return;
+  }
+
   requestAnimationFrame(frame);
 }
 

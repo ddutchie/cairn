@@ -12,7 +12,7 @@ import type { Model } from "@cairn/shared/arcade/pixel/models";
 import type { AtlasHandle, PixelBackend, PixelSurface, StackOptions } from "@cairn/shared/arcade/pixel/painter";
 import { createBrowserTerrainBackground } from "./browser-terrain";
 import type { TerrainBackground } from "@cairn/shared/arcade/little-fire/passes/terrain-work";
-import type { Framebuffer3D, PortTerrainChunk } from "@cairn/shared/arcade/pixel/raster3d";
+import type { Framebuffer3D, Mesh3D, PortTerrainChunk } from "@cairn/shared/arcade/pixel/raster3d";
 import { bakePortSoup, createPortSoupScratch, portRig } from "@cairn/shared/arcade/gpu/port";
 import { makePortRenderer, type PortRenderer } from "@cairn/shared/arcade/gpu/shaders";
 
@@ -138,12 +138,108 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
   private terrainChunks = new Map<string, PortTerrainChunk>();
   private lastCalls = 0;
   private lastTris = 0;
+  private residentMeshMap = new WeakMap<Mesh3D, { id: number; triCount: number; data: Float32Array; count: number }>();
+  private residentMeshNextId = 1;
+  private activeResidentBatches: Array<{ id: number; triCount: number; data: Float32Array; count: number }> = [];
+  private activeFb: Framebuffer3D | null = null;
+
+  private readonly captureResidentMesh = (
+    mesh: Mesh3D,
+    transform: ArrayLike<number>,
+    tint: number,
+    emit: number | undefined,
+    sunMul: number,
+    lit: boolean,
+    swayX = 0,
+    swayY = 0,
+    swayZ = 0,
+    swayWeightScale = 0,
+    spec = 0,
+    shin = 0,
+  ): boolean => {
+    const ren = this.glRen;
+    if (!ren?.uploadResidentMesh) return false;
+    const tris = mesh.tris;
+    const triCount = tris.length;
+    if (triCount === 0) return true;
+    let entry = this.residentMeshMap.get(mesh);
+    if (!entry) {
+      const verts = new Float32Array(triCount * 36);
+      const swayW = mesh.sway;
+      for (let i = 0; i < triCount; i++) {
+        const t = tris[i];
+        const ux = t.bx - t.ax, uy = t.by - t.ay, uz = t.bz - t.az;
+        const vx = t.cx - t.ax, vy = t.cy - t.ay, vz = t.cz - t.az;
+        let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const nLen = Math.hypot(nx, ny, nz);
+        if (nLen > 1e-6) { nx /= nLen; ny /= nLen; nz /= nLen; }
+        else { nx = 0; ny = 0; nz = 1; }
+        const em = t.emit ?? 0;
+        const wa = swayW ? swayW[i * 3] : -1;
+        const wb = swayW ? swayW[i * 3 + 1] : -1;
+        const wc = swayW ? swayW[i * 3 + 2] : -1;
+        const o = i * 36;
+        verts[o] = t.ax; verts[o + 1] = t.ay; verts[o + 2] = t.az;
+        verts[o + 3] = nx; verts[o + 4] = ny; verts[o + 5] = nz;
+        verts[o + 6] = t.r; verts[o + 7] = t.g; verts[o + 8] = t.b;
+        verts[o + 9] = em; verts[o + 10] = wa; verts[o + 11] = 0;
+        verts[o + 12] = t.bx; verts[o + 13] = t.by; verts[o + 14] = t.bz;
+        verts[o + 15] = nx; verts[o + 16] = ny; verts[o + 17] = nz;
+        verts[o + 18] = t.r; verts[o + 19] = t.g; verts[o + 20] = t.b;
+        verts[o + 21] = em; verts[o + 22] = wb; verts[o + 23] = 0;
+        verts[o + 24] = t.cx; verts[o + 25] = t.cy; verts[o + 26] = t.cz;
+        verts[o + 27] = nx; verts[o + 28] = ny; verts[o + 29] = nz;
+        verts[o + 30] = t.r; verts[o + 31] = t.g; verts[o + 32] = t.b;
+        verts[o + 33] = em; verts[o + 34] = wc; verts[o + 35] = 0;
+      }
+      const id = this.residentMeshNextId++;
+      ren.uploadResidentMesh(id, verts, triCount);
+      entry = { id, triCount, data: new Float32Array(28 * 8), count: 0 };
+      this.residentMeshMap.set(mesh, entry);
+    }
+    if (entry.count === 0) this.activeResidentBatches.push(entry);
+    const off = entry.count * 28;
+    if (off + 28 > entry.data.length) {
+      const next = new Float32Array(entry.data.length * 2);
+      next.set(entry.data);
+      entry.data = next;
+    }
+    const d = entry.data;
+    const fb = this.activeFb;
+    for (let k = 0; k < 12; k++) d[off + k] = transform[k];
+    d[off + 12] = tint;
+    d[off + 13] = emit ?? -1;
+    d[off + 14] = sunMul;
+    d[off + 15] = lit ? 1 : 0;
+    d[off + 16] = swayX;
+    d[off + 17] = swayY;
+    d[off + 18] = swayZ;
+    d[off + 19] = swayWeightScale;
+    d[off + 20] = spec;
+    d[off + 21] = shin;
+    d[off + 22] = 0;
+    d[off + 23] = 0;
+    d[off + 24] = fb ? fb.motionX : 0;
+    d[off + 25] = fb ? fb.motionY : 0;
+    d[off + 26] = fb ? fb.motionZ : 0;
+    d[off + 27] = 0;
+    entry.count++;
+    return true;
+  };
 
   private readonly hdrDisplay: MediaQueryList | null;
   private hdrBuffer = false;
   private hdrPixels: Uint8Array | null = null;
 
-  constructor(canvas: HTMLCanvasElement, width: number, height: number, gpu3D = true, hdr = false, private readonly nativeHdr?: NativeHdrFrameSink) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    width: number,
+    height: number,
+    gpu3D = true,
+    hdr = false,
+    private readonly nativeHdr?: NativeHdrFrameSink,
+    private readonly screenScale?: () => number,
+  ) {
     this.canvas = canvas;
     this.gpu3DEnabled = gpu3D;
     this.W = width;
@@ -165,7 +261,22 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
 
   private wantOutK(): number {
     const fx = arcadeFx();
-    return this.glCanvas ? res3dScale(fx.res3d, fx.crisp) : 1;
+    const res = this.glCanvas ? res3dScale(fx.res3d, fx.crisp) : 1;
+    const screen = this.screenK();
+    if (!screen || !this.glCanvas) return res;
+    // The host shows each game pixel as `screen` device pixels. Full 3D pixels
+    // draw at that density, so the page shows the canvas 1:1. Coarser 3D
+    // pixels stay coarse when they divide the screen evenly (the page then
+    // enlarges them by a whole number, nearest neighbour); otherwise they
+    // draw at the screen's density too, rather than at uneven sizes.
+    if (fx.res3d === "full" && fx.crisp) return screen;
+    return screen % res === 0 ? res : screen;
+  }
+
+  /** Device pixels per game pixel when the host fits the canvas to whole screen pixels, else 0. */
+  private screenK(): number {
+    const k = this.screenScale?.() ?? 0;
+    return Number.isInteger(k) && k >= 1 ? k : 0;
   }
 
   /** Size the canvas for `k` and reset the drawing state a resize clears. */
@@ -354,6 +465,9 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         this.lastStaticVersion = -1;
         this.lastStaticTris = 0;
         this.terrainChunks.clear();
+        this.residentMeshMap = new WeakMap();
+        this.residentMeshNextId = 1;
+        this.activeResidentBatches.length = 0;
         this.glRen.setSize(w, h);
       } else if (resized) {
         this.glRen.setSize(w, h);
@@ -429,34 +543,46 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       lastGlMs = null;
       return false;
     }
-    const crispK = arcadeFx().crisp;
+    const fx = arcadeFx();
+    const crispK = fx.crisp;
     const resK = crispK || 1;
-    const glW = fb.w * resK;
-    const glH = fb.h * resK;
+    // Isolated pass for the tri programs (shadow-on-world reads it here;
+    // the composite pass reads the same index in present()).
+    const debugAcoustics = fx.debug3d === "acoustics";
+    const debugView = fx.debug3d;
+    const debugIdx = debugAcoustics ? 1 : Math.max(0, DEBUG3D_VIEWS.indexOf(debugView));
+    // Temporal upscaling draws the scene smaller and lets TAA rebuild the
+    // Crisp size; debug views show the raw passes, so they skip it. On a
+    // canvas fitted to whole screen pixels, TAA rebuilds no more than the
+    // screen shows (Crisp 3 on a Steam Deck: 853x533 rebuilt to 1280x800),
+    // since anything past that would only be averaged away again.
+    const upscaling = debugIdx === 0 && fx.upscale && fx.taa && resK >= 2;
+    const screen = this.screenK();
+    const outRes = upscaling && screen && fx.res3d === "full" ? Math.min(resK, screen) : resK;
+    const glW = fb.w * outRes;
+    const glH = fb.h * outRes;
     const ren = this.ensureGpu(glW, glH);
     if (!ren) {
       fb.gpuOnly = false;
       lastGpuPath = "cpu";
       return false;
     }
-    // Isolated pass for the tri programs (shadow-on-world reads it here;
-    // the composite pass reads the same index in present()).
-    const debugAcoustics = arcadeFx().debug3d === "acoustics";
-    const debugView = arcadeFx().debug3d;
-    const debugIdx = debugAcoustics ? 1 : Math.max(0, DEBUG3D_VIEWS.indexOf(debugView));
-    // Temporal upscaling draws the scene smaller and lets TAA rebuild the
-    // Crisp size; debug views show the raw passes, so they skip it.
-    const renK = debugIdx === 0 && ren.setOutputSize ? renderScale(arcadeFx()) : resK;
+    const renK = debugIdx === 0 && ren.setOutputSize ? Math.min(renderScale(fx, outRes), outRes) : outRes;
     ren.setSize(Math.round(fb.w * renK), Math.round(fb.h * renK));
     ren.setOutputSize?.(glW, glH);
     lastHdr = ren.hdrTargets?.() ?? null;
     ren.setDebugView(debugIdx);
     ren.setDetailScale?.(renK);
+    this.activeFb = fb;
     if (!fb.gpuOnly) {
       // Frame 0 was already rendered on CPU before gpuOnly was armed; arm for
       // all subsequent frames and let blitFB present the CPU buffer once.
       fb.gpuOnly = true;
+      if (ren.uploadResidentMesh) fb.drawResidentMesh = this.captureResidentMesh;
       return false;
+    }
+    if (ren.uploadResidentMesh && fb.drawResidentMesh !== this.captureResidentMesh) {
+      fb.drawResidentMesh = this.captureResidentMesh;
     }
     lastGpuPath = "gpu";
     this.syncOutK();
@@ -581,9 +707,10 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       this.lastStaticVersion = -1;
       this.lastStaticTris = 0;
     }
-    if (cam && (records.length > 0 || this.lastStaticTris > 0)) {
+    let residentInstKb = 0;
+    if (cam && (records.length > 0 || this.lastStaticTris > 0 || this.activeResidentBatches.length > 0)) {
       ren.resetStream();
-      ren.setShadowLights?.(qualIdx + 1);
+      ren.setShadowLights?.(Math.min(2, qualIdx + 1));
       ren.uploadCasters?.(fb.casterPos, fb.casterCount);
       let streamTris = 0;
       if (records.length > 0) {
@@ -595,7 +722,18 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         streamTris = soup.triCount;
         uploadedTris += soup.triCount;
       }
+      let residentTris = 0;
+      if (this.activeResidentBatches.length > 0) {
+        ren.setResidentInstances?.(this.activeResidentBatches, frameRig);
+        for (let bi = 0; bi < this.activeResidentBatches.length; bi++) {
+          const b = this.activeResidentBatches[bi];
+          residentTris += b.triCount * b.count;
+          residentInstKb += (b.count * 112) / 1024;
+        }
+      }
       ren.drawStream();
+      for (let bi = 0; bi < this.activeResidentBatches.length; bi++) this.activeResidentBatches[bi].count = 0;
+      this.activeResidentBatches.length = 0;
       let grassTris = 0;
       if (fb.gpuGrass && fb.gpuGrassCount > 0 && qualIdx >= 1) {
         const gCount = qualIdx >= 2 ? fb.gpuGrassCount : fb.gpuGrassBalancedCount;
@@ -603,11 +741,13 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         grassTris = gCount * 4;
       }
       if (fb.gpuBillboards.length > 0) ren.drawBillboards?.(fb.gpuBillboards);
-      this.lastTris = this.lastStaticTris + streamTris + grassTris;
+      this.lastTris = this.lastStaticTris + streamTris + residentTris + grassTris;
     } else {
+      for (let bi = 0; bi < this.activeResidentBatches.length; bi++) this.activeResidentBatches[bi].count = 0;
+      this.activeResidentBatches.length = 0;
       this.lastTris = 0;
     }
-    lastUploadKb = uploadedTris * TRI_KB;
+    lastUploadKb = uploadedTris * TRI_KB + residentInstKb;
     const post = fb.gpuPost;
     const acoustics = fb.gpuAcoustics;
     const nativeOutput = debugIdx === 0 && !fb.customBackdrop && alpha === 1 && !!this.nativeHdr?.enabled();
@@ -616,7 +756,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       bloom: post?.bloom ?? 0,
       vignette: !post || fb.customBackdrop ? 0 : post.vignette,
       grain: !post || fb.customBackdrop ? 0 : post.grain,
-      grainCell: Math.max(1, Math.round(resK / this.outK)),
+      grainCell: Math.max(1, Math.round(outRes / this.outK)),
       seed: post?.seed ?? 0,
       debug: debugIdx,
       quality: qualIdx,
@@ -640,7 +780,9 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     // Crisp frames bigger than the canvas are averaged down on the GPU: the
     // browser's bilinear downscale reads only 4 of every 16 samples at 4×.
     // Only whole ratios can be box-averaged; Crisp 3 on Double (1.5) is resampled by the canvas.
-    const ratio = resK / this.outK;
+    // A frame smaller than the canvas (Crisp 4 on a 4K screen at 6x) is enlarged smoothly,
+    // so the 3D stays soft-edged while the 2D art on top keeps its exact pixels.
+    const ratio = outRes / this.outK;
     const down = Number.isInteger(ratio) ? ratio : 1;
     if (nativeOutput) {
       if (packHdrOutput && this.nativeHdr && this.gl) {
@@ -663,7 +805,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       const sw = Math.floor(glW / down), sh = Math.floor(glH / down);
       this.ctx.drawImage(this.glCanvas!, 0, glH - sh, sw, sh, dx, dy, dw, dh);
     } else {
-      if (ratio > 1) this.ctx.imageSmoothingEnabled = true;
+      if (ratio > 1 || (ratio < 1 && this.screenK())) this.ctx.imageSmoothingEnabled = true;
       this.ctx.drawImage(this.glCanvas!, 0, 0, glW, glH, dx, dy, dw, dh);
       this.ctx.imageSmoothingEnabled = false;
     }
@@ -887,7 +1029,17 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
 /** Create a Canvas2D PixelBackend bound to an existing screen `<canvas>`. */
 export function createCanvasBackend(
   canvas: HTMLCanvasElement,
-  opts?: { gpu3D?: boolean; hdr?: boolean; nativeHdr?: NativeHdrFrameSink },
+  opts?: {
+    gpu3D?: boolean;
+    hdr?: boolean;
+    nativeHdr?: NativeHdrFrameSink;
+    /**
+     * Device pixels per game pixel, when the host sizes the canvas to a whole
+     * number of them (see `fitScreen`); 0 or absent keeps the old sizing. The
+     * canvas then draws at the screen's own pixels and the page never rescales it.
+     */
+    screenScale?: () => number;
+  },
 ): PixelBackend<HTMLCanvasElement, void> {
   const gpu3D = opts?.gpu3D ?? true;
   // A new game starts with an empty census, so a 2D one never shows the last 3D game's.
@@ -895,7 +1047,7 @@ export function createCanvasBackend(
   lastGpuMs = lastGlMs = null;
   lastUploadKb = 0;
   return {
-    createSurface: (w, h) => new CanvasPixelSurface(canvas, w, h, gpu3D, opts?.hdr, opts?.nativeHdr),
+    createSurface: (w, h) => new CanvasPixelSurface(canvas, w, h, gpu3D, opts?.hdr, opts?.nativeHdr, opts?.screenScale),
     makeImage: rgbaToCanvas,
     makeAtlas: makeStackAtlas,
   };

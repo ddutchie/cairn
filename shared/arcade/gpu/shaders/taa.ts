@@ -1,6 +1,7 @@
 /**
  * Temporal anti-aliasing. The scene is drawn with a sub-pixel offset that
- * changes every frame (`taaJitter`, a Halton 2,3 sequence over 8 frames), so
+ * changes every frame (`taaJitter`, a Halton 2,3 sequence over 8 frames, more
+ * when upscaling: `taaPhases`), so
  * across frames each pixel sees its triangle edges at several positions. The
  * resolve blends this frame's lit image into a running history:
  *
@@ -25,8 +26,17 @@
 import { POST_FINISH_GLSL } from "./comp";
 import { MOTION_DECODE_GLSL } from "./motion";
 
-/** Sub-pixel offset for frame `i`, in pixels, each axis within ±0.5. */
-export function taaJitter(i: number): [number, number] {
+/**
+ * Frames in the jitter sequence. Upscaling needs more: each render pixel
+ * covers `ratio`² output pixels, and every one of them needs samples near its
+ * centre. 8 × ratio², as FSR 2 does (18 at 1.5x, 32 at 2x).
+ */
+export function taaPhases(ratio: number): number {
+  return Math.max(8, Math.round(8 * ratio * ratio));
+}
+
+/** Sub-pixel offset for frame `i` of a `phases`-frame sequence, in pixels, each axis within ±0.5. */
+export function taaJitter(i: number, phases = 8): [number, number] {
   const halton = (n: number, b: number): number => {
     let f = 1, r = 0;
     for (let k = n; k > 0; k = Math.floor(k / b)) {
@@ -35,7 +45,7 @@ export function taaJitter(i: number): [number, number] {
     }
     return r;
   };
-  const n = (i % 8) + 1;
+  const n = (i % Math.max(1, Math.floor(phases))) + 1;
   return [halton(n, 2) - 0.5, halton(n, 3) - 0.5];
 }
 
@@ -169,10 +179,10 @@ void main() {
 `;
 
 /**
- * Temporal upscaling: the scene renders smaller than the history (half the
- * Crisp size per side), and each history pixel is rebuilt from it over frames.
+ * Temporal upscaling: the scene renders smaller than the history (up to 1.5x
+ * per side), and each history pixel is rebuilt from it over frames.
  * The jitter moves the small frame's samples around inside each output pixel,
- * so across the 8-frame sequence every output pixel gets samples near its own
+ * so across the sequence (longer as the ratio grows) every output pixel gets samples near its own
  * centre. Each frame, an output pixel gathers the 3×3 nearest samples weighted
  * by distance, and blends them in by how close the nearest one landed: a
  * sample right on the pixel counts fully, a distant one barely. History
@@ -265,9 +275,14 @@ void main() {
   float m = max(abs(rel.x), max(abs(rel.y), abs(rel.z)));
   if (m > 1.0) hist = ctr + (hist - ctr) / m;
 
-  // As TAA_FS, scaled by how close this frame's nearest sample landed.
+  // As TAA_FS, scaled by how close this frame's nearest sample landed. A
+  // disocclusion leans on this frame as TAA_FS does (0.3), less where no
+  // sample landed near this pixel: thin things (grass, leaf and roof edges)
+  // trip the depth test every frame at the small size, and taking 45% of the
+  // sparse frame there showed it raw, with no anti-aliasing. The hard clip
+  // above (boxK 0.6) still stops a revealed surface from ghosting.
   float speedPx = length(off * rSz);
-  float a = max(mix(0.12, 0.4, clamp(speedPx / 8.0, 0.0, 1.0)), moved ? 0.3 : 0.0) * wMax;
+  float a = max(mix(0.12, 0.4, clamp(speedPx / 8.0, 0.0, 1.0)) * wMax, moved ? 0.3 * mix(0.5, 1.0, wMax) : 0.0);
   a = mix(a, 0.85, smoothstep(0.02, 0.45, reactive));
   vec3 col = mix(fromYCoCg(hist), cur.rgb, a);
   oCol = vec4(clamp(col, 0.0, uOutputPeak), cur.a);

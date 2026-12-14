@@ -47,6 +47,14 @@ const path = require("node:path");
 
 app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 app.commandLine.appendSwitch("ignore-gpu-blocklist");
+if (process.argv.includes("--angle-vulkan")) {
+  app.commandLine.appendSwitch("use-gl", "angle");
+  app.commandLine.appendSwitch("use-angle", "vulkan");
+  app.commandLine.appendSwitch("enable-features", "Vulkan");
+}
+
+const benchArg = process.argv.find((a) => a === "--bench" || a.startsWith("--bench="));
+const benchScene = benchArg ? (benchArg.includes("=") ? benchArg.split("=")[1] : "night") : null;
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -118,7 +126,16 @@ function createWindow() {
   });
 
   win.setMenuBarVisibility(false);
-  win.loadURL("app://little-fire/index.html");
+  const query = benchScene ? \`?bench=\${encodeURIComponent(benchScene)}\` : "";
+  win.loadURL(\`app://little-fire/index.html\${query}\`);
+  if (benchScene) {
+    win.webContents.on("console-message", (_ev, level, msg) => {
+      if (level >= 2) process.stderr.write(\`[renderer] \${msg}\\n\`);
+    });
+    win.webContents.on("did-finish-load", () => {
+      process.stdout.write("[deck-bench] GPU features (post-load): " + JSON.stringify(app.getGPUFeatureStatus()) + "\\n");
+    });
+  }
 
   win.webContents.on("before-input-event", (event, input) => {
     if (input.type === "keyDown" && (input.key === "F11" || (input.alt && input.key === "Enter"))) {
@@ -144,6 +161,25 @@ app.whenReady().then(() => {
   });
 
   ipcMain.on("quit", () => app.quit());
+  ipcMain.on("bench-report", (_event, text) => {
+    process.stdout.write(String(text) + "\\n");
+  });
+  ipcMain.on("bench-save", (event, name, dataUrl) => {
+    try {
+      const dir = "/tmp/deck-shots";
+      fs.mkdirSync(dir, { recursive: true });
+      const safeName = path.basename(String(name));
+      const b64 = String(dataUrl).replace(/^data:image\\/png;base64,/, "");
+      fs.writeFileSync(path.join(dir, safeName), Buffer.from(b64, "base64"));
+      event.returnValue = true;
+    } catch (err) {
+      process.stderr.write(\`[deck-bench] failed to save \${String(name)}: \${err instanceof Error ? err.message : String(err)}\\n\`);
+      event.returnValue = false;
+    }
+  });
+  ipcMain.on("bench-done", (_event, code) => {
+    app.exit(typeof code === "number" ? code : 0);
+  });
   ipcMain.on("store-get", (event, key) => {
     const s = getStore();
     event.returnValue = Object.prototype.hasOwnProperty.call(s, key) ? s[key] : null;
@@ -167,6 +203,9 @@ contextBridge.exposeInMainWorld("__littleFireApp", {
   quit: () => ipcRenderer.send("quit"),
   get: (key) => ipcRenderer.sendSync("store-get", key),
   set: (key, value) => ipcRenderer.sendSync("store-set", key, value),
+  report: (text) => ipcRenderer.send("bench-report", text),
+  save: (name, dataUrl) => ipcRenderer.sendSync("bench-save", name, dataUrl),
+  done: (code) => ipcRenderer.send("bench-done", code),
 });
 `;
 
