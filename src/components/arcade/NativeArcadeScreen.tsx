@@ -14,7 +14,6 @@ import type { ArcadeBootPayload, GameToHostMsg, Gpu3DGameId, HostToGameMsg } fro
 import type { AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
 import type { MusicLevels } from "@cairn/shared/arcade/little-fire/systems/music";
 import { arcadeFx, setArcadeFx, setArcadeScreenScale, subscribeArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
-import { fitScreen } from "@cairn/shared/arcade/pixel/screen-fit";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import { clearedTasks, type ClearedTask } from "@cairn/shared/arcade/pixel/results";
 import { GAME_REGISTRY } from "@cairn/shared/arcade/registry";
@@ -98,8 +97,8 @@ export function NativeArcadeScreen({
     if (h == null || !box) return;
     const r = box.getBoundingClientRect();
     if (r.width >= 2 && r.height >= 2) {
-      const fit = fitScreen(r.width, r.height, window.devicePixelRatio || 1);
-      setArcadeScreenScale(fit.exact ? fit.k : 0);
+      const pointScale = Math.max(1, Math.min(Math.round(r.height / 320), Math.floor(r.width / 160)));
+      setArcadeScreenScale(pointScale * (window.devicePixelRatio || 1));
     }
     const visible =
       !occludedRef.current && !overlayOver(box, r) && resultsRef.current == null && r.width >= 2 && r.height >= 2;

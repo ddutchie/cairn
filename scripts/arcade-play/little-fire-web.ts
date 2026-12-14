@@ -594,14 +594,14 @@ function boot(): void {
           for (let i = 0; i < 60; i++) sim.step();
           const fb = fbSizeFor(gw, gh, 48_000);
           const scaleArg = fit.exact ? fit.k : 2;
-          const outK = fit.exact ? fit.k : nativeCrisp(2);
+          const outK = fit.exact ? Math.min(4, fit.k) : 4;
           const scaleFor = (m: ReturnType<typeof resolutionModes>[number]) =>
             m.id === "pixel" ? `${fb.w}x${fb.h}`
             : m.id === "taau" ? `${Math.round((gw * outK) / 1.5)}x${Math.round((gh * outK) / 1.5)}->${gw * outK}x${gh * outK}`
             : `${gw * (m.patch.crisp ?? outK)}x${gh * (m.patch.crisp ?? outK)}`;
           const modes: Array<{ name: string; patch: Partial<ArcadeFx> }> = resolutionModes(scaleArg).map((m) => ({
             name: `${m.hudLabel} (${scaleFor(m)})`,
-            patch: { quality: "high", taa: true, ...m.patch },
+            patch: { quality: "high", taa: true, debug3d: "off", ...m.patch },
           }));
           const pct = (arr: number[], p: number) => {
             const sorted = [...arr].sort((a, b) => a - b);
