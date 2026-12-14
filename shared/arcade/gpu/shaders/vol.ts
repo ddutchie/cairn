@@ -29,7 +29,7 @@ import { PT_SHADOW_GLSL } from "./pt-shadow";
 export const VOL_FS = `#version 300 es
 precision highp float;
 uniform sampler2D uDepthMap;
-uniform sampler2D uShadowMap;
+uniform highp sampler2DShadow uShadowMap;
 uniform vec2 uDstSize;
 uniform vec3 uEye;
 uniform vec3 uRight;
@@ -105,8 +105,7 @@ float sampleSunShadowVol(vec3 wp) {
   vec4 lp = uLightVP * vec4(wp, 1.0);
   vec3 p = lp.xyz * 0.5 + 0.5;
   if (p.x <= 0.01 || p.x >= 0.99 || p.y <= 0.01 || p.y >= 0.99 || p.z <= 0.0 || p.z >= 1.0) return 1.0;
-  float d = unpackDepth(texture(uShadowMap, p.xy).rg);
-  return (p.z - 0.004 <= d) ? 1.0 : 0.0;
+  return texture(uShadowMap, vec3(p.xy, p.z - 0.001));
 }
 
 float samplePtShadowVol(int slot, vec3 wp) {

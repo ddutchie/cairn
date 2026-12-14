@@ -3,28 +3,18 @@
  * horizontal point-light radial atlas (RG-packed linear distance).
  */
 
-// Phase 3: orthographic sun shadow map (16-bit RG packed depth)
+// Phase 3: orthographic sun shadow map (24-bit depth texture with hardware PCF)
 export const SHADOW_VS = `#version 300 es
 in vec3 aPos;
 uniform mat4 uLightVP;
-out float vDepth;
 void main() {
-  vec4 p = uLightVP * vec4(aPos, 1.0);
-  gl_Position = p;
-  vDepth = p.z * 0.5 + 0.5;
+  gl_Position = uLightVP * vec4(aPos, 1.0);
 }
 `;
 
 export const SHADOW_FS = `#version 300 es
 precision highp float;
-in float vDepth;
-out vec4 oCol;
-void main() {
-  float d = clamp(vDepth, 0.0, 1.0);
-  float hi = floor(d * 255.0) * (1.0 / 255.0);
-  float lo = fract(d * 255.0);
-  oCol = vec4(hi, lo, 0.0, 1.0);
-}
+void main() {}
 `;
 
 // Phase 3b: 4-face horizontal point-light shadow atlas (16-bit RG linear distance)
@@ -77,7 +67,6 @@ in vec4 iRow1;
 in vec4 iRow2;
 in vec4 iSway;
 uniform mat4 uLightVP;
-out float vDepth;
 void main() {
   vec4 lp = vec4(aPos, 1.0);
   vec3 wp = vec3(dot(lp, iRow0), dot(lp, iRow1), dot(lp, iRow2));
@@ -87,9 +76,7 @@ void main() {
     wp += iSway.xyz * w;
     if (iSway.z != 0.0 && w > 0.0) wp.z = max(iRow2.w + 0.1, wp.z);
   }
-  vec4 p = uLightVP * vec4(wp, 1.0);
-  gl_Position = p;
-  vDepth = p.z * 0.5 + 0.5;
+  gl_Position = uLightVP * vec4(wp, 1.0);
 }
 `;
 

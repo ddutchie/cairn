@@ -459,6 +459,8 @@ export function makePortRenderer(
   /** 64×64 blue noise (RG used) for the marches' per-pixel offsets; bound on unit 7 for the whole frame. */
   let blueNoiseTex: GLTexture | null = null;
   const BLUE_NOISE_UNIT = 7;
+  /** Dedicated unit for the 24-bit shadow-map sampler2DShadow (kept off unit 0). */
+  const SHADOW_UNIT = 8;
   /** Last frame's GI buffer for the scene programs' GI-lit ambient. */
   const GI_LIGHT_UNIT = 9;
   /** Dedicated unit for the 3D radiance volume (never bound with TEXTURE_2D; 0..13 are used). */
@@ -727,7 +729,6 @@ export function makePortRenderer(
   };
   let shadowFbo: GLFramebuffer | null = null;
   let shadowTex: GLTexture | null = null;
-  let shadowDepth: GLRenderbuffer | null = null;
   let ptShadowFbo: GLFramebuffer | null = null;
   let ptShadowTex: GLTexture | null = null;
   let ptShadowDepth: GLRenderbuffer | null = null;
@@ -743,6 +744,30 @@ export function makePortRenderer(
     gl.texImage2D(gl.TEXTURE_2D, 0, halfFloat ? gl.RGBA16F! : gl.RGBA, w, h, 0, gl.RGBA,
       halfFloat ? gl.HALF_FLOAT! : gl.UNSIGNED_BYTE, null);
     return t;
+  };
+
+  /** 24-bit depth texture with hardware 2x2 PCF comparison for the sun shadow map. */
+  const mkShadowDepthTex = (size: number): GLTexture => {
+    const t = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE ?? 0x884c, gl.COMPARE_REF_TO_TEXTURE ?? 0x884e);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC ?? 0x884d, gl.LEQUAL ?? 0x0203);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, size, size, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+    return t;
+  };
+
+  const attachSunShadowTex = (size: number) => {
+    if (shadowTex) gl.deleteTexture(shadowTex);
+    if (!shadowFbo) shadowFbo = gl.createFramebuffer();
+    curSunShadowSize = size;
+    shadowTex = mkShadowDepthTex(curSunShadowSize);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadowTex, 0);
+    gl.drawBuffers([gl.NONE ?? 0]);
   };
 
   /**
@@ -1046,17 +1071,7 @@ export function makePortRenderer(
 
     const wantShadowSize = lastQuality >= 2 ? SUN_SHADOW_SIZE_HIGH : SUN_SHADOW_SIZE;
     if (!shadowFbo || curSunShadowSize !== wantShadowSize) {
-      if (shadowTex) gl.deleteTexture(shadowTex);
-      if (shadowDepth) gl.deleteRenderbuffer(shadowDepth);
-      if (!shadowFbo) shadowFbo = gl.createFramebuffer();
-      curSunShadowSize = wantShadowSize;
-      shadowTex = mkTex(curSunShadowSize, curSunShadowSize, gl.NEAREST);
-      shadowDepth = gl.createRenderbuffer();
-      gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, shadowTex, 0);
-      gl.bindRenderbuffer(gl.RENDERBUFFER, shadowDepth);
-      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, curSunShadowSize, curSunShadowSize);
-      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, shadowDepth);
+      attachSunShadowTex(wantShadowSize);
     }
 
     if (!ptShadowFbo) {
@@ -1350,16 +1365,7 @@ export function makePortRenderer(
 
     if (drawSun && sunRig && shadowProg && shadowFbo) {
       if (curSunShadowSize !== wantShadowSize) {
-        if (shadowTex) gl.deleteTexture(shadowTex);
-        if (shadowDepth) gl.deleteRenderbuffer(shadowDepth);
-        curSunShadowSize = wantShadowSize;
-        shadowTex = mkTex(curSunShadowSize, curSunShadowSize, gl.NEAREST);
-        shadowDepth = gl.createRenderbuffer();
-        gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
-        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, shadowTex, 0);
-        gl.bindRenderbuffer(gl.RENDERBUFFER, shadowDepth);
-        gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, curSunShadowSize, curSunShadowSize);
-        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, shadowDepth);
+        attachSunShadowTex(wantShadowSize);
       }
       buildLightVP(camU, sunRig.sunDir, lightVP, curSunShadowSize);
       const sunFocusDist = camU.fwd[2] < -0.05
@@ -1374,8 +1380,8 @@ export function makePortRenderer(
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LESS);
       gl.depthMask(true);
-      gl.clearColor(1, 1, 1, 1);
-      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.colorMask?.(false, false, false, false);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
       gl.useProgram(shadowProg);
       gl.uniformMatrix4fv(u(shadowProg, "uLightVP"), false, lightVP);
       if (shadowPosLoc >= 0) gl.enableVertexAttribArray(shadowPosLoc);
@@ -1423,6 +1429,7 @@ export function makePortRenderer(
           if (loc >= 0) { gl.vertexAttribDivisor(loc, 0); gl.disableVertexAttribArray(loc); }
         }
       }
+      gl.colorMask?.(true, true, true, true);
       hasShadow = true;
       sunShadowValid = true;
     } else if (wantSun && sunShadowValid) {
@@ -1562,9 +1569,9 @@ export function makePortRenderer(
     if (!enhancedActive) return;
     gl.useProgram(prog);
     if (shadowTex) {
-      gl.activeTexture(gl.TEXTURE0);
+      gl.activeTexture(gl.TEXTURE0 + SHADOW_UNIT);
       gl.bindTexture(gl.TEXTURE_2D, shadowTex);
-      gl.uniform1i(u(prog, "uShadowMap"), 0);
+      gl.uniform1i(u(prog, "uShadowMap"), SHADOW_UNIT);
       gl.uniform1f(u(prog, "uHasShadow"), hasShadow ? 1 : 0);
       gl.uniformMatrix4fv(u(prog, "uLightVP"), false, lightVP);
     }
@@ -2120,9 +2127,9 @@ export function makePortRenderer(
       }
 
       if (shadowTex) {
-        gl.activeTexture(gl.TEXTURE0);
+        gl.activeTexture(gl.TEXTURE0 + SHADOW_UNIT);
         gl.bindTexture(gl.TEXTURE_2D, shadowTex);
-        gl.uniform1i(u(grassProg, "uShadowMap"), 0);
+        gl.uniform1i(u(grassProg, "uShadowMap"), SHADOW_UNIT);
         gl.uniform1f(u(grassProg, "uHasShadow"), hasShadow ? 1 : 0);
         gl.uniformMatrix4fv(u(grassProg, "uLightVP"), false, lightVP);
       }
@@ -2586,9 +2593,9 @@ export function makePortRenderer(
         gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
         gl.uniform1i(u(volProg, "uDepthMap"), 0);
         if (shadowTex) {
-          gl.activeTexture(gl.TEXTURE0 + 1);
+          gl.activeTexture(gl.TEXTURE0 + SHADOW_UNIT);
           gl.bindTexture(gl.TEXTURE_2D, shadowTex);
-          gl.uniform1i(u(volProg, "uShadowMap"), 1);
+          gl.uniform1i(u(volProg, "uShadowMap"), SHADOW_UNIT);
         }
         if (ptShadowTex) {
           gl.activeTexture(gl.TEXTURE0 + 2);

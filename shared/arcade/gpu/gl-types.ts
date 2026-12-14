@@ -69,6 +69,11 @@ export interface SpikeGL {
   readonly DEPTH_COMPONENT24: GLenum;
   readonly DEPTH_COMPONENT: GLenum;
   readonly UNSIGNED_INT: GLenum;
+  readonly TEXTURE_COMPARE_MODE?: GLenum;
+  readonly TEXTURE_COMPARE_FUNC?: GLenum;
+  readonly COMPARE_REF_TO_TEXTURE?: GLenum;
+  readonly LEQUAL?: GLenum;
+  readonly NONE?: GLenum;
   readonly FRAMEBUFFER_COMPLETE: GLenum;
   readonly QUERY_RESULT?: GLenum;
   readonly QUERY_RESULT_AVAILABLE?: GLenum;
@@ -116,6 +121,7 @@ export interface SpikeGL {
   viewport(x: number, y: number, w: number, h: number): void;
   depthMask(flag: boolean): void;
   depthFunc(f: GLenum): void;
+  colorMask?(r: boolean, g: boolean, b: boolean, a: boolean): void;
   blendFunc(sfactor: GLenum, dfactor: GLenum): void;
   blendFuncSeparate(srcRGB: GLenum, dstRGB: GLenum, srcAlpha: GLenum, dstAlpha: GLenum): void;
   clearColor(r: number, g: number, b: number, a: number): void;

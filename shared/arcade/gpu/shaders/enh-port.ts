@@ -168,7 +168,7 @@ uniform vec4 uWakePos[16];
 uniform vec2 uWakeVel[16];
 ${GI_SCENE_GLSL}uniform float uHasShadow;
 uniform mat4 uLightVP;
-uniform sampler2D uShadowMap;
+uniform highp sampler2DShadow uShadowMap;
 ${PT_SHADOW_GLSL}layout(location = 0) out vec4 oCol;
 layout(location = 1) out vec4 oGlow;
 layout(location = 2) out vec4 oNorm;
@@ -195,14 +195,20 @@ mat2 pcfRotation(float radius) {
 }
 
 float samplePtShadow(int slot, vec3 wp, vec3 n) {
-  vec3 v = (wp + n * 1.1) - uPtShadowPos[slot];
-  float dist = length(v);
+  vec3 toLight = uPtShadowPos[slot] - wp;
+  float rawDist = length(toLight);
   float range = uPtShadowPrm[slot].x;
+  if (rawDist < 14.5 || rawDist >= range) return 1.0;
+  float ndl = clamp(dot(n, toLight / rawDist), 0.0, 1.0);
+  float normalOff = mix(1.0, 0.12, ndl);
+  vec3 v = (wp + n * normalOff) - uPtShadowPos[slot];
+  float dist = length(v);
   if (dist < 14.5 || dist >= range) return 1.0;
   vec2 baseUv;
   if (!ptShadowUv(slot, v, baseUv)) return 1.0;
   float cur = dist / range;
-  float bias = 0.014;
+  float slope = sqrt(max(0.0, 1.0 - ndl * ndl)) / max(ndl, 0.2);
+  float bias = 0.003 + 0.0045 * clamp(slope, 0.0, 2.5);
   // 2 texels of penumbra.
   mat2 rot = pcfRotation(1.0);
   float vis = 0.0;
@@ -215,16 +221,20 @@ float samplePtShadow(int slot, vec3 wp, vec3 n) {
 
 float sampleShadow(vec3 wp, vec3 n) {
   if (uHasShadow < 0.5) return 1.0;
-  vec4 lp = uLightVP * vec4(wp + n * 1.15, 1.0);
+  float ndl = clamp(dot(n, normalize(uSunDir)), 0.0, 1.0);
+  float normalOff = mix(1.1, 0.08, ndl);
+  vec4 lp = uLightVP * vec4(wp + n * normalOff, 1.0);
   vec3 p = lp.xyz * 0.5 + 0.5;
   if (p.x <= 0.01 || p.x >= 0.99 || p.y <= 0.01 || p.y >= 0.99 || p.z <= 0.0 || p.z >= 1.0) return 1.0;
-  float bias = 0.0038;
-  // A 2.5-texel penumbra on the active sun shadow map (1024 on Low/Balanced, 2048 on High).
+  float slope = sqrt(max(0.0, 1.0 - ndl * ndl)) / max(ndl, 0.15);
+  float bias = 0.00035 + 0.0006 * clamp(slope, 0.0, 3.0);
+  // 2.2-texel penumbra with hardware 2x2 PCF per tap.
   float shadowSz = float(textureSize(uShadowMap, 0).x);
-  mat2 rot = pcfRotation(2.5 / shadowSz);
+  mat2 rot = pcfRotation(2.2 / shadowSz);
+  float refZ = p.z - bias;
   float vis = 0.0;
   for (int i = 0; i < 8; i++) {
-    vis += (p.z - bias <= unpackDepth(texture(uShadowMap, p.xy + rot * PCF_DISK[i]).rg)) ? 1.0 : 0.0;
+    vis += texture(uShadowMap, vec3(p.xy + rot * PCF_DISK[i], refZ));
   }
   vis *= 0.125;
   float edge = smoothstep(0.01, 0.10, min(min(p.x, 1.0 - p.x), min(p.y, 1.0 - p.y)));

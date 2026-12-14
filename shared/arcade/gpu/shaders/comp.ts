@@ -139,6 +139,27 @@ float depthToZ(float d) {
   return 1.0 / mix(1.0 / uNear, 1.0 / uFar, d);
 }
 
+// Short screen-space contact shadow raymarch toward the sun to ground small details
+// (feet, rocks, logs, grass) where coarse shadow-map texels peter-pan.
+float traceContactShadow(vec3 p, vec3 n, vec3 sunDir) {
+  float jitter = blueNoise(gl_FragCoord.xy).r;
+  const float MAX_DIST = 11.0;
+  const int STEPS = 10;
+  float occ = 0.0;
+  for (int i = 0; i < STEPS; i++) {
+    float t = (float(i) + jitter + 0.35) * (MAX_DIST / float(STEPS));
+    vec3 proj = projectWorld(p + n * 0.22 + sunDir * t);
+    if (proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0 || proj.z <= uNear) break;
+    float sceneZ = viewZ(proj.xy);
+    float dz = proj.z - sceneZ;
+    if (dz > 0.25 && dz < 3.5) {
+      occ = max(occ, 1.0 - t / MAX_DIST);
+      break;
+    }
+  }
+  return occ;
+}
+
 bool traceReflection(vec3 p, vec3 ray, vec2 sz, float maxDist, out vec2 hitUv, out float hitDist) {
   float start = 1.5 + blueNoise(gl_FragCoord.xy).g * 2.5;
   float z = dot(p - uEye, uFwd);
@@ -340,6 +361,16 @@ void main() {
       rgb = rgb * aoF + giCol * (0.14 + 0.86 * sc.rgb) * 0.34 * uGiGain;
     }
     rgb = mix(rgb, ssrCol, ssrWeight * 0.78);
+
+    // Screen-space contact shadows for sun-lit, non-water, non-emissive surfaces on Balanced/High.
+    if (uQuality > 0.5 && uDebugView < 0.5 && uSkyOn > 0.5 && uSkySunDir.z > 0.08 && mat > 0.08 && mat < 0.97 && (uMute & 1) == 0) {
+      vec3 sunD = normalize(uSkySunDir);
+      float ndl = dot(N, sunD);
+      if (ndl > 0.05) {
+        float cs = traceContactShadow(P, N, sunD) * smoothstep(0.05, 0.25, ndl);
+        rgb *= mix(1.0, 0.55, cs);
+      }
+    }
 
     // Foam where water meets anything at its level: the banks, rocks, posts, legs.
     // A golden-angle disc of 16 taps reaching about 12 world units finds the nearest
