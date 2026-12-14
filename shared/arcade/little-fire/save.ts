@@ -194,6 +194,7 @@ export function checkSave(raw: unknown): SaveCheck {
   const migrated = migrateSave(stored as AnySave);
   if (!migrated) return { status: "stale" };
   const save = migrated as Partial<LittleFireSave>;
+  if (save.village && save.village.layout !== "longhouse") return { status: "stale" };
   const shaped = (save.kind === "dawn" || save.kind === "day") && Array.isArray(save.projects) && save.projects.length > 0 &&
     CLASSES.includes(save.heroClass as HeroClass) && Number.isFinite(save.day) && (save.day ?? 0) >= 1 &&
     !!save.hero && !!save.fire && Array.isArray(save.trees) && Array.isArray(save.camps);

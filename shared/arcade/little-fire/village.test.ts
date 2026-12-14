@@ -3,7 +3,7 @@ import { DEMO_DATA } from "../pixel/arcade-data";
 import { LittleFireSim } from "./sim";
 import type { LittleFireSave } from "./save";
 import { VILLAGE_COTTAGES } from "./tuning";
-import { ruinSign, type VillageSystem } from "./systems/village";
+import { cottageSize, doorOf, ruinSign, type VillageSystem } from "./systems/village";
 
 const SIZE = { width: 233, height: 320 };
 type Internals = { villageSystem: VillageSystem; canWalkTo(x: number, y: number): boolean };
@@ -38,6 +38,12 @@ describe("the village", () => {
     expect(new Set(v.cottages.map(c => c.name)).size).toBe(VILLAGE_COTTAGES);
     const bram = sim.rimNomad!;
     expect(Math.hypot(bram.x - v.x, bram.y - v.y)).toBeLessThan(30);
+    expect(v.cottages.slice(0, 3).map(c => c.variant)).toEqual([3, 4, 5]);
+    for (const house of v.cottages) {
+      const door = doorOf(house, v);
+      expect(cottageSize(house).h).toBeGreaterThan(19);
+      expect(inner(sim).canWalkTo(door.x + 4 * door.nx, door.y + 4 * door.ny)).toBe(true);
+    }
     // Standing cottages are solid; nothing to salvage yet.
     const c = v.cottages[0];
     expect(inner(sim).canWalkTo(c.x, c.y)).toBe(false);

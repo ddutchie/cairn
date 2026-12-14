@@ -55,6 +55,7 @@ export interface Cottage {
 }
 
 export interface Village {
+  layout: "longhouse";
   /** Burned at Act II's dawn; until then the cottages stand and Bram lives here. */
   burned: boolean;
   /** Where the raiders come from: the village's bearing from the fire. */
@@ -91,13 +92,16 @@ export type VillageStage = "standing" | "burning" | "remnants";
 export const BEAM_REACH = 24;
 /** Each cottage variant's half-width, half-depth and wall height. */
 export const COTTAGE_SIZES: readonly { hx: number; hy: number; h: number }[] = [
-  { hx: 13, hy: 10, h: 17 },
-  { hx: 10, hy: 13, h: 16 },
-  { hx: 15, hy: 9, h: 19 },
+  { hx: 18, hy: 14, h: 23 },
+  { hx: 14, hy: 18, h: 22 },
+  { hx: 20, hy: 13, h: 24 },
+  { hx: 29, hy: 17, h: 28 }, // longhouse
+  { hx: 19, hy: 15, h: 21 }, // smithy
+  { hx: 17, hy: 14, h: 22 }, // timber yard
 ];
 /** The trodden square around Bram's fire, and the width of its lanes. */
-export const SQUARE_R = 26;
-const LANE_HALF = 3.5;
+export const SQUARE_R = 40;
+const LANE_HALF = 5;
 /** Half the road's width from the camp (the valley's own roads are wider, 20). */
 const ROAD_HALF = 10;
 /** The woods round the camp keep their trees, road or not: they are the hero's first wood. */
@@ -105,8 +109,8 @@ const CAMP_WOODS = 200;
 /** The village's distance from the fire: well out, past its quadrant's camp. */
 const VILLAGE_DIST = 640;
 /** The clearing felled around it, and the room it keeps from the wanderers' camps. */
-const CLEARING_R = 104;
-const CAMP_ROOM = 170;
+export const CLEARING_R = 164;
+const CAMP_ROOM = 230;
 /** Cottage and beam ids, clear of `nextId`'s: the village is rebuilt the same from the seed. */
 const VILLAGE_IDS = 900_000;
 
@@ -237,9 +241,9 @@ export class VillageSystem {
     const names = this.noteNames(mulberry32((this.ctx.seed ^ 0x4e414d45) >>> 0));
     const cottages: Cottage[] = [];
     const base = axis;
-    for (let i = 0; i < 24 && cottages.length < VILLAGE_COTTAGES; i++) {
+    for (let i = 0; i < 180 && cottages.length < VILLAGE_COTTAGES; i++) {
       const a = base + (i * 2.399963) + roll() * 0.3;
-      const r = 48 + (i % 4) * 9 + roll() * 10;
+      const r = 92 + (i % 4) * 8 + roll() * 9;
       const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
       if (!this.clearFor(x, y, cottages, cx, cy)) continue;
       const yaw = roll() * Math.PI * 2;
@@ -251,12 +255,12 @@ export class VillageSystem {
         beams.push({ id: VILLAGE_IDS + cottages.length * 4 + b + 1, x: bx, y: by, z: this.ctx.surfaceZ(bx, by), yaw: yaw + b * 1.3, hp: BEAM_HP, maxHp: BEAM_HP, wood, shake: 0 });
       }
       cottages.push({
-        id: VILLAGE_IDS + cottages.length * 4, x, y, z: this.ctx.surfaceZ(x, y), yaw, variant: cottages.length % 3,
+        id: VILLAGE_IDS + cottages.length * 4, x, y, z: this.ctx.surfaceZ(x, y), yaw, variant: cottages.length < 3 ? 3 + cottages.length : cottages.length % 3,
         name: names[cottages.length % names.length], beams,
         embers: { x: x + Math.cos(yaw) * 11, y: y + Math.sin(yaw) * 11, r: 11 },
       });
     }
-    const village: Village = { burned: false, bearing: Math.atan2(cy - this.ctx.fire.y, cx - this.ctx.fire.x), x: cx, y: cy, cottages };
+    const village: Village = { layout: "longhouse", burned: false, bearing: Math.atan2(cy - this.ctx.fire.y, cx - this.ctx.fire.x), x: cx, y: cy, cottages };
     // The village stands in its own clearing: the trees were felled for it,
     // and the stones cleared off its square, lanes and road.
     // Cleared outright: a felled tree would grow back at dawn.
@@ -297,15 +301,15 @@ export class VillageSystem {
   private clearFor(x: number, y: number, placed: Cottage[], cx: number, cy: number): boolean {
     if (!this.ctx.canWalkTo(x, y)) return false;
     if (Math.hypot(x - this.ctx.fire.x, y - this.ctx.fire.y) < 90) return false;
-    if (placed.some(c => Math.hypot(c.x - x, c.y - y) < 40)) return false;
+    if (placed.some(c => Math.hypot(c.x - x, c.y - y) < 59)) return false;
     // Off the road in from the camp.
-    if (onSegment(x, y, this.ctx.fire.x, this.ctx.fire.y, cx, cy, ROAD_HALF + 22)) return false;
+    if (onSegment(x, y, this.ctx.fire.x, this.ctx.fire.y, cx, cy, ROAD_HALF + 34)) return false;
     // Room in the middle for Bram's fire and the square.
     if (Math.hypot(x - cx, y - cy) < SQUARE_R + 16) return false;
     if (this.ctx.rocks.some(r => r.kind !== "flower" && r.kind !== "rock" && Math.hypot(r.x - x, r.y - y) < 24)) return false;
     // The house, its beams and embers must be on dry, open ground too.
     for (let a = 0; a < 8; a++) {
-      if (!this.ctx.canWalkTo(x + Math.cos(a * 0.785) * 16, y + Math.sin(a * 0.785) * 16)) return false;
+      if (!this.ctx.canWalkTo(x + Math.cos(a * 0.785) * 25, y + Math.sin(a * 0.785) * 25)) return false;
     }
     return true;
   }
@@ -318,7 +322,8 @@ export class VillageSystem {
       const k = Math.floor(roll() * (i + 1));
       [pool[i], pool[k]] = [pool[k], pool[i]];
     }
-    return pool.map(t => t.toUpperCase().slice(0, 22));
+    return [...new Set([...pool.map(t => t.toUpperCase().slice(0, 22)), "THE LONGHOUSE", "THE SMITHY",
+      "THE WOODCUTTER", "THE WEAVER", "THE FISHER", "THE BAKER", "THE TANNER"])];
   }
 
   /** The beam nearest the hero within salvage reach, if any. */
@@ -574,7 +579,7 @@ export function villageDressing(v: Village, walkable: (x: number, y: number) => 
     if (walkable(wx, wy) && !lanes(wx, wy, 5)) props.push({ kind: "woodpile", x: wx, y: wy, yaw: sx ? Math.PI / 2 : 0, cottage: i });
     const along = door.nx ? sz.hy : sz.hx;
     const bx = door.x + door.nx * 4 + door.ny * along * 0.7 * -side, by = door.y + door.ny * 4 + door.nx * along * 0.7 * -side;
-    if (walkable(bx, by) && !lanes(bx, by, 3)) props.push({ kind: "barrel", x: bx, y: by, yaw: 0, cottage: i });
+    if (walkable(bx, by) && !lanes(bx, by, LANE_HALF + 2)) props.push({ kind: "barrel", x: bx, y: by, yaw: 0, cottage: i });
   });
 
   // The well, on the square's far side from the road, clear of the lanes.

@@ -3,7 +3,7 @@
  */
 import { clamp } from "../../pixel/kinds";
 import { propMesh } from "../../pixel/props";
-import { chimneyOf, cottageSize, doorOf, ruinSign, type Cottage, type Village, type VillageStage } from "../systems/village";
+import { CLEARING_R, chimneyOf, cottageSize, doorOf, ruinSign, type Cottage, type Village, type VillageStage } from "../systems/village";
 import type { Mesh3D, Tri3D } from "../../pixel/raster3d";
 import type { CampFrame } from "./camp";
 
@@ -122,7 +122,7 @@ function villageKey(s: { worldVersion: number }, stage: VillageStage, cutKind: s
 export function drawVillage(f: CampFrame): void {
   const s = f.sim, v = s.village;
   if (!v) return;
-  if ((v.x - f.cx) ** 2 + (v.y - f.cy) ** 2 > (Math.sqrt(f.propR2) + 80) ** 2) return;
+  if ((v.x - f.cx) ** 2 + (v.y - f.cy) ** 2 > (Math.sqrt(f.propR2) + CLEARING_R) ** 2) return;
   const stage = s.villageStage;
   const cutKind = s.cutaway?.kind ?? "";
   const key = villageKey(s, stage, cutKind, !!v.noteRead);
@@ -162,10 +162,11 @@ function replayVillage(f: CampFrame, bake: VillageBake): void {
     if (fb.gpuOnly) fb.recordCam = cam;
     staticOk = fb.drawResidentMesh(bake.mesh, VILLAGE_IDENT, 1, 0, 1, false, 0, 0, 0, 0, 0, 0);
   }
-  let gk = -1, show = true;
+  let gk = -1, gx = 0, gy = 0, show = true;
   for (const b of bake.boxes) {
     if (staticOk && b.ek === 0) continue;
-    if (b.gk !== gk) {
+    if (b.gk !== gk || b.gx !== gx || b.gy !== gy) {
+      gx = b.gx; gy = b.gy;
       gk = b.gk;
       show = gk === 2 || (b.gx - cx) ** 2 + (b.gy - cy) ** 2 <= (gk === 0 ? cottageR2 : nearR2);
     }
@@ -223,6 +224,23 @@ function cottageYard(f: CampFrame, c: Cottage, v: Village, stage: VillageStage, 
     put(px - hx, py - hy, z + h, px + hx, py + hy, z + h + height, color[0], color[1], color[2]);
   };
   if (stage === "standing") {
+    if (c.variant === 4) {
+      // Open forge apron, stone cheeks, coals and a hood.
+      for (const u of [-5, 5]) box(u, 2, -1, 2, 7, 15, [77, 72, 69]);
+      box(0, 2, 0, 9, 7, 4, [59, 53, 49]);
+      box(0, 2, 4, 8, 6, 1.3, [255, 119, 38]);
+      box(0, 2, 13, 13, 9, 2, [58, 54, 52]);
+      box(0, 1, 15, 5, 5, 11, [88, 81, 77]);
+      return;
+    }
+    if (c.variant === 5) {
+      for (let row = 0; row < 3; row++) for (let i = 0; i < 4 - row; i++) {
+        const w = i * 3 + row * 1.5;
+        box(0, w, row * 2.6, 12, 2.8, 2.7, timber);
+        box(6, w, row * 2.6 + .2, .5, 2.3, 2.3, [205, 157, 91]);
+      }
+      return;
+    }
     for (const u of [-3.8, 3.8]) box(u, 0, -1, 1, 1, 10, timber);
     box(0, 0, 8, 9, 1, 1, timber);
     box(0, 0, 3, 6, 1.3, 6.3, cloth);
@@ -253,6 +271,18 @@ function buildVillageBake(f: CampFrame, v: Village, stage: VillageStage, cutKind
   const fenceRuns: VillageFenceRun[] = [];
   const burning = stage === "burning";
   buildVillageDressing(f, stage, v, boxes, fenceRuns);
+  const trader = f.sim.rimNomad;
+  if (stage === "standing" && trader) {
+    const { x, y, z } = trader;
+    const put = villageGroup(boxes, 1, x, y);
+    for (const side of [-1, 1]) put(x + side * 10 - 1, y + 4, z - 1, x + side * 10 + 1, y + 6, z + 23, 96, 62, 37);
+    for (let i = 0; i < 6; i++) {
+      const left = x - 12 + i * 4;
+      put(left, y - 3, z + 21, left + 4, y + 9, z + 23, 180, i % 2 ? 63 : 152, i % 2 ? 40 : 96);
+    }
+    put(x - 9, y - 6, z, x + 9, y - 3, z + 6, 124, 82, 45);
+    for (const dx of [-6, 4]) put(x + dx, y - 6, z + 6, x + dx + 3, y - 3, z + 8, 204, 158, 72);
+  }
   if (burning) {
     buildVillagePyre(f, v.x, v.y, cutKind === "village" ? "blazing" : "smoldering", villageGroup(boxes, 2, v.x, v.y));
   } else if (stage === "remnants") {
@@ -304,12 +334,21 @@ function buildVillageBake(f: CampFrame, v: Village, stage: VillageStage, cutKind
         if (alongX) put(x0 - 2, c.y - half + inset, kz, x1 + 2, c.y + half - inset, kz + 2.2, rr - shade, rg - shade, rb - shade);
         else put(c.x - half + inset, y0 - 2, kz, c.x + half - inset, y1 + 2, kz + 2.2, rr - shade, rg - shade, rb - shade);
       }
+      if (c.variant === 3) {
+        // Ridge beam, raised ends and paired ochre hangings.
+        put(x0 - 4, c.y - 1, z + sz.h + 13, x1 + 4, c.y + 1, z + sz.h + 15, tr, tg, tb);
+        for (const side of [-1, 1]) {
+          const x = c.x + (sz.hx + 3) * side;
+          put(x - 1, c.y - 1, z + sz.h + 13, x + 1, c.y + 1, z + sz.h + 19, tr, tg, tb);
+          onWall(door.nx, door.ny, side * 7, 2.8, z + 12, z + 25, [182, 103, 39]);
+        }
+      }
       // The door faces the square, with a warm window either side; more windows round the sides.
-      onWall(door.nx, door.ny, 0, 4, z + 2, z + 11, [84, 56, 36]);
+      onWall(door.nx, door.ny, 0, c.variant === 3 ? 13 : 9, z + 2, z + 19, [84, 56, 36]);
       const doorSpan = door.nx ? sz.hy : sz.hx;
-      for (const side of [-1, 1]) onWall(door.nx, door.ny, side * doorSpan * 0.55, 3.5, z + 6, z + 10, [255, 206, 120], 1, 0.75, 0.1, 0.05, c.id);
-      onWall(-door.nx, -door.ny, 0, 3.5, z + 6, z + 10, [255, 206, 120], 1, 0.75, 0.1, 0.05, c.id);
-      onWall(door.ny, door.nx, 0, 3.5, z + 6, z + 10, [255, 196, 110], 1, 0.75, 0.1, 0.05, c.id);
+      for (const side of [-1, 1]) onWall(door.nx, door.ny, side * doorSpan * 0.55, 5, z + 9, z + 15, [255, 206, 120], 1, 0.75, 0.1, 0.05, c.id);
+      onWall(-door.nx, -door.ny, 0, 5, z + 9, z + 15, [255, 206, 120], 1, 0.75, 0.1, 0.05, c.id);
+      onWall(door.ny, door.nx, 0, 5, z + 9, z + 15, [255, 196, 110], 1, 0.75, 0.1, 0.05, c.id);
       // A lantern on a post beside the door, lit from dusk.
       {
         const span = door.nx ? sz.hy : sz.hx, out = (door.nx ? sz.hx : sz.hy) + 4, side = (c.id & 1) ? 1 : -1;

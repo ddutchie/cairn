@@ -121,7 +121,7 @@ export const GUARDIAN_SCORE = 1500;
 
 /** Act II's burned village (`systems/village.ts`). */
 export const VILLAGE_ACT = 2;
-export const VILLAGE_COTTAGES = 4;
+export const VILLAGE_COTTAGES = 7;
 /** A smouldering beam: heavier to break than a tree, and 3–4 wood when it goes. Two per cottage, no regrowth. */
 export const BEAM_HP = 70;
 export const BEAM_WOOD_MIN = 3;
