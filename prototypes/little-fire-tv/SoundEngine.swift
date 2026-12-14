@@ -630,6 +630,8 @@ final class SoundEngine {
               let msg = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let type = msg["type"] as? String else { return }
 
+        let effectKeys = msg["effectKeys"] as? [String] ?? []
+        func effectKey(_ index: Int, _ fallback: String) -> String { index < effectKeys.count ? effectKeys[index] : fallback }
         let priorities = msg["priorities"] as? [Int] ?? []
         func priority(_ index: Int) -> Int { index < priorities.count ? priorities[index] : 1 }
         switch type {
@@ -643,7 +645,7 @@ final class SoundEngine {
                         continue
                     } else {
                         // UI / hero-centered events: clean front-center, dry.
-                        playSfx(event, gain: 0.7, x: 0, y: 0, z: -1.5, reverb: 0, priority: priority(i))
+                        playSfx(effectKey(i, event), gain: 0.7, x: 0, y: 0, z: -1.5, reverb: 0, priority: priority(i))
                     }
                 }
             }
@@ -662,7 +664,7 @@ final class SoundEngine {
                     // Cache each rendered voice separately, including on surround routes.
                     let take = cue["take"] as? Int ?? 0
                     let key = take > 0 ? "\(event)#\(take)" : event
-                    playSfx(key, gain: gain * (1 - muffle * 0.45), x: dx * 8.0, y: dz * 4.0, z: -dy * 8.0, reverb: spaceReverbBlend, priority: priority(i))
+                    playSfx(effectKey(i, key), gain: gain * (1 - muffle * 0.45), x: dx * 8.0, y: dz * 4.0, z: -dy * 8.0, reverb: spaceReverbBlend, priority: priority(i))
                 }
             }
         case "ambience":

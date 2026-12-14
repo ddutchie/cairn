@@ -8,7 +8,7 @@
 
 import { Fragment, useSyncExternalStore } from "react";
 import { Sparkles } from "lucide-react";
-import { activeResolutionMode, arcadeFx, arcadeScreenScale, DEBUG3D_GROUPS, DEBUG_OVERLAY_ROWS, DESKTOP_ARCADE_FX, METAL_ONLY_DEBUG3D, parseArcadeFx, resolutionModes, setArcadeFx, subscribeArcadeFx, subscribeArcadeScreenScale, toggleTaaPatch, VOLUME_LEVELS, type ArcadeFx, type Debug3dGroup, type DebugOverlayKey, type QualityTier, type ResolutionModeId, type VignetteLevel, type VolumeLevel } from "@cairn/shared/arcade/pixel/fx-settings";
+import { AUDIO_STYLES, AUDIO_STYLE_LABELS, activeResolutionMode, arcadeFx, arcadeScreenScale, DEBUG3D_GROUPS, DEBUG_OVERLAY_ROWS, DESKTOP_ARCADE_FX, METAL_ONLY_DEBUG3D, parseArcadeFx, resolutionModes, setArcadeFx, subscribeArcadeFx, subscribeArcadeScreenScale, toggleTaaPatch, VOLUME_LEVELS, type ArcadeFx, type Debug3dGroup, type DebugOverlayKey, type QualityTier, type ResolutionModeId, type VignetteLevel, type VolumeLevel } from "@cairn/shared/arcade/pixel/fx-settings";
 import { storage } from "@/lib/storage";
 import { IconButton } from "@/components/ui/icon-button";
 import { MicroLabel, SectionLabel } from "@/components/ui/labels";
@@ -46,6 +46,7 @@ const RENDERER_OPTIONS: { value: "metal" | "webgl"; label: string }[] = [
 const METAL_PASS_VIEWS = new Set(["off", "albedo", "normal", "scene", "ao", "gi", "ssr", "shadow", "rays"]);
 
 export function ArcadeFxPopover({
+  showAudioStyle = false,
   metalAvailable = false,
   renderer = "webgl",
   onRendererChange,
@@ -53,6 +54,7 @@ export function ArcadeFxPopover({
   onCap60Change,
   onOpenChange,
 }: {
+  showAudioStyle?: boolean;
   metalAvailable?: boolean;
   renderer?: "metal" | "webgl";
   onRendererChange?: (r: "metal" | "webgl") => void;
@@ -137,6 +139,14 @@ export function ArcadeFxPopover({
             <span className="text-sm text-[var(--text-primary)]">Vignette</span>
             <SegmentedControl ariaLabel="Vignette" size="sm" options={VIGNETTE} value={fx.vignette} onChange={(v) => update({ vignette: v })} />
           </div>
+          {showAudioStyle && (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-sm text-[var(--text-primary)]">Audio style</span>
+              <SegmentedControl ariaLabel="Audio style" size="sm" options={AUDIO_STYLES.map(value => ({ value, label: AUDIO_STYLE_LABELS[value] }))}
+                value={fx.audioStyle} onChange={audioStyle => update({ audioStyle })} />
+              <span className="text-2xs text-[var(--text-tertiary)]">Hybrid blends recordings with the original effects.</span>
+            </div>
+          )}
           <div className="flex flex-col gap-1.5">
             <span className="text-sm text-[var(--text-primary)]">Music volume</span>
             <SegmentedControl ariaLabel="Music volume" size="sm" options={VOLUME} value={fx.musicVolume} onChange={(v) => update({ musicVolume: v })} />

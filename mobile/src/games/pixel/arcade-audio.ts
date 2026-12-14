@@ -8,8 +8,9 @@ import { requireOptionalNativeModule } from "expo";
 import { File, Paths } from "expo-file-system";
 import { isAcousticSpace, MUFFLE_STEPS, muffleStep, reflectedWeapon, remainingEchoDelay, type AcousticEcho, type AcousticReflection, type AcousticSpace } from "@cairn/shared/arcade/pixel/acoustics";
 import { BED_RATE, AMBIENCE_LAYERS, ambiencePan, AmbienceMix, renderAmbienceLoop, type AmbienceLayer, type AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
-import { arcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, type AudioStyle } from "@cairn/shared/arcade/pixel/fx-settings";
 import { CueGate, LoudnessBudget, EXPO_VOICES, panStep, reverbSend } from "@cairn/shared/arcade/pixel/mix";
+import { effectKey, effectTakes } from "@cairn/shared/arcade/little-fire/audio-style";
 import { cuePriority, pcmWav, pitchJitterFor, renderCueWav, renderPannedWav, renderReflectedWav, soundTakes, type Tone } from "@cairn/shared/arcade/pixel/sound";
 import { getMeta, setMeta } from "@/db";
 import { ArcadeVoices, disposePlayer } from "./arcade-voices";
@@ -67,8 +68,9 @@ function cueFile(key: string, render: () => Uint8Array): string {
   return file.uri;
 }
 
-export function playArcadeSound(event: string, reflection?: AcousticReflection, gain = 1, pan = 0, muffle = 0): void {
-  const takes = soundTakes(event);
+export function playArcadeSound(event: string, reflection?: AcousticReflection, gain = 1, pan = 0, muffle = 0, audioStyle: AudioStyle = "original"): void {
+  const bank = effectKey(event, audioStyle);
+  const takes = effectTakes(bank);
   if (!takes.length || isArcadeMuted()) return;
   const volume = arcadeFx().sfxVolume;
   const now = Date.now();
@@ -81,7 +83,7 @@ export function playArcadeSound(event: string, reflection?: AcousticReflection, 
   const stereo = panStep(pan);
   const step = muffleStep(muffle);
   const send = reverbSend(event);
-  const base = `${event}~${take}`;
+  const base = `${bank}~${take}`;
   // Each distinct render is its own cached file: take, side, muffle step and room.
   const key = `${base}-p${stereo}-m${step}${send ? `-${space}` : ""}`;
   const priority = cuePriority(event);
@@ -100,12 +102,13 @@ export function playArcadeSound(event: string, reflection?: AcousticReflection, 
 
 export function playArcadeImpactEcho(echo: AcousticEcho): void {
   const delay = remainingEchoDelay(echo);
-  const [tones] = soundTakes(echo.event);
+  const bank = effectKey(echo.event);
+  const [tones] = effectTakes(bank);
   if (delay === undefined || !tones || isArcadeMuted()) return;
   if (!load()) return;
   const delayMs = Math.round(delay / 8) * 8;
   const pan = Math.round(echo.reflection.pan * 2) / 2;
-  const key = `impact-echo-${echo.event}-${delayMs}-${pan}`;
+  const key = `impact-echo-${bank}-${delayMs}-${pan}`;
   voices.play(key, () => cueFile(key, () => renderPannedWav(tones, pan, delayMs)),
     player => { player.volume = echo.gain * echo.reflection.gain * arcadeFx().sfxVolume; }, 0);
 }

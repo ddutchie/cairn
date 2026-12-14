@@ -156,6 +156,14 @@ export function ArcadeView() {
   const [muted, setMutedState] = useState(isMuted);
   // Saved visual effects reach the shared setting before any game draws.
   useState(loadArcadeFx);
+  useEffect(() => {
+    let style = arcadeFx().audioStyle;
+    return subscribeArcadeFx(() => {
+      if (style === arcadeFx().audioStyle) return;
+      style = arcadeFx().audioStyle;
+      storage.set("arcadeFx", arcadeFx());
+    });
+  }, []);
   const fx = useSyncExternalStore(subscribeArcadeFx, arcadeFx, arcadeFx);
   const [metalCaps, setMetalCaps] = useState<NativeArcadeCapabilities>({ metal: false, rayTracing: false });
   const [renderer, setRendererState] = useState<"metal" | "webgl">(() =>
@@ -279,6 +287,7 @@ export function ArcadeView() {
             )}
             <span className="text-2xs text-[var(--text-tertiary)]">{game ? "Esc for the menu" : "Pick a game"}</span>
             <ArcadeFxPopover
+              showAudioStyle={game === "little-fire"}
               metalAvailable={metalCaps.metal}
               renderer={renderer}
               onRendererChange={setRenderer}

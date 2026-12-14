@@ -9,8 +9,9 @@
  */
 
 import { muffleCutoff, reflectedWeapon, remainingEchoDelay, SPACES, type AcousticEcho, type AcousticReflection, type AcousticSpace } from "@cairn/shared/arcade/pixel/acoustics";
-import { arcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, type AudioStyle } from "@cairn/shared/arcade/pixel/fx-settings";
 import { CueGate, LoudnessBudget, MAX_VOICES, reverbSend, voiceToSteal } from "@cairn/shared/arcade/pixel/mix";
+import { effectKey, effectTakes } from "@cairn/shared/arcade/little-fire/audio-style";
 import { cuePriority, pitchJitterFor, soundTakes, TAKES, type Tone } from "@cairn/shared/arcade/pixel/sound";
 import { MASTER_RENDER_GAIN } from "@cairn/shared/arcade/pixel/mastering";
 import { renderImpulse, renderPcm } from "@cairn/shared/arcade/pixel/synth";
@@ -93,8 +94,9 @@ function warmFireAudio(): () => void {
     if (!g) return;
     const event = events[index % events.length];
     const take = Math.floor(index / events.length);
-    const tones = soundTakes(event)[take];
-    if (tones) bufferFor(g.ac, `${event}#${take}`, tones);
+    const bank = effectKey(event);
+    const tones = effectTakes(bank)[take];
+    if (tones) bufferFor(g.ac, `${bank}#${take}`, tones);
     if (++index < events.length * TAKES) task = window.requestIdleCallback(warm);
   };
   if (typeof window.requestIdleCallback === "function") task = window.requestIdleCallback(warm);
@@ -288,6 +290,7 @@ function start(g: Graph, buf: AudioBuffer, v: Voice): void {
 }
 
 export interface PlaySoundOpts {
+  audioStyle?: AudioStyle;
   pan?: number;
   gain?: number;
   pitch?: number;
@@ -296,7 +299,8 @@ export interface PlaySoundOpts {
 }
 
 export function playSound(event: string, opts?: PlaySoundOpts): void {
-  const takes = soundTakes(event);
+  const bank = effectKey(event, opts?.audioStyle);
+  const takes = effectTakes(bank);
   if (!takes.length || isMuted()) return;
   const now = performance.now();
   stats.requested++;
@@ -313,7 +317,7 @@ export function playSound(event: string, opts?: PlaySoundOpts): void {
   const scale = budget.admit(level, now, priority, event);
   if (scale < 1) stats.attenuated++;
   const gain = level * scale;
-  start(g, bufferFor(g.ac, `${event}#${take}`, takes[take]), { event, rate, gain, pan: opts?.pan, muffle: opts?.muffle, send: reverbSend(event), priority });
+  start(g, bufferFor(g.ac, `${bank}#${take}`, takes[take]), { event, rate, gain, pan: opts?.pan, muffle: opts?.muffle, send: reverbSend(event), priority });
   const echo = opts?.reflection;
   const dry = echo && reflectedWeapon(event);
   if (dry) {
@@ -325,19 +329,20 @@ export function playSound(event: string, opts?: PlaySoundOpts): void {
 
 export function playImpactEcho(echo: AcousticEcho): void {
   const delay = remainingEchoDelay(echo);
-  const [tones] = soundTakes(echo.event);
+  const bank = effectKey(echo.event);
+  const [tones] = effectTakes(bank);
   if (delay === undefined || !tones || isMuted()) return;
   const g = build();
   if (!g || g.ac.state !== "running") return;
   stats.requested++;
-  start(g, bufferFor(g.ac, `${echo.event}#0`, tones), { event: echo.event,
+  start(g, bufferFor(g.ac, `${bank}#0`, tones), { event: echo.event,
     delay: delay / 1000, gain: echo.gain * echo.reflection.gain, pan: echo.reflection.pan, priority: 0,
   });
 }
 
 /** Play and clear what a sim reported. Sims whose events aren't names (the office) are left alone. */
-export function playEvents(events: unknown[] | undefined, reflection?: AcousticReflection): void {
+export function playEvents(events: unknown[] | undefined, reflection?: AcousticReflection, audioStyle?: AudioStyle): void {
   if (!events?.length || typeof events[0] !== "string") return;
-  for (const e of events as string[]) playSound(e, { reflection });
+  for (const e of events as string[]) playSound(e, { reflection, audioStyle });
   events.length = 0;
 }

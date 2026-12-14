@@ -4,7 +4,17 @@ Companion to [`docs/audio-mastering.md`](audio-mastering.md). Documents the proc
 
 ## Architecture Overview
 
-All music and soundscapes are **100% procedural TypeScript** (zero bundled audio files) so Desktop, iOS, macOS, and Apple TV share identical synthesis and loudness mastering:
+Music and ambient beds remain procedural. Desktop, iOS, macOS and Apple TV share the same synthesis, sampled effects and loudness mastering.
+
+### Audio style
+
+Open settings with G and cycle **Audio style**. The choice is saved per device and applies to the next effect. Original uses the procedural sounds, Recorded uses the recording where available, and Hybrid (default) layers both. Unmapped sounds stay procedural in every mode.
+
+The 20 mapped cues cover grass, snow, wood, stone and dirt steps, six armour sets, doors, logs, wood and stone impacts, chopping, falling trees and three enemy hit textures. The recordings come from Kenney’s [Impact Sounds](https://kenney.nl/assets/impact-sounds) and [RPG Audio](https://kenney.nl/assets/rpg-audio), both CC0. Concrete stands in for stone and generic footsteps for dirt.
+
+To rebuild the embedded bank, unpack both archives into separate folders named `impact-sounds` and `rpg-audio` under a common directory. Follow the command in `scripts/bake-kenney.ts` with FFmpeg installed, then run `node mobile/scripts/gen-native-arcade.js`. Regenerate after changing the mapped procedural cues because the bake measures each original take to match levels. The 24 kHz mono μ-law samples decode on first use. A style-specific key keeps cached renders separate.
+
+### Shared layers
 
 | Layer | File | Role |
 |---|---|---|

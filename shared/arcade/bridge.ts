@@ -104,6 +104,7 @@ export interface GameOutbox {
 /** Turns what a sim produces each frame into `GameToHostMsg`s, the same way in every runtime. */
 export function createGameOutbox(sim: OutboxSim, best: number, post: (msg: GameToHostMsg) => void, game?: Gpu3DGameId): GameOutbox {
   const feedback = game === "little-fire" ? new FeedbackGate() : undefined;
+  let audioStyle: ArcadeFx["audioStyle"] | undefined;
   let vibration: boolean | undefined;
   let savedBest = best;
   let ended = false;
@@ -119,6 +120,10 @@ export function createGameOutbox(sim: OutboxSim, best: number, post: (msg: GameT
       if (feedback && vibration !== undefined && vibration !== fx.vibration) {
         post({ type: "fxPatch", patch: { vibration: fx.vibration } });
       }
+      if (feedback && audioStyle !== undefined && audioStyle !== fx.audioStyle) {
+        post({ type: "fxPatch", patch: { audioStyle: fx.audioStyle } });
+      }
+      audioStyle = fx.audioStyle;
       vibration = fx.vibration;
       if (feedback && vibration && (sim.events.length || sim.soundCues?.length)) {
         const pulses = feedback.take(sim.events, sim.soundCues ?? [], Date.now());

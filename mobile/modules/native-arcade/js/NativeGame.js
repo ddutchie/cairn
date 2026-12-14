@@ -18,7 +18,8 @@ import { volSteps } from "../../../../shared/arcade/gpu/shaders/vol";
 import { STBN_RG_B64, STBN_SIZE, STBN_SLICES } from "../../../../shared/arcade/gpu/shaders/stbn";
 import { NO_HUD } from "../../../../shared/arcade/pixel/hud";
 import { arcadeFx, capCrisp, PHONE_MAX_CRISP, setArcadeFx, subscribeArcadeFx } from "../../../../shared/arcade/pixel/fx-settings";
-import { cuePriority, RATE, soundTakes } from "../../../../shared/arcade/pixel/sound";
+import { effectKey, effectTakes } from "../../../../shared/arcade/little-fire/audio-style";
+import { cuePriority, RATE, TAKES } from "../../../../shared/arcade/pixel/sound";
 import { renderPcm } from "../../../../shared/arcade/pixel/synth";
 import { BED_RATE, LAYER_GAIN, renderAmbienceLoop, renderAmbienceStereo } from "../../../../shared/arcade/pixel/ambience";
 import { renderMusicTrack, renderMusicStinger } from "../../../../shared/arcade/little-fire/music";
@@ -87,7 +88,13 @@ const postHost = msg => {
   // uses, without duplicating the cue catalogue in Swift.
   if (msg.type === "events" || msg.type === "soundCues") {
     const priorities = msg.list.map(c => cuePriority(typeof c === "string" ? c : c.event));
-    nativeArcadePost(JSON.stringify({ ...msg, priorities }));
+    const effectKeys = msg.list.map(c => {
+      const event = typeof c === "string" ? c : c.event;
+      const bank = effectKey(event);
+      const take = c.take ?? (bank === event ? 0 : Math.floor(Math.random() * TAKES));
+      return take ? bank + "#" + take : bank;
+    });
+    nativeArcadePost(JSON.stringify({ ...msg, priorities, effectKeys }));
   } else nativeArcadePost(JSON.stringify(msg));
 };
 /** Whether the game sits at its top level (title, nothing open), last told to the host. */
@@ -1027,7 +1034,7 @@ globalThis.nativeGame = {
   /** Render one SFX event to mono Float32 PCM at `RATE` Hz for native AVAudioEngine playback. */
   renderSfx(key) {
     const [event, variant] = key.split("#");
-    const takes = soundTakes(event);
+    const takes = effectTakes(event);
     if (!takes.length) return null;
     return { rate: RATE, pcm: renderPcm(takes[Number(variant)] ?? takes[0], MASTER_RENDER_GAIN, RATE) };
   },

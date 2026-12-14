@@ -197,7 +197,7 @@ export function PixelScreen({
         if (fx.debug3d === "acoustics" && sim.acousticDebug && sim.events?.some((e) => typeof e === "string" && !!reflectedWeapon(e))) {
           console.debug("Arcade acoustics", { ...sim.acousticDebug, reflection: reflection ?? null });
         }
-        playEvents(withStingers(music, sim.events, pausedRef.current), fx.acoustics ? reflection : undefined);
+        playEvents(withStingers(music, sim.events, pausedRef.current), fx.acoustics ? reflection : undefined, id === "little-fire" ? fx.audioStyle : "original");
         if (sim.soundCues) {
           for (const cue of sim.soundCues) playSound(cue.event, { gain: cue.gain, pan: cue.pan, muffle: cue.muffle });
           sim.soundCues.length = 0;

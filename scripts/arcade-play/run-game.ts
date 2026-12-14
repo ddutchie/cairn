@@ -207,7 +207,7 @@ const tick = (now: number) => {
   for (let i = 0; i < steps; i++) {
     sim.step();
     probe.stepped();
-    playEvents(sim.events);
+    playEvents(sim.events, undefined, game.id === "little-fire" ? arcadeFx().audioStyle : "original");
   }
   sim.persist?.(writeSave);
   const t = performance.now();

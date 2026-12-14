@@ -286,7 +286,7 @@ function WebHost({
       if (!effectivePaused && msg.audible) playArcadeImpactEcho(msg.echo);
       if (msg.debug) console.debug("Arcade impact acoustics", msg.echo);
     } else if (msg.type === "soundCues") {
-      if (!effectivePaused) for (const cue of msg.list) playArcadeSound(cue.event, undefined, cue.gain, cue.pan, cue.muffle);
+      if (!effectivePaused) for (const cue of msg.list) playArcadeSound(cue.event, undefined, cue.gain, cue.pan, cue.muffle, arcadeFx().audioStyle);
     } else if (msg.type === "feedback") {
       cancelPulse();
       if (id !== "little-fire" || effectivePaused || !arcadeFx().vibration) return;
@@ -302,7 +302,7 @@ function WebHost({
       const stung = !effectivePaused && !isArcadeMuted() && msg.list.some(e => isMusicStinger(e) && playArcadeStinger(e));
       for (const e of msg.list) {
         if (id !== "little-fire") emitRef.current(e);
-        if (!effectivePaused && !(stung && SUPERSEDED_BY_STINGER.has(e))) playArcadeSound(e, msg.reflection);
+        if (!effectivePaused && !(stung && SUPERSEDED_BY_STINGER.has(e))) playArcadeSound(e, msg.reflection, 1, 0, 0, arcadeFx().audioStyle);
       }
     } else if (msg.type === "best") {
       if (Number.isFinite(msg.best) && msg.best > loadBest(bestKey)) {

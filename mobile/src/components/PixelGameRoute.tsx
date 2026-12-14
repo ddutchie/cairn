@@ -6,7 +6,7 @@ import { ICON_APPEARANCE, ICON_CLOSE, ICON_DEBUG, ICON_LAYERS, ICON_PAUSE, ICON_
 import { isArcadeMuted, setArcadeMuted } from "@/games/pixel/arcade-audio";
 import { arcadeCap60, arcadeRenderer, loadArcadeFx, saveArcadeCap60, saveArcadeFx, saveArcadeRenderer, subscribeArcadeCap60, subscribeArcadeRenderer, type ArcadeRenderer } from "@/games/pixel/arcade-fx";
 import { NATIVE_ARCADE_GAMES, nativeArcadeCapabilities } from "@modules/native-arcade";
-import { activeResolutionMode, arcadeFx, DEBUG3D_GROUPS, METAL_ONLY_DEBUG3D, resolutionModes, subscribeArcadeFx, toggleTaaPatch, VOLUME_LEVELS, type ArcadeFx, type DebugOverlayKey, type Debug3dGroup, type QualityTier, type VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
+import { AUDIO_STYLES, AUDIO_STYLE_LABELS, activeResolutionMode, arcadeFx, DEBUG3D_GROUPS, METAL_ONLY_DEBUG3D, resolutionModes, subscribeArcadeFx, toggleTaaPatch, VOLUME_LEVELS, type ArcadeFx, type DebugOverlayKey, type Debug3dGroup, type QualityTier, type VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
 
 const VIGNETTE: [VignetteLevel, string][] = [["off", "Off"], ["soft", "Soft"], ["strong", "Strong"]];
 const QUALITY: [QualityTier, string][] = [["low", "Low"], ["balanced", "Balanced"], ["high", "High"]];
@@ -103,6 +103,15 @@ export function PixelGameRoute({ children, pausable = true, gameId }: { children
                 </Stack.Toolbar.MenuAction>
               ))}
             </Stack.Toolbar.Menu>
+            {gameId === "little-fire" && (
+              <Stack.Toolbar.Menu title="Audio style">
+                {AUDIO_STYLES.map(audioStyle => (
+                  <Stack.Toolbar.MenuAction key={audioStyle} isOn={fx.audioStyle === audioStyle} onPress={() => updateFx({ audioStyle })}>
+                    {AUDIO_STYLE_LABELS[audioStyle]}
+                  </Stack.Toolbar.MenuAction>
+                ))}
+              </Stack.Toolbar.Menu>
+            )}
             <Stack.Toolbar.Menu inline title="Effects volume">
               {VOLUME_LEVELS.map(([v, label]) => (
                 <Stack.Toolbar.MenuAction key={v} isOn={fx.sfxVolume === v} onPress={() => updateFx({ sfxVolume: v })}>
