@@ -106,10 +106,9 @@ If no Xbox/PlayStation/MFi controller is connected on Apple TV, the Siri Remote 
 
 Press **Options** (controller) or **`G`** (keyboard) on the Title screen or during a run to open **Settings**. Apple TV selects quality and resolution automatically.
 
-- **Quality:** `LOW` (direct + shadows + bloom) / `BALANCED` (+ GTAO + SSR) / `HIGH` (+ RTGI + volumetrics + dense grass)
-- **Resolution (Crisp):** `1X` / `2X` / `4X`
-- **Temporal AA (TAA):** `ON` / `OFF`
-- **Upscale (TAAU):** `ON` / `OFF`
+- **Quality:** `LOW` (direct + shadows + bloom) / `BALANCED` (+ GTAO/RTGI + SSR) / `HIGH` (+ 2-ray RTGI + RT shadows + dense grass)
+- **Resolution:** `PIXEL` / `TAAU 67%` / `NATIVE` / `SUPER 1.5X` / `SUPER 2X` *(steps above native adapt to the display's scale)*
+- **Temporal AA (TAA):** `ON` / `OFF` *(turning TAA off while on `TAAU 67%` drops cleanly back to `NATIVE`)*
 - **Bloom / Vignette / Film Grain / Weather FX / Perf HUD**
 - **Vibration** is on by default and independent of sound. Supported Apple TV and native Mac gamepads use Core Haptics. The Siri Remote keeps visual and audio cues. In the mobile game, use **Visual effects → Vibration** for device haptics.
 
@@ -168,3 +167,55 @@ npm run arcade:bench-tv -- --tiers a19,a15,a12 --ablate
 `scripts/bench-little-fire-tv.mjs` drives the macOS prototype (`scripts/run-little-fire-tv.js --build-only` first) one config per run with `--perf-log --gpu-timers`, time-boxes each run (default 60 s, first 15 s warmup) and writes `tmp/little-fire-tv-bench/<timestamp>/summary.md` with fps, GPU/JS p95 and per-pass GPU ms. `--scenario cave` runs the camp→cavern bench instead of night 8; `--full` waits for the BENCH summary (`--bench-exit`); `--no-build` skips the rebuild.
 
 Bench on the Mac, not the Apple TV simulator: the simulator runs Metal on the host GPU with no ray tracing (`Ray tracing: off (supported false)`), so its GPU times don't predict any Apple TV. The `--tier a12|a15|a19` flags reproduce each box's resolution/quality path on the Mac. Use the simulator only to verify boot and bench flow (`xcrun simctl launch --console … --bench-night 8 --perf-log --gpu-timers`); use a physical Apple TV for absolute numbers.
+
+### Physical Apple TV 4K stress test & Instruments trace
+
+Find the Apple TV's UDID with `xcrun devicectl list devices`, then build, install, and run `--bench-night 8` (note the `--` separator before app arguments):
+
+```bash
+UDID=<APPLE_TV_UDID>
+xcodebuild -project prototypes/little-fire-tv/ALittleFireTV.xcodeproj \
+  -scheme ALittleFireTV -configuration Release \
+  -destination "id=$UDID" -derivedDataPath /tmp/alittlefire-tv-dd build
+
+xcrun devicectl device install app --device "$UDID" \
+  /tmp/alittlefire-tv-dd/Build/Products/Release-appletvos/ALittleFireTV.app
+
+# Night 8 stress bench (prints fps, missed refreshes, GPU/JS p50/p95/p99, per-pass GPU ms, thermal)
+xcrun devicectl device process launch --device "$UDID" --console --terminate-existing \
+  com.cairn.alittlefire.tv -- --bench-night 8 --bench-exit
+```
+
+Useful A/B flags after `--`: `--quality low|balanced|high`, `--taau-pct 50|67`, `--gi-full`, `--bench-cave`.
+
+To check whether the A19 GPU is staying at its lowest clock state (`Minimum`) with `Nominal` thermal headroom (rather than clocking up to hold 60 fps), record an Instruments **Game Performance** trace during the same bench:
+
+```bash
+rm -rf /tmp/tv-perf.trace
+xcrun xctrace record --device "$UDID" --template 'Game Performance' \
+  --time-limit 45s --output /tmp/tv-perf.trace \
+  --launch -- com.cairn.alittlefire.tv --bench-night 8 --bench-exit
+
+# Export GPU P-states, thermal state, and app CPU %
+xcrun xctrace export --input /tmp/tv-perf.trace \
+  --xpath '/trace-toc/run[@number="1"]/data/table[@schema="gpu-performance-state-intervals"]' \
+  --output /tmp/tv-pstate.xml
+xcrun xctrace export --input /tmp/tv-perf.trace \
+  --xpath '/trace-toc/run[@number="1"]/data/table[@schema="device-thermal-state-intervals"]' \
+  --output /tmp/tv-thermal.xml
+xcrun xctrace export --input /tmp/tv-perf.trace \
+  --xpath '/trace-toc/run[@number="1"]/data/table[@schema="ProcessCPUUsage"]' \
+  --output /tmp/tv-cpu.xml
+```
+
+### Steam Deck stress test (`--bench=modes`)
+
+Build the Linux AppImage, deploy it atomically over SSH (so an open game doesn't hit `ETXTBSY`), and sweep all five resolution presets (`PIXEL`, `TAAU 67%`, `NATIVE`, `SUPER 1.5X`, `SUPER 2X`) on Gaming Mode's Xwayland display:
+
+```bash
+npm run arcade:build-steamdeck
+scp dist-steamdeck/A-Little-Fire-x86_64.AppImage deck@steamdeck.local:~/Games/A-Little-Fire-x86_64.AppImage.tmp
+ssh deck@steamdeck.local 'chmod +x ~/Games/A-Little-Fire-x86_64.AppImage.tmp && mv -f ~/Games/A-Little-Fire-x86_64.AppImage.tmp ~/Games/A-Little-Fire-x86_64.AppImage && DISPLAY=:1 ~/Games/A-Little-Fire-x86_64.AppImage --bench=modes'
+```
+
+Other `--bench=` targets: `night`, `cave`, `night-quick`, `cave-quick`, `shot`. Automated `--bench` runs never overwrite saved game progress or saved FX settings.
