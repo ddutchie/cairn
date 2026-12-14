@@ -168,7 +168,7 @@ export function ArcadeFxPopover({
             <span className="text-2xs text-[var(--text-tertiary)]">With Crisp: game-sized pixels, twice as fine, or full Crisp detail</span>
           </div>
           {row("Temporal AA", "taa", "Smooths edges over several frames, cheaper than Crisp")}
-          {row("Temporal upscale", "upscale", "With Crisp and TAA: renders at half the Crisp size and rebuilds the detail over frames")}
+          {row("Temporal upscale", "upscale", "With Crisp and TAA: renders at 67% of output size (1.5× TAAU) and rebuilds detail over frames")}
           {/* Developer overlays over the running game; sim views (paths, AI) join them here. */}
           <div className="flex flex-col gap-2 border-t border-[var(--border)] pt-2.5">
             <SectionLabel>Debug</SectionLabel>

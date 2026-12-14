@@ -42,7 +42,7 @@ declare global {
 
 function defaultFx(isTouch: boolean): ArcadeFx {
   if (window.__littleFireApp) {
-    return { ...DESKTOP_ARCADE_FX, quality: "high", crisp: 3, res3d: "full", taa: true, upscale: true, grain: true, acoustics: true };
+    return { ...DESKTOP_ARCADE_FX, quality: "high", crisp: 2, res3d: "full", taa: true, upscale: false, grain: true, acoustics: true };
   }
   if (isTouch) {
     return { ...DESKTOP_ARCADE_FX, quality: "low", crisp: 0, res3d: "game", taa: true, grain: false };
@@ -139,6 +139,7 @@ function boot(): void {
   // Placed by hand, not by the stage's flex centring, so the canvas starts on
   // a whole device pixel and every game pixel covers exactly `fit.k` of them.
   const applyCanvasCss = () => {
+    (globalThis as { __littleFireScreenScale?: number }).__littleFireScreenScale = fit.exact ? fit.k : 0;
     canvas.style.position = "absolute";
     canvas.style.left = `${fit.left}px`;
     canvas.style.top = `${fit.top}px`;
