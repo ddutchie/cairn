@@ -27,6 +27,7 @@ const bundle = buildSync({
       export { CYCLE_FRAMES } from "./little-fire/tuning";
     ` : ""}
     ${hud ? 'export { MemBackend } from "../../scripts/arcade-play/memory-backend";' : ""}
+    export { portal, yardProp, watchTower, norseRoof } from "./little-fire/passes/norse";
     export { HOUSEHOLDS } from "./little-fire/systems/residents";
     export { foeModel, HERO_SPECS, heroModel, npcModel } from "./little-fire/models";
     export { getForestMeshes, buildLogMesh, buildFirePitMesh, buildTentMesh, buildBridgeMesh } from "./little-fire/models";
@@ -404,6 +405,27 @@ if (lighting) {
     }
     writeSheet("lighting", width * columns, height * rows, pixels);
   }
+  process.exit(0);
+}
+
+if (selection.includes("--craft")) {
+  mkdirSync(directory, { recursive: true });
+  const rows = [false, true].map(snow => ({
+    kind: snow ? "SNOW" : "CLEAR",
+    draw(fb, item) {
+      const { distance: d, z, mesh } = item;
+      const cam = game.makeCam3D({ x: d * .55, y: d, z: z + d * .48 },
+        { x: 0, y: 0, z }, 240, 210, 40, .5);
+      fb.drawMesh(cam, mesh(snow), 0, 0, 0);
+    },
+  }));
+  sheet("craft", [
+    ["HALL ROOF", { distance: 108, z: 16, mesh: snow => game.norseRoof({ variant: 3 }, snow) }],
+    ["LOOKOUT", { distance: 76, z: 24, mesh: game.watchTower }],
+    ["HALL DOOR", { distance: 43, z: 11, mesh: () => game.portal(3) }],
+    ["CASKS", { distance: 16, z: 4, mesh: snow => game.yardProp("barrel", snow) }],
+    ["WOOD RACK", { distance: 23, z: 3, mesh: snow => game.yardProp("woodpile", snow) }],
+  ], true, rows);
   process.exit(0);
 }
 

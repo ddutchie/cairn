@@ -1,7 +1,7 @@
 /**
  * The village through its three stages: cottages, burning pyre, and ruined remnants.
  */
-import { norseRoof, stockade, watchTower } from "./norse";
+import { marketAwning, norseRoof, portal, stockade, watchTower, yardProp } from "./norse";
 import { clamp } from "../../pixel/kinds";
 import { propMesh } from "../../pixel/props";
 import { CLEARING_R, roofRise, chimneyOf, cottageSize, doorOf, ruinSign, type Cottage, type Village, type VillageStage } from "../systems/village";
@@ -151,8 +151,15 @@ function drawTimberwork(f: CampFrame, v: Village): void {
   };
   for (const c of v.cottages) {
     const sz = cottageSize(c);
+    const d = doorOf(c, v);
+    draw(portal(c.variant), d.x, d.y, c.z, Math.atan2(-d.nx, d.ny), 12, 21);
     draw(norseRoof(c, snowy), c.x, c.y, c.z + sz.h, sz.hx >= sz.hy ? 0 : Math.PI / 2,
       Math.max(sz.hx, sz.hy), roofRise(c) + (c.variant === 3 ? 17 : 6));
+  }
+  if (v.stall) draw(marketAwning(), v.stall.x, v.stall.y, v.stall.z, 0, 13, 27);
+  for (const p of s.villageDressing?.props ?? []) {
+    if (p.kind === "hay") continue;
+    draw(yardProp(p.kind, snowy), p.x, p.y, f.heightAt(p.x, p.y), p.kind === "well" ? 0 : p.yaw, 8, p.kind === "well" ? 19 : 8);
   }
   for (const fe of s.villageDressing?.fences ?? []) {
     if (!fe.outer) continue;
@@ -162,7 +169,7 @@ function drawTimberwork(f: CampFrame, v: Village): void {
   }
   const dx = Math.cos(v.bearing), dy = Math.sin(v.bearing);
   const x = v.x - dx * (CLEARING_R - 25) + dy * 26, y = v.y - dy * (CLEARING_R - 25) - dx * 26;
-  draw(watchTower(snowy), x, y, f.heightAt(x, y), v.bearing, 13, 53);
+  draw(watchTower(snowy), x, y, f.heightAt(x, y), v.bearing + Math.PI, 13, 53);
 }
 
 type VillagePut = (
@@ -328,11 +335,6 @@ function buildVillageBake(f: CampFrame, v: Village, stage: VillageStage, cutKind
     const { x, y, z } = trader;
     const put = villageGroup(boxes, 1, x, y);
     for (const side of [-1, 1]) put(x + side * 10 - 1, y + 4, z - 1, x + side * 10 + 1, y + 6, z + 23, 96, 62, 37);
-    for (let i = 0; i < 6; i++) {
-      const left = x - 12 + i * 4;
-      put(left, y - 3.5, z + 19 + i % 2, left + 4, y - 3, z + 21, 235, 188, 103);
-      put(left, y - 3, z + 21, left + 4, y + 9, z + 23, 180, i % 2 ? 63 : 152, i % 2 ? 40 : 96);
-    }
     put(x - 9, y - 6, z, x + 9, y - 3, z + 6, 124, 82, 45);
     for (const dx of [-6, 4]) put(x + dx, y - 6, z + 6, x + dx + 3, y - 3, z + 8, 204, 158, 72);
   }
@@ -648,34 +650,14 @@ function buildVillageDressing(f: CampFrame, stage: VillageStage, v: Village, box
       put(p.x + 3.4, p.y - 0.9, z, p.x + 5, p.y + 0.9, z + (standing ? 13 : 5), pr, pg, pb);
       if (standing) {
         put(p.x - 5, p.y - 0.6, z + 11, p.x + 5, p.y + 0.6, z + 12.2, pr, pg, pb);
-        put(p.x - 6.5, p.y - 4, z + 13, p.x + 6.5, p.y + 4, z + 14.5, 150, 74, 52);
-        put(p.x - 5, p.y - 2.5, z + 14.5, p.x + 5, p.y + 2.5, z + 16, 136, 66, 46);
-        put(p.x - 1.1, p.y - 1.1, z + 7, p.x + 1.1, p.y + 1.1, z + 9.5, 104, 80, 56);
       }
       continue;
     }
-    if (p.kind === "woodpile") {
-      if (!standing) continue;
-      const ax = Math.cos(p.yaw), ay = Math.sin(p.yaw);
-      for (let row = 0; row < 3; row++) {
-        for (let k = -2; k <= 2 - row; k++) {
-          const off = (k + row * 0.5) * 2.6;
-          const x = p.x + ax * off, y = p.y + ay * off;
-          put(x - 1.2, y - 1.2, z + row * 2.2, x + 1.2, y + 1.2, z + row * 2.2 + 2.2, 150 - row * 8, 104 - row * 6, 60);
-        }
-      }
-      continue;
-    }
-    if (p.kind === "barrel") {
-      if (stage === "remnants") continue;
+    if (p.kind === "barrel" && burning) {
       for (const [ox, oy] of [[0, 0], [3, 1.5]]) {
         const x = p.x + ox, y = p.y + oy;
-        const h = burning ? 2.4 : 6;
-        const [br, bg, bb] = burning ? [44, 36, 30] : [128, 88, 52];
-        put(x - 1.5, y - 1.5, z, x + 1.5, y + 1.5, z + h, br, bg, bb);
-        if (!burning) put(x - 1.7, y - 1.7, z + h * 0.55, x + 1.7, y + 1.7, z + h * 0.55 + 0.8, 70, 64, 60);
+        put(x - 1.5, y - 1.5, z, x + 1.5, y + 1.5, z + 2.4, 44, 36, 30);
       }
-      continue;
     }
     if (p.kind === "hay" && standing) {
       put(p.x - 5, p.y - 4, z, p.x + 5, p.y + 4, z + 4, 214, 182, 92);
