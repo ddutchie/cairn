@@ -225,6 +225,7 @@ function boot(): void {
       btnFull.hidden = true;
       return;
     }
+    btnFull.hidden = false;
     btnFull.textContent = document.fullscreenElement ? "Exit Full" : "Fullscreen";
   };
   if (btnQuit && window.__littleFireApp) {

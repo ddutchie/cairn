@@ -339,12 +339,15 @@ export function drawCave(f: CaveFrame): void {
       const chunk = f.caveChunks.get(room, stamp, chunkInput, column, row, ring <= 1);
       if (!chunk) continue;
       // Where Metal's ray-traced camera cutaway shader (`nativeCutEdge`) is running, leave overhead bridge decks
-      // intact so it fades a window around the hero without popping chunks. Everywhere else (CPU, browser, and
-      // Metal without ray tracing) omit the deck chunks over the hero.
-      const cutaway = !fb.shaderCutaway && underDeck && Math.abs(chunk.x - hero.x) < 76 && Math.abs(chunk.y - hero.y) < 76;
+      // intact so it fades a window around the hero without popping chunks. On WebGL (`gpuOnly`), stipple-fade
+      // nearby overhead decks like overworld trees; on CPU, omit them.
+      const nearDeck = !fb.shaderCutaway && underDeck && Math.abs(chunk.x - hero.x) < 76 && Math.abs(chunk.y - hero.y) < 76;
       for (const { mesh, emit, spec, shin, deck } of chunk.layers) {
-        if (deck && cutaway) continue;
+        if (deck && nearDeck && !fb.gpuOnly) continue;
+        const fadeDeck = deck && nearDeck && fb.gpuOnly;
+        if (fadeDeck) fb.stipple = true;
         fb.drawMesh(cam, mesh, chunk.x, chunk.y, 0, 0, 1, 1, emit, spec, shin);
+        if (fadeDeck) fb.stipple = false;
       }
     }
   }

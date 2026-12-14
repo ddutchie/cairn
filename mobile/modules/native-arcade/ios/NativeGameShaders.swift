@@ -1289,9 +1289,14 @@ extension NativeGameView {
         float off = distance(world, eye + axis * saturate(t));
         float inner = mix(9.0, 23.0, u[109].w);
         float outer = mix(16.0, 36.0, u[109].w);
+        float tCut = 1.0 - 18.0 / max(span, 18.0);
         // The hero (head, hat, held light) is a sphere about 14 units round the chest: never cut.
-        if (t < 1.0 - 18.0 / max(span, 18.0) && off < outer && world.z > chest.z - 4.0 && distance(world, chest) > 14.0)
-            return (1.0 - smoothstep(inner, outer, off)) * mix(0.75, 1.0, u[109].w);
+        float radialFade = 1.0 - smoothstep(inner, outer, off);
+        float tFade = 1.0 - smoothstep(tCut - 0.10, tCut, t);
+        float zFade = smoothstep(chest.z - 6.0, chest.z - 1.0, world.z);
+        float heroFade = smoothstep(12.0, 20.0, distance(world, chest));
+        if (t > -0.05 && t < tCut && off < outer && world.z > chest.z - 6.0)
+            return radialFade * tFade * zFade * heroFade * mix(0.75, 1.0, u[109].w);
         return 0.0;
     }
     float nativeCutHash(float2 position, texture2d<float> blueNoise) { return blueNoise.read(uint2(position) & 63u).r; }

@@ -215,7 +215,7 @@ const html = `<!doctype html>
   </div>
 
   <div id="controls" role="toolbar" aria-label="Game controls">
-    <button id="btn-full" class="pill" type="button">Fullscreen</button>
+    <button id="btn-full" class="pill" type="button" hidden>Fullscreen</button>
   </div>
 
   <div id="pause-overlay" role="dialog" aria-modal="true" aria-labelledby="pause-title" hidden>
