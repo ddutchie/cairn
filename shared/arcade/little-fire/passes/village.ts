@@ -3,15 +3,15 @@
  */
 import { clamp } from "../../pixel/kinds";
 import { propMesh } from "../../pixel/props";
-import { CLEARING_R, chimneyOf, cottageSize, doorOf, ruinSign, type Cottage, type Village, type VillageStage } from "../systems/village";
+import { CLEARING_R, roofRise, chimneyOf, cottageSize, doorOf, ruinSign, type Cottage, type Village, type VillageStage } from "../systems/village";
 import type { Mesh3D, Tri3D } from "../../pixel/raster3d";
 import type { CampFrame } from "./camp";
 
 /** Cottage colours by variant: plaster, timber, roof. Sizes live with the village (`COTTAGE_SIZES`). */
 const COTTAGE_PAINT = [
-  { wall: [214, 196, 158], timber: [96, 66, 42], roof: [150, 74, 52] },
-  { wall: [196, 184, 164], timber: [84, 62, 46], roof: [104, 88, 76] },
-  { wall: [222, 204, 170], timber: [110, 76, 46], roof: [132, 96, 58] },
+  { wall: [164, 112, 70], timber: [96, 66, 42], roof: [150, 74, 52] },
+  { wall: [145, 101, 67], timber: [84, 62, 46], roof: [104, 88, 76] },
+  { wall: [180, 134, 83], timber: [110, 76, 46], roof: [132, 96, 58] },
 ] as const;
 
 /**
@@ -278,6 +278,7 @@ function buildVillageBake(f: CampFrame, v: Village, stage: VillageStage, cutKind
     for (const side of [-1, 1]) put(x + side * 10 - 1, y + 4, z - 1, x + side * 10 + 1, y + 6, z + 23, 96, 62, 37);
     for (let i = 0; i < 6; i++) {
       const left = x - 12 + i * 4;
+      put(left, y - 3.5, z + 19 + i % 2, left + 4, y - 3, z + 21, 235, 188, 103);
       put(left, y - 3, z + 21, left + 4, y + 9, z + 23, 180, i % 2 ? 63 : 152, i % 2 ? 40 : 96);
     }
     put(x - 9, y - 6, z, x + 9, y - 3, z + 6, 124, 82, 45);
@@ -326,21 +327,60 @@ function buildVillageBake(f: CampFrame, v: Village, stage: VillageStage, cutKind
       put(x0 - 0.4, y0 - 0.4, z + sz.h - 1.6, x1 + 0.4, y1 + 0.4, z + sz.h, tr, tg, tb);
       // A pitched roof along the long side, overhanging the walls.
       const alongX = sz.hx >= sz.hy;
-      const steps = 6, half = (alongX ? sz.hy : sz.hx) + 2;
+      const rise = roofRise(c), steps = c.variant === 3 ? 10 : 7, half = (alongX ? sz.hy : sz.hx) + 2;
       for (let k = 0; k < steps; k++) {
         const inset = (k / steps) * half;
-        const kz = z + sz.h + k * 2.2;
-        const shade = k * 5;
-        if (alongX) put(x0 - 2, c.y - half + inset, kz, x1 + 2, c.y + half - inset, kz + 2.2, rr - shade, rg - shade, rb - shade);
-        else put(c.x - half + inset, y0 - 2, kz, c.x + half - inset, y1 + 2, kz + 2.2, rr - shade, rg - shade, rb - shade);
-      }
-      if (c.variant === 3) {
-        // Ridge beam, raised ends and paired ochre hangings.
-        put(x0 - 4, c.y - 1, z + sz.h + 13, x1 + 4, c.y + 1, z + sz.h + 15, tr, tg, tb);
+        const kz = z + sz.h + k * rise / steps;
+        const top = kz + rise / steps;
+        const shade = k * 3;
+        const turf = c.variant < 3 && c.variant !== 1;
+        const color = turf ? [95 + k % 2 * 12, 113 + k % 3 * 6, 56] : [rr, rg, rb];
+        const [r, g, b] = color.map(channel => channel - shade);
+        if (alongX) put(x0 - 2, c.y - half + inset, kz, x1 + 2, c.y + half - inset, top, r, g, b);
+        else put(c.x - half + inset, y0 - 2, kz, c.x + half - inset, y1 + 2, top, r, g, b);
+        // Dark verge timbers follow the two stepped gables.
         for (const side of [-1, 1]) {
-          const x = c.x + (sz.hx + 3) * side;
-          put(x - 1, c.y - 1, z + sz.h + 13, x + 1, c.y + 1, z + sz.h + 19, tr, tg, tb);
-          onWall(door.nx, door.ny, side * 7, 2.8, z + 12, z + 25, [182, 103, 39]);
+          const span = half - inset;
+          if (alongX) {
+            const x = c.x + (sz.hx + 2) * side;
+            put(x - .8, c.y - span, kz, x + .8, c.y + span, top + .4, tr, tg, tb);
+          } else {
+            const y = c.y + (sz.hy + 2) * side;
+            put(c.x - span, y - .8, kz, c.x + span, y + .8, top + .4, tr, tg, tb);
+          }
+        }
+      }
+      const ridge = z + sz.h + rise;
+      if (alongX) put(x0 - 4, c.y - 1, ridge, x1 + 4, c.y + 1, ridge + 2, tr, tg, tb);
+      else put(c.x - 1, y0 - 4, ridge, c.x + 1, y1 + 4, ridge + 2, tr, tg, tb);
+      for (const side of [-1, 1]) {
+        const post = c.variant === 3 ? 8 : 5;
+        onWall(door.nx, door.ny, side * post, 2, z + 2, z + sz.h, paint.timber);
+        if (c.variant !== 3) continue;
+        // Curved prow and carved snout at either end of the hall.
+        for (let k = 0; k < 4; k++) {
+          const x = c.x + (sz.hx + 3 + k) * side;
+          put(x - 1.6, c.y - 1.3, ridge + k * 2, x + 1.6, c.y + 1.3, ridge + k * 2 + 2.5, tr, tg, tb);
+        }
+        const tip = c.x + (sz.hx + 8) * side;
+        put(tip - 3, c.y - 1.5, ridge + 7, tip + 3, c.y + 1.5, ridge + 10, 142, 79, 37);
+        put(tip - 1, c.y - 1.6, ridge + 8, tip + 1, c.y + 1.6, ridge + 9, 231, 176, 76);
+        onWall(door.nx, door.ny, side * 7, 2.8, z + 12, z + 25, [182, 103, 39]);
+      }
+      // The long sides face the camera even when the entrance is in a gable.
+      // A pair of woven sun diamonds frames the centre bay.
+      if (c.variant === 3) for (const ny of [-1, 1]) {
+        const y = c.y + ny * sz.hy;
+        for (const side of [-1, 1]) {
+          const x = c.x + side * 20;
+          put(x - 5, y - 1, z + 8, x + 5, y + 1, z + 25, 126, 42, 31);
+          for (const off of [-6, 6]) put(x + off - 1, y - 1.2, z + 2, x + off + 1, y + 1.2, z + sz.h, tr, tg, tb);
+          const front = y + ny * 1.15;
+          for (let i = -2; i <= 2; i++) {
+            const span = 4 - Math.abs(i) * 1.5;
+            put(x - span, front - .2, z + 16 + i * 2, x + span, front + .2, z + 18 + i * 2, 232, 168, 67);
+          }
+          put(x - 5, front - .2, z + 9, x + 5, front + .2, z + 10, 230, 190, 110);
         }
       }
       // The door faces the square, with a warm window either side; more windows round the sides.

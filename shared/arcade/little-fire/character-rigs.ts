@@ -141,12 +141,12 @@ export class CharacterRigs {
     return this.penguinRigKit;
   }
 
-  getNpcRig(role: NpcRole, accent: string): RigKit {
-    const key = `${role}:${accent}`;
+  getNpcRig(role: NpcRole, accent: string, household = -1): RigKit {
+    const key = `${role}:${accent}:${household}`;
     let kit = this.npcRigs.get(key);
     if (!kit) {
       // Prop held at (x=8, y=3, z=4..12) rides with armR; boots z<4, cloak arms at x<=2 or x>=8.
-      kit = buildRig(npcModel(role, accent), HUMANOID_PARTS, (x, _y, z) => {
+      kit = buildRig(npcModel(role, accent, household), HUMANOID_PARTS, (x, _y, z) => {
         if (x >= 8 && z >= 4 && z <= 12) return 5;
         if (z < 4) return x < 5 ? 1 : 2;
         if (z >= 10) return 3;

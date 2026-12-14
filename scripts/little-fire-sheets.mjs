@@ -25,6 +25,7 @@ const bundle = buildSync({
       export { CYCLE_FRAMES } from "./little-fire/tuning";
     ` : ""}
     ${hud ? 'export { MemBackend } from "../../scripts/arcade-play/memory-backend";' : ""}
+    export { HOUSEHOLDS } from "./little-fire/systems/residents";
     export { foeModel, HERO_SPECS, heroModel, npcModel } from "./little-fire/models";
     export { getForestMeshes, buildLogMesh, buildFirePitMesh, buildTentMesh, buildBridgeMesh } from "./little-fire/models";
     export { Framebuffer3D, makeCam3D } from "./pixel/raster3d";
@@ -272,6 +273,7 @@ if (lighting) {
     }
     writeSheet("gameplay", width * columns, height * rows, pixels);
   } else if (routine) {
+    sheet("households", game.HOUSEHOLDS.map(({name, role, accent}, i) => [name, game.npcModel(role, accent, i)]));
     for (const [column, tick] of [1500, 3400, 4300].entries()) {
       const sim = new game.LittleFireSim({ width, height, standalone: true });
       sim.standaloneSeed = 1;

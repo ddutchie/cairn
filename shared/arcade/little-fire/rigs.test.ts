@@ -222,3 +222,12 @@ describe("pose fades", () => {
     expect(fadePose(who, null, pose(0), 30 + STATE_BLEND).lift).toBe(0);
   });
 });
+
+it("keeps all seven household outfits connected to their rigs", async () => {
+  const { HOUSEHOLDS } = await import("./systems/residents");
+  const rigs = new CharacterRigs();
+  for (const [i, person] of HOUSEHOLDS.entries()) {
+    const kit = rigs.getNpcRig(person.role, person.accent, i);
+    expect(kit.issues, person.name).toEqual([]);
+  }
+});

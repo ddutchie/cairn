@@ -453,10 +453,12 @@ export function doorOf(c: Cottage, v: { x: number; y: number }): { x: number; y:
   return { x: c.x, y: c.y + ny * sz.hy, nx: 0, ny };
 }
 
+export function roofRise(c: Cottage): number { return c.variant === 3 ? 24 : 17; }
+
 /** The top of a cottage's chimney, at one end of its roof ridge. */
 export function chimneyOf(c: Cottage): { x: number; y: number; z: number } {
   const sz = cottageSize(c);
-  return sz.hx >= sz.hy ? { x: c.x + sz.hx - 4, y: c.y, z: c.z + sz.h + 15 } : { x: c.x, y: c.y + sz.hy - 4, z: c.z + sz.h + 15 };
+  return sz.hx >= sz.hy ? { x: c.x + sz.hx - 4, y: c.y, z: c.z + sz.h + roofRise(c) + 4 } : { x: c.x, y: c.y + sz.hy - 4, z: c.z + sz.h + roofRise(c) + 4 };
 }
 
 export function villageGroundAt(v: Village | null, fx: number, fy: number, x: number, y: number): boolean {

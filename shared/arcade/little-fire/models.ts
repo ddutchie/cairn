@@ -384,8 +384,8 @@ export type NpcRole = "smith" | "wayfarer" | "keeper" | "mystic" | "peddler";
 
 const npcCache = new Map<string, Model>();
 
-export function npcModel(role: NpcRole, accent: string): Model {
-  const key = `${role}:${accent}`;
+export function npcModel(role: NpcRole, accent: string, household = -1): Model {
+  const key = `${role}:${accent}:${household}`;
   const hit = npcCache.get(key);
   if (hit) return hit;
 
@@ -400,6 +400,11 @@ export function npcModel(role: NpcRole, accent: string): Model {
             ? "#5c3a6e"
             : "#2e6b7e";
 
+  const beard = role === "smith" || role === "wayfarer" || (role === "peddler" && household < 0);
+  const hair = ["#a14624", "#6d3825", "#cb843b", "#e5c28b", "#532d24", "#78301c", "#71503d"][household]
+    ?? (beard ? "#a95e32" : "#d19a56");
+  const wool = lerpHex(cloak, accent, .38);
+  const braid = !beard && role !== "mystic";
   const m = makeModel(11, 11, 16, (x, y, z) => {
     const dx = x - 5, dy = y - 5;
     const adx = Math.abs(dx), ady = Math.abs(dy);
@@ -425,6 +430,18 @@ export function npcModel(role: NpcRole, accent: string): Model {
       return z === 12 ? "#fff6c2" : "#ffe066";
     }
 
+    // Wool shoulder mantle, bronze brooches and tablet-woven tunic edging.
+    if (z === 9 && adx <= 3 && ady <= 2) {
+      if (dy === -2 && adx === 1) return "#f7c969";
+      return adx + ady > 3 ? "#98816b" : "#d4c0a0";
+    }
+    if (z === 4 && adx <= 2 && ady <= 2) return (x + y) % 2 ? wool : "#dcac63";
+    if (z === 6 && dx === 0 && dy === -2) return "#ebb259";
+    if (z === 3 && adx >= 1 && adx <= 2 && ady <= 1) return "#97724f";
+    if (beard && dy === -3 && z >= 8 && z <= 10 && adx <= z - 8)
+      return z === 8 ? "#dca151" : dx === 0 ? hair : lerpHex(hair, "#321a11", .26);
+    if (braid && dy === 3 && dx === 0 && z >= 7 && z <= 13)
+      return z === 8 ? "#e7b04b" : z % 2 ? hair : lerpHex(hair, "#fff1c6", .24);
     if (z < 4) {
       return (adx === 1 || adx === 2) && ady <= 1 ? (z < 2 ? "#241810" : "#3a322c") : null;
     }
@@ -448,15 +465,14 @@ export function npcModel(role: NpcRole, accent: string): Model {
     if (z < 14) {
       if (adx > 2 || ady > 2 || (adx === 2 && ady === 2)) return null;
       if (z === 11 && dy === -2 && adx === 1) return "#1a1412";
-      if (dy <= -1 && z <= 12) return "#ecc49c";
-      return accent;
+      if (z === 13 && !beard) return dx === 0 && dy === -2 ? "#ffd176" : wool;
+      if (dy <= -1 && z <= 12 && adx < 2) return "#ecc49c";
+      return role === "mystic" ? cloak : hair;
     }
-    // A close iron cap and a tapered hood break up the wide traveler brims.
-    if (role === "smith") return z === 14 && adx + ady <= 3 && adx <= 2 && ady <= 2 ? "#687384" : null;
-    if (role === "mystic") return adx + ady <= 16 - z ? (z === 15 ? "#2ee6c8" : cloak) : null;
-    // Wide traveler hat brim & crown
-    if (z === 14 && adx <= 3 && ady <= 3 && adx + ady <= 4) return accent;
-    if (z === 15 && adx <= 1 && ady <= 1) return lerpHex(accent, "#fff2a0", 0.3);
+    if (role === "smith") return adx + ady <= (z === 14 ? 3 : 1) && adx <= 2 && ady <= 2 ? (dx ? "#525660" : "#aa9370") : null;
+    if (role === "mystic" || role === "peddler") return adx + ady <= 16 - z ? (z === 15 ? accent : cloak) : null;
+    if (z === 14 && adx <= 2 && ady <= 2 && adx + ady <= 3) return hair;
+    if (z === 15 && adx <= 1 && dy >= 0 && dy <= 1 && household !== 5) return hair;
     return null;
   });
 

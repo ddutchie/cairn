@@ -69,7 +69,7 @@ export function drawNpcs(f: NpcsFrame): void {
   if (s.village && !s.village.burned && Math.hypot(cx - s.village.x, cy - s.village.y) < Math.sqrt(propR2) + 165) {
     for (const r of residentsAt(s.village, s.cycleTick)) {
       if ((r.x - cx) ** 2 + (r.y - cy) ** 2 > propR2) continue;
-      const kit = f.rigs.getNpcRig(r.role, r.accent);
+      const kit = f.rigs.getNpcRig(r.role, r.accent, r.index);
       const z = f.heightAt(r.x, r.y);
       const pose = r.walk ? humanoidPose(kit.parts.length, kit.slot, r.stride, s.calm ? 0 : .86, -1, 0)
         : campPose(kit, r.role, s.animT, r.key.id, !r.working, -1, false, s.calm);
