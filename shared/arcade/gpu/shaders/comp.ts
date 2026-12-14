@@ -7,6 +7,7 @@ import { DEPTH_BOUNDS_GLSL } from "./depth-pyramid";
 import { GI_CODEC_GLSL } from "./aogi";
 import { MOTION_DECODE_GLSL } from "./motion";
 import { BLUE_NOISE_GLSL } from "./noise";
+import { MAX_PT_SHADOWS } from "./pt-shadow";
 import { RAD_VOL_SAMPLE_GLSL } from "./radiance-vol";
 import { SKY_DOME_GLSL } from "./sky";
 
@@ -102,6 +103,9 @@ uniform vec3 uSkySunDir;
 uniform vec3 uSkySunCol;
 uniform float uSkyTime;
 uniform float uSkyClouds;
+uniform int uPtShadowCount;
+uniform vec3 uPtShadowPos[${MAX_PT_SHADOWS}];
+uniform vec2 uPtShadowPrm[${MAX_PT_SHADOWS}];
 out vec4 oCol;
 
 ${POST_FINISH_GLSL}
@@ -139,21 +143,21 @@ float depthToZ(float d) {
   return 1.0 / mix(1.0 / uNear, 1.0 / uFar, d);
 }
 
-// Short screen-space contact shadow raymarch toward the sun to ground small details
-// (feet, rocks, logs, grass) where coarse shadow-map texels peter-pan.
-float traceContactShadow(vec3 p, vec3 n, vec3 sunDir) {
+// Short screen-space contact shadow raymarch toward a light (sun or fire/torch)
+// to ground small details (feet, rocks, logs, grass) where shadow-map texels or
+// the fire's inner exclusion radius peter-pan.
+float traceContactShadow(vec3 p, vec3 n, vec3 dir, float maxDist) {
   float jitter = blueNoise(gl_FragCoord.xy).r;
-  const float MAX_DIST = 11.0;
   const int STEPS = 10;
   float occ = 0.0;
   for (int i = 0; i < STEPS; i++) {
-    float t = (float(i) + jitter + 0.35) * (MAX_DIST / float(STEPS));
-    vec3 proj = projectWorld(p + n * 0.22 + sunDir * t);
+    float t = (float(i) + jitter + 0.35) * (maxDist / float(STEPS));
+    vec3 proj = projectWorld(p + n * 0.22 + dir * t);
     if (proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0 || proj.z <= uNear) break;
     float sceneZ = viewZ(proj.xy);
     float dz = proj.z - sceneZ;
     if (dz > 0.25 && dz < 3.5) {
-      occ = max(occ, 1.0 - t / MAX_DIST);
+      occ = max(occ, 1.0 - t / maxDist);
       break;
     }
   }
@@ -362,13 +366,36 @@ void main() {
     }
     rgb = mix(rgb, ssrCol, ssrWeight * 0.78);
 
-    // Screen-space contact shadows for sun-lit, non-water, non-emissive surfaces on Balanced/High.
-    if (uQuality > 0.5 && uDebugView < 0.5 && uSkyOn > 0.5 && uSkySunDir.z > 0.08 && mat > 0.08 && mat < 0.97 && (uMute & 1) == 0) {
-      vec3 sunD = normalize(uSkySunDir);
-      float ndl = dot(N, sunD);
-      if (ndl > 0.05) {
-        float cs = traceContactShadow(P, N, sunD) * smoothstep(0.05, 0.25, ndl);
-        rgb *= mix(1.0, 0.55, cs);
+    // Screen-space contact shadows for non-water, non-emissive surfaces on Balanced/High.
+    if (uQuality > 0.5 && uDebugView < 0.5 && mat > 0.08 && mat < 0.97 && (uMute & 1) == 0) {
+      bool sunActive = uSkyOn > 0.5 && uSkySunDir.z > 0.08;
+      if (sunActive) {
+        vec3 sunD = normalize(uSkySunDir);
+        float ndl = dot(N, sunD);
+        if (ndl > 0.05) {
+          float cs = traceContactShadow(P, N, sunD, 11.0) * smoothstep(0.05, 0.25, ndl);
+          rgb *= mix(1.0, 0.55, cs);
+        }
+      }
+      if (uPtShadowCount > 0) {
+        float maxPtCs = 0.0;
+        for (int i = 0; i < ${MAX_PT_SHADOWS}; i++) {
+          if (i >= uPtShadowCount) break;
+          vec3 toL = uPtShadowPos[i] - P;
+          float dist = length(toL);
+          float range = uPtShadowPrm[i].x;
+          if (dist > 1.0 && dist < range) {
+            vec3 lDir = toL / dist;
+            float ndl = dot(N, lDir);
+            if (ndl > 0.04) {
+              float reach = min(10.0, dist * 0.75);
+              float fade = (1.0 - smoothstep(0.55 * range, range, dist)) * smoothstep(0.04, 0.22, ndl) * uPtShadowPrm[i].y;
+              maxPtCs = max(maxPtCs, traceContactShadow(P, N, lDir, reach) * fade);
+            }
+          }
+        }
+        float ptDark = sunActive ? 0.28 : 0.55;
+        rgb *= 1.0 - maxPtCs * ptDark;
       }
     }
 

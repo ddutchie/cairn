@@ -86,13 +86,13 @@ export function drawHeroSkillWisps(f: Pick<HeroFrame, "sim" | "fb">, cam: HeroFr
     const wx = x + Math.cos(angle) * radius;
     const wy = y + Math.sin(angle) * radius;
     const rig = fb.lights;
-    fb.setLights(null);
+    if (!fb.gpuOnly) fb.setLights(null);
     fb.glowPaint = 150;
     fb.drawBox(cam, wx - 1.5, wy - 1.5, z - 1.5, wx + 1.5, wy + 1.5, z + 1.5, outer[0], outer[1], outer[2]);
     fb.glowPaint = 235;
     fb.drawBox(cam, wx - 0.8, wy - 0.8, z - 0.8, wx + 0.8, wy + 0.8, z + 0.8, core[0], core[1], core[2]);
     fb.glowPaint = 0;
-    fb.setLights(rig);
+    if (!fb.gpuOnly) fb.setLights(rig);
   };
 
   if (s.heroClass === "keeper" && !s.calm) {

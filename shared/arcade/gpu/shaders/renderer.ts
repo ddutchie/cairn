@@ -2808,6 +2808,13 @@ export function makePortRenderer(
         gl.uniform1f(u(compProg, "uSkyTime"), timeSec);
         gl.uniform1f(u(compProg, "uSkyClouds"), frameSky.clouds);
       }
+      const ptCount = hasPtShadow ? ptSlots.length : 0;
+      gl.uniform1i(u(compProg, "uPtShadowCount"), ptCount);
+      for (let i = 0; i < ptCount; i++) {
+        const slot = ptSlots[i];
+        gl.uniform3f(u(compProg, U_PT_SHADOW_POS[i]), ...slot.pos);
+        gl.uniform2f(u(compProg, U_PT_SHADOW_PRM[i]), slot.range, slot.strength);
+      }
       gl.activeTexture(gl.TEXTURE0 + 6);
       gl.bindTexture(gl.TEXTURE_2D, bloomWide > 0.005 && wideBTex ? wideBTex : blurBTex);
       gl.uniform1i(u(compProg, "uBloomWide"), 6);

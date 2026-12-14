@@ -198,12 +198,12 @@ float samplePtShadow(int slot, vec3 wp, vec3 n) {
   vec3 toLight = uPtShadowPos[slot] - wp;
   float rawDist = length(toLight);
   float range = uPtShadowPrm[slot].x;
-  if (rawDist < 14.5 || rawDist >= range) return 1.0;
+  if (rawDist < 21.0 || rawDist >= range) return 1.0;
   float ndl = clamp(dot(n, toLight / rawDist), 0.0, 1.0);
   float normalOff = mix(1.0, 0.12, ndl);
   vec3 v = (wp + n * normalOff) - uPtShadowPos[slot];
   float dist = length(v);
-  if (dist < 14.5 || dist >= range) return 1.0;
+  if (dist < 21.0 || dist >= range) return 1.0;
   vec2 baseUv;
   if (!ptShadowUv(slot, v, baseUv)) return 1.0;
   float cur = dist / range;
@@ -215,8 +215,9 @@ float samplePtShadow(int slot, vec3 wp, vec3 n) {
   for (int i = 0; i < 8; i++) {
     vis += (cur - bias <= unpackDepth(texture(uPtShadowMap, baseUv + (rot * PCF_DISK[i]) * (2.0 * PT_SHADOW_TEXEL)).rg)) ? 1.0 : 0.0;
   }
+  float innerFade = smoothstep(21.0, 26.0, dist);
   float rangeFade = 1.0 - smoothstep(0.84, 1.0, cur);
-  return mix(1.0, vis * 0.125, rangeFade);
+  return mix(1.0, vis * 0.125, innerFade * rangeFade);
 }
 
 float sampleShadow(vec3 wp, vec3 n) {

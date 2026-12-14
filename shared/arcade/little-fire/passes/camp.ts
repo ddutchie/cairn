@@ -291,13 +291,13 @@ export function drawFirePit(f: CampFrame): void {
         const wy = s.fire.y + Math.sin(a) * 26;
         const wz = 12 + Math.sin(s.t * 0.15 + w) * 3;
         const rig = fb.lights;
-        fb.setLights(null);
+        if (!fb.gpuOnly) fb.setLights(null);
         fb.glowPaint = 140;
         fb.drawBox(cam, wx - 2.5, wy - 2.5, wz - 2.5, wx + 2.5, wy + 2.5, wz + 2.5, 46, 230, 200);
         fb.glowPaint = 230;
         fb.drawBox(cam, wx - 1.2, wy - 1.2, wz - 1.2, wx + 1.2, wy + 1.2, wz + 1.2, 200, 255, 245);
         fb.glowPaint = 0;
-        fb.setLights(rig);
+        if (!fb.gpuOnly) fb.setLights(rig);
       }
     }
   }
