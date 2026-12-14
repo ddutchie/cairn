@@ -3,7 +3,7 @@ import { scaleTones } from "../pixel/mastering";
 import { soundTakes } from "../pixel/sound";
 import { sampleSlice, type Sample, type Tone } from "../pixel/synth";
 import { decodeClip } from "./decode-clip";
-import { banks, clips } from "./kenney.generated";
+import { banks, clips } from "./effects.generated";
 
 const decoded = new Map<string, Sample>();
 const rendered = new Map<string, Tone[][]>();

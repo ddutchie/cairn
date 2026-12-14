@@ -605,7 +605,7 @@ function buildUI(): void {
   const input = (id: string) => document.getElementById(id) as HTMLInputElement;
   for (const style of AUDIO_STYLES) select("audio-style").add(new Option(AUDIO_STYLE_LABELS[style], style));
   select("audio-style").value = DEFAULT_ARCADE_FX.audioStyle;
-  for (const [id, label] of [["hero", "Hero action"], ["enemy", "Enemy approach"]]) {
+  for (const [id, label] of [["hero", "Hero action"], ["enemy", "Enemy approach"], ["field", "Field recordings"]]) {
     select("sequence").add(new Option(label, id));
   }
   for (const p of PRESETS) if (p.id in walks) select("sequence").add(new Option(p.label, p.id));

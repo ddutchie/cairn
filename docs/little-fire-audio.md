@@ -12,9 +12,11 @@ Open settings with G and cycle **Audio style**. The choice is saved per device a
 
 The first 20 mapped cues cover grass, snow, wood, stone and dirt steps, six armour sets, doors, logs, wood and stone impacts, chopping, falling trees and three enemy hit textures. Another 26 cover all 11 enemy movements, eight death cues, six village work sounds and bridge creaks. Multi-hit sequences render into one voice. Attack warnings stay procedural. In Audio Studio, use **World auditions → Audio style** with Enemy approach or the village scene to compare the same sequence.
 
-The recordings come from Kenney’s [Impact Sounds](https://kenney.nl/assets/impact-sounds) and [RPG Audio](https://kenney.nl/assets/rpg-audio), both CC0. Concrete stands in for stone and generic footsteps for dirt.
+The foley recordings come from Kenney’s [Impact Sounds](https://kenney.nl/assets/impact-sounds) and [RPG Audio](https://kenney.nl/assets/rpg-audio), both CC0. Concrete stands in for stone and generic footsteps for dirt.
 
-To rebuild the embedded bank, unpack both archives into separate folders named `impact-sounds` and `rpg-audio` under a common directory. Follow the command in `scripts/bake-kenney.ts` with FFmpeg installed, then run `node mobile/scripts/gen-native-arcade.js`. Regenerate after changing the mapped procedural cues because the bake measures each original take to match levels. The 24 kHz mono μ-law samples decode on first use. A style-specific key keeps cached renders separate.
+Five environmental cues use short excerpts of [Park ambiences by Thimras](https://opengameart.org/content/park-ambiences) and [Fireplace Sound loop by PagDev](https://opengameart.org/content/fireplace-sound-loop), both CC0. The park recordings were made in Adelaide, Australia. The bird clips are brief calls without a species designation. The existing game scheduler positions chirps, trills, gusts, ripples and ember pops. Each has three distinct takes. Use **World auditions → Field recordings** to compare them without changing the weather in game.
+
+To rebuild the embedded bank, unpack both archives into separate folders named `impact-sounds` and `rpg-audio` under a common directory. Place `park_ambience_birds.wav`, `park_ambience_river.wav`, `park_ambience_wind.wav` and `fire.wav` in a sibling `field` directory. Follow the command in `scripts/bake-fire-effects.ts` with FFmpeg installed, then run `node mobile/scripts/gen-native-arcade.js`. Regenerate after changing the mapped procedural cues because the bake measures each original take to match levels. The 24 kHz mono μ-law samples decode on first use. A style-specific key keeps cached renders separate.
 
 ### Shared layers
 

@@ -5,7 +5,7 @@ import { measureTones } from "../pixel/mastering";
 import { soundTakes, TAKES } from "../pixel/sound";
 import { effectKey, effectTakes } from "./audio-style";
 import { FOES } from "./foes";
-import { banks } from "./kenney.generated";
+import { banks } from "./effects.generated";
 import { LittleFireSim } from "./sim";
 import { graphicsSettingsRows } from "./systems/settings";
 
@@ -48,6 +48,15 @@ it("covers enemy movement, deaths and village work without changing warnings", (
   }
   expect(FOES.skeleton.tuning.deathCue).not.toBe(FOES.imp.tuning.deathCue);
   expect([...banks.keys()].filter(name => name.endsWith("-tell"))).toEqual([]);
+});
+
+it("varies field recordings while leaving Original and unrelated wildlife alone", () => {
+  for (const name of ["amb-bird-chirp", "amb-bird-trill", "amb-wind-gust", "amb-river-ripple", "amb-ember-pop"]) {
+    const takes = effectTakes(effectKey(name, "recorded"));
+    expect(new Set(takes.map(take => take[0].sample)).size, name).toBe(TAKES);
+    expect(effectTakes(effectKey(name, "original"))).toBe(soundTakes(name));
+  }
+  expect(effectKey("amb-owl", "hybrid")).toBe("amb-owl");
 });
 
 it("keeps every recorded and hybrid take near its original loudness and below the peak ceiling", () => {

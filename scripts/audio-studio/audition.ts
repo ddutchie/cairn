@@ -49,7 +49,14 @@ export function audition(options: Audition) {
       if (i % 6 === 2) add(t + .04, "amb-kit-" + hero, 0, .42);
     }
   };
-  if (mode === "hero") {
+  if (mode === "field") {
+    add(.12, "amb-bird-chirp", -.45);
+    add(.72, "amb-bird-trill", .32);
+    add(1.58, "amb-wind-gust", -.22);
+    add(3.16, "amb-river-ripple", .42);
+    add(4.42, "amb-ember-pop", -.15);
+    add(5.22, "amb-ember-pop", -.15);
+  } else if (mode === "hero") {
     steps(.1, 8);
     add(3.35, "amb-effort-" + hero);
     add(3.43, hero === "range" ? "fire-bow" : hero === "melee" ? "fire-blade" : "fire-magic");
