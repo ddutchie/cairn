@@ -47,11 +47,12 @@ const ALL_GRAPHICS_SETTINGS_ROWS: readonly SettingsRowDef[] = [
   {
     id: "crisp",
     label: "RESOLUTION",
-    value: (fx) => activeResolutionMode(fx).hudLabel,
+    value: (fx) => activeResolutionMode(fx)?.hudLabel ?? "CUSTOM",
     step: (fx, dir) => {
       const modes = resolutionModes();
       const active = activeResolutionMode(fx);
-      const idx = Math.max(0, modes.findIndex((m) => m.id === active.id));
+      const idx = active ? modes.findIndex((m) => m.id === active.id) : -1;
+      if (idx < 0) return (modes.find((m) => m.id === "native") ?? modes[0]).patch;
       return modes[(idx + dir + modes.length) % modes.length].patch;
     },
   },

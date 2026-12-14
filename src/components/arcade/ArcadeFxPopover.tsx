@@ -160,13 +160,15 @@ export function ArcadeFxPopover({
               ariaLabel="Resolution"
               size="sm"
               options={resOptions}
-              value={activeRes.id}
+              value={activeRes?.id ?? ("custom" as ResolutionModeId)}
               onChange={(id) => {
                 const chosen = resModes.find((m) => m.id === id);
                 if (chosen) update(chosen.patch);
               }}
             />
-            <span className="text-2xs text-[var(--text-tertiary)]">{activeRes.hint}</span>
+            <span className="text-2xs text-[var(--text-tertiary)]">
+              {activeRes?.hint ?? "Custom legacy resolution — select a preset"}
+            </span>
           </div>
           <label className="flex items-center justify-between gap-3">
             <span className="flex flex-col">

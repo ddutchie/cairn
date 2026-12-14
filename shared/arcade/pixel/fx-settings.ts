@@ -51,7 +51,7 @@ export interface ResolutionMode {
   hint: string;
   /** Patch applied to `ArcadeFx` when selecting this mode. */
   patch: Partial<ArcadeFx>;
-  match: (fx: Pick<ArcadeFx, "crisp" | "upscale" | "taa">) => boolean;
+  match: (fx: Pick<ArcadeFx, "crisp" | "res3d" | "upscale" | "taa">) => boolean;
 }
 
 const scaleListeners = new Set<() => void>();
@@ -114,7 +114,7 @@ export function resolutionModes(screenScale?: number): ResolutionMode[] {
       hudLabel: "TAAU 67%",
       hint: "Renders 3D at 67% of output size (1.5× TAAU) and rebuilds detail over frames",
       patch: { crisp: 4, res3d: "full", upscale: true, taa: true },
-      match: (fx) => fx.crisp >= 2 && fx.upscale && fx.taa,
+      match: (fx) => fx.crisp >= 2 && fx.res3d === "full" && fx.upscale && fx.taa,
     },
     {
       id: "native",
@@ -123,7 +123,7 @@ export function resolutionModes(screenScale?: number): ResolutionMode[] {
       hudLabel: "NATIVE",
       hint: "Matches the display's pixel scale without supersampling",
       patch: { crisp: nat, res3d: "full", upscale: false },
-      match: (fx) => fx.crisp === nat && !(fx.upscale && fx.taa),
+      match: (fx) => fx.crisp === nat && fx.res3d === "full" && !(fx.upscale && fx.taa),
     },
   ];
   for (const k of [3, 4] as const) {
@@ -137,19 +137,18 @@ export function resolutionModes(screenScale?: number): ResolutionMode[] {
       hudLabel: `SUPER ${ratio}X`,
       hint: `Supersampled ${ratio}× above native scale (sharper, heavier GPU load)`,
       patch: { crisp: k, res3d: "full", upscale: false },
-      match: (fx) => fx.crisp === k && !(fx.upscale && fx.taa),
+      match: (fx) => fx.crisp === k && fx.res3d === "full" && !(fx.upscale && fx.taa),
     });
   }
   return modes;
 }
 
-/** Resolve the active preset for `fx`, falling back to `Native` when a saved crisp sits below native. */
+/** Resolve the active preset for `fx`, or `null` when a saved configuration matches no preset. */
 export function activeResolutionMode(
-  fx: Pick<ArcadeFx, "crisp" | "upscale" | "taa">,
+  fx: Pick<ArcadeFx, "crisp" | "res3d" | "upscale" | "taa">,
   screenScale?: number,
-): ResolutionMode {
-  const modes = resolutionModes(screenScale);
-  return modes.find((m) => m.match(fx)) ?? modes.find((m) => m.id === "native") ?? modes[0];
+): ResolutionMode | null {
+  return resolutionModes(screenScale).find((m) => m.match(fx)) ?? null;
 }
 
 /** Toggle Temporal AA; if TAAU is actually active (`crisp >= 2`), turning TAA off drops cleanly back to Native. */

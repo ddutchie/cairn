@@ -98,7 +98,7 @@ export function PixelGameRoute({ children, pausable = true, gameId }: { children
             </Stack.Toolbar.Menu>
             <Stack.Toolbar.Menu inline title="Resolution">
               {resModes.map((m) => (
-                <Stack.Toolbar.MenuAction key={m.id} isOn={activeRes.id === m.id} onPress={() => updateFx(m.patch)}>
+                <Stack.Toolbar.MenuAction key={m.id} isOn={activeRes?.id === m.id} onPress={() => updateFx(m.patch)}>
                   {`Resolution: ${m.label}`}
                 </Stack.Toolbar.MenuAction>
               ))}

@@ -13,7 +13,7 @@ import { createCanvasBackend, gpuPassMs, gpuRenderStats, setGpuAudit } from "@ap
 import { context, playEvents, playImpactEcho, playSound, setSoundPaused } from "@app/components/arcade/sound";
 import { LittleFireRenderer } from "@cairn/shared/arcade/little-fire/render";
 import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
-import { arcadeFx, DESKTOP_ARCADE_FX, parseArcadeFx, setArcadeFx, setArcadeScreenScale, subscribeArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, DESKTOP_ARCADE_FX, nativeCrisp, parseArcadeFx, setArcadeFx, setArcadeScreenScale, subscribeArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import { createFrameProbe } from "@cairn/shared/arcade/pixel/hitch";
 import { NO_HUD, type PixelHud } from "@cairn/shared/arcade/pixel/hud";
 import { INK } from "@cairn/shared/arcade/pixel/painter";
@@ -593,11 +593,11 @@ function boot(): void {
           setGpuAudit(true, 0);
           for (let i = 0; i < 60; i++) sim.step();
           const fb = fbSizeFor(gw, gh, 48_000);
-          const outK = fit.exact ? fit.k : 2;
+          const natK = nativeCrisp(fit.exact ? fit.k : 2);
           const modes: Array<{ name: string; patch: Partial<ArcadeFx> }> = [
             { name: `PIXEL (${fb.w}x${fb.h})`, patch: { quality: "high", crisp: 0, res3d: "game", taa: true, upscale: false } },
-            { name: `TAAU 67% (${Math.round((gw * outK) / 1.5)}x${Math.round((gh * outK) / 1.5)}->${gw * outK}x${gh * outK})`, patch: { quality: "high", crisp: 4, res3d: "full", taa: true, upscale: true } },
-            { name: `NATIVE (${gw * outK}x${gh * outK})`, patch: { quality: "high", crisp: 2, res3d: "full", taa: true, upscale: false } },
+            { name: `TAAU 67% (${Math.round((gw * natK) / 1.5)}x${Math.round((gh * natK) / 1.5)}->${gw * natK}x${gh * natK})`, patch: { quality: "high", crisp: 4, res3d: "full", taa: true, upscale: true } },
+            { name: `NATIVE (${gw * natK}x${gh * natK})`, patch: { quality: "high", crisp: natK, res3d: "full", taa: true, upscale: false } },
             { name: `SUPER 1.5X (${gw * 3}x${gh * 3})`, patch: { quality: "high", crisp: 3, res3d: "full", taa: true, upscale: false } },
             { name: `SUPER 2X (${gw * 4}x${gh * 4})`, patch: { quality: "high", crisp: 4, res3d: "full", taa: true, upscale: false } },
           ];

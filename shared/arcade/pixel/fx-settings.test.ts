@@ -95,13 +95,17 @@ describe("resolutionModes", () => {
     expect(resolutionModes(4).map((m) => m.id)).toEqual(["pixel", "taau", "native"]);
   });
 
-  it("matches the active mode and falls back to Native for sub-native crisp", () => {
-    expect(activeResolutionMode({ crisp: 0, upscale: false, taa: true }, 2).id).toBe("pixel");
-    expect(activeResolutionMode({ crisp: 4, upscale: true, taa: true }, 2).id).toBe("taau");
-    expect(activeResolutionMode({ crisp: 2, upscale: false, taa: true }, 2).id).toBe("native");
-    expect(activeResolutionMode({ crisp: 3, upscale: false, taa: true }, 2).id).toBe("super1.5");
-    expect(activeResolutionMode({ crisp: 4, upscale: false, taa: true }, 2).id).toBe("super2");
-    expect(activeResolutionMode({ crisp: 2, upscale: false, taa: true }, 4).id).toBe("native");
+  it("matches the active mode only when res3d is full and returns null for unmatched configs", () => {
+    expect(activeResolutionMode({ crisp: 0, res3d: "game", upscale: false, taa: true }, 2)?.id).toBe("pixel");
+    expect(activeResolutionMode({ crisp: 4, res3d: "full", upscale: true, taa: true }, 2)?.id).toBe("taau");
+    expect(activeResolutionMode({ crisp: 2, res3d: "full", upscale: false, taa: true }, 2)?.id).toBe("native");
+    expect(activeResolutionMode({ crisp: 3, res3d: "full", upscale: false, taa: true }, 2)?.id).toBe("super1.5");
+    expect(activeResolutionMode({ crisp: 4, res3d: "full", upscale: false, taa: true }, 2)?.id).toBe("super2");
+    // Unmatched legacy/sub-native settings do not masquerade as Native.
+    expect(activeResolutionMode({ crisp: 2, res3d: "double", upscale: false, taa: true }, 2)).toBeNull();
+    expect(activeResolutionMode({ crisp: 4, res3d: "double", upscale: true, taa: true }, 2)).toBeNull();
+    expect(activeResolutionMode({ crisp: 2, res3d: "full", upscale: false, taa: true }, 3)).toBeNull();
+    expect(activeResolutionMode({ crisp: 3, res3d: "full", upscale: false, taa: true }, 3)?.id).toBe("native");
   });
 
   it("drops TAAU cleanly back to Native when Temporal AA is turned off, without touching Pixel", () => {
