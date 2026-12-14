@@ -13,7 +13,7 @@ import { createCanvasBackend, gpuPassMs, gpuRenderStats, setGpuAudit } from "@ap
 import { context, playEvents, playImpactEcho, playSound, setSoundPaused } from "@app/components/arcade/sound";
 import { LittleFireRenderer } from "@cairn/shared/arcade/little-fire/render";
 import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
-import { arcadeFx, DESKTOP_ARCADE_FX, nativeCrisp, parseArcadeFx, setArcadeFx, setArcadeScreenScale, subscribeArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, DESKTOP_ARCADE_FX, nativeCrisp, parseArcadeFx, resolutionModes, setArcadeFx, setArcadeScreenScale, subscribeArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import { createFrameProbe } from "@cairn/shared/arcade/pixel/hitch";
 import { NO_HUD, type PixelHud } from "@cairn/shared/arcade/pixel/hud";
 import { INK } from "@cairn/shared/arcade/pixel/painter";
@@ -241,7 +241,7 @@ function boot(): void {
   };
 
   const persistNow = () => {
-    if (saveCleared) return;
+    if (benchMode || saveCleared) return;
     sim.persist?.((save) => writeJson(SAVE_KEY, save));
   };
 
@@ -277,7 +277,7 @@ function boot(): void {
   btnRestart.addEventListener("click", () => {
     unlockAudio();
     saveCleared = true;
-    writeJson(SAVE_KEY, null);
+    if (!benchMode) writeJson(SAVE_KEY, null);
     ambience.stop();
     music.stop();
     sim = createSim(null);
@@ -593,14 +593,16 @@ function boot(): void {
           setGpuAudit(true, 0);
           for (let i = 0; i < 60; i++) sim.step();
           const fb = fbSizeFor(gw, gh, 48_000);
-          const natK = nativeCrisp(fit.exact ? fit.k : 2);
-          const modes: Array<{ name: string; patch: Partial<ArcadeFx> }> = [
-            { name: `PIXEL (${fb.w}x${fb.h})`, patch: { quality: "high", crisp: 0, res3d: "game", taa: true, upscale: false } },
-            { name: `TAAU 67% (${Math.round((gw * natK) / 1.5)}x${Math.round((gh * natK) / 1.5)}->${gw * natK}x${gh * natK})`, patch: { quality: "high", crisp: 4, res3d: "full", taa: true, upscale: true } },
-            { name: `NATIVE (${gw * natK}x${gh * natK})`, patch: { quality: "high", crisp: natK, res3d: "full", taa: true, upscale: false } },
-            { name: `SUPER 1.5X (${gw * 3}x${gh * 3})`, patch: { quality: "high", crisp: 3, res3d: "full", taa: true, upscale: false } },
-            { name: `SUPER 2X (${gw * 4}x${gh * 4})`, patch: { quality: "high", crisp: 4, res3d: "full", taa: true, upscale: false } },
-          ];
+          const scaleArg = fit.exact ? fit.k : 2;
+          const outK = fit.exact ? fit.k : nativeCrisp(2);
+          const scaleFor = (m: ReturnType<typeof resolutionModes>[number]) =>
+            m.id === "pixel" ? `${fb.w}x${fb.h}`
+            : m.id === "taau" ? `${Math.round((gw * outK) / 1.5)}x${Math.round((gh * outK) / 1.5)}->${gw * outK}x${gh * outK}`
+            : `${gw * (m.patch.crisp ?? outK)}x${gh * (m.patch.crisp ?? outK)}`;
+          const modes: Array<{ name: string; patch: Partial<ArcadeFx> }> = resolutionModes(scaleArg).map((m) => ({
+            name: `${m.hudLabel} (${scaleFor(m)})`,
+            patch: { quality: "high", taa: true, ...m.patch },
+          }));
           const pct = (arr: number[], p: number) => {
             const sorted = [...arr].sort((a, b) => a - b);
             return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] ?? 0;

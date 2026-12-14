@@ -107,7 +107,7 @@ If no Xbox/PlayStation/MFi controller is connected on Apple TV, the Siri Remote 
 Press **Options** (controller) or **`G`** (keyboard) on the Title screen or during a run to open **Settings**. Apple TV selects quality and resolution automatically.
 
 - **Quality:** `LOW` (direct + shadows + bloom) / `BALANCED` (+ GTAO/RTGI + SSR) / `HIGH` (+ 2-ray RTGI + RT shadows + dense grass)
-- **Resolution:** `PIXEL` / `TAAU 67%` / `NATIVE` / `SUPER 1.5X` / `SUPER 2X` *(steps above native adapt to the display's scale)*
+- **Resolution:** `PIXEL` / `TAAU 67%` / `NATIVE` / `SUPER 1.5X` / `SUPER 2X` *(steps above native adapt to the display's scale on Desktop, Mobile, and Web/Steam Deck; the macOS prototype falls back to `NATIVE` = 2×)*
 - **Temporal AA (TAA):** `ON` / `OFF` *(turning TAA off while on `TAAU 67%` drops cleanly back to `NATIVE`)*
 - **Bloom / Vignette / Film Grain / Weather FX / Perf HUD**
 - **Vibration** is on by default and independent of sound. Supported Apple TV and native Mac gamepads use Core Haptics. The Siri Remote keeps visual and audio cues. In the mobile game, use **Visual effects → Vibration** for device haptics.

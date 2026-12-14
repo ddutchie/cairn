@@ -13,7 +13,8 @@ import { useEffect, useRef, useState } from "react";
 import type { ArcadeBootPayload, GameToHostMsg, Gpu3DGameId, HostToGameMsg } from "@cairn/shared/arcade/bridge";
 import type { AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
 import type { MusicLevels } from "@cairn/shared/arcade/little-fire/systems/music";
-import { arcadeFx, setArcadeFx, subscribeArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, setArcadeFx, setArcadeScreenScale, subscribeArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { fitScreen } from "@cairn/shared/arcade/pixel/screen-fit";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import { clearedTasks, type ClearedTask } from "@cairn/shared/arcade/pixel/results";
 import { GAME_REGISTRY } from "@cairn/shared/arcade/registry";
@@ -96,6 +97,10 @@ export function NativeArcadeScreen({
     const box = boxRef.current;
     if (h == null || !box) return;
     const r = box.getBoundingClientRect();
+    if (r.width >= 2 && r.height >= 2) {
+      const fit = fitScreen(r.width, r.height, window.devicePixelRatio || 1);
+      setArcadeScreenScale(fit.exact ? fit.k : 0);
+    }
     const visible =
       !occludedRef.current && !overlayOver(box, r) && resultsRef.current == null && r.width >= 2 && r.height >= 2;
     void arcadeClient.setFrame({
