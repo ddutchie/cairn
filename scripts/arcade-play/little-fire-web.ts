@@ -595,11 +595,11 @@ function boot(): void {
           const fb = fbSizeFor(gw, gh, 48_000);
           const outK = fit.exact ? fit.k : 2;
           const modes: Array<{ name: string; patch: Partial<ArcadeFx> }> = [
-            { name: `PIXEL (3D ${fb.w}x${fb.h})`, patch: { quality: "high", crisp: 0, res3d: "game", taa: true, upscale: false } },
-            { name: `TAAU 67% (3D ${Math.round((fb.w * outK) / 1.5)}x${Math.round((fb.h * outK) / 1.5)}->${fb.w * outK}x${fb.h * outK})`, patch: { quality: "high", crisp: 4, res3d: "full", taa: true, upscale: true } },
-            { name: `NATIVE (3D ${fb.w * 2}x${fb.h * 2})`, patch: { quality: "high", crisp: 2, res3d: "full", taa: true, upscale: false } },
-            { name: `SUPER 1.5X (3D ${fb.w * 3}x${fb.h * 3})`, patch: { quality: "high", crisp: 3, res3d: "full", taa: true, upscale: false } },
-            { name: `SUPER 2X (3D ${fb.w * 4}x${fb.h * 4})`, patch: { quality: "high", crisp: 4, res3d: "full", taa: true, upscale: false } },
+            { name: `PIXEL (${fb.w}x${fb.h})`, patch: { quality: "high", crisp: 0, res3d: "game", taa: true, upscale: false } },
+            { name: `TAAU 67% (${Math.round((gw * outK) / 1.5)}x${Math.round((gh * outK) / 1.5)}->${gw * outK}x${gh * outK})`, patch: { quality: "high", crisp: 4, res3d: "full", taa: true, upscale: true } },
+            { name: `NATIVE (${gw * outK}x${gh * outK})`, patch: { quality: "high", crisp: 2, res3d: "full", taa: true, upscale: false } },
+            { name: `SUPER 1.5X (${gw * 3}x${gh * 3})`, patch: { quality: "high", crisp: 3, res3d: "full", taa: true, upscale: false } },
+            { name: `SUPER 2X (${gw * 4}x${gh * 4})`, patch: { quality: "high", crisp: 4, res3d: "full", taa: true, upscale: false } },
           ];
           const pct = (arr: number[], p: number) => {
             const sorted = [...arr].sort((a, b) => a - b);
