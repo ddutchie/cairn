@@ -9,7 +9,8 @@ const [, , directory = "tmp/little-fire-sheets", ...selection] = process.argv;
 const campaign = selection.includes("--campaign");
 const attract = selection.includes("--attract");
 const hud = attract || selection.includes("--hud");
-const lighting = hud || campaign || selection.includes("--lighting");
+const heroSheets = selection.includes("--heroes");
+const lighting = heroSheets || hud || campaign || selection.includes("--lighting");
 const root = fileURLToPath(new URL("../shared/arcade/", import.meta.url));
 const bundle = buildSync({
   stdin: { resolveDir: root, contents: `
@@ -27,6 +28,8 @@ const bundle = buildSync({
     export { Framebuffer3D, makeCam3D } from "./pixel/raster3d";
     export { getFlora } from "./little-fire/flora";
     export { CharacterRigs } from "./little-fire/character-rigs";
+    export { heroPreview } from "./model-viewer/little-fire-hero";
+    export { ARMOR_IDS } from "./little-fire/equipment";
     export { foePreview } from "./model-viewer/little-fire-foes";
     export { FOES } from "./little-fire/foes";
     export { npcAccents } from "./model-viewer/little-fire-catalogue";
@@ -81,21 +84,25 @@ function sheet(name, entries, props = false, previews = null) {
     if (props || previews) {
       for (const side of rows.keys()) {
         const fb = new game.Framebuffer3D(cell, row);
-        const sign = side && !previews ? -1 : 1;
-        // Follow the nominal impulse, widening as the pieces separate.
-        const offset = previews ? -model * 1.4 / Math.sqrt(game.FOES[rows[side]].tuning.mass) : 0;
-        const cam = previews ? game.makeCam3D(
-          { x: distance * 0.36, y: offset - distance, z: zCenter + distance * 0.55 },
-          { x: 0, y: offset, z: zCenter }, cell, row, 48, 0.5,
-        ) : game.makeCam3D(
-          { x: sign * distance * 0.8, y: -sign * distance, z: zCenter + distance * 0.8 },
-          { x: 0, y: 0, z: zCenter }, cell, row, 40, 0.5,
-        );
-        if (previews) {
-          const { preview, start } = previews[side];
-          fb.drawBox(cam, -250, -250, -4, 250, 250, -0.1, 43, 49, 64);
-          preview.draw(fb, cam, start + model);
-        } else for (const mesh of [model].flat()) fb.drawMesh(cam, mesh, 0, 0, 0);
+        if (previews?.[side].draw) {
+          previews[side].draw(fb, model);
+        } else {
+          const sign = side && !previews ? -1 : 1;
+          // Follow the nominal impulse, widening as the pieces separate.
+          const offset = previews ? -model * 1.4 / Math.sqrt(game.FOES[rows[side]].tuning.mass) : 0;
+          const cam = previews ? game.makeCam3D(
+            { x: distance * 0.36, y: offset - distance, z: zCenter + distance * 0.55 },
+            { x: 0, y: offset, z: zCenter }, cell, row, 48, 0.5,
+          ) : game.makeCam3D(
+            { x: sign * distance * 0.8, y: -sign * distance, z: zCenter + distance * 0.8 },
+            { x: 0, y: 0, z: zCenter }, cell, row, 40, 0.5,
+          );
+          if (previews) {
+            const { preview, start } = previews[side];
+            fb.drawBox(cam, -250, -250, -4, 250, 250, -0.1, 43, 49, 64);
+            preview.draw(fb, cam, start + model);
+          } else for (const mesh of [model].flat()) fb.drawMesh(cam, mesh, 0, 0, 0);
+        }
         for (let y = 0; y < row; y++) for (let x = 0; x < cell; x++) {
           const index = y * cell + x;
           if (fb.zbuf[index]) square(center - cell / 2 + x, 42 + side * row + y, 1, fb.rgba.subarray(index * 4, index * 4 + 3));
@@ -185,11 +192,40 @@ if (hud) {
   process.exit(0);
 }
 
+// Keep the same row and column order in the rig and gameplay sheets.
+const heroes = Object.entries(game.HERO_SPECS);
+const outfits = [...game.ARMOR_IDS.filter(id => id !== "hearthplate"), "hearthplate"];
+if (heroSheets) {
+  mkdirSync(directory, { recursive: true });
+  const rigs = new game.CharacterRigs();
+  for (const id of outfits) {
+    sheet(id, heroes.map(([cls, spec]) => [spec.name, game.heroModel(cls, id, "standard", false)]));
+  }
+  for (const [name, weapon, sign, distance] of [
+    ["progression", "standard", 1, 29], ["backs", "standard", -1, 29],
+    ["forged", "forge", 1, 29],
+  ]) {
+    const rows = heroes.map(([cls, spec]) => ({
+      kind: spec.name,
+      draw(fb, armor) {
+        const cam = game.makeCam3D(
+          { x: sign * distance * 0.65, y: -sign * distance, z: 12 + distance * 0.85 },
+          { x: 0, y: 0, z: 12 }, fb.w, fb.h, 40, 0.5,
+        );
+        fb.drawBox(cam, -400, -400, -4, 400, 400, -0.1, 43, 49, 64);
+        game.heroPreview(rigs, cls, armor, weapon).draw(fb, cam, 0);
+      },
+    }));
+    sheet(name, outfits.map(id => [id, id]), false, rows);
+  }
+}
+
 // Capture the software 3D pass before the interface is composited.
 if (lighting) {
   mkdirSync(directory, { recursive: true });
   const width = 288, height = 162;
-  const columns = campaign ? 3 : 2, rows = campaign ? game.ACT_DAYS : 2;
+  const columns = heroSheets ? outfits.length : campaign ? 3 : 2;
+  const rows = heroSheets ? heroes.length : campaign ? game.ACT_DAYS : 2;
   const stride = width * columns * 3 + 1;
   const pixels = Buffer.alloc(stride * height * rows);
   function capture(sim, index = -1) {
@@ -218,7 +254,21 @@ if (lighting) {
       if (slot >= 0 && !captured) throw new Error("Missing software frame");
     };
   }
-  if (campaign) {
+  if (heroSheets) {
+    for (const [row, [cls]] of heroes.entries()) {
+      const sim = new game.LittleFireSim({ width, height, standalone: true });
+      sim.standaloneSeed = 1;
+      sim.startGame(cls);
+      sim.cycleTick = Math.round(game.CYCLE_FRAMES * 0.38);
+      sim.phase = "day";
+      const draw = capture(sim);
+      for (const [column, armor] of outfits.entries()) {
+        sim.armor = armor;
+        draw(row * columns + column);
+      }
+    }
+    writeSheet("gameplay", width * columns, height * rows, pixels);
+  } else if (campaign) {
     const sim = new game.LittleFireSim({ width, height, standalone: true });
     sim.standaloneSeed = 1;
     sim.startGame("melee");

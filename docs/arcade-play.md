@@ -71,6 +71,9 @@ Export a voxel `Model` from a registered game's `models.ts` and the viewer disco
 
 A headless contact sheet uses the same scene: `npm run arcade:sheet -- /tmp/models.png [GROUP]`. The optional group filter selects entries across games.
 
+For A Little Fire, run `node scripts/little-fire-sheets.mjs tmp/little-fire-sheets --heroes` with Node 22.2+. Compare all four classes across six outfits in `progression.png`, `backs.png` and `forged.png`. The same grid in `gameplay.png` uses the software renderer at 288×162 per scene. Each outfit also gets a front/back voxel sheet without weapons. Hearthplate appears last for visual comparison. Columns do not indicate unlock order.
+
+
 ## Cave explorer (`?g=caves`)
 
 A top-down map of any A Little Fire cavern, beside the game's own 3D view of the spot you click. Use it to check generation changes across seeds without playing down to them.
