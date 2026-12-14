@@ -18,7 +18,8 @@ export const walks: Record<string, string[]> = {
   "night-patrol": ["amb-owl", "amb-branch-creak", "amb-move-stalker", "foe-ambient-growl", "foe-stalker-tell", "foe-stalker-pounce"],
   "night-raid": ["amb-move-imp", "foe-ambient-skeleton", "amb-move-skeleton", "foe-melee-tell", "foe-melee-strike", "amb-move-brute", "hero-hurt"],
   boss: ["amb-move-titan", "foe-ambient-titan", "amb-move-titan", "foe-titan-tell", "foe-titan-slam"],
-  cave: ["amb-cave-drip", "amb-move-bat", "amb-cave-pebbles", "foe-ambient-bat", "amb-cave-groan"],
+  cave: ["amb-cave-drip", "amb-move-bat", "amb-cave-pebbles", "foe-ambient-bat", "amb-cave-groan", "amb-cave-moan", "amb-crypt-settle"],
+  sluice: ["water-drop-light", "amb-cave-drip", "water-drop-deep", "step-water", "amb-wet-boot", "world-sluice", "amb-cave-pebbles", "amb-cave-moan"],
   winter: ["amb-snow-slip", "amb-breath-cold", "amb-ice", "amb-wind-gust", "amb-breath-warm", "amb-log"],
   cozy: ["amb-ember-pop", "penguin-chirp", "penguin-pat", "penguin-noot", "amb-log"],
   valhalla: ["amb-valhalla", "amb-kit-keeper", "amb-effort-keeper", "amb-thunder"],
@@ -42,10 +43,13 @@ export function audition(options: Audition) {
   const add = (at: number, name: string, pan = 0, gain = .8) => {
     events.push({ at, name, pan, gain });
   };
+  const ground = surface === "auto"
+    ? mode === "winter" ? "snow" : mode === "cave" || mode === "sluice" ? "stone" : "grass"
+    : surface;
   const steps = (start: number, count: number) => {
     for (let i = 0; i < count; i++) {
       const t = start + i * .36;
-      add(t, "step-" + surface);
+      add(t, "step-" + ground);
       if (i % 3 === 0) add(t + .035, "amb-gear-" + armor, 0, .5);
       if (i % 6 === 2) add(t + .04, "amb-kit-" + hero, 0, .42);
     }

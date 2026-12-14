@@ -18,6 +18,20 @@ Five environmental cues use short excerpts of [Park ambiences by Thimras](https:
 
 Roof rain and thunder use separate frequency bands and excerpts of [rain and thunders by kindland](https://opengameart.org/content/rain-and-thunders) (CC0). The roof cue stays local to cottages. The thunder cue retains the distance-dependent delay after lightning. Use **Village · Summer Storm** in World auditions to compare styles with the rain, wind, fire and river beds enabled.
 
+Twelve additional effects cover cave drips, rock movement, the sluice, wading, wet boots, ice and falling snow. The nearest wet cell within four tiles anchors the ambient drip. A drained cell is silent. Snow and blizzards replace river ripples with ice cracks near the bank. The ice cue follows the weather, even on stretches where the water is still passable.
+
+In World auditions, try **Gloomstone Cave**, **Underground Water** and **Long Winter**. Scene default selects stone underground, snow in winter and grass elsewhere. Choose a different surface to override it.
+
+The additional CC0 sources below go in the same `field` directory. The cavern and snow sounds are designed layers. The cavern uses filtered ambience with Kenney impacts, and falling snow uses staggered dry crunches.
+
+| Source | Local file |
+|---|---|
+| [Dark Cavern Ambient by Paul Wortmann](https://opengameart.org/content/dark-cavern-ambient) | `dark_cavern_ambient_002.ogg` |
+| [Water Drops by CeoxBlackj](https://opengameart.org/content/water-drops) | `water drops.mp3` |
+| [Object Dropping into Water by angeloyazar](https://opengameart.org/content/object-dropping-into-water-0) | `water_drops_1.ogg` |
+| [Ice cracking by timbreknight](https://freesound.org/people/timbreknight/sounds/342546/) | [Ogg preview](https://cdn.freesound.org/previews/342/342546_3562222-lq.ogg) saved as `ice.ogg` |
+| [4 dry snow steps by Iwan “qubodup” Gabovitch](https://opengameart.org/content/4-dry-snow-steps) | [MP3 preview](https://opengameart.org/sites/default/files/ssd.mp3) saved as `ssd.mp3` |
+
 To rebuild the embedded bank, unpack both archives into separate folders named `impact-sounds` and `rpg-audio` under a common directory. Place `park_ambience_birds.wav`, `park_ambience_river.wav`, `park_ambience_wind.wav` `fire.wav` and `Dark_Rainy_Night(ambience).ogg` in a sibling `field` directory. Follow the command in `scripts/bake-fire-effects.ts` with FFmpeg installed, then run `node mobile/scripts/gen-native-arcade.js`. Regenerate after changing the mapped procedural cues because the bake measures each original take to match levels. The 24 kHz mono μ-law samples decode on first use. A style-specific key keeps cached renders separate.
 
 ### Shared layers

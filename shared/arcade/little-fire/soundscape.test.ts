@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { CAVE_TILE, caveTileKey } from "./cave";
+import { bucketCaveScenery } from "./cave-scenery";
 import { FOES } from "./foes";
 import { showcaseFoe, stageMove } from "./foes/showcase";
 import { LittleFireSim, type Enemy } from "./sim";
@@ -42,6 +44,43 @@ describe("Little Fire soundscape", () => {
       expect(names({ ...near, weather: "storm" })).not.toContain(cue);
       expect(names({ ...near, space: "cave" })).not.toContain(cue);
     }
+  });
+
+  it("substitutes ice at snowy riverbanks without adding ice away from water", () => {
+    for (const weather of ["snow", "blizzard"] as const) {
+      const river = open({ weather, nearRiver: true });
+      expect(names(river)).toContain("amb-ice");
+      expect(names(river)).not.toContain("amb-river-ripple");
+      expect(names(open({ weather }))).not.toContain("amb-ice");
+      expect(names({ ...river, space: "cave" })).not.toContain("amb-ice");
+    }
+  });
+
+  it("places cavern drips at the nearest wet cell and skips a drained lake", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320 });
+    sim.startGame("range");
+    sim.discoverCave();
+    Object.assign(sim.hero, sim.caveEntrance);
+    expect(sim.enterCave()).toBe(true);
+    const cave = sim.cave!;
+    const { x, y } = sim.hero;
+    const near = { x: x + CAVE_TILE, y };
+    const far = { x: x + 2 * CAVE_TILE, y };
+    const lakeCells = new Set([caveTileKey(near.x, y)]);
+    const sluice = { ...cave.sluice, drained: false, lakeCells };
+    const scenery = { ...cave.scenery, water: bucketCaveScenery([far, near]) };
+    const ctx = { ...sim["ctx"], cave: { ...cave, index: 0, scenery, sluice }, hero: sim.hero,
+      animT: 300, state: "play" as const, enemies: [], soundRand: () => .45 };
+    const drip = () => {
+      const sound = new SoundSystem(ctx);
+      sound.stepSoundscape();
+      return sound.soundCues.find(cue => cue.event === "amb-cave-drip");
+    };
+    expect(drip()).toMatchObject(near);
+    sluice.drained = true;
+    expect(drip()).toMatchObject(far);
+    lakeCells.add(caveTileKey(far.x, y));
+    expect(drip()).toBeUndefined();
   });
 
   it("anchors pops and ripples to their sources and leaves low fuel to the warning", () => {

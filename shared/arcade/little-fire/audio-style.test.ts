@@ -31,7 +31,7 @@ it("defaults old and invalid saves to Hybrid and switches live through all three
       if (style === "original") expect(takes).toBe(soundTakes("chop"));
       if (style === "recorded") expect(takes[0][0].wave).toBe("sample");
       if (style === "hybrid") expect(takes).toBe(first);
-      expect(effectTakes(effectKey("step-water"))).toBe(soundTakes("step-water"));
+      expect(effectTakes(effectKey("step-gravel"))).toBe(soundTakes("step-gravel"));
     }
   } finally {
     setArcadeFx(previous);
@@ -59,8 +59,13 @@ it("varies field recordings while leaving Original and unrelated wildlife alone"
   expect(effectKey("amb-owl", "hybrid")).toBe("amb-owl");
 });
 
-it("includes recorded footsteps", () => {
-  expect(banks.has("step-snow")).toBe(true);
+it("covers cavern, water and winter sounds with three variations", () => {
+  for (const name of ["step-snow", "step-water", "world-sluice", "water-drop-deep", "water-drop-light",
+    "amb-wet-boot", "amb-cave-drip", "amb-cave-pebbles", "amb-cave-moan", "amb-cave-groan",
+    "amb-crypt-settle", "amb-ice", "amb-snow-slip"]) {
+    const takes = effectTakes(effectKey(name, "recorded"));
+    expect(new Set(takes.map(take => take[0].sample)).size, name).toBe(TAKES);
+  }
 });
 
 for (const [event, bank] of banks) {

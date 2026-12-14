@@ -404,6 +404,13 @@ const PRESETS: ScenePreset[] = [
     space: "crypt",
   },
   {
+    id: "sluice",
+    label: "Gloomstone · Underground Water",
+    musicInput: { state: "play", phase: "day", act: 3, cozyMode: false, inCave: true, space: "cave", afterlife: false, danger: 0, bossActive: false, bossEnraged: false, winter: false },
+    ambience: { cave: .76, river: .45 },
+    space: "cave",
+  },
+  {
     id: "winter",
     label: "Act IV · Long Winter",
     musicInput: { state: "play", phase: "day", act: 4, cozyMode: false, inCave: false, space: "open", afterlife: false, danger: 0, bossActive: false, bossEnraged: false, winter: true },
@@ -619,6 +626,7 @@ function buildUI(): void {
   for (const spec of Object.values(HERO_SPECS)) select("hero").add(new Option(spec.name, spec.id));
   for (const id of ARMOR_IDS) select("armor").add(new Option(id, id));
   for (const id of Object.keys(FOES)) select("foe").add(new Option(id, id));
+  select("surface").add(new Option("Scene default", "auto"));
   for (const id of ["grass", "dirt", "wood", "stone", "water", "gravel", "snow"]) select("surface").add(new Option(id, id));
   document.getElementById("audition")!.onclick = () => {
     const ctx = ensureAudio();

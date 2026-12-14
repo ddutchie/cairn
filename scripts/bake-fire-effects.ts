@@ -19,27 +19,46 @@ const soft = impact("impactSoft_medium");
 const heavy = impact("impactSoft_heavy");
 const leather = rpg("handleSmallLeather", "handleSmallLeather2", "clothBelt");
 const coins = rpg("handleCoins", "handleCoins2");
-// Time offsets in the original WAVs. Shape the excerpts before encoding to keep
+// Time offsets in the original recordings. Shape the excerpts before encoding to keep
 // the space around a call quiet and let water and wind swell into the ambient beds.
 const excerpts = new Map<string, { source: string; start: number; duration: number; filter: string }>();
 function field(source: string, starts: number[], duration: number, filter: string, attack: number, release: number) {
   return starts.map(start => {
     const key = "field/" + source + "@" + start;
     const fades = `afade=t=in:d=${attack},afade=t=out:st=${duration - release}:d=${release}`;
-    excerpts.set(key, { source: source.endsWith(".ogg") ? source : source + ".wav", start, duration, filter: filter + "," + fades });
+    excerpts.set(key, { source: /\.(ogg|mp3)$/.test(source) ? source : source + ".wav", start, duration, filter: filter + "," + fades });
     return key;
   });
 }
 const storm = "Dark_Rainy_Night(ambience).ogg";
 const birds = "highpass=f=1900,highpass=f=1900,lowpass=f=6800,volume=20dB";
+const drops = field("water drops.mp3", [4.49, 40.11, 47.59], .29, "highpass=f=400,lowpass=f=8200", .009, .115);
+const plunks = field("water_drops_1.ogg", [.38, 2.08, 3.68], .33, "highpass=f=160,volume=18dB", .012, .13);
+const snow = field("ssd.mp3", [.46, 1.12, 1.64], .385, "highpass=f=100,volume=8dB", .016, .115);
+const cavern = field("dark_cavern_ambient_002.ogg", [12, 49, 93], 1.19, "highpass=f=74,lowpass=f=820,volume=-6dB", .28, .51);
+const stone = impact("impactMining");
+const river = field("park_ambience_river", [2.6, 10.16, 13.12], .82, "highpass=f=260,lowpass=f=4900,volume=14dB", .16, .42);
 const cues: Record<string, string[] | ReturnType<typeof hit>[]> = {
+  // Drips land with the visible particles. Keep their attacks short, with the host providing the room tail.
+  "water-drop-light": [hit(drops, 1.35, 0, 1, .17)],
+  "water-drop-deep": [hit(plunks, .83, 0, 1, .29)],
+  "amb-cave-drip": [hit(plunks, 1.08), hit(drops, 1.2, .22, .12)],
+  "step-water": [hit(plunks, .93), hit(river, 1.45, 0, .65, .23)],
+  "amb-wet-boot": [hit(drops, 1.5, 0, .35, .13), hit(plunks, 1.62, .085, .5, .105)],
+  "world-sluice": [hit(stone, .66, 0, .32, .32), hit(river, .72, .08, 2), hit(river, 1.05, .24)],
+  "amb-cave-pebbles": [hit(stone, 1.65, 0, 1, .12), hit(stone, 1.95, .09, .62, .09), hit(stone, 1.37, .24, .42, .18)],
+  "amb-cave-groan": [hit(cavern, .81), hit(stone, .55, .12, .14, .42)],
+  "amb-cave-moan": [hit(cavern, 1.28)],
+  "amb-crypt-settle": [hit(stone, .64), hit(stone, .82, .21, .54), hit(cavern, .95, .09, .48)],
+  "amb-ice": field("ice.ogg", [.51, 2.47, 3.95], .46, "highpass=f=110,lowpass=f=8800,volume=-4dB", .012, .19),
+  "amb-snow-slip": [hit(snow, .68), hit(snow, .86, .214, .55), hit(snow, 1.16, .39, .23)],
   // Separate the rain transients from the low rolls so neither doubles the looping rain bed.
   "amb-rain-roof": field(storm, [108.88, 134.38, 215.64], .84, "highpass=f=1400,lowpass=f=7600,volume=8dB", .085, .31),
   "amb-thunder": field(storm, [89.72, 52.18, 108.27], 1.92, "highpass=f=36,lowpass=f=1550,volume=-3dB", .045, .91),
   "amb-bird-chirp": field("park_ambience_birds", [1.49, 9.73, 19.11], .24, birds, .035, .09),
   "amb-bird-trill": field("park_ambience_birds", [10.72, 22.04, 22.79], .62, birds, .07, .14),
   "amb-ember-pop": field("fire", [8.55, 10.47, 11.57], .45, "highpass=f=520,lowpass=f=7600,volume=15dB", .025, .23),
-  "amb-river-ripple": field("park_ambience_river", [2.6, 10.16, 13.12], .82, "highpass=f=260,lowpass=f=4900,volume=14dB", .16, .42),
+  "amb-river-ripple": river,
   "amb-wind-gust": field("park_ambience_wind", [2.76, 6.48, 8.54], 1.46, "highpass=f=95,lowpass=f=720,lowpass=f=720,volume=17dB", .42, .72),
   "step-grass": impact("footstep_grass"),
   "step-snow": impact("footstep_snow"),

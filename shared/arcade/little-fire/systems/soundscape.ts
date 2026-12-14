@@ -576,15 +576,12 @@ export class SoundSystem {
     this.nextAmbientCallAt = this.ctx.animT + pick.wait;
     if (!pick.call) return;
     if (pick.call === "amb-ember-pop") return this.soundAt(pick.call, fire);
-    if (pick.call === "amb-river-ripple") {
+    if (pick.call === "amb-river-ripple" || pick.call === "amb-ice") {
       const x = hero.x + Math.cos(pick.angle) * 32;
       return this.soundAt(pick.call, { x, y: this.ctx.riverCenterY(x) });
     }
     const wildlife = pick.call.startsWith("amb-bird") || pick.call === "amb-owl" || pick.call === "amb-evening-song" || pick.call === "amb-woodpecker";
     if (wildlife && !quietSurface) return;
-    if (pick.call !== "amb-thunder" && !this.ctx.cave && isSnowy(this.ctx.weather) && Math.abs(hero.y - riverY) < 65 && this.ctx.soundRand() < .38) {
-      return this.soundAt("amb-ice", { x: hero.x, y: riverY });
-    }
     if (!this.ctx.cave && this.ctx.afterlife && wildlife) return this.soundAt("amb-valhalla", hero);
     if (pick.call !== "amb-thunder" && !this.ctx.cave && (zone === "crags" || zone === "ruins") && this.ctx.soundRand() < .42) {
       const rock = this.ctx.rocks.find(r => (r.kind === "crag" || r.kind === "ruin" || r.kind === "rock")
@@ -600,9 +597,18 @@ export class SoundSystem {
       if (tree) return this.soundAt(isSnowy(this.ctx.weather) && !wildlife ? "amb-snow-slip" : pick.call, tree);
     }
     if (pick.call === "amb-cave-drip" && this.ctx.cave) {
-      for (const pool of nearbyCaveScenery(this.ctx.cave.scenery.water, hero.x, hero.y, CAVE_TILE * 4)) {
-        return this.soundAt(pick.call, pool);
+      const { scenery, sluice } = this.ctx.cave;
+      let range = CAVE_TILE * 4;
+      let nearest;
+      for (const pool of nearbyCaveScenery(scenery.water, hero.x, hero.y, range)) {
+        if (sluice.drained && sluice.lakeCells.has(caveTileKey(pool.x, pool.y))) continue;
+        const distance = Math.hypot(pool.x - hero.x, pool.y - hero.y);
+        if (distance > range) continue;
+        nearest = pool;
+        range = distance;
       }
+      if (nearest) this.soundAt(pick.call, nearest);
+      return;
     }
     // Lightning first, thunder after: the gap grows with distance like the real one (scaled down).
     if (pick.call === "amb-thunder" && !this.ctx.cave) {
