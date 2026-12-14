@@ -1202,7 +1202,7 @@ export class LittleFireSim implements RendererPort {
   /** Bottom-left MAP button (opens the unified menu on the MAP tab, or the cave map underground). */
   mapButtonRect(): { x: number; y: number; w: number; h: number } {
     const f = hudFrame(this.hud, this.W, this.H);
-    const w = this.controllerMode === "gamepad" ? 44 : this.inputMode === "pointer" ? (this.cave ? 48 : 36) : 32;
+    const w = this.controllerMode === "gamepad" ? 44 : this.inputMode === "pointer" ? 36 : 32;
     return { x: f.bottom.lx, y: f.bottom.y - 17, w, h: 17 };
   }
 
@@ -3238,7 +3238,7 @@ export class LittleFireSim implements RendererPort {
       return true;
     }
     if (this.showSettings) return this.settingsSystem.onKey(code, isDown);
-    if (isDown && code === "KeyG" && !this.hideGraphicsMenu && (this.state === "title" || this.state === "play")) {
+    if (isDown && code === "KeyG" && !this.hideGraphicsMenu && !(this.cave && !this.showSheet) && (this.state === "title" || this.state === "play")) {
       if (this.state === "play" && !this.showSheet) {
         this.toggleSheet("graphics");
       } else if (this.state === "play" && this.showSheet) {
@@ -3491,7 +3491,7 @@ export class LittleFireSim implements RendererPort {
         this.caveExitFocus = "stay";
         if (confirmed) this.retreatFromCave();
         else this.events.push("select");
-      } else if (code === "Escape" || code === "KeyM") {
+      } else if (code === "Escape" || code === "KeyG") {
         this.caveExitConfirm = false;
         this.caveExitFocus = "stay";
         this.events.push("select");
@@ -3499,7 +3499,7 @@ export class LittleFireSim implements RendererPort {
       return false;
     }
     if (isDown && code === "KeyC") { this.toggleSheet(); return false; }
-    if (isDown && (code === "Tab" || code === "TabPrev")) {
+    if (isDown && (code === "KeyM" || code === "Tab" || code === "TabPrev")) {
       this.caveMode.toggleCaveMap();
       if (this.showMap) this.clearMovementInput();
       return false;
@@ -3512,7 +3512,7 @@ export class LittleFireSim implements RendererPort {
       else if (isDown && (code === "ArrowLeft" || code === "KeyA")) this.caveMapPanX -= 24;
       return false;
     }
-    if (isDown && code === "KeyM") { this.openCaveExitConfirm(); return false; }
+    if (isDown && code === "KeyG") { this.openCaveExitConfirm(); return false; }
     if (isDown && (code === "Escape" || code === "ShiftLeft" || code === "ShiftRight")) {
       this.dashHero();
       return false;

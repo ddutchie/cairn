@@ -908,9 +908,9 @@ export function drawCave(f: CaveFrame): void {
       const mb = s.mapButtonRect();
       f.pill({ x: mb.x, y: mb.y, w: 48, h: mb.h }, "PLAY MENU", { active: s.showSheet, fg: "#fff2a0", border: "#ffb347" });
     } else {
-      const exitLabel = s.controllerMode === "gamepad" ? "MENU EXIT" : s.inputMode === "pointer" ? "M EXIT" : "EXIT";
+      const exitLabel = s.controllerMode === "gamepad" ? "VIEW EXIT" : s.inputMode === "pointer" ? "G EXIT" : "EXIT";
       const heroLabel = s.controllerMode === "gamepad" ? "Y HERO" : s.inputMode === "pointer" ? "C HERO" : "HERO";
-      const mapLabel = s.controllerMode === "gamepad" ? "RB MAP" : s.inputMode === "pointer" ? "TAB MAP" : "MAP";
+      const mapLabel = s.controllerMode === "gamepad" ? "MENU MAP" : s.inputMode === "pointer" ? "M MAP" : "MAP";
       f.pill(s.caveExitButtonRect(), exitLabel, { fg: "#f4e9ff", border: "#b198c4" });
       f.pill(s.sheetButtonRect(), heroLabel, { fg: "#fff2a0", border: "#ffb347" });
       drawActionButton(f);

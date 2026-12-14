@@ -950,7 +950,7 @@ describe("Cavern expedition", () => {
     expect(sim.cycleTick).toBe(clock + 1);
   });
 
-  it("ignores B (Escape) in the cave and uses Menu (KeyM) to open a confirm-exit menu", () => {
+  it("ignores B (Escape) in the cave and uses View (KeyG) to open a confirm-exit menu", () => {
     const sim = openCave();
     const cave = sim.cave;
     expect(cave).not.toBeNull();
@@ -961,9 +961,9 @@ describe("Cavern expedition", () => {
     expect(sim.cave).toBe(cave);
     expect(sim.caveExitConfirm).toBe(false);
 
-    // Pressing Menu (KeyM) opens the confirm menu, defaulting to "stay".
-    sim.setKey("KeyM", true);
-    sim.setKey("KeyM", false);
+    // Pressing View (KeyG) opens the confirm menu, defaulting to "stay".
+    sim.setKey("KeyG", true);
+    sim.setKey("KeyG", false);
     expect(sim.caveExitConfirm).toBe(true);
     expect(sim.caveExitFocus).toBe("stay");
 
@@ -973,18 +973,18 @@ describe("Cavern expedition", () => {
     expect(sim.caveExitConfirm).toBe(false);
     expect(sim.cave).toBe(cave);
 
-    // Re-open with Menu and cancel with B (Escape).
-    sim.setKey("KeyM", true);
-    sim.setKey("KeyM", false);
+    // Re-open with View and cancel with B (Escape).
+    sim.setKey("KeyG", true);
+    sim.setKey("KeyG", false);
     expect(sim.caveExitConfirm).toBe(true);
     sim.setKey("Escape", true);
     sim.setKey("Escape", false);
     expect(sim.caveExitConfirm).toBe(false);
     expect(sim.cave).toBe(cave);
 
-    // Re-open with Menu, switch focus to "exit", and confirm to retreat.
-    sim.setKey("KeyM", true);
-    sim.setKey("KeyM", false);
+    // Re-open with View, switch focus to "exit", and confirm to retreat.
+    sim.setKey("KeyG", true);
+    sim.setKey("KeyG", false);
     sim.setKey("ArrowRight", true);
     sim.setKey("ArrowRight", false);
     expect(sim.caveExitFocus).toBe("exit");
