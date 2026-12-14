@@ -465,6 +465,9 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         this.lastStaticVersion = -1;
         this.lastStaticTris = 0;
         this.terrainChunks.clear();
+        this.residentMeshMap = new WeakMap();
+        this.residentMeshNextId = 1;
+        this.activeResidentBatches.length = 0;
         this.glRen.setSize(w, h);
       } else if (resized) {
         this.glRen.setSize(w, h);

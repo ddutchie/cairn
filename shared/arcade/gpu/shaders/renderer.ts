@@ -1489,10 +1489,10 @@ export function makePortRenderer(
             for (let bi = 0; bi < residentRanges.length; bi++) {
               const r = residentRanges[bi];
               gl.bindBuffer(gl.ARRAY_BUFFER, meshInstBuf);
-              if (ml.iRow0 >= 0) gl.vertexAttribPointer(ml.iRow0, 4, gl.FLOAT, false, 96, r.byteOffset);
-              if (ml.iRow1 >= 0) gl.vertexAttribPointer(ml.iRow1, 4, gl.FLOAT, false, 96, r.byteOffset + 16);
-              if (ml.iRow2 >= 0) gl.vertexAttribPointer(ml.iRow2, 4, gl.FLOAT, false, 96, r.byteOffset + 32);
-              if (ml.iSway >= 0) gl.vertexAttribPointer(ml.iSway, 4, gl.FLOAT, false, 96, r.byteOffset + 64);
+              if (ml.iRow0 >= 0) gl.vertexAttribPointer(ml.iRow0, 4, gl.FLOAT, false, 112, r.byteOffset);
+              if (ml.iRow1 >= 0) gl.vertexAttribPointer(ml.iRow1, 4, gl.FLOAT, false, 112, r.byteOffset + 16);
+              if (ml.iRow2 >= 0) gl.vertexAttribPointer(ml.iRow2, 4, gl.FLOAT, false, 112, r.byteOffset + 32);
+              if (ml.iSway >= 0) gl.vertexAttribPointer(ml.iSway, 4, gl.FLOAT, false, 112, r.byteOffset + 64);
               gl.bindBuffer(gl.ARRAY_BUFFER, r.buf);
               if (ml.aPos >= 0) gl.vertexAttribPointer(ml.aPos, 3, gl.FLOAT, false, 48, 0);
               if (ml.aMeshMeta >= 0) gl.vertexAttribPointer(ml.aMeshMeta, 3, gl.FLOAT, false, 48, 36);

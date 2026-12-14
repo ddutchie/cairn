@@ -34,7 +34,7 @@ declare global {
       get?(key: string): unknown;
       set?(key: string, value: unknown): boolean;
       report?(text: string): void;
-      save?(name: string, dataUrl: string): void;
+      save?(name: string, dataUrl: string): boolean;
       done?(code?: number): void;
     };
   }
@@ -122,6 +122,7 @@ function readSafeHud(scale: number): PixelHud {
 }
 
 function boot(): void {
+  const benchMode = new URLSearchParams(location.search).get("bench");
   const isTouch = detectTouch();
   const initialFx = loadFx(isTouch);
   setArcadeFx(initialFx);
@@ -158,7 +159,7 @@ function boot(): void {
       save,
     });
 
-  let sim = createSim(readJson<unknown>(SAVE_KEY));
+  let sim = createSim(benchMode ? null : readJson<unknown>(SAVE_KEY));
   const backend = createCanvasBackend(canvas, {
     gpu3D: new URLSearchParams(location.search).get("cpu") !== "1",
     // Draw at the screen's own pixels, so the page never rescales the frame.
@@ -259,8 +260,9 @@ function boot(): void {
   };
 
   // Persist any changes made inside the game's own GFX/audio settings panel (G / View).
+  // Never overwrite the user's saved settings during automated --bench runs.
   subscribeArcadeFx(() => {
-    writeJson(FX_KEY, arcadeFx());
+    if (!benchMode) writeJson(FX_KEY, arcadeFx());
   });
   syncPauseUi();
   syncFullUi();
@@ -561,7 +563,6 @@ function boot(): void {
   document.documentElement.style.background = INK;
   document.body.style.background = INK;
 
-  const benchMode = new URLSearchParams(location.search).get("bench");
   if (benchMode) {
     const log = (line: string) => {
       if (window.__littleFireApp?.report) window.__littleFireApp.report(line);
@@ -602,8 +603,8 @@ function boot(): void {
               ren.draw(0);
               await new Promise((r) => requestAnimationFrame(r));
             }
-            window.__littleFireApp?.save?.(m.name, canvas.toDataURL("image/png"));
-            log(`[deck-bench] saved ${m.name}`);
+            const ok = window.__littleFireApp?.save?.(m.name, canvas.toDataURL("image/png"));
+            log(`[deck-bench] ${ok === false ? "FAILED to save" : "saved"} ${m.name}`);
           }
           sim.setStick(0, 0);
           window.__littleFireApp?.done?.(0);
