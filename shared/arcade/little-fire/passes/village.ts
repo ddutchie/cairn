@@ -1,6 +1,7 @@
 /**
  * The village through its three stages: cottages, burning pyre, and ruined remnants.
  */
+import { norseRoof, stockade, watchTower } from "./norse";
 import { clamp } from "../../pixel/kinds";
 import { propMesh } from "../../pixel/props";
 import { CLEARING_R, roofRise, chimneyOf, cottageSize, doorOf, ruinSign, type Cottage, type Village, type VillageStage } from "../systems/village";
@@ -133,6 +134,35 @@ export function drawVillage(f: CampFrame): void {
     villageBakes.set(v, bake);
   }
   replayVillage(f, bake);
+  if (stage === "standing") drawTimberwork(f, v);
+}
+
+/** Shared local meshes can change snow cover without rebuilding the village bake. */
+function drawTimberwork(f: CampFrame, v: Village): void {
+  const { fb, cam, sim: s } = f;
+  const snowy = s.snowCover > .28;
+  const draw = (mesh: Mesh3D, x: number, y: number, z: number, yaw: number, r: number, top: number, scale = 1) => {
+    if ((x - f.cx) ** 2 + (y - f.cy) ** 2 > f.propR2 + 900) return;
+    const fade = f.foregroundFade(cam, f.cx, f.cy, f.cz, x, y, z + top, r);
+    if (fade === "hide") return;
+    fb.stipple = fade === "stipple";
+    fb.drawMesh(cam, mesh, x, y, z, yaw, scale);
+    fb.stipple = false;
+  };
+  for (const c of v.cottages) {
+    const sz = cottageSize(c);
+    draw(norseRoof(c, snowy), c.x, c.y, c.z + sz.h, sz.hx >= sz.hy ? 0 : Math.PI / 2,
+      Math.max(sz.hx, sz.hy), roofRise(c) + (c.variant === 3 ? 17 : 6));
+  }
+  for (const fe of s.villageDressing?.fences ?? []) {
+    if (!fe.outer) continue;
+    const x = (fe.ax + fe.bx) / 2, y = (fe.ay + fe.by) / 2;
+    const dx = fe.bx - fe.ax, dy = fe.by - fe.ay;
+    draw(stockade(snowy), x, y, f.heightAt(x, y), Math.atan2(dy, dx), 9, 20, Math.hypot(dx, dy) / FENCE_MODEL_SPAN);
+  }
+  const dx = Math.cos(v.bearing), dy = Math.sin(v.bearing);
+  const x = v.x - dx * (CLEARING_R - 25) + dy * 26, y = v.y - dy * (CLEARING_R - 25) - dx * 26;
+  draw(watchTower(snowy), x, y, f.heightAt(x, y), v.bearing, 13, 53);
 }
 
 type VillagePut = (
@@ -340,54 +370,16 @@ function buildVillageBake(f: CampFrame, v: Village, stage: VillageStage, cutKind
     const stoneShade = stage === "standing" ? 128 : stage === "burning" ? 70 : 112;
     put(x0 - 1, y0 - 1, z - 1, x1 + 1, y1 + 1, z + 2, stoneShade, stoneShade - 6, stoneShade - 14);
     if (stage === "standing") {
-      const [wr, wg, wb] = paint.wall, [rr, rg, rb] = paint.roof, [tr, tg, tb] = paint.timber;
+      const [wr, wg, wb] = paint.wall, [tr, tg, tb] = paint.timber;
       put(x0, y0, z + 2, x1, y1, z + sz.h, wr, wg, wb);
       // Timber frame: corner posts and a beam under the eaves.
       for (const [px, py] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]] as const) {
         put(px - 1, py - 1, z + 2, px + 1, py + 1, z + sz.h, tr, tg, tb);
       }
       put(x0 - 0.4, y0 - 0.4, z + sz.h - 1.6, x1 + 0.4, y1 + 0.4, z + sz.h, tr, tg, tb);
-      // A pitched roof along the long side, overhanging the walls.
-      const alongX = sz.hx >= sz.hy;
-      const rise = roofRise(c), steps = c.variant === 3 ? 10 : 7, half = (alongX ? sz.hy : sz.hx) + 2;
-      for (let k = 0; k < steps; k++) {
-        const inset = (k / steps) * half;
-        const kz = z + sz.h + k * rise / steps;
-        const top = kz + rise / steps;
-        const shade = k * 3;
-        const turf = c.variant < 3 && c.variant !== 1;
-        const color = turf ? [95 + k % 2 * 12, 113 + k % 3 * 6, 56] : [rr, rg, rb];
-        const [r, g, b] = color.map(channel => channel - shade);
-        if (alongX) put(x0 - 2, c.y - half + inset, kz, x1 + 2, c.y + half - inset, top, r, g, b);
-        else put(c.x - half + inset, y0 - 2, kz, c.x + half - inset, y1 + 2, top, r, g, b);
-        // Dark verge timbers follow the two stepped gables.
-        for (const side of [-1, 1]) {
-          const span = half - inset;
-          if (alongX) {
-            const x = c.x + (sz.hx + 2) * side;
-            put(x - .8, c.y - span, kz, x + .8, c.y + span, top + .4, tr, tg, tb);
-          } else {
-            const y = c.y + (sz.hy + 2) * side;
-            put(c.x - span, y - .8, kz, c.x + span, y + .8, top + .4, tr, tg, tb);
-          }
-        }
-      }
-      const ridge = z + sz.h + rise;
-      if (alongX) put(x0 - 4, c.y - 1, ridge, x1 + 4, c.y + 1, ridge + 2, tr, tg, tb);
-      else put(c.x - 1, y0 - 4, ridge, c.x + 1, y1 + 4, ridge + 2, tr, tg, tb);
       for (const side of [-1, 1]) {
         const post = c.variant === 3 ? 8 : 5;
         onWall(door.nx, door.ny, side * post, 2, z + 2, z + sz.h, paint.timber);
-        if (c.variant !== 3) continue;
-        // Curved prow and carved snout at either end of the hall.
-        for (let k = 0; k < 4; k++) {
-          const x = c.x + (sz.hx + 3 + k) * side;
-          put(x - 1.6, c.y - 1.3, ridge + k * 2, x + 1.6, c.y + 1.3, ridge + k * 2 + 2.5, tr, tg, tb);
-        }
-        const tip = c.x + (sz.hx + 8) * side;
-        put(tip - 3, c.y - 1.5, ridge + 7, tip + 3, c.y + 1.5, ridge + 10, 142, 79, 37);
-        put(tip - 1, c.y - 1.6, ridge + 8, tip + 1, c.y + 1.6, ridge + 9, 231, 176, 76);
-        onWall(door.nx, door.ny, side * 7, 2.8, z + 12, z + 25, [182, 103, 39]);
       }
       // The long sides face the camera even when the entrance is in a gable.
       // A pair of woven sun diamonds frames the centre bay.
@@ -404,6 +396,12 @@ function buildVillageBake(f: CampFrame, v: Village, stage: VillageStage, cutKind
           }
           put(x - 5, front - .2, z + 9, x + 5, front + .2, z + 10, 230, 190, 110);
         }
+      }
+      // Deep timber thresholds and a pair of steps facing the lane.
+      for (let i = 0; i < 2; i++) {
+        const x = door.x + door.nx * (2 + i * 3), y = door.y + door.ny * (2 + i * 3);
+        const a = door.nx ? 1.5 : 7, b = door.ny ? 1.5 : 7;
+        put(x - a, y - b, z - 1, x + a, y + b, z + 2 - i, 116, 81, 50);
       }
       // The door faces the square, with a warm window either side; more windows round the sides.
       onWall(door.nx, door.ny, 0, c.variant === 3 ? 13 : 9, z + 2, z + 19, [84, 56, 36]);
@@ -588,6 +586,7 @@ function buildVillageDressing(f: CampFrame, stage: VillageStage, v: Village, box
   const [fr, fg, fbl] = standing ? [140, 98, 56] : burning ? [56, 44, 36] : [104, 96, 84];
   for (let i = 0; i < d.fences.length; i++) {
     const fe = d.fences[i];
+    if (standing && fe.outer) continue;
     let byHouse = false;
     for (const c of v.cottages) {
       const dx = fe.ax - c.x, dy = fe.ay - c.y;

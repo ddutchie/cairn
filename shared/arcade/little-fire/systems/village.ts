@@ -455,7 +455,7 @@ export function doorOf(c: Cottage, v: { x: number; y: number }): { x: number; y:
   return { x: c.x, y: c.y + ny * sz.hy, nx: 0, ny };
 }
 
-export function roofRise(c: Cottage): number { return c.variant === 3 ? 24 : 17; }
+export function roofRise(c: Cottage): number { return c.variant === 3 ? 26 : 19; }
 
 /** The top of a cottage's chimney, at one end of its roof ridge. */
 export function chimneyOf(c: Cottage): { x: number; y: number; z: number } {
@@ -489,7 +489,7 @@ function onSegment(x: number, y: number, ax: number, ay: number, bx: number, by:
 }
 
 /** A run of fence between two posts. */
-export interface VillageFence { ax: number; ay: number; bx: number; by: number }
+export interface VillageFence { outer?: boolean; ax: number; ay: number; bx: number; by: number }
 export interface VillageProp {
   kind: "well" | "woodpile" | "barrel" | "hay";
   x: number;
@@ -544,7 +544,7 @@ export function villageDressing(v: Village, walkable: (x: number, y: number) => 
     const mx = (ax + bx) / 2, my = (ay + by) / 2;
     if ((k * 7 + v.cottages.length) % 9 === 0) continue;
     if (lanes(mx, my, 9) || inHouse(mx, my, 6) || !walkable(ax, ay) || !walkable(bx, by)) continue;
-    fences.push({ ax, ay, bx, by });
+    fences.push({ ax, ay, bx, by, outer: true });
   }
 
   v.cottages.forEach((c, i) => {

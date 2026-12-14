@@ -11,7 +11,8 @@ const attract = selection.includes("--attract");
 const hud = attract || selection.includes("--hud");
 const heroSheets = selection.includes("--heroes");
 const routine = selection.includes("--residents");
-const village = routine || selection.includes("--village");
+const gate = selection.includes("--gate");
+const village = gate || routine || selection.includes("--village");
 const lighting = village || heroSheets || hud || campaign || selection.includes("--lighting");
 const root = fileURLToPath(new URL("../shared/arcade/", import.meta.url));
 const bundle = buildSync({
@@ -227,7 +228,7 @@ if (heroSheets) {
 if (lighting) {
   mkdirSync(directory, { recursive: true });
   const width = 288, height = 162;
-  const columns = heroSheets ? outfits.length : campaign || village ? 3 : 2;
+  const columns = heroSheets ? outfits.length : gate ? 2 : campaign || village ? 3 : 2;
   const rows = heroSheets ? heroes.length : campaign ? game.ACT_DAYS : 2;
   const stride = width * columns * 3 + 1;
   const pixels = Buffer.alloc(stride * height * rows);
@@ -252,7 +253,7 @@ if (lighting) {
     }, sim);
     return (slot = index) => {
       index = slot;
-      if (village) renderer.camZoom = routine ? (slot < 3 ? 1 : 2.1) : 3.5;
+      if (village) renderer.camZoom = gate ? (slot < 2 ? 1.65 : 1.9) : routine ? (slot < 3 ? 1 : 2.1) : 3.5;
       captured = false;
       renderer.draw();
       if (slot >= 0 && !captured) throw new Error("Missing software frame");
@@ -272,6 +273,24 @@ if (lighting) {
       }
     }
     writeSheet("gameplay", width * columns, height * rows, pixels);
+  } else if (gate) {
+    for (let i = 0; i < 4; i++) {
+      const sim = new game.LittleFireSim({ width, height, standalone: true });
+      sim.standaloneSeed = 1;
+      sim.startGame("range");
+      sim.cycleTick = sim.t = sim.animT = 1600;
+      sim.phase = "day";
+      sim.snowCover = i % 2;
+      sim.weather = i % 2 ? "snow" : "clear";
+      const v = sim.village;
+      const x = i < 2 ? v.x - Math.cos(v.bearing) * 128 : v.cottages[0].x;
+      const y = i < 2 ? v.y - Math.sin(v.bearing) * 128 - 24 : v.cottages[0].y - 2;
+      Object.assign(sim.hero, { x, y, z: sim.surfaceZ(x, y) });
+      const draw = capture(sim);
+      draw(-1);
+      draw(i);
+    }
+    writeSheet("gate", width * columns, height * rows, pixels);
   } else if (routine) {
     sheet("households", game.HOUSEHOLDS.map(({name, role, accent}, i) => [name, game.npcModel(role, accent, i)]));
     for (const [column, tick] of [1500, 3400, 4300].entries()) {
