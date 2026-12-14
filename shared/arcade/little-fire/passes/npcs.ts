@@ -3,14 +3,61 @@
  * forest and what they leave at its edge.
  */
 import { bannerMesh } from "../../pixel/lowpoly";
-import { drawMovingRig, HUMANOID_SLOTS, humanoidPose, idleLayer, posePart } from "../../pixel/rig";
+import { drawMovingRig, HUMANOID_SLOTS, humanoidPose, idleLayer, posePart, type RigKit } from "../../pixel/rig";
 import { rgb } from "../../pixel/terrain";
+import type { NpcRole } from "../models";
 import { METEOR_APPROACH } from "../sim";
 import type { FrameCtx } from "./frame";
 import { treeWind } from "./shared";
 
 export type NpcsFrame = Pick<FrameCtx,
   | "cam" | "cx" | "cy" | "fb" | "heightAt" | "logMesh" | "pitBaseZ" | "pitLit" | "propR2" | "rigs" | "sim">;
+
+/** Conversation takes precedence over chores. A visitor wakes the night watch. */
+export function campPose(kit: RigKit, role: NpcRole | "nomad", time: number, seed: number,
+  near: boolean, talking: number, night: boolean, calm: boolean) {
+  const pose = humanoidPose(kit.parts.length, HUMANOID_SLOTS, 0, 0, -1, 0);
+  if (calm) return pose;
+  const t = time + seed;
+  const head = posePart(kit, pose, "head")!, torso = posePart(kit, pose, "torso")!;
+  const left = posePart(kit, pose, "armL")!, right = posePart(kit, pose, "armR")!;
+  const doze = night && !near && talking < 0;
+  idleLayer(pose, kit.slot, time, doze ? .15 : .65, seed);
+  if (doze) {
+    const nod = Math.sin(t * .044);
+    head.pitch += .48 + .08 * nod;
+    torso.pitch += .17;
+    pose.lift -= .55 - .08 * nod;
+  } else if (talking >= 0) {
+    const wave = Math.sin(Math.min(1, talking / 56) * Math.PI);
+    left.pitch -= wave * (1.35 + .28 * Math.sin(talking * .31));
+    left.roll -= .36 * wave;
+    head.pitch += .11 * Math.sin(talking * .17);
+    torso.yaw += .09 * Math.sin(talking * .08);
+  } else {
+    const warm = near || night ? 1 : (.5 + .5 * Math.sin(t * .018)) ** 3;
+    const work = 1 - warm;
+    const beat = .5 + .5 * Math.sin(t * (role === "smith" ? .15 : .081));
+    left.pitch -= warm * (.73 + .07 * Math.sin(t * .09));
+    right.pitch -= warm * .61;
+    torso.pitch += .13 * warm;
+    if (role === "smith") {
+      right.pitch -= work * (.26 + 1.13 * beat ** 2);
+      torso.pitch += work * .22 * (1 - beat);
+    } else if (role === "wayfarer" || role === "nomad") {
+      head.yaw += work * .45 * Math.sin(t * .028);
+      left.pitch -= work * beat ** 3 * 1.7;
+    } else {
+      // Count stock, tend the coals or trace a slow circle with the free hand.
+      const circle = role === "mystic";
+      head.pitch += work * .26;
+      left.pitch -= work * (.45 + .47 * beat);
+      left.roll -= work * (circle ? .4 : .15) * Math.cos(t * .081);
+      right.pitch -= work * (role === "keeper" ? .9 * beat : .4);
+    }
+  }
+  return pose;
+}
 
 /** Scattered Wanderer NPCs & Their Own Little Fires */
 export function drawNpcs(f: NpcsFrame): void {
@@ -40,13 +87,8 @@ export function drawNpcs(f: NpcsFrame): void {
     // The Wanderer NPC (facing their fire or the hero), jointed with greeting wave nearby.
     const npcKit = f.rigs.getNpcRig(n.id, n.accent);
     const nearHero = (n.x - s.hero.x) ** 2 + (n.y - s.hero.y) ** 2 < 95 * 95;
-    const npcPose = humanoidPose(npcKit.parts.length, HUMANOID_SLOTS, s.t * 0.06 + n.x, 0, -1, 0);
-    if (!s.calm) idleLayer(npcPose, npcKit.slot, s.t, 1, n.x);
-    if (nearHero && !s.calm) {
-      posePart(npcKit, npcPose, "armL")!.pitch = -1.15 + Math.sin(s.t * 0.16 + n.x) * 0.35;
-      posePart(npcKit, npcPose, "armL")!.roll = -0.35;
-      posePart(npcKit, npcPose, "head")!.yaw = Math.sin(s.t * 0.09 + n.x) * 0.22;
-    }
+    const npcPose = campPose(npcKit, n.id, s.animT, n.x, nearHero,
+      n.sayTimer > 0 ? n.sayDuration - n.sayTimer : -1, s.phase === "night", s.calm);
     drawMovingRig(n, fb, cam, npcKit, npcPose, n.x, n.y, n.z, -n.yaw + Math.PI, 1.1);
 
     // Camp banner in the wanderer's colours (slice 20), snapping in the wind.
@@ -74,13 +116,8 @@ export function drawRimNomad(f: NpcsFrame): void {
     fb.drawMesh(cam, f.logMesh, nm.fireX - (nm.x - nm.fireX) * 0.6, nm.fireY + 12, nm.fireZ + 1, 0.8, 1.3, 1);
     const rigKit = f.rigs.getNpcRig("peddler", nm.accent);
     const nearHero = (nm.x - s.hero.x) ** 2 + (nm.y - s.hero.y) ** 2 < 95 * 95;
-    const pose = humanoidPose(rigKit.parts.length, HUMANOID_SLOTS, s.t * 0.06 + nm.x, 0, -1, 0);
-    if (!s.calm) idleLayer(pose, rigKit.slot, s.t, 1, nm.x);
-    if (nearHero && !s.calm) {
-      posePart(rigKit, pose, "armL")!.pitch = -1.15 + Math.sin(s.t * 0.16 + nm.x) * 0.35;
-      posePart(rigKit, pose, "armL")!.roll = -0.35;
-      posePart(rigKit, pose, "head")!.yaw = Math.sin(s.t * 0.09 + nm.x) * 0.22;
-    }
+    const pose = campPose(rigKit, "nomad", s.animT, nm.x, nearHero,
+      nm.sayTimer > 0 ? nm.sayDuration - nm.sayTimer : -1, s.phase === "night", s.calm);
     drawMovingRig(nm, fb, cam, rigKit, pose, nm.x, nm.y, nm.z, -nm.yaw + Math.PI, 1.12);
     const bx = nm.fireX - 20, by = nm.fireY + 10;
     if (!s.calm) {

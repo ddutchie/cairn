@@ -198,3 +198,11 @@ it("gives four distinct resting poses and keeps snow out of caves", async () => 
   sim.weather = "snow";
   expect(evaluateHero(f).pose).toEqual(sheltered);
 });
+
+it("lets a visitor wake a dozing smith and ends the greeting wave", async () => {
+  const { campPose } = await import("./passes/npcs");
+  const kit = new CharacterRigs().getNpcRig("smith", "#ee9944");
+  const pose = (near: boolean, speech: number) => campPose(kit, "smith", 60, 10, near, speech, true, false);
+  expect(pose(false, -1).lift).toBeLessThan(pose(true, -1).lift);
+  expect(pose(true, 28).parts[kit.slot.armL!].pitch).toBeLessThan(pose(true, 80).parts[kit.slot.armL!].pitch - .7);
+});
