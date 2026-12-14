@@ -111,6 +111,7 @@ const LITTLE_FIRE_WEAPONS = {
   "fire-magic": [tone("triangle", 285, 0.24, 0.25, 0, 1200), tone("triangle", 650, 0.19, 0.14, 0.03, 340), tone("noise", 1500, 0.12, 0.12, 0.055, 440)],
 };
 
+const SMALL_FALL = [tone("noise", 1400, 0.18, 0.3, 0, 300), tone("triangle", 380, 0.16, 0.2, 0, 120)];
 const LITTLE_FIRE_CUES = {
   ...FOLEY,
   "world-fire-light": [tone("noise", 480, 0.34, 0.37, 0, 2100), tone("noise", 4300, 0.045, 0.25, 0.16, 850)],
@@ -210,7 +211,8 @@ const LITTLE_FIRE_CUES = {
   "body-fall": [tone("triangle", 110, 0.25, 0.45, 0, 45), tone("noise", 700, 0.25, 0.35, 0, 150)],
   "fire-sputter": [tone("noise", 900, 0.25, 0.22, 0, 300), shape("noise", 3500, 0.06, 0.15, 0.08, undefined, { filter: "band", q: 2 }), tone("triangle", 120, 0.15, 0.15, 0.02, 70)],
   // Each foe falls its own way.
-  "foe-death-small": [tone("noise", 1400, 0.18, 0.3, 0, 300), tone("triangle", 380, 0.16, 0.2, 0, 120)],
+  "foe-death-small": SMALL_FALL,
+  "foe-death-skeleton": SMALL_FALL,
   "foe-death-bat": [shape("triangle", 2200, 0.14, 0.2, 0, 700, { vib: 0.05, vibHz: 24 }), shape("noise", 3000, 0.1, 0.15, 0, undefined, { filter: "band", q: 2 })],
   "foe-death-stalker": [shape("sawtooth", 260, 0.4, 0.25, 0, 90, { filter: "low", cut: 1200, vib: 0.05, vibHz: 9 }), tone("noise", 500, 0.2, 0.2, 0)],
   "foe-death-spitter": [tone("noise", 2400, 0.3, 0.32, 0, 400), shape("sine", 180, 0.25, 0.3, 0.02, 60, {})],

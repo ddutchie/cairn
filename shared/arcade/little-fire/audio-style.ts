@@ -26,15 +26,17 @@ export function effectTakes(key: string): Tone[][] {
   if (!bank || (style !== "hybrid" && style !== "recorded")) return original;
   const takes = original.map((tones, i) => {
     const take = bank[i];
-    if (!take || !clips[take.file]) return tones;
-    let sample = decoded.get(take.file);
-    if (!sample) {
-      sample = decodeClip(clips[take.file]);
-      decoded.set(take.file, sample);
-    }
-    const layer = sampleSlice(sample, 0, 0, 2, take.ratio, take.level);
-    if (style === "recorded") return [layer];
-    return scaleTones([...tones, { ...layer, v: layer.v * 1.3 }], take.trim);
+    if (!take || take.layers.some(layer => !clips[layer.file])) return tones;
+    const layers = take.layers.map(({ file, at, seconds, ratio, level }) => {
+      let sample = decoded.get(file);
+      if (!sample) {
+        sample = decodeClip(clips[file]);
+        decoded.set(file, sample);
+      }
+      return sampleSlice(sample, at, 0, seconds, ratio, level);
+    });
+    if (style === "recorded") return layers;
+    return scaleTones([...tones, ...scaleTones(layers, take.blend)], take.trim);
   });
   rendered.set(key, takes);
   return takes;

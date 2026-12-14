@@ -4,6 +4,7 @@ import { arcadeFx, DEFAULT_ARCADE_FX, parseArcadeFx, setArcadeFx } from "../pixe
 import { measureTones } from "../pixel/mastering";
 import { soundTakes, TAKES } from "../pixel/sound";
 import { effectKey, effectTakes } from "./audio-style";
+import { FOES } from "./foes";
 import { banks } from "./kenney.generated";
 import { LittleFireSim } from "./sim";
 import { graphicsSettingsRows } from "./systems/settings";
@@ -37,16 +38,31 @@ it("defaults old and invalid saves to Hybrid and switches live through all three
   }
 });
 
+it("covers enemy movement, deaths and village work without changing warnings", () => {
+  for (const [kind, foe] of Object.entries(FOES)) {
+    expect(banks.has("amb-move-" + kind), kind).toBe(true);
+    expect(banks.has(foe.tuning.deathCue), kind).toBe(true);
+  }
+  for (const role of ["smith", "keeper", "wayfarer", "peddler", "mystic", "nomad"]) {
+    expect(banks.has("amb-work-" + role), role).toBe(true);
+  }
+  expect(FOES.skeleton.tuning.deathCue).not.toBe(FOES.imp.tuning.deathCue);
+  expect([...banks.keys()].filter(name => name.endsWith("-tell"))).toEqual([]);
+});
+
 it("keeps every recorded and hybrid take near its original loudness and below the peak ceiling", () => {
   expect(banks.has("step-snow")).toBe(true);
-  for (const event of banks.keys()) {
+  for (const [event, bank] of banks) {
     const original = soundTakes(event);
     expect(original, event).toHaveLength(TAKES);
     for (const style of ["recorded", "hybrid"] as const) {
       effectTakes(effectKey(event, style)).forEach((tones, i) => {
         const id = [event, style, i].join(" ");
-        expect(tones[tones.length - 1].wave, id).toBe("sample");
-        expect(tones, id).toHaveLength(style === "hybrid" ? original[i].length + 1 : 1);
+        const start = style === "hybrid" ? original[i].length : 0;
+        const layers = tones.slice(start);
+        expect(layers, id).toHaveLength(bank[i].layers.length);
+        expect(layers[0].at, id).toBe(0);
+        expect(layers.every(t => t.wave === "sample" && t.sample && t.d > 0), id).toBe(true);
         const { loudness, peak } = measureTones(tones);
         expect(peak, id).toBeLessThan(.892);
         expect(Math.abs(loudness - measureTones(original[i]).loudness), id).toBeLessThan(1);

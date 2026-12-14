@@ -3,6 +3,7 @@
  * Imports the real shared TypeScript audio engines directly so any edit
  * rebuilds immediately on refresh.
  */
+import { AUDIO_STYLES, AUDIO_STYLE_LABELS, DEFAULT_ARCADE_FX } from "@cairn/shared/arcade/pixel/fx-settings";
 import { audition, walks, type Audition } from "./audition";
 import { ARMOR_IDS } from "@cairn/shared/arcade/little-fire/equipment";
 import { HERO_SPECS } from "@cairn/shared/arcade/little-fire/models";
@@ -602,6 +603,8 @@ function buildUI(): void {
 
   const select = (id: string) => document.getElementById(id) as HTMLSelectElement;
   const input = (id: string) => document.getElementById(id) as HTMLInputElement;
+  for (const style of AUDIO_STYLES) select("audio-style").add(new Option(AUDIO_STYLE_LABELS[style], style));
+  select("audio-style").value = DEFAULT_ARCADE_FX.audioStyle;
   for (const [id, label] of [["hero", "Hero action"], ["enemy", "Enemy approach"]]) {
     select("sequence").add(new Option(label, id));
   }
@@ -618,6 +621,7 @@ function buildUI(): void {
     if (!input("with-beds").checked) stop.click();
     else if (preset) activatePreset(preset);
     const pcm = audition({
+      audioStyle: select("audio-style").value as Audition["audioStyle"],
       mode, hero: select("hero").value, armor: select("armor").value, surface: select("surface").value,
       foe: select("foe").value as Audition["foe"], detail: select("detail").value as Audition["detail"],
       distance: input("distance").valueAsNumber, blocked: input("blocked").checked,

@@ -4,14 +4,22 @@ import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { soundTakes } from "../shared/arcade/pixel/sound";
-import { measureTones } from "../shared/arcade/pixel/mastering";
+import { measureTones, scaleTones } from "../shared/arcade/pixel/mastering";
 import { dbToGain } from "../shared/arcade/pixel/loudness";
 import { sampleSlice } from "../shared/arcade/pixel/synth";
 import { decodeClip } from "../shared/arcade/little-fire/decode-clip";
 
 const impact = (name: string) => [0, 1, 2].map(i => `impact-sounds/Audio/${name}_00${i}`);
 const rpg = (...names: string[]) => names.map(name => "rpg-audio/Audio/" + name);
-const cues = {
+// Each timed hit is mixed into the same voice. Short tails leave space for attack warnings.
+const hit = (files: string[], ratio = 1, at = 0, gain = 1, seconds = 2) => ({ files, ratio, at, gain, seconds });
+const wood = impact("impactWood_light");
+const cloth = rpg("cloth1", "cloth2", "cloth3");
+const soft = impact("impactSoft_medium");
+const heavy = impact("impactSoft_heavy");
+const leather = rpg("handleSmallLeather", "handleSmallLeather2", "clothBelt");
+const coins = rpg("handleCoins", "handleCoins2");
+const cues: Record<string, string[] | ReturnType<typeof hit>[]> = {
   "step-grass": impact("footstep_grass"),
   "step-snow": impact("footstep_snow"),
   "step-wood": impact("footstep_wood"),
@@ -32,6 +40,34 @@ const cues = {
   "impact-wood": impact("impactPlank_medium"),
   chop: rpg("chop"),
   fell: impact("impactWood_heavy"),
+  "amb-move-imp": [hit(soft, 1.6, 0, 1, .09), hit(soft, 1.85, .095, .7, .1)],
+  "amb-move-crawler": [hit(wood, 2.1, 0, 1, .05), hit(wood, 2.4, .055, .65, .04), hit(wood, 1.95, .13, .75, .06)],
+  "amb-move-bat": [hit(cloth, 1.75, 0, 1, .11), hit(cloth, 2, .115, .72, .1)],
+  "amb-move-stalker": [hit(impact("footstep_grass"), .78, 0, 1, .32)],
+  "amb-move-skeleton": [hit(wood, 1.45, 0, 1, .12), hit(wood, 1.8, .073, .63, .1)],
+  "amb-move-spitter": [hit(leather, .73, 0, 1, .26)],
+  "amb-move-shaman": [hit(cloth, .88, 0, 1, .35), hit(wood, 1.25, .09, .24, .15)],
+  "amb-move-thief": [hit(leather, 1.24, 0, 1, .19), hit(coins, 1.17, .08, .18, .12)],
+  "amb-move-lurker": [hit(cloth, .68, 0, 1, .31)],
+  "amb-move-brute": [hit(heavy, .79, 0, 1, .32), hit(leather, .85, .06, .36, .23)],
+  "amb-move-titan": [hit(impact("impactWood_heavy"), .54, 0, 1, .55), hit(impact("impactMining"), .67, .085, .36, .3)],
+
+  "foe-death-small": [hit(soft, 1.17)],
+  "foe-death-skeleton": [hit(wood, .89), hit(wood, 1.28, .068, .8), hit(wood, 1.62, .15, .5), hit(wood, 1.09, .26, .28)],
+  "foe-death-bat": [hit(cloth, 1.55, 0, 1, .17), hit(soft, 1.4, .125, .58)],
+  "foe-death-stalker": [hit(impact("footstep_grass"), .7), hit(heavy, .93, .12)],
+  "foe-death-spitter": [hit(impact("impactPunch_medium"), .83), hit(leather, .82, .04, .42, .29)],
+  "foe-death-shaman": [hit(cloth, .72), hit(wood, .85, .18, .58), hit(wood, 1.1, .32, .25)],
+  "foe-death-brute": [hit(heavy, .62), hit(impact("impactPlate_light"), .79, .14, .38, .38)],
+  "foe-death-titan": [hit(impact("impactWood_heavy"), .48), hit(heavy, .65, .22), hit(impact("impactMining"), .56, .39, .58)],
+
+  "amb-work-smith": [hit(impact("impactMetal_medium"), .92, 0, 1, .58), hit(impact("impactMetal_medium"), 1.07, .41, .72, .65)],
+  "amb-work-keeper": [hit(impact("impactWood_medium"), .82), hit(wood, 1.03, .17, .65)],
+  "amb-work-mystic": rpg("bookFlip1", "bookFlip2", "bookFlip3"),
+  "amb-work-peddler": coins,
+  "amb-work-wayfarer": cloth,
+  "amb-work-nomad": [hit(leather, .92), hit(wood, .85, .28, .3)],
+  "amb-bridge": [hit(rpg("creak1", "creak2", "creak3"), .83, 0, 1, .56)],
 };
 const clips: Record<string, string> = {};
 function encode(path: string) {
@@ -42,24 +78,35 @@ function encode(path: string) {
 }
 
 // Match the mastered original per take offline so a cold start never has to meter the new layers.
-const banks = Object.entries(cues).map(([event, files]) => {
-  const takes = soundTakes(event).map((original, i) => {
-    const file = files[i % files.length];
-    const sample = decodeClip(clips[file] ??= encode(file));
-    const ratio = [1, .965, 1.03][i];
-    const slice = sampleSlice(sample, 0, 0, 2, ratio, 1);
+const banks = Object.entries(cues).map(([event, recipe]) => {
+  const hits = typeof recipe[0] === "string" ? [hit(recipe as string[])] : recipe as ReturnType<typeof hit>[];
+  const originals = soundTakes(event);
+  if (!originals.length) throw Error("Unknown cue " + event);
+  const takes = originals.map((original, i) => {
+    const layers = hits.map(({ files, ratio, at, gain, seconds }, j) => {
+      const file = files[(i + j) % files.length];
+      const sample = decodeClip(clips[file] ??= encode(file));
+      const speed = ratio * [1, .965, 1.03][i];
+      return { file, tone: sampleSlice(sample, at, 0, seconds, speed, gain) };
+    });
     const target = measureTones(original).loudness;
-    const recorded = measureTones([slice]);
+    const tones = layers.map(layer => layer.tone);
+    const recorded = measureTones(tones);
     const level = Math.min(dbToGain(target - recorded.loudness), .88 / recorded.peak);
-    const hybrid = measureTones([...original, { ...slice, v: level * 1.3 }]);
+    // Keep the synthetic calls, movement rhythms and low end prominent in the new mixes.
+    const blend = event.startsWith("foe-death-") ? .72 : event.startsWith("amb-move-") ? .9 : 1.3;
+    const hybrid = measureTones([...original, ...scaleTones(tones, level * blend)]);
     const trim = Math.min(dbToGain(target - hybrid.loudness), .88 / hybrid.peak);
-    if (!Number.isFinite(level + trim)) throw Error(file);
-    return { file, ratio, level, trim };
+    if (!Number.isFinite(level + trim)) throw Error(event);
+    return { layers: layers.map(({ file, tone }) => ({
+      file, ratio: tone.f, at: tone.at, seconds: tone.d, level: tone.v * level,
+    })), blend, trim };
   });
   return [event, takes];
 });
 writeFileSync("shared/arcade/little-fire/kenney.generated.ts",
   "// Generated by scripts/bake-kenney.ts from Kenney Impact Sounds and RPG Audio (CC0).\n" +
   "export const clips: Record<string, string> = " + JSON.stringify(clips, null, 2) + ";\n" +
-  "export const banks = new Map<string, { file: string; ratio: number; level: number; trim: number }[]>(" +
+  "type Layer = { file: string; ratio: number; at: number; seconds: number; level: number };\n" +
+  "export const banks = new Map<string, { layers: Layer[]; blend: number; trim: number }[]>(" +
   JSON.stringify(banks) + ");\n");

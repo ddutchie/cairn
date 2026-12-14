@@ -2,14 +2,16 @@ import { FOES } from "@cairn/shared/arcade/little-fire/foes";
 import type { FoeKind } from "@cairn/shared/arcade/little-fire/models";
 import { FOLEY, woundCue } from "@cairn/shared/arcade/little-fire/foley";
 import { MASTER_RENDER_GAIN } from "@cairn/shared/arcade/pixel/mastering";
-import { RATE, soundTakes } from "@cairn/shared/arcade/pixel/sound";
+import { effectKey, effectTakes } from "@cairn/shared/arcade/little-fire/audio-style";
+import type { AudioStyle } from "@cairn/shared/arcade/pixel/fx-settings";
+import { RATE } from "@cairn/shared/arcade/pixel/sound";
 import { lowpassPcm, renderPcm } from "@cairn/shared/arcade/pixel/synth";
 import { muffleCutoff } from "@cairn/shared/arcade/pixel/acoustics";
 
 // Scripted listening references, independent of frame rate and the live simulation.
 export const walks: Record<string, string[]> = {
   "act1-day": ["amb-bird-chirp", "amb-leaves", "chop", "fell", "amb-scatter", "amb-woodpecker", "feed", "amb-log"],
-  "act1-village": ["amb-door", "amb-work-smith", "voice-smith-hum", "amb-work-wayfarer", "voice-wayfarer-ask", "voice-smith-cheer", "amb-work-peddler", "amb-door"],
+  "act1-village": ["amb-door", "amb-work-smith", "voice-smith-hum", "amb-work-wayfarer", "voice-wayfarer-ask", "voice-smith-cheer", "amb-work-peddler", "amb-work-mystic", "amb-work-keeper", "amb-work-nomad", "amb-door"],
   "act2-ruins": ["amb-ruin", "amb-wind-gust", "amb-scree", "amb-ember-pop", "amb-branch-creak"],
   dusk: ["amb-evening-song", "amb-river-ripple", "amb-bridge", "step-water", "amb-wet-boot", "amb-owl", "amb-door"],
   "night-patrol": ["amb-owl", "amb-branch-creak", "amb-move-stalker", "foe-ambient-growl", "foe-stalker-tell", "foe-stalker-pounce"],
@@ -23,6 +25,7 @@ export const walks: Record<string, string[]> = {
 
 export interface Audition {
   mode: string;
+  audioStyle: AudioStyle;
   hero: string;
   armor: string;
   surface: string;
@@ -73,7 +76,7 @@ export function audition(options: Audition) {
   events.sort((a, b) => a.at - b.at).forEach(({ at, name, pan, gain }, i) => {
     const extra = name in FOLEY || /-(ask|cheer|sigh)$/.test(name);
     if ((detail === "base" && extra) || (detail === "solo" && !extra)) return;
-    const takes = soundTakes(name);
+    const takes = effectTakes(effectKey(name, options.audioStyle));
     if (!takes.length) throw new Error("Missing audition cue " + name);
     const dry = renderPcm(takes[i % takes.length], MASTER_RENDER_GAIN);
     const pcm = blocked || distance ? lowpassPcm(dry, muffleCutoff(.45 * distance + (blocked ? .5 : 0))) : dry;
