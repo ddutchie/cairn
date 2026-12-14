@@ -710,7 +710,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     let residentInstKb = 0;
     if (cam && (records.length > 0 || this.lastStaticTris > 0 || this.activeResidentBatches.length > 0)) {
       ren.resetStream();
-      ren.setShadowLights?.(qualIdx + 1);
+      ren.setShadowLights?.(Math.min(2, qualIdx + 1));
       ren.uploadCasters?.(fb.casterPos, fb.casterCount);
       let streamTris = 0;
       if (records.length > 0) {

@@ -425,6 +425,9 @@ export function makePortRenderer(
   let curSunShadowSize = 0;
   let lastQuality = 2;
   let hasPtShadow = false;
+  let shadowFrame = 0;
+  let sunShadowValid = false;
+  let ptShadowValid = false;
   /** Point lights shadowed this frame, in atlas row order. */
   const ptSlots: Array<{ light: number; pos: [number, number, number]; range: number; strength: number }> = [];
   let maxPtShadows = MAX_PT_SHADOWS;
@@ -1329,8 +1332,18 @@ export function makePortRenderer(
       if (!ptRig && ptShadowCasters(residentRig.pts).length > 0) ptRig = residentRig;
     }
 
-    if (sunRig && shadowProg && shadowFbo) {
-      const wantShadowSize = lastQuality >= 2 ? SUN_SHADOW_SIZE_HIGH : SUN_SHADOW_SIZE;
+    const wantSun = Boolean(sunRig && shadowProg && shadowFbo);
+    const wantPt = Boolean(ptRig && ptShadowProg && ptShadowFbo);
+    const wantShadowSize = lastQuality >= 2 ? SUN_SHADOW_SIZE_HIGH : SUN_SHADOW_SIZE;
+    const sunResized = wantSun && curSunShadowSize !== wantShadowSize;
+    if (sunResized) sunShadowValid = false;
+    // Alternate sun vs point shadow maps at 30 Hz when both are active & warmed up (halves shadow CPU+GPU cost).
+    const alternate = wantSun && wantPt && sunShadowValid && ptShadowValid;
+    const drawSun = wantSun && (!alternate || (shadowFrame & 1) === 0);
+    const drawPt = wantPt && (!alternate || (shadowFrame & 1) === 1);
+    shadowFrame++;
+
+    if (drawSun && sunRig && shadowProg && shadowFbo) {
       if (curSunShadowSize !== wantShadowSize) {
         if (shadowTex) gl.deleteTexture(shadowTex);
         if (shadowDepth) gl.deleteRenderbuffer(shadowDepth);
@@ -1406,18 +1419,26 @@ export function makePortRenderer(
         }
       }
       hasShadow = true;
+      sunShadowValid = true;
+    } else if (wantSun && sunShadowValid) {
+      hasShadow = true;
+    } else {
+      sunShadowValid = false;
     }
 
     // 2. Point-light shadow atlas: one row of radial faces per casting light.
-    ptSlots.length = 0;
-    if (ptRig && ptShadowProg && ptShadowFbo) {
+    if (drawPt && ptRig && ptShadowProg && ptShadowFbo) {
+      ptSlots.length = 0;
       const pts = ptRig.pts;
       for (const { light, strength } of ptShadowCasters(pts).slice(0, maxPtShadows)) {
         const p = pts[light];
         ptSlots.push({ light, pos: p.pos, range: Math.max(24, p.prm[1] > 0 ? 1 / p.prm[1] : 180), strength: Math.min(1, strength) });
       }
+    } else if (!wantPt) {
+      ptSlots.length = 0;
+      ptShadowValid = false;
     }
-    if (ptSlots.length > 0 && ptRig && ptShadowProg && ptShadowFbo) {
+    if (drawPt && ptSlots.length > 0 && ptRig && ptShadowProg && ptShadowFbo) {
       disableAttribs();
       gl.bindFramebuffer(gl.FRAMEBUFFER, ptShadowFbo);
       gl.viewport(0, 0, PT_SHADOW_WIDTH, PT_SHADOW_HEIGHT);
@@ -1507,6 +1528,9 @@ export function makePortRenderer(
           if (loc >= 0) { gl.vertexAttribDivisor(loc, 0); gl.disableVertexAttribArray(loc); }
         }
       }
+      hasPtShadow = true;
+      ptShadowValid = true;
+    } else if (wantPt && ptShadowValid && ptSlots.length > 0) {
       hasPtShadow = true;
     }
 
@@ -2449,7 +2473,7 @@ export function makePortRenderer(
         const noAo = (auditMute & 1) !== 0;
         if (noAo !== aoHistNoAo) { hasAoHist = false; aoHistNoAo = noAo; }
         gl.uniform1f(u(aoGiProg, "uNoAo"), noAo ? 1 : 0);
-        gl.uniform1i(u(aoGiProg, "uSlices"), quality >= 2 ? 5 : 3);
+        gl.uniform1i(u(aoGiProg, "uSlices"), 3);
         bindRadVol(aoGiProg, radVolActive);
         gl.uniform1f(u(aoGiProg, "uBounce"), litByGi || !hasAoHist ? 0 : GI_BOUNCE);
         gl.uniform2f(u(aoGiProg, "uDstSize"), aoW, aoH);
