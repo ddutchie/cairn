@@ -172,3 +172,7 @@ The harness only runs WebGL. The Metal renderer (`NativeGameView`) is a native v
 ## Adding a game
 
 Add it to `GAMES` in `scripts/arcade-play/games.ts` (the play page, home page and benchmark all read that list) and to the default list in `bench.mjs`. A game needs no extra wiring if its sim takes the standard `{ width, height, hud, inputMode, projects }` spec and its renderer takes `(backend, sim)` — the same contract `PixelGameView` (mobile) and `ArcadeView` (desktop) rely on. The harness feeds it `DEMO_ARCADE_PROJECTS`; its title and blurb come from `CARTRIDGES`.
+
+### Village continuity
+
+Run `node scripts/little-fire-sheets.mjs tmp/little-fire-sheets --village` to compare two cottage yards in the same seeded village on days 1, 4 and 7. The zoomed software frames in `village.png` show the wool drying rack, charred timbers and a makeshift bedroll beside a cold fire ring. The ring is scenery and provides no warmth.

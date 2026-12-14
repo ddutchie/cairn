@@ -205,6 +205,48 @@ function replayVillage(f: CampFrame, bake: VillageBake): void {
     }
   }
 }
+/** A household's striped wool survives the fire. Keep the doorway clear and
+ * put the rack opposite the lantern. The cold camp is purely scenic. */
+function cottageYard(f: CampFrame, c: Cottage, v: Village, stage: VillageStage, put: VillagePut): void {
+  const d = doorOf(c, v), sz = cottageSize(c);
+  const side = (c.id & 1) ? -1 : 1;
+  const offset = side * (d.nx ? sz.hy : sz.hx) * .65;
+  const x = d.x + d.nx * 4 + Math.abs(d.ny) * offset;
+  const y = d.y + d.ny * 4 + Math.abs(d.nx) * offset;
+  const z = f.heightAt(x, y);
+  const cloth = [[47, 125, 134], [172, 71, 47], [92, 98, 160]][c.variant % 3];
+  const timber = [106, 71, 43], ash = [52, 43, 39], stripe = [232, 202, 139];
+  // Local axes run parallel to the wall and out into the yard.
+  const box = (u: number, w: number, h: number, a: number, b: number, height: number, color: number[]) => {
+    const px = x + (d.nx ? d.nx * w : u), py = y + (d.ny ? d.ny * w : u);
+    const hx = (d.nx ? b : a) / 2, hy = (d.ny ? b : a) / 2;
+    put(px - hx, py - hy, z + h, px + hx, py + hy, z + h + height, color[0], color[1], color[2]);
+  };
+  if (stage === "standing") {
+    for (const u of [-3.8, 3.8]) box(u, 0, -1, 1, 1, 10, timber);
+    box(0, 0, 8, 9, 1, 1, timber);
+    box(0, 0, 3, 6, 1.3, 6.3, cloth);
+    box(0, 0, 4, 6.1, 1.5, .85, stripe);
+    return;
+  }
+  box(-3.8, 0, -1, 1, 1, 5, ash);
+  box(0, 0, 0, 8, 1, 1, ash);
+  if (stage === "burning") {
+    box(-1, 0, 1, 4.8, 2, .55, cloth.map(value => Math.round(value * .57)));
+    box(-3, 0, 1, 1, 2.2, .72, ash);
+    return;
+  }
+  if (c.id % 3 !== 0) return;
+  box(0, 2.5, -.4, 8, 4, 1.2, cloth);
+  box(-2.6, 2.5, .8, .85, 4, .25, stripe);
+  box(3, 2.5, .8, 2, 4, 1.3, stripe);
+  for (let i = 0; i < 7; i++) {
+    const angle = i * Math.PI * 2 / 7;
+    box(Math.cos(angle) * 2, 8 + Math.sin(angle) * 2, -.45, 1.5, 1.5, 1.6, [119, 111, 99]);
+  }
+  box(0, 8, -.3, 2.7, 2.7, .7, ash);
+}
+
 function buildVillageBake(f: CampFrame, v: Village, stage: VillageStage, cutKind: string): VillageBake {
   const boxes: VillageBox[] = [];
   const beams: VillageBeamWork[] = [];
@@ -240,6 +282,7 @@ function buildVillageBake(f: CampFrame, v: Village, stage: VillageStage, cutKind
       const hx = nx ? 0.7 : w / 2, hy = ny ? 0.7 : w / 2;
       put(wx - hx, wy - hy, za, wx + hx, wy + hy, zb, rgb[0], rgb[1], rgb[2], false, ek, e0, e1, e2, e3);
     };
+    cottageYard(f, c, v, stage, put);
     // The stone footing outlasts everything.
     const stoneShade = stage === "standing" ? 128 : stage === "burning" ? 70 : 112;
     put(x0 - 1, y0 - 1, z - 1, x1 + 1, y1 + 1, z + 2, stoneShade, stoneShade - 6, stoneShade - 14);
@@ -291,7 +334,7 @@ function buildVillageBake(f: CampFrame, v: Village, stage: VillageStage, cutKind
     const corners = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]];
     for (let pi = 0; pi < 4; pi++) {
       const px = corners[pi][0], py = corners[pi][1];
-      const h = (7 + ((pi * 7 + c.variant * 3) % 7)) * stub;
+      const h = (7 + ((pi * 5 + c.variant * 3) % 7)) * stub;
       put(px - 1.3, py - 1.3, z + 2, px + 1.3, py + 1.3, z + 2 + h, wr, wg, wb);
     }
     for (const [nx, ny] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
@@ -299,7 +342,7 @@ function buildVillageBake(f: CampFrame, v: Village, stage: VillageStage, cutKind
       for (let k = -2; k <= 2; k++) {
         // A gap where the door was, and here and there where the wall fell.
         if ((nx === door.nx && ny === door.ny && k === 0) || (k * 3 + c.id + nx * 5 + ny * 7) % 4 === 0) continue;
-        const h = (2 + ((k + 7 + c.variant) * 5 % 5)) * stub;
+        const h = (2 + ((k + 7 + c.variant) * 3 % 5)) * stub;
         onWall(nx, ny, (k / 2.5) * span, (span / 2.5) * 0.9, z + 2, z + 2 + h, [wr + 8, wg + 6, wb + 4]);
       }
     }
