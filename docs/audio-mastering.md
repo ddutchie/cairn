@@ -97,3 +97,16 @@ The benchmark uses take zero and counts gain reductions below 60% before master 
       integrated for a TV game; raise bus levels if it sits well under).
 - [ ] Mobile: consider a master limiter if stacked effects clip (expo-audio has no bus; would need
       rendering mixed audio or a native audio module).
+
+### A Little Fire scene comparisons
+
+Run from the repository root to measure six steady-state mixes. Omit the WAV argument for a report only.
+
+```sh
+node_modules/.bin/esbuild scripts/audio-meter/scenes.ts --bundle --platform=node --outfile=node_modules/.cache/audio-scenes.cjs
+node node_modules/.cache/audio-scenes.cjs /tmp/little-fire-scenes.wav
+```
+
+Each six-second excerpt uses the live music director, fixed representative ambience levels and a scripted sequence of Hybrid cues. The order is bridge, village, cave, winter, night raid and enraged boss. Both WAV channels carry the same mono signal. Compare at the same playback volume. The report measures each bus and the sum before spatialisation, host limiting or reverb. It does not simulate voice stealing or crossfades.
+
+The mix keeps village music close to conversational level and reduces the base night and boss tracks as percussion builds. The six reference scenes measured −27.8 to −24.3 LUFS integrated in mono after balancing. For changes to weather levels, update the corresponding fixture in the meter.

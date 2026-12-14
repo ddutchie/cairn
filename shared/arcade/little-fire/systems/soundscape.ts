@@ -363,7 +363,7 @@ export class SoundSystem {
     // Above the snow line rain falls as snow, so fade out the rain bed as the hero climbs past it.
     const rainScale = clamp((SNOW_LINE + 3 - this.ctx.hero.z) / 6, 0, 1);
     const zone = this.ctx.zoneAt(this.ctx.hero.x, this.ctx.hero.y);
-    const blizzard = this.ctx.weather === "blizzard" ? 0.95 : 0;
+    const blizzard = this.ctx.weather === "blizzard" ? 0.77 : 0;
     const snow = this.ctx.weather === "snow" ? 0.65 : this.ctx.weather === "blizzard" ? 0.35 : 0;
     const mist = this.ctx.weather === "mist" ? 0.72 : 0;
     const ash = this.ctx.weather === "ash" ? 0.68 : 0;
