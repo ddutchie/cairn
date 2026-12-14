@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { activeResolutionMode, arcadeFx, capCrisp, renderScale, res3dScale, resolutionModes, toggleTaaPatch, DEBUG3D_GROUPS, METAL_ONLY_DEBUG3D, DEBUG3D_VIEWS, DEFAULT_ARCADE_FX, DESKTOP_ARCADE_FX, parseArcadeFx, PHONE_MAX_CRISP, setArcadeFx, vignetteFor } from "./fx-settings";
+import { activeResolutionMode, arcadeFx, arcadeScreenScale, capCrisp, renderScale, res3dScale, resolutionModes, setArcadeScreenScale, subscribeArcadeScreenScale, toggleTaaPatch, DEBUG3D_GROUPS, METAL_ONLY_DEBUG3D, DEBUG3D_VIEWS, DEFAULT_ARCADE_FX, DESKTOP_ARCADE_FX, parseArcadeFx, PHONE_MAX_CRISP, setArcadeFx, vignetteFor } from "./fx-settings";
 
 afterEach(() => setArcadeFx(DEFAULT_ARCADE_FX));
 
@@ -104,14 +104,33 @@ describe("resolutionModes", () => {
     expect(activeResolutionMode({ crisp: 2, upscale: false, taa: true }, 4).id).toBe("native");
   });
 
-  it("drops TAAU cleanly back to Native when Temporal AA is turned off", () => {
-    expect(toggleTaaPatch({ taa: true, upscale: true }, 2)).toEqual({
+  it("drops TAAU cleanly back to Native when Temporal AA is turned off, without touching Pixel", () => {
+    expect(toggleTaaPatch({ crisp: 4, taa: true, upscale: true }, 2)).toEqual({
       taa: false,
       upscale: false,
       crisp: 2,
       res3d: "full",
     });
-    expect(toggleTaaPatch({ taa: true, upscale: false }, 2)).toEqual({ taa: false });
-    expect(toggleTaaPatch({ taa: false, upscale: false }, 2)).toEqual({ taa: true });
+    // Saved crisp: 0 with stale upscale: true stays Pixel when AA is disabled.
+    expect(toggleTaaPatch({ crisp: 0, taa: true, upscale: true }, 2)).toEqual({ taa: false });
+    expect(toggleTaaPatch({ crisp: 2, taa: true, upscale: false }, 2)).toEqual({ taa: false });
+    expect(toggleTaaPatch({ crisp: 2, taa: false, upscale: false }, 2)).toEqual({ taa: true });
+  });
+
+  it("shows Metal's 50% TAAU ratio when metal option is set and notifies screen-scale listeners", () => {
+    expect(resolutionModes(2, { metal: false }).find((m) => m.id === "taau")?.label).toBe("TAAU 67%");
+    expect(resolutionModes(2, { metal: true }).find((m) => m.id === "taau")?.label).toBe("TAAU 50%");
+
+    let calls = 0;
+    const unsub = subscribeArcadeScreenScale(() => {
+      calls += 1;
+    });
+    setArcadeScreenScale(3);
+    expect(arcadeScreenScale()).toBe(3);
+    expect(calls).toBe(1);
+    setArcadeScreenScale(3);
+    expect(calls).toBe(1);
+    setArcadeScreenScale(0);
+    unsub();
   });
 });

@@ -1,4 +1,5 @@
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { PixelRatio, useWindowDimensions } from "react-native";
 import { GamePauseContext } from "@/components/game-pause";
 import { Stack, useRouter } from "expo-router";
 import { ICON_APPEARANCE, ICON_CLOSE, ICON_DEBUG, ICON_LAYERS, ICON_PAUSE, ICON_PLAY, ICON_SOUND_OFF, ICON_SOUND_ON } from "@/components/toolbar-icons";
@@ -43,8 +44,13 @@ export function PixelGameRoute({ children, pausable = true, gameId }: { children
   const hasMetal = useMemo(() => nativeArcadeCapabilities().metal, []);
   const metalActive = hasMetal && renderer === "metal" && (!gameId || NATIVE_ARCADE_GAMES.has(gameId));
   const debugGroups = metalActive ? METAL_DEBUG3D_GROUPS : DEBUG3D_GROUPS;
-  const resModes = resolutionModes();
-  const activeRes = activeResolutionMode(fx);
+  const { width: winW, height: winH } = useWindowDimensions();
+  const dpr = PixelRatio.get() || 1;
+  // Match NativeGameView.swift's game-pixel scale (`max(1, min(round(h/320), floor(w/160)))`) × DPR.
+  const gameScale = Math.max(1, Math.min(Math.round(winH / 320), Math.floor(winW / 160)));
+  const screenScale = Math.max(1, Math.round(gameScale * dpr));
+  const resModes = resolutionModes(screenScale, { metal: metalActive });
+  const activeRes = activeResolutionMode(fx, screenScale, { metal: metalActive });
   const updateFx = (patch: Partial<ArcadeFx>) => void saveArcadeFx(patch);
   const pause = useMemo(() => ({ paused, setPaused }), [paused]);
   return (
@@ -126,7 +132,7 @@ export function PixelGameRoute({ children, pausable = true, gameId }: { children
               <Stack.Toolbar.MenuAction isOn={fx.weather} onPress={() => updateFx({ weather: !fx.weather })}>
                 Weather
               </Stack.Toolbar.MenuAction>
-              <Stack.Toolbar.MenuAction isOn={fx.taa} onPress={() => updateFx(toggleTaaPatch(fx))}>
+              <Stack.Toolbar.MenuAction isOn={fx.taa} onPress={() => updateFx(toggleTaaPatch(fx, screenScale))}>
                 Temporal AA
               </Stack.Toolbar.MenuAction>
             </Stack.Toolbar.Menu>

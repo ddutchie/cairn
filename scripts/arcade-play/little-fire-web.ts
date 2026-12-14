@@ -13,11 +13,12 @@ import { createCanvasBackend, gpuPassMs, gpuRenderStats, setGpuAudit } from "@ap
 import { context, playEvents, playImpactEcho, playSound, setSoundPaused } from "@app/components/arcade/sound";
 import { LittleFireRenderer } from "@cairn/shared/arcade/little-fire/render";
 import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
-import { arcadeFx, DESKTOP_ARCADE_FX, parseArcadeFx, setArcadeFx, subscribeArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, DESKTOP_ARCADE_FX, parseArcadeFx, setArcadeFx, setArcadeScreenScale, subscribeArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import { createFrameProbe } from "@cairn/shared/arcade/pixel/hitch";
 import { NO_HUD, type PixelHud } from "@cairn/shared/arcade/pixel/hud";
 import { INK } from "@cairn/shared/arcade/pixel/painter";
 import { canPause } from "@cairn/shared/arcade/pixel/pause";
+import { fbSizeFor } from "@cairn/shared/arcade/pixel/raster3d";
 import { fitScreen, type ScreenFit } from "@cairn/shared/arcade/pixel/screen-fit";
 import { isRunOver } from "@cairn/shared/arcade/pixel/results";
 import { StepClock } from "@cairn/shared/arcade/pixel/step-clock";
@@ -139,7 +140,7 @@ function boot(): void {
   // Placed by hand, not by the stage's flex centring, so the canvas starts on
   // a whole device pixel and every game pixel covers exactly `fit.k` of them.
   const applyCanvasCss = () => {
-    (globalThis as { __littleFireScreenScale?: number }).__littleFireScreenScale = fit.exact ? fit.k : 0;
+    setArcadeScreenScale(fit.exact ? fit.k : 0);
     canvas.style.position = "absolute";
     canvas.style.left = `${fit.left}px`;
     canvas.style.top = `${fit.top}px`;
@@ -591,12 +592,14 @@ function boot(): void {
           sim.setPhase("night");
           setGpuAudit(true, 0);
           for (let i = 0; i < 60; i++) sim.step();
+          const fb = fbSizeFor(gw, gh, 48_000);
+          const outK = fit.exact ? fit.k : 2;
           const modes: Array<{ name: string; patch: Partial<ArcadeFx> }> = [
-            { name: "PIXEL (640x400)", patch: { quality: "high", crisp: 0, res3d: "game", taa: true, upscale: false } },
-            { name: "TAAU 67% (853x533->1280x800)", patch: { quality: "high", crisp: 4, res3d: "full", taa: true, upscale: true } },
-            { name: "NATIVE (1280x800)", patch: { quality: "high", crisp: 2, res3d: "full", taa: true, upscale: false } },
-            { name: "SUPER 1.5X (1920x1200)", patch: { quality: "high", crisp: 3, res3d: "full", taa: true, upscale: false } },
-            { name: "SUPER 2X (2560x1600)", patch: { quality: "high", crisp: 4, res3d: "full", taa: true, upscale: false } },
+            { name: `PIXEL (3D ${fb.w}x${fb.h})`, patch: { quality: "high", crisp: 0, res3d: "game", taa: true, upscale: false } },
+            { name: `TAAU 67% (3D ${Math.round((fb.w * outK) / 1.5)}x${Math.round((fb.h * outK) / 1.5)}->${fb.w * outK}x${fb.h * outK})`, patch: { quality: "high", crisp: 4, res3d: "full", taa: true, upscale: true } },
+            { name: `NATIVE (3D ${fb.w * 2}x${fb.h * 2})`, patch: { quality: "high", crisp: 2, res3d: "full", taa: true, upscale: false } },
+            { name: `SUPER 1.5X (3D ${fb.w * 3}x${fb.h * 3})`, patch: { quality: "high", crisp: 3, res3d: "full", taa: true, upscale: false } },
+            { name: `SUPER 2X (3D ${fb.w * 4}x${fb.h * 4})`, patch: { quality: "high", crisp: 4, res3d: "full", taa: true, upscale: false } },
           ];
           const pct = (arr: number[], p: number) => {
             const sorted = [...arr].sort((a, b) => a - b);

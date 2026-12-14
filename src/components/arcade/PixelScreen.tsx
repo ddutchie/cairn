@@ -9,7 +9,7 @@
 import { reflectedWeapon } from "@cairn/shared/arcade/pixel/acoustics";
 import { useEffect, useRef, useState } from "react";
 import { clamp } from "@cairn/shared/arcade/pixel/kinds";
-import { arcadeFx, setArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, setArcadeFx, setArcadeScreenScale } from "@cairn/shared/arcade/pixel/fx-settings";
 import { mountPerfOverlay } from "./perf-overlay";
 import { createFrameProbe } from "@cairn/shared/arcade/pixel/hitch";
 import { StepClock } from "@cairn/shared/arcade/pixel/step-clock";
@@ -75,8 +75,27 @@ export function PixelScreen({
   const k = Math.max(0.5, Math.min(width / gameW, height / H));
   useEffect(() => {
     if (width <= 0 || height <= 0) return;
-    const dpr = window.devicePixelRatio || 1;
-    (globalThis as { __littleFireScreenScale?: number }).__littleFireScreenScale = Math.max(1, Math.round(k * dpr));
+    let active = true;
+    let mq: MediaQueryList | null = null;
+    const publish = () => {
+      if (!active) return;
+      const dpr = window.devicePixelRatio || 1;
+      setArcadeScreenScale(Math.max(1, Math.round(k * dpr)));
+    };
+    const watchDpr = () => {
+      mq = window.matchMedia?.(`(resolution: ${window.devicePixelRatio || 1}dppx)`) ?? null;
+      mq?.addEventListener("change", onDprChange, { once: true });
+    };
+    const onDprChange = () => {
+      publish();
+      watchDpr();
+    };
+    publish();
+    watchDpr();
+    return () => {
+      active = false;
+      mq?.removeEventListener("change", onDprChange);
+    };
   }, [k, width, height]);
 
   useEffect(() => {

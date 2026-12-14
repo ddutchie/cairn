@@ -8,7 +8,7 @@
 
 import { Fragment, useSyncExternalStore } from "react";
 import { Sparkles } from "lucide-react";
-import { activeResolutionMode, arcadeFx, DEBUG3D_GROUPS, DEBUG_OVERLAY_ROWS, DESKTOP_ARCADE_FX, METAL_ONLY_DEBUG3D, parseArcadeFx, resolutionModes, setArcadeFx, subscribeArcadeFx, toggleTaaPatch, VOLUME_LEVELS, type ArcadeFx, type Debug3dGroup, type DebugOverlayKey, type QualityTier, type ResolutionModeId, type VignetteLevel, type VolumeLevel } from "@cairn/shared/arcade/pixel/fx-settings";
+import { activeResolutionMode, arcadeFx, arcadeScreenScale, DEBUG3D_GROUPS, DEBUG_OVERLAY_ROWS, DESKTOP_ARCADE_FX, METAL_ONLY_DEBUG3D, parseArcadeFx, resolutionModes, setArcadeFx, subscribeArcadeFx, subscribeArcadeScreenScale, toggleTaaPatch, VOLUME_LEVELS, type ArcadeFx, type Debug3dGroup, type DebugOverlayKey, type QualityTier, type ResolutionModeId, type VignetteLevel, type VolumeLevel } from "@cairn/shared/arcade/pixel/fx-settings";
 import { storage } from "@/lib/storage";
 import { IconButton } from "@/components/ui/icon-button";
 import { MicroLabel, SectionLabel } from "@/components/ui/labels";
@@ -60,8 +60,10 @@ export function ArcadeFxPopover({
   onCap60Change?: (v: boolean) => void;
   onOpenChange?: (open: boolean) => void;
 } = {}) {
-  // Subscribed: the in-game performance overlay can change the debug pass.
+  // Subscribed: the in-game performance overlay can change the debug pass, and
+  // window/DPR resizes can change the native resolution scale while open.
   const fx = useSyncExternalStore(subscribeArcadeFx, arcadeFx, arcadeFx);
+  const screenScale = useSyncExternalStore(subscribeArcadeScreenScale, arcadeScreenScale, arcadeScreenScale);
   const update = (patch: Partial<ArcadeFx>) => storage.set(FX_KEY, setArcadeFx(patch));
   const metalActive = metalAvailable && renderer === "metal";
   const debugGroups: readonly Debug3dGroup[] = metalActive
@@ -73,8 +75,8 @@ export function ArcadeFxPopover({
         { title: "Ray tracing", views: METAL_ONLY_DEBUG3D },
       ]
     : DEBUG3D_GROUPS;
-  const resModes = resolutionModes();
-  const activeRes = activeResolutionMode(fx);
+  const resModes = resolutionModes(screenScale, { metal: metalActive });
+  const activeRes = activeResolutionMode(fx, screenScale, { metal: metalActive });
   const resOptions: { value: ResolutionModeId; label: string; ariaLabel: string }[] = resModes.map((m) => ({
     value: m.id,
     label: m.shortLabel,
@@ -171,7 +173,7 @@ export function ArcadeFxPopover({
               <span className="text-sm text-[var(--text-primary)]">Temporal AA</span>
               <span className="text-2xs text-[var(--text-tertiary)]">Smooths edges over several frames</span>
             </span>
-            <Toggle checked={fx.taa} onCheckedChange={() => update(toggleTaaPatch(fx))} label="Temporal AA" />
+            <Toggle checked={fx.taa} onCheckedChange={() => update(toggleTaaPatch(fx, screenScale))} label="Temporal AA" />
           </label>
           {/* Developer overlays over the running game; sim views (paths, AI) join them here. */}
           <div className="flex flex-col gap-2 border-t border-[var(--border)] pt-2.5">

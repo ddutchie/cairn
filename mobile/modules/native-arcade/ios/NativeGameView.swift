@@ -2631,7 +2631,7 @@ final class NativeGameView: PlatformView {
               let fx = root["fx"] as? [String: Any] else { return nil }
         var c: Int? = nil
         if let raw = fx["crisp"] as? Int {
-            c = raw == 4 ? 4 : raw == 2 ? 2 : 1
+            c = [2, 3, 4].contains(raw) ? raw : 1
         }
         return (c, fx["taa"] as? Bool, fx["upscale"] as? Bool, fx["perfOverlay"] as? Bool, fx["passesOff"] as? [String], fx["inset"] as? String)
     }

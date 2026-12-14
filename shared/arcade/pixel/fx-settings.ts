@@ -54,12 +54,42 @@ export interface ResolutionMode {
   match: (fx: Pick<ArcadeFx, "crisp" | "upscale" | "taa">) => boolean;
 }
 
+export interface ResolutionModeOptions {
+  /** Native Metal uses 2× (50% per side) TAAU rather than WebGL2's 1.5× (67% per side). */
+  metal?: boolean;
+}
+
+const scaleListeners = new Set<() => void>();
+let currentScreenScale = 0;
+
+/** Host's current device-pixels-per-game-pixel scale (0 when unknown). */
+export function arcadeScreenScale(): number {
+  if (currentScreenScale > 0) return currentScreenScale;
+  const raw = (globalThis as { __littleFireScreenScale?: number }).__littleFireScreenScale;
+  return typeof raw === "number" && Number.isFinite(raw) && raw >= 1 ? raw : 0;
+}
+
+/** Publish the host's device-pixels-per-game-pixel scale and notify subscribed UI. */
+export function setArcadeScreenScale(scale: number): void {
+  const next = Number.isFinite(scale) && scale >= 1 ? Math.round(scale) : 0;
+  (globalThis as { __littleFireScreenScale?: number }).__littleFireScreenScale = next;
+  if (next === currentScreenScale) return;
+  currentScreenScale = next;
+  for (const listener of scaleListeners) listener();
+}
+
+/** Subscribe to host screen-scale changes (window resize or display DPR change). */
+export function subscribeArcadeScreenScale(listener: () => void): () => void {
+  scaleListeners.add(listener);
+  return () => void scaleListeners.delete(listener);
+}
+
 /**
  * Display's native whole-pixel scale (2 on Steam Deck 1280×800, 3 on 1080p, 4 on 1440p+/Retina),
  * clamped to CrispLevel (2..4). Falls back to 2 when the host doesn't report a screen scale.
  */
 export function nativeCrisp(screenScale?: number): CrispLevel {
-  const raw = screenScale ?? (globalThis as { __littleFireScreenScale?: number }).__littleFireScreenScale;
+  const raw = screenScale ?? arcadeScreenScale();
   if (typeof raw === "number" && Number.isFinite(raw) && raw >= 2) {
     return (raw >= 4 ? 4 : raw >= 3 ? 3 : 2) as CrispLevel;
   }
@@ -70,8 +100,13 @@ export function nativeCrisp(screenScale?: number): CrispLevel {
  * Unified player-facing resolution presets (replaces the separate Crisp / 3D pixels / Upscale
  * controls across the in-game modal, desktop popover, and mobile toolbar menu).
  */
-export function resolutionModes(screenScale?: number): ResolutionMode[] {
+export function resolutionModes(screenScale?: number, opts?: ResolutionModeOptions): ResolutionMode[] {
   const nat = nativeCrisp(screenScale);
+  const metal = opts?.metal === true;
+  const taauPct = metal ? "50%" : "67%";
+  const taauHint = metal
+    ? "Renders 3D at 50% of output size (2× Metal TAAU) and rebuilds detail over frames"
+    : "Renders 3D at 67% of output size (1.5× TAAU) and rebuilds detail over frames";
   const modes: ResolutionMode[] = [
     {
       id: "pixel",
@@ -84,10 +119,10 @@ export function resolutionModes(screenScale?: number): ResolutionMode[] {
     },
     {
       id: "taau",
-      label: "TAAU 67%",
+      label: `TAAU ${taauPct}`,
       shortLabel: "TAAU",
-      hudLabel: "TAAU 67%",
-      hint: "Renders 3D at 67% of output size (1.5× TAAU) and rebuilds detail over frames",
+      hudLabel: `TAAU ${taauPct}`,
+      hint: taauHint,
       patch: { crisp: 4, res3d: "full", upscale: true, taa: true },
       match: (fx) => fx.crisp >= 2 && fx.upscale && fx.taa,
     },
@@ -96,7 +131,7 @@ export function resolutionModes(screenScale?: number): ResolutionMode[] {
       label: "Native",
       shortLabel: "Native",
       hudLabel: "NATIVE",
-      hint: "Renders 3D at native display resolution",
+      hint: "Matches the display's pixel scale without supersampling",
       patch: { crisp: nat, res3d: "full", upscale: false },
       match: (fx) => fx.crisp === nat && !(fx.upscale && fx.taa),
     },
@@ -110,7 +145,7 @@ export function resolutionModes(screenScale?: number): ResolutionMode[] {
       label: `Super ${ratio}×`,
       shortLabel: `${ratio}×`,
       hudLabel: `SUPER ${ratio}X`,
-      hint: `Supersampled ${ratio}× above native resolution (sharper, heavier GPU load)`,
+      hint: `Supersampled ${ratio}× above native scale (sharper, heavier GPU load)`,
       patch: { crisp: k, res3d: "full", upscale: false },
       match: (fx) => fx.crisp === k && !(fx.upscale && fx.taa),
     });
@@ -122,17 +157,18 @@ export function resolutionModes(screenScale?: number): ResolutionMode[] {
 export function activeResolutionMode(
   fx: Pick<ArcadeFx, "crisp" | "upscale" | "taa">,
   screenScale?: number,
+  opts?: ResolutionModeOptions,
 ): ResolutionMode {
-  const modes = resolutionModes(screenScale);
+  const modes = resolutionModes(screenScale, opts);
   return modes.find((m) => m.match(fx)) ?? modes.find((m) => m.id === "native") ?? modes[0];
 }
 
-/** Toggle Temporal AA; if TAAU is active, turning TAA off drops cleanly back to Native. */
+/** Toggle Temporal AA; if TAAU is actually active (`crisp >= 2`), turning TAA off drops cleanly back to Native. */
 export function toggleTaaPatch(
-  fx: Pick<ArcadeFx, "taa" | "upscale">,
+  fx: Pick<ArcadeFx, "crisp" | "taa" | "upscale">,
   screenScale?: number,
 ): Partial<ArcadeFx> {
-  return fx.taa && fx.upscale
+  return fx.crisp >= 2 && fx.taa && fx.upscale
     ? { taa: false, upscale: false, crisp: nativeCrisp(screenScale), res3d: "full" }
     : { taa: !fx.taa };
 }
