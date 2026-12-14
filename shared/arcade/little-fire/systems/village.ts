@@ -18,6 +18,7 @@
  * The village stays for the rest of the run, and a save keeps it whole (the
  * workspace's notes may have changed since).
  */
+import { BEDS, TRAVEL, HOUSEHOLDS } from "./refuge";
 import { mulberry32 } from "../../pixel/terrain";
 import { actForDay } from "../acts";
 import {
@@ -60,6 +61,7 @@ export interface Village {
   stall?: { x: number; y: number; z: number };
   /** Burned at Act II's dawn; until then the cottages stand and Bram lives here. */
   burned: boolean;
+  refuge?: number[];
   /** Where the raiders come from: the village's bearing from the fire. */
   bearing: number;
   x: number;
@@ -84,7 +86,7 @@ export function ruinSignLine(v: Village): string {
 }
 
 export type VillageCtx = Pick<SimCtx,
-  | "addScore" | "banner" | "burst" | "calm" | "canWalkTo" | "day" | "endRun" | "events" | "fire" | "hero" | "heroChopDamage"
+  | "addScore" | "banner" | "burst" | "calm" | "canWalkTo" | "cycleTick" | "day" | "endRun" | "events" | "fire" | "hero" | "heroChopDamage"
   | "isWater" | "nextId" | "npcs" | "particles" | "phase" | "pops" | "projects" | "pushDrop" | "rand" | "rocks" | "seed" | "shake" | "state"
   | "riverCenterY" | "riverHalfWidth" | "riverSide" | "surfaceZ" | "t" | "trees" | "zoneAt" | "spawnAmbushPack">;
 
@@ -378,6 +380,22 @@ export class VillageSystem {
     for (const c of v.cottages) for (const b of c.beams) if (b.shake > 0) b.shake--;
     if (this.ctx.state !== "play") return;
     const hero = this.ctx.hero;
+    if (v.burned) {
+      const daylight = this.ctx.phase === "day";
+      const progress = v.refuge ??= [];
+      const count = Math.min(BEDS.length, v.cottages.length, this.ctx.day - 3);
+      if (daylight && progress.length < count) {
+        progress.push(0);
+        this.ctx.banner("Survivors on the road · Keep the fire at 35%", "#ffd27a");
+      }
+      const i = progress.findIndex(t => t < TRAVEL);
+      const fire = this.ctx.fire;
+      if (i >= 0 && (progress[i] > 0 || (daylight && this.ctx.cycleTick >= 300 && fire.lit && fire.fuel >= .35 * fire.maxFuel))) {
+        if (++progress[i] === TRAVEL) {
+          this.ctx.banner(HOUSEHOLDS[i].name + " has found shelter at your fire", HOUSEHOLDS[i].accent);
+        }
+      }
+    }
     // Act III on: walking up to the charred sign on the square reads it, once.
     if (this.stage === "remnants" && !v.noteRead) {
       const sign = ruinSign(v);

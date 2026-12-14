@@ -5,7 +5,9 @@
 import { bannerMesh } from "../../pixel/lowpoly";
 import { drawMovingRig, HUMANOID_SLOTS, humanoidPose, idleLayer, posePart, type RigKit } from "../../pixel/rig";
 import { rgb } from "../../pixel/terrain";
-import { residentsAt } from "../systems/residents";
+import { BEDS, TRAVEL } from "../systems/refuge";
+import { bedroll } from "./norse";
+import { localsAt } from "../systems/residents";
 import type { NpcRole } from "../models";
 import { METEOR_APPROACH } from "../sim";
 import type { FrameCtx } from "./frame";
@@ -66,8 +68,14 @@ export function drawNpcs(f: NpcsFrame): void {
   const s = f.sim;
   const fb = f.fb;
   const { cx, cy, propR2 } = f;
-  if (s.village && !s.village.burned && Math.hypot(cx - s.village.x, cy - s.village.y) < Math.sqrt(propR2) + 165) {
-    for (const r of residentsAt(s.village, s.cycleTick)) {
+  if (s.village && (s.village.burned || Math.hypot(cx - s.village.x, cy - s.village.y) < Math.sqrt(propR2) + 165)) {
+    for (const [i, t] of (s.village.refuge ?? []).entries()) {
+      const { x, y } = BEDS[i];
+      if (t === TRAVEL && (x - cx) ** 2 + (y - cy) ** 2 < propR2) {
+        fb.drawMesh(cam, bedroll(i), x, y, f.heightAt(x, y), -Math.atan2(x, y), 1, 1);
+      }
+    }
+    for (const r of localsAt(s.village, s.cycleTick)) {
       if ((r.x - cx) ** 2 + (r.y - cy) ** 2 > propR2) continue;
       const kit = f.rigs.getNpcRig(r.role, r.accent, r.index);
       const z = f.heightAt(r.x, r.y);

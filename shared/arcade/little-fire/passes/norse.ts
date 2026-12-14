@@ -1,3 +1,4 @@
+import { HOUSEHOLDS } from "../systems/residents";
 import { LowPoly } from "../../pixel/lowpoly";
 import { mulberry32 } from "../../pixel/terrain";
 import type { Mesh3D } from "../../pixel/raster3d";
@@ -106,6 +107,21 @@ export function stockade(snowy: boolean): Mesh3D {
     m.column(x, 0, h, 2.1, .18, 4, 5, { c: snowy ? snow : "#d0a16b" });
   }
   m.box(0, -1.9, 10, 17, 1, 1.5, dark);
+  const mesh = m.build();
+  meshes.set(key, mesh);
+  return mesh;
+}
+
+export function bedroll(index: number): Mesh3D {
+  const key = "bed" + index;
+  const hit = meshes.get(key);
+  if (hit) return hit;
+  const m = new LowPoly(mulberry32(index));
+  m.box(0, 0, -.5, 10, 15, 1.6, dark);
+  m.box(0, -2, 1, 9, 11, 1, { c: HOUSEHOLDS[index].accent });
+  m.box(0, 2, 2, 9, 1, .25, beam);
+  m.seg([-4, 5, 2], [4, 5, 2], 1.7, 1.7, 6, { c: "#eee0bb" });
+  for (const y of [-2, 1, 4]) m.seg([6, y, 1], [13, y, 1], 1.5, 1.5, 5, cut);
   const mesh = m.build();
   meshes.set(key, mesh);
   return mesh;

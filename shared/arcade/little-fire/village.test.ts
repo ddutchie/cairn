@@ -1,3 +1,4 @@
+import { BEDS } from "./systems/refuge";
 import { describe, expect, it } from "vitest";
 import { DEMO_DATA } from "../pixel/arcade-data";
 import { LittleFireSim } from "./sim";
@@ -229,4 +230,28 @@ it("brings the households to the square at dusk and leaves a single night watch"
   expect(residentsAt(v, 1400)).toEqual(residentsAt(v, 1400));
   v.burned = true;
   expect(residentsAt(v, 1400)).toHaveLength(0);
+});
+
+it("brings survivors in one at a time and keeps their beds through a save", () => {
+  const sim = runOn(4);
+  Object.assign(sim, { state: "play", phase: "day", cycleTick: 500 });
+  const step = () => inner(sim).villageSystem.step();
+  sim.fire.fuel = 1;
+  step();
+  expect(sim.village!.refuge).toEqual([0]);
+  sim.fire.fuel = sim.fire.maxFuel;
+  for (let i = 0; i < 480; i++) step();
+  expect(sim.village!.refuge).toEqual([480]);
+  sim.day = 6;
+  for (let i = 0; i < 960; i++) step();
+  sim.fire.fuel = 1;
+  step();
+  sim.dismissStoryCard();
+  sim.suspend();
+  let save: LittleFireSave | null = null;
+  sim.persist(s => { save = JSON.parse(JSON.stringify(s)); return true; });
+  const resumed = new LittleFireSim({ ...SIZE, save: save! });
+  resumed.continueRun();
+  for (const bed of BEDS) expect(inner(resumed).canWalkTo(bed.x, bed.y)).toBe(true);
+  expect(resumed.village!.refuge).toEqual([480, 480, 480]);
 });

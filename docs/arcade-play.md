@@ -175,4 +175,8 @@ Add it to `GAMES` in `scripts/arcade-play/games.ts` (the play page, home page an
 
 ### Village continuity
 
-Run `node scripts/little-fire-sheets.mjs tmp/little-fire-sheets --village` to compare two cottage yards in the same seeded village on days 1, 4 and 7. The zoomed software frames in `village.png` show the wool drying rack, charred timbers and a makeshift bedroll beside a cold fire ring. The ring is scenery and provides no warmth.
+Run `node scripts/little-fire-sheets.mjs tmp/little-fire-sheets --village` to compare the market and longhouse on days 1, 4 and 7. Run the same command with one of these flags in place of `--village`.
+
+- `--gate` shows the watchtower and dragon hall in clear weather and forced snow for comparison.
+- `--residents` shows day, dusk and night routines and writes a separate household portrait sheet.
+- `--refuge` shows each survivor on the road and the growing camp on days 4–6 with a full hearth. In play, keep the fire lit at 35% fuel or above for departures during daylight.

@@ -1,16 +1,7 @@
-import type { NpcRole } from "../models";
+import { BEDS, TRAVEL, HOUSEHOLDS } from "./refuge";
+export { HOUSEHOLDS } from "./refuge";
 import { CYCLE_FRAMES, DUSK_FRAC, NIGHT_FRAC } from "../tuning";
 import { SQUARE_R, doorOf, type Village } from "./village";
-
-export const HOUSEHOLDS = [
-  { name: "Astrid", role: "keeper", accent: "#edbb67" },
-  { name: "Einar", role: "smith", accent: "#ef8d54" },
-  { name: "Tor", role: "wayfarer", accent: "#b6cb88" },
-  { name: "Liv", role: "mystic", accent: "#e3a9e6" },
-  { name: "Signe", role: "peddler", accent: "#68c8cc" },
-  { name: "Leif", role: "wayfarer", accent: "#f0b86f" },
-  { name: "Ida", role: "keeper", accent: "#96b7e6" },
-] as const satisfies readonly { name: string; role: NpcRole; accent: string }[];
 
 const dusk = CYCLE_FRAMES * DUSK_FRAC, night = CYCLE_FRAMES * NIGHT_FRAC;
 const ramp = (t: number) => Math.min(1, Math.max(0, t));
@@ -47,5 +38,26 @@ export function residentsAt(v: Village, tick: number) {
       yaw: Math.atan2(dx, dy) + (walk && !inward ? Math.PI : 0),
       walk, stride: distance * travel * .29 * (inward ? 1 : -1), working: travel === 0 && tick < dusk,
       timber: index === 2 && walk && inward, index }];
+  });
+}
+
+/** Follow the village bearing, then circle the hearth to the assigned bed. */
+export function localsAt(v: Village, tick: number) {
+  if (!v.burned) return residentsAt(v, tick);
+  return (v.refuge ?? []).map((elapsed, index) => {
+    const bed = BEDS[index], u = elapsed / TRAVEL;
+    const angle = Math.atan2(bed.y, bed.x) - v.bearing;
+    const turn = Math.atan2(Math.sin(angle), Math.cos(angle));
+    const at = (t: number) => {
+      const a = v.bearing + turn * ramp((t - .55) / .45);
+      const radius = 168 + index * 25;
+      const r = radius + (Math.hypot(bed.x, bed.y) - 11 - radius) * ramp(t / .65);
+      return { x: Math.cos(a) * r, y: Math.sin(a) * r };
+    };
+    const { x, y } = at(u), next = at(u + .002);
+    const walk = u > 0 && u < 1;
+    return { ...HOUSEHOLDS[index], index, key: v.cottages[index], x, y,
+      yaw: walk ? Math.atan2(next.x - x, next.y - y) : Math.atan2(-x, -y),
+      walk, stride: elapsed * .16, timber: false, working: u === 1 && tick < dusk && tick % 680 < 240 };
   });
 }

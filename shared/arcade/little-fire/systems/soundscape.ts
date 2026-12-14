@@ -17,7 +17,7 @@ import { FOES } from "../foes";
 import type { Enemy } from "../sim";
 import { nextAmbientCall, type AmbientCall } from "../soundscape";
 import { isGusty, isRainy, isSnowy, SNOW_LINE } from "../weather";
-import { residentsAt } from "./residents";
+import { localsAt } from "./residents";
 import { actForDay } from "../acts";
 import type { SimCtx } from "./ctx";
 import { computeMusicLevels, type MusicLevels } from "./music";
@@ -555,7 +555,7 @@ export class SoundSystem {
 
   private nearbyLife(): void {
     const { animT, hero, cave, fire, weather, phase, village, rimNomad } = this.ctx;
-    if (cave || village?.burned || phase === "night" || animT < this.hushUntil) this.reply = undefined;
+    if (cave || phase === "night" || animT < this.hushUntil) this.reply = undefined;
     if (animT < this.hushUntil) return;
     const near = (p: { x: number; y: number }) => Math.hypot(hero.x - p.x, hero.y - p.y);
     const warm = !cave && fire.lit && near(fire) < 42;
@@ -574,7 +574,7 @@ export class SoundSystem {
       || !!(rimNomad && rimNomad.sayTimer > 0 && near(rimNomad) < 85);
     if (speaking || this.danger) this.reply = undefined;
     if (this.reply && animT >= this.reply.at) {
-      const reply = village && residentsAt(village, this.ctx.cycleTick).find(r => r.index === this.reply?.index);
+      const reply = village && localsAt(village, this.ctx.cycleTick).find(r => r.index === this.reply?.index);
       if (reply && near(reply) < 100) this.soundAt(this.ctx.soundRand() < .34 ? `voice-${reply.role}-cheer` : `voice-${reply.role}-hum`, reply, .43);
       this.reply = undefined;
     }
@@ -583,7 +583,7 @@ export class SoundSystem {
     if (this.danger || phase === "night" || speaking) return;
     const npc = this.ctx.npcs.find(n => n.sayTimer <= 0 && near(n) < 85);
     const house = village?.cottages.find(c => near(c) < 75);
-    const locals = village && near(village) < 225 ? residentsAt(village, this.ctx.cycleTick)
+    const locals = village && (village.burned || near(village) < 225) ? localsAt(village, this.ctx.cycleTick)
       .filter(r => near(r) < 92).sort((a, b) => near(a) - near(b)) : [];
     const [speaker, other] = locals;
     if (speaker && (!house || this.ctx.soundRand() < .78)) {
