@@ -707,6 +707,8 @@ export class LittleFireSim implements RendererPort {
   weapon: WeaponId = "standard";
   /** Arrows loosed this run, for the rope arrow (every `ROPE_EVERY`th). */
   private skillShots = 0;
+  /** Shot/strike count used to prime every-4th-hit class skills (Rope Arrows, Tempest Nova). */
+  get skillCharge(): number { return this.skillShots; }
   armor: ArmorId = "clothes";
   hasForgedWeapon = false;
   gearRolls: Partial<Record<EquipmentId, GearRoll>> = {};

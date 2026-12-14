@@ -886,9 +886,9 @@ export class FoeSystem {
       for (const dist of [BLINK_DIST, BLINK_DIST * 0.6]) {
         const x = hero.x + Math.cos(away + turn) * dist, y = hero.y + Math.sin(away + turn) * dist;
         if (!this.ctx.cave && Math.hypot(x, y) > WORLD_R - 10) continue;
-        if (!this.ctx.canWalkTo(x, y)) continue;
+        if (!this.ctx.canWalkTo(x, y, false, hero.z)) continue;
         this.ctx.burst(hero.x, hero.y, hero.z + 8, "#ffad58", 10);
-        Object.assign(hero, { x, y, z: this.ctx.surfaceZ(x, y), blinkCd: Math.round(BLINK_COOLDOWN * EMBER_HEART[this.ctx.relicLevel("ember-heart")]), hurtTimer: 14 });
+        Object.assign(hero, { x, y, z: this.ctx.surfaceZ(x, y, hero.z), blinkCd: Math.round(BLINK_COOLDOWN * EMBER_HEART[this.ctx.relicLevel("ember-heart")]), hurtTimer: 14 });
         this.ctx.moveTarget = null;
         this.ctx.burst(x, y, hero.z + 8, "#ffad58", 10);
         this.ctx.events.push("fire-magic");

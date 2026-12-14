@@ -75,17 +75,48 @@ export function drawHero(f: HeroFrame): void {
   const { kit, pose, lungeX, lungeY, pitch, zOff } = evaluateHero(f);
   const x = h.x + lungeX, y = h.y + lungeY;
   drawMovingRig(h, f.fb, f.cam, kit, pose, x, y, h.z + zOff, -h.yaw + Math.PI, tint, f.sunExposure(x, y, h.z + 8), pitch);
+  drawHeroSkillWisps(f, f.cam, x, y, h.z + zOff);
+}
+
+/** Orbiting glowing wisps around the hero indicating ready/active class skills (surface and cave). */
+export function drawHeroSkillWisps(f: Pick<HeroFrame, "sim" | "fb">, cam: HeroFrame["cam"], x: number, y: number, baseZ: number): void {
+  const s = f.sim, fb = f.fb;
+  const t = s.calm ? 0 : s.animT;
+  const drawWisp = (angle: number, radius: number, z: number, outer: readonly [number, number, number], core: readonly [number, number, number]) => {
+    const wx = x + Math.cos(angle) * radius;
+    const wy = y + Math.sin(angle) * radius;
+    const rig = fb.lights;
+    fb.setLights(null);
+    fb.glowPaint = 150;
+    fb.drawBox(cam, wx - 1.5, wy - 1.5, z - 1.5, wx + 1.5, wy + 1.5, z + 1.5, outer[0], outer[1], outer[2]);
+    fb.glowPaint = 235;
+    fb.drawBox(cam, wx - 0.8, wy - 0.8, z - 0.8, wx + 0.8, wy + 0.8, z + 0.8, core[0], core[1], core[2]);
+    fb.glowPaint = 0;
+    fb.setLights(rig);
+  };
+
   if (s.heroClass === "keeper" && !s.calm) {
     // Radiant golden solar motes orbiting the ascended Hearth Keeper.
-    const fb = f.fb;
     fb.glowPaint = 230;
     for (let i = 0; i < 3; i++) {
-      const a = s.animT * 0.08 + (i * Math.PI * 2) / 3;
+      const a = t * 0.08 + (i * Math.PI * 2) / 3;
       const mx = x + Math.cos(a) * 9.5, my = y + Math.sin(a) * 9.5;
-      const mz = h.z + zOff + 13 + Math.sin(s.animT * 0.11 + i * 2.1) * 3.5;
-      fb.drawBox(f.cam, mx - 0.85, my - 0.85, mz - 0.85, mx + 0.85, my + 0.85, mz + 0.85, 255, i === 0 ? 248 : 224, i === 0 ? 185 : 102, false, 1);
+      const mz = baseZ + 13 + Math.sin(t * 0.11 + i * 2.1) * 3.5;
+      fb.drawBox(cam, mx - 0.85, my - 0.85, mz - 0.85, mx + 0.85, my + 0.85, mz + 0.85, 255, i === 0 ? 248 : 224, i === 0 ? 185 : 102, false, 1);
     }
     fb.glowPaint = 0;
+    if (s.hasSkill("tempest-nova") && s.skillCharge % 4 === 3) {
+      drawWisp(-t * 0.1 + 1.2, 11.5, baseZ + 16 + Math.sin(t * 0.14) * 2, [110, 215, 255], [235, 250, 255]);
+    }
+    return;
+  }
+
+  if (s.heroClass === "magic" && s.hasSkill("ember-blink") && s.hero.blinkCd === 0) {
+    drawWisp(t * 0.09, 10.5, baseZ + 13 + Math.sin(t * 0.13) * 2.2, [46, 230, 200], [255, 224, 150]);
+  } else if (s.heroClass === "range" && s.hasSkill("rope-arrows") && s.skillCharge % 4 === 3) {
+    drawWisp(t * 0.09, 10.5, baseZ + 13 + Math.sin(t * 0.13) * 2.2, [168, 224, 95], [235, 255, 195]);
+  } else if (s.heroClass === "melee" && s.hearthShieldUp) {
+    drawWisp(t * 0.075, 11, baseZ + 12 + Math.sin(t * 0.11) * 2, [255, 168, 72], [255, 240, 190]);
   }
 }
 

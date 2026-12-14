@@ -31,7 +31,7 @@ import { evaluateFoe, foeTint, shatterFoe } from "../foes";
 import type { FrameCtx } from "../frame";
 import { appendSkyBoltLights, drawSkyBolts, skyBoltFlash } from "../projectiles";
 import { drawHearingDebug, drawSlamRings } from "../fx";
-import { HEAL_FX_TICKS, drawHealGlow, drawKnockdownStars, evaluateHero } from "../hero";
+import { HEAL_FX_TICKS, drawHealGlow, drawHeroSkillWisps, drawKnockdownStars, evaluateHero } from "../hero";
 import { drawActionButton, drawBossBar, drawHudHealth } from "../hud/hud";
 import { drawDebugOverlays, recordDebugLights } from "../hud/debug";
 import { drawEnemyHealthBars } from "../hud/overlays";
@@ -799,6 +799,7 @@ export function drawCave(f: CaveFrame): void {
   } else {
     const look = evaluateHero(f);
     drawMovingRig(hero, fb, cam, look.kit, look.pose, hero.x + look.lungeX, hero.y + look.lungeY, hero.z + look.zOff, -hero.yaw + Math.PI, 1.3, 1, look.pitch);
+    drawHeroSkillWisps(f, cam, hero.x + look.lungeX, hero.y + look.lungeY, hero.z + look.zOff);
     drawHealGlow(f, cam);
     // Hip lantern hung from the belt on the hero's free (right) side: clip, base, cap, and voxel flame.
     const hipX = hero.x + fwdX * 1.2 + rightX * 4.2;
