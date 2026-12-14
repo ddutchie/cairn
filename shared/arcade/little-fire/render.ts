@@ -599,18 +599,17 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   gearShot(): { eye: { x: number; y: number; z: number }; target: { x: number; y: number; z: number } } {
     const s = this.sim;
     const h = s.hero;
-    const distance = s.cave ? 72 : 98;
     const swing = 0.12;
     // In front of the hero and a little aside, on whichever side keeps the tent out of the way.
-    const clear = (a: number) => {
+    const clear = (a: number, dist: number) => {
       const t = s.tent;
       if (s.cave) {
-        const x = Math.sin(a) * distance, y = Math.cos(a) * distance;
+        const x = Math.sin(a) * dist, y = Math.cos(a) * dist;
         return [0.4, 0.7, 1].every(k => s.canWalkTo(h.x + x * k, h.y + y * k, true, h.z));
       }
       if (!t) return true;
       for (const k of [-swing, 0, swing]) {
-        const ex = h.x + Math.sin(a + k) * distance, ey = h.y + Math.cos(a + k) * distance;
+        const ex = h.x + Math.sin(a + k) * dist, ey = h.y + Math.cos(a + k) * dist;
         const dx = ex - h.x, dy = ey - h.y, len2 = dx * dx + dy * dy;
         const u = clamp(((t.x - h.x) * dx + (t.y - h.y) * dy) / len2, 0, 1);
         if (Math.hypot(h.x + dx * u - t.x, h.y + dy * u - t.y) < 34) return false;
@@ -618,14 +617,23 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       return true;
     };
     const angles = [0.45, -0.45, 1.1, -1.1, 1.8, -1.8, Math.PI];
-    const side = angles.find(o => clear(h.yaw + o)) ?? (s.cave ? Math.PI : 0.45);
+    let distance = s.cave ? 72 : 98;
+    let side = angles.find(o => clear(h.yaw + o, distance));
+    if (side === undefined && s.cave) {
+      distance = 54;
+      side = angles.find(o => clear(h.yaw + o, distance));
+    }
+    side ??= 0.45;
     const turn = s.calm ? 0 : Math.sin(s.t * 0.012) * swing;
     const a = h.yaw + side + turn;
+    const ex = h.x + Math.sin(a) * distance;
+    const ey = h.y + Math.cos(a) * distance;
+    const groundZ = s.cave ? s.surfaceZ(ex, ey, h.z) : this.heightAt(ex, ey);
     const target = { x: h.x, y: h.y, z: h.z + 12 };
     const eye = {
-      x: h.x + Math.sin(a) * distance,
-      y: h.y + Math.cos(a) * distance,
-      z: Math.max(h.z + 26, this.heightAt(h.x + Math.sin(a) * distance, h.y + Math.cos(a) * distance) + 10),
+      x: ex,
+      y: ey,
+      z: Math.max(h.z + (s.cave ? 20 : 26), groundZ + 10),
     };
     return this.centerSheetShot(eye, target, s.sheetLayout().window);
   }

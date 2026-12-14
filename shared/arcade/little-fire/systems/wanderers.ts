@@ -134,6 +134,7 @@ export class WandererSystem {
     const options = this.npcTradeOptions(npc);
     const offer = options[action];
     if (!offer.enabled) return false;
+    const wasOpen = this.ctx.npcTrade === npc;
     npc.discovered = true;
     this.ctx.npcTrade = null;
     this.ctx.hero.wood -= offer.cost;
@@ -155,6 +156,10 @@ export class WandererSystem {
         life: 55,
       });
       this.ctx.burst(npc.fireX, npc.fireY, npc.fireZ + 8, npc.accent, 10);
+      if (wasOpen) {
+        const next = this.npcTradeOptions(npc);
+        if (next.topup.enabled || next.upgrade.enabled) this.ctx.npcTrade = npc;
+      }
       return true;
     }
 

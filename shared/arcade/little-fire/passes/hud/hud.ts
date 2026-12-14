@@ -345,24 +345,76 @@ export function drawBossBar(f: HudFrame, hud: ReturnType<typeof hudFrame>, y: nu
   return true;
 }
 
+function drawDomeCooldownRing(
+  f: HudFrame,
+  r: { x: number; y: number; w: number; h: number },
+  frac: number,
+  active: boolean,
+  color: string,
+  depth = 3,
+): void {
+  const cx = Math.round(r.x + r.w / 2);
+  const cy = Math.round(r.y + r.h / 2);
+  const rr = Math.max(4, Math.floor(Math.min(r.w, r.h) / 2) - 1);
+  const lift = active ? 0 : Math.min(3, depth);
+  const faceCy = cy + 1 - lift;
+  const ringR = Math.max(2, rr - 1);
+  const end = -Math.PI / 2 + clamp(frac, 0, 1) * Math.PI * 2;
+  const seen = new Set<number>();
+  for (let a = -Math.PI / 2; a <= end; a += 0.08) {
+    const px = Math.round(cx + Math.cos(a) * ringR);
+    const py = Math.round(faceCy + Math.sin(a) * ringR);
+    const key = (px + 512) * 2048 + (py + 512);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    f.px(px, py, color, 1, 0.95);
+  }
+}
+
 export function drawActionButton(f: HudFrame): void {
   const s = f.sim;
   const ab = s.actionButtonRect();
   const spec = HERO_SPECS[s.heroClass];
   const target = s.findActionTarget();
   const down = s.hero.knockdownTimer > 0;
+  const active = !down && s.hero.swingTimer > 0;
   const actLabel = down ? "DOWN" : s.canDrainCaveLake ? "DRAIN" : s.nearbyGateLever ? "UNBAR" : s.nearbyCaveDrop ? "DROP" : target?.kind === "enemy" ? "ATK" : target?.kind === "tree" ? "CHOP" : s.nearbyBeam ? "PRY" : s.nearbyCrackedWall ? "BREAK" : s.heroClass === "magic" ? "CAST" : s.heroClass === "range" ? "SHOT" : "AXE";
+  const ringCol = target?.kind === "enemy" ? "#ff7a8a" : spec.accent;
   f.bevelButton(ab, actLabel, {
     shape: "dome",
     bg: down ? "#38202a" : target?.kind === "enemy" ? "#8c2c3c" : "#245874",
-    accent: down ? "#ff7242" : target?.kind === "enemy" ? "#ff7a8a" : spec.accent,
+    accent: down ? "#ff7242" : s.hero.attackCd > 0 ? "#4e5974" : ringCol,
     fg: down ? "#ffb347" : "#ffffff",
     subLabel: down ? "---" : s.controllerMode === "remote" ? "OK" : s.controllerConnected ? "A" : s.inputMode === "pointer" ? "SPC" : "TAP",
     subFg: down ? "#ff8d5c" : "#d8f2ff",
     disabled: down,
-    active: !down && s.hero.swingTimer > 0,
+    active,
     depth: 3,
   });
+  if (!down && s.hero.attackCd > 0) {
+    const frac = clamp(1 - s.hero.attackCd / Math.max(1, spec.cooldown), 0, 1);
+    drawDomeCooldownRing(f, ab, frac, active, "#fff2a0", 3);
+  }
+  if (s.controllerMode !== "remote") {
+    const db = s.dashButtonRect();
+    const ready = !down && s.hero.dashCd === 0;
+    const dashActive = !down && s.hero.dashTimer > 0;
+    f.bevelButton(db, "DASH", {
+      shape: "dome",
+      bg: ready ? "#1f4c66" : "#222a3d",
+      accent: ready ? "#74e8ff" : "#4e5974",
+      fg: ready ? "#ffffff" : "#828da8",
+      subLabel: down ? "---" : s.controllerConnected ? "B" : s.inputMode === "pointer" ? "SHF" : "TAP",
+      subFg: ready ? "#d8f2ff" : "#646e84",
+      disabled: down,
+      active: dashActive,
+      depth: 2,
+    });
+    if (!down && s.hero.dashCd > 0) {
+      const frac = clamp(1 - s.hero.dashCd / 90, 0, 1);
+      drawDomeCooldownRing(f, db, frac, dashActive, "#74e8ff", 2);
+    }
+  }
 }
 
 /**

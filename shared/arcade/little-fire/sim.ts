@@ -611,6 +611,12 @@ export class LittleFireSim implements RendererPort {
     knockGrace: 0,
     /** Ember blink: ticks until the Mystic can blink again. */
     blinkCd: 0,
+    /** Remaining ticks of active dash burst. */
+    dashTimer: 0,
+    /** Ticks until the hero can dash again. */
+    dashCd: 0,
+    dashVx: 0,
+    dashVy: 0,
   };
 
   /** Upgrades traded for wood at scattered NPC camps. */
@@ -665,6 +671,10 @@ export class LittleFireSim implements RendererPort {
   chill = 0;
   /** True when the unified menu is open on the MAP tab (surface or cave). */
   get showMap(): boolean { return this.showSheet && this.sheetTab === "map"; }
+  /** True while the cave exit confirmation menu is open. */
+  caveExitConfirm = false;
+  /** Focused option in the cave exit confirmation menu (`"stay"` by default to prevent accidental exit). */
+  caveExitFocus: "stay" | "exit" = "stay";
   set showMap(v: boolean) {
     if (v) {
       if (!this.showSheet) this.toggleSheet("map");
@@ -1187,10 +1197,10 @@ export class LittleFireSim implements RendererPort {
     return { x: Math.round(f.content.cx - w / 2), y, w, h };
   }
 
-  /** Bottom-left MAP button (opens the unified menu on the MAP tab). */
+  /** Bottom-left MAP button (opens the unified menu on the MAP tab, or the cave map underground). */
   mapButtonRect(): { x: number; y: number; w: number; h: number } {
     const f = hudFrame(this.hud, this.W, this.H);
-    const w = this.controllerMode === "gamepad" ? 44 : this.inputMode === "pointer" ? 36 : 32;
+    const w = this.controllerMode === "gamepad" ? 44 : this.inputMode === "pointer" ? (this.cave ? 48 : 36) : 32;
     return { x: f.bottom.lx, y: f.bottom.y - 17, w, h: 17 };
   }
 
@@ -1209,7 +1219,30 @@ export class LittleFireSim implements RendererPort {
 
   caveExitButtonRect(): { x: number; y: number; w: number; h: number } {
     const hero = this.sheetButtonRect();
-    return { ...hero, y: hero.y - hero.h - 2 };
+    const w = Math.max(hero.w, this.controllerMode === "gamepad" ? 60 : this.inputMode === "pointer" ? 44 : 32);
+    return { ...hero, y: hero.y - hero.h - 2, w };
+  }
+
+  /** Layout for the cave exit confirmation modal. */
+  caveExitConfirmLayout(): {
+    panel: { x: number; y: number; w: number; h: number };
+    stay: { x: number; y: number; w: number; h: number };
+    exit: { x: number; y: number; w: number; h: number };
+  } {
+    const f = hudFrame(this.hud, this.W, this.H);
+    const w = Math.min(200, f.content.rx - f.content.lx - 16);
+    const h = 78;
+    const x = Math.round(f.content.cx - w / 2);
+    const y = Math.round(this.H / 2 - h / 2);
+    const gap = 8;
+    const btnW = Math.floor((w - 20 - gap) / 2);
+    const btnH = 18;
+    const btnY = y + 34;
+    return {
+      panel: { x, y, w, h },
+      stay: { x: x + 10, y: btnY, w: btnW, h: btnH },
+      exit: { x: x + 10 + btnW + gap, y: btnY, w: btnW, h: btnH },
+    };
   }
 
   /** On-screen action dome for touch/HUD (Attack/Chop). */
@@ -1222,10 +1255,15 @@ export class LittleFireSim implements RendererPort {
   /** Claim an action touch independently of the finger driving the drag. */
   pressActionButton(x: number, y: number): boolean {
     if (this.state !== "play" || this.showMap || this.showSheet || this.showSettings || this.npcUnlock || this.storyCard || this.oathChoices ||
-      this.npcTrade || this.nomadTrade || this.cozyMode || this.caveRewardOpen || !this.isActionButtonHit(x, y)) return false;
+      this.npcTrade || this.nomadTrade || this.cozyMode || this.caveRewardOpen || this.caveExitConfirm || !this.isActionButtonHit(x, y)) return false;
     this.performAction();
     // The button owns this touch even if the attack is still on cooldown.
     return true;
+  }
+
+  dashButtonRect(): { x: number; y: number; w: number; h: number } {
+    const ab = this.actionButtonRect();
+    return { x: ab.x - 32, y: ab.y + 8, w: 28, h: 28 };
   }
 
   actionButtonRect(): { x: number; y: number; w: number; h: number } {
@@ -1240,7 +1278,7 @@ export class LittleFireSim implements RendererPort {
     const mb = this.mapButtonRect();
     // Leave room for the prompt's 6 px hit padding and the action button's padding.
     const left = mb.x + mb.w + 6;
-    const right = ab.x - 12;
+    const right = this.controllerMode === "remote" ? ab.x - 12 : this.dashButtonRect().x - 6;
     const w = Math.min(this.controllerConnected && this.W >= 480 ? 200 : 154, Math.max(0, right - left));
     const x = Math.max(left, Math.min(Math.round(f.content.cx - w / 2 - 16), right - w));
     return { x, y: f.bottom.y - 24, w, h: 20 };
@@ -1494,6 +1532,8 @@ export class LittleFireSim implements RendererPort {
     this.savedRun = null;
     this.saveNotice = null;
     this.confirmNewRun = false;
+    this.caveExitConfirm = false;
+    this.caveExitFocus = "stay";
     this.previewingSave = false;
     this.valhallaRun = this.valhallaReached && this.valhallaMode;
     this.caveMode.restoreSurface?.();
@@ -1557,6 +1597,7 @@ export class LittleFireSim implements RendererPort {
       hp: maxHp, maxHp, wood: 2, maxWood: BASE_MAX_WOOD,
       walkPhase: 0, attackCd: 0, swingTimer: 0, forgedSwing: false,
       hurtTimer: 0, knockdownTimer: 0, knockdownFrom: 45, knockVx: 0, knockVy: 0, knockGrace: 0, blinkCd: 0,
+      dashTimer: 0, dashCd: 0, dashVx: 0, dashVy: 0,
     };
   }
 
@@ -2007,7 +2048,14 @@ export class LittleFireSim implements RendererPort {
   /** Fixtures and the bench: allow another cavern visit today. */
   allowCaveVisit(): void { this.caveMode.caveAttempted = false; }
   chooseCaveReward(...args: Parameters<CaveMode["chooseCaveReward"]>) { return this.caveMode.chooseCaveReward(...args); }
-  leaveCave(...args: Parameters<CaveMode["leaveCave"]>) { return this.caveMode.leaveCave(...args); }
+  leaveCave(...args: Parameters<CaveMode["leaveCave"]>) {
+    this.caveExitConfirm = false;
+    this.caveExitFocus = "stay";
+    this.hero.dashTimer = 0;
+    this.hero.dashVx = 0;
+    this.hero.dashVy = 0;
+    return this.caveMode.leaveCave(...args);
+  }
   private beginCaveAttack(...args: Parameters<CaveMode["beginCaveAttack"]>) { return this.caveMode.beginCaveAttack(...args); }
   get soundCues() { return this.soundSystem.soundCues; }
   get impactProbe() { return this.soundSystem.impactProbe; }
@@ -2084,7 +2132,14 @@ export class LittleFireSim implements RendererPort {
     this.wandererSystem.openNpcTrade(npc);
   }
   private setNpcSay(...args: Parameters<WandererSystem["setNpcSay"]>) { return this.wandererSystem.setNpcSay(...args); }
-  tradeWithNpc(...args: Parameters<WandererSystem["tradeWithNpc"]>) { return this.wandererSystem.tradeWithNpc(...args); }
+  tradeWithNpc(...args: Parameters<WandererSystem["tradeWithNpc"]>) {
+    const ok = this.wandererSystem.tradeWithNpc(...args);
+    if (ok && this.npcTrade) {
+      const { upgrade, topup } = this.npcTradeOptions(this.npcTrade);
+      this.tradeFocus = topup.enabled ? "secondary" : upgrade.enabled ? "primary" : "close";
+    }
+    return ok;
+  }
   get hearthWard() { return this.fireSystem.hearthWard; }
   get heroFireDist() { return this.fireSystem.heroFireDist; }
   get canFeedFire() { return this.fireSystem.canFeedFire; }
@@ -2775,6 +2830,7 @@ export class LittleFireSim implements RendererPort {
 
     if (inRect(this.sheetButtonRect(), x, y)) { this.toggleSheet(); return; }
     if (inRect(this.mapButtonRect(), x, y)) { this.cycleMap(); return; }
+    if (this.controllerMode !== "remote" && inRect(this.dashButtonRect(), x, y)) { this.dashHero(); return; }
     if (this.showMap) {
       const layout = this.sheetLayout();
       if (inRect(layout.close, x, y) || !inRect(layout.panel, x, y)) {
@@ -2858,6 +2914,15 @@ export class LittleFireSim implements RendererPort {
     if (this.caveRewardOpen) {
       const index = this.caveRewardRects().findIndex(rect => inRect(rect, x, y));
       this.chooseCaveReward(index);
+    } else if (this.caveExitConfirm) {
+      const layout = this.caveExitConfirmLayout();
+      if (inRect(layout.exit, x, y)) {
+        this.caveExitConfirm = false;
+        this.retreatFromCave();
+      } else if (inRect(layout.stay, x, y) || !inRect(layout.panel, x, y)) {
+        this.caveExitConfirm = false;
+        this.events.push("select");
+      }
     } else if (inRect(this.mapButtonRect(), x, y)) {
       this.caveMode.toggleCaveMap();
     } else if (inRect(this.sheetButtonRect(), x, y)) {
@@ -2865,9 +2930,11 @@ export class LittleFireSim implements RendererPort {
     } else if (this.showMap) {
       this.caveMode.caveMapDrag = { x, y, panX: this.caveMapPanX, pan: this.caveMapPan, moved: false };
     } else if (inRect(this.caveExitButtonRect(), x, y)) {
-      this.retreatFromCave();
+      this.openCaveExitConfirm();
     } else if ((this.canDrainCaveLake || this.nearbyGateLever || this.nearbyCaveDrop || this.nearbyCrackedWall) && inRect(this.feedButtonRect(), x, y)) {
       this.performAction();
+    } else if (this.controllerMode !== "remote" && inRect(this.dashButtonRect(), x, y)) {
+      this.dashHero();
     } else if (this.isActionButtonHit(x, y)) {
       this.performAction();
     } else {
@@ -3050,7 +3117,7 @@ export class LittleFireSim implements RendererPort {
     return Boolean(
       this.showSettings || this.showSheet || this.showMap ||
       this.storyCard || this.oathChoices || this.npcUnlock ||
-      this.npcTrade || this.nomadTrade || this.caveRewardOpen,
+      this.npcTrade || this.nomadTrade || this.caveRewardOpen || this.caveExitConfirm,
     );
   }
 
@@ -3263,6 +3330,10 @@ export class LittleFireSim implements RendererPort {
       this.performAction();
       return true;
     }
+    if (isDown && (code === "ShiftLeft" || code === "ShiftRight" || (code === "Escape" && this.controllerMode === "gamepad"))) {
+      this.dashHero();
+      return true;
+    }
     if (moveKey) {
       if (isDown) { this.keys.add(code); this.moveTarget = null; }
       else this.keys.delete(code);
@@ -3371,6 +3442,14 @@ export class LittleFireSim implements RendererPort {
     return true;
   }
 
+  private openCaveExitConfirm(): void {
+    this.caveExitConfirm = true;
+    this.caveExitFocus = "stay";
+    this.clearMovementInput();
+    this.cancel();
+    this.events.push("select");
+  }
+
   /** Handles cave-mode keys; returns true only when a movement key should fall through to `keys`. */
   private onCaveKey(code: string, isDown: boolean, moveKey: boolean): boolean {
     if (this.caveRewardOpen) {
@@ -3398,8 +3477,27 @@ export class LittleFireSim implements RendererPort {
       }
       return false;
     }
+    if (this.caveExitConfirm) {
+      if (!isDown) return false;
+      if (code === "ArrowLeft" || code === "KeyA" || code === "ArrowRight" || code === "KeyD"
+        || code === "ArrowUp" || code === "KeyW" || code === "ArrowDown" || code === "KeyS") {
+        this.caveExitFocus = this.caveExitFocus === "stay" ? "exit" : "stay";
+        this.events.push("select");
+      } else if (code === "Enter" || code === "Space") {
+        const confirmed = this.caveExitFocus === "exit";
+        this.caveExitConfirm = false;
+        this.caveExitFocus = "stay";
+        if (confirmed) this.retreatFromCave();
+        else this.events.push("select");
+      } else if (code === "Escape" || code === "KeyM") {
+        this.caveExitConfirm = false;
+        this.caveExitFocus = "stay";
+        this.events.push("select");
+      }
+      return false;
+    }
     if (isDown && code === "KeyC") { this.toggleSheet(); return false; }
-    if (isDown && (code === "KeyM" || code === "Tab" || code === "TabPrev")) {
+    if (isDown && (code === "Tab" || code === "TabPrev")) {
       this.caveMode.toggleCaveMap();
       if (this.showMap) this.clearMovementInput();
       return false;
@@ -3412,7 +3510,12 @@ export class LittleFireSim implements RendererPort {
       else if (isDown && (code === "ArrowLeft" || code === "KeyA")) this.caveMapPanX -= 24;
       return false;
     }
-    if (isDown && code === "Escape") { this.retreatFromCave(); return false; }
+    if (isDown && code === "KeyM") { this.openCaveExitConfirm(); return false; }
+    if (isDown && (code === "Escape" || code === "ShiftLeft" || code === "ShiftRight")) {
+      this.dashHero();
+      return false;
+    }
+    if (code === "Escape") return false;
     if (isDown && (code === "KeyE" || code === "KeyF")) {
       if (this.canDrainCaveLake || this.nearbyGateLever || this.nearbyCaveDrop || this.nearbyCrackedWall) this.performAction();
       return false;
@@ -3907,7 +4010,7 @@ export class LittleFireSim implements RendererPort {
     // Speakers keep talking through the trade and upgrade close-ups, which hold the world still.
     if (this.state === "play") this.wandererSystem.stepBabble();
 
-    if (this.state !== "play" || this.showMap || this.showSheet || this.showSettings || this.npcTrade || this.nomadTrade) return;
+    if (this.state !== "play" || this.showMap || this.showSheet || this.showSettings || this.npcTrade || this.nomadTrade || this.caveExitConfirm) return;
     if (this.caveFall) {
       this.stepCaveFall();
       return;
@@ -4032,10 +4135,38 @@ export class LittleFireSim implements RendererPort {
     return restore;
   }
 
+  static readonly DASH_TICKS = 10;
+  static readonly DASH_COOLDOWN = 90; // 1.5s at 60Hz
+  static readonly DASH_SPEED = 6.2;
+
+  /** Burst forward in the current move direction (or facing yaw) with a 1.5s cooldown. */
+  dashHero(): boolean {
+    const h = this.hero;
+    if (
+      this.state !== "play" || this.hasModalOpen || this.cutaway || this.cozyMode ||
+      this.caveFall || (this.cave && this.caveMode.heroHeld) ||
+      h.knockdownTimer > 0 || h.dashTimer > 0 || h.dashCd > 0
+    ) return false;
+    const { mx, my } = this.resolveHeroMoveInput();
+    const mag = Math.hypot(mx, my);
+    const dx = mag > 0.05 ? mx / mag : Math.sin(h.yaw);
+    const dy = mag > 0.05 ? my / mag : Math.cos(h.yaw);
+    h.yaw = Math.atan2(dx, dy);
+    h.dashTimer = LittleFireSim.DASH_TICKS;
+    h.dashCd = LittleFireSim.DASH_COOLDOWN;
+    h.dashVx = dx * LittleFireSim.DASH_SPEED;
+    h.dashVy = dy * LittleFireSim.DASH_SPEED;
+    this.moveTarget = null;
+    this.particleSystem.spawnBurst(h.x, h.y, h.z + 2, this.cave ? "#a8d7ff" : "#fff2a0", 8);
+    this.events.push("fire-blade");
+    return true;
+  }
+
   private stepHero(): void {
     const h = this.hero;
     if (h.attackCd > 0) h.attackCd--;
     if (h.blinkCd > 0) h.blinkCd--;
+    if (h.dashCd > 0) h.dashCd--;
     if (h.swingTimer > 0) h.swingTimer--;
     if (h.hurtTimer > 0) h.hurtTimer--;
     if (h.knockGrace > 0) h.knockGrace--;
@@ -4045,6 +4176,20 @@ export class LittleFireSim implements RendererPort {
     if (this.cave && this.caveMode.heroHeld) {
       h.vx = h.vy = 0;
       h.z = this.surfaceZ(h.x, h.y, h.z);
+      return;
+    }
+    if (h.dashTimer > 0) {
+      h.dashTimer--;
+      const nx = this.cave ? h.x + h.dashVx : clamp(h.x + h.dashVx, -WORLD_R, WORLD_R);
+      const ny = this.cave ? h.y + h.dashVy : clamp(h.y + h.dashVy, -WORLD_R, WORLD_R);
+      this.trySlideHero(nx, ny, !this.cave);
+      h.z = this.surfaceZ(h.x, h.y, h.z);
+      if (!this.calm && (h.dashTimer & 1) === 0) {
+        this.particleSystem.spawnBurst(h.x, h.y, h.z + 2, this.cave ? "#a8d7ff" : "#fff2a0", 2);
+      }
+      const distFromFire = Math.hypot(h.x, h.y);
+      if (distFromFire > this.furthestDist) this.furthestDist = distFromFire;
+      this.updateHeroZone();
       return;
     }
 

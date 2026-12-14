@@ -896,15 +896,17 @@ export function drawCave(f: CaveFrame): void {
   drawBossBar(f, hud, top + 29, "CAVERN BOSS");
   if (s.state === "over") {
     drawGameOver(f);
+  } else if (s.caveExitConfirm) {
+    drawCaveExitConfirm(f);
   } else if (!s.showSheet && !s.showSettings) {
     const kbE = s.controllerMode === "remote" ? "OK" : s.controllerConnected ? "X" : s.inputMode === "pointer" ? "E" : null;
     if (s.controllerMode === "remote") {
       const mb = s.mapButtonRect();
       f.pill({ x: mb.x, y: mb.y, w: 48, h: mb.h }, "PLAY MENU", { active: s.showSheet, fg: "#fff2a0", border: "#ffb347" });
     } else {
-      const exitLabel = s.controllerMode === "gamepad" ? "B EXIT" : s.inputMode === "pointer" ? "ESC EXIT" : "EXIT";
+      const exitLabel = s.controllerMode === "gamepad" ? "MENU EXIT" : s.inputMode === "pointer" ? "M EXIT" : "EXIT";
       const heroLabel = s.controllerMode === "gamepad" ? "Y HERO" : s.inputMode === "pointer" ? "C HERO" : "HERO";
-      const mapLabel = s.controllerMode === "gamepad" ? "MENU MAP" : s.inputMode === "pointer" ? "M MAP" : "MAP";
+      const mapLabel = s.controllerMode === "gamepad" ? "RB MAP" : s.inputMode === "pointer" ? "TAB MAP" : "MAP";
       f.pill(s.caveExitButtonRect(), exitLabel, { fg: "#f4e9ff", border: "#b198c4" });
       f.pill(s.sheetButtonRect(), heroLabel, { fg: "#fff2a0", border: "#ffb347" });
       drawActionButton(f);
@@ -936,6 +938,39 @@ export function drawCave(f: CaveFrame): void {
       });
     }
   }
+}
+
+function drawCaveExitConfirm(f: CaveFrame): void {
+  const s = f.sim;
+  const layout = s.caveExitConfirmLayout();
+  const { panel, stay, exit } = layout;
+  const center = panel.x + Math.round(panel.w / 2);
+  const fit = (line: string) => PixelPainter.clip(line, Math.max(1, Math.floor((panel.w - 16) / ADVANCE)));
+  f.bevelPanel(panel, { bg: "#182136", border: "#b198c4" });
+  f.textC("EXIT CAVERN?", center, panel.y + 8, "#fff2a0");
+  f.textC(fit("THE CAVERN SEALS UNTIL DAWN"), center, panel.y + 20, "#a8d7ff");
+  f.bevelButton(stay, "STAY", {
+    shape: "chamfer",
+    bg: s.caveExitFocus === "stay" ? "#2e4866" : "#21304a",
+    accent: s.caveExitFocus === "stay" ? "#fff2a0" : "#6ea6f0",
+    fg: "#ffffff",
+    depth: 2,
+  });
+  f.bevelButton(exit, "EXIT CAVE", {
+    shape: "chamfer",
+    bg: s.caveExitFocus === "exit" ? "#6c2438" : "#3a2230",
+    accent: s.caveExitFocus === "exit" ? "#ff5e8a" : "#b198c4",
+    fg: "#ffffff",
+    depth: 2,
+  });
+  const hint = s.controllerMode === "remote"
+    ? "SWIPE · OK CONFIRM · BACK CANCEL"
+    : s.controllerConnected
+      ? "L-STICK · A CONFIRM · B CANCEL"
+      : s.inputMode === "touch"
+        ? "TAP TO CHOOSE"
+        : "ARROWS · ENTER CONFIRM · ESC CANCEL";
+  f.textC(fit(hint), center, panel.y + panel.h - 16, "#8b98bc");
 }
 
 /**

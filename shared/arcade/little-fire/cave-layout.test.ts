@@ -241,9 +241,9 @@ describe("cavern layout", () => {
     sim!.enemies.length = 0;
     sim!.step();
     expect(sim!.caveGlimpsed.has(`t${band}`)).toBe(true);
-    // M opens the map and the cave holds still; Escape closes it without leaving the cave.
-    sim!.setKey("KeyM", true);
-    sim!.setKey("KeyM", false);
+    // Tab opens the map and the cave holds still; Escape closes it without leaving the cave.
+    sim!.setKey("Tab", true);
+    sim!.setKey("Tab", false);
     expect(sim!.showMap).toBe(true);
     const at = { x: sim!.hero.x, y: sim!.hero.y };
     sim!.setKey("KeyW", true);

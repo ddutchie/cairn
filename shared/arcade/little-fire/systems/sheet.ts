@@ -140,13 +140,18 @@ export class SheetSystem {
       h: gfxRowH,
     }));
     return { panel, window, slots, items, relicRows, graphicsRows, equip, detailY,
-      hero: tab(0), equipment: tab(1), camp: tab(2), map: tab(3),
-      graphics: s.hideGraphicsMenu ? null : tab(4),
+      hero: tab(0),
+      equipment: tab(1),
+      camp: tabs.includes("camp") ? tab(tabs.indexOf("camp")) : null,
+      map: tab(tabs.indexOf("map")),
+      graphics: tabs.includes("graphics") ? tab(tabs.indexOf("graphics")) : null,
       close: tab(tabs.length), lb, rb };
   }
 
   get visibleTabs(): readonly SheetTab[] {
-    return this.ctx.hideGraphicsMenu ? SHEET_TABS_NO_GFX : SHEET_TABS;
+    let tabs = this.ctx.hideGraphicsMenu ? SHEET_TABS_NO_GFX : SHEET_TABS;
+    if (this.ctx.cave) tabs = tabs.filter(t => t !== "camp");
+    return tabs;
   }
 
   get campSites(): CampSite[] {
@@ -216,7 +221,7 @@ export class SheetSystem {
     if (s.showSheet) {
       this.tabFocus = s.controllerConnected;
       s.campSelection = "hearth";
-      if (initialTab) {
+      if (initialTab && this.visibleTabs.includes(initialTab)) {
         s.sheetTab = initialTab;
       } else {
         // A skill come with the act opens the sheet on it, tagged NEW for this look.
@@ -264,7 +269,7 @@ export class SheetSystem {
       s.sheetTab = "equipment";
       this.tabFocus = false;
       if (s.hasForgedWeapon) s.weaponSeen = true;
-    } else if (inRect(layout.camp, x, y)) {
+    } else if (layout.camp && inRect(layout.camp, x, y)) {
       s.sheetTab = "camp";
       this.tabFocus = false;
     } else if (inRect(layout.map, x, y)) {
