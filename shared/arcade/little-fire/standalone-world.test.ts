@@ -117,11 +117,14 @@ describe("standalone world & controller input", () => {
     sim.setKey("ArrowRight", true);
     expect(arcadeFx().quality).toBe("low");
 
-    // Move down to RESOLUTION (crisp: 0 -> 2 -> 4)
+    // Move down to RESOLUTION (PIXEL -> TAAU 67% -> NATIVE)
     sim.setKey("ArrowDown", true);
     expect(sim.settingsFocus).toBe(1);
     sim.setKey("Space", true);
-    expect(arcadeFx().crisp).toBe(2);
+    expect(arcadeFx()).toMatchObject({ crisp: 4, res3d: "full", upscale: true, taa: true });
+    sim.setKey("Space", false);
+    sim.setKey("Space", true);
+    expect(arcadeFx()).toMatchObject({ crisp: 2, res3d: "full", upscale: false });
 
     // Close via Escape (controller B)
     sim.setKey("Escape", true);
