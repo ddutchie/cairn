@@ -1221,7 +1221,7 @@ export class LittleFireSim implements RendererPort {
 
   caveExitButtonRect(): { x: number; y: number; w: number; h: number } {
     const hero = this.sheetButtonRect();
-    const w = Math.max(hero.w, this.controllerMode === "gamepad" ? 60 : this.inputMode === "pointer" ? 44 : 32);
+    const w = Math.max(hero.w, this.inputMode === "pointer" ? 44 : 32);
     return { ...hero, y: hero.y - hero.h - 2, w };
   }
 
@@ -1912,6 +1912,7 @@ export class LittleFireSim implements RendererPort {
       startCaveMapDrag: (x, y) => { sim.caveMode.caveMapDrag = { x, y, panX: sim.caveMapPanX, pan: sim.caveMapPan, moved: false }; },
       toggleCaveMap: () => sim.caveMode.toggleCaveMap(),
       cycleMap: () => sim.cycleMap(),
+      retreatFromCave: () => sim.retreatFromCave(),
     };
   }
   private makeStoryCtx(): StoryCtx {
@@ -3238,7 +3239,7 @@ export class LittleFireSim implements RendererPort {
       return true;
     }
     if (this.showSettings) return this.settingsSystem.onKey(code, isDown);
-    if (isDown && code === "KeyG" && !this.hideGraphicsMenu && !(this.cave && !this.showSheet) && (this.state === "title" || this.state === "play")) {
+    if (isDown && code === "KeyG" && !this.hideGraphicsMenu && (this.state === "title" || (this.state === "play" && (!this.hasModalOpen || this.showSheet)))) {
       if (this.state === "play" && !this.showSheet) {
         this.toggleSheet("graphics");
       } else if (this.state === "play" && this.showSheet) {

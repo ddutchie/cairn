@@ -950,41 +950,51 @@ describe("Cavern expedition", () => {
     expect(sim.cycleTick).toBe(clock + 1);
   });
 
-  it("ignores B (Escape) in the cave and uses View (KeyG) to open a confirm-exit menu", () => {
+  it("ignores B (Escape) in the cave and uses Menu (KeyG) to open Graphics + Exit Cavern", () => {
     const sim = openCave();
     const cave = sim.cave;
     expect(cave).not.toBeNull();
 
-    // Pressing B (Escape) in the cave does not exit or open the confirm menu.
+    // Pressing B (Escape) in the cave does not exit or open a menu.
     expect(sim.setKey("Escape", true)).toBe(true);
     sim.setKey("Escape", false);
     expect(sim.cave).toBe(cave);
+    expect(sim.showSheet).toBe(false);
     expect(sim.caveExitConfirm).toBe(false);
 
-    // Pressing View (KeyG) opens the confirm menu, defaulting to "stay".
+    // Pressing Menu (KeyG) opens the unified sheet on the GFX tab, with Exit Cavern at the bottom.
+    sim.setKey("KeyG", true);
+    sim.setKey("KeyG", false);
+    expect(sim.showSheet).toBe(true);
+    expect(sim.sheetTab).toBe("graphics");
+    expect(sim.sheetLayout().caveExit).not.toBeNull();
+
+    // Pressing B (Escape) closes the menu and keeps the hero in the cave.
+    sim.setKey("Escape", true);
+    sim.setKey("Escape", false);
+    expect(sim.showSheet).toBe(false);
+    expect(sim.cave).toBe(cave);
+
+    // Re-open Menu (KeyG), step Up from row 0? No, Up from 0 focuses tab bar; Up again? ArrowUp wraps only within rows,
+    // so tapping the Exit Cavern row in GFX retreats from the cave.
+    sim.setKey("KeyG", true);
+    sim.setKey("KeyG", false);
+    tap(sim, sim.sheetLayout().caveExit!);
+    expect(sim.showSheet).toBe(false);
+    expect(sim.cave).toBeNull();
+    expect(sim.storyCard?.kind).toBe("left");
+  });
+
+  it("opens caveExitConfirm on KeyG when hideGraphicsMenu is true", () => {
+    const sim = openCave();
+    Object.defineProperty(sim, "hideGraphicsMenu", { value: true });
+    const cave = sim.cave;
+
     sim.setKey("KeyG", true);
     sim.setKey("KeyG", false);
     expect(sim.caveExitConfirm).toBe(true);
     expect(sim.caveExitFocus).toBe("stay");
 
-    // Confirming default focus ("stay") keeps the hero in the cave.
-    sim.setKey("Space", true);
-    sim.setKey("Space", false);
-    expect(sim.caveExitConfirm).toBe(false);
-    expect(sim.cave).toBe(cave);
-
-    // Re-open with View and cancel with B (Escape).
-    sim.setKey("KeyG", true);
-    sim.setKey("KeyG", false);
-    expect(sim.caveExitConfirm).toBe(true);
-    sim.setKey("Escape", true);
-    sim.setKey("Escape", false);
-    expect(sim.caveExitConfirm).toBe(false);
-    expect(sim.cave).toBe(cave);
-
-    // Re-open with View, switch focus to "exit", and confirm to retreat.
-    sim.setKey("KeyG", true);
-    sim.setKey("KeyG", false);
     sim.setKey("ArrowRight", true);
     sim.setKey("ArrowRight", false);
     expect(sim.caveExitFocus).toBe("exit");
@@ -993,6 +1003,7 @@ describe("Cavern expedition", () => {
     expect(sim.caveExitConfirm).toBe(false);
     expect(sim.cave).toBeNull();
     expect(sim.storyCard?.kind).toBe("left");
+    expect(cave).not.toBeNull();
   });
 
   it("dashes on B (Escape) with a 1.5s cooldown on both surface and cave", () => {

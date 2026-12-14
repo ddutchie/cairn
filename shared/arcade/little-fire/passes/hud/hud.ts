@@ -154,7 +154,7 @@ export function drawHud(f: HudFrame): void {
       }
     } else {
       const heroLabel = s.controllerMode === "gamepad" ? "Y HERO" : s.inputMode === "pointer" ? "C HERO" : "HERO";
-      const mapLabel = s.controllerMode === "gamepad" ? "MENU MAP" : s.inputMode === "pointer" ? "M MAP" : "MAP";
+      const mapLabel = s.controllerMode === "gamepad" ? "VIEW MAP" : s.inputMode === "pointer" ? "M MAP" : "MAP";
       f.pill(sb2, heroLabel, { active: s.showSheet && !s.showMap, fg: "#fff2a0", border: "#ffb347" });
       // A new class skill or newly forged weapon: pulsing dot on HERO until the sheet shows it.
       if (s.newSkill || s.newWeapon) {

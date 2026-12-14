@@ -72,6 +72,7 @@ export interface SheetCtx {
   startCaveMapDrag(x: number, y: number): void;
   toggleCaveMap(): void;
   cycleMap(): void;
+  retreatFromCave(): void;
 }
 
 export class SheetSystem {
@@ -128,7 +129,8 @@ export class SheetSystem {
     const relicRows = (["relic0", "relic1", "relic2"] as const).map((id, i) => ({ id, ...row(i) }));
     const gfxTop = y + 36;
     const gfxAvailH = h - 54;
-    const gfxRowH = Math.max(12, Math.min(18, Math.floor((gfxAvailH - (graphicsSettingsRows().length - 1) * 2) / graphicsSettingsRows().length)));
+    const gfxCount = graphicsSettingsRows().length + (s.cave ? 1 : 0);
+    const gfxRowH = Math.max(12, Math.min(18, Math.floor((gfxAvailH - (gfxCount - 1) * 2) / gfxCount)));
     const gfxW = wide ? Math.min(260, w - 16) : w - 16;
     const gfxX = x + Math.floor((w - gfxW) / 2);
     const graphicsRows = graphicsSettingsRows().map((def, index) => ({
@@ -139,7 +141,10 @@ export class SheetSystem {
       w: gfxW,
       h: gfxRowH,
     }));
-    return { panel, window, slots, items, relicRows, graphicsRows, equip, detailY,
+    const caveExit = s.cave
+      ? { x: gfxX, y: gfxTop + graphicsSettingsRows().length * (gfxRowH + 2) + 2, w: gfxW, h: gfxRowH }
+      : null;
+    return { panel, window, slots, items, relicRows, graphicsRows, caveExit, equip, detailY,
       hero: tab(0),
       equipment: tab(1),
       camp: tabs.includes("camp") ? tab(tabs.indexOf("camp")) : null,
@@ -223,6 +228,7 @@ export class SheetSystem {
       s.campSelection = "hearth";
       if (initialTab && this.visibleTabs.includes(initialTab)) {
         s.sheetTab = initialTab;
+        if (initialTab === "map") this.tabFocus = false;
       } else {
         // A skill come with the act opens the sheet on it, tagged NEW for this look.
         s.sheetFresh = s.newSkill ? skillTier(s.day) : 0;
@@ -281,6 +287,11 @@ export class SheetSystem {
     } else if (s.sheetTab === "map" && s.cave) {
       s.startCaveMapDrag(x, y);
     } else if (s.sheetTab === "graphics") {
+      if (layout.caveExit && inRect(layout.caveExit, x, y)) {
+        s.showSheet = false;
+        s.retreatFromCave();
+        return;
+      }
       const row = layout.graphicsRows.find((r) => inRect(r, x, y));
       if (row) {
         s.settingsFocus = row.index;
@@ -378,15 +389,23 @@ export class SheetSystem {
     }
     if (s.sheetTab === "graphics") {
       const n = graphicsSettingsRows().length;
+      const total = n + (s.cave ? 1 : 0);
       if (code === "ArrowUp" || code === "KeyW") {
         if (s.settingsFocus === 0) { this.tabFocus = true; s.events.push("select"); return true; }
-        s.settingsFocus = (s.settingsFocus - 1 + n) % n;
+        s.settingsFocus = (s.settingsFocus - 1 + total) % total;
         s.events.push("select");
         return true;
       }
       if (code === "ArrowDown" || code === "KeyS") {
-        s.settingsFocus = (s.settingsFocus + 1) % n;
+        s.settingsFocus = (s.settingsFocus + 1) % total;
         s.events.push("select");
+        return true;
+      }
+      if (s.cave && s.settingsFocus === n) {
+        if (code === "Space" || code === "Enter") {
+          s.showSheet = false;
+          s.retreatFromCave();
+        }
         return true;
       }
       if (code === "ArrowLeft" || code === "KeyA") { s.stepSettingsRow(s.settingsFocus, -1); return true; }

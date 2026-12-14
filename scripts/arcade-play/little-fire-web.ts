@@ -131,6 +131,26 @@ function boot(): void {
   const stage = document.getElementById("stage") ?? document.body;
   const canvas = document.getElementById("game") as HTMLCanvasElement;
 
+  const showInputDebug = new URLSearchParams(location.search).get("debugInput") === "1";
+  let debugEl: HTMLPreElement | null = null;
+  const debugLines: string[] = [];
+  if (showInputDebug) {
+    debugEl = document.createElement("pre");
+    debugEl.style.cssText =
+      "position:fixed;top:6px;left:50%;transform:translateX(-50%);z-index:9999;margin:0;padding:4px 8px;" +
+      "background:rgba(10,12,18,0.82);color:#a8eaff;font:11px/1.35 monospace;border:1px solid rgba(168,234,255,0.35);" +
+      "border-radius:4px;pointer-events:none;white-space:pre;max-width:92vw;overflow:hidden;";
+    document.body.appendChild(debugEl);
+  }
+  const logInput = (msg: string) => {
+    if (!debugEl) return;
+    const t = Math.round(performance.now());
+    const state = `ctrl=${sim?.controllerConnected ? 1 : 0} sheet=${sim?.showSheet ? 1 : 0} map=${sim?.showMap ? 1 : 0}`;
+    debugLines.push(`${t}ms ${msg} [${state}]`);
+    if (debugLines.length > 8) debugLines.shift();
+    debugEl.textContent = debugLines.join("\n");
+  };
+
   let fit = computeFit(stage);
   let { gw, gh } = fit;
   let hud = readSafeHud(fit.cssScale);
@@ -344,6 +364,7 @@ function boot(): void {
         e.preventDefault();
         for (const t of Array.from(e.changedTouches)) {
           const [x, y] = clientToGame(t.clientX, t.clientY);
+          logInput(`touchstart (${Math.round(x)},${Math.round(y)})`);
           if (sim.pressActionButton?.(x, y)) continue;
           if (dragId !== null) continue;
           dragId = t.identifier;
@@ -395,24 +416,49 @@ function boot(): void {
       { passive: true },
     );
   } else {
+    let pointerDown = false;
     canvas.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
+      const [gx, gy] = clientToGame(e.clientX, e.clientY);
+      // Ignore synthetic/trackpad mouse clicks while using a controller (real touch still works).
+      if (e.pointerType === "mouse" && ((window.__littleFireApp && sim.controllerConnected) || performance.now() - lastGamepadAt < 400)) {
+        logInput(`IGNORED pointerdown type=${e.pointerType} (${Math.round(gx)},${Math.round(gy)})`);
+        return;
+      }
+      logInput(`pointerdown type=${e.pointerType} (${Math.round(gx)},${Math.round(gy)})`);
       unlockAudio();
       e.preventDefault();
       if (paused) {
         setPaused(false);
         return;
       }
-      sim.setControllerConnected(false);
-      sim.down(...clientToGame(e.clientX, e.clientY));
+      pointerDown = true;
+      if (performance.now() - lastGamepadAt > 400) {
+        sim.setControllerConnected(false);
+        canvas.style.cursor = "";
+      }
+      sim.down(gx, gy);
     });
     window.addEventListener("pointermove", (e) => {
-      if (!paused) sim.move(...clientToGame(e.clientX, e.clientY));
+      if (!paused && pointerDown) sim.move(...clientToGame(e.clientX, e.clientY));
     });
-    window.addEventListener("pointerup", () => sim.up());
-    window.addEventListener("pointercancel", cancelPointer);
+    window.addEventListener("pointerup", () => {
+      if (!pointerDown) return;
+      pointerDown = false;
+      sim.up();
+    });
+    window.addEventListener("pointercancel", () => {
+      pointerDown = false;
+      cancelPointer();
+    });
   }
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+  let lastGamepadAt = -Infinity;
+  const GAMEPAD_DUP_KEYS = new Set([
+    "Escape", "Space", "Enter", "Tab", "KeyM", "KeyG", "KeyC", "KeyE",
+    "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyW", "KeyA", "KeyS", "KeyD",
+  ]);
 
   // Keyboard
   const onKey = (e: KeyboardEvent) => {
@@ -420,9 +466,19 @@ function boot(): void {
     if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const down = e.type === "keydown";
+    // Ignore duplicate keyboard events synthesized by Steam Input alongside Gamepad API.
+    if (down && performance.now() - lastGamepadAt < 250 && GAMEPAD_DUP_KEYS.has(e.code)) {
+      logInput(`IGNORED keydown ${e.code}`);
+      e.preventDefault();
+      return;
+    }
+    if (down) logInput(`keydown ${e.code} (${e.key})`);
     if (down) {
       unlockAudio();
-      sim.setControllerConnected(false);
+      if (performance.now() - lastGamepadAt > 400) {
+        sim.setControllerConnected(false);
+        canvas.style.cursor = "";
+      }
     }
     if (paused) {
       if (down && !e.repeat && (e.code === "Escape" || e.code === "Space" || e.code === "Enter" || e.code === "KeyP")) {
@@ -459,11 +515,18 @@ function boot(): void {
   // Gamepad
   const gamepad = createGamepadPoller({
     key: (code, down) => {
-      if (down) unlockAudio();
+      if (down) {
+        logInput(`gamepad ${code}`);
+        unlockAudio();
+      }
       sim.setKey(code, down);
     },
     stick: (x, y) => sim.setStick(x, y),
-    onActive: () => sim.setControllerConnected(true),
+    onActive: () => {
+      lastGamepadAt = performance.now();
+      sim.setControllerConnected(true);
+      canvas.style.cursor = "none";
+    },
   });
 
   // Lifecycle & persistence

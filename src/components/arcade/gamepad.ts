@@ -21,8 +21,8 @@ const BUTTON_MAP: readonly (readonly [number, string])[] = [
   [5, "Tab"],        // RB / R1 (Next tab)
   [6, "KeyV"],       // LT / L2 (Valhalla toggle)
   [7, "Space"],      // RT / R2 (Attack / Confirm)
-  [8, "KeyG"],       // Back / View / Share / Options (Graphics Settings)
-  [9, "KeyM"],       // Start / Menu (Map, or Graphics on title)
+  [8, "KeyM"],       // Back / View / Share (Map)
+  [9, "KeyG"],       // Start / Menu (Graphics & Exit Cavern)
   [12, "ArrowUp"],   // D-Pad Up
   [13, "ArrowDown"], // D-Pad Down
   [14, "ArrowLeft"], // D-Pad Left
@@ -78,6 +78,18 @@ export function createGamepadPoller(sink: GamepadSink): GamepadPoller {
       for (const code of nextCodes) {
         if (!heldCodes.has(code)) {
           anyNewPress = true;
+          break;
+        }
+      }
+      const sx = pad.axes[0] ?? 0;
+      const sy = -(pad.axes[1] ?? 0);
+      const mag = Math.hypot(sx, sy);
+      if (anyNewPress || mag > 0.2) {
+        sink.onActive?.();
+      }
+
+      for (const code of nextCodes) {
+        if (!heldCodes.has(code)) {
           heldCodes.add(code);
           sink.key(code, true);
         }
@@ -90,19 +102,12 @@ export function createGamepadPoller(sink: GamepadSink): GamepadPoller {
       }
 
       // Left thumbstick: W3C Gamepad Y axis is +down, sim expects +up.
-      const sx = pad.axes[0] ?? 0;
-      const sy = -(pad.axes[1] ?? 0);
-      const mag = Math.hypot(sx, sy);
       if (mag > 0.14) {
         stickActive = true;
         sink.stick?.(sx, sy);
       } else if (stickActive) {
         stickActive = false;
         sink.stick?.(0, 0);
-      }
-
-      if (anyNewPress || mag > 0.2) {
-        sink.onActive?.();
       }
     },
     reset: releaseAll,
