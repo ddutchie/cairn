@@ -8,7 +8,7 @@
 
 import { Fragment, useSyncExternalStore } from "react";
 import { Sparkles } from "lucide-react";
-import { arcadeFx, DEBUG3D_GROUPS, DEBUG_OVERLAY_ROWS, DESKTOP_ARCADE_FX, METAL_ONLY_DEBUG3D, parseArcadeFx, setArcadeFx, subscribeArcadeFx, VOLUME_LEVELS, type ArcadeFx, type CrispLevel, type Debug3dGroup, type DebugOverlayKey, type QualityTier, type Res3d, type VignetteLevel, type VolumeLevel } from "@cairn/shared/arcade/pixel/fx-settings";
+import { activeResolutionMode, arcadeFx, DEBUG3D_GROUPS, DEBUG_OVERLAY_ROWS, DESKTOP_ARCADE_FX, METAL_ONLY_DEBUG3D, parseArcadeFx, resolutionModes, setArcadeFx, subscribeArcadeFx, toggleTaaPatch, VOLUME_LEVELS, type ArcadeFx, type Debug3dGroup, type DebugOverlayKey, type QualityTier, type ResolutionModeId, type VignetteLevel, type VolumeLevel } from "@cairn/shared/arcade/pixel/fx-settings";
 import { storage } from "@/lib/storage";
 import { IconButton } from "@/components/ui/icon-button";
 import { MicroLabel, SectionLabel } from "@/components/ui/labels";
@@ -33,18 +33,6 @@ const QUALITY: { value: QualityTier; label: string }[] = [
   { value: "low", label: "Low" },
   { value: "balanced", label: "Balanced" },
   { value: "high", label: "High" },
-];
-
-const RES3D: { value: Res3d; label: string }[] = [
-  { value: "game", label: "Game" },
-  { value: "double", label: "Double" },
-  { value: "full", label: "Full" },
-];
-const CRISP: { value: CrispLevel; label: string }[] = [
-  { value: 0, label: "Off" },
-  { value: 2, label: "2×" },
-  { value: 3, label: "3×" },
-  { value: 4, label: "4×" },
 ];
 
 const VOLUME: { value: VolumeLevel; label: string }[] = VOLUME_LEVELS.map(([value, label]) => ({ value, label }));
@@ -85,7 +73,14 @@ export function ArcadeFxPopover({
         { title: "Ray tracing", views: METAL_ONLY_DEBUG3D },
       ]
     : DEBUG3D_GROUPS;
-  const row = (label: string, key: "bloom" | "grain" | "weather" | "perfOverlay" | "acoustics" | "taa" | "upscale" | "slowMotion" | DebugOverlayKey, hint: string) => (
+  const resModes = resolutionModes();
+  const activeRes = activeResolutionMode(fx);
+  const resOptions: { value: ResolutionModeId; label: string; ariaLabel: string }[] = resModes.map((m) => ({
+    value: m.id,
+    label: m.shortLabel,
+    ariaLabel: m.label,
+  }));
+  const row = (label: string, key: "bloom" | "grain" | "weather" | "perfOverlay" | "acoustics" | "slowMotion" | DebugOverlayKey, hint: string) => (
     <label className="flex items-center justify-between gap-3">
       <span className="flex flex-col">
         <span className="text-sm text-[var(--text-primary)]">{label}</span>
@@ -158,17 +153,26 @@ export function ArcadeFxPopover({
           {row("Film grain", "grain", "Faint moving speckle")}
           {row("Weather", "weather", "Rain, snow and drifting ash")}
           <div className="flex flex-col gap-1.5">
-            <span className="text-sm text-[var(--text-primary)]">Crisp 3D</span>
-            <SegmentedControl ariaLabel="Crisp 3D" size="sm" options={CRISP} value={fx.crisp} onChange={(v) => update({ crisp: v })} />
-            <span className="text-2xs text-[var(--text-tertiary)]">Supersampled low-poly edges (4× is slower)</span>
+            <span className="text-sm text-[var(--text-primary)]">Resolution</span>
+            <SegmentedControl
+              ariaLabel="Resolution"
+              size="sm"
+              options={resOptions}
+              value={activeRes.id}
+              onChange={(id) => {
+                const chosen = resModes.find((m) => m.id === id);
+                if (chosen) update(chosen.patch);
+              }}
+            />
+            <span className="text-2xs text-[var(--text-tertiary)]">{activeRes.hint}</span>
           </div>
-          <div className="flex flex-col gap-1.5">
-            <span className="text-sm text-[var(--text-primary)]">3D pixels</span>
-            <SegmentedControl ariaLabel="3D pixels" size="sm" options={RES3D} value={fx.res3d} onChange={(v) => update({ res3d: v })} />
-            <span className="text-2xs text-[var(--text-tertiary)]">With Crisp: game-sized pixels, twice as fine, or full Crisp detail</span>
-          </div>
-          {row("Temporal AA", "taa", "Smooths edges over several frames, cheaper than Crisp")}
-          {row("Temporal upscale", "upscale", "With Crisp and TAA: renders at 67% of output size (1.5× TAAU) and rebuilds detail over frames")}
+          <label className="flex items-center justify-between gap-3">
+            <span className="flex flex-col">
+              <span className="text-sm text-[var(--text-primary)]">Temporal AA</span>
+              <span className="text-2xs text-[var(--text-tertiary)]">Smooths edges over several frames</span>
+            </span>
+            <Toggle checked={fx.taa} onCheckedChange={() => update(toggleTaaPatch(fx))} label="Temporal AA" />
+          </label>
           {/* Developer overlays over the running game; sim views (paths, AI) join them here. */}
           <div className="flex flex-col gap-2 border-t border-[var(--border)] pt-2.5">
             <SectionLabel>Debug</SectionLabel>

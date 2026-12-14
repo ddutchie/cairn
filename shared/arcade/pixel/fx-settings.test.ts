@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { arcadeFx, capCrisp, renderScale, res3dScale, DEBUG3D_GROUPS, METAL_ONLY_DEBUG3D, DEBUG3D_VIEWS, DEFAULT_ARCADE_FX, DESKTOP_ARCADE_FX, parseArcadeFx, PHONE_MAX_CRISP, setArcadeFx, vignetteFor } from "./fx-settings";
+import { activeResolutionMode, arcadeFx, capCrisp, renderScale, res3dScale, resolutionModes, toggleTaaPatch, DEBUG3D_GROUPS, METAL_ONLY_DEBUG3D, DEBUG3D_VIEWS, DEFAULT_ARCADE_FX, DESKTOP_ARCADE_FX, parseArcadeFx, PHONE_MAX_CRISP, setArcadeFx, vignetteFor } from "./fx-settings";
 
 afterEach(() => setArcadeFx(DEFAULT_ARCADE_FX));
 
@@ -85,5 +85,33 @@ describe("renderScale", () => {
     expect(renderScale({ crisp: 4, upscale: true, taa: false })).toBe(4);
     expect(renderScale({ crisp: 0, upscale: true, taa: true })).toBe(1);
     expect(renderScale({ crisp: 4, upscale: false, taa: true })).toBe(4);
+  });
+});
+
+describe("resolutionModes", () => {
+  it("lists Pixel, TAAU 67%, Native, and supersampling steps above the display scale", () => {
+    expect(resolutionModes(2).map((m) => m.id)).toEqual(["pixel", "taau", "native", "super1.5", "super2"]);
+    expect(resolutionModes(3).map((m) => m.id)).toEqual(["pixel", "taau", "native", "super1.5"]);
+    expect(resolutionModes(4).map((m) => m.id)).toEqual(["pixel", "taau", "native"]);
+  });
+
+  it("matches the active mode and falls back to Native for sub-native crisp", () => {
+    expect(activeResolutionMode({ crisp: 0, upscale: false, taa: true }, 2).id).toBe("pixel");
+    expect(activeResolutionMode({ crisp: 4, upscale: true, taa: true }, 2).id).toBe("taau");
+    expect(activeResolutionMode({ crisp: 2, upscale: false, taa: true }, 2).id).toBe("native");
+    expect(activeResolutionMode({ crisp: 3, upscale: false, taa: true }, 2).id).toBe("super1.5");
+    expect(activeResolutionMode({ crisp: 4, upscale: false, taa: true }, 2).id).toBe("super2");
+    expect(activeResolutionMode({ crisp: 2, upscale: false, taa: true }, 4).id).toBe("native");
+  });
+
+  it("drops TAAU cleanly back to Native when Temporal AA is turned off", () => {
+    expect(toggleTaaPatch({ taa: true, upscale: true }, 2)).toEqual({
+      taa: false,
+      upscale: false,
+      crisp: 2,
+      res3d: "full",
+    });
+    expect(toggleTaaPatch({ taa: true, upscale: false }, 2)).toEqual({ taa: false });
+    expect(toggleTaaPatch({ taa: false, upscale: false }, 2)).toEqual({ taa: true });
   });
 });

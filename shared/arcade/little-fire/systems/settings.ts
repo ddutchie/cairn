@@ -5,12 +5,14 @@
  * controller, keyboard, and pointer support.
  */
 import {
+  activeResolutionMode,
   arcadeFx,
   QUALITY_TIERS,
+  resolutionModes,
   setArcadeFx,
+  toggleTaaPatch,
   VOLUME_LEVELS,
   type ArcadeFx,
-  type CrispLevel,
   type Debug3dView,
   type VignetteLevel,
   type VolumeLevel,
@@ -29,62 +31,6 @@ const VIGNETTE_LEVELS: readonly VignetteLevel[] = ["off", "soft", "strong"];
 const VOLUME_VALUES: readonly VolumeLevel[] = VOLUME_LEVELS.map(([v]) => v);
 const volumeLabel = (v: VolumeLevel): string => (VOLUME_LEVELS.find(([k]) => k === v)?.[1] ?? "FULL").toUpperCase();
 
-interface ResolutionMode {
-  label: string;
-  patch: Partial<ArcadeFx>;
-  match: (fx: ArcadeFx) => boolean;
-}
-
-/**
- * Display's native whole-pixel scale (2 on Steam Deck 1280×800, 3 on 1080p, 4 on 1440p+),
- * clamped to CrispLevel (2..4). Falls back to 2 when the host doesn't report a screen scale.
- */
-function nativeCrisp(): CrispLevel {
-  const raw = (globalThis as { __littleFireScreenScale?: number }).__littleFireScreenScale;
-  if (typeof raw === "number" && Number.isFinite(raw) && raw >= 2) {
-    return (raw >= 4 ? 4 : raw >= 3 ? 3 : 2) as CrispLevel;
-  }
-  return 2;
-}
-
-function resolutionModes(): ResolutionMode[] {
-  const nat = nativeCrisp();
-  const modes: ResolutionMode[] = [
-    {
-      label: "PIXEL",
-      patch: { crisp: 0, res3d: "game", upscale: false },
-      match: (fx) => fx.crisp === 0,
-    },
-    {
-      label: "TAAU 67%",
-      patch: { crisp: 4, res3d: "full", upscale: true, taa: true },
-      match: (fx) => fx.crisp >= 2 && fx.upscale && fx.taa,
-    },
-    {
-      label: "NATIVE",
-      patch: { crisp: nat, res3d: "full", upscale: false },
-      match: (fx) => fx.crisp === nat && !(fx.upscale && fx.taa),
-    },
-  ];
-  for (const k of [3, 4] as const) {
-    if (k <= nat) continue;
-    const ratio = (k / nat).toFixed(k % nat === 0 ? 0 : 1);
-    modes.push({
-      label: `SUPER ${ratio}X`,
-      patch: { crisp: k, res3d: "full", upscale: false },
-      match: (fx) => fx.crisp === k && !(fx.upscale && fx.taa),
-    });
-  }
-  return modes;
-}
-
-function resolutionIndex(modes: readonly ResolutionMode[], fx: ArcadeFx): number {
-  const exact = modes.findIndex((m) => m.match(fx));
-  if (exact >= 0) return exact;
-  // Saved crisp < native (e.g. 2x on a 1080p display): show closest non-pixel mode.
-  return modes.findIndex((m) => m.label === "NATIVE");
-}
-
 function cycle<T>(list: readonly T[], current: T, dir: 1 | -1): T {
   const idx = list.indexOf(current);
   const start = idx >= 0 ? idx : 0;
@@ -101,13 +47,11 @@ const ALL_GRAPHICS_SETTINGS_ROWS: readonly SettingsRowDef[] = [
   {
     id: "crisp",
     label: "RESOLUTION",
-    value: (fx) => {
-      const modes = resolutionModes();
-      return modes[Math.max(0, resolutionIndex(modes, fx))].label;
-    },
+    value: (fx) => activeResolutionMode(fx).hudLabel,
     step: (fx, dir) => {
       const modes = resolutionModes();
-      const idx = Math.max(0, resolutionIndex(modes, fx));
+      const active = activeResolutionMode(fx);
+      const idx = Math.max(0, modes.findIndex((m) => m.id === active.id));
       return modes[(idx + dir + modes.length) % modes.length].patch;
     },
   },
@@ -115,7 +59,7 @@ const ALL_GRAPHICS_SETTINGS_ROWS: readonly SettingsRowDef[] = [
     id: "taa",
     label: "TEMPORAL AA",
     value: (fx) => (fx.taa ? "ON" : "OFF"),
-    step: (fx) => (fx.taa && fx.upscale ? { taa: false, upscale: false, crisp: nativeCrisp(), res3d: "full" } : { taa: !fx.taa }),
+    step: (fx) => toggleTaaPatch(fx),
   },
   {
     id: "bloom",

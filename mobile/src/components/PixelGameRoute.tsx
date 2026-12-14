@@ -5,7 +5,7 @@ import { ICON_APPEARANCE, ICON_CLOSE, ICON_DEBUG, ICON_LAYERS, ICON_PAUSE, ICON_
 import { isArcadeMuted, setArcadeMuted } from "@/games/pixel/arcade-audio";
 import { arcadeCap60, arcadeRenderer, loadArcadeFx, saveArcadeCap60, saveArcadeFx, saveArcadeRenderer, subscribeArcadeCap60, subscribeArcadeRenderer, type ArcadeRenderer } from "@/games/pixel/arcade-fx";
 import { NATIVE_ARCADE_GAMES, nativeArcadeCapabilities } from "@modules/native-arcade";
-import { arcadeFx, DEBUG3D_GROUPS, METAL_ONLY_DEBUG3D, subscribeArcadeFx, VOLUME_LEVELS, type ArcadeFx, type CrispLevel, type DebugOverlayKey, type Debug3dGroup, type QualityTier, type Res3d, type VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
+import { activeResolutionMode, arcadeFx, DEBUG3D_GROUPS, METAL_ONLY_DEBUG3D, resolutionModes, subscribeArcadeFx, toggleTaaPatch, VOLUME_LEVELS, type ArcadeFx, type DebugOverlayKey, type Debug3dGroup, type QualityTier, type VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
 
 const VIGNETTE: [VignetteLevel, string][] = [["off", "Off"], ["soft", "Soft"], ["strong", "Strong"]];
 const QUALITY: [QualityTier, string][] = [["low", "Low"], ["balanced", "Balanced"], ["high", "High"]];
@@ -20,8 +20,6 @@ const DEBUG_OVERLAYS: [DebugOverlayKey, string][] = [
   ["colliders", "Colliders"], ["debugPaths", "Paths"], ["debugAi", "Foe AI"], ["debugSounds", "Sound cues"],
   ["debugLights", "Light budget"], ["debugChunks", "Cave chunks"], ["hearingMap", "Hearing map"],
 ];
-const CRISP: [CrispLevel, string][] = [[0, "Off"], [2, "2×"], [4, "4×"]];
-const RES3D: [Res3d, string][] = [["game", "Game"], ["double", "Double"], ["full", "Full"]];
 
 /**
  * Chrome for a hidden pixel game's full-screen route: Close is a real toolbar
@@ -45,6 +43,8 @@ export function PixelGameRoute({ children, pausable = true, gameId }: { children
   const hasMetal = useMemo(() => nativeArcadeCapabilities().metal, []);
   const metalActive = hasMetal && renderer === "metal" && (!gameId || NATIVE_ARCADE_GAMES.has(gameId));
   const debugGroups = metalActive ? METAL_DEBUG3D_GROUPS : DEBUG3D_GROUPS;
+  const resModes = resolutionModes();
+  const activeRes = activeResolutionMode(fx);
   const updateFx = (patch: Partial<ArcadeFx>) => void saveArcadeFx(patch);
   const pause = useMemo(() => ({ paused, setPaused }), [paused]);
   return (
@@ -90,17 +90,10 @@ export function PixelGameRoute({ children, pausable = true, gameId }: { children
                 </Stack.Toolbar.MenuAction>
               ))}
             </Stack.Toolbar.Menu>
-            <Stack.Toolbar.Menu inline title="Crisp 3D">
-              {CRISP.map(([c, label]) => (
-                <Stack.Toolbar.MenuAction key={c} isOn={fx.crisp === c} onPress={() => updateFx({ crisp: c })}>
-                  {`Crisp: ${label}`}
-                </Stack.Toolbar.MenuAction>
-              ))}
-            </Stack.Toolbar.Menu>
-            <Stack.Toolbar.Menu inline title="3D pixels">
-              {RES3D.map(([r, label]) => (
-                <Stack.Toolbar.MenuAction key={r} isOn={fx.res3d === r} onPress={() => updateFx({ res3d: r })}>
-                  {`3D pixels: ${label}`}
+            <Stack.Toolbar.Menu inline title="Resolution">
+              {resModes.map((m) => (
+                <Stack.Toolbar.MenuAction key={m.id} isOn={activeRes.id === m.id} onPress={() => updateFx(m.patch)}>
+                  {`Resolution: ${m.label}`}
                 </Stack.Toolbar.MenuAction>
               ))}
             </Stack.Toolbar.Menu>
@@ -133,11 +126,8 @@ export function PixelGameRoute({ children, pausable = true, gameId }: { children
               <Stack.Toolbar.MenuAction isOn={fx.weather} onPress={() => updateFx({ weather: !fx.weather })}>
                 Weather
               </Stack.Toolbar.MenuAction>
-              <Stack.Toolbar.MenuAction isOn={fx.taa} onPress={() => updateFx({ taa: !fx.taa })}>
+              <Stack.Toolbar.MenuAction isOn={fx.taa} onPress={() => updateFx(toggleTaaPatch(fx))}>
                 Temporal AA
-              </Stack.Toolbar.MenuAction>
-              <Stack.Toolbar.MenuAction isOn={fx.upscale} onPress={() => updateFx({ upscale: !fx.upscale })}>
-                Temporal upscale
               </Stack.Toolbar.MenuAction>
             </Stack.Toolbar.Menu>
           </Stack.Toolbar.Menu>

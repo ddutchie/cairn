@@ -73,6 +73,11 @@ export function PixelScreen({
     gameWRef.current = gameW;
   }, [gameW]);
   const k = Math.max(0.5, Math.min(width / gameW, height / H));
+  useEffect(() => {
+    if (width <= 0 || height <= 0) return;
+    const dpr = window.devicePixelRatio || 1;
+    (globalThis as { __littleFireScreenScale?: number }).__littleFireScreenScale = Math.max(1, Math.round(k * dpr));
+  }, [k, width, height]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
