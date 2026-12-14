@@ -313,6 +313,33 @@
         </section>
 
         <section>
+          <h2>World auditions <span class="hint">6 s actions · 30 s scenes</span></h2>
+          <div class="pill-row">
+            <label>Sequence <select id="sequence"></select></label>
+            <label>Hero <select id="hero"></select></label>
+            <label>Armour <select id="armor"></select></label>
+            <label>Surface <select id="surface"></select></label>
+            <label>Enemy <select id="foe"></select></label>
+            <label>Effects <select id="detail"><option value="all">All layers</option><option value="base">Base only</option><option value="solo">New details only</option></select></label>
+            <label>Distance <input type="range" id="distance" min="0" max="1" step=".05" value="0"></label>
+            <label><input type="checkbox" id="blocked"> Behind rock</label>
+            <label><input type="checkbox" id="with-beds" checked> Scene music and ambience</label>
+            <button class="primary" id="audition">Play sequence</button>
+          </div>
+          <p id="sequence-status" role="status">Use Stop All to clear any playing beds.</p>
+        </section>
+
+        <section>
+          <h2>Sample audition <span class="hint">Local playback only · first 4 seconds</span></h2>
+          <div class="pill-row">
+            <input id="sample-file" type="file" aria-label="Audio file" accept="audio/*">
+            <label>Layer with <select id="sample-layer"></select></label>
+            <label><input type="checkbox" id="sample-grains"> Grains</label>
+            <button id="sample-play" disabled>Play sample</button>
+          </div>
+          <p id="sample-status" role="status">Choose a recording to audition it against a game effect.</p>
+        </section>
+        <section>
           <h2>
             Test SFX &amp; Ambient Calls (through current Acoustic Space)
             <span class="hint">Check mix headroom against music + beds</span>

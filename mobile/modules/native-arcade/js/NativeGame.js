@@ -18,9 +18,9 @@ import { volSteps } from "../../../../shared/arcade/gpu/shaders/vol";
 import { STBN_RG_B64, STBN_SIZE, STBN_SLICES } from "../../../../shared/arcade/gpu/shaders/stbn";
 import { NO_HUD } from "../../../../shared/arcade/pixel/hud";
 import { arcadeFx, capCrisp, PHONE_MAX_CRISP, setArcadeFx, subscribeArcadeFx } from "../../../../shared/arcade/pixel/fx-settings";
-import { RATE, soundTakes } from "../../../../shared/arcade/pixel/sound";
+import { cuePriority, RATE, soundTakes } from "../../../../shared/arcade/pixel/sound";
 import { renderPcm } from "../../../../shared/arcade/pixel/synth";
-import { LAYER_GAIN, renderAmbienceLoop, renderAmbienceStereo } from "../../../../shared/arcade/pixel/ambience";
+import { BED_RATE, LAYER_GAIN, renderAmbienceLoop, renderAmbienceStereo } from "../../../../shared/arcade/pixel/ambience";
 import { renderMusicTrack, renderMusicStinger } from "../../../../shared/arcade/little-fire/music";
 import { MUSIC_RATE } from "../../../../shared/arcade/pixel/music-synth";
 import { MASTER_RENDER_GAIN } from "../../../../shared/arcade/pixel/mastering";
@@ -81,7 +81,15 @@ let probe;
 let hostHud = null;
 let lastW = 233, lastH = 320;
 /** Messages to the app (GameToHostMsg), when a host is listening. */
-const postHost = msg => { if (typeof nativeArcadePost === "function") nativeArcadePost(JSON.stringify(msg)); };
+const postHost = msg => {
+  if (typeof nativeArcadePost !== "function") return;
+  // AVAudioEngine owns its player pool. Send the same priorities Web Audio
+  // uses, without duplicating the cue catalogue in Swift.
+  if (msg.type === "events" || msg.type === "soundCues") {
+    const priorities = msg.list.map(c => cuePriority(typeof c === "string" ? c : c.event));
+    nativeArcadePost(JSON.stringify({ ...msg, priorities }));
+  } else nativeArcadePost(JSON.stringify(msg));
+};
 /** Whether the game sits at its top level (title, nothing open), last told to the host. */
 let lastMenuRoot = false;
 const river = new Stream();
@@ -895,6 +903,7 @@ globalThis.nativeGame = {
       }
     } else if (msg.type === "wake") probe = msg.probe;
     else if (msg.type === "calm") sim.calm = msg.calm;
+    else if (msg.type === "audioStats") sim.audioStats = msg.lines;
     else if (msg.type === "fx") {
       applyingHostFx = true;
       try { setArcadeFx(capCrisp(msg.fx, PHONE_MAX_CRISP)); } finally { applyingHostFx = false; }
@@ -1022,17 +1031,17 @@ globalThis.nativeGame = {
     if (!takes.length) return null;
     return { rate: RATE, pcm: renderPcm(takes[Number(variant)] ?? takes[0], MASTER_RENDER_GAIN, RATE) };
   },
-  /** Render one looping ambience bed to mono Float32 PCM at `RATE` Hz for native AVAudioEngine playback,
+  /** Render one looping ambience bed to mono Float32 PCM at `BED_RATE` Hz for native AVAudioEngine playback,
    *  with its mix level (`LAYER_GAIN`) baked in, so the native player's volume is the game's 0–1 level. */
   renderAmbience(layer) {
-    const pcm = renderAmbienceLoop(layer);
+    const pcm = renderAmbienceLoop(layer, undefined, BED_RATE);
     const gain = LAYER_GAIN[layer] ?? 1;
     for (let i = 0; i < pcm.length; i++) pcm[i] *= gain;
-    return { rate: RATE, pcm };
+    return { rate: BED_RATE, pcm };
   },
   /** Render one looping stereo ambience bed (interleaved L/R Float32 PCM) with `LAYER_GAIN` baked in. */
   renderAmbienceStereo(layer) {
-    const { left, right, rate } = renderAmbienceStereo(layer, undefined, RATE);
+    const { left, right, rate } = renderAmbienceStereo(layer, undefined, BED_RATE);
     const gain = LAYER_GAIN[layer] ?? 1;
     const pcm = new Float32Array(left.length * 2);
     for (let i = 0; i < left.length; i++) {
@@ -1044,7 +1053,7 @@ globalThis.nativeGame = {
   /** Render one seamless stereo looping Nordic music track (interleaved L/R Float32 PCM at 22.05 kHz,
    *  dry — native AVAudioEngine applies hardware AVAudioUnitReverb so jitless tvOS renders ~10× faster). */
   renderMusic(trackId) {
-    const { left, right, rate } = renderMusicTrack(trackId, RATE, false);
+    const { left, right, rate } = renderMusicTrack(trackId, BED_RATE, false);
     const pcm = new Float32Array(left.length * 2);
     for (let i = 0; i < left.length; i++) {
       pcm[i * 2] = left[i];

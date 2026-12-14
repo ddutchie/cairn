@@ -11,7 +11,7 @@ import type { Tone } from "./synth";
 
 export const SYLLABLES = ["a", "e", "i", "o", "u"] as const;
 export type Syllable = (typeof SYLLABLES)[number];
-export type Utterance = Syllable | "hum" | "huh";
+export type Utterance = Syllable | "hum" | "huh" | "ask" | "sigh" | "cheer";
 
 /** Formants (Hz) for each vowel: the two bands that make it sound like that vowel. */
 const FORMANTS: Record<Syllable, [number, number]> = {
@@ -48,6 +48,20 @@ export type VoiceCue = `voice-${VoiceName}-${Utterance}`;
 function utterance(spec: VoiceSpec, u: Utterance): Tone[] {
   const { pitch, throat, breath, wobble, length, v } = spec;
   const vib = wobble ? { vib: wobble, vibHz: 7 } : {};
+  if (u === "ask" || u === "cheer" || u === "sigh") {
+    const sigh = u === "sigh";
+    const base = utterance(spec, sigh ? "o" : u === "ask" ? "e" : "a");
+    const end = sigh ? .68 : u === "ask" ? 1.45 : 1.12;
+    const duration = length * (sigh ? 3.2 : 1.8);
+    return [
+      ...base.map(t => t.wave === "noise" ? { ...t, d: duration } : {
+        ...t, f: pitch * (u === "cheer" ? 1.42 : 1), to: pitch * end,
+        d: duration, hold: duration * .24, v: t.v * .8,
+      }),
+      { wave: "noise", f: 1350 * throat, to: 580, at: duration * .34, d: duration,
+        v: v * (sigh ? .74 : .22), filter: "band", q: 1.2 },
+    ];
+  }
   if (u === "hum") {
     // Mouth closed: a warm, low-passed buzz that lifts a little, "hmm?".
     return [
@@ -64,8 +78,8 @@ function utterance(spec: VoiceSpec, u: Utterance): Tone[] {
   }
   const [f1, f2] = FORMANTS[u];
   const tones: Tone[] = [
-    { wave: "sawtooth", f: pitch, to: pitch * 0.96, at: 0, d: length, v, a: 0.008, hold: length * 0.35, filter: "band", cut: f1 * throat, q: 3, ...vib },
-    { wave: "sawtooth", f: pitch, to: pitch * 0.96, at: 0, d: length, v: v * 0.7, a: 0.008, hold: length * 0.35, filter: "band", cut: f2 * throat, q: 4, ...vib },
+    { wave: "sawtooth", f: pitch, to: pitch * 0.96, at: 0, d: length, v, a: 0.008, hold: length * 0.35, filter: "band", cut: f1 * throat * 1.1, cutTo: f1 * throat * .91, q: 3, ...vib },
+    { wave: "sawtooth", f: pitch, to: pitch * 0.96, at: 0, d: length, v: v * 0.7, a: 0.008, hold: length * 0.35, filter: "band", cut: f2 * throat * .96, cutTo: f2 * throat * 1.08, q: 4, ...vib },
   ];
   if (breath > 0) tones.push({ wave: "noise", f: f2 * throat, at: 0, d: length * 0.8, v: v * breath * 0.6, filter: "band", q: 2 });
   return tones;
@@ -75,7 +89,7 @@ function utterance(spec: VoiceSpec, u: Utterance): Tone[] {
 export function voiceSounds(): Record<VoiceCue, Tone[]> {
   const out = {} as Record<VoiceCue, Tone[]>;
   for (const name of Object.keys(VOICES) as VoiceName[]) {
-    for (const u of [...SYLLABLES, "hum", "huh"] as Utterance[]) out[`voice-${name}-${u}`] = utterance(VOICES[name], u);
+    for (const u of [...SYLLABLES, "hum", "huh", "ask", "sigh", "cheer"] as Utterance[]) out[`voice-${name}-${u}`] = utterance(VOICES[name], u);
   }
   return out;
 }

@@ -18,7 +18,7 @@ import { canPause } from "@cairn/shared/arcade/pixel/pause";
 import { storage } from "@/lib/storage";
 import { AmbiencePlayer } from "./ambience";
 import { MusicPlayer, withStingers } from "./music";
-import { playEvents, playImpactEcho, playSound, setSoundPaused } from "./sound";
+import { monitorFireAudio, playEvents, playImpactEcho, playSound, setSoundPaused } from "./sound";
 import { clearedTasks, isRunOver, type ClearedTask } from "@cairn/shared/arcade/pixel/results";
 import { RunResults } from "./RunResults";
 import { useContainerDims } from "@/lib/viz/hooks";
@@ -155,6 +155,8 @@ export function PixelScreen({
     const perf = mountPerfOverlay(box, (patch) => storage.set("arcadeFx", setArcadeFx(patch)), {
       title: () => `${id} ${canvas.width}x${canvas.height} (desktop)`,
     });
+    const stopAudioMonitor = id === "little-fire"
+      ? monitorFireAudio(lines => { game.sim.audioStats = lines; }) : undefined;
     const probe = createFrameProbe(game.sim, game.renderer ?? {});
     const ambience = new AmbiencePlayer();
     const music = new MusicPlayer();
@@ -290,6 +292,7 @@ export function PixelScreen({
       ambience.stop();
       music.stop();
       setSoundPaused(false);
+      stopAudioMonitor?.();
       gameRef.current = null;
     };
   }, [id, factory, data, fit]);

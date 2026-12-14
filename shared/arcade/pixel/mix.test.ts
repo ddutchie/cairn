@@ -36,3 +36,14 @@ describe("mix rules", () => {
     expect(voiceToSteal([{ priority: 3, started: 1 }], 1)).toBeUndefined();
   });
 });
+
+it("isolates impact bursts from footsteps, dialogue and the player's actions", () => {
+  const b = new LoudnessBudget();
+  for (let i = 0; i < 8; i++) b.admit(1, 0, 1, "hit-bow");
+  expect(b.admit(1, 0, 1, "foe-melee-strike")).toBeLessThan(.6);
+  expect(b.admit(1, 0, 0, "step-stone")).toBe(1);
+  expect(b.admit(1, 0, 1, "voice-smith-a")).toBe(1);
+  expect(b.admit(1, 0, 2, "fire-bow")).toBe(1);
+  b.reset();
+  expect(b.admit(1, 0, 1, "hit-bow")).toBe(1);
+});

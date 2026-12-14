@@ -1,7 +1,6 @@
 /** Plays a game's ambient sound beds (fire, wind, water, rain, night, cave…) as looping Web Audio buffers. */
 
-import { AMBIENCE_LAYERS, ambiencePan, AmbienceMix, renderAmbienceLoop, type AmbienceLayer, type AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
-import { RATE } from "@cairn/shared/arcade/pixel/sound";
+import { BED_RATE, AMBIENCE_LAYERS, ambiencePan, AmbienceMix, renderAmbienceLoop, type AmbienceLayer, type AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
 import { ambienceBus, context, isMuted, setAcousticSpace } from "./sound";
 
 const buffers = new Map<AmbienceLayer, AudioBuffer>();
@@ -10,8 +9,8 @@ const buffers = new Map<AmbienceLayer, AudioBuffer>();
 function loop(ac: AudioContext, layer: AmbienceLayer): AudioBuffer {
   let buf = buffers.get(layer);
   if (!buf) {
-    const pcm = renderAmbienceLoop(layer);
-    buf = ac.createBuffer(1, pcm.length, RATE);
+    const pcm = renderAmbienceLoop(layer, undefined, BED_RATE);
+    buf = ac.createBuffer(1, pcm.length, BED_RATE);
     buf.getChannelData(0).set(pcm);
     buffers.set(layer, buf);
   }

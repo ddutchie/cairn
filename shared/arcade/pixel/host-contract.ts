@@ -11,6 +11,7 @@ import type { LittleFireCue } from "./sound";
 export type PositionalCue = LittleFireCue;
 
 export interface SpatialAudioSim {
+  audioStats?: string[];
   /** Positional one-shots since the last drain. The host plays each, then empties the array. */
   readonly soundCues?: PositionalCue[];
   /** Reflection of the hero's weapon off nearby surfaces, applied to this tick's shot events. */

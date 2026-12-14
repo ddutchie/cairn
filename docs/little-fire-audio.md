@@ -132,3 +132,21 @@ On Apple TV (`tvOS`) and macOS, `SoundEngine.swift` automatically adapts to what
   - `environment.reverbParameters` renders cavern, crypt, ruins, and boss-chamber acoustics natively across all surround channels.
   - On multichannel routes (`> 2` channels), world-anchored beds (`fire`, `river`, `surf`) are downmixed to mono and positioned in 360° 3D space (`pan`, `dirY`) so walking past the hearth or river moves them smoothly from front to rear speakers.
   - Enveloping beds (`wind`, `rain`, `blizzard`, `cave`, `crypt`, `valhalla`) and Nordic music/stingers stay wide stereo across the front soundstage.
+
+## World auditions
+
+Run `npm run audio:studio` and open the local URL it prints. Under **World auditions**, choose a six-second hero or enemy action, or a 30-second scene. Hero and armour affect the walking sequences. The surface picker sets the footsteps even in winter and caves. Choose an enemy for its approach, attack, wound and death. The distance and obstruction controls affect the entire effects sequence.
+
+Compare **All layers**, **Base only** and **New details only**. The same timeline and take indices are used for each pass. Base excludes the new physical details and vocal reactions. These are scripted references, not gameplay recordings. Turn off scene music and ambience to isolate effects. The readout measures dry effects before reverb, bus levels and limiting. Scene beds continue after the sequence finishes until you use **Stop All**.
+
+The cue recipes live in `shared/arcade/little-fire/foley.ts`. They use the existing ambient mastering target and low playback priority. The shared sound system handles placement, equipment cadence, pack movement and warning suppression. The music and ambience bake is unchanged. Check levels with `npm run audio:meter -- --filter amb-` and `npm run audio:meter -- --filter voice-`.
+
+For a gameplay check, walk from water onto a bridge, approach a working camp by day, then repeat at night. Listen for a change from work to quiet, the direction of an approaching foe, and a clear attack warning during a storm. Check the same route on speakers and headphones with the sound-cue overlay enabled.
+
+## Hybrid effects
+
+Under **Sample audition**, select an audio file from disk. The Studio decodes it locally, averages the channels to mono and uses up to four seconds. Select a physical effect to layer with it or enable Grains for a seeded cloud of short slices. This preview does not save the clip or add it to a game build.
+
+In code, pass a `Sample` containing mono float PCM and its source rate to `sampleSlice` or `grains` in `shared/arcade/pixel/synth.ts`. Both produce tones that can be combined with oscillators and filtered noise. The existing envelope accepts a sustain stage with decay time, sustain fraction and release time. Use `cutTo` on a filtered sample or oscillator for a cutoff sweep. See `foley.ts` for the wood and metal resonance banks and the seeded debris texture.
+
+The reference SFX rate is 44.1 kHz. Web Audio renders at its context rate. Long runtime ambience loops on mobile and desktop retain 22.05 kHz. See [audio mastering](audio-mastering.md) for the combat benchmark and counter definitions.

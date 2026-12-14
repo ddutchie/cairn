@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FOES } from "./foes";
 import { showcaseFoe, stageMove } from "./foes/showcase";
-import { LittleFireSim } from "./sim";
+import { LittleFireSim, type Enemy } from "./sim";
 import { SoundSystem } from "./systems/soundscape";
 import { mulberry32 } from "../pixel/terrain";
 import { SOUNDS } from "../pixel/sound";
@@ -132,4 +132,104 @@ it("cycles native idle takes per voice and makes room for threats in a blizzard"
   Object.assign(titan.brain!, { chargeTimer: 10 });
   audio.stepEnemyCall();
   expect(audio.soundCues).toHaveLength(4);
+});
+
+describe("physical sound details", () => {
+  function fixture() {
+    const sim = new LittleFireSim({ width: 480, height: 270 });
+    sim.startGame("keeper");
+    const ctx = { ...sim["ctx"], animT: 0, state: "play" as const, phase: "day" as const,
+      hero: { ...sim.hero, x: 0, y: 0 }, enemies: [] as Enemy[],
+      armor: "hearthplate" as const, soundRand: () => .95, isWater: () => false,
+      weather: "clear" as const, rocks: [], village: null, rimNomad: null };
+    const audio = new SoundSystem(ctx);
+    audio.resetRun();
+    return { ctx, audio, drain: () => audio.soundCues.splice(0).map(c => c.event) };
+  }
+
+  it("layers equipment sparingly and carries water onto the bank", () => {
+    const { ctx, audio, drain } = fixture();
+    audio.stepSound();
+    audio.stepSound();
+    expect(drain().filter(e => e === "amb-gear-hearthplate")).toHaveLength(1);
+    ctx.animT = 36;
+    ctx.isWater = () => true;
+    audio.stepSound();
+    expect(drain()).toEqual(["step-water"]);
+    ctx.animT = 45;
+    ctx.isWater = () => false;
+    audio.stepSound();
+    expect(drain()).toContain("amb-wet-boot");
+    ctx.animT = 120;
+    audio.stepSound();
+    expect(drain()).not.toContain("amb-wet-boot");
+  });
+
+  it("leaves space for warnings and limits injury and exertion bursts", () => {
+    const { audio, ctx, drain } = fixture();
+    for (let i = 0; i < 8; i++) {
+      audio.exert();
+      audio.soundAt("amb-wound-bone", ctx.hero);
+    }
+    expect(drain()).toEqual(["amb-effort-keeper", "amb-wound-bone"]);
+    ctx.animT = 60;
+    const wind = audio.ambience.wind!;
+    audio.soundAt("foe-melee-tell", ctx.hero);
+    audio.soundAt("amb-wound-heavy", ctx.hero);
+    audio.stepSound();
+    expect(audio.ambience.wind!).toBeLessThan(wind);
+    expect(drain().filter(e => !e.startsWith("step-"))).toEqual(["foe-melee-tell"]);
+  });
+
+  it("picks only the closest moving foe and ignores stationary and dormant foes", () => {
+    const { ctx, audio, drain } = fixture();
+    const foes = [showcaseFoe("skeleton"), showcaseFoe("imp"), showcaseFoe("brute")];
+    foes.forEach((e, i) => {
+      stageMove(e, null, 0);
+      e.x = 10 + i * 25;
+      e.y = 0;
+    });
+    ctx.enemies.push(...foes);
+    audio.stepSoundscape();
+    ctx.animT = 12;
+    audio.stepSoundscape();
+    expect(drain()).toEqual([]);
+    foes[0].dormant = 1;
+    for (const e of foes) e.x += 5;
+    ctx.animT = 24;
+    audio.stepSoundscape();
+    expect(drain()).toEqual(["amb-move-imp"]);
+  });
+
+  it("places work at the camp and keeps it quiet during speech or danger", () => {
+    const { ctx, audio, drain } = fixture();
+    const smith = { ...ctx.npcs[0], id: "smith" as const, x: 27, y: 0, sayTimer: 0 };
+    ctx.npcs = [smith];
+    ctx.animT = 180;
+    audio.stepSoundscape();
+    expect(audio.soundCues[0]).toMatchObject({ event: "amb-work-smith", x: 27 });
+    drain();
+    ctx.animT = 800;
+    smith.sayTimer = 50;
+    audio.stepSoundscape();
+    expect(drain()).not.toContain("amb-work-smith");
+    ctx.animT = 900;
+    smith.sayTimer = 0;
+    ctx.enemies.push(Object.assign(showcaseFoe("imp"), { x: 8, y: 0 }));
+    audio.stepSoundscape();
+    expect(drain()).not.toContain("amb-work-smith");
+  });
+});
+
+it("reserves queue space and admits an attack warning even in a full batch", () => {
+  const sim = new LittleFireSim({ width: 480, height: 270 });
+  sim.startGame("range");
+  const audio = sim["soundSystem"];
+  for (let i = 0; i < 41; i++) audio.soundAt("amb-leaves", sim.hero);
+  expect(audio.soundCues).toHaveLength(40);
+  for (let i = 0; i < 8; i++) audio.soundAt("foe-melee-strike", sim.hero);
+  audio.soundAt("foe-bat-tell", sim.hero);
+  expect(audio.soundCues).toHaveLength(48);
+  expect(audio.soundCues.at(-1)?.event).toBe("foe-bat-tell");
+  expect(audio.cueStats).toMatchObject({ full: 2, peak: 48, last: "amb-leaves" });
 });

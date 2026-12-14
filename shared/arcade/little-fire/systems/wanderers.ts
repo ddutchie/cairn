@@ -27,7 +27,7 @@ export class WandererSystem {
   wispCd = 0;
 
   /** Who is babbling right now (one line per speaker), and what is left to say. */
-  babbles: { who: object; voice: VoiceName; at: { x: number; y: number }; plan: BabbleStep[]; next: number }[] = [];
+  babbles: { who: object; voice: VoiceName; at: { x: number; y: number }; plan: BabbleStep[]; question: boolean; next: number }[] = [];
 
   /** A speaker voices a short utterance (a hum or a grunt) where they stand. */
   private voice(voice: VoiceName, at: { x: number; y: number }, u: Utterance): void {
@@ -38,7 +38,7 @@ export class WandererSystem {
   babble(who: object, voice: VoiceName, at: { x: number; y: number }, text: string, delay = 0): void {
     this.babbles = this.babbles.filter(b => b.who !== who);
     if (Math.hypot(at.x - this.ctx.hero.x, at.y - this.ctx.hero.y) > 150) return;
-    this.babbles.push({ who, voice, at, plan: babblePlan(text), next: this.ctx.t + delay });
+    this.babbles.push({ who, voice, at, plan: babblePlan(text), question: text.trimEnd().endsWith("?"), next: this.ctx.t + delay });
   }
 
   /** One syllable every 5–7 ticks, a longer gap between words. */
@@ -55,7 +55,7 @@ export class WandererSystem {
         b.next = this.ctx.t + 4;
         continue;
       }
-      this.voice(b.voice, b.at, step);
+      this.voice(b.voice, b.at, b.question && !b.plan.length ? "ask" : step);
       b.next = this.ctx.t + 5 + Math.floor(this.ctx.soundRand() * 3);
     }
   }
@@ -114,7 +114,7 @@ export class WandererSystem {
 
   openNpcTrade(npc: WandererCamp): void {
     this.ctx.npcTrade = npc;
-    this.voice(npc.id, npc, "hum");
+    this.voice(npc.id, npc, npc.level ? "hum" : "ask");
     this.ctx.keys.clear();
     this.ctx.moveTarget = null;
     this.ctx.cancel();
@@ -193,7 +193,7 @@ export class WandererSystem {
     });
     this.ctx.burst(npc.fireX, npc.fireY, npc.fireZ + 8, npc.accent, 14);
     if (showUnlock) {
-      this.voice(npc.id, npc, "huh");
+      this.voice(npc.id, npc, "cheer");
       this.ctx.npcUnlock = { npc, reward };
       this.ctx.keys.clear();
       this.ctx.moveTarget = null;
@@ -215,10 +215,11 @@ export class WandererSystem {
           n.level = Math.max(0, n.level - 1);
           n.stackFuel = n.level > 0 ? 65 : 0;
           this.ctx.syncUpgradeStats();
+          this.voice(n.id, n, "sigh");
           this.setNpcSay(
             n,
             n.level > 0 ? `WOOD STACK SPENT! CRAFT DROPPED TO LV${n.level}.` : "MY WOOD STACK RAN DRY! BRING WOOD TO REFORGE.",
-            200,
+            200, 24,
           );
           this.ctx.banner(`${n.name}'S CRAFT FADED${n.level > 0 ? ` TO LV${n.level}` : "!"}`, "#ff9e44");
           this.ctx.pops.push({ text: n.level > 0 ? `FADED LV${n.level}` : "CRAFT FADED", color: "#ff9e44", x: n.x, y: n.y, z: n.z + 24, life: 60 });

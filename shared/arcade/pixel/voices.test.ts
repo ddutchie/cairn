@@ -15,9 +15,9 @@ describe("babble voices", () => {
     expect(plan.filter(s => s !== "pause")).toHaveLength(10);
   });
 
-  it("gives every voice five vowels, a hum and a grunt, inside the effect limits", () => {
+  it("gives every voice five vowels and five reactions, inside the effect limits", () => {
     const sounds = voiceSounds();
-    expect(Object.keys(sounds)).toHaveLength(Object.keys(VOICES).length * 7);
+    expect(Object.keys(sounds)).toHaveLength(Object.keys(VOICES).length * 10);
     for (const [name, tones] of Object.entries(sounds)) {
       expect(SOUNDS[name], name).toEqual(tones);
       for (const t of tones) {

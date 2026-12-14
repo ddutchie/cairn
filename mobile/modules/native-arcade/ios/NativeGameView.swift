@@ -2959,7 +2959,11 @@ final class NativeGameView: PlatformView {
             return
         }
         (audioScript ?? script).request(method, [name]) { data in
-            guard let data, let rate = data.num("rate"), let bytes = data.bytes("pcm"), !bytes.isEmpty else { return }
+            guard let data, let rate = data.num("rate"), let bytes = data.bytes("pcm"), !bytes.isEmpty else {
+                // Let the engine clear its in-flight entry and retry on the next cue.
+                done(0, Data())
+                return
+            }
             done(rate, bytes)
         }
     }

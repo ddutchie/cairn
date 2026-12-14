@@ -3,6 +3,10 @@
  * Imports the real shared TypeScript audio engines directly so any edit
  * rebuilds immediately on refresh.
  */
+import { audition, walks, type Audition } from "./audition";
+import { ARMOR_IDS } from "@cairn/shared/arcade/little-fire/equipment";
+import { HERO_SPECS } from "@cairn/shared/arcade/little-fire/models";
+import { FOLEY } from "@cairn/shared/arcade/little-fire/foley";
 import { FOES } from "@cairn/shared/arcade/little-fire/foes";
 import { SPACES, type AcousticSpace } from "@cairn/shared/arcade/pixel/acoustics";
 import {
@@ -16,7 +20,7 @@ import { integratedLoudness, peakLinear } from "@cairn/shared/arcade/pixel/loudn
 import { MASTER_RENDER_GAIN } from "@cairn/shared/arcade/pixel/mastering";
 import { MUSIC_RATE, type NordicInstrument, type StereoPcm } from "@cairn/shared/arcade/pixel/music-synth";
 import { RATE, soundTakes } from "@cairn/shared/arcade/pixel/sound";
-import { renderImpulse, renderPcm } from "@cairn/shared/arcade/pixel/synth";
+import { grains, MAX_EFFECT_SECONDS, peakOf, renderImpulse, renderPcm, sampleSlice, type Sample } from "@cairn/shared/arcade/pixel/synth";
 import {
   MUSIC_META,
   MUSIC_STINGERS,
@@ -508,7 +512,12 @@ function buildUI(): void {
   (document.getElementById("vol-sfx") as HTMLInputElement).oninput = (e) => {
     if (sfxBus && ac) sfxBus.gain.setTargetAtTime(Number((e.target as HTMLInputElement).value), ac.currentTime, 0.03);
   };
-  document.getElementById("btn-stop-all")!.onclick = () => {
+  let sequence: AudioBufferSourceNode | undefined;
+  const stop = document.getElementById("btn-stop-all")!;
+  stop.onclick = () => {
+    sequence?.stop();
+    sequence = undefined;
+    document.getElementById("sequence-status")!.textContent = "Stopped";
     activePreset = null;
     document.querySelectorAll("#preset-grid button").forEach((b) => b.classList.remove("active"));
     for (const id of MUSIC_TRACKS) setMusicLevel(id, 0, 0.15);
@@ -591,8 +600,99 @@ function buildUI(): void {
     stingerRow.appendChild(btn);
   }
 
+  const select = (id: string) => document.getElementById(id) as HTMLSelectElement;
+  const input = (id: string) => document.getElementById(id) as HTMLInputElement;
+  for (const [id, label] of [["hero", "Hero action"], ["enemy", "Enemy approach"]]) {
+    select("sequence").add(new Option(label, id));
+  }
+  for (const p of PRESETS) if (p.id in walks) select("sequence").add(new Option(p.label, p.id));
+  for (const spec of Object.values(HERO_SPECS)) select("hero").add(new Option(spec.name, spec.id));
+  for (const id of ARMOR_IDS) select("armor").add(new Option(id, id));
+  for (const id of Object.keys(FOES)) select("foe").add(new Option(id, id));
+  for (const id of ["grass", "dirt", "wood", "stone", "water", "gravel", "snow"]) select("surface").add(new Option(id, id));
+  document.getElementById("audition")!.onclick = () => {
+    const ctx = ensureAudio();
+    const mode = select("sequence").value;
+    const preset = PRESETS.find(p => p.id === mode);
+    sequence?.stop();
+    if (!input("with-beds").checked) stop.click();
+    else if (preset) activatePreset(preset);
+    const pcm = audition({
+      mode, hero: select("hero").value, armor: select("armor").value, surface: select("surface").value,
+      foe: select("foe").value as Audition["foe"], detail: select("detail").value as Audition["detail"],
+      distance: input("distance").valueAsNumber, blocked: input("blocked").checked,
+    });
+    const stats = measureStats(pcm);
+    const src = ctx.createBufferSource();
+    sequence = src;
+    src.buffer = stereoToBuffer(ctx, pcm);
+    src.connect(sfxBus!);
+    src.connect(getRoom(currentSpace).conv);
+    src.start();
+    const status = document.getElementById("sequence-status")!;
+    status.textContent = pcm.count ? `Dry effects · ${pcm.count} cues · ${pcm.concurrent} simultaneous peak · ${stats.lufs.toFixed(1)} LUFS · ${stats.peakDb.toFixed(1)} dBFS` : "No matching details";
+    src.onended = () => {
+      if (sequence === src) {
+        sequence = undefined;
+        status.textContent += " · Finished";
+      }
+    };
+  };
+
+  // Files stay in the browser and never enter the game's shared take cache.
+  const file = input("sample-file");
+  const preview = document.getElementById("sample-play") as HTMLButtonElement;
+  const sampleStatus = document.getElementById("sample-status")!;
+  let clip: Sample | undefined;
+  select("sample-layer").add(new Option("Sample alone", ""));
+  for (const key of Object.keys(FOLEY)) select("sample-layer").add(new Option(key, key));
+  file.onchange = async () => {
+    preview.disabled = true;
+    clip = undefined;
+    const chosen = file.files?.[0];
+    if (!chosen) return;
+    try {
+      const decoded = await ensureAudio().decodeAudioData(await chosen.arrayBuffer());
+      if (file.files?.[0] !== chosen) return;
+      const rate = decoded.sampleRate;
+      const pcm = new Float32Array(Math.min(decoded.length, rate * MAX_EFFECT_SECONDS));
+      for (let c = 0; c < decoded.numberOfChannels; c++) {
+        const input = decoded.getChannelData(c);
+        for (let i = 0; i < pcm.length; i++) pcm[i] += input[i] / decoded.numberOfChannels;
+      }
+      if (!pcm.length) throw new Error("Empty clip");
+      clip = { pcm, rate };
+      sampleStatus.textContent = `${chosen.name} · ${(pcm.length / rate).toFixed(2)} s · mono`;
+      preview.disabled = false;
+    } catch {
+      if (file.files?.[0] === chosen) sampleStatus.textContent = "Could not decode this recording.";
+    }
+  };
+  preview.onclick = () => {
+    if (!clip) return;
+    const ctx = ensureAudio();
+    const duration = clip.pcm.length / clip.rate;
+    const parts = input("sample-grains").checked
+      ? grains(clip, 0, Math.min(3.9, duration), 36, .28, 281)
+      : [sampleSlice(clip, 0, 0, duration, 1, .45)];
+    const layer = select("sample-layer").value;
+    if (layer) parts.push(...soundTakes(layer)[0]);
+    const pcm = renderPcm(parts, MASTER_RENDER_GAIN, ctx.sampleRate);
+    const peak = peakOf(pcm);
+    if (peak > .88) for (let i = 0; i < pcm.length; i++) pcm[i] *= .88 / peak;
+    sequence?.stop();
+    const src = ctx.createBufferSource();
+    sequence = src;
+    src.buffer = ctx.createBuffer(1, pcm.length, ctx.sampleRate);
+    src.buffer.getChannelData(0).set(pcm);
+    src.connect(sfxBus!);
+    src.connect(getRoom(currentSpace).conv);
+    src.start();
+  };
+
   // Test SFX & ambient one-offs
   const sfxList = [
+    ...Object.keys(FOLEY),
     ...Object.values(FOES).map(foe => foe.ambientCall),
     "step-grass", "step-dirt", "step-wood", "step-stone", "step-water", "step-gravel", "step-snow",
     "fire-bow", "fire-blade", "fire-magic", "chop", "feed",

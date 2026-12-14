@@ -154,6 +154,7 @@ export interface SimCtx {
   readonly shieldFire: LittleFireSim["stormSystem"]["shieldFire"];
   readonly projects: LittleFireSim["projects"];
   readonly zoneCenters: LittleFireSim["zoneCenters"];
+  readonly village: LittleFireSim["village"];
   readonly villageHome: LittleFireSim["villageSystem"]["home"];
   readonly villageStage: LittleFireSim["villageStage"];
   readonly villageRaidBearing: LittleFireSim["villageSystem"]["raidBearing"];

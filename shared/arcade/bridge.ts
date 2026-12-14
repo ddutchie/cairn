@@ -46,6 +46,7 @@ export type HostToGameMsg =
   | { type: "wake"; probe: number }
   | { type: "calm"; calm: boolean }
   | { type: "fx"; fx: Partial<ArcadeFx> }
+  | { type: "audioStats"; lines: string[] }
   | { type: "copyResult"; id: number; ok: boolean };
 
 /** Game → app. */
@@ -54,8 +55,8 @@ export type GameToHostMsg =
   | { type: "frame"; probe: number }
   | { type: "impactEcho"; echo: AcousticEcho; audible: boolean; debug: boolean }
   | { type: "feedback"; pulses: Pulse[] }
-  | { type: "soundCues"; list: LittleFireCue[] }
-  | { type: "events"; list: string[]; reflection?: AcousticReflection }
+  | { type: "soundCues"; list: LittleFireCue[]; priorities?: number[] }
+  | { type: "events"; list: string[]; priorities?: number[]; reflection?: AcousticReflection }
   | { type: "acoustics"; space: string; tick: number; reflection: AcousticReflection | null }
   | { type: "best"; best: number }
   | { type: "over"; over: boolean; cleared?: string[] }

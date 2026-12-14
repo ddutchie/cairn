@@ -1477,7 +1477,7 @@ export class LittleFireSim implements RendererPort {
     this.discoverCave(false);
 
     this.soundCues.length = 0;
-    this.soundSystem.nextEnemyCall = 0;
+    this.soundSystem.resetRun();
     this.impactProbe = undefined;
     this.impactEcho = undefined;
     this.hero = this.createInitialHero(cls);
@@ -1744,7 +1744,7 @@ export class LittleFireSim implements RendererPort {
     rand: () => sim.rand(),
     soundRand: () => sim.soundRand(),
     nextId: () => sim.nextId++,
-    soundAt: (event, at) => sim.soundSystem.soundAt(event, at),
+    soundAt: (...args) => sim.soundSystem.soundAt(...args),
     burst: (x, y, z, color, count) => sim.particleSystem.spawnBurst(x, y, z, color, count),
     dust: (...args) => sim.particleSystem.spawnDust(...args),
     addScore: (points) => sim.addScore(points),
@@ -1768,6 +1768,7 @@ export class LittleFireSim implements RendererPort {
     pushDrop: (...args) => sim.pushDrop(...args),
     get projects() { return sim.projects; },
     get zoneCenters() { return sim.zoneCenters; },
+    get village() { return sim.village; },
     get villageHome() { return sim.villageSystem.home; },
     get villageStage() { return sim.villageStage; },
     villageRaidBearing: () => sim.villageSystem.raidBearing(),
@@ -2020,6 +2021,8 @@ export class LittleFireSim implements RendererPort {
   /** Debug: the cave's routes as they stand (see CaveMode.debugRoutes); null above ground. */
   debugRoutes() { return this.caveMode.debugRoutes(); }
   /** Debug: sounds played lately, for the sound-cue overlay. */
+  audioStats?: string[];
+  get cueStats() { return this.soundSystem.cueStats; }
   get debugSoundLog() { return this.soundSystem.debugLog; }
   /** A ray-tracing renderer's hearing map (muffling and reverb only); see TracedHearing. */
   setTracedHearing(h: TracedHearing | undefined) { this.soundSystem.traced = h; }
@@ -2366,6 +2369,7 @@ export class LittleFireSim implements RendererPort {
     this.hero.yaw = Math.atan2(dx, dy);
     this.hero.attackCd = spec.cooldown;
     this.hero.swingTimer = 12;
+    this.soundSystem.exert();
     this.hero.forgedSwing = false;
 
     if (wallAim) {

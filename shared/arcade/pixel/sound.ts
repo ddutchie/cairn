@@ -1,6 +1,7 @@
+import { FOLEY, debris } from "../little-fire/foley";
 import { muffleCutoff, SPACES, type AcousticReflection, type AcousticSpace } from "./acoustics";
 import { masterTrim, scaleTones } from "./mastering";
-import { lowpassPcm, RATE, renderPcm, reverbPcm, type Tone } from "./synth";
+import { lowpassPcm, MAX_EFFECT_SECONDS, RATE, renderPcm, reverbPcm, type Tone } from "./synth";
 import { voiceSounds, type VoiceCue } from "./voices";
 
 export { RATE, type Tone };
@@ -60,7 +61,7 @@ export function humanize(tones: Tone[], take: number, salt: string): Tone[] {
       f: t.f * pitch,
       ...(t.to ? { to: t.to * (pitch + r() * 0.05) } : {}),
       ...(t.cut ? { cut: t.cut * (1 + r() * 0.12) } : {}),
-      d: Math.min(d, 1 - t.at),
+      d: Math.min(d, MAX_EFFECT_SECONDS - t.at),
       v: Math.min(0.5, t.v * (1 + r() * 0.12)),
     };
   });
@@ -100,7 +101,7 @@ const BOOM = [tone("noise", 900, 0.28, 0.4, 0, 80), tone("triangle", 110, 0.25, 
 const HURT = [tone("sawtooth", 320, 0.18, 0.25, 0, 90)];
 const SAD = run([392, 330, 262], 0.13, 0.25, "triangle");
 const BUZZ = [tone("sawtooth", 110, 0.12, 0.2)];
-const WHOOSH = [tone("noise", 500, 0.18, 0.2, 0, 2400)];
+const WHOOSH = [tone("noise", 500, 0.18, 0.28, 0, 2400)];
 const BELL = [tone("triangle", 880, 0.5, 0.3), tone("triangle", 1320, 0.4, 0.15)];
 
 const LITTLE_FIRE_WEAPONS = {
@@ -111,6 +112,7 @@ const LITTLE_FIRE_WEAPONS = {
 };
 
 const LITTLE_FIRE_CUES = {
+  ...FOLEY,
   "world-fire-light": [tone("noise", 480, 0.34, 0.37, 0, 2100), tone("noise", 4300, 0.045, 0.25, 0.16, 850)],
   "world-pot-break": [tone("noise", 4500, 0.12, 0.37, 0, 970), tone("triangle", 740, 0.12, 0.18, 0, 290), tone("noise", 2600, 0.07, 0.2, 0.09, 820)],
   // A warm rising chime with a shimmer on top: the hero drinks from a healing pot.
@@ -204,7 +206,7 @@ const LITTLE_FIRE_CUES = {
     tone("noise", 430, 0.072, 0.11, 0, 215),
     shape("noise", 1900, 0.105, 0.13, 0.019, 900, { filter: "band", q: 0.8, a: 0.01 }),
   ],
-  "step-gravel": [shape("noise", 2600, 0.07, 0.16, 0, undefined, { filter: "band", q: 1.5 }), shape("noise", 4200, 0.04, 0.1, 0.02, undefined, { filter: "high" })],
+  "step-gravel": [...debris(0, .115, 5, 3200, 217), shape("noise", 2600, 0.07, 0.16, 0, undefined, { filter: "band", q: 1.5 }), shape("noise", 4200, 0.04, 0.1, 0.02, undefined, { filter: "high" })],
   "body-fall": [tone("triangle", 110, 0.25, 0.45, 0, 45), tone("noise", 700, 0.25, 0.35, 0, 150)],
   "fire-sputter": [tone("noise", 900, 0.25, 0.22, 0, 300), shape("noise", 3500, 0.06, 0.15, 0.08, undefined, { filter: "band", q: 2 }), tone("triangle", 120, 0.15, 0.15, 0.02, 70)],
   // Each foe falls its own way.
@@ -215,6 +217,8 @@ const LITTLE_FIRE_CUES = {
   "foe-death-shaman": [shape("triangle", 660, 0.45, 0.2, 0, 330, { hold: 0.05, detune: 25 }), shape("noise", 5000, 0.2, 0.15, 0, undefined, { filter: "high" })],
   "foe-death-brute": [tone("noise", 600, 0.5, 0.4, 0, 120), tone("triangle", 90, 0.4, 0.4, 0, 40), shape("noise", 2600, 0.12, 0.2, 0.12, undefined, { filter: "band", q: 2 })],
   "foe-death-titan": [
+    ...debris(.23, 1.42, 16, 1400, 725),
+    shape("sine", 86, 1.65, .2, .08, 36, { sustain: { decay: .19, level: .22, release: .91 } }),
     shape("triangle", 70, 0.9, 0.5, 0, 30, { a: 0.02 }),
     tone("noise", 400, 0.9, 0.45, 0, 60),
     shape("noise", 3000, 0.2, 0.25, 0.25, undefined, { filter: "band", q: 2 }),
@@ -227,7 +231,7 @@ const LITTLE_FIRE_CUES = {
   ],
   "penguin-chirp": [shape("triangle", 900, 0.09, 0.16, 0, 1250, { a: 0.01, vib: 0.04, vibHz: 22 }), shape("triangle", 1100, 0.07, 0.12, 0.1, 1400, { a: 0.01 })],
   "penguin-snicker": [0, 0.07, 0.14].map((at, i) => shape("sawtooth", 760 - i * 70, 0.05, 0.16, at, 640 - i * 70, { filter: "band", cut: 1300, q: 3, a: 0.005 })),
-  "penguin-pat": [shape("noise", 1300, 0.03, 0.07, 0, 700, { filter: "band", q: 1.2, a: 0.002 })],
+  "penguin-pat": [shape("noise", 1300, 0.045, 0.19, 0, 700, { filter: "band", q: 1.2, a: 0.002 })],
   "penguin-flap": [0, 0.05, 0.1].map((at) => shape("noise", 900, 0.035, 0.12, at, undefined, { filter: "band", q: 1.5, a: 0.003 })),
   "penguin-splash": [tone("noise", 2600, 0.2, 0.24, 0, 600), shape("sine", 340, 0.12, 0.12, 0.05, 820, { a: 0.005 })],
   // Distant one-offs (little-fire/soundscape.ts): quiet, and placed in the world.
@@ -312,10 +316,13 @@ export interface LittleFireCue {
   dz?: number;
 }
 
+export const PLAYER_ACTIONS = new Set(["chop", "fire-bow", "fire-blade", "fire-forge", "fire-magic"]);
+
 export function cuePriority(event: string): number {
-  if (event === "hurt" || event === "hero-hurt" || event === "hearth-hit" || event === "heartbeat") return 3;
+  if (PLAYER_ACTIONS.has(event)) return 2;
+  if (event === "hurt" || event === "hero-hurt" || event === "hearth-hit" || event === "heartbeat") return 4;
   if (event.startsWith("sting-")) return 2;
-  if (event.startsWith("foe-") && event.endsWith("-tell")) return 2;
+  if (event.startsWith("foe-") && event.endsWith("-tell")) return 3;
   if (event.startsWith("step-") || event.startsWith("foe-ambient-") || event.startsWith("water-drop-") || event.startsWith("amb-")) return 0;
   return 1;
 }
@@ -702,7 +709,7 @@ export function renderReflectedWav(tones: Tone[], reflected: Tone[], echo: Pick<
 }
 
 /** 16-bit PCM WAV at the arcade's sample rate from samples in −1..1. */
-export function pcmWav(mix: Float32Array, right?: Float32Array): Uint8Array {
+export function pcmWav(mix: Float32Array, right?: Float32Array, rate = RATE): Uint8Array {
   const length = mix.length;
   const channels = right ? 2 : 1;
   const stride = channels * 2;
@@ -717,8 +724,8 @@ export function pcmWav(mix: Float32Array, right?: Float32Array): Uint8Array {
   view.setUint32(16, 16, true);
   view.setUint16(20, 1, true); // PCM
   view.setUint16(22, channels, true);
-  view.setUint32(24, RATE, true);
-  view.setUint32(28, RATE * stride, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * stride, true);
   view.setUint16(32, stride, true);
   view.setUint16(34, 16, true);
   text(36, "data");
