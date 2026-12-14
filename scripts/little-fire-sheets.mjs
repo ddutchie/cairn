@@ -10,7 +10,8 @@ const campaign = selection.includes("--campaign");
 const attract = selection.includes("--attract");
 const hud = attract || selection.includes("--hud");
 const heroSheets = selection.includes("--heroes");
-const village = selection.includes("--village");
+const routine = selection.includes("--residents");
+const village = routine || selection.includes("--village");
 const lighting = village || heroSheets || hud || campaign || selection.includes("--lighting");
 const root = fileURLToPath(new URL("../shared/arcade/", import.meta.url));
 const bundle = buildSync({
@@ -250,7 +251,7 @@ if (lighting) {
     }, sim);
     return (slot = index) => {
       index = slot;
-      if (village) renderer.camZoom = 4.6;
+      if (village) renderer.camZoom = routine ? (slot < 3 ? 1 : 2.1) : 3.5;
       captured = false;
       renderer.draw();
       if (slot >= 0 && !captured) throw new Error("Missing software frame");
@@ -270,6 +271,22 @@ if (lighting) {
       }
     }
     writeSheet("gameplay", width * columns, height * rows, pixels);
+  } else if (routine) {
+    for (const [column, tick] of [1500, 3400, 4300].entries()) {
+      const sim = new game.LittleFireSim({ width, height, standalone: true });
+      sim.standaloneSeed = 1;
+      sim.startGame("melee");
+      sim.cycleTick = sim.t = sim.animT = tick;
+      sim.phase = ["day", "dusk", "night"][column];
+      const v = sim.village;
+      const x = v.x, y = v.y - 24;
+      Object.assign(sim.hero, { x, y, z: sim.surfaceZ(x, y) });
+      const draw = capture(sim);
+      draw(-1);
+      draw(column);
+      draw(3 + column);
+    }
+    writeSheet("residents", width * columns, height * rows, pixels);
   } else if (village) {
     for (const [column, day] of [1, 4, 7].entries()) {
       const sim = new game.LittleFireSim({ width, height, standalone: true });

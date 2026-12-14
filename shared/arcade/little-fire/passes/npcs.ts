@@ -5,6 +5,7 @@
 import { bannerMesh } from "../../pixel/lowpoly";
 import { drawMovingRig, HUMANOID_SLOTS, humanoidPose, idleLayer, posePart, type RigKit } from "../../pixel/rig";
 import { rgb } from "../../pixel/terrain";
+import { residentsAt } from "../systems/residents";
 import type { NpcRole } from "../models";
 import { METEOR_APPROACH } from "../sim";
 import type { FrameCtx } from "./frame";
@@ -65,6 +66,21 @@ export function drawNpcs(f: NpcsFrame): void {
   const s = f.sim;
   const fb = f.fb;
   const { cx, cy, propR2 } = f;
+  if (s.village && !s.village.burned && Math.hypot(cx - s.village.x, cy - s.village.y) < Math.sqrt(propR2) + 165) {
+    for (const r of residentsAt(s.village, s.cycleTick)) {
+      if ((r.x - cx) ** 2 + (r.y - cy) ** 2 > propR2) continue;
+      const kit = f.rigs.getNpcRig(r.role, r.accent);
+      const z = f.heightAt(r.x, r.y);
+      const pose = r.walk ? humanoidPose(kit.parts.length, kit.slot, r.stride, s.calm ? 0 : .86, -1, 0)
+        : campPose(kit, r.role, s.animT, r.key.id, !r.working, -1, false, s.calm);
+      if (r.timber) {
+        posePart(kit, pose, "armL")!.pitch = -1.18;
+        posePart(kit, pose, "armR")!.pitch = -1.18;
+        fb.drawMesh(cam, f.logMesh, r.x + Math.sin(r.yaw) * 5, r.y + Math.cos(r.yaw) * 5, z + 8, -r.yaw, .88, 1);
+      }
+      drawMovingRig(r.key, fb, cam, kit, pose, r.x, r.y, z, Math.PI - r.yaw);
+    }
+  }
   for (const n of s.npcs) {
     if ((n.fireX - cx) ** 2 + (n.fireY - cy) ** 2 > propR2) continue;
     // NPC's little fire pit (scaled down 0.78× so it reads as a cozy traveler's fire)

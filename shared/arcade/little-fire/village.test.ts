@@ -3,7 +3,7 @@ import { DEMO_DATA } from "../pixel/arcade-data";
 import { LittleFireSim } from "./sim";
 import type { LittleFireSave } from "./save";
 import { VILLAGE_COTTAGES } from "./tuning";
-import { cottageSize, doorOf, ruinSign, type VillageSystem } from "./systems/village";
+import { SQUARE_R, cottageSize, doorOf, ruinSign, type VillageSystem } from "./systems/village";
 
 const SIZE = { width: 233, height: 320 };
 type Internals = { villageSystem: VillageSystem; canWalkTo(x: number, y: number): boolean };
@@ -219,3 +219,14 @@ describe("the village", () => {
   });
 });
 
+
+it("brings the households to the square at dusk and leaves a single night watch", async () => {
+  const { residentsAt } = await import("./systems/residents");
+  const sim = runOn(1), v = sim.village!;
+  expect(residentsAt(v, 1400)).toHaveLength(7);
+  expect(residentsAt(v, 3400).every(r => Math.abs(Math.hypot(r.x - v.x, r.y - v.y) - (SQUARE_R - 1)) < .1)).toBe(true);
+  expect(residentsAt(v, 4100)).toHaveLength(1);
+  expect(residentsAt(v, 1400)).toEqual(residentsAt(v, 1400));
+  v.burned = true;
+  expect(residentsAt(v, 1400)).toHaveLength(0);
+});
