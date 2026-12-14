@@ -75,8 +75,8 @@ export function ArcadeFxPopover({
         { title: "Ray tracing", views: METAL_ONLY_DEBUG3D },
       ]
     : DEBUG3D_GROUPS;
-  const resModes = resolutionModes(screenScale, { metal: metalActive });
-  const activeRes = activeResolutionMode(fx, screenScale, { metal: metalActive });
+  const resModes = resolutionModes(screenScale);
+  const activeRes = activeResolutionMode(fx, screenScale);
   const resOptions: { value: ResolutionModeId; label: string; ariaLabel: string }[] = resModes.map((m) => ({
     value: m.id,
     label: m.shortLabel,

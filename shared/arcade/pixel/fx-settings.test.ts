@@ -117,10 +117,7 @@ describe("resolutionModes", () => {
     expect(toggleTaaPatch({ crisp: 2, taa: false, upscale: false }, 2)).toEqual({ taa: true });
   });
 
-  it("shows Metal's 50% TAAU ratio when metal option is set and notifies screen-scale listeners", () => {
-    expect(resolutionModes(2, { metal: false }).find((m) => m.id === "taau")?.label).toBe("TAAU 67%");
-    expect(resolutionModes(2, { metal: true }).find((m) => m.id === "taau")?.label).toBe("TAAU 50%");
-
+  it("notifies screen-scale listeners only when scale changes", () => {
     let calls = 0;
     const unsub = subscribeArcadeScreenScale(() => {
       calls += 1;

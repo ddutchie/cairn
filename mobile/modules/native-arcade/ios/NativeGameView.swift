@@ -358,12 +358,24 @@ final class NativeGameView: PlatformView {
     /// `--bench-exit`: quit once the bench summary is written (device runs end on their own).
     private static let benchExit = ProcessInfo.processInfo.arguments.contains("--bench-exit")
     private static let defaultUpscale = ProcessInfo.processInfo.arguments.contains("--taau")
+    /// TAAU render-to-output ratio per side (`--taau-pct 50` or `67`).
+    /// Defaults to 50% on tvOS (960×540 → 1080p) and 67% (1.5× FSR2 Quality) on iOS/macOS.
+    private static let taauRatio: Double = {
+        if let pct = argInt("--taau-pct"), pct >= 40, pct <= 90 {
+            return pct == 67 ? (2.0 / 3.0) : Double(pct) / 100.0
+        }
+        #if os(tvOS)
+        return 0.5
+        #else
+        return 2.0 / 3.0
+        #endif
+    }()
     private var taaOn = defaultTaaOn
     private var crisp = defaultCrisp
     private var upscaleOn = defaultUpscale
     private var taau: Bool { taaOn && crisp >= 2 && upscaleOn }
-    /// Scene size over game pixels: half the output under TAAU (Crisp 3× renders 1.5×), else the output.
-    private var renderScale: Double { taau ? Double(crisp) / 2 : Double(crisp) }
+    /// Scene size over game pixels: `crisp * taauRatio` under TAAU, else `crisp`.
+    private var renderScale: Double { taau ? Double(crisp) * Self.taauRatio : Double(crisp) }
     private static let sharpen = Float(argInt("--sharpen") ?? 25) / 100
     @inline(__always)
     static func srgbToLinear(_ x: Float) -> Float {
@@ -965,7 +977,8 @@ final class NativeGameView: PlatformView {
     private func rebuildTargets() {
         let w = width, h = height
         guard w > 0, h > 0 else { return }
-        let rw = taau ? w * crisp / 2 : w * crisp, rh = taau ? h * crisp / 2 : h * crisp
+        let rw = taau ? max(1, Int((Double(w * crisp) * Self.taauRatio).rounded())) : w * crisp
+        let rh = taau ? max(1, Int((Double(h * crisp) * Self.taauRatio).rounded())) : h * crisp
         // Cap soft post-process & GI grids at 1× game size so Crisp 4× only supersamples scene + TAA.
         let postW = min(max(rw / 2, 1), w), postH = min(max(rh / 2, 1), h)
         let targetUse: MTLTextureUsage = [.renderTarget, .shaderRead]

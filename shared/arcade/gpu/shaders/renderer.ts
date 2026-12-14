@@ -449,12 +449,11 @@ export function makePortRenderer(
    * composite upsamples both against the full-size depth and normals.
    */
   let detailK = 1, aoW = 0, aoH = 0, volW = 0, volH = 0;
-  const aoScale = (w: number, h: number): number => {
-    if (detailK <= 1) return 1;
-    // Half scene resolution, capped at ~640×400 (1× game grid, matching Metal's postW/postH cap)
-    // so Super 1.5× / 2× only supersamples geometry & TAA rather than quadrupling AO/GI rays.
-    return Math.max(2, Math.sqrt((w * h) / (640 * 400)));
-  };
+  // Aspect-agnostic pixel budget for half-res AO/GI (~1× game grid, matching Metal's postW/postH cap)
+  // so Super 1.5× / 2× only supersamples geometry & TAA rather than quadrupling AO/GI rays.
+  const AO_MAX_PIXELS = 256_000;
+  const aoScale = (w: number, h: number): number =>
+    detailK <= 1 ? 1 : Math.max(2, Math.sqrt((w * h) / AO_MAX_PIXELS));
   let sceneFbo: GLFramebuffer | null = null;
   let sceneTex: GLTexture | null = null;
   /** 64×64 blue noise (RG used) for the marches' per-pixel offsets; bound on unit 7 for the whole frame. */

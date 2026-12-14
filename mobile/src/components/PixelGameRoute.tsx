@@ -49,8 +49,8 @@ export function PixelGameRoute({ children, pausable = true, gameId }: { children
   // Match NativeGameView.swift's game-pixel scale (`max(1, min(round(h/320), floor(w/160)))`) × DPR.
   const gameScale = Math.max(1, Math.min(Math.round(winH / 320), Math.floor(winW / 160)));
   const screenScale = Math.max(1, Math.round(gameScale * dpr));
-  const resModes = resolutionModes(screenScale, { metal: metalActive });
-  const activeRes = activeResolutionMode(fx, screenScale, { metal: metalActive });
+  const resModes = resolutionModes(screenScale);
+  const activeRes = activeResolutionMode(fx, screenScale);
   const updateFx = (patch: Partial<ArcadeFx>) => void saveArcadeFx(patch);
   const pause = useMemo(() => ({ paused, setPaused }), [paused]);
   return (

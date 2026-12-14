@@ -54,11 +54,6 @@ export interface ResolutionMode {
   match: (fx: Pick<ArcadeFx, "crisp" | "upscale" | "taa">) => boolean;
 }
 
-export interface ResolutionModeOptions {
-  /** Native Metal uses 2× (50% per side) TAAU rather than WebGL2's 1.5× (67% per side). */
-  metal?: boolean;
-}
-
 const scaleListeners = new Set<() => void>();
 let currentScreenScale = 0;
 
@@ -100,13 +95,8 @@ export function nativeCrisp(screenScale?: number): CrispLevel {
  * Unified player-facing resolution presets (replaces the separate Crisp / 3D pixels / Upscale
  * controls across the in-game modal, desktop popover, and mobile toolbar menu).
  */
-export function resolutionModes(screenScale?: number, opts?: ResolutionModeOptions): ResolutionMode[] {
+export function resolutionModes(screenScale?: number): ResolutionMode[] {
   const nat = nativeCrisp(screenScale);
-  const metal = opts?.metal === true;
-  const taauPct = metal ? "50%" : "67%";
-  const taauHint = metal
-    ? "Renders 3D at 50% of output size (2× Metal TAAU) and rebuilds detail over frames"
-    : "Renders 3D at 67% of output size (1.5× TAAU) and rebuilds detail over frames";
   const modes: ResolutionMode[] = [
     {
       id: "pixel",
@@ -119,10 +109,10 @@ export function resolutionModes(screenScale?: number, opts?: ResolutionModeOptio
     },
     {
       id: "taau",
-      label: `TAAU ${taauPct}`,
+      label: "TAAU 67%",
       shortLabel: "TAAU",
-      hudLabel: `TAAU ${taauPct}`,
-      hint: taauHint,
+      hudLabel: "TAAU 67%",
+      hint: "Renders 3D at 67% of output size (1.5× TAAU) and rebuilds detail over frames",
       patch: { crisp: 4, res3d: "full", upscale: true, taa: true },
       match: (fx) => fx.crisp >= 2 && fx.upscale && fx.taa,
     },
@@ -157,9 +147,8 @@ export function resolutionModes(screenScale?: number, opts?: ResolutionModeOptio
 export function activeResolutionMode(
   fx: Pick<ArcadeFx, "crisp" | "upscale" | "taa">,
   screenScale?: number,
-  opts?: ResolutionModeOptions,
 ): ResolutionMode {
-  const modes = resolutionModes(screenScale, opts);
+  const modes = resolutionModes(screenScale);
   return modes.find((m) => m.match(fx)) ?? modes.find((m) => m.id === "native") ?? modes[0];
 }
 
