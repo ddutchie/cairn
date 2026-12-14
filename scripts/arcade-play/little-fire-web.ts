@@ -13,11 +13,12 @@ import { createCanvasBackend, gpuPassMs, gpuRenderStats, setGpuAudit } from "@ap
 import { context, playEvents, playImpactEcho, playSound, setSoundPaused } from "@app/components/arcade/sound";
 import { LittleFireRenderer } from "@cairn/shared/arcade/little-fire/render";
 import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
-import { arcadeFx, DESKTOP_ARCADE_FX, parseArcadeFx, setArcadeFx, subscribeArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, DESKTOP_ARCADE_FX, nativeCrisp, parseArcadeFx, resolutionModes, setArcadeFx, setArcadeScreenScale, subscribeArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import { createFrameProbe } from "@cairn/shared/arcade/pixel/hitch";
 import { NO_HUD, type PixelHud } from "@cairn/shared/arcade/pixel/hud";
 import { INK } from "@cairn/shared/arcade/pixel/painter";
 import { canPause } from "@cairn/shared/arcade/pixel/pause";
+import { fbSizeFor } from "@cairn/shared/arcade/pixel/raster3d";
 import { fitScreen, type ScreenFit } from "@cairn/shared/arcade/pixel/screen-fit";
 import { isRunOver } from "@cairn/shared/arcade/pixel/results";
 import { StepClock } from "@cairn/shared/arcade/pixel/step-clock";
@@ -42,7 +43,7 @@ declare global {
 
 function defaultFx(isTouch: boolean): ArcadeFx {
   if (window.__littleFireApp) {
-    return { ...DESKTOP_ARCADE_FX, quality: "high", crisp: 3, res3d: "full", taa: true, upscale: true, grain: true, acoustics: true };
+    return { ...DESKTOP_ARCADE_FX, quality: "high", crisp: 2, res3d: "full", taa: true, upscale: false, grain: true, acoustics: true };
   }
   if (isTouch) {
     return { ...DESKTOP_ARCADE_FX, quality: "low", crisp: 0, res3d: "game", taa: true, grain: false };
@@ -139,6 +140,7 @@ function boot(): void {
   // Placed by hand, not by the stage's flex centring, so the canvas starts on
   // a whole device pixel and every game pixel covers exactly `fit.k` of them.
   const applyCanvasCss = () => {
+    setArcadeScreenScale(fit.exact ? fit.k : 0);
     canvas.style.position = "absolute";
     canvas.style.left = `${fit.left}px`;
     canvas.style.top = `${fit.top}px`;
@@ -239,7 +241,7 @@ function boot(): void {
   };
 
   const persistNow = () => {
-    if (saveCleared) return;
+    if (benchMode || saveCleared) return;
     sim.persist?.((save) => writeJson(SAVE_KEY, save));
   };
 
@@ -275,7 +277,7 @@ function boot(): void {
   btnRestart.addEventListener("click", () => {
     unlockAudio();
     saveCleared = true;
-    writeJson(SAVE_KEY, null);
+    if (!benchMode) writeJson(SAVE_KEY, null);
     ambience.stop();
     music.stop();
     sim = createSim(null);
@@ -586,6 +588,51 @@ function boot(): void {
 
         sim.standaloneSeed = 42;
         sim.startGame("melee");
+        if (sceneName === "modes") {
+          sim.setPhase("night");
+          setGpuAudit(true, 0);
+          for (let i = 0; i < 60; i++) sim.step();
+          const fb = fbSizeFor(gw, gh, 48_000);
+          const scaleArg = fit.exact ? fit.k : 2;
+          const outK = fit.exact ? Math.min(4, fit.k) : 4;
+          const scaleFor = (m: ReturnType<typeof resolutionModes>[number]) =>
+            m.id === "pixel" ? `${fb.w}x${fb.h}`
+            : m.id === "taau" ? `${Math.round((gw * outK) / 1.5)}x${Math.round((gh * outK) / 1.5)}->${gw * outK}x${gh * outK}`
+            : `${gw * (m.patch.crisp ?? outK)}x${gh * (m.patch.crisp ?? outK)}`;
+          const modes: Array<{ name: string; patch: Partial<ArcadeFx> }> = resolutionModes(scaleArg).map((m) => ({
+            name: `${m.hudLabel} (${scaleFor(m)})`,
+            patch: { quality: "high", taa: true, debug3d: "off", ...m.patch },
+          }));
+          const pct = (arr: number[], p: number) => {
+            const sorted = [...arr].sort((a, b) => a - b);
+            return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] ?? 0;
+          };
+          for (const m of modes) {
+            setArcadeFx(m.patch);
+            for (let i = 0; i < 15; i++) {
+              ren.draw(0);
+              await new Promise((r) => requestAnimationFrame(r));
+            }
+            const draws: number[] = [];
+            let hwGpuMs: number | null = null;
+            for (let f = 0; f < 60; f++) {
+              await new Promise((r) => requestAnimationFrame(r));
+              sim.step();
+              const d0 = performance.now();
+              ren.draw(0);
+              draws.push(performance.now() - d0);
+              hwGpuMs = gpuRenderStats().gpuMs;
+            }
+            const passes = gpuPassMs();
+            const passStr = passes
+              ? Object.entries(passes).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}=${v.toFixed(2)}`).join(" ")
+              : "";
+            log(`[modes] ${m.name.padEnd(30)} | draw p50=${pct(draws, 0.5).toFixed(2)} p95=${pct(draws, 0.95).toFixed(2)}ms | hwGpu=${hwGpuMs?.toFixed(2) ?? "n/a"}ms | ${passStr}`);
+          }
+          setGpuAudit(false, 0);
+          window.__littleFireApp?.done?.(0);
+          return;
+        }
         if (sceneName === "shot") {
           sim.setPhase("day");
           for (let i = 0; i < 40; i++) sim.step();

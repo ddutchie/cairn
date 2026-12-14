@@ -72,13 +72,19 @@ export function NativePerfOverlay({
 
   const maxGpu = Math.max(16.6, ...history);
 
+  const resText = stats
+    ? stats.renderW && stats.outW && (stats.renderW !== stats.outW || stats.renderH !== stats.outH)
+      ? `${stats.renderW}×${stats.renderH}→${stats.outW}×${stats.outH}`
+      : `${stats.renderW ?? stats.width}×${stats.renderH ?? stats.height}`
+    : "—";
+
   return (
     <View style={styles.anchor} pointerEvents="box-none">
       {open ? (
         <View style={styles.panel}>
           <View style={styles.headerRow}>
             <Text style={styles.title}>{stats?.rt ? "METAL · RT" : "METAL"}</Text>
-            <Text style={styles.meta}>{stats ? `${stats.width}×${stats.height}` : "—"}</Text>
+            <Text style={styles.meta}>{resText}</Text>
           </View>
 
           <View style={styles.metricsRow}>

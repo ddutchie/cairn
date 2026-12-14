@@ -162,13 +162,9 @@ final class NativeGameView: PlatformView {
         if let i = args.firstIndex(of: "--quality"), i + 1 < args.count {
             return ["low": .low, "balanced": .balanced][args[i + 1]] ?? .high
         }
-        #if os(tvOS)
-        // Fanless Apple TV 4K holds sustained 60 fps without thermal throttling at balanced
-        // (keeps RT GI, volumetric fog, 1080p TAAU, and shadow maps; skips RT shadows).
-        return .balanced
-        #else
+        // Default to high across platforms (non-RT boxes clamp to low when rayScene is nil;
+        // adaptiveQuality still steps down high -> balanced if a fanless device ever gets warm).
         return .high
-        #endif
     }()
     private var targetQuality = startQuality
     private var quality = startQuality
@@ -358,12 +354,29 @@ final class NativeGameView: PlatformView {
     /// `--bench-exit`: quit once the bench summary is written (device runs end on their own).
     private static let benchExit = ProcessInfo.processInfo.arguments.contains("--bench-exit")
     private static let defaultUpscale = ProcessInfo.processInfo.arguments.contains("--taau")
+    /// Optional launch override for TAAU render-to-output ratio per side (`--taau-pct 50` or `67`).
+    private static let taauRatioOverride: Double? = {
+        if let pct = argInt("--taau-pct"), pct >= 40, pct <= 90 {
+            return pct == 67 ? (2.0 / 3.0) : Double(pct) / 100.0
+        }
+        return nil
+    }()
+    /// TAAU render-to-output ratio per side: 67% (1.5× FSR2 Quality) on iOS, macOS, and RT Apple TV (A19),
+    /// 50% on non-RT Apple TV (A12) where 640×360 → 720p is needed to hold 60 fps.
+    private var taauRatio: Double {
+        if let override = Self.taauRatioOverride { return override }
+        #if os(tvOS)
+        return rayScene != nil ? (2.0 / 3.0) : 0.5
+        #else
+        return 2.0 / 3.0
+        #endif
+    }
     private var taaOn = defaultTaaOn
     private var crisp = defaultCrisp
     private var upscaleOn = defaultUpscale
     private var taau: Bool { taaOn && crisp >= 2 && upscaleOn }
-    /// Scene size over game pixels: half the output under TAAU (Crisp 3× renders 1.5×), else the output.
-    private var renderScale: Double { taau ? Double(crisp) / 2 : Double(crisp) }
+    /// Scene size over game pixels: `crisp * taauRatio` under TAAU, else `crisp`.
+    private var renderScale: Double { taau ? Double(crisp) * taauRatio : Double(crisp) }
     private static let sharpen = Float(argInt("--sharpen") ?? 25) / 100
     @inline(__always)
     static func srgbToLinear(_ x: Float) -> Float {
@@ -965,9 +978,18 @@ final class NativeGameView: PlatformView {
     private func rebuildTargets() {
         let w = width, h = height
         guard w > 0, h > 0 else { return }
-        let rw = taau ? w * crisp / 2 : w * crisp, rh = taau ? h * crisp / 2 : h * crisp
+        let rw = taau ? max(1, Int((Double(w * crisp) * taauRatio).rounded())) : w * crisp
+        let rh = taau ? max(1, Int((Double(h * crisp) * taauRatio).rounded())) : h * crisp
         // Cap soft post-process & GI grids at 1× game size so Crisp 4× only supersamples scene + TAA.
         let postW = min(max(rw / 2, 1), w), postH = min(max(rh / 2, 1), h)
+        // Aspect-preserving pixel caps for low-frequency ray-marched/traced grids so 67% TAAU (720p)
+        // stays sharp on primary geometry without inflating fog/GI/shadow cost by 1.78×.
+        func capBudget(_ cw: Int, _ ch: Int, maxPixels: Int) -> (Int, Int) {
+            let px = cw * ch
+            guard px > maxPixels else { return (cw, ch) }
+            let s = sqrt(Double(maxPixels) / Double(px))
+            return (max(1, Int((Double(cw) * s).rounded())), max(1, Int((Double(ch) * s).rounded())))
+        }
         let targetUse: MTLTextureUsage = [.renderTarget, .shaderRead]
         color = target(.rgba16Float, targetUse, rw, rh)
         depth = target(.depth32Float, targetUse, rw, rh)
@@ -985,14 +1007,14 @@ final class NativeGameView: PlatformView {
         }
         historyValid = false
         if fogEnabled || fogDebug {
-            let fw = Self.fogFull ? rw : postW, fh = Self.fogFull ? rh : postH
+            let (fw, fh) = Self.fogFull ? (rw, rh) : capBudget(postW, postH, maxPixels: 384 * 216)
             fogVolume = target(.rgba16Float, targetUse, fw, fh)
             fogHistory = taaOn && fogTemporal
                 ? (0..<2).compactMap { _ in target(.rgba16Float, targetUse, fw, fh) } : []
             fogValid = false
         }
         if taaOn && rayScene != nil && rtGI {
-            let gw = Self.giFull ? min(rw, w * 2) : postW, gh = Self.giFull ? min(rh, h * 2) : postH
+            let (gw, gh) = Self.giFull ? (min(rw, w * 2), min(rh, h * 2)) : capBudget(postW, postH, maxPixels: 480 * 270)
             giHistory = (0..<2).compactMap { _ in target(.rgba16Float, targetUse, gw, gh) }
             giCount = (0..<2).compactMap { _ in target(.rgba16Float, targetUse, gw, gh) }
             giTemp = target(.rgba16Float, targetUse, gw, gh)
@@ -1003,9 +1025,9 @@ final class NativeGameView: PlatformView {
             shadowMapsValid = false
             ssgiScene = nil
         } else if taaOn && Self.allowSSGI && aoEnabled {
-            // Screen-space GI: cap to 480×270 (matching RT GI's half-res grid) so Crisp 2× native
+            // Screen-space GI: cap to ~480×270 (matching RT GI's budget) so Crisp 2× native
             // doesn't pay 1.8× more SSGI pixels than RT GI.
-            let sw = min(postW, 480), sh = min(postH, 270)
+            let (sw, sh) = capBudget(postW, postH, maxPixels: 480 * 270)
             giHistory = []
             giCount = target(.rgba16Float, targetUse, sw, sh).map { [$0] } ?? []
             giTemp = target(.rgba16Float, targetUse, sw, sh)
@@ -1028,8 +1050,9 @@ final class NativeGameView: PlatformView {
             shadowMapsValid = false
         }
         if rayScene != nil && allowRTShadows {
-            rtShadowHistory = (0..<2).compactMap { _ in target(.rgba8Unorm, targetUse, postW, postH) }
-            rtShadowFinal = target(.rgba8Unorm, targetUse, postW, postH)
+            let (shW, shH) = capBudget(postW, postH, maxPixels: 480 * 270)
+            rtShadowHistory = (0..<2).compactMap { _ in target(.rgba8Unorm, targetUse, shW, shH) }
+            rtShadowFinal = target(.rgba8Unorm, targetUse, shW, shH)
             rtShadowValid = false
         } else {
             rtShadowHistory = []; rtShadowFinal = nil; rtShadowValid = false
@@ -2631,7 +2654,7 @@ final class NativeGameView: PlatformView {
               let fx = root["fx"] as? [String: Any] else { return nil }
         var c: Int? = nil
         if let raw = fx["crisp"] as? Int {
-            c = raw == 4 ? 4 : raw == 2 ? 2 : 1
+            c = [2, 3, 4].contains(raw) ? raw : 1
         }
         return (c, fx["taa"] as? Bool, fx["upscale"] as? Bool, fx["perfOverlay"] as? Bool, fx["passesOff"] as? [String], fx["inset"] as? String)
     }
@@ -2717,6 +2740,10 @@ final class NativeGameView: PlatformView {
         let terrainStatus = script.terrainStatus
         let fullReport = message + "\n" + paceReport() + "\n" + script.drainQueueReport() + "\n" + props + "\n" + camp + peak + "\nRay tracing \(rayScene == nil ? "off" : "\(rayScene!.instanceCount) instances, \(rayScene!.bentCount) bent, \(rayScene!.bentRebuilds) rebuilds") · Terrain buffers \(terrainChunks.count) · uploaded \(uploadedTerrainVertices / 3) tris · \(terrainStatus)"
         report?(fullReport)
+        let renderW = color?.width ?? width
+        let renderH = color?.height ?? height
+        let outW = history.first?.width ?? renderW
+        let outH = history.first?.height ?? renderH
         perf?([
             "fps": fps,
             "realFps": frameGenActive ? realFps : 0,
@@ -2725,11 +2752,20 @@ final class NativeGameView: PlatformView {
             "jsMs": p95(recordTimes),
             "uploadMs": p95(buildTimes),
             "gpuMs": p95(gpuTimes),
+            "missed": pace.missedPresents,
             "quality": quality.name,
             "thermal": ProcessInfo.processInfo.thermalState.rawValue,
             "rt": rayScene != nil && quality >= .balanced,
             "width": width,
             "height": height,
+            "renderW": renderW,
+            "renderH": renderH,
+            "outW": outW,
+            "outH": outH,
+            "taa": taaOn,
+            "taau": taau,
+            "taauPct": Int((taauRatio * 100).rounded()),
+            "crisp": crisp,
             "instances": lastInstanceCount,
             "liveViews": Self.live,
             "report": fullReport,

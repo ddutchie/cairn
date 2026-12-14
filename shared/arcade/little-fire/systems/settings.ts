@@ -5,12 +5,14 @@
  * controller, keyboard, and pointer support.
  */
 import {
+  activeResolutionMode,
   arcadeFx,
   QUALITY_TIERS,
+  resolutionModes,
   setArcadeFx,
+  toggleTaaPatch,
   VOLUME_LEVELS,
   type ArcadeFx,
-  type CrispLevel,
   type Debug3dView,
   type VignetteLevel,
   type VolumeLevel,
@@ -25,7 +27,6 @@ export interface SettingsRowDef {
   step: (fx: ArcadeFx, dir: 1 | -1) => Partial<ArcadeFx>;
 }
 
-const CRISP_LEVELS: readonly CrispLevel[] = [0, 2, 3, 4];
 const VIGNETTE_LEVELS: readonly VignetteLevel[] = ["off", "soft", "strong"];
 const VOLUME_VALUES: readonly VolumeLevel[] = VOLUME_LEVELS.map(([v]) => v);
 const volumeLabel = (v: VolumeLevel): string => (VOLUME_LEVELS.find(([k]) => k === v)?.[1] ?? "FULL").toUpperCase();
@@ -46,20 +47,20 @@ const ALL_GRAPHICS_SETTINGS_ROWS: readonly SettingsRowDef[] = [
   {
     id: "crisp",
     label: "RESOLUTION",
-    value: (fx) => (fx.crisp ? `${fx.crisp}X` : "1X"),
-    step: (fx, dir) => ({ crisp: cycle(CRISP_LEVELS, fx.crisp, dir) }),
+    value: (fx) => activeResolutionMode(fx)?.hudLabel ?? "CUSTOM",
+    step: (fx, dir) => {
+      const modes = resolutionModes();
+      const active = activeResolutionMode(fx);
+      const idx = active ? modes.findIndex((m) => m.id === active.id) : -1;
+      if (idx < 0) return (modes.find((m) => m.id === "native") ?? modes[0]).patch;
+      return modes[(idx + dir + modes.length) % modes.length].patch;
+    },
   },
   {
     id: "taa",
     label: "TEMPORAL AA",
     value: (fx) => (fx.taa ? "ON" : "OFF"),
-    step: (fx) => ({ taa: !fx.taa }),
-  },
-  {
-    id: "upscale",
-    label: "UPSCALE (TAAU)",
-    value: (fx) => (!fx.taa || !fx.crisp ? (fx.upscale ? "ON (NEEDS 2X+TAA)" : "OFF") : fx.upscale ? "ON" : "OFF"),
-    step: (fx) => ({ upscale: !fx.upscale }),
+    step: (fx) => toggleTaaPatch(fx),
   },
   {
     id: "bloom",

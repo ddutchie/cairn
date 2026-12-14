@@ -559,8 +559,13 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     const upscaling = debugIdx === 0 && fx.upscale && fx.taa && resK >= 2;
     const screen = this.screenK();
     const outRes = upscaling && screen && fx.res3d === "full" ? Math.min(resK, screen) : resK;
-    const glW = fb.w * outRes;
-    const glH = fb.h * outRes;
+    // Full-res Crisp modes size 3D targets from the display's game grid (`dw × dh`) rather than
+    // the 48k CPU-era framebuffer (`fb.w × fb.h`) so Native truly renders 1:1 with the screen.
+    const fullGrid = crispK >= 2 && fx.res3d === "full" && dw > 0 && dh > 0;
+    const baseW = fullGrid ? dw : fb.w;
+    const baseH = fullGrid ? dh : fb.h;
+    const glW = Math.max(1, Math.round(baseW * outRes));
+    const glH = Math.max(1, Math.round(baseH * outRes));
     const ren = this.ensureGpu(glW, glH);
     if (!ren) {
       fb.gpuOnly = false;
@@ -568,11 +573,14 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       return false;
     }
     const renK = debugIdx === 0 && ren.setOutputSize ? Math.min(renderScale(fx, outRes), outRes) : outRes;
-    ren.setSize(Math.round(fb.w * renK), Math.round(fb.h * renK));
+    const renW = Math.max(1, Math.round(baseW * renK));
+    const renH = Math.max(1, Math.round(baseH * renK));
+    ren.setSize(renW, renH);
     ren.setOutputSize?.(glW, glH);
     lastHdr = ren.hdrTargets?.() ?? null;
     ren.setDebugView(debugIdx);
-    ren.setDetailScale?.(renK);
+    const camScale = renH / Math.max(1, fb.h);
+    ren.setDetailScale?.(camScale);
     this.activeFb = fb;
     if (!fb.gpuOnly) {
       // Frame 0 was already rendered on CPU before gpuOnly was armed; arm for
@@ -610,7 +618,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         right: [cam.rx, cam.ry, cam.rz],
         up: [cam.ux, cam.uy, cam.uz],
         fwd: [cam.fx, cam.fy, cam.fz],
-        focal: cam.focal * renK, hw: cam.hw * renK, hh: cam.hh * renK, near: cam.near, far: cam.far,
+        focal: cam.focal * camScale, hw: renW * 0.5, hh: renH * 0.5, near: cam.near, far: cam.far,
       });
       ren.setFog(fb.fogStart, fb.fogEnd, [fb.fogR, fb.fogG, fb.fogB]);
       ren.setMist?.(

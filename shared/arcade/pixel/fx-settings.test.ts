@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { arcadeFx, capCrisp, renderScale, res3dScale, DEBUG3D_GROUPS, METAL_ONLY_DEBUG3D, DEBUG3D_VIEWS, DEFAULT_ARCADE_FX, DESKTOP_ARCADE_FX, parseArcadeFx, PHONE_MAX_CRISP, setArcadeFx, vignetteFor } from "./fx-settings";
+import { activeResolutionMode, arcadeFx, arcadeScreenScale, capCrisp, renderScale, res3dScale, resolutionModes, setArcadeScreenScale, subscribeArcadeScreenScale, toggleTaaPatch, DEBUG3D_GROUPS, METAL_ONLY_DEBUG3D, DEBUG3D_VIEWS, DEFAULT_ARCADE_FX, DESKTOP_ARCADE_FX, parseArcadeFx, PHONE_MAX_CRISP, setArcadeFx, vignetteFor } from "./fx-settings";
 
 afterEach(() => setArcadeFx(DEFAULT_ARCADE_FX));
 
@@ -85,5 +85,53 @@ describe("renderScale", () => {
     expect(renderScale({ crisp: 4, upscale: true, taa: false })).toBe(4);
     expect(renderScale({ crisp: 0, upscale: true, taa: true })).toBe(1);
     expect(renderScale({ crisp: 4, upscale: false, taa: true })).toBe(4);
+  });
+});
+
+describe("resolutionModes", () => {
+  it("lists Pixel, TAAU 67%, Native, and supersampling steps above the display scale", () => {
+    expect(resolutionModes(2).map((m) => m.id)).toEqual(["pixel", "taau", "native", "super1.5", "super2"]);
+    expect(resolutionModes(3).map((m) => m.id)).toEqual(["pixel", "taau", "native", "super1.5"]);
+    expect(resolutionModes(4).map((m) => m.id)).toEqual(["pixel", "taau", "native"]);
+  });
+
+  it("matches the active mode only when res3d is full and returns null for unmatched configs", () => {
+    expect(activeResolutionMode({ crisp: 0, res3d: "game", upscale: false, taa: true }, 2)?.id).toBe("pixel");
+    expect(activeResolutionMode({ crisp: 4, res3d: "full", upscale: true, taa: true }, 2)?.id).toBe("taau");
+    expect(activeResolutionMode({ crisp: 2, res3d: "full", upscale: false, taa: true }, 2)?.id).toBe("native");
+    expect(activeResolutionMode({ crisp: 3, res3d: "full", upscale: false, taa: true }, 2)?.id).toBe("super1.5");
+    expect(activeResolutionMode({ crisp: 4, res3d: "full", upscale: false, taa: true }, 2)?.id).toBe("super2");
+    // Unmatched legacy/sub-native settings do not masquerade as Native.
+    expect(activeResolutionMode({ crisp: 2, res3d: "double", upscale: false, taa: true }, 2)).toBeNull();
+    expect(activeResolutionMode({ crisp: 4, res3d: "double", upscale: true, taa: true }, 2)).toBeNull();
+    expect(activeResolutionMode({ crisp: 2, res3d: "full", upscale: false, taa: true }, 3)).toBeNull();
+    expect(activeResolutionMode({ crisp: 3, res3d: "full", upscale: false, taa: true }, 3)?.id).toBe("native");
+  });
+
+  it("drops TAAU cleanly back to Native when Temporal AA is turned off, without touching Pixel", () => {
+    expect(toggleTaaPatch({ crisp: 4, taa: true, upscale: true }, 2)).toEqual({
+      taa: false,
+      upscale: false,
+      crisp: 2,
+      res3d: "full",
+    });
+    // Saved crisp: 0 with stale upscale: true stays Pixel when AA is disabled.
+    expect(toggleTaaPatch({ crisp: 0, taa: true, upscale: true }, 2)).toEqual({ taa: false });
+    expect(toggleTaaPatch({ crisp: 2, taa: true, upscale: false }, 2)).toEqual({ taa: false });
+    expect(toggleTaaPatch({ crisp: 2, taa: false, upscale: false }, 2)).toEqual({ taa: true });
+  });
+
+  it("notifies screen-scale listeners only when scale changes", () => {
+    let calls = 0;
+    const unsub = subscribeArcadeScreenScale(() => {
+      calls += 1;
+    });
+    setArcadeScreenScale(3);
+    expect(arcadeScreenScale()).toBe(3);
+    expect(calls).toBe(1);
+    setArcadeScreenScale(3);
+    expect(calls).toBe(1);
+    setArcadeScreenScale(0);
+    unsub();
   });
 });

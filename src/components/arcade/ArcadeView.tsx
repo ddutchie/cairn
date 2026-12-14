@@ -10,7 +10,7 @@ import { ArrowLeft, EyeOff, Maximize2, Minimize2, Volume2, VolumeX } from "lucid
 import type { Gpu3DGameId } from "@cairn/shared/arcade/bridge";
 import { ArcadeMenu, CARTRIDGES } from "@cairn/shared/arcade/menu";
 import { ArcadeRenderer } from "@cairn/shared/arcade/menu-render";
-import { arcadeFx, subscribeArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, arcadeScreenScale, subscribeArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import { GAME_REGISTRY, type PlayableGameId } from "@cairn/shared/arcade/registry";
 import type { NativeArcadeCapabilities, NativeArcadePerfPayload } from "../../../shared/types/arcade";
 import { arcadeClient } from "@/lib/ipc/arcade";
@@ -61,7 +61,7 @@ function makeGameFactory(id: PlayableGameId): GameFactory {
       }
       return storage.set(saveKey, save);
     };
-    const { sim, renderer } = entry.create(createCanvasBackend(canvas), {
+    const { sim, renderer } = entry.create(createCanvasBackend(canvas, { screenScale: arcadeScreenScale }), {
       width,
       height,
       hud: NO_HUD,

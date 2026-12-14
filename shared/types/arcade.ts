@@ -35,6 +35,15 @@ export interface NativeArcadePerfPayload {
   rt: boolean;
   width: number;
   height: number;
+  renderW?: number;
+  renderH?: number;
+  outW?: number;
+  outH?: number;
+  taa?: boolean;
+  taau?: boolean;
+  taauPct?: number;
+  crisp?: number;
+  missed?: number;
   instances: number;
   report: string;
 }
