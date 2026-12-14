@@ -26,12 +26,16 @@ function field(source: string, starts: number[], duration: number, filter: strin
   return starts.map(start => {
     const key = "field/" + source + "@" + start;
     const fades = `afade=t=in:d=${attack},afade=t=out:st=${duration - release}:d=${release}`;
-    excerpts.set(key, { source, start, duration, filter: filter + "," + fades });
+    excerpts.set(key, { source: source.endsWith(".ogg") ? source : source + ".wav", start, duration, filter: filter + "," + fades });
     return key;
   });
 }
+const storm = "Dark_Rainy_Night(ambience).ogg";
 const birds = "highpass=f=1900,highpass=f=1900,lowpass=f=6800,volume=20dB";
 const cues: Record<string, string[] | ReturnType<typeof hit>[]> = {
+  // Separate the rain transients from the low rolls so neither doubles the looping rain bed.
+  "amb-rain-roof": field(storm, [108.88, 134.38, 215.64], .84, "highpass=f=1400,lowpass=f=7600,volume=8dB", .085, .31),
+  "amb-thunder": field(storm, [89.72, 52.18, 108.27], 1.92, "highpass=f=36,lowpass=f=1550,volume=-3dB", .045, .91),
   "amb-bird-chirp": field("park_ambience_birds", [1.49, 9.73, 19.11], .24, birds, .035, .09),
   "amb-bird-trill": field("park_ambience_birds", [10.72, 22.04, 22.79], .62, birds, .07, .14),
   "amb-ember-pop": field("fire", [8.55, 10.47, 11.57], .45, "highpass=f=520,lowpass=f=7600,volume=15dB", .025, .23),
@@ -90,7 +94,7 @@ const clips: Record<string, string> = {};
 function encode(path: string) {
   const excerpt = excerpts.get(path);
   const source = excerpt
-    ? ["-ss", String(excerpt.start), "-i", join(process.argv[2], "field", excerpt.source + ".wav")]
+    ? ["-ss", String(excerpt.start), "-i", join(process.argv[2], "field", excerpt.source)]
     : ["-i", join(process.argv[2], path + ".ogg")];
   const filter = excerpt?.filter ?? "silenceremove=start_periods=1:start_threshold=-52dB:start_silence=0.006";
   const pcm = execFileSync("ffmpeg", ["-v", "error", ...source, "-ac", "1", "-ar", "24000",

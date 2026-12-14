@@ -51,7 +51,7 @@ it("covers enemy movement, deaths and village work without changing warnings", (
 });
 
 it("varies field recordings while leaving Original and unrelated wildlife alone", () => {
-  for (const name of ["amb-bird-chirp", "amb-bird-trill", "amb-wind-gust", "amb-river-ripple", "amb-ember-pop"]) {
+  for (const name of ["amb-bird-chirp", "amb-bird-trill", "amb-wind-gust", "amb-river-ripple", "amb-ember-pop", "amb-rain-roof", "amb-thunder"]) {
     const takes = effectTakes(effectKey(name, "recorded"));
     expect(new Set(takes.map(take => take[0].sample)).size, name).toBe(TAKES);
     expect(effectTakes(effectKey(name, "original"))).toBe(soundTakes(name));
@@ -59,11 +59,15 @@ it("varies field recordings while leaving Original and unrelated wildlife alone"
   expect(effectKey("amb-owl", "hybrid")).toBe("amb-owl");
 });
 
-it("keeps every recorded and hybrid take near its original loudness and below the peak ceiling", () => {
+it("includes recorded footsteps", () => {
   expect(banks.has("step-snow")).toBe(true);
-  for (const [event, bank] of banks) {
+});
+
+for (const [event, bank] of banks) {
+  it(`matches the original loudness and peak ceiling for ${event} in both sample modes`, () => {
     const original = soundTakes(event);
     expect(original, event).toHaveLength(TAKES);
+    const targets = original.map(take => measureTones(take).loudness);
     for (const style of ["recorded", "hybrid"] as const) {
       effectTakes(effectKey(event, style)).forEach((tones, i) => {
         const id = [event, style, i].join(" ");
@@ -74,8 +78,8 @@ it("keeps every recorded and hybrid take near its original loudness and below th
         expect(layers.every(t => t.wave === "sample" && t.sample && t.d > 0), id).toBe(true);
         const { loudness, peak } = measureTones(tones);
         expect(peak, id).toBeLessThan(.892);
-        expect(Math.abs(loudness - measureTones(original[i]).loudness), id).toBeLessThan(1);
+        expect(Math.abs(loudness - targets[i]), id).toBeLessThan(1);
       });
     }
-  }
-});
+  });
+}

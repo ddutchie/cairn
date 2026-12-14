@@ -334,6 +334,13 @@ const PRESETS: ScenePreset[] = [
     space: "open",
   },
   {
+    id: "storm",
+    label: "Village · Summer Storm",
+    musicInput: { state: "play", phase: "dusk", act: 1, cozyMode: false, inCave: false, space: "open", afterlife: false, danger: 0, bossActive: false, bossEnraged: false, winter: false, inVillage: true },
+    ambience: { rain: 1, wind: .7, fire: .32, river: .25 },
+    space: "open",
+  },
+  {
     id: "cozy",
     label: "Cozy Mode (Penguin)",
     musicInput: { state: "play", phase: "dusk", act: 1, cozyMode: true, inCave: false, space: "open", afterlife: false, danger: 0, bossActive: false, bossEnraged: false, winter: false },

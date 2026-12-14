@@ -11,6 +11,7 @@ import { muffleCutoff } from "@cairn/shared/arcade/pixel/acoustics";
 // Scripted listening references, independent of frame rate and the live simulation.
 export const walks: Record<string, string[]> = {
   "act1-day": ["amb-bird-chirp", "amb-leaves", "chop", "fell", "amb-scatter", "amb-woodpecker", "feed", "amb-log"],
+  storm: ["amb-rain-roof", "amb-wind-gust", "amb-thunder", "amb-bridge", "amb-river-ripple", "amb-rain-roof", "amb-door", "amb-thunder", "amb-ember-pop"],
   "act1-village": ["amb-door", "amb-work-smith", "voice-smith-hum", "amb-work-wayfarer", "voice-wayfarer-ask", "voice-smith-cheer", "amb-work-peddler", "amb-work-mystic", "amb-work-keeper", "amb-work-nomad", "amb-door"],
   "act2-ruins": ["amb-ruin", "amb-wind-gust", "amb-scree", "amb-ember-pop", "amb-branch-creak"],
   dusk: ["amb-evening-song", "amb-river-ripple", "amb-bridge", "step-water", "amb-wet-boot", "amb-owl", "amb-door"],
