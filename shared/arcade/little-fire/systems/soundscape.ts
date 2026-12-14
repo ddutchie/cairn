@@ -727,7 +727,7 @@ export class SoundSystem {
     });
   }
 
-  stepSound(): void {
+  stepSound(): "water" | "snow" | undefined {
     const h = this.ctx.hero;
     const cave = this.ctx.cave;
     if (cave) {
@@ -747,16 +747,20 @@ export class SoundSystem {
       this.soundAt(wet ? "step-water" : "step-stone", h);
       this.dressStep(wet);
       if (!wet) this.echoStep(cave, h);
+      return wet ? "water" : undefined;
     } else if (this.ctx.bridgeDeckAt(h.x, h.y).onBridge) {
       this.soundAt("step-wood", h, 1.35);
       this.dressStep(false, true);
     } else {
       const zone = this.ctx.zoneAt(h.x, h.y);
       const wet = this.ctx.isWater(h.x, h.y);
-      this.soundAt(wet ? "step-water" : this.ctx.snowDepthAt(h.x, h.y) > 0.35 ? "step-snow"
+      const snow = !wet && this.ctx.snowDepthAt(h.x, h.y) > .35;
+      this.soundAt(wet ? "step-water" : snow ? "step-snow"
         : zone === "ruins" ? "step-stone" : zone === "crags" ? "step-gravel"
         : zone === "woods" || zone === "hollow" ? "step-grass" : "step-dirt", h);
       this.dressStep(wet);
+      return wet ? "water" : snow ? "snow" : undefined;
     }
+    return undefined;
   }
 }

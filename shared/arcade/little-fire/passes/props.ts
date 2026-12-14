@@ -612,7 +612,7 @@ export function drawTrees(f: PropsFrame): void {
       fb.stipple = sFade === "stipple";
       if (isSap) {
         if (wind) {
-          fb.swayX = wind * 0.5 * (0.6 + 0.4 * Math.sin(s.t * 0.08 + tr.x * 0.04));
+          fb.swayX = wind * 0.5 * (0.6 + 0.4 * Math.sin(s.t * 0.08 + tr.x * 0.04 + tr.y * 0.021));
           fb.swayY = fb.swayX * 0.35;
         }
         f.wake.bendAt(tr.x, tr.y, s.calm, f.bendOut);

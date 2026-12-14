@@ -349,3 +349,19 @@ it("reserves queue space and admits an attack warning even in a full batch", () 
   expect(audio.soundCues.at(-1)?.event).toBe("foe-bat-tell");
   expect(audio.cueStats).toMatchObject({ full: 2, peak: 48, last: "amb-leaves" });
 });
+
+it("kicks up short arcs from alternating boots without advancing gameplay RNG", async () => {
+  const { ParticleSystem } = await import("./systems/particles");
+  const sim = new LittleFireSim({ width: 320, height: 180 });
+  sim.startGame("range");
+  const particles: typeof sim.particles = [];
+  const fx = new ParticleSystem({ ...sim["ctx"], calm: false, particles, rand: () => { throw Error("gameplay RNG"); } });
+  const boot = { x: 0, y: 0, z: 0, yaw: 0, walkPhase: Math.PI };
+  fx.footSpray(boot, "snow");
+  fx.footSpray({ ...boot, walkPhase: Math.PI * 2 }, "water");
+  expect(particles[0].x).toBe(-particles[3].x);
+  for (let i = 0; i < 7; i++) fx.stepParticles();
+  expect(particles.every(p => p.z > 0 && p.vz < 0)).toBe(true);
+  for (let i = 0; i < 6; i++) fx.stepParticles();
+  expect(particles).toHaveLength(0);
+});

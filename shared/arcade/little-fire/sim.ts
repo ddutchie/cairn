@@ -457,6 +457,8 @@ export interface Particle3D {
   kind?: ParticleKind;
   /** Only particles rising from the hearth catch the camp wind. */
   hearth?: boolean;
+  /** Downward acceleration for kicked-up snow and water. */
+  gravity?: number;
 }
 
 
@@ -4202,7 +4204,10 @@ export class LittleFireSim implements RendererPort {
 
     h.z = this.surfaceZ(h.x, h.y, h.z);
     // The rig's feet reach their lowest pose at each sine zero crossing.
-    if (Math.floor(previousWalkPhase / Math.PI) < Math.floor(h.walkPhase / Math.PI)) this.soundSystem.stepSound();
+    if (Math.floor(previousWalkPhase / Math.PI) < Math.floor(h.walkPhase / Math.PI)) {
+      const spray = this.soundSystem.stepSound();
+      if (spray) this.particleSystem.footSpray(h, spray);
+    }
     const distFromFire = Math.hypot(h.x, h.y);
     if (distFromFire > this.furthestDist) this.furthestDist = distFromFire;
 
