@@ -162,13 +162,9 @@ final class NativeGameView: PlatformView {
         if let i = args.firstIndex(of: "--quality"), i + 1 < args.count {
             return ["low": .low, "balanced": .balanced][args[i + 1]] ?? .high
         }
-        #if os(tvOS)
-        // Fanless Apple TV 4K holds sustained 60 fps without thermal throttling at balanced
-        // (keeps RT GI, volumetric fog, 1080p TAAU, and shadow maps; skips RT shadows).
-        return .balanced
-        #else
+        // Default to high across platforms (non-RT boxes clamp to low when rayScene is nil;
+        // adaptiveQuality still steps down high -> balanced if a fanless device ever gets warm).
         return .high
-        #endif
     }()
     private var targetQuality = startQuality
     private var quality = startQuality
