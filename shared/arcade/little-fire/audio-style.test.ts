@@ -41,10 +41,16 @@ it("defaults old and invalid saves to Hybrid and switches live through all three
 it("covers enemy movement, deaths and village work without changing warnings", () => {
   for (const [kind, foe] of Object.entries(FOES)) {
     expect(banks.has("amb-move-" + kind), kind).toBe(true);
+    expect(banks.has(foe.ambientCall), kind).toBe(true);
     expect(banks.has(foe.tuning.deathCue), kind).toBe(true);
   }
   for (const role of ["smith", "keeper", "wayfarer", "peddler", "mystic", "nomad"]) {
     expect(banks.has("amb-work-" + role), role).toBe(true);
+  }
+  for (const hero of ["range", "melee", "magic", "keeper"]) {
+    for (const reaction of ["effort", "pain", "alert"]) {
+      expect(banks.has(`amb-${reaction}-${hero}`)).toBe(true);
+    }
   }
   expect(FOES.skeleton.tuning.deathCue).not.toBe(FOES.imp.tuning.deathCue);
   expect([...banks.keys()].filter(name => name.endsWith("-tell"))).toEqual([]);

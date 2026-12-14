@@ -2,6 +2,7 @@
  * The wanderers camped round the clearing and the wisps they keep: chatter,
  * trading and camp upgrades, and the babble voices that speak their lines.
  */
+import { arcadeFx } from "../../pixel/fx-settings";
 import { hudFrame } from "../../pixel/hud";
 import { clamp } from "../../pixel/kinds";
 import { tickerDuration } from "../../pixel/ui";
@@ -38,10 +39,10 @@ export class WandererSystem {
   babble(who: object, voice: VoiceName, at: { x: number; y: number }, text: string, delay = 0): void {
     this.babbles = this.babbles.filter(b => b.who !== who);
     if (Math.hypot(at.x - this.ctx.hero.x, at.y - this.ctx.hero.y) > 150) return;
-    this.babbles.push({ who, voice, at, plan: babblePlan(text), question: text.trimEnd().endsWith("?"), next: this.ctx.t + delay });
+    this.babbles.push({ who, voice, at, plan: babblePlan(text, arcadeFx().audioStyle === "original" ? 14 : 5), question: text.trimEnd().endsWith("?"), next: this.ctx.t + delay });
   }
 
-  /** One syllable every 5–7 ticks, a longer gap between words. */
+  /** Let recorded syllables finish before the next one, with a breath between words. */
   stepBabble(): void {
     for (let i = this.babbles.length - 1; i >= 0; i--) {
       const b = this.babbles[i];
@@ -51,12 +52,14 @@ export class WandererSystem {
         this.babbles.splice(i, 1);
         continue;
       }
+      const recorded = arcadeFx().audioStyle !== "original";
       if (step === "pause") {
-        b.next = this.ctx.t + 4;
+        b.next = this.ctx.t + (recorded ? 4 + Math.floor(this.ctx.soundRand() * 6) : 4);
         continue;
       }
       this.voice(b.voice, b.at, b.question && !b.plan.length ? "ask" : step);
-      b.next = this.ctx.t + 5 + Math.floor(this.ctx.soundRand() * 3);
+      const beat = !recorded ? 5 : b.voice === "peddler" ? 8 : b.voice === "nomad" || b.voice === "keeper" ? 12 : 10;
+      b.next = this.ctx.t + beat + Math.floor(this.ctx.soundRand() * 3);
     }
   }
 

@@ -54,7 +54,15 @@ export function audition(options: Audition) {
       if (i % 6 === 2) add(t + .04, "amb-kit-" + hero, 0, .42);
     }
   };
-  if (mode === "field") {
+  if (mode === "reactions") {
+    add(.1, FOES[foe].ambientCall, -.72, .35);
+    add(1, "amb-alert-" + hero, 0, .56);
+    add(2, "amb-effort-" + hero, 0, .72);
+    add(3, "hero-hurt", 0, .65);
+    add(3, "amb-pain-" + hero, 0, .78);
+    add(4.15, "amb-breath-tired", 0, .58);
+    add(5.17, "amb-breath-warm", 0, .58);
+  } else if (mode === "field") {
     add(.12, "amb-bird-chirp", -.45);
     add(.72, "amb-bird-trill", .32);
     add(1.58, "amb-wind-gust", -.22);

@@ -38,7 +38,42 @@ const snow = field("ssd.mp3", [.46, 1.12, 1.64], .385, "highpass=f=100,volume=8d
 const cavern = field("dark_cavern_ambient_002.ogg", [12, 49, 93], 1.19, "highpass=f=74,lowpass=f=820,volume=-6dB", .28, .51);
 const stone = impact("impactMining");
 const river = field("park_ambience_river", [2.6, 10.16, 13.12], .82, "highpass=f=260,lowpass=f=4900,volume=14dB", .16, .42);
+// Reuse short nonverbal phrases across characters. Contour, timing and register distinguish them.
+const pant = field("843335_16019975-lq.ogg", [3.055, 5.19, 10.62], .41, "highpass=f=115,lowpass=f=6100", .018, .09);
+const gasp = field("151206_140737-lq.ogg", [.135, 1.51, 8.11], .49, "highpass=f=140,lowpass=f=7000", .022, .095);
+const pain = field("grunts", [6.91, 29.82, 44.91], .45, "highpass=f=85,lowpass=f=5200", .018, .095);
+const creature = (...names: string[]) => names.map(name => "voices/creatures/" + name);
+const growls = creature("monster_01", "monster_02", "monster_06");
+const grunts = creature("grunt_03", "grunt_04", "grunt_05");
+const clicks = creature("bug_02", "bug_03", "bug_04");
+const chirps = creature("cute_01", "cute_02", "cute_04");
 const cues: Record<string, string[] | ReturnType<typeof hit>[]> = {
+  "amb-effort-range": [hit(pant, 1.12, 0, 1, .25)],
+  "amb-effort-magic": [hit(gasp, 1.16, 0, 1, .32)],
+  "amb-effort-melee": [hit(pant, .92), hit(pain, 1.04, .02, .22, .17)],
+  "amb-effort-keeper": [hit(pain, .78, 0, 1, .32), hit(pant, .7, .09, .55)],
+  "amb-pain-range": [hit(gasp, 1.07), hit(pant, 1.2, .12, .6, .18)],
+  "amb-pain-magic": [hit(gasp, 1.29), hit(gasp, 1.02, .115, .38, .21)],
+  "amb-pain-melee": [hit(pain, 1.02)],
+  "amb-pain-keeper": [hit(pain, .72), hit(pant, .74, .16, .6)],
+  "amb-alert-range": [hit(gasp, 1.23, 0, 1, .2)],
+  "amb-alert-magic": [hit(gasp, .96, 0, 1, .33)],
+  "amb-alert-melee": [hit(pant, 1.07, 0, 1, .24)],
+  "amb-alert-keeper": [hit(pant, .71, 0, 1, .45)],
+  "amb-breath-cold": [hit(pant, .85)],
+  "amb-breath-warm": [hit(gasp, .79)],
+  "amb-breath-tired": [hit(pant, 1.08, 0, 1, .24), hit(pant, .93, .28, .85)],
+  "foe-ambient-imp": [hit(chirps, 1.32, 0, 1, .12), hit(chirps, 1.55, .13, .72, .13)],
+  "foe-ambient-bat": [hit(clicks, 1.91, 0, 1, .115), hit(chirps, 2.1, .05, .38, .09)],
+  "foe-ambient-crawler": [hit(clicks, 1.14, 0, 1, .13), hit(clicks, 1.45, .16, .74, .145)],
+  "foe-ambient-spitter": [hit(creature("spit_01", "spit_02", "spit_03"), .83, 0, 1, .43)],
+  "foe-ambient-skeleton": [hit(wood, 1.45), hit(wood, 1.17, .083, .69), hit(clicks, .7, .2, .33, .19)],
+  "foe-ambient-lurker": [hit(clicks, .53, 0, .8, .38), hit(gasp, .68, .08, .42, .32)],
+  "foe-ambient-thief": [hit(pant, 1.34, 0, 1, .25), hit(leather, 1.15, .09, .14, .2)],
+  "foe-ambient-shaman": [hit(grunts, 1.22), hit(grunts, .98, .24, .56, .29)],
+  "foe-ambient-growl": [hit(growls, .9, 0, 1, .48)],
+  "foe-ambient-heavy": [hit(creature("troll_01", "troll_02", "troll_03"), .84, 0, 1, .51)],
+  "foe-ambient-titan": [hit(creature("roar_01", "roar_02", "roar_03"), .66, 0, 1, .68), hit(growls, .59, .09, .35, .61)],
   // Drips land with the visible particles. Keep their attacks short, with the host providing the room tail.
   "water-drop-light": [hit(drops, 1.35, 0, 1, .17)],
   "water-drop-deep": [hit(plunks, .83, 0, 1, .29)],
@@ -62,7 +97,7 @@ const cues: Record<string, string[] | ReturnType<typeof hit>[]> = {
   "amb-wind-gust": field("park_ambience_wind", [2.76, 6.48, 8.54], 1.46, "highpass=f=95,lowpass=f=720,lowpass=f=720,volume=17dB", .42, .72),
   "step-grass": impact("footstep_grass"),
   "step-snow": impact("footstep_snow"),
-  "step-wood": impact("footstep_wood"),
+  "step-wood": [hit(impact("footstep_wood")), hit(wood, .74, .013, .72), hit(impact("impactWood_heavy"), .68, .027, .42)],
   "step-stone": impact("footstep_concrete"),
   "step-dirt": rpg("footstep00", "footstep01", "footstep02"),
   "amb-gear-clothes": rpg("cloth1", "cloth2", "cloth3"),
@@ -110,6 +145,32 @@ const cues: Record<string, string[] | ReturnType<typeof hit>[]> = {
   "amb-bridge": [hit(rpg("creak1", "creak2", "creak3"), .83, 0, 1, .56)],
 };
 const clips: Record<string, string> = {};
+// Borrow only the voiced centres of words. Each character stays in one register.
+const speech = (file: string, start: number, duration: number) =>
+  field(file, [start], duration, "highpass=f=95,lowpass=f=5600", .014, .035)[0];
+const murmurs = [speech("727359", .39, .38), speech("727359", 1.75, .46), speech("727359", 3.61, .34)];
+const thinking = [.22, .66, 1.12].map(t => speech("394231", t, .44));
+const laughter = [speech("720133", .48, .43), speech("720133", 1.03, .49), speech("720133", 1.79, .52)];
+cues["amb-cough"] = [hit([speech("272029", .012, .72)])];
+for (const [role, actor, speed] of [
+  ["smith", "Male", .84], ["nomad", "Male", .76], ["wayfarer", "Male", 1.01],
+  ["keeper", "Female", .81], ["mystic", "Female", .97], ["peddler", "Female", 1.09],
+] as const) {
+  const high = actor === "Female";
+  const part = (name: string, start: number) => speech("../voices/" + actor + "/" + name, start, .135);
+  const vowels = [part("round", .14), part("level", .08), part("mission_completed", .075),
+    part("go", .14), part("2", .16), part("ready", .09), part("9", .13)];
+  const say = (name: string, ...layers: ReturnType<typeof hit>[]) => { cues[`voice-${role}-${name}`] = layers; };
+  for (const [i, vowel] of ["a", "e", "i", "o", "u"].entries()) {
+    say(vowel, hit([vowels[i], vowels[i + 2], vowels[(i + 4) % 7]], speed));
+  }
+  say("hum", hit(high ? murmurs : thinking, speed));
+  say("ask", hit(high ? [speech("170768", .07, .58), murmurs[0], murmurs[1]] : thinking, speed * 1.09));
+  say("huh", hit([vowels[0], vowels[3], vowels[6]], speed * .92), hit(pant, speed, .055, .24, .14));
+  say("sigh", hit(high ? gasp : pant, speed * .89));
+  say("cheer", hit(high ? [speech("151223", .035, .65)] : laughter, speed));
+}
+
 function encode(path: string) {
   const excerpt = excerpts.get(path);
   const source = excerpt
@@ -139,7 +200,8 @@ const banks = Object.entries(cues).map(([event, recipe]) => {
     const recorded = measureTones(tones);
     const level = Math.min(dbToGain(target - recorded.loudness), .88 / recorded.peak);
     // Keep the synthetic calls, movement rhythms and low end prominent in the new mixes.
-    const blend = excerpts.has(layers[0].file) ? 1 : event.startsWith("foe-death-") ? .72 : event.startsWith("amb-move-") ? .9 : 1.3;
+    // Keep the buzzy vowel generator well behind the human voice in Hybrid.
+    const blend = event.startsWith("voice-") ? 16 : excerpts.has(layers[0].file) ? 1 : event.startsWith("foe-death-") ? .72 : event.startsWith("amb-move-") ? .9 : 1.3;
     const hybrid = measureTones([...original, ...scaleTones(tones, level * blend)]);
     const trim = Math.min(dbToGain(target - hybrid.loudness), .88 / hybrid.peak);
     if (!Number.isFinite(level + trim)) throw Error(event);

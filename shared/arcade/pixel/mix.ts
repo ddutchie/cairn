@@ -54,7 +54,7 @@ export class LoudnessBudget {
     if (priority >= 2) return 1;
     const group = event.startsWith("amb-move-") ? "movement"
       : event.startsWith("amb-gear-") || event.startsWith("amb-kit-") ? "equipment"
-      : event.startsWith("amb-effort-") || event.startsWith("amb-breath-") ? "voice"
+      : /^amb-(effort|breath|pain|alert)-/.test(event) ? "voice"
       : mixCategory(event);
     let state = this.groups.get(group);
     if (!state) {

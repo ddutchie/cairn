@@ -32,7 +32,22 @@ The additional CC0 sources below go in the same `field` directory. The cavern an
 | [Ice cracking by timbreknight](https://freesound.org/people/timbreknight/sounds/342546/) | [Ogg preview](https://cdn.freesound.org/previews/342/342546_3562222-lq.ogg) saved as `ice.ogg` |
 | [4 dry snow steps by Iwan “qubodup” Gabovitch](https://opengameart.org/content/4-dry-snow-steps) | [MP3 preview](https://opengameart.org/sites/default/files/ssd.mp3) saved as `ssd.mp3` |
 
-To rebuild the embedded bank, unpack both archives into separate folders named `impact-sounds` and `rpg-audio` under a common directory. Place `park_ambience_birds.wav`, `park_ambience_river.wav`, `park_ambience_wind.wav` `fire.wav` and `Dark_Rainy_Night(ambience).ogg` in a sibling `field` directory. Follow the command in `scripts/bake-fire-effects.ts` with FFmpeg installed, then run `node mobile/scripts/gen-native-arcade.js`. Regenerate after changing the mapped procedural cues because the bake measures each original take to match levels. The 24 kHz mono μ-law samples decode on first use. A style-specific key keeps cached renders separate.
+### Hero and creature voices
+
+World auditions → Hero reactions plays a six-second sequence with the selected hero and enemy. The encounter is compressed for comparison. During play the hero waits 54 ticks after a distant call to react. Warnings cancel a pending response. A response has a 15-second cooldown and pain has a separate 100-tick cooldown. Pain follows a surviving hit and leaves the existing damage alert intact. Breath, effort and reactions share a pause to prevent overlapping lines. Enemy approach plays each creature’s call, movement and combat sequence.
+
+The Ranger takes a quick breath, the Mystic rises in pitch, the Warden braces, and the Keeper answers with a low hum. Each hero has three takes of alert, pain and exertion. The cold, tired and warm breaths are shared. Each of the 11 enemy kinds has a distinct idle call. The 26 sampled cues use short nonverbal CC0 recordings, with pitch, timing and layers varied by role.
+
+| Source | Path under the bake root |
+|---|---|
+| [80 CC0 creature SFX by rubberduck](https://opengameart.org/content/80-cc0-creature-sfx) | Unpack the Ogg files in `voices/creatures/` |
+| [Grunts of male death and pain by thebardofblasphemy](https://opengameart.org/content/grunts-male-death-and-pain) | Save the WAV as `field/grunts.wav` |
+| [Female Breathing heavily by OwlStorm](https://freesound.org/people/OwlStorm/sounds/151206/) | Save the [Ogg preview](https://cdn.freesound.org/previews/151/151206_140737-lq.ogg) as `field/151206_140737-lq.ogg` |
+| [Breathe Running by SPAudiobooks](https://freesound.org/people/SPAudiobooks/sounds/843335/) | Save the [Ogg preview](https://cdn.freesound.org/previews/843/843335_16019975-lq.ogg) as `field/843335_16019975-lq.ogg` |
+
+### Rebuilding effects
+
+To rebuild the embedded bank, unpack both Kenney archives into separate folders named `impact-sounds` and `rpg-audio` under a common directory. Place `park_ambience_birds.wav`, `park_ambience_river.wav`, `park_ambience_wind.wav` `fire.wav` and `Dark_Rainy_Night(ambience).ogg` in a sibling `field` directory. Follow the command in `scripts/bake-fire-effects.ts` with FFmpeg installed, then run `node mobile/scripts/gen-native-arcade.js`. Regenerate after changing the mapped procedural cues because the bake measures each original take to match levels. The 24 kHz mono μ-law samples decode on first use. A style-specific key keeps cached renders separate.
 
 ### Shared layers
 
@@ -180,3 +195,15 @@ Under **Sample audition**, select an audio file from disk. The Studio decodes it
 In code, pass a `Sample` containing mono float PCM and its source rate to `sampleSlice` or `grains` in `shared/arcade/pixel/synth.ts`. Both produce tones that can be combined with oscillators and filtered noise. The existing envelope accepts a sustain stage with decay time, sustain fraction and release time. Use `cutTo` on a filtered sample or oscillator for a cutoff sweep. See `foley.ts` for the wood and metal resonance banks and the seeded debris texture.
 
 The reference SFX rate is 44.1 kHz. Web Audio renders at its context rate. Long runtime ambience loops on mobile and desktop retain 22.05 kHz. See [audio mastering](audio-mastering.md) for the combat benchmark and counter definitions.
+
+### Bridges and settlement voices
+
+Wooden decks use the hero's height in caves so walking underneath still sounds like the floor or water. The plank knock and lower timber impact share a single footstep voice. A separate creak timer lets the first step flex the bridge even when a gear sound has just played.
+
+Original keeps the synthesised vowel sequence. Recorded and Hybrid use up to five syllables with role-specific pacing. Hybrid keeps the synthetic voice about 24 dB below the recording before mastering. The six roles share two speech sources. They use different registers and timing. Village replies stop during nearby dialogue or danger.
+
+For the CC0 sources below, convert Ogg to WAV with ffmpeg before baking. Keep Kenney's folder names and save each Freesound preview as its numeric ID in the field folder.
+
+- [Kenney Voiceover Pack](https://lpc.opengameart.org/content/voiceover-pack-40-lines) — extract Male and Female into the voices folder and convert round, level, mission_completed, go, 2, ready and 9 in place to matching WAV filenames.
+- [Thinking by daalvinz](https://freesound.org/people/daalvinz/sounds/394231/), [three hums by kanyonwyvern](https://freesound.org/people/kanyonwyvern/sounds/727359/) and [question by esperar](https://freesound.org/people/esperar/sounds/170768/).
+- [Laugh by OwlStorm](https://freesound.org/people/OwlStorm/sounds/151223/), [laugh by JotrainG](https://freesound.org/people/JotrainG/sounds/720133/) and [cough by aldenroth2](https://freesound.org/people/aldenroth2/sounds/272029/).

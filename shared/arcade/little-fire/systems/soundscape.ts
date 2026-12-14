@@ -10,6 +10,7 @@ import { arcadeFx } from "../../pixel/fx-settings";
 import { clamp } from "../../pixel/kinds";
 import { FOLEY } from "../foley";
 import { cuePriority, TAKES, type LittleFireCue } from "../../pixel/sound";
+import { CAVE_STEP } from "../cave-relief";
 import { CAVE_TILE, caveTileKey, CRYPT_FROM } from "../cave";
 import { nearbyCaveScenery } from "../cave-scenery";
 import { FOES } from "../foes";
@@ -93,6 +94,7 @@ export class SoundSystem {
     // Special attacks such as a bat dive have their own timers.
     if (warning) {
       this.hushUntil = this.ctx.animT + 45;
+      this.alert = undefined;
       this.nextEnemyCall = Math.max(this.nextEnemyCall, this.hushUntil);
     }
     const foe = event.startsWith("foe-");
@@ -381,32 +383,45 @@ export class SoundSystem {
     };
   }
 
+  private attacking(foe: Enemy): boolean {
+    const def = FOES[foe.kind];
+    return !!(foe.windup || foe.struck || foe.aim || foe.caveAttack || def.telling?.(foe.brain as never)
+      || (foe.isBoss && def.unstoppable?.(foe, foe.brain as never)));
+  }
+
   stepEnemyCall(): void {
     if (this.ctx.state !== "play" || this.ctx.animT < this.nextEnemyCall) return;
     const previous = this.nextEnemyCall ? this.lastCaller : undefined;
     this.nextEnemyCall = this.ctx.animT + 24;
     let caller: Enemy | undefined;
+    let callerDistance = 0;
     let best = Infinity;
     for (const foe of this.ctx.enemies) {
       if (foe.hp <= 0 || foe.dormant || foe.nest) continue;
       const distance = Math.hypot(foe.x - this.ctx.hero.x, foe.y - this.ctx.hero.y);
-      if (distance >= 175) continue;
+      if (distance >= 225) continue;
       const def = FOES[foe.kind];
       // Give the whole pack a beat of silence during a warning or strike.
-      if (foe.windup || foe.struck || foe.aim || foe.caveAttack || def.telling?.(foe.brain as never)
-        || (foe.isBoss && def.unstoppable?.(foe, foe.brain as never))) return;
+      if (this.attacking(foe)) return;
       if (foe.hitFlash || def.busy?.(foe.brain as never)) continue;
       // Prefer a different voice within 45 units of the nearest candidate.
-      const score = distance + (previous === foe.kind ? 45 : 0);
+      const score = distance + (previous === foe.kind ? 45 : 0) + (distance >= 175 ? 50 : 0);
       if (score >= best) continue;
       caller = foe;
+      callerDistance = distance;
       best = score;
     }
     if (!caller) return;
-    const pause = previous === caller.kind ? 210 : 135;
+    const distant = callerDistance >= 175;
+    const pause = distant ? 330 : previous === caller.kind ? 210 : 135;
     this.nextEnemyCall = this.ctx.animT + pause + (this.ctx.animT + caller.id * 17) % 83;
     this.lastCaller = caller.kind;
-    this.soundAt(FOES[caller.kind].ambientCall, caller);
+    const count = this.soundCues.length;
+    this.soundAt(FOES[caller.kind].ambientCall, caller, distant ? .7 : 1);
+    // A single intake after a call in the distance. Never answer a dropped cue.
+    if (callerDistance >= 115 && this.soundCues.length > count && this.ctx.animT >= this.nextAlert) {
+      this.alert = { source: caller, at: this.ctx.animT + 54 };
+    }
   }
 
   /** The last lightning strike (animT and where), for the renderer's flash. Its thunder follows later. */
@@ -424,9 +439,15 @@ export class SoundSystem {
 
   // All pacing uses the animation clock, including underground. Never use
   // gameplay randomness for sound selection.
+  private nextCreak = 0;
   private nextGear = 0;
   private nextEffort = 0;
   private nextBreath = 0;
+  private voiceUntil = 0;
+  private nextPain = 0;
+  private nextAlert = 0;
+  private alert?: { source: Enemy; at: number };
+  private lastHp?: number;
   private nextWork = 0;
   private reply?: { at: number; x: number; y: number; z: number };
   private nextMotion = 0;
@@ -437,10 +458,13 @@ export class SoundSystem {
   private readonly tracks = new WeakMap<Enemy, { x: number; y: number; at: number }>();
 
   resetRun(): void {
-    this.nextWound = this.nextEnemyCall = this.nextGear = this.nextEffort = this.nextMotion = this.hushUntil = this.wetUntil = 0;
+    this.nextWound = this.nextEnemyCall = this.nextCreak = this.nextGear = this.nextEffort = this.nextMotion = this.hushUntil = this.wetUntil = 0;
     this.nextBreath = this.nextWork = this.ctx.animT + 180;
     this.nextAmbientCallAt = this.ctx.animT + 240;
     this.warm = undefined;
+    this.lastHp = undefined;
+    this.alert = undefined;
+    this.voiceUntil = this.nextPain = this.nextAlert = 0;
     this.reply = undefined;
     this.previousCall = undefined;
     this.voiceTakes.clear();
@@ -451,7 +475,8 @@ export class SoundSystem {
 
   exert(): void {
     const { animT, hero, heroClass } = this.ctx;
-    if (animT < this.nextEffort || animT < this.hushUntil) return;
+    if (animT < this.nextEffort || animT < this.hushUntil || animT < this.voiceUntil) return;
+    this.voiceUntil = animT + 42;
     this.nextEffort = animT + 140 + Math.floor(this.ctx.soundRand() * 180);
     this.soundAt(`amb-effort-${heroClass}`, hero, .72);
   }
@@ -459,10 +484,14 @@ export class SoundSystem {
   private dressStep(wet: boolean, bridge = false): void {
     const { hero, armor, heroClass, animT } = this.ctx;
     if (wet) this.wetUntil = animT + 55;
+    if (bridge && animT >= this.nextCreak && animT >= this.hushUntil) {
+      this.soundAt("amb-bridge", hero, .78);
+      this.nextCreak = animT + 52 + Math.floor(this.ctx.soundRand() * 44);
+      return;
+    }
     if (animT < this.nextGear || animT < this.hushUntil) return;
     this.nextGear = animT + 21 + Math.floor(this.ctx.soundRand() * 23);
     if (!wet && animT < this.wetUntil) this.soundAt("amb-wet-boot", hero, .55);
-    else if (bridge && this.ctx.soundRand() < .45) this.soundAt("amb-bridge", hero, .62);
     else if (this.ctx.soundRand() < .35) this.soundAt(`amb-kit-${heroClass}`, hero, .42);
     else this.soundAt(`amb-gear-${armor}`, hero, armor === "hearthplate" ? .54 : .39);
   }
@@ -498,34 +527,66 @@ export class SoundSystem {
     this.soundAt(`amb-move-${nearest.kind}`, nearest, nearest.kind === "titan" ? .94 : .6);
   }
 
+  private heroReaction(): void {
+    const { hero, heroClass, animT, events, enemies } = this.ctx;
+    const injured = (this.lastHp === undefined || hero.hp < this.lastHp) && events.includes("hero-hurt");
+    this.lastHp = hero.hp;
+    if (this.alert && (injured || hero.hp <= 0 || animT < this.hushUntil || animT < this.voiceUntil)) {
+      this.alert = undefined;
+    }
+    if (hero.hp <= 0 || animT < this.hushUntil || animT < this.voiceUntil) return;
+    if (injured && animT >= this.nextPain) {
+      this.soundAt(`amb-pain-${heroClass}`, hero, .78);
+      this.nextPain = animT + 100;
+      this.voiceUntil = animT + 54;
+    }
+    if (!this.alert || animT < this.alert.at) return;
+    const { source, at } = this.alert;
+    this.alert = undefined;
+    if (animT > at + 6 || !enemies.includes(source) || source.hp <= 0 || source.dormant || this.ctx.cozyMode) return;
+    if (enemies.some(e => e.hp > 0 && !e.dormant && Math.hypot(e.x - hero.x, e.y - hero.y) < 225 && this.attacking(e))) return;
+    const distance = Math.hypot(source.x - hero.x, source.y - hero.y);
+    if (distance < 75 || distance >= 240 || this.danger > 1) return;
+    this.soundAt(`amb-alert-${heroClass}`, hero, .56);
+    this.nextAlert = animT + 900;
+    this.voiceUntil = animT + 42;
+  }
+
   private nearbyLife(): void {
     const { animT, hero, cave, fire, weather, phase, village, rimNomad } = this.ctx;
     if (cave || village?.burned || phase !== "day" || animT < this.hushUntil) this.reply = undefined;
     if (animT < this.hushUntil) return;
     const near = (p: { x: number; y: number }) => Math.hypot(hero.x - p.x, hero.y - p.y);
     const warm = !cave && fire.lit && near(fire) < 42;
-    if (animT >= this.nextBreath && hero.hp > 0) {
+    if (animT >= this.nextBreath && animT >= this.voiceUntil && !this.alert && hero.hp > 0) {
       const breath = warm && this.warm === false ? "amb-breath-warm"
         : hero.hp < hero.maxHp * .35 ? "amb-breath-tired"
         : !warm && !cave && isSnowy(weather) ? "amb-breath-cold" : null;
       if (breath) {
         this.soundAt(breath, hero, .58);
+        this.voiceUntil = animT + 57;
         this.nextBreath = animT + 340 + Math.floor(this.ctx.soundRand() * 240);
       }
     }
     this.warm = warm;
+    const speaking = this.ctx.npcs.some(n => n.sayTimer > 0 && near(n) < 85)
+      || !!(rimNomad && rimNomad.sayTimer > 0 && near(rimNomad) < 85);
+    if (speaking || this.danger) this.reply = undefined;
     if (this.reply && animT >= this.reply.at) {
-      if (!this.danger && near(this.reply) < 100) this.soundAt("voice-smith-hum", this.reply, .43);
+      if (!this.danger && near(this.reply) < 100) this.soundAt(this.ctx.soundRand() < .34 ? "voice-smith-cheer" : "voice-smith-hum", this.reply, .43);
       this.reply = undefined;
     }
     if (cave || animT < this.nextWork) return;
     this.nextWork = animT + 90;
-    if (this.danger || phase === "night" || this.ctx.npcs.some(n => n.sayTimer > 0 && near(n) < 85)) return;
+    if (this.danger || phase === "night" || speaking) return;
     const npc = this.ctx.npcs.find(n => n.sayTimer <= 0 && near(n) < 85);
     const house = village?.cottages.find(c => near(c) < 75);
     if (npc && phase === "day") {
       const cold = isSnowy(weather) || isRainy(weather);
-      if (cold && this.ctx.soundRand() < .32) this.soundAt(`voice-${npc.id}-sigh`, npc, .52);
+      const roll = this.ctx.soundRand();
+      if (cold && roll < .1) this.soundAt("amb-cough", npc, .5);
+      else if (cold && roll < .32) this.soundAt(`voice-${npc.id}-sigh`, npc, .52);
+      else if (!cold && roll < .22) this.soundAt(`voice-${npc.id}-hum`, npc, .49);
       else this.soundAt(`amb-work-${npc.id}`, npc, .75);
     } else if (rimNomad && rimNomad.sayTimer <= 0 && near(rimNomad) < 85) this.soundAt("amb-work-nomad", rimNomad, .7);
     else if (house) {
@@ -535,7 +596,7 @@ export class SoundSystem {
       else {
         const other = village?.cottages.find(c => c !== house && near(c) < 90);
         this.soundAt(other ? "voice-wayfarer-ask" : "voice-wayfarer-hum", house, .52);
-        if (other) this.reply = { at: animT + 42, x: other.x, y: other.y, z: other.z };
+        if (other) this.reply = { at: animT + 50 + Math.floor(this.ctx.soundRand() * 20), x: other.x, y: other.y, z: other.z };
       }
     } else return;
     this.nextWork = animT + 270 + Math.floor(this.ctx.soundRand() * 330);
@@ -543,6 +604,7 @@ export class SoundSystem {
 
   stepSoundscape(): void {
     if (this.ctx.state === "play") {
+      this.heroReaction();
       this.movingFoe();
       this.nearbyLife();
     }
@@ -672,7 +734,12 @@ export class SoundSystem {
       const key = caveTileKey(h.x, h.y);
       const deck = cave.world.decks.get(key);
       let wet = false;
-      if ((!deck || h.z < deck.z - 2) && !(cave.sluice.drained && cave.sluice.lakeCells.has(key))) {
+      if (deck && h.z >= deck.z - CAVE_STEP) {
+        this.soundAt("step-wood", h, 1.35);
+        this.dressStep(false, true);
+        return;
+      }
+      if (!(cave.sluice.drained && cave.sluice.lakeCells.has(key))) {
         for (const cell of nearbyCaveScenery(cave.scenery.water, h.x, h.y, CAVE_TILE)) {
           if (caveTileKey(cell.x, cell.y) === key) { wet = true; break; }
         }
@@ -681,7 +748,7 @@ export class SoundSystem {
       this.dressStep(wet);
       if (!wet) this.echoStep(cave, h);
     } else if (this.ctx.bridgeDeckAt(h.x, h.y).onBridge) {
-      this.soundAt("step-wood", h);
+      this.soundAt("step-wood", h, 1.35);
       this.dressStep(false, true);
     } else {
       const zone = this.ctx.zoneAt(h.x, h.y);

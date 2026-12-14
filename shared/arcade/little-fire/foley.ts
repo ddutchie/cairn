@@ -56,6 +56,15 @@ export const FOLEY = {
   "amb-effort-magic": [...effort(208, 780, .44), ring(880, .35, .024, .08)],
   "amb-effort-melee": effort(103, 465, .22),
   "amb-effort-keeper": [...effort(89, 380, .2), ring(135, .4, .1, .036, 103)],
+  // Pain falls away. An alert intake rises, except for the Keeper's low answering hum.
+  "amb-pain-range": [...effort(172, 815, .29), brush(2400, .14, .17, .12)],
+  "amb-pain-magic": [...effort(238, 925, .38), ring(960, .29, .045, .025, 540)],
+  "amb-pain-melee": [...effort(124, 535, .25), brush(560, .18, .22, .07)],
+  "amb-pain-keeper": [...effort(94, 375, .24), ring(112, .36, .14, .04, 67)],
+  "amb-alert-range": [brush(720, .17, .22, 0, 2450), ring(161, .1, .045, .03, 198)],
+  "amb-alert-magic": [brush(870, .26, .24, 0, 2780), ring(235, .2, .07, .035, 313)],
+  "amb-alert-melee": [brush(630, .14, .22, 0, 1550), ring(120, .2, .085, .06, 102)],
+  "amb-alert-keeper": [brush(920, .34, .18, 0, 415), ring(91, .45, .11, .035, 79), ring(182, .35, .04, .04, 158)],
   "amb-breath-cold": [brush(1750, .47, .2, 0, 590), brush(800, .42, .1, .12)],
   "amb-breath-tired": [brush(800, .22, .16, 0, 2100), brush(1450, .38, .21, .26)],
   "amb-breath-warm": [brush(1330, .68, .22, 0, 420), ring(190, .33, .034, .02, 116)],
@@ -68,6 +77,7 @@ export const FOLEY = {
   "amb-work-peddler": [...metal(1920), ...metal(1610, .08), ...metal(2260, .23)],
   "amb-work-nomad": [brush(850, .34, .2), ...wood(295, .28), brush(1500, .25, .11, .4)],
   "amb-door": [ring(264, .37, .055, 0, 375), brush(710, .36, .14), ...wood(125, .38)],
+  "amb-cough": [brush(820, .12, .25, 0), brush(530, .18, .17, .16)],
   "amb-bridge": [...wood(125), brush(520, .28, .2, .035), ring(295, .23, .044, .06, 217)],
   "amb-log": [...wood(133), ...wood(225, .11), brush(3200, .6, .19, .13), ...debris(.17, .94, 10, 5600, 530)],
   "amb-scatter": [brush(730, .28, .3), brush(4050, .64, .17, .16), brush(2150, .19, .23, .32), brush(1780, .17, .12, .52), ...debris(.38, .82, 12, 2900, 82)],
@@ -93,7 +103,7 @@ export const FOLEY = {
   "amb-move-lurker": [brush(3300, .14, .21), brush(2100, .08, .17, .15)],
   "amb-move-brute": [...wood(113), brush(390, .24, .33), brush(2300, .11, .1, .1)],
   "amb-move-titan": [ring(107, .52, .34, 0, 45), brush(310, .52, .33), ...wood(390, .19), ...wood(620, .32), ...debris(.21, .86, 8, 1050, 726)],
-} satisfies Record<`amb-gear-${ArmorId}` | `amb-kit-${HeroClass}` | `amb-effort-${HeroClass}`
+} satisfies Record<`amb-gear-${ArmorId}` | `amb-kit-${HeroClass}` | `amb-${"effort" | "pain" | "alert"}-${HeroClass}`
   | `amb-work-${NpcRole | "nomad"}` | `amb-move-${FoeKind}`, Tone[]> & Record<string, Tone[]>;
 
 export function woundCue(kind: FoeKind) {

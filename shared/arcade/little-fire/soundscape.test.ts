@@ -56,6 +56,25 @@ describe("Little Fire soundscape", () => {
     }
   });
 
+  it("keeps water audible underneath the same wooden cave deck", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320 });
+    sim.startGame("range");
+    sim.discoverCave();
+    Object.assign(sim.hero, sim.caveEntrance);
+    expect(sim.enterCave()).toBe(true);
+    const cave = sim.cave!;
+    const { x, y, z } = sim.hero;
+    const deck = { x, y, z: z + 24, base: z + 24 };
+    const world = { ...cave.world, decks: new Map([[caveTileKey(x, y), deck]]) };
+    const scenery = { ...cave.scenery, water: bucketCaveScenery([{ ...sim.hero }]) };
+    const hero = { ...sim.hero };
+    const audio = new SoundSystem({ ...sim["ctx"], hero, cave: { ...cave, world, scenery } });
+    audio.stepSound();
+    hero.z = deck.z;
+    audio.stepSound();
+    expect(audio.soundCues.map(c => c.event).filter(e => e.startsWith("step-"))).toEqual(["step-water", "step-wood"]);
+  });
+
   it("places cavern drips at the nearest wet cell and skips a drained lake", () => {
     const sim = new LittleFireSim({ width: 233, height: 320 });
     sim.startGame("range");
@@ -185,6 +204,64 @@ describe("physical sound details", () => {
     audio.resetRun();
     return { ctx, audio, drain: () => audio.soundCues.splice(0).map(c => c.event) };
   }
+
+  it("answers a distant call once, then leaves room for a fresh warning", () => {
+    const { ctx, audio, drain } = fixture();
+    const imp = showcaseFoe("imp");
+    stageMove(imp, null, 0);
+    Object.assign(imp, { x: 196, y: 0 });
+    ctx.enemies.push(imp);
+    audio.stepEnemyCall();
+    expect(audio.soundCues[0].gain).toBeLessThan(.4);
+    expect(drain()).toEqual([FOES.imp.ambientCall]);
+    ctx.animT = 54;
+    audio.stepSoundscape();
+    expect(drain()).toEqual(["amb-alert-keeper"]);
+    ctx.animT = audio.nextEnemyCall;
+    audio.stepEnemyCall();
+    ctx.animT += 54;
+    audio.stepSoundscape();
+    expect(drain()).not.toContain("amb-alert-keeper");
+
+    ctx.animT = 1200;
+    audio.stepEnemyCall();
+    expect(drain()).toContain(FOES.imp.ambientCall);
+    audio.soundAt("foe-melee-tell", imp);
+    ctx.animT += 54;
+    audio.stepSoundscape();
+    expect(drain()).not.toContain("amb-alert-keeper");
+  });
+
+  it("reacts to surviving damage without repeating on held events, rapid hits or a lethal hit", () => {
+    const { ctx, audio, drain } = fixture();
+    ctx.events.push("hero-hurt");
+    ctx.hero.hp--;
+    audio.stepSoundscape();
+    expect(drain()).toEqual(["amb-pain-keeper"]);
+    ctx.animT = 65;
+    ctx.hero.hp--;
+    audio.stepSoundscape();
+    expect(drain()).toEqual([]);
+    ctx.animT = 110;
+    audio.stepSoundscape();
+    expect(drain()).toEqual([]);
+    ctx.hero.hp = 0;
+    audio.stepSoundscape();
+    expect(drain()).toEqual([]);
+  });
+
+  it("switches from gear to planks immediately and spaces out creaks", () => {
+    const { ctx, audio, drain } = fixture();
+    audio.stepSound();
+    drain();
+    ctx.bridgeDeckAt = () => ({ onBridge: true, z: 4 });
+    ctx.isWater = () => true;
+    ctx.animT = 11;
+    audio.stepSound();
+    ctx.animT = 22;
+    audio.stepSound();
+    expect(drain()).toEqual(["step-wood", "amb-bridge", "step-wood"]);
+  });
 
   it("layers equipment sparingly and carries water onto the bank", () => {
     const { ctx, audio, drain } = fixture();
