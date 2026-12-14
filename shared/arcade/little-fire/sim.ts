@@ -1083,6 +1083,10 @@ export class LittleFireSim implements RendererPort {
     this.villageSystem.build();
     // Place the nomadic zero-upkeep rim peddler: in the village through Act I, then out on the rim.
     this.relocateRimNomad();
+    if (this.village && this.rimNomad) {
+      const { x, y, z } = this.rimNomad;
+      if (Math.hypot(x - this.village.x, y - this.village.y) < 40) this.village.stall = { x, y, z };
+    }
   }
 
   /** What a new world never carries over. Draws nothing from `rand` and reads nothing. */

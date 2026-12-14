@@ -56,6 +56,8 @@ export interface Cottage {
 
 export interface Village {
   layout: "longhouse";
+  /** Bram moves away, but the market wreck stays where he traded. */
+  stall?: { x: number; y: number; z: number };
   /** Burned at Act II's dawn; until then the cottages stand and Bram lives here. */
   burned: boolean;
   /** Where the raiders come from: the village's bearing from the fire. */

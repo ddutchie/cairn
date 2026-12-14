@@ -297,12 +297,12 @@ if (lighting) {
       sim.day = day;
       sim.cycleTick = Math.round(game.CYCLE_FRAMES * .38);
       sim.phase = "day";
-      sim.villageSystem.burnIfDue();
+      if (sim.villageSystem.burnIfDue()) sim.relocateRimNomad();
       const v = sim.village;
       if (!v) throw Error("Missing village");
       for (let row = 0; row < 2; row++) {
-        const c = [...v.cottages].sort((a, b) => b.y - a.y)[row];
-        const x = c.x * .74 + v.x * .26 - 6, y = c.y * .74 + v.y * .26;
+        const c = row ? v.cottages[0] : v;
+        const x = c.x * .74 + v.x * .26 - 6, y = c.y * .74 + v.y * .26 - 16;
         Object.assign(sim.hero, { x, y, z: sim.surfaceZ(x, y) });
         const draw = capture(sim);
         draw(-1);

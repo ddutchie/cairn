@@ -247,6 +247,17 @@ function cottageYard(f: CampFrame, c: Cottage, v: Village, stage: VillageStage, 
     box(0, 0, 4, 6.1, 1.5, .85, stripe);
     return;
   }
+  if (c.variant === 4) {
+    // Ash in the cold forge. Only one stone cheek survived the roof fall.
+    box(-5, 2, -1, 2, 7, 9, [74, 70, 66]);
+    box(0, 2, 0, 9, 7, 3, ash);
+    box(4, 5, 0, 5, 3, 2, [94, 89, 83]);
+    return;
+  }
+  if (c.variant === 5) {
+    for (let i = 0; i < 3; i++) box(i * 2, i * 3, 0, 11 - i, 2.4, 1.8, ash);
+    return;
+  }
   box(-3.8, 0, -1, 1, 1, 5, ash);
   box(0, 0, 0, 8, 1, 1, ash);
   if (stage === "burning") {
@@ -271,7 +282,18 @@ function buildVillageBake(f: CampFrame, v: Village, stage: VillageStage, cutKind
   const fenceRuns: VillageFenceRun[] = [];
   const burning = stage === "burning";
   buildVillageDressing(f, stage, v, boxes, fenceRuns);
-  const trader = f.sim.rimNomad;
+  const trader = v.stall;
+  if (stage !== "standing" && trader) {
+    const { x, y, z } = trader;
+    const put = villageGroup(boxes, 1, x, y);
+    // One snapped mast and the same strip of woven awning, face down in ash.
+    put(x - 11, y + 4, z - 1, x - 9, y + 6, z + (burning ? 10 : 4), 59, 42, 31);
+    put(x - 9, y - 4, z, x + 8, y + 1, z + 2, 71, 51, 36);
+    for (let i = 0; i < 4; i++) {
+      const left = x - 9 + i * 4;
+      put(left, y - 4 + i, z + 2, left + 4, y + 1, z + 2.6, burning ? 126 : 88, i % 2 ? 47 : 85, 43);
+    }
+  }
   if (stage === "standing" && trader) {
     const { x, y, z } = trader;
     const put = villageGroup(boxes, 1, x, y);
@@ -407,6 +429,14 @@ function buildVillageBake(f: CampFrame, v: Village, stage: VillageStage, cutKind
       continue;
     }
     const burning = stage === "burning";
+    if (c.variant === 3) {
+      // The hall's broken ridge and a strip of the woven wall hanging.
+      put(x0, c.y - 2, z + 2, c.x - 5, c.y + 1, z + 5, 55, 39, 31);
+      put(x0, c.y - 2, z + 5, x0 + 4, c.y + 1, z + 9, 85, 53, 31);
+      put(x0 - 2, c.y - 2, z + 8, x0 + 4, c.y + 1, z + 10, 116, 72, 41);
+      put(x0 + 5, y0 + 2, z + 2, x0 + 15, y0 + 9, z + 2.6, 106, 44, 35);
+      put(x0 + 8, y0 + 4, z + 2.6, x0 + 12, y0 + 7, z + 3, 172, 112, 52);
+    }
     // The walls that are left: posts at the corners and broken runs of wall between, lower once cold.
     const stub = burning ? 1 : 0.5;
     const [wr, wg, wb] = burning ? [58, 46, 40] : [104, 98, 90];
