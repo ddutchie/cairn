@@ -206,3 +206,20 @@ it("lets a visitor wake a dozing smith and ends the greeting wave", async () => 
   expect(pose(false, -1).lift).toBeLessThan(pose(true, -1).lift);
   expect(pose(true, 28).parts[kit.slot.armL!].pitch).toBeLessThan(pose(true, 80).parts[kit.slot.armL!].pitch - .7);
 });
+
+it("samples a fresh trail once and yields immediately to a pounce or cave pursuit", async () => {
+  const { stalker } = await import("./foes/stalker");
+  const e = foe("stalker");
+  const b = stalker.brain!(e.id);
+  const ctx = { hero: { x: 110, y: 0 }, inCave: false, soundAt: () => {} } as unknown as import("./foes/types").FoeCtx;
+  const target = (distance: number) => stalker.target!(e, b, ctx, distance, 200);
+  expect(target(110)).toBe("hold");
+  for (let i = 0; i < 21; i++) target(110);
+  expect(target(110)).toBe(true);
+  expect(target(180)).toBe(false);
+  expect(target(110)).toBe("hold");
+  expect(stalker.target!(e, b, { ...ctx, inCave: true }, 110, 200)).toBe(true);
+  b.cooldown = 0;
+  expect(target(70)).toBe("hold");
+  expect(b.crouch).toBeGreaterThan(0);
+});
