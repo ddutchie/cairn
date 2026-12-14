@@ -484,6 +484,27 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
   return layers.length ? { x: ox, y: oy, layers } : null;
 }
 
+/** Static water surface mesh for a draining sluice (centered on its tiles for tight culling). */
+export function buildSluiceWaterMesh(
+  sluice: { lakeTiles: readonly { x: number; y: number }[]; stairs: readonly { x: number; y: number }[] },
+  tile = CAVE_TILE,
+): { mesh: Mesh3D; ox: number; oy: number } | null {
+  const cells = [...sluice.lakeTiles, ...sluice.stairs];
+  if (!cells.length) return null;
+  let sx = 0, sy = 0;
+  for (const c of cells) { sx += c.x + tile / 2; sy += c.y + tile / 2; }
+  const ox = sx / cells.length, oy = sy / cells.length;
+  const tris: Tri3D[] = [];
+  for (const c of cells) {
+    const x0 = c.x - ox, y0 = c.y - oy, x1 = x0 + tile, y1 = y0 + tile;
+    tris.push(
+      { ax: x0, ay: y0, az: 0, bx: x1, by: y0, bz: 0, cx: x1, cy: y1, cz: 0, r: 38, g: 91, b: 102 },
+      { ax: x0, ay: y0, az: 0, bx: x1, by: y1, bz: 0, cx: x0, cy: y1, cz: 0, r: 32, g: 76, b: 91 },
+    );
+  }
+  return { mesh: packMesh(tris), ox, oy };
+}
+
 /** Bounding sphere about the Z axis, as `LowPoly.build` computes it. */
 function packMesh(tris: Tri3D[]): Mesh3D {
   let z0 = Infinity, z1 = -Infinity;
