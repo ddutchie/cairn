@@ -172,3 +172,29 @@ describe("idle four-legged foes", () => {
   });
 });
 
+
+it("gives four distinct resting poses and keeps snow out of caves", async () => {
+  const { evaluateHero } = await import("./passes/hero");
+  const { LittleFireSim } = await import("./sim");
+  const sim = new LittleFireSim({ width: 320, height: 180 });
+  sim.startGame("range");
+  const f = { sim, rigs: new CharacterRigs(), heroMove: 0, lastWalk: sim.hero.walkPhase };
+  sim.animT = 65;
+  sim.fire.lit = false;
+  const poses = new Set<string>();
+  for (const cls of ["melee", "keeper", "range", "magic"] as const) {
+    sim.heroClass = cls;
+    poses.add(JSON.stringify(evaluateHero(f).pose));
+  }
+  expect(poses.size).toBe(4);
+  sim.weather = "snow";
+  const cold = evaluateHero(f).pose;
+  sim.weather = "clear";
+  expect(evaluateHero(f).pose).not.toEqual(cold);
+  sim.discoverCave();
+  Object.assign(sim.hero, sim.caveEntrance);
+  expect(sim.enterCave()).toBe(true);
+  const sheltered = evaluateHero(f).pose;
+  sim.weather = "snow";
+  expect(evaluateHero(f).pose).toEqual(sheltered);
+});
