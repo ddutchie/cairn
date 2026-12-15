@@ -37,6 +37,7 @@ import { UpdateBanner, ErrorToasts } from "@/components/layout/app-chrome";
 import { ConflictBanner } from "@/components/layout/conflict-banner";
 import { ConflictResolutionModal } from "@/components/layout/conflict-resolution-modal";
 import { useSyncStatus, useConflictModalOpen, closeConflictModal } from "@/lib/sync-client";
+import { OtherProjectItemDialog } from "@/components/conversation/OtherProjectItemDialog";
 import { NewFeatureModal } from "@/components/layout/NewFeatureModal";
 import { AppTutorial } from "@/components/tutorial/AppTutorial";
 import { cn } from "@/lib/utils";
@@ -540,6 +541,7 @@ export default function Home() {
       <ErrorToasts toasts={toasts} onDismiss={dismiss} />
       <NewFeatureModal />
       <QuickCapture />
+      <OtherProjectItemDialog />
       <AppTutorial />
     </main>
   );
