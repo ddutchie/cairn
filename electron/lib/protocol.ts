@@ -117,6 +117,7 @@ export function registerAssetProtocol(): void {
 /**
  * Recursively search for a file by name within a directory.
  * Skips dot-prefixed directories and common non-content dirs.
+ * Ignores case: the browser lowercases the name in `asset://Photo.png`.
  */
 function findFileRecursive(dir: string, filename: string, depth = 0): string | null {
   if (depth > 5) return null; // prevent deep recursion
@@ -125,7 +126,7 @@ function findFileRecursive(dir: string, filename: string, depth = 0): string | n
       if (entry.startsWith(".")) continue;
       const fp = path.join(dir, entry);
       const stat = fs.lstatSync(fp);
-      if (stat.isFile() && entry === filename) return fp;
+      if (stat.isFile() && entry.toLowerCase() === filename.toLowerCase()) return fp;
       if (stat.isDirectory() && entry !== "node_modules") {
         const found = findFileRecursive(fp, filename, depth + 1);
         if (found) return found;

@@ -1,0 +1,42 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import fs from "fs";
+import os from "os";
+import path from "path";
+
+const handlers = vi.hoisted(() => new Map<string, (request: Request) => Response>());
+vi.mock("electron", () => ({
+  app: { isPackaged: false },
+  net: {},
+  session: {
+    defaultSession: {
+      protocol: { handle: (scheme: string, fn: (request: Request) => Response) => handlers.set(scheme, fn) },
+    },
+  },
+}));
+
+import { registerAssetProtocol, setAssetWorkspacePath } from "./protocol";
+
+describe("asset:// protocol", () => {
+  let workspace: string;
+
+  beforeEach(() => {
+    workspace = fs.mkdtempSync(path.join(os.tmpdir(), "cairn-asset-"));
+    fs.mkdirSync(path.join(workspace, "attachments"));
+    setAssetWorkspacePath(workspace);
+    registerAssetProtocol();
+  });
+  afterEach(() => fs.rmSync(workspace, { recursive: true, force: true }));
+
+  const get = (url: string) => handlers.get("asset")!({ url } as Request);
+
+  it("serves a file whose name has capitals, although the URL arrives in lowercase", async () => {
+    fs.writeFileSync(path.join(workspace, "attachments", "Screenshot_Board.png"), "pixels");
+    const response = get("asset://screenshot_board.png/");
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("pixels");
+  });
+
+  it("answers 404 for a file that is not in the workspace", () => {
+    expect(get("asset://missing.png/").status).toBe(404);
+  });
+});

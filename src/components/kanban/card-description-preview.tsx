@@ -1,9 +1,11 @@
 "use client";
 
 import React, { useMemo } from "react";
+import { Image as ImageIcon } from "lucide-react";
 import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
-import { parseWikilinks, resolveWikilinkRef } from "@/lib/wikilink-parser";
+import { parseWikilinks, resolveWikilinkRef, splitWikilink } from "@/lib/wikilink-parser";
+import { isSyncableAttachmentName } from "../../../shared/sync/attachments";
 import { revealNote, revealCard } from "@/lib/events";
 import { Tooltip } from "@/components/ui/tooltip";
 
@@ -14,7 +16,8 @@ import { Tooltip } from "@/components/ui/tooltip";
  * react-markdown + remark/rehype + KaTeX). That stack costs milliseconds per
  * card and blocked the Board mount (~350ms INP) when run for every card. This
  * component is a single `[[wikilink]]` regex scan (microseconds) plus plain
- * text — wikilinks render as clickable pills, everything else stays raw.
+ * text — wikilinks render as clickable pills, image embeds as their file name,
+ * everything else stays raw.
  *
  * Full markdown is still used for the expanded card (`card.tsx`) and the
  * card-detail modal (`card-detail-body.tsx`), where only one instance renders.
@@ -31,6 +34,7 @@ function CardDescriptionPreviewImpl({ content, projectId, workspaceId }: { conte
 
     type Seg =
       | { kind: "text"; text: string; key: string }
+      | { kind: "file"; name: string; key: string }
       | { kind: "link"; heading?: string; title: string; noteId: string | null; cardId: string | null; key: string };
 
     const findNote = (title: string) => {
@@ -58,6 +62,15 @@ function CardDescriptionPreviewImpl({ content, projectId, workspaceId }: { conte
     const out: Seg[] = [];
     let cursor = 0;
     matches.forEach((m, i) => {
+      const file = splitWikilink(m.title).target;
+      if (content[m.index - 1] === "!" && isSyncableAttachmentName(file)) {
+        if (m.index - 1 > cursor) {
+          out.push({ kind: "text", text: content.slice(cursor, m.index - 1), key: `t${i}` });
+        }
+        out.push({ kind: "file", name: file, key: `f${i}` });
+        cursor = m.end;
+        return;
+      }
       if (m.index > cursor) {
         out.push({ kind: "text", text: content.slice(cursor, m.index), key: `t${i}` });
       }
@@ -95,6 +108,13 @@ function CardDescriptionPreviewImpl({ content, projectId, workspaceId }: { conte
     <p className="whitespace-pre-wrap break-words line-clamp-2 focus-within:line-clamp-none m-0">
       {segments.map((seg) => {
         if (seg.kind === "text") return <React.Fragment key={seg.key}>{seg.text}</React.Fragment>;
+        if (seg.kind === "file") {
+          return (
+            <span key={seg.key}>
+              <ImageIcon size={10} aria-hidden className="inline mr-1" />{seg.name}
+            </span>
+          );
+        }
         const targetId = seg.noteId ?? seg.cardId;
         if (!targetId) {
           return (

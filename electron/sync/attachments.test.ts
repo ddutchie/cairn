@@ -76,6 +76,17 @@ describe("attachment sync", () => {
     expect(fs.readFileSync(path.join(b.ws, "attachments", "pic.png"))).toEqual(PNG_A);
   });
 
+  it("syncs an image embedded in a task description", async () => {
+    await tick(a);
+    q.createColumn(a.db, { id: "c1", projectId: "p1", workspaceId: "ws1", name: "Todo", type: "todo", order: 0 });
+    q.createCard(a.db, { id: "t1", columnId: "c1", projectId: "p1", workspaceId: "ws1", title: "T", description: "see ![[task.png]]" });
+    fs.writeFileSync(path.join(a.ws, "attachments", "task.png"), PNG_B);
+    expect((await tick(a)).attachments).toMatchObject({ registered: 1, published: 1 });
+
+    await tick(b);
+    expect(fs.readFileSync(path.join(b.ws, "attachments", "task.png"))).toEqual(PNG_B);
+  });
+
   it("is idempotent — a second tick moves nothing", async () => {
     await tick(a);
     await tick(b);

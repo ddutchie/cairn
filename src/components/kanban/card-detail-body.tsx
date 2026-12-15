@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useRef } from "react";
 import { Tag as TagIcon, FileText, Link, ExternalLink, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { useCairnStore } from "@/store";
@@ -9,6 +9,8 @@ import { cn } from "@/lib/utils";
 import { sortTagsByUsage } from "@/lib/tag-utils";
 import { parseWikilinks, resolveWikilinkRef } from "@/lib/wikilink-parser";
 import { revealNote } from "@/lib/events";
+import { noteFilesClient } from "@/lib/ipc/notes";
+import { errorMessage } from "@/lib/ipc/client";
 import { SpawnAgentModal } from "@/components/agent/SpawnAgentModal";
 import { NoteMarkdownPreview } from "@/components/notes/NoteMarkdownPreview";
 import { CardDetailSidebar } from "./card-detail-sidebar";
@@ -61,6 +63,8 @@ export function CardDetailBody({
 
   const [spawnAgentOpen, setSpawnAgentOpen] = useState(false);
   const [isEditingDesc, setIsEditingDesc] = useState(false);
+  const [imageError, setImageError] = useState<string | null>(null);
+  const descRef = useRef<HTMLTextAreaElement>(null);
 
   const card = useMemo(() => cards.find((c) => c.id === cardId), [cards, cardId]);
   const column         = useMemo(() => card ? columns.find((c) => c.id === card.columnId) : undefined, [card, columns]);
@@ -104,6 +108,33 @@ export function CardDetailBody({
 
   if (!card) return null;
 
+  /** Save pasted or dropped images as workspace attachments and embed them in the description. */
+  async function addImages(files: File[]) {
+    const textarea = descRef.current;
+    setImageError(null);
+    for (const file of files) {
+      try {
+        const { assetUrl: embed } = await noteFilesClient.uploadAsset(file.name, await file.arrayBuffer());
+        if (textarea?.isConnected) {
+          textarea.setRangeText(embed, textarea.selectionStart, textarea.selectionEnd, "end");
+        } else {
+          // Not editing, or the editor closed (and saved) during the upload.
+          const saved = useCairnStore.getState().cards.find((c) => c.id === cardId)?.description?.trimEnd();
+          updateCard(cardId, { description: saved ? `${saved}\n\n${embed}` : embed });
+        }
+      } catch (err) {
+        setImageError(`Couldn't add ${file.name}: ${errorMessage(err)}`);
+      }
+    }
+  }
+
+  function handleImageTransfer(e: React.SyntheticEvent, data: DataTransfer) {
+    const images = Array.from(data.files).filter((f) => f.type.startsWith("image/"));
+    if (images.length === 0) return;
+    e.preventDefault();
+    void addImages(images);
+  }
+
   const doneColumnIds = computeDoneColumnIds(columns, card.projectId);
   const blockerCards = (card.blockedByIds ?? []).map((id) => cards.find((c) => c.id === id)).filter(Boolean) as typeof cards;
   const candidateBlockers = computeCandidateBlockers(cards, card, doneColumnIds);
@@ -131,10 +162,18 @@ export function CardDetailBody({
         </div>
 
         {/* Description */}
-        <div>
+        <div
+          onPaste={(e) => {
+            // Office apps put a picture of the copied text next to the text: keep the text.
+            if (!e.clipboardData.types.includes("text/plain")) handleImageTransfer(e, e.clipboardData);
+          }}
+          onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
+          onDrop={(e) => handleImageTransfer(e, e.dataTransfer)}
+        >
           <label className="block text-xs font-medium text-[var(--text-tertiary)] mb-2">Description</label>
           {isEditingDesc ? (
             <textarea
+              ref={descRef}
               autoFocus
               defaultValue={card.description ?? ""}
               onBlur={(e) => {
@@ -147,7 +186,7 @@ export function CardDetailBody({
                   e.currentTarget.blur();
                 }
               }}
-              placeholder="Add a description…"
+              placeholder="Add a description… Paste or drop images here."
               rows={descRows}
               className={cn("w-full bg-[var(--surface-2)] border border-[var(--border)] rounded-lg px-3 py-2.5 text-sm text-[var(--text-secondary)] placeholder:text-[var(--text-tertiary)] focus:outline-none focus:border-[var(--accent)] resize-none leading-relaxed", descMinHeight)}
             />
@@ -175,6 +214,7 @@ export function CardDetailBody({
               )}
             </div>
           )}
+          {imageError && <p role="alert" className="mt-1.5 text-xs text-[var(--danger)]">{imageError}</p>}
         </div>
 
         {/* Tags */}
