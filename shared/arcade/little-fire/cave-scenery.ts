@@ -35,13 +35,18 @@ export function nearbyCaveScenery<T extends Point>(buckets: ReadonlyMap<number, 
   return scanBuckets(buckets, minBx, maxBx, minBy, maxBy);
 }
 
-function* scanBuckets<T>(buckets: ReadonlyMap<number, T[]>, minBx: number, maxBx: number, minBy: number, maxBy: number) {
+function scanBuckets<T>(buckets: ReadonlyMap<number, T[]>, minBx: number, maxBx: number, minBy: number, maxBy: number): T[] {
+  const out: T[] = [];
   for (let by = minBy; by <= maxBy; by++) {
+    const row = (by + BUCKET_BIAS) * BUCKET_SPAN + BUCKET_BIAS;
     for (let bx = minBx; bx <= maxBx; bx++) {
-      const bucket = buckets.get(bucketKey(bx, by));
-      if (bucket) yield* bucket;
+      const bucket = buckets.get(row + bx);
+      if (bucket) {
+        for (let i = 0; i < bucket.length; i++) out.push(bucket[i]);
+      }
     }
   }
+  return out;
 }
 
 export const CAVE_DRIP_LAND_TICK = 30;
