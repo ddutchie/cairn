@@ -13,10 +13,15 @@
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import { execFileSync } from "child_process";
 import { monitorEventLoopDelay, performance } from "perf_hooks";
 import { isMainThread, parentPort, Worker, workerData } from "worker_threads";
 import type * as Ort from "onnxruntime-node";
-import { EnglishG2P, mergeLexicons, type Lexicon } from "../../shared/voice/g2p-en";
+import {
+  EnglishG2P,
+  mergeLexicons,
+  type Lexicon,
+} from "../../shared/voice/g2p-en";
 import {
   chunkPhonemes,
   DEFAULT_KOKORO_VOICE,
@@ -68,6 +73,7 @@ interface Options {
   download: boolean;
   stt: boolean;
   worker: boolean;
+  phonon: boolean;
 }
 
 function defaultVoiceDir(): string {
@@ -76,15 +82,21 @@ function defaultVoiceDir(): string {
     process.platform === "darwin"
       ? path.join(home, "Library", "Application Support", "Cairn")
       : process.platform === "win32"
-        ? path.join(process.env.APPDATA ?? path.join(home, "AppData", "Roaming"), "Cairn")
-        : path.join(process.env.XDG_CONFIG_HOME ?? path.join(home, ".config"), "Cairn");
+        ? path.join(
+            process.env.APPDATA ?? path.join(home, "AppData", "Roaming"),
+            "Cairn",
+          )
+        : path.join(
+            process.env.XDG_CONFIG_HOME ?? path.join(home, ".config"),
+            "Cairn",
+          );
   return path.join(userData, "voice");
 }
 
 const HELP = `Usage: npm run bench:voice -- [options]
 
   --voice-dir <dir>   Cairn's voice folder (default: <userData>/voice)
-  --variants <list>   Kokoro exports: q8,fp16,fp32 (default: those on disk)
+  --variants <list>   Kokoro exports: q8,fp16,fp32, or none (default: those on disk)
   --download          Fetch missing Kokoro exports (fp16 ~165 MB, fp32 ~325 MB) into tmp/voice-bench/models
   --threads <list>    intraOpNumThreads: default or numbers (default: default,1,2,4,8,16 up to the core count)
   --spin <list>       Thread spinning: on,off (default: on,off)
@@ -92,6 +104,7 @@ const HELP = `Usage: npm run bench:voice -- [options]
   --repeat <n>        Passes over the sentences per config (default: 2)
   --no-stt            Skip Moonshine
   --no-worker         Skip the worker-thread comparison
+  --no-phonon         Skip Phonon (macOS on Apple Silicon only; --download fetches it, ~110 MB)
   --quick             q8 only, threads default,4, spin on,off, cpu only, 1 pass
 `;
 
@@ -106,22 +119,33 @@ function parseArgs(argv: string[]): Options {
     process.exit(0);
   }
   const root = process.cwd(); // the launcher runs from the repo root
-  const list = (s: string | undefined) => (s ? s.split(",").map((x) => x.trim()).filter(Boolean) : undefined);
+  const list = (s: string | undefined) =>
+    s
+      ? s
+          .split(",")
+          .map((x) => x.trim())
+          .filter(Boolean)
+      : undefined;
   const quick = has("quick");
   const cores = os.availableParallelism();
-  const defaultThreads = ["default", ...[1, 2, 4, 8, 16].filter((n) => n <= cores).map(String)];
+  const defaultThreads = [
+    "default",
+    ...[1, 2, 4, 8, 16].filter((n) => n <= cores).map(String),
+  ];
   return {
     voiceDir: get("voice-dir") ?? defaultVoiceDir(),
     modelsDir: path.join(root, "tmp", "voice-bench", "models"),
     outDir: path.join(root, "tmp", "voice-bench"),
     variants: list(get("variants")) ?? (quick ? ["q8"] : []),
-    threads: list(get("threads")) ?? (quick ? ["default", "4"] : defaultThreads),
+    threads:
+      list(get("threads")) ?? (quick ? ["default", "4"] : defaultThreads),
     spin: list(get("spin")) ?? ["on", "off"],
     eps: list(get("eps")) ?? (quick ? ["cpu"] : []),
     repeat: Number(get("repeat") ?? (quick ? 1 : 2)),
     download: has("download"),
     stt: !has("no-stt"),
     worker: !has("no-worker"),
+    phonon: !has("no-phonon"),
   };
 }
 
@@ -144,15 +168,24 @@ const ms = (n: number) => (Number.isFinite(n) ? `${Math.round(n)}` : "–");
 const x2 = (n: number) => (Number.isFinite(n) ? n.toFixed(2) : "–");
 
 function readLexicon(voiceDir: string, file: string): Lexicon {
-  return JSON.parse(fs.readFileSync(path.join(voiceDir, "dictionary", file), "utf8")) as Lexicon;
+  return JSON.parse(
+    fs.readFileSync(path.join(voiceDir, "dictionary", file), "utf8"),
+  ) as Lexicon;
 }
 
 function readVoice(voiceDir: string): Float32Array {
-  const buf = fs.readFileSync(path.join(voiceDir, "kokoro", kokoroVoiceFile(DEFAULT_KOKORO_VOICE)));
-  return new Float32Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+  const buf = fs.readFileSync(
+    path.join(voiceDir, "kokoro", kokoroVoiceFile(DEFAULT_KOKORO_VOICE)),
+  );
+  return new Float32Array(
+    buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+  );
 }
 
-function kokoroPath(opts: Pick<Options, "voiceDir" | "modelsDir">, variant: string): string | null {
+function kokoroPath(
+  opts: Pick<Options, "voiceDir" | "modelsDir">,
+  variant: string,
+): string | null {
   const file = KOKORO_VARIANTS[variant];
   if (!file) return null;
   for (const dir of [path.join(opts.voiceDir, "kokoro"), opts.modelsDir]) {
@@ -179,7 +212,9 @@ async function download(url: string, dest: string): Promise<void> {
       process.stdout.write(`  ${Math.round((got / total) * 100)}%\r`);
     }
   }
-  await new Promise<void>((resolve, reject) => out.end((e?: Error | null) => (e ? reject(e) : resolve())));
+  await new Promise<void>((resolve, reject) =>
+    out.end((e?: Error | null) => (e ? reject(e) : resolve())),
+  );
   fs.renameSync(tmp, dest);
 }
 
@@ -191,19 +226,28 @@ interface OrtConfig {
 
 function sessionOptions(c: OrtConfig): Ort.InferenceSession.SessionOptions {
   const o: Ort.InferenceSession.SessionOptions = {
-    executionProviders: [c.ep === "cpu" ? "cpu" : (c.ep as "cpu"), ...(c.ep === "cpu" ? [] : ["cpu" as const])],
+    executionProviders: [
+      c.ep === "cpu" ? "cpu" : (c.ep as "cpu"),
+      ...(c.ep === "cpu" ? [] : ["cpu" as const]),
+    ],
     graphOptimizationLevel: "all",
   };
   if (c.threads !== "default") {
     o.intraOpNumThreads = Number(c.threads);
     o.interOpNumThreads = 1;
   }
-  if (c.spin === "off") o.extra = { "session.intra_op.allow_spinning": "0", "session.inter_op.allow_spinning": "0" };
+  if (c.spin === "off")
+    o.extra = {
+      "session.intra_op.allow_spinning": "0",
+      "session.inter_op.allow_spinning": "0",
+    };
   return o;
 }
 
 /** Records how long the event loop is held up while `fn` runs. */
-async function withLoopLag<T>(fn: () => Promise<T>): Promise<{ value: T; maxLagMs: number; p99LagMs: number }> {
+async function withLoopLag<T>(
+  fn: () => Promise<T>,
+): Promise<{ value: T; maxLagMs: number; p99LagMs: number }> {
   const h = monitorEventLoopDelay({ resolution: 5 });
   h.enable();
   try {
@@ -234,13 +278,24 @@ interface KokoroResult {
   audio?: Float32Array[];
 }
 
-async function runKokoro(job: KokoroJob, keepAudio = false): Promise<KokoroResult> {
+async function runKokoro(
+  job: KokoroJob,
+  keepAudio = false,
+): Promise<KokoroResult> {
   const ort = await import("onnxruntime-node");
-  const g2p = new EnglishG2P(mergeLexicons(readLexicon(job.voiceDir, "us_gold.json"), readLexicon(job.voiceDir, "us_silver.json")));
+  const g2p = new EnglishG2P(
+    mergeLexicons(
+      readLexicon(job.voiceDir, "us_gold.json"),
+      readLexicon(job.voiceDir, "us_silver.json"),
+    ),
+  );
   const voice = readVoice(job.voiceDir);
 
   const t0 = performance.now();
-  const session = await ort.InferenceSession.create(job.modelPath, sessionOptions(job.config));
+  const session = await ort.InferenceSession.create(
+    job.modelPath,
+    sessionOptions(job.config),
+  );
   const loadMs = performance.now() - t0;
 
   const runMs: number[] = [];
@@ -254,8 +309,15 @@ async function runKokoro(job: KokoroJob, keepAudio = false): Promise<KokoroResul
       const ids = kokoroTokenIds(chunk);
       if (ids.length <= 2) continue;
       const feeds = {
-        input_ids: new ort.Tensor("int64", BigInt64Array.from(ids.map((n) => BigInt(n))), [1, ids.length]),
-        style: new ort.Tensor("float32", styleVector(voice, ids.length), [1, KOKORO_STYLE_DIM]),
+        input_ids: new ort.Tensor(
+          "int64",
+          BigInt64Array.from(ids.map((n) => BigInt(n))),
+          [1, ids.length],
+        ),
+        style: new ort.Tensor("float32", styleVector(voice, ids.length), [
+          1,
+          KOKORO_STYLE_DIM,
+        ]),
         speed: new ort.Tensor("float32", Float32Array.of(1), [1]),
       };
       const r0 = performance.now();
@@ -286,17 +348,30 @@ async function runKokoro(job: KokoroJob, keepAudio = false): Promise<KokoroResul
     }
   }
   await session.release();
-  return { loadMs, warmMs, synthMs, audioMs, runMs, g2pMs, audio: keepAudio ? audio : undefined };
+  return {
+    loadMs,
+    warmMs,
+    synthMs,
+    audioMs,
+    runMs,
+    g2pMs,
+    audio: keepAudio ? audio : undefined,
+  };
 }
 
 function runKokoroInWorker(job: KokoroJob): Promise<KokoroResult> {
   return new Promise((resolve, reject) => {
     const w = new Worker(__filename, { workerData: job });
-    w.once("message", (m: { ok: true; result: KokoroResult } | { ok: false; error: string }) => {
-      void w.terminate();
-      if (m.ok) resolve(m.result);
-      else reject(new Error(m.error));
-    });
+    w.once(
+      "message",
+      (
+        m: { ok: true; result: KokoroResult } | { ok: false; error: string },
+      ) => {
+        void w.terminate();
+        if (m.ok) resolve(m.result);
+        else reject(new Error(m.error));
+      },
+    );
     w.once("error", reject);
   });
 }
@@ -311,7 +386,11 @@ interface SttRow {
   error?: string;
 }
 
-async function runMoonshine(opts: Options, config: OrtConfig, clips: Float32Array[]): Promise<SttRow> {
+async function runMoonshine(
+  opts: Options,
+  config: OrtConfig,
+  clips: Float32Array[],
+): Promise<SttRow> {
   const { pipeline } = await import("@huggingface/transformers");
   const o = sessionOptions(config);
   const t0 = performance.now();
@@ -323,11 +402,15 @@ async function runMoonshine(opts: Options, config: OrtConfig, clips: Float32Arra
     local_files_only: true,
     // Only the thread settings: the binding rejects keys that are present but undefined.
     session_options: Object.fromEntries(
-      Object.entries({ intraOpNumThreads: o.intraOpNumThreads, interOpNumThreads: o.interOpNumThreads, extra: o.extra }).filter(
-        ([, v]) => v !== undefined,
-      ),
+      Object.entries({
+        intraOpNumThreads: o.intraOpNumThreads,
+        interOpNumThreads: o.interOpNumThreads,
+        extra: o.extra,
+      }).filter(([, v]) => v !== undefined),
     ),
-  } as never)) as unknown as ((a: Float32Array) => Promise<{ text: string } | { text: string }[]>) & {
+  } as never)) as unknown as ((
+    a: Float32Array,
+  ) => Promise<{ text: string } | { text: string }[]>) & {
     dispose?: () => Promise<unknown>;
   };
   const loadMs = performance.now() - t0;
@@ -338,12 +421,173 @@ async function runMoonshine(opts: Options, config: OrtConfig, clips: Float32Arra
       const c0 = performance.now();
       const r = await asr(clip);
       const first = Array.isArray(r) ? r[0] : r;
-      out.push({ audioMs: (clip.length / 16_000) * 1000, ms: performance.now() - c0, text: (first?.text ?? "").trim() });
+      out.push({
+        audioMs: (clip.length / 16_000) * 1000,
+        ms: performance.now() - c0,
+        text: (first?.text ?? "").trim(),
+      });
     }
     return out;
   });
   await asr.dispose?.();
   return { config, loadMs, clips: rows, maxLagMs };
+}
+
+// ---------------------------------------------------------------- Phonon (macOS, Apple Silicon)
+
+// The iPhone's natural voice, pinned exactly as mobile/vendor/phonon-tts.podspec and
+// mobile/src/voice/natural-voice.ts pin it.
+const PHONON_TAG = "v0.8.4";
+const PHONON_RELEASE = `https://github.com/gradium-ai/xn-ptts/releases/download/${PHONON_TAG}`;
+const PHONON_CORE = {
+  url: `${PHONON_RELEASE}/PhononCore.xcframework.zip`,
+  sha256: "35967282fa62a821244b09665e09ea2deb9a1994a5cfecd49b7e926c49780dac",
+};
+const PHONON_MODEL = {
+  url: `${PHONON_RELEASE}/phonon-31m-en-coreml.zip`,
+  sha256: "843f9b39bed2068861777b121f12b9a233c2595d0175317ed2f12c55ea78217f",
+};
+const PHONON_SWIFT = `https://raw.githubusercontent.com/gradium-ai/xn-ptts/${PHONON_TAG}/ios/PhononTTS/Sources/PhononTTS/Phonon.swift`;
+const PHONON_VOICE = "Zoey"; // DEFAULT_NATURAL_VOICE in mobile/src/voice/phonon-voices.ts
+
+interface PhononRow {
+  unit: string;
+  compiled: boolean;
+  loadMs: number;
+  voiceMs: number;
+  warmMs: number;
+  sentences: { ms: number; audioMs: number; ttfaMs: number }[];
+  error?: string;
+}
+
+async function fetchChecked(
+  url: string,
+  sha256: string,
+  dest: string,
+): Promise<void> {
+  await download(url, dest);
+  const got = execFileSync("shasum", ["-a", "256", dest], {
+    encoding: "utf8",
+  }).split(" ")[0];
+  if (got !== sha256) {
+    fs.rmSync(dest, { force: true });
+    throw new Error(`${path.basename(url)} didn't match its checksum.`);
+  }
+}
+
+/** Fetch (with --download) and build the Phonon bench tool. Returns its folder, or null to skip. */
+async function preparePhonon(opts: Options): Promise<string | null> {
+  const dir = path.join(opts.outDir, "phonon");
+  const core = path.join(dir, "PhononCore.xcframework", "macos-arm64");
+  const wrapper = path.join(dir, "Phonon.swift");
+  const model = path.join(dir, "model");
+  const have =
+    fs.existsSync(core) &&
+    fs.existsSync(wrapper) &&
+    fs.existsSync(path.join(model, "bundle.json"));
+  if (!have) {
+    if (!opts.download) {
+      console.warn(
+        "Skipping Phonon: not fetched yet (add --download, ~110 MB).",
+      );
+      return null;
+    }
+    fs.mkdirSync(dir, { recursive: true });
+    if (!fs.existsSync(core)) {
+      console.log("Downloading PhononCore…");
+      const zip = path.join(dir, "core.zip");
+      await fetchChecked(PHONON_CORE.url, PHONON_CORE.sha256, zip);
+      execFileSync("unzip", ["-q", "-o", zip, "-d", dir]);
+      fs.rmSync(zip);
+    }
+    if (!fs.existsSync(wrapper)) await download(PHONON_SWIFT, wrapper);
+    if (!fs.existsSync(path.join(model, "bundle.json"))) {
+      console.log("Downloading the Phonon model…");
+      const zip = path.join(dir, "model.zip");
+      const unpacked = path.join(dir, "model-unzip");
+      await fetchChecked(PHONON_MODEL.url, PHONON_MODEL.sha256, zip);
+      fs.rmSync(unpacked, { recursive: true, force: true });
+      execFileSync("unzip", ["-q", "-o", zip, "-d", unpacked]);
+      const [top] = fs.readdirSync(unpacked).filter((n) => !n.startsWith("."));
+      fs.rmSync(model, { recursive: true, force: true });
+      fs.renameSync(path.join(unpacked, top!), model);
+      fs.rmSync(unpacked, { recursive: true, force: true });
+      fs.rmSync(zip);
+    }
+  }
+  const bin = path.join(dir, "phonon-bench");
+  const main = path.join(
+    process.cwd(),
+    "scripts",
+    "bench",
+    "phonon",
+    "main.swift",
+  );
+  if (
+    !fs.existsSync(bin) ||
+    fs.statSync(bin).mtimeMs < fs.statSync(main).mtimeMs
+  ) {
+    console.log("Building the Phonon bench tool…");
+    execFileSync(
+      "swiftc",
+      [
+        "-O",
+        "-o",
+        bin,
+        wrapper,
+        main,
+        "-I",
+        path.join(core, "Headers"),
+        "-L",
+        core,
+        "-lptts_ffi",
+        "-framework",
+        "CoreML",
+        "-framework",
+        "Accelerate",
+        "-framework",
+        "CoreVideo",
+        "-framework",
+        "AVFoundation",
+        "-target",
+        "arm64-apple-macos15",
+      ],
+      { stdio: "inherit" },
+    );
+  }
+  return dir;
+}
+
+function runPhonon(
+  dir: string,
+  unit: "ane" | "cpu",
+  repeat: number,
+): PhononRow {
+  const sentences = path.join(dir, "sentences.json");
+  fs.writeFileSync(sentences, JSON.stringify(SENTENCES));
+  try {
+    const out = execFileSync(
+      path.join(dir, "phonon-bench"),
+      [path.join(dir, "model"), unit, PHONON_VOICE, String(repeat), sentences],
+      {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        maxBuffer: 16 * 2 ** 20,
+      },
+    );
+    return JSON.parse(out.trim().split("\n").pop()!) as PhononRow;
+  } catch (e) {
+    const err = e as { stderr?: string; message: string };
+    return {
+      unit,
+      compiled: false,
+      loadMs: NaN,
+      voiceMs: NaN,
+      warmMs: NaN,
+      sentences: [],
+      error: (err.stderr || err.message).trim(),
+    };
+  }
 }
 
 // ---------------------------------------------------------------- main
@@ -364,7 +608,14 @@ function systemInfo(): string[] {
   let tfVersion = "?";
   try {
     const pkg = (name: string) =>
-      (JSON.parse(fs.readFileSync(path.join(process.cwd(), "node_modules", name, "package.json"), "utf8")) as { version: string }).version;
+      (
+        JSON.parse(
+          fs.readFileSync(
+            path.join(process.cwd(), "node_modules", name, "package.json"),
+            "utf8",
+          ),
+        ) as { version: string }
+      ).version;
     ortVersion = pkg("onnxruntime-node");
     tfVersion = pkg("@huggingface/transformers");
   } catch {
@@ -388,13 +639,27 @@ async function main(): Promise<void> {
   const ort = await import("onnxruntime-node");
 
   if (!fs.existsSync(path.join(opts.voiceDir, "dictionary", "us_gold.json"))) {
-    throw new Error(`No voice pack at ${opts.voiceDir}. Download "Natural voice" in Cairn Settings → Voice, or pass --voice-dir.`);
+    throw new Error(
+      `No voice pack at ${opts.voiceDir}. Download "Natural voice" in Cairn Settings → Voice, or pass --voice-dir.`,
+    );
   }
 
   // Variants: requested, else everything already on disk.
-  let variants = opts.variants.length ? opts.variants : Object.keys(KOKORO_VARIANTS).filter((v) => kokoroPath(opts, v));
+  const unknown = opts.variants.filter(
+    (v) => v !== "none" && !KOKORO_VARIANTS[v],
+  );
+  if (unknown.length)
+    throw new Error(
+      `Unknown Kokoro variant ${unknown.join(", ")}: use q8, fp16, fp32 or none.`,
+    );
+  // "none" skips Kokoro (and Moonshine, which listens to Kokoro's audio).
+  let variants = opts.variants.length
+    ? opts.variants.filter((v) => v !== "none")
+    : Object.keys(KOKORO_VARIANTS).filter((v) => kokoroPath(opts, v));
   if (opts.download) {
-    for (const v of variants.length && opts.variants.length ? variants : Object.keys(KOKORO_VARIANTS)) {
+    for (const v of opts.variants.length
+      ? variants
+      : Object.keys(KOKORO_VARIANTS)) {
       if (kokoroPath(opts, v)) continue;
       const file = KOKORO_VARIANTS[v]!;
       console.log(`Downloading Kokoro ${v} (${file})…`);
@@ -403,15 +668,24 @@ async function main(): Promise<void> {
     if (!opts.variants.length) variants = Object.keys(KOKORO_VARIANTS);
   }
   const missing = variants.filter((v) => !kokoroPath(opts, v));
-  if (missing.length) console.warn(`Skipping Kokoro ${missing.join(", ")}: not on disk (add --download).`);
+  if (missing.length)
+    console.warn(
+      `Skipping Kokoro ${missing.join(", ")}: not on disk (add --download).`,
+    );
   variants = variants.filter((v) => kokoroPath(opts, v));
 
   const supported = ort.listSupportedBackends().map((b) => b.name);
-  const eps = opts.eps.length ? opts.eps : supported.filter((n) => n !== "cpu" ? ["dml", "cuda", "coreml", "webgpu"].includes(n) : true);
+  const eps = opts.eps.length
+    ? opts.eps
+    : supported.filter((n) =>
+        n !== "cpu" ? ["dml", "cuda", "coreml", "webgpu"].includes(n) : true,
+      );
 
   console.log(systemInfo().join("\n"));
   console.log(`- ORT backends: ${supported.join(", ")}`);
-  console.log(`- Variants: ${variants.join(", ")} · EPs: ${eps.join(", ")} · threads: ${opts.threads.join(", ")} · spin: ${opts.spin.join(", ")}\n`);
+  console.log(
+    `- Variants: ${variants.join(", ")} · EPs: ${eps.join(", ")} · threads: ${opts.threads.join(", ")} · spin: ${opts.spin.join(", ")}\n`,
+  );
 
   // Configs: every thread/spin combination on CPU; GPU providers once each with defaults.
   const configs: OrtConfig[] = [];
@@ -432,29 +706,76 @@ async function main(): Promise<void> {
     const modelPath = kokoroPath(opts, variant)!;
     for (const config of configs) {
       process.stdout.write(`Kokoro ${variant} · ${cfgLabel(config)} … `);
-      const job: KokoroJob = { modelPath, voiceDir: opts.voiceDir, config, repeat: opts.repeat };
+      const job: KokoroJob = {
+        modelPath,
+        voiceDir: opts.voiceDir,
+        config,
+        repeat: opts.repeat,
+      };
       try {
-        const keep: boolean = !sttClips && variant === "q8" && config.ep === "cpu";
-        const timed: { value: KokoroResult; maxLagMs: number; p99LagMs: number } = await withLoopLag(() => runKokoro(job, keep));
+        const keep: boolean =
+          !sttClips && variant === "q8" && config.ep === "cpu";
+        const timed: {
+          value: KokoroResult;
+          maxLagMs: number;
+          p99LagMs: number;
+        } = await withLoopLag(() => runKokoro(job, keep));
         const { value, maxLagMs, p99LagMs } = timed;
         if (keep && value.audio) sttClips = value.audio;
-        rows.push({ variant, mode: "main", config, result: value, maxLagMs, p99LagMs });
-        console.log(`median ${ms(median(value.synthMs))} ms/sentence, RTF ${x2(sum(value.synthMs) / sum(value.audioMs))}`);
+        rows.push({
+          variant,
+          mode: "main",
+          config,
+          result: value,
+          maxLagMs,
+          p99LagMs,
+        });
+        console.log(
+          `median ${ms(median(value.synthMs))} ms/sentence, RTF ${x2(sum(value.synthMs) / sum(value.audioMs))}`,
+        );
       } catch (e) {
-        rows.push({ variant, mode: "main", config, maxLagMs: NaN, p99LagMs: NaN, error: (e as Error).message });
+        rows.push({
+          variant,
+          mode: "main",
+          config,
+          maxLagMs: NaN,
+          p99LagMs: NaN,
+          error: (e as Error).message,
+        });
         console.log(`failed: ${(e as Error).message.split("\n")[0]}`);
       }
     }
     if (opts.worker && variant === "q8") {
-      process.stdout.write(`Kokoro ${variant} · ${cfgLabel(appConfig)} · worker thread … `);
+      process.stdout.write(
+        `Kokoro ${variant} · ${cfgLabel(appConfig)} · worker thread … `,
+      );
       try {
         const { value, maxLagMs, p99LagMs } = await withLoopLag(() =>
-          runKokoroInWorker({ modelPath, voiceDir: opts.voiceDir, config: appConfig, repeat: opts.repeat }),
+          runKokoroInWorker({
+            modelPath,
+            voiceDir: opts.voiceDir,
+            config: appConfig,
+            repeat: opts.repeat,
+          }),
         );
-        rows.push({ variant, mode: "worker", config: appConfig, result: value, maxLagMs, p99LagMs });
+        rows.push({
+          variant,
+          mode: "worker",
+          config: appConfig,
+          result: value,
+          maxLagMs,
+          p99LagMs,
+        });
         console.log(`main-thread max lag ${ms(maxLagMs)} ms`);
       } catch (e) {
-        rows.push({ variant, mode: "worker", config: appConfig, maxLagMs: NaN, p99LagMs: NaN, error: (e as Error).message });
+        rows.push({
+          variant,
+          mode: "worker",
+          config: appConfig,
+          maxLagMs: NaN,
+          p99LagMs: NaN,
+          error: (e as Error).message,
+        });
         console.log(`failed: ${(e as Error).message}`);
       }
     }
@@ -463,9 +784,14 @@ async function main(): Promise<void> {
   // Moonshine on Kokoro's own audio, resampled to 16 kHz: a short, a medium and the longest sentence.
   const sttRows: SttRow[] = [];
   const sttDir = path.join(opts.voiceDir, "stt");
-  if (opts.stt && !fs.existsSync(sttDir)) console.warn(`Skipping Moonshine: nothing at ${sttDir} (download "Listening" in Settings → Voice).`);
+  if (opts.stt && !fs.existsSync(sttDir))
+    console.warn(
+      `Skipping Moonshine: nothing at ${sttDir} (download "Listening" in Settings → Voice).`,
+    );
   if (opts.stt && fs.existsSync(sttDir) && sttClips) {
-    const pick = [0, 3, 5].map((i) => resample(sttClips![i]!, KOKORO_SAMPLE_RATE, 16_000));
+    const pick = [0, 3, 5].map((i) =>
+      resample(sttClips![i]!, KOKORO_SAMPLE_RATE, 16_000),
+    );
     const sttConfigs = configs.filter((c) => c.ep === "cpu");
     for (const config of sttConfigs) {
       process.stdout.write(`Moonshine · ${cfgLabel(config)} … `);
@@ -474,21 +800,62 @@ async function main(): Promise<void> {
         sttRows.push(row);
         console.log(`${row.clips.map((c) => ms(c.ms)).join(" / ")} ms`);
       } catch (e) {
-        sttRows.push({ config, loadMs: NaN, clips: [], maxLagMs: NaN, error: (e as Error).message });
+        sttRows.push({
+          config,
+          loadMs: NaN,
+          clips: [],
+          maxLagMs: NaN,
+          error: (e as Error).message,
+        });
         console.log(`failed: ${(e as Error).message.split("\n")[0]}`);
       }
     }
   }
 
-  const report = buildReport(opts, rows, sttRows, supported);
+  const phononRows: PhononRow[] = [];
+  if (
+    opts.phonon &&
+    process.platform === "darwin" &&
+    process.arch === "arm64"
+  ) {
+    try {
+      const dir = await preparePhonon(opts);
+      if (dir) {
+        for (const unit of ["ane", "cpu"] as const) {
+          process.stdout.write(`Phonon · ${unit} … `);
+          const row = runPhonon(dir, unit, opts.repeat);
+          phononRows.push(row);
+          if (row.error) console.log(`failed: ${row.error.split("\n")[0]}`);
+          else
+            console.log(
+              `median ${ms(median(row.sentences.map((x) => x.ms)))} ms/sentence, RTF ${x2(sum(row.sentences.map((x) => x.ms)) / sum(row.sentences.map((x) => x.audioMs)))}`,
+            );
+        }
+      }
+    } catch (e) {
+      console.warn(`Skipping Phonon: ${(e as Error).message}`);
+    }
+  }
+
+  const report = buildReport(opts, rows, sttRows, supported, phononRows);
   fs.mkdirSync(opts.outDir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-  const base = path.join(opts.outDir, `${os.hostname().replace(/[^\w.-]/g, "_")}-${stamp}`);
+  const base = path.join(
+    opts.outDir,
+    `${os.hostname().replace(/[^\w.-]/g, "_")}-${stamp}`,
+  );
   fs.writeFileSync(`${base}.md`, report);
   fs.writeFileSync(
     `${base}.json`,
     JSON.stringify(
-      { system: systemInfo(), rows: rows.map((r) => ({ ...r, result: r.result && { ...r.result, audio: undefined } })), stt: sttRows },
+      {
+        system: systemInfo(),
+        rows: rows.map((r) => ({
+          ...r,
+          result: r.result && { ...r.result, audio: undefined },
+        })),
+        stt: sttRows,
+      },
       null,
       2,
     ),
@@ -500,43 +867,107 @@ function sum(xs: number[]): number {
   return xs.reduce((a, b) => a + b, 0);
 }
 
-function buildReport(opts: Options, rows: KokoroRow[], stt: SttRow[], backends: string[]): string {
-  const out: string[] = ["# Voice benchmark", "", ...systemInfo(), `- ORT backends: ${backends.join(", ")}`, `- Passes: ${opts.repeat} × ${SENTENCES.length} sentences`, ""];
-  out.push("## Kokoro (speech)", "");
-  out.push(
-    "RTF is synthesis time ÷ audio length (below 1 is faster than real time). First sentence is the time to the first sentence of a reply. Max block is the longest single `session.run`, which in the app is how long the window freezes. Loop lag is measured on the thread that started the work.",
+function buildReport(
+  opts: Options,
+  rows: KokoroRow[],
+  stt: SttRow[],
+  backends: string[],
+  phonon: PhononRow[] = [],
+): string {
+  const out: string[] = [
+    "# Voice benchmark",
     "",
-  );
-  out.push("| Model | Mode | Config | Load ms | First sentence ms | Median ms/sentence | p95 ms | RTF | Max block ms | Loop lag max ms |");
-  out.push("|---|---|---|--:|--:|--:|--:|--:|--:|--:|");
-  for (const r of rows) {
-    if (!r.result) {
-      out.push(`| ${r.variant} | ${r.mode} | ${cfgLabel(r.config)} | failed: ${r.error?.split("\n")[0]} | | | | | | |`);
-      continue;
-    }
-    const k = r.result;
+    ...systemInfo(),
+    `- ORT backends: ${backends.join(", ")}`,
+    `- Passes: ${opts.repeat} × ${SENTENCES.length} sentences`,
+    "",
+  ];
+  if (rows.length) {
+    out.push("## Kokoro (speech)", "");
     out.push(
-      `| ${r.variant} | ${r.mode} | ${cfgLabel(r.config)} | ${ms(k.loadMs)} | ${ms(k.synthMs[0]!)} | ${ms(median(k.synthMs))} | ${ms(pct(k.synthMs, 95))} | ${x2(sum(k.synthMs) / sum(k.audioMs))} | ${ms(Math.max(...k.runMs))} | ${ms(r.maxLagMs)} |`,
+      "RTF is synthesis time ÷ audio length (below 1 is faster than real time). First sentence is the time to the first sentence of a reply. Max block is the longest single `session.run`, which in the app is how long the window freezes. Loop lag is measured on the thread that started the work.",
+      "",
     );
-  }
-  const ok = rows.filter((r) => r.result && r.mode === "main");
-  if (ok.length) {
-    const best = ok.reduce((a, b) => (sum(a.result!.synthMs) < sum(b.result!.synthMs) ? a : b));
-    const app = ok.find((r) => r.variant === "q8" && r.config.ep === "cpu" && r.config.threads === "default" && r.config.spin === "on");
-    out.push("", `Fastest: **${best.variant} · ${cfgLabel(best.config)}** (RTF ${x2(sum(best.result!.synthMs) / sum(best.result!.audioMs))}).`);
-    if (app) out.push(`App today (q8 · cpu · default threads · spin on): RTF ${x2(sum(app.result!.synthMs) / sum(app.result!.audioMs))}.`);
+    out.push(
+      "| Model | Mode | Config | Load ms | First sentence ms | Median ms/sentence | p95 ms | RTF | Max block ms | Loop lag max ms |",
+    );
+    out.push("|---|---|---|--:|--:|--:|--:|--:|--:|--:|");
+    for (const r of rows) {
+      if (!r.result) {
+        out.push(
+          `| ${r.variant} | ${r.mode} | ${cfgLabel(r.config)} | failed: ${r.error?.split("\n")[0]} | | | | | | |`,
+        );
+        continue;
+      }
+      const k = r.result;
+      out.push(
+        `| ${r.variant} | ${r.mode} | ${cfgLabel(r.config)} | ${ms(k.loadMs)} | ${ms(k.synthMs[0]!)} | ${ms(median(k.synthMs))} | ${ms(pct(k.synthMs, 95))} | ${x2(sum(k.synthMs) / sum(k.audioMs))} | ${ms(Math.max(...k.runMs))} | ${ms(r.maxLagMs)} |`,
+      );
+    }
+    const ok = rows.filter((r) => r.result && r.mode === "main");
+    if (ok.length) {
+      const best = ok.reduce((a, b) =>
+        sum(a.result!.synthMs) < sum(b.result!.synthMs) ? a : b,
+      );
+      const app = ok.find(
+        (r) =>
+          r.variant === "q8" &&
+          r.config.ep === "cpu" &&
+          r.config.threads === "default" &&
+          r.config.spin === "on",
+      );
+      out.push(
+        "",
+        `Fastest: **${best.variant} · ${cfgLabel(best.config)}** (RTF ${x2(sum(best.result!.synthMs) / sum(best.result!.audioMs))}).`,
+      );
+      if (app)
+        out.push(
+          `App today (q8 · cpu · default threads · spin on): RTF ${x2(sum(app.result!.synthMs) / sum(app.result!.audioMs))}.`,
+        );
+    }
   }
   if (stt.length) {
-    out.push("", "## Moonshine (listening)", "", "Clips are Kokoro audio resampled to 16 kHz: short, medium, long.", "");
-    out.push("| Config | Load ms | Clip ms (audio ms) | Loop lag max ms | Heard |");
+    out.push(
+      "",
+      "## Moonshine (listening)",
+      "",
+      "Clips are Kokoro audio resampled to 16 kHz: short, medium, long.",
+      "",
+    );
+    out.push(
+      "| Config | Load ms | Clip ms (audio ms) | Loop lag max ms | Heard |",
+    );
     out.push("|---|--:|---|--:|---|");
     for (const s of stt) {
       if (s.error) {
-        out.push(`| ${cfgLabel(s.config)} | failed: ${s.error.split("\n")[0]} | | | |`);
+        out.push(
+          `| ${cfgLabel(s.config)} | failed: ${s.error.split("\n")[0]} | | | |`,
+        );
         continue;
       }
       out.push(
         `| ${cfgLabel(s.config)} | ${ms(s.loadMs)} | ${s.clips.map((c) => `${ms(c.ms)} (${ms(c.audioMs)})`).join(", ")} | ${ms(s.maxLagMs)} | ${s.clips[1]?.text.slice(0, 50) ?? ""}… |`,
+      );
+    }
+  }
+  if (phonon.length) {
+    out.push("", "## Phonon (the iPhone's natural voice, on this Mac)", "");
+    out.push(
+      `Phonon ${PHONON_TAG}, voice ${PHONON_VOICE}, the same sentences. It runs in its own process here, so no loop lag is shown; in the app it would too. First audio is when the first 80 ms of sound is ready (Phonon streams).`,
+      "",
+    );
+    out.push(
+      "| Unit | Load ms | First sentence ms | Median ms/sentence | p95 ms | RTF | Median first audio ms |",
+    );
+    out.push("|---|--:|--:|--:|--:|--:|--:|");
+    for (const p of phonon) {
+      if (p.error) {
+        out.push(`| ${p.unit} | failed: ${p.error.split("\n")[0]} | | | | | |`);
+        continue;
+      }
+      const t = p.sentences.map((x) => x.ms);
+      out.push(
+        `| ${p.unit === "ane" ? "Neural Engine" : "CPU"} | ${ms(p.loadMs)}${p.compiled ? " (first load, compiled)" : ""} | ${ms(t[0]!)} | ${ms(median(t))} | ${ms(pct(t, 95))} | ${x2(sum(t) / sum(p.sentences.map((x) => x.audioMs)))} | ${ms(median(p.sentences.map((x) => x.ttfaMs)))} |`,
       );
     }
   }
@@ -551,5 +982,10 @@ if (isMainThread) {
 } else {
   runKokoro(workerData as KokoroJob)
     .then((result) => parentPort!.postMessage({ ok: true, result }))
-    .catch((e: unknown) => parentPort!.postMessage({ ok: false, error: e instanceof Error ? e.message : String(e) }));
+    .catch((e: unknown) =>
+      parentPort!.postMessage({
+        ok: false,
+        error: e instanceof Error ? e.message : String(e),
+      }),
+    );
 }
