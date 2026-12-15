@@ -6,8 +6,9 @@ set -e
 
 VERSION_TYPE=$1
 
-if [ -z "$VERSION_TYPE" ]; then
-    echo "Usage: ./scripts/release.sh [patch|minor|major]"
+if [ "$VERSION_TYPE" != "patch" ] && [ "$VERSION_TYPE" != "minor" ] && [ "$VERSION_TYPE" != "major" ]; then
+    echo "Error: Invalid version type '${VERSION_TYPE}'."
+    echo "Usage: ./scripts/release.sh [patch|minor|major]   (no dashes, e.g. 'patch' not '-patch')"
     exit 1
 fi
 
@@ -55,6 +56,14 @@ echo "Running pre-release checks..."
 # 6. Bump version (this updates package.json and creates a git tag)
 echo "Bumping version ($VERSION_TYPE)..."
 NEW_VERSION=$(npm version $VERSION_TYPE -m "Release v%s")
+
+# Guard against npm printing something unexpected (e.g. the versions object
+# when the bump argument is swallowed by a CLI flag). Never push a bad tag.
+if ! echo "$NEW_VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+    echo "Error: 'npm version' did not produce a valid version (got: $NEW_VERSION)."
+    echo "       package.json and tags were not touched — fix the bump and retry."
+    exit 1
+fi
 
 # 7. Push changes and tags
 echo "Pushing $NEW_VERSION to GitHub..."
