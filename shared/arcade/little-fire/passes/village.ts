@@ -8,11 +8,11 @@ import { CLEARING_R, roofRise, chimneyOf, cottageSize, doorOf, ruinSign, type Co
 import type { Mesh3D, Tri3D } from "../../pixel/raster3d";
 import type { CampFrame } from "./camp";
 
-/** Cottage colours by variant: plaster, timber, roof. Sizes live with the village (`COTTAGE_SIZES`). */
+/** Cottage colours by variant: boards and structural timber. Sizes live with the village (`COTTAGE_SIZES`). */
 const COTTAGE_PAINT = [
-  { wall: [164, 112, 70], timber: [96, 66, 42], roof: [150, 74, 52] },
-  { wall: [145, 101, 67], timber: [84, 62, 46], roof: [104, 88, 76] },
-  { wall: [180, 134, 83], timber: [110, 76, 46], roof: [132, 96, 58] },
+  { wall: [164, 112, 70], timber: [96, 66, 42] },
+  { wall: [145, 101, 67], timber: [84, 62, 46] },
+  { wall: [180, 134, 83], timber: [110, 76, 46] },
 ] as const;
 
 /**
@@ -362,21 +362,62 @@ function buildVillageBake(f: CampFrame, v: Village, stage: VillageStage, cutKind
     const x0 = c.x - sz.hx, x1 = c.x + sz.hx, y0 = c.y - sz.hy, y1 = c.y + sz.hy;
     /** A box set into the wall with outward normal (nx, ny), `along` from its middle. */
     const onWall = (nx: number, ny: number, along: number, w: number, za: number, zb: number, rgb: readonly number[],
-      ek: 0 | 1 | 2 = 0, e0 = 0, e1 = 0, e2 = 0, e3 = 0) => {
+      depth = .7, ek: 0 | 1 | 2 = 0, e0 = 0, e1 = 0, e2 = 0, e3 = 0) => {
       const wx = nx ? c.x + nx * sz.hx : c.x + along, wy = ny ? c.y + ny * sz.hy : c.y + along;
-      const hx = nx ? 0.7 : w / 2, hy = ny ? 0.7 : w / 2;
+      const hx = nx ? depth : w / 2, hy = ny ? depth : w / 2;
       put(wx - hx, wy - hy, za, wx + hx, wy + hy, zb, rgb[0], rgb[1], rgb[2], false, ek, e0, e1, e2, e3);
     };
     cottageYard(f, c, v, stage, put);
-    // The stone footing outlasts everything.
-    const stoneShade = stage === "standing" ? 128 : stage === "burning" ? 70 : 112;
-    put(x0 - 1, y0 - 1, z - 1, x1 + 1, y1 + 1, z + 2, stoneShade, stoneShade - 6, stoneShade - 14);
-    if (stage === "standing") {
-      const [wr, wg, wb] = paint.wall, [tr, tg, tb] = paint.timber;
-      put(x0, y0, z + 2, x1, y1, z + sz.h, wr, wg, wb);
+    // Reuse the same joints after the raid. Only the upper course breaks away.
+    const standing = stage === "standing";
+    const stoneShade = standing ? 122 : stage === "burning" ? 69 : 110;
+    const courses = standing ? (c.variant === 4 ? 3 : 2) : 1;
+    const sill = z - 1 + courses * 2.7;
+    put(x0, y0, z - 1, x1, y1, standing ? z + sz.h : z + 2,
+      standing ? 83 : stoneShade - 24, standing ? 50 : stoneShade - 26, standing ? 33 : stoneShade - 29);
+    for (const [nx, ny] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const span = nx ? sz.hy : sz.hx;
+      const entrance = nx === door.nx && ny === door.ny;
+      const opening = c.variant === 3 ? 7 : 4.5;
+      // Divide each course into full stones and staggered half stones at the ends.
+      const block = (span + 1) * 2 / Math.round((span + 1) / 4);
+      for (let row = 0; row < courses; row++) {
+        const lo = z - 1 + row * 2.7;
+        const edge = span + (nx ? 1 : 0);
+        for (let i = 0; ; i++) {
+          const start = -edge + (i - (row % 2) * .5) * block;
+          if (start >= edge) break;
+          let left = Math.max(-edge, start), right = Math.min(edge, start + block);
+          if (entrance && row > 0) {
+            if (left < -opening) right = Math.min(right, -opening);
+            else left = Math.max(left, opening);
+          }
+          if (right - left < .6) continue;
+          const tone = stoneShade + ((i * 17 + row * 11 + c.variant * 7) % 31) - 15;
+          onWall(nx, ny, (left + right) / 2, right - left - .25, lo, lo + 2.5,
+            [tone - 8, tone, tone + 6], 1 + (tone % 3) * .14);
+        }
+      }
+      if (!standing) continue;
+      const [r, g, b] = paint.wall;
+      const count = Math.round(span / 2.1), width = span * 2 / count;
+      for (let i = 0; i < count; i++) {
+        const along = (i + .5) * width - span;
+        const shade = ((i * 13 + c.variant * 7) % 27) - 13;
+        onWall(nx, ny, along, width - .22, sill, z + sz.h - 1, [r + shade, g + shade, b + shade], .35);
+      }
+      for (const side of [-1, 1]) {
+        const gap = entrance ? opening : 0;
+        onWall(nx, ny, side * (span + gap) / 2, span - gap, sill - .3, sill + 1.25, paint.timber);
+        if (!entrance) onWall(nx, ny, side * span * .53, 1.6, sill, z + sz.h, paint.timber, .9);
+      }
+    }
+    if (standing) {
+      const [tr, tg, tb] = paint.timber;
       // Timber frame: corner posts and a beam under the eaves.
       for (const [px, py] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]] as const) {
-        put(px - 1, py - 1, z + 2, px + 1, py + 1, z + sz.h, tr, tg, tb);
+        put(px - 1.25, py - 1.25, sill, px + 1.25, py + 1.25, z + sz.h, tr, tg, tb);
+        put(px - 1.5, py - 1.5, sill + 1, px + 1.5, py + 1.5, sill + 2.4, 72, 70, 71);
       }
       put(x0 - 0.4, y0 - 0.4, z + sz.h - 1.6, x1 + 0.4, y1 + 0.4, z + sz.h, tr, tg, tb);
       for (const side of [-1, 1]) {
@@ -408,9 +449,17 @@ function buildVillageBake(f: CampFrame, v: Village, stage: VillageStage, cutKind
       // The door faces the square, with a warm window either side; more windows round the sides.
       onWall(door.nx, door.ny, 0, c.variant === 3 ? 13 : 9, z + 2, z + 19, [84, 56, 36]);
       const doorSpan = door.nx ? sz.hy : sz.hx;
-      for (const side of [-1, 1]) onWall(door.nx, door.ny, side * doorSpan * 0.55, 5, z + 9, z + 15, [255, 206, 120], 1, 0.75, 0.1, 0.05, c.id);
-      onWall(-door.nx, -door.ny, 0, 5, z + 9, z + 15, [255, 206, 120], 1, 0.75, 0.1, 0.05, c.id);
-      onWall(door.ny, door.nx, 0, 5, z + 9, z + 15, [255, 196, 110], 1, 0.75, 0.1, 0.05, c.id);
+      const windowAt = (nx: number, ny: number, along: number) => {
+        onWall(nx, ny, along, 5, z + 9, z + 15, [255, 206, 120], .7, 1, .75, .1, .05, c.id);
+        const x = nx ? c.x + nx * (sz.hx + .85) : c.x + along;
+        const y = ny ? c.y + ny * (sz.hy + .85) : c.y + along;
+        const dx = nx ? .6 : 3.3, dy = ny ? .6 : 3.3;
+        for (const h of [8.4, 14.8]) put(x - dx, y - dy, z + h, x + dx, y + dy, z + h + 1, tr, tg, tb);
+        put(x - .42, y - .42, z + 9, x + .42, y + .42, z + 15, tr, tg, tb);
+      };
+      for (const side of [-1, 1]) windowAt(door.nx, door.ny, side * doorSpan * .55);
+      windowAt(-door.nx, -door.ny, 0);
+      for (const side of [-1, 1]) windowAt(side * door.ny, side * door.nx, 0);
       // A lantern on a post beside the door, lit from dusk.
       {
         const span = door.nx ? sz.hy : sz.hx, out = (door.nx ? sz.hx : sz.hy) + 4, side = (c.id & 1) ? 1 : -1;

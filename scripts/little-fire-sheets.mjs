@@ -18,7 +18,9 @@ const lighting = village || heroSheets || hud || campaign || selection.includes(
 const root = fileURLToPath(new URL("../shared/arcade/", import.meta.url));
 const bundle = buildSync({
   stdin: { resolveDir: root, contents: `
-    ${lighting ? `
+    ${lighting || selection.includes("--buildings") ? `
+      export { drawVillage } from "./little-fire/passes/village";
+      export { doorOf } from "./little-fire/systems/village";
       export { IDLE_TICKS, SCENE_TICKS } from "./little-fire/attract";
       export { LittleFireRenderer } from "./little-fire/render";
       export { LittleFireSim } from "./little-fire/sim";
@@ -405,6 +407,34 @@ if (lighting) {
     }
     writeSheet("lighting", width * columns, height * rows, pixels);
   }
+  process.exit(0);
+}
+
+if (selection.includes("--buildings")) {
+  mkdirSync(directory, { recursive: true });
+  const sim = new game.LittleFireSim({ width: 288, height: 162, standalone: true });
+  sim.standaloneSeed = 1;
+  sim.startGame("melee");
+  const rows = ["standing", "burning", "remnants"].map(stage => ({
+    kind: stage,
+    draw(fb, c) {
+      const { x, y, z } = c;
+      const { nx, ny } = game.doorOf(c, sim.village);
+      const d = c.variant === 3 ? 116 : 86;
+      const center = z + (stage === "standing" ? d * .23 : 4);
+      const cam = game.makeCam3D(
+        { x: x + d * (nx - .64 * ny), y: y + d * (ny + .64 * nx), z: center + d * .4 },
+        { x, y, z: center }, 240, 210, 40, .5);
+      // Keep the square and its pyre outside the isolated building view.
+      const village = { ...sim.village, x: x + nx * 150, y: y + ny * 150,
+        bearing: Math.atan2(-ny, -nx), cottages: [c], stall: null };
+      game.drawVillage({ cam, fb, cx: x, cy: y, cz: z, propR2: 42 ** 2,
+        heightAt: () => z, foregroundFade: () => "show",
+        sim: { village, villageStage: stage, t: 500, daylight: 1, snowCover: 0 } });
+    },
+  }));
+  sheet("buildings", ["HALL", "SMITHY", "TIMBER YARD", "COTTAGE"].map((title, i) =>
+    [title, sim.village.cottages[i]]), true, rows);
   process.exit(0);
 }
 
