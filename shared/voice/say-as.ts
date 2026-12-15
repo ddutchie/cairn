@@ -39,15 +39,17 @@ export function sayAsReplacer(people: readonly SayAsPerson[]): (text: string) =>
     const nameWords = name.split(" ");
     const sayWords = sayAs.split(/\s+/);
     if (nameWords.length < 2 || nameWords.length !== sayWords.length) continue;
+    // Every spelling counts towards a clash, also one that keeps the word as written.
     nameWords.forEach((w, i) => {
       const say = spoken(sayWords[i]!);
-      if (say === w.toLowerCase()) return;
       const seen = words.get(w);
       words.set(w, seen === undefined || seen === say ? say : null);
     });
   }
   const swaps = new Map(full);
-  for (const [w, say] of words) if (say !== null && !swaps.has(w)) swaps.set(w, say);
+  for (const [w, say] of words) {
+    if (say !== null && say !== w.toLowerCase() && !swaps.has(w)) swaps.set(w, say);
+  }
   if (swaps.size === 0) return (text) => text;
   // Longest first, so "Siobhan Kelly" wins over "Siobhan".
   const keys = [...swaps.keys()].sort((a, b) => b.length - a.length);

@@ -32,3 +32,13 @@ describe("sayAsReplacer", () => {
     expect(sayAsReplacer([{ name: "Siobhan" }])(text)).toBe(text);
   });
 });
+
+describe("sayAsReplacer clashes", () => {
+  it("counts a spelling that keeps the name as written", () => {
+    const say = sayAsReplacer([
+      { name: "Andrea Rossi", sayAs: "andrea rossi" },
+      { name: "Andrea Smith", sayAs: "an-dree-a smith" },
+    ]);
+    expect(say("Andrea")).toBe("Andrea");
+  });
+});

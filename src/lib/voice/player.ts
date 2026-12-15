@@ -10,7 +10,7 @@
 import { voiceClient } from "@/lib/ipc/voice";
 import { loudnessAt, pretendLoudness } from "../../../shared/voice/pill";
 import type { VoiceSpeakResult } from "../../../shared/voice/types";
-import { prepareSayNames, sayNames } from "./say-names";
+import { sayNames, sayNamesReady } from "./say-names";
 import type { VoiceSettings } from "./settings";
 
 interface Item {
@@ -36,7 +36,7 @@ export class SentencePlayer {
     /** A sentence has started to be heard. */
     private readonly onSentence?: (text: string) => void,
   ) {
-    prepareSayNames();
+    void sayNamesReady();
   }
 
   get playing(): boolean {
@@ -88,7 +88,11 @@ export class SentencePlayer {
     return this.settings().engine === "natural" && !this.naturalFailed && voiceClient.isAvailable();
   }
 
-  private synth(item: Item): Promise<VoiceSpeakResult | null> {
+  private async synth(item: Item): Promise<VoiceSpeakResult | null> {
+    const gen = this.generation;
+    await sayNamesReady();
+    // Stopped while People loaded: nothing will play this.
+    if (gen !== this.generation) return null;
     const s = this.settings();
     return voiceClient.speak({ text: sayNames(item.text), voice: s.voice, speed: s.speed }).catch((e: unknown) => {
       console.warn("[cairn:voice] natural voice failed, using the system voice", e);
@@ -166,8 +170,9 @@ export class SentencePlayer {
     });
   }
 
-  private speakSystem(text: string, gen: number): Promise<void> {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return Promise.resolve();
+  private async speakSystem(text: string, gen: number): Promise<void> {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    await sayNamesReady();
     return new Promise((resolve) => {
       if (gen !== this.generation) {
         resolve();

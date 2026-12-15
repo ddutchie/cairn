@@ -66,6 +66,11 @@ export function guessWeightsFrom(readEntry: (name: string) => Uint8Array | null)
   return out;
 }
 
+/** Lowercase a to z only, accents dropped rather than the letter ("René" is "rene"), as g2p_en does. */
+function asciiLetters(word: string): string {
+  return word.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z]/g, "");
+}
+
 const sigmoid = (x: number) => 1 / (1 + Math.exp(-x));
 
 /** y = W·x + b for W of shape [rows, cols]. */
@@ -103,7 +108,7 @@ function row(t: Tensor, i: number): Float32Array {
 
 /** ARPAbet phones for a word, as g2p_en predicts them. */
 export function predictPhones(w: GuessWeights, word: string): string[] {
-  const letters = [...word.toLowerCase()].filter((c) => c >= "a" && c <= "z");
+  const letters = [...asciiLetters(word)];
   if (letters.length === 0) return [];
   const ids = [...letters.map((c) => GRAPHEMES.indexOf(c)), GRAPHEMES.indexOf("</s>")];
   let h: Float32Array = new Float32Array(w.enc_w_hh.shape[1]!);
@@ -175,7 +180,7 @@ export function makeGuesser(weights: GuessWeights): (word: string) => string | n
   return (word) => {
     const key = word.toLowerCase();
     if (cache.has(key)) return cache.get(key)!;
-    const letters = key.replace(/[^a-z]/g, "");
+    const letters = asciiLetters(key);
     const guess = letters.length >= 2 ? arpabetToMisaki(predictPhones(weights, letters)) || null : null;
     if (cache.size > 2000) cache.clear();
     cache.set(key, guess);

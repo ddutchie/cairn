@@ -63,6 +63,8 @@ export function voiceDir(): string {
  */
 export function phononHelperPath(): string | null {
   if (process.platform !== "darwin" || process.arch !== "arm64") return null;
+  // The helper is built for macOS 15 and won't start on older releases, which keep Kokoro.
+  if (Number(process.getSystemVersion().split(".")[0]) < 15) return null;
   const file = app.isPackaged
     ? path.join(process.resourcesPath, "app.asar.unpacked", "electron-native", "arm64", "cairn-phonon")
     : path.join(__dirname, "..", "electron-native", "arm64", "cairn-phonon");
@@ -203,9 +205,6 @@ async function installPhonon(report: (p: number) => void, signal?: AbortSignal):
   const dir = phononDir();
   fs.mkdirSync(dir, { recursive: true });
   fs.rmSync(phononMarker(), { force: true });
-  // The helper may have the old model open; let it go before the folder is replaced.
-  const { loadPhonon, stopPhonon } = await import("./phonon");
-  await stopPhonon();
   const zip = path.join(dir, "model.zip");
   const staging = path.join(dir, "model.partial");
   try {
@@ -219,15 +218,21 @@ async function installPhonon(report: (p: number) => void, signal?: AbortSignal):
     // Unpacked beside the destination and renamed, so a half-unpacked model never looks installed.
     fs.rmSync(staging, { recursive: true, force: true });
     extractZip(fs.readFileSync(zip), staging, { stripTopFolder: true });
-    fs.rmSync(phononModelDir(), { recursive: true, force: true });
-    fs.renameSync(staging, phononModelDir());
+    report(90);
+    // Speech is held off from here until the new model is in place and loaded: the helper
+    // lets the old model go first, and nothing can reload it while the folder is swapped.
+    const { unloadTts } = await import("./tts");
+    const { loadPhonon } = await import("./phonon");
+    await unloadTts(async () => {
+      fs.rmSync(phononModelDir(), { recursive: true, force: true });
+      fs.renameSync(staging, phononModelDir());
+      // Compile the Core ML models for this Mac now (a few seconds), not in the first conversation.
+      await loadPhonon();
+    });
   } finally {
     fs.rmSync(zip, { force: true });
     fs.rmSync(staging, { recursive: true, force: true });
   }
-  report(90);
-  // Compile the Core ML models for this Mac now (a few seconds), not in the first conversation.
-  await loadPhonon();
   fs.writeFileSync(phononMarker(), PHONON_MODEL_SHA256);
   // Kokoro from before Phonon came to the Mac is no longer used here.
   fs.rmSync(kokoroDir(), { recursive: true, force: true });

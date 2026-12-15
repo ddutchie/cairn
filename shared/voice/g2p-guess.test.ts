@@ -44,6 +44,7 @@ describe("EnglishG2P with a guesser", () => {
   it("still spells short all-caps words and single letters", () => {
     const g2p = new EnglishG2P(lexicon, () => "wrong");
     expect(g2p.word("ABC")).toBe("ˈA bˈi sˈi");
+    expect(g2p.word("ABC's")).not.toContain("wrong");
     expect(g2p.word("B")).toBe("bˈi");
   });
 

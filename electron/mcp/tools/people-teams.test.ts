@@ -176,6 +176,15 @@ describe("merging people", () => {
     expect(listAttendees(db, m.id).map((a) => a.personId)).toEqual([sam.id]);
     expect(getRelations(db, sam.id).map((r) => [r.role, r.otherId])).toEqual([["reports_to", lee.id]]);
   });
+
+  it("keeps the other record's Say it as only when both have the same name", () => {
+    const a = createPerson(db, { workspaceId: "ws", name: "Siobhan Kelly" });
+    const b = createPerson(db, { workspaceId: "ws", name: "Siobhan Kelly", sayAs: "shi-vawn kelly" });
+    expect(mergePeople(db, a.id, b.id).person.sayAs).toBe("shi-vawn kelly");
+    const c = createPerson(db, { workspaceId: "ws", name: "Siobhan K" });
+    const d = createPerson(db, { workspaceId: "ws", name: "Shiv", sayAs: "shiv" });
+    expect(mergePeople(db, c.id, d.id).person.sayAs).toBeUndefined();
+  });
 });
 
 describe("people tool: teams", () => {

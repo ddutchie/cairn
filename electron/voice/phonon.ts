@@ -20,75 +20,102 @@ interface Pending {
   reject: (e: Error) => void;
 }
 
-let child: ChildProcessWithoutNullStreams | null = null;
-let loaded = false;
+/** One running helper with what belongs to it, so an exiting helper never touches its replacement's requests. */
+interface Helper {
+  proc: ChildProcessWithoutNullStreams;
+  loaded: boolean;
+  pending: Map<number, Pending>;
+  /** Output not yet read as frames, kept as chunks and joined only when a frame is complete. */
+  chunks: Buffer[];
+  size: number;
+  /** Bytes the frame at the head needs, once its header is known. */
+  need: number;
+}
+
+let helper: Helper | null = null;
 let nextId = 1;
-const pending = new Map<number, Pending>();
-let buffered: Buffer = Buffer.alloc(0);
+
+function join(h: Helper): Buffer {
+  if (h.chunks.length !== 1) h.chunks = [Buffer.concat(h.chunks, h.size)];
+  return h.chunks[0]!;
+}
 
 /** Pull every whole frame (UInt32 JSON length, JSON, UInt32 PCM length, PCM) off the stream. */
-function readFrames(): void {
+function readFrames(h: Helper): void {
   for (;;) {
-    if (buffered.length < 4) return;
-    const headerLen = buffered.readUInt32LE(0);
-    if (buffered.length < 8 + headerLen) return;
-    const pcmLen = buffered.readUInt32LE(4 + headerLen);
+    if (h.size < Math.max(8, h.need)) return;
+    let buf = join(h);
+    const headerLen = buf.readUInt32LE(0);
+    if (h.size < 8 + headerLen) {
+      h.need = 8 + headerLen;
+      return;
+    }
+    const pcmLen = buf.readUInt32LE(4 + headerLen);
     const end = 8 + headerLen + pcmLen;
-    if (buffered.length < end) return;
-    const header = JSON.parse(buffered.toString("utf8", 4, 4 + headerLen)) as Header;
+    if (h.size < end) {
+      h.need = end;
+      return;
+    }
+    const header = JSON.parse(buf.toString("utf8", 4, 4 + headerLen)) as Header;
     // Copied out: the samples must start on a 4-byte boundary.
     const pcm = new Float32Array(pcmLen / 4);
-    Buffer.from(pcm.buffer).set(buffered.subarray(8 + headerLen, end));
-    buffered = buffered.subarray(end);
-    const p = pending.get(header.id);
+    Buffer.from(pcm.buffer).set(buf.subarray(8 + headerLen, end));
+    buf = buf.subarray(end);
+    h.chunks = buf.length ? [buf] : [];
+    h.size = buf.length;
+    h.need = 0;
+    const p = h.pending.get(header.id);
     if (!p) continue;
-    pending.delete(header.id);
+    h.pending.delete(header.id);
     if (header.ok) p.resolve({ header, pcm });
     else p.reject(new Error(header.error ?? "The natural voice failed."));
   }
 }
 
-function start(): ChildProcessWithoutNullStreams {
-  if (child) return child;
-  const helper = phononHelperPath();
-  if (!helper) throw new Error("The natural voice helper is missing from this build.");
-  const proc = spawn(helper, [], { stdio: ["pipe", "pipe", "pipe"] });
-  buffered = Buffer.alloc(0);
-  loaded = false;
+function start(): Helper {
+  if (helper) return helper;
+  const path = phononHelperPath();
+  if (!path) throw new Error("The natural voice helper is missing from this build.");
+  const proc = spawn(path, [], { stdio: ["pipe", "pipe", "pipe"] });
+  const h: Helper = { proc, loaded: false, pending: new Map(), chunks: [], size: 0, need: 0 };
   proc.stdout.on("data", (chunk: Buffer) => {
-    buffered = buffered.length ? Buffer.concat([buffered, chunk]) : chunk;
-    readFrames();
+    h.chunks.push(chunk);
+    h.size += chunk.length;
+    readFrames(h);
   });
   proc.stderr.on("data", (chunk: Buffer) => console.warn(`[phonon] ${chunk.toString("utf8").trim()}`));
   const gone = (why: string) => {
-    if (child === proc) {
-      child = null;
-      loaded = false;
-    }
+    if (helper === h) helper = null;
+    h.loaded = false;
     const err = new Error(`The natural voice stopped unexpectedly (${why}). Try again.`);
-    for (const p of pending.values()) p.reject(err);
-    pending.clear();
+    for (const p of h.pending.values()) p.reject(err);
+    h.pending.clear();
   };
   proc.on("exit", (code, signal) => gone(signal ?? `code ${code}`));
   proc.on("error", (e) => gone(e.message));
-  child = proc;
-  return proc;
+  // A helper that closed its input (EPIPE) has failed: its requests can't be answered.
+  proc.stdin.on("error", (e) => {
+    gone(e.message);
+    proc.kill();
+  });
+  helper = h;
+  return h;
 }
 
-function request(body: Record<string, unknown>): Promise<{ header: Header; pcm: Float32Array }> {
-  const proc = start();
+function request(body: Record<string, unknown>, h = start()): Promise<{ header: Header; pcm: Float32Array }> {
   const id = nextId++;
   return new Promise((resolve, reject) => {
-    pending.set(id, { resolve, reject });
-    proc.stdin.write(`${JSON.stringify({ ...body, id })}\n`);
+    h.pending.set(id, { resolve, reject });
+    h.proc.stdin.write(`${JSON.stringify({ ...body, id })}\n`);
   });
 }
 
 /** Load the model (compiling it for this Mac the first time, a few seconds). */
 export async function loadPhonon(): Promise<void> {
-  if (loaded && child) return;
-  await request({ op: "load", dir: phononModelDir() });
-  loaded = true;
+  const h = start();
+  if (h.loaded) return;
+  await request({ op: "load", dir: phononModelDir() }, h);
+  h.loaded = true;
 }
 
 export async function speakPhonon(text: string, voice: string): Promise<VoiceSpeakResult> {
@@ -99,9 +126,8 @@ export async function speakPhonon(text: string, voice: string): Promise<VoiceSpe
 
 /** Stop the helper, freeing the model. Safe when it isn't running. */
 export async function stopPhonon(): Promise<void> {
-  const proc = child;
-  child = null;
-  loaded = false;
+  const proc = helper?.proc;
+  helper = null;
   if (!proc) return;
   await new Promise<void>((resolve) => {
     proc.once("exit", () => resolve());
@@ -116,8 +142,7 @@ export async function stopPhonon(): Promise<void> {
 
 /** Kill the helper at once (app quit). It also exits by itself when Cairn's end of its stdin closes. */
 export function killPhonon(): void {
-  const proc = child;
-  child = null;
-  loaded = false;
+  const proc = helper?.proc;
+  helper = null;
   proc?.kill();
 }
