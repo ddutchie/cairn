@@ -5,6 +5,7 @@
  */
 import { assemblyTicks, drawAssembly, splitMesh } from "../../pixel/assemble";
 import { clamp } from "../../pixel/kinds";
+import type { Mesh3D, Tri3D } from "../../pixel/raster3d";
 import { rgb } from "../../pixel/terrain";
 import { buildTentFrame, HERO_SPECS, TENT_SIZE } from "../models";
 import { WINDBREAK_OFFSET, WINDWARD_X } from "../systems/storm";
@@ -308,6 +309,30 @@ export function drawFirePit(f: CampFrame): void {
  * them, wrapped round the windward side of the fire. It shudders when a gust
  * or a brute hits it, and loses stakes from its ends as it takes damage.
  */
+const WINDBREAK_IDENT = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
+const windbreakBakes = new WeakMap<object, { key: string; mesh: Mesh3D | null }>();
+
+function pushWindbreakBox(
+  out: Tri3D[],
+  x0: number, y0: number, z0: number, x1: number, y1: number, z1: number,
+  r: number, g: number, b: number,
+): void {
+  const fr = Math.round(r * 0.84), fg = Math.round(g * 0.84), fb = Math.round(b * 0.84);
+  const sr = Math.round(r * 0.72), sg = Math.round(g * 0.72), sb = Math.round(b * 0.72);
+  out.push(
+    { ax: x0, ay: y0, az: z1, bx: x1, by: y0, bz: z1, cx: x1, cy: y1, cz: z1, r, g, b },
+    { ax: x0, ay: y0, az: z1, bx: x1, by: y1, bz: z1, cx: x0, cy: y1, cz: z1, r, g, b },
+    { ax: x0, ay: y0, az: z0, bx: x1, by: y0, bz: z0, cx: x1, cy: y0, cz: z1, r: fr, g: fg, b: fb },
+    { ax: x0, ay: y0, az: z0, bx: x1, by: y0, bz: z1, cx: x0, cy: y0, cz: z1, r: fr, g: fg, b: fb },
+    { ax: x1, ay: y1, az: z0, bx: x0, by: y1, bz: z0, cx: x0, cy: y1, cz: z1, r: fr, g: fg, b: fb },
+    { ax: x1, ay: y1, az: z0, bx: x0, by: y1, bz: z1, cx: x1, cy: y1, cz: z1, r: fr, g: fg, b: fb },
+    { ax: x0, ay: y1, az: z0, bx: x0, by: y0, bz: z0, cx: x0, cy: y0, cz: z1, r: sr, g: sg, b: sb },
+    { ax: x0, ay: y1, az: z0, bx: x0, by: y0, bz: z1, cx: x0, cy: y1, cz: z1, r: sr, g: sg, b: sb },
+    { ax: x1, ay: y0, az: z0, bx: x1, by: y1, bz: z0, cx: x1, cy: y1, cz: z1, r: sr, g: sg, b: sb },
+    { ax: x1, ay: y0, az: z0, bx: x1, by: y1, bz: z1, cx: x1, cy: y0, cz: z1, r: sr, g: sg, b: sb },
+  );
+}
+
 export function drawWindbreak(f: CampFrame): void {
   const wb = f.sim.windbreak;
   if (!wb || (wb.x - f.cx) ** 2 + (wb.y - f.cy) ** 2 > f.propR2) return;
@@ -323,6 +348,55 @@ export function drawWindbreak(f: CampFrame): void {
     const a = (u - 0.5) * arc;
     return { x: ox + WINDWARD_X * Math.cos(a) * r, y: oy + Math.sin(a) * r, lx: -WINDWARD_X * Math.cos(a), ly: -Math.sin(a) };
   };
+  if (fb.gpuOnly && fb.drawResidentMesh && sway === 0) {
+    const key = `${f.sim.worldVersion}:${wb.x}:${wb.y}:${standing}`;
+    let hit = windbreakBakes.get(wb);
+    if (!hit || hit.key !== key) {
+      const tris: Tri3D[] = [];
+      for (let i = lost; i < stakes - lost; i++) {
+        const p = at(i / (stakes - 1));
+        const z = f.heightAt(p.x, p.y);
+        const h = 20 + ((i * 5) % 5);
+        pushWindbreakBox(tris, p.x - 1.5, p.y - 1.5, z, p.x + 1.5, p.y + 1.5, z + h * 0.55, 150, 104, 60);
+        const tx = p.x + p.lx * 3, ty = p.y + p.ly * 3;
+        pushWindbreakBox(tris, tx - 1.3, ty - 1.3, z + h * 0.55, tx + 1.3, ty + 1.3, z + h, 170, 120, 70);
+      }
+      const u0 = lost / (stakes - 1), u1 = 1 - u0;
+      const pieces = Math.ceil((u1 - u0) * 22);
+      for (let k = 0; k <= pieces; k++) {
+        const p = at(u0 + ((u1 - u0) * k) / pieces);
+        const z = f.heightAt(p.x, p.y);
+        for (const [dz, cr, cg, cb] of [[2, 112, 132, 64], [7, 96, 120, 56], [12, 124, 142, 70]] as const) {
+          const lean = (dz / 22) * 3;
+          const x = p.x + p.lx * lean, y = p.y + p.ly * lean;
+          pushWindbreakBox(tris, x - 1.4, y - 1.4, z + dz, x + 1.4, y + 1.4, z + dz + 3.4, cr, cg, cb);
+        }
+      }
+      let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+      for (let i = 0; i < tris.length; i++) {
+        const t = tris[i];
+        if (t.ax < x0) x0 = t.ax; if (t.bx < x0) x0 = t.bx; if (t.cx < x0) x0 = t.cx;
+        if (t.ay < y0) y0 = t.ay; if (t.by < y0) y0 = t.by; if (t.cy < y0) y0 = t.cy;
+        if (t.az < z0) z0 = t.az; if (t.bz < z0) z0 = t.bz; if (t.cz < z0) z0 = t.cz;
+        if (t.ax > x1) x1 = t.ax; if (t.bx > x1) x1 = t.bx; if (t.cx > x1) x1 = t.cx;
+        if (t.ay > y1) y1 = t.ay; if (t.by > y1) y1 = t.by; if (t.cy > y1) y1 = t.cy;
+        if (t.az > z1) z1 = t.az; if (t.bz > z1) z1 = t.bz; if (t.cz > z1) z1 = t.cz;
+      }
+      const mesh: Mesh3D | null = tris.length ? {
+        tris,
+        cz: (z0 + z1) / 2,
+        rad: Math.sqrt((x1 - x0) ** 2 + (y1 - y0) ** 2 + (z1 - z0) ** 2) * 0.5,
+      } : null;
+      hit = { key, mesh };
+      windbreakBakes.set(wb, hit);
+    }
+    if (hit.mesh) {
+      fb.recordCam = cam;
+      if (fb.drawResidentMesh(hit.mesh, WINDBREAK_IDENT, 1, 0, 1, fb.lights !== null, 0, 0, 0, 0, 0, 0)) {
+        return;
+      }
+    }
+  }
   for (let i = lost; i < stakes - lost; i++) {
     const p = at(i / (stakes - 1));
     const z = f.heightAt(p.x, p.y);

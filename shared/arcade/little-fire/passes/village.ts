@@ -50,6 +50,16 @@ interface VillageBake {
   fenceRuns: VillageFenceRun[];
   /** Pre-placed timberwork meshes (heights, angles and spans computed once per stage). */
   timberwork: VillageTimberItem[];
+  /** Lazily baked static resident mesh for all timberwork (dry / snowy). */
+  timberDry?: Mesh3D | null;
+  timberSnowy?: Mesh3D | null;
+  /** Two-phase resident meshes for pulsing `glowBoxes` (even/odd boxes flicker out of phase). */
+  glowMeshes: (Mesh3D | null)[];
+  glowHasLantern: boolean;
+  /** Cached intact, un-shaken fallen beams (wood + burning seams), rebuilt only when a beam breaks/shakes. */
+  beamMask: number;
+  beamMesh: Mesh3D | null;
+  beamGlowMesh: Mesh3D | null;
   burning: boolean;
   /** Static (non-glowing) boxes + fence models as one resident mesh: geometry uploads once, one instance a frame. */
   mesh: Mesh3D | null;
@@ -144,7 +154,7 @@ export function drawVillage(f: CampFrame): void {
     villageBakes.set(v, bake);
   }
   replayVillage(f, bake);
-  drawTimberwork(f, bake.timberwork);
+  drawTimberwork(f, v, bake);
 }
 
 /** Shared local meshes can change snow cover without rebuilding the village bake. */
@@ -187,9 +197,64 @@ function buildTimberwork(f: CampFrame, v: Village, stage: VillageStage): Village
   return items;
 }
 
-function drawTimberwork(f: CampFrame, items: readonly VillageTimberItem[]): void {
+function meshFromTris(tris: Tri3D[]): Mesh3D | null {
+  if (!tris.length) return null;
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  for (let i = 0; i < tris.length; i++) {
+    const t = tris[i];
+    if (t.ax < x0) x0 = t.ax; if (t.bx < x0) x0 = t.bx; if (t.cx < x0) x0 = t.cx;
+    if (t.ay < y0) y0 = t.ay; if (t.by < y0) y0 = t.by; if (t.cy < y0) y0 = t.cy;
+    if (t.az < z0) z0 = t.az; if (t.bz < z0) z0 = t.bz; if (t.cz < z0) z0 = t.cz;
+    if (t.ax > x1) x1 = t.ax; if (t.bx > x1) x1 = t.bx; if (t.cx > x1) x1 = t.cx;
+    if (t.ay > y1) y1 = t.ay; if (t.by > y1) y1 = t.by; if (t.cy > y1) y1 = t.cy;
+    if (t.az > z1) z1 = t.az; if (t.bz > z1) z1 = t.bz; if (t.cz > z1) z1 = t.cz;
+  }
+  return {
+    tris,
+    cz: (z0 + z1) / 2,
+    rad: Math.sqrt((x1 - x0) ** 2 + (y1 - y0) ** 2 + (z1 - z0) ** 2) * 0.5,
+  };
+}
+
+function bakeTimberMesh(items: readonly VillageTimberItem[], snowy: boolean): Mesh3D | null {
+  const tris: Tri3D[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    fenceModelTris(snowy ? it.snowy : it.dry, it.yaw, it.scale, it.x, it.y, it.z, tris);
+  }
+  return meshFromTris(tris);
+}
+
+function drawTimberwork(f: CampFrame, v: Village, bake: VillageBake): void {
   const { fb, cam, sim: s } = f;
+  const items = bake.timberwork;
   const snowy = s.snowCover > .28;
+  if (fb.gpuOnly && fb.drawResidentMesh && items.length >= 6) {
+    let anyFade = false;
+    if ((v.x - f.cx) ** 2 + (v.y - f.cy) ** 2 <= (CLEARING_R + 60) ** 2) {
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        if (f.foregroundFade(cam, f.cx, f.cy, f.cz, it.x, it.y, it.z + it.top, it.r) !== "none") {
+          anyFade = true;
+          break;
+        }
+      }
+    }
+    if (!anyFade) {
+      let mesh = snowy ? bake.timberSnowy : bake.timberDry;
+      if (mesh === undefined) {
+        mesh = bakeTimberMesh(items, snowy);
+        if (snowy) bake.timberSnowy = mesh;
+        else bake.timberDry = mesh;
+      }
+      if (mesh) {
+        fb.recordCam = cam;
+        if (fb.drawResidentMesh(mesh, VILLAGE_IDENT, 1, 0, 1, fb.lights !== null, 0, 0, 0, 0, 0, 0)) {
+          return;
+        }
+      }
+    }
+  }
   const maxR2 = f.propR2 + 900;
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
@@ -230,19 +295,36 @@ function replayVillage(f: CampFrame, bake: VillageBake): void {
     staticOk = fb.drawResidentMesh(bake.mesh, VILLAGE_IDENT, 1, 0, 1, false, 0, 0, 0, 0, 0, 0);
   }
   let gk = -1, gx = 0, gy = 0, show = true;
-  const list = staticOk ? bake.glowBoxes : bake.boxes;
-  for (let i = 0; i < list.length; i++) {
-    const b = list[i];
-    if (b.gk !== gk || b.gx !== gx || b.gy !== gy) {
-      gx = b.gx; gy = b.gy;
-      gk = b.gk;
-      show = gk === 2 || (b.gx - cx) ** 2 + (b.gy - cy) ** 2 <= (gk === 0 ? cottageR2 : nearR2);
+  let glowOk = false;
+  if (staticOk && fb.drawResidentMesh && (bake.glowMeshes[0] || bake.glowMeshes[1])) {
+    glowOk = true;
+    for (let p = 0; p < 2; p++) {
+      const gm = bake.glowMeshes[p];
+      if (!gm) continue;
+      const emit = bake.glowHasLantern
+        ? (0.15 + 0.85 * nightK) * (0.85 + 0.15 * Math.sin(t * 0.21 + p * 2.1) * Math.sin(t * 0.07 + p))
+        : 0.48 + 0.35 * Math.sin(t * 0.13 + p * 2.3);
+      if (!fb.drawResidentMesh(gm, VILLAGE_IDENT, 1, emit, 1, false, 0, 0, 0, 0, 0, 0)) {
+        glowOk = false;
+        break;
+      }
     }
-    if (!show) continue;
-    const emit = b.ek === 0 ? b.e0
-      : b.ek === 1 ? b.e0 + b.e1 * Math.sin(t * b.e2 + b.e3)
-      : (0.15 + 0.85 * nightK) * (0.85 + 0.15 * Math.sin(t * 0.21 + b.e1 * 3) * Math.sin(t * 0.07 + b.e1));
-    fb.drawBox(cam, b.x0, b.y0, b.z0, b.x1, b.y1, b.z1, b.r, b.g, b.b, b.unlit, emit);
+  }
+  if (!glowOk) {
+    const list = staticOk ? bake.glowBoxes : bake.boxes;
+    for (let i = 0; i < list.length; i++) {
+      const b = list[i];
+      if (b.gk !== gk || b.gx !== gx || b.gy !== gy) {
+        gx = b.gx; gy = b.gy;
+        gk = b.gk;
+        show = gk === 2 || (b.gx - cx) ** 2 + (b.gy - cy) ** 2 <= (gk === 0 ? cottageR2 : nearR2);
+      }
+      if (!show) continue;
+      const emit = b.ek === 0 ? b.e0
+        : b.ek === 1 ? b.e0 + b.e1 * Math.sin(t * b.e2 + b.e3)
+        : (0.15 + 0.85 * nightK) * (0.85 + 0.15 * Math.sin(t * 0.21 + b.e1 * 3) * Math.sin(t * 0.07 + b.e1));
+      fb.drawBox(cam, b.x0, b.y0, b.z0, b.x1, b.y1, b.z1, b.r, b.g, b.b, b.unlit, emit);
+    }
   }
   // Fence runs ride in the static mesh; without one they draw as the shared
   // decor fence model, one yawed instance per run.
@@ -253,13 +335,66 @@ function replayVillage(f: CampFrame, bake: VillageBake): void {
       fb.drawMesh(cam, VILLAGE_FENCE_MESH, p.mx, p.my, p.tz, p.yaw, p.sc, r.char ? 0.7 : 1);
     }
   }
-  // Beams stay live: their hp and shake change as the raid plays out.
+  // Intact, un-shaken beams bake into resident meshes (rebuilt only when a beam breaks or shakes).
   const burning = bake.burning;
+  let beamsBakedOk = false;
+  if (staticOk && fb.drawResidentMesh && bake.beams.length) {
+    let mask = 0;
+    let bit = 1;
+    let hasShaking = false;
+    for (let wi = 0; wi < bake.beams.length; wi++) {
+      const c = bake.beams[wi].c;
+      for (let bi = 0; bi < c.beams.length; bi++) {
+        const bm = c.beams[bi];
+        if (bm.hp > 0) {
+          if (bm.shake > 0) hasShaking = true;
+          else mask |= bit;
+        }
+        bit = (bit << 1) || 1;
+      }
+    }
+    if (mask !== bake.beamMask) {
+      bake.beamMask = mask;
+      const woodTris: Tri3D[] = [];
+      const glowTris: Tri3D[] = [];
+      const [br, bg, bb] = burning ? [44, 32, 26] : [92, 74, 58];
+      for (let wi = 0; wi < bake.beams.length; wi++) {
+        const c = bake.beams[wi].c;
+        for (let bi = 0; bi < c.beams.length; bi++) {
+          const bm = c.beams[bi];
+          if (bm.hp <= 0 || bm.shake > 0) continue;
+          const dx = Math.cos(bm.yaw), dy = Math.sin(bm.yaw);
+          for (let k = -4; k <= 4; k++) {
+            const px = bm.x + dx * k * 2.4, py = bm.y + dy * k * 2.4;
+            const pz = bm.z + 2 + (k + 4) * 0.35;
+            boxTris({ x0: px - 1.6, y0: py - 1.6, z0: pz, x1: px + 1.6, y1: py + 1.6, z1: pz + 2.8, r: br, g: bg, b: bb, unlit: false, ek: 0, e0: 0, e1: 0, e2: 0, e3: 0, gk: 0, gx: 0, gy: 0 }, woodTris);
+            if (burning && (k + bm.id) % 2 === 0) {
+              boxTris({ x0: px - 0.7, y0: py - 0.7, z0: pz + 2.8, x1: px + 0.7, y1: py + 0.7, z1: pz + 3.3, r: 255, g: 130, b: 50, unlit: false, ek: 0, e0: 0, e1: 0, e2: 0, e3: 0, gk: 0, gx: 0, gy: 0 }, glowTris);
+            }
+          }
+        }
+      }
+      bake.beamMesh = meshFromTris(woodTris);
+      bake.beamGlowMesh = meshFromTris(glowTris);
+    }
+    beamsBakedOk = true;
+    if (bake.beamMesh && !fb.drawResidentMesh(bake.beamMesh, VILLAGE_IDENT, 1, 0, 1, false, 0, 0, 0, 0, 0, 0)) {
+      beamsBakedOk = false;
+    }
+    if (beamsBakedOk && burning && bake.beamGlowMesh) {
+      const glow = 0.35 + 0.25 * Math.sin(t * 0.09);
+      if (!fb.drawResidentMesh(bake.beamGlowMesh, VILLAGE_IDENT, 1, glow, 1, false, 0, 0, 0, 0, 0, 0)) {
+        beamsBakedOk = false;
+      }
+    }
+    if (beamsBakedOk && !hasShaking) return;
+  }
   for (const w of bake.beams) {
     const c = w.c;
     if ((c.x - cx) ** 2 + (c.y - cy) ** 2 > cottageR2) continue;
     for (const bm of c.beams) {
       if (bm.hp <= 0) continue;
+      if (beamsBakedOk && bm.shake <= 0) continue;
       const jig = bm.shake > 0 ? Math.sin(bm.shake * 2.4) * 0.6 : 0;
       const dx = Math.cos(bm.yaw), dy = Math.sin(bm.yaw);
       const glow = burning ? 0.35 + 0.25 * Math.sin(t * 0.09 + bm.id) : 0;
@@ -590,8 +725,22 @@ function buildVillageBake(f: CampFrame, v: Village, stage: VillageStage, cutKind
     }
   }
   const glowBoxes = boxes.filter(b => b.ek !== 0);
+  const glowMeshes: (Mesh3D | null)[] = [null, null];
+  const glowHasLantern = glowBoxes.some(b => b.ek === 2);
+  if (f.fb.drawResidentMesh && glowBoxes.length) {
+    const phaseTris: [Tri3D[], Tri3D[]] = [[], []];
+    for (let i = 0; i < glowBoxes.length; i++) {
+      boxTris(glowBoxes[i], phaseTris[i & 1]);
+    }
+    glowMeshes[0] = meshFromTris(phaseTris[0]);
+    glowMeshes[1] = meshFromTris(phaseTris[1]);
+  }
   const timberwork = buildTimberwork(f, v, stage);
-  return { key: "", boxes, glowBoxes, beams, fenceRuns, timberwork, burning, mesh };
+  return {
+    key: "", boxes, glowBoxes, glowMeshes, glowHasLantern,
+    beams, beamMask: -1, beamMesh: null, beamGlowMesh: null,
+    fenceRuns, timberwork, burning, mesh,
+  };
 }
 
 /** The village square's timber pyre: blazing in the Act II cutaway, smoldering through Act II, and charred remnants after. */
