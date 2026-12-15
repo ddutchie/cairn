@@ -11,12 +11,18 @@ export const DialogClose = RadixDialog.Close;
 
 interface DialogContentProps extends RadixDialog.DialogContentProps {
   size?: "sm" | "md" | "lg" | "xl" | "full";
+  /** "top" anchors the card near the top edge so a growing list (a palette) doesn't move it. */
+  placement?: "center" | "top";
+  /** Render the corner close button. Turn off when the content has its own header controls. */
+  showClose?: boolean;
 }
 
 export function DialogContent({
   className,
   children,
   size = "md",
+  placement = "center",
+  showClose = true,
   "aria-describedby": ariaDescribedBy,
   onInteractOutside: consumerOnInteractOutside,
   ...props
@@ -40,7 +46,8 @@ export function DialogContent({
           consumerOnInteractOutside?.(e);
         }}
         className={cn(
-          "fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50",
+          "fixed left-1/2 -translate-x-1/2 z-50",
+          placement === "top" ? "top-[10vh]" : "top-1/2 -translate-y-1/2",
           "bg-[var(--surface)] border border-[var(--border)] rounded-xl shadow-elev-3",
           "focus:outline-none animate-slide-in-up",
           size === "sm" && "w-full max-w-sm",
@@ -53,16 +60,18 @@ export function DialogContent({
         {...props}
       >
         {children}
-        <RadixDialog.Close
-          aria-label="Close"
-          className={cn(
-            "absolute right-3 top-3 rounded-md p-1",
-            "text-[var(--text-tertiary)] hover:text-[var(--text-primary)]",
-            "hover:bg-[var(--surface-2)] transition-colors"
-          )}
-        >
-          <X size={14} />
-        </RadixDialog.Close>
+        {showClose && (
+          <RadixDialog.Close
+            aria-label="Close"
+            className={cn(
+              "absolute right-3 top-3 rounded-md p-1",
+              "text-[var(--text-tertiary)] hover:text-[var(--text-primary)]",
+              "hover:bg-[var(--surface-2)] transition-colors"
+            )}
+          >
+            <X size={14} />
+          </RadixDialog.Close>
+        )}
       </RadixDialog.Content>
     </RadixDialog.Portal>
   );

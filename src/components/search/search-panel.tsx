@@ -11,7 +11,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useCairnStore, type SearchResult } from "@/store";
 import { useShallow } from "zustand/react/shallow";
-import { useEscapeKey } from "@/hooks/useEscapeKey";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
   filterSearchResults,
   resolveFocusedResult,
@@ -393,20 +393,16 @@ export function SearchPanel() {
     toggleSearch();
   }
 
-  useEscapeKey(toggleSearch, searchOpen);
-
-  if (!searchOpen) return null;
-
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-[10vh] px-4">
-      <div className="absolute inset-0 bg-[color-mix(in_srgb,black_55%,transparent)] backdrop-blur-[10px]" onClick={toggleSearch} aria-hidden="true" />
-
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Search notes, tasks and chats"
-        className="relative w-full max-w-[640px] bg-[var(--surface)] border border-[var(--border)] rounded-2xl shadow-elev-3 overflow-hidden animate-slide-in-up"
+    <Dialog open={searchOpen} onOpenChange={(open) => { if (!open) toggleSearch(); }}>
+      <DialogContent
+        placement="top"
+        showClose={false}
+        aria-describedby={undefined}
+        onOpenAutoFocus={(e) => { e.preventDefault(); inputRef.current?.focus(); }}
+        className="w-[calc(100vw-32px)] max-w-[640px] rounded-2xl overflow-hidden"
       >
+        <DialogTitle className="sr-only">Search notes, tasks and chats</DialogTitle>
         <div className="flex items-center gap-3 px-4 h-[52px] border-b border-[var(--border)] bg-[linear-gradient(180deg,color-mix(in_srgb,var(--surface-2)_60%,transparent),transparent)]">
           <span className="w-8 h-8 rounded-lg bg-[var(--surface-2)] border border-[var(--border)] grid place-items-center text-[var(--text-tertiary)] flex-shrink-0">
             <Search size={14} />
@@ -565,7 +561,7 @@ export function SearchPanel() {
           <span className="inline-flex items-center gap-1"><kbd className="font-mono border border-[var(--border)] bg-[var(--surface)] px-1 rounded">↵</kbd> open</span>
           <span className="inline-flex items-center gap-1"><kbd className="font-mono border border-[var(--border)] bg-[var(--surface)] px-1 rounded">Esc</kbd> close</span>
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }
