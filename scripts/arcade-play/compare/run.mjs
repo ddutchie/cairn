@@ -1,4 +1,4 @@
-// From the repo root: node scripts/arcade-play/compare/run.mjs [title|day|dusk|night] [extra ticks]
+// From the repo root: node scripts/arcade-play/compare/run.mjs [title|day|dusk|night|river|hearth|coals] [extra ticks]
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,13 +7,18 @@ import { buildSync } from "esbuild";
 import { chromium } from "playwright";
 
 const [, , scene, ticks = "0"] = process.argv;
-const scenes = scene ? [scene] : ["title", "day", "dusk", "night"];
-if (scenes.some(s => !["title", "day", "dusk", "night"].includes(s)) || !/^\d{1,4}$/.test(ticks)) {
-  throw new Error("Expected title, day, dusk or night and 0–9999 extra ticks");
+const captureWeather = process.env.CAPTURE_WEATHER;
+if (captureWeather && (!["clear", "breeze", "mist", "ash", "squall", "storm", "snow", "blizzard"].includes(captureWeather) || scene === "title")) {
+  throw new Error("Use a Little Fire weather preset in a gameplay scene");
+}
+const scenes = scene ? [scene] : [...(captureWeather ? [] : ["title"]), "day", "dusk", "night", "river"];
+if (scenes.some(s => !["title", "day", "dusk", "night", "river", "hearth", "coals"].includes(s)) || !/^\d{1,4}$/.test(ticks)) {
+  throw new Error("Expected title, day, dusk, night, river, hearth or coals and 0–9999 extra ticks");
 }
 const ios = "mobile/modules/native-arcade/ios";
 const here = "scripts/arcade-play/compare";
-const frames = 40;
+// Mist eases 2% toward its target per draw. Let forced weather settle to within 3%.
+const frames = captureWeather ? 180 : 40;
 const scale = process.env.CAPTURE_SCALE === "4" ? 4 : 2;
 const grain = process.env.CAPTURE_GRAIN === "1";
 const quality = process.env.CAPTURE_QUALITY || "high";
@@ -31,11 +36,11 @@ try {
     alias: { "@app": resolve("src"), "@cairn/shared": resolve("shared") } }).outputFiles[0].text;
   browser = await chromium.launch({ channel: "chrome", args: ["--use-angle=metal"] });
   for (const captureScene of scenes) {
-    const spec = { id: "little-fire", captureScene, captureTicks: Number(ticks), width: 233, height: 339,
+    const spec = { id: "little-fire", captureScene, captureWeather, captureTicks: Number(ticks), width: 233, height: 339,
       inputMode: "touch", best: 0, data: { projects: [] }, hud: { top: 0, bottom: 0, left: 0, right: 0,
         topLeft: 0, topRight: 0, bottomLeft: 0, bottomRight: 0 },
       fx: { crisp: scale, res3d: "full", upscale: false, taa: true, quality, grain } };
-    const prefix = join(out, captureScene + "-" + ticks);
+    const prefix = join(out, [captureWeather, captureScene, ticks].filter(Boolean).join("-"));
     const page = await browser.newPage();
     await page.addScriptTag({ content: web });
     const { png, ...info } = await page.evaluate(([spec, frames]) => window.fire.capture(spec, frames), [spec, frames]);
@@ -45,6 +50,7 @@ try {
       "--quality", quality, "--crisp", String(scale)], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
     const state = JSON.parse(log.match(/Capture state (.*)/)?.[1] ?? "null");
     if (!state || state.tick !== info.tick || state.seed !== info.seed || state.phase !== info.phase ||
+        state.weather !== info.weather || (captureWeather && state.weather !== captureWeather) ||
         info.camera.some((v, i) => !(Math.abs(v - state.camera[i]) < 1e-4))) {
       throw new Error("Capture mismatch " + JSON.stringify({ web: info, metal: state }));
     }

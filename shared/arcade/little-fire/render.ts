@@ -1125,7 +1125,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   captureState() {
     const c = this.lastCam;
     if (!c) throw new Error("Draw the scene before capturing its camera");
-    return { tick: this.sim.t, seed: this.sim.seed, phase: this.sim.phase,
+    return { tick: this.sim.t, seed: this.sim.seed, phase: this.sim.phase, weather: this.sim.weather,
       camera: [c.ex, c.ey, c.ez, c.rx, c.ry, c.rz, c.ux, c.uy, c.uz, c.fx, c.fy, c.fz, c.focal / c.hw, c.focal / c.hh, c.near, c.far] };
   }
 
@@ -1134,7 +1134,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const fb = this.fb;
     const camp = s.state === "play" && s.showSheet && s.sheetTab === "camp" && !s.cave ? s.selectedCamp : null;
     this.campFocus = camp?.known ? { x: camp.x, y: camp.y, z: this.heightAt(camp.x, camp.y) + 8 } : null;
-    if (s.state === "play" && this.prevState !== "play") this.runStartT = s.t;
+    // Frozen comparisons start after setup. Triggering the assembly here would
+    // leave the pit stones suspended in mid-air for every captured frame.
+    if (s.state === "play" && this.prevState !== "play") this.runStartT = sceneOnly ? -1 : s.t;
     this.prevState = s.state;
     if (s.cave) {
       // The cavern's haze parts round the hero and foes as the valley mist does.

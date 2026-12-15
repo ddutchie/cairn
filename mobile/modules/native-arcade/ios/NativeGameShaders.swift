@@ -190,7 +190,7 @@ extension NativeGameView {
         float z = dot(d, u[3].xyz);
         float n = u[2].w, f = u[3].w;
         return {float4(dot(d, u[1].xyz) * u[0].w + u[67].x * z, dot(d, u[2].xyz) * u[1].w + u[67].y * z, f * (z - n) / (f - n), z),
-                p, float3(0,0,1), float4(nativeLinear(cells[instance * 2 + 1].xyz), -1.0), float3(1.0,1.0,0.0), z,
+                p, float3(0,0,1), float4(cells[instance * 2 + 1].xyz, -cell.z), float3(1.0,1.0,0.0), z,
                 nativeNowClip(p, u), nativePrevClip(p, u), -1.0};
     }
     // u[80...87] = wake velocities (two per float4), u[88...90] = spot (pos + on, dir + cos, colour + range).
@@ -1017,16 +1017,39 @@ extension NativeGameView {
             base *= 1.0 - 0.16 * propWet;
         }
         bool river = in.material.w < 0.0;
+        // Resident river cells carry their negative width and authored sRGB colour.
+        // Cave meshes use -1 and already have linear material colours.
+        bool surfaceRiver = in.material.w < -1.0 && u[7].w > 0.5;
         if (river) {
             float2 p = in.world.xy;
             float time = u[4].w;
             float2 wp = p * (u[66].w > 0.0 ? u[66].w : 1.0);
             float wave = sin(time * 1.15 + dot(wp, float2(0.11, 0.14)));
             float2 ws = nativeWaterWake(p, time, u, wakeFoam) + nativeRainRings(p, time, u[109].y);
-            n = normalize(float3(nativeWaterSlope(wp, time, u) + ws, 1.0));
+            float2 slope = nativeWaterSlope(wp, time, u);
+            if (surfaceRiver) {
+                // The river's short crossing ripples give way to wind chop in storms.
+                float2 ripple = float2(sin(wp.x * 0.28 + u[5].w * 2.1 + wp.y * 0.14),
+                                       cos(wp.y * 0.34 - u[5].w * 1.7 + wp.x * 0.11)) * 0.09;
+                slope = mix(ripple, slope, smoothstep(2.0, 9.0, abs(u[32].w)));
+            }
+            n = normalize(float3(slope + ws, 1.0));
             float fresnel = 1.0 - saturate(normalize(u[0].xyz - in.world).z);
-            if (!traced) base = mix(base, u[4].xyz, 0.08 + 0.34 * fresnel * fresnel);
-            base = max(base + wave * float3(0.004, 0.009, 0.009), 0.0);
+            if (surfaceRiver) {
+                // Reconstruct the four near-water quads from terrain.ts without extra draws.
+                float size = -in.material.w * 0.5;
+                float2 tile = p / size;
+                float2 center = (floor(tile) + 0.5) * size;
+                float shade = sin(time * 1.15 + dot(center, float2(0.11, 0.14))) * (7.0 / 255.0);
+                if (!traced) base = mix(base, u[76].xyz / 255.0, 0.08 + 0.34 * fresnel * fresnel);
+                base += shade * float3(0.5, 1.0, 1.0);
+                if (fract(tile.y) > fract(tile.x)) base *= float3(0.94, 0.96, 1.0);
+                base = nativeLinear(saturate(base));
+            } else {
+                if (in.material.w < -1.0) base = nativeLinear(base);
+                if (!traced) base = mix(base, u[4].xyz, 0.08 + 0.34 * fresnel * fresnel);
+                base = max(base + wave * float3(0.004, 0.009, 0.009), 0.0);
+            }
         }
         if (dot(n, u[0].xyz - in.world) < 0.0) n = -n;
         if (u[27].w > 0.5) {
@@ -1174,14 +1197,33 @@ extension NativeGameView {
                     if (wants && pointHit > 0.5) pointVisibility = mix(1.0, 0.22, smoothstep(0.02, 0.05, strength));
                 }
                 #endif
-                light += c.xyz * (c.w * 1.35 * reach * reach * face * pointVisibility);
+                float3 radiance = c.xyz;
+                if (i == 0 && u[6].w > 0.0) {
+                    // A small pool of amber light catches the pit stones. Let the
+                    // existing fuel, flicker, visibility and daylight control its strength.
+                    float nearFire = (1.0 - smoothstep(8.0, 30.0, d)) * mix(0.22, 1.0, u[6].w);
+                    radiance += float3(1.5, 0.25, 0.025) * nearFire;
+                }
+                light += radiance * (c.w * 1.35 * reach * reach * face * pointVisibility);
                 if (reach > 0.05) viewPoint = min(viewPoint, pointVisibility);
             }
         }
         float fog = clamp((in.z - u[9].x) / max(1.0, u[9].y - u[9].x), 0.0, 0.85);
         float3 lit = base * (light + max(0.0, in.material.w) * 1.85);
+        if (in.flags.y < -0.5) {
+            // Leave a gold core and orange shoulders as red spills into HDR bloom.
+            float heat = in.material.w;
+            lit = base * (float3(1.0) + heat * float3(3.4, 0.31, 0.05));
+        }
         float3 view = normalize(u[0].xyz - in.world);
         float fresnel = 1.0 - saturate(dot(n, view));
+        if (surfaceRiver) {
+            if (viewSun > 0.0 && u[27].x > 0.5) {
+                float3 h = normalize(u[7].xyz + view);
+                float glint = pow(saturate(dot(n, h)), 14.0) * 1.15 * viewSun;
+                lit += u[8].xyz * glint;
+            }
+        }
         float3 color;
         // The sun or moon mirrored in water: headroom over white for the bloom, as the sky's own glow.
         float3 reflectGlow = 0.0;
@@ -1299,7 +1341,13 @@ extension NativeGameView {
             foamK = max(foamK, smoothstep(0.86, 0.97, nz) * 0.35) * u[78].y;
             foamK = clamp(foamK + wakeFoam * 0.65, 0.0, 0.9);
             float lum = dot(color, float3(0.2126, 0.7152, 0.0722));
-            color = mix(color, min(mix(color, float3(lum * 1.6 + 0.04), 0.85), float3(1.0)), foamK);
+            if (surfaceRiver) {
+                float3 water = nativeSRGB(mix(lit, u[10].xyz, fog));
+                float white = dot(water, float3(0.299, 0.587, 0.114)) * 1.6 + 0.16;
+                color = mix(color, nativeLinear(saturate(mix(water, float3(white), 0.85))), foamK);
+            } else {
+                color = mix(color, min(mix(color, float3(lum * 1.6 + 0.04), 0.85), float3(1.0)), foamK);
+            }
             viewFoam = foamK;
         } else if (river && wakeFoam > 0.01) {
             float foamK = clamp(wakeFoam * 0.65, 0.0, 0.75);

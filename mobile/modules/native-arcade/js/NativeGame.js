@@ -1,7 +1,7 @@
 /* global nativeTerrainRequest, nativeArcadePost -- set by NativeGameView on the JavaScriptCore context */
 import { AstroMinerRenderer } from "../../../../shared/arcade/astro-miner/render";
 import { AstroMinerSim } from "../../../../shared/arcade/astro-miner/sim";
-import { LittleFireSim, WORLD_R } from "../../../../shared/arcade/little-fire/sim";
+import { LittleFireSim, WORLD_R, FIRE_MAX } from "../../../../shared/arcade/little-fire/sim";
 import { BAKE_R } from "../../../../shared/arcade/little-fire/ground";
 import { LittleFireRenderer } from "../../../../shared/arcade/little-fire/render";
 import { PowderRunRenderer } from "../../../../shared/arcade/powder-run/render";
@@ -137,7 +137,9 @@ function captureWorldTriangle(ax, ay, az, bx, by, bz, cx, cy, cz, r, g, b, emit,
   data[i + 3] = bx; data[i + 4] = by; data[i + 5] = bz;
   data[i + 6] = cx; data[i + 7] = cy; data[i + 8] = cz;
   data[i + 9] = r; data[i + 10] = g; data[i + 11] = b;
-  data[i + 12] = emit; data[i + 13] = sunMul; data[i + 14] = lit ? 1 : 0;
+  data[i + 12] = emit; data[i + 13] = sunMul;
+  // Negative lighting flag marks emissive flame voxels. Smoke and spell paint stay unlit.
+  data[i + 14] = lit ? 1 : emit > 0 && activeFB()?.flamePaint ? -1 : 0;
   data[i + 15] = motionCode();
   world.size = end;
 }
@@ -650,15 +652,18 @@ function captureWorld(fb) {
     sunDirection[0] = rig.sunDirX; sunDirection[1] = rig.sunDirY; sunDirection[2] = rig.sunDirZ;
     buildLightVP(lightCamera, sunDirection, lightVP);
   }
+  // u[6].w marks the hearth only while it occupies the first light slot.
+  const fire = sim.attract?.guest?.fire ?? sim.fire;
+  const first = rig?.points[0];
+  const hasHearth = sim instanceof LittleFireSim && !sim.cave && fire?.lit && fire.fuel > 0 &&
+    first?.x === fire.x && first.y === fire.y;
+  uniforms[27] = hasHearth ? Math.min(1, fire.fuel / FIRE_MAX) : 0;
   let pointIndex = -1;
   let bestPriority = 0;
   if (pointShadows) {
     for (let i = 0; i < uniforms[43]; i++) {
       const p = rig.points[i];
-      const fire = sim.attract?.guest?.fire ?? sim.fire;
-      const campfire = !sim.cave && fire?.lit && fire.fuel > 0 &&
-        p.x === fire.x && p.y === fire.y && i === 0;
-      const priority = campfire ? 2 : p.shadow ?? 0;
+      const priority = hasHearth && i === 0 ? 2 : p.shadow ?? 0;
       if (p.intensity > 0.04 && p.range > 16 && priority > bestPriority) {
         bestPriority = priority;
         pointIndex = i;
@@ -843,7 +848,7 @@ function bootGame(boot) {
       best: boot.best, projects: boot.data?.projects };
     if (boot.id === "little-fire") {
       sim = new LittleFireSim({ ...spec, save: boot.save, standalone: Boolean(boot.standalone), controller: boot.controller ?? false });
-      if (sceneOnly) setupFireCapture(sim, lastW, lastH, boot.captureScene, boot.captureTicks);
+      if (sceneOnly) setupFireCapture(sim, lastW, lastH, boot.captureScene, boot.captureTicks, boot.captureWeather);
       renderer = new LittleFireRenderer(backend, sim);
     } else if (boot.id === "powder-run") {
       sim = new PowderRunSim(spec);

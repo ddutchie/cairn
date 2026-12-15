@@ -676,6 +676,8 @@ export class Framebuffer3D {
    * and magic bolts. Callers set it around the draw and reset it to 0.
    */
   glowPaint = 0;
+  /** Identifies flame geometry separately from other glow paint during native capture. */
+  flamePaint = false;
   /**
    * World units the tris being drawn moved since last frame, for the GPU's
    * per-object motion vectors. Set with `beginMotion` around a mover's draw and

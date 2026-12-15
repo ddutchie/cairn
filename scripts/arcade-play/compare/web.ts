@@ -7,13 +7,13 @@ import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import { setupFireCapture } from "../games";
 
 export async function capture(spec: { width: number; height: number; fx: ArcadeFx; captureTicks: number;
-  captureScene: Parameters<typeof setupFireCapture>[3] }, frames: number) {
+  captureWeather?: LittleFireSim["weather"]; captureScene: Parameters<typeof setupFireCapture>[3] }, frames: number) {
   setArcadeFx(spec.fx);
   const canvas = document.createElement("canvas");
   document.body.append(canvas);
   const sim = new LittleFireSim({ width: spec.width, height: spec.height, projects: [], hud: NO_HUD, best: 0, inputMode: "touch" });
-  setupFireCapture(sim, spec.width, spec.height, spec.captureScene, spec.captureTicks);
-  const renderer = new LittleFireRenderer(createCanvasBackend(canvas, { gpu3D: true }), sim);
+  setupFireCapture(sim, spec.width, spec.height, spec.captureScene, spec.captureTicks, spec.captureWeather);
+  const renderer = new LittleFireRenderer(createCanvasBackend(canvas, { gpu3D: true, shaderTimeSeconds: sim.t / 60 }), sim);
   for (let i = 0; i < frames; i++) {
     await new Promise(requestAnimationFrame);
     renderer.draw(0, true);

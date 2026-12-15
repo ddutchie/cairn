@@ -31,6 +31,7 @@ export function drawVoxelFlames(f: FxFrame): void {
   const s = f.sim, fb = f.fb;
   const nightK = clamp(fireLightAtten(s.daylight).bloom / 0.58, 0, 1);
   const windX = isGusty(s.weather) ? (s.windbreak ? -2.2 : -3.6) : s.weather === "squall" ? -2.8 : s.weather === "breeze" ? -1.5 : s.weather === "snow" ? -1.2 : -0.45;
+  fb.flamePaint = true;
   forFires(f, (wx, wy, _wz, size, heat, baseZ) => {
     drawVoxelFlame(fb, cam, {
       x: wx,
@@ -45,6 +46,7 @@ export function drawVoxelFlames(f: FxFrame): void {
       calm: s.calm,
     });
   });
+  fb.flamePaint = false;
 }
 
 /** Every visible flame (campfire, NPC fires, torches, active rim beacon) with its size, heat, and base Z. */
