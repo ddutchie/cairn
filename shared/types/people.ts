@@ -57,6 +57,8 @@ export type Person = {
   teams: PersonTeam[];
   location?: string;
   timezone?: string;
+  /** How to say their name aloud, written the way it sounds ("shi-vawn"). Voice mode speaks this instead of the name. */
+  sayAs?: string;
   /** The user themself; one per workspace. */
   isMe: boolean;
   /** When true, the persona note is left out of every agent read. */
@@ -172,6 +174,7 @@ export interface PersonCreateInput {
   team?: string;
   location?: string;
   timezone?: string;
+  sayAs?: string;
   isMe?: boolean;
   agentPrivate?: boolean;
 }
@@ -193,6 +196,7 @@ export type PersonPatch = Partial<{
   team: string | null;
   location: string | null;
   timezone: string | null;
+  sayAs: string | null;
   isMe: boolean;
   agentPrivate: boolean;
   archivedAt: string | null;

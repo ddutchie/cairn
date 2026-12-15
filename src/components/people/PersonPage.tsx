@@ -208,6 +208,14 @@ function PersonSettings({ page, profile }: { page: PersonPageModel; profile: Per
       <Field label="Name">
         <BlurInput ariaLabel="Name" value={person.name} onSave={(v) => { if (v.trim()) void updatePerson(person.id, { name: v }); }} />
       </Field>
+      <Field label="Say it as">
+        <BlurInput
+          ariaLabel="Say it as"
+          placeholder="e.g. shi-vawn, if voice mode says their name wrong"
+          value={person.sayAs ?? ""}
+          onSave={(v) => void updatePerson(person.id, { sayAs: v.trim() || null })}
+        />
+      </Field>
       <Field label="Role">
         <ProfileInput field="title" personId={person.id} value={person.title ?? ""} placeholder="e.g. Senior Software Engineer" />
       </Field>

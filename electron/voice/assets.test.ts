@@ -31,6 +31,6 @@ describe("natural voice pack (Kokoro)", () => {
     // What earlier versions wrote once their files checked out: just the revision.
     fs.writeFileSync(path.join(kokoroDir(), ".verified"), "1939ad2a8e416c0acfeecc08a694d14ef25f2231");
     expect(isPackReady("speech")).toBe(false);
-    expect(packStatus("speech")).toMatchObject({ state: "missing", update: true, approxMb: 332 });
+    expect(packStatus("speech")).toMatchObject({ state: "missing", update: true, approxMb: 335 });
   });
 });

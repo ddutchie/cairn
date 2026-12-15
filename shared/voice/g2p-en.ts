@@ -29,7 +29,14 @@ function entryText(entry: LexiconEntry | undefined): string | null {
 }
 
 export class EnglishG2P {
-  constructor(private readonly lexicon: Lexicon) {}
+  /**
+   * `guess` says a word no dictionary has (most names); without one, such
+   * words are spelled out letter by letter.
+   */
+  constructor(
+    private readonly lexicon: Lexicon,
+    private readonly guess?: (word: string) => string | null,
+  ) {}
 
   /** Look a word up as written, then lowercase, then capitalised (proper nouns). */
   lookup(word: string): string | null {
@@ -59,11 +66,16 @@ export class EnglishG2P {
 
     const stemmed = this.stemmed(word.toLowerCase());
     if (stemmed) return stemmed;
-    return this.spell(word);
+    return this.guessOrSpell(word);
   }
 
   private wordOrSpell(word: string): string {
-    return this.lookup(word) ?? this.stemmed(word.toLowerCase()) ?? this.spell(word);
+    return this.lookup(word) ?? this.stemmed(word.toLowerCase()) ?? this.guessOrSpell(word);
+  }
+
+  /** A single letter is its name; anything longer is guessed where a guesser is given. */
+  private guessOrSpell(word: string): string {
+    return (word.length > 1 ? this.guess?.(word) : null) ?? this.spell(word);
   }
 
   private stemmed(word: string): string | null {

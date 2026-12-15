@@ -10,6 +10,7 @@
 import { voiceClient } from "@/lib/ipc/voice";
 import { loudnessAt, pretendLoudness } from "../../../shared/voice/pill";
 import type { VoiceSpeakResult } from "../../../shared/voice/types";
+import { prepareSayNames, sayNames } from "./say-names";
 import type { VoiceSettings } from "./settings";
 
 interface Item {
@@ -34,7 +35,9 @@ export class SentencePlayer {
     private readonly onLevel?: (playing: boolean) => void,
     /** A sentence has started to be heard. */
     private readonly onSentence?: (text: string) => void,
-  ) {}
+  ) {
+    prepareSayNames();
+  }
 
   get playing(): boolean {
     return this.current !== null || this.queue.length > 0;
@@ -87,7 +90,7 @@ export class SentencePlayer {
 
   private synth(item: Item): Promise<VoiceSpeakResult | null> {
     const s = this.settings();
-    return voiceClient.speak({ text: item.text, voice: s.voice, speed: s.speed }).catch((e: unknown) => {
+    return voiceClient.speak({ text: sayNames(item.text), voice: s.voice, speed: s.speed }).catch((e: unknown) => {
       console.warn("[cairn:voice] natural voice failed, using the system voice", e);
       this.naturalFailed = true;
       return null;
@@ -170,7 +173,7 @@ export class SentencePlayer {
         resolve();
         return;
       }
-      const u = new SpeechSynthesisUtterance(text);
+      const u = new SpeechSynthesisUtterance(sayNames(text));
       u.rate = this.settings().speed;
       u.onstart = () => {
         if (gen === this.generation) this.onSentence?.(text);

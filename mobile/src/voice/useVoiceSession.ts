@@ -50,6 +50,7 @@ import { isNaturalVoiceInstalled, synthesizeNatural, unloadNaturalVoice } from "
 import { NATURAL_SAMPLE_RATE } from "./phonon-voices";
 import { setConversationRunning } from "./preview";
 import { RecognizerRetry } from "./recognizer-retry";
+import { sayNames } from "./say-names";
 import { getNaturalVoice, getVoiceId } from "./voice-settings";
 
 /** What the chat screen does for the voice session. */
@@ -194,7 +195,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     if (getNaturalVoice() && isNaturalVoiceInstalled()) {
       const askedAt = Date.now();
       const pcm = synthesizeNatural(
-        text,
+        sayNames(text),
         getVoiceId(),
         () => gen !== playGen.current,
         (audioMs, madeMs) => keepUp.current.made(audioMs, madeMs, AppState.currentState !== "active"),
@@ -229,7 +230,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
           await prevPlayed;
           if (gen !== playGen.current || silenced()) return false;
           started();
-          return await speakText(text, SPEECH_RATE);
+          return await speakText(sayNames(text), SPEECH_RATE);
         } finally {
           markHanded();
           thisDone.at = Date.now();
@@ -241,7 +242,7 @@ export function useVoiceSession(host: VoiceHost, pendingConfirm: PendingConfirm 
     }
     void prevPlayed.then(() => started());
     lastDone.current = { at: 0 };
-    const spoken = speakText(text, SPEECH_RATE);
+    const spoken = speakText(sayNames(text), SPEECH_RATE);
     lastPlayed.current = spoken.catch(() => undefined);
     return spoken;
   }, []);

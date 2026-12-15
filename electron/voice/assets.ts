@@ -24,6 +24,7 @@ import {
   kokoroFileUrl,
   kokoroVoiceFile,
 } from "../../shared/voice/kokoro";
+import { G2P_GUESS_FILE } from "../../shared/voice/g2p-guess";
 import { PHONON_MODEL_MB, PHONON_MODEL_SHA256, PHONON_MODEL_URL } from "../../shared/voice/phonon";
 import type { NaturalVoiceEngine, VoicePackId, VoicePackState, VoicePackStatus } from "../../shared/voice/types";
 import { extractZip, readZipEntry } from "./zip";
@@ -36,6 +37,16 @@ const MISAKI_WHEEL = {
   url: "https://files.pythonhosted.org/packages/06/e9/f092172a37c0994bf1e57e0d2f3b16bd18f63b98744d6039f18a055c2ad5/misaki-0.7.4-py3-none-any.whl",
   sha256: "f9cf1afc0a2c0e77dadf02ae8203d3a7c312ee67b235d3b658c08367919b17c1",
   entries: { "misaki/data/us_gold.json": "us_gold.json", "misaki/data/us_silver.json": "us_silver.json" },
+};
+
+/**
+ * g2p_en 2.1.0 wheel (Apache-2.0): its small model guesses how to say words the
+ * dictionaries lack, such as names, which would otherwise be spelled out.
+ */
+const G2P_EN_WHEEL = {
+  url: "https://files.pythonhosted.org/packages/d7/d9/b77dc634a7a0c0c97716ba97dd0a28cbfa6267c96f359c4f27ed71cbd284/g2p_en-2.1.0-py3-none-any.whl",
+  sha256: "2a7aabf1fc7f270fcc3349881407988c9245173c2413debbe5432f4a4f31319f",
+  entry: "g2p_en/checkpoint20.npz",
 };
 
 const MOONSHINE_APPROX_MB = 65;
@@ -132,7 +143,7 @@ function kokoroReady(): boolean {
   return (
     markerHolds(kokoroMarker(), KOKORO_PIN) &&
     kokoroFiles().every(kokoroFileOk) &&
-    Object.values(MISAKI_WHEEL.entries).every((f) => fs.existsSync(path.join(d, f)))
+    [...Object.values(MISAKI_WHEEL.entries), G2P_GUESS_FILE].every((f) => fs.existsSync(path.join(d, f)))
   );
 }
 
@@ -175,7 +186,7 @@ export function packStatus(id: VoicePackId): VoicePackStatus {
     return { ...base, state: ready ? "ready" : "missing", progress: ready ? 100 : 0 };
   }
   const engine = naturalEngine();
-  const approxMb = engine === "phonon" ? PHONON_MODEL_MB : KOKORO_DOWNLOAD_MB + 4;
+  const approxMb = engine === "phonon" ? PHONON_MODEL_MB : KOKORO_DOWNLOAD_MB + 7; // + dictionaries and the guesser
   const base = { id, approxMb, engine };
   const live = inFlight.get(id);
   if (live) return { ...base, ...live };
@@ -279,6 +290,28 @@ async function installKokoro(report: (p: number) => void, signal?: AbortSignal):
         } finally {
           fs.rmSync(temp, { force: true });
         }
+      }
+    } finally {
+      fs.rmSync(wheel, { force: true });
+    }
+  }
+  if (!fs.existsSync(path.join(d, G2P_GUESS_FILE))) {
+    const wheel = path.join(voiceDir(), "g2p_en.whl");
+    await downloadFile(G2P_EN_WHEEL.url, wheel, { signal });
+    try {
+      if (computeFileSha256(wheel) !== G2P_EN_WHEEL.sha256) {
+        throw new Error("The pronunciation model download didn't match its checksum.");
+      }
+      const data = readZipEntry(fs.readFileSync(wheel), G2P_EN_WHEEL.entry);
+      if (!data) throw new Error(`The pronunciation package is missing ${G2P_EN_WHEEL.entry}.`);
+      fs.mkdirSync(d, { recursive: true });
+      const target = path.join(d, G2P_GUESS_FILE);
+      const temp = `${target}.part`;
+      try {
+        fs.writeFileSync(temp, data);
+        fs.renameSync(temp, target);
+      } finally {
+        fs.rmSync(temp, { force: true });
       }
     } finally {
       fs.rmSync(wheel, { force: true });

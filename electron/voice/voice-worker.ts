@@ -12,6 +12,7 @@ import * as fs from "fs";
 import * as path from "path";
 import type * as Ort from "onnxruntime-node";
 import { EnglishG2P, mergeLexicons, type Lexicon } from "../../shared/voice/g2p-en";
+import { G2P_GUESS_FILE, guessWeightsFrom, makeGuesser } from "../../shared/voice/g2p-guess";
 import {
   chunkPhonemes,
   clampSpeed,
@@ -27,6 +28,7 @@ import {
 } from "../../shared/voice/kokoro";
 import { concatFloat32 } from "../../shared/voice/pcm";
 import { MOONSHINE_MODEL, MOONSHINE_REVISION } from "./moonshine-pin";
+import { readZipEntry } from "./zip";
 import type { VoiceWorkerDirs, VoiceWorkerReply, VoiceWorkerRequest } from "./worker-protocol";
 
 const dirs = JSON.parse(process.argv[2] ?? "{}") as VoiceWorkerDirs;
@@ -52,6 +54,17 @@ interface LoadedTts {
 
 let tts: Promise<LoadedTts> | null = null;
 
+/** g2p_en's model, to say words the dictionaries lack (most names). Spelled out without it. */
+function loadGuesser(): ((word: string) => string | null) | undefined {
+  try {
+    const npz = fs.readFileSync(path.join(dirs.dictionary, G2P_GUESS_FILE));
+    return makeGuesser(guessWeightsFrom((name) => readZipEntry(npz, name)));
+  } catch (e) {
+    log(`unknown words will be spelled out: ${e instanceof Error ? e.message : String(e)}`);
+    return undefined;
+  }
+}
+
 function readLexicon(file: string): Lexicon {
   return JSON.parse(fs.readFileSync(path.join(dirs.dictionary, file), "utf8")) as Lexicon;
 }
@@ -76,7 +89,7 @@ function loadTts(): Promise<LoadedTts> {
     for (const provider of providers()) {
       try {
         const session = await createSession(ort, provider);
-        const g2p = new EnglishG2P(mergeLexicons(readLexicon("us_gold.json"), readLexicon("us_silver.json")));
+        const g2p = new EnglishG2P(mergeLexicons(readLexicon("us_gold.json"), readLexicon("us_silver.json")), loadGuesser());
         log(`natural voice loaded on ${provider}`);
         return { ort, session, provider, g2p, voices: new Map() };
       } catch (e) {
