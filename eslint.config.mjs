@@ -1,6 +1,7 @@
 import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
+import reactHooks from "eslint-plugin-react-hooks";
 import fs from "fs";
 import { fileURLToPath } from "url";
 import path from "path";
@@ -24,6 +25,7 @@ const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
   {
+    plugins: { "react-hooks": reactHooks },
     rules: {
       // react-hooks/set-state-in-effect fires on well-established patterns like
       // seeding a controlled input when a modal opens, detecting the platform on
@@ -141,6 +143,9 @@ const eslintConfig = defineConfig([
     // Scratch experiments (Needle finetune spike, venvs, checkpoints) —
     // gitignored + untracked; not part of the app and not seen by CI.
     "scratch/**",
+    // Generated scratch output (benchmarks, parity comparisons, previews) —
+    // gitignored; not part of the app.
+    "tmp/**",
     // Playwright scratch probes, also gitignored.
     ".pw-scratch/**",
     // Agent worktrees are full repo copies. The root-relative ignores here don't

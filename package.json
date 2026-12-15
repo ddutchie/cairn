@@ -168,6 +168,7 @@
     "esbuild": "^0.28.0",
     "eslint": "^10.6.0",
     "eslint-config-next": "16.5.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "gpt-tokenizer": "^4.1.0",
     "gray-matter": "^4.0.3",
     "jsdom": "^31.0.1",
