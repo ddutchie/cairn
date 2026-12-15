@@ -8,9 +8,10 @@ import { hudFrame } from "../../../pixel/hud";
 import { PixelPainter } from "../../../pixel/painter";
 import { clamp } from "../../../pixel/kinds";
 import { assignShadows, budgetLights, edgeFade } from "../../../pixel/light-budget";
-import { type Cam3D, makeCam3D, type RigPointLight } from "../../../pixel/raster3d";
+import { type Cam3D, makeCam3D, type Mesh3D, type RigPointLight } from "../../../pixel/raster3d";
+import { LowPoly } from "../../../pixel/lowpoly";
 import { drawMovingRig, drawRig, humanoidPose, posePart } from "../../../pixel/rig";
-import { hash2, rgb } from "../../../pixel/terrain";
+import { hash2, mulberry32, rgb } from "../../../pixel/terrain";
 import { drawVoxelFlame } from "../../../pixel/voxels";
 import { CAVE_TILE, caveTileKey, CRYPT_FROM } from "../../cave";
 import { buildCaveBossRig } from "../../cave-boss-models";
@@ -56,6 +57,86 @@ const GEAR_CHEST_STAGE = { heroSide: 20, heroBack: 12, eyeBack: 105, eyeUp: 61, 
  */
 const CAVE_LIGHT = { ahead: 25, scan: 300, view: 150, fade: 40, gpuGlows: 11, cpuGlows: 4 } as const;
 const sluiceWaterCache = new WeakMap<object, ReturnType<typeof buildSluiceWaterMesh>>();
+function rgbHex(r: number, g: number, b: number): string {
+  const c = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0");
+  return `#${c(r)}${c(g)}${c(b)}`;
+}
+
+const potIntactMesh: Mesh3D = (() => {
+  const lp = new LowPoly(mulberry32(701), true);
+  lp.box(0, 0, 0, 7, 7, 2, { c: rgbHex(118, 72, 53), vary: 0 });
+  lp.box(0, 0, 2, 11, 10, 4, { c: rgbHex(160, 102, 74), vary: 0 });
+  lp.box(0, 0, 6, 12, 11, 2, { c: rgbHex(128, 70, 50), vary: 0 });
+  lp.box(0, 0, 8, 10, 9, 2, { c: rgbHex(168, 108, 78), vary: 0 });
+  lp.box(0, 0, 10, 5, 5, 2, { c: rgbHex(150, 95, 69), vary: 0 });
+  lp.box(0, 0, 12, 7, 7, 1, { c: rgbHex(190, 128, 86), vary: 0 });
+  return lp.build();
+})();
+
+const potBrokenMesh: Mesh3D = (() => {
+  const lp = new LowPoly(mulberry32(702), true);
+  lp.box(0, 0, 0, 7, 7, 2.5, { c: rgbHex(116, 70, 52), vary: 0 });
+  lp.box(-5.25, -0.5, 0, 3.5, 3, 1, { c: rgbHex(140, 88, 66), vary: 0 });
+  lp.box(5.25, 2.5, 0, 3.5, 3, 1.5, { c: rgbHex(158, 100, 74), vary: 0 });
+  lp.box(0.5, 5.25, 0, 3, 2.5, 0.8, { c: rgbHex(150, 95, 70), vary: 0 });
+  lp.box(2.5, -5.75, 0, 3, 2.5, 1, { c: rgbHex(132, 82, 62), vary: 0 });
+  return lp.build();
+})();
+
+const pillarMeshes = new Map<string, Mesh3D>();
+function getPillarMesh(radius: number, wr: number, wg: number, wb: number): Mesh3D {
+  const key = `${radius}|${wr}|${wg}|${wb}`;
+  let mesh = pillarMeshes.get(key);
+  if (!mesh) {
+    const lp = new LowPoly(mulberry32(703), true);
+    lp.box(0, 0, 0, radius * 2, radius * 2, 4, { c: rgbHex(wr + 7, wg + 7, wb + 7), vary: 0 });
+    for (let z = 4; z < 28; z += 8) {
+      const r = radius - 2 - Math.floor(z / 9);
+      lp.box(0, 0, z, r * 2, r * 2, 8, { c: rgbHex(wr + z, wg + z, wb + z), vary: 0 });
+    }
+    mesh = lp.build();
+    if (pillarMeshes.size < 64) pillarMeshes.set(key, mesh);
+  }
+  return mesh;
+}
+
+const skylightSpireMeshes = new WeakMap<object, Mesh3D | null>();
+function getSkylightSpireMesh(
+  sky: NonNullable<LittleFireSim["cave"]>["skylights"][number],
+  wr: number, wg: number, wb: number,
+): Mesh3D | null {
+  if (skylightSpireMeshes.has(sky)) return skylightSpireMeshes.get(sky)!;
+  const lp = new LowPoly(mulberry32(704), true);
+  let hasBoxes = false;
+  const totalH = (sky.upperZ - sky.lowerZ) + 38;
+  const tiers = 6;
+  const stepH = totalH / tiers;
+  for (const [idx, sp] of sky.spires.entries()) {
+    if (sp.kind === "crystal") continue;
+    hasBoxes = true;
+    const lx = sp.x - sky.x, ly = sp.y - sky.y;
+    for (let ti = 0; ti < tiers; ti++) {
+      const z0 = ti * stepH;
+      const h = stepH + 0.4;
+      const frac = ti / (tiers - 1);
+      const rad = sp.r * (1.15 - frac * 0.42 + (ti === 2 ? 0.16 : 0));
+      const ox = Math.sin(ti * 1.7 + idx * 2.1) * 1.1;
+      const oy = Math.cos(ti * 1.3 + idx * 1.7) * 1.1;
+      const shade = Math.round(ti * 6);
+      const col = sp.kind === "root"
+        ? rgbHex(68 + shade, 56 + shade, 42 + shade)
+        : rgbHex(wr + 10 + shade, wg + 10 + shade, wb + 10 + shade);
+      lp.box(lx + ox, ly + oy, z0, rad * 2, rad * 2, h, { c: col, vary: 0 });
+    }
+    if (sp.kind !== "root") {
+      lp.box(lx, ly, sky.upperZ - sky.lowerZ - 1, sp.r * 1.9, sp.r * 1.9, 3.5, { c: rgbHex(wr + 28, wg + 32, wb + 22), vary: 0 });
+    }
+  }
+  const mesh = hasBoxes ? lp.build() : null;
+  skylightSpireMeshes.set(sky, mesh);
+  return mesh;
+}
+
 function getSluiceWaterMesh(sluice: Parameters<typeof buildSluiceWaterMesh>[0]) {
   let cached = sluiceWaterCache.get(sluice);
   if (cached === undefined) {
@@ -363,6 +444,10 @@ export function drawCave(f: CaveFrame): void {
   }
   prof?.end("terrain");
   prof?.begin("props");
+  // Cave props reuse the 6 props-* profiler slots (unused underground):
+  // trees=skylights, scatter=water/springs, decor=decor/lamps/crystals,
+  // rocks=pillars/pots/ruins/secrets/wards, grass=sluice/gates/drops/traps/chests, drops=ambience.
+  prof?.begin("props-trees");
   // Natural double-volume chasm & viaduct architecture: organic rock/root/crystal columns,
   // suspended iron braziers, ceiling root clusters, and long swaying hanging vines.
   for (const sky of cave.skylights) {
@@ -371,38 +456,14 @@ export function drawCave(f: CaveFrame): void {
     const rimZ = sky.upperZ + 44;
 
     // 1. Organic double-volume spires rising naturally from the sunken floor past the upper bridges
+    const spireMesh = getSkylightSpireMesh(sky, wr, wg, wb);
+    if (spireMesh) fb.drawMesh(cam, spireMesh, sky.x, sky.y, sky.lowerZ, 0, 1, 1);
     for (const [idx, sp] of sky.spires.entries()) {
-      const { x: cx, y: cy, r, kind } = sp;
+      const { x: cx, y: cy, kind } = sp;
       if (kind === "crystal") {
         fb.drawMesh(cam, getForestMeshes().crystalCluster, cx, cy, sky.lowerZ, idx * 1.4 + 0.5, 1.18, 2.75, 0.55);
-        continue;
-      }
-      // Natural tapered rock/root column spanning full double volume (lowerZ -> upperZ + 38)
-      const totalH = (sky.upperZ - sky.lowerZ) + 38;
-      const tiers = 6;
-      const stepH = totalH / tiers;
-      for (let ti = 0; ti < tiers; ti++) {
-        const z0 = sky.lowerZ + ti * stepH;
-        const z1 = z0 + stepH + 0.4;
-        const frac = ti / (tiers - 1);
-        const rad = r * (1.15 - frac * 0.42 + (ti === 2 ? 0.16 : 0));
-        const ox = Math.sin(ti * 1.7 + idx * 2.1) * 1.1;
-        const oy = Math.cos(ti * 1.3 + idx * 1.7) * 1.1;
-        const shade = Math.round(ti * 6);
-        if (kind === "root") {
-          fb.drawBox(cam, cx + ox - rad, cy + oy - rad, z0, cx + ox + rad, cy + oy + rad, z1,
-            Math.min(255, 68 + shade), Math.min(255, 56 + shade), Math.min(255, 42 + shade));
-        } else {
-          fb.drawBox(cam, cx + ox - rad, cy + oy - rad, z0, cx + ox + rad, cy + oy + rad, z1,
-            Math.min(255, wr + 10 + shade), Math.min(255, wg + 10 + shade), Math.min(255, wb + 10 + shade));
-        }
-      }
-      // Mossy cap / root drape where the column passes the upper bridge level
-      if (kind === "root") {
+      } else if (kind === "root") {
         drawCaveGrowth(fb, cam, "roots", cx, cy, sky.upperZ + 10, idx % 3, 0.9, idx * 1.1);
-      } else {
-        fb.drawBox(cam, cx - r * 0.95, cy - r * 0.95, sky.upperZ - 1, cx + r * 0.95, cy + r * 0.95, sky.upperZ + 2.5,
-          Math.min(255, wr + 28), Math.min(255, wg + 32), Math.min(255, wb + 22));
       }
     }
 
@@ -446,6 +507,8 @@ export function drawCave(f: CaveFrame): void {
       }
     }
   }
+  prof?.end("props-trees");
+  prof?.begin("props-scatter");
   const hiddenOverhead = (z: number) => !fb.shaderCutaway && underDeck && z > hero.z + CAVE_STEP;
   for (const { x, y, phase } of nearby(scenery.minnows)) {
     if (drained(x, y)) continue;
@@ -476,6 +539,8 @@ export function drawCave(f: CaveFrame): void {
       }
     }
   }
+  prof?.end("props-scatter");
+  prof?.begin("props-decor");
   for (const { x, y, z: propZ } of nearby(scenery.decor)) {
     if (!inView(x, y, 20)) continue;
     const baseZ = propZ ?? s.surfaceZ(x, y);
@@ -535,17 +600,15 @@ export function drawCave(f: CaveFrame): void {
     if (!inView(x, y, 10) || hiddenOverhead(z)) continue;
     fb.drawMesh(cam, getForestMeshes().crystalCluster, x, y, z, yaw, scale, 1.3, 0.55);
   }
+  prof?.end("props-decor");
+  prof?.begin("props-rocks");
   // Cracked stone supports break up the sight lines across each chamber.
   for (const pillar of nearby(scenery.pillars)) {
     const { x, y, radius, z: pillarZ } = pillar;
     if (!inView(x, y, 20)) continue;
     const base = pillarZ ?? s.surfaceZ(x, y);
     if (hiddenOverhead(base)) continue;
-    fb.drawBox(cam, x - radius, y - radius, base, x + radius, y + radius, base + 4, wr + 7, wg + 7, wb + 7);
-    for (let z = 4; z < 28; z += 8) {
-      const r = radius - 2 - Math.floor(z / 9);
-      fb.drawBox(cam, x - r, y - r, base + z, x + r, y + r, base + z + 8, wr + z, wg + z, wb + z);
-    }
+    fb.drawMesh(cam, getPillarMesh(radius, wr, wg, wb), x, y, base, 0, 1, 1);
   }
   for (const pot of nearby(scenery.pots)) {
     const { x, y, z: potFixedZ } = pot;
@@ -553,22 +616,7 @@ export function drawCave(f: CaveFrame): void {
     if (!inView(x, y, 20)) continue;
     const potZ = potFixedZ ?? s.surfaceZ(x, y);
     if (hiddenOverhead(potZ)) continue;
-    if (pot.broken) {
-      // The base stays standing among its shards.
-      fb.drawBox(cam, x - 3.5, y - 3.5, potZ, x + 3.5, y + 3.5, potZ + 2.5, 116, 70, 52);
-      fb.drawBox(cam, x - 7, y - 2, potZ, x - 3.5, y + 1, potZ + 1, 140, 88, 66);
-      fb.drawBox(cam, x + 3.5, y + 1, potZ, x + 7, y + 4, potZ + 1.5, 158, 100, 74);
-      fb.drawBox(cam, x - 1, y + 4, potZ, x + 2, y + 6.5, potZ + 0.8, 150, 95, 70);
-      fb.drawBox(cam, x + 1, y - 7, potZ, x + 4, y - 4.5, potZ + 1, 132, 82, 62);
-      continue;
-    }
-    // Foot, belly, a painted shoulder band, neck and lip.
-    fb.drawBox(cam, x - 3.5, y - 3.5, potZ, x + 3.5, y + 3.5, potZ + 2, 118, 72, 53);
-    fb.drawBox(cam, x - 5.5, y - 5, potZ + 2, x + 5.5, y + 5, potZ + 6, 160, 102, 74);
-    fb.drawBox(cam, x - 6, y - 5.5, potZ + 6, x + 6, y + 5.5, potZ + 8, 128, 70, 50);
-    fb.drawBox(cam, x - 5, y - 4.5, potZ + 8, x + 5, y + 4.5, potZ + 10, 168, 108, 78);
-    fb.drawBox(cam, x - 2.5, y - 2.5, potZ + 10, x + 2.5, y + 2.5, potZ + 12, 150, 95, 69);
-    fb.drawBox(cam, x - 3.5, y - 3.5, potZ + 12, x + 3.5, y + 3.5, potZ + 13, 190, 128, 86);
+    fb.drawMesh(cam, pot.broken ? potBrokenMesh : potIntactMesh, x, y, potZ, 0, 1, 1);
   }
   for (const ruin of nearby(scenery.ruins)) {
     if (!inView(ruin.x, ruin.y, 10)) continue;
@@ -608,6 +656,8 @@ export function drawCave(f: CaveFrame): void {
     fb.drawBox(cam, x - 2, y - 3.5, z + 11, x + 2, y - 3, z + 19,
       151, 237, 204, false, ward.lit ? 0.9 : 0.35);
   }
+  prof?.end("props-rocks");
+  prof?.begin("props-grass");
   if (Math.hypot(sluice.x - hero.x, sluice.y - hero.y) < 220) {
     const { x, y } = sluice;
     const z = s.surfaceZ(x, y);
@@ -733,7 +783,10 @@ export function drawCave(f: CaveFrame): void {
     drawCaveChest(fb, cam, cache.x, cache.y, gearReveal ? opening : available ? 0 : 1, cacheLevel);
     if (!s.calm && available && !gearReveal) drawChestGlints(f, cam, cache.x, cache.y, cacheLevel);
   }
+  prof?.end("props-grass");
+  prof?.begin("props-drops");
   if (!s.calm) drawCaveAmbience(f, cam, cave, drained);
+  prof?.end("props-drops");
   prof?.end("props");
   prof?.begin("actors");
   const onFloor = (x: number, y: number) => room.floor.has(caveTileKey(x, y));
@@ -843,6 +896,7 @@ export function drawCave(f: CaveFrame): void {
     prof?.end("blit");
   }
   if (s.showSheet) return;
+  prof?.begin("world-overlay");
   for (const p of s.pops) {
     const point = f.toScreen2D(cam, p.x, p.y, p.z);
     if (point) f.textC(p.text, point.x, point.y, p.color);
@@ -850,9 +904,12 @@ export function drawCave(f: CaveFrame): void {
   drawEnemyHealthBars(f, cam);
   drawKnockdownStars(f, cam);
   drawDebugOverlays(f, cam);
+  prof?.end("world-overlay");
+  prof?.begin("hud");
   const hud = hudFrame(s.hud, f.W, f.H);
   if (reveal) {
     drawCaveRewards(f);
+    prof?.end("hud");
     return;
   }
   const { lx, rx, y: top } = hud.top;
@@ -938,6 +995,7 @@ export function drawCave(f: CaveFrame): void {
       });
     }
   }
+  prof?.end("hud");
 }
 
 function drawCaveExitConfirm(f: CaveFrame): void {

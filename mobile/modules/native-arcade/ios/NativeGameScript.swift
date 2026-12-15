@@ -1,5 +1,6 @@
 import Foundation
 import JavaScriptCore
+import os
 import QuartzCore
 
 /// A JS typed array copied out of the context: its element type and raw bytes.
@@ -27,8 +28,14 @@ struct FrameTypedArray: @unchecked Sendable {
 /// thread can read it while the script runs the next frame.
 final class FrameData: @unchecked Sendable {
     private let fields: [String: Any]
-    /// How long the script's frame took, in ms.
+    /// How long the script's frame took in total (JS invoke + bridge convert), in ms.
     var jsMS: Double = 0
+    /// How long `nativeGame.frame(...)` itself ran in JSC, in ms.
+    var invokeMS: Double = 0
+    /// How long `FrameData.convert(...)` took to copy the return value into Swift, in ms.
+    var convertMS: Double = 0
+    /// Timestamp right before dispatching delivery onto the main queue.
+    var mainQueuedAt: CFTimeInterval = 0
 
     init(_ fields: [String: Any]) { self.fields = fields }
 
@@ -107,6 +114,7 @@ final class FrameData: @unchecked Sendable {
 /// Runs the game script on its own serial queue, off the main thread. After `start()`, every call
 /// into the context goes through here, in order.
 final class NativeGameScript: @unchecked Sendable {
+    private static let signposter = OSSignposter(subsystem: "dev.cairn.arcade", category: .pointsOfInterest)
     private let queue: DispatchQueue
     private let context: JSContext
     private let game: JSValue
@@ -168,6 +176,8 @@ final class NativeGameScript: @unchecked Sendable {
         nonisolated(unsafe) let args = args
         let queued = CACurrentMediaTime()
         queue.async { [self] in
+            let state = Self.signposter.beginInterval("script.call", "\(method, privacy: .public)")
+            defer { Self.signposter.endInterval("script.call", state) }
             timed("call", method, queued: queued) {
                 autoreleasepool { _ = game.invokeMethod(method, withArguments: args) }
             }
@@ -180,6 +190,7 @@ final class NativeGameScript: @unchecked Sendable {
         let queued = CACurrentMediaTime()
         let label = args.first.map { "\(method) \($0)" } ?? method
         queue.async { [self] in
+            let state = Self.signposter.beginInterval("script.request", "\(label, privacy: .public)")
             var result: FrameData?
             timed("request", label, queued: queued) { autoreleasepool {
                 context.exception = nil
@@ -189,6 +200,7 @@ final class NativeGameScript: @unchecked Sendable {
                     result = FrameData(fields)
                 }
             } }
+            Self.signposter.endInterval("script.request", state)
             let ready = result
             DispatchQueue.main.async { done(ready) }
         }
@@ -199,18 +211,30 @@ final class NativeGameScript: @unchecked Sendable {
         nonisolated(unsafe) let args = args
         let queued = CACurrentMediaTime()
         queue.async { [self] in
+            let frameState = Self.signposter.beginInterval("script.frame")
             var result: FrameData?
             var failure: String?
             timed("frame", "frame", queued: queued) { autoreleasepool {
                 let start = CACurrentMediaTime()
                 context.exception = nil
+                let invokeState = Self.signposter.beginInterval("script.invoke")
                 let value = game.invokeMethod("frame", withArguments: args)
+                let afterInvoke = CACurrentMediaTime()
+                Self.signposter.endInterval("script.invoke", invokeState)
                 if let exc = context.exception {
                     failure = exc.toString()
-                } else if let value, !value.isNull, !value.isUndefined,
-                          let fields = FrameData.convert(context.jsGlobalContextRef, value.jsValueRef) as? [String: Any] {
-                    result = FrameData(fields)
-                    result?.jsMS = (CACurrentMediaTime() - start) * 1000
+                } else if let value, !value.isNull, !value.isUndefined {
+                    let convertState = Self.signposter.beginInterval("script.convert")
+                    let fields = FrameData.convert(context.jsGlobalContextRef, value.jsValueRef) as? [String: Any]
+                    let afterConvert = CACurrentMediaTime()
+                    Self.signposter.endInterval("script.convert", convertState)
+                    if let fields {
+                        let data = FrameData(fields)
+                        data.invokeMS = (afterInvoke - start) * 1000
+                        data.convertMS = (afterConvert - afterInvoke) * 1000
+                        data.jsMS = (afterConvert - start) * 1000
+                        result = data
+                    }
                 }
                 framesSinceStatus += 1
                 if framesSinceStatus >= 30 {
@@ -219,6 +243,8 @@ final class NativeGameScript: @unchecked Sendable {
                     lock.withLock { status = s }
                 }
             } }
+            Self.signposter.endInterval("script.frame", frameState)
+            result?.mainQueuedAt = CACurrentMediaTime()
             let ready = result
             let error = failure
             DispatchQueue.main.async { done(ready, error) }

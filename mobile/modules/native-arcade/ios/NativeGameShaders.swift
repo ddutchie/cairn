@@ -1442,8 +1442,12 @@ extension NativeGameView {
         out.motion = half4(half2(offset), half(in.prev.z), 1.0);
         return out;
     }
-    // A negative alpha marks a soft quad (ground-fog wisps): alpha fades from the centre to the rim.
-    struct HUDOut { float4 position [[position]]; float4 color; float2 uv; float soft; };
+    // Overlay alpha encoding:
+    //  (0, 1]     solid rectangle
+    //  [-1, 0)    soft radial wisp (alpha fades from centre to rim)
+    //  [-3, -2)   filled circle (-2 - a), 1 quad instead of scanline strips
+    //  >= 2.0     packed 3x5 bitmap glyph: ((alphaByte << 15) | mask15), 1 quad per character
+    struct HUDOut { float4 position [[position]]; float4 color; float2 uv; uint mode [[flat]]; uint glyphMask [[flat]]; };
     vertex HUDOut nativeHUDVertex(uint id [[vertex_id]], uint instance [[instance_id]],
                                   const device float4* rectangles [[buffer(0)]],
                                   constant float2& size [[buffer(1)]]) {
@@ -1452,12 +1456,36 @@ extension NativeGameView {
         float4 rect = rectangles[instance * 2];
         float4 color = rectangles[instance * 2 + 1];
         float2 p = (rect.xy + rect.zw * corners[id]) / size;
-        return {float4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0), float4(nativeLinear(color.rgb), abs(color.a)),
-                corners[id] * 2.0 - 1.0, color.a < 0.0 ? 1.0 : 0.0};
+        float a = color.a;
+        uint mode = 0u;
+        uint mask = 0u;
+        float2 uv = corners[id] * 2.0 - 1.0;
+        if (a >= 2.0) {
+            uint packed = uint(a + 0.5);
+            a = float((packed >> 15) & 0xFFu) / 255.0;
+            mask = packed & 0x7FFFu;
+            mode = 3u;
+            uv = corners[id];
+        } else if (a <= -2.0) {
+            a = -a - 2.0;
+            mode = 2u;
+        } else if (a < 0.0) {
+            a = -a;
+            mode = 1u;
+        }
+        return {float4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0), float4(nativeLinear(color.rgb), a), uv, mode, mask};
     }
     fragment half4 nativeHUDFragment(HUDOut in [[stage_in]]) {
         float a = in.color.a;
-        if (in.soft > 0.5) a *= max(0.0, 1.0 - length(in.uv));
+        if (in.mode == 3u) {
+            uint col = min(2u, uint(in.uv.x * 3.0));
+            uint row = min(4u, uint(in.uv.y * 5.0));
+            if (((in.glyphMask >> (row * 3u + col)) & 1u) == 0u) discard_fragment();
+        } else if (in.mode == 2u) {
+            if (dot(in.uv, in.uv) > 1.0) discard_fragment();
+        } else if (in.mode == 1u) {
+            a *= max(0.0, 1.0 - length(in.uv));
+        }
         return half4(half3(in.color.rgb), half(a));
     }
 

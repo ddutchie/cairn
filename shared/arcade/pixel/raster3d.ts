@@ -2056,6 +2056,13 @@ export class Framebuffer3D {
     const m10 = sy * cr + cy * sp * sr, m11 = cy * cp, m12 = sy * sr - cy * sp * cr;
     const m20 = -cp * sr, m21 = sp, m22 = cp * cr;
     const k = scale;
+    if (this.gpuOnly && this.drawResidentMesh && !this.stipple) {
+      const m = RESIDENT_TRANSFORM;
+      m[0] = m00 * k; m[1] = m01 * k; m[2] = m02 * k; m[3] = tx - m02 * pz * k;
+      m[4] = m10 * k; m[5] = m11 * k; m[6] = m12 * k; m[7] = ty - m12 * pz * k;
+      m[8] = m20 * k; m[9] = m21 * k; m[10] = m22 * k; m[11] = wz - m22 * pz * k;
+      if (this.drawResidentMesh(mesh, m, 1, 0, 1, this.lights !== null, 0, 0, 0, 0, 0, 0)) return;
+    }
     const tris = mesh.tris;
     for (let i = 0; i < tris.length; i++) {
       const t = tris[i];
