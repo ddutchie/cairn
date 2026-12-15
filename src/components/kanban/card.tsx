@@ -24,7 +24,7 @@ interface KanbanCardProps {
 function isExpandable(description: string | undefined): boolean {
   if (!description?.trim()) return false;
   const lines = description.split("\n").filter((l) => l.trim()).length;
-  return lines > 2 || description.length > 140;
+  return lines > 2 || description.length > 140 || description.includes("![[");
 }
 
 /**
