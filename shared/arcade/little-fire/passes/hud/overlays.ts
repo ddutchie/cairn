@@ -82,6 +82,9 @@ export function drawNpcUnlock(f: OverlaysFrame, { npc, reward }: NpcUnlock, bott
 }
 
 /** The card after a cavern: waking by the fire after a fall, or climbing out by choice, and what it cost. */
+let lastStoryCardRect: Rect | null = null;
+export function getStoryCardRect(): Rect | null { return lastStoryCardRect; }
+
 export function drawStoryCard(f: OverlaysFrame, outcome: StoryCard, bottom: HudRow, ready: boolean): void {
   const w = Math.min(236, bottom.rx - bottom.lx);
   const x = Math.round(bottom.cx - w / 2);
@@ -105,6 +108,7 @@ export function drawStoryCard(f: OverlaysFrame, outcome: StoryCard, bottom: HudR
   const rows = scrolls ? room : lines.length;
   const h = 28 + (title.length + rows + costs.length + skill.length + hint.length) * lineH + (skill.length ? 6 : 0);
   const y = bottom.y - h - 3;
+  lastStoryCardRect = { x, y, w, h };
   // The world dims behind a fall; climbing out by choice keeps it bright.
   if (outcome.kind === "fell" || outcome.kind === "lore") f.rect(0, 0, f.W, f.H, INK, 0.45);
   f.bevelPanel({ x, y, w, h }, { bg: "#171614", border: "#9c7954", accentBar: outcome.accent, cut: 3 });

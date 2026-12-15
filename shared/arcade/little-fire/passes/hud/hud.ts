@@ -13,7 +13,7 @@ import { GUST_WARN, WINDBREAK_COST } from "../../tuning";
 import { actForDay, bossBarName } from "../../acts";
 import type { FrameCtx } from "../frame";
 import { inValhalla } from "../../oaths";
-import { drawOathPanel, drawStoryCard, drawNomadTrade, drawNpcTrade, drawNpcUnlock } from "./overlays";
+import { drawOathPanel, drawStoryCard, drawNomadTrade, drawNpcTrade, drawNpcUnlock, getStoryCardRect } from "./overlays";
 
 export type HudFrame = Pick<FrameCtx,
   | "strokeRect"
@@ -522,9 +522,12 @@ export function drawAutosaveBadge(f: HudFrame): void {
   const gap = 3;
   const w = padX + iconW + gap + textWidth(label) + padX;
   const h = 12;
-  const x = Math.round(frameRect.bottom.rx - w);
+  const card = s.storyCard ? getStoryCardRect() : null;
+  const x = Math.round(card ? card.x + card.w - w : frameRect.bottom.rx - w);
   const y = Math.round(
-    s.controllerMode === "remote" ? frameRect.bottom.y - h - 2 : s.actionButtonRect().y - h - 4,
+    card
+      ? (card.y - h - 3 >= frameRect.top.y ? card.y - h - 3 : card.y + 5)
+      : (s.controllerMode === "remote" ? frameRect.bottom.y - h - 2 : s.actionButtonRect().y - h - 4),
   );
 
   // Dark translucent pill with a warm amber rim.

@@ -1466,12 +1466,15 @@ export class CaveMode {
   private foeFlowRadius(climber: boolean): number {
     const hero = this.ctx.hero;
     let maxDist = 0;
+    let diffLevel = false;
     for (const e of this.ctx.enemies) {
       if (e.hp <= 0 || e.nest || e.isBoss || Boolean(FOES[e.kind].climb) !== climber) continue;
+      if (Math.abs(e.z - hero.z) > CAVE_STEP) diffLevel = true;
       const d = Math.abs(e.x - hero.x) + Math.abs(e.y - hero.y);
       if (d > maxDist) maxDist = d;
     }
-    return Math.min(64, Math.max(24, Math.ceil(maxDist / CAVE_TILE) + 16));
+    if (diffLevel) return 64;
+    return Math.min(64, Math.max(32, Math.ceil(maxDist / CAVE_TILE) + 20));
   }
 
   /** Foes route toward the hero over treads; rebuilt as the hero changes tile. */
@@ -1484,7 +1487,7 @@ export class CaveMode {
       const empty = !this.climbFlow.dist.size;
       const sameWorld = stamp.slice(stamp.indexOf("|")) === this.climbFlowStamp.slice(this.climbFlowStamp.indexOf("|"));
       const drift = Math.max(Math.abs(hero.x - this.climbFlowOriginX), Math.abs(hero.y - this.climbFlowOriginY));
-      const due = !sameWorld || (drift >= CAVE_TILE * 2 && this.ctx.t - this.climbFlowTick >= 24);
+      const due = !sameWorld || this.ctx.t - this.climbFlowTick >= (drift >= CAVE_TILE * 2 ? 16 : 24);
       if (stamp !== this.climbFlowStamp && (empty || (due && this.lastFlowBuildTick !== this.ctx.t))) {
         this.climbFlowStamp = stamp;
         this.climbFlowTick = this.ctx.t;
@@ -1501,12 +1504,12 @@ export class CaveMode {
       }
       return this.climbFlow.next(floor, x, y, 2, decks, z);
     }
-    // Long enough to walk a balcony's length to its stair and back; rebuilt only when the
-    // hero drifts >=2 tiles and at least 24 ticks have passed (or world topology changed).
+    // Long enough to walk a balcony's length to its stair and back; rebuilt at
+    // most every 16 ticks (24 ticks for small 1-tile shifts), staggered across ticks.
     const empty = !this.foeFlow.dist.size;
     const sameWorld = stamp.slice(stamp.indexOf("|")) === this.foeFlowStamp.slice(this.foeFlowStamp.indexOf("|"));
     const drift = Math.max(Math.abs(hero.x - this.foeFlowOriginX), Math.abs(hero.y - this.foeFlowOriginY));
-    const due = !sameWorld || (drift >= CAVE_TILE * 2 && this.ctx.t - this.foeFlowTick >= 24);
+    const due = !sameWorld || this.ctx.t - this.foeFlowTick >= (drift >= CAVE_TILE * 2 ? 16 : 24);
     if (stamp !== this.foeFlowStamp && (empty || (due && this.lastFlowBuildTick !== this.ctx.t))) {
       this.foeFlowStamp = stamp;
       this.foeFlowTick = this.ctx.t;
