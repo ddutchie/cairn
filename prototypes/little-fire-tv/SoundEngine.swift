@@ -354,7 +354,7 @@ final class SoundEngine {
                 }
                 if !self.engine.isRunning { print("[AudioWatch] engine not running") }
             }
-        }
+        })
         print("[AudioWatch] watching the output for gaps")
     }
 
@@ -520,7 +520,7 @@ final class SoundEngine {
                 m.lock.unlock()
             }
             print(line + " dBFS rms/peak")
-        }
+        })
     }
 
     // MARK: Speaker test (--speaker-test)
