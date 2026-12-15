@@ -326,6 +326,13 @@ final class NativeGameView: PlatformView {
     private var overlay: MTLBuffer?
     private var uniforms: MTLBuffer?
     private var drawLink: CADisplayLink?
+    /// CADisplayLink retains its target, so pointing it at the view kept closed
+    /// games alive (`deinit` never ran). The proxy breaks the cycle with a weak view.
+    @MainActor
+    private final class DisplayLinkProxy: NSObject {
+        weak var view: NativeGameView?
+        @objc func tick(_ link: CADisplayLink) { view?.tick(link) }
+    }
     // Buffers JS rewrites every frame rotate through three slots, so the CPU can
     // build frame N+1 while the GPU still reads frame N. `--serial` is the control.
     private struct FrameBuffers { var uniforms, world, overlay, instances, shadowCasters, billboards: MTLBuffer? }
@@ -915,9 +922,13 @@ final class NativeGameView: PlatformView {
     required init?(coder: NSCoder) { nil }
 
     // `live` is only read for the perf report, so a racy decrement here is harmless.
-    deinit {
-        drawLink?.invalidate()
-        Self.live -= 1
+    deinit { Self.live -= 1 }
+
+    /// A view dropped from the hierarchy while running would otherwise keep its
+    /// display link (and its proxy) firing until the process ends.
+    override func removeFromSuperview() {
+        setRunning(false)
+        super.removeFromSuperview()
     }
 
     private func applyDisplayRate() {
@@ -945,7 +956,9 @@ final class NativeGameView: PlatformView {
             bank = 0
             reportStart = 0
             #if os(iOS) || os(tvOS)
-            let link = CADisplayLink(target: self, selector: #selector(tick))
+            let proxy = DisplayLinkProxy()
+            proxy.view = self
+            let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.tick))
             #else
             let link = displayLink(target: self, selector: #selector(tick))
             #endif
@@ -2922,7 +2935,8 @@ final class NativeGameView: PlatformView {
         sysctlbyname("hw.machine", nil, &size, nil, 0)
         var name = [CChar](repeating: 0, count: max(size, 1))
         sysctlbyname("hw.machine", &name, &size, nil, 0)
-        return String(cString: name)
+        let bytes = name.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) }
+        return String(decoding: bytes, as: UTF8.self)
     }()
     /// Without ray tracing, tvOS renders Crisp 2×. The A12 (AppleTV11,x and older) upscales it from 1×
     /// with TAAU, measured to hold 60 there; later chips without RT (the A15, AppleTV14,x) render 2× natively,
@@ -3010,7 +3024,7 @@ final class NativeGameView: PlatformView {
                 DispatchQueue.main.async { ready(nil) }
                 return
             }
-            nonisolated(unsafe) let audio = NativeGameScript(context: context, game: game, label: "cairn.game.audio", qos: .utility)
+            let audio = NativeGameScript(context: context, game: game, label: "cairn.game.audio", qos: .utility)
             DispatchQueue.main.async { ready(audio) }
         }
     }
