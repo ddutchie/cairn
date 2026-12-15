@@ -120,6 +120,8 @@ export function mergePeople(db: Db, keepId: string, dropId: string): MergeResult
     if (!keep.personaNoteId && drop.personaNoteId) patch.personaNoteId = drop.personaNoteId;
     if (!keep.stage && drop.stage) patch.stage = drop.stage;
     for (const f of ["title", "location", "timezone"] as const) if (!keep[f] && drop[f]) patch[f] = drop[f];
+    // A spelling says the name it was written for, so it only carries over when the names match.
+    if (!keep.sayAs && drop.sayAs && keep.name.toLowerCase() === drop.name.toLowerCase()) patch.sayAs = drop.sayAs;
     if (keep.status !== "confirmed" && drop.status === "confirmed") patch.status = "confirmed";
     if (drop.isMe && !keep.isMe) patch.isMe = true;
     if (drop.agentPrivate && !keep.agentPrivate) patch.agentPrivate = true;

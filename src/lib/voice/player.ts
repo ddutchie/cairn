@@ -1,15 +1,16 @@
 /**
  * Plays sentences in order with the chosen voice, and stops instantly.
  *
- * Kokoro audio is synthesised in the main process one sentence ahead of
- * playback, so the next sentence is ready when the current one ends. The
- * system voice (speechSynthesis) is the fallback when Kokoro isn't
- * downloaded or fails. Every item that plays (or fails to) reports `onDone`
+ * Natural voice audio (Phonon or Kokoro, made outside the main process) is
+ * synthesised one sentence ahead of playback, so the next sentence is ready
+ * when the current one ends. The system voice (speechSynthesis) is the
+ * fallback when the natural voice isn't downloaded or fails. Every item that plays (or fails to) reports `onDone`
  * once; items dropped by `stop()` don't.
  */
 import { voiceClient } from "@/lib/ipc/voice";
 import { loudnessAt, pretendLoudness } from "../../../shared/voice/pill";
 import type { VoiceSpeakResult } from "../../../shared/voice/types";
+import { sayNames, sayNamesReady } from "./say-names";
 import type { VoiceSettings } from "./settings";
 
 interface Item {
@@ -26,15 +27,17 @@ export class SentencePlayer {
   private generation = 0;
   /** What is coming out of the speaker, for the animation. */
   private sounding: { audio: VoiceSpeakResult; startedAt: number } | "system" | null = null;
-  /** Set when Kokoro failed once this session, so we stop trying it. */
-  private kokoroFailed = false;
+  /** Set when the natural voice failed once this session, so we stop trying it. */
+  private naturalFailed = false;
 
   constructor(
     private readonly settings: () => VoiceSettings,
     private readonly onLevel?: (playing: boolean) => void,
     /** A sentence has started to be heard. */
     private readonly onSentence?: (text: string) => void,
-  ) {}
+  ) {
+    void sayNamesReady();
+  }
 
   get playing(): boolean {
     return this.current !== null || this.queue.length > 0;
@@ -59,7 +62,7 @@ export class SentencePlayer {
   stop(): void {
     this.generation += 1;
     // Each new start may try the natural voice again (it may have been downloaded since).
-    this.kokoroFailed = false;
+    this.naturalFailed = false;
     const dropped = [...(this.current ? [this.current.item] : []), ...this.queue];
     this.queue = [];
     try {
@@ -81,22 +84,26 @@ export class SentencePlayer {
     this.ctx = null;
   }
 
-  private useKokoro(): boolean {
-    return this.settings().engine === "kokoro" && !this.kokoroFailed && voiceClient.isAvailable();
+  private useNatural(): boolean {
+    return this.settings().engine === "natural" && !this.naturalFailed && voiceClient.isAvailable();
   }
 
-  private synth(item: Item): Promise<VoiceSpeakResult | null> {
+  private async synth(item: Item): Promise<VoiceSpeakResult | null> {
+    const gen = this.generation;
+    await sayNamesReady();
+    // Stopped while People loaded: nothing will play this.
+    if (gen !== this.generation) return null;
     const s = this.settings();
-    return voiceClient.speak({ text: item.text, voice: s.voice, speed: s.speed }).catch((e: unknown) => {
+    return voiceClient.speak({ text: sayNames(item.text), voice: s.voice, speed: s.speed }).catch((e: unknown) => {
       console.warn("[cairn:voice] natural voice failed, using the system voice", e);
-      this.kokoroFailed = true;
+      this.naturalFailed = true;
       return null;
     });
   }
 
   /** Start synthesising the next item or two so playback has no gaps. */
   private prefetch(): void {
-    if (!this.useKokoro()) return;
+    if (!this.useNatural()) return;
     for (const item of this.queue.slice(0, 2)) if (!item.audio) item.audio = this.synth(item);
   }
 
@@ -117,7 +124,7 @@ export class SentencePlayer {
     this.onLevel?.(true);
     this.prefetch();
     try {
-      const audio = this.useKokoro() || item.audio ? await (item.audio ?? this.synth(item)) : null;
+      const audio = this.useNatural() || item.audio ? await (item.audio ?? this.synth(item)) : null;
       if (gen !== this.generation) return;
       if (audio && audio.pcm.length > 0) await this.playPcm(audio, item.text, gen);
       else await this.speakSystem(item.text, gen);
@@ -163,14 +170,15 @@ export class SentencePlayer {
     });
   }
 
-  private speakSystem(text: string, gen: number): Promise<void> {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return Promise.resolve();
+  private async speakSystem(text: string, gen: number): Promise<void> {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    await sayNamesReady();
     return new Promise((resolve) => {
       if (gen !== this.generation) {
         resolve();
         return;
       }
-      const u = new SpeechSynthesisUtterance(text);
+      const u = new SpeechSynthesisUtterance(sayNames(text));
       u.rate = this.settings().speed;
       u.onstart = () => {
         if (gen === this.generation) this.onSentence?.(text);

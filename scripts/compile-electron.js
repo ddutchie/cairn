@@ -17,7 +17,8 @@ const watch = process.argv.includes("--watch");
 const electronOnly = process.argv.includes("--electron-only");
 
 const mainPreload = {
-  entryPoints: ["electron/main.ts", "electron/preload.ts"],
+  // The voice worker runs as an Electron utility process; it lands in dist-electron/voice/.
+  entryPoints: ["electron/main.ts", "electron/preload.ts", "electron/voice/voice-worker.ts"],
   bundle: true,
   platform: "node",
   target: "node24",

@@ -7,13 +7,21 @@
  */
 
 export const KOKORO_REPO = "onnx-community/Kokoro-82M-v1.0-ONNX";
-export const KOKORO_MODEL_FILE = "onnx/model_quantized.onnx";
+/**
+ * The full-precision export. The int8 one Cairn used first runs 3–4× slower on
+ * desktop CPUs (its quantized ops have no fast kernels) and can't run on WebGPU.
+ * The fp16 one is no faster and speaks some sentences as NaN (silence), on the
+ * GPU nearly all of them.
+ */
+export const KOKORO_MODEL_FILE = "onnx/model.onnx";
+/** Models earlier versions downloaded; removed when the current one is installed. */
+export const KOKORO_OLD_MODEL_FILES: readonly string[] = ["onnx/model_quantized.onnx"];
 /** The exact commit of that repo Cairn downloads from, so the files can't change under us. */
 export const KOKORO_REVISION = "1939ad2a8e416c0acfeecc08a694d14ef25f2231";
 
 /** SHA-256 of every Kokoro file Cairn downloads, checked after each download. */
 export const KOKORO_SHA256: Readonly<Record<string, string>> = {
-  "onnx/model_quantized.onnx": "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478",
+  "onnx/model.onnx": "8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb",
   "voices/af_heart.bin": "d583ccff3cdca2f7fae535cb998ac07e9fcb90f09737b9a41fa2734ec44a8f0b",
   "voices/af_bella.bin": "f69d836209b78eb8c66e75e3cda491e26ea838a3674257e9d4e5703cbaf55c8b",
   "voices/am_michael.bin": "1d1f21dd8da39c30705cd4c75d039d265e9bc4a2a93ed09bc9e1b1225eb95ba1",
@@ -36,13 +44,13 @@ export const KOKORO_SAMPLE_RATE = 24_000;
 export const KOKORO_STYLE_DIM = 256;
 /** Phoneme tokens per call; the model's context is 512 including the two pad tokens. */
 export const KOKORO_MAX_PHONEMES = 510;
-/** Rough download size shown in settings (quantized model, tokenizer, one voice). */
-export const KOKORO_DOWNLOAD_MB = 93;
+/** Rough download size shown in settings (the model and the voices). */
+export const KOKORO_DOWNLOAD_MB = 328;
 
 /** A voice file holds 510 style vectors of 256 float32s: exactly this many bytes. */
 export const KOKORO_VOICE_BYTES = KOKORO_MAX_PHONEMES * KOKORO_STYLE_DIM * 4;
-/** The quantized model is about 92 MB; anything far smaller is an error page or a cut-off file. */
-export const KOKORO_MODEL_MIN_BYTES = 80 * 1024 * 1024;
+/** The model is about 310 MB; anything far smaller is an error page or a cut-off file. */
+export const KOKORO_MODEL_MIN_BYTES = 290 * 1024 * 1024;
 
 /** Whether a downloaded Kokoro file has the size it must have. */
 export function isKokoroFileSize(file: string, bytes: number): boolean {

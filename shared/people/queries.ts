@@ -104,6 +104,7 @@ function toPerson(r: Row): Person {
     teams: [],
     location: opt(r.location),
     timezone: opt(r.timezone),
+    sayAs: opt(r.say_as),
     // Two devices can each mark a different person as "me" before they sync; only the canonical one counts.
     isMe: r.is_me === 1 && (r.canonical_me === undefined || r.canonical_me === r.id),
     agentPrivate: r.agent_private === 1,
@@ -279,8 +280,8 @@ export function createPerson(db: Db, input: PersonCreateInput): Person {
   db.transaction(() => {
     db.prepare(`
       INSERT INTO people (id, workspace_id, name, aliases, emails, slack_id, relationship, cadence, persona_note_id,
-        status, provenance, stage, title, team, location, timezone, is_me, agent_private, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        status, provenance, stage, title, team, location, timezone, say_as, is_me, agent_private, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id, input.workspaceId, name,
       JSON.stringify(cleanStrings(input.aliases)),
@@ -295,6 +296,7 @@ export function createPerson(db: Db, input: PersonCreateInput): Person {
       null,
       input.location?.trim() || null,
       input.timezone?.trim() || null,
+      input.sayAs?.trim() || null,
       input.isMe ? 1 : 0,
       input.agentPrivate ? 1 : 0,
       now, now,
@@ -332,6 +334,7 @@ export function updatePerson(db: Db, id: string, patch: PersonPatch): Person {
   for (const key of ["title", "location", "timezone"] as const) {
     if (patch[key] !== undefined) set(key, patch[key]?.trim() || null);
   }
+  if (patch.sayAs !== undefined) set("say_as", patch.sayAs?.trim() || null);
   if (patch.isMe !== undefined) set("is_me", patch.isMe ? 1 : 0);
   if (patch.agentPrivate !== undefined) set("agent_private", patch.agentPrivate ? 1 : 0);
   if (patch.archivedAt !== undefined) set("archived_at", patch.archivedAt);

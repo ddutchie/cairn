@@ -9,16 +9,17 @@
 import { useSyncExternalStore } from "react";
 import { Directory, File, Paths } from "expo-file-system";
 
+import { PHONON_MODEL_MB, PHONON_MODEL_SHA256, PHONON_MODEL_URL } from "@cairn/shared/voice/phonon";
 import { PhononTts } from "@modules/phonon-tts";
 
 import { pcmFromBytes } from "./pcm-bytes";
 import { DEFAULT_NATURAL_VOICE, isNaturalVoiceId, NATURAL_SAMPLE_RATE } from "./phonon-voices";
 
 /** Rough size shown before downloading. */
-export const NATURAL_VOICE_MB = 94;
+export const NATURAL_VOICE_MB = PHONON_MODEL_MB;
 
-const MODEL_URL = "https://github.com/gradium-ai/xn-ptts/releases/download/v0.8.4/phonon-31m-en-coreml.zip";
-const MODEL_SHA256 = "843f9b39bed2068861777b121f12b9a233c2595d0175317ed2f12c55ea78217f";
+const MODEL_URL = PHONON_MODEL_URL;
+const MODEL_SHA256 = PHONON_MODEL_SHA256;
 
 const modelDir = (): Directory => new Directory(Paths.document, "voice", "phonon");
 

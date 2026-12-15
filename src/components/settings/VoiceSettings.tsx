@@ -14,26 +14,32 @@ import { voiceClient } from "@/lib/ipc/voice";
 import { errorMessage, reportIpcError } from "@/lib/ipc/client";
 import { updateVoiceSettings, useVoiceSettings, type VoiceEngine } from "@/lib/voice/settings";
 import { readAloud } from "@/lib/voice/read-aloud";
-import { KOKORO_SAMPLE_TEXT, KOKORO_VOICES, kokoroVoiceName } from "../../../shared/voice/kokoro";
+import { DEFAULT_KOKORO_VOICE, KOKORO_SAMPLE_TEXT, KOKORO_VOICES, kokoroVoiceName } from "../../../shared/voice/kokoro";
+import { DEFAULT_NATURAL_VOICE, NATURAL_VOICES } from "../../../shared/voice/phonon";
 import type { VoiceMode } from "../../../shared/voice/session-machine";
-import type { VoicePackId, VoicePackStatus } from "../../../shared/voice/types";
+import type { NaturalVoiceEngine, VoicePackStatus } from "../../../shared/voice/types";
 
-const PACK_TEXT: Record<VoicePackId, { label: string; description: string }> = {
-  speech: {
-    label: "Natural voice",
-    description: "Kokoro, a small open voice model, plus an English pronunciation dictionary.",
-  },
-  listening: {
-    label: "Listening",
-    description: "Moonshine, a small open speech recognition model. Needed to talk to Cairn.",
-  },
-};
+function packText(pack: VoicePackStatus): { label: string; description: string } {
+  if (pack.id === "listening") {
+    return { label: "Listening", description: "Moonshine, a small open speech recognition model. Needed to talk to Cairn." };
+  }
+  return pack.engine === "phonon"
+    ? { label: "Natural voice", description: "Phonon, a small voice model that runs on this Mac's Neural Engine. The same voices as Cairn on iPhone." }
+    : { label: "Natural voice", description: "Kokoro, a small open voice model, plus an English pronunciation dictionary." };
+}
+
+/** The voices of the natural voice on this computer, as select options. */
+function voiceOptions(engine: NaturalVoiceEngine): { value: string; label: string }[] {
+  return engine === "phonon"
+    ? NATURAL_VOICES.map((v) => ({ value: v.id, label: `${v.id} (${v.gender}, ${v.accent})` }))
+    : KOKORO_VOICES.map((v) => ({ value: v.id, label: kokoroVoiceName(v) }));
+}
 
 const SPEEDS = [0.8, 0.9, 1, 1.1, 1.25].map((v) => ({ value: v, label: v === 1 ? "Normal" : `${v}×` }));
 
 /** One downloadable voice model with its Download / Remove control. Also used in onboarding. */
 export function PackRow({ pack, onChange }: { pack: VoicePackStatus; onChange: () => void }) {
-  const text = PACK_TEXT[pack.id];
+  const text = packText(pack);
   const [busy, setBusy] = useState(false);
   const install = () => {
     setBusy(true);
@@ -47,6 +53,7 @@ export function PackRow({ pack, onChange }: { pack: VoicePackStatus; onChange: (
     pack.state === "ready" ? "Downloaded" :
     pack.state === "downloading" ? `Downloading, ${pack.progress}%` :
     pack.state === "error" ? `Download failed: ${pack.error ?? "unknown error"}` :
+    pack.update ? `A faster version is ready to download, about ${pack.approxMb} MB` :
     `About ${pack.approxMb} MB`;
   return (
     <SettingsRow label={text.label} description={`${text.description} ${status}.`}>
@@ -56,7 +63,7 @@ export function PackRow({ pack, onChange }: { pack: VoicePackStatus; onChange: (
         </IconButton>
       ) : (
         <Button size="sm" variant="default" disabled={busy || pack.state === "downloading"} onClick={install}>
-          <Download size={12} /> {pack.state === "error" ? "Try again" : "Download"}
+          <Download size={12} /> {pack.state === "error" ? "Try again" : pack.update ? "Update" : "Download"}
         </Button>
       )}
     </SettingsRow>
@@ -85,7 +92,14 @@ export function VoiceSettings() {
     return <p className="text-sm text-[var(--text-tertiary)]">Voice mode needs the Cairn desktop app.</p>;
   }
 
-  const speechReady = packs.find((p) => p.id === "speech")?.state === "ready";
+  const speechPack = packs.find((p) => p.id === "speech");
+  const speechReady = speechPack?.state === "ready";
+  const engine: NaturalVoiceEngine = speechPack?.engine ?? "kokoro";
+  const voices = voiceOptions(engine);
+  const fallbackVoice = engine === "phonon" ? DEFAULT_NATURAL_VOICE : DEFAULT_KOKORO_VOICE;
+  const voice = voices.some((v) => v.value === settings.voice) ? settings.voice : fallbackVoice;
+  // Phonon speaks at one speed, as on iPhone; the system voice still follows the setting.
+  const fixedSpeed = settings.engine === "natural" && engine === "phonon";
 
   return (
     <div className="space-y-8">
@@ -114,7 +128,7 @@ export function VoiceSettings() {
           <Select<VoiceEngine>
             ariaLabel="Voice engine"
             value={settings.engine}
-            options={[{ value: "kokoro", label: "Natural voice" }, { value: "system", label: "System voice" }]}
+            options={[{ value: "natural", label: "Natural voice" }, { value: "system", label: "System voice" }]}
             onChange={(engine) => updateVoiceSettings({ engine })}
           />
         </SettingsRow>
@@ -122,35 +136,39 @@ export function VoiceSettings() {
           <div className="flex items-center gap-1">
             <Select<string>
               ariaLabel="Natural voice"
-              value={settings.voice}
-              options={KOKORO_VOICES.map((v) => ({ value: v.id, label: kokoroVoiceName(v) }))}
+              value={voice}
+              options={voices}
               onChange={(voice) => updateVoiceSettings({ voice })}
-              disabled={settings.engine !== "kokoro"}
+              disabled={settings.engine !== "natural"}
             />
             <IconButton
               label="Play a sample"
-              disabled={settings.engine === "kokoro" && !speechReady}
+              disabled={settings.engine === "natural" && !speechReady}
               onClick={() => readAloud("voice-settings-sample", KOKORO_SAMPLE_TEXT)}
             >
               <Play size={14} />
             </IconButton>
           </div>
         </SettingsRow>
-        <SettingsRow label="Speaking speed">
+        <SettingsRow label="Speaking speed" description={fixedSpeed ? "The natural voice on this Mac speaks at one speed." : undefined}>
           <Select<number>
             ariaLabel="Speaking speed"
-            value={settings.speed}
+            value={fixedSpeed ? 1 : settings.speed}
             options={SPEEDS}
             onChange={(speed) => updateVoiceSettings({ speed })}
+            disabled={fixedSpeed}
           />
         </SettingsRow>
       </SettingsGroup>
 
-      <SettingsGroup title="Voice downloads" description="Downloaded once from Hugging Face and PyPI, then used offline.">
+      <SettingsGroup
+        title="Voice downloads"
+        description={engine === "phonon" ? "Downloaded once from GitHub and Hugging Face, then used offline." : "Downloaded once from Hugging Face and PyPI, then used offline."}
+      >
         {packs.map((pack) => <PackRow key={pack.id} pack={pack} onChange={refresh} />)}
         {error && <p className="text-xs text-[var(--danger)]">{error}</p>}
         <p className="text-2xs text-[var(--text-tertiary)]">
-          Kokoro-82M and Misaki are Apache-2.0 licensed by hexgrad. Moonshine is MIT licensed by Useful Sensors.
+          {engine === "phonon" ? "Phonon 31m and its code are Apache-2.0 licensed by Gradium (the code also MIT)." : "Kokoro-82M and Misaki are Apache-2.0 licensed by hexgrad."} Moonshine is MIT licensed by Useful Sensors.
         </p>
       </SettingsGroup>
     </div>

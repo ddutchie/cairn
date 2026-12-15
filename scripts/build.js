@@ -83,6 +83,8 @@ run(`node scripts/fetch-cross-arch-natives.js ${platformFlags}`);
 if (platforms.mac) {
   run("node scripts/build-native-arcade-mac.js --arch arm64");
   run("node scripts/build-native-arcade-mac.js --arch x64");
+  // 6c. The natural voice helper (Phonon) for Apple silicon; Intel Macs use Kokoro.
+  run("node scripts/build-phonon-mac.js --arch arm64");
 }
 
 // 7. Package with electron-builder

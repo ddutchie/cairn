@@ -124,7 +124,6 @@ today-debug-*.json
 # Xcode per-user state (window layout, scheme order)
 xcuserdata/
 
-# Local A Little Fire review exports
-/tmp/little-fire-sheets/
-/tmp/little-fire-tv-bench/
-/tmp/little-fire-ios-bench/
+# Local scratch output: benches, previews, review exports. Nothing in it is tracked.
+/tmp/
+/.cache/phonon/

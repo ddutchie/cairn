@@ -60,9 +60,10 @@ describe("Kokoro file sizes", () => {
     expect(isKokoroFileSize(kokoroVoiceFile("af_heart"), KOKORO_VOICE_BYTES)).toBe(true);
     expect(isKokoroFileSize(kokoroVoiceFile("af_heart"), KOKORO_VOICE_BYTES - 4)).toBe(false);
     expect(isKokoroFileSize(kokoroVoiceFile("af_heart"), -1)).toBe(false);
-    // A 404 page or a cut-off download is far smaller than the 92 MB model.
+    // A 404 page or a cut-off download is far smaller than the 325 MB model.
     expect(isKokoroFileSize(KOKORO_MODEL_FILE, 4_096)).toBe(false);
-    expect(isKokoroFileSize(KOKORO_MODEL_FILE, 92_361_116)).toBe(true);
+    expect(isKokoroFileSize(KOKORO_MODEL_FILE, 92_361_116)).toBe(false);
+    expect(isKokoroFileSize(KOKORO_MODEL_FILE, 325_532_232)).toBe(true);
   });
 });
 
