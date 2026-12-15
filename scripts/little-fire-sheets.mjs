@@ -15,12 +15,16 @@ const gate = selection.includes("--gate");
 const refuge = selection.includes("--refuge");
 const chores = selection.includes("--chores");
 const yards = selection.includes("--yards");
-const village = chores || yards || refuge || gate || routine || selection.includes("--village");
+const portrait = selection.includes("--camp-portrait");
+const closeCamps = selection.includes("--camp-trades");
+const camps = portrait || closeCamps || selection.includes("--camps");
+const village = camps || chores || yards || refuge || gate || routine || selection.includes("--village");
 const lighting = village || heroSheets || hud || campaign || selection.includes("--lighting");
 const root = fileURLToPath(new URL("../shared/arcade/", import.meta.url));
 const bundle = buildSync({
   stdin: { resolveDir: root, contents: `
     ${lighting || selection.includes("--buildings") ? `
+      export { fbSizeFor } from "./pixel/raster3d";
       export { drawVillage } from "./little-fire/passes/village";
       export { doorOf } from "./little-fire/systems/village";
       export { IDLE_TICKS, SCENE_TICKS } from "./little-fire/attract";
@@ -234,9 +238,10 @@ if (heroSheets) {
 // Capture the software 3D pass before the interface is composited.
 if (lighting) {
   mkdirSync(directory, { recursive: true });
-  const width = 288, height = 162;
+  const viewport = portrait ? { width: 233, height: 320 } : { width: 288, height: 162 };
+  const { w: width, h: height } = game.fbSizeFor(viewport.width, viewport.height);
   const columns = heroSheets ? outfits.length : gate ? 2 : campaign || village ? 3 : 2;
-  const rows = heroSheets ? heroes.length : campaign ? game.ACT_DAYS : 2;
+  const rows = camps ? 6 : heroSheets ? heroes.length : campaign ? game.ACT_DAYS : 2;
   const stride = width * columns * 3 + 1;
   const pixels = Buffer.alloc(stride * height * rows);
   function capture(sim, index = -1) {
@@ -260,7 +265,7 @@ if (lighting) {
     }, sim);
     return (slot = index) => {
       index = slot;
-      if (village) renderer.camZoom = chores ? (slot === 5 ? 1.65 : 3.7) : yards ? 4.2 : refuge ? 1.45 : gate ? (slot < 2 ? 1.65 : 1.9) : routine ? (slot < 3 ? 1 : 2.1) : 3.5;
+      if (village && !portrait && !closeCamps) renderer.camZoom = camps ? 2.35 : chores ? (slot === 5 ? 1.65 : 3.7) : yards ? 4.2 : refuge ? 1.45 : gate ? (slot < 2 ? 1.65 : 1.9) : routine ? (slot < 3 ? 1 : 2.1) : 3.5;
       captured = false;
       renderer.draw();
       if (slot >= 0 && !captured) throw new Error("Missing software frame");
@@ -280,6 +285,39 @@ if (lighting) {
       }
     }
     writeSheet("gameplay", width * columns, height * rows, pixels);
+  } else if (camps) {
+    const sim = new game.LittleFireSim({ ...viewport, standalone: true });
+    sim.standaloneSeed = 1;
+    sim.startGame("melee");
+    const sites = [...sim.npcs, sim.rimNomad];
+    sim.village.burned = true;
+    sites.push(sim.relocateRimNomad());
+    for (const [row, site] of sites.entries()) {
+      sim.village.burned = row === 5;
+      sim.rimNomad = sites[row === 5 ? 5 : 4];
+      for (const column of [0, 1, 2]) {
+        const night = column === 1;
+        sim.phase = night ? "night" : "day";
+        sim.cycleTick = sim.t = sim.animT = Math.round(game.CYCLE_FRAMES * (night ? .84 : .38));
+        sim.snowCover = column === 2 ? 1 : 0;
+        if (row < 4) {
+          site.level = column === 2 ? site.maxLevel : column;
+          site.stackFuel = night ? 10 : site.stackMax;
+        }
+        if (row >= 4) site.tradedToday = column === 2;
+        const behind = portrait && column === 2;
+        const side = Math.sign(site.x - site.fireX);
+        const x = behind ? site.x + side * 16 : site.fireX + (closeCamps ? -side * 12 : side * 8);
+        const y = behind ? site.y + 15 : site.fireY - 10;
+        sim.npcTrade = closeCamps && row < 4 ? site : null;
+        sim.nomadTrade = closeCamps && row >= 4 ? site : null;
+        Object.assign(sim.hero, { x, y, z: sim.surfaceZ(x, y) });
+        const draw = capture(sim);
+        draw(-1);
+        draw(row * columns + column);
+      }
+    }
+    writeSheet(portrait ? "camp-portrait" : closeCamps ? "camp-trades" : "camps", width * columns, height * rows, pixels);
   } else if (chores) {
     const sim = new game.LittleFireSim({ width, height, standalone: true });
     sim.standaloneSeed = 1;

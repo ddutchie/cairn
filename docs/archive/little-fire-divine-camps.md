@@ -1,6 +1,6 @@
 # A Little Fire — gods by the fire
 
-Planned art pass for the four wanderers and Bram. The player should recognise each camp by silhouette on a first visit and piece together its owner's identity on return visits. Keep the mortal names, trades and dialogue. The god names below are for the team.
+Completed art pass for the four wanderers and Bram. The player should recognise each camp by silhouette on a first visit and piece together its owner's identity on return visits. Keep the mortal names, trades and dialogue. The god names below are for the team.
 
 ## The five disguises
 
@@ -12,7 +12,7 @@ Planned art pass for the four wanderers and Bram. The player should recognise ea
 | Vela · Freyja | A teal wool canopy, amber beads and a low weaving frame in Peat Hollow | Twin cat carvings flank the loom. A single gold thread runs through the wool. | On a wisp upgrade, the thread catches its light from end to end. |
 | Bram · Loki | A folding red-and-flax stall in the village, reduced to a pack and stool on the rim | A knotted cord and a little salmon clasp appear on his pack in both locations. | After a bargain the clasp flips to show a different colour. The trade stays exactly as promised. |
 
-## Build order
+## Implementation
 
 1. **Establish the shared Nordic camp style.** Reuse the village's pegged timbers, stone footings, coloured wool and metal bands. Give every site one large shape and one small clue. Leave the approach, interaction radius, fire, fuel stack, banner and speech label visible. Mirror placement for camps on opposite sides of the map. Keep props walkable.
 2. **Build the five signatures.** Start with Torin and Lyra to test a heavy and a light shelter. Follow with Orin and Vela. Attach Bram's portable clue to him so it moves with his camp after the raid. Leave the fallen market cloth behind. Use stable NPC IDs, independent of biome quadrant, accent colour and role shared with villagers.
