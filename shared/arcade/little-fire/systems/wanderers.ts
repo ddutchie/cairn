@@ -2,6 +2,7 @@
  * The wanderers camped round the clearing and the wisps they keep: chatter,
  * trading and camp upgrades, and the babble voices that speak their lines.
  */
+import { CampMoments } from "./camp-moments";
 import { arcadeFx } from "../../pixel/fx-settings";
 import { hudFrame } from "../../pixel/hud";
 import { clamp } from "../../pixel/kinds";
@@ -25,6 +26,7 @@ export type WandererCtx = Pick<SimCtx,
 export class WandererSystem {
   constructor(private readonly ctx: WandererCtx) {}
 
+  moments = new CampMoments();
   wispCd = 0;
 
   /** Who is babbling right now (one line per speaker), and what is left to say. */
@@ -167,6 +169,7 @@ export class WandererSystem {
     }
 
     npc.level++;
+    if (!this.ctx.calm) this.moments.upgrade(npc, this.ctx.t);
     npc.stackFuel = npc.stackMax;
     this.ctx.tradesMade++;
     this.ctx.addScore(80 * npc.level);
@@ -211,6 +214,7 @@ export class WandererSystem {
   }
 
   stepNpcsAndWisps(): void {
+    this.moments.step(this.ctx, this.babbles.length > 0);
     const fadeMult = Math.max(0.55, 1 - this.ctx.boons.heartwood * 0.12);
     const lanternDmgMult = 1 + this.ctx.boons.lantern * 0.15;
     for (const n of this.ctx.npcs) {

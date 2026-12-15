@@ -1,3 +1,4 @@
+import { bargainAge } from "../systems/camp-moments";
 import { LowPoly } from "../../pixel/lowpoly";
 import type { Mesh3D } from "../../pixel/raster3d";
 import { mulberry32 } from "../../pixel/terrain";
@@ -108,13 +109,34 @@ export function drawCampCraft(f: NpcsFrame, id: NpcRole, owner: { x: number; y: 
   if (fade === "hide") return;
   f.fb.stipple = fade === "stipple";
   f.fb.drawMesh(f.cam, craft(id, f.sim.snowCover > .28), x, y, z, -side * .24, 1);
+  const age = f.sim.calm ? Infinity : bargainAge(owner, f.sim.t);
+  if (id === "mystic" && age >= 0 && age < 65) {
+    const u = age / 4 - 8;
+    const px = x + u * .971 - side * 2, py = y - 8.6 - side * u * .238;
+    const glow = f.fb.glowPaint;
+    f.fb.glowPaint = 255;
+    f.fb.drawBox(f.cam, px - 1.4, py - 1, z + 8, px + 1.4, py + 1, z + 10, 255, 248, 171, true);
+    f.fb.glowPaint = glow;
+  }
   if (id === "peddler") {
+    const flip = Math.min(1, age / 24);
+    const width = Math.abs(Math.cos(flip * Math.PI));
     const traded = f.sim.rimNomad?.tradedToday;
-    const c = traded ? [75, 232, 212] : [255, 141, 105];
-    f.fb.drawBox(f.cam, x-3,y-6,z+11,x+2,y-5,z+14,c[0],c[1],c[2],true);
-    f.fb.drawBox(f.cam, x+2,y-6,z+10,x+4,y-5,z+15,c[0],c[1],c[2],true);
+    const c = traded && flip >= .5 ? [75, 232, 212] : [255, 141, 105];
+    f.fb.drawBox(f.cam, x-3*width,y-6,z+11,x+2*width,y-5,z+14,c[0],c[1],c[2],true);
+    f.fb.drawBox(f.cam, x+2*width,y-6,z+10,x+4*width,y-5,z+15,c[0],c[1],c[2],true);
   }
   if (id === "wayfarer") {
+    const tick = f.sim.t % 720;
+    if (!f.sim.calm && tick < 90) {
+      for (let i = 0; i < 5; i++) {
+        const a = tick - i * 7;
+        if (a < 0 || a > 60) continue;
+        const px = x + (i % 2 ? 10 : -10) + Math.sin(a * .13 + i) * 2;
+        const h = z + 34 - a * .48;
+        f.fb.drawBox(f.cam, px, y-6, h, px+1, y-5, h+1, 226, 249, 255, true);
+      }
+    }
     for (let i=1;i<=6;i++) {
       const u = owner.x + side * (i*2 + (i%2 ? 1 : -1)), v = owner.y - i*3;
       const ground = f.heightAt(u,v);

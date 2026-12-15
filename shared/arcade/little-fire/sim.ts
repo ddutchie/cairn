@@ -67,6 +67,7 @@ import { SettingsSystem, type SettingsCtx } from "./systems/settings";
 import { StorySystem, type StoryCtx } from "./systems/story";
 export { CUTAWAY_TICKS, METEOR_APPROACH, METEOR_IMPACT_AT, type Cutaway } from "./systems/cutaway";
 export { GEAR_SLOTS, SHEET_TABS, type GearSlot, type SheetTab } from "./systems/sheet";
+import { CampMoments } from "./systems/camp-moments";
 import { SoundSystem, type TracedHearing } from "./systems/soundscape";
 import { ProjectileSystem } from "./systems/projectiles";
 import { generateWorld } from "./world/generate";
@@ -1115,6 +1116,7 @@ export class LittleFireSim implements RendererPort {
     this.valhallaAfterCard = false;
     this.oathDay = 0;
     this.wandererSystem.babbles = [];
+    this.wandererSystem.moments = new CampMoments();
     this.cozySystem.cozySavedHero = null;
     this.shockwaves = [];
     this.projectiles = [];
