@@ -57,6 +57,11 @@ export function useNativeAudio(enabled: boolean, headTracking: boolean, runtime:
     };
   }, [enabled, runtime]);
 
+  // True once handed to the native graph. There is deliberately no per-cue
+  // Expo fallback after this point: session health is gated at startAudio
+  // (a failed audio script keeps active.current null and Expo keeps playing),
+  // and a failed individual render only loses one transient cue, which the
+  // engine counts as a stale effect for --audio-watch instead of replaying late.
   function play(msg: AudioMessage): boolean {
     if (msg.type === "music" || msg.type === "ambience") loops.current.set(msg.type, msg);
     const send = active.current;

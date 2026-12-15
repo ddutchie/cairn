@@ -7,6 +7,7 @@
 import { useCairnStore } from "@/store";
 import { revealCard, revealNote } from "@/lib/events";
 import { isView } from "@/lib/views";
+import { useOtherProjectItem } from "./other-project-item";
 import type { ConversationSurface } from "@/components/conversation/conversation-surface";
 import type { WorkbenchItem } from "@/lib/workbench-tabs";
 
@@ -21,6 +22,14 @@ function workbenchItem(target: RefTarget): WorkbenchItem {
 
 export function openRef(target: RefTarget, surface: ConversationSurface): void {
   const s = useCairnStore.getState();
+  if (target.type === "note" || target.type === "task") {
+    // Another project's item opens in place: switching project would close the chat thread.
+    const entity = target.type === "note" ? s.notes.find((n) => n.id === target.id) : s.cards.find((c) => c.id === target.id);
+    if (entity && s.activeProjectId && entity.projectId !== s.activeProjectId) {
+      useOtherProjectItem.getState().open({ type: target.type, id: target.id, heading: target.type === "note" ? target.heading : undefined });
+      return;
+    }
+  }
   if (surface === "agent") {
     s.openWorkbenchItem(workbenchItem(target), { preview: true });
     s.setAgentWorkbenchTab("editor");

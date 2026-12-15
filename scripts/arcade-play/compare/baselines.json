@@ -1,0 +1,25 @@
+{
+  "settings": {
+    "frames": 40,
+    "scale": 2,
+    "grain": false,
+    "quality": "high"
+  },
+  "scenes": {
+    "title": {
+      "meanAbs": 7.48
+    },
+    "day": {
+      "meanAbs": 9.48
+    },
+    "dusk": {
+      "meanAbs": 12.56
+    },
+    "night": {
+      "meanAbs": 8.82
+    },
+    "river": {
+      "meanAbs": 10.01
+    }
+  }
+}
