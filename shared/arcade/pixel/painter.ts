@@ -41,6 +41,8 @@ export interface PixelSurface<Img = unknown, Frame = unknown> {
   drawImage(img: Img, x: number, y: number, alpha?: number): void;
   drawImageRect(img: Img, sx: number, sy: number, sw: number, sh: number, dx: number, dy: number, dw: number, dh: number, alpha?: number): void;
   drawRGBA?(w: number, h: number, rgba: Uint8Array, dx: number, dy: number, dw: number, dh: number, alpha?: number): void;
+  /** Draw a named HUD image asset (e.g. "steam-logo"), returning true when loaded and drawn. */
+  drawHudImage?(name: string, dx: number, dy: number, dw: number, dh: number, alpha?: number): boolean;
   /** Optional GPU 3D framebuffer path: renders recorded tris on WebGL2 and blits directly. Return true when handled. */
   drawFB?(fb: Framebuffer3D, dx: number, dy: number, dw: number, dh: number, alpha?: number): boolean;
   drawTintedImage(img: Img, x: number, y: number, color: string, alpha?: number): void;
@@ -504,6 +506,9 @@ export abstract class PixelPainter<Img = unknown, Frame = unknown> {
   }
   protected textC(s: string, cx: number, y: number, color: string, k = 1, shadow: string | null = INK): void {
     this.text(s, cx - textWidth(s, k) / 2, y, color, k, shadow);
+  }
+  protected hudImage(name: string, dx: number, dy: number, dw: number, dh: number, alpha = 1): boolean {
+    return this.surface.drawHudImage?.(name, dx, dy, dw, dh, alpha) ?? false;
   }
   protected textIn(s: string, cx: number, y: number, color: string, k = 1, pad = 2): void {
     const w = textWidth(s, k);

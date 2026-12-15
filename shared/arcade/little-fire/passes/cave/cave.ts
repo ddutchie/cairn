@@ -169,7 +169,7 @@ export type CaveFrame = Pick<FrameCtx,
   | "fireflies" | "flashes" | "fog" | "gearShot" | "heightAt" | "heightFn" | "heroMove" | "lastCam" | "lastWakeSteps"
   | "lastWalk" | "line" | "liveFoes" | "pill" | "pitBaseZ" | "probeWeaponAcoustics" | "propR2" | "px" | "rect"
   | "rigs" | "sim" | "speechBubble" | "splatTick" | "stepCaveBlows" | "stepFlashes" | "strokeRect" | "sunExposure"
-  | "text" | "textC" | "tickerText" | "toScreen2D" | "tryGpuPost" | "weather" | "wxLights">;
+  | "text" | "textC" | "tickerText" | "hudImage" | "toScreen2D" | "tryGpuPost" | "weather" | "wxLights">;
 
 function gearRevealSpot(cave: NonNullable<LittleFireSim["cave"]>, chest: { x: number; y: number }, z: number) {
   const { heroSide, heroBack } = GEAR_CHEST_STAGE;

@@ -1,3 +1,5 @@
+import Foundation
+import ImageIO
 import JavaScriptCore
 @preconcurrency import Metal
 #if canImport(MetalFX)
@@ -552,6 +554,41 @@ final class NativeGameView: PlatformView {
         return pod.url(forResource: resource, withExtension: "js")
     }
 
+    private static func loadSpriteTexture(device: MTLDevice, url: URL) -> MTLTexture? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+        let w = cg.width, h = cg.height
+        guard w > 0, h > 0 else { return nil }
+        var rgba = [UInt8](repeating: 0, count: w * h * 4)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                  data: &rgba,
+                  width: w,
+                  height: h,
+                  bitsPerComponent: 8,
+                  bytesPerRow: w * 4,
+                  space: space,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else { return nil }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        // overlayPipeline uses straight sourceAlpha blending; un-premultiply once on load.
+        for i in stride(from: 0, to: rgba.count, by: 4) {
+            let a = Int(rgba[i + 3])
+            if a > 0 && a < 255 {
+                rgba[i] = UInt8(min(255, (Int(rgba[i]) * 255 + a / 2) / a))
+                rgba[i + 1] = UInt8(min(255, (Int(rgba[i + 1]) * 255 + a / 2) / a))
+                rgba[i + 2] = UInt8(min(255, (Int(rgba[i + 2]) * 255 + a / 2) / a))
+            }
+        }
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm_srgb, width: w, height: h, mipmapped: false)
+        desc.usage = .shaderRead
+        guard let tex = device.makeTexture(descriptor: desc) else { return nil }
+        rgba.withUnsafeBytes {
+            tex.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: w * 4)
+        }
+        return tex
+    }
+
     private static func splashLogoURL() -> URL? {
         if let url = Bundle.main.url(forResource: "steam-logo", withExtension: "png") { return url }
         let owner = Bundle(for: NativeGameView.self)
@@ -996,6 +1033,10 @@ final class NativeGameView: PlatformView {
         let blank = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: 1, height: 1, mipmapped: false)
         blank.usage = .shaderRead
         puddleTexture = device.makeTexture(descriptor: blank)
+        if let logoURL = Self.splashLogoURL() {
+            hudSpriteTexture = Self.loadSpriteTexture(device: device, url: logoURL)
+        }
+        context.setObject(hudSpriteTexture != nil, forKeyedSubscript: "nativeHasHudSprite" as NSString)
         grassTemplateCount = copy(game.objectForKeyedSubscript("grassTemplate"), into: &grassTemplate) / 16
         if let encoded = game.objectForKeyedSubscript("blueNoise")?.toString(),
            let data = Data(base64Encoded: encoded) {
@@ -1032,6 +1073,7 @@ final class NativeGameView: PlatformView {
 
     private var splashOverlay: PlatformView?
     private var didDismissSplash = false
+    private var hudSpriteTexture: MTLTexture?
 
     private final class SplashOverlayView: PlatformView {
         #if os(macOS)
@@ -1227,6 +1269,7 @@ final class NativeGameView: PlatformView {
         var size = SIMD2<Float>(Float(width), Float(height))
         encoder.setVertexBytes(&size, length: MemoryLayout<SIMD2<Float>>.size, index: 1)
         encoder.setVertexBuffer(overlay, offset: 0, index: 0)
+        encoder.setFragmentTexture(hudSpriteTexture ?? puddleTexture, index: 0)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: hudCount)
     }
     private var hudCount = 0
