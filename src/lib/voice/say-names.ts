@@ -5,20 +5,21 @@
 import { useCairnStore } from "@/store";
 import { sayAsReplacer } from "../../../shared/voice/say-as";
 
-/** How long the first sentence waits for People before it is said with names as written. */
-const LOAD_WAIT_MS = 1000;
-
 let cached: { people: unknown; say: (text: string) => string } | null = null;
 let loading: Promise<void> | null = null;
 
-/** Resolves once People are loaded (or after a short wait), so the first sentence already knows the spellings. */
+/**
+ * Resolves once People have loaded, so the first sentence already knows the
+ * spellings. `loadPeople` always settles (a failed load is reported and
+ * resolves), so speech is never held up for good.
+ */
 export function sayNamesReady(): Promise<void> {
   const s = useCairnStore.getState();
   if (s.peopleLoaded) return Promise.resolve();
   loading ??= s.loadPeople().finally(() => {
     loading = null;
   });
-  return Promise.race([loading, new Promise<void>((resolve) => setTimeout(resolve, LOAD_WAIT_MS))]);
+  return loading;
 }
 
 /** The text with every name that has a "Say it as" swapped for that spelling. */
