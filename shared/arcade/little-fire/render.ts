@@ -1,3 +1,4 @@
+import { ArrivalCamera } from "./arrival-camera";
 import { AttractMode } from "./attract";
 import { type AcousticProbe, type AcousticReflection } from "../pixel/acoustics";
 import { CharacterRigs } from "./character-rigs";
@@ -183,6 +184,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private camSX = 0;
   private camSY = 8;
   private camSZ = 6;
+  private readonly arrival = new ArrivalCamera();
   private camZoom = 1;
   /** The sim's `cameraCut` last seen: when it moves, the camera snaps to the hero. */
   private cameraCut = 0;
@@ -391,6 +393,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     let ry = isTitle ? 8 : fy + (overFire ? 0 : s.hero.vy * subDt);
     const rz = isTitle ? 6 : fz + 8;
 
+    let hasNear = false;
     let zt = 1;
     if (isOver) {
       // Death cam: push in for a true action shot of where the hero fell.
@@ -403,7 +406,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         ry += Math.cos(s.hero.yaw) * 8;
       }
       let nearD2 = 140 * 140;
-      let ex = 0, ey = 0, hasNear = false;
+      let ex = 0, ey = 0;
       for (const e of s.enemies) {
         if (e.hp <= 0) continue;
         const dx = e.x - s.hero.x, dy = e.y - s.hero.y, d2 = dx * dx + dy * dy;
@@ -440,6 +443,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.camFX = this.camSX = rx;
       this.camFY = this.camSY = ry;
       this.camFZ = this.camSZ = rz;
+      this.arrival.reset();
       this.camZoom = 1;
       this.cozyBlend = isTitle ? 0 : cozyTargetBlend;
       this.npcBlend = isTitle ? 0 : npcTargetBlend;
@@ -468,6 +472,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }
     }
 
+    const arrival = this.arrival;
+    arrival.step(s, camRes.steps, hasNear);
+
     // A cutaway flies the camera from here to the moment and back (`sim.cutawayBlend`), a touch
     // wider for a meteor so the sky it falls from is in view.
     const cut = s.cutaway, ck = s.cutawayBlend;
@@ -475,20 +482,21 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const ty = cut ? this.camSY + (cut.y - this.camSY) * ck : this.camSY;
     const tz = cut ? this.camSZ + (cut.z - this.camSZ) * ck : this.camSZ;
     const shotZoom = cut?.kind === "meteor" || cut?.kind === "dawn" ? 0.8 : cut?.kind === "village" ? 1 : 1.15;
-    const zoomNow = this.camZoom + (shotZoom - this.camZoom) * ck;
+    const zoomNow = this.camZoom + (shotZoom - this.camZoom) * ck + arrival.zoom * (1 - ck);
+    const ax = tx + arrival.x * (1 - ck), ay = ty + arrival.y * (1 - ck);
     const shake = s.calm || s.cozyMode || focusNpc || outcome || gearOpen ? 0 : s.shake;
     const jx = Math.sin(s.t * 1.9) * shake * 1.5;
     const jz = Math.cos(s.t * 2.3) * shake * 1.1;
 
     const sway = isTitle ? Math.sin(s.t * 0.01) * 18 : 0;
     const eye = {
-      x: tx + sway + jx,
-      y: ty - (isTitle ? 178 : 192 / zoomNow),
-      z: tz + (isTitle ? 160 : 178 / zoomNow) + jz,
+      x: ax + sway + jx,
+      y: ay - (isTitle ? 178 : 192 / zoomNow),
+      z: tz + (isTitle ? 160 : 178 / zoomNow) + jz + arrival.lift * (1 - ck),
     };
     const target = {
-      x: tx,
-      y: ty + 14,
+      x: ax,
+      y: ay + 14,
       z: tz,
     };
 

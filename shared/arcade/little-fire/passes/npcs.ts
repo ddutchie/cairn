@@ -136,6 +136,7 @@ export function drawNpcs(f: NpcsFrame): void {
     // Camp banner in the wanderer's colours (slice 20), snapping in the wind.
     drawCampCraft(f, n.id, n);
     const bx = n.fireX - Math.sign(n.x - n.fireX) * 20, by = n.fireY + 10;
+    if (f.foregroundFade(cam, cx, cy, f.cz, bx, by, f.heightAt(bx, by) + 36, 10) !== "none" || Math.hypot(s.hero.x - bx, s.hero.y - by) < 12) continue;
     if (!s.calm) {
       const sw = treeWind(s.weather, s.gustWarn) * 1.4 * (0.7 + 0.3 * Math.sin(s.t * 0.27 + n.fireX * 0.07));
       fb.swayX = sw;
@@ -165,6 +166,7 @@ export function drawRimNomad(f: NpcsFrame): void {
     drawCampCraft(f, "peddler", nm);
     if (f.conversationNpc === nm) return;
     const bx = nm.fireX - Math.sign(nm.x - nm.fireX) * 20, by = nm.fireY + 10;
+    if (f.foregroundFade(cam, cx, cy, f.cz, bx, by, f.heightAt(bx, by) + 36, 10) !== "none" || Math.hypot(s.hero.x - bx, s.hero.y - by) < 12) return;
     if (!s.calm) {
       const sw = treeWind(s.weather, s.gustWarn) * 1.4 * (0.7 + 0.3 * Math.sin(s.t * 0.27 + nm.fireX * 0.07));
       fb.swayX = sw;

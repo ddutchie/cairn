@@ -17,7 +17,8 @@ const chores = selection.includes("--chores");
 const yards = selection.includes("--yards");
 const portrait = selection.includes("--camp-portrait");
 const closeCamps = selection.includes("--camp-trades");
-const camps = portrait || closeCamps || selection.includes("--camps");
+const arrivals = selection.includes("--arrivals");
+const camps = arrivals || portrait || closeCamps || selection.includes("--camps");
 const village = camps || chores || yards || refuge || gate || routine || selection.includes("--village");
 const lighting = village || heroSheets || hud || campaign || selection.includes("--lighting");
 const root = fileURLToPath(new URL("../shared/arcade/", import.meta.url));
@@ -265,7 +266,7 @@ if (lighting) {
     }, sim);
     return (slot = index) => {
       index = slot;
-      if (village && !portrait && !closeCamps) renderer.camZoom = camps ? 2.35 : chores ? (slot === 5 ? 1.65 : 3.7) : yards ? 4.2 : refuge ? 1.45 : gate ? (slot < 2 ? 1.65 : 1.9) : routine ? (slot < 3 ? 1 : 2.1) : 3.5;
+      if (village && !arrivals && !portrait && !closeCamps) renderer.camZoom = camps ? 2.35 : chores ? (slot === 5 ? 1.65 : 3.7) : yards ? 4.2 : refuge ? 1.45 : gate ? (slot < 2 ? 1.65 : 1.9) : routine ? (slot < 3 ? 1 : 2.1) : 3.5;
       captured = false;
       renderer.draw();
       if (slot >= 0 && !captured) throw new Error("Missing software frame");
@@ -295,6 +296,19 @@ if (lighting) {
     for (const [row, site] of sites.entries()) {
       sim.village.burned = row === 5;
       sim.rimNomad = sites[row === 5 ? 5 : 4];
+      if (arrivals) {
+        const draw = capture(sim);
+        sim.t = sim.animT = sim.cycleTick = 1600;
+        sim.phase = "day";
+        for (let d = 170; d >= 14; d -= 2) {
+          const x = site.fireX, y = site.fireY - d;
+          Object.assign(sim.hero, { x, y, z: sim.surfaceZ(x, y) });
+          sim.t += 2;
+          const column = [110, 64, 14].indexOf(d);
+          draw(column < 0 ? -1 : row * columns + column);
+        }
+        continue;
+      }
       for (const column of [0, 1, 2]) {
         const night = column === 1;
         sim.phase = night ? "night" : "day";
@@ -319,7 +333,7 @@ if (lighting) {
         draw(row * columns + column);
       }
     }
-    writeSheet(portrait ? "camp-portrait" : closeCamps ? "camp-trades" : "camps", width * columns, height * rows, pixels);
+    writeSheet(arrivals ? "arrivals" : portrait ? "camp-portrait" : closeCamps ? "camp-trades" : "camps", width * columns, height * rows, pixels);
   } else if (chores) {
     const sim = new game.LittleFireSim({ width, height, standalone: true });
     sim.standaloneSeed = 1;
