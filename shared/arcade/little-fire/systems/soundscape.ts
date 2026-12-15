@@ -575,7 +575,7 @@ export class SoundSystem {
       || !!(rimNomad && rimNomad.sayTimer > 0 && near(rimNomad) < 85);
     if (speaking || this.danger) this.reply = undefined;
     if (this.reply && animT >= this.reply.at) {
-      const reply = village && localsAt(village, this.ctx.cycleTick).find(r => r.index === this.reply?.index);
+      const reply = village && localsAt(village, this.ctx.cycleTick, this.ctx.villageDressing).find(r => r.index === this.reply?.index);
       if (reply && near(reply) < 100) this.soundAt(this.ctx.soundRand() < .34 ? `voice-${reply.role}-cheer` : `voice-${reply.role}-hum`, reply, .43);
       this.reply = undefined;
     }
@@ -584,7 +584,7 @@ export class SoundSystem {
     if (this.danger || phase === "night" || speaking) return;
     const npc = this.ctx.npcs.find(n => n.sayTimer <= 0 && near(n) < 85);
     const house = village?.cottages.find(c => near(c) < 75);
-    const locals = village && (village.burned || near(village) < 225) ? localsAt(village, this.ctx.cycleTick)
+    const locals = village && (village.burned || near(village) < 225) ? localsAt(village, this.ctx.cycleTick, this.ctx.villageDressing)
       .filter(r => near(r) < 92).sort((a, b) => near(a) - near(b)) : [];
     const [speaker, other] = locals;
     if (speaker && (!house || this.ctx.soundRand() < .78)) {

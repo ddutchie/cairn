@@ -280,7 +280,14 @@ export class VillageSystem {
     const rocks = this.ctx.rocks;
     for (let i = rocks.length - 1; i >= 0; i--) {
       const r = rocks[i];
-      if ((r.kind === "rock" || r.kind === "flower") && (this.isGround(r.x, r.y) || this.blocks(r.x, r.y))) rocks.splice(i, 1);
+      if (r.kind !== "rock" && r.kind !== "flower") continue;
+      // A boulder centred off the path can still cover a doorstep.
+      const overhang = r.kind === "rock" && Math.hypot(r.x - cx, r.y - cy) < CLEARING_R &&
+        cottages.some(c => {
+          const d = doorOf(c, village);
+          return onSegment(r.x, r.y, cx, cy, d.x + d.nx * 3, d.y + d.ny * 3, 9.5 * r.scale + 1);
+        });
+      if (overhang || this.isGround(r.x, r.y) || this.blocks(r.x, r.y)) rocks.splice(i, 1);
     }
     return village;
   }
@@ -473,6 +480,16 @@ export function doorOf(c: Cottage, v: { x: number; y: number }): { x: number; y:
   return { x: c.x, y: c.y + ny * sz.hy, nx: 0, ny };
 }
 
+/** Centre of the work area opposite the lantern, shared by props and workers. */
+export function yardOf(c: Cottage, v: Village) {
+  const d = doorOf(c, v), sz = cottageSize(c);
+  const side = (c.id & 1) ? -1 : 1;
+  const offset = side * (d.nx ? sz.hy : sz.hx) * .65;
+  const x = d.x + d.nx * 4 + Math.abs(d.ny) * offset;
+  const y = d.y + d.ny * 4 + Math.abs(d.nx) * offset;
+  return { x, y, door: d };
+}
+
 export function roofRise(c: Cottage): number { return c.variant === 3 ? 26 : 19; }
 
 /** The top of a cottage's chimney, at one end of its roof ridge. */
@@ -519,7 +536,37 @@ export interface VillageProp {
 }
 export interface Garden { cottage: number; x0: number; y0: number; x1: number; y1: number; alongX: boolean }
 export interface Paver { x: number; y: number; hx: number; hy: number }
-export interface VillageDressing { paving: Paver[]; fences: VillageFence[]; gardens: Garden[]; props: VillageProp[]; wellR: number }
+export interface VillageDressing { jobs: (WorkRoute | null)[]; paving: Paver[]; fences: VillageFence[]; gardens: Garden[]; props: VillageProp[]; wellR: number }
+
+export interface WorkRoute {
+  points: { x: number; y: number }[];
+  yaw: number;
+  task: "garden" | "forge" | "wood" | "wool";
+}
+
+function workRoute(v: Village, index: number, garden: boolean, sign: number): WorkRoute {
+  const c = v.cottages[index], yard = yardOf(c, v), d = yard.door;
+  const { hx, hy } = cottageSize(c);
+  const smith = c.variant === 4, wood = c.variant === 5;
+  const tend = garden && index >= 3;
+  const task = tend ? "garden" : smith ? "forge" : wood ? "wood" : "wool";
+  const reach = wood ? 14 : smith ? 10 : 5;
+  const target = { x: yard.x + d.nx * reach, y: yard.y + d.ny * reach };
+  const points = [{ x: d.x + d.nx * 3, y: d.y + d.ny * 3 }];
+  let yaw = Math.atan2(-d.nx, -d.ny);
+  if (tend) {
+    // Stop outside the garden fence.
+    const tx = d.ny * sign, ty = d.nx * sign;
+    const corner = { x: d.x + d.nx * 12, y: d.y + d.ny * 12 };
+    points.push(corner, { x: corner.x + tx * (hx + 6), y: corner.y + ty * (hy + 6) });
+    const edge = { x: c.x - d.nx * (hx + 8), y: c.y - d.ny * (hy + 8) };
+    points.push({ x: edge.x + tx * (hx + 6), y: edge.y + ty * (hy + 6) });
+    yaw = Math.atan2(-tx, -ty);
+  } else {
+    points.push({ x: d.x + d.nx * (reach + 4), y: d.y + d.ny * (reach + 4) }, target);
+  }
+  return { points, yaw, task };
+}
 
 const dressings = new WeakMap<Village, VillageDressing>();
 /** Fence runs are at most this long between posts. */
@@ -658,7 +705,27 @@ export function villageDressing(v: Village, walkable: (x: number, y: number) => 
     path(d.x + d.nx * 3, d.y + d.ny * 3, 5);
   }
   path(v.x - Math.cos(v.bearing) * ring, v.y - Math.sin(v.bearing) * ring);
-  const out = { fences, gardens, props, paving, wellR: WELL_R };
+  // Check the route once, while the village is still being laid out.
+  const jobs = v.cottages.map((_, index) => {
+    const garden = index >= 3 && gardens.some(g => g.cottage === index);
+    const side = index % 2 ? -1 : 1;
+    for (const sign of garden ? [side, -side] : [side]) {
+      const route = workRoute(v, index, garden, sign);
+      const clear = route.points.every((p, i) => {
+        if (!i) return true;
+        const prev = route.points[i - 1], dx = p.x - prev.x, dy = p.y - prev.y;
+        const steps = Math.ceil(Math.hypot(dx, dy));
+        for (let k = 0; k <= steps; k++) {
+          const x = prev.x + dx * k / steps, y = prev.y + dy * k / steps;
+          if (inHouse(x, y, 2) || !walkable(x, y)) return false;
+        }
+        return true;
+      });
+      if (clear) return route;
+    }
+    return null;
+  });
+  const out = { fences, gardens, props, paving, jobs, wellR: WELL_R };
   dressings.set(v, out);
   return out;
 }

@@ -75,12 +75,28 @@ export function drawNpcs(f: NpcsFrame): void {
         fb.drawMesh(cam, bedroll(i), x, y, f.heightAt(x, y), -Math.atan2(x, y), 1, 1);
       }
     }
-    for (const r of localsAt(s.village, s.cycleTick)) {
+    for (const r of localsAt(s.village, s.cycleTick, s.villageDressing)) {
       if ((r.x - cx) ** 2 + (r.y - cy) ** 2 > propR2) continue;
       const kit = f.rigs.getNpcRig(r.role, r.accent, r.index);
       const z = f.heightAt(r.x, r.y);
       const pose = r.walk ? humanoidPose(kit.parts.length, kit.slot, r.stride, s.calm ? 0 : .86, -1, 0)
         : campPose(kit, r.role, s.animT, r.key.id, !r.working, -1, false, s.calm);
+      if (!s.calm && !r.walk) {
+        const beat = .5 + .5 * Math.sin(s.animT * .085 + r.index);
+        const torso = posePart(kit, pose, "torso")!, arm = posePart(kit, pose, "armR")!;
+        if (r.task === "garden") {
+          torso.pitch = .48 + .32 * beat;
+          posePart(kit, pose, "head")!.pitch = .42;
+          arm.pitch = -.85 + .52 * beat;
+          pose.lift -= 1 + beat;
+        } else if (r.task === "forge") {
+          arm.pitch = -.45 - 1.4 * beat ** 2;
+          torso.pitch = .35 * (1 - beat);
+        } else if (r.task === "market") {
+          posePart(kit, pose, "head")!.yaw += .55 * Math.sin(s.animT * .025 + r.index);
+          arm.pitch -= .55 * beat ** 3;
+        }
+      }
       if (r.timber) {
         posePart(kit, pose, "armL")!.pitch = -1.18;
         posePart(kit, pose, "armR")!.pitch = -1.18;

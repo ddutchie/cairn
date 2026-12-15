@@ -283,3 +283,21 @@ it("keeps diagonal stone approaches on the worn lanes", () => {
     expect(paving.filter(p => !sim.isDirtPath(p.x, p.y))).toEqual([]);
   }
 });
+
+it("routes the morning shift around cottages, then returns the workers to the market", async () => {
+  const { residentsAt } = await import("./systems/residents");
+  const sim = new LittleFireSim({ ...SIZE, standalone: true });
+  for (const seed of [1, 3, 10, 13, 27, 31, 56, 57]) {
+    sim.standaloneSeed = seed;
+    sim.startGame("melee");
+    const at = (tick: number) => residentsAt(sim.village!, tick, sim.villageDressing);
+    if (seed === 1) {
+      expect(at(700).map(r => r.task)).toEqual(expect.arrayContaining(["garden", "forge", "wood", "wool"]));
+      expect(at(1020)[2].timber).toBe(true);
+      expect(at(3400).every(r => r.task === "market")).toBe(true);
+    }
+    for (let t = 250; t < 1120; t += 10) {
+      expect(at(t).filter(r => !sim.canWalkTo(r.x, r.y))).toEqual([]);
+    }
+  }
+});

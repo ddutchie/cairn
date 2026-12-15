@@ -4,7 +4,7 @@
 import { laneProp, marketAwning, norseRoof, portal, stockade, watchTower, yardProp } from "./norse";
 import { clamp } from "../../pixel/kinds";
 import { propMesh } from "../../pixel/props";
-import { CLEARING_R, roofRise, chimneyOf, cottageSize, doorOf, ruinSign, type Cottage, type Village, type VillageStage } from "../systems/village";
+import { CLEARING_R, roofRise, yardOf, chimneyOf, cottageSize, doorOf, ruinSign, type Cottage, type Village, type VillageStage } from "../systems/village";
 import type { Mesh3D, Tri3D } from "../../pixel/raster3d";
 import type { CampFrame } from "./camp";
 
@@ -250,11 +250,7 @@ function replayVillage(f: CampFrame, bake: VillageBake): void {
 /** A household's striped wool survives the fire. Keep the doorway clear and
  * put the rack opposite the lantern. The cold camp is purely scenic. */
 function cottageYard(f: CampFrame, c: Cottage, v: Village, stage: VillageStage, put: VillagePut): void {
-  const d = doorOf(c, v), sz = cottageSize(c);
-  const side = (c.id & 1) ? -1 : 1;
-  const offset = side * (d.nx ? sz.hy : sz.hx) * .65;
-  const x = d.x + d.nx * 4 + Math.abs(d.ny) * offset;
-  const y = d.y + d.ny * 4 + Math.abs(d.nx) * offset;
+  const { door: d, x, y } = yardOf(c, v);
   const z = f.heightAt(x, y);
   const cloth = [[47, 125, 134], [172, 71, 47], [92, 98, 160]][c.variant % 3];
   const timber = [106, 71, 43], ash = [52, 43, 39], stripe = [232, 202, 139];

@@ -13,8 +13,9 @@ const heroSheets = selection.includes("--heroes");
 const routine = selection.includes("--residents");
 const gate = selection.includes("--gate");
 const refuge = selection.includes("--refuge");
+const chores = selection.includes("--chores");
 const yards = selection.includes("--yards");
-const village = yards || refuge || gate || routine || selection.includes("--village");
+const village = chores || yards || refuge || gate || routine || selection.includes("--village");
 const lighting = village || heroSheets || hud || campaign || selection.includes("--lighting");
 const root = fileURLToPath(new URL("../shared/arcade/", import.meta.url));
 const bundle = buildSync({
@@ -31,6 +32,7 @@ const bundle = buildSync({
     ` : ""}
     ${hud ? 'export { MemBackend } from "../../scripts/arcade-play/memory-backend";' : ""}
     export { portal, yardProp, watchTower, norseRoof } from "./little-fire/passes/norse";
+    export { residentsAt } from "./little-fire/systems/residents";
     export { HOUSEHOLDS } from "./little-fire/systems/residents";
     export { foeModel, HERO_SPECS, heroModel, npcModel } from "./little-fire/models";
     export { getForestMeshes, buildLogMesh, buildFirePitMesh, buildTentMesh, buildBridgeMesh } from "./little-fire/models";
@@ -258,7 +260,7 @@ if (lighting) {
     }, sim);
     return (slot = index) => {
       index = slot;
-      if (village) renderer.camZoom = yards ? 4.2 : refuge ? 1.45 : gate ? (slot < 2 ? 1.65 : 1.9) : routine ? (slot < 3 ? 1 : 2.1) : 3.5;
+      if (village) renderer.camZoom = chores ? (slot === 5 ? 1.65 : 3.7) : yards ? 4.2 : refuge ? 1.45 : gate ? (slot < 2 ? 1.65 : 1.9) : routine ? (slot < 3 ? 1 : 2.1) : 3.5;
       captured = false;
       renderer.draw();
       if (slot >= 0 && !captured) throw new Error("Missing software frame");
@@ -278,6 +280,21 @@ if (lighting) {
       }
     }
     writeSheet("gameplay", width * columns, height * rows, pixels);
+  } else if (chores) {
+    const sim = new game.LittleFireSim({ width, height, standalone: true });
+    sim.standaloneSeed = 1;
+    sim.startGame("melee");
+    const v = sim.village;
+    for (const [slot, [index, tick]] of [[1, 650], [6, 700], [0, 670], [2, 1020], [2, 1480], [-1, 3400]].entries()) {
+      Object.assign(sim, { cycleTick: tick, t: tick, animT: tick, phase: slot === 5 ? "dusk" : "day" });
+      const spot = index < 0 ? v : game.residentsAt(v, tick, sim.villageDressing)[index];
+      const x = spot.x + (index < 0 ? 0 : index === 1 ? 22 : slot === 3 ? -18 : -24), y = spot.y - (slot === 3 ? -10 : 12);
+      Object.assign(sim.hero, { x, y, z: sim.surfaceZ(x, y) });
+      const draw = capture(sim);
+      draw(-1);
+      draw(slot);
+    }
+    writeSheet("chores", width * columns, height * rows, pixels);
   } else if (yards) {
     const sim = new game.LittleFireSim({ width, height, standalone: true });
     sim.standaloneSeed = 1;
