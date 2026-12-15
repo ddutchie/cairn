@@ -91,6 +91,8 @@ interface SessionSearchListProps {
   listClassName?: string;
   listRef: RefObject<HTMLDivElement | null>;
   onKeyDown: (e: ReactKeyboardEvent<HTMLDivElement>) => void;
+  /** Matching message to show under a row's title, by session id. */
+  snippets?: ReadonlyMap<string, { text: string; ranges: Array<[number, number]> }>;
 }
 
 export function SessionSearchList({
@@ -108,6 +110,7 @@ export function SessionSearchList({
   listClassName = "flex-1 min-h-0 overflow-y-auto pb-1 space-y-0.5",
   listRef,
   onKeyDown,
+  snippets,
 }: SessionSearchListProps) {
   // The active session may be filtered out (or beyond the preview limit):
   // only treat it as the Tab entry point when it is actually rendered.
@@ -126,6 +129,7 @@ export function SessionSearchList({
         onSelect={() => void onSelect(session)}
         onRemove={onRemove ? (event) => onRemove(event, session) : undefined}
         compact={compact}
+        snippet={snippets?.get(session.id)}
       />
     );
   };

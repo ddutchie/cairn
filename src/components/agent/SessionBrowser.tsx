@@ -13,6 +13,8 @@ import { useListboxNavigation, sanitizeAriaId } from "@/hooks/useListboxNavigati
 import { useSessionRunningIds } from "@/hooks/useSessionRunningIds";
 import { kindLabel, SessionRow, SessionTypeIcon } from "./SessionRow";
 import { SessionSearchInput, SessionSearchList, type SessionListGroup } from "./SessionSearchList";
+import { useSessionMessageMatches } from "./useSessionMessageMatches";
+import { requestChatJump } from "@/lib/chat-jump";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { FOCUS_RING } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -129,6 +131,18 @@ export function SessionBrowser({ projectId, variant = "dropdown", limit = 5, inl
   }, [activeProjectId, chatMessages, chatThreads, codingSessionHistory, projectId, terminalSessions, kindsKey]);
 
   const visibleSessions = sessions.filter((session) => matchesQuery(session, query.trim()));
+
+  // The sidebar list also searches inside conversations: sessions whose messages match but whose title doesn't.
+  const messageMatches = useSessionMessageMatches(query, activeWorkspaceId, inline);
+  const engineIdOf = (session: SessionSummary): string | null =>
+    session.kind === "chat" ? `chat-${session.sourceId}` : session.kind === "coding" ? session.sourceId : null;
+  const messageOnlySessions = query.trim() && messageMatches.size > 0
+    ? sessions.filter((session) => {
+      const id = engineIdOf(session);
+      return id !== null && messageMatches.has(id) && !visibleSessions.includes(session);
+    })
+    : [];
+  const messageSnippets = new Map(messageOnlySessions.map((session) => [session.id, messageMatches.get(engineIdOf(session)!)!]));
 
   // Sidebar list only: group the project's conversations by topic. A search shows flat results.
   const [byTopic, setByTopic] = useState(readGrouping);
@@ -250,6 +264,9 @@ export function SessionBrowser({ projectId, variant = "dropdown", limit = 5, inl
       setQuery("");
     }
     const presentation = variant === "preview" ? "center" : "drawer";
+    // Picked from a message match: land on that message once the chat has loaded.
+    const match = session.kind === "chat" ? messageMatches.get(`chat-${session.sourceId}`) : undefined;
+    if (match) requestChatJump({ threadId: session.sourceId, role: match.role, text: match.text });
     const opened = await openSession({
       sourceId: session.sourceId,
       kind: session.kind,
@@ -328,12 +345,16 @@ export function SessionBrowser({ projectId, variant = "dropdown", limit = 5, inl
     const hiddenRecent = showAllAgent ? 0 : Math.max(0, recentAgent.length - AGENT_RECENT_CAP);
     // A search covers both kinds, grouped (people remember the topic, not the kind of session).
     // Without a search the toggle picks the kind; agent sessions group as Running, then Recent.
+    const inMessages: SessionListGroup = { id: "messages", label: "In messages", sessions: messageOnlySessions };
     const listGroups: SessionListGroup[] | undefined = q && showKindToggle
       ? [
         { id: "chats", label: "Chats", sessions: visibleSessions.filter((x) => x.kind === "chat") },
         { id: "agent", label: "Agent", sessions: visibleSessions.filter((x) => x.kind !== "chat") },
+        inMessages,
       ]
-      : !q && shownKind === "agent"
+      : q && messageOnlySessions.length > 0
+        ? [{ id: "titles", label: "Titles", sessions: visibleSessions }, inMessages]
+        : !q && shownKind === "agent"
         ? [
           { id: "needs-you", label: "Needs you", sessions: needsYouAgent },
           { id: "running", label: "Running", sessions: runningAgent },
@@ -409,6 +430,7 @@ export function SessionBrowser({ projectId, variant = "dropdown", limit = 5, inl
           emptyText={q ? "No matching conversations" : shownKind === "agent" ? "No agent sessions yet" : "No conversations yet"}
           listRef={listboxRef}
           onKeyDown={handleListboxKeyDown}
+          snippets={messageSnippets}
         />}
         {!q && shownKind === "agent" && (hiddenRecent > 0 || showAllAgent) && recentAgent.length > AGENT_RECENT_CAP && (
           <button

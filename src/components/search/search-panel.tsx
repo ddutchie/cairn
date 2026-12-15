@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { CairnEvents, revealNote, revealCard } from "@/lib/events";
 import { requestNoteFind } from "@/lib/note-find";
 import { requestChatJump } from "@/lib/chat-jump";
+import { HighlightedText } from "@/components/ui/highlighted-text";
 import { Tooltip } from "@/components/ui/tooltip";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useCairnStore, type SearchResult } from "@/store";
@@ -34,23 +35,6 @@ interface ResultRowProps {
   globalIndex: number;
   focusedIndex: number;
   semanticScore?: number;
-}
-
-function HighlightedSnippet({ text, ranges }: { text: string; ranges?: Array<[number, number]> }) {
-  if (!ranges?.length) return <>{text}</>;
-  const parts: React.ReactNode[] = [];
-  let at = 0;
-  ranges.forEach(([a, b], i) => {
-    if (a > at) parts.push(text.slice(at, a));
-    parts.push(
-      <mark key={i} className="rounded-sm bg-[color-mix(in_srgb,var(--accent)_28%,transparent)] px-0.5 text-[var(--text-primary)]">
-        {text.slice(a, b)}
-      </mark>,
-    );
-    at = b;
-  });
-  if (at < text.length) parts.push(text.slice(at));
-  return <>{parts}</>;
 }
 
 function ResultRow({ result, focused, onSelect, semanticScore }: ResultRowProps) {
@@ -94,7 +78,7 @@ function ResultRow({ result, focused, onSelect, semanticScore }: ResultRowProps)
           {result.projectName && <span className="text-xs px-1.5 py-0.5 rounded-full bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text-tertiary)] truncate max-w-[14ch]">{result.projectName}</span>}
           {result.snippet && (
             <span className={cn("text-xs text-[var(--text-tertiary)] flex-1 min-w-0", result.ranges?.length ? "line-clamp-2" : "truncate")}>
-              <HighlightedSnippet text={result.snippet} ranges={result.ranges} />
+              <HighlightedText text={result.snippet} ranges={result.ranges} />
             </span>
           )}
         </span>
