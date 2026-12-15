@@ -365,3 +365,16 @@ it("kicks up short arcs from alternating boots without advancing gameplay RNG", 
   for (let i = 0; i < 6; i++) fx.stepParticles();
   expect(particles).toHaveLength(0);
 });
+
+it("uses stone footsteps on village flagstones and snow when they are buried", () => {
+  const sim = new LittleFireSim({ width: 233, height: 320 });
+  sim.startGame("range");
+  const { x, y } = sim.villageDressing!.paving[0];
+  const hero = { ...sim.hero, x, y, z: sim.surfaceZ(x, y) };
+  let depth = 0;
+  const audio = new SoundSystem({ ...sim["ctx"], hero, snowDepthAt: () => depth });
+  audio.stepSound();
+  depth = 1;
+  audio.stepSound();
+  expect(audio.soundCues.map(c => c.event).filter(e => e.startsWith("step-"))).toEqual(["step-stone", "step-snow"]);
+});

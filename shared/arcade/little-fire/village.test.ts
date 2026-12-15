@@ -255,3 +255,31 @@ it("brings survivors in one at a time and keeps their beds through a save", () =
   for (const bed of BEDS) expect(inner(resumed).canWalkTo(bed.x, bed.y)).toBe(true);
   expect(resumed.village!.refuge).toEqual([480, 480, 480]);
 });
+
+it("leaves carts and fish racks beside the routes and keeps the paving through the raid", () => {
+  const sim = runOn(1);
+  const d = sim.villageDressing!;
+  for (const kind of ["cart", "rack"]) {
+    const props = d.props.filter(p => p.kind === kind);
+    expect(props.length).toBeGreaterThan(0);
+    for (const p of props) {
+      expect(inner(sim).canWalkTo(p.x, p.y)).toBe(true);
+      expect(sim.isDirtPath(p.x, p.y)).toBe(false);
+    }
+  }
+  expect(d.paving.length).toBeGreaterThan(50);
+  expect(d.paving.every(p => sim.isDirtPath(p.x, p.y))).toBe(true);
+  sim.day = 4;
+  inner(sim).villageSystem.burnIfDue();
+  expect(sim.villageDressing!.paving).toEqual(d.paving);
+});
+
+it("keeps diagonal stone approaches on the worn lanes", () => {
+  const sim = new LittleFireSim({ ...SIZE, standalone: true });
+  for (const seed of [6, 8, 11, 24, 40, 58]) {
+    sim.standaloneSeed = seed;
+    sim.startGame("melee");
+    const { paving } = sim.villageDressing!;
+    expect(paving.filter(p => !sim.isDirtPath(p.x, p.y))).toEqual([]);
+  }
+});

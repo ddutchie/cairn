@@ -225,3 +225,55 @@ export function marketAwning(): Mesh3D {
   meshes.set("awning", mesh);
   return mesh;
 }
+
+/** Yard furniture is cosmetic. The broken axle and bare uprights mark the same sites after the raid. */
+export function laneProp(kind: "cart" | "rack", ruined: boolean): Mesh3D {
+  const key = kind + ruined;
+  const hit = meshes.get(key);
+  if (hit) return hit;
+  const m = new LowPoly(mulberry32(73));
+  const wood = ruined ? { c: "#493832" } : cut;
+  if (kind === "cart") {
+    const floor = ruined ? 1 : 5;
+    for (let i = -2; i <= 2; i++) m.box(i * 2, 0, floor, 1.9, 13, 1, i % 2 ? dark : beam);
+    m.seg([-8, 0, floor - 1], [8, 0, floor - 1], 1, 1, 6, dark);
+    for (const side of [-1, 1]) {
+      m.seg([side * 4, 4, floor], [side * 4, -12, 1], .85, .65, 5, wood);
+      if (ruined && side === 1) continue;
+      for (const y of [-6, 6]) m.box(side * 5, y, floor, 1, 1, 5, dark);
+      for (const z of [1, 3]) m.box(side * 5, 0, floor + z, .9, 13, 1.7, wood);
+      const x = side * 6.5, z = ruined ? 3.8 : 4;
+      for (let i = 0; i < 10; i++) {
+        const a = i * Math.PI / 5, b = a + Math.PI / 5;
+        const y = 3.7 * Math.cos(a), h = z + 3.7 * Math.sin(a);
+        m.seg([x, y, h], [x, 3.7 * Math.cos(b), z + 3.7 * Math.sin(b)], .65, .65, 5, wood);
+        if (i % 2 === 0) m.seg([x, 0, z], [x, y, h], .45, .38, 4, wood);
+      }
+      m.seg([x - 1, 0, z], [x + 1, 0, z], 1.3, 1.3, 6, iron);
+    }
+    if (!ruined) {
+      m.box(0, 6, 6, 10, 1, 3.7, beam);
+      for (const x of [-2, 2]) {
+        m.blob(x, 2, 9, 2.6, 3.6, 3.8, { c: "#deb575" });
+        m.column(x, 2, 12, .55, 1.35, 1.5, 6, cut);
+      }
+    }
+  } else {
+    for (const x of [-8, 8]) {
+      for (const side of [-1, 1]) m.seg([x, side * 4, -.5], [x, 0, ruined ? 4 : 15], .95, .75, 5, wood);
+    }
+    const h = ruined ? 1 : 13;
+    m.seg([-10, 0, h], [10, 0, h], .85, .85, 6, wood);
+    if (!ruined) for (let i = 0; i < 5; i++) {
+      const x = (i - 2) * 3.2, z = 8 - i % 2;
+      m.column(x, 0, z + 2, .25, .25, 11 - z, 4, brass);
+      const skin = { c: i % 2 ? "#cf7851" : "#8cafaf" };
+      m.blob(x, 0, z, 1.45, .95, 3.2, skin, 1, .1);
+      m.column(x, 0, z + 2.4, .4, 1.4, 1.6, 4, skin);
+      m.box(x, 0, z - 1.6, .6, 2, .65, dark);
+    }
+  }
+  const mesh = m.build();
+  meshes.set(key, mesh);
+  return mesh;
+}

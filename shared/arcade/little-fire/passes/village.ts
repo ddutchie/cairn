@@ -1,7 +1,7 @@
 /**
  * The village through its three stages: cottages, burning pyre, and ruined remnants.
  */
-import { marketAwning, norseRoof, portal, stockade, watchTower, yardProp } from "./norse";
+import { laneProp, marketAwning, norseRoof, portal, stockade, watchTower, yardProp } from "./norse";
 import { clamp } from "../../pixel/kinds";
 import { propMesh } from "../../pixel/props";
 import { CLEARING_R, roofRise, chimneyOf, cottageSize, doorOf, ruinSign, type Cottage, type Village, type VillageStage } from "../systems/village";
@@ -134,11 +134,11 @@ export function drawVillage(f: CampFrame): void {
     villageBakes.set(v, bake);
   }
   replayVillage(f, bake);
-  if (stage === "standing") drawTimberwork(f, v);
+  drawTimberwork(f, v, stage);
 }
 
 /** Shared local meshes can change snow cover without rebuilding the village bake. */
-function drawTimberwork(f: CampFrame, v: Village): void {
+function drawTimberwork(f: CampFrame, v: Village, stage: VillageStage): void {
   const { fb, cam, sim: s } = f;
   const snowy = s.snowCover > .28;
   const draw = (mesh: Mesh3D, x: number, y: number, z: number, yaw: number, r: number, top: number, scale = 1) => {
@@ -149,6 +149,14 @@ function drawTimberwork(f: CampFrame, v: Village): void {
     fb.drawMesh(cam, mesh, x, y, z, yaw, scale);
     fb.stipple = false;
   };
+  for (const p of s.villageDressing?.props ?? []) {
+    if (p.kind === "cart" || p.kind === "rack") {
+      draw(laneProp(p.kind, stage !== "standing"), p.x, p.y, f.heightAt(p.x, p.y), p.yaw, 11, 15);
+    } else if (stage === "standing" && p.kind !== "hay") {
+      draw(yardProp(p.kind, snowy), p.x, p.y, f.heightAt(p.x, p.y), p.kind === "well" ? 0 : p.yaw, 8, p.kind === "well" ? 19 : 8);
+    }
+  }
+  if (stage !== "standing") return;
   for (const c of v.cottages) {
     const sz = cottageSize(c);
     const d = doorOf(c, v);
@@ -157,10 +165,6 @@ function drawTimberwork(f: CampFrame, v: Village): void {
       Math.max(sz.hx, sz.hy), roofRise(c) + (c.variant === 3 ? 17 : 6));
   }
   if (v.stall) draw(marketAwning(), v.stall.x, v.stall.y, v.stall.z, 0, 13, 27);
-  for (const p of s.villageDressing?.props ?? []) {
-    if (p.kind === "hay") continue;
-    draw(yardProp(p.kind, snowy), p.x, p.y, f.heightAt(p.x, p.y), p.kind === "well" ? 0 : p.yaw, 8, p.kind === "well" ? 19 : 8);
-  }
   for (const fe of s.villageDressing?.fences ?? []) {
     if (!fe.outer) continue;
     const x = (fe.ax + fe.bx) / 2, y = (fe.ay + fe.by) / 2;
@@ -655,6 +659,12 @@ function buildVillageDressing(f: CampFrame, stage: VillageStage, v: Village, box
     const put = villageGroup(boxes, 1, fe.ax, fe.ay);
     put(fe.ax - 1.2, fe.ay - 1.2, za, fe.ax + 1.2, fe.ay + 1.2, za + 5, fr, fg, fbl);
   }
+  for (const [i, p] of d.paving.entries()) {
+    const z = f.heightAt(p.x, p.y);
+    const shade = (burning ? 74 : 104) + (i * 17 % 35);
+    const put = villageGroup(boxes, 1, p.x, p.y);
+    put(p.x - p.hx, p.y - p.hy, z - .9, p.x + p.hx, p.y + p.hy, z + .48, shade + 8, shade + 3, shade - 2);
+  }
   // Gardens: tilled rows with crops, ash, then weeds.
   for (const g of d.gardens) {
     const put = villageGroup(boxes, 1, (g.x0 + g.x1) / 2, (g.y0 + g.y1) / 2);
@@ -667,9 +677,22 @@ function buildVillageDressing(f: CampFrame, stage: VillageStage, v: Village, box
         const y = g.alongX ? g.y0 + 2 + (g.y1 - g.y0 - 4) * u : g.y0 + 2 + (g.y1 - g.y0 - 4) * w;
         const z = f.heightAt(x, y);
         if (standing) {
-          put(x - 1.8, y - 1.8, z, x + 1.8, y + 1.8, z + 0.8, 112, 78, 50);
-          const tall = 2 + ((r * 3 + k) % 3);
-          put(x - 1, y - 1, z + 0.8, x + 1, y + 1, z + 0.8 + tall, 86 + r * 10, 152, 64);
+          const half = ((g.alongX ? g.x1 - g.x0 : g.y1 - g.y0) - 4) / 12;
+          const dx = g.alongX ? half : 1.36, dy = g.alongX ? 1.36 : half;
+          put(x - dx, y - dy, z - .5, x + dx, y + dy, z + .85, 104, 69, 43);
+          const crop = (g.cottage + Math.floor(r / 2)) % 3;
+          const tall = 2 + ((r + k * 2) % 3) * .65;
+          if (crop === 0) {
+            // Golden barley with pale ears.
+            put(x - .8, y - .8, z + .8, x + .8, y + .8, z + tall + 2, 164, 151, 56);
+            put(x - 1, y - 1, z + tall + 2, x + 1, y + 1, z + tall + 4, 237, 190, 76);
+          } else if (crop === 1) {
+            put(x - 1.5, y - 1.5, z + .8, x + 1.5, y + 1.5, z + tall, 57, 125, 71);
+            put(x - 1, y - 1, z + tall, x + 1, y + 1, z + tall + 1, 155, 196, 88);
+          } else {
+            put(x - 1, y - 1, z + .8, x + 1, y + 1, z + 2, 179, 60, 68);
+            put(x - .65, y - .65, z + 2, x + .65, y + .65, z + tall + 1.6, 97, 153, 53);
+          }
         } else if (burning) {
           put(x - 1.8, y - 1.8, z, x + 1.8, y + 1.8, z + 0.6, 40, 34, 30);
         } else if ((r + k) % 2 === 0) {

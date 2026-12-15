@@ -155,6 +155,7 @@ export interface SimCtx {
   readonly projects: LittleFireSim["projects"];
   readonly zoneCenters: LittleFireSim["zoneCenters"];
   readonly village: LittleFireSim["village"];
+  readonly villageDressing: LittleFireSim["villageDressing"];
   readonly villageHome: LittleFireSim["villageSystem"]["home"];
   readonly villageStage: LittleFireSim["villageStage"];
   readonly villageRaidBearing: LittleFireSim["villageSystem"]["raidBearing"];

@@ -177,6 +177,7 @@ Add it to `GAMES` in `scripts/arcade-play/games.ts` (the play page, home page an
 
 Run `node scripts/little-fire-sheets.mjs tmp/little-fire-sheets --village` to compare the market and longhouse on days 1, 4 and 7. Run the same command with one of these flags in place of `--village`.
 
+- `--yards` compares the cart, drying rack and vegetable plot on days 1 and 4.
 - `--buildings` shows four isolated buildings with their yards before the raid, during the fire and as cold ruins.
 - `--craft` isolates the roof, lookout, door and yard props in clear weather and snow.
 - `--gate` shows the watchtower and dragon hall in clear weather and forced snow for comparison.

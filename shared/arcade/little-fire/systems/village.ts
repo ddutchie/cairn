@@ -509,7 +509,7 @@ function onSegment(x: number, y: number, ax: number, ay: number, bx: number, by:
 /** A run of fence between two posts. */
 export interface VillageFence { outer?: boolean; ax: number; ay: number; bx: number; by: number }
 export interface VillageProp {
-  kind: "well" | "woodpile" | "barrel" | "hay";
+  kind: "well" | "woodpile" | "barrel" | "hay" | "cart" | "rack";
   x: number;
   y: number;
   /** Which way a woodpile or barrels run along a wall (radians). */
@@ -518,7 +518,8 @@ export interface VillageProp {
   cottage: number | null;
 }
 export interface Garden { cottage: number; x0: number; y0: number; x1: number; y1: number; alongX: boolean }
-export interface VillageDressing { fences: VillageFence[]; gardens: Garden[]; props: VillageProp[]; wellR: number }
+export interface Paver { x: number; y: number; hx: number; hy: number }
+export interface VillageDressing { paving: Paver[]; fences: VillageFence[]; gardens: Garden[]; props: VillageProp[]; wellR: number }
 
 const dressings = new WeakMap<Village, VillageDressing>();
 /** Fence runs are at most this long between posts. */
@@ -618,7 +619,46 @@ export function villageDressing(v: Village, walkable: (x: number, y: number) => 
   const hx = v.x + Math.cos(ga) * (ring - 10), hy = v.y + Math.sin(ga) * (ring - 10);
   if (walkable(hx, hy) && !lanes(hx, hy, 6)) props.push({ kind: "hay", x: hx, y: hy, yaw: ga, cottage: null });
 
-  const out = { fences, gardens, props, wellR: WELL_R };
+  // Park carts beside the gate road and hang the catch between cottage lanes.
+  // Sample candidate sites in a fixed order so this never consumes world RNG.
+  for (const [kind, radius, angle] of [["cart", 75, 2.75], ["cart", 58, -.75],
+    ["rack", 61, 1.5], ["rack", 67, -1.55]] as const) {
+    for (let i = 0; i < 48; i++) {
+      const a = v.bearing + angle + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI / 24;
+      const x = v.x + Math.cos(a) * radius, y = v.y + Math.sin(a) * radius;
+      if (lanes(x, y, LANE_HALF + 12) || inHouse(x, y, 19) ||
+          gardens.some(g => x > g.x0 - 12 && x < g.x1 + 12 && y > g.y0 - 12 && y < g.y1 + 12) ||
+          props.some(p => Math.hypot(x - p.x, y - p.y) < 24)) continue;
+      if (![0, -9, 9].every(dx => [0, -9, 9].every(dy => walkable(x + dx, y + dy)))) continue;
+      props.push({ kind, x, y, yaw: kind === "cart" ? a + Math.PI / 2 : Math.sin(a) * .55, cottage: null });
+      break;
+    }
+  }
+
+  // Worn flagstones around the market and up to each doorstep.
+  const paving: Paver[] = [];
+  const pave = (x: number, y: number, i: number) => {
+    if (paving.some(p => Math.abs(x - p.x) < 5 && Math.abs(y - p.y) < 5) ||
+        props.some(p => p.kind === "well" && Math.hypot(x - p.x, y - p.y) < WELL_R + 2)) return;
+    paving.push({ x, y, hx: 1.8 + (i % 4) * .42, hy: 1.7 + (i % 3) * .63 });
+  };
+  for (let i = 0; i < 30; i++) {
+    const a = i * Math.PI / 15, r = 30 + Math.sin(i * 2) * 1.4;
+    pave(v.x + Math.cos(a) * r, v.y + Math.sin(a) * r, i);
+  }
+  const path = (x: number, y: number, setback = 0) => {
+    const dx = x - v.x, dy = y - v.y, length = Math.hypot(dx, dy);
+    for (let i = 0, r = 36; r <= length - setback; i++, r += 6.4) {
+      const drift = Math.sin(i * 2) * 1.4;
+      pave(v.x + (dx * r - dy * drift) / length, v.y + (dy * r + dx * drift) / length, i);
+    }
+  };
+  for (const c of v.cottages) {
+    const d = doorOf(c, v);
+    path(d.x + d.nx * 3, d.y + d.ny * 3, 5);
+  }
+  path(v.x - Math.cos(v.bearing) * ring, v.y - Math.sin(v.bearing) * ring);
+  const out = { fences, gardens, props, paving, wellR: WELL_R };
   dressings.set(v, out);
   return out;
 }

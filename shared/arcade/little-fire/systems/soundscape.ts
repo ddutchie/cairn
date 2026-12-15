@@ -17,6 +17,7 @@ import { FOES } from "../foes";
 import type { Enemy } from "../sim";
 import { nextAmbientCall, type AmbientCall } from "../soundscape";
 import { isGusty, isRainy, isSnowy, SNOW_LINE } from "../weather";
+import { CLEARING_R } from "./village";
 import { localsAt } from "./residents";
 import { actForDay } from "../acts";
 import type { SimCtx } from "./ctx";
@@ -28,7 +29,7 @@ const REFLECTION_TICKS = 21;
 export type SoundCtx = Pick<SimCtx,
   | "cycleTick" | "armor" | "heroClass" | "trees" | "village" | "afterlife" | "animT" | "bridgeDeckAt" | "cave" | "cavePathOpen" | "cozyMode" | "currentZone" | "day" | "enemies" | "events"
   | "fire" | "hero" | "isCaveGateBlockedKey" | "isWater" | "npcUnlock" | "npcs" | "phase" | "rimNomad" | "riverCenterY" | "rocks"
-  | "snowDepthAt" | "soundRand" | "state" | "surfaceZ" | "t" | "torches" | "villageHome" | "villageStage" | "weather" | "zoneAt">;
+  | "snowDepthAt" | "soundRand" | "state" | "surfaceZ" | "t" | "torches" | "villageDressing" | "villageHome" | "villageStage" | "weather" | "zoneAt">;
 
 /**
  * What a ray-tracing renderer heard around the hero (the native Metal renderer's nativeHearing):
@@ -761,8 +762,11 @@ export class SoundSystem {
       const zone = this.ctx.zoneAt(h.x, h.y);
       const wet = this.ctx.isWater(h.x, h.y);
       const snow = !wet && this.ctx.snowDepthAt(h.x, h.y) > .35;
+      const v = this.ctx.village;
+      const paved = v && Math.hypot(h.x - v.x, h.y - v.y) < CLEARING_R &&
+        this.ctx.villageDressing?.paving.some(p => Math.abs(h.x - p.x) <= p.hx && Math.abs(h.y - p.y) <= p.hy);
       this.soundAt(wet ? "step-water" : snow ? "step-snow"
-        : zone === "ruins" ? "step-stone" : zone === "crags" ? "step-gravel"
+        : paved || zone === "ruins" ? "step-stone" : zone === "crags" ? "step-gravel"
         : zone === "woods" || zone === "hollow" ? "step-grass" : "step-dirt", h);
       this.dressStep(wet);
       return wet ? "water" : snow ? "snow" : undefined;

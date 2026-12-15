@@ -13,7 +13,8 @@ const heroSheets = selection.includes("--heroes");
 const routine = selection.includes("--residents");
 const gate = selection.includes("--gate");
 const refuge = selection.includes("--refuge");
-const village = refuge || gate || routine || selection.includes("--village");
+const yards = selection.includes("--yards");
+const village = yards || refuge || gate || routine || selection.includes("--village");
 const lighting = village || heroSheets || hud || campaign || selection.includes("--lighting");
 const root = fileURLToPath(new URL("../shared/arcade/", import.meta.url));
 const bundle = buildSync({
@@ -257,7 +258,7 @@ if (lighting) {
     }, sim);
     return (slot = index) => {
       index = slot;
-      if (village) renderer.camZoom = refuge ? 1.45 : gate ? (slot < 2 ? 1.65 : 1.9) : routine ? (slot < 3 ? 1 : 2.1) : 3.5;
+      if (village) renderer.camZoom = yards ? 4.2 : refuge ? 1.45 : gate ? (slot < 2 ? 1.65 : 1.9) : routine ? (slot < 3 ? 1 : 2.1) : 3.5;
       captured = false;
       renderer.draw();
       if (slot >= 0 && !captured) throw new Error("Missing software frame");
@@ -277,6 +278,27 @@ if (lighting) {
       }
     }
     writeSheet("gameplay", width * columns, height * rows, pixels);
+  } else if (yards) {
+    const sim = new game.LittleFireSim({ width, height, standalone: true });
+    sim.standaloneSeed = 1;
+    sim.startGame("melee");
+    Object.assign(sim, { cycleTick: 1600, phase: "day", t: 1600, animT: 1600 });
+    const { props, gardens } = sim.villageDressing;
+    const garden = gardens.find(g => g.cottage === 2);
+    const spots = [props.find(p => p.kind === "cart"), props.find(p => p.kind === "rack"),
+      { x: (garden.x0 + garden.x1) / 2, y: (garden.y0 + garden.y1) / 2 }];
+    for (const [row, day] of [1, 4].entries()) {
+      sim.day = day;
+      if (sim.villageSystem.burnIfDue()) sim.relocateRimNomad();
+      for (const [column, spot] of spots.entries()) {
+        const x = spot.x + (column === 2 ? -22 : 20), y = spot.y - 9;
+        Object.assign(sim.hero, { x, y, z: sim.surfaceZ(x, y) });
+        const draw = capture(sim);
+        draw(-1);
+        draw(row * columns + column);
+      }
+    }
+    writeSheet("yards", width * columns, height * rows, pixels);
   } else if (refuge) {
     const sim = new game.LittleFireSim({ width, height, standalone: true });
     sim.standaloneSeed = 1;
