@@ -29,6 +29,71 @@ function craft(id: NpcRole, snow: boolean) {
     m.box(0, 2, 3, half * 2, 1, h - 5, { c: dye });
     m.box(0, 1, 4, half * 2, 1, 1.5, flax);
   }
+  const gold = { c: "#ffbe32" }, silver = { c: "#dceafa" }, ink = { c: "#18182b" };
+  switch (id) {
+    case "smith":
+      m.box(0, 1, 20, 27, 13, 3, iron);
+      m.box(0, 2, 23, 18, 10, 3, stone);
+      m.box(0, 2, 26, 9, 7, 6, iron);
+      m.box(0, 1, 32, 11, 8, 2, snow ? silver : stone);
+      m.box(0, 0, 4, 17, 4, 12, ink);
+      m.box(0, -2, 10, 10, 2, 3, { c: "#ff7026" });
+      m.box(0, -7, 8, 29, 7, 2, cut);
+      for (const s of [-1, 1]) {
+        m.box(s * 10, -7, -2, 4, 5, 10, oak);
+        m.box(s * 10, -7, 8, 2, 8, 2.4, iron);
+        m.box(s * 10, -11, 5, 4, 4, 5, cut);
+        for (const a of [-1, 1]) m.seg([s*10+a,-11,9], [s*10+a*3,-9,13], 1,.3,4,flax);
+      }
+      m.box(0,-11,4,1.5,1,5,silver);
+      m.box(0,-11,3,6,2,2,silver);
+      break;
+    case "wayfarer":
+      for (const s of [-1, 1]) {
+        m.seg([-s*10,-2,0], [s*10,-2,32], 2,2,4,cut);
+        m.seg([s*10,-2,32], [s*11,-5,35], 2,1,4,snow ? silver : oak);
+        m.seg([0,-2,16], [s*3,-2,21], 2.2,2.2,4,iron);
+      }
+      for (const x of [-8,0,8]) for (const s of [-1,1])
+        m.seg([x+s*4,0,5],[x,0,10],.8,.8,4,flax);
+      break;
+    case "keeper":
+      m.box(0,-3,7,16,11,3,cut);
+      m.box(0,2,20,9,3,6,oak);
+      m.box(0,0,21,4,2,4,gold);
+      for (const s of [-1,1]) {
+        m.box(s*7,-6,0,3,3,13,oak);
+        m.box(s*7,-3,12,3,10,2,cut);
+        m.column(s*12,-2,0,3,3.6,6,6,oak);
+        m.column(s*12,-2,6,3,2,1,6,gold);
+        const z = s === 1 ? 14 : 21, y = s === 1 ? -6 : 2;
+        m.seg([s*5,y+2,z],[s*8,y,z+4],1,2.6,5,ink);
+        m.box(s*8,y,z+4,4,4,3,ink);
+        m.seg([s*9,y,z+5],[s*13,y,z+4],1.3,.1,4,iron);
+      }
+      m.column(-14,-4,7,7,7,1,8,iron);
+      m.column(-14,-4,8,4,2,5,7,iron);
+      break;
+    case "mystic":
+      for (const s of [-1,1]) {
+        m.box(0,2+s*5,24,33,12,2,{ c: "#22aaa6" },0,-s*.45);
+        m.box(s*10,-7,0,4,4,12,oak);
+        m.box(s*10,-7,11,6,5,5,cut);
+        for (const a of [-1,1]) m.column(s*10+a*2,-7,16,1.6,.1,3,4,cut);
+      }
+      m.box(0,-6,3,16,2,9,{ c: "#254568" });
+      for (const z of [2,12]) m.box(0,-6,z,19,3,2,cut);
+      for (let x=-6;x<=6;x+=3) m.box(x,-7,4,1,1,8,flax);
+      m.box(0,-8,8,16,1,1.5,gold);
+      for (let x=-12;x<=12;x+=4) m.column(x,-4,17+Math.abs(x)*.3,1.5,1,3,5,gold);
+      break;
+    case "peddler":
+      m.box(0,0,8,10,7,9,oak);
+      m.column(0,0,17,4,4,2,6,{ c: "#ba3831" });
+      for (const s of [-1,1]) m.seg([s*4,-4,17],[-s*3,-4,10],.75,.75,4,flax);
+      m.box(0,-5,13,2,2,2,cut);
+      break;
+  }
   const mesh = m.build();
   cache.set(key, mesh);
   return mesh;
@@ -43,5 +108,18 @@ export function drawCampCraft(f: NpcsFrame, id: NpcRole, owner: { x: number; y: 
   if (fade === "hide") return;
   f.fb.stipple = fade === "stipple";
   f.fb.drawMesh(f.cam, craft(id, f.sim.snowCover > .28), x, y, z, -side * .24, 1);
+  if (id === "peddler") {
+    const traded = f.sim.rimNomad?.tradedToday;
+    const c = traded ? [75, 232, 212] : [255, 141, 105];
+    f.fb.drawBox(f.cam, x-3,y-6,z+11,x+2,y-5,z+14,c[0],c[1],c[2],true);
+    f.fb.drawBox(f.cam, x+2,y-6,z+10,x+4,y-5,z+15,c[0],c[1],c[2],true);
+  }
+  if (id === "wayfarer") {
+    for (let i=1;i<=6;i++) {
+      const u = owner.x + side * (i*2 + (i%2 ? 1 : -1)), v = owner.y - i*3;
+      const ground = f.heightAt(u,v);
+      f.fb.drawBox(f.cam,u-1,v-2,ground,u+1,v+2,ground+.4,109,86,70,true);
+    }
+  }
   f.fb.stipple = false;
 }
