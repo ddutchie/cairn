@@ -79,6 +79,8 @@ export const createPeopleSlice: StateCreator<CairnStore, [], [], PeopleSlice> = 
 
   // Reloads overlap (change feed, picker, board): only the latest one lands.
   let loadSeq = 0;
+  /** The newest People load, which is the one that fills the store. */
+  let latestLoad: Promise<void> = Promise.resolve();
 
   /** Run a write, then refetch the list and the open page. */
   async function write<T>(fn: () => Promise<T>, context: string, afterWrite?: (out: T) => void): Promise<T | null> {
@@ -110,17 +112,28 @@ export const createPeopleSlice: StateCreator<CairnStore, [], [], PeopleSlice> = 
       const workspaceId = get().activeWorkspaceId;
       if (!workspaceId || !hasElectron("people")) return;
       const seq = ++loadSeq;
-      try {
-        const [people, peopleSuggestions, teams, teamMemberships] = await Promise.all([
-          peopleClient.summaries({ workspaceId }),
-          peopleClient.summaries({ workspaceId, statuses: ["suggested"] }),
-          peopleClient.teams(workspaceId),
-          peopleClient.memberships(workspaceId),
-        ]);
-        if (seq !== loadSeq || get().activeWorkspaceId !== workspaceId) return;
-        set({ people, peopleSuggestions, teams, teamMemberships, peopleLoaded: true });
-      } catch (err) {
-        reportIpcError(err, "Couldn't load people");
+      const run = (async () => {
+        try {
+          const [people, peopleSuggestions, teams, teamMemberships] = await Promise.all([
+            peopleClient.summaries({ workspaceId }),
+            peopleClient.summaries({ workspaceId, statuses: ["suggested"] }),
+            peopleClient.teams(workspaceId),
+            peopleClient.memberships(workspaceId),
+          ]);
+          if (seq !== loadSeq || get().activeWorkspaceId !== workspaceId) return;
+          set({ people, peopleSuggestions, teams, teamMemberships, peopleLoaded: true });
+        } catch (err) {
+          reportIpcError(err, "Couldn't load people");
+        }
+      })();
+      latestLoad = run;
+      // A newer load replaced this one before it could fill the store: settle with that one
+      // instead, so a caller that awaits this sees the list (voice waits on it for names).
+      let mine = run;
+      await mine;
+      while (latestLoad !== mine) {
+        mine = latestLoad;
+        await mine;
       }
     },
 
