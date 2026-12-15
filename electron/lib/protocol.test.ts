@@ -20,7 +20,8 @@ describe("asset:// protocol", () => {
   let workspace: string;
 
   beforeEach(() => {
-    workspace = fs.mkdtempSync(path.join(os.tmpdir(), "cairn-asset-"));
+    // realpath: on macOS the temp dir is a symlink, and the handler serves only real paths inside the workspace.
+    workspace = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cairn-asset-")));
     fs.mkdirSync(path.join(workspace, "attachments"));
     setAssetWorkspacePath(workspace);
     registerAssetProtocol();
@@ -39,6 +40,14 @@ describe("asset:// protocol", () => {
   it("prefers the file with the exact name", async () => {
     for (const [dir, name] of [["a", "Photo.png"], ["z", "photo.png"]]) {
       fs.mkdirSync(path.join(workspace, dir));
+      fs.writeFileSync(path.join(workspace, dir, name), dir);
+    }
+    expect(await get("asset://photo.png/").text()).toBe("z");
+  });
+
+  it("prefers the exact name even when a case-insensitive match is found first", async () => {
+    for (const [dir, name] of [["a", "Photo.png"], ["z", "photo.png"]]) {
+      fs.mkdirSync(path.join(workspace, dir), { recursive: true });
       fs.writeFileSync(path.join(workspace, dir, name), dir);
     }
     expect(await get("asset://photo.png/").text()).toBe("z");

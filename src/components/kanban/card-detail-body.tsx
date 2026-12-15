@@ -111,9 +111,16 @@ export function CardDetailBody({
   /** Save pasted or dropped images as workspace attachments and embed them in the description. */
   async function addImages(files: File[]) {
     setImageError(null);
+    // Uploads go to whichever workspace is open when they arrive, so stop if it changes while a file is read.
+    const workspaceAtStart = useCairnStore.getState().activeWorkspaceId;
     for (const file of files) {
       try {
-        const { assetUrl: embed } = await noteFilesClient.uploadAsset(file.name, await file.arrayBuffer());
+        const data = await file.arrayBuffer();
+        if (useCairnStore.getState().activeWorkspaceId !== workspaceAtStart) {
+          setImageError("The workspace changed, so the remaining images were not added.");
+          return;
+        }
+        const { assetUrl: embed } = await noteFilesClient.uploadAsset(file.name, data);
         // Read after the upload: the editor may have opened or closed in the meantime.
         const textarea = descRef.current;
         if (textarea) {

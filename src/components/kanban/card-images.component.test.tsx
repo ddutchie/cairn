@@ -32,7 +32,7 @@ function setCard(description: string) {
   } as unknown as TaskCard;
   state = {
     cards: [card], columns: [], projects: [], notes: [], tags: [], activeWorkspaceId: null,
-    updateCard, getProjectNotes: () => [], setView: vi.fn(),
+    updateCard, getProjectNotes: () => [], getWorkspaceProjects: () => [], setView: vi.fn(),
   };
 }
 
@@ -109,6 +109,18 @@ describe("CardDetailBody — images", () => {
     fireEvent(textarea, paste);
     expect(paste.defaultPrevented).toBe(false);
     expect(uploadAsset).not.toHaveBeenCalled();
+  });
+
+  it("stops when the workspace changes while the file is read", async () => {
+    render(<CardDetailBody cardId="card-1" />);
+    const file = new File(["x"], "shot.png", { type: "image/png" });
+    Object.defineProperty(file, "arrayBuffer", {
+      value: async () => { state.activeWorkspaceId = "other"; return new ArrayBuffer(1); },
+    });
+    fireEvent.drop(screen.getByText("before"), { dataTransfer: { types: ["Files"], files: [file] } });
+    expect((await screen.findByRole("alert")).textContent).toMatch(/workspace changed/);
+    expect(uploadAsset).not.toHaveBeenCalled();
+    expect(updateCard).not.toHaveBeenCalled();
   });
 
   it("says why an image was refused", async () => {

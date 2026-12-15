@@ -122,6 +122,7 @@ export async function registerAttachments(
   const revive = db.prepare("UPDATE attachments SET deleted_at = NULL, updated_at = ? WHERE id = ?");
 
   let registered = 0;
+  let unreadable = false;
   for (const name of names) {
     const file = findAttachmentFile(workspacePath, name);
     if (!file) continue; // not on this device (yet) — a peer's manifest row may supply it
@@ -140,10 +141,11 @@ export async function registerAttachments(
         registered++;
       }
     } catch {
-      /* unreadable right now — retried when the note is next edited / on next full scan */
+      // Unreadable right now: keep the scan marker where it is so the next tick looks at these notes and tasks again.
+      unreadable = true;
     }
   }
-  setState(db, SCAN_KEY, startedAt);
+  if (!unreadable) setState(db, SCAN_KEY, startedAt);
   return registered;
 }
 
