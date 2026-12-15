@@ -16,7 +16,13 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const outfile = path.join(root, "tmp", "voice-bench", "build", "voice-bench.cjs");
+const outfile = path.join(
+  root,
+  "tmp",
+  "voice-bench",
+  "build",
+  "voice-bench.cjs",
+);
 
 await build({
   entryPoints: [path.join(root, "scripts", "bench", "voice-bench.ts")],
@@ -25,7 +31,12 @@ await build({
   platform: "node",
   format: "cjs",
   target: "node22",
-  external: ["onnxruntime-node", "@huggingface/transformers", "onnxruntime-node/package.json", "@huggingface/transformers/package.json"],
+  external: [
+    "onnxruntime-node",
+    "@huggingface/transformers",
+    "onnxruntime-node/package.json",
+    "@huggingface/transformers/package.json",
+  ],
   logLevel: "warning",
 });
 
