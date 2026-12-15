@@ -1485,7 +1485,7 @@ extension NativeGameView {
                                      texture2d<float> hudSprite [[texture(0)]]) {
         float a = in.color.a;
         if (in.mode == 4u) {
-            constexpr sampler s(filter::linear, address::clamp_to_edge);
+            constexpr sampler s(filter::linear, mip_filter::linear, address::clamp_to_edge);
             float4 tex = hudSprite.sample(s, in.uv);
             float outA = tex.a * a;
             if (outA <= 0.001) discard_fragment();

@@ -554,7 +554,7 @@ final class NativeGameView: PlatformView {
         return pod.url(forResource: resource, withExtension: "js")
     }
 
-    private static func loadSpriteTexture(device: MTLDevice, url: URL) -> MTLTexture? {
+    private static func loadSpriteTexture(device: MTLDevice, queue: MTLCommandQueue, url: URL) -> MTLTexture? {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
               let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
         let w = cg.width, h = cg.height
@@ -580,11 +580,16 @@ final class NativeGameView: PlatformView {
                 rgba[i + 2] = UInt8(min(255, (Int(rgba[i + 2]) * 255 + a / 2) / a))
             }
         }
-        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm_srgb, width: w, height: h, mipmapped: false)
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm_srgb, width: w, height: h, mipmapped: true)
         desc.usage = .shaderRead
         guard let tex = device.makeTexture(descriptor: desc) else { return nil }
         rgba.withUnsafeBytes {
             tex.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: w * 4)
+        }
+        if let cmd = queue.makeCommandBuffer(), let blit = cmd.makeBlitCommandEncoder() {
+            blit.generateMipmaps(for: tex)
+            blit.endEncoding()
+            cmd.commit()
         }
         return tex
     }
@@ -1034,7 +1039,7 @@ final class NativeGameView: PlatformView {
         blank.usage = .shaderRead
         puddleTexture = device.makeTexture(descriptor: blank)
         if let logoURL = Self.splashLogoURL() {
-            hudSpriteTexture = Self.loadSpriteTexture(device: device, url: logoURL)
+            hudSpriteTexture = Self.loadSpriteTexture(device: device, queue: queue, url: logoURL)
         }
         context.setObject(hudSpriteTexture != nil, forKeyedSubscript: "nativeHasHudSprite" as NSString)
         grassTemplateCount = copy(game.objectForKeyedSubscript("grassTemplate"), into: &grassTemplate) / 16
