@@ -2141,49 +2141,45 @@ export class Framebuffer3D {
       ((cam.fy > 0 ? y0 : y1) - cam.ey) * cam.fy +
       ((cam.fz > 0 ? z0 : z1) - cam.ez) * cam.fz > cam.near;
     const cast = reject && this.casting;
-    const cap = this.gpuOnly && this.record === this.gpuRecordArr ? this.captureGpuTriangle : null;
+    const cap = reject && this.record === this.gpuRecordArr ? this.captureGpuTriangle : null;
     if (cap) {
       this.recordCam = cam;
       const effEmit = emit === 0 && this.glowPaint > 0 ? this.glowPaint / 255 : emit;
       const lit = this.lights !== null;
       // top (+Z)
-      if (reject && cam.ez < z1) {
+      if (cam.ez < z1) {
         if (cast) { this.cast(x0, y0, z1, x1, y0, z1, x1, y1, z1); this.cast(x0, y0, z1, x1, y1, z1, x0, y1, z1); }
       } else {
         cap(x0, y0, z1, x1, y0, z1, x1, y1, z1, r, g, b, effEmit, 1, lit);
         cap(x0, y0, z1, x1, y1, z1, x0, y1, z1, r, g, b, effEmit, 1, lit);
       }
-      // south (-Y, front)
-      if (reject && cam.ey > y0) {
+      // front/back (+-y)
+      const fr = flat ? r : Math.round(r * 0.84), fg = flat ? g : Math.round(g * 0.84), fb = flat ? b : Math.round(b * 0.84);
+      if (cam.ey > y0) {
         if (cast) { this.cast(x0, y0, z0, x1, y0, z0, x1, y0, z1); this.cast(x0, y0, z0, x1, y0, z1, x0, y0, z1); }
       } else {
-        const sr = flat ? r : Math.round(r * 0.85), sg = flat ? g : Math.round(g * 0.85), sb = flat ? b : Math.round(b * 0.85);
-        cap(x0, y0, z0, x1, y0, z0, x1, y0, z1, sr, sg, sb, effEmit, 1, lit);
-        cap(x0, y0, z0, x1, y0, z1, x0, y0, z1, sr, sg, sb, effEmit, 1, lit);
+        cap(x0, y0, z0, x1, y0, z0, x1, y0, z1, fr, fg, fb, effEmit, 1, lit);
+        cap(x0, y0, z0, x1, y0, z1, x0, y0, z1, fr, fg, fb, effEmit, 1, lit);
       }
-      // north (+Y, back)
-      if (reject && cam.ey < y1) {
+      if (cam.ey < y1) {
         if (cast) { this.cast(x1, y1, z0, x0, y1, z0, x0, y1, z1); this.cast(x1, y1, z0, x0, y1, z1, x1, y1, z1); }
       } else {
-        const nr = flat ? r : Math.round(r * 0.58), ng = flat ? g : Math.round(g * 0.58), nb = flat ? b : Math.round(b * 0.58);
-        cap(x1, y1, z0, x0, y1, z0, x0, y1, z1, nr, ng, nb, effEmit, 1, lit);
-        cap(x1, y1, z0, x0, y1, z1, x1, y1, z1, nr, ng, nb, effEmit, 1, lit);
+        cap(x1, y1, z0, x0, y1, z0, x0, y1, z1, fr, fg, fb, effEmit, 1, lit);
+        cap(x1, y1, z0, x0, y1, z1, x1, y1, z1, fr, fg, fb, effEmit, 1, lit);
       }
-      // east (+X, right)
-      if (reject && cam.ex < x1) {
-        if (cast) { this.cast(x1, y0, z0, x1, y1, z0, x1, y1, z1); this.cast(x1, y0, z0, x1, y1, z1, x1, y0, z1); }
-      } else {
-        const er = flat ? r : Math.round(r * 0.72), eg = flat ? g : Math.round(g * 0.72), eb = flat ? b : Math.round(b * 0.72);
-        cap(x1, y0, z0, x1, y1, z0, x1, y1, z1, er, eg, eb, effEmit, 1, lit);
-        cap(x1, y0, z0, x1, y1, z1, x1, y0, z1, er, eg, eb, effEmit, 1, lit);
-      }
-      // west (-X, left)
-      if (reject && cam.ex > x0) {
+      // sides (+-x)
+      const sr = flat ? r : Math.round(r * 0.72), sg = flat ? g : Math.round(g * 0.72), sb = flat ? b : Math.round(b * 0.72);
+      if (cam.ex > x0) {
         if (cast) { this.cast(x0, y1, z0, x0, y0, z0, x0, y0, z1); this.cast(x0, y1, z0, x0, y0, z1, x0, y1, z1); }
       } else {
-        const wr = flat ? r : Math.round(r * 0.72), wg = flat ? g : Math.round(g * 0.72), wb = flat ? b : Math.round(b * 0.72);
-        cap(x0, y1, z0, x0, y0, z0, x0, y0, z1, wr, wg, wb, effEmit, 1, lit);
-        cap(x0, y1, z0, x0, y0, z1, x0, y1, z1, wr, wg, wb, effEmit, 1, lit);
+        cap(x0, y1, z0, x0, y0, z0, x0, y0, z1, sr, sg, sb, effEmit, 1, lit);
+        cap(x0, y1, z0, x0, y0, z1, x0, y1, z1, sr, sg, sb, effEmit, 1, lit);
+      }
+      if (cam.ex < x1) {
+        if (cast) { this.cast(x1, y0, z0, x1, y1, z0, x1, y1, z1); this.cast(x1, y0, z0, x1, y1, z1, x1, y0, z1); }
+      } else {
+        cap(x1, y0, z0, x1, y1, z0, x1, y1, z1, sr, sg, sb, effEmit, 1, lit);
+        cap(x1, y0, z0, x1, y1, z1, x1, y0, z1, sr, sg, sb, effEmit, 1, lit);
       }
       return;
     }
