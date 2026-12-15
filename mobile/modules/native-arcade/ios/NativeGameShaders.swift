@@ -1398,8 +1398,9 @@ extension NativeGameView {
         float off = distance(world, eye + axis * saturate(t));
         float inner = mix(9.0, 23.0, u[109].w);
         float outer = mix(16.0, 36.0, u[109].w);
-        float tCut = 1.0 - 18.0 / max(span, 18.0);
-        // The hero (head, hat, held light) is a sphere about 14 units round the chest: never cut.
+        // Stop past chest so overhead bridge decks close via radialFade instead of slicing horizontally;
+        // heroFade still protects the hero's head, hat, and held light.
+        float tCut = 1.0 + 10.0 / max(span, 18.0);
         float radialFade = 1.0 - smoothstep(inner, outer, off);
         float tFade = 1.0 - smoothstep(tCut - 0.10, tCut, t);
         float zFade = smoothstep(chest.z - 6.0, chest.z - 1.0, world.z);
