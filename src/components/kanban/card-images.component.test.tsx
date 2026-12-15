@@ -81,6 +81,28 @@ describe("CardDetailBody — images", () => {
     await waitFor(() => expect(updateCard).toHaveBeenLastCalledWith("card-1", { description: "before\n\n![[shot.png]]" }));
   });
 
+  it("adds the image to an editor opened during the upload", async () => {
+    let finish!: (r: { assetUrl: string }) => void;
+    uploadAsset.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    render(<CardDetailBody cardId="card-1" />);
+    fireEvent.drop(screen.getByText("before"), { dataTransfer: { types: ["Files"], files: [image()] } });
+    await waitFor(() => expect(uploadAsset).toHaveBeenCalled());
+    fireEvent.click(screen.getByText("before"));
+    const textarea = screen.getByPlaceholderText(/Add a description/) as HTMLTextAreaElement;
+    textarea.setSelectionRange(6, 6);
+    finish({ assetUrl: "![[shot.png]]" });
+    await waitFor(() => expect(textarea.value).toBe("before![[shot.png]]"));
+    expect(updateCard).not.toHaveBeenCalled();
+  });
+
+  it("keeps text selected during the upload", async () => {
+    const textarea = edit();
+    textarea.setSelectionRange(0, 0);
+    fireEvent.paste(textarea, { clipboardData: { types: ["Files"], files: [image()] } });
+    textarea.setSelectionRange(0, 6);
+    await waitFor(() => expect(textarea.value).toBe("before![[shot.png]]"));
+  });
+
   it("leaves a paste that holds text to the browser", () => {
     const textarea = edit();
     const paste = createEvent.paste(textarea, { clipboardData: { types: ["text/plain", "Files"], files: [image()] } });
@@ -103,5 +125,10 @@ describe("CardDescriptionPreview — images", () => {
     const { container } = render(<CardDescriptionPreview content="see ![[shot.png|300]] and [[Nope]]" />);
     expect(container.textContent).toBe("see shot.png and [[Nope]]");
     expect(screen.queryByTitle("Note not found: shot.png")).toBeNull();
+  });
+
+  it("leaves a PDF embed to the note lookup", () => {
+    render(<CardDescriptionPreview content="![[Report.pdf]]" />);
+    expect(screen.getByTitle("Note not found: Report.pdf")).toBeTruthy();
   });
 });

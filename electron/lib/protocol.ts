@@ -82,7 +82,8 @@ export function registerAssetProtocol(): void {
       if (cached && fs.existsSync(cached) && isWithinWorkspace(cached)) {
         filePath = cached;
       } else {
-        const found = findFileRecursive(_workspacePath, filename);
+        // The browser lowercases the name in `asset://Photo.png`: when no file has that exact name, ignore case.
+        const found = findFileRecursive(_workspacePath, filename) ?? findFileRecursive(_workspacePath, filename, true);
         if (found && isWithinWorkspace(found)) {
           filePath = found;
           fileCache.set(filename, found);
@@ -117,18 +118,17 @@ export function registerAssetProtocol(): void {
 /**
  * Recursively search for a file by name within a directory.
  * Skips dot-prefixed directories and common non-content dirs.
- * Ignores case: the browser lowercases the name in `asset://Photo.png`.
  */
-function findFileRecursive(dir: string, filename: string, depth = 0): string | null {
+function findFileRecursive(dir: string, filename: string, ignoreCase = false, depth = 0): string | null {
   if (depth > 5) return null; // prevent deep recursion
   try {
     for (const entry of fs.readdirSync(dir)) {
       if (entry.startsWith(".")) continue;
       const fp = path.join(dir, entry);
       const stat = fs.lstatSync(fp);
-      if (stat.isFile() && entry.toLowerCase() === filename.toLowerCase()) return fp;
+      if (stat.isFile() && (entry === filename || (ignoreCase && entry.toLowerCase() === filename.toLowerCase()))) return fp;
       if (stat.isDirectory() && entry !== "node_modules") {
-        const found = findFileRecursive(fp, filename, depth + 1);
+        const found = findFileRecursive(fp, filename, ignoreCase, depth + 1);
         if (found) return found;
       }
     }

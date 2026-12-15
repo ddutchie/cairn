@@ -87,6 +87,11 @@ describe("attachment sync", () => {
     expect(fs.readFileSync(path.join(b.ws, "attachments", "task.png"))).toEqual(PNG_B);
   });
 
+  it("scans everything again after an update from the notes-only scan", async () => {
+    a.db.prepare("INSERT INTO sync_state (key, value) VALUES ('attachments_scan_at', '2999-01-01T00:00:00.000Z')").run();
+    expect((await tick(a)).attachments).toMatchObject({ registered: 1 });
+  });
+
   it("is idempotent — a second tick moves nothing", async () => {
     await tick(a);
     await tick(b);

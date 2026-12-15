@@ -5,7 +5,7 @@ import { Image as ImageIcon } from "lucide-react";
 import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
 import { parseWikilinks, resolveWikilinkRef, splitWikilink } from "@/lib/wikilink-parser";
-import { isSyncableAttachmentName } from "../../../shared/sync/attachments";
+import { extOf, isSyncableAttachmentName } from "../../../shared/sync/attachments";
 import { revealNote, revealCard } from "@/lib/events";
 import { Tooltip } from "@/components/ui/tooltip";
 
@@ -63,7 +63,7 @@ function CardDescriptionPreviewImpl({ content, projectId, workspaceId }: { conte
     let cursor = 0;
     matches.forEach((m, i) => {
       const file = splitWikilink(m.title).target;
-      if (content[m.index - 1] === "!" && isSyncableAttachmentName(file)) {
+      if (content[m.index - 1] === "!" && isSyncableAttachmentName(file) && extOf(file) !== "pdf") {
         if (m.index - 1 > cursor) {
           out.push({ kind: "text", text: content.slice(cursor, m.index - 1), key: `t${i}` });
         }

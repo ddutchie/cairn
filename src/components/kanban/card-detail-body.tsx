@@ -110,15 +110,16 @@ export function CardDetailBody({
 
   /** Save pasted or dropped images as workspace attachments and embed them in the description. */
   async function addImages(files: File[]) {
-    const textarea = descRef.current;
     setImageError(null);
     for (const file of files) {
       try {
         const { assetUrl: embed } = await noteFilesClient.uploadAsset(file.name, await file.arrayBuffer());
-        if (textarea?.isConnected) {
-          textarea.setRangeText(embed, textarea.selectionStart, textarea.selectionEnd, "end");
+        // Read after the upload: the editor may have opened or closed in the meantime.
+        const textarea = descRef.current;
+        if (textarea) {
+          // After the selection, never over it: the text may have been selected during the upload.
+          textarea.setRangeText(embed, textarea.selectionEnd, textarea.selectionEnd, "end");
         } else {
-          // Not editing, or the editor closed (and saved) during the upload.
           const saved = useCairnStore.getState().cards.find((c) => c.id === cardId)?.description?.trimEnd();
           updateCard(cardId, { description: saved ? `${saved}\n\n${embed}` : embed });
         }

@@ -36,7 +36,8 @@ import { findAttachmentFile, resolveAttachmentDir } from "../host-shared/attachm
 import type { SyncStore } from "../../shared/sync/store";
 import { getBlob, listBlobNames, putBlob } from "../../shared/sync/store-transport";
 
-const SCAN_KEY = "attachments_scan_at";
+// v2: scans also read task descriptions, so every workspace starts again with a full scan.
+const SCAN_KEY = "attachments_scan_at_v2";
 /** local path → "size:mtime:hash" of files already verified equal to their manifest row. */
 const verifiedLocal = new Map<string, string>();
 /** Cap blob copies per tick so a huge first sync can't monopolise the main loop. */

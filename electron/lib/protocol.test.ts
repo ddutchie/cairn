@@ -36,6 +36,14 @@ describe("asset:// protocol", () => {
     expect(await response.text()).toBe("pixels");
   });
 
+  it("prefers the file with the exact name", async () => {
+    for (const [dir, name] of [["a", "Photo.png"], ["z", "photo.png"]]) {
+      fs.mkdirSync(path.join(workspace, dir));
+      fs.writeFileSync(path.join(workspace, dir, name), dir);
+    }
+    expect(await get("asset://photo.png/").text()).toBe("z");
+  });
+
   it("answers 404 for a file that is not in the workspace", () => {
     expect(get("asset://missing.png/").status).toBe(404);
   });
