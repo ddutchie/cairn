@@ -266,7 +266,7 @@ export function SessionBrowser({ projectId, variant = "dropdown", limit = 5, inl
     const presentation = variant === "preview" ? "center" : "drawer";
     // Picked from a message match: land on that message once the chat has loaded.
     const match = session.kind === "chat" ? messageMatches.get(`chat-${session.sourceId}`) : undefined;
-    if (match) requestChatJump({ threadId: session.sourceId, role: match.role, text: match.text });
+    if (match) requestChatJump({ threadId: session.sourceId, role: match.role, text: match.text, index: match.index });
     const opened = await openSession({
       sourceId: session.sourceId,
       kind: session.kind,

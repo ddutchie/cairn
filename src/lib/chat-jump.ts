@@ -15,6 +15,11 @@ export interface ChatJumpRequest {
   role: "user" | "assistant";
   /** The matched excerpt from search; may start or end with an ellipsis. */
   text: string;
+  /**
+   * The match's turn number from search: user and assistant messages that have text, counted from 0.
+   * Tells apart messages with the same excerpt, and finds one whose stored text differs from the log's.
+   */
+  index?: number;
 }
 
 let pending: (ChatJumpRequest & { at: number }) | null = null;
@@ -39,15 +44,19 @@ export function clearChatJump(): void {
 const normalise = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 
 /**
- * The id of the message holding the matched excerpt: the first message of the
- * same role that contains it, else the first of any role. Null when none does.
+ * The id of the message a search match points at. The turn number picks it when that message has the
+ * right role and holds the excerpt (or the excerpt is nowhere, e.g. the log has `[[note]]` expanded);
+ * otherwise the first message holding the excerpt, preferring the same role. Null when none fits.
  */
 export function findJumpMessageId(
   messages: ReadonlyArray<{ id: string; role: string; content: string }>,
-  req: Pick<ChatJumpRequest, "role" | "text">,
+  req: Pick<ChatJumpRequest, "role" | "text" | "index">,
 ): string | null {
   const needle = normalise(req.text.replace(/^…+|…+$/g, ""));
-  if (!needle) return null;
-  const holds = (m: { content: string }) => normalise(m.content).includes(needle);
-  return (messages.find((m) => m.role === req.role && holds(m)) ?? messages.find(holds))?.id ?? null;
+  const holds = (m: { content: string }) => !!needle && normalise(m.content).includes(needle);
+  const turn = req.index === undefined ? undefined : messages.filter((m) => (m.role === "user" || m.role === "assistant") && m.content.trim())[req.index];
+  const byTurn = turn && turn.role === req.role ? turn : undefined;
+  if (byTurn && holds(byTurn)) return byTurn.id;
+  const byText = messages.find((m) => m.role === req.role && holds(m)) ?? messages.find(holds);
+  return byText?.id ?? byTurn?.id ?? null;
 }

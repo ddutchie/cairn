@@ -67,12 +67,22 @@ export function listSessionIdsForWorkspace(db: Database.Database, workspaceId: s
   return (db.prepare("SELECT session_id FROM session_profiles WHERE workspace_id = ?").all(workspaceId) as Array<{ session_id: string }>).map((r) => r.session_id);
 }
 
-/** Chat and coding sessions of a workspace (optionally one project) with the project each belongs to; automation sessions are left out. */
+/**
+ * Chat and coding sessions of a workspace (optionally one project) with the project each belongs to;
+ * automation sessions are left out. Profiles only exist for sessions that have had a prompt, so the
+ * chat threads and agent sessions the app lists are read too: forks and older sessions have no profile yet.
+ */
 export function listConversationSessions(db: Database.Database, workspaceId: string, projectId?: string): Array<{ sessionId: string; projectId: string | null }> {
-  const rows = db.prepare(
-    `SELECT session_id, project_id FROM session_profiles WHERE workspace_id = ? AND profile IN ('chat', 'coding')${projectId ? " AND project_id = ?" : ""}`,
-  ).all(...(projectId ? [workspaceId, projectId] : [workspaceId])) as Array<{ session_id: string; project_id: string | null }>;
-  return rows.map((r) => ({ sessionId: r.session_id, projectId: r.project_id }));
+  const scope = projectId ? " AND project_id = ?" : "";
+  const args = projectId ? [workspaceId, projectId] : [workspaceId];
+  const rows = [
+    ...db.prepare(`SELECT session_id AS id, project_id FROM session_profiles WHERE workspace_id = ? AND profile IN ('chat', 'coding')${scope}`).all(...args),
+    ...db.prepare(`SELECT 'chat-' || id AS id, project_id FROM chat_threads WHERE workspace_id = ?${scope}`).all(...args),
+    ...db.prepare(`SELECT m.id AS id, m.project_id AS project_id FROM agent_session_metadata m JOIN projects p ON p.id = m.project_id WHERE p.workspace_id = ? AND m.role = 'default'${projectId ? " AND m.project_id = ?" : ""}`).all(...args),
+  ] as Array<{ id: string; project_id: string | null }>;
+  const seen = new Map<string, string | null>();
+  for (const r of rows) if (!seen.has(r.id)) seen.set(r.id, r.project_id);
+  return [...seen].map(([sessionId, project]) => ({ sessionId, projectId: project }));
 }
 
 // ── Workspace ─────────────────────────────────

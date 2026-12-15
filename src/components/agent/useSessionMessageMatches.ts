@@ -6,6 +6,8 @@ import { hasElectron } from "@/lib/ipc/client";
 
 /** The first matching message of a session found by searching message text. */
 export interface SessionMessageMatch {
+  /** The message's turn number in the session (see `ChatJumpRequest.index`). */
+  index: number;
   role: "user" | "assistant";
   text: string;
   ranges: Array<[number, number]>;
@@ -37,7 +39,7 @@ export function useSessionMessageMatches(query: string, workspaceId: string | nu
         const matches = new Map<string, SessionMessageMatch>();
         for (const r of res.results) {
           const hit = r.hits[0];
-          if (hit) matches.set(r.id, { role: hit.role, text: hit.text, ranges: hit.ranges });
+          if (hit) matches.set(r.id, { index: hit.index, role: hit.role, text: hit.text, ranges: hit.ranges });
         }
         setFound({ key, matches });
       } catch {

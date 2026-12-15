@@ -162,7 +162,7 @@ describe("SessionBrowser — searching inside conversations", () => {
     searchFor("csv");
     fireEvent.click(await screen.findByText("Weekly sync"));
     await waitFor(() => expect(openSession).toHaveBeenCalled());
-    expect(peekChatJump("t2")).toMatchObject({ role: "assistant", text: "We settled on CSV export" });
+    expect(peekChatJump("t2")).toMatchObject({ role: "assistant", text: "We settled on CSV export", index: 3 });
   });
 
   it("does not search messages for a one-letter query", async () => {

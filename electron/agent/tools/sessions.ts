@@ -54,21 +54,30 @@ export function turnsOf(records: readonly SessionRecord[]): Turn[] {
   return out;
 }
 
+/**
+ * Index of `term` (already lowercase) in `text` ignoring case, counted in `text`'s own units.
+ * Lowercasing the whole text would shift offsets after characters that change length (İ → i̇).
+ */
+function foldedIndexOf(text: string, term: string, from = 0): number {
+  for (let i = from; i + term.length <= text.length; i++) {
+    if (text.slice(i, i + term.length).toLowerCase() === term) return i;
+  }
+  return -1;
+}
+
 function snippet(text: string, terms: string[]): string {
-  const lower = text.toLowerCase();
-  const at = Math.min(...terms.map((t) => lower.indexOf(t)).filter((i) => i >= 0));
+  const at = Math.min(...terms.map((t) => foldedIndexOf(text, t)).filter((i) => i >= 0));
   const start = Math.max(0, (Number.isFinite(at) ? at : 0) - 50);
   const slice = text.slice(start, start + SNIPPET).replace(/\s+/g, " ").trim();
   return `${start > 0 ? "…" : ""}${slice}${start + SNIPPET < text.length ? "…" : ""}`;
 }
 
-/** [start, end) ranges of every search term inside `text`, overlaps merged. */
+/** [start, end) ranges of every search term inside `text` (offsets into `text` itself), overlaps merged. */
 export function highlightRanges(text: string, terms: string[]): Array<[number, number]> {
-  const lower = text.toLowerCase();
   const found: Array<[number, number]> = [];
   for (const t of terms) {
     if (!t) continue;
-    for (let i = lower.indexOf(t); i >= 0 && found.length < 40; i = lower.indexOf(t, i + t.length)) found.push([i, i + t.length]);
+    for (let i = foldedIndexOf(text, t); i >= 0 && found.length < 40; i = foldedIndexOf(text, t, i + t.length)) found.push([i, i + t.length]);
   }
   found.sort((a, b) => a[0] - b[0]);
   const merged: Array<[number, number]> = [];
@@ -139,7 +148,8 @@ export async function findSessions(
     if (!hits.length) continue;
     matches.push({ id, kind: kindOf(id), title: deriveTitle(log.records) ?? id, time: mtime, hits: hits.slice(0, 3).map(toHit), more: Math.max(0, hits.length - 3) });
   }
-  return { matches, remaining: sem?.remaining ?? 0, semantic: !!sem };
+  // "semantic" means meaning search contributed a result, not merely that it ran.
+  return { matches, remaining: sem?.remaining ?? 0, semantic: matches.some((m) => m.similarity !== undefined) };
 }
 
 export function sessionTools(deps: SessionToolDeps): AgentTool[] {

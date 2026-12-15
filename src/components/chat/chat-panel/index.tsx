@@ -207,6 +207,8 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
   // Virtualized transcript handle — used to jump to the newest message when the
   // panel activates or a question form appears (ConversationTranscript follows streaming).
   const chatVirtuosoRef = useRef<VirtuosoHandle>(null);
+  const chatFollowRef = useRef<{ pause: () => void } | null>(null);
+  const setChatFollower = useCallback((f: { pause: () => void } | null) => { chatFollowRef.current = f; }, []);
   const inputRef       = useRef<HTMLTextAreaElement>(null);
 
   // Warm the models.dev catalog on mount (also feeds image-input gating and the
@@ -553,6 +555,8 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
     const index = displayMessages.findIndex((m) => m.id === id);
     if (index < 0) { if (timelineRange) queueMicrotask(() => setTimelineRange(null)); return; }
     clearChatJump();
+    // Following the end would undo this jump on the next content change.
+    chatFollowRef.current?.pause();
     chatVirtuosoRef.current?.scrollToIndex({ index, align: "center", behavior: "auto" });
     queueMicrotask(() => setFlashMessageId(id));
     if (flashTimer.current) clearTimeout(flashTimer.current);
@@ -879,6 +883,7 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
           onAbort={stopStream}
           isLoading={isLoading}
           transcriptRef={chatVirtuosoRef}
+          onFollower={setChatFollower}
           highlightMessageId={flashMessageId}
           lastReplyActions={threadId && !popoutMode ? <ForkSessionMenu source={{ kind: "chat", threadId }} /> : undefined}
           centered={isView(activeView, "chat")}

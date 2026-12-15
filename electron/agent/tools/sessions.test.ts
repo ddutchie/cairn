@@ -70,6 +70,11 @@ describe("session search tools", () => {
       expect(withMeaning.matches[0].similarity).toBe(0.7);
       expect(withMeaning.matches[0].hits.map((h) => h.index)).toEqual([0, 1]);
 
+      // Meaning search that found nothing is not a meaning result.
+      const empty = await findSessions({ ...base, semantic: async () => ({ hits: [], remaining: 0 }) }, "csv export");
+      expect(empty.semantic).toBe(false);
+      expect(empty.matches.length).toBeGreaterThan(0);
+
       expect((await findSessions(base, "   ")).matches).toEqual([]);
     } finally {
       await rm(root, { recursive: true, force: true });
@@ -81,6 +86,9 @@ describe("session search tools", () => {
     expect(highlightRanges("csvexport", ["export", "csv"])).toEqual([[0, 9]]);
     expect(highlightRanges("abcabc", ["abc", "bca"])).toEqual([[0, 6]]);
     expect(highlightRanges("nothing", ["zzz"])).toEqual([]);
+    // Offsets stay in the original text even when lowercasing a character changes its length.
+    const dotted = "İ export";
+    expect(highlightRanges(dotted, ["export"]).map(([a, b]) => dotted.slice(a, b))).toEqual(["export"]);
   });
 
   it("turnsOf keeps only user and assistant text", () => {

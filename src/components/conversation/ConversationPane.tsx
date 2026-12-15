@@ -46,6 +46,8 @@ export interface ConversationPaneProps {
   placeholder?: string;
   emptyState?: React.ReactNode;
   transcriptRef?: React.RefObject<VirtuosoHandle | null>;
+  /** Receives the transcript's follower controls (see `ConversationTranscript`). */
+  onFollower?: (follower: { pause: () => void } | null) => void;
   /** A message to flag with a ring (e.g. the one a search result points at). */
   highlightMessageId?: string | null;
   transcriptFooter?: React.ComponentType<{ context: unknown }>;
@@ -69,7 +71,7 @@ export interface ConversationPaneProps {
 export function ConversationPane({
   sessionId, profile, messages, input, onInputChange, onPrompt, onAbort, isLoading,
   historyLoader, onHistoryLoaded, projection, onAnswerQuestions, title, contextLimit,
-  usage, actions, connectors, onRetry, centered = false, placeholder, emptyState, transcriptRef, highlightMessageId,
+  usage, actions, connectors, onRetry, centered = false, placeholder, emptyState, transcriptRef, onFollower, highlightMessageId,
   transcriptFooter, lastReplyActions, composerRef, composerBefore, hideComposer, composerProps, className, showSessionStatus = false,
 }: ConversationPaneProps) {
   useEffect(() => {
@@ -102,6 +104,7 @@ export function ConversationPane({
         // row heights, and the new transcript builds from the top.
         key={sessionId}
         transcriptRef={transcriptRef}
+        onFollower={onFollower}
         className="flex-1 min-h-0"
         data={messages}
         sentCount={messages.filter((message) => message.role === "user").length}

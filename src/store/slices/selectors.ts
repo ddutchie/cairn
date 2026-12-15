@@ -27,7 +27,7 @@ export interface SearchResult {
   /** Sessions only: epoch ms of the session's activity. */
   time?: number;
   /** Chat sessions only: the matched message, so opening the result can scroll to it. */
-  jumpTo?: { role: "user" | "assistant"; text: string };
+  jumpTo?: { role: "user" | "assistant"; text: string; index: number };
   /** Sessions only: the meaning-match similarity, 0–1. */
   similarity?: number;
 }

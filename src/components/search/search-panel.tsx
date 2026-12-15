@@ -119,12 +119,13 @@ function searchKey(query: string, projectId: string | null): string {
 }
 
 export function SearchPanel() {
-  const { searchOpen, toggleSearch, searchAll, setView, setActiveProject, projects, activeWorkspaceId, notes, openSession, chatOpen, toggleChat } = useCairnStore(useShallow((s) => ({
+  const { searchOpen, toggleSearch, searchAll, setView, setActiveProject, setActiveWorkspace, projects, activeWorkspaceId, notes, openSession, chatOpen, toggleChat } = useCairnStore(useShallow((s) => ({
     searchOpen:        s.searchOpen,
     toggleSearch:      s.toggleSearch,
     searchAll:         s.searchAll,
     setView:           s.setView,
     setActiveProject:  s.setActiveProject,
+    setActiveWorkspace: s.setActiveWorkspace,
     projects:          s.projects,
     activeWorkspaceId: s.activeWorkspaceId,
     notes:             s.notes,
@@ -305,7 +306,7 @@ export function SearchPanel() {
           projectName: projectsRef.current.find((p) => p.id === m.projectId)?.name ?? "",
           time: m.time,
           similarity: m.similarity,
-          jumpTo: m.hits[0] ? { role: m.hits[0].role, text: m.hits[0].text } : undefined,
+          jumpTo: m.hits[0] ? { role: m.hits[0].role, text: m.hits[0].text, index: m.hits[0].index } : undefined,
         })));
       } catch {
         if (!cancelled) setSessionResults([]);
@@ -323,6 +324,10 @@ export function SearchPanel() {
         const threadId = result.id.replace(/^chat-/, "");
         // Park the jump first: the chat panel picks it up once the thread's messages are loaded.
         if (result.jumpTo) requestChatJump({ threadId, ...result.jumpTo });
+        // Scope and thread together: the chat panel keeps a selected thread only while it is in the active project.
+        const thread = useCairnStore.getState().chatThreads.find((t) => t.id === threadId);
+        if (thread && thread.workspaceId !== activeWorkspaceId) setActiveWorkspace(thread.workspaceId);
+        setActiveProject(thread ? thread.projectId ?? null : result.projectId || null);
         openSession(threadId, "chat");
         if (!chatOpen) toggleChat();
       }
@@ -340,7 +345,9 @@ export function SearchPanel() {
     toggleSearch();
   }
 
-  const filtered = filterSearchResults([...results, ...sessionResults], filterType, filterProject);
+  // Conversations of an earlier query stay hidden until this query's search answers: Enter must not open them.
+  const currentSessionResults = sessionKey === searchKey(query.trim(), filterProject) ? sessionResults : [];
+  const filtered = filterSearchResults([...results, ...currentSessionResults], filterType, filterProject);
   const noteResults = filtered.filter((r) => r.type === "note");
   const taskResults = filtered.filter((r) => r.type === "card");
   const chatResults = filtered.filter((r) => r.type === "session");
