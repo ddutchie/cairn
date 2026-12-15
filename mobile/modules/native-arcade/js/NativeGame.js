@@ -18,8 +18,8 @@ import { volSteps } from "../../../../shared/arcade/gpu/shaders/vol";
 import { STBN_RG_B64, STBN_SIZE, STBN_SLICES } from "../../../../shared/arcade/gpu/shaders/stbn";
 import { NO_HUD } from "../../../../shared/arcade/pixel/hud";
 import { arcadeFx, capCrisp, PHONE_MAX_CRISP, setArcadeFx, subscribeArcadeFx } from "../../../../shared/arcade/pixel/fx-settings";
-import { effectKey, effectTakes } from "../../../../shared/arcade/little-fire/audio-style";
-import { cuePriority, RATE, TAKES } from "../../../../shared/arcade/pixel/sound";
+import { nativeEffectKeys, effectTakes } from "../../../../shared/arcade/little-fire/audio-style";
+import { RATE } from "../../../../shared/arcade/pixel/sound";
 import { renderPcm } from "../../../../shared/arcade/pixel/synth";
 import { BED_RATE, LAYER_GAIN, renderAmbienceLoop, renderAmbienceStereo } from "../../../../shared/arcade/pixel/ambience";
 import { renderMusicTrack, renderMusicStinger } from "../../../../shared/arcade/little-fire/music";
@@ -87,14 +87,7 @@ const postHost = msg => {
   // AVAudioEngine owns its player pool. Send the same priorities Web Audio
   // uses, without duplicating the cue catalogue in Swift.
   if (msg.type === "events" || msg.type === "soundCues") {
-    const priorities = msg.list.map(c => cuePriority(typeof c === "string" ? c : c.event));
-    const effectKeys = msg.list.map(c => {
-      const event = typeof c === "string" ? c : c.event;
-      const bank = effectKey(event);
-      const take = c.take ?? (bank === event ? 0 : Math.floor(Math.random() * TAKES));
-      return take ? bank + "#" + take : bank;
-    });
-    nativeArcadePost(JSON.stringify({ ...msg, priorities, effectKeys }));
+    nativeArcadePost(JSON.stringify({ ...msg, ...nativeEffectKeys(msg.list) }));
   } else nativeArcadePost(JSON.stringify(msg));
 };
 /** Whether the game sits at its top level (title, nothing open), last told to the host. */

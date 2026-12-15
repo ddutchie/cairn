@@ -3,6 +3,7 @@ import { AppState, Pressable, StyleSheet, Text, View } from "react-native";
 import { WebView } from "react-native-webview";
 import * as Clipboard from "expo-clipboard";
 import { useIsFocused, useRouter } from "expo-router";
+import { useNativeAudio } from "@/games/pixel/native-audio";
 import { GamePauseContext } from "@/components/game-pause";
 import { NativePerfOverlay } from "@/components/NativePerfOverlay";
 import { RunResultsCard } from "@/components/RunResultsCard";
@@ -104,7 +105,7 @@ function WebHost({
   const safe = useCornerSafeInsets({ maxBottom: MAX_BOTTOM_RESERVE });
   const motion = useMotion();
   const router = useRouter();
-  const { paused, setPaused } = useContext(GamePauseContext);
+  const { paused, setPaused, muted, headTracking } = useContext(GamePauseContext);
   const [background, setBackground] = useState(AppState.currentState !== "active");
   const [results, setResults] = useState<ClearedTask[] | null>(null);
   const webRef = useRef<WebView>(null);
@@ -149,6 +150,9 @@ function WebHost({
 
   const focused = useIsFocused();
   const effectivePaused = paused || background || !focused;
+  const { active: nativeAudio, play: playNative } = useNativeAudio(
+    id === "little-fire" && !effectivePaused && !muted, headTracking, `${id}-${useNative}-${webKey}`,
+  );
   // Snapshot the latest layout and settings whenever a fresh runtime boots (remount or renderer switch).
   const bootJson = useMemo(() => {
     const payload: ArcadeBootPayload = {
@@ -200,11 +204,12 @@ function WebHost({
       return;
     }
     const timer = setInterval(() => {
+      if (nativeAudio.current) return;
       updateArcadeAmbience(ambience.current);
       stepArcadeMusic(isArcadeMuted());
     }, 60);
     return () => clearInterval(timer);
-  }, [effectivePaused, sendCmd]);
+  }, [effectivePaused, sendCmd, nativeAudio]);
 
   // Reduced motion sync.
   useEffect(() => {
@@ -288,10 +293,10 @@ function WebHost({
     } else if (msg.type === "acoustics") {
       console.debug("Arcade acoustics", msg);
     } else if (msg.type === "impactEcho") {
-      if (!effectivePaused && msg.audible) playArcadeImpactEcho(msg.echo);
+      if (!effectivePaused && msg.audible && !playNative(msg)) playArcadeImpactEcho(msg.echo);
       if (msg.debug) console.debug("Arcade impact acoustics", msg.echo);
     } else if (msg.type === "soundCues") {
-      if (!effectivePaused) for (const cue of msg.list) playArcadeSound(cue.event, undefined, cue.gain, cue.pan, cue.muffle, arcadeFx().audioStyle);
+      if (!effectivePaused && !playNative(msg)) for (const cue of msg.list) playArcadeSound(cue.event, undefined, cue.gain, cue.pan, cue.muffle, arcadeFx().audioStyle);
     } else if (msg.type === "feedback") {
       cancelPulse();
       if (id !== "little-fire" || effectivePaused || !arcadeFx().vibration) return;
@@ -303,6 +308,7 @@ function WebHost({
         }, delayMs);
       }
     } else if (msg.type === "events") {
+      if (!effectivePaused && playNative(msg)) return;
       // A stinger carries the moment: the short cue it replaces stays quiet.
       const stung = !effectivePaused && !isArcadeMuted() && msg.list.some(e => isMusicStinger(e) && playArcadeStinger(e));
       for (const e of msg.list) {
@@ -328,8 +334,10 @@ function WebHost({
         () => sendCmd({ type: "copyResult", id, ok: false }),
       );
     } else if (msg.type === "ambience") {
+      if (!effectivePaused && playNative(msg)) return;
       ambience.current = effectivePaused ? undefined : msg.ambience;
     } else if (msg.type === "music") {
+      if (!effectivePaused && playNative(msg)) return;
       setArcadeMusic(effectivePaused ? undefined : msg.music);
     }
   };

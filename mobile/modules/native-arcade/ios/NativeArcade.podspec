@@ -24,5 +24,9 @@ Pod::Spec.new do |s|
 
   s.source_files = "*.swift"
   # Built by mobile/scripts/gen-native-arcade.js from js/NativeGame.js.
-  s.resource_bundles = { 'NativeArcade' => ['NativeGame.js'] }
+  resources = ['NativeGame.js']
+  # Keep the subdirectories (music and ambience have overlapping filenames).
+  assets = 'AudioAssets'
+  resources << assets if File.directory?(File.expand_path(assets, __dir__))
+  s.resource_bundles = { 'NativeArcade' => resources }
 end

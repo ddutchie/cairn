@@ -533,7 +533,7 @@ final class NativeGameView: PlatformView {
     }
 
     /// The game script: in the app bundle (the prototype) or the pod's NativeArcade resource bundle.
-    private static func scriptURL(_ resource: String) -> URL? {
+    static func scriptURL(_ resource: String) -> URL? {
         if let url = Bundle.main.url(forResource: resource, withExtension: "js") { return url }
         let owner = Bundle(for: NativeGameView.self)
         guard let pod = owner.url(forResource: "NativeArcade", withExtension: "bundle").flatMap(Bundle.init(url:)) else { return nil }
@@ -542,7 +542,7 @@ final class NativeGameView: PlatformView {
 
     /// `boot` is an ArcadeBootPayload as JSON (shared/arcade/bridge.ts); nil runs the Night 8
     /// fixture. `post` receives the game's GameToHostMsg JSON on the main thread.
-    init(resource: String, scriptURL explicitURL: URL? = nil, boot: String? = nil, post: ((String) -> Void)? = nil) throws {
+    init(resource: String, scriptURL explicitURL: URL? = nil, boot: String? = nil, prepareAudio: Bool = true, post: ((String) -> Void)? = nil) throws {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(),
               let context = JSContext(),
               let url = explicitURL ?? Self.scriptURL(resource) else {
@@ -843,12 +843,16 @@ final class NativeGameView: PlatformView {
         }
         self.skyDepthState = skyDepthState
         super.init(frame: .zero)
-        Self.makeAudioScript(url: url) { [weak self] audio in
-            guard let self else { return }
-            self.audioScript = audio
-            let waiting = self.audioWaiting ?? []
-            self.audioWaiting = nil
-            for (method, name, done) in waiting { self.renderAudio(method, name, done: done) }
+        if prepareAudio {
+            Self.makeAudioScript(url: url) { [weak self] audio in
+                guard let self else { return }
+                self.audioScript = audio
+                let waiting = self.audioWaiting ?? []
+                self.audioWaiting = nil
+                for (method, name, done) in waiting { self.renderAudio(method, name, done: done) }
+            }
+        } else {
+            audioWaiting = nil
         }
         Self.live += 1
         giTracePipeline = giTrace
@@ -2988,7 +2992,7 @@ final class NativeGameView: PlatformView {
     }
 
     /// Renders a synth SFX or ambience loop on the JS queue and returns `(sampleRate, Float32 PCM bytes)`.
-    private nonisolated static func makeAudioScript(url: URL, ready: @escaping @MainActor @Sendable (NativeGameScript?) -> Void) {
+    nonisolated static func makeAudioScript(url: URL, ready: @escaping @MainActor @Sendable (NativeGameScript?) -> Void) {
         DispatchQueue.global(qos: .utility).async {
             guard let source = try? String(contentsOf: url, encoding: .utf8), let context = JSContext() else {
                 DispatchQueue.main.async { ready(nil) }

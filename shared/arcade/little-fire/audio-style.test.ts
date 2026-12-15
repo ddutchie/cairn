@@ -2,8 +2,8 @@ import { expect, it } from "vitest";
 import { createGameOutbox, type GameToHostMsg } from "../bridge";
 import { arcadeFx, DEFAULT_ARCADE_FX, parseArcadeFx, setArcadeFx } from "../pixel/fx-settings";
 import { measureTones } from "../pixel/mastering";
-import { soundTakes, TAKES } from "../pixel/sound";
-import { effectKey, effectTakes } from "./audio-style";
+import { cuePriority, soundTakes, TAKES } from "../pixel/sound";
+import { effectKey, effectTakes, nativeEffectKeys } from "./audio-style";
 import { FOES } from "./foes";
 import { banks } from "./effects.generated";
 import { LittleFireSim } from "./sim";
@@ -94,3 +94,22 @@ for (const [event, bank] of banks) {
     }
   });
 }
+
+it("keeps native buffer keys and priorities aligned with positional cues and stingers", () => {
+  const previous = arcadeFx();
+  try {
+    setArcadeFx({ audioStyle: "hybrid" });
+    const event = "impact-magic";
+    const { effectKeys, priorities } = nativeEffectKeys([
+      { event, take: 2, x: 1, y: 3, gain: 0.8, pan: -0.3, muffle: 0 },
+      "sting-level",
+      "chop",
+    ]);
+    expect(effectKeys[0]).toBe(effectKey(event) + "#2");
+    expect(effectKeys[1]).toBe("sting-level");
+    expect(effectKeys[2].split("#")[0]).toBe("chop~hybrid");
+    expect(priorities).toEqual([event, "sting-level", "chop"].map(e => cuePriority(e)));
+  } finally {
+    setArcadeFx(previous);
+  }
+});

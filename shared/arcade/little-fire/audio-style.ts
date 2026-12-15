@@ -1,6 +1,6 @@
 import { arcadeFx, type AudioStyle } from "../pixel/fx-settings";
 import { scaleTones } from "../pixel/mastering";
-import { soundTakes } from "../pixel/sound";
+import { cuePriority, soundTakes, TAKES, type LittleFireCue } from "../pixel/sound";
 import { sampleSlice, type Sample, type Tone } from "../pixel/synth";
 import { decodeClip } from "./decode-clip";
 import { banks, clips } from "./effects.generated";
@@ -12,6 +12,18 @@ const rendered = new Map<string, Tone[][]>();
 // Unmapped events share their original sound and cache entry across all styles.
 export function effectKey(event: string, style: AudioStyle = arcadeFx().audioStyle): string {
   return style !== "original" && banks.has(event) ? event + "~" + style : event;
+}
+
+/** Select each native buffer before asynchronous synthesis, preserving the sim's voice take. */
+export function nativeEffectKeys(list: readonly (string | LittleFireCue)[]) {
+  const priorities = list.map(c => cuePriority(typeof c === "string" ? c : c.event));
+  const effectKeys = list.map(c => {
+    const event = typeof c === "string" ? c : c.event;
+    const bank = effectKey(event);
+    const take = (typeof c === "string" ? undefined : c.take) ?? (bank === event ? 0 : Math.floor(Math.random() * TAKES));
+    return take ? bank + "#" + take : bank;
+  });
+  return { priorities, effectKeys };
 }
 
 export function effectTakes(key: string): Tone[][] {

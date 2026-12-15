@@ -53,6 +53,16 @@ final class SoundEngine {
     /// over effects and beds, which buried everything but the score.
     private var surroundMusicTrim: Float { outputChannels > 2 ? 0.5 : 1.0 }
 
+    // The environment carries both effects and directional ambience. Keep
+    // independent volume controls even when the effects slider is at zero.
+    private var spatialBusLevel: Float {
+        #if os(iOS)
+        return surroundGain
+        #else
+        return sfxVolumeLevel * surroundGain
+        #endif
+    }
+
     private var outputChannels: Int = 2
     /// Speaker panning on 5.1/7.1 routes. `.auto` can pick binaural or stereo rendering on tvOS
     /// HDMI routes, which smears or folds rear sources toward the front.
@@ -139,8 +149,13 @@ final class SoundEngine {
         #if os(tvOS) || os(iOS)
         let session = AVAudioSession.sharedInstance()
         do {
+            #if os(iOS)
+            // Respect Cairn's silent-switch and mixing behaviour.
+            try session.setCategory(.ambient, mode: .default)
+            #else
             // `.playback` unlocks discrete 5.1 / 7.1 / Dolby Atmos HomePod Home Theater output on tvOS.
             try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            #endif
             try session.setActive(true)
             let maxCh = session.maximumOutputNumberOfChannels
             if maxCh > 2 {
@@ -374,11 +389,11 @@ final class SoundEngine {
         environment.reverbParameters.enable = true
         environment.reverbParameters.level = -14
         environment.reverbParameters.loadFactoryReverbPreset(.smallRoom)
-        environment.outputVolume = sfxVolumeLevel * surroundGain
+        environment.outputVolume = spatialBusLevel
 
         ambMixer.outputVolume = ambVolumeLevel
         musicMixer.outputVolume = musicBaseVolume * surroundMusicTrim
-        stingerMixer.outputVolume = Self.musicBusLevel
+        stingerMixer.outputVolume = musicBaseVolume
         masterBus.outputVolume = isSurround ? 0.92 : 1.0
 
         musicReverb.loadFactoryPreset(.largeHall2)
@@ -476,7 +491,7 @@ final class SoundEngine {
             meters.append((name, m))
             node.installTap(onBus: 0, bufferSize: 4096, format: nil, block: LevelMeter.tapBlock(m))
         }
-        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
+        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [meters] _ in
             var line = "[Levels]"
             for (name, m) in meters {
                 m.lock.lock()
@@ -611,6 +626,30 @@ final class SoundEngine {
         DispatchQueue.main.asyncAfter(deadline: .now() + t) { print("[SpeakerTest] done") }
     }
 
+    var isRunning: Bool { engine.isRunning }
+
+    #if os(iOS)
+    func setHeadTracking(_ enabled: Bool) {
+        if #available(iOS 18, *) {
+            environment.isListenerHeadTrackingEnabled = enabled
+            if !enabled {
+                environment.listenerAngularOrientation = AVAudio3DAngularOrientation(yaw: 0, pitch: 0, roll: 0)
+            }
+        }
+    }
+    #endif
+
+    // A closed game won't resume. Release observers as well as the audio graph.
+    func close() {
+        for observer in [routeObserver, interruptionObserver, configObserver].compactMap({ $0 }) {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        routeObserver = nil
+        interruptionObserver = nil
+        configObserver = nil
+        stop()
+    }
+
     func stop() {
         musicTimer?.invalidate()
         musicTimer = nil
@@ -667,6 +706,14 @@ final class SoundEngine {
                     playSfx(effectKey(i, key), gain: gain * (1 - muffle * 0.45), x: dx * 8.0, y: dz * 4.0, z: -dy * 8.0, reverb: spaceReverbBlend, priority: priority(i))
                 }
             }
+        case "echo":
+            guard let event = msg["event"] as? String,
+                  let delay = msg["delayMs"] as? Double,
+                  let gain = msg["gain"] as? Double,
+                  let pan = msg["pan"] as? Double else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay / 1000) { [weak self] in
+                self?.playSfx(event, gain: Float(gain), x: Float(pan) * 8, y: 0, z: -2, reverb: 0, priority: 0)
+            }
         case "ambience":
             let levels = msg["ambience"] as? [String: Any] ?? [:]
             if let space = levels["space"] as? String {
@@ -679,9 +726,12 @@ final class SoundEngine {
         case "fx", "fxPatch":
             let fx = (msg["fx"] as? [String: Any]) ?? (msg["patch"] as? [String: Any])
             if let fx {
+                #if os(iOS)
+                if let tracking = fx["headTracking"] as? Bool { setHeadTracking(tracking) }
+                #endif
                 if let sfx = fx["sfxVolume"] as? Double {
                     sfxVolumeLevel = Float(sfx) * Self.busLevel
-                    environment.outputVolume = sfxVolumeLevel * surroundGain
+                    environment.outputVolume = spatialBusLevel
                     updateAmbience(lastAmbience)
                 }
                 if let amb = fx["ambienceVolume"] as? Double {
@@ -785,6 +835,9 @@ final class SoundEngine {
         let player = sfxPlayers[slot]
         player.stop()
         player.volume = max(0, min(1.2, gain))
+        #if os(iOS)
+        player.volume *= sfxVolumeLevel
+        #endif
         player.position = AVAudio3DPoint(x: x, y: y, z: z)
         player.reverbBlend = reverb
         // On surround the direct sound is panned by hand; the environment adds only the room.
@@ -902,7 +955,13 @@ final class SoundEngine {
 
     private func updateAmbience(_ levels: [String: Any]) {
         lastAmbience = levels
+        // Headphones expose two channels. Let .auto render directional sources
+        // binaurally there and choose the appropriate stereo mix on speakers.
+        #if os(iOS)
+        let spatializeBeds = true
+        #else
         let spatializeBeds = outputChannels > 2
+        #endif
         for layer in Self.ambienceLayers {
             let targetVol = Float(levels[layer] as? Double ?? 0)
             let pan = Float(levels["\(layer)Pan"] as? Double ?? 0)
@@ -916,7 +975,7 @@ final class SoundEngine {
                     bedTargets[layer] = max(0, min(1.8, targetVol * ambScale * 1.15))
                     player.position = AVAudio3DPoint(x: pan * 6.0, y: 0, z: -dirY * 6.0)
                 } else {
-                    bedTargets[layer] = max(0, min(1, targetVol * (spatializeBeds ? 0.82 : 1.0)))
+                    bedTargets[layer] = max(0, min(1, targetVol * (outputChannels > 2 ? 0.82 : 1.0)))
                     player.pan = max(-1, min(1, pan))
                 }
                 if targetVol > 0.004 && !player.isPlaying, ensureStarted(), let buf = ambBuffers[layer] {

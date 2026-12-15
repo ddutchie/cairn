@@ -55,8 +55,8 @@ export type GameToHostMsg =
   | { type: "frame"; probe: number }
   | { type: "impactEcho"; echo: AcousticEcho; audible: boolean; debug: boolean }
   | { type: "feedback"; pulses: Pulse[] }
-  | { type: "soundCues"; list: LittleFireCue[]; priorities?: number[] }
-  | { type: "events"; list: string[]; priorities?: number[]; reflection?: AcousticReflection }
+  | { type: "soundCues"; list: LittleFireCue[]; priorities?: number[]; effectKeys?: string[] }
+  | { type: "events"; list: string[]; priorities?: number[]; effectKeys?: string[]; reflection?: AcousticReflection }
   | { type: "acoustics"; space: string; tick: number; reflection: AcousticReflection | null }
   | { type: "best"; best: number }
   | { type: "over"; over: boolean; cleared?: string[] }

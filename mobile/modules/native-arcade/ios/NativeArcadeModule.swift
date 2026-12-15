@@ -5,6 +5,8 @@ import UIKit
 /// The native Metal arcade renderer as an Expo view. The game runs in the renderer's own
 /// JavaScriptCore context; React Native only hosts the view and toggles it.
 public final class NativeArcadeModule: Module {
+    private let audio = ArcadeAudioSession()
+
     public func definition() -> ModuleDefinition {
         Name("NativeArcade")
 
@@ -12,7 +14,25 @@ public final class NativeArcadeModule: Module {
         Function("capabilities") { () -> [String: Bool] in
             let device = MTLCreateSystemDefaultDevice()
             let rt = (device?.supportsRaytracing ?? false) && (device?.supportsRaytracingFromRender ?? false)
-            return ["metal": device != nil, "rayTracing": rt]
+            let tracking: Bool
+            if #available(iOS 18, *) { tracking = true } else { tracking = false }
+            return ["metal": device != nil, "rayTracing": rt, "headTracking": tracking]
+        }
+
+        AsyncFunction("startAudio") { [audio] (id: Int, promise: Promise) in
+            MainActor.assumeIsolated { audio.start(id, promise) }
+        }.runOnQueue(.main)
+
+        AsyncFunction("audioMessage") { [audio] (id: Int, json: String) in
+            MainActor.assumeIsolated { audio.send(id, json) }
+        }.runOnQueue(.main)
+
+        AsyncFunction("stopAudio") { [audio] (id: Int) in
+            MainActor.assumeIsolated { audio.stop(id) }
+        }.runOnQueue(.main)
+
+        OnDestroy { [audio] in
+            Task { @MainActor in audio.stop() }
         }
 
         View(NativeArcadeHostView.self) {
@@ -106,7 +126,7 @@ final class NativeArcadeHostView: ExpoView {
         guard game == nil, !failed, let boot else { return }
         do {
             let bootArg = boot.isEmpty ? nil : boot
-            let view = try NativeGameView(resource: "NativeGame", boot: bootArg) { [weak self] data in
+            let view = try NativeGameView(resource: "NativeGame", boot: bootArg, prepareAudio: false) { [weak self] data in
                 self?.onMessage(["data": data])
             }
             view.frame = bounds
@@ -125,5 +145,54 @@ final class NativeArcadeHostView: ExpoView {
             pendingCommands.removeAll()
             onError(["message": String(describing: error)])
         }
+    }
+}
+
+/// Both WebGL and Metal use this session. A late script load or cleanup from
+/// a previous game must never restart its sound or stop the current game.
+@MainActor
+private final class ArcadeAudioSession {
+    nonisolated init() {}
+    private var current: Int?
+    private var engine: SoundEngine?
+
+    func start(_ id: Int, _ promise: Promise) {
+        stop()
+        guard let url = NativeGameView.scriptURL("NativeGame") else {
+            promise.resolve(false)
+            return
+        }
+        current = id
+        NativeGameView.makeAudioScript(url: url) { [weak self] script in
+            guard let self, self.current == id, let script else {
+                promise.resolve(false)
+                return
+            }
+            let assets = url.deletingLastPathComponent().appendingPathComponent("AudioAssets")
+            let mixer = SoundEngine(audioAssetsDir: assets) { method, name, done in
+                script.request(method, [name]) { data in
+                    done(data?.num("rate") ?? 0, data?.bytes("pcm") ?? Data())
+                }
+            }
+            guard mixer.isRunning else {
+                mixer.close()
+                promise.resolve(false)
+                return
+            }
+            self.engine = mixer
+            promise.resolve(true)
+        }
+    }
+
+    func send(_ id: Int, _ json: String) {
+        guard id == current else { return }
+        engine?.handleHostMessage(json)
+    }
+
+    func stop(_ id: Int? = nil) {
+        guard id == nil || id == current else { return }
+        current = nil
+        engine?.close()
+        engine = nil
     }
 }

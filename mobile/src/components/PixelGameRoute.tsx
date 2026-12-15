@@ -1,5 +1,6 @@
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { PixelRatio, useWindowDimensions } from "react-native";
+import { getMeta, setMeta } from "@/db";
 import { GamePauseContext } from "@/components/game-pause";
 import { Stack, useRouter } from "expo-router";
 import { ICON_APPEARANCE, ICON_CLOSE, ICON_DEBUG, ICON_LAYERS, ICON_PAUSE, ICON_PLAY, ICON_SOUND_OFF, ICON_SOUND_ON } from "@/components/toolbar-icons";
@@ -8,6 +9,7 @@ import { arcadeCap60, arcadeRenderer, loadArcadeFx, saveArcadeCap60, saveArcadeF
 import { NATIVE_ARCADE_GAMES, nativeArcadeCapabilities } from "@modules/native-arcade";
 import { AUDIO_STYLES, AUDIO_STYLE_LABELS, activeResolutionMode, arcadeFx, DEBUG3D_GROUPS, METAL_ONLY_DEBUG3D, resolutionModes, subscribeArcadeFx, toggleTaaPatch, VOLUME_LEVELS, type ArcadeFx, type DebugOverlayKey, type Debug3dGroup, type QualityTier, type VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
 
+const TRACKING_KEY = "arcade_head_tracking";
 const VIGNETTE: [VignetteLevel, string][] = [["off", "Off"], ["soft", "Soft"], ["strong", "Strong"]];
 const QUALITY: [QualityTier, string][] = [["low", "Low"], ["balanced", "Balanced"], ["high", "High"]];
 const RENDERERS: [ArcadeRenderer, string][] = [["metal", "Metal"], ["webgl", "WebGL"]];
@@ -30,6 +32,7 @@ const DEBUG_OVERLAYS: [DebugOverlayKey, string][] = [
 export function PixelGameRoute({ children, pausable = true, gameId }: { children: ReactNode; pausable?: boolean; gameId?: string }) {
   const router = useRouter();
   const [paused, setPaused] = useState(false);
+  const [headTracking, setHeadTracking] = useState(() => getMeta(TRACKING_KEY) === "1");
   const [muted, setMuted] = useState(isArcadeMuted);
   const toggleSound = () => {
     setArcadeMuted(!muted);
@@ -41,7 +44,7 @@ export function PixelGameRoute({ children, pausable = true, gameId }: { children
   const fx = useSyncExternalStore(subscribeArcadeFx, arcadeFx, arcadeFx);
   const renderer = useSyncExternalStore(subscribeArcadeRenderer, arcadeRenderer, arcadeRenderer);
   const cap60 = useSyncExternalStore(subscribeArcadeCap60, arcadeCap60, arcadeCap60);
-  const hasMetal = useMemo(() => nativeArcadeCapabilities().metal, []);
+  const { metal: hasMetal, headTracking: canTrack } = useMemo(() => nativeArcadeCapabilities(), []);
   const metalActive = hasMetal && renderer === "metal" && (!gameId || NATIVE_ARCADE_GAMES.has(gameId));
   const debugGroups = metalActive ? METAL_DEBUG3D_GROUPS : DEBUG3D_GROUPS;
   const { width: winW, height: winH } = useWindowDimensions();
@@ -52,7 +55,7 @@ export function PixelGameRoute({ children, pausable = true, gameId }: { children
   const resModes = resolutionModes(screenScale);
   const activeRes = activeResolutionMode(fx, screenScale);
   const updateFx = (patch: Partial<ArcadeFx>) => void saveArcadeFx(patch);
-  const pause = useMemo(() => ({ paused, setPaused }), [paused]);
+  const pause = useMemo(() => ({ paused, setPaused, muted, headTracking }), [paused, muted, headTracking]);
   return (
     <>
       <Stack.Toolbar placement="right">
@@ -111,6 +114,14 @@ export function PixelGameRoute({ children, pausable = true, gameId }: { children
                   </Stack.Toolbar.MenuAction>
                 ))}
               </Stack.Toolbar.Menu>
+            )}
+            {gameId === "little-fire" && canTrack && (
+              <Stack.Toolbar.MenuAction isOn={headTracking} onPress={() => {
+                setMeta(TRACKING_KEY, headTracking ? "0" : "1");
+                setHeadTracking(!headTracking);
+              }}>
+                Head tracking with compatible headphones
+              </Stack.Toolbar.MenuAction>
             )}
             <Stack.Toolbar.Menu inline title="Effects volume">
               {VOLUME_LEVELS.map(([v, label]) => (
