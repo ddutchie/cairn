@@ -27,6 +27,13 @@ if [ -z "$ARG" ]; then
     exit 1
 fi
 
+# Releases ship from main (or master) only — don't tag from a feature branch.
+CURRENT_BRANCH="$(git -C "$REPO_ROOT" rev-parse --abbrev-ref HEAD)"
+if [ "$CURRENT_BRANCH" != "main" ] && [ "$CURRENT_BRANCH" != "master" ]; then
+    echo "Error: mobile releases must be cut from 'main' or 'master' (on '$CURRENT_BRANCH')."
+    exit 1
+fi
+
 # Clean tree so we don't tag half-finished work.
 if [ -n "$(git -C "$REPO_ROOT" status --porcelain)" ]; then
     echo "Error: working tree is not clean. Commit or stash changes first."
@@ -60,6 +67,16 @@ TAG="mobile-v$VERSION"
 # Tag must not already exist.
 if git -C "$REPO_ROOT" tag -l "$TAG" | grep -q "$TAG"; then
     echo "Error: tag $TAG already exists."
+    exit 1
+fi
+
+# Changelog for the target version must exist before tagging anything
+# (mirrors the desktop release gate).
+CHANGELOG="$REPO_ROOT/mobile/changelogs/v${VERSION}.md"
+if [ ! -f "$CHANGELOG" ]; then
+    echo "Error: no mobile changelog found for v${VERSION}."
+    echo "       Expected: mobile/changelogs/v${VERSION}.md"
+    echo "       Create it before releasing."
     exit 1
 fi
 
