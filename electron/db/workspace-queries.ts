@@ -62,9 +62,28 @@ export function deleteSessionProfile(db: Database.Database, sessionId: string): 
   db.prepare("DELETE FROM session_profiles WHERE session_id = ?").run(sessionId);
 }
 
-/** Every session (chat, coding, automation) recorded for a workspace. */
+/** Every session (chat, coding, automation) of a workspace, including those that have no profile row yet. */
 export function listSessionIdsForWorkspace(db: Database.Database, workspaceId: string): string[] {
-  return (db.prepare("SELECT session_id FROM session_profiles WHERE workspace_id = ?").all(workspaceId) as Array<{ session_id: string }>).map((r) => r.session_id);
+  const profiled = (db.prepare("SELECT session_id FROM session_profiles WHERE workspace_id = ?").all(workspaceId) as Array<{ session_id: string }>).map((r) => r.session_id);
+  return [...new Set([...profiled, ...listConversationSessions(db, workspaceId).map((s) => s.sessionId)])];
+}
+
+/**
+ * Chat and coding sessions of a workspace (optionally one project) with the project each belongs to;
+ * automation sessions are left out. Profiles only exist for sessions that have had a prompt, so the
+ * chat threads and agent sessions the app lists are read too: forks and older sessions have no profile yet.
+ */
+export function listConversationSessions(db: Database.Database, workspaceId: string, projectId?: string): Array<{ sessionId: string; projectId: string | null }> {
+  const scope = projectId ? " AND project_id = ?" : "";
+  const args = projectId ? [workspaceId, projectId] : [workspaceId];
+  const rows = [
+    ...db.prepare(`SELECT session_id AS id, project_id FROM session_profiles WHERE workspace_id = ? AND profile IN ('chat', 'coding')${scope}`).all(...args),
+    ...db.prepare(`SELECT 'chat-' || id AS id, project_id FROM chat_threads WHERE workspace_id = ?${scope}`).all(...args),
+    ...db.prepare(`SELECT m.id AS id, m.project_id AS project_id FROM agent_session_metadata m JOIN projects p ON p.id = m.project_id WHERE p.workspace_id = ? AND m.role = 'default'${projectId ? " AND m.project_id = ?" : ""}`).all(...args),
+  ] as Array<{ id: string; project_id: string | null }>;
+  const seen = new Map<string, string | null>();
+  for (const r of rows) if (!seen.has(r.id)) seen.set(r.id, r.project_id);
+  return [...seen].map(([sessionId, project]) => ({ sessionId, projectId: project }));
 }
 
 // ── Workspace ─────────────────────────────────
@@ -199,7 +218,7 @@ export type { MergedNoteMove, MergeProjectResult };
  *                      (preserving name/order) and their cards follow.
  *   - task_cards     → target project + workspace + remapped column_id
  *   - idea_flow      → source flow's nodes/edges are moved into the target's flow
- *   - chat_threads   → repointed (no FK, so a bare project delete would orphan them)
+ *   - chat_threads   → repointed to the target project + workspace (no FK, so a bare project delete would orphan them)
  *   - tool_attachments, agent_session_metadata → repointed
  *
  * Returns the moved notes so the caller can relocate their .md files (the DB
@@ -302,7 +321,7 @@ export function mergeProject(db: Database.Database, sourceId: string, targetId: 
     }
 
     // ── 4. FK-less / satellite tables that a bare project delete would orphan ─
-    db.prepare("UPDATE chat_threads SET project_id = ? WHERE project_id = ?").run(targetId, sourceId);
+    db.prepare("UPDATE chat_threads SET project_id = ?, workspace_id = ? WHERE project_id = ?").run(targetId, targetWs, sourceId);
     // tool_attachments PK is (project_id, tool_type, tool_id) — a plain repoint
     // could collide if both projects attached the same tool. INSERT OR IGNORE the
     // target rows, then clear the source's.
@@ -312,6 +331,8 @@ export function mergeProject(db: Database.Database, sourceId: string, targetId: 
     ).run(targetId, sourceId);
     db.prepare("DELETE FROM tool_attachments WHERE project_id = ?").run(sourceId);
     db.prepare("UPDATE agent_session_metadata SET project_id = ? WHERE project_id = ?").run(targetId, sourceId);
+    // Profiles name a session's project and workspace; leaving them would keep search pointing at the deleted project.
+    db.prepare("UPDATE session_profiles SET project_id = ?, workspace_id = ? WHERE project_id = ?").run(targetId, targetWs, sourceId);
 
     // ── 5. Delete the emptied source project ──────────────────────────────
     // Everything owned by it has been repointed; a direct row delete (rather

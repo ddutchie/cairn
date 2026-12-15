@@ -11,6 +11,7 @@ import type { SessionKind } from "@/types";
 import type { SessionSummary } from "@/lib/session-registry";
 import { IconButton } from "@/components/ui/icon-button";
 import { useWorktreeStatus, worktreeCountLabel } from "@/lib/worktree-status";
+import { HighlightedText } from "@/components/ui/highlighted-text";
 
 export function kindLabel(kind: SessionKind): string {
   if (kind === "chat") return "Chat";
@@ -51,13 +52,15 @@ export interface SessionRowProps {
    *  (mirroring the Views rows' shortcut position). Drops the "Kind ·" prefix —
    *  the icon already encodes it — full detail stays in the title tooltip. */
   compact?: boolean;
+  /** A matching message to show under the title (sidebar search of message text). */
+  snippet?: { text: string; ranges: Array<[number, number]> };
 }
 
 /** One session entry — shared by the sidebar tree, dropdown, and popout so
  *  all surfaces stay on the same type scale, spacing, and selection treatment.
  *  Outer wrapper is roving-focus neutral (role=presentation); the inner div
  *  carries role=option so the delete button is NOT nested inside an option. */
-export function SessionRow({ session, selected, running, onSelect, onRemove: onRemoveProp, tabIndex, compact = false }: SessionRowProps) {
+export function SessionRow({ session, selected, running, onSelect, onRemove: onRemoveProp, tabIndex, compact = false, snippet }: SessionRowProps) {
   // A running session can't be deleted — stop it first. (The store aborts the
   // live loop on delete, which would silently kill the turn mid-flight.)
   const onRemove = running ? undefined : onRemoveProp;
@@ -123,7 +126,12 @@ export function SessionRow({ session, selected, running, onSelect, onRemove: onR
           <span className={cn("flex-shrink-0", selected ? "text-[var(--accent)]" : "text-[var(--text-tertiary)]")}>
             <SessionTypeIcon kind={session.kind} size={13} />
           </span>
-          <span className="min-w-0 flex-1 truncate">{session.title}</span>
+          {snippet ? (
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">{session.title}</span>
+              <span className="block truncate text-2xs font-normal text-[var(--text-tertiary)]"><HighlightedText text={snippet.text} ranges={snippet.ranges} /></span>
+            </span>
+          ) : <span className="min-w-0 flex-1 truncate">{session.title}</span>}
           {branch && <WorktreeBadge sessionId={session.sourceId} branch={branch} compact />}
           <span className="ml-auto flex-shrink-0 text-2xs tabular-nums text-[var(--text-tertiary)] group-hover:opacity-0 transition-opacity">
             {formatDateCompact(session.updatedAt)}

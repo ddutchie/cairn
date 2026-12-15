@@ -9,6 +9,8 @@ interface ConversationTranscriptProps<T> {
   /** Changes when the user sends a message, which brings the transcript back to the end. */
   sentCount?: number;
   transcriptRef?: React.RefObject<VirtuosoHandle | null>;
+  /** Hands over the transcript's bottom-follower controls (null when it goes away), for callers that scroll it themselves. */
+  onFollower?: (follower: Pick<BottomFollower, "pause"> | null) => void;
   emptyPlaceholder: React.ComponentType<{ context: unknown }>;
   footer?: React.ComponentType<{ context: unknown }>;
   itemContent: (index: number, item: T) => React.ReactNode;
@@ -20,6 +22,7 @@ export function ConversationTranscript<T>({
   data,
   sentCount = 0,
   transcriptRef,
+  onFollower,
   emptyPlaceholder: EmptyPlaceholder,
   footer: Footer,
   itemContent,
@@ -34,9 +37,11 @@ export function ConversationTranscript<T>({
     cleanupRef.current?.();
     cleanupRef.current = null;
     followerRef.current = null;
+    onFollower?.(null);
     if (!(el instanceof HTMLElement)) return;
     const follower = createBottomFollower(el);
     followerRef.current = follower;
+    onFollower?.(follower);
     let frame = 0;
     const observer = new MutationObserver(() => {
       if (frame) return;
@@ -47,7 +52,7 @@ export function ConversationTranscript<T>({
     const resize = new ResizeObserver(() => follower.contentChanged());
     resize.observe(el);
     cleanupRef.current = () => { observer.disconnect(); resize.disconnect(); cancelAnimationFrame(frame); follower.detach(); };
-  }, []);
+  }, [onFollower]);
   useEffect(() => () => cleanupRef.current?.(), []);
 
   const lastSent = useRef(sentCount);

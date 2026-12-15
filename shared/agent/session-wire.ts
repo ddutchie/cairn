@@ -446,6 +446,30 @@ export interface CodingSessionCreateInput {
   forkedFrom?: string | null;
 }
 
+/** One conversation matched by `session:search`. */
+export interface SessionSearchResult {
+  /** Engine session id (`chat-<threadId>` for chats). */
+  id: string;
+  kind: "chat" | "coding";
+  title: string;
+  projectId: string | null;
+  /** Epoch ms of the match's session activity. */
+  time: number;
+  /** Matching messages; `index` counts the session's user and assistant text turns from 0. */
+  hits: Array<{ index: number; /** Position among the session's replayed transcript messages. */ message: number; role: "user" | "assistant"; text: string; ranges: Array<[number, number]> }>;
+  more: number;
+  /** Set when the session matched by meaning. */
+  similarity?: number;
+}
+
+export interface SessionSearchResponse {
+  results: SessionSearchResult[];
+  /** True when meaning search contributed (embeddings on). */
+  semantic: boolean;
+  /** Exchanges still waiting to be embedded; later searches get fuller meaning results. */
+  remaining: number;
+}
+
 /** A topic group of a project's conversations (`session:groups`). */
 export interface SessionGroupWire {
   id: string;

@@ -38,6 +38,23 @@ describe("createBottomFollower", () => {
     expect(el.scrollTop).toBe(200);
   });
 
+  it("stops following when paused, so a programmatic jump to an older message stays put", () => {
+    follower.pause();
+    el.scrollTop = 200;
+    el.dispatchEvent(new Event("scroll"));
+    grow(el, 1800);
+    follower.contentChanged();
+    expect(el.scrollTop).toBe(200);
+  });
+
+  it("follows again after a pause once the user sends a message", () => {
+    follower.pause();
+    follower.follow();
+    grow(el, 1800);
+    follower.contentChanged();
+    expect(el.scrollTop).toBe(1800);
+  });
+
   it("stops following on a small scroll up that stays near the end", () => {
     el.dispatchEvent(new WheelEvent("wheel", { deltaY: -4 }));
     el.scrollTop = 490;

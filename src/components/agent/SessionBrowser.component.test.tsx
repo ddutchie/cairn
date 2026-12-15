@@ -1,13 +1,19 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useCairnStore } from "@/store";
 import type { CodingSessionSummary } from "@/types";
 import { SessionBrowser } from "./SessionBrowser";
+import { clearChatJump, peekChatJump } from "@/lib/chat-jump";
 
 /** The sidebar's Conversations list: a Chats | Agent toggle, and a search across both kinds. */
 
 const openSession = vi.fn(async () => true);
+const searchMessages = vi.fn();
+vi.mock("@/lib/ipc/session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/ipc/session")>()),
+  sessionClient: { search: (...args: unknown[]) => searchMessages(...args) },
+}));
 let running = new Set<string>();
 vi.mock("./useSessionNavigation", () => ({ useSessionNavigation: () => ({ openSession }) }));
 vi.mock("@/hooks/useSessionRunningIds", () => ({ useSessionRunningIds: () => running }));
@@ -112,5 +118,56 @@ describe("SessionBrowser — sidebar Chats | Agent toggle", () => {
     fireEvent.click(screen.getByRole("button", { name: "Agent" }));
     fireEvent.click(screen.getByRole("option", { name: /Fix routing/ }));
     expect(openSession).toHaveBeenCalledWith({ sourceId: "c1", kind: "coding", projectId: "p1" }, "drawer");
+  });
+});
+
+describe("SessionBrowser — searching inside conversations", () => {
+  beforeEach(() => {
+    searchMessages.mockReset();
+    clearChatJump();
+    (window as unknown as { electron: unknown }).electron = { session: {} };
+  });
+  afterEach(() => { delete (window as unknown as { electron?: unknown }).electron; });
+
+  function searchFor(text: string) {
+    setup();
+    act(() => {
+      useCairnStore.setState({
+        chatThreads: [
+          { id: "t1", title: "Routing ideas", workspaceId: "w1", projectId: "p1", createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-02T00:00:00Z" } as never,
+          { id: "t2", title: "Weekly sync", workspaceId: "w1", projectId: "p1", createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-03T00:00:00Z" } as never,
+        ],
+      });
+    });
+    fireEvent.change(screen.getByPlaceholderText("Search conversations"), { target: { value: text } });
+  }
+
+  it("lists conversations whose messages match under 'In messages', with the excerpt", async () => {
+    searchMessages.mockResolvedValue({ semantic: false, remaining: 0, results: [
+      { id: "chat-t2", kind: "chat", title: "Weekly sync", projectId: "p1", time: 1, more: 0, hits: [{ index: 3, message: 4, role: "assistant", text: "We settled on CSV export", ranges: [[14, 17]] }] },
+      { id: "chat-gone", kind: "chat", title: "Other project", projectId: "p9", time: 1, more: 0, hits: [{ index: 0, role: "user", text: "csv", ranges: [] }] },
+    ] });
+    searchFor("csv");
+    const group = await screen.findByRole("group", { name: "In messages" });
+    expect(within(group).getByText("Weekly sync")).toBeInTheDocument();
+    expect(group.querySelector("mark")?.textContent).toBe("CSV");
+    expect(screen.queryByText("Other project")).not.toBeInTheDocument();
+    expect(searchMessages).toHaveBeenCalledWith({ workspaceId: "w1", query: "csv", limit: 20 });
+  });
+
+  it("opens the chat at the matched message", async () => {
+    searchMessages.mockResolvedValue({ semantic: false, remaining: 0, results: [
+      { id: "chat-t2", kind: "chat", title: "Weekly sync", projectId: "p1", time: 1, more: 0, hits: [{ index: 3, message: 4, role: "assistant", text: "We settled on CSV export", ranges: [] }] },
+    ] });
+    searchFor("csv");
+    fireEvent.click(await screen.findByText("Weekly sync"));
+    await waitFor(() => expect(openSession).toHaveBeenCalled());
+    expect(peekChatJump("t2")).toMatchObject({ role: "assistant", text: "We settled on CSV export", index: 4 });
+  });
+
+  it("does not search messages for a one-letter query", async () => {
+    searchFor("c");
+    await new Promise((r) => setTimeout(r, 400));
+    expect(searchMessages).not.toHaveBeenCalled();
   });
 });

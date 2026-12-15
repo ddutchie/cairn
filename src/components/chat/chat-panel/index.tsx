@@ -50,6 +50,7 @@ import { Select } from "@/components/ui/select";
 import { supportsPdfInput } from "../../../../shared/models/pdf-attach";
 import { toConversationMessage } from "@/lib/conversation/message";
 import { toLiveConversationMessage, withLiveTurn } from "@/components/conversation/conversation-live";
+import { CHAT_JUMP_EVENT, clearChatJump, findJumpMessageId, peekChatJump } from "@/lib/chat-jump";
 import { ActionsList } from "./ActionsList";
 import { ConversationQueueDock, ConversationWorkingStatus, type ConversationQueuedItem } from "@/components/conversation/ConversationComposerParts";
 import { ConversationPane } from "@/components/conversation/ConversationPane";
@@ -206,6 +207,8 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
   // Virtualized transcript handle — used to jump to the newest message when the
   // panel activates or a question form appears (ConversationTranscript follows streaming).
   const chatVirtuosoRef = useRef<VirtuosoHandle>(null);
+  const chatFollowRef = useRef<{ pause: () => void } | null>(null);
+  const setChatFollower = useCallback((f: { pause: () => void } | null) => { chatFollowRef.current = f; }, []);
   const inputRef       = useRef<HTMLTextAreaElement>(null);
 
   // Warm the models.dev catalog on mount (also feeds image-input gating and the
@@ -532,6 +535,34 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
   }, [isChatActive, pendingQuestionCount]);
   useEffect(() => { if (chatOpen) inputRef.current?.focus(); }, [chatOpen]);
 
+  // A search result for this thread: scroll to the message it matched and ring it briefly. The request waits
+  // for the thread's messages to load; it is dropped once honoured or when it can no longer match.
+  const [flashMessageId, setFlashMessageId] = useState<string | null>(null);
+  const [jumpNonce, setJumpNonce] = useState(0);
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (flashTimer.current) clearTimeout(flashTimer.current); }, []);
+  useEffect(() => {
+    const onJump = () => setJumpNonce((n) => n + 1);
+    window.addEventListener(CHAT_JUMP_EVENT, onJump);
+    return () => window.removeEventListener(CHAT_JUMP_EVENT, onJump);
+  }, []);
+  useEffect(() => {
+    const req = peekChatJump(threadId ?? null);
+    if (!req || !isChatActive) return;
+    // The scrubber may be hiding the message.
+    const id = findJumpMessageId(messages, req);
+    if (!id) return;
+    const index = displayMessages.findIndex((m) => m.id === id);
+    if (index < 0) { if (timelineRange) queueMicrotask(() => setTimelineRange(null)); return; }
+    clearChatJump();
+    // Following the end would undo this jump on the next content change.
+    chatFollowRef.current?.pause();
+    chatVirtuosoRef.current?.scrollToIndex({ index, align: "center", behavior: "auto" });
+    queueMicrotask(() => setFlashMessageId(id));
+    if (flashTimer.current) clearTimeout(flashTimer.current);
+    flashTimer.current = setTimeout(() => setFlashMessageId(null), 2500);
+  }, [threadId, messages, displayMessages, timelineRange, isChatActive, jumpNonce]);
+
   const handleSend = useCallback(async (text?: string, attachments: Array<{ kind: "image" | "pdf"; name: string; dataUrl: string }> = [], opts: SendOptions = {}) => {
     const content = text ?? input.trim();
     if ((!content || !content.trim()) && attachments.length === 0) return;
@@ -852,6 +883,8 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
           onAbort={stopStream}
           isLoading={isLoading}
           transcriptRef={chatVirtuosoRef}
+          onFollower={setChatFollower}
+          highlightMessageId={flashMessageId}
           lastReplyActions={threadId && !popoutMode ? <ForkSessionMenu source={{ kind: "chat", threadId }} /> : undefined}
           centered={isView(activeView, "chat")}
           title={popoutMode ? (

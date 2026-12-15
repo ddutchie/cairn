@@ -10,6 +10,8 @@ export interface BottomFollower {
   contentChanged: () => void;
   /** Start following again and go to the end, e.g. when the user sends a message. */
   follow: () => void;
+  /** Stop following, e.g. before jumping to an older message. Following resumes when the user returns to the end. */
+  pause: () => void;
   detach: () => void;
 }
 
@@ -84,6 +86,7 @@ export function createBottomFollower(el: HTMLElement): BottomFollower {
       if (following) toEnd();
     },
     follow: () => { following = true; toEnd(); },
+    pause: () => { following = false; },
     detach: () => {
       el.removeEventListener("wheel", onWheel);
       el.removeEventListener("touchmove", onTouchMove);

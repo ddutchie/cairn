@@ -60,6 +60,8 @@ export const sessionApi = {
     getSessionMessages: (sessionId: string) => invokeContract("db:session:messages", { sessionId }),
     /** Topic groups for a project's conversations (embeds a batch of unindexed exchanges first). */
     groups:         (req: { workspaceId: string; projectId: string | null; sessions: Array<{ id: string; title: string }>; regroup?: boolean }) => invokeContract("session:groups", req),
+    /** Find earlier chats and coding sessions by words and, with embeddings on, by meaning. */
+    search:         (req: { workspaceId: string; query: string; projectId?: string; limit?: number }) => invokeContract("session:search", req),
     /** Name a topic group; an empty name hands it back to automatic naming. */
     renameGroup:    (groupId: string, name: string) => invokeContract("session:groups:rename", { groupId, name }),
     /** Fetch the persisted todo list for a session */

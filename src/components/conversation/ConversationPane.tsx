@@ -46,6 +46,10 @@ export interface ConversationPaneProps {
   placeholder?: string;
   emptyState?: React.ReactNode;
   transcriptRef?: React.RefObject<VirtuosoHandle | null>;
+  /** Receives the transcript's follower controls (see `ConversationTranscript`). */
+  onFollower?: (follower: { pause: () => void } | null) => void;
+  /** A message to flag with a ring (e.g. the one a search result points at). */
+  highlightMessageId?: string | null;
   transcriptFooter?: React.ComponentType<{ context: unknown }>;
   /** Added to the action row of the last message once a turn has finished with a reply (e.g. Fork). Never on an empty or working session. */
   lastReplyActions?: React.ReactNode;
@@ -67,7 +71,7 @@ export interface ConversationPaneProps {
 export function ConversationPane({
   sessionId, profile, messages, input, onInputChange, onPrompt, onAbort, isLoading,
   historyLoader, onHistoryLoaded, projection, onAnswerQuestions, title, contextLimit,
-  usage, actions, connectors, onRetry, centered = false, placeholder, emptyState, transcriptRef,
+  usage, actions, connectors, onRetry, centered = false, placeholder, emptyState, transcriptRef, onFollower, highlightMessageId,
   transcriptFooter, lastReplyActions, composerRef, composerBefore, hideComposer, composerProps, className, showSessionStatus = false,
 }: ConversationPaneProps) {
   useEffect(() => {
@@ -100,17 +104,20 @@ export function ConversationPane({
         // row heights, and the new transcript builds from the top.
         key={sessionId}
         transcriptRef={transcriptRef}
+        onFollower={onFollower}
         className="flex-1 min-h-0"
         data={messages}
         sentCount={messages.filter((message) => message.role === "user").length}
         emptyPlaceholder={() => <>{emptyState ?? <ConversationEmptyState />}</>}
         footer={transcriptFooter ?? renderDefaultFooter}
         itemContent={(index, message) => (
-          <div className={cn("px-3 py-1.5", centered && "max-w-3xl mx-auto w-full")}>
+          <div className={cn("px-3 py-1.5", centered && "max-w-3xl mx-auto w-full")} data-message-id={message.id}>
+            <div className={cn("rounded-xl transition-shadow duration-500", highlightMessageId === message.id && "ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--background)]")}>
             <ConversationMessageBubble
               message={message} sessionId={sessionId} onRetry={onRetry} connectors={connectors}
               extraActions={!isLoading && index === messages.length - 1 && message.role === "assistant" && !message.isStreaming ? lastReplyActions : undefined}
             />
+            </div>
           </div>
         )}
       />

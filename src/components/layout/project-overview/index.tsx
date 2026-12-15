@@ -35,6 +35,7 @@ import { SessionBrowser } from "@/components/agent/SessionBrowser";
 import { useAgentSessionActions } from "@/components/agent/useAgentSessionActions";
 import { CollapsibleSection } from "./primitives";
 import { ProjectLinksSection } from "./project-links";
+import { ProjectDescription } from "./project-description";
 import { InstrumentCard, PanelHeading, SURFACE } from "@/components/ui/panel";
 import { RecentActivityFeed, RecentAutomationRunsFeed, ShippedFeed, AtRiskFeed } from "./sections";
 import type { TaskCard } from "@/types";
@@ -339,11 +340,7 @@ export function ProjectOverview() {
                 </h1>
                 {(() => {
                   if (project.description?.trim()) {
-                    return (
-                      <p className="text-base text-[var(--text-secondary)] mt-2.5 max-w-[62ch] leading-relaxed text-pretty break-words">
-                        {project.description}
-                      </p>
-                    );
+                    return <ProjectDescription key={project.id} text={project.description} />;
                   }
                   const recent = activityByDay[0]?.items[0];
                   const ctxLine = (() => {

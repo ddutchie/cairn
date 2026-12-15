@@ -14,6 +14,7 @@ import { registerContractHandle } from "./registry";
 import { handle, type DbContext } from "./result-helpers";
 import * as q from "../db/queries";
 import { assertSafeId } from "./path-safety";
+import { listConversationSessions } from "../db/workspace-queries";
 import type { ReplayMessage, ReplaySubagent } from "../../shared/agent/session-wire";
 import { destroyEngineSession, engineOwns, getEngineHost, readEnginePermissions, setEnginePermission } from "./engine-bridge";
 import { getCachedConfig } from "../lib/config-cache";
@@ -98,6 +99,24 @@ export function registerSessionHandlers(ctx: DbContext): void {
     if (!deps) return { enabled: false as const };
     const { groupSessions } = await import("../lib/session-groups");
     return groupSessions(deps, { ...req, sessions });
+  }));
+  // Conversation search for the global search panel: words always, meaning when embeddings are on.
+  registerContractHandle("session:search", (_e, req) => handle(async () => {
+    const query = req.query.trim().slice(0, 200);
+    const sessions = listConversationSessions(ctx.db, req.workspaceId, req.projectId);
+    if (!query || !sessions.length) return { results: [], semantic: false, remaining: 0 };
+    const projectOf = new Map(sessions.map((s) => [s.sessionId, s.projectId]));
+    const allowed = new Set(projectOf.keys());
+    const { sessionIndexDeps } = await import("./engine/prompt");
+    const idx = await sessionIndexDeps(ctx.db, req.workspaceId);
+    const { findSessions, searchSessionsSemantic } = await import("../agent/index");
+    const { hostRoot } = await import("./engine/legacy-sessions");
+    const found = await findSessions({
+      root: hostRoot(),
+      workspaceSessionIds: () => allowed,
+      semantic: idx ? (text, limit) => searchSessionsSemantic(idx, allowed, text, limit) : undefined,
+    }, query, { limit: Math.min(20, Math.max(1, req.limit ?? 12)) });
+    return { semantic: found.semantic, remaining: found.remaining, results: found.matches.map((m) => ({ ...m, projectId: projectOf.get(m.id) ?? null })) };
   }));
   registerContractHandle("session:groups:rename", (_e, { groupId, name }) => handle(async () => {
     const { renameGroup } = await import("../lib/session-groups");
