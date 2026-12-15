@@ -15,27 +15,15 @@ function gable(m: LowPoly, half: number, width: number, rise: number, snowy: boo
   const loft = base + rise * .38;
   const peak = base + rise;
   const count = Math.round((half + 3) / 2.3), span = (half + 3) * 2 / count;
-  const palette = variant === 4 || variant === -1 ? ["#284664", "#426886", "#365979"] : ["#926242", "#a67752", "#855d45"];
+  const palette = variant === 3 ? ["#cf9039", "#ebb653", "#dca545"]
+    : variant === 4 || variant === -1 ? ["#284664", "#426886", "#365979"] : ["#926242", "#a67752", "#855d45"];
   for (const side of [-1, 1]) {
     const x = side * half;
     m.tri([x, -width, base], [x, width, base], [x, 0, peak], beam, [0, 0, base + 1]);
     if (variant === 3) {
-      // Bow the thatch over the hall in overlapping courses, with exposed ribs.
-      const profile = [[0, rise], [9, rise - 4], [16, rise - 13], [eave, rise - drop]];
-      for (let j = 1; j < profile.length; j++) {
-        const [a, high] = profile[j - 1], [b, low] = profile[j];
-        const angle = Math.atan2(high - low, b - a);
-        m.tri([x, 0, 0], [x, side * a, high], [x, side * b, low], beam, [0, 0, 1]);
-        for (let i = 0; i < count; i++) {
-          const straw = ["#cf9039", "#ebb653", "#dca545"][(i + j * 2) % 3];
-          const drift = snowy && Math.sin(i * 1.3 + j + side) + Math.cos(i * .6 - j) > -.25;
-          m.box((i + .5) * span - half - 3, side * (a + b) / 2, (high + low) / 2,
-            span + .05, Math.hypot(b - a, high - low) + 1.2, drift ? 2.7 : 1.6,
-            { c: drift ? snow : straw }, 0, -side * angle);
-        }
-        for (const u of [-half - 3, -11, 11, half + 3]) {
-          m.seg([u, side * a, high + 2], [u, side * b, low + 2], 1.6, 1.6, 5, beam);
-        }
+      // Straight timber ribs follow the same pitch as the thatch.
+      for (const u of [-half - 3, -11, 11, half + 3]) {
+        m.seg([u, 0, peak + 3], [u, side * (eave + 1), peak - drop + 1.5], 1.6, 1.6, 5, beam);
       }
       // Paired carved ridge beasts, facing away from the hall.
       const neck = side * (half + 8);
@@ -44,7 +32,8 @@ function gable(m: LowPoly, half: number, width: number, rise: number, snowy: boo
       m.seg([neck, 0, rise + 13], [neck + side * 6, 0, rise + 11], 3, 1.5, 5, cut);
       m.seg([neck, 0, rise + 13], [neck - side * 3, 0, rise + 17], 1.6, .2, 5, cut);
       m.box(neck + side, 0, rise + 13, 1.4, 5.7, 1.3, dark);
-    } else for (let i = 0; i < count; i++) {
+    }
+    for (let i = 0; i < count; i++) {
       const color = palette[(i * 7 + (i >> 1)) % 3];
       const u = (i + .5) * span - half - 3;
       const length = Math.hypot(eave, drop);
