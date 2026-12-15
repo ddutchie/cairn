@@ -45,7 +45,7 @@ const normalise = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 
 /**
  * The id of the message a search match points at. The match's position (the transcript replay's numbering,
- * which the thread's messages follow) decides it whenever that message has the right role: the excerpt may
+ * which the thread's user and assistant messages follow) decides it whenever that message has the right role: the excerpt may
  * be absent from it on purpose, e.g. the log has `[[note]]` expanded, and another message holding the same
  * words must not win. Only when the position doesn't fit (missing, out of range, other role) the first
  * message holding the excerpt does, preferring the same role. Null when none fits.
@@ -54,7 +54,8 @@ export function findJumpMessageId(
   messages: ReadonlyArray<{ id: string; role: string; content: string }>,
   req: Pick<ChatJumpRequest, "role" | "text" | "index">,
 ): string | null {
-  const at = req.index === undefined ? undefined : messages[req.index];
+  // The replay holds user and assistant messages only; local notices (system, error) in the thread don't count.
+  const at = req.index === undefined ? undefined : messages.filter((m) => m.role === "user" || m.role === "assistant")[req.index];
   if (at && at.role === req.role) return at.id;
   const needle = normalise(req.text.replace(/^…+|…+$/g, ""));
   if (!needle) return null;

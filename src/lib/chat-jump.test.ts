@@ -36,6 +36,15 @@ describe("findJumpMessageId", () => {
       expect(findJumpMessageId(twins, { role: "assistant", text: "alpha xxxxxxxx", index: 0 })).toBe("a");
       expect(findJumpMessageId(twins, { role: "user", text: "kubernetes", index: 5 })).toBeNull();
     });
+    it("skips local notices, which the replay does not have, when counting positions", () => {
+      const thread = [
+        { id: "u1", role: "user", content: "alpha xxxxxxxx" },
+        { id: "n", role: "system", content: "Could not archive this chat" },
+        { id: "u3", role: "user", content: "alpha xxxxxxxx beta" },
+      ];
+      // Position 1 in the replay is the third displayed message; counting the notice would land on it.
+      expect(findJumpMessageId(thread, { role: "user", text: "alpha xxxxxxxx", index: 1 })).toBe("u3");
+    });
     it("trusts the position when the log's text is not what is displayed, even if an earlier message holds the same words", () => {
       // The log has `[[Alpha]]` expanded, so the excerpt is not in the displayed prompt, but it is in an earlier message.
       const thread = [
