@@ -57,6 +57,8 @@ import { HeartbeatScheduler } from "./lib/heartbeat-scheduler";
 import { runAutomation } from "./lib/heartbeat-runner";
 import { shutdownEngine } from "./ipc/engine-bridge";
 import { dispose as disposeEmbeddingsWorker } from "./embeddings/client";
+import { stopVoiceWorker } from "./voice/worker-client";
+import { killPhonon } from "./voice/phonon";
 import * as runtime from "./runtime/client";
 import { BootSplash } from "./splash/bootsplash";
 import { runBootSequence } from "./splash/boot-sequence";
@@ -794,6 +796,9 @@ function teardownChildProcesses(): void {
   void disposeEmbeddingsWorker();
   // Terminate the unified runtime process (embeddings + LLM proxy)
   runtime.stopRuntimeSync();
+  // Voice mode's speech and listening processes
+  stopVoiceWorker();
+  killPhonon();
 }
 
 app.on("before-quit", (event) => {

@@ -1,8 +1,11 @@
 /**
- * Just enough of a zip reader to pull named files out of a Python wheel.
+ * Just enough of a zip reader to pull named files out of a Python wheel, or
+ * unpack a model archive.
  * Reads the central directory, supports stored and deflated entries, and
  * refuses anything else (encrypted, zip64, other methods).
  */
+import * as fs from "fs";
+import * as path from "path";
 import * as zlib from "zlib";
 
 const EOCD_SIG = 0x06054b50;
@@ -52,7 +55,33 @@ function entries(buf: Buffer): Entry[] {
 /** The contents of `name` in the zip, or null when it isn't there. */
 export function readZipEntry(buf: Buffer, name: string): Buffer | null {
   const entry = entries(buf).find((e) => e.name === name);
-  if (!entry) return null;
+  return entry ? entryData(buf, entry) : null;
+}
+
+/**
+ * Write every file in the zip under `dest`, dropping the archive's one top
+ * folder (`model/a/b` becomes `dest/a/b`). Refuses names that would land
+ * outside `dest`.
+ */
+export function extractZip(buf: Buffer, dest: string, { stripTopFolder = false } = {}): void {
+  const root = path.resolve(dest);
+  for (const entry of entries(buf)) {
+    if (entry.name.endsWith("/")) continue;
+    const parts = entry.name.split("/").filter(Boolean);
+    const rel = stripTopFolder ? parts.slice(1) : parts;
+    if (rel.length === 0) continue;
+    if (rel.some((p) => p === ".." || p.includes("\\")) || path.isAbsolute(entry.name)) {
+      throw new Error(`Unsafe path in zip: ${entry.name}`);
+    }
+    const target = path.resolve(root, ...rel);
+    if (!target.startsWith(root + path.sep)) throw new Error(`Unsafe path in zip: ${entry.name}`);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, entryData(buf, entry));
+  }
+}
+
+function entryData(buf: Buffer, entry: Entry): Buffer {
+  const name = entry.name;
   if (entry.flags & 0x1) throw new Error(`${name} is encrypted`);
   const p = entry.localOffset;
   if (buf.readUInt32LE(p) !== LOCAL_SIG) throw new Error("Corrupt zip local header");

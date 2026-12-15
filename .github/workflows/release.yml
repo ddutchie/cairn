@@ -202,6 +202,8 @@ jobs:
           node -e "const fs = require('fs'); ['win32-arm64', 'win32-x64'].forEach(p => fs.rmSync('node_modules/node-pty/prebuilds/' + p, { recursive: true, force: true }))"
           node scripts/build-mcp-binary.js --mac --arch="$ARCH"
           node scripts/build-native-arcade-mac.js --arch "$ARCH" --force
+          # Natural voice helper (Phonon); does nothing for x64, where Kokoro is used.
+          node scripts/build-phonon-mac.js --arch "$ARCH" --force
           if [ "$ARCH" = "arm64" ]; then
             chmod +x dist-mcp/cairn-mcp
             # The runner is arm64, so smoke-test:mcp only exercises the arm64 binary.

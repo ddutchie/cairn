@@ -1,15 +1,26 @@
 import { describe, expect, it, vi } from "vitest";
 
+// The models run in the voice worker; stand in for it.
 let releaseDispose: (() => void) | null = null;
 const dispose = vi.fn(() => new Promise<void>((r) => (releaseDispose = r)));
 let resolveRun: ((v: { text: string }) => void) | null = null;
-vi.mock("@huggingface/transformers", () => ({
-  pipeline: vi.fn(async () => {
-    const asr = vi.fn(() => new Promise((r) => (resolveRun = r)));
-    return Object.assign(asr, { dispose });
+// Like the worker: transcribing loads the model, and unloading one that isn't loaded is instant.
+let loaded = false;
+vi.mock("./worker-client", () => ({
+  workerRunning: () => true,
+  callWorker: vi.fn((call: { op: string }) => {
+    if (call.op === "transcribe") {
+      loaded = true;
+      return new Promise((r) => (resolveRun = r));
+    }
+    if (call.op === "unloadListening" && loaded) {
+      loaded = false;
+      return dispose();
+    }
+    return Promise.resolve({ ok: true });
   }),
 }));
-vi.mock("./assets", () => ({ isPackReady: () => true, MOONSHINE_MODEL: "m", MOONSHINE_REVISION: "r", sttCacheDir: () => "/tmp/stt" }));
+vi.mock("./assets", () => ({ isPackReady: () => true }));
 
 import { transcribe, unloadRecognizer } from "./stt";
 
@@ -19,7 +30,7 @@ describe("speech to text unload", () => {
     await vi.waitFor(() => expect(resolveRun).not.toBeNull());
     const closing = unloadRecognizer();
     await expect(transcribe(new Float32Array(16_000))).rejects.toThrow(/being removed/);
-    resolveRun!({ text: " hello " });
+    resolveRun!({ text: "hello" });
     await expect(running).resolves.toBe("hello");
     await vi.waitFor(() => expect(releaseDispose).not.toBeNull());
     releaseDispose!();

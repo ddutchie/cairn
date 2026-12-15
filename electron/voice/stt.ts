@@ -1,54 +1,19 @@
 /**
- * Moonshine speech to text through transformers.js, in the main process.
+ * Moonshine speech to text, run in the voice worker (`voice-worker.ts`) so
+ * transcribing never holds up the main process.
  *
- * The model is fetched into Cairn's own voice cache (`cache_dir` per call), so
- * this never touches the global transformers.js settings that the embeddings
- * server uses in its own process.
+ * The model is fetched into Cairn's own voice cache, so this never touches the
+ * global transformers.js settings that the embeddings server uses in its own
+ * process. Only the download in Settings may fetch it (`installRecognizer`);
+ * otherwise it loads from the local cache or fails, so talking never starts a
+ * 65 MB download on its own.
  */
-import { isPackReady, MOONSHINE_MODEL, MOONSHINE_REVISION, sttCacheDir } from "./assets";
+import { isPackReady } from "./assets";
+import { callWorker, workerRunning } from "./worker-client";
 
-type Recognizer = ((audio: Float32Array) => Promise<{ text: string } | Array<{ text: string }>>) & {
-  dispose?: () => Promise<unknown>;
-};
-
-let loading: Promise<Recognizer> | null = null;
-
-/**
- * Load Moonshine. Only the download in Settings may fetch it
- * (`allowDownload`); otherwise it loads from the local cache or fails, so
- * talking never starts a 65 MB download on its own.
- */
-export function loadRecognizer(onProgress?: (pct: number) => void, allowDownload = false): Promise<Recognizer> {
-  if (loading) return loading;
-  loading = (async () => {
-    const { pipeline } = await import("@huggingface/transformers");
-    const files = new Map<string, { loaded: number; total: number }>();
-    const asr = await pipeline("automatic-speech-recognition", MOONSHINE_MODEL, {
-      revision: MOONSHINE_REVISION,
-      dtype: "q8",
-      device: "cpu",
-      cache_dir: sttCacheDir(),
-      local_files_only: !allowDownload,
-      progress_callback: (data: unknown) => {
-        if (!onProgress || !data || typeof data !== "object") return;
-        const d = data as { status?: string; file?: string; loaded?: number; total?: number };
-        if (d.status !== "progress" || !d.file) return;
-        files.set(d.file, { loaded: d.loaded ?? 0, total: d.total ?? 0 });
-        let loaded = 0;
-        let total = 0;
-        for (const f of files.values()) {
-          loaded += f.loaded;
-          total += f.total;
-        }
-        if (total > 0) onProgress(Math.min(99, (loaded / total) * 100));
-      },
-    });
-    return asr as unknown as Recognizer;
-  })().catch((e: unknown) => {
-    loading = null;
-    throw e;
-  });
-  return loading;
+/** Download (or repair) Moonshine and load it, reporting progress 0–99. */
+export function installRecognizer(onProgress: (pct: number) => void): Promise<void> {
+  return callWorker({ op: "installListening" }, onProgress).then(() => undefined);
 }
 
 let queue: Promise<unknown> = Promise.resolve();
@@ -61,12 +26,7 @@ export function transcribe(pcm: Float32Array): Promise<string> {
   if (pcm.length < 1600) return Promise.resolve("");
   if (removing > 0) return Promise.reject(new Error("Listening is being removed."));
   if (!isPackReady("listening")) return Promise.reject(new Error("Listening isn't downloaded yet. Get it in Settings, Voice."));
-  const job = queue.then(async () => {
-    const asr = await loadRecognizer();
-    const out = await asr(pcm);
-    const first = Array.isArray(out) ? out[0] : out;
-    return (first?.text ?? "").trim();
-  });
+  const job = queue.then(async () => (await callWorker<{ text: string }>({ op: "transcribe", pcm })).text);
   queue = job.catch(() => undefined);
   return job;
 }
@@ -79,15 +39,7 @@ export function unloadRecognizer(removeFiles?: () => void | Promise<void>): Prom
   removing += 1;
   const run = removals.then(async () => {
     await queue;
-    const current = loading;
-    loading = null;
-    if (current) {
-      try {
-        await (await current).dispose?.();
-      } catch {
-        /* never loaded, or already closed */
-      }
-    }
+    if (workerRunning()) await callWorker({ op: "unloadListening" }).catch(() => undefined);
     await removeFiles?.();
   });
   removals = run.catch(() => undefined);

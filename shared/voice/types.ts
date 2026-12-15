@@ -2,10 +2,14 @@
 
 /**
  * Downloadable voice packs.
- * - `speech`: Kokoro-82M (natural voice) plus the pronunciation dictionaries.
+ * - `speech`: the natural voice. Phonon on Macs with Apple silicon (as on
+ *   iPhone); Kokoro-82M plus its pronunciation dictionaries everywhere else.
  * - `listening`: Moonshine speech-to-text.
  */
 export type VoicePackId = "speech" | "listening";
+
+/** The model behind the natural voice on this computer. */
+export type NaturalVoiceEngine = "phonon" | "kokoro";
 
 export type VoicePackState = "missing" | "downloading" | "ready" | "error";
 
@@ -17,6 +21,10 @@ export interface VoicePackStatus {
   /** Rough download size, for the settings page. */
   approxMb: number;
   error?: string;
+  /** For `speech`: which model it is on this computer. */
+  engine?: NaturalVoiceEngine;
+  /** A model from an earlier version is here; downloading replaces it with the current one. */
+  update?: boolean;
 }
 
 export type MicAccess = "granted" | "denied" | "not-determined" | "restricted" | "unknown";

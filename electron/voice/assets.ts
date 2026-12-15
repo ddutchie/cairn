@@ -2,9 +2,11 @@
  * Where voice models live and how they get there.
  *
  * Everything is downloaded on first use into `<userData>/voice/`, never
- * bundled: Kokoro and its voices from Hugging Face, the pronunciation
- * dictionaries out of Misaki's wheel on PyPI (both pinned and hash-checked),
- * and Moonshine through transformers.js's own cache.
+ * bundled. The natural voice is Phonon on Macs with Apple silicon (its model
+ * from Phonon's release, as on iPhone) and Kokoro elsewhere (Kokoro and its
+ * voices from Hugging Face, the pronunciation dictionaries out of Misaki's
+ * wheel on PyPI); all pinned and hash-checked. Moonshine comes through
+ * transformers.js's own cache.
  */
 import { app } from "electron";
 import * as fs from "fs";
@@ -15,14 +17,19 @@ import {
   isKokoroFileSize,
   KOKORO_DOWNLOAD_MB,
   KOKORO_MODEL_FILE,
+  KOKORO_OLD_MODEL_FILES,
   KOKORO_REVISION,
   KOKORO_SHA256,
   KOKORO_VOICES,
   kokoroFileUrl,
   kokoroVoiceFile,
 } from "../../shared/voice/kokoro";
-import type { VoicePackId, VoicePackState, VoicePackStatus } from "../../shared/voice/types";
-import { readZipEntry } from "./zip";
+import { PHONON_MODEL_MB, PHONON_MODEL_SHA256, PHONON_MODEL_URL } from "../../shared/voice/phonon";
+import type { NaturalVoiceEngine, VoicePackId, VoicePackState, VoicePackStatus } from "../../shared/voice/types";
+import { extractZip, readZipEntry } from "./zip";
+import { MOONSHINE_MODEL, MOONSHINE_REVISION } from "./moonshine-pin";
+
+export { MOONSHINE_MODEL, MOONSHINE_REVISION };
 
 /** Misaki 0.7.4 wheel (Apache-2.0): the American English gold and silver dictionaries. */
 const MISAKI_WHEEL = {
@@ -31,15 +38,48 @@ const MISAKI_WHEEL = {
   entries: { "misaki/data/us_gold.json": "us_gold.json", "misaki/data/us_silver.json": "us_silver.json" },
 };
 
-export const MOONSHINE_MODEL = "onnx-community/moonshine-base-ONNX";
-/** The exact commit downloaded, so the model can't change under us. transformers.js checks nothing else. */
-export const MOONSHINE_REVISION = "b1e9b6aae3c3c7298f10c3798393fdf38e8fbbad";
 const MOONSHINE_APPROX_MB = 65;
 /** What the listening marker holds once exactly this model is cached. */
 const MOONSHINE_PIN = `${MOONSHINE_MODEL}@${MOONSHINE_REVISION}`;
 
 export function voiceDir(): string {
   return path.join(app.getPath("userData"), "voice");
+}
+
+/**
+ * The cairn-phonon helper, built only for macOS on Apple silicon
+ * (scripts/build-phonon-mac.js). Null where there is none.
+ */
+export function phononHelperPath(): string | null {
+  if (process.platform !== "darwin" || process.arch !== "arm64") return null;
+  const file = app.isPackaged
+    ? path.join(process.resourcesPath, "app.asar.unpacked", "electron-native", "arm64", "cairn-phonon")
+    : path.join(__dirname, "..", "electron-native", "arm64", "cairn-phonon");
+  return fs.existsSync(file) ? file : null;
+}
+
+/**
+ * Which model the natural voice is on this computer: Phonon where its helper
+ * runs (as on iPhone), Kokoro elsewhere. `CAIRN_VOICE_ENGINE=kokoro` forces
+ * Kokoro, for comparing the two on a Mac.
+ */
+export function naturalEngine(): NaturalVoiceEngine {
+  if (process.env.CAIRN_VOICE_ENGINE === "kokoro") return "kokoro";
+  return phononHelperPath() ? "phonon" : "kokoro";
+}
+
+export function phononDir(): string {
+  return path.join(voiceDir(), "phonon");
+}
+
+/** The unpacked Phonon model; compiled Core ML models are kept beside it. */
+export function phononModelDir(): string {
+  return path.join(phononDir(), "model");
+}
+
+/** Written once the Phonon archive matched its checksum and was fully unpacked. */
+function phononMarker(): string {
+  return path.join(phononDir(), ".verified");
 }
 
 export function kokoroDir(): string {
@@ -84,13 +124,29 @@ function markerHolds(file: string, pin: string): boolean {
   }
 }
 
-function speechReady(): boolean {
+/** What the Kokoro marker holds: the revision and the model file, so an older model isn't taken for this one. */
+const KOKORO_PIN = `${KOKORO_REVISION}:${KOKORO_MODEL_FILE}`;
+
+function kokoroReady(): boolean {
   const d = dictionaryDir();
   return (
-    markerHolds(kokoroMarker(), KOKORO_REVISION) &&
+    markerHolds(kokoroMarker(), KOKORO_PIN) &&
     kokoroFiles().every(kokoroFileOk) &&
     Object.values(MISAKI_WHEEL.entries).every((f) => fs.existsSync(path.join(d, f)))
   );
+}
+
+function phononReady(): boolean {
+  return markerHolds(phononMarker(), PHONON_MODEL_SHA256) && fs.existsSync(path.join(phononModelDir(), "bundle.json"));
+}
+
+function speechReady(): boolean {
+  return naturalEngine() === "phonon" ? phononReady() : kokoroReady();
+}
+
+/** A Kokoro model from an earlier version is still here (shown as an update, not a fresh download). */
+function hasOldKokoro(): boolean {
+  return KOKORO_OLD_MODEL_FILES.some((f) => fs.existsSync(path.join(kokoroDir(), f)));
 }
 
 function listeningReady(): boolean {
@@ -111,13 +167,64 @@ interface Progress {
 const inFlight = new Map<VoicePackId, Progress>();
 
 export function packStatus(id: VoicePackId): VoicePackStatus {
-  const approxMb = id === "speech" ? KOKORO_DOWNLOAD_MB + 4 : MOONSHINE_APPROX_MB;
+  if (id === "listening") {
+    const live = inFlight.get(id);
+    const base = { id, approxMb: MOONSHINE_APPROX_MB };
+    if (live) return { ...base, ...live };
+    const ready = isPackReady(id);
+    return { ...base, state: ready ? "ready" : "missing", progress: ready ? 100 : 0 };
+  }
+  const engine = naturalEngine();
+  const approxMb = engine === "phonon" ? PHONON_MODEL_MB : KOKORO_DOWNLOAD_MB + 4;
+  const base = { id, approxMb, engine };
   const live = inFlight.get(id);
-  if (live) return { id, approxMb, ...live };
-  return { id, approxMb, state: isPackReady(id) ? "ready" : "missing", progress: isPackReady(id) ? 100 : 0 };
+  if (live) return { ...base, ...live };
+  const ready = speechReady();
+  const update = !ready && engine === "kokoro" && hasOldKokoro();
+  return { ...base, state: ready ? "ready" : "missing", progress: ready ? 100 : 0, ...(update ? { update } : {}) };
 }
 
-async function installSpeech(report: (p: number) => void, signal?: AbortSignal): Promise<void> {
+function installSpeech(report: (p: number) => void, signal?: AbortSignal): Promise<void> {
+  return naturalEngine() === "phonon" ? installPhonon(report, signal) : installKokoro(report, signal);
+}
+
+async function installPhonon(report: (p: number) => void, signal?: AbortSignal): Promise<void> {
+  const dir = phononDir();
+  fs.mkdirSync(dir, { recursive: true });
+  fs.rmSync(phononMarker(), { force: true });
+  // The helper may have the old model open; let it go before the folder is replaced.
+  const { loadPhonon, stopPhonon } = await import("./phonon");
+  await stopPhonon();
+  const zip = path.join(dir, "model.zip");
+  const staging = path.join(dir, "model.partial");
+  try {
+    await downloadFile(PHONON_MODEL_URL, zip, {
+      signal,
+      onProgress: (loaded, size) => report(size > 0 ? (loaded / size) * 85 : 0),
+    });
+    if (computeFileSha256(zip) !== PHONON_MODEL_SHA256) {
+      throw new Error("The natural voice download didn't match its checksum. Try again.");
+    }
+    // Unpacked beside the destination and renamed, so a half-unpacked model never looks installed.
+    fs.rmSync(staging, { recursive: true, force: true });
+    extractZip(fs.readFileSync(zip), staging, { stripTopFolder: true });
+    fs.rmSync(phononModelDir(), { recursive: true, force: true });
+    fs.renameSync(staging, phononModelDir());
+  } finally {
+    fs.rmSync(zip, { force: true });
+    fs.rmSync(staging, { recursive: true, force: true });
+  }
+  report(90);
+  // Compile the Core ML models for this Mac now (a few seconds), not in the first conversation.
+  await loadPhonon();
+  fs.writeFileSync(phononMarker(), PHONON_MODEL_SHA256);
+  // Kokoro from before Phonon came to the Mac is no longer used here.
+  fs.rmSync(kokoroDir(), { recursive: true, force: true });
+  fs.rmSync(dictionaryDir(), { recursive: true, force: true });
+  report(100);
+}
+
+async function installKokoro(report: (p: number) => void, signal?: AbortSignal): Promise<void> {
   const k = kokoroDir();
   const files = kokoroFiles();
   // Weight progress by rough size: the model is nearly all of it.
@@ -146,7 +253,8 @@ async function installSpeech(report: (p: number) => void, signal?: AbortSignal):
     done += weight(f);
     report((done / total) * 100);
   }
-  fs.writeFileSync(kokoroMarker(), KOKORO_REVISION);
+  fs.writeFileSync(kokoroMarker(), KOKORO_PIN);
+  for (const old of KOKORO_OLD_MODEL_FILES) fs.rmSync(path.join(k, old), { force: true });
 
   const d = dictionaryDir();
   if (!Object.values(MISAKI_WHEEL.entries).every((f) => fs.existsSync(path.join(d, f)))) {
@@ -180,8 +288,8 @@ async function installSpeech(report: (p: number) => void, signal?: AbortSignal):
 }
 
 async function installListening(report: (p: number) => void): Promise<void> {
-  const { loadRecognizer } = await import("./stt");
-  await loadRecognizer(report, true);
+  const { installRecognizer } = await import("./stt");
+  await installRecognizer(report);
   fs.writeFileSync(path.join(sttCacheDir(), ".ready"), MOONSHINE_PIN);
   report(100);
 }
@@ -228,6 +336,7 @@ export function removePack(id: VoicePackId): void {
   if (running.has(id)) throw new Error("That voice download is still running.");
   inFlight.delete(id);
   if (id === "speech") {
+    fs.rmSync(phononDir(), { recursive: true, force: true });
     fs.rmSync(kokoroDir(), { recursive: true, force: true });
     fs.rmSync(dictionaryDir(), { recursive: true, force: true });
   } else {
