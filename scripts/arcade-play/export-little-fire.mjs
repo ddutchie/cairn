@@ -9,7 +9,7 @@
  *   npm run arcade:export-little-fire -- --out ./dist-little-fire
  */
 import * as esbuild from "esbuild";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -207,9 +207,48 @@ const html = `<!doctype html>
     @media (max-width: 520px) {
       .pill { padding: 6px 8px; font-size: 11px; }
     }
+    #splash {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      background: radial-gradient(circle at 50% 46%, #241914 0%, #121016 58%);
+      color: #f6e7cb;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      pointer-events: none;
+      transition: opacity 220ms ease-out;
+    }
+    #splash.done { opacity: 0; }
+    .splash-logo {
+      width: min(360px, 72vw);
+      height: auto;
+      filter: drop-shadow(0 6px 24px rgba(255, 140, 48, 0.28));
+      animation: ember-pulse 1.6s ease-in-out infinite alternate;
+    }
+    @keyframes ember-pulse {
+      from { transform: scale(0.985); opacity: 0.92; }
+      to { transform: scale(1.015); opacity: 1; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #splash { transition: none; }
+      .splash-logo { animation: none; }
+    }
+    .splash-sub {
+      letter-spacing: 0.14em;
+      font-size: 11px;
+      color: #b8a48c;
+    }
   </style>
 </head>
 <body>
+  <div id="splash" aria-hidden="true">
+    <img class="splash-logo" src="./steam-logo.png" alt="A Little Fire" />
+    <div class="splash-sub">LIGHTING THE HEARTH…</div>
+  </div>
   <div id="stage">
     <canvas id="game" aria-label="A Little Fire"></canvas>
   </div>
@@ -236,6 +275,8 @@ const html = `<!doctype html>
 `;
 
 writeFileSync(join(outDir, "index.html"), html, "utf8");
+const logoSrc = join(root, "prototypes/little-fire-steam/artwork/steam-logo.png");
+if (existsSync(logoSrc)) copyFileSync(logoSrc, join(outDir, "steam-logo.png"));
 
 const fmtKb = (bytes) => `${(bytes / 1024).toFixed(1)} KB`;
 console.log(`\nExported A Little Fire -> ${outDir}\n`);

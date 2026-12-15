@@ -19,6 +19,7 @@
 		AA0000080000000000000001 /* NativeGame.js in Resources */ = {isa = PBXBuildFile; fileRef = BB0000080000000000000001 /* NativeGame.js */; };
 		AA00001000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0000120000000000000001 /* Assets.xcassets */; };
 		AA0000130000000000000001 /* AudioAssets in Resources */ = {isa = PBXBuildFile; fileRef = BB0000130000000000000001 /* AudioAssets */; };
+		AA0000150000000000000001 /* steam-logo.png in Resources */ = {isa = PBXBuildFile; fileRef = BB0000150000000000000001 /* steam-logo.png */; };
 		AA0000090000000000000001 /* SoundEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000110000000000000001 /* SoundEngine.swift */; };
 /* End PBXBuildFile section */
 
@@ -33,6 +34,7 @@
 		BB0000060000000000000001 /* NativeGameScript.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeGameScript.swift; path = "../../mobile/modules/native-arcade/ios/NativeGameScript.swift"; sourceTree = "<group>"; };
 		BB0000070000000000000001 /* NativeGPUTimers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeGPUTimers.swift; path = "../../mobile/modules/native-arcade/ios/NativeGPUTimers.swift"; sourceTree = "<group>"; };
 		BB0000080000000000000001 /* NativeGame.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = NativeGame.js; path = "../../mobile/modules/native-arcade/ios/NativeGame.js"; sourceTree = "<group>"; };
+		BB0000150000000000000001 /* steam-logo.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "steam-logo.png"; path = "../../mobile/modules/native-arcade/ios/steam-logo.png"; sourceTree = "<group>"; };
 		BB0000090000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB0000120000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BB0000130000000000000001 /* AudioAssets */ = {isa = PBXFileReference; lastKnownFileType = folder; path = AudioAssets; sourceTree = "<group>"; };
@@ -83,6 +85,7 @@
 				BB0000060000000000000001 /* NativeGameScript.swift */,
 				BB0000070000000000000001 /* NativeGPUTimers.swift */,
 				BB0000080000000000000001 /* NativeGame.js */,
+				BB0000150000000000000001 /* steam-logo.png */,
 			);
 			sourceTree = "<group>";
 		};
@@ -149,6 +152,7 @@
 				AA0000080000000000000001 /* NativeGame.js in Resources */,
 				AA00001000000000000001 /* Assets.xcassets in Resources */,
 				AA0000130000000000000001 /* AudioAssets in Resources */,
+				AA0000150000000000000001 /* steam-logo.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

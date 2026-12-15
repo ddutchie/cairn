@@ -169,11 +169,13 @@ export interface RimNomad {
 export type LittleFireEvent =
   | "start"
   | "select"
+  | "dash"
   | "chop"
   | "fell"
   | "pickup"
   | "feed"
   | "upgrade"
+  | "world-heal"
   | `fire-${"blade" | "bow" | "forge" | "magic" | "impact"}`
   | `hit-${"bow" | "blade" | "maul" | "magic"}`
   | "kill"
@@ -4183,7 +4185,7 @@ export class LittleFireSim implements RendererPort {
     h.dashVy = dy * LittleFireSim.DASH_SPEED;
     this.moveTarget = null;
     this.particleSystem.spawnBurst(h.x, h.y, h.z + 2, this.cave ? "#a8d7ff" : "#fff2a0", 8);
-    this.events.push("fire-blade");
+    this.events.push("dash");
     return true;
   }
 

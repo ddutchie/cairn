@@ -25,6 +25,7 @@ Pod::Spec.new do |s|
   s.source_files = "*.swift"
   # Built by mobile/scripts/gen-native-arcade.js from js/NativeGame.js.
   resources = ['NativeGame.js']
+  resources << 'steam-logo.png' if File.exist?(File.expand_path('steam-logo.png', __dir__))
   # Keep the subdirectories (music and ambience have overlapping filenames).
   assets = 'AudioAssets'
   resources << assets if File.directory?(File.expand_path(assets, __dir__))

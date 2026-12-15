@@ -29,6 +29,52 @@ const BUTTON_MAP: readonly (readonly [number, string])[] = [
   [15, "ArrowRight"],// D-Pad Right
 ];
 
+export interface RumblePulse {
+  delayMs: number;
+  intensity: number;
+  sharpness: number;
+  durationMs: number;
+}
+
+let pendingRumbleTimers: ReturnType<typeof setTimeout>[] = [];
+
+function clearPendingRumble(): void {
+  for (const timer of pendingRumbleTimers) clearTimeout(timer);
+  pendingRumbleTimers = [];
+}
+
+/** Play haptic pulses on the first connected gamepad that exposes `vibrationActuator`. */
+export function rumbleGamepad(pulses: readonly RumblePulse[]): void {
+  clearPendingRumble();
+  if (typeof navigator === "undefined" || typeof navigator.getGamepads !== "function") return;
+  let actuator: { playEffect?: (type: string, params: Record<string, number>) => Promise<unknown> } | undefined;
+  for (const candidate of navigator.getGamepads()) {
+    if (candidate && candidate.connected) {
+      actuator = (candidate as Gamepad & { vibrationActuator?: typeof actuator }).vibrationActuator;
+      if (actuator?.playEffect) break;
+    }
+  }
+  const play = actuator?.playEffect?.bind(actuator);
+  if (!play) return;
+  for (const p of pulses) {
+    const strong = Math.max(0, Math.min(1, p.intensity * (1 - p.sharpness * 0.45)));
+    const weak = Math.max(0, Math.min(1, p.intensity * (0.35 + p.sharpness * 0.65)));
+    const trigger = () => {
+      void play("dual-rumble", {
+        startDelay: 0,
+        duration: p.durationMs,
+        weakMagnitude: weak,
+        strongMagnitude: strong,
+      }).catch(() => {});
+    };
+    if (p.delayMs <= 0) {
+      trigger();
+    } else {
+      pendingRumbleTimers.push(setTimeout(trigger, p.delayMs));
+    }
+  }
+}
+
 export interface GamepadPoller {
   poll(paused: boolean): void;
   reset(): void;

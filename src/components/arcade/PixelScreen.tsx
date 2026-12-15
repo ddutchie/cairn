@@ -24,7 +24,8 @@ import { RunResults } from "./RunResults";
 import { useContainerDims } from "@/lib/viz/hooks";
 import type { ArcadeData } from "./data";
 import type { GameFactory, PixelGame } from "./game";
-import { createGamepadPoller } from "./gamepad";
+import { FeedbackGate } from "@cairn/shared/arcade/little-fire/feedback";
+import { createGamepadPoller, rumbleGamepad } from "./gamepad";
 
 export const H = 320;
 export const MIN_W = 180;
@@ -160,6 +161,7 @@ export function PixelScreen({
     const probe = createFrameProbe(game.sim, game.renderer ?? {});
     const ambience = new AmbiencePlayer();
     const music = new MusicPlayer();
+    const feedback = id === "little-fire" ? new FeedbackGate() : undefined;
     const gamepad = createGamepadPoller({
       key: (code, down) => { game.key(code, down); },
       stick: (x, y) => game.stick?.(x, y),
@@ -193,6 +195,10 @@ export function PixelScreen({
         probe.stepped();
         const fx = arcadeFx();
         const sim = game.sim;
+        if (feedback && fx.vibration && (sim as { controllerConnected?: boolean }).controllerConnected && sim.events) {
+          const pulses = feedback.take(sim.events as string[], sim.soundCues ?? [], now);
+          if (pulses) rumbleGamepad(pulses);
+        }
         const reflection = sim.weaponReflection;
         if (fx.debug3d === "acoustics" && sim.acousticDebug && sim.events?.some((e) => typeof e === "string" && !!reflectedWeapon(e))) {
           console.debug("Arcade acoustics", { ...sim.acousticDebug, reflection: reflection ?? null });
