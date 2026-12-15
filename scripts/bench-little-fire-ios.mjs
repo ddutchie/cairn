@@ -166,7 +166,9 @@ function runConsoleCapture(device, flags, durationSec, logPath) {
     );
     child.stdout.pipe(out);
     child.stderr.pipe(out);
+    let timedOut = false;
     const timer = setTimeout(() => {
+      timedOut = true;
       child.kill("SIGINT");
       setTimeout(() => child.kill("SIGKILL"), 2000).unref();
     }, durationSec * 1000);
@@ -175,9 +177,15 @@ function runConsoleCapture(device, flags, durationSec, logPath) {
       out.end();
       reject(err);
     });
-    child.on("close", () => {
+    child.on("close", (code, signal) => {
       clearTimeout(timer);
-      out.end(() => resolve());
+      out.end(() => {
+        if (!timedOut && (code !== 0 || signal !== null)) {
+          reject(new Error(`devicectl console capture exited prematurely (code=${code}, signal=${signal}); see ${logPath}`));
+          return;
+        }
+        resolve();
+      });
     });
   });
 }
@@ -335,6 +343,9 @@ async function main() {
   const logPath = path.join(OUT_DIR, "console.log");
   await runConsoleCapture(device, flags, DURATION, logPath);
   const stats = parseConsoleLog(logPath);
+  if (stats.windows === 0) {
+    throw new Error(`No usable telemetry windows captured in ${logPath}`);
+  }
 
   let trace = null;
   if (DO_TRACE) {

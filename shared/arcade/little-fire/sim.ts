@@ -1277,7 +1277,7 @@ export class LittleFireSim implements RendererPort {
       // The button owns this touch even if the attack is still on cooldown.
       return true;
     }
-    if (this.controllerMode !== "remote" && this.isDashButtonHit(x, y)) {
+    if (!this.cutaway && this.controllerMode !== "remote" && this.isDashButtonHit(x, y)) {
       this.dashHero();
       return true;
     }

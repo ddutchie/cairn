@@ -62,6 +62,13 @@ function rgbHex(r: number, g: number, b: number): string {
   return `#${c(r)}${c(g)}${c(b)}`;
 }
 
+/** Box-built cave props keep all faces at distance instead of dropping walls/necks in LowPoly's area LOD. */
+function buildNoLod(lp: LowPoly): Mesh3D {
+  const m = lp.build();
+  m.lod = undefined;
+  return m;
+}
+
 const potIntactMesh: Mesh3D = (() => {
   const lp = new LowPoly(mulberry32(701), true);
   lp.box(0, 0, 0, 7, 7, 2, { c: rgbHex(118, 72, 53), vary: 0 });
@@ -70,7 +77,7 @@ const potIntactMesh: Mesh3D = (() => {
   lp.box(0, 0, 8, 10, 9, 2, { c: rgbHex(168, 108, 78), vary: 0 });
   lp.box(0, 0, 10, 5, 5, 2, { c: rgbHex(150, 95, 69), vary: 0 });
   lp.box(0, 0, 12, 7, 7, 1, { c: rgbHex(190, 128, 86), vary: 0 });
-  return lp.build();
+  return buildNoLod(lp);
 })();
 
 const potBrokenMesh: Mesh3D = (() => {
@@ -80,7 +87,7 @@ const potBrokenMesh: Mesh3D = (() => {
   lp.box(5.25, 2.5, 0, 3.5, 3, 1.5, { c: rgbHex(158, 100, 74), vary: 0 });
   lp.box(0.5, 5.25, 0, 3, 2.5, 0.8, { c: rgbHex(150, 95, 70), vary: 0 });
   lp.box(2.5, -5.75, 0, 3, 2.5, 1, { c: rgbHex(132, 82, 62), vary: 0 });
-  return lp.build();
+  return buildNoLod(lp);
 })();
 
 const pillarMeshes = new Map<string, Mesh3D>();
@@ -94,7 +101,7 @@ function getPillarMesh(radius: number, wr: number, wg: number, wb: number): Mesh
       const r = radius - 2 - Math.floor(z / 9);
       lp.box(0, 0, z, r * 2, r * 2, 8, { c: rgbHex(wr + z, wg + z, wb + z), vary: 0 });
     }
-    mesh = lp.build();
+    mesh = buildNoLod(lp);
     if (pillarMeshes.size < 64) pillarMeshes.set(key, mesh);
   }
   return mesh;
@@ -132,7 +139,7 @@ function getSkylightSpireMesh(
       lp.box(lx, ly, sky.upperZ - sky.lowerZ - 1, sp.r * 1.9, sp.r * 1.9, 3.5, { c: rgbHex(wr + 28, wg + 32, wb + 22), vary: 0 });
     }
   }
-  const mesh = hasBoxes ? lp.build() : null;
+  const mesh = hasBoxes ? buildNoLod(lp) : null;
   skylightSpireMeshes.set(sky, mesh);
   return mesh;
 }

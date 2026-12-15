@@ -1946,7 +1946,7 @@ final class NativeGameView: PlatformView {
         }
         #endif
         inFlight += 1
-        let gpuState = Self.signposter.beginInterval("gpuFrame")
+        let gpuState = Self.signposter.beginInterval("gpuFrame", id: Self.signposter.makeSignpostID())
         command.addCompletedHandler { [weak self] buffer in
             Self.signposter.endInterval("gpuFrame", gpuState)
             let success = buffer.status == .completed
