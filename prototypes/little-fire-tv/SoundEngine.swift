@@ -1,4 +1,5 @@
 import AVFoundation
+import Accelerate
 import AudioToolbox
 import Foundation
 
@@ -86,6 +87,17 @@ final class SoundEngine {
     private var spaceReverbBlend: Float = 0.14
 
     private var sfxCache: [String: AVAudioPCMBuffer] = [:]
+    /// Hand-panned surround copies by event + azimuth bucket. The effect gain
+    /// stays on the player's volume, so a cached buffer depends only on the
+    /// mono source and the ring gains — repeats (footsteps, UI, weapon tails
+    /// from one spot) skip the per-sample render entirely. Bounded FIFO: a
+    /// 4 s entry at 44.1 kHz is ~5 MB, so only recent directions are kept.
+    private var directCache: [String: AVAudioPCMBuffer] = [:]
+    private var directCacheOrder: [String] = []
+    private static let directCacheMax = 24
+    /// Azimuth quantization for the direct cache: inaudible on transient SFX,
+    /// and 60 buckets keep near-identical repeats hitting the same entry.
+    private static let azimuthBucket: Float = 6
     private struct PendingEffect {
         let gain, x, y, z, reverb: Float
         let priority: Int
@@ -258,6 +270,8 @@ final class SoundEngine {
         directPlayers.removeAll()
         directFormat = nil
         speakerRing = []
+        directCache.removeAll()
+        directCacheOrder.removeAll()
         rear = nil
         if limiter.engine != nil { engine.detach(limiter) }
         for node in [environment, ambMixer, musicMixer, musicReverb, stingerMixer, masterBus, engine.mainMixerNode] as [AVAudioNode] {
@@ -611,7 +625,7 @@ final class SoundEngine {
                     _ = meter.take()
                     for r in 0..<3 {
                         DispatchQueue.main.asyncAfter(deadline: .now() + Double(r) * 0.25) {
-                            _ = self?.playDirect(dburst, gain: 1, x: Float(sin(a) * 3), z: Float(-cos(a) * 3))
+                            _ = self?.playDirect(dburst, event: nil, gain: 1, x: Float(sin(a) * 3), z: Float(-cos(a) * 3))
                         }
                     }
                 }
@@ -647,6 +661,8 @@ final class SoundEngine {
         routeObserver = nil
         interruptionObserver = nil
         configObserver = nil
+        directCache.removeAll()
+        directCacheOrder.removeAll()
         stop()
     }
 
@@ -801,7 +817,7 @@ final class SoundEngine {
     private func playSfx(_ event: String, gain: Float, x: Float, y: Float, z: Float, reverb: Float, priority: Int) {
         guard gain > 0.01 else { return }
         if let buffer = sfxCache[event] {
-            scheduleSfx(buffer, gain: gain, x: x, y: y, z: z, reverb: reverb, priority: priority)
+            scheduleSfx(buffer, event: event, gain: gain, x: x, y: y, z: z, reverb: reverb, priority: priority)
             return
         }
         // Coalesce synthesis, preserving each listener position during a cold start.
@@ -823,12 +839,12 @@ final class SoundEngine {
             let now = CACurrentMediaTime()
             for r in requests {
                 guard now - r.at < 0.25 else { self.staleEffects += 1; continue }
-                self.scheduleSfx(buffer, gain: r.gain, x: r.x, y: r.y, z: r.z, reverb: r.reverb, priority: r.priority)
+                self.scheduleSfx(buffer, event: event, gain: r.gain, x: r.x, y: r.y, z: r.z, reverb: r.reverb, priority: r.priority)
             }
         }
     }
 
-    private func scheduleSfx(_ buffer: AVAudioPCMBuffer, gain: Float, x: Float, y: Float, z: Float, reverb: Float, priority: Int) {
+    private func scheduleSfx(_ buffer: AVAudioPCMBuffer, event: String, gain: Float, x: Float, y: Float, z: Float, reverb: Float, priority: Int) {
         guard ensureStarted(), !sfxPlayers.isEmpty else { return }
         let secs = Double(buffer.frameLength) / buffer.format.sampleRate
         guard let slot = pickVoice(seconds: secs, priority: priority) else { return }
@@ -841,7 +857,7 @@ final class SoundEngine {
         player.position = AVAudio3DPoint(x: x, y: y, z: z)
         player.reverbBlend = reverb
         // On surround the direct sound is panned by hand; the environment adds only the room.
-        let direct = playDirect(buffer, gain: gain, x: x, z: z, slot: slot)
+        let direct = playDirect(buffer, event: event, gain: gain, x: x, z: z, slot: slot)
         player.obstruction = direct ? -100 : 0
         if direct && reverb < 0.01 { return }
         player.scheduleBuffer(buffer, at: nil, options: [], completionHandler: nil)
@@ -932,25 +948,59 @@ final class SoundEngine {
     }
 
     /// Plays a mono effect panned by hand on a surround route; false when this route has no ring.
-    private func playDirect(_ mono: AVAudioPCMBuffer, gain: Float, x: Float, z: Float, slot: Int = 0) -> Bool {
+    /// `event` enables the direct cache: repeats from the same direction reuse
+    /// one render. Nil (diagnostics) always renders. The effect gain is not
+    /// baked in — it stays on the player's volume — so the key needs only the
+    /// event and the quantized azimuth.
+    private func playDirect(_ mono: AVAudioPCMBuffer, event: String?, gain: Float, x: Float, z: Float, slot: Int = 0) -> Bool {
         guard let fmt = directFormat, !directPlayers.isEmpty, mono.format.channelCount == 1,
-              mono.format.sampleRate == fmt.sampleRate, let src = mono.floatChannelData?[0],
-              let out = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: mono.frameLength),
-              let dst = out.floatChannelData else { return false }
-        out.frameLength = mono.frameLength
+              mono.format.sampleRate == fmt.sampleRate, let src = mono.floatChannelData?[0] else { return false }
         // Listener space: -Z ahead, +X right. Right on top of the listener there is no direction.
         let az = (x == 0 && z == 0) ? 0 : atan2(x, -z) * 180 / .pi
-        let n = Int(mono.frameLength)
-        for ch in 0..<Int(fmt.channelCount) { memset(dst[ch], 0, n * MemoryLayout<Float>.size) }
-        for (ch, g) in ringGains(az: az) where g > 0.0001 {
-            for i in 0..<n { dst[ch][i] = src[i] * g }
+        if let event {
+            let norm = (az.truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360)
+            let key = "\(event)#\(Int(norm / Self.azimuthBucket))"
+            if let cached = directCache[key] {
+                playDirectBuffer(cached, gain: gain, slot: slot)
+                return true
+            }
+            guard let rendered = renderDirect(mono: mono, src: src, format: fmt, az: az) else { return false }
+            if directCacheOrder.count >= Self.directCacheMax, let oldest = directCacheOrder.first {
+                directCacheOrder.removeFirst()
+                directCache.removeValue(forKey: oldest)
+            }
+            directCache[key] = rendered
+            directCacheOrder.append(key)
+            playDirectBuffer(rendered, gain: gain, slot: slot)
+            return true
         }
+        guard let rendered = renderDirect(mono: mono, src: src, format: fmt, az: az) else { return false }
+        playDirectBuffer(rendered, gain: gain, slot: slot)
+        return true
+    }
+
+    /// Allocates and fills one hand-panned buffer with Accelerate, so even a
+    /// cache miss stays in the tens of microseconds instead of a per-sample
+    /// Swift loop over up to ~176k frames on the main thread.
+    private func renderDirect(mono: AVAudioPCMBuffer, src: UnsafePointer<Float>, format: AVAudioFormat, az: Float) -> AVAudioPCMBuffer? {
+        guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: mono.frameLength),
+              let dst = out.floatChannelData else { return nil }
+        out.frameLength = mono.frameLength
+        let n = Int(mono.frameLength)
+        for ch in 0..<Int(format.channelCount) { memset(dst[ch], 0, n * MemoryLayout<Float>.size) }
+        for (ch, g) in ringGains(az: az) where g > 0.0001 {
+            var gain = g
+            vDSP_vsmul(src, 1, &gain, dst[ch], 1, vDSP_Length(n))
+        }
+        return out
+    }
+
+    private func playDirectBuffer(_ out: AVAudioPCMBuffer, gain: Float, slot: Int) {
         let player = directPlayers[slot]
         player.stop()
         player.volume = max(0, min(1.2, gain)) * sfxVolumeLevel * surroundGain * Self.directLevel
         player.scheduleBuffer(out, at: nil, options: [], completionHandler: nil)
         safePlay(player, "direct sfx")
-        return true
     }
 
     private func updateAmbience(_ levels: [String: Any]) {
