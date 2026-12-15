@@ -95,6 +95,28 @@ describe("session search tools", () => {
     expect(turnsOf([
       { seq: 0, time: 1, event: { type: "user/message", content: "hi" } },
       { seq: 1, time: 2, event: { type: "tool/result", callId: "c", name: "x", text: "noise", isError: false } },
-    ])).toEqual([{ index: 0, role: "user", text: "hi", time: 1 }]);
+    ])).toEqual([{ index: 0, message: 0, role: "user", text: "hi", time: 1 }]);
+  });
+
+  it("turnsOf numbers messages like the transcript replay: one bubble per assistant turn, tool-only bubbles counted", async () => {
+    const { replayFromRecords } = await import("../session/replay");
+    const asst = (text: string) => ({ type: "assistant/message", message: { role: "assistant", content: text ? [{ type: "text", text }] : [] } as never }) as const;
+    const records = [
+      { seq: 0, time: 1, event: { type: "user/message", content: "first" } },
+      { seq: 1, time: 2, event: { type: "turn/start" } },
+      { seq: 2, time: 3, event: asst("step one") },
+      { seq: 3, time: 4, event: { type: "tool/call", callId: "c", name: "read", args: {} } },
+      { seq: 4, time: 5, event: { type: "tool/result", callId: "c", name: "read", text: "x", isError: false } },
+      { seq: 5, time: 6, event: asst("step two") },
+      { seq: 6, time: 7, event: { type: "user/message", content: "second" } },
+      { seq: 7, time: 8, event: { type: "tool/call", callId: "d", name: "read", args: {} } },
+      { seq: 8, time: 9, event: asst("done") },
+    ] as never as Parameters<typeof turnsOf>[0];
+    const turns = turnsOf(records);
+    expect(turns.map((t) => [t.role, t.message])).toEqual([["user", 0], ["assistant", 1], ["assistant", 1], ["user", 2], ["assistant", 3]]);
+    // Same positions as the replay.
+    const replayed = replayFromRecords(records as never).messages;
+    for (const t of turns) expect(replayed[t.message].role).toBe(t.role);
+    expect(replayed[1].content).toContain("step two");
   });
 });

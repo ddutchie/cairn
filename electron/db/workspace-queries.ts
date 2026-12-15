@@ -62,9 +62,10 @@ export function deleteSessionProfile(db: Database.Database, sessionId: string): 
   db.prepare("DELETE FROM session_profiles WHERE session_id = ?").run(sessionId);
 }
 
-/** Every session (chat, coding, automation) recorded for a workspace. */
+/** Every session (chat, coding, automation) of a workspace, including those that have no profile row yet. */
 export function listSessionIdsForWorkspace(db: Database.Database, workspaceId: string): string[] {
-  return (db.prepare("SELECT session_id FROM session_profiles WHERE workspace_id = ?").all(workspaceId) as Array<{ session_id: string }>).map((r) => r.session_id);
+  const profiled = (db.prepare("SELECT session_id FROM session_profiles WHERE workspace_id = ?").all(workspaceId) as Array<{ session_id: string }>).map((r) => r.session_id);
+  return [...new Set([...profiled, ...listConversationSessions(db, workspaceId).map((s) => s.sessionId)])];
 }
 
 /**
@@ -330,6 +331,8 @@ export function mergeProject(db: Database.Database, sourceId: string, targetId: 
     ).run(targetId, sourceId);
     db.prepare("DELETE FROM tool_attachments WHERE project_id = ?").run(sourceId);
     db.prepare("UPDATE agent_session_metadata SET project_id = ? WHERE project_id = ?").run(targetId, sourceId);
+    // Profiles name a session's project and workspace; leaving them would keep search pointing at the deleted project.
+    db.prepare("UPDATE session_profiles SET project_id = ?, workspace_id = ? WHERE project_id = ?").run(targetId, targetWs, sourceId);
 
     // ── 5. Delete the emptied source project ──────────────────────────────
     // Everything owned by it has been repointed; a direct row delete (rather

@@ -144,7 +144,7 @@ describe("SessionBrowser — searching inside conversations", () => {
 
   it("lists conversations whose messages match under 'In messages', with the excerpt", async () => {
     searchMessages.mockResolvedValue({ semantic: false, remaining: 0, results: [
-      { id: "chat-t2", kind: "chat", title: "Weekly sync", projectId: "p1", time: 1, more: 0, hits: [{ index: 3, role: "assistant", text: "We settled on CSV export", ranges: [[14, 17]] }] },
+      { id: "chat-t2", kind: "chat", title: "Weekly sync", projectId: "p1", time: 1, more: 0, hits: [{ index: 3, message: 4, role: "assistant", text: "We settled on CSV export", ranges: [[14, 17]] }] },
       { id: "chat-gone", kind: "chat", title: "Other project", projectId: "p9", time: 1, more: 0, hits: [{ index: 0, role: "user", text: "csv", ranges: [] }] },
     ] });
     searchFor("csv");
@@ -157,12 +157,12 @@ describe("SessionBrowser — searching inside conversations", () => {
 
   it("opens the chat at the matched message", async () => {
     searchMessages.mockResolvedValue({ semantic: false, remaining: 0, results: [
-      { id: "chat-t2", kind: "chat", title: "Weekly sync", projectId: "p1", time: 1, more: 0, hits: [{ index: 3, role: "assistant", text: "We settled on CSV export", ranges: [] }] },
+      { id: "chat-t2", kind: "chat", title: "Weekly sync", projectId: "p1", time: 1, more: 0, hits: [{ index: 3, message: 4, role: "assistant", text: "We settled on CSV export", ranges: [] }] },
     ] });
     searchFor("csv");
     fireEvent.click(await screen.findByText("Weekly sync"));
     await waitFor(() => expect(openSession).toHaveBeenCalled());
-    expect(peekChatJump("t2")).toMatchObject({ role: "assistant", text: "We settled on CSV export", index: 3 });
+    expect(peekChatJump("t2")).toMatchObject({ role: "assistant", text: "We settled on CSV export", index: 4 });
   });
 
   it("does not search messages for a one-letter query", async () => {

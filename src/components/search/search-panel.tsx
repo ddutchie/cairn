@@ -306,7 +306,7 @@ export function SearchPanel() {
           projectName: projectsRef.current.find((p) => p.id === m.projectId)?.name ?? "",
           time: m.time,
           similarity: m.similarity,
-          jumpTo: m.hits[0] ? { role: m.hits[0].role, text: m.hits[0].text, index: m.hits[0].index } : undefined,
+          jumpTo: m.hits[0] ? { role: m.hits[0].role, text: m.hits[0].text, index: m.hits[0].message } : undefined,
         })));
       } catch {
         if (!cancelled) setSessionResults([]);

@@ -456,7 +456,7 @@ export interface SessionSearchResult {
   /** Epoch ms of the match's session activity. */
   time: number;
   /** Matching messages; `index` counts the session's user and assistant text turns from 0. */
-  hits: Array<{ index: number; role: "user" | "assistant"; text: string; ranges: Array<[number, number]> }>;
+  hits: Array<{ index: number; /** Position among the session's replayed transcript messages. */ message: number; role: "user" | "assistant"; text: string; ranges: Array<[number, number]> }>;
   more: number;
   /** Set when the session matched by meaning. */
   similarity?: number;

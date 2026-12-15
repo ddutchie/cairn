@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import BetterSqlite3 from "better-sqlite3";
 import { applySchema } from "./schema";
-import { createProject, createWorkspace, listConversationSessions, upsertSessionProfile } from "./workspace-queries";
+import { createProject, createWorkspace, listConversationSessions, listSessionIdsForWorkspace, mergeProject, upsertSessionProfile } from "./workspace-queries";
 import { createCodingSession } from "./sessions-queries";
 
 describe("listConversationSessions", () => {
@@ -41,5 +41,21 @@ describe("listConversationSessions", () => {
     expect(listConversationSessions(db, "w1", "p1").map((s) => s.sessionId).sort()).toEqual(["c1", "chat-t1"]);
     expect(listConversationSessions(db, "w1", "p2")).toEqual([]);
     expect(listConversationSessions(db, "w1").filter((s) => s.sessionId === "chat-t1")).toEqual([{ sessionId: "chat-t1", projectId: "p1" }]);
+  });
+
+  it("the agent's session allowlist also covers sessions without a profile, and keeps automation sessions", () => {
+    const db = seed();
+    thread(db, "t1", "w1", "p1");
+    upsertSessionProfile(db, { sessionId: "auto", profile: "automation-dev", workspaceId: "w1", projectId: "p1" });
+    expect(listSessionIdsForWorkspace(db, "w1").sort()).toEqual(["auto", "chat-t1"]);
+  });
+
+  it("merging a project moves its session profiles, so search never names the deleted project", () => {
+    const db = seed();
+    thread(db, "t1", "w1", "p1");
+    upsertSessionProfile(db, { sessionId: "chat-t1", profile: "chat", workspaceId: "w1", projectId: "p1" });
+    mergeProject(db, "p1", "p2");
+    expect(listConversationSessions(db, "w1")).toEqual([{ sessionId: "chat-t1", projectId: "p2" }]);
+    expect(listConversationSessions(db, "w1", "p1")).toEqual([]);
   });
 });

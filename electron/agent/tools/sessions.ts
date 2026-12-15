@@ -24,7 +24,7 @@ const SNIPPET = 160;
 const READ_CHARS = 12_000;
 
 /** One matching message in a search result; `ranges` are [start, end) offsets into `text` to highlight. */
-export interface SessionHit { index: number; role: "user" | "assistant"; text: string; ranges: Array<[number, number]> }
+export interface SessionHit { index: number; /** Position among the replayed transcript messages. */ message: number; role: "user" | "assistant"; text: string; ranges: Array<[number, number]> }
 
 export interface SessionMatch {
   id: string;
@@ -39,17 +39,31 @@ export interface SessionMatch {
   similarity?: number;
 }
 
-interface Turn { index: number; role: "user" | "assistant"; text: string; time: number }
+interface Turn { index: number; message: number; role: "user" | "assistant"; text: string; time: number }
 
-/** The human-readable turns of a session: what was asked and what the assistant said. */
+/**
+ * The human-readable turns of a session: what was asked and what the assistant said.
+ * `message` is the turn's position among the messages the transcript replay shows
+ * (`replayFromRecords`): every assistant step of one turn shares a bubble, and a bubble holding
+ * only tool calls still counts. Keep the bubble rules here in step with that function.
+ */
 export function turnsOf(records: readonly SessionRecord[]): Turn[] {
   const out: Turn[] = [];
+  let messages = 0;
+  let bubbleOpen = false;
+  const openBubble = () => { if (!bubbleOpen) { bubbleOpen = true; messages++; } };
   for (const { event, time } of records) {
-    if (event.type === "user/message") { if (!event.blocked && !event.synthetic) out.push({ index: out.length, role: "user", text: event.content, time }); }
-    else if (event.type === "assistant/message") {
+    if (event.type === "turn/start") bubbleOpen = false;
+    else if (event.type === "user/message") {
+      bubbleOpen = false;
+      if (event.synthetic) continue;
+      const message = messages++;
+      if (!event.blocked) out.push({ index: out.length, message, role: "user", text: event.content, time });
+    } else if (event.type === "assistant/message") {
+      openBubble();
       const text = event.message.content.filter((c) => c.type === "text").map((c) => (c as { text: string }).text).join("").trim();
-      if (text) out.push({ index: out.length, role: "assistant", text, time });
-    }
+      if (text) out.push({ index: out.length, message: messages - 1, role: "assistant", text, time });
+    } else if (event.type === "tool/call") openBubble();
   }
   return out;
 }
@@ -116,7 +130,7 @@ export async function findSessions(
   }
   candidates.sort((x, y) => y.mtime - x.mtime);
   const limit = Math.min(20, Math.max(1, Math.floor(opts.limit ?? 8)));
-  const toHit = (t: Turn): SessionHit => { const text = snippet(t.text, terms); return { index: t.index, role: t.role, text, ranges: highlightRanges(text, terms) }; };
+  const toHit = (t: Turn): SessionHit => { const text = snippet(t.text, terms); return { index: t.index, message: t.message, role: t.role, text, ranges: highlightRanges(text, terms) }; };
   const matches: SessionMatch[] = [];
   const byId = new Map<string, SessionMatch>();
   // Meaning first: it finds the session even when the words differ.

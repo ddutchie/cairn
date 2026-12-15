@@ -20,7 +20,7 @@ describe("findJumpMessageId", () => {
     expect(findJumpMessageId(msgs, { role: "user", text: "…" })).toBeNull();
   });
 
-  describe("with the search's turn number", () => {
+  describe("with the match's message position", () => {
     // The first message is a prefix of the second: the same 160-character excerpt fits both.
     const twins = [
       { id: "a", role: "user", content: "alpha xxxxxxxx" },
@@ -28,15 +28,23 @@ describe("findJumpMessageId", () => {
       { id: "b", role: "user", content: "alpha xxxxxxxx beta" },
     ];
     it("picks the message the search found, not the first one holding the excerpt", () => {
-      expect(findJumpMessageId(twins, { role: "user", text: "alpha xxxxxxxx", index: 1 })).toBe("b");
+      expect(findJumpMessageId(twins, { role: "user", text: "alpha xxxxxxxx", index: 2 })).toBe("b");
       expect(findJumpMessageId(twins, { role: "user", text: "alpha xxxxxxxx" })).toBe("a");
     });
-    it("falls back to the text when the turn is not the right message, and to the turn when the text is nowhere", () => {
+    it("falls back to the text when the position is not the right message, and to the position when the text is nowhere", () => {
       expect(findJumpMessageId(twins, { role: "user", text: "alpha xxxxxxxx", index: 5 })).toBe("a");
       expect(findJumpMessageId(twins, { role: "assistant", text: "alpha xxxxxxxx", index: 0 })).toBe("a");
       const expanded = [{ id: "m1", role: "user", content: "Summarize [[Alpha]]" }, { id: "m2", role: "assistant", content: "ok" }];
       expect(findJumpMessageId(expanded, { role: "user", text: "text only inside Alpha", index: 0 })).toBe("m1");
       expect(findJumpMessageId(expanded, { role: "assistant", text: "text only inside Alpha", index: 0 })).toBeNull();
+    });
+    it("lands on a later step of a multi-step turn, which shares one bubble", () => {
+      const turn = [
+        { id: "u1", role: "user", content: "alpha" },
+        { id: "a2", role: "assistant", content: "alpha xxxxxxxx step one\n\nlater: alpha xxxxxxxx beta" },
+        { id: "u3", role: "user", content: "alpha xxxxxxxx" },
+      ];
+      expect(findJumpMessageId(turn, { role: "assistant", text: "alpha xxxxxxxx beta", index: 1 })).toBe("a2");
     });
   });
 });

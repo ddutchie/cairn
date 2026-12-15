@@ -16,7 +16,7 @@ export interface ChatJumpRequest {
   /** The matched excerpt from search; may start or end with an ellipsis. */
   text: string;
   /**
-   * The match's turn number from search: user and assistant messages that have text, counted from 0.
+   * The match's position among the thread's messages, as the transcript replay numbers them.
    * Tells apart messages with the same excerpt, and finds one whose stored text differs from the log's.
    */
   index?: number;
@@ -44,8 +44,8 @@ export function clearChatJump(): void {
 const normalise = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 
 /**
- * The id of the message a search match points at. The turn number picks it when that message has the
- * right role and holds the excerpt (or the excerpt is nowhere, e.g. the log has `[[note]]` expanded);
+ * The id of the message a search match points at. The match's position picks it when that message has
+ * the right role and holds the excerpt (or the excerpt is nowhere, e.g. the log has `[[note]]` expanded);
  * otherwise the first message holding the excerpt, preferring the same role. Null when none fits.
  */
 export function findJumpMessageId(
@@ -54,9 +54,9 @@ export function findJumpMessageId(
 ): string | null {
   const needle = normalise(req.text.replace(/^…+|…+$/g, ""));
   const holds = (m: { content: string }) => !!needle && normalise(m.content).includes(needle);
-  const turn = req.index === undefined ? undefined : messages.filter((m) => (m.role === "user" || m.role === "assistant") && m.content.trim())[req.index];
-  const byTurn = turn && turn.role === req.role ? turn : undefined;
-  if (byTurn && holds(byTurn)) return byTurn.id;
+  const at = req.index === undefined ? undefined : messages[req.index];
+  const byPosition = at && at.role === req.role ? at : undefined;
+  if (byPosition && holds(byPosition)) return byPosition.id;
   const byText = messages.find((m) => m.role === req.role && holds(m)) ?? messages.find(holds);
-  return byText?.id ?? byTurn?.id ?? null;
+  return byText?.id ?? byPosition?.id ?? null;
 }
