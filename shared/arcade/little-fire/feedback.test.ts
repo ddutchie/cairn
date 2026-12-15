@@ -38,3 +38,9 @@ it("sends distinct fire feedback even with muted audio and respects a saved opt-
   expect(messages.some(m => m.type === "feedback")).toBe(false);
   expect(messages.some(m => m.type === "events")).toBe(true);
 });
+
+it("rumbles on dash and falls back to shared HAPTICS for unranked interaction events", () => {
+  const gate = new FeedbackGate();
+  expect(gate.take(["dash"], [], 10)?.[0].style).toBe("rigid");
+  expect(gate.take(["world-heal"], [], 200)?.[0].style).toBe("success");
+});

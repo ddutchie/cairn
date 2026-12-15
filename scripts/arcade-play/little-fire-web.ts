@@ -5,12 +5,13 @@
  * zero Electron/React dependencies, and procedural standalone worlds.
  */
 import { AmbiencePlayer } from "@app/components/arcade/ambience";
-import { createGamepadPoller } from "@app/components/arcade/gamepad";
+import { createGamepadPoller, rumbleGamepad } from "@app/components/arcade/gamepad";
 import { benchText, runGpuBench } from "@app/components/arcade/gpu-bench";
 import { MusicPlayer, withStingers } from "@app/components/arcade/music";
 import { mountPerfOverlay } from "@app/components/arcade/perf-overlay";
 import { createCanvasBackend, gpuPassMs, gpuRenderStats, setGpuAudit } from "@app/components/arcade/pixel/canvas-backend";
 import { context, playEvents, playImpactEcho, playSound, setSoundPaused } from "@app/components/arcade/sound";
+import { FeedbackGate } from "@cairn/shared/arcade/little-fire/feedback";
 import { LittleFireRenderer } from "@cairn/shared/arcade/little-fire/render";
 import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
 import { arcadeFx, DESKTOP_ARCADE_FX, nativeCrisp, parseArcadeFx, resolutionModes, setArcadeFx, setArcadeScreenScale, subscribeArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
@@ -199,6 +200,7 @@ function boot(): void {
   const ambience = new AmbiencePlayer();
   const music = new MusicPlayer();
   const clock = new StepClock();
+  const feedback = new FeedbackGate();
 
   const unlockAudio = () => {
     const ac = context();
@@ -583,6 +585,10 @@ function boot(): void {
       sim.step();
       probe.stepped();
       const fx = arcadeFx();
+      if (fx.vibration && sim.controllerConnected) {
+        const pulses = feedback.take(sim.events, sim.soundCues, now);
+        if (pulses) rumbleGamepad(pulses);
+      }
       const reflection = sim.weaponReflection;
       playEvents(withStingers(music, sim.events, paused), fx.acoustics ? reflection : undefined);
       if (sim.soundCues.length) {
@@ -806,6 +812,13 @@ function boot(): void {
       }
     })();
     return;
+  }
+
+  // Arm the WebGL2 path and draw the first GPU frame before the compositor paints,
+  // so Frame 0 never flashes the 48k CPU software rasterizer.
+  if (new URLSearchParams(location.search).get("cpu") !== "1") {
+    ren.draw(0);
+    ren.draw(0);
   }
 
   requestAnimationFrame(frame);

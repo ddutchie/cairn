@@ -114,6 +114,7 @@ const LITTLE_FIRE_WEAPONS = {
 const SMALL_FALL = [tone("noise", 1400, 0.18, 0.3, 0, 300), tone("triangle", 380, 0.16, 0.2, 0, 120)];
 const LITTLE_FIRE_CUES = {
   ...FOLEY,
+  dash: WHOOSH,
   "world-fire-light": [tone("noise", 480, 0.34, 0.37, 0, 2100), tone("noise", 4300, 0.045, 0.25, 0.16, 850)],
   "world-pot-break": [tone("noise", 4500, 0.12, 0.37, 0, 970), tone("triangle", 740, 0.12, 0.18, 0, 290), tone("noise", 2600, 0.07, 0.2, 0.09, 820)],
   // A warm rising chime with a shimmer on top: the hero drinks from a healing pot.
@@ -571,6 +572,7 @@ export const HAPTICS: Record<string, HapticKind> = {
   "wood-pickup": "selection",
   "world-heal": "success",
   "ember-reclaim": "impact",
+  dash: "impactMedium",
   trade: "impactMedium",
   boon: "success",
   panel: "selection",
