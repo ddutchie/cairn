@@ -15,7 +15,7 @@ import type { FrameCtx } from "./frame";
 import { treeWind } from "./shared";
 
 export type NpcsFrame = Pick<FrameCtx,
-  | "conversationNpc" | "foregroundFade" | "cz" | "cam" | "cx" | "cy" | "fb" | "heightAt" | "logMesh" | "pitBaseZ" | "pitLit" | "propR2" | "rigs" | "sim">;
+  | "foregroundFade" | "cz" | "cam" | "cx" | "cy" | "fb" | "heightAt" | "logMesh" | "pitBaseZ" | "pitLit" | "propR2" | "rigs" | "sim">;
 
 /** Conversation takes precedence over chores. A visitor wakes the night watch. */
 export function campPose(kit: RigKit, role: NpcRole | "nomad", time: number, seed: number,
@@ -132,18 +132,8 @@ export function drawNpcs(f: NpcsFrame): void {
       n.sayTimer > 0 ? n.sayDuration - n.sayTimer : -1, s.phase === "night", s.calm);
     drawMovingRig(n, fb, cam, npcKit, npcPose, n.x, n.y, n.z, -n.yaw + Math.PI, 1.1);
 
-    if (f.conversationNpc === n) continue;
-    // Camp banner in the wanderer's colours (slice 20), snapping in the wind.
     drawCampCraft(f, n.id, n);
-    const bx = n.fireX - Math.sign(n.x - n.fireX) * 20, by = n.fireY + 10;
-    if (f.foregroundFade(cam, cx, cy, f.cz, bx, by, f.heightAt(bx, by) + 36, 10) !== "none" || Math.hypot(s.hero.x - bx, s.hero.y - by) < 12) continue;
-    if (!s.calm) {
-      const sw = treeWind(s.weather, s.gustWarn) * 1.4 * (0.7 + 0.3 * Math.sin(s.t * 0.27 + n.fireX * 0.07));
-      fb.swayX = sw;
-      fb.swayY = sw * 0.5 * Math.sin(s.t * 0.19 + n.fireY * 0.05);
-    }
-    fb.drawMesh(cam, bannerMesh(n.accent), bx, by, f.heightAt(bx, by), Math.atan2(-(cam.ex - bx), cam.ey - by) + 0.45, 1.15, 1);
-    fb.swayX = fb.swayY = 0;
+    drawCampBanner(f, n, 1.15);
   }
 }
 
@@ -164,17 +154,28 @@ export function drawRimNomad(f: NpcsFrame): void {
       nm.sayTimer > 0 ? nm.sayDuration - nm.sayTimer : -1, s.phase === "night", s.calm);
     drawMovingRig(nm, fb, cam, rigKit, pose, nm.x, nm.y, nm.z, -nm.yaw + Math.PI, 1.12);
     drawCampCraft(f, "peddler", nm);
-    if (f.conversationNpc === nm) return;
-    const bx = nm.fireX - Math.sign(nm.x - nm.fireX) * 20, by = nm.fireY + 10;
-    if (f.foregroundFade(cam, cx, cy, f.cz, bx, by, f.heightAt(bx, by) + 36, 10) !== "none" || Math.hypot(s.hero.x - bx, s.hero.y - by) < 12) return;
-    if (!s.calm) {
-      const sw = treeWind(s.weather, s.gustWarn) * 1.4 * (0.7 + 0.3 * Math.sin(s.t * 0.27 + nm.fireX * 0.07));
-      fb.swayX = sw;
-      fb.swayY = sw * 0.5 * Math.sin(s.t * 0.19 + nm.fireY * 0.05);
-    }
-    fb.drawMesh(cam, bannerMesh(nm.accent), bx, by, f.heightAt(bx, by), Math.atan2(-(cam.ex - bx), cam.ey - by) + 0.45, 1.18, 1);
-    fb.swayX = fb.swayY = 0;
+    drawCampBanner(f, nm, 1.18);
   }
+}
+
+function drawCampBanner(f: NpcsFrame, owner: { fireX: number; fireY: number; x: number; accent: string }, scale: number) {
+  const { cam, fb, sim: s } = f;
+  const x = owner.fireX - Math.sign(owner.x - owner.fireX) * 20, y = owner.fireY + 10;
+  const z = f.heightAt(x, y);
+  const yaw = Math.atan2(x - cam.ex, cam.ey - y) + .45;
+  // The fabric extends to one side of the pole. Check both against the sight lines.
+  const half = 5 * scale;
+  const fade = (u: number, v: number, radius: number) =>
+    f.foregroundFade(cam, f.cx, f.cy, f.cz, u, v, z + 30 * scale, radius) !== "none";
+  fb.stipple = fade(x, y, 1) || fade(x + half * Math.cos(yaw), y + half * Math.sin(yaw), half + 1);
+  if (!s.calm) {
+    const sw = treeWind(s.weather, s.gustWarn) * 1.4 * (.7 + .3 * Math.sin(s.t * .27 + owner.fireX * .07));
+    fb.swayX = sw;
+    fb.swayY = sw * .5 * Math.sin(s.t * .19 + owner.fireY * .05);
+  }
+  fb.drawMesh(cam, bannerMesh(owner.accent), x, y, z, yaw, scale, 1);
+  fb.swayX = fb.swayY = 0;
+  fb.stipple = false;
 }
 
 /** Daytime map-edge anomaly (Meteor / Waystone / Heartwood / Lantern) */

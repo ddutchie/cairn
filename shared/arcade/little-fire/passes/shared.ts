@@ -25,3 +25,20 @@ export const PROP_RADIUS = 325;
 
 /** How long a cave boss's landed blow keeps rippling across the floor, animT ticks. */
 export const CAVE_IMPACT_TICKS = 24;
+
+/** Test a prop against the widening sight line from the eye to one character's torso. */
+export function blocksSpeaker(
+  eye: { ex: number; ey: number; ez: number },
+  actor: { x: number; y: number; z: number },
+  x: number, y: number, top: number, radius: number,
+): boolean {
+  const sx = actor.x - eye.ex, sy = actor.y - eye.ey;
+  const dx = x - eye.ex, dy = y - eye.ey;
+  const length2 = sx * sx + sy * sy;
+  if (!length2) return false;
+  const t = (dx * sx + dy * sy) / length2;
+  if (t < 0 || t >= 1) return false;
+  const width = radius + 6 * t;
+  const cross = dx * sy - dy * sx;
+  return cross * cross <= width * width * length2 && top >= eye.ez + (actor.z + 5 - eye.ez) * t;
+}

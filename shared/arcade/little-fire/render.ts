@@ -2,7 +2,7 @@ import { ArrivalCamera } from "./arrival-camera";
 import { AttractMode } from "./attract";
 import { type AcousticProbe, type AcousticReflection } from "../pixel/acoustics";
 import { CharacterRigs } from "./character-rigs";
-import { CAVE_IMPACT_TICKS, DECOR_RADIUS, LiveFoe, PROP_RADIUS, treeWind } from "./passes/shared";
+import { blocksSpeaker, CAVE_IMPACT_TICKS, DECOR_RADIUS, LiveFoe, PROP_RADIUS, treeWind } from "./passes/shared";
 import { treeLook } from "./passes/props";
 export { dropHop, treeWind } from "./passes/shared";
 import type { FrameCtx } from "./passes/frame";
@@ -697,7 +697,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     oRad: number,
   ): "none" | "stipple" | "hide" {
     if (this.sim.state !== "play" && this.sim.state !== "over") return "none";
-    const close = this.cozyBlend > 0.05 || this.npcBlend > 0.05 || this.gearBlend > 0.05;
+    // The midpoint can miss both faces. Keep background dressing solid throughout the blend.
+    if (this.npcShot) {
+      const blocked = blocksSpeaker(cam, this.sim.hero, ox, oy, ozTop, oRad) ||
+        blocksSpeaker(cam, this.npcShot.npc, ox, oy, ozTop, oRad);
+      return blocked ? "stipple" : "none";
+    }
+    const close = this.cozyBlend > 0.05 || this.gearBlend > 0.05;
     const dx = ox - cam.ex, dy = oy - cam.ey;
     const eyeDist = Math.hypot(dx, dy);
     if (close && eyeDist < oRad + 26 && ozTop > cam.ez - 30) return "hide";
@@ -1055,7 +1061,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       get dropBorn() { return r.dropBorn; },
       get treeMesh() { return r.treeMesh; },
       propRadius: (...a) => r.propRadius(...a),
-      get conversationNpc() { return r.npcShot?.npc; },
       foregroundFade: (...a) => r.foregroundFade(...a),
       get tentMesh() { return r.tentMesh; },
       get tentCloth() { return r.tentCloth; },

@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { ArrivalCamera, arrivalWeight } from "./arrival-camera";
+import { blocksSpeaker } from "./passes/shared";
 import { LittleFireSim } from "./sim";
 
 function setup() {
@@ -59,4 +60,18 @@ it("frames the hearth, the burned village and an open cave independently", () =>
   s.phase = "night";
   camera.step(s, 120, false);
   expect(camera.zoom).toBeCloseTo(.07);
+});
+
+it("fades foreground props on either sight line while keeping the space between and behind speakers clear", () => {
+  const eye = { ex: 0, ey: -100, ez: 40 };
+  const hero = { x: -20, y: 0, z: 0 };
+  const npc = { x: 20, y: 0, z: 0 };
+  expect(blocksSpeaker(eye, hero, -10, -50, 35, 3)).toBe(true);
+  expect(blocksSpeaker(eye, npc, -10, -50, 35, 3)).toBe(false);
+  expect(blocksSpeaker(eye, npc, 10, -50, 35, 3)).toBe(true);
+  for (const actor of [hero, npc]) {
+    expect(blocksSpeaker(eye, actor, 0, -50, 35, 3)).toBe(false);
+    expect(blocksSpeaker(eye, actor, actor.x, 10, 35, 15)).toBe(false);
+    expect(blocksSpeaker(eye, actor, actor.x / 2, -50, 8, 10)).toBe(false);
+  }
 });
