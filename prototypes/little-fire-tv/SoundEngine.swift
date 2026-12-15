@@ -654,7 +654,7 @@ final class SoundEngine {
         musicTimer?.invalidate()
         musicTimer = nil
         slots.removeAll()
-        for key in Array(sfxPending.keys) { sfxPending[key] = [] }
+        sfxPending.removeAll()
         for p in directPlayers { p.stop() }
         for p in sfxPlayers { p.stop() }
         for p in ambPlayers.values { p.stop(); p.volume = 0 }

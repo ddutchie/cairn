@@ -440,6 +440,8 @@ function boot(): void {
       sim.down(gx, gy);
     });
     window.addEventListener("pointermove", (e) => {
+      // Drag-to-steer only: hover no longer steers. This also ignores phantom
+      // Steam Deck mouse drift while a controller is connected (see pointerdown).
       if (!paused && pointerDown) sim.move(...clientToGame(e.clientX, e.clientY));
     });
     window.addEventListener("pointerup", () => {

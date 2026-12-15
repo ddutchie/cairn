@@ -1,6 +1,7 @@
 // Repeatable steady-state references at default slider settings, before host
 // limiting, panning or reverb. Measure the individual buses and their sum.
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { effectKey, effectTakes } from "../../shared/arcade/little-fire/audio-style";
 import { renderMusicTrack, type MusicTrackId } from "../../shared/arcade/little-fire/music";
 import { computeMusicLevels, type MusicDirectorInput } from "../../shared/arcade/little-fire/systems/music";
@@ -44,4 +45,7 @@ for (const [index, [name, input, beds, events, gain]] of scenes.entries()) {
   if (peakLinear(sum) >= 1 || !Number.isFinite(peakLinear(sum))) throw Error(name + " invalid peak");
   preview.set(sum, index * sum.length);
 }
-if (process.argv[2]) writeFileSync(process.argv[2], pcmWav(preview, preview));
+if (process.argv[2]) {
+  mkdirSync(dirname(process.argv[2]), { recursive: true });
+  writeFileSync(process.argv[2], pcmWav(preview, preview));
+}

@@ -11,7 +11,7 @@ import { BED_RATE, AMBIENCE_LAYERS, ambiencePan, AmbienceMix, renderAmbienceLoop
 import { arcadeFx, type AudioStyle } from "@cairn/shared/arcade/pixel/fx-settings";
 import { CueGate, LoudnessBudget, EXPO_VOICES, panStep, reverbSend } from "@cairn/shared/arcade/pixel/mix";
 import { effectKey, effectTakes } from "@cairn/shared/arcade/little-fire/audio-style";
-import { cuePriority, pcmWav, pitchJitterFor, renderCueWav, renderPannedWav, renderReflectedWav, soundTakes, type Tone } from "@cairn/shared/arcade/pixel/sound";
+import { cuePriority, pcmWav, pitchJitterFor, renderCueWav, renderPannedWav, renderReflectedWav, type Tone } from "@cairn/shared/arcade/pixel/sound";
 import { getMeta, setMeta } from "@/db";
 import { ArcadeVoices, disposePlayer } from "./arcade-voices";
 
@@ -43,7 +43,7 @@ function load(): Audio | null {
   return audio;
 }
 
-function playReflected(key: string, event: string, tones: Tone[], reflection: AcousticReflection, level: number, priority: number): boolean {
+function playReflected(key: string, event: string, tones: Tone[], reflection: AcousticReflection, level: number, priority: number, audioStyle: AudioStyle): boolean {
   const dry = reflectedWeapon(event);
   if (!dry) return false;
   // Quantize the clip so small camera changes reuse the same cached WAV.
@@ -54,7 +54,7 @@ function playReflected(key: string, event: string, tones: Tone[], reflection: Ac
 
   const file = `reflection-${key}-${delayMs}-${gainStep}-${pan}`;
   return voices.play(file, () => cueFile(file, () =>
-    renderReflectedWav(tones, soundTakes(dry)[0], { delayMs, gain: gainStep / 40, pan })),
+    renderReflectedWav(tones, effectTakes(effectKey(dry, audioStyle))[0], { delayMs, gain: gainStep / 40, pan })),
   (player) => { player.volume = level; }, priority);
 }
 
@@ -88,7 +88,7 @@ export function playArcadeSound(event: string, reflection?: AcousticReflection, 
   const key = `${base}-p${stereo}-m${step}${send ? `-${space}` : ""}`;
   const priority = cuePriority(event);
   const level = gain * budget.admit(gain, now, priority, event) * volume;
-  if (reflection && playReflected(base, event, tones, reflection, level, priority)) return;
+  if (reflection && playReflected(base, event, tones, reflection, level, priority, audioStyle)) return;
   voices.play(
     key,
     () => cueFile(key, () => renderCueWav(tones, { pan: stereo, muffle: MUFFLE_STEPS[step], space, send })),

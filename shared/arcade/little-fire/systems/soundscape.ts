@@ -461,6 +461,8 @@ export class SoundSystem {
 
   resetRun(): void {
     this.nextWound = this.nextEnemyCall = this.nextCreak = this.nextGear = this.nextEffort = this.nextMotion = this.hushUntil = this.wetUntil = 0;
+    this.nextHeartbeatAt = this.nextSputterAt = 0;
+    this.lastCaller = undefined;
     this.nextBreath = this.nextWork = this.ctx.animT + 180;
     this.nextAmbientCallAt = this.ctx.animT + 240;
     this.warm = undefined;

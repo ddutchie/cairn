@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { nativeArcadeAudio } from "@modules/native-arcade";
 import type { GameToHostMsg } from "@cairn/shared/arcade/bridge";
-import { nativeEffectKeys } from "@cairn/shared/arcade/little-fire/audio-style";
+import { effectKey, nativeEffectKeys } from "@cairn/shared/arcade/little-fire/audio-style";
 import { arcadeFx, subscribeArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import { reflectedWeapon, remainingEchoDelay } from "@cairn/shared/arcade/pixel/acoustics";
 import { releaseArcadeSounds } from "./arcade-audio";
@@ -33,7 +33,7 @@ export function useNativeAudio(enabled: boolean, headTracking: boolean, runtime:
     const id = ++nextSession;
     let closed = false;
     const send = (message: object) => {
-      void audio.audioMessage(id, JSON.stringify(message));
+      void audio.audioMessage(id, JSON.stringify(message)).catch(error => console.warn("Native arcade audio message failed", error));
     };
     const settings = () => {
       const { sfxVolume, ambienceVolume, musicVolume } = arcadeFx();
@@ -67,14 +67,15 @@ export function useNativeAudio(enabled: boolean, headTracking: boolean, runtime:
       if (msg.type === "events" && msg.reflection) {
         for (const event of msg.list) {
           const dry = reflectedWeapon(event);
-          if (dry) send({ type: "echo", event: dry, ...msg.reflection });
+          if (dry) send({ type: "echo", event: effectKey(dry), ...msg.reflection });
         }
       }
     } else if (msg.type === "impactEcho") {
       const { event, gain, reflection } = msg.echo;
       const delayMs = remainingEchoDelay(msg.echo);
       if (msg.audible && delayMs !== undefined) {
-        send({ type: "echo", event, delayMs, gain: gain * reflection.gain, pan: reflection.pan });
+        // Style the dry tail like the direct cue; the native cache is keyed by event.
+        send({ type: "echo", event: effectKey(event), delayMs, gain: gain * reflection.gain, pan: reflection.pan });
       }
     } else send(msg);
     return true;

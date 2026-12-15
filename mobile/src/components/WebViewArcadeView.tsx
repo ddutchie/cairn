@@ -334,11 +334,15 @@ function WebHost({
         () => sendCmd({ type: "copyResult", id, ok: false }),
       );
     } else if (msg.type === "ambience") {
-      if (!effectivePaused && playNative(msg)) return;
+      // Keep the Expo bed current even while the native graph is playing, so a
+      // fallback resumes the right loop instead of a stale one.
       ambience.current = effectivePaused ? undefined : msg.ambience;
-    } else if (msg.type === "music") {
       if (!effectivePaused && playNative(msg)) return;
+    } else if (msg.type === "music") {
+      // setArcadeMusic only retargets the fades; the stepper stays paused while
+      // native audio owns playback, so this is a safe shadow update.
       setArcadeMusic(effectivePaused ? undefined : msg.music);
+      if (!effectivePaused && playNative(msg)) return;
     }
   };
 

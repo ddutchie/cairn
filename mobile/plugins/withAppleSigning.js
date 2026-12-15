@@ -21,13 +21,6 @@ const { withEntitlementsPlist, withXcodeProject } = require("@expo/config-plugin
 const TEAM_ID = process.env.APPLE_TEAM_ID;
 
 module.exports = (config) => {
-  // AVAudioEnvironmentNode rotates spatial audio on compatible AirPods only
-  // when the app is signed with Head Pose, including manually signed builds.
-  config = withEntitlementsPlist(config, (cfg) => {
-    cfg.modResults["com.apple.developer.coremotion.head-pose"] = true;
-    return cfg;
-  });
-
   if (!TEAM_ID) {
     console.warn(
       "[withAppleSigning] APPLE_TEAM_ID not set — skipping automatic code signing. " +
@@ -35,6 +28,14 @@ module.exports = (config) => {
     );
     return config;
   }
+  // AVAudioEnvironmentNode rotates spatial audio on compatible AirPods only
+  // when the app is signed with Head Pose. Gate it with the team: a checkout
+  // without the secret (or an App ID without the capability) must still
+  // prebuild and sign, just without head tracking.
+  config = withEntitlementsPlist(config, (cfg) => {
+    cfg.modResults["com.apple.developer.coremotion.head-pose"] = true;
+    return cfg;
+  });
   return withXcodeProject(config, (cfg) => {
     const project = cfg.modResults;
     const configs = project.pbxXCBuildConfigurationSection();

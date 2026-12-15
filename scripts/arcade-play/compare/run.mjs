@@ -55,7 +55,16 @@ try {
       throw new Error("Capture mismatch " + JSON.stringify({ web: info, metal: state }));
     }
     const data = readFileSync(metal);
-    if (info.width !== spec.width * scale || info.height !== spec.height * scale || data.readUInt32BE(16) !== info.width || data.readUInt32BE(20) !== info.height) throw new Error("Capture dimensions differ");
+    // Inspection-only harness: the log line below is the result. Known systematic
+    // deltas: Metal-only u[7].w branches (river-quad reconstruction in
+    // surfaceRiver, squared sunTransmission, finer grain) have no WebGL
+    // counterpart, so the river scene in particular never reaches zero.
+    if (info.width !== spec.width * scale || info.height !== spec.height * scale) {
+      throw new Error(`Web capture dimensions differ (got ${info.width}x${info.height})`);
+    }
+    if (data.length < 24 || data.readUInt32BE(16) !== info.width || data.readUInt32BE(20) !== info.height) {
+      throw new Error(`Capture dimensions differ (metal bytes: ${data.length})`);
+    }
     const { pair, diff } = await page.evaluate(([a, b]) => window.fire.compare(a, b),
       [png, "data:image/png;base64," + data.toString("base64")]);
     await page.close();

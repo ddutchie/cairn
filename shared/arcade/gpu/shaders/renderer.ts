@@ -423,6 +423,8 @@ export function makePortRenderer(
   let lastVolPts: RigUniforms["pts"] = [];
   let hasShadow = false;
   let curSunShadowSize = 0;
+  /** False when the depth-only FBO failed its completeness check: sample as unshadowed. */
+  let shadowFboOk = true;
   let lastQuality = 2;
   let hasPtShadow = false;
   let shadowFrame = 0;
@@ -768,6 +770,11 @@ export function makePortRenderer(
     gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadowTex, 0);
     gl.drawBuffers([gl.NONE ?? 0]);
+    // A driver that rejects the depth-only FBO would otherwise sample a useless
+    // depth texture (full-screen shadow) with no diagnostic.
+    const status = gl.checkFramebufferStatus?.(gl.FRAMEBUFFER);
+    shadowFboOk = status === undefined || status === gl.FRAMEBUFFER_COMPLETE;
+    if (!shadowFboOk) console.warn("[arcade] sun shadow FBO incomplete", status);
   };
 
   /**
@@ -1430,10 +1437,10 @@ export function makePortRenderer(
         }
       }
       gl.colorMask?.(true, true, true, true);
-      hasShadow = true;
-      sunShadowValid = true;
+      hasShadow = shadowFboOk;
+      sunShadowValid = shadowFboOk;
     } else if (wantSun && sunShadowValid) {
-      hasShadow = true;
+      hasShadow = shadowFboOk;
     } else {
       sunShadowValid = false;
     }

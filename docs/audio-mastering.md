@@ -69,7 +69,7 @@ Before mastering (raw, render gain 0.55 as the native hosts used):
 - Hosts disagreed: native rendered at 0.55, desktop at 1 × 0.35, mobile at 0.8, and the Swift
   engine kept its own copy of `LAYER_GAIN`.
 
-The current meter measures all 301 base effects within 3 LU of target. The automated test applies the same tolerance to every effect.
+The current meter measures all 314 base effects within 3 LU of target. The automated test applies the same tolerance to every effect.
 
 ## Playback and diagnostics
 

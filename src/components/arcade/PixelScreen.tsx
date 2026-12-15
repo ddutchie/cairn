@@ -199,7 +199,8 @@ export function PixelScreen({
         }
         playEvents(withStingers(music, sim.events, pausedRef.current), fx.acoustics ? reflection : undefined, id === "little-fire" ? fx.audioStyle : "original");
         if (sim.soundCues) {
-          for (const cue of sim.soundCues) playSound(cue.event, { gain: cue.gain, pan: cue.pan, muffle: cue.muffle });
+          const audioStyle = id === "little-fire" ? fx.audioStyle : "original";
+          for (const cue of sim.soundCues) playSound(cue.event, { gain: cue.gain, pan: cue.pan, muffle: cue.muffle, audioStyle });
           sim.soundCues.length = 0;
         }
       }

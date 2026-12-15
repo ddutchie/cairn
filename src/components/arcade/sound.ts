@@ -12,7 +12,7 @@ import { muffleCutoff, reflectedWeapon, remainingEchoDelay, SPACES, type Acousti
 import { arcadeFx, type AudioStyle } from "@cairn/shared/arcade/pixel/fx-settings";
 import { CueGate, LoudnessBudget, MAX_VOICES, reverbSend, voiceToSteal } from "@cairn/shared/arcade/pixel/mix";
 import { effectKey, effectTakes } from "@cairn/shared/arcade/little-fire/audio-style";
-import { cuePriority, pitchJitterFor, soundTakes, TAKES, type Tone } from "@cairn/shared/arcade/pixel/sound";
+import { cuePriority, pitchJitterFor, TAKES, type Tone } from "@cairn/shared/arcade/pixel/sound";
 import { MASTER_RENDER_GAIN } from "@cairn/shared/arcade/pixel/mastering";
 import { renderImpulse, renderPcm } from "@cairn/shared/arcade/pixel/synth";
 import { storage } from "@/lib/storage";
@@ -321,9 +321,10 @@ export function playSound(event: string, opts?: PlaySoundOpts): void {
   const echo = opts?.reflection;
   const dry = echo && reflectedWeapon(event);
   if (dry) {
-    const [tones] = soundTakes(dry);
+    const dryBank = effectKey(dry, opts?.audioStyle);
+    const [tones] = effectTakes(dryBank);
     stats.requested++;
-    start(g, bufferFor(g.ac, `${dry}#0`, tones), { event: dry, delay: echo.delayMs / 1000, rate, gain: gain * echo.gain, pan: echo.pan, priority: 0 });
+    start(g, bufferFor(g.ac, `${dryBank}#0`, tones), { event: dry, delay: echo.delayMs / 1000, rate, gain: gain * echo.gain, pan: echo.pan, priority: 0 });
   }
 }
 

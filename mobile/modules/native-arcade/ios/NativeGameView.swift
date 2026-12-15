@@ -915,7 +915,10 @@ final class NativeGameView: PlatformView {
     required init?(coder: NSCoder) { nil }
 
     // `live` is only read for the perf report, so a racy decrement here is harmless.
-    deinit { Self.live -= 1 }
+    deinit {
+        drawLink?.invalidate()
+        Self.live -= 1
+    }
 
     private func applyDisplayRate() {
         let rate = displayRate
