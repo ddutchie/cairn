@@ -1,13 +1,13 @@
 /**
- * Desktop attachment sync (images/PDFs embedded in notes).
+ * Desktop attachment sync (images/PDFs embedded in notes and task descriptions).
  *
  * Two channels, both driven from `syncDesktop` (desktop-sync.ts):
  *
- *   1. registerAttachments — scan notes for `![[name.png]]` / `asset://name.png`
+ *   1. registerAttachments — scan notes and tasks for `![[name.png]]` / `asset://name.png`
  *      embeds, hash the local file and insert an `attachments` manifest row. The
  *      row is a normal syncable table, so it rides the oplog to peers. The first
- *      scan walks every note (this IS the backfill for pre-existing images);
- *      later scans only look at notes edited since the previous scan.
+ *      scan walks all of them (this IS the backfill for pre-existing images);
+ *      later scans only look at those edited since the previous scan.
  *   2. publishBlobs / fetchBlobs — copy bytes between the workspace attachment
  *      folder and the sync store's `blobs-<workspaceId>/<sha256>.<ext>`. Content
  *      addressed + write-once, so no two devices ever write the same file with
@@ -36,7 +36,8 @@ import { findAttachmentFile, resolveAttachmentDir } from "../host-shared/attachm
 import type { SyncStore } from "../../shared/sync/store";
 import { getBlob, listBlobNames, putBlob } from "../../shared/sync/store-transport";
 
-const SCAN_KEY = "attachments_scan_at";
+// v2: scans also read task descriptions, so every workspace starts again with a full scan.
+const SCAN_KEY = "attachments_scan_at_v2";
 /** local path → "size:mtime:hash" of files already verified equal to their manifest row. */
 const verifiedLocal = new Map<string, string>();
 /** Cap blob copies per tick so a huge first sync can't monopolise the main loop. */
@@ -101,11 +102,13 @@ export async function registerAttachments(
   if (!workspaceId) return 0;
   const startedAt = new Date().toISOString();
   const since = getState(db, SCAN_KEY);
+  const bodies =
+    "(SELECT content, updated_at, deleted_at FROM notes UNION ALL SELECT description, updated_at, deleted_at FROM task_cards)";
   const likeEmbeds = "(content LIKE '%![[%' OR content LIKE '%asset://%')";
   const rows = (
     since
-      ? db.prepare(`SELECT content FROM notes WHERE deleted_at IS NULL AND ${likeEmbeds} AND updated_at >= ?`).all(since)
-      : db.prepare(`SELECT content FROM notes WHERE deleted_at IS NULL AND ${likeEmbeds}`).all()
+      ? db.prepare(`SELECT content FROM ${bodies} WHERE deleted_at IS NULL AND ${likeEmbeds} AND updated_at >= ?`).all(since)
+      : db.prepare(`SELECT content FROM ${bodies} WHERE deleted_at IS NULL AND ${likeEmbeds}`).all()
   ) as Array<{ content: string | null }>;
 
   const names = new Set<string>();
@@ -119,6 +122,7 @@ export async function registerAttachments(
   const revive = db.prepare("UPDATE attachments SET deleted_at = NULL, updated_at = ? WHERE id = ?");
 
   let registered = 0;
+  let unreadable = false;
   for (const name of names) {
     const file = findAttachmentFile(workspacePath, name);
     if (!file) continue; // not on this device (yet) — a peer's manifest row may supply it
@@ -137,10 +141,11 @@ export async function registerAttachments(
         registered++;
       }
     } catch {
-      /* unreadable right now — retried when the note is next edited / on next full scan */
+      // Unreadable right now: keep the scan marker where it is so the next tick looks at these notes and tasks again.
+      unreadable = true;
     }
   }
-  setState(db, SCAN_KEY, startedAt);
+  if (!unreadable) setState(db, SCAN_KEY, startedAt);
   return registered;
 }
 

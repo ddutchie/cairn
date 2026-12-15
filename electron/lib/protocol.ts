@@ -115,24 +115,35 @@ export function registerAssetProtocol(): void {
 }
 
 /**
- * Recursively search for a file by name within a directory.
+ * Search for a file by name within a directory (one walk).
  * Skips dot-prefixed directories and common non-content dirs.
+ *
+ * A URL host is lowercased, so `asset://Photo.png` arrives as `photo.png`. An
+ * exact-name match anywhere wins; only when there is none does the first
+ * case-insensitive match (remembered during the same walk) get served.
  */
-function findFileRecursive(dir: string, filename: string, depth = 0): string | null {
-  if (depth > 5) return null; // prevent deep recursion
-  try {
-    for (const entry of fs.readdirSync(dir)) {
-      if (entry.startsWith(".")) continue;
-      const fp = path.join(dir, entry);
-      const stat = fs.lstatSync(fp);
-      if (stat.isFile() && entry === filename) return fp;
-      if (stat.isDirectory() && entry !== "node_modules") {
-        const found = findFileRecursive(fp, filename, depth + 1);
-        if (found) return found;
+function findFileRecursive(dir: string, filename: string): string | null {
+  const lower = filename.toLowerCase();
+  let fallback: string | null = null;
+  const walk = (current: string, depth: number): string | null => {
+    if (depth > 5) return null; // prevent deep recursion
+    try {
+      for (const entry of fs.readdirSync(current)) {
+        if (entry.startsWith(".")) continue;
+        const fp = path.join(current, entry);
+        const stat = fs.lstatSync(fp);
+        if (stat.isFile()) {
+          if (entry === filename) return fp;
+          if (fallback === null && entry.toLowerCase() === lower) fallback = fp;
+        } else if (stat.isDirectory() && entry !== "node_modules") {
+          const found = walk(fp, depth + 1);
+          if (found) return found;
+        }
       }
-    }
-  } catch { /* unreadable dir */ }
-  return null;
+    } catch { /* unreadable dir */ }
+    return null;
+  };
+  return walk(dir, 0) ?? fallback;
 }
 
 export function setupProtocol(outDir: string): void {
