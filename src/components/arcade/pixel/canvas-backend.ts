@@ -408,6 +408,29 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     this.ctx.globalAlpha = 1;
   }
 
+  private static hudImages = new Map<string, HTMLImageElement | "loading" | "error">();
+
+  drawHudImage(name: string, dx: number, dy: number, dw: number, dh: number, alpha = 1): boolean {
+    if (dw <= 0 || dh <= 0 || typeof Image === "undefined") return false;
+    const cached = CanvasPixelSurface.hudImages.get(name);
+    if (cached === "loading" || cached === "error") return false;
+    if (cached) {
+      if (!cached.complete || cached.naturalWidth <= 0) return false;
+      this.ctx.globalAlpha = alpha;
+      this.ctx.drawImage(cached, dx, dy, dw, dh);
+      this.ctx.globalAlpha = 1;
+      return true;
+    }
+    const assets = (globalThis as { __arcadeHudAssets?: Record<string, string> }).__arcadeHudAssets;
+    const src = assets?.[name] ?? `./${name}.png`;
+    CanvasPixelSurface.hudImages.set(name, "loading");
+    const img = new Image();
+    img.onload = () => CanvasPixelSurface.hudImages.set(name, img);
+    img.onerror = () => CanvasPixelSurface.hudImages.set(name, "error");
+    img.src = src;
+    return false;
+  }
+
   private ensureGpu(w: number, h: number): PortRenderer | null {
     if (!this.gpu3DEnabled || this.glFailed) {
       if (!this.gpu3DEnabled) noteCpu("gpu3D disabled (?cpu=1)");

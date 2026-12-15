@@ -15,7 +15,7 @@ export { drawCharacterSheet } from "./sheet-panel";
 
 export type PanelsFrame = Pick<FrameCtx,
   | "H" | "W" | "band" | "bevelButton" | "bevelPanel" | "caveMapCache" | "circle" | "clip" | "fb" | "line" | "pill" | "px" | "rect" | "sim"
-  | "strokeRect" | "text" | "textC" | "tickerText">;
+  | "strokeRect" | "text" | "textC" | "tickerText" | "hudImage">;
 
 /** Compact bevelled readout chip shared by the Hero and Map panels. */
 export function drawStatChip(
@@ -120,10 +120,20 @@ export function drawTitle(f: PanelsFrame): void {
   const cx = frameRect.content.cx;
   const top = Math.max(frameRect.top.y + 10, 14);
 
-  f.band(top - 4, 42, 0.68);
-  f.textC("A LITTLE FIRE", cx, top + 2, "#ffb347", 2);
-  f.textC("CHOP BY DAY · DEFEND THE FLAME BY NIGHT", cx, top + 20, "#fff2a0");
-  f.textC("KEEP CAMP STACKS LIT · SEEK RIM EVENTS BY DAY", cx, top + 29, "#a8e05f");
+  const maxLogoW = Math.max(80, frameRect.content.rx - frameRect.content.lx - 24);
+  const logoH = Math.min(42, Math.round(maxLogoW / (1012 / 320)));
+  const logoW = Math.round(logoH * (1012 / 320));
+  const bandTop = top - 6;
+  const subY = top + logoH + 4;
+  f.band(bandTop, (subY + 18) - bandTop, 0.68);
+  if (!f.hudImage("steam-logo", Math.round(cx - logoW / 2), top - 2, logoW, logoH)) {
+    f.textC("A LITTLE FIRE", cx, top + 2, "#ffb347", 2);
+    f.textC("CHOP BY DAY · DEFEND THE FLAME BY NIGHT", cx, top + 20, "#fff2a0");
+    f.textC("KEEP CAMP STACKS LIT · SEEK RIM EVENTS BY DAY", cx, top + 29, "#a8e05f");
+  } else {
+    f.textC("CHOP BY DAY · DEFEND THE FLAME BY NIGHT", cx, subY, "#fff2a0");
+    f.textC("KEEP CAMP STACKS LIT · SEEK RIM EVENTS BY DAY", cx, subY + 9, "#a8e05f");
+  }
 
   const cards = s.classCardRects();
   const saved = s.savedRun;

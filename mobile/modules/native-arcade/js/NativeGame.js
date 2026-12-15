@@ -930,6 +930,11 @@ const surface = {
   drawImage(img, x, y, alpha = 1) {
     if (img) this.drawImageRect(img, 0, 0, img.w, img.h, x, y, img.w, img.h, alpha);
   },
+  drawHudImage(name, dx, dy, dw, dh, alpha = 1) {
+    if (name !== "steam-logo" || !globalThis.nativeHasHudSprite || dw <= 0 || dh <= 0) return false;
+    overlayQuad(dx, dy, dw, dh, 1, 1, 1, -4 - Math.max(0, Math.min(1, alpha)));
+    return true;
+  },
   drawTintedImage(img, x, y, c, alpha = 1) {
     if (mode2d) { const [r, g, b] = rgba255(c); surf2d.drawTintedImage(img, x, y, r, g, b, alpha); }
   },

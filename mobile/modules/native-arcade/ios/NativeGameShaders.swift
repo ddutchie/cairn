@@ -1447,6 +1447,7 @@ extension NativeGameView {
     //  (0, 1]     solid rectangle
     //  [-1, 0)    soft radial wisp (alpha fades from centre to rim)
     //  [-3, -2)   filled circle (-2 - a), 1 quad instead of scanline strips
+    //  [-5, -4]   textured sprite quad (-4 - a = alpha, texture slot 0)
     //  >= 2.0     packed 3x5 bitmap glyph: ((alphaByte << 15) | mask15), 1 quad per character
     struct HUDOut { float4 position [[position]]; float4 color; float2 uv; uint mode [[flat]]; uint glyphMask [[flat]]; };
     vertex HUDOut nativeHUDVertex(uint id [[vertex_id]], uint instance [[instance_id]],
@@ -1467,6 +1468,10 @@ extension NativeGameView {
             mask = packed & 0x7FFFu;
             mode = 3u;
             uv = corners[id];
+        } else if (a <= -4.0) {
+            a = -a - 4.0;
+            mode = 4u;
+            uv = corners[id];
         } else if (a <= -2.0) {
             a = -a - 2.0;
             mode = 2u;
@@ -1476,9 +1481,16 @@ extension NativeGameView {
         }
         return {float4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0), float4(nativeLinear(color.rgb), a), uv, mode, mask};
     }
-    fragment half4 nativeHUDFragment(HUDOut in [[stage_in]]) {
+    fragment half4 nativeHUDFragment(HUDOut in [[stage_in]],
+                                     texture2d<float> hudSprite [[texture(0)]]) {
         float a = in.color.a;
-        if (in.mode == 3u) {
+        if (in.mode == 4u) {
+            constexpr sampler s(filter::linear, mip_filter::linear, address::clamp_to_edge);
+            float4 tex = hudSprite.sample(s, in.uv);
+            float outA = tex.a * a;
+            if (outA <= 0.001) discard_fragment();
+            return half4(half3(tex.rgb * in.color.rgb), half(outA));
+        } else if (in.mode == 3u) {
             uint col = min(2u, uint(in.uv.x * 3.0));
             uint row = min(4u, uint(in.uv.y * 5.0));
             if (((in.glyphMask >> (row * 3u + col)) & 1u) == 0u) discard_fragment();

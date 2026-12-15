@@ -110,6 +110,7 @@ export interface FrameCtx {
   horizonWorld: Renderer["horizonWorld"];
   horizonPeaks: Renderer["horizonPeaks"];
   readonly textC: Painter["textC"];
+  readonly hudImage: Painter["hudImage"];
   readonly bevelPanel: Painter["bevelPanel"];
   readonly text: Painter["text"];
   readonly bevelButton: Painter["bevelButton"];

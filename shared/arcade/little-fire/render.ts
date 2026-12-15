@@ -1003,6 +1003,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       bannerBar: (...a) => r.bannerBar(...a),
       drawCompass: (...a) => r.drawCompass(...a),
       textC: (...a) => r.textC(...a),
+      hudImage: (...a) => r.hudImage(...a),
       bevelPanel: (...a) => r.bevelPanel(...a),
       text: (...a) => r.text(...a),
       bevelButton: (...a) => r.bevelButton(...a),
@@ -1324,9 +1325,16 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const prompt = this.host.controllerMode !== "none" ? "PRESS ANY BUTTON TO PLAY"
       : this.host.inputMode === "touch" ? "TAP TO PLAY" : "PRESS ANY KEY TO PLAY";
     const y = top.y + 6 * scale;
-    this.rect(top.cx - 52 * scale, y - 4 * scale, 104 * scale, 21 * scale, "#101424", 0.75);
-    this.textC("A LITTLE FIRE", top.cx, y, "#ffca76", scale);
-    this.textC(HERO_SPECS[guest.heroClass].name + " · DEMO", top.cx, y + 9 * scale, "#ede2cc", scale);
+    const logoH = 16 * scale;
+    const logoW = Math.round(logoH * (1012 / 320));
+    const boxW = Math.max(108 * scale, logoW + 14 * scale);
+    this.rect(top.cx - boxW / 2, y - 4 * scale, boxW, 27 * scale, "#101424", 0.75);
+    if (this.hudImage("steam-logo", Math.round(top.cx - logoW / 2), y - 2 * scale, logoW, logoH)) {
+      this.textC(HERO_SPECS[guest.heroClass].name + " · DEMO", top.cx, y + 15 * scale, "#ede2cc", scale);
+    } else {
+      this.textC("A LITTLE FIRE", top.cx, y, "#ffca76", scale);
+      this.textC(HERO_SPECS[guest.heroClass].name + " · DEMO", top.cx, y + 9 * scale, "#ede2cc", scale);
+    }
     const width = (prompt.length * 6 + 12) * scale;
     const base = bottom.y - 13 * scale;
     this.rect(bottom.cx - width / 2, base - 4 * scale, width, 13 * scale, "#101424", 0.82);
