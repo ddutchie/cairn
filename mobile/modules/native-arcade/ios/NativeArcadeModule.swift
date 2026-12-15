@@ -11,6 +11,10 @@ public final class NativeArcadeModule: Module {
         Name("NativeArcade")
 
         /// Whether this device can run the renderer (Metal, and hardware ray tracing for the higher tiers).
+        /// headTracking is the OS floor only: it needs compatible AirPods on top, which can
+        /// connect or disconnect at any time (capabilities() is read once per launch), so a
+        /// point-in-time route check here would go stale. The toggle stays available on
+        /// iOS 18+ and is a no-op without a tracking-capable route.
         Function("capabilities") { () -> [String: Bool] in
             let device = MTLCreateSystemDefaultDevice()
             let rt = (device?.supportsRaytracing ?? false) && (device?.supportsRaytracingFromRender ?? false)
