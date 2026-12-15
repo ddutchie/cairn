@@ -244,10 +244,21 @@ export class CaveMode {
   private foeFlowStamp = "";
 
   private foeFlowTick = -Infinity;
+  private foeFlowOriginX = 0;
+  private foeFlowOriginY = 0;
 
   private climbFlowStamp = "";
 
   private climbFlowTick = -Infinity;
+  private climbFlowOriginX = 0;
+  private climbFlowOriginY = 0;
+
+  /** Last tick on which any CaveFlow rebuilt, so hero/foe/climb floods don't stack on one frame. */
+  private lastFlowBuildTick = -Infinity;
+
+  /** Cached set of tile keys currently blocked by closed gates (invalidated when gate state changes). */
+  private closedGateTiles = new Set<number>();
+  private closedGateStamp = "";
 
   private lastGateSound = -1;
 
@@ -1272,13 +1283,27 @@ export class CaveMode {
     return true;
   }
 
-  isCaveGateBlockedKey(key: number): boolean {
+  private getClosedGateTiles(): Set<number> {
     const cave = this.cave;
-    if (!cave) return false;
-    for (const gate of cave.gates) {
-      if (gate.tiles.has(key) && !this.isCaveGateOpen(gate)) return true;
+    if (!cave) return this.closedGateTiles;
+    let unbarredMask = 0;
+    for (let i = 0; i < cave.gates.length; i++) if (cave.gates[i].unbarred) unbarredMask |= (1 << (i & 30));
+    const stamp = `${cave.index}|${this.cavePathOpen}|${this.collectedKeys.size}|${unbarredMask}|${cave.gates.length}`;
+    if (stamp !== this.closedGateStamp) {
+      this.closedGateStamp = stamp;
+      this.closedGateTiles.clear();
+      for (const gate of cave.gates) {
+        if (!this.isCaveGateOpen(gate)) {
+          for (const k of gate.tiles) this.closedGateTiles.add(k);
+        }
+      }
     }
-    return false;
+    return this.closedGateTiles;
+  }
+
+  isCaveGateBlockedKey(key: number): boolean {
+    if (!this.cave) return false;
+    return this.getClosedGateTiles().has(key);
   }
 
   caveLineIsClear(fromX: number, fromY: number, toX: number, toY: number): boolean {
@@ -1365,11 +1390,18 @@ export class CaveMode {
          Math.max(Math.abs(hero.x - this.heroFlowGoal.x), Math.abs(hero.y - this.heroFlowGoal.y)) < CAVE_TILE * 3)) {
       this.heroFlowStamp = stamp;
       this.heroFlowTick = this.ctx.t;
+      this.lastFlowBuildTick = this.ctx.t;
       this.heroFlowGoal = { x: tx, y: ty };
       // A tapped route steps round pressure plates and cracked flags; walking onto one is the player's own doing.
       const avoid = cave.trapAvoid;
+      const closedGates = this.getClosedGateTiles();
+      const blocked = cave.blocked, potTiles = cave.potTiles;
+      const crossing = cave.sluice.drained ? null : cave.sluice.crossingTiles;
       // Only as far as the hero plus some room: it keeps the field a quarter second and may drift back.
-      this.heroFlow.build(floor, tx, ty, 72, (c, r) => this.caveTileOpen(c, r) && !avoid.has(caveCellKey(c, r)), decks, hero.z,
+      this.heroFlow.build(floor, tx, ty, 72, (c, r) => {
+        const k = caveCellKey(c, r);
+        return !blocked.has(k) && potTiles.get(k)?.broken !== false && !closedGates.has(k) && !(crossing && crossing.has(k)) && !avoid.has(k);
+      }, decks, hero.z,
         { x: hero.x, y: hero.y, slack: 8 });
     }
     const next = this.heroFlow.next(floor, hero.x, hero.y, 2, decks, hero.z);
@@ -1426,29 +1458,71 @@ export class CaveMode {
 
   /** Forget every route field, so the next request builds a fresh one (a new cavern, an opened tile). */
   private resetRoutes(): void {
-    this.heroFlowStamp = this.foeFlowStamp = this.climbFlowStamp = "";
+    this.heroFlowStamp = this.foeFlowStamp = this.climbFlowStamp = this.closedGateStamp = "";
     this.foeFlowTick = this.climbFlowTick = this.heroFlowTick = -Infinity;
+  }
+
+  /** Radius needed to reach the farthest active foe in this movement class, plus room for a balcony stair detour. */
+  private foeFlowRadius(climber: boolean): number {
+    const hero = this.ctx.hero;
+    let maxDist = 0;
+    let diffLevel = false;
+    for (const e of this.ctx.enemies) {
+      if (e.hp <= 0 || e.nest || e.isBoss || Boolean(FOES[e.kind].climb) !== climber) continue;
+      if (Math.abs(e.z - hero.z) > CAVE_STEP) diffLevel = true;
+      const d = Math.abs(e.x - hero.x) + Math.abs(e.y - hero.y);
+      if (d > maxDist) maxDist = d;
+    }
+    if (diffLevel) return 64;
+    return Math.min(64, Math.max(32, Math.ceil(maxDist / CAVE_TILE) + 20));
   }
 
   /** Foes route toward the hero over treads; rebuilt as the hero changes tile. */
   caveFoeWaypoint(x: number, y: number, climber = false, z?: number): { x: number; y: number } | null {
-    const { floor, decks } = this.cave!.world;
+    const cave = this.cave!;
+    const { floor, decks } = cave.world;
     const hero = this.ctx.hero;
     const stamp = this.caveRouteStamp(hero.x, hero.y, hero.z);
     if (climber) {
-      if (stamp !== this.climbFlowStamp && (this.ctx.t - this.climbFlowTick >= 10 || !this.climbFlow.dist.size)) {
+      const empty = !this.climbFlow.dist.size;
+      const sameWorld = stamp.slice(stamp.indexOf("|")) === this.climbFlowStamp.slice(this.climbFlowStamp.indexOf("|"));
+      const drift = Math.max(Math.abs(hero.x - this.climbFlowOriginX), Math.abs(hero.y - this.climbFlowOriginY));
+      const due = !sameWorld || this.ctx.t - this.climbFlowTick >= (drift >= CAVE_TILE * 2 ? 16 : 24);
+      if (stamp !== this.climbFlowStamp && (empty || (due && this.lastFlowBuildTick !== this.ctx.t))) {
         this.climbFlowStamp = stamp;
         this.climbFlowTick = this.ctx.t;
-        this.climbFlow.build(floor, hero.x, hero.y, 64, (c, r) => this.caveTileOpen(c, r), decks, hero.z);
+        this.climbFlowOriginX = hero.x;
+        this.climbFlowOriginY = hero.y;
+        this.lastFlowBuildTick = this.ctx.t;
+        const closedGates = this.getClosedGateTiles();
+        const blocked = cave.blocked, potTiles = cave.potTiles;
+        const crossing = cave.sluice.drained ? null : cave.sluice.crossingTiles;
+        this.climbFlow.build(floor, hero.x, hero.y, this.foeFlowRadius(true), (c, r) => {
+          const k = caveCellKey(c, r);
+          return !blocked.has(k) && potTiles.get(k)?.broken !== false && !closedGates.has(k) && !(crossing && crossing.has(k));
+        }, decks, hero.z);
       }
       return this.climbFlow.next(floor, x, y, 2, decks, z);
     }
     // Long enough to walk a balcony's length to its stair and back; rebuilt at
-    // most every 10 ticks while the hero moves.
-    if (stamp !== this.foeFlowStamp && (this.ctx.t - this.foeFlowTick >= 10 || !this.foeFlow.dist.size)) {
+    // most every 16 ticks (24 ticks for small 1-tile shifts), staggered across ticks.
+    const empty = !this.foeFlow.dist.size;
+    const sameWorld = stamp.slice(stamp.indexOf("|")) === this.foeFlowStamp.slice(this.foeFlowStamp.indexOf("|"));
+    const drift = Math.max(Math.abs(hero.x - this.foeFlowOriginX), Math.abs(hero.y - this.foeFlowOriginY));
+    const due = !sameWorld || this.ctx.t - this.foeFlowTick >= (drift >= CAVE_TILE * 2 ? 16 : 24);
+    if (stamp !== this.foeFlowStamp && (empty || (due && this.lastFlowBuildTick !== this.ctx.t))) {
       this.foeFlowStamp = stamp;
       this.foeFlowTick = this.ctx.t;
-      this.foeFlow.build(floor, hero.x, hero.y, 64, (c, r) => this.caveTileOpen(c, r), decks, hero.z);
+      this.foeFlowOriginX = hero.x;
+      this.foeFlowOriginY = hero.y;
+      this.lastFlowBuildTick = this.ctx.t;
+      const closedGates = this.getClosedGateTiles();
+      const blocked = cave.blocked, potTiles = cave.potTiles;
+      const crossing = cave.sluice.drained ? null : cave.sluice.crossingTiles;
+      this.foeFlow.build(floor, hero.x, hero.y, this.foeFlowRadius(false), (c, r) => {
+        const k = caveCellKey(c, r);
+        return !blocked.has(k) && potTiles.get(k)?.broken !== false && !closedGates.has(k) && !(crossing && crossing.has(k));
+      }, decks, hero.z);
     }
     return this.foeFlow.next(floor, x, y, 2, decks, z);
   }

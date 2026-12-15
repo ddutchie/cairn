@@ -98,17 +98,20 @@ const world = new Stream(), overlay = new Stream();
 // around a mover's draw: the same source WebGL's aVel uses), packed into one float
 // that is an exact integer: 1 + three 8-bit axes over ±8 world units, 0 = none.
 // At 120 Hz a mover covers far less than 8 units per frame; larger jumps get none.
+let currentFB = null;
 function activeFB() {
   return renderer?.fb ?? renderer?.stage?.fb ?? null;
 }
+function quantizeMotion(v) {
+  return Math.round((v + 8) * 254 / 16);
+}
 function motionCode() {
-  const fb = activeFB();
+  const fb = currentFB ?? activeFB();
   if (!fb) return 0;
   const x = fb.motionX, y = fb.motionY, z = fb.motionZ;
   if (x === 0 && y === 0 && z === 0) return 0;
-  if (Math.abs(x) > 8 || Math.abs(y) > 8 || Math.abs(z) > 8) return 0;
-  const q = (v) => Math.round((v + 8) * 254 / 16);
-  return 1 + q(x) + q(y) * 256 + q(z) * 65536;
+  if (x > 8 || x < -8 || y > 8 || y < -8 || z > 8 || z < -8) return 0;
+  return 1 + quantizeMotion(x) + quantizeMotion(y) * 256 + quantizeMotion(z) * 65536;
 }
 // The grade table only when it changed (WebGL's setGrade uses the same signature).
 let lastGrade = null, lastGradeSig = -1;
@@ -132,7 +135,7 @@ function captureWorldTriangle(ax, ay, az, bx, by, bz, cx, cy, cz, r, g, b, emit,
   data[i + 9] = r; data[i + 10] = g; data[i + 11] = b;
   data[i + 12] = emit; data[i + 13] = sunMul;
   // Negative lighting flag marks emissive flame voxels. Smoke and spell paint stay unlit.
-  data[i + 14] = lit ? 1 : emit > 0 && activeFB()?.flamePaint ? -1 : 0;
+  data[i + 14] = lit ? 1 : emit > 0 && currentFB?.flamePaint ? -1 : 0;
   data[i + 15] = motionCode();
   world.size = end;
 }
@@ -339,6 +342,20 @@ function rect(x, y, w, h, color, a = 1) {
 }
 
 const glyphRuns = [];
+const glyphMasks = [];
+function getGlyphMask(font, index) {
+  let mask = glyphMasks[index];
+  if (mask !== undefined) return mask;
+  mask = 0;
+  for (let row = 0; row < GLYPH_H; row++) {
+    const offset = (row * font.w + index * ADVANCE) * 4;
+    for (let col = 0; col < GLYPH_W; col++) {
+      if (font.pixels[offset + col * 4 + 3]) mask |= 1 << (row * 3 + col);
+    }
+  }
+  glyphMasks[index] = mask;
+  return mask;
+}
 function getGlyphRuns(font, index) {
   let runs = glyphRuns[index];
   if (runs) return runs;
@@ -619,20 +636,18 @@ function captureWorld(fb) {
   }
   const c = camera, rig = fb.lights;
   const sky = fb.recordSky;
-  uniforms.set([
-    c.ex, c.ey, c.ez, c.focal / c.hw,
-    c.rx, c.ry, c.rz, c.focal / c.hh,
-    c.ux, c.uy, c.uz, c.near,
-    c.fx, c.fy, c.fz, c.far,
-    (sky?.horR ?? 20) / 255, (sky?.horG ?? 24) / 255, (sky?.horB ?? 35) / 255, sim.calm ? 0 : sim.t * 0.08,
-    rig?.ambientR ?? 0.25, rig?.ambientG ?? 0.25, rig?.ambientB ?? 0.25, sim.t / 60,
-    rig?.groundR ?? 0.15, rig?.groundG ?? 0.15, rig?.groundB ?? 0.15, 0,
-    // u[7].w opts Little Fire into its authored fog, contacts and fine grain.
-    rig?.sunDirX ?? 0, rig?.sunDirY ?? 0, rig?.sunDirZ ?? 1, sim instanceof LittleFireSim ? 1 : 0,
-    rig?.sunR ?? 0, rig?.sunG ?? 0, rig?.sunB ?? 0, 0,
-    fb.fogStart, fb.fogEnd, renderer.W, renderer.H,
-    fb.fogR / 255, fb.fogG / 255, fb.fogB / 255, Math.min(rig?.points.length ?? 0, 16)
-  ]);
+  uniforms[0] = c.ex; uniforms[1] = c.ey; uniforms[2] = c.ez; uniforms[3] = c.focal / c.hw;
+  uniforms[4] = c.rx; uniforms[5] = c.ry; uniforms[6] = c.rz; uniforms[7] = c.focal / c.hh;
+  uniforms[8] = c.ux; uniforms[9] = c.uy; uniforms[10] = c.uz; uniforms[11] = c.near;
+  uniforms[12] = c.fx; uniforms[13] = c.fy; uniforms[14] = c.fz; uniforms[15] = c.far;
+  uniforms[16] = (sky?.horR ?? 20) / 255; uniforms[17] = (sky?.horG ?? 24) / 255; uniforms[18] = (sky?.horB ?? 35) / 255; uniforms[19] = sim.calm ? 0 : sim.t * 0.08;
+  uniforms[20] = rig?.ambientR ?? 0.25; uniforms[21] = rig?.ambientG ?? 0.25; uniforms[22] = rig?.ambientB ?? 0.25; uniforms[23] = sim.t / 60;
+  uniforms[24] = rig?.groundR ?? 0.15; uniforms[25] = rig?.groundG ?? 0.15; uniforms[26] = rig?.groundB ?? 0.15; uniforms[27] = 0;
+  // u[7].w opts Little Fire into its authored fog, contacts and fine grain.
+  uniforms[28] = rig?.sunDirX ?? 0; uniforms[29] = rig?.sunDirY ?? 0; uniforms[30] = rig?.sunDirZ ?? 1; uniforms[31] = sim instanceof LittleFireSim ? 1 : 0;
+  uniforms[32] = rig?.sunR ?? 0; uniforms[33] = rig?.sunG ?? 0; uniforms[34] = rig?.sunB ?? 0; uniforms[35] = 0;
+  uniforms[36] = fb.fogStart; uniforms[37] = fb.fogEnd; uniforms[38] = renderer.W; uniforms[39] = renderer.H;
+  uniforms[40] = fb.fogR / 255; uniforms[41] = fb.fogG / 255; uniforms[42] = fb.fogB / 255; uniforms[43] = Math.min(rig?.points.length ?? 0, 16);
   // Underground the "sun" is a dim fill with nothing above to cast from: its shadow ray per pixel
   // only found cave walls, about a third of the cave's traced-shadow time.
   const hasSun = directionalShadows && rig && !sim?.cave && rig.sunDirZ > 0.08 &&
@@ -668,11 +683,13 @@ function captureWorld(fb) {
   uniforms[111] = pointDebug ? 1 : 0;
   if (hasSun || pointIndex >= 0) shadowCasters = fb.casterPos.subarray(0, fb.casterCount * 9);
   extraLights.fill(0);
-  for (let i = 0; i < uniforms[43]; i++) {
+  const lightCount = uniforms[43];
+  for (let i = 0; i < lightCount; i++) {
     const p = rig.points[i];
-    const vals = [p.x, p.y, p.z, p.range, p.r, p.g, p.b, p.intensity];
-    if (i < 8) uniforms.set(vals, 44 + i * 8);
-    else extraLights.set(vals, (i - 8) * 8);
+    const dst = i < 8 ? uniforms : extraLights;
+    const o = i < 8 ? 44 + i * 8 : (i - 8) * 8;
+    dst[o] = p.x; dst[o + 1] = p.y; dst[o + 2] = p.z; dst[o + 3] = p.range;
+    dst[o + 4] = p.r; dst[o + 5] = p.g; dst[o + 6] = p.b; dst[o + 7] = p.intensity;
   }
   return true;
 }
@@ -713,28 +730,75 @@ const surface = {
     if (mode2d) { const [cr, cg, cb] = rgba255(c); surf2d.drawCircle(cx, cy, r, cr, cg, cb, a, stroke); return; }
     if (!capturing || r <= 0 || a <= 0) return;
     const [cr, cg, cb] = rgba(c);
-    const quad = (x, y, w, h) => overlayQuad(x, y, w, h, cr, cg, cb, a);
-    const step = 0.5;
-    const rows = Math.ceil(r / step);
+    // Unclipped filled circle: 1 GPU quad using nativeHUDFragment's radial disc test (-2 - a).
+    if (!stroke && !hudClip) {
+      const o = overlay.size;
+      overlay.reserve(o + 8);
+      const data = overlay.data;
+      data[o] = cx - r; data[o + 1] = cy - r; data[o + 2] = r * 2; data[o + 3] = r * 2;
+      data[o + 4] = cr; data[o + 5] = cg; data[o + 6] = cb; data[o + 7] = -2 - Math.min(1, a);
+      overlay.size = o + 8;
+      return;
+    }
+    if (r <= 1.25 && !stroke) {
+      overlayQuad(cx - r, cy - r, r * 2, r * 2, cr, cg, cb, a);
+      return;
+    }
+    const step = 1;
+    const rows = Math.ceil(r);
     const innerR = Math.max(0, r - 1);
     const innerR2 = innerR * innerR;
+    const r2 = r * r;
+    if (!hudClip) {
+      overlay.reserve(overlay.size + (rows * 2 + 1) * (stroke ? 16 : 8));
+      const data = overlay.data;
+      let o = overlay.size;
+      for (let i = -rows; i <= rows; i++) {
+        const d2 = r2 - i * i;
+        if (d2 <= 0) continue;
+        const outer = Math.sqrt(d2);
+        const y0 = cy + i - 0.5;
+        if (stroke) {
+          const i2 = innerR2 - i * i;
+          if (i2 <= 0) {
+            data[o] = cx - outer; data[o + 1] = y0; data[o + 2] = outer * 2; data[o + 3] = step;
+            data[o + 4] = cr; data[o + 5] = cg; data[o + 6] = cb; data[o + 7] = a;
+            o += 8;
+          } else {
+            const inner = Math.sqrt(i2);
+            const w = Math.max(0.75, outer - inner);
+            data[o] = cx - outer; data[o + 1] = y0; data[o + 2] = w; data[o + 3] = step;
+            data[o + 4] = cr; data[o + 5] = cg; data[o + 6] = cb; data[o + 7] = a;
+            data[o + 8] = cx + inner; data[o + 9] = y0; data[o + 10] = w; data[o + 11] = step;
+            data[o + 12] = cr; data[o + 13] = cg; data[o + 14] = cb; data[o + 15] = a;
+            o += 16;
+          }
+        } else {
+          data[o] = cx - outer; data[o + 1] = y0; data[o + 2] = outer * 2; data[o + 3] = step;
+          data[o + 4] = cr; data[o + 5] = cg; data[o + 6] = cb; data[o + 7] = a;
+          o += 8;
+        }
+      }
+      overlay.size = o;
+      return;
+    }
     for (let i = -rows; i <= rows; i++) {
-      const y = i * step;
-      const d2 = r * r - y * y;
+      const d2 = r2 - i * i;
       if (d2 <= 0) continue;
       const outer = Math.sqrt(d2);
+      const y0 = cy + i - 0.5;
       if (stroke) {
-        const i2 = innerR2 - y * y;
+        const i2 = innerR2 - i * i;
         if (i2 <= 0) {
-          quad(cx - outer, cy + y - step * 0.5, outer * 2, step);
+          overlayQuad(cx - outer, y0, outer * 2, step, cr, cg, cb, a);
         } else {
           const inner = Math.sqrt(i2);
           const w = Math.max(0.75, outer - inner);
-          quad(cx - outer, cy + y - step * 0.5, w, step);
-          quad(cx + inner, cy + y - step * 0.5, w, step);
+          overlayQuad(cx - outer, y0, w, step, cr, cg, cb, a);
+          overlayQuad(cx + inner, y0, w, step, cr, cg, cb, a);
         }
       } else {
-        quad(cx - outer, cy + y - step * 0.5, outer * 2, step);
+        overlayQuad(cx - outer, y0, outer * 2, step, cr, cg, cb, a);
       }
     }
   },
@@ -753,12 +817,38 @@ const surface = {
     if (!capturing || a <= 0 || k <= 0) return;
     // The colour once per string, not per pixel run.
     const [r, g, b] = rgba(c);
-    for (const index of indices) {
-      const runs = getGlyphRuns(font, index);
+    const adv = ADVANCE * k;
+    // Unclipped text: 1 GPU quad per non-empty 3x5 glyph (packed 15-bit mask + 8-bit alpha in color.a).
+    if (!hudClip) {
+      const alphaBits = Math.max(1, Math.min(255, Math.round(a * 255))) << 15;
+      const gw = GLYPH_W * k, gh = GLYPH_H * k;
+      overlay.reserve(overlay.size + indices.length * 8);
+      const data = overlay.data;
+      let o = overlay.size;
+      for (let j = 0; j < indices.length; j++) {
+        const mask = getGlyphMask(font, indices[j]);
+        if (mask) {
+          data[o] = x;
+          data[o + 1] = y;
+          data[o + 2] = gw;
+          data[o + 3] = gh;
+          data[o + 4] = r;
+          data[o + 5] = g;
+          data[o + 6] = b;
+          data[o + 7] = alphaBits | mask;
+          o += 8;
+        }
+        x += adv;
+      }
+      overlay.size = o;
+      return;
+    }
+    for (let j = 0; j < indices.length; j++) {
+      const runs = getGlyphRuns(font, indices[j]);
       for (let i = 0; i < runs.length; i += 3) {
         overlayQuad(x + runs[i] * k, y + runs[i + 1] * k, runs[i + 2] * k, k, r, g, b, a);
       }
-      x += ADVANCE * k;
+      x += adv;
     }
   },
   drawImageRect(img, sx, sy, sw, sh, dx, dy, dw, dh, alpha = 1) {
@@ -766,6 +856,55 @@ const surface = {
     if (!capturing || !img?.pixels || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 || alpha <= 0) return;
     const pixels = img.pixels, iw = img.w;
     const scaleX = dw / sw, scaleY = dh / sh;
+    // Cache RLE runs for full-image draws (HUD icons, portraits, badges) so we don't rescan pixels every frame.
+    if (sx === 0 && sy === 0 && sw === iw && sh === img.h) {
+      let cached = img._nativeRuns;
+      if (!cached) {
+        const tmp = [];
+        for (let row = 0; row < sh; row++) {
+          let col = 0;
+          while (col < sw) {
+            const off = (row * iw + col) * 4;
+            const pa = pixels[off + 3];
+            if (pa === 0) { col++; continue; }
+            const r = pixels[off], g = pixels[off + 1], b = pixels[off + 2];
+            let run = 1;
+            while (col + run < sw) {
+              const n = (row * iw + col + run) * 4;
+              if (pixels[n] !== r || pixels[n + 1] !== g || pixels[n + 2] !== b || pixels[n + 3] !== pa) break;
+              run++;
+            }
+            tmp.push(col, row, run, r / 255, g / 255, b / 255, pa / 255);
+            col += run;
+          }
+        }
+        cached = new Float32Array(tmp);
+        img._nativeRuns = cached;
+      }
+      if (!hudClip) {
+        overlay.reserve(overlay.size + (cached.length / 7) * 8);
+        const data = overlay.data;
+        let o = overlay.size;
+        for (let i = 0; i < cached.length; i += 7) {
+          data[o] = dx + cached[i] * scaleX;
+          data[o + 1] = dy + cached[i + 1] * scaleY;
+          data[o + 2] = cached[i + 2] * scaleX;
+          data[o + 3] = scaleY;
+          data[o + 4] = cached[i + 3];
+          data[o + 5] = cached[i + 4];
+          data[o + 6] = cached[i + 5];
+          data[o + 7] = cached[i + 6] * alpha;
+          o += 8;
+        }
+        overlay.size = o;
+      } else {
+        for (let i = 0; i < cached.length; i += 7) {
+          overlayQuad(dx + cached[i] * scaleX, dy + cached[i + 1] * scaleY, cached[i + 2] * scaleX, scaleY,
+            cached[i + 3], cached[i + 4], cached[i + 5], cached[i + 6] * alpha);
+        }
+      }
+      return;
+    }
     for (let row = 0; row < sh; row++) {
       const py = sy + row;
       if (py < 0 || py >= img.h) continue;
@@ -1205,6 +1344,7 @@ globalThis.nativeGame = {
     world.size = 0;
     newMeshes.length = 0;
     const fb = activeFB();
+    currentFB = fb;
     if (fb) {
       // The test harness attaches a span-only recorder to the game's existing profiler hook.
       // Only while the perf overlay shows or a bench runs: otherwise nobody reads the spans.

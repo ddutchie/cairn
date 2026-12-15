@@ -2,7 +2,7 @@ import { useState, useSyncExternalStore } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { arcadeFx, subscribeArcadeFx, type Debug3dView } from "@cairn/shared/arcade/pixel/fx-settings";
-import { saveArcadeFx } from "@/games/pixel/arcade-fx";
+import { arcadeCap60, saveArcadeFx, subscribeArcadeCap60 } from "@/games/pixel/arcade-fx";
 import type { NativeArcadePerfStats } from "@modules/native-arcade";
 
 const METAL_PASSES: readonly [Debug3dView, string][] = [
@@ -48,6 +48,7 @@ export function NativePerfOverlay({
   history: readonly number[];
 }) {
   const fx = useSyncExternalStore(subscribeArcadeFx, arcadeFx, arcadeFx);
+  const cap60 = useSyncExternalStore(subscribeArcadeCap60, arcadeCap60, arcadeCap60);
   const [copied, setCopied] = useState(false);
 
   if (!fx.perfOverlay) return null;
@@ -107,7 +108,9 @@ export function NativePerfOverlay({
             <View style={styles.sparkline}>
               {history.map((ms, i) => {
                 const h = Math.max(2, Math.round((ms / maxGpu) * 20));
-                const bg = ms <= 8.3 ? "#7ef29a" : ms <= 14 ? "#ffd866" : "#ff6b6b";
+                const greenMax = cap60 ? 12.5 : 8.3;
+                const yellowMax = cap60 ? 16.0 : 14.0;
+                const bg = ms <= greenMax ? "#7ef29a" : ms <= yellowMax ? "#ffd866" : "#ff6b6b";
                 return <View key={i} style={[styles.bar, { height: h, backgroundColor: bg }]} />;
               })}
             </View>

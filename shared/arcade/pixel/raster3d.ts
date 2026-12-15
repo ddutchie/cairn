@@ -1304,7 +1304,28 @@ export class Framebuffer3D {
     sunMul = 1,
   ): void {
     if (this.prof) this.prof.add("tri");
-    if (this.gpuOnly) this.recordCam = cam;
+    if (this.gpuOnly) {
+      this.recordCam = cam;
+      // Direct Metal fast path: Metal performs hardware vertex transform, clipping, and shading.
+      // Only a 3D backface check is needed here to avoid streaming back-facing dynamic tris.
+      const cap = this.captureGpuTriangle;
+      if (cap && this.record === this.gpuRecordArr) {
+        if (!doubleSided) {
+          const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
+          const e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
+          const nx = e1y * e2z - e1z * e2y;
+          const ny = e1z * e2x - e1x * e2z;
+          const nz = e1x * e2y - e1y * e2x;
+          if (nx * (ax - cam.ex) + ny * (ay - cam.ey) + nz * (az - cam.ez) >= 0) {
+            if (this.casting) this.cast(ax, ay, az, bx, by, bz, cx, cy, cz);
+            return;
+          }
+        }
+        const effEmit = emit === 0 && this.glowPaint > 0 ? this.glowPaint / 255 : emit;
+        cap(ax, ay, az, bx, by, bz, cx, cy, cz, r, g, b, effEmit, sunMul, this.lights !== null);
+        return;
+      }
+    }
     // Base color for the record log (lighting below overwrites r/g/b).
     const br = r, bgr = g, bbr = b;
     // World to camera space, inline (no per-vertex objects on the hot path).
@@ -2056,6 +2077,13 @@ export class Framebuffer3D {
     const m10 = sy * cr + cy * sp * sr, m11 = cy * cp, m12 = sy * sr - cy * sp * cr;
     const m20 = -cp * sr, m21 = sp, m22 = cp * cr;
     const k = scale;
+    if (this.gpuOnly && this.drawResidentMesh && !this.stipple) {
+      const m = RESIDENT_TRANSFORM;
+      m[0] = m00 * k; m[1] = m01 * k; m[2] = m02 * k; m[3] = tx - m02 * pz * k;
+      m[4] = m10 * k; m[5] = m11 * k; m[6] = m12 * k; m[7] = ty - m12 * pz * k;
+      m[8] = m20 * k; m[9] = m21 * k; m[10] = m22 * k; m[11] = wz - m22 * pz * k;
+      if (this.drawResidentMesh(mesh, m, 1, 0, 1, this.lights !== null, 0, 0, 0, 0, 0, 0)) return;
+    }
     const tris = mesh.tris;
     for (let i = 0; i < tris.length; i++) {
       const t = tris[i];
@@ -2113,6 +2141,48 @@ export class Framebuffer3D {
       ((cam.fy > 0 ? y0 : y1) - cam.ey) * cam.fy +
       ((cam.fz > 0 ? z0 : z1) - cam.ez) * cam.fz > cam.near;
     const cast = reject && this.casting;
+    const cap = reject && this.record === this.gpuRecordArr ? this.captureGpuTriangle : null;
+    if (cap) {
+      this.recordCam = cam;
+      const effEmit = emit === 0 && this.glowPaint > 0 ? this.glowPaint / 255 : emit;
+      const lit = this.lights !== null;
+      // top (+Z)
+      if (cam.ez < z1) {
+        if (cast) { this.cast(x0, y0, z1, x1, y0, z1, x1, y1, z1); this.cast(x0, y0, z1, x1, y1, z1, x0, y1, z1); }
+      } else {
+        cap(x0, y0, z1, x1, y0, z1, x1, y1, z1, r, g, b, effEmit, 1, lit);
+        cap(x0, y0, z1, x1, y1, z1, x0, y1, z1, r, g, b, effEmit, 1, lit);
+      }
+      // front/back (+-y)
+      const fr = flat ? r : Math.round(r * 0.84), fg = flat ? g : Math.round(g * 0.84), fb = flat ? b : Math.round(b * 0.84);
+      if (cam.ey > y0) {
+        if (cast) { this.cast(x0, y0, z0, x1, y0, z0, x1, y0, z1); this.cast(x0, y0, z0, x1, y0, z1, x0, y0, z1); }
+      } else {
+        cap(x0, y0, z0, x1, y0, z0, x1, y0, z1, fr, fg, fb, effEmit, 1, lit);
+        cap(x0, y0, z0, x1, y0, z1, x0, y0, z1, fr, fg, fb, effEmit, 1, lit);
+      }
+      if (cam.ey < y1) {
+        if (cast) { this.cast(x1, y1, z0, x0, y1, z0, x0, y1, z1); this.cast(x1, y1, z0, x0, y1, z1, x1, y1, z1); }
+      } else {
+        cap(x1, y1, z0, x0, y1, z0, x0, y1, z1, fr, fg, fb, effEmit, 1, lit);
+        cap(x1, y1, z0, x0, y1, z1, x1, y1, z1, fr, fg, fb, effEmit, 1, lit);
+      }
+      // sides (+-x)
+      const sr = flat ? r : Math.round(r * 0.72), sg = flat ? g : Math.round(g * 0.72), sb = flat ? b : Math.round(b * 0.72);
+      if (cam.ex > x0) {
+        if (cast) { this.cast(x0, y1, z0, x0, y0, z0, x0, y0, z1); this.cast(x0, y1, z0, x0, y0, z1, x0, y1, z1); }
+      } else {
+        cap(x0, y1, z0, x0, y0, z0, x0, y0, z1, sr, sg, sb, effEmit, 1, lit);
+        cap(x0, y1, z0, x0, y0, z1, x0, y1, z1, sr, sg, sb, effEmit, 1, lit);
+      }
+      if (cam.ex < x1) {
+        if (cast) { this.cast(x1, y0, z0, x1, y1, z0, x1, y1, z1); this.cast(x1, y0, z0, x1, y1, z1, x1, y0, z1); }
+      } else {
+        cap(x1, y0, z0, x1, y1, z0, x1, y1, z1, sr, sg, sb, effEmit, 1, lit);
+        cap(x1, y0, z0, x1, y1, z1, x1, y0, z1, sr, sg, sb, effEmit, 1, lit);
+      }
+      return;
+    }
     const sh = (v: number, k: number) => Math.round(v * k);
     // top (+Z)
     if (reject && cam.ez < z1) {

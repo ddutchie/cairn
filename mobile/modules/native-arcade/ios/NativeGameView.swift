@@ -3,6 +3,7 @@ import JavaScriptCore
 #if canImport(MetalFX)
 import MetalFX
 #endif
+import os
 import QuartzCore
 #if os(iOS) || os(tvOS)
 import UIKit
@@ -44,6 +45,7 @@ private let kProfileSpans = 32
 
 @MainActor
 final class NativeGameView: PlatformView {
+    private nonisolated static let signposter = OSSignposter(subsystem: "dev.cairn.arcade", category: .pointsOfInterest)
     #if os(iOS) || os(tvOS)
     override class var layerClass: AnyClass { CAMetalLayer.self }
     private var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
@@ -472,6 +474,8 @@ final class NativeGameView: PlatformView {
     private var reportStart: CFTimeInterval = 0
     private var buildTimes: [Double] = []
     private var recordTimes: [Double] = []
+    private var invokeTimes: [Double] = []
+    private var convertTimes: [Double] = []
     /// JS profile spans per frame (NativeGame.js `spanIndex` writes these; both sides grow together).
     /// A file-scope constant because a static `let` is main-actor isolated and
     /// unusable in the `BenchPhase` struct's nonisolated defaults.
@@ -535,8 +539,9 @@ final class NativeGameView: PlatformView {
     private var refresh: Double = 1.0 / 60
     private var pace = Pace()
     private struct Pace {
-        var ticks = 0, missedTicks = 0, busySkips = 0, aheadSkips = 0, overBudget = 0, missedPresents = 0
-        var cpuTimes: [Double] = [], drawableWaits: [Double] = [], presentGaps: [Double] = []
+        var ticks = 0, missedTicks = 0, busySkips = 0, aheadSkips = 0, overBudget = 0, missedPresents = 0, scriptNotReady = 0
+        var maxTickGapMS = 0.0
+        var cpuTimes: [Double] = [], drawableWaits: [Double] = [], presentGaps: [Double] = [], mainWaits: [Double] = []
     }
 
     /// The game script: in the app bundle (the prototype) or the pod's NativeArcade resource bundle.
@@ -1318,17 +1323,33 @@ final class NativeGameView: PlatformView {
                 setRunning(false)
                 return
             }
+            if let frame, frame.mainQueuedAt > 0 {
+                let mainWait = (CACurrentMediaTime() - frame.mainQueuedAt) * 1000
+                pace.mainWaits.append(mainWait)
+                if mainWait > 4 {
+                    Self.signposter.emitEvent("mainDeliverLate", "\(String(format: "%.1f ms", mainWait), privacy: .public)")
+                }
+            }
             readyFrame = frame
         }
     }
 
     @objc private func tick(_ link: CADisplayLink) {
+        let tickState = Self.signposter.beginInterval("tick")
+        defer { Self.signposter.endInterval("tick", tickState) }
         // Refreshes the main thread never saw: the previous tick ran past them.
         let interval = link.targetTimestamp - link.timestamp
         if interval > 0.002 { refresh = interval }
         if lastTick > 0 {
             pace.ticks += 1
-            pace.missedTicks += max(0, Int(((link.timestamp - lastTick) / refresh).rounded()) - 1)
+            let gap = link.timestamp - lastTick
+            let gapMS = gap * 1000
+            if gapMS > pace.maxTickGapMS { pace.maxTickGapMS = gapMS }
+            let missed = max(0, Int((gap / refresh).rounded()) - 1)
+            if missed > 0 {
+                pace.missedTicks += missed
+                Self.signposter.emitEvent("lateTick", "\(String(format: "%d ticks (%.1f ms)", missed, gapMS), privacy: .public)")
+            }
         }
         lastTick = link.timestamp
         if inFlight >= maxInFlight { pace.busySkips += 1; return }
@@ -1348,7 +1369,11 @@ final class NativeGameView: PlatformView {
         let ready = readyFrame
         readyFrame = nil
         if !scriptBusy { runScriptFrame(link) }
-        guard let frame = ready else { return }
+        guard let frame = ready else {
+            pace.scriptNotReady += 1
+            Self.signposter.emitEvent("scriptNotReady")
+            return
+        }
         frameSlot = (frameSlot + 1) % frameBuffers.count
         let slot = frameBuffers[frameSlot]
         uniforms = slot.uniforms; world = slot.world; overlay = slot.overlay
@@ -1525,6 +1550,8 @@ final class NativeGameView: PlatformView {
         }
         if profiling {
             recordTimes.append(recordMS)
+            invokeTimes.append(frame.invokeMS)
+            convertTimes.append(frame.convertMS)
             buildTimes.append((CACurrentMediaTime() - recorded) * 1000)
         }
         if let name = frame.str("bench") {
@@ -1847,9 +1874,14 @@ final class NativeGameView: PlatformView {
             }
         }
 
+        let drawableState = Self.signposter.beginInterval("drawableWait")
         let drawableStart = CACurrentMediaTime()
-        guard let drawable = metalLayer.nextDrawable() else { return }
+        guard let drawable = metalLayer.nextDrawable() else {
+            Self.signposter.endInterval("drawableWait", drawableState)
+            return
+        }
         let drawableWait = (CACurrentMediaTime() - drawableStart) * 1000
+        Self.signposter.endInterval("drawableWait", drawableState)
         pace.drawableWaits.append(drawableWait)
         // Waiting on a drawable at 120 Hz means the GPU queue is ahead of the display, so the next
         // tick is skipped to drain it. At 60 Hz that wait is ordinary vsync pacing; skipping a whole
@@ -1897,12 +1929,13 @@ final class NativeGameView: PlatformView {
             encodeCapture(command, drawable.texture)
         }
         if captureView { encodeCapture(command, drawable.texture, name: "view-" + Self.passViews[passView]) }
-        // At 60 each frame holds the screen for at least one 60 Hz period, so a 120 Hz panel can't
-        // show some frames for 8 ms and others for 25 (even 60 on average, but it judders).
+        // At 60 each frame holds the screen for at least ~85% of a 60 Hz period (~14.2 ms), which
+        // keeps a 120 Hz panel from showing 8 ms / 25 ms judder while leaving ~2.5 ms of margin so
+        // sub-millisecond vsync jitter doesn't push presentation past 16.67 ms to 33.34 ms.
         #if targetEnvironment(simulator)
         presenter.present(drawable)
         #else
-        if fgOn { presenter.present(drawable) } else if maxRate <= 60 { command.present(drawable, afterMinimumDuration: 1.0 / Double(maxRate)) } else { command.present(drawable) }
+        if fgOn { presenter.present(drawable) } else if maxRate <= 60 { command.present(drawable, afterMinimumDuration: 0.85 / Double(maxRate)) } else { command.present(drawable) }
         #endif
         #if !targetEnvironment(simulator)
         // The simulator has no presented-time callbacks; its pacing lines read zero.
@@ -1913,7 +1946,9 @@ final class NativeGameView: PlatformView {
         }
         #endif
         inFlight += 1
+        let gpuState = Self.signposter.beginInterval("gpuFrame", id: Self.signposter.makeSignpostID())
         command.addCompletedHandler { [weak self] buffer in
+            Self.signposter.endInterval("gpuFrame", gpuState)
             let success = buffer.status == .completed
             let gpuMS = max(0, buffer.gpuEndTime - buffer.gpuStartTime) * 1000
             Task { @MainActor [weak self] in
@@ -2100,8 +2135,8 @@ final class NativeGameView: PlatformView {
                       hz, Int(maxRate), p.presentGaps.count, p.missedPresents) + limits
             + String(format: "\nPresent gap p50 %.2f · p95 %.2f · p99 %.2f · max %.2f ms",
                      pct(p.presentGaps, 0.5), pct(p.presentGaps, 0.95), pct(p.presentGaps, 0.99), p.presentGaps.max() ?? 0)
-            + String(format: "\nMiss causes: CPU frame over %.1f ms %d · main thread late %d ticks · previous frame on GPU %d · drained %d · drawable wait p95 %.2f ms",
-                     refresh * 1000, p.overBudget, p.missedTicks, p.busySkips, p.aheadSkips, pct(p.drawableWaits, 0.95))
+            + String(format: "\nMiss causes: CPU frame over %.1f ms %d · main thread late %d ticks (max gap %.1f ms) · script not ready %d · previous frame on GPU %d · drained %d · drawable wait p95 %.2f ms · main deliver p95 %.2f max %.2f ms",
+                     refresh * 1000, p.overBudget, p.missedTicks, p.maxTickGapMS, p.scriptNotReady, p.busySkips, p.aheadSkips, pct(p.drawableWaits, 0.95), pct(p.mainWaits, 0.95), p.mainWaits.max() ?? 0)
             + String(format: "\nCPU frame (JS + upload + encode) p50 %.2f · p95 %.2f · p99 %.2f ms",
                      pct(p.cpuTimes, 0.5), pct(p.cpuTimes, 0.95), pct(p.cpuTimes, 0.99))
     }
@@ -2780,8 +2815,8 @@ final class NativeGameView: PlatformView {
                                mean[19], mean[20], max(0, mean[7] - mean[9]), mean[9])
         let riverReport = String(format: " · land cache %.2f · river %.2f ms · %d resident cells · %d instances",
                                  mean[11], mean[10], riverCount, lastInstanceCount)
-        let message = String(format: "Metal · %d×%d · %.1f scene fps%@\nP95 JS build %.2f · upload %.2f · GPU %.2f ms",
-                             width, height, fps, fgLine, p95(recordTimes), p95(buildTimes), p95(gpuTimes))
+        let message = String(format: "Metal · %d×%d · %.1f scene fps%@\nP95 JS build %.2f (invoke %.2f · convert %.2f) · upload %.2f · GPU %.2f ms",
+                             width, height, fps, fgLine, p95(recordTimes), p95(invokeTimes), p95(convertTimes), p95(buildTimes), p95(gpuTimes))
             + "\n" + breakdown + riverReport + String(format: " · blobs %.2f ms · bloom %@ · sway %@ · sun map %@ · point map %@", mean[12], bloomEnabled ? "on" : "off", metalSway ? "Metal" : "CPU", directionalShadows ? "on" : "off", pointShadows ? "on" : "off")
         let props = String(format: "Props mean ms: rocks %.2f · scatter %.2f · grass %.2f (%d tufts) · decor %.2f · trees %.2f · drops %.2f",
                            mean[13], mean[14], mean[15], grassCount, mean[16], mean[17], mean[18])
@@ -2858,6 +2893,8 @@ final class NativeGameView: PlatformView {
         reportStart = now
         buildTimes.removeAll(keepingCapacity: true)
         recordTimes.removeAll(keepingCapacity: true)
+        invokeTimes.removeAll(keepingCapacity: true)
+        convertTimes.removeAll(keepingCapacity: true)
         peakProfile.removeAll(keepingCapacity: true)
         peakPropsProfile.removeAll(keepingCapacity: true)
         peakLandProfile.removeAll(keepingCapacity: true)

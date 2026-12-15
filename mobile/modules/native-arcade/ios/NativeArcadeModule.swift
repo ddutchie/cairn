@@ -1,5 +1,6 @@
 import ExpoModulesCore
 import Metal
+import os
 import UIKit
 
 /// The native Metal arcade renderer as an Expo view. The game runs in the renderer's own
@@ -130,13 +131,18 @@ final class NativeArcadeHostView: ExpoView {
         guard game == nil, !failed, let boot else { return }
         do {
             let bootArg = boot.isEmpty ? nil : boot
+            let bridgeSignposter = OSSignposter(subsystem: "dev.cairn.arcade", category: .pointsOfInterest)
             let view = try NativeGameView(resource: "NativeGame", boot: bootArg, prepareAudio: false) { [weak self] data in
-                self?.onMessage(["data": data])
+                bridgeSignposter.withIntervalSignpost("onMessage") { self?.onMessage(["data": data]) }
             }
             view.frame = bounds
             view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            view.report = { [weak self] message in self?.onReport(["message": message]) }
-            view.perf = { [weak self] stats in self?.onPerf(stats) }
+            view.report = { [weak self] message in
+                bridgeSignposter.withIntervalSignpost("onReport") { self?.onReport(["message": message]) }
+            }
+            view.perf = { [weak self] stats in
+                bridgeSignposter.withIntervalSignpost("onPerf") { self?.onPerf(stats) }
+            }
             addSubview(view)
             game = view
             let queued = pendingCommands

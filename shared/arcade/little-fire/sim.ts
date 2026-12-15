@@ -1262,13 +1262,26 @@ export class LittleFireSim implements RendererPort {
       y >= button.y - 6 && y <= button.y + button.h + 6;
   }
 
-  /** Claim an action touch independently of the finger driving the drag. */
+  private isDashButtonHit(x: number, y: number): boolean {
+    const button = this.dashButtonRect();
+    return x >= button.x - 6 && x <= button.x + button.w + 6 &&
+      y >= button.y - 6 && y <= button.y + button.h + 6;
+  }
+
+  /** Claim an action or dash touch independently of the finger driving the drag. */
   pressActionButton(x: number, y: number): boolean {
     if (this.state !== "play" || this.showMap || this.showSheet || this.showSettings || this.npcUnlock || this.storyCard || this.oathChoices ||
-      this.npcTrade || this.nomadTrade || this.cozyMode || this.caveRewardOpen || this.caveExitConfirm || !this.isActionButtonHit(x, y)) return false;
-    this.performAction();
-    // The button owns this touch even if the attack is still on cooldown.
-    return true;
+      this.npcTrade || this.nomadTrade || this.cozyMode || this.caveRewardOpen || this.caveExitConfirm) return false;
+    if (this.isActionButtonHit(x, y)) {
+      this.performAction();
+      // The button owns this touch even if the attack is still on cooldown.
+      return true;
+    }
+    if (!this.cutaway && this.controllerMode !== "remote" && this.isDashButtonHit(x, y)) {
+      this.dashHero();
+      return true;
+    }
+    return false;
   }
 
   dashButtonRect(): { x: number; y: number; w: number; h: number } {
