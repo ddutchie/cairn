@@ -177,7 +177,7 @@ Add it to `GAMES` in `scripts/arcade-play/games.ts` (the play page, home page an
 
 Run `node scripts/little-fire-sheets.mjs tmp/little-fire-sheets --village` to compare the market and longhouse on days 1, 4 and 7. Run the same command with one of these flags in place of `--village`.
 
-- `--arrivals` follows the walking camera at 110, 64 and 14 units from each campfire.
+- `--arrivals` follows the walking camera at 110, 64 and 14 units from each campfire, followed by home, an open cave and the burned village.
 - `--camps` compares Torin, Lyra, Orin, Vela and both of Bram’s stops in daylight, at night with low fuel and in snow with full upgrades.
 - `--camp-trades` shows the interaction camera across the fire, beside the banner and from the opposite angle before the UI is drawn.
 - `--camp-portrait` uses a 233 × 320 viewport and puts the hero behind the camp in the snow column to check occlusion.

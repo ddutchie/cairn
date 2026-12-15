@@ -242,7 +242,7 @@ if (lighting) {
   const viewport = portrait ? { width: 233, height: 320 } : { width: 288, height: 162 };
   const { w: width, h: height } = game.fbSizeFor(viewport.width, viewport.height);
   const columns = heroSheets ? outfits.length : gate ? 2 : campaign || village ? 3 : 2;
-  const rows = camps ? 6 : heroSheets ? heroes.length : campaign ? game.ACT_DAYS : 2;
+  const rows = arrivals ? 9 : camps ? 6 : heroSheets ? heroes.length : campaign ? game.ACT_DAYS : 2;
   const stride = width * columns * 3 + 1;
   const pixels = Buffer.alloc(stride * height * rows);
   function capture(sim, index = -1) {
@@ -293,9 +293,15 @@ if (lighting) {
     const sites = [...sim.npcs, sim.rimNomad];
     sim.village.burned = true;
     sites.push(sim.relocateRimNomad());
+    if (arrivals) {
+      sim.caveEntrance = sim.caveEntrances[0];
+      for (const point of [sim.fire, sim.caveEntrance, sim.village]) {
+        sites.push({ fireX: point.x, fireY: point.y });
+      }
+    }
     for (const [row, site] of sites.entries()) {
-      sim.village.burned = row === 5;
-      sim.rimNomad = sites[row === 5 ? 5 : 4];
+      sim.village.burned = row >= 5;
+      sim.rimNomad = sites[row >= 5 ? 5 : 4];
       if (arrivals) {
         const draw = capture(sim);
         sim.t = sim.animT = sim.cycleTick = 1600;

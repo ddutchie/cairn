@@ -7,6 +7,10 @@ const profiles = {
   mystic: { zoom: .20, lift: -6 },
   peddler: { zoom: .18, lift: -5 },
   village: { zoom: .09, lift: 7 },
+  ruins: { zoom: .06, lift: 10 },
+  hearth: { zoom: .11, lift: -5 },
+  arch: { zoom: .07, lift: -6 },
+  openArch: { zoom: .13, lift: -9 },
 };
 
 /** A shallow shoulder at the fire and at the edge keeps footwork from pumping the lens. */
@@ -51,9 +55,16 @@ export class ArrivalCamera {
       for (const n of s.npcs) {
         consider(n.fireX, n.fireY, profiles[n.id], (n.x - n.fireX) * .5, (n.y - n.fireY) * .5);
       }
+      consider(s.fire.x, s.fire.y, profiles.hearth);
+      const village = s.village;
+      if (village) consider(village.x, village.y, village.burned ? profiles.ruins : profiles.village);
+      for (const mouth of s.caveEntrances) {
+        const open = mouth === s.caveEntrance && s.phase === "day" && !s.hasAttemptedCave;
+        consider(mouth.x, mouth.y, open ? profiles.openArch : profiles.arch);
+      }
       const b = s.rimNomad;
       if (b) {
-        const home = s.village && Math.hypot(b.fireX - s.village.x, b.fireY - s.village.y) < 40;
+        const home = village && !village.burned && Math.hypot(b.fireX - village.x, b.fireY - village.y) < 40;
         consider(b.fireX, b.fireY, home ? profiles.village : profiles.peddler, (b.x - b.fireX) * .5, (b.y - b.fireY) * .5);
       }
     }

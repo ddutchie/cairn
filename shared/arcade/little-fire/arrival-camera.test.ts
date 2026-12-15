@@ -42,3 +42,21 @@ it("widens quickly for danger and waits for a quiet second before returning", ()
   expect(camera.zoom).toBe(0);
   expect(camera.lift).toBe(0);
 });
+
+it("frames the hearth, the burned village and an open cave independently", () => {
+  const { s, camera } = setup();
+  const village = s.village!;
+  village.burned = true;
+  s.rimNomad = null;
+  const arch = s.caveEntrances[0];
+  s.caveEntrance = arch;
+  s.phase = "day";
+  for (const [point, zoom] of [[s.fire, .11], [village, .06], [arch, .13]] as const) {
+    Object.assign(s.hero, { x: point.x, y: point.y - 14 });
+    camera.step(s, 120, false);
+    expect(camera.zoom).toBeCloseTo(zoom);
+  }
+  s.phase = "night";
+  camera.step(s, 120, false);
+  expect(camera.zoom).toBeCloseTo(.07);
+});
