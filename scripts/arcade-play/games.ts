@@ -105,6 +105,16 @@ export function setupNight8(sim: any, W: number, H: number): void {
   for (let i = 0; sim.enemies.length < 12 && i < 20; i++) sim.spawnWaveEnemy();
 }
 
+/** Advance once at boot. Both backends then draw at alpha zero while temporal history settles. */
+export function setupFireCapture(sim: LittleFireSim, w: number, h: number,
+  scene: "title" | "day" | "dusk" | "night", ticks: number): void {
+  if (scene !== "title") {
+    setupNight8(sim, w, h);
+    if (scene !== "night") sim.setPhase(scene);
+  }
+  for (let i = 0; i < ticks; i++) sim.step();
+}
+
 /** In cartridge-menu order. */
 export const GAMES: HarnessGame[] = [
   game("workspace", OfficeSim, OfficeRenderer),

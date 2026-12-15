@@ -29,6 +29,7 @@ const STRUCK_FLAMES: MeshFlameOpts = { count: 9, size: 0.6, topFrac: 0.25, sway:
 const STONE_FLAMES: MeshFlameOpts = { count: 3, size: 0.45, topFrac: 0.6 };
 
 const SCENERY_CELL = 80;
+const SCENERY_GRID = 160;
 type SceneryPoint = { x: number; y: number };
 interface SceneryWindow {
   x: number;
@@ -37,9 +38,37 @@ interface SceneryWindow {
   length: number;
   indices: number[];
 }
+interface SceneryGrid {
+  length: number;
+  cells: Map<number, number[]>;
+}
 const sceneryWindows = new WeakMap<readonly SceneryPoint[], SceneryWindow>();
+const sceneryGrids = new WeakMap<readonly SceneryPoint[], SceneryGrid>();
 
-/** Reuse an ordered candidate list until the focus leaves its coarse cell. */
+function sceneryCellKey(gx: number, gy: number): number {
+  return (gx + 4096) * 8192 + (gy + 4096);
+}
+
+function sceneryGridOf(list: readonly SceneryPoint[]): SceneryGrid {
+  const cached = sceneryGrids.get(list);
+  if (cached && cached.length === list.length) return cached;
+  const cells = new Map<number, number[]>();
+  for (let i = 0; i < list.length; i++) {
+    const p = list[i];
+    const key = sceneryCellKey(Math.floor(p.x / SCENERY_GRID), Math.floor(p.y / SCENERY_GRID));
+    let bucket = cells.get(key);
+    if (!bucket) {
+      bucket = [];
+      cells.set(key, bucket);
+    }
+    bucket.push(i);
+  }
+  const grid = { length: list.length, cells };
+  sceneryGrids.set(list, grid);
+  return grid;
+}
+
+/** Reuse a candidate list until the focus leaves its coarse cell, backed by a one-time spatial grid. */
 function nearbyScenery(list: readonly SceneryPoint[], cx: number, cy: number, radius: number): readonly number[] {
   // Callers still test the exact radius. Cache the candidate superset at coarse steps.
   radius = Math.ceil(radius / SCENERY_CELL) * SCENERY_CELL;
@@ -53,9 +82,26 @@ function nearbyScenery(list: readonly SceneryPoint[], cx: number, cy: number, ra
   const x0 = x - radius, x1 = x + SCENERY_CELL + radius;
   const y0 = y - radius, y1 = y + SCENERY_CELL + radius;
   const indices: number[] = [];
-  for (let i = 0; i < list.length; i++) {
-    const p = list[i];
-    if (p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) indices.push(i);
+  if (list.length < 96) {
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      if (p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) indices.push(i);
+    }
+  } else {
+    const { cells } = sceneryGridOf(list);
+    const gx0 = Math.floor(x0 / SCENERY_GRID), gx1 = Math.floor(x1 / SCENERY_GRID);
+    const gy0 = Math.floor(y0 / SCENERY_GRID), gy1 = Math.floor(y1 / SCENERY_GRID);
+    for (let gx = gx0; gx <= gx1; gx++) {
+      for (let gy = gy0; gy <= gy1; gy++) {
+        const bucket = cells.get(sceneryCellKey(gx, gy));
+        if (!bucket) continue;
+        for (let k = 0; k < bucket.length; k++) {
+          const idx = bucket[k];
+          const p = list[idx];
+          if (p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) indices.push(idx);
+        }
+      }
+    }
   }
   sceneryWindows.set(list, { x, y, radius, length: list.length, indices });
   return indices;

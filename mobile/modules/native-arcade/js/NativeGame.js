@@ -28,7 +28,7 @@ import { MASTER_RENDER_GAIN } from "../../../../shared/arcade/pixel/mastering";
 import { createGameOutbox } from "../../../../shared/arcade/bridge";
 import { strongestReflection } from "../../../../shared/arcade/pixel/acoustics";
 import { benchStep, startBench, startNightBench } from "../../../../shared/arcade/little-fire/bench";
-import { setupNight8 } from "../../../../scripts/arcade-play/games";
+import { setupFireCapture, setupNight8 } from "../../../../scripts/arcade-play/games";
 import { TERRAIN_WORKER_SOURCE } from "../../../../shared/arcade/little-fire/passes/terrain-worker-source";
 import { createTerrainBackground } from "../../../../shared/arcade/little-fire/passes/terrain-work";
 
@@ -632,7 +632,8 @@ function captureWorld(fb) {
     (sky?.horR ?? 20) / 255, (sky?.horG ?? 24) / 255, (sky?.horB ?? 35) / 255, sim.calm ? 0 : sim.t * 0.08,
     rig?.ambientR ?? 0.25, rig?.ambientG ?? 0.25, rig?.ambientB ?? 0.25, sim.t / 60,
     rig?.groundR ?? 0.15, rig?.groundG ?? 0.15, rig?.groundB ?? 0.15, 0,
-    rig?.sunDirX ?? 0, rig?.sunDirY ?? 0, rig?.sunDirZ ?? 1, 0,
+    // u[7].w opts Little Fire into its authored fog, contacts and fine grain.
+    rig?.sunDirX ?? 0, rig?.sunDirY ?? 0, rig?.sunDirZ ?? 1, sim instanceof LittleFireSim ? 1 : 0,
     rig?.sunR ?? 0, rig?.sunG ?? 0, rig?.sunB ?? 0, 0,
     fb.fogStart, fb.fogEnd, renderer.W, renderer.H,
     fb.fogR / 255, fb.fogG / 255, fb.fogB / 255, Math.min(rig?.points.length ?? 0, 16)
@@ -827,7 +828,9 @@ subscribeArcadeFx(() => {
   if (!applyingHostFx) postHost({ type: "fx", fx: arcadeFx() });
 });
 
+let sceneOnly = false;
 function bootGame(boot) {
+  sceneOnly = boot?.id === "little-fire" && !!boot.captureScene;
   if (boot) {
     applyingHostFx = true;
     try { setArcadeFx(capCrisp(boot.fx ?? {}, PHONE_MAX_CRISP)); } finally { applyingHostFx = false; }
@@ -840,6 +843,7 @@ function bootGame(boot) {
       best: boot.best, projects: boot.data?.projects };
     if (boot.id === "little-fire") {
       sim = new LittleFireSim({ ...spec, save: boot.save, standalone: Boolean(boot.standalone), controller: boot.controller ?? false });
+      if (sceneOnly) setupFireCapture(sim, lastW, lastH, boot.captureScene, boot.captureTicks);
       renderer = new LittleFireRenderer(backend, sim);
     } else if (boot.id === "powder-run") {
       sim = new PowderRunSim(spec);
@@ -1169,7 +1173,7 @@ globalThis.nativeGame = {
         sim.hero.y = terrainWalk.y + Math.max(0, Math.min(route - 120, 480 - route, 120)) * 1.5;
       }
       sim.hero.z = sim.surfaceZ(sim.hero.x, sim.hero.y);
-    } else if (!paused) {
+    } else if (!paused && !sceneOnly) {
       for (let i = 0; i < steps; i++) {
         if (bench && bench.phase !== "done") {
           const b0 = performance.now();
@@ -1220,7 +1224,8 @@ globalThis.nativeGame = {
       fb.drawResidentMesh = residentMeshes ? (metalSway ? captureMesh : captureRigidMesh) : undefined;
     }
     const drawStart = performance.now();
-    renderer.draw(alpha);
+    if (sceneOnly) renderer.draw(0, true);
+    else renderer.draw(alpha);
     const drawMs = performance.now() - drawStart;
     outbox.afterDraw(arcadeFx(), paused);
     outbox.ambience(performance.now(), paused);
@@ -1275,6 +1280,7 @@ globalThis.nativeGame = {
     const hero = sim?.attract?.guest?.hero ?? sim?.hero;
     const backdrop = fb.customBackdrop ? new Uint8Array(fb.buf32.buffer, fb.buf32.byteOffset, fb.w * fb.h * 4) : null;
     return { profile: profiling() ? Array.from(profile) : null, uniforms, extraLights: uniforms[43] > 8 ? extraLights : null, cut,
+      captureState: sceneOnly ? JSON.stringify(renderer.captureState()) : null,
       terrainUpdates, terrainRemovals,
       river: riverDirty ? river.view() : null, world: world.view(), overlay: overlay.view(),
       newMeshes, instances: packedInstances.view(), batches, shadowCasters, grass, grassCount, puddleMap,

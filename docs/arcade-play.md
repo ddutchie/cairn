@@ -187,3 +187,12 @@ Run `node scripts/little-fire-sheets.mjs tmp/little-fire-sheets --village` to co
 - `--gate` shows the watchtower and dragon hall in clear weather and forced snow for comparison.
 - `--residents` shows day, dusk and night routines and writes a separate household portrait sheet.
 - `--refuge` shows each survivor on the road and the growing camp on days 4–6 with a full hearth. In play, keep the fire lit at 35% fuel or above for departures during daylight.
+
+### A Little Fire on Mac
+
+Run `node scripts/arcade-play/compare/run.mjs` from the repo root with Xcode and Google Chrome installed. It opens a temporary Metal window per scene and uses headless Chrome for WebGL. The native bundle must be current (`node mobile/scripts/gen-native-arcade.js`).
+
+- The default run captures the title scene and day, dusk and night variants of the Night 8 fixture. Use `node scripts/arcade-play/compare/run.mjs day 15` to advance 15 extra simulation ticks after fixture setup.
+- Both renderers skip the HUD and world labels, hold simulation time and interpolation fixed, and draw 40 frames for temporal history. The test checks the actual tick, seed, phase, camera and dimensions. It fails on CPU fallback in the browser. GPU noise and temporal history can vary slightly across runs.
+- Outputs under `tmp/little-fire-sheets/parity/` include individual PNGs, a pair with WebGL on the left and Metal on the right, and JSON with settings, camera and RGB error metrics. Inspect contacts and moving effects alongside the metrics.
+- Defaults are High, 233×339 logical pixels at 2×, TAA on, upscaling and grain off. Set `CAPTURE_SCALE=4`, `CAPTURE_GRAIN=1`, `CAPTURE_QUALITY=low|balanced|high` or `CAPTURE_DIR` to override. The window must fit the screen. Use Apple silicon with hardware ray tracing for the High RT comparison.

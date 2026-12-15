@@ -1121,7 +1121,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.viewScale = clamp((reach + 30) / this.basePropRadius(), 1, 1.75);
   }
 
-  draw(alpha = 0): Frame {
+  /** Compare the actual view after camera easing, independently of framebuffer density. */
+  captureState() {
+    const c = this.lastCam;
+    if (!c) throw new Error("Draw the scene before capturing its camera");
+    return { tick: this.sim.t, seed: this.sim.seed, phase: this.sim.phase,
+      camera: [c.ex, c.ey, c.ez, c.rx, c.ry, c.rz, c.ux, c.uy, c.uz, c.fx, c.fy, c.fz, c.focal / c.hw, c.focal / c.hh, c.near, c.far] };
+  }
+
+  draw(alpha = 0, sceneOnly = false): Frame {
     const s = this.sim;
     const fb = this.fb;
     const camp = s.state === "play" && s.showSheet && s.sheetTab === "camp" && !s.cave ? s.selectedCamp : null;
@@ -1134,6 +1142,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       // No fire shimmer underground (the last overworld fire's would linger).
       fb.heatHaze = null;
       drawCave(this.passFrame);
+      if (sceneOnly) return this.snapshot();
       if (s.showSheet && s.state === "play") drawCharacterSheet(this.passFrame);
       if (s.saveToastTimer > 0 && s.state === "play") drawAutosaveBadge(this.passFrame);
       return this.snapshot();
@@ -1259,6 +1268,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       drawParticleFx(this.passFrame);
     }
 
+    if (sceneOnly) return this.snapshot();
     prof?.begin("world-overlay");
     // 10. Crisp 2D Overlays (Enemy & Tree health bars, NPC names & dialogue, bridge labels, HUD)
     if (s === this.host && !s.showSheet && !s.showMap && !s.showSettings) drawWorldOverlays(this.passFrame);

@@ -12,6 +12,7 @@ import { isMusicStinger, SUPERSEDED_BY_STINGER } from "@cairn/shared/arcade/litt
 import { playArcadeStinger, releaseArcadeMusic, setArcadeMusic, stepArcadeMusic } from "@/games/pixel/arcade-music";
 import { hudFromInsets } from "@/games/pixel/hud";
 import { haptics, useModalOpenHaptic } from "@/haptics";
+import { cornerClearance } from "@/lib/screen-corners";
 import { useCornerSafeInsets } from "@/lib/use-corner-safe-insets";
 import { useMotion } from "@/lib/use-motion";
 import type { ArcadeBootPayload, GameToHostMsg, Gpu3DGameId, HostToGameMsg } from "@cairn/shared/arcade/bridge";
@@ -140,7 +141,11 @@ function WebHost({
   const k = Math.max(1, Math.min(Math.round(height / TARGET_GAME_H), Math.floor(width / MIN_GAME_W)));
   const gw = Math.ceil(width / k);
   const gh = Math.ceil(height / k);
-  const hud = useMemo(() => hudFromInsets(safe, k), [safe, k]);
+  // Bottom-right action buttons fit comfortably under the Duo side rail: only clear the rounded corner.
+  const hud = useMemo(
+    () => hudFromInsets({ ...safe, bottomRight: Math.ceil(cornerClearance(safe.bottom)) }, k),
+    [safe, k],
+  );
 
   const focused = useIsFocused();
   const effectivePaused = paused || background || !focused;

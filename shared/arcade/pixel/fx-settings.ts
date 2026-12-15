@@ -113,7 +113,7 @@ export function resolutionModes(screenScale?: number): ResolutionMode[] {
       shortLabel: "TAAU",
       hudLabel: "TAAU 67%",
       hint: "Renders 3D at 67% of output size (1.5× TAAU) and rebuilds detail over frames",
-      patch: { crisp: 4, res3d: "full", upscale: true, taa: true },
+      patch: { crisp: 3, res3d: "full", upscale: true, taa: true },
       match: (fx) => fx.crisp >= 2 && fx.res3d === "full" && fx.upscale && fx.taa,
     },
     {
@@ -290,12 +290,13 @@ export function debug3dLabel(v: Debug3dView): string {
 
 export const QUALITY_TIERS: readonly QualityTier[] = ["low", "balanced", "high"] as const;
 
-export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, res3d: "game", upscale: false, quality: "high", perfOverlay: false, passesOff: [], inset: "off", device: "custom", perfOpen: false, debug3d: "off", acoustics: false, colliders: false, debugPaths: false, debugAi: false, debugSounds: false, debugLights: false, debugChunks: false, hearingMap: false, slowMotion: false, skipNight: 0, taa: true, vibration: true, audioStyle: "hybrid", sfxVolume: 1, ambienceVolume: 1, musicVolume: 1 };
+export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 3, res3d: "full", upscale: true, quality: "high", perfOverlay: false, passesOff: [], inset: "off", device: "custom", perfOpen: false, debug3d: "off", acoustics: false, colliders: false, debugPaths: false, debugAi: false, debugSounds: false, debugLights: false, debugChunks: false, hearingMap: false, slowMotion: false, skipNight: 0, taa: true, vibration: true, audioStyle: "hybrid", sfxVolume: 1, ambienceVolume: 1, musicVolume: 1 };
 /**
- * Desktop (app and harness): supersampled edges by default, so captures come out clean. Phones keep
- * Crisp off for speed and smooth edges with Temporal AA instead (about a fifth of Crisp 4×'s cost).
+ * Desktop (app and harness): supersampled 4× edges without upscaling so captures come out clean.
+ * Phones default to TAAU 67% (`crisp: 3, res3d: "full", upscale: true, taa: true`, 2× → 3×) to match
+ * Apple TV A19's pixel budget with sharp edges and cooler thermals.
  */
-export const DESKTOP_ARCADE_FX: ArcadeFx = { ...DEFAULT_ARCADE_FX, crisp: 4, taa: false };
+export const DESKTOP_ARCADE_FX: ArcadeFx = { ...DEFAULT_ARCADE_FX, crisp: 4, res3d: "full", upscale: false, taa: false };
 
 /**
  * The sharpest Crisp a phone gets. The GPU benchmark on an iPhone Duo
@@ -349,8 +350,8 @@ export function parseArcadeFx(raw: unknown, defaults: ArcadeFx = DEFAULT_ARCADE_
     // A saved Off (0, or the old `false`) stays off even where the default is on.
     crisp: o.crisp === 0 || o.crisp === 2 || o.crisp === 3 || o.crisp === 4 ? o.crisp : o.crisp === true ? 2 : o.crisp === false ? 0 : defaults.crisp,
     // `fullRes` was the on/off switch this replaced.
-    res3d: o.res3d === "game" || o.res3d === "double" || o.res3d === "full" ? o.res3d : o.fullRes === true ? "full" : defaults.res3d,
-    upscale: o.upscale === true,
+    res3d: o.res3d === "game" || o.res3d === "double" || o.res3d === "full" ? o.res3d : o.fullRes === true ? "full" : o.fullRes === false ? "game" : defaults.res3d,
+    upscale: typeof o.upscale === "boolean" ? o.upscale : defaults.upscale,
     quality: o.quality === "low" || o.quality === "balanced" || o.quality === "high" ? o.quality : defaults.quality,
     // `showFps` and `profHud` were the two switches this replaced.
     perfOverlay: typeof o.perfOverlay === "boolean" ? o.perfOverlay : o.showFps === true || o.profHud === true,

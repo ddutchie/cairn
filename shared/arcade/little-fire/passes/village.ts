@@ -34,12 +34,22 @@ interface VillageBeamWork {
   x: number; y: number; c: Cottage;
 }
 
+interface VillageTimberItem {
+  dry: Mesh3D;
+  snowy: Mesh3D;
+  x: number; y: number; z: number; yaw: number; r: number; top: number; scale: number;
+}
+
 interface VillageBake {
   key: string;
   boxes: VillageBox[];
+  /** Glowing/animated subset of `boxes` (`ek !== 0`), iterated when `mesh` carries the static ones. */
+  glowBoxes: VillageBox[];
   beams: VillageBeamWork[];
   /** Standing-stage fence runs: the decor fence model, baked into the static mesh. */
   fenceRuns: VillageFenceRun[];
+  /** Pre-placed timberwork meshes (heights, angles and spans computed once per stage). */
+  timberwork: VillageTimberItem[];
   burning: boolean;
   /** Static (non-glowing) boxes + fence models as one resident mesh: geometry uploads once, one instance a frame. */
   mesh: Mesh3D | null;
@@ -134,46 +144,62 @@ export function drawVillage(f: CampFrame): void {
     villageBakes.set(v, bake);
   }
   replayVillage(f, bake);
-  drawTimberwork(f, v, stage);
+  drawTimberwork(f, bake.timberwork);
 }
 
 /** Shared local meshes can change snow cover without rebuilding the village bake. */
-function drawTimberwork(f: CampFrame, v: Village, stage: VillageStage): void {
-  const { fb, cam, sim: s } = f;
-  const snowy = s.snowCover > .28;
-  const draw = (mesh: Mesh3D, x: number, y: number, z: number, yaw: number, r: number, top: number, scale = 1) => {
-    if ((x - f.cx) ** 2 + (y - f.cy) ** 2 > f.propR2 + 900) return;
-    const fade = f.foregroundFade(cam, f.cx, f.cy, f.cz, x, y, z + top, r);
-    if (fade === "hide") return;
-    fb.stipple = fade === "stipple";
-    fb.drawMesh(cam, mesh, x, y, z, yaw, scale);
-    fb.stipple = false;
+function buildTimberwork(f: CampFrame, v: Village, stage: VillageStage): VillageTimberItem[] {
+  const s = f.sim;
+  const items: VillageTimberItem[] = [];
+  const push = (dry: Mesh3D, snowy: Mesh3D, x: number, y: number, z: number, yaw: number, r: number, top: number, scale = 1) => {
+    items.push({ dry, snowy, x, y, z, yaw, r, top, scale });
   };
   for (const p of s.villageDressing?.props ?? []) {
     if (p.kind === "cart" || p.kind === "rack") {
-      draw(laneProp(p.kind, stage !== "standing"), p.x, p.y, f.heightAt(p.x, p.y), p.yaw, 11, 15);
+      const m = laneProp(p.kind, stage !== "standing");
+      push(m, m, p.x, p.y, f.heightAt(p.x, p.y), p.yaw, 11, 15);
     } else if (stage === "standing" && p.kind !== "hay") {
-      draw(yardProp(p.kind, snowy), p.x, p.y, f.heightAt(p.x, p.y), p.kind === "well" ? 0 : p.yaw, 8, p.kind === "well" ? 19 : 8);
+      push(yardProp(p.kind, false), yardProp(p.kind, true), p.x, p.y, f.heightAt(p.x, p.y), p.kind === "well" ? 0 : p.yaw, 8, p.kind === "well" ? 19 : 8);
     }
   }
-  if (stage !== "standing") return;
+  if (stage !== "standing") return items;
   for (const c of v.cottages) {
     const sz = cottageSize(c);
     const d = doorOf(c, v);
-    draw(portal(c.variant), d.x, d.y, c.z, Math.atan2(-d.nx, d.ny), 12, 21);
-    draw(norseRoof(c, snowy), c.x, c.y, c.z + sz.h, sz.hx >= sz.hy ? 0 : Math.PI / 2,
+    const pm = portal(c.variant);
+    push(pm, pm, d.x, d.y, c.z, Math.atan2(-d.nx, d.ny), 12, 21);
+    push(norseRoof(c, false), norseRoof(c, true), c.x, c.y, c.z + sz.h, sz.hx >= sz.hy ? 0 : Math.PI / 2,
       Math.max(sz.hx, sz.hy), roofRise(c) + (c.variant === 3 ? 17 : 6));
   }
-  if (v.stall) draw(marketAwning(), v.stall.x, v.stall.y, v.stall.z, 0, 13, 27);
+  if (v.stall) {
+    const aw = marketAwning();
+    push(aw, aw, v.stall.x, v.stall.y, v.stall.z, 0, 13, 27);
+  }
   for (const fe of s.villageDressing?.fences ?? []) {
     if (!fe.outer) continue;
     const x = (fe.ax + fe.bx) / 2, y = (fe.ay + fe.by) / 2;
     const dx = fe.bx - fe.ax, dy = fe.by - fe.ay;
-    draw(stockade(snowy), x, y, f.heightAt(x, y), Math.atan2(dy, dx), 9, 20, Math.hypot(dx, dy) / FENCE_MODEL_SPAN);
+    push(stockade(false), stockade(true), x, y, f.heightAt(x, y), Math.atan2(dy, dx), 9, 20, Math.hypot(dx, dy) / FENCE_MODEL_SPAN);
   }
   const dx = Math.cos(v.bearing), dy = Math.sin(v.bearing);
   const x = v.x - dx * (CLEARING_R - 25) + dy * 26, y = v.y - dy * (CLEARING_R - 25) - dx * 26;
-  draw(watchTower(snowy), x, y, f.heightAt(x, y), v.bearing + Math.PI, 13, 53);
+  push(watchTower(false), watchTower(true), x, y, f.heightAt(x, y), v.bearing + Math.PI, 13, 53);
+  return items;
+}
+
+function drawTimberwork(f: CampFrame, items: readonly VillageTimberItem[]): void {
+  const { fb, cam, sim: s } = f;
+  const snowy = s.snowCover > .28;
+  const maxR2 = f.propR2 + 900;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if ((it.x - f.cx) ** 2 + (it.y - f.cy) ** 2 > maxR2) continue;
+    const fade = f.foregroundFade(cam, f.cx, f.cy, f.cz, it.x, it.y, it.z + it.top, it.r);
+    if (fade === "hide") continue;
+    fb.stipple = fade === "stipple";
+    fb.drawMesh(cam, snowy ? it.snowy : it.dry, it.x, it.y, it.z, it.yaw, it.scale);
+    fb.stipple = false;
+  }
 }
 
 type VillagePut = (
@@ -204,8 +230,9 @@ function replayVillage(f: CampFrame, bake: VillageBake): void {
     staticOk = fb.drawResidentMesh(bake.mesh, VILLAGE_IDENT, 1, 0, 1, false, 0, 0, 0, 0, 0, 0);
   }
   let gk = -1, gx = 0, gy = 0, show = true;
-  for (const b of bake.boxes) {
-    if (staticOk && b.ek === 0) continue;
+  const list = staticOk ? bake.glowBoxes : bake.boxes;
+  for (let i = 0; i < list.length; i++) {
+    const b = list[i];
     if (b.gk !== gk || b.gx !== gx || b.gy !== gy) {
       gx = b.gx; gy = b.gy;
       gk = b.gk;
@@ -562,7 +589,9 @@ function buildVillageBake(f: CampFrame, v: Village, stage: VillageStage, cutKind
       };
     }
   }
-  return { key: "", boxes, beams, fenceRuns, burning, mesh };
+  const glowBoxes = boxes.filter(b => b.ek !== 0);
+  const timberwork = buildTimberwork(f, v, stage);
+  return { key: "", boxes, glowBoxes, beams, fenceRuns, timberwork, burning, mesh };
 }
 
 /** The village square's timber pyre: blazing in the Act II cutaway, smoldering through Act II, and charred remnants after. */
