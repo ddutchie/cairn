@@ -46,3 +46,22 @@ describe("openRef", () => {
     expect(openRefHint({ type: "task" }, "chat")).toBe("Open in Board");
   });
 });
+
+describe("openRef across projects", () => {
+  it("opens another project's note in place, without switching project or view", async () => {
+    const { useOtherProjectItem } = await import("./other-project-item");
+    useCairnStore.setState({
+      activeProjectId: "p1", activeView: "chat",
+      notes: [{ id: "n1", projectId: "p2", title: "Elsewhere" }, { id: "n2", projectId: "p1", title: "Here" }] as never,
+    });
+    openRef({ type: "note", id: "n1", heading: "Intro" }, "chat");
+    expect(useOtherProjectItem.getState().item).toEqual({ type: "note", id: "n1", heading: "Intro" });
+    expect(s().activeProjectId).toBe("p1");
+    expect(s().activeView).toBe("chat");
+    expect(s().activePreviewItem).toBeNull();
+    useOtherProjectItem.getState().close();
+    openRef({ type: "note", id: "n2" }, "chat");
+    expect(useOtherProjectItem.getState().item).toBeNull();
+    expect(s().activePreviewItem).toEqual({ type: "note", id: "n2" });
+  });
+});
