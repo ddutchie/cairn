@@ -322,6 +322,9 @@ final class SoundEngine {
 
     /// Effect voices cut off while still playing, for `--audio-watch`.
     private var voiceSteals = 0
+    /// Debug-only timers and taps (`--audio-watch`, `--audio-levels`), torn down in close().
+    private var debugTimers: [Timer] = []
+    private var tappedNodes: [AVAudioNode] = []
     var effectStats: (active: Int, pending: Int, missed: Int, interrupted: Int) {
         let now = CACurrentMediaTime()
         return (slots.filter { $0.end > now }.count, sfxPending.count, staleEffects, voiceSteals)
@@ -333,7 +336,8 @@ final class SoundEngine {
     private func startAudioWatch() {
         let watch = SilenceWatch()
         engine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil, block: SilenceWatch.tapBlock(watch))
-        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+        tappedNodes.append(engine.mainMixerNode)
+        debugTimers.append(Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 let musicOn = self.musicCurrent.values.contains { $0 > 0.05 }
@@ -504,8 +508,9 @@ final class SoundEngine {
             let m = LevelMeter()
             meters.append((name, m))
             node.installTap(onBus: 0, bufferSize: 4096, format: nil, block: LevelMeter.tapBlock(m))
+            tappedNodes.append(node)
         }
-        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [meters] _ in
+        debugTimers.append(Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [meters] _ in
             var line = "[Levels]"
             for (name, m) in meters {
                 m.lock.lock()
@@ -661,6 +666,10 @@ final class SoundEngine {
         routeObserver = nil
         interruptionObserver = nil
         configObserver = nil
+        for timer in debugTimers { timer.invalidate() }
+        debugTimers.removeAll()
+        for node in tappedNodes { node.removeTap(onBus: 0) }
+        tappedNodes.removeAll()
         directCache.removeAll()
         directCacheOrder.removeAll()
         stop()

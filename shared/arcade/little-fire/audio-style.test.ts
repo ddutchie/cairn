@@ -5,7 +5,7 @@ import { measureTones } from "../pixel/mastering";
 import { cuePriority, soundTakes, TAKES } from "../pixel/sound";
 import { effectKey, effectTakes, nativeEffectKeys } from "./audio-style";
 import { FOES } from "./foes";
-import { banks } from "./effects.generated";
+import { banks, clips } from "./effects.generated";
 import { LittleFireSim } from "./sim";
 import { graphicsSettingsRows } from "./systems/settings";
 
@@ -112,4 +112,20 @@ it("keeps native buffer keys and priorities aligned with positional cues and sti
   } finally {
     setArcadeFx(previous);
   }
+});
+
+it("pins the baked bank stats so a stale regeneration is noticed", () => {
+  // Baked from CC0 sources outside the repo (scripts/bake-fire-effects.ts):
+  // every bank renders all TAKES takes, and the clip table holds exactly the
+  // files the banks reference. Re-bake after adding cues, then update the count.
+  expect(banks.size).toBe(152);
+  const referenced = new Set<string>();
+  for (const [event, takes] of banks) {
+    expect(takes, event).toHaveLength(TAKES);
+    for (const take of takes) for (const layer of take.layers) {
+      expect(clips[layer.file], layer.file).toBeTypeOf("string");
+      referenced.add(layer.file);
+    }
+  }
+  expect(Object.keys(clips).filter(file => !referenced.has(file))).toEqual([]);
 });
