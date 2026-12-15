@@ -5,15 +5,6 @@ import { CATEGORY_TARGET, MASTER_RENDER_GAIN, mixCategory } from "./mastering";
 import { SOUNDS, soundTakes } from "./sound";
 import { RATE, renderPcm } from "./synth";
 
-/**
- * Sounds too quiet by design to reach their target inside the trim cap (18 dB): each needs its
- * tones redesigned (louder or longer), then comes off this list. See docs/audio-mastering.md.
- */
-const KNOWN_QUIET: Record<string, number> = {
-  cast: 4, dispel: 4, flare: 4, release: 4, sluice: 4, trick: 4,
-  "penguin-pat": 10,
-};
-
 describe("mastering", () => {
   it("every effect sits within 3 LU of its category target and under −1 dBFS", () => {
     const off: string[] = [];
@@ -22,8 +13,7 @@ describe("mastering", () => {
       if (!take) continue;
       const pcm = renderPcm(take, MASTER_RENDER_GAIN, RATE);
       const miss = momentaryMax(pcm, RATE) - CATEGORY_TARGET[mixCategory(name)];
-      const allowed = KNOWN_QUIET[name] ?? 3;
-      if (Math.abs(miss) > allowed || peakLinear(pcm) > 0.9) off.push(`${name} ${miss.toFixed(1)} LU`);
+      if (Math.abs(miss) > 3 || peakLinear(pcm) > 0.9) off.push(`${name} ${miss.toFixed(1)} LU`);
     }
     expect(off).toEqual([]);
   });

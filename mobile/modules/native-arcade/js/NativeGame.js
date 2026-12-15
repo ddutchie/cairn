@@ -1,7 +1,7 @@
 /* global nativeTerrainRequest, nativeArcadePost -- set by NativeGameView on the JavaScriptCore context */
 import { AstroMinerRenderer } from "../../../../shared/arcade/astro-miner/render";
 import { AstroMinerSim } from "../../../../shared/arcade/astro-miner/sim";
-import { LittleFireSim, WORLD_R } from "../../../../shared/arcade/little-fire/sim";
+import { LittleFireSim, WORLD_R, FIRE_MAX } from "../../../../shared/arcade/little-fire/sim";
 import { BAKE_R } from "../../../../shared/arcade/little-fire/ground";
 import { LittleFireRenderer } from "../../../../shared/arcade/little-fire/render";
 import { PowderRunRenderer } from "../../../../shared/arcade/powder-run/render";
@@ -18,16 +18,17 @@ import { volSteps } from "../../../../shared/arcade/gpu/shaders/vol";
 import { STBN_RG_B64, STBN_SIZE, STBN_SLICES } from "../../../../shared/arcade/gpu/shaders/stbn";
 import { NO_HUD } from "../../../../shared/arcade/pixel/hud";
 import { arcadeFx, capCrisp, PHONE_MAX_CRISP, setArcadeFx, subscribeArcadeFx } from "../../../../shared/arcade/pixel/fx-settings";
-import { RATE, soundTakes } from "../../../../shared/arcade/pixel/sound";
+import { nativeEffectKeys, effectTakes } from "../../../../shared/arcade/little-fire/audio-style";
+import { RATE } from "../../../../shared/arcade/pixel/sound";
 import { renderPcm } from "../../../../shared/arcade/pixel/synth";
-import { LAYER_GAIN, renderAmbienceLoop, renderAmbienceStereo } from "../../../../shared/arcade/pixel/ambience";
+import { BED_RATE, LAYER_GAIN, renderAmbienceLoop, renderAmbienceStereo } from "../../../../shared/arcade/pixel/ambience";
 import { renderMusicTrack, renderMusicStinger } from "../../../../shared/arcade/little-fire/music";
 import { MUSIC_RATE } from "../../../../shared/arcade/pixel/music-synth";
 import { MASTER_RENDER_GAIN } from "../../../../shared/arcade/pixel/mastering";
 import { createGameOutbox } from "../../../../shared/arcade/bridge";
 import { strongestReflection } from "../../../../shared/arcade/pixel/acoustics";
 import { benchStep, startBench, startNightBench } from "../../../../shared/arcade/little-fire/bench";
-import { setupNight8 } from "../../../../scripts/arcade-play/games";
+import { setupFireCapture, setupNight8 } from "../../../../scripts/arcade-play/games";
 import { TERRAIN_WORKER_SOURCE } from "../../../../shared/arcade/little-fire/passes/terrain-worker-source";
 import { createTerrainBackground } from "../../../../shared/arcade/little-fire/passes/terrain-work";
 
@@ -81,7 +82,14 @@ let probe;
 let hostHud = null;
 let lastW = 233, lastH = 320;
 /** Messages to the app (GameToHostMsg), when a host is listening. */
-const postHost = msg => { if (typeof nativeArcadePost === "function") nativeArcadePost(JSON.stringify(msg)); };
+const postHost = msg => {
+  if (typeof nativeArcadePost !== "function") return;
+  // AVAudioEngine owns its player pool. Send the same priorities Web Audio
+  // uses, without duplicating the cue catalogue in Swift.
+  if (msg.type === "events" || msg.type === "soundCues") {
+    nativeArcadePost(JSON.stringify({ ...msg, ...nativeEffectKeys(msg.list) }));
+  } else nativeArcadePost(JSON.stringify(msg));
+};
 /** Whether the game sits at its top level (title, nothing open), last told to the host. */
 let lastMenuRoot = false;
 const river = new Stream();
@@ -122,7 +130,9 @@ function captureWorldTriangle(ax, ay, az, bx, by, bz, cx, cy, cz, r, g, b, emit,
   data[i + 3] = bx; data[i + 4] = by; data[i + 5] = bz;
   data[i + 6] = cx; data[i + 7] = cy; data[i + 8] = cz;
   data[i + 9] = r; data[i + 10] = g; data[i + 11] = b;
-  data[i + 12] = emit; data[i + 13] = sunMul; data[i + 14] = lit ? 1 : 0;
+  data[i + 12] = emit; data[i + 13] = sunMul;
+  // Negative lighting flag marks emissive flame voxels. Smoke and spell paint stay unlit.
+  data[i + 14] = lit ? 1 : emit > 0 && activeFB()?.flamePaint ? -1 : 0;
   data[i + 15] = motionCode();
   world.size = end;
 }
@@ -617,7 +627,8 @@ function captureWorld(fb) {
     (sky?.horR ?? 20) / 255, (sky?.horG ?? 24) / 255, (sky?.horB ?? 35) / 255, sim.calm ? 0 : sim.t * 0.08,
     rig?.ambientR ?? 0.25, rig?.ambientG ?? 0.25, rig?.ambientB ?? 0.25, sim.t / 60,
     rig?.groundR ?? 0.15, rig?.groundG ?? 0.15, rig?.groundB ?? 0.15, 0,
-    rig?.sunDirX ?? 0, rig?.sunDirY ?? 0, rig?.sunDirZ ?? 1, 0,
+    // u[7].w opts Little Fire into its authored fog, contacts and fine grain.
+    rig?.sunDirX ?? 0, rig?.sunDirY ?? 0, rig?.sunDirZ ?? 1, sim instanceof LittleFireSim ? 1 : 0,
     rig?.sunR ?? 0, rig?.sunG ?? 0, rig?.sunB ?? 0, 0,
     fb.fogStart, fb.fogEnd, renderer.W, renderer.H,
     fb.fogR / 255, fb.fogG / 255, fb.fogB / 255, Math.min(rig?.points.length ?? 0, 16)
@@ -634,15 +645,18 @@ function captureWorld(fb) {
     sunDirection[0] = rig.sunDirX; sunDirection[1] = rig.sunDirY; sunDirection[2] = rig.sunDirZ;
     buildLightVP(lightCamera, sunDirection, lightVP);
   }
+  // u[6].w marks the hearth only while it occupies the first light slot.
+  const fire = sim.attract?.guest?.fire ?? sim.fire;
+  const first = rig?.points[0];
+  const hasHearth = sim instanceof LittleFireSim && !sim.cave && fire?.lit && fire.fuel > 0 &&
+    first?.x === fire.x && first.y === fire.y;
+  uniforms[27] = hasHearth ? Math.min(1, fire.fuel / FIRE_MAX) : 0;
   let pointIndex = -1;
   let bestPriority = 0;
   if (pointShadows) {
     for (let i = 0; i < uniforms[43]; i++) {
       const p = rig.points[i];
-      const fire = sim.attract?.guest?.fire ?? sim.fire;
-      const campfire = !sim.cave && fire?.lit && fire.fuel > 0 &&
-        p.x === fire.x && p.y === fire.y && i === 0;
-      const priority = campfire ? 2 : p.shadow ?? 0;
+      const priority = hasHearth && i === 0 ? 2 : p.shadow ?? 0;
       if (p.intensity > 0.04 && p.range > 16 && priority > bestPriority) {
         bestPriority = priority;
         pointIndex = i;
@@ -812,7 +826,9 @@ subscribeArcadeFx(() => {
   if (!applyingHostFx) postHost({ type: "fx", fx: arcadeFx() });
 });
 
+let sceneOnly = false;
 function bootGame(boot) {
+  sceneOnly = boot?.id === "little-fire" && !!boot.captureScene;
   if (boot) {
     applyingHostFx = true;
     try { setArcadeFx(capCrisp(boot.fx ?? {}, PHONE_MAX_CRISP)); } finally { applyingHostFx = false; }
@@ -825,6 +841,7 @@ function bootGame(boot) {
       best: boot.best, projects: boot.data?.projects };
     if (boot.id === "little-fire") {
       sim = new LittleFireSim({ ...spec, save: boot.save, standalone: Boolean(boot.standalone), controller: boot.controller ?? false });
+      if (sceneOnly) setupFireCapture(sim, lastW, lastH, boot.captureScene, boot.captureTicks, boot.captureWeather);
       renderer = new LittleFireRenderer(backend, sim);
     } else if (boot.id === "powder-run") {
       sim = new PowderRunSim(spec);
@@ -895,6 +912,7 @@ globalThis.nativeGame = {
       }
     } else if (msg.type === "wake") probe = msg.probe;
     else if (msg.type === "calm") sim.calm = msg.calm;
+    else if (msg.type === "audioStats") sim.audioStats = msg.lines;
     else if (msg.type === "fx") {
       applyingHostFx = true;
       try { setArcadeFx(capCrisp(msg.fx, PHONE_MAX_CRISP)); } finally { applyingHostFx = false; }
@@ -1018,21 +1036,21 @@ globalThis.nativeGame = {
   /** Render one SFX event to mono Float32 PCM at `RATE` Hz for native AVAudioEngine playback. */
   renderSfx(key) {
     const [event, variant] = key.split("#");
-    const takes = soundTakes(event);
+    const takes = effectTakes(event);
     if (!takes.length) return null;
     return { rate: RATE, pcm: renderPcm(takes[Number(variant)] ?? takes[0], MASTER_RENDER_GAIN, RATE) };
   },
-  /** Render one looping ambience bed to mono Float32 PCM at `RATE` Hz for native AVAudioEngine playback,
+  /** Render one looping ambience bed to mono Float32 PCM at `BED_RATE` Hz for native AVAudioEngine playback,
    *  with its mix level (`LAYER_GAIN`) baked in, so the native player's volume is the game's 0–1 level. */
   renderAmbience(layer) {
-    const pcm = renderAmbienceLoop(layer);
+    const pcm = renderAmbienceLoop(layer, undefined, BED_RATE);
     const gain = LAYER_GAIN[layer] ?? 1;
     for (let i = 0; i < pcm.length; i++) pcm[i] *= gain;
-    return { rate: RATE, pcm };
+    return { rate: BED_RATE, pcm };
   },
   /** Render one looping stereo ambience bed (interleaved L/R Float32 PCM) with `LAYER_GAIN` baked in. */
   renderAmbienceStereo(layer) {
-    const { left, right, rate } = renderAmbienceStereo(layer, undefined, RATE);
+    const { left, right, rate } = renderAmbienceStereo(layer, undefined, BED_RATE);
     const gain = LAYER_GAIN[layer] ?? 1;
     const pcm = new Float32Array(left.length * 2);
     for (let i = 0; i < left.length; i++) {
@@ -1044,7 +1062,7 @@ globalThis.nativeGame = {
   /** Render one seamless stereo looping Nordic music track (interleaved L/R Float32 PCM at 22.05 kHz,
    *  dry — native AVAudioEngine applies hardware AVAudioUnitReverb so jitless tvOS renders ~10× faster). */
   renderMusic(trackId) {
-    const { left, right, rate } = renderMusicTrack(trackId, RATE, false);
+    const { left, right, rate } = renderMusicTrack(trackId, BED_RATE, false);
     const pcm = new Float32Array(left.length * 2);
     for (let i = 0; i < left.length; i++) {
       pcm[i * 2] = left[i];
@@ -1153,7 +1171,7 @@ globalThis.nativeGame = {
         sim.hero.y = terrainWalk.y + Math.max(0, Math.min(route - 120, 480 - route, 120)) * 1.5;
       }
       sim.hero.z = sim.surfaceZ(sim.hero.x, sim.hero.y);
-    } else if (!paused) {
+    } else if (!paused && !sceneOnly) {
       for (let i = 0; i < steps; i++) {
         if (bench && bench.phase !== "done") {
           const b0 = performance.now();
@@ -1204,7 +1222,8 @@ globalThis.nativeGame = {
       fb.drawResidentMesh = residentMeshes ? (metalSway ? captureMesh : captureRigidMesh) : undefined;
     }
     const drawStart = performance.now();
-    renderer.draw(alpha);
+    if (sceneOnly) renderer.draw(0, true);
+    else renderer.draw(alpha);
     const drawMs = performance.now() - drawStart;
     outbox.afterDraw(arcadeFx(), paused);
     outbox.ambience(performance.now(), paused);
@@ -1259,6 +1278,7 @@ globalThis.nativeGame = {
     const hero = sim?.attract?.guest?.hero ?? sim?.hero;
     const backdrop = fb.customBackdrop ? new Uint8Array(fb.buf32.buffer, fb.buf32.byteOffset, fb.w * fb.h * 4) : null;
     return { profile: profiling() ? Array.from(profile) : null, uniforms, extraLights: uniforms[43] > 8 ? extraLights : null, cut,
+      captureState: sceneOnly ? JSON.stringify(renderer.captureState()) : null,
       terrainUpdates, terrainRemovals,
       river: riverDirty ? river.view() : null, world: world.view(), overlay: overlay.view(),
       newMeshes, instances: packedInstances.view(), batches, shadowCasters, grass, grassCount, puddleMap,

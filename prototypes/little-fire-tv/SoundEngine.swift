@@ -53,6 +53,16 @@ final class SoundEngine {
     /// over effects and beds, which buried everything but the score.
     private var surroundMusicTrim: Float { outputChannels > 2 ? 0.5 : 1.0 }
 
+    // The environment carries both effects and directional ambience. Keep
+    // independent volume controls even when the effects slider is at zero.
+    private var spatialBusLevel: Float {
+        #if os(iOS)
+        return surroundGain
+        #else
+        return sfxVolumeLevel * surroundGain
+        #endif
+    }
+
     private var outputChannels: Int = 2
     /// Speaker panning on 5.1/7.1 routes. `.auto` can pick binaural or stereo rendering on tvOS
     /// HDMI routes, which smears or folds rear sources toward the front.
@@ -68,7 +78,6 @@ final class SoundEngine {
     /// between front and back pairs, so a sound behind the hero still came from the front.
     private var directPlayers: [AVAudioPlayerNode] = []
     private var directFormat: AVAudioFormat?
-    private var nextDirectVoice = 0
     /// Hardware channel index and azimuth (degrees, 0 = front, + = right) of each ear-level speaker.
     private var speakerRing: [(ch: Int, az: Float)] = []
     private var nextVoice = 0
@@ -77,7 +86,14 @@ final class SoundEngine {
     private var spaceReverbBlend: Float = 0.14
 
     private var sfxCache: [String: AVAudioPCMBuffer] = [:]
-    private var sfxPending: Set<String> = []
+    private struct PendingEffect {
+        let gain, x, y, z, reverb: Float
+        let priority: Int
+        let at: CFTimeInterval
+    }
+    private var sfxPending: [String: [PendingEffect]] = [:]
+    private var staleEffects = 0
+    private static let effectRate = 44100.0
     private var bedTargets: [String: Float] = [:]
     private var ambPlayers: [String: AVAudioPlayerNode] = [:]
     private var ambBuffers: [String: AVAudioPCMBuffer] = [:]
@@ -133,8 +149,13 @@ final class SoundEngine {
         #if os(tvOS) || os(iOS)
         let session = AVAudioSession.sharedInstance()
         do {
+            #if os(iOS)
+            // Respect Cairn's silent-switch and mixing behaviour.
+            try session.setCategory(.ambient, mode: .default)
+            #else
             // `.playback` unlocks discrete 5.1 / 7.1 / Dolby Atmos HomePod Home Theater output on tvOS.
             try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            #endif
             try session.setActive(true)
             let maxCh = session.maximumOutputNumberOfChannels
             if maxCh > 2 {
@@ -224,6 +245,7 @@ final class SoundEngine {
         for p in sfxPlayers { engine.detach(p) }
         sfxPlayers.removeAll()
         nextVoice = 0
+        slots.removeAll()
         for p in ambPlayers.values { engine.detach(p) }
         ambPlayers.removeAll()
         for p in musicPlayers.values { engine.detach(p) }
@@ -284,8 +306,12 @@ final class SoundEngine {
         if ProcessInfo.processInfo.arguments.contains("--audio-watch") { startAudioWatch() }
     }
 
-    /// Effect voices cut off while still playing (a busy fight runs out of the 14), for `--audio-watch`.
+    /// Effect voices cut off while still playing, for `--audio-watch`.
     private var voiceSteals = 0
+    var effectStats: (active: Int, pending: Int, missed: Int, interrupted: Int) {
+        let now = CACurrentMediaTime()
+        return (slots.filter { $0.end > now }.count, sfxPending.count, staleEffects, voiceSteals)
+    }
 
     /// `--audio-watch`: logs every stretch where the final mix goes silent while music should be
     /// playing, and voice steals each second. A dropout heard with nothing logged happened after
@@ -299,6 +325,10 @@ final class SoundEngine {
                 let musicOn = self.musicCurrent.values.contains { $0 > 0.05 }
                 for gap in watch.takeGaps() where musicOn {
                     print(String(format: "[AudioWatch] output silent %.0f ms with music playing", gap))
+                }
+                if self.staleEffects > 0 || !self.sfxPending.isEmpty {
+                    print("[AudioWatch] pending keys \(self.sfxPending.count), missed effects \(self.staleEffects)")
+                    self.staleEffects = 0
                 }
                 if self.voiceSteals > 0 {
                     print("[AudioWatch] \(self.voiceSteals) effect voices cut off in the last second")
@@ -359,11 +389,11 @@ final class SoundEngine {
         environment.reverbParameters.enable = true
         environment.reverbParameters.level = -14
         environment.reverbParameters.loadFactoryReverbPreset(.smallRoom)
-        environment.outputVolume = sfxVolumeLevel * surroundGain
+        environment.outputVolume = spatialBusLevel
 
         ambMixer.outputVolume = ambVolumeLevel
         musicMixer.outputVolume = musicBaseVolume * surroundMusicTrim
-        stingerMixer.outputVolume = Self.musicBusLevel
+        stingerMixer.outputVolume = musicBaseVolume
         masterBus.outputVolume = isSurround ? 0.92 : 1.0
 
         musicReverb.loadFactoryPreset(.largeHall2)
@@ -393,8 +423,8 @@ final class SoundEngine {
             AudioUnitSetParameter(limiter.audioUnit, kLimiterParam_PreGain, kAudioUnitScope_Global, 0, 0, 0)
         }
 
-        // Mono 22050 Hz 3D SFX voice pool feeding `environment` with `.auto` spatial rendering.
-        let monoFormat = AVAudioFormat(standardFormatWithSampleRate: 22050, channels: 1)!
+        // Mono 44100 Hz 3D SFX voice pool feeding `environment` with `.auto` spatial rendering.
+        let monoFormat = AVAudioFormat(standardFormatWithSampleRate: Self.effectRate, channels: 1)!
         for _ in 0..<Self.voiceCount {
             let node = AVAudioPlayerNode()
             node.renderingAlgorithm = spatialAlgorithm
@@ -461,7 +491,7 @@ final class SoundEngine {
             meters.append((name, m))
             node.installTap(onBus: 0, bufferSize: 4096, format: nil, block: LevelMeter.tapBlock(m))
         }
-        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
+        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [meters] _ in
             var line = "[Levels]"
             for (name, m) in meters {
                 m.lock.lock()
@@ -596,9 +626,36 @@ final class SoundEngine {
         DispatchQueue.main.asyncAfter(deadline: .now() + t) { print("[SpeakerTest] done") }
     }
 
+    var isRunning: Bool { engine.isRunning }
+
+    #if os(iOS)
+    func setHeadTracking(_ enabled: Bool) {
+        if #available(iOS 18, *) {
+            environment.isListenerHeadTrackingEnabled = enabled
+            if !enabled {
+                environment.listenerAngularOrientation = AVAudio3DAngularOrientation(yaw: 0, pitch: 0, roll: 0)
+            }
+        }
+    }
+    #endif
+
+    // A closed game won't resume. Release observers as well as the audio graph.
+    func close() {
+        for observer in [routeObserver, interruptionObserver, configObserver].compactMap({ $0 }) {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        routeObserver = nil
+        interruptionObserver = nil
+        configObserver = nil
+        stop()
+    }
+
     func stop() {
         musicTimer?.invalidate()
         musicTimer = nil
+        slots.removeAll()
+        sfxPending.removeAll()
+        for p in directPlayers { p.stop() }
         for p in sfxPlayers { p.stop() }
         for p in ambPlayers.values { p.stop(); p.volume = 0 }
         for p in musicPlayers.values { p.stop() }
@@ -612,24 +669,28 @@ final class SoundEngine {
               let msg = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let type = msg["type"] as? String else { return }
 
+        let effectKeys = msg["effectKeys"] as? [String] ?? []
+        func effectKey(_ index: Int, _ fallback: String) -> String { index < effectKeys.count ? effectKeys[index] : fallback }
+        let priorities = msg["priorities"] as? [Int] ?? []
+        func priority(_ index: Int) -> Int { index < priorities.count ? priorities[index] : 1 }
         switch type {
         case "events":
             if let list = msg["list"] as? [String] {
                 let hasStinger = list.contains { Self.musicStingers.contains($0) }
-                for event in list {
+                for (i, event) in list.enumerated() {
                     if Self.musicStingers.contains(event) {
                         playStinger(event)
                     } else if hasStinger && Self.supersededByStinger.contains(event) {
                         continue
                     } else {
                         // UI / hero-centered events: clean front-center, dry.
-                        playSfx(event, gain: 0.7, x: 0, y: 0, z: -1.5, reverb: 0)
+                        playSfx(effectKey(i, event), gain: 0.7, x: 0, y: 0, z: -1.5, reverb: 0, priority: priority(i))
                     }
                 }
             }
         case "soundCues":
             if let list = msg["list"] as? [[String: Any]] {
-                for cue in list {
+                for (i, cue) in list.enumerated() {
                     guard let event = cue["event"] as? String else { continue }
                     let gain = Float(cue["gain"] as? Double ?? 0.7)
                     let pan = Float(cue["pan"] as? Double ?? 0)
@@ -642,8 +703,16 @@ final class SoundEngine {
                     // Cache each rendered voice separately, including on surround routes.
                     let take = cue["take"] as? Int ?? 0
                     let key = take > 0 ? "\(event)#\(take)" : event
-                    playSfx(key, gain: gain * (1 - muffle * 0.45), x: dx * 8.0, y: dz * 4.0, z: -dy * 8.0, reverb: spaceReverbBlend)
+                    playSfx(effectKey(i, key), gain: gain * (1 - muffle * 0.45), x: dx * 8.0, y: dz * 4.0, z: -dy * 8.0, reverb: spaceReverbBlend, priority: priority(i))
                 }
+            }
+        case "echo":
+            guard let event = msg["event"] as? String,
+                  let delay = msg["delayMs"] as? Double,
+                  let gain = msg["gain"] as? Double,
+                  let pan = msg["pan"] as? Double else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay / 1000) { [weak self] in
+                self?.playSfx(event, gain: Float(gain), x: Float(pan) * 8, y: 0, z: -2, reverb: 0, priority: 0)
             }
         case "ambience":
             let levels = msg["ambience"] as? [String: Any] ?? [:]
@@ -657,9 +726,12 @@ final class SoundEngine {
         case "fx", "fxPatch":
             let fx = (msg["fx"] as? [String: Any]) ?? (msg["patch"] as? [String: Any])
             if let fx {
+                #if os(iOS)
+                if let tracking = fx["headTracking"] as? Bool { setHeadTracking(tracking) }
+                #endif
                 if let sfx = fx["sfxVolume"] as? Double {
                     sfxVolumeLevel = Float(sfx) * Self.busLevel
-                    environment.outputVolume = sfxVolumeLevel * surroundGain
+                    environment.outputVolume = spatialBusLevel
                     updateAmbience(lastAmbience)
                 }
                 if let amb = fx["ambienceVolume"] as? Double {
@@ -726,60 +798,82 @@ final class SoundEngine {
         }
     }
 
-    private func playSfx(_ event: String, gain: Float, x: Float, y: Float, z: Float, reverb: Float) {
+    private func playSfx(_ event: String, gain: Float, x: Float, y: Float, z: Float, reverb: Float, priority: Int) {
         guard gain > 0.01 else { return }
         if let buffer = sfxCache[event] {
-            scheduleSfx(buffer, gain: gain, x: x, y: y, z: z, reverb: reverb)
+            scheduleSfx(buffer, gain: gain, x: x, y: y, z: z, reverb: reverb, priority: priority)
             return
         }
-        guard !sfxPending.contains(event) else { return }
-        sfxPending.insert(event)
+        // Coalesce synthesis, preserving each listener position during a cold start.
+        let request = PendingEffect(gain: gain, x: x, y: y, z: z, reverb: reverb, priority: priority, at: CACurrentMediaTime())
+        if sfxPending[event] != nil {
+            if sfxPending[event]!.count < 8 { sfxPending[event]!.append(request) }
+            else { staleEffects += 1 }
+            return
+        }
+        sfxPending[event] = [request]
         renderAudio("renderSfx", event) { [weak self] rate, bytes in
             guard let self else { return }
-            self.sfxPending.remove(event)
-            guard let buffer = Self.makeMonoBuffer(rate: rate, bytes: bytes) else { return }
+            let requests = self.sfxPending.removeValue(forKey: event) ?? []
+            guard rate == Self.effectRate, let buffer = Self.makeMonoBuffer(rate: rate, bytes: bytes) else {
+                self.staleEffects += requests.count
+                return
+            }
             self.sfxCache[event] = buffer
-            self.scheduleSfx(buffer, gain: gain, x: x, y: y, z: z, reverb: reverb)
+            let now = CACurrentMediaTime()
+            for r in requests {
+                guard now - r.at < 0.25 else { self.staleEffects += 1; continue }
+                self.scheduleSfx(buffer, gain: r.gain, x: r.x, y: r.y, z: r.z, reverb: r.reverb, priority: r.priority)
+            }
         }
     }
 
-    private func scheduleSfx(_ buffer: AVAudioPCMBuffer, gain: Float, x: Float, y: Float, z: Float, reverb: Float) {
+    private func scheduleSfx(_ buffer: AVAudioPCMBuffer, gain: Float, x: Float, y: Float, z: Float, reverb: Float, priority: Int) {
         guard ensureStarted(), !sfxPlayers.isEmpty else { return }
         let secs = Double(buffer.frameLength) / buffer.format.sampleRate
-        let player = pickVoice(sfxPlayers, &sfxBusyUntil, &nextVoice, seconds: secs)
+        guard let slot = pickVoice(seconds: secs, priority: priority) else { return }
+        let player = sfxPlayers[slot]
         player.stop()
         player.volume = max(0, min(1.2, gain))
+        #if os(iOS)
+        player.volume *= sfxVolumeLevel
+        #endif
         player.position = AVAudio3DPoint(x: x, y: y, z: z)
         player.reverbBlend = reverb
         // On surround the direct sound is panned by hand; the environment adds only the room.
-        let direct = playDirect(buffer, gain: gain, x: x, z: z)
+        let direct = playDirect(buffer, gain: gain, x: x, z: z, slot: slot)
         player.obstruction = direct ? -100 : 0
         if direct && reverb < 0.01 { return }
         player.scheduleBuffer(buffer, at: nil, options: [], completionHandler: nil)
         safePlay(player, "line 522")
     }
 
-    /// When each voice's current sound ends (`isPlaying` stays true after a buffer finishes).
-    private var sfxBusyUntil: [CFTimeInterval] = []
-    private var directBusyUntil: [CFTimeInterval] = []
+    /// Dry and room paths share a slot so one steal cuts the same sound on both.
+    private struct Slot {
+        var end: CFTimeInterval = 0
+        var priority = 0
+    }
+    private var slots: [Slot] = []
 
-    /// The next free voice after `cursor`, else the one that frees soonest. Counts a steal when the
-    /// chosen voice is still sounding, and books it for `seconds`.
-    private func pickVoice(_ pool: [AVAudioPlayerNode], _ busy: inout [CFTimeInterval], _ cursor: inout Int, seconds: Double) -> AVAudioPlayerNode {
-        if busy.count != pool.count { busy = Array(repeating: 0, count: pool.count) }
+    private func pickVoice(seconds: Double, priority: Int) -> Int? {
+        if slots.isEmpty { slots = Array(repeating: Slot(), count: Self.voiceCount) }
         let now = CACurrentMediaTime()
-        var pick = -1
-        for k in 0..<pool.count where busy[(cursor + k) % pool.count] <= now {
-            pick = (cursor + k) % pool.count
-            break
-        }
-        if pick < 0 {
-            pick = busy.indices.min { busy[$0] < busy[$1] } ?? 0
+        let free = slots.indices.lazy.map { (self.nextVoice + $0) % Self.voiceCount }.first { slots[$0].end <= now }
+        let index: Int
+        if let free { index = free }
+        else {
+            guard let victim = slots.indices.min(by: {
+                (slots[$0].priority, slots[$0].end) < (slots[$1].priority, slots[$1].end)
+            }), slots[victim].priority <= priority else {
+                staleEffects += 1
+                return nil
+            }
+            index = victim
             voiceSteals += 1
         }
-        cursor = (pick + 1) % pool.count
-        busy[pick] = now + seconds
-        return pool[pick]
+        nextVoice = (index + 1) % Self.voiceCount
+        slots[index] = Slot(end: now + seconds, priority: priority)
+        return index
     }
 
     // MARK: Direct surround panning
@@ -808,8 +902,8 @@ final class SoundEngine {
             return
         }
         speakerRing = ring.sorted { $0.az < $1.az }
-        // Effects are 22.05 kHz; the mixer converts to the hardware rate.
-        let fmt = AVAudioFormat(standardFormatWithSampleRate: 22050, channelLayout: layout)
+        // Effects are 44.1 kHz; the mixer converts to the hardware rate.
+        let fmt = AVAudioFormat(standardFormatWithSampleRate: Self.effectRate, channelLayout: layout)
         directFormat = fmt
         for _ in 0..<Self.voiceCount {
             let node = AVAudioPlayerNode()
@@ -838,7 +932,7 @@ final class SoundEngine {
     }
 
     /// Plays a mono effect panned by hand on a surround route; false when this route has no ring.
-    private func playDirect(_ mono: AVAudioPCMBuffer, gain: Float, x: Float, z: Float) -> Bool {
+    private func playDirect(_ mono: AVAudioPCMBuffer, gain: Float, x: Float, z: Float, slot: Int = 0) -> Bool {
         guard let fmt = directFormat, !directPlayers.isEmpty, mono.format.channelCount == 1,
               mono.format.sampleRate == fmt.sampleRate, let src = mono.floatChannelData?[0],
               let out = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: mono.frameLength),
@@ -851,7 +945,7 @@ final class SoundEngine {
         for (ch, g) in ringGains(az: az) where g > 0.0001 {
             for i in 0..<n { dst[ch][i] = src[i] * g }
         }
-        let player = pickVoice(directPlayers, &directBusyUntil, &nextDirectVoice, seconds: Double(mono.frameLength) / mono.format.sampleRate)
+        let player = directPlayers[slot]
         player.stop()
         player.volume = max(0, min(1.2, gain)) * sfxVolumeLevel * surroundGain * Self.directLevel
         player.scheduleBuffer(out, at: nil, options: [], completionHandler: nil)
@@ -861,7 +955,13 @@ final class SoundEngine {
 
     private func updateAmbience(_ levels: [String: Any]) {
         lastAmbience = levels
+        // Headphones expose two channels. Let .auto render directional sources
+        // binaurally there and choose the appropriate stereo mix on speakers.
+        #if os(iOS)
+        let spatializeBeds = true
+        #else
         let spatializeBeds = outputChannels > 2
+        #endif
         for layer in Self.ambienceLayers {
             let targetVol = Float(levels[layer] as? Double ?? 0)
             let pan = Float(levels["\(layer)Pan"] as? Double ?? 0)
@@ -875,7 +975,7 @@ final class SoundEngine {
                     bedTargets[layer] = max(0, min(1.8, targetVol * ambScale * 1.15))
                     player.position = AVAudio3DPoint(x: pan * 6.0, y: 0, z: -dirY * 6.0)
                 } else {
-                    bedTargets[layer] = max(0, min(1, targetVol * (spatializeBeds ? 0.82 : 1.0)))
+                    bedTargets[layer] = max(0, min(1, targetVol * (outputChannels > 2 ? 0.82 : 1.0)))
                     player.pan = max(-1, min(1, pan))
                 }
                 if targetVol > 0.004 && !player.isPlaying, ensureStarted(), let buf = ambBuffers[layer] {

@@ -12,7 +12,10 @@
  */
 import type { AcousticSpace } from "./acoustics";
 import { dbToGain, integratedLoudness, peakLinear } from "./loudness";
-import { RATE } from "./sound";
+import { RATE } from "./synth";
+
+/** Keep the original bed time constants and low-memory mobile loop rate. */
+export const BED_RATE = 22050;
 import { Biquad, lcg } from "./synth";
 
 export type AmbienceLayer =
@@ -125,7 +128,7 @@ function renderAmbienceRaw(layer: AmbienceLayer, seconds: number, rate = RATE, c
   const phaseShift = channel === 0 ? 0 : Math.PI * 0.42;
   // Whole cycles per loop, so slow LFOs line up at the seam.
   const lfo = (cycles: number, i: number) => Math.sin((TAU * cycles * i) / n + phaseShift);
-  const rateScale = rate / RATE;
+  const rateScale = rate / BED_RATE;
   if (layer === "tension") {
     // 55 Hz and 55.5 Hz beat once every two seconds; 82.5 Hz a fifth above. Whole cycles in any even-second loop.
     return periodic(n, (i) => {

@@ -9,11 +9,25 @@ const [, , directory = "tmp/little-fire-sheets", ...selection] = process.argv;
 const campaign = selection.includes("--campaign");
 const attract = selection.includes("--attract");
 const hud = attract || selection.includes("--hud");
-const lighting = hud || campaign || selection.includes("--lighting");
+const heroSheets = selection.includes("--heroes");
+const routine = selection.includes("--residents");
+const gate = selection.includes("--gate");
+const refuge = selection.includes("--refuge");
+const chores = selection.includes("--chores");
+const yards = selection.includes("--yards");
+const portrait = selection.includes("--camp-portrait");
+const closeCamps = selection.includes("--camp-trades");
+const arrivals = selection.includes("--arrivals");
+const camps = arrivals || portrait || closeCamps || selection.includes("--camps");
+const village = camps || chores || yards || refuge || gate || routine || selection.includes("--village");
+const lighting = village || heroSheets || hud || campaign || selection.includes("--lighting");
 const root = fileURLToPath(new URL("../shared/arcade/", import.meta.url));
 const bundle = buildSync({
   stdin: { resolveDir: root, contents: `
-    ${lighting ? `
+    ${lighting || selection.includes("--buildings") ? `
+      export { fbSizeFor } from "./pixel/raster3d";
+      export { drawVillage } from "./little-fire/passes/village";
+      export { doorOf } from "./little-fire/systems/village";
       export { IDLE_TICKS, SCENE_TICKS } from "./little-fire/attract";
       export { LittleFireRenderer } from "./little-fire/render";
       export { LittleFireSim } from "./little-fire/sim";
@@ -22,11 +36,16 @@ const bundle = buildSync({
       export { CYCLE_FRAMES } from "./little-fire/tuning";
     ` : ""}
     ${hud ? 'export { MemBackend } from "../../scripts/arcade-play/memory-backend";' : ""}
+    export { portal, yardProp, watchTower, norseRoof } from "./little-fire/passes/norse";
+    export { residentsAt } from "./little-fire/systems/residents";
+    export { HOUSEHOLDS } from "./little-fire/systems/residents";
     export { foeModel, HERO_SPECS, heroModel, npcModel } from "./little-fire/models";
     export { getForestMeshes, buildLogMesh, buildFirePitMesh, buildTentMesh, buildBridgeMesh } from "./little-fire/models";
     export { Framebuffer3D, makeCam3D } from "./pixel/raster3d";
     export { getFlora } from "./little-fire/flora";
     export { CharacterRigs } from "./little-fire/character-rigs";
+    export { heroPreview } from "./model-viewer/little-fire-hero";
+    export { ARMOR_IDS } from "./little-fire/equipment";
     export { foePreview } from "./model-viewer/little-fire-foes";
     export { FOES } from "./little-fire/foes";
     export { npcAccents } from "./model-viewer/little-fire-catalogue";
@@ -81,21 +100,25 @@ function sheet(name, entries, props = false, previews = null) {
     if (props || previews) {
       for (const side of rows.keys()) {
         const fb = new game.Framebuffer3D(cell, row);
-        const sign = side && !previews ? -1 : 1;
-        // Follow the nominal impulse, widening as the pieces separate.
-        const offset = previews ? -model * 1.4 / Math.sqrt(game.FOES[rows[side]].tuning.mass) : 0;
-        const cam = previews ? game.makeCam3D(
-          { x: distance * 0.36, y: offset - distance, z: zCenter + distance * 0.55 },
-          { x: 0, y: offset, z: zCenter }, cell, row, 48, 0.5,
-        ) : game.makeCam3D(
-          { x: sign * distance * 0.8, y: -sign * distance, z: zCenter + distance * 0.8 },
-          { x: 0, y: 0, z: zCenter }, cell, row, 40, 0.5,
-        );
-        if (previews) {
-          const { preview, start } = previews[side];
-          fb.drawBox(cam, -250, -250, -4, 250, 250, -0.1, 43, 49, 64);
-          preview.draw(fb, cam, start + model);
-        } else for (const mesh of [model].flat()) fb.drawMesh(cam, mesh, 0, 0, 0);
+        if (previews?.[side].draw) {
+          previews[side].draw(fb, model);
+        } else {
+          const sign = side && !previews ? -1 : 1;
+          // Follow the nominal impulse, widening as the pieces separate.
+          const offset = previews ? -model * 1.4 / Math.sqrt(game.FOES[rows[side]].tuning.mass) : 0;
+          const cam = previews ? game.makeCam3D(
+            { x: distance * 0.36, y: offset - distance, z: zCenter + distance * 0.55 },
+            { x: 0, y: offset, z: zCenter }, cell, row, 48, 0.5,
+          ) : game.makeCam3D(
+            { x: sign * distance * 0.8, y: -sign * distance, z: zCenter + distance * 0.8 },
+            { x: 0, y: 0, z: zCenter }, cell, row, 40, 0.5,
+          );
+          if (previews) {
+            const { preview, start } = previews[side];
+            fb.drawBox(cam, -250, -250, -4, 250, 250, -0.1, 43, 49, 64);
+            preview.draw(fb, cam, start + model);
+          } else for (const mesh of [model].flat()) fb.drawMesh(cam, mesh, 0, 0, 0);
+        }
         for (let y = 0; y < row; y++) for (let x = 0; x < cell; x++) {
           const index = y * cell + x;
           if (fb.zbuf[index]) square(center - cell / 2 + x, 42 + side * row + y, 1, fb.rgba.subarray(index * 4, index * 4 + 3));
@@ -185,11 +208,41 @@ if (hud) {
   process.exit(0);
 }
 
+// Keep the same row and column order in the rig and gameplay sheets.
+const heroes = Object.entries(game.HERO_SPECS);
+const outfits = [...game.ARMOR_IDS.filter(id => id !== "hearthplate"), "hearthplate"];
+if (heroSheets) {
+  mkdirSync(directory, { recursive: true });
+  const rigs = new game.CharacterRigs();
+  for (const id of outfits) {
+    sheet(id, heroes.map(([cls, spec]) => [spec.name, game.heroModel(cls, id, "standard", false)]));
+  }
+  for (const [name, weapon, sign, distance] of [
+    ["progression", "standard", 1, 29], ["backs", "standard", -1, 29],
+    ["forged", "forge", 1, 29],
+  ]) {
+    const rows = heroes.map(([cls, spec]) => ({
+      kind: spec.name,
+      draw(fb, armor) {
+        const cam = game.makeCam3D(
+          { x: sign * distance * 0.65, y: -sign * distance, z: 12 + distance * 0.85 },
+          { x: 0, y: 0, z: 12 }, fb.w, fb.h, 40, 0.5,
+        );
+        fb.drawBox(cam, -400, -400, -4, 400, 400, -0.1, 43, 49, 64);
+        game.heroPreview(rigs, cls, armor, weapon).draw(fb, cam, 0);
+      },
+    }));
+    sheet(name, outfits.map(id => [id, id]), false, rows);
+  }
+}
+
 // Capture the software 3D pass before the interface is composited.
 if (lighting) {
   mkdirSync(directory, { recursive: true });
-  const width = 288, height = 162;
-  const columns = campaign ? 3 : 2, rows = campaign ? game.ACT_DAYS : 2;
+  const viewport = portrait ? { width: 233, height: 320 } : { width: 288, height: 162 };
+  const { w: width, h: height } = game.fbSizeFor(viewport.width, viewport.height);
+  const columns = heroSheets ? outfits.length : gate ? 2 : campaign || village ? 3 : 2;
+  const rows = arrivals ? 9 : camps ? 6 : heroSheets ? heroes.length : campaign ? game.ACT_DAYS : 2;
   const stride = width * columns * 3 + 1;
   const pixels = Buffer.alloc(stride * height * rows);
   function capture(sim, index = -1) {
@@ -213,12 +266,194 @@ if (lighting) {
     }, sim);
     return (slot = index) => {
       index = slot;
+      if (village && !arrivals && !portrait && !closeCamps) renderer.camZoom = camps ? 2.35 : chores ? (slot === 5 ? 1.65 : 3.7) : yards ? 4.2 : refuge ? 1.45 : gate ? (slot < 2 ? 1.65 : 1.9) : routine ? (slot < 3 ? 1 : 2.1) : 3.5;
       captured = false;
       renderer.draw();
       if (slot >= 0 && !captured) throw new Error("Missing software frame");
     };
   }
-  if (campaign) {
+  if (heroSheets) {
+    for (const [row, [cls]] of heroes.entries()) {
+      const sim = new game.LittleFireSim({ width, height, standalone: true });
+      sim.standaloneSeed = 1;
+      sim.startGame(cls);
+      sim.cycleTick = Math.round(game.CYCLE_FRAMES * 0.38);
+      sim.phase = "day";
+      const draw = capture(sim);
+      for (const [column, armor] of outfits.entries()) {
+        sim.armor = armor;
+        draw(row * columns + column);
+      }
+    }
+    writeSheet("gameplay", width * columns, height * rows, pixels);
+  } else if (camps) {
+    const sim = new game.LittleFireSim({ ...viewport, standalone: true });
+    sim.standaloneSeed = 1;
+    sim.startGame("melee");
+    const sites = [...sim.npcs, sim.rimNomad];
+    sim.village.burned = true;
+    sites.push(sim.relocateRimNomad());
+    if (arrivals) {
+      sim.caveEntrance = sim.caveEntrances[0];
+      for (const point of [sim.fire, sim.caveEntrance, sim.village]) {
+        sites.push({ fireX: point.x, fireY: point.y });
+      }
+    }
+    for (const [row, site] of sites.entries()) {
+      sim.village.burned = row >= 5;
+      sim.rimNomad = sites[row >= 5 ? 5 : 4];
+      if (arrivals) {
+        const draw = capture(sim);
+        sim.t = sim.animT = sim.cycleTick = 1600;
+        sim.phase = "day";
+        for (let d = 170; d >= 14; d -= 2) {
+          const x = site.fireX, y = site.fireY - d;
+          Object.assign(sim.hero, { x, y, z: sim.surfaceZ(x, y) });
+          sim.t += 2;
+          const column = [110, 64, 14].indexOf(d);
+          draw(column < 0 ? -1 : row * columns + column);
+        }
+        continue;
+      }
+      for (const column of [0, 1, 2]) {
+        const night = column === 1;
+        sim.phase = night ? "night" : "day";
+        sim.cycleTick = sim.t = sim.animT = Math.round(game.CYCLE_FRAMES * (night ? .84 : .38));
+        sim.snowCover = column === 2 ? 1 : 0;
+        if (row < 4) {
+          site.level = column === 2 ? site.maxLevel : column;
+          site.stackFuel = night ? 10 : site.stackMax;
+        }
+        if (row >= 4) site.tradedToday = column === 2;
+        const behind = portrait && column === 2;
+        const side = Math.sign(site.x - site.fireX);
+        // Approach across the fire, beside the banner and from the opposite camera angle.
+        const [dx, dy] = closeCamps ? [[-12, -10], [-20, 9], [16, -15]][column] : [8, -10];
+        const x = behind ? site.x + side * 16 : site.fireX + side * dx;
+        const y = behind ? site.y + 15 : site.fireY + dy;
+        sim.npcTrade = closeCamps && row < 4 ? site : null;
+        sim.nomadTrade = closeCamps && row >= 4 ? site : null;
+        Object.assign(sim.hero, { x, y, z: sim.surfaceZ(x, y) });
+        const draw = capture(sim);
+        draw(-1);
+        draw(row * columns + column);
+      }
+    }
+    writeSheet(arrivals ? "arrivals" : portrait ? "camp-portrait" : closeCamps ? "camp-trades" : "camps", width * columns, height * rows, pixels);
+  } else if (chores) {
+    const sim = new game.LittleFireSim({ width, height, standalone: true });
+    sim.standaloneSeed = 1;
+    sim.startGame("melee");
+    const v = sim.village;
+    for (const [slot, [index, tick]] of [[1, 650], [6, 700], [0, 670], [2, 1020], [2, 1480], [-1, 3400]].entries()) {
+      Object.assign(sim, { cycleTick: tick, t: tick, animT: tick, phase: slot === 5 ? "dusk" : "day" });
+      const spot = index < 0 ? v : game.residentsAt(v, tick, sim.villageDressing)[index];
+      const x = spot.x + (index < 0 ? 0 : index === 1 ? 22 : slot === 3 ? -18 : -24), y = spot.y - (slot === 3 ? -10 : 12);
+      Object.assign(sim.hero, { x, y, z: sim.surfaceZ(x, y) });
+      const draw = capture(sim);
+      draw(-1);
+      draw(slot);
+    }
+    writeSheet("chores", width * columns, height * rows, pixels);
+  } else if (yards) {
+    const sim = new game.LittleFireSim({ width, height, standalone: true });
+    sim.standaloneSeed = 1;
+    sim.startGame("melee");
+    Object.assign(sim, { cycleTick: 1600, phase: "day", t: 1600, animT: 1600 });
+    const { props, gardens } = sim.villageDressing;
+    const garden = gardens.find(g => g.cottage === 2);
+    const spots = [props.find(p => p.kind === "cart"), props.find(p => p.kind === "rack"),
+      { x: (garden.x0 + garden.x1) / 2, y: (garden.y0 + garden.y1) / 2 }];
+    for (const [row, day] of [1, 4].entries()) {
+      sim.day = day;
+      if (sim.villageSystem.burnIfDue()) sim.relocateRimNomad();
+      for (const [column, spot] of spots.entries()) {
+        const x = spot.x + (column === 2 ? -22 : 20), y = spot.y - 9;
+        Object.assign(sim.hero, { x, y, z: sim.surfaceZ(x, y) });
+        const draw = capture(sim);
+        draw(-1);
+        draw(row * columns + column);
+      }
+    }
+    writeSheet("yards", width * columns, height * rows, pixels);
+  } else if (refuge) {
+    const sim = new game.LittleFireSim({ width, height, standalone: true });
+    sim.standaloneSeed = 1;
+    sim.startGame("melee");
+    Object.assign(sim, { state: "play", cycleTick: 500, phase: "day" });
+    sim.fire.fuel = sim.fire.maxFuel;
+    for (const [column, day] of [4, 5, 6].entries()) {
+      sim.day = day;
+      if (sim.villageSystem.burnIfDue()) sim.relocateRimNomad();
+      const a = sim.village.bearing;
+      for (let row = 0; row < 2; row++) {
+        for (let i = 0; i < (row ? 479 : 1); i++) sim.villageSystem.step();
+        const radius = 168 + column * 25;
+        const x = row ? 0 : Math.cos(a) * radius + 12, y = row ? 8 : Math.sin(a) * radius;
+        Object.assign(sim.hero, { x, y, z: sim.surfaceZ(x, y) });
+        const draw = capture(sim);
+        draw(-1);
+        draw(row * columns + column);
+      }
+    }
+    writeSheet("refuge", width * columns, height * rows, pixels);
+  } else if (gate) {
+    for (let i = 0; i < 4; i++) {
+      const sim = new game.LittleFireSim({ width, height, standalone: true });
+      sim.standaloneSeed = 1;
+      sim.startGame("range");
+      sim.cycleTick = sim.t = sim.animT = 1600;
+      sim.phase = "day";
+      sim.snowCover = i % 2;
+      sim.weather = i % 2 ? "snow" : "clear";
+      const v = sim.village;
+      const x = i < 2 ? v.x - Math.cos(v.bearing) * 128 : v.cottages[0].x;
+      const y = i < 2 ? v.y - Math.sin(v.bearing) * 128 - 24 : v.cottages[0].y - 2;
+      Object.assign(sim.hero, { x, y, z: sim.surfaceZ(x, y) });
+      const draw = capture(sim);
+      draw(-1);
+      draw(i);
+    }
+    writeSheet("gate", width * columns, height * rows, pixels);
+  } else if (routine) {
+    sheet("households", game.HOUSEHOLDS.map(({name, role, accent}, i) => [name, game.npcModel(role, accent, i)]));
+    for (const [column, tick] of [1500, 3400, 4300].entries()) {
+      const sim = new game.LittleFireSim({ width, height, standalone: true });
+      sim.standaloneSeed = 1;
+      sim.startGame("melee");
+      sim.cycleTick = sim.t = sim.animT = tick;
+      sim.phase = ["day", "dusk", "night"][column];
+      const v = sim.village;
+      const x = v.x, y = v.y - 24;
+      Object.assign(sim.hero, { x, y, z: sim.surfaceZ(x, y) });
+      const draw = capture(sim);
+      draw(-1);
+      draw(column);
+      draw(3 + column);
+    }
+    writeSheet("residents", width * columns, height * rows, pixels);
+  } else if (village) {
+    for (const [column, day] of [1, 4, 7].entries()) {
+      const sim = new game.LittleFireSim({ width, height, standalone: true });
+      sim.standaloneSeed = 1;
+      sim.startGame("melee");
+      sim.day = day;
+      sim.cycleTick = Math.round(game.CYCLE_FRAMES * .38);
+      sim.phase = "day";
+      if (sim.villageSystem.burnIfDue()) sim.relocateRimNomad();
+      const v = sim.village;
+      if (!v) throw Error("Missing village");
+      for (let row = 0; row < 2; row++) {
+        const c = row ? v.cottages[0] : v;
+        const x = c.x * .74 + v.x * .26 - 6, y = c.y * .74 + v.y * .26 - 16;
+        Object.assign(sim.hero, { x, y, z: sim.surfaceZ(x, y) });
+        const draw = capture(sim);
+        draw(-1);
+        draw(row * columns + column);
+      }
+    }
+    writeSheet("village", width * columns, height * rows, pixels);
+  } else if (campaign) {
     const sim = new game.LittleFireSim({ width, height, standalone: true });
     sim.standaloneSeed = 1;
     sim.startGame("melee");
@@ -271,6 +506,55 @@ if (lighting) {
     }
     writeSheet("lighting", width * columns, height * rows, pixels);
   }
+  process.exit(0);
+}
+
+if (selection.includes("--buildings")) {
+  mkdirSync(directory, { recursive: true });
+  const sim = new game.LittleFireSim({ width: 288, height: 162, standalone: true });
+  sim.standaloneSeed = 1;
+  sim.startGame("melee");
+  const rows = ["standing", "burning", "remnants"].map(stage => ({
+    kind: stage,
+    draw(fb, c) {
+      const { x, y, z } = c;
+      const { nx, ny } = game.doorOf(c, sim.village);
+      const d = c.variant === 3 ? 116 : 86;
+      const center = z + (stage === "standing" ? d * .23 : 4);
+      const cam = game.makeCam3D(
+        { x: x + d * (nx - .64 * ny), y: y + d * (ny + .64 * nx), z: center + d * .4 },
+        { x, y, z: center }, 240, 210, 40, .5);
+      // Keep the square and its pyre outside the isolated building view.
+      const village = { ...sim.village, x: x + nx * 150, y: y + ny * 150,
+        bearing: Math.atan2(-ny, -nx), cottages: [c], stall: null };
+      game.drawVillage({ cam, fb, cx: x, cy: y, cz: z, propR2: 42 ** 2,
+        heightAt: () => z, foregroundFade: () => "show",
+        sim: { village, villageStage: stage, t: 500, daylight: 1, snowCover: 0 } });
+    },
+  }));
+  sheet("buildings", ["HALL", "SMITHY", "TIMBER YARD", "COTTAGE"].map((title, i) =>
+    [title, sim.village.cottages[i]]), true, rows);
+  process.exit(0);
+}
+
+if (selection.includes("--craft")) {
+  mkdirSync(directory, { recursive: true });
+  const rows = [false, true].map(snow => ({
+    kind: snow ? "SNOW" : "CLEAR",
+    draw(fb, item) {
+      const { distance: d, z, mesh } = item;
+      const cam = game.makeCam3D({ x: d * .55, y: d, z: z + d * .48 },
+        { x: 0, y: 0, z }, 240, 210, 40, .5);
+      fb.drawMesh(cam, mesh(snow), 0, 0, 0);
+    },
+  }));
+  sheet("craft", [
+    ["HALL ROOF", { distance: 108, z: 16, mesh: snow => game.norseRoof({ variant: 3 }, snow) }],
+    ["LOOKOUT", { distance: 76, z: 24, mesh: game.watchTower }],
+    ["HALL DOOR", { distance: 43, z: 11, mesh: () => game.portal(3) }],
+    ["CASKS", { distance: 16, z: 4, mesh: snow => game.yardProp("barrel", snow) }],
+    ["WOOD RACK", { distance: 23, z: 3, mesh: snow => game.yardProp("woodpile", snow) }],
+  ], true, rows);
   process.exit(0);
 }
 

@@ -194,6 +194,12 @@ describe("LittleFireSim", () => {
     expect(heard.some(e => e.startsWith(`voice-${npc.id}-`) && !e.endsWith("hum") && !e.endsWith("huh"))).toBe(true);
     // Their babble keeps going while the trade close-up holds the world still.
     (sim as unknown as { openNpcTrade(n: typeof npc): void }).openNpcTrade(npc);
+    // A camp with nothing invested yet asks; a working camp hums.
+    expect(sim.soundCues.map(cue => cue.event)).toContain(`voice-${npc.id}-ask`);
+    sim.soundCues.length = 0;
+    sim.npcTrade = null;
+    npc.level = 1;
+    (sim as unknown as { openNpcTrade(n: typeof npc): void }).openNpcTrade(npc);
     expect(sim.soundCues.map(cue => cue.event)).toContain(`voice-${npc.id}-hum`);
     (sim as unknown as { setNpcSay(n: typeof npc, text: string): void }).setNpcSay(npc, "GOOD TIMBER FOR THE HEARTH");
     heard.length = 0;

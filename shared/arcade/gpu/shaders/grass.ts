@@ -161,7 +161,7 @@ uniform float uGradeSat;
 uniform float uDebugView;
 ${GI_SCENE_GLSL}uniform float uHasShadow;
 uniform mat4 uLightVP;
-uniform sampler2D uShadowMap;
+uniform highp sampler2DShadow uShadowMap;
 ${PT_SHADOW_GLSL}layout(location = 0) out vec4 oCol;
 layout(location = 1) out vec4 oGlow;
 layout(location = 2) out vec4 oNorm;
@@ -173,26 +173,37 @@ float unpackDepth(vec2 rg) {
 
 float sampleShadow(vec3 wp, vec3 n) {
   if (uHasShadow < 0.5) return 1.0;
-  vec4 lp = uLightVP * vec4(wp + n * 1.15, 1.0);
+  float ndl = clamp(dot(n, normalize(uSunDir)), 0.0, 1.0);
+  float normalOff = mix(1.0, 0.08, ndl);
+  vec4 lp = uLightVP * vec4(wp + n * normalOff, 1.0);
   vec3 p = lp.xyz * 0.5 + 0.5;
   if (p.x <= 0.01 || p.x >= 0.99 || p.y <= 0.01 || p.y >= 0.99 || p.z <= 0.0 || p.z >= 1.0) return 1.0;
-  float d = unpackDepth(texture(uShadowMap, p.xy).rg);
-  float vis = (p.z - 0.004 <= d) ? 1.0 : 0.0;
+  float slope = sqrt(max(0.0, 1.0 - ndl * ndl)) / max(ndl, 0.15);
+  float bias = 0.00035 + 0.0006 * clamp(slope, 0.0, 3.0);
+  float vis = texture(uShadowMap, vec3(p.xy, p.z - bias));
   float edge = smoothstep(0.01, 0.10, min(min(p.x, 1.0 - p.x), min(p.y, 1.0 - p.y)));
   return mix(1.0, vis, edge);
 }
 
 float samplePtShadow(int slot, vec3 wp, vec3 n) {
-  vec3 v = (wp + n * 1.1) - uPtShadowPos[slot];
-  float dist = length(v);
+  vec3 toLight = uPtShadowPos[slot] - wp;
+  float rawDist = length(toLight);
   float range = uPtShadowPrm[slot].x;
-  if (dist < 14.5 || dist >= range) return 1.0;
+  if (rawDist < 21.0 || rawDist >= range) return 1.0;
+  float ndl = clamp(dot(n, toLight / rawDist), 0.0, 1.0);
+  float normalOff = mix(0.9, 0.10, ndl);
+  vec3 v = (wp + n * normalOff) - uPtShadowPos[slot];
+  float dist = length(v);
+  if (dist < 21.0 || dist >= range) return 1.0;
   vec2 uv;
   if (!ptShadowUv(slot, v, uv)) return 1.0;
   float cur = dist / range;
+  float slope = sqrt(max(0.0, 1.0 - ndl * ndl)) / max(ndl, 0.2);
+  float bias = 0.003 + 0.0045 * clamp(slope, 0.0, 2.5);
   float d = unpackDepth(texture(uPtShadowMap, uv).rg);
-  float vis = (cur - 0.014 <= d) ? 1.0 : 0.0;
-  return mix(1.0, vis, 1.0 - smoothstep(0.84, 1.0, cur));
+  float vis = (cur - bias <= d) ? 1.0 : 0.0;
+  float innerFade = smoothstep(21.0, 26.0, dist);
+  return mix(1.0, vis, innerFade * (1.0 - smoothstep(0.84, 1.0, cur)));
 }
 
 void main() {

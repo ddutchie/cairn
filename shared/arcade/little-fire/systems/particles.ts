@@ -49,6 +49,24 @@ export class ParticleSystem {
     }
   }
 
+  /** Alternate boots, throwing a small fan back along the stride without consuming gameplay RNG. */
+  footSpray(h: { x: number; y: number; z: number; yaw: number; walkPhase: number }, surface: "snow" | "water"): void {
+    if (this.ctx.calm || this.ctx.particles.length + 3 > PARTICLE_CAP) return;
+    const side = Math.floor(h.walkPhase / Math.PI) % 2 ? -1 : 1;
+    const dx = Math.sin(h.yaw), dy = Math.cos(h.yaw), snow = surface === "snow";
+    for (let i = 0; i < 3; i++) {
+      const out = side * (.12 + i * .21), back = .52 - .14 * i;
+      const life = (snow ? 11 : 9) + i;
+      const gravity = snow ? .052 : .105;
+      this.ctx.particles.push({
+        x: h.x + side * dy * 2, y: h.y - side * dx * 2, z: h.z + .65,
+        vx: dy * out - dx * back, vy: -dx * out - dy * back, vz: gravity * (life - 1) / 2,
+        gravity, size: (snow ? 1 : .82) - .13 * i, life, maxLife: life, kind: "box",
+        color: snow ? "#e0effa" : i === 1 ? "#daffff" : "#85cce8",
+      });
+    }
+  }
+
   stepParticles(): void {
     const wind = this.ctx.calm ? 0 : treeWind(this.ctx.weather, this.ctx.gustWarn);
     for (let i = this.ctx.particles.length - 1; i >= 0; i--) {
@@ -56,11 +74,15 @@ export class ParticleSystem {
       if (p.hearth && wind) {
         // The stakes shelter low sparks. Smoke catches the breeze above them.
         const exposure = this.ctx.windbreak ? Math.min(1, 0.2 + Math.max(0, p.z - 12) / 14) : 1;
-        p.vx += wind * exposure * (p.kind === "smoke" ? 0.014 : 0.009);
+        p.vx += wind * (.85 + .3 * Math.sin((p.maxLife - p.life) * .21 + p.y * .09)) * exposure * (p.kind === "smoke" ? 0.014 : 0.009);
       }
       p.x += p.vx;
       p.y += p.vy;
       p.z += p.vz;
+      if (p.gravity) {
+        p.vz -= p.gravity;
+        p.size *= .97;
+      }
       p.vx *= 0.94;
       p.vy *= 0.94;
       if (--p.life <= 0) this.ctx.particles.splice(i, 1);

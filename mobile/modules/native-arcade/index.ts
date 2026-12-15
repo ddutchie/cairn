@@ -3,17 +3,26 @@ import { requireNativeView } from "expo";
 import { requireOptionalNativeModule } from "expo-modules-core";
 import type { ComponentType, Ref } from "react";
 
-interface NativeArcadeNative {
-  capabilities(): { metal: boolean; rayTracing: boolean };
+interface NativeAudio {
+  startAudio(id: number): Promise<boolean>;
+  audioMessage(id: number, json: string): Promise<void>;
+  stopAudio(id: number): Promise<void>;
+}
+
+interface NativeArcadeNative extends NativeAudio {
+  capabilities(): { metal: boolean; rayTracing: boolean; headTracking?: boolean };
 }
 
 const native = Platform.OS === "ios" ? requireOptionalNativeModule<NativeArcadeNative>("NativeArcade") : null;
+
+/** Older installed binaries keep using Expo Audio after an OTA update. */
+export const nativeArcadeAudio: NativeAudio | null = native?.startAudio ? native : null;
 
 /** Games the native Metal renderer currently supports. */
 export const NATIVE_ARCADE_GAMES: ReadonlySet<string> = new Set(["little-fire", "powder-run", "tideglass", "astro-miner", "wayfinder"]);
 
 /** Whether the native Metal arcade renderer is linked and this device can run it. */
-export function nativeArcadeCapabilities(): { metal: boolean; rayTracing: boolean } {
+export function nativeArcadeCapabilities(): { metal: boolean; rayTracing: boolean; headTracking?: boolean } {
   if (!native) return { metal: false, rayTracing: false };
   try {
     return native.capabilities();

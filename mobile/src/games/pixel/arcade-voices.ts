@@ -17,7 +17,8 @@ interface Voice<P> {
   unsubscribe: () => void;
 }
 
-const STALLED_MS = 5_000;
+// Allow a four-second cue plus its baked chamber tail and pitch jitter.
+const STALLED_MS = 8_000;
 
 /**
  * `remove()` only drops expo-audio's own reference. The native AVPlayer lives

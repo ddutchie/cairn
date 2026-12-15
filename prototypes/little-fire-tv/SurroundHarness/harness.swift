@@ -54,8 +54,30 @@ func report(_ title: String, _ buf: AVAudioPCMBuffer?, _ names: [String]) {
     for (name, lay, names) in configs {
         print("── \(name)")
         let fmt = AVAudioFormat(standardFormatWithSampleRate: 48000, channelLayout: lay)
+        // Simulate a cold cache. One render must serve both requests, then
+        // a fully occupied pool of warnings must reject an incidental cue.
+        if fmt.channelCount == 2 {
+            var finish: (@MainActor @Sendable (Double, Data) -> Void)?
+            var renders = 0
+            let e = SoundEngine(audioAssetsDir: assets, manualRenderFormat: fmt) { _, _, done in
+                renders += 1
+                finish = done
+            }
+            let warning = #"{"type":"events","list":["test"],"priorities":[3]}"#
+            e.handleHostMessage(warning)
+            e.handleHostMessage(warning)
+            precondition(renders == 1 && e.effectStats.pending == 1)
+            finish?(44100, noise(rate: 44100, seconds: 2))
+            precondition(e.effectStats.active == 2 && e.effectStats.pending == 0)
+            for _ in 2..<32 { e.handleHostMessage(warning) }
+            e.handleHostMessage(#"{"type":"events","list":["test"],"priorities":[0]}"#)
+            precondition(e.effectStats.missed == 1 && e.effectStats.interrupted == 0)
+            e.handleHostMessage(#"{"type":"events","list":["test"],"priorities":[4]}"#)
+            precondition(e.effectStats.interrupted == 1)
+            print("  Cold-cache replay and priority checks passed")
+        }
         func engine() -> SoundEngine {
-            SoundEngine(audioAssetsDir: assets, manualRenderFormat: fmt) { _, _, done in done(22050, noise(rate: 22050, seconds: 0.5)) }
+            SoundEngine(audioAssetsDir: assets, manualRenderFormat: fmt) { _, _, done in done(44100, noise(rate: 44100, seconds: 0.5)) }
         }
         do {
             let e = engine()

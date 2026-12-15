@@ -105,6 +105,30 @@ export function setupNight8(sim: any, W: number, H: number): void {
   for (let i = 0; sim.enemies.length < 12 && i < 20; i++) sim.spawnWaveEnemy();
 }
 
+/** Advance once at boot. Both backends then draw at alpha zero while temporal history settles. */
+export function setupFireCapture(sim: LittleFireSim, w: number, h: number,
+  scene: "title" | "day" | "dusk" | "night" | "river" | "hearth" | "coals", ticks: number, weather?: LittleFireSim["weather"]): void {
+  if (scene === "hearth" || scene === "coals") {
+    sim.startGame("magic");
+    sim.setPhase("night");
+    sim.fire.lit = true;
+    sim.fire.fuel = scene === "coals" ? 12 : 85;
+    sim.fire.stoked = 0;
+    if (weather) sim.weather = weather;
+  } else if (scene !== "title") {
+    setupNight8(sim, w, h);
+    if (scene === "river") {
+      sim.setPhase("day");
+      const bridge = sim.bridges.reduce((a, b) => Math.hypot(a.x, a.y) < Math.hypot(b.x, b.y) ? a : b);
+      sim.hero.x = bridge.x;
+      sim.hero.y = bridge.y;
+      sim.hero.z = sim.surfaceZ(bridge.x, bridge.y);
+    } else if (scene !== "night") sim.setPhase(scene);
+    if (weather) sim.weather = weather;
+  }
+  for (let i = 0; i < ticks; i++) sim.step();
+}
+
 /** In cartridge-menu order. */
 export const GAMES: HarnessGame[] = [
   game("workspace", OfficeSim, OfficeRenderer),

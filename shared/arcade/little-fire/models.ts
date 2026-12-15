@@ -93,6 +93,7 @@ function forgedWeaponVoxel(cls: HeroClass, x: number, y: number, z: number): str
   if (x < 8 || z < 5) return null;
   if (x === 8 && y === 3 && z >= 8 && z <= 9) return "#814f30"; // hand grip
   if (cls === "range") {
+    if (x === 9 && y === 1 && (z === 8 || z === 12)) return "#cdeb78";
     if (x === 9 && z <= 15) {
       const arc = 5.5 - 3.6 * Math.sin(Math.PI * (z - 5) / 10);
       if (Math.abs(y - arc) < 0.8) return z <= 6 || z >= 14 ? "#d9e6a0" : "#805335";
@@ -100,6 +101,7 @@ function forgedWeaponVoxel(cls: HeroClass, x: number, y: number, z: number): str
     }
     if (x >= 8 && y === 2 && z >= 9 && z <= 11) return "#72a556";
   } else if (cls === "magic") {
+    if (x === 9 && Math.abs(y - 3) === 2 && z >= 13 && z <= 14) return "#e79637";
     if (x === 9 && y === 3 && z <= 12) return z === 8 || z === 11 ? "#d99f54" : "#754423";
     if (z >= 12 && (z <= 14 || x === 9) && Math.abs(x - 9) + Math.abs(y - 3) <= 1) {
       return z === 14 ? "#fff0b2" : y === 3 ? "#ff7137" : "#c66d38";
@@ -111,12 +113,13 @@ function forgedWeaponVoxel(cls: HeroClass, x: number, y: number, z: number): str
       if (x === 9 && y === 3 && z >= 12 && z <= 14) return z === 13 ? "#ffffff" : "#ffe066";
       if ((y === 1 || y === 5) && z >= 12 && z <= 14 && x === 9) return "#ffd24a";
       if (x === 9 && y >= 2 && y <= 4 && (z === 11 || z === 15)) return "#ffbe3b";
-      if (y === 3 && z === 13 && (x === 8 || x === 10)) return "#fff4b8";
+      if (y === 3 && z >= 12 && z <= 14 && (x === 8 || x === 10)) return "#fff4b8";
     }
   } else {
+    if (x === 9 && y === 4 && z >= 11 && z <= 13) return "#dc843c";
     if (x === 9 && y === 3 && z <= 12) return z === 8 ? "#d59450" : "#603924";
     if (x >= 9 && z >= 10 && z <= 14 && y >= (z === 14 || z === 10 ? 1 : 0) && y <= 3) {
-      return y <= 1 ? "#fff0c6" : x === 9 && z === 12 ? "#e38035" : "#96a4ba";
+      return y === 0 ? "#fff0c6" : z === 12 && y === 2 ? "#ff983d" : y === 1 ? "#bfccdb" : "#65748e";
     }
   }
   return null;
@@ -216,6 +219,16 @@ export function heroModel(cls: HeroClass, armor: ArmorId = "clothes", weapon: We
   if (hit) return hit;
 
   const spec = HERO_SPECS[cls];
+  const plate = armor === "hearthplate", frost = armor === "rimeweave";
+  const lamp = armor === "lamplighter", mine = armor === "delver";
+  const trail = armor === "trailcoat", bare = armor === "clothes";
+  const keeper = cls === "keeper", warden = cls === "melee";
+  const cloth = keeper ? "#492746" : spec.cloak;
+  const trim = keeper ? "#ebb745" : spec.accent;
+  const steel = keeper ? "#b67b29" : "#758ba4";
+  const edge = keeper ? "#ffe086" : "#c2d6e2";
+  const fur = "#dcebec";
+
   const m = makeModel(11, 11, 16, (x, y, z) => {
     const dx = x - 5, dy = y - 5;
     const adx = Math.abs(dx), ady = Math.abs(dy);
@@ -225,139 +238,140 @@ export function heroModel(cls: HeroClass, armor: ArmorId = "clothes", weapon: We
       if (wv) return wv;
     }
 
-    // Boots & legs
     if (z < 4) {
-      if (adx !== 1 && adx !== 2) return null;
-      if (Math.abs(dy) <= 1) {
-        if (cls === "keeper") return z === 0 ? "#c9942a" : z === 1 ? "#ffd95a" : "#2e243a";
-        return z < 2 ? "#2b1d14" : "#3d4659";
-      }
-      return null;
+      if (adx < 1 || adx > 2 || ady > 1) return null;
+      if (z === 0) return "#291c1b";
+      if (plate) return z === 2 ? edge : "#46536a";
+      if (frost && z === 2) return fur;
+      return z === 1 ? "#69402b" : keeper ? "#302039" : "#35394b";
     }
 
-    // Layer each outfit over the base tunic. The class hat stays visible.
     if (z < 10) {
-      if (armor === "delver" || armor === "lamplighter" || armor === "rimeweave") {
-        const winter = armor === "rimeweave";
-        const back = dy === 3 && adx <= 2 && z <= 8;
-        if ((adx <= 3 && ady <= 2 && (adx < 3 || ady < 2)) || back) {
-          if (armor === "lamplighter" && dx === 2 && dy === -2 && z >= 6 && z <= 7) return "#fce197";
-          if (winter && z >= 8 && (dy === -2 || adx === 3)) return "#d7e9f4";
-          if (z === 6 && !winter) return adx === 0 ? "#d0b288" : "#594635";
-          if (winter) return dy >= 0 ? "#657e9b" : "#9bb2c8";
-          if (armor === "delver") return back ? "#596555" : "#89947a";
-          return back ? "#785638" : "#b88346";
-        }
-      } else if (armor === "trailcoat") {
-        if (z === 4 && dy >= 1 && dy <= 3 && adx <= 2) return "#e6b16d";
-        if (dy === 3 && adx <= 2 && z <= 8) return z === 5 ? "#d69e61" : "#9a643e";
-        if (adx <= 3 && ady <= 2 && (adx < 3 || ady < 2)) {
-          if (z === 6 && adx <= 2) return adx === 0 && dy === -2 ? "#f3cd83" : "#583823";
-          if (z >= 8 && (dy === -2 || adx === 3)) return z === 9 ? "#f2bf76" : "#c78245";
-          return dy > 0 ? "#ae713e" : "#8e5534";
-        }
-      } else if (armor === "hearthplate") {
-        if (adx >= 3 && adx <= 4 && ady <= 1 && z >= 8) {
-          return z === 9 || adx === 4 ? "#dec397" : "#657d91";
-        }
-        if (adx <= 2 && ady <= 3 && z >= 7) {
-          if (adx === 2 && ady >= 2) return "#bd9e75";
-          if (adx === 0 && ady === 3 && z === 8) return "#f7b963";
-          return z === 7 ? "#495d72" : "#a5b9cc";
-        }
-        if (adx <= 2 && ady <= 2 && z >= 5) return z === 6 ? "#574535" : "#56677b";
+      // Keep outer shoulder voxels on the arm joints and the cape on the spine.
+      if (adx === 4 && ady <= 1 && z >= 8) {
+        if (plate) return z === 9 ? edge : steel;
+        if (frost && z === 8) return "#a3becf";
+        if (mine && dx < 0) return z === 9 ? "#ad8753" : "#594435";
       }
-      if (cls === "keeper") {
-        // Broad gilded pauldrons & royal obsidian-gold divine armor
-        if (adx === 3 && ady <= 1 && z >= 8) return z === 9 ? "#ffe066" : "#d99e26";
-        if (adx > 3 || ady > 2) return null;
-        if (adx === 3 && ady === 2) return null;
-        if (z === 6 && adx <= 2 && ady <= 2) return adx === 0 && dy === -2 ? "#fff6b0" : "#e5ab2e";
-        // Flowing royal crimson & gold cape on the back (+Y)
-        if (dy >= 1) {
-          if (z === 4 || dx === 0) return "#e5ab2e";
-          return z % 2 ? "#9e2034" : "#7a1728";
+      if (adx === 3 && ady <= 1 && z >= 5) {
+        if (keeper && bare) {
+          if (z === 9) return "#c9b9a2";
+          if (z === 8) return "#847565";
+          if (z === 6) return trim;
         }
-        // Deep obsidian tunic with bright gilded sun-crest on the chest
-        if (adx === 0 && dy === -2 && z >= 7) return z === 8 ? "#ffe066" : "#d99e26";
-        if (adx === 1 && dy === -2 && z === 8) return "#c98e20";
-        if (adx === 3) return z === 5 ? "#d99e26" : "#262038";
-        return z >= 7 ? "#241e36" : "#1a1528";
+        if (z === 5) return bare && !keeper ? "#ca885d" : "#422832";
+        if (z === 6) return plate ? steel : bare ? cloth : "#855332";
+        if (plate) return z === 8 ? "#41516a" : edge;
+        if (frost) return z >= 8 ? fur : "#617e99";
+        if (trail && z >= 8) return "#bb723e";
+        if (lamp && z === 8) return "#ecb050";
+        return cloth;
       }
-      // Starter gear leaves the equipped armour silhouettes intact.
-      if (armor === "clothes" && cls === "melee" && adx >= 3 && adx <= 4 && ady <= 1 && z >= 8) {
-        return z === 9 ? "#b4b8bf" : "#586175";
+      if (adx > 2) return null;
+
+      // The back is visible for most of a northward walk.
+      if (dy === 3) {
+        if (keeper && bare) {
+          // Forked storm rune below the pelt.
+          if (z === 9) return "#c9b9a2";
+          if ((!dx && z >= 5 && z <= 7) || (adx === 1 && z === 8)) return "#8beeff";
+          return cloth;
+        }
+        if (bare) return null;
+        if (mine) {
+          if (adx > 1 || z < 5 || z > 8) return null;
+          return z === 8 ? "#bc8853" : z === 7 && !dx ? "#ffce78" : "#583a2e";
+        }
+        if (lamp && dx < 0 && z >= 5 && z <= 8) return z === 5 || z === 8 ? "#754323" : "#ffcf62";
+        if (frost && z >= 8) return z === 9 ? fur : "#acc8d7";
+        if (plate && z >= 8) return z === 9 ? edge : steel;
+        if (trail && z === 4 && dx >= 0) return null;
+        if (z === 5 + adx || (keeper && !dx && z === 7)) return trim;
+        return z === 4 ? "#352838" : cloth;
       }
-      if (adx > 3 || ady > 2) return null;
-      if (adx === 3 && ady === 2) return null;
-      if (z === 9 && adx <= 2 && dy === -2) return dx === 0 ? spec.accent : spec.cloak;
-      if (cls === "range" && dy === -2 && dx === z - 7) return "#b3814b";
-      if (cls === "magic" && dy === -2 && adx === 0 && z >= 7) return "#53bcad";
-      if (z === 6 && adx <= 2 && ady <= 2) return "#52331c"; // belt
-      // A split chevron on the back of the cloak.
-      if (dy === 2 && adx <= 1 && z === 7 + adx) return spec.accent;
-      if (dy >= 1 || adx === 3) return z % 2 ? spec.cloak : lerpHex(spec.cloak, "#0a0f1e", 0.2);
-      return z % 2 ? "#4a3b2c" : "#5e4b38";
+      if (dy === -3) {
+        if (plate && z >= 7) return adx === 0 && z === 8 ? trim : z === 7 + adx ? edge : steel;
+        if (lamp && dx === -2 && z >= 5 && z <= 8) return z === 5 || z === 8 ? "#925124" : "#ffcf62";
+        if (mine && adx === 2 && z >= 5 && z <= 6) return z === 6 ? "#b98b58" : "#69462d";
+        if (frost && z === 9) return fur;
+        return null;
+      }
+      if (ady > 2) return null;
+      if (keeper && bare && dy === -2 && z >= 7) {
+        if (!dx) return z === 8 ? "#8beeff" : trim;
+        if (z === 9) return adx === 2 ? "#c9b9a2" : trim;
+      }
+      if (z === 9) return frost ? fur : !dx && dy === -2 ? trim : cloth;
+      if (z === 6) return !dx && dy === -2 ? "#e5ae63" : "#452c26";
+      if (dy > 0) return z === 7 + adx && adx <= 1 ? trim : cloth;
+      if (plate) return z >= 7 ? steel : "#364258";
+      if (frost) return !dx ? cloth : "#63839e";
+      if (mine) return adx === 1 ? "#54392a" : "#778065";
+      if (lamp) return dx === 1 ? "#edaf4f" : "#89522d";
+      if (trail) return z === 7 + adx ? "#e0a360" : "#83492e";
+      if (cls === "range" && dx === z - 7) return "#be8949";
+      if (cls === "magic" || keeper) return !dx && z >= 7 ? trim : keeper ? "#271e36" : "#193951";
+      if (warden && adx === 2) return "#854327";
+      return "#50352a";
     }
 
-    // The Mystic's brim overhangs the shoulders. Keep it on the head joint.
+    // Headwear follows the head joint, including the edges of wide brims.
+    const band = plate ? edge : frost ? fur : lamp ? "#edaf4f" : mine ? "#815336" : trail ? "#c58346" : cloth;
+    // A brass lamp above the brow, a leather strap over the crown, or a
+    // knotted scarf trailing behind the head. Keep these readable from above.
+    if (lamp && dy === -3 && z >= 12 && z <= 13 && adx <= 1) return dx ? "#9b5d2b" : "#ffcf62";
+    if (mine && dx === 1 && ady <= 2 && z === 13) return dy === 0 ? "#d2a862" : "#67402e";
+    if (trail && dy === 3 && dx === -1 && z <= 12) return z === 12 ? "#edab60" : "#aa572e";
     if (cls === "magic" && z === 13 && adx <= 3 && ady <= 3 && adx + ady <= 4) {
-      return adx + ady >= 3 ? "#378f99" : "#173c57";
+      return adx + ady >= 3 ? bare ? "#378f99" : band : "#173c57";
     }
-    // Head & hood/hat
-    if (z < 14) {
-      if (cls === "keeper" && z === 13 && adx <= 2 && ady <= 2 && !(adx === 2 && ady === 2)) {
-        // Radiant gold circlet around the brow
-        return adx === 0 && dy === -2 ? "#fff6b0" : "#e5ab2e";
-      }
-      if (adx > 2 || ady > 2 || (adx === 2 && ady === 2)) return null;
-      if (z === 11 && dy === -2 && adx === 1) return cls === "keeper" ? "#fff6b0" : cls === "magic" ? "#2ee6c8" : "#1a1412"; // eyes
-      if (cls === "keeper") {
-        // Shadowed divine helm/visor with glowing golden eyes & gilded trim
-        if (dy <= -1 && z <= 12) return "#221b30";
-        return z === 12 ? "#d99e26" : "#2c243d";
-      }
-      if (cls === "melee") {
-        if (z === 13 || dy >= 0) return adx === 0 ? "#a8b3be" : "#586175";
-        if (z === 12) return "#a8b3be";
-        if (dx === 0 && z === 11) return "#76849a";
-      }
-      if (cls === "range" && dy === -2 && z === 10) return "#36512a";
-      if (dy <= -1 && z <= 12) return "#f0c8a0";
-      return spec.cloak;
+    // The Keeper's swept temple wings frame the crown on Hearthplate.
+    if (keeper && dy === 0) {
+      if (adx === 3 && z >= 12 && z <= 14) return z === 12 ? "#a97130" : trim;
+      if (adx === 4 && z === 14) return plate ? "#fff6b8" : "#8beeff";
+      if (adx === 4 && z === 15 && plate) return "#fff6b8";
     }
-
-    // Class crest/hat tip (Keeper wears a tall radiant sunburst crown/halo)
-    if (cls === "keeper") {
-      if (z === 14 && ((adx === 2 && ady === 0) || (adx === 0 && ady <= 2) || (adx === 1 && dy === -1))) {
-        return adx === 0 && ady === 0 ? "#ffe066" : "#e5ab2e";
-      }
-      if (z === 15 && ((adx === 0 && ady === 0) || (adx === 2 && dy === 0) || (adx === 0 && dy === -2))) {
-        return "#fff6b8";
-      }
+    if (z >= 14) {
+      if (keeper && plate) {
+        if (dy === 0 && adx <= 2 && (z === 14 || adx !== 1)) return z === 15 ? "#fff6b8" : trim;
+        if (!dx && ady <= 2 && z === 14) return trim;
+      } else if (cls === "range") {
+        if (dy === 0 && (dx === -2 || (z === 15 && dx === -3))) return z === 15 ? "#e1ed98" : trim;
+        if (z === 14 && adx <= 1 && ady <= 1) return cloth;
+      } else if (cls === "magic") {
+        if (z === 14 && adx <= 1 && ady <= 1) return plate ? steel : cloth;
+        if (z === 15 && !dy && dx === -1) return trim;
+      } else if (warden && plate && !dx && ady <= 1) {
+        return z === 14 ? cloth : trim;
+      } else if (frost && z === 14 && adx <= 1 && ady <= 1) return "#7496af";
       return null;
     }
-    if (cls === "range") {
-      // A pale leaf pinned to the left of the hood.
-      if (dy === 0 && (dx === -2 || (z === 15 && dx === -3))) return z === 15 ? "#e1ed98" : spec.accent;
-      if (z === 14 && adx <= 1 && ady <= 1) return spec.cloak;
-    } else if (cls === "magic") {
-      if (z === 14 && adx <= 1 && ady <= 1) return spec.accent;
-      if (z === 15 && adx === 0 && ady === 0) return "#74f9df";
-    } else if (dx === 0 && ady <= 1) {
-      return z === 14 ? "#bd5125" : spec.accent;
+    if (adx > 2 || ady > 2 || adx + ady > 3) return null;
+    if (z === 11 && dy === -2 && adx === 1) return keeper ? "#fff6b0" : cls === "magic" ? trim : "#201620";
+    if (lamp && z === 12 && dy === -2 && !dx) return "#975e2d";
+    if (z === 12 && cls !== "magic") return bare ? keeper ? trim : warden ? "#cc5028" : cloth : band;
+    if (plate && warden) return z === 11 && !dx && dy === -2 ? edge : steel;
+    if (frost && z === 10 && dy >= 0) return fur;
+    if (keeper) return dy < 0 && z <= 11 ? "#211b30" : plate ? steel : cloth;
+    if (warden) {
+      if (z === 11 && dy === -2) return "#efae76";
+      if (z === 13 && !bare) return frost ? "#7496af" : cloth;
+      return z === 10 ? "#613421" : "#482620";
     }
-    return null;
+    if (cls === "range" && z === 10 && dy === -2) return "#36512a";
+    if (dy <= -1 && z <= 11) return "#f0c8a0";
+    return plate && cls === "range" && adx === 2 ? steel : cloth;
   }, heroGlow(cls) ? { emissive: new Set(Object.keys(heroGlow(cls)!)) } : undefined);
 
   heroCache.set(key, m);
   return m;
 }
 
-/** Emissive hex palette for the Hearth Keeper's glowing crown tips, eyes, sun-buckle, and lightning weapon core. */
+/** Emissive hex palette for lanterns and the Keeper’s crown, eyes and weapon. */
 export function heroGlow(cls: HeroClass): Readonly<Record<string, number>> | undefined {
-  if (cls !== "keeper") return undefined;
+  if (cls !== "keeper") return { "#ffcf62": 0.85 };
   return {
+    "#ffcf62": 0.85,
     "#ffffff": 1,
     "#fff6b8": 0.9,
     "#fff6b0": 1,
@@ -370,8 +384,8 @@ export type NpcRole = "smith" | "wayfarer" | "keeper" | "mystic" | "peddler";
 
 const npcCache = new Map<string, Model>();
 
-export function npcModel(role: NpcRole, accent: string): Model {
-  const key = `${role}:${accent}`;
+export function npcModel(role: NpcRole, accent: string, household = -1): Model {
+  const key = `${role}:${accent}:${household}`;
   const hit = npcCache.get(key);
   if (hit) return hit;
 
@@ -386,6 +400,11 @@ export function npcModel(role: NpcRole, accent: string): Model {
             ? "#5c3a6e"
             : "#2e6b7e";
 
+  const beard = role === "smith" || role === "wayfarer" || (role === "peddler" && household < 0);
+  const hair = ["#a14624", "#6d3825", "#cb843b", "#e5c28b", "#532d24", "#78301c", "#71503d"][household]
+    ?? (beard ? "#a95e32" : "#d19a56");
+  const wool = lerpHex(cloak, accent, .38);
+  const braid = !beard && role !== "mystic";
   const m = makeModel(11, 11, 16, (x, y, z) => {
     const dx = x - 5, dy = y - 5;
     const adx = Math.abs(dx), ady = Math.abs(dy);
@@ -411,6 +430,18 @@ export function npcModel(role: NpcRole, accent: string): Model {
       return z === 12 ? "#fff6c2" : "#ffe066";
     }
 
+    // Wool shoulder mantle, bronze brooches and tablet-woven tunic edging.
+    if (z === 9 && adx <= 3 && ady <= 2) {
+      if (dy === -2 && adx === 1) return "#f7c969";
+      return adx + ady > 3 ? "#98816b" : "#d4c0a0";
+    }
+    if (z === 4 && adx <= 2 && ady <= 2) return (x + y) % 2 ? wool : "#dcac63";
+    if (z === 6 && dx === 0 && dy === -2) return "#ebb259";
+    if (z === 3 && adx >= 1 && adx <= 2 && ady <= 1) return "#97724f";
+    if (beard && dy === -3 && z >= 8 && z <= 10 && adx <= z - 8)
+      return z === 8 ? "#dca151" : dx === 0 ? hair : lerpHex(hair, "#321a11", .26);
+    if (braid && dy === 3 && dx === 0 && z >= 7 && z <= 13)
+      return z === 8 ? "#e7b04b" : z % 2 ? hair : lerpHex(hair, "#fff1c6", .24);
     if (z < 4) {
       return (adx === 1 || adx === 2) && ady <= 1 ? (z < 2 ? "#241810" : "#3a322c") : null;
     }
@@ -434,15 +465,14 @@ export function npcModel(role: NpcRole, accent: string): Model {
     if (z < 14) {
       if (adx > 2 || ady > 2 || (adx === 2 && ady === 2)) return null;
       if (z === 11 && dy === -2 && adx === 1) return "#1a1412";
-      if (dy <= -1 && z <= 12) return "#ecc49c";
-      return accent;
+      if (z === 13 && !beard) return dx === 0 && dy === -2 ? "#ffd176" : wool;
+      if (dy <= -1 && z <= 12 && adx < 2) return "#ecc49c";
+      return role === "mystic" ? cloak : hair;
     }
-    // A close iron cap and a tapered hood break up the wide traveler brims.
-    if (role === "smith") return z === 14 && adx + ady <= 3 && adx <= 2 && ady <= 2 ? "#687384" : null;
-    if (role === "mystic") return adx + ady <= 16 - z ? (z === 15 ? "#2ee6c8" : cloak) : null;
-    // Wide traveler hat brim & crown
-    if (z === 14 && adx <= 3 && ady <= 3 && adx + ady <= 4) return accent;
-    if (z === 15 && adx <= 1 && ady <= 1) return lerpHex(accent, "#fff2a0", 0.3);
+    if (role === "smith") return adx + ady <= (z === 14 ? 3 : 1) && adx <= 2 && ady <= 2 ? (dx ? "#525660" : "#aa9370") : null;
+    if (role === "mystic" || role === "peddler") return adx + ady <= 16 - z ? (z === 15 ? accent : cloak) : null;
+    if (z === 14 && adx <= 2 && ady <= 2 && adx + ady <= 3) return hair;
+    if (z === 15 && adx <= 1 && dy >= 0 && dy <= 1 && household !== 5) return hair;
     return null;
   });
 

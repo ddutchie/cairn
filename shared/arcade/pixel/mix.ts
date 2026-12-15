@@ -2,19 +2,19 @@
  * How the hosts mix the arcade's effects: one set of rules for desktop and
  * mobile, so a burst of hits sounds the same on both. Repeats of the same
  * effect from the same direction inside `REPEAT_MS` are dropped, at most
- * `MAX_VOICES` play at once (lowest priority goes first), and a loudness
+ * the host voice limit plays at once (lowest priority goes first), and a loudness
  * budget turns down a pile-up instead of letting it clip. Pure TypeScript.
  */
 
-import { cuePriority, isTactile } from "./sound";
+import { mixCategory } from "./mastering";
+import { cuePriority, isTactile, PLAYER_ACTIONS } from "./sound";
 
 /** The same effect from the same side again this soon is dropped. */
 export const REPEAT_MS = 50;
-/** Effects playing at once, on either host. */
-export const MAX_VOICES = 16;
-
-/** Weapon releases and chops are the player's own input: every one is heard. */
-const EVERY_ONE = new Set(["chop", "fire-bow", "fire-blade", "fire-forge", "fire-magic"]);
+/** Concurrent Web Audio effects. */
+export const MAX_VOICES = 32;
+/** Expo allocates a native player thread for each slot. */
+export const EXPO_VOICES = 16;
 
 /** Pan in five steps, so spatial copies share cached files and throttle by side. */
 export function panStep(pan: number): number {
@@ -26,7 +26,7 @@ export class CueGate {
 
   /** True when `event` heard from `pan` may play at `now` (ms); records it when so. */
   allow(event: string, pan = 0, now = Date.now()): boolean {
-    if (EVERY_ONE.has(event)) return true;
+    if (PLAYER_ACTIONS.has(event)) return true;
     const key = `${event}@${panStep(pan)}`;
     if (now - (this.last.get(key) ?? -Infinity) < REPEAT_MS) return false;
     this.last.set(key, now);
@@ -44,22 +44,32 @@ export class CueGate {
  * hurts (priority 2+) always play at full level so the player hears danger.
  */
 export class LoudnessBudget {
-  private energy = 0;
-  private at = 0;
+  // An impact pile-up should attenuate other impacts, not the next voice,
+  // equipment rustle or footstep. The host limiter still covers the full mix.
+  private readonly groups = new Map<string, { energy: number; at: number }>();
 
   constructor(private readonly ceiling = 1.5, private readonly tau = 90) {}
 
-  admit(gain: number, now = Date.now(), priority = 1): number {
-    this.energy *= Math.exp(-Math.max(0, now - this.at) / this.tau);
-    this.at = now;
-    const scale = priority >= 2 ? 1 : Math.max(0.35, Math.min(1, this.ceiling / (this.energy + gain)));
-    this.energy += gain * scale;
+  admit(gain: number, now = Date.now(), priority = 1, event = ""): number {
+    if (priority >= 2) return 1;
+    const group = event.startsWith("amb-move-") ? "movement"
+      : event.startsWith("amb-gear-") || event.startsWith("amb-kit-") ? "equipment"
+      : /^amb-(effort|breath|pain|alert)-/.test(event) ? "voice"
+      : mixCategory(event);
+    let state = this.groups.get(group);
+    if (!state) {
+      state = { energy: 0, at: now };
+      this.groups.set(group, state);
+    }
+    state.energy *= Math.exp(-Math.max(0, now - state.at) / this.tau);
+    state.at = now;
+    const scale = Math.max(0.35, Math.min(1, this.ceiling / (state.energy + gain)));
+    state.energy += gain * scale;
     return scale;
   }
 
   reset(): void {
-    this.energy = 0;
-    this.at = 0;
+    this.groups.clear();
   }
 }
 

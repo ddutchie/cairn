@@ -84,7 +84,7 @@ describe("A Little Fire progression", () => {
       const frame = chrome();
       const tab = (["equipment", "camp", "hero"] as const);
       for (const id of tab) {
-        tap(sim, frame[id]);
+        tap(sim, frame[id]!);
         expect(sim.sheetTab).toBe(id);
         expect(chrome()).toEqual(frame);
       }
@@ -98,7 +98,7 @@ describe("A Little Fire progression", () => {
     wanderer.discovered = true;
     const before = { x: sim.hero.x, y: sim.hero.y, tick: sim.cycleTick };
     tap(sim, sim.sheetButtonRect());
-    tap(sim, sim.sheetLayout().camp);
+    tap(sim, sim.sheetLayout().camp!);
     expect(sim.selectedCamp.id).toBe("hearth");
     tap(sim, sim.campLayout().cards.find(card => card.site.id === wanderer.id)!);
     expect(sim.selectedCamp.wanderer).toBe(wanderer);
@@ -139,6 +139,8 @@ describe("A Little Fire progression", () => {
     expect(sim.showSheet).toBe(true);
     tap(sim, sim.sheetLayout().close);
     tap(sim, sim.caveExitButtonRect());
+    expect(sim.caveExitConfirm).toBe(true);
+    tap(sim, sim.caveExitConfirmLayout().exit);
     expect(sim.cave).toBeNull();
     expect(sim.weapon).toBe("forge");
   });
@@ -215,8 +217,39 @@ describe("A Little Fire progression", () => {
     expect(sim.hero.wood).toBe(4);
     expect(sim.campTopUps).toBe(1);
     expect(sim.npcUnlock).toBeNull();
+    expect(sim.npcTrade).toBeNull();
     expect(sim.tradeWithNpc("topup", smith)).toBe(false);
     expect(sim.hero.wood).toBe(4);
+  });
+
+  it("keeps the trade panel open after topping up a fire while another top-up or upgrade is available", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320, controller: "gamepad" });
+    sim.startGame("range");
+    const smith = sim.npcs.find(n => n.id === "smith")!;
+    smith.level = 1;
+    smith.stackFuel = 10;
+    sim.hero.x = smith.fireX;
+    sim.hero.y = smith.fireY;
+    sim.hero.wood = 2;
+
+    sim.setKey("KeyE", true);
+    sim.setKey("KeyE", false);
+    expect(sim.npcTrade).toBe(smith);
+
+    // First top-up: stack is still not full and 1 wood remains, so panel stays open on secondary.
+    sim.setKey("KeyE", true);
+    sim.setKey("KeyE", false);
+    expect(sim.campTopUps).toBe(1);
+    expect(sim.hero.wood).toBe(1);
+    expect(sim.npcTrade).toBe(smith);
+    expect(sim.tradeFocus).toBe("secondary");
+
+    // Second top-up spends the last wood; neither top-up nor upgrade is affordable, so panel closes.
+    sim.setKey("KeyE", true);
+    sim.setKey("KeyE", false);
+    expect(sim.campTopUps).toBe(2);
+    expect(sim.hero.wood).toBe(0);
+    expect(sim.npcTrade).toBeNull();
   });
 
   it("has the bot maintain an active craft and reserve the remaining wood", () => {
@@ -900,6 +933,8 @@ describe("Cavern expedition", () => {
     for (let i = 0; i < 120; i++) sim.step();
     const hp = sim.hero.hp;
     tap(sim, sim.caveExitButtonRect());
+    expect(sim.caveExitConfirm).toBe(true);
+    tap(sim, sim.caveExitConfirmLayout().exit);
     expect(sim.cave).toBeNull();
     expect(sim.storyCard?.kind).toBe("left");
     expect(sim.relics).toEqual([]);
@@ -913,6 +948,101 @@ describe("Cavern expedition", () => {
     expect(sim.storyCard).toBeNull();
     sim.step();
     expect(sim.cycleTick).toBe(clock + 1);
+  });
+
+  it("ignores B (Escape) in the cave and uses Menu (KeyG) to open Graphics + Exit Cavern", () => {
+    const sim = openCave();
+    const cave = sim.cave;
+    expect(cave).not.toBeNull();
+
+    // Pressing B (Escape) in the cave does not exit or open a menu.
+    expect(sim.setKey("Escape", true)).toBe(true);
+    sim.setKey("Escape", false);
+    expect(sim.cave).toBe(cave);
+    expect(sim.showSheet).toBe(false);
+    expect(sim.caveExitConfirm).toBe(false);
+
+    // Pressing Menu (KeyG) opens the unified sheet on the GFX tab, with Exit Cavern at the bottom.
+    sim.setKey("KeyG", true);
+    sim.setKey("KeyG", false);
+    expect(sim.showSheet).toBe(true);
+    expect(sim.sheetTab).toBe("graphics");
+    expect(sim.sheetLayout().caveExit).not.toBeNull();
+
+    // Pressing B (Escape) closes the menu and keeps the hero in the cave.
+    sim.setKey("Escape", true);
+    sim.setKey("Escape", false);
+    expect(sim.showSheet).toBe(false);
+    expect(sim.cave).toBe(cave);
+
+    // Re-open Menu (KeyG), step Up from row 0? No, Up from 0 focuses tab bar; Up again? ArrowUp wraps only within rows,
+    // so tapping the Exit Cavern row in GFX retreats from the cave.
+    sim.setKey("KeyG", true);
+    sim.setKey("KeyG", false);
+    tap(sim, sim.sheetLayout().caveExit!);
+    expect(sim.showSheet).toBe(false);
+    expect(sim.cave).toBeNull();
+    expect(sim.storyCard?.kind).toBe("left");
+  });
+
+  it("opens caveExitConfirm on KeyG when hideGraphicsMenu is true", () => {
+    const sim = openCave();
+    Object.defineProperty(sim, "hideGraphicsMenu", { value: true });
+    const cave = sim.cave;
+
+    sim.setKey("KeyG", true);
+    sim.setKey("KeyG", false);
+    expect(sim.caveExitConfirm).toBe(true);
+    expect(sim.caveExitFocus).toBe("stay");
+
+    sim.setKey("ArrowRight", true);
+    sim.setKey("ArrowRight", false);
+    expect(sim.caveExitFocus).toBe("exit");
+    sim.setKey("Space", true);
+    sim.setKey("Space", false);
+    expect(sim.caveExitConfirm).toBe(false);
+    expect(sim.cave).toBeNull();
+    expect(sim.storyCard?.kind).toBe("left");
+    expect(cave).not.toBeNull();
+  });
+
+  it("dashes on B (Escape) with a 1.5s cooldown on both surface and cave", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320, controller: "gamepad" });
+    sim.startGame("range");
+    const startX = sim.hero.x;
+
+    // Hold D and press B (Escape) to dash east and set 90-tick cooldown.
+    sim.setKey("KeyD", true);
+    expect(sim.setKey("Escape", true)).toBe(true);
+    sim.setKey("Escape", false);
+    sim.setKey("KeyD", false);
+    expect(sim.hero.dashTimer).toBe(LittleFireSim.DASH_TICKS);
+    expect(sim.hero.dashCd).toBe(LittleFireSim.DASH_COOLDOWN);
+
+    // Pressing B again during cooldown does not re-trigger dash.
+    for (let i = 0; i < LittleFireSim.DASH_TICKS; i++) sim.step();
+    expect(sim.hero.x).toBeGreaterThan(startX + 30);
+    expect(sim.hero.dashTimer).toBe(0);
+    expect(sim.hero.dashCd).toBe(LittleFireSim.DASH_COOLDOWN - LittleFireSim.DASH_TICKS);
+    expect(sim.dashHero()).toBe(false);
+
+    // Wait out the remaining cooldown, then dash works again.
+    for (let i = 0; i < LittleFireSim.DASH_COOLDOWN - LittleFireSim.DASH_TICKS; i++) sim.step();
+    expect(sim.hero.dashCd).toBe(0);
+
+    // Also works in the cave without exiting.
+    const caveSim = openCave();
+    expect(caveSim.sheetLayout().camp).toBeNull();
+    caveSim.setControllerConnected("gamepad");
+    const caveStartY = caveSim.hero.y;
+    caveSim.setKey("KeyW", true);
+    expect(caveSim.setKey("Escape", true)).toBe(true);
+    caveSim.setKey("Escape", false);
+    caveSim.setKey("KeyW", false);
+    expect(caveSim.cave).not.toBeNull();
+    expect(caveSim.hero.dashTimer).toBe(LittleFireSim.DASH_TICKS);
+    for (let i = 0; i < LittleFireSim.DASH_TICKS; i++) caveSim.step();
+    expect(caveSim.hero.y).toBeGreaterThan(caveStartY + 20);
   });
 
   it("routes a room with no onward edge back to the other end of its incoming edge", () => {

@@ -172,3 +172,54 @@ describe("idle four-legged foes", () => {
   });
 });
 
+
+it("gives four distinct resting poses and keeps snow out of caves", async () => {
+  const { evaluateHero } = await import("./passes/hero");
+  const { LittleFireSim } = await import("./sim");
+  const sim = new LittleFireSim({ width: 320, height: 180 });
+  sim.startGame("range");
+  const f = { sim, rigs: new CharacterRigs(), heroMove: 0, lastWalk: sim.hero.walkPhase };
+  sim.animT = 65;
+  sim.fire.lit = false;
+  const poses = new Set<string>();
+  for (const cls of ["melee", "keeper", "range", "magic"] as const) {
+    sim.heroClass = cls;
+    poses.add(JSON.stringify(evaluateHero(f).pose));
+  }
+  expect(poses.size).toBe(4);
+  sim.weather = "snow";
+  const cold = evaluateHero(f).pose;
+  sim.weather = "clear";
+  expect(evaluateHero(f).pose).not.toEqual(cold);
+  sim.discoverCave();
+  Object.assign(sim.hero, sim.caveEntrance);
+  expect(sim.enterCave()).toBe(true);
+  const sheltered = evaluateHero(f).pose;
+  sim.weather = "snow";
+  expect(evaluateHero(f).pose).toEqual(sheltered);
+});
+
+it("lets a visitor wake a dozing smith and ends the greeting wave", async () => {
+  const { campPose } = await import("./passes/npcs");
+  const kit = new CharacterRigs().getNpcRig("smith", "#ee9944");
+  const pose = (near: boolean, speech: number) => campPose(kit, "smith", 60, 10, near, speech, true, false);
+  expect(pose(false, -1).lift).toBeLessThan(pose(true, -1).lift);
+  expect(pose(true, 28).parts[kit.slot.armL!].pitch).toBeLessThan(pose(true, 80).parts[kit.slot.armL!].pitch - .7);
+});
+
+it("samples a fresh trail once and yields immediately to a pounce or cave pursuit", async () => {
+  const { stalker } = await import("./foes/stalker");
+  const e = foe("stalker");
+  const b = stalker.brain!(e.id);
+  const ctx = { hero: { x: 110, y: 0 }, inCave: false, soundAt: () => {} } as unknown as import("./foes/types").FoeCtx;
+  const target = (distance: number) => stalker.target!(e, b, ctx, distance, 200);
+  expect(target(110)).toBe("hold");
+  for (let i = 0; i < 21; i++) target(110);
+  expect(target(110)).toBe(true);
+  expect(target(180)).toBe(false);
+  expect(target(110)).toBe("hold");
+  expect(stalker.target!(e, b, { ...ctx, inCave: true }, 110, 200)).toBe(true);
+  b.cooldown = 0;
+  expect(target(70)).toBe("hold");
+  expect(b.crouch).toBeGreaterThan(0);
+});

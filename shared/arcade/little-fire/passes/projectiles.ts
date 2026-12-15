@@ -20,6 +20,7 @@ export function drawProjectiles(f: ProjectilesFrame): void {
     const rig = fb.lights;
     fb.setLights(null);
     for (const p of s.projectiles) {
+      if (fb.sphereHidden(cam, p.x, p.y, p.z, p.cls === "magic" ? 22 : 10)) continue;
       if (p.axe) {
         // The Warden's axe, end over end: a haft and a head turning about its middle.
         const a = s.animT * 0.55 + p.id;
@@ -143,20 +144,24 @@ export function drawParticles(f: ProjectilesFrame): void {
     for (const p of s.particles) {
       const kind = p.kind ?? "box";
       if (kind === "box") {
+        const hs = p.size * 0.75;
+        if (fb.sphereHidden(cam, p.x, p.y, p.z, hs * 1.8)) continue;
         if (lightsOff) { fb.glowPaint = 0; fb.setLights(prevLights); lightsOff = false; }
         const [pr, pg, pb] = rgb(p.color);
-        const hs = p.size * 0.75;
         fb.drawBox(cam, p.x - hs, p.y - hs, p.z - hs, p.x + hs, p.y + hs, p.z + hs, pr, pg, pb, true);
       } else if (kind === "ember") {
-        if (!lightsOff) { prevLights = fb.lights; fb.setLights(null); lightsOff = true; }
         const age = 1 - p.life / Math.max(1, p.maxLife);
-        const [pr, pg, pb] = rgb(p.color);
         const hs = Math.max(0.5, p.size * 0.42 * (1 - age * 0.45));
+        if (fb.sphereHidden(cam, p.x, p.y, p.z, hs * 1.8)) continue;
+        if (!lightsOff) { prevLights = fb.lights; fb.setLights(null); lightsOff = true; }
+        const [pr, pg, pb] = rgb(p.color);
         fb.glowPaint = Math.round((24 + 160 * nightK) * (1 - age * 0.5));
         fb.drawBox(cam, p.x - hs, p.y - hs, p.z - hs, p.x + hs, p.y + hs, p.z + hs, pr, pg, pb);
       } else if (kind === "smoke") {
-        if (!lightsOff) { prevLights = fb.lights; fb.setLights(null); lightsOff = true; }
         const age = 1 - p.life / Math.max(1, p.maxLife);
+        const hs = 0.9 + age * 1.15;
+        if (fb.sphereHidden(cam, p.x, p.y, p.z, hs * 1.8)) continue;
+        if (!lightsOff) { prevLights = fb.lights; fb.setLights(null); lightsOff = true; }
         let sr = 138, sg = 143, sb = 160;
         if (p.z < 50) {
           const d2Main = s.fire.lit && s.fire.fuel > 0 ? (p.x - s.fire.x) ** 2 + (p.y - s.fire.y) ** 2 : 1e9;
@@ -168,12 +173,13 @@ export function drawParticles(f: ProjectilesFrame): void {
           }
           if (nearFire) { sr = 198; sg = 136; sb = 92; }
         }
-        const hs = 0.9 + age * 1.15;
         fb.glowPaint = 0;
         fb.stipple = true;
         fb.drawBox(cam, p.x - hs, p.y - hs, p.z - hs, p.x + hs, p.y + hs, p.z + hs, sr, sg, sb);
         fb.stipple = false;
       } else if (fb.gpuOnly && kind === "spark") {
+        const reach = (Math.abs(p.vx) + Math.abs(p.vy) + Math.abs(p.vz)) * 3.2 + 2;
+        if (fb.sphereHidden(cam, p.x, p.y, p.z, reach)) continue;
         if (!lightsOff) { prevLights = fb.lights; fb.setLights(null); lightsOff = true; }
         const [pr, pg, pb] = rgb(p.color);
         const tx = p.x - p.vx * 3, ty = p.y - p.vy * 3, tz = p.z - p.vz * 3;
@@ -184,6 +190,7 @@ export function drawParticles(f: ProjectilesFrame): void {
           fb.drawBox(cam, p.x - 0.8, p.y - 0.8, p.z - 0.8, p.x + 0.8, p.y + 0.8, p.z + 0.8, pr, pg, pb);
         }
       } else if (fb.gpuOnly && kind === "firefly") {
+        if (fb.sphereHidden(cam, p.x, p.y, p.z, Math.max(2, p.size * 1.5))) continue;
         const [pr, pg, pb] = rgb(p.color);
         const tw = 0.35 + 0.65 * Math.abs(Math.sin(s.t * 0.25 + p.x * 0.11 + p.y * 0.07));
         const rad = Math.max(1.3, p.size * 0.95 * tw);

@@ -16,6 +16,11 @@ const MODULE = path.join(__dirname, "..", "modules", "native-arcade");
 const OUT = path.join(MODULE, "ios", "NativeGame.js");
 
 function main() {
+  // CocoaPods resolves its resource list before Metro starts on a fresh iOS build.
+  // Bake now as well so the pod can include the loops on the very first install.
+  if (process.platform === "darwin" && !process.argv.includes("--check")) {
+    require("./gen-arcade-music.js");
+  }
   const esbuildPath = path.join(ROOT, "node_modules", "esbuild", "lib", "main.js");
   if (process.argv.includes("--if-available") && !fs.existsSync(esbuildPath) && fs.existsSync(OUT)) {
     console.log("[gen-native-arcade] using the checked-in bundle");

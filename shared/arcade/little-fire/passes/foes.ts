@@ -164,6 +164,19 @@ export function foePose(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["fo
   if (idle && mv < 1 && !anim?.gait && !e.windup && !e.struck) {
     if (fr.quad) quadIdleLayer(pose, QUAD_SLOTS, s.animT, 1 - mv, e.id * 97);
     else idleLayer(pose, fr.slots, s.animT, 1 - mv, e.id * 97);
+    const t = s.animT + e.id * 97;
+    const watch = Math.max(0, Math.sin(t * .026)) ** 3 * (1 - mv);
+    if (e.kind === "crawler") {
+      // Probe the ground twice with the snout, counterbalancing with the tail.
+      pose.parts[QUAD_SLOTS.head].pitch += watch * (.32 + .16 * Math.sin(t * .22));
+      pose.parts[QUAD_SLOTS.tail].yaw += watch * .48 * Math.sin(t * .09);
+    } else if (e.kind === "brute") {
+      // Turn the shoulders to survey the perimeter, keeping both arms low.
+      const turn = watch * .32 * Math.sin(t * .045);
+      pose.parts[0].yaw += turn;
+      const head = posePart(fr.kit, pose, "head");
+      if (head) head.yaw += turn;
+    }
   }
   // Tells: every strike rears back before it lands, so it can be read and dodged.
   // Settle into the ready pose slightly early so the silhouette holds before contact.

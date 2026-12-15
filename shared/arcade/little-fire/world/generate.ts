@@ -4,6 +4,7 @@
  * before it filled in, so neither can be rearranged.
  */
 import type { ArcadeProject } from "../../pixel/arcade-data";
+import { outsideBeds } from "../systems/refuge";
 import { decorRadius, placeDecor, type DecorProp, type DecorSource } from "../decor";
 import type { FencePost, RockProp, TorchWard, TreeNode, WandererCamp } from "../sim";
 import { WORLD_R } from "../tuning";
@@ -57,6 +58,7 @@ export function generateWorld(
     isWater: (x, y) => terrain.waterAt(x, y),
     isDirtPath: (x, y) => terrain.isDirtPath(x, y),
     groundHeight: (x, y) => terrain.groundHeight(x, y),
-  }, WORLD_R);
+  }, WORLD_R).filter(outsideBeds);
+  draft.rocks = draft.rocks.filter(outsideBeds);
   return { ...draft, torches: [], decor, decorBlockers: decor.filter((d) => decorRadius(d) > 0) };
 }

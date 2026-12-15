@@ -46,6 +46,7 @@ export type HostToGameMsg =
   | { type: "wake"; probe: number }
   | { type: "calm"; calm: boolean }
   | { type: "fx"; fx: Partial<ArcadeFx> }
+  | { type: "audioStats"; lines: string[] }
   | { type: "copyResult"; id: number; ok: boolean };
 
 /** Game → app. */
@@ -54,8 +55,8 @@ export type GameToHostMsg =
   | { type: "frame"; probe: number }
   | { type: "impactEcho"; echo: AcousticEcho; audible: boolean; debug: boolean }
   | { type: "feedback"; pulses: Pulse[] }
-  | { type: "soundCues"; list: LittleFireCue[] }
-  | { type: "events"; list: string[]; reflection?: AcousticReflection }
+  | { type: "soundCues"; list: LittleFireCue[]; priorities?: number[]; effectKeys?: string[] }
+  | { type: "events"; list: string[]; priorities?: number[]; effectKeys?: string[]; reflection?: AcousticReflection }
   | { type: "acoustics"; space: string; tick: number; reflection: AcousticReflection | null }
   | { type: "best"; best: number }
   | { type: "over"; over: boolean; cleared?: string[] }
@@ -103,6 +104,7 @@ export interface GameOutbox {
 /** Turns what a sim produces each frame into `GameToHostMsg`s, the same way in every runtime. */
 export function createGameOutbox(sim: OutboxSim, best: number, post: (msg: GameToHostMsg) => void, game?: Gpu3DGameId): GameOutbox {
   const feedback = game === "little-fire" ? new FeedbackGate() : undefined;
+  let audioStyle: ArcadeFx["audioStyle"] | undefined;
   let vibration: boolean | undefined;
   let savedBest = best;
   let ended = false;
@@ -118,6 +120,10 @@ export function createGameOutbox(sim: OutboxSim, best: number, post: (msg: GameT
       if (feedback && vibration !== undefined && vibration !== fx.vibration) {
         post({ type: "fxPatch", patch: { vibration: fx.vibration } });
       }
+      if (feedback && audioStyle !== undefined && audioStyle !== fx.audioStyle) {
+        post({ type: "fxPatch", patch: { audioStyle: fx.audioStyle } });
+      }
+      audioStyle = fx.audioStyle;
       vibration = fx.vibration;
       if (feedback && vibration && (sim.events.length || sim.soundCues?.length)) {
         const pulses = feedback.take(sim.events, sim.soundCues ?? [], Date.now());

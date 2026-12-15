@@ -6,9 +6,15 @@
  */
 
 /** Sample rate of the mobile WAVs and the ambience loops. Desktop renders at its context's rate. */
-export const RATE = 22050;
+export const RATE = 44100;
+export const MAX_EFFECT_SECONDS = 4;
+/** Mono PCM, signed float samples in [-1, 1]. Shared between all takes. */
+export interface Sample {
+  pcm: Float32Array;
+  rate: number;
+}
 
-export type Wave = "square" | "triangle" | "sawtooth" | "sine" | "noise";
+export type Wave = "sample" | "square" | "triangle" | "sawtooth" | "sine" | "noise";
 export type FilterShape = "low" | "high" | "band";
 
 export interface Tone {
@@ -21,7 +27,7 @@ export interface Tone {
   d: number;
   /** Peak volume, 0 to 1. */
   v: number;
-  /** Attack in seconds (default 2 ms, at most a tenth of `d`), so a note swells in instead of clicking. */
+  /** Attack in seconds. Defaults to the shorter of 2 ms and a tenth of the note. */
   a?: number;
   /** Seconds held at the peak after the attack, before the decay. */
   hold?: number;
@@ -29,6 +35,13 @@ export interface Tone {
   filter?: FilterShape;
   /** Cutoff in Hz for a filtered tonal wave. */
   cut?: number;
+  /** End cutoff for an exponential sweep on a filtered oscillator or sample. */
+  cutTo?: number;
+  /** Optional post-hold decay into a sustained fraction, then a release. */
+  sustain?: { decay: number; level: number; release: number };
+  /** For sample voices, f is the playback ratio and offset is in seconds. */
+  sample?: Sample;
+  offset?: number;
   /** Filter resonance (default 0.71, or 1.4 for band-pass). */
   q?: number;
   /** Cents: a second voice this far sharp, for a thicker, beating tone. */
@@ -86,7 +99,7 @@ function blep(t: number, dt: number): number {
   return 0;
 }
 
-function oscillator(wave: Exclude<Wave, "noise">, phase: number, dt: number): number {
+function oscillator(wave: Exclude<Wave, "noise" | "sample">, phase: number, dt: number): number {
   switch (wave) {
     case "sine": return Math.sin(2 * Math.PI * phase);
     case "triangle": return 1 - 4 * Math.abs(phase - 0.5);
@@ -104,6 +117,28 @@ export function lcg(seed: number): () => number {
   };
 }
 
+/** A tapered slice of a mono recording. Offsets and lengths are in seconds.
+ * A positive playback ratio controls pitch independently of the output rate. */
+export function sampleSlice(sample: Sample, at: number, offset: number, seconds: number, ratio: number, v: number): Tone {
+  if (!(sample.rate > 0 && ratio > 0 && seconds > 0 && offset >= 0 && at >= 0)) throw new RangeError("Invalid sample slice");
+  const d = Math.min(seconds, (sample.pcm.length / sample.rate - offset) / ratio, MAX_EFFECT_SECONDS - at);
+  if (!(d > 0)) throw new RangeError("Sample slice outside clip");
+  return { wave: "sample", sample, at, offset, f: ratio, d, v, a: Math.min(.006, d / 3),
+    sustain: { decay: .02, level: 1, release: Math.min(.016, d / 3) } };
+}
+
+/** Seeded, overlapping grains with independent source positions and playback speeds. */
+export function grains(sample: Sample, start: number, span: number, count: number, v: number, seed: number): Tone[] {
+  const random = lcg(seed);
+  const length = sample.pcm.length / sample.rate;
+  return Array.from({ length: count }, (_, i) => {
+    const at = start + (i + .4 + .35 * random()) * span / count;
+    const d = Math.min(length * .6, .052 + .024 * random());
+    const offset = (random() + 1) * .5 * (length - d * 1.2);
+    return sampleSlice(sample, at, offset, d, 1 + .19 * random(), v * (.78 + .22 * random()));
+  });
+}
+
 /** Samples recomputing a sliding filter: often enough to sound smooth, rare enough to be cheap. */
 const FILTER_STRIDE = 16;
 
@@ -112,13 +147,21 @@ export function renderPcm(tones: Tone[], gain = 0.8, rate = RATE, seed = 1): Flo
   const length = Math.max(1, Math.ceil(Math.max(...tones.map((t) => t.at + t.d)) * rate));
   const mix = new Float32Array(length);
   const noise = lcg(seed);
+  // Preserve noise power per Hz in a fixed passband as the Nyquist limit rises.
+  const noiseGain = Math.sqrt(rate / 22050);
   for (const t of tones) {
     const from = Math.floor(t.at * rate), n = Math.max(1, Math.floor(t.d * rate));
     const attack = Math.max(1, Math.floor((t.a ?? Math.min(0.002, t.d * 0.1)) * rate));
     const hold = Math.floor((t.hold ?? 0) * rate);
     const decayN = Math.max(1, n - attack - hold);
     // Volume decays and frequency slides exponentially: one multiply per sample.
+    if (t.v <= 0) continue;
     const decay = Math.pow(0.001 / t.v, 1 / decayN);
+    const sustain = t.sustain;
+    const decaySamples = sustain ? Math.max(1, sustain.decay * rate) : 1;
+    const releaseSamples = sustain ? Math.max(1, sustain.release * rate) : 1;
+    const sample = t.sample;
+    let cursor = (t.offset ?? 0) * (sample?.rate ?? 0);
     const slide = t.to ? Math.pow(t.to / t.f, 1 / n) : 1;
     const shape: FilterShape | undefined = t.wave === "noise" ? (t.filter ?? "low") : t.filter;
     const filter = shape ? new Biquad(shape, t.wave === "noise" ? t.f : (t.cut ?? 2000), t.q ?? (shape === "band" ? 1.4 : 0.71), rate) : undefined;
@@ -127,10 +170,26 @@ export function renderPcm(tones: Tone[], gain = 0.8, rate = RATE, seed = 1): Flo
     let f = t.f, env = 0, phase = 0, phase2 = 0.25;
     for (let i = 0; i < n && from + i < length; i++) {
       env = i < attack ? (t.v * i) / attack : i < attack + hold ? t.v : (i === attack + hold ? t.v : env * decay);
+      if (sustain) {
+        const after = Math.max(0, i - attack - hold);
+        const level = 1 - (1 - sustain.level) * Math.min(1, after / decaySamples);
+        env = t.v * Math.min(1, i / attack) * level * Math.min(1, (n - i) / releaseSamples);
+      }
+      if (filter && t.cutTo && t.wave !== "noise" && i % FILTER_STRIDE === 0) {
+        const start = t.cut ?? 2000;
+        filter.set(start * Math.pow(t.cutTo / start, i / n));
+      }
       let s: number;
-      if (t.wave === "noise") {
+      if (t.wave === "sample") {
+        if (!sample || cursor < 0 || cursor >= sample.pcm.length) break;
+        const index = Math.floor(cursor);
+        const a = sample.pcm[index];
+        s = a + ((sample.pcm[index + 1] ?? 0) - a) * (cursor - index);
+        cursor += f * sample.rate / rate;
+        if (filter) s = filter.run(s);
+      } else if (t.wave === "noise") {
         if (filter && i % FILTER_STRIDE === 0) filter.set(f);
-        s = filter!.run(noise());
+        s = filter!.run(noise()) * (shape === "high" ? 1 : noiseGain);
       } else {
         const fNow = t.vib ? f * (1 + t.vib * Math.sin(vibW * i)) : f;
         const dt = fNow / rate;

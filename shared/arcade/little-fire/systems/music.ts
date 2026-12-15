@@ -58,8 +58,10 @@ export function computeMusicLevels(input: MusicDirectorInput): MusicLevels {
   }
   if (input.bossActive) {
     return {
-      boss: 0.95,
-      ...(input.bossEnraged ? { "boss-enraged": 0.85 } : {}),
+      // Both boss stems are mastered hot. Share the available level as
+      // the drums enter so the attack warning stays above the score.
+      boss: input.bossEnraged ? 0.43 : 0.57,
+      ...(input.bossEnraged ? { "boss-enraged": 0.36 } : {}),
     };
   }
   if (input.inCave) {
@@ -68,9 +70,9 @@ export function computeMusicLevels(input: MusicDirectorInput): MusicLevels {
       return { "cave-sanctuary": 0.78 };
     }
     const isCrypt = input.space === "crypt";
-    const combatLift = clamp((input.danger - 1.5) * 0.22, 0, 0.55);
+    const combatLift = clamp((input.danger - 1.5) * 0.15, 0, 0.4);
     return {
-      ...(isCrypt ? { crypt: 0.82 } : { cave: 0.82 }),
+      ...(isCrypt ? { crypt: 0.59 } : { cave: 0.66 }),
       ...(combatLift > 0.05 ? { "night-combat": combatLift } : {}),
     };
   }
@@ -78,27 +80,27 @@ export function computeMusicLevels(input: MusicDirectorInput): MusicLevels {
     // Base brooding layer always plays; Viking war drums & horn fade in with danger.
     const intensity = clamp((input.danger - 0.8) / 4.2, 0, 1);
     return {
-      "night-base": 0.82,
-      ...(intensity > 0.04 ? { "night-combat": intensity * 0.92 } : {}),
+      "night-base": 0.66 - intensity * 0.21,
+      ...(intensity > 0.04 ? { "night-combat": intensity * 0.46 } : {}),
     };
   }
   if (input.phase === "dusk") {
-    return input.afterlife ? { valhalla: 0.72, dusk: 0.35 } : { dusk: 0.78 };
+    return input.afterlife ? { valhalla: 0.72, dusk: 0.35 } : { dusk: 0.64 };
   }
   // Day exploration: shifts by Valhalla / Act I Standing Village / Act II Burned Village / Act IV Winter / Sunlit Clearing.
   if (input.afterlife) {
     return { valhalla: 0.75 };
   }
   if (input.inVillage) {
-    return { village: 0.82 };
+    return { village: 0.46 };
   }
   if (input.winter || input.act >= 4) {
     return { "day-winter": 0.78 };
   }
   if (input.act === 2) {
-    return { "day-ruins": 0.78 };
+    return { "day-ruins": 0.65 };
   }
-  return { day: 0.75 };
+  return { day: 0.63 };
 }
 
 /** Damped per-track music mixer (mirrors `AmbienceMix` with slower musical crossfades). */

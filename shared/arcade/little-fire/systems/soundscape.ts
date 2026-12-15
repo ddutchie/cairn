@@ -8,13 +8,17 @@ import { type AcousticEcho, type AcousticProbe, type AcousticReflection, type Ac
 import type { AmbienceLevels } from "../../pixel/ambience";
 import { arcadeFx } from "../../pixel/fx-settings";
 import { clamp } from "../../pixel/kinds";
-import { TAKES, type LittleFireCue } from "../../pixel/sound";
+import { FOLEY } from "../foley";
+import { cuePriority, TAKES, type LittleFireCue } from "../../pixel/sound";
+import { CAVE_STEP } from "../cave-relief";
 import { CAVE_TILE, caveTileKey, CRYPT_FROM } from "../cave";
 import { nearbyCaveScenery } from "../cave-scenery";
 import { FOES } from "../foes";
 import type { Enemy } from "../sim";
 import { nextAmbientCall, type AmbientCall } from "../soundscape";
 import { isGusty, isRainy, isSnowy, SNOW_LINE } from "../weather";
+import { CLEARING_R } from "./village";
+import { localsAt } from "./residents";
 import { actForDay } from "../acts";
 import type { SimCtx } from "./ctx";
 import { computeMusicLevels, type MusicLevels } from "./music";
@@ -23,9 +27,9 @@ import { computeMusicLevels, type MusicLevels } from "./music";
 const REFLECTION_TICKS = 21;
 
 export type SoundCtx = Pick<SimCtx,
-  | "afterlife" | "animT" | "bridgeDeckAt" | "cave" | "cavePathOpen" | "cozyMode" | "currentZone" | "day" | "enemies" | "events"
+  | "cycleTick" | "armor" | "heroClass" | "trees" | "village" | "afterlife" | "animT" | "bridgeDeckAt" | "cave" | "cavePathOpen" | "cozyMode" | "currentZone" | "day" | "enemies" | "events"
   | "fire" | "hero" | "isCaveGateBlockedKey" | "isWater" | "npcUnlock" | "npcs" | "phase" | "rimNomad" | "riverCenterY" | "rocks"
-  | "snowDepthAt" | "soundRand" | "state" | "surfaceZ" | "t" | "torches" | "villageHome" | "villageStage" | "weather" | "zoneAt">;
+  | "snowDepthAt" | "soundRand" | "state" | "surfaceZ" | "t" | "torches" | "villageDressing" | "villageHome" | "villageStage" | "weather" | "zoneAt">;
 
 /**
  * What a ray-tracing renderer heard around the hero (the native Metal renderer's nativeHearing):
@@ -55,6 +59,7 @@ export class SoundSystem {
   constructor(private readonly ctx: SoundCtx) {}
 
   readonly soundCues: LittleFireCue[] = [];
+  cueStats = { peak: 0, full: 0, distant: 0, last: "" };
   /** Debug: the last sounds played (only while the sound-cue overlay is on), newest last. */
   readonly debugLog: { event: string; x: number; y: number; gain: number; muffle: number; blocked: boolean; at: number }[] = [];
 
@@ -65,29 +70,51 @@ export class SoundSystem {
   private readonly voiceTakes = new Map<string, number>();
   private lastCaller?: Enemy["kind"];
 
-  soundAt(event: LittleFireCue["event"], source: { x: number; y: number; z?: number }): void {
+  soundAt(event: LittleFireCue["event"], source: { x: number; y: number; z?: number }, level = 1): void {
     const { x, y } = source;
     const distance = Math.hypot(x - this.ctx.hero.x, y - this.ctx.hero.y);
-    if (distance >= 240 || this.soundCues.length >= 48) return;
+    if (distance >= 240) {
+      this.cueStats.distant++;
+      return;
+    }
+    // Reserve eight slots for gameplay and displace a low-priority cue
+    // when a warning arrives after a full batch of combat hits.
+    if (this.soundCues.length >= 48 || (event.startsWith("amb-") && this.soundCues.length >= 40)) {
+      const priority = cuePriority(event);
+      const victim = priority >= 2 ? this.soundCues.findIndex(c => cuePriority(c.event) < priority) : -1;
+      this.cueStats.full++;
+      this.cueStats.last = victim < 0 ? event : this.soundCues[victim].event;
+      if (victim < 0) return;
+      this.soundCues.splice(victim, 1);
+    }
+    if (event.startsWith("amb-wound-")) {
+      if (this.ctx.animT < this.nextWound || this.ctx.animT < this.hushUntil) return;
+      this.nextWound = this.ctx.animT + 21;
+    }
     const blocked = this.soundObstructed(x, y);
     const warning = event.startsWith("foe-") && event.endsWith("-tell");
     // Special attacks such as a bat dive have their own timers.
-    if (warning) this.nextEnemyCall = Math.max(this.nextEnemyCall, this.ctx.animT + 45);
+    if (warning) {
+      this.hushUntil = this.ctx.animT + 45;
+      this.alert = undefined;
+      this.nextEnemyCall = Math.max(this.nextEnemyCall, this.hushUntil);
+    }
     const foe = event.startsWith("foe-");
     const falloff = 1 - distance / (foe ? 340 : 280);
-    const gain = warning ? Math.max(0.44, falloff * (blocked ? 0.64 : 1))
-      : falloff * (blocked ? 0.45 : 1);
+    const gain = level * (warning ? Math.max(0.44, falloff * (blocked ? 0.64 : 1))
+      : falloff * (blocked ? 0.45 : 1));
     // Air takes the top end off far sounds; rock in the way takes more.
     const muffle = clamp(distance / 240 * 0.45 + (blocked ? 0.5 : 0), 0, 1);
     const dx = clamp((x - this.ctx.hero.x) / 240, -1, 1);
     const dy = clamp((y - this.ctx.hero.y) / 240, -1, 1);
     const dz = source.z !== undefined ? clamp((source.z - this.ctx.hero.z) / 120, -1, 1) : 0;
     const cue: LittleFireCue = { event, x, y, gain, pan: this.soundPan(x, y), muffle, dx, dy, dz };
-    if (event.startsWith("foe-ambient-")) {
+    if (event.startsWith("foe-ambient-") || event in FOLEY || event.startsWith("voice-")) {
       cue.take = this.voiceTakes.get(event) ?? 0;
       this.voiceTakes.set(event, (cue.take + 1) % TAKES);
     }
     this.soundCues.push(cue);
+    this.cueStats.peak = Math.max(this.cueStats.peak, this.soundCues.length);
     if (arcadeFx().debugSounds) {
       this.debugLog.push({ event, x, y, gain, muffle, blocked, at: Date.now() });
       if (this.debugLog.length > 40) this.debugLog.shift();
@@ -211,7 +238,8 @@ export class SoundSystem {
     // Let location and attack information through dense weather, then ease back
     // into the full bed. Leave directional sources and tension alone.
     if (this.ctx.state === "play" && !this.ctx.cave) {
-      const scale = 1 - Math.min(0.32, this.danger * 0.08);
+      const warning = clamp((this.hushUntil - this.ctx.animT) / 20, 0, 1);
+      const scale = (1 - Math.min(0.32, this.danger * 0.08)) * (1 - .25 * warning);
       for (const layer of ["wind", "rain", "blizzard", "snow", "night"] as const) {
         if (levels[layer]) levels[layer] *= scale;
       }
@@ -337,7 +365,7 @@ export class SoundSystem {
     // Above the snow line rain falls as snow, so fade out the rain bed as the hero climbs past it.
     const rainScale = clamp((SNOW_LINE + 3 - this.ctx.hero.z) / 6, 0, 1);
     const zone = this.ctx.zoneAt(this.ctx.hero.x, this.ctx.hero.y);
-    const blizzard = this.ctx.weather === "blizzard" ? 0.95 : 0;
+    const blizzard = this.ctx.weather === "blizzard" ? 0.77 : 0;
     const snow = this.ctx.weather === "snow" ? 0.65 : this.ctx.weather === "blizzard" ? 0.35 : 0;
     const mist = this.ctx.weather === "mist" ? 0.72 : 0;
     const ash = this.ctx.weather === "ash" ? 0.68 : 0;
@@ -347,7 +375,7 @@ export class SoundSystem {
       fire: fire.level, firePan: pan(fire), fireDirY: dirY(fire), wind: blizzard ? wind * 0.45 : wind, tension, dread,
       river: river.level, riverPan: pan(river), riverDirY: dirY(river),
       rain: (this.ctx.weather === "storm" ? 1 : this.ctx.weather === "squall" ? 0.85 : 0) * rainScale,
-      night: this.nightInsects,
+      night: this.nightInsects * (danger ? .25 : 1),
       ...(blizzard ? { blizzard } : {}),
       ...(snow ? { snow } : {}),
       ...(mist ? { mist } : {}),
@@ -357,32 +385,45 @@ export class SoundSystem {
     };
   }
 
+  private attacking(foe: Enemy): boolean {
+    const def = FOES[foe.kind];
+    return !!(foe.windup || foe.struck || foe.aim || foe.caveAttack || def.telling?.(foe.brain as never)
+      || (foe.isBoss && def.unstoppable?.(foe, foe.brain as never)));
+  }
+
   stepEnemyCall(): void {
     if (this.ctx.state !== "play" || this.ctx.animT < this.nextEnemyCall) return;
     const previous = this.nextEnemyCall ? this.lastCaller : undefined;
     this.nextEnemyCall = this.ctx.animT + 24;
     let caller: Enemy | undefined;
+    let callerDistance = 0;
     let best = Infinity;
     for (const foe of this.ctx.enemies) {
       if (foe.hp <= 0 || foe.dormant || foe.nest) continue;
       const distance = Math.hypot(foe.x - this.ctx.hero.x, foe.y - this.ctx.hero.y);
-      if (distance >= 175) continue;
+      if (distance >= 225) continue;
       const def = FOES[foe.kind];
       // Give the whole pack a beat of silence during a warning or strike.
-      if (foe.windup || foe.struck || foe.aim || foe.caveAttack || def.telling?.(foe.brain as never)
-        || (foe.isBoss && def.unstoppable?.(foe, foe.brain as never))) return;
+      if (this.attacking(foe)) return;
       if (foe.hitFlash || def.busy?.(foe.brain as never)) continue;
       // Prefer a different voice within 45 units of the nearest candidate.
-      const score = distance + (previous === foe.kind ? 45 : 0);
+      const score = distance + (previous === foe.kind ? 45 : 0) + (distance >= 175 ? 50 : 0);
       if (score >= best) continue;
       caller = foe;
+      callerDistance = distance;
       best = score;
     }
     if (!caller) return;
-    const pause = previous === caller.kind ? 210 : 135;
+    const distant = callerDistance >= 175;
+    const pause = distant ? 330 : previous === caller.kind ? 210 : 135;
     this.nextEnemyCall = this.ctx.animT + pause + (this.ctx.animT + caller.id * 17) % 83;
     this.lastCaller = caller.kind;
-    this.soundAt(FOES[caller.kind].ambientCall, caller);
+    const count = this.soundCues.length;
+    this.soundAt(FOES[caller.kind].ambientCall, caller, distant ? .7 : 1);
+    // A single intake after a call in the distance. Never answer a dropped cue.
+    if (callerDistance >= 115 && this.soundCues.length > count && this.ctx.animT >= this.nextAlert) {
+      this.alert = { source: caller, at: this.ctx.animT + 54 };
+    }
   }
 
   /** The last lightning strike (animT and where), for the renderer's flash. Its thunder follows later. */
@@ -398,8 +439,184 @@ export class SoundSystem {
     this.pendingThunder = { at: this.ctx.animT + 4 + Math.round(d * 0.08), x, y };
   }
 
-  /** Now and then, a distant bird, owl, gust, thunderclap or settling rock somewhere around the hero. */
+  // All pacing uses the animation clock, including underground. Never use
+  // gameplay randomness for sound selection.
+  private nextCreak = 0;
+  private nextGear = 0;
+  private nextEffort = 0;
+  private nextBreath = 0;
+  private voiceUntil = 0;
+  private nextPain = 0;
+  private nextAlert = 0;
+  private alert?: { source: Enemy; at: number };
+  private lastHp?: number;
+  private nextWork = 0;
+  private reply?: { at: number; index: number };
+  private nextMotion = 0;
+  private hushUntil = 0;
+  private wetUntil = 0;
+  private warm?: boolean;
+  private nextWound = 0;
+  private readonly tracks = new WeakMap<Enemy, { x: number; y: number; at: number }>();
+
+  resetRun(): void {
+    this.nextWound = this.nextEnemyCall = this.nextCreak = this.nextGear = this.nextEffort = this.nextMotion = this.hushUntil = this.wetUntil = 0;
+    this.nextHeartbeatAt = this.nextSputterAt = 0;
+    this.lastCaller = undefined;
+    this.nextBreath = this.nextWork = this.ctx.animT + 180;
+    this.nextAmbientCallAt = this.ctx.animT + 240;
+    this.warm = undefined;
+    this.lastHp = undefined;
+    this.alert = undefined;
+    this.voiceUntil = this.nextPain = this.nextAlert = 0;
+    this.reply = undefined;
+    this.previousCall = undefined;
+    this.voiceTakes.clear();
+    this.cueStats = { peak: 0, full: 0, distant: 0, last: "" };
+    this.stepEchoes.length = 0;
+    this.pendingThunder = null;
+  }
+
+  exert(): void {
+    const { animT, hero, heroClass } = this.ctx;
+    if (animT < this.nextEffort || animT < this.hushUntil || animT < this.voiceUntil) return;
+    this.voiceUntil = animT + 42;
+    this.nextEffort = animT + 140 + Math.floor(this.ctx.soundRand() * 180);
+    this.soundAt(`amb-effort-${heroClass}`, hero, .72);
+  }
+
+  private dressStep(wet: boolean, bridge = false): void {
+    const { hero, armor, heroClass, animT } = this.ctx;
+    if (wet) this.wetUntil = animT + 55;
+    if (bridge && animT >= this.nextCreak && animT >= this.hushUntil) {
+      this.soundAt("amb-bridge", hero, .78);
+      this.nextCreak = animT + 52 + Math.floor(this.ctx.soundRand() * 44);
+      return;
+    }
+    if (animT < this.nextGear || animT < this.hushUntil) return;
+    this.nextGear = animT + 21 + Math.floor(this.ctx.soundRand() * 23);
+    if (!wet && animT < this.wetUntil) this.soundAt("amb-wet-boot", hero, .55);
+    else if (this.ctx.soundRand() < .35) this.soundAt(`amb-kit-${heroClass}`, hero, .42);
+    else this.soundAt(`amb-gear-${armor}`, hero, armor === "hearthplate" ? .54 : .39);
+  }
+
+  /** One moving source per interval for the entire pack. Reject teleports,
+   * stationary actors and stale samples, and leave wind-ups clear. */
+  private movingFoe(): void {
+    const { animT, enemies, hero } = this.ctx;
+    if (animT < this.nextMotion || animT < this.hushUntil) return;
+    this.nextMotion = animT + 12;
+    let nearest: Enemy | undefined, best = 105;
+    for (const e of enemies) {
+      if (e.hp <= 0 || e.dormant || e.nest) continue;
+      const d = Math.hypot(e.x - hero.x, e.y - hero.y);
+      if (d > 110) continue;
+      if (e.windup || e.aim || e.caveAttack || FOES[e.kind].telling?.(e.brain as never)) return;
+      const prev = this.tracks.get(e);
+      if (!prev) {
+        this.tracks.set(e, { x: e.x, y: e.y, at: animT });
+        continue;
+      }
+      const moved = Math.hypot(e.x - prev.x, e.y - prev.y);
+      const age = animT - prev.at;
+      prev.x = e.x;
+      prev.y = e.y;
+      prev.at = animT;
+      if (age > 50 || moved < 2 || moved > 55 || d >= best || e.hitFlash) continue;
+      best = d;
+      nearest = e;
+    }
+    if (!nearest) return;
+    this.nextMotion = animT + (nearest.kind === "titan" ? 42 : 19 + Math.floor(this.ctx.soundRand() * 12));
+    this.soundAt(`amb-move-${nearest.kind}`, nearest, nearest.kind === "titan" ? .94 : .6);
+  }
+
+  private heroReaction(): void {
+    const { hero, heroClass, animT, events, enemies } = this.ctx;
+    const injured = (this.lastHp === undefined || hero.hp < this.lastHp) && events.includes("hero-hurt");
+    this.lastHp = hero.hp;
+    if (this.alert && (injured || hero.hp <= 0 || animT < this.hushUntil || animT < this.voiceUntil)) {
+      this.alert = undefined;
+    }
+    if (hero.hp <= 0 || animT < this.hushUntil || animT < this.voiceUntil) return;
+    if (injured && animT >= this.nextPain) {
+      this.soundAt(`amb-pain-${heroClass}`, hero, .78);
+      this.nextPain = animT + 100;
+      this.voiceUntil = animT + 54;
+    }
+    if (!this.alert || animT < this.alert.at) return;
+    const { source, at } = this.alert;
+    this.alert = undefined;
+    if (animT > at + 6 || !enemies.includes(source) || source.hp <= 0 || source.dormant || this.ctx.cozyMode) return;
+    if (enemies.some(e => e.hp > 0 && !e.dormant && Math.hypot(e.x - hero.x, e.y - hero.y) < 225 && this.attacking(e))) return;
+    const distance = Math.hypot(source.x - hero.x, source.y - hero.y);
+    if (distance < 75 || distance >= 240 || this.danger > 1) return;
+    this.soundAt(`amb-alert-${heroClass}`, hero, .56);
+    this.nextAlert = animT + 900;
+    this.voiceUntil = animT + 42;
+  }
+
+  private nearbyLife(): void {
+    const { animT, hero, cave, fire, weather, phase, village, rimNomad } = this.ctx;
+    if (cave || phase === "night" || animT < this.hushUntil) this.reply = undefined;
+    if (animT < this.hushUntil) return;
+    const near = (p: { x: number; y: number }) => Math.hypot(hero.x - p.x, hero.y - p.y);
+    const warm = !cave && fire.lit && near(fire) < 42;
+    if (animT >= this.nextBreath && animT >= this.voiceUntil && !this.alert && hero.hp > 0) {
+      const breath = warm && this.warm === false ? "amb-breath-warm"
+        : hero.hp < hero.maxHp * .35 ? "amb-breath-tired"
+        : !warm && !cave && isSnowy(weather) ? "amb-breath-cold" : null;
+      if (breath) {
+        this.soundAt(breath, hero, .58);
+        this.voiceUntil = animT + 57;
+        this.nextBreath = animT + 340 + Math.floor(this.ctx.soundRand() * 240);
+      }
+    }
+    this.warm = warm;
+    const speaking = this.ctx.npcs.some(n => n.sayTimer > 0 && near(n) < 85)
+      || !!(rimNomad && rimNomad.sayTimer > 0 && near(rimNomad) < 85);
+    if (speaking || this.danger) this.reply = undefined;
+    if (this.reply && animT >= this.reply.at) {
+      const reply = village && localsAt(village, this.ctx.cycleTick, this.ctx.villageDressing).find(r => r.index === this.reply?.index);
+      if (reply && near(reply) < 100) this.soundAt(this.ctx.soundRand() < .34 ? `voice-${reply.role}-cheer` : `voice-${reply.role}-hum`, reply, .43);
+      this.reply = undefined;
+    }
+    if (cave || animT < this.nextWork) return;
+    this.nextWork = animT + 90;
+    if (this.danger || phase === "night" || speaking) return;
+    const npc = this.ctx.npcs.find(n => n.sayTimer <= 0 && near(n) < 85);
+    const house = village?.cottages.find(c => near(c) < 75);
+    const locals = village && (village.burned || near(village) < 225) ? localsAt(village, this.ctx.cycleTick, this.ctx.villageDressing)
+      .filter(r => near(r) < 92).sort((a, b) => near(a) - near(b)) : [];
+    const [speaker, other] = locals;
+    if (speaker && (!house || this.ctx.soundRand() < .78)) {
+      if (speaker.working) this.soundAt(`amb-work-${speaker.role}`, speaker, .69);
+      else {
+        this.soundAt(other ? `voice-${speaker.role}-ask` : `voice-${speaker.role}-hum`, speaker, .51);
+        if (other) this.reply = { at: animT + 50 + Math.floor(this.ctx.soundRand() * 20), index: other.index };
+      }
+    } else if (npc && phase === "day") {
+      const cold = isSnowy(weather) || isRainy(weather);
+      const roll = this.ctx.soundRand();
+      if (cold && roll < .1) this.soundAt("amb-cough", npc, .5);
+      else if (cold && roll < .32) this.soundAt(`voice-${npc.id}-sigh`, npc, .52);
+      else if (!cold && roll < .22) this.soundAt(`voice-${npc.id}-hum`, npc, .49);
+      else this.soundAt(`amb-work-${npc.id}`, npc, .75);
+    } else if (rimNomad && rimNomad.sayTimer <= 0 && near(rimNomad) < 85) this.soundAt("amb-work-nomad", rimNomad, .7);
+    else if (house) {
+      if (village?.burned) this.soundAt("amb-ruin", house, .55);
+      else if (isRainy(weather)) this.soundAt("amb-rain-roof", house, .55);
+      else this.soundAt("amb-door", house, .55);
+    } else return;
+    this.nextWork = animT + 270 + Math.floor(this.ctx.soundRand() * 330);
+  }
+
   stepSoundscape(): void {
+    if (this.ctx.state === "play") {
+      this.heroReaction();
+      this.movingFoe();
+      this.nearbyLife();
+    }
     const th = this.pendingThunder;
     if (th && this.ctx.animT >= th.at) {
       this.pendingThunder = null;
@@ -430,14 +647,40 @@ export class SoundSystem {
     this.nextAmbientCallAt = this.ctx.animT + pick.wait;
     if (!pick.call) return;
     if (pick.call === "amb-ember-pop") return this.soundAt(pick.call, fire);
-    if (pick.call === "amb-river-ripple") {
+    if (pick.call === "amb-river-ripple" || pick.call === "amb-ice") {
       const x = hero.x + Math.cos(pick.angle) * 32;
       return this.soundAt(pick.call, { x, y: this.ctx.riverCenterY(x) });
+    }
+    const wildlife = pick.call.startsWith("amb-bird") || pick.call === "amb-owl" || pick.call === "amb-evening-song" || pick.call === "amb-woodpecker";
+    if (wildlife && !quietSurface) return;
+    if (!this.ctx.cave && this.ctx.afterlife && wildlife) return this.soundAt("amb-valhalla", hero);
+    if (pick.call !== "amb-thunder" && !this.ctx.cave && (zone === "crags" || zone === "ruins") && this.ctx.soundRand() < .42) {
+      const rock = this.ctx.rocks.find(r => (r.kind === "crag" || r.kind === "ruin" || r.kind === "rock")
+        && Math.hypot(hero.x - r.x, hero.y - r.y) < 120);
+      if (rock) return this.soundAt(zone === "crags" ? "amb-scree" : "amb-ruin", rock);
     }
     const at = {
       x: this.ctx.hero.x + Math.cos(pick.angle) * pick.distance,
       y: this.ctx.hero.y + Math.sin(pick.angle) * pick.distance,
     };
+    if (wildlife || pick.call === "amb-leaves" || pick.call === "amb-branch-creak" || pick.call === "amb-wind-gust") {
+      const tree = this.ctx.trees.find(t => t.hp > 0 && Math.hypot(t.x - at.x, t.y - at.y) < 60);
+      if (tree) return this.soundAt(isSnowy(this.ctx.weather) && !wildlife ? "amb-snow-slip" : pick.call, tree);
+    }
+    if (pick.call === "amb-cave-drip" && this.ctx.cave) {
+      const { scenery, sluice } = this.ctx.cave;
+      let range = CAVE_TILE * 4;
+      let nearest;
+      for (const pool of nearbyCaveScenery(scenery.water, hero.x, hero.y, range)) {
+        if (sluice.drained && sluice.lakeCells.has(caveTileKey(pool.x, pool.y))) continue;
+        const distance = Math.hypot(pool.x - hero.x, pool.y - hero.y);
+        if (distance > range) continue;
+        nearest = pool;
+        range = distance;
+      }
+      if (nearest) this.soundAt(pick.call, nearest);
+      return;
+    }
     // Lightning first, thunder after: the gap grows with distance like the real one (scaled down).
     if (pick.call === "amb-thunder" && !this.ctx.cave) {
       this.lightning = { t: this.ctx.animT, ...at };
@@ -493,27 +736,43 @@ export class SoundSystem {
     });
   }
 
-  stepSound(): void {
+  stepSound(): "water" | "snow" | undefined {
     const h = this.ctx.hero;
     const cave = this.ctx.cave;
     if (cave) {
       const key = caveTileKey(h.x, h.y);
       const deck = cave.world.decks.get(key);
       let wet = false;
-      if ((!deck || h.z < deck.z - 2) && !(cave.sluice.drained && cave.sluice.lakeCells.has(key))) {
+      if (deck && h.z >= deck.z - CAVE_STEP) {
+        this.soundAt("step-wood", h, 1.35);
+        this.dressStep(false, true);
+        return;
+      }
+      if (!(cave.sluice.drained && cave.sluice.lakeCells.has(key))) {
         for (const cell of nearbyCaveScenery(cave.scenery.water, h.x, h.y, CAVE_TILE)) {
           if (caveTileKey(cell.x, cell.y) === key) { wet = true; break; }
         }
       }
       this.soundAt(wet ? "step-water" : "step-stone", h);
+      this.dressStep(wet);
       if (!wet) this.echoStep(cave, h);
+      return wet ? "water" : undefined;
     } else if (this.ctx.bridgeDeckAt(h.x, h.y).onBridge) {
-      this.soundAt("step-wood", h);
+      this.soundAt("step-wood", h, 1.35);
+      this.dressStep(false, true);
     } else {
       const zone = this.ctx.zoneAt(h.x, h.y);
-      this.soundAt(this.ctx.isWater(h.x, h.y) ? "step-water" : this.ctx.snowDepthAt(h.x, h.y) > 0.35 ? "step-snow"
-        : zone === "ruins" ? "step-stone" : zone === "crags" ? "step-gravel"
+      const wet = this.ctx.isWater(h.x, h.y);
+      const snow = !wet && this.ctx.snowDepthAt(h.x, h.y) > .35;
+      const v = this.ctx.village;
+      const paved = v && Math.hypot(h.x - v.x, h.y - v.y) < CLEARING_R &&
+        this.ctx.villageDressing?.paving.some(p => Math.abs(h.x - p.x) <= p.hx && Math.abs(h.y - p.y) <= p.hy);
+      this.soundAt(wet ? "step-water" : snow ? "step-snow"
+        : paved || zone === "ruins" ? "step-stone" : zone === "crags" ? "step-gravel"
         : zone === "woods" || zone === "hollow" ? "step-grass" : "step-dirt", h);
+      this.dressStep(wet);
+      return wet ? "water" : snow ? "snow" : undefined;
     }
+    return undefined;
   }
 }

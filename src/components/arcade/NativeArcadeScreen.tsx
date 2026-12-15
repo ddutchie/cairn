@@ -26,7 +26,7 @@ import { MusicPlayer, withStingers } from "./music";
 import type { ArcadeData } from "./data";
 import { bestKey, loadBest } from "./PixelScreen";
 import { RunResults } from "./RunResults";
-import { playEvents, playImpactEcho, playSound, setSoundPaused } from "./sound";
+import { monitorFireAudio, playEvents, playImpactEcho, playSound, setSoundPaused } from "./sound";
 
 function saveKeyFor(id: Gpu3DGameId): string | null {
   const entry = GAME_REGISTRY[id];
@@ -149,6 +149,8 @@ export function NativeArcadeScreen({
       void arcadeClient.command({ handle: h, json: JSON.stringify(msg) });
     };
 
+    const stopAudioMonitor = id === "little-fire"
+      ? monitorFireAudio(lines => sendCommand({ type: "audioStats", lines })) : undefined;
     const ambienceTimer = window.setInterval(() => {
       ambience.update(latestAmbience, paused || ended);
       music.update(latestMusic, paused || ended);
@@ -325,6 +327,7 @@ export function NativeArcadeScreen({
 
     return () => {
       disposed = true;
+      stopAudioMonitor?.();
       window.clearInterval(ambienceTimer);
       ambience.stop();
       music.stop();

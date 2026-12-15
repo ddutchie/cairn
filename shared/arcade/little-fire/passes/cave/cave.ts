@@ -16,7 +16,7 @@ import { CAVE_TILE, caveTileKey, CRYPT_FROM } from "../../cave";
 import { buildCaveBossRig } from "../../cave-boss-models";
 import { drawCaveBoss, drawCaveImpact, drawCaveTelegraph } from "../../cave-boss-visual";
 import { drawCaveChest } from "../../cave-chest-visual";
-import { CAVE_CHUNK, caveTerrain } from "../../cave-chunks";
+import { CAVE_CHUNK, buildSluiceWaterMesh, caveTerrain } from "../../cave-chunks";
 import { drawCaveBurrow, drawCaveCascade, drawCaveGrowth } from "../../cave-habitats";
 import { CAVE_STEP } from "../../cave-relief";
 import { drawCaveRuin } from "../../cave-ruin-models";
@@ -31,7 +31,7 @@ import { evaluateFoe, foeTint, shatterFoe } from "../foes";
 import type { FrameCtx } from "../frame";
 import { appendSkyBoltLights, drawSkyBolts, skyBoltFlash } from "../projectiles";
 import { drawHearingDebug, drawSlamRings } from "../fx";
-import { HEAL_FX_TICKS, drawHealGlow, drawKnockdownStars, evaluateHero } from "../hero";
+import { HEAL_FX_TICKS, drawHealGlow, drawHeroSkillWisps, drawKnockdownStars, evaluateHero } from "../hero";
 import { drawActionButton, drawBossBar, drawHudHealth } from "../hud/hud";
 import { drawDebugOverlays, recordDebugLights } from "../hud/debug";
 import { drawEnemyHealthBars } from "../hud/overlays";
@@ -55,6 +55,16 @@ const GEAR_CHEST_STAGE = { heroSide: 20, heroBack: 12, eyeBack: 105, eyeUp: 61, 
  * comes within `view` of that centre; every cut-off fades over `fade`.
  */
 const CAVE_LIGHT = { ahead: 25, scan: 300, view: 150, fade: 40, gpuGlows: 11, cpuGlows: 4 } as const;
+const sluiceWaterCache = new WeakMap<object, ReturnType<typeof buildSluiceWaterMesh>>();
+function getSluiceWaterMesh(sluice: Parameters<typeof buildSluiceWaterMesh>[0]) {
+  let cached = sluiceWaterCache.get(sluice);
+  if (cached === undefined) {
+    cached = buildSluiceWaterMesh(sluice);
+    sluiceWaterCache.set(sluice, cached);
+  }
+  return cached;
+}
+
 /** Each cave route's light, shared by its wall lights and the cave map (see `CaveLamp`). */
 const LAMP_FLAME = { amber: [255, 190, 96], violet: [214, 128, 255], blue: [168, 214, 255] } as const;
 const LAMP_LIGHT = {
@@ -339,12 +349,15 @@ export function drawCave(f: CaveFrame): void {
       const chunk = f.caveChunks.get(room, stamp, chunkInput, column, row, ring <= 1);
       if (!chunk) continue;
       // Where Metal's ray-traced camera cutaway shader (`nativeCutEdge`) is running, leave overhead bridge decks
-      // intact so it fades a window around the hero without popping chunks. Everywhere else (CPU, browser, and
-      // Metal without ray tracing) omit the deck chunks over the hero.
-      const cutaway = !fb.shaderCutaway && underDeck && Math.abs(chunk.x - hero.x) < 76 && Math.abs(chunk.y - hero.y) < 76;
+      // intact so it fades a window around the hero without popping chunks. On WebGL (`gpuOnly`), stipple-fade
+      // nearby overhead decks like overworld trees; on CPU, omit them.
+      const nearDeck = !fb.shaderCutaway && underDeck && Math.abs(chunk.x - hero.x) < 76 && Math.abs(chunk.y - hero.y) < 76;
       for (const { mesh, emit, spec, shin, deck } of chunk.layers) {
-        if (deck && cutaway) continue;
+        if (deck && nearDeck && !fb.gpuOnly) continue;
+        const fadeDeck = deck && nearDeck && fb.gpuOnly;
+        if (fadeDeck) fb.stipple = true;
         fb.drawMesh(cam, mesh, chunk.x, chunk.y, 0, 0, 1, 1, emit, spec, shin);
+        if (fadeDeck) fb.stipple = false;
       }
     }
   }
@@ -607,26 +620,12 @@ export function drawCave(f: CaveFrame): void {
       for (const step of sluice.stairs) {
         fb.drawBox(cam, step.x, step.y, step.z - 0.25, step.x + tile, step.y + tile, step.z + 0.15, 92, 103, 100);
       }
-      // Receding translucent water surface sinking down through the lake & flooded steps as the sluice drains!
+      // Receding water surface using the cave water shader (`spec: 1.15, shin: 14`) sinking down through the lake & steps.
       if (sluice.drainProgress < 1) {
         const waterZ = sluice.level - 0.8 - 13.5 * p;
         const ripple = s.calm ? 0 : Math.sin(s.animT * 0.22) * 0.35;
-        // drawBox has no alpha (its last arguments are flat and emit). Once the lake is draining, screen-door the
-        // surface (a fixed 50% stipple) so it reads as translucent, and drop it as it finishes (under ~4% alpha).
-        // Before draining it stays solid, as before.
-        if (p < 0.85) {
-          const wasStipple = fb.stipple;
-          fb.stipple = sluice.drained;
-          for (const cell of sluice.lakeTiles) {
-            if (waterZ <= cell.z - 0.5) continue;
-            fb.drawBox(cam, cell.x, cell.y, waterZ - 0.6 + ripple, cell.x + tile, cell.y + tile, waterZ + ripple, 42, 108, 128, true, 0.28 * (1 - p));
-          }
-          for (const step of sluice.stairs) {
-            if (waterZ <= step.z + 0.1) continue;
-            fb.drawBox(cam, step.x, step.y, waterZ - 0.6 + ripple, step.x + tile, step.y + tile, waterZ + ripple, 64, 146, 158, true, 0.35 * (1 - p));
-          }
-          fb.stipple = wasStipple;
-        }
+        const water = getSluiceWaterMesh(sluice);
+        if (water) fb.drawMesh(cam, water.mesh, water.ox, water.oy, waterZ + ripple, 0, 1, 1, 0, 1.15, 14);
       }
     }
   }
@@ -799,6 +798,7 @@ export function drawCave(f: CaveFrame): void {
   } else {
     const look = evaluateHero(f);
     drawMovingRig(hero, fb, cam, look.kit, look.pose, hero.x + look.lungeX, hero.y + look.lungeY, hero.z + look.zOff, -hero.yaw + Math.PI, 1.3, 1, look.pitch);
+    drawHeroSkillWisps(f, cam, hero.x + look.lungeX, hero.y + look.lungeY, hero.z + look.zOff);
     drawHealGlow(f, cam);
     // Hip lantern hung from the belt on the hero's free (right) side: clip, base, cap, and voxel flame.
     const hipX = hero.x + fwdX * 1.2 + rightX * 4.2;
@@ -896,15 +896,17 @@ export function drawCave(f: CaveFrame): void {
   drawBossBar(f, hud, top + 29, "CAVERN BOSS");
   if (s.state === "over") {
     drawGameOver(f);
+  } else if (s.caveExitConfirm) {
+    drawCaveExitConfirm(f);
   } else if (!s.showSheet && !s.showSettings) {
     const kbE = s.controllerMode === "remote" ? "OK" : s.controllerConnected ? "X" : s.inputMode === "pointer" ? "E" : null;
     if (s.controllerMode === "remote") {
       const mb = s.mapButtonRect();
       f.pill({ x: mb.x, y: mb.y, w: 48, h: mb.h }, "PLAY MENU", { active: s.showSheet, fg: "#fff2a0", border: "#ffb347" });
     } else {
-      const exitLabel = s.controllerMode === "gamepad" ? "B EXIT" : s.inputMode === "pointer" ? "ESC EXIT" : "EXIT";
+      const exitLabel = s.controllerMode === "gamepad" ? "MENU" : s.inputMode === "pointer" ? "G MENU" : "EXIT";
       const heroLabel = s.controllerMode === "gamepad" ? "Y HERO" : s.inputMode === "pointer" ? "C HERO" : "HERO";
-      const mapLabel = s.controllerMode === "gamepad" ? "MENU MAP" : s.inputMode === "pointer" ? "M MAP" : "MAP";
+      const mapLabel = s.controllerMode === "gamepad" ? "VIEW MAP" : s.inputMode === "pointer" ? "M MAP" : "MAP";
       f.pill(s.caveExitButtonRect(), exitLabel, { fg: "#f4e9ff", border: "#b198c4" });
       f.pill(s.sheetButtonRect(), heroLabel, { fg: "#fff2a0", border: "#ffb347" });
       drawActionButton(f);
@@ -936,6 +938,39 @@ export function drawCave(f: CaveFrame): void {
       });
     }
   }
+}
+
+function drawCaveExitConfirm(f: CaveFrame): void {
+  const s = f.sim;
+  const layout = s.caveExitConfirmLayout();
+  const { panel, stay, exit } = layout;
+  const center = panel.x + Math.round(panel.w / 2);
+  const fit = (line: string) => PixelPainter.clip(line, Math.max(1, Math.floor((panel.w - 16) / ADVANCE)));
+  f.bevelPanel(panel, { bg: "#182136", border: "#b198c4" });
+  f.textC("EXIT CAVERN?", center, panel.y + 8, "#fff2a0");
+  f.textC(fit("THE CAVERN SEALS UNTIL DAWN"), center, panel.y + 20, "#a8d7ff");
+  f.bevelButton(stay, "STAY", {
+    shape: "chamfer",
+    bg: s.caveExitFocus === "stay" ? "#2e4866" : "#21304a",
+    accent: s.caveExitFocus === "stay" ? "#fff2a0" : "#6ea6f0",
+    fg: "#ffffff",
+    depth: 2,
+  });
+  f.bevelButton(exit, "EXIT CAVE", {
+    shape: "chamfer",
+    bg: s.caveExitFocus === "exit" ? "#6c2438" : "#3a2230",
+    accent: s.caveExitFocus === "exit" ? "#ff5e8a" : "#b198c4",
+    fg: "#ffffff",
+    depth: 2,
+  });
+  const hint = s.controllerMode === "remote"
+    ? "SWIPE · OK CONFIRM · BACK CANCEL"
+    : s.controllerConnected
+      ? "L-STICK · A CONFIRM · B CANCEL"
+      : s.inputMode === "touch"
+        ? "TAP TO CHOOSE"
+        : "ARROWS · ENTER CONFIRM · ESC CANCEL";
+  f.textC(fit(hint), center, panel.y + panel.h - 16, "#8b98bc");
 }
 
 /**

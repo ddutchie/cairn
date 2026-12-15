@@ -3,12 +3,14 @@
  * In mid range it crouches (a visible, audible tell with a lane drawn toward
  * the hero), then springs forward at speed.
  */
-import { QUAD_PARTS } from "../../pixel/rig";
+import { QUAD_PARTS, QUAD_SLOTS } from "../../pixel/rig";
 import { defineFoe } from "./types";
 
 export interface StalkerBrain {
   /** Ticks left of the pounce (fast run). */
   pounce: number;
+  /** Briefly sample the air on first contact. Rearm only after losing the trail. */
+  scent?: number;
   /** Ticks before it can crouch again. */
   cooldown: number;
   /** Ticks left of the crouch before it springs; 0 when not crouching. */
@@ -71,6 +73,18 @@ export const stalker = defineFoe<StalkerBrain>({
       b.cooldown = COOLDOWN;
       return "hold";
     }
+    if (!hunting) {
+      if (dHero > HUNT_RANGE + 30) b.scent = undefined;
+    } else if (ctx.inCave || dHero <= POUNCE_FAR || b.pounce || e.hitFlash || e.aggroTimer) {
+      b.scent = 0;
+    } else {
+      b.scent ??= 12 + e.id % 9;
+      if (b.scent > 0) {
+        b.scent--;
+        e.yaw = Math.atan2(ctx.hero.x - e.x, ctx.hero.y - e.y);
+        return "hold";
+      }
+    }
     return hunting;
   },
   speed: (_e, b, speed) => (b.pounce > 0 ? speed * POUNCE_SPEED : speed),
@@ -99,6 +113,11 @@ export const stalker = defineFoe<StalkerBrain>({
       if (b.pounce > 0) {
         body.pitch = 0.28;
         pose.lift += 1.6;
+      }
+      if (!calm && b.scent && !b.crouch && !b.pounce && !_e.windup && !_e.hitFlash) {
+        const lift = Math.sin(Math.PI * b.scent / (12 + _e.id % 9));
+        pose.parts[QUAD_SLOTS.head].pitch -= lift * (.34 + .11 * Math.sin(b.scent * 1.3));
+        pose.parts[QUAD_SLOTS.tail].yaw += .32 * lift;
       }
       if (!calm && b.crouch) {
         // Drops low, head down, before it springs.

@@ -18,7 +18,7 @@ import { canPause } from "@cairn/shared/arcade/pixel/pause";
 import { storage } from "@/lib/storage";
 import { AmbiencePlayer } from "./ambience";
 import { MusicPlayer, withStingers } from "./music";
-import { playEvents, playImpactEcho, playSound, setSoundPaused } from "./sound";
+import { monitorFireAudio, playEvents, playImpactEcho, playSound, setSoundPaused } from "./sound";
 import { clearedTasks, isRunOver, type ClearedTask } from "@cairn/shared/arcade/pixel/results";
 import { RunResults } from "./RunResults";
 import { useContainerDims } from "@/lib/viz/hooks";
@@ -155,6 +155,8 @@ export function PixelScreen({
     const perf = mountPerfOverlay(box, (patch) => storage.set("arcadeFx", setArcadeFx(patch)), {
       title: () => `${id} ${canvas.width}x${canvas.height} (desktop)`,
     });
+    const stopAudioMonitor = id === "little-fire"
+      ? monitorFireAudio(lines => { game.sim.audioStats = lines; }) : undefined;
     const probe = createFrameProbe(game.sim, game.renderer ?? {});
     const ambience = new AmbiencePlayer();
     const music = new MusicPlayer();
@@ -195,9 +197,10 @@ export function PixelScreen({
         if (fx.debug3d === "acoustics" && sim.acousticDebug && sim.events?.some((e) => typeof e === "string" && !!reflectedWeapon(e))) {
           console.debug("Arcade acoustics", { ...sim.acousticDebug, reflection: reflection ?? null });
         }
-        playEvents(withStingers(music, sim.events, pausedRef.current), fx.acoustics ? reflection : undefined);
+        playEvents(withStingers(music, sim.events, pausedRef.current), fx.acoustics ? reflection : undefined, id === "little-fire" ? fx.audioStyle : "original");
         if (sim.soundCues) {
-          for (const cue of sim.soundCues) playSound(cue.event, { gain: cue.gain, pan: cue.pan, muffle: cue.muffle });
+          const audioStyle = id === "little-fire" ? fx.audioStyle : "original";
+          for (const cue of sim.soundCues) playSound(cue.event, { gain: cue.gain, pan: cue.pan, muffle: cue.muffle, audioStyle });
           sim.soundCues.length = 0;
         }
       }
@@ -290,6 +293,7 @@ export function PixelScreen({
       ambience.stop();
       music.stop();
       setSoundPaused(false);
+      stopAudioMonitor?.();
       gameRef.current = null;
     };
   }, [id, factory, data, fit]);

@@ -114,6 +114,11 @@ function drawAi(f: DebugFrame): void {
 function drawSounds(f: DebugFrame): void {
   const now = Date.now();
   const log = f.sim.debugSoundLog;
+  const q = f.sim.cueStats;
+  const lines = [`QUEUE MAX ${q.peak} DROP ${q.full} FAR ${q.distant}`];
+  if (q.last) lines.push("FULL " + q.last.toUpperCase());
+  if (f.sim.audioStats) lines.push(...f.sim.audioStats);
+  lines.forEach((line, i) => f.text(line, 5, 36 + i * 9, "#7ee0ff", 1));
   for (let i = 0; i < log.length; i++) {
     const cue = log[i];
     const age = (now - cue.at) / 2000;

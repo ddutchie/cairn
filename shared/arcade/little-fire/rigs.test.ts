@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import { buildRig, heldTransforms, meshShellIssues, partTransforms, RigSpecError, resolveParents, type Xf } from "../pixel/rig";
 import type { Tri3D } from "../pixel/raster3d";
 import { CharacterRigs } from "./character-rigs";
-import { ARMOR, WEAPONS, type ArmorId, type WeaponId } from "./equipment";
+import { ARMOR_IDS, WEAPON_IDS } from "./equipment";
 import { FOES } from "./foes";
-import { heroModel, type FoeKind, type HeroClass, type NpcRole } from "./models";
+import { HERO_SPECS, heroModel, type FoeKind, type HeroClass, type NpcRole } from "./models";
 
 const rigs = new CharacterRigs();
 
@@ -12,7 +12,7 @@ describe("every rig part is a closed, outward-facing mesh", () => {
   it("foes, heroes, keepers, the penguin and cave bosses", async () => {
     const found: string[] = [];
     for (const kind of Object.keys(FOES) as FoeKind[]) for (const cave of [false, true]) found.push(...meshShellIssues(`${kind}${cave ? " (cave)" : ""}`, rigs.foeRig(kind, cave).kit));
-    for (const cls of ["range", "magic", "melee"] as HeroClass[]) found.push(...meshShellIssues(cls, rigs.heroRig(cls, "clothes", "standard")));
+    for (const cls of Object.keys(HERO_SPECS) as HeroClass[]) found.push(...meshShellIssues(cls, rigs.heroRig(cls, "clothes", "standard")));
     for (const role of ["smith", "wayfarer", "keeper", "mystic", "peddler"] as NpcRole[]) found.push(...meshShellIssues(role, rigs.getNpcRig(role, "#ffb347")));
     found.push(...meshShellIssues("penguin", rigs.getPenguinRig()));
     const { buildCaveBossRig } = await import("./cave-boss-models");
@@ -32,9 +32,9 @@ describe("every shipped rig builds clean", () => {
   });
 
   it("the hero in every class, armour and weapon", () => {
-    for (const cls of ["range", "magic", "melee"] as HeroClass[]) {
-      for (const armor of Object.keys(ARMOR) as ArmorId[]) {
-        for (const weapon of Object.keys(WEAPONS) as WeaponId[]) {
+    for (const cls of Object.keys(HERO_SPECS) as HeroClass[]) {
+      for (const armor of ARMOR_IDS) {
+        for (const weapon of WEAPON_IDS) {
           expect(rigs.heroRig(cls, armor, weapon).issues, `${cls}/${armor}/${weapon}`).toEqual([]);
         }
       }
@@ -110,7 +110,7 @@ describe("held weapons", () => {
     };
     const fights = (a: Face, b: Face) => a.axis === b.axis && a.dir === b.dir && Math.abs(a.at - b.at) < 0.01
       && [0, 1].every((i) => Math.min(a.hi[i], b.hi[i]) - Math.max(a.lo[i], b.lo[i]) > 0.01);
-    for (const cls of ["range", "magic", "melee"] as HeroClass[]) for (const weapon of Object.keys(WEAPONS) as WeaponId[]) {
+    for (const cls of Object.keys(HERO_SPECS) as HeroClass[]) for (const weapon of WEAPON_IDS) {
       const kit = rigs.heroRig(cls, "clothes", weapon);
       // Zero pose keeps foreArmR axis-aligned so every hand face is checked (foreArmR and its held weapon move rigidly together).
       const pose = { lift: 0, parts: kit.parts.map(() => ({ pitch: 0, roll: 0, yaw: 0 })) };
@@ -221,4 +221,13 @@ describe("pose fades", () => {
     expect(fadePose(who, null, pose(0), 30).lift).toBe(-4);
     expect(fadePose(who, null, pose(0), 30 + STATE_BLEND).lift).toBe(0);
   });
+});
+
+it("keeps all seven household outfits connected to their rigs", async () => {
+  const { HOUSEHOLDS } = await import("./systems/residents");
+  const rigs = new CharacterRigs();
+  for (const [i, person] of HOUSEHOLDS.entries()) {
+    const kit = rigs.getNpcRig(person.role, person.accent, i);
+    expect(kit.issues, person.name).toEqual([]);
+  }
 });

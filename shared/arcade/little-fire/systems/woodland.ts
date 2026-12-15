@@ -8,7 +8,7 @@ import { MAX_WOOD_DROPS, TREE_RESPAWN_FRAMES, WOOD_DROP_TTL } from "../tuning";
 import type { SimCtx } from "./ctx";
 
 export type WoodlandCtx = Pick<SimCtx,
-  | "addScore" | "drops" | "events" | "hero" | "heroChopDamage" | "heroClass" | "nextId" | "burst"
+  | "soundAt" | "addScore" | "drops" | "events" | "hero" | "heroChopDamage" | "heroClass" | "nextId" | "burst"
   | "pops" | "rand" | "relicLevel" | "surfaceZ" | "trees" | "treesChopped">;
 
 export class WoodlandSystem {
@@ -43,6 +43,7 @@ export class WoodlandSystem {
         this.ctx.addScore(25 + tr.ring * 15);
       }
       this.ctx.events.push("fell");
+      this.ctx.soundAt("amb-scatter", tr, .75);
       this.ctx.pops.push({
         text: `+${tr.wood} WOOD`,
         color: "#d9b078",

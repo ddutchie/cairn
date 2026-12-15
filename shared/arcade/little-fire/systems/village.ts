@@ -18,6 +18,7 @@
  * The village stays for the rest of the run, and a save keeps it whole (the
  * workspace's notes may have changed since).
  */
+import { BEDS, TRAVEL, HOUSEHOLDS } from "./refuge";
 import { mulberry32 } from "../../pixel/terrain";
 import { actForDay } from "../acts";
 import {
@@ -55,8 +56,12 @@ export interface Cottage {
 }
 
 export interface Village {
+  layout: "longhouse";
+  /** Bram moves away, but the market wreck stays where he traded. */
+  stall?: { x: number; y: number; z: number };
   /** Burned at Act II's dawn; until then the cottages stand and Bram lives here. */
   burned: boolean;
+  refuge?: number[];
   /** Where the raiders come from: the village's bearing from the fire. */
   bearing: number;
   x: number;
@@ -81,7 +86,7 @@ export function ruinSignLine(v: Village): string {
 }
 
 export type VillageCtx = Pick<SimCtx,
-  | "addScore" | "banner" | "burst" | "calm" | "canWalkTo" | "day" | "endRun" | "events" | "fire" | "hero" | "heroChopDamage"
+  | "addScore" | "banner" | "burst" | "calm" | "canWalkTo" | "cycleTick" | "day" | "endRun" | "events" | "fire" | "hero" | "heroChopDamage"
   | "isWater" | "nextId" | "npcs" | "particles" | "phase" | "pops" | "projects" | "pushDrop" | "rand" | "rocks" | "seed" | "shake" | "state"
   | "riverCenterY" | "riverHalfWidth" | "riverSide" | "surfaceZ" | "t" | "trees" | "zoneAt" | "spawnAmbushPack">;
 
@@ -91,13 +96,16 @@ export type VillageStage = "standing" | "burning" | "remnants";
 export const BEAM_REACH = 24;
 /** Each cottage variant's half-width, half-depth and wall height. */
 export const COTTAGE_SIZES: readonly { hx: number; hy: number; h: number }[] = [
-  { hx: 13, hy: 10, h: 17 },
-  { hx: 10, hy: 13, h: 16 },
-  { hx: 15, hy: 9, h: 19 },
+  { hx: 18, hy: 14, h: 23 },
+  { hx: 14, hy: 18, h: 22 },
+  { hx: 20, hy: 13, h: 24 },
+  { hx: 29, hy: 17, h: 28 }, // longhouse
+  { hx: 19, hy: 15, h: 21 }, // smithy
+  { hx: 17, hy: 14, h: 22 }, // timber yard
 ];
 /** The trodden square around Bram's fire, and the width of its lanes. */
-export const SQUARE_R = 26;
-const LANE_HALF = 3.5;
+export const SQUARE_R = 40;
+const LANE_HALF = 5;
 /** Half the road's width from the camp (the valley's own roads are wider, 20). */
 const ROAD_HALF = 10;
 /** The woods round the camp keep their trees, road or not: they are the hero's first wood. */
@@ -105,8 +113,8 @@ const CAMP_WOODS = 200;
 /** The village's distance from the fire: well out, past its quadrant's camp. */
 const VILLAGE_DIST = 640;
 /** The clearing felled around it, and the room it keeps from the wanderers' camps. */
-const CLEARING_R = 104;
-const CAMP_ROOM = 170;
+export const CLEARING_R = 164;
+const CAMP_ROOM = 230;
 /** Cottage and beam ids, clear of `nextId`'s: the village is rebuilt the same from the seed. */
 const VILLAGE_IDS = 900_000;
 
@@ -237,9 +245,9 @@ export class VillageSystem {
     const names = this.noteNames(mulberry32((this.ctx.seed ^ 0x4e414d45) >>> 0));
     const cottages: Cottage[] = [];
     const base = axis;
-    for (let i = 0; i < 24 && cottages.length < VILLAGE_COTTAGES; i++) {
+    for (let i = 0; i < 180 && cottages.length < VILLAGE_COTTAGES; i++) {
       const a = base + (i * 2.399963) + roll() * 0.3;
-      const r = 48 + (i % 4) * 9 + roll() * 10;
+      const r = 92 + (i % 4) * 8 + roll() * 9;
       const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
       if (!this.clearFor(x, y, cottages, cx, cy)) continue;
       const yaw = roll() * Math.PI * 2;
@@ -251,12 +259,12 @@ export class VillageSystem {
         beams.push({ id: VILLAGE_IDS + cottages.length * 4 + b + 1, x: bx, y: by, z: this.ctx.surfaceZ(bx, by), yaw: yaw + b * 1.3, hp: BEAM_HP, maxHp: BEAM_HP, wood, shake: 0 });
       }
       cottages.push({
-        id: VILLAGE_IDS + cottages.length * 4, x, y, z: this.ctx.surfaceZ(x, y), yaw, variant: cottages.length % 3,
+        id: VILLAGE_IDS + cottages.length * 4, x, y, z: this.ctx.surfaceZ(x, y), yaw, variant: cottages.length < 3 ? 3 + cottages.length : cottages.length % 3,
         name: names[cottages.length % names.length], beams,
         embers: { x: x + Math.cos(yaw) * 11, y: y + Math.sin(yaw) * 11, r: 11 },
       });
     }
-    const village: Village = { burned: false, bearing: Math.atan2(cy - this.ctx.fire.y, cx - this.ctx.fire.x), x: cx, y: cy, cottages };
+    const village: Village = { layout: "longhouse", burned: false, bearing: Math.atan2(cy - this.ctx.fire.y, cx - this.ctx.fire.x), x: cx, y: cy, cottages };
     // The village stands in its own clearing: the trees were felled for it,
     // and the stones cleared off its square, lanes and road.
     // Cleared outright: a felled tree would grow back at dawn.
@@ -272,7 +280,14 @@ export class VillageSystem {
     const rocks = this.ctx.rocks;
     for (let i = rocks.length - 1; i >= 0; i--) {
       const r = rocks[i];
-      if ((r.kind === "rock" || r.kind === "flower") && (this.isGround(r.x, r.y) || this.blocks(r.x, r.y))) rocks.splice(i, 1);
+      if (r.kind !== "rock" && r.kind !== "flower") continue;
+      // A boulder centred off the path can still cover a doorstep.
+      const overhang = r.kind === "rock" && Math.hypot(r.x - cx, r.y - cy) < CLEARING_R &&
+        cottages.some(c => {
+          const d = doorOf(c, village);
+          return onSegment(r.x, r.y, cx, cy, d.x + d.nx * 3, d.y + d.ny * 3, 9.5 * r.scale + 1);
+        });
+      if (overhang || this.isGround(r.x, r.y) || this.blocks(r.x, r.y)) rocks.splice(i, 1);
     }
     return village;
   }
@@ -297,15 +312,15 @@ export class VillageSystem {
   private clearFor(x: number, y: number, placed: Cottage[], cx: number, cy: number): boolean {
     if (!this.ctx.canWalkTo(x, y)) return false;
     if (Math.hypot(x - this.ctx.fire.x, y - this.ctx.fire.y) < 90) return false;
-    if (placed.some(c => Math.hypot(c.x - x, c.y - y) < 40)) return false;
+    if (placed.some(c => Math.hypot(c.x - x, c.y - y) < 59)) return false;
     // Off the road in from the camp.
-    if (onSegment(x, y, this.ctx.fire.x, this.ctx.fire.y, cx, cy, ROAD_HALF + 22)) return false;
+    if (onSegment(x, y, this.ctx.fire.x, this.ctx.fire.y, cx, cy, ROAD_HALF + 34)) return false;
     // Room in the middle for Bram's fire and the square.
     if (Math.hypot(x - cx, y - cy) < SQUARE_R + 16) return false;
     if (this.ctx.rocks.some(r => r.kind !== "flower" && r.kind !== "rock" && Math.hypot(r.x - x, r.y - y) < 24)) return false;
     // The house, its beams and embers must be on dry, open ground too.
     for (let a = 0; a < 8; a++) {
-      if (!this.ctx.canWalkTo(x + Math.cos(a * 0.785) * 16, y + Math.sin(a * 0.785) * 16)) return false;
+      if (!this.ctx.canWalkTo(x + Math.cos(a * 0.785) * 25, y + Math.sin(a * 0.785) * 25)) return false;
     }
     return true;
   }
@@ -318,7 +333,8 @@ export class VillageSystem {
       const k = Math.floor(roll() * (i + 1));
       [pool[i], pool[k]] = [pool[k], pool[i]];
     }
-    return pool.map(t => t.toUpperCase().slice(0, 22));
+    return [...new Set([...pool.map(t => t.toUpperCase().slice(0, 22)), "THE LONGHOUSE", "THE SMITHY",
+      "THE WOODCUTTER", "THE WEAVER", "THE FISHER", "THE BAKER", "THE TANNER"])];
   }
 
   /** The beam nearest the hero within salvage reach, if any. */
@@ -371,6 +387,22 @@ export class VillageSystem {
     for (const c of v.cottages) for (const b of c.beams) if (b.shake > 0) b.shake--;
     if (this.ctx.state !== "play") return;
     const hero = this.ctx.hero;
+    if (v.burned) {
+      const daylight = this.ctx.phase === "day";
+      const progress = v.refuge ??= [];
+      const count = Math.min(BEDS.length, v.cottages.length, this.ctx.day - 3);
+      if (daylight && progress.length < count) {
+        progress.push(0);
+        this.ctx.banner("Survivors on the road · Keep the fire at 35%", "#ffd27a");
+      }
+      const i = progress.findIndex(t => t < TRAVEL);
+      const fire = this.ctx.fire;
+      if (i >= 0 && (progress[i] > 0 || (daylight && this.ctx.cycleTick >= 300 && fire.lit && fire.fuel >= .35 * fire.maxFuel))) {
+        if (++progress[i] === TRAVEL) {
+          this.ctx.banner(HOUSEHOLDS[i].name + " has found shelter at your fire", HOUSEHOLDS[i].accent);
+        }
+      }
+    }
     // Act III on: walking up to the charred sign on the square reads it, once.
     if (this.stage === "remnants" && !v.noteRead) {
       const sign = ruinSign(v);
@@ -448,10 +480,22 @@ export function doorOf(c: Cottage, v: { x: number; y: number }): { x: number; y:
   return { x: c.x, y: c.y + ny * sz.hy, nx: 0, ny };
 }
 
+/** Centre of the work area opposite the lantern, shared by props and workers. */
+export function yardOf(c: Cottage, v: Village) {
+  const d = doorOf(c, v), sz = cottageSize(c);
+  const side = (c.id & 1) ? -1 : 1;
+  const offset = side * (d.nx ? sz.hy : sz.hx) * .65;
+  const x = d.x + d.nx * 4 + Math.abs(d.ny) * offset;
+  const y = d.y + d.ny * 4 + Math.abs(d.nx) * offset;
+  return { x, y, door: d };
+}
+
+export function roofRise(c: Cottage): number { return c.variant === 3 ? 26 : 19; }
+
 /** The top of a cottage's chimney, at one end of its roof ridge. */
 export function chimneyOf(c: Cottage): { x: number; y: number; z: number } {
   const sz = cottageSize(c);
-  return sz.hx >= sz.hy ? { x: c.x + sz.hx - 4, y: c.y, z: c.z + sz.h + 15 } : { x: c.x, y: c.y + sz.hy - 4, z: c.z + sz.h + 15 };
+  return sz.hx >= sz.hy ? { x: c.x + sz.hx - 4, y: c.y, z: c.z + sz.h + roofRise(c) + 4 } : { x: c.x, y: c.y + sz.hy - 4, z: c.z + sz.h + roofRise(c) + 4 };
 }
 
 export function villageGroundAt(v: Village | null, fx: number, fy: number, x: number, y: number): boolean {
@@ -480,9 +524,9 @@ function onSegment(x: number, y: number, ax: number, ay: number, bx: number, by:
 }
 
 /** A run of fence between two posts. */
-export interface VillageFence { ax: number; ay: number; bx: number; by: number }
+export interface VillageFence { outer?: boolean; ax: number; ay: number; bx: number; by: number }
 export interface VillageProp {
-  kind: "well" | "woodpile" | "barrel" | "hay";
+  kind: "well" | "woodpile" | "barrel" | "hay" | "cart" | "rack";
   x: number;
   y: number;
   /** Which way a woodpile or barrels run along a wall (radians). */
@@ -491,7 +535,38 @@ export interface VillageProp {
   cottage: number | null;
 }
 export interface Garden { cottage: number; x0: number; y0: number; x1: number; y1: number; alongX: boolean }
-export interface VillageDressing { fences: VillageFence[]; gardens: Garden[]; props: VillageProp[]; wellR: number }
+export interface Paver { x: number; y: number; hx: number; hy: number }
+export interface VillageDressing { jobs: (WorkRoute | null)[]; paving: Paver[]; fences: VillageFence[]; gardens: Garden[]; props: VillageProp[]; wellR: number }
+
+export interface WorkRoute {
+  points: { x: number; y: number }[];
+  yaw: number;
+  task: "garden" | "forge" | "wood" | "wool";
+}
+
+function workRoute(v: Village, index: number, garden: boolean, sign: number): WorkRoute {
+  const c = v.cottages[index], yard = yardOf(c, v), d = yard.door;
+  const { hx, hy } = cottageSize(c);
+  const smith = c.variant === 4, wood = c.variant === 5;
+  const tend = garden && index >= 3;
+  const task = tend ? "garden" : smith ? "forge" : wood ? "wood" : "wool";
+  const reach = wood ? 14 : smith ? 10 : 5;
+  const target = { x: yard.x + d.nx * reach, y: yard.y + d.ny * reach };
+  const points = [{ x: d.x + d.nx * 3, y: d.y + d.ny * 3 }];
+  let yaw = Math.atan2(-d.nx, -d.ny);
+  if (tend) {
+    // Stop outside the garden fence.
+    const tx = d.ny * sign, ty = d.nx * sign;
+    const corner = { x: d.x + d.nx * 12, y: d.y + d.ny * 12 };
+    points.push(corner, { x: corner.x + tx * (hx + 6), y: corner.y + ty * (hy + 6) });
+    const edge = { x: c.x - d.nx * (hx + 8), y: c.y - d.ny * (hy + 8) };
+    points.push({ x: edge.x + tx * (hx + 6), y: edge.y + ty * (hy + 6) });
+    yaw = Math.atan2(-tx, -ty);
+  } else {
+    points.push({ x: d.x + d.nx * (reach + 4), y: d.y + d.ny * (reach + 4) }, target);
+  }
+  return { points, yaw, task };
+}
 
 const dressings = new WeakMap<Village, VillageDressing>();
 /** Fence runs are at most this long between posts. */
@@ -535,7 +610,7 @@ export function villageDressing(v: Village, walkable: (x: number, y: number) => 
     const mx = (ax + bx) / 2, my = (ay + by) / 2;
     if ((k * 7 + v.cottages.length) % 9 === 0) continue;
     if (lanes(mx, my, 9) || inHouse(mx, my, 6) || !walkable(ax, ay) || !walkable(bx, by)) continue;
-    fences.push({ ax, ay, bx, by });
+    fences.push({ ax, ay, bx, by, outer: true });
   }
 
   v.cottages.forEach((c, i) => {
@@ -574,7 +649,7 @@ export function villageDressing(v: Village, walkable: (x: number, y: number) => 
     if (walkable(wx, wy) && !lanes(wx, wy, 5)) props.push({ kind: "woodpile", x: wx, y: wy, yaw: sx ? Math.PI / 2 : 0, cottage: i });
     const along = door.nx ? sz.hy : sz.hx;
     const bx = door.x + door.nx * 4 + door.ny * along * 0.7 * -side, by = door.y + door.ny * 4 + door.nx * along * 0.7 * -side;
-    if (walkable(bx, by) && !lanes(bx, by, 3)) props.push({ kind: "barrel", x: bx, y: by, yaw: 0, cottage: i });
+    if (walkable(bx, by) && !lanes(bx, by, LANE_HALF + 2)) props.push({ kind: "barrel", x: bx, y: by, yaw: 0, cottage: i });
   });
 
   // The well, on the square's far side from the road, clear of the lanes.
@@ -591,7 +666,66 @@ export function villageDressing(v: Village, walkable: (x: number, y: number) => 
   const hx = v.x + Math.cos(ga) * (ring - 10), hy = v.y + Math.sin(ga) * (ring - 10);
   if (walkable(hx, hy) && !lanes(hx, hy, 6)) props.push({ kind: "hay", x: hx, y: hy, yaw: ga, cottage: null });
 
-  const out = { fences, gardens, props, wellR: WELL_R };
+  // Park carts beside the gate road and hang the catch between cottage lanes.
+  // Sample candidate sites in a fixed order so this never consumes world RNG.
+  for (const [kind, radius, angle] of [["cart", 75, 2.75], ["cart", 58, -.75],
+    ["rack", 61, 1.5], ["rack", 67, -1.55]] as const) {
+    for (let i = 0; i < 48; i++) {
+      const a = v.bearing + angle + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI / 24;
+      const x = v.x + Math.cos(a) * radius, y = v.y + Math.sin(a) * radius;
+      if (lanes(x, y, LANE_HALF + 12) || inHouse(x, y, 19) ||
+          gardens.some(g => x > g.x0 - 12 && x < g.x1 + 12 && y > g.y0 - 12 && y < g.y1 + 12) ||
+          props.some(p => Math.hypot(x - p.x, y - p.y) < 24)) continue;
+      if (![0, -9, 9].every(dx => [0, -9, 9].every(dy => walkable(x + dx, y + dy)))) continue;
+      props.push({ kind, x, y, yaw: kind === "cart" ? a + Math.PI / 2 : Math.sin(a) * .55, cottage: null });
+      break;
+    }
+  }
+
+  // Worn flagstones around the market and up to each doorstep.
+  const paving: Paver[] = [];
+  const pave = (x: number, y: number, i: number) => {
+    if (paving.some(p => Math.abs(x - p.x) < 5 && Math.abs(y - p.y) < 5) ||
+        props.some(p => p.kind === "well" && Math.hypot(x - p.x, y - p.y) < WELL_R + 2)) return;
+    paving.push({ x, y, hx: 1.8 + (i % 4) * .42, hy: 1.7 + (i % 3) * .63 });
+  };
+  for (let i = 0; i < 30; i++) {
+    const a = i * Math.PI / 15, r = 30 + Math.sin(i * 2) * 1.4;
+    pave(v.x + Math.cos(a) * r, v.y + Math.sin(a) * r, i);
+  }
+  const path = (x: number, y: number, setback = 0) => {
+    const dx = x - v.x, dy = y - v.y, length = Math.hypot(dx, dy);
+    for (let i = 0, r = 36; r <= length - setback; i++, r += 6.4) {
+      const drift = Math.sin(i * 2) * 1.4;
+      pave(v.x + (dx * r - dy * drift) / length, v.y + (dy * r + dx * drift) / length, i);
+    }
+  };
+  for (const c of v.cottages) {
+    const d = doorOf(c, v);
+    path(d.x + d.nx * 3, d.y + d.ny * 3, 5);
+  }
+  path(v.x - Math.cos(v.bearing) * ring, v.y - Math.sin(v.bearing) * ring);
+  // Check the route once, while the village is still being laid out.
+  const jobs = v.cottages.map((_, index) => {
+    const garden = index >= 3 && gardens.some(g => g.cottage === index);
+    const side = index % 2 ? -1 : 1;
+    for (const sign of garden ? [side, -side] : [side]) {
+      const route = workRoute(v, index, garden, sign);
+      const clear = route.points.every((p, i) => {
+        if (!i) return true;
+        const prev = route.points[i - 1], dx = p.x - prev.x, dy = p.y - prev.y;
+        const steps = Math.ceil(Math.hypot(dx, dy));
+        for (let k = 0; k <= steps; k++) {
+          const x = prev.x + dx * k / steps, y = prev.y + dy * k / steps;
+          if (inHouse(x, y, 2) || !walkable(x, y)) return false;
+        }
+        return true;
+      });
+      if (clear) return route;
+    }
+    return null;
+  });
+  const out = { fences, gardens, props, paving, jobs, wellR: WELL_R };
   dressings.set(v, out);
   return out;
 }

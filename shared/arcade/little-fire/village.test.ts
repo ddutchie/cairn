@@ -1,9 +1,10 @@
+import { BEDS } from "./systems/refuge";
 import { describe, expect, it } from "vitest";
 import { DEMO_DATA } from "../pixel/arcade-data";
 import { LittleFireSim } from "./sim";
 import type { LittleFireSave } from "./save";
 import { VILLAGE_COTTAGES } from "./tuning";
-import { ruinSign, type VillageSystem } from "./systems/village";
+import { SQUARE_R, cottageSize, doorOf, ruinSign, type VillageSystem } from "./systems/village";
 
 const SIZE = { width: 233, height: 320 };
 type Internals = { villageSystem: VillageSystem; canWalkTo(x: number, y: number): boolean };
@@ -38,6 +39,12 @@ describe("the village", () => {
     expect(new Set(v.cottages.map(c => c.name)).size).toBe(VILLAGE_COTTAGES);
     const bram = sim.rimNomad!;
     expect(Math.hypot(bram.x - v.x, bram.y - v.y)).toBeLessThan(30);
+    expect(v.cottages.slice(0, 3).map(c => c.variant)).toEqual([3, 4, 5]);
+    for (const house of v.cottages) {
+      const door = doorOf(house, v);
+      expect(cottageSize(house).h).toBeGreaterThan(19);
+      expect(inner(sim).canWalkTo(door.x + 4 * door.nx, door.y + 4 * door.ny)).toBe(true);
+    }
     // Standing cottages are solid; nothing to salvage yet.
     const c = v.cottages[0];
     expect(inner(sim).canWalkTo(c.x, c.y)).toBe(false);
@@ -213,3 +220,84 @@ describe("the village", () => {
   });
 });
 
+
+it("brings the households to the square at dusk and leaves a single night watch", async () => {
+  const { residentsAt } = await import("./systems/residents");
+  const sim = runOn(1), v = sim.village!;
+  expect(residentsAt(v, 1400)).toHaveLength(7);
+  expect(residentsAt(v, 3400).every(r => Math.abs(Math.hypot(r.x - v.x, r.y - v.y) - (SQUARE_R - 1)) < .1)).toBe(true);
+  expect(residentsAt(v, 4100)).toHaveLength(1);
+  expect(residentsAt(v, 1400)).toEqual(residentsAt(v, 1400));
+  v.burned = true;
+  expect(residentsAt(v, 1400)).toHaveLength(0);
+});
+
+it("brings survivors in one at a time and keeps their beds through a save", () => {
+  const sim = runOn(4);
+  Object.assign(sim, { state: "play", phase: "day", cycleTick: 500 });
+  const step = () => inner(sim).villageSystem.step();
+  sim.fire.fuel = 1;
+  step();
+  expect(sim.village!.refuge).toEqual([0]);
+  sim.fire.fuel = sim.fire.maxFuel;
+  for (let i = 0; i < 480; i++) step();
+  expect(sim.village!.refuge).toEqual([480]);
+  sim.day = 6;
+  for (let i = 0; i < 960; i++) step();
+  sim.fire.fuel = 1;
+  step();
+  sim.dismissStoryCard();
+  sim.suspend();
+  let save: LittleFireSave | null = null;
+  sim.persist(s => { save = JSON.parse(JSON.stringify(s)); return true; });
+  const resumed = new LittleFireSim({ ...SIZE, save: save! });
+  resumed.continueRun();
+  for (const bed of BEDS) expect(inner(resumed).canWalkTo(bed.x, bed.y)).toBe(true);
+  expect(resumed.village!.refuge).toEqual([480, 480, 480]);
+});
+
+it("leaves carts and fish racks beside the routes and keeps the paving through the raid", () => {
+  const sim = runOn(1);
+  const d = sim.villageDressing!;
+  for (const kind of ["cart", "rack"]) {
+    const props = d.props.filter(p => p.kind === kind);
+    expect(props.length).toBeGreaterThan(0);
+    for (const p of props) {
+      expect(inner(sim).canWalkTo(p.x, p.y)).toBe(true);
+      expect(sim.isDirtPath(p.x, p.y)).toBe(false);
+    }
+  }
+  expect(d.paving.length).toBeGreaterThan(50);
+  expect(d.paving.every(p => sim.isDirtPath(p.x, p.y))).toBe(true);
+  sim.day = 4;
+  inner(sim).villageSystem.burnIfDue();
+  expect(sim.villageDressing!.paving).toEqual(d.paving);
+});
+
+it("keeps diagonal stone approaches on the worn lanes", () => {
+  const sim = new LittleFireSim({ ...SIZE, standalone: true });
+  for (const seed of [6, 8, 11, 24, 40, 58]) {
+    sim.standaloneSeed = seed;
+    sim.startGame("melee");
+    const { paving } = sim.villageDressing!;
+    expect(paving.filter(p => !sim.isDirtPath(p.x, p.y))).toEqual([]);
+  }
+});
+
+it("routes the morning shift around cottages, then returns the workers to the market", async () => {
+  const { residentsAt } = await import("./systems/residents");
+  const sim = new LittleFireSim({ ...SIZE, standalone: true });
+  for (const seed of [1, 3, 10, 13, 27, 31, 56, 57]) {
+    sim.standaloneSeed = seed;
+    sim.startGame("melee");
+    const at = (tick: number) => residentsAt(sim.village!, tick, sim.villageDressing);
+    if (seed === 1) {
+      expect(at(700).map(r => r.task)).toEqual(expect.arrayContaining(["garden", "forge", "wood", "wool"]));
+      expect(at(1020)[2].timber).toBe(true);
+      expect(at(3400).every(r => r.task === "market")).toBe(true);
+    }
+    for (let t = 250; t < 1120; t += 10) {
+      expect(at(t).filter(r => !sim.canWalkTo(r.x, r.y))).toEqual([]);
+    }
+  }
+});

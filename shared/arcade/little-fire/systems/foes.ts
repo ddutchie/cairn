@@ -6,6 +6,7 @@
  * Determinism: this is the code that orders every foe hook and `rand()` draw,
  * so it was moved verbatim. Keep each draw where it is.
  */
+import { woundCue } from "../foley";
 import { clamp } from "../../pixel/kinds";
 import type { LittleFireCue } from "../../pixel/sound";
 import { caveTileKey } from "../cave";
@@ -115,6 +116,10 @@ export class FoeSystem {
 
     e.hp -= finalDmg;
     if (finalDmg > 0) e.hitFlash = 8;
+    // One reaction when a surviving foe crosses half health.
+    if (!e.nest && e.hp > 0 && e.hp <= e.maxHp / 2 && e.hp + finalDmg > e.maxHp / 2) {
+      this.ctx.soundAt(woundCue(e.kind), e, .66);
+    }
     // The mesh faces negative Y locally and draws at PI - yaw.
     const impulse = Math.hypot(kx, ky);
     e.hitSide = impulse > 0 ? (ky * Math.sin(e.yaw) - kx * Math.cos(e.yaw)) / impulse : 0;
@@ -881,9 +886,9 @@ export class FoeSystem {
       for (const dist of [BLINK_DIST, BLINK_DIST * 0.6]) {
         const x = hero.x + Math.cos(away + turn) * dist, y = hero.y + Math.sin(away + turn) * dist;
         if (!this.ctx.cave && Math.hypot(x, y) > WORLD_R - 10) continue;
-        if (!this.ctx.canWalkTo(x, y)) continue;
+        if (!this.ctx.canWalkTo(x, y, false, hero.z)) continue;
         this.ctx.burst(hero.x, hero.y, hero.z + 8, "#ffad58", 10);
-        Object.assign(hero, { x, y, z: this.ctx.surfaceZ(x, y), blinkCd: Math.round(BLINK_COOLDOWN * EMBER_HEART[this.ctx.relicLevel("ember-heart")]), hurtTimer: 14 });
+        Object.assign(hero, { x, y, z: this.ctx.surfaceZ(x, y, hero.z), blinkCd: Math.round(BLINK_COOLDOWN * EMBER_HEART[this.ctx.relicLevel("ember-heart")]), hurtTimer: 14 });
         this.ctx.moveTarget = null;
         this.ctx.burst(x, y, hero.z + 8, "#ffad58", 10);
         this.ctx.events.push("fire-magic");

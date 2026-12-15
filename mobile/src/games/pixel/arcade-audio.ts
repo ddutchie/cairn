@@ -7,23 +7,24 @@
 import { requireOptionalNativeModule } from "expo";
 import { File, Paths } from "expo-file-system";
 import { isAcousticSpace, MUFFLE_STEPS, muffleStep, reflectedWeapon, remainingEchoDelay, type AcousticEcho, type AcousticReflection, type AcousticSpace } from "@cairn/shared/arcade/pixel/acoustics";
-import { AMBIENCE_LAYERS, ambiencePan, AmbienceMix, renderAmbienceLoop, type AmbienceLayer, type AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
-import { arcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
-import { CueGate, LoudnessBudget, MAX_VOICES, panStep, reverbSend } from "@cairn/shared/arcade/pixel/mix";
-import { cuePriority, pcmWav, pitchJitterFor, renderCueWav, renderPannedWav, renderReflectedWav, soundTakes, type Tone } from "@cairn/shared/arcade/pixel/sound";
+import { BED_RATE, AMBIENCE_LAYERS, ambiencePan, AmbienceMix, renderAmbienceLoop, type AmbienceLayer, type AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
+import { arcadeFx, type AudioStyle } from "@cairn/shared/arcade/pixel/fx-settings";
+import { CueGate, LoudnessBudget, EXPO_VOICES, panStep, reverbSend } from "@cairn/shared/arcade/pixel/mix";
+import { effectKey, effectTakes } from "@cairn/shared/arcade/little-fire/audio-style";
+import { cuePriority, pcmWav, pitchJitterFor, renderCueWav, renderPannedWav, renderReflectedWav, type Tone } from "@cairn/shared/arcade/pixel/sound";
 import { getMeta, setMeta } from "@/db";
 import { ArcadeVoices, disposePlayer } from "./arcade-voices";
 
 const MUTE_KEY = "arcade_muted";
 /** Bumped when the synth changes, so stale renders in the cache aren't reused. */
-const CACHE = "arcade-sfx-v3";
+const CACHE = "arcade-sfx-v4";
 
 type Audio = typeof import("expo-audio");
 type Player = ReturnType<Audio["createAudioPlayer"]>;
 
 let audio: Audio | null | undefined;
 // Only reached after load() has found the module.
-const voices = new ArcadeVoices<Player>((uri) => audio!.createAudioPlayer(uri), MAX_VOICES);
+const voices = new ArcadeVoices<Player>((uri) => audio!.createAudioPlayer(uri), EXPO_VOICES);
 const gate = new CueGate();
 const budget = new LoudnessBudget();
 /** The listener's space, from the game's ambience: the room baked into each effect. */
@@ -42,7 +43,7 @@ function load(): Audio | null {
   return audio;
 }
 
-function playReflected(key: string, event: string, tones: Tone[], reflection: AcousticReflection): boolean {
+function playReflected(key: string, event: string, tones: Tone[], reflection: AcousticReflection, level: number, priority: number, audioStyle: AudioStyle): boolean {
   const dry = reflectedWeapon(event);
   if (!dry) return false;
   // Quantize the clip so small camera changes reuse the same cached WAV.
@@ -53,8 +54,8 @@ function playReflected(key: string, event: string, tones: Tone[], reflection: Ac
 
   const file = `reflection-${key}-${delayMs}-${gainStep}-${pan}`;
   return voices.play(file, () => cueFile(file, () =>
-    renderReflectedWav(tones, soundTakes(dry)[0], { delayMs, gain: gainStep / 40, pan })),
-  (player) => { player.volume = arcadeFx().sfxVolume; });
+    renderReflectedWav(tones, effectTakes(effectKey(dry, audioStyle))[0], { delayMs, gain: gainStep / 40, pan })),
+  (player) => { player.volume = level; }, priority);
 }
 
 function cueFile(key: string, render: () => Uint8Array): string {
@@ -67,8 +68,9 @@ function cueFile(key: string, render: () => Uint8Array): string {
   return file.uri;
 }
 
-export function playArcadeSound(event: string, reflection?: AcousticReflection, gain = 1, pan = 0, muffle = 0): void {
-  const takes = soundTakes(event);
+export function playArcadeSound(event: string, reflection?: AcousticReflection, gain = 1, pan = 0, muffle = 0, audioStyle: AudioStyle = "original"): void {
+  const bank = effectKey(event, audioStyle);
+  const takes = effectTakes(bank);
   if (!takes.length || isArcadeMuted()) return;
   const volume = arcadeFx().sfxVolume;
   const now = Date.now();
@@ -81,12 +83,12 @@ export function playArcadeSound(event: string, reflection?: AcousticReflection, 
   const stereo = panStep(pan);
   const step = muffleStep(muffle);
   const send = reverbSend(event);
-  const base = `${event}~${take}`;
+  const base = `${bank}~${take}`;
   // Each distinct render is its own cached file: take, side, muffle step and room.
   const key = `${base}-p${stereo}-m${step}${send ? `-${space}` : ""}`;
   const priority = cuePriority(event);
-  const level = gain * budget.admit(gain, now, priority) * volume;
-  if (reflection && playReflected(base, event, tones, reflection)) return;
+  const level = gain * budget.admit(gain, now, priority, event) * volume;
+  if (reflection && playReflected(base, event, tones, reflection, level, priority, audioStyle)) return;
   voices.play(
     key,
     () => cueFile(key, () => renderCueWav(tones, { pan: stereo, muffle: MUFFLE_STEPS[step], space, send })),
@@ -100,12 +102,13 @@ export function playArcadeSound(event: string, reflection?: AcousticReflection, 
 
 export function playArcadeImpactEcho(echo: AcousticEcho): void {
   const delay = remainingEchoDelay(echo);
-  const [tones] = soundTakes(echo.event);
+  const bank = effectKey(echo.event);
+  const [tones] = effectTakes(bank);
   if (delay === undefined || !tones || isArcadeMuted()) return;
   if (!load()) return;
   const delayMs = Math.round(delay / 8) * 8;
   const pan = Math.round(echo.reflection.pan * 2) / 2;
-  const key = `impact-echo-${echo.event}-${delayMs}-${pan}`;
+  const key = `impact-echo-${bank}-${delayMs}-${pan}`;
   voices.play(key, () => cueFile(key, () => renderPannedWav(tones, pan, delayMs)),
     player => { player.volume = echo.gain * echo.reflection.gain * arcadeFx().sfxVolume; }, 0);
 }
@@ -123,9 +126,9 @@ function mixBed(lib: Audio, layer: AmbienceLayer, side: "left" | "right" | "mono
     if (volume <= 0) return;
     const file = new File(Paths.cache, `arcade-bed-v2-${key}.wav`);
     if (!file.exists || !file.size) {
-      const pcm = renderAmbienceLoop(layer);
+      const pcm = renderAmbienceLoop(layer, undefined, BED_RATE);
       const silent = side === "mono" ? undefined : new Float32Array(pcm.length);
-      const wav = side === "left" ? pcmWav(pcm, silent) : side === "right" ? pcmWav(silent!, pcm) : pcmWav(pcm);
+      const wav = side === "left" ? pcmWav(pcm, silent, BED_RATE) : side === "right" ? pcmWav(silent!, pcm, BED_RATE) : pcmWav(pcm, undefined, BED_RATE);
       file.create({ overwrite: true });
       file.writeSync(wav);
     }

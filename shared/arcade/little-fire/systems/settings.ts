@@ -7,6 +7,7 @@
 import {
   activeResolutionMode,
   arcadeFx,
+  AUDIO_STYLES,
   QUALITY_TIERS,
   resolutionModes,
   setArcadeFx,
@@ -85,6 +86,12 @@ const ALL_GRAPHICS_SETTINGS_ROWS: readonly SettingsRowDef[] = [
     label: "WEATHER FX",
     value: (fx) => (fx.weather ? "ON" : "OFF"),
     step: (fx) => ({ weather: !fx.weather }),
+  },
+  {
+    id: "audioStyle",
+    label: "AUDIO STYLE",
+    value: fx => fx.audioStyle.toUpperCase(),
+    step: (fx, dir) => ({ audioStyle: cycle(AUDIO_STYLES, fx.audioStyle, dir) }),
   },
   {
     id: "musicVolume",

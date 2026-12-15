@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MAX_EFFECT_SECONDS } from "@cairn/shared/arcade/pixel/synth";
 import { pitchJitterFor, renderWav, SOUNDS } from "@cairn/shared/arcade/pixel/sound";
 
 describe("arcade sounds", () => {
@@ -6,7 +7,7 @@ describe("arcade sounds", () => {
     for (const [name, tones] of Object.entries(SOUNDS)) {
       expect(tones.length, name).toBeGreaterThan(0);
       for (const t of tones) {
-        expect(t.at + t.d, name).toBeLessThanOrEqual(1);
+        expect(t.at + t.d, name).toBeLessThanOrEqual(MAX_EFFECT_SECONDS);
         expect(t.v, name).toBeGreaterThan(0);
         expect(t.v, name).toBeLessThanOrEqual(0.5);
         // Exponential ramps cannot reach zero.
@@ -20,6 +21,7 @@ describe("arcade sounds", () => {
     const wav = renderWav(SOUNDS.win);
     expect(String.fromCharCode(...wav.slice(0, 4))).toBe("RIFF");
     const view = new DataView(wav.buffer);
+    expect(view.getUint32(24, true)).toBe(44100);
     expect(view.getUint32(40, true)).toBe(wav.length - 44);
     let peak = 0;
     for (let i = 44; i < wav.length; i += 2) peak = Math.max(peak, Math.abs(view.getInt16(i, true)));

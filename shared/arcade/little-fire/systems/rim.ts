@@ -2,6 +2,7 @@
  * The edge of the map: Bram, the nomad who moves camp round the rim, and the
  * once-in-a-while events worth the walk out there.
  */
+import { markBargain } from "./camp-moments";
 import { hudFrame } from "../../pixel/hud";
 import { actForDay, actWeather, isBossNight } from "../acts";
 import { clamp } from "../../pixel/kinds";
@@ -20,7 +21,7 @@ export function compassDir(dx: number, dy: number): string {
 }
 
 export type RimCtx = Pick<SimCtx,
-  | "addScore" | "babble" | "banner" | "boons" | "bridges" | "burst" | "canWalkTo" | "decorBlockers" | "edgeEvent"
+  | "t" | "calm" | "addScore" | "babble" | "banner" | "boons" | "bridges" | "burst" | "canWalkTo" | "decorBlockers" | "edgeEvent"
   | "edgeEventsClaimed" | "events" | "fire" | "groundHeight" | "hero" | "isWater" | "nextId" | "npcs" | "pops"
   | "rand" | "rimNomad" | "riverCenterY" | "riverHalfWidth" | "riverSide" | "rocks" | "state" | "syncUpgradeStats"
   | "torches" | "tradesMade" | "trees" | "villageHome" | "hud" | "W" | "H" | "keys" | "moveTarget" | "cancel"
@@ -363,6 +364,7 @@ export class RimSystem {
 
     this.ctx.hero.wood -= nomad.offerCost;
     nomad.tradedToday = true;
+    if (!this.ctx.calm) markBargain(nomad, this.ctx.t);
     this.ctx.tradesMade++;
     this.ctx.events.push("trade");
 

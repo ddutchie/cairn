@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { CAVE_TILE, caveTileKey } from "./cave";
+import { bucketCaveScenery } from "./cave-scenery";
 import { FOES } from "./foes";
 import { showcaseFoe, stageMove } from "./foes/showcase";
-import { LittleFireSim } from "./sim";
+import { LittleFireSim, type Enemy } from "./sim";
 import { SoundSystem } from "./systems/soundscape";
 import { mulberry32 } from "../pixel/terrain";
 import { SOUNDS } from "../pixel/sound";
@@ -42,6 +44,62 @@ describe("Little Fire soundscape", () => {
       expect(names({ ...near, weather: "storm" })).not.toContain(cue);
       expect(names({ ...near, space: "cave" })).not.toContain(cue);
     }
+  });
+
+  it("substitutes ice at snowy riverbanks without adding ice away from water", () => {
+    for (const weather of ["snow", "blizzard"] as const) {
+      const river = open({ weather, nearRiver: true });
+      expect(names(river)).toContain("amb-ice");
+      expect(names(river)).not.toContain("amb-river-ripple");
+      expect(names(open({ weather }))).not.toContain("amb-ice");
+      expect(names({ ...river, space: "cave" })).not.toContain("amb-ice");
+    }
+  });
+
+  it("keeps water audible underneath the same wooden cave deck", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320 });
+    sim.startGame("range");
+    sim.discoverCave();
+    Object.assign(sim.hero, sim.caveEntrance);
+    expect(sim.enterCave()).toBe(true);
+    const cave = sim.cave!;
+    const { x, y, z } = sim.hero;
+    const deck = { x, y, z: z + 24, base: z + 24 };
+    const world = { ...cave.world, decks: new Map([[caveTileKey(x, y), deck]]) };
+    const scenery = { ...cave.scenery, water: bucketCaveScenery([{ ...sim.hero }]) };
+    const hero = { ...sim.hero };
+    const audio = new SoundSystem({ ...sim["ctx"], hero, cave: { ...cave, world, scenery } });
+    audio.stepSound();
+    hero.z = deck.z;
+    audio.stepSound();
+    expect(audio.soundCues.map(c => c.event).filter(e => e.startsWith("step-"))).toEqual(["step-water", "step-wood"]);
+  });
+
+  it("places cavern drips at the nearest wet cell and skips a drained lake", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320 });
+    sim.startGame("range");
+    sim.discoverCave();
+    Object.assign(sim.hero, sim.caveEntrance);
+    expect(sim.enterCave()).toBe(true);
+    const cave = sim.cave!;
+    const { x, y } = sim.hero;
+    const near = { x: x + CAVE_TILE, y };
+    const far = { x: x + 2 * CAVE_TILE, y };
+    const lakeCells = new Set([caveTileKey(near.x, y)]);
+    const sluice = { ...cave.sluice, drained: false, lakeCells };
+    const scenery = { ...cave.scenery, water: bucketCaveScenery([far, near]) };
+    const ctx = { ...sim["ctx"], cave: { ...cave, index: 0, scenery, sluice }, hero: sim.hero,
+      animT: 300, state: "play" as const, enemies: [], soundRand: () => .45 };
+    const drip = () => {
+      const sound = new SoundSystem(ctx);
+      sound.stepSoundscape();
+      return sound.soundCues.find(cue => cue.event === "amb-cave-drip");
+    };
+    expect(drip()).toMatchObject(near);
+    sluice.drained = true;
+    expect(drip()).toMatchObject(far);
+    lakeCells.add(caveTileKey(far.x, y));
+    expect(drip()).toBeUndefined();
   });
 
   it("anchors pops and ripples to their sources and leaves low fuel to the warning", () => {
@@ -132,4 +190,191 @@ it("cycles native idle takes per voice and makes room for threats in a blizzard"
   Object.assign(titan.brain!, { chargeTimer: 10 });
   audio.stepEnemyCall();
   expect(audio.soundCues).toHaveLength(4);
+});
+
+describe("physical sound details", () => {
+  function fixture() {
+    const sim = new LittleFireSim({ width: 480, height: 270 });
+    sim.startGame("keeper");
+    const ctx = { ...sim["ctx"], animT: 0, state: "play" as const, phase: "day" as const,
+      hero: { ...sim.hero, x: 0, y: 0 }, enemies: [] as Enemy[],
+      armor: "hearthplate" as const, soundRand: () => .95, isWater: () => false,
+      weather: "clear" as const, rocks: [], village: null, rimNomad: null };
+    const audio = new SoundSystem(ctx);
+    audio.resetRun();
+    return { ctx, audio, drain: () => audio.soundCues.splice(0).map(c => c.event) };
+  }
+
+  it("answers a distant call once, then leaves room for a fresh warning", () => {
+    const { ctx, audio, drain } = fixture();
+    const imp = showcaseFoe("imp");
+    stageMove(imp, null, 0);
+    Object.assign(imp, { x: 196, y: 0 });
+    ctx.enemies.push(imp);
+    audio.stepEnemyCall();
+    expect(audio.soundCues[0].gain).toBeLessThan(.4);
+    expect(drain()).toEqual([FOES.imp.ambientCall]);
+    ctx.animT = 54;
+    audio.stepSoundscape();
+    expect(drain()).toEqual(["amb-alert-keeper"]);
+    ctx.animT = audio.nextEnemyCall;
+    audio.stepEnemyCall();
+    ctx.animT += 54;
+    audio.stepSoundscape();
+    expect(drain()).not.toContain("amb-alert-keeper");
+
+    ctx.animT = 1200;
+    audio.stepEnemyCall();
+    expect(drain()).toContain(FOES.imp.ambientCall);
+    audio.soundAt("foe-melee-tell", imp);
+    ctx.animT += 54;
+    audio.stepSoundscape();
+    expect(drain()).not.toContain("amb-alert-keeper");
+  });
+
+  it("reacts to surviving damage without repeating on held events, rapid hits or a lethal hit", () => {
+    const { ctx, audio, drain } = fixture();
+    ctx.events.push("hero-hurt");
+    ctx.hero.hp--;
+    audio.stepSoundscape();
+    expect(drain()).toEqual(["amb-pain-keeper"]);
+    ctx.animT = 65;
+    ctx.hero.hp--;
+    audio.stepSoundscape();
+    expect(drain()).toEqual([]);
+    ctx.animT = 110;
+    audio.stepSoundscape();
+    expect(drain()).toEqual([]);
+    ctx.hero.hp = 0;
+    audio.stepSoundscape();
+    expect(drain()).toEqual([]);
+  });
+
+  it("switches from gear to planks immediately and spaces out creaks", () => {
+    const { ctx, audio, drain } = fixture();
+    audio.stepSound();
+    drain();
+    ctx.bridgeDeckAt = () => ({ onBridge: true, z: 4 });
+    ctx.isWater = () => true;
+    ctx.animT = 11;
+    audio.stepSound();
+    ctx.animT = 22;
+    audio.stepSound();
+    expect(drain()).toEqual(["step-wood", "amb-bridge", "step-wood"]);
+  });
+
+  it("layers equipment sparingly and carries water onto the bank", () => {
+    const { ctx, audio, drain } = fixture();
+    audio.stepSound();
+    audio.stepSound();
+    expect(drain().filter(e => e === "amb-gear-hearthplate")).toHaveLength(1);
+    ctx.animT = 36;
+    ctx.isWater = () => true;
+    audio.stepSound();
+    expect(drain()).toEqual(["step-water"]);
+    ctx.animT = 45;
+    ctx.isWater = () => false;
+    audio.stepSound();
+    expect(drain()).toContain("amb-wet-boot");
+    ctx.animT = 120;
+    audio.stepSound();
+    expect(drain()).not.toContain("amb-wet-boot");
+  });
+
+  it("leaves space for warnings and limits injury and exertion bursts", () => {
+    const { audio, ctx, drain } = fixture();
+    for (let i = 0; i < 8; i++) {
+      audio.exert();
+      audio.soundAt("amb-wound-bone", ctx.hero);
+    }
+    expect(drain()).toEqual(["amb-effort-keeper", "amb-wound-bone"]);
+    ctx.animT = 60;
+    const wind = audio.ambience.wind!;
+    audio.soundAt("foe-melee-tell", ctx.hero);
+    audio.soundAt("amb-wound-heavy", ctx.hero);
+    audio.stepSound();
+    expect(audio.ambience.wind!).toBeLessThan(wind);
+    expect(drain().filter(e => !e.startsWith("step-"))).toEqual(["foe-melee-tell"]);
+  });
+
+  it("picks only the closest moving foe and ignores stationary and dormant foes", () => {
+    const { ctx, audio, drain } = fixture();
+    const foes = [showcaseFoe("skeleton"), showcaseFoe("imp"), showcaseFoe("brute")];
+    foes.forEach((e, i) => {
+      stageMove(e, null, 0);
+      e.x = 10 + i * 25;
+      e.y = 0;
+    });
+    ctx.enemies.push(...foes);
+    audio.stepSoundscape();
+    ctx.animT = 12;
+    audio.stepSoundscape();
+    expect(drain()).toEqual([]);
+    foes[0].dormant = 1;
+    for (const e of foes) e.x += 5;
+    ctx.animT = 24;
+    audio.stepSoundscape();
+    expect(drain()).toEqual(["amb-move-imp"]);
+  });
+
+  it("places work at the camp and keeps it quiet during speech or danger", () => {
+    const { ctx, audio, drain } = fixture();
+    const smith = { ...ctx.npcs[0], id: "smith" as const, x: 27, y: 0, sayTimer: 0 };
+    ctx.npcs = [smith];
+    ctx.animT = 180;
+    audio.stepSoundscape();
+    expect(audio.soundCues[0]).toMatchObject({ event: "amb-work-smith", x: 27 });
+    drain();
+    ctx.animT = 800;
+    smith.sayTimer = 50;
+    audio.stepSoundscape();
+    expect(drain()).not.toContain("amb-work-smith");
+    ctx.animT = 900;
+    smith.sayTimer = 0;
+    ctx.enemies.push(Object.assign(showcaseFoe("imp"), { x: 8, y: 0 }));
+    audio.stepSoundscape();
+    expect(drain()).not.toContain("amb-work-smith");
+  });
+});
+
+it("reserves queue space and admits an attack warning even in a full batch", () => {
+  const sim = new LittleFireSim({ width: 480, height: 270 });
+  sim.startGame("range");
+  const audio = sim["soundSystem"];
+  for (let i = 0; i < 41; i++) audio.soundAt("amb-leaves", sim.hero);
+  expect(audio.soundCues).toHaveLength(40);
+  for (let i = 0; i < 8; i++) audio.soundAt("foe-melee-strike", sim.hero);
+  audio.soundAt("foe-bat-tell", sim.hero);
+  expect(audio.soundCues).toHaveLength(48);
+  expect(audio.soundCues.at(-1)?.event).toBe("foe-bat-tell");
+  expect(audio.cueStats).toMatchObject({ full: 2, peak: 48, last: "amb-leaves" });
+});
+
+it("kicks up short arcs from alternating boots without advancing gameplay RNG", async () => {
+  const { ParticleSystem } = await import("./systems/particles");
+  const sim = new LittleFireSim({ width: 320, height: 180 });
+  sim.startGame("range");
+  const particles: typeof sim.particles = [];
+  const fx = new ParticleSystem({ ...sim["ctx"], calm: false, particles, rand: () => { throw Error("gameplay RNG"); } });
+  const boot = { x: 0, y: 0, z: 0, yaw: 0, walkPhase: Math.PI };
+  fx.footSpray(boot, "snow");
+  fx.footSpray({ ...boot, walkPhase: Math.PI * 2 }, "water");
+  expect(particles[0].x).toBe(-particles[3].x);
+  for (let i = 0; i < 7; i++) fx.stepParticles();
+  expect(particles.every(p => p.z > 0 && p.vz < 0)).toBe(true);
+  for (let i = 0; i < 6; i++) fx.stepParticles();
+  expect(particles).toHaveLength(0);
+});
+
+it("uses stone footsteps on village flagstones and snow when they are buried", () => {
+  const sim = new LittleFireSim({ width: 233, height: 320 });
+  sim.startGame("range");
+  const { x, y } = sim.villageDressing!.paving[0];
+  const hero = { ...sim.hero, x, y, z: sim.surfaceZ(x, y) };
+  let depth = 0;
+  const audio = new SoundSystem({ ...sim["ctx"], hero, snowDepthAt: () => depth });
+  audio.stepSound();
+  depth = 1;
+  audio.stepSound();
+  expect(audio.soundCues.map(c => c.event).filter(e => e.startsWith("step-"))).toEqual(["step-stone", "step-snow"]);
 });

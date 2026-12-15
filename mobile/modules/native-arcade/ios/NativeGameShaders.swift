@@ -17,13 +17,15 @@ extension NativeGameView {
         // Invariant: the cutaway's depth prepass and the shading pass must land on the same depth.
         float4 position [[position, invariant]];
         float3 world;
-        float3 normal [[flat]];
+        float3 normal;
         float4 material;
         float3 flags [[flat]];
         float z;
         // Unjittered clip x, y and view depth now, and last frame (camera and own motion).
         float3 cur;
         float3 prev;
+        // 0..1 root-to-tip on grass blades; -1 on all other geometry.
+        float grassTip;
     };
     float3 nativeViewClip(float3 p, float4 eye, float4 right, float4 up, float4 fwd) {
         float3 d = p - eye.xyz;
@@ -48,7 +50,7 @@ extension NativeGameView {
         float n = u[2].w, f = u[3].w;
         return {float4(dot(d, u[1].xyz) * u[0].w + u[67].x * z, dot(d, u[2].xyz) * u[1].w + u[67].y * z, f * (z - n) / (f - n), z),
                 p, normal, float4(nativeLinear(float3(v[9], v[10], v[11]) / 255.0), v[12]), float3(v[13], v[14], land), z,
-                nativeNowClip(p, u), nativePrevClip(p - (land > 0.5 ? float3(0.0) : nativeMotion(v[15], u)), u)};
+                nativeNowClip(p, u), nativePrevClip(p - (land > 0.5 ? float3(0.0) : nativeMotion(v[15], u)), u), -1.0};
     }
     vertex WorldOut nativeWorldVertex(uint id [[vertex_id]], const device float* vertices [[buffer(0)]],
                                        constant float4* u [[buffer(1)]]) {
@@ -176,7 +178,7 @@ extension NativeGameView {
         float3 color = nativeLinear(saturate(float3(v[9], v[10], v[11]) * (tint / 255.0)));
         bool waterMesh = transform[5].y > 0.5 && abs(normal.z) > 0.88;
         return {clip, p, normal, float4(color, waterMesh ? -1.0 : emission), float3(style.zw, 0.0), z,
-                nativeNowClip(p, u), nativePrevClip(p - nativeMotion(transform[5].x, u), u)};
+                nativeNowClip(p, u), nativePrevClip(p - nativeMotion(transform[5].x, u), u), -1.0};
     }
     vertex WorldOut nativeRiverVertex(uint id [[vertex_id]], uint instance [[instance_id]],
                                        const device float4* cells [[buffer(0)]], constant float4* u [[buffer(1)]]) {
@@ -188,8 +190,8 @@ extension NativeGameView {
         float z = dot(d, u[3].xyz);
         float n = u[2].w, f = u[3].w;
         return {float4(dot(d, u[1].xyz) * u[0].w + u[67].x * z, dot(d, u[2].xyz) * u[1].w + u[67].y * z, f * (z - n) / (f - n), z),
-                p, float3(0,0,1), float4(nativeLinear(cells[instance * 2 + 1].xyz), -1.0), float3(1.0,1.0,0.0), z,
-                nativeNowClip(p, u), nativePrevClip(p, u)};
+                p, float3(0,0,1), float4(cells[instance * 2 + 1].xyz, -cell.z), float3(1.0,1.0,0.0), z,
+                nativeNowClip(p, u), nativePrevClip(p, u), -1.0};
     }
     // u[80...87] = wake velocities (two per float4), u[88...90] = spot (pos + on, dir + cos, colour + range).
     float2 fogWakeVelocity(uint i, constant float4* u) {
@@ -203,7 +205,7 @@ extension NativeGameView {
         float3 style = float3(tufts[instance * 2 + 1]);
         float4 lod = u[65];
         float edgeFade = 1.0 - smoothstep(lod.z, lod.w, distance(origin.xy, lod.xy));
-        if (edgeFade <= 0.001) return {float4(2,2,2,1), float3(0), float3(0,0,1), float4(0), float3(0), 0};
+        if (edgeFade <= 0.001) return {float4(2,2,2,1), float3(0), float3(0,0,1), float4(0), float3(0), 0, float3(0), float3(0), -1.0};
         float4 blade = blades[id];
         bool reed = style.z > 0.5 && style.z < 1.5;
         bool tall = style.z > 1.5;
@@ -239,14 +241,14 @@ extension NativeGameView {
         float3 root = reed ? float3(62,82,40) : tall ? float3(58,80,38) : float3(68,92,44);
         float3 tip = reed ? float3(138,146,74) : tall ? float3(156,164,82) : float3(134,168,78);
         float tint = 0.88 + 0.24 * fract(sin(dot(origin.xy, float2(12.9898, 78.233))) * 43758.5453);
-        float3 color = nativeLinear(mix(root, tip, blade.w) * (tint / 255.0));
+        float3 color = mix(root, tip, blade.w) * (tint / 255.0);
         float3 normal = normalize(float3((p.xy - origin.xy) * 0.14, 1.0));
         float3 d = p - u[0].xyz;
         float z = dot(d, u[3].xyz);
         float n = u[2].w, f = u[3].w;
         return {float4(dot(d, u[1].xyz) * u[0].w + u[67].x * z, dot(d, u[2].xyz) * u[1].w + u[67].y * z, f * (z - n) / (f - n), z),
                 p, normal, float4(color, 0.0), float3(1.0,1.0,0.0), z,
-                nativeNowClip(p, u), nativePrevClip(p, u)};
+                nativeNowClip(p, u), nativePrevClip(p, u), blade.w};
     }
     float nativeSunVisibility(float3 world, float3 normal, constant float4* u, depth2d<float> shadowMap) {
         if (u[27].x < 0.5) return 1.0;
@@ -957,17 +959,40 @@ extension NativeGameView {
     constant bool nativeCutaway [[function_constant(0)]];
     constant bool nativeInlineRTShadows [[function_constant(1)]];
     constant bool nativeWaterRT [[function_constant(2)]];
+    // Blades aren't in the RT scene. March against the previous depth (which
+    // includes grass), using the same history rejection as indirect lighting.
+    float nativeContact(float3 start, float3 dir, float reach, float jitter,
+                        depth2d<float> depth, constant float4* u) {
+        constexpr sampler nearest(filter::nearest, address::clamp_to_edge);
+        float3 step = nativeViewClip(dir, float4(0.0, 0.0, 0.0, u[68].w), u[69], u[70], u[71]);
+        float nearZ = u[70].w, farZ = u[71].w;
+        float2 offset = 0.5 + float2(u[67].z, -u[67].w) * 0.5;
+        for (int i = 0; i < 6; i++) {
+            float t = (float(i) + jitter + 0.25) / 6.0;
+            float3 clip = start + step * (reach * t);
+            if (clip.z <= nearZ) break;
+            float2 uv = offset + clip.xy / clip.z * float2(0.5, -0.5);
+            if (any(uv <= 0.0) || any(uv >= 1.0)) break;
+            float z = nearZ * farZ / (farZ - depth.sample(nearest, uv) * (farZ - nearZ));
+            float dz = clip.z - z;
+            if (dz > 0.25 && dz < 3.5) return saturate(1.0 - t);
+        }
+        return 0.0;
+    }
     half4 nativeWorldShade(WorldOut in, constant float4* u, depth2d<float> shadowMap,
                            depth2d<float> pointMap, texture2d<float> puddleMap,
                            texture2d<float> blueNoise, texture2d<float> giMap, depth2d<float> giDepth,
                            texture2d<float> giRaw, texture2d<float> prevColor, texture2d<half> rtShadowMap RT_PARAMS) {
-        float3 n = in.normal;
+        bool isGrass = in.grassTip >= 0.0;
+        float3 n = isGrass ? normalize(in.normal) : in.normal;
         bool traced = NATIVE_RT && u[78].x > 0.5;
         // Pass views (u[79].x): 1 AO, 2 GI (bounce + sky, denoised), 3 GI before denoising, 4 reflections, 5 foam, 6 albedo, 7 normal, 8 light.
         int passView = int(u[79].x);
-        float viewAO = 1.0, viewFoam = 0.0, viewReflectK = 0.0, viewSun = 1.0, viewPoint = 1.0, viewSpecOcc = -1.0;
+        float contactShadow = 0.0;
+        float grassAO = isGrass ? mix(0.50, 0.82, saturate(in.grassTip)) : 1.0;
+        float viewAO = grassAO, viewFoam = 0.0, viewReflectK = 0.0, viewSun = 1.0, viewPoint = 1.0, viewSpecOcc = -1.0;
         float3 viewGI = 0.0, viewReflect = 0.0, viewSky = 0.0;
-        float3 base = in.material.xyz;
+        float3 base = isGrass ? nativeLinear(in.material.xyz) : in.material.xyz;
         float puddle = 0.0, propWet = 0.0;
         float wakeFoam = 0.0;
         if (in.flags.z > 0.5) {
@@ -992,16 +1017,39 @@ extension NativeGameView {
             base *= 1.0 - 0.16 * propWet;
         }
         bool river = in.material.w < 0.0;
+        // Resident river cells carry their negative width and authored sRGB colour.
+        // Cave meshes use -1 and already have linear material colours.
+        bool surfaceRiver = in.material.w < -1.0 && u[7].w > 0.5;
         if (river) {
             float2 p = in.world.xy;
             float time = u[4].w;
             float2 wp = p * (u[66].w > 0.0 ? u[66].w : 1.0);
             float wave = sin(time * 1.15 + dot(wp, float2(0.11, 0.14)));
             float2 ws = nativeWaterWake(p, time, u, wakeFoam) + nativeRainRings(p, time, u[109].y);
-            n = normalize(float3(nativeWaterSlope(wp, time, u) + ws, 1.0));
+            float2 slope = nativeWaterSlope(wp, time, u);
+            if (surfaceRiver) {
+                // The river's short crossing ripples give way to wind chop in storms.
+                float2 ripple = float2(sin(wp.x * 0.28 + u[5].w * 2.1 + wp.y * 0.14),
+                                       cos(wp.y * 0.34 - u[5].w * 1.7 + wp.x * 0.11)) * 0.09;
+                slope = mix(ripple, slope, smoothstep(2.0, 9.0, abs(u[32].w)));
+            }
+            n = normalize(float3(slope + ws, 1.0));
             float fresnel = 1.0 - saturate(normalize(u[0].xyz - in.world).z);
-            if (!traced) base = mix(base, u[4].xyz, 0.08 + 0.34 * fresnel * fresnel);
-            base = max(base + wave * float3(0.004, 0.009, 0.009), 0.0);
+            if (surfaceRiver) {
+                // Reconstruct the four near-water quads from terrain.ts without extra draws.
+                float size = -in.material.w * 0.5;
+                float2 tile = p / size;
+                float2 center = (floor(tile) + 0.5) * size;
+                float shade = sin(time * 1.15 + dot(center, float2(0.11, 0.14))) * (7.0 / 255.0);
+                if (!traced) base = mix(base, u[76].xyz / 255.0, 0.08 + 0.34 * fresnel * fresnel);
+                base += shade * float3(0.5, 1.0, 1.0);
+                if (fract(tile.y) > fract(tile.x)) base *= float3(0.94, 0.96, 1.0);
+                base = nativeLinear(saturate(base));
+            } else {
+                if (in.material.w < -1.0) base = nativeLinear(base);
+                if (!traced) base = mix(base, u[4].xyz, 0.08 + 0.34 * fresnel * fresnel);
+                base = max(base + wave * float3(0.004, 0.009, 0.009), 0.0);
+            }
         }
         if (dot(n, u[0].xyz - in.world) < 0.0) n = -n;
         if (u[27].w > 0.5) {
@@ -1012,6 +1060,7 @@ extension NativeGameView {
         float3 light = float3(1.0);
         if (in.flags.y > 0.5) {
             light = mix(u[6].xyz, u[5].xyz, n.z * 0.5 + 0.5);
+            bool giApplied = false;
             if (u[78].z > 0.0 && !river && u[79].y > 0.5) {
                 // Last frame's GI: denoised traced GI (nativeGITrace → Temporal → Filter) or, without
                 // ray tracing, screen-space GI (nativeSSGI → Filter). Read where this surface was
@@ -1019,17 +1068,44 @@ extension NativeGameView {
                 constexpr sampler s(filter::linear, address::clamp_to_edge);
                 float2 puv = in.prev.xy / max(in.prev.z, 1e-4) * float2(0.5, -0.5) + 0.5;
                 if (in.prev.z > u[70].w && all(puv > 0.0) && all(puv < 1.0)) {
-                    float od = giDepth.sample(s, puv + float2(u[67].z, -u[67].w) * 0.5);
+                    float2 duv = puv + float2(u[67].z, -u[67].w) * 0.5;
                     float nz = u[70].w, fz = u[71].w;
-                    float oldZ = nz * fz / (fz - od * (fz - nz));
-                    if (od < 1.0 && abs(oldZ - in.prev.z) < max(0.8, in.prev.z * 0.04)) {
+                    bool depthOk = false;
+                    if (isGrass) {
+                        // Thin blades sit on depth discontinuities: check 4 nearby depth texels (as aogi.ts).
+                        constexpr sampler ns(filter::nearest, address::clamp_to_edge);
+                        float2 dTx = 0.75 / float2(giDepth.get_width(), giDepth.get_height());
+                        float miss = 1e9;
+                        for (int i = 0; i < 4; i++) {
+                            float2 o = float2(i == 1 || i == 3 ? 1.0 : -1.0, i >= 2 ? 1.0 : -1.0) * dTx;
+                            float od = giDepth.sample(ns, duv + o);
+                            if (od < 1.0) {
+                                float oldZ = nz * fz / (fz - od * (fz - nz));
+                                miss = min(miss, abs(oldZ - in.prev.z));
+                            }
+                        }
+                        depthOk = miss < max(1.0, in.prev.z * 0.04);
+                    } else {
+                        float od = giDepth.sample(s, duv);
+                        float oldZ = nz * fz / (fz - od * (fz - nz));
+                        depthOk = od < 1.0 && abs(oldZ - in.prev.z) < max(0.8, in.prev.z * 0.04);
+                    }
+                    if (depthOk) {
                         float4 g = giMap.sample(s, puv);
-                        viewAO = g.a;
-                        viewGI = g.rgb;
-                        light = light * g.a * (u[77].z > 0.5 ? 0.5 : 1.0) + g.rgb;
+                        viewAO = g.a * grassAO;
+                        if (u[7].w > 0.5 && (in.flags.z > 0.5 || isGrass) && passView == 0 && u[27].x > 0.5 && u[114].w > 0.5) {
+                            float jitter = fract(blueNoise.read(uint2(in.position.xy) & 63u).r + u[78].w * 0.618034);
+                            float3 origin = nativePrevClip(in.world + n * 0.22, u);
+                            contactShadow = nativeContact(origin, u[7].xyz, 11.0, jitter, giDepth, u)
+                                          * smoothstep(0.05, 0.25, dot(n, u[7].xyz));
+                        }
+                        viewGI = g.rgb * grassAO;
+                        light = light * viewAO * (u[77].z > 0.5 ? 0.5 : 1.0) + viewGI;
+                        giApplied = true;
                     }
                 }
             }
+            if (!giApplied && isGrass) light *= grassAO;
             float sunFacing = max(dot(n, u[7].xyz), 0.0);
             bool tracedShadows = false;
             float2 shadowXi = 0.5;
@@ -1077,7 +1153,9 @@ extension NativeGameView {
             #endif
             if (u[27].y > 0.5) return half4(half3(visibility), 1.0);
             viewSun = sunFacing > 0.0 ? visibility : 0.0;
-            light += u[8].xyz * sunFacing * in.flags.x * mix(0.42, 1.0, visibility);
+            float sunTransmission = mix(0.42, 1.0, visibility);
+            if (u[7].w > 0.5) sunTransmission *= sunTransmission;
+            light += u[8].xyz * sunFacing * in.flags.x * sunTransmission;
             for (int i = 0; i < int(u[10].w); i++) {
                 float4 p = nativeLightPos(i, u);
                 float3 delta = p.xyz - in.world;
@@ -1119,14 +1197,33 @@ extension NativeGameView {
                     if (wants && pointHit > 0.5) pointVisibility = mix(1.0, 0.22, smoothstep(0.02, 0.05, strength));
                 }
                 #endif
-                light += c.xyz * (c.w * 1.35 * reach * reach * face * pointVisibility);
+                float3 radiance = c.xyz;
+                if (i == 0 && u[6].w > 0.0) {
+                    // A small pool of amber light catches the pit stones. Let the
+                    // existing fuel, flicker, visibility and daylight control its strength.
+                    float nearFire = (1.0 - smoothstep(8.0, 30.0, d)) * mix(0.22, 1.0, u[6].w);
+                    radiance += float3(1.5, 0.25, 0.025) * nearFire;
+                }
+                light += radiance * (c.w * 1.35 * reach * reach * face * pointVisibility);
                 if (reach > 0.05) viewPoint = min(viewPoint, pointVisibility);
             }
         }
         float fog = clamp((in.z - u[9].x) / max(1.0, u[9].y - u[9].x), 0.0, 0.85);
         float3 lit = base * (light + max(0.0, in.material.w) * 1.85);
+        if (in.flags.y < -0.5) {
+            // Leave a gold core and orange shoulders as red spills into HDR bloom.
+            float heat = in.material.w;
+            lit = base * (float3(1.0) + heat * float3(3.4, 0.31, 0.05));
+        }
         float3 view = normalize(u[0].xyz - in.world);
         float fresnel = 1.0 - saturate(dot(n, view));
+        if (surfaceRiver) {
+            if (viewSun > 0.0 && u[27].x > 0.5) {
+                float3 h = normalize(u[7].xyz + view);
+                float glint = pow(saturate(dot(n, h)), 14.0) * 1.15 * viewSun;
+                lit += u[8].xyz * glint;
+            }
+        }
         float3 color;
         // The sun or moon mirrored in water: headroom over white for the bloom, as the sky's own glow.
         float3 reflectGlow = 0.0;
@@ -1244,7 +1341,13 @@ extension NativeGameView {
             foamK = max(foamK, smoothstep(0.86, 0.97, nz) * 0.35) * u[78].y;
             foamK = clamp(foamK + wakeFoam * 0.65, 0.0, 0.9);
             float lum = dot(color, float3(0.2126, 0.7152, 0.0722));
-            color = mix(color, min(mix(color, float3(lum * 1.6 + 0.04), 0.85), float3(1.0)), foamK);
+            if (surfaceRiver) {
+                float3 water = nativeSRGB(mix(lit, u[10].xyz, fog));
+                float white = dot(water, float3(0.299, 0.587, 0.114)) * 1.6 + 0.16;
+                color = mix(color, nativeLinear(saturate(mix(water, float3(white), 0.85))), foamK);
+            } else {
+                color = mix(color, min(mix(color, float3(lum * 1.6 + 0.04), 0.85), float3(1.0)), foamK);
+            }
             viewFoam = foamK;
         } else if (river && wakeFoam > 0.01) {
             float foamK = clamp(wakeFoam * 0.65, 0.0, 0.75);
@@ -1270,6 +1373,12 @@ extension NativeGameView {
             bool isLinearView = (passView == 2 || passView == 3 || passView == 4 || passView == 6 || passView == 8);
             return half4(half3(isLinearView ? saturate(v) : nativeLinear(saturate(v))), 1.0);
         }
+        // The WebGL composite keeps contact occlusion on direct light too.
+        // Convert its 30% perceptual attenuation to a linear-light multiplier.
+        if (u[7].w > 0.5 && !river && in.material.w < 0.01) {
+            float contact = mix(1.0, saturate(viewAO), 0.3) * (1.0 - 0.45 * contactShadow);
+            color *= contact * contact;
+        }
         float3 outColor = color;
         if (ssrK > 0.0) outColor = mix(outColor, min(ssrColor, 4.0), ssrK);
         return half4(half3(outColor + reflectGlow), 1.0);
@@ -1289,9 +1398,14 @@ extension NativeGameView {
         float off = distance(world, eye + axis * saturate(t));
         float inner = mix(9.0, 23.0, u[109].w);
         float outer = mix(16.0, 36.0, u[109].w);
+        float tCut = 1.0 - 18.0 / max(span, 18.0);
         // The hero (head, hat, held light) is a sphere about 14 units round the chest: never cut.
-        if (t < 1.0 - 18.0 / max(span, 18.0) && off < outer && world.z > chest.z - 4.0 && distance(world, chest) > 14.0)
-            return (1.0 - smoothstep(inner, outer, off)) * mix(0.75, 1.0, u[109].w);
+        float radialFade = 1.0 - smoothstep(inner, outer, off);
+        float tFade = 1.0 - smoothstep(tCut - 0.10, tCut, t);
+        float zFade = smoothstep(chest.z - 6.0, chest.z - 1.0, world.z);
+        float heroFade = smoothstep(12.0, 20.0, distance(world, chest));
+        if (t > -0.05 && t < tCut && off < outer && world.z > chest.z - 6.0)
+            return radialFade * tFade * zFade * heroFade * mix(0.75, 1.0, u[109].w);
         return 0.0;
     }
     float nativeCutHash(float2 position, texture2d<float> blueNoise) { return blueNoise.read(uint2(position) & 63u).r; }
@@ -1498,6 +1612,11 @@ extension NativeGameView {
         float3 fine = p * float3(0.062, 0.058, 0.085) - time * float3(0.30, -0.18, 0.06);
         return clamp(0.72 + 0.54 * n + 0.34 * sin(fine.x + fine.y * 0.7) * cos(fine.y - fine.x * 0.6 + fine.z), 0.12, 1.65);
     }
+    // Same Henyey-Greenstein phase as the WebGL volume pass (vol.ts).
+    float fogPhase(float cosine, float g) {
+        float d = max(0.08, 1.0 + g * g - 2.0 * g * cosine);
+        return (1.0 - g * g) / (12.5663706 * d * sqrt(d));
+    }
     float4 nativeMarchFog(float2 uv, float depthSample, depth2d<float> sun, depth2d<float> point, constant float4* u,
                           float stepJitter, bool fogRT RT_PARAMS) {
         float3 view = nativeViewRay(uv, u);
@@ -1549,6 +1668,14 @@ extension NativeGameView {
         float3 ambient = mix(u[46].xyz, u[5].xyz * 0.55 + u[10].xyz * 0.45, 0.38);
         float sunPhase = 0.34 + 0.35 * pow(saturate(dot(ray, u[7].xyz)), 4.0);
         float3 directional = u[8].xyz * (sunPhase * (0.75 + 1.35 * thick) * u[48].x);
+        #if NATIVE_FETCH
+        if (u[7].w > 0.5) {
+            // Little Fire's fog coefficients act on display-space light, before grading.
+            ambient = u[116].xyz;
+            sunPhase = mix(0.34, 1.0, min(1.75, fogPhase(dot(ray, u[7].xyz), 0.56) * 1.55));
+            directional = u[115].xyz * (sunPhase * (0.75 + 1.35 * thick) * u[48].x);
+        }
+        #endif
         float transmittance = 1.0;
         float3 scatter = float3(0);
         int steps = int(u[48].z);
@@ -1654,6 +1781,13 @@ extension NativeGameView {
                         visibility = fogPointVisibility(delta, d, pos.w, point);
                     }
                 }
+                #if NATIVE_FETCH
+                if (u[7].w > 0.5) {
+                    float phase = 0.45 + 0.55 * min(1.5, fogPhase(-dot(ray, delta) / max(d, 0.1), 0.35) * 2.0);
+                    light += u[117 + j].xyz * (energy * visibility * phase * (0.78 + thick * 0.85) * u[48].y);
+                    continue;
+                }
+                #endif
                 light += rgb.xyz * (energy * 1.5 * visibility * (0.45 + thick * 0.38) * u[48].y);
             }
             scatter += light * weight;
@@ -1713,9 +1847,21 @@ extension NativeGameView {
         return half4(mix(local, sum / max(weights, 0.015), confidence));
     }
     fragment half4 nativeVolumeResolve(PresentOut in [[stage_in]], depth2d<float> depth [[texture(0)]],
+                                       #if NATIVE_FETCH
+                                       half4 scene [[color(0)]],
+                                       #endif
                                        texture2d<half> volume [[texture(1)]], depth2d<float> sun [[texture(3)]],
                                        depth2d<float> point [[texture(4)]], constant float4* u [[buffer(1)]] RT_BIND) {
-        return nativeFogSample(in.uv, depth, volume, sun, point, u RT_ARGS);
+        half4 fog = nativeFogSample(in.uv, depth, volume, sun, point, u RT_ARGS);
+        #if NATIVE_FETCH
+        if (u[7].w > 0.5) {
+            // Resolve in the same space as the march. Alpha one replaces the destination
+            // through the existing premultiplied pipeline. Retain EDR highlights.
+            float3 c = nativeSRGB(float3(scene.rgb)) * (1.0 - float(fog.a)) + float3(fog.rgb);
+            return half4(half3(nativeLinear(c)), 1.0h);
+        }
+        #endif
+        return fog;
     }
     fragment half4 nativeVolumeDebug(PresentOut in [[stage_in]], depth2d<float> depth [[texture(0)]],
                                      texture2d<half> volume [[texture(1)]], depth2d<float> sun [[texture(3)]],

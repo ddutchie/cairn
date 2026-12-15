@@ -76,7 +76,7 @@ export class Terrain {
    * `clearing` at center, plus the 4 seeded Wanderer biome quadrants (`cavern`, `crags`, `ruins`, `hollow`).
    */
   zoneAt(x: number, y: number): TerrainZone {
-    if (x * x + y * y < 62 * 62) return "clearing";
+    if (x * x + y * y < 74 * 74) return "clearing";
     const z = this.zoneCenters;
     const r125 = 125 * WS, r125_2 = r125 * r125;
     let dx = x - z.cavern.x, dy = y - z.cavern.y;
@@ -146,7 +146,7 @@ export class Terrain {
       return -7 + t * t * 5;
     }
     const r = Math.hypot(x, y);
-    const clearingFlat = clamp((r - 55) / 65, 0, 1);
+    const clearingFlat = clamp((r - 70) / 50, 0, 1);
     const nx = (x + this.terrainOffX) * 0.0045;
     const ny = (y + this.terrainOffY) * 0.0045;
     const n = noise ? noise.at(nx, ny) : fbm(nx, ny, this.terrainSalt);

@@ -1,7 +1,8 @@
+import { ArrivalCamera } from "./arrival-camera";
 import { AttractMode } from "./attract";
 import { type AcousticProbe, type AcousticReflection } from "../pixel/acoustics";
 import { CharacterRigs } from "./character-rigs";
-import { CAVE_IMPACT_TICKS, DECOR_RADIUS, LiveFoe, PROP_RADIUS, treeWind } from "./passes/shared";
+import { blocksSpeaker, CAVE_IMPACT_TICKS, DECOR_RADIUS, LiveFoe, PROP_RADIUS, treeWind } from "./passes/shared";
 import { treeLook } from "./passes/props";
 export { dropHop, treeWind } from "./passes/shared";
 import type { FrameCtx } from "./passes/frame";
@@ -183,6 +184,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private camSX = 0;
   private camSY = 8;
   private camSZ = 6;
+  private readonly arrival = new ArrivalCamera();
   private camZoom = 1;
   /** The sim's `cameraCut` last seen: when it moves, the camera snaps to the hero. */
   private cameraCut = 0;
@@ -391,6 +393,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     let ry = isTitle ? 8 : fy + (overFire ? 0 : s.hero.vy * subDt);
     const rz = isTitle ? 6 : fz + 8;
 
+    let hasNear = false;
     let zt = 1;
     if (isOver) {
       // Death cam: push in for a true action shot of where the hero fell.
@@ -403,7 +406,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         ry += Math.cos(s.hero.yaw) * 8;
       }
       let nearD2 = 140 * 140;
-      let ex = 0, ey = 0, hasNear = false;
+      let ex = 0, ey = 0;
       for (const e of s.enemies) {
         if (e.hp <= 0) continue;
         const dx = e.x - s.hero.x, dy = e.y - s.hero.y, d2 = dx * dx + dy * dy;
@@ -440,6 +443,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.camFX = this.camSX = rx;
       this.camFY = this.camSY = ry;
       this.camFZ = this.camSZ = rz;
+      this.arrival.reset();
       this.camZoom = 1;
       this.cozyBlend = isTitle ? 0 : cozyTargetBlend;
       this.npcBlend = isTitle ? 0 : npcTargetBlend;
@@ -468,6 +472,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }
     }
 
+    const arrival = this.arrival;
+    arrival.step(s, camRes.steps, hasNear);
+
     // A cutaway flies the camera from here to the moment and back (`sim.cutawayBlend`), a touch
     // wider for a meteor so the sky it falls from is in view.
     const cut = s.cutaway, ck = s.cutawayBlend;
@@ -475,20 +482,21 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const ty = cut ? this.camSY + (cut.y - this.camSY) * ck : this.camSY;
     const tz = cut ? this.camSZ + (cut.z - this.camSZ) * ck : this.camSZ;
     const shotZoom = cut?.kind === "meteor" || cut?.kind === "dawn" ? 0.8 : cut?.kind === "village" ? 1 : 1.15;
-    const zoomNow = this.camZoom + (shotZoom - this.camZoom) * ck;
+    const zoomNow = this.camZoom + (shotZoom - this.camZoom) * ck + arrival.zoom * (1 - ck);
+    const ax = tx + arrival.x * (1 - ck), ay = ty + arrival.y * (1 - ck);
     const shake = s.calm || s.cozyMode || focusNpc || outcome || gearOpen ? 0 : s.shake;
     const jx = Math.sin(s.t * 1.9) * shake * 1.5;
     const jz = Math.cos(s.t * 2.3) * shake * 1.1;
 
     const sway = isTitle ? Math.sin(s.t * 0.01) * 18 : 0;
     const eye = {
-      x: tx + sway + jx,
-      y: ty - (isTitle ? 178 : 192 / zoomNow),
-      z: tz + (isTitle ? 160 : 178 / zoomNow) + jz,
+      x: ax + sway + jx,
+      y: ay - (isTitle ? 178 : 192 / zoomNow),
+      z: tz + (isTitle ? 160 : 178 / zoomNow) + jz + arrival.lift * (1 - ck),
     };
     const target = {
-      x: tx,
-      y: ty + 14,
+      x: ax,
+      y: ay + 14,
       z: tz,
     };
 
@@ -599,18 +607,17 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   gearShot(): { eye: { x: number; y: number; z: number }; target: { x: number; y: number; z: number } } {
     const s = this.sim;
     const h = s.hero;
-    const distance = s.cave ? 72 : 98;
     const swing = 0.12;
     // In front of the hero and a little aside, on whichever side keeps the tent out of the way.
-    const clear = (a: number) => {
+    const clear = (a: number, dist: number) => {
       const t = s.tent;
       if (s.cave) {
-        const x = Math.sin(a) * distance, y = Math.cos(a) * distance;
+        const x = Math.sin(a) * dist, y = Math.cos(a) * dist;
         return [0.4, 0.7, 1].every(k => s.canWalkTo(h.x + x * k, h.y + y * k, true, h.z));
       }
       if (!t) return true;
       for (const k of [-swing, 0, swing]) {
-        const ex = h.x + Math.sin(a + k) * distance, ey = h.y + Math.cos(a + k) * distance;
+        const ex = h.x + Math.sin(a + k) * dist, ey = h.y + Math.cos(a + k) * dist;
         const dx = ex - h.x, dy = ey - h.y, len2 = dx * dx + dy * dy;
         const u = clamp(((t.x - h.x) * dx + (t.y - h.y) * dy) / len2, 0, 1);
         if (Math.hypot(h.x + dx * u - t.x, h.y + dy * u - t.y) < 34) return false;
@@ -618,14 +625,23 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       return true;
     };
     const angles = [0.45, -0.45, 1.1, -1.1, 1.8, -1.8, Math.PI];
-    const side = angles.find(o => clear(h.yaw + o)) ?? (s.cave ? Math.PI : 0.45);
+    let distance = s.cave ? 72 : 98;
+    let side = angles.find(o => clear(h.yaw + o, distance));
+    if (side === undefined && s.cave) {
+      distance = 54;
+      side = angles.find(o => clear(h.yaw + o, distance));
+    }
+    side ??= 0.45;
     const turn = s.calm ? 0 : Math.sin(s.t * 0.012) * swing;
     const a = h.yaw + side + turn;
+    const ex = h.x + Math.sin(a) * distance;
+    const ey = h.y + Math.cos(a) * distance;
+    const groundZ = s.cave ? s.surfaceZ(ex, ey, h.z) : this.heightAt(ex, ey);
     const target = { x: h.x, y: h.y, z: h.z + 12 };
     const eye = {
-      x: h.x + Math.sin(a) * distance,
-      y: h.y + Math.cos(a) * distance,
-      z: Math.max(h.z + 26, this.heightAt(h.x + Math.sin(a) * distance, h.y + Math.cos(a) * distance) + 10),
+      x: ex,
+      y: ey,
+      z: Math.max(h.z + (s.cave ? 20 : 26), groundZ + 10),
     };
     return this.centerSheetShot(eye, target, s.sheetLayout().window);
   }
@@ -681,7 +697,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     oRad: number,
   ): "none" | "stipple" | "hide" {
     if (this.sim.state !== "play" && this.sim.state !== "over") return "none";
-    const close = this.cozyBlend > 0.05 || this.npcBlend > 0.05 || this.gearBlend > 0.05;
+    // The midpoint can miss both faces. Keep background dressing solid throughout the blend.
+    if (this.npcShot) {
+      const blocked = blocksSpeaker(cam, this.sim.hero, ox, oy, ozTop, oRad) ||
+        blocksSpeaker(cam, this.npcShot.npc, ox, oy, ozTop, oRad);
+      return blocked ? "stipple" : "none";
+    }
+    const close = this.cozyBlend > 0.05 || this.gearBlend > 0.05;
     const dx = ox - cam.ex, dy = oy - cam.ey;
     const eyeDist = Math.hypot(dx, dy);
     if (close && eyeDist < oRad + 26 && ozTop > cam.ez - 30) return "hide";
@@ -1113,12 +1135,22 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.viewScale = clamp((reach + 30) / this.basePropRadius(), 1, 1.75);
   }
 
-  draw(alpha = 0): Frame {
+  /** Compare the actual view after camera easing, independently of framebuffer density. */
+  captureState() {
+    const c = this.lastCam;
+    if (!c) throw new Error("Draw the scene before capturing its camera");
+    return { tick: this.sim.t, seed: this.sim.seed, phase: this.sim.phase, weather: this.sim.weather,
+      camera: [c.ex, c.ey, c.ez, c.rx, c.ry, c.rz, c.ux, c.uy, c.uz, c.fx, c.fy, c.fz, c.focal / c.hw, c.focal / c.hh, c.near, c.far] };
+  }
+
+  draw(alpha = 0, sceneOnly = false): Frame {
     const s = this.sim;
     const fb = this.fb;
     const camp = s.state === "play" && s.showSheet && s.sheetTab === "camp" && !s.cave ? s.selectedCamp : null;
     this.campFocus = camp?.known ? { x: camp.x, y: camp.y, z: this.heightAt(camp.x, camp.y) + 8 } : null;
-    if (s.state === "play" && this.prevState !== "play") this.runStartT = s.t;
+    // Frozen comparisons start after setup. Triggering the assembly here would
+    // leave the pit stones suspended in mid-air for every captured frame.
+    if (s.state === "play" && this.prevState !== "play") this.runStartT = sceneOnly ? -1 : s.t;
     this.prevState = s.state;
     if (s.cave) {
       // The cavern's haze parts round the hero and foes as the valley mist does.
@@ -1126,6 +1158,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       // No fire shimmer underground (the last overworld fire's would linger).
       fb.heatHaze = null;
       drawCave(this.passFrame);
+      if (sceneOnly) return this.snapshot();
       if (s.showSheet && s.state === "play") drawCharacterSheet(this.passFrame);
       if (s.saveToastTimer > 0 && s.state === "play") drawAutosaveBadge(this.passFrame);
       return this.snapshot();
@@ -1251,6 +1284,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       drawParticleFx(this.passFrame);
     }
 
+    if (sceneOnly) return this.snapshot();
     prof?.begin("world-overlay");
     // 10. Crisp 2D Overlays (Enemy & Tree health bars, NPC names & dialogue, bridge labels, HUD)
     if (s === this.host && !s.showSheet && !s.showMap && !s.showSettings) drawWorldOverlays(this.passFrame);

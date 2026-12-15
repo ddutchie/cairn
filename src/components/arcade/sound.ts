@@ -9,9 +9,10 @@
  */
 
 import { muffleCutoff, reflectedWeapon, remainingEchoDelay, SPACES, type AcousticEcho, type AcousticReflection, type AcousticSpace } from "@cairn/shared/arcade/pixel/acoustics";
-import { arcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, type AudioStyle } from "@cairn/shared/arcade/pixel/fx-settings";
 import { CueGate, LoudnessBudget, MAX_VOICES, reverbSend, voiceToSteal } from "@cairn/shared/arcade/pixel/mix";
-import { cuePriority, pitchJitterFor, soundTakes, type Tone } from "@cairn/shared/arcade/pixel/sound";
+import { effectKey, effectTakes } from "@cairn/shared/arcade/little-fire/audio-style";
+import { cuePriority, pitchJitterFor, TAKES, type Tone } from "@cairn/shared/arcade/pixel/sound";
 import { MASTER_RENDER_GAIN } from "@cairn/shared/arcade/pixel/mastering";
 import { renderImpulse, renderPcm } from "@cairn/shared/arcade/pixel/synth";
 import { storage } from "@/lib/storage";
@@ -34,6 +35,7 @@ interface Graph {
 
 interface Playing {
   src: AudioBufferSourceNode;
+  gain: GainNode;
   priority: number;
   started: number;
   end: number;
@@ -44,6 +46,62 @@ const buffers = new Map<string, AudioBuffer>();
 const gate = new CueGate();
 const budget = new LoudnessBudget();
 let playing: Playing[] = [];
+const freshStats = () => ({ requested: 0, played: 0, peak: 0, attenuated: 0, rejected: 0, interrupted: 0, last: "" });
+let stats = freshStats();
+
+function resetAudioStats(): void {
+  stats = freshStats();
+  budget.reset();
+  gate.clear();
+}
+
+function audioStats() {
+  const now = graph?.ac.currentTime ?? 0;
+  return { ...stats, active: playing.filter(v => v.end > now).length, capacity: MAX_VOICES };
+}
+
+/** The Metal surface covers the DOM, so both desktop hosts draw these
+ * counters inside the game's debug HUD. No messages when the HUD is off. */
+export function monitorFireAudio(report: (lines: string[]) => void): () => void {
+  resetAudioStats();
+  const cancel = warmFireAudio();
+  const timer = window.setInterval(() => {
+    if (!arcadeFx().debugSounds) return;
+    const s = audioStats();
+    const lines = [
+      `VOICES ${s.active}/${s.capacity} PEAK ${s.peak}`,
+      `PLAY ${s.played}/${s.requested} SOFT ${s.attenuated}`,
+      `CUT ${s.interrupted} DROP ${s.rejected}`,
+    ];
+    if (s.last) lines.push(s.last.toUpperCase());
+    report(lines);
+  }, 250);
+  return () => { cancel(); window.clearInterval(timer); };
+}
+
+function rejected(event: string, reason: string): void {
+  stats.rejected++;
+  stats.last = event + " " + reason;
+}
+
+/** Spread first-use synthesis over idle slices. Gameplay can fill the same cache first. */
+function warmFireAudio(): () => void {
+  const events = ["step-dirt", "step-grass", "chop", "fire-bow", "fire-blade", "fire-magic", "hero-hurt", "foe-melee-tell"];
+  let index = 0, task = 0;
+  const warm = () => {
+    if (isMuted()) return;
+    const g = build();
+    if (!g) return;
+    const event = events[index % events.length];
+    const take = Math.floor(index / events.length);
+    const bank = effectKey(event);
+    const tones = effectTakes(bank)[take];
+    if (tones) bufferFor(g.ac, `${bank}#${take}`, tones);
+    if (++index < events.length * TAKES) task = window.requestIdleCallback(warm);
+  };
+  if (typeof window.requestIdleCallback === "function") task = window.requestIdleCallback(warm);
+  return () => { if (task) window.cancelIdleCallback(task); };
+}
 /** The game is paused: the whole audio graph is suspended, tails and beds included. */
 let soundPaused = false;
 
@@ -166,6 +224,7 @@ function bufferFor(ac: AudioContext, key: string, tones: Tone[]): AudioBuffer {
 }
 
 interface Voice {
+  event: string;
   delay?: number;
   rate?: number;
   gain: number;
@@ -182,9 +241,12 @@ function start(g: Graph, buf: AudioBuffer, v: Voice): void {
   playing = playing.filter((p) => p.end > now);
   if (playing.length >= MAX_VOICES) {
     const victim = voiceToSteal(playing, v.priority);
-    if (!victim) return;
+    if (!victim) return rejected(v.event, "voice limit");
+    stats.interrupted++;
     try {
-      victim.src.stop();
+      victim.gain.gain.setValueAtTime(victim.gain.gain.value, now);
+      victim.gain.gain.linearRampToValueAtTime(0, now + .006);
+      victim.src.stop(now + .006);
     } catch {
       // already stopped
     }
@@ -222,10 +284,13 @@ function start(g: Graph, buf: AudioBuffer, v: Voice): void {
   }
   const at = now + (v.delay ?? 0);
   src.start(at);
-  playing.push({ src, priority: v.priority, started: performance.now(), end: at + buf.duration / (v.rate ?? 1) });
+  stats.played++;
+  stats.peak = Math.max(stats.peak, playing.length + 1);
+  playing.push({ src, gain, priority: v.priority, started: performance.now(), end: at + buf.duration / (v.rate ?? 1) });
 }
 
 export interface PlaySoundOpts {
+  audioStyle?: AudioStyle;
   pan?: number;
   gain?: number;
   pitch?: number;
@@ -234,12 +299,14 @@ export interface PlaySoundOpts {
 }
 
 export function playSound(event: string, opts?: PlaySoundOpts): void {
-  const takes = soundTakes(event);
+  const bank = effectKey(event, opts?.audioStyle);
+  const takes = effectTakes(bank);
   if (!takes.length || isMuted()) return;
   const now = performance.now();
-  if (!gate.allow(event, opts?.pan ?? 0, now)) return;
+  stats.requested++;
+  if (!gate.allow(event, opts?.pan ?? 0, now)) return rejected(event, "duplicate");
   const g = build();
-  if (!g || soundPaused) return;
+  if (!g || soundPaused) return rejected(event, "unavailable");
   if (g.ac.state === "suspended") void g.ac.resume();
   syncBuses(g);
   const take = Math.floor(Math.random() * takes.length);
@@ -247,30 +314,36 @@ export function playSound(event: string, opts?: PlaySoundOpts): void {
   const rate = opts?.pitch ?? jitter;
   const priority = cuePriority(event);
   const level = opts?.gain ?? 1;
-  const gain = level * budget.admit(level, now, priority);
-  start(g, bufferFor(g.ac, `${event}#${take}`, takes[take]), { rate, gain, pan: opts?.pan, muffle: opts?.muffle, send: reverbSend(event), priority });
+  const scale = budget.admit(level, now, priority, event);
+  if (scale < 1) stats.attenuated++;
+  const gain = level * scale;
+  start(g, bufferFor(g.ac, `${bank}#${take}`, takes[take]), { event, rate, gain, pan: opts?.pan, muffle: opts?.muffle, send: reverbSend(event), priority });
   const echo = opts?.reflection;
   const dry = echo && reflectedWeapon(event);
   if (dry) {
-    const [tones] = soundTakes(dry);
-    start(g, bufferFor(g.ac, `${dry}#0`, tones), { delay: echo.delayMs / 1000, rate, gain: gain * echo.gain, pan: echo.pan, priority: 0 });
+    const dryBank = effectKey(dry, opts?.audioStyle);
+    const [tones] = effectTakes(dryBank);
+    stats.requested++;
+    start(g, bufferFor(g.ac, `${dryBank}#0`, tones), { event: dry, delay: echo.delayMs / 1000, rate, gain: gain * echo.gain, pan: echo.pan, priority: 0 });
   }
 }
 
 export function playImpactEcho(echo: AcousticEcho): void {
   const delay = remainingEchoDelay(echo);
-  const [tones] = soundTakes(echo.event);
+  const bank = effectKey(echo.event);
+  const [tones] = effectTakes(bank);
   if (delay === undefined || !tones || isMuted()) return;
   const g = build();
   if (!g || g.ac.state !== "running") return;
-  start(g, bufferFor(g.ac, `${echo.event}#0`, tones), {
+  stats.requested++;
+  start(g, bufferFor(g.ac, `${bank}#0`, tones), { event: echo.event,
     delay: delay / 1000, gain: echo.gain * echo.reflection.gain, pan: echo.reflection.pan, priority: 0,
   });
 }
 
 /** Play and clear what a sim reported. Sims whose events aren't names (the office) are left alone. */
-export function playEvents(events: unknown[] | undefined, reflection?: AcousticReflection): void {
+export function playEvents(events: unknown[] | undefined, reflection?: AcousticReflection, audioStyle?: AudioStyle): void {
   if (!events?.length || typeof events[0] !== "string") return;
-  for (const e of events as string[]) playSound(e, { reflection });
+  for (const e of events as string[]) playSound(e, { reflection, audioStyle });
   events.length = 0;
 }

@@ -2,6 +2,7 @@
  * The hero: walk and swing poses, the forged weapon's swing, and the knockdown
  * pose and its stars (the cave and overlay passes share those).
  */
+import { isSnowy } from "../weather";
 import { isWeapon } from "../equipment";
 import { clamp } from "../../pixel/kinds";
 import type { Cam3D } from "../../pixel/raster3d";
@@ -41,10 +42,52 @@ export function evaluateHero(f: HeroPoseFrame): HeroLookNow {
   const forgedSwing = h.forgedSwing && h.swingTimer > 0 && !s.calm;
   const pose = humanoidPose(kit.parts.length, kit.slot, h.walkPhase, s.calm ? 0 : f.heroMove,
     h.swingTimer > 0 && !forgedSwing ? 1 - h.swingTimer / 12 : -1, h.hurtTimer > 0 ? h.hurtTimer / 14 : 0);
-  if (!s.calm && h.swingTimer <= 0) idleLayer(pose, kit.slot, s.animT, 1 - f.heroMove);
+  if (!s.calm && h.swingTimer <= 0 && !h.hurtTimer && !h.knockdownTimer && f.heroMove < .99) {
+    heroIdle(s, kit, pose, 1 - f.heroMove);
+  }
   if (forgedSwing) forgedSwingLayer(kit, pose, s.heroClass, h.swingTimer / 12);
   const downK = knockdownPose(f, kit, pose);
   return { kit, pose, lungeX, lungeY, pitch: -Math.PI * 0.48 * downK, zOff: -6.5 * downK, down: downK };
+}
+
+/** Keep planted feet and the held item attached to the same rig in both worlds. */
+function heroIdle(s: HeroPoseFrame["sim"], kit: RigKit, pose: RigPose, still: number): void {
+  const h = s.hero, t = s.animT, cls = s.heroClass;
+  idleLayer(pose, kit.slot, t * (cls === "keeper" ? .65 : 1), still * (cls === "keeper" ? .4 : .8));
+  const head = posePart(kit, pose, "head")!, body = posePart(kit, pose, "torso")!;
+  const left = posePart(kit, pose, "armL")!, right = posePart(kit, pose, "armR")!;
+  const recovery = clamp((h.attackCd || 0) / 14, 0, 1) * still;
+  body.pitch += .15 * recovery;
+  right.pitch -= .32 * recovery;
+  const rest = still - recovery;
+  if (cls === "range") {
+    const scan = Math.sin(t * .032) * rest;
+    head.yaw += .32 * scan;
+    body.yaw += .12 * scan;
+    body.pitch += .07 * rest;
+  } else if (cls === "magic") {
+    const focus = Math.max(0, Math.sin(t * .023)) ** 4 * rest;
+    left.pitch -= .94 * focus;
+    left.roll -= .21 * focus;
+    head.pitch += .24 * focus;
+  } else if (cls === "keeper") {
+    head.pitch -= .11 * rest;
+    left.roll -= .14 * rest;
+    right.roll += .14 * rest;
+  } else {
+    body.yaw += .13 * rest;
+    left.pitch -= .32 * rest;
+    head.yaw -= .13 * rest;
+  }
+  if (s.cave || !rest) return;
+  const warm = s.fire?.lit ? clamp((47 - Math.hypot(h.x - s.fire.x, h.y - s.fire.y)) / 22, 0, 1) : 0;
+  const cold = isSnowy(s.weather) ? (1 - warm) * rest * (cls === "keeper" ? .25 : 1) : 0;
+  const shiver = cold * Math.max(0, Math.sin(t * .035)) ** 6 * Math.sin(t * .91);
+  body.roll += .048 * shiver;
+  body.pitch += .12 * cold;
+  head.pitch += .12 * warm * rest;
+  left.pitch -= .35 * cold + .08 * shiver;
+  right.pitch -= .27 * cold - .08 * shiver;
 }
 
 /** The forged weapon's own swing over the pose, each class its own; `release` runs 1 → 0 through it. */
@@ -75,17 +118,48 @@ export function drawHero(f: HeroFrame): void {
   const { kit, pose, lungeX, lungeY, pitch, zOff } = evaluateHero(f);
   const x = h.x + lungeX, y = h.y + lungeY;
   drawMovingRig(h, f.fb, f.cam, kit, pose, x, y, h.z + zOff, -h.yaw + Math.PI, tint, f.sunExposure(x, y, h.z + 8), pitch);
+  drawHeroSkillWisps(f, f.cam, x, y, h.z + zOff);
+}
+
+/** Orbiting glowing wisps around the hero indicating ready/active class skills (surface and cave). */
+export function drawHeroSkillWisps(f: Pick<HeroFrame, "sim" | "fb">, cam: HeroFrame["cam"], x: number, y: number, baseZ: number): void {
+  const s = f.sim, fb = f.fb;
+  const t = s.calm ? 0 : s.animT;
+  const drawWisp = (angle: number, radius: number, z: number, outer: readonly [number, number, number], core: readonly [number, number, number]) => {
+    const wx = x + Math.cos(angle) * radius;
+    const wy = y + Math.sin(angle) * radius;
+    const rig = fb.lights;
+    if (!fb.gpuOnly) fb.setLights(null);
+    fb.glowPaint = 150;
+    fb.drawBox(cam, wx - 1.5, wy - 1.5, z - 1.5, wx + 1.5, wy + 1.5, z + 1.5, outer[0], outer[1], outer[2]);
+    fb.glowPaint = 235;
+    fb.drawBox(cam, wx - 0.8, wy - 0.8, z - 0.8, wx + 0.8, wy + 0.8, z + 0.8, core[0], core[1], core[2]);
+    fb.glowPaint = 0;
+    if (!fb.gpuOnly) fb.setLights(rig);
+  };
+
   if (s.heroClass === "keeper" && !s.calm) {
     // Radiant golden solar motes orbiting the ascended Hearth Keeper.
-    const fb = f.fb;
     fb.glowPaint = 230;
     for (let i = 0; i < 3; i++) {
-      const a = s.animT * 0.08 + (i * Math.PI * 2) / 3;
+      const a = t * 0.08 + (i * Math.PI * 2) / 3;
       const mx = x + Math.cos(a) * 9.5, my = y + Math.sin(a) * 9.5;
-      const mz = h.z + zOff + 13 + Math.sin(s.animT * 0.11 + i * 2.1) * 3.5;
-      fb.drawBox(f.cam, mx - 0.85, my - 0.85, mz - 0.85, mx + 0.85, my + 0.85, mz + 0.85, 255, i === 0 ? 248 : 224, i === 0 ? 185 : 102, false, 1);
+      const mz = baseZ + 13 + Math.sin(t * 0.11 + i * 2.1) * 3.5;
+      fb.drawBox(cam, mx - 0.85, my - 0.85, mz - 0.85, mx + 0.85, my + 0.85, mz + 0.85, 255, i === 0 ? 248 : 224, i === 0 ? 185 : 102, false, 1);
     }
     fb.glowPaint = 0;
+    if (s.hasSkill("tempest-nova") && s.skillCharge % 4 === 3) {
+      drawWisp(-t * 0.1 + 1.2, 11.5, baseZ + 16 + Math.sin(t * 0.14) * 2, [110, 215, 255], [235, 250, 255]);
+    }
+    return;
+  }
+
+  if (s.heroClass === "magic" && s.hasSkill("ember-blink") && s.hero.blinkCd === 0) {
+    drawWisp(t * 0.09, 10.5, baseZ + 13 + Math.sin(t * 0.13) * 2.2, [46, 230, 200], [255, 224, 150]);
+  } else if (s.heroClass === "range" && s.hasSkill("rope-arrows") && s.skillCharge % 4 === 3) {
+    drawWisp(t * 0.09, 10.5, baseZ + 13 + Math.sin(t * 0.13) * 2.2, [168, 224, 95], [235, 255, 195]);
+  } else if (s.heroClass === "melee" && s.hearthShieldUp) {
+    drawWisp(t * 0.075, 11, baseZ + 12 + Math.sin(t * 0.11) * 2, [255, 168, 72], [255, 240, 190]);
   }
 }
 

@@ -239,6 +239,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     hdr = false,
     private readonly nativeHdr?: NativeHdrFrameSink,
     private readonly screenScale?: () => number,
+    private readonly shaderTimeSeconds?: number,
   ) {
     this.canvas = canvas;
     this.gpu3DEnabled = gpu3D;
@@ -608,7 +609,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     }
 
     const glStart = performance.now();
-    ren.setTime?.(glStart * 0.001);
+    ren.setTime?.(this.shaderTimeSeconds ?? glStart * 0.001);
     ren.setAudit?.(gpuAudit.on, gpuAudit.mute);
     ren.clear(fb.customBackdrop ? 0 : 1);
     ren.setGrade(fb.gradeLUT, fb.gradeSat);
@@ -1047,6 +1048,8 @@ export function createCanvasBackend(
      * canvas then draws at the screen's own pixels and the page never rescales it.
      */
     screenScale?: () => number;
+    /** Freeze animated shader inputs for a capture without affecting GPU timing. */
+    shaderTimeSeconds?: number;
   },
 ): PixelBackend<HTMLCanvasElement, void> {
   const gpu3D = opts?.gpu3D ?? true;
@@ -1055,7 +1058,7 @@ export function createCanvasBackend(
   lastGpuMs = lastGlMs = null;
   lastUploadKb = 0;
   return {
-    createSurface: (w, h) => new CanvasPixelSurface(canvas, w, h, gpu3D, opts?.hdr, opts?.nativeHdr, opts?.screenScale),
+    createSurface: (w, h) => new CanvasPixelSurface(canvas, w, h, gpu3D, opts?.hdr, opts?.nativeHdr, opts?.screenScale, opts?.shaderTimeSeconds),
     makeImage: rgbaToCanvas,
     makeAtlas: makeStackAtlas,
   };

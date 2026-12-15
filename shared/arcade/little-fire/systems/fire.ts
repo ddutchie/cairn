@@ -112,7 +112,7 @@ export class FireSystem {
     this.ctx.fire.stoked = 25;
     this.ctx.fire.lowFuel = this.ctx.fire.fuel < 25;
     this.ctx.addScore(wasLit ? 15 : 40);
-    if (!wasLit) this.ctx.soundAt("world-fire-light", this.ctx.fire);
+    this.ctx.soundAt(wasLit ? "amb-log" : "world-fire-light", this.ctx.fire);
     this.ctx.events.push("feed");
     this.ctx.pops.push({
       text: wasLit ? `+${Math.round(this.ctx.fire.fuel - before)} FIRE` : "FIRE LIT!",

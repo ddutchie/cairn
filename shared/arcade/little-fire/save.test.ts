@@ -51,6 +51,31 @@ function resume(save: LittleFireSave, projects?: ArcadeProject[]) {
 }
 
 describe("Saved runs", () => {
+  it("keeps the camps warm and accessible after a bargain and reload", () => {
+    const { store, write } = storage();
+    const sim = new LittleFireSim(SIZE);
+    sim.startGame("magic");
+    const bram = sim.rimNomad!;
+    Object.assign(sim.hero, { x: bram.x, y: bram.y, wood: bram.offerCost });
+    expect(sim.tradeWithRimNomad(bram)).toBe(true);
+    for (const camp of sim.npcs) camp.discovered = true;
+    sim.suspend();
+    sim.persist(write);
+    const restored = resume(store.save!);
+    expect(restored.rimNomad?.tradedToday).toBe(true);
+    for (const camp of restored.npcs) {
+      expect(restored.isWarmAt(camp.fireX, camp.fireY)).toBe(true);
+      expect(restored.canWalkTo(camp.fireX, camp.fireY)).toBe(false);
+      // The road can enter from any quadrant, with rock outcrops on the other sides.
+      const approach = Array.from({ length: 16 }, (_, i) => i * Math.PI / 8).find(a =>
+        [14, 18, 22, 26, 30].every(d => restored.canWalkTo(camp.fireX + Math.cos(a) * d, camp.fireY + Math.sin(a) * d)));
+      expect(approach).toBeDefined();
+      restored.hero.x = camp.fireX + Math.cos(approach!) * 22;
+      restored.hero.y = camp.fireY + Math.sin(approach!) * 22;
+      expect(restored.nearbyNpc).toBe(camp);
+    }
+  });
+
 
   it("shows the saved run behind the title on the first CONTINUE, and plays it on the second", () => {
     const { store, write } = storage();

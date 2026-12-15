@@ -36,7 +36,7 @@ export function drawCharacterSheet(f: PanelsFrame): void {
     if (!rect) continue;
     const active = s.sheetTab === id;
     const focused = active && s.sheetTabFocus;
-    f.pill(rect, focused ? `< ${label} >` : label, { active, border: focused ? "#fff2a0" : accent });
+    f.pill(rect, label, { active, border: focused ? "#fff2a0" : accent });
     if (focused) f.strokeRect(rect.x - 1, rect.y - 1, rect.w + 2, rect.h + 2, "#fff2a0");
   }
   // Bumper hints in the tab row (the layout makes room with a gamepad): LB to the previous tab, RB to the next.
@@ -66,6 +66,14 @@ function drawGraphicsTab(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheet
     f.textC("GRAPHICS & AUDIO", panel.x + Math.round((equip.x - panel.x) / 2), layout.close.y + 8, "#fff2a0");
   }
   for (const row of graphicsRows) drawSettingsRow(f, row, !s.sheetTabFocus && s.settingsFocus === row.index, fx);
+  if (layout.caveExit) {
+    const r = layout.caveExit;
+    const focused = !s.sheetTabFocus && s.settingsFocus === graphicsRows.length;
+    f.rect(r.x, r.y, r.w, r.h, focused ? "#6c2438" : "#3a2230", 0.94);
+    f.strokeRect(r.x, r.y, r.w, r.h, focused ? "#ff5e8a" : "#b198c4");
+    const label = PixelPainter.clip("EXIT CAVERN (SEALS UNTIL DAWN)", Math.max(1, Math.floor((r.w - 10) / ADVANCE)));
+    f.textC(label, r.x + Math.round(r.w / 2), r.y + Math.floor((r.h - 6) / 2), focused ? "#ffffff" : "#f4d4d8");
+  }
   const hint = s.controllerMode === "remote"
     ? "SWIPE / RING · OK CHANGE · BACK CLOSE"
     : s.controllerConnected

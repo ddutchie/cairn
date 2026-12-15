@@ -33,12 +33,16 @@ describe("Little Fire Nordic music & stereo soundscapes", () => {
     expect(nightQuiet["night-combat"]).toBeUndefined();
 
     const nightRaid = computeMusicLevels(baseInput({ phase: "night", danger: 4.5 }));
-    expect(nightRaid["night-base"]).toBeGreaterThan(0.5);
-    expect(nightRaid["night-combat"]).toBeGreaterThan(0.5);
+    expect(nightRaid["night-base"]).toBeLessThan(nightQuiet["night-base"]!);
+    expect(nightRaid["night-base"]).toBeGreaterThan(0.4);
+    expect(nightRaid["night-combat"]).toBeGreaterThan(0.35);
+    expect(Math.hypot(nightRaid["night-base"]!, nightRaid["night-combat"]!)).toBeLessThan(0.7);
 
     const boss = computeMusicLevels(baseInput({ bossActive: true, bossEnraged: true }));
-    expect(boss.boss).toBeGreaterThan(0.8);
-    expect(boss["boss-enraged"]).toBeGreaterThan(0.7);
+    const solo = computeMusicLevels(baseInput({ bossActive: true }));
+    expect(boss.boss).toBeGreaterThan(0.4);
+    expect(Math.hypot(boss.boss!, boss["boss-enraged"]!)).toBeCloseTo(solo.boss!, 1);
+    expect(boss["boss-enraged"]).toBeGreaterThan(0.3);
 
     expect(computeMusicLevels(baseInput({ inVillage: true }))).toHaveProperty("village");
     expect(computeMusicLevels(baseInput({ inCave: true, space: "cave" }))).toHaveProperty("cave");

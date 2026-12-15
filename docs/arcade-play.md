@@ -71,6 +71,9 @@ Export a voxel `Model` from a registered game's `models.ts` and the viewer disco
 
 A headless contact sheet uses the same scene: `npm run arcade:sheet -- /tmp/models.png [GROUP]`. The optional group filter selects entries across games.
 
+For A Little Fire, run `node scripts/little-fire-sheets.mjs tmp/little-fire-sheets --heroes` with Node 22.2+. Compare all four classes across six outfits in `progression.png`, `backs.png` and `forged.png`. The same grid in `gameplay.png` uses the software renderer at 288×162 per scene. Each outfit also gets a front/back voxel sheet without weapons. Hearthplate appears last for visual comparison. Columns do not indicate unlock order.
+
+
 ## Cave explorer (`?g=caves`)
 
 A top-down map of any A Little Fire cavern, beside the game's own 3D view of the spot you click. Use it to check generation changes across seeds without playing down to them.
@@ -169,3 +172,29 @@ The harness only runs WebGL. The Metal renderer (`NativeGameView`) is a native v
 ## Adding a game
 
 Add it to `GAMES` in `scripts/arcade-play/games.ts` (the play page, home page and benchmark all read that list) and to the default list in `bench.mjs`. A game needs no extra wiring if its sim takes the standard `{ width, height, hud, inputMode, projects }` spec and its renderer takes `(backend, sim)` — the same contract `PixelGameView` (mobile) and `ArcadeView` (desktop) rely on. The harness feeds it `DEMO_ARCADE_PROJECTS`; its title and blurb come from `CARTRIDGES`.
+
+### Village continuity
+
+Run `node scripts/little-fire-sheets.mjs tmp/little-fire-sheets --village` to compare the market and longhouse on days 1, 4 and 7. Run the same command with one of these flags in place of `--village`.
+
+- `--arrivals` follows the walking camera at 110, 64 and 14 units from each campfire, followed by home, an open cave and the burned village.
+- `--camps` compares Torin, Lyra, Orin, Vela and both of Bram’s stops in daylight, at night with low fuel and in snow with full upgrades.
+- `--camp-trades` shows the interaction camera across the fire, beside the banner and from the opposite angle before the UI is drawn.
+- `--camp-portrait` uses a 233 × 320 viewport and puts the hero behind the camp in the snow column to check occlusion.
+- `--chores` follows the forge, garden, wool rack, timber delivery and dusk gathering.
+- `--yards` compares the cart, drying rack and vegetable plot on days 1 and 4.
+- `--buildings` shows four isolated buildings with their yards before the raid, during the fire and as cold ruins.
+- `--craft` isolates the roof, lookout, door and yard props in clear weather and snow.
+- `--gate` shows the watchtower and dragon hall in clear weather and forced snow for comparison.
+- `--residents` shows day, dusk and night routines and writes a separate household portrait sheet.
+- `--refuge` shows each survivor on the road and the growing camp on days 4–6 with a full hearth. In play, keep the fire lit at 35% fuel or above for departures during daylight.
+
+### A Little Fire on Mac
+
+Run `node scripts/arcade-play/compare/run.mjs` from the repo root with Xcode and Google Chrome installed. It opens a temporary Metal window per scene and uses headless Chrome for WebGL. The native bundle must be current (`node mobile/scripts/gen-native-arcade.js`).
+
+- The default run captures the title scene and day, dusk, night and river variants of the Night 8 fixture. The river view places the hero on the bridge nearest camp. Frozen scenes show the assembled fire pit to avoid freezing the stone drop on its first frame. Use the optional scenes `hearth 60` and `coals 60` for isolated nighttime fire comparisons at high and low fuel. Use `node scripts/arcade-play/compare/run.mjs day 15` to advance 15 extra simulation ticks after fixture setup.
+- Both renderers skip the HUD and world labels, hold simulation time, shader time and interpolation fixed, and draw 40 frames for temporal history. The test checks the actual tick, seed, phase, weather, camera and dimensions. It fails on CPU fallback in the browser. GPU noise and temporal history can vary slightly across runs.
+- Outputs under `tmp/little-fire-sheets/parity/` include individual PNGs, a pair with WebGL on the left and Metal on the right, and JSON with settings, camera and RGB error metrics. Inspect contacts and moving effects alongside the metrics.
+- Defaults are High, 233×339 logical pixels at 2×, TAA on, upscaling and grain off. Set `CAPTURE_SCALE=4`, `CAPTURE_GRAIN=1`, `CAPTURE_QUALITY=low|balanced|high` or `CAPTURE_DIR` to override. The window must fit the screen. Use Apple silicon with hardware ray tracing for the High RT comparison.
+- Run `CAPTURE_WEATHER=mist node scripts/arcade-play/compare/run.mjs river` for settled mist at the bridge. Other overrides are `clear`, `breeze`, `ash`, `squall`, `storm`, `snow` and `blizzard`. Weather runs skip the title, prefix filenames with the weather, and draw 180 frames so the fog transition reaches about 97%. They override the current weather without simulating past days of snow accumulation or changing the season.

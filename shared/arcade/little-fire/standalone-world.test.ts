@@ -103,7 +103,7 @@ describe("standalone world & controller input", () => {
   });
 
   it("opens and navigates the live Graphics Settings menu", () => {
-    setArcadeFx({ ...DEFAULT_ARCADE_FX, quality: "high" });
+    setArcadeFx({ ...DEFAULT_ARCADE_FX, quality: "high", crisp: 0, res3d: "game", upscale: false });
     const sim = new LittleFireSim({ width: 320, height: 180, standalone: true });
     sim.setControllerConnected(true);
     expect(sim.controllerConnected).toBe(true);
@@ -121,7 +121,7 @@ describe("standalone world & controller input", () => {
     sim.setKey("ArrowDown", true);
     expect(sim.settingsFocus).toBe(1);
     sim.setKey("Space", true);
-    expect(arcadeFx()).toMatchObject({ crisp: 4, res3d: "full", upscale: true, taa: true });
+    expect(arcadeFx()).toMatchObject({ crisp: 3, res3d: "full", upscale: true, taa: true });
     sim.setKey("Space", false);
     sim.setKey("Space", true);
     expect(arcadeFx()).toMatchObject({ crisp: 2, res3d: "full", upscale: false });
