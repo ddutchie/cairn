@@ -552,6 +552,109 @@ final class NativeGameView: PlatformView {
         return pod.url(forResource: resource, withExtension: "js")
     }
 
+    private static func splashLogoURL() -> URL? {
+        if let url = Bundle.main.url(forResource: "steam-logo", withExtension: "png") { return url }
+        let owner = Bundle(for: NativeGameView.self)
+        if let pod = owner.url(forResource: "NativeArcade", withExtension: "bundle").flatMap(Bundle.init(url:)),
+           let url = pod.url(forResource: "steam-logo", withExtension: "png") {
+            return url
+        }
+        #if os(macOS)
+        let cwd = FileManager.default.currentDirectoryPath
+        for rel in ["/mobile/modules/native-arcade/ios/steam-logo.png", "/prototypes/little-fire-steam/artwork/steam-logo.png"] {
+            let path = cwd + rel
+            if FileManager.default.fileExists(atPath: path) {
+                return URL(fileURLWithPath: path)
+            }
+        }
+        #endif
+        return nil
+    }
+
+    private func setupSplashOverlay() {
+        let overlay = SplashOverlayView(frame: .zero)
+        overlay.translatesAutoresizingMaskIntoConstraints = false
+        #if os(iOS) || os(tvOS)
+        overlay.backgroundColor = UIColor(red: 0x12 / 255.0, green: 0x10 / 255.0, blue: 0x16 / 255.0, alpha: 1)
+        overlay.isUserInteractionEnabled = false
+        #else
+        overlay.wantsLayer = true
+        overlay.layer?.backgroundColor = CGColor(srgbRed: 0x12 / 255.0, green: 0x10 / 255.0, blue: 0x16 / 255.0, alpha: 1)
+        #endif
+        addSubview(overlay)
+        NSLayoutConstraint.activate([
+            overlay.leadingAnchor.constraint(equalTo: leadingAnchor),
+            overlay.trailingAnchor.constraint(equalTo: trailingAnchor),
+            overlay.topAnchor.constraint(equalTo: topAnchor),
+            overlay.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+
+        if let logoURL = Self.splashLogoURL() {
+            #if os(iOS) || os(tvOS)
+            if let image = UIImage(contentsOfFile: logoURL.path) {
+                let logoView = UIImageView(image: image)
+                logoView.contentMode = .scaleAspectFit
+                logoView.translatesAutoresizingMaskIntoConstraints = false
+                overlay.addSubview(logoView)
+                var constraints = [
+                    logoView.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+                    logoView.centerYAnchor.constraint(equalTo: overlay.centerYAnchor),
+                    logoView.widthAnchor.constraint(lessThanOrEqualTo: overlay.widthAnchor, multiplier: 0.55),
+                    logoView.heightAnchor.constraint(lessThanOrEqualTo: overlay.heightAnchor, multiplier: 0.45),
+                    logoView.widthAnchor.constraint(lessThanOrEqualToConstant: 360),
+                ]
+                if image.size.height > 0 {
+                    constraints.append(logoView.widthAnchor.constraint(equalTo: logoView.heightAnchor, multiplier: image.size.width / image.size.height))
+                }
+                NSLayoutConstraint.activate(constraints)
+            }
+            #else
+            if let image = NSImage(contentsOf: logoURL) {
+                let logoView = NSImageView(image: image)
+                logoView.imageScaling = .scaleProportionallyUpOrDown
+                logoView.translatesAutoresizingMaskIntoConstraints = false
+                overlay.addSubview(logoView)
+                var constraints = [
+                    logoView.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+                    logoView.centerYAnchor.constraint(equalTo: overlay.centerYAnchor),
+                    logoView.widthAnchor.constraint(lessThanOrEqualTo: overlay.widthAnchor, multiplier: 0.55),
+                    logoView.heightAnchor.constraint(lessThanOrEqualTo: overlay.heightAnchor, multiplier: 0.45),
+                    logoView.widthAnchor.constraint(lessThanOrEqualToConstant: 360),
+                ]
+                if image.size.height > 0 {
+                    constraints.append(logoView.widthAnchor.constraint(equalTo: logoView.heightAnchor, multiplier: image.size.width / image.size.height))
+                }
+                NSLayoutConstraint.activate(constraints)
+            }
+            #endif
+        }
+        splashOverlay = overlay
+    }
+
+    private func dismissSplashIfNeeded() {
+        guard !didDismissSplash else { return }
+        didDismissSplash = true
+        guard let overlay = splashOverlay else { return }
+        splashOverlay = nil
+        #if os(iOS) || os(tvOS)
+        UIView.animate(withDuration: 0.25, delay: 0, options: .curveEaseOut) {
+            overlay.alpha = 0
+        } completion: { _ in
+            overlay.removeFromSuperview()
+        }
+        #else
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.25
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            overlay.animator().alphaValue = 0
+        }, completionHandler: {
+            Task { @MainActor in
+                overlay.removeFromSuperview()
+            }
+        })
+        #endif
+    }
+
     /// `boot` is an ArcadeBootPayload as JSON (shared/arcade/bridge.ts); nil runs the Night 8
     /// fixture. `post` receives the game's GameToHostMsg JSON on the main thread.
     init(resource: String, scriptURL explicitURL: URL? = nil, boot: String? = nil, prepareAudio: Bool = true, post: ((String) -> Void)? = nil) throws {
@@ -922,9 +1025,19 @@ final class NativeGameView: PlatformView {
         layer = metalLayer
         metalLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
         #endif
+        setupSplashOverlay()
     }
 
     required init?(coder: NSCoder) { nil }
+
+    private var splashOverlay: PlatformView?
+    private var didDismissSplash = false
+
+    private final class SplashOverlayView: PlatformView {
+        #if os(macOS)
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        #endif
+    }
 
     // `live` is only read for the perf report, so a racy decrement here is harmless.
     deinit { Self.live -= 1 }
@@ -1262,7 +1375,10 @@ final class NativeGameView: PlatformView {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.inFlight -= 1
-                if success { self.countFrame(gpuMS: gpuMS) }
+                if success {
+                    self.dismissSplashIfNeeded()
+                    self.countFrame(gpuMS: gpuMS)
+                }
             }
         }
         command.commit()
@@ -1954,7 +2070,10 @@ final class NativeGameView: PlatformView {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.inFlight -= 1
-                if success { self.countFrame(gpuMS: gpuMS) }
+                if success {
+                    self.dismissSplashIfNeeded()
+                    self.countFrame(gpuMS: gpuMS)
+                }
             }
         }
         gpuTimers?.finish(command, note: String(format: "cutaway %@ · %d lights · %d instances · %d dynamic tris · %d overlay quads · %@",

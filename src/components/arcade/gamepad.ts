@@ -36,8 +36,16 @@ export interface RumblePulse {
   durationMs: number;
 }
 
+let pendingRumbleTimers: ReturnType<typeof setTimeout>[] = [];
+
+function clearPendingRumble(): void {
+  for (const timer of pendingRumbleTimers) clearTimeout(timer);
+  pendingRumbleTimers = [];
+}
+
 /** Play haptic pulses on the first connected gamepad that exposes `vibrationActuator`. */
 export function rumbleGamepad(pulses: readonly RumblePulse[]): void {
+  clearPendingRumble();
   if (typeof navigator === "undefined" || typeof navigator.getGamepads !== "function") return;
   let actuator: { playEffect?: (type: string, params: Record<string, number>) => Promise<unknown> } | undefined;
   for (const candidate of navigator.getGamepads()) {
@@ -46,16 +54,24 @@ export function rumbleGamepad(pulses: readonly RumblePulse[]): void {
       if (actuator?.playEffect) break;
     }
   }
-  if (!actuator?.playEffect) return;
+  const play = actuator?.playEffect?.bind(actuator);
+  if (!play) return;
   for (const p of pulses) {
     const strong = Math.max(0, Math.min(1, p.intensity * (1 - p.sharpness * 0.45)));
     const weak = Math.max(0, Math.min(1, p.intensity * (0.35 + p.sharpness * 0.65)));
-    void actuator.playEffect("dual-rumble", {
-      startDelay: p.delayMs,
-      duration: p.durationMs,
-      weakMagnitude: weak,
-      strongMagnitude: strong,
-    }).catch(() => {});
+    const trigger = () => {
+      void play("dual-rumble", {
+        startDelay: 0,
+        duration: p.durationMs,
+        weakMagnitude: weak,
+        strongMagnitude: strong,
+      }).catch(() => {});
+    };
+    if (p.delayMs <= 0) {
+      trigger();
+    } else {
+      pendingRumbleTimers.push(setTimeout(trigger, p.delayMs));
+    }
   }
 }
 

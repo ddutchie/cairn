@@ -391,6 +391,7 @@ export class CaveMode {
       this.ctx.hero.hp += healed;
       this.ctx.healFxT = this.ctx.animT;
       this.ctx.soundAt("world-heal", this.ctx.hero);
+      this.ctx.events.push("world-heal");
       this.ctx.burst(this.ctx.hero.x, this.ctx.hero.y, 10, "#8ff0a4", 14);
       this.ctx.pops.push({ text: `+${healed} HP`, color: "#a8edb3", x: this.ctx.hero.x, y: this.ctx.hero.y, z: this.ctx.hero.z + 22, life: 45 });
     }
@@ -1111,6 +1112,7 @@ export class CaveMode {
           this.ctx.healFxT = this.ctx.animT;
           this.ctx.addScore(100);
           this.ctx.soundAt("world-heal", hero);
+          this.ctx.events.push("world-heal");
           this.ctx.burst(hero.x, hero.y, 12, "#ffd36b", 16);
           this.ctx.banner("EMBER SHRINE BLESSING · +20 HP & +100", "#ffd36b");
         } else if (zone.reward === "cache") {

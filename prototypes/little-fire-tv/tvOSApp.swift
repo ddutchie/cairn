@@ -65,7 +65,7 @@ final class LittleFireTVViewController: GCEventViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         controllerUserInteractionEnabled = false
-        view.backgroundColor = .black
+        view.backgroundColor = UIColor(red: 0x12 / 255.0, green: 0x10 / 255.0, blue: 0x16 / 255.0, alpha: 1)
 
         guard let scriptURL = Bundle.main.url(forResource: "NativeGame", withExtension: "js") else {
             showFatalLabel("Missing NativeGame.js in app bundle.")

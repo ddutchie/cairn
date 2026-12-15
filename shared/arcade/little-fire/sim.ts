@@ -175,6 +175,7 @@ export type LittleFireEvent =
   | "pickup"
   | "feed"
   | "upgrade"
+  | "world-heal"
   | `fire-${"blade" | "bow" | "forge" | "magic" | "impact"}`
   | `hit-${"bow" | "blade" | "maul" | "magic"}`
   | "kill"

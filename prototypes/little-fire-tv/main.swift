@@ -28,7 +28,7 @@ final class PrototypeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
             defer: false
         )
         window.title = "A Little Fire (TV Prototype) — Waiting for controller (Keyboard/Mouse active)"
-        window.backgroundColor = .black
+        window.backgroundColor = NSColor(srgbRed: 0x12 / 255.0, green: 0x10 / 255.0, blue: 0x16 / 255.0, alpha: 1)
         window.delegate = self
         window.center()
 

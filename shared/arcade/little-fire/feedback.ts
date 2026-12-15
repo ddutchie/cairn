@@ -12,8 +12,8 @@ function pulse(style: HapticKind, intensity: number, sharpness: number, duration
   return { style, intensity, sharpness, durationMs, delayMs };
 }
 
-// Events intentionally excluded from automatic HAPTICS fallback (empty swings & footsteps).
-const MUTED_HAPTIC_EVENTS = new Set(["fire-blade", "fire-bow", "fire-forge", "fire-magic"]);
+// Events intentionally excluded from automatic HAPTICS fallback (empty swings, passive burn ticks, footsteps).
+const MUTED_HAPTIC_EVENTS = new Set(["fire-blade", "fire-bow", "fire-forge", "fire-magic", "fire-impact"]);
 
 const HAPTIC_FALLBACK: Record<HapticKind, Pulse> = {
   impactHeavy: pulse("impactHeavy", .82, .35, 100),
