@@ -637,7 +637,15 @@ function boot(): void {
   document.documentElement.style.background = INK;
   document.body.style.background = INK;
 
+  const dismissSplash = () => {
+    const splash = document.getElementById("splash");
+    if (!splash) return;
+    splash.classList.add("done");
+    window.setTimeout(() => splash.remove(), 260);
+  };
+
   if (benchMode) {
+    dismissSplash();
     const log = (line: string) => {
       if (window.__littleFireApp?.report) window.__littleFireApp.report(line);
       else console.log(line);
@@ -820,6 +828,7 @@ function boot(): void {
     ren.draw(0);
     ren.draw(0);
   }
+  dismissSplash();
 
   requestAnimationFrame(frame);
 }
