@@ -1,3 +1,4 @@
+import { drawCampCraft } from "./camp-craft";
 /**
  * Wanderer camps, the rim nomad and the edge event: the other people in the
  * forest and what they leave at its edge.
@@ -14,7 +15,7 @@ import type { FrameCtx } from "./frame";
 import { treeWind } from "./shared";
 
 export type NpcsFrame = Pick<FrameCtx,
-  | "cam" | "cx" | "cy" | "fb" | "heightAt" | "logMesh" | "pitBaseZ" | "pitLit" | "propR2" | "rigs" | "sim">;
+  | "foregroundFade" | "cz" | "cam" | "cx" | "cy" | "fb" | "heightAt" | "logMesh" | "pitBaseZ" | "pitLit" | "propR2" | "rigs" | "sim">;
 
 /** Conversation takes precedence over chores. A visitor wakes the night watch. */
 export function campPose(kit: RigKit, role: NpcRole | "nomad", time: number, seed: number,
@@ -132,7 +133,8 @@ export function drawNpcs(f: NpcsFrame): void {
     drawMovingRig(n, fb, cam, npcKit, npcPose, n.x, n.y, n.z, -n.yaw + Math.PI, 1.1);
 
     // Camp banner in the wanderer's colours (slice 20), snapping in the wind.
-    const bx = n.fireX - 20, by = n.fireY + 10; // back-left of the fire, clear of the name label
+    drawCampCraft(f, n.id, n);
+    const bx = n.fireX - Math.sign(n.x - n.fireX) * 20, by = n.fireY + 10;
     if (!s.calm) {
       const sw = treeWind(s.weather, s.gustWarn) * 1.4 * (0.7 + 0.3 * Math.sin(s.t * 0.27 + n.fireX * 0.07));
       fb.swayX = sw;
@@ -159,7 +161,8 @@ export function drawRimNomad(f: NpcsFrame): void {
     const pose = campPose(rigKit, "nomad", s.animT, nm.x, nearHero,
       nm.sayTimer > 0 ? nm.sayDuration - nm.sayTimer : -1, s.phase === "night", s.calm);
     drawMovingRig(nm, fb, cam, rigKit, pose, nm.x, nm.y, nm.z, -nm.yaw + Math.PI, 1.12);
-    const bx = nm.fireX - 20, by = nm.fireY + 10;
+    drawCampCraft(f, "peddler", nm);
+    const bx = nm.fireX - Math.sign(nm.x - nm.fireX) * 20, by = nm.fireY + 10;
     if (!s.calm) {
       const sw = treeWind(s.weather, s.gustWarn) * 1.4 * (0.7 + 0.3 * Math.sin(s.t * 0.27 + nm.fireX * 0.07));
       fb.swayX = sw;
