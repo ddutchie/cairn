@@ -33,6 +33,7 @@ export * from "./profiles";
 export * from "./route";
 export * from "./one-shot";
 export * from "./session-search";
+export { findSessions } from "./tools/sessions";
 export * from "./session/log";
 export * from "./session/adapter";
 export * from "./session/legacy-import";

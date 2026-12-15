@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Search, SearchX, FileText, Kanban, X, ArrowRight, Sparkles } from "lucide-react";
+import { Search, SearchX, FileText, Kanban, X, ArrowRight, Sparkles, MessageSquare, Code2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { CairnEvents, revealNote, revealCard } from "@/lib/events";
 import { requestNoteFind } from "@/lib/note-find";
+import { requestChatJump } from "@/lib/chat-jump";
 import { Tooltip } from "@/components/ui/tooltip";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useCairnStore, type SearchResult } from "@/store";
@@ -21,6 +22,9 @@ import {
 import { IconButton } from "@/components/ui/icon-button";
 import { runtimeClient, embeddingsClient } from "@/lib/ipc/runtime";
 import { noteClient } from "@/lib/ipc/notes";
+import { sessionClient } from "@/lib/ipc/session";
+import { openCodingSession } from "@/store/coding-sessions";
+import { formatRelative } from "../../../shared/format/date";
 import { hasElectron } from "@/lib/ipc/client";
 
 interface ResultRowProps {
@@ -66,15 +70,20 @@ function ResultRow({ result, focused, onSelect, semanticScore }: ResultRowProps)
           "w-7 h-7 rounded-lg grid place-items-center border flex-shrink-0 transition-colors",
           result.type === "note"
             ? "bg-[color-mix(in_srgb,var(--info)_12%,transparent)] border-[color-mix(in_srgb,var(--info)_18%,transparent)] text-[var(--info)]"
-            : "bg-[var(--accent-dim)] border-[color-mix(in_srgb,var(--accent)_18%,transparent)] text-[var(--accent)]",
+            : result.type === "session"
+              ? "bg-[var(--surface-2)] border-[var(--border)] text-[var(--text-secondary)]"
+              : "bg-[var(--accent-dim)] border-[color-mix(in_srgb,var(--accent)_18%,transparent)] text-[var(--accent)]",
           focused && "ring-1 ring-[var(--accent)]/20"
         )}
       >
-        {result.type === "note" ? <FileText size={12} /> : <Kanban size={12} />}
+        {result.type === "note" ? <FileText size={12} /> : result.type === "session" ? (result.sessionKind === "coding" ? <Code2 size={12} /> : <MessageSquare size={12} />) : <Kanban size={12} />}
       </span>
       <span className="flex-1 min-w-0 text-left">
         <span className="flex items-center gap-1.5 min-w-0">
           <span className="text-sm font-medium text-[var(--text-primary)] truncate tracking-tight">{result.title}</span>
+          {result.type === "session" && result.time ? (
+            <span className="shrink-0 text-2xs text-[var(--text-tertiary)]">{formatRelative(new Date(result.time).toISOString())}</span>
+          ) : null}
           {semanticScore !== undefined && (
             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[var(--accent-dim)] border border-[color-mix(in_srgb,var(--accent)_18%,transparent)] text-2xs font-mono font-semibold text-[var(--accent)]" title={`Semantic: ${semanticScore.toFixed(2)}`}>
               <Sparkles size={9} />{Math.round(semanticScore * 100)}%
@@ -82,7 +91,7 @@ function ResultRow({ result, focused, onSelect, semanticScore }: ResultRowProps)
           )}
         </span>
         <span className="flex items-center gap-1.5 mt-0.5 min-w-0">
-          <span className="text-xs px-1.5 py-0.5 rounded-full bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text-tertiary)] truncate max-w-[14ch]">{result.projectName}</span>
+          {result.projectName && <span className="text-xs px-1.5 py-0.5 rounded-full bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text-tertiary)] truncate max-w-[14ch]">{result.projectName}</span>}
           {result.snippet && (
             <span className={cn("text-xs text-[var(--text-tertiary)] flex-1 min-w-0", result.ranges?.length ? "line-clamp-2" : "truncate")}>
               <HighlightedSnippet text={result.snippet} ranges={result.ranges} />
@@ -126,7 +135,7 @@ function searchKey(query: string, projectId: string | null): string {
 }
 
 export function SearchPanel() {
-  const { searchOpen, toggleSearch, searchAll, setView, setActiveProject, projects, activeWorkspaceId, notes } = useCairnStore(useShallow((s) => ({
+  const { searchOpen, toggleSearch, searchAll, setView, setActiveProject, projects, activeWorkspaceId, notes, openSession, chatOpen, toggleChat } = useCairnStore(useShallow((s) => ({
     searchOpen:        s.searchOpen,
     toggleSearch:      s.toggleSearch,
     searchAll:         s.searchAll,
@@ -135,6 +144,9 @@ export function SearchPanel() {
     projects:          s.projects,
     activeWorkspaceId: s.activeWorkspaceId,
     notes:             s.notes,
+    openSession:       s.openSession,
+    chatOpen:          s.chatOpen,
+    toggleChat:        s.toggleChat,
   })));
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
@@ -142,6 +154,9 @@ export function SearchPanel() {
   const [focused, setFocused] = useState(0);
   // The query whose keyword results are all on screen. Differs from `query` while a search is pending.
   const [settledKey, setSettledKey] = useState("");
+  // Conversations come from their own, slower search: they arrive on their own and never hold up notes and tasks.
+  const [sessionResults, setSessionResults] = useState<SearchResult[]>([]);
+  const [sessionKey, setSessionKey] = useState("");
   const enterQueued = useRef(false);
   const [filterType, setFilterType] = useState<FilterType>("all");
   const [filterProject, setFilterProject] = useState<string | null>(null);
@@ -163,6 +178,8 @@ export function SearchPanel() {
         inputRef.current?.focus();
         setQuery("");
         setResults([]);
+        setSessionResults([]);
+        setSessionKey("");
         setSemanticScores(new Map());
         setFocused(0);
         setFilterType("all");
@@ -280,7 +297,54 @@ export function SearchPanel() {
     };
   }, [query, searchAll, semanticMode, embeddingsReady, activeWorkspaceId, filterProject]);
 
+  useEffect(() => {
+    if (!searchOpen) return;
+    const trimmed = query.trim();
+    const key = searchKey(trimmed, filterProject);
+    if (trimmed.length < 2 || !activeWorkspaceId || !hasElectron("session")) {
+      queueMicrotask(() => { setSessionResults([]); setSessionKey(trimmed ? key : ""); });
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await sessionClient.search({ workspaceId: activeWorkspaceId, query: trimmed, projectId: filterProject ?? undefined, limit: 12 });
+        if (cancelled) return;
+        setSessionResults(res.results.map((m): SearchResult => ({
+          type: "session",
+          id: m.id,
+          sessionKind: m.kind,
+          title: m.title,
+          snippet: m.hits[0]?.text ?? "",
+          ranges: m.hits[0]?.ranges,
+          projectId: m.projectId ?? "",
+          projectName: projectsRef.current.find((p) => p.id === m.projectId)?.name ?? "",
+          time: m.time,
+          similarity: m.similarity,
+          jumpTo: m.hits[0] ? { role: m.hits[0].role, text: m.hits[0].text } : undefined,
+        })));
+      } catch {
+        if (!cancelled) setSessionResults([]);
+      }
+      if (!cancelled) setSessionKey(key);
+    }, 300);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [query, searchOpen, activeWorkspaceId, filterProject]);
+
   function handleSelect(result: SearchResult) {
+    if (result.type === "session") {
+      // Chats open in the chat panel (threads belong to the workspace, not a project); coding sessions in the Agent view.
+      if (result.sessionKind === "coding") void openCodingSession(result.id, { projectId: result.projectId || undefined });
+      else {
+        const threadId = result.id.replace(/^chat-/, "");
+        // Park the jump first: the chat panel picks it up once the thread's messages are loaded.
+        if (result.jumpTo) requestChatJump({ threadId, ...result.jumpTo });
+        openSession(threadId, "chat");
+        if (!chatOpen) toggleChat();
+      }
+      toggleSearch();
+      return;
+    }
     setActiveProject(result.projectId);
     if (result.type === "note") {
       revealNote(setView, result.id);
@@ -292,12 +356,13 @@ export function SearchPanel() {
     toggleSearch();
   }
 
-  const filtered = filterSearchResults(results, filterType, filterProject);
+  const filtered = filterSearchResults([...results, ...sessionResults], filterType, filterProject);
   const noteResults = filtered.filter((r) => r.type === "note");
   const taskResults = filtered.filter((r) => r.type === "card");
+  const chatResults = filtered.filter((r) => r.type === "session");
 
   function handleKeyDown(e: React.KeyboardEvent) {
-    const total = noteResults.length + taskResults.length;
+    const total = noteResults.length + taskResults.length + chatResults.length;
     if (e.key === "ArrowDown") {
       e.preventDefault();
       setFocused((f) => clampFocus(f + 1, total));
@@ -314,10 +379,14 @@ export function SearchPanel() {
   }
 
   function openFocusedOrAsk() {
-    const result = resolveFocusedResult(focused, noteResults, taskResults);
+    const result = resolveFocusedResult(focused, noteResults, taskResults, chatResults);
     if (result) handleSelect(result);
-    // Nothing to open: the one thing Enter can still do is ask.
-    else if (query.trim()) askAI();
+    else if (query.trim()) {
+      // Conversations may still be on their way: wait for them before falling back to asking.
+      if (hasElectron("session") && query.trim().length >= 2 && sessionKey !== searchKey(query.trim(), filterProject)) enterQueued.current = true;
+      // Nothing to open: the one thing Enter can still do is ask.
+      else askAI();
+    }
   }
 
   useEffect(() => {
@@ -325,7 +394,7 @@ export function SearchPanel() {
     enterQueued.current = false;
     if (searchOpen) openFocusedOrAsk();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when a pending search settles
-  }, [settledKey]);
+  }, [settledKey, sessionKey]);
 
   /** Hand the query to the chat, which answers from the workspace. */
   function askAI() {
@@ -344,7 +413,7 @@ export function SearchPanel() {
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Search notes and tasks"
+        aria-label="Search notes, tasks and chats"
         className="relative w-full max-w-[640px] bg-[var(--surface)] border border-[var(--border)] rounded-2xl shadow-elev-3 overflow-hidden animate-slide-in-up"
       >
         <div className="flex items-center gap-3 px-4 h-[52px] border-b border-[var(--border)] bg-[linear-gradient(180deg,color-mix(in_srgb,var(--surface-2)_60%,transparent),transparent)]">
@@ -357,8 +426,8 @@ export function SearchPanel() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder={semanticMode && embeddingsReady ? "Search notes and tasks — semantic…" : "Search notes and tasks…"}
-            aria-label="Search notes and tasks"
+            placeholder={semanticMode && embeddingsReady ? "Search notes, tasks and chats — semantic…" : "Search notes, tasks and chats…"}
+            aria-label="Search notes, tasks and chats"
             className="flex-1 bg-transparent text-base font-medium tracking-tight text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] placeholder:font-normal focus:outline-none"
           />
           {query && (
@@ -389,14 +458,14 @@ export function SearchPanel() {
         <div className="flex flex-col gap-2 px-4 py-2.5 border-b border-[var(--border)] bg-[var(--surface-2)]/30">
           <div className="flex items-center gap-2 flex-wrap" role="group" aria-label="Filter by type">
             <span className="text-xs font-medium text-[var(--text-tertiary)] w-[52px] shrink-0 select-none">Type</span>
-            {(["all", "notes", "tasks"] as FilterType[]).map((t) => (
+            {(["all", "notes", "tasks", "chats"] as FilterType[]).map((t) => (
               <button key={t} aria-pressed={filterType === t} onClick={() => { setFilterType(t); setFocused(0); }}
                 className={cn("px-3 py-1 rounded-full text-xs font-medium border transition-all",
                   filterType === t
                     ? "border-[var(--accent)] text-[var(--accent)] bg-[var(--accent-dim)]"
                     : "bg-[var(--surface)] text-[var(--text-tertiary)] border-[var(--border)] hover:text-[var(--text-secondary)] hover:border-[var(--muted)]"
                 )}>
-                {t === "all" ? "All" : t === "notes" ? "Notes" : "Tasks"}
+                {t === "all" ? "All" : t === "notes" ? "Notes" : t === "tasks" ? "Tasks" : "Chats"}
               </button>
             ))}
             <span className="ml-auto hidden sm:inline-flex text-xs tabular-nums text-[var(--text-tertiary)]">
@@ -470,6 +539,19 @@ export function SearchPanel() {
                   </div>
                 </>
               )}
+              {chatResults.length > 0 && (
+                <>
+                  <div className="px-4 py-2 flex items-center gap-2 text-2xs font-medium text-[var(--text-tertiary)] border-t border-[var(--border)] mt-2 pt-3">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--text-tertiary)]" /> Chats <span className="font-mono font-normal">· {chatResults.length}</span>
+                  </div>
+                  <div className="px-2 space-y-0.5">
+                    {chatResults.map((result, i) => {
+                      const at = noteResults.length + taskResults.length + i;
+                      return <ResultRow key={result.id} result={result} focused={at === focused} onSelect={handleSelect} globalIndex={at} focusedIndex={focused} semanticScore={result.similarity} />;
+                    })}
+                  </div>
+                </>
+              )}
             </div>
           )}
 
@@ -480,8 +562,8 @@ export function SearchPanel() {
               </div>
               <p className="text-sm font-medium text-[var(--text-secondary)] mt-3">Search across projects</p>
               <p className="text-xs text-[var(--text-tertiary)] mt-1 max-w-[32ch] mx-auto leading-relaxed">{embeddingsReady
-                ? "Start typing to search notes and tasks, by words or by meaning. Narrow it by type or project above."
-                : "Start typing to search notes and tasks. Narrow it by type or project above."}</p>
+                ? "Start typing to search notes, tasks and chats, by words or by meaning. Narrow it by type or project above."
+                : "Start typing to search notes, tasks and chats. Narrow it by type or project above."}</p>
             </div>
           )}
         </div>

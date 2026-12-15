@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { openSession } from "../session/log";
-import { sessionTools, turnsOf } from "./sessions";
+import { findSessions, highlightRanges, sessionTools, turnsOf } from "./sessions";
 
 const ctx = { signal: undefined } as never;
 
@@ -40,6 +40,47 @@ describe("session search tools", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  it("findSessions returns structured matches with highlight ranges, newest first, and merges meaning hits per session", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "sess-"));
+    try {
+      await seed(root, "chat-a", [["What export format do we use?", "We decided on CSV export for the report."]]);
+      await seed(root, "coding-b", [["Add csv export", "Added the CSV export button."]]);
+      const base = { root, workspaceSessionIds: () => new Set(["chat-a", "coding-b"]) };
+      const { matches, semantic, remaining } = await findSessions(base, "CSV export");
+      expect(semantic).toBe(false);
+      expect(remaining).toBe(0);
+      expect(matches.map((m) => m.id).sort()).toEqual(["chat-a", "coding-b"]);
+      const chat = matches.find((m) => m.id === "chat-a")!;
+      expect(chat.kind).toBe("chat");
+      expect(matches.find((m) => m.id === "coding-b")!.kind).toBe("coding");
+      const hit = chat.hits[0];
+      expect(hit.ranges.map(([a, b]) => hit.text.slice(a, b))).toEqual(["CSV", "export"]);
+      expect(chat.similarity).toBeUndefined();
+
+      // Two meaning hits in one session collapse into one match that keeps the best score.
+      const withMeaning = await findSessions({
+        ...base,
+        semantic: async () => ({ hits: [{ sessionId: "chat-a", idx: 0, score: 0.4 }, { sessionId: "chat-a", idx: 0, score: 0.7 }], remaining: 3 }),
+      }, "spreadsheet output");
+      expect(withMeaning.semantic).toBe(true);
+      expect(withMeaning.remaining).toBe(3);
+      expect(withMeaning.matches).toHaveLength(1);
+      expect(withMeaning.matches[0].similarity).toBe(0.7);
+      expect(withMeaning.matches[0].hits.map((h) => h.index)).toEqual([0, 1]);
+
+      expect((await findSessions(base, "   ")).matches).toEqual([]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("highlightRanges merges overlapping and adjacent terms", () => {
+    expect(highlightRanges("export the csv export", ["export", "csv"])).toEqual([[0, 6], [11, 14], [15, 21]]);
+    expect(highlightRanges("csvexport", ["export", "csv"])).toEqual([[0, 9]]);
+    expect(highlightRanges("abcabc", ["abc", "bca"])).toEqual([[0, 6]]);
+    expect(highlightRanges("nothing", ["zzz"])).toEqual([]);
   });
 
   it("turnsOf keeps only user and assistant text", () => {

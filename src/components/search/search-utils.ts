@@ -6,11 +6,14 @@ import type { SearchResult } from "@/store";
  * merge/dedupe can be unit-tested without the panel or the embeddings worker.
  */
 
-export type SearchFilterType = "all" | "notes" | "tasks";
+export type SearchFilterType = "all" | "notes" | "tasks" | "chats";
+
+const TYPE_OF_FILTER = { notes: "note", tasks: "card", chats: "session" } as const;
 
 /**
- * Apply the type filter ("all" | "notes" | "tasks") and an optional project
- * filter. Note the mapping: the "tasks" tab matches results of type "card".
+ * Apply the type filter ("all" | "notes" | "tasks" | "chats") and an optional
+ * project filter. Note the mapping: the "tasks" tab matches results of type
+ * "card" and the "chats" tab those of type "session".
  */
 export function filterSearchResults(
   results: SearchResult[],
@@ -18,15 +21,13 @@ export function filterSearchResults(
   filterProject: string | null,
 ): SearchResult[] {
   return results
-    .filter((r) =>
-      filterType === "all" || (filterType === "notes" ? r.type === "note" : r.type === "card"),
-    )
+    .filter((r) => filterType === "all" || r.type === TYPE_OF_FILTER[filterType])
     .filter((r) => !filterProject || r.projectId === filterProject);
 }
 
 /**
  * Translate a flat keyboard-focus index into the actual result, given the UI
- * order: notes first, then tasks. Returns null if the index is out of range.
+ * order: notes first, then tasks, then chats. Returns null if the index is out of range.
  *
  * This is the canonical subtle keyboard-nav bug surface — getting the
  * notes/tasks boundary wrong selects the wrong row on Enter.
@@ -35,11 +36,13 @@ export function resolveFocusedResult(
   focused: number,
   noteResults: SearchResult[],
   taskResults: SearchResult[],
+  chatResults: SearchResult[] = [],
 ): SearchResult | null {
   if (focused < 0) return null;
   if (focused < noteResults.length) return noteResults[focused] ?? null;
   const taskIdx = focused - noteResults.length;
-  return taskResults[taskIdx] ?? null;
+  if (taskIdx < taskResults.length) return taskResults[taskIdx] ?? null;
+  return chatResults[taskIdx - taskResults.length] ?? null;
 }
 
 /** Clamp a focus index to the combined results length (min 0). */

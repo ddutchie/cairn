@@ -11,7 +11,8 @@ import { noteSearchText } from "@/lib/note-text";
 // ── SearchResult (returned by searchAll; re-exported from the store root) ────
 
 export interface SearchResult {
-  type: "note" | "card";
+  type: "note" | "card" | "session";
+  /** Notes and cards: the item id. Sessions: the engine session id (`chat-<threadId>` for chats). */
   id: string;
   title: string;
   snippet: string;
@@ -21,6 +22,14 @@ export interface SearchResult {
   ranges?: Array<[number, number]>;
   /** Query term of the first body match — prefills the in-note find bar on open. */
   findTerm?: string;
+  /** Sessions only: a chat thread or a coding session. */
+  sessionKind?: "chat" | "coding";
+  /** Sessions only: epoch ms of the session's activity. */
+  time?: number;
+  /** Chat sessions only: the matched message, so opening the result can scroll to it. */
+  jumpTo?: { role: "user" | "assistant"; text: string };
+  /** Sessions only: the meaning-match similarity, 0–1. */
+  similarity?: number;
 }
 
 // ── Memo helper ───────────────────────────────────────────────────────────────

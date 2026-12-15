@@ -51,6 +51,7 @@ const EXPECTED_METHODS = [
   "clearApprovalGrants",
   "forkSession",
   "groups",
+  "search",
   "renameGroup",
   "setPermissionPreset",
 ];

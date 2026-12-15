@@ -17,7 +17,7 @@ import {
 } from "./search-utils";
 import type { SearchResult } from "@/store";
 
-const r = (id: string, type: "note" | "card", projectId = "p1"): SearchResult => ({
+const r = (id: string, type: "note" | "card" | "session", projectId = "p1"): SearchResult => ({
   type,
   id,
   title: id,
@@ -70,6 +70,26 @@ describe("resolveFocusedResult", () => {
 
   it("handles an empty notes list (all focus maps to tasks)", () => {
     expect(resolveFocusedResult(0, [], tasks)?.id).toBe("c1");
+  });
+
+  it("continues into chats after the tasks", () => {
+    const chats = [r("chat-a", "session"), r("chat-b", "session")];
+    expect(resolveFocusedResult(4, notes, tasks, chats)?.id).toBe("chat-a");
+    expect(resolveFocusedResult(5, notes, tasks, chats)?.id).toBe("chat-b");
+    expect(resolveFocusedResult(6, notes, tasks, chats)).toBeNull();
+    expect(resolveFocusedResult(0, [], [], chats)?.id).toBe("chat-a");
+  });
+});
+
+describe("filterSearchResults with chats", () => {
+  const mixed = [r("n1", "note"), r("c1", "card"), r("chat-a", "session"), r("chat-b", "session", "p2")];
+
+  it("keeps only conversations for 'chats'", () => {
+    expect(filterSearchResults(mixed, "chats", null).map((x) => x.id)).toEqual(["chat-a", "chat-b"]);
+  });
+
+  it("applies the project filter to conversations too", () => {
+    expect(filterSearchResults(mixed, "all", "p2").map((x) => x.id)).toEqual(["chat-b"]);
   });
 });
 

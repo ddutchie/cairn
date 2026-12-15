@@ -23,6 +23,22 @@ const MAX_SCANNED = 400;
 const SNIPPET = 160;
 const READ_CHARS = 12_000;
 
+/** One matching message in a search result; `ranges` are [start, end) offsets into `text` to highlight. */
+export interface SessionHit { index: number; role: "user" | "assistant"; text: string; ranges: Array<[number, number]> }
+
+export interface SessionMatch {
+  id: string;
+  kind: "chat" | "coding";
+  title: string;
+  /** Epoch ms: the session's last message (meaning matches) or last write (word matches). */
+  time: number;
+  hits: SessionHit[];
+  /** Further matching messages not listed in `hits`. */
+  more: number;
+  /** Cosine similarity of the best meaning match; absent for pure word matches. */
+  similarity?: number;
+}
+
 interface Turn { index: number; role: "user" | "assistant"; text: string; time: number }
 
 /** The human-readable turns of a session: what was asked and what the assistant said. */
@@ -46,8 +62,85 @@ function snippet(text: string, terms: string[]): string {
   return `${start > 0 ? "…" : ""}${slice}${start + SNIPPET < text.length ? "…" : ""}`;
 }
 
-const kindOf = (id: string) => (id.startsWith("chat-") ? "chat" : "coding");
+/** [start, end) ranges of every search term inside `text`, overlaps merged. */
+export function highlightRanges(text: string, terms: string[]): Array<[number, number]> {
+  const lower = text.toLowerCase();
+  const found: Array<[number, number]> = [];
+  for (const t of terms) {
+    if (!t) continue;
+    for (let i = lower.indexOf(t); i >= 0 && found.length < 40; i = lower.indexOf(t, i + t.length)) found.push([i, i + t.length]);
+  }
+  found.sort((a, b) => a[0] - b[0]);
+  const merged: Array<[number, number]> = [];
+  for (const r of found) {
+    const last = merged[merged.length - 1];
+    if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
+    else merged.push([r[0], r[1]]);
+  }
+  return merged;
+}
+
+const kindOf = (id: string): "chat" | "coding" => (id.startsWith("chat-") ? "chat" : "coding");
 const day = (t: number) => new Date(t).toISOString().slice(0, 10);
+
+export const queryTerms = (query: string): string[] => query.toLowerCase().split(/\s+/).filter(Boolean);
+
+export type SessionSearchDeps = Pick<SessionToolDeps, "root" | "workspaceSessionIds" | "semantic"> & { currentSession?: string };
+
+/** Looks up earlier sessions: by meaning first (when `semantic` is wired), then by words. Newest keyword matches first. */
+export async function findSessions(
+  deps: SessionSearchDeps,
+  query: string,
+  opts: { limit?: number; sinceDays?: number } = {},
+): Promise<{ matches: SessionMatch[]; remaining: number; semantic: boolean }> {
+  const terms = queryTerms(query);
+  if (!terms.length) return { matches: [], remaining: 0, semantic: false };
+  const allowed = deps.workspaceSessionIds();
+  const cutoff = opts.sinceDays ? Date.now() - opts.sinceDays * 86_400_000 : 0;
+  const candidates: Array<{ id: string; mtime: number }> = [];
+  for (const id of await listSessions(deps.root)) {
+    if (id === deps.currentSession || !allowed.has(id)) continue;
+    try {
+      const mtime = (await stat(path.join(deps.root, id, SESSION_FILE))).mtimeMs;
+      if (mtime >= cutoff) candidates.push({ id, mtime });
+    } catch { /* no log */ }
+  }
+  candidates.sort((x, y) => y.mtime - x.mtime);
+  const limit = Math.min(20, Math.max(1, Math.floor(opts.limit ?? 8)));
+  const toHit = (t: Turn): SessionHit => { const text = snippet(t.text, terms); return { index: t.index, role: t.role, text, ranges: highlightRanges(text, terms) }; };
+  const matches: SessionMatch[] = [];
+  const byId = new Map<string, SessionMatch>();
+  // Meaning first: it finds the session even when the words differ.
+  const sem = deps.semantic && !opts.sinceDays ? await deps.semantic(query, limit).catch(() => null) : null;
+  for (const h of sem?.hits ?? []) {
+    if (h.sessionId === deps.currentSession || !allowed.has(h.sessionId)) continue;
+    const log = await readSession(deps.root, h.sessionId).catch(() => undefined);
+    if (!log) continue;
+    const turns = turnsOf(log.records);
+    const at = turns.find((t) => t.index === h.idx);
+    const reply = turns.find((t) => t.index === h.idx + 1 && t.role === "assistant");
+    if (!at) continue;
+    let match = byId.get(h.sessionId);
+    if (!match) {
+      match = { id: h.sessionId, kind: kindOf(h.sessionId), title: deriveTitle(log.records) ?? h.sessionId, time: turns[turns.length - 1]?.time ?? log.header.createdAt, hits: [], more: 0, similarity: h.score };
+      byId.set(h.sessionId, match);
+      matches.push(match);
+    }
+    match.similarity = Math.max(match.similarity ?? 0, h.score);
+    for (const t of reply ? [at, reply] : [at]) if (!match.hits.some((x) => x.index === t.index)) match.hits.push(toHit(t));
+  }
+  for (const { id, mtime } of candidates.slice(0, MAX_SCANNED)) {
+    if (matches.length >= limit) break;
+    if (byId.has(id)) continue;
+    const log = await readSession(deps.root, id).catch(() => undefined);
+    if (!log || log.header.parentId) continue; // subagent children are part of their parent's story
+    const turns = turnsOf(log.records);
+    const hits = turns.filter((t) => { const l = t.text.toLowerCase(); return terms.every((w) => l.includes(w)); });
+    if (!hits.length) continue;
+    matches.push({ id, kind: kindOf(id), title: deriveTitle(log.records) ?? id, time: mtime, hits: hits.slice(0, 3).map(toHit), more: Math.max(0, hits.length - 3) });
+  }
+  return { matches, remaining: sem?.remaining ?? 0, semantic: !!sem };
+}
 
 export function sessionTools(deps: SessionToolDeps): AgentTool[] {
   return [
@@ -62,48 +155,17 @@ export function sessionTools(deps: SessionToolDeps): AgentTool[] {
       risk: () => ({ class: "READ" }),
       concurrency: "parallel",
       async execute(a) {
-        const terms = a.query.toLowerCase().split(/\s+/).filter(Boolean);
+        const terms = queryTerms(a.query);
         if (!terms.length) return fail("Give at least one search word.");
-        const allowed = deps.workspaceSessionIds();
-        const cutoff = a.sinceDays ? Date.now() - a.sinceDays * 86_400_000 : 0;
-        const candidates: Array<{ id: string; mtime: number }> = [];
-        for (const id of await listSessions(deps.root)) {
-          if (id === deps.currentSession || !allowed.has(id)) continue;
-          try {
-            const mtime = (await stat(path.join(deps.root, id, SESSION_FILE))).mtimeMs;
-            if (mtime >= cutoff) candidates.push({ id, mtime });
-          } catch { /* no log */ }
-        }
-        candidates.sort((x, y) => y.mtime - x.mtime);
-        const limit = Math.min(20, Math.max(1, Math.floor(a.limit ?? 8)));
-        const found: string[] = [];
-        const shown = new Set<string>();
-        // Meaning first: it finds the session even when the words differ.
-        const sem = deps.semantic && !a.sinceDays ? await deps.semantic(a.query, limit).catch(() => null) : null;
-        for (const h of sem?.hits ?? []) {
-          const log = await readSession(deps.root, h.sessionId).catch(() => undefined);
-          if (!log) continue;
-          const turns = turnsOf(log.records);
-          const at = turns.find((t) => t.index === h.idx);
-          const reply = turns.find((t) => t.index === h.idx + 1 && t.role === "assistant");
-          if (!at) continue;
-          shown.add(h.sessionId);
-          found.push([`${h.sessionId} — ${kindOf(h.sessionId)}, ${day(turns[turns.length - 1]?.time ?? log.header.createdAt)} — ${deriveTitle(log.records) ?? h.sessionId} (similarity ${h.score.toFixed(2)})`, `  #${at.index} ${at.role}: ${snippet(at.text, terms)}`, ...(reply ? [`  #${reply.index} assistant: ${snippet(reply.text, terms)}`] : [])].join("\n"));
-        }
-        for (const { id, mtime } of candidates.slice(0, MAX_SCANNED)) {
-          if (found.length >= limit) break;
-          if (shown.has(id)) continue;
-          const log = await readSession(deps.root, id).catch(() => undefined);
-          if (!log || log.header.parentId) continue; // subagent children are part of their parent's story
-          const turns = turnsOf(log.records);
-          const hits = turns.filter((t) => { const l = t.text.toLowerCase(); return terms.every((w) => l.includes(w)); });
-          if (!hits.length) continue;
-          const title = deriveTitle(log.records) ?? id;
-          found.push([`${id} — ${kindOf(id)}, ${day(mtime)} — ${title}`, ...hits.slice(0, 3).map((h) => `  #${h.index} ${h.role}: ${snippet(h.text, terms)}`), hits.length > 3 ? `  (+${hits.length - 3} more matching messages)` : ""].filter(Boolean).join("\n"));
-        }
-        const note = sem?.remaining ? `\n\n(Meaning search is still indexing ${sem.remaining} older exchanges; ask again later for fuller results.)` : "";
+        const { matches, remaining, semantic } = await findSessions(deps, a.query, { limit: a.limit, sinceDays: a.sinceDays });
+        const found = matches.map((m) => [
+          `${m.id} — ${m.kind}, ${day(m.time)} — ${m.title}${m.similarity !== undefined ? ` (similarity ${m.similarity.toFixed(2)})` : ""}`,
+          ...m.hits.map((h) => `  #${h.index} ${h.role}: ${h.text}`),
+          m.more ? `  (+${m.more} more matching messages)` : "",
+        ].filter(Boolean).join("\n"));
+        const note = remaining ? `\n\n(Meaning search is still indexing ${remaining} older exchanges; ask again later for fuller results.)` : "";
         if (!found.length) return ok(`No earlier session in this workspace matches: ${terms.join(" ")}.${note}`);
-        return ok(`${found.length} session${found.length === 1 ? "" : "s"}${sem ? " (best meaning matches first, then keyword matches)" : ", newest first"}:\n\n${found.join("\n\n")}\n\nRead one with read_session {id, from: <message #>}.${note}`);
+        return ok(`${found.length} session${found.length === 1 ? "" : "s"}${semantic ? " (best meaning matches first, then keyword matches)" : ", newest first"}:\n\n${found.join("\n\n")}\n\nRead one with read_session {id, from: <message #>}.${note}`);
       },
     }),
     defineTool({

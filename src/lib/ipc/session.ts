@@ -59,6 +59,8 @@ export const sessionClient = {
   /** Topic groups for a project's conversations; call again while `remaining` > 0 to index more. */
   groups: (req: { workspaceId: string; projectId: string | null; sessions: Array<{ id: string; title: string }>; regroup?: boolean }) =>
     session((s) => s.groups(req)),
+  /** Earlier chats and coding sessions matching a query, with the matching messages. */
+  search: (req: { workspaceId: string; query: string; projectId?: string; limit?: number }) => session((s) => s.search(req)),
   /** Name a topic group; an empty name hands it back to automatic naming. */
   renameGroup: (groupId: string, name: string) => session((s) => s.renameGroup(groupId, name)),
   /** Start engine session `to` as a copy of `from`'s conversation. */

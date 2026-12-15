@@ -67,6 +67,14 @@ export function listSessionIdsForWorkspace(db: Database.Database, workspaceId: s
   return (db.prepare("SELECT session_id FROM session_profiles WHERE workspace_id = ?").all(workspaceId) as Array<{ session_id: string }>).map((r) => r.session_id);
 }
 
+/** Chat and coding sessions of a workspace (optionally one project) with the project each belongs to; automation sessions are left out. */
+export function listConversationSessions(db: Database.Database, workspaceId: string, projectId?: string): Array<{ sessionId: string; projectId: string | null }> {
+  const rows = db.prepare(
+    `SELECT session_id, project_id FROM session_profiles WHERE workspace_id = ? AND profile IN ('chat', 'coding')${projectId ? " AND project_id = ?" : ""}`,
+  ).all(...(projectId ? [workspaceId, projectId] : [workspaceId])) as Array<{ session_id: string; project_id: string | null }>;
+  return rows.map((r) => ({ sessionId: r.session_id, projectId: r.project_id }));
+}
+
 // ── Workspace ─────────────────────────────────
 
 export function getAllWorkspaces(db: Database.Database) {

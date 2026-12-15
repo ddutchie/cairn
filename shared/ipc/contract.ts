@@ -44,7 +44,7 @@ import type { ProbeProtocol, ProtocolAvailability } from "../chat/protocol-probe
 import type {
   AgentSessionMessage, CodingSessionCreateInput, CodingSessionRow, ContextRingResult, ControlResult, GoalWire,
   PermissionsSelect, ScheduleWire, SessionLoadExtras,
-  SessionGroupsResult, SessionRunningState, SessionTodo, SubagentCatalogView, SubagentScope,
+  SessionGroupsResult, SessionSearchResponse, SessionRunningState, SessionTodo, SubagentCatalogView, SubagentScope,
 } from "../agent/session-wire";
 import type { ChatMessage, ChatThread, ChatThreadUpsertInput } from "../types/chat";
 import type {
@@ -207,6 +207,8 @@ export interface IpcContract {
     args: [req: { workspaceId: string; projectId: string | null; sessions: Array<{ id: string; title: string }>; regroup?: boolean }];
     result: SessionGroupsResult;
   };
+  /** Find earlier chats and coding sessions of a workspace (optionally one project) by words and, with embeddings on, by meaning. */
+  "session:search": { args: [req: { workspaceId: string; query: string; projectId?: string; limit?: number }]; result: SessionSearchResponse };
   /** Name a topic group; an empty name hands it back to automatic naming. */
   "session:groups:rename": { args: [req: { groupId: string; name: string }]; result: void };
   "db:session:todos": { args: [req: { sessionId: string }]; result: SessionTodo[] };
@@ -1167,6 +1169,7 @@ const CHANNELS: ChannelRecord = {
   "session:fork": "read",
   "session:groups": "read",
   "session:groups:rename": "read",
+  "session:search": "read",
   "db:session:todos": "read",
   "db:session:messages": "read",
   "session:is-running": "read",
