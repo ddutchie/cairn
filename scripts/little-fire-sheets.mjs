@@ -307,8 +307,10 @@ if (lighting) {
         if (row >= 4) site.tradedToday = column === 2;
         const behind = portrait && column === 2;
         const side = Math.sign(site.x - site.fireX);
-        const x = behind ? site.x + side * 16 : site.fireX + (closeCamps ? -side * 12 : side * 8);
-        const y = behind ? site.y + 15 : site.fireY - 10;
+        // Approach across the fire, beside the banner and from the opposite camera angle.
+        const [dx, dy] = closeCamps ? [[-12, -10], [-20, 9], [16, -15]][column] : [8, -10];
+        const x = behind ? site.x + side * 16 : site.fireX + side * dx;
+        const y = behind ? site.y + 15 : site.fireY + dy;
         sim.npcTrade = closeCamps && row < 4 ? site : null;
         sim.nomadTrade = closeCamps && row >= 4 ? site : null;
         Object.assign(sim.hero, { x, y, z: sim.surfaceZ(x, y) });

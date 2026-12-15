@@ -57,6 +57,8 @@ export interface FrameCtx {
   readonly logMesh: Renderer["logMesh"];
   readonly heightAt: Renderer["heightAt"];
   readonly propRadius: Renderer["propRadius"];
+  /** Keep the speaker's banner out of shot through both camera transitions. */
+  readonly conversationNpc: { x: number; y: number } | undefined;
   readonly foregroundFade: Renderer["foregroundFade"];
   readonly tentMesh: Renderer["tentMesh"];
   readonly tentCloth: Renderer["tentCloth"];

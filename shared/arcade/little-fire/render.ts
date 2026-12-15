@@ -1047,6 +1047,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       get dropBorn() { return r.dropBorn; },
       get treeMesh() { return r.treeMesh; },
       propRadius: (...a) => r.propRadius(...a),
+      get conversationNpc() { return r.npcShot?.npc; },
       foregroundFade: (...a) => r.foregroundFade(...a),
       get tentMesh() { return r.tentMesh; },
       get tentCloth() { return r.tentCloth; },

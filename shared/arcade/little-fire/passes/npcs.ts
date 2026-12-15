@@ -15,7 +15,7 @@ import type { FrameCtx } from "./frame";
 import { treeWind } from "./shared";
 
 export type NpcsFrame = Pick<FrameCtx,
-  | "foregroundFade" | "cz" | "cam" | "cx" | "cy" | "fb" | "heightAt" | "logMesh" | "pitBaseZ" | "pitLit" | "propR2" | "rigs" | "sim">;
+  | "conversationNpc" | "foregroundFade" | "cz" | "cam" | "cx" | "cy" | "fb" | "heightAt" | "logMesh" | "pitBaseZ" | "pitLit" | "propR2" | "rigs" | "sim">;
 
 /** Conversation takes precedence over chores. A visitor wakes the night watch. */
 export function campPose(kit: RigKit, role: NpcRole | "nomad", time: number, seed: number,
@@ -132,6 +132,7 @@ export function drawNpcs(f: NpcsFrame): void {
       n.sayTimer > 0 ? n.sayDuration - n.sayTimer : -1, s.phase === "night", s.calm);
     drawMovingRig(n, fb, cam, npcKit, npcPose, n.x, n.y, n.z, -n.yaw + Math.PI, 1.1);
 
+    if (f.conversationNpc === n) continue;
     // Camp banner in the wanderer's colours (slice 20), snapping in the wind.
     drawCampCraft(f, n.id, n);
     const bx = n.fireX - Math.sign(n.x - n.fireX) * 20, by = n.fireY + 10;
@@ -162,6 +163,7 @@ export function drawRimNomad(f: NpcsFrame): void {
       nm.sayTimer > 0 ? nm.sayDuration - nm.sayTimer : -1, s.phase === "night", s.calm);
     drawMovingRig(nm, fb, cam, rigKit, pose, nm.x, nm.y, nm.z, -nm.yaw + Math.PI, 1.12);
     drawCampCraft(f, "peddler", nm);
+    if (f.conversationNpc === nm) return;
     const bx = nm.fireX - Math.sign(nm.x - nm.fireX) * 20, by = nm.fireY + 10;
     if (!s.calm) {
       const sw = treeWind(s.weather, s.gustWarn) * 1.4 * (0.7 + 0.3 * Math.sin(s.t * 0.27 + nm.fireX * 0.07));
