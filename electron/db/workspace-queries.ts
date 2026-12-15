@@ -218,7 +218,7 @@ export type { MergedNoteMove, MergeProjectResult };
  *                      (preserving name/order) and their cards follow.
  *   - task_cards     → target project + workspace + remapped column_id
  *   - idea_flow      → source flow's nodes/edges are moved into the target's flow
- *   - chat_threads   → repointed (no FK, so a bare project delete would orphan them)
+ *   - chat_threads   → repointed to the target project + workspace (no FK, so a bare project delete would orphan them)
  *   - tool_attachments, agent_session_metadata → repointed
  *
  * Returns the moved notes so the caller can relocate their .md files (the DB
@@ -321,7 +321,7 @@ export function mergeProject(db: Database.Database, sourceId: string, targetId: 
     }
 
     // ── 4. FK-less / satellite tables that a bare project delete would orphan ─
-    db.prepare("UPDATE chat_threads SET project_id = ? WHERE project_id = ?").run(targetId, sourceId);
+    db.prepare("UPDATE chat_threads SET project_id = ?, workspace_id = ? WHERE project_id = ?").run(targetId, targetWs, sourceId);
     // tool_attachments PK is (project_id, tool_type, tool_id) — a plain repoint
     // could collide if both projects attached the same tool. INSERT OR IGNORE the
     // target rows, then clear the source's.

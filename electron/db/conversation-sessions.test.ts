@@ -58,4 +58,14 @@ describe("listConversationSessions", () => {
     expect(listConversationSessions(db, "w1")).toEqual([{ sessionId: "chat-t1", projectId: "p2" }]);
     expect(listConversationSessions(db, "w1", "p1")).toEqual([]);
   });
+
+  it("merging across workspaces moves chat threads and profiles to the target workspace too", () => {
+    const db = seed();
+    thread(db, "t1", "w1", "p1");
+    upsertSessionProfile(db, { sessionId: "chat-t1", profile: "chat", workspaceId: "w1", projectId: "p1" });
+    thread(db, "t2", "w1", "p1"); // no profile yet
+    mergeProject(db, "p1", "p3");
+    expect(listConversationSessions(db, "w1")).toEqual([]);
+    expect(listConversationSessions(db, "w2").map((s) => [s.sessionId, s.projectId]).sort()).toEqual([["chat-t1", "p3"], ["chat-t2", "p3"]]);
+  });
 });

@@ -31,12 +31,19 @@ describe("findJumpMessageId", () => {
       expect(findJumpMessageId(twins, { role: "user", text: "alpha xxxxxxxx", index: 2 })).toBe("b");
       expect(findJumpMessageId(twins, { role: "user", text: "alpha xxxxxxxx" })).toBe("a");
     });
-    it("falls back to the text when the position is not the right message, and to the position when the text is nowhere", () => {
+    it("falls back to the text when the position is missing, out of range or another role", () => {
       expect(findJumpMessageId(twins, { role: "user", text: "alpha xxxxxxxx", index: 5 })).toBe("a");
       expect(findJumpMessageId(twins, { role: "assistant", text: "alpha xxxxxxxx", index: 0 })).toBe("a");
-      const expanded = [{ id: "m1", role: "user", content: "Summarize [[Alpha]]" }, { id: "m2", role: "assistant", content: "ok" }];
-      expect(findJumpMessageId(expanded, { role: "user", text: "text only inside Alpha", index: 0 })).toBe("m1");
-      expect(findJumpMessageId(expanded, { role: "assistant", text: "text only inside Alpha", index: 0 })).toBeNull();
+      expect(findJumpMessageId(twins, { role: "user", text: "kubernetes", index: 5 })).toBeNull();
+    });
+    it("trusts the position when the log's text is not what is displayed, even if an earlier message holds the same words", () => {
+      // The log has `[[Alpha]]` expanded, so the excerpt is not in the displayed prompt, but it is in an earlier message.
+      const thread = [
+        { id: "u1", role: "user", content: "What does the plan say about budget caps?" },
+        { id: "a2", role: "assistant", content: "ok" },
+        { id: "u3", role: "user", content: "Summarize [[Alpha]]" },
+      ];
+      expect(findJumpMessageId(thread, { role: "user", text: "What does the plan say about budget caps?", index: 2 })).toBe("u3");
     });
     it("lands on a later step of a multi-step turn, which shares one bubble", () => {
       const turn = [

@@ -44,19 +44,20 @@ export function clearChatJump(): void {
 const normalise = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 
 /**
- * The id of the message a search match points at. The match's position picks it when that message has
- * the right role and holds the excerpt (or the excerpt is nowhere, e.g. the log has `[[note]]` expanded);
- * otherwise the first message holding the excerpt, preferring the same role. Null when none fits.
+ * The id of the message a search match points at. The match's position (the transcript replay's numbering,
+ * which the thread's messages follow) decides it whenever that message has the right role: the excerpt may
+ * be absent from it on purpose, e.g. the log has `[[note]]` expanded, and another message holding the same
+ * words must not win. Only when the position doesn't fit (missing, out of range, other role) the first
+ * message holding the excerpt does, preferring the same role. Null when none fits.
  */
 export function findJumpMessageId(
   messages: ReadonlyArray<{ id: string; role: string; content: string }>,
   req: Pick<ChatJumpRequest, "role" | "text" | "index">,
 ): string | null {
-  const needle = normalise(req.text.replace(/^…+|…+$/g, ""));
-  const holds = (m: { content: string }) => !!needle && normalise(m.content).includes(needle);
   const at = req.index === undefined ? undefined : messages[req.index];
-  const byPosition = at && at.role === req.role ? at : undefined;
-  if (byPosition && holds(byPosition)) return byPosition.id;
-  const byText = messages.find((m) => m.role === req.role && holds(m)) ?? messages.find(holds);
-  return byText?.id ?? byPosition?.id ?? null;
+  if (at && at.role === req.role) return at.id;
+  const needle = normalise(req.text.replace(/^…+|…+$/g, ""));
+  if (!needle) return null;
+  const holds = (m: { content: string }) => normalise(m.content).includes(needle);
+  return (messages.find((m) => m.role === req.role && holds(m)) ?? messages.find(holds))?.id ?? null;
 }
