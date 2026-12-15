@@ -3,16 +3,16 @@
 import { useMemo, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { DatePicker } from "@/components/ui/date-picker";
 import { IconButton } from "@/components/ui/icon-button";
 import { MicroLabel } from "@/components/ui/labels";
+import { Select } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { keptDrafts, type TaskPreviewRow } from "../../../shared/capture/note-tasks";
 import { PRIORITIES, type CaptureTaskDraft, type Priority } from "../../../shared/capture/types";
 
 const FIELD =
   "min-w-0 px-2 py-1 text-sm rounded-md bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:outline-none focus:border-[var(--accent)]";
-const PICKER =
-  "shrink-0 px-1.5 py-1 text-xs rounded-md bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]";
 
 const PRIORITY_LABELS: Record<Priority, string> = { low: "Low", medium: "Medium", high: "High", urgent: "Urgent" };
 
@@ -89,22 +89,19 @@ export function TaskDraftPreview({ rows, onRowsChange, onCreate, onDismiss, dest
                   onChange={(e) => update(i, { title: e.target.value })}
                   className={cn(FIELD, "flex-1", !r.keep && "line-through")}
                 />
-                <select
-                  aria-label="Priority"
+                <Select
+                  ariaLabel="Priority"
                   value={r.priority ?? "medium"}
                   disabled={busy}
-                  onChange={(e) => update(i, { priority: e.target.value as Priority })}
-                  className={PICKER}
-                >
-                  {PRIORITIES.map((p) => <option key={p} value={p}>{PRIORITY_LABELS[p]}</option>)}
-                </select>
-                <input
-                  type="date"
-                  aria-label="Due date"
-                  value={r.dueDate ?? ""}
-                  disabled={busy}
-                  onChange={(e) => update(i, { dueDate: e.target.value || undefined })}
-                  className={cn(PICKER, "w-[8.5rem]")}
+                  onChange={(priority) => update(i, { priority })}
+                  options={PRIORITIES.map((p) => ({ value: p, label: PRIORITY_LABELS[p] }))}
+                  className="shrink-0"
+                />
+                <DatePicker
+                  value={r.dueDate}
+                  onChange={(dueDate) => update(i, { dueDate })}
+                  placeholder="Due date"
+                  className="w-[8.5rem] shrink-0"
                 />
                 <IconButton
                   size="sm"

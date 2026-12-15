@@ -11,6 +11,7 @@ import { aiClient } from "@/lib/ipc/ai";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { MicroLabel } from "@/components/ui/labels";
+import { Select } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import {
   applyCaptureEdits,
@@ -52,8 +53,6 @@ interface Saved {
 
 const FIELD =
   "w-full px-3 py-2 text-sm rounded-md bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:outline-none focus:border-[var(--accent)]";
-const PICKER =
-  "px-2 py-1 text-xs rounded-md bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]";
 
 /**
  * Quick Capture — opened by the global shortcut (⌘⇧Space / Ctrl⇧Space) or the
@@ -281,16 +280,13 @@ export function QuickCapture() {
             ))}
           </div>
           {kind !== "auto" && (
-            <select
-              aria-label="Project"
+            <Select
+              ariaLabel="Project"
               value={targetProject ?? ""}
-              onChange={(e) => setProjectId(e.target.value || null)}
-              className={cn(PICKER, "flex-1 min-w-0")}
-            >
-              {workspaceProjects.map((p) => (
-                <option key={p.id} value={p.id}>{p.icon ? `${p.icon} ` : ""}{p.name}</option>
-              ))}
-            </select>
+              onChange={(id) => setProjectId(id || null)}
+              options={workspaceProjects.map((p) => ({ value: p.id, label: `${p.icon ? `${p.icon} ` : ""}${p.name}` }))}
+              className="flex-1 min-w-0"
+            />
           )}
         </div>
 
@@ -377,16 +373,12 @@ function CaptureReview({
 
       <label className="flex flex-col gap-1">
         <MicroLabel>Project</MicroLabel>
-        <select
-          aria-label="Project"
+        <Select
+          ariaLabel="Project"
           value={draft.projectId}
-          onChange={(e) => setDraft({ ...draft, projectId: e.target.value })}
-          className={PICKER}
-        >
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>{p.icon ? `${p.icon} ` : ""}{p.name}</option>
-          ))}
-        </select>
+          onChange={(projectId) => setDraft({ ...draft, projectId })}
+          options={projects.map((p) => ({ value: p.id, label: `${p.icon ? `${p.icon} ` : ""}${p.name}` }))}
+        />
       </label>
 
       {proposal.note && (
