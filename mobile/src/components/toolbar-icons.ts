@@ -20,6 +20,7 @@ import CheckXml from "@expo/material-symbols/check.xml";
 import CloseXml from "@expo/material-symbols/close.xml";
 import PauseXml from "@expo/material-symbols/pause.xml";
 import PlayXml from "@expo/material-symbols/play_arrow.xml";
+import PowerXml from "@expo/material-symbols/power.xml";
 import VolumeOnXml from "@expo/material-symbols/volume_up.xml";
 import VolumeOffXml from "@expo/material-symbols/volume_off.xml";
 import EditXml from "@expo/material-symbols/edit.xml";
@@ -72,6 +73,12 @@ export const ICON_PLAY: ToolbarIcon = ios ? "play" : PlayXml;
 /** Sound on / muted (the pixel games). */
 export const ICON_SOUND_ON: ToolbarIcon = ios ? "speaker.wave.2" : VolumeOnXml;
 export const ICON_SOUND_OFF: ToolbarIcon = ios ? "speaker.slash" : VolumeOffXml;
+/**
+ * End the game (the pixel games' quit control). A power glyph, not an X: an X
+ * reads as "close this panel", and players looking to dismiss the settings
+ * panel were quitting the game instead.
+ */
+export const ICON_POWER: ToolbarIcon = ios ? "power" : PowerXml;
 /** Edit (pencil). */
 export const ICON_EDIT: ToolbarIcon = ios ? "pencil" : EditXml;
 /** Overflow / more actions (ellipsis). */
