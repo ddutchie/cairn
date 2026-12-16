@@ -13,11 +13,13 @@ interface DatePickerProps {
   onChange: (value: string | undefined) => void;
   placeholder?: string;
   className?: string;
+  /** Names the control for screen readers; the chosen value stays in the name ("Schedule: 7:00 AM"). */
+  ariaLabel?: string;
   /** Disable dates before today (today remains selectable). */
   disablePast?: boolean;
 }
 
-export function DatePicker({ value, onChange, placeholder = "Pick a date", className, disablePast }: DatePickerProps) {
+export function DatePicker({ value, onChange, placeholder = "Pick a date", className, disablePast, ariaLabel }: DatePickerProps) {
   const [open, setOpen] = useState(false);
   const selected = value ? parse(value, "yyyy-MM-dd", new Date()) : undefined;
   const isValidDate = selected && isValid(selected);
@@ -47,6 +49,7 @@ export function DatePicker({ value, onChange, placeholder = "Pick a date", class
       >
         <Calendar size={11} className="flex-shrink-0 text-[var(--text-tertiary)]" />
         <span className="flex-1 truncate">
+          {ariaLabel && <span className="sr-only">{ariaLabel}: </span>}
           {isValidDate ? format(selected, "MMM d, yyyy") : placeholder}
         </span>
         {isValidDate && (

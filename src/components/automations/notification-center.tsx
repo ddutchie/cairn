@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Bell, Bot, Check, CheckCheck, Zap, ExternalLink, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CountBadge } from "@/components/ui/count-badge";
@@ -38,6 +38,9 @@ export function NotificationCenter({ onClose }: { onClose: () => void }) {
 
   const { setView, openSession } = useCairnStore(useShallow((s) => ({ setView: s.setView, openSession: s.openSession })));
 
+  /** Set when a press elsewhere dismissed the panel: that target keeps focus. */
+  const dismissedByOutside = useRef(false);
+
   useEffect(() => {
     void fetchNotifications();
     // Keep the list live while the popover is open (new runs/completions land
@@ -64,6 +67,14 @@ export function NotificationCenter({ onClose }: { onClose: () => void }) {
         // close-then-reopen.
         onInteractOutside={(e) => {
           if ((e.target as HTMLElement | null)?.closest("[data-notification-toggle]")) e.preventDefault();
+          else dismissedByOutside.current = true;
+        }}
+        // No PopoverTrigger to return to: put focus back on the visible bell after Escape or Close.
+        onCloseAutoFocus={(e) => {
+          e.preventDefault();
+          if (dismissedByOutside.current) return;
+          const bells = document.querySelectorAll<HTMLElement>("[data-notification-toggle]");
+          [...bells].find((b) => b.offsetParent !== null)?.focus();
         }}
       >
       {/* Header */}

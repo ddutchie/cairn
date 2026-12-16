@@ -101,6 +101,7 @@ export function TaskDraftPreview({ rows, onRowsChange, onCreate, onDismiss, dest
                   value={r.dueDate}
                   onChange={(dueDate) => update(i, { dueDate })}
                   placeholder="Due date"
+                  ariaLabel="Due date"
                   className="w-[8.5rem] shrink-0"
                 />
                 <IconButton

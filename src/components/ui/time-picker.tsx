@@ -12,6 +12,8 @@ interface TimePickerProps {
   onChange: (value: string) => void;
   placeholder?: string;
   className?: string;
+  /** Names the control for screen readers; the chosen value stays in the name ("Schedule: 7:00 AM"). */
+  ariaLabel?: string;
 }
 
 const HOURS_12 = Array.from({ length: 12 }, (_, i) => i + 1); // 1..12
@@ -52,7 +54,7 @@ function to24(hour12: number, minute: number, isPm: boolean): string {
  * Time picker styled to match DatePicker: a trigger button + a portaled popover
  * with three scrollable wheel columns (hour 1–12, minute 00–59, AM/PM).
  */
-export function TimePicker({ value, onChange, placeholder = "Pick a time", className }: TimePickerProps) {
+export function TimePicker({ value, onChange, placeholder = "Pick a time", className, ariaLabel }: TimePickerProps) {
   const [open, setOpen] = useState(false);
 
   const { hour12, minute, isPm } = useMemo(() => {
@@ -83,7 +85,7 @@ export function TimePicker({ value, onChange, placeholder = "Pick a time", class
         )}
       >
         <Clock size={11} className="flex-shrink-0 text-[var(--text-tertiary)]" />
-        <span className="flex-1 truncate">{value ? friendly(...parse24(value)) : placeholder}</span>
+        <span className="flex-1 truncate">{ariaLabel && <span className="sr-only">{ariaLabel}: </span>}{value ? friendly(...parse24(value)) : placeholder}</span>
       </button>
       </PopoverTrigger>
       {value && (
