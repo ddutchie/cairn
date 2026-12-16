@@ -1,12 +1,12 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { DayPicker, type DayPickerProps } from "react-day-picker";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { format, parse, isValid, startOfToday } from "date-fns";
 import { Calendar, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { Popover, PopoverContent, PopoverTrigger } from "./popover";
+import { Popover, PopoverContent, PopoverTrigger, keepFocusInDialog } from "./popover";
 
 interface DatePickerProps {
   value?: string; // ISO date string "YYYY-MM-DD"
@@ -21,6 +21,7 @@ interface DatePickerProps {
 
 export function DatePicker({ value, onChange, placeholder = "Pick a date", className, disablePast, ariaLabel }: DatePickerProps) {
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const selected = value ? parse(value, "yyyy-MM-dd", new Date()) : undefined;
   const isValidDate = selected && isValid(selected);
 
@@ -39,6 +40,7 @@ export function DatePicker({ value, onChange, placeholder = "Pick a date", class
     <div className={cn("relative", className)}>
       <PopoverTrigger asChild>
       <button
+        ref={triggerRef}
         type="button"
         className={cn(
           "w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs border transition-colors text-left",
@@ -66,10 +68,11 @@ export function DatePicker({ value, onChange, placeholder = "Pick a date", class
 
       {/* Radix Popover: portaled (escapes a Dialog's transform and overflow), and its focus
           scope stacks above a modal Dialog's trap so the keyboard can reach the days. */}
-      <PopoverContent align="start" sideOffset={4} className="z-[100] rounded-xl p-2">
+      <PopoverContent align="start" sideOffset={4} className="z-[100] rounded-xl p-2" onFocusOutside={(e) => keepFocusInDialog(triggerRef, () => setOpen(false))(e)}>
           <DayPicker
             mode="single"
             selected={isValidDate ? selected : undefined}
+            defaultMonth={isValidDate ? selected : undefined}
             onSelect={handleSelect}
             showOutsideDays
             disabled={disablePast ? { before: startOfToday() } : undefined}

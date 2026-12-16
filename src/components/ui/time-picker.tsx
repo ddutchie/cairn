@@ -4,7 +4,7 @@ import React, { useState, useRef, useEffect, useMemo } from "react";
 import { Clock, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { IconButton } from "./icon-button";
-import { Popover, PopoverContent, PopoverTrigger } from "./popover";
+import { Popover, PopoverContent, PopoverTrigger, keepFocusInDialog } from "./popover";
 
 interface TimePickerProps {
   /** "HH:MM" (24-hour). */
@@ -56,6 +56,7 @@ function to24(hour12: number, minute: number, isPm: boolean): string {
  */
 export function TimePicker({ value, onChange, placeholder = "Pick a time", className, ariaLabel }: TimePickerProps) {
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   const { hour12, minute, isPm } = useMemo(() => {
     const [h, m] = parse24(value);
@@ -76,6 +77,7 @@ export function TimePicker({ value, onChange, placeholder = "Pick a time", class
     <div className={cn("relative", className)}>
       <PopoverTrigger asChild>
       <button
+        ref={triggerRef}
         type="button"
         className={cn(
           "w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs border transition-colors text-left",
@@ -98,7 +100,7 @@ export function TimePicker({ value, onChange, placeholder = "Pick a time", class
         </IconButton>
       )}
 
-      <PopoverContent align="start" sideOffset={4} className="z-[100] rounded-xl p-3">
+      <PopoverContent align="start" sideOffset={4} className="z-[100] rounded-xl p-3" onFocusOutside={(e) => keepFocusInDialog(triggerRef, () => setOpen(false))(e)}>
           <div className="flex items-baseline justify-center gap-1.5 mb-2">
             <span className="text-lg font-semibold text-[var(--text-primary)] font-mono">
               {hour12}:{pad2(minute)} {isPm ? "PM" : "AM"}

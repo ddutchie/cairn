@@ -40,3 +40,20 @@ export const PopoverContent = React.forwardRef<
 ));
 
 PopoverContent.displayName = "PopoverContent";
+
+/**
+ * `onFocusOutside` for a popover opened from inside a modal dialog. The dialog's focus trap is
+ * paused while the popover is open, so focus sent outside the dialog (by script) would stay there
+ * once the popover closes. Close the popover and put focus back on its trigger instead.
+ */
+export function keepFocusInDialog(triggerRef: React.RefObject<HTMLElement | null>, close: () => void) {
+  return (e: Event) => {
+    const trigger = triggerRef.current;
+    const dialog = trigger?.closest('[role="dialog"]');
+    const target = e.target as Node | null;
+    if (!dialog || !target || dialog.contains(target)) return;
+    e.preventDefault();
+    close();
+    trigger?.focus();
+  };
+}
