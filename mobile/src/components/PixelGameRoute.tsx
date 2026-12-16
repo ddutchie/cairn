@@ -4,18 +4,20 @@ import { getMeta, setMeta } from "@/db";
 import { GamePauseContext } from "@/components/game-pause";
 import { GameSettingsSheet } from "@/components/GameSettingsSheet";
 import { Stack, useRouter } from "expo-router";
-import { ICON_CLOSE, ICON_PAUSE, ICON_PLAY, ICON_SETTINGS, ICON_SOUND_OFF, ICON_SOUND_ON } from "@/components/toolbar-icons";
+import { ICON_PAUSE, ICON_PLAY, ICON_POWER, ICON_SETTINGS, ICON_SOUND_OFF, ICON_SOUND_ON } from "@/components/toolbar-icons";
 import { isArcadeMuted, setArcadeMuted } from "@/games/pixel/arcade-audio";
 import { loadArcadeFx } from "@/games/pixel/arcade-fx";
 
 const TRACKING_KEY = "arcade_head_tracking";
 
 /**
- * Chrome for a hidden pixel game's full-screen route: Close is a real toolbar
+ * Chrome for a hidden pixel game's full-screen route: Quit is a real toolbar
  * item, so it floats top-right over the game on a phone and sits in the side
- * rail on the iPhone Duo. Opened from the EmptyState secret menu.
+ * rail on the iPhone Duo. Opened from the EmptyState secret menu. It is a power
+ * glyph rather than an X, because an X reads as "close the settings panel" and
+ * players were quitting the game when they meant to dismiss the panel.
  *
- * Settings open an in-app sheet (`GameSettingsSheet`) rather than a native
+ * Settings open an in-app panel (`GameSettingsSheet`) rather than a native
  * toolbar menu, because a `UIMenu` closes on every tap, which made toggling a
  * few effects a repeated trip through Graphics → Effects.
  */
@@ -56,8 +58,8 @@ export function PixelGameRoute({ children, pausable = true, gameId }: { children
             Settings
           </Stack.Toolbar.Button>
         ) : null}
-        <Stack.Toolbar.Button icon={ICON_CLOSE} accessibilityLabel="Close game" onPress={() => router.back()}>
-          Close
+        <Stack.Toolbar.Button icon={ICON_POWER} accessibilityLabel="Quit game" onPress={() => router.back()}>
+          Quit
         </Stack.Toolbar.Button>
       </Stack.Toolbar>
       <GamePauseContext.Provider value={pause}>{children}</GamePauseContext.Provider>
