@@ -59,7 +59,7 @@ export function NotificationCenter({ onClose }: { onClose: () => void }) {
         align="end"
         sideOffset={0}
         className="w-80 rounded-xl flex flex-col overflow-hidden"
-        onOpenAutoFocus={(e) => e.preventDefault()}
+        aria-label="Notifications"
         // The bell toggles the popover itself; an outside press on it must not
         // close-then-reopen.
         onInteractOutside={(e) => {

@@ -148,6 +148,8 @@ export function SearchPanel() {
   const [semanticMode, setSemanticMode] = useState<boolean>(loadSemanticPref);
   const [embeddingsReady, setEmbeddingsReady] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  /** What had focus when search opened, so Escape can put it back. */
+  const openerRef = useRef<HTMLElement | null>(null);
   const notesRef = useRef(notes);
   const projectsRef = useRef(projects);
   const filterProjectRef = useRef<string | null>(null);
@@ -399,7 +401,20 @@ export function SearchPanel() {
         placement="top"
         showClose={false}
         aria-describedby={undefined}
-        onOpenAutoFocus={(e) => { e.preventDefault(); inputRef.current?.focus(); }}
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          const active = document.activeElement;
+          openerRef.current = active instanceof HTMLElement && active !== document.body ? active : null;
+          inputRef.current?.focus();
+        }}
+        onCloseAutoFocus={(e) => {
+          // No trigger to return to, so restore the opener, unless a result or Ask AI already moved focus on.
+          e.preventDefault();
+          const opener = openerRef.current;
+          openerRef.current = null;
+          const active = document.activeElement;
+          if (opener?.isConnected && (!active || active === document.body)) opener.focus();
+        }}
         className="w-[calc(100vw-32px)] max-w-[640px] rounded-2xl overflow-hidden"
       >
         <DialogTitle className="sr-only">Search notes, tasks and chats</DialogTitle>

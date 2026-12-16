@@ -360,8 +360,10 @@ function CaptureReview({
       data-testid="capture-review"
       onKeyDown={(e) => {
         // "↵ save" from anywhere on the review step except the project menu and buttons, which use Enter themselves.
-        const tag = (e.target as HTMLElement).tagName;
-        if (e.key === "Enter" && !e.nativeEvent.isComposing && tag !== "SELECT" && tag !== "BUTTON") {
+        const target = e.target as HTMLElement;
+        const tag = target.tagName;
+        // Menu items are divs in a portal; React still bubbles their keys here.
+        if (e.key === "Enter" && !e.nativeEvent.isComposing && !e.defaultPrevented && tag !== "SELECT" && tag !== "BUTTON" && !target.closest('[role^="menu"]')) {
           e.preventDefault();
           onSave();
         }

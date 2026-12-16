@@ -348,7 +348,7 @@ function TodaySetup({ state, onEnable }: {
       <div className="mt-6 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface)] shadow-elev-1 p-4 space-y-4">
         <div className="flex items-center gap-3 text-sm">
           <span className="text-[var(--text-secondary)] w-24">Refresh at</span>
-          <div className="w-32"><TimePicker value={time} onChange={setTime} /></div>
+          <div className="w-32"><TimePicker value={time} onChange={(v) => setTime(v || "07:00")} /></div>
           <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
             <Toggle checked={weekdaysOnly} onCheckedChange={setWeekdaysOnly} label="Weekdays only" />
             Weekdays only
@@ -777,7 +777,7 @@ function TodaySettings({ state, onSchedule, onSettings, onDisable, onExport, onR
           <div>
             <div className="text-sm text-[var(--text-tertiary)] mb-1.5">Schedule</div>
             <div className="flex flex-wrap items-center gap-4 text-xs">
-              <div className="w-32"><TimePicker value={time} onChange={setTime} /></div>
+              <div className="w-32"><TimePicker value={time} onChange={(v) => setTime(v || "07:00")} /></div>
               <label className="flex items-center gap-2 text-[var(--text-secondary)]">
                 <Toggle checked={weekdaysOnly} onCheckedChange={setWeekdaysOnly} label="Weekdays only" /> Weekdays only
               </label>

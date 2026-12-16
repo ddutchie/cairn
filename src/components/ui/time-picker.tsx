@@ -1,12 +1,10 @@
 "use client";
 
 import React, { useState, useRef, useEffect, useMemo } from "react";
-import { createPortal } from "react-dom";
 import { Clock, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useEscapeKey } from "@/hooks/useEscapeKey";
-import { useClickOutside } from "@/hooks/useClickOutside";
 import { IconButton } from "./icon-button";
+import { Popover, PopoverContent, PopoverTrigger } from "./popover";
 
 interface TimePickerProps {
   /** "HH:MM" (24-hour). */
@@ -56,39 +54,14 @@ function to24(hour12: number, minute: number, isPm: boolean): string {
  */
 export function TimePicker({ value, onChange, placeholder = "Pick a time", className }: TimePickerProps) {
   const [open, setOpen] = useState(false);
-  const [popoverPos, setPopoverPos] = useState({ top: 0, left: 0 });
-  const containerRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
 
   const { hour12, minute, isPm } = useMemo(() => {
     const [h, m] = parse24(value);
     return to12(h, m);
   }, [value]);
 
-  // Close on outside click (the popover is portaled, so ignore clicks inside it).
-  useClickOutside(containerRef, () => setOpen(false), open, { ignore: ".cairn-timepicker-popover" });
-
-  useEscapeKey(() => setOpen(false), open);
-
   function select(hour12v: number, minuteV: number, isPmV: boolean) {
     onChange(to24(hour12v, minuteV, isPmV));
-  }
-
-  function positionAndOpen() {
-    const rect = triggerRef.current?.getBoundingClientRect();
-    if (rect) {
-      const popoverW = 240;
-      const popoverH = 300;
-      const gap = 4;
-      let left = rect.left;
-      if (left + popoverW > window.innerWidth - 8) left = window.innerWidth - popoverW - 8;
-      if (left < 8) left = 8;
-      let top = rect.bottom + gap;
-      if (top + popoverH > window.innerHeight - 8) top = rect.top - popoverH - gap;
-      if (top < 8) top = 8;
-      setPopoverPos({ top, left });
-    }
-    setOpen((o) => !o);
   }
 
   function handleClear(e: React.MouseEvent) {
@@ -97,11 +70,11 @@ export function TimePicker({ value, onChange, placeholder = "Pick a time", class
   }
 
   return (
-    <div ref={containerRef} className={cn("relative", className)}>
+    <Popover open={open} onOpenChange={setOpen}>
+    <div className={cn("relative", className)}>
+      <PopoverTrigger asChild>
       <button
-        ref={triggerRef}
         type="button"
-        onClick={positionAndOpen}
         className={cn(
           "w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs border transition-colors text-left",
           "bg-[var(--surface-2)] border-[var(--border)]",
@@ -112,6 +85,7 @@ export function TimePicker({ value, onChange, placeholder = "Pick a time", class
         <Clock size={11} className="flex-shrink-0 text-[var(--text-tertiary)]" />
         <span className="flex-1 truncate">{value ? friendly(...parse24(value)) : placeholder}</span>
       </button>
+      </PopoverTrigger>
       {value && (
         <IconButton
           label="Clear time"
@@ -122,12 +96,7 @@ export function TimePicker({ value, onChange, placeholder = "Pick a time", class
         </IconButton>
       )}
 
-      {open && createPortal(
-        <div
-          data-dialog-portal
-          className="cairn-timepicker-popover fixed z-[100] rounded-xl border border-[var(--border)] bg-[var(--surface)] shadow-elev-2 p-3"
-          style={{ top: `${popoverPos.top}px`, left: `${popoverPos.left}px` }}
-        >
+      <PopoverContent align="start" sideOffset={4} className="z-[100] rounded-xl p-3">
           <div className="flex items-baseline justify-center gap-1.5 mb-2">
             <span className="text-lg font-semibold text-[var(--text-primary)] font-mono">
               {hour12}:{pad2(minute)} {isPm ? "PM" : "AM"}
@@ -180,10 +149,9 @@ export function TimePicker({ value, onChange, placeholder = "Pick a time", class
               Done
             </button>
           </div>
-        </div>,
-        document.body
-      )}
+      </PopoverContent>
     </div>
+    </Popover>
   );
 }
 
