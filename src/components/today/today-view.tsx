@@ -27,6 +27,7 @@ import { connectorForTool, useCommunityConnectorMap } from "@/components/chat/ch
 import { appClient } from "@/lib/ipc/app";
 import { Button, FOCUS_RING } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
+import { TimePicker } from "@/components/ui/time-picker";
 import { Toggle } from "@/components/ui/toggle";
 import { ModalShell } from "@/components/ui/modal-shell";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -347,12 +348,7 @@ function TodaySetup({ state, onEnable }: {
       <div className="mt-6 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface)] shadow-elev-1 p-4 space-y-4">
         <div className="flex items-center gap-3 text-sm">
           <span className="text-[var(--text-secondary)] w-24">Refresh at</span>
-          <input
-            type="time"
-            value={time}
-            onChange={(e) => setTime(e.target.value || "07:00")}
-            className="h-7 rounded-md border border-[var(--border)] bg-[var(--surface-2)] px-2 text-sm text-[var(--text-primary)]"
-          />
+          <div className="w-32"><TimePicker ariaLabel="Refresh at" value={time} onChange={(v) => setTime(v || "07:00")} /></div>
           <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
             <Toggle checked={weekdaysOnly} onCheckedChange={setWeekdaysOnly} label="Weekdays only" />
             Weekdays only
@@ -779,15 +775,9 @@ function TodaySettings({ state, onSchedule, onSettings, onDisable, onExport, onR
         <div className="space-y-5">
           {failed && <p role="alert" className="text-xs text-[var(--danger)]">{failed}</p>}
           <div>
-            <label className="text-sm text-[var(--text-tertiary)] block mb-1.5" htmlFor="today-time">Schedule</label>
+            <div className="text-sm text-[var(--text-tertiary)] mb-1.5">Schedule</div>
             <div className="flex flex-wrap items-center gap-4 text-xs">
-              <input
-                id="today-time"
-                type="time"
-                value={time}
-                onChange={(e) => setTime(e.target.value || "07:00")}
-                className="h-8 rounded-md border border-[var(--border)] bg-[var(--surface-2)] px-2 text-sm text-[var(--text-primary)]"
-              />
+              <div className="w-32"><TimePicker ariaLabel="Schedule" value={time} onChange={(v) => setTime(v || "07:00")} /></div>
               <label className="flex items-center gap-2 text-[var(--text-secondary)]">
                 <Toggle checked={weekdaysOnly} onCheckedChange={setWeekdaysOnly} label="Weekdays only" /> Weekdays only
               </label>

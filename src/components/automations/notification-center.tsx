@@ -5,13 +5,12 @@ import { Bell, Bot, Check, CheckCheck, Zap, ExternalLink, Trash2 } from "lucide-
 import { Button } from "@/components/ui/button";
 import { CountBadge } from "@/components/ui/count-badge";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
 import { cn, formatRelative } from "@/lib/utils";
 import { revealNote, revealCard } from "@/lib/events";
-import { useClickOutside } from "@/hooks/useClickOutside";
-import { useEscapeKey } from "@/hooks/useEscapeKey";
 import { openCodingSession } from "@/store/coding-sessions";
 
 function toolIcon(tool: string): React.ReactNode {
@@ -39,7 +38,8 @@ export function NotificationCenter({ onClose }: { onClose: () => void }) {
 
   const { setView, openSession } = useCairnStore(useShallow((s) => ({ setView: s.setView, openSession: s.openSession })));
 
-  const wrapRef = useRef<HTMLDivElement>(null);
+  /** Set when a press elsewhere dismissed the panel: that target keeps focus. */
+  const dismissedByOutside = useRef(false);
 
   useEffect(() => {
     void fetchNotifications();
@@ -51,20 +51,32 @@ export function NotificationCenter({ onClose }: { onClose: () => void }) {
     return () => clearInterval(t);
   }, [fetchNotifications]);
 
-  // Close on outside click / Escape (the popover only exists while open).
-  // Clicking the bell itself is a toggle, not an outside click — the bell
-  // button carries data-notification-toggle (TitleBar / sidebar), so it's
-  // ignored here and the button's onClick flips the open state. Without this
-  // the outside mousedown would close the popup and the button's click would
-  // immediately reopen it, making the bell look stuck open.
-  useClickOutside(wrapRef, onClose, true, { ignore: "[data-notification-toggle]" });
-  useEscapeKey(onClose);
-
   const unread = notifications.filter((n) => !n.read);
   const sorted = [...unread, ...notifications.filter((n) => n.read)];
 
   return (
-    <div ref={wrapRef} className="fixed top-[calc(40px+8px)] right-3 z-50 w-80 rounded-xl border border-[var(--border)] bg-[var(--surface)] shadow-elev-2 animate-fade-in flex flex-col overflow-hidden">
+    <Popover open onOpenChange={(open) => { if (!open) onClose(); }}>
+      {/* Fixed top-right anchor: the bell lives in the title bar or rail, whichever shell is showing. */}
+      <PopoverAnchor asChild><div aria-hidden className="fixed top-[calc(40px+8px)] right-3 h-0 w-80" /></PopoverAnchor>
+      <PopoverContent
+        align="end"
+        sideOffset={0}
+        className="w-80 rounded-xl flex flex-col overflow-hidden"
+        aria-label="Notifications"
+        // The bell toggles the popover itself; an outside press on it must not
+        // close-then-reopen.
+        onInteractOutside={(e) => {
+          if ((e.target as HTMLElement | null)?.closest("[data-notification-toggle]")) e.preventDefault();
+          else dismissedByOutside.current = true;
+        }}
+        // No PopoverTrigger to return to: put focus back on the visible bell after Escape or Close.
+        onCloseAutoFocus={(e) => {
+          e.preventDefault();
+          if (dismissedByOutside.current) return;
+          const bells = document.querySelectorAll<HTMLElement>("[data-notification-toggle]");
+          [...bells].find((b) => b.offsetParent !== null)?.focus();
+        }}
+      >
       {/* Header */}
       <div className="flex items-center gap-2 px-3 py-2 border-b border-[var(--border-subtle)] bg-[var(--surface-2)]">
         <Bell size={13} className="text-[var(--accent)]" />
@@ -152,6 +164,7 @@ export function NotificationCenter({ onClose }: { onClose: () => void }) {
         </Tooltip>
         <button type="button" onClick={onClose} className="text-2xs text-[var(--text-tertiary)] hover:text-[var(--text-primary)]">Close</button>
       </div>
-    </div>
+      </PopoverContent>
+    </Popover>
   );
 }
