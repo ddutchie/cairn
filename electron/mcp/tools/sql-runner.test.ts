@@ -105,6 +105,15 @@ describe("query_db in a separate process", () => {
     expect(r.rows).toEqual([["n2", "Top"]]);
   }, 20_000);
 
+  it("fails the query, rather than running it in-process, when the process can't start", async () => {
+    configureSqlWorker({ command: path.join(dir, "no-such-worker"), args: [] });
+    for (const sql of ["SELECT 1", RUNAWAY]) {
+      const r = (await query_db(db, { sql })) as R;
+      expect(r.error).toMatch(/query process couldn't run/);
+      expect(r.rows).toBeUndefined();
+    }
+  }, 20_000);
+
   it("refuses writes in the process too", async () => {
     useWorker();
     const r = (await query_db(db, { sql: "DELETE FROM notes" })) as R;

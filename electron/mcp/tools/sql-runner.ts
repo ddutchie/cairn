@@ -14,7 +14,8 @@
  * (`configureSqlWorker`): the Electron main process runs a small bundle under
  * `ELECTRON_RUN_AS_NODE`, the MCP server runs its own executable with
  * `SQL_WORKER_FLAG`. With nothing configured (tests, in-memory databases)
- * queries run in-process as before.
+ * queries run in-process as before. Once configured, a child that can't start
+ * makes the query fail rather than run in-process, where it could block.
  */
 import { spawn, type ChildProcess } from "child_process";
 
@@ -56,18 +57,16 @@ let idleTimer: NodeJS.Timeout | null = null;
 let seq = 0;
 let tail: Promise<unknown> = Promise.resolve();
 let pending: { id: number; child: ChildProcess; done: (result: unknown) => void } | null = null;
-let spawnFailed = false;
 
 /** Called once by an entry point (Electron main, MCP server). `null` turns the worker off. */
 export function configureSqlWorker(cmd: SqlWorkerCommand | null): void {
   stopSqlWorker();
   config = cmd;
-  spawnFailed = false;
 }
 
 /** True when queries on this database go to the child process. */
 export function sqlWorkerEnabled(db: { memory: boolean; name: string }): boolean {
-  return !!config && !spawnFailed && !db.memory && !!db.name;
+  return !!config && !db.memory && !!db.name;
 }
 
 export function stopSqlWorker(): void {
@@ -89,13 +88,11 @@ function start(): ChildProcess {
     if (pending?.child === c && msg && msg.id === pending.id) pending.done(msg.result);
   });
   c.on("error", (err) => {
-    // Could not start (or signal) the child: run queries in-process from now on.
+    // Could not start (or signal) the child. The query fails; it never falls back to
+    // running in-process, where a query the checks can't foresee would block the caller.
     if (child === c) child = null;
-    if ((err as NodeJS.ErrnoException).code === "ENOENT" || (err as NodeJS.ErrnoException).code === "EACCES") {
-      spawnFailed = true;
-      process.stderr.write(`[cairn:sql] Could not start the query process (${err.message}); running queries in-process.\n`);
-    }
-    if (pending?.child === c) pending.done({ error: `The query process failed: ${err.message}` });
+    process.stderr.write(`[cairn:sql] The query process failed: ${err.message}\n`);
+    if (pending?.child === c) pending.done({ error: `The query process couldn't run (${err.message}). Try again, or use the other search tools.` });
   });
   c.on("exit", () => {
     if (child === c) child = null;
