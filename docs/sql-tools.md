@@ -9,11 +9,13 @@ Three read-only tools, available to the chat agent and over MCP:
 ## How the query tool stays read-only and private
 
 - Only the curated tables in `electron/mcp/tools/sql.ts` are visible. Each one the query names is replaced by a same-named CTE that selects the allowed columns, drops deleted rows, and filters out every note hidden from the agent (#no-ai notes and private persona notes), including ids in list columns such as `linked_note_ids`.
-- A tokenizer refuses schema qualifiers, other tables, attached databases, virtual-table modules other than `json_each` and `json_tree`, `pragma_*` and `sqlite_*` names, parameters, multiple statements and recursive CTEs.
+- A tokenizer refuses schema qualifiers (written plainly or as strings, like `'main'.'notes'`), other tables, attached databases, virtual-table modules other than `json_each` and `json_tree`, `pragma_*` and `sqlite_*` names, parameters, multiple statements and recursive CTEs.
 - The statement must be a reader and read-only, its `EXPLAIN` plan may only open the curated tables and their indexes for reading, and it runs with `PRAGMA query_only = ON`.
+- Before it runs, the query plan is used to estimate how many rows it would visit (nested scans and correlated subqueries multiply). Above about 50 million rows the query is refused with a hint to join on ids or filter with `WHERE`, because better-sqlite3 cannot interrupt a query once it starts on the main process.
+- Any cell or column name equal to a hidden note's id comes back as `null` (or `hidden`), so the other columns of each row stay in place.
 - Long cells are cut at 2000 characters and blobs are shown by size.
 
-A large finite query (for example a big cross join) still runs on the main process until it finishes; better-sqlite3 cannot interrupt it.
+Timestamps are stored as ISO strings (`2026-12-10T14:03:00.000Z`). Compare them with the same format, `strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-7 days')`, or wrap both sides in `datetime()`; `datetime('now')` alone uses a space instead of `T` and compares wrongly as text.
 
 ## Searching by meaning (`near`)
 
@@ -24,7 +26,7 @@ SELECT n.title, h.score FROM near_notes h JOIN notes n ON n.id = h.id
 WHERE n.folder = 'Specs' ORDER BY h.score DESC
 ```
 
-The hits are built from ids the search returned, with hidden notes removed, so the read-only checks above are unchanged. It needs the embeddings runtime like `search_notes` with `mode: "semantic"`; without it `query_db` returns that error. Without `near` the `near_*` tables don't exist.
+The search covers every live workspace in the database file, like the SQL tables do (the file usually holds one workspace; filter on `workspace_id` if it holds several). It does not post a "search" notification. The hits are built from ids the search returned, with hidden and deleted rows removed, so the read-only checks above are unchanged. It needs the embeddings runtime like `search_notes` with `mode: "semantic"`; without it `query_db` returns that error. Without `near` the `near_*` tables don't exist.
 
 ## Live check against a model
 
@@ -36,7 +38,7 @@ CAIRN_SQL_LIVE_DB=/path/to/cairn.db CAIRN_SQL_LIVE_SET=all CAIRN_SQL_LIVE_OUT=re
 npm run test:live -- electron/mcp/sql-tools.live.test.ts --project node
 ```
 
-`CAIRN_SQL_LIVE_SET` is `agg` (counts and groupings), `new` (meaning, blockers, orientation; the default) or `all`; `CAIRN_SQL_LIVE_ARMS` picks routes (`current,sql,sql+near,all`).
+Without `CAIRN_SQL_LIVE_DB` it uses a small built-in workspace that has data for every question set, including a #no-ai note the expected answers leave out. `CAIRN_SQL_LIVE_SET` is `agg` (counts and groupings), `new` (meaning, blockers, orientation; the default), `rules` (ready tasks and ids) or `all`; `CAIRN_SQL_LIVE_ARMS` picks routes (`current,sql,sql+near,all`).
 
 ## Comparing token cost
 

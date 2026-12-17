@@ -267,6 +267,8 @@ async function runSemanticSearch(
   opts: {
     toolName: string;
     notifyTitle: string;
+    /** False for a search run inside another read (query_db's near), which must write nothing. */
+    notify?: boolean;
     search: (
       workspaceId: string,
       query: string,
@@ -307,7 +309,7 @@ async function runSemanticSearch(
 
   try {
     const results = await opts.search(workspaceId as string, query as string, kVal, model, embedFn);
-    insertNotification(db, opts.toolName, opts.notifyTitle, `query="${String(query).slice(0, 60)}" → ${results.length} hits`);
+    if (opts.notify !== false) insertNotification(db, opts.toolName, opts.notifyTitle, `query="${String(query).slice(0, 60)}" → ${results.length} hits`);
     return { query, model, results };
   } catch (e) {
     const msg = errMsg(e);
@@ -315,11 +317,12 @@ async function runSemanticSearch(
   }
 }
 
-export async function search_notes_semantic(db: Database.Database, args: Record<string, any>) {
+export async function search_notes_semantic(db: Database.Database, args: Record<string, any>, { notify = true }: { notify?: boolean } = {}) {
   const { searchAdjacent } = await import("../../embeddings/service");
   return runSemanticSearch(db, args, {
     toolName: "search_notes_semantic",
     notifyTitle: "Semantic search",
+    notify,
     search: async (workspaceId, query, k, model, embed) =>
       withPassages(db, query, await searchAdjacent(db, workspaceId, query, k, [], model, embed)),
   });
@@ -344,11 +347,12 @@ export function withPassages(db: Database.Database, query: string, hits: Adjacen
 }
 
 /** Semantic search over TASK CARDS (parallel to search_notes_semantic). */
-export async function search_tasks_semantic(db: Database.Database, args: Record<string, any>) {
+export async function search_tasks_semantic(db: Database.Database, args: Record<string, any>, { notify = true }: { notify?: boolean } = {}) {
   const { searchAdjacentTasks } = await import("../../embeddings/service");
   return runSemanticSearch(db, args, {
     toolName: "search_tasks_semantic",
     notifyTitle: "Semantic task search",
+    notify,
     search: (workspaceId, query, k, model, embed) => searchAdjacentTasks(db, workspaceId, query, k, model, embed),
   });
 }

@@ -116,6 +116,10 @@ describe("query_db", () => {
       "SELECT * FROM 'custom_services'",
       "SELECT * FROM main.notes",
       `SELECT * FROM "main"."notes"`,
+      "SELECT * FROM 'main'.'notes'",
+      "SELECT hex(content) FROM 'main' . 'notes'",
+      "SELECT * FROM 'main'.notes",
+      "SELECT * FROM 'temp'.'sqlite_master'",
       "SELECT * FROM temp.sqlite_master",
       "SELECT * FROM sqlite_schema",
       "SELECT * FROM notes_fts WHERE notes_fts MATCH 'diagnosis'",
@@ -132,6 +136,29 @@ describe("query_db", () => {
     }
   });
 
+  it("serves the curated view when a table is named as a string", () => {
+    const r = q("SELECT id FROM 'notes' ORDER BY id");
+    expect(r.rows).toEqual([["n1"], ["n2"]]);
+    expect(q("SELECT title FROM notes WHERE folder = 'main'").error).toBeUndefined();
+  });
+
+  it("keeps every row's columns in place when a value is withheld", () => {
+    const r = q("SELECT 'n-secret' AS first, 7 AS second, 'n1' AS third");
+    expect(r).toEqual({ columns: ["first", "second", "third"], rows: [[null, 7, "n1"]], rowCount: 1 });
+    expect(q(`SELECT 1 AS "n-secret", 2 AS b`).columns).toEqual(["hidden", "b"]);
+  });
+
+  it("refuses a query that would visit too many rows, before running it", () => {
+    const insert = db.prepare("INSERT INTO task_cards (id, column_id, project_id, workspace_id, title, tag_ids, linked_note_ids, blocked_by_ids, \"order\", created_at, updated_at) VALUES (?, 'c-back', 'p1', 'ws', 'bulk', '[]', '[]', '[]', 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')");
+    db.transaction(() => { for (let i = 0; i < 500; i++) insert.run(`bulk-${i}`); })();
+    expect(q("SELECT count(*) FROM task_cards a, task_cards b, task_cards c").error).toMatch(/too slow/);
+    expect(q("SELECT count(*) FROM (SELECT * FROM task_cards) a, task_cards b, (SELECT id FROM task_cards) c").error).toMatch(/too slow/);
+    expect(q("SELECT (SELECT count(*) FROM task_cards b, task_cards c WHERE b.title || c.title != a.title) FROM task_cards a").error).toMatch(/too slow/);
+    // Ordinary joins and lookups still run.
+    expect(q("SELECT count(*) FROM task_cards a JOIN task_cards b ON b.id = a.id").rows).toEqual([[503]]);
+    expect(q("SELECT count(*) FROM task_cards a, task_cards b").rows).toEqual([[503 * 503]]);
+  });
+
   it("ignores table names inside comments and strings", () => {
     expect(q("SELECT title FROM notes /* app_kv */ WHERE title != 'chat_messages' -- settings\nORDER BY title").rows).toEqual([["Notes"], ["Plan"]]);
   });
@@ -139,6 +166,13 @@ describe("query_db", () => {
   it("refuses recursive CTEs, which could run forever", () => {
     expect(q("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c").error).toMatch(/Recursive/);
     expect(q("WITH c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c").error).toMatch(/Recursive/);
+    expect(q("WITH c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM 'c') SELECT count(*) FROM c").error).toMatch(/Recursive/);
+    expect(q("WITH c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM notes, c) SELECT count(*) FROM c").error).toMatch(/Recursive/);
+  });
+
+  it("allows a CTE whose name is also a column alias or a string in it", () => {
+    expect(q("WITH counts AS (SELECT count(*) AS counts FROM task_cards) SELECT * FROM counts").rows).toEqual([[3]]);
+    expect(q("WITH n1 AS (SELECT title FROM notes WHERE id = 'n1') SELECT * FROM n1").rows).toEqual([["Plan"]]);
   });
 
   it("caps rows and says so", () => {
@@ -201,6 +235,11 @@ describe("query_db near (semantic)", () => {
   it("joins the hits to the curated tables, best first", async () => {
     const res = await near("SELECT n.title, round(h.score, 2) AS score FROM near_notes h JOIN notes n ON n.id = h.id ORDER BY h.score DESC");
     expect(res.rows).toEqual([["Plan", 0.9], ["Notes", 0.4]]);
+  });
+
+  it("drops hits for deleted notes, whose embeddings can outlive them", async () => {
+    const res = await query_db(db, { sql: "SELECT id, section FROM near_notes", near: { text: "x" } }, async () => [{ id: "n-gone", score: 0.9, section: "Deleted" }, { id: "n2", score: 0.5, section: "" }]) as R;
+    expect(res.rows).toEqual([["n2", ""]]);
   });
 
   it("drops hidden notes from the hits before the query sees them", async () => {

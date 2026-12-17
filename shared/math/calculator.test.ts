@@ -59,6 +59,19 @@ describe("calculate", () => {
     expect(r("pi * 2", 4).result).toBe("6.2832");
   });
 
+  it("handles very large and very small magnitudes", () => {
+    expect(r("sqrt(1e400)")).toMatchObject({ result: "1" + "0".repeat(200), exact: true });
+    expect(r("1e301 ^ 0.5").result).toMatch(/^3162277660168379\d+(\.\d+)?$/);
+    expect(r("1e-301 ^ 0.5 * 1e160").result).toMatch(/^3162277660\.16/);
+  });
+
+  it("takes function arguments written without spaces", () => {
+    expect(r("sum(100,200)").result).toBe("300");
+    expect(r("min(1,2345)").result).toBe("1");
+    expect(r("pow(2,100)").result).toBe("1267650600228229401496703205376");
+    expect(() => calculate("85,000 * 2")).toThrow(/thousands/);
+  });
+
   it("ignores currency signs and underscores", () => {
     expect(r("$85_000 * 2").result).toBe("170000");
     expect(r("1e3 + .5").result).toBe("1000.5");

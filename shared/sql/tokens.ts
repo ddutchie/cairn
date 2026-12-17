@@ -174,9 +174,30 @@ export function cteDefinitions(tokens: SqlToken[]): CteDef[] {
   return out;
 }
 
+/**
+ * True when the token at `i` can be a table reference: a name that isn't a
+ * column alias (`AS x`), a qualified column (`x.y`) or a function (`x(`), or a
+ * string in table position (`FROM 'x'`, `JOIN 'x'`, `, 'x'`).
+ */
+function canBeTableRef(tokens: SqlToken[], i: number): boolean {
+  const t = tokens[i];
+  const prev = tokens[i - 1];
+  const next = tokens[i + 1];
+  if (t.kind === "string") return isKeyword(prev, "from") || isKeyword(prev, "join") || (prev?.kind === "op" && prev.value === ",");
+  if (t.kind !== "ident") return false;
+  if (isKeyword(prev, "as") || (prev?.kind === "op" && prev.value === ".")) return false;
+  if (next?.kind === "op" && next.value === "(") return false;
+  return true;
+}
+
 /** Names of CTEs whose own body refers to them — SQLite runs those recursively, with or without RECURSIVE. */
 export function recursiveCtes(tokens: SqlToken[]): string[] {
   return cteDefinitions(tokens)
-    .filter((c) => tokens.slice(c.bodyStart, c.bodyEnd).some((t) => (t.kind === "ident" || t.kind === "string") && t.value === c.name))
+    .filter((c) => {
+      for (let i = c.bodyStart; i < c.bodyEnd; i++) {
+        if (tokens[i].value === c.name && canBeTableRef(tokens, i)) return true;
+      }
+      return false;
+    })
     .map((c) => c.name);
 }

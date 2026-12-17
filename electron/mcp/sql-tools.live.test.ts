@@ -18,7 +18,9 @@ import BetterSqlite3 from "better-sqlite3";
 import type Database from "better-sqlite3";
 import { encode } from "gpt-tokenizer";
 import { applySchema } from "../db/schema";
-import { createWorkspace, createProject, createColumn, createCard, getReadyCards } from "../db/queries";
+import { createWorkspace, createProject, createColumn, createCard, updateCard, createNote, createTag, getReadyCards } from "../db/queries";
+import { agentHiddenNoteIds } from "../../shared/people/queries";
+import { buildApiUrl } from "../lib/llm";
 import { executeTool } from "./tools/index";
 import { TOOL_SCHEMAS, toolParametersJsonSchema } from "../lib/tool-schemas";
 import { BASE_URL, MODEL, API_KEY, LIVE_TESTS_ENABLED, endpointUp } from "../lib/bench-endpoint";
@@ -52,7 +54,7 @@ const defsFor = (arm: Arm) => ARM_TOOLS[arm].map((name) => {
 });
 
 async function chat(messages: Msg[], toolDefs: unknown[]) {
-  const res = await fetch(`${BASE_URL}/chat/completions`, {
+  const res = await fetch(buildApiUrl(BASE_URL, "chat/completions"), {
     method: "POST",
     headers: { "content-type": "application/json", ...(API_KEY ? { authorization: `Bearer ${API_KEY}` } : {}) },
     body: JSON.stringify({ model: MODEL, messages, tools: toolDefs, temperature: TEMPERATURE, max_tokens: 1500 }),
@@ -99,28 +101,36 @@ async function ask(question: string, arm: Arm): Promise<Run> {
   return run;
 }
 
-const one = (sql: string) => Object.values(db.prepare(sql).get() as Record<string, string | number>)[0];
+const one = (sql: string) => Object.values((db.prepare(sql).get() ?? {}) as Record<string, string | number>)[0] ?? "none";
+/** First row of a query, or "none" for each field when it has no rows. */
+const top = (sql: string) => (db.prepare(sql).get() as { name: string; n: number } | undefined) ?? { name: "none", n: 0 };
 
-const NOTES = "FROM notes WHERE deleted_at IS NULL AND archived_at IS NULL";
+/** Notes the agent can see: live, not archived, not hidden from AI (no-ai, private personas). */
+const visible = (alias = "") => {
+  const ids = [...agentHiddenNoteIds(db)].map((id) => `'${id.replace(/'/g, "''")}'`);
+  const a = alias ? `${alias}.` : "";
+  return `${a}deleted_at IS NULL AND ${a}archived_at IS NULL${ids.length ? ` AND ${a}id NOT IN (${ids.join(",")})` : ""}`;
+};
+const NOTES = () => `FROM notes WHERE ${visible()}`;
 const OPEN = "FROM task_cards t JOIN board_columns c ON c.id = t.column_id WHERE c.type <> 'done' AND t.archived_at IS NULL";
 
 const QUESTIONS: Array<{ q: string; expect: () => Array<string | number> }> = [
-  { q: "How many notes are there in total?", expect: () => [one(`SELECT count(*) ${NOTES}`)] },
+  { q: "How many notes are there in total?", expect: () => [one(`SELECT count(*) ${NOTES()}`)] },
   { q: "How many tasks are not done yet?", expect: () => [one(`SELECT count(*) ${OPEN}`)] },
   { q: "How many open tasks have high priority?", expect: () => [one(`SELECT count(*) ${OPEN} AND t.priority = 'high'`)] },
   { q: "Which project has the most notes, and how many does it have?", expect: () => {
-    const r = db.prepare("SELECT p.name AS name, count(*) AS n FROM notes n JOIN projects p ON p.id = n.project_id WHERE n.deleted_at IS NULL AND n.archived_at IS NULL GROUP BY p.id ORDER BY n DESC LIMIT 1").get() as { name: string; n: number };
+    const r = top(`SELECT p.name AS name, count(*) AS n FROM notes n JOIN projects p ON p.id = n.project_id WHERE ${visible("n")} GROUP BY p.id ORDER BY n DESC LIMIT 1`);
     return [r.name, r.n];
   } },
   { q: "Counting only notes and tasks that are not archived or deleted, which tag is used most across both together, and how many times is it used?", expect: () => {
-    const r = db.prepare("SELECT g.name AS name, count(*) AS n FROM (SELECT tag_ids FROM notes WHERE deleted_at IS NULL AND archived_at IS NULL UNION ALL SELECT tag_ids FROM task_cards WHERE archived_at IS NULL) x, json_each(x.tag_ids) j JOIN tags g ON g.id = j.value GROUP BY g.id ORDER BY n DESC LIMIT 1").get() as { name: string; n: number };
+    const r = top(`SELECT g.name AS name, count(*) AS n FROM (SELECT tag_ids FROM notes WHERE ${visible()} UNION ALL SELECT tag_ids FROM task_cards WHERE archived_at IS NULL) x, json_each(x.tag_ids) j JOIN tags g ON g.id = j.value GROUP BY g.id ORDER BY n DESC LIMIT 1`);
     return [r.name, r.n];
   } },
-  { q: "How many tasks, archived ones included, were completed in the last 30 days?", expect: () => [one("SELECT count(*) FROM task_cards WHERE completed_at >= datetime('now', '-30 days')")] },
+  { q: "How many tasks, archived ones included, were completed in the last 30 days?", expect: () => [one("SELECT count(*) FROM task_cards WHERE datetime(completed_at) >= datetime('now', '-30 days')")] },
   { q: "What is the total number of notes divided by the number of projects that have at least one note, to one decimal place?", expect: () => {
-    const n = one(`SELECT count(*) ${NOTES}`) as number;
-    const p = one(`SELECT count(DISTINCT project_id) ${NOTES}`) as number;
-    return [(n / p).toFixed(1)];
+    const n = one(`SELECT count(*) ${NOTES()}`) as number;
+    const p = one(`SELECT count(DISTINCT project_id) ${NOTES()}`) as number;
+    return [p ? (n / p).toFixed(1) : "none"];
   } },
 ];
 
@@ -140,6 +150,65 @@ const QUESTIONS_RULES: typeof QUESTIONS = [
 ];
 const QUESTION_SET = SET === "rules" ? QUESTIONS_RULES : SET === "agg" ? QUESTIONS : SET === "all" ? [...QUESTIONS, ...QUESTIONS_NEW, ...QUESTIONS_RULES] : QUESTIONS_NEW;
 
+/** A small workspace with something for every question set, including a no-ai note the agent must not count. */
+function seedSample(d: Database.Database) {
+  createWorkspace(d, { id: "ws", name: "Sample" });
+  createProject(d, { id: "p1", workspaceId: "ws", name: "Cairn" });
+  createProject(d, { id: "p2", workspaceId: "ws", name: "Website" });
+  for (const p of ["p1", "p2"]) {
+    createColumn(d, { id: `${p}-todo`, projectId: p, workspaceId: "ws", name: "To do", type: "todo", order: 0 });
+    createColumn(d, { id: `${p}-done`, projectId: p, workspaceId: "ws", name: "Done", type: "done", order: 1 });
+  }
+  for (const [id, name, color] of [["t-bug", "bug", "#ef4444"], ["t-design", "design", "#3b82f6"], ["t-noai", "no-ai", "#64748b"]]) createTag(d, { id, workspaceId: "ws", name, color });
+  const notes: Array<{ id: string; projectId: string; title: string; content: string; tagIds: string[] }> = [
+    { id: "n1", projectId: "p1", title: "Thinking blocks leaking", content: "The model's reasoning shows up in the answer text.", tagIds: ["t-bug"] },
+    { id: "n2", projectId: "p1", title: "Agent access to secret files", content: "Should the agent read .env and other confidential files?", tagIds: ["t-design"] },
+    { id: "n3", projectId: "p1", title: "Product naming research", content: "Other names we could use for the app.", tagIds: ["t-design"] },
+    { id: "n4", projectId: "p1", title: "Release checklist", content: "Steps before each release.", tagIds: ["t-bug"] },
+    { id: "n5", projectId: "p2", title: "Landing page copy", content: "Headline ideas.", tagIds: ["t-design"] },
+    { id: "n6", projectId: "p1", title: "Salary notes", content: "Private.", tagIds: ["t-noai", "t-bug"] },
+  ];
+  for (const n of notes) createNote(d, { ...n, workspaceId: "ws" });
+  for (let i = 0; i < 7; i++) {
+    const p = i < 5 ? "p1" : "p2";
+    createCard(d, { id: `k${i}`, columnId: `${p}-todo`, projectId: p, workspaceId: "ws", title: `Task ${i}`, priority: i % 3 === 0 ? "high" : "medium", tagIds: i % 2 ? ["t-bug"] : [] });
+  }
+  updateCard(d, "k1", { blockedByIds: ["k0"] });
+  updateCard(d, "k2", { blockedByIds: ["k7"] });
+  createCard(d, { id: "k7", columnId: "p1-done", projectId: "p1", workspaceId: "ws", title: "Shipped task" });
+  d.prepare("UPDATE task_cards SET completed_at = datetime('now', '-2 days') WHERE id = 'k7'").run();
+}
+
+/** True when `text` holds `want` as a whole value: 7 matches "7." or "7," but not "70" or "7.5". */
+function holdsValue(text: string, want: string): boolean {
+  const esc = want.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![\\w.])${esc}(?!\\w|[.,]\\d)`).test(text);
+}
+
+describe("SQL tools live check: scoring and sample data", () => {
+  it("matches whole values only", () => {
+    expect(holdsValue("there are 7 tasks.", "7")).toBe(true);
+    expect(holdsValue("there are 7.", "7")).toBe(true);
+    expect(holdsValue("about 7.5 tasks", "7")).toBe(false);
+    expect(holdsValue("70 tasks", "7")).toBe(false);
+    expect(holdsValue("a ratio of 2.5.", "2.5")).toBe(true);
+  });
+
+  it("gives every question set an answer on the built-in sample, without the no-ai note", () => {
+    db = new BetterSqlite3(":memory:");
+    applySchema(db);
+    seedSample(db);
+    try {
+      const all = [...QUESTIONS, ...QUESTIONS_NEW, ...QUESTIONS_RULES].map((x) => x.expect().map(String));
+      for (const w of all) expect(w).not.toContain("none");
+      expect(QUESTIONS[0].expect()).toEqual([5]);
+      expect(QUESTIONS[4].expect()).toEqual(["bug", 5]);
+    } finally {
+      db.close();
+    }
+  });
+});
+
 describe.skipIf(!LIVE_TESTS_ENABLED)("SQL tools (live model)", () => {
   beforeAll(async () => {
     up = await endpointUp();
@@ -152,9 +221,7 @@ describe.skipIf(!LIVE_TESTS_ENABLED)("SQL tools (live model)", () => {
       db = new BetterSqlite3(":memory:");
       applySchema(db);
       createWorkspace(db, { id: "ws", name: "Sample" });
-      createProject(db, { id: "p1", workspaceId: "ws", name: "Sample project" });
-      createColumn(db, { id: "c1", projectId: "p1", workspaceId: "ws", name: "todo", type: "todo", order: 0 });
-      for (let i = 0; i < 7; i++) createCard(db, { id: `k${i}`, columnId: "c1", projectId: "p1", workspaceId: "ws", title: `Task ${i}` });
+      seedSample(db);
     }
     wp = fs.mkdtempSync(path.join(os.tmpdir(), "cairn-sql-live-wp-"));
   });
@@ -173,7 +240,7 @@ describe.skipIf(!LIVE_TESTS_ENABLED)("SQL tools (live model)", () => {
       for (const arm of ARMS) for (let rep = 0; rep < REPEAT; rep++) {
         const run = await ask(q, arm);
         const text = run.answer.toLowerCase().replace(/(\d),(?=\d)/g, "$1");
-        const hit = wanted.every((w) => new RegExp(`(?<![\\w.])${w.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w])`).test(text));
+        const hit = wanted.every((w) => holdsValue(text, w));
         rows.push({ arm, q, hit, run, wanted });
       }
     }

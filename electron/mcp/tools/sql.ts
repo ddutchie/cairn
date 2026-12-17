@@ -109,13 +109,24 @@ export const SQL_TABLES: readonly TableSpec[] = [
 const SCHEMA_NOTES = [
   "SQLite. Write one SELECT (or WITH … SELECT); results are capped at `limit` rows, so aggregate in SQL (COUNT, SUM, GROUP BY) instead of listing.",
   "Deleted rows are already left out; archived rows have archived_at set.",
-  "Timestamps are ISO-8601 UTC text (compare with datetime('now', '-7 days')); due_date is YYYY-MM-DD.",
+  "Timestamps are ISO-8601 UTC text like 2026-03-02T10:00:00.000Z. Compare them with the same format, e.g. created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-7 days'), or wrap both sides in datetime(); due_date is YYYY-MM-DD.",
+  "The database file normally holds one workspace; if it holds several, every table with workspace_id covers all of them, so filter on it.",
   "*_ids, aliases, emails and relationship are JSON arrays: use json_each(t.tag_ids) to join, json_array_length() to count.",
   "Task status: JOIN board_columns c ON c.id = task_cards.column_id, then c.type ('done' means finished).",
   "To search by meaning, pass near: {text, kind?: 'notes'|'tasks', k?}; the query can then read near_notes (or near_tasks) with columns id, score, section, e.g. JOIN notes n ON n.id = h.id. Without near, those tables don't exist.",
 ];
 
 const DEFAULT_LIMIT = 50;
+/** Alias of each curated CTE's base table. */
+const SRC_ALIAS_PREFIX = "cairn_src_";
+/**
+ * Most rows a query plan may visit, estimated from its nested scans. better-sqlite3
+ * can't interrupt a running statement, so a query that would take seconds on the
+ * main process (a cross join of whole tables) is refused before it starts.
+ */
+const MAX_WORK = 50_000_000;
+/** Rows assumed for a json_each/json_tree scan. */
+const JSON_SCAN_ROWS = 50;
 const MAX_LIMIT = 500;
 const MAX_CELL_CHARS = 2000;
 
@@ -151,9 +162,11 @@ function liveTables(db: Database.Database): Array<{ spec: TableSpec; columns: Ar
 function cteFor(t: ReturnType<typeof liveTables>[number], hidden: string[]): string {
   const list = hidden.length ? `(${hidden.map(quoteStr).join(", ")})` : "";
   const where: string[] = [];
-  if (t.hasDeletedAt) where.push("t.deleted_at IS NULL");
+  // The base table's alias names the table, so the query plan says which table each scan reads (see estimateWork).
+  const alias = quoteId(SRC_ALIAS_PREFIX + t.spec.name);
+  if (t.hasDeletedAt) where.push(`${alias}.deleted_at IS NULL`);
   const cols = t.columns.map(({ spec }) => {
-    const col = `t.${quoteId(spec.name)}`;
+    const col = `${alias}.${quoteId(spec.name)}`;
     if (!list || !spec.note) return col;
     if (spec.note === "row") {
       where.push(`(${col} IS NULL OR ${col} NOT IN ${list})`);
@@ -162,7 +175,7 @@ function cteFor(t: ReturnType<typeof liveTables>[number], hidden: string[]): str
     if (spec.note === "ref") return `CASE WHEN ${col} IN ${list} THEN NULL ELSE ${col} END AS ${quoteId(spec.name)}`;
     return `(SELECT json_group_array(j.value) FROM json_each(CASE WHEN json_valid(${col}) THEN ${col} ELSE '[]' END) j WHERE j.value NOT IN ${list}) AS ${quoteId(spec.name)}`;
   });
-  return `${quoteId(t.spec.name)} AS (SELECT ${cols.join(", ")} FROM main.${quoteId(t.spec.name)} t${where.length ? ` WHERE ${where.join(" AND ")}` : ""})`;
+  return `${quoteId(t.spec.name)} AS (SELECT ${cols.join(", ")} FROM main.${quoteId(t.spec.name)} ${alias}${where.length ? ` WHERE ${where.join(" AND ")}` : ""})`;
 }
 
 class QueryRefused extends Error {}
@@ -202,6 +215,14 @@ function checkTokens(db: Database.Database, tokens: SqlToken[], exposed: Set<str
       throw new QueryRefused(`"${t.text}" isn't available. Readable tables: ${[...exposed].join(", ")}. Call get_db_schema for their columns.`);
     }
   }
+  // SQLite reads a string next to "." as a name ('main'.'notes'), which would skip the curated views.
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.kind !== "string") continue;
+    const dotNext = tokens[i + 1]?.kind === "op" && tokens[i + 1].value === ".";
+    const dotPrev = tokens[i - 1]?.kind === "op" && tokens[i - 1].value === ".";
+    if (dotNext || dotPrev) throw new QueryRefused("Write names without single quotes (notes.title, not 'notes'.'title'); schema prefixes like main. aren't allowed.");
+  }
   // A string literal can stand in for a table name (FROM 'x'); refuse the ones that name a virtual table,
   // which the root-page check can't see. Real tables named this way are caught by the root-page check.
   const modules = new Set((db.prepare("SELECT lower(name) AS name FROM sqlite_schema WHERE type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%'").all() as { name: string }[]).map((r) => r.name));
@@ -239,6 +260,62 @@ function checkProgram(db: Database.Database, sql: string, allowedPages: Set<numb
       throw new QueryRefused("That query reads a table this tool doesn't expose. Call get_db_schema for the readable tables.");
     }
   }
+}
+
+interface PlanRow { id: number; parent: number; detail: string }
+
+/**
+ * Rough count of the rows a query visits, from its query plan: scans under the
+ * same parent run as nested loops (their sizes multiply), a correlated subquery
+ * runs once per row of the loops around it, and index lookups count as one row.
+ * An estimate, used only to refuse queries that would run for seconds.
+ */
+function estimateWork(db: Database.Database, sql: string, tables: string[], tokens: SqlToken[]): number {
+  const plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as PlanRow[];
+  const rows = new Map<string, number>();
+  for (const name of tables) rows.set(name, (db.prepare(`SELECT count(*) AS n FROM main.${quoteId(name)}`).get() as { n: number }).n);
+  // The query's own aliases (FROM notes n) and the CTE source aliases map to tables.
+  const names = new Map<string, number>();
+  for (const [name, n] of rows) {
+    names.set(name, n);
+    names.set(SRC_ALIAS_PREFIX + name, n);
+  }
+  for (let i = 0; i + 1 < tokens.length; i++) {
+    const n = names.get(tokens[i].value);
+    if (n === undefined || (tokens[i].kind !== "ident" && tokens[i].kind !== "string")) continue;
+    let j = i + 1;
+    if (isKeyword(tokens[j], "as")) j++;
+    const a = tokens[j];
+    if (a?.kind === "ident" && !names.has(a.value) && !/^(where|join|on|group|order|limit|left|inner|cross|natural|using|union|except|intersect|having|window)$/.test(a.value)) names.set(a.value, n);
+  }
+  const largest = Math.max(1, ...rows.values());
+  const scanRows = (detail: string): number | undefined => {
+    const m = /^SCAN (\S+)/.exec(detail);
+    if (!m) return undefined;
+    if (/VIRTUAL TABLE/.test(detail)) return JSON_SCAN_ROWS;
+    const name = m[1].replace(/^main\./, "").toLowerCase();
+    return Math.max(1, names.get(name) ?? largest);
+  };
+  const children = new Map<number, PlanRow[]>();
+  for (const r of plan) children.set(r.parent, [...(children.get(r.parent) ?? []), r]);
+  const visit = (parent: number, outer: number): number => {
+    const kids = children.get(parent) ?? [];
+    let loops = outer;
+    let total = 0;
+    for (const k of kids) {
+      const n = scanRows(k.detail);
+      if (n !== undefined) {
+        loops *= n;
+        total += loops;
+      }
+    }
+    for (const k of kids) {
+      if (scanRows(k.detail) !== undefined) continue;
+      total += visit(k.id, /CORRELATED/.test(k.detail) ? loops : outer);
+    }
+    return total;
+  };
+  return visit(0, 1);
 }
 
 function cell(v: unknown): unknown {
@@ -289,35 +366,46 @@ interface NearCte { name: string; sql: string }
 const NEAR_DEFAULT_K = 20;
 const NEAR_MAX_K = 100;
 
-/** The workspace with the most notes: query_db has no workspace argument, and a database nearly always holds one. */
-function mainWorkspaceId(db: Database.Database): string | undefined {
-  const row = db.prepare("SELECT workspace_id AS id FROM notes GROUP BY workspace_id ORDER BY count(*) DESC LIMIT 1").get() as { id: string } | undefined;
-  return row?.id ?? (db.prepare("SELECT id FROM workspaces ORDER BY created_at LIMIT 1").get() as { id: string } | undefined)?.id;
-}
-
-/** The app's own semantic search (the one behind search_notes mode "semantic"), reduced to ids and scores. */
+/**
+ * The app's own semantic search (the one behind search_notes mode "semantic"), reduced to ids and scores.
+ * It covers every workspace in the file, like the SQL it feeds (a file nearly always holds one), and
+ * writes nothing: query_db is a read, so the search's usual notification is left out.
+ */
 const defaultNearSearch: NearSearch = async (db, kind, text, k) => {
-  const workspaceId = mainWorkspaceId(db);
-  if (!workspaceId) return { error: "No workspace found" };
+  const cols = tableColumns(db, "workspaces");
+  const live = ["archived_at", "deleted_at"].filter((c) => cols.has(c)).map((c) => `${c} IS NULL`);
+  const workspaces = (db.prepare(`SELECT id FROM workspaces${live.length ? ` WHERE ${live.join(" AND ")}` : ""} ORDER BY created_at`).all() as { id: string }[]).map((w) => w.id);
+  if (workspaces.length === 0) return { error: "No workspace found" };
   const graph = await import("./graph");
-  const res = (kind === "notes"
-    ? await graph.search_notes_semantic(db, { workspaceId, query: text, k })
-    : await graph.search_tasks_semantic(db, { workspaceId, query: text, k })) as { error?: string; results?: Array<Record<string, unknown>> };
-  if (res.error) return { error: res.error };
-  return (res.results ?? []).map((r) => ({
-    id: String(kind === "notes" ? r.noteId : r.cardId),
-    score: Number(r.score),
-    section: String(r.sectionTitle ?? ""),
-  }));
+  const hits: NearHit[] = [];
+  for (const workspaceId of workspaces) {
+    const res = (kind === "notes"
+      ? await graph.search_notes_semantic(db, { workspaceId, query: text, k }, { notify: false })
+      : await graph.search_tasks_semantic(db, { workspaceId, query: text, k }, { notify: false })) as { error?: string; results?: Array<Record<string, unknown>> };
+    if (res.error) return { error: res.error };
+    for (const r of res.results ?? []) {
+      hits.push({ id: String(kind === "notes" ? r.noteId : r.cardId), score: Number(r.score), section: String(r.sectionTitle ?? "") });
+    }
+  }
+  return hits.sort((a, b) => b.score - a.score).slice(0, k);
 };
+
+/** Ids among `ids` whose note or task still exists: embeddings can outlive a deleted row. */
+function liveIds(db: Database.Database, kind: "notes" | "tasks", ids: string[]): Set<string> {
+  if (ids.length === 0) return new Set();
+  const table = kind === "notes" ? "notes" : "task_cards";
+  const hasDeleted = tableColumns(db, table).has("deleted_at");
+  const rows = db.prepare(`SELECT id FROM main.${table} WHERE id IN (${ids.map(() => "?").join(",")})${hasDeleted ? " AND deleted_at IS NULL" : ""}`).all(...ids) as { id: string }[];
+  return new Set(rows.map((r) => r.id));
+}
 
 /**
  * `near_notes` / `near_tasks`: the hits as a table the query can join and filter,
  * built from ids the search returned (hidden notes dropped) rather than from SQL
  * the model wrote, so it opens no b-tree and the program check stays unchanged.
  */
-function nearCte(kind: "notes" | "tasks", hits: NearHit[], hidden: Set<string>): NearCte {
-  const keep = kind === "notes" ? hits.filter((h) => !hidden.has(h.id)) : hits;
+function nearCte(kind: "notes" | "tasks", hits: NearHit[], hidden: Set<string>, live: Set<string>): NearCte {
+  const keep = hits.filter((h) => live.has(h.id) && !(kind === "notes" && hidden.has(h.id)));
   const rows = keep.map((h) => `(${quoteStr(h.id)}, ${Number.isFinite(h.score) ? h.score : 0}, ${quoteStr(h.section)})`);
   const name = `near_${kind}`;
   const body = rows.length
@@ -341,7 +429,7 @@ export function query_db(db: Database.Database, args: Args, search: NearSearch =
       return { error: `Semantic search failed: ${errMsg(err)}` };
     }
     if (!Array.isArray(hits)) return { error: hits.error };
-    return runQuery(db, args, nearCte(kind, hits, agentHiddenNoteIds(db)));
+    return runQuery(db, args, nearCte(kind, hits, agentHiddenNoteIds(db), liveIds(db, kind, hits.map((h) => h.id))));
   })();
 }
 
@@ -360,9 +448,16 @@ function runQuery(db: Database.Database, args: Args, near?: NearCte): unknown {
     const stmt = db.prepare(sql);
     if (!stmt.reader || !stmt.readonly) throw new QueryRefused("Only read queries run here.");
     checkProgram(db, sql, allowedRootPages(db, exposed));
+    const work = estimateWork(db, sql, [...exposed], tokens);
+    if (work > MAX_WORK) {
+      throw new QueryRefused(`That query would visit about ${Math.round(work).toLocaleString("en-US")} rows, which is too slow to run here. Join on ids or filter with WHERE instead of combining whole tables.`);
+    }
+    const hiddenIds = new Set(hidden);
+    // Withheld values become null in place (never dropped), so every row keeps its columns' positions.
+    const visible = (v: unknown) => (typeof v === "string" && hiddenIds.has(v) ? null : cell(v));
     return withQueryOnly(db, () => {
       stmt.raw(true);
-      const columns = stmt.columns().map((c) => c.name);
+      const columns = stmt.columns().map((c) => (hiddenIds.has(c.name) ? "hidden" : c.name));
       const rows: unknown[][] = [];
       let truncated = false;
       for (const row of stmt.iterate() as IterableIterator<unknown[]>) {
@@ -370,7 +465,7 @@ function runQuery(db: Database.Database, args: Args, near?: NearCte): unknown {
           truncated = true;
           break; // leaving the loop closes the iterator and resets the statement
         }
-        rows.push(row.map(cell));
+        rows.push(row.map(visible));
       }
       return {
         columns,

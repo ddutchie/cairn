@@ -90,10 +90,14 @@ function fromFloat(x: number): Num {
 }
 
 const toFloat = (x: Num): number => {
-  // Scale both sides down together so huge fractions don't overflow to Infinity/Infinity.
-  const shift = Math.max(0, Math.max(x.n.toString().length, x.d.toString().length) - 300);
-  const k = TEN ** BigInt(shift);
-  return Number(x.n / k) / Number(x.d / k);
+  // Divide as integers scaled to ~20 significant digits, then put the power of ten back
+  // in the number's text, so neither side overflows or underflows on its own.
+  if (x.n === ZERO) return 0;
+  const neg = x.n < ZERO;
+  const n = abs(x.n);
+  const shift = 20 - (n.toString().length - x.d.toString().length);
+  const q = shift >= 0 ? (n * TEN ** BigInt(shift)) / x.d : n / (x.d * TEN ** BigInt(-shift));
+  return Number(`${neg ? "-" : ""}${q}e${-shift}`);
 };
 
 const both = (a: Num, b: Num) => a.exact && b.exact;
@@ -148,7 +152,9 @@ function pow(base: Num, exp: Num): Num {
 
 function isqrt(n: bigint): bigint {
   if (n < TWO) return n;
-  let x = BigInt(Math.floor(Math.sqrt(Number(n))));
+  const approx = Math.sqrt(Number(n));
+  // Past float range, start from a power of two at or above the root: Newton's method then only decreases.
+  let x = Number.isFinite(approx) ? BigInt(Math.floor(approx)) : ONE << BigInt(Math.ceil(n.toString(2).length / 2));
   // Newton steps to correct float error on big numbers.
   for (;;) {
     const y = (x + n / x) / TWO;
@@ -193,6 +199,8 @@ type Tok = { t: "num"; v: string } | { t: "id"; v: string } | { t: "op"; v: stri
 
 function tokenize(src: string): Tok[] {
   const out: Tok[] = [];
+  // One entry per open parenthesis: true when it opens a function call, where "," separates arguments.
+  const parens: boolean[] = [];
   let i = 0;
   while (i < src.length) {
     const c = src[i];
@@ -204,7 +212,7 @@ function tokenize(src: string): Tok[] {
       const m = /^(?:\d[\d_]*)?(?:\.\d[\d_]*|\.)?(?:[eE][+-]?\d+)?/.exec(src.slice(i))!;
       const raw = m[0];
       if (!raw || raw === ".") throw new CalcError(`Unexpected "." at ${i + 1}`);
-      if (src[i + raw.length] === "," && /\d{3}/.test(src.slice(i + raw.length + 1, i + raw.length + 4)) && !/\./.test(raw)) {
+      if (!parens.includes(true) && src[i + raw.length] === "," && /\d{3}/.test(src.slice(i + raw.length + 1, i + raw.length + 4)) && !/\./.test(raw)) {
         throw new CalcError("Write numbers without thousands separators (85000, not 85,000)");
       }
       out.push({ t: "num", v: raw.replace(/_/g, "") });
@@ -224,6 +232,8 @@ function tokenize(src: string): Tok[] {
       continue;
     }
     if ("+-*/^%(),×÷−".includes(c)) {
+      if (c === "(") parens.push(out[out.length - 1]?.t === "id");
+      if (c === ")") parens.pop();
       out.push({ t: "op", v: c === "×" ? "*" : c === "÷" ? "/" : c === "−" ? "-" : c });
       i++;
       continue;

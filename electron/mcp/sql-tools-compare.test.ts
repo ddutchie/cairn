@@ -139,6 +139,7 @@ function scenarios(): Scenario[] {
   const pid = busiestProject();
   const ids = projectIds();
   const word = commonWord().replace(/'/g, "''");
+  const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString();
   const FROM_OPEN = "FROM task_cards t JOIN board_columns c ON c.id = t.column_id JOIN projects p ON p.id = t.project_id WHERE c.type <> 'done' AND t.archived_at IS NULL";
   return [
     {
@@ -154,13 +155,13 @@ function scenarios(): Scenario[] {
     },
     {
       question: "Which notes changed in the last 7 days?",
-      current: async () => [await call("search_notes", { query: "", updatedAfter: new Date(Date.now() - 7 * 86400000).toISOString(), limit: 500 })],
-      sql: async () => [await call("query_db", { sql: "SELECT title, folder, updated_at FROM notes WHERE date(updated_at) >= date('now', '-7 days') ORDER BY updated_at DESC", limit: 500 })],
+      current: async () => [await call("search_notes", { query: "", updatedAfter: weekAgo, limit: 500 })],
+      sql: async () => [await call("query_db", { sql: `SELECT title, folder, updated_at FROM notes WHERE archived_at IS NULL AND datetime(updated_at) >= datetime('${weekAgo}') ORDER BY updated_at DESC`, limit: 500 })],
     },
     {
       question: "What got done in the last 7 days?",
       current: async () => [await call("search_tasks", { query: "", columnType: "done", limit: 500 })],
-      sql: async () => [await call("query_db", { sql: "SELECT title, completed_at FROM task_cards WHERE completed_at >= datetime('now', '-7 days') ORDER BY completed_at DESC", limit: 500 })],
+      sql: async () => [await call("query_db", { sql: `SELECT title, completed_at FROM task_cards WHERE archived_at IS NULL AND datetime(completed_at) >= datetime('${weekAgo}') ORDER BY completed_at DESC`, limit: 500 })],
       note: "search_tasks has no completed-date filter, so the model reads every done task and filters itself",
     },
     {
@@ -173,14 +174,14 @@ function scenarios(): Scenario[] {
         return calls;
       },
       sql: async () => [await call("query_db", {
-        sql: "SELECT g.name, count(*) AS uses FROM (SELECT tag_ids FROM notes UNION ALL SELECT tag_ids FROM task_cards) x, json_each(x.tag_ids) j JOIN tags g ON g.id = j.value GROUP BY g.name ORDER BY uses DESC",
+        sql: "SELECT g.name, count(*) AS uses FROM (SELECT tag_ids FROM notes WHERE archived_at IS NULL UNION ALL SELECT tag_ids FROM task_cards WHERE archived_at IS NULL) x, json_each(x.tag_ids) j JOIN tags g ON g.id = j.value GROUP BY g.name ORDER BY uses DESC",
       })],
       note: "today's tools have no count, so this walks every tag",
     },
     {
       question: "How many notes are in each folder of the busiest project?",
       current: async () => [await call("get_context", { projectId: pid }), await call("search_notes", { query: "", projectId: pid, limit: 500 })],
-      sql: async () => [await call("query_db", { sql: `SELECT folder, count(*) AS notes FROM notes WHERE project_id = '${pid.replace(/'/g, "''")}' AND type = 'note' GROUP BY folder ORDER BY notes DESC` })],
+      sql: async () => [await call("query_db", { sql: `SELECT folder, count(*) AS notes FROM notes WHERE project_id = '${pid.replace(/'/g, "''")}' AND type = 'note' AND archived_at IS NULL GROUP BY folder ORDER BY notes DESC` })],
     },
     {
       question: `Find notes about "${word}"`,
