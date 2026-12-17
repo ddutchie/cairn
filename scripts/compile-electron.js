@@ -18,7 +18,8 @@ const electronOnly = process.argv.includes("--electron-only");
 
 const mainPreload = {
   // The voice worker runs as an Electron utility process; it lands in dist-electron/voice/.
-  entryPoints: ["electron/main.ts", "electron/preload.ts", "electron/voice/voice-worker.ts"],
+  // The SQL worker (query_db's separate process, run under ELECTRON_RUN_AS_NODE) lands in dist-electron/mcp/tools/.
+  entryPoints: ["electron/main.ts", "electron/preload.ts", "electron/voice/voice-worker.ts", "electron/mcp/tools/sql-worker-main.ts"],
   bundle: true,
   platform: "node",
   target: "node24",

@@ -25,13 +25,17 @@
  *    anything the name check misses (a table named in a string literal, say).
  * 5. It runs with `PRAGMA query_only` on, so the connection refuses any write.
  *
- * The connection is the one the caller already holds (the app's or the MCP
- * server's): AGENTS.md allows no other `Database` construction.
+ * Where the caller has set one up (`configureSqlWorker`, done by the app and
+ * the MCP server), the query runs in a separate process on its own read-only
+ * connection, which is killed if the query runs too long (`sql-runner.ts`):
+ * better-sqlite3 can't interrupt a running statement, so this keeps a slow
+ * query from blocking the app. Otherwise it runs on the caller's connection.
  */
 import type Database from "better-sqlite3";
 import { agentHiddenNoteIds } from "../../db/people-queries";
 import { tokenizeSql, recursiveCtes, isKeyword, SqlSyntaxError, type SqlToken } from "../../../shared/sql/tokens";
 import { errMsg } from "../../host-shared/errors";
+import { QUERY_TOO_SLOW, runInSqlWorker, sqlWorkerEnabled } from "./sql-runner";
 
 type Args = Record<string, unknown>;
 
@@ -186,7 +190,7 @@ function ensureBudgetFn(db: Database.Database): void {
       budget.units += typeof v === "string" ? Math.max(1, v.length) : 1;
       if (budget.units > QUERY_BUDGET.maxUnits || ((++budget.calls & 255) === 0 && Date.now() > budget.deadline)) {
         budget.deadline = 0;
-        throw new QueryTooSlow("That query took too long and was stopped. Join on ids, filter with WHERE, or aggregate on fewer rows.");
+        throw new QueryTooSlow(QUERY_TOO_SLOW);
       }
     }
     return v as string | number | null;
@@ -433,7 +437,7 @@ export interface NearHit { id: string; score: number; section: string }
 /** Finds the notes or tasks closest in meaning to a text. Injected so tests need no embedding runtime. */
 export type NearSearch = (db: Database.Database, kind: "notes" | "tasks", text: string, k: number) => Promise<NearHit[] | { error: string }>;
 
-interface NearCte { name: string; sql: string }
+export interface NearCte { name: string; sql: string }
 
 const NEAR_DEFAULT_K = 20;
 const NEAR_MAX_K = 100;
@@ -488,7 +492,7 @@ function nearCte(kind: "notes" | "tasks", hits: NearHit[], hidden: Set<string>, 
 
 export function query_db(db: Database.Database, args: Args, search: NearSearch = defaultNearSearch): unknown {
   const near = args.near as { text?: unknown; k?: unknown; kind?: unknown } | undefined;
-  if (near === undefined || near === null) return runQuery(db, args);
+  if (near === undefined || near === null) return runSql(db, args);
   const text = typeof near.text === "string" ? near.text.trim() : "";
   if (!text) return { error: "near.text is required: the words to search by meaning." };
   const kind = near.kind === "tasks" ? "tasks" : "notes";
@@ -501,11 +505,21 @@ export function query_db(db: Database.Database, args: Args, search: NearSearch =
       return { error: `Semantic search failed: ${errMsg(err)}` };
     }
     if (!Array.isArray(hits)) return { error: hits.error };
-    return runQuery(db, args, nearCte(kind, hits, agentHiddenNoteIds(db), liveIds(db, kind, hits.map((h) => h.id))));
+    return runSql(db, args, nearCte(kind, hits, agentHiddenNoteIds(db), liveIds(db, kind, hits.map((h) => h.id))));
   })();
 }
 
-function runQuery(db: Database.Database, args: Args, near?: NearCte): unknown {
+/** How long the separate process gets before it is killed: the run-time budget plus room to report it. */
+export const QUERY_KILL_MS = QUERY_BUDGET.maxMs + 2000;
+
+/** Run in the separate query process when one is set up for this database, else on this connection. */
+function runSql(db: Database.Database, args: Args, near?: NearCte): unknown {
+  if (sqlWorkerEnabled(db)) return runInSqlWorker(db.name, args, near, QUERY_KILL_MS);
+  return runQuery(db, args, near);
+}
+
+/** Check and run one query on `db`. Exported for the query process (`sql-worker.ts`). */
+export function runQuery(db: Database.Database, args: Args, near?: NearCte): unknown {
   const src = String(args.sql ?? "").trim().replace(/;\s*$/, "");
   const limit = Math.min(Math.max(Math.trunc(Number(args.limit ?? DEFAULT_LIMIT)) || DEFAULT_LIMIT, 1), MAX_LIMIT);
   const live = liveTables(db);

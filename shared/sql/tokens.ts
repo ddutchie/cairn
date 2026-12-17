@@ -174,20 +174,53 @@ export function cteDefinitions(tokens: SqlToken[]): CteDef[] {
   return out;
 }
 
+const isOp = (t: SqlToken | undefined, op: string) => t?.kind === "op" && t.value === op;
+
+/** Keywords that end a FROM clause's table list when scanning back from a comma. */
+const NOT_FROM_LIST = ["select", "where", "group", "having", "order", "limit", "values", "window", "union", "intersect", "except", "set", "returning"];
+
 /**
- * True when the token at `i` can be a table reference: a name that isn't a
- * column alias (`AS x`), a qualified column (`x.y`) or a function (`x(`), or a
- * string in table position (`FROM 'x'`, `JOIN 'x'`, `, 'x'`).
+ * True when the comma at `i` separates tables in a FROM list (`FROM a, b`), not
+ * columns in a select list or arguments: scanning back at the same paren depth
+ * reaches FROM before any other clause keyword or an opening parenthesis.
+ */
+function commaInFromList(tokens: SqlToken[], i: number): boolean {
+  for (let j = i - 1; j >= 0; j--) {
+    const t = tokens[j];
+    if (isOp(t, ")")) {
+      // Skip a parenthesised group (a subquery, a call, an ON expression).
+      let depth = 1;
+      while (j > 0 && depth > 0) {
+        j--;
+        if (isOp(tokens[j], ")")) depth++;
+        else if (isOp(tokens[j], "(")) depth--;
+      }
+      continue;
+    }
+    if (isOp(t, "(")) return false;
+    if (isKeyword(t, "from")) return true;
+    if (NOT_FROM_LIST.some((w) => isKeyword(t, w))) return false;
+  }
+  return false;
+}
+
+/**
+ * True when the token at `i` sits where SQLite reads a table name: after FROM,
+ * JOIN or IN, after a comma in a FROM list, or inside parentheses opened in one
+ * of those places (`FROM (c)`). Names elsewhere (a selected column called like
+ * the CTE, a string in a select list) are not references. Identifiers and
+ * strings both count, since SQLite accepts `FROM 'x'`.
  */
 function canBeTableRef(tokens: SqlToken[], i: number): boolean {
   const t = tokens[i];
-  const prev = tokens[i - 1];
-  const next = tokens[i + 1];
-  if (t.kind === "string") return isKeyword(prev, "from") || isKeyword(prev, "join") || (prev?.kind === "op" && prev.value === ",");
-  if (t.kind !== "ident") return false;
-  if (isKeyword(prev, "as") || (prev?.kind === "op" && prev.value === ".")) return false;
-  if (next?.kind === "op" && next.value === "(") return false;
-  return true;
+  if (t.kind !== "ident" && t.kind !== "string") return false;
+  // A function call (`x(`); a CTE can't take arguments.
+  if (t.kind === "ident" && isOp(tokens[i + 1], "(")) return false;
+  let p = i - 1;
+  while (isOp(tokens[p], "(")) p--;
+  const prev = tokens[p];
+  if (isKeyword(prev, "from") || isKeyword(prev, "join") || isKeyword(prev, "in")) return true;
+  return isOp(prev, ",") && commaInFromList(tokens, p);
 }
 
 /** Names of CTEs whose own body refers to them — SQLite runs those recursively, with or without RECURSIVE. */

@@ -18,7 +18,8 @@ import { app, BrowserWindow, shell, protocol } from "electron";
 import path from "path";
 import fs from "fs";
 import { autoUpdater } from "electron-updater";
-import { initDb } from "./db/client";
+import { initDb, ELECTRON_BINDING } from "./db/client";
+import { configureSqlWorker, stopSqlWorker } from "./mcp/tools/sql-runner";
 import { closeOnFailure } from "./db/close-on-failure";
 import { registerIpcHandlers, registerAppHandlers } from "./ipc/handlers";
 import { broadcastEvent, sendIpcEvent, setWriteObserver } from "./ipc/registry";
@@ -210,6 +211,14 @@ app.whenReady().then(async () => {
 
   const initialDbPath = getDbPathForWorkspace(initialWorkspacePath);
   const initialDb = initDb(initialDbPath);
+  // query_db runs its SQL in a separate process that is killed if a query runs too long,
+  // so a slow query can't block this process (better-sqlite3 can't interrupt a statement).
+  configureSqlWorker({
+    command: process.execPath,
+    args: [path.join(__dirname, "mcp", "tools", "sql-worker-main.js")],
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+    nativeBinding: ELECTRON_BINDING,
+  });
 
   // ── Mutable context — swapped in reinitialise() without relaunching ──
   // getWin is a lazy getter so it works even though win is assigned after ctx.
@@ -798,6 +807,8 @@ function teardownChildProcesses(): void {
   runtime.stopRuntimeSync();
   // Voice mode's speech and listening processes
   stopVoiceWorker();
+  // query_db's SQL process
+  stopSqlWorker();
   killPhonon();
 }
 

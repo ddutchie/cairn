@@ -26,7 +26,7 @@ import { applySchema } from "./schema";
 // In dev:  __dirname = <project>/dist-electron  →  ../electron-native/<arch>/
 // In prod: binary is in app.asar.unpacked/electron-native/<arch>/ (asarUnpack)
 //          process.resourcesPath = Contents/Resources
-const ELECTRON_BINDING = app.isPackaged
+export const ELECTRON_BINDING = app.isPackaged
   ? path.join(process.resourcesPath, "app.asar.unpacked", "electron-native", process.arch, "better_sqlite3_electron.node")
   : path.join(__dirname, "..", "electron-native", process.arch, "better_sqlite3_electron.node");
 

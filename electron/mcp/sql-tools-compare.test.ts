@@ -156,12 +156,12 @@ function scenarios(): Scenario[] {
     {
       question: "Which notes changed in the last 7 days?",
       current: async () => [await call("search_notes", { query: "", updatedAfter: weekAgo, limit: 500 })],
-      sql: async () => [await call("query_db", { sql: `SELECT title, folder, updated_at FROM notes WHERE archived_at IS NULL AND datetime(updated_at) >= datetime('${weekAgo}') ORDER BY updated_at DESC`, limit: 500 })],
+      sql: async () => [await call("query_db", { sql: `SELECT title, folder, updated_at FROM notes WHERE archived_at IS NULL AND updated_at >= '${weekAgo}' ORDER BY updated_at DESC`, limit: 500 })],
     },
     {
       question: "What got done in the last 7 days?",
       current: async () => [await call("search_tasks", { query: "", columnType: "done", limit: 500 })],
-      sql: async () => [await call("query_db", { sql: `SELECT title, completed_at FROM task_cards WHERE archived_at IS NULL AND datetime(completed_at) >= datetime('${weekAgo}') ORDER BY completed_at DESC`, limit: 500 })],
+      sql: async () => [await call("query_db", { sql: `SELECT title, completed_at FROM task_cards WHERE archived_at IS NULL AND completed_at >= '${weekAgo}' ORDER BY completed_at DESC`, limit: 500 })],
       note: "search_tasks has no completed-date filter, so the model reads every done task and filters itself",
     },
     {
