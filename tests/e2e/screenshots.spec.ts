@@ -75,6 +75,14 @@ const SHOTS: Shot[] = [
     await p.evaluate(() => (window as unknown as { __cairnStoreRef?: { getState: () => { openEditorFile?: (p: string) => void } } }).__cairnStoreRef?.getState()?.openEditorFile?.("/tmp/cairn-demo/package.json"));
     await p.waitForTimeout(500);
   } },
+  // Architecture tab: the Parts map with Health findings (seeded by buildCodebaseFixture).
+  { file: "docs/agent-architecture.png", view: "agent", setup: async (p) => {
+    await p.waitForTimeout(1200);
+    const tab = p.locator("button", { hasText: /^Architecture$/ }).first();
+    await tab.waitFor({ state: "attached", timeout: 10_000 });
+    await tab.evaluate((el) => (el as HTMLElement).click());
+    await p.waitForTimeout(1800);
+  } },
   { file: "today.png", view: "today" },
   { file: "automations.png", view: "automations" },
   { file: "usage.png", view: "usage" },

@@ -267,6 +267,58 @@ function buildAgentTree(): { dirs: Record<string, Array<{ name: string; type: "f
   }
 }
 
+
+/**
+ * Seeded codebase index + map for the Architecture tab (Parts map and Health).
+ * Plain data, embedded as JSON; the folder is filled in from the request.
+ */
+function buildCodebaseFixture() {
+  const ann = (name: string | null, summary: string, stale = false) => ({ name, summary, source: "agent", updatedAt: "2026-12-10T09:00:00.000Z", stale });
+  const parts = [
+    { id: "shared/types", label: "shared/types", layer: 0, files: 14, lines: 2100, hotspot: 0.1, externals: ["zod"], annotation: ann("Shared types", "Domain and wire types both processes import."), described: 9, stale: 0 },
+    { id: "electron/db", label: "electron/db", layer: 1, files: 22, lines: 6400, hotspot: 0.62, externals: ["better-sqlite3"], annotation: ann("Database", "SQLite handle, migrations and every query helper."), described: 14, stale: 1 },
+    { id: "electron/lib", label: "electron/lib", layer: 1, files: 31, lines: 5200, hotspot: 0.3, externals: ["gray-matter"], annotation: ann("Main-process helpers", "Note commits, worktrees, prompts and small utilities."), described: 12, stale: 0 },
+    { id: "electron/agent", label: "electron/agent", layer: 2, files: 58, lines: 14800, hotspot: 0.88, externals: ["@mariozechner/pi-ai", "zod"], annotation: ann("Agent engine", "Streams model turns, runs tools and gates approvals."), described: 21, stale: 3 },
+    { id: "electron/ipc", label: "electron/ipc", layer: 3, files: 40, lines: 9100, hotspot: 0.45, externals: ["electron"], annotation: null, described: 6, stale: 0 },
+    { id: "electron/mcp", label: "electron/mcp", layer: 3, files: 19, lines: 3300, hotspot: 0.2, externals: ["@modelcontextprotocol/sdk"], annotation: ann("MCP server", "The cairn-mcp tools other agents call."), described: 8, stale: 0 },
+    { id: "src/store", label: "src/store", layer: 2, files: 27, lines: 7000, hotspot: 0.5, externals: ["zustand"], annotation: ann("Renderer store", "Zustand slices over the IPC clients."), described: 10, stale: 0 },
+    { id: "src/components", label: "src/components", layer: 3, files: 210, lines: 52000, hotspot: 0.7, externals: ["react", "d3"], annotation: ann("Views", "Every screen and shared UI primitive."), described: 40, stale: 2 },
+  ];
+  const edge = (source: string, target: string, weight: number, extra: Record<string, unknown> = {}) => ({ source, target, weight, mutual: false, ...extra });
+  const edges = [
+    edge("electron/db", "shared/types", 24), edge("electron/lib", "shared/types", 18), edge("electron/lib", "electron/db", 11),
+    edge("electron/agent", "electron/db", 16), edge("electron/agent", "electron/lib", 22), edge("electron/agent", "shared/types", 30),
+    edge("electron/ipc", "electron/agent", 19), edge("electron/ipc", "electron/db", 27), edge("electron/mcp", "electron/db", 14),
+    edge("electron/mcp", "electron/lib", 6), edge("src/store", "shared/types", 15), edge("src/components", "src/store", 88),
+    edge("src/components", "shared/types", 41), edge("electron/lib", "electron/agent", 3, { cycle: true, mutual: true }),
+  ];
+  const f = (path: string, partId: string, lines: number, fanIn: number, fanOut: number, churn: number, hotspot: number, summary: string | null, stale = false) => ({ path, partId, lines, symbols: Math.round(lines / 40), fanIn, fanOut, churn, lastChanged: churn ? "2026-12-12T10:00:00.000Z" : null, hotspot, annotation: summary ? ann(null, summary, stale) : null });
+  const files = [
+    f("electron/agent/engine.ts", "electron/agent", 1450, 12, 9, 38, 0.88, "Runs one agent turn from prompt to final reply."),
+    f("electron/agent/decide.ts", "electron/agent", 620, 8, 3, 21, 0.5, "Pure approval policy: allow, ask or deny a tool call.", true),
+    f("electron/db/queries.ts", "electron/db", 2300, 31, 4, 44, 0.62, "Every note, task and project query in one place."),
+    f("src/components/chat/ChatView.tsx", "src/components", 1900, 2, 26, 29, 0.7, "The full-width chat view and its composer."),
+    f("electron/ipc/engine-bridge.ts", "electron/ipc", 540, 6, 7, 9, 0.2, null),
+  ];
+  const findings = [
+    { id: "hotspot:electron/agent/engine.ts", kind: "hotspot", severity: "warn", title: "electron/agent/engine.ts", detail: "Changed in 38 commits in the last 180 days and holds 1,450 lines.", files: ["electron/agent/engine.ts"] },
+    { id: "cycle:agent-lib", kind: "cycle", severity: "warn", title: "Import cycle between electron/lib and electron/agent", detail: "3 file-level imports loop back, through prompt-context.ts.", files: ["electron/lib/prompt-context.ts", "electron/agent/context.ts"] },
+    { id: "large:electron/db/queries.ts", kind: "large-file", severity: "warn", title: "electron/db/queries.ts", detail: "2,300 lines and 31 files import it.", files: ["electron/db/queries.ts"] },
+    { id: "hub:shared/types/index.ts", kind: "hub", severity: "info", title: "shared/types/index.ts", detail: "Imported by 112 files.", files: ["shared/types/index.ts"] },
+    { id: "orphans", kind: "orphan", severity: "info", title: "4 files nothing imports", detail: "Possibly dead code, or entry points.", files: ["electron/lib/old-export.ts"] },
+  ];
+  const map = {
+    builtAt: "2026-12-14T08:30:00.000Z", hasGit: true, churnDays: 180, parts, edges, files, findings,
+    coverage: { parts: 8, partsDescribed: 7, files: 421, filesDescribed: 120, filesStale: 6 },
+  };
+  const overview = {
+    roots: ["/tmp/cairn-demo"], fileCount: 421, totalSymbols: 9860, totalRelations: 31200, lastIndexedAt: "2026-12-14T08:30:00.000Z",
+    kinds: [{ kind: "function", count: 5100 }, { kind: "method", count: 2900 }, { kind: "class", count: 640 }, { kind: "interface", count: 1220 }],
+    files: files.slice(0, 5).map((x, i) => ({ id: "cf-" + i, file_path: "/tmp/cairn-demo/" + x.path, root_path: "/tmp/cairn-demo", indexed_at: "2026-12-14T08:30:00.000Z", symbol_count: x.symbols, relation_count: x.symbols * 3 })),
+  };
+  return { map, overview };
+}
+
 export const SCREENSHOT_GRAPH = {
   nodes: [
     { id: PROJ_A, type: "project", title: "Cairn \u2014 Personal Knowledge Base", workspaceId: WS_ID },
@@ -1097,6 +1149,9 @@ export function buildScreenshotMock(opts?: {
   const agentTree = buildAgentTree();
   const agentDirsJson = JSON.stringify(agentTree.dirs);
   const agentFilesJson = JSON.stringify(agentTree.files);
+  const codebaseFixture = buildCodebaseFixture();
+  const codebaseMapJson = JSON.stringify(codebaseFixture.map);
+  const codebaseOverviewJson = JSON.stringify(codebaseFixture.overview);
 
   // Chat — 2 threads with tool-call rich history so the drawer/panel looks alive
   const chatThreads = [
@@ -1136,6 +1191,8 @@ export function buildScreenshotMock(opts?: {
   const usageOverviewData = ${usageOverviewJson};
   const usageRecentData = ${usageRecentJson};
   const usageThreadsData = ${usageThreadsJson};
+  const codebaseMapData = ${codebaseMapJson};
+  const codebaseOverviewData = ${codebaseOverviewJson};
   const todayStateData = ${todayStateJson};
   const todayHistoryData = ${todayHistoryJson};
   const todaySnapsData = ${todaySnapsJson};
@@ -1247,7 +1304,7 @@ export function buildScreenshotMock(opts?: {
     notification: { list: () => Promise.resolve([]), count: () => Promise.resolve(0), markRead: noop, markAllRead: noop, clear: noop },
     onAiWriteStarted: makeListener("onAiWriteStarted"), onAiWriteEnded: makeListener("onAiWriteEnded"),
     agent: { getCodingAgents: () => Promise.resolve([]), saveCodingAgent: noop, deleteCodingAgent: noop, setDefaultAgent: noop, readDir: (dir) => Promise.resolve(agentDirsData[dir] || []), readFile: (p) => Promise.resolve(agentFilesData[p] !== undefined ? agentFilesData[p] : "[preview not available in screenshots]"), readFileBase64: () => Promise.resolve(""), writeFile: noop, revealPath: noop, searchFiles: () => Promise.resolve([]),
-      codebaseOverview: () => Promise.resolve(null), codebaseGraph: () => Promise.resolve(null), codebaseFileSymbols: () => Promise.resolve([]), codebaseRelations: () => Promise.resolve([]), codebaseReindex: noop, onCodebaseIndexProgress: makeListener("agent.onCodebaseIndexProgress"), codebaseReindexFile: noop, codebaseMap: () => Promise.resolve(null), codebaseFocus: () => Promise.resolve(null), codebaseAnnotate: () => Promise.resolve({ saved: 0, skipped: [] }), modelTerminals: () => Promise.resolve([]), validateDirectory: () => Promise.resolve(true), gitDiff: () => Promise.resolve(""), pickDirectory: () => Promise.resolve(null), pickFile: () => Promise.resolve(null), spawn: () => Promise.resolve({ sessionId: "mock-session" }), input: noop, resize: noop, spawnShell: () => Promise.resolve({ sessionId: "mock-shell-session-" + Math.random().toString(36).slice(2, 8) }), kill: () => Promise.resolve(), onData: makeListener("agent.onData"), onExit: makeListener("agent.onExit"), onModelTerminal: makeListener("agent.onModelTerminal") },
+      codebaseOverview: (folder) => Promise.resolve(Object.assign({ folder }, codebaseOverviewData)), codebaseGraph: () => Promise.resolve(null), codebaseFileSymbols: () => Promise.resolve([]), codebaseRelations: () => Promise.resolve([]), codebaseReindex: noop, onCodebaseIndexProgress: makeListener("agent.onCodebaseIndexProgress"), codebaseReindexFile: noop, codebaseMap: (folder) => Promise.resolve(Object.assign({ folder }, codebaseMapData)), codebaseFocus: () => Promise.resolve(null), codebaseAnnotate: () => Promise.resolve({ saved: 0, skipped: [] }), modelTerminals: () => Promise.resolve([]), validateDirectory: () => Promise.resolve(true), gitDiff: () => Promise.resolve(""), pickDirectory: () => Promise.resolve(null), pickFile: () => Promise.resolve(null), spawn: () => Promise.resolve({ sessionId: "mock-session" }), input: noop, resize: noop, spawnShell: () => Promise.resolve({ sessionId: "mock-shell-session-" + Math.random().toString(36).slice(2, 8) }), kill: () => Promise.resolve(), onData: makeListener("agent.onData"), onExit: makeListener("agent.onExit"), onModelTerminal: makeListener("agent.onModelTerminal") },
     session: (${buildSessionMock.toString()})({ noop, makeListener }),
     tools: { listMcpServers: () => Promise.resolve([]), saveMcpServer: noop, deleteMcpServer: noop, testMcp: () => Promise.resolve({ ok: true, toolCount: 0, toolNames: [] }), listMcpTools: () => Promise.resolve({ ok: true, tools: [] }), listServices: () => Promise.resolve([]), saveService: noop, deleteService: noop, testService: () => Promise.resolve({ ok: true }), listAttachments: () => Promise.resolve([]), setAttachment: noop, clearAttachment: noop, startMcpAuth: () => Promise.resolve({ status: "already_authorized" }), mcpAuthStatus: () => Promise.resolve({ connected: false }), signOutMcp: noop, cancelMcpAuth: () => Promise.resolve({ cancelled: false }), startServiceAuth: () => Promise.resolve({ status: "already_authorized" }), serviceAuthStatus: () => Promise.resolve({ connected: false }), signOutService: noop, cancelServiceAuth: () => Promise.resolve({ cancelled: false }), onOauthCallback: makeListener("tools.onOauthCallback"), onAuthRequired: makeListener("tools.onAuthRequired") },
     secrets: { available: () => Promise.resolve(false), set: () => Promise.resolve(""), has: () => Promise.resolve(false), delete: noop },
