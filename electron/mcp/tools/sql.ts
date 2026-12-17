@@ -112,6 +112,7 @@ const SCHEMA_NOTES = [
   "Timestamps are ISO-8601 UTC text (compare with datetime('now', '-7 days')); due_date is YYYY-MM-DD.",
   "*_ids, aliases, emails and relationship are JSON arrays: use json_each(t.tag_ids) to join, json_array_length() to count.",
   "Task status: JOIN board_columns c ON c.id = task_cards.column_id, then c.type ('done' means finished).",
+  "To search by meaning, pass near: {text, kind?: 'notes'|'tasks', k?}; the query can then read near_notes (or near_tasks) with columns id, score, section, e.g. JOIN notes n ON n.id = h.id. Without near, those tables don't exist.",
 ];
 
 const DEFAULT_LIMIT = 50;
@@ -278,7 +279,73 @@ export function get_db_schema(db: Database.Database, args: Args): unknown {
   };
 }
 
-export function query_db(db: Database.Database, args: Args): unknown {
+/** One semantic hit: the id of a note or task, its similarity score and the section that matched. */
+export interface NearHit { id: string; score: number; section: string }
+/** Finds the notes or tasks closest in meaning to a text. Injected so tests need no embedding runtime. */
+export type NearSearch = (db: Database.Database, kind: "notes" | "tasks", text: string, k: number) => Promise<NearHit[] | { error: string }>;
+
+interface NearCte { name: string; sql: string }
+
+const NEAR_DEFAULT_K = 20;
+const NEAR_MAX_K = 100;
+
+/** The workspace with the most notes: query_db has no workspace argument, and a database nearly always holds one. */
+function mainWorkspaceId(db: Database.Database): string | undefined {
+  const row = db.prepare("SELECT workspace_id AS id FROM notes GROUP BY workspace_id ORDER BY count(*) DESC LIMIT 1").get() as { id: string } | undefined;
+  return row?.id ?? (db.prepare("SELECT id FROM workspaces ORDER BY created_at LIMIT 1").get() as { id: string } | undefined)?.id;
+}
+
+/** The app's own semantic search (the one behind search_notes mode "semantic"), reduced to ids and scores. */
+const defaultNearSearch: NearSearch = async (db, kind, text, k) => {
+  const workspaceId = mainWorkspaceId(db);
+  if (!workspaceId) return { error: "No workspace found" };
+  const graph = await import("./graph");
+  const res = (kind === "notes"
+    ? await graph.search_notes_semantic(db, { workspaceId, query: text, k })
+    : await graph.search_tasks_semantic(db, { workspaceId, query: text, k })) as { error?: string; results?: Array<Record<string, unknown>> };
+  if (res.error) return { error: res.error };
+  return (res.results ?? []).map((r) => ({
+    id: String(kind === "notes" ? r.noteId : r.cardId),
+    score: Number(r.score),
+    section: String(r.sectionTitle ?? ""),
+  }));
+};
+
+/**
+ * `near_notes` / `near_tasks`: the hits as a table the query can join and filter,
+ * built from ids the search returned (hidden notes dropped) rather than from SQL
+ * the model wrote, so it opens no b-tree and the program check stays unchanged.
+ */
+function nearCte(kind: "notes" | "tasks", hits: NearHit[], hidden: Set<string>): NearCte {
+  const keep = kind === "notes" ? hits.filter((h) => !hidden.has(h.id)) : hits;
+  const rows = keep.map((h) => `(${quoteStr(h.id)}, ${Number.isFinite(h.score) ? h.score : 0}, ${quoteStr(h.section)})`);
+  const name = `near_${kind}`;
+  const body = rows.length
+    ? `SELECT column1 AS id, column2 AS score, column3 AS section FROM (VALUES ${rows.join(", ")})`
+    : "SELECT NULL AS id, NULL AS score, NULL AS section WHERE 0";
+  return { name, sql: `${quoteId(name)} AS (${body})` };
+}
+
+export function query_db(db: Database.Database, args: Args, search: NearSearch = defaultNearSearch): unknown {
+  const near = args.near as { text?: unknown; k?: unknown; kind?: unknown } | undefined;
+  if (near === undefined || near === null) return runQuery(db, args);
+  const text = typeof near.text === "string" ? near.text.trim() : "";
+  if (!text) return { error: "near.text is required: the words to search by meaning." };
+  const kind = near.kind === "tasks" ? "tasks" : "notes";
+  const k = Math.min(Math.max(Math.trunc(Number(near.k ?? NEAR_DEFAULT_K)) || NEAR_DEFAULT_K, 1), NEAR_MAX_K);
+  return (async () => {
+    let hits: Awaited<ReturnType<NearSearch>>;
+    try {
+      hits = await search(db, kind, text, k);
+    } catch (err) {
+      return { error: `Semantic search failed: ${errMsg(err)}` };
+    }
+    if (!Array.isArray(hits)) return { error: hits.error };
+    return runQuery(db, args, nearCte(kind, hits, agentHiddenNoteIds(db)));
+  })();
+}
+
+function runQuery(db: Database.Database, args: Args, near?: NearCte): unknown {
   const src = String(args.sql ?? "").trim().replace(/;\s*$/, "");
   const limit = Math.min(Math.max(Math.trunc(Number(args.limit ?? DEFAULT_LIMIT)) || DEFAULT_LIMIT, 1), MAX_LIMIT);
   const live = liveTables(db);
@@ -288,6 +355,7 @@ export function query_db(db: Database.Database, args: Args): unknown {
     checkTokens(db, tokens, exposed);
     const hidden = [...agentHiddenNoteIds(db)];
     const ctes = new Map(live.map((t) => [t.spec.name, cteFor(t, hidden)] as const));
+    if (near) ctes.set(near.name, near.sql);
     const sql = wrapQuery(src, tokens, ctes);
     const stmt = db.prepare(sql);
     if (!stmt.reader || !stmt.readonly) throw new QueryRefused("Only read queries run here.");

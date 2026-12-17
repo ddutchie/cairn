@@ -332,10 +332,15 @@ export const TOOL_SCHEMAS = {
   },
 
   query_db: {
-    description: "Run one read-only SQLite SELECT over the workspace's tables (see get_db_schema) and get rows back. Best for counts, totals, groupings and filters across many notes or tasks in one call: aggregate in SQL instead of listing rows. Writes are refused. Notes the user keeps from AI are never visible.",
+    description: "Run one read-only SQLite SELECT over the workspace's tables (see get_db_schema) and get rows back. Best for counts, totals, groupings and filters across many notes or tasks in one call: aggregate in SQL instead of listing rows. Writes are refused. Notes the user keeps from AI are never visible. Add near to filter by meaning as well.",
     schema: z.object({
       sql:   sStr.describe("A single SELECT or WITH … SELECT statement"),
       limit: z.number().int().min(1).max(500).optional().describe("Most rows to return (default 50, max 500)"),
+      near:  z.object({
+        text: sStr.describe("What to search for, by meaning"),
+        kind: z.enum(["notes", "tasks"]).optional().describe("What to search (default notes)"),
+        k:    z.number().int().min(1).max(100).optional().describe("How many closest matches (default 20)"),
+      }).optional().describe("Semantic search: makes table near_notes (or near_tasks) with columns id, score, section for the SQL to join, e.g. SELECT n.title FROM near_notes h JOIN notes n ON n.id = h.id WHERE n.folder = 'Specs' ORDER BY h.score DESC"),
     }),
   },
 

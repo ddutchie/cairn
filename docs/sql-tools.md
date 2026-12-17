@@ -15,6 +15,29 @@ Three read-only tools, available to the chat agent and over MCP:
 
 A large finite query (for example a big cross join) still runs on the main process until it finishes; better-sqlite3 cannot interrupt it.
 
+## Searching by meaning (`near`)
+
+`query_db` also takes `near: { text, kind?: "notes" | "tasks", k? }` (k defaults to 20, at most 100). The tool runs the app's semantic search first, then gives the query a table of the hits: `near_notes` (or `near_tasks`) with columns `id`, `score` and `section`. The model can then combine meaning with ordinary SQL:
+
+```sql
+SELECT n.title, h.score FROM near_notes h JOIN notes n ON n.id = h.id
+WHERE n.folder = 'Specs' ORDER BY h.score DESC
+```
+
+The hits are built from ids the search returned, with hidden notes removed, so the read-only checks above are unchanged. It needs the embeddings runtime like `search_notes` with `mode: "semantic"`; without it `query_db` returns that error. Without `near` the `near_*` tables don't exist.
+
+## Live check against a model
+
+`electron/mcp/sql-tools.live.test.ts` (opt-in) gives a model the current read tools, the SQL tools, the SQL tools with `near`, or everything, asks the same questions on each, and totals calls, turns and tokens over the whole conversation against ground-truth SQL:
+
+```bash
+TEST_LLM_BASE_URL=http://127.0.0.1:8000/v1 TEST_LLM_API_KEY=... TEST_LLM_MODEL=... \
+CAIRN_SQL_LIVE_DB=/path/to/cairn.db CAIRN_SQL_LIVE_SET=all CAIRN_SQL_LIVE_OUT=report.md \
+npm run test:live -- electron/mcp/sql-tools.live.test.ts --project node
+```
+
+`CAIRN_SQL_LIVE_SET` is `agg` (counts and groupings), `new` (meaning, blockers, orientation; the default) or `all`; `CAIRN_SQL_LIVE_ARMS` picks routes (`current,sql,sql+near,all`).
+
 ## Comparing token cost
 
 ```bash

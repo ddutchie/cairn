@@ -187,3 +187,59 @@ describe("calculate", () => {
     expect(run("calculate", { expression: "1/0" }).error).toMatch(/Division by zero/);
   });
 });
+
+describe("query_db near (semantic)", () => {
+  const hits = [
+    { id: "n1", score: 0.9, section: "Plan" },
+    { id: "n-secret", score: 0.85, section: "Diagnosis" },
+    { id: "n2", score: 0.4, section: "" },
+  ];
+  const search = async () => hits;
+  const near = (sql: string, extra: Record<string, unknown> = {}) =>
+    query_db(db, { sql, near: { text: "planning", ...extra } }, search) as Promise<R>;
+
+  it("joins the hits to the curated tables, best first", async () => {
+    const res = await near("SELECT n.title, round(h.score, 2) AS score FROM near_notes h JOIN notes n ON n.id = h.id ORDER BY h.score DESC");
+    expect(res.rows).toEqual([["Plan", 0.9], ["Notes", 0.4]]);
+  });
+
+  it("drops hidden notes from the hits before the query sees them", async () => {
+    const res = await near("SELECT id FROM near_notes ORDER BY score DESC");
+    expect(JSON.stringify(res)).not.toContain("n-secret");
+    expect(res.rows).toEqual([["n1"], ["n2"]]);
+  });
+
+  it("combines meaning with ordinary filters and counts", async () => {
+    const res = await near("SELECT p.name, count(*) AS n FROM near_notes h JOIN notes n ON n.id = h.id JOIN projects p ON p.id = n.project_id GROUP BY p.name ORDER BY p.name");
+    expect(res.rows).toEqual([["Alpha", 1], ["Beta", 1]]);
+  });
+
+  it("serves near_tasks for task ids", async () => {
+    const tasks = async () => [{ id: "k1", score: 0.7, section: "" }];
+    const res = (await query_db(db, { sql: "SELECT t.title FROM near_tasks h JOIN task_cards t ON t.id = h.id", near: { text: "bug", kind: "tasks" } }, tasks)) as R;
+    expect(res.rows).toEqual([["Fix bug"]]);
+  });
+
+  it("returns no rows, not an error, when nothing is close", async () => {
+    const res = (await query_db(db, { sql: "SELECT * FROM near_notes", near: { text: "x" } }, async () => [])) as R;
+    expect(res.error).toBeUndefined();
+    expect(res.rowCount).toBe(0);
+  });
+
+  it("passes kind and a capped k to the search", async () => {
+    let seen: unknown[] = [];
+    await query_db(db, { sql: "SELECT 1 FROM near_tasks", near: { text: " bug ", kind: "tasks", k: 9999 } }, async (_d, kind, text, k) => { seen = [kind, text, k]; return []; });
+    expect(seen).toEqual(["tasks", "bug", 100]);
+  });
+
+  it("reports a search failure and a missing text", async () => {
+    expect(((await query_db(db, { sql: "SELECT 1", near: { text: "x" } }, async () => ({ error: "Embeddings are not enabled." }))) as R).error).toMatch(/not enabled/);
+    expect(((await query_db(db, { sql: "SELECT 1", near: { text: "x" } }, async () => { throw new Error("boom"); })) as R).error).toMatch(/boom/);
+    expect(((await query_db(db, { sql: "SELECT 1", near: { text: "  " } }, search)) as R).error).toMatch(/near\.text/);
+  });
+
+  it("keeps every other rule: still read-only, and near_notes is absent without near", async () => {
+    expect(((await near("DELETE FROM notes")) as R).error).toBeTruthy();
+    expect(q("SELECT * FROM near_notes").error).toBeTruthy();
+  });
+});
