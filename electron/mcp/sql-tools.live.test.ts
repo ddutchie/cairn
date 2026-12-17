@@ -150,6 +150,14 @@ const QUESTIONS_RULES: typeof QUESTIONS = [
 ];
 const QUESTION_SET = SET === "rules" ? QUESTIONS_RULES : SET === "agg" ? QUESTIONS : SET === "all" ? [...QUESTIONS, ...QUESTIONS_NEW, ...QUESTIONS_RULES] : QUESTIONS_NEW;
 
+/** The in-memory database the live check uses when no CAIRN_SQL_LIVE_DB is given. */
+function sampleDb(): Database.Database {
+  const d = new BetterSqlite3(":memory:");
+  applySchema(d);
+  seedSample(d);
+  return d;
+}
+
 /** A small workspace with something for every question set, including a no-ai note the agent must not count. */
 function seedSample(d: Database.Database) {
   createWorkspace(d, { id: "ws", name: "Sample" });
@@ -195,9 +203,7 @@ describe("SQL tools live check: scoring and sample data", () => {
   });
 
   it("gives every question set an answer on the built-in sample, without the no-ai note", () => {
-    db = new BetterSqlite3(":memory:");
-    applySchema(db);
-    seedSample(db);
+    db = sampleDb();
     try {
       const all = [...QUESTIONS, ...QUESTIONS_NEW, ...QUESTIONS_RULES].map((x) => x.expect().map(String));
       for (const w of all) expect(w).not.toContain("none");
@@ -218,10 +224,7 @@ describe.skipIf(!LIVE_TESTS_ENABLED)("SQL tools (live model)", () => {
       for (const s of ["", "-wal", "-shm"]) if (fs.existsSync(file + s)) fs.copyFileSync(file + s, path.join(tmp, "cairn.db" + s));
       db = new BetterSqlite3(path.join(tmp, "cairn.db"));
     } else {
-      db = new BetterSqlite3(":memory:");
-      applySchema(db);
-      createWorkspace(db, { id: "ws", name: "Sample" });
-      seedSample(db);
+      db = sampleDb();
     }
     wp = fs.mkdtempSync(path.join(os.tmpdir(), "cairn-sql-live-wp-"));
   });

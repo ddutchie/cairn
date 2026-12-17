@@ -127,6 +127,14 @@ const SRC_ALIAS_PREFIX = "cairn_src_";
 const MAX_WORK = 50_000_000;
 /** Rows assumed for a json_each/json_tree scan. */
 const JSON_SCAN_ROWS = 50;
+/**
+ * Run-time budget, for what the plan can't foresee (json_each over a large value,
+ * a CTE built from aggregates). Every curated row read and every json_each/json_tree
+ * call goes through BUDGET_FN, which stops the query once it passes either limit.
+ * Exported so tests can lower them.
+ */
+export const QUERY_BUDGET = { maxMs: 3000, maxUnits: MAX_WORK };
+const BUDGET_FN = "cairn_query_budget";
 const MAX_LIMIT = 500;
 const MAX_CELL_CHARS = 2000;
 
@@ -158,6 +166,68 @@ function liveTables(db: Database.Database): Array<{ spec: TableSpec; columns: Ar
   return out;
 }
 
+class QueryRefused extends Error {}
+
+/** Thrown from inside SQLite when a running query passes QUERY_BUDGET. */
+class QueryTooSlow extends QueryRefused {}
+
+const budget = { deadline: 0, units: 0, calls: 0 };
+const budgeted = new WeakSet<Database.Database>();
+
+/**
+ * Registers BUDGET_FN on the connection: it returns its argument unchanged and
+ * counts one unit per call, or the length of a JSON text it passes on. Outside
+ * a query_db run (deadline 0) it only passes the value through.
+ */
+function ensureBudgetFn(db: Database.Database): void {
+  if (budgeted.has(db)) return;
+  db.function(BUDGET_FN, { deterministic: false, varargs: false }, (v: unknown) => {
+    if (budget.deadline) {
+      budget.units += typeof v === "string" ? Math.max(1, v.length) : 1;
+      if (budget.units > QUERY_BUDGET.maxUnits || ((++budget.calls & 255) === 0 && Date.now() > budget.deadline)) {
+        budget.deadline = 0;
+        throw new QueryTooSlow("That query took too long and was stopped. Join on ids, filter with WHERE, or aggregate on fewer rows.");
+      }
+    }
+    return v as string | number | null;
+  });
+  budgeted.add(db);
+}
+
+function withBudget<T>(fn: () => T): T {
+  budget.deadline = Date.now() + QUERY_BUDGET.maxMs;
+  budget.units = 0;
+  budget.calls = 0;
+  try {
+    return fn();
+  } finally {
+    budget.deadline = 0;
+  }
+}
+
+/** Passes the first argument of every json_each/json_tree call through BUDGET_FN, so each loop over it is counted. */
+function budgetJsonArgs(src: string, tokens: SqlToken[]): string {
+  const edits: Array<{ at: number; text: string }> = [];
+  for (let i = 0; i < tokens.length - 1; i++) {
+    const t = tokens[i];
+    if (t.kind !== "ident" || !ALLOWED_MODULES.has(t.value) || tokens[i + 1].text !== "(") continue;
+    let depth = 0;
+    let end = -1;
+    for (let j = i + 1; j < tokens.length; j++) {
+      const x = tokens[j];
+      if (x.kind !== "op") continue;
+      if (x.text === "(") depth++;
+      else if (x.text === ")" && --depth === 0) { end = x.start; break; }
+      else if (x.text === "," && depth === 1) { end = x.start; break; }
+    }
+    if (end < 0 || tokens[i + 2]?.text === ")") continue;
+    edits.push({ at: tokens[i + 2].start, text: `${BUDGET_FN}(` }, { at: end, text: ")" });
+  }
+  let out = src;
+  for (const e of edits.sort((a, b) => b.at - a.at)) out = out.slice(0, e.at) + e.text + out.slice(e.at);
+  return out;
+}
+
 /** `SELECT … FROM main.<table>` serving the curated view of one table. */
 function cteFor(t: ReturnType<typeof liveTables>[number], hidden: string[]): string {
   const list = hidden.length ? `(${hidden.map(quoteStr).join(", ")})` : "";
@@ -165,6 +235,8 @@ function cteFor(t: ReturnType<typeof liveTables>[number], hidden: string[]): str
   // The base table's alias names the table, so the query plan says which table each scan reads (see estimateWork).
   const alias = quoteId(SRC_ALIAS_PREFIX + t.spec.name);
   if (t.hasDeletedAt) where.push(`${alias}.deleted_at IS NULL`);
+  // Counts each row read; it names a column so SQLite runs it per row rather than once.
+  where.push(`coalesce(${BUDGET_FN}(${alias}.${quoteId(t.columns[0].spec.name)}), 1) IS NOT NULL`);
   const cols = t.columns.map(({ spec }) => {
     const col = `${alias}.${quoteId(spec.name)}`;
     if (!list || !spec.note) return col;
@@ -175,10 +247,9 @@ function cteFor(t: ReturnType<typeof liveTables>[number], hidden: string[]): str
     if (spec.note === "ref") return `CASE WHEN ${col} IN ${list} THEN NULL ELSE ${col} END AS ${quoteId(spec.name)}`;
     return `(SELECT json_group_array(j.value) FROM json_each(CASE WHEN json_valid(${col}) THEN ${col} ELSE '[]' END) j WHERE j.value NOT IN ${list}) AS ${quoteId(spec.name)}`;
   });
-  return `${quoteId(t.spec.name)} AS (SELECT ${cols.join(", ")} FROM main.${quoteId(t.spec.name)} ${alias}${where.length ? ` WHERE ${where.join(" AND ")}` : ""})`;
+  // NOT MATERIALIZED: a table named twice is read twice, so each read passes the budget check.
+  return `${quoteId(t.spec.name)} AS NOT MATERIALIZED (SELECT ${cols.join(", ")} FROM main.${quoteId(t.spec.name)} ${alias}${where.length ? ` WHERE ${where.join(" AND ")}` : ""})`;
 }
-
-class QueryRefused extends Error {}
 
 /** Names of every schema object, virtual-table module and attached database: none may be named unless curated. */
 function forbiddenNames(db: Database.Database, exposed: Set<string>): Set<string> {
@@ -341,6 +412,7 @@ export function get_db_schema(db: Database.Database, args: Args): unknown {
   const tables = liveTables(db).filter((t) => !want || t.spec.name === want);
   if (want && tables.length === 0) return { error: `No readable table "${want}". Tables: ${liveTables(db).map((t) => t.spec.name).join(", ")}` };
   const hidden = [...agentHiddenNoteIds(db)];
+  ensureBudgetFn(db);
   return {
     dialect: "sqlite",
     notes: SCHEMA_NOTES,
@@ -441,10 +513,12 @@ function runQuery(db: Database.Database, args: Args, near?: NearCte): unknown {
   try {
     const tokens = tokenizeSql(src);
     checkTokens(db, tokens, exposed);
+    ensureBudgetFn(db);
     const hidden = [...agentHiddenNoteIds(db)];
     const ctes = new Map(live.map((t) => [t.spec.name, cteFor(t, hidden)] as const));
     if (near) ctes.set(near.name, near.sql);
-    const sql = wrapQuery(src, tokens, ctes);
+    const counted = budgetJsonArgs(src, tokens);
+    const sql = wrapQuery(counted, tokenizeSql(counted), ctes);
     const stmt = db.prepare(sql);
     if (!stmt.reader || !stmt.readonly) throw new QueryRefused("Only read queries run here.");
     checkProgram(db, sql, allowedRootPages(db, exposed));
@@ -455,7 +529,7 @@ function runQuery(db: Database.Database, args: Args, near?: NearCte): unknown {
     const hiddenIds = new Set(hidden);
     // Withheld values become null in place (never dropped), so every row keeps its columns' positions.
     const visible = (v: unknown) => (typeof v === "string" && hiddenIds.has(v) ? null : cell(v));
-    return withQueryOnly(db, () => {
+    return withQueryOnly(db, () => withBudget(() => {
       stmt.raw(true);
       const columns = stmt.columns().map((c) => (hiddenIds.has(c.name) ? "hidden" : c.name));
       const rows: unknown[][] = [];
@@ -473,7 +547,7 @@ function runQuery(db: Database.Database, args: Args, near?: NearCte): unknown {
         rowCount: rows.length,
         ...(truncated ? { truncated: true, hint: `Stopped at ${limit} rows. Aggregate in SQL or narrow the WHERE clause rather than raising the limit.` } : {}),
       };
-    });
+    }));
   } catch (err) {
     if (err instanceof QueryRefused || err instanceof SqlSyntaxError) return { error: err.message };
     return { error: `SQL error: ${errMsg(err)}` };

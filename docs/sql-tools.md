@@ -12,6 +12,7 @@ Three read-only tools, available to the chat agent and over MCP:
 - A tokenizer refuses schema qualifiers (written plainly or as strings, like `'main'.'notes'`), other tables, attached databases, virtual-table modules other than `json_each` and `json_tree`, `pragma_*` and `sqlite_*` names, parameters, multiple statements and recursive CTEs.
 - The statement must be a reader and read-only, its `EXPLAIN` plan may only open the curated tables and their indexes for reading, and it runs with `PRAGMA query_only = ON`.
 - Before it runs, the query plan is used to estimate how many rows it would visit (nested scans and correlated subqueries multiply). Above about 50 million rows the query is refused with a hint to join on ids or filter with `WHERE`, because better-sqlite3 cannot interrupt a query once it starts on the main process.
+- While it runs, every read of a curated row and every `json_each`/`json_tree` call passes through a counter (the curated tables are `NOT MATERIALIZED`, so a table named twice is counted twice). A query that passes about 3 seconds or 50 million units is stopped with an error. This catches what the plan can't foresee, such as `json_each` over a large value.
 - Any cell or column name equal to a hidden note's id comes back as `null` (or `hidden`), so the other columns of each row stay in place.
 - Long cells are cut at 2000 characters and blobs are shown by size.
 

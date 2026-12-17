@@ -9,7 +9,7 @@ import { createWorkspace, createProject, createColumn, createNote, createCard } 
 import { createTag } from "../../db/tags-queries";
 import { createPerson } from "../../db/people-queries";
 import { executeTool } from "./index";
-import { query_db } from "./sql";
+import { query_db, QUERY_BUDGET } from "./sql";
 
 type R = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -157,6 +157,28 @@ describe("query_db", () => {
     // Ordinary joins and lookups still run.
     expect(q("SELECT count(*) FROM task_cards a JOIN task_cards b ON b.id = a.id").rows).toEqual([[503]]);
     expect(q("SELECT count(*) FROM task_cards a, task_cards b").rows).toEqual([[503 * 503]]);
+  });
+
+  it("stops a running query that passes its budget", () => {
+    // json_each over a large value: the plan can't see its size, so the run-time budget stops it.
+    const arr = JSON.stringify(Array.from({ length: 1000 }, (_, i) => i));
+    const started = Date.now();
+    const r = q(`SELECT count(*) FROM json_each('${arr}') a, json_each('${arr}') b, json_each('${arr}') c`);
+    expect(r.error).toMatch(/took too long/);
+    expect(Date.now() - started).toBeLessThan(10_000);
+    // Each read of a table counts, also when the same table is named twice.
+    const was = { ...QUERY_BUDGET };
+    QUERY_BUDGET.maxUnits = 50;
+    try {
+      expect(q("SELECT count(*) FROM task_cards a, task_cards b, notes c").error).toMatch(/took too long/);
+      expect(q("SELECT count(*) FROM task_cards").rows).toEqual([[3]]);
+      expect(q("SELECT count(*) FROM task_cards t, json_each(t.tag_ids) j").error).toBeUndefined();
+    } finally {
+      Object.assign(QUERY_BUDGET, was);
+    }
+    // The budget resets for the next query.
+    expect(q("SELECT count(*) FROM task_cards a, task_cards b").rows).toEqual([[9]]);
+    expect(q("SELECT value FROM json_each('[1,2]', '$')").rows).toEqual([[1], [2]]);
   });
 
   it("ignores table names inside comments and strings", () => {
