@@ -36,6 +36,8 @@ export const APPROVAL_SAFE_TOOLS = new Set<string>([
   "read", "read_image", "glob", "grep", "plan", "exit_plan_mode",
   "get_context", "get_item", "search_notes", "search_tasks",
   "get_user_writing_style", "get_idea_flow", "get_graph", "get_today", "codebase_query", "codebase_map",
+  // SQL reads (refuses anything but a read-only SELECT) and exact arithmetic.
+  "get_db_schema", "query_db", "calculate",
   "ask_questions", "skill",
   // Shows proposed cards as a preview; the user's confirm creates them, not the tool.
   "propose_tasks",

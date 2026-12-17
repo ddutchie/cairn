@@ -27,6 +27,8 @@ import {
 import { getUserStyle, appendUserStyleObservation } from "../../db/queries";
 import { CONSOLIDATED_TOOLS, runConsolidatedTool } from "./consolidated";
 import { get_today } from "./today";
+import { get_db_schema, query_db } from "./sql";
+import { calculateTool } from "./calculate";
 import { people_tool, set_card_owner, set_note_attendees } from "./people";
 import { lazy } from "../../host-shared/lazy";
 import { guardHiddenNotes } from "./people-privacy";
@@ -215,6 +217,15 @@ function dispatchTool(db: Database.Database, workspacePath: string, toolName: st
 
     case "get_today":
       return get_today(db, workspacePath, args);
+
+    case "get_db_schema":
+      return get_db_schema(db, args);
+
+    case "query_db":
+      return query_db(db, args);
+
+    case "calculate":
+      return calculateTool(args);
 
     case "codebase_reindex":
       return codebase_reindex(db, args as Parameters<typeof codebase_reindex>[1]);

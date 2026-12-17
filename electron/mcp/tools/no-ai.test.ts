@@ -55,6 +55,13 @@ describe("notes tagged #no-ai", () => {
     codebase_query: [{ action: "search", query: "x" }],
     codebase_map: [{ action: "overview", folder: "/not-indexed" }, { action: "findings", folder: "/not-indexed" }],
     people: [{ action: "query" }, { action: "relationships" }],
+    get_db_schema: [{}, { table: "notes" }],
+    query_db: [
+      { sql: "SELECT * FROM notes" }, { sql: "SELECT group_concat(content, ' ') AS c FROM notes" },
+      { sql: "SELECT id, title FROM notes" }, { sql: "SELECT * FROM task_cards" }, { sql: "SELECT * FROM people" },
+      { sql: "SELECT * FROM note_mentions" }, { sql: "SELECT * FROM person_edges" },
+    ],
+    calculate: [{ expression: "1+1" }],
   };
 
   it("are hidden whatever the tag's case", () => {

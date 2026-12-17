@@ -1,0 +1,318 @@
+/**
+ * `get_db_schema` and `query_db`: let a model answer data questions with one
+ * SQL SELECT instead of several list/search calls ("how many open tasks per
+ * project", "notes touched this week by folder").
+ *
+ * What the model can see is a curated set of tables and columns, not the raw
+ * database: no settings, chat history, API keys, sync logs or embeddings. Each
+ * exposed table is served through a common table expression with the same name
+ * that the query is wrapped in, so an unqualified `notes` in the model's SQL
+ * reads the curated `notes`: deleted rows dropped, internal columns left out,
+ * and every note that is hidden from agents (#no-ai, private persona notes)
+ * removed together with every reference to it.
+ *
+ * A query must get past these checks before it runs:
+ * 1. One statement, starting with SELECT, WITH or VALUES; no bound parameters.
+ * 2. No schema-qualified names (`main.notes` would skip the curated CTE), no
+ *    name of a table, view, index or virtual-table module outside the curated
+ *    set, no `sqlite_*` / `pragma_*` names, no recursive CTE (it could loop
+ *    forever on the app's thread) and none of a few functions that only
+ *    allocate (`randomblob`, `zeroblob`).
+ * 3. SQLite itself confirms the prepared statement only reads
+ *    (`stmt.readonly`) and returns rows (`stmt.reader`).
+ * 4. The compiled program (`EXPLAIN`) opens no b-tree for writing and reads
+ *    only the curated tables and their indexes, by root page — a backstop for
+ *    anything the name check misses (a table named in a string literal, say).
+ * 5. It runs with `PRAGMA query_only` on, so the connection refuses any write.
+ *
+ * The connection is the one the caller already holds (the app's or the MCP
+ * server's): AGENTS.md allows no other `Database` construction.
+ */
+import type Database from "better-sqlite3";
+import { agentHiddenNoteIds } from "../../db/people-queries";
+import { tokenizeSql, recursiveCtes, isKeyword, SqlSyntaxError, type SqlToken } from "../../../shared/sql/tokens";
+import { errMsg } from "../../host-shared/errors";
+
+type Args = Record<string, unknown>;
+
+/** How a column that holds note ids is cleaned of hidden notes. */
+type NoteRef = "row" | "ref" | "list";
+
+interface ColumnSpec {
+  name: string;
+  /** Holds note ids: `row` drops the row when it names a hidden note, `ref` nulls it, `list` (a JSON array) filters it. */
+  note?: NoteRef;
+}
+
+interface TableSpec {
+  name: string;
+  about: string;
+  columns: Array<string | ColumnSpec>;
+}
+
+/** The tables and columns `query_db` can read. Order is the order `get_db_schema` lists them. */
+export const SQL_TABLES: readonly TableSpec[] = [
+  { name: "workspaces", about: "Top-level workspaces.", columns: ["id", "name", "description", "icon", "created_at", "updated_at", "archived_at"] },
+  {
+    name: "projects",
+    about: "Projects in a workspace. status: active, on_hold, completed, archived.",
+    columns: ["id", "workspace_id", "name", "description", "icon", "status", "priority", "due_date", "tag_ids", "created_at", "updated_at", "archived_at"],
+  },
+  {
+    name: "board_columns",
+    about: "Kanban columns of a project. type gives a task's status: backlog, todo, in_progress, review, done.",
+    columns: ["id", "project_id", "workspace_id", "name", "type", "order", "card_limit", "created_at", "updated_at"],
+  },
+  {
+    name: "task_cards",
+    about: "Tasks. Status is the type of their column (join board_columns on column_id). completed_at is set when moved to a done column.",
+    columns: [
+      "id", "column_id", "project_id", "workspace_id", "title", "description", "tag_ids", "priority", "due_date",
+      { name: "linked_note_ids", note: "list" }, "blocked_by_ids", "order", "assignee", "owner_person_id",
+      "created_at", "updated_at", "completed_at", "archived_at",
+    ],
+  },
+  {
+    name: "notes",
+    about: "Notes (markdown in content). type is note or template.",
+    columns: [
+      { name: "id", note: "row" }, "project_id", "workspace_id", "title", "content", "folder", "type", "tag_ids",
+      { name: "linked_note_ids", note: "list" }, "linked_card_ids", "is_pinned", "meeting_id",
+      "created_at", "updated_at", "archived_at",
+    ],
+  },
+  { name: "tags", about: "Tags. tag_ids columns elsewhere hold these ids.", columns: ["id", "workspace_id", "name", "color", "created_at", "updated_at"] },
+  {
+    name: "people",
+    about: "People the user works with. is_me marks the user.",
+    columns: [
+      "id", "workspace_id", "name", "aliases", "emails", "relationship", "cadence", { name: "persona_note_id", note: "ref" },
+      "status", "stage", "title", "team", "location", "timezone", "is_me", "created_at", "updated_at", "archived_at",
+    ],
+  },
+  {
+    name: "person_edges",
+    about: "Relationships between people (type e.g. reports_to, peer).",
+    columns: ["id", "workspace_id", "source_id", "target_id", "type", "label", "ended_at", "status", { name: "source_note_id", note: "ref" }, "created_at"],
+  },
+  {
+    name: "teams",
+    about: "Teams and groups of people.",
+    columns: ["id", "workspace_id", "name", "kind", "description", "lead_person_id", "parent_team_id", "created_at", "updated_at"],
+  },
+  { name: "team_memberships", about: "Who is on which team.", columns: ["id", "team_id", "person_id", "role", "started_at", "ended_at"] },
+  { name: "meetings", about: "Meetings (from notes or the calendar).", columns: ["id", "workspace_id", "title", "starts_at", "ends_at", "source", "created_at"] },
+  { name: "meeting_attendees", about: "Who attended a meeting.", columns: ["id", "meeting_id", "person_id", "status", "created_at"] },
+  { name: "note_mentions", about: "People mentioned in a note.", columns: ["id", { name: "note_id", note: "row" }, "person_id", "source", "created_at"] },
+];
+
+const SCHEMA_NOTES = [
+  "SQLite. Write one SELECT (or WITH … SELECT); results are capped at `limit` rows, so aggregate in SQL (COUNT, SUM, GROUP BY) instead of listing.",
+  "Deleted rows are already left out; archived rows have archived_at set.",
+  "Timestamps are ISO-8601 UTC text (compare with datetime('now', '-7 days')); due_date is YYYY-MM-DD.",
+  "*_ids, aliases, emails and relationship are JSON arrays: use json_each(t.tag_ids) to join, json_array_length() to count.",
+  "Task status: JOIN board_columns c ON c.id = task_cards.column_id, then c.type ('done' means finished).",
+];
+
+const DEFAULT_LIMIT = 50;
+const MAX_LIMIT = 500;
+const MAX_CELL_CHARS = 2000;
+
+/** Functions refused by name: they only allocate memory. */
+const BLOCKED_FUNCTIONS = new Set(["randomblob", "zeroblob", "load_extension"]);
+/** Table-valued functions a query may use. */
+const ALLOWED_MODULES = new Set(["json_each", "json_tree"]);
+
+const quoteId = (s: string) => `"${s.replace(/"/g, '""')}"`;
+const quoteStr = (s: string) => `'${s.replace(/'/g, "''")}'`;
+
+function tableColumns(db: Database.Database, table: string): Map<string, string> {
+  const rows = db.prepare("SELECT name, type FROM pragma_table_info(?)").all(table) as { name: string; type: string }[];
+  return new Map(rows.map((r) => [r.name, r.type || "ANY"]));
+}
+
+/** The exposed tables that exist in this database (the standalone MCP server can meet an older one), with their columns. */
+function liveTables(db: Database.Database): Array<{ spec: TableSpec; columns: Array<{ spec: ColumnSpec; type: string }>; hasDeletedAt: boolean }> {
+  const out = [];
+  for (const spec of SQL_TABLES) {
+    const live = tableColumns(db, spec.name);
+    if (live.size === 0) continue;
+    const columns = spec.columns
+      .map((c) => (typeof c === "string" ? { name: c } : c))
+      .filter((c) => live.has(c.name))
+      .map((c) => ({ spec: c, type: live.get(c.name)! }));
+    out.push({ spec, columns, hasDeletedAt: live.has("deleted_at") });
+  }
+  return out;
+}
+
+/** `SELECT … FROM main.<table>` serving the curated view of one table. */
+function cteFor(t: ReturnType<typeof liveTables>[number], hidden: string[]): string {
+  const list = hidden.length ? `(${hidden.map(quoteStr).join(", ")})` : "";
+  const where: string[] = [];
+  if (t.hasDeletedAt) where.push("t.deleted_at IS NULL");
+  const cols = t.columns.map(({ spec }) => {
+    const col = `t.${quoteId(spec.name)}`;
+    if (!list || !spec.note) return col;
+    if (spec.note === "row") {
+      where.push(`(${col} IS NULL OR ${col} NOT IN ${list})`);
+      return col;
+    }
+    if (spec.note === "ref") return `CASE WHEN ${col} IN ${list} THEN NULL ELSE ${col} END AS ${quoteId(spec.name)}`;
+    return `(SELECT json_group_array(j.value) FROM json_each(CASE WHEN json_valid(${col}) THEN ${col} ELSE '[]' END) j WHERE j.value NOT IN ${list}) AS ${quoteId(spec.name)}`;
+  });
+  return `${quoteId(t.spec.name)} AS (SELECT ${cols.join(", ")} FROM main.${quoteId(t.spec.name)} t${where.length ? ` WHERE ${where.join(" AND ")}` : ""})`;
+}
+
+class QueryRefused extends Error {}
+
+/** Names of every schema object, virtual-table module and attached database: none may be named unless curated. */
+function forbiddenNames(db: Database.Database, exposed: Set<string>): Set<string> {
+  const names = new Set<string>(["main", "temp"]);
+  for (const r of db.prepare("SELECT name FROM sqlite_schema").all() as { name: string }[]) names.add(r.name.toLowerCase());
+  for (const r of db.prepare("SELECT name FROM pragma_database_list").all() as { name: string }[]) names.add(r.name.toLowerCase());
+  for (const r of db.prepare("SELECT name FROM pragma_module_list").all() as { name: string }[]) names.add(r.name.toLowerCase());
+  for (const n of exposed) names.delete(n);
+  for (const n of ALLOWED_MODULES) names.delete(n);
+  for (const n of BLOCKED_FUNCTIONS) names.add(n);
+  return names;
+}
+
+/** Root pages of the curated tables and their indexes: the only b-trees a query may open. */
+function allowedRootPages(db: Database.Database, exposed: Set<string>): Set<number> {
+  const rows = db.prepare("SELECT tbl_name, rootpage FROM sqlite_schema WHERE type IN ('table', 'index') AND rootpage > 0").all() as { tbl_name: string; rootpage: number }[];
+  return new Set(rows.filter((r) => exposed.has(r.tbl_name.toLowerCase())).map((r) => r.rootpage));
+}
+
+function checkTokens(db: Database.Database, tokens: SqlToken[], exposed: Set<string>): void {
+  if (tokens.length === 0) throw new QueryRefused("Empty query.");
+  const first = tokens[0];
+  if (!["select", "with", "values"].some((w) => isKeyword(first, w))) {
+    throw new QueryRefused("Only read queries run here: start with SELECT or WITH. Nothing can be written through this tool.");
+  }
+  if (tokens.some((t) => t.kind === "op" && t.value === ";")) throw new QueryRefused("One statement at a time (no `;`).");
+  if (tokens.some((t) => t.kind === "param")) throw new QueryRefused("Write values into the query; parameters (?, :name) aren't supported.");
+  const forbidden = forbiddenNames(db, exposed);
+  for (const t of tokens) {
+    if (t.kind !== "ident") continue;
+    const v = t.value;
+    if (v === "main" || v === "temp") throw new QueryRefused("Use plain table names (notes, not main.notes).");
+    if (v.startsWith("sqlite_") || v.startsWith("pragma_") || forbidden.has(v)) {
+      throw new QueryRefused(`"${t.text}" isn't available. Readable tables: ${[...exposed].join(", ")}. Call get_db_schema for their columns.`);
+    }
+  }
+  // A string literal can stand in for a table name (FROM 'x'); refuse the ones that name a virtual table,
+  // which the root-page check can't see. Real tables named this way are caught by the root-page check.
+  const modules = new Set((db.prepare("SELECT lower(name) AS name FROM sqlite_schema WHERE type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%'").all() as { name: string }[]).map((r) => r.name));
+  for (const t of tokens) {
+    if (t.kind === "string" && (modules.has(t.value) || t.value.startsWith("pragma_") || t.value.startsWith("sqlite_"))) {
+      throw new QueryRefused(`"${t.value}" isn't available.`);
+    }
+  }
+  const loops = recursiveCtes(tokens);
+  if (loops.length) throw new QueryRefused(`Recursive CTEs aren't supported (${loops.join(", ")}).`);
+}
+
+/** Wrap the query in the curated CTEs for every exposed table it names. */
+function wrapQuery(src: string, tokens: SqlToken[], ctes: Map<string, string>): string {
+  const named = new Set(tokens.filter((t) => t.kind === "ident" || t.kind === "string").map((t) => t.value));
+  const used = [...ctes.entries()].filter(([name]) => named.has(name)).map(([, sql]) => sql);
+  if (used.length === 0) return src;
+  if (isKeyword(tokens[0], "with")) {
+    // Our CTEs go first so the query's own CTEs can read them.
+    let rest = tokens[1].start;
+    if (isKeyword(tokens[1], "recursive")) rest = tokens[2]?.start ?? src.length;
+    return `WITH ${used.join(",\n")},\n${src.slice(rest)}`;
+  }
+  return `WITH ${used.join(",\n")}\n${src}`;
+}
+
+/** Refuse a compiled program that writes or opens a b-tree outside the curated set. */
+function checkProgram(db: Database.Database, sql: string, allowedPages: Set<number>): void {
+  const ops = db.prepare(`EXPLAIN ${sql}`).all() as { opcode: string; p2: number; p3: number }[];
+  for (const op of ops) {
+    if (op.opcode === "OpenWrite" || op.opcode === "VUpdate" || op.opcode === "Destroy" || op.opcode === "Clear") {
+      throw new QueryRefused("Only read queries run here.");
+    }
+    if ((op.opcode === "OpenRead" || op.opcode === "ReopenIdx") && (op.p3 !== 0 || !allowedPages.has(op.p2))) {
+      throw new QueryRefused("That query reads a table this tool doesn't expose. Call get_db_schema for the readable tables.");
+    }
+  }
+}
+
+function cell(v: unknown): unknown {
+  if (typeof v === "bigint") return Number.isSafeInteger(Number(v)) ? Number(v) : v.toString();
+  if (v instanceof Uint8Array) return `<blob ${v.byteLength} bytes>`;
+  if (typeof v === "string" && v.length > MAX_CELL_CHARS) return `${v.slice(0, MAX_CELL_CHARS)}… [${v.length - MAX_CELL_CHARS} more characters]`;
+  return v;
+}
+
+/** Run `fn` with the connection refusing writes, restoring the previous setting after. */
+function withQueryOnly<T>(db: Database.Database, fn: () => T): T {
+  const was = db.pragma("query_only", { simple: true }) as number;
+  if (!was) db.pragma("query_only = ON");
+  try {
+    return fn();
+  } finally {
+    if (!was) db.pragma("query_only = OFF");
+  }
+}
+
+export function get_db_schema(db: Database.Database, args: Args): unknown {
+  const want = typeof args.table === "string" && args.table.trim() ? args.table.trim().toLowerCase() : undefined;
+  const tables = liveTables(db).filter((t) => !want || t.spec.name === want);
+  if (want && tables.length === 0) return { error: `No readable table "${want}". Tables: ${liveTables(db).map((t) => t.spec.name).join(", ")}` };
+  const hidden = [...agentHiddenNoteIds(db)];
+  return {
+    dialect: "sqlite",
+    notes: SCHEMA_NOTES,
+    tables: tables.map((t) => {
+      const rows = (db.prepare(`WITH ${cteFor(t, hidden)} SELECT count(*) AS n FROM ${quoteId(t.spec.name)}`).get() as { n: number }).n;
+      return {
+        name: t.spec.name,
+        about: t.spec.about,
+        rows,
+        columns: t.columns.map(({ spec, type }) => `${spec.name} ${type}`).join(", "),
+      };
+    }),
+  };
+}
+
+export function query_db(db: Database.Database, args: Args): unknown {
+  const src = String(args.sql ?? "").trim().replace(/;\s*$/, "");
+  const limit = Math.min(Math.max(Math.trunc(Number(args.limit ?? DEFAULT_LIMIT)) || DEFAULT_LIMIT, 1), MAX_LIMIT);
+  const live = liveTables(db);
+  const exposed = new Set(live.map((t) => t.spec.name));
+  try {
+    const tokens = tokenizeSql(src);
+    checkTokens(db, tokens, exposed);
+    const hidden = [...agentHiddenNoteIds(db)];
+    const ctes = new Map(live.map((t) => [t.spec.name, cteFor(t, hidden)] as const));
+    const sql = wrapQuery(src, tokens, ctes);
+    const stmt = db.prepare(sql);
+    if (!stmt.reader || !stmt.readonly) throw new QueryRefused("Only read queries run here.");
+    checkProgram(db, sql, allowedRootPages(db, exposed));
+    return withQueryOnly(db, () => {
+      stmt.raw(true);
+      const columns = stmt.columns().map((c) => c.name);
+      const rows: unknown[][] = [];
+      let truncated = false;
+      for (const row of stmt.iterate() as IterableIterator<unknown[]>) {
+        if (rows.length >= limit) {
+          truncated = true;
+          break; // leaving the loop closes the iterator and resets the statement
+        }
+        rows.push(row.map(cell));
+      }
+      return {
+        columns,
+        rows,
+        rowCount: rows.length,
+        ...(truncated ? { truncated: true, hint: `Stopped at ${limit} rows. Aggregate in SQL or narrow the WHERE clause rather than raising the limit.` } : {}),
+      };
+    });
+  } catch (err) {
+    if (err instanceof QueryRefused || err instanceof SqlSyntaxError) return { error: err.message };
+    return { error: `SQL error: ${errMsg(err)}` };
+  }
+}

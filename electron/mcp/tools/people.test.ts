@@ -252,6 +252,13 @@ describe("private persona notes", () => {
     people: [
       { action: "query" }, { action: "get", name: "Ana Ruiz" }, { action: "timeline", name: "Ana Ruiz" }, { action: "relationships" },
     ],
+    get_db_schema: [{}, { table: "notes" }],
+    query_db: [
+      { sql: "SELECT * FROM notes" }, { sql: "SELECT group_concat(content, ' ') AS c FROM notes" },
+      { sql: "SELECT id, title FROM notes" }, { sql: "SELECT * FROM task_cards" }, { sql: "SELECT * FROM people" },
+      { sql: "SELECT * FROM note_mentions" }, { sql: "SELECT * FROM person_edges" },
+    ],
+    calculate: [{ expression: "1+1" }],
   };
 
   it("lists a call for every read tool (so a new read tool can't skip this test)", () => {

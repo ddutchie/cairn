@@ -30,15 +30,16 @@ const RUN_SCRIPT = "run_script";
 
 // ── Legacy copies, verbatim ────────────────────────────────────────────────
 // automation-approval isReadTool (READ_TOOL_PREFIXES + codebase_query)
+// (+ query_db and calculate, read-only tools added after the copies were replaced)
 const legacyIsReadTool = (name: string): boolean => {
-  if (name === "codebase_query" || name === "codebase_map") return true;
+  if (name === "codebase_query" || name === "codebase_map" || name === "query_db" || name === "calculate") return true;
   return ["get_", "list_", "search_"].some((p) => name.startsWith(p));
 };
 // automation-approval isExternalTool (/^(?:mcp|svc)__/)
 const legacyIsExternalTool = (name: string): boolean => /^(?:mcp|svc)__/.test(name);
 // tool-schemas toolCategory's read arm
 const legacyToolCategoryRead = (name: string): boolean =>
-  name === "codebase_query" || name === "codebase_map" ||
+  name === "codebase_query" || name === "codebase_map" || name === "query_db" || name === "calculate" ||
   name.startsWith("get_") ||
   name.startsWith("list_") ||
   name.startsWith("search_");

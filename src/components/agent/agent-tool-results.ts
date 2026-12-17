@@ -22,7 +22,7 @@ export const READ_ONLY_TOOLS = new Set([
   "list_notes", "get_note", "search_notes",
   "list_tasks", "get_task", "search_tasks", "list_ready_tasks",
   "get_idea_flow",
-  "get_context", "get_item", "get_graph", "get_today",
+  "get_context", "get_item", "get_graph", "get_today", "get_db_schema",
 ]);
 
 /** `type` ("note" | "task") from a get_item result, or undefined. */

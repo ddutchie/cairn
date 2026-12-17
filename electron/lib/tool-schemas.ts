@@ -322,6 +322,31 @@ export const TOOL_SCHEMAS = {
     }),
   },
 
+  // ── SQL and math ──────────────────────────────────────────────────────────────
+
+  get_db_schema: {
+    description: "Tables and columns query_db can read (notes, tasks, board columns, projects, tags, people, teams, meetings), with row counts and SQL tips. Call once before writing a query.",
+    schema: z.object({
+      table: sStrOpt.describe("One table only; omit for all"),
+    }),
+  },
+
+  query_db: {
+    description: "Run one read-only SQLite SELECT over the workspace's tables (see get_db_schema) and get rows back. Best for counts, totals, groupings and filters across many notes or tasks in one call: aggregate in SQL instead of listing rows. Writes are refused. Notes the user keeps from AI are never visible.",
+    schema: z.object({
+      sql:   sStr.describe("A single SELECT or WITH … SELECT statement"),
+      limit: z.number().int().min(1).max(500).optional().describe("Most rows to return (default 50, max 500)"),
+    }),
+  },
+
+  calculate: {
+    description: "Evaluate a math expression exactly, e.g. salary raises, monthly vs yearly, percentages, totals. Use it instead of doing arithmetic yourself, and show the user the expression. Supports + - * / // ^ % (50% = 0.5), parentheses, mod, and abs, round(x, places), floor, ceil, trunc, min, max, sum, avg, sqrt, pow, pi. No thousands separators.",
+    schema: z.object({
+      expression: sStr.describe("e.g. round(85000 * 1.035^3, 2) or (92000 - 85000) / 85000 * 100"),
+      decimals:   z.number().int().min(0).max(50).optional().describe("Places to round a non-terminating answer to (default 10)"),
+    }),
+  },
+
   // ── Codebase index (coding + MCP; not chat) ───────────────────────────────────
 
   codebase_reindex: {

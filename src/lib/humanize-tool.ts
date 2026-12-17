@@ -248,6 +248,9 @@ export function humanizeTool(name: string, args: ToolArgs = {}, lookup: CairnNam
     case "get_today": return typeof args.date === "string" && args.date ? { pre: "Read the Today brief for", obj: args.date } : { pre: "Read the Today brief" };
     case "ask_questions": return { pre: "Asked", obj: count(args.questions, "question") };
     case "get_idea_flow": return { pre: "Read the idea flow" };
+    case "get_db_schema": return { pre: "Read the database tables" };
+    case "query_db": return { pre: "Queried the workspace" };
+    case "calculate": return typeof args.expression === "string" && args.expression ? { pre: "Calculated", obj: short(args.expression) } : { pre: "Calculated" };
     case "get_user_writing_style": return { pre: "Read the writing style" };
     case "update_user_writing_style": return typeof args.section === "string" && args.section.trim()
       ? { pre: "Added to writing style", obj: short(args.section) }

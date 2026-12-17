@@ -17,11 +17,12 @@ const CAIRN_READ_PREFIXES: readonly string[] = ["get_", "list_", "search_"];
  * True for read-only tool names — never gated by the automation approval
  * policy and labelled "read" by the tool inventory / MCP listing.
  *
- * `codebase_query` and `codebase_map` are read-only (READ in
- * `shared/agent/tool-risk.ts`) but match no prefix, so they are named explicitly.
+ * `codebase_query`, `codebase_map`, `query_db` (read-only SQL) and `calculate`
+ * are read-only (READ in `shared/agent/tool-risk.ts`) but match no prefix, so
+ * they are named explicitly.
  */
 export function isCairnReadTool(name: string): boolean {
-  if (name === "codebase_query" || name === "codebase_map") return true;
+  if (name === "codebase_query" || name === "codebase_map" || name === "query_db" || name === "calculate") return true;
   return CAIRN_READ_PREFIXES.some((p) => name.startsWith(p));
 }
 
