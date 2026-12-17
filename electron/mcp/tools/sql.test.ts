@@ -193,6 +193,7 @@ describe("query_db", () => {
     expect(q("WITH c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM notes JOIN projects ON projects.id = notes.project_id, c) SELECT count(*) FROM c").error).toMatch(/Recursive/);
     expect(q("WITH c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM (c)) SELECT count(*) FROM c").error).toMatch(/Recursive/);
     expect(q("WITH c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM notes JOIN c) SELECT count(*) FROM c").error).toMatch(/Recursive/);
+    expect(q("WITH c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM notes WHERE x IN c) SELECT count(*) FROM c").error).toMatch(/Recursive/);
   });
 
   it("allows a CTE whose name is also a column alias or a string in it", () => {
@@ -201,6 +202,8 @@ describe("query_db", () => {
     // A selected column named like the CTE, or a string after a comma in the select list.
     expect(q("WITH id AS (SELECT id FROM notes WHERE id = 'n1') SELECT * FROM id").rows).toEqual([["n1"]]);
     expect(q("WITH c AS (SELECT 1, 'c') SELECT * FROM c").rows).toEqual([[1, "c"]]);
+    expect(q("WITH c AS (SELECT 1 WHERE 'c' IN ('c')) SELECT * FROM c").rows).toEqual([[1]]);
+    expect(q("WITH c AS (SELECT 1 WHERE 'c' IN ('x', 'c')) SELECT * FROM c").rows).toEqual([[1]]);
     expect(q("WITH c AS (SELECT count(*), max(title) AS c FROM notes, projects WHERE notes.project_id = projects.id) SELECT * FROM c").rows).toEqual([[2, "Plan"]]);
   });
 

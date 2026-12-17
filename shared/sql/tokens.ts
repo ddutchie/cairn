@@ -206,20 +206,23 @@ function commaInFromList(tokens: SqlToken[], i: number): boolean {
 
 /**
  * True when the token at `i` sits where SQLite reads a table name: after FROM,
- * JOIN or IN, after a comma in a FROM list, or inside parentheses opened in one
- * of those places (`FROM (c)`). Names elsewhere (a selected column called like
- * the CTE, a string in a select list) are not references. Identifiers and
- * strings both count, since SQLite accepts `FROM 'x'`.
+ * JOIN or IN, after a comma in a FROM list, or inside parentheses opened after
+ * FROM, JOIN or such a comma (`FROM (c)`). Names elsewhere (a selected column
+ * called like the CTE, a string in a select list or an `IN (...)` value list)
+ * are not references. Identifiers and strings both count, since SQLite
+ * accepts `FROM 'x'`.
  */
 function canBeTableRef(tokens: SqlToken[], i: number): boolean {
   const t = tokens[i];
   if (t.kind !== "ident" && t.kind !== "string") return false;
   // A function call (`x(`); a CTE can't take arguments.
   if (t.kind === "ident" && isOp(tokens[i + 1], "(")) return false;
+  // `x IN c` reads a table; `x IN ('c', ...)` is a list of values.
+  if (isKeyword(tokens[i - 1], "in")) return true;
   let p = i - 1;
   while (isOp(tokens[p], "(")) p--;
   const prev = tokens[p];
-  if (isKeyword(prev, "from") || isKeyword(prev, "join") || isKeyword(prev, "in")) return true;
+  if (isKeyword(prev, "from") || isKeyword(prev, "join")) return true;
   return isOp(prev, ",") && commaInFromList(tokens, p);
 }
 
