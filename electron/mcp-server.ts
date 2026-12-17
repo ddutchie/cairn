@@ -31,6 +31,8 @@ import {
 } from "./mcp/db";
 import type { DbRow } from "./host-shared/db-mappers";
 import { executeTool } from "./mcp/tools";
+import { SQL_WORKER_FLAG, configureSqlWorker } from "./mcp/tools/sql-runner";
+import { runSqlWorker } from "./mcp/tools/sql-worker";
 import { sendJson } from "./lib/http-json";
 
 export { executeTool };
@@ -242,7 +244,28 @@ export function startMcpServer(binding: WorkspaceBinding): http.Server {
 // Invoked by OpenCode via: node dist-mcp/mcp-server.js
 // Uses stdio transport so OpenCode can communicate via stdin/stdout.
 
-if (require.main === module) {
+/**
+ * How this server starts itself as query_db's SQL process (see sql-runner.ts):
+ * the packaged binary takes the flag directly; under node or Electron-as-node
+ * it re-runs this script with the same loader flags.
+ */
+function selfSqlWorker(): Parameters<typeof configureSqlWorker>[0] {
+  const inPkg = Boolean((process as unknown as { pkg?: unknown }).pkg);
+  const env = { ...process.env };
+  // pkg reads PKG_EXECPATH as "run argv[1] as a script"; the child must start the bundled entry instead.
+  delete env.PKG_EXECPATH;
+  return {
+    command: process.execPath,
+    args: inPkg ? [SQL_WORKER_FLAG] : [...process.execArgv, process.argv[1], SQL_WORKER_FLAG],
+    env,
+    nativeBinding: MCP_NATIVE_BINDING,
+  };
+}
+
+if (require.main === module && process.argv.includes(SQL_WORKER_FLAG)) {
+  runSqlWorker();
+} else if (require.main === module) {
+  configureSqlWorker(selfSqlWorker());
   const dbPath = findDbPath();
   if (!dbPath) {
     process.stderr.write(

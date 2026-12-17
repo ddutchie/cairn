@@ -10,6 +10,7 @@
     "test:changed": "vitest run --changed origin/main",
     "test:live": "CAIRN_LIVE_TESTS=1 CAIRN_LIVE=1 vitest run",
     "test:unit": "vitest run --project node",
+    "compare:sql-tools": "cross-env CAIRN_COMPARE=1 vitest run --project node electron/mcp/sql-tools-compare.test.ts",
     "bench:graph": "vitest bench --project 'node*' --run electron/db/bench/graph.bench.ts",
     "bench:graph-ui": "playwright test -c playwright.perf.config.ts graph-perf",
     "bench:graph-settle": "playwright test -c playwright.perf.config.ts graph-settle",
