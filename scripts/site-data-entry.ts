@@ -1,21 +1,7 @@
 import { TOOL_SCHEMAS, CHAT_ONLY_TOOLS, CHAT_EXCLUDED_TOOLS, toolCategory } from "../electron/lib/tool-schemas";
-import { NUMBERED_VIEWS, FIRST_RUN_HIDDEN, visibleNumberedViews, buildShortcutMap } from "../src/components/layout/sidebar-utils";
+import { CONTENT_VIEW_LABELS, FIRST_RUN_HIDDEN, visibleNumberedViews, buildShortcutMap } from "../src/components/layout/sidebar-utils";
 
-// View labels mirror src/components/settings/ShortcutsSettings.tsx.
-const LABELS: Record<string, string> = {
-  overview: "Overview",
-  notes: "Notes",
-  board: "Board",
-  calendar: "Calendar",
-  flow: "Idea Flow",
-  agent: "Agent",
-  graph: "Knowledge Graph",
-  insights: "Insights",
-  automations: "Automations",
-  usage: "Usage",
-  people: "People",
-  today: "Today",
-};
+const LABELS: Record<string, string> = CONTENT_VIEW_LABELS;
 
 const chatOnly = new Set<string>(CHAT_ONLY_TOOLS as readonly string[]);
 const chatExcluded = new Set<string>(CHAT_EXCLUDED_TOOLS as readonly string[]);

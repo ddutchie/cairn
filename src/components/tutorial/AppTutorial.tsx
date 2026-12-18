@@ -84,8 +84,8 @@ const TUTORIAL_STEPS: TutorialStep[] = [
   {
     selector: '[data-tutorial="agent-view"]',
     view: "agent",
-    title: "Agent for code",
-    content: "Work on a project's code. The agent reads and edits files and runs commands in a sandbox, and asks before anything risky. Its session sits in the sidebar on the right, which switches between Agent and Chat and hides to leave the code; files, notes and tasks it opens show in the workbench beside it.",
+    title: "Codebase",
+    content: "Work on a project's code. The agent reads and edits files and runs commands in a sandbox, and asks before anything risky. Switch between Chat and Agent in the right sidebar or hide it to give the workbench more room.",
     placement: "right"
   },
   {
@@ -113,7 +113,7 @@ const TUTORIAL_STEPS: TutorialStep[] = [
     selector: '[data-tutorial="chat-toggle"]',
     view: "overview",
     title: "Chat",
-    content: "Open the Chat drawer to ask questions, search your notes, plan work or write documentation. When a chat turns into code work, continue it in Agent.",
+    content: "Open the Chat drawer to ask questions, search your notes, plan work or write documentation. When a chat turns into code work, continue it with an agent in Codebase.",
     placement: "left"
   }
 ];

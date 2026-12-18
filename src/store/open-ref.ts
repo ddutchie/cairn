@@ -53,5 +53,5 @@ export function openRef(target: RefTarget, surface: ConversationSurface): void {
 export function openRefHint(target: Pick<RefTarget, "type">, surface: ConversationSurface): string {
   if (surface === "agent") return "Preview here";
   if (isView(useCairnStore.getState().activeView, "chat")) return "Preview";
-  return target.type === "note" ? "Open in Notes" : target.type === "task" ? "Open in Board" : target.type === "person" ? "Open in People" : "Open in Agent";
+  return target.type === "note" ? "Open in Notes" : target.type === "task" ? "Open in Board" : target.type === "person" ? "Open in People" : "Open in Codebase";
 }

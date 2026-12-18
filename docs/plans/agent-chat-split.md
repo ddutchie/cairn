@@ -255,7 +255,7 @@ Each phase lands alone and leaves the app working.
    `session-popout.ts`). The agent pane takes the pixel skin with the drawer. Tutorial copy
    updated. Not done: a focus trap in the floating drawer (it is marked, not inert).
 4d **done** (after 3.3.9): one right sidebar. The chat no longer floats beside the agent pane:
-   on the Agent view the drawer lies exactly over the agent column (`--agent-pane-w` is the
+   in Codebase the drawer lies exactly over the agent column (`--agent-pane-w` is the
    column's own width; the column's divider resizes both) and the column underneath is inert.
    `AgentSidebarSwitch` ("Agent | Chat", plus Hide) heads both the session host and the chat
    header there; the Chat side is simply `chatOpen`, so ⌘/ and chat rows land on it, and
@@ -307,5 +307,6 @@ Each phase lands alone and leaves the app working.
 
 - **Pixel skin:** when the office skin is on (`officeOpen`), the coding pane takes it too, the same
   way the drawer does today (`data-pixel="office"` on its container), so both surfaces match.
-- **Toggle label:** "Chats | Agent", matching the view's name. Read "Coding" elsewhere in this plan
-  as the Agent segment.
+- **Navigation (2026-12-18)** The view is now Codebase. Its Chats | Agents history and
+  Agent | Chat panel use the same selection. Other views retain the per-window history filter.
+  In compact windows, Conversations | Workbench and ⌘⇧B use the same visibility setting.

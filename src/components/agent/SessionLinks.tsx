@@ -2,7 +2,7 @@
 
 /**
  * Links between the chat drawer and the Agent view:
- * - "Continued in Agent" on a chat that was forked into an agent session.
+ * - "Continued in Codebase" on a chat that was forked into an agent session.
  * - "Started from chat" (or "Forked from") on the agent session that came from one.
  * - "Back to <view>" on the agent pane after a jump from another view.
  */
@@ -29,7 +29,7 @@ export function ChatForkLink({ threadId }: { threadId: string | null }) {
   return (
     <div className={LINK_BAR} data-testid="chat-fork-link">
       <Bot size={11} className="flex-shrink-0" aria-hidden />
-      <span className="flex-shrink-0">Continued in Agent:</span>
+      <span className="flex-shrink-0">Continued in Codebase:</span>
       <button type="button" className={LINK} title={newest.taskTitle} onClick={() => void openCodingSession(newest.id, { summary: newest })}>
         <span className="truncate">{newest.taskTitle || "Agent session"}</span>
         <ArrowUpRight size={11} className="flex-shrink-0" aria-hidden />

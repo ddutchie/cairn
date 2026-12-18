@@ -21,7 +21,7 @@ export const CONTENT_VIEW_LABELS: Record<AppUIState["lastContentView"], string> 
   usage: "Usage",
   people: "People",
   settings: "Settings",
-  agent: "Agent",
+  agent: "Codebase",
   arcade: "Arcade",
 };
 

@@ -134,7 +134,7 @@ const FEATURES = [
       "Mobile Companion App: An offline-first mobile client for notes, tasks, boards, folders, and AI chat — markdown parity with the desktop, reconciling when connected.",
       "Device Sync: Connect a shared cloud folder (iCloud, Dropbox, Syncthing) that your phone also points at — offline-first, append-only oplog files, never your database.",
       "Conflict-Safe Reconciliation: Concurrent edits resolve with last-writer-wins plus a preserved conflicted copy, with a side-by-side resolution dialog and automatic merge.",
-      "Codebase Architecture: The Agent view visualises the indexed codebase — a zoomable module map, dependency matrix and graph, with explain-with-AI and a contextual editor panel.",
+      "Codebase Architecture: The Codebase view visualises the indexed project — a zoomable module map, dependency matrix and graph, with explain-with-AI and a contextual editor panel.",
     ],
   },
   {
@@ -309,12 +309,12 @@ const FEATURES = [
   {
     id: "v3.3.7-agent-workbench",
     version: "v3.3.7",
-    title: "Chat and Agent, side by side",
+    title: "Chat and Agent in Codebase",
     category: "Coding",
     description:
-      "Chat is for questions and planning; the Agent view is where code gets written. Agent sessions now sit beside a workbench that shows what they open and change, and you hear about an agent that needs you from any view.",
+      "Use Chat for questions and planning. In Codebase, switch to Agent to work on files and review changes in the workbench. You can see when an agent needs you from any view.",
     highlights: [
-      "Chats | Agent: The sidebar switches between your chats and your agent sessions, with running ones first. Continue a chat in Agent and each links to the other.",
+      "Chats | Agents: Switch between chats and agent sessions in the sidebar. When you continue a chat with an agent, each conversation links back to the other.",
       "Workbench tabs: Files, notes, tasks and people the agent links to open as preview tabs beside the session. The Touched tab and This session diff show what it changed.",
       "Needs you: A button in the top bar shows when an agent is waiting for an approval or an answer, on any view, and lets you allow a simple one in place.",
       "Focus and keys: Focus mode gives the conversation the room. ⌘L sends your editor selection to the agent, ⌘J folds the shell.",

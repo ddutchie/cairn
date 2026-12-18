@@ -93,6 +93,7 @@ export function AgentView() {
   // Below NARROW_VIEW_WIDTH the file tree folds away first (a button brings it
   // back); below COMPACT_VIEW_WIDTH one pane shows at a time. The view never
   // gives way to the chat: the chat takes the agent column's place instead.
+  const agentPaneRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const [viewWidth, setViewWidth] = useState(0);
   // 0 while hidden (display: none): keep the last real width.
@@ -101,7 +102,6 @@ export function AgentView() {
   const hasCodebase = !!projects.find((p) => p.id === activeProjectId)?.codeDirectory;
   const compact = hasCodebase && viewWidth > 0 && viewWidth < COMPACT_VIEW_WIDTH;
   const narrow = viewWidth > 0 && viewWidth < NARROW_VIEW_WIDTH;
-  const [compactPane, setCompactPane] = useState<"agent" | "workbench">("agent");
   const [treeShownNarrow, setTreeShownNarrow] = useState(false);
   // Focus mode is a side-by-side layout; a compact view already shows one pane.
   const focusMode = focusSetting && !compact;
@@ -109,7 +109,11 @@ export function AgentView() {
   // ⌘L asks for the composer; opening something from the session shows the workbench.
   useEffect(() => {
     // ⌘L, a picked session or the focus button: the agent side of the sidebar comes forward.
-    const onComposer = () => { setCompactPane("agent"); showAgentSide(); };
+    const onComposer = () => {
+      showAgentSide();
+      // With no composer mounted, put keyboard focus on the empty state's action.
+      requestAnimationFrame(() => agentPaneRef.current?.querySelector<HTMLButtonElement>("[data-new-agent-session]")?.focus());
+    };
     window.addEventListener(AGENT_COMPOSER_FOCUS_EVENT, onComposer);
     return () => window.removeEventListener(AGENT_COMPOSER_FOCUS_EVENT, onComposer);
   }, []);
@@ -118,27 +122,15 @@ export function AgentView() {
   useEffect(() => {
     if (lastShownItem.current === shownItem) return;
     lastShownItem.current = shownItem;
-    queueMicrotask(() => setCompactPane("workbench"));
-  }, [shownItem]);
-  // Opening the chat (⌘/, a chat row, the switch) shows the sidebar on its Chat side:
-  // unhide it, leave focus mode (the agent's full-screen layout), and in a compact
-  // view show the sidebar rather than the workbench.
-  const chatShownRef = useRef(chatOverlay);
+    if (visible && compact && !chatOverlay) setSidebarHidden(true);
+  }, [shownItem, visible, compact, chatOverlay, setSidebarHidden]);
+  // The drawer and both history selectors share the same sidebar visibility.
   useEffect(() => {
-    const opened = chatOverlay && !chatShownRef.current;
-    chatShownRef.current = chatOverlay;
     if (!visible || !chatOverlay) return;
     const st = useCairnStore.getState();
     if (st.agentSidebarHidden) st.setAgentSidebarHidden(false);
-    if (opened && st.agentFocusMode) st.toggleAgentFocusMode();
-    if (opened) queueMicrotask(() => setCompactPane("agent"));
+    if (st.agentFocusMode) st.toggleAgentFocusMode();
   }, [chatOverlay, visible]);
-  // A compact view shows one pane at a time: hiding the sidebar there shows the workbench.
-  useEffect(() => {
-    if (!compact || !sidebarHidden) return;
-    queueMicrotask(() => setCompactPane("workbench"));
-    setSidebarHidden(false);
-  }, [compact, sidebarHidden, setSidebarHidden]);
   // A project without a codebase still shows its coding sessions (read them,
   // keep talking to them); the column only hides when there is none.
   const hasProjectSession = useCairnStore((s) => s.terminalSessions.some((t) =>
@@ -186,7 +178,6 @@ export function AgentView() {
   // DOM refs for the resizable tree pane — mutated directly,
   // never stored in React state, so no re-render occurs during drag.
   const treePaneRef      = useRef<HTMLDivElement>(null);
-  const agentPaneRef     = useRef<HTMLDivElement>(null);
   const agentDividerRef  = useRef<HTMLDivElement>(null);
   const leftDividerRef   = useRef<HTMLDivElement>(null);
   const bottomDividerRef = useRef<HTMLDivElement>(null);
@@ -213,7 +204,7 @@ export function AgentView() {
   // workbench shown in a compact view, there is no column to cover and the
   // drawer keeps its usual width (UnifiedChatPanel falls back when unset).
   const columnShown = !sidebarHidden && (!!codeDirectory || hasProjectSession);
-  const sideBySide = columnShown && !(focusMode && codeDirectory) && !(compact && compactPane === "workbench");
+  const sideBySide = columnShown && !(focusMode && codeDirectory);
   // The agent column under the chat: out of reach of keyboard and screen reader.
   const chatCoversColumn = visible && chatOverlay && sideBySide;
   useEffect(() => {
@@ -284,12 +275,12 @@ export function AgentView() {
           // Focus mode: the conversation takes the room, in a readable column (scales with the font size).
           focusMode && codeDirectory && "order-1 !w-auto flex-1 max-w-none items-center bg-[var(--surface)]",
           // Compact: the agent pane fills the view, or steps aside for the workbench.
-          compact && (compactPane === "agent" ? "!w-auto flex-1 max-w-none" : "hidden"),
+          compact && "!w-auto flex-1 max-w-none",
           // Hidden, not unmounted: sessions and terminals keep running.
           !columnShown && "hidden",
         )}
         aria-hidden={chatCoversColumn || undefined}
-        {...(chatCoversColumn ? ({ inert: true } as unknown as React.HTMLAttributes<HTMLDivElement>) : {})}
+        inert={chatCoversColumn}
       >
         <div className={cn("flex flex-col flex-1 min-h-0 w-full", focusMode && codeDirectory && "max-w-[52rem]")}>
           <AgentSessionHost visible={visible} />
@@ -300,7 +291,7 @@ export function AgentView() {
 
   // With the sidebar hidden: a button to bring it back, with a dot while the agent works or needs you.
   const activityLabel = agentActivityLabel(activity);
-  const showSidebarButton = sidebarHidden && (!!codeDirectory || hasProjectSession) && (
+  const showSidebarButton = !compact && sidebarHidden && (!!codeDirectory || hasProjectSession) && (
     <IconButton
       label={activityLabel ? `Show sidebar (agent: ${activityLabel})` : "Show sidebar"}
       shortcut={agentSidebarShortcut()}
@@ -344,9 +335,9 @@ export function AgentView() {
         <SegmentedControl
           size="sm"
           ariaLabel="Shown pane"
-          value={compactPane}
-          onChange={setCompactPane}
-          options={[{ value: "agent", label: "Agent" }, { value: "workbench", label: "Workbench" }]}
+          value={sidebarHidden ? "workbench" : "agent"}
+          onChange={(pane) => setSidebarHidden(pane === "workbench")}
+          options={[{ value: "agent", label: "Conversations" }, { value: "workbench", label: "Workbench" }]}
         />
       </div>
     )}
@@ -355,7 +346,7 @@ export function AgentView() {
       "flex flex-col flex-1 min-w-0 min-h-0 overflow-hidden",
       // Focus mode: the workbench (its tab strip and the open tabs) is a panel on the right.
       focusMode && "order-2 flex-none w-[42%] min-w-[320px] border-l border-[var(--border)]",
-      compact && compactPane === "agent" && "hidden",
+      compact && !sidebarHidden && "hidden",
     )}>
       {/* ── Main layout row ── */}
       <div className="flex flex-1 min-h-0 overflow-hidden flex-row">

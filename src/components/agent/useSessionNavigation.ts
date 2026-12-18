@@ -4,7 +4,7 @@ import { useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useCairnStore } from "@/store";
 import type { SessionKind, SessionPresentation } from "@/types";
-import { openCodingSession } from "@/store/coding-sessions";
+import { openCodingSession, showAgentSide } from "@/store/coding-sessions";
 
 export interface SessionNavigationTarget {
   sourceId: string;
@@ -51,6 +51,7 @@ export function useSessionNavigation() {
       // External agents' terminals are tabs in the Agent view.
       useCairnStore.getState().setActiveAgentTab(target.sourceId);
       useCairnStore.getState().jumpToAgentView(returnView);
+      showAgentSide();
     } else {
       selectSession(target.sourceId, target.kind, presentation);
     }

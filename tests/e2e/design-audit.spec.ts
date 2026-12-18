@@ -149,7 +149,7 @@ const SHOTS: Shot[] = [
   { file: "62-narrow-notes.png", view: "notes", viewport: NARROW },
   { file: "63-narrow-chat-drawer.png", view: "board", viewport: NARROW, setup: openChat },
   { file: "64-narrow-settings.png", view: "settings", viewport: NARROW, setup: settingsPage("Chat") },
-  // At 900px the Agent view shows one pane at a time (Agent | Workbench).
+  // At 900px Codebase shows one pane at a time (Conversations | Workbench).
   { file: "64a-narrow-agent.png", view: "agent", viewport: NARROW },
   { file: "64b-narrow-agent-chat.png", view: "agent", viewport: NARROW, setup: openChat },
 ];

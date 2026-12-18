@@ -44,7 +44,7 @@ export function UnifiedChatPanel({ prefill, onPrefillConsumed }: UnifiedChatPane
   const dividerRef = useRef<HTMLDivElement>(null);
 
   const isCenterMode = sessionPresentation === "center";
-  // On the Agent view the drawer is the Chat side of the view's right sidebar:
+  // On the Codebase view the drawer is the Chat side of the view's right sidebar:
   // it lies exactly over the agent column (AgentView publishes its width as
   // --agent-pane-w), so agent and chat never show side by side. The column's
   // own divider resizes both. Without that width (focus mode, a compact view
@@ -167,7 +167,7 @@ export function UnifiedChatPanel({ prefill, onPrefillConsumed }: UnifiedChatPane
     // 90° corner (same element, same color, overlapping pixel, no step).
     positioningClasses = cn(
       "top-[calc(var(--chrome-top)-1px)] left-[calc(100vw_-_var(--chat-panel-eff,320px))] w-[var(--chat-panel-eff,320px)] border-t border-l border-[var(--border)] bg-[var(--surface)]",
-      // In the Agent view's sidebar it takes the agent column's place, flat like it.
+      // In the Codebase view's sidebar it takes the agent column's place, flat like it.
       !overAgent && "shadow-[var(--shadow)]",
     );
     if (chatOpen) {
@@ -180,13 +180,15 @@ export function UnifiedChatPanel({ prefill, onPrefillConsumed }: UnifiedChatPane
   return (
     <aside
       ref={panelRef}
+      aria-hidden={!isCenterMode && !chatOpen}
+      inert={!isCenterMode && !chatOpen}
       data-pixel={officeOpen ? "office" : undefined}
       data-over-agent={overAgent || undefined}
       className={cn(
         "fixed bottom-0 z-30 flex overflow-hidden",
         // Drawer open/close always slides+fades; left/width join the transition
         // only during a drawer↔center switch (see `chatSliding` above). The
-        // Agent view's Agent | Chat switch is instant: a tab, not a drawer.
+        // Codebase view's Agent | Chat switch is instant: a tab, not a drawer.
         !chatPanelResizing && !overAgent && (chatSliding
           ? "transition-[transform,opacity,left,width] duration-300 ease-in-out"
           : "transition-[transform,opacity] duration-300 ease-in-out"),
