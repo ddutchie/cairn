@@ -25,12 +25,12 @@ export function ViewToolbar({
   return (
     <div
       className={cn(
-        "@container flex items-center gap-x-2 gap-y-2 px-4 py-2.5 border-b border-[var(--border)] bg-[var(--surface)] flex-shrink-0 flex-wrap",
+        "@container flex items-center gap-x-2 gap-y-2 px-4 min-h-pane-header py-1 border-b border-[var(--border)] bg-[var(--surface)] flex-shrink-0 flex-wrap",
         className,
       )}
     >
       {title && <h1 className="text-sm font-semibold text-[var(--text-primary)] mr-1">{title}</h1>}
-      {description && <div className="hidden @lg:block text-xs text-[var(--text-tertiary)] mr-2">{description}</div>}
+      {description && <div className="hidden @lg:block min-w-0 flex-1 truncate text-xs text-[var(--text-tertiary)] mr-2" title={typeof description === "string" ? description : undefined}>{description}</div>}
       {children}
       {actions && <div className="ml-auto flex items-center justify-end gap-2 flex-wrap min-w-0">{actions}</div>}
     </div>

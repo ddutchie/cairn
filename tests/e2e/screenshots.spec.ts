@@ -386,7 +386,7 @@ const press = (l: Locator) => l.evaluate((el) => (el as HTMLElement).click());
 
 /** Pick one of the People view's pictures from its switcher. */
 async function peoplePicture(p: Page, label: string, settle = 900): Promise<void> {
-  await press(p.getByRole("group", { name: "People view" }).getByRole("button", { name: label, exact: true }));
+  await press(p.getByRole("tablist", { name: "People view" }).getByRole("tab", { name: label, exact: true }));
   await p.waitForTimeout(settle);
 }
 

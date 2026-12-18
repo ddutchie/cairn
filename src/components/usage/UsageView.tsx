@@ -313,6 +313,8 @@ export function UsageView() {
       <ViewToolbar
         title="Usage"
         description="AI spend across chat, agents &amp; automations"
+      />
+      <ViewToolbar
         actions={<>
           <Segmented<UsageMetric>
             options={[

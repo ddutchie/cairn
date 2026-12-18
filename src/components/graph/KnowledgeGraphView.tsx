@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useCallback, useState, useMemo, useRef } from "react";
+import { useEffect, useCallback, useState, useMemo, useRef } from "react";
 import {
   GitBranch, Circle, Search, SlidersHorizontal, Type, Network, Hexagon, Focus, X, Box, Copy, ExternalLink, Info, Link2,
 } from "lucide-react";
@@ -27,6 +27,8 @@ import { EmptyState as EmptyStateView } from "@/components/ui/empty-state";
 import { ProjectScopePicker } from "@/components/shared/ProjectScopePicker";
 import { neighbourhoodGraph, NEIGHBOURHOOD_HOPS, type NeighbourhoodHops } from "./neighbourhood";
 import { IconButton } from "@/components/ui/icon-button";
+import { ViewTabs, viewTabId } from "@/components/ui/view-tabs";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ViewToolbar } from "@/components/ui/view-toolbar";
 
 // Edge-type legend. Mirrors the tokens in shared/ui/graph.ts `edgeStyle()`:
@@ -319,47 +321,33 @@ export function KnowledgeGraphView() {
 
   return (
     <div className="flex flex-col h-full w-full overflow-hidden bg-[var(--background)]">
-      {/* Toolbar */}
+      <ViewTabs
+        ariaLabel="Graph layout"
+        panelId="graph-panel"
+        value={graphLayout}
+        onChange={setGraphLayout}
+        tabs={[
+          { value: "force", icon: <Circle size={12} />, label: "Force", title: "Force-directed graph" },
+          { value: "radial", icon: <GitBranch size={12} />, label: "Radial", title: "Radial hierarchy tree" },
+          { value: "3d", icon: <Box size={12} />, label: "3D", title: "Rotatable 3D graph" },
+        ]}
+      >
+        {/* Stats + Recompute — pinned to right */}
+        <span className="ml-auto flex items-center gap-2 text-sm text-[var(--text-tertiary)]">
+          {`${filteredNodes.length} nodes · ${visibleEdgeCount} edges`}
+          <Tooltip content={recomputing ? `Recomputing… (${recomputeSeconds}s)` : "Recompute auto-relationships"}>
+            <button
+              onClick={handleRecompute}
+              disabled={recomputing}
+              className="flex items-center gap-1 px-1.5 py-1 rounded border border-[var(--border)] text-[var(--text-tertiary)] hover:bg-[var(--surface-2)] transition-colors disabled:opacity-50"
+            >
+              <RefreshSpin size={11} spinning={recomputing} />
+              {recomputing && <span className="text-xs tabular-nums">{recomputeSeconds}s</span>}
+            </button>
+          </Tooltip>
+        </span>
+      </ViewTabs>
       <ViewToolbar>
-        {/* Layout toggle */}
-        <div className="flex items-center rounded-md border border-[var(--border)] overflow-hidden">
-          {(
-            [
-              { key: "force"  as const, icon: <Circle size={12} />,    label: "Force",  tip: "Force-directed graph" },
-              { key: "radial" as const, icon: <GitBranch size={12} />, label: "Radial", tip: "Radial hierarchy tree"  },
-              { key: "3d"     as const, icon: <Box size={12} />,       label: "3D",     tip: "Rotatable 3D graph" },
-            ] as { key: "force" | "radial" | "3d"; icon: React.ReactNode; label: string; tip: string }[]
-          ).map(({ key, icon, label, tip }, idx) => {
-            const isActive = graphLayout === key;
-            return (
-              <React.Fragment key={key}>
-                {idx > 0 && <div className="w-px h-5 bg-[var(--border)]" />}
-                <Tooltip content={tip}>
-                  <button
-                    onClick={() => setGraphLayout(key)}
-                  className={cn(
-                    "flex items-center px-2.5 py-1.5 text-xs transition-colors",
-                    isActive
-                      ? "gap-1.5 bg-[var(--accent-dim)] text-[var(--accent)]"
-                      : "gap-0 text-[var(--text-tertiary)] hover:bg-[var(--surface-2)]"
-                  )}
-                  >
-                    {icon}
-                    <span
-                      className={cn(
-                        "overflow-hidden transition-all duration-200",
-                        isActive ? "max-w-16 opacity-100" : "max-w-0 opacity-0"
-                      )}
-                    >
-                      {label}
-                    </span>
-                  </button>
-                </Tooltip>
-              </React.Fragment>
-            );
-          })}
-        </div>
-
         {/* Neighbourhood mode chip: hop count + exit */}
         {focusNode && (
           <div className="flex items-center gap-1.5 pl-2.5 pr-1 py-1 rounded-md border border-transparent bg-[var(--accent-dim)] text-[var(--accent)] text-xs">
@@ -401,91 +389,6 @@ export function KnowledgeGraphView() {
           }}
         />
 
-        {/* Label Mode dropdown — force only (sunburst drills in, no label modes) */}
-        {graphLayout === "force" && (
-          <Select
-            ariaLabel="Label mode"
-            value={labelMode}
-            onChange={setLabelMode}
-            options={[
-              { value: "smart", label: <span className="flex items-center gap-1.5"><Type size={12} />Smart labels</span> },
-              { value: "all", label: <span className="flex items-center gap-1.5"><Type size={12} />All labels</span> },
-              { value: "minimal", label: <span className="flex items-center gap-1.5"><Type size={12} />Minimal labels</span> },
-            ]}
-          />
-        )}
-
-        {/* Spacing / Breathing room slider */}
-        {isNodeGraphLayout(graphLayout) && (
-          <div className="flex items-center gap-2 px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--surface)]">
-            <Tooltip content="Adjust graph spacing / breathing room">
-              <div className="flex items-center gap-1.5 text-[var(--text-secondary)] cursor-help">
-                <SlidersHorizontal size={11} className="text-[var(--text-tertiary)]" />
-                <span className="text-xs select-none font-medium whitespace-nowrap">Spacing</span>
-              </div>
-            </Tooltip>
-            <input
-              type="range"
-              min="0.8"
-              max="2.0"
-              step="0.1"
-              value={spacing}
-              onChange={(e) => setSpacing(parseFloat(e.target.value))}
-              className="w-16 h-1 rounded bg-[var(--border)] appearance-none cursor-pointer accent-[var(--accent)] focus:outline-none"
-              style={{
-                accentColor: "var(--accent)"
-              }}
-            />
-            <span className="text-2xs text-[var(--text-tertiary)] min-w-[24px] text-right font-mono">
-              {spacing.toFixed(1)}x
-            </span>
-          </div>
-        )}
-
-        {/* Semantic similarity threshold slider — force only (no cross-edges in sunburst) */}
-        {graphLayout === "force" && (
-          <div className="flex items-center gap-2 px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--surface)]">
-            <Tooltip content="Reveal semantic edges by similarity. 0 = all edges; 1.0 = hide (hard links only).">
-              <div className="flex items-center gap-1.5 text-[var(--text-secondary)] cursor-help">
-                <Network size={11} className="text-[var(--text-tertiary)]" />
-                <span className="text-xs select-none font-medium whitespace-nowrap">Semantic</span>
-              </div>
-            </Tooltip>
-            <input
-              type="range"
-              min="0"
-              max="1"
-              step="0.01"
-              value={semanticThreshold}
-              onChange={(e) => setSemanticThreshold(parseFloat(e.target.value))}
-              className="w-16 h-1 rounded bg-[var(--border)] appearance-none cursor-pointer"
-              style={{ accentColor: "var(--accent)" }}
-            />
-            <span className="text-2xs text-[var(--text-tertiary)] min-w-[28px] text-right font-mono">
-              {semanticThreshold >= 1 ? "off" : `≥${semanticThreshold.toFixed(2)}`}
-            </span>
-          </div>
-        )}
-
-        {/* Cluster hulls toggle — force and 3D modes */}
-        {(graphLayout === "force" || graphLayout === "3d") && (
-          <Tooltip content="Outline each project's cluster with a hull">
-            <button
-              onClick={() => setShowHulls((v) => !v)}
-              aria-pressed={showHulls}
-              className={cn(
-                "flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs transition-colors",
-                showHulls
-                  ? "border-transparent bg-[var(--accent-dim)] text-[var(--accent)]"
-                  : "border-[var(--border)] text-[var(--text-tertiary)]"
-              )}
-            >
-              <Hexagon size={12} />
-              Hulls
-            </button>
-          </Tooltip>
-        )}
-
         {/* Search + type toggles — shown for force and radial */}
         {isNodeGraphLayout(graphLayout) && (
           <>
@@ -515,50 +418,129 @@ export function KnowledgeGraphView() {
                 />
               ))}
             </div>
-
-            <div className="w-px h-5 bg-[var(--border)]" />
           </>
         )}
 
-        {/* Auto-relationship toggle — force only (sunburst shows hierarchy, not cross-edges) */}
-        {graphLayout === "force" && (
-          <Tooltip content="Toggle auto-discovered relationships (co-mention, keyword, assignee)">
-            <button
-              onClick={() => {
-                setGraphFilters({ includeAuto: !graphFilters.includeAuto });
-                if (activeWorkspaceId) loadGraph(activeWorkspaceId);
-              }}
-              className={cn(
-                "flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs transition-colors",
-                graphFilters.includeAuto
-                  ? "border-transparent bg-[var(--accent-dim)] text-[var(--accent)]"
-                  : "border-[var(--border)] text-[var(--text-tertiary)]"
-              )}
-            >
-              <GitBranch size={12} />
-              Auto-links
-            </button>
-          </Tooltip>
-        )}
+        <Popover>
+          <PopoverTrigger asChild>
+            <IconButton label="Graph display settings" className="ml-auto">
+              <SlidersHorizontal size={14} />
+            </IconButton>
+          </PopoverTrigger>
+          <PopoverContent align="end" aria-label="Graph display settings" className="flex flex-col gap-2 p-3">
+            {/* Label Mode dropdown — force only (sunburst drills in, no label modes) */}
+            {graphLayout === "force" && (
+              <Select
+                ariaLabel="Label mode"
+                value={labelMode}
+                onChange={setLabelMode}
+                options={[
+                  { value: "smart", label: <span className="flex items-center gap-1.5"><Type size={12} />Smart labels</span> },
+                  { value: "all", label: <span className="flex items-center gap-1.5"><Type size={12} />All labels</span> },
+                  { value: "minimal", label: <span className="flex items-center gap-1.5"><Type size={12} />Minimal labels</span> },
+                ]}
+              />
+            )}
 
-        {/* Stats + Recompute — pinned to right */}
-        <span className="ml-auto flex items-center gap-2 text-sm text-[var(--text-tertiary)]">
-          {`${filteredNodes.length} nodes · ${visibleEdgeCount} edges`}
-          <Tooltip content={recomputing ? `Recomputing… (${recomputeSeconds}s)` : "Recompute auto-relationships"}>
-            <button
-              onClick={handleRecompute}
-              disabled={recomputing}
-              className="flex items-center gap-1 px-1.5 py-1 rounded border border-[var(--border)] text-[var(--text-tertiary)] hover:bg-[var(--surface-2)] transition-colors disabled:opacity-50"
-            >
-              <RefreshSpin size={11} spinning={recomputing} />
-              {recomputing && <span className="text-xs tabular-nums">{recomputeSeconds}s</span>}
-            </button>
-          </Tooltip>
-        </span>
+            {/* Spacing / Breathing room slider */}
+            {isNodeGraphLayout(graphLayout) && (
+              <div className="flex items-center gap-2 px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--surface)]">
+                <Tooltip content="Adjust graph spacing / breathing room">
+                  <div className="flex items-center gap-1.5 text-[var(--text-secondary)] cursor-help">
+                    <SlidersHorizontal size={11} className="text-[var(--text-tertiary)]" />
+                    <span className="text-xs select-none font-medium whitespace-nowrap">Spacing</span>
+                  </div>
+                </Tooltip>
+                <input
+                  aria-label="Graph spacing"
+                  type="range"
+                  min="0.8"
+                  max="2.0"
+                  step="0.1"
+                  value={spacing}
+                  onChange={(e) => setSpacing(parseFloat(e.target.value))}
+                  className="w-16 h-1 rounded bg-[var(--border)] appearance-none cursor-pointer accent-[var(--accent)] focus:outline-none"
+                  style={{
+                    accentColor: "var(--accent)"
+                  }}
+                />
+                <span className="text-2xs text-[var(--text-tertiary)] min-w-[24px] text-right font-mono">
+                  {spacing.toFixed(1)}x
+                </span>
+              </div>
+            )}
+
+            {/* Semantic similarity threshold slider — force only (no cross-edges in sunburst) */}
+            {graphLayout === "force" && (
+              <div className="flex items-center gap-2 px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--surface)]">
+                <Tooltip content="Reveal semantic edges by similarity. 0 = all edges; 1.0 = hide (hard links only).">
+                  <div className="flex items-center gap-1.5 text-[var(--text-secondary)] cursor-help">
+                    <Network size={11} className="text-[var(--text-tertiary)]" />
+                    <span className="text-xs select-none font-medium whitespace-nowrap">Semantic</span>
+                  </div>
+                </Tooltip>
+                <input
+                  aria-label="Semantic similarity threshold"
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.01"
+                  value={semanticThreshold}
+                  onChange={(e) => setSemanticThreshold(parseFloat(e.target.value))}
+                  className="w-16 h-1 rounded bg-[var(--border)] appearance-none cursor-pointer"
+                  style={{ accentColor: "var(--accent)" }}
+                />
+                <span className="text-2xs text-[var(--text-tertiary)] min-w-[28px] text-right font-mono">
+                  {semanticThreshold >= 1 ? "off" : `≥${semanticThreshold.toFixed(2)}`}
+                </span>
+              </div>
+            )}
+
+            {/* Cluster hulls toggle — force and 3D modes */}
+            {(graphLayout === "force" || graphLayout === "3d") && (
+              <Tooltip content="Outline each project's cluster with a hull">
+                <button
+                  onClick={() => setShowHulls((v) => !v)}
+                  aria-pressed={showHulls}
+                  className={cn(
+                    "flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs transition-colors",
+                    showHulls
+                      ? "border-transparent bg-[var(--accent-dim)] text-[var(--accent)]"
+                      : "border-[var(--border)] text-[var(--text-tertiary)]"
+                  )}
+                >
+                  <Hexagon size={12} />
+                  Hulls
+                </button>
+              </Tooltip>
+            )}
+
+            {/* Auto-relationship toggle — force only (sunburst shows hierarchy, not cross-edges) */}
+            {graphLayout === "force" && (
+              <Tooltip content="Toggle auto-discovered relationships (co-mention, keyword, assignee)">
+                <button
+                  onClick={() => {
+                    setGraphFilters({ includeAuto: !graphFilters.includeAuto });
+                    if (activeWorkspaceId) loadGraph(activeWorkspaceId);
+                  }}
+                  className={cn(
+                    "flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs transition-colors",
+                    graphFilters.includeAuto
+                      ? "border-transparent bg-[var(--accent-dim)] text-[var(--accent)]"
+                      : "border-[var(--border)] text-[var(--text-tertiary)]"
+                  )}
+                >
+                  <GitBranch size={12} />
+                  Auto-links
+                </button>
+              </Tooltip>
+            )}
+          </PopoverContent>
+        </Popover>
       </ViewToolbar>
 
       {/* Canvas area + detail panel */}
-      <div className="flex flex-1 min-h-0 overflow-hidden">
+      <div id="graph-panel" role="tabpanel" aria-labelledby={viewTabId("graph-panel", graphLayout)} className="flex flex-1 min-h-0 overflow-hidden">
         {/* Main canvas */}
         <ContextMenu>
         <ContextMenuTrigger asChild>

@@ -161,3 +161,36 @@ test("pane headers align and the hairline file divider keeps a wide drag target"
   await page.mouse.up();
   await expect.poll(async () => (await divider.boundingBox())!.x).toBeGreaterThan(box.x + 40);
 });
+
+test("secondary views keep navigation and actions on separate aligned rows", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const workspace = page.locator('[data-tutorial="workspace-switcher"]:visible');
+  const control = page.locator("header").getByRole("button", { name: "Conversations", exact: true });
+  for (const view of ["board", "people", "graph", "insights", "usage", "automations"]) {
+    await page.evaluate((view) => {
+      const app = window as unknown as { __cairnStoreRef: { getState: () => { setView: (v: string) => void } } };
+      app.__cairnStoreRef.getState().setView(view);
+    }, view);
+    const rows = page.locator(".min-h-pane-header:visible, .h-pane-header:visible:has(+ .min-h-pane-header)");
+    const count = view === "automations" ? 1 : 2;
+    for (const open of [false, true]) {
+      if ((await control.getAttribute("aria-pressed")) !== String(open)) await control.click();
+      await expect(rows).toHaveCount(count);
+      const box = (await workspace.boundingBox())!;
+      await expect.poll(async () => rows.evaluateAll((els, { y, height }) =>
+        els.every((el, i) => {
+          const rect = el.getBoundingClientRect();
+          return Math.abs(rect.y - y - i * height) < 1 && Math.abs(rect.height - height) < 1 && el.scrollWidth <= el.clientWidth;
+        }), box)).toBe(true);
+    }
+    if (view === "people") {
+      await page.getByRole("tab", { name: "List" }).press("End");
+      await expect(page.getByRole("tab", { name: "Map" })).toBeFocused();
+    }
+    if (view === "graph") {
+      await page.getByRole("button", { name: "Graph display settings" }).click();
+      await expect(page.getByRole("slider", { name: "Graph spacing" })).toBeVisible();
+      await page.keyboard.press("Escape");
+    }
+  }
+});

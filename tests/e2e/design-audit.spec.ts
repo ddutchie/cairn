@@ -283,7 +283,7 @@ test.describe("design audit", () => {
             await page.evaluate((id) => (window as unknown as { __cairnStoreRef: { getState: () => { selectPerson: (p: string) => void } } }).__cairnStoreRef.getState().selectPerson(id), shot.person);
             await page.waitForSelector("text=Ana Lopez", { timeout: 5000 });
           }
-          if (shot.mode) await page.getByRole("button", { name: shot.mode, exact: true }).click();
+          if (shot.mode) await page.getByRole("tab", { name: shot.mode, exact: true }).click();
           if (shot.panel) {
             // Open the first person the picture offers, so the side panel sits beside it.
             await page.locator(shot.mode === "Time zones" ? "[role='table'] [role='row'] button" : "section[aria-label] ul button").first().click();

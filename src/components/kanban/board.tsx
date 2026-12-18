@@ -28,6 +28,7 @@ import { useShallow } from "zustand/react/shallow";
 import { PRIORITY_OPTIONS, PRIORITY_CSS_COLORS } from "@/lib/constants";
 import { Button } from "@/components/ui/button";
 import { CountBadge } from "@/components/ui/count-badge";
+import { ViewToolbar } from "@/components/ui/view-toolbar";
 import { EmptyState } from "@/components/ui/empty-state";
 import { DialogClose } from "@/components/ui/dialog";
 import { ModalShell } from "@/components/ui/modal-shell";
@@ -553,7 +554,7 @@ export function KanbanBoard() {
 
           {/* Filter toolbar — priority toggles + search (always visible, KG-style) */}
           {!archiveViewOpen && (
-            <div className="flex items-center gap-2 px-4 py-2 border-b border-[var(--border)] bg-[var(--surface)] flex-shrink-0 flex-wrap">
+            <ViewToolbar>
               <div className="flex items-center gap-1">
                 {PRIORITY_OPTIONS.map((p) => (
                   <PriorityChip key={p} p={p} active={filter.priorities.includes(p)} onClick={() => togglePriority(p)} />
@@ -591,7 +592,7 @@ export function KanbanBoard() {
                   </>
                 );
               })()}
-            </div>
+            </ViewToolbar>
           )}
           {/* ── Archive view ── */}
           {archiveViewOpen && activeProjectId && (
