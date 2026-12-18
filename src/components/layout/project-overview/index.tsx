@@ -56,7 +56,7 @@ export function ProjectOverview() {
     openSession,
     setView,
     setSessionPresentation,
-    chatOpen,
+    railOpen,
     recentProjectRuns,
     fetchRecentProjectRuns,
     overviewCollapsedSections,
@@ -71,7 +71,7 @@ export function ProjectOverview() {
       openSession: s.openSession,
       setView: s.setView,
       setSessionPresentation: s.setSessionPresentation,
-      chatOpen: s.chatOpen,
+      railOpen: s.railOpen,
       recentProjectRuns: s.recentProjectRuns,
       fetchRecentProjectRuns: s.fetchRecentProjectRuns,
       overviewCollapsedSections: s.overviewCollapsedSections,
@@ -107,7 +107,7 @@ export function ProjectOverview() {
     return () => ro.disconnect();
     // hasProject: the bar only mounts once a project is active, so a first
     // render with none (fresh start, last project deleted) must re-measure.
-  }, [chatOpen, hasProject]);
+  }, [railOpen, hasProject]);
 
   const personSuggestions = usePersonSuggestions();
   const mentionSuggestions = useMemo<SuggestionItem[]>(() => {
@@ -772,7 +772,7 @@ export function ProjectOverview() {
       </div>
 
       {/* pinned bottom composer — polished float, segmented control doesn't vanish */}
-      {!chatOpen &&
+      {!railOpen &&
         (() => {
           const placeholder =
             sessionKind === "coding"

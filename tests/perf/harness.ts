@@ -56,7 +56,7 @@ export async function bootApp(
     const s = (window as unknown as StoreWindow).__cairnStoreRef!.getState();
     try { (s.setTutorialActive as (v: boolean) => void)?.(false); } catch {}
     for (const id of ids) try { (s.markFeatureAsSeen as (id: string) => void)?.(id); } catch {}
-    if (s.chatOpen) (s.toggleChat as () => void)();
+    if (s.railOpen) (s.toggleRail as () => void)();
     if (!s.sidebarCollapsed) (s.toggleSidebar as () => void)();
     (s.setActiveProject as (id: string) => void)(projId);
   }, { projId: PROJ_A, ids: FEATURE_IDS });

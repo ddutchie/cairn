@@ -8,7 +8,7 @@ beforeEach(() => {
   useCairnStore.setState({
     workbenchTabs: [], activeWorkbenchKey: null, agentWorkbenchTab: "git",
     activeView: "board", lastContentView: "board", activePreviewItem: null, activeContextPanel: null,
-    sessionPresentation: "drawer", agentReturnView: null,
+    sessionPresentation: "drawer", agentReturnView: null, railOpen: false, agentFocusMode: false,
   });
 });
 
@@ -41,8 +41,22 @@ describe("openRef", () => {
     expect(s().workbenchTabs).toEqual([]);
   });
 
+  it.each(["file", "diff"] as const)("previews a %s in centered Chat and focused Agent", (type) => {
+    const target = { type, path: "/repo/file.ts" };
+    s().setView("chat");
+    openRef(target, "chat");
+    expect(s().activeContextPanel).toEqual(target);
+    expect(s().activeView).toBe("chat");
+    s().showRail("agent");
+    s().toggleAgentFocusMode();
+    openRef(target, "agent");
+    expect(s().activeContextPanel).toEqual(target);
+    expect(s().activeView).toBe("board");
+    expect(s().workbenchTabs).toEqual([]);
+  });
+
   it("says what a click will do", () => {
-    expect(openRefHint({ type: "note" }, "agent")).toBe("Preview here");
+    expect(openRefHint({ type: "note" }, "agent")).toBe("Open in Notes");
     expect(openRefHint({ type: "task" }, "chat")).toBe("Open in Board");
   });
 });

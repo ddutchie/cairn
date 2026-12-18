@@ -361,7 +361,7 @@ export function TodayActPanel({ workspaceId, projectId, date, target, done: done
     keptRef.current = true;
     setKept(true);
     st.setActiveChatThreadId(threadId);
-    if (!st.chatOpen) st.toggleChat();
+    st.showRail("chat");
     onClose();
   };
 

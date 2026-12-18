@@ -1,21 +1,13 @@
 "use client";
 
-/**
- * SessionPane — the chat drawer's content: the chat panel with its header
- * (thread menu, new thread, pop-out, expand/collapse).
- *
- * Coding sessions and external agents' terminals live in the Agent view
- * (`AgentSessionHost`), not here. The chat panel stays mounted (hidden) while
- * the chat is popped out, so replies keep reaching this window's store.
- */
-
+/** Chat side of the global rail. Keep the chat mounted while popped out. */
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { Plus, MessageSquarePlus, Code2, ExternalLink, ArrowLeftFromLine, Maximize2, Minimize2, MoreHorizontal, ChevronRight } from "lucide-react";
+import { Plus, MessageSquarePlus, Code2, ExternalLink, ArrowLeftFromLine, Maximize2, Minimize2, MoreHorizontal } from "lucide-react";
+import { isChatOpen } from "@/lib/views";
 import { useCairnStore } from "@/store";
 import { cn } from "@/lib/utils";
 import { IconButton } from "@/components/ui/icon-button";
-import { modKey } from "@/components/layout/sidebar-utils";
 import { chatClient } from "@/lib/ipc/chat";
 import { hasElectron } from "@/lib/ipc/client";
 import {
@@ -34,17 +26,14 @@ import { AgentSidebarSwitch } from "./AgentSidebarSwitch";
 
 interface SessionPaneProps {
   isRightPanel?: boolean;
-  /** Shown as the Agent view's sidebar (its Chat side): the Agent | Chat switch replaces "Collapse panel". */
-  inAgentSidebar?: boolean;
   chatPrefill?: { text: string; autoSend?: boolean } | null;
   onPrefillConsumed?: () => void;
 }
 
-export function SessionPane({ isRightPanel = false, inAgentSidebar = false, chatPrefill = null, onPrefillConsumed }: SessionPaneProps = {}) {
+export function SessionPane({ isRightPanel = false, chatPrefill = null, onPrefillConsumed }: SessionPaneProps = {}) {
   const {
     openSession,
     activeProjectId,
-    toggleChat,
     chatOpen,
     projects,
     poppedOutSessionId,
@@ -54,8 +43,7 @@ export function SessionPane({ isRightPanel = false, inAgentSidebar = false, chat
   } = useCairnStore(useShallow((s) => ({
     openSession: s.openSession,
     activeProjectId: s.activeProjectId,
-    toggleChat: s.toggleChat,
-    chatOpen: s.chatOpen,
+    chatOpen: isChatOpen(s),
     projects: s.projects,
     poppedOutSessionId: s.poppedOutSessionId,
     setView: s.setView,
@@ -63,13 +51,12 @@ export function SessionPane({ isRightPanel = false, inAgentSidebar = false, chat
     activeChatThreadId: s.activeChatThreadId,
   })));
   // Only a popped-out chat thread hides the chat here; a popped-out coding
-  // session shows its placeholder in the Agent view.
+  // session shows its placeholder on the Agent side.
   const chatPoppedOut = poppedOutSessionId?.startsWith("chat-") ?? false;
 
   const hasCodeDirectory = !!projects.find((p) => p.id === activeProjectId)?.codeDirectory;
 
   const [newMenuOpen, setNewMenuOpen] = useState(false);
-  const [mod] = useState(() => modKey());
   const headerRef = useRef<HTMLDivElement>(null);
   const [headerOverflows, setHeaderOverflows] = useState(false);
 
@@ -79,7 +66,7 @@ export function SessionPane({ isRightPanel = false, inAgentSidebar = false, chat
   const fetchCodingSessionHistoryForProjects = useCairnStore((s) => s.fetchCodingSessionHistoryForProjects);
 
   // Load the workspace's coding-session history once per project set, for the
-  // session menus here, in the sidebar and in the Agent view.
+  // session menus on both sides of the rail and in history.
   const projectIdsKey = useMemo(() => {
     if (!activeWorkspaceId) return "";
     return projects
@@ -102,12 +89,11 @@ export function SessionPane({ isRightPanel = false, inAgentSidebar = false, chat
     if (!activeWorkspaceId) return;
     setNewMenuOpen(false);
     const thread = createNewThread(activeWorkspaceId, activeProjectId ?? undefined);
-    openSession(thread.id, "chat", "drawer");
+    openSession(thread.id, "chat", isRightPanel ? "drawer" : "center");
   }
 
   async function handleNewAgentSession() {
     setNewMenuOpen(false);
-    // Opens in the Agent view (coding sessions live there).
     await handleNewSession();
   }
 
@@ -118,19 +104,6 @@ export function SessionPane({ isRightPanel = false, inAgentSidebar = false, chat
   // ── Pop-out session ─────────────────────────────────────────────────────────────
   const handlePopOut = useCallback(() => { void popOutSession("chat"); }, []);
   const handlePopIn = requestPopIn;
-
-  const handleClosePanel = useCallback(() => {
-    if (!isRightPanel) {
-      // Center mode is visible independently of chatOpen. setView() restores
-      // the drawer presentation (see the ui slice), then close the drawer only
-      // when it is open; this prevents "Close panel" from leaving the centered
-      // session on screen or opening a drawer that was never open.
-      setView(lastContentView);
-      if (chatOpen) toggleChat();
-      return;
-    }
-    toggleChat();
-  }, [chatOpen, isRightPanel, lastContentView, setView, toggleChat]);
 
   // Listen for pop-in final state from the main process
   useEffect(() => {
@@ -146,12 +119,11 @@ export function SessionPane({ isRightPanel = false, inAgentSidebar = false, chat
     return () => { unsub(); };
   }, []);
 
-
   return (
     <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
       {/* Tab bar — instrument header, matches rail grammar */}
-      <div ref={headerRef} className="flex items-center h-11 px-1.5 gap-1.5 border-b border-[var(--border)] overflow-visible relative z-20 flex-shrink-0 bg-[var(--surface)] shadow-[inset_0_1px_0_color-mix(in_srgb,white_4%,transparent)] min-w-0 flex-nowrap">
-        {inAgentSidebar && <AgentSidebarSwitch />}
+      <div ref={headerRef} className="flex items-center h-pane-header px-1.5 gap-1.5 border-b border-[var(--border)] overflow-visible relative z-20 flex-shrink-0 bg-[var(--surface)] shadow-[inset_0_1px_0_color-mix(in_srgb,white_4%,transparent)] min-w-0 flex-nowrap">
+        <AgentSidebarSwitch />
         {/* Session switcher — flexes so + never gets pushed off (outer must be overflow-visible so dropdown isn't clipped) */}
         <div className="flex-1 min-w-0 max-w-[220px] overflow-visible">
           <SessionBrowser variant="dropdown" kinds={["chat"]} />
@@ -205,7 +177,6 @@ export function SessionPane({ isRightPanel = false, inAgentSidebar = false, chat
           ) : (
             <IconButton
               label="Collapse to sidebar"
-              shortcut={`${mod}/`}
               // setView() back to the content view also restores the drawer
               // presentation — one update, no stuck-overlay state.
               onClick={() => setView(lastContentView)}
@@ -241,11 +212,6 @@ export function SessionPane({ isRightPanel = false, inAgentSidebar = false, chat
           </DropdownMenu>
         )}
 
-        {!inAgentSidebar && (
-          <IconButton label="Collapse panel" shortcut={`${mod}/`} variant="outline" onClick={handleClosePanel}>
-            <ChevronRight size={12} />
-          </IconButton>
-        )}
       </div>
 
       {/* Chat content. The panel stays mounted (hidden) while popped out: it

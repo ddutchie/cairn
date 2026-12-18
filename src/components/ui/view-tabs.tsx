@@ -22,7 +22,7 @@ export function viewTabId(panelId: string, value: string): string {
 
 /**
  * The strip of view tabs at the top of a view (Board / Archive, the Insights
- * canvases): an h-9 bar, every tab labelled, scrolling sideways when it runs
+ * canvases): a pane-height bar, every tab labelled, scrolling sideways when it runs
  * out of room rather than hiding labels.
  *
  * Keyboard: one tab stop; arrow keys, Home and End move between tabs and
@@ -66,7 +66,7 @@ export function ViewTabs<T extends string>({
   }
 
   return (
-    <div className={cn("flex items-center gap-2 px-4 h-9 border-b border-[var(--border)] bg-[var(--surface)] flex-shrink-0", className)}>
+    <div className={cn("flex items-center gap-2 px-4 h-pane-header border-b border-[var(--border)] bg-[var(--surface)] flex-shrink-0", className)}>
       <div ref={listRef} role="tablist" aria-label={ariaLabel} onKeyDown={onKeyDown} className="flex min-w-0 items-center gap-1 overflow-x-auto scrollbar-none">
         {tabs.map((tab) => {
           const active = tab.value === value;

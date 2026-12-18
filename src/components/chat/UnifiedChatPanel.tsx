@@ -3,6 +3,9 @@
 import React, { useRef, useEffect } from "react";
 import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
+import { isAgentOpen, isRailExpanded } from "@/lib/views";
+import { AgentSessionHost } from "@/components/agent/AgentSessionHost";
+import { AGENT_COMPOSER_FOCUS_EVENT } from "@/components/agent/editor-registry";
 import { SessionPane } from "@/components/agent/SessionPane";
 import { PreviewPane } from "./PreviewPane";
 import { cn } from "@/lib/utils";
@@ -17,9 +20,10 @@ interface UnifiedChatPanelProps {
 
 export function UnifiedChatPanel({ prefill, onPrefillConsumed }: UnifiedChatPanelProps) {
   const {
-    activeView,
+    expanded,
+    railOpen,
+    agentShown,
     sessionPresentation,
-    chatOpen,
     setChatPanelWidth,
     sidebarCollapsed,
     activePreviewItem,
@@ -28,9 +32,10 @@ export function UnifiedChatPanel({ prefill, onPrefillConsumed }: UnifiedChatPane
     setChatPanelResizing,
     officeOpen,
   } = useCairnStore(useShallow((s) => ({
-    activeView: s.activeView,
+    expanded: isRailExpanded(s),
+    railOpen: s.railOpen,
+    agentShown: isAgentOpen(s),
     sessionPresentation: s.sessionPresentation,
-    chatOpen: s.chatOpen,
     setChatPanelWidth: s.setChatPanelWidth,
     sidebarCollapsed: s.sidebarCollapsed,
     activePreviewItem: s.activePreviewItem,
@@ -44,12 +49,12 @@ export function UnifiedChatPanel({ prefill, onPrefillConsumed }: UnifiedChatPane
   const dividerRef = useRef<HTMLDivElement>(null);
 
   const isCenterMode = sessionPresentation === "center";
-  // On the Codebase view the drawer is the Chat side of the view's right sidebar:
-  // it lies exactly over the agent column (AgentView publishes its width as
-  // --agent-pane-w), so agent and chat never show side by side. The column's
-  // own divider resizes both. Without that width (focus mode, a compact view
-  // showing the workbench) it falls back to the drawer's usual width.
-  const overAgent = !isCenterMode && activeView === "agent";
+  const visible = railOpen || isCenterMode;
+  useEffect(() => {
+    const focusEmpty = () => panelRef.current?.querySelector<HTMLButtonElement>("[data-new-agent-session]")?.focus();
+    window.addEventListener(AGENT_COMPOSER_FOCUS_EVENT, focusEmpty);
+    return () => window.removeEventListener(AGENT_COMPOSER_FOCUS_EVENT, focusEmpty);
+  }, []);
 
   // ── Drawer ↔ center slide ───────────────────────────────────────────────
   // Both modes pin explicit left+width (drawer: right-anchored via
@@ -128,7 +133,7 @@ export function UnifiedChatPanel({ prefill, onPrefillConsumed }: UnifiedChatPane
       const parsed = parseInt(document.documentElement.style.getPropertyValue("--chat-panel-width"), 10);
       if (Number.isFinite(parsed)) setChatPanelWidth(parsed);
     },
-  }, [activeView]);
+  }, [expanded]);
 
   // Determine positioning coordinates. Both modes pin explicit left+width so
   // mode switches slide (see above); drawer open/close stays a slide+fade via
@@ -143,15 +148,11 @@ export function UnifiedChatPanel({ prefill, onPrefillConsumed }: UnifiedChatPane
   // DockSidebar: collapsed w-12 (3rem), expanded w-[244px] (15.25rem at 16px root).
   const widthStyle = {
     "--sidebar-width": sidebarCollapsed ? "3rem" : "15.25rem",
-    ...(overAgent ? {
-      left: "calc(100vw - var(--agent-pane-w, var(--chat-panel-eff, 320px)))",
-      width: "var(--agent-pane-w, var(--chat-panel-eff, 320px))",
-    } : {}),
   } as React.CSSProperties;
 
   let positioningClasses = "";
 
-  if (isCenterMode) {
+  if (expanded) {
     // Center mode: spans from the right of the sidebar to the right screen edge.
     // top overlaps the header's border-b by 1px so the two 1px lines occupy the
     // same pixel row (y=43-44, or banner-adjusted chromeTop). Result is a single
@@ -166,11 +167,10 @@ export function UnifiedChatPanel({ prefill, onPrefillConsumed }: UnifiedChatPane
     // line continuous across the window. border-t + border-l meet at a clean
     // 90° corner (same element, same color, overlapping pixel, no step).
     positioningClasses = cn(
-      "top-[calc(var(--chrome-top)-1px)] left-[calc(100vw_-_var(--chat-panel-eff,320px))] w-[var(--chat-panel-eff,320px)] border-t border-l border-[var(--border)] bg-[var(--surface)]",
-      // In the Codebase view's sidebar it takes the agent column's place, flat like it.
-      !overAgent && "shadow-[var(--shadow)]",
+      "top-[calc(var(--chrome-top)-1px)] left-[calc(100vw_-_var(--chat-panel-eff,440px))] w-[var(--chat-panel-eff,440px)] border-t border-l border-[var(--border)] bg-[var(--surface)]",
+      "shadow-[var(--shadow)]",
     );
-    if (chatOpen) {
+    if (visible) {
       positioningClasses += " opacity-100 translate-x-0";
     } else {
       positioningClasses += " opacity-0 translate-x-full pointer-events-none";
@@ -180,16 +180,14 @@ export function UnifiedChatPanel({ prefill, onPrefillConsumed }: UnifiedChatPane
   return (
     <aside
       ref={panelRef}
-      aria-hidden={!isCenterMode && !chatOpen}
-      inert={!isCenterMode && !chatOpen}
+      aria-hidden={!visible}
+      inert={!visible}
       data-pixel={officeOpen ? "office" : undefined}
-      data-over-agent={overAgent || undefined}
+      aria-label="Conversations"
+      data-rail-side={agentShown ? "agent" : "chat"}
       className={cn(
         "fixed bottom-0 z-30 flex overflow-hidden",
-        // Drawer open/close always slides+fades; left/width join the transition
-        // only during a drawer↔center switch (see `chatSliding` above). The
-        // Codebase view's Agent | Chat switch is instant: a tab, not a drawer.
-        !chatPanelResizing && !overAgent && (chatSliding
+        !chatPanelResizing && (chatSliding
           ? "transition-[transform,opacity,left,width] duration-300 ease-in-out"
           : "transition-[transform,opacity] duration-300 ease-in-out"),
         positioningClasses
@@ -197,27 +195,31 @@ export function UnifiedChatPanel({ prefill, onPrefillConsumed }: UnifiedChatPane
       style={widthStyle}
     >
       {/* Resizer divider handle (only shown and active in Sidebar Mode) */}
-      {!isCenterMode && !overAgent && (
+      {!expanded && (
         <div
           ref={dividerRef}
           className="absolute left-0 top-0 h-full w-1 cursor-col-resize z-40 select-none hover:bg-[color-mix(in_srgb,var(--accent)_50%,transparent)] transition-colors"
-          style={{ marginLeft: -2 }}
-          aria-hidden
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize conversations"
         />
       )}
 
-      {/* Main completions/agent tab panel content */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative">
+      {/* Keep both hosts mounted so drafts, running terminals and scroll positions survive switches. */}
+      <div className={cn("flex-1 flex flex-col min-w-0 overflow-hidden relative", agentShown && "hidden")}>
         <SessionPane
           isRightPanel={!isCenterMode}
-          inAgentSidebar={overAgent}
           chatPrefill={prefill}
           onPrefillConsumed={onPrefillConsumed}
         />
       </div>
 
-      {/* Side-by-side preview panel (renders only in Center Mode when note/task is clicked) */}
-      {isCenterMode && (activeContextPanel ?? activePreviewItem) && <PreviewPane />}
+      <div className={cn("flex flex-1 min-w-0 overflow-hidden justify-center", !agentShown && "hidden")}>
+        <div className={cn("flex flex-1 min-w-0", expanded && "max-w-[60rem]")}>
+          <AgentSessionHost visible={agentShown} />
+        </div>
+      </div>
+      {expanded && (activeContextPanel ?? activePreviewItem) && <PreviewPane />}
     </aside>
   );
 }

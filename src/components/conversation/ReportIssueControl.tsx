@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useConversationSurface } from "./conversation-surface";
 import { Flag } from "lucide-react";
 import { useCairnStore } from "@/store";
 import { Button } from "@/components/ui/button";
@@ -35,7 +36,7 @@ export function ReportIssueControl({ message }: { message: ConversationMessage }
   const [setupTools, setSetupTools] = useState<IssueSetup["tools"]>();
   const [setupSkills, setSetupSkills] = useState<string[]>([]);
 
-  const onAgent = useCairnStore((s) => s.activeView === "agent");
+  const onAgent = useConversationSurface() === "agent";
   const aiConfig = useCairnStore((s) => s.aiConfig);
   const agentConfig = useCairnStore((s) => s.agentConfig);
   const cfg = onAgent ? agentConfig : aiConfig;

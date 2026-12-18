@@ -114,7 +114,7 @@ export function NotificationCenter({ onClose }: { onClose: () => void }) {
                   // Chat sessions are `chat-<threadId>`: open the thread in the chat panel.
                   else if (n.targetType === "session") {
                     const id = n.targetId!;
-                    if (id.startsWith("chat-")) { openSession(id.slice("chat-".length), "chat"); const st = useCairnStore.getState(); if (!st.chatOpen) st.toggleChat(); }
+                    if (id.startsWith("chat-")) { openSession(id.slice("chat-".length), "chat"); const st = useCairnStore.getState(); st.showRail("chat"); }
                     else void openCodingSession(id);
                   }
                   void markNotificationRead(n.id);

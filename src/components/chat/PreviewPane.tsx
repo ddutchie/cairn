@@ -58,13 +58,15 @@ function DiffContextContent({ path }: { path?: string }) {
 }
 
 export function PreviewPane() {
-  const { activePreviewItem, activeContextPanel, setActivePreviewItem, setActiveContextPanel, setView, openEditorFile, selectPerson, notes, cards } = useCairnStore(useShallow((s) => ({
+  const { activePreviewItem, activeContextPanel, setActivePreviewItem, setActiveContextPanel, setView, openEditorFile, setAgentWorkbenchTab, showInAgentWorkbench, selectPerson, notes, cards } = useCairnStore(useShallow((s) => ({
     activePreviewItem: s.activePreviewItem,
     activeContextPanel: s.activeContextPanel,
     setActivePreviewItem: s.setActivePreviewItem,
     setActiveContextPanel: s.setActiveContextPanel,
     setView: s.setView,
     openEditorFile: s.openEditorFile,
+    setAgentWorkbenchTab: s.setAgentWorkbenchTab,
+    showInAgentWorkbench: s.showInAgentWorkbench,
     selectPerson: s.selectPerson,
     notes: s.notes,
     cards: s.cards,
@@ -103,19 +105,24 @@ export function PreviewPane() {
     setActiveContextPanel(null);
   }
 
-  function handleOpenDeveloper() {
-    if (!panel) return;
-    const path = panel.type === "file" || panel.type === "diff" ? panel.path : undefined;
-    if (path) openEditorFile(path);
-    setActivePreviewItem(null);
-    setActiveContextPanel(null);
+  function handleOpenCodebase() {
+    if (panel?.type === "file") {
+      openEditorFile(panel.path);
+      setAgentWorkbenchTab("editor");
+    } else if (panel?.type === "diff") {
+      if (panel.path) {
+        showInAgentWorkbench({ type: "diff", path: panel.path });
+        return;
+      }
+      setAgentWorkbenchTab("diff");
+    }
     setView("agent");
   }
 
   return (
     <aside
       ref={panelRef}
-      style={{ width: `${panelWidth}px` }}
+      style={{ width: `${panelWidth}px`, maxWidth: "min(100%, max(320px, 55%))" }}
       className="relative flex flex-col border-l border-[var(--border)] bg-[var(--surface)] flex-shrink-0 min-h-0 overflow-hidden animate-slide-in-right z-30"
     >
       {/* Drag-to-resize handle */}
@@ -127,7 +134,7 @@ export function PreviewPane() {
       />
 
       {/* Pane header */}
-      <div className="flex items-center justify-between px-4 h-11 border-b border-[var(--border)] bg-[var(--surface-2)] flex-shrink-0">
+      <div className="flex items-center justify-between px-4 h-pane-header border-b border-[var(--border)] bg-[var(--surface-2)] flex-shrink-0">
         <div className="flex items-center gap-2">
           {type === "note" ? (
             <FileText size={13} className="text-[var(--accent)]" />
@@ -165,11 +172,11 @@ export function PreviewPane() {
               <Button
                 variant="ghost"
                 size="xs"
-                onClick={handleOpenDeveloper}
+                onClick={handleOpenCodebase}
                 className="flex items-center gap-1 text-xs text-[var(--text-tertiary)] hover:text-[var(--text-primary)]"
               >
                 <ExternalLink size={11} />
-                Open in developer view
+                Open in Codebase
               </Button>
               <div className="w-px h-3 bg-[var(--border)] my-1" />
             </>

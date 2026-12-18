@@ -8,6 +8,7 @@ import { useCairnStore } from "@/store";
 import { UnifiedChatPanel } from "./UnifiedChatPanel";
 
 vi.mock("@/components/agent/SessionPane", () => ({ SessionPane: () => null }));
+vi.mock("@/components/agent/AgentSessionHost", () => ({ AgentSessionHost: () => <textarea data-testid="agent-draft" /> }));
 vi.mock("./PreviewPane", () => ({ PreviewPane: () => null }));
 
 afterEach(() => act(() => useCairnStore.getState().setOfficeOpen(false)));
@@ -24,31 +25,34 @@ describe("UnifiedChatPanel pixel theme", () => {
   });
 });
 
-describe("UnifiedChatPanel over the Agent view", () => {
-  afterEach(() => act(() => useCairnStore.setState({ activeView: "overview", chatOpen: false, sessionPresentation: "drawer" })));
+describe("global conversation rail", () => {
+  afterEach(() => act(() => useCairnStore.setState({ activeView: "overview", railOpen: false, railSide: "chat", sessionPresentation: "drawer" })));
 
-  it("takes the agent column's place as the sidebar's Chat side, with no resize handle of its own", () => {
-    act(() => useCairnStore.setState({ activeView: "agent", chatOpen: true, sessionPresentation: "drawer" }));
-    const { container } = render(<UnifiedChatPanel />);
+  it("uses one divider and keeps the agent draft mounted across sides and views", () => {
+    act(() => useCairnStore.getState().showRail("agent"));
+    const { container, getByTestId } = render(<UnifiedChatPanel />);
     const panel = container.querySelector("aside")!;
-    expect(panel).toHaveAttribute("data-over-agent");
-    expect(panel.style.left).toContain("--agent-pane-w");
-    expect(panel.style.width).toContain("--agent-pane-w");
-    // The agent column's divider resizes both sides.
-    expect(panel.querySelector(".cursor-col-resize")).toBeNull();
-    // A tab, not a modal: Esc leaves the chat open.
-    const inside = document.createElement("button");
-    panel.appendChild(inside);
-    fireEvent.keyDown(inside, { key: "Escape" });
-    expect(useCairnStore.getState().chatOpen).toBe(true);
+    const draft = getByTestId("agent-draft");
+    fireEvent.change(draft, { target: { value: "draft" } });
+    for (const view of ["board", "notes", "agent"] as const) {
+      act(() => useCairnStore.getState().setView(view));
+      expect(panel).toHaveAttribute("data-rail-side", "agent");
+      expect(panel.querySelectorAll(".cursor-col-resize")).toHaveLength(1);
+    }
+    act(() => useCairnStore.getState().toggleChat());
+    expect(panel).toHaveAttribute("data-rail-side", "chat");
+    act(() => useCairnStore.getState().showRail("agent"));
+    expect(getByTestId("agent-draft")).toHaveValue("draft");
+    act(() => useCairnStore.getState().toggleRail());
+    expect(panel).toHaveAttribute("inert");
   });
 
   it("stays an ordinary drawer on other views", () => {
-    act(() => useCairnStore.setState({ activeView: "board", chatOpen: true, sessionPresentation: "drawer" }));
+    act(() => useCairnStore.setState({ activeView: "board", railOpen: true, railSide: "chat", sessionPresentation: "drawer" }));
     const { container } = render(<UnifiedChatPanel />);
     const panel = container.querySelector("aside")!;
-    expect(panel).not.toHaveAttribute("data-over-agent");
+    expect(panel).toHaveAttribute("data-rail-side", "chat");
     fireEvent.keyDown(panel, { key: "Escape" });
-    expect(useCairnStore.getState().chatOpen).toBe(true);
+    expect(useCairnStore.getState().railOpen).toBe(true);
   });
 });

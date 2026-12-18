@@ -4,7 +4,7 @@ import { useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useCairnStore } from "@/store";
 import type { SessionKind, SessionPresentation } from "@/types";
-import { openCodingSession, showAgentSide } from "@/store/coding-sessions";
+import { openCodingSession } from "@/store/coding-sessions";
 
 export interface SessionNavigationTarget {
   sourceId: string;
@@ -43,15 +43,12 @@ export function useSessionNavigation() {
       const opened = await openCodingSession(target.sourceId, { projectId: target.projectId || undefined, summary });
       return opened && request === requestRef.current;
     }
-    const returnView = useCairnStore.getState().lastContentView;
     if (target.projectId && target.projectId !== activeProjectId) {
       setActiveProject(target.projectId);
     }
     if (target.kind === "terminal") {
-      // External agents' terminals are tabs in the Agent view.
       useCairnStore.getState().setActiveAgentTab(target.sourceId);
-      useCairnStore.getState().jumpToAgentView(returnView);
-      showAgentSide();
+      useCairnStore.getState().showRail("agent");
     } else {
       selectSession(target.sourceId, target.kind, presentation);
     }

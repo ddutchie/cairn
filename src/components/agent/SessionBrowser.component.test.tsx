@@ -35,7 +35,7 @@ function setup({ codeDirectory = "/repo" as string | null, codingSessions = [cod
       codingSessionHistory: codingSessions,
       terminalSessions: [],
       activeView: "board",
-      chatOpen: false,
+      railOpen: false,
     });
   });
   return render(<TooltipProvider><SessionBrowser projectId="p1" variant="project" inline /></TooltipProvider>);
@@ -45,6 +45,7 @@ const rows = () => screen.queryAllByRole("option").map((o) => o.textContent ?? "
 
 beforeEach(() => {
   sessionStorage.clear();
+  useCairnStore.setState({ railSide: "chat" });
   running = new Set();
   openSession.mockClear();
 });
@@ -113,7 +114,7 @@ describe("SessionBrowser — sidebar Chats | Agents toggle", () => {
     expect(within(screen.getByRole("group", { name: "Recent" })).queryByText("Waiting one")).not.toBeInTheDocument();
   });
 
-  it("opens an agent row through session navigation (which shows the Agent view)", () => {
+  it("opens an agent row through session navigation", () => {
     setup();
     fireEvent.click(screen.getByRole("button", { name: "Agents" }));
     fireEvent.click(screen.getByRole("option", { name: /Fix routing/ }));

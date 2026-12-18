@@ -4,7 +4,7 @@
  * type-check instead of silently never matching.
  */
 
-import type { AppUIState } from "@/types";
+import type { AppUIState, SessionPresentation } from "@/types";
 
 export type AppView = AppUIState["activeView"];
 
@@ -12,4 +12,18 @@ export type AppView = AppUIState["activeView"];
 export function isView(view: AppView | null | undefined, ...candidates: AppView[]): boolean {
   if (view == null) return false;
   return (candidates as readonly string[]).includes(view);
+}
+
+type RailState = Pick<AppUIState, "railOpen" | "railSide"> & { sessionPresentation: SessionPresentation };
+
+export function isChatOpen(s: RailState): boolean {
+  return s.sessionPresentation === "center" || (s.railOpen && s.railSide === "chat");
+}
+
+export function isAgentOpen(s: RailState): boolean {
+  return s.railOpen && s.railSide === "agent" && s.sessionPresentation !== "center";
+}
+
+export function isRailExpanded(s: RailState & { windowNarrow: boolean; agentFocusMode: boolean }): boolean {
+  return s.sessionPresentation === "center" || (s.railOpen && s.windowNarrow) || (isAgentOpen(s) && s.agentFocusMode);
 }

@@ -128,10 +128,8 @@ describe("createUISlice", () => {
   });
 
   it("opens the global Chat affordance in the drawer", () => {
-    state = { ...state, sessionPresentation: "center" };
-
     state.toggleChat();
-    expect(state.chatOpen).toBe(true);
+    expect(state.railOpen).toBe(true);
     expect(state.sessionPresentation).toBe("drawer");
   });
 
@@ -581,7 +579,7 @@ describe("chat personalities", () => {
   });
 });
 
-describe("narrow windows show chat expanded", () => {
+describe("global conversation rail", () => {
   function makeStore(initial: Record<string, unknown> = {}) {
     let state: any = {};
     const set = (updater: any) => {
@@ -593,86 +591,53 @@ describe("narrow windows show chat expanded", () => {
     return get;
   }
 
-  it("opens an already-open drawer as the expanded view when the window narrows", () => {
-    const get = makeStore();
-    get().setView("board");
-    get().toggleChat();
-    expect(get().sessionPresentation).toBe("drawer");
-
-    get().setWindowNarrow(true);
-    expect(get().activeView).toBe("chat");
-    expect(get().sessionPresentation).toBe("center");
-    expect(get().chatAutoExpanded).toBe(true);
-    expect(get().lastContentView).toBe("board"); // the view to come back to is untouched
-  });
-
-  it("keeps the Agent view when the window narrows: the drawer floats over it", () => {
+  it("keeps the rail closed when entering Codebase", () => {
     const get = makeStore();
     get().setView("agent");
-    get().toggleChat();
-    get().setWindowNarrow(true);
-    get().reconcileNarrowChat();
-    expect(get().activeView).toBe("agent");
-    expect(get().sessionPresentation).toBe("drawer");
-    expect(get().chatOpen).toBe(true);
-    expect(get().chatAutoExpanded).toBe(false);
+    expect(get().railOpen).toBe(false);
   });
 
-  it("leaves a closed chat alone, and expands it when opened while narrow", () => {
+  it.each(["agent", "chat"])("keeps %s selected across views and hide/restore", (side) => {
     const get = makeStore();
-    get().setView("board");
-    get().setWindowNarrow(true);
-    expect(get().activeView).toBe("board");
-
-    get().toggleChat();
-    get().reconcileNarrowChat(); // the page runs this when chatOpen changes
-    expect(get().activeView).toBe("chat");
-    expect(get().sessionPresentation).toBe("center");
+    get().showRail(side);
+    for (const view of ["board", "agent", "notes", "settings"]) {
+      get().setView(view);
+      expect(get()).toMatchObject({ activeView: view, railOpen: true, railSide: side });
+    }
+    get().toggleRail();
+    expect(get().railOpen).toBe(false);
+    get().toggleRail();
+    expect(get()).toMatchObject({ railOpen: true, railSide: side });
   });
 
-  it("closes the chat when you leave the expanded view, instead of bouncing back into it", () => {
+  it.each(["agent", "chat"])("adapts %s to narrow windows without changing the underlying view", (side) => {
     const get = makeStore();
     get().setView("board");
-    get().toggleChat();
+    get().showRail(side);
     get().setWindowNarrow(true);
-
+    expect(get()).toMatchObject({ activeView: "board", railOpen: true, railSide: side });
+    get().setWindowNarrow(false);
+    expect(get().railOpen).toBe(true);
+    get().setWindowNarrow(true);
     get().setView("notes");
-    get().reconcileNarrowChat();
-    expect(get().activeView).toBe("notes");
-    expect(get().chatOpen).toBe(false);
-    expect(get().sessionPresentation).toBe("drawer");
-    expect(get().chatAutoExpanded).toBe(false);
+    expect(get()).toMatchObject({ activeView: "notes", railOpen: false, railSide: side });
   });
 
-  it("hands the chat back to the drawer when the window widens after an automatic expansion", () => {
+  it("returns from centered chat to the original content when selecting Agent", () => {
     const get = makeStore();
     get().setView("board");
-    get().toggleChat();
-    get().setWindowNarrow(true);
-
-    get().setWindowNarrow(false);
-    expect(get().activeView).toBe("board");
-    expect(get().sessionPresentation).toBe("drawer");
-    expect(get().chatOpen).toBe(true);
-    expect(get().chatAutoExpanded).toBe(false);
-  });
-
-  it("keeps an expanded view the user chose when the window widens", () => {
-    const get = makeStore();
-    get().setView("board");
-    get().setView("chat"); // explicit
-    get().setWindowNarrow(true);
-    get().setWindowNarrow(false);
-    expect(get().activeView).toBe("chat");
-    expect(get().sessionPresentation).toBe("center");
-  });
-
-  it("does not let a drawer request stick while narrow", () => {
-    const get = makeStore();
-    get().setWindowNarrow(true);
     get().setView("chat");
-    get().setSessionPresentation("drawer"); // e.g. "new session" asking for the drawer
-    get().reconcileNarrowChat();
+    get().showRail("chat");
+    expect(get().sessionPresentation).toBe("center");
+    get().showRail("agent");
+    expect(get()).toMatchObject({ activeView: "board", sessionPresentation: "drawer", railSide: "agent", railOpen: true });
+  });
+
+  it("keeps explicitly centered chat expanded across resizes", () => {
+    const get = makeStore();
+    get().setView("chat");
+    get().setWindowNarrow(true);
+    get().setWindowNarrow(false);
     expect(get().sessionPresentation).toBe("center");
   });
 });

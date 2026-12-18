@@ -4,6 +4,7 @@ import { ForkSessionMenu } from "@/components/agent/ForkSessionMenu";
 import React, { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback, useSyncExternalStore } from "react";
 import { type VirtuosoHandle } from "react-virtuoso";
 import { Trash2, ArrowLeftFromLine, History } from "lucide-react";
+import { isChatOpen } from "@/lib/views";
 import { useCairnStore } from "@/store";
 import { chatSessionId } from "../../../../shared/agent/session-identity";
 import { useShallow } from "zustand/react/shallow";
@@ -144,7 +145,7 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
     setActiveProject,
     customCommands,
   } = useCairnStore(useShallow((s) => ({
-    chatOpen:              s.chatOpen,
+    chatOpen:              isChatOpen(s),
     activeProjectId:       s.activeProjectId,
     activeWorkspaceId:     s.activeWorkspaceId,
     projects:              s.projects,
@@ -509,9 +510,6 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
     return withLiveTurn(settled, liveMessage);
   }, [conversationMessages, timelineRange, liveMessage]);
 
-  // The chat is active whenever its surface shows: the drawer, or the centred chat view.
-  const isChatActive = useCairnStore((s) => s.chatOpen || s.activeView === "chat");
-
   // Scroll to the bottom when messages/loading change, and whenever the
   // ask_questions form appears — otherwise it can land out of view if the user
   // had scrolled up when the model asked its questions. `pendingQuestions` is
@@ -528,11 +526,11 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
     // chatMessagesLengthRef is read imperatively — messages.length intentionally
     // absent from deps so a new message never yanks a scrolled-up user.
     const count = chatMessagesLengthRef.current;
-    if (isChatActive && chatVirtuosoRef.current && count > 0) {
+    if (chatOpen && chatVirtuosoRef.current && count > 0) {
       // Instant on activation; the smooth animation chases rows whose heights are still being measured.
       chatVirtuosoRef.current.scrollToIndex({ index: count - 1, align: "end", behavior: pendingQuestionCount > 0 ? "smooth" : "auto" });
     }
-  }, [isChatActive, pendingQuestionCount]);
+  }, [chatOpen, pendingQuestionCount]);
   useEffect(() => { if (chatOpen) inputRef.current?.focus(); }, [chatOpen]);
 
   // A search result for this thread: scroll to the message it matched and ring it briefly. The request waits
@@ -548,7 +546,7 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
   }, []);
   useEffect(() => {
     const req = peekChatJump(threadId ?? null);
-    if (!req || !isChatActive) return;
+    if (!req || !chatOpen) return;
     // The scrubber may be hiding the message.
     const id = findJumpMessageId(messages, req);
     if (!id) return;
@@ -561,7 +559,7 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
     queueMicrotask(() => setFlashMessageId(id));
     if (flashTimer.current) clearTimeout(flashTimer.current);
     flashTimer.current = setTimeout(() => setFlashMessageId(null), 2500);
-  }, [threadId, messages, displayMessages, timelineRange, isChatActive, jumpNonce]);
+  }, [threadId, messages, displayMessages, timelineRange, chatOpen, jumpNonce]);
 
   const handleSend = useCallback(async (text?: string, attachments: Array<{ kind: "image" | "pdf"; name: string; dataUrl: string }> = [], opts: SendOptions = {}) => {
     const content = text ?? input.trim();

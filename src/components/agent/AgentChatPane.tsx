@@ -3,7 +3,7 @@
 /**
  * AgentChatPane — chat UI for Cairn native agent sessions.
  *
- * Rendered inside SessionPane when session.sessionType === "coding".
+ * Rendered in the global Agent rail and in the automation editor.
  * A view of the store: the session's transcript, todos, jobs and live state are
  * written by the app-level subscriber in `coding-session-sync.ts`, so output keeps
  * arriving while this pane is unmounted. The pane owns only its own UI state.
@@ -223,8 +223,8 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
     if (isActive) textareaRef.current?.focus();
   }, [isActive]);
 
-  // ⌘L in the Agent view: focus this composer and add the editor selection to the draft.
-  useEffect(() => {
+  // Register before the frame that delivers ⌘L and any Codebase selection.
+  useLayoutEffect(() => {
     if (!isActive || session.role === "automation-dev") return;
     const onFocus = (event: Event) => {
       const context = (event as CustomEvent<{ context?: string }>).detail?.context;
@@ -247,7 +247,7 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || el.value.trim()) return;
       const st = useCairnStore.getState();
-      if (focusEditor(activeFilePath({ tabs: st.workbenchTabs, activeKey: st.activeWorkbenchKey }))) event.preventDefault();
+      if (st.activeView === "agent" && !st.agentFocusMode && !st.windowNarrow && focusEditor(activeFilePath({ tabs: st.workbenchTabs, activeKey: st.activeWorkbenchKey }))) event.preventDefault();
     };
     el.addEventListener("keydown", onKey);
     return () => el.removeEventListener("keydown", onKey);

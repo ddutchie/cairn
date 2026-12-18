@@ -1,15 +1,6 @@
 "use client";
 
-/**
- * AgentSidebarSwitch — the Agent view's right sidebar shows one thing at a
- * time: the agent sessions (`AgentSessionHost`) or the chat (the drawer, laid
- * over the same column). This "Agent | Chat" switch and the hide button sit at
- * the start of both headers, so the sidebar reads as one panel.
- *
- * The Chat side is the chat drawer being open: ⌘/ and every other way of
- * opening the chat land on it, and closing the chat goes back to Agent.
- */
-
+/** The same switch heads both persistent sides of the global conversation rail. */
 import { useShallow } from "zustand/react/shallow";
 import { PanelRightClose } from "lucide-react";
 import { useCairnStore } from "@/store";
@@ -18,8 +9,6 @@ import { IconButton } from "@/components/ui/icon-button";
 import { StatusDot } from "@/components/ui/status-dot";
 import { useNeedsYou } from "@/hooks/useNeedsYou";
 import { modKey } from "@/components/layout/sidebar-utils";
-
-export type AgentSidebarSide = "agent" | "chat";
 
 /** ⌘⇧B on macOS, Ctrl+⇧B elsewhere. */
 export function agentSidebarShortcut(): string {
@@ -47,42 +36,32 @@ export function AgentActivityDot({ needsYou, running }: { needsYou: number; runn
 }
 
 export function AgentSidebarSwitch() {
-  const { side, focusMode, toggleChat, toggleAgentFocusMode, setAgentSidebarHidden } = useCairnStore(useShallow((s) => ({
-    side: (s.chatOpen && s.sessionPresentation !== "center" ? "chat" : "agent") as AgentSidebarSide,
-    focusMode: s.agentFocusMode,
-    toggleChat: s.toggleChat,
-    toggleAgentFocusMode: s.toggleAgentFocusMode,
-    setAgentSidebarHidden: s.setAgentSidebarHidden,
+  const { side, showRail, toggleRail, chatHidden } = useCairnStore(useShallow((s) => ({
+    side: s.sessionPresentation === "center" ? "chat" as const : s.railSide,
+    showRail: s.showRail,
+    toggleRail: s.toggleRail,
+    chatHidden: s.hiddenViews.has("chat"),
   })));
   const activity = useAgentActivity();
   const status = agentActivityLabel(activity);
-
-  function choose(next: AgentSidebarSide) {
-    if (next === side) return;
-    if (next === "chat") {
-      // Focus mode is the agent's full-screen layout; the chat has its own (Expand).
-      if (focusMode) toggleAgentFocusMode();
-      toggleChat();
-    } else {
-      toggleChat();
-    }
-  }
 
   return (
     <div className="flex items-center gap-1 flex-shrink-0">
       <IconButton
         label="Hide sidebar"
         shortcut={agentSidebarShortcut()}
-        onClick={() => setAgentSidebarHidden(true)}
+        onClick={toggleRail}
       >
         <PanelRightClose size={12} />
       </IconButton>
-      <SegmentedControl
+      {!chatHidden && <SegmentedControl
         size="sm"
+        className="h-8"
         ariaLabel="Sidebar shows"
         value={side}
-        onChange={choose}
+        onChange={(next) => { if (next !== side) showRail(next); }}
         options={[
+          { value: "chat", label: "Chat" },
           {
             value: "agent",
             label: "Agent",
@@ -90,9 +69,8 @@ export function AgentSidebarSwitch() {
             ariaLabel: side === "chat" && status ? `Agent, ${status}` : undefined,
             badge: side === "chat" ? <AgentActivityDot {...activity} /> : undefined,
           },
-          { value: "chat", label: "Chat" },
         ]}
-      />
+      />}
     </div>
   );
 }

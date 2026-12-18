@@ -8,6 +8,7 @@
 import type { StateCreator } from "zustand";
 import type { CairnStore } from "../index";
 import type { ContextPanel, ID, AppUIState, SessionPresentation, SettingsSection } from "@/types";
+import { isChatOpen } from "@/lib/views";
 import { storage } from "@/lib/storage";
 import { id as newId } from "@/lib/utils";
 import type { BoardFilter, BoardView } from "@/lib/board-filters";
@@ -69,8 +70,13 @@ export const FAVORITE_MODELS_KEY = "favoriteModels";
 
 // ── Chat panel width ──────────────────────────────────────────────────────────
 
-export const DEFAULT_CHAT_PANEL_WIDTH = 320; // px  (≈ w-80 at default font scale)
-export const MIN_CHAT_PANEL_WIDTH     = 240; // px
+const RAIL_SIDE_KEY = "cairn.conversations.kind";
+function readRailSide(): AppUIState["railSide"] {
+  try { return sessionStorage.getItem(RAIL_SIDE_KEY) === "agent" ? "agent" : "chat"; } catch { return "chat"; }
+}
+
+export const DEFAULT_CHAT_PANEL_WIDTH = 440;
+export const MIN_CHAT_PANEL_WIDTH     = 320; // px
 export const MAX_CHAT_PANEL_WIDTH     = 1000; // px
 export const MIN_MAIN_CONTENT_WIDTH   = 480;  // px — the drawer never takes the main column below this; if even MIN_CHAT_PANEL_WIDTH won't fit, chat opens expanded instead (keep in step with --chat-panel-eff in globals.css)
 
@@ -146,11 +152,9 @@ export interface LayoutSlice extends AppUIState {
 
   // Last content view before entering chat or search mode
   lastContentView: AppUIState["lastContentView"];
-  /** The view a jump to an agent session came from (a board badge, a notification, a session row),
-   *  for the agent pane's "Back to …" link. Cleared by any other navigation. */
+  /** The content view a file link came from, for the Back link in the rail. */
   agentReturnView: AppUIState["lastContentView"] | null;
-  /** Go to the Agent view, remembering where from (see `agentReturnView`). `from` defaults to the
-   *  current content view; pass it when a project switch has already reset the view. */
+  /** Reveal Codebase while remembering the previous content view. */
   jumpToAgentView: (from?: AppUIState["lastContentView"]) => void;
 
   /** Transient placement of the selected conversation; intentionally not persisted. */
@@ -169,17 +173,11 @@ export interface LayoutSlice extends AppUIState {
   officeOpen: boolean;
   setOfficeOpen: (open: boolean) => void;
 
-  /** True when the window is too narrow for even a minimum-width chat drawer beside the
-   *  main column. Measured by the page; never persisted. While set, chat is either closed
-   *  or expanded (center) — there is no drawer. */
+  /** Both sides cover the content area when a usable split won't fit. */
   windowNarrow: boolean;
-  /** True when the expanded view was entered automatically because the window narrowed, so
-   *  widening again can hand the chat back to the drawer. Cleared once the user navigates. */
-  chatAutoExpanded: boolean;
   setWindowNarrow: (narrow: boolean) => void;
-  /** Bring chat placement in line with the window: expanded when narrow, drawer again when
-   *  it widens after an automatic expansion. Idempotent; call after any related state change. */
-  reconcileNarrowChat: () => void;
+  showRail: (side: AppUIState["railSide"]) => void;
+  toggleRail: () => void;
 
   /** Optional target section for the Settings view (consumed once on open). */
   settingsSection: SettingsSection | null;
@@ -245,7 +243,8 @@ export const createLayoutSlice: StateCreator<CairnStore, [], [], LayoutSlice> = 
   activeProjectId: null,
   activeView: "overview",
   sidebarCollapsed: false,
-  chatOpen: false,
+  railOpen: false,
+  railSide: readRailSide(),
   searchOpen: false,
   activePreviewItem: null,
   activeContextPanel: null,
@@ -256,7 +255,6 @@ export const createLayoutSlice: StateCreator<CairnStore, [], [], LayoutSlice> = 
   chatSliding: false,
   officeOpen: false,
   windowNarrow: false,
-  chatAutoExpanded: false,
   settingsSection: null,
   notificationOpen: false,
   calendarProjectIds: [],
@@ -289,8 +287,8 @@ export const createLayoutSlice: StateCreator<CairnStore, [], [], LayoutSlice> = 
       }
       storage.set(HIDDEN_VIEWS_KEY, [...hidden]);
       // Close the chat panel if the chat view is being hidden while it's open
-      if (view === "chat" && !s.hiddenViews.has("chat") && s.chatOpen) {
-        return { hiddenViews: hidden, chatOpen: false };
+      if (view === "chat" && !s.hiddenViews.has("chat") && isChatOpen(s)) {
+        return { hiddenViews: hidden, railOpen: false, sessionPresentation: "drawer", activeView: s.lastContentView };
       }
       return { hiddenViews: hidden };
     });
@@ -404,7 +402,8 @@ export const createLayoutSlice: StateCreator<CairnStore, [], [], LayoutSlice> = 
       activeView: "overview",
       activePreviewItem: null,
       activeContextPanel: null,
-  lastContentView: "overview",
+      lastContentView: "overview",
+      sessionPresentation: "drawer",
       agentReturnView: null,
       // People data is per workspace: clear it so the old one can't show.
       people: [], peopleSuggestions: [], teams: [], teamMemberships: [], peopleLoaded: false, selectedPersonId: null, personPage: null, personaNoteIds: [],
@@ -416,14 +415,17 @@ export const createLayoutSlice: StateCreator<CairnStore, [], [], LayoutSlice> = 
   },
 
   setActiveProject(projId) {
-    set({ activeProjectId: projId, activeView: "overview", activePreviewItem: null, activeContextPanel: null, lastContentView: "overview", agentReturnView: null });
+    set({ activeProjectId: projId, activeView: "overview", sessionPresentation: "drawer", activePreviewItem: null, activeContextPanel: null, lastContentView: "overview", agentReturnView: null });
     // No project: forget the saved one too, so a restart can't reopen it.
     if (projId) storage.set(ACTIVE_PROJECT_KEY, projId);
     else storage.delete(ACTIVE_PROJECT_KEY);
   },
 
   jumpToAgentView(from = get().lastContentView) {
-    if (get().activeView === "agent" && get().lastContentView === "agent") return;
+    if (get().activeView === "agent" && get().lastContentView === "agent") {
+      get().setView("agent");
+      return;
+    }
     get().setView("agent");
     set({ agentReturnView: from === "agent" ? null : from });
   },
@@ -437,9 +439,12 @@ export const createLayoutSlice: StateCreator<CairnStore, [], [], LayoutSlice> = 
     }
     if (view !== "chat" && view !== "search") {
       const leavingCenter = get().sessionPresentation !== "drawer";
+      if (get().agentFocusMode) get().toggleAgentFocusMode();
       set({
         activeView: view,
         lastContentView: view as AppUIState["lastContentView"],
+        activeContextPanel: null,
+        activePreviewItem: null,
         ...(view !== "agent" ? { agentReturnView: null } : {}),
         // The center presentation is a fullscreen overlay that only makes sense
         // for the chat view. Navigating anywhere else (sidebar, shortcuts,
@@ -449,16 +454,14 @@ export const createLayoutSlice: StateCreator<CairnStore, [], [], LayoutSlice> = 
         // Flag the geometry switch in the SAME commit so the panel's
         // left/width transition is armed before the values change.
         ...(leavingCenter ? { chatSliding: true } : {}),
-        chatAutoExpanded: false,
-        // A narrow window has no drawer to fall back to, so leaving the expanded
-        // chat closes it (otherwise reconcileNarrowChat would pull it straight back).
-        ...(get().windowNarrow ? { chatOpen: false } : {}),
+        // Navigation must reveal the destination when the rail covers it.
+        ...(get().windowNarrow ? { railOpen: false } : {}),
       });
     } else {
       const enteringCenter = view === "chat" && get().sessionPresentation !== "center";
       set({
         activeView: view,
-        ...(view === "chat" ? { sessionPresentation: "center" as const } : {}),
+        ...(view === "chat" ? { sessionPresentation: "center" as const, railSide: "chat" as const, railOpen: true } : {}),
         ...(enteringCenter ? { chatSliding: true } : {}),
       });
     }
@@ -480,23 +483,37 @@ export const createLayoutSlice: StateCreator<CairnStore, [], [], LayoutSlice> = 
   setWindowNarrow(narrow) {
     if (get().windowNarrow === narrow) return;
     set({ windowNarrow: narrow });
-    get().reconcileNarrowChat();
   },
 
-  reconcileNarrowChat() {
+  showRail(side) {
     const s = get();
-    if (s.windowNarrow) {
-      if (s.sessionPresentation !== "drawer") return;
-      if (s.activeView === "chat") s.setSessionPresentation("center");
-      // The Agent view never gives way to the chat: there the chat is the right sidebar's Chat side.
-      else if (s.chatOpen && s.activeView !== "agent") {
-        s.setView("chat");
-        set({ chatAutoExpanded: true });
-      }
-    } else if (s.chatAutoExpanded) {
-      set({ chatAutoExpanded: false });
-      if (s.activeView === "chat" && s.sessionPresentation === "center") s.setView(s.lastContentView);
+    // A prefill or a click on Chats should keep an already centered chat in place.
+    if (side === "chat" && s.sessionPresentation === "center" && s.activeView === "chat") return;
+    if (side === "chat" && s.agentFocusMode) s.toggleAgentFocusMode();
+    try { sessionStorage.setItem(RAIL_SIDE_KEY, side); } catch { /* per-window preference */ }
+    set({
+      railOpen: true,
+      railSide: side,
+      ...(s.railSide !== side ? { activeContextPanel: null, activePreviewItem: null } : {}),
+      ...(s.activeView === "chat" ? { activeView: s.lastContentView } : {}),
+      ...(s.sessionPresentation === "center" ? { sessionPresentation: "drawer" as const, chatSliding: true } : {}),
+    });
+  },
+
+  toggleRail() {
+    const s = get();
+    if (!s.railOpen && s.sessionPresentation !== "center") {
+      s.showRail(s.hiddenViews.has("chat") ? "agent" : s.railSide);
+      return;
     }
+    if (s.agentFocusMode) s.toggleAgentFocusMode();
+    set({
+      railOpen: false,
+      activeContextPanel: null,
+      activePreviewItem: null,
+      sessionPresentation: "drawer",
+      ...(s.activeView === "chat" ? { activeView: s.lastContentView } : {}),
+    });
   },
 
   setSettingsSection(section) {
@@ -534,17 +551,9 @@ export const createLayoutSlice: StateCreator<CairnStore, [], [], LayoutSlice> = 
   },
 
   toggleChat() {
-    set((s) => ({
-      chatOpen: !s.chatOpen,
-      // The global Chat affordance opens the drawer. The center view has its
-      // own explicit setView("chat") transition.
-      ...(s.chatOpen
-        ? {}
-        : {
-            sessionPresentation: "drawer" as const,
-            ...(s.sessionPresentation !== "drawer" ? { chatSliding: true } : {}),
-          }),
-    }));
+    const s = get();
+    if (isChatOpen(s)) s.toggleRail();
+    else s.showRail("chat");
   },
 
   toggleSearch() {

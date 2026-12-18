@@ -1,9 +1,7 @@
 "use client";
 
 /**
- * AgentSessionHost — the Agent view's session column: Cairn coding sessions
- * and external CLI agents (pty), each a tab. Moved here from the chat drawer,
- * which now only shows chat.
+ * Agent side of the global rail. Coding sessions and external terminals share the tab strip.
  *
  * Which tab shows is `activeAgentTab`: an external agent's id shows its
  * terminal; anything else shows the project's coding session
@@ -13,7 +11,6 @@
 import { useCallback, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { ArrowLeftFromLine, Bot, Code2, ExternalLink, Focus, Plus, TerminalSquare } from "lucide-react";
-import { requestAgentComposer } from "./editor-registry";
 import { SessionWorktreeBar } from "./SessionWorktreeBar";
 import { useCairnStore } from "@/store";
 import { cn } from "@/lib/utils";
@@ -107,7 +104,7 @@ export function AgentSessionHost({ visible }: { visible: boolean }) {
 
   return (
     <div className="flex flex-col flex-1 min-h-0 min-w-0 overflow-hidden bg-[var(--surface)]" data-testid="agent-session-host">
-      <div className="flex items-center h-11 px-1.5 gap-1.5 border-b border-[var(--border)] flex-shrink-0 min-w-0 relative z-20">
+      <div className="flex items-center h-pane-header px-1.5 gap-1.5 border-b border-[var(--border)] flex-shrink-0 min-w-0 relative z-20">
         <AgentSidebarSwitch />
         <AgentBackLink />
         <div className="flex-1 min-w-0 max-w-[220px] overflow-visible">
@@ -176,14 +173,9 @@ export function AgentSessionHost({ visible }: { visible: boolean }) {
         {hasCodeDirectory && (
           <IconButton
             label="Focus mode"
-            tooltip={focusMode ? "Leave focus mode" : "Focus mode: hide the tree and shell, conversation in a readable column"}
+            tooltip={focusMode ? "Leave focus mode" : "Expand the agent conversation"}
             pressed={focusMode}
-            onClick={() => {
-              // Focus stays on this button; if it was in the tree or shell that are about to hide, move it to the composer.
-              const hiding = !focusMode && !!document.activeElement?.closest("[data-agent-hideable]");
-              toggleAgentFocusMode();
-              if (hiding) requestAgentComposer();
-            }}
+            onClick={toggleAgentFocusMode}
           >
             <Focus size={12} />
           </IconButton>

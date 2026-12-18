@@ -27,7 +27,7 @@ export function useAgentSessionActions() {
 
   const project = projects.find((p) => p.id === activeProjectId) ?? null;
 
-  /** Start a coding session in the active project and show it in the Agent view. */
+  /** Start a coding session in the active project and show it in the rail. */
   async function handleNewSession(initialPrompt?: string) {
     if (!project?.codeDirectory || !activeProjectId) return;
     const sessionId = id();

@@ -3,6 +3,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useCairnStore } from "@/store";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { ConversationSurfaceContext } from "./conversation-surface";
 import { ReportIssueControl } from "./ReportIssueControl";
 import type { ConversationMessage } from "@/lib/conversation/message";
 
@@ -29,7 +30,7 @@ describe("ReportIssueControl", () => {
   beforeEach(() => {
     openExternal.mockReset();
     (window as unknown as { electron: unknown }).electron = { openExternal, runtime: {}, getWorkspacePath: () => Promise.resolve(null) };
-    useCairnStore.setState({ activeView: "chat" } as never);
+    useCairnStore.setState({ activeView: "agent" });
   });
 
   it("opens a prefilled GitHub issue with environment and stats but not the reply by default", async () => {
@@ -51,9 +52,11 @@ describe("ReportIssueControl", () => {
   });
 
   it("includes the reply and labels the coding agent surface when opted in", async () => {
-    useCairnStore.setState({ activeView: "agent" } as never);
+    useCairnStore.setState({ activeView: "board" });
     const user = userEvent.setup();
-    render(<TooltipProvider><ReportIssueControl message={message} /></TooltipProvider>);
+    render(<TooltipProvider><ConversationSurfaceContext.Provider value="agent">
+      <ReportIssueControl message={message} />
+    </ConversationSurfaceContext.Provider></TooltipProvider>);
     await user.click(screen.getByRole("button", { name: /report an issue/i }));
     await user.click(screen.getByRole("switch", { name: "Include this reply" }));
     await user.click(screen.getByRole("button", { name: "Open on GitHub" }));

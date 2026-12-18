@@ -32,7 +32,8 @@ export interface AppUIState {
   activeProjectId: ID | null;
   activeView: "overview" | "notes" | "board" | "flow" | "calendar" | "calendar-all" | "graph" | "insights" | "automations" | "today" | "usage" | "people" | "chat" | "search" | "settings" | "agent" | "arcade";
   sidebarCollapsed: boolean;
-  chatOpen: boolean;
+  railOpen: boolean;
+  railSide: "chat" | "agent";
   searchOpen: boolean;
   activePreviewItem: { type: "note" | "task" | "person"; id: ID } | null;
   chatPanelResizing: boolean;

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { ChevronLeft, ChevronRight, X, Sparkles } from "lucide-react";
+import { isChatOpen } from "@/lib/views";
 import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
 import { Button } from "@/components/ui/button";
@@ -85,7 +86,7 @@ const TUTORIAL_STEPS: TutorialStep[] = [
     selector: '[data-tutorial="agent-view"]',
     view: "agent",
     title: "Codebase",
-    content: "Work on a project's code. The agent reads and edits files and runs commands in a sandbox, and asks before anything risky. Switch between Chat and Agent in the right sidebar or hide it to give the workbench more room.",
+    content: "Work on a project's code. The agent reads and edits files and runs commands in a sandbox, and asks before anything risky. Browse files, review changes and run commands in the workbench.",
     placement: "right"
   },
   {
@@ -112,8 +113,8 @@ const TUTORIAL_STEPS: TutorialStep[] = [
   {
     selector: '[data-tutorial="chat-toggle"]',
     view: "overview",
-    title: "Chat",
-    content: "Open the Chat drawer to ask questions, search your notes, plan work or write documentation. When a chat turns into code work, continue it with an agent in Codebase.",
+    title: "Conversations",
+    content: "Open Conversations from any view. Use Chat to ask questions and plan work, or switch to Agent to work on code. Your drafts stay with you as you move around.",
     placement: "left"
   }
 ];
@@ -127,7 +128,7 @@ export function AppTutorial() {
       setTutorialStepIndex: s.setTutorialStepIndex,
       activeView: s.activeView,
       setView: s.setView,
-      chatOpen: s.chatOpen,
+      chatOpen: isChatOpen(s),
       toggleChat: s.toggleChat,
     }))
   );

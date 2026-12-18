@@ -18,7 +18,8 @@ const THEMES: Theme[] =
 const OUT_DIR = path.resolve(__dirname, "..", "..", "design-audit", process.env.AUDIT_OUT ?? "screens");
 
 type StoreState = Record<string, unknown> & {
-  chatOpen: boolean;
+  railOpen: boolean;
+  toggleRail: () => void;
   searchOpen: boolean;
   notificationOpen: boolean;
   toggleChat: () => void;
@@ -29,8 +30,7 @@ type StoreState = Record<string, unknown> & {
   setSettingsSection: (s: string | null) => void;
   sidebarCollapsed: boolean;
   toggleSidebar: () => void;
-  agentSidebarHidden: boolean;
-  setAgentSidebarHidden: (hidden: boolean) => void;
+  showRail: (side: "chat" | "agent") => void;
 };
 
 type Shot = { file: string; view: string; viewport?: { width: number; height: number }; setup?: (p: Page) => Promise<void> };
@@ -52,8 +52,8 @@ const openChat = async (p: Page) => {
   await p.waitForTimeout(600);
 };
 
-const hideAgentSidebar = async (p: Page) => {
-  await p.evaluate(() => (window as unknown as { __cairnStoreRef: { getState: () => StoreState } }).__cairnStoreRef.getState().setAgentSidebarHidden(true));
+const openAgent = async (p: Page) => {
+  await p.evaluate(() => (window as unknown as { __cairnStoreRef: { getState: () => StoreState } }).__cairnStoreRef.getState().showRail("agent"));
   await p.waitForTimeout(400);
 };
 
@@ -67,10 +67,10 @@ const SHOTS: Shot[] = [
   { file: "07-graph.png", view: "graph" },
   { file: "08-insights.png", view: "insights", setup: async (p) => { await p.waitForTimeout(800); } },
   { file: "09-agent.png", view: "agent" },
-  // The right sidebar on its Chat side: the chat takes the agent column's place.
+  { file: "03a-board-agent.png", view: "board", setup: openAgent },
   { file: "09a-agent-chat-drawer.png", view: "agent", setup: openChat },
-  // The sidebar hidden: the workbench takes the room, with a Show sidebar button.
-  { file: "09b-agent-sidebar-hidden.png", view: "agent", setup: hideAgentSidebar },
+  // Codebase with the global Agent rail explicitly opened.
+  { file: "09b-codebase-agent.png", view: "agent", viewport: { width: 1800, height: 960 }, setup: openAgent },
   { file: "10-automations.png", view: "automations" },
   { file: "11-usage.png", view: "usage" },
   { file: "12-chat-view.png", view: "chat" },
@@ -149,8 +149,8 @@ const SHOTS: Shot[] = [
   { file: "62-narrow-notes.png", view: "notes", viewport: NARROW },
   { file: "63-narrow-chat-drawer.png", view: "board", viewport: NARROW, setup: openChat },
   { file: "64-narrow-settings.png", view: "settings", viewport: NARROW, setup: settingsPage("Chat") },
-  // At 900px Codebase shows one pane at a time (Conversations | Workbench).
-  { file: "64a-narrow-agent.png", view: "agent", viewport: NARROW },
+  // At 900px the rail covers the workspace.
+  { file: "64a-narrow-agent.png", view: "agent", setup: openAgent, viewport: NARROW },
   { file: "64b-narrow-agent-chat.png", view: "agent", viewport: NARROW, setup: openChat },
 ];
 
@@ -186,11 +186,10 @@ async function reset(page: Page, view: string) {
   await page.evaluate(
     ({ v, projId }) => {
       const s = (window as unknown as { __cairnStoreRef: { getState: () => StoreState } }).__cairnStoreRef.getState();
-      if (s.chatOpen) s.toggleChat();
+      if (s.railOpen) s.toggleRail();
       if (s.searchOpen) s.toggleSearch();
       if (s.notificationOpen) s.setNotificationOpen(false);
       if (s.sidebarCollapsed) s.toggleSidebar();
-      if (s.agentSidebarHidden) s.setAgentSidebarHidden(false);
       s.setActiveProject(projId);
       s.setView(v);
     },

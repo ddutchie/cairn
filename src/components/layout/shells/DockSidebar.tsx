@@ -6,6 +6,7 @@ import { CairnEvents, navigateAndReveal } from "@/lib/events";
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { isChatOpen } from "@/lib/views";
 import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
 import { cn, getDueDateStatus, plural } from "@/lib/utils";
@@ -75,7 +76,7 @@ export function DockSidebar() {
       toggleChat: s.toggleChat,
       cards: s.cards,
       hiddenViews: s.hiddenViews,
-      chatOpen: s.chatOpen,
+      chatOpen: isChatOpen(s),
       searchOpen: s.searchOpen,
       createProject: s.createProject,
       workspaceToolsCollapsed: s.workspaceToolsCollapsed,
@@ -247,7 +248,7 @@ export function DockSidebar() {
         {/* expanded */}
         <div aria-hidden={collapsed} inert={collapsed ? true : undefined} className={cn("flex flex-col flex-1 min-h-0 w-full transition-opacity duration-300", collapsed ? "opacity-0 pointer-events-none absolute inset-x-0 top-0 h-0 overflow-hidden" : "opacity-100")}>
           {/* workspace header */}
-          <div data-tutorial="workspace-switcher" className="flex items-center gap-2 px-3 h-11 border-b border-[var(--border-subtle)] flex-shrink-0">
+          <div data-tutorial="workspace-switcher" className="flex items-center gap-2 px-3 h-pane-header border-b border-[var(--border-subtle)] flex-shrink-0">
             {/* Not a visible control: a hidden easter egg (see secretTap above). */}
             <span
               role="button"

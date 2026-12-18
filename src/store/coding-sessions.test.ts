@@ -38,7 +38,7 @@ beforeEach(() => {
     activeCodingSessionId: null,
     activeCodingByProject: {},
     codingSessionHistory: [],
-    chatOpen: false,
+    railOpen: false,
     sessionLoad: { status: "idle" },
   });
 });
@@ -92,19 +92,17 @@ describe("openCodingSession", () => {
     expect(s().activeCodingSessionId).toBe("fast");
   });
 
-  it("remembers the view it came from for the Back link, across a project switch", async () => {
+  it("opens the rail on the new project after a project switch", async () => {
     useCairnStore.setState({ activeView: "board", lastContentView: "board", activeProjectId: "p1", terminalSessions: [makeCodingTerminalSession({ sessionId: "s9", projectId: "p2" })] });
     await openCodingSession("s9");
     expect(s().activeProjectId).toBe("p2");
-    expect(s().activeView).toBe("agent");
-    expect(s().agentReturnView).toBe("board");
+    expect(s()).toMatchObject({ activeView: "overview", railSide: "agent", railOpen: true });
   });
 
-  it("shows the session in the Agent view, not the chat drawer", async () => {
+  it("shows a coding session without leaving the board", async () => {
     useCairnStore.setState({ activeView: "board", lastContentView: "board", terminalSessions: [makeCodingTerminalSession({ sessionId: "s1", projectId: "p1" })] });
     await openCodingSession("s1");
-    expect(s().activeView).toBe("agent");
-    expect(s().chatOpen).toBe(false);
+    expect(s()).toMatchObject({ activeView: "board", railSide: "agent", railOpen: true });
     expect(s().activeAgentTab).toBeNull();
   });
 });
