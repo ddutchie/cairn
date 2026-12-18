@@ -86,6 +86,22 @@ describe("createTerminalSessionsSlice — openSession", () => {
     expect(get().agentFocusMode).toBe(true);
   });
 
+  it("hides the Agent view's sidebar: leaves focus mode and closes a chat shown in it", () => {
+    const { get } = setup();
+    // The ui slice's chat drawer, stubbed: open, as a drawer.
+    const s = get();
+    s.chatOpen = true;
+    s.sessionPresentation = "drawer";
+    s.toggleChat = () => { const cur = get(); cur.chatOpen = !cur.chatOpen; };
+    if (!get().agentFocusMode) get().toggleAgentFocusMode();
+    get().setAgentSidebarHidden(true);
+    expect(get().agentSidebarHidden).toBe(true);
+    expect(get().agentFocusMode).toBe(false);
+    expect(get().chatOpen).toBe(false);
+    get().setAgentSidebarHidden(false);
+    expect(get().agentSidebarHidden).toBe(false);
+  });
+
   it("restores child approval nonces and continues a normalized child transcript", () => {
     const { get } = setup();
     const { messages } = normalizeAgentSessionPayload({ messages: [makeAgentSessionMessage()] });

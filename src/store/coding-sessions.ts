@@ -154,6 +154,15 @@ function showCodingSession(sessionId: string, projectId: string | undefined, ret
   // The Agent view shows its coding tab (not an external agent's terminal).
   s.setActiveAgentTab(null);
   if (s.activeView !== "agent") s.jumpToAgentView(returnView);
+  // The Agent view's sidebar shows one side at a time: bring the agent side forward.
+  showAgentSide();
+}
+
+/** Show the Agent view's sidebar on its agent side: unhide it, and close a chat drawn over it. */
+export function showAgentSide(): void {
+  const s = store();
+  if (s.agentSidebarHidden) s.setAgentSidebarHidden(false);
+  if (s.chatOpen && s.sessionPresentation !== "center") s.toggleChat();
 }
 
 /**

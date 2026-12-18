@@ -35,6 +35,7 @@ import { TerminalManager } from "./TerminalManager";
 import { TerminalTab } from "./TerminalTab";
 import { useAgentSessionActions } from "./useAgentSessionActions";
 import { popOutSession, requestPopIn } from "./session-popout";
+import { AgentSidebarSwitch } from "./AgentSidebarSwitch";
 
 function sanitizeAriaId(value: string): string {
   return value.replace(/[^a-zA-Z0-9_-]/g, "_");
@@ -107,6 +108,7 @@ export function AgentSessionHost({ visible }: { visible: boolean }) {
   return (
     <div className="flex flex-col flex-1 min-h-0 min-w-0 overflow-hidden bg-[var(--surface)]" data-testid="agent-session-host">
       <div className="flex items-center h-11 px-1.5 gap-1.5 border-b border-[var(--border)] flex-shrink-0 min-w-0 relative z-20">
+        <AgentSidebarSwitch />
         <AgentBackLink />
         <div className="flex-1 min-w-0 max-w-[220px] overflow-visible">
           <SessionBrowser variant="dropdown" kinds={["coding"]} />

@@ -137,3 +137,30 @@ describe("AgentSessionHost focus mode", () => {
     expect(toggle).toHaveAttribute("aria-pressed", "true");
   });
 });
+
+describe("AgentSessionHost sidebar switch", () => {
+  it("switches the sidebar to Chat, leaving focus mode, and hides it", () => {
+    act(() => { useCairnStore.setState({ agentFocusMode: true, agentSidebarHidden: false, sessionPresentation: "drawer" }); });
+    render(<TooltipProvider><AgentSessionHost visible /></TooltipProvider>);
+    const group = screen.getByRole("group", { name: "Sidebar shows" });
+    expect(screen.getByRole("button", { name: "Agent" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(group.querySelector("button:nth-child(2)")!);
+    expect(useCairnStore.getState().chatOpen).toBe(true);
+    expect(useCairnStore.getState().agentFocusMode).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Hide sidebar" }));
+    expect(useCairnStore.getState().agentSidebarHidden).toBe(true);
+    // Hiding closes the chat that was drawn over the column.
+    expect(useCairnStore.getState().chatOpen).toBe(false);
+    act(() => { useCairnStore.getState().setAgentSidebarHidden(false); });
+  });
+
+  it("marks the Agent side while a session runs out of sight", () => {
+    act(() => {
+      useCairnStore.setState({ chatOpen: true, sessionPresentation: "drawer", codingLive: { "sess-a": { running: true, retry: null, compacting: false } } });
+    });
+    render(<TooltipProvider><AgentSessionHost visible /></TooltipProvider>);
+    expect(screen.getByRole("button", { name: "Agent, 1 running" })).toHaveAttribute("aria-pressed", "false");
+    act(() => { useCairnStore.setState({ chatOpen: false, codingLive: {} }); });
+  });
+});

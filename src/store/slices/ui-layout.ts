@@ -488,7 +488,7 @@ export const createLayoutSlice: StateCreator<CairnStore, [], [], LayoutSlice> = 
     if (s.windowNarrow) {
       if (s.sessionPresentation !== "drawer") return;
       if (s.activeView === "chat") s.setSessionPresentation("center");
-      // The Agent view never gives way to the chat: there the drawer floats over the workbench.
+      // The Agent view never gives way to the chat: there the chat is the right sidebar's Chat side.
       else if (s.chatOpen && s.activeView !== "agent") {
         s.setView("chat");
         set({ chatAutoExpanded: true });

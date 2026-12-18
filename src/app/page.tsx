@@ -334,7 +334,7 @@ export default function Home() {
       }
       else if (mod && key === "\\") { e.preventDefault(); toggleSidebar(); }
       // Agent view: ⌘L sends the editor selection to the agent and focuses its composer,
-      // ⌘J folds the shell, ⌘⇧[ / ⌘⇧] move between the session tabs.
+      // ⌘J folds the shell, ⌘⇧B hides the sidebar, ⌘⇧[ / ⌘⇧] move between the session tabs.
       else if (mod && key.toLowerCase() === "l" && !e.shiftKey && isView(activeView, "agent")) {
         e.preventDefault();
         const st = useCairnStore.getState();
@@ -343,6 +343,12 @@ export default function Home() {
         requestAgentComposer(selection ? selectionAsContext(selection, root) : undefined);
       }
       else if (mod && key.toLowerCase() === "j" && !e.shiftKey && isView(activeView, "agent")) { e.preventDefault(); useCairnStore.getState().toggleAgentShell(); }
+      // ⌘⇧B shows or hides the Agent view's right sidebar (agent sessions or chat).
+      else if (mod && e.shiftKey && key.toLowerCase() === "b" && isView(activeView, "agent")) {
+        e.preventDefault();
+        const st = useCairnStore.getState();
+        st.setAgentSidebarHidden(!st.agentSidebarHidden);
+      }
       else if (mod && e.shiftKey && (e.code === "BracketLeft" || e.code === "BracketRight") && isView(activeView, "agent")) {
         e.preventDefault();
         useCairnStore.getState().cycleAgentTab(e.code === "BracketRight" ? 1 : -1);
@@ -525,7 +531,7 @@ export default function Home() {
         <div
           data-chat-margin
           className={cn("flex flex-col flex-1 min-w-0 overflow-hidden", !chatPanelResizing && "transition-[margin-right] duration-300 ease-in-out")}
-          // The Agent view keeps its width: there the drawer floats over the workbench.
+          // The Agent view keeps its width: there the chat takes the agent column's place.
           style={{ marginRight: (sessionPresentation !== "center" && chatOpen && activeView !== "agent") ? "var(--chat-panel-eff, 320px)" : "0px" }}
         >
           {mainViews}

@@ -55,6 +55,7 @@ export function ShortcutsSettings() {
       shortcuts: [
         { key: `${mod}L`, action: "Ask the agent (adds the editor selection)" },
         { key: `${mod}J`, action: "Show or hide the shell" },
+        { key: `${mod}⇧B`, action: "Show or hide the sidebar (agent or chat)" },
         { key: `${mod}⇧[ / ${mod}⇧]`, action: "Previous or next session tab" },
         { key: "Esc", action: "Back to the editor (empty composer)" },
       ],

@@ -254,6 +254,17 @@ Each phase lands alone and leaves the app working.
    pop-in and the main window shows it (`handlePoppedIn` / `handlePoppedOutClosed` in
    `session-popout.ts`). The agent pane takes the pixel skin with the drawer. Tutorial copy
    updated. Not done: a focus trap in the floating drawer (it is marked, not inert).
+4d **done** (after 3.3.9): one right sidebar. The chat no longer floats beside the agent pane:
+   on the Agent view the drawer lies exactly over the agent column (`--agent-pane-w` is the
+   column's own width; the column's divider resizes both) and the column underneath is inert.
+   `AgentSidebarSwitch` ("Agent | Chat", plus Hide) heads both the session host and the chat
+   header there; the Chat side is simply `chatOpen`, so ⌘/ and chat rows land on it, and
+   `showAgentSide()` (⌘L, `openCodingSession`) brings the agent back. `agentSidebarHidden`
+   (remembered) hides the column and closes a chat over it; ⌘⇧B or the workbench bar's Show
+   sidebar button (with a running / needs-you dot) brings it back. Focus mode stays the agent's
+   full screen and leaves when the chat opens; Expand stays the chat's (centred view). In a
+   compact view Hide shows the workbench. The floating drawer's Esc-to-close is gone: it is a
+   side of the sidebar now, not a modal.
 5. **Release**: changelog per user-facing phase, What's New card with phase 3, marketing site pages
    and screenshots, a line on preview tabs in `docs/design-language.md`.
 

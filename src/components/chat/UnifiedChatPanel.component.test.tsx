@@ -27,16 +27,20 @@ describe("UnifiedChatPanel pixel theme", () => {
 describe("UnifiedChatPanel over the Agent view", () => {
   afterEach(() => act(() => useCairnStore.setState({ activeView: "overview", chatOpen: false, sessionPresentation: "drawer" })));
 
-  it("floats left of the agent pane and closes on Esc", () => {
+  it("takes the agent column's place as the sidebar's Chat side, with no resize handle of its own", () => {
     act(() => useCairnStore.setState({ activeView: "agent", chatOpen: true, sessionPresentation: "drawer" }));
     const { container } = render(<UnifiedChatPanel />);
     const panel = container.querySelector("aside")!;
     expect(panel).toHaveAttribute("data-over-agent");
     expect(panel.style.left).toContain("--agent-pane-w");
+    expect(panel.style.width).toContain("--agent-pane-w");
+    // The agent column's divider resizes both sides.
+    expect(panel.querySelector(".cursor-col-resize")).toBeNull();
+    // A tab, not a modal: Esc leaves the chat open.
     const inside = document.createElement("button");
     panel.appendChild(inside);
     fireEvent.keyDown(inside, { key: "Escape" });
-    expect(useCairnStore.getState().chatOpen).toBe(false);
+    expect(useCairnStore.getState().chatOpen).toBe(true);
   });
 
   it("stays an ordinary drawer on other views", () => {

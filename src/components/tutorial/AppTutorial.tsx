@@ -85,7 +85,7 @@ const TUTORIAL_STEPS: TutorialStep[] = [
     selector: '[data-tutorial="agent-view"]',
     view: "agent",
     title: "Agent for code",
-    content: "Work on a project's code. The agent reads and edits files and runs commands in a sandbox, and asks before anything risky. Its session sits on the right; files, notes and tasks it opens show in the workbench beside it.",
+    content: "Work on a project's code. The agent reads and edits files and runs commands in a sandbox, and asks before anything risky. Its session sits in the sidebar on the right, which switches between Agent and Chat and hides to leave the code; files, notes and tasks it opens show in the workbench beside it.",
     placement: "right"
   },
   {

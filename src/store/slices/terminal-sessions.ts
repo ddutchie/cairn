@@ -218,12 +218,16 @@ export interface TerminalSessionsSlice {
   /** Focus mode: no tree or shell, the conversation in a readable column, the workbench on its right. Per window. */
   agentFocusMode: boolean;
   toggleAgentFocusMode: () => void;
+  /** The Agent view's right sidebar (agent sessions or chat, one at a time) is hidden, leaving the workbench. Remembered. */
+  agentSidebarHidden: boolean;
+  setAgentSidebarHidden: (hidden: boolean) => void;
   /** Move to the next (1) or previous (-1) tab of the Agent view's session strip: the coding session, then external agents. */
   cycleAgentTab: (direction: 1 | -1) => void;
 }
 
 const SHELL_COLLAPSED_KEY = "agent-shell-collapsed";
 const FOCUS_MODE_KEY = "cairn.agent.focusMode";
+const SIDEBAR_HIDDEN_KEY = "agent-sidebar-hidden";
 function readFocusMode(): boolean {
   try { return typeof sessionStorage !== "undefined" && sessionStorage.getItem(FOCUS_MODE_KEY) === "1"; } catch { return false; }
 }
@@ -332,6 +336,7 @@ export const createTerminalSessionsSlice: StateCreator<CairnStore, [], [], Termi
   dirtyWorkbenchFiles: [],
   agentShellCollapsed: storage.get<boolean>(SHELL_COLLAPSED_KEY) ?? false,
   agentFocusMode: readFocusMode(),
+  agentSidebarHidden: storage.get<boolean>(SIDEBAR_HIDDEN_KEY) ?? false,
   activeCodingSessionId: null,
   activeCodingByProject: storage.get<Record<string, string>>(ACTIVE_CODING_BY_PROJECT_KEY) ?? {},
   codingSessionHistory: [],
@@ -1092,6 +1097,17 @@ export const createTerminalSessionsSlice: StateCreator<CairnStore, [], [], Termi
     const next = !get().agentFocusMode;
     try { sessionStorage.setItem(FOCUS_MODE_KEY, next ? "1" : "0"); } catch { /* per-window convenience only */ }
     set({ agentFocusMode: next });
+  },
+
+  setAgentSidebarHidden(hidden) {
+    if (get().agentSidebarHidden === hidden) return;
+    storage.set(SIDEBAR_HIDDEN_KEY, hidden);
+    // Hiding leaves the workbench: no chat over it, and no focus mode (that layout is the conversation).
+    if (hidden) {
+      if (get().agentFocusMode) get().toggleAgentFocusMode();
+      if (get().chatOpen && get().sessionPresentation !== "center") get().toggleChat();
+    }
+    set({ agentSidebarHidden: hidden });
   },
 
   cycleAgentTab(direction) {

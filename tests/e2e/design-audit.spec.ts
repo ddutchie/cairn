@@ -29,6 +29,8 @@ type StoreState = Record<string, unknown> & {
   setSettingsSection: (s: string | null) => void;
   sidebarCollapsed: boolean;
   toggleSidebar: () => void;
+  agentSidebarHidden: boolean;
+  setAgentSidebarHidden: (hidden: boolean) => void;
 };
 
 type Shot = { file: string; view: string; viewport?: { width: number; height: number }; setup?: (p: Page) => Promise<void> };
@@ -50,6 +52,11 @@ const openChat = async (p: Page) => {
   await p.waitForTimeout(600);
 };
 
+const hideAgentSidebar = async (p: Page) => {
+  await p.evaluate(() => (window as unknown as { __cairnStoreRef: { getState: () => StoreState } }).__cairnStoreRef.getState().setAgentSidebarHidden(true));
+  await p.waitForTimeout(400);
+};
+
 const SHOTS: Shot[] = [
   { file: "01-overview.png", view: "overview" },
   { file: "02-notes.png", view: "notes" },
@@ -60,8 +67,10 @@ const SHOTS: Shot[] = [
   { file: "07-graph.png", view: "graph" },
   { file: "08-insights.png", view: "insights", setup: async (p) => { await p.waitForTimeout(800); } },
   { file: "09-agent.png", view: "agent" },
-  // The chat drawer floats over the workbench; the agent pane keeps its width.
+  // The right sidebar on its Chat side: the chat takes the agent column's place.
   { file: "09a-agent-chat-drawer.png", view: "agent", setup: openChat },
+  // The sidebar hidden: the workbench takes the room, with a Show sidebar button.
+  { file: "09b-agent-sidebar-hidden.png", view: "agent", setup: hideAgentSidebar },
   { file: "10-automations.png", view: "automations" },
   { file: "11-usage.png", view: "usage" },
   { file: "12-chat-view.png", view: "chat" },
@@ -181,6 +190,7 @@ async function reset(page: Page, view: string) {
       if (s.searchOpen) s.toggleSearch();
       if (s.notificationOpen) s.setNotificationOpen(false);
       if (s.sidebarCollapsed) s.toggleSidebar();
+      if (s.agentSidebarHidden) s.setAgentSidebarHidden(false);
       s.setActiveProject(projId);
       s.setView(v);
     },

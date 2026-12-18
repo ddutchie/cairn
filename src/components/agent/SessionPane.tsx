@@ -30,14 +30,17 @@ import { SessionBrowser } from "./SessionBrowser";
 import { ChatForkLink } from "./SessionLinks";
 import { useResizeObserver } from "@/lib/viz/hooks";
 import { handlePoppedIn, handlePoppedOutClosed, popOutSession, requestPopIn } from "./session-popout";
+import { AgentSidebarSwitch } from "./AgentSidebarSwitch";
 
 interface SessionPaneProps {
   isRightPanel?: boolean;
+  /** Shown as the Agent view's sidebar (its Chat side): the Agent | Chat switch replaces "Collapse panel". */
+  inAgentSidebar?: boolean;
   chatPrefill?: { text: string; autoSend?: boolean } | null;
   onPrefillConsumed?: () => void;
 }
 
-export function SessionPane({ isRightPanel = false, chatPrefill = null, onPrefillConsumed }: SessionPaneProps = {}) {
+export function SessionPane({ isRightPanel = false, inAgentSidebar = false, chatPrefill = null, onPrefillConsumed }: SessionPaneProps = {}) {
   const {
     openSession,
     activeProjectId,
@@ -148,6 +151,7 @@ export function SessionPane({ isRightPanel = false, chatPrefill = null, onPrefil
     <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
       {/* Tab bar — instrument header, matches rail grammar */}
       <div ref={headerRef} className="flex items-center h-11 px-1.5 gap-1.5 border-b border-[var(--border)] overflow-visible relative z-20 flex-shrink-0 bg-[var(--surface)] shadow-[inset_0_1px_0_color-mix(in_srgb,white_4%,transparent)] min-w-0 flex-nowrap">
+        {inAgentSidebar && <AgentSidebarSwitch />}
         {/* Session switcher — flexes so + never gets pushed off (outer must be overflow-visible so dropdown isn't clipped) */}
         <div className="flex-1 min-w-0 max-w-[220px] overflow-visible">
           <SessionBrowser variant="dropdown" kinds={["chat"]} />
@@ -237,9 +241,11 @@ export function SessionPane({ isRightPanel = false, chatPrefill = null, onPrefil
           </DropdownMenu>
         )}
 
-        <IconButton label="Collapse panel" shortcut={`${mod}/`} variant="outline" onClick={handleClosePanel}>
-          <ChevronRight size={12} />
-        </IconButton>
+        {!inAgentSidebar && (
+          <IconButton label="Collapse panel" shortcut={`${mod}/`} variant="outline" onClick={handleClosePanel}>
+            <ChevronRight size={12} />
+          </IconButton>
+        )}
       </div>
 
       {/* Chat content. The panel stays mounted (hidden) while popped out: it
