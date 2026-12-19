@@ -39,26 +39,28 @@ function FileContextContent({ path }: { path: string }) {
   return <pre className="flex-1 overflow-auto p-4 text-xs leading-5 font-mono text-[var(--text-secondary)] whitespace-pre-wrap break-words">{content}</pre>;
 }
 
-function DiffContextContent({ path }: { path?: string }) {
+function DiffContextContent({ path, root }: { path?: string; root?: string }) {
   const project = useCairnStore((state) => state.getActiveProject());
+  // An Agent session's preview reads its own worktree; a Chat preview reads the project's checkout.
+  const dir = root ?? project?.codeDirectory;
   const [result, setResult] = useState<{ stat: { added: number; deleted: number }; diff: string } | null>(null);
   useEffect(() => {
     let cancelled = false;
-    if (!project?.codeDirectory || !hasElectron("git")) return;
+    if (!dir || !hasElectron("git")) return;
     const request = path
-      ? gitClient.diffFile(project.codeDirectory, path)
-      : gitClient.diff(project.codeDirectory).then((diff) => ({ stat: { added: 0, deleted: 0 }, diff }));
+      ? gitClient.diffFile(dir, path)
+      : gitClient.diff(dir).then((diff) => ({ stat: { added: 0, deleted: 0 }, diff }));
     request.then((value) => { if (!cancelled) setResult(value); }).catch(() => { if (!cancelled) setResult({ stat: { added: 0, deleted: 0 }, diff: "Unable to load diff." }); });
     return () => { cancelled = true; };
-  }, [path, project?.codeDirectory]);
-  if (!project?.codeDirectory) return <div className="flex items-center justify-center flex-1 p-6 text-center text-xs text-[var(--text-tertiary)]">No code directory connected.</div>;
+  }, [path, dir]);
+  if (!dir) return <div className="flex items-center justify-center flex-1 p-6 text-center text-xs text-[var(--text-tertiary)]">No code directory connected.</div>;
   if (!result) return <div className="flex items-center justify-center flex-1 text-xs text-[var(--text-tertiary)]">Loading diff…</div>;
   if (!result.diff.startsWith("diff ")) return <pre className="flex-1 overflow-auto p-4 text-xs leading-5 font-mono text-[var(--text-secondary)] whitespace-pre-wrap break-words">{result.diff || "No changes."}</pre>;
   return <div className="flex-1 overflow-auto"><InlineDiff rawDiff={result.diff} loading={false} /></div>;
 }
 
 export function PreviewPane() {
-  const { activePreviewItem, activeContextPanel, setActivePreviewItem, setActiveContextPanel, setView, openEditorFile, setAgentWorkbenchTab, showInAgentWorkbench, selectPerson, notes, cards } = useCairnStore(useShallow((s) => ({
+  const { activePreviewItem, activeContextPanel, setActivePreviewItem, setActiveContextPanel, setView, openEditorFile, setAgentWorkbenchTab, showInAgentWorkbench, setWorkbenchPinnedFolder, selectPerson, notes, cards } = useCairnStore(useShallow((s) => ({
     activePreviewItem: s.activePreviewItem,
     activeContextPanel: s.activeContextPanel,
     setActivePreviewItem: s.setActivePreviewItem,
@@ -67,6 +69,7 @@ export function PreviewPane() {
     openEditorFile: s.openEditorFile,
     setAgentWorkbenchTab: s.setAgentWorkbenchTab,
     showInAgentWorkbench: s.showInAgentWorkbench,
+    setWorkbenchPinnedFolder: s.setWorkbenchPinnedFolder,
     selectPerson: s.selectPerson,
     notes: s.notes,
     cards: s.cards,
@@ -106,6 +109,8 @@ export function PreviewPane() {
   }
 
   function handleOpenCodebase() {
+    // Codebase opens in the checkout or worktree the preview came from.
+    if ((panel?.type === "file" || panel?.type === "diff") && panel.origin) setWorkbenchPinnedFolder(panel.origin.root);
     if (panel?.type === "file") {
       openEditorFile(panel.path);
       setAgentWorkbenchTab("editor");
@@ -214,7 +219,7 @@ export function PreviewPane() {
           <div className="flex-1 min-h-0 overflow-auto"><PersonPanel personId={id} /></div>
         )}
         {type === "file" && <FileContextContent key={`file:${panel.path}`} path={panel.path} />}
-        {type === "diff" && <DiffContextContent key={`diff:${panel.path ?? "all"}`} path={panel.path} />}
+        {type === "diff" && <DiffContextContent key={`diff:${panel.origin?.root ?? ""}:${panel.path ?? "all"}`} path={panel.path} root={panel.origin?.root} />}
       </div>
     </aside>
   );

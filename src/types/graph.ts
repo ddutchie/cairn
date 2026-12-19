@@ -23,8 +23,14 @@ export type SessionLoadState =
 /** Transient object preview shown beside a centered conversation. */
 export type ContextPanel =
   | { type: "note" | "task" | "person"; id: string }
-  | { type: "file"; path: string }
-  | { type: "diff"; path?: string };
+  | { type: "file"; path: string; origin?: ContextOrigin }
+  | { type: "diff"; path?: string; origin?: ContextOrigin };
+
+/** The Agent session a file or diff preview came from, and the checkout or worktree it ran in. */
+export interface ContextOrigin {
+  sessionId: string;
+  root: string;
+}
 
 export interface GraphFilters {
   projectIds: string[];

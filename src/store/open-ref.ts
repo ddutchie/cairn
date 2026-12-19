@@ -4,6 +4,7 @@ import { revealCard, revealNote } from "@/lib/events";
 import { isRailExpanded, isView } from "@/lib/views";
 import { useOtherProjectItem } from "./other-project-item";
 import type { ConversationSurface } from "@/components/conversation/conversation-surface";
+import type { ContextOrigin } from "@/types";
 
 export type RefTarget =
   | { type: "note"; id: string; heading?: string }
@@ -22,7 +23,7 @@ export function openRef(target: RefTarget, surface: ConversationSurface): void {
     }
   }
   if (isRailExpanded(s) || s.activeView === "chat") {
-    if (target.type === "file" || target.type === "diff") s.setActiveContextPanel(target);
+    if (target.type === "file" || target.type === "diff") s.setActiveContextPanel({ ...target, origin: agentOrigin(surface) });
     else s.setActivePreviewItem({ type: target.type, id: target.id });
     return;
   }
@@ -40,6 +41,16 @@ export function openRef(target: RefTarget, surface: ConversationSurface): void {
     case "task": revealCard(s.setView, target.id); break;
     case "person": s.setView("people"); s.selectPerson(target.id); break;
   }
+}
+
+/** An Agent transcript's previews read from the session's own checkout or worktree. */
+function agentOrigin(surface: ConversationSurface): ContextOrigin | undefined {
+  if (surface !== "agent") return undefined;
+  const s = useCairnStore.getState();
+  const sessionId = s.activeCodingSessionId;
+  if (!sessionId) return undefined;
+  const root = s.codingSessionHistory.find((h) => h.id === sessionId)?.worktree?.path ?? s.getActiveProject()?.codeDirectory;
+  return root ? { sessionId, root } : undefined;
 }
 
 /** What a click on the link will do, for its tooltip ("Preview here", "Open in Notes"). */

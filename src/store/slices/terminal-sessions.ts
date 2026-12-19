@@ -897,6 +897,11 @@ export const createTerminalSessionsSlice: StateCreator<CairnStore, [], [], Termi
 
   setActiveCodingSession(sessionId, projectId) {
     const s = get();
+    // A preview from another Agent session's transcript doesn't belong beside this one.
+    const preview = s.activeContextPanel;
+    if (preview && (preview.type === "file" || preview.type === "diff") && preview.origin && preview.origin.sessionId !== sessionId) {
+      set({ activeContextPanel: null });
+    }
     const owner = sessionId
       ? projectId
         ?? s.terminalSessions.find((t) => t.sessionId === sessionId)?.projectId
@@ -1018,6 +1023,10 @@ export const createTerminalSessionsSlice: StateCreator<CairnStore, [], [], Termi
       get().openWorkbenchItem({ kind: "file", path: target.path }, { preview: true });
       set({ agentWorkbenchTab: "editor" });
     } else {
+      // An absolute path in another of the workbench's folders takes the workbench there first.
+      const s = get();
+      const own = folderOfPath(target.path, s.workbenchFolders);
+      if (own && own !== currentWorkbenchFolder(s)) get().setWorkbenchPinnedFolder(own);
       set({ agentWorkbenchTab: "diff", agentDiffFocus: { path: target.path, at: Date.now() } });
     }
   },

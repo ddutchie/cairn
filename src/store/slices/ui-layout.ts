@@ -459,6 +459,7 @@ export const createLayoutSlice: StateCreator<CairnStore, [], [], LayoutSlice> = 
       });
     } else {
       const enteringCenter = view === "chat" && get().sessionPresentation !== "center";
+      if (view === "chat") { try { sessionStorage.setItem(RAIL_SIDE_KEY, "chat"); } catch { /* per-window preference */ } }
       set({
         activeView: view,
         ...(view === "chat" ? { sessionPresentation: "center" as const, railSide: "chat" as const, railOpen: true } : {}),

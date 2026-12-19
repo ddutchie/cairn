@@ -23,6 +23,7 @@ export function UnifiedChatPanel({ prefill, onPrefillConsumed }: UnifiedChatPane
     expanded,
     railOpen,
     agentShown,
+    railSide,
     sessionPresentation,
     setChatPanelWidth,
     sidebarCollapsed,
@@ -35,6 +36,7 @@ export function UnifiedChatPanel({ prefill, onPrefillConsumed }: UnifiedChatPane
     expanded: isRailExpanded(s),
     railOpen: s.railOpen,
     agentShown: isAgentOpen(s),
+    railSide: s.railSide,
     sessionPresentation: s.sessionPresentation,
     setChatPanelWidth: s.setChatPanelWidth,
     sidebarCollapsed: s.sidebarCollapsed,
@@ -50,6 +52,9 @@ export function UnifiedChatPanel({ prefill, onPrefillConsumed }: UnifiedChatPane
 
   const isCenterMode = sessionPresentation === "center";
   const visible = railOpen || isCenterMode;
+  // Which host fills the panel follows the side, not whether it is open, so the
+  // Agent host stays in place while the closing drawer slides out.
+  const agentSide = railSide === "agent" && !isCenterMode;
   useEffect(() => {
     const focusEmpty = () => panelRef.current?.querySelector<HTMLButtonElement>("[data-new-agent-session]")?.focus();
     window.addEventListener(AGENT_COMPOSER_FOCUS_EVENT, focusEmpty);
@@ -184,7 +189,7 @@ export function UnifiedChatPanel({ prefill, onPrefillConsumed }: UnifiedChatPane
       inert={!visible}
       data-pixel={officeOpen ? "office" : undefined}
       aria-label="Conversations"
-      data-rail-side={agentShown ? "agent" : "chat"}
+      data-rail-side={agentSide ? "agent" : "chat"}
       className={cn(
         "fixed bottom-0 z-30 flex overflow-hidden",
         !chatPanelResizing && (chatSliding
@@ -206,7 +211,7 @@ export function UnifiedChatPanel({ prefill, onPrefillConsumed }: UnifiedChatPane
       )}
 
       {/* Keep both hosts mounted so drafts, running terminals and scroll positions survive switches. */}
-      <div className={cn("flex-1 flex flex-col min-w-0 overflow-hidden relative", agentShown && "hidden")}>
+      <div className={cn("flex-1 flex flex-col min-w-0 overflow-hidden relative", agentSide && "hidden")}>
         <SessionPane
           isRightPanel={!isCenterMode}
           chatPrefill={prefill}
@@ -214,7 +219,7 @@ export function UnifiedChatPanel({ prefill, onPrefillConsumed }: UnifiedChatPane
         />
       </div>
 
-      <div className={cn("flex flex-1 min-w-0 overflow-hidden justify-center", !agentShown && "hidden")}>
+      <div className={cn("flex flex-1 min-w-0 overflow-hidden justify-center", !agentSide && "hidden")}>
         <div className={cn("flex flex-1 min-w-0", expanded && "max-w-[60rem]")}>
           <AgentSessionHost visible={agentShown} />
         </div>

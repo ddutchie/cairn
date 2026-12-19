@@ -45,6 +45,8 @@ describe("global conversation rail", () => {
     expect(getByTestId("agent-draft")).toHaveValue("draft");
     act(() => useCairnStore.getState().toggleRail());
     expect(panel).toHaveAttribute("inert");
+    // The closing drawer keeps showing Agent while it slides out.
+    expect(panel).toHaveAttribute("data-rail-side", "agent");
   });
 
   it("stays an ordinary drawer on other views", () => {

@@ -633,6 +633,17 @@ describe("global conversation rail", () => {
     expect(get()).toMatchObject({ activeView: "board", sessionPresentation: "drawer", railSide: "agent", railOpen: true });
   });
 
+  it("remembers Chat as the side once Chat is centered", () => {
+    const saved = new Map<string, string>();
+    vi.stubGlobal("sessionStorage", { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => saved.set(k, v) });
+    const get = makeStore();
+    get().showRail("agent");
+    expect(sessionStorage.getItem("cairn.conversations.kind")).toBe("agent");
+    get().setView("chat");
+    expect(sessionStorage.getItem("cairn.conversations.kind")).toBe("chat");
+    vi.unstubAllGlobals();
+  });
+
   it("keeps explicitly centered chat expanded across resizes", () => {
     const get = makeStore();
     get().setView("chat");

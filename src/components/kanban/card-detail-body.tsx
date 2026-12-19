@@ -339,7 +339,7 @@ export function CardDetailBody({
 
       {/* Spawn Agent Modal */}
       {spawnAgentOpen && (
-        <SpawnAgentModal card={card} open={spawnAgentOpen} onClose={() => setSpawnAgentOpen(false)} />
+        <SpawnAgentModal card={card} open={spawnAgentOpen} onClose={() => setSpawnAgentOpen(false)} onSpawned={() => onClose?.()} />
       )}
     </>
   );
