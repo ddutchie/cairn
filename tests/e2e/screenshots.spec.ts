@@ -221,9 +221,9 @@ async function setSidebarCollapsed(page: Page, collapsed: boolean): Promise<void
 async function goToView(page: Page, view: string): Promise<void> {
   await page.evaluate(
     ({ view: v, projId }) => {
-      const s = (window as unknown as { __cairnStoreRef?: { getState: () => { chatOpen: boolean; searchOpen: boolean; notificationOpen: boolean; toggleChat: () => void; toggleSearch: () => void; setNotificationOpen: (v: boolean) => void; setView: (v: string) => void; activeProjectId: string; setActiveProject: (id: string) => void } } }).__cairnStoreRef?.getState?.();
+      const s = (window as unknown as { __cairnStoreRef?: { getState: () => { railOpen: boolean; toggleRail: () => void; searchOpen: boolean; notificationOpen: boolean; toggleChat: () => void; toggleSearch: () => void; setNotificationOpen: (v: boolean) => void; setView: (v: string) => void; activeProjectId: string; setActiveProject: (id: string) => void } } }).__cairnStoreRef?.getState?.();
       if (!s) throw new Error("store not ready");
-      if (s.chatOpen) s.toggleChat();
+      if (s.railOpen) s.toggleRail();
       if (s.searchOpen) s.toggleSearch();
       if (s.notificationOpen) s.setNotificationOpen(false);
       s.setView(v);
@@ -386,7 +386,7 @@ const press = (l: Locator) => l.evaluate((el) => (el as HTMLElement).click());
 
 /** Pick one of the People view's pictures from its switcher. */
 async function peoplePicture(p: Page, label: string, settle = 900): Promise<void> {
-  await press(p.getByRole("group", { name: "People view" }).getByRole("button", { name: label, exact: true }));
+  await press(p.getByRole("tablist", { name: "People view" }).getByRole("tab", { name: label, exact: true }));
   await p.waitForTimeout(settle);
 }
 

@@ -600,7 +600,7 @@ function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) 
       }}
     >
       {/* ── Header ─────────────────────────────────────────────────────────── */}
-      <div className="flex flex-wrap md:flex-nowrap items-center justify-between gap-2.5 px-3 py-2.5 md:px-4 md:h-9 md:py-0 border-b border-[var(--border)] flex-shrink-0 w-full">
+      <div className="flex flex-wrap md:flex-nowrap items-center justify-between gap-2.5 px-3 py-2.5 md:px-4 md:h-pane-header md:py-0 border-b border-[var(--border)] flex-shrink-0 w-full">
         <div className="flex items-center justify-between w-full md:w-auto gap-2">
           {onBack && (
             <Button

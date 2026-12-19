@@ -1,24 +1,16 @@
-/**
- * Where a link to a note, task, person or file opens depends on the surface it was clicked in:
- * - the agent pane: a preview tab in the Agent view's workbench, beside the session;
- * - the centred chat view: its preview pane;
- * - the chat drawer: the item's own view (Notes, Board, People), and the drawer follows.
- */
+/** Centered conversations preview references in place. Docked files open in Codebase. */
 import { useCairnStore } from "@/store";
 import { revealCard, revealNote } from "@/lib/events";
-import { isView } from "@/lib/views";
+import { isRailExpanded, isView } from "@/lib/views";
 import { useOtherProjectItem } from "./other-project-item";
 import type { ConversationSurface } from "@/components/conversation/conversation-surface";
-import type { WorkbenchItem } from "@/lib/workbench-tabs";
+import type { ContextOrigin } from "@/types";
 
 export type RefTarget =
   | { type: "note"; id: string; heading?: string }
   | { type: "task" | "person"; id: string }
-  | { type: "file"; path: string };
-
-function workbenchItem(target: RefTarget): WorkbenchItem {
-  return target.type === "file" ? { kind: "file", path: target.path } : { kind: target.type, id: target.id };
-}
+  | { type: "file"; path: string }
+  | { type: "diff"; path: string };
 
 export function openRef(target: RefTarget, surface: ConversationSurface): void {
   const s = useCairnStore.getState();
@@ -30,28 +22,41 @@ export function openRef(target: RefTarget, surface: ConversationSurface): void {
       return;
     }
   }
-  if (surface === "agent") {
-    s.openWorkbenchItem(workbenchItem(target), { preview: true });
-    s.setAgentWorkbenchTab("editor");
-    if (!isView(s.activeView, "agent")) s.jumpToAgentView();
+  if (isRailExpanded(s) || s.activeView === "chat") {
+    if (target.type === "file" || target.type === "diff") s.setActiveContextPanel({ ...target, origin: agentOrigin(surface) });
+    else s.setActivePreviewItem({ type: target.type, id: target.id });
     return;
   }
-  if (isView(s.activeView, "chat")) {
-    if (target.type === "file") s.setActiveContextPanel({ type: "file", path: target.path });
-    else s.setActivePreviewItem({ type: target.type, id: target.id });
+  if (target.type === "file" || target.type === "diff") {
+    s.showInAgentWorkbench(target);
+    return;
+  }
+  if (surface === "agent" && isView(s.activeView, "agent")) {
+    s.openWorkbenchItem({ kind: target.type, id: target.id }, { preview: true });
+    s.setAgentWorkbenchTab("editor");
     return;
   }
   switch (target.type) {
     case "note": revealNote(s.setView, target.id, target.heading); break;
     case "task": revealCard(s.setView, target.id); break;
     case "person": s.setView("people"); s.selectPerson(target.id); break;
-    case "file": s.openEditorFile(target.path); s.jumpToAgentView(); break;
   }
+}
+
+/** An Agent transcript's previews read from the session's own checkout or worktree. */
+function agentOrigin(surface: ConversationSurface): ContextOrigin | undefined {
+  if (surface !== "agent") return undefined;
+  const s = useCairnStore.getState();
+  const sessionId = s.activeCodingSessionId;
+  if (!sessionId) return undefined;
+  const root = s.codingSessionHistory.find((h) => h.id === sessionId)?.worktree?.path ?? s.getActiveProject()?.codeDirectory;
+  return root ? { sessionId, root } : undefined;
 }
 
 /** What a click on the link will do, for its tooltip ("Preview here", "Open in Notes"). */
 export function openRefHint(target: Pick<RefTarget, "type">, surface: ConversationSurface): string {
-  if (surface === "agent") return "Preview here";
-  if (isView(useCairnStore.getState().activeView, "chat")) return "Preview";
-  return target.type === "note" ? "Open in Notes" : target.type === "task" ? "Open in Board" : target.type === "person" ? "Open in People" : "Open in Agent";
+  const s = useCairnStore.getState();
+  if (isRailExpanded(s) || s.activeView === "chat") return "Preview";
+  if (surface === "agent" && s.activeView === "agent") return "Preview here";
+  return target.type === "note" ? "Open in Notes" : target.type === "task" ? "Open in Board" : target.type === "person" ? "Open in People" : "Open in Codebase";
 }

@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Links between the chat drawer and the Agent view:
+ * Links between conversations:
  * - "Continued in Agent" on a chat that was forked into an agent session.
  * - "Started from chat" (or "Forked from") on the agent session that came from one.
  * - "Back to <view>" on the agent pane after a jump from another view.
@@ -41,12 +41,11 @@ export function ChatForkLink({ threadId }: { threadId: string | null }) {
 
 /** On an agent session: the chat or session it was forked from. Renders nothing when it is not a fork. */
 export function AgentForkOrigin({ sessionId }: { sessionId: string }) {
-  const { history, threads, openSession, chatOpen, toggleChat } = useCairnStore(useShallow((s) => ({
+  const { history, threads, openSession, showRail } = useCairnStore(useShallow((s) => ({
     history: s.codingSessionHistory,
     threads: s.chatThreads,
     openSession: s.openSession,
-    chatOpen: s.chatOpen,
-    toggleChat: s.toggleChat,
+    showRail: s.showRail,
   })));
   const origin = forkOriginOf(history.find((h) => h.id === sessionId), threads, history);
   if (!origin) return null;
@@ -55,9 +54,8 @@ export function AgentForkOrigin({ sessionId }: { sessionId: string }) {
       void openCodingSession(origin.sessionId);
       return;
     }
-    // The chat opens in the drawer; the Agent view stays.
     openSession(origin.threadId, "chat", "drawer");
-    if (!chatOpen) toggleChat();
+    showRail("chat");
   };
   return (
     <div className={LINK_BAR} data-testid="agent-fork-origin">

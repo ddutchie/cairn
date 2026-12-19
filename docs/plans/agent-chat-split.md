@@ -254,6 +254,13 @@ Each phase lands alone and leaves the app working.
    pop-in and the main window shows it (`handlePoppedIn` / `handlePoppedOutClosed` in
    `session-popout.ts`). The agent pane takes the pixel skin with the drawer. Tutorial copy
    updated. Not done: a focus trap in the floating drawer (it is marked, not inert).
+4d **done** (after 3.3.9). The global Conversations rail supersedes the layout in 4c.
+   The app shell owns one resizable panel. Chat and Agent stay mounted across views.
+   The shared selection drives both conversation history and the panel header. Codebase
+   owns the workbench, file tree and shell. Entering it leaves a closed rail closed.
+   ⌘⇧B restores the last side, ⌘/ toggles Chat and ⌘L focuses Agent. A narrow window
+   shows the rail over the content area. Centered conversations preview files and diffs
+   beside the transcript, with an Open in Codebase action. Docked links open directly.
 5. **Release**: changelog per user-facing phase, What's New card with phase 3, marketing site pages
    and screenshots, a line on preview tabs in `docs/design-language.md`.
 
@@ -296,5 +303,5 @@ Each phase lands alone and leaves the app working.
 
 - **Pixel skin:** when the office skin is on (`officeOpen`), the coding pane takes it too, the same
   way the drawer does today (`data-pixel="office"` on its container), so both surfaces match.
-- **Toggle label:** "Chats | Agent", matching the view's name. Read "Coding" elsewhere in this plan
-  as the Agent segment.
+- **Navigation (2026-12-18)** Chat is on the left and Agent on the right in every view.
+  The former Agent view is called Codebase. It retains its internal view ID and shortcut.

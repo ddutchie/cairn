@@ -17,12 +17,12 @@ import { CalendarClock, Check, ExternalLink, Globe, List, Lock, Map as MapIcon, 
 import { useShallow } from "zustand/react/shallow";
 import { useCairnStore } from "@/store";
 import { onChangeFeed } from "@/store/change-feed";
+import { ViewTabs, viewTabId } from "@/components/ui/view-tabs";
 import { ViewToolbar } from "@/components/ui/view-toolbar";
 import { Button, FOCUS_RING } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { SegmentedControl } from "@/components/ui/segmented-control";
 import { OpenPersonContext, PeopleFilterContext, type PeopleFilter } from "@/components/graph/peopleCanvasShared";
 import { NO_TEAM_KEY, groupByTeam } from "../../../shared/people/teams";
 import { matchesPersonQuery } from "../../../shared/people/model";
@@ -241,6 +241,7 @@ export function PeopleView() {
   return (
     <div className="flex flex-1 min-h-0 flex-col">
       {finding && <MigrationPanel key={activeWorkspaceId} onClose={() => setFinding(false)} />}
+      <ViewTabs<PeopleMode> ariaLabel="People view" tabs={MODES} value={mode} onChange={changeMode} panelId="people-panel" />
       <ViewToolbar
         title="People"
         description="The people you work with, their meetings and notes"
@@ -252,148 +253,147 @@ export function PeopleView() {
             </Button>
           </>
         }
-      >
-        <SegmentedControl<PeopleMode> ariaLabel="People view" size="sm" options={MODES} value={mode} onChange={changeMode} />
-      </ViewToolbar>
-
-      {!inList && (
-        <OpenPersonContext.Provider value={openPanelPerson}>
-        <PeopleFilterContext.Provider value={peopleFilter}>
-          {people.length > 0 && (
-            <div role="search" aria-label="Filter people" className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-[var(--border-subtle)]">
-              <div className="relative w-56">
-                <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)] pointer-events-none" aria-hidden />
-                <Input aria-label="Search people" placeholder="Search people" value={query} onChange={(e) => setQuery(e.target.value)} className="pl-7 py-1 text-xs" />
+      />
+      <div id="people-panel" role="tabpanel" aria-labelledby={viewTabId("people-panel", mode)} className="flex flex-1 min-h-0 flex-col">
+        {!inList && (
+          <OpenPersonContext.Provider value={openPanelPerson}>
+          <PeopleFilterContext.Provider value={peopleFilter}>
+            {people.length > 0 && (
+              <div role="search" aria-label="Filter people" className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-[var(--border-subtle)]">
+                <div className="relative w-56">
+                  <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)] pointer-events-none" aria-hidden />
+                  <Input aria-label="Search people" placeholder="Search people" value={query} onChange={(e) => setQuery(e.target.value)} className="pl-7 py-1 text-xs" />
+                </div>
+                {teamOptions.length > 0 && (
+                  <Select<string> ariaLabel="Team" value={teamKey} onChange={setTeam} options={[{ value: "", label: "All teams" }, ...teamOptions]} />
+                )}
+                {peopleFilter && (
+                  <>
+                    <span className="text-xs text-[var(--text-tertiary)]" aria-live="polite">{peopleFilter.matches.size} of {people.length}</span>
+                    <Button size="xs" variant="ghost" onClick={peopleFilter.clear}>Clear</Button>
+                  </>
+                )}
               </div>
-              {teamOptions.length > 0 && (
-                <Select<string> ariaLabel="Team" value={teamKey} onChange={setTeam} options={[{ value: "", label: "All teams" }, ...teamOptions]} />
-              )}
-              {peopleFilter && (
-                <>
-                  <span className="text-xs text-[var(--text-tertiary)]" aria-live="polite">{peopleFilter.matches.size} of {people.length}</span>
-                  <Button size="xs" variant="ghost" onClick={peopleFilter.clear}>Clear</Button>
-                </>
-              )}
-            </div>
-          )}
-          <div className="flex flex-1 min-h-0">
-            <div className="@container flex flex-1 min-w-0 min-h-0 flex-col">
-              {mode === "org" && <OrgChartCanvas onOpenTeam={openPanelTeam} />}
-              {mode === "relationships" && <RelationshipCanvas />}
-              {mode === "teams" && <TeamsCanvas people={visiblePeople} selectedTeam={panel?.kind === "team" ? panel.id : null} onOpenTeam={openPanelTeam} />}
-              {mode === "zones" && <TimeZonesCanvas people={people} selectedId={panelId} />}
-              {mode === "rhythm" && <RhythmCanvas people={visiblePeople} selectedId={panelId} />}
-              {mode === "bridges" && <BridgesCanvas selectedId={panelId} />}
-              {mode === "map" && <MapCanvas people={people} selectedId={panelId} />}
-            </div>
-            {panel && (
-              <aside aria-label={panel.kind === "team" ? "Team" : "Person"} className="w-[26rem] max-w-[45%] flex-shrink-0 border-l border-[var(--border)] bg-[var(--surface)] flex flex-col overflow-hidden">
-                <div className="flex items-center justify-between px-3 h-10 border-b border-[var(--border)] flex-shrink-0">
-                  <span className="text-xs font-medium text-[var(--text-secondary)]">{panel.kind === "team" ? "Team" : "Person"}</span>
-                  <div className="flex items-center gap-1">
-                    {panel.kind === "person" && (
-                      <Button variant="ghost" size="xs" onClick={() => { const id = panel.id; setMode("list"); setPanel(null); selectPerson(id); }}>
-                        <ExternalLink size={11} /> Open in list
-                      </Button>
-                    )}
-                    <IconButton label={panel.kind === "team" ? "Close team" : "Close person"} onClick={() => setPanel(null)}><X size={13} /></IconButton>
-                  </div>
-                </div>
-                <div className="flex-1 min-h-0 overflow-auto">
-                  {panel.kind === "person" ? (
-                    <PersonPanel key={panel.id} personId={panel.id} />
-                  ) : (
-                    <TeamPage
-                      key={panel.id} name={panel.id}
-                      onOpenPerson={openPanelPerson} onOpenTeam={openPanelTeam}
-                      onGone={(renamed) => setPanel(renamed ? { kind: "team", id: renamed } : null)}
-                    />
-                  )}
-                </div>
-              </aside>
             )}
-          </div>
-        </PeopleFilterContext.Provider>
-        </OpenPersonContext.Provider>
-      )}
-
-      {inList && <div className="flex flex-1 min-h-0">
-        <aside aria-label="People" className="w-72 flex-shrink-0 overflow-y-auto border-r border-[var(--border)] p-3">
-          <div className="mb-3 space-y-1.5">
-            <div className="relative">
-              <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)] pointer-events-none" aria-hidden />
-              <Input
-                aria-label="Search people"
-                placeholder="Search people"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                className="pl-7 py-1 text-xs"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              <Select<ListGrouping>
-                ariaLabel="Group by"
-                value={grouping}
-                className="w-full"
-                options={LIST_GROUPINGS.map((g) => ({ value: g.value, label: `By ${g.label.toLowerCase()}` }))}
-                onChange={setGrouping}
-              />
-              <Select<PeopleGroupKey | "all">
-                ariaLabel="Filter by relationship"
-                value={only}
-                className="w-full"
-                options={[{ value: "all", label: "Everyone" }, ...PEOPLE_GROUPS.map((g) => ({ value: g.key, label: g.label }))]}
-                onChange={setOnly}
-              />
-            </div>
-          </div>
-          {creating && (
-            <CreatePersonForm onDone={(id) => { setCreating(false); if (id) selectPerson(id); }} />
-          )}
-          <SuggestionsTray suggestions={suggestions} />
-          {loaded && people.length === 0 ? (
-            <EmptyState
-              icon={Users}
-              title="No people yet"
-              description="Add the people you work with, let meetings and agents suggest them, or find the person notes you already have."
-              action={!creating ? <Button size="sm" variant="outline" onClick={() => setCreating(true)}><Plus size={12} /> Add person</Button> : undefined}
-              className="py-10"
-            />
-          ) : groups.length === 0 && filtered ? (
-            <p className="px-2.5 py-4 text-xs text-[var(--text-tertiary)]">Nobody matches.</p>
-          ) : (
-            <div className="space-y-4">
-              {groups.map((g) => (
-                <section key={g.key} aria-label={g.label}>
-                  <div className="flex items-baseline gap-2 px-2 mb-1">
-                    <SectionLabel>{g.label}</SectionLabel>
-                    <span className="text-2xs text-[var(--text-tertiary)] tabular-nums">{g.people.length}</span>
-                    {"note" in g && g.note && <span className="ml-auto text-2xs text-[var(--text-tertiary)] tabular-nums">{g.note} local</span>}
+            <div className="flex flex-1 min-h-0">
+              <div className="@container flex flex-1 min-w-0 min-h-0 flex-col">
+                {mode === "org" && <OrgChartCanvas onOpenTeam={openPanelTeam} />}
+                {mode === "relationships" && <RelationshipCanvas />}
+                {mode === "teams" && <TeamsCanvas people={visiblePeople} selectedTeam={panel?.kind === "team" ? panel.id : null} onOpenTeam={openPanelTeam} />}
+                {mode === "zones" && <TimeZonesCanvas people={people} selectedId={panelId} />}
+                {mode === "rhythm" && <RhythmCanvas people={visiblePeople} selectedId={panelId} />}
+                {mode === "bridges" && <BridgesCanvas selectedId={panelId} />}
+                {mode === "map" && <MapCanvas people={people} selectedId={panelId} />}
+              </div>
+              {panel && (
+                <aside aria-label={panel.kind === "team" ? "Team" : "Person"} className="w-[26rem] max-w-[45%] flex-shrink-0 border-l border-[var(--border)] bg-[var(--surface)] flex flex-col overflow-hidden">
+                  <div className="flex items-center justify-between px-3 h-10 border-b border-[var(--border)] flex-shrink-0">
+                    <span className="text-xs font-medium text-[var(--text-secondary)]">{panel.kind === "team" ? "Team" : "Person"}</span>
+                    <div className="flex items-center gap-1">
+                      {panel.kind === "person" && (
+                        <Button variant="ghost" size="xs" onClick={() => { const id = panel.id; setMode("list"); setPanel(null); selectPerson(id); }}>
+                          <ExternalLink size={11} /> Open in list
+                        </Button>
+                      )}
+                      <IconButton label={panel.kind === "team" ? "Close team" : "Close person"} onClick={() => setPanel(null)}><X size={13} /></IconButton>
+                    </div>
                   </div>
-                  <div className="space-y-0.5">
-                    {g.people.map((p) => (
-                      <PersonRow key={`${g.key}:${p.id}`} person={p} hideTeam={grouping === "team"} selected={p.id === selectedPersonId} onSelect={() => selectPerson(p.id)} />
-                    ))}
+                  <div className="flex-1 min-h-0 overflow-auto">
+                    {panel.kind === "person" ? (
+                      <PersonPanel key={panel.id} personId={panel.id} />
+                    ) : (
+                      <TeamPage
+                        key={panel.id} name={panel.id}
+                        onOpenPerson={openPanelPerson} onOpenTeam={openPanelTeam}
+                        onGone={(renamed) => setPanel(renamed ? { kind: "team", id: renamed } : null)}
+                      />
+                    )}
                   </div>
-                </section>
-              ))}
+                </aside>
+              )}
             </div>
-          )}
-        </aside>
+          </PeopleFilterContext.Provider>
+          </OpenPersonContext.Provider>
+        )}
 
-        <main className="flex-1 min-w-0 overflow-y-auto">
-          {selectedPersonId ? (
-            <PersonPage key={selectedPersonId} page={personPage} />
-          ) : (
-            <EmptyState
-              icon={Users}
-              title="Choose a person"
-              description="Their meetings, the notes that mention them and their persona note show here."
-              className="h-full"
-            />
-          )}
-        </main>
-      </div>}
+        {inList && <div className="flex flex-1 min-h-0">
+          <aside aria-label="People" className="w-72 flex-shrink-0 overflow-y-auto border-r border-[var(--border)] p-3">
+            <div className="mb-3 space-y-1.5">
+              <div className="relative">
+                <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)] pointer-events-none" aria-hidden />
+                <Input
+                  aria-label="Search people"
+                  placeholder="Search people"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  className="pl-7 py-1 text-xs"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <Select<ListGrouping>
+                  ariaLabel="Group by"
+                  value={grouping}
+                  className="w-full"
+                  options={LIST_GROUPINGS.map((g) => ({ value: g.value, label: `By ${g.label.toLowerCase()}` }))}
+                  onChange={setGrouping}
+                />
+                <Select<PeopleGroupKey | "all">
+                  ariaLabel="Filter by relationship"
+                  value={only}
+                  className="w-full"
+                  options={[{ value: "all", label: "Everyone" }, ...PEOPLE_GROUPS.map((g) => ({ value: g.key, label: g.label }))]}
+                  onChange={setOnly}
+                />
+              </div>
+            </div>
+            {creating && (
+              <CreatePersonForm onDone={(id) => { setCreating(false); if (id) selectPerson(id); }} />
+            )}
+            <SuggestionsTray suggestions={suggestions} />
+            {loaded && people.length === 0 ? (
+              <EmptyState
+                icon={Users}
+                title="No people yet"
+                description="Add the people you work with, let meetings and agents suggest them, or find the person notes you already have."
+                action={!creating ? <Button size="sm" variant="outline" onClick={() => setCreating(true)}><Plus size={12} /> Add person</Button> : undefined}
+                className="py-10"
+              />
+            ) : groups.length === 0 && filtered ? (
+              <p className="px-2.5 py-4 text-xs text-[var(--text-tertiary)]">Nobody matches.</p>
+            ) : (
+              <div className="space-y-4">
+                {groups.map((g) => (
+                  <section key={g.key} aria-label={g.label}>
+                    <div className="flex items-baseline gap-2 px-2 mb-1">
+                      <SectionLabel>{g.label}</SectionLabel>
+                      <span className="text-2xs text-[var(--text-tertiary)] tabular-nums">{g.people.length}</span>
+                      {"note" in g && g.note && <span className="ml-auto text-2xs text-[var(--text-tertiary)] tabular-nums">{g.note} local</span>}
+                    </div>
+                    <div className="space-y-0.5">
+                      {g.people.map((p) => (
+                        <PersonRow key={`${g.key}:${p.id}`} person={p} hideTeam={grouping === "team"} selected={p.id === selectedPersonId} onSelect={() => selectPerson(p.id)} />
+                      ))}
+                    </div>
+                  </section>
+                ))}
+              </div>
+            )}
+          </aside>
+
+          <main className="flex-1 min-w-0 overflow-y-auto">
+            {selectedPersonId ? (
+              <PersonPage key={selectedPersonId} page={personPage} />
+            ) : (
+              <EmptyState
+                icon={Users}
+                title="Choose a person"
+                description="Their meetings, the notes that mention them and their persona note show here."
+                className="h-full"
+              />
+            )}
+          </main>
+        </div>}
+      </div>
     </div>
   );
 }

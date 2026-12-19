@@ -20,6 +20,7 @@ export function AgentEmptyState() {
       }
       action={
         <Button
+          data-new-agent-session
           variant="accent"
           size="sm"
           onClick={() => { void handleNewSession(); }}

@@ -98,14 +98,11 @@ export interface OpenCodingSessionOptions {
 
 /**
  * Show a coding session: switch to its workspace and project, load it if
- * needed, select it as its project's session and show it in the Agent view
- * (coding sessions live there, not in the chat drawer). Resolves false when
+ * needed, and select it in the global rail. Resolves false when
  * the session cannot be found or a later open replaced this one.
  */
 export async function openCodingSession(sessionId: string, opts: OpenCodingSessionOptions = {}): Promise<boolean> {
   const request = ++openToken;
-  // Where the user came from, for the agent pane's "Back to …" link (read before a project switch resets it).
-  const returnView = store().lastContentView;
   const loaded = store().terminalSessions.find((t) => t.sessionId === sessionId && t.sessionType === "coding");
   let summary = opts.summary;
   let projectId = opts.projectId ?? summary?.projectId ?? loaded?.projectId;
@@ -127,7 +124,8 @@ export async function openCodingSession(sessionId: string, opts: OpenCodingSessi
     if (project && project.workspaceId !== store().activeWorkspaceId) store().setActiveWorkspace(project.workspaceId);
     if (store().activeProjectId !== projectId) store().setActiveProject(projectId);
   }
-  showCodingSession(sessionId, projectId, returnView);
+  showCodingSession(sessionId, projectId);
+  store().showRail("agent");
 
   try {
     if (!loaded && summary) await loadCodingSession(summary);
@@ -147,13 +145,11 @@ export async function openCodingSession(sessionId: string, opts: OpenCodingSessi
   return true;
 }
 
-/** Select a coding session as its project's session and show it in the Agent view. */
-function showCodingSession(sessionId: string, projectId: string | undefined, returnView?: ReturnType<typeof store>["lastContentView"]): void {
+/** A delayed load may refresh selection, but must never reopen or switch the rail. */
+function showCodingSession(sessionId: string, projectId: string | undefined): void {
   const s = store();
   s.setActiveCodingSession(sessionId, projectId);
-  // The Agent view shows its coding tab (not an external agent's terminal).
   s.setActiveAgentTab(null);
-  if (s.activeView !== "agent") s.jumpToAgentView(returnView);
 }
 
 /**

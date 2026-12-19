@@ -249,7 +249,7 @@ export function SessionPopoutView({ sessionId, activeProjectId, profile, workspa
     <div className="flex flex-1 min-h-0">
       {browserOpen && (
         <aside className="flex flex-col w-60 flex-shrink-0 border-r border-[var(--border)] bg-[var(--surface)] min-h-0">
-          <div className="flex items-center justify-between h-9 px-3 border-b border-[var(--border)] flex-shrink-0">
+          <div className="flex items-center justify-between h-pane-header px-3 border-b border-[var(--border)] flex-shrink-0">
             <span className="text-xs font-medium text-[var(--text-secondary)] truncate">{workspaceName ?? "Sessions"}</span>
             <IconButton label="Hide session browser" onClick={() => setBrowserOpen(false)} className="size-auto p-1 text-[var(--text-tertiary)] hover:text-[var(--text-primary)]">
               <PanelLeftClose size={13} />

@@ -5,7 +5,7 @@ import { ChevronDown, ChevronRight, RefreshCw, Search, Shapes } from "lucide-rea
 import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
 import { cn } from "@/lib/utils";
-import { isView } from "@/lib/views";
+import { isAgentOpen, isChatOpen } from "@/lib/views";
 import { buildSessionRegistry, type SessionSummary } from "@/lib/session-registry";
 import type { SessionKind } from "@/types";
 import { useSessionNavigation } from "./useSessionNavigation";
@@ -29,12 +29,7 @@ function readGrouping(): boolean {
   try { return localStorage.getItem(GROUPING_KEY) === "1"; } catch { return false; }
 }
 
-/** The sidebar list's Chats | Agent choice. Per window (sessionStorage), not switched by the view. */
 type ListKind = "chat" | "agent";
-const LIST_KIND_KEY = "cairn.conversations.kind";
-function readListKind(): ListKind {
-  try { return sessionStorage.getItem(LIST_KIND_KEY) === "agent" ? "agent" : "chat"; } catch { return "chat"; }
-}
 /** Agent rows shown before "Show all". */
 const AGENT_RECENT_CAP = 10;
 
@@ -44,7 +39,7 @@ interface SessionBrowserProps {
   limit?: number;
   /** When true, render only the list (no trigger pill) — used inside a parent collapsible section. */
   inline?: boolean;
-  /** Only list these kinds (the chat drawer lists chats, the Agent view coding sessions). Default: all. */
+  /** Each rail dropdown lists its own session kind. Default: all. */
   kinds?: SessionKind[];
 }
 
@@ -62,17 +57,17 @@ export function SessionBrowser({ projectId, variant = "dropdown", limit = 5, inl
     chatMessages,
     activeChatThreadId,
     activeAgentTab,
+    agentSurfaceActive,
     activeProjectId,
     activeWorkspaceId,
     projects,
     codingSessionHistory,
     terminalSessions,
     activeCodingSessionId,
-    chatOpen,
-    sessionPresentation,
-    activeView,
+    chatSurfaceVisible,
+    listKind,
+    showRail,
     setView,
-    toggleChat,
     deleteThread,
     deleteCodingSessionFromHistory,
   } = useCairnStore(useShallow((s) => ({
@@ -80,17 +75,17 @@ export function SessionBrowser({ projectId, variant = "dropdown", limit = 5, inl
     chatMessages: s.chatMessages,
     activeChatThreadId: s.activeChatThreadId,
     activeAgentTab: s.activeAgentTab,
+    agentSurfaceActive: isAgentOpen(s),
     activeProjectId: s.activeProjectId,
     activeWorkspaceId: s.activeWorkspaceId,
     projects: s.projects,
     codingSessionHistory: s.codingSessionHistory,
     terminalSessions: s.terminalSessions,
     activeCodingSessionId: s.activeCodingSessionId,
-    chatOpen: s.chatOpen,
-    sessionPresentation: s.sessionPresentation,
-    activeView: s.activeView,
+    chatSurfaceVisible: isChatOpen(s),
+    listKind: s.sessionPresentation === "center" ? "chat" as const : s.railSide,
+    showRail: s.showRail,
     setView: s.setView,
-    toggleChat: s.toggleChat,
     deleteThread: s.deleteThread,
     deleteCodingSessionFromHistory: s.deleteCodingSessionFromHistory,
   })));
@@ -103,13 +98,6 @@ export function SessionBrowser({ projectId, variant = "dropdown", limit = 5, inl
   const { openSession } = useSessionNavigation();
   const listboxId = useId();
 
-  // Coalesced polling — one interval for all mounted browsers (sidebar has N
-  // expanded projects). Backs off when the document is hidden.
-  const [listKind, setListKindState] = useState<ListKind>(readListKind);
-  const setListKind = (kind: ListKind) => {
-    try { sessionStorage.setItem(LIST_KIND_KEY, kind); } catch { /* per-window convenience only */ }
-    setListKindState(kind);
-  };
   const [showAllAgent, setShowAllAgent] = useState(false);
   // Coding sessions waiting on an approval or an answer.
   const asks = useNeedsYou();
@@ -148,7 +136,7 @@ export function SessionBrowser({ projectId, variant = "dropdown", limit = 5, inl
   const [byTopic, setByTopic] = useState(readGrouping);
   // Sidebar list: the toggle shows when the project can have agent sessions (a code folder, or old ones).
   const sidebarProject = projects.find((p) => p.id === (projectId ?? activeProjectId));
-  const showKindToggle = inline && (!!sidebarProject?.codeDirectory || sessions.some((x) => x.kind !== "chat"));
+  const showKindToggle = inline && (agentSurfaceActive || !!sidebarProject?.codeDirectory || sessions.some((x) => x.kind !== "chat"));
   const shownKind: ListKind = showKindToggle ? listKind : "chat";
   const chatSessions = useMemo(() => sessions.filter((x) => x.kind === "chat"), [sessions]);
   const topicActive = inline && byTopic && query.trim() === "" && shownKind === "chat";
@@ -199,24 +187,15 @@ export function SessionBrowser({ projectId, variant = "dropdown", limit = 5, inl
     ...otherGroups.map((g) => ({ ...g, sessions: g.sessions.filter((session) => matchesQuery(session, query.trim())) })),
   ].filter((g, i) => i === 0 || g.sessions.length > 0);
   const listedSessions = groups.flatMap((g) => g.sessions);
-  // A session is "selected" only when its surface is genuinely the one on
-  // screen. `activeChatThreadId` is auto-selected per project on load, so
-  // matching on it alone would light up the most-recent chat of every project
-  // even when the chat panel is closed or a different session is open. Gate the
-  // chat match on the chat surface actually being the active, open one — the
-  // drawer when it's open, or the centred chat view (which ignores `chatOpen`).
-  const chatSurfaceVisible = chatOpen || (sessionPresentation === "center" && isView(activeView, "chat"));
-  // The drawer only shows chat, so the chat surface is active whenever it is visible.
-  const chatSurfaceActive = chatSurfaceVisible;
-  // Coding sessions show in the Agent view, on its coding tab (not an external agent's tab).
-  const codingSurfaceActive = isView(activeView, "agent")
-    && !terminalSessions.some((t) => t.sessionType === "pty" && t.sessionId === activeAgentTab);
+  // The auto-selected thread or session only counts when its side is visible.
+  const codingSurfaceActive = agentSurfaceActive
+    && !terminalSessions.some((t) => t.sessionId === activeAgentTab);
   const active = sessions.find((session) =>
     session.kind === "chat"
-      ? chatSurfaceActive && session.sourceId === activeChatThreadId
+      ? chatSurfaceVisible && session.sourceId === activeChatThreadId
       : session.kind === "coding"
         ? codingSurfaceActive && session.sourceId === activeCodingSessionId
-        : isView(activeView, "agent") && session.sourceId === activeAgentTab,
+        : agentSurfaceActive && session.sourceId === activeAgentTab,
   );
 
   // A session is genuinely running only if its loop is in the live set. The
@@ -263,7 +242,7 @@ export function SessionBrowser({ projectId, variant = "dropdown", limit = 5, inl
       setOpen(false);
       setQuery("");
     }
-    const presentation = variant === "preview" ? "center" : "drawer";
+    const presentation = variant === "preview" || useCairnStore.getState().sessionPresentation === "center" ? "center" : "drawer";
     // Picked from a message match: land on that message once the chat has loaded.
     const match = session.kind === "chat" ? messageMatches.get(`chat-${session.sourceId}`) : undefined;
     if (match) requestChatJump({ threadId: session.sourceId, role: match.role, text: match.text, index: match.index });
@@ -272,13 +251,11 @@ export function SessionBrowser({ projectId, variant = "dropdown", limit = 5, inl
       kind: session.kind,
       projectId: session.projectId,
     }, presentation);
-    // Coding sessions open in the Agent view (openCodingSession goes there);
-    // only a chat opens the drawer or the centred chat.
     if (!opened || session.kind !== "chat") return;
-    if (variant === "preview") {
+    if (presentation === "center") {
       setView("chat");
-    } else if (!chatOpen) {
-      toggleChat();
+    } else {
+      showRail("chat");
     }
   }
 
@@ -349,7 +326,7 @@ export function SessionBrowser({ projectId, variant = "dropdown", limit = 5, inl
     const listGroups: SessionListGroup[] | undefined = q && showKindToggle
       ? [
         { id: "chats", label: "Chats", sessions: visibleSessions.filter((x) => x.kind === "chat") },
-        { id: "agent", label: "Agent", sessions: visibleSessions.filter((x) => x.kind !== "chat") },
+        { id: "agent", label: "Agents", sessions: visibleSessions.filter((x) => x.kind !== "chat") },
         inMessages,
       ]
       : q && messageOnlySessions.length > 0
@@ -369,13 +346,13 @@ export function SessionBrowser({ projectId, variant = "dropdown", limit = 5, inl
             ariaLabel="Show conversations"
             size="sm"
             value={shownKind}
-            onChange={setListKind}
+            onChange={showRail}
             options={[
               { value: "chat", label: "Chats" },
               {
                 value: "agent",
-                label: "Agent",
-                ariaLabel: needsYouAgent.length > 0 ? `Agent, ${needsYouAgent.length} need${needsYouAgent.length === 1 ? "s" : ""} you` : undefined,
+                label: "Agents",
+                ariaLabel: needsYouAgent.length > 0 ? `Agents, ${needsYouAgent.length} need${needsYouAgent.length === 1 ? "s" : ""} you` : undefined,
                 badge: needsYouAgent.length > 0 ? <StatusDot color="var(--warning)" /> : undefined,
               },
             ]}

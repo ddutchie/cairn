@@ -41,7 +41,7 @@ import { OtherProjectItemDialog } from "@/components/conversation/OtherProjectIt
 import { NewFeatureModal } from "@/components/layout/NewFeatureModal";
 import { AppTutorial } from "@/components/tutorial/AppTutorial";
 import { cn } from "@/lib/utils";
-import { isView } from "@/lib/views";
+import { isRailExpanded, isView } from "@/lib/views";
 import { NEW_FEATURES_REGISTRY } from "@/lib/new-features-registry";
 import { completeOnboarding } from "@/lib/complete-onboarding";
 import { clearOnboardingInProgress, isOnboardingInProgress, readPendingImport } from "@/lib/onboarding-progress";
@@ -61,8 +61,8 @@ export default function Home() {
     hydrate,
     hydrateFromElectron,
     activeView,
-    sessionPresentation,
-    chatOpen,
+    expanded,
+    railOpen,
     searchOpen,
     toggleSearch,
     toggleChat,
@@ -86,8 +86,8 @@ export default function Home() {
     hydrate:             s.hydrate,
     hydrateFromElectron: s.hydrateFromElectron,
     activeView:          s.activeView,
-    sessionPresentation: s.sessionPresentation,
-    chatOpen:            s.chatOpen,
+    expanded:            isRailExpanded(s),
+    railOpen:            s.railOpen,
     searchOpen:          s.searchOpen,
     toggleSearch:        s.toggleSearch,
     toggleChat:          s.toggleChat,
@@ -146,7 +146,7 @@ export default function Home() {
   // (--chat-panel-eff, see globals.css) can leave the main column a minimum.
   // The drawer shrinks to fit (see --chat-panel-eff). When the window is too narrow for the
   // sidebar + even a minimum-width drawer + a usable main column, the chat is shown in the
-  // expanded view instead (store: windowNarrow → reconcileNarrowChat).
+  // expanded layout instead, without changing the underlying view.
   useEffect(() => {
     const sidebar = document.querySelector<HTMLElement>("[data-sidebar]");
     if (!sidebar) return;
@@ -154,7 +154,7 @@ export default function Home() {
     const sync = () => {
       const sb = sidebar.getBoundingClientRect().width;
       root.style.setProperty("--dock-sidebar-width", `${sb}px`);
-      useCairnStore.getState().setWindowNarrow(window.innerWidth >= 768 && window.innerWidth - sb - MIN_CHAT_PANEL_WIDTH < MIN_MAIN_CONTENT_WIDTH);
+      useCairnStore.getState().setWindowNarrow(window.innerWidth - sb - MIN_CHAT_PANEL_WIDTH < MIN_MAIN_CONTENT_WIDTH);
     };
     sync();
     const ro = new ResizeObserver(sync);
@@ -178,12 +178,6 @@ export default function Home() {
     window.addEventListener("resize", onResize);
     return () => { window.removeEventListener("resize", onResize); clearTimeout(timer); delete root.dataset.windowResizing; };
   }, []);
-
-  // Anything that opens the chat as a drawer (toggle, new session, ⌘/) while the window is
-  // narrow gets the expanded view instead.
-  useEffect(() => {
-    useCairnStore.getState().reconcileNarrowChat();
-  }, [chatOpen, activeView, sessionPresentation]);
 
   // Auto-updater state — tracked separately so event order doesn't matter
   const [updateVersion, setUpdateVersion] = useState<string | null>(null);
@@ -324,26 +318,26 @@ export default function Home() {
       else if (mod && e.shiftKey && key.toLowerCase() === "f") { if (!isView(activeView, "agent")) { e.preventDefault(); toggleSearch(); } }
       else if (mod && key === "/") {
         e.preventDefault();
-        if (!hiddenViews.has("chat")) {
-          if (isView(activeView, "chat")) {
-            setView(lastContentView);
-          } else {
-            toggleChat();
-          }
-        }
+        if (!hiddenViews.has("chat")) toggleChat();
       }
       else if (mod && key === "\\") { e.preventDefault(); toggleSidebar(); }
-      // Agent view: ⌘L sends the editor selection to the agent and focuses its composer,
-      // ⌘J folds the shell, ⌘⇧[ / ⌘⇧] move between the session tabs.
-      else if (mod && key.toLowerCase() === "l" && !e.shiftKey && isView(activeView, "agent")) {
+      // Open the global agent. Only Codebase contributes an editor selection.
+      else if (mod && key.toLowerCase() === "l" && !e.shiftKey) {
         e.preventDefault();
         const st = useCairnStore.getState();
-        const selection = editorSelection(activeFilePath({ tabs: st.workbenchTabs, activeKey: st.activeWorkbenchKey }));
+        const selection = activeView === "agent" ? editorSelection(activeFilePath({ tabs: st.workbenchTabs, activeKey: st.activeWorkbenchKey })) : null;
         const root = st.projects.find((p) => p.id === st.activeProjectId)?.codeDirectory;
-        requestAgentComposer(selection ? selectionAsContext(selection, root) : undefined);
+        st.setActiveAgentTab(null);
+        st.showRail("agent");
+        // Let the active composer subscribe before delivering the selection.
+        requestAnimationFrame(() => requestAgentComposer(selection ? selectionAsContext(selection, root) : undefined));
       }
       else if (mod && key.toLowerCase() === "j" && !e.shiftKey && isView(activeView, "agent")) { e.preventDefault(); useCairnStore.getState().toggleAgentShell(); }
-      else if (mod && e.shiftKey && (e.code === "BracketLeft" || e.code === "BracketRight") && isView(activeView, "agent")) {
+      else if (mod && e.shiftKey && key.toLowerCase() === "b") {
+        e.preventDefault();
+        useCairnStore.getState().toggleRail();
+      }
+      else if (mod && e.shiftKey && (e.code === "BracketLeft" || e.code === "BracketRight") && railOpen && useCairnStore.getState().railSide === "agent") {
         e.preventDefault();
         useCairnStore.getState().cycleAgentTab(e.code === "BracketRight" ? 1 : -1);
       }
@@ -381,7 +375,7 @@ export default function Home() {
     function handleOpenChat(e: Event) {
       const { prefill, autoSend } = (e as CustomEvent<{ prefill: string; autoSend?: boolean }>).detail;
       setChatPrefill({ text: prefill, autoSend });
-      if (!chatOpen) toggleChat();
+      useCairnStore.getState().showRail("chat");
     }
 
     window.addEventListener("keydown", handleKeyDown);
@@ -390,10 +384,7 @@ export default function Home() {
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("cairn:open-chat", handleOpenChat);
     };
-  }, [toggleSearch, toggleChat, toggleSidebar, setView, openCalendar, activeProjectId, createNote, chatOpen, hiddenViews, ORDERED_VIEWS, activeView, lastContentView]);
-
-  // The Agent view hosts coding sessions itself (AgentSessionHost), so entering
-  // it never opens the chat drawer: chat is something the user opens.
+  }, [toggleSearch, toggleChat, toggleSidebar, setView, openCalendar, activeProjectId, createNote, railOpen, hiddenViews, ORDERED_VIEWS, activeView, lastContentView]);
 
   // Still loading
   if (onboardingState === null) {
@@ -484,8 +475,7 @@ export default function Home() {
       {lastContentView === "people" && <PeopleView />}
       {lastContentView === "arcade" && <ArcadeView />}
       {lastContentView === "settings"  && <SettingsView />}
-     {/* AgentView stays mounted to preserve terminal sessions and agent state.
-         CSS-hidden when inactive so xterm + AgentChatPane refs survive view switches. */}
+     {/* Keep the workbench mounted so editor and terminal state survive navigation. */}
      <div className={lastContentView === "agent" ? "contents" : "hidden"}>
        <AgentView />
      </div>
@@ -525,8 +515,8 @@ export default function Home() {
         <div
           data-chat-margin
           className={cn("flex flex-col flex-1 min-w-0 overflow-hidden", !chatPanelResizing && "transition-[margin-right] duration-300 ease-in-out")}
-          // The Agent view keeps its width: there the drawer floats over the workbench.
-          style={{ marginRight: (sessionPresentation !== "center" && chatOpen && activeView !== "agent") ? "var(--chat-panel-eff, 320px)" : "0px" }}
+          inert={expanded}
+          style={{ marginRight: railOpen && !expanded ? "var(--chat-panel-eff, 440px)" : "0px" }}
         >
           {mainViews}
         </div>

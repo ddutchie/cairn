@@ -120,9 +120,11 @@ describe("SpawnAgentModal new worktree", () => {
   it("starts in the code folder when left off", async () => {
     act(() => useCairnStore.setState({ fetchCodingSessionHistoryForProjects: (async () => undefined) as never }));
     const onClose = vi.fn();
-    render(<SpawnAgentModal open onClose={onClose} card={{ id: "c1", title: "Fix login" } as never} />);
+    const onSpawned = vi.fn();
+    render(<SpawnAgentModal open onClose={onClose} onSpawned={onSpawned} card={{ id: "c1", title: "Fix login" } as never} />);
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter", metaKey: true });
     await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(onSpawned).toHaveBeenCalled();
     expect(worktreeCreate).not.toHaveBeenCalled();
   });
 });

@@ -25,7 +25,7 @@ export const VIEW_OPTIONS: ViewOption[] = [
   { view: "flow",     label: "Idea Flow",        description: "Visual node graph for ideas",     icon: <Workflow size={13} /> },
   { view: "graph",    label: "Knowledge Graph",  description: "Workspace-wide connection graph", icon: <GitBranch size={13} /> },
   { view: "insights", label: "Insights",         description: "Analytics and progress charts",   icon: <BarChart2 size={13} /> },
-  { view: "agent",    label: "Agent",            description: "Embedded coding agent in the sidebar", icon: <Terminal size={13} /> },
+  { view: "agent",    label: "Codebase",         description: "Files, Git, terminal and the coding agent", icon: <Terminal size={13} /> },
   { view: "chat",     label: "AI Chat",          description: "In-app AI chat panel",            icon: <MessageSquare size={13} /> },
   { view: "people",   label: "People",           description: "People you work with, their meetings and notes", icon: <Users size={13} /> },
 ];

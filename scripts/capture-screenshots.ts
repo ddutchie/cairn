@@ -188,11 +188,11 @@ async function main() {
           ({ view, chat }: { view: string; chat?: boolean }) => {
             const s: any = (window as any).__cairnStoreRef?.getState?.();
             if (!s) throw new Error("store not ready");
-            if (s.chatOpen) s.toggleChat();
+            if (s.railOpen) s.toggleRail();
             if (s.searchOpen) s.toggleSearch();
             if (s.notificationOpen) s.setNotificationOpen(false);
             s.setView(view);
-            if (chat && !s.chatOpen) s.toggleChat();
+            if (chat && !s.railOpen) s.toggleChat();
             if (s.activeProjectId) {
               // keep pinned to first project
             }

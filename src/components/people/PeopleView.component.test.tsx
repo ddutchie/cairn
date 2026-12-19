@@ -123,14 +123,14 @@ describe("PeopleView", () => {
       ],
     });
     renderView();
-    fireEvent.click(screen.getByRole("button", { name: "Teams" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Teams" }));
     const card = screen.getByRole("button", { name: /^Platform/ });
     expect(within(card).getByRole("img", { name: "Ada Report, Elisa Boss" })).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Search people" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Time zones" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Time zones" }));
     expect(within(screen.getByRole("table", { name: "Working hours by person" })).getByText("Ada Report")).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "No time zone set" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    fireEvent.click(screen.getByRole("tab", { name: "List" }));
     expect(screen.getByRole("textbox", { name: "Search people" })).toBeInTheDocument();
   });
 
@@ -143,7 +143,7 @@ describe("PeopleView", () => {
       ],
     });
     renderView();
-    fireEvent.click(screen.getByRole("button", { name: "Time zones" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Time zones" }));
     const search = screen.getByRole("textbox", { name: "Search people" });
     fireEvent.change(search, { target: { value: "ada" } });
     const table = screen.getByRole("table", { name: "Working hours by person" });
@@ -159,7 +159,7 @@ describe("PeopleView", () => {
   it("opens a team, then a person from it, in the side panel, and can hand them to the list", () => {
     useCairnStore.setState({ people: [person("p1", "Ada Report", ["direct_report"], { team: "Platform", title: "Engineer" })], teams: [] });
     renderView();
-    fireEvent.click(screen.getByRole("button", { name: "Teams" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Teams" }));
     fireEvent.click(screen.getByRole("button", { name: /^Platform/ }));
     const team = screen.getByRole("complementary", { name: "Team" });
     expect(within(team).getByRole("heading", { name: "Platform" })).toBeInTheDocument();
@@ -182,7 +182,7 @@ describe("PeopleView", () => {
       ],
     });
     renderView();
-    fireEvent.click(screen.getByRole("button", { name: "Rhythm" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Rhythm" }));
     expect(screen.getByText("Overdue by 3 days")).toBeInTheDocument();
     expect(screen.getByText("28 days to go")).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "No cadence set" })).getByText("Unset Uma")).toBeInTheDocument();
@@ -197,7 +197,7 @@ describe("PeopleView", () => {
       ],
     });
     renderView();
-    fireEvent.click(screen.getByRole("button", { name: "Bridges" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Bridges" }));
     expect(within(screen.getByRole("region", { name: "Not connected to you" })).getByText("Lonely Lou")).toBeInTheDocument();
     expect(screen.getByText("Nobody is your only route to anyone else.")).toBeInTheDocument();
   });
@@ -211,7 +211,7 @@ describe("PeopleView", () => {
       ],
     });
     renderView();
-    fireEvent.click(screen.getByRole("button", { name: "Map" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Map" }));
     const marker = screen.getByRole("button", { name: /^London, 2 people, / });
     fireEvent.click(marker);
     const who = screen.getByRole("region", { name: "Who is there" });
@@ -231,7 +231,7 @@ describe("PeopleView", () => {
       ],
     });
     renderView();
-    fireEvent.click(screen.getByRole("button", { name: "Map" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Map" }));
     expect(screen.getByRole("button", { name: /^Montreal, 1 person, / })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Toronto, 1 person, / })).toBeInTheDocument();
     // Berlin isn't in Los Angeles's zone, so the zone's own city is used.
@@ -242,7 +242,7 @@ describe("PeopleView", () => {
 
   it("opens the add form from any picture by switching to the list", () => {
     renderView();
-    fireEvent.click(screen.getByRole("button", { name: "Teams" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Teams" }));
     fireEvent.click(screen.getByRole("button", { name: /Add person/ }));
     expect(screen.getByRole("form", { name: "Add a person" })).toBeInTheDocument();
   });
@@ -250,7 +250,7 @@ describe("PeopleView", () => {
   it("doesn't leave Org chart blank when the people bridge is absent", () => {
     useCairnStore.setState({ peopleLoaded: false, people: [] });
     renderView();
-    fireEvent.click(screen.getByRole("button", { name: "Org chart" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Org chart" }));
     expect(screen.getByText(/No people yet/)).toBeInTheDocument();
   });
 
@@ -283,7 +283,7 @@ describe("PeopleView", () => {
       ],
     });
     renderView();
-    fireEvent.click(screen.getByRole("button", { name: "Time zones" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Time zones" }));
     expect(screen.getByLabelText(/Ravi: works 3:30 to 11:30 your time/)).toBeInTheDocument();
   });
 });

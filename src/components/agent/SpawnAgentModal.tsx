@@ -34,9 +34,11 @@ interface SpawnAgentModalProps {
   card?: TaskCard;
   open: boolean;
   onClose: () => void;
+  /** Called after a session starts, so a containing dialog (a Board card) can close too. */
+  onSpawned?: () => void;
 }
 
-export function SpawnAgentModal({ card, open, onClose }: SpawnAgentModalProps) {
+export function SpawnAgentModal({ card, open, onClose, onSpawned }: SpawnAgentModalProps) {
   const {
     agents, fetchAgents, activeProjectId, projects,
     addTerminalSession, setActiveAgentTab, setView, updateProject, agentConfig,
@@ -165,8 +167,8 @@ export function SpawnAgentModal({ card, open, onClose }: SpawnAgentModalProps) {
         // Refresh the workspace's history so the new session appears in the
         // browser (a one-project fetch would replace the all-projects list).
         void fetchCodingSessionHistoryForProjects(useCairnStore.getState().projects.filter((p) => p.workspaceId === project.workspaceId).map((p) => p.id));
-        setView("agent");
         onClose();
+        onSpawned?.();
 
       } else {
         // External PTY agent
@@ -193,8 +195,9 @@ export function SpawnAgentModal({ card, open, onClose }: SpawnAgentModalProps) {
           sessionType: "pty",
         });
         setActiveAgentTab(ptySessionId);
-        setView("agent");
+        useCairnStore.getState().showRail("agent");
         onClose();
+        onSpawned?.();
       }
     } catch (e) {
       setSpawnError(e instanceof Error ? e.message : String(e));

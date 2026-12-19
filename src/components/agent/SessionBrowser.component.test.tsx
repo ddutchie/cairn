@@ -6,7 +6,7 @@ import type { CodingSessionSummary } from "@/types";
 import { SessionBrowser } from "./SessionBrowser";
 import { clearChatJump, peekChatJump } from "@/lib/chat-jump";
 
-/** The sidebar's Conversations list: a Chats | Agent toggle, and a search across both kinds. */
+/** The sidebar's Conversations list: a Chats | Agents toggle, and a search across both kinds. */
 
 const openSession = vi.fn(async () => true);
 const searchMessages = vi.fn();
@@ -35,7 +35,7 @@ function setup({ codeDirectory = "/repo" as string | null, codingSessions = [cod
       codingSessionHistory: codingSessions,
       terminalSessions: [],
       activeView: "board",
-      chatOpen: false,
+      railOpen: false,
     });
   });
   return render(<TooltipProvider><SessionBrowser projectId="p1" variant="project" inline /></TooltipProvider>);
@@ -45,28 +45,29 @@ const rows = () => screen.queryAllByRole("option").map((o) => o.textContent ?? "
 
 beforeEach(() => {
   sessionStorage.clear();
+  useCairnStore.setState({ railSide: "chat" });
   running = new Set();
   openSession.mockClear();
 });
 
-describe("SessionBrowser — sidebar Chats | Agent toggle", () => {
+describe("SessionBrowser — sidebar Chats | Agents toggle", () => {
   it("lists chats by default and agent sessions on the Agent side", () => {
     setup();
     expect(rows().join()).toContain("Routing ideas");
     expect(rows().join()).not.toContain("Fix routing");
 
-    fireEvent.click(screen.getByRole("button", { name: "Agent" }));
+    fireEvent.click(screen.getByRole("button", { name: "Agents" }));
     expect(rows().join()).toContain("Fix routing");
     expect(rows().join()).not.toContain("Routing ideas");
-    expect(screen.getByRole("button", { name: "Agent" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Agents" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("remembers the choice for the window", () => {
     const { unmount } = setup();
-    fireEvent.click(screen.getByRole("button", { name: "Agent" }));
+    fireEvent.click(screen.getByRole("button", { name: "Agents" }));
     unmount();
     setup();
-    expect(screen.getByRole("button", { name: "Agent" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Agents" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("hides the toggle on a project with no code folder and no agent sessions", () => {
@@ -84,14 +85,14 @@ describe("SessionBrowser — sidebar Chats | Agent toggle", () => {
     setup();
     fireEvent.change(screen.getByPlaceholderText("Search conversations"), { target: { value: "routing" } });
     expect(within(screen.getByRole("group", { name: "Chats" })).getByText("Routing ideas")).toBeInTheDocument();
-    expect(within(screen.getByRole("group", { name: "Agent" })).getByText("Fix routing")).toBeInTheDocument();
+    expect(within(screen.getByRole("group", { name: "Agents" })).getByText("Fix routing")).toBeInTheDocument();
   });
 
   it("groups agent sessions as Running then Recent, and caps Recent", () => {
     const many = Array.from({ length: 13 }, (_, i) => coding(`c${i}`, `Session ${i}`, `2026-12-${String(i + 1).padStart(2, "0")}T00:00:00Z`));
     running = new Set(["c0"]);
     setup({ codingSessions: many });
-    fireEvent.click(screen.getByRole("button", { name: "Agent" }));
+    fireEvent.click(screen.getByRole("button", { name: "Agents" }));
     expect(within(screen.getByRole("group", { name: "Running" })).getAllByRole("option")).toHaveLength(1);
     expect(within(screen.getByRole("group", { name: "Recent" })).getAllByRole("option")).toHaveLength(10);
     fireEvent.click(screen.getByRole("button", { name: "Show all (2 more)" }));
@@ -107,15 +108,15 @@ describe("SessionBrowser — sidebar Chats | Agent toggle", () => {
         messages: [{ id: "m", role: "assistant", content: "", timestamp: "", toolCalls: [{ callId: "x", name: "bash", label: "bash", running: true, ok: true, confirmRequired: true }] }],
       } as never] });
     });
-    const toggle = screen.getByRole("button", { name: "Agent, 1 needs you" });
+    const toggle = screen.getByRole("button", { name: "Agents, 1 needs you" });
     fireEvent.click(toggle);
     expect(within(screen.getByRole("group", { name: "Needs you" })).getByText("Waiting one")).toBeInTheDocument();
     expect(within(screen.getByRole("group", { name: "Recent" })).queryByText("Waiting one")).not.toBeInTheDocument();
   });
 
-  it("opens an agent row through session navigation (which shows the Agent view)", () => {
+  it("opens an agent row through session navigation", () => {
     setup();
-    fireEvent.click(screen.getByRole("button", { name: "Agent" }));
+    fireEvent.click(screen.getByRole("button", { name: "Agents" }));
     fireEvent.click(screen.getByRole("option", { name: /Fix routing/ }));
     expect(openSession).toHaveBeenCalledWith({ sourceId: "c1", kind: "coding", projectId: "p1" }, "drawer");
   });

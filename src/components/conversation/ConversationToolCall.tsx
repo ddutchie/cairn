@@ -20,7 +20,7 @@ import type { ConversationToolCall } from "@/lib/conversation/message";
 import { CairnToolCard } from "./CairnToolCard";
 import { cairnToolView } from "./cairn-tool-views";
 import { isCairnTool } from "@/lib/cairn-tool-names";
-import { useCairnStore } from "@/store";
+import { openRef } from "@/store/open-ref";
 import { ToolTokenEstimate } from "@/components/shared/ToolTokenEstimate";
 
 registerBuiltinToolViews();
@@ -161,9 +161,6 @@ function ApprovalCard({ toolCall, sessionId, connectors, subagentId }: Conversat
 
 function ToolCallBody({ toolCall }: { toolCall: ConversationToolCall }) {
   const [expanded, setExpanded] = useOpenedCard(toolCall.callId);
-  const setActiveContextPanel = useCairnStore((state) => state.setActiveContextPanel);
-  const setSessionPresentation = useCairnStore((state) => state.setSessionPresentation);
-  const showInAgentWorkbench = useCairnStore((state) => state.showInAgentWorkbench);
   const surface = useConversationSurface();
   const rv = toolCall.resultView;
   // Tool-authored title (engine `presentCall`, e.g. bash's command or
@@ -214,16 +211,7 @@ function ToolCallBody({ toolCall }: { toolCall: ConversationToolCall }) {
       {path && contextType && (
         <button
           type="button"
-          onClick={() => {
-            // In the Agent view the file opens beside the session (editor or Diff tab);
-            // in chat it opens in the preview pane of the centred view.
-            if (surface === "agent") {
-              showInAgentWorkbench({ type: contextType, path });
-              return;
-            }
-            setActiveContextPanel(contextType === "file" ? { type: "file", path } : { type: "diff", path });
-            setSessionPresentation("center");
-          }}
+          onClick={() => openRef({ type: contextType, path }, surface)}
           className="mt-1 text-2xs text-[var(--accent)] hover:text-[var(--text-primary)] transition-colors"
         >
           {contextType === "file" ? "Open file" : "View diff"}

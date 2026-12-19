@@ -119,7 +119,7 @@ function searchKey(query: string, projectId: string | null): string {
 }
 
 export function SearchPanel() {
-  const { searchOpen, toggleSearch, searchAll, setView, setActiveProject, setActiveWorkspace, projects, activeWorkspaceId, notes, openSession, chatOpen, toggleChat } = useCairnStore(useShallow((s) => ({
+  const { searchOpen, toggleSearch, searchAll, setView, setActiveProject, setActiveWorkspace, projects, activeWorkspaceId, notes, openSession, showRail } = useCairnStore(useShallow((s) => ({
     searchOpen:        s.searchOpen,
     toggleSearch:      s.toggleSearch,
     searchAll:         s.searchAll,
@@ -130,8 +130,7 @@ export function SearchPanel() {
     activeWorkspaceId: s.activeWorkspaceId,
     notes:             s.notes,
     openSession:       s.openSession,
-    chatOpen:          s.chatOpen,
-    toggleChat:        s.toggleChat,
+    showRail: s.showRail,
   })));
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
@@ -331,7 +330,7 @@ export function SearchPanel() {
         if (thread && thread.workspaceId !== activeWorkspaceId) setActiveWorkspace(thread.workspaceId);
         setActiveProject(thread ? thread.projectId ?? null : result.projectId || null);
         openSession(threadId, "chat");
-        if (!chatOpen) toggleChat();
+        showRail("chat");
       }
       toggleSearch();
       return;

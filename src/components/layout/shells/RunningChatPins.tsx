@@ -57,7 +57,7 @@ export function usePinnedChatThreads(): PinnedChatThread[] {
 
 export function RunningChatPins() {
   const pins = usePinnedChatThreads();
-  const { workspaces, projects, activeWorkspaceId, setActiveWorkspace, setActiveProject, setActiveChatThreadId, chatOpen, toggleChat } =
+  const { workspaces, projects, activeWorkspaceId, setActiveWorkspace, setActiveProject, setActiveChatThreadId, showRail } =
     useCairnStore(
       useShallow((s) => ({
         workspaces: s.workspaces,
@@ -66,8 +66,7 @@ export function RunningChatPins() {
         setActiveWorkspace: s.setActiveWorkspace,
         setActiveProject: s.setActiveProject,
         setActiveChatThreadId: s.setActiveChatThreadId,
-        chatOpen: s.chatOpen,
-        toggleChat: s.toggleChat,
+        showRail: s.showRail,
       })),
     );
 
@@ -80,7 +79,7 @@ export function RunningChatPins() {
     if (thread.workspaceId !== activeWorkspaceId) setActiveWorkspace(thread.workspaceId);
     setActiveProject(thread.projectId ?? null);
     setActiveChatThreadId(thread.id);
-    if (!chatOpen) toggleChat();
+    showRail("chat");
   };
 
   return (

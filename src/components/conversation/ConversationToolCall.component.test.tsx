@@ -176,9 +176,9 @@ describe("file and diff links by surface", () => {
     expect(useCairnStore.getState().agentDiffFocus?.path).toBe("/repo/src/b.ts");
   });
 
-  it("keeps chat's behaviour (preview pane, centred) outside the Agent view", async () => {
+  it("previews a file without leaving centered chat", async () => {
     const { useCairnStore } = await import("@/store");
-    useCairnStore.setState({ sessionPresentation: "drawer", activeContextPanel: null });
+    useCairnStore.setState({ activeView: "chat", sessionPresentation: "center", activeContextPanel: null });
     render(<TooltipProvider><ConversationToolCall sessionId="s1" toolCall={call({ name: "read", args: { path: "/repo/src/c.ts" }, output: "x" })} /></TooltipProvider>);
     fireEvent.click(screen.getByText("Open file"));
     expect(useCairnStore.getState().activeContextPanel).toEqual({ type: "file", path: "/repo/src/c.ts" });

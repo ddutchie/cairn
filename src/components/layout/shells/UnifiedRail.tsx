@@ -14,7 +14,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
 import { cn } from "@/lib/utils";
-import { isView } from "@/lib/views";
+import { AgentActivityDot, agentSidebarShortcut, useAgentActivity } from "@/components/agent/AgentSidebarSwitch";
 import { SyncStatusIndicator } from "../sync-status-indicator";
 import { NeedsYouIndicator } from "@/components/agent/NeedsYouIndicator";
 import { QuickSettings } from "../QuickSettings";
@@ -39,14 +39,12 @@ export function UnifiedRail() {
     projects,
     activeWorkspaceId,
     activeProjectId,
-    activeView,
-    lastContentView,
     hiddenViews,
     toggleSidebar,
     toggleSearch,
-    toggleChat,
+    toggleRail,
     setView,
-    chatOpen,
+    railOpen,
     notificationUnreadCount,
     notificationOpen,
     setNotificationOpen,
@@ -57,14 +55,12 @@ export function UnifiedRail() {
       projects: s.projects,
       activeWorkspaceId: s.activeWorkspaceId,
       activeProjectId: s.activeProjectId,
-      activeView: s.activeView,
-      lastContentView: s.lastContentView,
       hiddenViews: s.hiddenViews,
       toggleSidebar: s.toggleSidebar,
       toggleSearch: s.toggleSearch,
-      toggleChat: s.toggleChat,
+      toggleRail: s.toggleRail,
       setView: s.setView,
-      chatOpen: s.chatOpen,
+      railOpen: s.railOpen || s.sessionPresentation === "center",
       notificationUnreadCount: s.notificationUnreadCount,
       notificationOpen: s.notificationOpen,
       setNotificationOpen: s.setNotificationOpen,
@@ -80,7 +76,7 @@ export function UnifiedRail() {
 
   const workspace = useMemo(() => workspaces.find((w) => w.id === activeWorkspaceId), [workspaces, activeWorkspaceId]);
   const project = useMemo(() => projects.find((p) => p.id === activeProjectId), [projects, activeProjectId]);
-  const mod = useMemo(() => modKey(), []);
+  const activity = useAgentActivity();
 
   const isMac = platform === "darwin";
   const isWin = platform === "win32";
@@ -88,12 +84,12 @@ export function UnifiedRail() {
   // Don't render until platform known to avoid flicker — like TitleBar does, but UnifiedRail must render something to avoid layout shift.
   // Render a 44px placeholder if null.
   if (!platform) {
-    return <div className="h-11 border-b border-[var(--border)] bg-[var(--surface)] flex-shrink-0" />;
+    return <div className="h-pane-header border-b border-[var(--border)] bg-[var(--surface)] flex-shrink-0" />;
   }
 
   return (
     <header
-      className="relative flex items-center h-11 px-3 border-b border-[var(--border)] bg-[var(--surface)] flex-shrink-0 gap-2"
+      className="relative flex items-center h-pane-header px-3 border-b border-[var(--border)] bg-[var(--surface)] flex-shrink-0 gap-2"
       style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
     >
       {/* macOS traffic lights inset — 80px like TitleBar */}
@@ -150,18 +146,20 @@ export function UnifiedRail() {
           <Search size={14} />
         </IconButton>
 
-        {!hiddenViews.has("chat") && (
-          <Tooltip side="bottom" content={`AI Chat (${mod}/)`}>
+        {(!hiddenViews.has("chat") || !hiddenViews.has("agent")) && (
+          <Tooltip side="bottom" content={`${railOpen ? "Hide" : "Show"} conversations (${agentSidebarShortcut()})`}>
             <Button
               variant="ghost"
               size="sm"
-              onClick={isView(activeView, "chat") ? () => setView(lastContentView) : toggleChat}
-              className={cn((chatOpen || isView(activeView, "chat")) && "text-[var(--accent)] bg-[var(--accent-dim)]")}
-              aria-label="Chat"
+              onClick={toggleRail}
+              className={cn(railOpen && "text-[var(--accent)] bg-[var(--accent-dim)]")}
+              aria-label="Conversations"
+              aria-pressed={railOpen}
               data-tutorial="chat-toggle"
             >
               <MessageSquare size={13} />
-              <span className="text-xs hidden lg:inline">Chat</span>
+              <span className="text-xs hidden lg:inline">Conversations</span>
+              {!railOpen && <AgentActivityDot {...activity} />}
             </Button>
           </Tooltip>
         )}

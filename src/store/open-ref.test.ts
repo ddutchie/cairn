@@ -8,7 +8,7 @@ beforeEach(() => {
   useCairnStore.setState({
     workbenchTabs: [], activeWorkbenchKey: null, agentWorkbenchTab: "git",
     activeView: "board", lastContentView: "board", activePreviewItem: null, activeContextPanel: null,
-    sessionPresentation: "drawer", agentReturnView: null,
+    sessionPresentation: "drawer", agentReturnView: null, railOpen: false, agentFocusMode: false,
   });
 });
 
@@ -41,8 +41,44 @@ describe("openRef", () => {
     expect(s().workbenchTabs).toEqual([]);
   });
 
+  it.each(["file", "diff"] as const)("previews a %s in centered Chat and focused Agent", (type) => {
+    const target = { type, path: "/repo/file.ts" };
+    s().setView("chat");
+    openRef(target, "chat");
+    expect(s().activeContextPanel).toEqual(target);
+    expect(s().activeView).toBe("chat");
+    s().showRail("agent");
+    s().toggleAgentFocusMode();
+    openRef(target, "agent");
+    expect(s().activeContextPanel).toEqual(target);
+    expect(s().activeView).toBe("board");
+    expect(s().workbenchTabs).toEqual([]);
+  });
+
+  it("an Agent preview reads the session's worktree, and goes when another session is shown", () => {
+    useCairnStore.setState({
+      activeCodingSessionId: "s1",
+      codingSessionHistory: [{ id: "s1", projectId: "p1", worktree: { path: "/wt/s1" } }] as never,
+    });
+    s().showRail("agent");
+    s().toggleAgentFocusMode();
+    openRef({ type: "diff", path: "src/a.ts" }, "agent");
+    expect(s().activeContextPanel).toEqual({ type: "diff", path: "src/a.ts", origin: { sessionId: "s1", root: "/wt/s1" } });
+    s().setActiveCodingSession("s1");
+    expect(s().activeContextPanel).not.toBeNull();
+    s().setActiveCodingSession("s2");
+    expect(s().activeContextPanel).toBeNull();
+  });
+
+  it("opens a diff in the workbench folder that holds it", () => {
+    useCairnStore.setState({ workbenchFolders: ["/repo", "/wt/s1"], workbenchFollowFolder: "/repo", workbenchPinnedFolder: null });
+    s().showInAgentWorkbench({ type: "diff", path: "/wt/s1/src/a.ts" });
+    expect(s().workbenchPinnedFolder).toBe("/wt/s1");
+    expect(s().agentWorkbenchTab).toBe("diff");
+  });
+
   it("says what a click will do", () => {
-    expect(openRefHint({ type: "note" }, "agent")).toBe("Preview here");
+    expect(openRefHint({ type: "note" }, "agent")).toBe("Open in Notes");
     expect(openRefHint({ type: "task" }, "chat")).toBe("Open in Board");
   });
 });

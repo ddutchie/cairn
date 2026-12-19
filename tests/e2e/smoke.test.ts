@@ -119,7 +119,7 @@ const VIEWS: Array<{ id: string; label: string; selector: string }> = [
   { id: "graph",     label: "Knowledge Graph",   selector: '[data-testid="graph-view"], [class*="graph"]' },
   { id: "insights",  label: "Insights",          selector: '[data-testid="insights-view"], [class*="insights"]' },
   { id: "settings",  label: "Settings",          selector: '[data-testid="settings-view"], [class*="settings"]' },
-  { id: "agent",     label: "Agent",             selector: '[data-testid="agent-view"], [class*="agent"]' },
+  { id: "agent",     label: "Codebase",             selector: '[data-testid="agent-view"], [class*="agent"]' },
 ];
 
 // ── Tests ─────────────────────────────────────────────────────────────────────

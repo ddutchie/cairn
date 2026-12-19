@@ -186,7 +186,7 @@ export function CalendarView({ scope = "project" }: { scope?: "project" | "works
   return (
     <div className="flex-1 flex flex-col min-h-0 w-full overflow-hidden bg-[var(--background)]">
       {/* Toolbar */}
-      <div className="min-h-9 py-1 border-b border-[var(--border)] bg-[var(--surface)] flex-shrink-0 flex flex-wrap items-center gap-x-2 gap-y-1 px-3">
+      <div className="min-h-pane-header py-1 border-b border-[var(--border)] bg-[var(--surface)] flex-shrink-0 flex flex-wrap items-center gap-x-2 gap-y-1 px-3">
         <div className="flex items-center gap-0.5">
           <IconButton
             label={layout === "month" ? "Previous month" : "Previous week"}

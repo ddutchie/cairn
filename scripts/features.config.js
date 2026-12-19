@@ -134,7 +134,7 @@ const FEATURES = [
       "Mobile Companion App: An offline-first mobile client for notes, tasks, boards, folders, and AI chat — markdown parity with the desktop, reconciling when connected.",
       "Device Sync: Connect a shared cloud folder (iCloud, Dropbox, Syncthing) that your phone also points at — offline-first, append-only oplog files, never your database.",
       "Conflict-Safe Reconciliation: Concurrent edits resolve with last-writer-wins plus a preserved conflicted copy, with a side-by-side resolution dialog and automatic merge.",
-      "Codebase Architecture: The Agent view visualises the indexed codebase — a zoomable module map, dependency matrix and graph, with explain-with-AI and a contextual editor panel.",
+      "Codebase Architecture: The Codebase view visualises the indexed project — a zoomable module map, dependency matrix and graph, with explain-with-AI and a contextual editor panel.",
     ],
   },
   {
@@ -309,12 +309,12 @@ const FEATURES = [
   {
     id: "v3.3.7-agent-workbench",
     version: "v3.3.7",
-    title: "Chat and Agent, side by side",
+    title: "The coding workbench",
     category: "Coding",
     description:
-      "Chat is for questions and planning; the Agent view is where code gets written. Agent sessions now sit beside a workbench that shows what they open and change, and you hear about an agent that needs you from any view.",
+      "Use Codebase to browse files and review changes in the workbench. You can see when an agent needs you from any view.",
     highlights: [
-      "Chats | Agent: The sidebar switches between your chats and your agent sessions, with running ones first. Continue a chat in Agent and each links to the other.",
+      "Chats | Agents: Switch between chats and agent sessions in the sidebar. When you continue a chat with an agent, each conversation links back to the other.",
       "Workbench tabs: Files, notes, tasks and people the agent links to open as preview tabs beside the session. The Touched tab and This session diff show what it changed.",
       "Needs you: A button in the top bar shows when an agent is waiting for an approval or an answer, on any view, and lets you allow a simple one in place.",
       "Focus and keys: Focus mode gives the conversation the room. ⌘L sends your editor selection to the agent, ⌘J folds the shell.",
@@ -374,6 +374,18 @@ const FEATURES = [
       "Over a selection: Rephrase, shorten, expand, fix grammar, or describe your own change.",
       "You decide: Tab keeps the draft as one undoable edit, Esc drops it, a follow-up redrafts it.",
       "Sounds like you: Uses the text around the cursor and your writing style.",
+    ],
+  },
+  {
+    id: "v3.3.10-conversation-rail",
+    version: "v3.3.10",
+    title: "Chat and Agent in every view",
+    category: "Conversations",
+    description: "Open Conversations from the top bar. Keep a chat or coding session beside your notes, board or any other view as you work.",
+    highlights: [
+      "Shared sidebar: Switch between Chat and Agent without losing either draft. Press ⌘⇧B or Ctrl+Shift+B to hide or restore the sidebar.",
+      "Codebase: The former Agent view is now a dedicated workbench for files, Git and the terminal. Opening it leaves a closed sidebar closed.",
+      "File previews: In an expanded conversation, inspect files beside the transcript and choose Open in Codebase when you want to edit.",
     ],
   },
 ];

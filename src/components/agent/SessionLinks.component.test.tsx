@@ -18,7 +18,7 @@ beforeEach(() => {
     useCairnStore.setState({
       chatThreads: [{ id: "t1", title: "Routing ideas", workspaceId: "w1", projectId: "p1" } as never],
       codingSessionHistory: [coding("fork", { forkedFrom: "chat-t1", taskTitle: "Build routing" }), coding("plain")],
-      chatOpen: false,
+      railOpen: false,
       activeChatThreadId: null,
       agentReturnView: null,
     });
@@ -42,7 +42,7 @@ describe("fork links", () => {
     expect(screen.getByText("Started from chat:")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Routing ideas" }));
     expect(useCairnStore.getState().activeChatThreadId).toBe("t1");
-    expect(useCairnStore.getState().chatOpen).toBe(true);
+    expect(useCairnStore.getState().railOpen).toBe(true);
   });
 
   it("a session that is not a fork shows nothing", () => {

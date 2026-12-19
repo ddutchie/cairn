@@ -886,6 +886,7 @@ export const SCREENSHOT_FLOW = {
  * Extends buildIpcMock with the richer SCREENSHOT_* fixtures.
  */
 export function buildScreenshotMock(opts?: {
+  chatReply?: string;
   needsWorkspaceSetup?: boolean;
   /** Replace the knowledge graph (e.g. the large graph in tests/perf). */
   graph?: { nodes: unknown[]; edges: unknown[] };
@@ -1161,7 +1162,7 @@ export function buildScreenshotMock(opts?: {
   const chatMessages: Record<string, Array<Record<string, unknown>>> = {
     "t-1": [
       { id: "m-1", threadId: "t-1", role: "user" as const, content: "Summarize this project.", createdAt: NOW },
-      { id: "m-2", threadId: "t-1", role: "assistant" as const, content: "Cairn is a local-first PKM with notes, kanban, graph + insights. **Q3 focus:** offline AI + sync engine + Sage rebrand (#8faf6f). 65 cards across 3 projects, 38 notes, dense knowledge graph (133 nodes). Ship the screenshot harness next.", reasoning: "Checked project overview and recent notes…", toolCalls: [{ tool: "get_project_context_pack", label: "Read project context", ok: true, cairnRef: { type: "note" as const, id: "note-vision", title: "Product Vision" } }], createdAt: NOW },
+      { id: "m-2", threadId: "t-1", role: "assistant" as const, content: opts?.chatReply ?? "Cairn is a local-first PKM with notes, kanban, graph + insights. **Q3 focus:** offline AI + sync engine + Sage rebrand (#8faf6f). 65 cards across 3 projects, 38 notes, dense knowledge graph (133 nodes). Ship the screenshot harness next.", reasoning: "Checked project overview and recent notes…", toolCalls: [{ tool: "get_project_context_pack", label: "Read project context", ok: true, cairnRef: { type: "note" as const, id: "note-vision", title: "Product Vision" } }], createdAt: NOW },
       { id: "m-3", threadId: "t-1", role: "user" as const, content: "Create tasks from the Q3 bets note", createdAt: NOW },
       { id: "m-4", threadId: "t-1", role: "assistant" as const, content: "Created 2 tasks in **Cairn — Personal Knowledge Base** and linked them to `Idea Canvas — Q3 Bets`.", toolCalls: [{ tool: "create_card", label: "Create card", ok: true, cairnRef: { type: "task" as const, id: "card-8", title: "Add cross-note AI summaries" } }, { tool: "create_card", label: "Create card", ok: true, cairnRef: { type: "task" as const, id: "card-16", title: "Add plugin overlay slots" } }], createdAt: NOW },
     ],

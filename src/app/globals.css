@@ -127,6 +127,7 @@
 }
 
 @theme inline {
+  --spacing-pane-header: 2.75rem;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-surface: var(--surface);
@@ -896,11 +897,11 @@ html[data-window-resizing] [data-chat-margin] {
 }
 
 /* Effective chat panel width: the chosen width, clamped so the main column keeps at least
-   480px (MIN_MAIN_CONTENT_WIDTH) and the panel never drops below 240px (MIN_CHAT_PANEL_WIDTH).
+   480px (MIN_MAIN_CONTENT_WIDTH) and the panel never drops below 320px (MIN_CHAT_PANEL_WIDTH).
    A saved width that no longer fits a smaller window just shrinks, and the drag handle keeps
-   working. When even 240px won't fit, page.tsx switches chat to the expanded view instead. */
+   working. When even 320px won't fit, the rail covers the content area. */
 :root {
-  --chat-panel-eff: clamp(240px, var(--chat-panel-width, 320px), calc(100vw - var(--dock-sidebar-width, 0px) - 480px));
+  --chat-panel-eff: clamp(320px, var(--chat-panel-width, 440px), calc(100vw - var(--dock-sidebar-width, 0px) - 480px));
 }
 
 

@@ -70,7 +70,7 @@ function setSessions(sessions: TerminalSession[], activeId: string) {
       terminalSessions: sessions,
       activeAgentTab: null,
       activeCodingSessionId: activeId,
-      chatOpen: false,
+      railOpen: true, railSide: "agent",
       chatPoppedOut: false,
       poppedOutSessionId: null,
       fetchCodingSessionHistoryForProjects: (async () => undefined) as never,
@@ -135,5 +135,32 @@ describe("AgentSessionHost focus mode", () => {
     fireEvent.click(toggle);
     expect(useCairnStore.getState().agentFocusMode).toBe(true);
     expect(toggle).toHaveAttribute("aria-pressed", "true");
+  });
+});
+
+describe("AgentSessionHost sidebar switch", () => {
+  it("switches the sidebar to Chat, leaving focus mode, and hides it", () => {
+    act(() => { useCairnStore.setState({ agentFocusMode: true, railOpen: true, railSide: "agent", sessionPresentation: "drawer" }); });
+    render(<TooltipProvider><AgentSessionHost visible /></TooltipProvider>);
+    const group = screen.getByRole("group", { name: "Sidebar shows" });
+    expect(screen.getByRole("button", { name: "Agent" })).toHaveAttribute("aria-pressed", "true");
+    expect(Array.from(group.querySelectorAll("button"), (button) => button.textContent)).toEqual(["Chat", "Agent"]);
+    fireEvent.click(screen.getByRole("button", { name: "Chat" }));
+    expect(useCairnStore.getState().railSide).toBe("chat");
+    expect(useCairnStore.getState().agentFocusMode).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Hide sidebar" }));
+    expect(useCairnStore.getState().railOpen).toBe(false);
+    act(() => { useCairnStore.getState().toggleRail(); });
+    expect(useCairnStore.getState()).toMatchObject({ railOpen: true, railSide: "chat" });
+  });
+
+  it("marks the Agent side while a session runs out of sight", () => {
+    act(() => {
+      useCairnStore.setState({ railOpen: true, railSide: "chat", sessionPresentation: "drawer", codingLive: { "sess-a": { running: true, retry: null, compacting: false } } });
+    });
+    render(<TooltipProvider><AgentSessionHost visible /></TooltipProvider>);
+    expect(screen.getByRole("button", { name: "Agent, 1 running" })).toHaveAttribute("aria-pressed", "false");
+    act(() => { useCairnStore.setState({ railOpen: true, railSide: "agent", codingLive: {} }); });
   });
 });
