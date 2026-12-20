@@ -175,11 +175,17 @@ export function wireApiFor(baseUrl: string, model: string, api: ConfiguredApi): 
  * every protocol, Gemini included. Zen's `/zen/v1` serves Gemini itself.
  *
  * The OpenAI SDK appends `/chat/completions` or `/responses` straight to the
- * base, so a bare host (`http://127.0.0.1:8001`) gets `/v1`, as model listing
- * already does in `buildApiUrl`. A base with its own path is left as typed.
+ * base, so a bare host (`http://127.0.0.1:8001`) gets `/v1`, as `buildApiUrl`
+ * already does for model listing and the tool builder. A base with its own
+ * path is left as typed; a query stays on the end.
  */
 export function wireBaseUrlFor(baseUrl: string, api: PiApi): string {
-  if (api === "openai-completions" || api === "openai-responses") return baseUrl.replace(/^(https?:\/\/[^/?#]+)\/*$/i, "$1/v1");
+  if (api === "openai-completions" || api === "openai-responses") {
+    // A fragment is never sent, and the SDK would append the request path after it.
+    const base = baseUrl.replace(/#.*$/, "");
+    // The SDK keeps a base's query on the request, so `http://host?token=x` becomes `http://host/v1?token=x`.
+    return base.replace(/^(https?:\/\/[^/?#]+)\/*(\?.*)?$/i, (_, host: string, query = "") => `${host}/v1${query}`);
+  }
   if (api !== "google-generative-ai") return baseUrl;
   return baseUrl.replace(/^(https?:\/\/(?:[^/]*\.)?opencode\.ai)\/zen\/go(?=\/|$)/i, "$1/inference/go");
 }

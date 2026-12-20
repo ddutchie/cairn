@@ -159,4 +159,12 @@ describe("wireBaseUrlFor", () => {
     expect(wireBaseUrlFor("https://host.test/openai", "openai-completions")).toBe("https://host.test/openai");
     expect(wireBaseUrlFor("https://api.anthropic.com", "anthropic-messages")).toBe("https://api.anthropic.com");
   });
+
+  it("keeps a bare host's query after /v1 and drops a fragment", () => {
+    expect(wireBaseUrlFor("http://127.0.0.1:8001?token=x", "openai-completions")).toBe("http://127.0.0.1:8001/v1?token=x");
+    expect(wireBaseUrlFor("http://127.0.0.1:8001/?token=x", "openai-responses")).toBe("http://127.0.0.1:8001/v1?token=x");
+    expect(wireBaseUrlFor("http://127.0.0.1:8001#frag", "openai-completions")).toBe("http://127.0.0.1:8001/v1");
+    expect(wireBaseUrlFor("https://host.test/v1?token=x#frag", "openai-completions")).toBe("https://host.test/v1?token=x");
+    expect(wireBaseUrlFor("https://host.test?token=x", "anthropic-messages")).toBe("https://host.test?token=x");
+  });
 });
