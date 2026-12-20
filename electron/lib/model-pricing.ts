@@ -173,8 +173,13 @@ export function wireApiFor(baseUrl: string, model: string, api: ConfiguredApi): 
  * Gemini route (404 for `models/<id>:streamGenerateContent`); its inference
  * host `/inference/go/v1` — the base models.dev lists for opencode-go — serves
  * every protocol, Gemini included. Zen's `/zen/v1` serves Gemini itself.
+ *
+ * The OpenAI SDK appends `/chat/completions` or `/responses` straight to the
+ * base, so a bare host (`http://127.0.0.1:8001`) gets `/v1`, as model listing
+ * already does in `buildApiUrl`. A base with its own path is left as typed.
  */
 export function wireBaseUrlFor(baseUrl: string, api: PiApi): string {
+  if (api === "openai-completions" || api === "openai-responses") return baseUrl.replace(/^(https?:\/\/[^/?#]+)\/*$/i, "$1/v1");
   if (api !== "google-generative-ai") return baseUrl;
   return baseUrl.replace(/^(https?:\/\/(?:[^/]*\.)?opencode\.ai)\/zen\/go(?=\/|$)/i, "$1/inference/go");
 }

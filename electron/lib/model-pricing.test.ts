@@ -150,4 +150,13 @@ describe("wireBaseUrlFor", () => {
     expect(wireBaseUrlFor("https://opencode.ai/zen/v1", "google-generative-ai")).toBe("https://opencode.ai/zen/v1");
     expect(wireBaseUrlFor("https://opencode.ai/zen/go/v1", "openai-completions")).toBe("https://opencode.ai/zen/go/v1");
   });
+
+  it("adds /v1 to a bare host for the OpenAI protocols only", () => {
+    expect(wireBaseUrlFor("http://127.0.0.1:8001", "openai-completions")).toBe("http://127.0.0.1:8001/v1");
+    expect(wireBaseUrlFor("http://localhost:11434/", "openai-completions")).toBe("http://localhost:11434/v1");
+    expect(wireBaseUrlFor("https://api.openai.com/", "openai-responses")).toBe("https://api.openai.com/v1");
+    expect(wireBaseUrlFor("http://127.0.0.1:8001/v1", "openai-completions")).toBe("http://127.0.0.1:8001/v1");
+    expect(wireBaseUrlFor("https://host.test/openai", "openai-completions")).toBe("https://host.test/openai");
+    expect(wireBaseUrlFor("https://api.anthropic.com", "anthropic-messages")).toBe("https://api.anthropic.com");
+  });
 });
