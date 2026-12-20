@@ -45,13 +45,29 @@ function providerDetail(message: string): string {
   const body = message.replace(/^[^{]*?\b\d{3}\b[:\s-]*/, "").trim();
   let detail = body;
   try {
-    const parsed = JSON.parse(body) as { message?: unknown; error?: { message?: unknown } | string };
-    const nested = typeof parsed.error === "string" ? parsed.error : parsed.error?.message;
-    const found = parsed.message ?? nested;
-    detail = typeof found === "string" ? found : "";
+    const parsed = JSON.parse(body) as unknown;
+    if (typeof parsed === "string") {
+      // `404 "model not found"`: an SDK quoting a bare string body.
+      detail = parsed;
+    } else if (parsed && typeof parsed === "object") {
+      // OpenAI-style `{error: {message}}` or `{error: "..."}`, a gateway's `{message}`,
+      // or FastAPI's `{detail: "..."}` / `{detail: [{msg}, ...]}` (many local servers).
+      const obj = parsed as { message?: unknown; detail?: unknown; error?: { message?: unknown } | string };
+      const nested = typeof obj.error === "string" ? obj.error : obj.error?.message;
+      const listed = Array.isArray(obj.detail)
+        ? obj.detail.map((d) => (d && typeof d === "object" ? (d as { msg?: unknown }).msg : d)).filter((m) => typeof m === "string").join("; ")
+        : undefined;
+      const found = obj.message ?? nested ?? listed ?? obj.detail;
+      detail = typeof found === "string" ? found : "";
+    }
   } catch { /* not JSON: keep the text as it is */ }
+  // The OpenAI SDK's words for a body it couldn't read, not the provider's.
+  if (/^status code \(no body\)$/i.test(detail)) detail = "";
   return detail.length > 160 ? `${detail.slice(0, 160)}…` : detail;
 }
+
+/** A 400/422 that says the model name is wrong (not, say, "this model's maximum context length"). */
+const UNKNOWN_MODEL = /\bmodel\b.*\b(?:not found|does not exist|doesn't exist|is not a valid|invalid|unknown|not supported|unsupported|not available|no such)\b|\b(?:invalid|unknown|unsupported|no such|not a valid) model\b/i;
 
 /** A sentence saying what to do about a common provider failure, or undefined for anything else. */
 function describeProviderFailure(message: string): string | undefined {
@@ -64,6 +80,9 @@ function describeProviderFailure(message: string): string | undefined {
   if (status === "401") return withDetail(`The provider rejected your API key. Check it in ${AI_SETTINGS}.`);
   if (status === "403") return withDetail(`The provider refused this request. Check your key and plan in ${AI_SETTINGS}.`);
   if (status === "404") return withDetail(`The provider couldn't find this model or address. Check them in ${AI_SETTINGS}.`);
+  if ((status === "400" || status === "422") && UNKNOWN_MODEL.test(providerDetail(message))) {
+    return withDetail(`The provider didn't accept this model. Check the model name in ${AI_SETTINGS}.`);
+  }
   if (status === "429") return withDetail("The provider is limiting requests, or your account is out of quota. Try again in a moment.");
   if (/econnrefused|enotfound|eai_again|getaddrinfo|fetch failed|connection error|network error/i.test(message)) {
     return `Couldn't reach the provider. Check your connection and the address in ${AI_SETTINGS}. For a local provider, make sure its server is running.`;
