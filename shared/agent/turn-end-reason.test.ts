@@ -64,6 +64,31 @@ describe("provider failures", () => {
     expect(describeFailure("Tool 401 exploded")).toBe("Agent turn failed: Tool 401 exploded");
   });
 
+  it.each([
+    ['404 {"detail":"Model \'glimmer_9\' not found"}', "Model 'glimmer_9' not found"],
+    ['404 "model \\"foo\\" not found, try pulling it first"', 'model "foo" not found, try pulling it first'],
+    ['404 {"message":"No such model"}', "No such model"],
+  ])("keeps a local server's reason for a missing model: %s", (raw, detail) => {
+    expect(describeFailure(raw)).toBe(`The provider couldn't find this model or address. Check them in Settings → AI. (${detail})`);
+  });
+
+  it.each([
+    ["400 foo is not a valid model ID", "foo is not a valid model ID"],
+    ['422 {"detail":[{"loc":["body","model"],"msg":"Unknown model: foo","type":"value_error"}]}', "Unknown model: foo"],
+  ])("explains a rejected model name: %s", (raw, detail) => {
+    const text = describeFailure(raw);
+    expect(text).toBe(`The provider didn't accept this model. Check the model name in Settings → AI. (${detail})`);
+    expect(pointsToAISettings(text)).toBe(true);
+  });
+
+  it("leaves other 400s as the provider wrote them", () => {
+    expect(describeFailure("400 This model's maximum context length is 8192 tokens")).toBe("Agent turn failed: 400 This model's maximum context length is 8192 tokens");
+  });
+
+  it("drops the SDK's placeholder when there was no body", () => {
+    expect(describeFailure("404 status code (no body)")).toBe("The provider couldn't find this model or address. Check them in Settings → AI.");
+  });
+
   it("copes with a status and no detail", () => {
     expect(describeFailure("401")).toBe("The provider rejected your API key. Check it in Settings → AI.");
   });
