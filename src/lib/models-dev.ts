@@ -30,9 +30,6 @@ const PROTOCOL_CACHE_KEY = "ai.endpointProtocols.v1"; // JSON { ["<slug>/<model>
 const CANONICAL_CACHE_KEY = "ai.canonical.cache"; // JSON { [canonicalId]: provider }
 const CANONICAL_CACHE_AT_KEY = "ai.canonical.cachedAt";
 
-/** Default when a model isn't found in the catalog. */
-const DEFAULT_CONTEXT_LIMIT = 128000;
-
 const store = createModelCatalogStore({
   storage: {
     get(key) {
@@ -60,7 +57,6 @@ const store = createModelCatalogStore({
     canonical: CANONICAL_CACHE_KEY,
     canonicalAt: CANONICAL_CACHE_AT_KEY,
   },
-  defaultContextLimit: DEFAULT_CONTEXT_LIMIT,
   onCatalogLoaded: () => pushModelPricingToMain(),
 });
 

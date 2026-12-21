@@ -235,8 +235,10 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
       already diverged).
 - [ ] One model-manifest system: the legacy `manifest.json` /
       `default-model.json` view vs `runtime/model-manager.ts`.
-- [ ] Unify catalog defaults: `DEFAULT_CONTEXT_LIMIT` (128000 desktop vs 65536
-      mobile) and the protocol API (sync desktop vs async mobile).
+- [x] Unify catalog defaults: both platforms now use the shared
+      `DEFAULT_CONTEXT_LIMIT` (128_000) from `shared/models/model-catalog.ts`,
+      and `resolveEndpointProtocol` (lazy-load only for protocol-dictating
+      endpoints) lives in the shared store.
 - [ ] Archive `docs/plans/local-embeddings.md` (describes deleted modules).
 - [ ] `electron/embeddings/service.bench.test.ts` should import `service.ts`
       constants instead of mirroring them.

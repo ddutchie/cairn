@@ -17,9 +17,11 @@
  * Parsing / normalization / formatting live in `model-catalog.ts`.
  */
 import {
+  DEFAULT_CONTEXT_LIMIT,
   logoProviderFor,
   lookupModelInfo,
   normalizeModelInfo,
+  opencodeSlugForBaseUrl,
   parseCanonicalCatalog,
   parseEndpointProtocols,
   parseModelCatalog,
@@ -64,8 +66,6 @@ export interface ModelCatalogStoreOptions {
   storage: ModelCatalogStorage;
   fetch: ModelCatalogFetch;
   cacheKeys: ModelCatalogCacheKeys;
-  /** Context window used when a model isn't in the catalog. */
-  defaultContextLimit: number;
   /** After the info map loads from cache or network (desktop pushes pricing to main). */
   onCatalogLoaded?: () => void;
   /** Injectable clock for tests. */
@@ -77,7 +77,7 @@ type InfoMap = Record<string, ModelInfo>;
 export type ModelCatalogStore = ReturnType<typeof createModelCatalogStore>;
 
 export function createModelCatalogStore(options: ModelCatalogStoreOptions) {
-  const { storage, cacheKeys, defaultContextLimit } = options;
+  const { storage, cacheKeys } = options;
   const fetchFn = options.fetch;
   const now = options.now ?? Date.now;
 
@@ -325,7 +325,7 @@ export function createModelCatalogStore(options: ModelCatalogStoreOptions) {
    */
   async function contextLimitForModel(
     modelId: string,
-    fallback = defaultContextLimit,
+    fallback = DEFAULT_CONTEXT_LIMIT,
   ): Promise<number> {
     if (!modelId) return fallback;
     return (await modelInfoForModel(modelId))?.context ?? fallback;
@@ -341,6 +341,17 @@ export function createModelCatalogStore(options: ModelCatalogStoreOptions) {
    * else null. Also null until the catalog has loaded.
    */
   function endpointProtocolFor(baseUrl: string, model: string): WireProtocol | null {
+    return protocolForEndpointModel(protocolCache, baseUrl, model);
+  }
+
+  /**
+   * The protocol `model` must use at `baseUrl`, loading the catalog first when
+   * the endpoint dictates one. Only OpenCode does, so other endpoints never
+   * trigger a fetch (offline with no cache, that would repeat on every chat).
+   */
+  async function resolveEndpointProtocol(baseUrl: string, model: string): Promise<WireProtocol | null> {
+    if (!opencodeSlugForBaseUrl(baseUrl)) return null;
+    if (!protocolCache) await ensureMap();
     return protocolForEndpointModel(protocolCache, baseUrl, model);
   }
 
@@ -405,6 +416,7 @@ export function createModelCatalogStore(options: ModelCatalogStoreOptions) {
     contextLimitForModel,
     prewarmModelCatalog,
     endpointProtocolFor,
+    resolveEndpointProtocol,
     getLogoProvider,
     modelLogoUrl,
     getOrFetchLogoSvg,

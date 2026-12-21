@@ -5,26 +5,19 @@ import * as path from "path";
 import { EMBED_MODEL_ID } from "./types";
 import type { EmbeddingModelManifestEntry } from "./types";
 import { SUPPORTED_EMBEDDING_MODELS } from "./models";
+import {
+  readDefaultModelId as readDefaultModelIdAt,
+  readManifest,
+  updateManifestEntry,
+  writeDefaultModelId as writeDefaultModelIdAt,
+  writeManifest,
+} from "../runtime/model-manager";
 export { SUPPORTED_EMBEDDING_MODELS } from "./models";
 export type { SupportedEmbeddingModel } from "./models";
 
 export const MODELS_DIR = path.join(app.getPath("userData"), "embedding-models");
 const MANIFEST_PATH = path.join(MODELS_DIR, "manifest.json");
 const DEFAULT_MODEL_PATH = path.join(MODELS_DIR, "default-model.json");
-
-function readManifestFile(): Record<string, Partial<EmbeddingModelManifestEntry>> {
-  if (!fs.existsSync(MANIFEST_PATH)) return {};
-  try {
-    return JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
-  } catch {
-    return {};
-  }
-}
-
-function writeManifestFile(data: Record<string, Partial<EmbeddingModelManifestEntry>>): void {
-  if (!fs.existsSync(MODELS_DIR)) fs.mkdirSync(MODELS_DIR, { recursive: true });
-  fs.writeFileSync(MANIFEST_PATH, JSON.stringify(data, null, 2), "utf8");
-}
 
 function modelFilesPresent(modelId: string): boolean {
   if (!fs.existsSync(MODELS_DIR)) return false;
@@ -50,7 +43,7 @@ function modelFilesPresent(modelId: string): boolean {
 export function getEmbeddingModelsManifest(): EmbeddingModelManifestEntry[] {
   if (!fs.existsSync(MODELS_DIR)) fs.mkdirSync(MODELS_DIR, { recursive: true });
   pruneOrphanedModels();
-  const manifest = readManifestFile();
+  const manifest = readManifest(MANIFEST_PATH);
   let updated = false;
   const result: EmbeddingModelManifestEntry[] = [];
   for (const [id, def] of Object.entries(SUPPORTED_EMBEDDING_MODELS)) {
@@ -85,11 +78,14 @@ export function getEmbeddingModelsManifest(): EmbeddingModelManifestEntry[] {
     };
     result.push(entry);
     if (stored.status !== entry.status) {
-      manifest[id] = { status: entry.status };
+      manifest[id] = {
+        ...(manifest[id] ?? { status: "not_downloaded", downloadProgress: 0 }),
+        status: entry.status,
+      };
       updated = true;
     }
   }
-  if (updated) writeManifestFile(manifest);
+  if (updated) writeManifest(MANIFEST_PATH, manifest);
   return result;
 }
 
@@ -98,15 +94,12 @@ export function setEmbeddingModelStatus(
   status: EmbeddingModelManifestEntry["status"],
   patch?: { progress?: number; speed?: string; error?: string },
 ): void {
-  const manifest = readManifestFile();
-  manifest[modelId] = {
-    ...manifest[modelId],
+  updateManifestEntry(MANIFEST_PATH, modelId, {
     status,
-    downloadProgress: patch?.progress,
+    downloadProgress: patch?.progress ?? 0,
     downloadSpeed: patch?.speed,
     error: patch?.error,
-  };
-  writeManifestFile(manifest);
+  });
 }
 
 export function removeEmbeddingModel(modelId: string): void {
@@ -134,19 +127,11 @@ export function removeEmbeddingModel(modelId: string): void {
 }
 
 export function readDefaultModelId(): string | null {
-  if (!fs.existsSync(DEFAULT_MODEL_PATH)) return null;
-  try {
-    const data = JSON.parse(fs.readFileSync(DEFAULT_MODEL_PATH, "utf8"));
-    if (typeof data.defaultModelId === "string" && data.defaultModelId) return data.defaultModelId;
-  } catch {
-    // ignore
-  }
-  return null;
+  return readDefaultModelIdAt(DEFAULT_MODEL_PATH);
 }
 
 export function writeDefaultModelId(modelId: string): void {
-  if (!fs.existsSync(MODELS_DIR)) fs.mkdirSync(MODELS_DIR, { recursive: true });
-  fs.writeFileSync(DEFAULT_MODEL_PATH, JSON.stringify({ defaultModelId: modelId }), "utf8");
+  writeDefaultModelIdAt(DEFAULT_MODEL_PATH, modelId);
 }
 
 /**
@@ -157,7 +142,7 @@ export function writeDefaultModelId(modelId: string): void {
  */
 function pruneOrphanedModels(): void {
   if (!fs.existsSync(MODELS_DIR)) return;
-  const manifest = readManifestFile();
+  const manifest = readManifest(MANIFEST_PATH);
   let updated = false;
 
   // Find org/name directories on disk that aren't in SUPPORTED_EMBEDDING_MODELS
@@ -210,7 +195,7 @@ function pruneOrphanedModels(): void {
     }
   }
 
-  if (updated) writeManifestFile(manifest);
+  if (updated) writeManifest(MANIFEST_PATH, manifest);
 
   // Reset default model ID if it's no longer supported (e.g. after a model swap)
   const defaultId = readDefaultModelId();

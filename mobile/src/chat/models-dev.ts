@@ -14,7 +14,7 @@
 
 import { fetch as expoFetch } from "expo/fetch";
 import { createModelCatalogStore } from "@cairn/shared/models/model-catalog-store";
-import { opencodeSlugForBaseUrl, type WireProtocol } from "@cairn/shared/models/model-catalog";
+import type { WireProtocol } from "@cairn/shared/models/model-catalog";
 import { getDb } from "../db";
 
 // v2: bumped when the parsed ModelInfo shape gains a field (maxOutput) so
@@ -30,9 +30,6 @@ const PROTOCOL_CACHE_KEY = "ai.endpointProtocols.v1"; // JSON { ["<slug>/<model>
 // cached separately with its own freshness window.
 const CANONICAL_CACHE_KEY = "ai.canonical.cache"; // JSON { [canonicalId]: provider }
 const CANONICAL_CACHE_AT_KEY = "ai.canonical.cachedAt";
-
-/** Default when a model isn't found in the catalog. */
-export const DEFAULT_CONTEXT_LIMIT = 65536;
 
 const store = createModelCatalogStore({
   storage: {
@@ -67,7 +64,6 @@ const store = createModelCatalogStore({
     canonical: CANONICAL_CACHE_KEY,
     canonicalAt: CANONICAL_CACHE_AT_KEY,
   },
-  defaultContextLimit: DEFAULT_CONTEXT_LIMIT,
 });
 
 export const subscribeModelCatalog = store.subscribe;
@@ -91,9 +87,5 @@ export async function endpointProtocolForModel(
   baseUrl: string,
   model: string,
 ): Promise<WireProtocol | null> {
-  // Only OpenCode dictates a protocol — don't fetch the catalog for anyone else
-  // (offline with no cache, that fetch would otherwise repeat on every chat).
-  if (!opencodeSlugForBaseUrl(baseUrl)) return null;
-  if (!store.getProtocolCache()) await store.ensureLoaded();
-  return store.endpointProtocolFor(baseUrl, model);
+  return store.resolveEndpointProtocol(baseUrl, model);
 }

@@ -21,7 +21,7 @@ import {
   type LoadedEmbeddingPipeline,
   type ProgressCallback,
 } from "../../embeddings/inference";
-import { verifyModel, verifyOnDisk } from "../model-manager";
+import { readDefaultModelId, verifyModel, verifyOnDisk, writeDefaultModelId } from "../model-manager";
 import { errMsg } from "../../host-shared/errors";
 import { downloadFile } from "../../lib/download-file";
 
@@ -162,21 +162,12 @@ export class EmbeddingsAdapter implements ModelManagingAdapter {
   }
 
   getDefaultModelId(): string | null {
-    if (fs.existsSync(this.defaultModelPath)) {
-      try {
-        const data = JSON.parse(fs.readFileSync(this.defaultModelPath, "utf8"));
-        return data.defaultModelId || null;
-      } catch {
-        return null;
-      }
-    }
-    return null;
+    return readDefaultModelId(this.defaultModelPath);
   }
 
   setDefaultModelId(modelId: string): void {
     try {
-      fs.mkdirSync(path.dirname(this.defaultModelPath), { recursive: true });
-      fs.writeFileSync(this.defaultModelPath, JSON.stringify({ defaultModelId: modelId }), "utf8");
+      writeDefaultModelId(this.defaultModelPath, modelId);
     } catch (e) {
       console.error("[embeddings-adapter] Failed to save default model:", e);
     }

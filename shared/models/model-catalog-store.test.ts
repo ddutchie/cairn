@@ -67,12 +67,12 @@ describe("createModelCatalogStore", () => {
   it("fetches once, persists, and a later store reads the cache without network", async () => {
     const storage = memoryStorage();
     const fetch = vi.fn(catalogFetch());
-    const first = createModelCatalogStore({ storage, fetch, cacheKeys, defaultContextLimit: 1000 });
+    const first = createModelCatalogStore({ storage, fetch, cacheKeys });
     expect(await first.contextLimitForModel("gpt-5")).toBe(1_000_000);
     expect(storage.map.has(cacheKeys.info)).toBe(true);
 
     const secondFetch = vi.fn(catalogFetch());
-    const second = createModelCatalogStore({ storage, fetch: secondFetch, cacheKeys, defaultContextLimit: 1000 });
+    const second = createModelCatalogStore({ storage, fetch: secondFetch, cacheKeys });
     expect(await second.contextLimitForModel("gpt-5")).toBe(1_000_000);
     expect(secondFetch).not.toHaveBeenCalled();
   });
@@ -82,7 +82,6 @@ describe("createModelCatalogStore", () => {
       storage: memoryStorage(),
       fetch: catalogFetch(),
       cacheKeys,
-      defaultContextLimit: 1000,
     });
     let notifications = 0;
     const unsubscribe = store.subscribe(() => notifications++);
@@ -100,9 +99,9 @@ describe("createModelCatalogStore", () => {
         throw new Error("offline");
       },
       cacheKeys,
-      defaultContextLimit: 4096,
     });
-    expect(await store.contextLimitForModel("unknown-model")).toBe(4096);
+    expect(await store.contextLimitForModel("unknown-model", 4096)).toBe(4096);
+    expect(await store.contextLimitForModel("unknown-model")).toBe(128_000);
     expect(store.getModelInfo("unknown-model")).toBeNull();
   });
 
@@ -111,14 +110,14 @@ describe("createModelCatalogStore", () => {
     let clock = 1_000;
     const now = () => clock;
     const first = createModelCatalogStore({
-      storage, fetch: catalogFetch(), cacheKeys, defaultContextLimit: 1000, now,
+      storage, fetch: catalogFetch(), cacheKeys, now,
     });
     await first.ensureLoaded();
 
     clock += 8 * 24 * 60 * 60 * 1000; // past the weekly TTL
     const fetch = vi.fn(catalogFetch());
     const second = createModelCatalogStore({
-      storage, fetch, cacheKeys, defaultContextLimit: 1000, now,
+      storage, fetch, cacheKeys, now,
     });
     await second.ensureLoaded();
     expect(fetch).toHaveBeenCalled();
@@ -129,11 +128,20 @@ describe("createModelCatalogStore", () => {
       storage: memoryStorage(),
       fetch: catalogFetch(),
       cacheKeys,
-      defaultContextLimit: 1000,
     });
     await store.ensureLoaded();
     expect(store.getPricedModelInfo("gateway/gpt-5")?.context).toBe(1_000_000);
     expect(store.endpointProtocolFor("https://opencode.ai/zen/go/v1", "qwen3.6-plus"))
       .toBe("anthropic-messages");
+  });
+
+  it("only loads the catalog for endpoints that dictate a protocol", async () => {
+    const fetch = vi.fn(catalogFetch());
+    const store = createModelCatalogStore({ storage: memoryStorage(), fetch, cacheKeys });
+    expect(await store.resolveEndpointProtocol("https://api.openai.com/v1", "gpt-5")).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await store.resolveEndpointProtocol("https://opencode.ai/zen/go/v1", "qwen3.6-plus"))
+      .toBe("anthropic-messages");
+    expect(fetch).toHaveBeenCalled();
   });
 });
