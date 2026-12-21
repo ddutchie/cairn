@@ -21,12 +21,8 @@ import { describe, it, expect } from "vitest";
 import * as crypto from "crypto";
 import { cosine, topK, toFloat32 } from "./cosine";
 import { projectTo2d, normaliseProjection } from "./projection";
-
-// ── Constants (mirror service.ts) ─────────────────────────────────────────────
-
-const CHUNK_CHAR_LIMIT = 4000;
-const CHUNK_OVERLAP = 200;
-const EMBED_DIM = 384;
+import { averageVectors, chunkLongText as chunkText } from "./service";
+import { EMBED_DIM } from "./types";
 
 function sha256(s: string): string {
   return crypto.createHash("sha256").update(s, "utf8").digest("hex");
@@ -34,41 +30,9 @@ function sha256(s: string): string {
 
 interface TextChunk { text: string; hash: string; }
 
+/** The real splitter, paired with the content hash the pipeline stores. */
 function chunkLongText(text: string): TextChunk[] {
-  if (text.length <= CHUNK_CHAR_LIMIT) return [{ text, hash: sha256(text) }];
-  const chunks: TextChunk[] = [];
-  let start = 0;
-  while (start < text.length) {
-    let end = Math.min(start + CHUNK_CHAR_LIMIT, text.length);
-    if (end < text.length) {
-      const lastBreak = Math.max(
-        text.lastIndexOf("\n", end),
-        text.lastIndexOf(". ", end),
-        text.lastIndexOf(" ", end),
-      );
-      if (lastBreak > start + CHUNK_CHAR_LIMIT / 2) end = lastBreak;
-    }
-    if (end <= start) end = start + 1;
-    chunks.push({ text: text.slice(start, end), hash: sha256(text.slice(start, end)) });
-    if (end >= text.length) break;
-    const nextStart = end - CHUNK_OVERLAP;
-    if (nextStart <= start) break;
-    start = nextStart;
-  }
-  return chunks;
-}
-
-function averageVectors(vectors: number[][]): number[] {
-  if (vectors.length === 0) return new Array(EMBED_DIM).fill(0);
-  if (vectors.length === 1) return vectors[0];
-  const out = new Array<number>(EMBED_DIM).fill(0);
-  for (const v of vectors) for (let i = 0; i < EMBED_DIM; i++) out[i] += v[i];
-  let norm = 0;
-  for (let i = 0; i < EMBED_DIM; i++) norm += out[i] * out[i];
-  norm = Math.sqrt(norm);
-  if (norm < 1e-9) return out;
-  for (let i = 0; i < EMBED_DIM; i++) out[i] = out[i] / norm;
-  return out;
+  return chunkText(text).map((chunk) => ({ text: chunk, hash: sha256(chunk) }));
 }
 
 // ── Benchmark harness (mirrors markdown-pipeline.bench.test.ts) ──────────────

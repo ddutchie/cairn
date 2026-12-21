@@ -240,8 +240,9 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
       and `resolveEndpointProtocol` (lazy-load only for protocol-dictating
       endpoints) lives in the shared store.
 - [ ] Archive `docs/plans/local-embeddings.md` (describes deleted modules).
-- [ ] `electron/embeddings/service.bench.test.ts` should import `service.ts`
-      constants instead of mirroring them.
+- [x] `electron/embeddings/service.bench.test.ts` now imports the real
+      `chunkLongText` / `averageVectors` from `service.ts` and `EMBED_DIM` from
+      `types.ts` instead of mirroring them.
 - [ ] CI report-only duplication check
       (`node scripts/audit-duplication.mjs --json`).
 - [ ] Split the remaining `shared/ipc/contract.ts` sections (events, sends,

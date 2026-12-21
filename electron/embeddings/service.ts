@@ -44,7 +44,7 @@ function sha256(s: string): string {
   return crypto.createHash("sha256").update(s, "utf8").digest("hex");
 }
 
-function chunkLongText(text: string): string[] {
+export function chunkLongText(text: string): string[] {
   if (text.length <= CHUNK_CHAR_LIMIT) {
     return [text];
   }
@@ -70,7 +70,7 @@ function chunkLongText(text: string): string[] {
   return chunks;
 }
 
-function averageVectors(vectors: number[][]): number[] {
+export function averageVectors(vectors: number[][]): number[] {
   if (vectors.length === 0) return new Array(EMBED_DIM).fill(0);
   if (vectors.length === 1) return vectors[0];
   const out = new Array<number>(EMBED_DIM);
