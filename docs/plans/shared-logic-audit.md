@@ -101,10 +101,16 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
 
 ### P0
 
-- [ ] **P0-a Schema parity.** Add a shared schema fragment module for the tables
-      both platforms own, and a parity test that migrates a desktop DB and a
-      mobile DB and compares `PRAGMA table_info` for the shared tables. Do not
-      rewrite migration history in the same step.
+- [x] **P0-a1 Sync storage parity.** Shared DDL in `shared/sync/engine-schema.ts`
+      (sync tables + capture-trigger generator) and `shared/sql/notes-fts.ts`;
+      mobile consumes both; `electron/db/sync-schema-parity.test.ts` pins the
+      migrated desktop DB to the same contract. Caught one drift on the first
+      run: `sync_state.key` was nullable in the fresh DDL but `NOT NULL` on
+      desktop (a migration rebuilds nullable primary keys).
+- [ ] **P0-a2 Core synced-table DDL.** Extract the shared subset of the
+      `workspaces`, `projects`, `board_columns`, `tags`, `notes`, `task_cards`
+      and `attachments` DDL, and compare desktop's migrated columns against the
+      mobile shape. Do not rewrite migration history.
 - [ ] **P0-b Embeddings inference.** One implementation in `runtime/adapters/embeddings.ts`;
       `embeddings/pipeline.ts` re-exports or dies. Verify every caller.
 - [ ] **P0-c Model catalog.** Move the catalog store to `shared/models/`, inject
@@ -141,3 +147,5 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
 ## Log
 
 - 2026-12-20: audit completed; detector added; plan written.
+- 2026-12-20: P0-a1 landed. `sync_state.key` drift found and fixed; type-check
+  passes on desktop, shared and mobile.
