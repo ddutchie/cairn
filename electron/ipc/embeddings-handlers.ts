@@ -205,81 +205,18 @@ export function registerEmbeddingsHandlers(ctx: DbContext): void {
     return result;
   }));
 
-  registerContractHandle("embeddings:status", () => handle(() => client.getEmbeddingsStatus()));
-
   registerContractHandle("embeddings:projections", (_e, args) => handle(() => {
     const { rows, anyStale } = getNoteProjections(ctx.db, args.workspaceId);
     const model = resolveModelId();
     return { rows, anyStale, model };
   }));
-
-  registerContractHandle("embeddings:stop", () => handle(() => client.stopRuntime({ force: true })));
-
-  registerContractHandle("embeddings:models:list", () => handle(() => manifest.getEmbeddingModelsManifest()));
-
-  registerContractHandle("embeddings:models:install", (_e, args) => handle(async () => {
-    const modelId = args.modelId ?? EMBED_MODEL_ID;
-    manifest.setEmbeddingModelStatus(modelId, "downloading", { progress: 0 });
-    broadcastProgress(ctx.getWin(), { modelId, status: "downloading", progress: 0 });
-    const off = client.onProgress((ev) => {
-      if (ev.kind === "binary-progress") return;
-      if (ev.modelId !== modelId) return;
-      if (ev.kind === "ready") {
-        manifest.setEmbeddingModelStatus(modelId, "installed", { progress: 100 });
-        broadcastProgress(ctx.getWin(), { modelId, status: "installed", progress: 100 });
-        return;
-      }
-      if (ev.kind !== "progress") return;
-      manifest.setEmbeddingModelStatus(modelId, "downloading", {
-        progress: ev.progress,
-        error: undefined,
-      });
-      broadcastProgress(ctx.getWin(), {
-        modelId,
-        status: ev.status,
-        file: ev.file,
-        progress: ev.progress,
-        loaded: ev.loaded,
-        total: ev.total,
-      });
-    });
-    try {
-      await client.embed(["warm up"], "search_query", modelId);
-      manifest.setEmbeddingModelStatus(modelId, "installed", { progress: 100 });
-      broadcastProgress(ctx.getWin(), { modelId, status: "installed", progress: 100 });
-    } catch (e) {
-      const msg = errMsg(e);
-      const isInstalled = manifest.getEmbeddingModelsManifest().find((m) => m.id === modelId)?.status === "installed";
-      if (isInstalled) {
-        console.warn("[embeddings] install pipeline failed but files present; marking installed anyway:", msg);
-        manifest.setEmbeddingModelStatus(modelId, "installed", { progress: 100 });
-        broadcastProgress(ctx.getWin(), { modelId, status: "installed", progress: 100 });
-      } else {
-        manifest.setEmbeddingModelStatus(modelId, "not_downloaded", { progress: 0, error: msg });
-        broadcastProgress(ctx.getWin(), { modelId, status: "error", error: msg });
-        throw e;
-      }
-    } finally {
-      off();
-    }
-    return { ok: true as const };
-  }));
-
-  registerContractHandle("embeddings:models:remove", (_e, args) => handle(() => {
-    manifest.removeEmbeddingModel(args.modelId);
-    return { ok: true as const };
-  }));
-
-  registerContractHandle("embeddings:models:setDefault", (_e, args) => handle(() => {
-    manifest.writeDefaultModelId(args.modelId);
-    return { ok: true as const };
-  }));
 }
 
 type ProgressBroadcast = EmbeddingDownloadProgress;
 
+/** Reindex/recompute progress rides the runtime progress channel the UI listens to. */
 function broadcastProgress(win: BrowserWindow | null, payload: ProgressBroadcast): void {
   if (win && !win.isDestroyed()) {
-    sendIpcEvent(win.webContents, "embeddings:download-progress", payload);
+    sendIpcEvent(win.webContents, "runtime:download-progress", payload);
   }
 }

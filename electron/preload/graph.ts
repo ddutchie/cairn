@@ -1,8 +1,7 @@
 /** Knowledge graph and local embeddings. */
 
-import { invokeContract, onIpcEvent } from "./ipc";
+import { invokeContract } from "./ipc";
 import type { GraphEdgeType } from "../../shared/types/domain";
-import type { EmbeddingDownloadProgress } from "../../shared/types/embeddings";
 import type { GraphQueryFilters } from "../../shared/types/graph";
 
 export const graphApi = {
@@ -16,8 +15,6 @@ export const graphApi = {
 
   // ── Embeddings (local semantic search + knowledge graph) ────
   embeddings: {
-    status: () => invokeContract("embeddings:status"),
-    stop: () => invokeContract("embeddings:stop"),
     needsReindex: () => invokeContract("embeddings:needsReindex"),
     projections: (workspaceId: string) => invokeContract("embeddings:projections", { workspaceId }),
     reindex: (workspaceId: string, noteIds?: string[], model?: string) =>
@@ -30,13 +27,6 @@ export const graphApi = {
     }) => invokeContract("db:embeddings:search", { workspaceId, queryText, ...opts }),
     recomputeProjections: (workspaceId: string, model?: string) =>
       invokeContract("db:embeddings:recomputeProjections", { workspaceId, model }),
-    models: {
-      list: () => invokeContract("embeddings:models:list"),
-      install: (modelId: string) => invokeContract("embeddings:models:install", { modelId }),
-      remove: (modelId: string) => invokeContract("embeddings:models:remove", { modelId }),
-      setDefault: (modelId: string) => invokeContract("embeddings:models:setDefault", { modelId }),
-      onProgress: (cb: (e: EmbeddingDownloadProgress) => void) => onIpcEvent("embeddings:download-progress", cb),
-    },
     getSettings: () => invokeContract("app:getEmbeddingsSettings"),
     saveSettings: (config: { enabled?: boolean; modelId?: string }) => invokeContract("app:saveEmbeddingsSettings", { config }),
   },

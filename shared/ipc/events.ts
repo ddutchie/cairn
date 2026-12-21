@@ -73,7 +73,6 @@ export interface IpcEvents {
   "user-style:done": UserStyleDoneEvent;
   /** Desktop sync status transitions. */
   "sync:status": SyncStatus;
-  "embeddings:download-progress": EmbeddingDownloadProgress;
   "runtime:download-progress": EmbeddingDownloadProgress;
   /**
    * Workspace data changed (a write channel completed, or an MCP / sync write

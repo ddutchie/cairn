@@ -5,7 +5,7 @@
  * into `IpcContract`. Split out to keep each domain navigable; channel names
  * and payloads are unchanged.
  */
-import type { AdjacentNote, EmbeddingModelManifestEntry, EmbeddingsStatus, NoteProjectionRow, ProjectionResult, ReindexResult, RuntimeEmbeddingModel, RuntimeStatus } from "../../types/embeddings";
+import type { AdjacentNote, EmbeddingsStatus, NoteProjectionRow, ProjectionResult, ReindexResult, RuntimeEmbeddingModel, RuntimeStatus } from "../../types/embeddings";
 import type { ConflictCopy, ConflictResolution, DesktopSyncResult, DropboxSignInResult, DropboxSyncStatus, JoinWorkspaceRequest, PeerProtocol, RestorableRow, S3SaveRequest, S3SaveResult, S3SyncStatus, SyncActivityRow, SyncFolderWorkspace, SyncPendingBreakdown, SyncProjectScopeChange, SyncProjectScopeInfo, SyncServiceName, SyncStatus } from "../../types/sync";
 
 export interface RuntimeSyncContract {
@@ -69,8 +69,6 @@ export interface RuntimeSyncContract {
   "sync:repairNoteFile": { args: [req: { id: string }]; result: { repaired: boolean; reason?: string; fileError?: string } };
 
   // ── Embeddings (semantic search + note map) ──────────────────────────────
-  "embeddings:status": { args: []; result: EmbeddingsStatus };
-  "embeddings:stop": { args: []; result: void };
   /** `needed` when stored vectors came from a different model than the configured one. */
   "embeddings:needsReindex": { args: []; result: { needed: boolean; reason: "model_changed" | null } };
   "embeddings:projections": {
@@ -85,11 +83,6 @@ export interface RuntimeSyncContract {
     result: AdjacentNote[];
   };
   "db:embeddings:recomputeProjections": { writes: true; args: [req: { workspaceId: string; model?: string }]; result: ProjectionResult };
-  "embeddings:models:list": { args: []; result: EmbeddingModelManifestEntry[] };
-  /** Downloads + warms the model; progress arrives on `embeddings:download-progress`. */
-  "embeddings:models:install": { args: [req: { modelId: string }]; result: { ok: true } };
-  "embeddings:models:remove": { args: [req: { modelId: string }]; result: { ok: true } };
-  "embeddings:models:setDefault": { args: [req: { modelId: string }]; result: { ok: true } };
 
   // ── Unified runtime ──────────────────────────────────────────────────────
   "runtime:status": { args: []; result: RuntimeStatus };

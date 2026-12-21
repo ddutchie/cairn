@@ -314,3 +314,12 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
   (default 12, was a hard 4), and `--check` now gates on the unsliced list.
   Removed the stale knip entry and build comments, and reattached orphaned
   section comments in the split modules.
+- 2026-12-21: Embeddings/models review. One manifest writer (the adapter now
+  uses `model-manager`), status reports the model the server actually ran,
+  logo fetches use the injected fetch, the embedding-models folder is one
+  constant, inference pooling is a tested pure module, `embed()` defaults to
+  the stored default model, and dead exports / stale worker references are
+  gone. Then the unused legacy `embeddings:*` worker channels (status, stop,
+  models:*) were deleted from handlers, preload, contract, policies, client
+  and both IPC mocks; reindex progress now rides `runtime:download-progress`,
+  which the UI already listens to.

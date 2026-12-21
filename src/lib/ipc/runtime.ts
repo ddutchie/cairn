@@ -57,8 +57,6 @@ const embeddings = <T>(fn: (api: EmbeddingsApi) => Promise<T>) => domainCall("em
  * `runtimeClient.embeddings`. Removed with the old worker in B6 (plan Q1).
  */
 export const embeddingsClient = {
-  status: () => embeddings((e) => e.status()),
-  stop: () => embeddings((e) => e.stop()),
   needsReindex: () => embeddings((e) => e.needsReindex()),
   projections: (workspaceId: string) => embeddings((e) => e.projections(workspaceId)),
   reindex: (workspaceId: string, noteIds?: string[], model?: string) =>
@@ -70,14 +68,6 @@ export const embeddingsClient = {
   ) => embeddings((e) => e.search(workspaceId, queryText, opts)),
   recomputeProjections: (workspaceId: string, model?: string) =>
     embeddings((e) => e.recomputeProjections(workspaceId, model)),
-  models: {
-    list: () => embeddings((e) => e.models.list()),
-    install: (modelId: string) => embeddings((e) => e.models.install(modelId)),
-    remove: (modelId: string) => embeddings((e) => e.models.remove(modelId)),
-    setDefault: (modelId: string) => embeddings((e) => e.models.setDefault(modelId)),
-    onProgress: (cb: (e: EmbeddingDownloadProgress) => void): (() => void) =>
-      window.electron?.embeddings?.models?.onProgress?.(cb) ?? (() => {}),
-  },
   getSettings: () => embeddings((e) => e.getSettings()),
   saveSettings: (config: { enabled?: boolean; modelId?: string }) =>
     embeddings((e) => e.saveSettings(config)),
