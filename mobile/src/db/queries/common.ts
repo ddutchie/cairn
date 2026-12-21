@@ -8,6 +8,7 @@ import { getDb } from "../index";
 import type { NoteRow } from "../types";
 import { SQL_PROJECT_WORKSPACE_ID } from "@cairn/shared/sql/statements";
 
+/** Client-generated collision-free id (mirrors desktop nanoid(12) scheme). */
 const ID_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_";
 
 export function genId(len = 12): string {
@@ -17,7 +18,6 @@ export function genId(len = 12): string {
 }
 
 /** The workspace id for a project (AI writes inherit the project's workspace). */
-
 export function workspaceIdForProject(projectId: string): string {
   const row = getDb().getFirstSync<{ workspace_id: string }>(
     SQL_PROJECT_WORKSPACE_ID,
@@ -27,15 +27,12 @@ export function workspaceIdForProject(projectId: string): string {
 }
 
 /** The workspace a person belongs to, or undefined when there is no such live person. */
-
 export function workspaceIdForPerson(personId: string): string | undefined {
   return getDb().getFirstSync<{ workspace_id: string }>(
     "SELECT workspace_id FROM people WHERE id = ? AND deleted_at IS NULL",
     personId,
   )?.workspace_id;
 }
-
-/** Resolve an array of tag ids to full tag rows (name + colour), skipping unknowns. */
 
 export function getNote(id: string): NoteRow | null {
   return (
@@ -46,9 +43,3 @@ export function getNote(id: string): NoteRow | null {
   );
 }
 
-/**
- * Token-cheap note read for the chat agent. Small notes return full content;
- * long ones return a line-numbered outline + short intro + totalLines instead of
- * the whole body (the model then calls getNoteRange for the slice it needs).
- * `fullCharBudget` is the content length under which we just return everything.
- */

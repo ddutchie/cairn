@@ -9,6 +9,17 @@ import { LIVE, NOT_CONFLICT } from "../sql";
 import type { CardRow, NoteRow } from "../types";
 import { ftsMatchQuery, queryTerms } from "@cairn/shared/notes/text";
 
+/**
+ * Build an AND-of-terms SQL fragment for keyword search: every whitespace-
+ * separated term in `query` must appear (case-insensitively) in AT LEAST ONE of
+ * the given columns. Returns the `AND (...)` SQL and the bound params, or null
+ * when the query has no terms (caller can early-return / list all).
+ *
+ * This replaces the old single whole-query `LIKE '%q%'`, which under-matched
+ * multi-word queries — "auth flow" now matches "Authentication flow" and
+ * "flow for auth", not only the literal phrase. LIKE wildcards in a term are
+ * escaped so they match literally (ESCAPE '\').
+ */
 function buildTermClause(query: string, columns: string[]): { sql: string; params: string[] } | null {
   const terms = queryTerms(query);
   if (terms.length === 0) return null;
@@ -26,12 +37,6 @@ function buildTermClause(query: string, columns: string[]): { sql: string; param
   return { sql: `AND (${groups.join(" AND ")})`, params };
 }
 
-/**
- * The most recently created live notes across all projects, newest first —
- * what the home "cairn" stack is built from. Content length (not content) is
- * selected so the stack never loads note bodies.
- */
-
 export function searchNotes(query: string): NoteRow[] {
   const match = ftsMatchQuery(query);
   if (!match) return [];
@@ -45,7 +50,6 @@ export function searchNotes(query: string): NoteRow[] {
 }
 
 /** Search live (non-archived) task cards by title or description. */
-
 export function searchTasks(query: string, projectId?: string): CardRow[] {
   const clause = buildTermClause(query, ["title", "description"]);
   if (!clause) return [];
@@ -61,9 +65,3 @@ export function searchTasks(query: string, projectId?: string): CardRow[] {
   );
 }
 
-/**
- * Ready-to-work cards: live (not deleted/archived), NOT in a done-type column,
- * and with every blocker resolved (each blocker card is deleted/archived or in a
- * done column). Mirrors the desktop `getReadyCards` semantics so "what should I
- * work on now?" behaves the same across surfaces. Optionally scoped to a project.
- */

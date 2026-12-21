@@ -11,6 +11,7 @@ import { notifyLocalWrite } from "@/sync/write-signal";
 import { getCard } from "./cards";
 import { genId, getNote, workspaceIdForProject } from "./common";
 
+/** Resolve an array of tag ids to full tag rows (name + colour), skipping unknowns. */
 export function tagsForIds(tagIds: string[]): TagRow[] {
   if (tagIds.length === 0) return [];
   const db = getDb();
@@ -25,19 +26,16 @@ export function tagsForIds(tagIds: string[]): TagRow[] {
 }
 
 /** Tags attached to a note, resolved from its tag_ids JSON. */
-
 export function tagsForNote(note: { tag_ids: string }): TagRow[] {
   return tagsForIds(parseIds(note.tag_ids));
 }
 
 /** Tags attached to a card, resolved from its tag_ids JSON. */
-
 export function tagsForCard(card: { tag_ids: string }): TagRow[] {
   return tagsForIds(parseIds(card.tag_ids));
 }
 
 /** Distinct tags used across a set of notes, for a project's filter chip row. */
-
 export function tagsForNotes(notes: { tag_ids: string }[]): TagRow[] {
   const seen = new Set<string>();
   for (const n of notes) for (const id of parseIds(n.tag_ids)) seen.add(id);
@@ -53,7 +51,6 @@ export function tagsForNotes(notes: { tag_ids: string }[]): TagRow[] {
  * board / calendar renders). Call it once per list (memoised on the rows) and
  * look each row up by id when rendering.
  */
-
 export function tagsByRow<T extends { id: string; tag_ids: string }>(
   rows: T[],
 ): Map<string, TagRow[]> {
@@ -85,13 +82,11 @@ export function tagsByRow<T extends { id: string; tag_ids: string }>(
 }
 
 /** Parse a note/card tag_ids JSON column to an id array (exported for filters). */
-
 export function noteTagIds(note: { tag_ids: string }): string[] {
   return parseIds(note.tag_ids);
 }
 
 /** All workspace tags, alphabetical — the source list for a tag picker. */
-
 export function listAllTags(): TagRow[] {
   return getDb().getAllSync<TagRow>(
     "SELECT id, name, color FROM tags WHERE deleted_at IS NULL ORDER BY name",
@@ -99,7 +94,6 @@ export function listAllTags(): TagRow[] {
 }
 
 /** Tags with how many live notes and tasks use each, alphabetical (the Settings, Tags list). */
-
 export function listTagsWithUsage(): (TagRow & { uses: number })[] {
   const db = getDb();
   const tags = listAllTags();
@@ -113,7 +107,6 @@ export function listTagsWithUsage(): (TagRow & { uses: number })[] {
 }
 
 /** Rename and/or recolour a tag. A plain UPDATE, so the capture triggers stage it for sync. */
-
 export function updateTag(id: string, patch: { name?: string; color?: string }): void {
   const name = patch.name?.trim();
   getDb().runSync(
@@ -127,15 +120,16 @@ export function updateTag(id: string, patch: { name?: string; color?: string }):
 }
 
 /** Soft-delete a tag. Notes and tasks keep the stale id, which every reader skips (`tagsForIds`). */
-
 export function softDeleteTag(id: string): void {
   const now = new Date().toISOString();
   getDb().runSync("UPDATE tags SET deleted_at = ?, updated_at = ? WHERE id = ?", now, now, id);
   notifyLocalWrite();
 }
 
-/** Live row counts for the Settings, Data page. */
-
+/**
+ * Write a note's tag set. Stored as a JSON id array (matching desktop's
+ * tag_ids). Plain UPDATE so the capture triggers stage it for sync.
+ */
 export function setNoteTags(noteId: string, tagIds: string[]): void {
   getDb().runSync(
     `UPDATE notes SET tag_ids = ?, updated_at = ?, version = version + 1 WHERE id = ?`,
@@ -147,7 +141,6 @@ export function setNoteTags(noteId: string, tagIds: string[]): void {
 }
 
 /** Write a card's tag set (JSON id array). Plain UPDATE → staged for sync. */
-
 export function setCardTags(cardId: string, tagIds: string[]): void {
   getDb().runSync(
     `UPDATE task_cards SET tag_ids = ?, updated_at = ?, version = version + 1 WHERE id = ?`,
@@ -162,7 +155,6 @@ export function setCardTags(cardId: string, tagIds: string[]): void {
  * Resolve tag NAMES to ids within a workspace, creating any that don't exist
  * (mirrors desktop `resolveTagNames`). Case-insensitive match on name.
  */
-
 export function resolveTagNames(workspaceId: string, tagNames: string[]): string[] {
   const db = getDb();
   const ids: string[] = [];
@@ -197,7 +189,6 @@ type TagMode = "add" | "remove" | "set";
  * where a name that doesn't exist should be a no-op rather than creating (then
  * removing) a tag.
  */
-
 function resolveExistingTagNames(workspaceId: string, tagNames: string[]): string[] {
   const db = getDb();
   const ids: string[] = [];
@@ -224,7 +215,6 @@ function mergeTagIds(current: string[], resolved: string[], mode: TagMode): stri
  * error object if the note is missing. `add`/`set` create missing tags; `remove`
  * only matches existing ones.
  */
-
 export function tagNote(noteId: string, tagNames: string[], mode: TagMode = "add"): { error: string } | { id: string; tagIds: string[] } {
   const note = getNote(noteId);
   if (!note) return { error: "Note not found" };
@@ -238,7 +228,6 @@ export function tagNote(noteId: string, tagNames: string[], mode: TagMode = "add
 }
 
 /** Apply tags by NAME to an existing task card. */
-
 export function tagTask(cardId: string, tagNames: string[], mode: TagMode = "add"): { error: string } | { id: string; tagIds: string[] } {
   const card = getCard(cardId);
   if (!card) return { error: "Task not found" };
@@ -251,4 +240,3 @@ export function tagTask(cardId: string, tagNames: string[], mode: TagMode = "add
   return { id: cardId, tagIds: next };
 }
 
-/** Export a single note as a clean, self-contained markdown document. */

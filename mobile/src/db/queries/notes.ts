@@ -14,6 +14,7 @@ import { buildNoteOutline, sliceLines } from "@cairn/shared/notes/toc";
 import { genId, getNote, workspaceIdForProject } from "./common";
 import { tagsForNote } from "./tags";
 
+/** Export a single note as a clean, self-contained markdown document. */
 export function exportNote(noteId: string): { error: string } | { markdown: string; title: string } {
   const note = getNote(noteId);
   if (!note) return { error: "Note not found" };
@@ -46,6 +47,12 @@ export function listNotes(projectId?: string): NoteRow[] {
   );
 }
 
+/**
+ * Token-cheap note read for the chat agent. Small notes return full content;
+ * long ones return a line-numbered outline + short intro + totalLines instead of
+ * the whole body (the model then calls getNoteRange for the slice it needs).
+ * `fullCharBudget` is the content length under which we just return everything.
+ */
 export function getNoteForAgent(id: string, fullCharBudget = 1500): unknown {
   const note = getNote(id);
   if (!note) return { error: "Note not found" };
@@ -68,7 +75,6 @@ export function getNoteForAgent(id: string, fullCharBudget = 1500): unknown {
 }
 
 /** Return an inclusive 1-based line range of a note's content (for get_note_range). */
-
 export function getNoteRange(id: string, startLine: number, endLine?: number): unknown {
   const note = getNote(id);
   if (!note) return { error: "Note not found" };
@@ -81,6 +87,11 @@ export function getNoteRange(id: string, startLine: number, endLine?: number): u
   };
 }
 
+/**
+ * The most recently created live notes across all projects, newest first —
+ * what the home "cairn" stack is built from. Content length (not content) is
+ * selected so the stack never loads note bodies.
+ */
 export function listRecentNotes(limit: number): { id: string; projectId: string; title: string; size: number; createdAt: string }[] {
   return getDb().getAllSync(
     `SELECT id, project_id AS projectId, title, LENGTH(content) AS size, created_at AS createdAt
@@ -91,6 +102,7 @@ export function listRecentNotes(limit: number): { id: string; projectId: string;
   );
 }
 
+/** Find a note by exact title within a project (for ensure_note upsert). */
 export function findNoteByTitle(projectId: string, title: string): NoteRow | null {
   return (
     getDb().getFirstSync<NoteRow>(
@@ -104,7 +116,6 @@ export function findNoteByTitle(projectId: string, title: string): NoteRow | nul
 
 /** Resolve a note id by title across the whole workspace (case-insensitive) — for wikilinks.
  *  Deterministic: on a title collision, the most-recently-updated note wins (not arbitrary). */
-
 export function findNoteIdByTitle(title: string): string | null {
   const row = getDb().getFirstSync<{ id: string }>(
     `SELECT id FROM notes WHERE ${LIVE} AND type='note' AND lower(title) = lower(?) ORDER BY updated_at DESC LIMIT 1`,
@@ -113,9 +124,7 @@ export function findNoteIdByTitle(title: string): string | null {
   return row?.id ?? null;
 }
 
-/** Resolve a card id by title across the whole workspace (case-insensitive) — for wikilinks.
- *  Deterministic on collision (most-recently-updated wins). */
-
+/** Look up a live note's canonical title by id (null if not a live note) — for [[id]] wikilinks. */
 export function liveNoteTitleById(id: string): string | null {
   const row = getDb().getFirstSync<{ title: string }>(
     `SELECT title FROM notes WHERE id = ? AND ${LIVE} AND type='note'`,
@@ -124,8 +133,7 @@ export function liveNoteTitleById(id: string): string | null {
   return row?.title ?? null;
 }
 
-/** Look up a live card's canonical title by id (null if not a live card) — for [[id]] wikilinks. */
-
+/** Create a note. Returns its id. Plain INSERT so capture triggers stage it. */
 export function createNote(projectId: string, title: string, content: string, folder = ""): string {
   const id = genId();
   const now = new Date().toISOString();
@@ -150,7 +158,6 @@ export function createNote(projectId: string, title: string, content: string, fo
 }
 
 /** Create-or-update a note by title within a project. Returns its id. */
-
 export function ensureNote(projectId: string, title: string, content: string, folder = ""): string {
   const existing = findNoteByTitle(projectId, title);
   if (existing) {
@@ -161,7 +168,6 @@ export function ensureNote(projectId: string, title: string, content: string, fo
 }
 
 /** Append text to a note's body. */
-
 export function appendToNote(noteId: string, text: string): boolean {
   const note = getNote(noteId);
   if (!note) return false;
@@ -171,7 +177,6 @@ export function appendToNote(noteId: string, text: string): boolean {
 }
 
 /** Replace an exact substring in a note's body. Returns false if not found. */
-
 export function patchNote(
   noteId: string,
   oldString: string,
@@ -194,8 +199,10 @@ export function patchNote(
   return { ok: true };
 }
 
-/** Create a task card in a column. Returns its id. */
-
+/**
+ * Update a note's title/body locally. A plain UPDATE so the capture triggers
+ * stage the change into sync_pending; syncNow() drains + publishes it.
+ */
 export function updateNote(id: string, title: string, content: string): void {
   const now = new Date().toISOString();
   getDb().runSync(
@@ -215,7 +222,6 @@ export function updateNote(id: string, title: string, content: string): void {
  * SQLite-only). Rejects a title collision within the same project. Returns an
  * error object on failure, or the new title on success.
  */
-
 export function renameNote(id: string, newTitle: string): { error: string } | { title: string } {
   const title = newTitle.trim();
   if (!title) return { error: "newTitle is required" };
@@ -264,7 +270,6 @@ export function renameNote(id: string, newTitle: string): { error: string } | { 
 }
 
 /** Move notes to a folder (empty string = project root). Returns the count moved. */
-
 export function moveNotesToFolder(noteIds: string[], folder: string): number {
   if (noteIds.length === 0) return 0;
   const now = new Date().toISOString();
@@ -293,7 +298,6 @@ export function moveNotesToFolder(noteIds: string[], folder: string): number {
  * partial move (project without workspace) would desync. Returns the new
  * project/workspace, or an error if the target project doesn't exist.
  */
-
 export function moveNoteToProject(
   noteId: string,
   targetProjectId: string,
@@ -315,7 +319,6 @@ export function moveNoteToProject(
 }
 
 /** Pin or unpin a note. Plain UPDATE so the capture triggers publish it. */
-
 export function pinNote(id: string, pinned: boolean): void {
   const now = new Date().toISOString();
   getDb().runSync(
@@ -329,6 +332,7 @@ export function pinNote(id: string, pinned: boolean): void {
 
 // ── Conflict copies ─────────────────────────────────────────────────────────
 
+/** Soft-delete a note (tombstone) so the deletion propagates via sync. */
 export function softDeleteNote(id: string): void {
   const now = new Date().toISOString();
   getDb().runSync(

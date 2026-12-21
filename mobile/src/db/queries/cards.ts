@@ -31,7 +31,6 @@ export function listCards(projectId: string): CardRow[] {
 }
 
 /** Get a single card by id (for the card detail screen). */
-
 export function getCard(id: string): CardRow | null {
   return (
     getDb().getFirstSync<CardRow>(
@@ -46,7 +45,6 @@ export function getCard(id: string): CardRow | null {
  * strings), read before and after an agent call so the transcript can show what
  * changed. Mobile has no blockers, so those lists stay empty.
  */
-
 export function getCardSnapshot(id: string): CardSnapshot | undefined {
   const row = getDb().getFirstSync<Omit<CardSnapshot, "blockedBy" | "blockedByIds">>(
     `SELECT c.title, c.column_id AS columnId, COALESCE(b.name, '') AS columnName, c.priority,
@@ -60,17 +58,11 @@ export function getCardSnapshot(id: string): CardSnapshot | undefined {
 }
 
 /**
- * Build an AND-of-terms SQL fragment for keyword search: every whitespace-
- * separated term in `query` must appear (case-insensitively) in AT LEAST ONE of
- * the given columns. Returns the `AND (...)` SQL and the bound params, or null
- * when the query has no terms (caller can early-return / list all).
- *
- * This replaces the old single whole-query `LIKE '%q%'`, which under-matched
- * multi-word queries — "auth flow" now matches "Authentication flow" and
- * "flow for auth", not only the literal phrase. LIKE wildcards in a term are
- * escaped so they match literally (ESCAPE '\').
+ * Ready-to-work cards: live (not deleted/archived), NOT in a done-type column,
+ * and with every blocker resolved (each blocker card is deleted/archived or in a
+ * done column). Mirrors the desktop `getReadyCards` semantics so "what should I
+ * work on now?" behaves the same across surfaces. Optionally scoped to a project.
  */
-
 export function listReadyCards(projectId?: string): CardRow[] {
   const whereProject = projectId ? "AND c.project_id = ?" : "";
   const params = projectId ? [projectId] : [];
@@ -123,7 +115,6 @@ export function listReadyCards(projectId?: string): CardRow[] {
  * `is_done` is 1 when the card lives in a done-type column (so the calendar can
  * keep completed tasks out of the overdue tray).
  */
-
 export interface CalendarCard extends CardRow {
   due_date: string;
   project_name: string;
@@ -135,7 +126,6 @@ export interface CalendarCard extends CardRow {
  * date so the agenda groups chronologically. Pass a projectId to scope to one
  * project (per-project calendar); omit for the workspace-wide calendar.
  */
-
 export function listCardsWithDueDates(projectId?: string): CalendarCard[] {
   const db = getDb();
   const scope = projectId ? "AND c.project_id = ?" : "";
@@ -161,7 +151,6 @@ export function listCardsWithDueDates(projectId?: string): CalendarCard[] {
  * workspace-wide calendar. Ordered by most-recently-updated so freshly-created
  * tasks surface first.
  */
-
 export function listUnscheduledCards(projectId?: string): CalendarCard[] {
   const db = getDb();
   const scope = projectId ? "AND c.project_id = ?" : "";
@@ -185,7 +174,6 @@ export function listUnscheduledCards(projectId?: string): CalendarCard[] {
  * filed under one project but sits in another's column, and neither board shows
  * it. Mirrors the desktop guard in electron/db/board-queries.ts.
  */
-
 function assertColumnInProject(columnId: string, projectId: string): void {
   const col = getDb().getFirstSync<{ project_id: string }>(
     "SELECT project_id FROM board_columns WHERE id = ? AND deleted_at IS NULL",
@@ -201,7 +189,6 @@ function assertColumnInProject(columnId: string, projectId: string): void {
  * Move a card to a different column. Plain UPDATE so capture triggers stage it
  * for sync. Mirrors the desktop moveCard's column change (order left as-is).
  */
-
 export function moveCardToColumn(cardId: string, columnId: string): void {
   const card = getDb().getFirstSync<{ project_id: string }>("SELECT project_id FROM task_cards WHERE id = ?", cardId);
   if (card) assertColumnInProject(columnId, card.project_id);
@@ -220,13 +207,11 @@ export function moveCardToColumn(cardId: string, columnId: string): void {
  * link_note_to_task). Updates notes.linked_card_ids + task_cards.linked_note_ids.
  * Idempotent. Returns an error object if either side is missing.
  */
-
 export function linkNoteToTask(noteId: string, cardId: string): { error: string } | { noteId: string; cardId: string; linked: true } {
   return applyLinkChange(noteId, cardId, true);
 }
 
 /** Bidirectionally remove a note↔task link. */
-
 export function unlinkNoteFromTask(noteId: string, cardId: string): { error: string } | { noteId: string; cardId: string; unlinked: true } {
   const r = applyLinkChange(noteId, cardId, false);
   if ("error" in r) return r;
@@ -272,7 +257,6 @@ function applyLinkChange(noteId: string, cardId: string, add: boolean): { error:
  * Move a batch of cards to one column in a single call (mirrors desktop
  * bulk_update_task_status). Reports which ids moved vs. were not found.
  */
-
 export function bulkUpdateTaskStatus(cardIds: string[], targetColumnId: string): { error: string } | { moved: number; failed: string[]; targetColumnId: string } {
   const db = getDb();
   const col = db.getFirstSync<{ project_id: string }>("SELECT project_id FROM board_columns WHERE id = ? AND deleted_at IS NULL", targetColumnId);
@@ -295,8 +279,8 @@ export function bulkUpdateTaskStatus(cardIds: string[], targetColumnId: string):
   return { moved, failed, targetColumnId };
 }
 
-/** Find a note by exact title within a project (for ensure_note upsert). */
-
+/** Resolve a card id by title across the whole workspace (case-insensitive) — for wikilinks.
+ *  Deterministic on collision (most-recently-updated wins). */
 export function findCardIdByTitle(title: string): string | null {
   const row = getDb().getFirstSync<{ id: string }>(
     `SELECT id FROM task_cards WHERE ${LIVE} AND lower(title) = lower(?) ORDER BY updated_at DESC LIMIT 1`,
@@ -305,8 +289,7 @@ export function findCardIdByTitle(title: string): string | null {
   return row?.id ?? null;
 }
 
-/** Look up a live note's canonical title by id (null if not a live note) — for [[id]] wikilinks. */
-
+/** Look up a live card's canonical title by id (null if not a live card) — for [[id]] wikilinks. */
 export function liveCardTitleById(id: string): string | null {
   const row = getDb().getFirstSync<{ title: string }>(
     `SELECT title FROM task_cards WHERE id = ? AND ${LIVE}`,
@@ -315,8 +298,7 @@ export function liveCardTitleById(id: string): string | null {
   return row?.title ?? null;
 }
 
-/** Create a note. Returns its id. Plain INSERT so capture triggers stage it. */
-
+/** Create a task card in a column. Returns its id. */
 export function createTask(projectId: string, columnId: string, title: string, opts?: { description?: string; priority?: string }): string {
   assertColumnInProject(columnId, projectId);
   const id = genId();
@@ -347,7 +329,6 @@ export function createTask(projectId: string, columnId: string, title: string, o
 }
 
 /** Update a task card's fields (title/description/priority/dueDate/assignee). */
-
 export function updateTask(
   cardId: string,
   patch: { title?: string; description?: string; priority?: string; dueDate?: string | null; assignee?: string | null },
@@ -374,7 +355,6 @@ export function updateTask(
  * disappears from the board — mirroring the desktop archive. Plain UPDATE, so
  * the capture triggers publish the change to peers.
  */
-
 export function archiveCard(cardId: string): void {
   const now = new Date().toISOString();
   getDb().runSync(
@@ -390,7 +370,6 @@ export function archiveCard(cardId: string): void {
  * Soft-delete a task card (set deleted_at). LIVE-scoped lists exclude it and the
  * capture triggers publish the tombstone to peers — mirrors softDeleteNote.
  */
-
 export function deleteCard(cardId: string): void {
   const now = new Date().toISOString();
   getDb().runSync(
@@ -404,7 +383,3 @@ export function deleteCard(cardId: string): void {
 
 // ── Aggregate context tools (mirror desktop read-tools-pure) ────────────────
 
-/**
- * Workspace orientation — projects (with their columns) + tags. Mirrors the
- * desktop get_context so the agent can get IDs + structure in one call.
- */

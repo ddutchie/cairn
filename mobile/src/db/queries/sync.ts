@@ -37,7 +37,6 @@ export interface ConflictCopy {
  * All conflict-copy notes (body diverged during offline edits and were kept
  * rather than lost). Surfaced in the Conflicts UI for manual resolution.
  */
-
 export function listConflictCopies(): ConflictCopy[] {
   const db = getDb();
   const rows = db.getAllSync<NoteRow>(
@@ -69,7 +68,6 @@ export function listConflictCopies(): ConflictCopy[] {
 }
 
 /** Count of unresolved conflict copies — for the header badge. */
-
 export function conflictCount(): number {
   const row = getDb().getFirstSync<{ c: number }>(
     `SELECT COUNT(*) c FROM notes
@@ -88,7 +86,6 @@ export function conflictCount(): number {
  * the engine excludes tombstone shells, conflict copies, orphans, and deletes
  * this device authored itself.
  */
-
 export function listRestorableNotes(limit = 50): { rows: RestorableRow[]; total: number } {
   return getEngine().listRestorable("notes", limit);
 }
@@ -99,7 +96,6 @@ export function listRestorableNotes(limit = 50): { rows: RestorableRow[]; total:
  * `listRestorable`'s `total` counts every eligible row (the limit only bounds
  * the returned page), so asking for a single row is enough for the count.
  */
-
 export function restorableCount(): number {
   return getEngine().listRestorable("notes", 1).total;
 }
@@ -112,7 +108,6 @@ export function restorableCount(): number {
  * refusal reason when it can't be restored, so the UI can explain rather than
  * silently doing nothing. Mobile has no `.md` file half — this is DB-only.
  */
-
 export function restoreDeletedNote(id: string): RestoreResult {
   const result = getEngine().restoreDeleted("notes", id);
   if (result.restored) notifyLocalWrite();
@@ -120,19 +115,16 @@ export function restoreDeletedNote(id: string): RestoreResult {
 }
 
 /** Recent reconcile decisions (what sync did and why), newest first. */
-
 export function listSyncActivity(limit = 50): SyncActivityRow[] {
   return getEngine().listSyncActivity(limit);
 }
 
 /** Peers on an older sync protocol than this build — too old to honour deletes. */
-
 export function stalePeerCount(): number {
   return getEngine().listPeerProtocols().filter((p) => p.behind).length;
 }
 
 /** Protocol versions of peers that are behind this build (for the update hint). */
-
 export function stalePeerVersions(): number[] {
   return getEngine().listPeerProtocols().filter((p) => p.behind).map((p) => p.version);
 }
@@ -143,7 +135,6 @@ export function stalePeerVersions(): number[] {
  * no longer exists, the copy is simply promoted (renamed to its clean title).
  * Plain writes so the capture triggers publish the resolution to peers.
  */
-
 export function resolveConflictKeepCopy(copyId: string): void {
   const copy = getNote(copyId);
   if (!copy) return;
@@ -164,7 +155,6 @@ export function resolveConflictKeepCopy(copyId: string): void {
  * Resolve a conflict by keeping the ORIGINAL note as-is and discarding the
  * conflict copy (soft delete → tombstone syncs to peers).
  */
-
 export function resolveConflictKeepOriginal(copyId: string): void {
   softDeleteNote(copyId);
 }
@@ -175,7 +165,6 @@ export function resolveConflictKeepOriginal(copyId: string): void {
  * the user's manual edit) in the conflict UI. If the original is gone, the copy
  * is promoted with the merged body.
  */
-
 export function resolveConflictKeepMerged(copyId: string, mergedContent: string): void {
   const copy = getNote(copyId);
   if (!copy) return;
@@ -191,8 +180,6 @@ export function resolveConflictKeepMerged(copyId: string, mergedContent: string)
   }
 }
 
-/** Soft-delete a note (tombstone) so the deletion propagates via sync. */
-
 function isTombstoned(id: string): boolean {
   const row = getDb().getFirstSync<{ deleted_at: string | null }>(
     `SELECT deleted_at FROM notes WHERE id = ?`,
@@ -200,7 +187,6 @@ function isTombstoned(id: string): boolean {
   );
   return !row || row.deleted_at != null;
 }
-
 
 // ── Writing style (synced from desktop) ─────────────────────────────────────
 // The single-row user_style table replicates from desktop so mobile chat can

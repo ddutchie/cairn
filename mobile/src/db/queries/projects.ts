@@ -13,16 +13,12 @@ import { DEFAULT_COLUMNS } from "@cairn/shared/projects/defaults";
 import { SQL_BOARD_COLUMN_INSERT, SQL_PROJECT_INSERT } from "@cairn/shared/sql/statements";
 import { genId } from "./common";
 
+/** Live row counts for the Settings, Data page. */
 export function dataCounts(): { projects: number; notes: number; tasks: number; tags: number; people: number } {
   const n = (table: string) =>
     getDb().getFirstSync<{ c: number }>(`SELECT COUNT(*) AS c FROM ${table} WHERE deleted_at IS NULL`)?.c ?? 0;
   return { projects: n("projects"), notes: n("notes"), tasks: n("task_cards"), tags: n("tags"), people: n("people") };
 }
-
-/**
- * Write a note's tag set. Stored as a JSON id array (matching desktop's
- * tag_ids). Plain UPDATE so the capture triggers stage it for sync.
- */
 
 export function listProjects(): ProjectRow[] {
   return getDb().getAllSync<ProjectRow>(
@@ -31,7 +27,6 @@ export function listProjects(): ProjectRow[] {
 }
 
 /** The name of every note, task and project, by id. */
-
 export function listEntityNames(): Map<string, string> {
   const rows = getDb().getAllSync<{ id: string; name: string | null }>(
     `SELECT id, name FROM projects WHERE ${LIVE}
@@ -51,7 +46,6 @@ export function getProject(id: string): ProjectRow | null {
 }
 
 /** The fields the project form edits. */
-
 export interface ProjectFields {
   name: string;
   description: string;
@@ -61,7 +55,6 @@ export interface ProjectFields {
 }
 
 /** A live project's editable fields, or null. */
-
 export function getProjectFields(id: string): (ProjectFields & { id: string }) | null {
   const row = getDb().getFirstSync<{ id: string; name: string; description: string | null; icon: string | null; status: string; priority: string }>(
     `SELECT id, name, description, icon, status, priority FROM projects WHERE id = ? AND ${LIVE}`,
@@ -75,7 +68,6 @@ export function getProjectFields(id: string): (ProjectFields & { id: string }) |
  * same as desktop (`upsert_project`). Plain INSERTs, so the capture triggers
  * stage the project and its columns for sync. Returns the new id.
  */
-
 export function createProject(input: Partial<ProjectFields> & { name: string }): string {
   const name = input.name.trim();
   if (!name) throw new Error("A project needs a name");
@@ -119,7 +111,6 @@ export function createProject(input: Partial<ProjectFields> & { name: string }):
 }
 
 /** Change a project's name, description, icon, status or priority; only given fields change. */
-
 export function updateProject(id: string, patch: Partial<ProjectFields>): void {
   if (!getProjectFields(id)) throw new Error(`Project ${id} not found`);
   const sets: string[] = [];
@@ -141,7 +132,6 @@ export function updateProject(id: string, patch: Partial<ProjectFields>): void {
 }
 
 /** Note + card counts per project, for the projects list. */
-
 export interface ProjectSummary extends ProjectRow {
   noteCount: number;
   cardCount: number;
@@ -183,7 +173,6 @@ export function listProjectSummaries(): ProjectSummary[] {
  * active source DB. Due dates of open cards are returned raw so the view can
  * derive overdue/today with getDueDateStatus (one source of truth with Overview).
  */
-
 export interface WorkspaceProgress {
   projectCount: number;
   totalNotes: number;
@@ -237,7 +226,6 @@ export function getWorkspaceProgress(): WorkspaceProgress {
  * soonest first — feeds the home-screen widget. Passing a future date lets the
  * widget pre-compute tomorrow's list for its day-boundary timeline entries.
  */
-
 export function listDueTasks(limit = 8, onDate?: string): { id: string; title: string; due_date: string }[] {
   const db = getDb();
   const day = onDate ?? db.getFirstSync<{ d: string }>(`SELECT date('now', 'localtime') AS d`)?.d ?? "";
@@ -262,7 +250,6 @@ export function listDueTasks(limit = 8, onDate?: string): { id: string; title: s
  * stamp seen from UTC-11 is two calendar days off its text), and the
  * caller classifies each row by local calendar day (`getDueDateStatus`). No limit, so counts are complete.
  */
-
 export function listOpenDueTasks(day: string): { id: string; title: string; due_date: string; priority: string | null; project_name: string | null }[] {
   return getDb().getAllSync<{ id: string; title: string; due_date: string; priority: string | null; project_name: string | null }>(
     `SELECT c.id AS id, c.title AS title, c.due_date AS due_date, c.priority AS priority, p.name AS project_name
@@ -278,7 +265,6 @@ export function listOpenDueTasks(day: string): { id: string; title: string; due_
 }
 
 /** Live meetings that start in `[startIso, endIso)`, earliest first. Compares instants, so a stored `+02:00` offset still lands on the right day. Feeds Today's day strip. */
-
 export function listMeetingsBetween(startIso: string, endIso: string): { id: string; title: string; starts_at: string; ends_at: string | null }[] {
   return getDb().getAllSync<{ id: string; title: string; starts_at: string; ends_at: string | null }>(
     `SELECT id, title, starts_at, ends_at FROM meetings
@@ -292,7 +278,6 @@ export function listMeetingsBetween(startIso: string, endIso: string): { id: str
 /** Distinct folders within a project. Case-insensitively de-duplicated
  *  (first-seen casing wins) so "Mobile" and "mobile" list as one — mirrors the
  *  notes-tree grouping. Root (empty folder) is excluded. */
-
 export function listFolders(projectId: string): string[] {
   const rows = getDb().getAllSync<{ folder: string }>(
     `SELECT DISTINCT folder FROM notes WHERE ${LIVE} AND type='note' AND project_id = ? ORDER BY folder`,

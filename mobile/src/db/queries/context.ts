@@ -9,6 +9,10 @@ import { LIVE, NOT_CONFLICT } from "../sql";
 import type { CardRow, ColumnRow, NoteRow } from "../types";
 import { noteDigest } from "@cairn/shared/notes/toc";
 
+/**
+ * Workspace orientation — projects (with their columns) + tags. Mirrors the
+ * desktop get_context so the agent can get IDs + structure in one call.
+ */
 export function getCairnContext(): unknown {
   const db = getDb();
   const projects = db.getAllSync<{ id: string; name: string; icon: string | null }>(
@@ -36,7 +40,6 @@ export function getCairnContext(): unknown {
  * Mirrors the desktop get_context (with projectId) so the mobile agent can produce
  * an equally rich project summary.
  */
-
 export function getProjectContextPack(projectId: string): unknown {
   const db = getDb();
   const project = db.getFirstSync<{ id: string; name: string; description: string | null; status: string; priority: string; due_date: string | null }>(
@@ -132,7 +135,6 @@ export function getProjectContextPack(projectId: string): unknown {
  }
 
 /** Project metadata for the Overview header (beyond the id/name/icon ProjectRow). */
-
 export interface ProjectMeta {
   id: string;
   name: string;
@@ -150,14 +152,12 @@ export interface ProjectMeta {
 }
 
 /** A board column including its `type` (needed to find the done column + order + colour). */
-
 export interface OverviewColumn extends ColumnRow {
   type: string;
   card_limit: number | null;
 }
 
 /** A card with the extra fields the Overview needs (due date + updated_at). */
-
 export interface OverviewCard extends CardRow {
   updated_at: string;
 }
@@ -175,7 +175,6 @@ export interface ProjectOverviewData {
  * fields), this selects exactly what computeProjectMetrics() needs so the
  * Overview stays self-contained and doesn't widen the hot board queries.
  */
-
 export function getProjectOverview(projectId: string): ProjectOverviewData {
   const db = getDb();
   const project =
@@ -207,7 +206,3 @@ export function getProjectOverview(projectId: string): ProjectOverviewData {
   return { project, columns, cards, notes };
 }
 
-/**
- * Update a note's title/body locally. A plain UPDATE so the capture triggers
- * stage the change into sync_pending; syncNow() drains + publishes it.
- */

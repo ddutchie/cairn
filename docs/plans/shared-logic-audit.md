@@ -301,3 +301,10 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
   `engine-utils`. One reported P0 (`sync_state` NOT NULL) was a false positive:
   a migration rebuilds nullable primary keys, the migrated desktop DB is
   `NOT NULL`, and the parity test passes.
+- 2026-12-21: IPC/mobile review. The contract split (381 channels, 58 event/send
+  keys, 71 write markers) and the queries split (95 exports, no cycles) verified
+  clean. Fixed JSDoc blocks misplaced by the splitter: all 84 documented
+  declarations now match their pre-split doc exactly. Accepted without change:
+  fresh mobile DBs get `sync_state.key NOT NULL` while existing installs stay
+  nullable (no code writes a NULL key; a table rebuild for shape parity only
+  isn't worth the risk).
