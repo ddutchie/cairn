@@ -17,7 +17,6 @@ import {
   createEmbeddingSession,
   embedWithPipeline,
   loadTokenizer,
-  type EmbedProgress,
   type LoadedEmbeddingPipeline,
   type ProgressCallback,
 } from "../../embeddings/inference";

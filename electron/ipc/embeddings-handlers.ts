@@ -16,7 +16,6 @@ import { getNoteProjections } from "../db/queries";
 import * as client from "../runtime/client";
 import { getDefaultModelId, resolveEmbeddingModelId } from "../embeddings/model-id";
 import * as manifest from "../embeddings/manifest";
-import { EMBED_MODEL_ID } from "../embeddings/types";
 import { reclaimFreeSpace } from "../lib/db-hygiene";
 import { errMsg } from "../host-shared/errors";
 import type { EmbeddingDownloadProgress } from "../../shared/types/embeddings";
