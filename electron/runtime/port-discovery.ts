@@ -3,7 +3,7 @@ import * as path from "path";
 import { spawn, execSync, type ChildProcess } from "child_process";
 
 import type { EmbedTask } from "../embeddings/types";
-import { configBasePath } from "../lib/platform-paths";
+import { configBasePath, EMBEDDING_MODELS_DIR_NAME } from "../lib/platform-paths";
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -88,7 +88,7 @@ async function trySpawnRuntime(): Promise<number | null> {
   } catch { /* node not on PATH */ }
   if (!nodeBin || !fs.existsSync(nodeBin)) return null;
 
-  const embeddingModelsDir = path.join(userData, "embedding-models");
+  const embeddingModelsDir = path.join(userData, EMBEDDING_MODELS_DIR_NAME);
 
   spawnedRuntime = spawn(
     nodeBin,

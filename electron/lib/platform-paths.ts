@@ -8,6 +8,9 @@
 import * as os from "os";
 import * as path from "path";
 
+/** Folder under the userData dir holding embedding model files (all processes). */
+export const EMBEDDING_MODELS_DIR_NAME = "embedding-models";
+
 /** The platform's per-user configuration root (parent of the Cairn userData dir). */
 export function configBasePath(): string {
   const home = os.homedir();

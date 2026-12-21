@@ -1,11 +1,9 @@
 /**
- * ONNX embedding inference, shared by the legacy embeddings worker
- * (`pipeline.ts`) and the runtime `EmbeddingsAdapter`.
+ * ONNX embedding inference for the runtime `EmbeddingsAdapter`.
  *
- * Both paths must return identical vectors for the same model: callers treat
- * them as interchangeable, and stored embeddings are compared across runs.
- * The tokenizer progress bridge, session options and the mean-pool /
- * L2-normalize math therefore live here once.
+ * Embeddings are persisted and compared across runs, so the tokenizer
+ * progress bridge, session options and the mean-pool / L2-normalize math must
+ * stay stable: changing them invalidates every stored vector.
  */
 import { AutoTokenizer, env, type PreTrainedTokenizer } from "@huggingface/transformers";
 import * as ort from "onnxruntime-node";
@@ -13,6 +11,7 @@ import * as ort from "onnxruntime-node";
 import type { EmbedTask } from "./types";
 import { EMBED_DIM } from "./types";
 import { withTaskPrefix } from "./prefix";
+import { meanPoolNormalize } from "./pooling";
 
 env.allowLocalModels = false;
 env.useBrowserCache = false;
@@ -100,28 +99,12 @@ export async function embedWithPipeline(
 
   const output = await pipe.session.run(feeds);
   const lastHidden = output.last_hidden_state;
-  const dims = lastHidden.dims;
-  const hidden = dims[2];
-  const data = lastHidden.data as Float32Array;
-
-  const vectors: number[][] = [];
-  for (let b = 0; b < dims[0]; b++) {
-    const sumVec = new Float32Array(hidden);
-    let count = 0;
-    for (let s = 0; s < dims[1]; s++) {
-      if (attentionData[b * seqLen + s] === 0n) continue;
-      const offset = (b * dims[1] + s) * hidden;
-      for (let h = 0; h < hidden; h++) sumVec[h] += data[offset + h];
-      count++;
-    }
-    if (count > 0) for (let h = 0; h < hidden; h++) sumVec[h] /= count;
-    let norm = 0;
-    for (let h = 0; h < hidden; h++) norm += sumVec[h] * sumVec[h];
-    norm = Math.sqrt(norm);
-    if (norm < 1e-9) norm = 1e-9;
-    for (let h = 0; h < hidden; h++) sumVec[h] /= norm;
-    vectors.push(Array.from(sumVec));
-  }
+  const vectors = meanPoolNormalize(
+    lastHidden.data as Float32Array,
+    lastHidden.dims,
+    attentionData,
+    seqLen,
+  );
 
   for (const v of vectors) {
     if (v.length !== EMBED_DIM) {

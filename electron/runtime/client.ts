@@ -8,10 +8,11 @@ import { findFreePort } from "./port";
 import { EMBED_MODEL_ID, EMBED_DIM } from "../embeddings/types";
 import type { EmbedTask, EmbeddingsStatus } from "../embeddings/types";
 import { getDefaultModelId } from "../embeddings/model-id";
+import { EMBEDDING_MODELS_DIR_NAME } from "../lib/platform-paths";
 import type { AdapterModelEntry } from "./adapters/types";
 
 const USER_DATA = app.getPath("userData");
-const EMBEDDING_MODELS_DIR = path.join(USER_DATA, "embedding-models");
+const EMBEDDING_MODELS_DIR = path.join(USER_DATA, EMBEDDING_MODELS_DIR_NAME);
 const LOCAL_BIN_DIR = path.join(USER_DATA, "runtime-bin");
 const LOCAL_BIN_PATH = path.join(
   LOCAL_BIN_DIR,
@@ -337,11 +338,6 @@ export async function stopRuntime(opts?: { force?: boolean }): Promise<void> {
   });
 }
 
-export async function dispose(): Promise<void> {
-  await stopRuntime({ force: true });
-  progressListeners.clear();
-}
-
 export function onProgress(listener: ProgressListener): () => void {
   progressListeners.add(listener);
   return () => progressListeners.delete(listener);
@@ -389,7 +385,7 @@ async function runtimeFetch<T>(path: string, opts?: { method?: string; body?: un
 export async function embed(
   texts: string[],
   task: EmbedTask,
-  model = EMBED_MODEL_ID,
+  model = getDefaultModelId(),
 ): Promise<number[][]> {
   if (texts.length === 0) return [];
   const res = await runtimeFetch<{ vectors: number[][]; dim: number; model: string }>(
@@ -399,6 +395,9 @@ export async function embed(
   if (res.dim !== EMBED_DIM) {
     throw new Error(`embed: expected dim ${EMBED_DIM}, got ${res.dim}`);
   }
+  // The server names the model it actually ran; lazy loads never emit a
+  // `ready` stdout event, so this is what keeps status truthful.
+  runtimeModel = res.model;
   return res.vectors;
 }
 

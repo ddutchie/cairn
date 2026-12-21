@@ -12,7 +12,7 @@ import type {
 } from "./types";
 import type { EmbedTask } from "../../embeddings/types";
 import { EMBED_MODEL_ID } from "../../embeddings/types";
-import { SUPPORTED_EMBEDDING_MODELS, isSupportedEmbeddingModel } from "../../embeddings/models";
+import { SUPPORTED_EMBEDDING_MODELS } from "../../embeddings/models";
 import {
   createEmbeddingSession,
   embedWithPipeline,
@@ -21,13 +21,20 @@ import {
   type LoadedEmbeddingPipeline,
   type ProgressCallback,
 } from "../../embeddings/inference";
-import { readDefaultModelId, verifyModel, verifyOnDisk, writeDefaultModelId } from "../model-manager";
+import {
+  readDefaultModelId,
+  readManifest,
+  updateManifestEntry,
+  verifyModel,
+  verifyOnDisk,
+  writeDefaultModelId,
+} from "../model-manager";
 import { errMsg } from "../../host-shared/errors";
 import { downloadFile } from "../../lib/download-file";
 
-export type { EmbedProgress };
 
-export { SUPPORTED_EMBEDDING_MODELS, isSupportedEmbeddingModel };
+
+export { SUPPORTED_EMBEDDING_MODELS };
 
 env.allowLocalModels = false;
 env.useBrowserCache = false;
@@ -55,7 +62,7 @@ export class EmbeddingsAdapter implements ModelManagingAdapter {
   // ── Model management ──────────────────────────────────────────
 
   listModels(): AdapterModelEntry[] {
-    const manifest = this.readManifest();
+    const manifest = readManifest(this.manifestPath);
     const result: AdapterModelEntry[] = [];
     for (const [id, def] of Object.entries(SUPPORTED_EMBEDDING_MODELS)) {
       const entry = manifest[id] ?? { status: "not_downloaded" as const, downloadProgress: 0 };
@@ -72,7 +79,7 @@ export class EmbeddingsAdapter implements ModelManagingAdapter {
       } else if (status === "installed") {
         // Manifest says installed but files missing
         status = "not_downloaded";
-        this.updateManifestEntry(id, { status: "not_downloaded", downloadProgress: 0 });
+        updateManifestEntry(this.manifestPath, id, { status: "not_downloaded", downloadProgress: 0 });
       }
       result.push({
         id,
@@ -110,7 +117,7 @@ export class EmbeddingsAdapter implements ModelManagingAdapter {
       throw new Error(`Model ${modelId} is not supported.`);
     }
     // Warming up the pipeline triggers HF Hub download with progress callbacks.
-    this.updateManifestEntry(modelId, { status: "downloading", downloadProgress: 0, error: undefined });
+    updateManifestEntry(this.manifestPath, modelId, { status: "downloading", downloadProgress: 0, error: undefined });
     try {
       await this.loadPipeline(modelId, (p) => {
         this.config.onProgress?.({
@@ -128,17 +135,17 @@ export class EmbeddingsAdapter implements ModelManagingAdapter {
       const onnxPath = path.join(this._cacheDir, modelId, def.filename);
       if (def.sha256 && fs.existsSync(onnxPath)) {
         if (!verifyModel(onnxPath, def.sha256)) {
-          this.updateManifestEntry(modelId, {
+          updateManifestEntry(this.manifestPath, modelId, {
             status: "error",
             error: `SHA256 checksum verification failed for ${modelId}. The downloaded ONNX file may be corrupted.`,
           });
           throw new Error(`SHA256 checksum verification failed for ${modelId}.`);
         }
       }
-      this.updateManifestEntry(modelId, { status: "installed", downloadProgress: 100, downloadSpeed: undefined, verifiedAt: new Date().toISOString() });
+      updateManifestEntry(this.manifestPath, modelId, { status: "installed", downloadProgress: 100, downloadSpeed: undefined, verifiedAt: new Date().toISOString() });
       this.config.onProgress?.({ type: "ready", modelId });
     } catch (err) {
-      this.updateManifestEntry(modelId, {
+      updateManifestEntry(this.manifestPath, modelId, {
         status: "error",
         error: errMsg(err),
       });
@@ -152,7 +159,7 @@ export class EmbeddingsAdapter implements ModelManagingAdapter {
     if (fs.existsSync(modelDir)) {
       fs.rmSync(modelDir, { recursive: true, force: true });
     }
-    this.updateManifestEntry(modelId, { status: "not_downloaded", downloadProgress: 0, downloadSpeed: undefined, error: undefined });
+    updateManifestEntry(this.manifestPath, modelId, { status: "not_downloaded", downloadProgress: 0, downloadSpeed: undefined, error: undefined });
     if (this.getDefaultModelId() === modelId) {
       this.setDefaultModelId(EMBED_MODEL_ID);
     }
@@ -232,7 +239,7 @@ export class EmbeddingsAdapter implements ModelManagingAdapter {
     return embedWithPipeline(pipe, texts, task);
   }
 
-  // ── Pipeline loading (ported from pipeline.ts) ────────────────
+  // ── Pipeline loading ──────────────────────────────────────────
 
   async loadPipeline(
     modelId: string = EMBED_MODEL_ID,
@@ -283,29 +290,4 @@ export class EmbeddingsAdapter implements ModelManagingAdapter {
     this._pipelinePromiseModelId = null;
   }
 
-  // ── Manifest helpers ─────────────────────────────────────────
-
-  private readManifest(): Record<string, { status: "not_downloaded" | "downloading" | "installed" | "error"; downloadProgress: number; downloadSpeed?: string; error?: string }> {
-    if (!fs.existsSync(this.manifestPath)) return {};
-    try {
-      return JSON.parse(fs.readFileSync(this.manifestPath, "utf8"));
-    } catch {
-      return {};
-    }
-  }
-
-  private writeManifest(manifest: Record<string, unknown>): void {
-    try {
-      fs.mkdirSync(path.dirname(this.manifestPath), { recursive: true });
-      fs.writeFileSync(this.manifestPath, JSON.stringify(manifest, null, 2), "utf8");
-    } catch (e) {
-      console.error("[embeddings-adapter] Failed to write manifest:", e);
-    }
-  }
-
-  private updateManifestEntry(modelId: string, patch: Record<string, unknown>): void {
-    const manifest = this.readManifest();
-    (manifest as Record<string, unknown>)[modelId] = { ...(manifest[modelId] ?? {}), ...patch };
-    this.writeManifest(manifest);
-  }
 }

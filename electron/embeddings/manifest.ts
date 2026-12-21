@@ -4,6 +4,7 @@ import * as path from "path";
 
 import { EMBED_MODEL_ID } from "./types";
 import type { EmbeddingModelManifestEntry } from "./types";
+import { EMBEDDING_MODELS_DIR_NAME } from "../lib/platform-paths";
 import { SUPPORTED_EMBEDDING_MODELS } from "./models";
 import {
   readDefaultModelId as readDefaultModelIdAt,
@@ -15,7 +16,7 @@ import {
 export { SUPPORTED_EMBEDDING_MODELS } from "./models";
 export type { SupportedEmbeddingModel } from "./models";
 
-export const MODELS_DIR = path.join(app.getPath("userData"), "embedding-models");
+export const MODELS_DIR = path.join(app.getPath("userData"), EMBEDDING_MODELS_DIR_NAME);
 const MANIFEST_PATH = path.join(MODELS_DIR, "manifest.json");
 const DEFAULT_MODEL_PATH = path.join(MODELS_DIR, "default-model.json");
 
@@ -25,7 +26,7 @@ function modelFilesPresent(modelId: string): boolean {
   if (!org || !name) return false;
   const nested = path.join(MODELS_DIR, org, name);
   if (!fs.existsSync(nested)) return false;
-  // Only require the files `pipeline.ts` actually loads:
+  // Only require the files `inference.ts` actually loads:
   //   - tokenizer.json — needed by AutoTokenizer.from_pretrained()
   //   - onnx/model_quantized.onnx — loaded directly via ort.InferenceSession
   // We intentionally do NOT require config.json — the current loader only

@@ -7,9 +7,9 @@
  *   - cosine / topK       — similarity search against the stored pool
  *   - projectTo2d (UMAP)  — dimensionality reduction for graph clusters
  *
- * The actual ONNX inference is excluded — it runs in a separate worker
+ * The actual ONNX inference is excluded — it runs in the runtime server
  * process (see `electron/runtime/server.ts`). It can't be benchmarked
- * in vitest without spawning the worker binary, which would require the
+ * in vitest without spawning that server, which would require the
  * bge-small model to be downloaded (~33 MB) on every CI run. Documented
  * expected ranges for the worker live at the bottom of this file.
  *
@@ -243,10 +243,10 @@ describe("Embeddings pipeline benchmarks", () => {
  *
  * Bottlenecks:
  *   - HTTP round-trip on 127.0.0.1 is <1 ms; wall time is dominated by ONNX
- *     inference inside the worker.
+ *     inference inside the runtime.
  *   - Notes >4000 chars are chunked (see chunkLongText) and averaged after
  *     L2 normalisation. Always prefer the chunked path — a single 32 KB
- *     /embed call takes 4.3 s and peaks at 20 GB, while 8 chunked calls
+ *     /v1/embed call takes 4.3 s and peaks at 20 GB, while 8 chunked calls
  *     of 4 KB each take ~0.8 s total with <1 GB peak.
  *   - UMAP on 100 vectors takes ~2–3 s; on 1000 vectors it's ~30–60 s. For
  *     very large workspaces, consider sampling or a faster reducer

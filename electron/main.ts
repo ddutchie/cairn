@@ -800,8 +800,6 @@ app.whenReady().then(async () => {
 function teardownChildProcesses(): void {
   // Kill any bash child processes that are still running so they don't linger
   killTrackedBashProcesses();
-  // Terminate the embeddings worker child process (HTTP server) so it doesn't linger
-
   // Terminate the unified runtime process (embeddings + LLM proxy)
   runtime.stopRuntimeSync();
   // Voice mode's speech and listening processes
