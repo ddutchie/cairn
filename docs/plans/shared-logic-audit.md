@@ -187,6 +187,19 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
   - [x] `src/components/today/today-view.tsx` (1496): 8 modules under
         `today/view/` + a 25-line barrel. PastView, Lane and openUrl were
         repositioned to break the brief ↔ core ↔ primitives cycles.
+  - [x] `src/components/graph/ForceGraphCanvas.tsx` (1198): pure scene/geometry
+        helpers in `force-graph/scene.tsx` (208); the canvas component is 1016.
+  - [ ] Remaining UI monoliths (`AiSettingsForm`, `notes-view`, `flow-view`,
+        `chat-panel`, `note-editor`, `heartbeat-runner`, `terminal-sessions`)
+        are single stateful components/functions (AiSettingsForm alone has 35
+        `useState`s). Splitting them means re-architecting state (context or
+        section subcomponents), not moving code, so each needs its own design
+        and test pass.
+  - [x] `electron/db/schema.ts` + core synced tables: investigated. The sync
+        engine's `writeRow` filters by the target's actual columns, so
+        extra/missing columns can't corrupt sync; a strict parity test would be
+        noisy for no correctness gain. The sync *storage* parity test (P0-a1)
+        stays, since the engine writes those tables directly.
 - [ ] `electron/main.ts` bootstrap modules.
 
 ## Follow-ups found while working
@@ -239,3 +252,5 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
 - 2026-12-20: P2: codebase index split into parse + db halves. 50 codebase
   tests pass.
 - 2026-12-20: P2: Today view split into 8 modules. 11 component tests pass.
+- 2026-12-20: P2: ForceGraphCanvas scene helpers split out. 44 graph tests
+  pass. Remaining UI monoliths documented as needing state re-architecture.
