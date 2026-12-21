@@ -44,6 +44,8 @@ export interface PastView {
  * gathering, and whether the latest brief hasn't been opened yet.
  */
 
+// ── The brief ───────────────────────────────────────────────────────────────
+
 export function BriefView({ state, workspaceId, liveTool, error, past, peek, stack, onRun, onSchedule, onSettings, onDisable, onExport }: {
   state: TodayState;
   workspaceId: string;
@@ -344,4 +346,3 @@ export function BriefView({ state, workspaceId, liveTool, error, past, peek, sta
   );
 }
 
-/** The run's closing message (what it did, what failed), behind a button so the brief stays one page. */

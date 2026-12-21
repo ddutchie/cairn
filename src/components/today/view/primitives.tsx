@@ -23,8 +23,7 @@ export function openUrl(url?: string) {
   if (url && /^https?:\/\//i.test(url)) void appClient.openExternal(url);
 }
 
-/** The Today view: the active workspace's brief. */
-
+/** The run's closing message (what it did, what failed), behind a button so the brief stays one page. */
 export function RunNote({ note, at }: { note: string; at: string }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -45,6 +44,8 @@ export function RunNote({ note, at }: { note: string; at: string }) {
     </>
   );
 }
+
+// ── Pieces ──────────────────────────────────────────────────────────────────
 
 export function LegendRow({ n, label, hint, accent, onClick }: { n: number; label: string; hint?: string; accent?: boolean; onClick: () => void }) {
   return (

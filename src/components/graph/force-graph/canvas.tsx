@@ -92,6 +92,8 @@ interface Props {
 // Colours are resolved through a per-frame `createCssVarReader()` — never a raw
 // getComputedStyle per node/edge, which dominated frame time on large graphs.
 
+// ── simulation node/link shapes ──────────────────────────────────────────────
+
 export type SimNode = d3.SimulationNodeDatum & {
   id: string;
   title: string;

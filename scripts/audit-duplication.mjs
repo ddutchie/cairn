@@ -16,6 +16,7 @@
  *   --areas a,b,...   Surfaces to scan (default: electron,src,shared,mobile/src)
  *   --min-window N    Significant lines per shingle (default 8)
  *   --min-windows N   Minimum matching shingles before a pair is reported (default 4)
+ *   --max-copies N    Ignore windows found in more than N places (default 12)
  *   --top N           Maximum pairs to print (default 30)
  *   --include-tests   Include *.test.ts / *.test.tsx
  *   --json            Machine-readable output
@@ -29,8 +30,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
 
-const ROOT = process.cwd();
+// Always the repo root, whatever directory the command runs from: a gate that
+// silently scans nothing would be worse than no gate.
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SKIP_DIRS = new Set([
   "node_modules", "dist", "dist-electron", "dist-mcp", ".next", "generated",
   "webview-assets", "ios", "android", "vendor", "build", "out", "coverage", ".git",
@@ -42,6 +46,7 @@ function parseArgs(argv) {
     areas: ["electron", "src", "shared", "mobile/src"],
     minWindow: 8,
     minWindows: 4,
+    maxCopies: 12,
     top: 30,
     includeTests: false,
     json: false,
@@ -58,6 +63,7 @@ function parseArgs(argv) {
       case "--areas": opts.areas = next().split(",").map((s) => s.trim()).filter(Boolean); break;
       case "--min-window": opts.minWindow = Number(next()); break;
       case "--min-windows": opts.minWindows = Number(next()); break;
+      case "--max-copies": opts.maxCopies = Number(next()); break;
       case "--top": opts.top = Number(next()); break;
       case "--include-tests": opts.includeTests = true; break;
       case "--json": opts.json = true; break;
@@ -116,20 +122,24 @@ function hash(text) {
 
 function collectWindows(files, minWindow) {
   const windows = new Map();
+  const lineCounts = new Map();
   for (const file of files) {
     const source = fs.readFileSync(file, "utf8");
+    const rel = path.relative(ROOT, file);
+    lineCounts.set(rel, source.split("\n").length);
     const significant = significantLines(source);
     for (let i = 0; i + minWindow <= significant.length; i++) {
       const key = hash(significant.slice(i, i + minWindow).map((l) => l.text).join("\n"));
       if (!windows.has(key)) windows.set(key, []);
-      windows.get(key).push({ file: path.relative(ROOT, file), line: significant[i].line });
+      windows.get(key).push({ file: rel, line: significant[i].line });
     }
   }
-  return windows;
+  return { windows, lineCounts };
 }
 
-/** Merge overlapping shingle hits per file pair into regions. */
-function mergeRegions(hits, minWindow) {
+/** Merge overlapping shingle hits per file pair into regions, clamped to EOF. */
+function mergeRegions(hits, minWindow, fileA, fileB, lineCounts) {
+  const clamp = (file, end) => Math.max(1, Math.min(end, lineCounts.get(file) ?? end));
   const sorted = [...hits].sort((a, b) => a.lineA - b.lineA || a.lineB - b.lineB);
   const regions = [];
   for (const hit of sorted) {
@@ -143,8 +153,8 @@ function mergeRegions(hits, minWindow) {
     }
   }
   return regions.map((r) => ({
-    a: `${r.lineAStart}-${r.lineAStart + r.windows + minWindow - 2}`,
-    b: `${r.lineBStart}-${r.lineBStart + r.windows + minWindow - 2}`,
+    a: `${r.lineAStart}-${clamp(fileA, r.lineAStart + r.windows + minWindow - 2)}`,
+    b: `${r.lineBStart}-${clamp(fileB, r.lineBStart + r.windows + minWindow - 2)}`,
     windows: r.windows,
     lines: r.windows + minWindow - 1,
   })).sort((x, y) => y.windows - x.windows);
@@ -152,36 +162,52 @@ function mergeRegions(hits, minWindow) {
 
 function main() {
   const opts = parseArgs(process.argv.slice(2));
-  const files = opts.areas.flatMap((area) => walk(path.join(ROOT, area), []))
-    .filter((file) => opts.includeTests || !isTestFile(file));
+  const files = [];
+  for (const area of opts.areas) {
+    const dir = path.join(ROOT, area);
+    if (!fs.existsSync(dir)) throw new Error(`--areas: ${area} not found under ${ROOT}`);
+    files.push(...walk(dir, []));
+  }
+  const scanned = files.filter((file) => opts.includeTests || !isTestFile(file));
 
-  const windows = collectWindows(files, opts.minWindow);
+  const { windows, lineCounts } = collectWindows(scanned, opts.minWindow);
   const pairs = new Map();
   for (const occurrences of windows.values()) {
-    if (occurrences.length < 2 || occurrences.length > 4) continue;
-    for (let i = 0; i < occurrences.length; i++) {
-      for (let j = i + 1; j < occurrences.length; j++) {
-        const x = occurrences[i];
-        const y = occurrences[j];
-        if (x.file === y.file) continue;
-        const [a, b] = x.file < y.file ? [x, y] : [y, x];
-        const key = `${a.file} || ${b.file}`;
-        if (!pairs.has(key)) pairs.set(key, { a: a.file, b: b.file, hits: [] });
-        pairs.get(key).hits.push({ lineA: a.line, lineB: b.line });
+    if (occurrences.length < 2 || occurrences.length > opts.maxCopies) continue;
+    const byFile = new Map();
+    for (const occ of occurrences) {
+      if (!byFile.has(occ.file)) byFile.set(occ.file, []);
+      byFile.get(occ.file).push(occ);
+    }
+    const names = [...byFile.keys()].sort();
+    for (let x = 0; x < names.length; x++) {
+      for (let y = x + 1; y < names.length; y++) {
+        // Pair the k-th occurrence in each file, not the cartesian product:
+        // a block repeated twice in both files is two hits, not four.
+        const a = byFile.get(names[x]).sort((p, q) => p.line - q.line);
+        const b = byFile.get(names[y]).sort((p, q) => p.line - q.line);
+        const key = `${names[x]} || ${names[y]}`;
+        if (!pairs.has(key)) pairs.set(key, { a: names[x], b: names[y], hits: [] });
+        for (let k = 0; k < Math.min(a.length, b.length); k++) {
+          pairs.get(key).hits.push({ lineA: a[k].line, lineB: b[k].line });
+        }
       }
     }
   }
 
-  const results = [...pairs.values()]
-    .map((pair) => ({ a: pair.a, b: pair.b, windows: pair.hits.length, regions: mergeRegions(pair.hits, opts.minWindow) }))
+  const filtered = [...pairs.values()]
+    .map((pair) => ({
+      a: pair.a, b: pair.b, windows: pair.hits.length,
+      regions: mergeRegions(pair.hits, opts.minWindow, pair.a, pair.b, lineCounts),
+    }))
     .filter((pair) => pair.windows >= opts.minWindows)
-    .sort((x, y) => y.windows - x.windows)
-    .slice(0, opts.top);
+    .sort((x, y) => y.windows - x.windows);
+  const results = filtered.slice(0, opts.top);
 
   if (opts.json) {
-    console.log(JSON.stringify({ files: files.length, minWindow: opts.minWindow, results }, null, 2));
+    console.log(JSON.stringify({ files: scanned.length, minWindow: opts.minWindow, results }, null, 2));
   } else {
-    console.log(`${files.length} files scanned, window=${opts.minWindow}, showing ${results.length} pair(s)\n`);
+    console.log(`${scanned.length} files scanned, window=${opts.minWindow}, showing ${results.length} pair(s)\n`);
     for (const pair of results) {
       console.log(`${String(pair.windows).padStart(4)} windows  ${pair.a}  ~  ${pair.b}`);
       for (const region of pair.regions.slice(0, 3)) {
@@ -190,7 +216,8 @@ function main() {
     }
   }
 
-  if (opts.check && results.length > 0) process.exit(1);
+  // Gate on the unsliced list: --top is a printing option, not a filter.
+  if (opts.check && filtered.length > 0) process.exit(1);
 }
 
 main();

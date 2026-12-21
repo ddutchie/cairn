@@ -4,7 +4,6 @@
     "electron/main.ts",
     "electron/preload.ts",
     "electron/runtime/server.ts",
-    "electron/embeddings/server.ts",
     "electron/mcp-server.ts",
     "next.config.*",
     "src/app/**/page.tsx",

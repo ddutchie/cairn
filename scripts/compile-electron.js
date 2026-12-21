@@ -1,8 +1,8 @@
 /**
  * scripts/compile-electron.js
  *
- * Builds the Electron main/preload bundle plus the MCP/embeddings/runtime
- * sidecar bundles via esbuild's Node API instead of the CLI.
+ * Builds the Electron main/preload bundle plus the MCP/runtime sidecar
+ * bundles via esbuild's Node API instead of the CLI.
  *
  * Using the JS API instead of the CLI keeps shell quoting (npm on Windows goes
  * through two shells) out of the picture.

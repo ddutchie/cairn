@@ -18,6 +18,7 @@ import { BriefView, PastView } from "./brief";
 import { Empty } from "./primitives";
 import { TodaySetup } from "./setup";
 
+/** The Today view: the active workspace's brief. */
 export function TodayView() {
   const workspaceId = useCairnStore((s) => s.activeWorkspaceId);
   return (
@@ -236,4 +237,3 @@ export function useTodayBadge(workspaceId: string | null) {
   return badge;
 }
 
-// ── Setup (Today is off) ────────────────────────────────────────────────────

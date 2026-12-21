@@ -240,4 +240,3 @@ export function ProjectsSection({ facts }: { facts: TodayProjectFacts[] }) {
   );
 }
 
-// ── Pieces ──────────────────────────────────────────────────────────────────

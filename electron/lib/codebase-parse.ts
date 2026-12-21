@@ -682,8 +682,3 @@ export function scanSymbols(content: string, ext: string): ExtractedSymbol[] {
   return symbols;
 }
 
-/**
- * The shape hash a file's descriptions should move to: set when the file's
- * content is unchanged (same size and mtime) and only the parser version moved,
- * so a parser upgrade doesn't mark every description out of date.
- */

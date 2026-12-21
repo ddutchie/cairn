@@ -21,8 +21,6 @@ export function tokenColor(read: VarReader, token: ThemeToken): string {
   return read(tokenToCssVar(token));
 }
 
-// ── simulation node/link shapes ──────────────────────────────────────────────
-
 export type HullCache = { version: number; nodes: SimNode[]; hulls: [number, number][][] };
 
 /** Compute padded convex hulls for every project cluster in a single pass. */

@@ -12,6 +12,11 @@ import {
   parseFileContent, walkDir, REJECTED_RELATION_TARGETS, type ExtractedSymbol,
 } from "./codebase-parse";
 
+/**
+ * The shape hash a file's descriptions should move to: set when the file's
+ * content is unchanged (same size and mtime) and only the parser version moved,
+ * so a parser upgrade doesn't mark every description out of date.
+ */
 function parserOnlyChange(previous: { hash: string; shape_hash?: string | null } | undefined, stat: fs.Stats): string | null {
   if (!previous?.shape_hash) return null;
   return previous.hash.startsWith(`${stat.size}-${stat.mtimeMs}-p`) ? previous.shape_hash : null;

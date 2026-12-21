@@ -15,6 +15,8 @@ import { Play } from "lucide-react";
 import { useState } from "react";
 import { SourceChip } from "./primitives";
 
+// ── Setup (Today is off) ────────────────────────────────────────────────────
+
 export function TodaySetup({ state, onEnable }: {
   state: TodayState;
   onEnable: (time: string, weekdaysOnly: boolean, runNow: boolean) => Promise<void>;
@@ -78,4 +80,3 @@ export function TodaySetup({ state, onEnable }: {
   );
 }
 
-// ── The brief ───────────────────────────────────────────────────────────────

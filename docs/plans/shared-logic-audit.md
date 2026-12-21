@@ -308,3 +308,9 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
   fresh mobile DBs get `sync_state.key NOT NULL` while existing installs stay
   nullable (no code writes a NULL key; a table rebuild for shape parity only
   isn't worth the risk).
+- 2026-12-21: UI/tools/tooling review. Detector hardened: repo root from the
+  script location (a gate must not silently scan nothing), index-paired
+  occurrences instead of the cartesian product, configurable `--max-copies`
+  (default 12, was a hard 4), and `--check` now gates on the unsliced list.
+  Removed the stale knip entry and build comments, and reattached orphaned
+  section comments in the split modules.
