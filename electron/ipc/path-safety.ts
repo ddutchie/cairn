@@ -21,7 +21,7 @@
  * Design rationale (why not just `path.normalize`?): normalize collapses
  * `../` but doesn't tell you whether the collapsed result is still inside
  * `root`. `resolve` + `startsWith(root + sep)` is the standard containment
- * check (mirrors the pattern already in `plugin-installer.ts:313`).
+ * check.
  */
 
 import path from "node:path";

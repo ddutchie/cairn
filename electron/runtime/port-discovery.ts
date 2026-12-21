@@ -1,9 +1,9 @@
 import * as fs from "fs";
 import * as path from "path";
-import * as os from "os";
 import { spawn, execSync, type ChildProcess } from "child_process";
 
 import type { EmbedTask } from "../embeddings/types";
+import { configBasePath } from "../lib/platform-paths";
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -17,16 +17,7 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 export function findUserDataDir(): string | null {
   // Keeps test runs on their throwaway profile; see electron/user-data-override.ts.
   if (process.env.CAIRN_USER_DATA_DIR) return process.env.CAIRN_USER_DATA_DIR;
-  const home = os.homedir();
-  const platform = process.platform;
-  let base: string;
-  if (platform === "win32") {
-    base = process.env.APPDATA ?? path.join(home, "AppData", "Roaming");
-  } else if (platform === "darwin") {
-    base = path.join(home, "Library", "Application Support");
-  } else {
-    base = process.env.XDG_CONFIG_HOME ?? path.join(home, ".config");
-  }
+  const base = configBasePath();
   for (const name of ["cairn", "Cairn", "Electron"]) {
     const dir = path.join(base, name);
     if (fs.existsSync(dir)) return dir;

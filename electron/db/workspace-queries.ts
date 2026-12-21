@@ -16,8 +16,10 @@ import { normalizeLinks, type ProjectLink } from "../../shared/projects/links";
 import type { SessionProfileId } from "../../shared/agent/session-profile";
 import { getOrCreateFlow } from "./flow-queries";
 import { detachForeignPeopleLinks, onNoteDeleted } from "./people-queries";
-import type { MergedNoteMove, ProjectMergeResult as MergeProjectResult } from "../../shared/types/workspace";
+import type { MergedNoteMove, ProjectCreateInput, ProjectMergeResult as MergeProjectResult } from "../../shared/types/workspace";
 import { SQL_PROJECT_INSERT } from "../../shared/sql/statements";
+import { DEFAULT_COLUMNS } from "./defaults";
+import { createColumn } from "./board-queries";
 
 export interface SessionProfileRow {
   sessionId: string;
@@ -135,6 +137,29 @@ export function createProject(db: Database.Database, p: {
   `).run(p.id, p.workspaceId, p.name, p.description ?? null, p.icon ?? null,
          p.status ?? "active", p.priority ?? "medium", now, now);
   return toProject(db.prepare("SELECT * FROM projects WHERE id = ?").get(p.id) as DbRow);
+}
+
+/**
+ * Create a project and, when `withDefaultColumns`, its default board columns in
+ * one transaction so a failure can never leave a project with an empty board.
+ * Used by the `db:project:create` IPC handler and by vault-folder auto-create.
+ */
+export function createProjectWithDefaultColumns(db: Database.Database, input: ProjectCreateInput) {
+  return db.transaction(() => {
+    const project = createProject(db, input);
+    if (!input.withDefaultColumns) return { project, columns: [] };
+    const columns = DEFAULT_COLUMNS.map((col) =>
+      createColumn(db, {
+        id: newId(),
+        projectId: project.id,
+        workspaceId: project.workspaceId,
+        name: col.name,
+        type: col.type,
+        order: col.order,
+      }),
+    );
+    return { project, columns };
+  })();
 }
 
 export function updateProject(db: Database.Database, id: string, patch: Partial<{

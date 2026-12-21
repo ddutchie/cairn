@@ -179,6 +179,11 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
   - [x] Writing-style tools: validation and response shaping in
         `shared/agent/user-style-tools.ts`, used by both the agent executor and
         the MCP server (data access stays per-surface).
+  - [x] `notes-projects.ts` project creation now calls
+        `createProjectWithDefaultColumns` (shared with `db:project:create`).
+  - [x] Platform config base path in `electron/lib/platform-paths.ts`, used by
+        both MCP db resolution and runtime port discovery; stale
+        `plugin-installer` comment removed.
 - [ ] Split `AiSettingsForm.tsx`, `ForceGraphCanvas.tsx`,
       `terminal-sessions.ts`, `notes-view.tsx`, `flow-view.tsx`,
       `chat-panel/index.tsx`, `heartbeat-runner.ts`, `note-editor.tsx`.
@@ -254,3 +259,5 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
 - 2026-12-20: P2: Today view split into 8 modules. 11 component tests pass.
 - 2026-12-20: P2: ForceGraphCanvas scene helpers split out. 44 graph tests
   pass. Remaining UI monoliths documented as needing state re-architecture.
+- 2026-12-20: P2: project creation and platform base path shared. 1552 db/ipc/
+  sync/notes tests pass.
