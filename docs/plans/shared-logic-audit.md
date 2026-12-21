@@ -116,8 +116,11 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
       `electron/embeddings/inference.ts`; `pipeline.ts` and
       `runtime/adapters/embeddings.ts` both call it. The two process stacks
       (legacy worker vs runtime server) are unchanged — that merge is P1-a.
-- [ ] **P0-c Model catalog.** Move the catalog store to `shared/models/`, inject
-      storage (localStorage vs mobile's storage) and keep platform adapters local.
+- [x] **P0-c Model catalog.** `shared/models/model-catalog-store.ts` owns the
+      cache / inflight / canonical / logo / subscribe state machine; desktop and
+      mobile inject storage + fetch. Desktop keeps the Electron pricing push and
+      the temperature gate. Covered by `model-catalog-store.test.ts` (fetch-once,
+      cache reuse, TTL, fallback, priced lookup, protocol map).
 
 ### P1
 
@@ -138,6 +141,20 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
       `chat-panel/index.tsx`, `heartbeat-runner.ts`, `note-editor.tsx`.
 - [ ] `electron/main.ts` bootstrap modules.
 
+## Follow-ups found while working
+
+- `mobile/src/chat/models-dev.ts`: `getModelCatalogMap` has no caller. Remove
+  after the catalog store lands.
+- `src/lib/models-dev.ts`: `getModelPricingMap`, `getNoTemperatureModels`,
+  `pushModelPricingToMain`, `getLogoProvider` and `DEFAULT_CONTEXT_LIMIT` have
+  no external caller (internal use only). Reduce the export surface.
+- Catalog divergence to decide deliberately: `DEFAULT_CONTEXT_LIMIT` is 128000
+  on desktop and 65536 on mobile; `endpointProtocolFor` is sync on desktop and
+  async (lazy-loading) on mobile.
+- `electron/runtime/adapters/embeddings.ts` keeps `env.cacheDir` mutation in its
+  constructor; folding that into `inference.ts` would remove the last `env`
+  coupling but changes when the cache dir is set. Left as-is.
+
 ## Guardrails
 
 - Shared code stays DOM-free and Node-free (`AGENTS.md`). SQL strings and pure
@@ -154,3 +171,5 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
   passes on desktop, shared and mobile.
 - 2026-12-20: P0-b landed. Embedding inference extracted to
   `electron/embeddings/inference.ts`; both stacks use it, 40-window clone gone.
+- 2026-12-20: P0-c landed. Catalog store shared; 85-window clone gone. Dead /
+  over-exported API and the 128k-vs-64k fallback divergence recorded above.
