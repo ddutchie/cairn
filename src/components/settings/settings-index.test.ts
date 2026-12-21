@@ -16,9 +16,9 @@ const PAGE_FILES: Record<SettingsPage, string[]> = {
   views: ["ViewVisibilitySettings.tsx"],
   tags: ["TagsSettings.tsx"],
   shortcuts: ["ShortcutsSettings.tsx"],
-  models: ["ModelsSettings.tsx", "AISettings.tsx"], // LocalServersCard lives in AISettings
-  ai: ["AISettings.tsx"],
-  agents: ["AgentSettings.tsx"],
+  models: ["ModelsSettings.tsx", "ai/LocalServersCard.tsx"], // LocalServersCard lives in its own module
+  ai: ["AISettings.tsx", "ai/ChatModelSettings.tsx", "ai/PersonalitySettings.tsx", "ai/ChatPreviewSection.tsx"],
+  agents: ["AgentSettings.tsx", "agent/AgentModelSettings.tsx", "agent/CodingPreviewSection.tsx"],
   "writing-style": ["UserStyleSettings.tsx"],
   embeddings: ["EmbeddingsSettings.tsx"],
   voice: ["VoiceSettings.tsx"],
