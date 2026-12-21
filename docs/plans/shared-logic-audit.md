@@ -1,0 +1,143 @@
+# Shared logic + monolith audit
+
+> 2026-12-20 · Status: **in progress**
+> Detector: [`scripts/audit-duplication.mjs`](../../scripts/audit-duplication.mjs)
+
+## Method
+
+- Counted every non-test `.ts`/`.tsx` file in `electron/`, `src/`, `shared/` and `mobile/src/`.
+- Ranked files by line count, excluding `node_modules`, build output, generated assets and the arcade games.
+- Ran an 8-line shingle clone detector over normalized significant lines (comments, imports, blanks and punctuation ignored).
+- Matched normalized SQL statements across surfaces.
+- Checked which `shared/` modules actually reach which surface (relative imports included).
+
+Whole-file duplication is rare: only two same-named file pairs exceed 25% line
+overlap. The duplication that matters is in SQL DDL, protocol clients, the model
+catalog and a few algorithms.
+
+## Snapshot
+
+| Surface | Total lines | Source | Tests |
+|---|---|---|---|
+| `electron/` | 99.7k | 63.7k | 36.0k |
+| `src/` | 123.0k | 103.8k | 19.3k |
+| `shared/` | 152.6k | 127.8k | 24.8k |
+| `mobile/src/` | 72.7k | 59.5k | 13.1k |
+
+`shared/arcade/` is 105k lines; the audit excludes games. 964 test files exist.
+
+Reproduce:
+
+```bash
+node scripts/audit-duplication.mjs --top 30
+node scripts/audit-duplication.mjs --json > /tmp/clones.json
+node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
+```
+
+## Findings, ranked
+
+### Shared logic
+
+1. **DB schema + sync DDL forked between desktop and mobile.** `electron/db/schema.ts`
+   has 55 `CREATE TABLE`; mobile has 19 plus 6 migrations. Identical sync SQL
+   (pending triggers, `sync_row_base`, `sync_oplog`, `notes_fts`) exists on both.
+   Base DDL has already drifted (`notes` columns `folder/version/hlc/deleted_at/meeting_id`,
+   `task_cards` `version/hlc/deleted_at/owner_person_id` exist on mobile's base and
+   arrive via migrations on desktop). Precedent: `shared/sync/people-schema.ts` is
+   imported by both.
+2. **Embedding inference duplicated inside Electron** (40 clone windows):
+   `electron/embeddings/pipeline.ts` vs `electron/runtime/adapters/embeddings.ts`.
+   The runtime adapter is the newer abstraction; the legacy pipeline is still used
+   by `electron/embeddings/server.ts`.
+3. **Embedding client duplicated inside Electron** (39 windows):
+   `electron/embeddings/client.ts` vs `electron/runtime/client.ts`.
+4. **Model catalog copied between desktop and mobile** (85 windows, 0.62 line
+   Jaccard): `src/lib/models-dev.ts` vs `mobile/src/chat/models-dev.ts`.
+5. **SQL statements and row mappers duplicated across desktop/mobile**
+   (`embeddings-queries`, `graph-queries`, `sql.ts`, `migrations`). Example:
+   `DELETE FROM note_embeddings WHERE note_id = ?` and the section variant.
+6. **Wire type declared only in the renderer.** `src/types/agent.ts` declares
+   `CodingSessionSummary`; `electron/db/sessions-queries.ts` builds the same shape
+   with `as` casts. `shared/agent/session-wire.ts` is the right home.
+7. **MCP client duplicated** (13 windows): `electron/lib/mcp-client.ts` vs
+   `mobile/src/chat/mcp-client.ts`. `shared/mcp/` only has stdio validation.
+8. **Sync provider duplicated**: `electron/lib/dropbox-account.ts` vs
+   `mobile/src/sync/dropbox.ts`.
+9. **Shared visualization math**: `HealthRadar.tsx` (mobile) vs
+   `project-overview/radar.tsx` (desktop), 24 windows. Also `CalendarView`,
+   `ContextRing`, `humanize-tool`.
+10. **Tool semantics implemented twice in the main process** (12 windows):
+    `electron/agent/tools/cairn-executor.ts` vs `electron/mcp/tools/index.ts`.
+11. **Self-reported mirrors** ("mirrors X" comments, i.e. bug reports per
+    `AGENTS.md`): `runtime/port-discovery.ts` ↔ `mcp/db.ts` `findDbPath`,
+    `ipc/path-safety.ts` ↔ `plugin-installer.ts`, `lib/external-tools.ts` ↔
+    `GLOBAL_TOOL_SCOPE`, `lib/secure-store.ts`/`lib/tool-builder.ts` ↔ `ToolType`,
+    `notes-projects.ts` ↔ `db:project:create`, `cairn-ref-chip.tsx` ↔
+    `shared/agent/cairn-ref.ts`.
+
+### Monoliths
+
+| File | Lines | Split |
+|---|---|---|
+| `electron/db/schema.ts` | 2087 | shared fragments first; then per-era migration modules |
+| `shared/sync/engine.ts` | 1945 | `oplog` / `apply` / `conflict` / `restore` behind a facade |
+| `mobile/src/db/queries.ts` | 1804 | by domain (notes, cards, people, graph, chat, search, sync) |
+| `shared/ipc/contract.ts` | 1545 | per namespace |
+| `src/components/today/today-view.tsx` | 1496 | `today/{brief,day-strip,settings,projects,marks}` |
+| `mobile/src/components/AiSettingsForm.tsx` | 1372 | section components |
+| `src/components/graph/ForceGraphCanvas.tsx` | 1198 | scene / interaction / render loop |
+| `src/store/slices/terminal-sessions.ts` | 1113 | lifecycle / workbench / subagent stream |
+| `electron/lib/codebase-index.ts` | 1053 | ignore / parse / walk |
+| `src/components/notes/notes-view.tsx` | 956 | list / filters / panes |
+| `src/components/flow/flow-view.tsx` | 952 | view / canvas / node renderers |
+| `src/components/chat/chat-panel/index.tsx` | 948 | transcript / composer / settings |
+| `electron/lib/heartbeat-runner.ts` | 942 | approvals / run / today sync |
+| `src/components/notes/note-editor.tsx` | 941 | editor / preview / toolbar |
+| `electron/sync/desktop-sync.ts` | 935 | pair with shared sync work |
+| `shared/people/queries.ts` | 919 | by entity |
+| `electron/main.ts` | 854 | windows / updater / protocol / tray bootstrap |
+
+## Work plan
+
+### P0
+
+- [ ] **P0-a Schema parity.** Add a shared schema fragment module for the tables
+      both platforms own, and a parity test that migrates a desktop DB and a
+      mobile DB and compares `PRAGMA table_info` for the shared tables. Do not
+      rewrite migration history in the same step.
+- [ ] **P0-b Embeddings inference.** One implementation in `runtime/adapters/embeddings.ts`;
+      `embeddings/pipeline.ts` re-exports or dies. Verify every caller.
+- [ ] **P0-c Model catalog.** Move the catalog store to `shared/models/`, inject
+      storage (localStorage vs mobile's storage) and keep platform adapters local.
+
+### P1
+
+- [ ] **P1-a Embeddings client.** Consolidate `embeddings/client.ts` onto `runtime/client.ts`.
+- [ ] **P1-b Shared SQL.** `shared/sql/<domain>.ts` with SQL constants and pure row
+      mappers; drivers stay platform-local.
+- [ ] **P1-c Wire types.** Move `CodingSessionSummary` to `shared/agent/session-wire.ts`.
+- [ ] **P1-d MCP client core.** Protocol handling to `shared/mcp/client-core.ts`.
+- [ ] **P1-e Split `mobile/src/db/queries.ts`** by domain (after P1-b).
+- [ ] **P1-f Split `shared/ipc/contract.ts`** per namespace.
+- [ ] **P1-g Split `shared/sync/engine.ts`** behind a facade.
+
+### P2
+
+- [ ] Sync providers (`dropbox`), shared viz math, tool executor, mirror fixes.
+- [ ] Split `today-view.tsx`, `AiSettingsForm.tsx`, `ForceGraphCanvas.tsx`,
+      `terminal-sessions.ts`, `codebase-index.ts`, `notes-view.tsx`, `flow-view.tsx`,
+      `chat-panel/index.tsx`, `heartbeat-runner.ts`, `note-editor.tsx`.
+- [ ] `electron/main.ts` bootstrap modules.
+
+## Guardrails
+
+- Shared code stays DOM-free and Node-free (`AGENTS.md`). SQL strings and pure
+  mappers qualify; driver access does not.
+- Do not move files to `shared/` because names match. Verified false positive:
+  `shared/arcade/gpu/shaders/renderer.ts` vs `mobile/src/graph/renderer.ts`.
+- Keep per-platform driver tests and add tests at each new shared boundary.
+- Arcade games are out of scope.
+
+## Log
+
+- 2026-12-20: audit completed; detector added; plan written.
