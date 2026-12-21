@@ -288,3 +288,10 @@ export interface McpAuthRequiredEvent {
 
 /** Keychain namespaces the renderer may address through `secrets:*`. */
 export type SecretToolType = "mcp" | "service" | "llm";
+
+/**
+ * Every keychain namespace the main process uses. The renderer only addresses
+ * the first three through `secrets:*`; automation env values and sync-service
+ * sign-ins are written from main.
+ */
+export type SecretStoreToolType = SecretToolType | "automation" | "sync";

@@ -23,6 +23,7 @@
 import { app, safeStorage } from "electron";
 import fs from "fs";
 import path from "path";
+import type { SecretStoreToolType } from "../../shared/types/tools";
 
 const SECRETS_FILE = "secrets.enc.json";
 
@@ -35,11 +36,10 @@ type SecretStore = Record<string, string>;
 // ── Pure helpers (unit-testable, no Electron) ────────────────────────────────
 
 /**
- * Tool kinds that own secrets. Mirrors ToolType in src/types, plus "llm" for
- * the built-in AI provider API keys, "automation" for automation env secrets
- * and "sync" for sync-service sign-ins (Dropbox).
+ * Tool kinds that own secrets: the renderer-addressed namespaces plus the
+ * main-only ones (automation env, sync-service sign-ins).
  */
-export type ToolKind = "mcp" | "service" | "llm" | "automation" | "sync";
+export type ToolKind = SecretStoreToolType;
 
 /**
  * Build the canonical reference token for a tool's named secret. The toolType is

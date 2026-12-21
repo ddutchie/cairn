@@ -166,6 +166,10 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
 ### P2
 
 - [ ] Sync providers (`dropbox`), shared viz math, tool executor, mirror fixes.
+  - [x] `GLOBAL_TOOL_SCOPE`: electron now imports the shared constant instead
+        of re-declaring it.
+  - [x] `ToolKind`: secure-store uses `SecretStoreToolType` from
+        `shared/types/tools.ts` (renderer namespaces + main-only ones).
 - [ ] Split `today-view.tsx`, `AiSettingsForm.tsx`, `ForceGraphCanvas.tsx`,
       `terminal-sessions.ts`, `codebase-index.ts`, `notes-view.tsx`, `flow-view.tsx`,
       `chat-panel/index.tsx`, `heartbeat-runner.ts`, `note-editor.tsx`.

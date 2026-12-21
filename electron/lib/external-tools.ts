@@ -27,10 +27,7 @@ import * as mcpOauth from "./mcp-oauth";
 import type { RequirementStatus } from "../../shared/types/automations";
 import type { OpenAIToolDef } from "../../shared/chat/mcp-namespace";
 import { isExternalToolName } from "../../shared/agent/tool-names";
-import { resolveCallTimeoutMs } from "../../shared/types/tools";
-
-/** Mirrors GLOBAL_TOOL_SCOPE in src/types — electron cannot import from src. */
-const GLOBAL_TOOL_SCOPE = "__global__";
+import { GLOBAL_TOOL_SCOPE, resolveCallTimeoutMs } from "../../shared/types/tools";
 
 export interface ExternalToolRequirement {
   kind: "mcp" | "service";
