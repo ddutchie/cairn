@@ -23,9 +23,7 @@ import {
 } from "@cairn/shared/chat/provider-credits";
 import type { OpenAIConfig } from "../ai-config";
 import { fetchProvidersManifest, getRegistryProviders } from "../providers-registry";
-import { contextLimitForModel } from "../models-dev";
-import { estimatePromptTokens } from "../token-breakdown";
-import { countTextTokens } from "../tokens";
+import { buildChatUsage, flushToolInputs, type ToolAccum } from "./stream-usage";
 import { buildChatCompletionsBody } from "./openai-body";
 import {
   type AiTool,
@@ -38,12 +36,6 @@ import {
 import { providerHeaders } from "../opencode-session";
 
 // ── stream translation ──────────────────────────────────────────────────────
-
-interface ToolAccum {
-  id: string;
-  name: string;
-  args: string;
-}
 
 function makeStreamer(config: OpenAIConfig) {
   return async function* streamOpenAI(
@@ -107,42 +99,13 @@ function makeStreamer(config: OpenAIConfig) {
     // Build the ring usage from the server's prompt_tokens + the model's context
     // window (models.dev, cached), falling back to the desktop-parity client
     // estimate when the endpoint reported no usage. Never undefined.
-    const buildUsage = async (): Promise<ChatUsage> => {
-      // Manual override wins; else look up the model in models.dev; else default.
-      const contextLimit = config.contextLimit ?? (await contextLimitForModel(config.model));
-      const estimate = estimatePromptTokens(messages, tools);
-      const prompt = promptTokens != null && promptTokens > 0 ? promptTokens : estimate;
-      const completion = completionTokens ?? (streamedText ? countTextTokens(streamedText) : 0);
-      const reasoning = reasoningTokens != null && reasoningTokens > 0
-        ? reasoningTokens
-        : streamedReasoning
-          ? countTextTokens(streamedReasoning)
-          : 0;
-      return {
-        promptTokens: prompt,
-        contextLimit,
-        completionTokens: completion,
-        reasoningTokens: reasoning,
-        costUsd,
-        cacheReadTokens,
-        cacheCreationTokens,
-        // Estimated when the prompt count (the ring's denominator) came from
-        // our on-device count rather than the server.
-        estimated: promptTokens == null || promptTokens <= 0,
-      };
-    };
+    const buildUsage = (): Promise<ChatUsage> =>
+      buildChatUsage(config, messages, tools, {
+        promptTokens, completionTokens, reasoningTokens, costUsd, cacheReadTokens, cacheCreationTokens,
+        streamedText, streamedReasoning,
+      });
 
-    const flushTools = function* (): Generator<StreamEvent> {
-      for (const acc of toolAccum.values()) {
-        let input: unknown = {};
-        try {
-          input = acc.args ? JSON.parse(acc.args) : {};
-        } catch {
-          input = { _raw: acc.args };
-        }
-        yield { type: "tool-input-available", toolCallId: acc.id, toolName: acc.name, input };
-      }
-    };
+    const flushTools = () => flushToolInputs(toolAccum);
 
     while (true) {
       const { done, value } = await reader.read();

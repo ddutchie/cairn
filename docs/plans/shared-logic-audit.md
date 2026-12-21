@@ -197,6 +197,9 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
   - [x] `electron/lib/heartbeat-runner.ts` (942): approvals / run / today
         modules under `heartbeat/` with a barrel; 96 automation/people tests
         pass.
+  - [x] Mobile chat providers: usage fallback + tool-input flush in
+        `providers/stream-usage.ts` (clone 25 → 8 windows). 857 mobile tests
+        pass.
   - [ ] Remaining UI monoliths (`AiSettingsForm`, `notes-view`, `flow-view`,
         `chat-panel`, `note-editor`, `heartbeat-runner`, `terminal-sessions`)
         are single stateful components/functions (AiSettingsForm alone has 35
@@ -266,3 +269,6 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
   sync/notes tests pass.
 - 2026-12-20: P2: heartbeat runner split by concern. 96 tests pass. Full
   `npm test` earlier: 7936 passed across all projects.
+- 2026-12-20: P2: mobile provider stream helpers shared. 857 mobile tests pass.
+  Remaining clones are schema (documented), mobile graph views, chat registries
+  and game shaders (out of scope).
