@@ -245,8 +245,11 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
       `types.ts` instead of mirroring them.
 - [x] CI report-only duplication check in the lint job
       (`node scripts/audit-duplication.mjs --top 20`, `continue-on-error`).
-- [ ] Split the remaining `shared/ipc/contract.ts` sections (events, sends,
-      channel policy map) when the file grows again.
+- [x] Split the remaining `shared/ipc/contract.ts` sections: `invoke.ts`
+      (`IpcContract` + invoke types), `events.ts` (events/sends),
+      `channel-policies.ts` (runtime read/write map). `contract.ts` is now a
+      24-line barrel; the policy map needed the cycle broken by importing from
+      `invoke.ts` rather than the barrel.
 
 ## Guardrails
 
