@@ -374,7 +374,8 @@ export function createModelCatalogStore(options: ModelCatalogStoreOptions) {
     if (logoSvgCache.has(slug) || logoSvgInflight.has(slug)) return;
     const p = (async () => {
       try {
-        const res = await globalThis.fetch(providerLogoUrl(slug), { headers: { Accept: "image/svg+xml" } });
+        // Same injected fetch as the catalog: tests and mobile keep one path.
+        const res = await fetchFn(providerLogoUrl(slug), { headers: { Accept: "image/svg+xml" } });
         if (!res.ok) return null;
         const text = await res.text();
         if (!/^\s*<svg[\s>]/i.test(text) || !/<\/svg>\s*$/i.test(text)) return null;
