@@ -180,8 +180,10 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
         `shared/agent/user-style-tools.ts`, used by both the agent executor and
         the MCP server (data access stays per-surface).
 - [ ] Split `today-view.tsx`, `AiSettingsForm.tsx`, `ForceGraphCanvas.tsx`,
-      `terminal-sessions.ts`, `codebase-index.ts`, `notes-view.tsx`, `flow-view.tsx`,
+      `terminal-sessions.ts`, `notes-view.tsx`, `flow-view.tsx`,
       `chat-panel/index.tsx`, `heartbeat-runner.ts`, `note-editor.tsx`.
+  - [x] `electron/lib/codebase-index.ts` (1053): parsing, ignore rules and the
+        directory walk moved to `codebase-parse.ts` (688); the DB index is 388.
 - [ ] `electron/main.ts` bootstrap modules.
 
 ## Follow-ups found while working
@@ -231,3 +233,5 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
   857 mobile + 34 shared UI tests pass.
 - 2026-12-20: P2: writing-style tool shaping shared between agent and MCP.
   670 agent/MCP tests pass.
+- 2026-12-20: P2: codebase index split into parse + db halves. 50 codebase
+  tests pass.
