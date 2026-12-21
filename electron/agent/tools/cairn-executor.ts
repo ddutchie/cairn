@@ -26,6 +26,7 @@ import { lazy } from "../../host-shared/lazy";
 import { guardHiddenNotes } from "../../mcp/tools/people-privacy";
 import { get_today } from "../../mcp/tools/today";
 import { parseProposedTasks } from "../../../shared/capture/note-tasks";
+import { appendedMessage, validateWritingStyleUpdate, writingStyleInfo, type WritingStyleMode } from "../../../shared/agent/user-style-tools";
 import { localDate } from "../../../shared/today/brief";
 
 /**
@@ -397,51 +398,20 @@ export async function executeTool(
     }
 
     case "get_user_writing_style": {
-      const mode = (args.mode as "cheatsheet" | "full" | undefined) ?? "cheatsheet";
-      const style = host.getUserStyle();
-      const configured = !!style && style.source !== "none" && !!(style.fullGuide || style.cheatsheet);
-      if (!configured) {
-        return {
-          configured: false,
-          message: "No writing style set up yet — the user hasn't configured one in Settings → Writing Style. Draft in the user's natural, clear voice; do not invent a style guide.",
-          mode,
-          markdown: null,
-          persona: null,
-          updatedAt: null,
-        };
-      }
-      return {
-        configured: true,
-        mode,
-        // Fall back to the alternate guide when the requested one is empty
-        // (the wizard permits saving either guide alone).
-        markdown: mode === "full" ? style.fullGuide || style.cheatsheet : style.cheatsheet || style.fullGuide,
-        persona: style.persona,
-        updatedAt: style.updatedAt,
-      };
+      const mode = (args.mode as WritingStyleMode | undefined) ?? "cheatsheet";
+      return writingStyleInfo(host.getUserStyle(), mode);
     }
 
     case "update_user_writing_style": {
-      const mode = args.mode as string | undefined;
-      const content = typeof args.content === "string" ? args.content : "";
-      const section = typeof args.section === "string" ? args.section : undefined;
-      // mode is no longer advertised (append is the only mode); still reject other values.
-      if (mode !== undefined && mode !== "append") {
-        return { error: `Unsupported mode "${mode}" — only "append" is supported.` };
-      }
-      if (!content.trim()) {
-        return { error: "content is required and must be non-empty." };
-      }
-      // Guard: content length (avoid bloating the guide with a huge blob)
-      if (content.trim().length > 2000) {
-        return { error: "content is too long (max 2000 characters)." };
-      }
+      const parsed = validateWritingStyleUpdate(args);
+      if (!parsed.ok) return { error: parsed.error };
+      const { content, section } = parsed;
       const { row, updated, reason } = host.appendUserStyleObservation(section, content);
       if (!updated) {
         return { ok: true, updated: false, message: reason ?? "No change.", section, content: content.trim() };
       }
       void row; // the guide itself is not echoed back: it can be long and the model already has what it appended
-      return { ok: true, updated: true, message: section ? `Appended to "${section}".` : "Appended to the guide.", section, content: content.trim() };
+      return { ok: true, updated: true, message: appendedMessage(section), section, content: content.trim() };
     }
 
     default:

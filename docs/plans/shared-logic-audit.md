@@ -176,6 +176,9 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
   - [x] Dropbox: the OAuth protocol was already shared
         (`shared/sync/dropbox-oauth.ts`); only ~15 lines of account types remain
         duplicated, so no change.
+  - [x] Writing-style tools: validation and response shaping in
+        `shared/agent/user-style-tools.ts`, used by both the agent executor and
+        the MCP server (data access stays per-surface).
 - [ ] Split `today-view.tsx`, `AiSettingsForm.tsx`, `ForceGraphCanvas.tsx`,
       `terminal-sessions.ts`, `codebase-index.ts`, `notes-view.tsx`, `flow-view.tsx`,
       `chat-panel/index.tsx`, `heartbeat-runner.ts`, `note-editor.tsx`.
@@ -226,3 +229,5 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
   decomposition is deferred with the reason recorded in the plan.
 - 2026-12-20: P2: tool-scope/secret-kind mirrors fixed; health-radar math shared.
   857 mobile + 34 shared UI tests pass.
+- 2026-12-20: P2: writing-style tool shaping shared between agent and MCP.
+  670 agent/MCP tests pass.

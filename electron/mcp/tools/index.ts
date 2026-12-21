@@ -1,5 +1,6 @@
 import Database from "better-sqlite3";
 import { getSnapshot } from "../db";
+import { appendedMessage, validateWritingStyleUpdate, writingStyleInfo, type WritingStyleMode } from "../../../shared/agent/user-style-tools";
 import { getCairnContext, getProjectContextPack, IDEA_FLOW_RULES } from "./metadata";
 import { create_tag, tag_note, tag_task } from "./tags";
 import { upsert_project, delete_project } from "./projects";
@@ -249,39 +250,17 @@ function dispatchTool(db: Database.Database, workspacePath: string, toolName: st
       return codebase_annotate(db, args as Parameters<typeof codebase_annotate>[1]);
 
     case "get_user_writing_style": {
-      const mode = (args.mode as "cheatsheet" | "full" | undefined) ?? "cheatsheet";
-      const style = getUserStyle(db);
-      const configured = !!style && style.source !== "none" && !!(style.fullGuide || style.cheatsheet);
-      if (!configured) {
-        return {
-          configured: false,
-          message: "No writing style set up yet — the user hasn't configured one in Settings → Writing Style. Draft in the user's natural, clear voice; do not invent a style guide.",
-          mode,
-          markdown: null,
-          persona: null,
-          updatedAt: null,
-        };
-      }
-      return {
-        configured: true,
-        mode,
-        markdown: mode === "full" ? style.fullGuide || style.cheatsheet : style.cheatsheet || style.fullGuide,
-        persona: style.persona,
-        updatedAt: style.updatedAt,
-      };
+      const mode = (args.mode as WritingStyleMode | undefined) ?? "cheatsheet";
+      return writingStyleInfo(getUserStyle(db), mode);
     }
 
     case "update_user_writing_style": {
-      const mode = args.mode as string | undefined;
-      const content = typeof args.content === "string" ? args.content : "";
-      const section = typeof args.section === "string" ? args.section : undefined;
-      // mode is no longer advertised (append is the only mode); still reject other values.
-      if (mode !== undefined && mode !== "append") return { error: `Unsupported mode "${mode}" — only "append" is supported.` };
-      if (!content.trim()) return { error: "content is required and must be non-empty." };
-      if (content.trim().length > 2000) return { error: "content is too long (max 2000 characters)." };
+      const parsed = validateWritingStyleUpdate(args);
+      if (!parsed.ok) return { error: parsed.error };
+      const { content, section } = parsed;
       const { row, updated, reason } = appendUserStyleObservation(db, section, content);
       if (!updated) return { ok: true, updated: false, message: reason ?? "No change.", style: row };
-      return { ok: true, updated: true, message: section ? `Appended to "${section}".` : "Appended to the guide.", style: row };
+      return { ok: true, updated: true, message: appendedMessage(section), style: row };
     }
 
     case "people":
