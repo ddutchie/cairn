@@ -111,8 +111,11 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
       `workspaces`, `projects`, `board_columns`, `tags`, `notes`, `task_cards`
       and `attachments` DDL, and compare desktop's migrated columns against the
       mobile shape. Do not rewrite migration history.
-- [ ] **P0-b Embeddings inference.** One implementation in `runtime/adapters/embeddings.ts`;
-      `embeddings/pipeline.ts` re-exports or dies. Verify every caller.
+- [x] **P0-b Embeddings inference.** The ONNX core (tokenizer progress bridge,
+      session options, mean-pool + L2-normalize) lives in
+      `electron/embeddings/inference.ts`; `pipeline.ts` and
+      `runtime/adapters/embeddings.ts` both call it. The two process stacks
+      (legacy worker vs runtime server) are unchanged — that merge is P1-a.
 - [ ] **P0-c Model catalog.** Move the catalog store to `shared/models/`, inject
       storage (localStorage vs mobile's storage) and keep platform adapters local.
 
@@ -149,3 +152,5 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
 - 2026-12-20: audit completed; detector added; plan written.
 - 2026-12-20: P0-a1 landed. `sync_state.key` drift found and fixed; type-check
   passes on desktop, shared and mobile.
+- 2026-12-20: P0-b landed. Embedding inference extracted to
+  `electron/embeddings/inference.ts`; both stacks use it, 40-window clone gone.
