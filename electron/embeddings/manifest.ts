@@ -16,11 +16,10 @@ import {
   writeDefaultModelId as writeDefaultModelIdAt,
 } from "../runtime/model-manager";
 
-export const MODELS_DIR = path.join(app.getPath("userData"), EMBEDDING_MODELS_DIR_NAME);
+const MODELS_DIR = path.join(app.getPath("userData"), EMBEDDING_MODELS_DIR_NAME);
 const DEFAULT_MODEL_PATH = path.join(MODELS_DIR, "default-model.json");
 
 export { SUPPORTED_EMBEDDING_MODELS } from "./models";
-export type { SupportedEmbeddingModel } from "./models";
 
 export function readDefaultModelId(): string | null {
   return readDefaultModelIdAt(DEFAULT_MODEL_PATH);

@@ -20,10 +20,9 @@ export function getDefaultModelId(): string {
  * Why this exists: the persisted cache (`ai-settings-cache.json`) and
  * `default-model.json` can both reference a model id that is no longer in
  * `SUPPORTED_EMBEDDING_MODELS` — typically after a model swap (e.g. Nomic →
- * bge-small in v2.1.4). `pruneOrphanedModels()` resets `default-model.json`
- * but NOT the renderer-facing cache. Without this validator, IPC handlers
- * forward the stale id to the embeddings server, which then tries to load
- * the just-pruned onnx files and crashes.
+ * bge-small in v2.1.4). Nothing prunes the renderer-facing cache, so without
+ * this validator IPC handlers forward the stale id to the embeddings server,
+ * which then tries to load onnx files that no longer exist and crashes.
  *
  * Returns the first candidate that is supported, else `EMBED_MODEL_ID`.
  * Callers should persist a correction when the resolved id differs from the

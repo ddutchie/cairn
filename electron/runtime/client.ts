@@ -7,7 +7,7 @@ import { spawn, type ChildProcess, execSync } from "child_process";
 import { findFreePort } from "./port";
 import { EMBED_MODEL_ID, EMBED_DIM } from "../embeddings/types";
 import type { EmbedTask, EmbeddingsStatus } from "../embeddings/types";
-import { getDefaultModelId } from "../embeddings/model-id";
+import { getDefaultModelId, resolveEmbeddingModelId } from "../embeddings/model-id";
 import { EMBEDDING_MODELS_DIR_NAME } from "../lib/platform-paths";
 import type { AdapterModelEntry } from "./adapters/types";
 
@@ -385,7 +385,7 @@ async function runtimeFetch<T>(path: string, opts?: { method?: string; body?: un
 export async function embed(
   texts: string[],
   task: EmbedTask,
-  model = getDefaultModelId(),
+  model = resolveEmbeddingModelId(getDefaultModelId()),
 ): Promise<number[][]> {
   if (texts.length === 0) return [];
   const res = await runtimeFetch<{ vectors: number[][]; dim: number; model: string }>(
@@ -412,6 +412,9 @@ export async function installEmbeddingModel(modelId: string): Promise<void> {
 
 export async function removeEmbeddingModel(modelId: string): Promise<void> {
   await runtimeFetch("/v1/embeddings/models/remove", { method: "POST", body: { modelId } });
+  // The server drops the loaded pipeline silently; don't report a removed model
+  // as the active one.
+  if (runtimeModel === modelId) runtimeModel = null;
 }
 
 export async function setDefaultEmbeddingModel(modelId: string): Promise<void> {

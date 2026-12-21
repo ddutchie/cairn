@@ -10,8 +10,8 @@
  * The actual ONNX inference is excluded — it runs in the runtime server
  * process (see `electron/runtime/server.ts`). It can't be benchmarked
  * in vitest without spawning that server, which would require the
- * bge-small model to be downloaded (~33 MB) on every CI run. Documented
- * expected ranges for the worker live at the bottom of this file.
+ * bge-small model to be downloaded (~34 MB) on every CI run. Documented
+ * expected ranges for the runtime live at the bottom of this file.
  *
  * Run:
  *   npx vitest run electron/embeddings/service.bench.test.ts
@@ -204,7 +204,7 @@ describe("Embeddings pipeline benchmarks", () => {
 });
 
 /**
- * Documented worker timings (measured on Apple M5 Pro, 48 GB RAM,
+ * Documented runtime timings (measured on Apple M5 Pro, 48 GB RAM,
  * bge-small-en-v1.5 int8 quantized, Node 25, native CPU ONNX,
  * 18 June 2026).
  *
@@ -222,8 +222,8 @@ describe("Embeddings pipeline benchmarks", () => {
  *   large note: 6,890 ms (native is 1.6× faster)
  *
  * Memory (native CPU backend):
- *   worker RSS at idle:          444 MB      (model loaded, no inference)
- *   worker RSS peak (32KB embed): 20 GB      (attention matrix O(seq_len²) × 12
+ *   runtime RSS at idle:          444 MB      (model loaded, no inference)
+ *   runtime RSS peak (32KB embed): 20 GB      (attention matrix O(seq_len²) × 12
  *                                             layers; only triggers on unchunked
  *                                             texts → not hit in production)
  *   main-process overhead:        54 MB      (HTTP client only — no model loaded)
@@ -232,12 +232,12 @@ describe("Embeddings pipeline benchmarks", () => {
  *   Native backend idle is 444 MB — a 40× improvement.
  *
  *   Production note: service.ts chunks notes at ≤4000 chars before sending to
- *   the worker (see chunkLongText). A 4 KB chunk (~1000 tokens) uses ~50 MB of
+ *   the runtime (see chunkLongText). A 4 KB chunk (~1000 tokens) uses ~50 MB of
  *   activation memory. The 20 GB spike only occurs on raw unchunked texts
  *   (e.g. the benchmark's 32 KB single-call test).
  *
  * Disk:
- *   model download (one-time):    ~131 MB     (config.json + onnx/model_quantized.onnx
+ *   model download (one-time):     ~34 MB     (onnx/model_quantized.onnx
  *                                              + tokenizer.json + tokenizer_config.json)
  *   note_embeddings table:        ~2 KB / note   (384-dim JSON-TEXT vector + indices)
  *

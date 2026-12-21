@@ -321,6 +321,12 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
   splits had swapped or dropped (`HullCache`, `EdgeLook`, `ProjectNames`,
   `PastView`/`useTodayBadge`). Also caught a first-round finding that had been
   missed: provider logo fetches now use the injected fetch.
+- 2026-12-21: Embeddings/IPC delta review. Guarded model loading against
+  unsupported ids (install and load), resolved the default model before use,
+  cleared the active model on removal, tagged progress events with the job
+  that produced them (a background reindex can no longer drive the recompute
+  canvas), and removed dead manifest/type re-exports plus stale worker/prune
+  comments.
 - 2026-12-21: Embeddings/models review. One manifest writer (the adapter now
   uses `model-manager`), status reports the model the server actually ran,
   logo fetches use the injected fetch, the embedding-models folder is one

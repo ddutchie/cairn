@@ -131,6 +131,7 @@ export class EmbeddingsAdapter implements ModelManagingAdapter {
       });
       // Verify SHA256 of the main ONNX file after download
       const def = SUPPORTED_EMBEDDING_MODELS[modelId];
+      if (!def) throw new Error(`Unsupported embedding model: ${modelId}`);
       const onnxPath = path.join(this._cacheDir, modelId, def.filename);
       if (def.sha256 && fs.existsSync(onnxPath)) {
         if (!verifyModel(onnxPath, def.sha256)) {
@@ -255,6 +256,7 @@ export class EmbeddingsAdapter implements ModelManagingAdapter {
       const tokenizer = await loadTokenizer(modelId, onProgress);
 
       const def = SUPPORTED_EMBEDDING_MODELS[modelId];
+      if (!def) throw new Error(`Unsupported embedding model: ${modelId}`);
       const onnxPath = path.join(this._cacheDir, modelId, def.filename);
       if (!fs.existsSync(onnxPath)) {
         const url = `https://huggingface.co/${modelId}/resolve/main/${def.filename}`;

@@ -98,6 +98,7 @@ export function EmbeddingsSettings() {
     })();
 
     const off = runtimeClient.embeddings.onProgress((ev) => {
+      if (ev.job === "recompute") return;
       if (!ev.modelId) {
         if (ev.status === "progress" && typeof ev.loaded === "number" && typeof ev.total === "number") {
           setReindexProgress({ done: ev.loaded, total: ev.total });

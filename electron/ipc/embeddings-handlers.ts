@@ -23,6 +23,8 @@ import type { EmbeddingDownloadProgress } from "../../shared/types/embeddings";
 interface LockSlot {
   current: Promise<unknown> | null;
   label: string;
+  /** Tag for progress events so consumers can tell the two jobs apart. */
+  job: "reindex" | "recompute";
   setFlag: (v: boolean) => void;
   setLast: (done: number, total: number) => void;
 }
@@ -30,12 +32,14 @@ interface LockSlot {
 const reindexSlot: LockSlot = {
   current: null,
   label: "Reindex",
+  job: "reindex",
   setFlag: client.setReindexInProgress,
   setLast: client.setLastReindexProgress,
 };
 const recomputeSlot: LockSlot = {
   current: null,
   label: "Recompute projections",
+  job: "recompute",
   setFlag: client.setRecomputeInProgress,
   setLast: client.setLastRecomputeProgress,
 };
@@ -48,17 +52,18 @@ async function withLock<T>(
   if (slot.current) {
     const msg = `${slot.label} already in progress — ignoring duplicate call`;
     console.warn(`[embeddings] ${msg}`);
-    broadcastProgress(win, { modelId: "", status: "duplicate", error: msg });
+    broadcastProgress(win, { modelId: "", job: slot.job, status: "duplicate", error: msg });
     throw new Error(msg);
   }
   slot.setFlag(true);
   slot.setLast(0, 0);
-  broadcastProgress(win, { modelId: "", status: "progress", loaded: 0, total: 0, progress: 0 });
+  broadcastProgress(win, { modelId: "", job: slot.job, status: "progress", loaded: 0, total: 0, progress: 0 });
   const p = (async () => {
     return fn((done, total) => {
       slot.setLast(done, total);
       broadcastProgress(win, {
         modelId: "",
+        job: slot.job,
         status: "progress",
         loaded: done,
         total,
@@ -78,11 +83,12 @@ async function withLock<T>(
     if (failed) {
       broadcastProgress(win, {
         modelId: "",
+        job: slot.job,
         status: "error",
         error: errMsg(failed),
       });
     } else {
-      broadcastProgress(win, { modelId: "", status: "done", progress: 100, loaded: 1, total: 1 });
+      broadcastProgress(win, { modelId: "", job: slot.job, status: "done", progress: 100, loaded: 1, total: 1 });
     }
     if (slot.current === p) slot.current = null;
   }
@@ -95,10 +101,8 @@ async function withLock<T>(
  * Self-heal matters: the renderer reads `embeddings.modelId` from the cache
  * and ships it on every reindex / recompute call. If the cached id is stale
  * (e.g. nomic after the v2.1.4 model swap), the renderer would keep forwarding
- * a model the embeddings server can no longer load — even though the
- * server-side default had been correctly reset by `pruneOrphanedModels()`.
- * Writing the corrected value back to the cache stops the renderer from ever
- * seeing the stale id again.
+ * a model the embeddings server can no longer load. Writing the corrected
+ * value back to the cache stops the renderer from ever seeing it again.
  *
  * `explicit` (caller-supplied arg, e.g. from a UI settings page) wins if it's
  * supported; otherwise the cached value is tried; then the stored default;
