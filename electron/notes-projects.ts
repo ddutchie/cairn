@@ -6,7 +6,6 @@ import type Database from "better-sqlite3";
 import * as q from "./db/queries";
 import { newId } from "./db/utils";
 import { toSlug } from "./host-shared/text-utils";
-import { DEFAULT_COLUMNS } from "./db/defaults";
 import { notesDir, renameProjectNotesDir, parseNoteFile } from "./host-shared/notes-io";
 
 /**
@@ -18,20 +17,13 @@ import { notesDir, renameProjectNotesDir, parseNoteFile } from "./host-shared/no
  * (mirrors the db:project:create handler).
  */
 export function ensureProject(db: Database.Database, workspaceId: string, name: string): string {
-  const projectId = newId();
-  db.transaction(() => {
-    q.createProject(db, { id: projectId, workspaceId, name });
-    for (const col of DEFAULT_COLUMNS) {
-      q.createColumn(db, {
-        id: newId(),
-        projectId,
-        workspaceId,
-        name: col.name,
-        type: col.type,
-        order: col.order,
-      });
-    }
-  })();
+  const { project } = q.createProjectWithDefaultColumns(db, {
+    id: newId(),
+    workspaceId,
+    name,
+    withDefaultColumns: true,
+  });
+  const projectId = project.id;
   console.log(`[sync] Auto-created project "${name}" from vault folder.`);
   return projectId;
 }

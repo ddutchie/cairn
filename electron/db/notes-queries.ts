@@ -17,6 +17,7 @@ import { normalizeNoteTitle, stripMarkdown } from "../host-shared/text-utils";
 import { EXCERPT_SOURCE_CHARS } from "../../shared/notes/excerpt";
 import { matchesQuery, markdownToText } from "../../shared/notes/text";
 import { buildSnippet, parseSearchQuery, type NoteSnippet } from "../../shared/notes/search";
+import { SQL_PROJECT_WORKSPACE_ID } from "../../shared/sql/statements";
 import { linksToTitle } from "../../shared/notes/wikilinks";
 
 // ── Notes ─────────────────────────────────────
@@ -335,7 +336,7 @@ export function moveNoteFolder(db: Database.Database, id: string, folder: string
  * mismatch; a missing target project is rejected.
  */
 export function moveNoteToProject(db: Database.Database, id: string, projectId: string) {
-  const project = db.prepare("SELECT workspace_id FROM projects WHERE id = ?").get(projectId) as
+  const project = db.prepare(SQL_PROJECT_WORKSPACE_ID).get(projectId) as
     | { workspace_id: string }
     | undefined;
   if (!project) throw new Error(`Target project not found: ${projectId}`);

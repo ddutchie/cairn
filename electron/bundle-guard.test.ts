@@ -1,8 +1,8 @@
 /**
  * Bundle self-containment guard
  *
- * Ensures the esbuild output (dist-electron/main.js and
- * dist-electron/embeddings-server.bundle.js) does not contain any `require()`
+ * Ensures the esbuild output (dist-electron/main.js and the runtime server
+ * bundle) does not contain any `require()`
  * calls for packages that aren't either:
  *   - Node.js built-ins (fs, path, crypto, node:*, …)
  *   - Allowlisted externals that ship separately or are otherwise tolerated
@@ -30,7 +30,6 @@ const ROOT = path.resolve(__dirname, "..");
 
 const BUNDLES = [
   "dist-electron/main.js",
-  "dist-electron/embeddings-server.bundle.js",
   "dist-electron/runtime-server.bundle.js",
 ] as const;
 

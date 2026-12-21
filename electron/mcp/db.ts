@@ -1,6 +1,6 @@
 import path from "path";
-import os from "os";
 import fs from "fs";
+import { configBasePath } from "../lib/platform-paths";
 import Database from "better-sqlite3";
 import { toWorkspace, toProject, toNote, toColumn, toCard, toTag, j, j2, p, b } from "../host-shared/db-mappers";
 import { projectNotesDir, findNoteFilePath, resolveNoteFilePath, writeNoteFile, deleteNoteFile } from "../host-shared/notes-io";
@@ -68,18 +68,6 @@ export const MCP_NATIVE_BINDING = resolveMcpNativeBinding();
 
 // ── Config & DB Resolution ─────────────────────
 
-export function getConfigBasePath(): string {
-  const home = os.homedir();
-  const platform = process.platform;
-  if (platform === "win32") {
-    return process.env.APPDATA ?? path.join(home, "AppData", "Roaming");
-  } else if (platform === "darwin") {
-    return path.join(home, "Library", "Application Support");
-  } else {
-    return process.env.XDG_CONFIG_HOME ?? path.join(home, ".config");
-  }
-}
-
 /**
  * Candidate Electron userData directory names, in *most-recently-written* order.
  *
@@ -91,7 +79,7 @@ export function getConfigBasePath(): string {
  * mtime instead means we follow whichever Cairn the user actually used last.
  */
 function configCandidatesByRecency(): string[] {
-  const base = getConfigBasePath();
+  const base = configBasePath();
   return ["Cairn", "cairn", "Electron"]
     .map((name) => {
       const configPath = path.join(base, name, "workspace-config.json");
@@ -162,7 +150,7 @@ export function findDbPath(): string | null {
   const fromConfig = resolveWorkspaceFromConfig();
   if (fromConfig) return fromConfig.dbPath;
 
-  const base = getConfigBasePath();
+  const base = configBasePath();
   // Allowlist — hardcoded app names, never raw FS input; safe to join.
   const names = ["Cairn", "cairn", "Electron"];
   let best: string | null = null;

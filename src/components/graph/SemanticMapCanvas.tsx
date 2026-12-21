@@ -125,7 +125,8 @@ export function SemanticMapCanvas({ nodes, onNodeClick, selectedNodeId }: Props)
   // Subscribe to recompute progress broadcasts
   useEffect(() => {
     const off = runtimeClient.embeddings.onProgress((ev) => {
-      if (ev.modelId || ev.status === "downloading") return;
+      // Only this canvas's own job; a background reindex must not drive it.
+      if (ev.job !== "recompute") return;
       if (ev.status === "progress" && typeof ev.loaded === "number" && typeof ev.total === "number") {
         setRecomputeProgress({ done: ev.loaded, total: ev.total });
       } else if (ev.status === "done" || ev.status === "installed") {

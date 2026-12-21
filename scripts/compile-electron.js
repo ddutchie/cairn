@@ -1,8 +1,8 @@
 /**
  * scripts/compile-electron.js
  *
- * Builds the Electron main/preload bundle plus the MCP/embeddings/runtime
- * sidecar bundles via esbuild's Node API instead of the CLI.
+ * Builds the Electron main/preload bundle plus the MCP/runtime sidecar
+ * bundles via esbuild's Node API instead of the CLI.
  *
  * Using the JS API instead of the CLI keeps shell quoting (npm on Windows goes
  * through two shells) out of the picture.
@@ -53,16 +53,6 @@ const mcpServer = {
   format: "cjs",
 };
 
-const embeddingsServer = {
-  entryPoints: ["electron/embeddings/server.ts"],
-  bundle: true,
-  platform: "node",
-  target: "node24",
-  external: ["@huggingface/transformers", "onnxruntime-node"],
-  outfile: "dist-electron/embeddings-server.bundle.js",
-  format: "cjs",
-};
-
 const runtimeServer = {
   entryPoints: ["electron/runtime/server.ts"],
   bundle: true,
@@ -75,7 +65,7 @@ const runtimeServer = {
 
 async function main() {
   const electronConfigs = [mainPreload];
-  const configs = electronOnly ? electronConfigs : [...electronConfigs, mcpServer, embeddingsServer, runtimeServer];
+  const configs = electronOnly ? electronConfigs : [...electronConfigs, mcpServer, runtimeServer];
   if (watch) {
     const contexts = await Promise.all(configs.map((c) => esbuild.context(c)));
     await Promise.all(contexts.map((ctx) => ctx.watch()));

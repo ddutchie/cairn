@@ -7,11 +7,11 @@
  *   - cosine / topK       — similarity search against the stored pool
  *   - projectTo2d (UMAP)  — dimensionality reduction for graph clusters
  *
- * The actual ONNX inference is excluded — it runs in a separate worker
- * process (see `electron/embeddings/server.ts`). It can't be benchmarked
- * in vitest without spawning the worker binary, which would require the
- * bge-small model to be downloaded (~33 MB) on every CI run. Documented
- * expected ranges for the worker live at the bottom of this file.
+ * The actual ONNX inference is excluded — it runs in the runtime server
+ * process (see `electron/runtime/server.ts`). It can't be benchmarked
+ * in vitest without spawning that server, which would require the
+ * bge-small model to be downloaded (~34 MB) on every CI run. Documented
+ * expected ranges for the runtime live at the bottom of this file.
  *
  * Run:
  *   npx vitest run electron/embeddings/service.bench.test.ts
@@ -21,12 +21,8 @@ import { describe, it, expect } from "vitest";
 import * as crypto from "crypto";
 import { cosine, topK, toFloat32 } from "./cosine";
 import { projectTo2d, normaliseProjection } from "./projection";
-
-// ── Constants (mirror service.ts) ─────────────────────────────────────────────
-
-const CHUNK_CHAR_LIMIT = 4000;
-const CHUNK_OVERLAP = 200;
-const EMBED_DIM = 384;
+import { averageVectors, chunkLongText as chunkText } from "./service";
+import { EMBED_DIM } from "./types";
 
 function sha256(s: string): string {
   return crypto.createHash("sha256").update(s, "utf8").digest("hex");
@@ -34,41 +30,9 @@ function sha256(s: string): string {
 
 interface TextChunk { text: string; hash: string; }
 
+/** The real splitter, paired with the content hash the pipeline stores. */
 function chunkLongText(text: string): TextChunk[] {
-  if (text.length <= CHUNK_CHAR_LIMIT) return [{ text, hash: sha256(text) }];
-  const chunks: TextChunk[] = [];
-  let start = 0;
-  while (start < text.length) {
-    let end = Math.min(start + CHUNK_CHAR_LIMIT, text.length);
-    if (end < text.length) {
-      const lastBreak = Math.max(
-        text.lastIndexOf("\n", end),
-        text.lastIndexOf(". ", end),
-        text.lastIndexOf(" ", end),
-      );
-      if (lastBreak > start + CHUNK_CHAR_LIMIT / 2) end = lastBreak;
-    }
-    if (end <= start) end = start + 1;
-    chunks.push({ text: text.slice(start, end), hash: sha256(text.slice(start, end)) });
-    if (end >= text.length) break;
-    const nextStart = end - CHUNK_OVERLAP;
-    if (nextStart <= start) break;
-    start = nextStart;
-  }
-  return chunks;
-}
-
-function averageVectors(vectors: number[][]): number[] {
-  if (vectors.length === 0) return new Array(EMBED_DIM).fill(0);
-  if (vectors.length === 1) return vectors[0];
-  const out = new Array<number>(EMBED_DIM).fill(0);
-  for (const v of vectors) for (let i = 0; i < EMBED_DIM; i++) out[i] += v[i];
-  let norm = 0;
-  for (let i = 0; i < EMBED_DIM; i++) norm += out[i] * out[i];
-  norm = Math.sqrt(norm);
-  if (norm < 1e-9) return out;
-  for (let i = 0; i < EMBED_DIM; i++) out[i] = out[i] / norm;
-  return out;
+  return chunkText(text).map((chunk) => ({ text: chunk, hash: sha256(chunk) }));
 }
 
 // ── Benchmark harness (mirrors markdown-pipeline.bench.test.ts) ──────────────
@@ -240,7 +204,7 @@ describe("Embeddings pipeline benchmarks", () => {
 });
 
 /**
- * Documented worker timings (measured on Apple M5 Pro, 48 GB RAM,
+ * Documented runtime timings (measured on Apple M5 Pro, 48 GB RAM,
  * bge-small-en-v1.5 int8 quantized, Node 25, native CPU ONNX,
  * 18 June 2026).
  *
@@ -258,8 +222,8 @@ describe("Embeddings pipeline benchmarks", () => {
  *   large note: 6,890 ms (native is 1.6× faster)
  *
  * Memory (native CPU backend):
- *   worker RSS at idle:          444 MB      (model loaded, no inference)
- *   worker RSS peak (32KB embed): 20 GB      (attention matrix O(seq_len²) × 12
+ *   runtime RSS at idle:          444 MB      (model loaded, no inference)
+ *   runtime RSS peak (32KB embed): 20 GB      (attention matrix O(seq_len²) × 12
  *                                             layers; only triggers on unchunked
  *                                             texts → not hit in production)
  *   main-process overhead:        54 MB      (HTTP client only — no model loaded)
@@ -268,21 +232,21 @@ describe("Embeddings pipeline benchmarks", () => {
  *   Native backend idle is 444 MB — a 40× improvement.
  *
  *   Production note: service.ts chunks notes at ≤4000 chars before sending to
- *   the worker (see chunkLongText). A 4 KB chunk (~1000 tokens) uses ~50 MB of
+ *   the runtime (see chunkLongText). A 4 KB chunk (~1000 tokens) uses ~50 MB of
  *   activation memory. The 20 GB spike only occurs on raw unchunked texts
  *   (e.g. the benchmark's 32 KB single-call test).
  *
  * Disk:
- *   model download (one-time):    ~131 MB     (config.json + onnx/model_quantized.onnx
+ *   model download (one-time):     ~34 MB     (onnx/model_quantized.onnx
  *                                              + tokenizer.json + tokenizer_config.json)
  *   note_embeddings table:        ~2 KB / note   (384-dim JSON-TEXT vector + indices)
  *
  * Bottlenecks:
  *   - HTTP round-trip on 127.0.0.1 is <1 ms; wall time is dominated by ONNX
- *     inference inside the worker.
+ *     inference inside the runtime.
  *   - Notes >4000 chars are chunked (see chunkLongText) and averaged after
  *     L2 normalisation. Always prefer the chunked path — a single 32 KB
- *     /embed call takes 4.3 s and peaks at 20 GB, while 8 chunked calls
+ *     /v1/embed call takes 4.3 s and peaks at 20 GB, while 8 chunked calls
  *     of 4 KB each take ~0.8 s total with <1 GB peak.
  *   - UMAP on 100 vectors takes ~2–3 s; on 1000 vectors it's ~30–60 s. For
  *     very large workspaces, consider sampling or a faster reducer

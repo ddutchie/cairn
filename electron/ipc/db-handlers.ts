@@ -14,7 +14,6 @@ import { handle, getProjectName, type DbContext } from "./result-helpers";
 import * as q from "../db/queries";
 import { writeNoteFile, deleteProjectNotesDir, renameProjectNotesDir, reconcileProjectFolders } from "../notes-files";
 import { suppressNextChange } from "../file-watcher";
-import { DEFAULT_COLUMNS } from "../db/defaults";
 import { invalidateRelationshipCache, computeAutoRelationships } from "../db/graph-queries";
 import { registerNoteHandlers } from "./db-note-handlers";
 import { registerBoardHandlers } from "./db-board-handlers";
@@ -50,26 +49,10 @@ export function registerDbHandlers(ctx: DbContext): void {
 
   // ── Projects ──────────────────────────────────────
   registerContractHandle("db:project:list", (_e, { workspaceId }) => handle(() => q.getProjects(ctx.db, workspaceId)));
-  registerContractHandle("db:project:create", (_e, args) => handle(() => {
-    // Wrap project + default columns in a transaction so all columns succeed or none do.
-    return ctx.db.transaction(() => {
-      const project = q.createProject(ctx.db, args);
-      if (args.withDefaultColumns) {
-        const columns = DEFAULT_COLUMNS.map((col) =>
-          q.createColumn(ctx.db, {
-            id: q.generateId(),
-            projectId: project.id,
-            workspaceId: project.workspaceId,
-            name: col.name,
-            type: col.type,
-            order: col.order,
-          })
-        );
-        return { project, columns };
-      }
-      return { project, columns: [] };
-    })();
-  }));
+  registerContractHandle("db:project:create", (_e, args) => handle(() =>
+    // Project + default columns in one transaction (shared with vault auto-create).
+    q.createProjectWithDefaultColumns(ctx.db, args),
+  ));
   registerContractHandle("db:project:update", (_e, { id, patch }) => handle(() => {
     // Capture the old name BEFORE the update so we can relocate the project's
     // on-disk notes directory when the name (and thus its slug) changes —

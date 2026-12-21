@@ -57,7 +57,6 @@ import { startMcpNotificationPoller } from "./lib/mcp-poller";
 import { HeartbeatScheduler } from "./lib/heartbeat-scheduler";
 import { runAutomation } from "./lib/heartbeat-runner";
 import { shutdownEngine } from "./ipc/engine-bridge";
-import { dispose as disposeEmbeddingsWorker } from "./embeddings/client";
 import { stopVoiceWorker } from "./voice/worker-client";
 import { killPhonon } from "./voice/phonon";
 import * as runtime from "./runtime/client";
@@ -801,8 +800,6 @@ app.whenReady().then(async () => {
 function teardownChildProcesses(): void {
   // Kill any bash child processes that are still running so they don't linger
   killTrackedBashProcesses();
-  // Terminate the embeddings worker child process (HTTP server) so it doesn't linger
-  void disposeEmbeddingsWorker();
   // Terminate the unified runtime process (embeddings + LLM proxy)
   runtime.stopRuntimeSync();
   // Voice mode's speech and listening processes

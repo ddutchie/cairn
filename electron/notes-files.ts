@@ -6,6 +6,7 @@ import * as q from "./db/queries";
 import { newId } from "./db/utils";
 import { toSlug, stripMarkdown } from "./host-shared/text-utils";
 import { readExistingFrontmatter, notesDir, projectNotesDir, noteDir, resolveNoteFilePath, findNoteFilePath, NoteFileData as NoteData, writeNoteFile, deleteNoteFile, hardDeleteNoteFile, deleteProjectNotesDir, renameProjectNotesDir, parseNoteFile, pruneEmptyDirsUpTo, setPathRemover, CAIRN_FRONTMATTER_KEYS, stringifyNoteFile, parseExternalMarkdown } from "./host-shared/notes-io";
+import { SQL_SYNC_STATE_UPSERT } from "../shared/sql/statements";
 import {
   isSkippedMarkdown,
   isSkippedDirectory,
@@ -61,9 +62,7 @@ export {
  *  Wrapped in try/catch so a sync-less setup can never break a rollback. */
 function setSyncSuppressed(db: Database.Database, on: boolean): void {
   try {
-    db.prepare(
-      "INSERT INTO sync_state (key, value) VALUES ('suppress', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-    ).run(on ? "1" : "0");
+    db.prepare(SQL_SYNC_STATE_UPSERT).run("suppress", on ? "1" : "0");
   } catch (err) {
     console.warn("[import] sync suppress toggle failed:", err);
   }

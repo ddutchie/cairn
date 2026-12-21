@@ -22,19 +22,11 @@ import {
 } from "@cairn/shared/chat/responses";
 import { classifyProtocolProbe, protocolProbeRequest } from "@cairn/shared/chat/protocol-probe";
 import type { OpenAIConfig } from "../ai-config";
-import { contextLimitForModel } from "../models-dev";
-import { estimatePromptTokens } from "../token-breakdown";
-import { countTextTokens } from "../tokens";
+import { buildChatUsage, flushToolInputs, type ToolAccum } from "./stream-usage";
 import { mapMessage, mapTools } from "./openai-body";
 import { makeOpenAIProvider, providerErrorDetail } from "./openai";
 import type { AiTool, ChatProvider, ChatUsage, StreamEvent, StreamOptions, UIMessage } from "./types";
 import { providerHeaders } from "../opencode-session";
-
-interface ToolAccum {
-  id: string;
-  name: string;
-  args: string;
-}
 
 function makeResponsesStreamer(config: OpenAIConfig) {
   return async function* streamResponses(
@@ -97,37 +89,13 @@ function makeResponsesStreamer(config: OpenAIConfig) {
     let streamedText = "";
     let streamedReasoning = "";
 
-    const buildUsage = async (): Promise<ChatUsage> => {
-      const contextLimit = config.contextLimit ?? (await contextLimitForModel(config.model));
-      const estimate = estimatePromptTokens(messages, tools);
-      const prompt = promptTokens != null && promptTokens > 0 ? promptTokens : estimate;
-      const completion = completionTokens ?? (streamedText ? countTextTokens(streamedText) : 0);
-      const reasoning = reasoningTokens != null && reasoningTokens > 0
-        ? reasoningTokens
-        : streamedReasoning
-          ? countTextTokens(streamedReasoning)
-          : 0;
-      return {
-        promptTokens: prompt,
-        contextLimit,
-        completionTokens: completion,
-        reasoningTokens: reasoning,
-        cacheReadTokens,
-        estimated: promptTokens == null || promptTokens <= 0,
-      };
-    };
+    const buildUsage = (): Promise<ChatUsage> =>
+      buildChatUsage(config, messages, tools, {
+        promptTokens, completionTokens, reasoningTokens, cacheReadTokens,
+        streamedText, streamedReasoning,
+      });
 
-    const flushTools = function* (): Generator<StreamEvent> {
-      for (const acc of toolAccum.values()) {
-        let input: unknown = {};
-        try {
-          input = acc.args ? JSON.parse(acc.args) : {};
-        } catch {
-          input = { _raw: acc.args };
-        }
-        yield { type: "tool-input-available", toolCallId: acc.id, toolName: acc.name, input };
-      }
-    };
+    const flushTools = () => flushToolInputs(toolAccum);
 
     while (true) {
       const { done, value } = await reader.read();

@@ -57,7 +57,7 @@ fi
 step "Rebuild Electron bundles (esbuild)"
 # `npm test` already runs compile, but compile is cheap and we want a fresh
 # bundle for the bundle-guard test even if a developer ran `npm run test:fast`
-# mid-flight. Also produces dist-electron/main.js + embeddings-server.bundle.js
+# mid-flight. Also produces dist-electron/main.js + runtime-server.bundle.js
 # for smoke-test.
 npm run compile
 

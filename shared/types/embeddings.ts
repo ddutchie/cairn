@@ -49,9 +49,11 @@ export interface RuntimeEmbeddingModel {
   meta?: Record<string, unknown>;
 }
 
-/** Model download progress, pushed on `embeddings:download-progress` / `runtime:download-progress`. */
+/** Model download or index-job progress, pushed on `runtime:download-progress`. */
 export interface EmbeddingDownloadProgress {
   modelId: string;
+  /** Which job produced the event; model downloads omit it. */
+  job?: "download" | "reindex" | "recompute";
   status: string;
   file?: string;
   progress?: number;

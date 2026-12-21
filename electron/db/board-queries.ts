@@ -12,6 +12,7 @@
 import type Database from "better-sqlite3";
 import { ts } from "./utils";
 import { toColumn, toCard, j, p, type DbRow } from "../host-shared/db-mappers";
+import { SQL_BOARD_COLUMN_INSERT, SQL_PROJECT_WORKSPACE_ID } from "../../shared/sql/statements";
 
 // ── Board Columns ─────────────────────────────
 
@@ -30,8 +31,7 @@ export function createColumn(db: Database.Database, c: {
 }) {
   const now = ts();
   db.prepare(`
-    INSERT INTO board_columns (id, project_id, workspace_id, name, type, "order", created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ${SQL_BOARD_COLUMN_INSERT}
   `).run(c.id, c.projectId, c.workspaceId, c.name, c.type ?? "custom", c.order ?? 0, now, now);
   return toColumn(db.prepare("SELECT * FROM board_columns WHERE id = ?").get(c.id) as DbRow);
 }
@@ -184,7 +184,7 @@ export function moveCardToProject(
   columnId: string,
   order: number,
 ) {
-  const project = db.prepare("SELECT workspace_id FROM projects WHERE id = ?").get(projectId) as
+  const project = db.prepare(SQL_PROJECT_WORKSPACE_ID).get(projectId) as
     | { workspace_id: string }
     | undefined;
   if (!project) throw new Error(`Target project not found: ${projectId}`);

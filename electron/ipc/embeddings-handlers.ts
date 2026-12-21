@@ -13,9 +13,9 @@ import {
 import { computeSemanticRelationships } from "../db/graph-queries";
 import { getEmbeddingsSettingsCached, saveCachedConfig } from "../lib/config-cache";
 import { getNoteProjections } from "../db/queries";
-import * as client from "../embeddings/client";
+import * as client from "../runtime/client";
+import { getDefaultModelId, resolveEmbeddingModelId } from "../embeddings/model-id";
 import * as manifest from "../embeddings/manifest";
-import { EMBED_MODEL_ID } from "../embeddings/types";
 import { reclaimFreeSpace } from "../lib/db-hygiene";
 import { errMsg } from "../host-shared/errors";
 import type { EmbeddingDownloadProgress } from "../../shared/types/embeddings";
@@ -23,6 +23,8 @@ import type { EmbeddingDownloadProgress } from "../../shared/types/embeddings";
 interface LockSlot {
   current: Promise<unknown> | null;
   label: string;
+  /** Tag for progress events so consumers can tell the two jobs apart. */
+  job: "reindex" | "recompute";
   setFlag: (v: boolean) => void;
   setLast: (done: number, total: number) => void;
 }
@@ -30,12 +32,14 @@ interface LockSlot {
 const reindexSlot: LockSlot = {
   current: null,
   label: "Reindex",
+  job: "reindex",
   setFlag: client.setReindexInProgress,
   setLast: client.setLastReindexProgress,
 };
 const recomputeSlot: LockSlot = {
   current: null,
   label: "Recompute projections",
+  job: "recompute",
   setFlag: client.setRecomputeInProgress,
   setLast: client.setLastRecomputeProgress,
 };
@@ -48,17 +52,18 @@ async function withLock<T>(
   if (slot.current) {
     const msg = `${slot.label} already in progress — ignoring duplicate call`;
     console.warn(`[embeddings] ${msg}`);
-    broadcastProgress(win, { modelId: "", status: "duplicate", error: msg });
+    broadcastProgress(win, { modelId: "", job: slot.job, status: "duplicate", error: msg });
     throw new Error(msg);
   }
   slot.setFlag(true);
   slot.setLast(0, 0);
-  broadcastProgress(win, { modelId: "", status: "progress", loaded: 0, total: 0, progress: 0 });
+  broadcastProgress(win, { modelId: "", job: slot.job, status: "progress", loaded: 0, total: 0, progress: 0 });
   const p = (async () => {
     return fn((done, total) => {
       slot.setLast(done, total);
       broadcastProgress(win, {
         modelId: "",
+        job: slot.job,
         status: "progress",
         loaded: done,
         total,
@@ -78,11 +83,12 @@ async function withLock<T>(
     if (failed) {
       broadcastProgress(win, {
         modelId: "",
+        job: slot.job,
         status: "error",
         error: errMsg(failed),
       });
     } else {
-      broadcastProgress(win, { modelId: "", status: "done", progress: 100, loaded: 1, total: 1 });
+      broadcastProgress(win, { modelId: "", job: slot.job, status: "done", progress: 100, loaded: 1, total: 1 });
     }
     if (slot.current === p) slot.current = null;
   }
@@ -95,10 +101,8 @@ async function withLock<T>(
  * Self-heal matters: the renderer reads `embeddings.modelId` from the cache
  * and ships it on every reindex / recompute call. If the cached id is stale
  * (e.g. nomic after the v2.1.4 model swap), the renderer would keep forwarding
- * a model the embeddings server can no longer load — even though the
- * server-side default had been correctly reset by `pruneOrphanedModels()`.
- * Writing the corrected value back to the cache stops the renderer from ever
- * seeing the stale id again.
+ * a model the embeddings server can no longer load. Writing the corrected
+ * value back to the cache stops the renderer from ever seeing it again.
  *
  * `explicit` (caller-supplied arg, e.g. from a UI settings page) wins if it's
  * supported; otherwise the cached value is tried; then the stored default;
@@ -106,10 +110,10 @@ async function withLock<T>(
  */
 function resolveModelId(explicit?: string | null): string {
   const settings = getEmbeddingsSettingsCached();
-  const modelId = client.resolveEmbeddingModelId(
+  const modelId = resolveEmbeddingModelId(
     explicit,
     settings.modelId,
-    client.getDefaultModelId(),
+    getDefaultModelId(),
   );
   if (settings.modelId !== modelId) {
     console.log(
@@ -204,79 +208,18 @@ export function registerEmbeddingsHandlers(ctx: DbContext): void {
     return result;
   }));
 
-  registerContractHandle("embeddings:status", () => handle(() => client.getStatus()));
-
   registerContractHandle("embeddings:projections", (_e, args) => handle(() => {
     const { rows, anyStale } = getNoteProjections(ctx.db, args.workspaceId);
     const model = resolveModelId();
     return { rows, anyStale, model };
   }));
-
-  registerContractHandle("embeddings:stop", () => handle(() => client.stopWorker({ force: true })));
-
-  registerContractHandle("embeddings:models:list", () => handle(() => manifest.getEmbeddingModelsManifest()));
-
-  registerContractHandle("embeddings:models:install", (_e, args) => handle(async () => {
-    const modelId = args.modelId ?? EMBED_MODEL_ID;
-    manifest.setEmbeddingModelStatus(modelId, "downloading", { progress: 0 });
-    broadcastProgress(ctx.getWin(), { modelId, status: "downloading", progress: 0 });
-    const off = client.onProgress((ev) => {
-      if (ev.modelId !== modelId) return;
-      if (ev.kind === "ready") {
-        manifest.setEmbeddingModelStatus(modelId, "installed", { progress: 100 });
-        broadcastProgress(ctx.getWin(), { modelId, status: "installed", progress: 100 });
-        return;
-      }
-      manifest.setEmbeddingModelStatus(modelId, "downloading", {
-        progress: ev.progress,
-        error: undefined,
-      });
-      broadcastProgress(ctx.getWin(), {
-        modelId,
-        status: ev.status,
-        file: ev.file,
-        progress: ev.progress,
-        loaded: ev.loaded,
-        total: ev.total,
-      });
-    });
-    try {
-      await client.embed(["warm up"], "search_query", modelId);
-      manifest.setEmbeddingModelStatus(modelId, "installed", { progress: 100 });
-      broadcastProgress(ctx.getWin(), { modelId, status: "installed", progress: 100 });
-    } catch (e) {
-      const msg = errMsg(e);
-      const isInstalled = manifest.getEmbeddingModelsManifest().find((m) => m.id === modelId)?.status === "installed";
-      if (isInstalled) {
-        console.warn("[embeddings] install pipeline failed but files present; marking installed anyway:", msg);
-        manifest.setEmbeddingModelStatus(modelId, "installed", { progress: 100 });
-        broadcastProgress(ctx.getWin(), { modelId, status: "installed", progress: 100 });
-      } else {
-        manifest.setEmbeddingModelStatus(modelId, "not_downloaded", { progress: 0, error: msg });
-        broadcastProgress(ctx.getWin(), { modelId, status: "error", error: msg });
-        throw e;
-      }
-    } finally {
-      off();
-    }
-    return { ok: true as const };
-  }));
-
-  registerContractHandle("embeddings:models:remove", (_e, args) => handle(() => {
-    manifest.removeEmbeddingModel(args.modelId);
-    return { ok: true as const };
-  }));
-
-  registerContractHandle("embeddings:models:setDefault", (_e, args) => handle(() => {
-    manifest.writeDefaultModelId(args.modelId);
-    return { ok: true as const };
-  }));
 }
 
 type ProgressBroadcast = EmbeddingDownloadProgress;
 
+/** Reindex/recompute progress rides the runtime progress channel the UI listens to. */
 function broadcastProgress(win: BrowserWindow | null, payload: ProgressBroadcast): void {
   if (win && !win.isDestroyed()) {
-    sendIpcEvent(win.webContents, "embeddings:download-progress", payload);
+    sendIpcEvent(win.webContents, "runtime:download-progress", payload);
   }
 }

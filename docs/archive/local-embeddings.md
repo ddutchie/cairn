@@ -1,6 +1,8 @@
 # Local Embeddings + Vector Graph — Implementation Plan
 
-**Status:** in-progress
+**Status:** archived (2026-12-21) — the legacy `cairn-embeddings` worker and
+`nomic-embed-text` were retired; embeddings now run through the unified runtime
+(`electron/runtime/`). Kept for history.
 **Started:** 2026-06-18
 **Scope:** Offline-first semantic features for Notes + Knowledge Graph using
 `nomic-ai/nomic-embed-text-v1.5` via `@xenova/transformers`, running as a

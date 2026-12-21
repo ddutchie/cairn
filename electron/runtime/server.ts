@@ -9,6 +9,7 @@ import { EmbedRequest, EMBED_DIM } from "../embeddings/types";
 import type { EmbedTask } from "../embeddings/types";
 import { errMsg } from "../host-shared/errors";
 import { readBody, sendJson } from "../lib/http-json";
+import { EMBEDDING_MODELS_DIR_NAME } from "../lib/platform-paths";
 
 interface StdoutEvent {
   kind: "listening" | "ready" | "progress" | "error" | "log" |
@@ -52,7 +53,7 @@ function parseArgs(argv: string[]): {
       dataDir = arg.slice("--data-dir=".length);
     }
   }
-  if (!embeddingModelsDir) embeddingModelsDir = path.join(modelsDir, "embedding-models");
+  if (!embeddingModelsDir) embeddingModelsDir = path.join(modelsDir, EMBEDDING_MODELS_DIR_NAME);
   return { port, modelsDir, embeddingModelsDir, dataDir };
 }
 
@@ -93,8 +94,8 @@ async function run(): Promise<void> {
     path.join(args.embeddingModelsDir, "manifest.json"),
     Object.values(SUPPORTED_EMBEDDING_MODELS).map((m) => ({
       id: m.id,
-      filePath: path.join(args.embeddingModelsDir, m.id, m.meta.filename),
-      sha256: m.meta.sha256,
+      filePath: path.join(args.embeddingModelsDir, m.id, m.filename),
+      sha256: m.sha256,
     })),
   );
 

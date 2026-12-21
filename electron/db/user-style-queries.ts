@@ -9,6 +9,7 @@ import type Database from "better-sqlite3";
 import { ts } from "./utils";
 import { appendToStyleGuide } from "../../shared/user-style";
 import type { UserStylePersona, UserStyleRow, UserStyleSaveInput, UserStyleSource } from "../../shared/types/user-style";
+import { SQL_USER_STYLE_UPSERT } from "../../shared/sql/statements";
 export type { UserStylePersona, UserStyleRow, UserStyleSaveInput, UserStyleSource };
 
 export const USER_STYLE_ID = "global";
@@ -57,17 +58,7 @@ export function saveUserStyle(db: Database.Database, input: UserStyleSaveInput):
   const fullGuide = input.fullGuide !== undefined ? input.fullGuide : (existing?.fullGuide ?? "");
   const cheatsheet = input.cheatsheet !== undefined ? input.cheatsheet : (existing?.cheatsheet ?? "");
   const now = ts();
-  db.prepare(`
-    INSERT INTO user_style (id, persona_json, full_guide, cheatsheet, source, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?)
-    ON CONFLICT(id) DO UPDATE SET
-      persona_json = excluded.persona_json,
-      full_guide   = excluded.full_guide,
-      cheatsheet   = excluded.cheatsheet,
-      source       = excluded.source,
-      updated_at   = excluded.updated_at,
-      deleted_at   = NULL
-  `).run(USER_STYLE_ID, personaJson, fullGuide, cheatsheet, input.source, now);
+  db.prepare(SQL_USER_STYLE_UPSERT).run(USER_STYLE_ID, personaJson, fullGuide, cheatsheet, input.source, now);
   return getUserStyle(db)!;
 }
 

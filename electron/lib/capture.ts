@@ -23,7 +23,7 @@ import type { CaptureCandidate, CaptureContext, CaptureProposal } from "../../sh
 
 /** Past this the model is too slow for a "quick" capture: show the plain-note fallback. */
 export const CAPTURE_AI_TIMEOUT_MS = 15_000;
-/** Related-note search gets a short budget; the embeddings worker may still be starting. */
+/** Related-note search gets a short budget; the runtime may still be starting. */
 const RELATED_TIMEOUT_MS = 2_500;
 const CANDIDATE_COUNT = 6;
 const QUERY_CHARS = 500;

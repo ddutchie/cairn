@@ -1,8 +1,28 @@
 import { View, Text, StyleSheet } from "react-native";
 import Svg, { Polygon, Line, Circle, Text as SvgText } from "react-native-svg";
 import { useTheme } from "@/theme";
+import {
+  buildRadarAxes as buildSharedRadarAxes,
+  radarAngleFor,
+  radarLabelAnchor,
+  radarLabelDy,
+  radarPointFor,
+  radarRingPoints,
+  type RadarAxis,
+  type RadarAxisKey,
+  type RadarMetrics,
+} from "@cairn/shared/ui/radar";
 
-export type RadarAxis = { key: string; label: string; short: string; value: number; color: string };
+export type { RadarAxis };
+
+const RADAR_COLORS: Record<RadarAxisKey, string> = {
+  completion: "#3ecf8e",
+  momentum: "#8faf6f",
+  focus: "#60a5fa",
+  knowledge: "#a78bfa",
+  flow: "#f59e0b",
+  calm: "#3ecf8e",
+};
 
 export function HealthRadar({ axes, size = 260 }: { axes: RadarAxis[]; size?: number }) {
   const t = useTheme();
@@ -16,24 +36,13 @@ export function HealthRadar({ axes, size = 260 }: { axes: RadarAxis[]; size?: nu
   const radius = size * 0.38;
   const levels = 4;
 
-  const angleFor = (i: number) => (Math.PI * 2 * i) / n - Math.PI / 2;
-  const pointFor = (value: number, i: number) => {
-    const a = angleFor(i);
-    const r = radius * Math.max(0, Math.min(1, value));
-    return [cx + Math.cos(a) * r, cy + Math.sin(a) * r] as const;
-  };
+  const g = { cx, cy, radius };
+  const angleFor = (i: number) => radarAngleFor(i, n);
+  const pointFor = (value: number, i: number) => radarPointFor(value, i, n, g);
 
   const polygonPoints = axes.map((ax, i) => pointFor(ax.value, i).join(",")).join(" ");
 
-  const rings = Array.from({ length: levels }, (_, li) => {
-    const r = radius * ((li + 1) / levels);
-    return axes
-      .map((_, i) => {
-        const a = angleFor(i);
-        return `${cx + Math.cos(a) * r},${cy + Math.sin(a) * r}`;
-      })
-      .join(" ");
-  });
+  const rings = Array.from({ length: levels }, (_, li) => radarRingPoints(n, li + 1, levels, g));
 
   return (
     <View style={[styles.card, { backgroundColor: t.surface, borderColor: t.border }]}>
@@ -87,8 +96,8 @@ export function HealthRadar({ axes, size = 260 }: { axes: RadarAxis[]; size?: nu
               const r = radius + 14;
               const x = cx + Math.cos(a) * r;
               const y = cy + Math.sin(a) * r;
-              const anchor = Math.cos(a) > 0.35 ? "start" : Math.cos(a) < -0.35 ? "end" : "middle";
-              const dy = Math.sin(a) > 0.5 ? 4 : Math.sin(a) < -0.5 ? -6 : 3;
+              const anchor = radarLabelAnchor(a);
+              const dy = radarLabelDy(a);
               return (
                 <SvgText
                   key={ax.key}
@@ -131,51 +140,8 @@ export function HealthRadar({ axes, size = 260 }: { axes: RadarAxis[]; size?: nu
   );
 }
 
-export function buildRadarAxes(metrics: {
-  completionRate: number;
-  openCards: { length: number };
-  overdueCount: number;
-  todayCount: number;
-  notes: { length: number };
-  pinnedNotes: { length: number };
-  recentNotes: { length: number };
-  bottleneck: { count: number } | null;
-  priorityCounts: { urgent: number; high: number; medium: number; low: number };
-  columns: { id: string; type: string }[];
-  allCards: { length: number };
-  activityByDay: { items: unknown[] }[];
-}): RadarAxis[] {
-  const open = Math.max(metrics.openCards.length, 1);
-  const total = Math.max(metrics.allCards.length, 1);
-  const need = metrics.overdueCount + metrics.todayCount;
-
-  const completion = Math.max(0, Math.min(1, metrics.completionRate / 100));
-
-  const recentRatio = metrics.notes.length ? metrics.recentNotes.length / Math.min(metrics.notes.length, 8) : 0;
-  const doneRatio = (total - open) / total;
-  const activityRatio = Math.min(metrics.activityByDay.length / 5, 1);
-  const momentum = Math.max(0, Math.min(1, recentRatio * 0.35 + doneRatio * 0.4 + activityRatio * 0.25));
-
-  const focus = Math.max(0, Math.min(1, 1 - need / open));
-
-  const notesVol = Math.min(metrics.notes.length / 12, 1);
-  const pinnedHealth = metrics.notes.length ? Math.min(metrics.pinnedNotes.length / 4, 1) * 0.6 + 0.4 : 0;
-  const knowledge = Math.max(0, Math.min(1, notesVol * 0.7 + pinnedHealth * 0.3));
-
-  const bottleneckCount = metrics.bottleneck?.count ?? 0;
-  const flow = Math.max(0, Math.min(1, 1 - bottleneckCount / open));
-
-  const urgentHigh = (metrics.priorityCounts.urgent ?? 0) + (metrics.priorityCounts.high ?? 0);
-  const calm = Math.max(0, Math.min(1, 1 - urgentHigh / open));
-
-  return [
-    { key: "completion", label: "Completion", short: "Done", value: completion, color: "#3ecf8e" },
-    { key: "momentum", label: "Momentum", short: "Mome", value: momentum, color: "#8faf6f" },
-    { key: "focus", label: "Focus", short: "Focus", value: focus, color: "#60a5fa" },
-    { key: "knowledge", label: "Knowledge", short: "Know", value: knowledge, color: "#a78bfa" },
-    { key: "flow", label: "Flow", short: "Flow", value: flow, color: "#f59e0b" },
-    { key: "calm", label: "Calm", short: "Calm", value: calm, color: "#3ecf8e" },
-  ];
+export function buildRadarAxes(metrics: RadarMetrics): RadarAxis[] {
+  return buildSharedRadarAxes(metrics, (key) => RADAR_COLORS[key]);
 }
 
 const styles = StyleSheet.create({
@@ -207,7 +173,7 @@ export function MiniRadar({ axes, size = 44 }: { axes: RadarAxis[]; size?: numbe
   const n = axes.length;
   const c = size / 2;
   const radius = size * 0.46;
-  const angleFor = (i: number) => (Math.PI * 2 * i) / n - Math.PI / 2;
+  const angleFor = (i: number) => radarAngleFor(i, n);
   const point = (value: number, i: number) => {
     const r = radius * Math.max(0.08, Math.min(1, value));
     return [c + Math.cos(angleFor(i)) * r, c + Math.sin(angleFor(i)) * r] as const;

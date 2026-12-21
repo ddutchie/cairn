@@ -1,12 +1,8 @@
 import * as z from "zod";
-import type {
-  EmbeddingModelManifestEntry,
-  EmbeddingsConfig,
-  EmbeddingsStatus,
-} from "../../shared/types/embeddings";
+import type { EmbeddingsConfig, EmbeddingsStatus } from "../../shared/types/embeddings";
 // Canonical config lives in shared (single source); re-exported here so
 // existing electron imports keep working. Do not re-declare.
-export type { EmbeddingModelManifestEntry, EmbeddingsConfig, EmbeddingsStatus };
+export type { EmbeddingsConfig, EmbeddingsStatus };
 
 export type EmbedTask = "search_document" | "search_query" | "clustering";
 

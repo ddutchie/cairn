@@ -3,8 +3,26 @@
 import React from "react";
 import { useFontScale } from "@/lib/viz/hooks";
 import { InstrumentCard, PanelHeading } from "@/components/ui/panel";
+import {
+  buildRadarAxes,
+  radarAngleFor,
+  radarLabelAnchor,
+  radarLabelDy,
+  radarPointFor,
+  radarRingPoints,
+  type RadarAxis,
+  type RadarAxisKey,
+  type RadarMetrics,
+} from "../../../../shared/ui/radar";
 
-type RadarAxis = { key: string; label: string; short: string; value: number; color: string };
+const RADAR_COLORS: Record<RadarAxisKey, string> = {
+  completion: "var(--success)",
+  momentum: "var(--accent)",
+  focus: "var(--info)",
+  knowledge: "var(--node-project)",
+  flow: "var(--warning)",
+  calm: "var(--success)",
+};
 
 export function ProjectHealthRadar({
   axes,
@@ -20,24 +38,14 @@ export function ProjectHealthRadar({
   const radius = size * 0.38;
   const levels = 4;
 
-  const angleFor = (i: number) => (Math.PI * 2 * i) / n - Math.PI / 2;
-
-  const pointFor = (value: number, i: number) => {
-    const a = angleFor(i);
-    const r = radius * Math.max(0, Math.min(1, value));
-    return [cx + Math.cos(a) * r, cy + Math.sin(a) * r] as const;
-  };
+  const g = { cx, cy, radius };
+  const angleFor = (i: number) => radarAngleFor(i, n);
+  const pointFor = (value: number, i: number) => radarPointFor(value, i, n, g);
 
   const polygonPoints = axes.map((ax, i) => pointFor(ax.value, i).join(",")).join(" ");
 
   // grid rings
-  const rings = Array.from({ length: levels }, (_, li) => {
-    const r = radius * ((li + 1) / levels);
-    return axes.map((_, i) => {
-      const a = angleFor(i);
-      return `${cx + Math.cos(a) * r},${cy + Math.sin(a) * r}`;
-    }).join(" ");
-  });
+  const rings = Array.from({ length: levels }, (_, li) => radarRingPoints(n, li + 1, levels, g));
 
   return (
     <InstrumentCard>
@@ -70,8 +78,8 @@ export function ProjectHealthRadar({
             const r = radius + 18;
             const x = cx + Math.cos(a) * r;
             const y = cy + Math.sin(a) * r;
-            const anchor = Math.cos(a) > 0.35 ? "start" : Math.cos(a) < -0.35 ? "end" : "middle";
-            const dy = Math.sin(a) > 0.5 ? 4 : Math.sin(a) < -0.5 ? -6 : 3;
+            const anchor = radarLabelAnchor(a);
+            const dy = radarLabelDy(a);
             return (
               <text key={ax.key} x={x} y={y + dy} textAnchor={anchor as never} fontSize={10 * fontScale} fontWeight={600} fill="var(--text-tertiary)" style={{ letterSpacing: "0.04em" }}>
                 {ax.short}
@@ -110,55 +118,6 @@ export function ProjectHealthRadar({
   );
 }
 
-export function useRadarAxes(metrics: {
-  completionRate: number;
-  openCards: { length: number };
-  overdueCount: number;
-  todayCount: number;
-  notes: { length: number };
-  pinnedNotes: { length: number };
-  recentNotes: { length: number };
-  bottleneck: { count: number } | null;
-  priorityCounts: { urgent: number; high: number; medium: number; low: number };
-  columns: { id: string; type: string }[];
-  allCards: { length: number };
-  activityByDay: { items: unknown[] }[];
-}): RadarAxis[] {
-  const open = Math.max(metrics.openCards.length, 1);
-  const total = Math.max(metrics.allCards.length, 1);
-  const need = metrics.overdueCount + metrics.todayCount;
-
-  const completion = Math.max(0, Math.min(1, metrics.completionRate / 100));
-
-  // Momentum: recent notes + done share + activity
-  const recentRatio = metrics.notes.length ? metrics.recentNotes.length / Math.min(metrics.notes.length, 8) : 0;
-  const doneRatio = (total - open) / total;
-  const activityRatio = Math.min(metrics.activityByDay.length / 5, 1);
-  const momentum = Math.max(0, Math.min(1, recentRatio * 0.35 + doneRatio * 0.4 + activityRatio * 0.25));
-
-  const focus = Math.max(0, Math.min(1, 1 - need / open));
-
-  // Knowledge: notes volume + pinned health
-  const notesVol = Math.min(metrics.notes.length / 12, 1);
-  const pinnedHealth = metrics.notes.length ? Math.min(metrics.pinnedNotes.length / 4, 1) * 0.6 + 0.4 : 0;
-  const knowledge = Math.max(0, Math.min(1, notesVol * 0.7 + pinnedHealth * 0.3));
-
-  // Flow: bottleneck pressure
-  const bottleneckCount = metrics.bottleneck?.count ?? 0;
-  const flow = Math.max(0, Math.min(1, 1 - bottleneckCount / open));
-
-  // Urgency: high-priority load inverse
-  const urgentHigh = (metrics.priorityCounts.urgent ?? 0) + (metrics.priorityCounts.high ?? 0);
-  const urgency = Math.max(0, Math.min(1, 1 - urgentHigh / open));
-
-  // Calm is 1 - high-priority load: 100 = low pressure, 0 = swamped with urgent/high. Label as Calm so green = healthy.
-  const calm = urgency;
-  return [
-    { key: "completion", label: "Completion", short: "Done", value: completion, color: "var(--success)" },
-    { key: "momentum", label: "Momentum", short: "Mome", value: momentum, color: "var(--accent)" },
-    { key: "focus", label: "Focus", short: "Focus", value: focus, color: "var(--info)" },
-    { key: "knowledge", label: "Knowledge", short: "Know", value: knowledge, color: "var(--node-project)" },
-    { key: "flow", label: "Flow", short: "Flow", value: flow, color: "var(--warning)" },
-    { key: "calm", label: "Calm", short: "Calm", value: calm, color: "var(--success)" },
-  ];
+export function useRadarAxes(metrics: RadarMetrics): RadarAxis[] {
+  return buildRadarAxes(metrics, (key) => RADAR_COLORS[key]);
 }

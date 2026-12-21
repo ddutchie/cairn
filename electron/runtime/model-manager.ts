@@ -123,6 +123,23 @@ export function writeManifest(manifestPath: string, manifest: Record<string, Man
   }
 }
 
+/** Read the `default-model.json` pointer (the model a request uses by default). */
+export function readDefaultModelId(defaultModelPath: string): string | null {
+  if (!fs.existsSync(defaultModelPath)) return null;
+  try {
+    const data = JSON.parse(fs.readFileSync(defaultModelPath, "utf8")) as { defaultModelId?: unknown };
+    return typeof data.defaultModelId === "string" && data.defaultModelId ? data.defaultModelId : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Write the `default-model.json` pointer, creating its directory. */
+export function writeDefaultModelId(defaultModelPath: string, modelId: string): void {
+  fs.mkdirSync(path.dirname(defaultModelPath), { recursive: true });
+  fs.writeFileSync(defaultModelPath, JSON.stringify({ defaultModelId: modelId }), "utf8");
+}
+
 /**
  * Update a single entry in the manifest (merge patch).
  */

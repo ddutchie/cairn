@@ -15,7 +15,9 @@
  */
 
 import { SYNCABLE_TABLES } from "@cairn/shared/sync/schema";
+import { SYNC_ENGINE_TABLES_SQL, syncCaptureTriggersSql } from "@cairn/shared/sync/engine-schema";
 import { PEOPLE_SYNC_TABLES_SQL } from "@cairn/shared/sync/people-schema";
+import { NOTES_FTS_SQL } from "@cairn/shared/sql/notes-fts";
 
 export const MOBILE_SCHEMA_SQL = `
 PRAGMA journal_mode = WAL;
@@ -187,25 +189,8 @@ CREATE INDEX IF NOT EXISTS idx_cards_column    ON task_cards(column_id);
 CREATE INDEX IF NOT EXISTS idx_cards_project   ON task_cards(project_id);
 CREATE INDEX IF NOT EXISTS idx_columns_project ON board_columns(project_id);
 
--- Full-text search over note title + body (matches desktop schema v44).
--- External-content FTS5: index only — the original text stays in notes.
-CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
-  title,
-  content,
-  content='notes',
-  content_rowid='rowid',
-  tokenize='unicode61'
-);
-CREATE TRIGGER IF NOT EXISTS trg_notes_fts_ai AFTER INSERT ON notes BEGIN
-  INSERT INTO notes_fts(rowid, title, content) VALUES (new.rowid, new.title, coalesce(new.content, ''));
-END;
-CREATE TRIGGER IF NOT EXISTS trg_notes_fts_ad AFTER DELETE ON notes BEGIN
-  INSERT INTO notes_fts(notes_fts, rowid, title, content) VALUES ('delete', old.rowid, old.title, coalesce(old.content, ''));
-END;
-CREATE TRIGGER IF NOT EXISTS trg_notes_fts_au AFTER UPDATE ON notes BEGIN
-  INSERT INTO notes_fts(notes_fts, rowid, title, content) VALUES ('delete', old.rowid, old.title, coalesce(old.content, ''));
-  INSERT INTO notes_fts(rowid, title, content) VALUES (new.rowid, new.title, coalesce(new.content, ''));
-END;
+-- Full-text search over note title + body (shared with desktop).
+${NOTES_FTS_SQL}
 
 -- Local-only chat log. Deliberately SEPARATE from the synced chat_threads/
 -- chat_messages tables and has NO capture trigger, so mobile chat history stays
@@ -288,70 +273,12 @@ CREATE TABLE IF NOT EXISTS task_embeddings (
 CREATE INDEX IF NOT EXISTS idx_task_emb_card ON task_embeddings(card_id);
 CREATE INDEX IF NOT EXISTS idx_task_emb_ws ON task_embeddings(workspace_id);
 
--- Sync engine tables (mirror desktop migrations v25/v26).
-CREATE TABLE IF NOT EXISTS sync_oplog (
-  seq        INTEGER PRIMARY KEY AUTOINCREMENT,
-  hlc        TEXT NOT NULL,
-  origin     TEXT NOT NULL,
-  entity     TEXT NOT NULL,
-  entity_id  TEXT NOT NULL,
-  op         TEXT NOT NULL,
-  payload    TEXT,
-  observed   TEXT,
-  applied_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_oplog_hlc    ON sync_oplog(hlc);
-CREATE INDEX IF NOT EXISTS idx_oplog_entity ON sync_oplog(entity, entity_id);
-
-CREATE TABLE IF NOT EXISTS sync_pending (
-  seq       INTEGER PRIMARY KEY AUTOINCREMENT,
-  entity    TEXT NOT NULL,
-  entity_id TEXT NOT NULL,
-  op        TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS sync_state (
-  key   TEXT PRIMARY KEY,
-  value TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS sync_row_base (
-  entity        TEXT NOT NULL,
-  entity_id     TEXT NOT NULL,
-  base_body     TEXT,
-  delete_hlc    TEXT,
-  delete_origin TEXT,
-  put_hlc       TEXT,
-  put_observed  TEXT,
-  PRIMARY KEY (entity, entity_id)
-);
+-- Sync engine storage (shared with desktop).
+${SYNC_ENGINE_TABLES_SQL}
 `;
 
 /**
- * Capture triggers — identical semantics to desktop v26. Read-only P3 does not
- * yet stage local writes, but installing them now keeps the mobile schema in
- * lock-step with desktop so P4 (mobile writes) needs no migration.
+ * Capture triggers for every replicated table. Shared with desktop so the two
+ * schemas can't drift; the table list is the single source of "what syncs".
  */
-export const MOBILE_TRIGGERS_SQL = (() => {
-  const suppressGuard = `(SELECT COALESCE((SELECT value FROM sync_state WHERE key='suppress'),'0')) = '0'`;
-  // Single source of truth for "what syncs" lives in @cairn/shared.
-  const tables = SYNCABLE_TABLES;
-  return tables
-    .map(
-      (t) => `
-    CREATE TRIGGER IF NOT EXISTS trg_sync_${t}_ins AFTER INSERT ON ${t}
-    WHEN ${suppressGuard}
-    BEGIN INSERT INTO sync_pending (entity, entity_id, op) VALUES ('${t}', NEW.id, 'put'); END;
-
-    CREATE TRIGGER IF NOT EXISTS trg_sync_${t}_upd AFTER UPDATE ON ${t}
-    WHEN ${suppressGuard}
-    BEGIN INSERT INTO sync_pending (entity, entity_id, op)
-      VALUES ('${t}', NEW.id, CASE WHEN NEW.deleted_at IS NOT NULL THEN 'delete' ELSE 'put' END); END;
-
-    CREATE TRIGGER IF NOT EXISTS trg_sync_${t}_del AFTER DELETE ON ${t}
-    WHEN ${suppressGuard}
-    BEGIN INSERT INTO sync_pending (entity, entity_id, op) VALUES ('${t}', OLD.id, 'delete'); END;
-  `,
-    )
-    .join("\n");
-})();
+export const MOBILE_TRIGGERS_SQL = syncCaptureTriggersSql(SYNCABLE_TABLES);
