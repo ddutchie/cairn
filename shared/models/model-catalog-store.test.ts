@@ -11,7 +11,6 @@ import {
 } from "./model-catalog-store";
 
 const API = "https://models.dev/api.json";
-const CANONICAL = "https://models.dev/models.json";
 
 const catalog = {
   openai: {
