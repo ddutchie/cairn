@@ -25,6 +25,7 @@ import type { SyncableTable } from "../../shared/sync/schema";
 import { publishOplog, readPeerOplogs, removeWorkspaceFromStore, clearRemovalMarker } from "../../shared/sync/store-transport";
 import { FolderStore } from "../../shared/sync/folder-store";
 import type { SyncStore } from "../../shared/sync/store";
+import { SQL_SYNC_ROW_BASE_NOTE_BODY, SQL_SYNC_STATE_UPSERT } from "../../shared/sql/statements";
 import { inspectConflict, cleanConflictTitle } from "../../shared/sync/conflict";
 import { errMsg } from "../host-shared/errors";
 import { registerAttachments, syncAttachments, type AttachmentSyncResult } from "./attachments";
@@ -201,8 +202,8 @@ function ensureDeviceId(db: Database.Database): string {
   if (row?.value) return row.value;
   const id = `desktop_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
   db.prepare(
-    "INSERT INTO sync_state (key, value) VALUES ('device_id', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-  ).run(id);
+    SQL_SYNC_STATE_UPSERT,
+  ).run("device_id", id);
   return id;
 }
 
@@ -273,7 +274,7 @@ export function getSourceWorkspaceId(db: Database.Database): string {
 /** Pin the workspace this database publishes and reads in the sync folder. */
 export function setSourceWorkspaceId(db: Database.Database, workspaceId: string): void {
   db.prepare(
-    "INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    SQL_SYNC_STATE_UPSERT,
   ).run(SOURCE_KEY, workspaceId);
 }
 
@@ -304,7 +305,7 @@ export function setSyncFolder(db: Database.Database, folderPath: string): void {
   db.transaction(() => {
     db.prepare("DELETE FROM sync_state WHERE key = ?").run(SERVICE_KEY);
     db.prepare(
-      "INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      SQL_SYNC_STATE_UPSERT,
     ).run(FOLDER_KEY, folderPath);
   })();
 }
@@ -339,7 +340,7 @@ function saveProjectScope(db: Database.Database, scope: ProjectScope | null): vo
     return;
   }
   db.prepare(
-    "INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    SQL_SYNC_STATE_UPSERT,
   ).run(SCOPE_KEY, JSON.stringify(scope.projects));
 }
 
@@ -478,7 +479,7 @@ export function setSyncService(db: Database.Database, service: SyncService): voi
   db.transaction(() => {
     db.prepare("DELETE FROM sync_state WHERE key = ?").run(FOLDER_KEY);
     db.prepare(
-      "INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      SQL_SYNC_STATE_UPSERT,
     ).run(SERVICE_KEY, service);
   })();
 }
@@ -584,7 +585,7 @@ export function listConflictCopies(db: Database.Database): ConflictCopy[] {
     // (the copy is a fresh row), so a 3-way merge reads sync_row_base[originalId].
     const baseRow = info.originalId
       ? (db
-          .prepare("SELECT base_body FROM sync_row_base WHERE entity = 'notes' AND entity_id = ?")
+          .prepare(SQL_SYNC_ROW_BASE_NOTE_BODY)
           .get(info.originalId) as { base_body: string | null } | undefined)
       : undefined;
     return {

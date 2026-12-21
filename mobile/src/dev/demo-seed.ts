@@ -13,6 +13,7 @@
 import { getDb, getMeta, setActiveSource, setMeta } from "@/db";
 import { createNote, createTask, setCardTags, setNoteTags } from "@/db/queries";
 import { hasChatHistory, saveChatMessage } from "@/db/chat-store";
+import { SQL_BOARD_COLUMN_INSERT } from "@cairn/shared/sql/statements";
 
 export const DEMO_WORKSPACE_ID = "dev-demo-workspace";
 
@@ -245,8 +246,7 @@ function seedWorkspace(): void {
       COLUMNS.forEach((col, ci) => {
         const columnId = `${projectId}-col-${col.type}`;
         db.runSync(
-          `INSERT INTO board_columns (id, project_id, workspace_id, name, type, "order", created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          `${SQL_BOARD_COLUMN_INSERT}`,
           columnId,
           projectId,
           DEMO_WORKSPACE_ID,

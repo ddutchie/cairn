@@ -131,9 +131,17 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
       (`compile-electron.js`, `build.js`, `build-embeddings-binary.js`, the
       package script) removed. `getEmbeddingsStatus` now reports the real
       default and active model.
-- [ ] **P1-b Shared SQL.** `shared/sql/<domain>.ts` with SQL constants and pure row
-      mappers; drivers stay platform-local.
-- [ ] **P1-c Wire types.** Move `CodingSessionSummary` to `shared/agent/session-wire.ts`.
+- [x] **P1-b Shared SQL.** `shared/sql/statements.ts` holds the statements that
+      were byte-identical on both sides: sync-state upsert, project workspace
+      lookup, project insert, board-column insert, user-style upsert and the
+      note common-ancestor read. Drivers and row mapping stay platform-local.
+      The rest of the cross-surface SQL matches are schema (P0-a) or
+      coincidental one-liners (`SELECT title FROM notes WHERE id = ?`).
+- [x] **P1-c Wire types.** Investigated, no change needed: `db:session:list`
+      already returns shared `CodingSessionRow[]`, and `CodingSessionSummary` is
+      a renderer view model (no `role`, different worktree nullability), not a
+      re-declared wire type. The audit finding was a clone-detector false
+      positive.
 - [ ] **P1-d MCP client core.** Protocol handling to `shared/mcp/client-core.ts`.
 - [ ] **P1-e Split `mobile/src/db/queries.ts`** by domain (after P1-b).
 - [ ] **P1-f Split `shared/ipc/contract.ts`** per namespace.
@@ -182,3 +190,5 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
   over-exported API and the 128k-vs-64k fallback divergence recorded above.
 - 2026-12-20: P1-a landed. Legacy embeddings worker retired; one runtime
   process. 39-window client clone gone. Bundle guard and packaging updated.
+- 2026-12-20: P1-b landed (shared statement constants). P1-c investigated and
+  closed as a false positive.

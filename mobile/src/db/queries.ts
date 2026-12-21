@@ -11,6 +11,7 @@ import { inspectConflict, cleanConflictTitle } from "@cairn/shared/sync/conflict
 import type { RestoreResult, SyncActivityRow, RestorableRow } from "@cairn/shared/sync/engine";
 import { queryTerms, ftsMatchQuery } from "@cairn/shared/notes/text";
 import { buildNoteOutline, sliceLines, noteDigest } from "@cairn/shared/notes/toc";
+import { SQL_BOARD_COLUMN_INSERT, SQL_PROJECT_INSERT, SQL_PROJECT_WORKSPACE_ID, SQL_SYNC_ROW_BASE_NOTE_BODY, SQL_USER_STYLE_UPSERT } from "@cairn/shared/sql/statements";
 import { dedupeFoldersCaseInsensitive, normalizeFolderPath } from "@cairn/shared/notes/folder-tree";
 import type { CardSnapshot } from "@cairn/shared/conversation/tool-view";
 import { buildNoteMarkdown } from "@cairn/shared/notes/export";
@@ -44,7 +45,7 @@ function genId(len = 12): string {
 /** The workspace id for a project (AI writes inherit the project's workspace). */
 function workspaceIdForProject(projectId: string): string {
   const row = getDb().getFirstSync<{ workspace_id: string }>(
-    "SELECT workspace_id FROM projects WHERE id = ?",
+    SQL_PROJECT_WORKSPACE_ID,
     projectId,
   );
   return row?.workspace_id ?? "";
@@ -368,8 +369,7 @@ export function createProject(input: Partial<ProjectFields> & { name: string }):
   const db = getDb();
   db.withTransactionSync(() => {
     db.runSync(
-      `INSERT INTO projects (id, workspace_id, name, description, icon, status, priority, tag_ids, project_settings, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, '[]', '{}', ?, ?)`,
+      `${SQL_PROJECT_INSERT}`,
       id,
       workspaceId,
       name,
@@ -382,8 +382,7 @@ export function createProject(input: Partial<ProjectFields> & { name: string }):
     );
     for (const col of DEFAULT_COLUMNS) {
       db.runSync(
-        `INSERT INTO board_columns (id, project_id, workspace_id, name, type, "order", created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `${SQL_BOARD_COLUMN_INSERT}`,
         genId(),
         id,
         workspaceId,
@@ -1545,7 +1544,7 @@ export function listConflictCopies(): ConflictCopy[] {
     const info = inspectConflict(r.id, r.title);
     const base = info.originalId
       ? db.getFirstSync<{ base_body: string | null }>(
-          `SELECT base_body FROM sync_row_base WHERE entity = 'notes' AND entity_id = ?`,
+          SQL_SYNC_ROW_BASE_NOTE_BODY,
           info.originalId,
         )
       : null;
@@ -1765,15 +1764,7 @@ export function saveUserStyle(input: {
   const cheatsheet = input.cheatsheet !== undefined ? input.cheatsheet : (existing?.cheatsheet ?? "");
   const now = new Date().toISOString();
   getDb().runSync(
-    `INSERT INTO user_style (id, persona_json, full_guide, cheatsheet, source, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET
-       persona_json = excluded.persona_json,
-       full_guide   = excluded.full_guide,
-       cheatsheet   = excluded.cheatsheet,
-       source       = excluded.source,
-       updated_at   = excluded.updated_at,
-       deleted_at   = NULL`,
+    `${SQL_USER_STYLE_UPSERT}`,
     "global",
     personaJson,
     fullGuide,

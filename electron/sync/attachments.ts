@@ -33,6 +33,7 @@ import {
   isSyncableAttachmentName,
 } from "../../shared/sync/attachments";
 import { findAttachmentFile, resolveAttachmentDir } from "../host-shared/attachment-dir";
+import { SQL_SYNC_STATE_UPSERT } from "../../shared/sql/statements";
 import type { SyncStore } from "../../shared/sync/store";
 import { getBlob, listBlobNames, putBlob } from "../../shared/sync/store-transport";
 
@@ -66,9 +67,7 @@ function getState(db: Database.Database, key: string): string | null {
 }
 
 function setState(db: Database.Database, key: string, value: string): void {
-  db.prepare(
-    "INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-  ).run(key, value);
+  db.prepare(SQL_SYNC_STATE_UPSERT).run(key, value);
 }
 
 /**

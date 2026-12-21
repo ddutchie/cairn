@@ -15,6 +15,7 @@ import { toIdeaFlow, toIdeaFlowNode, toIdeaFlowEdge, type DbRow } from "../host-
 import { stripMarkdown } from "../host-shared/text-utils";
 import { agentHiddenNoteIds } from "../../shared/people/queries";
 import type { ResolvedIdeaFlow, ResolvedIdeaFlowNode } from "../../shared/types/flow";
+import { SQL_PROJECT_WORKSPACE_ID } from "../../shared/sql/statements";
 
 // ── Idea Flow ─────────────────────────────────
 
@@ -283,7 +284,7 @@ export function collectFlowSummaryInputs(db: Database.Database, nodeId: string):
     const flow = db.prepare("SELECT project_id FROM idea_flows WHERE id = ?").get(flowId) as { project_id?: string } | undefined;
     projectId = flow?.project_id;
     const project = projectId
-      ? db.prepare("SELECT workspace_id FROM projects WHERE id = ?").get(projectId) as { workspace_id?: string } | undefined
+      ? db.prepare(SQL_PROJECT_WORKSPACE_ID).get(projectId) as { workspace_id?: string } | undefined
       : undefined;
     workspaceId = project?.workspace_id;
   } catch {

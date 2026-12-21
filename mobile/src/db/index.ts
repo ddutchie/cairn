@@ -22,6 +22,7 @@ import { SyncEngine } from "@cairn/shared/sync/engine";
 import { createExpoSyncDb } from "./expo-sync-db";
 import { MOBILE_SCHEMA_SQL, MOBILE_TRIGGERS_SQL } from "./schema";
 import { runMigrations } from "./migrations";
+import { SQL_SYNC_STATE_UPSERT } from "@cairn/shared/sql/statements";
 
 /** Meta DB: cross-source install state (device id + active source). */
 const META_DB_NAME = "cairn-mobile-meta.db";
@@ -127,7 +128,8 @@ function openSource(workspaceId: string): SourceHandle {
   // (which reads it for HLC origin) uses ONE identity across all source DBs.
   const deviceId = getDeviceId();
   db.runSync(
-    "INSERT INTO sync_state (key, value) VALUES ('device_id', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    SQL_SYNC_STATE_UPSERT,
+    "device_id",
     deviceId,
   );
 
