@@ -170,6 +170,12 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
         of re-declaring it.
   - [x] `ToolKind`: secure-store uses `SecretStoreToolType` from
         `shared/types/tools.ts` (renderer namespaces + main-only ones).
+  - [x] Health radar: scoring + geometry in `shared/ui/radar.ts`, used by the
+        desktop and mobile renderers (palette stays per platform). 24-window
+        clone gone; new unit test covers scoring, clamping and geometry.
+  - [x] Dropbox: the OAuth protocol was already shared
+        (`shared/sync/dropbox-oauth.ts`); only ~15 lines of account types remain
+        duplicated, so no change.
 - [ ] Split `today-view.tsx`, `AiSettingsForm.tsx`, `ForceGraphCanvas.tsx`,
       `terminal-sessions.ts`, `codebase-index.ts`, `notes-view.tsx`, `flow-view.tsx`,
       `chat-panel/index.tsx`, `heartbeat-runner.ts`, `note-editor.tsx`.
@@ -218,3 +224,5 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
   keeps every existing import path. 857 mobile tests pass.
 - 2026-12-20: P1-g partial: sync engine helpers extracted. The class
   decomposition is deferred with the reason recorded in the plan.
+- 2026-12-20: P2: tool-scope/secret-kind mirrors fixed; health-radar math shared.
+  857 mobile + 34 shared UI tests pass.
