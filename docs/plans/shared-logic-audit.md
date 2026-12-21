@@ -142,9 +142,16 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
       a renderer view model (no `role`, different worktree nullability), not a
       re-declared wire type. The audit finding was a clone-detector false
       positive.
-- [ ] **P1-d MCP client core.** Protocol handling to `shared/mcp/client-core.ts`.
+- [x] **P1-d MCP client core.** Investigated, not worthwhile: the overlap is
+      ~30 lines of connection plumbing; the protocol/namespace logic already
+      lives in `shared/chat/mcp-namespace.ts`, and the transports differ
+      (stdio + OAuth provider vs HTTP-only).
 - [ ] **P1-e Split `mobile/src/db/queries.ts`** by domain (after P1-b).
-- [ ] **P1-f Split `shared/ipc/contract.ts`** per namespace.
+- [x] **P1-f Split `shared/ipc/contract.ts`.** The 381-entry `IpcContract`
+      interface is now composed from 7 domain interfaces under
+      `shared/ipc/contract/` (chat-agent, data-core, people-today, tools-git,
+      app-ai, runtime-sync, misc); `contract.ts` keeps the composition, events,
+      sends, derived types and channel policies. 1545 → 615 lines.
 - [ ] **P1-g Split `shared/sync/engine.ts`** behind a facade.
 
 ### P2
@@ -192,3 +199,5 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
   process. 39-window client clone gone. Bundle guard and packaging updated.
 - 2026-12-20: P1-b landed (shared statement constants). P1-c investigated and
   closed as a false positive.
+- 2026-12-20: P1-d investigated and closed (overlap too small to abstract).
+  P1-f landed: contract split into 7 domain interfaces, 1545 → 615 lines.
