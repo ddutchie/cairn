@@ -11,7 +11,8 @@ import type {
   ModelManagingAdapter,
 } from "./types";
 import type { EmbedTask } from "../../embeddings/types";
-import { EMBED_MODEL_ID, EMBED_DIM } from "../../embeddings/types";
+import { EMBED_MODEL_ID } from "../../embeddings/types";
+import { SUPPORTED_EMBEDDING_MODELS, isSupportedEmbeddingModel } from "../../embeddings/models";
 import {
   createEmbeddingSession,
   embedWithPipeline,
@@ -26,24 +27,7 @@ import { downloadFile } from "../../lib/download-file";
 
 export type { EmbedProgress };
 
-export const SUPPORTED_EMBEDDING_MODELS: Record<
-  string,
-  Omit<AdapterModelEntry, "status" | "downloadProgress" | "downloadSpeed" | "error" | "meta"> & {
-    meta: { dim: number; maxTokens: number; filename: string; sha256: string };
-  }
-> = {
-  [EMBED_MODEL_ID]: {
-    id: EMBED_MODEL_ID,
-    name: "BGE Small EN v1.5 (int8)",
-    repo: "Xenova/bge-small-en-v1.5",
-    sizeBytes: 34_014_426,
-    meta: { dim: EMBED_DIM, maxTokens: 512, filename: "onnx/model_quantized.onnx", sha256: "6c9c6101a956d62dfb5e7190c538226c0c5bb9cb27b651234b6df063ee7dbfe4" },
-  },
-};
-
-export function isSupportedEmbeddingModel(modelId: string): boolean {
-  return modelId in SUPPORTED_EMBEDDING_MODELS;
-}
+export { SUPPORTED_EMBEDDING_MODELS, isSupportedEmbeddingModel };
 
 env.allowLocalModels = false;
 env.useBrowserCache = false;
@@ -82,8 +66,8 @@ export class EmbeddingsAdapter implements ModelManagingAdapter {
       } else if (this.modelFilesPresent(id)) {
         if (status !== "installed") {
           // Files exist but manifest not marked — verify and update
-          const onnxPath = path.join(this._cacheDir, id, def.meta.filename);
-          status = verifyOnDisk(this.manifestPath, id, onnxPath, def.meta.sha256) ? "installed" : "not_downloaded";
+          const onnxPath = path.join(this._cacheDir, id, def.filename);
+          status = verifyOnDisk(this.manifestPath, id, onnxPath, def.sha256) ? "installed" : "not_downloaded";
         }
       } else if (status === "installed") {
         // Manifest says installed but files missing
@@ -99,7 +83,7 @@ export class EmbeddingsAdapter implements ModelManagingAdapter {
         downloadProgress: status === "installed" ? 100 : entry.downloadProgress,
         downloadSpeed: entry.downloadSpeed,
         error: entry.error,
-        meta: def.meta,
+        meta: { dim: def.dim, maxTokens: def.maxTokens, filename: def.filename, sha256: def.sha256 },
       });
     }
     return result;
@@ -110,8 +94,8 @@ export class EmbeddingsAdapter implements ModelManagingAdapter {
     if (!def) return false;
     if (!this.modelFilesPresent(modelId)) return false;
     // Verify checksum of the main ONNX file if defined
-    const onnxPath = path.join(this._cacheDir, modelId, def.meta.filename);
-    return verifyOnDisk(this.manifestPath, modelId, onnxPath, def.meta.sha256);
+    const onnxPath = path.join(this._cacheDir, modelId, def.filename);
+    return verifyOnDisk(this.manifestPath, modelId, onnxPath, def.sha256);
   }
 
   /** Check if the model's required files are present on disk. */
@@ -141,9 +125,9 @@ export class EmbeddingsAdapter implements ModelManagingAdapter {
       });
       // Verify SHA256 of the main ONNX file after download
       const def = SUPPORTED_EMBEDDING_MODELS[modelId];
-      const onnxPath = path.join(this._cacheDir, modelId, def.meta.filename);
-      if (def.meta.sha256 && fs.existsSync(onnxPath)) {
-        if (!verifyModel(onnxPath, def.meta.sha256)) {
+      const onnxPath = path.join(this._cacheDir, modelId, def.filename);
+      if (def.sha256 && fs.existsSync(onnxPath)) {
+        if (!verifyModel(onnxPath, def.sha256)) {
           this.updateManifestEntry(modelId, {
             status: "error",
             error: `SHA256 checksum verification failed for ${modelId}. The downloaded ONNX file may be corrupted.`,
@@ -274,13 +258,13 @@ export class EmbeddingsAdapter implements ModelManagingAdapter {
       const tokenizer = await loadTokenizer(modelId, onProgress);
 
       const def = SUPPORTED_EMBEDDING_MODELS[modelId];
-      const onnxPath = path.join(this._cacheDir, modelId, def.meta.filename);
+      const onnxPath = path.join(this._cacheDir, modelId, def.filename);
       if (!fs.existsSync(onnxPath)) {
-        const url = `https://huggingface.co/${modelId}/resolve/main/${def.meta.filename}`;
+        const url = `https://huggingface.co/${modelId}/resolve/main/${def.filename}`;
         await downloadFile(url, onnxPath, { onProgress: (loaded, total) => {
           onProgress?.({
             status: "progress",
-            file: def.meta.filename,
+            file: def.filename,
             loaded,
             total,
             progress: total > 0 ? Math.round((loaded / total) * 100) : 0,

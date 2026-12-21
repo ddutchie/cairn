@@ -93,8 +93,8 @@ async function run(): Promise<void> {
     path.join(args.embeddingModelsDir, "manifest.json"),
     Object.values(SUPPORTED_EMBEDDING_MODELS).map((m) => ({
       id: m.id,
-      filePath: path.join(args.embeddingModelsDir, m.id, m.meta.filename),
-      sha256: m.meta.sha256,
+      filePath: path.join(args.embeddingModelsDir, m.id, m.filename),
+      sha256: m.sha256,
     })),
   );
 

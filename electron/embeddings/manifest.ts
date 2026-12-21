@@ -2,32 +2,15 @@ import { app } from "electron";
 import * as fs from "fs";
 import * as path from "path";
 
-import { EMBED_MODEL_ID, EMBED_DIM } from "./types";
+import { EMBED_MODEL_ID } from "./types";
 import type { EmbeddingModelManifestEntry } from "./types";
+import { SUPPORTED_EMBEDDING_MODELS } from "./models";
+export { SUPPORTED_EMBEDDING_MODELS } from "./models";
+export type { SupportedEmbeddingModel } from "./models";
 
 export const MODELS_DIR = path.join(app.getPath("userData"), "embedding-models");
 const MANIFEST_PATH = path.join(MODELS_DIR, "manifest.json");
 const DEFAULT_MODEL_PATH = path.join(MODELS_DIR, "default-model.json");
-
-export interface SupportedEmbeddingModel {
-  id: string;
-  name: string;
-  repo: string;
-  dim: number;
-  maxTokens: number;
-  sizeBytes: number;
-}
-
-export const SUPPORTED_EMBEDDING_MODELS: Record<string, SupportedEmbeddingModel> = {
-  [EMBED_MODEL_ID]: {
-    id: EMBED_MODEL_ID,
-    name: "BGE Small English v1.5 (int8 quantised)",
-    repo: "Xenova/bge-small-en-v1.5",
-    dim: EMBED_DIM,
-    maxTokens: 512,
-    sizeBytes: 33_000_000,
-  },
-};
 
 function readManifestFile(): Record<string, Partial<EmbeddingModelManifestEntry>> {
   if (!fs.existsSync(MANIFEST_PATH)) return {};

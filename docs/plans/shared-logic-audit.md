@@ -228,6 +228,23 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
   constructor; folding that into `inference.ts` would remove the last `env`
   coupling but changes when the cache dir is set. Left as-is.
 
+### Follow-up batch (2026-12-21)
+
+- [x] One embedding-model registry: `electron/embeddings/models.ts`, consumed
+      by `manifest.ts` and the runtime adapter (names, size and sha256 had
+      already diverged).
+- [ ] One model-manifest system: the legacy `manifest.json` /
+      `default-model.json` view vs `runtime/model-manager.ts`.
+- [ ] Unify catalog defaults: `DEFAULT_CONTEXT_LIMIT` (128000 desktop vs 65536
+      mobile) and the protocol API (sync desktop vs async mobile).
+- [ ] Archive `docs/plans/local-embeddings.md` (describes deleted modules).
+- [ ] `electron/embeddings/service.bench.test.ts` should import `service.ts`
+      constants instead of mirroring them.
+- [ ] CI report-only duplication check
+      (`node scripts/audit-duplication.mjs --json`).
+- [ ] Split the remaining `shared/ipc/contract.ts` sections (events, sends,
+      channel policy map) when the file grows again.
+
 ## Guardrails
 
 - Shared code stays DOM-free and Node-free (`AGENTS.md`). SQL strings and pure
