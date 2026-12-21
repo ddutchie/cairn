@@ -194,6 +194,9 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
         repositioned to break the brief ↔ core ↔ primitives cycles.
   - [x] `src/components/graph/ForceGraphCanvas.tsx` (1198): pure scene/geometry
         helpers in `force-graph/scene.tsx` (208); the canvas component is 1016.
+  - [x] `electron/lib/heartbeat-runner.ts` (942): approvals / run / today
+        modules under `heartbeat/` with a barrel; 96 automation/people tests
+        pass.
   - [ ] Remaining UI monoliths (`AiSettingsForm`, `notes-view`, `flow-view`,
         `chat-panel`, `note-editor`, `heartbeat-runner`, `terminal-sessions`)
         are single stateful components/functions (AiSettingsForm alone has 35
@@ -261,3 +264,5 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
   pass. Remaining UI monoliths documented as needing state re-architecture.
 - 2026-12-20: P2: project creation and platform base path shared. 1552 db/ipc/
   sync/notes tests pass.
+- 2026-12-20: P2: heartbeat runner split by concern. 96 tests pass. Full
+  `npm test` earlier: 7936 passed across all projects.
