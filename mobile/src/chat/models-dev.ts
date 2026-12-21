@@ -75,7 +75,6 @@ export const getModelCatalogVersion = store.getVersion;
 export { normalizeModelId as normalizeId } from "@cairn/shared/models/model-catalog";
 export const getModelInfo = store.getModelInfo;
 export const getPricedModelInfo = store.getPricedModelInfo;
-export const getModelCatalogMap = store.getCatalogMap;
 export const modelInfoForModel = store.modelInfoForModel;
 export const contextLimitForModel = store.contextLimitForModel;
 export const prewarmModelCatalog = store.prewarmModelCatalog;

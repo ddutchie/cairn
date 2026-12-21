@@ -143,11 +143,12 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
 
 ## Follow-ups found while working
 
-- `mobile/src/chat/models-dev.ts`: `getModelCatalogMap` has no caller. Remove
-  after the catalog store lands.
-- `src/lib/models-dev.ts`: `getModelPricingMap`, `getNoTemperatureModels`,
+- ~~`mobile/src/chat/models-dev.ts`: `getModelCatalogMap` has no caller.~~
+  Deleted.
+- ~~`src/lib/models-dev.ts`: `getModelPricingMap`, `getNoTemperatureModels`,
   `pushModelPricingToMain`, `getLogoProvider` and `DEFAULT_CONTEXT_LIMIT` have
-  no external caller (internal use only). Reduce the export surface.
+  no external caller.~~ Export surface reduced (the first four are now local;
+  `getLogoProvider` was deleted as it had no remaining use).
 - Catalog divergence to decide deliberately: `DEFAULT_CONTEXT_LIMIT` is 128000
   on desktop and 65536 on mobile; `endpointProtocolFor` is sync on desktop and
   async (lazy-loading) on mobile.

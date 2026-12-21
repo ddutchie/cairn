@@ -31,7 +31,7 @@ const CANONICAL_CACHE_KEY = "ai.canonical.cache"; // JSON { [canonicalId]: provi
 const CANONICAL_CACHE_AT_KEY = "ai.canonical.cachedAt";
 
 /** Default when a model isn't found in the catalog. */
-export const DEFAULT_CONTEXT_LIMIT = 128000;
+const DEFAULT_CONTEXT_LIMIT = 128000;
 
 const store = createModelCatalogStore({
   storage: {
@@ -74,7 +74,6 @@ export const modelInfoForModel = store.modelInfoForModel;
 export const contextLimitForModel = store.contextLimitForModel;
 export const prewarmModelCatalog = store.prewarmModelCatalog;
 export const endpointProtocolFor = store.endpointProtocolFor;
-export const getLogoProvider = store.getLogoProvider;
 export const modelLogoUrl = store.modelLogoUrl;
 export const getOrFetchLogoSvg = store.getOrFetchLogoSvg;
 
@@ -108,7 +107,7 @@ export function effectiveTemperatureForModel(
  * Cache prices are optional (absent when the model doesn't price cache reads /
  * writes separately).
  */
-export function getModelPricingMap(): Record<string, {
+function getModelPricingMap(): Record<string, {
   input: number | null;
   output: number | null;
   cacheRead?: number | null;
@@ -134,7 +133,7 @@ export function getModelPricingMap(): Record<string, {
  * request builders must never send a temperature to these. Unknown models stay
  * permissive on the main side.
  */
-export function getNoTemperatureModels(): string[] {
+function getNoTemperatureModels(): string[] {
   const src = store.getCatalogMap() ?? {};
   const out: string[] = [];
   for (const [id, info] of Object.entries(src)) {
@@ -144,7 +143,7 @@ export function getNoTemperatureModels(): string[] {
 }
 
 /** Push pricing, no-temperature models and wire protocols to the main process. */
-export function pushModelPricingToMain(): void {
+function pushModelPricingToMain(): void {
   if (typeof window === "undefined" || !hasElectron("usage")) return;
   try {
     // Silently swallow a rejected pricing push — the main process just keeps
