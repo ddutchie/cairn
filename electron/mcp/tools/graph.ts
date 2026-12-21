@@ -284,8 +284,9 @@ async function runSemanticSearch(
     return { error: "query is required" };
   }
   // The standalone MCP server has no Electron dependency, so it can't import
-  // `embeddings/client.ts` (which calls `app.getPath("userData")` at module
-  // top-level). Instead we call the unified runtime's HTTP API directly via
+  // `embeddings/model-id.ts` (whose manifest module calls
+  // `app.getPath("userData")` at top-level). Instead we call the unified
+  // runtime's HTTP API directly via
   // `embedViaRuntime`. If Cairn isn't running and the runtime can't be
   // spawned, we fall back to a graceful error message.
   const { embedViaRuntime } = await import("../../runtime/port-discovery");

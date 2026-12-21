@@ -6,7 +6,7 @@
 import { type DbContext } from "./result-helpers";
 import { computeSemanticRelationships } from "../db/graph-queries";
 import { reindexNotes, reindexTasks } from "../embeddings/service";
-import { getDefaultModelId as getEmbeddingModelId } from "../embeddings/client";
+import { getDefaultModelId as getEmbeddingModelId } from "../embeddings/model-id";
 import { getEmbeddingsSettingsCached } from "../lib/config-cache";
 
 const reindexInFlight = new Map<string, Promise<boolean>>();

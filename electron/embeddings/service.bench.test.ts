@@ -8,7 +8,7 @@
  *   - projectTo2d (UMAP)  — dimensionality reduction for graph clusters
  *
  * The actual ONNX inference is excluded — it runs in a separate worker
- * process (see `electron/embeddings/server.ts`). It can't be benchmarked
+ * process (see `electron/runtime/server.ts`). It can't be benchmarked
  * in vitest without spawning the worker binary, which would require the
  * bge-small model to be downloaded (~33 MB) on every CI run. Documented
  * expected ranges for the worker live at the bottom of this file.

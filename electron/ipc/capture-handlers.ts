@@ -12,7 +12,7 @@ import { proposeNoteTasks } from "../lib/note-tasks";
 import { NOTE_TASKS_SYSTEM_PROMPT } from "../../shared/capture/note-tasks";
 import { savedAiOneShotConfig } from "../lib/ai-oneshot-config";
 import { getEmbeddingsSettingsCached } from "../lib/config-cache";
-import * as embeddingsClient from "../embeddings/client";
+import * as embeddingsClient from "../embeddings/model-id";
 import { runOneShot } from "../agent/index";
 
 const CAPTURE_SYSTEM_PROMPT = "You file quick captures into a notes and task app. Reply with JSON only.";

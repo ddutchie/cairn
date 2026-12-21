@@ -13,7 +13,8 @@ import {
 import { computeSemanticRelationships } from "../db/graph-queries";
 import { getEmbeddingsSettingsCached, saveCachedConfig } from "../lib/config-cache";
 import { getNoteProjections } from "../db/queries";
-import * as client from "../embeddings/client";
+import * as client from "../runtime/client";
+import { getDefaultModelId, resolveEmbeddingModelId } from "../embeddings/model-id";
 import * as manifest from "../embeddings/manifest";
 import { EMBED_MODEL_ID } from "../embeddings/types";
 import { reclaimFreeSpace } from "../lib/db-hygiene";
@@ -106,10 +107,10 @@ async function withLock<T>(
  */
 function resolveModelId(explicit?: string | null): string {
   const settings = getEmbeddingsSettingsCached();
-  const modelId = client.resolveEmbeddingModelId(
+  const modelId = resolveEmbeddingModelId(
     explicit,
     settings.modelId,
-    client.getDefaultModelId(),
+    getDefaultModelId(),
   );
   if (settings.modelId !== modelId) {
     console.log(
@@ -204,7 +205,7 @@ export function registerEmbeddingsHandlers(ctx: DbContext): void {
     return result;
   }));
 
-  registerContractHandle("embeddings:status", () => handle(() => client.getStatus()));
+  registerContractHandle("embeddings:status", () => handle(() => client.getEmbeddingsStatus()));
 
   registerContractHandle("embeddings:projections", (_e, args) => handle(() => {
     const { rows, anyStale } = getNoteProjections(ctx.db, args.workspaceId);
@@ -212,7 +213,7 @@ export function registerEmbeddingsHandlers(ctx: DbContext): void {
     return { rows, anyStale, model };
   }));
 
-  registerContractHandle("embeddings:stop", () => handle(() => client.stopWorker({ force: true })));
+  registerContractHandle("embeddings:stop", () => handle(() => client.stopRuntime({ force: true })));
 
   registerContractHandle("embeddings:models:list", () => handle(() => manifest.getEmbeddingModelsManifest()));
 
@@ -221,12 +222,14 @@ export function registerEmbeddingsHandlers(ctx: DbContext): void {
     manifest.setEmbeddingModelStatus(modelId, "downloading", { progress: 0 });
     broadcastProgress(ctx.getWin(), { modelId, status: "downloading", progress: 0 });
     const off = client.onProgress((ev) => {
+      if (ev.kind === "binary-progress") return;
       if (ev.modelId !== modelId) return;
       if (ev.kind === "ready") {
         manifest.setEmbeddingModelStatus(modelId, "installed", { progress: 100 });
         broadcastProgress(ctx.getWin(), { modelId, status: "installed", progress: 100 });
         return;
       }
+      if (ev.kind !== "progress") return;
       manifest.setEmbeddingModelStatus(modelId, "downloading", {
         progress: ev.progress,
         error: undefined,

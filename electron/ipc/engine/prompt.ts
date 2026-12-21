@@ -98,7 +98,7 @@ export async function sessionIndexDeps(db: DbContext["db"], workspaceId: string)
   const settings = getEmbeddingsSettingsCached();
   if (!settings?.enabled) return undefined;
   // Lazy: the embeddings client reads Electron's `app` paths at import time.
-  const model = settings.modelId || (await import("../../embeddings/client")).getDefaultModelId();
+  const model = settings.modelId || (await import("../../embeddings/model-id")).getDefaultModelId();
   return { db, root: hostRoot(), workspaceId, model, embed: runtimeEmbed };
 }
 

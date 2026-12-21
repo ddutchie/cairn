@@ -124,7 +124,13 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
 
 ### P1
 
-- [ ] **P1-a Embeddings client.** Consolidate `embeddings/client.ts` onto `runtime/client.ts`.
+- [x] **P1-a Embeddings client.** All callers now use `runtime/client.ts`.
+      `getDefaultModelId` / `resolveEmbeddingModelId` moved to
+      `embeddings/model-id.ts`, `embeddings/{client,server,pipeline}.ts` deleted,
+      `port.ts` moved to `runtime/`, and the legacy bundle + binary build
+      (`compile-electron.js`, `build.js`, `build-embeddings-binary.js`, the
+      package script) removed. `getEmbeddingsStatus` now reports the real
+      default and active model.
 - [ ] **P1-b Shared SQL.** `shared/sql/<domain>.ts` with SQL constants and pure row
       mappers; drivers stay platform-local.
 - [ ] **P1-c Wire types.** Move `CodingSessionSummary` to `shared/agent/session-wire.ts`.
@@ -174,3 +180,5 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
   `electron/embeddings/inference.ts`; both stacks use it, 40-window clone gone.
 - 2026-12-20: P0-c landed. Catalog store shared; 85-window clone gone. Dead /
   over-exported API and the 128k-vs-64k fallback divergence recorded above.
+- 2026-12-20: P1-a landed. Legacy embeddings worker retired; one runtime
+  process. 39-window client clone gone. Bundle guard and packaging updated.

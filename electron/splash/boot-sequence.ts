@@ -22,7 +22,7 @@ import { BootSplash } from "./bootsplash";
 import { checkMigrations, runAllPendingMigrations } from "../migrations";
 import { reindexNotes } from "../embeddings/service";
 import { getEmbeddingsSettingsCached } from "../lib/config-cache";
-import { resolveEmbeddingModelId, getDefaultModelId } from "../embeddings/client";
+import { resolveEmbeddingModelId, getDefaultModelId } from "../embeddings/model-id";
 import * as manifest from "../embeddings/manifest";
 import { syncNotesFromDisk, deleteNoteFile, writeNoteFile, reconcileProjectFolders } from "../notes-files";
 import { computeSemanticRelationships } from "../db/graph-queries";

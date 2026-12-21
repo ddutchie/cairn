@@ -66,9 +66,6 @@ run("node scripts/compile-electron.js --electron-only");
 // 3b. Bundle the runtime server (unified embeddings + LLM — runs as ELECTRON_RUN_AS_NODE child)
 run("esbuild electron/runtime/server.ts --bundle --platform=node --target=node24 --external:@huggingface/transformers --external:onnxruntime-node --outfile=dist-electron/runtime-server.bundle.js --format=cjs");
 
-// 3c. Bundle the legacy embeddings server (backward compat, still referenced by old IPC channels)
-run("esbuild electron/embeddings/server.ts --bundle --platform=node --target=node24 --external:@huggingface/transformers --external:onnxruntime-node --outfile=dist-electron/embeddings-server.bundle.js --format=cjs");
-
 // 4. Bundle MCP server with esbuild (inlines all deps except better-sqlite3)
 run("esbuild electron/mcp-server.ts --bundle --platform=node --target=node24 --external:better-sqlite3 --outfile=dist-mcp/mcp-server.bundle.js --format=cjs");
 

@@ -24,7 +24,7 @@ vi.mock("electron", () => ({
   },
 }));
 
-import * as client from "./client";
+import { resolveEmbeddingModelId } from "./model-id";
 import { SUPPORTED_EMBEDDING_MODELS } from "./manifest";
 import { EMBED_MODEL_ID } from "./types";
 
@@ -37,31 +37,31 @@ describe("resolveEmbeddingModelId", () => {
   });
 
   it("returns the supported candidate when given one", () => {
-    expect(client.resolveEmbeddingModelId(EMBED_MODEL_ID)).toBe(EMBED_MODEL_ID);
+    expect(resolveEmbeddingModelId(EMBED_MODEL_ID)).toBe(EMBED_MODEL_ID);
   });
 
   it("skips over an unsupported id and falls back to the next candidate", () => {
     const stale = "nomic-ai/nomic-embed-text-v1.5";
-    expect(client.resolveEmbeddingModelId(stale, EMBED_MODEL_ID)).toBe(EMBED_MODEL_ID);
+    expect(resolveEmbeddingModelId(stale, EMBED_MODEL_ID)).toBe(EMBED_MODEL_ID);
   });
 
   it("returns the default when every candidate is unsupported", () => {
     expect(
-      client.resolveEmbeddingModelId("nomic-ai/nomic-embed-text-v1.5", "foo/bar"),
+      resolveEmbeddingModelId("nomic-ai/nomic-embed-text-v1.5", "foo/bar"),
     ).toBe(EMBED_MODEL_ID);
   });
 
   it("returns the default when all candidates are nullish", () => {
-    expect(client.resolveEmbeddingModelId(undefined, null, "")).toBe(EMBED_MODEL_ID);
+    expect(resolveEmbeddingModelId(undefined, null, "")).toBe(EMBED_MODEL_ID);
   });
 
   it("returns the default when called with no candidates", () => {
-    expect(client.resolveEmbeddingModelId()).toBe(EMBED_MODEL_ID);
+    expect(resolveEmbeddingModelId()).toBe(EMBED_MODEL_ID);
   });
 
   it("prefers an explicit supported arg over a stale cached id", () => {
     expect(
-      client.resolveEmbeddingModelId(
+      resolveEmbeddingModelId(
         EMBED_MODEL_ID,               // explicit (renderer-supplied)
         "nomic-ai/nomic-embed-text-v1.5", // cached stale
       ),

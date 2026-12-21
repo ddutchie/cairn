@@ -4,9 +4,10 @@ import * as http from "http";
 import * as path from "path";
 import { spawn, type ChildProcess, execSync } from "child_process";
 
-import { findFreePort } from "../embeddings/port";
+import { findFreePort } from "./port";
 import { EMBED_MODEL_ID, EMBED_DIM } from "../embeddings/types";
 import type { EmbedTask, EmbeddingsStatus } from "../embeddings/types";
+import { getDefaultModelId } from "../embeddings/model-id";
 import type { AdapterModelEntry } from "./adapters/types";
 
 const USER_DATA = app.getPath("userData");
@@ -104,6 +105,7 @@ type ProgressListener = (
 
 let runtimeProcess: ChildProcess | null = null;
 let runtimePort: number | null = null;
+let runtimeModel: string | null = null;
 let isReady = false;
 let bootError = "";
 const progressListeners = new Set<ProgressListener>();
@@ -185,7 +187,10 @@ function parseStdoutLine(line: string): void {
     case "ready":
       isReady = true;
       bootError = "";
-      if (ev.model) emitProgress(ev);
+      if (ev.model) {
+        runtimeModel = ev.model;
+        emitProgress(ev);
+      }
       break;
     case "progress":
       emitProgress(ev);
@@ -262,6 +267,7 @@ async function spawnRuntime(): Promise<number> {
     }
     runtimeProcess = null;
     runtimePort = null;
+    runtimeModel = null;
     isReady = false;
     startPromise = null;
   });
@@ -318,6 +324,7 @@ export async function stopRuntime(opts?: { force?: boolean }): Promise<void> {
   const proc = runtimeProcess;
   runtimeProcess = null;
   runtimePort = null;
+  runtimeModel = null;
   isReady = false;
   startPromise = null;
   try { proc.kill("SIGTERM"); } catch { /* ignore */ }
@@ -425,8 +432,8 @@ export function getEmbeddingsStatus(): EmbeddingsStatus {
   return {
     running,
     port: running ? runtimePort : null,
-    activeModelId: null,
-    defaultModelId: EMBED_MODEL_ID,
+    activeModelId: running ? runtimeModel : null,
+    defaultModelId: getDefaultModelId(),
     installed: resolveBinaryPath() !== null,
     error: bootError || null,
     reindexInProgress,
@@ -438,19 +445,13 @@ export function getEmbeddingsStatus(): EmbeddingsStatus {
   };
 }
 
-export function isReadyForInference(): boolean {
-  return isReady && runtimeProcess !== null && runtimePort !== null;
-}
-
 export function stopRuntimeSync(): void {
   if (runtimeProcess) {
     try { runtimeProcess.kill("SIGKILL"); } catch { /* ignore */ }
     runtimeProcess = null;
     runtimePort = null;
+    runtimeModel = null;
     isReady = false;
     startPromise = null;
   }
 }
-
-export const MODELS_DIRECTORY = EMBEDDING_MODELS_DIR;
-export const BINARY_DIRECTORY = LOCAL_BIN_DIR;
