@@ -1,14 +1,13 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import { FileText, Plus, Wand2, ChevronDown, ChevronRight } from "lucide-react";
+import { FileText, Plus, Wand2 } from "lucide-react";
 import { requestNoteFind } from "@/lib/note-find";
 import { useHiddenPersonaIds, withoutPersonaNotes } from "@/lib/persona-notes";
 import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { EmptyState } from "@/components/ui/empty-state";
 import { MIN_NOTES_SIDEBAR_WIDTH, MAX_NOTES_SIDEBAR_WIDTH } from "@/store/slices/ui";
 import { NoteEditor } from "./note-editor";
 import { PrdModal } from "./notes-view/PrdModal";
