@@ -1,0 +1,590 @@
+/**
+ * The World Tree and its first realm, the Bifröst.
+ *
+ * The fire rule: the hearth never leaves the valley. Climbing the tree takes an
+ * ember of the hearth's fire into the hero's lantern (`EMBER_TITHE` fuel), and
+ * the valley stands still while the hero is away, as it does for a cavern trip
+ * (`suspendSurface`). Up here the ember is everything: its fuel is the time the
+ * hero has, and its glow is how much of the bridge of light they can see. If it
+ * goes out, the bridge goes with it and the hero wakes by the hearth, which has
+ * only lost the tithe. Reaching Heimdall with fire left brings the rest home,
+ * with his gifts. A climb can never put the hearth out.
+ *
+ * The tree's root opens on the rim from `ROOT_DAY` (Act II). Each day the hero
+ * picks one expedition: the cavern or the tree (they share `caveAttempted`).
+ */
+import { mulberry32 } from "../../pixel/terrain";
+import { BRIDGE_LEN, bridgePoint, HEIMDALL_REACH, HEIMDALL_Y, holeAt, POSTS, postAt, postSpot, spanAt } from "../bifrost";
+import { WORLD_R } from "../tuning";
+import type { Enemy, StoryCard } from "../sim";
+import type { SimCtx } from "./ctx";
+
+/** The day the World Tree's root opens: dawn of Act II. */
+export const ROOT_DAY = 4;
+/** Fuel a climb takes from the hearth into the lantern. */
+export const EMBER_TITHE = 20;
+/** The hearth must keep at least this much after the tithe, or the root won't open. */
+export const HEARTH_KEEP = 35;
+/** How close the hero must stand to the root to climb. */
+const ROOT_REACH = 42;
+/** The ember's steady burn on the bridge, per tick (0.25 fuel a second). */
+export const EMBER_DRAIN = 0.25 / 60;
+/** Lighting a rune post costs this much of the ember. */
+export const POST_COST = 2;
+/** How close the hero must stand to light a post, and the warm ring of a lit one. */
+const POST_REACH = 38;
+const POST_WARMTH = 42;
+/** A missed step through a hole: the light catches the hero at the last post, for this much ember. */
+export const CATCH_COST = 4;
+const CATCH_TICKS = 44;
+/** Void gusts: the warning before one lands, the fuel it tears off, and the gap between them. */
+export const VOID_GUST_WARN = 120;
+export const VOID_GUST_COST = 3;
+const VOID_GUST_GAP = 300;
+const VOID_GUST_SPREAD = 240;
+/** Snuffers: how fast they drift, how close they latch, and what they drink while latched (1 fuel a second). */
+const SNUFFER_SPEED = 0.95;
+const SNUFFER_LATCH = 12;
+export const SNUFFER_DRAIN = 1 / 60;
+/** A rainbow shard: what it gives the hearth when it comes home. */
+export const SHARD_FUEL = 36;
+/** Heimdall's horn: the share of tonight's raiders who still come. */
+export const HORN_RAIDERS = 0.67;
+
+/** The ember's light on the bridge, from its fuel. */
+export function emberLight(fuel: number): number {
+  return fuel <= 0 ? 0 : 46 + fuel * 5.2;
+}
+
+/** Heimdall's judgement of an ember that arrives with `fuel`, with `lit` posts lit this run: 1 to 3. */
+export function giftTier(fuel: number, lit: number): 1 | 2 | 3 {
+  const base = fuel >= 12 ? 3 : fuel >= 6 ? 2 : 1;
+  return Math.min(3, base + (lit >= 3 ? 1 : 0)) as 1 | 2 | 3;
+}
+
+/** A climb in progress. */
+export interface RealmState {
+  kind: "bifrost";
+  /** Fuel in the lantern, and what it held at the start. */
+  ember: number;
+  emberMax: number;
+  /** Where a missed step puts the hero back: the start, or the last post they stood at. */
+  safeY: number;
+  /** Spans whose snuffers have risen already. */
+  risen: number[];
+  /** Ticks to the next void gust, and the warning before it lands. */
+  gustCd: number;
+  gustWarn: number;
+  /** A missed step being caught: ticks left, and the post it carries the hero to. */
+  catchT: number;
+  catchY: number;
+  /** Ticks since the climb began (the arrival fades in). */
+  t: number;
+}
+
+/** What Heimdall gave today: it takes effect tonight. */
+export interface RealmGift {
+  day: number;
+  tier: 1 | 2 | 3;
+  /** Where tonight's raiders come from (radians, as the night's spawn bearing). */
+  bearing: number;
+}
+
+/** What the realm keeps between climbs, and saves. */
+export interface RealmSave {
+  litPosts?: number[];
+  climbs?: number;
+  gift?: RealmGift;
+}
+
+export type RealmCtx = Pick<SimCtx,
+  | "addScore" | "banner" | "burst" | "calm" | "canWalkTo" | "caveAttempted" | "caveEntrances" | "day" | "enemies" | "events"
+  | "fire" | "groundHeight" | "hero" | "nextId" | "particles" | "phase" | "pops" | "rand" | "riverCenterY" | "riverHalfWidth"
+  | "rocks" | "seed" | "shake" | "soundAt" | "state" | "suspendSurface" | "surfaceZ" | "tellStory" | "trees" | "village"
+  | "stepProjectiles" | "stepParticles"> & {
+  /** Moves the hero on the bridge (input, dash, auto-attack), as `stepHero` does on the surface. */
+  readonly stepRealmHero: () => void;
+  readonly openStoryCard: (card: StoryCard) => void;
+  /** Clears held keys, drags and a walk target, so nothing carries across a scene change. */
+  readonly clearMovementInput: () => void;
+};
+
+export class RealmSystem {
+  /** The World Tree's root on the rim: placed with the world, open from `ROOT_DAY`. */
+  root: { x: number; y: number; z: number } | null = null;
+  /** The climb in progress, if any. */
+  realm: RealmState | null = null;
+  /** Rune posts lit this run (they stay lit, so later crossings are brighter). */
+  litPosts: boolean[] = POSTS.map(() => false);
+  /** Climbs this run, and Heimdall's gift for tonight. */
+  climbs = 0;
+  gift: RealmGift | null = null;
+  private restoreSurface: (() => void) | null = null;
+
+  constructor(private readonly ctx: RealmCtx) {}
+
+  /** A new run while climbing: put the valley back first, then forget the climb. */
+  abandon(): void {
+    this.restoreSurface?.();
+    this.reset();
+  }
+
+  /** A new run: no climb, no posts lit. The root is placed again with the world. */
+  reset(): void {
+    this.realm = null;
+    this.restoreSurface = null;
+    this.litPosts = POSTS.map(() => false);
+    this.climbs = 0;
+    this.gift = null;
+  }
+
+  /**
+   * Find the root a clear spot on the rim, on a compass axis away from the cave
+   * mouths (which sit on the diagonals) and the village. It draws from its own
+   * seeded roll and moves nothing, so the valley is laid out as before.
+   */
+  placeRoot(): void {
+    const roll = mulberry32(this.ctx.seed ^ 0x59474452);
+    const start = Math.floor(roll() * 4);
+    const village = this.ctx.village;
+    for (let tries = 0; tries < 48; tries++) {
+      const axis = (start + tries) % 4;
+      const a = axis * Math.PI / 2 + (roll() - 0.5) * 0.5;
+      const r = WORLD_R * (0.7 + roll() * 0.16);
+      const x = Math.cos(a) * r, y = Math.sin(a) * r;
+      if (!this.clearAt(x, y)) continue;
+      if (village && Math.hypot(x - village.x, y - village.y) < 260) continue;
+      if (this.ctx.caveEntrances.some(c => Math.hypot(c.x - x, c.y - y) < 220)) continue;
+      this.root = { x, y, z: this.ctx.groundHeight(x, y) };
+      return;
+    }
+    this.root = null;
+  }
+
+  /** Walkable ground with room round it for the root's arch: no water, trunks or rocks. */
+  private clearAt(x: number, y: number): boolean {
+    if (Math.abs(y - this.ctx.riverCenterY(x)) < this.ctx.riverHalfWidth(x) + 40) return false;
+    for (const [dx, dy] of [[0, 0], [0, -26], [22, 0], [-22, 0], [0, 22]]) {
+      if (!this.ctx.canWalkTo(x + dx, y + dy)) return false;
+    }
+    if (this.ctx.trees.some(t => Math.hypot(t.x - x, t.y - y) < 38)) return false;
+    return !this.ctx.rocks.some(r => r.kind !== "flower" && Math.hypot(r.x - x, r.y - y) < 34);
+  }
+
+  /**
+   * The root's arch and trunk stop the hero (from Act II, when it breaks
+   * through). Only the hero: foes and the valley's other walkers are untouched.
+   */
+  blocksHero(x: number, y: number): boolean {
+    const root = this.root;
+    if (!root || this.ctx.day < ROOT_DAY || Math.abs(x - root.x) > 90 || Math.abs(y - root.y) > 90) return false;
+    // The doorway faces the camp: local −y points at the fire.
+    const d = Math.hypot(root.x, root.y) || 1;
+    const fx = -root.x / d, fy = -root.y / d;
+    const rx = -fy, ry = fx;
+    const lx = (x - root.x) * rx + (y - root.y) * ry;
+    const ly = -((x - root.x) * fx + (y - root.y) * fy);
+    if (Math.hypot(lx - 2, ly - 52) < 36) return true;
+    return Math.abs(lx) > 13 && Math.abs(lx) < 36 && ly > -2 && ly < 20;
+  }
+
+  /** The root is there and open today (from Act II), whether or not the hero can climb now. */
+  get rootOpen(): boolean {
+    return !!this.root && this.ctx.day >= ROOT_DAY && this.ctx.state === "play";
+  }
+
+  /** The hero stands at the open root by day. */
+  get nearRoot(): boolean {
+    const root = this.root;
+    return this.rootOpen && !this.realm && this.ctx.phase === "day" && !!root &&
+      Math.hypot(this.ctx.hero.x - root.x, this.ctx.hero.y - root.y) <= ROOT_REACH;
+  }
+
+  /** Why the hero at the root can't climb, or null when they can. */
+  get climbBlocked(): "used" | "hearth" | null {
+    if (this.ctx.caveAttempted) return "used";
+    if (!this.ctx.fire.lit || this.ctx.fire.fuel < EMBER_TITHE + HEARTH_KEEP) return "hearth";
+    return null;
+  }
+
+  get canClimb(): boolean {
+    return this.nearRoot && this.climbBlocked === null;
+  }
+
+  /** Climb: the hearth gives the lantern its tithe, the valley stands still, and the bridge begins. */
+  climb(): boolean {
+    if (!this.canClimb) return false;
+    const fire = this.ctx.fire;
+    fire.fuel -= EMBER_TITHE;
+    fire.level = fire.fuel >= 85 ? 3 : fire.fuel >= 45 ? 2 : 1;
+    fire.lowFuel = fire.fuel < 25;
+    this.ctx.caveAttempted = true;
+    this.climbs++;
+    this.restoreSurface = this.ctx.suspendSurface((this.ctx.seed ^ Math.imul(this.climbs, 0x2c1b3c6d) ^ 0x42494652) >>> 0);
+    this.realm = {
+      kind: "bifrost", ember: EMBER_TITHE, emberMax: EMBER_TITHE, safeY: 30, risen: [],
+      gustCd: VOID_GUST_GAP, gustWarn: 0, catchT: 0, catchY: 30, t: 0,
+    };
+    const start = bridgePoint(30);
+    Object.assign(this.ctx.hero, {
+      x: start.x, y: start.y, z: start.z, yaw: 0, vx: 0, vy: 0,
+      dashTimer: 0, knockdownTimer: 0, knockVx: 0, knockVy: 0, hurtTimer: 0,
+    });
+    this.ctx.clearMovementInput();
+    this.ctx.events.push("sting-cave");
+    this.ctx.banner("THE BIFROST · KEEP THE EMBER ALIVE", "#c8b4ff");
+    return true;
+  }
+
+  // ── On the bridge ─────────────────────────────────────────────────────────
+
+  /** The unlit post the hero stands by, if the ember can pay for it. */
+  get postToLight(): number {
+    const r = this.realm;
+    if (!r || r.catchT > 0) return -1;
+    const h = this.ctx.hero;
+    return POSTS.findIndex((_, i) => !this.litPosts[i] &&
+      Math.hypot(postSpot(i).x - h.x, postSpot(i).y - h.y) <= POST_REACH);
+  }
+
+  get canLightPost(): boolean {
+    const i = this.postToLight;
+    return i >= 0 && (this.realm?.ember ?? 0) > POST_COST + 0.5;
+  }
+
+  /** On the branch where the climb began, the hero can turn back. */
+  get canClimbDown(): boolean {
+    const r = this.realm;
+    return !!r && r.catchT <= 0 && this.ctx.hero.y < 70;
+  }
+
+  /** The hero's light (radius) up here: the ember's glow. */
+  get light(): number {
+    return emberLight(this.realm?.ember ?? 0);
+  }
+
+  /** Whether a lit post's warmth reaches the hero (the ember stops burning down there). */
+  get warm(): boolean {
+    const h = this.ctx.hero;
+    return POSTS.some((_, i) => this.litPosts[i] && Math.hypot(postSpot(i).x - h.x, postSpot(i).y - h.y) <= POST_WARMTH);
+  }
+
+  /** The contextual action up here: light a post, or climb back down. */
+  interact(): boolean {
+    if (!this.realm || this.realm.catchT > 0) return false;
+    if (this.canLightPost) return this.lightPost(this.postToLight);
+    if (this.canClimbDown) {
+      this.leave("down");
+      return true;
+    }
+    return false;
+  }
+
+  lightPost(i: number): boolean {
+    const r = this.realm;
+    if (!r || i < 0 || this.litPosts[i] || r.ember <= POST_COST + 0.5) return false;
+    r.ember -= POST_COST;
+    this.litPosts[i] = true;
+    const p = postSpot(i);
+    this.ctx.burst(p.x, p.y, p.z + 22, "#ffd58c", 18);
+    this.ctx.soundAt("world-fire-light", p);
+    this.ctx.events.push("feed");
+    this.ctx.addScore(60);
+    this.ctx.pops.push({ text: `RUNE POST LIT · -${POST_COST} EMBER`, color: "#ffd58c", x: p.x, y: p.y, z: p.z + 34, life: 60 });
+    return true;
+  }
+
+  step(): void {
+    const r = this.realm;
+    if (!r) return;
+    r.t++;
+    if (r.catchT > 0) {
+      this.stepCatch(r);
+      this.ctx.stepParticles();
+      return;
+    }
+    this.ctx.stepRealmHero();
+    const h = this.ctx.hero;
+    this.ctx.stepProjectiles();
+    this.stepSnuffers(r);
+    this.ctx.stepParticles();
+
+    // The ember burns down, unless a lit post's warmth holds it.
+    if (!this.warm) r.ember -= EMBER_DRAIN;
+
+    const post = postAt(h.y);
+    if (post >= 0 && h.y > r.safeY) r.safeY = POSTS[post];
+
+    const span = spanAt(h.y);
+    if (span && span.snuffers > 0 && !r.risen.includes(span.index)) {
+      r.risen.push(span.index);
+      this.raiseSnuffers(span.snuffers, h.y);
+    }
+    this.stepGusts(r, !!span?.gusts);
+
+    if (r.ember <= 0) {
+      this.emberOut();
+      return;
+    }
+    if (holeAt(h.x, h.y) && h.dashTimer <= 0) {
+      this.missStep(r);
+      return;
+    }
+    if (h.y >= HEIMDALL_Y - HEIMDALL_REACH) this.reachHeimdall(r);
+  }
+
+  /** A step into a hole: the light catches the hero and carries them back to the last post. */
+  private missStep(r: RealmState): void {
+    r.catchT = CATCH_TICKS;
+    r.catchY = r.safeY;
+    r.ember -= CATCH_COST;
+    const h = this.ctx.hero;
+    h.vx = h.vy = 0;
+    this.ctx.clearMovementInput();
+    this.ctx.burst(h.x, h.y, h.z + 6, "#c8b4ff", 14);
+    this.ctx.events.push("hero-hurt");
+    if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 2);
+    this.ctx.banner(`THE LIGHT CAUGHT YOU · -${CATCH_COST} EMBER`, "#c8b4ff");
+  }
+
+  private stepCatch(r: RealmState): void {
+    r.catchT--;
+    const h = this.ctx.hero;
+    // Halfway through the fade, the hero is set down on the last post's platform.
+    if (r.catchT === CATCH_TICKS >> 1) {
+      const p = bridgePoint(r.catchY + 12);
+      Object.assign(h, { x: p.x, y: p.y, z: p.z, yaw: 0, vx: 0, vy: 0, dashTimer: 0 });
+      for (const e of this.ctx.enemies) if (this.snuffer(e)?.latched) this.snuffer(e)!.latched = false;
+    }
+    if (r.catchT <= 0 && r.ember <= 0) this.emberOut();
+  }
+
+  private stepGusts(r: RealmState, gusty: boolean): void {
+    if (r.gustWarn > 0) {
+      if (--r.gustWarn > 0) return;
+      const h = this.ctx.hero;
+      const sheltered = POSTS.some((_, i) => Math.hypot(postSpot(i).x - h.x, postSpot(i).y - h.y) <= POST_WARMTH);
+      this.ctx.events.push("storm-gust");
+      if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 3);
+      if (sheltered) {
+        this.ctx.pops.push({ text: "THE POST SHELTERED YOU", color: "#c8b4ff", x: h.x, y: h.y, z: h.z + 26, life: 50 });
+      } else {
+        r.ember -= VOID_GUST_COST;
+        this.ctx.pops.push({ text: `-${VOID_GUST_COST} EMBER`, color: "#ff9e44", x: h.x, y: h.y, z: h.z + 26, life: 50 });
+      }
+      r.gustCd = VOID_GUST_GAP + Math.floor(this.ctx.rand() * VOID_GUST_SPREAD);
+      return;
+    }
+    if (!gusty) return;
+    if (--r.gustCd > 0) return;
+    r.gustWarn = VOID_GUST_WARN;
+    this.ctx.banner("A GUST FROM THE VOID · SHELTER BY A POST", "#c8b4ff");
+  }
+
+  // ── Snuffers ───────────────────────────────────────────────────────────────
+  //
+  // Pale, burned-out flames: what a fire becomes when it is fed until nothing
+  // is left, like the raiders below, only cold. They rise from the void, go for
+  // the lantern and drink it until struck. They are foes the hero's attacks
+  // already know how to hit (a bat's body and tuning), moved by the realm.
+
+  private snuffer(e: Enemy): SnufferBrain | undefined {
+    return (e.brain as { snuffer?: SnufferBrain } | undefined)?.snuffer;
+  }
+
+  private raiseSnuffers(count: number, y: number): void {
+    const hp = 14 + this.ctx.day;
+    for (let i = 0; i < count; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const sy = y + 90 + i * 55 + this.ctx.rand() * 30;
+      const lat = side * (60 + this.ctx.rand() * 50);
+      const p = bridgePoint(Math.min(sy, BRIDGE_LEN));
+      const id = this.ctx.nextId();
+      this.ctx.enemies.push({
+        id, kind: "bat", x: p.x + lat, y: p.y, z: p.z + 10, vx: 0, vy: 0, yaw: 0,
+        hp, maxHp: hp, speed: SNUFFER_SPEED, damage: 0, hitFlash: 0, attackCd: 0, accent: "#c8e6ff",
+        // A bat's brain shape (so the hero's blows judge its height), plus the snuffer's own.
+        brain: { altitude: 8, swoopPhase: "cruise", swoopTimer: 0, flankSign: side, snuffer: { latched: false, cool: 0, phase: this.ctx.rand() * 6.28 } },
+      });
+    }
+    this.ctx.banner("SNUFFERS RISE FROM THE VOID · STRIKE THEM", "#c8e6ff");
+  }
+
+  private stepSnuffers(r: RealmState): void {
+    const h = this.ctx.hero;
+    const enemies = this.ctx.enemies;
+    for (let i = enemies.length - 1; i >= 0; i--) {
+      const e = enemies[i];
+      if (e.hp <= 0) {
+        enemies.splice(i, 1);
+        continue;
+      }
+      const b = this.snuffer(e);
+      if (!b) continue;
+      // A blow knocks it off the lantern for a moment.
+      if (e.hitFlash > 0 && b.latched) {
+        b.latched = false;
+        b.cool = 40;
+      }
+      if (e.hitFlash > 0) e.hitFlash--;
+      if (e.struck) e.struck--;
+      if (b.cool > 0) b.cool--;
+      if (e.chilled) e.chilled--;
+      b.phase += 0.08;
+      // A rope arrow pins it in the air.
+      if (e.pinned && e.pinned > 0) {
+        e.pinned--;
+        b.latched = false;
+        continue;
+      }
+      // The lantern hangs at the hero's right hip.
+      const lx = h.x + Math.cos(h.yaw) * 6, ly = h.y - Math.sin(h.yaw) * 6, lz = h.z + 10;
+      const dx = lx - e.x, dy = ly - e.y, d = Math.hypot(dx, dy);
+      if (b.latched || (d <= SNUFFER_LATCH && b.cool <= 0)) {
+        if (!b.latched) {
+          b.latched = true;
+          this.ctx.soundAt("fire-sputter", e);
+          this.ctx.pops.push({ text: "A SNUFFER LATCHED ON", color: "#c8e6ff", x: e.x, y: e.y, z: e.z + 20, life: 45 });
+        }
+        e.x = lx + Math.cos(b.phase) * 7;
+        e.y = ly + Math.sin(b.phase) * 7;
+        e.z = lz + 2 + Math.sin(b.phase * 1.7) * 2;
+        r.ember -= SNUFFER_DRAIN;
+        if ((r.t & 15) === 0) {
+          this.ctx.particles.push({ x: e.x, y: e.y, z: e.z, vx: 0, vy: 0, vz: 0.5, size: 2, color: "#9fb8d8",
+            life: 26, maxLife: 26, kind: "smoke" });
+        }
+        continue;
+      }
+      const speed = e.speed * (e.chilled ? 0.55 : 1);
+      e.x += (dx / d) * speed;
+      e.y += (dy / d) * speed;
+      e.z += (lz + Math.sin(b.phase) * 4 - e.z) * 0.05;
+      e.yaw = Math.atan2(dx, dy);
+    }
+  }
+
+  // ── Leaving ────────────────────────────────────────────────────────────────
+
+  /** Heimdall judges the ember: it still burns, so he lets the hero pass, and sends them home with his gifts. */
+  private reachHeimdall(r: RealmState): void {
+    const lit = this.litPosts.filter(Boolean).length;
+    const tier = giftTier(r.ember, lit);
+    const bearing = mulberry32((this.ctx.seed ^ Math.imul(this.ctx.day, 0x9e3779b1)) >>> 0)() * Math.PI * 2;
+    this.gift = { day: this.ctx.day, tier, bearing };
+    const fuelHome = Math.max(0, r.ember);
+    this.ctx.addScore(250 + tier * 100);
+    this.leave("heimdall");
+    const fire = this.ctx.fire;
+    const before = fire.fuel;
+    fire.fuel = Math.min(fire.maxFuel, fire.fuel + fuelHome + (tier >= 2 ? SHARD_FUEL : 0));
+    fire.level = fire.fuel >= 85 ? 3 : fire.fuel >= 45 ? 2 : 1;
+    fire.lowFuel = fire.fuel < 25;
+    fire.stoked = 25;
+    const gained = Math.round(fire.fuel - before);
+    this.ctx.openStoryCard({
+      kind: "left",
+      title: "HEIMDALL'S GATE",
+      accent: "#c8b4ff",
+      lines: [
+        "THE WATCHER OF THE BRIDGE LOOKS AT YOUR EMBER. IT STILL BURNS, SO HE LETS YOU PASS.",
+        "A FLASH OF LIGHT SETS YOU DOWN BY YOUR FIRE.",
+      ],
+      costs: [
+        `HIS WORD: TONIGHT THEY COME FROM THE ${compass(bearing)}`,
+        ...(tier >= 2 ? [`A RAINBOW SHARD BURNS IN YOUR HEARTH (+${SHARD_FUEL})`] : []),
+        ...(tier >= 3 ? ["GJALLARHORN SOUNDS: FEWER RAIDERS TONIGHT"] : []),
+        `THE HEARTH GAINS ${gained} FIRE`,
+      ],
+    });
+  }
+
+  /** The ember went out: the bridge fades and the hero wakes by the hearth, which only lost the tithe. */
+  private emberOut(): void {
+    this.leave("fell");
+    this.ctx.events.push("hero-hurt");
+    this.ctx.openStoryCard({
+      kind: "fell",
+      title: "THE EMBER WENT OUT",
+      accent: "#c8b4ff",
+      lines: ["THE BRIDGE OF LIGHT FADED UNDER YOU.", "YOU WAKE BY YOUR FIRE. IT STILL BURNS."],
+      costs: [`THE HEARTH GAVE ${EMBER_TITHE} TO THE LANTERN`, "THE WORLD TREE IS CLOSED UNTIL DAWN"],
+    });
+  }
+
+  /** Back to the valley: by the hearth after Heimdall or a fall, at the root after climbing down. */
+  private leave(how: "heimdall" | "fell" | "down"): void {
+    const r = this.realm;
+    if (!r) return;
+    const ember = Math.max(0, r.ember);
+    this.realm = null;
+    this.restoreSurface?.();
+    this.restoreSurface = null;
+    this.ctx.clearMovementInput();
+    const h = this.ctx.hero;
+    if (how === "down") {
+      // The lantern's fire goes back the way it came, into the hearth.
+      const fire = this.ctx.fire;
+      fire.fuel = Math.min(fire.maxFuel, fire.fuel + ember);
+      fire.level = fire.fuel >= 85 ? 3 : fire.fuel >= 45 ? 2 : 1;
+      fire.lowFuel = fire.fuel < 25;
+      this.ctx.banner(`BACK IN THE VALLEY · ${Math.round(ember)} FIRE BACK TO THE HEARTH`, "#c8b4ff");
+      return;
+    }
+    const fire = this.ctx.fire;
+    const spot = [[0, 30], [0, -30], [30, 0], [-30, 0]].find(([dx, dy]) => this.ctx.canWalkTo(fire.x + dx, fire.y + dy)) ?? [0, 30];
+    Object.assign(h, {
+      x: fire.x + spot[0], y: fire.y + spot[1], yaw: Math.atan2(-spot[0], -spot[1]),
+      vx: 0, vy: 0, dashTimer: 0, knockdownTimer: 0, knockVx: 0, knockVy: 0, hurtTimer: 0,
+    });
+    h.z = this.ctx.surfaceZ(h.x, h.y);
+    this.ctx.burst(h.x, h.y, h.z + 10, "#c8b4ff", 16);
+  }
+
+  // ── Tonight ────────────────────────────────────────────────────────────────
+
+  /** Tonight's raid bearing, when Heimdall told it. */
+  raidBearing(): number | null {
+    return this.gift && this.gift.day === this.ctx.day ? this.gift.bearing : null;
+  }
+
+  /** Whether Heimdall's horn thins tonight's raid. */
+  get hornTonight(): boolean {
+    return !!this.gift && this.gift.day === this.ctx.day && this.gift.tier >= 3;
+  }
+
+  /** At dusk, the ticker repeats his word. */
+  duskWord(): void {
+    const bearing = this.raidBearing();
+    if (bearing === null) return;
+    this.ctx.tellStory(`HEIMDALL'S WORD: TONIGHT THEY COME FROM THE ${compass(bearing)}`);
+  }
+
+  // ── Saves ──────────────────────────────────────────────────────────────────
+
+  save(): RealmSave | undefined {
+    const lit = this.litPosts.flatMap((on, i) => on ? [i] : []);
+    if (!lit.length && !this.climbs && !this.gift) return undefined;
+    return { litPosts: lit.length ? lit : undefined, climbs: this.climbs || undefined, gift: this.gift ?? undefined };
+  }
+
+  load(save: RealmSave | undefined): void {
+    this.litPosts = POSTS.map((_, i) => !!save?.litPosts?.includes(i));
+    this.climbs = save?.climbs ?? 0;
+    this.gift = save?.gift ? { ...save.gift } : null;
+  }
+}
+
+interface SnufferBrain {
+  latched: boolean;
+  /** Ticks before it can latch again after a blow. */
+  cool: number;
+  phase: number;
+}
+
+/** A bearing as the compass point it comes from (the night spawns at `cos`, `sin` of it). */
+export function compass(bearing: number): string {
+  const names = ["E", "NE", "N", "NW", "W", "SW", "S", "SE"];
+  const a = ((bearing % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  return names[Math.round(a / (Math.PI / 4)) % 8];
+}

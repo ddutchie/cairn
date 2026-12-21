@@ -139,6 +139,7 @@ function actCardText(act: Act, detail: ActCardDetail): ActCard | null {
         costs: [
           "SALVAGE BEAMS FROM THE RUINS · MIND THE EMBERS",
           "RAIDERS COME FROM THE RUINS",
+          "THE WORLD TREE'S ROOT HAS OPENED ON THE RIM",
           "A STORM, AND A GIANT TITAN, ON NIGHT 6",
         ],
       };

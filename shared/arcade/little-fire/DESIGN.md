@@ -171,6 +171,31 @@ Each cavern has a marked cache, usually in a side wing. Clear the room to choose
 
 **The afterlife look** (`sim.afterlife`): a Valhalla run, any run past the Cinder Trial, and the title screen while the toggle is on. The renderer eases it in (`hellK`): the sky burns ember red by day and blood dark by night, the grade pushes reds and pulls greens and blues down, embers and ash drift over the screen (unless it snows or rains), and the world burns, as the VR game's Valhalla set vegetation alight. `passes/afterlife.ts` puts small voxel flames (the campfire's fire, in its `lite` build: a core, two body cubes and a spark) on a mesh's upper vertices, spread as far apart as they go (cached per mesh): six on each tree's crown, swaying with it; six along each bridge; four on the tent's ridge; three on crags, ruins, runestones and cave arches. Every other fence post carries one. Trees, bridges, fences and the tent are charred dark under them. The flames cost about 0.7 ms a frame at the camp on desktop (about 1.2 ms before the `lite` build).
 
+### The World Tree and the Bifröst
+
+**Built** (`systems/realm.ts`, `bifrost.ts`, `passes/realm/bifrost.ts`, `passes/world-tree.ts`). The cavern goes down; the World Tree goes up. Plan: the Claude Doc "A Little Fire: Norse realms sub-game plan".
+
+**The fire rule.** The hearth never leaves the valley, and a climb can never put it out. Climbing takes an ember of the hearth's fire into the hero's lantern (`EMBER_TITHE`, 20 fuel), refused while the hearth would keep less than `HEARTH_KEEP` (35). The valley stands still while the hero is up the tree: the climb reuses the cavern's `suspendSurface`, so the clock, the fire's burn and every surface system wait. Up there the ember is everything: it burns down (0.25 a second), its fuel sets the lantern's light (`emberLight`), and the bridge only shows where a light reaches. If it goes out, the bridge fades, the hero wakes by the hearth (which has only lost the tithe) and the tree is closed until dawn. Fire left in the lantern goes back into the hearth, from Heimdall or by climbing back down.
+
+**The root.** A root of the World Tree breaks through the rim at dawn of Act II (`ROOT_DAY` 4): two great roots arching into a doorway that faces the camp, with the trunk rising behind. It is placed with the world from its own seeded roll, on a compass axis clear of the cave mouths, the village, the river, trunks and rocks, and moves nothing. The Act II card says it has opened; the compass shows WORLD TREE by day while the climb is open. The arch and trunk stop the hero only. Each day is one expedition: the cavern or the tree (they share `caveAttempted`), so in Act III a day spent climbing is a day the guardian is not wounded.
+
+**The Bifröst.** A bridge of light from the tree's first branch to Heimdall's gate, the same every run, laid out far off the valley's map (`REALM_X`) so nothing on the surface is ever nearby. Six spans between five rune posts, one hazard added per span:
+
+| Span | Hazard |
+|---|---|
+| 1 | None: learn that the bridge only shows inside your light |
+| 2 | Broken planks: holes that only show inside the light. A step into one is caught by the light at the last post, for 4 ember |
+| 3 | Void gusts, telegraphed 2 s ahead: 3 ember unless sheltered by a post |
+| 4 | Snuffers (2): pale, burned-out flames that latch onto the lantern and drink 1 ember a second until struck |
+| 5 | Gusts, snuffers (2) and more holes |
+| 6 | The long dark: no post, four holes and three snuffers |
+
+Rune posts cost 2 ember to light, stay lit for the run (saved), light the deck round them and hold the ember while the hero stands in their warmth. Snuffers are foes the hero's attacks already hit (a bat's body and tuning, with `damage` 0), moved by the realm; they never hurt the hero, so the climb cannot end the run.
+
+**Heimdall's gate.** He judges the ember, never the hearth (`giftTier`): 12+ fuel is bright, 6+ steady, less faint, and three or more lit posts raise it a step. Every crossing earns his word: tonight's raiders all come from the side he names (the dusk ticker repeats it). Steady adds a rainbow shard (36 fuel into the hearth). Bright adds Gjallarhorn: a third fewer raiders tonight. A flash of light sets the hero down by the fire with a card.
+
+**Not yet.** The Crown hub and Ratatoskr, and the later realms (Niflheim, Jötunheim, Svartalfheim, Muspelheim, Helheim). The sheet and map are off on the bridge. Untested on a phone and in the native Metal view.
+
 ### What we are not porting
 
 - **Map swaps** between acts (dissolve, new prop pool, moving lake). The valley changes in place instead.

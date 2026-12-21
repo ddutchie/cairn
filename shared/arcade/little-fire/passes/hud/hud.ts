@@ -13,6 +13,7 @@ import { GUST_WARN, WINDBREAK_COST } from "../../tuning";
 import { actForDay, bossBarName } from "../../acts";
 import type { FrameCtx } from "../frame";
 import { inValhalla } from "../../oaths";
+import { EMBER_TITHE, HEARTH_KEEP } from "../../systems/realm";
 import { drawOathPanel, drawStoryCard, drawNomadTrade, drawNpcTrade, drawNpcUnlock, getStoryCardRect } from "./overlays";
 
 export type HudFrame = Pick<FrameCtx,
@@ -224,6 +225,15 @@ export function drawHud(f: HudFrame): void {
     const hunting = g && !g.defeated && actForDay(s.day)?.number === 3;
     f.bevelButton(s.feedButtonRect(), hunting ? `ENTER CAVERN · GUARDIAN ${Math.ceil((g.hp / g.maxHp) * 100)}%` : "ENTER CAVERN", {
       bg: "#293e5b", accent: "#a8d7ff", fg: "#eff8ff", keyBadge: kbE, depth: 3,
+    });
+  } else if (s.nearRoot) {
+    // The World Tree: the climb takes an ember of the hearth into the lantern.
+    const blocked = s.realmSystem.climbBlocked;
+    f.bevelButton(s.feedButtonRect(), blocked === "used" ? "THE TREE IS CLOSED UNTIL DAWN"
+      : blocked === "hearth" ? `HEARTH TOO LOW · NEEDS ${EMBER_TITHE + HEARTH_KEEP}`
+      : `CLIMB · ${EMBER_TITHE} FIRE TO THE LANTERN`, {
+      bg: blocked ? "#2a2436" : "#3a2c5c", accent: blocked ? "#6b6380" : "#c8b4ff", fg: blocked ? "#9b93b0" : "#f4efff",
+      keyBadge: blocked ? null : kbE, disabled: !!blocked, depth: 3,
     });
   } else if (ev) {
     const fb = s.feedButtonRect();
@@ -456,6 +466,10 @@ export function drawCompassStrip(f: HudFrame, cam: Cam3D, lx: number, rx: number
   ];
   if (s.caveEntrance && !s.hasAttemptedCave && s.phase === "day") {
     markers.push({ ...s.caveEntrance, label: "OPEN CAVE", col: "#a8eaff", hot: true, showLabel: true });
+  }
+  const root = s.realmSystem.root;
+  if (root && s.realmSystem.rootOpen && !s.hasAttemptedCave && s.phase === "day") {
+    markers.push({ x: root.x, y: root.y, label: "WORLD TREE", col: "#c8b4ff", hot: true, showLabel: true });
   }
   if (s.edgeEvent && !s.edgeEvent.claimed) {
     const d = Math.hypot(s.edgeEvent.x - s.hero.x, s.edgeEvent.y - s.hero.y);

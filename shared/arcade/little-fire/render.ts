@@ -64,6 +64,8 @@ import { drawMapOverlay } from "./passes/hud/map-overlay";
 import { drawCharacterSheet, drawTitle, drawGameOver } from "./passes/hud/panels";
 import { drawSettingsPanel } from "./passes/hud/settings-panel";
 import { drawCave } from "./passes/cave/cave";
+import { drawBifrost } from "./passes/realm/bifrost";
+import { deckZ, onBridge } from "./bifrost";
 import { appendSkyBoltLights, skyBoltFlash } from "./passes/projectiles";
 
 export { fireLightAtten, phaseGrade, rigSun, sunVisibility, type RigSun } from "../pixel/daycycle";
@@ -747,6 +749,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const room = this.sim.caveRoom;
     // Off-floor rock must return a deep sentinel (-9999), not 0: at deep cavern levels (z = -48..-126),
     // a z=0 rock plane sits far above the floor and intercepts click rays before they reach pots/tiles.
+    if (this.sim.realm) {
+      // The Bifröst: only the deck catches a tap; the void lets it fall through.
+      const hit = raycastHeightfield(cam, sx, sy, this.W, this.H, (x, y) => onBridge(x, y) ? deckZ(y) : -9999,
+        { start: 20, maxDist: 600, step: 8, refine: 4 });
+      return hit ? { x: hit.x, y: hit.y } : null;
+    }
     const heightAt = room
       ? (x: number, y: number) => caveSurfaceAt(room.floor, room.decks, caveTileKey(x, y), this.sim.hero.z)?.z ?? -9999
       : (x: number, y: number) => this.sim.surfaceZ(x, y);
@@ -1153,6 +1161,11 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // leave the pit stones suspended in mid-air for every captured frame.
     if (s.state === "play" && this.prevState !== "play") this.runStartT = sceneOnly ? -1 : s.t;
     this.prevState = s.state;
+    if (s.realm) {
+      // Up the World Tree: the Bifröst pass owns the frame, sky to HUD.
+      drawBifrost(this.passFrame);
+      return this.snapshot();
+    }
     if (s.cave) {
       // The cavern's haze parts round the hero and foes as the valley mist does.
       this.stepWakeAndPrints(true);

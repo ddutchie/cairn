@@ -15,6 +15,7 @@ import { drawParticles, drawProjectiles } from "./projectiles";
 import { drawDecor, drawDrops, drawGrass, drawRocks, drawScatter, drawTrees, drawUndergrowth } from "./props";
 import { DECOR_RADIUS } from "./shared";
 import { drawBridge, drawCaveEntrances, drawFences, drawHorizonMountains, drawTerrainAndRiver } from "./terrain";
+import { drawWorldTree } from "./world-tree";
 
 export interface Pass {
   readonly name: string;
@@ -25,6 +26,7 @@ export interface Pass {
 function drawTerrain(f: FrameCtx): void {
   drawTerrainAndRiver(f);
   drawCaveEntrances(f);
+  drawWorldTree(f);
   drawHorizonMountains(f);
   f.prints.draw(f.fb, f.cam, f.heightFn, f.cx, f.cy, DECOR_RADIUS * f.viewScale);
   for (const b of f.sim.bridges) drawBridge(f, f.cam, b);

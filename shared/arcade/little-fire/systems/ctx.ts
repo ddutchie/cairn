@@ -18,6 +18,7 @@ import type { CaveMode } from "./cave";
 import type { FireSystem } from "./fire";
 import type { FoeSystem } from "./foes";
 import type { ProjectileSystem } from "./projectiles";
+import type { RealmSystem } from "./realm";
 import type { RimSystem } from "./rim";
 import type { SoundSystem } from "./soundscape";
 import type { WandererSystem } from "./wanderers";
@@ -138,6 +139,11 @@ export interface SimCtx {
   dragCurrent: LittleFireSim["dragCurrent"];
   dragMoved: LittleFireSim["dragMoved"];
   readonly cave: CaveMode["cave"];
+  /** A climb up the World Tree in progress (see `realm.ts`). */
+  readonly realm: RealmSystem["realm"];
+  /** Heimdall's horn thins tonight's raid, and his word rides the dusk ticker. */
+  readonly hornTonight: boolean;
+  readonly duskWord: () => void;
   readonly cavePathOpen: CaveMode["cavePathOpen"];
   isCaveGateBlockedKey(key: number): boolean;
   readonly zoneAt: LittleFireSim["zoneAt"];

@@ -29,7 +29,7 @@ import type { SimCtx } from "./ctx";
 export type FoeSystemCtx = Pick<SimCtx,
   | "addScore" | "addScorch" | "animT" | "banner" | "bridgeWaypoint" | "burst" | "calm" | "canWalkTo" | "cave"
   | "caveFoeWaypoint" | "caveLineIsClear" | "cleared" | "crossesBridgeRail" | "damageToFire" | "damageToHero"
-  | "day" | "deaths" | "endRun" | "enemies" | "events" | "fire" | "foesSlain" | "hasOath" | "hasSkill" | "hero" | "relicLevel" | "heroClass" | "weapon" | "hitstop"
+  | "day" | "deaths" | "endRun" | "enemies" | "events" | "fire" | "foesSlain" | "hasOath" | "hasSkill" | "hero" | "relicLevel" | "heroClass" | "weapon" | "hitstop" | "realm"
   | "isCaveEntranceBlocked" | "isWater" | "knockHeroDown" | "launchFoeShot" | "moveTarget" | "nextId" | "particles" | "phase"
   | "pops" | "pushDrop" | "rand" | "riverCenterY" | "riverHalfWidth" | "riverSide" | "rocks" | "shake"
   | "caveEntrance" | "shockwaves" | "killShot" | "slowMotion" | "startCutaway" | "soundAt" | "state" | "stepCaveBoss" | "stepFoeShots" | "shieldFire" | "climbingGuardian" | "slayGuardian" | "strikeFire" | "surfaceZ" | "npcs"
@@ -134,8 +134,10 @@ export class FoeSystem {
     if (!unstoppable) {
       const kb = 5 / Math.sqrt(FOE_MASS[e.kind]);
       const fromX = e.x, fromY = e.y;
-      const nx = this.ctx.cave ? e.x + kx * kb : clamp(e.x + kx * kb, -WORLD_R, WORLD_R);
-      const ny = this.ctx.cave ? e.y + ky * kb : clamp(e.y + ky * kb, -WORLD_R, WORLD_R);
+      // Off the valley's map (underground, or up the World Tree) nothing is clamped to its edge.
+      const free = !!this.ctx.cave || !!this.ctx.realm;
+      const nx = free ? e.x + kx * kb : clamp(e.x + kx * kb, -WORLD_R, WORLD_R);
+      const ny = free ? e.y + ky * kb : clamp(e.y + ky * kb, -WORLD_R, WORLD_R);
       const open = (x: number, y: number) => def.flies
         ? this.foeCtx.open(e.x, e.y, x, y)
         : !this.isEnemyBlocked(x, y, false, e.z) && !this.ctx.crossesBridgeRail(e.x, e.y, x, y);
