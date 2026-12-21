@@ -146,7 +146,12 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
       ~30 lines of connection plumbing; the protocol/namespace logic already
       lives in `shared/chat/mcp-namespace.ts`, and the transports differ
       (stdio + OAuth provider vs HTTP-only).
-- [ ] **P1-e Split `mobile/src/db/queries.ts`** by domain (after P1-b).
+- [x] **P1-e Split `mobile/src/db/queries.ts`.** 1804 lines / 92 functions → 9
+      domain modules under `mobile/src/db/queries/` (common, tags, projects,
+      notes, search, cards, context, sync, user-style) plus a 25-line barrel
+      that keeps the pre-existing `./types`, `./graph-queries`, `./breakout` and
+      `./embeddings-queries` re-exports. `getNote` moved to `common` to break the
+      tags ↔ notes cycle. 857 mobile tests pass.
 - [x] **P1-f Split `shared/ipc/contract.ts`.** The 381-entry `IpcContract`
       interface is now composed from 7 domain interfaces under
       `shared/ipc/contract/` (chat-agent, data-core, people-today, tools-git,
@@ -201,3 +206,5 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
   closed as a false positive.
 - 2026-12-20: P1-d investigated and closed (overlap too small to abstract).
   P1-f landed: contract split into 7 domain interfaces, 1545 → 615 lines.
+- 2026-12-20: P1-e landed: mobile queries split into 9 domain modules; barrel
+  keeps every existing import path. 857 mobile tests pass.
