@@ -243,8 +243,8 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
 - [x] `electron/embeddings/service.bench.test.ts` now imports the real
       `chunkLongText` / `averageVectors` from `service.ts` and `EMBED_DIM` from
       `types.ts` instead of mirroring them.
-- [ ] CI report-only duplication check
-      (`node scripts/audit-duplication.mjs --json`).
+- [x] CI report-only duplication check in the lint job
+      (`node scripts/audit-duplication.mjs --top 20`, `continue-on-error`).
 - [ ] Split the remaining `shared/ipc/contract.ts` sections (events, sends,
       channel policy map) when the file grows again.
 

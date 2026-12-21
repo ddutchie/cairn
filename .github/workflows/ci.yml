@@ -102,6 +102,12 @@ jobs:
       - name: Unused-code check (report-only)
         run: npx --yes knip@5 --no-progress || true
 
+      # Cross-surface duplicate blocks (8-line shingles). Informational only:
+      # never fails the build. Run locally: node scripts/audit-duplication.mjs
+      - name: Duplication report (report-only)
+        continue-on-error: true
+        run: node scripts/audit-duplication.mjs --top 20
+
   # ── Mobile (Expo companion) ─────────────────────────────────────────────────
   # Root type-check/lint ignore mobile/** (separate RN-aware toolchain), so the
   # companion app gets its own gate here instead of only at release time
