@@ -68,8 +68,6 @@ export const MCP_NATIVE_BINDING = resolveMcpNativeBinding();
 
 // ── Config & DB Resolution ─────────────────────
 
-
-
 /**
  * Candidate Electron userData directory names, in *most-recently-written* order.
  *

@@ -295,3 +295,9 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
 - 2026-12-20: P2: mobile provider stream helpers shared. 857 mobile tests pass.
   Remaining clones are schema (documented), mobile graph views, chat registries
   and game shaders (out of scope).
+- 2026-12-21: Four-agent review of PR #459. Sync slice: `setState` now uses the
+  shared upsert constant, MCP project creation is transactional, the FTS parity
+  test compares index shape and trigger bodies, and the frontier type lives in
+  `engine-utils`. One reported P0 (`sync_state` NOT NULL) was a false positive:
+  a migration rebuilds nullable primary keys, the migrated desktop DB is
+  `NOT NULL`, and the parity test passes.

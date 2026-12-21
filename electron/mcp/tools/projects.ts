@@ -2,7 +2,6 @@
 import Database from "better-sqlite3";
 import * as q from "../../db/queries";
 import { newId } from "../../db/utils";
-import { DEFAULT_COLUMNS } from "../../db/defaults";
 import { Snapshot, insertNotification } from "../db";
 import { addProjectLinks, removeProjectLinks, type ProjectLink } from "../../../shared/projects/links";
 import { renameProjectNotesDir, deleteProjectNotesDir } from "../../host-shared/notes-io";
@@ -44,7 +43,8 @@ export function upsert_project(db: Database.Database, snap: Snapshot, workspaceP
     if (!workspace) return { error: "Workspace not found" };
     if (!args.name) return { error: "name is required when creating a project" };
     const projectId = newId();
-    const createdProject = q.createProject(db, {
+    // Project + default columns in one transaction (the same helper as the IPC handler).
+    const { project: createdProject, columns } = q.createProjectWithDefaultColumns(db, {
       id: projectId,
       workspaceId: args.workspaceId as string,
       name: args.name as string,
@@ -52,20 +52,10 @@ export function upsert_project(db: Database.Database, snap: Snapshot, workspaceP
       icon: args.icon,
       status: args.status ?? "active",
       priority: args.priority ?? "medium",
+      withDefaultColumns: true,
     });
     const linkChange = applyLinkArgs([], args);
     const withLinks = linkChange.changed ? q.updateProject(db, projectId, { links: linkChange.links }) : createdProject;
-    const columns = DEFAULT_COLUMNS.map((col) => {
-      const colId = newId();
-      return q.createColumn(db, {
-        id: colId,
-        projectId,
-        workspaceId: args.workspaceId as string,
-        name: col.name,
-        type: col.type,
-        order: col.order,
-      });
-    });
     insertNotification(db, "upsert_project", "Project created", `"${args.name}" was created`);
     return { project: withLinks, columns, ...(linkChange.rejected.length ? { rejectedLinks: linkChange.rejected } : {}) };
   }

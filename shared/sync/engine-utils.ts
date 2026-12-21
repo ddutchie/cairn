@@ -5,6 +5,9 @@
 import type { SyncDb } from "./db-adapter";
 import { decodeHlc, encodeHlc } from "./hlc";
 
+/** Observation frontier: peer/entity → highest HLC observed. */
+export type ObservationFrontier = Record<string, string>;
+
 /**
  * Normalize a note body for sync comparison: CRLF → LF plus trailing-whitespace
  * trim, so a file round-trip or a Windows import doesn't look like a divergent
@@ -84,7 +87,7 @@ export function backfillStamp(updatedAt: unknown, createdAt: unknown, deviceId: 
 }
 
 /** Parse an observation frontier (JSON object of string values). */
-export function parseFrontier(value: string | null | undefined): Record<string, string> | undefined {
+export function parseFrontier(value: string | null | undefined): ObservationFrontier | undefined {
   if (!value) return undefined;
   try {
     const parsed = JSON.parse(value) as unknown;

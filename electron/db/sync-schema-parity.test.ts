@@ -65,12 +65,15 @@ describe("sync storage schema parity", () => {
       expect(expected.prepare("SELECT title FROM notes_fts WHERE notes_fts MATCH 'world'").get())
         .toEqual({ title: "hello" });
 
-      const desktopTriggers = triggerNames(desktop);
-      for (const name of ["trg_notes_fts_ai", "trg_notes_fts_ad", "trg_notes_fts_au"]) {
-        expect(desktopTriggers.has(name), name).toBe(true);
-      }
-      const fts = desktop.prepare("SELECT name FROM sqlite_master WHERE name = 'notes_fts'").get();
-      expect(fts).toBeDefined();
+      // Same index shape (columns, tokenizer, external content) and same
+      // trigger bodies, so a change on either side fails here.
+      expect(columns(desktop, "notes_fts")).toEqual(columns(expected, "notes_fts"));
+      const ftsTriggers = (db: BetterSqlite3.Database) =>
+        Object.fromEntries(
+          (db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'trg_notes_fts_%'").all() as { name: string; sql: string }[])
+            .map((r) => [r.name, r.sql.replace(/\s+/g, " ").trim()]),
+        );
+      expect(ftsTriggers(desktop)).toEqual(ftsTriggers(expected));
     } finally {
       desktop.close();
       expected.close();

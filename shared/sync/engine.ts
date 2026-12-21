@@ -23,10 +23,12 @@ import { PROJECT_OWNED_TABLES, SCOPE_RULES, projectIdOf, type ProjectScope } fro
 import {
   backfillStamp, db_cols_notnull, nowIso, parseArray, parseFrontier,
   readRow, stripCopyLinks, syncBodiesEqual, tableColumns, totalChanges, unionArrays, validStoredHlc,
+  type ObservationFrontier,
 } from "./engine-utils";
+import { SQL_SYNC_STATE_UPSERT } from "../sql/statements";
 
 export type Op = "put" | "delete";
-export type ObservationFrontier = Record<string, string>;
+export type { ObservationFrontier };
 
 /**
  * How reconcile resolved a single incoming op (plan §4 Phase 4a). Recorded so a
@@ -478,9 +480,7 @@ export class SyncEngine {
 
   private setState(key: string, value: string): void {
     if (this.getState(key) === value) return; // no-op writes still dirty the page
-    this.db
-      .prepare("INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
-      .run(key, value);
+    this.db.prepare(SQL_SYNC_STATE_UPSERT).run(key, value);
   }
 
   private persistHlc(): void {
