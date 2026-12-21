@@ -157,7 +157,11 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
       `shared/ipc/contract/` (chat-agent, data-core, people-today, tools-git,
       app-ai, runtime-sync, misc); `contract.ts` keeps the composition, events,
       sends, derived types and channel policies. 1545 → 615 lines.
-- [ ] **P1-g Split `shared/sync/engine.ts`** behind a facade.
+- [~] **P1-g Split `shared/sync/engine.ts`.** The 13 module-level helpers moved to
+      `shared/sync/engine-utils.ts` (1945 → 1846 lines). The `SyncEngine` class
+      itself stays one class: its methods share private HLC / db / base-version
+      state, so decomposing it needs a state-machine design and stronger sync
+      coverage first. Deferred deliberately; 240 sync tests still pass.
 
 ### P2
 
@@ -208,3 +212,5 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
   P1-f landed: contract split into 7 domain interfaces, 1545 → 615 lines.
 - 2026-12-20: P1-e landed: mobile queries split into 9 domain modules; barrel
   keeps every existing import path. 857 mobile tests pass.
+- 2026-12-20: P1-g partial: sync engine helpers extracted. The class
+  decomposition is deferred with the reason recorded in the plan.

@@ -14,12 +14,16 @@
  */
 
 import type { SyncDb } from "./db-adapter";
-import { Hlc, compareHlc, decodeHlc, encodeHlc } from "./hlc";
+import { Hlc, compareHlc, decodeHlc } from "./hlc";
 import { SYNCABLE_TABLES, type SyncableTable } from "./schema";
 import { inspectConflict } from "./conflict";
 import { claimsDifferFrom, mergeClaims } from "../people/claims";
 import { extractEmbedNames } from "./attachments";
 import { PROJECT_OWNED_TABLES, SCOPE_RULES, projectIdOf, type ProjectScope } from "./scope";
+import {
+  backfillStamp, db_cols_notnull, nowIso, parseArray, parseFrontier,
+  readRow, stripCopyLinks, syncBodiesEqual, tableColumns, totalChanges, unionArrays, validStoredHlc,
+} from "./engine-utils";
 
 export type Op = "put" | "delete";
 export type ObservationFrontier = Record<string, string>;
@@ -242,67 +246,8 @@ const BODY_COLUMN: Partial<Record<SyncableTable, string>> = {
   notes: "content",
 };
 
-/**
- * Normalize a note body for sync comparison. Mirrors the import ledger's
- * bodyHash trimming (trailing whitespace) plus CRLF normalization so a
- * file round-trip (matter.stringify adds a trailing newline) or a Windows
- * CRLF import doesn't look like a divergent edit and spawn a spurious
- * conflict copy. Only used for equality checks — stored bodies stay raw.
- */
-function normalizeForSyncBody(value: unknown): string {
-  const s = value == null ? "" : String(value);
-  // CRLF → LF for cross-platform parity (see merge3.ts splitLines)
-  // then trim trailing whitespace/newlines (matter.stringify adds one)
-  return s.replace(/\r\n/g, "\n").replace(/\s+$/, "");
-}
-
-function syncBodiesEqual(a: unknown, b: unknown): boolean {
-  return normalizeForSyncBody(a) === normalizeForSyncBody(b);
-}
-
 /** Thrown inside applyRemote's transaction to roll back a converged no-op round. */
 const NOOP_ROLLBACK = new Error("sync: no-op reconcile (rolled back)");
-
-/** Rows changed on this connection so far (includes changes made by triggers). */
-function totalChanges(db: SyncDb): number {
-  const row = db.prepare("SELECT total_changes() AS n").get() as { n?: number } | undefined;
-  return Number(row?.n ?? 0);
-}
-
-/**
- * A conflicted copy is a side copy for the user to resolve, not a second
- * meeting record: drop its meeting link (and a card copy's owner) so the
- * People timeline doesn't list the meeting's notes twice.
- */
-function stripCopyLinks(entity: string, clone: Record<string, unknown>): void {
-  if (entity === "notes" && "meeting_id" in clone) clone.meeting_id = null;
-  if (entity === "task_cards" && "owner_person_id" in clone) clone.owner_person_id = null;
-}
-
-function tableColumns(db: SyncDb, table: string): string[] {
-  return (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
-}
-
-function readRow(db: SyncDb, table: string, id: string): Record<string, unknown> | undefined {
-  return db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(id) as Record<string, unknown> | undefined;
-}
-
-function parseArray(val: unknown): string[] {
-  if (typeof val !== "string" || val.length === 0) return [];
-  try {
-    const arr = JSON.parse(val);
-    return Array.isArray(arr) ? arr.map(String) : [];
-  } catch {
-    return [];
-  }
-}
-
-function unionArrays(a: unknown, b: unknown): string {
-  const set = new Set<string>([...parseArray(a), ...parseArray(b)]);
-  // Sort for deterministic serialization so both devices converge byte-for-byte,
-  // not just set-equal.
-  return JSON.stringify([...set].sort());
-}
 
 /**
  * SyncEngine wraps a single device's DB. All local mutations that should
@@ -1896,50 +1841,6 @@ export class SyncEngine {
     } as Record<string, unknown> & { id: string });
     return { restored: true, hlc };
   }
-}
-
-function nowIso(): string {
-  return new Date().toISOString();
-}
-
-function validStoredHlc(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  try {
-    decodeHlc(value);
-    return value;
-  } catch {
-    return null;
-  }
-}
-
-function backfillStamp(updatedAt: unknown, createdAt: unknown, deviceId: string): string {
-  const updated = typeof updatedAt === "string" ? Date.parse(updatedAt) : NaN;
-  const created = typeof createdAt === "string" ? Date.parse(createdAt) : NaN;
-  const physical = Number.isFinite(updated) && updated >= 0
-    ? updated
-    : Number.isFinite(created) && created >= 0 ? created : 0;
-  return encodeHlc({ physical, counter: 0, deviceId });
-}
-
-function parseFrontier(value: string | null | undefined): ObservationFrontier | undefined {
-  if (!value) return undefined;
-  try {
-    const parsed = JSON.parse(value) as unknown;
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
-    const entries = Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === "string");
-    return Object.fromEntries(entries);
-  } catch {
-    return undefined;
-  }
-}
-
-function db_cols_notnull(db: SyncDb, table: string): Array<{ name: string; dflt: unknown }> {
-  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{
-    name: string;
-    notnull: number;
-    dflt_value: unknown;
-  }>;
-  return cols.filter((c) => c.notnull === 1).map((c) => ({ name: c.name, dflt: c.dflt_value }));
 }
 
 export { SYNCABLE_TABLES };
