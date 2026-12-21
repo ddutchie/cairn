@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { LittleFireSave, ValhallaRecord } from "./save";
 import { LittleFireSim } from "./sim";
-import { BRIDGE_LEN, bridgePoint, deckZ, HEIMDALL_Y, HOLES, onBridge, POSTS, postSpot, REALM_X, SPANS } from "./bifrost";
 import {
-  CATCH_COST, compass, EMBER_DRAIN, EMBER_TITHE, emberLight, giftTier, HEARTH_KEEP, POST_COST, ROOT_DAY, SHARD_FUEL,
+  BRIDGE_LEN, bridgePoint, deckZ, DREAM, DREAM_DOOR, HEIMDALL_Y, HOLES, inDreamCamp, onBridge, POSTS, postSpot, REALM_X, SPANS,
+} from "./bifrost";
+import {
+  CATCH_COST, compass, EMBER_DRAIN, EMBER_MAX, EMBER_STEP, emberLight, giftTier, HEARTH_KEEP, POST_COST, ROOT_DAY, SHARD_FUEL,
 } from "./systems/realm";
 
 const SIZE = { width: 233, height: 320 };
@@ -20,9 +22,28 @@ function atRoot(day = ROOT_DAY) {
   return sim;
 }
 
-function climbed() {
+/** Into the tree: the dream camp, with an empty lantern. */
+function inCamp(fuel = 90) {
   const sim = atRoot();
+  sim.fire.fuel = fuel;
   expect(sim.climbWorldTree()).toBe(true);
+  return sim;
+}
+
+/** Take `takes` embers at the reflected hearth. */
+function takeEmbers(sim: LittleFireSim, takes: number) {
+  Object.assign(sim.hero, { x: DREAM.x - 20, y: DREAM.y, z: 0 });
+  for (let i = 0; i < takes; i++) expect(sim.realmSystem.interact()).toBe(true);
+}
+
+/** Out on the bridge with two embers (20 fuel) in the lantern: the first step has been taken. */
+function climbed(fuel = 90) {
+  const sim = inCamp(fuel);
+  takeEmbers(sim, 2);
+  const p = bridgePoint(30);
+  Object.assign(sim.hero, { x: p.x, y: p.y, z: p.z });
+  sim.step();
+  expect(sim.realm!.crossed).toBe(true);
   return sim;
 }
 
@@ -59,12 +80,16 @@ describe("The World Tree's root", () => {
     expect(sim.canClimb).toBe(true);
   });
 
-  it("asks the hearth for an ember only when it can keep its share", () => {
+  it("lets the hero in for free, whatever the hearth holds", () => {
     const sim = atRoot();
-    sim.fire.fuel = EMBER_TITHE + HEARTH_KEEP - 1;
-    expect(sim.canClimb).toBe(false);
-    expect(sim.realmSystem.climbBlocked).toBe("hearth");
-    expect(sim.climbWorldTree()).toBe(false);
+    sim.fire.fuel = 12;
+    expect(sim.canClimb).toBe(true);
+    expect(sim.climbWorldTree()).toBe(true);
+    expect(sim.fire.fuel).toBe(12);
+    expect(sim.realm!.ember).toBe(0);
+    expect(sim.realmSystem.inCamp).toBe(true);
+    expect(inDreamCamp(sim.hero.x, sim.hero.y)).toBe(true);
+    expect(sim.hasAttemptedCave).toBe(false);
   });
 
   it("is closed at night", () => {
@@ -73,8 +98,11 @@ describe("The World Tree's root", () => {
     expect(sim.nearRoot).toBe(false);
   });
 
-  it("shares the day's one expedition with the cavern", () => {
+  it("shares the day's one expedition with the cavern, spent on the first step onto the bridge", () => {
     const sim = climbed();
+    expect(sim.hasAttemptedCave).toBe(true);
+    Object.assign(sim.hero, { x: DREAM_DOOR.x + 10, y: DREAM_DOOR.y, z: 0 });
+    expect(sim.realmSystem.atDoor).toBe(true);
     expect(sim.realmSystem.interact()).toBe(true);
     expect(sim.realm).toBeNull();
     expect(sim.canClimb).toBe(false);
@@ -83,18 +111,68 @@ describe("The World Tree's root", () => {
   });
 });
 
+describe("The dream camp at the roots", () => {
+  it("takes the ember from the reflected hearth, a share at a time", () => {
+    const sim = inCamp(90);
+    takeEmbers(sim, 3);
+    expect(sim.realm!.ember).toBe(EMBER_MAX);
+    expect(sim.fire.fuel).toBe(90 - EMBER_MAX);
+    expect(sim.realmSystem.takeBlocked).toBe("full");
+    expect(sim.realmSystem.interact()).toBe(false);
+  });
+
+  it("never leaves the real hearth under its keep", () => {
+    const sim = inCamp(HEARTH_KEEP + EMBER_STEP + 4);
+    takeEmbers(sim, 1);
+    expect(sim.realmSystem.takeBlocked).toBe("hearth");
+    expect(sim.realmSystem.canTakeEmber).toBe(false);
+    expect(sim.fire.fuel).toBe(HEARTH_KEEP + 4);
+  });
+
+  it("holds the hero back at the branch's end until the lantern is lit", () => {
+    const sim = inCamp();
+    const p = bridgePoint(-14);
+    Object.assign(sim.hero, { x: p.x, y: p.y, z: 0 });
+    expect(sim.realmSystem.needsEmber).toBe(true);
+    sim.setKey("KeyW", true);
+    for (let i = 0; i < 60; i++) sim.step();
+    expect(sim.hero.y).toBeLessThan(0);
+    expect(sim.realm!.crossed).toBe(false);
+    sim.setKey("KeyW", false);
+    takeEmbers(sim, 1);
+    Object.assign(sim.hero, { x: p.x, y: p.y, z: 0 });
+    sim.setKey("KeyW", true);
+    for (let i = 0; i < 60; i++) sim.step();
+    expect(sim.hero.y).toBeGreaterThan(0);
+    expect(sim.realm!.crossed).toBe(true);
+    expect(sim.hasAttemptedCave).toBe(true);
+  });
+
+  it("walks back out the doorway with the ember returned and the day's expedition unspent", () => {
+    const sim = inCamp(90);
+    takeEmbers(sim, 2);
+    for (let i = 0; i < 300; i++) sim.step();
+    // Nothing burns in the camp.
+    expect(sim.realm!.ember).toBe(2 * EMBER_STEP);
+    Object.assign(sim.hero, { x: DREAM_DOOR.x + 10, y: DREAM_DOOR.y, z: 0 });
+    expect(sim.realmSystem.interact()).toBe(true);
+    expect(sim.realm).toBeNull();
+    expect(sim.fire.fuel).toBe(90);
+    const root = sim.realmSystem.root!;
+    expect(Math.hypot(sim.hero.x - root.x, sim.hero.y - root.y)).toBeLessThan(40);
+    expect(sim.canClimb).toBe(true);
+  });
+});
+
 describe("The fire rule on the bridge", () => {
-  it("takes the tithe and holds the valley still while the hero is up the tree", () => {
-    const sim = atRoot();
-    const before = sim.fire.fuel;
-    expect(sim.climbWorldTree()).toBe(true);
-    expect(sim.fire.fuel).toBe(before - EMBER_TITHE);
-    expect(sim.realm!.ember).toBe(EMBER_TITHE);
-    const tick = sim.cycleTick, fuel = sim.fire.fuel;
+  it("burns the ember on the bridge and holds the valley still while the hero is in the tree", () => {
+    const sim = climbed(90);
+    expect(sim.fire.fuel).toBe(90 - 2 * EMBER_STEP);
+    const tick = sim.cycleTick, fuel = sim.fire.fuel, ember = sim.realm!.ember;
     for (let i = 0; i < 300; i++) sim.step();
     expect(sim.cycleTick).toBe(tick);
     expect(sim.fire.fuel).toBe(fuel);
-    expect(sim.realm!.ember).toBeCloseTo(EMBER_TITHE - 300 * EMBER_DRAIN, 5);
+    expect(sim.realm!.ember).toBeCloseTo(ember - 300 * EMBER_DRAIN, 5);
   });
 
   it("walks the bridge with the movement keys", () => {
@@ -106,7 +184,7 @@ describe("The fire rule on the bridge", () => {
     expect(sim.hero.z).toBeCloseTo(deckZ(sim.hero.y));
   });
 
-  it("sends the hero home to a hearth that only lost the tithe when the ember dies", () => {
+  it("sends the hero home to a hearth that only lost the ember taken when it dies", () => {
     const sim = climbed();
     const hearth = sim.fire.fuel;
     sim.realm!.ember = EMBER_DRAIN / 2;
@@ -115,6 +193,7 @@ describe("The fire rule on the bridge", () => {
     expect(sim.state).toBe("play");
     expect(sim.fire.fuel).toBe(hearth);
     expect(sim.storyCard?.title).toBe("THE EMBER WENT OUT");
+    expect(sim.storyCard?.costs?.[0]).toBe(`THE HEARTH GAVE ${2 * EMBER_STEP} TO THE LANTERN`);
     expect(Math.hypot(sim.hero.x - sim.fire.x, sim.hero.y - sim.fire.y)).toBeLessThan(40);
   });
 
@@ -170,9 +249,7 @@ describe("The fire rule on the bridge", () => {
   });
 
   it("brings the rest of the ember home from Heimdall, with his gifts", () => {
-    const sim = atRoot();
-    sim.fire.fuel = 56;
-    expect(sim.climbWorldTree()).toBe(true);
+    const sim = climbed(56);
     const hearth = sim.fire.fuel;
     const r = sim.realm!;
     r.ember = 14;

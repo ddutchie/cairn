@@ -13,7 +13,6 @@ import { GUST_WARN, WINDBREAK_COST } from "../../tuning";
 import { actForDay, bossBarName } from "../../acts";
 import type { FrameCtx } from "../frame";
 import { inValhalla } from "../../oaths";
-import { EMBER_TITHE, HEARTH_KEEP } from "../../systems/realm";
 import { drawOathPanel, drawStoryCard, drawNomadTrade, drawNpcTrade, drawNpcUnlock, getStoryCardRect } from "./overlays";
 
 export type HudFrame = Pick<FrameCtx,
@@ -227,11 +226,9 @@ export function drawHud(f: HudFrame): void {
       bg: "#293e5b", accent: "#a8d7ff", fg: "#eff8ff", keyBadge: kbE, depth: 3,
     });
   } else if (s.nearRoot) {
-    // The World Tree: the climb takes an ember of the hearth into the lantern.
+    // The World Tree: going in is free; the ember is taken at the reflected hearth inside.
     const blocked = s.realmSystem.climbBlocked;
-    f.bevelButton(s.feedButtonRect(), blocked === "used" ? "THE TREE IS CLOSED UNTIL DAWN"
-      : blocked === "hearth" ? `HEARTH TOO LOW · NEEDS ${EMBER_TITHE + HEARTH_KEEP}`
-      : `CLIMB · ${EMBER_TITHE} FIRE TO THE LANTERN`, {
+    f.bevelButton(s.feedButtonRect(), blocked === "used" ? "THE TREE IS CLOSED UNTIL DAWN" : "ENTER THE WORLD TREE", {
       bg: blocked ? "#2a2436" : "#3a2c5c", accent: blocked ? "#6b6380" : "#c8b4ff", fg: blocked ? "#9b93b0" : "#f4efff",
       keyBadge: blocked ? null : kbE, disabled: !!blocked, depth: 3,
     });

@@ -1,8 +1,10 @@
 /**
- * The Bifröst, drawn: a bridge of light over the void that only shows (and
- * only holds) where the ember's glow reaches, with the rune posts, Heimdall's
- * gate, the snuffers, and the HUD for the climb. The rules are in
- * `systems/realm.ts`; the layout in `bifrost.ts`.
+ * Inside the World Tree, drawn: the dream camp at its roots (the reflected
+ * hearth, the tent, the doorway back out and the first branch), then the
+ * Bifröst, a bridge of light over the void that only shows (and only holds)
+ * where the ember's glow reaches, with the rune posts, Heimdall's gate, the
+ * snuffers, and the HUD. The rules are in `systems/realm.ts`; the layout in
+ * `bifrost.ts`.
  *
  * Built like the cavern's pass: it owns the frame from sky to HUD.
  */
@@ -16,9 +18,10 @@ import { drawMovingRig } from "../../../pixel/rig";
 import { hash2, mulberry32, rgb } from "../../../pixel/terrain";
 import { drawVoxelFlame } from "../../../pixel/voxels";
 import {
-  BRIDGE_LEN, centerX, deckZ, GATE_FROM, halfWidth, heading, HEIMDALL_Y, HOLES, POSTS, postSpot, progressAt, spanAt,
+  BRANCH_FROM, BRANCH_HALF, BRIDGE_LEN, centerX, deckZ, DREAM, DREAM_DOOR, DREAM_TENT, GATE_FROM, halfWidth, heading,
+  HEIMDALL_Y, HOLES, POSTS, postSpot, progressAt, spanAt,
 } from "../../bifrost";
-import { POST_COST, VOID_GUST_WARN } from "../../systems/realm";
+import { EMBER_MAX, EMBER_STEP, HEARTH_KEEP, POST_COST, VOID_GUST_WARN } from "../../systems/realm";
 import type { FrameCtx } from "../frame";
 import { drawHeroSkillWisps, evaluateHero } from "../hero";
 import { drawActionButton, drawHudHealth } from "../hud/hud";
@@ -33,6 +36,52 @@ const pieceMeshes = new Map<number, Mesh3D>();
 let postMesh: Mesh3D | null = null;
 let gateMesh: Mesh3D | null = null;
 let heimdallMesh: Mesh3D | null = null;
+let campMesh: Mesh3D | null = null;
+let doorMesh: Mesh3D | null = null;
+
+const ROOT_BARK = { c: "#5b5162", top: "#6e7a5a", topAt: 0.7, vary: 0.1 };
+
+/**
+ * The dream camp's ground and the roots that wall it in, built round the
+ * reflected hearth (`DREAM`), with the first branch out to the bridge's start.
+ * The side toward the camera (−y) stays open, and so does the branch's way out (+y).
+ */
+function getCampMesh(): Mesh3D {
+  if (campMesh) return campMesh;
+  const m = new LowPoly(mulberry32(0x44524541));
+  m.seg([0, 0, -10], [0, 0, 0], DREAM.r + 4, DREAM.r + 4, 20, { c: "#2f2a36", top: "#3f4a35", topAt: 0.8, vary: 0.12 });
+  // Moss and leaf-litter patches.
+  const roll = mulberry32(0x4d4f5353);
+  for (let i = 0; i < 26; i++) {
+    const a = roll() * Math.PI * 2, r = 20 + roll() * (DREAM.r - 26);
+    m.box(Math.cos(a) * r, Math.sin(a) * r, -0.2, 6 + roll() * 10, 5 + roll() * 8, 0.6, { c: roll() < 0.5 ? "#4a5a3a" : "#3a3346", vary: 0.1 }, roll() * 3);
+  }
+  // Great roots rising out of the clearing's edge, curving up and over.
+  for (let deg = -20; deg <= 200; deg += 22) {
+    if (Math.abs(deg - 90) < 32) continue;
+    const a = deg * Math.PI / 180;
+    const ca = Math.cos(a), sa = Math.sin(a);
+    const r0 = DREAM.r - 4, r1 = DREAM.r + 28, r2 = DREAM.r + 6;
+    const h = 70 + roll() * 50;
+    m.seg([ca * r0, sa * r0, -6], [ca * r1, sa * r1, h * 0.55], 11, 8, 7, ROOT_BARK);
+    m.seg([ca * r1, sa * r1, h * 0.55], [ca * r2, sa * r2, h], 8, 5, 7, ROOT_BARK);
+    m.seg([ca * (r0 - 6), sa * (r0 - 6), 0], [ca * (r0 - 30), sa * (r0 - 30), -4], 4, 1.5, 5, { c: "#4a4250", vary: 0.08 });
+  }
+  campMesh = m.build();
+  return campMesh;
+}
+
+/** The doorway back out: two roots arching over a pale glimpse of the valley, built facing local −y. */
+function getDoorMesh(): Mesh3D {
+  if (doorMesh) return doorMesh;
+  const m = new LowPoly(mulberry32(0x444f4f52));
+  for (const side of [-1, 1]) {
+    m.seg([side * 22, 4, -3], [side * 13, 2, 22], 7, 5, 7, ROOT_BARK);
+    m.seg([side * 13, 2, 22], [side * 1, 4, 32], 5, 4, 7, ROOT_BARK);
+  }
+  doorMesh = m.build();
+  return doorMesh;
+}
 
 /** One piece of deck, from `i * PIECE` along the bridge, centred on its own middle. */
 function getPiece(i: number): Mesh3D {
@@ -164,6 +213,15 @@ export function drawBifrost(f: BifrostFrame): void {
   });
   const gate = { x: centerX(HEIMDALL_Y), y: HEIMDALL_Y, z: deckZ(HEIMDALL_Y) };
   if (gate.y - hero.y < 620) points.push({ x: gate.x, y: gate.y - 10, z: gate.z + 40, r: 0.85, g: 0.8, b: 1, intensity: 1.6, range: 170 });
+  // The reflected hearth burns as bright as the real one in the valley.
+  const fire = s.fire;
+  const fireK = fire.lit ? clamp(fire.fuel / 100, 0, 1) : 0;
+  const nearCamp = hero.y < 420;
+  if (nearCamp && fireK > 0) {
+    const flick = s.calm ? 1 : 0.92 + 0.08 * Math.sin(s.animT * 0.23);
+    points.push({ x: DREAM.x, y: DREAM.y, z: 14, r: 1, g: 0.66, b: 0.38, intensity: (0.9 + 0.8 * fireK) * flick, range: 90 + 110 * fireK, shadow: 1 });
+  }
+  if (nearCamp) points.push({ x: DREAM_DOOR.x - 6, y: DREAM_DOOR.y, z: 14, r: 0.7, g: 0.9, b: 0.75, intensity: 0.7, range: 60 });
   f.flashes.appendTo(points, fb.gpuOnly ? 16 : 8);
   fb.setLights({
     ambientR: 0.18, ambientG: 0.15, ambientB: 0.32,
@@ -177,6 +235,7 @@ export function drawBifrost(f: BifrostFrame): void {
   prof?.begin("terrain");
   // Motes drifting in the void, above and below the bridge: the only sense of how far there is to fall.
   drawVoid(f, cam, hero.y);
+  if (nearCamp) drawDreamCamp(f, cam, fireK);
   if (fade < 0.6) {
     // The deck shows only inside a glow: the ember's, a lit post's, or the landings at either end.
     const from = Math.max(0, Math.floor((hero.y - 150) / PIECE));
@@ -273,6 +332,35 @@ export function drawBifrost(f: BifrostFrame): void {
   prof?.end("hud");
 }
 
+/** The dream camp: ground and roots, the reflected hearth, the tent, the doorway, and the branch out. */
+function drawDreamCamp(f: BifrostFrame, cam: Cam3D, fireK: number): void {
+  const s = f.sim, fb = f.fb;
+  fb.drawMesh(cam, getCampMesh(), DREAM.x, DREAM.y, 0, 0, 1, 0.95, 0.06);
+  // The branch: bark planks from the clearing's edge to the bridge's start landing.
+  for (let y = BRANCH_FROM; y < 0; y += 12) {
+    const mid = y + 6, cx = centerX(mid);
+    fb.drawBox(cam, cx - BRANCH_HALF, mid - 6.3, -4, cx + BRANCH_HALF, mid + 6.3, 0, 84, 70, 76);
+    fb.drawBox(cam, cx - BRANCH_HALF - 2, mid - 6.3, -10, cx + BRANCH_HALF + 2, mid + 6.3, -4, 64, 54, 62);
+  }
+  // The tent, as it stands at home.
+  fb.drawMesh(cam, f.tentMesh, DREAM_TENT.x, DREAM_TENT.y, 0, Math.PI / 2, 1, 0.9);
+  // The reflected hearth: the camp's own fire pit, with the real fire's flame in it.
+  fb.drawMesh(cam, s.fire.lit ? f.pitLit : f.pitUnlit, DREAM.x, DREAM.y, 0, 0, 1, 0.95);
+  if (fireK > 0) {
+    drawVoxelFlame(fb, cam, { x: DREAM.x, y: DREAM.y, baseZ: 3, size: 0.45 + 0.6 * fireK, heat: 0.55 + 0.45 * fireK, glowK: 1, daylight: 0, t: s.t, calm: s.calm, emberBed: true, smoke: false });
+  }
+  // The doorway back out, facing the hearth, with the valley's daylight between its roots.
+  fb.drawMesh(cam, getDoorMesh(), DREAM_DOOR.x, DREAM_DOOR.y, 0, Math.PI / 2, 1, 1);
+  const pulse = s.calm ? 1 : 0.85 + 0.15 * Math.sin(s.animT * 0.05);
+  const lights = fb.lights, glow = fb.glowPaint;
+  if (!fb.gpuOnly) fb.setLights(null);
+  fb.glowPaint = 200;
+  fb.drawBox(cam, DREAM_DOOR.x - 5, DREAM_DOOR.y - 10, 0, DREAM_DOOR.x - 3, DREAM_DOOR.y + 10, 24,
+    Math.round(150 * pulse), Math.round(210 * pulse), Math.round(160 * pulse), false, 1);
+  fb.glowPaint = glow;
+  if (!fb.gpuOnly) fb.setLights(lights);
+}
+
 /** A small self-lit box, unaffected by the scene's lights. */
 function glowBox(fb: FrameCtx["fb"], cam: Cam3D, x: number, y: number, z: number, half: number, tall: number, r: number, g: number, b: number): void {
   const lights = fb.lights, glow = fb.glowPaint;
@@ -316,17 +404,19 @@ function drawBifrostHud(f: BifrostFrame, fade: number): void {
   const accent = "#c8b4ff";
   f.band(0, top + 30, 0.65);
   const span = spanAt(s.hero.y);
+  const camp = rs.inCamp;
   const where = s.hero.y >= GATE_FROM ? "HEIMDALL'S GATE" : span ? `SPAN ${span.index}/6` : "THE FIRST BRANCH";
   f.circle(lx + 3, top + 3, 3, accent);
-  f.text(`THE BIFROST · ${where}`, lx + 9, top + 1, accent);
+  f.text(camp ? "THE ROOTS OF THE WORLD TREE" : `THE BIFROST · ${where}`, lx + 9, top + 1, accent);
   drawHudHealth(f, rx, top + 10);
-  // The ember: what is left in the lantern, and whether a post's warmth holds it.
-  const k = clamp(realm.ember / Math.max(1, realm.emberMax), 0, 1);
-  const label = rs.warm ? `EMBER ${Math.ceil(realm.ember)} · WARM` : `EMBER ${Math.ceil(realm.ember)}`;
-  f.text(label, lx, top + 10, k < 0.25 ? "#ff6b4a" : "#ffb347");
+  // The ember: what is left in the lantern (in the camp, out of what it holds), and whether a post's warmth holds it.
+  const k = clamp(realm.ember / Math.max(1, camp ? EMBER_MAX : realm.emberMax), 0, 1);
+  const label = camp ? `LANTERN ${Math.ceil(realm.ember)}/${EMBER_MAX} · HEARTH ${Math.round(s.fire.fuel)}`
+    : rs.warm ? `EMBER ${Math.ceil(realm.ember)} · WARM` : `EMBER ${Math.ceil(realm.ember)}`;
+  f.text(label, lx, top + 10, !camp && k < 0.25 ? "#ff6b4a" : "#ffb347");
   const bx = lx + textWidth(label) + 6, bw = Math.max(20, rx - 40 - bx);
   f.rect(bx, top + 11, bw, 4, "#1c1630");
-  f.rect(bx, top + 11, Math.round(bw * k), 4, k < 0.25 ? "#ff6b4a" : "#ffb347");
+  f.rect(bx, top + 11, Math.round(bw * k), 4, !camp && k < 0.25 ? "#ff6b4a" : "#ffb347");
   // How far along the bridge, with a tick per post.
   const pw = rx - lx;
   f.rect(lx, top + 21, pw, 2, "#1c1630");
@@ -343,7 +433,14 @@ function drawBifrostHud(f: BifrostFrame, fade: number): void {
     });
     y += 16;
   }
-  if (realm.gustWarn > 0) {
+  if (rs.needsEmber) {
+    const text = "TAKE AN EMBER AT THE HEARTH TO CROSS";
+    const w = textWidth(text) + 10;
+    f.rect(Math.round(hud.content.cx - w / 2), y, w, 10, INK, 0.72);
+    f.textC(text, hud.content.cx, y + 2, "#ffb347");
+    y += 14;
+  }
+  if (realm.gustWarn > 0 && !camp) {
     const sheltered = POSTS.some((_, i) => Math.hypot(postSpot(i).x - s.hero.x, postSpot(i).y - s.hero.y) <= 42);
     const text = sheltered ? "GUST COMING · THE POST SHELTERS YOU" : "GUST COMING · GET TO A POST";
     const flash = !s.calm && ((s.t >> 3) & 1) === 1;
@@ -374,8 +471,16 @@ function drawBifrostHud(f: BifrostFrame, fade: number): void {
       shape: "chamfer", bg: can ? "#5a3a1c" : "#2a2436", accent: can ? "#ffd58c" : "#6b6380", fg: can ? "#fff2a0" : "#9b93b0",
       keyBadge: can ? kbE : null, disabled: !can, pulse: can && !s.calm && ((s.t >> 4) & 1) === 1, depth: 3,
     });
-  } else if (rs.canClimbDown) {
-    f.bevelButton(s.feedButtonRect(), "CLIMB DOWN · RETURN THE EMBER", {
+  } else if (rs.atHearth) {
+    const blocked = rs.takeBlocked;
+    f.bevelButton(s.feedButtonRect(), blocked === "full" ? "THE LANTERN IS FULL"
+      : blocked === "hearth" ? `THE HEARTH MUST KEEP ${HEARTH_KEEP}`
+      : `TAKE AN EMBER · +${EMBER_STEP} TO THE LANTERN`, {
+      shape: "chamfer", bg: blocked ? "#2a2436" : "#5a3a1c", accent: blocked ? "#6b6380" : "#ffb35c", fg: blocked ? "#9b93b0" : "#fff2a0",
+      keyBadge: blocked ? null : kbE, disabled: !!blocked, depth: 3,
+    });
+  } else if (rs.atDoor) {
+    f.bevelButton(s.feedButtonRect(), realm.ember > 0 ? "GO BACK OUT · RETURN THE EMBER" : "GO BACK OUT TO THE VALLEY", {
       shape: "chamfer", bg: "#2b2a44", accent, fg: "#f4efff", keyBadge: kbE, depth: 3,
     });
   }

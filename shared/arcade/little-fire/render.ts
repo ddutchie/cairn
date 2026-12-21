@@ -65,7 +65,7 @@ import { drawCharacterSheet, drawTitle, drawGameOver } from "./passes/hud/panels
 import { drawSettingsPanel } from "./passes/hud/settings-panel";
 import { drawCave } from "./passes/cave/cave";
 import { drawBifrost } from "./passes/realm/bifrost";
-import { deckZ, onBridge } from "./bifrost";
+import { deckZ, inDreamCamp, onBridge } from "./bifrost";
 import { appendSkyBoltLights, skyBoltFlash } from "./passes/projectiles";
 
 export { fireLightAtten, phaseGrade, rigSun, sunVisibility, type RigSun } from "../pixel/daycycle";
@@ -750,8 +750,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // Off-floor rock must return a deep sentinel (-9999), not 0: at deep cavern levels (z = -48..-126),
     // a z=0 rock plane sits far above the floor and intercepts click rays before they reach pots/tiles.
     if (this.sim.realm) {
-      // The Bifröst: only the deck catches a tap; the void lets it fall through.
-      const hit = raycastHeightfield(cam, sx, sy, this.W, this.H, (x, y) => onBridge(x, y) ? deckZ(y) : -9999,
+      // The dream camp and the Bifröst: only their ground catches a tap; the void lets it fall through.
+      const hit = raycastHeightfield(cam, sx, sy, this.W, this.H, (x, y) => inDreamCamp(x, y) || onBridge(x, y) ? deckZ(y) : -9999,
         { start: 20, maxDist: 600, step: 8, refine: 4 });
       return hit ? { x: hit.x, y: hit.y } : null;
     }

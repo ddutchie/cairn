@@ -78,6 +78,28 @@ export const HOLES: readonly Hole[] = [
   { y0: 1920, y1: 1960, lo: 1, hi: DECK_HALF },
 ];
 
+// ── The dream camp at the tree's roots ──────────────────────────────────────
+//
+// Inside the tree the hero stands in a dream of their own camp: a clearing
+// with a reflection of the hearth (where the ember is taken) and the tent, a
+// doorway back out to the valley, and the first branch leading out over the
+// void to the bridge's start.
+
+/** The clearing's middle, where the reflected hearth burns, and its radius. */
+export const DREAM = { x: REALM_X, y: -230, r: 110 } as const;
+/** The tent, to the right of the hearth, and the doorway back out, on the left. */
+export const DREAM_TENT = { x: REALM_X + 62, y: -250 } as const;
+export const DREAM_DOOR = { x: REALM_X - 96, y: -232 } as const;
+/** The first branch: from the clearing's far edge to the bridge's start. */
+export const BRANCH_FROM = DREAM.y + DREAM.r - 20;
+export const BRANCH_HALF = 13;
+
+/** Whether `(x, y)` is in the dream camp or on the branch out of it. */
+export function inDreamCamp(x: number, y: number): boolean {
+  if (Math.hypot(x - DREAM.x, y - DREAM.y) <= DREAM.r) return true;
+  return y >= BRANCH_FROM && y < 0 && Math.abs(x - centerX(y)) <= BRANCH_HALF;
+}
+
 /** The centreline's x at distance `y` along the bridge. */
 export function centerX(y: number): number {
   return REALM_X + 70 * Math.sin(y / 260);

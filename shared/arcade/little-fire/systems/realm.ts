@@ -1,32 +1,43 @@
 /**
  * The World Tree and its first realm, the Bifröst.
  *
- * The fire rule: the hearth never leaves the valley. Climbing the tree takes an
- * ember of the hearth's fire into the hero's lantern (`EMBER_TITHE` fuel), and
- * the valley stands still while the hero is away, as it does for a cavern trip
- * (`suspendSurface`). Up here the ember is everything: its fuel is the time the
- * hero has, and its glow is how much of the bridge of light they can see. If it
- * goes out, the bridge goes with it and the hero wakes by the hearth, which has
- * only lost the tithe. Reaching Heimdall with fire left brings the rest home,
- * with his gifts. A climb can never put the hearth out.
+ * The fire rule: the hearth never leaves the valley. Entering the tree is free:
+ * the valley stands still while the hero is inside, as it does for a cavern trip
+ * (`suspendSurface`), and the hero wakes in a dream of their own camp at the
+ * tree's roots. There the hearth's reflection burns, fed by the real fire, and
+ * the hero takes an ember from it into the lantern (`EMBER_STEP` at a time, up
+ * to `EMBER_MAX`, never leaving the real hearth under `HEARTH_KEEP`). Out on the
+ * Bifröst the ember is everything: its fuel is the time the hero has, and its
+ * glow is how much of the bridge of light they can see. If it goes out, the
+ * bridge goes with it and the hero wakes by the hearth, which has only lost
+ * what was taken. Reaching Heimdall with fire left brings the rest home, with
+ * his gifts. Walking back out through the camp's doorway returns the ember.
+ * A trip into the tree can never put the hearth out.
  *
  * The tree's root opens on the rim from `ROOT_DAY` (Act II). Each day the hero
- * picks one expedition: the cavern or the tree (they share `caveAttempted`).
+ * picks one expedition: the cavern or the bridge (they share `caveAttempted`,
+ * spent on the first step onto the bridge, not at the door).
  */
 import { mulberry32 } from "../../pixel/terrain";
-import { BRIDGE_LEN, bridgePoint, HEIMDALL_REACH, HEIMDALL_Y, holeAt, POSTS, postAt, postSpot, spanAt } from "../bifrost";
+import {
+  BRIDGE_LEN, bridgePoint, DREAM, DREAM_DOOR, HEIMDALL_REACH, HEIMDALL_Y, holeAt, inDreamCamp, onBridge, POSTS, postAt,
+  postSpot, spanAt,
+} from "../bifrost";
 import { WORLD_R } from "../tuning";
 import type { Enemy, StoryCard } from "../sim";
 import type { SimCtx } from "./ctx";
 
 /** The day the World Tree's root opens: dawn of Act II. */
 export const ROOT_DAY = 4;
-/** Fuel a climb takes from the hearth into the lantern. */
-export const EMBER_TITHE = 20;
-/** The hearth must keep at least this much after the tithe, or the root won't open. */
+/** Fuel each take at the reflected hearth moves into the lantern, and the most the lantern holds. */
+export const EMBER_STEP = 10;
+export const EMBER_MAX = 30;
+/** The real hearth must keep at least this much after a take. */
 export const HEARTH_KEEP = 35;
-/** How close the hero must stand to the root to climb. */
+/** How close the hero must stand to the root to enter, to the reflected hearth to take, and to the doorway to leave. */
 const ROOT_REACH = 42;
+const HEARTH_REACH = 44;
+const DOOR_REACH = 36;
 /** The ember's steady burn on the bridge, per tick (0.25 fuel a second). */
 export const EMBER_DRAIN = 0.25 / 60;
 /** Lighting a rune post costs this much of the ember. */
@@ -65,9 +76,12 @@ export function giftTier(fuel: number, lit: number): 1 | 2 | 3 {
 /** A climb in progress. */
 export interface RealmState {
   kind: "bifrost";
-  /** Fuel in the lantern, and what it held at the start. */
+  /** Fuel in the lantern, and the most it has held this trip (the HUD's bar). */
   ember: number;
   emberMax: number;
+  /** Fuel taken from the hearth this trip, and whether the hero has stepped onto the bridge yet. */
+  taken: number;
+  crossed: boolean;
   /** Where a missed step puts the hero back: the start, or the last post they stood at. */
   safeY: number;
   /** Spans whose snuffers have risen already. */
@@ -200,40 +214,102 @@ export class RealmSystem {
       Math.hypot(this.ctx.hero.x - root.x, this.ctx.hero.y - root.y) <= ROOT_REACH;
   }
 
-  /** Why the hero at the root can't climb, or null when they can. */
-  get climbBlocked(): "used" | "hearth" | null {
-    if (this.ctx.caveAttempted) return "used";
-    if (!this.ctx.fire.lit || this.ctx.fire.fuel < EMBER_TITHE + HEARTH_KEEP) return "hearth";
-    return null;
+  /** Why the hero at the root can't go in, or null when they can. */
+  get climbBlocked(): "used" | null {
+    return this.ctx.caveAttempted ? "used" : null;
   }
 
   get canClimb(): boolean {
     return this.nearRoot && this.climbBlocked === null;
   }
 
-  /** Climb: the hearth gives the lantern its tithe, the valley stands still, and the bridge begins. */
+  /** Go into the tree: the valley stands still and the hero wakes in the dream camp. It costs no fire. */
   climb(): boolean {
     if (!this.canClimb) return false;
-    const fire = this.ctx.fire;
-    fire.fuel -= EMBER_TITHE;
-    fire.level = fire.fuel >= 85 ? 3 : fire.fuel >= 45 ? 2 : 1;
-    fire.lowFuel = fire.fuel < 25;
-    this.ctx.caveAttempted = true;
     this.climbs++;
     this.restoreSurface = this.ctx.suspendSurface((this.ctx.seed ^ Math.imul(this.climbs, 0x2c1b3c6d) ^ 0x42494652) >>> 0);
     this.realm = {
-      kind: "bifrost", ember: EMBER_TITHE, emberMax: EMBER_TITHE, safeY: 30, risen: [],
+      kind: "bifrost", ember: 0, emberMax: 0, taken: 0, crossed: false, safeY: 30, risen: [],
       gustCd: VOID_GUST_GAP, gustWarn: 0, catchT: 0, catchY: 30, t: 0,
     };
-    const start = bridgePoint(30);
     Object.assign(this.ctx.hero, {
-      x: start.x, y: start.y, z: start.z, yaw: 0, vx: 0, vy: 0,
+      x: DREAM_DOOR.x + 24, y: DREAM_DOOR.y, z: 0, yaw: Math.PI / 2, vx: 0, vy: 0,
       dashTimer: 0, knockdownTimer: 0, knockVx: 0, knockVy: 0, hurtTimer: 0,
     });
     this.ctx.clearMovementInput();
     this.ctx.events.push("sting-cave");
-    this.ctx.banner("THE BIFROST · KEEP THE EMBER ALIVE", "#c8b4ff");
+    this.ctx.banner("THE ROOTS OF THE WORLD TREE", "#c8b4ff");
     return true;
+  }
+
+  // ── In the dream camp ─────────────────────────────────────────────────────
+
+  /** Whether the hero is in the dream camp or on its branch (not yet out on the bridge). */
+  get inCamp(): boolean {
+    return !!this.realm && this.ctx.hero.y < 0;
+  }
+
+  /** Where the hero may walk inside the tree: the camp, and the bridge once the lantern holds fire. */
+  walkable(x: number, y: number): boolean {
+    if (inDreamCamp(x, y)) return true;
+    if (!onBridge(x, y)) return false;
+    return y < 0 || (this.realm?.ember ?? 0) > 0;
+  }
+
+  /** The hero stands at the reflected hearth. */
+  get atHearth(): boolean {
+    const h = this.ctx.hero;
+    return !!this.realm && this.realm.catchT <= 0 && Math.hypot(h.x - DREAM.x, h.y - DREAM.y) <= HEARTH_REACH;
+  }
+
+  /** Why the hero at the reflected hearth can't take more ember, or null when they can. */
+  get takeBlocked(): "full" | "hearth" | null {
+    const r = this.realm;
+    if (!r) return "full";
+    if (r.ember + EMBER_STEP > EMBER_MAX + 0.01) return "full";
+    const fire = this.ctx.fire;
+    if (!fire.lit || fire.fuel - EMBER_STEP < HEARTH_KEEP) return "hearth";
+    return null;
+  }
+
+  get canTakeEmber(): boolean {
+    return this.atHearth && this.takeBlocked === null;
+  }
+
+  /** Take an ember from the reflected hearth: the real fire in the valley gives `EMBER_STEP` to the lantern. */
+  takeEmber(): boolean {
+    const r = this.realm;
+    if (!r || !this.canTakeEmber) return false;
+    const fire = this.ctx.fire;
+    fire.fuel -= EMBER_STEP;
+    this.setLevel();
+    r.ember += EMBER_STEP;
+    r.taken += EMBER_STEP;
+    r.emberMax = Math.max(r.emberMax, r.ember);
+    const h = this.ctx.hero;
+    this.ctx.burst(h.x, h.y, h.z + 12, "#ffb35c", 12);
+    this.ctx.soundAt("world-fire-light", h);
+    this.ctx.events.push("feed");
+    this.ctx.pops.push({ text: `+${EMBER_STEP} EMBER · HEARTH ${Math.round(fire.fuel)}`, color: "#ffb35c", x: h.x, y: h.y, z: h.z + 30, life: 60 });
+    return true;
+  }
+
+  /** The hero stands in the camp's doorway back out to the valley. */
+  get atDoor(): boolean {
+    const h = this.ctx.hero;
+    return !!this.realm && this.realm.catchT <= 0 && Math.hypot(h.x - DREAM_DOOR.x, h.y - DREAM_DOOR.y) <= DOOR_REACH;
+  }
+
+  /** The hero stands at the branch's end with an empty lantern: the bridge won't hold them yet. */
+  get needsEmber(): boolean {
+    const r = this.realm;
+    return !!r && r.ember <= 0 && this.ctx.hero.y > -24 && this.ctx.hero.y < 0;
+  }
+
+  private setLevel(): void {
+    const fire = this.ctx.fire;
+    fire.level = fire.fuel >= 85 ? 3 : fire.fuel >= 45 ? 2 : 1;
+    fire.lowFuel = fire.fuel < 25;
   }
 
   // ── On the bridge ─────────────────────────────────────────────────────────
@@ -252,12 +328,6 @@ export class RealmSystem {
     return i >= 0 && (this.realm?.ember ?? 0) > POST_COST + 0.5;
   }
 
-  /** On the branch where the climb began, the hero can turn back. */
-  get canClimbDown(): boolean {
-    const r = this.realm;
-    return !!r && r.catchT <= 0 && this.ctx.hero.y < 70;
-  }
-
   /** The hero's light (radius) up here: the ember's glow. */
   get light(): number {
     return emberLight(this.realm?.ember ?? 0);
@@ -269,12 +339,18 @@ export class RealmSystem {
     return POSTS.some((_, i) => this.litPosts[i] && Math.hypot(postSpot(i).x - h.x, postSpot(i).y - h.y) <= POST_WARMTH);
   }
 
-  /** The contextual action up here: light a post, or climb back down. */
+  /** Whether the contextual button has something to do: light a post, take an ember, or go back out. */
+  get canInteract(): boolean {
+    return this.canLightPost || this.canTakeEmber || this.atDoor;
+  }
+
+  /** The contextual action inside the tree: light a post, take an ember, or walk back out to the valley. */
   interact(): boolean {
     if (!this.realm || this.realm.catchT > 0) return false;
     if (this.canLightPost) return this.lightPost(this.postToLight);
-    if (this.canClimbDown) {
-      this.leave("down");
+    if (this.canTakeEmber) return this.takeEmber();
+    if (this.atDoor) {
+      this.leave("out");
       return true;
     }
     return false;
@@ -309,6 +385,10 @@ export class RealmSystem {
     this.stepSnuffers(r);
     this.ctx.stepParticles();
 
+    // In the camp nothing burns: the dream holds the lantern still.
+    if (h.y < 0) return;
+    if (!r.crossed) this.cross(r);
+
     // The ember burns down, unless a lit post's warmth holds it.
     if (!this.warm) r.ember -= EMBER_DRAIN;
 
@@ -331,6 +411,14 @@ export class RealmSystem {
       return;
     }
     if (h.y >= HEIMDALL_Y - HEIMDALL_REACH) this.reachHeimdall(r);
+  }
+
+  /** The first step onto the bridge spends today's expedition. */
+  private cross(r: RealmState): void {
+    r.crossed = true;
+    this.ctx.caveAttempted = true;
+    r.emberMax = Math.max(r.emberMax, r.ember);
+    this.ctx.banner("THE BIFROST · KEEP THE EMBER ALIVE", "#c8b4ff");
   }
 
   /** A step into a hole: the light catches the hero and carries them back to the last post. */
@@ -440,6 +528,16 @@ export class RealmSystem {
       // The lantern hangs at the hero's right hip.
       const lx = h.x + Math.cos(h.yaw) * 6, ly = h.y - Math.sin(h.yaw) * 6, lz = h.z + 10;
       const dx = lx - e.x, dy = ly - e.y, d = Math.hypot(dx, dy);
+      // The tree's dream shelters the hero: snuffers let go and hang back at the branch.
+      if (h.y < 0) {
+        b.latched = false;
+        if (e.y > 30) {
+          e.z += (lz + Math.sin(b.phase) * 4 - e.z) * 0.05;
+          continue;
+        }
+        e.y += 0.6;
+        continue;
+      }
       if (b.latched || (d <= SNUFFER_LATCH && b.cool <= 0)) {
         if (!b.latched) {
           b.latched = true;
@@ -478,8 +576,7 @@ export class RealmSystem {
     const fire = this.ctx.fire;
     const before = fire.fuel;
     fire.fuel = Math.min(fire.maxFuel, fire.fuel + fuelHome + (tier >= 2 ? SHARD_FUEL : 0));
-    fire.level = fire.fuel >= 85 ? 3 : fire.fuel >= 45 ? 2 : 1;
-    fire.lowFuel = fire.fuel < 25;
+    this.setLevel();
     fire.stoked = 25;
     const gained = Math.round(fire.fuel - before);
     this.ctx.openStoryCard({
@@ -501,6 +598,7 @@ export class RealmSystem {
 
   /** The ember went out: the bridge fades and the hero wakes by the hearth, which only lost the tithe. */
   private emberOut(): void {
+    const taken = Math.round(this.realm?.taken ?? 0);
     this.leave("fell");
     this.ctx.events.push("hero-hurt");
     this.ctx.openStoryCard({
@@ -508,12 +606,12 @@ export class RealmSystem {
       title: "THE EMBER WENT OUT",
       accent: "#c8b4ff",
       lines: ["THE BRIDGE OF LIGHT FADED UNDER YOU.", "YOU WAKE BY YOUR FIRE. IT STILL BURNS."],
-      costs: [`THE HEARTH GAVE ${EMBER_TITHE} TO THE LANTERN`, "THE WORLD TREE IS CLOSED UNTIL DAWN"],
+      costs: [`THE HEARTH GAVE ${taken} TO THE LANTERN`, "THE BRIDGE IS CLOSED UNTIL DAWN"],
     });
   }
 
-  /** Back to the valley: by the hearth after Heimdall or a fall, at the root after climbing down. */
-  private leave(how: "heimdall" | "fell" | "down"): void {
+  /** Back to the valley: by the hearth after Heimdall or a fall, at the root after walking out of the camp. */
+  private leave(how: "heimdall" | "fell" | "out"): void {
     const r = this.realm;
     if (!r) return;
     const ember = Math.max(0, r.ember);
@@ -522,13 +620,19 @@ export class RealmSystem {
     this.restoreSurface = null;
     this.ctx.clearMovementInput();
     const h = this.ctx.hero;
-    if (how === "down") {
-      // The lantern's fire goes back the way it came, into the hearth.
+    if (how === "out") {
+      // The lantern's fire goes back the way it came, into the hearth, and the hero steps out of the root.
       const fire = this.ctx.fire;
       fire.fuel = Math.min(fire.maxFuel, fire.fuel + ember);
-      fire.level = fire.fuel >= 85 ? 3 : fire.fuel >= 45 ? 2 : 1;
-      fire.lowFuel = fire.fuel < 25;
-      this.ctx.banner(`BACK IN THE VALLEY · ${Math.round(ember)} FIRE BACK TO THE HEARTH`, "#c8b4ff");
+      this.setLevel();
+      const root = this.root;
+      if (root) {
+        const d = Math.hypot(root.x, root.y) || 1;
+        const fx = -root.x / d, fy = -root.y / d;
+        Object.assign(h, { x: root.x + fx * 30, y: root.y + fy * 30, yaw: Math.atan2(fx, fy), vx: 0, vy: 0, dashTimer: 0 });
+        h.z = this.ctx.surfaceZ(h.x, h.y);
+      }
+      this.ctx.banner(ember > 0 ? `BACK IN THE VALLEY · ${Math.round(ember)} FIRE BACK TO THE HEARTH` : "BACK IN THE VALLEY", "#c8b4ff");
       return;
     }
     const fire = this.ctx.fire;

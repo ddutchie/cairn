@@ -77,7 +77,7 @@ import { FoeSystem } from "./systems/foes";
 import { StormSystem, type Windbreak } from "./systems/storm";
 import { VillageSystem, type Beam } from "./systems/village";
 import { RealmSystem, type RealmCtx } from "./systems/realm";
-import { deckZ, onBridge } from "./bifrost";
+import { deckZ } from "./bifrost";
 import { valhallaLine } from "./acts";
 import {
   BOOTS_STRIDE, BURN_DAY, BURN_NIGHT, CAVE_BOSS_DAZE, CAVE_BOSS_HP, CAVE_FALL_DARK, CAVE_FALL_FUEL, CAVE_FALL_HP, CAVE_FALL_IN, CAVE_FALL_OUT, CAVE_SPEED_CAP,
@@ -2080,9 +2080,9 @@ export class LittleFireSim implements RendererPort {
   discoverCave(...args: Parameters<CaveMode["discoverCave"]>) { return this.caveMode.discoverCave(...args); }
   get hasAttemptedCave() { return this.caveMode.hasAttemptedCave; }
   get canEnterCave() { return this.caveMode.canEnterCave; }
-  /** A climb up the World Tree in progress (the Bifröst), or null. */
+  /** A trip inside the World Tree in progress (its dream camp and the Bifröst), or null. */
   get realm() { return this.realmSystem.realm; }
-  /** The hero stands at the World Tree's open root by day; `canClimb` when the hearth can spare the ember too. */
+  /** The hero stands at the World Tree's open root by day; `canClimb` when today's expedition is still free. */
   get nearRoot() { return this.realmSystem.nearRoot; }
   get canClimb() { return this.realmSystem.canClimb; }
   climbWorldTree(): boolean { return this.realmSystem.climb(); }
@@ -3105,10 +3105,10 @@ export class LittleFireSim implements RendererPort {
     this.cancel();
   }
 
-  /** A press up the World Tree: the HUD's buttons, or the start of a drag or tap on the bridge. */
+  /** A press inside the World Tree: the HUD's buttons, or the start of a drag or tap in the camp or on the bridge. */
   private onRealmDown(x: number, y: number): void {
     if (this.realm!.catchT > 0) return;
-    if ((this.realmSystem.canLightPost || this.realmSystem.canClimbDown) && inRect(this.feedButtonRect(), x, y)) {
+    if (this.realmSystem.canInteract && inRect(this.feedButtonRect(), x, y)) {
       this.realmSystem.interact();
       return;
     }
@@ -3124,7 +3124,7 @@ export class LittleFireSim implements RendererPort {
     const foe = this.enemies.find(e => e.hp > 0 && Math.hypot(e.x - w.x, e.y - w.y) < 22);
     if (foe && Math.hypot(foe.x - this.hero.x, foe.y - this.hero.y) <= this.heroAttackRange + 12) {
       this.performAction(foe.x, foe.y);
-    } else if (onBridge(w.x, w.y)) {
+    } else if (this.realmSystem.walkable(w.x, w.y)) {
       this.moveTarget = w;
     }
   }
@@ -3357,7 +3357,7 @@ export class LittleFireSim implements RendererPort {
 
     const moveKey = LittleFireSim.isMoveKey(code);
     if (this.cave && !this.onCaveKey(code, isDown, moveKey)) return true;
-    // Up the World Tree: E lights a post or climbs down; the valley's map and clock keys rest.
+    // Inside the World Tree: E takes an ember, lights a post or walks back out; the valley's map and clock keys rest.
     if (this.realm) {
       if (isDown && (code === "KeyE" || code === "KeyF")) { this.realmSystem.interact(); return true; }
       if (code === "KeyM" || code === "Tab" || code === "TabPrev" || code === "KeyN" || code === "KeyP" || code === "KeyC") return true;
@@ -4353,9 +4353,10 @@ export class LittleFireSim implements RendererPort {
   /** Step the hero to `(nx, ny)` on the bridge, sliding along its side when the full step would leave it. */
   private slideOnBridge(nx: number, ny: number): boolean {
     const h = this.hero;
-    if (onBridge(nx, ny)) { h.x = nx; h.y = ny; return true; }
-    if (onBridge(nx, h.y)) { h.x = nx; return true; }
-    if (onBridge(h.x, ny)) { h.y = ny; return true; }
+    const rs = this.realmSystem;
+    if (rs.walkable(nx, ny)) { h.x = nx; h.y = ny; return true; }
+    if (rs.walkable(nx, h.y)) { h.x = nx; return true; }
+    if (rs.walkable(h.x, ny)) { h.y = ny; return true; }
     return false;
   }
 
