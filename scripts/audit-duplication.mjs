@@ -20,7 +20,8 @@
  *   --top N           Maximum pairs to print (default 30)
  *   --include-tests   Include *.test.ts / *.test.tsx
  *   --json            Machine-readable output
- *   --check           Exit 1 when any reported pair exists (for CI gates)
+ *   --check           Exit 1 when any qualifying pair exists, independent of
+ *                     --top (for CI gates)
  *
  * The window count is a proxy for duplicated block size: N matching shingles
  * span roughly N + min-window - 1 lines. A pair can also include a few
@@ -59,12 +60,23 @@ function parseArgs(argv) {
       if (value === undefined) throw new Error(`${arg} needs a value`);
       return value;
     };
+    // A typo'd numeric option must not silently turn the audit into a no-op.
+    const positive = (flag, raw) => {
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n <= 0) throw new Error(`${flag} needs a positive number, got "${raw}"`);
+      return n;
+    };
+    const nonNegative = (flag, raw) => {
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n < 0) throw new Error(`${flag} needs a non-negative number, got "${raw}"`);
+      return n;
+    };
     switch (arg) {
       case "--areas": opts.areas = next().split(",").map((s) => s.trim()).filter(Boolean); break;
-      case "--min-window": opts.minWindow = Number(next()); break;
-      case "--min-windows": opts.minWindows = Number(next()); break;
-      case "--max-copies": opts.maxCopies = Number(next()); break;
-      case "--top": opts.top = Number(next()); break;
+      case "--min-window": opts.minWindow = positive(arg, next()); break;
+      case "--min-windows": opts.minWindows = positive(arg, next()); break;
+      case "--max-copies": opts.maxCopies = positive(arg, next()); break;
+      case "--top": opts.top = nonNegative(arg, next()); break;
       case "--include-tests": opts.includeTests = true; break;
       case "--json": opts.json = true; break;
       case "--check": opts.check = true; break;
@@ -162,13 +174,16 @@ function mergeRegions(hits, minWindow, fileA, fileB, lineCounts) {
 
 function main() {
   const opts = parseArgs(process.argv.slice(2));
+  if (opts.areas.length === 0) throw new Error("--areas: no areas given");
   const files = [];
   for (const area of opts.areas) {
     const dir = path.join(ROOT, area);
     if (!fs.existsSync(dir)) throw new Error(`--areas: ${area} not found under ${ROOT}`);
     files.push(...walk(dir, []));
   }
-  const scanned = files.filter((file) => opts.includeTests || !isTestFile(file));
+  // Overlapping areas (or a file reached twice) must not double every window.
+  const scanned = [...new Set(files)].filter((file) => opts.includeTests || !isTestFile(file));
+  if (scanned.length === 0) throw new Error("no source files found to scan");
 
   const { windows, lineCounts } = collectWindows(scanned, opts.minWindow);
   const pairs = new Map();

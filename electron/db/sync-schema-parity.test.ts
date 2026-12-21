@@ -65,9 +65,15 @@ describe("sync storage schema parity", () => {
       expect(expected.prepare("SELECT title FROM notes_fts WHERE notes_fts MATCH 'world'").get())
         .toEqual({ title: "hello" });
 
-      // Same index shape (columns, tokenizer, external content) and same
-      // trigger bodies, so a change on either side fails here.
+      // Same index shape and same trigger bodies. The tokenizer and
+      // `content=` option only live in the CREATE VIRTUAL TABLE text, so the
+      // normalized DDL is compared too (PRAGMA table_info can't see them).
       expect(columns(desktop, "notes_fts")).toEqual(columns(expected, "notes_fts"));
+      const ftsDdl = (db: BetterSqlite3.Database) =>
+        (db.prepare("SELECT sql FROM sqlite_master WHERE name = 'notes_fts'").get() as { sql: string }).sql
+          .replace(/\s+/g, " ")
+          .trim();
+      expect(ftsDdl(desktop)).toBe(ftsDdl(expected));
       const ftsTriggers = (db: BetterSqlite3.Database) =>
         Object.fromEntries(
           (db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'trg_notes_fts_%'").all() as { name: string; sql: string }[])

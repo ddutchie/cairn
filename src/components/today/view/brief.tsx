@@ -30,6 +30,7 @@ import { ProjectNames, useMarks } from "./marks";
 import { Empty, Lane, LaneBox, LegendRow, RunNote, SourceChip } from "./primitives";
 import { ProjectsSection, TodaySettings } from "./settings";
 
+/** A saved brief opened from the rail. */
 export interface PastView {
   key: string;
   comparison: TodayComparison;
@@ -38,11 +39,6 @@ export interface PastView {
   onPick: (key: string) => void;
   onBack: () => void;
 }
-
-/**
- * What the sidebar shows for Today: whether it's on, whether a run is
- * gathering, and whether the latest brief hasn't been opened yet.
- */
 
 // ── The brief ───────────────────────────────────────────────────────────────
 

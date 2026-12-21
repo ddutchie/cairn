@@ -10,6 +10,7 @@ import type { TodayMarks } from "../../../../shared/today/brief";
 import { todayClient } from "@/lib/ipc/automations";
 import { createContext, useCallback, useMemo, useState } from "react";
 
+/** Project id → name, for the project chip on each item. */
 export const ProjectNames = createContext<Map<string, string>>(new Map());
 
 type MarkPatch = { done?: Record<string, boolean>; edits?: Record<string, string | null> };

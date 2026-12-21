@@ -22,6 +22,7 @@ import React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { HullCache, LABEL_MAX_SCREEN_PX, LABEL_MAX_SCREEN_W, PICK_REACH, SNAP_PX, SceneCache, TWEEN_MS, ZOOM_BTN_CLASS, buildScene, computeHulls, dprFor, maxMoveOnScreen, positionsOf, radiusOf, tokenColor } from "./scene";
 
+/** How one edge is drawn, overriding the style its type gets. */
 export interface EdgeLook {
   token: ThemeToken;
   opacity: number;
@@ -108,8 +109,6 @@ export type SimLink = d3.SimulationLinkDatum<SimNode> & {
   look?: EdgeLook;
   text?: string;
 };
-
-/** Hull outline in world coords, cached until node positions next change. */
 
 function ForceGraphCanvasImpl({
   graph,

@@ -21,6 +21,7 @@ export function tokenColor(read: VarReader, token: ThemeToken): string {
   return read(tokenToCssVar(token));
 }
 
+/** Hull outline in world coords, cached until node positions next change. */
 export type HullCache = { version: number; nodes: SimNode[]; hulls: [number, number][][] };
 
 /** Compute padded convex hulls for every project cluster in a single pass. */

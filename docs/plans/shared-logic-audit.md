@@ -314,6 +314,13 @@ node scripts/audit-duplication.mjs --areas electron,shared --min-window 10
   (default 12, was a hard 4), and `--check` now gates on the unsliced list.
   Removed the stale knip entry and build comments, and reattached orphaned
   section comments in the split modules.
+- 2026-12-21: Second-pass review of the fix delta. Detector: numeric options
+  validated, empty scans fail loudly, overlapping areas deduped, help text
+  corrected. FTS parity now compares the virtual-table DDL (tokenizer and
+  `content=` are invisible to `PRAGMA table_info`). Restored JSDoc blocks the
+  splits had swapped or dropped (`HullCache`, `EdgeLook`, `ProjectNames`,
+  `PastView`/`useTodayBadge`). Also caught a first-round finding that had been
+  missed: provider logo fetches now use the injected fetch.
 - 2026-12-21: Embeddings/models review. One manifest writer (the adapter now
   uses `model-manager`), status reports the model the server actually ran,
   logo fetches use the injected fetch, the embedding-models folder is one

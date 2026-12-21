@@ -206,8 +206,10 @@ function TodayPanel({ workspaceId }: { workspaceId: string }) {
   );
 }
 
-/** A saved brief opened from the rail. */
-
+/**
+ * What the sidebar shows for Today: whether it's on, whether a run is
+ * gathering, and whether the latest brief hasn't been opened yet.
+ */
 export function useTodayBadge(workspaceId: string | null) {
   const [badge, setBadge] = useState<{ enabled: boolean; running: boolean; unseen: boolean; automationId: string | null }>(
     { enabled: false, running: false, unseen: false, automationId: null },
