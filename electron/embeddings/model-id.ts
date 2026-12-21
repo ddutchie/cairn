@@ -1,7 +1,10 @@
 /**
- * Embedding model-id resolution, shared by the Electron main process and the
- * runtime client. Lives apart from `manifest.ts` consumers that need it in a
- * context without Electron (see `mcp/tools/graph.ts`).
+ * Embedding model-id resolution, shared by the runtime client and the IPC
+ * handlers.
+ *
+ * Imports `manifest.ts`, which resolves `app.getPath("userData")` at module
+ * load, so this is Electron-main-only: the standalone MCP runtime must not
+ * import it (see `mcp/tools/graph.ts`).
  */
 import { EMBED_MODEL_ID } from "./types";
 import * as manifest from "./manifest";
