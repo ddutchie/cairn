@@ -26,6 +26,8 @@ interface NoteEditorHeaderProps {
   getView: () => EditorView | null;
   noteTitle: string;
   aiEnabled: boolean;
+  /** The AI is writing this note: editing actions are locked. */
+  isAiWriting: boolean;
   onTurnIntoTasks: () => void;
   proseRef: RefObject<HTMLDivElement | null>;
   fontFamilyId: FontFamilyId;
@@ -50,6 +52,7 @@ export function NoteEditorHeader({
   getView,
   noteTitle,
   aiEnabled,
+  isAiWriting,
   onTurnIntoTasks,
   proseRef,
   fontFamilyId,
@@ -105,7 +108,7 @@ export function NoteEditorHeader({
               Read
             </button>
           </div>
-          {mode === "edit" && <NoteInsertMenu getView={getView} projectId={note.type === "template" ? undefined : note.projectId} noteTitle={noteTitle} />}
+          {mode === "edit" && !isAiWriting && <NoteInsertMenu getView={getView} projectId={note.type === "template" ? undefined : note.projectId} noteTitle={noteTitle} />}
           {/* Live Preview toggle — only meaningful while editing. On = inline
               widgets + marker hiding; off = raw Markdown. */}
           {mode === "edit" && (

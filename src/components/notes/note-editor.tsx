@@ -521,6 +521,7 @@ function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) 
         getView={() => editorRef.current?.getView() ?? null}
         noteTitle={localTitle}
         aiEnabled={aiEnabled}
+        isAiWriting={isAiWriting}
         onTurnIntoTasks={() => { flushPending(); setTaskSource({}); }}
         proseRef={proseRef}
         fontFamilyId={fontFamilyId}
