@@ -94,6 +94,44 @@ export const DREAM_DOOR = { x: REALM_X - 96, y: -232 } as const;
 export const BRANCH_FROM = DREAM.y + DREAM.r - 20;
 export const BRANCH_HALF = 13;
 
+/** Ratatoskr's perch on a mossy root stump beside the path to the first branch. */
+export const RATATOSKR = { x: DREAM.x - 36, y: DREAM.y + 58 } as const;
+
+export type RealmBranchId = "bifrost" | "niflheim" | "jotunheim" | "svartalfheim" | "muspelheim";
+
+/** A realm branch leaving the dream camp clearing along the northern rim. */
+export interface RealmBranch {
+  id: RealmBranchId;
+  name: string;
+  /** The day this realm opens in the story (matches REALMS-PLAN.md). */
+  openDay: number;
+  actLabel: string;
+  /** Angle around the clearing perimeter (degrees, 90° = +y north). */
+  deg: number;
+  accent: string;
+  /** Whether the realm itself is playable yet. */
+  built: boolean;
+}
+
+/**
+ * All branches around the dream camp's northern arc, cleanly clear of the
+ * doorway (180°) and the tent (~−10°). Helheim enters from the cavern below.
+ */
+export const REALM_BRANCHES: readonly RealmBranch[] = [
+  { id: "muspelheim", name: "MUSPELHEIM", openDay: 10, actLabel: "ACT IV", deg: 150, accent: "#ff7248", built: false },
+  { id: "niflheim", name: "NIFLHEIM", openDay: 5, actLabel: "ACT II", deg: 122, accent: "#9be0ff", built: true },
+  { id: "bifrost", name: "BIFROST", openDay: 4, actLabel: "ACT II", deg: 90, accent: "#c8b4ff", built: true },
+  { id: "jotunheim", name: "JOTUNHEIM", openDay: 7, actLabel: "ACT III", deg: 60, accent: "#d4b47c", built: false },
+  { id: "svartalfheim", name: "SVARTALFHEIM", openDay: 7, actLabel: "ACT III", deg: 34, accent: "#ffa85c", built: false },
+];
+
+/** Where a branch meets the clearing's inner rim, facing inward toward the hearth. */
+export function branchSpot(branch: RealmBranch): { x: number; y: number; rad: number } {
+  const rad = branch.deg * Math.PI / 180;
+  const r = DREAM.r - 12;
+  return { x: DREAM.x + Math.cos(rad) * r, y: DREAM.y + Math.sin(rad) * r, rad };
+}
+
 /** Whether `(x, y)` is in the dream camp or on the branch out of it. */
 export function inDreamCamp(x: number, y: number): boolean {
   if (Math.hypot(x - DREAM.x, y - DREAM.y) <= DREAM.r) return true;

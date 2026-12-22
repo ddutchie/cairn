@@ -2,10 +2,15 @@ import { describe, expect, it } from "vitest";
 import type { LittleFireSave, ValhallaRecord } from "./save";
 import { LittleFireSim } from "./sim";
 import {
-  BRIDGE_LEN, bridgePoint, deckZ, DREAM, DREAM_DOOR, HEIMDALL_Y, HOLES, inDreamCamp, onBridge, POSTS, postSpot, REALM_X, SPANS,
+  branchSpot, BRIDGE_LEN, bridgePoint, deckZ, DREAM, DREAM_DOOR, HEIMDALL_Y, HOLES, inDreamCamp, onBridge, POSTS,
+  postSpot, RATATOSKR, REALM_BRANCHES, REALM_X, SPANS,
 } from "./bifrost";
 import {
-  CATCH_COST, compass, EMBER_DRAIN, EMBER_MAX, EMBER_STEP, emberLight, giftTier, HEARTH_KEEP, POST_COST, ROOT_DAY, SHARD_FUEL,
+  HOT_SPRINGS, HVERGELMIR_Y, hvergelmirSpot, inSpring, nCenterX, nFloorZ, NIFLHEIM_X, onNiflheim, springSpot,
+} from "./niflheim";
+import {
+  CATCH_COST, compass, EMBER_DRAIN, EMBER_MAX, EMBER_STEP, emberLight, giftTier, HEARTH_KEEP, NIFLHEIM_DAY,
+  NIFLHEIM_DRAIN, POST_COST, ROOT_DAY, SHARD_FUEL,
 } from "./systems/realm";
 
 const SIZE = { width: 233, height: 320 };
@@ -315,5 +320,140 @@ describe("Saved climbs", () => {
     expect(back.continueRun()).toBe(true);
     expect(back.realmSystem.litPosts[1]).toBe(true);
     expect(back.realmSystem.root).toEqual(sim.realmSystem.root);
+  });
+
+  it("persists Ratatoskr talk count and last trip outcome", () => {
+    let saved: LittleFireSave | null = null;
+    const write = (s: LittleFireSave | ValhallaRecord | null) => {
+      saved = s && "kind" in s && s.kind !== "record" ? JSON.parse(JSON.stringify(s)) as LittleFireSave : saved;
+      return true;
+    };
+    const sim = climbed();
+    Object.assign(sim.hero, { x: RATATOSKR.x, y: RATATOSKR.y - 10 });
+    expect(sim.realmSystem.talkToRatatoskr()).toBe(true);
+    for (let i = 0; i < 35; i++) sim.step();
+    expect(sim.dismissStoryCard()).toBe(true);
+    // Complete a crossing with 3 ember left.
+    sim.realm!.ember = 3;
+    const p = bridgePoint(HEIMDALL_Y - 20);
+    Object.assign(sim.hero, { x: p.x, y: p.y, z: p.z });
+    sim.step();
+    for (let i = 0; i < 40; i++) sim.step();
+    expect(sim.dismissStoryCard()).toBe(true);
+    sim.suspend();
+    sim.persist(write);
+    expect(saved!.realm?.ratatoskrTalked).toBe(1);
+    expect(saved!.realm?.lastTrip).toMatchObject({ outcome: "heimdall", day: ROOT_DAY });
+    const back = new LittleFireSim({ ...SIZE, save: saved! });
+    expect(back.continueRun()).toBe(true);
+    expect(back.realmSystem.ratatoskrTalked).toBe(1);
+    expect(back.realmSystem.lastTrip?.outcome).toBe("heimdall");
+  });
+});
+
+describe("The dream camp hub and Ratatoskr", () => {
+  it("lists five distinct branches along the northern rim", () => {
+    expect(REALM_BRANCHES.map(b => b.id)).toEqual(["muspelheim", "niflheim", "bifrost", "jotunheim", "svartalfheim"]);
+    expect(REALM_BRANCHES.filter(b => b.built).map(b => b.id)).toEqual(["niflheim", "bifrost"]);
+    for (const b of REALM_BRANCHES) {
+      const p = branchSpot(b);
+      expect(inDreamCamp(p.x, p.y)).toBe(true);
+    }
+  });
+
+  it("opens Ratatoskr's card naming open branches and reacting to the last trip", () => {
+    const sim = atRoot(ROOT_DAY);
+    sim.realmSystem.climb();
+    Object.assign(sim.hero, { x: RATATOSKR.x, y: RATATOSKR.y - 10 });
+    expect(sim.realmSystem.atRatatoskr).toBe(true);
+    expect(sim.realmSystem.interact()).toBe(true);
+    expect(sim.storyCard?.title).toBe("RATATOSKR");
+    expect(sim.storyCard?.costs.some(c => c.includes("BIFROST · OPEN TODAY"))).toBe(true);
+    expect(sim.storyCard?.costs.some(c => c.includes("NIFLHEIM · OPENS IN ACT II"))).toBe(true);
+    sim.dismissStoryCard();
+
+    sim.realmSystem.lastTrip = { outcome: "fell", emberLeft: 0, day: ROOT_DAY };
+    expect(sim.realmSystem.ratatoskrCard().lines[0]).toContain("SPARK");
+    sim.realmSystem.lastTrip = { outcome: "heimdall", emberLeft: 3, day: ROOT_DAY };
+    expect(sim.realmSystem.ratatoskrCard().lines[0]).toContain("3 FIRE");
+  });
+
+  it("detects unopened branch stubs when walking up to them", () => {
+    const sim = atRoot(ROOT_DAY);
+    sim.realmSystem.climb();
+    const jotunheim = REALM_BRANCHES.find(b => b.id === "jotunheim")!;
+    const p = branchSpot(jotunheim);
+    Object.assign(sim.hero, { x: p.x, y: p.y });
+    expect(sim.realmSystem.nearBranch?.id).toBe("jotunheim");
+  });
+
+  it("emits Ratatoskr gossip on the dawn ticker from day 4 onward", () => {
+    const sim = atRoot(ROOT_DAY - 1);
+    expect(sim.realmSystem.dawnGossip()).toBeNull();
+    sim.day = ROOT_DAY;
+    expect(sim.realmSystem.dawnGossip()).toBeTruthy();
+    sim.realmSystem.lastTrip = { outcome: "heimdall", emberLeft: 3, day: ROOT_DAY };
+    sim.day = ROOT_DAY + 1;
+    expect(sim.realmSystem.dawnGossip()).toContain("3 FIRE");
+  });
+});
+
+describe("Niflheim, the frost mists", () => {
+  it("sits far off the valley and marks hot springs as warm", () => {
+    expect(NIFLHEIM_X).toBeGreaterThan(50000);
+    expect(onNiflheim(nCenterX(100), 100)).toBe(true);
+    expect(onNiflheim(nCenterX(100) + 200, 100)).toBe(false);
+    const sp = springSpot(HOT_SPRINGS[0]);
+    expect(inSpring(sp.x, sp.y)).toBe(true);
+    const hv = hvergelmirSpot();
+    expect(inSpring(hv.x, hv.y)).toBe(true);
+  });
+
+  it("opens on day 5, drains the ember twice as fast in the cold, and warms in hot springs", () => {
+    const sim = atRoot(NIFLHEIM_DAY - 1);
+    sim.fire.fuel = 80;
+    sim.realmSystem.climb();
+    Object.assign(sim.hero, { x: DREAM.x, y: DREAM.y });
+    sim.realmSystem.takeEmber();
+    sim.realmSystem.takeEmber();
+    expect(sim.realmSystem.niflheimBlocked).toBe("locked");
+
+    sim.day = NIFLHEIM_DAY;
+    const branch = branchSpot(REALM_BRANCHES.find(b => b.id === "niflheim")!);
+    Object.assign(sim.hero, { x: branch.x, y: branch.y });
+    expect(sim.realmSystem.atNiflheimBranch).toBe(true);
+    expect(sim.realmSystem.enterNiflheim()).toBe(true);
+    expect(sim.realm?.kind).toBe("niflheim");
+    expect(sim.hasAttemptedCave).toBe(true);
+
+    const before = sim.realm!.ember;
+    for (let i = 0; i < 60; i++) sim.step();
+    expect(before - sim.realm!.ember).toBeCloseTo(NIFLHEIM_DRAIN * 60, 1);
+
+    // Standing inside a hot spring stops cold drain.
+    const sp = springSpot(HOT_SPRINGS[0]);
+    Object.assign(sim.hero, { x: sp.x, y: sp.y, z: sp.z });
+    const warmStart = sim.realm!.ember;
+    for (let i = 0; i < 30; i++) sim.step();
+    expect(sim.realm!.ember).toBeCloseTo(warmStart, 3);
+  });
+
+  it("grants Rime Resin and returns remaining ember when reaching Hvergelmir", () => {
+    const sim = atRoot(NIFLHEIM_DAY);
+    sim.fire.fuel = 80;
+    sim.realmSystem.climb();
+    Object.assign(sim.hero, { x: DREAM.x, y: DREAM.y });
+    sim.realmSystem.takeEmber();
+    sim.realmSystem.takeEmber();
+    expect(sim.realmSystem.enterNiflheim()).toBe(true);
+    const hearth = sim.fire.fuel;
+    sim.realm!.ember = 11;
+    Object.assign(sim.hero, { x: nCenterX(HVERGELMIR_Y), y: HVERGELMIR_Y - 12, z: nFloorZ(HVERGELMIR_Y) });
+    sim.step();
+    expect(sim.realm).toBeNull();
+    expect(sim.storyCard?.title).toBe("HVERGELMIR");
+    expect(sim.realmSystem.rimeResinTonight).toBe(true);
+    expect(sim.realmSystem.niflheimCleared).toBe(true);
+    expect(sim.fire.fuel).toBeCloseTo(hearth + 11, 1);
   });
 });

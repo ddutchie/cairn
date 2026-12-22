@@ -143,7 +143,11 @@ export interface SimCtx {
   readonly realm: RealmSystem["realm"];
   /** Heimdall's horn thins tonight's raid, and his word rides the dusk ticker. */
   readonly hornTonight: boolean;
+  /** Whether Niflheim's Rime Resin slows tonight's hearth burn by 25%. */
+  readonly rimeResinTonight: boolean;
   readonly duskWord: () => void;
+  /** Ratatoskr's gossip for the dawn ticker, from day 4 onward. */
+  readonly dawnGossip: () => string | null;
   readonly cavePathOpen: CaveMode["cavePathOpen"];
   isCaveGateBlockedKey(key: number): boolean;
   readonly zoneAt: LittleFireSim["zoneAt"];

@@ -11,8 +11,9 @@ The cavern goes down; the World Tree goes up. A root of the tree opens on the va
 | The ember, taken at the reflected hearth in the dream camp | Built |
 | The root on the rim, the dream camp, one expedition a day shared with the cavern | Built |
 | The Bifröst: six spans, rune posts, holes, void gusts, snuffers, Heimdall's gate and gifts | Built |
-| The camp as hub and Ratatoskr | Not started |
-| Niflheim, then the later realms | Not started |
+| The camp as hub and Ratatoskr | Built |
+| Niflheim, the frost mists | Built |
+| Jötunheim, Svartalfheim, Muspelheim, Helheim | Not started |
 
 ## How the fire works today
 
@@ -188,9 +189,9 @@ A harder rule for players who want it: with this oath sworn, the valley does not
 
 Each step is its own PR, runs `npm run arcade:fingerprint` before and after, and explains any change to the hash.
 
-1. **The ember, the dream camp, the root and the Bifröst.** Built (PR 461).
-2. **The camp as hub and Ratatoskr.** Branches by act, his talk and ticker lines, keepsakes in the camp.
-3. **Niflheim.** Opens day 5, so it is the next realm a player meets after the Bifröst.
+1. **The ember, the dream camp, the root and the Bifröst.** Built (PR 461). Visual pass upgraded all 3D models to native voxel + dynamic LowPoly lighting, with the root entrance always facing south.
+2. **The camp as hub and Ratatoskr.** Built. Five branches along the northern rim, voxel Ratatoskr on his mossy stump with talk card and dawn ticker gossip, lit-post rune pips and rainbow shard / spring stone keepsakes.
+3. **Niflheim.** Built. Opens day 5: frost mists, double cold drain, rime ice sliding, chunky voxel frost wraiths, blizzard gusts, steaming hot springs, Hvergelmir, and Rime Resin (-25% burn rate tonight).
 4. **Jötunheim and Svartalfheim.** Both open in Act III; either can go first.
 5. **Muspelheim.** Act IV, with the story of the first ember.
 6. **Helheim.** Act IV, from the cavern's deepest chamber.

@@ -20,9 +20,13 @@
  */
 import { mulberry32 } from "../../pixel/terrain";
 import {
-  BRIDGE_LEN, bridgePoint, DREAM, DREAM_DOOR, HEIMDALL_REACH, HEIMDALL_Y, holeAt, inDreamCamp, onBridge, POSTS, postAt,
-  postSpot, spanAt,
+  branchSpot, BRIDGE_LEN, bridgePoint, DREAM, DREAM_DOOR, HEIMDALL_REACH, HEIMDALL_Y, holeAt, inDreamCamp,
+  onBridge, POSTS, postAt, postSpot, RATATOSKR, REALM_BRANCHES, spanAt, type RealmBranch,
 } from "../bifrost";
+import {
+  HVERGELMIR_REACH, HVERGELMIR_Y, hvergelmirSpot, inSpring, nCenterX, nFloorZ, NIFLHEIM_LEN, nStretchAt, onIce,
+  onNiflheim,
+} from "../niflheim";
 import { WORLD_R } from "../tuning";
 import type { Enemy, StoryCard } from "../sim";
 import type { SimCtx } from "./ctx";
@@ -34,12 +38,32 @@ export const EMBER_STEP = 10;
 export const EMBER_MAX = 30;
 /** The real hearth must keep at least this much after a take. */
 export const HEARTH_KEEP = 35;
-/** How close the hero must stand to the root to enter, to the reflected hearth to take, and to the doorway to leave. */
+/** How close the hero must stand to the root to enter, to the reflected hearth to take, to the doorway to leave, or to Ratatoskr / a branch. */
 const ROOT_REACH = 42;
 const HEARTH_REACH = 44;
 const DOOR_REACH = 36;
+const RATATOSKR_REACH = 36;
+const BRANCH_REACH = 34;
+
+/** Ratatoskr's rotating gossip between the eagle at the top and the serpent at the roots. */
+const RATATOSKR_GOSSIP: readonly string[] = [
+  "RATATOSKR SAYS THE EAGLE THINKS YOUR FIRE IS SMALL. THE SERPENT THINKS IT IS SMALLER.",
+  "THE EAGLE SENT WORD: WATCH THE GAPS. THE SERPENT HOPES YOU DO NOT.",
+  "NIDHOGGR GNAWS AT THE ROOTS BELOW, BUT HE STILL FLINCHES FROM A BRIGHT LANTERN.",
+  "THE EAGLE COUNTED THE SNUFFERS ON THE BRIDGE. HE LAUGHED BEFORE HE FINISHED.",
+  "BRING BACK FIRE, NOT ASH. BOTH ENDS OF THE TREE ARE KEEPING SCORE.",
+  "THE OLD KEEPER CLIMBED FURTHER THAN YOU HAVE. STILL, YOU MADE IT PAST THE DOOR.",
+];
 /** The ember's steady burn on the bridge, per tick (0.25 fuel a second). */
 export const EMBER_DRAIN = 0.25 / 60;
+/** Niflheim's cold drains the ember twice as fast as the Bifröst. */
+export const NIFLHEIM_DRAIN = EMBER_DRAIN * 2;
+/** The day Niflheim's branch opens in Act II. */
+export const NIFLHEIM_DAY = 5;
+/** Blizzard gusts in Niflheim's last stretch tear off more fuel than void gusts. */
+export const BLIZZARD_GUST_COST = 4;
+/** Rime resin lowers tonight's hearth burn rate by 25%. */
+export const RIME_RESIN_BURN = 0.75;
 /** Lighting a rune post costs this much of the ember. */
 export const POST_COST = 2;
 /** How close the hero must stand to light a post, and the warm ring of a lit one. */
@@ -75,7 +99,7 @@ export function giftTier(fuel: number, lit: number): 1 | 2 | 3 {
 
 /** A climb in progress. */
 export interface RealmState {
-  kind: "bifrost";
+  kind: "bifrost" | "niflheim";
   /** Fuel in the lantern, and the most it has held this trip (the HUD's bar). */
   ember: number;
   emberMax: number;
@@ -104,11 +128,22 @@ export interface RealmGift {
   bearing: number;
 }
 
+/** Summary of the hero's most recent realm trip, for Ratatoskr to tease about. */
+export interface LastTrip {
+  outcome: "heimdall" | "fell";
+  emberLeft: number;
+  day: number;
+}
+
 /** What the realm keeps between climbs, and saves. */
 export interface RealmSave {
   litPosts?: number[];
   climbs?: number;
   gift?: RealmGift;
+  lastTrip?: LastTrip;
+  ratatoskrTalked?: number;
+  rimeResinDay?: number;
+  niflheimCleared?: boolean;
 }
 
 export type RealmCtx = Pick<SimCtx,
@@ -133,6 +168,14 @@ export class RealmSystem {
   /** Climbs this run, and Heimdall's gift for tonight. */
   climbs = 0;
   gift: RealmGift | null = null;
+  /** Most recent realm crossing outcome, for Ratatoskr's teasing lines. */
+  lastTrip: LastTrip | null = null;
+  /** Number of times the hero has spoken to Ratatoskr this run. */
+  ratatoskrTalked = 0;
+  /** Day on which Rime Resin was brought home from Niflheim (burns 25% slower that night). */
+  rimeResinDay: number | null = null;
+  /** Whether the hero has reached Hvergelmir at least once this run (camp keepsake). */
+  niflheimCleared = false;
   private restoreSurface: (() => void) | null = null;
 
   constructor(private readonly ctx: RealmCtx) {}
@@ -150,6 +193,10 @@ export class RealmSystem {
     this.litPosts = POSTS.map(() => false);
     this.climbs = 0;
     this.gift = null;
+    this.lastTrip = null;
+    this.ratatoskrTalked = 0;
+    this.rimeResinDay = null;
+    this.niflheimCleared = false;
   }
 
   /**
@@ -192,12 +239,9 @@ export class RealmSystem {
   blocksHero(x: number, y: number): boolean {
     const root = this.root;
     if (!root || this.ctx.day < ROOT_DAY || Math.abs(x - root.x) > 90 || Math.abs(y - root.y) > 90) return false;
-    // The doorway faces the camp: local −y points at the fire.
-    const d = Math.hypot(root.x, root.y) || 1;
-    const fx = -root.x / d, fy = -root.y / d;
-    const rx = -fy, ry = fx;
-    const lx = (x - root.x) * rx + (y - root.y) * ry;
-    const ly = -((x - root.x) * fx + (y - root.y) * fy);
+    // The doorway always faces south (local −y toward the camera).
+    const lx = x - root.x;
+    const ly = y - root.y;
     if (Math.hypot(lx - 2, ly - 52) < 36) return true;
     return Math.abs(lx) > 13 && Math.abs(lx) < 36 && ly > -2 && ly < 20;
   }
@@ -244,16 +288,53 @@ export class RealmSystem {
 
   // ── In the dream camp ─────────────────────────────────────────────────────
 
-  /** Whether the hero is in the dream camp or on its branch (not yet out on the bridge). */
+  /** Whether the hero is in the dream camp or on its branch (not yet out on the bridge or in another realm). */
   get inCamp(): boolean {
-    return !!this.realm && this.ctx.hero.y < 0;
+    return !!this.realm && this.realm.kind === "bifrost" && this.ctx.hero.y < 0;
   }
 
-  /** Where the hero may walk inside the tree: the camp, and the bridge once the lantern holds fire. */
+  /** Where the hero may walk inside the tree: the camp, the Bifröst, or Niflheim. */
   walkable(x: number, y: number): boolean {
+    if (this.realm?.kind === "niflheim") return onNiflheim(x, y);
     if (inDreamCamp(x, y)) return true;
     if (!onBridge(x, y)) return false;
     return y < 0 || (this.realm?.ember ?? 0) > 0;
+  }
+
+  /** The hero stands beside Niflheim's branch in the dream camp. */
+  get atNiflheimBranch(): boolean {
+    if (!this.inCamp || (this.realm?.catchT ?? 0) > 0) return false;
+    const b = REALM_BRANCHES.find(o => o.id === "niflheim");
+    if (!b) return false;
+    const p = branchSpot(b);
+    return Math.hypot(this.ctx.hero.x - p.x, this.ctx.hero.y - p.y) <= BRANCH_REACH;
+  }
+
+  /** Why Niflheim can't be entered right now, or null when ready. */
+  get niflheimBlocked(): "locked" | "used" | "ember" | null {
+    if (this.ctx.day < NIFLHEIM_DAY) return "locked";
+    if (this.ctx.caveAttempted) return "used";
+    if ((this.realm?.ember ?? 0) <= 0) return "ember";
+    return null;
+  }
+
+  /** Enter Niflheim from the dream camp's frost branch (spends today's expedition). */
+  enterNiflheim(): boolean {
+    const r = this.realm;
+    if (!r || !this.inCamp || this.niflheimBlocked !== null) return false;
+    r.kind = "niflheim";
+    r.crossed = true;
+    r.risen = [];
+    r.gustCd = VOID_GUST_GAP;
+    r.gustWarn = 0;
+    r.emberMax = Math.max(r.emberMax, r.ember);
+    this.ctx.caveAttempted = true;
+    this.ctx.enemies.length = 0;
+    const sx = nCenterX(18), sz = nFloorZ(18);
+    Object.assign(this.ctx.hero, { x: sx, y: 18, z: sz, yaw: 0, vx: 0, vy: 0, dashTimer: 0 });
+    this.ctx.clearMovementInput();
+    this.ctx.banner("NIFLHEIM · COLD DRAINS THE EMBER TWICE AS FAST", "#9be0ff");
+    return true;
   }
 
   /** The hero stands at the reflected hearth. */
@@ -300,6 +381,72 @@ export class RealmSystem {
     return !!this.realm && this.realm.catchT <= 0 && Math.hypot(h.x - DREAM_DOOR.x, h.y - DREAM_DOOR.y) <= DOOR_REACH;
   }
 
+  /** The hero stands beside Ratatoskr's mossy root stump. */
+  get atRatatoskr(): boolean {
+    const h = this.ctx.hero;
+    return !!this.realm && this.realm.catchT <= 0 && Math.hypot(h.x - RATATOSKR.x, h.y - RATATOSKR.y) <= RATATOSKR_REACH;
+  }
+
+  /** The nearest unopened realm branch stub when standing beside it in the dream camp. */
+  get nearBranch(): RealmBranch | null {
+    if (!this.inCamp || (this.realm?.catchT ?? 0) > 0) return null;
+    const h = this.ctx.hero;
+    return REALM_BRANCHES.find(b => {
+      if (b.built) return false;
+      const p = branchSpot(b);
+      return Math.hypot(h.x - p.x, h.y - p.y) <= BRANCH_REACH;
+    }) ?? null;
+  }
+
+  /** Opens Ratatoskr's talk card, naming open branches and teasing about the last trip. */
+  talkToRatatoskr(): boolean {
+    if (!this.atRatatoskr) return false;
+    this.ratatoskrTalked++;
+    this.ctx.openStoryCard(this.ratatoskrCard());
+    return true;
+  }
+
+  /** Builds Ratatoskr's current card from the day's open branches and last trip. */
+  ratatoskrCard(): StoryCard {
+    const day = this.ctx.day;
+    const lt = this.lastTrip;
+    const opener = lt
+      ? lt.outcome === "fell"
+        ? "YOUR EMBER DIED ON THE BRIDGE. THE EAGLE CALLED IT A SPARK."
+        : lt.emberLeft <= 6
+          ? `YOU CAME BACK WITH ${Math.max(0, Math.round(lt.emberLeft))} FIRE. THE SERPENT LAUGHED.`
+          : `${Math.round(lt.emberLeft)} FIRE HOME. EVEN THE SERPENT QUIT GRUMBLING.`
+      : "I RUN THE TRUNK BETWEEN THE EAGLE AND THE SERPENT. BOTH SAY YOUR FIRE IS SMALL.";
+    const gossip = RATATOSKR_GOSSIP[(this.ratatoskrTalked + Math.floor(this.ctx.seed % 17)) % RATATOSKR_GOSSIP.length];
+    const lit = this.litPosts.filter(Boolean).length;
+    const costs = REALM_BRANCHES.map(b => {
+      if (b.built && day >= b.openDay) {
+        if (this.ctx.caveAttempted) return `${b.name} · CLOSED UNTIL DAWN`;
+        return b.id === "bifrost" ? `${b.name} · OPEN TODAY (${lit}/${POSTS.length} POSTS LIT)` : `${b.name} · OPEN TODAY`;
+      }
+      if (!b.built && day >= b.openDay) return `${b.name} · ROOT STILL GROWING`;
+      return `${b.name} · OPENS IN ${b.actLabel} (DAY ${b.openDay})`;
+    });
+    return {
+      kind: "lore",
+      title: "RATATOSKR",
+      accent: "#e8a860",
+      lines: [opener, gossip],
+      costs,
+    };
+  }
+
+  /** Ratatoskr's line for the dawn ticker, from day 4 onward. */
+  dawnGossip(): string | null {
+    if (this.ctx.day < ROOT_DAY) return null;
+    if (this.lastTrip && this.lastTrip.day === this.ctx.day - 1) {
+      if (this.lastTrip.outcome === "fell") return "RATATOSKR SAYS THE SERPENT LAUGHED WHEN YOUR EMBER WENT OUT.";
+      if (this.lastTrip.emberLeft <= 6) return `RATATOSKR SAYS YOU BROUGHT ${Math.max(0, Math.round(this.lastTrip.emberLeft))} FIRE HOME. THE SERPENT LAUGHED.`;
+    }
+    const idx = Math.abs((this.ctx.seed ^ Math.imul(this.ctx.day, 0x9e3779b1)) >>> 0) % RATATOSKR_GOSSIP.length;
+    return RATATOSKR_GOSSIP[idx];
+  }
+
   /** The hero stands at the branch's end with an empty lantern: the bridge won't hold them yet. */
   get needsEmber(): boolean {
     const r = this.realm;
@@ -333,22 +480,25 @@ export class RealmSystem {
     return emberLight(this.realm?.ember ?? 0);
   }
 
-  /** Whether a lit post's warmth reaches the hero (the ember stops burning down there). */
+  /** Whether a lit post's warmth or a hot spring's steam reaches the hero (stops ember drain). */
   get warm(): boolean {
     const h = this.ctx.hero;
+    if (this.realm?.kind === "niflheim") return inSpring(h.x, h.y);
     return POSTS.some((_, i) => this.litPosts[i] && Math.hypot(postSpot(i).x - h.x, postSpot(i).y - h.y) <= POST_WARMTH);
   }
 
-  /** Whether the contextual button has something to do: light a post, take an ember, or go back out. */
+  /** Whether the contextual button has something to do: light a post, take an ember, enter Niflheim, talk to Ratatoskr, or go back out. */
   get canInteract(): boolean {
-    return this.canLightPost || this.canTakeEmber || this.atDoor;
+    return this.canLightPost || this.canTakeEmber || (this.atNiflheimBranch && this.niflheimBlocked === null) || this.atRatatoskr || this.atDoor;
   }
 
-  /** The contextual action inside the tree: light a post, take an ember, or walk back out to the valley. */
+  /** The contextual action inside the tree. */
   interact(): boolean {
     if (!this.realm || this.realm.catchT > 0) return false;
     if (this.canLightPost) return this.lightPost(this.postToLight);
     if (this.canTakeEmber) return this.takeEmber();
+    if (this.atNiflheimBranch && this.niflheimBlocked === null) return this.enterNiflheim();
+    if (this.atRatatoskr) return this.talkToRatatoskr();
     if (this.atDoor) {
       this.leave("out");
       return true;
@@ -373,6 +523,10 @@ export class RealmSystem {
   step(): void {
     const r = this.realm;
     if (!r) return;
+    if (r.kind === "niflheim") {
+      this.stepNiflheim(r);
+      return;
+    }
     r.t++;
     if (r.catchT > 0) {
       this.stepCatch(r);
@@ -411,6 +565,115 @@ export class RealmSystem {
       return;
     }
     if (h.y >= HEIMDALL_Y - HEIMDALL_REACH) this.reachHeimdall(r);
+  }
+
+  /** Step a Niflheim expedition: double cold drain, rime ice slide, frost wraiths, blizzard gusts, and Hvergelmir. */
+  private stepNiflheim(r: RealmState): void {
+    r.t++;
+    const h = this.ctx.hero;
+    const prevX = h.x, prevY = h.y;
+    this.ctx.stepRealmHero();
+    // Keep hero grounded along Niflheim's gentle undulating snow floor.
+    h.z = nFloorZ(h.y);
+    // Rime ice carries the hero slightly forward with momentum.
+    if (onIce(h.x, h.y) && h.dashTimer <= 0) {
+      const dx = h.x - prevX, dy = h.y - prevY;
+      const slideX = h.x + dx * 0.28;
+      const slideY = h.y + dy * 0.28;
+      if (onNiflheim(slideX, slideY)) {
+        h.x = slideX;
+        h.y = slideY;
+        h.z = nFloorZ(h.y);
+      }
+    }
+    this.ctx.stepProjectiles();
+    this.stepSnuffers(r);
+    this.ctx.stepParticles();
+
+    // Cold drains twice as fast unless warmed inside a hot spring.
+    if (!this.warm) r.ember -= NIFLHEIM_DRAIN;
+
+    const stretch = nStretchAt(h.y);
+    if (stretch && stretch.wraiths > 0 && !r.risen.includes(stretch.index)) {
+      r.risen.push(stretch.index);
+      this.raiseWraiths(stretch.wraiths, h.y);
+    }
+    this.stepBlizzardGusts(r, !!stretch?.blizzard);
+
+    if (r.ember <= 0) {
+      this.emberOut();
+      return;
+    }
+    const hv = hvergelmirSpot();
+    if (Math.hypot(h.x - hv.x, h.y - hv.y) <= HVERGELMIR_REACH || h.y >= HVERGELMIR_Y - HVERGELMIR_REACH * 0.7) {
+      this.reachHvergelmir(r);
+    }
+  }
+
+  private raiseWraiths(count: number, y: number): void {
+    const hp = 18 + this.ctx.day;
+    for (let i = 0; i < count; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const wy = Math.min(NIFLHEIM_LEN - 160, y + 85 + i * 50 + this.ctx.rand() * 25);
+      const wx = nCenterX(wy) + side * (28 + this.ctx.rand() * 20);
+      this.ctx.enemies.push({
+        id: this.ctx.nextId(), kind: "bat", x: wx, y: wy, z: nFloorZ(wy) + 10, vx: 0, vy: 0, yaw: 0,
+        hp, maxHp: hp, speed: SNUFFER_SPEED * 1.05, damage: 0, hitFlash: 0, attackCd: 0, accent: "#9be0ff",
+        brain: { altitude: 8, swoopPhase: "cruise", swoopTimer: 0, flankSign: side, snuffer: { latched: false, cool: 0, phase: this.ctx.rand() * 6.28 } },
+      });
+    }
+    this.ctx.banner("FROST WRAITHS STIR IN THE MIST · STRIKE THEM", "#9be0ff");
+  }
+
+  private stepBlizzardGusts(r: RealmState, gusty: boolean): void {
+    if (r.gustWarn > 0) {
+      if (--r.gustWarn > 0) return;
+      const h = this.ctx.hero;
+      const sheltered = inSpring(h.x, h.y);
+      this.ctx.events.push("storm-gust");
+      if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 3);
+      if (sheltered) {
+        this.ctx.pops.push({ text: "THE SPRING SHELTERED YOU", color: "#9be0ff", x: h.x, y: h.y, z: h.z + 26, life: 50 });
+      } else {
+        r.ember -= BLIZZARD_GUST_COST;
+        this.ctx.pops.push({ text: `-${BLIZZARD_GUST_COST} EMBER`, color: "#9be0ff", x: h.x, y: h.y, z: h.z + 26, life: 50 });
+      }
+      r.gustCd = VOID_GUST_GAP + Math.floor(this.ctx.rand() * VOID_GUST_SPREAD);
+      return;
+    }
+    if (!gusty) return;
+    if (--r.gustCd > 0) return;
+    r.gustWarn = VOID_GUST_WARN;
+    this.ctx.banner("A BLIZZARD GUST · SHELTER IN A HOT SPRING", "#9be0ff");
+  }
+
+  /** Hvergelmir judges the warmth brought through the frost mists and grants Rime Resin for tonight. */
+  private reachHvergelmir(r: RealmState): void {
+    const fuelHome = Math.max(0, r.ember);
+    this.lastTrip = { outcome: "heimdall", emberLeft: fuelHome, day: this.ctx.day };
+    this.rimeResinDay = this.ctx.day;
+    this.niflheimCleared = true;
+    this.ctx.addScore(320);
+    this.leave("heimdall");
+    const fire = this.ctx.fire;
+    const before = fire.fuel;
+    fire.fuel = Math.min(fire.maxFuel, fire.fuel + fuelHome);
+    this.setLevel();
+    fire.stoked = 22;
+    const gained = Math.round(fire.fuel - before);
+    this.ctx.openStoryCard({
+      kind: "left",
+      title: "HVERGELMIR",
+      accent: "#9be0ff",
+      lines: [
+        "THE GREAT SPRING STEAMED OPEN BEFORE YOUR LANTERN.",
+        "YOU CARRIED ITS RESIN BACK THROUGH THE ROOTS.",
+      ],
+      costs: [
+        "RIME RESIN: THE HEARTH BURNS 25% SLOWER TONIGHT",
+        `THE HEARTH GAINS ${gained} FIRE`,
+      ],
+    });
   }
 
   /** The first step onto the bridge spends today's expedition. */
@@ -571,6 +834,7 @@ export class RealmSystem {
     const bearing = mulberry32((this.ctx.seed ^ Math.imul(this.ctx.day, 0x9e3779b1)) >>> 0)() * Math.PI * 2;
     this.gift = { day: this.ctx.day, tier, bearing };
     const fuelHome = Math.max(0, r.ember);
+    this.lastTrip = { outcome: "heimdall", emberLeft: fuelHome, day: this.ctx.day };
     this.ctx.addScore(250 + tier * 100);
     this.leave("heimdall");
     const fire = this.ctx.fire;
@@ -599,6 +863,7 @@ export class RealmSystem {
   /** The ember went out: the bridge fades and the hero wakes by the hearth, which only lost the tithe. */
   private emberOut(): void {
     const taken = Math.round(this.realm?.taken ?? 0);
+    this.lastTrip = { outcome: "fell", emberLeft: 0, day: this.ctx.day };
     this.leave("fell");
     this.ctx.events.push("hero-hurt");
     this.ctx.openStoryCard({
@@ -627,9 +892,7 @@ export class RealmSystem {
       this.setLevel();
       const root = this.root;
       if (root) {
-        const d = Math.hypot(root.x, root.y) || 1;
-        const fx = -root.x / d, fy = -root.y / d;
-        Object.assign(h, { x: root.x + fx * 30, y: root.y + fy * 30, yaw: Math.atan2(fx, fy), vx: 0, vy: 0, dashTimer: 0 });
+        Object.assign(h, { x: root.x, y: root.y - 30, yaw: Math.PI, vx: 0, vy: 0, dashTimer: 0 });
         h.z = this.ctx.surfaceZ(h.x, h.y);
       }
       this.ctx.banner(ember > 0 ? `BACK IN THE VALLEY · ${Math.round(ember)} FIRE BACK TO THE HEARTH` : "BACK IN THE VALLEY", "#c8b4ff");
@@ -657,6 +920,11 @@ export class RealmSystem {
     return !!this.gift && this.gift.day === this.ctx.day && this.gift.tier >= 3;
   }
 
+  /** Whether Niflheim's Rime Resin slows tonight's hearth burn by 25%. */
+  get rimeResinTonight(): boolean {
+    return this.rimeResinDay === this.ctx.day;
+  }
+
   /** At dusk, the ticker repeats his word. */
   duskWord(): void {
     const bearing = this.raidBearing();
@@ -668,14 +936,26 @@ export class RealmSystem {
 
   save(): RealmSave | undefined {
     const lit = this.litPosts.flatMap((on, i) => on ? [i] : []);
-    if (!lit.length && !this.climbs && !this.gift) return undefined;
-    return { litPosts: lit.length ? lit : undefined, climbs: this.climbs || undefined, gift: this.gift ?? undefined };
+    if (!lit.length && !this.climbs && !this.gift && !this.lastTrip && !this.ratatoskrTalked && this.rimeResinDay === null && !this.niflheimCleared) return undefined;
+    return {
+      litPosts: lit.length ? lit : undefined,
+      climbs: this.climbs || undefined,
+      gift: this.gift ?? undefined,
+      lastTrip: this.lastTrip ?? undefined,
+      ratatoskrTalked: this.ratatoskrTalked || undefined,
+      rimeResinDay: this.rimeResinDay ?? undefined,
+      niflheimCleared: this.niflheimCleared || undefined,
+    };
   }
 
   load(save: RealmSave | undefined): void {
     this.litPosts = POSTS.map((_, i) => !!save?.litPosts?.includes(i));
     this.climbs = save?.climbs ?? 0;
     this.gift = save?.gift ? { ...save.gift } : null;
+    this.lastTrip = save?.lastTrip ? { ...save.lastTrip } : null;
+    this.ratatoskrTalked = save?.ratatoskrTalked ?? 0;
+    this.rimeResinDay = save?.rimeResinDay ?? null;
+    this.niflheimCleared = !!save?.niflheimCleared;
   }
 }
 
