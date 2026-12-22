@@ -173,7 +173,7 @@ Each cavern has a marked cache, usually in a side wing. Clear the room to choose
 
 ### The World Tree and the Bifröst
 
-**Built** (`systems/realm.ts`, `bifrost.ts`, `passes/realm/bifrost.ts`, `passes/world-tree.ts`). The cavern goes down; the World Tree goes up. Plan: the Claude Doc "A Little Fire: Norse realms sub-game plan".
+**Built** (`systems/realm.ts`, `bifrost.ts`, `passes/realm/bifrost.ts`, `passes/world-tree.ts`). The cavern goes down; the World Tree goes up. The whole plan, later realms included, is in `REALMS-PLAN.md`.
 
 **The fire rule.** The hearth never leaves the valley, and a trip into the tree can never put it out. Going in is free. The valley stands still while the hero is inside: the trip reuses the cavern's `suspendSurface`, so the clock, the fire's burn and every surface system wait. Out on the bridge the ember is everything: it burns down (0.25 a second), its fuel sets the lantern's light (`emberLight`), and the bridge only shows where a light reaches. If it goes out, the bridge fades, the hero wakes by the hearth (which has only lost what was taken) and the bridge is closed until dawn. Fire left in the lantern goes back into the hearth, from Heimdall or by walking back out through the camp's doorway.
 
