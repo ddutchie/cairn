@@ -1,6 +1,6 @@
 # A Little Fire: Norse realms plan
 
-The plan for the World Tree and its realms, the sub-game that goes up while the cavern goes down. What is built and how it works now is in `DESIGN.md`, under "The World Tree and the Bifröst". This file keeps the whole plan, including the realms that are not built yet. Where the build changed the plan, the plan below says so.
+The plan for the World Tree and its realms, the sub-game that goes up while the cavern goes down: what we are building towards. What is built and how it works now is in `DESIGN.md`, under "The World Tree and the Bifröst". This file keeps the whole plan, including the realms that are not built yet, each written out in "The rest of the plan, realm by realm" and ordered in the roadmap. Where the build changed the plan, the plan below says so.
 
 The cavern goes down; the World Tree goes up. A root of the tree opens on the valley's rim from day 4, and each of its branches leads to one Norse realm. The hearth never leaves the valley: the hero carries an ember of it in a lantern, the valley stands still while they are away, and whatever fire is left comes home to the hearth. If the ember dies, the hero falls back to the hearth as after a cavern fall, so a trip can never put the fire out. The first realm is the Bifröst, a bridge of light that is only solid where the ember's glow falls, judged at the far end by Heimdall.
 
@@ -11,7 +11,7 @@ The cavern goes down; the World Tree goes up. A root of the tree opens on the va
 | The ember, taken at the reflected hearth in the dream camp | Built |
 | The root on the rim, the dream camp, one expedition a day shared with the cavern | Built |
 | The Bifröst: six spans, rune posts, holes, void gusts, snuffers, Heimdall's gate and gifts | Built |
-| Ratatoskr and more for the dream camp to hold | Not started |
+| The camp as hub and Ratatoskr | Not started |
 | Niflheim, then the later realms | Not started |
 
 ## How the fire works today
@@ -110,6 +110,94 @@ Helheim is the one realm entered from below, through the cavern, so the two sub-
 
 Alfheim and Vanaheim are left for later. They have less to say about fire, so they need a stronger idea before they earn a branch.
 
+## The rest of the plan, realm by realm
+
+None of this is built yet. Each realm follows the Bifröst's pattern so they read as one game: you leave from the dream camp along its own branch, carry the ember you took at the reflected hearth, meet one new idea per stretch, and end at a keeper who judges the ember and sends you home with a gift. The valley stands still the whole time, and a dead ember always wakes you by the hearth. Every realm is laid out far off the valley's map, like the Bifröst (`REALM_X`), each at its own offset. Numbers are starting points for tuning.
+
+### The dream camp as the hub, and Ratatoskr
+
+- **Branches.** Each realm gets a branch leaving the clearing in its own direction. A branch that isn't open yet is shown as a root that hasn't grown, with a rune that says which act opens it. Only one branch can be walked a day, since the day's expedition is spent on the first step past the clearing.
+- **Ratatoskr.** The squirrel who runs up and down the tree carrying insults between the eagle at the top and the serpent at the roots. He sits on the root wall of the clearing. Talking to him names the branches that are open today and teases you about the last trip ("YOU CAME BACK WITH 3 FUEL. THE SERPENT LAUGHED."). His gossip also rides on the dawn ticker beside the lines already there.
+- **Keepsakes.** What realms send home that stays (relics, lit posts, a realm cleared) shows up in the camp: a lit post's rune on the wall, a hearthstone by the reflected hearth. The camp is where you see how far you've come.
+- **Reuses:** the camp scene, the NPC talk card, the dawn ticker.
+
+### Niflheim, the frost mists (Act II, day 5)
+
+The cold realm. It teaches that warmth, not just light, keeps the ember alive.
+
+- **The loop.** A winding valley of ice and fog, three stretches long, ending at Hvergelmir, the spring all the rivers come from.
+- **The idea.** Cold drains the ember twice as fast as on the Bifröst. The mist hides everything past your light, so you navigate by sound and by the hot springs' steam, the only warm spots. Standing in a spring stops the drain, as a lit post does.
+- **Hazards, one per stretch.** Rime ice that slides you (the hero keeps moving for a moment after letting go). Frost wraiths that circle and chill the hero, slowing them as the valley's chill does in Act IV. A blizzard stretch where springs are the only shelter between gusts.
+- **The keeper.** The spring itself: drop the ember's last flicker in and it judges how much warmth you brought.
+- **Gift.** Rime resin: the hearth burns 25% slower for one night, like a night of Slow Coal.
+- **Reuses:** chill, mist and snow systems, the storm's gust telegraph, the Bifröst's warm-spot rule.
+
+### Jötunheim, the giants' hills (Act III)
+
+The stealth realm. It teaches that light can be a danger as well as a help.
+
+- **The loop.** Rolling hills with giants asleep across the path, three stretches, ending at a giant's hall.
+- **The idea.** A sleeping giant wakes if your light touches it. You can shutter the lantern: it burns slower and lights less, so you sneak past half-blind. Open it again to see the path. A woken giant slams the ground with the Titans' telegraphed slam; a hit costs ember, not health.
+- **Hazards.** Giants asleep in the path, then giants that turn in their sleep, then a stretch where the path itself is only visible with the shutter open.
+- **The keeper.** A giant who is awake and friendly, by her own hearth. She judges whether you came the quiet way.
+- **Gift.** Giant's hearthstone: a permanent relic, the hearth holds 115 fuel instead of 100 (`fire.maxFuel`).
+- **Reuses:** the Titan rigs and their slam telegraph, the relic slot.
+
+### Svartalfheim, the dwarf forges (Act III)
+
+The spending realm. It teaches that fuel is a currency, not just a timer.
+
+- **The loop.** Tunnels between dwarf forges, three halls deep, ending at the master smith.
+- **The idea.** Forges only work when you light them from the ember. Each forge offers a choice: spend fuel to forge something, or keep it to carry home. Doors between halls open only when their forge is lit.
+- **Hazards.** Cold forges that cost more to light the longer they've been out, falling slag, and a hall where two forges both want lighting and you can only afford one.
+- **The keeper.** The master smith, who forges your gift from what you chose to make.
+- **Gift.** Dwarf-forged grate: a permanent relic, gusts and brute bites take 30% less from the hearth.
+- **Reuses:** cavern chambers, chests and the relic slot.
+
+### Muspelheim, the realm of fire (Act IV)
+
+The upside-down realm. Here the ember gains fuel, and having too much is the danger.
+
+- **The loop.** Lava fields under a red sky, three stretches, ending at Surtr's gate.
+- **The idea.** The ember fills up as you walk instead of burning down. Past the lantern's limit it flares, and a flare draws fire giants. You spend fuel on purpose (lighting cold braziers, throwing sparks) to stay under the limit, and try to come home full without getting caught.
+- **Hazards.** Lava vents that spike the ember, fire giants that chase a flare, and a last stretch where the ember fills fast and the way home is long.
+- **The keeper.** Surtr, who lets you take one coal from his fire if you didn't flare at his gate.
+- **Gift.** Muspel coal: fills the hearth to its limit at once, one a run.
+- **Story.** This is where the Keeper got the first ember, so the first visit is the story's turning point.
+- **Reuses:** the Cinder Titan, embers, the afterlife look.
+
+### Helheim, below the roots (Act IV, from the cavern's deepest chamber)
+
+The bargaining realm, and the one place the two sub-games meet. It is entered from below, through the cavern, not from the dream camp.
+
+- **The loop.** A short, dark descent to Hel's hall, with no light anywhere except yours.
+- **The idea.** Hel bargains. Trade fuel for something lost: a relic you gave up, or the wood lost in your last fall. The more you came with, the more you can buy back, but every trade is fuel the hearth won't get.
+- **The rule.** Hel can never bring back a dead hearth. A fire that has gone out ends the run, always.
+- **Reuses:** the cavern descent, story cards.
+
+### Past Heimdall's gate: Asgard and Valhalla
+
+- **Before the Cinder Trial** (night 12) the gate only sends you home.
+- **After it,** Heimdall's gate opens onto Valhalla, and the run carries on as the Valhalla mode does today. The Bifröst becomes the way in.
+
+### The Bound Ember oath (Valhalla)
+
+A harder rule for players who want it: with this oath sworn, the valley does not freeze while the hero is inside the tree. The hearth keeps burning at day rate, so every trip has the old tension of leaving the fire. It joins the existing Valhalla oaths.
+
+## Roadmap
+
+Each step is its own PR, runs `npm run arcade:fingerprint` before and after, and explains any change to the hash.
+
+1. **The ember, the dream camp, the root and the Bifröst.** Built (PR 461).
+2. **The camp as hub and Ratatoskr.** Branches by act, his talk and ticker lines, keepsakes in the camp.
+3. **Niflheim.** Opens day 5, so it is the next realm a player meets after the Bifröst.
+4. **Jötunheim and Svartalfheim.** Both open in Act III; either can go first.
+5. **Muspelheim.** Act IV, with the story of the first ember.
+6. **Helheim.** Act IV, from the cavern's deepest chamber.
+7. **Valhalla through the gate, and the Bound Ember oath.**
+
+A realm is done when: it can be finished with every class, a dead ember always wakes the hero by the hearth with the fire still lit, its gift reaches the hearth, it has tests like `realm.test.ts`, and it has been played on a phone.
+
 ## Rewards that feed the fire back
 
 Every realm sends something home that helps the hearth, so a good trip pays back more than it took. Numbers are starting points for tuning.
@@ -139,17 +227,8 @@ The realms extend the story the game already tells rather than replacing it.
 
 Ratatoskr carries the story between trips. His gossip can ride on the dawn ticker beside the lines that are already there, for example: "RATATOSKR SAYS THE EAGLE THINKS YOUR FIRE IS SMALL. THE SERPENT THINKS IT IS SMALLER."
 
-## Build order and open questions
+## Open questions
 
-Each step runs `npm run arcade:fingerprint` before and after, as the act work did, and explains any change to the hash.
-
-1. **The ember and the dream camp.** Built.
-2. **The root and realm mode.** Built.
-3. **The Bifröst.** Built.
-4. **Ratatoskr and the camp as hub.** His lines on the dawn ticker, and the camp's branches choosing a realm.
-5. **Niflheim**, then the later realms in the order of the table above.
-
-Open questions:
 
 - [x] Should the cavern and the tree share one expedition a day? Built as shared, spent on the first step onto the bridge.
 - [ ] Is Act II, day 4, the right time for the root to open, or should it wait for Act III? Built at day 4.
