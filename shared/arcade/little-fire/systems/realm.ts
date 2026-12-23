@@ -413,7 +413,7 @@ export class RealmSystem {
   walkable(x: number, y: number): boolean {
     if (this.realm?.kind === "niflheim") return onNiflheim(x, y);
     if (this.realm?.kind === "jotunheim") return onJotunheim(x, y);
-    if (this.realm?.kind === "svartalfheim") return onSvartalfheim(x, y, this.realm.openGates ?? []);
+    if (this.realm?.kind === "svartalfheim") return onSvartalfheim(x, y, this.realm.openGates ?? [], this.realm.gateLift);
     if (this.realm?.kind === "muspelheim") return onMuspelheim(x, y);
     if (this.realm?.kind === "helheim") return onHelheim(x, y);
     if (inDreamCamp(x, y)) return true;
@@ -557,7 +557,14 @@ export class RealmSystem {
     if (!r || r.kind !== "svartalfheim") return -1;
     const h = this.ctx.hero;
     const lit = r.litForges ?? [];
-    return FORGES.findIndex(f => !lit[f.id] && Math.hypot(forgeSpot(f).x - h.x, forgeSpot(f).y - h.y) <= FORGE_REACH);
+    let nearest = -1, reach = FORGE_REACH;
+    for (const f of FORGES) {
+      if (lit[f.id] || r.openGates?.[f.opensGate]) continue;
+      const p = forgeSpot(f);
+      const d = Math.hypot(p.x - h.x, p.y - h.y);
+      if (d < reach) { nearest = f.id; reach = d; }
+    }
+    return nearest;
   }
 
   get canLightForge(): boolean {
@@ -571,20 +578,22 @@ export class RealmSystem {
     const r = this.realm;
     if (!r || r.kind !== "svartalfheim") return false;
     const f = FORGES.find(o => o.id === id);
-    if (!f) return false;
+    if (!f || id !== this.forgeToLight) return false;
     const lit = r.litForges ?? (r.litForges = FORGES.map(() => false));
     const gates = r.openGates ?? (r.openGates = GATES_Y.map(() => false));
     if (lit[f.id] || r.ember <= f.cost + 0.5) return false;
     r.ember -= f.cost;
     lit[f.id] = true;
+    r.gateLift ??= GATES_Y.map(() => 0);
     gates[f.opensGate] = true;
+    this.ctx.soundAt("world-gate", { x: sCenterX(GATES_Y[f.opensGate]), y: GATES_Y[f.opensGate] });
     const p = forgeSpot(f);
     this.ctx.burst(p.x, p.y, 18, "#ffa85c", 18);
     this.ctx.soundAt("world-fire-light", p);
     this.ctx.events.push("feed");
     this.ctx.events.push("sting-level");
     this.ctx.addScore(f.id === 3 ? 140 : 80);
-    this.ctx.pops.push({ text: `${f.name} LIT · GATE OPEN`, color: "#ffd58c", x: p.x, y: p.y, z: 32, life: 60 });
+    this.ctx.pops.push({ text: `${f.name} LIT · GATE RISING`, color: "#ffd58c", x: p.x, y: p.y, z: 32, life: 60 });
     return true;
   }
 
@@ -1080,7 +1089,10 @@ export class RealmSystem {
     const openGates = r.openGates ?? [];
     const lift = r.gateLift ?? (r.gateLift = GATES_Y.map((_, i) => openGates[i] ? 1 : 0));
     for (let i = 0; i < GATES_Y.length; i++) {
-      if (openGates[i] && lift[i] < 1) lift[i] = Math.min(1, lift[i] + 0.032);
+      if (openGates[i] && lift[i] < 1) {
+        lift[i] = Math.min(1, lift[i] + 0.032);
+        if (lift[i] === 1) this.ctx.soundAt("impact-stone", { x: sCenterX(GATES_Y[i]), y: GATES_Y[i] });
+      }
     }
     // Falling molten slag hazard in Halls 2 & 3 (telegraphed orange ground ring).
     const slag = r.slag ?? (r.slag = []);

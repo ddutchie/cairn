@@ -39,6 +39,9 @@ function getHallPiece(i: number): Mesh3D {
   const m = new LowPoly(mulberry32(0x53564152 + i), true);
   m.box(0, 0, -2, HALL_HALF * 2 + 8, PIECE + 0.5, 2, FLOOR);
   for (const side of [-1, 1]) {
+    const rail = side * (HALL_HALF - 16);
+    m.box(rail, 0, -0.4, 1.6, PIECE + 0.4, 1.1, BRONZE);
+    m.box(rail, 0, -0.2, 7, 2, 0.7, IRON);
     const wx = side * (HALL_HALF + 8);
     m.box(wx, 0, -1, 16, PIECE + 0.5, 42, WALL);
     if (i % 3 === 0) {
@@ -68,6 +71,12 @@ export function getForgeMesh(): Mesh3D {
   m.column(0, 2, 15, 6.5, 5.2, 16, 6, WALL); // faceted chimney stack
   m.box(0, -6.5, 5, 10, 4, 6, { c: "#1d1412", vary: 0 }); // dark mouth
   m.box(0, -7.2, 4, 14, 3.5, 1.5, BRONZE);
+  for (const side of [-1, 1]) {
+    m.box(side * 6, -7.5, 4, 2, 2, 10, BRONZE);
+    m.box(side * 9, 0, 0, 3, 12, 9, IRON);
+  }
+  m.box(0, -7, 12, 15, 3, 2, BRONZE);
+  m.column(0, 2, 28, 6, 6.5, 3, 6, BRONZE);
   forgeMesh = buildNoLod(m);
   return forgeMesh;
 }
@@ -188,8 +197,11 @@ export function drawSvartalfheim(f: FrameCtx): void {
   };
   const extras: RigPointLight[] = [];
   for (const fg of FORGES) {
-    if (!litForges[fg.id]) continue;
     const p = forgeSpot(fg);
+    if (!litForges[fg.id]) {
+      if (!openGates[fg.opensGate]) extras.push({ x: p.x, y: p.y - 18, z: 23, r: 0.6, g: 0.72, b: 1, intensity: 1, range: 66 });
+      continue;
+    }
     extras.push({ x: p.x, y: p.y - 8, z: 18, r: 1, g: 0.56, b: 0.24, intensity: 1.5, range: 165 });
   }
   if (sm.y - hero.y < 600) {
@@ -236,7 +248,7 @@ export function drawSvartalfheim(f: FrameCtx): void {
     const gx = sCenterX(gy);
     fb.drawMesh(cam, getGateFrameMesh(), gx, gy, 0, 0, 1, 1.0);
     const lift = lifts[i] ?? (openGates[i] ? 1 : 0);
-    if (lift < 0.98) {
+    if (lift < 1) {
       fb.drawMesh(cam, getGateBarsMesh(), gx, gy, lift * 38, 0, 1, 1.0);
     }
   });
@@ -340,9 +352,12 @@ function drawSvartalfheimHud(f: FrameCtx): void {
   const fi = rs.forgeToLight;
   if (fi >= 0 && !s.showSheet && !s.showSettings) {
     const fg = FORGES[fi];
+    if (fg.hall === 3) {
+      f.textC("LEFT · GATE     RIGHT · +10 FIRE", hud.content.cx, s.feedButtonRect().y - 14, "#ffd58c");
+    }
     const can = rs.canLightForge;
     const kbE = s.controllerMode === "remote" ? "OK" : s.controllerConnected ? "X" : s.inputMode === "pointer" ? "E" : null;
-    f.bevelButton(s.feedButtonRect(), can ? `LIGHT ${fg.name} (-${fg.cost} EMBER)` : "NOT ENOUGH EMBER", {
+    f.bevelButton(s.feedButtonRect(), can ? `${fg.name} · -${fg.cost}` : "NOT ENOUGH EMBER", {
       shape: "chamfer", bg: can ? "#5a3218" : "#2a2020", accent: can ? "#ffa85c" : "#6b5848",
       fg: can ? "#fff0c8" : "#9b8878", keyBadge: can ? kbE : null, disabled: !can, depth: 3,
     });

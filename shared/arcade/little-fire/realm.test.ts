@@ -758,3 +758,19 @@ it("stops the slide and clears lingering chill in a warm spring", () => {
   s.step();
   expect(s.realm).toMatchObject({ chillTimer: 0, iceVy: 0, ember: 20 });
 });
+
+it("selects the nearer twin forge, commits the choice and waits for the bars", () => {
+  const s = atRoot(SVARTALFHEIM_DAY);
+  s.climbWorldTree();
+  takeEmbers(s, 2);
+  s.realmSystem.enterSvartalfheim();
+  Object.assign(s.hero, forgeSpot(FORGES[3]));
+  s.hero.x -= 16;
+  expect(s.realmSystem.forgeToLight).toBe(3);
+  expect(s.realmSystem.interact()).toBe(true);
+  expect(s.realmSystem.forgeToLight).toBe(-1);
+  const y = GATES_Y[2];
+  expect(s.realmSystem.walkable(sCenterX(y), y)).toBe(false);
+  for (let t = 0; t < 32; t++) s.realmSystem.step();
+  expect(s.realmSystem.walkable(sCenterX(y), y)).toBe(true);
+});

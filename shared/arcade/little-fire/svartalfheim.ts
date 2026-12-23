@@ -63,11 +63,11 @@ export function sHallAt(y: number): { index: 1 | 2 | 3; name: string } {
 }
 
 /** Whether `(x, y)` is inside the tunnel walls and not blocked by a closed gate. */
-export function onSvartalfheim(x: number, y: number, openGates: readonly boolean[] = []): boolean {
+export function onSvartalfheim(x: number, y: number, openGates: readonly boolean[] = [], lift?: readonly number[]): boolean {
   if (y < -24 || y > SVARTALFHEIM_LEN + 20) return false;
   if (Math.abs(x - sCenterX(y)) > HALL_HALF) return false;
   for (let i = 0; i < GATES_Y.length; i++) {
-    if (!openGates[i] && y >= GATES_Y[i] - 8 && y <= GATES_Y[i] + 8) return false;
+    if ((!openGates[i] || (lift?.[i] ?? 1) < 1) && y >= GATES_Y[i] - 8 && y <= GATES_Y[i] + 8) return false;
   }
   return true;
 }
