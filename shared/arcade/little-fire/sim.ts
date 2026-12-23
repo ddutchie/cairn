@@ -76,7 +76,7 @@ import { CaveMode } from "./systems/cave";
 import { FoeSystem } from "./systems/foes";
 import { StormSystem, type Windbreak } from "./systems/storm";
 import { VillageSystem, type Beam } from "./systems/village";
-import { HELHEIM_DAY, RealmSystem, type RealmCtx } from "./systems/realm";
+import { HEARTH_KEEP, HELHEIM_DAY, RealmSystem, type RealmCtx } from "./systems/realm";
 import { valhallaLine } from "./acts";
 import {
   BOOTS_STRIDE, BURN_DAY, BURN_NIGHT, CAVE_BOSS_DAZE, CAVE_BOSS_HP, CAVE_FALL_DARK, CAVE_FALL_FUEL, CAVE_FALL_HP, CAVE_FALL_IN, CAVE_FALL_OUT, CAVE_SPEED_CAP,
@@ -2096,7 +2096,7 @@ export class LittleFireSim implements RendererPort {
   /** In Act IV, a pale bone altar beside the deepest cavern chamber's chest opens the way down to Helheim. */
   get helheimAltarSpot(): { x: number; y: number; z: number } | null {
     const cave = this.cave;
-    if (!cave || this.day < HELHEIM_DAY || cave.index < 1 || !this.fire.lit || this.fire.fuel <= 0) return null;
+    if (!cave || this.day < HELHEIM_DAY || cave.index !== cave.regions.length - 1 || !this.fire.lit || this.fire.fuel <= HEARTH_KEEP) return null;
     const cx = cave.chest.x, cy = cave.chest.y;
     for (const [ox, oy] of [[24, -8], [-24, -8], [0, -24], [18, -18]] as const) {
       const ax = cx + ox, ay = cy + oy;
@@ -2119,7 +2119,7 @@ export class LittleFireSim implements RendererPort {
     const hud = hudFrame(this.hud, this.W, this.H);
     const w = Math.min(200, Math.max(132, hud.content.rx - hud.content.lx - 16));
     const x = Math.round(hud.content.cx - w / 2);
-    const y0 = Math.round(this.H / 2 - 42);
+    const y0 = Math.min(hud.bottom.y - 94, Math.round(this.H * 0.61));
     return [0, 1, 2].map(i => ({ x, y: y0 + i * 28, w, h: 24 }));
   }
   /** Act III's cavern guardian, once woken (owned by `systems/cave.ts`). */

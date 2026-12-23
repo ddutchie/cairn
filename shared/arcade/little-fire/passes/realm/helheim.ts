@@ -14,7 +14,6 @@ import { drawMovingRig } from "../../../pixel/rig";
 import { mulberry32, rgb } from "../../../pixel/terrain";
 import { drawVoxelFlame } from "../../../pixel/voxels";
 import { hCenterX, HEL_HALF, HEL_Y, HELHEIM_LEN, helSpot, hProgressAt, hStretchAt } from "../../helheim";
-import { HEL_BARGAIN_COST } from "../../systems/realm";
 import type { FrameCtx } from "../frame";
 import { drawHeroSkillWisps, evaluateHero } from "../hero";
 import { drawActionButton, drawHudHealth } from "../hud/hud";
@@ -69,6 +68,11 @@ export function getHelHallMesh(): Mesh3D {
   m.box(0, 22, 66, 62, 8, 5, BONE);
   m.box(0, 2, -1, 24, 16, 12, STONE); // Hel's dais / bargain altar
   m.box(0, 2, 11, 20, 12, 1.5, BONE);
+  for (let i = 0; i < 3; i++) m.box(0, -13 + 4 * i, -1, 32 - 3 * i, 5, 4 + 3 * i, STONE);
+  for (const side of [-1, 1]) {
+    m.column(side * 32, 18, 30, 4, 2, 28, 5, BONE, { lean: [-side * 18, 0] });
+    m.box(side * 36, 22, 4, 20, 18, 4, STONE);
+  }
   hallMesh = buildNoLod(m);
   return hallMesh;
 }
@@ -127,7 +131,7 @@ export function drawHelheim(f: FrameCtx): void {
   fb.waterScale = 1;
   fb.overheadDeckCutaway = false;
   fb.fogR = 10; fb.fogG = 8; fb.fogB = 18;
-  fb.fogStart = 55; fb.fogEnd = Math.max(185, rs.light * 1.45);
+  fb.fogStart = 80 + 58 * hBlend; fb.fogEnd = Math.max(245, rs.light * 1.65) + 105 * hBlend;
   fb.skyClouds = 0;
   fb.skyRainbow = 0;
   fb.skyAurora = 0;
@@ -148,12 +152,12 @@ export function drawHelheim(f: FrameCtx): void {
   };
   const extras: RigPointLight[] = [];
   if (hel.y - hero.y < 520) {
-    extras.push({ x: hel.x, y: hel.y + 8, z: 24, r: 0.58, g: 0.52, b: 0.85, intensity: 1.4, range: 170 });
+    extras.push({ x: hel.x, y: hel.y - 15, z: 34, r: 0.58, g: 0.52, b: 0.85, intensity: 1.4, range: 170 });
   }
   const points = budgetRealmLights(heroLight, extras, hero.y, fb.gpuOnly);
   f.flashes.appendTo(points, fb.gpuOnly ? 16 : 8);
   fb.setLights({
-    ambientR: 0.06, ambientG: 0.05, ambientB: 0.1,
+    ambientR: 0.12, ambientG: 0.1, ambientB: 0.19,
     groundR: 0.04, groundG: 0.03, groundB: 0.06,
     sunDirX: 0.2, sunDirY: -0.4, sunDirZ: 0.9,
     sunR: 0.04, sunG: 0.04, sunB: 0.08,
@@ -184,8 +188,14 @@ export function drawHelheim(f: FrameCtx): void {
     fb.glowPaint = g;
   }
   if (hel.y - hero.y < 520) {
+    if (rs.lastFallWood) {
+      for (let i = 0; i < 3; i++) {
+        const y = hel.y - 5 + i * 3;
+        fb.drawBox(cam, hel.x - 22, y, 0, hel.x - 12, y + 2.8, 4, 158, 108, 74);
+      }
+    }
     fb.drawMesh(cam, getHelHallMesh(), hel.x, hel.y, 0, 0, 1, 1.1);
-    fb.drawMesh(cam, getHelMesh(), hel.x, hel.y + 6, 11, 0, 1, 1.15);
+    fb.drawMesh(cam, getHelMesh(), hel.x, hel.y + 6, 12.5, 0, 1, 1.35);
     for (const side of [-1, 1]) {
       const g = fb.glowPaint;
       fb.glowPaint = 220;
@@ -265,12 +275,16 @@ function drawHelBargain(f: FrameCtx): void {
   const { x, y, w } = rects[0];
   f.bevelPanel({ x: x - 8, y: y - 24, w: w + 16, h: rects.length * 28 + 26 }, { bg: "#181426", border: "#9b8ac4" });
   f.textC("HEL'S BARGAIN", x + w / 2, y - 16, "#d8d0ff");
-  const woodLabel = rs.lastFallWood > 0 ? `+${rs.lastFallWood} FALLEN WOOD & +15 HP` : "+6 WOOD & +15 HP";
-  const rows = [
-    { key: "1", title: "RESTORE LOST PACK", sub: `-${HEL_BARGAIN_COST} EMBER · ${woodLabel}`, color: "#9be0ff" },
-    { key: "2", title: "BARGAIN FOR FIRE", sub: `-${HEL_BARGAIN_COST} EMBER · +24 HEARTH FIRE`, color: "#ffb347" },
-    { key: "3", title: "KEEP YOUR EMBER", sub: "0 EMBER · WALK BACK OUT", color: "#c8b4ff" },
-  ];
+  const rows = (["wood", "fire", "keep"] as const).map((choice, i) => {
+    const offer = rs.helOffer(choice);
+    return {
+      key: i + 1,
+      title: ["RESTORE LOST PACK", "BARGAIN FOR FIRE", "KEEP YOUR EMBER"][i],
+      sub: offer.reason || `-${offer.cost} EMBER · +${Math.round(offer.gain)} FIRE` +
+        (offer.wood ? ` · +${offer.wood} WOOD +${offer.hp} HP` : ""),
+      color: offer.reason ? "#918aa2" : ["#9be0ff", "#ffb347", "#c8b4ff"][i],
+    };
+  });
   rects.forEach((r, i) => {
     const row = rows[i];
     f.bevelPanel(r, { bg: "#262038", border: row.color });

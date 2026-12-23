@@ -1214,43 +1214,46 @@ export class RealmSystem {
     }
   }
 
-  /** Hel's Hall: if the hero brought enough ember, offer a real 3-way bargain; otherwise let them leave. */
+  /** Hel's Hall: Show all three choices, including why an offer is unavailable. */
   private reachHel(r: RealmState): void {
-    if (r.ember >= HEL_BARGAIN_COST) {
-      r.helBargain = true;
-      this.ctx.clearMovementInput();
-      return;
-    }
-    this.chooseHelBargain("keep");
+    r.helBargain = true;
+    this.ctx.clearMovementInput();
+  }
+
+  helOffer(choice: "wood" | "fire" | "keep") {
+    const ember = this.realm?.ember ?? 0;
+    const { fire, hero } = this.ctx;
+    const cost = choice === "keep" ? 0 : HEL_BARGAIN_COST;
+    const wood = choice === "wood" ? this.lastFallWood : 0;
+    const hp = wood ? Math.min(15, hero.maxHp - hero.hp) : 0;
+    const gain = Math.min(fire.maxFuel - fire.fuel, ember - cost + (choice === "fire" ? 24 : 0));
+    const reason = choice === "wood" && !wood ? "NO LOST PACK" : ember < cost ? "TOO LITTLE EMBER" : "";
+    return { cost, wood, hp, gain: Math.max(0, gain), reason };
   }
 
   /** Resolve Hel's bargain choice: restore lost cavern wood (+small boon), trade for +24 hearth fire, or keep all ember. */
   chooseHelBargain(choice: "wood" | "fire" | "keep"): boolean {
     const r = this.realm;
-    if (!r || r.kind !== "helheim") return false;
+    if (!r || !this.helBargainOpen) return false;
+    const offer = this.helOffer(choice);
+    if (offer.reason) return false;
     const fuelHome = Math.max(0, r.ember);
-    const canPay = fuelHome >= HEL_BARGAIN_COST;
-    const paid = choice !== "keep" && canPay;
-    const spent = paid ? HEL_BARGAIN_COST : 0;
+    const paid = choice !== "keep";
+    const spent = offer.cost;
     this.helheimCleared = true;
     this.ctx.addScore(paid ? 420 : 280);
     this.ctx.events.push(paid ? "trade" : "boon");
     this.leave("heimdall");
     const fire = this.ctx.fire;
     const before = fire.fuel;
-    let extraLine = "";
-    if (paid && choice === "fire") {
-      fire.fuel = Math.min(fire.maxFuel, fire.fuel + (fuelHome - spent) + 24);
-      extraLine = `TRADED ${HEL_BARGAIN_COST} EMBER FOR +24 LOST FIRE`;
-    } else if (paid && choice === "wood") {
-      const restored = this.lastFallWood > 0 ? this.lastFallWood : 6;
-      this.ctx.hero.wood += restored;
-      this.ctx.hero.hp = Math.min(this.ctx.hero.maxHp, this.ctx.hero.hp + 15);
+    fire.fuel += offer.gain;
+    const extraLine = choice === "wood" ? `RECOVERED ${offer.wood} WOOD · +${offer.hp} HP` :
+      choice === "fire" ? `TRADED ${spent} EMBER FOR HEARTH FIRE` : "";
+    if (offer.wood) {
+      this.ctx.hero.wood += offer.wood;
+      this.ctx.hero.hp += offer.hp;
       this.lastFallWood = 0;
-      fire.fuel = Math.min(fire.maxFuel, fire.fuel + (fuelHome - spent));
-      extraLine = `TRADED ${HEL_BARGAIN_COST} EMBER FOR +${restored} FALLEN WOOD & +15 HP`;
-    } else {
-      fire.fuel = Math.min(fire.maxFuel, fire.fuel + fuelHome);
+      this.ctx.soundAt("impact-wood", this.ctx.hero);
     }
     this.setLevel();
     const gained = Math.round(fire.fuel - before);
@@ -1265,9 +1268,7 @@ export class RealmSystem {
       lines: [
         paid
           ? "HEL TAKES A SLIVER OF YOUR EMBER AND RETURNS WHAT WAS LOST."
-          : canPay
-            ? "YOU KEEP YOUR EMBER. HEL NODS AND PARTS THE SHADOWS."
-            : "YOU BROUGHT TOO LITTLE FOR HER BARGAIN. SHE LETS YOU LEAVE.",
+          : "YOU KEEP YOUR EMBER. HEL NODS AND PARTS THE SHADOWS.",
         "A DEAD HEARTH STAYS DEAD, ALWAYS.",
       ],
       costs: [

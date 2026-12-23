@@ -48,7 +48,7 @@ try {
         niflheim: m.springSpot(m.HOT_SPRINGS[0]), jotunheim: m.giantSpot(m.GIANTS[0]),
         svartalfheim: m.forgeSpot(m.FORGES[0]), helheim: m.helSpot(),
       }[name];
-      const y = point.y - (name === "camp" ? 23 : name === "bifrost" && !stage ? 30 : 122);
+      const y = point.y - (stage === "deal" ? 65 : name === "camp" ? 23 : name === "bifrost" && !stage ? 30 : 122);
       const center = name === "bifrost" ? m.centerX : m[name[0] + "CenterX"];
       Object.assign(s.hero, { x: center ? center(y) : point.x, y, z: rs.floorZ(y) });
       if (stage === "flare") s.realm.ember = 30;

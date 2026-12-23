@@ -774,3 +774,18 @@ it("selects the nearer twin forge, commits the choice and waits for the bars", (
   for (let t = 0; t < 32; t++) s.realmSystem.step();
   expect(s.realmSystem.walkable(sCenterX(y), y)).toBe(true);
 });
+
+it("previews a capped bargain and never invents a lost pack", () => {
+  const s = atRoot(HELHEIM_DAY);
+  s.realmSystem.enterHelheim();
+  expect(s.realmSystem.chooseHelBargain("keep")).toBe(false);
+  Object.assign(s.hero, helSpot());
+  s.step();
+  expect(s.realmSystem.chooseHelBargain("wood")).toBe(false);
+  expect(s.realmSystem.helBargainOpen).toBe(true);
+  const offer = s.realmSystem.helOffer("fire");
+  const before = s.fire.fuel;
+  expect(s.realmSystem.chooseHelBargain("fire")).toBe(true);
+  expect(s.fire.fuel).toBe(before + offer.gain);
+  expect(s.fire.fuel).toBe(s.fire.maxFuel);
+});
