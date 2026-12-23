@@ -1,5 +1,6 @@
 import type { RelativeTimeOptions } from "@/lib/utils";
 import type { Automation, AutomationRun } from "@/store/slices/automations";
+import { readTodos, type ChecklistItem } from "../../../shared/agent/todos";
 
 /** Formatting helpers shared by the automations list and its dialogs. */
 
@@ -110,6 +111,16 @@ export function runScratchTool(run: AutomationRun | undefined): { name: string; 
 }
 
 export interface ArtifactRef { type: "note" | "task"; id: string; title: string }
+
+/** The run's `todo_write` checklist, from its scratch JSON; empty when it kept none. */
+export function runScratchTodos(run: AutomationRun | undefined): ChecklistItem[] {
+  if (!run?.scratch) return [];
+  try {
+    return readTodos((JSON.parse(run.scratch) as { todos?: unknown }).todos);
+  } catch {
+    return [];
+  }
+}
 
 /** Notes/cards a run created, from its scratch JSON (set by the runner). */
 export function runScratchArtifacts(run: AutomationRun | undefined): ArtifactRef[] {

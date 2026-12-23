@@ -1,6 +1,7 @@
 /** Log → the transcript shape `db:session:messages` returns (one bubble per user message / assistant turn). */
 import { extractCairnRef } from "../../../shared/agent/cairn-ref";
 import { withBreakdown, type ContextRingState, type LoadSessionMessagesResult, type ReplayMessage, type ReplaySubagent, type ReplayToolCall, type SessionTodoItem, type SessionUsageMetrics } from "../../../shared/agent/session-wire";
+import { readTodos } from "../../../shared/agent/todos";
 import { foldState } from "./history";
 import type { SessionRecord } from "./format";
 
@@ -28,8 +29,8 @@ function foldTodos(records: readonly SessionRecord[]): SessionTodoItem[] | undef
   let todos: SessionTodoItem[] | undefined;
   for (const { event } of records) {
     if (event.type !== "tool/call" || event.name !== "todo_write") continue;
-    const list = (event.args as { todos?: Array<{ content?: string; status?: SessionTodoItem["status"] }> }).todos;
-    if (Array.isArray(list)) todos = list.map((t, i) => ({ id: String(i + 1), title: t.content ?? "", status: t.status ?? "pending" }));
+    const list = (event.args as { todos?: unknown }).todos;
+    if (Array.isArray(list)) todos = readTodos(list).map((t, i) => ({ id: String(i + 1), title: t.content, status: t.status as SessionTodoItem["status"] }));
   }
   return todos;
 }

@@ -10,6 +10,8 @@ import { cn } from "@/lib/utils";
 import type { Automation } from "@/store/slices/automations";
 import { automationsClient } from "@/lib/ipc/automations";
 import { persist } from "@/lib/ipc/client";
+import { TodoChecklist } from "@/components/ui/todo-checklist";
+import { readTodos, type ChecklistItem } from "../../../shared/agent/todos";
 
 /** Answer the tool call the run is waiting on; a failure shows a toast. */
 function sendApproval(callId: string, approved: boolean, grant?: "always") {
@@ -26,10 +28,13 @@ function sendApproval(callId: string, approved: boolean, grant?: "always") {
 export function RunWatcherModal({
   automation,
   runId,
+  savedTodos,
   onClose,
 }: {
   automation: Automation | null;
   runId: string | null;
+  /** The checklist stored on the run, for one written before this view opened. */
+  savedTodos: ChecklistItem[];
   onClose: () => void;
 }) {
   interface ToolChip {
@@ -45,6 +50,8 @@ export function RunWatcherModal({
   const [thought, setThought] = useState("");
   const [tools, setTools] = useState<ToolChip[]>([]);
   const [finished, setFinished] = useState(false);
+  const [liveTodos, setLiveTodos] = useState<ChecklistItem[] | null>(null);
+  const todos = liveTodos ?? savedTodos;
   // Every call the run is waiting on, oldest first; the card shows the first.
   const [approvals, setApprovals] = useState<Array<{ tool: string; label: string; callId: string }>>([]);
   const approval = approvals[0] ?? null;
@@ -52,7 +59,7 @@ export function RunWatcherModal({
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    setRecipe(null); setAssistant(""); setThought(""); setTools([]); setFinished(false); setApprovals([]); /* eslint-disable-line react-hooks/set-state-in-effect */
+    setRecipe(null); setAssistant(""); setThought(""); setTools([]); setLiveTodos(null); setFinished(false); setApprovals([]); /* eslint-disable-line react-hooks/set-state-in-effect */
     if (!runId) return;
     const toolSeq = { n: 0 };
     const addApproval = (a: { tool: string; label: string; callId: string }) =>
@@ -80,6 +87,7 @@ export function RunWatcherModal({
           // updaters twice in StrictMode, so mutating toolSeq.n inside would
           // skip keys and leave the counter inconsistent.
           const key = `${e.tool}:${toolSeq.n++}`;
+          if (e.tool === "todo_write") setLiveTodos(readTodos(e.args?.todos));
           setTools((p) => [...p, { key, name: e.tool ?? "?", label: e.label ?? e.tool ?? "tool", status: "running" }]);
           break;
         }
@@ -135,6 +143,9 @@ export function RunWatcherModal({
         </>
       }
     >
+      {todos.length > 0 && (
+        <TodoChecklist todos={todos} className="mb-2 max-h-[20vh] overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3" />
+      )}
       <div ref={scrollRef} className="h-[55vh] overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 space-y-3 text-sm">
         {recipe && (
           <div className="flex gap-2 items-start">
