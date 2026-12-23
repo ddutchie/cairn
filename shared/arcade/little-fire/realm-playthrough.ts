@@ -1,7 +1,7 @@
 /** Shared by the route tests and the offline video recorder. Advance one sim tick per yield. */
 import { caveBotStep } from "./autopilot";
 import { branchSpot, bridgePoint, DREAM, HOLES, REALM_BRANCHES, type RealmBranchId } from "./bifrost";
-import { hCenterX } from "./helheim";
+import { hCenterX, hTrail } from "./helheim";
 import { GIANTS, jCenterX } from "./jotunheim";
 import type { HeroClass } from "./models";
 import { mCenterX, mTrail } from "./muspelheim";
@@ -16,7 +16,7 @@ export function* playRealm(s: LittleFireSim, id: RealmBranchId | "helheim", hero
   s.day = id === "helheim" ? HELHEIM_DAY : 13;
   s.fire.fuel = 90;
   const rs = s.realmSystem;
-  const trails: Partial<Record<typeof id, Trail>> = { muspelheim: mTrail };
+  const trails: Partial<Record<typeof id, Trail>> = { muspelheim: mTrail, helheim: hTrail };
   const trail = trails[id];
   function steer(y: number, x: number) {
     if (!trail || y < trail.start - 45 || y > trail.end + 28) return x;
@@ -38,13 +38,13 @@ export function* playRealm(s: LittleFireSim, id: RealmBranchId | "helheim", hero
     if (!s.enterHelheimFromCave()) throw Error("Could not descend");
     s.setKey("KeyW", true);
     for (let i = 0; i < 1200 && !rs.helBargainOpen; i++) {
-      const dx = hCenterX(s.hero.y + 6) - s.hero.x;
+      const dx = steer(s.hero.y + 6, hCenterX(s.hero.y + 6)) - s.hero.x;
       s.setKey("KeyA", dx < -1.5);
       s.setKey("KeyD", dx > 1.5);
       yield "descent";
     }
     yield "bargain";
-    if (!rs.chooseHelBargain("keep")) throw Error("Hel unreachable");
+    if (!rs.chooseHelBargain(side === -1 ? "wood" : "fire")) throw Error("Hel unreachable");
     return;
   }
   Object.assign(s.hero, rs.root!, { y: rs.root!.y - 20 });

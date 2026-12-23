@@ -4,6 +4,8 @@
  * pale bone pillars, spectral teal-violet flames, and the chunky voxel queen
  * Hel (half living-pale, half shadow-blue).
  */
+import { trailSigns, trailTile } from "./trail";
+import { hTrail, HEL_PACT_Y } from "../../helheim";
 import { textWidth } from "../../../pixel/font";
 import { hudFrame } from "../../../pixel/hud";
 import { clamp } from "../../../pixel/kinds";
@@ -151,6 +153,11 @@ export function drawHelheim(f: FrameCtx): void {
     r: 1, g: 0.72 + 0.1 * emberK, b: 0.44, intensity: (0.8 + 0.7 * emberK) * flick, range: Math.max(40, rs.light), shadow: 1, shadowHole: 3,
   };
   const extras: RigPointLight[] = [];
+  if (Math.abs(hero.y - hTrail.start) < 180) {
+    const y = hTrail.start + 40;
+    extras.push({ x: hTrail.mid(y, -1), y, z: 18, r: 1, g: 0.68, b: 0.48, intensity: 1.15, range: 100 },
+      { x: hTrail.mid(y, 1), y, z: 18, r: 0.55, g: 0.55, b: 1, intensity: 1.25, range: 100 });
+  }
   if (hel.y - hero.y < 520) {
     extras.push({ x: hel.x, y: hel.y - 15, z: 34, r: 0.58, g: 0.52, b: 0.85, intensity: 1.4, range: 170 });
   }
@@ -170,11 +177,17 @@ export function drawHelheim(f: FrameCtx): void {
   const to = Math.min(Math.ceil((HELHEIM_LEN + 40) / PIECE), Math.floor((hero.y + 460) / PIECE));
   for (let i = from; i <= to; i++) {
     const mid = i * PIECE + PIECE * 0.5;
-    fb.drawMesh(cam, getPathPiece(i), hCenterX(mid), mid, 0, 0, 1, 1.0);
+    fb.drawMesh(cam, hTrail.active(mid) ? trailTile(hTrail, mid, ["#e6b78c", "#b4a1fc", "#4c3842", "#3e3854"], "crypt") : getPathPiece(i), hCenterX(mid), mid, 0, 0, 1, 1.0);
   }
   prof?.end("terrain");
 
   prof?.begin("props");
+  if (!realm.pact && Math.abs(hero.y - HEL_PACT_Y) < 200) {
+    const x = hTrail.mid(HEL_PACT_Y, -1), y = HEL_PACT_Y;
+    for (let i = 0; i < 4; i++) fb.drawBox(cam, x - 8, y + i * 3, 0, x + 8, y + i * 3 + 2.7, 4, 199, 145, 91);
+    drawVoxelFlame(fb, cam, { x: hTrail.mid(y, 1), y, baseZ: 1, size: 0.6, heat: 0.85,
+      glowK: 1, daylight: 0, t: s.t, calm: s.calm, emberBed: true, smoke: false });
+  }
   // Drifting pale spectral soul-wisps floating along Helheim's descent.
   if (!s.calm) {
     const g = fb.glowPaint;
@@ -246,6 +259,7 @@ export function drawHelheim(f: FrameCtx): void {
   f.text(`HELHEIM · ${hStretchAt(s.hero.y)}`, lx + 9, top + 1, accent);
   drawHudHealth(f, rx, top + 10);
   drawBoundEmberHud(f, rx, top + 1);
+  trailSigns(f, hTrail, top + 51);
   const k = clamp(realm.ember / Math.max(1, realm.emberMax), 0, 1);
   const label = `EMBER ${Math.ceil(realm.ember)}`;
   f.text(label, lx, top + 10, k < 0.25 ? "#ff6b4a" : "#ffb347");
@@ -279,7 +293,7 @@ function drawHelBargain(f: FrameCtx): void {
     const offer = rs.helOffer(choice);
     return {
       key: s.controllerMode === "remote" ? ["PLAY", "OK", "BACK"][i] : s.controllerConnected ? ["X", "A", "B"][i] : i + 1,
-      title: ["RESTORE LOST PACK", "BARGAIN FOR FIRE", "KEEP YOUR EMBER"][i],
+      title: [s.realm?.pact === "wood" ? "CLAIM SALVAGE" : "RESTORE LOST PACK", "BARGAIN FOR FIRE", "KEEP YOUR EMBER"][i],
       sub: offer.reason || `-${offer.cost} EMBER · +${Math.round(offer.gain)} FIRE` +
         (offer.wood ? ` · +${offer.wood} WOOD +${offer.hp} HP` : ""),
       color: offer.reason ? "#918aa2" : ["#9be0ff", "#ffb347", "#c8b4ff"][i],

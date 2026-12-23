@@ -32,7 +32,7 @@ import {
   FORGES, forgeSpot, GATES_Y, nearLitForge, onSvartalfheim, sCenterX, SMITH_REACH, SMITH_Y, smithSpot,
 } from "../svartalfheim";
 import { mCenterX, mTrail, nearVent, onMuspelheim, SURTR_REACH, SURTR_Y, surtrSpot } from "../muspelheim";
-import { hCenterX, HEL_REACH, HEL_Y, helSpot, onHelheim } from "../helheim";
+import { hCenterX, hTrail, HEL_PACT_Y, HEL_REACH, HEL_Y, helSpot, onHelheim } from "../helheim";
 import { inValhalla } from "../oaths";
 import { BURN_DAY, WORLD_R } from "../tuning";
 import type { Enemy, StoryCard } from "../sim";
@@ -179,6 +179,7 @@ export interface RealmState {
   slagCd?: number;
   /** Hel's Hall bargain choice prompt open. */
   helBargain?: boolean;
+  pact?: "wood" | "fire";
 }
 
 /** What Heimdall gave today: it takes effect tonight. */
@@ -1216,6 +1217,11 @@ export class RealmSystem {
       this.emberOut();
       return;
     }
+    if (!r.pact && h.y >= HEL_PACT_Y && hTrail.active(h.y)) {
+      r.pact = h.x < hCenterX(h.y) ? "wood" : "fire";
+      this.ctx.soundAt(r.pact === "wood" ? "impact-wood" : "world-fire-light", h);
+      this.ctx.banner(r.pact === "wood" ? "SALVAGED TIMBER · TRADE WITH HEL" : "FIRE PACT · HEL TAKES ONLY 4", "#e6c8ff");
+    }
     const hel = helSpot();
     if (Math.hypot(h.x - hel.x, h.y - hel.y) <= HEL_REACH || h.y >= HEL_Y - HEL_REACH * 0.7) {
       this.reachHel(r);
@@ -1231,8 +1237,9 @@ export class RealmSystem {
   helOffer(choice: "wood" | "fire" | "keep") {
     const ember = this.realm?.ember ?? 0;
     const { fire, hero } = this.ctx;
-    const cost = choice === "keep" ? 0 : HEL_BARGAIN_COST;
-    const wood = choice === "wood" ? this.lastFallWood : 0;
+    const pact = this.realm?.pact;
+    const cost = choice === "keep" ? 0 : choice === "fire" && pact === "fire" ? 4 : HEL_BARGAIN_COST;
+    const wood = choice === "wood" ? this.lastFallWood + (pact === "wood" ? 4 : 0) : 0;
     const hp = wood ? Math.min(15, hero.maxHp - hero.hp) : 0;
     const gain = Math.min(fire.maxFuel - fire.fuel, ember - cost + (choice === "fire" ? 24 : 0));
     const reason = choice === "wood" && !wood ? "NO LOST PACK" : ember < cost ? "TOO LITTLE EMBER" : "";

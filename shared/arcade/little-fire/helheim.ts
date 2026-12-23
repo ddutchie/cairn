@@ -11,6 +11,8 @@
  */
 
 /** Where Helheim sits in world space: past Muspelheim. */
+import { splitTrail } from "./realm-trail";
+
 export const HELHEIM_X = 140000;
 /** Length of the dark descent to Hel's hall. */
 export const HELHEIM_LEN = 1150;
@@ -35,6 +37,7 @@ export function hStretchAt(y: number): string {
 }
 
 export function onHelheim(x: number, y: number): boolean {
+  if (hTrail.active(y)) return hTrail.contains(x, y);
   if (y < -24 || y > HELHEIM_LEN + 20) return false;
   return Math.abs(x - hCenterX(y)) <= (y >= HEL_Y - 120 ? HEL_HALF + 26 : HEL_HALF);
 }
@@ -42,3 +45,10 @@ export function onHelheim(x: number, y: number): boolean {
 export function hProgressAt(y: number): number {
   return Math.min(1, Math.max(0, y / HEL_Y));
 }
+
+
+export const HEL_PACT_Y = 510;
+export const hTrail = splitTrail({
+  start: 264, end: 768, center: hCenterX, width: HEL_HALF,
+  left: [118, 40, 0.47], right: [54, 36, 0.6], labels: ["SALVAGE WOOD", "FIRE -4"],
+});
