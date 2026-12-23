@@ -175,9 +175,9 @@ Each cavern has a marked cache, usually in a side wing. Clear the room to choose
 
 **Built** (`systems/realm.ts`, `bifrost.ts`, `passes/realm/bifrost.ts`, `passes/world-tree.ts`). The cavern goes down; the World Tree goes up. The whole plan, later realms included, is in `REALMS-PLAN.md`.
 
-**The fire rule.** The hearth never leaves the valley, and a trip into the tree can never put it out. Going in is free. The valley stands still while the hero is inside: the trip reuses the cavern's `suspendSurface`, so the clock, the fire's burn and every surface system wait. Out on the bridge the ember is everything: it burns down (0.25 a second), its fuel sets the lantern's light (`emberLight`), and the bridge only shows where a light reaches. If it goes out, the bridge fades, the hero wakes by the hearth (which has only lost what was taken) and the bridge is closed until dawn. Fire left in the lantern goes back into the hearth, from Heimdall or by walking back out through the camp's doorway.
+**The fire rule.** The hearth never leaves the valley, and by default the hearth waits for the hero. The Bound Ember oath keeps it burning outside the dream camp. Going in is free. The valley stands still while the hero is inside: the trip reuses the cavern's `suspendSurface`, so the clock, the fire's burn and every surface system wait. Out on the bridge the ember is everything: it burns down (0.25 a second), its fuel sets the lantern's light (`emberLight`), and the bridge only shows where a light reaches. If it goes out, the bridge fades, the hero wakes by the hearth (which has only lost what was taken) and the bridge is closed until dawn. Fire left in the lantern goes back into the hearth, from Heimdall or by walking back out through the camp's doorway.
 
-**The dream camp.** Through the root the hero wakes in a dream of their own camp at the tree's roots (`DREAM`): a clearing walled by roots, with the tent, a doorway back out to the valley, and the reflected hearth, whose flame is the real fire's. The ember is taken there, `EMBER_STEP` (10) at a time into a lantern that holds `EMBER_MAX` (30), refused when the real hearth would keep less than `HEARTH_KEEP` (35). Nothing burns in the camp. The first branch leads from the clearing to the bridge's start, and the bridge won't hold a hero whose lantern is empty. The day's expedition is spent on the first step onto the bridge, not at the door, so a hero can look in, take nothing, and walk back out. The camp is meant to become the hub for the later realms.
+**The dream camp.** Through the root the hero wakes in a dream of their own camp at the tree's roots (`DREAM`): a clearing walled by roots, with the tent, a doorway back out to the valley, and the reflected hearth, whose flame is the real fire's. The ember is taken there, `EMBER_STEP` (10) at a time into a lantern that holds `EMBER_MAX` (30), refused when the real hearth would keep less than `HEARTH_KEEP` (35). Nothing burns in the camp. The first branch leads from the clearing to the bridge's start, and the bridge won't hold a hero whose lantern is empty. The day's expedition is spent on the first step onto the bridge, not at the door, so a hero can look in, take nothing, and walk back out. Ratatoskr and the branch arches guide the choice of expedition. Muspelheim lets the hero return a share before setting out.
 
 **The root.** A root of the World Tree breaks through the rim at dawn of Act II (`ROOT_DAY` 4): two great roots arching into a doorway that faces the camp, with the trunk rising behind. It is placed with the world from its own seeded roll, on a compass axis clear of the cave mouths, the village, the river, trunks and rocks, and moves nothing. The Act II card says it has opened; the compass shows WORLD TREE by day while it is open. The arch and trunk stop the hero only. Each day is one expedition: the cavern or the bridge (they share `caveAttempted`), so in Act III a day spent on the bridge is a day the guardian is not wounded.
 
@@ -196,7 +196,18 @@ Rune posts cost 2 ember to light, stay lit for the run (saved), light the deck r
 
 **Heimdall's gate.** He judges the ember, never the hearth (`giftTier`): 12+ fuel is bright, 6+ steady, less faint, and three or more lit posts raise it a step. Every crossing earns his word: tonight's raiders all come from the side he names (the dusk ticker repeats it). Steady adds a rainbow shard (36 fuel into the hearth). Bright adds Gjallarhorn: a third fewer raiders tonight. A flash of light sets the hero down by the fire with a card.
 
-**Not yet.** Ratatoskr, more for the dream camp to hold, and the later realms (Niflheim, Jötunheim, Svartalfheim, Muspelheim, Helheim). The sheet and map are off inside the tree. Untested on a phone and in the native Metal view.
+**Route choices.** Each split rejoins before the destination. The same trail sections define visible edges and walkable surfaces. The center gap blocks movement and ignores taps.
+
+| Realm | Left | Right |
+|---|---|---|
+| Muspelheim | Short vent crossing | Longer cool shelf |
+| Bifröst | Race the wind for three ember | Sheltered crossing |
+| Niflheim | Glide on ice | Visit a spring for two ember |
+| Jötunheim | Slip past sleepers | Take the high pass |
+| Svartalfheim | Spend three at the gate forge | Spend six at the rune forge for a later bonus |
+| Helheim | Add four wood to the salvage offer | Reduce the fire price to four |
+
+Helheim starts at the cavern altar. Its path changes the terms of the final bargain. The hero can still decline. In Muspelheim a vent costs six heat and requires ten, so repeated attacks cannot exploit the four-heat floor. Return reports retain the destination, outcome and actual hearth gain after caps.
 
 ### What we are not porting
 

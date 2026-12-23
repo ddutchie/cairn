@@ -198,3 +198,9 @@ Run `node scripts/arcade-play/compare/run.mjs` from the repo root with Xcode and
 - Outputs under `tmp/little-fire-sheets/parity/` include individual PNGs, a pair with WebGL on the left and Metal on the right, and JSON with settings, camera and RGB error metrics. Inspect contacts and moving effects alongside the metrics.
 - Defaults are High, 233×339 logical pixels at 2×, TAA on, upscaling and grain off. Set `CAPTURE_SCALE=4`, `CAPTURE_GRAIN=1`, `CAPTURE_QUALITY=low|balanced|high` or `CAPTURE_DIR` to override. The window must fit the screen. Use Apple silicon with hardware ray tracing for the High RT comparison.
 - Run `CAPTURE_WEATHER=mist node scripts/arcade-play/compare/run.mjs river` for settled mist at the bridge. Other overrides are `clear`, `breeze`, `ash`, `squall`, `storm`, `snow` and `blizzard`. Weather runs skip the title, prefix filenames with the weather, and draw 180 frames so the fog transition reaches about 97%. They override the current weather without simulating past days of snow accumulation or changing the season.
+
+### A Little Fire realm reviews
+
+Start `npm run arcade:play -- 4188`, then run `PORT=4188 node scripts/arcade-play/realm-review.mjs` in a second terminal with Chrome installed. Append scene names such as `muspelheim-fork jotunheim-right helheim-deal` for specific checks. Screenshots go to `/tmp/realm-review` unless you set `OUT`. Use `W=320 DUO=1` for the cutout or `W=440 TOUCH=0` for desktop.
+
+Run `node scripts/arcade-play/record-realms.mjs` separately with Chrome and ffmpeg installed. Append lowercase realm IDs to limit the run, for example `muspelheim bifrost`. This replaces the corresponding left and right MP4s in ignored `scratch/realms/`. The recorder renders scripted melee runs offline at 30 fps with brief holds on decisions and no audio. Helheim uses 5,000 HP to isolate cavern navigation. Its right clip skips the shared approach to the altar. Use live play to check sound, challenge and frame pacing.
