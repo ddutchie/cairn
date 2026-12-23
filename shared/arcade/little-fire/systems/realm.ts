@@ -1015,6 +1015,12 @@ export class RealmSystem {
     }
   }
 
+  giantWakeRadius(g: typeof GIANTS[number]): number {
+    const r = this.realm!;
+    const reach = r.shuttered ? 24 : Math.min(115, this.light * 0.72);
+    return reach + (g.turns ? Math.sin(r.t * 0.03 + g.id * 2) * 10 : 0);
+  }
+
   /** Step Jötunheim: shutter stealth, waking sleeping giants, telegraphed slams, and the Giant's Hall. */
   private stepJotunheim(r: RealmState): void {
     r.t++;
@@ -1027,7 +1033,6 @@ export class RealmSystem {
     r.ember -= EMBER_DRAIN * (r.shuttered ? SHUTTER_DRAIN_MULT : 1);
 
     const slams = r.giantSlams ?? (r.giantSlams = {});
-    const wakeDist = r.shuttered ? 24 : Math.min(115, this.light * 0.72);
     for (const g of GIANTS) {
       const p = giantSpot(g);
       const d = Math.hypot(h.x - p.x, h.y - p.y);
@@ -1046,12 +1051,10 @@ export class RealmSystem {
         continue;
       }
       // Giants that turn in their sleep nudge their wake reach slightly.
-      const sway = g.turns ? Math.sin(r.t * 0.03 + g.id * 2) * 10 : 0;
-      if (d <= wakeDist + sway) {
+      if (d <= this.giantWakeRadius(g)) {
         this.ctx.soundAt("amb-cave-groan", p);
         slams[g.id] = GIANT_SLAM_WARN;
         r.giantWakes = (r.giantWakes ?? 0) + 1;
-        this.ctx.banner("A GIANT STIRS · STEP BACK OR SHUTTER", "#d4b47c");
       }
     }
 

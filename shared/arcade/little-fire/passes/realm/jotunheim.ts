@@ -78,7 +78,10 @@ function getRidgePiece(i: number): Mesh3D {
   // Occasional weathered giant footprint depressions along the highland path.
   if (i % 5 === 2 && mid < HALL_Y - 120) {
     const side = (i % 10 === 2) ? -1 : 1;
-    m.box(side * 12, 0, 0.1, 8, 13, 0.35, { c: "#3a3832", vary: 0.04 }, side * 0.12);
+    const dirt = { c: "#39342c", vary: 0.07 };
+    m.blob(side * 12, -4, 0, 4, 4, 0.58, dirt, 0, 0.12);
+    m.blob(side * 13, 2, 0, 5, 4, 0.7, dirt, 0, 0.13);
+    for (let toe = 0; toe < 4; toe++) m.blob(side * (9 + toe * 2.5), 7 - toe * 0.45, 0, 1.2, 1.6, 0.65, dirt, 0, 0.1);
   }
   const mesh = m.build();
   pieceMeshes.set(i, mesh);
@@ -174,6 +177,10 @@ export function getHallMesh(): Mesh3D {
     const a = (i / 8) * Math.PI * 2;
     m.blob(Math.cos(a) * 14, Math.sin(a) * 14, 2, 4.5, 4.0, 2.6, CRAG, 0, 0.22);
   }
+  for (const side of [-1, 1]) {
+    for (const y of [-6, 12]) m.box(side * 33, y, -1, 9, 5, 11, CRAG);
+    m.box(side * 33, 3, 10, 12, 30, 4, PATH);
+  }
   hallMesh = buildNoLod(m);
   return hallMesh;
 }
@@ -264,31 +271,18 @@ export function drawJotunheim(f: FrameCtx): void {
     const slamLeft = slams[g.id] ?? 0;
     const awake = slamLeft > 0;
     const frac = awake ? 1 - slamLeft / GIANT_SLAM_WARN : 0;
-    // Slight rise & heft telegraph during slam windup so the giant visibly prepares to strike.
-    const heave = awake ? Math.sin(frac * Math.PI) * 4.5 : 0;
-    const breath = s.calm ? 0 : Math.sin(s.animT * 0.04 + g.id * 1.9) * 0.8;
-    const turn = g.turns ? Math.sin(s.animT * 0.025 + g.id * 2) * 0.25 : 0;
-    fb.drawMesh(cam, getGiantMesh(awake), p.x, p.y, p.z + breath + heave, turn, 1, awake ? 1.25 : 0.92);
-    // Subtle turning-giant vision arc on the ground so timing your sneak reads clearly.
-    if (g.turns && !awake) {
-      const rig = fb.lights;
-      fb.setLights(null);
-      fb.stipple = true;
-      fb.glowPaint = 135;
-      const aim = turn - Math.PI / 2;
-      const reach = 38;
-      const a0 = aim - 0.32, a1 = aim + 0.32;
-      const z0 = p.z + 0.7;
-      fb.drawTri(
-        cam,
-        p.x, p.y, z0,
-        p.x + Math.cos(a0) * reach, p.y + Math.sin(a0) * reach, jFloorZ(p.y + Math.sin(a0) * reach) + 0.7,
-        p.x + Math.cos(a1) * reach, p.y + Math.sin(a1) * reach, jFloorZ(p.y + Math.sin(a1) * reach) + 0.7,
-        212, 180, 124, false,
-      );
-      fb.stipple = false;
-      fb.glowPaint = 0;
-      fb.setLights(rig);
+    // Plant the feet. A sleeper shifts weight before the impact.
+    const turn = g.turns ? Math.sin(realm.t * 0.03 + g.id * 2) * 0.25 : 0;
+    const scale = s.calm ? 1 : awake ? 1 + 0.12 * Math.sin(frac * Math.PI) : 1 + 0.012 * Math.sin(s.animT * 0.04 + g.id);
+    fb.drawMesh(cam, getGiantMesh(awake), p.x, p.y, p.z, turn, scale, awake ? 1.55 : 1.08);
+    // The wake check is radial. Show its actual edge, including the turning reach.
+    const radius = awake ? GIANT_SLAM_RADIUS : rs.giantWakeRadius(g);
+    for (let k = 0; k < 40; k++) {
+      const a = k * Math.PI / 20;
+      const x = p.x + radius * Math.cos(a), y = p.y + radius * Math.sin(a);
+      if (Math.abs(x - jCenterX(y)) > jHalfWidth(y)) continue;
+      const z = jFloorZ(y) + 0.4;
+      fb.drawBox(cam, x - 1, y - 1, z, x + 1, y + 1, z + 0.7, 248, awake ? 100 : 196, awake ? 48 : 132);
     }
     // Crisp Titan-style shockwave ground ring matching `drawSlamRings()` when woken.
     if (awake) {
@@ -404,7 +398,7 @@ function drawJotunheimHud(f: FrameCtx, shuttered: boolean): void {
   }
   const waking = Object.keys(realm.giantSlams ?? {}).length > 0;
   if (waking) {
-    const text = "GIANT WAKING · STEP BACK";
+    const text = "SLAM · LEAVE THE RING";
     const w = textWidth(text) + 10;
     f.rect(Math.round(hud.content.cx - w / 2), y, w, 10, INK, 0.72);
     f.textC(text, hud.content.cx, y + 2, "#ff9e44");
