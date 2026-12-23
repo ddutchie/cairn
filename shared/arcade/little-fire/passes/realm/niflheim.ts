@@ -116,7 +116,7 @@ function getValleyPiece(i: number): Mesh3D {
 }
 
 /** A steaming geothermal hot spring pool rimmed in dark mossy basalt. */
-function getSpringMesh(): Mesh3D {
+export function getSpringMesh(): Mesh3D {
   if (springMesh) return springMesh;
   const m = new LowPoly(mulberry32(0x5350524e), true);
   // Wet shingle reaches the warmth boundary, then a creek narrows into ice.
@@ -202,7 +202,7 @@ export function drawNiflheim(f: FrameCtx): void {
   const camHeight = 114 - gateBlend * 18;
   const cam = makeCam3D(
     { x: nCenterX(hero.y - camDist) * 0.3 + hero.x * 0.7, y: hero.y - camDist, z: hero.z + camHeight },
-    { x: hero.x, y: hero.y + 34 + gateBlend * 22, z: hero.z + 4 + gateBlend * 16 },
+    { x: hero.x, y: hero.y + 34 + gateBlend * 22, z: hero.z + 4 + gateBlend * 31 },
     fb.w, fb.h, 50, 8, 860,
   );
   f.cam = cam;
@@ -216,7 +216,7 @@ export function drawNiflheim(f: FrameCtx): void {
   const light = rs.light;
   fb.fogR = 28; fb.fogG = 42; fb.fogB = 62;
   fb.fogStart = Math.max(90, light * 0.85);
-  fb.fogEnd = Math.max(240, light * 2.1);
+  fb.fogEnd = Math.max(240, light * 2.1) + gateBlend * 120;
   fb.skyClouds = 0;
   fb.skyRainbow = 0;
   fb.skyAurora = s.calm ? 0.5 : 0.9;

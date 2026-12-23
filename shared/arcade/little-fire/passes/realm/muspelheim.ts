@@ -71,7 +71,7 @@ function getFieldPiece(i: number): Mesh3D {
   return pieceMeshes.get(i)!;
 }
 
-function getVentMesh(): Mesh3D {
+export function getVentMesh(): Mesh3D {
   if (ventMesh) return ventMesh;
   const m = new LowPoly(mulberry32(0x56454e54), true);
   m.column(0, 0, -0.5, 21, 21, 1.2, 10, LAVA);
@@ -147,11 +147,11 @@ export function drawMuspelheim(f: FrameCtx): void {
 
   const su = surtrSpot();
   const suBlend = clamp((hero.y - (SURTR_Y - 220)) / 180, 0, 1);
-  const camDist = 110 + suBlend * 42;
+  const camDist = 110 + suBlend * 58;
   const camHeight = 116 - suBlend * 20;
   const cam = makeCam3D(
     { x: mCenterX(hero.y - camDist) * 0.3 + hero.x * 0.7, y: hero.y - camDist, z: hero.z + camHeight },
-    { x: hero.x, y: hero.y + 34 + suBlend * 26, z: hero.z + 4 + suBlend * 18 },
+    { x: hero.x, y: hero.y + 34 + suBlend * 26, z: hero.z + 4 + suBlend * 44 },
     fb.w, fb.h, 50, 8, 860,
   );
   f.cam = cam;
@@ -336,7 +336,7 @@ function drawMuspelheimHud(f: FrameCtx, flaring: boolean): void {
   if (!s.showSheet && !s.showSettings) {
     const kbE = s.controllerMode === "remote" ? "OK" : s.controllerConnected ? "X" : s.inputMode === "pointer" ? "E" : null;
     const ready = s.realmSystem.canInteract;
-    f.bevelButton(s.feedButtonRect(), ready ? `VENT SPARK (-${VENT_SPARK_COST} HEAT)` : `NEED ${VENT_MIN} HEAT`, {
+    f.bevelButton(s.feedButtonRect(), ready ? `VENT -${VENT_SPARK_COST}` : `NEED ${VENT_MIN} HEAT`, {
       disabled: !ready,
       shape: "chamfer", bg: flaring ? "#7a2414" : "#5a2e18", accent: flaring ? "#ffe066" : "#ff7248",
       fg: "#fff0d0", keyBadge: kbE, pulse: flaring && !s.calm && ((s.t >> 3) & 1) === 1, depth: 3,

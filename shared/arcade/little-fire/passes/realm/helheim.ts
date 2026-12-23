@@ -278,7 +278,7 @@ function drawHelBargain(f: FrameCtx): void {
   const rows = (["wood", "fire", "keep"] as const).map((choice, i) => {
     const offer = rs.helOffer(choice);
     return {
-      key: i + 1,
+      key: s.controllerMode === "remote" ? ["PLAY", "OK", "BACK"][i] : s.controllerConnected ? ["X", "A", "B"][i] : i + 1,
       title: ["RESTORE LOST PACK", "BARGAIN FOR FIRE", "KEEP YOUR EMBER"][i],
       sub: offer.reason || `-${offer.cost} EMBER · +${Math.round(offer.gain)} FIRE` +
         (offer.wood ? ` · +${offer.wood} WOOD +${offer.hp} HP` : ""),

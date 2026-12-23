@@ -199,7 +199,7 @@ export function drawJotunheim(f: FrameCtx): void {
   const camHeight = 116 - hallBlend * 20;
   const cam = makeCam3D(
     { x: jCenterX(hero.y - camDist) * 0.3 + hero.x * 0.7, y: hero.y - camDist, z: hero.z + camHeight },
-    { x: hero.x, y: hero.y + 34 + hallBlend * 24, z: hero.z + 4 + hallBlend * 16 },
+    { x: hero.x, y: hero.y + 34 + hallBlend * 24, z: hero.z + 4 + hallBlend * 32 },
     fb.w, fb.h, 50, 8, 860,
   );
   f.cam = cam;
@@ -396,7 +396,11 @@ function drawJotunheimHud(f: FrameCtx, shuttered: boolean): void {
     });
     y += 16;
   }
-  const waking = Object.keys(realm.giantSlams ?? {}).length > 0;
+  const waking = GIANTS.some(g => {
+    if (!realm.giantSlams?.[g.id]) return false;
+    const p = giantSpot(g);
+    return Math.hypot(s.hero.x - p.x, s.hero.y - p.y) <= GIANT_SLAM_RADIUS + 14;
+  });
   if (waking) {
     const text = "SLAM · LEAVE THE RING";
     const w = textWidth(text) + 10;

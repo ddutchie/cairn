@@ -187,7 +187,7 @@ function getCampMesh(): Mesh3D {
 }
 
 /** The doorway back out: seamless twisting root arch on a stone threshold, built facing local −y. */
-function getDoorMesh(): Mesh3D {
+export function getDoorMesh(): Mesh3D {
   if (doorMesh) return doorMesh;
   const m = new LowPoly(mulberry32(0x444f4f52), true);
   m.box(0, 2, -1.5, 32, 16, 2.5, STONE);
@@ -572,7 +572,7 @@ function getStumpMesh(): Mesh3D {
 }
 
 /** Distinct sculpted mini-archway per northern realm branch so each reads by silhouette & colour. */
-function getBranchArchMesh(id: string): Mesh3D {
+export function getBranchArchMesh(id: string): Mesh3D {
   const hit = branchArchMeshes.get(id);
   if (hit) return hit;
   const m = new LowPoly(mulberry32(0x41524348 + id.charCodeAt(0) * 31), true);
@@ -625,7 +625,7 @@ function getBranchArchMesh(id: string): Mesh3D {
 }
 
 /** Small glowing rainbow shard keepsake by the reflected hearth after a completed crossing. */
-function getShardMesh(): Mesh3D {
+export function getShardMesh(): Mesh3D {
   if (shardMesh) return shardMesh;
   const m = new LowPoly(mulberry32(0x53485244), true);
   m.column(0, 0, 0, 2.6, 0.3, 8.2, 5, { c: "#c8b4ff", vary: 0.08 });
@@ -1059,7 +1059,7 @@ function drawBifrostHud(f: BifrostFrame, fade: number): void {
       svartalfheim: rs.hasGrate ? "RUNE FORGE · +10 FIRE" : "FORGE · GRATE GUARDS FIRE",
       bifrost: "CROSS · LEARN RAID BEARING",
     };
-    const preview = s.day < branch.openDay ? `OPENS DAY ${branch.openDay}` :
+    const preview = s.day < branch.openDay ? `${branch.name} · OPENS DAY ${branch.openDay}` :
       branch.id === "muspelheim" && realm.ember >= EMBER_MAX ? "FULL HEAT · FLARE ON ENTRY" : hints[branch.id];
     f.bannerBar(y, preview, branch.accent, 0.8, 38, hud.content.cx);
     y += 15;
@@ -1102,75 +1102,46 @@ function drawBifrostHud(f: BifrostFrame, fade: number): void {
   if (s.showSheet || s.showSettings) return;
   const kbE = s.controllerMode === "remote" ? "OK" : s.controllerConnected ? "X" : s.inputMode === "pointer" ? "E" : null;
   if (branch && s.day >= branch.openDay) {
-    f.textC("USES TODAY'S EXPEDITION", hud.content.cx, s.returnShareRect().y - 10, branch.accent);
+    f.textC(`${branch.name} · ${s.hasAttemptedCave ? "CLOSED" : "USES TODAY'S TRIP"}`, hud.content.cx, s.returnShareRect().y - 10, branch.accent);
   }
   if (rs.postToLight >= 0) {
     const can = rs.canLightPost;
-    f.bevelButton(s.feedButtonRect(), can ? `LIGHT THE RUNE POST (-${POST_COST} EMBER)` : "TOO LITTLE EMBER TO LIGHT IT", {
+    f.bevelButton(s.feedButtonRect(), can ? `POST -${POST_COST}` : "LOW EMBER", {
       shape: "chamfer", bg: can ? "#5a3a1c" : "#2a2436", accent: can ? "#ffd58c" : "#6b6380", fg: can ? "#fff2a0" : "#9b93b0",
       keyBadge: can ? kbE : null, disabled: !can, pulse: can && !s.calm && ((s.t >> 4) & 1) === 1, depth: 3,
     });
   } else if (rs.atHearth) {
     const blocked = rs.takeBlocked;
-    f.bevelButton(s.feedButtonRect(), blocked === "full" ? "THE LANTERN IS FULL"
-      : blocked === "hearth" ? `THE HEARTH MUST KEEP ${HEARTH_KEEP}`
-      : `TAKE AN EMBER · +${EMBER_STEP} TO THE LANTERN`, {
+    f.bevelButton(s.feedButtonRect(), blocked === "full" ? "LANTERN FULL"
+      : blocked === "hearth" ? `KEEP ${HEARTH_KEEP}`
+      : `TAKE +${EMBER_STEP}`, {
       shape: "chamfer", bg: blocked ? "#2a2436" : "#5a3a1c", accent: blocked ? "#6b6380" : "#ffb35c", fg: blocked ? "#9b93b0" : "#fff2a0",
       keyBadge: blocked ? null : kbE, disabled: !!blocked, depth: 3,
     });
-  } else if (rs.atMuspelheimBranch) {
-    const blocked = rs.muspelheimBlocked;
-    if (!blocked) {
-      if (rs.canReturnShare) f.bevelButton(s.returnShareRect(), `RETURN ${EMBER_STEP} FIRE`, {
-        shape: "chamfer", bg: "#302420", accent: "#ffad74", fg: "#fff0db",
-        keyBadge: s.inputMode === "pointer" ? "R" : null, depth: 2,
-      });
-    }
-    const label = blocked === "locked" ? "MUSPELHEIM · OPENS IN ACT IV"
-      : blocked === "used" ? "MUSPELHEIM · CLOSED UNTIL DAWN"
-      : blocked === "ember" ? "MUSPELHEIM · TAKE AN EMBER FIRST"
-      : "ENTER MUSPELHEIM";
-    f.bevelButton(s.feedButtonRect(), label, {
-      shape: "chamfer", bg: blocked ? "#2a1a18" : "#642616", accent: blocked ? "#785044" : "#ff7248",
-      fg: blocked ? "#a88878" : "#ffe8d0", keyBadge: blocked ? null : kbE, disabled: !!blocked, depth: 3,
+  } else if (branch && branch.id !== "bifrost") {
+    const blocked = {
+      muspelheim: rs.muspelheimBlocked, svartalfheim: rs.svartalfheimBlocked,
+      jotunheim: rs.jotunheimBlocked, niflheim: rs.niflheimBlocked,
+    }[branch.id];
+    if (rs.canReturnShare) f.bevelButton(s.returnShareRect(), `RETURN ${EMBER_STEP}`, {
+      shape: "chamfer", bg: "#302420", accent: "#ffad74", fg: "#fff0db",
+      keyBadge: s.controllerMode === "remote" ? "PLAY" : s.controllerConnected ? "Y" : s.inputMode === "pointer" ? "R" : null, depth: 2,
     });
-  } else if (rs.atSvartalfheimBranch) {
-    const blocked = rs.svartalfheimBlocked;
-    const label = blocked === "locked" ? "SVARTALFHEIM · OPENS IN ACT III"
-      : blocked === "used" ? "SVARTALFHEIM · CLOSED UNTIL DAWN"
-      : blocked === "ember" ? "SVARTALFHEIM · TAKE AN EMBER FIRST"
-      : "ENTER SVARTALFHEIM";
+    const label = blocked === "locked" ? `DAY ${branch.openDay}`
+      : blocked === "used" ? "UNTIL DAWN"
+      : blocked === "ember" ? "NEED EMBER"
+      : "ENTER";
     f.bevelButton(s.feedButtonRect(), label, {
-      shape: "chamfer", bg: blocked ? "#262020" : "#563218", accent: blocked ? "#6e5c50" : "#ffa85c",
-      fg: blocked ? "#9e8e82" : "#fff0c8", keyBadge: blocked ? null : kbE, disabled: !!blocked, depth: 3,
-    });
-  } else if (rs.atJotunheimBranch) {
-    const blocked = rs.jotunheimBlocked;
-    const label = blocked === "locked" ? "JOTUNHEIM · OPENS IN ACT III"
-      : blocked === "used" ? "JOTUNHEIM · CLOSED UNTIL DAWN"
-      : blocked === "ember" ? "JOTUNHEIM · TAKE AN EMBER FIRST"
-      : "ENTER JOTUNHEIM";
-    f.bevelButton(s.feedButtonRect(), label, {
-      shape: "chamfer", bg: blocked ? "#2a2630" : "#4f3c24", accent: blocked ? "#786e60" : "#d4b47c",
-      fg: blocked ? "#a89e90" : "#fff0d0", keyBadge: blocked ? null : kbE, disabled: !!blocked, depth: 3,
-    });
-  } else if (rs.atNiflheimBranch) {
-    const blocked = rs.niflheimBlocked;
-    const label = blocked === "locked" ? "NIFLHEIM · OPENS DAY 5"
-      : blocked === "used" ? "NIFLHEIM · CLOSED UNTIL DAWN"
-      : blocked === "ember" ? "NIFLHEIM · TAKE AN EMBER FIRST"
-      : "ENTER NIFLHEIM";
-    f.bevelButton(s.feedButtonRect(), label, {
-      shape: "chamfer", bg: blocked ? "#202836" : "#224658", accent: blocked ? "#5b6d80" : "#9be0ff",
-      fg: blocked ? "#90a4b8" : "#e8f8ff", keyBadge: blocked ? null : kbE, disabled: !!blocked, depth: 3,
+      shape: "chamfer", bg: blocked ? "#242032" : "#352c40", accent: branch.accent,
+      fg: blocked ? "#a89e90" : "#fff0db", keyBadge: blocked ? null : kbE, disabled: !!blocked, depth: 3,
     });
   } else if (rs.atRatatoskr) {
-    f.bevelButton(s.feedButtonRect(), "TALK TO RATATOSKR", {
+    f.bevelButton(s.feedButtonRect(), "RATATOSKR", {
       shape: "chamfer", bg: "#4a3320", accent: "#e8a860", fg: "#fff0d0", keyBadge: kbE, depth: 3,
     });
 
   } else if (rs.atDoor) {
-    f.bevelButton(s.feedButtonRect(), realm.ember > 0 ? "GO BACK OUT · RETURN THE EMBER" : "GO BACK OUT TO THE VALLEY", {
+    f.bevelButton(s.feedButtonRect(), realm.ember > 0 ? "RETURN FIRE" : "GO HOME", {
       shape: "chamfer", bg: "#2b2a44", accent, fg: "#f4efff", keyBadge: kbE, depth: 3,
     });
   }

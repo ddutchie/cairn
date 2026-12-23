@@ -81,7 +81,7 @@ export function getForgeMesh(): Mesh3D {
   return forgeMesh;
 }
 
-function getGateFrameMesh(): Mesh3D {
+export function getGateFrameMesh(): Mesh3D {
   if (gateFrameMesh) return gateFrameMesh;
   const m = new LowPoly(mulberry32(0x44474154), true);
   for (const side of [-1, 1]) {
@@ -93,7 +93,7 @@ function getGateFrameMesh(): Mesh3D {
   return gateFrameMesh;
 }
 
-function getGateBarsMesh(): Mesh3D {
+export function getGateBarsMesh(): Mesh3D {
   if (gateBarsMesh) return gateBarsMesh;
   const m = new LowPoly(mulberry32(0x44474241), true);
   for (let x = -HALL_HALF + 10; x <= HALL_HALF - 10; x += 10) {
@@ -205,7 +205,7 @@ export function drawSvartalfheim(f: FrameCtx): void {
     extras.push({ x: p.x, y: p.y - 8, z: 18, r: 1, g: 0.56, b: 0.24, intensity: 1.5, range: 165 });
   }
   if (sm.y - hero.y < 600) {
-    extras.push({ x: sm.x, y: sm.y, z: 24, r: 1, g: 0.64, b: 0.28, intensity: 1.9, range: 220 });
+    extras.push({ x: sm.x, y: sm.y, z: 24, r: 1, g: 0.64, b: 0.28, intensity: 1.28, range: 190 });
   }
   const points = budgetRealmLights(heroLight, extras, hero.y, fb.gpuOnly);
   f.flashes.appendTo(points, fb.gpuOnly ? 16 : 8);

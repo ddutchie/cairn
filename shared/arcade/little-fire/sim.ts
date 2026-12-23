@@ -3135,7 +3135,7 @@ export class LittleFireSim implements RendererPort {
       if (!w) {
         // In a cave, raycast returning null means the tap hit off-floor solid rock — ignore it so
         // tapping rock far from a drop lip or lever cannot accidentally trigger an un-aimed action.
-        if (!this.cave || !this.raycast) this.performAction();
+        if ((!this.cave && !this.realm) || !this.raycast) this.performAction();
       } else if (this.cave) this.onCaveTap(w);
       else if (this.realm) this.onRealmTap(w);
       else this.onSurfaceTap(w);
@@ -3414,13 +3414,17 @@ export class LittleFireSim implements RendererPort {
     if (this.realm) {
       if (this.realmSystem.helBargainOpen) {
         if (isDown) {
-          if (code === "Digit1" || code === "KeyE") this.realmSystem.chooseHelBargain("wood");
+          if (code === "Digit1" || code === "KeyE" || (code === "KeyC" && this.controllerMode === "remote")) this.realmSystem.chooseHelBargain("wood");
           else if (code === "Digit2" || code === "Space" || code === "Enter") this.realmSystem.chooseHelBargain("fire");
           else if (code === "Digit3" || code === "Escape") this.realmSystem.chooseHelBargain("keep");
         }
         return true;
       }
-      if (isDown && code === "KeyR" && this.realmSystem.returnShare()) return true;
+      if (isDown && (code === "KeyR" || (code === "KeyC" && this.controllerConnected)) && this.realmSystem.returnShare()) return true;
+      if (isDown && code === "Space" && this.controllerMode === "remote" && this.realmSystem.canInteract) {
+        this.realmSystem.interact();
+        return true;
+      }
       if (isDown && (code === "KeyE" || code === "KeyF")) { this.realmSystem.interact(); return true; }
       if (code === "KeyM" || code === "Tab" || code === "TabPrev" || code === "KeyN" || code === "KeyP" || code === "KeyC") return true;
       if (this.realm.catchT > 0 && (code === "Space" || code === "Enter" || code === "KeyJ")) return true;

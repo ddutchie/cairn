@@ -23,12 +23,13 @@ import {
   type HeroClass,
   type NpcRole,
 } from "../little-fire/models";
-import { getGateMesh, getHeimdallMesh, getPostMesh, getRatatoskrMesh, getSnufferMesh } from "../little-fire/passes/realm/bifrost";
+import { getCoalKeepsakeMesh, getFrostKeepsakeMesh, getGrateKeepsakeMesh, getStoneKeepsakeMesh } from "../little-fire/passes/realm/keepsakes";
+import { getGateMesh, getHeimdallMesh, getPostMesh, getRatatoskrMesh, getSnufferMesh, getDoorMesh, getBranchArchMesh, getShardMesh } from "../little-fire/passes/realm/bifrost";
 import { getHelHallMesh, getHelMesh } from "../little-fire/passes/realm/helheim";
 import { getGiantessMesh, getGiantMesh, getHallMesh } from "../little-fire/passes/realm/jotunheim";
-import { getSurtrGateMesh, getSurtrMesh } from "../little-fire/passes/realm/muspelheim";
-import { getHvergelmirMesh, getWraithMesh } from "../little-fire/passes/realm/niflheim";
-import { getAnvilMesh, getForgeMesh, getSmithMesh } from "../little-fire/passes/realm/svartalfheim";
+import { getSurtrGateMesh, getSurtrMesh, getVentMesh } from "../little-fire/passes/realm/muspelheim";
+import { getHvergelmirMesh, getWraithMesh, getSpringMesh } from "../little-fire/passes/realm/niflheim";
+import { getAnvilMesh, getForgeMesh, getSmithMesh, getGateFrameMesh, getGateBarsMesh } from "../little-fire/passes/realm/svartalfheim";
 
 import type { CatalogueEntry } from "./catalogue";
 
@@ -122,6 +123,22 @@ export function littleFireCatalogue(): CatalogueEntry[] {
   out.push({ game: "little-fire", id: "", group: "REALM", name: "MASTER SMITH", mesh: getSmithMesh() });
   out.push({ game: "little-fire", id: "", group: "REALM", name: "SURTR", mesh: getSurtrMesh() });
   out.push({ game: "little-fire", id: "", group: "REALM", name: "HEL", mesh: getHelMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "VALLEY DOOR", mesh: getDoorMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "NIFLHEIM ARCH", mesh: getBranchArchMesh("niflheim") });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "JOTUNHEIM ARCH", mesh: getBranchArchMesh("jotunheim") });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "SVARTALFHEIM ARCH", mesh: getBranchArchMesh("svartalfheim") });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "MUSPELHEIM ARCH", mesh: getBranchArchMesh("muspelheim") });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "BRIDGE SHARD", mesh: getShardMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "SNUFFER STRUCK", mesh: getSnufferMesh(true) });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "HOT SPRING", mesh: getSpringMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "WRAITH STRUCK", mesh: getWraithMesh(true) });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "GATE FRAME", mesh: getGateFrameMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "GATE BARS", mesh: getGateBarsMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "LAVA VENT", mesh: getVentMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "MUSPEL COAL", mesh: getCoalKeepsakeMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "RIME RESIN", mesh: getFrostKeepsakeMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "HEARTHSTONE", mesh: getStoneKeepsakeMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "IRON GRATE", mesh: getGrateKeepsakeMesh() });
   out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "RUNE POST", mesh: getPostMesh() });
   out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "HEIMDALL GATE", mesh: getGateMesh() });
   out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "HVERGELMIR", mesh: getHvergelmirMesh() });
