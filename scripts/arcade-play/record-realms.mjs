@@ -23,9 +23,10 @@ const fixture = await build({
       function* record(id) {
         const holds = { mouth: 36, root: 36, take: 9, arch: 44, altar: 35, bargain: 75 };
         let tick = 0;
-        for (const stage of playRealm(sim, id)) {
+        for (const stage of playRealm(sim, id, "melee", window.side)) {
           sim.step();
           sim.events.length = sim.soundCues.length = 0;
+          if (window.side === 1 && (stage === "cave" || stage === "mouth")) continue;
           if (++tick % 2 && !holds[stage]) continue;
           renderer.draw(0);
           yield holds[stage] ?? 1;
@@ -57,13 +58,15 @@ const fixture = await build({
 const browser = await chromium.launch({ channel: "chrome" });
 try {
   const requested = process.argv.slice(2);
-  for (const name of requested.length ? requested : names) {
+  const routes = requested.length ? requested : names;
+  for (const name of routes) for (const side of [-1, 1]) {
     if (!names.includes(name)) throw Error("Unknown route " + name);
     const page = await browser.newPage();
     await page.setContent('<canvas width="320" height="320"></canvas>');
-    await page.evaluate(n => { window.route = n; }, name);
+    await page.evaluate(([n, dir]) => { window.route = n; window.side = dir; }, [name, side]);
     await page.addScriptTag({ content: fixture.outputFiles[0].text });
-    const file = output + "/" + name + (name === "helheim" ? "-boosted-hp" : "");
+    const file = output + "/" + name + (side === -1 ? "-left" : "-right") +
+      (name === "helheim" ? side === -1 ? "-boosted-hp" : "-from-altar-boosted-hp" : "");
     const ff = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "image2pipe", "-framerate", "30", "-i", "-",
       "-vf", "scale=960:960:flags=neighbor", "-c:v", "libx264", "-preset", "veryfast", "-crf", "15", "-pix_fmt", "yuv420p",
       "-movflags", "+faststart", file + ".part.mp4"], { stdio: ["pipe", "ignore", "inherit"] });

@@ -4,17 +4,24 @@ import { branchSpot, bridgePoint, DREAM, HOLES, REALM_BRANCHES, type RealmBranch
 import { hCenterX } from "./helheim";
 import { GIANTS, jCenterX } from "./jotunheim";
 import type { HeroClass } from "./models";
-import { mCenterX } from "./muspelheim";
+import { mCenterX, mTrail } from "./muspelheim";
 import { nCenterX } from "./niflheim";
+import type { Side, Trail } from "./realm-trail";
 import type { LittleFireSim } from "./sim";
 import { sCenterX } from "./svartalfheim";
 import { HELHEIM_DAY } from "./systems/realm";
 
-export function* playRealm(s: LittleFireSim, id: RealmBranchId | "helheim", hero: HeroClass = "melee") {
+export function* playRealm(s: LittleFireSim, id: RealmBranchId | "helheim", hero: HeroClass = "melee", side: Side = -1) {
   s.startGame(hero);
   s.day = id === "helheim" ? HELHEIM_DAY : 13;
   s.fire.fuel = 90;
   const rs = s.realmSystem;
+  const trails: Partial<Record<typeof id, Trail>> = { muspelheim: mTrail };
+  const trail = trails[id];
+  function steer(y: number, x: number) {
+    if (!trail || y < trail.start - 45 || y > trail.end + 28) return x;
+    return trail.mid(y, side);
+  }
   if (id === "helheim") {
     s.hero.maxHp = s.hero.hp = 5000; // Isolate traversal from combat balance.
     s.discoverCave();
@@ -95,7 +102,7 @@ export function* playRealm(s: LittleFireSim, id: RealmBranchId | "helheim", hero
         x = sCenterX(ahead);
         break;
     }
-    move(x, ahead);
+    move(steer(ahead, x), ahead);
     yield "travel";
   }
 }

@@ -31,7 +31,7 @@ import { GIANTS, giantSpot, HALL_REACH, HALL_Y, hallSpot, jCenterX, jFloorZ, onJ
 import {
   FORGES, forgeSpot, GATES_Y, nearLitForge, onSvartalfheim, sCenterX, SMITH_REACH, SMITH_Y, smithSpot,
 } from "../svartalfheim";
-import { mCenterX, nearVent, onMuspelheim, SURTR_REACH, SURTR_Y, surtrSpot } from "../muspelheim";
+import { mCenterX, mTrail, nearVent, onMuspelheim, SURTR_REACH, SURTR_Y, surtrSpot } from "../muspelheim";
 import { hCenterX, HEL_REACH, HEL_Y, helSpot, onHelheim } from "../helheim";
 import { inValhalla } from "../oaths";
 import { BURN_DAY, WORLD_R } from "../tuning";
@@ -1177,8 +1177,9 @@ export class RealmSystem {
         if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 3);
         if (this.ctx.enemies.length < 3) {
           const cy = Math.min(SURTR_Y - 100, h.y + 68);
+          const spawnX = mTrail.active(cy) ? mTrail.mid(cy, h.x < mCenterX(h.y) ? -1 : 1) : mCenterX(cy);
           this.ctx.enemies.push({
-            id: this.ctx.nextId(), kind: "imp", x: mCenterX(cy) + (this.ctx.rand() - 0.5) * 40, y: cy, z: 0,
+            id: this.ctx.nextId(), kind: "imp", x: spawnX + (this.ctx.rand() - 0.5) * 24, y: cy, z: 0,
             vx: 0, vy: 0, yaw: Math.PI, hp: 18, maxHp: 18, speed: 1.35, damage: 0, hitFlash: 0, attackCd: 0, accent: "#ff6820",
             brain: { lunge: 0, cool: 0 },
           });

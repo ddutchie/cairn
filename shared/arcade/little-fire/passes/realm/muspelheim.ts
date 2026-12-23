@@ -4,6 +4,8 @@
  * lantern's heat, Surtr's Gate crowned with fire, and the towering chunky
  * voxel fire giant Surtr.
  */
+import { trailSigns, trailTile } from "./trail";
+import { mTrail } from "../../muspelheim";
 import { textWidth } from "../../../pixel/font";
 import { hudFrame } from "../../../pixel/hud";
 import { clamp } from "../../../pixel/kinds";
@@ -208,7 +210,7 @@ export function drawMuspelheim(f: FrameCtx): void {
   const to = Math.min(Math.ceil((MUSPELHEIM_LEN + 40) / PIECE), Math.floor((hero.y + 540) / PIECE));
   for (let i = from; i <= to; i++) {
     const mid = i * PIECE + PIECE * 0.5;
-    fb.drawMesh(cam, getFieldPiece(i), mCenterX(mid), mid, 0, 0, 1, 1.0);
+    fb.drawMesh(cam, mTrail.active(mid) ? trailTile(mTrail, mid, ["#ff7236", "#85b5ca", "#663129", "#465163"], "lava") : getFieldPiece(i), mCenterX(mid), mid, 0, 0, 1, 1.0);
   }
   prof?.end("terrain");
 
@@ -302,6 +304,7 @@ function drawMuspelheimHud(f: FrameCtx, flaring: boolean): void {
   f.text(`MUSPELHEIM · ${mStretchAt(s.hero.y)}`, lx + 9, top + 1, accent);
   drawHudHealth(f, rx, top + 10);
   drawBoundEmberHud(f, rx, top + 1);
+  trailSigns(f, mTrail, top + 51);
 
   const k = clamp(realm.ember / EMBER_MAX, 0, 1);
   const label = flaring ? `FLARING ${Math.round(realm.ember)}/${EMBER_MAX}!` : `HEAT ${Math.round(realm.ember)}/${EMBER_MAX}`;

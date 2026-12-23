@@ -10,7 +10,10 @@
  * in `passes/realm/muspelheim.ts`.
  */
 
+import { splitTrail } from "./realm-trail";
+
 /** Where Muspelheim sits in world space: well past Svartalfheim. */
+
 export const MUSPELHEIM_X = 120000;
 /** Total length of the volcanic ash-and-lava field. */
 export const MUSPELHEIM_LEN = 1650;
@@ -43,7 +46,7 @@ export function mCenterX(y: number): number {
 }
 
 export function ventSpot(v: LavaVent): { x: number; y: number; z: number; r: number } {
-  return { x: mCenterX(v.y) + v.lat, y: v.y, z: 0, r: v.r };
+  return { x: mTrail.active(v.y) ? mTrail.mid(v.y, -1) : mCenterX(v.y) + v.lat, y: v.y, z: 0, r: v.r };
 }
 
 export function surtrSpot(): { x: number; y: number; z: number } {
@@ -58,6 +61,7 @@ export function mStretchAt(y: number): string {
 }
 
 export function onMuspelheim(x: number, y: number): boolean {
+  if (mTrail.active(y)) return mTrail.contains(x, y);
   if (y < -24 || y > MUSPELHEIM_LEN + 20) return false;
   return Math.abs(x - mCenterX(y)) <= (y >= SURTR_Y - 120 ? LAVA_HALF + 28 : LAVA_HALF);
 }
@@ -72,3 +76,9 @@ export function nearVent(x: number, y: number): boolean {
 export function mProgressAt(y: number): number {
   return Math.min(1, Math.max(0, y / SURTR_Y));
 }
+
+
+export const mTrail = splitTrail({
+  start: 552, end: 1080, center: mCenterX, width: LAVA_HALF,
+  left: [45, 54, 0.49], right: [134, 35, 0.57], labels: ["HOT SHORTCUT", "COOL SHELF"],
+});
