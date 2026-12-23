@@ -9,10 +9,11 @@ import { FIRE_FEED_RANGE, FIRE_MAX, FIRE_START, MAX_TORCHES, TORCH_COST, WOOD_FU
 import { HEARTH_IRON_BLOCK, HEARTH_IRON_REACH } from "../relics";
 import { HEARTH_SHIELD_BLOCK, HEARTH_SHIELD_R } from "../skills";
 import type { SimCtx } from "./ctx";
+import { GRATE_DAMAGE_MULT } from "./realm";
 
 export type FireCtx = Pick<SimCtx,
   | "addScore" | "armorGuard" | "burst" | "calm" | "canWalkTo" | "cave" | "relicLevel" | "relicStats" | "endRun" | "events" | "fire"
-  | "hasOath" | "hasSkill" | "hero" | "heroClass" | "phase"
+  | "hasGrate" | "hasOath" | "hasSkill" | "hero" | "heroClass" | "phase"
   | "nearbyEdgeEvent" | "nearbyNpc" | "nearbyRimNomad" | "nextId" | "nightsSurvived" | "particles" | "pops"
   | "rand" | "shake" | "soundAt" | "state" | "surfaceZ" | "torches">;
 
@@ -31,7 +32,8 @@ export class FireSystem {
 
   damageToFire(damage: number): number {
     const shield = this.hearthShieldUp ? Math.max(HEARTH_SHIELD_BLOCK, HEARTH_IRON_BLOCK[this.ctx.relicLevel("hearth-iron")]) : 0;
-    return Math.max(1, Math.round(damage * (1 - this.hearthWard) * (1 - shield)));
+    const grate = this.ctx.hasGrate ? GRATE_DAMAGE_MULT : 1;
+    return Math.max(1, Math.round(damage * (1 - this.hearthWard) * (1 - shield) * grate));
   }
 
   damageToHero(damage: number, classMultiplier: number): number {

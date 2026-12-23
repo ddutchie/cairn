@@ -145,6 +145,8 @@ export interface SimCtx {
   readonly hornTonight: boolean;
   /** Whether Niflheim's Rime Resin slows tonight's hearth burn by 25%. */
   readonly rimeResinTonight: boolean;
+  /** Whether Svartalfheim's Dwarf-forged Grate reduces hearth damage by 30%. */
+  readonly hasGrate?: boolean;
   readonly duskWord: () => void;
   /** Ratatoskr's gossip for the dawn ticker, from day 4 onward. */
   readonly dawnGossip: () => string | null;

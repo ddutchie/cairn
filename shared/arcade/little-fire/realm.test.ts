@@ -615,10 +615,53 @@ describe("Helheim, Valhalla gate, and Bound Ember oath", () => {
     sim.realm!.ember = 14;
     Object.assign(sim.hero, { x: hCenterX(HEL_Y), y: HEL_Y - 12, z: 0 });
     sim.step();
+    expect(sim.realmSystem.helBargainOpen).toBe(true);
+    expect(sim.realmSystem.chooseHelBargain("fire")).toBe(true);
     expect(sim.realm).toBeNull();
     expect(sim.storyCard?.title).toBe("HEL'S HALL");
     expect(sim.realmSystem.helheimCleared).toBe(true);
     expect(sim.fire.fuel).toBeGreaterThan(hearthBefore + 20);
+  });
+
+  it("lets Hel restore fallen cavern wood or keep all ember", () => {
+    const sim = atRoot(HELHEIM_DAY);
+    sim.fire.fuel = 80;
+    sim.realmSystem.recordCaveFall(9);
+    expect(sim.realmSystem.enterHelheim(20)).toBe(true);
+    sim.realm!.ember = 12;
+    Object.assign(sim.hero, { x: hCenterX(HEL_Y), y: HEL_Y - 12, z: 0 });
+    sim.step();
+    expect(sim.realmSystem.helBargainOpen).toBe(true);
+    const woodBefore = sim.hero.wood;
+    expect(sim.realmSystem.chooseHelBargain("wood")).toBe(true);
+    expect(sim.hero.wood).toBe(woodBefore + 9);
+    expect(sim.realmSystem.lastFallWood).toBe(0);
+  });
+
+  it("reduces fire-bite and storm-gust fuel loss by 30% with the Dwarf-forged Grate", () => {
+    const sim = atRoot(SVARTALFHEIM_DAY);
+    const fire = (sim as unknown as { fireSystem: { damageToFire(d: number): number } }).fireSystem;
+    const withoutGrate = fire.damageToFire(20);
+    sim.realmSystem.hasGrate = true;
+    const withGrate = fire.damageToFire(20);
+    expect(withGrate).toBe(Math.round(withoutGrate * 0.7));
+
+    // Storm gust fuel loss is also reduced by 30% when hasGrate is true.
+    const simA = atRoot(SVARTALFHEIM_DAY);
+    const simB = atRoot(SVARTALFHEIM_DAY);
+    simB.realmSystem.hasGrate = true;
+    simA.phase = "night"; simA.weather = "storm"; simA.fire.fuel = 80;
+    simB.phase = "night"; simB.weather = "storm"; simB.fire.fuel = 80;
+    const stormA = (simA as unknown as { stormSystem: { load(w: null, cd: number, warn: number): void; step(): void } }).stormSystem;
+    const stormB = (simB as unknown as { stormSystem: { load(w: null, cd: number, warn: number): void; step(): void } }).stormSystem;
+    stormA.load(null, 1, 1);
+    stormB.load(null, 1, 1);
+    stormA.step();
+    stormB.step();
+    const lossA = 80 - simA.fire.fuel;
+    const lossB = 80 - simB.fire.fuel;
+    expect(lossA).toBeGreaterThan(0);
+    expect(lossB).toBe(Math.max(1, Math.round(lossA * 0.7)));
   });
 
   it("opens Heimdall's gate onto Valhalla after night 12 and exposes the Bound Ember oath", () => {

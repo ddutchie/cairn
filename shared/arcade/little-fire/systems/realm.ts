@@ -164,6 +164,18 @@ export interface RealmState {
   catchY: number;
   /** Ticks since the climb began (the arrival fades in). */
   t: number;
+  /** Niflheim rime-ice glide velocity. */
+  iceVx?: number;
+  iceVy?: number;
+  /** Niflheim frost-wraith chill slow ticks remaining. */
+  chillTimer?: number;
+  /** Svartalfheim gate vertical lift progress (0 = closed, 1 = raised into ceiling). */
+  gateLift?: number[];
+  /** Svartalfheim falling slag telegraphs in Halls 2 & 3. */
+  slag?: { x: number; y: number; timer: number; max: number }[];
+  slagCd?: number;
+  /** Hel's Hall bargain choice prompt open. */
+  helBargain?: boolean;
 }
 
 /** What Heimdall gave today: it takes effect tonight. */
@@ -197,6 +209,7 @@ export interface RealmSave {
   muspelheimCleared?: boolean;
   muspelCoalUsed?: boolean;
   helheimCleared?: boolean;
+  lastFallWood?: number;
 }
 
 export type RealmCtx = Pick<SimCtx,
@@ -243,7 +256,19 @@ export class RealmSystem {
   muspelCoalUsed = false;
   /** Whether the hero has bargained with Hel this run. */
   helheimCleared = false;
+  /** Wood lost in the hero's most recent cavern fall, offered back by Hel. */
+  lastFallWood = 0;
   private restoreSurface: (() => void) | null = null;
+
+  /** Record wood lost during a cavern fall so Hel can offer to return it. */
+  recordCaveFall(wood: number): void {
+    if (wood > 0) this.lastFallWood = wood;
+  }
+
+  /** Whether Hel's bargain choice modal is open at Hel's Hall. */
+  get helBargainOpen(): boolean {
+    return this.realm?.kind === "helheim" && !!this.realm.helBargain;
+  }
 
   constructor(private readonly ctx: RealmCtx) {}
 
@@ -271,6 +296,7 @@ export class RealmSystem {
     this.muspelheimCleared = false;
     this.muspelCoalUsed = false;
     this.helheimCleared = false;
+    this.lastFallWood = 0;
   }
 
   /**
@@ -432,7 +458,7 @@ export class RealmSystem {
     return true;
   }
 
-  /** Spend sparks intentionally in Muspelheim to keep the lantern below its flare limit. */
+  /** Spend sparks intentionally in Muspelheim to keep the lantern below its flare limit and knock back chasers. */
   ventSpark(): boolean {
     const r = this.realm;
     if (!r || r.kind !== "muspelheim") return false;
@@ -440,8 +466,29 @@ export class RealmSystem {
     r.ember = Math.max(4, r.ember - VENT_SPARK_COST);
     r.flareTicks = 0;
     const h = this.ctx.hero;
-    this.ctx.burst(h.x, h.y, h.z + 12, "#ff7248", 16);
-    this.ctx.pops.push({ text: `-${Math.round(before - r.ember)} HEAT`, color: "#ffb347", x: h.x, y: h.y, z: h.z + 28, life: 45 });
+    this.ctx.burst(h.x, h.y, h.z + 12, "#ff7248", 18);
+    this.ctx.soundAt("fire-sputter", h);
+    let knocked = 0;
+    for (let i = this.ctx.enemies.length - 1; i >= 0; i--) {
+      const e = this.ctx.enemies[i];
+      const dx = e.x - h.x, dy = e.y - h.y, d = Math.hypot(dx, dy);
+      if (d <= 80) {
+        const nx = d > 0.1 ? dx / d : 0, ny = d > 0.1 ? dy / d : 1;
+        e.x += nx * 36;
+        e.y += ny * 36;
+        e.hitFlash = 8;
+        e.hp -= 12;
+        if (e.hp <= 0) {
+          this.ctx.burst(e.x, e.y, e.z + 10, "#ff7248", 14);
+          this.ctx.enemies.splice(i, 1);
+        }
+        knocked++;
+      }
+    }
+    this.ctx.pops.push({
+      text: knocked > 0 ? `-${Math.round(before - r.ember)} HEAT · SPARK BLAST` : `-${Math.round(before - r.ember)} HEAT`,
+      color: "#ffb347", x: h.x, y: h.y, z: h.z + 28, life: 45,
+    });
     return true;
   }
 
@@ -509,6 +556,7 @@ export class RealmSystem {
     this.ctx.burst(p.x, p.y, 18, "#ffa85c", 18);
     this.ctx.soundAt("world-fire-light", p);
     this.ctx.events.push("feed");
+    this.ctx.events.push("sting-level");
     this.ctx.addScore(f.id === 3 ? 140 : 80);
     this.ctx.pops.push({ text: `${f.name} LIT · GATE OPEN`, color: "#ffd58c", x: p.x, y: p.y, z: 32, life: 60 });
     return true;
@@ -875,15 +923,38 @@ export class RealmSystem {
     this.ctx.stepRealmHero();
     // Keep hero grounded along Niflheim's gentle undulating snow floor.
     h.z = nFloorZ(h.y);
-    // Rime ice carries the hero slightly forward with momentum.
+    // Rime ice carries the hero with directional momentum decay so releasing movement glides smoothly.
+    const dx = h.x - prevX, dy = h.y - prevY;
     if (onIce(h.x, h.y) && h.dashTimer <= 0) {
-      const dx = h.x - prevX, dy = h.y - prevY;
-      const slideX = h.x + dx * 0.28;
-      const slideY = h.y + dy * 0.28;
+      r.iceVx = (r.iceVx ?? 0) * 0.78 + dx * 0.34;
+      r.iceVy = (r.iceVy ?? 0) * 0.78 + dy * 0.34;
+    } else {
+      r.iceVx = (r.iceVx ?? 0) * 0.65;
+      r.iceVy = (r.iceVy ?? 0) * 0.65;
+    }
+    if (Math.hypot(r.iceVx ?? 0, r.iceVy ?? 0) > 0.08 && h.dashTimer <= 0) {
+      const slideX = h.x + (r.iceVx ?? 0);
+      const slideY = h.y + (r.iceVy ?? 0);
       if (onNiflheim(slideX, slideY)) {
         h.x = slideX;
         h.y = slideY;
         h.z = nFloorZ(h.y);
+      } else {
+        r.iceVx = 0;
+        r.iceVy = 0;
+      }
+    }
+    // Frost-wraith chill debuff gently pulls back hero stride.
+    if ((r.chillTimer ?? 0) > 0) {
+      r.chillTimer!--;
+      if (h.dashTimer <= 0) {
+        const pullX = h.x - dx * 0.32;
+        const pullY = h.y - dy * 0.32;
+        if (onNiflheim(pullX, pullY)) {
+          h.x = pullX;
+          h.y = pullY;
+          h.z = nFloorZ(h.y);
+        }
       }
     }
     this.ctx.stepProjectiles();
@@ -929,7 +1000,7 @@ export class RealmSystem {
       if (slams[g.id] && slams[g.id] > 0) {
         slams[g.id]--;
         if (slams[g.id] === 0) {
-          this.ctx.events.push("storm-gust");
+          this.ctx.soundAt("foe-titan-slam", p);
           if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 4);
           this.ctx.burst(p.x, p.y, p.z + 6, "#d4b47c", 16);
           if (d <= GIANT_SLAM_RADIUS) {
@@ -959,7 +1030,7 @@ export class RealmSystem {
     }
   }
 
-  /** Step Svartalfheim: ember burns slowly outside lit forges; reach the Master Smith at the end. */
+  /** Step Svartalfheim: ember burns slowly outside lit forges, falling slag in Halls 2–3, animated gates, and the Master Smith. */
   private stepSvartalfheim(r: RealmState): void {
     r.t++;
     const h = this.ctx.hero;
@@ -967,6 +1038,37 @@ export class RealmSystem {
     h.z = 0;
     this.ctx.stepProjectiles();
     this.ctx.stepParticles();
+    // Smoothly slide open gates into the ceiling.
+    const openGates = r.openGates ?? [];
+    const lift = r.gateLift ?? (r.gateLift = GATES_Y.map((_, i) => openGates[i] ? 1 : 0));
+    for (let i = 0; i < GATES_Y.length; i++) {
+      if (openGates[i] && lift[i] < 1) lift[i] = Math.min(1, lift[i] + 0.032);
+    }
+    // Falling molten slag hazard in Halls 2 & 3 (telegraphed orange ground ring).
+    const slag = r.slag ?? (r.slag = []);
+    for (let i = slag.length - 1; i >= 0; i--) {
+      const s = slag[i];
+      s.timer--;
+      if (s.timer <= 0) {
+        this.ctx.burst(s.x, s.y, 4, "#ff7248", 12);
+        this.ctx.soundAt("fire-sputter", { x: s.x, y: s.y });
+        if (Math.hypot(h.x - s.x, h.y - s.y) <= 18 && h.dashTimer <= 0) {
+          r.ember -= 2.5;
+          if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 2.5);
+          this.ctx.pops.push({ text: "-2.5 SLAG!", color: "#ff6b4a", x: h.x, y: h.y, z: 24, life: 45 });
+        }
+        slag.splice(i, 1);
+      }
+    }
+    if (h.y >= GATES_Y[0] + 40 && h.y < SMITH_Y - 120) {
+      r.slagCd = (r.slagCd ?? 90) - 1;
+      if (r.slagCd <= 0) {
+        r.slagCd = 105 + Math.floor(this.ctx.rand() * 55);
+        const sy = Math.min(SMITH_Y - 140, h.y + 28 + (this.ctx.rand() - 0.3) * 44);
+        const sx = sCenterX(sy) + (this.ctx.rand() - 0.5) * 64;
+        slag.push({ x: sx, y: sy, timer: 68, max: 68 });
+      }
+    }
     if (!this.warm) r.ember -= EMBER_DRAIN * 0.85;
     if (r.ember <= 0) {
       this.emberOut();
@@ -978,7 +1080,7 @@ export class RealmSystem {
     }
   }
 
-  /** Step Muspelheim: the lantern fills with heat and flares past `EMBER_MAX`. */
+  /** Step Muspelheim: the lantern fills with heat, flares spawn fire chasers, and vents push heat higher. */
   private stepMuspelheim(r: RealmState): void {
     r.t++;
     const h = this.ctx.hero;
@@ -987,6 +1089,24 @@ export class RealmSystem {
     this.ctx.stepProjectiles();
     this.ctx.stepParticles();
 
+    // Move any active Muspelheim fire chasers toward the hero.
+    for (let i = this.ctx.enemies.length - 1; i >= 0; i--) {
+      const e = this.ctx.enemies[i];
+      if (e.hp <= 0) {
+        this.ctx.burst(e.x, e.y, e.z + 10, "#ff7248", 14);
+        this.ctx.enemies.splice(i, 1);
+        continue;
+      }
+      if (e.hitFlash > 0) e.hitFlash--;
+      const dx = h.x - e.x, dy = h.y - e.y, d = Math.hypot(dx, dy) || 1;
+      e.x += (dx / d) * e.speed;
+      e.y += (dy / d) * e.speed;
+      e.yaw = Math.atan2(dx, dy);
+      if (d <= 16) {
+        r.ember = Math.min(EMBER_MAX, r.ember + 0.14);
+      }
+    }
+
     const vent = nearVent(h.x, h.y);
     r.ember += MUSPEL_GAIN + (vent ? VENT_GAIN : 0);
     if (r.ember >= EMBER_MAX) {
@@ -994,8 +1114,17 @@ export class RealmSystem {
       r.flareTicks = (r.flareTicks ?? 0) + 1;
       if (r.flareTicks === 1) {
         r.flares = (r.flares ?? 0) + 1;
+        this.ctx.soundAt("fire-sputter", h);
         this.ctx.banner("LANTERN FLARING · VENT SPARKS!", "#ff4d4d");
         if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 3);
+        if (this.ctx.enemies.length < 3) {
+          const cy = Math.min(SURTR_Y - 100, h.y + 68);
+          this.ctx.enemies.push({
+            id: this.ctx.nextId(), kind: "imp", x: mCenterX(cy) + (this.ctx.rand() - 0.5) * 40, y: cy, z: 0,
+            vx: 0, vy: 0, yaw: Math.PI, hp: 18, maxHp: 18, speed: 1.35, damage: 0, hitFlash: 0, attackCd: 0, accent: "#ff6820",
+            brain: { lunge: 0, cool: 0 },
+          });
+        }
       }
       if (r.flareTicks >= 90) {
         this.emberOut();
@@ -1013,6 +1142,10 @@ export class RealmSystem {
   /** Step Helheim: pitch-dark descent where only the hero's lantern shines. */
   private stepHelheim(r: RealmState): void {
     r.t++;
+    if (r.helBargain) {
+      this.ctx.stepParticles();
+      return;
+    }
     const h = this.ctx.hero;
     this.ctx.stepRealmHero();
     h.z = 0;
@@ -1029,18 +1162,45 @@ export class RealmSystem {
     }
   }
 
-  /** Hel's bargain: trade ember fuel for lost supplies; never revives a dead hearth. */
+  /** Hel's Hall: if the hero brought enough ember, offer a real 3-way bargain; otherwise let them leave. */
   private reachHel(r: RealmState): void {
+    if (r.ember >= HEL_BARGAIN_COST) {
+      r.helBargain = true;
+      this.ctx.clearMovementInput();
+      return;
+    }
+    this.chooseHelBargain("keep");
+  }
+
+  /** Resolve Hel's bargain choice: restore lost cavern wood (+small boon), trade for +24 hearth fire, or keep all ember. */
+  chooseHelBargain(choice: "wood" | "fire" | "keep"): boolean {
+    const r = this.realm;
+    if (!r || r.kind !== "helheim") return false;
     const fuelHome = Math.max(0, r.ember);
-    const bargain = fuelHome >= HEL_BARGAIN_COST;
-    const spent = bargain ? HEL_BARGAIN_COST : 0;
+    const canPay = fuelHome >= HEL_BARGAIN_COST;
+    const paid = choice !== "keep" && canPay;
+    const spent = paid ? HEL_BARGAIN_COST : 0;
     this.lastTrip = { outcome: "heimdall", emberLeft: fuelHome - spent, day: this.ctx.day };
     this.helheimCleared = true;
-    this.ctx.addScore(bargain ? 420 : 280);
+    this.ctx.addScore(paid ? 420 : 280);
+    this.ctx.events.push(paid ? "trade" : "boon");
     this.leave("heimdall");
     const fire = this.ctx.fire;
     const before = fire.fuel;
-    fire.fuel = Math.min(fire.maxFuel, fire.fuel + (fuelHome - spent) + (bargain ? 24 : 0));
+    let extraLine = "";
+    if (paid && choice === "fire") {
+      fire.fuel = Math.min(fire.maxFuel, fire.fuel + (fuelHome - spent) + 24);
+      extraLine = `TRADED ${HEL_BARGAIN_COST} EMBER FOR +24 LOST FIRE`;
+    } else if (paid && choice === "wood") {
+      const restored = this.lastFallWood > 0 ? this.lastFallWood : 6;
+      this.ctx.hero.wood += restored;
+      this.ctx.hero.hp = Math.min(this.ctx.hero.maxHp, this.ctx.hero.hp + 15);
+      this.lastFallWood = 0;
+      fire.fuel = Math.min(fire.maxFuel, fire.fuel + (fuelHome - spent));
+      extraLine = `TRADED ${HEL_BARGAIN_COST} EMBER FOR +${restored} FALLEN WOOD & +15 HP`;
+    } else {
+      fire.fuel = Math.min(fire.maxFuel, fire.fuel + fuelHome);
+    }
     this.setLevel();
     const gained = Math.round(fire.fuel - before);
     this.ctx.openStoryCard({
@@ -1048,16 +1208,19 @@ export class RealmSystem {
       title: "HEL'S HALL",
       accent: "#9b8ac4",
       lines: [
-        bargain
+        paid
           ? "HEL TAKES A SLIVER OF YOUR EMBER AND RETURNS WHAT WAS LOST."
-          : "YOU BROUGHT TOO LITTLE FOR HER BARGAIN. SHE LETS YOU LEAVE.",
+          : canPay
+            ? "YOU KEEP YOUR EMBER. HEL NODS AND PARTS THE SHADOWS."
+            : "YOU BROUGHT TOO LITTLE FOR HER BARGAIN. SHE LETS YOU LEAVE.",
         "A DEAD HEARTH STAYS DEAD, ALWAYS.",
       ],
       costs: [
-        ...(bargain ? [`TRADED ${HEL_BARGAIN_COST} EMBER FOR +24 LOST FIRE`] : []),
+        ...(extraLine ? [extraLine] : []),
         `THE HEARTH GAINS ${gained} FIRE`,
       ],
     });
+    return true;
   }
 
   /** Reach Surtr's Gate: receive the Muspel Coal (fills the hearth to its limit once per run). */
@@ -1069,6 +1232,7 @@ export class RealmSystem {
     const giveCoal = clean && !this.muspelCoalUsed;
     if (giveCoal) this.muspelCoalUsed = true;
     this.ctx.addScore(clean ? 500 : 350);
+    this.ctx.events.push("boon");
     this.leave("heimdall");
     const fire = this.ctx.fire;
     const before = fire.fuel;
@@ -1103,12 +1267,13 @@ export class RealmSystem {
     const firstTime = !this.hasGrate;
     this.hasGrate = true;
     this.ctx.addScore(bonusForge ? 460 : 340);
+    this.ctx.events.push("boon");
     this.leave("heimdall");
     const fire = this.ctx.fire;
     const before = fire.fuel;
-    fire.fuel = Math.min(fire.maxFuel, fire.fuel + fuelHome);
+    fire.fuel = Math.min(fire.maxFuel, fire.fuel + fuelHome + (bonusForge ? 10 : 0));
     this.setLevel();
-    fire.stoked = 22;
+    fire.stoked = bonusForge ? 30 : 22;
     const gained = Math.round(fire.fuel - before);
     this.ctx.openStoryCard({
       kind: "left",
@@ -1124,6 +1289,7 @@ export class RealmSystem {
         firstTime
           ? "DWARF-FORGED GRATE: GUSTS & BRUTES TAKE 30% LESS FIRE"
           : "THE GRATE IS TEMPERED ANEW",
+        ...(bonusForge ? ["RUNE FORGE BONUS: +10 EXTRA HEARTH FIRE"] : []),
         `THE HEARTH GAINS ${gained} FIRE`,
       ],
     });
@@ -1138,6 +1304,7 @@ export class RealmSystem {
     const firstTime = !this.hasHearthstone;
     this.hasHearthstone = true;
     this.ctx.addScore(quiet ? 450 : 340);
+    this.ctx.events.push("boon");
     this.leave("heimdall");
     const fire = this.ctx.fire;
     fire.maxFuel = Math.max(fire.maxFuel, HEARTHSTONE_MAX_FUEL);
@@ -1209,6 +1376,7 @@ export class RealmSystem {
     this.rimeResinDay = this.ctx.day;
     this.niflheimCleared = true;
     this.ctx.addScore(320);
+    this.ctx.events.push("boon");
     this.leave("heimdall");
     const fire = this.ctx.fire;
     const before = fire.fuel;
@@ -1360,8 +1528,15 @@ export class RealmSystem {
         if (!b.latched) {
           b.latched = true;
           this.ctx.soundAt("fire-sputter", e);
-          this.ctx.pops.push({ text: "A SNUFFER LATCHED ON", color: "#c8e6ff", x: e.x, y: e.y, z: e.z + 20, life: 45 });
+          const frost = r.kind === "niflheim";
+          if (frost) r.chillTimer = Math.max(r.chillTimer ?? 0, 50);
+          this.ctx.pops.push({
+            text: frost ? "FROST CHILL!" : "A SNUFFER LATCHED ON",
+            color: frost ? "#9be0ff" : "#c8e6ff",
+            x: e.x, y: e.y, z: e.z + 20, life: 45,
+          });
         }
+        if (r.kind === "niflheim") r.chillTimer = Math.max(r.chillTimer ?? 0, 20);
         e.x = lx + Math.cos(b.phase) * 7;
         e.y = ly + Math.sin(b.phase) * 7;
         e.z = lz + 2 + Math.sin(b.phase * 1.7) * 2;
@@ -1390,19 +1565,21 @@ export class RealmSystem {
     this.gift = { day: this.ctx.day, tier, bearing };
     const fuelHome = Math.max(0, r.ember);
     this.lastTrip = { outcome: "heimdall", emberLeft: fuelHome, day: this.ctx.day };
-    this.ctx.addScore(250 + tier * 100);
+    const valhalla = inValhalla(this.ctx.day);
+    this.ctx.addScore(250 + tier * 100 + (valhalla ? 150 : 0));
+    this.ctx.events.push(valhalla ? "sting-valhalla" : "boon");
     this.leave("heimdall");
     const fire = this.ctx.fire;
     const before = fire.fuel;
-    fire.fuel = Math.min(fire.maxFuel, fire.fuel + fuelHome + (tier >= 2 ? SHARD_FUEL : 0));
+    fire.fuel = Math.min(fire.maxFuel, fire.fuel + fuelHome + (tier >= 2 ? SHARD_FUEL : 0) + (valhalla ? 12 : 0));
     this.setLevel();
-    fire.stoked = 25;
+    fire.stoked = valhalla ? 32 : 25;
     const gained = Math.round(fire.fuel - before);
     this.ctx.openStoryCard({
       kind: "left",
-      title: inValhalla(this.ctx.day) ? "VALHALLA GATE" : "HEIMDALL'S GATE",
-      accent: "#c8b4ff",
-      lines: inValhalla(this.ctx.day)
+      title: valhalla ? "VALHALLA GATE" : "HEIMDALL'S GATE",
+      accent: valhalla ? "#ffe066" : "#c8b4ff",
+      lines: valhalla
         ? [
           "PAST THE CINDER TRIAL, HEIMDALL HOLDS ASGARD'S GATE OPEN.",
           "VALHALLA'S HALL STANDS BEFORE YOU; A FLASH SETS YOU BY YOUR FIRE.",
@@ -1413,6 +1590,7 @@ export class RealmSystem {
         ],
       costs: [
         `HIS WORD: TONIGHT THEY COME FROM THE ${compass(bearing)}`,
+        ...(valhalla ? ["VALHALLA BLESSING: +12 HEARTH FIRE & +150 SCORE"] : []),
         ...(tier >= 2 ? [`A RAINBOW SHARD BURNS IN YOUR HEARTH (+${SHARD_FUEL})`] : []),
         ...(tier >= 3 ? ["GJALLARHORN SOUNDS: FEWER RAIDERS TONIGHT"] : []),
         `THE HEARTH GAINS ${gained} FIRE`,
@@ -1499,7 +1677,7 @@ export class RealmSystem {
     if (!lit.length && !this.climbs && !this.gift && !this.lastTrip && !this.ratatoskrTalked &&
       this.rimeResinDay === null && !this.niflheimCleared && !this.jotunheimCleared && !this.hasHearthstone &&
       !this.svartalfheimCleared && !this.hasGrate && !this.muspelheimCleared && !this.muspelCoalUsed &&
-      !this.helheimCleared) {
+      !this.helheimCleared && !this.lastFallWood) {
       return undefined;
     }
     return {
@@ -1517,6 +1695,7 @@ export class RealmSystem {
       muspelheimCleared: this.muspelheimCleared || undefined,
       muspelCoalUsed: this.muspelCoalUsed || undefined,
       helheimCleared: this.helheimCleared || undefined,
+      lastFallWood: this.lastFallWood || undefined,
     };
   }
 
@@ -1535,6 +1714,7 @@ export class RealmSystem {
     this.muspelheimCleared = !!save?.muspelheimCleared;
     this.muspelCoalUsed = !!save?.muspelCoalUsed;
     this.helheimCleared = !!save?.helheimCleared;
+    this.lastFallWood = save?.lastFallWood ?? 0;
     if (this.hasHearthstone) this.ctx.fire.maxFuel = Math.max(this.ctx.fire.maxFuel, HEARTHSTONE_MAX_FUEL);
   }
 }

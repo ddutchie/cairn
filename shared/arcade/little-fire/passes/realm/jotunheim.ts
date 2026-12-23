@@ -21,6 +21,7 @@ import { GIANT_SLAM_RADIUS, GIANT_SLAM_WARN } from "../../systems/realm";
 import type { FrameCtx } from "../frame";
 import { drawHeroSkillWisps, evaluateHero } from "../hero";
 import { drawActionButton, drawHudHealth } from "../hud/hud";
+import { budgetRealmLights, buildNoLod, drawBoundEmberHud, flushRealmDeaths, lanternFlicker } from "./shared";
 
 type V3 = [number, number, number];
 
@@ -58,10 +59,26 @@ function getRidgePiece(i: number): Mesh3D {
     m.tri(a, cc, d, RIDGE, [0, 0, -4]);
   }
   const roll = mulberry32(0x43524147 + i * 19);
+  const mossRock: FaceStyle = { c: "#4b5244", top: "#66784e", topAt: 0.52, vary: 0.1 };
+  const hwMid = jHalfWidth(mid);
   for (const side of [-1, 1]) {
     const h = 44 + roll() * 30;
-    const base = lp(cxm + side * (jHalfWidth(mid) + 14), mid, zm - 3);
+    const base = lp(cxm + side * (hwMid + 14), mid, zm - 3);
     m.blob(base[0], base[1], base[2] + h * 0.35, 18 + roll() * 8, 16 + roll() * 6, h * 0.52, CRAG, 0, 0.25);
+    // Mossy boulders & stacked trail cairns along ridge margins.
+    const edgeX = side * (hwMid - 4);
+    const cy = (roll() - 0.5) * 10;
+    if (roll() < 0.5) {
+      m.blob(edgeX, cy, 1.5, 4.4, 3.8, 2.6, mossRock, 0, 0.24);
+    } else {
+      m.blob(edgeX, cy, 1.2, 3.4, 3.0, 1.8, CRAG, 0, 0.22);
+      m.blob(edgeX, cy, 3.3, 2.2, 2.0, 1.4, PATH, 0, 0.2);
+    }
+  }
+  // Occasional weathered giant footprint depressions along the highland path.
+  if (i % 5 === 2 && mid < HALL_Y - 120) {
+    const side = (i % 10 === 2) ? -1 : 1;
+    m.box(side * 12, 0, 0.1, 8, 13, 0.35, { c: "#3a3832", vary: 0.04 }, side * 0.12);
   }
   const mesh = m.build();
   pieceMeshes.set(i, mesh);
@@ -69,7 +86,7 @@ function getRidgePiece(i: number): Mesh3D {
 }
 
 /** Towering chunky voxel hill-giant (asleep or awake with glowing amber eyes). */
-function getGiantMesh(awake: boolean): Mesh3D {
+export function getGiantMesh(awake: boolean): Mesh3D {
   if (awake && giantAwakeMesh) return giantAwakeMesh;
   if (!awake && giantSleepMesh) return giantSleepMesh;
   const m = makeModel(15, 15, 17, (x, y, z) => {
@@ -108,7 +125,7 @@ function getGiantMesh(awake: boolean): Mesh3D {
 }
 
 /** Friendly Giantess standing by her warm hearth at the Giant's Hall. */
-function getGiantessMesh(): Mesh3D {
+export function getGiantessMesh(): Mesh3D {
   if (giantessMesh) return giantessMesh;
   const m = makeModel(15, 15, 18, (x, y, z) => {
     const dx = x - 7, dy = y - 7;
@@ -138,21 +155,26 @@ function getGiantessMesh(): Mesh3D {
 }
 
 /** Megalithic stone & timber Giant's Hall arch framing the warm hearth. */
-function getHallMesh(): Mesh3D {
+export function getHallMesh(): Mesh3D {
   if (hallMesh) return hallMesh;
   const m = new LowPoly(mulberry32(0x48414c4c), true);
+  const mossCap: FaceStyle = { c: "#4d5c42", top: "#6b7c54", topAt: 0.5, vary: 0.1 };
   for (const side of [-1, 1]) {
-    m.box(side * 42, 26, -2, 16, 16, 62, CRAG);
-    m.box(side * 42, 26, 58, 20, 20, 8, TIMBER);
+    // Stepped megalith plinth + faceted granite shaft + carved timber capital
+    m.column(side * 42, 26, -2, 11.5, 10.5, 6, 6, CRAG, { jitter: 0.1 });
+    m.column(side * 42, 26, 4, 9.2, 7.6, 54, 6, CRAG, { jitter: 0.12 });
+    m.box(side * 42, 26, 57, 21, 19, 8, TIMBER);
+    m.blob(side * 42 + side * 4, 24, 66, 7.5, 6.5, 3.8, mossCap, 0, 0.22);
   }
   m.box(0, 26, 60, 108, 16, 10, TIMBER);
   m.box(0, 26, 70, 74, 14, 7, CRAG);
+  m.blob(0, 26, 77, 14, 9, 5.2, mossCap, 0, 0.22);
   // Low stone hearth ring in the hall centre.
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2;
     m.blob(Math.cos(a) * 14, Math.sin(a) * 14, 2, 4.5, 4.0, 2.6, CRAG, 0, 0.22);
   }
-  hallMesh = m.build();
+  hallMesh = buildNoLod(m);
   return hallMesh;
 }
 
@@ -198,22 +220,25 @@ export function drawJotunheim(f: FrameCtx): void {
   const lanternZ = hero.z + 8.8;
   const emberK = clamp(realm.ember / Math.max(1, realm.emberMax), 0, 1);
 
-  const points: RigPointLight[] = [{
+  const flick = lanternFlicker(s.animT, s.calm);
+  const heroLight: RigPointLight = {
     x: lanternX + rightX * 3.5, y: lanternY + rightY * 3.5, z: lanternZ + 2.2,
     r: 1, g: shuttered ? 0.6 : 0.75, b: shuttered ? 0.38 : 0.45,
-    intensity: shuttered ? 0.35 : 0.85 + 0.6 * emberK,
+    intensity: (shuttered ? 0.35 : 0.85 + 0.6 * emberK) * flick,
     range: Math.max(32, light), shadow: shuttered ? 0 : 1, shadowHole: 3,
-  }];
+  };
+  const extras: RigPointLight[] = [];
   if (hall.y - hero.y < 600) {
-    points.push({ x: hall.x, y: hall.y, z: hall.z + 24, r: 1, g: 0.68, b: 0.36, intensity: 1.8, range: 220 });
+    extras.push({ x: hall.x, y: hall.y, z: hall.z + 24, r: 1, g: 0.68, b: 0.36, intensity: 1.8, range: 220 });
   }
+  const points = budgetRealmLights(heroLight, extras, hero.y, fb.gpuOnly);
   f.flashes.appendTo(points, fb.gpuOnly ? 16 : 8);
   fb.setLights({
     ambientR: shuttered ? 0.14 : 0.22, ambientG: shuttered ? 0.14 : 0.2, ambientB: shuttered ? 0.2 : 0.26,
     groundR: 0.1, groundG: 0.09, groundB: 0.12,
     sunDirX: 0.2, sunDirY: -0.4, sunDirZ: 0.9,
     sunR: 0.14, sunG: 0.13, sunB: 0.18,
-    points: points.slice(0, fb.gpuOnly ? 16 : 8),
+    points,
   });
   prof?.end("setup");
 
@@ -238,22 +263,56 @@ export function drawJotunheim(f: FrameCtx): void {
     if (p.y < hero.y - 160 || p.y > hero.y + 540) continue;
     const slamLeft = slams[g.id] ?? 0;
     const awake = slamLeft > 0;
+    const frac = awake ? 1 - slamLeft / GIANT_SLAM_WARN : 0;
+    // Slight rise & heft telegraph during slam windup so the giant visibly prepares to strike.
+    const heave = awake ? Math.sin(frac * Math.PI) * 4.5 : 0;
     const breath = s.calm ? 0 : Math.sin(s.animT * 0.04 + g.id * 1.9) * 0.8;
     const turn = g.turns ? Math.sin(s.animT * 0.025 + g.id * 2) * 0.25 : 0;
-    fb.drawMesh(cam, getGiantMesh(awake), p.x, p.y, p.z + breath, turn, 1, awake ? 1.25 : 0.92);
-    // Telegraphed ground slam ring when woken.
+    fb.drawMesh(cam, getGiantMesh(awake), p.x, p.y, p.z + breath + heave, turn, 1, awake ? 1.25 : 0.92);
+    // Subtle turning-giant vision arc on the ground so timing your sneak reads clearly.
+    if (g.turns && !awake) {
+      const rig = fb.lights;
+      fb.setLights(null);
+      fb.stipple = true;
+      fb.glowPaint = 135;
+      const aim = turn - Math.PI / 2;
+      const reach = 38;
+      const a0 = aim - 0.32, a1 = aim + 0.32;
+      const z0 = p.z + 0.7;
+      fb.drawTri(
+        cam,
+        p.x, p.y, z0,
+        p.x + Math.cos(a0) * reach, p.y + Math.sin(a0) * reach, jFloorZ(p.y + Math.sin(a0) * reach) + 0.7,
+        p.x + Math.cos(a1) * reach, p.y + Math.sin(a1) * reach, jFloorZ(p.y + Math.sin(a1) * reach) + 0.7,
+        212, 180, 124, false,
+      );
+      fb.stipple = false;
+      fb.glowPaint = 0;
+      fb.setLights(rig);
+    }
+    // Crisp Titan-style shockwave ground ring matching `drawSlamRings()` when woken.
     if (awake) {
-      const frac = 1 - slamLeft / GIANT_SLAM_WARN;
-      const rr = 14 + frac * (GIANT_SLAM_RADIUS - 14);
-      const segs = 12;
-      const glow = fb.glowPaint;
-      fb.glowPaint = 230;
+      const rig = fb.lights;
+      fb.setLights(null);
+      fb.glowPaint = 195;
+      fb.stipple = true;
+      const rOuter = 14 + frac * (GIANT_SLAM_RADIUS - 14);
+      const rInner = Math.max(4, rOuter - 5.5);
+      const segs = 18;
+      const gCol = Math.round(150 * (1 - frac) + 52);
       for (let k = 0; k < segs; k++) {
-        const a = (k / segs) * Math.PI * 2;
-        const rx = p.x + Math.cos(a) * rr, ry = p.y + Math.sin(a) * rr;
-        fb.drawBox(cam, rx - 2, ry - 2, p.z + 0.6, rx + 2, ry + 2, p.z + 2.0, 255, Math.round(140 * (1 - frac) + 60), 60, false, 1);
+        const a0 = (k / segs) * Math.PI * 2, a1 = ((k + 1) / segs) * Math.PI * 2;
+        const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+        const x0i = p.x + c0 * rInner, y0i = p.y + s0 * rInner, z0i = jFloorZ(y0i) + 0.85;
+        const x0o = p.x + c0 * rOuter, y0o = p.y + s0 * rOuter, z0o = jFloorZ(y0o) + 0.85;
+        const x1i = p.x + c1 * rInner, y1i = p.y + s1 * rInner, z1i = jFloorZ(y1i) + 0.85;
+        const x1o = p.x + c1 * rOuter, y1o = p.y + s1 * rOuter, z1o = jFloorZ(y1o) + 0.85;
+        fb.drawTri(cam, x0i, y0i, z0i, x0o, y0o, z0o, x1o, y1o, z1o, 255, gCol, 58, false);
+        fb.drawTri(cam, x0i, y0i, z0i, x1o, y1o, z1o, x1i, y1i, z1i, 255, gCol, 58, false);
       }
-      fb.glowPaint = glow;
+      fb.stipple = false;
+      fb.glowPaint = 0;
+      fb.setLights(rig);
     }
   }
   if (hall.y - hero.y < 600) {
@@ -267,10 +326,16 @@ export function drawJotunheim(f: FrameCtx): void {
   const look = evaluateHero(f);
   drawMovingRig(hero, fb, cam, look.kit, look.pose, hero.x + look.lungeX, hero.y + look.lungeY, hero.z + look.zOff, -hero.yaw + Math.PI, 1.3, 1, look.pitch);
   drawHeroSkillWisps(f, cam, hero.x + look.lungeX, hero.y + look.lungeY, hero.z + look.zOff);
-  if (realm.ember > 0 && !shuttered) {
-    drawVoxelFlame(fb, cam, { x: lanternX, y: lanternY, baseZ: lanternZ - 0.9, size: 0.14 + 0.16 * emberK, heat: 0.5 + 0.4 * emberK, glowK: 1, daylight: 0, t: s.t, calm: s.calm, emberBed: false, smoke: false });
+  if (realm.ember > 0) {
+    if (shuttered) {
+      // Closed dark-iron lantern shutter casing so stealth state is unmistakable on the hero model.
+      fb.drawBox(cam, lanternX - 1.5, lanternY - 1.5, lanternZ - 1.6, lanternX + 1.5, lanternY + 1.5, lanternZ + 2.1, 46, 48, 56);
+      fb.drawBox(cam, lanternX - 0.5, lanternY - 1.6, lanternZ - 0.4, lanternX + 0.5, lanternY - 1.5, lanternZ + 0.8, 185, 118, 54);
+    } else {
+      drawVoxelFlame(fb, cam, { x: lanternX, y: lanternY, baseZ: lanternZ - 0.9, size: 0.14 + 0.16 * emberK, heat: 0.5 + 0.4 * emberK, glowK: 1, daylight: 0, t: s.t, calm: s.calm, emberBed: false, smoke: false });
+    }
   }
-  s.deaths.length = 0;
+  flushRealmDeaths(f, "#d4b47c", [0.95, 0.78, 0.48]);
   for (const p of s.particles) {
     const [r, g, b] = rgb(p.color);
     const sz = Math.max(0.6, p.size * 0.45);
@@ -312,6 +377,7 @@ function drawJotunheimHud(f: FrameCtx, shuttered: boolean): void {
   f.circle(lx + 3, top + 3, 3, accent);
   f.text(`JOTUNHEIM · ${where}`, lx + 9, top + 1, accent);
   drawHudHealth(f, rx, top + 10);
+  drawBoundEmberHud(f, rx, top + 1);
 
   const k = clamp(realm.ember / Math.max(1, realm.emberMax), 0, 1);
   const label = shuttered ? `EMBER ${Math.ceil(realm.ember)} · SHUTTERED` : `EMBER ${Math.ceil(realm.ember)} · OPEN`;

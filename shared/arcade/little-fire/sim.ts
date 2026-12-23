@@ -76,7 +76,7 @@ import { CaveMode } from "./systems/cave";
 import { FoeSystem } from "./systems/foes";
 import { StormSystem, type Windbreak } from "./systems/storm";
 import { VillageSystem, type Beam } from "./systems/village";
-import { RealmSystem, type RealmCtx } from "./systems/realm";
+import { HELHEIM_DAY, RealmSystem, type RealmCtx } from "./systems/realm";
 import { deckZ } from "./bifrost";
 import { valhallaLine } from "./acts";
 import {
@@ -1848,6 +1848,7 @@ export class LittleFireSim implements RendererPort {
     get realm() { return sim.realmSystem.realm; },
     get hornTonight() { return sim.realmSystem.hornTonight; },
     get rimeResinTonight() { return sim.realmSystem.rimeResinTonight; },
+    get hasGrate() { return sim.realmSystem.hasGrate; },
     duskWord: () => sim.realmSystem.duskWord(),
     dawnGossip: () => sim.realmSystem.dawnGossip(),
     killShot: (...args) => sim.killShot(...args),
@@ -2088,6 +2089,35 @@ export class LittleFireSim implements RendererPort {
   get nearRoot() { return this.realmSystem.nearRoot; }
   get canClimb() { return this.realmSystem.canClimb; }
   climbWorldTree(): boolean { return this.realmSystem.climb(); }
+  /** In Act IV, a pale bone altar beside the deepest cavern chamber's chest opens the way down to Helheim. */
+  get helheimAltarSpot(): { x: number; y: number; z: number } | null {
+    const cave = this.cave;
+    if (!cave || this.day < HELHEIM_DAY || cave.index < 1 || !this.fire.lit || this.fire.fuel <= 0) return null;
+    const cx = cave.chest.x, cy = cave.chest.y;
+    for (const [ox, oy] of [[24, -8], [-24, -8], [0, -24], [18, -18]] as const) {
+      const ax = cx + ox, ay = cy + oy;
+      if (this.canWalkTo(ax, ay, true)) return { x: ax, y: ay, z: this.surfaceZ(ax, ay) };
+    }
+    return { x: cx + 22, y: cy - 10, z: this.surfaceZ(cx, cy) };
+  }
+  get canEnterHelheimFromCave(): boolean {
+    const spot = this.helheimAltarSpot;
+    if (!spot || this.caveRewardOpen || this.caveExitConfirm || this.state !== "play") return false;
+    return Math.hypot(this.hero.x - spot.x, this.hero.y - spot.y) <= 28;
+  }
+  enterHelheimFromCave(): boolean {
+    if (!this.canEnterHelheimFromCave) return false;
+    this.leaveCave();
+    return this.realmSystem.enterHelheim();
+  }
+  /** Layout rects for the 3-choice bargain modal at Hel's Hall. */
+  helBargainRects(): { x: number; y: number; w: number; h: number }[] {
+    const hud = hudFrame(this.hud, this.W, this.H);
+    const w = Math.min(200, Math.max(132, hud.content.rx - hud.content.lx - 16));
+    const x = Math.round(hud.content.cx - w / 2);
+    const y0 = Math.round(this.H / 2 - 42);
+    return [0, 1, 2].map(i => ({ x, y: y0 + i * 28, w, h: 24 }));
+  }
   /** Act III's cavern guardian, once woken (owned by `systems/cave.ts`). */
   get guardian() { return this.caveMode.guardian; }
   enterCave(...args: Parameters<CaveMode["enterCave"]>) { return this.caveMode.enterCave(...args); }
@@ -2989,6 +3019,8 @@ export class LittleFireSim implements RendererPort {
       this.caveMode.caveMapDrag = { x, y, panX: this.caveMapPanX, pan: this.caveMapPan, moved: false };
     } else if (inRect(this.caveExitButtonRect(), x, y)) {
       this.openCaveExitConfirm();
+    } else if (this.canEnterHelheimFromCave && inRect(this.feedButtonRect(), x, y)) {
+      this.enterHelheimFromCave();
     } else if ((this.canDrainCaveLake || this.nearbyGateLever || this.nearbyCaveDrop || this.nearbyCrackedWall) && inRect(this.feedButtonRect(), x, y)) {
       this.performAction();
     } else if (this.controllerMode !== "remote" && inRect(this.dashButtonRect(), x, y)) {
@@ -3110,6 +3142,17 @@ export class LittleFireSim implements RendererPort {
   /** A press inside the World Tree: the HUD's buttons, or the start of a drag or tap in the camp or on the bridge. */
   private onRealmDown(x: number, y: number): void {
     if (this.realm!.catchT > 0) return;
+    if (this.realmSystem.helBargainOpen) {
+      const rects = this.helBargainRects();
+      const choices: ("wood" | "fire" | "keep")[] = ["wood", "fire", "keep"];
+      for (let i = 0; i < rects.length; i++) {
+        if (inRect(rects[i], x, y)) {
+          this.realmSystem.chooseHelBargain(choices[i]);
+          return;
+        }
+      }
+      return;
+    }
     if (this.realmSystem.canInteract && inRect(this.feedButtonRect(), x, y)) {
       this.realmSystem.interact();
       return;
@@ -3361,6 +3404,14 @@ export class LittleFireSim implements RendererPort {
     if (this.cave && !this.onCaveKey(code, isDown, moveKey)) return true;
     // Inside the World Tree: E takes an ember, lights a post or walks back out; the valley's map and clock keys rest.
     if (this.realm) {
+      if (this.realmSystem.helBargainOpen) {
+        if (isDown) {
+          if (code === "Digit1" || code === "KeyE") this.realmSystem.chooseHelBargain("wood");
+          else if (code === "Digit2" || code === "Space" || code === "Enter") this.realmSystem.chooseHelBargain("fire");
+          else if (code === "Digit3" || code === "Escape") this.realmSystem.chooseHelBargain("keep");
+        }
+        return true;
+      }
       if (isDown && (code === "KeyE" || code === "KeyF")) { this.realmSystem.interact(); return true; }
       if (code === "KeyM" || code === "Tab" || code === "TabPrev" || code === "KeyN" || code === "KeyP" || code === "KeyC") return true;
       if (this.realm.catchT > 0 && (code === "Space" || code === "Enter" || code === "KeyJ")) return true;
@@ -3606,7 +3657,8 @@ export class LittleFireSim implements RendererPort {
     }
     if (code === "Escape") return false;
     if (isDown && (code === "KeyE" || code === "KeyF")) {
-      if (this.canDrainCaveLake || this.nearbyGateLever || this.nearbyCaveDrop || this.nearbyCrackedWall) this.performAction();
+      if (this.canEnterHelheimFromCave) this.enterHelheimFromCave();
+      else if (this.canDrainCaveLake || this.nearbyGateLever || this.nearbyCaveDrop || this.nearbyCrackedWall) this.performAction();
       return false;
     }
     if (code === "Space") {
@@ -3721,6 +3773,7 @@ export class LittleFireSim implements RendererPort {
     this.hero.z = this.surfaceZ(this.hero.x, this.hero.y);
     const lostWood = this.hero.wood;
     this.hero.wood = 0;
+    this.realmSystem.recordCaveFall(lostWood);
     this.hero.hp = Math.ceil(this.hero.maxHp * CAVE_FALL_HP);
     // Never let the fall itself put the fire out: it keeps at least a sliver.
     const before = this.fire.fuel;

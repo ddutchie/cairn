@@ -18,6 +18,7 @@ import {
 import type { FrameCtx } from "../frame";
 import { drawHeroSkillWisps, evaluateHero } from "../hero";
 import { drawActionButton, drawHudHealth } from "../hud/hud";
+import { budgetRealmLights, buildNoLod, drawBoundEmberHud, drawWarmMotes, flushRealmDeaths, lanternFlicker } from "./shared";
 
 const PIECE = 24;
 const FLOOR: FaceStyle = { c: "#3a3538", top: "#484244", topAt: 0.55, vary: 0.06 };
@@ -27,8 +28,8 @@ const BRONZE: FaceStyle = { c: "#9c703c", top: "#c49454", topAt: 0.6, vary: 0.06
 
 const pieceMeshes = new Map<number, Mesh3D>();
 let forgeMesh: Mesh3D | null = null;
-let gateClosedMesh: Mesh3D | null = null;
-let gateOpenMesh: Mesh3D | null = null;
+let gateFrameMesh: Mesh3D | null = null;
+let gateBarsMesh: Mesh3D | null = null;
 let smithMesh: Mesh3D | null = null;
 let anvilMesh: Mesh3D | null = null;
 
@@ -36,62 +37,76 @@ function getHallPiece(i: number): Mesh3D {
   const hit = pieceMeshes.get(i);
   if (hit) return hit;
   const m = new LowPoly(mulberry32(0x53564152 + i), true);
-  const mid = i * PIECE + PIECE * 0.5;
   m.box(0, 0, -2, HALL_HALF * 2 + 8, PIECE + 0.5, 2, FLOOR);
   for (const side of [-1, 1]) {
     const wx = side * (HALL_HALF + 8);
     m.box(wx, 0, -1, 16, PIECE + 0.5, 42, WALL);
-    if (i % 3 === 0) m.box(wx - side * 8.5, 0, 0, 4, 6, 44, BRONZE);
+    if (i % 3 === 0) {
+      // Faceted bronze-capped basalt pilaster + hanging forge sconce
+      const px = wx - side * 8.5;
+      m.column(px, 0, -1, 4.2, 3.6, 40, 6, WALL);
+      m.box(px, 0, 38, 6.2, 6.2, 4, BRONZE);
+      m.box(px - side * 3.2, 0, 26, 3.2, 1.6, 1.6, IRON);
+      m.box(px - side * 4.5, 0, 22, 2.6, 2.6, 4.0, BRONZE);
+    } else if (i % 3 === 1) {
+      // Stacked bronze/iron ingots beside the hall walls
+      const ix = side * (HALL_HALF - 5);
+      m.box(ix, -4, 0, 5.5, 3.2, 2.0, BRONZE, side * 0.15);
+      m.box(ix, 2, 0, 5.0, 3.0, 2.0, IRON, -side * 0.1);
+      m.box(ix, -1, 2.0, 4.8, 2.8, 1.8, BRONZE, 0.08);
+    }
   }
-  pieceMeshes.set(i, m.build());
+  pieceMeshes.set(i, buildNoLod(m));
   return pieceMeshes.get(i)!;
 }
 
-function getForgeMesh(): Mesh3D {
+export function getForgeMesh(): Mesh3D {
   if (forgeMesh) return forgeMesh;
   const m = new LowPoly(mulberry32(0x464f5247), true);
   m.box(0, 0, -1, 20, 18, 6, WALL);
   m.box(0, 0, 5, 16, 14, 10, IRON);
-  m.box(0, 2, 15, 10, 10, 16, WALL); // chimney stack
+  m.column(0, 2, 15, 6.5, 5.2, 16, 6, WALL); // faceted chimney stack
   m.box(0, -6.5, 5, 10, 4, 6, { c: "#1d1412", vary: 0 }); // dark mouth
   m.box(0, -7.2, 4, 14, 3.5, 1.5, BRONZE);
-  forgeMesh = m.build();
+  forgeMesh = buildNoLod(m);
   return forgeMesh;
 }
 
-function getGateMesh(open: boolean): Mesh3D {
-  if (open && gateOpenMesh) return gateOpenMesh;
-  if (!open && gateClosedMesh) return gateClosedMesh;
+function getGateFrameMesh(): Mesh3D {
+  if (gateFrameMesh) return gateFrameMesh;
   const m = new LowPoly(mulberry32(0x44474154), true);
   for (const side of [-1, 1]) {
-    m.box(side * (HALL_HALF - 4), 0, -1, 12, 10, 42, WALL);
+    m.column(side * (HALL_HALF - 4), 0, -1, 7.2, 6.4, 40, 6, WALL);
     m.box(side * (HALL_HALF - 4), 0, 38, 16, 14, 6, BRONZE);
   }
   m.box(0, 0, 38, HALL_HALF * 2, 10, 6, BRONZE);
-  if (!open) {
-    for (let x = -HALL_HALF + 10; x <= HALL_HALF - 10; x += 10) {
-      m.box(x, 0, -1, 3.2, 3.2, 39, IRON);
-    }
-    m.box(0, 0, 18, HALL_HALF * 2 - 12, 4.0, 3.6, BRONZE);
-  }
-  const mesh = m.build();
-  if (open) gateOpenMesh = mesh;
-  else gateClosedMesh = mesh;
-  return mesh;
+  gateFrameMesh = buildNoLod(m);
+  return gateFrameMesh;
 }
 
-function getAnvilMesh(): Mesh3D {
+function getGateBarsMesh(): Mesh3D {
+  if (gateBarsMesh) return gateBarsMesh;
+  const m = new LowPoly(mulberry32(0x44474241), true);
+  for (let x = -HALL_HALF + 10; x <= HALL_HALF - 10; x += 10) {
+    m.box(x, 0, -1, 3.2, 3.2, 39, IRON);
+  }
+  m.box(0, 0, 18, HALL_HALF * 2 - 12, 4.0, 3.6, BRONZE);
+  gateBarsMesh = buildNoLod(m);
+  return gateBarsMesh;
+}
+
+export function getAnvilMesh(): Mesh3D {
   if (anvilMesh) return anvilMesh;
   const m = new LowPoly(mulberry32(0x414e564c), true);
   m.box(0, 0, -1, 10, 8, 5, WALL);
   m.box(0, 0, 4, 6, 5, 4, IRON);
   m.box(0, 0, 8, 14, 6, 4, IRON);
-  anvilMesh = m.build();
+  anvilMesh = buildNoLod(m);
   return anvilMesh;
 }
 
 /** Chunky bearded voxel dwarf Master Smith matching A Little Fire's character style. */
-function getSmithMesh(): Mesh3D {
+export function getSmithMesh(): Mesh3D {
   if (smithMesh) return smithMesh;
   const m = makeModel(11, 11, 14, (x, y, z) => {
     const dx = x - 5, dy = y - 5;
@@ -166,26 +181,28 @@ export function drawSvartalfheim(f: FrameCtx): void {
   const lanternZ = hero.z + 8.8;
   const emberK = clamp(realm.ember / Math.max(1, realm.emberMax), 0, 1);
 
-  const points: RigPointLight[] = [{
+  const flick = lanternFlicker(s.animT, s.calm);
+  const heroLight: RigPointLight = {
     x: lanternX + rightX * 3.5, y: lanternY + rightY * 3.5, z: lanternZ + 2.2,
-    r: 1, g: 0.7 + 0.1 * emberK, b: 0.42, intensity: 0.8 + 0.6 * emberK, range: Math.max(40, rs.light), shadow: 1, shadowHole: 3,
-  }];
+    r: 1, g: 0.7 + 0.1 * emberK, b: 0.42, intensity: (0.8 + 0.6 * emberK) * flick, range: Math.max(40, rs.light), shadow: 1, shadowHole: 3,
+  };
+  const extras: RigPointLight[] = [];
   for (const fg of FORGES) {
     if (!litForges[fg.id]) continue;
     const p = forgeSpot(fg);
-    if (Math.abs(p.y - hero.y) > 480) continue;
-    points.push({ x: p.x, y: p.y - 8, z: 18, r: 1, g: 0.56, b: 0.24, intensity: 1.5, range: 165 });
+    extras.push({ x: p.x, y: p.y - 8, z: 18, r: 1, g: 0.56, b: 0.24, intensity: 1.5, range: 165 });
   }
   if (sm.y - hero.y < 600) {
-    points.push({ x: sm.x, y: sm.y, z: 24, r: 1, g: 0.64, b: 0.28, intensity: 1.9, range: 220 });
+    extras.push({ x: sm.x, y: sm.y, z: 24, r: 1, g: 0.64, b: 0.28, intensity: 1.9, range: 220 });
   }
+  const points = budgetRealmLights(heroLight, extras, hero.y, fb.gpuOnly);
   f.flashes.appendTo(points, fb.gpuOnly ? 16 : 8);
   fb.setLights({
     ambientR: 0.22, ambientG: 0.17, ambientB: 0.16,
     groundR: 0.12, groundG: 0.08, groundB: 0.08,
     sunDirX: 0.2, sunDirY: -0.4, sunDirZ: 0.9,
     sunR: 0.15, sunG: 0.11, sunB: 0.1,
-    points: points.slice(0, fb.gpuOnly ? 16 : 8),
+    points,
   });
   prof?.end("setup");
 
@@ -213,10 +230,35 @@ export function drawSvartalfheim(f: FrameCtx): void {
       fb.glowPaint = g;
     }
   }
+  const lifts = realm.gateLift ?? [];
   GATES_Y.forEach((gy, i) => {
     if (gy < hero.y - 160 || gy > hero.y + 540) return;
-    fb.drawMesh(cam, getGateMesh(!!openGates[i]), sCenterX(gy), gy, 0, 0, 1, 1.0);
+    const gx = sCenterX(gy);
+    fb.drawMesh(cam, getGateFrameMesh(), gx, gy, 0, 0, 1, 1.0);
+    const lift = lifts[i] ?? (openGates[i] ? 1 : 0);
+    if (lift < 0.98) {
+      fb.drawMesh(cam, getGateBarsMesh(), gx, gy, lift * 38, 0, 1, 1.0);
+    }
   });
+  // Telegraphed falling molten slag drops in Halls 2 & 3.
+  for (const sl of realm.slag ?? []) {
+    const frac = 1 - sl.timer / Math.max(1, sl.max);
+    const rig = fb.lights;
+    fb.setLights(null);
+    fb.glowPaint = 215;
+    fb.stipple = true;
+    const rr = 6 + frac * 12;
+    const segs = 12;
+    for (let k = 0; k < segs; k++) {
+      const a0 = (k / segs) * Math.PI * 2, a1 = ((k + 1) / segs) * Math.PI * 2;
+      fb.drawTri(cam, sl.x, sl.y, 0.7, sl.x + Math.cos(a0) * rr, sl.y + Math.sin(a0) * rr, 0.7, sl.x + Math.cos(a1) * rr, sl.y + Math.sin(a1) * rr, 0.7, 255, 118, 42, false);
+    }
+    fb.stipple = false;
+    const dropZ = Math.max(1, (1 - frac) * 58);
+    fb.drawBox(cam, sl.x - 2.4, sl.y - 2.4, dropZ, sl.x + 2.4, sl.y + 2.4, dropZ + 4.8, 255, 138, 52, false, 1);
+    fb.glowPaint = 0;
+    fb.setLights(rig);
+  }
   if (sm.y - hero.y < 600) {
     fb.drawMesh(cam, getForgeMesh(), sm.x, sm.y + 22, 0, 0, 1.25, 1.2);
     drawVoxelFlame(fb, cam, { x: sm.x, y: sm.y + 14, baseZ: 7, size: 0.95, heat: 1.0, glowK: 1.15, daylight: 0, t: s.t, calm: s.calm, emberBed: true, smoke: false });
@@ -232,7 +274,8 @@ export function drawSvartalfheim(f: FrameCtx): void {
   if (realm.ember > 0) {
     drawVoxelFlame(fb, cam, { x: lanternX, y: lanternY, baseZ: lanternZ - 0.9, size: 0.14 + 0.16 * emberK, heat: 0.5 + 0.4 * emberK, glowK: 1, daylight: 0, t: s.t, calm: s.calm, emberBed: false, smoke: false });
   }
-  s.deaths.length = 0;
+  if (rs.warm) drawWarmMotes(fb, cam, hero.x, hero.y, hero.z, s.animT, s.calm, 255, 168, 72);
+  flushRealmDeaths(f, "#ffa85c", [1.0, 0.62, 0.24]);
   for (const p of s.particles) {
     const [r, g, b] = rgb(p.color);
     const sz = Math.max(0.6, p.size * 0.45);
@@ -272,6 +315,7 @@ function drawSvartalfheimHud(f: FrameCtx): void {
   f.circle(lx + 3, top + 3, 3, accent);
   f.text(`SVARTALFHEIM · ${hall.name}`, lx + 9, top + 1, accent);
   drawHudHealth(f, rx, top + 10);
+  drawBoundEmberHud(f, rx, top + 1);
 
   const k = clamp(realm.ember / Math.max(1, realm.emberMax), 0, 1);
   const label = rs.warm ? `EMBER ${Math.ceil(realm.ember)} · WARM` : `EMBER ${Math.ceil(realm.ember)}`;

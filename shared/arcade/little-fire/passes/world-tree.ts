@@ -29,6 +29,7 @@ function getPortalMesh(): Mesh3D {
   m.box(0, 7.2, 1.5, 20, 1.2, 26, veil);
   m.box(0, 7.2, 26.5, 13, 1.2, 6, veil);
   portalMesh = m.build();
+  portalMesh.lod = undefined;
   return portalMesh;
 }
 

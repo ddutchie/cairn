@@ -11,6 +11,8 @@ const profiles = {
   hearth: { zoom: .11, lift: -5 },
   arch: { zoom: .07, lift: -6 },
   openArch: { zoom: .13, lift: -9 },
+  root: { zoom: .08, lift: -6 },
+  openRoot: { zoom: .14, lift: -10 },
 };
 
 /** A shallow shoulder at the fire and at the edge keeps footwork from pumping the lens. */
@@ -61,6 +63,11 @@ export class ArrivalCamera {
       for (const mouth of s.caveEntrances) {
         const open = mouth === s.caveEntrance && s.phase === "day" && !s.hasAttemptedCave;
         consider(mouth.x, mouth.y, open ? profiles.openArch : profiles.arch);
+      }
+      const root = s.realmSystem.root;
+      if (root) {
+        const open = s.phase === "day" && s.realmSystem.rootOpen && !s.hasAttemptedCave;
+        consider(root.x, root.y, open ? profiles.openRoot : profiles.root);
       }
       const b = s.rimNomad;
       if (b) {

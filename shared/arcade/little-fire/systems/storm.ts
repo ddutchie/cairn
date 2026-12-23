@@ -11,6 +11,7 @@
 import { FIRE_FEED_RANGE, GUST_FUEL_MIN, GUST_FUEL_SPREAD, GUST_GAP_MIN, GUST_GAP_SPREAD, GUST_WARN, WINDBREAK_COST, WINDBREAK_HP } from "../tuning";
 import { isGusty } from "../weather";
 import type { SimCtx } from "./ctx";
+import { GRATE_DAMAGE_MULT } from "./realm";
 
 /** A screen of stakes and branches on the windward side of the fire. Gone at dawn. */
 export interface Windbreak {
@@ -31,7 +32,7 @@ export const WINDWARD_X = 1;
 export const WINDBREAK_OFFSET = 16;
 
 export type StormCtx = Pick<SimCtx,
-  | "addScore" | "banner" | "burst" | "calm" | "day" | "events" | "fire" | "hasOath" | "hero" | "phase" | "pops" | "rand"
+  | "addScore" | "banner" | "burst" | "calm" | "day" | "events" | "fire" | "hasGrate" | "hasOath" | "hero" | "phase" | "pops" | "rand"
   | "shake" | "soundAt" | "state" | "surfaceZ" | "weather">;
 
 export class StormSystem {
@@ -128,7 +129,9 @@ export class StormSystem {
       return;
     }
     if (!fire.lit || fire.fuel <= 1) return;
-    const loss = Math.min(fire.fuel - 1, GUST_FUEL_MIN + Math.floor(this.ctx.rand() * GUST_FUEL_SPREAD));
+    const raw = GUST_FUEL_MIN + Math.floor(this.ctx.rand() * GUST_FUEL_SPREAD);
+    const scaled = this.ctx.hasGrate ? Math.max(1, Math.round(raw * GRATE_DAMAGE_MULT)) : raw;
+    const loss = Math.min(fire.fuel - 1, scaled);
     fire.fuel -= loss;
     fire.level = fire.fuel >= 85 ? 3 : fire.fuel >= 45 ? 2 : 1;
     if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 2.5);

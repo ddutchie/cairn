@@ -1,0 +1,115 @@
+/**
+ * Shared rendering helpers for all World Tree realm passes:
+ * - `buildNoLod`: strips LowPoly's area LOD so thin pillars, gates and posts never vanish at distance.
+ * - `budgetRealmLights`: smoothly fades distant point lights using `light-budget.ts` (zero pop-in).
+ * - `lanternFlicker`: subtle per-frame flame flicker for realm lantern lights.
+ * - `flushRealmDeaths`: crisp shatter burst + flash when realm foes (snuffers, wraiths, chasers) fall.
+ * - `drawWarmMotes`: rising ember/vapor motes when standing in a warm spot.
+ * - `drawBoundEmberHud`: clear HUD indicator when the Valhalla `bound-ember` oath is burning the home hearth.
+ */
+import { textWidth } from "../../../pixel/font";
+import { budgetLights } from "../../../pixel/light-budget";
+import type { LowPoly } from "../../../pixel/lowpoly";
+import { INK } from "../../../pixel/painter";
+import type { Cam3D, Mesh3D, RigPointLight } from "../../../pixel/raster3d";
+import type { FrameCtx } from "../frame";
+
+/** Box-built and architectural realm props keep all faces at distance instead of dropping walls/bars in area LOD. */
+export function buildNoLod(lp: LowPoly): Mesh3D {
+  const m = lp.build();
+  m.lod = undefined;
+  return m;
+}
+
+/** Subtle organic lantern flicker (1.0 when calm mode is active). */
+export function lanternFlicker(t: number, calm: boolean): number {
+  if (calm) return 1;
+  return 0.94 + Math.sin(t * 0.23) * 0.04 + Math.sin(t * 0.59) * 0.025;
+}
+
+/** Smoothly budget & fade realm point lights around the hero so lights never hard-pop as you walk. */
+export function budgetRealmLights(
+  heroLight: RigPointLight,
+  extras: readonly RigPointLight[],
+  heroY: number,
+  gpuOnly: boolean,
+): RigPointLight[] {
+  const limit = gpuOnly ? 16 : 8;
+  const maxExtras = Math.max(0, limit - 1);
+  const budgeted = budgetLights(
+    extras,
+    maxExtras,
+    (l) => Math.abs(l.y - heroY),
+    95,
+    560,
+  );
+  return [heroLight, ...budgeted];
+}
+
+const lastFoePos = new Map<number, { x: number; y: number; z: number }>();
+
+/** Trigger crisp shatter particle bursts & death flashes for fallen realm foes before clearing `s.deaths`. */
+export function flushRealmDeaths(f: Pick<FrameCtx, "sim" | "flashes">, color: string, rgbFlash: [number, number, number]): void {
+  const s = f.sim;
+  for (const e of s.enemies) {
+    if (e.hp > 0) lastFoePos.set(e.id, { x: e.x, y: e.y, z: e.z });
+  }
+  if (s.deaths.length === 0) return;
+  for (const d of s.deaths) {
+    const pos = lastFoePos.get(d.id) ?? { x: s.hero.x, y: s.hero.y, z: s.hero.z + 8 };
+    lastFoePos.delete(d.id);
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2 + (d.id % 5) * 0.3;
+      const spd = 0.8 + (i % 3) * 0.55;
+      s.particles.push({
+        x: pos.x, y: pos.y, z: pos.z + 6,
+        vx: Math.cos(a) * spd + d.kx * 0.6,
+        vy: Math.sin(a) * spd + d.ky * 0.6,
+        vz: 1.0 + (i % 4) * 0.35,
+        size: 2.2, color, life: 22, maxLife: 22, kind: "spark",
+      });
+    }
+    if (!s.calm) f.flashes.add(pos.x, pos.y, pos.z + 10, rgbFlash[0], rgbFlash[1], rgbFlash[2], 1.15, 20, 105);
+  }
+  s.deaths.length = 0;
+  if (lastFoePos.size > 64) lastFoePos.clear();
+}
+
+/** Subtle rising ember/vapor motes when the hero is warmed by a post, forge, or hot spring. */
+export function drawWarmMotes(
+  fb: FrameCtx["fb"],
+  cam: Cam3D,
+  x: number,
+  y: number,
+  z: number,
+  t: number,
+  calm: boolean,
+  r: number,
+  g: number,
+  b: number,
+): void {
+  if (calm) return;
+  const prevGlow = fb.glowPaint;
+  fb.glowPaint = 210;
+  for (let i = 0; i < 3; i++) {
+    const phase = ((t * 0.45 + i * 11.7) % 24);
+    const ang = t * 0.05 + i * 2.1;
+    const mx = x + Math.cos(ang) * (7 + i * 2.2);
+    const my = y + Math.sin(ang) * (7 + i * 2.2);
+    const mz = z + 2 + phase;
+    const sz = 0.75 * (1 - phase / 28);
+    fb.drawBox(cam, mx - sz, my - sz, mz - sz, mx + sz, my + sz, mz + sz, r, g, b, false, 1);
+  }
+  fb.glowPaint = prevGlow;
+}
+
+/** Clear HUD badge when the Valhalla `bound-ember` oath is actively burning the home hearth. */
+export function drawBoundEmberHud(f: Pick<FrameCtx, "sim" | "rect" | "text">, rx: number, y: number): void {
+  const s = f.sim;
+  if (!s.hasOath("bound-ember") || s.realmSystem.inCamp || !s.fire.lit) return;
+  const txt = `HEARTH ${Math.ceil(s.fire.fuel)}`;
+  const w = textWidth(txt) + 8;
+  const x = rx - w;
+  f.rect(x, y - 1, w, 9, INK, 0.72);
+  f.text(txt, x + 4, y, s.fire.fuel < 25 ? "#ff4d6d" : "#ff9e44");
+}

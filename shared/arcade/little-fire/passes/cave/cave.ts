@@ -90,6 +90,20 @@ const potBrokenMesh: Mesh3D = (() => {
   return buildNoLod(lp);
 })();
 
+/** Pale bone-and-obsidian Helheim doorway altar in the deepest cavern chamber (Act IV). */
+const helheimAltarMesh: Mesh3D = (() => {
+  const lp = new LowPoly(mulberry32(705), true);
+  const darkStone = { c: "#262430", top: "#383246", topAt: 0.6, vary: 0.06 };
+  const bone = { c: "#9c94a8", top: "#c8c0d4", topAt: 0.6, vary: 0.06 };
+  lp.box(0, 0, 0, 18, 12, 2.5, darkStone);
+  for (const side of [-1, 1]) {
+    lp.column(side * 6.5, 0, 2.5, 2.2, 1.5, 17, 6, bone);
+  }
+  lp.box(0, 0, 19, 17, 4.5, 3.2, darkStone);
+  lp.blob(0, 0, 23, 3.5, 2.6, 2.2, bone, 0, 0.18);
+  return buildNoLod(lp);
+})();
+
 const pillarMeshes = new Map<string, Mesh3D>();
 function getPillarMesh(radius: number, wr: number, wg: number, wb: number): Mesh3D {
   const key = `${radius}|${wr}|${wg}|${wb}`;
@@ -790,6 +804,14 @@ export function drawCave(f: CaveFrame): void {
     drawCaveChest(fb, cam, cache.x, cache.y, gearReveal ? opening : available ? 0 : 1, cacheLevel);
     if (!s.calm && available && !gearReveal) drawChestGlints(f, cam, cache.x, cache.y, cacheLevel);
   }
+  const helAltar = s.helheimAltarSpot;
+  if (helAltar && Math.hypot(helAltar.x - hero.x, helAltar.y - hero.y) < 240) {
+    fb.drawMesh(cam, helheimAltarMesh, helAltar.x, helAltar.y, helAltar.z, 0, 1, 1.15);
+    const g = fb.glowPaint;
+    fb.glowPaint = 210;
+    fb.drawBox(cam, helAltar.x - 4, helAltar.y - 1.2, helAltar.z + 3, helAltar.x + 4, helAltar.y + 1.2, helAltar.z + 18, 155, 138, 220, false, 1);
+    fb.glowPaint = g;
+  }
   prof?.end("props-grass");
   prof?.begin("props-drops");
   if (!s.calm) drawCaveAmbience(f, cam, cave, drained);
@@ -976,7 +998,11 @@ export function drawCave(f: CaveFrame): void {
       drawActionButton(f);
       f.pill(s.mapButtonRect(), mapLabel, { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff" });
     }
-    if (s.canDrainCaveLake) {
+    if (s.canEnterHelheimFromCave) {
+      f.bevelButton(s.feedButtonRect(), "DESCEND TO HELHEIM", {
+        shape: "chamfer", bg: "#281e3c", accent: "#9b8ac4", fg: "#f0e8ff", keyBadge: kbE, pulse: !s.calm && ((s.t >> 4) & 1) === 1, depth: 3,
+      });
+    } else if (s.canDrainCaveLake) {
       f.bevelButton(s.feedButtonRect(), "DRAIN FLOODED PASSAGE", {
         shape: "chamfer", bg: "#204664", accent: "#74e8ff", fg: "#fff2a0", keyBadge: kbE, pulse: !s.calm && ((s.t >> 4) & 1) === 1, depth: 3,
       });

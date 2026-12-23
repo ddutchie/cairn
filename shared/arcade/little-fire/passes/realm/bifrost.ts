@@ -22,11 +22,13 @@ import {
   BRANCH_FROM, BRANCH_HALF, branchSpot, BRIDGE_LEN, centerX, deckZ, DREAM, DREAM_DOOR, DREAM_TENT, GATE_FROM,
   halfWidth, heading, HEIMDALL_Y, HOLES, POSTS, postSpot, progressAt, RATATOSKR, REALM_BRANCHES, spanAt,
 } from "../../bifrost";
+import { inValhalla } from "../../oaths";
 import { EMBER_MAX, EMBER_STEP, HEARTH_KEEP, POST_COST, VOID_GUST_WARN } from "../../systems/realm";
 import type { FrameCtx } from "../frame";
 import { drawHeroSkillWisps, evaluateHero } from "../hero";
 import { drawActionButton, drawHudHealth } from "../hud/hud";
 import { addTube } from "../world-tree";
+import { budgetRealmLights, buildNoLod, drawBoundEmberHud, drawWarmMotes, flushRealmDeaths, lanternFlicker } from "./shared";
 
 type V3 = [number, number, number];
 
@@ -44,10 +46,14 @@ let campMesh: Mesh3D | null = null;
 let doorMesh: Mesh3D | null = null;
 let doorLightMesh: Mesh3D | null = null;
 let branchMesh: Mesh3D | null = null;
-let branchStubMesh: Mesh3D | null = null;
+const branchArchMeshes = new Map<string, Mesh3D>();
 let ratatoskrMesh: Mesh3D | null = null;
 let stumpMesh: Mesh3D | null = null;
 let shardMesh: Mesh3D | null = null;
+let frostKeepsakeMesh: Mesh3D | null = null;
+let stoneKeepsakeMesh: Mesh3D | null = null;
+let grateKeepsakeMesh: Mesh3D | null = null;
+let coalKeepsakeMesh: Mesh3D | null = null;
 let snufferMesh: Mesh3D | null = null;
 let snufferHitMesh: Mesh3D | null = null;
 
@@ -206,7 +212,7 @@ function getDoorMesh(): Mesh3D {
   }
   m.blob(0, 2.5, 34, 5.0, 3.8, 3.4, ROOT_BARK, 1, 0.18);
   m.blob(0, 1.5, 36.5, 3.6, 2.8, 1.5, MOSS, 0, 0.25);
-  doorMesh = m.build();
+  doorMesh = buildNoLod(m);
   return doorMesh;
 }
 
@@ -216,7 +222,7 @@ function getDoorLightMesh(): Mesh3D {
   const m = new LowPoly(mulberry32(0x444c4954), true);
   m.box(0, 1.4, 1.2, 22, 2.2, 22, { c: "#9be8b4", vary: 0.03 });
   m.box(0, 1.4, 22.8, 13, 2.2, 6.0, { c: "#d4ffd6", vary: 0.03 });
-  doorLightMesh = m.build();
+  doorLightMesh = buildNoLod(m);
   return doorLightMesh;
 }
 
@@ -349,7 +355,7 @@ function getPiece(i: number): Mesh3D {
 }
 
 /** Sculpted Norse rune-brazier obelisk with stepped base, fluted shaft, and crowned fire basket. */
-function getPostMesh(): Mesh3D {
+export function getPostMesh(): Mesh3D {
   if (postMesh) return postMesh;
   const m = new LowPoly(mulberry32(0x504f5354), true);
   const darkIron: FaceStyle = { c: "#34303e", vary: 0.06 };
@@ -375,12 +381,12 @@ function getPostMesh(): Mesh3D {
       [ca * 4.8, sa * 4.8, 34.5],
     ], [1.1, 0.9, 0.3], 4, DARK_GOLD);
   }
-  postMesh = m.build();
+  postMesh = buildNoLod(m);
   return postMesh;
 }
 
 /** Monumental golden gate of Himinbjörg: stepped pillars, arched lintel, crown crest, and flanking braziers. */
-function getGateMesh(): Mesh3D {
+export function getGateMesh(): Mesh3D {
   if (gateMesh) return gateMesh;
   const m = new LowPoly(mulberry32(0x47415445), true);
   for (const side of [-1, 1]) {
@@ -415,7 +421,7 @@ function getGateMesh(): Mesh3D {
   m.tri([-22, 4.8, 86], [22, 4.8, 86], [0, 4.8, 100], GOLD, [0, 0, 86], true);
   m.blob(0, -1, 72.5, 4.2, 3.0, 6.0, { c: "#c8b4ff", vary: 0.05 }, 0, 0.08);
   m.blob(0, -2, 89, 3.2, 2.2, 3.2, { c: "#ffe066", vary: 0.05 }, 0, 0.06);
-  gateMesh = m.build();
+  gateMesh = buildNoLod(m);
   return gateMesh;
 }
 
@@ -426,7 +432,7 @@ function getGateMesh(): Mesh3D {
  * cloak, crystal-tipped spear Hofund, and curved Gjallarhorn at his hip.
  * Built facing local −y (toward the climbing hero).
  */
-function getHeimdallMesh(): Mesh3D {
+export function getHeimdallMesh(): Mesh3D {
   if (heimdallMesh) return heimdallMesh;
   const m = makeModel(13, 13, 21, (x, y, z) => {
     const dx = x - 6, dy = y - 6;
@@ -515,7 +521,7 @@ function getHeimdallMesh(): Mesh3D {
 }
 
 /** Ratatoskr: a chunky voxel squirrel carrying gossip between the eagle and the serpent. */
-function getRatatoskrMesh(): Mesh3D {
+export function getRatatoskrMesh(): Mesh3D {
   if (ratatoskrMesh) return ratatoskrMesh;
   const m = makeModel(9, 11, 12, (x, y, z) => {
     const dx = x - 4, dy = y - 5;
@@ -548,7 +554,7 @@ function getRatatoskrMesh(): Mesh3D {
     if ((z === 9 || z === 10) && adx === 2 && dy === -1) return z === 10 ? "#a03c18" : "#c85d24"; // ears
     return null;
   });
-  ratatoskrMesh = meshFromModel(m, 1.35, 1.35, true, false);
+  ratatoskrMesh = meshFromModel(m, 0.95, 0.95, true, false);
   return ratatoskrMesh;
 }
 
@@ -558,27 +564,57 @@ function getStumpMesh(): Mesh3D {
   const m = new LowPoly(mulberry32(0x52415453), true);
   m.column(0, 0, -1, 7.6, 6.2, 6.5, 7, DARK_ROOT);
   m.blob(0, 0, 5.4, 5.8, 5.6, 1.4, MOSS, 0, 0.22);
-  stumpMesh = m.build();
+  stumpMesh = buildNoLod(m);
   return stumpMesh;
 }
 
-/** An ungrown realm root stub + small standing runestone for an upcoming branch. */
-function getBranchStubMesh(): Mesh3D {
-  if (branchStubMesh) return branchStubMesh;
-  const m = new LowPoly(mulberry32(0x53545542), true);
-  // Curled stub emerging from the rim wall toward local −y (into the clearing).
-  addTube(m, [
-    [0, 12, -2],
-    [0, 4, 8],
-    [1.5, -2, 14],
-    [0, -4, 17],
-  ], [6.5, 4.8, 3.2, 1.8], 6, DARK_ROOT);
-  m.blob(-5, 0, 1, 4.2, 3.8, 2.0, MOSS, 0, 0.25);
-  // Small runestone marker standing just inside the clearing rim.
-  m.box(8, -2, -1, 5.6, 4.6, 11.5, STONE, 0.15);
-  m.box(8, -2, 10.5, 4.2, 3.6, 2.6, STONE, 0.15);
-  branchStubMesh = m.build();
-  return branchStubMesh;
+/** Distinct sculpted mini-archway per northern realm branch so each reads by silhouette & colour. */
+function getBranchArchMesh(id: string): Mesh3D {
+  const hit = branchArchMeshes.get(id);
+  if (hit) return hit;
+  const m = new LowPoly(mulberry32(0x41524348 + id.charCodeAt(0) * 31), true);
+  if (id === "niflheim") {
+    const iceStone: FaceStyle = { c: "#4d6682", top: "#c6dae8", topAt: 0.58, vary: 0.08 };
+    const ice: FaceStyle = { c: "#72b8e0", top: "#bce6ff", topAt: 0.5, vary: 0.06 };
+    for (const side of [-1, 1]) {
+      m.column(side * 9.5, 0, -1, 3.6, 2.6, 19, 6, iceStone, { jitter: 0.1 });
+      m.column(side * 12.2, -1, 0, 2.2, 0.4, 11, 5, ice, { lean: [side * 1.5, -0.5] });
+    }
+    m.box(0, 0, 17.5, 24, 5.5, 4.2, iceStone);
+    m.column(0, -0.5, 21.5, 3.2, 0.3, 8.5, 5, ice);
+  } else if (id === "jotunheim") {
+    const crag: FaceStyle = { c: "#4c4852", top: "#6f6a76", topAt: 0.6, vary: 0.09 };
+    const timber: FaceStyle = { c: "#5a3d2a", vary: 0.07 };
+    for (const side of [-1, 1]) {
+      m.column(side * 10, 0, -1, 4.4, 3.6, 19, 6, crag, { jitter: 0.14 });
+      m.blob(side * 10.5, -1, 19.5, 4.2, 3.6, 2.2, MOSS, 0, 0.22);
+    }
+    m.box(0, 0, 18.5, 27, 6.2, 4.8, timber);
+    m.blob(0, 0, 23.2, 5.5, 4.0, 2.4, crag, 0, 0.2);
+  } else if (id === "svartalfheim") {
+    const basalt: FaceStyle = { c: "#2f2a2d", top: "#463d3a", topAt: 0.6, vary: 0.07 };
+    const bronze: FaceStyle = { c: "#9c703c", top: "#c89858", topAt: 0.58, vary: 0.06 };
+    const iron: FaceStyle = { c: "#4e4c54", vary: 0.05 };
+    for (const side of [-1, 1]) {
+      m.box(side * 9.5, 0, -1, 6.5, 6.5, 19, basalt);
+      m.box(side * 9.5, -1.5, 17, 7.6, 7.4, 3.2, bronze);
+    }
+    m.box(0, 0, 18.5, 26, 6.4, 4.6, iron);
+    m.box(0, -1.6, 22.8, 16, 4.6, 2.4, bronze);
+  } else {
+    // Muspelheim: jagged obsidian arch with molten cracks
+    const obs: FaceStyle = { c: "#261c1c", top: "#3a2824", topAt: 0.6, vary: 0.08 };
+    const lava: FaceStyle = { c: "#ff5a24", vary: 0.05 };
+    for (const side of [-1, 1]) {
+      m.column(side * 9.5, 0, -1, 4.2, 2.6, 20, 5, obs, { lean: [-side * 1.6, 0], jitter: 0.14 });
+      m.column(side * 12.5, -0.5, 0, 2.4, 0.3, 12, 5, obs, { lean: [side * 2.2, 0] });
+    }
+    m.box(0, 0, 18.5, 24, 5.6, 4.5, obs);
+    m.box(0, -1.2, 22.6, 15, 3.6, 2.2, lava);
+  }
+  const built = buildNoLod(m);
+  branchArchMeshes.set(id, built);
+  return built;
 }
 
 /** Small glowing rainbow shard keepsake by the reflected hearth after a completed crossing. */
@@ -587,12 +623,50 @@ function getShardMesh(): Mesh3D {
   const m = new LowPoly(mulberry32(0x53485244), true);
   m.column(0, 0, 0, 2.6, 0.3, 8.2, 5, { c: "#c8b4ff", vary: 0.08 });
   m.column(2.8, 1.4, 0, 1.8, 0.2, 5.4, 5, { c: "#72e08e", vary: 0.08 });
-  shardMesh = m.build();
+  shardMesh = buildNoLod(m);
   return shardMesh;
 }
 
+function getFrostKeepsakeMesh(): Mesh3D {
+  if (frostKeepsakeMesh) return frostKeepsakeMesh;
+  const m = new LowPoly(mulberry32(0x46525354), true);
+  m.column(0, 0, 0, 2.8, 0.2, 8.8, 5, { c: "#4de0d6", top: "#b8fff8", topAt: 0.45, vary: 0.06 });
+  m.column(-2.4, 1.2, 0, 1.8, 0.2, 5.6, 5, { c: "#88d8ff", vary: 0.06 }, { lean: [-1.2, 0.6] });
+  frostKeepsakeMesh = buildNoLod(m);
+  return frostKeepsakeMesh;
+}
+
+function getStoneKeepsakeMesh(): Mesh3D {
+  if (stoneKeepsakeMesh) return stoneKeepsakeMesh;
+  const m = new LowPoly(mulberry32(0x4853544e), true);
+  m.column(0, 0, 0, 4.6, 3.8, 3.2, 6, { c: "#9a8a74", top: "#d4b47c", topAt: 0.55, vary: 0.08 });
+  m.blob(0, 0, 3.6, 3.4, 3.0, 1.6, { c: "#c8a870", vary: 0.06 }, 0, 0.16);
+  stoneKeepsakeMesh = buildNoLod(m);
+  return stoneKeepsakeMesh;
+}
+
+function getGrateKeepsakeMesh(): Mesh3D {
+  if (grateKeepsakeMesh) return grateKeepsakeMesh;
+  const m = new LowPoly(mulberry32(0x47524154), true);
+  const iron: FaceStyle = { c: "#585662", vary: 0.05 };
+  const bronze: FaceStyle = { c: "#b88446", vary: 0.05 };
+  m.box(0, 0, 0, 8.5, 6.5, 1.2, bronze);
+  for (let x = -3; x <= 3; x += 2) m.box(x, 0, 1.2, 0.9, 5.6, 2.4, iron);
+  grateKeepsakeMesh = buildNoLod(m);
+  return grateKeepsakeMesh;
+}
+
+function getCoalKeepsakeMesh(): Mesh3D {
+  if (coalKeepsakeMesh) return coalKeepsakeMesh;
+  const m = new LowPoly(mulberry32(0x434f414c), true);
+  m.blob(0, 0, 2.2, 3.8, 3.4, 2.4, { c: "#2e1c1a", top: "#ff6820", topAt: 0.45, vary: 0.08 }, 0, 0.24);
+  m.blob(1.4, -1.2, 2.8, 1.6, 1.4, 1.2, { c: "#ffb347", vary: 0.04 }, 0, 0.12);
+  coalKeepsakeMesh = buildNoLod(m);
+  return coalKeepsakeMesh;
+}
+
 /** Cold-flame wraith snuffer: a chunky voxel creature matching the hero & shadow imps. */
-function getSnufferMesh(hit: boolean): Mesh3D {
+export function getSnufferMesh(hit: boolean): Mesh3D {
   if (hit && snufferHitMesh) return snufferHitMesh;
   if (!hit && snufferMesh) return snufferMesh;
   const m = makeModel(9, 9, 12, (x, y, z) => {
@@ -679,34 +753,43 @@ export function drawBifrost(f: BifrostFrame): void {
   const lanternZ = hero.z + 8.8 + (s.calm ? 0 : Math.sin(hero.walkPhase * 2) * 0.45);
   const light = rs.light;
   const emberK = clamp(realm.ember / Math.max(1, realm.emberMax), 0, 1);
-  const points: RigPointLight[] = [{
+  const flickL = lanternFlicker(s.animT, s.calm);
+  const heroLight: RigPointLight = {
     x: lanternX + rightX * 3.7, y: lanternY + rightY * 3.7, z: lanternZ + 2.2,
-    r: 1, g: 0.72 + 0.1 * emberK, b: 0.45, intensity: 0.7 + 0.6 * emberK, range: Math.max(30, light), shadow: 1, shadowHole: 3,
-  }];
+    r: 1, g: 0.72 + 0.1 * emberK, b: 0.45, intensity: (0.7 + 0.6 * emberK) * flickL, range: Math.max(30, light), shadow: 1, shadowHole: 3,
+  };
+  const extras: RigPointLight[] = [];
   POSTS.forEach((_, i) => {
     if (!rs.litPosts[i]) return;
     const p = postSpot(i);
-    if (Math.abs(p.y - hero.y) > 500) return;
-    points.push({ x: p.x, y: p.y, z: p.z + 34, r: 1, g: 0.78, b: 0.5, intensity: 1.2, range: 120 });
+    extras.push({ x: p.x, y: p.y, z: p.z + 34, r: 1, g: 0.78, b: 0.5, intensity: 1.2, range: 120 });
   });
   const gate = { x: centerX(HEIMDALL_Y), y: HEIMDALL_Y, z: deckZ(HEIMDALL_Y) };
-  if (gate.y - hero.y < 620) points.push({ x: gate.x, y: gate.y - 10, z: gate.z + 40, r: 0.85, g: 0.8, b: 1, intensity: 1.6, range: 170 });
+  const valhalla = inValhalla(s.day);
+  if (gate.y - hero.y < 620) {
+    extras.push({
+      x: gate.x, y: gate.y - 10, z: gate.z + 40,
+      r: valhalla ? 1.0 : 0.85, g: valhalla ? 0.88 : 0.8, b: valhalla ? 0.45 : 1,
+      intensity: valhalla ? 2.0 : 1.6, range: valhalla ? 210 : 170,
+    });
+  }
   // The reflected hearth burns as bright as the real one in the valley.
   const fire = s.fire;
   const fireK = fire.lit ? clamp(fire.fuel / 100, 0, 1) : 0;
   const nearCamp = hero.y < 420;
   if (nearCamp && fireK > 0) {
     const flick = s.calm ? 1 : 0.92 + 0.08 * Math.sin(s.animT * 0.23);
-    points.push({ x: DREAM.x, y: DREAM.y, z: 14, r: 1, g: 0.66, b: 0.38, intensity: (0.9 + 0.8 * fireK) * flick, range: 90 + 110 * fireK, shadow: 1 });
+    extras.push({ x: DREAM.x, y: DREAM.y, z: 14, r: 1, g: 0.66, b: 0.38, intensity: (0.9 + 0.8 * fireK) * flick, range: 90 + 110 * fireK, shadow: 1 });
   }
-  if (nearCamp) points.push({ x: DREAM_DOOR.x - 6, y: DREAM_DOOR.y, z: 14, r: 0.7, g: 0.9, b: 0.75, intensity: 0.7, range: 60 });
+  if (nearCamp) extras.push({ x: DREAM_DOOR.x - 6, y: DREAM_DOOR.y, z: 14, r: 0.7, g: 0.9, b: 0.75, intensity: 0.7, range: 60 });
+  const points = budgetRealmLights(heroLight, extras, hero.y, fb.gpuOnly);
   f.flashes.appendTo(points, fb.gpuOnly ? 16 : 8);
   fb.setLights({
     ambientR: 0.18, ambientG: 0.15, ambientB: 0.32,
     groundR: 0.1, groundG: 0.08, groundB: 0.2,
     sunDirX: 0.2, sunDirY: -0.4, sunDirZ: 0.9,
     sunR: 0.12, sunG: 0.1, sunB: 0.22,
-    points: points.slice(0, fb.gpuOnly ? 16 : 8),
+    points,
   });
   prof?.end("setup");
 
@@ -729,6 +812,19 @@ export function drawBifrost(f: BifrostFrame): void {
       if (k <= 0.02) continue;
       fb.drawMesh(cam, getPiece(i), cx, mid, cz, 0, 1, 0.6 + 0.4 * k, 0.15 + 0.3 * k);
     }
+    // Subtle warning glints along the edges of broken-plank holes so they read early under a dim ember.
+    if (!s.calm) {
+      for (const h of HOLES) {
+        if (h.y1 < hero.y - 60 || h.y0 > hero.y + 320) continue;
+        const my = (h.y0 + h.y1) * 0.5;
+        const dist = Math.hypot(centerX(my) - hero.x, my - hero.y);
+        if (dist > Math.max(95, light * 1.15)) continue;
+        const hz = deckZ(my);
+        const mx = centerX(my) + (h.lo + h.hi) * 0.5;
+        const pulse = 0.55 + 0.45 * Math.sin(s.animT * 0.14 + my * 0.1);
+        glowBox(fb, cam, mx, h.y0 + 1, hz + 0.4, 1.4, 1.2, Math.round(255 * pulse), Math.round(160 * pulse), Math.round(110 * pulse));
+      }
+    }
   }
   prof?.end("terrain");
 
@@ -747,15 +843,24 @@ export function drawBifrost(f: BifrostFrame): void {
       glowBox(fb, cam, p.x, p.y - 3.3, p.z + 14.5, 0.7, 6.2,
         Math.round((95 + 115 * near) * pulse), Math.round((80 + 85 * near) * pulse), 255);
     }
+    // Floating rune shards orbiting beside post platforms for environmental storytelling.
+    const shZ = p.z + 8 + (s.calm ? 0 : Math.sin(s.animT * 0.07 + i * 1.7) * 2.2);
+    glowBox(fb, cam, p.x - 16, p.y + 6, shZ, 1.0, 3.2, 185, 160, 255);
+    glowBox(fb, cam, p.x + 16, p.y - 5, shZ + 2, 0.9, 2.8, 128, 224, 240);
   });
   if (gate.y - hero.y < 680) {
-    fb.drawMesh(cam, getGateMesh(), gate.x, gate.y + 14, gate.z, 0, 1, 1.18, 0.22);
+    fb.drawMesh(cam, getGateMesh(), gate.x, gate.y + 14, gate.z, 0, 1, valhalla ? 1.32 : 1.18, valhalla ? 0.36 : 0.22);
     // Flanking white-gold flames atop the gate's brazier pedestals.
     for (const side of [-1, 1]) {
       drawVoxelFlame(fb, cam, {
         x: gate.x + side * 26, y: gate.y, baseZ: gate.z + 25.5,
-        size: 0.58, heat: 1.0, glowK: 1.1, daylight: 0, t: s.t, calm: s.calm, emberBed: true, smoke: false,
+        size: valhalla ? 0.75 : 0.58, heat: 1.0, glowK: 1.15, daylight: 0, t: s.t, calm: s.calm, emberBed: true, smoke: false,
       });
+    }
+    if (valhalla) {
+      // Distinct golden-violet aurora flare crowning Heimdall's Gate in Valhalla.
+      const ap = s.calm ? 1 : 0.8 + 0.2 * Math.sin(s.animT * 0.08);
+      glowBox(fb, cam, gate.x, gate.y + 13, gate.z + 94, 18, 6, Math.round(255 * ap), Math.round(224 * ap), Math.round(108 * ap));
     }
     fb.drawMesh(cam, getHeimdallMesh(), gate.x, gate.y, gate.z, 0, 1.0, 1.18);
   }
@@ -773,6 +878,7 @@ export function drawBifrost(f: BifrostFrame): void {
     if (realm.ember > 0) {
       drawVoxelFlame(fb, cam, { x: lanternX, y: lanternY, baseZ: lanternZ - 0.9, size: 0.14 + 0.16 * emberK, heat: 0.5 + 0.4 * emberK, glowK: 1, daylight: 0, t: s.t, calm: s.calm, emberBed: false, smoke: false });
     }
+    if (rs.warm) drawWarmMotes(fb, cam, hero.x, hero.y, hero.z, s.animT, s.calm, 255, 206, 112);
   }
   // Snuffers: sculpted cold-flame wraiths drifting and leaning toward the lantern.
   for (const e of s.enemies) {
@@ -784,8 +890,7 @@ export function drawBifrost(f: BifrostFrame): void {
     fb.drawMesh(cam, getSnufferMesh(hit), e.x, e.y, e.z + flick, -e.yaw + Math.PI, 1.05, hit ? 1.5 : 1.05, hit ? 0.8 : 0.4);
     fb.glowPaint = glow;
   }
-  // The render side owns the death queue; a snuffer just goes out (its burst is the sim's).
-  s.deaths.length = 0;
+  flushRealmDeaths(f, "#c8e6ff", [0.65, 0.86, 1.0]);
   for (const p of s.projectiles) {
     fb.drawRibbon(cam, p.x - p.vx * 2, p.y - p.vy * 2, p.z - p.vz * 2, p.x, p.y, p.z, 2, 130, 239, 223, 235);
   }
@@ -843,27 +948,30 @@ function drawDreamCamp(f: BifrostFrame, cam: Cam3D, fireK: number): void {
   fb.glowPaint = glow;
   if (!fb.gpuOnly) fb.setLights(lights);
 
-  // Future realm branches: ungrown root stubs with glowing rune markers showing their act.
+  // Distinct sculpted mini-archways for each northern realm branch along the clearing rim.
   for (const b of REALM_BRANCHES) {
-    if (b.built) continue;
+    if (b.id === "bifrost") continue;
     const p = branchSpot(b);
     const yaw = p.rad - Math.PI / 2;
-    fb.drawMesh(cam, getBranchStubMesh(), p.x, p.y, 0, yaw, 1, 0.95);
+    fb.drawMesh(cam, getBranchArchMesh(b.id), p.x, p.y, 0, yaw, 1, s.day >= b.openDay ? 1.08 : 0.78);
     const [cr, cg, cb] = rgb(b.accent);
-    const bright = s.day >= b.openDay ? 1.0 : 0.52;
+    const bright = s.day >= b.openDay ? 1.0 : 0.35;
     const c = Math.cos(yaw), sn = Math.sin(yaw);
-    const rx = p.x + 8 * c + 2 * sn;
-    const ry = p.y + 8 * sn - 2 * c;
-    glowBox(fb, cam, rx, ry, 6.2, 1.0, 4.4, Math.round(cr * bright), Math.round(cg * bright), Math.round(cb * bright));
+    const rx = p.x - 0.5 * sn, ry = p.y + 0.5 * c;
+    glowBox(fb, cam, rx, ry, 10.5, 4.2, 11.5, Math.round(cr * bright), Math.round(cg * bright), Math.round(cb * bright));
   }
 
-  // Ratatoskr perched on his mossy root stump, gently bobbing.
+  // Ratatoskr perched on his mossy root stump, gently bobbing and turning toward the hero.
   fb.drawMesh(cam, getStumpMesh(), RATATOSKR.x, RATATOSKR.y, 0, 0, 1, 0.95);
   const rBob = s.calm ? 0 : Math.sin(s.animT * 0.09) * 0.45;
-  const rYaw = Math.atan2(DREAM.x - RATATOSKR.x, RATATOSKR.y - DREAM.y);
+  const distHero = Math.hypot(s.hero.x - RATATOSKR.x, s.hero.y - RATATOSKR.y);
+  const targetX = distHero < 95 ? s.hero.x : DREAM.x;
+  const targetY = distHero < 95 ? s.hero.y : DREAM.y;
+  const tailFlick = s.calm ? 0 : Math.sin(s.animT * 0.16) * 0.08;
+  const rYaw = Math.atan2(targetX - RATATOSKR.x, RATATOSKR.y - targetY) + tailFlick;
   fb.drawMesh(cam, getRatatoskrMesh(), RATATOSKR.x, RATATOSKR.y, 6.2 + rBob, rYaw, 1, 1.15);
 
-  // Keepsakes in the clearing: one glowing pip per lit Bifröst rune post, and a shard after a crossing.
+  // Keepsakes in the clearing: one glowing pip per lit Bifröst rune post, and sculpted keepsakes per cleared realm.
   const rs = s.realmSystem;
   POSTS.forEach((_, i) => {
     const px = DREAM.x + (i - 2) * 8.5;
@@ -881,16 +989,22 @@ function drawDreamCamp(f: BifrostFrame, cam: Cam3D, fireK: number): void {
     fb.glowPaint = g;
   }
   if (rs.niflheimCleared) {
-    glowBox(fb, cam, DREAM.x - 24, DREAM.y + 16, 2.8, 2.2, 5.2, 76, 224, 214);
+    const g = fb.glowPaint;
+    fb.glowPaint = 200;
+    fb.drawMesh(cam, getFrostKeepsakeMesh(), DREAM.x - 24, DREAM.y + 16, 0, 0.3, 1, 1.15, 0.4);
+    fb.glowPaint = g;
   }
   if (rs.jotunheimCleared) {
-    fb.drawBox(cam, DREAM.x - 16, DREAM.y - 24, 0, DREAM.x - 8, DREAM.y - 16, 5.0, 200, 172, 120);
+    fb.drawMesh(cam, getStoneKeepsakeMesh(), DREAM.x - 12, DREAM.y - 22, 0, 0.2, 1, 1.05);
   }
   if (rs.svartalfheimCleared) {
-    fb.drawBox(cam, DREAM.x + 12, DREAM.y - 24, 0, DREAM.x + 20, DREAM.y - 18, 4.2, 110, 108, 120);
+    fb.drawMesh(cam, getGrateKeepsakeMesh(), DREAM.x + 16, DREAM.y - 22, 0, -0.25, 1, 1.08);
   }
   if (rs.muspelheimCleared) {
-    glowBox(fb, cam, DREAM.x, DREAM.y - 28, 3.0, 2.4, 4.6, 255, 114, 72);
+    const g = fb.glowPaint;
+    fb.glowPaint = 210;
+    fb.drawMesh(cam, getCoalKeepsakeMesh(), DREAM.x, DREAM.y - 28, 0, 0, 1, 1.2, 0.45);
+    fb.glowPaint = g;
   }
 }
 
@@ -942,6 +1056,7 @@ function drawBifrostHud(f: BifrostFrame, fade: number): void {
   f.circle(lx + 3, top + 3, 3, accent);
   f.text(camp ? "THE ROOTS OF THE WORLD TREE" : `THE BIFROST · ${where}`, lx + 9, top + 1, accent);
   drawHudHealth(f, rx, top + 10);
+  drawBoundEmberHud(f, rx, top + 1);
   // The ember: what is left in the lantern (in the camp, out of what it holds), and whether a post's warmth holds it.
   const k = clamp(realm.ember / Math.max(1, camp ? EMBER_MAX : realm.emberMax), 0, 1);
   const label = camp ? `LANTERN ${Math.ceil(realm.ember)}/${EMBER_MAX} · HEARTH ${Math.round(s.fire.fuel)}`

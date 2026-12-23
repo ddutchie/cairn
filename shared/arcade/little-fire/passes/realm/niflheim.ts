@@ -22,6 +22,7 @@ import { VOID_GUST_WARN } from "../../systems/realm";
 import type { FrameCtx } from "../frame";
 import { drawHeroSkillWisps, evaluateHero } from "../hero";
 import { drawActionButton, drawHudHealth } from "../hud/hud";
+import { budgetRealmLights, buildNoLod, drawBoundEmberHud, drawWarmMotes, flushRealmDeaths, lanternFlicker } from "./shared";
 
 type V3 = [number, number, number];
 
@@ -73,14 +74,32 @@ function getValleyPiece(i: number): Mesh3D {
     m.tri(ia, ic, id, ICE, [0, 0, -2]);
   }
 
-  // Flanking glacier cliff walls with snow ledges.
+  // Flanking glacier cliff walls with snow ledges, frozen stumps, glacier cairns, and ice crystal clusters.
   const roll = mulberry32(0x474c4143 + i * 17);
+  const frozenBark: FaceStyle = { c: "#4a4340", top: "#c6dae8", topAt: 0.55, vary: 0.08 };
   for (const side of [-1, 1]) {
     const h = 42 + roll() * 26;
-    const base = lp(cxm + side * (nHalfWidth(mid) + 12), mid, zm - 2);
+    const hwMid = nHalfWidth(mid);
+    const base = lp(cxm + side * (hwMid + 12), mid, zm - 2);
     m.blob(base[0], base[1], base[2] + h * 0.35, 16 + roll() * 8, 16 + roll() * 6, h * 0.52, CLIFF, 0, 0.24);
     if (roll() < 0.5) {
       m.column(base[0] - side * 8, base[1], base[2], 6.5, 1.2, 22 + roll() * 18, 5, ICE);
+    }
+    const edgeX = side * (hwMid - 4);
+    const scatter = roll();
+    if (scatter < 0.34) {
+      // Frozen pine stump with snow cap
+      m.column(edgeX, (roll() - 0.5) * 10, -0.5, 3.0, 2.4, 5.2, 6, frozenBark);
+    } else if (scatter < 0.66) {
+      // Cracked glacier cairn
+      const cy = (roll() - 0.5) * 10;
+      m.blob(edgeX, cy, 1.4, 3.8, 3.2, 2.2, BASALT, 0, 0.24);
+      m.blob(edgeX, cy, 3.8, 2.5, 2.2, 1.5, CLIFF, 0, 0.22);
+    } else {
+      // Ice crystal cluster
+      const cy = (roll() - 0.5) * 10;
+      m.column(edgeX, cy, -0.4, 2.2, 0.2, 9.5, 5, ICE, { lean: [-side * 1.4, 0.6] });
+      m.column(edgeX - side * 2.2, cy + 1.5, -0.4, 1.6, 0.2, 6.2, 5, ICE, { lean: [side * 0.8, -0.8] });
     }
   }
 
@@ -100,12 +119,12 @@ function getSpringMesh(): Mesh3D {
     const a = (i / 10) * Math.PI * 2;
     m.blob(Math.cos(a) * 27.5, Math.sin(a) * 27.5, 1.5, 5.2, 4.6, 3.0 + (i % 2) * 1.1, BASALT, 0, 0.26);
   }
-  springMesh = m.build();
+  springMesh = buildNoLod(m);
   return springMesh;
 }
 
 /** Hvergelmir: the grand ancestral spring basin with twin ancient basalt monoliths. */
-function getHvergelmirMesh(): Mesh3D {
+export function getHvergelmirMesh(): Mesh3D {
   if (hvergelmirMesh) return hvergelmirMesh;
   const m = new LowPoly(mulberry32(0x48564552), true);
   m.column(0, 0, -1, HVERGELMIR_R, HVERGELMIR_R, 1.8, 16, SPRING_WATER);
@@ -120,12 +139,12 @@ function getHvergelmirMesh(): Mesh3D {
   }
   m.box(0, 38, 56, 78, 9, 7, BASALT);
   m.blob(0, 38, 65, 12, 8, 6, ICE, 0, 0.18);
-  hvergelmirMesh = m.build();
+  hvergelmirMesh = buildNoLod(m);
   return hvergelmirMesh;
 }
 
 /** Chunky voxel frost wraith matching A Little Fire's creature style. */
-function getWraithMesh(hit: boolean): Mesh3D {
+export function getWraithMesh(hit: boolean): Mesh3D {
   if (hit && wraithHitMesh) return wraithHitMesh;
   if (!hit && wraithMesh) return wraithMesh;
   const m = makeModel(9, 9, 12, (x, y, z) => {
@@ -199,25 +218,27 @@ export function drawNiflheim(f: FrameCtx): void {
   const lanternZ = hero.z + 8.8;
   const emberK = clamp(realm.ember / Math.max(1, realm.emberMax), 0, 1);
 
-  const points: RigPointLight[] = [{
+  const flick = lanternFlicker(s.animT, s.calm);
+  const heroLight: RigPointLight = {
     x: lanternX + rightX * 3.5, y: lanternY + rightY * 3.5, z: lanternZ + 2.2,
-    r: 1, g: 0.72 + 0.1 * emberK, b: 0.44, intensity: 0.75 + 0.65 * emberK, range: Math.max(40, light), shadow: 1, shadowHole: 3,
-  }];
+    r: 1, g: 0.72 + 0.1 * emberK, b: 0.44, intensity: (0.75 + 0.65 * emberK) * flick, range: Math.max(40, light), shadow: 1, shadowHole: 3,
+  };
+  const extras: RigPointLight[] = [];
   for (const sp of HOT_SPRINGS) {
     const p = springSpot(sp);
-    if (Math.abs(p.y - hero.y) > 480) continue;
-    points.push({ x: p.x, y: p.y, z: p.z + 18, r: 0.35, g: 0.92, b: 0.88, intensity: 1.15, range: 115 });
+    extras.push({ x: p.x, y: p.y, z: p.z + 18, r: 0.35, g: 0.92, b: 0.88, intensity: 1.15, range: 115 });
   }
   if (hv.y - hero.y < 600) {
-    points.push({ x: hv.x, y: hv.y, z: hv.z + 32, r: 0.45, g: 0.98, b: 0.92, intensity: 1.7, range: 200 });
+    extras.push({ x: hv.x, y: hv.y, z: hv.z + 32, r: 0.45, g: 0.98, b: 0.92, intensity: 1.7, range: 200 });
   }
+  const points = budgetRealmLights(heroLight, extras, hero.y, fb.gpuOnly);
   f.flashes.appendTo(points, fb.gpuOnly ? 16 : 8);
   fb.setLights({
     ambientR: 0.24, ambientG: 0.32, ambientB: 0.48,
     groundR: 0.12, groundG: 0.18, groundB: 0.28,
     sunDirX: 0.2, sunDirY: -0.4, sunDirZ: 0.9,
     sunR: 0.18, sunG: 0.24, sunB: 0.38,
-    points: points.slice(0, fb.gpuOnly ? 16 : 8),
+    points,
   });
   prof?.end("setup");
 
@@ -275,6 +296,7 @@ export function drawNiflheim(f: FrameCtx): void {
   if (realm.ember > 0) {
     drawVoxelFlame(fb, cam, { x: lanternX, y: lanternY, baseZ: lanternZ - 0.9, size: 0.14 + 0.16 * emberK, heat: 0.5 + 0.4 * emberK, glowK: 1, daylight: 0, t: s.t, calm: s.calm, emberBed: false, smoke: false });
   }
+  if (rs.warm) drawWarmMotes(fb, cam, hero.x, hero.y, hero.z, s.animT, s.calm, 96, 232, 224);
   for (const e of s.enemies) {
     if (e.hp <= 0) continue;
     const flick = s.calm ? 0 : Math.sin(s.animT * 0.12 + e.id) * 1.4;
@@ -284,7 +306,7 @@ export function drawNiflheim(f: FrameCtx): void {
     fb.drawMesh(cam, getWraithMesh(hit), e.x, e.y, e.z + flick, -e.yaw + Math.PI, 1.0, hit ? 1.5 : 1.05, hit ? 0.8 : 0.4);
     fb.glowPaint = g;
   }
-  s.deaths.length = 0;
+  flushRealmDeaths(f, "#9be0ff", [0.55, 0.88, 1.0]);
   for (const p of s.particles) {
     const [r, g, b] = rgb(p.color);
     const sz = Math.max(0.6, p.size * 0.45);
@@ -328,6 +350,7 @@ function drawNiflheimHud(f: FrameCtx): void {
   f.circle(lx + 3, top + 3, 3, accent);
   f.text(`NIFLHEIM · ${where}`, lx + 9, top + 1, accent);
   drawHudHealth(f, rx, top + 10);
+  drawBoundEmberHud(f, rx, top + 1);
 
   const k = clamp(realm.ember / Math.max(1, realm.emberMax), 0, 1);
   const label = rs.warm ? `EMBER ${Math.ceil(realm.ember)} · WARM` : `EMBER ${Math.ceil(realm.ember)} · COLD 2X`;

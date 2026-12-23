@@ -23,6 +23,12 @@ import {
   type HeroClass,
   type NpcRole,
 } from "../little-fire/models";
+import { getGateMesh, getHeimdallMesh, getPostMesh, getRatatoskrMesh, getSnufferMesh } from "../little-fire/passes/realm/bifrost";
+import { getHelHallMesh, getHelMesh } from "../little-fire/passes/realm/helheim";
+import { getGiantessMesh, getGiantMesh, getHallMesh } from "../little-fire/passes/realm/jotunheim";
+import { getSurtrGateMesh, getSurtrMesh } from "../little-fire/passes/realm/muspelheim";
+import { getHvergelmirMesh, getWraithMesh } from "../little-fire/passes/realm/niflheim";
+import { getAnvilMesh, getForgeMesh, getSmithMesh } from "../little-fire/passes/realm/svartalfheim";
 
 import type { CatalogueEntry } from "./catalogue";
 
@@ -105,5 +111,24 @@ export function littleFireCatalogue(): CatalogueEntry[] {
   forest.rocks.forEach((mesh, i) => out.push({ game: "little-fire", id: "", group: "ROCK", name: `BOULDER ${i}`, mesh }));
   forest.flowers.forEach((mesh, i) => out.push({ game: "little-fire", id: "", group: "FLORA", name: `FLOWERS ${i}`, mesh }));
   getMountainRanges().forEach((mesh, i) => out.push({ game: "little-fire", id: "", group: "RANGE", name: `ALPINE RANGE ${i}`, mesh }));
+  // World Tree & Norse realms characters, creatures, and landmarks
+  out.push({ game: "little-fire", id: "", group: "REALM", name: "HEIMDALL", mesh: getHeimdallMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM", name: "RATATOSKR", mesh: getRatatoskrMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM", name: "SNUFFER", mesh: getSnufferMesh(false) });
+  out.push({ game: "little-fire", id: "", group: "REALM", name: "FROST WRAITH", mesh: getWraithMesh(false) });
+  out.push({ game: "little-fire", id: "", group: "REALM", name: "SLEEPING GIANT", mesh: getGiantMesh(false) });
+  out.push({ game: "little-fire", id: "", group: "REALM", name: "WAKING GIANT", mesh: getGiantMesh(true) });
+  out.push({ game: "little-fire", id: "", group: "REALM", name: "GIANTESS", mesh: getGiantessMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM", name: "MASTER SMITH", mesh: getSmithMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM", name: "SURTR", mesh: getSurtrMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM", name: "HEL", mesh: getHelMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "RUNE POST", mesh: getPostMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "HEIMDALL GATE", mesh: getGateMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "HVERGELMIR", mesh: getHvergelmirMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "GIANT HALL", mesh: getHallMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "DWARF FORGE", mesh: getForgeMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "DWARF ANVIL", mesh: getAnvilMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "SURTR GATE", mesh: getSurtrGateMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "HEL HALL", mesh: getHelHallMesh() });
   return out.map((entry) => ({ ...entry, id: entry.id || `little-fire/${entry.group}/${entry.name}` }));
 }

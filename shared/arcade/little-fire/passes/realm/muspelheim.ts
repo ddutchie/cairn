@@ -21,6 +21,7 @@ import { EMBER_MAX, VENT_SPARK_COST } from "../../systems/realm";
 import type { FrameCtx } from "../frame";
 import { drawHeroSkillWisps, evaluateHero } from "../hero";
 import { drawActionButton, drawHudHealth } from "../hud/hud";
+import { budgetRealmLights, buildNoLod, drawBoundEmberHud, flushRealmDeaths, lanternFlicker } from "./shared";
 
 const PIECE = 24;
 const ASH: FaceStyle = { c: "#3a2824", top: "#4e342e", topAt: 0.55, vary: 0.07 };
@@ -40,13 +41,23 @@ function getFieldPiece(i: number): Mesh3D {
   const hw = mid >= SURTR_Y - 120 ? LAVA_HALF + 28 : LAVA_HALF;
   m.box(0, 0, -2, hw * 2, PIECE + 0.5, 2, ASH);
   const roll = mulberry32(0x4c415641 + i * 13);
+  const crystal: FaceStyle = { c: "#ff6820", top: "#ffe066", topAt: 0.45, vary: 0.06 };
   for (const side of [-1, 1]) {
+    // Stepped volcanic curb stones along causeway edges
+    m.box(side * (hw - 2), 0, -0.5, 4, PIECE + 0.5, 1.2, OBSIDIAN);
     // Molten lava rivers flanking the causeway.
     m.box(side * (hw + 20), 0, -3.5, 38, PIECE + 0.5, 1.5, LAVA);
     const h = 38 + roll() * 30;
     m.blob(side * (hw + 44), 0, h * 0.3, 18, 16, h * 0.52, OBSIDIAN, 0, 0.25);
+    // Jagged basalt spires & glowing obsidian crystals along the rim
+    if (roll() < 0.65) {
+      m.column(side * (hw + 32), (roll() - 0.5) * 10, -2, 5.5, 0.6, 22 + roll() * 18, 5, OBSIDIAN, { lean: [-side * 3.5, 0] });
+    }
+    if (roll() < 0.45) {
+      m.column(side * (hw - 3), (roll() - 0.5) * 12, 0, 2.0, 0.2, 7.5, 5, crystal, { lean: [-side * 1.2, 0.5] });
+    }
   }
-  pieceMeshes.set(i, m.build());
+  pieceMeshes.set(i, buildNoLod(m));
   return pieceMeshes.get(i)!;
 }
 
@@ -58,11 +69,11 @@ function getVentMesh(): Mesh3D {
     const a = (i / 8) * Math.PI * 2;
     m.blob(Math.cos(a) * 21.5, Math.sin(a) * 21.5, 2, 5.2, 4.6, 3.2, OBSIDIAN, 0, 0.26);
   }
-  ventMesh = m.build();
+  ventMesh = buildNoLod(m);
   return ventMesh;
 }
 
-function getSurtrGateMesh(): Mesh3D {
+export function getSurtrGateMesh(): Mesh3D {
   if (gateMesh) return gateMesh;
   const m = new LowPoly(mulberry32(0x53555247), true);
   for (const side of [-1, 1]) {
@@ -71,12 +82,12 @@ function getSurtrGateMesh(): Mesh3D {
   }
   m.box(0, 24, 68, 108, 12, 9, OBSIDIAN);
   m.box(0, 24, 77, 74, 8, 5, LAVA);
-  gateMesh = m.build();
+  gateMesh = buildNoLod(m);
   return gateMesh;
 }
 
 /** Towering chunky voxel fire giant Surtr in cracked obsidian armour with blazing greatsword. */
-function getSurtrMesh(): Mesh3D {
+export function getSurtrMesh(): Mesh3D {
   if (surtrMesh) return surtrMesh;
   const m = makeModel(15, 15, 20, (x, y, z) => {
     const dx = x - 7, dy = y - 7;
@@ -150,27 +161,29 @@ export function drawMuspelheim(f: FrameCtx): void {
   const lanternZ = hero.z + 8.8;
   const emberK = clamp(realm.ember / EMBER_MAX, 0, 1);
 
-  const points: RigPointLight[] = [{
+  const flick = lanternFlicker(s.animT, s.calm);
+  const heroLight: RigPointLight = {
     x: lanternX + rightX * 3.5, y: lanternY + rightY * 3.5, z: lanternZ + 2.2,
     r: 1, g: flaring ? 0.35 : 0.65, b: flaring ? 0.2 : 0.35,
-    intensity: flaring ? 1.8 : 0.8 + 0.7 * emberK,
+    intensity: (flaring ? 1.8 : 0.8 + 0.7 * emberK) * flick,
     range: Math.max(48, rs.light), shadow: 1, shadowHole: 3,
-  }];
+  };
+  const extras: RigPointLight[] = [];
   for (const v of LAVA_VENTS) {
     const p = ventSpot(v);
-    if (Math.abs(p.y - hero.y) > 480) continue;
-    points.push({ x: p.x, y: p.y, z: 14, r: 1, g: 0.42, b: 0.14, intensity: 1.4, range: 130 });
+    extras.push({ x: p.x, y: p.y, z: 14, r: 1, g: 0.42, b: 0.14, intensity: 1.4, range: 130 });
   }
   if (su.y - hero.y < 620) {
-    points.push({ x: su.x, y: su.y, z: 32, r: 1, g: 0.5, b: 0.18, intensity: 1.9, range: 220 });
+    extras.push({ x: su.x, y: su.y, z: 32, r: 1, g: 0.5, b: 0.18, intensity: 1.9, range: 220 });
   }
+  const points = budgetRealmLights(heroLight, extras, hero.y, fb.gpuOnly);
   f.flashes.appendTo(points, fb.gpuOnly ? 16 : 8);
   fb.setLights({
     ambientR: 0.28, ambientG: 0.14, ambientB: 0.12,
     groundR: 0.22, groundG: 0.08, groundB: 0.05,
     sunDirX: 0.2, sunDirY: -0.4, sunDirZ: 0.9,
     sunR: 0.22, sunG: 0.1, sunB: 0.08,
-    points: points.slice(0, fb.gpuOnly ? 16 : 8),
+    points,
   });
   prof?.end("setup");
 
@@ -205,7 +218,17 @@ export function drawMuspelheim(f: FrameCtx): void {
   if (realm.ember > 0) {
     drawVoxelFlame(fb, cam, { x: lanternX, y: lanternY, baseZ: lanternZ - 0.9, size: 0.16 + 0.22 * emberK, heat: 0.7 + 0.4 * emberK, glowK: 1.1, daylight: 0, t: s.t, calm: s.calm, emberBed: false, smoke: false });
   }
-  s.deaths.length = 0;
+  // Fire chasers spawned when the lantern flares past its limit.
+  for (const e of s.enemies) {
+    if (e.hp <= 0) continue;
+    const fr = f.rigs.foeRig("imp", false, false);
+    const hop = s.calm ? 0 : Math.abs(Math.sin(s.animT * 0.2 + e.id)) * 3;
+    const g = fb.glowPaint;
+    fb.glowPaint = e.hitFlash > 0 ? 255 : 190;
+    fb.drawMesh(cam, fr.kit.parts[0].mesh, e.x, e.y, e.z + hop, -e.yaw + Math.PI, 1.15, e.hitFlash > 0 ? 1.8 : 1.35, 0.45);
+    fb.glowPaint = g;
+  }
+  flushRealmDeaths(f, "#ff7248", [1.0, 0.48, 0.18]);
   for (const p of s.particles) {
     const [r, g, b] = rgb(p.color);
     const sz = Math.max(0.6, p.size * 0.45);
@@ -244,6 +267,7 @@ function drawMuspelheimHud(f: FrameCtx, flaring: boolean): void {
   f.circle(lx + 3, top + 3, 3, accent);
   f.text(`MUSPELHEIM · ${mStretchAt(s.hero.y)}`, lx + 9, top + 1, accent);
   drawHudHealth(f, rx, top + 10);
+  drawBoundEmberHud(f, rx, top + 1);
 
   const k = clamp(realm.ember / EMBER_MAX, 0, 1);
   const label = flaring ? `FLARING ${Math.round(realm.ember)}/${EMBER_MAX}!` : `HEAT ${Math.round(realm.ember)}/${EMBER_MAX}`;

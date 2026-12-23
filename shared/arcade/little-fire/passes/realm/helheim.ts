@@ -14,9 +14,11 @@ import { drawMovingRig } from "../../../pixel/rig";
 import { mulberry32, rgb } from "../../../pixel/terrain";
 import { drawVoxelFlame } from "../../../pixel/voxels";
 import { hCenterX, HEL_HALF, HEL_Y, HELHEIM_LEN, helSpot, hProgressAt, hStretchAt } from "../../helheim";
+import { HEL_BARGAIN_COST } from "../../systems/realm";
 import type { FrameCtx } from "../frame";
 import { drawHeroSkillWisps, evaluateHero } from "../hero";
 import { drawActionButton, drawHudHealth } from "../hud/hud";
+import { budgetRealmLights, buildNoLod, drawBoundEmberHud, flushRealmDeaths, lanternFlicker } from "./shared";
 
 const PIECE = 24;
 const STONE: FaceStyle = { c: "#262430", top: "#343040", topAt: 0.55, vary: 0.06 };
@@ -33,30 +35,46 @@ function getPathPiece(i: number): Mesh3D {
   const mid = i * PIECE + PIECE * 0.5;
   const hw = mid >= HEL_Y - 120 ? HEL_HALF + 26 : HEL_HALF;
   m.box(0, 0, -2, hw * 2, PIECE + 0.5, 2, STONE);
-  if (i % 3 === 0) {
-    for (const side of [-1, 1]) {
-      m.column(side * (hw - 4), 0, -1, 4.2, 3.0, 32, 6, BONE);
+  const roll = mulberry32(0x48454c44 + i * 29);
+  for (const side of [-1, 1]) {
+    // Stepped stone curb along the dark descent
+    m.box(side * (hw - 2), 0, -0.6, 4, PIECE + 0.5, 1.2, STONE);
+    if (i % 3 === 0) {
+      // Stepped plinth + pale bone pillar
+      m.box(side * (hw - 4), 0, -1, 10, 10, 3.2, STONE);
+      m.column(side * (hw - 4), 0, 2.2, 4.2, 3.0, 30, 6, BONE, { jitter: 0.08 });
+    } else if (roll() < 0.55) {
+      // Cracked headstone or weathered bone pile along the margin
+      const cy = (roll() - 0.5) * 12;
+      if (roll() < 0.5) {
+        m.box(side * (hw - 5), cy, 0, 3.2, 6.4, 9.5, STONE, side * 0.18, (roll() - 0.5) * 0.25);
+      } else {
+        m.blob(side * (hw - 5), cy, 1.2, 3.8, 3.2, 1.8, BONE, 0, 0.25);
+        m.blob(side * (hw - 7), cy + 2, 0.9, 2.2, 2.0, 1.3, BONE, 0, 0.22);
+      }
     }
   }
-  pieceMeshes.set(i, m.build());
+  pieceMeshes.set(i, buildNoLod(m));
   return pieceMeshes.get(i)!;
 }
 
-function getHelHallMesh(): Mesh3D {
+export function getHelHallMesh(): Mesh3D {
   if (hallMesh) return hallMesh;
   const m = new LowPoly(mulberry32(0x48454c48), true);
   for (const side of [-1, 1]) {
-    m.column(side * 36, 22, -2, 8.5, 6.0, 62, 6, BONE);
+    m.box(side * 36, 22, -2, 20, 18, 5, STONE);
+    m.column(side * 36, 22, 3, 8.5, 6.0, 58, 6, BONE, { jitter: 0.08 });
   }
   m.box(0, 22, 58, 92, 10, 8, STONE);
   m.box(0, 22, 66, 62, 8, 5, BONE);
-  m.box(0, 2, -1, 22, 14, 12, STONE); // Hel's dais / bargain altar
-  hallMesh = m.build();
+  m.box(0, 2, -1, 24, 16, 12, STONE); // Hel's dais / bargain altar
+  m.box(0, 2, 11, 20, 12, 1.5, BONE);
+  hallMesh = buildNoLod(m);
   return hallMesh;
 }
 
 /** Chunky voxel Hel: half living pale skin, half spectral dark-blue shadow, hooded cloak. */
-function getHelMesh(): Mesh3D {
+export function getHelMesh(): Mesh3D {
   if (helMesh) return helMesh;
   const m = makeModel(11, 11, 17, (x, y, z) => {
     const dx = x - 5, dy = y - 5;
@@ -123,20 +141,23 @@ export function drawHelheim(f: FrameCtx): void {
   const lanternZ = hero.z + 8.8;
   const emberK = clamp(realm.ember / Math.max(1, realm.emberMax), 0, 1);
 
-  const points: RigPointLight[] = [{
+  const flick = lanternFlicker(s.animT, s.calm);
+  const heroLight: RigPointLight = {
     x: lanternX + rightX * 3.5, y: lanternY + rightY * 3.5, z: lanternZ + 2.2,
-    r: 1, g: 0.72 + 0.1 * emberK, b: 0.44, intensity: 0.8 + 0.7 * emberK, range: Math.max(40, rs.light), shadow: 1, shadowHole: 3,
-  }];
+    r: 1, g: 0.72 + 0.1 * emberK, b: 0.44, intensity: (0.8 + 0.7 * emberK) * flick, range: Math.max(40, rs.light), shadow: 1, shadowHole: 3,
+  };
+  const extras: RigPointLight[] = [];
   if (hel.y - hero.y < 520) {
-    points.push({ x: hel.x, y: hel.y + 8, z: 24, r: 0.58, g: 0.52, b: 0.85, intensity: 1.4, range: 170 });
+    extras.push({ x: hel.x, y: hel.y + 8, z: 24, r: 0.58, g: 0.52, b: 0.85, intensity: 1.4, range: 170 });
   }
+  const points = budgetRealmLights(heroLight, extras, hero.y, fb.gpuOnly);
   f.flashes.appendTo(points, fb.gpuOnly ? 16 : 8);
   fb.setLights({
     ambientR: 0.06, ambientG: 0.05, ambientB: 0.1,
     groundR: 0.04, groundG: 0.03, groundB: 0.06,
     sunDirX: 0.2, sunDirY: -0.4, sunDirZ: 0.9,
     sunR: 0.04, sunG: 0.04, sunB: 0.08,
-    points: points.slice(0, fb.gpuOnly ? 16 : 8),
+    points,
   });
   prof?.end("setup");
 
@@ -150,6 +171,18 @@ export function drawHelheim(f: FrameCtx): void {
   prof?.end("terrain");
 
   prof?.begin("props");
+  // Drifting pale spectral soul-wisps floating along Helheim's descent.
+  if (!s.calm) {
+    const g = fb.glowPaint;
+    fb.glowPaint = 200;
+    for (let k = 0; k < 6; k++) {
+      const wy = hero.y - 40 + ((k * 78 + s.animT * 0.25) % 380);
+      const wx = hCenterX(wy) + Math.sin(s.animT * 0.03 + k * 2.3) * (HEL_HALF - 10);
+      const wz = 8 + Math.sin(s.animT * 0.06 + k * 1.9) * 5;
+      fb.drawBox(cam, wx - 1.1, wy - 1.1, wz - 1.1, wx + 1.1, wy + 1.1, wz + 1.1, 158, 198, 224, false, 1);
+    }
+    fb.glowPaint = g;
+  }
   if (hel.y - hero.y < 520) {
     fb.drawMesh(cam, getHelHallMesh(), hel.x, hel.y, 0, 0, 1, 1.1);
     fb.drawMesh(cam, getHelMesh(), hel.x, hel.y + 6, 11, 0, 1, 1.15);
@@ -169,7 +202,7 @@ export function drawHelheim(f: FrameCtx): void {
   if (realm.ember > 0) {
     drawVoxelFlame(fb, cam, { x: lanternX, y: lanternY, baseZ: lanternZ - 0.9, size: 0.14 + 0.16 * emberK, heat: 0.5 + 0.4 * emberK, glowK: 1, daylight: 0, t: s.t, calm: s.calm, emberBed: false, smoke: false });
   }
-  s.deaths.length = 0;
+  flushRealmDeaths(f, "#9b8ac4", [0.62, 0.56, 0.88]);
   for (const p of s.particles) {
     const [r, g, b] = rgb(p.color);
     const sz = Math.max(0.6, p.size * 0.45);
@@ -202,6 +235,7 @@ export function drawHelheim(f: FrameCtx): void {
   f.circle(lx + 3, top + 3, 3, accent);
   f.text(`HELHEIM · ${hStretchAt(s.hero.y)}`, lx + 9, top + 1, accent);
   drawHudHealth(f, rx, top + 10);
+  drawBoundEmberHud(f, rx, top + 1);
   const k = clamp(realm.ember / Math.max(1, realm.emberMax), 0, 1);
   const label = `EMBER ${Math.ceil(realm.ember)}`;
   f.text(label, lx, top + 10, k < 0.25 ? "#ff6b4a" : "#ffb347");
@@ -216,6 +250,31 @@ export function drawHelheim(f: FrameCtx): void {
       elapsed: Math.max(0, s.bannerDuration - s.bannerTimer), calm: s.calm, lx: hud.content.lx, rx: hud.content.rx,
     });
   }
+  if (rs.helBargainOpen) {
+    drawHelBargain(f);
+    prof?.end("hud");
+    return;
+  }
   if (s.controllerMode !== "remote") drawActionButton(f);
   prof?.end("hud");
+}
+
+function drawHelBargain(f: FrameCtx): void {
+  const s = f.sim, rs = s.realmSystem;
+  const rects = s.helBargainRects();
+  const { x, y, w } = rects[0];
+  f.bevelPanel({ x: x - 8, y: y - 24, w: w + 16, h: rects.length * 28 + 26 }, { bg: "#181426", border: "#9b8ac4" });
+  f.textC("HEL'S BARGAIN", x + w / 2, y - 16, "#d8d0ff");
+  const woodLabel = rs.lastFallWood > 0 ? `+${rs.lastFallWood} FALLEN WOOD & +15 HP` : "+6 WOOD & +15 HP";
+  const rows = [
+    { key: "1", title: "RESTORE LOST PACK", sub: `-${HEL_BARGAIN_COST} EMBER · ${woodLabel}`, color: "#9be0ff" },
+    { key: "2", title: "BARGAIN FOR FIRE", sub: `-${HEL_BARGAIN_COST} EMBER · +24 HEARTH FIRE`, color: "#ffb347" },
+    { key: "3", title: "KEEP YOUR EMBER", sub: "0 EMBER · WALK BACK OUT", color: "#c8b4ff" },
+  ];
+  rects.forEach((r, i) => {
+    const row = rows[i];
+    f.bevelPanel(r, { bg: "#262038", border: row.color });
+    f.text(`${row.key}  ${row.title}`, r.x + 6, r.y + 4, row.color);
+    f.text(row.sub, r.x + 6, r.y + 13, "#d8d0ec");
+  });
 }
