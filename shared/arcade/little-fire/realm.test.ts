@@ -793,9 +793,10 @@ it("previews a capped bargain and never invents a lost pack", () => {
 
 describe("Playable realm routes", () => {
   for (const id of [...REALM_BRANCHES.map(b => b.id), "helheim" as const]) {
-    it(`walks to ${id} and back`, () => {
+    const classes = id === "helheim" ? ["melee"] as const : ["melee", "range", "magic", "keeper"] as const;
+    it.each(classes)(`walks to ${id} and back as %s`, hero => {
       const s = new LittleFireSim(SIZE);
-      for (const _stage of playRealm(s, id)) s.step();
+      for (const _stage of playRealm(s, id, hero)) s.step();
       expect(s.realm, `stopped at ${s.hero.x}, ${s.hero.y}`).toBeNull();
       expect(s.realmSystem.lastTrip).toMatchObject({ destination: id, outcome: "heimdall" });
       expect(s.hasAttemptedCave).toBe(true);

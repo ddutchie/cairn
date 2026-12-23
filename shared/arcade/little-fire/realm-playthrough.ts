@@ -3,14 +3,15 @@ import { caveBotStep } from "./autopilot";
 import { branchSpot, bridgePoint, DREAM, HOLES, REALM_BRANCHES, type RealmBranchId } from "./bifrost";
 import { hCenterX } from "./helheim";
 import { GIANTS, jCenterX } from "./jotunheim";
+import type { HeroClass } from "./models";
 import { mCenterX } from "./muspelheim";
 import { nCenterX } from "./niflheim";
 import type { LittleFireSim } from "./sim";
 import { sCenterX } from "./svartalfheim";
 import { HELHEIM_DAY } from "./systems/realm";
 
-export function* playRealm(s: LittleFireSim, id: RealmBranchId | "helheim") {
-  s.startGame("melee");
+export function* playRealm(s: LittleFireSim, id: RealmBranchId | "helheim", hero: HeroClass = "melee") {
+  s.startGame(hero);
   s.day = id === "helheim" ? HELHEIM_DAY : 13;
   s.fire.fuel = 90;
   const rs = s.realmSystem;
