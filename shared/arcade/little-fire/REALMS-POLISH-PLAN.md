@@ -2,6 +2,43 @@
 
 Every realm in `REALMS-PLAN.md` is now built, rendered in A Little Fire's native voxel + dynamic `LowPoly(..., true)` style, covered by `realm.test.ts` (39 tests), and visually checked in headless WebGL2. This document lists the concrete next-tier improvements for a deeper pass with a larger model.
 
+## Game Feel & Existing Engine Reuse (from inspecting the main game & cavern)
+
+Comparing `passes/realm/*` and `systems/realm.ts` against `passes/cave/cave.ts`, `arrival-camera.ts`, `feedback.ts`, `passes/fx.ts`, and `light-budget.ts` turned up high-leverage upgrades that immediately make the realms feel like the same handcrafted game:
+
+1. **Reuse `light-budget.ts` (`assignShadows`, `budgetLights`, `edgeFade`)**
+   - The cavern smoothly fades distant point lights over a margin instead of hard-culling at `±480` and blindly `.slice(0, limit)`.
+   - Adopting `budgetLights` + `edgeFade` in Niflheim (hot springs), Svartalfheim (forges), Muspelheim (lava vents), and Bifröst (lit posts) eliminates light pop-in as you walk and guarantees safe mobile light budgets.
+
+2. **Reuse `buildNoLod()` (`m.lod = undefined`) on architectural props**
+   - `passes/cave/cave.ts` strips auto-LOD from box-built props so thin pillars, iron gates, and posts never disappear at distance.
+   - Apply the same to rune posts, Svartalfheim's barred gates, Hvergelmir's monoliths, Surtr's gate, and Hel's bone pillars.
+
+3. **Reuse `drawSlamRings()` from `passes/fx.ts` in Jötunheim**
+   - Replace the 12-box floating ring around waking giants with the game's crisp `drawSlamRings()` shockwave telegraph so giant slams feel identical in weight and clarity to Titan slams.
+
+4. **Reuse `FeedbackGate` haptic & audio event names (`feedback.ts`)**
+   - Jötunheim's giant slam currently pushes `"storm-gust"`; push **`"foe-titan-slam"`** instead so players get the real heavy 0.78-intensity bass slam rumble and haptic pattern.
+   - Add crisp existing cues on realm actions: `"trade"` / `"boon"` at Hel's bargain and keeper gifts, `"sting-level"` when Svartalfheim's gates open, `"fire-sputter"` when Muspelheim flares or vents sparks.
+
+5. **Add `ArrivalCamera` profile for the World Tree root (`arrival-camera.ts`)**
+   - Approaching camps, the hearth, or an open cavern mouth gently zooms and tilts via `arrivalWeight()` in `arrival-camera.ts`.
+   - Adding an `openRoot` / `root` profile in `arrival-camera.ts` makes discovering the World Tree on the valley rim feel just as cinematic as finding an open cave mouth.
+
+6. **Bring back death shatter & lantern life**
+   - Realm passes currently clear `s.deaths.length = 0;` silently. Trigger a crisp cold-shatter / cinder puff burst (matching `shatterFoe` in `passes/foes.ts`) when snuffers and frost wraiths go down so swatting them feels punchy.
+   - Add subtle per-frame flame flicker to every realm's lantern light + rising spark/ember motes when standing in a warm spot (golden embers at lit posts/forges, teal vapor at hot springs).
+   - In Jötunheim, draw a tiny closed-iron shutter box around the lantern when `shuttered === true` so the stealth toggle is visually unmistakable on the hero model itself.
+
+7. **Environmental storytelling & set-dressing parity with `cave.ts`**
+   - Add lightweight cached LowPoly/voxel scatter props along each realm's corridor margins:
+     - **Bifröst:** tiny floating rune shards beside post platforms.
+     - **Niflheim:** frozen pine stumps, cracked glacier cairns, ice crystals near springs.
+     - **Jötunheim:** mossy boulders, giant footprints along the ridge, stone cairns.
+     - **Svartalfheim:** ingot stacks, forge tongs, hanging lanterns along the bronze pillars.
+     - **Muspelheim:** jagged basalt spires, glowing obsidian crystals, drifting ash embers.
+     - **Helheim:** weathered bone piles, cracked headstones, drifting pale soul-wisps.
+
 ## P0 — Gameplay Wiring & True End-to-End Loops
 
 1. **Svartalfheim's Dwarf-forged Grate (`hasGrate`, `GRATE_DAMAGE_MULT = 0.7`)**
