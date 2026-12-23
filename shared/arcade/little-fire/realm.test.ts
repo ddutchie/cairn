@@ -3,16 +3,16 @@ import { describe, expect, it } from "vitest";
 import type { LittleFireSave, ValhallaRecord } from "./save";
 import { LittleFireSim } from "./sim";
 import {
-  branchSpot, BRIDGE_LEN, bridgePoint, deckZ, DREAM, DREAM_DOOR, HEIMDALL_Y, HOLES, inDreamCamp, onBridge, POSTS,
+  branchSpot, BRIDGE_LEN, bridgePoint, deckZ, DREAM, DREAM_DOOR, HEIMDALL_Y, HOLES, inDreamCamp, bTrail, onBridge, POSTS,
   postSpot, RATATOSKR, REALM_BRANCHES, REALM_X, SPANS,
 } from "./bifrost";
 import {
-  HOT_SPRINGS, HVERGELMIR_Y, hvergelmirSpot, inSpring, nCenterX, nFloorZ, NIFLHEIM_X, onNiflheim, springSpot,
+  HOT_SPRINGS, HVERGELMIR_Y, hvergelmirSpot, inSpring, nCenterX, nFloorZ, NIFLHEIM_X, nTrail, onNiflheim, springSpot,
 } from "./niflheim";
-import { GIANTS, giantSpot, HALL_Y, hallSpot, jCenterX, jFloorZ, JOTUNHEIM_X, onJotunheim } from "./jotunheim";
-import { FORGES, forgeSpot, GATES_Y, onSvartalfheim, sCenterX, SMITH_Y, smithSpot, SVARTALFHEIM_X } from "./svartalfheim";
-import { LAVA_VENTS, mCenterX, MUSPELHEIM_X, nearVent, onMuspelheim, SURTR_Y, surtrSpot, ventSpot } from "./muspelheim";
-import { hCenterX, HEL_Y, HELHEIM_X, helSpot, onHelheim } from "./helheim";
+import { GIANTS, giantSpot, HALL_Y, hallSpot, jCenterX, jFloorZ, JOTUNHEIM_X, jTrail, onJotunheim } from "./jotunheim";
+import { FORGES, forgeSpot, GATES_Y, sTrail, onSvartalfheim, sCenterX, SMITH_Y, smithSpot, SVARTALFHEIM_X } from "./svartalfheim";
+import { LAVA_VENTS, mCenterX, MUSPELHEIM_X, nearVent, mTrail, onMuspelheim, SURTR_Y, surtrSpot, ventSpot } from "./muspelheim";
+import { hCenterX, HEL_Y, HELHEIM_X, helSpot, hTrail, onHelheim } from "./helheim";
 import { OATH_BY_ID } from "./oaths";
 import {
   CATCH_COST, compass, EMBER_DRAIN, EMBER_MAX, EMBER_STEP, emberLight, GIANT_SLAM_COST, GIANT_SLAM_WARN,
@@ -805,6 +805,21 @@ describe("Playable realm routes", () => {
       expect(s.realm, `stopped at ${s.hero.x}, ${s.hero.y}`).toBeNull();
       expect(s.realmSystem.lastTrip).toMatchObject({ destination: id, outcome: "heimdall" });
       expect(s.hasAttemptedCave).toBe(true);
+    });
+  }
+});
+
+describe("split terrain", () => {
+  for (const [trail, walkable] of [
+    [bTrail, onBridge], [mTrail, onMuspelheim], [nTrail, onNiflheim],
+    [jTrail, onJotunheim], [sTrail, onSvartalfheim], [hTrail, onHelheim],
+  ] as const) {
+    it(`keeps both routes through ${trail.labels.join(" / ")} open and the gap impassable`, () => {
+      for (let y = trail.start; y <= trail.end; y += trail.step / 2) {
+        expect(walkable(trail.mid(y, -1), y)).toBe(true);
+        expect(walkable(trail.mid(y, 1), y)).toBe(true);
+        if (y > trail.start && y < trail.end) expect(walkable(trail.center(y), y)).toBe(false);
+      }
     });
   }
 });
