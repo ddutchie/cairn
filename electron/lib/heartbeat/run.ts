@@ -423,7 +423,6 @@ export async function runAutomation(
       if (row?.scratch) {
         try { scratch = JSON.parse(row.scratch) as Record<string, unknown>; } catch { /* ignore */ }
       }
-      if (tool === "todo_write") scratch.todos = readTodos((args as { todos?: unknown } | undefined)?.todos);
       scratch.currentTool = tool;
       scratch.currentToolLabel = label;
       scratch.currentToolArgs = args && typeof args === "object" ? args : undefined;
@@ -496,6 +495,22 @@ export async function runAutomation(
   };
   // What stays on the finished run: what it made, and how far its checklist got.
   let todos: ChecklistItem[] = [];
+  // The call event fires for refused calls too, so a list only counts once its result succeeds.
+  const proposedTodos = new Map<string, ChecklistItem[]>();
+  const acceptTodos = (callId: string, ok: boolean | undefined) => {
+    const next = proposedTodos.get(callId);
+    proposedTodos.delete(callId);
+    if (!next || !ok) return;
+    todos = next;
+    try {
+      const row = getAutomationRunById(db, run.id);
+      let scratch: Record<string, unknown> = {};
+      if (row?.scratch) {
+        try { scratch = JSON.parse(row.scratch) as Record<string, unknown>; } catch { /* ignore */ }
+      }
+      updateAutomationRun(db, run.id, { scratch: JSON.stringify({ ...scratch, todos }) });
+    } catch { /* best-effort */ }
+  };
   const finalScratch = () => (artifacts.length > 0 || todos.length > 0 ? JSON.stringify({ artifacts, todos }) : null);
   // Navigation target for the completion notification: the first note/card the
   // run created when there is one, else the automation itself (opens the
@@ -524,13 +539,14 @@ export async function runAutomation(
     onToolCall: (call) => {
       const label = externalToolLabel(call.name, db);
       currentTool(call.name, label, call.args);
-      if (call.name === "todo_write") todos = readTodos(call.args?.todos);
+      if (call.name === "todo_write" && call.callId && Array.isArray(call.args?.todos)) proposedTodos.set(call.callId, readTodos(call.args.todos));
       logTool(call.name, label, call.args);
       emitRun("tool", { tool: call.name, label, args: call.args, status: "start", callId: call.callId });
     },
     onToolResult: (result) => {
       recordArtifact(result.name, result.meta?.cairnRef as { type: "note" | "task"; id: string; title: string } | undefined);
       logToolDone(result.name, result.ok, result.output, result.error);
+      if (result.callId) acceptTodos(result.callId, result.ok);
       flushLog();
       emitRun("toolDone", { tool: result.name, ok: result.ok, output: result.output, error: result.error, callId: result.callId });
     },

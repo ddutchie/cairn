@@ -559,7 +559,7 @@ export function AutomationsView() {
       <RunWatcherModal
         automation={watchedAutomation}
         runId={watchedRunId}
-        savedTodos={runScratchTodos(watchedAutomation && lastRuns[watchedAutomation.id]?.id === watchedRunId ? lastRuns[watchedAutomation.id] : undefined)}
+        savedRun={watchedAutomation ? lastRuns[watchedAutomation.id] : undefined}
         onClose={() => { setWatchedAutomation(null); setWatchedRunId(null); }}
       />
     </div>

@@ -381,6 +381,12 @@ describe("runAutomation folder plumbing", () => {
     let midRun: string | null = null;
     runEngineMock.mockImplementation(() => {
       fireToolStart("todo_write", "todo_write", { todos });
+      fireToolEnd("todo_write", true, "ok");
+      // Neither a refused update nor one without a list replaces it.
+      fireToolStart("todo_write", "todo_write", { todos: [{ content: "Refused", status: "cancelled" }] });
+      fireToolEnd("todo_write", false, "invalid arguments");
+      fireToolStart("todo_write", "todo_write", {});
+      fireToolEnd("todo_write", false, "invalid arguments");
       midRun = getAutomationRunById(db, run.id)!.scratch;
       return Promise.resolve({ ok: false, error: "provider down" });
     });

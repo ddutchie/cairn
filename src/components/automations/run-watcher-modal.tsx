@@ -7,7 +7,8 @@ import { ModalShell } from "@/components/ui/modal-shell";
 import { DialogClose } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import type { Automation } from "@/store/slices/automations";
+import type { Automation, AutomationRun } from "@/store/slices/automations";
+import { runScratchTodos } from "./automation-format";
 import { automationsClient } from "@/lib/ipc/automations";
 import { persist } from "@/lib/ipc/client";
 import { TodoChecklist } from "@/components/ui/todo-checklist";
@@ -28,13 +29,13 @@ function sendApproval(callId: string, approved: boolean, grant?: "always") {
 export function RunWatcherModal({
   automation,
   runId,
-  savedTodos,
+  savedRun,
   onClose,
 }: {
   automation: Automation | null;
   runId: string | null;
-  /** The checklist stored on the run, for one written before this view opened. */
-  savedTodos: ChecklistItem[];
+  /** The automation's latest run row: its checklist covers one written before this view opened. */
+  savedRun: AutomationRun | undefined;
   onClose: () => void;
 }) {
   interface ToolChip {
@@ -51,7 +52,10 @@ export function RunWatcherModal({
   const [tools, setTools] = useState<ToolChip[]>([]);
   const [finished, setFinished] = useState(false);
   const [liveTodos, setLiveTodos] = useState<ChecklistItem[] | null>(null);
-  const todos = liveTodos ?? savedTodos;
+  // Kept, because the next scheduled run replaces `savedRun` while this one is still on screen.
+  const [keptRun, setKeptRun] = useState<AutomationRun | undefined>(undefined);
+  if (savedRun && savedRun.id === runId && savedRun !== keptRun) setKeptRun(savedRun);
+  const todos = liveTodos ?? runScratchTodos(keptRun?.id === runId ? keptRun : undefined);
   // Every call the run is waiting on, oldest first; the card shows the first.
   const [approvals, setApprovals] = useState<Array<{ tool: string; label: string; callId: string }>>([]);
   const approval = approvals[0] ?? null;
@@ -62,6 +66,8 @@ export function RunWatcherModal({
     setRecipe(null); setAssistant(""); setThought(""); setTools([]); setLiveTodos(null); setFinished(false); setApprovals([]); /* eslint-disable-line react-hooks/set-state-in-effect */
     if (!runId) return;
     const toolSeq = { n: 0 };
+    // A refused todo_write still sends its call, so a list is shown once its result succeeds.
+    const proposed = new Map<string, ChecklistItem[]>();
     const addApproval = (a: { tool: string; label: string; callId: string }) =>
       setApprovals((p) => (p.some((x) => x.callId === a.callId) ? p : [...p, a]));
     // Asks raised before this modal opened are not replayed as events: fetch them.
@@ -87,17 +93,20 @@ export function RunWatcherModal({
           // updaters twice in StrictMode, so mutating toolSeq.n inside would
           // skip keys and leave the counter inconsistent.
           const key = `${e.tool}:${toolSeq.n++}`;
-          if (e.tool === "todo_write") setLiveTodos(readTodos(e.args?.todos));
+          if (e.tool === "todo_write" && e.callId && Array.isArray(e.args?.todos)) proposed.set(e.callId, readTodos(e.args.todos));
           setTools((p) => [...p, { key, name: e.tool ?? "?", label: e.label ?? e.tool ?? "tool", status: "running" }]);
           break;
         }
-        case "toolDone":
+        case "toolDone": {
+          const next = e.callId ? proposed.get(e.callId) : undefined;
+          if (next && e.ok) setLiveTodos(next);
           setTools((p) => p.map((t) =>
             t.name === e.tool && t.status === "running"
               ? { ...t, status: e.ok ? "done" : "error", output: e.output }
               : t,
           ));
           break;
+        }
         case "approval":
           if (e.callId) addApproval({ tool: e.tool ?? "tool", label: e.label ?? e.tool ?? "tool", callId: e.callId });
           break;
