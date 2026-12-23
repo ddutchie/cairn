@@ -1,120 +1,88 @@
-# A Little Fire: Realms Improvement & Polish Plan
+# A Little Fire — Realms polish plan
 
-Every realm in `REALMS-PLAN.md` is now built, rendered in A Little Fire's native voxel + dynamic `LowPoly(..., true)` style, covered by `realm.test.ts` (39 tests), and visually checked in headless WebGL2. This document lists the concrete next-tier improvements for a deeper pass with a larger model.
+Planning baseline — `d6efef10`, after the first polish pass. This is a production plan. Findings below come from source inspection and simulation tests. Visual, listening and device checks remain open.
 
-## Game Feel & Existing Engine Reuse (from inspecting the main game & cavern)
+**Make the player feel the journey in the next night at home.** At dawn they should have a reason to choose one expedition over another. In the realm they should read danger from the landscape, make a decision with their lantern and see its consequences. Back home they should recognize what they brought back even if they skipped the story card.
 
-Comparing `passes/realm/*` and `systems/realm.ts` against `passes/cave/cave.ts`, `arrival-camera.ts`, `feedback.ts`, `passes/fx.ts`, and `light-budget.ts` turned up high-leverage upgrades that immediately make the realms feel like the same handcrafted game:
+Keep the small voxel figures, low-poly terrain, dark negative space and single warm flame. Keep the shared daily cave/tree attempt, free camp retreat, persistent posts and safe return on failure. Avoid adding currencies, daily quests or another upgrade screen.
 
-1. **Reuse `light-budget.ts` (`assignShadows`, `budgetLights`, `edgeFade`)**
-   - The cavern smoothly fades distant point lights over a margin instead of hard-culling at `±480` and blindly `.slice(0, limit)`.
-   - Adopting `budgetLights` + `edgeFade` in Niflheim (hot springs), Svartalfheim (forges), Muspelheim (lava vents), and Bifröst (lit posts) eliminates light pop-in as you walk and guarantees safe mobile light budgets.
+## 1. Fix trust in the controls and the rules
 
-2. **Reuse `buildNoLod()` (`m.lod = undefined`) on architectural props**
-   - `passes/cave/cave.ts` strips auto-LOD from box-built props so thin pillars, iron gates, and posts never disappear at distance.
-   - Apply the same to rune posts, Svartalfheim's barred gates, Hvergelmir's monoliths, Surtr's gate, and Hel's bone pillars.
+Do these as separate, testable changes before tuning difficulty.
 
-3. **Reuse `drawSlamRings()` from `passes/fx.ts` in Jötunheim**
-   - Replace the 12-box floating ring around waking giants with the game's crisp `drawSlamRings()` shockwave telegraph so giant slams feel identical in weight and clarity to Titan slams.
+- [ ] **Walk where you tap.** In `render.ts → pickWorld`, the realm raycast accepts only dream camp and bridge terrain. The five other maps have their own coordinates. Use the active map's footprint and floor elevation for picking, then apply `RealmSystem.walkable` for movement. Preserve bridge fall rules, closed gates and void misses. Project known floor points through each live camera, tap them back and verify movement on flat ground, a bend and a slope. Repeat on touch with the action button under the thumb.
+- [ ] **Tell the truth on return.** In `systems/realm.ts`, every successful destination records “heimdall” and `emberOut()` always describes a fading bridge. Record optional destination, cause, actual fuel gained after caps and gift alongside the old outcome. Capture before clearing realm state and finish accounting after applying the reward. Read old saves with neutral wording. Use the same facts for the card, Ratatoskr and dawn gossip. Test a full hearth, a cold failure, a flare, a bargain and a camp refund. Never credit returned lantern fuel twice.
+- [ ] **Give venting a real cost.** `ventSpark()` floors the meter at four but still attacks at four. Charge six for the full blast, require at least ten and dim the action below that. Check held input and repeated taps. At nine there should be no damage, sound or knockback. At ten one blast should leave four. Verify a player can always vent during a flare.
+- [ ] **Make a full lantern an informed choice.** Muspelheim accepts 30 and starts a 90-tick failure window immediately. Show projected heat at the arch and offer to return one share before departure. Preserve deliberate full starts. Distinguish the warning from the vent response, which currently share `fire-sputter`. Keep Coal available for arriving below the limit after recovery, as today. Reserve the extra mastery score for zero trip-wide flares using `r.flares`. Test no flare, recovered flare, active flare and already-used Coal.
+- [ ] **Verify the physical route.** Walk from the valley to each reward without setting hero coordinates, including the deep cavern entrance to Hel. Record the first point where the camera, prompt or collision disagrees with a visible surface. Cover retreat, dusk lockout, reload, Bound Ember and the night-12 gate. Existing destination tests alone cannot establish this.
 
-4. **Reuse `FeedbackGate` haptic & audio event names (`feedback.ts`)**
-   - Jötunheim's giant slam currently pushes `"storm-gust"`; push **`"foe-titan-slam"`** instead so players get the real heavy 0.78-intensity bass slam rumble and haptic pattern.
-   - Add crisp existing cues on realm actions: `"trade"` / `"boon"` at Hel's bargain and keeper gifts, `"sting-level"` when Svartalfheim's gates open, `"fire-sputter"` when Muspelheim flares or vents sparks.
+## 2. Build one complete journey first
 
-5. **Add `ArrivalCamera` profile for the World Tree root (`arrival-camera.ts`)**
-   - Approaching camps, the hearth, or an open cavern mouth gently zooms and tilts via `arrivalWeight()` in `arrival-camera.ts`.
-   - Adding an `openRoot` / `root` profile in `arrival-camera.ts` makes discovering the World Tree on the valley rim feel just as cinematic as finding an open cave mouth.
+**Start with Muspelheim.** Its reversed fuel rule, six vents, imp chasers and one-use Coal exercise nearly every part of the loop. Keep tuning changes isolated until this journey works.
 
-6. **Bring back death shatter & lantern life**
-   - Realm passes currently clear `s.deaths.length = 0;` silently. Trigger a crisp cold-shatter / cinder puff burst (matching `shatterFoe` in `passes/foes.ts`) when snuffers and frost wraiths go down so swatting them feels punchy.
-   - Add subtle per-frame flame flicker to every realm's lantern light + rising spark/ember motes when standing in a warm spot (golden embers at lit posts/forges, teal vapor at hot springs).
-   - In Jötunheim, draw a tiny closed-iron shutter box around the lantern when `shuttered === true` so the stealth toggle is visually unmistakable on the hero model itself.
+1. **Choose at dawn.** Let Ratatoskr comment on the actual hearth. A low fire makes Coal attractive. At the arch show “Heat rises here · Coal fills the hearth once” or the repeat reward. Show the fuel left at home and the daily attempt cost before committing. Keep the valley clock paused under the existing rules.
+2. **Teach in safety.** At the first vent, cooled black stone curls around an orange seam. Ash lifts before the meter rises faster. Give the player distance to see the seam, step aside and compare the gain rate. Show a six-unit notch when a blast is affordable.
+3. **Ask for a choice.** Shape the middle bend into a short hot inside line and a cooler outside shelf. Both rejoin in sight of Surtr. Use the same vent radius for the heated ground, audio and simulation. Keep both paths visible at phone width. Vent early for margin or save the blast to push back a chaser.
+4. **Let the player recover.** At the limit the lantern shell opens, the meter contracts over 90 ticks and a chaser approaches. A successful vent snaps it shut and leaves a cooling ring. On failure say “The lantern burst. Vent before the shell opens.” Show the actual loss and next available attempt.
+5. **Pay off at home.** Cut from Surtr lifting a coal with tongs to the same bright core settling under the valley logs. Show the actual fuel change. On later visits, show remaining heat as the reward. Keep the effect brief and skippable. In calm mode use a steady glow.
+6. **Test the decision.** Compare 10, 20 and 30 starting ember, each with a weak and a nearly full hearth where legal. Record time to first warning, vents used, flares, net home fuel and the player's explanation of their route. If one start always wins, tune exposure and payout before adding enemies.
 
-7. **Environmental storytelling & set-dressing parity with `cave.ts`**
-   - Add lightweight cached LowPoly/voxel scatter props along each realm's corridor margins:
-     - **Bifröst:** tiny floating rune shards beside post platforms.
-     - **Niflheim:** frozen pine stumps, cracked glacier cairns, ice crystals near springs.
-     - **Jötunheim:** mossy boulders, giant footprints along the ridge, stone cairns.
-     - **Svartalfheim:** ingot stacks, forge tongs, hanging lanterns along the bronze pillars.
-     - **Muspelheim:** jagged basalt spires, glowing obsidian crystals, drifting ash embers.
-     - **Helheim:** weathered bone piles, cracked headstones, drifting pale soul-wisps.
+## 3. Give each place a history and a job
 
-## P0 — Gameplay Wiring & True End-to-End Loops
+Use three beats per journey — a safe example, a choice under pressure, then a quiet landmark. The player should be able to follow the story from physical evidence alone. The following are proposed edits to the existing locations.
 
-1. **Svartalfheim's Dwarf-forged Grate (`hasGrate`, `GRATE_DAMAGE_MULT = 0.7`)**
-   - Currently stored and persisted on `RealmSystem`, and granted by the Master Smith.
-   - Wire `sim.realmSystem.hasGrate ? GRATE_DAMAGE_MULT : 1` into surface storm-gust hearth damage and brute/raider fire-bite damage sites in `sim.ts` / `systems/foes.ts` / `systems/clock.ts`.
-   - Add a unit test verifying a brute bite and storm gust take 30% less fuel with `hasGrate === true`.
+| Place | Evidence in the world | Decision and consequence |
+| --- | --- | --- |
+| Valley root and dream camp | Repeat the hearth's chipped stone in its reflection. Bind each arch to the same root with local repairs. Ratatoskr turns toward the branch relevant to tonight. | Preview danger, real unlock condition, first or repeat gift and cost at the arch. Keep Hel's entrance below the cavern. Give its absence a clue through a root disappearing into stone. |
+| Bifröst and Valhalla | Broken deck fasteners lead to missing spans. A line of repaired posts points to Heimdall. After night 12 open the sightline beyond his gate. | Light a post for shelter and future crossings or carry more home. Show the next gift threshold. Echo the horn at the affected raid and show its bearing. |
+| Niflheim | Frozen runoff becomes wet rock near a spring. A snapped sled lies downwind of the first squall. Hvergelmir feeds the same channel. | Follow the longer warm bank or glide across exposed ice. Teach stopping distance before a wraith can latch. Show resin on the logs when its night effect applies. |
+| Jötunheim | Footprints dwarf the hero. The same masonry that forms a stair becomes a bench at the Giantess's hall. | Shutter to pass sleepers, open briefly to read a broken edge. Test whether staying shuttered throughout is optimal before adding gaps. Show the Hearthstone extending the actual fire ring and its capacity to 115. |
+| Svartalfheim | Ore carts, clinker and worn tracks connect bellows to bars. Chains pull taut before the gate rises. | Put the price and +10 return bonus in view before choosing the twin forges. Show the installed Grate catching sparks on the first mitigated gust or bite. |
+| Muspelheim | Match the notch on Surtr's tongs to the mark on the Keeper's hearth iron. Burn tracks trace the hot line. | Use the journey above. A recovered run can still earn Coal. A repeat visit can bank heat without another Coal. |
+| Helheim | Carry the cavern's broken timber down through the roots. At Hel's hall the lost bundle sits on the far side of the bargain. | Preview recoverable wood, capped fire gain and the keep option. Make unavailable trades legible. On return place the recovered bundle beside the woodpile. Leave the silence intact. |
 
-2. **Helheim entry from the cavern's deepest chamber**
-   - `realmSystem.enterHelheim()` exists and works cleanly, but needs an actual in-world doorway/altar inside the deepest cavern chamber (Act IV, `day >= 10`) with a contextual button (`DESCEND TO HELHEIM`) so players can enter naturally without a debug call.
-   - Add a **real bargain choice** at Hel's Hall: instead of auto-trading 8 ember for +24 lost fire, let the player choose between:
-     - Restore a relic/boon lost or unowned (or lost wood from the last cavern fall),
-     - Trade ember for hearth fire,
-     - Keep all ember and walk back out.
+**Repeat visits.** Show the current reward before spending the attempt. For permanent gifts already owned, first test a personal best such as a quiet crossing or fewer flares, recorded locally with no new power. If testers still see no reason to return, trial a single night benefit tied to the existing gift. Compare against cave choice and watch for a route that dominates every dawn.
 
-3. **Realms in Valhalla (`inValhalla(day)`)**
-   - Heimdall's gate currently updates its card to `"VALHALLA GATE"` after night 12.
-   - Consider adding a distinct visual banner/aurora flare over Heimdall's Gate when `inValhalla(day)` is true, plus a dedicated Valhalla boon or direct oath trigger when crossing.
-   - Audit `bound-ember` oath balance: currently burns `BURN_DAY` per tick while outside the dream camp and floors at `1` fuel so it can't silently kill the run inside a realm. Verify whether it should also apply `dayChill` and `weatherMult`, and ensure the HUD shows a clear indicator when the home hearth is burning.
+## 4. Mesh and asset pass
 
-## P1 — Mechanics & Hazard Depth Per Realm
+The previous pass added branch arches, four keepsakes, model catalogue entries, shared light budgeting, death effects and warm motes. Start from those assets. Use `passes/world-tree.ts`, `passes/realm/*.ts`, `passes/cave/cave.ts` and `../model-viewer/little-fire-catalogue.ts`. Check the existing catalogue first and add missing environment pieces and state variants.
 
-1. **Bifröst (`passes/realm/bifrost.ts`, `systems/realm.ts`)**
-   - Add subtle broken-plank warning glints or edge dust particles so holes read even earlier under a dim ember.
-   - Playtest the trailing behind-the-hero camera on a narrow phone viewport (`233×320`) vs unfolded (`320×320`); verify `hudFrame()` never overlaps the gate lintel or rune post prompt.
-   - Add a brief flash-of-light return transition when Heimdall sends the hero home.
+| Asset family | Work to do | Approval check |
+| --- | --- | --- |
+| Root, altar, camp, doorway, branch decks, arches, stump and keepsakes | Sink supports into terrain, join roots across seams, give the door a sill. Match crystal, stone, grate and coal to their full-size counterparts. | From the play camera, identify each unlocked route in grayscale and distinguish owned from available gifts. |
+| Bridge pieces, holes, shards, posts and gates | Give exposed edges thickness and broken undersides. Pin shards to a visible break. Keep intentional voids clean. | Traverse every join in both directions. No false walkable lips, flickering coplanar faces or disappearing rails. |
+| Valley, ridge, hall, lava field and descent tiles | Vary large profiles before scatter. Continue strata, drainage, soot and wear across tile boundaries. Seed detail by world position and keep the lane clear. | Inspect three consecutive tiles at each bend with fog and bloom off. No visible repeat stripe, floating debris or collision implied by decorative clutter. |
+| Springs, giant warning areas, forges, bars, slag and vents | Ground them with wet rims, compressed earth, sockets, tracks and cooled crust. Animate anticipation, impact and settling from simulation state. | Overlay hazard radii, gate bounds and timing. The last safe position remains readable with effects disabled. |
+| Hvergelmir, Giantess's hall, anvil, Surtr's gate, Hel's hall and Heimdall's gate | Give each a readable skyline, human-scale reference and one moving part. Show the destination between obstacles, then frame the host at arrival. | Keep the host visible behind the card and clear of the HUD on the narrowest screen. |
+| Hero, lantern, shutter, Ratatoskr, Heimdall, Giantess, Smith, Surtr and Hel | Check hand grips, foot contact, scale and gaze. Give each host one purposeful gesture such as setting down a hammer. Keep lantern light attached through turns. | Review idle, approach, interaction and departure at game scale. No skating, clipping, detached light or obscured face. |
+| Snuffers, wraiths, sleepers and fire imps | Separate silhouettes and motion. Fold wings on latch, drag frost behind wraiths, lift a giant's shoulder before impact, leave brief hot footprints behind imps. | Identify threat and attack state without hue or audio. Match hit, death and knockback to the visible body. |
 
-2. **Niflheim (`niflheim.ts`, `passes/realm/niflheim.ts`)**
-   - Make frost wraiths actually apply the surface **chill** slow debuff on contact/latch (not just ember drain like snuffers).
-   - Give rime ice a subtle directional momentum decay (`vx`/`vy` tail) so releasing movement visibly glides to a stop.
-   - Add subtle steam mist audio cue / ambient wind bed when entering Stretch 3 (*The Squall*).
+Cache static geometry. Keep thin structural parts intact at distance using existing helpers. Cull small scatter first. Compare normal, depth, shadow and final views at low and high settings. Directional light and local contact shadow should carry the form when bloom is absent.
 
-3. **Jötunheim (`jotunheim.ts`, `passes/realm/jotunheim.ts`)**
-   - Give sleeping giants a subtle wake-direction **vision/light cone** on the ground when `g.turns` is true, so timing your sneak feels super readable.
-   - Make the **Dark Causeway** (Stretch 3) have real hazard gaps or side drops that reward briefly opening the shutter (high risk/reward).
-   - Consider animating the giant standing up / raising its arm during `giantSlams[g.id] > 0` (either a 2-frame voxel arm rig or subtle tilt/scale squash).
+## 5. Sound and haptics
 
-4. **Svartalfheim (`svartalfheim.ts`, `passes/realm/svartalfheim.ts`)**
-   - Implement the planned **falling slag** hazard in Halls 2 & 3 (telegraphed orange ground circle, drops molten slag, costs ember if hit).
-   - Make **Twin Forges** (Hall 3) offer a meaningfully distinct reward between `GATE FORGE` (cheap, opens gate) and `RUNE FORGE` (expensive, opens gate + grants bonus weapon/score or stokes the hearth stronger on return).
-   - Add a gate-opening vertical slide animation so gates visibly rise into the ceiling when their forge is lit.
+`soundscape.ts` already selects ambient events by space. Add realm context there and trace it through the desktop and mobile consumers. Audit `foley.ts`, `audio-style.ts`, `feedback.ts` and existing clips before requesting new recordings. Leave the score unchanged.
 
-5. **Muspelheim (`muspelheim.ts`, `passes/realm/muspelheim.ts`)**
-   - Spawn **fire giant chasers** (reusing Cinder Titan / voxel Surtr-minion rig) when a flare triggers (`flareTicks > 0`) instead of only flaring to `emberOut()` at 90 ticks.
-   - Add a **vent-spark attack**: venting sparks knocks back nearby fire chasers or extinguishes embers in a ring.
-   - Make the **Muspel Coal** usable either automatically on return (current) or clearly surfaced in the HUD/story spine as the exact origin of the Keeper's first ember.
+| Place | Background and foot contact | Information the player needs |
+| --- | --- | --- |
+| Camp / Bifröst | Familiar log settle fading into air under the deck, wood to hard ringing steps | Post ignition settles into warmth. A directional gust precedes the shove. Gate and horn remain distinct. |
+| Niflheim | Filtered wind, snow compression, ice scrape | Spring hiss grows on approach. Wraith latch cuts across it and releases immediately on removal. |
+| Jötunheim | Distant breathing, grit under boots | Shutter clicks once. Inhale precedes the raised arm, impact lands with the ring and one heavy haptic. |
+| Svartalfheim | Bellows, stone to iron steps | Slag ticks overhead before impact. Chain travel ends with a latch exactly when passage becomes safe. |
+| Muspelheim | Dry crust, localized vent roar | Rising shell strain, sharp pressure release and a short cooling tail. Keep the warning audible over chasers. |
+| Helheim | Sparse drops receding into soft ash steps | Let the room fall quiet for the choice. Timber lands for wood, coals settle for fire, keep leaves only footsteps. |
 
-6. **Helheim (`helheim.ts`, `passes/realm/helheim.ts`)**
-   - Add drifting spectral wisps / pale bone arch silhouettes and a subtle cold heartbeat soundscape.
-   - Track `lastFallWood` on the sim so Hel's bargain can literally offer back the exact wood lost in your last cavern fall.
+- [ ] Crossfade spaces over roughly half a second. Stop old emitters at exit, death, pause and reload. Keep the lantern near the listener and place hazards in the world. Trigger one-shots on state changes, never once per frame.
+- [ ] Give warnings priority over footsteps and ambience. Use the existing feedback gate to avoid stacked impacts. Check a warning during combat on a mono phone speaker and headphones. Check muted play, haptics off and calm mode separately.
+- [ ] Capture each transition twice in succession. Reject doubled cues, lingering valley wildlife, repeating short loops and any warning whose visual equivalent arrives too late.
 
-## P2 — Visual Craft & Art Cohesion Pass
+## 6. Delivery and sign-off
 
-1. **Dream Camp Hub (`passes/realm/bifrost.ts`)**
-   - Now that all 5 northern branches are built, replace the stub-shaped `getBranchStubMesh()` with distinct **mini-archways per realm** so you can tell which branch leads where *purely by silhouette and colour*:
-     - Niflheim: frost-tipped ice-stone arch with faint cyan mist,
-     - Jötunheim: rough-hewn mossy granite megalith arch,
-     - Svartalfheim: bronze-and-iron forge arch with glowing ember slit,
-     - Muspelheim: jagged obsidian arch with molten cracks.
-   - Upgrade keepsakes around the reflected hearth from simple glowing boxes to tiny sculpted **voxel keepsakes** (frost crystal, granite hearthstone, iron grate, magma coal).
-   - Give **Ratatoskr** a tiny animated tail flick or head-turn toward the hero as they walk past.
+1. **Baseline and fixes.** Add deterministic route fixtures and regression tests from section 1. Save identical before/after views at entry, first decision, danger, reward and return. Include one failure per realm.
+2. **Muspelheim review.** Play the full journey with fresh players. Ask them to predict the cost, identify the safe line and explain the result without coaching. Target four of five correct on each question before spreading the pattern.
+3. **Rollout.** Camp and Bifröst first, then Niflheim and Jötunheim for movement, Svartalfheim for timing, Helheim and Valhalla for continuity. Each change includes its meshes, audio events, interactions and home consequence. Update `DESIGN.md` with approved behavior.
+4. **Release check.** Run the Little Fire suite, type checks and arcade fingerprint. Confirm which routes the fingerprint exercises. Use the route fixtures for uncovered cases. Regenerate both mobile bundles only after runtime edits and smoke-test the packaged builds.
 
-2. **Consistent Lighting & Fog Tuning**
-   - Check contrast of the hero silhouette on Niflheim's snow and Muspelheim's warm red ash (ensure the hero's cloak/outline always pops cleanly on high- and low-quality presets).
-   - Audit dynamic point-light counts on mobile (`gpuOnly ? 16 : 8`): Niflheim (hot springs) and Muspelheim (lava vents) can drop distant lights nicely already; double-check on low-end GPUs.
+Use `npm run arcade:play` with `?g=little-fire` and `?g=models`. Check 233×320 touch with cut-out, 320×320 and 440×320 keyboard/pointer. Repeat with low quality and bloom disabled. Compare the same device and seed over three warm runs. Record p95 frame time, hitches over 20 ms, draw calls, vertices and peak lights. Investigate a p95 regression above 5% or any new repeatable hitch at a gate or transition. Verify on physical mobile hardware before sign-off.
 
-3. **Voxel Props & Characters Audit**
-   - Double-check **Heimdall**, **Surtr**, **Master Smith**, **Giantess**, **Sleeping Giants**, **Hel**, **Ratatoskr**, **Snuffers**, and **Frost Wraiths** in the model viewer (`?g=models`) by registering realm models in `little-fire-catalogue.ts`.
-   - Consider splitting `systems/realm.ts` into per-realm sub-modules (`systems/realms/bifrost.ts`, `niflheim.ts`, etc.) once the file grows past ~1,500 lines.
-
-## P3 — Testing, Performance & Shipping
-
-1. **Playtesting & Mobile Bundles**
-   - Run `npm run arcade:fingerprint` before and after gameplay-affecting changes.
-   - Test every realm at `233×320` (Duo folded), `320×320` (Duo unfolded), and `440×320` (desktop wide) in the arcade harness (`npm run arcade:play`).
-   - Run `node scripts/arcade-play/bench.ts` / stress check for each realm to verify frame draw time & triangle counts stay lean on Hermes / mobile.
-   - Regenerate mobile GPU & native arcade scripts once the polish pass lands:
-     - `node mobile/scripts/gen-native-arcade.js` (and check existing mobile bundle script).
-2. **Documentation**
-   - Sync `shared/arcade/little-fire/DESIGN.md` with the five new realms, dream camp hub, Ratatoskr, Helheim, and the `bound-ember` oath.
+**Stop condition.** A player can choose a destination for tonight, read the danger before it lands, recover from a mistake, explain the return and spot its effect at home. Cut decorative work that makes any of those harder.

@@ -677,3 +677,45 @@ describe("Helheim, Valhalla gate, and Bound Ember oath", () => {
     expect(sim.storyCard?.title).toBe("VALHALLA GATE");
   });
 });
+
+describe("Realm return accounting and heat", () => {
+  function hotRun() {
+    const sim = atRoot(MUSPELHEIM_DAY);
+    sim.climbWorldTree();
+    takeEmbers(sim, 3);
+    sim.realmSystem.enterMuspelheim();
+    return sim;
+  }
+
+  it("requires the full blast cost even when repeated", () => {
+    const s = hotRun();
+    s.realm!.ember = 9;
+    expect(s.realmSystem.canInteract).toBe(false);
+    expect(s.realmSystem.interact()).toBe(false);
+    expect(s.realm!.ember).toBe(9);
+    s.realm!.ember = 10;
+    expect(s.realmSystem.interact()).toBe(true);
+    expect(s.realm!.ember).toBe(4);
+    expect(s.realmSystem.interact()).toBe(false);
+  });
+
+  it("reports the burst and carries the cause through a save", () => {
+    const s = hotRun();
+    for (let i = 0; i < 90; i++) s.realmSystem.step();
+    expect(s.storyCard?.title).toBe("THE LANTERN BURST");
+    const back = atRoot(MUSPELHEIM_DAY + 1);
+    back.realmSystem.load(s.realmSystem.save());
+    expect(back.realmSystem.dawnGossip()).toContain("MUSPELHEIM");
+    expect(back.realmSystem.lastTrip).toMatchObject({ cause: "flare", gained: 0 });
+  });
+
+  it("records the capped gain after recovery", () => {
+    const s = hotRun();
+    s.step();
+    s.realmSystem.interact();
+    s.fire.fuel = s.fire.maxFuel - 2;
+    Object.assign(s.hero, surtrSpot());
+    s.step();
+    expect(s.realmSystem.lastTrip).toMatchObject({ destination: "muspelheim", gained: 2, gift: "coal" });
+  });
+});

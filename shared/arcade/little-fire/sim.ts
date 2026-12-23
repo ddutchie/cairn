@@ -77,7 +77,6 @@ import { FoeSystem } from "./systems/foes";
 import { StormSystem, type Windbreak } from "./systems/storm";
 import { VillageSystem, type Beam } from "./systems/village";
 import { HELHEIM_DAY, RealmSystem, type RealmCtx } from "./systems/realm";
-import { deckZ } from "./bifrost";
 import { valhallaLine } from "./acts";
 import {
   BOOTS_STRIDE, BURN_DAY, BURN_NIGHT, CAVE_BOSS_DAZE, CAVE_BOSS_HP, CAVE_FALL_DARK, CAVE_FALL_FUEL, CAVE_FALL_HP, CAVE_FALL_IN, CAVE_FALL_OUT, CAVE_SPEED_CAP,
@@ -4387,7 +4386,7 @@ export class LittleFireSim implements RendererPort {
     if (h.dashTimer > 0) {
       h.dashTimer--;
       this.slideOnBridge(h.x + h.dashVx, h.y + h.dashVy);
-      h.z = deckZ(h.y);
+      h.z = this.realmSystem.floorZ(h.y);
       if (!this.calm && (h.dashTimer & 1) === 0) this.particleSystem.spawnBurst(h.x, h.y, h.z + 2, "#c8b4ff", 2);
       return;
     }
@@ -4401,7 +4400,7 @@ export class LittleFireSim implements RendererPort {
       h.yaw = Math.atan2(ux, uy);
       h.walkPhase += 0.28 * Math.min(1, Math.hypot(h.x - startX, h.y - startY) / spd);
     }
-    h.z = deckZ(h.y);
+    h.z = this.realmSystem.floorZ(h.y);
     if (h.attackCd === 0) this.tryHeroAutoAttack(mx === 0 && my === 0);
   }
 

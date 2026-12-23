@@ -20,7 +20,7 @@
  */
 import { mulberry32 } from "../../pixel/terrain";
 import {
-  branchSpot, BRIDGE_LEN, bridgePoint, DREAM, DREAM_DOOR, HEIMDALL_REACH, HEIMDALL_Y, holeAt, inDreamCamp,
+  branchSpot, BRIDGE_LEN, bridgePoint, deckZ, DREAM, DREAM_DOOR, HEIMDALL_REACH, HEIMDALL_Y, holeAt, inDreamCamp,
   onBridge, POSTS, postAt, postSpot, RATATOSKR, REALM_BRANCHES, spanAt, type RealmBranch,
 } from "../bifrost";
 import {
@@ -188,6 +188,10 @@ export interface RealmGift {
 
 /** Summary of the hero's most recent realm trip, for Ratatoskr to tease about. */
 export interface LastTrip {
+  destination?: RealmState["kind"];
+  cause?: "cold" | "flare" | "empty";
+  gained?: number;
+  gift?: string;
   outcome: "heimdall" | "fell";
   emberLeft: number;
   day: number;
@@ -394,6 +398,15 @@ export class RealmSystem {
   }
 
   /** Where the hero may walk inside the tree. */
+  floorZ(y: number): number {
+    switch (this.realm?.kind) {
+      case "niflheim": return nFloorZ(y);
+      case "jotunheim": return jFloorZ(y);
+      case "bifrost": return deckZ(y);
+      default: return 0;
+    }
+  }
+
   walkable(x: number, y: number): boolean {
     if (this.realm?.kind === "niflheim") return onNiflheim(x, y);
     if (this.realm?.kind === "jotunheim") return onJotunheim(x, y);
@@ -462,8 +475,9 @@ export class RealmSystem {
   ventSpark(): boolean {
     const r = this.realm;
     if (!r || r.kind !== "muspelheim") return false;
+    if (r.ember < VENT_SPARK_COST + 4) return false;
     const before = r.ember;
-    r.ember = Math.max(4, r.ember - VENT_SPARK_COST);
+    r.ember -= VENT_SPARK_COST;
     r.flareTicks = 0;
     const h = this.ctx.hero;
     this.ctx.burst(h.x, h.y, h.z + 12, "#ff7248", 18);
@@ -715,16 +729,19 @@ export class RealmSystem {
     return true;
   }
 
+  private tripReport(trip: LastTrip): string {
+    const place = trip.destination?.toUpperCase() ?? "THE ROOTS";
+    if (trip.cause === "flare") return "MUSPELHEIM BURST YOUR LANTERN. VENT EARLIER.";
+    if (trip.outcome === "fell") return `YOUR LAST SPARK DIED IN ${place}.`;
+    const gift = trip.gift ? ` · ${trip.gift.toUpperCase()}` : "";
+    return `${place} · ${Math.round(trip.gained ?? trip.emberLeft)} FIRE HOME${gift}`;
+  }
+
   /** Builds Ratatoskr's current card from the day's open branches and last trip. */
   ratatoskrCard(): StoryCard {
     const day = this.ctx.day;
     const lt = this.lastTrip;
-    const opener = lt
-      ? lt.outcome === "fell"
-        ? "YOUR EMBER DIED ON THE BRIDGE. THE EAGLE CALLED IT A SPARK."
-        : lt.emberLeft <= 6
-          ? `YOU CAME BACK WITH ${Math.max(0, Math.round(lt.emberLeft))} FIRE. THE SERPENT LAUGHED.`
-          : `${Math.round(lt.emberLeft)} FIRE HOME. EVEN THE SERPENT QUIT GRUMBLING.`
+    const opener = lt ? this.tripReport(lt)
       : "I RUN THE TRUNK BETWEEN THE EAGLE AND THE SERPENT. BOTH SAY YOUR FIRE IS SMALL.";
     const gossip = RATATOSKR_GOSSIP[(this.ratatoskrTalked + Math.floor(this.ctx.seed % 17)) % RATATOSKR_GOSSIP.length];
     const lit = this.litPosts.filter(Boolean).length;
@@ -749,8 +766,7 @@ export class RealmSystem {
   dawnGossip(): string | null {
     if (this.ctx.day < ROOT_DAY) return null;
     if (this.lastTrip && this.lastTrip.day === this.ctx.day - 1) {
-      if (this.lastTrip.outcome === "fell") return "RATATOSKR SAYS THE SERPENT LAUGHED WHEN YOUR EMBER WENT OUT.";
-      if (this.lastTrip.emberLeft <= 6) return `RATATOSKR SAYS YOU BROUGHT ${Math.max(0, Math.round(this.lastTrip.emberLeft))} FIRE HOME. THE SERPENT LAUGHED.`;
+      return this.tripReport(this.lastTrip);
     }
     const idx = Math.abs((this.ctx.seed ^ Math.imul(this.ctx.day, 0x9e3779b1)) >>> 0) % RATATOSKR_GOSSIP.length;
     return RATATOSKR_GOSSIP[idx];
@@ -803,7 +819,8 @@ export class RealmSystem {
 
   /** Whether the contextual button has something to do. */
   get canInteract(): boolean {
-    if (this.realm?.kind === "jotunheim" || this.realm?.kind === "muspelheim") return true;
+    if (this.realm?.kind === "muspelheim") return this.realm.ember >= VENT_SPARK_COST + 4;
+    if (this.realm?.kind === "jotunheim") return true;
     if (this.realm?.kind === "svartalfheim") return this.canLightForge;
     return this.canLightPost || this.canTakeEmber ||
       (this.atNiflheimBranch && this.niflheimBlocked === null) ||
@@ -1180,7 +1197,6 @@ export class RealmSystem {
     const canPay = fuelHome >= HEL_BARGAIN_COST;
     const paid = choice !== "keep" && canPay;
     const spent = paid ? HEL_BARGAIN_COST : 0;
-    this.lastTrip = { outcome: "heimdall", emberLeft: fuelHome - spent, day: this.ctx.day };
     this.helheimCleared = true;
     this.ctx.addScore(paid ? 420 : 280);
     this.ctx.events.push(paid ? "trade" : "boon");
@@ -1203,6 +1219,10 @@ export class RealmSystem {
     }
     this.setLevel();
     const gained = Math.round(fire.fuel - before);
+    this.lastTrip = {
+      destination: r.kind, outcome: "heimdall", day: this.ctx.day,
+      emberLeft: fuelHome - spent, gained, gift: paid ? choice : undefined,
+    };
     this.ctx.openStoryCard({
       kind: "left",
       title: "HEL'S HALL",
@@ -1227,7 +1247,6 @@ export class RealmSystem {
   private reachSurtr(r: RealmState): void {
     const clean = (r.flareTicks ?? 0) === 0;
     const fuelHome = Math.max(0, r.ember);
-    this.lastTrip = { outcome: "heimdall", emberLeft: fuelHome, day: this.ctx.day };
     this.muspelheimCleared = true;
     const giveCoal = clean && !this.muspelCoalUsed;
     if (giveCoal) this.muspelCoalUsed = true;
@@ -1240,6 +1259,10 @@ export class RealmSystem {
     this.setLevel();
     fire.stoked = 30;
     const gained = Math.round(fire.fuel - before);
+    this.lastTrip = {
+      destination: r.kind, outcome: "heimdall", day: this.ctx.day,
+      emberLeft: fuelHome, gained, gift: giveCoal ? "coal" : undefined,
+    };
     this.ctx.openStoryCard({
       kind: "left",
       title: "SURTR'S GATE",
@@ -1262,7 +1285,6 @@ export class RealmSystem {
   private reachMasterSmith(r: RealmState): void {
     const fuelHome = Math.max(0, r.ember);
     const bonusForge = !!r.litForges?.[3];
-    this.lastTrip = { outcome: "heimdall", emberLeft: fuelHome, day: this.ctx.day };
     this.svartalfheimCleared = true;
     const firstTime = !this.hasGrate;
     this.hasGrate = true;
@@ -1275,6 +1297,10 @@ export class RealmSystem {
     this.setLevel();
     fire.stoked = bonusForge ? 30 : 22;
     const gained = Math.round(fire.fuel - before);
+    this.lastTrip = {
+      destination: r.kind, outcome: "heimdall", day: this.ctx.day,
+      emberLeft: fuelHome, gained, gift: firstTime ? "grate" : undefined,
+    };
     this.ctx.openStoryCard({
       kind: "left",
       title: "THE MASTER SMITH",
@@ -1299,7 +1325,6 @@ export class RealmSystem {
   private reachGiantHall(r: RealmState): void {
     const fuelHome = Math.max(0, r.ember);
     const quiet = (r.giantWakes ?? 0) === 0;
-    this.lastTrip = { outcome: "heimdall", emberLeft: fuelHome, day: this.ctx.day };
     this.jotunheimCleared = true;
     const firstTime = !this.hasHearthstone;
     this.hasHearthstone = true;
@@ -1313,6 +1338,10 @@ export class RealmSystem {
     this.setLevel();
     fire.stoked = 22;
     const gained = Math.round(fire.fuel - before);
+    this.lastTrip = {
+      destination: r.kind, outcome: "heimdall", day: this.ctx.day,
+      emberLeft: fuelHome, gained, gift: firstTime ? "hearthstone" : undefined,
+    };
     this.ctx.openStoryCard({
       kind: "left",
       title: "THE GIANT'S HALL",
@@ -1372,7 +1401,6 @@ export class RealmSystem {
   /** Hvergelmir judges the warmth brought through the frost mists and grants Rime Resin for tonight. */
   private reachHvergelmir(r: RealmState): void {
     const fuelHome = Math.max(0, r.ember);
-    this.lastTrip = { outcome: "heimdall", emberLeft: fuelHome, day: this.ctx.day };
     this.rimeResinDay = this.ctx.day;
     this.niflheimCleared = true;
     this.ctx.addScore(320);
@@ -1384,6 +1412,10 @@ export class RealmSystem {
     this.setLevel();
     fire.stoked = 22;
     const gained = Math.round(fire.fuel - before);
+    this.lastTrip = {
+      destination: r.kind, outcome: "heimdall", day: this.ctx.day,
+      emberLeft: fuelHome, gained, gift: "resin",
+    };
     this.ctx.openStoryCard({
       kind: "left",
       title: "HVERGELMIR",
@@ -1564,7 +1596,6 @@ export class RealmSystem {
     const bearing = mulberry32((this.ctx.seed ^ Math.imul(this.ctx.day, 0x9e3779b1)) >>> 0)() * Math.PI * 2;
     this.gift = { day: this.ctx.day, tier, bearing };
     const fuelHome = Math.max(0, r.ember);
-    this.lastTrip = { outcome: "heimdall", emberLeft: fuelHome, day: this.ctx.day };
     const valhalla = inValhalla(this.ctx.day);
     this.ctx.addScore(250 + tier * 100 + (valhalla ? 150 : 0));
     this.ctx.events.push(valhalla ? "sting-valhalla" : "boon");
@@ -1575,6 +1606,10 @@ export class RealmSystem {
     this.setLevel();
     fire.stoked = valhalla ? 32 : 25;
     const gained = Math.round(fire.fuel - before);
+    this.lastTrip = {
+      destination: r.kind, outcome: "heimdall", day: this.ctx.day,
+      emberLeft: fuelHome, gained, gift: tier >= 3 ? "horn" : tier >= 2 ? "shard" : "bearing",
+    };
     this.ctx.openStoryCard({
       kind: "left",
       title: valhalla ? "VALHALLA GATE" : "HEIMDALL'S GATE",
@@ -1601,15 +1636,20 @@ export class RealmSystem {
   /** The ember went out: the bridge fades and the hero wakes by the hearth, which only lost the tithe. */
   private emberOut(): void {
     const taken = Math.round(this.realm?.taken ?? 0);
-    this.lastTrip = { outcome: "fell", emberLeft: 0, day: this.ctx.day };
+    const destination = this.realm!.kind;
+    const flare = destination === "muspelheim";
+    this.lastTrip = {
+      destination, cause: flare ? "flare" : destination === "niflheim" ? "cold" : "empty",
+      outcome: "fell", emberLeft: 0, gained: 0, day: this.ctx.day,
+    };
     this.leave("fell");
     this.ctx.events.push("hero-hurt");
     this.ctx.openStoryCard({
       kind: "fell",
-      title: "THE EMBER WENT OUT",
+      title: flare ? "THE LANTERN BURST" : "THE EMBER WENT OUT",
       accent: "#c8b4ff",
-      lines: ["THE BRIDGE OF LIGHT FADED UNDER YOU.", "YOU WAKE BY YOUR FIRE. IT STILL BURNS."],
-      costs: [`THE HEARTH GAVE ${taken} TO THE LANTERN`, "THE BRIDGE IS CLOSED UNTIL DAWN"],
+      lines: [flare ? "VENT SPARKS BEFORE THE SHELL OPENS." : `YOUR LAST SPARK FADED IN ${destination.toUpperCase()}.`, "YOU WAKE BY YOUR FIRE. IT STILL BURNS."],
+      costs: [`THE HEARTH GAVE ${taken} TO THE LANTERN`, "NEXT EXPEDITION AT DAWN"],
     });
   }
 
