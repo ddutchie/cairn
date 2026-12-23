@@ -779,7 +779,7 @@ export function drawBifrost(f: BifrostFrame): void {
     extras.push({
       x: gate.x, y: gate.y - 10, z: gate.z + 40,
       r: valhalla ? 1.0 : 0.85, g: valhalla ? 0.88 : 0.8, b: valhalla ? 0.45 : 1,
-      intensity: valhalla ? 2.0 : 1.6, range: valhalla ? 210 : 170,
+      intensity: valhalla ? 1.35 : 1.15, range: valhalla ? 210 : 170,
     });
   }
   // The reflected hearth burns as bright as the real one in the valley.

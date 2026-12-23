@@ -15,7 +15,7 @@ import { drawMovingRig } from "../../../pixel/rig";
 import { hash2, mulberry32, rgb } from "../../../pixel/terrain";
 import { drawVoxelFlame } from "../../../pixel/voxels";
 import {
-  HOT_SPRINGS, HVERGELMIR_R, HVERGELMIR_Y, hvergelmirSpot, ICE_PATCHES, nCenterX, nFloorZ, nHalfWidth,
+  HOT_SPRINGS, HVERGELMIR_R, HVERGELMIR_Y, hvergelmirSpot, ICE_PATCHES, onIce, nCenterX, nFloorZ, nHalfWidth,
   NIFLHEIM_LEN, nProgressAt, nStretchAt, springSpot,
 } from "../../niflheim";
 import { VOID_GUST_WARN } from "../../systems/realm";
@@ -104,6 +104,13 @@ function getValleyPiece(i: number): Mesh3D {
   }
 
   const mesh = m.build();
+  // A sled broke on the downwind bank just before the squall.
+  if (y0 <= 1160 && y1 > 1160) {
+    const x = -nHalfWidth(mid) + 9;
+    for (const side of [-1, 1]) m.box(x + side * 4, 0, -0.6, 1.6, side < 0 ? 10 : 19, 2.5, frozenBark);
+    for (let j = 0; j < 4; j++) m.box(x, -6 + j * 4, 1.6, 11, 3, 1.4, frozenBark, j === 3 ? 0.65 : 0);
+    m.blob(x - 3, -5, 2.8, 5, 4, 1.8, SNOW, 0, 0.2);
+  }
   pieceMeshes.set(i, mesh);
   return mesh;
 }
@@ -112,6 +119,11 @@ function getValleyPiece(i: number): Mesh3D {
 function getSpringMesh(): Mesh3D {
   if (springMesh) return springMesh;
   const m = new LowPoly(mulberry32(0x5350524e), true);
+  // Wet shingle reaches the warmth boundary, then a creek narrows into ice.
+  m.column(0, 0, -1, 34, 34, 1.35, 16, BASALT);
+  for (let j = 0; j < 5; j++) {
+    m.box(3 * Math.sin(j), -25 - j * 5, -1.2, 9 - j, 6, 1.8, j < 2 ? SPRING_WATER : ICE);
+  }
   // Warm turquoise water disc slightly above snow floor.
   m.column(0, 0, -0.5, 27, 27, 1.2, 12, SPRING_WATER);
   // Ring of faceted basalt boulders cradling the spring.
@@ -229,7 +241,7 @@ export function drawNiflheim(f: FrameCtx): void {
     extras.push({ x: p.x, y: p.y, z: p.z + 18, r: 0.35, g: 0.92, b: 0.88, intensity: 1.15, range: 115 });
   }
   if (hv.y - hero.y < 600) {
-    extras.push({ x: hv.x, y: hv.y, z: hv.z + 32, r: 0.45, g: 0.98, b: 0.92, intensity: 1.7, range: 200 });
+    extras.push({ x: hv.x, y: hv.y, z: hv.z + 32, r: 0.45, g: 0.98, b: 0.92, intensity: 1.1, range: 185 });
   }
   const points = budgetRealmLights(heroLight, extras, hero.y, fb.gpuOnly);
   f.flashes.appendTo(points, fb.gpuOnly ? 16 : 8);
@@ -303,6 +315,11 @@ export function drawNiflheim(f: FrameCtx): void {
     const hit = e.hitFlash > 0;
     const g = fb.glowPaint;
     fb.glowPaint = hit ? 255 : 210;
+    if (!s.calm) for (let j = 1; j <= 3; j++) {
+      const x = e.x - Math.sin(e.yaw) * j * 3, y = e.y - Math.cos(e.yaw) * j * 3;
+      const z = e.z + flick - j;
+      fb.drawBox(cam, x - 1, y - 1, z, x + 1, y + 1, z + 1, 140, 208, 246);
+    }
     fb.drawMesh(cam, getWraithMesh(hit), e.x, e.y, e.z + flick, -e.yaw + Math.PI, 1.0, hit ? 1.5 : 1.05, hit ? 0.8 : 0.4);
     fb.glowPaint = g;
   }
@@ -353,7 +370,8 @@ function drawNiflheimHud(f: FrameCtx): void {
   drawBoundEmberHud(f, rx, top + 1);
 
   const k = clamp(realm.ember / Math.max(1, realm.emberMax), 0, 1);
-  const label = rs.warm ? `EMBER ${Math.ceil(realm.ember)} · WARM` : `EMBER ${Math.ceil(realm.ember)} · COLD 2X`;
+  const footing = rs.warm ? "WARM" : realm.chillTimer ? "CHILLED" : onIce(s.hero.x, s.hero.y) ? "ICE · GLIDE" : "COLD 2X";
+  const label = `EMBER ${Math.ceil(realm.ember)} · ${footing}`;
   f.text(label, lx, top + 10, k < 0.25 ? "#ff6b4a" : "#ffb347");
   const bx = lx + textWidth(label) + 6, bw = Math.max(20, rx - 40 - bx);
   f.rect(bx, top + 11, bw, 4, "#182434");

@@ -747,3 +747,14 @@ it("moves the vent sound to the listener's side and drops it on return", () => {
   s.step();
   expect(s.ambience.ash ?? 0).toBe(0);
 });
+
+it("stops the slide and clears lingering chill in a warm spring", () => {
+  const s = atRoot(NIFLHEIM_DAY);
+  s.climbWorldTree();
+  takeEmbers(s, 2);
+  s.realmSystem.enterNiflheim();
+  Object.assign(s.hero, springSpot(HOT_SPRINGS[0]));
+  Object.assign(s.realm!, { chillTimer: 16, iceVy: 1 });
+  s.step();
+  expect(s.realm).toMatchObject({ chillTimer: 0, iceVy: 0, ember: 20 });
+});

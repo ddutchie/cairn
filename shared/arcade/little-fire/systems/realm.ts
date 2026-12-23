@@ -948,6 +948,7 @@ export class RealmSystem {
     r.t++;
     const h = this.ctx.hero;
     const prevX = h.x, prevY = h.y;
+    const wasWarm = this.warm;
     this.ctx.stepRealmHero();
     // Keep hero grounded along Niflheim's gentle undulating snow floor.
     h.z = nFloorZ(h.y);
@@ -971,6 +972,11 @@ export class RealmSystem {
         r.iceVx = 0;
         r.iceVy = 0;
       }
+    }
+    if (this.warm) {
+      if (!wasWarm) this.ctx.soundAt("step-water", h);
+      r.chillTimer = 0;
+      r.iceVx = r.iceVy = 0;
     }
     // Frost-wraith chill debuff gently pulls back hero stride.
     if ((r.chillTimer ?? 0) > 0) {
