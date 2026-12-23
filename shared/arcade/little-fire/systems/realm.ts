@@ -94,6 +94,8 @@ export const MUSPELHEIM_DAY = 10;
 export const MUSPEL_GAIN = 0.55 / 60;
 export const VENT_GAIN = 3.2 / 60;
 export const VENT_SPARK_COST = 6;
+export const VENT_MIN = VENT_SPARK_COST + 4;
+export const FLARE_LIMIT = 90;
 /** The day Helheim opens from the cavern's deepest chamber (Act IV). */
 export const HELHEIM_DAY = 10;
 /** Ember fuel traded to Hel for lost supplies at Hel's Hall. */
@@ -146,6 +148,7 @@ export interface RealmState {
   /** Muspelheim: active flare timer and count of flares this trip. */
   flareTicks?: number;
   flares?: number;
+  ventAt?: number;
   /** Fuel in the lantern, and the most it has held this trip (the HUD's bar). */
   ember: number;
   emberMax: number;
@@ -454,6 +457,22 @@ export class RealmSystem {
     return null;
   }
 
+  get canReturnShare(): boolean {
+    return this.atMuspelheimBranch && !this.muspelheimBlocked && this.realm!.ember >= 2 * EMBER_STEP;
+  }
+
+  returnShare(): boolean {
+    if (!this.canReturnShare) return false;
+    const r = this.realm!;
+    r.ember -= EMBER_STEP;
+    r.taken -= EMBER_STEP;
+    r.emberMax = r.ember;
+    this.ctx.fire.fuel = Math.min(this.ctx.fire.maxFuel, this.ctx.fire.fuel + EMBER_STEP);
+    this.setLevel();
+    this.ctx.events.push("feed");
+    return true;
+  }
+
   /** Enter Muspelheim from the dream camp's ember branch (spends today's expedition). */
   enterMuspelheim(): boolean {
     const r = this.realm;
@@ -475,9 +494,10 @@ export class RealmSystem {
   ventSpark(): boolean {
     const r = this.realm;
     if (!r || r.kind !== "muspelheim") return false;
-    if (r.ember < VENT_SPARK_COST + 4) return false;
+    if (r.ember < VENT_MIN) return false;
     const before = r.ember;
     r.ember -= VENT_SPARK_COST;
+    r.ventAt = r.t;
     r.flareTicks = 0;
     const h = this.ctx.hero;
     this.ctx.burst(h.x, h.y, h.z + 12, "#ff7248", 18);
@@ -819,7 +839,7 @@ export class RealmSystem {
 
   /** Whether the contextual button has something to do. */
   get canInteract(): boolean {
-    if (this.realm?.kind === "muspelheim") return this.realm.ember >= VENT_SPARK_COST + 4;
+    if (this.realm?.kind === "muspelheim") return this.realm.ember >= VENT_MIN;
     if (this.realm?.kind === "jotunheim") return true;
     if (this.realm?.kind === "svartalfheim") return this.canLightForge;
     return this.canLightPost || this.canTakeEmber ||
@@ -1131,7 +1151,7 @@ export class RealmSystem {
       r.flareTicks = (r.flareTicks ?? 0) + 1;
       if (r.flareTicks === 1) {
         r.flares = (r.flares ?? 0) + 1;
-        this.ctx.soundAt("fire-sputter", h);
+        this.ctx.soundAt("world-fire-light", h);
         this.ctx.banner("LANTERN FLARING · VENT SPARKS!", "#ff4d4d");
         if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 3);
         if (this.ctx.enemies.length < 3) {
@@ -1143,7 +1163,7 @@ export class RealmSystem {
           });
         }
       }
-      if (r.flareTicks >= 90) {
+      if (r.flareTicks >= FLARE_LIMIT) {
         this.emberOut();
         return;
       }
@@ -1250,7 +1270,7 @@ export class RealmSystem {
     this.muspelheimCleared = true;
     const giveCoal = clean && !this.muspelCoalUsed;
     if (giveCoal) this.muspelCoalUsed = true;
-    this.ctx.addScore(clean ? 500 : 350);
+    this.ctx.addScore(r.flares ? 350 : 500);
     this.ctx.events.push("boon");
     this.leave("heimdall");
     const fire = this.ctx.fire;
@@ -1271,12 +1291,12 @@ export class RealmSystem {
         "THIS IS WHERE THE KEEPER TOOK THE FIRST EMBER.",
         giveCoal
           ? "SURTR LETS YOU CARRY ONE MUSPEL COAL HOME."
-          : "YOU STEP HOME WITH A FULL LANTERN OF MUSPEL HEAT.",
+          : "YOU CARRY THE HEAT YOU SAVED BACK THROUGH THE ROOTS.",
       ],
       costs: [
-        giveCoal
-          ? "MUSPEL COAL: THE HEARTH FILLS TO ITS LIMIT"
-          : `THE HEARTH GAINS ${gained} FIRE`,
+        ...(giveCoal ? ["MUSPEL COAL · HEARTH FILLED"] : []),
+        ...(!r.flares ? ["NO FLARES · +150 SCORE"] : []),
+        `THE HEARTH GAINS ${gained} FIRE`,
       ],
     });
   }

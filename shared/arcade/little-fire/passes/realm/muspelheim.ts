@@ -15,9 +15,9 @@ import { drawMovingRig } from "../../../pixel/rig";
 import { mulberry32, rgb } from "../../../pixel/terrain";
 import { drawVoxelFlame } from "../../../pixel/voxels";
 import {
-  LAVA_HALF, LAVA_VENTS, mCenterX, mProgressAt, mStretchAt, MUSPELHEIM_LEN, SURTR_Y, surtrSpot, ventSpot,
+  LAVA_HALF, VENT_RADIUS, LAVA_VENTS, mCenterX, mProgressAt, mStretchAt, MUSPELHEIM_LEN, SURTR_Y, surtrSpot, ventSpot,
 } from "../../muspelheim";
-import { EMBER_MAX, VENT_SPARK_COST } from "../../systems/realm";
+import { EMBER_MAX, FLARE_LIMIT, VENT_MIN, VENT_SPARK_COST } from "../../systems/realm";
 import type { FrameCtx } from "../frame";
 import { drawHeroSkillWisps, evaluateHero } from "../hero";
 import { drawActionButton, drawHudHealth } from "../hud/hud";
@@ -57,6 +57,15 @@ function getFieldPiece(i: number): Mesh3D {
       m.column(side * (hw - 3), (roll() - 0.5) * 12, 0, 2.0, 0.2, 7.5, 5, crystal, { lean: [-side * 1.2, 0.5] });
     }
   }
+  // A cooled shelf follows the outside of each vent. Leave a strip of ash between slabs.
+  const vent = LAVA_VENTS.find(v => Math.abs(v.y - mid) < 96);
+  if (vent) {
+    const side = -Math.sign(vent.lat);
+    for (let n = 0; n < 3; n++) {
+      const x = side * (28 + roll() * 3);
+      m.box(x, n * 8 - 8, -0.6, 17 + roll() * 6, 7.7, 1, { c: "#39404a", top: "#736d67", topAt: 0.5 });
+    }
+  }
   pieceMeshes.set(i, buildNoLod(m));
   return pieceMeshes.get(i)!;
 }
@@ -68,6 +77,12 @@ function getVentMesh(): Mesh3D {
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2;
     m.blob(Math.cos(a) * 21.5, Math.sin(a) * 21.5, 2, 5.2, 4.6, 3.2, OBSIDIAN, 0, 0.26);
+  }
+  for (let i = 0; i < 24; i++) {
+    const a = i * Math.PI / 12;
+    const x = Math.cos(a), y = Math.sin(a);
+    m.box(x * VENT_RADIUS, y * VENT_RADIUS, -0.2, 3, 3, 0.8, LAVA);
+    if (i % 3 === 0) m.blob(x * 14, y * 14, 0.7, 5, 3, 1, OBSIDIAN, 0, 0.2);
   }
   ventMesh = buildNoLod(m);
   return ventMesh;
@@ -218,6 +233,18 @@ export function drawMuspelheim(f: FrameCtx): void {
   if (realm.ember > 0) {
     drawVoxelFlame(fb, cam, { x: lanternX, y: lanternY, baseZ: lanternZ - 0.9, size: 0.16 + 0.22 * emberK, heat: 0.7 + 0.4 * emberK, glowK: 1.1, daylight: 0, t: s.t, calm: s.calm, emberBed: false, smoke: false });
   }
+  const sinceVent = realm.t - (realm.ventAt ?? -100);
+  if (sinceVent < 18 && !s.calm) {
+    for (let i = 0; i < 20; i++) {
+      const a = i * Math.PI / 10, radius = 80 * (sinceVent + 1) / 18;
+      const x = hero.x + radius * Math.cos(a), y = hero.y + radius * Math.sin(a);
+      fb.drawBox(cam, x - 1, y - 1, 1, x + 1, y + 1, 2, 255, 204, 118);
+    }
+  }
+  for (const side of [-1, 1]) {
+    const x = lanternX + side * (flaring ? 4 : 2);
+    fb.drawBox(cam, x - 0.6, lanternY - 1, lanternZ - 2, x + 0.6, lanternY + 1, lanternZ + 3, 102, 76, 55);
+  }
   // Fire chasers spawned when the lantern flares past its limit.
   for (const e of s.enemies) {
     if (e.hp <= 0) continue;
@@ -276,6 +303,8 @@ function drawMuspelheimHud(f: FrameCtx, flaring: boolean): void {
   f.rect(bx, top + 11, bw, 4, "#2c1412");
   f.rect(bx, top + 11, Math.round(bw * k), 4, flaring || k > 0.8 ? "#ff4d4d" : "#ff8a3a");
 
+  if (realm.ember >= VENT_MIN) f.rect(bx + Math.round(bw * (realm.ember - VENT_SPARK_COST) / EMBER_MAX), top + 10, 1, 6, "#fff0d0");
+  if (flaring) f.rect(bx, top + 16, Math.ceil(bw * (1 - realm.flareTicks! / FLARE_LIMIT)), 2, "#fff0d0");
   const pw = rx - lx;
   f.rect(lx, top + 21, pw, 2, "#2c1412");
   f.rect(lx, top + 21, Math.round(pw * mProgressAt(s.hero.y)), 2, accent);
@@ -299,7 +328,9 @@ function drawMuspelheimHud(f: FrameCtx, flaring: boolean): void {
   }
   if (!s.showSheet && !s.showSettings) {
     const kbE = s.controllerMode === "remote" ? "OK" : s.controllerConnected ? "X" : s.inputMode === "pointer" ? "E" : null;
-    f.bevelButton(s.feedButtonRect(), `VENT SPARK (-${VENT_SPARK_COST} HEAT)`, {
+    const ready = s.realmSystem.canInteract;
+    f.bevelButton(s.feedButtonRect(), ready ? `VENT SPARK (-${VENT_SPARK_COST} HEAT)` : `NEED ${VENT_MIN} HEAT`, {
+      disabled: !ready,
       shape: "chamfer", bg: flaring ? "#7a2414" : "#5a2e18", accent: flaring ? "#ffe066" : "#ff7248",
       fg: "#fff0d0", keyBadge: kbE, pulse: flaring && !s.calm && ((s.t >> 3) & 1) === 1, depth: 3,
     });

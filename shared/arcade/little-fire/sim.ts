@@ -1312,6 +1312,11 @@ export class LittleFireSim implements RendererPort {
     return { x, y: f.bottom.y - 24, w, h: 20 };
   }
 
+  returnShareRect() {
+    const button = this.feedButtonRect();
+    return { ...button, y: button.y - 25 };
+  }
+
   /** Debug: the phase label up top (tap to freeze) and the day-cycle bar below it (tap to jump phase while frozen). */
   phaseRect(): { x: number; y: number; w: number; h: number } {
     const f = hudFrame(this.hud, this.W, this.H);
@@ -3152,7 +3157,11 @@ export class LittleFireSim implements RendererPort {
       }
       return;
     }
-    if (this.realmSystem.canInteract && inRect(this.feedButtonRect(), x, y)) {
+    if (this.realmSystem.canReturnShare && inRect(this.returnShareRect(), x, y)) {
+      this.realmSystem.returnShare();
+      return;
+    }
+    if ((this.realmSystem.canInteract || this.realm?.kind === "muspelheim") && inRect(this.feedButtonRect(), x, y)) {
       this.realmSystem.interact();
       return;
     }
@@ -3411,6 +3420,7 @@ export class LittleFireSim implements RendererPort {
         }
         return true;
       }
+      if (isDown && code === "KeyR" && this.realmSystem.returnShare()) return true;
       if (isDown && (code === "KeyE" || code === "KeyF")) { this.realmSystem.interact(); return true; }
       if (code === "KeyM" || code === "Tab" || code === "TabPrev" || code === "KeyN" || code === "KeyP" || code === "KeyC") return true;
       if (this.realm.catchT > 0 && (code === "Space" || code === "Enter" || code === "KeyJ")) return true;

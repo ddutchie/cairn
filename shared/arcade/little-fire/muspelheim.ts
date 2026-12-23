@@ -15,6 +15,7 @@ export const MUSPELHEIM_X = 120000;
 /** Total length of the volcanic ash-and-lava field. */
 export const MUSPELHEIM_LEN = 1650;
 /** Half-width of the obsidian causeway. */
+export const VENT_RADIUS = 30;
 export const LAVA_HALF = 56;
 /** Where Surtr's Gate stands, and how close the hero comes to be judged. */
 export const SURTR_Y = MUSPELHEIM_LEN - 90;
@@ -29,12 +30,12 @@ export interface LavaVent {
 
 /** Six glowing magma vents that spike the ember faster when stepped near. */
 export const LAVA_VENTS: readonly LavaVent[] = [
-  { id: 0, y: 240, lat: -18, r: 22 },
-  { id: 1, y: 470, lat: 20, r: 22 },
-  { id: 2, y: 740, lat: -14, r: 22 },
-  { id: 3, y: 980, lat: 18, r: 22 },
-  { id: 4, y: 1210, lat: -22, r: 22 },
-  { id: 5, y: 1390, lat: 16, r: 22 },
+  { id: 0, y: 240, lat: -18, r: VENT_RADIUS },
+  { id: 1, y: 470, lat: 20, r: VENT_RADIUS },
+  { id: 2, y: 740, lat: -14, r: VENT_RADIUS },
+  { id: 3, y: 980, lat: 18, r: VENT_RADIUS },
+  { id: 4, y: 1210, lat: -22, r: VENT_RADIUS },
+  { id: 5, y: 1390, lat: 16, r: VENT_RADIUS },
 ];
 
 export function mCenterX(y: number): number {
@@ -64,7 +65,7 @@ export function onMuspelheim(x: number, y: number): boolean {
 export function nearVent(x: number, y: number): boolean {
   return LAVA_VENTS.some(v => {
     const p = ventSpot(v);
-    return Math.hypot(x - p.x, y - p.y) <= p.r + 8;
+    return Math.hypot(x - p.x, y - p.y) <= p.r;
   });
 }
 

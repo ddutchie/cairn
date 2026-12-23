@@ -1129,6 +1129,14 @@ function drawBifrostHud(f: BifrostFrame, fade: number): void {
     });
   } else if (rs.atMuspelheimBranch) {
     const blocked = rs.muspelheimBlocked;
+    if (!blocked) {
+      f.bannerBar(y, realm.ember >= EMBER_MAX ? "FULL HEAT · FLARE ON ENTRY" :
+        rs.muspelCoalUsed ? "HEAT RISES · BRING HEAT HOME" : "HEAT RISES · COAL FILLS HEARTH", "#ffb347", 0.8, 38, hud.content.cx);
+      if (rs.canReturnShare) f.bevelButton(s.returnShareRect(), `RETURN ${EMBER_STEP} FIRE`, {
+        shape: "chamfer", bg: "#302420", accent: "#ffad74", fg: "#fff0db",
+        keyBadge: s.inputMode === "pointer" ? "R" : null, depth: 2,
+      });
+    }
     const label = blocked === "locked" ? "MUSPELHEIM · OPENS IN ACT IV"
       : blocked === "used" ? "MUSPELHEIM · CLOSED UNTIL DAWN"
       : blocked === "ember" ? "MUSPELHEIM · TAKE AN EMBER FIRST"

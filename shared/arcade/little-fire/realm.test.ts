@@ -719,3 +719,16 @@ describe("Realm return accounting and heat", () => {
     expect(s.realmSystem.lastTrip).toMatchObject({ destination: "muspelheim", gained: 2, gift: "coal" });
   });
 });
+
+it("refunds shares at the hot arch without spending the attempt or duplicating fuel", () => {
+  const s = atRoot(MUSPELHEIM_DAY);
+  s.climbWorldTree();
+  takeEmbers(s, 3);
+  Object.assign(s.hero, branchSpot(REALM_BRANCHES.find(b => b.id === "muspelheim")!));
+  expect(s.realmSystem.returnShare()).toBe(true);
+  expect(s.realmSystem.returnShare()).toBe(true);
+  expect(s.realmSystem.returnShare()).toBe(false);
+  expect(s.realm).toMatchObject({ ember: 10, taken: 10 });
+  expect(s.fire.fuel).toBe(80);
+  expect(s.realmSystem.muspelheimBlocked).toBeNull();
+});
