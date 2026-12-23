@@ -1,4 +1,4 @@
-import { caveBotStep } from "./autopilot";
+import { playRealm } from "./realm-playthrough";
 import { describe, expect, it } from "vitest";
 import type { LittleFireSave, ValhallaRecord } from "./save";
 import { LittleFireSim } from "./sim";
@@ -791,84 +791,14 @@ it("previews a capped bargain and never invents a lost pack", () => {
   expect(s.fire.fuel).toBe(s.fire.maxFuel);
 });
 
-// From the root onward, use normal movement and interaction only. This catches
-// overlapping prompt ranges, blocked seams and routes that cannot be afforded.
-describe("Playable World Tree routes", () => {
-  for (const branch of REALM_BRANCHES) it(`walks from the root to ${branch.name} and back`, () => {
-    const s = atRoot(13);
-    const rs = s.realmSystem;
-    expect(s.climbWorldTree()).toBe(true);
-    function move(x: number, y: number) {
-      const dx = x - s.hero.x, dy = y - s.hero.y;
-      s.setKey("KeyD", dx > 1.5);
-      s.setKey("KeyA", dx < -1.5);
-      s.setKey("KeyW", dy > 1.5);
-      s.setKey("KeyS", dy < -1.5);
-      s.step();
-    }
-    for (let i = 0; i < 60 && s.hero.x < DREAM.x - 2; i++) move(DREAM.x, DREAM.y);
-    const shares = branch.id === "muspelheim" ? 1 : 3;
-    for (let n = 0; n < shares; n++) expect(rs.interact()).toBe(true);
-    const arch = branchSpot(branch);
-    for (let i = 0; i < 120 && rs.nearBranch?.id !== branch.id; i++) move(arch.x, arch.y);
-    expect(rs.nearBranch?.id).toBe(branch.id);
-    if (branch.id !== "bifrost") expect(rs.interact()).toBe(true);
-    if (branch.id === "jotunheim") rs.interact();
-    for (let i = 0; i < 2600 && s.realm; i++) {
-      const y = s.hero.y, ahead = y + 6;
-      let x: number;
-      switch (branch.id) {
-        case "bifrost": {
-          const gap = HOLES.find(h => y >= h.y0 - 32 && y <= h.y1 + 5);
-          x = bridgePoint(ahead).x + (gap ? gap.lo < -6 ? 8 : -8 : 0);
-          break;
-        }
-        case "muspelheim":
-          if (s.realm.ember > 27) rs.interact();
-          x = mCenterX(ahead);
-          break;
-        case "jotunheim": {
-          const g = GIANTS.find(g => Math.abs(y - g.y) < 81);
-          x = jCenterX(ahead) - (g ? Math.sign(g.lat) * 30 : 0);
-          break;
-        }
-        case "niflheim": x = nCenterX(ahead); break;
-        case "svartalfheim":
-          if (rs.canLightForge) rs.interact();
-          x = sCenterX(ahead);
-          break;
-      }
-      move(x, ahead);
-    }
-    expect(s.realm, `stopped at ${s.hero.x}, ${s.hero.y}`).toBeNull();
-    expect(rs.lastTrip).toMatchObject({ destination: branch.id, outcome: "heimdall" });
-    expect(s.hasAttemptedCave).toBe(true);
-  });
-});
-
-it("walks from the cave mouth to Hel's altar and brings the lantern home", () => {
-  const s = new LittleFireSim(SIZE);
-  s.startGame("melee");
-  s.day = HELHEIM_DAY;
-  s.hero.maxHp = s.hero.hp = 5000; // Isolate traversal from combat balance.
-  s.fire.fuel = 90;
-  s.discoverCave();
-  Object.assign(s.hero, s.caveEntrance!);
-  expect(s.enterCave()).toBe(true);
-  for (let i = 0; i < 36000 && s.cave && !s.canEnterHelheimFromCave; i++) {
-    if (s.caveGearOpen) s.chooseCaveReward(0);
-    else if (s.cave.cleared && s.helheimAltarSpot) s.moveTarget = s.helheimAltarSpot;
-    else caveBotStep(s);
-    s.step();
+describe("Playable realm routes", () => {
+  for (const id of [...REALM_BRANCHES.map(b => b.id), "helheim" as const]) {
+    it(`walks to ${id} and back`, () => {
+      const s = new LittleFireSim(SIZE);
+      for (const _stage of playRealm(s, id)) s.step();
+      expect(s.realm, `stopped at ${s.hero.x}, ${s.hero.y}`).toBeNull();
+      expect(s.realmSystem.lastTrip).toMatchObject({ destination: id, outcome: "heimdall" });
+      expect(s.hasAttemptedCave).toBe(true);
+    });
   }
-  expect(s.enterHelheimFromCave(), `chamber ${s.cave?.index}, hp ${s.hero.hp}, chest ${s.caveChestOpen}`).toBe(true);
-  s.setKey("KeyW", true);
-  for (let i = 0; i < 1200 && !s.realmSystem.helBargainOpen; i++) {
-    const dx = hCenterX(s.hero.y + 6) - s.hero.x;
-    s.setKey("KeyA", dx < -1.5);
-    s.setKey("KeyD", dx > 1.5);
-    s.step();
-  }
-  expect(s.realmSystem.chooseHelBargain("keep")).toBe(true);
-  expect(s.realmSystem.lastTrip?.destination).toBe("helheim");
 });
