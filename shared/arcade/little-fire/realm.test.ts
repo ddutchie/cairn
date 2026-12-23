@@ -11,9 +11,11 @@ import {
 import { GIANTS, giantSpot, HALL_Y, hallSpot, jCenterX, jFloorZ, JOTUNHEIM_X, onJotunheim } from "./jotunheim";
 import { FORGES, forgeSpot, GATES_Y, onSvartalfheim, sCenterX, SMITH_Y, smithSpot, SVARTALFHEIM_X } from "./svartalfheim";
 import { LAVA_VENTS, mCenterX, MUSPELHEIM_X, nearVent, onMuspelheim, SURTR_Y, surtrSpot, ventSpot } from "./muspelheim";
+import { hCenterX, HEL_Y, HELHEIM_X, helSpot, onHelheim } from "./helheim";
+import { OATH_BY_ID } from "./oaths";
 import {
   CATCH_COST, compass, EMBER_DRAIN, EMBER_MAX, EMBER_STEP, emberLight, GIANT_SLAM_COST, GIANT_SLAM_WARN,
-  giftTier, HEARTH_KEEP, HEARTHSTONE_MAX_FUEL, JOTUNHEIM_DAY, MUSPEL_GAIN, MUSPELHEIM_DAY, NIFLHEIM_DAY,
+  giftTier, HEARTH_KEEP, HEARTHSTONE_MAX_FUEL, HELHEIM_DAY, JOTUNHEIM_DAY, MUSPEL_GAIN, MUSPELHEIM_DAY, NIFLHEIM_DAY,
   NIFLHEIM_DRAIN, POST_COST, ROOT_DAY, SHARD_FUEL, SHUTTER_DRAIN_MULT, SHUTTER_LIGHT, SVARTALFHEIM_DAY,
   VENT_SPARK_COST,
 } from "./systems/realm";
@@ -596,5 +598,39 @@ describe("Muspelheim, the realm of fire", () => {
     expect(sim.storyCard?.title).toBe("SURTR'S GATE");
     expect(sim.realmSystem.muspelCoalUsed).toBe(true);
     expect(sim.fire.fuel).toBe(sim.fire.maxFuel);
+  });
+});
+
+describe("Helheim, Valhalla gate, and Bound Ember oath", () => {
+  it("opens Helheim below the roots and bargains ember for lost fire", () => {
+    expect(HELHEIM_X).toBeGreaterThan(130000);
+    expect(onHelheim(hCenterX(100), 100)).toBe(true);
+    expect(onHelheim(helSpot().x, helSpot().y)).toBe(true);
+
+    const sim = atRoot(HELHEIM_DAY);
+    sim.fire.fuel = 80;
+    expect(sim.realmSystem.enterHelheim(20)).toBe(true);
+    expect(sim.realm?.kind).toBe("helheim");
+    const hearthBefore = sim.fire.fuel;
+    sim.realm!.ember = 14;
+    Object.assign(sim.hero, { x: hCenterX(HEL_Y), y: HEL_Y - 12, z: 0 });
+    sim.step();
+    expect(sim.realm).toBeNull();
+    expect(sim.storyCard?.title).toBe("HEL'S HALL");
+    expect(sim.realmSystem.helheimCleared).toBe(true);
+    expect(sim.fire.fuel).toBeGreaterThan(hearthBefore + 20);
+  });
+
+  it("opens Heimdall's gate onto Valhalla after night 12 and exposes the Bound Ember oath", () => {
+    expect(OATH_BY_ID["bound-ember"].name).toBe("BOUND EMBER");
+    const sim = atRoot(13);
+    sim.fire.fuel = 80;
+    sim.realmSystem.climb();
+    Object.assign(sim.hero, { x: DREAM.x, y: DREAM.y });
+    sim.realmSystem.takeEmber();
+    const p = bridgePoint(HEIMDALL_Y - 20);
+    Object.assign(sim.hero, { x: p.x, y: p.y, z: p.z });
+    sim.step();
+    expect(sim.storyCard?.title).toBe("VALHALLA GATE");
   });
 });

@@ -32,7 +32,9 @@ import {
   FORGES, forgeSpot, GATES_Y, nearLitForge, onSvartalfheim, sCenterX, SMITH_REACH, SMITH_Y, smithSpot,
 } from "../svartalfheim";
 import { mCenterX, nearVent, onMuspelheim, SURTR_REACH, SURTR_Y, surtrSpot } from "../muspelheim";
-import { WORLD_R } from "../tuning";
+import { hCenterX, HEL_REACH, HEL_Y, helSpot, onHelheim } from "../helheim";
+import { inValhalla } from "../oaths";
+import { BURN_DAY, WORLD_R } from "../tuning";
 import type { Enemy, StoryCard } from "../sim";
 import type { SimCtx } from "./ctx";
 
@@ -92,6 +94,10 @@ export const MUSPELHEIM_DAY = 10;
 export const MUSPEL_GAIN = 0.55 / 60;
 export const VENT_GAIN = 3.2 / 60;
 export const VENT_SPARK_COST = 6;
+/** The day Helheim opens from the cavern's deepest chamber (Act IV). */
+export const HELHEIM_DAY = 10;
+/** Ember fuel traded to Hel for lost supplies at Hel's Hall. */
+export const HEL_BARGAIN_COST = 8;
 /** Lighting a rune post costs this much of the ember. */
 export const POST_COST = 2;
 /** How close the hero must stand to light a post, and the warm ring of a lit one. */
@@ -127,7 +133,7 @@ export function giftTier(fuel: number, lit: number): 1 | 2 | 3 {
 
 /** A climb in progress. */
 export interface RealmState {
-  kind: "bifrost" | "niflheim" | "jotunheim" | "svartalfheim" | "muspelheim";
+  kind: "bifrost" | "niflheim" | "jotunheim" | "svartalfheim" | "muspelheim" | "helheim";
   /** Jötunheim: whether the lantern shutter is closed (dimmer glow, half drain, stealth). */
   shuttered?: boolean;
   /** Jötunheim: active slam warning countdowns keyed by giant id. */
@@ -190,11 +196,12 @@ export interface RealmSave {
   hasGrate?: boolean;
   muspelheimCleared?: boolean;
   muspelCoalUsed?: boolean;
+  helheimCleared?: boolean;
 }
 
 export type RealmCtx = Pick<SimCtx,
   | "addScore" | "banner" | "burst" | "calm" | "canWalkTo" | "caveAttempted" | "caveEntrances" | "day" | "enemies" | "events"
-  | "fire" | "groundHeight" | "hero" | "nextId" | "particles" | "phase" | "pops" | "rand" | "riverCenterY" | "riverHalfWidth"
+  | "fire" | "groundHeight" | "hasOath" | "hero" | "nextId" | "particles" | "phase" | "pops" | "rand" | "riverCenterY" | "riverHalfWidth"
   | "rocks" | "seed" | "shake" | "soundAt" | "state" | "suspendSurface" | "surfaceZ" | "tellStory" | "trees" | "village"
   | "stepProjectiles" | "stepParticles"> & {
   /** Moves the hero on the bridge (input, dash, auto-attack), as `stepHero` does on the surface. */
@@ -234,6 +241,8 @@ export class RealmSystem {
   muspelheimCleared = false;
   /** Whether the once-per-run Muspel Coal has already filled the hearth. */
   muspelCoalUsed = false;
+  /** Whether the hero has bargained with Hel this run. */
+  helheimCleared = false;
   private restoreSurface: (() => void) | null = null;
 
   constructor(private readonly ctx: RealmCtx) {}
@@ -261,6 +270,7 @@ export class RealmSystem {
     this.hasGrate = false;
     this.muspelheimCleared = false;
     this.muspelCoalUsed = false;
+    this.helheimCleared = false;
   }
 
   /**
@@ -363,9 +373,30 @@ export class RealmSystem {
     if (this.realm?.kind === "jotunheim") return onJotunheim(x, y);
     if (this.realm?.kind === "svartalfheim") return onSvartalfheim(x, y, this.realm.openGates ?? []);
     if (this.realm?.kind === "muspelheim") return onMuspelheim(x, y);
+    if (this.realm?.kind === "helheim") return onHelheim(x, y);
     if (inDreamCamp(x, y)) return true;
     if (!onBridge(x, y)) return false;
     return y < 0 || (this.realm?.ember ?? 0) > 0;
+  }
+
+  /** Enter Helheim from below (the cavern's deepest chamber, Act IV). Never revives a dead hearth. */
+  enterHelheim(emberStart = 20): boolean {
+    if (this.realm || this.ctx.day < HELHEIM_DAY || !this.ctx.fire.lit || this.ctx.fire.fuel <= 0) return false;
+    const take = Math.max(0, Math.min(emberStart, Math.max(0, this.ctx.fire.fuel - HEARTH_KEEP)));
+    if (take <= 0) return false;
+    this.climbs++;
+    this.ctx.fire.fuel -= take;
+    this.setLevel();
+    this.restoreSurface = this.ctx.suspendSurface((this.ctx.seed ^ Math.imul(this.climbs, 0x2c1b3c6d) ^ 0x48454c48) >>> 0);
+    this.realm = {
+      kind: "helheim", ember: take, emberMax: take, taken: take, crossed: true, safeY: 0, risen: [],
+      gustCd: 0, gustWarn: 0, catchT: 0, catchY: 0, t: 0,
+    };
+    this.ctx.enemies.length = 0;
+    Object.assign(this.ctx.hero, { x: hCenterX(18), y: 18, z: 0, yaw: 0, vx: 0, vy: 0, dashTimer: 0 });
+    this.ctx.clearMovementInput();
+    this.ctx.banner("HELHEIM · ONLY YOUR LANTERN REACHES HERE", "#9b8ac4");
+    return true;
   }
 
   /** The hero stands beside Muspelheim's branch in the dream camp. */
@@ -771,6 +802,11 @@ export class RealmSystem {
   step(): void {
     const r = this.realm;
     if (!r) return;
+    // Bound Ember oath (Valhalla): the real hearth keeps burning at day rate while inside the tree.
+    if (this.ctx.hasOath("bound-ember") && !this.inCamp && this.ctx.fire.lit) {
+      this.ctx.fire.fuel = Math.max(1, this.ctx.fire.fuel - BURN_DAY);
+      this.setLevel();
+    }
     if (r.kind === "niflheim") {
       this.stepNiflheim(r);
       return;
@@ -785,6 +821,10 @@ export class RealmSystem {
     }
     if (r.kind === "muspelheim") {
       this.stepMuspelheim(r);
+      return;
+    }
+    if (r.kind === "helheim") {
+      this.stepHelheim(r);
       return;
     }
     r.t++;
@@ -968,6 +1008,56 @@ export class RealmSystem {
     if (Math.hypot(h.x - su.x, h.y - su.y) <= SURTR_REACH || h.y >= SURTR_Y - SURTR_REACH * 0.7) {
       this.reachSurtr(r);
     }
+  }
+
+  /** Step Helheim: pitch-dark descent where only the hero's lantern shines. */
+  private stepHelheim(r: RealmState): void {
+    r.t++;
+    const h = this.ctx.hero;
+    this.ctx.stepRealmHero();
+    h.z = 0;
+    this.ctx.stepProjectiles();
+    this.ctx.stepParticles();
+    r.ember -= EMBER_DRAIN;
+    if (r.ember <= 0) {
+      this.emberOut();
+      return;
+    }
+    const hel = helSpot();
+    if (Math.hypot(h.x - hel.x, h.y - hel.y) <= HEL_REACH || h.y >= HEL_Y - HEL_REACH * 0.7) {
+      this.reachHel(r);
+    }
+  }
+
+  /** Hel's bargain: trade ember fuel for lost supplies; never revives a dead hearth. */
+  private reachHel(r: RealmState): void {
+    const fuelHome = Math.max(0, r.ember);
+    const bargain = fuelHome >= HEL_BARGAIN_COST;
+    const spent = bargain ? HEL_BARGAIN_COST : 0;
+    this.lastTrip = { outcome: "heimdall", emberLeft: fuelHome - spent, day: this.ctx.day };
+    this.helheimCleared = true;
+    this.ctx.addScore(bargain ? 420 : 280);
+    this.leave("heimdall");
+    const fire = this.ctx.fire;
+    const before = fire.fuel;
+    fire.fuel = Math.min(fire.maxFuel, fire.fuel + (fuelHome - spent) + (bargain ? 24 : 0));
+    this.setLevel();
+    const gained = Math.round(fire.fuel - before);
+    this.ctx.openStoryCard({
+      kind: "left",
+      title: "HEL'S HALL",
+      accent: "#9b8ac4",
+      lines: [
+        bargain
+          ? "HEL TAKES A SLIVER OF YOUR EMBER AND RETURNS WHAT WAS LOST."
+          : "YOU BROUGHT TOO LITTLE FOR HER BARGAIN. SHE LETS YOU LEAVE.",
+        "A DEAD HEARTH STAYS DEAD, ALWAYS.",
+      ],
+      costs: [
+        ...(bargain ? [`TRADED ${HEL_BARGAIN_COST} EMBER FOR +24 LOST FIRE`] : []),
+        `THE HEARTH GAINS ${gained} FIRE`,
+      ],
+    });
   }
 
   /** Reach Surtr's Gate: receive the Muspel Coal (fills the hearth to its limit once per run). */
@@ -1310,12 +1400,17 @@ export class RealmSystem {
     const gained = Math.round(fire.fuel - before);
     this.ctx.openStoryCard({
       kind: "left",
-      title: "HEIMDALL'S GATE",
+      title: inValhalla(this.ctx.day) ? "VALHALLA GATE" : "HEIMDALL'S GATE",
       accent: "#c8b4ff",
-      lines: [
-        "THE WATCHER OF THE BRIDGE LOOKS AT YOUR EMBER. IT STILL BURNS, SO HE LETS YOU PASS.",
-        "A FLASH OF LIGHT SETS YOU DOWN BY YOUR FIRE.",
-      ],
+      lines: inValhalla(this.ctx.day)
+        ? [
+          "PAST THE CINDER TRIAL, HEIMDALL HOLDS ASGARD'S GATE OPEN.",
+          "VALHALLA'S HALL STANDS BEFORE YOU; A FLASH SETS YOU BY YOUR FIRE.",
+        ]
+        : [
+          "THE WATCHER OF THE BRIDGE LOOKS AT YOUR EMBER. IT STILL BURNS, SO HE LETS YOU PASS.",
+          "A FLASH OF LIGHT SETS YOU DOWN BY YOUR FIRE.",
+        ],
       costs: [
         `HIS WORD: TONIGHT THEY COME FROM THE ${compass(bearing)}`,
         ...(tier >= 2 ? [`A RAINBOW SHARD BURNS IN YOUR HEARTH (+${SHARD_FUEL})`] : []),
@@ -1403,7 +1498,8 @@ export class RealmSystem {
     const lit = this.litPosts.flatMap((on, i) => on ? [i] : []);
     if (!lit.length && !this.climbs && !this.gift && !this.lastTrip && !this.ratatoskrTalked &&
       this.rimeResinDay === null && !this.niflheimCleared && !this.jotunheimCleared && !this.hasHearthstone &&
-      !this.svartalfheimCleared && !this.hasGrate && !this.muspelheimCleared && !this.muspelCoalUsed) {
+      !this.svartalfheimCleared && !this.hasGrate && !this.muspelheimCleared && !this.muspelCoalUsed &&
+      !this.helheimCleared) {
       return undefined;
     }
     return {
@@ -1420,6 +1516,7 @@ export class RealmSystem {
       hasGrate: this.hasGrate || undefined,
       muspelheimCleared: this.muspelheimCleared || undefined,
       muspelCoalUsed: this.muspelCoalUsed || undefined,
+      helheimCleared: this.helheimCleared || undefined,
     };
   }
 
@@ -1437,6 +1534,7 @@ export class RealmSystem {
     this.hasGrate = !!save?.hasGrate;
     this.muspelheimCleared = !!save?.muspelheimCleared;
     this.muspelCoalUsed = !!save?.muspelCoalUsed;
+    this.helheimCleared = !!save?.helheimCleared;
     if (this.hasHearthstone) this.ctx.fire.maxFuel = Math.max(this.ctx.fire.maxFuel, HEARTHSTONE_MAX_FUEL);
   }
 }

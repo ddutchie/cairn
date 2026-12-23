@@ -16,7 +16,8 @@ The cavern goes down; the World Tree goes up. A root of the tree opens on the va
 | Jötunheim, the giants' hills | Built |
 | Svartalfheim, the dwarf forges | Built |
 | Muspelheim, the realm of fire | Built |
-| Helheim, Valhalla through the gate, Bound Ember oath | Not started |
+| Helheim, below the roots | Built |
+| Valhalla through Heimdall's gate and Bound Ember oath | Built |
 
 ## How the fire works today
 
@@ -197,8 +198,10 @@ Each step is its own PR, runs `npm run arcade:fingerprint` before and after, and
 3. **Niflheim.** Built. Opens day 5: frost mists, double cold drain, rime ice sliding, chunky voxel frost wraiths, blizzard gusts, steaming hot springs, Hvergelmir, and Rime Resin (-25% burn rate tonight).
 4. **Jötunheim and Svartalfheim.** Both built (Act III, day 7). Jötunheim: sleeping voxel giants, shutter-lantern stealth, telegraphed slams, Giant's Hearthstone (`maxFuel = 115`). Svartalfheim: cold dwarf forges, iron gates, twin-forge choice, voxel Master Smith, Dwarf-forged Grate (-30% gust/brute loss).
 5. **Muspelheim.** Built (Act IV, day 10: inverse heat-gain lantern, lava vents, flare limit, `VENT SPARK (-6 HEAT)`, Surtr's Gate with voxel Surtr, Muspel Coal filling the hearth to its limit once per run).
-6. **Helheim.** Act IV, from the cavern's deepest chamber.
-7. **Valhalla through the gate, and the Bound Ember oath.**
+6. **Helheim.** Built (Act IV, day 10: pitch-dark bone hall where only the lantern shines, voxel Hel, ember-for-lost-fire bargain, never revives a dead hearth).
+7. **Valhalla through the gate, and the Bound Ember oath.** Built. Heimdall's gate opens onto Valhalla after night 12, and the `bound-ember` oath keeps the real hearth burning at day rate inside the tree.
+
+For the next polish & depth pass across all realms, see `REALMS-POLISH-PLAN.md`.
 
 A realm is done when: it can be finished with every class, a dead ember always wakes the hero by the hearth with the fire still lit, its gift reaches the hearth, it has tests like `realm.test.ts`, and it has been played on a phone.
 
