@@ -9,10 +9,11 @@ import {
   HOT_SPRINGS, HVERGELMIR_Y, hvergelmirSpot, inSpring, nCenterX, nFloorZ, NIFLHEIM_X, onNiflheim, springSpot,
 } from "./niflheim";
 import { GIANTS, giantSpot, HALL_Y, hallSpot, jCenterX, jFloorZ, JOTUNHEIM_X, onJotunheim } from "./jotunheim";
+import { FORGES, forgeSpot, GATES_Y, onSvartalfheim, sCenterX, SMITH_Y, smithSpot, SVARTALFHEIM_X } from "./svartalfheim";
 import {
   CATCH_COST, compass, EMBER_DRAIN, EMBER_MAX, EMBER_STEP, emberLight, GIANT_SLAM_COST, GIANT_SLAM_WARN,
   giftTier, HEARTH_KEEP, HEARTHSTONE_MAX_FUEL, JOTUNHEIM_DAY, NIFLHEIM_DAY, NIFLHEIM_DRAIN, POST_COST,
-  ROOT_DAY, SHARD_FUEL, SHUTTER_DRAIN_MULT, SHUTTER_LIGHT,
+  ROOT_DAY, SHARD_FUEL, SHUTTER_DRAIN_MULT, SHUTTER_LIGHT, SVARTALFHEIM_DAY,
 } from "./systems/realm";
 
 const SIZE = { width: 233, height: 320 };
@@ -356,7 +357,7 @@ describe("Saved climbs", () => {
 describe("The dream camp hub and Ratatoskr", () => {
   it("lists five distinct branches along the northern rim", () => {
     expect(REALM_BRANCHES.map(b => b.id)).toEqual(["muspelheim", "niflheim", "bifrost", "jotunheim", "svartalfheim"]);
-    expect(REALM_BRANCHES.filter(b => b.built).map(b => b.id)).toEqual(["niflheim", "bifrost", "jotunheim"]);
+    expect(REALM_BRANCHES.filter(b => b.built).map(b => b.id)).toEqual(["niflheim", "bifrost", "jotunheim", "svartalfheim"]);
     for (const b of REALM_BRANCHES) {
       const p = branchSpot(b);
       expect(inDreamCamp(p.x, p.y)).toBe(true);
@@ -383,10 +384,10 @@ describe("The dream camp hub and Ratatoskr", () => {
   it("detects unopened branch stubs when walking up to them", () => {
     const sim = atRoot(ROOT_DAY);
     sim.realmSystem.climb();
-    const svart = REALM_BRANCHES.find(b => b.id === "svartalfheim")!;
-    const p = branchSpot(svart);
+    const musp = REALM_BRANCHES.find(b => b.id === "muspelheim")!;
+    const p = branchSpot(musp);
     Object.assign(sim.hero, { x: p.x, y: p.y });
-    expect(sim.realmSystem.nearBranch?.id).toBe("svartalfheim");
+    expect(sim.realmSystem.nearBranch?.id).toBe("muspelheim");
   });
 
   it("emits Ratatoskr gossip on the dawn ticker from day 4 onward", () => {
@@ -521,5 +522,41 @@ describe("Jötunheim, the giants' hills", () => {
     expect(sim.storyCard?.title).toBe("THE GIANT'S HALL");
     expect(sim.realmSystem.hasHearthstone).toBe(true);
     expect(sim.fire.maxFuel).toBe(HEARTHSTONE_MAX_FUEL);
+  });
+});
+
+describe("Svartalfheim, the dwarf forges", () => {
+  it("sits far off the valley with closed gates blocking each hall until lit", () => {
+    expect(SVARTALFHEIM_X).toBeGreaterThan(90000);
+    expect(onSvartalfheim(sCenterX(GATES_Y[0]), GATES_Y[0], [false, false, false])).toBe(false);
+    expect(onSvartalfheim(sCenterX(GATES_Y[0]), GATES_Y[0], [true, false, false])).toBe(true);
+    expect(onSvartalfheim(smithSpot().x, smithSpot().y, [true, true, true])).toBe(true);
+  });
+
+  it("spends ember to light forges, opens gates, and grants the Dwarf-forged Grate", () => {
+    const sim = atRoot(SVARTALFHEIM_DAY);
+    sim.fire.fuel = 80;
+    sim.realmSystem.climb();
+    Object.assign(sim.hero, { x: DREAM.x, y: DREAM.y });
+    sim.realmSystem.takeEmber();
+    sim.realmSystem.takeEmber();
+    expect(sim.realmSystem.enterSvartalfheim()).toBe(true);
+    expect(sim.realm?.kind).toBe("svartalfheim");
+
+    const f0 = FORGES[0];
+    const p = forgeSpot(f0);
+    Object.assign(sim.hero, { x: p.x, y: p.y - 16, z: 0 });
+    const before = sim.realm!.ember;
+    expect(sim.realmSystem.forgeToLight).toBe(f0.id);
+    expect(sim.realmSystem.lightForge(f0.id)).toBe(true);
+    expect(sim.realm!.ember).toBeCloseTo(before - f0.cost, 1);
+    expect(sim.realm!.openGates?.[0]).toBe(true);
+
+    Object.assign(sim.hero, { x: sCenterX(SMITH_Y), y: SMITH_Y - 12, z: 0 });
+    sim.step();
+    expect(sim.realm).toBeNull();
+    expect(sim.storyCard?.title).toBe("THE MASTER SMITH");
+    expect(sim.realmSystem.hasGrate).toBe(true);
+    expect(sim.realmSystem.svartalfheimCleared).toBe(true);
   });
 });

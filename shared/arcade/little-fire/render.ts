@@ -67,6 +67,7 @@ import { drawCave } from "./passes/cave/cave";
 import { drawBifrost } from "./passes/realm/bifrost";
 import { drawNiflheim } from "./passes/realm/niflheim";
 import { drawJotunheim } from "./passes/realm/jotunheim";
+import { drawSvartalfheim } from "./passes/realm/svartalfheim";
 import { deckZ, inDreamCamp, onBridge } from "./bifrost";
 import { appendSkyBoltLights, skyBoltFlash } from "./passes/projectiles";
 
@@ -1167,6 +1168,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       // Up the World Tree: the Bifröst pass owns the frame, sky to HUD.
       if (s.realm.kind === "niflheim") drawNiflheim(this.passFrame);
       else if (s.realm.kind === "jotunheim") drawJotunheim(this.passFrame);
+      else if (s.realm.kind === "svartalfheim") drawSvartalfheim(this.passFrame);
       else drawBifrost(this.passFrame);
       return this.snapshot();
     }

@@ -14,7 +14,8 @@ The cavern goes down; the World Tree goes up. A root of the tree opens on the va
 | The camp as hub and Ratatoskr | Built |
 | Niflheim, the frost mists | Built |
 | Jötunheim, the giants' hills | Built |
-| Svartalfheim, Muspelheim, Helheim | Not started |
+| Svartalfheim, the dwarf forges | Built |
+| Muspelheim, Helheim | Not started |
 
 ## How the fire works today
 
@@ -193,7 +194,7 @@ Each step is its own PR, runs `npm run arcade:fingerprint` before and after, and
 1. **The ember, the dream camp, the root and the Bifröst.** Built (PR 461). Visual pass upgraded all 3D models to native voxel + dynamic LowPoly lighting, with the root entrance always facing south.
 2. **The camp as hub and Ratatoskr.** Built. Five branches along the northern rim, voxel Ratatoskr on his mossy stump with talk card and dawn ticker gossip, lit-post rune pips and rainbow shard / spring stone keepsakes.
 3. **Niflheim.** Built. Opens day 5: frost mists, double cold drain, rime ice sliding, chunky voxel frost wraiths, blizzard gusts, steaming hot springs, Hvergelmir, and Rime Resin (-25% burn rate tonight).
-4. **Jötunheim and Svartalfheim.** Jötunheim built (Act III, day 7: sleeping voxel giants, shutter-lantern stealth, telegraphed ground slams, friendly Giantess's Hall, Giant's Hearthstone `maxFuel = 115`). Svartalfheim next.
+4. **Jötunheim and Svartalfheim.** Both built (Act III, day 7). Jötunheim: sleeping voxel giants, shutter-lantern stealth, telegraphed slams, Giant's Hearthstone (`maxFuel = 115`). Svartalfheim: cold dwarf forges, iron gates, twin-forge choice, voxel Master Smith, Dwarf-forged Grate (-30% gust/brute loss).
 5. **Muspelheim.** Act IV, with the story of the first ember.
 6. **Helheim.** Act IV, from the cavern's deepest chamber.
 7. **Valhalla through the gate, and the Bound Ember oath.**

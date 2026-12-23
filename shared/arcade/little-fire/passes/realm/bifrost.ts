@@ -886,6 +886,9 @@ function drawDreamCamp(f: BifrostFrame, cam: Cam3D, fireK: number): void {
   if (rs.jotunheimCleared) {
     fb.drawBox(cam, DREAM.x - 16, DREAM.y - 24, 0, DREAM.x - 8, DREAM.y - 16, 5.0, 200, 172, 120);
   }
+  if (rs.svartalfheimCleared) {
+    fb.drawBox(cam, DREAM.x + 12, DREAM.y - 24, 0, DREAM.x + 20, DREAM.y - 18, 4.2, 110, 108, 120);
+  }
 }
 
 /** A small self-lit box, unaffected by the scene's lights. */
@@ -1005,6 +1008,16 @@ function drawBifrostHud(f: BifrostFrame, fade: number): void {
       : `TAKE AN EMBER · +${EMBER_STEP} TO THE LANTERN`, {
       shape: "chamfer", bg: blocked ? "#2a2436" : "#5a3a1c", accent: blocked ? "#6b6380" : "#ffb35c", fg: blocked ? "#9b93b0" : "#fff2a0",
       keyBadge: blocked ? null : kbE, disabled: !!blocked, depth: 3,
+    });
+  } else if (rs.atSvartalfheimBranch) {
+    const blocked = rs.svartalfheimBlocked;
+    const label = blocked === "locked" ? "SVARTALFHEIM · OPENS IN ACT III"
+      : blocked === "used" ? "SVARTALFHEIM · CLOSED UNTIL DAWN"
+      : blocked === "ember" ? "SVARTALFHEIM · TAKE AN EMBER FIRST"
+      : "ENTER SVARTALFHEIM";
+    f.bevelButton(s.feedButtonRect(), label, {
+      shape: "chamfer", bg: blocked ? "#262020" : "#563218", accent: blocked ? "#6e5c50" : "#ffa85c",
+      fg: blocked ? "#9e8e82" : "#fff0c8", keyBadge: blocked ? null : kbE, disabled: !!blocked, depth: 3,
     });
   } else if (rs.atJotunheimBranch) {
     const blocked = rs.jotunheimBlocked;

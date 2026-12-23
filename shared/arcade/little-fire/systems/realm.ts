@@ -28,6 +28,9 @@ import {
   onNiflheim,
 } from "../niflheim";
 import { GIANTS, giantSpot, HALL_REACH, HALL_Y, hallSpot, jCenterX, jFloorZ, onJotunheim } from "../jotunheim";
+import {
+  FORGES, forgeSpot, GATES_Y, nearLitForge, onSvartalfheim, sCenterX, SMITH_REACH, SMITH_Y, smithSpot,
+} from "../svartalfheim";
 import { WORLD_R } from "../tuning";
 import type { Enemy, StoryCard } from "../sim";
 import type { SimCtx } from "./ctx";
@@ -76,6 +79,12 @@ export const GIANT_SLAM_RADIUS = 56;
 export const GIANT_SLAM_COST = 5;
 /** Permanent hearth capacity with the Giant's Hearthstone. */
 export const HEARTHSTONE_MAX_FUEL = 115;
+/** The day Svartalfheim's branch opens in Act III. */
+export const SVARTALFHEIM_DAY = 7;
+/** How close the hero must stand to light a cold dwarf forge. */
+const FORGE_REACH = 42;
+/** Damage multiplier for gusts and brute bites with the Dwarf-forged Grate (30% less). */
+export const GRATE_DAMAGE_MULT = 0.7;
 /** Lighting a rune post costs this much of the ember. */
 export const POST_COST = 2;
 /** How close the hero must stand to light a post, and the warm ring of a lit one. */
@@ -111,13 +120,16 @@ export function giftTier(fuel: number, lit: number): 1 | 2 | 3 {
 
 /** A climb in progress. */
 export interface RealmState {
-  kind: "bifrost" | "niflheim" | "jotunheim";
+  kind: "bifrost" | "niflheim" | "jotunheim" | "svartalfheim";
   /** Jötunheim: whether the lantern shutter is closed (dimmer glow, half drain, stealth). */
   shuttered?: boolean;
   /** Jötunheim: active slam warning countdowns keyed by giant id. */
   giantSlams?: Record<number, number>;
   /** Jötunheim: how many times a sleeping giant was woken this trip. */
   giantWakes?: number;
+  /** Svartalfheim: which forges have been lit and which gates are open. */
+  litForges?: boolean[];
+  openGates?: boolean[];
   /** Fuel in the lantern, and the most it has held this trip (the HUD's bar). */
   ember: number;
   emberMax: number;
@@ -164,6 +176,8 @@ export interface RealmSave {
   niflheimCleared?: boolean;
   jotunheimCleared?: boolean;
   hasHearthstone?: boolean;
+  svartalfheimCleared?: boolean;
+  hasGrate?: boolean;
 }
 
 export type RealmCtx = Pick<SimCtx,
@@ -200,6 +214,10 @@ export class RealmSystem {
   jotunheimCleared = false;
   /** Giant's Hearthstone permanent relic: raises `fire.maxFuel` to 115. */
   hasHearthstone = false;
+  /** Whether the hero has visited the Master Smith this run (camp keepsake). */
+  svartalfheimCleared = false;
+  /** Dwarf-forged Grate permanent relic: gusts & brute bites take 30% less fuel. */
+  hasGrate = false;
   private restoreSurface: (() => void) | null = null;
 
   constructor(private readonly ctx: RealmCtx) {}
@@ -223,6 +241,8 @@ export class RealmSystem {
     this.niflheimCleared = false;
     this.jotunheimCleared = false;
     this.hasHearthstone = false;
+    this.svartalfheimCleared = false;
+    this.hasGrate = false;
   }
 
   /**
@@ -319,13 +339,83 @@ export class RealmSystem {
     return !!this.realm && this.realm.kind === "bifrost" && this.ctx.hero.y < 0;
   }
 
-  /** Where the hero may walk inside the tree: the camp, the Bifröst, Niflheim, or Jötunheim. */
+  /** Where the hero may walk inside the tree. */
   walkable(x: number, y: number): boolean {
     if (this.realm?.kind === "niflheim") return onNiflheim(x, y);
     if (this.realm?.kind === "jotunheim") return onJotunheim(x, y);
+    if (this.realm?.kind === "svartalfheim") return onSvartalfheim(x, y, this.realm.openGates ?? []);
     if (inDreamCamp(x, y)) return true;
     if (!onBridge(x, y)) return false;
     return y < 0 || (this.realm?.ember ?? 0) > 0;
+  }
+
+  /** The hero stands beside Svartalfheim's branch in the dream camp. */
+  get atSvartalfheimBranch(): boolean {
+    if (!this.inCamp || (this.realm?.catchT ?? 0) > 0) return false;
+    const b = REALM_BRANCHES.find(o => o.id === "svartalfheim");
+    if (!b) return false;
+    const p = branchSpot(b);
+    return Math.hypot(this.ctx.hero.x - p.x, this.ctx.hero.y - p.y) <= BRANCH_REACH;
+  }
+
+  get svartalfheimBlocked(): "locked" | "used" | "ember" | null {
+    if (this.ctx.day < SVARTALFHEIM_DAY) return "locked";
+    if (this.ctx.caveAttempted) return "used";
+    if ((this.realm?.ember ?? 0) <= 0) return "ember";
+    return null;
+  }
+
+  /** Enter Svartalfheim from the dream camp's forge branch (spends today's expedition). */
+  enterSvartalfheim(): boolean {
+    const r = this.realm;
+    if (!r || !this.inCamp || this.svartalfheimBlocked !== null) return false;
+    r.kind = "svartalfheim";
+    r.crossed = true;
+    r.litForges = FORGES.map(() => false);
+    r.openGates = GATES_Y.map(() => false);
+    r.emberMax = Math.max(r.emberMax, r.ember);
+    this.ctx.caveAttempted = true;
+    this.ctx.enemies.length = 0;
+    Object.assign(this.ctx.hero, { x: sCenterX(18), y: 18, z: 0, yaw: 0, vx: 0, vy: 0, dashTimer: 0 });
+    this.ctx.clearMovementInput();
+    this.ctx.banner("SVARTALFHEIM · LIGHT THE FORGES TO OPEN THE GATES", "#ffa85c");
+    return true;
+  }
+
+  /** Nearby unlit dwarf forge id, or -1. */
+  get forgeToLight(): number {
+    const r = this.realm;
+    if (!r || r.kind !== "svartalfheim") return -1;
+    const h = this.ctx.hero;
+    const lit = r.litForges ?? [];
+    return FORGES.findIndex(f => !lit[f.id] && Math.hypot(forgeSpot(f).x - h.x, forgeSpot(f).y - h.y) <= FORGE_REACH);
+  }
+
+  get canLightForge(): boolean {
+    const i = this.forgeToLight;
+    if (i < 0) return false;
+    return (this.realm?.ember ?? 0) > FORGES[i].cost + 0.5;
+  }
+
+  /** Spend ember fuel to light a cold dwarf forge and open its heavy iron gate. */
+  lightForge(id: number): boolean {
+    const r = this.realm;
+    if (!r || r.kind !== "svartalfheim") return false;
+    const f = FORGES.find(o => o.id === id);
+    if (!f) return false;
+    const lit = r.litForges ?? (r.litForges = FORGES.map(() => false));
+    const gates = r.openGates ?? (r.openGates = GATES_Y.map(() => false));
+    if (lit[f.id] || r.ember <= f.cost + 0.5) return false;
+    r.ember -= f.cost;
+    lit[f.id] = true;
+    gates[f.opensGate] = true;
+    const p = forgeSpot(f);
+    this.ctx.burst(p.x, p.y, 18, "#ffa85c", 18);
+    this.ctx.soundAt("world-fire-light", p);
+    this.ctx.events.push("feed");
+    this.ctx.addScore(f.id === 3 ? 140 : 80);
+    this.ctx.pops.push({ text: `${f.name} LIT · GATE OPEN`, color: "#ffd58c", x: p.x, y: p.y, z: 32, life: 60 });
+    return true;
   }
 
   /** The hero stands beside Jötunheim's branch in the dream camp. */
@@ -558,20 +648,23 @@ export class RealmSystem {
     return emberLight(r.ember);
   }
 
-  /** Whether a lit post's warmth or a hot spring's steam reaches the hero (stops ember drain). */
+  /** Whether a lit post, hot spring, or lit dwarf forge warms the hero. */
   get warm(): boolean {
     const h = this.ctx.hero;
     if (this.realm?.kind === "niflheim") return inSpring(h.x, h.y);
     if (this.realm?.kind === "jotunheim") return false;
+    if (this.realm?.kind === "svartalfheim") return nearLitForge(h.x, h.y, this.realm.litForges ?? []);
     return POSTS.some((_, i) => this.litPosts[i] && Math.hypot(postSpot(i).x - h.x, postSpot(i).y - h.y) <= POST_WARMTH);
   }
 
   /** Whether the contextual button has something to do. */
   get canInteract(): boolean {
     if (this.realm?.kind === "jotunheim") return true;
+    if (this.realm?.kind === "svartalfheim") return this.canLightForge;
     return this.canLightPost || this.canTakeEmber ||
       (this.atNiflheimBranch && this.niflheimBlocked === null) ||
       (this.atJotunheimBranch && this.jotunheimBlocked === null) ||
+      (this.atSvartalfheimBranch && this.svartalfheimBlocked === null) ||
       this.atRatatoskr || this.atDoor;
   }
 
@@ -579,10 +672,12 @@ export class RealmSystem {
   interact(): boolean {
     if (!this.realm || this.realm.catchT > 0) return false;
     if (this.realm.kind === "jotunheim") return this.toggleShutter();
+    if (this.realm.kind === "svartalfheim") return this.canLightForge && this.lightForge(this.forgeToLight);
     if (this.canLightPost) return this.lightPost(this.postToLight);
     if (this.canTakeEmber) return this.takeEmber();
     if (this.atNiflheimBranch && this.niflheimBlocked === null) return this.enterNiflheim();
     if (this.atJotunheimBranch && this.jotunheimBlocked === null) return this.enterJotunheim();
+    if (this.atSvartalfheimBranch && this.svartalfheimBlocked === null) return this.enterSvartalfheim();
     if (this.atRatatoskr) return this.talkToRatatoskr();
     if (this.atDoor) {
       this.leave("out");
@@ -614,6 +709,10 @@ export class RealmSystem {
     }
     if (r.kind === "jotunheim") {
       this.stepJotunheim(r);
+      return;
+    }
+    if (r.kind === "svartalfheim") {
+      this.stepSvartalfheim(r);
       return;
     }
     r.t++;
@@ -746,6 +845,60 @@ export class RealmSystem {
     if (Math.hypot(h.x - hall.x, h.y - hall.y) <= HALL_REACH || h.y >= HALL_Y - HALL_REACH * 0.7) {
       this.reachGiantHall(r);
     }
+  }
+
+  /** Step Svartalfheim: ember burns slowly outside lit forges; reach the Master Smith at the end. */
+  private stepSvartalfheim(r: RealmState): void {
+    r.t++;
+    const h = this.ctx.hero;
+    this.ctx.stepRealmHero();
+    h.z = 0;
+    this.ctx.stepProjectiles();
+    this.ctx.stepParticles();
+    if (!this.warm) r.ember -= EMBER_DRAIN * 0.85;
+    if (r.ember <= 0) {
+      this.emberOut();
+      return;
+    }
+    const sm = smithSpot();
+    if (Math.hypot(h.x - sm.x, h.y - sm.y) <= SMITH_REACH || h.y >= SMITH_Y - SMITH_REACH * 0.7) {
+      this.reachMasterSmith(r);
+    }
+  }
+
+  /** Reach the Master Smith: receive the Dwarf-forged Grate (30% less gust/brute hearth loss). */
+  private reachMasterSmith(r: RealmState): void {
+    const fuelHome = Math.max(0, r.ember);
+    const bonusForge = !!r.litForges?.[3];
+    this.lastTrip = { outcome: "heimdall", emberLeft: fuelHome, day: this.ctx.day };
+    this.svartalfheimCleared = true;
+    const firstTime = !this.hasGrate;
+    this.hasGrate = true;
+    this.ctx.addScore(bonusForge ? 460 : 340);
+    this.leave("heimdall");
+    const fire = this.ctx.fire;
+    const before = fire.fuel;
+    fire.fuel = Math.min(fire.maxFuel, fire.fuel + fuelHome);
+    this.setLevel();
+    fire.stoked = 22;
+    const gained = Math.round(fire.fuel - before);
+    this.ctx.openStoryCard({
+      kind: "left",
+      title: "THE MASTER SMITH",
+      accent: "#ffa85c",
+      lines: [
+        bonusForge
+          ? "HE ADMIRINGLY TAPS THE RUNE-HOT ANVIL AND HANDS YOU IRONWORK."
+          : "HE SETS A HEAVY GRATE INTO YOUR PACK WITH A GRUNT OF APPROVAL.",
+        "YOU WAKE BY YOUR HEARTH WITH IRON OVER ITS COALS.",
+      ],
+      costs: [
+        firstTime
+          ? "DWARF-FORGED GRATE: GUSTS & BRUTES TAKE 30% LESS FIRE"
+          : "THE GRATE IS TEMPERED ANEW",
+        `THE HEARTH GAINS ${gained} FIRE`,
+      ],
+    });
   }
 
   /** Reach the friendly giantess's hall: receive the Giant's Hearthstone (`maxFuel = 115`). */
@@ -1111,7 +1264,8 @@ export class RealmSystem {
   save(): RealmSave | undefined {
     const lit = this.litPosts.flatMap((on, i) => on ? [i] : []);
     if (!lit.length && !this.climbs && !this.gift && !this.lastTrip && !this.ratatoskrTalked &&
-      this.rimeResinDay === null && !this.niflheimCleared && !this.jotunheimCleared && !this.hasHearthstone) {
+      this.rimeResinDay === null && !this.niflheimCleared && !this.jotunheimCleared && !this.hasHearthstone &&
+      !this.svartalfheimCleared && !this.hasGrate) {
       return undefined;
     }
     return {
@@ -1124,6 +1278,8 @@ export class RealmSystem {
       niflheimCleared: this.niflheimCleared || undefined,
       jotunheimCleared: this.jotunheimCleared || undefined,
       hasHearthstone: this.hasHearthstone || undefined,
+      svartalfheimCleared: this.svartalfheimCleared || undefined,
+      hasGrate: this.hasGrate || undefined,
     };
   }
 
@@ -1137,6 +1293,8 @@ export class RealmSystem {
     this.niflheimCleared = !!save?.niflheimCleared;
     this.jotunheimCleared = !!save?.jotunheimCleared;
     this.hasHearthstone = !!save?.hasHearthstone;
+    this.svartalfheimCleared = !!save?.svartalfheimCleared;
+    this.hasGrate = !!save?.hasGrate;
     if (this.hasHearthstone) this.ctx.fire.maxFuel = Math.max(this.ctx.fire.maxFuel, HEARTHSTONE_MAX_FUEL);
   }
 }
