@@ -10,9 +10,9 @@
  * in `passes/realm/helheim.ts`.
  */
 
-/** Where Helheim sits in world space: past Muspelheim. */
 import { splitTrail } from "./realm-trail";
 
+/** Where Helheim sits in world space: past Muspelheim. */
 export const HELHEIM_X = 140000;
 /** Length of the dark descent to Hel's hall. */
 export const HELHEIM_LEN = 1150;
@@ -45,7 +45,6 @@ export function onHelheim(x: number, y: number): boolean {
 export function hProgressAt(y: number): number {
   return Math.min(1, Math.max(0, y / HEL_Y));
 }
-
 
 export const HEL_PACT_Y = 510;
 export const hTrail = splitTrail({

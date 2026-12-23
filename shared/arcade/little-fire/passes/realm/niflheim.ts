@@ -4,6 +4,8 @@
  * with slick rime-ice patches, steaming geothermal hot springs, chunky voxel
  * frost wraiths, and Hvergelmir's ancestral stone spring basin at the end.
  */
+import { trailSigns, trailTile } from "./trail";
+import { nTrail } from "../../niflheim";
 import { textWidth } from "../../../pixel/font";
 import { hudFrame } from "../../../pixel/hud";
 import { clamp } from "../../../pixel/kinds";
@@ -259,7 +261,7 @@ export function drawNiflheim(f: FrameCtx): void {
   const to = Math.min(Math.ceil((NIFLHEIM_LEN + 40) / PIECE), Math.floor((hero.y + 520) / PIECE));
   for (let i = from; i <= to; i++) {
     const mid = i * PIECE + PIECE * 0.5;
-    fb.drawMesh(cam, getValleyPiece(i), nCenterX(mid), mid, nFloorZ(mid), 0, 1, 1.0);
+    fb.drawMesh(cam, nTrail.active(mid) ? trailTile(nTrail, mid, ["#98d9ff", "#56edcf", "#6994b5", "#b5cfde"], "ice") : getValleyPiece(i), nCenterX(mid), mid, nFloorZ(mid), 0, 1, 1.0);
   }
   prof?.end("terrain");
 
@@ -368,6 +370,7 @@ function drawNiflheimHud(f: FrameCtx): void {
   f.text(`NIFLHEIM · ${where}`, lx + 9, top + 1, accent);
   drawHudHealth(f, rx, top + 10);
   drawBoundEmberHud(f, rx, top + 1);
+  trailSigns(f, nTrail, top + 51);
 
   const k = clamp(realm.ember / Math.max(1, realm.emberMax), 0, 1);
   const footing = rs.warm ? "WARM" : realm.chillTimer ? "CHILLED" : onIce(s.hero.x, s.hero.y) ? "ICE · GLIDE" : "COLD 2X";

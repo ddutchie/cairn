@@ -20,16 +20,16 @@
  */
 import { mulberry32 } from "../../pixel/terrain";
 import {
-  branchSpot, BRIDGE_LEN, bridgePoint, deckZ, DREAM, DREAM_DOOR, HEIMDALL_REACH, HEIMDALL_Y, holeAt, inDreamCamp,
+  bTrail, branchSpot, BRIDGE_LEN, bridgePoint, deckZ, DREAM, DREAM_DOOR, HEIMDALL_REACH, HEIMDALL_Y, holeAt, inDreamCamp,
   onBridge, POSTS, postAt, postSpot, RATATOSKR, REALM_BRANCHES, spanAt, type RealmBranch,
 } from "../bifrost";
 import {
   HVERGELMIR_REACH, HVERGELMIR_Y, hvergelmirSpot, inSpring, nCenterX, nFloorZ, NIFLHEIM_LEN, nStretchAt, onIce,
-  onNiflheim,
+  nTrail, onNiflheim,
 } from "../niflheim";
 import { GIANTS, giantSpot, HALL_REACH, HALL_Y, hallSpot, jCenterX, jFloorZ, onJotunheim } from "../jotunheim";
 import {
-  FORGES, forgeSpot, GATES_Y, nearLitForge, onSvartalfheim, sCenterX, SMITH_REACH, SMITH_Y, smithSpot,
+  FORGES, forgeSpot, GATES_Y, nearLitForge, onSvartalfheim, sTrail, sCenterX, SMITH_REACH, SMITH_Y, smithSpot,
 } from "../svartalfheim";
 import { mCenterX, mTrail, nearVent, onMuspelheim, SURTR_REACH, SURTR_Y, surtrSpot } from "../muspelheim";
 import { hCenterX, hTrail, HEL_PACT_Y, HEL_REACH, HEL_Y, helSpot, onHelheim } from "../helheim";
@@ -110,6 +110,7 @@ export const CATCH_COST = 4;
 const CATCH_TICKS = 44;
 /** Void gusts: the warning before one lands, the fuel it tears off, and the gap between them. */
 export const VOID_GUST_WARN = 120;
+export const WIND_RUN_TICKS = 115;
 export const VOID_GUST_COST = 3;
 const VOID_GUST_GAP = 300;
 const VOID_GUST_SPREAD = 240;
@@ -162,6 +163,8 @@ export interface RealmState {
   /** Ticks to the next void gust, and the warning before it lands. */
   gustCd: number;
   gustWarn: number;
+  windRun?: number;
+  springGift?: boolean;
   /** A missed step being caught: ticks left, and the post it carries the hero to. */
   catchT: number;
   catchY: number;
@@ -947,7 +950,25 @@ export class RealmSystem {
       r.risen.push(span.index);
       this.raiseSnuffers(span.snuffers, h.y);
     }
-    this.stepGusts(r, !!span?.gusts);
+    // The exposed crossing rewards a committed sprint. Backtracking cannot farm it.
+    if (r.windRun === undefined && h.y >= bTrail.start + 24 && bTrail.active(h.y)) {
+      r.windRun = h.x < bTrail.center(h.y) ? WIND_RUN_TICKS : 0;
+      if (r.windRun) this.ctx.soundAt("amb-wind-gust", h);
+    }
+    if (r.windRun) {
+      if (h.y >= bTrail.end) {
+        const before = r.ember;
+        r.ember = Math.min(EMBER_MAX, before + 3);
+        r.emberMax = Math.max(r.emberMax, r.ember);
+        r.windRun = 0;
+        this.ctx.banner(`OUTRAN THE WIND · +${Math.round(r.ember - before)} EMBER`, "#ffe0a8");
+      } else if (--r.windRun === 0) {
+        r.ember -= VOID_GUST_COST;
+        this.ctx.events.push("storm-gust");
+        this.ctx.banner(`THE WIND TOOK ${VOID_GUST_COST} EMBER`, "#ffe0a8");
+      }
+    }
+    this.stepGusts(r, !!span?.gusts && !bTrail.active(h.y));
 
     if (r.ember <= 0) {
       this.emberOut();
@@ -992,6 +1013,13 @@ export class RealmSystem {
     }
     if (this.warm) {
       if (!wasWarm) this.ctx.soundAt("step-water", h);
+      if (nTrail.active(h.y) && !r.springGift) {
+        r.springGift = true;
+        const gain = Math.min(2, EMBER_MAX - r.ember);
+        r.ember += gain;
+        r.emberMax = Math.max(r.emberMax, r.ember);
+        this.ctx.banner(`SPRING COALS · +${Math.round(gain)} EMBER`, "#98f2ef");
+      }
       r.chillTimer = 0;
       r.iceVx = r.iceVy = 0;
     }
@@ -1123,7 +1151,9 @@ export class RealmSystem {
       if (r.slagCd <= 0) {
         r.slagCd = 105 + Math.floor(this.ctx.rand() * 55);
         const sy = Math.min(SMITH_Y - 140, h.y + 28 + (this.ctx.rand() - 0.3) * 44);
-        const sx = sCenterX(sy) + (this.ctx.rand() - 0.5) * 64;
+        const sx = sTrail.active(sy)
+          ? sTrail.mid(sy, h.x < sCenterX(h.y) ? -1 : 1) + (this.ctx.rand() - 0.5) * 26
+          : sCenterX(sy) + (this.ctx.rand() - 0.5) * 64;
         this.ctx.soundAt("amb-cave-pebbles", { x: sx, y: sy });
         slag.push({ x: sx, y: sy, timer: 68, max: 68 });
       }

@@ -10,6 +10,8 @@
  * in `passes/realm/svartalfheim.ts`.
  */
 
+import { splitTrail } from "./realm-trail";
+
 /** Where Svartalfheim sits in world space: well past Jötunheim. */
 export const SVARTALFHEIM_X = 100000;
 /** Total tunnel length. */
@@ -48,7 +50,7 @@ export function sCenterX(y: number): number {
 }
 
 export function forgeSpot(f: ForgeSpec): { x: number; y: number; z: number } {
-  return { x: sCenterX(f.y) + f.lat, y: f.y, z: 0 };
+  return { x: sTrail.active(f.y) ? sTrail.mid(f.y, f.lat < 0 ? -1 : 1) : sCenterX(f.y) + f.lat, y: f.y, z: 0 };
 }
 
 export function smithSpot(): { x: number; y: number; z: number } {
@@ -64,6 +66,7 @@ export function sHallAt(y: number): { index: 1 | 2 | 3; name: string } {
 
 /** Whether `(x, y)` is inside the tunnel walls and not blocked by a closed gate. */
 export function onSvartalfheim(x: number, y: number, openGates: readonly boolean[] = [], lift?: readonly number[]): boolean {
+  if (sTrail.active(y)) return sTrail.contains(x, y);
   if (y < -24 || y > SVARTALFHEIM_LEN + 20) return false;
   if (Math.abs(x - sCenterX(y)) > HALL_HALF) return false;
   for (let i = 0; i < GATES_Y.length; i++) {
@@ -84,3 +87,8 @@ export function nearLitForge(x: number, y: number, litForges: readonly boolean[]
 export function sProgressAt(y: number): number {
   return Math.min(1, Math.max(0, y / SMITH_Y));
 }
+
+export const sTrail = splitTrail({
+  start: 936, end: 1248, center: sCenterX, width: HALL_HALF,
+  left: [58, 45, 0.54], right: [103, 46, 0.6], labels: ["GATE -3", "RUNE -6 · +10"],
+});

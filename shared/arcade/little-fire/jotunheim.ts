@@ -10,6 +10,8 @@
  * in `passes/realm/jotunheim.ts`.
  */
 
+import { splitTrail } from "./realm-trail";
+
 /** Where Jötunheim sits in world space: well past Niflheim. */
 export const JOTUNHEIM_X = 80000;
 /** Length of the rolling highland ridge. */
@@ -72,7 +74,7 @@ export function jHalfWidth(y: number): number {
 
 /** World position of a sleeping giant. */
 export function giantSpot(g: GiantPlacement): { x: number; y: number; z: number } {
-  return { x: jCenterX(g.y) + g.lat, y: g.y, z: jFloorZ(g.y) };
+  return { x: (jTrail.active(g.y) ? jTrail.mid(g.y, -1) : jCenterX(g.y)) + g.lat, y: g.y, z: jFloorZ(g.y) };
 }
 
 /** World position of the friendly giantess's hearth at the Giant's Hall. */
@@ -82,6 +84,7 @@ export function hallSpot(): { x: number; y: number; z: number } {
 
 /** Whether `(x, y)` is within the walkable highland ridge. */
 export function onJotunheim(x: number, y: number): boolean {
+  if (jTrail.active(y)) return jTrail.contains(x, y);
   if (y < -24 || y > JOTUNHEIM_LEN + 20) return false;
   return Math.abs(x - jCenterX(y)) <= jHalfWidth(y);
 }
@@ -95,3 +98,8 @@ export function jStretchAt(y: number): JotunheimStretch | undefined {
 export function jProgressAt(y: number): number {
   return Math.min(1, Math.max(0, y / HALL_Y));
 }
+
+export const jTrail = splitTrail({
+  start: 552, end: 1056, center: jCenterX, floor: jFloorZ, width: RIDGE_HALF,
+  left: [49, 56, 0.55], right: [147, 34, 0.4], labels: ["SLEEPERS", "HIGH PASS"],
+});

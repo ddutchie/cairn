@@ -4,6 +4,8 @@
  * eyes and a telegraphed ground slam when open lantern light touches them, and
  * the friendly Giantess beside her warm hearth at the Giant's Hall.
  */
+import { trailSigns, trailTile } from "./trail";
+import { jTrail } from "../../jotunheim";
 import { textWidth } from "../../../pixel/font";
 import { hudFrame } from "../../../pixel/hud";
 import { clamp } from "../../../pixel/kinds";
@@ -15,7 +17,7 @@ import { drawMovingRig } from "../../../pixel/rig";
 import { mulberry32, rgb } from "../../../pixel/terrain";
 import { drawVoxelFlame } from "../../../pixel/voxels";
 import {
-  GIANTS, giantSpot, HALL_Y, hallSpot, jCenterX, jFloorZ, jHalfWidth, jProgressAt, jStretchAt, JOTUNHEIM_LEN,
+  GIANTS, onJotunheim, giantSpot, HALL_Y, hallSpot, jCenterX, jFloorZ, jHalfWidth, jProgressAt, jStretchAt, JOTUNHEIM_LEN,
 } from "../../jotunheim";
 import { GIANT_SLAM_RADIUS, GIANT_SLAM_WARN } from "../../systems/realm";
 import type { FrameCtx } from "../frame";
@@ -260,7 +262,7 @@ export function drawJotunheim(f: FrameCtx): void {
   const to = Math.min(Math.ceil((JOTUNHEIM_LEN + 40) / PIECE), Math.floor((hero.y + 520) / PIECE));
   for (let i = from; i <= to; i++) {
     const mid = i * PIECE + PIECE * 0.5;
-    fb.drawMesh(cam, getRidgePiece(i), jCenterX(mid), mid, jFloorZ(mid), 0, 1, 1.0);
+    fb.drawMesh(cam, jTrail.active(mid) ? trailTile(jTrail, mid, ["#ffae68", "#c9d6c0", "#685244", "#596454"], "hill") : getRidgePiece(i), jCenterX(mid), mid, jFloorZ(mid), 0, 1, 1.0);
     // In Stretch 3 (dark causeway), stepping stones only show clearly when the shutter is open.
     if (mid >= 1200 && mid < HALL_Y - 60 && !shuttered && (i & 1) === 0) {
       const cx = jCenterX(mid), cz = jFloorZ(mid);
@@ -286,7 +288,7 @@ export function drawJotunheim(f: FrameCtx): void {
     for (let k = 0; k < 40; k++) {
       const a = k * Math.PI / 20;
       const x = p.x + radius * Math.cos(a), y = p.y + radius * Math.sin(a);
-      if (Math.abs(x - jCenterX(y)) > jHalfWidth(y)) continue;
+      if (!onJotunheim(x, y)) continue;
       const z = jFloorZ(y) + 0.4;
       fb.drawBox(cam, x - 1, y - 1, z, x + 1, y + 1, z + 0.7, 248, awake ? 100 : 196, awake ? 48 : 132);
     }
@@ -378,6 +380,7 @@ function drawJotunheimHud(f: FrameCtx, shuttered: boolean): void {
   f.text(`JOTUNHEIM · ${where}`, lx + 9, top + 1, accent);
   drawHudHealth(f, rx, top + 10);
   drawBoundEmberHud(f, rx, top + 1);
+  trailSigns(f, jTrail, top + 51);
 
   const k = clamp(realm.ember / Math.max(1, realm.emberMax), 0, 1);
   const label = shuttered ? `EMBER ${Math.ceil(realm.ember)} · SHUTTERED` : `EMBER ${Math.ceil(realm.ember)} · OPEN`;

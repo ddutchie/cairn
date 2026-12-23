@@ -1,14 +1,14 @@
 /** Shared by the route tests and the offline video recorder. Advance one sim tick per yield. */
 import { caveBotStep } from "./autopilot";
-import { branchSpot, bridgePoint, DREAM, HOLES, REALM_BRANCHES, type RealmBranchId } from "./bifrost";
+import { bTrail, branchSpot, bridgePoint, DREAM, HOLES, REALM_BRANCHES, type RealmBranchId } from "./bifrost";
 import { hCenterX, hTrail } from "./helheim";
-import { GIANTS, jCenterX } from "./jotunheim";
+import { GIANTS, jTrail, jCenterX } from "./jotunheim";
 import type { HeroClass } from "./models";
 import { mCenterX, mTrail } from "./muspelheim";
-import { nCenterX } from "./niflheim";
+import { nCenterX, nTrail } from "./niflheim";
 import type { Side, Trail } from "./realm-trail";
 import type { LittleFireSim } from "./sim";
-import { sCenterX } from "./svartalfheim";
+import { sCenterX, sTrail } from "./svartalfheim";
 import { HELHEIM_DAY } from "./systems/realm";
 
 export function* playRealm(s: LittleFireSim, id: RealmBranchId | "helheim", hero: HeroClass = "melee", side: Side = -1) {
@@ -16,10 +16,10 @@ export function* playRealm(s: LittleFireSim, id: RealmBranchId | "helheim", hero
   s.day = id === "helheim" ? HELHEIM_DAY : 13;
   s.fire.fuel = 90;
   const rs = s.realmSystem;
-  const trails: Partial<Record<typeof id, Trail>> = { muspelheim: mTrail, helheim: hTrail };
+  const trails: Record<typeof id, Trail> = { muspelheim: mTrail, helheim: hTrail, niflheim: nTrail, jotunheim: jTrail, svartalfheim: sTrail, bifrost: bTrail };
   const trail = trails[id];
   function steer(y: number, x: number) {
-    if (!trail || y < trail.start - 45 || y > trail.end + 28) return x;
+    if (y < trail.start - 45 || y > trail.end + 28) return x;
     return trail.mid(y, side);
   }
   if (id === "helheim") {

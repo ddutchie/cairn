@@ -9,6 +9,8 @@
  * drawing in `passes/realm/niflheim.ts`.
  */
 
+import { splitTrail } from "./realm-trail";
+
 /** Where Niflheim sits in world space: well past the valley and the Bifröst. */
 export const NIFLHEIM_X = 60000;
 /** Total length of the winding frost valley. */
@@ -85,7 +87,7 @@ export function nHalfWidth(y: number): number {
 
 /** World position of a hot spring's centre. */
 export function springSpot(s: HotSpring): { x: number; y: number; z: number; r: number } {
-  return { x: nCenterX(s.y) + s.lat, y: s.y, z: nFloorZ(s.y), r: s.r };
+  return { x: nTrail.active(s.y) ? nTrail.mid(s.y, 1) : nCenterX(s.y) + s.lat, y: s.y, z: nFloorZ(s.y), r: s.r };
 }
 
 /** World position of Hvergelmir, the ancestral spring at the far end. */
@@ -95,12 +97,14 @@ export function hvergelmirSpot(): { x: number; y: number; z: number } {
 
 /** Whether `(x, y)` is inside the walkable valley walls. */
 export function onNiflheim(x: number, y: number): boolean {
+  if (nTrail.active(y)) return nTrail.contains(x, y);
   if (y < -24 || y > NIFLHEIM_LEN + 20) return false;
   return Math.abs(x - nCenterX(y)) <= nHalfWidth(y);
 }
 
 /** Whether `(x, y)` is on a slick patch of rime ice. */
 export function onIce(x: number, y: number): boolean {
+  if (nTrail.active(y)) return x < nCenterX(y) && nTrail.contains(x, y);
   const lat = x - nCenterX(y);
   return ICE_PATCHES.some(p => y >= p.y0 && y <= p.y1 && lat >= p.lo && lat <= p.hi);
 }
@@ -124,3 +128,8 @@ export function nStretchAt(y: number): NiflheimStretch | undefined {
 export function nProgressAt(y: number): number {
   return Math.min(1, Math.max(0, y / HVERGELMIR_Y));
 }
+
+export const nTrail = splitTrail({
+  start: 624, end: 1056, center: nCenterX, floor: nFloorZ, width: VALLEY_HALF,
+  left: [51, 39, 0.48], right: [118, 58, 0.6], labels: ["FAST ICE", "SPRING +2"],
+});

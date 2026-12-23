@@ -8,6 +8,8 @@
  *
  * Built like the cavern's pass: it owns the frame from sky to HUD.
  */
+import { trailSigns, trailTile } from "./trail";
+import { bTrail } from "../../bifrost";
 import { textWidth } from "../../../pixel/font";
 import { hudFrame } from "../../../pixel/hud";
 import { clamp } from "../../../pixel/kinds";
@@ -23,7 +25,7 @@ import {
   halfWidth, heading, HEIMDALL_Y, HOLES, POSTS, postSpot, progressAt, RATATOSKR, REALM_BRANCHES, spanAt,
 } from "../../bifrost";
 import { inValhalla } from "../../oaths";
-import { EMBER_MAX, EMBER_STEP, giftTier, HEARTH_KEEP, POST_COST, VOID_GUST_WARN } from "../../systems/realm";
+import { EMBER_MAX, EMBER_STEP, giftTier, HEARTH_KEEP, POST_COST, VOID_GUST_WARN, WIND_RUN_TICKS } from "../../systems/realm";
 import type { FrameCtx } from "../frame";
 import { drawHeroSkillWisps, evaluateHero } from "../hero";
 import { drawActionButton, drawHudHealth } from "../hud/hud";
@@ -773,6 +775,10 @@ export function drawBifrost(f: BifrostFrame): void {
     for (let i = from; i <= to; i++) {
       const mid = i * PIECE + PIECE / 2;
       const cx = centerX(mid), cz = deckZ(mid);
+      if (bTrail.active(mid)) {
+        fb.drawMesh(cam, trailTile(bTrail, mid, ["#ffac67", "#86fff1", "#bb6967", "#6786bc"], "sky"), cx, mid, cz, 0, 1, 1, 0.24);
+        continue;
+      }
       let k = light > 0 ? 1 - clamp((Math.hypot(cx - hero.x, mid - hero.y) - light * 0.75) / (light * 0.35), 0, 1) : 0;
       if (mid < 70 || mid >= GATE_FROM - 20) k = Math.max(k, 0.8);
       POSTS.forEach((p, j) => {
@@ -1026,6 +1032,7 @@ function drawBifrostHud(f: BifrostFrame, fade: number): void {
   f.text(camp ? "THE ROOTS OF THE WORLD TREE" : `THE BIFROST · ${where}`, lx + 9, top + 1, accent);
   drawHudHealth(f, rx, top + 10);
   drawBoundEmberHud(f, rx, top + 1);
+  trailSigns(f, bTrail, top + 51);
   // The ember: what is left in the lantern (in the camp, out of what it holds), and whether a post's warmth holds it.
   const k = clamp(realm.ember / Math.max(1, camp ? EMBER_MAX : realm.emberMax), 0, 1);
   const label = camp ? `LANTERN ${Math.ceil(realm.ember)}/${EMBER_MAX} · HEARTH ${Math.round(s.fire.fuel)}`
@@ -1063,7 +1070,7 @@ function drawBifrostHud(f: BifrostFrame, fade: number): void {
       branch.id === "muspelheim" && realm.ember >= EMBER_MAX ? "FULL HEAT · FLARE ON ENTRY" : hints[branch.id];
     f.bannerBar(y, preview, branch.accent, 0.8, 38, hud.content.cx);
     y += 15;
-  } else if (!camp && !realm.gustWarn && !s.bannerTimer) {
+  } else if (!camp && !realm.gustWarn && !realm.windRun && !s.bannerTimer) {
     const lit = rs.litPosts.filter(Boolean).length;
     const tier = giftTier(realm.ember, lit);
     const hint = tier === 3 ? "HORN · FEWER RAIDERS" : tier === 2 ? `SHARD · HORN AT ${lit >= 3 ? 6 : 12}` : "BEARING · SHARD AT 6";
@@ -1075,6 +1082,10 @@ function drawBifrostHud(f: BifrostFrame, fade: number): void {
     f.rect(Math.round(hud.content.cx - w / 2), y, w, 10, INK, 0.72);
     f.textC(text, hud.content.cx, y + 2, "#ffb347");
     y += 14;
+  }
+  if (realm.windRun) {
+    f.textC("OUTRUN THE WIND", hud.content.cx, y, "#ffe0a8");
+    f.rect(hud.content.cx - 40, y + 8, 80 * realm.windRun / WIND_RUN_TICKS, 2, "#ffe0a8");
   }
   if (realm.gustWarn > 0 && !camp) {
     const sheltered = POSTS.some((_, i) => Math.hypot(postSpot(i).x - s.hero.x, postSpot(i).y - s.hero.y) <= 42);

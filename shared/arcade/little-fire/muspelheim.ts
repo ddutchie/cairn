@@ -77,7 +77,6 @@ export function mProgressAt(y: number): number {
   return Math.min(1, Math.max(0, y / SURTR_Y));
 }
 
-
 export const mTrail = splitTrail({
   start: 552, end: 1080, center: mCenterX, width: LAVA_HALF,
   left: [45, 54, 0.49], right: [134, 35, 0.57], labels: ["HOT SHORTCUT", "COOL SHELF"],

@@ -10,6 +10,8 @@
  * and its drawing in `passes/realm/bifrost.ts`.
  */
 
+import { splitTrail } from "./realm-trail";
+
 /** Where the realm sits in world space: far past the valley's edge. */
 export const REALM_X = 40000;
 /** The bridge's length, from the branch to Heimdall's platform. */
@@ -169,6 +171,7 @@ export function halfWidth(y: number): number {
 
 /** Whether `(x, y)` is on the bridge, holes included: the sides and both ends are walls. */
 export function onBridge(x: number, y: number): boolean {
+  if (bTrail.active(y)) return bTrail.contains(x, y);
   if (y < -20 || y > BRIDGE_LEN + 40) return false;
   return Math.abs(lateral(x, y)) <= halfWidth(y);
 }
@@ -206,3 +209,8 @@ export function postSpot(i: number): { x: number; y: number; z: number } {
 export function progressAt(y: number): number {
   return Math.min(1, Math.max(0, y / HEIMDALL_Y));
 }
+
+export const bTrail = splitTrail({
+  start: 672, end: 888, center: centerX, floor: deckZ, step: 12, width: DECK_HALF,
+  left: [42, 21, 0.55], right: [78, 26, 0.46], labels: ["WIND · +3", "SHELTER"],
+});

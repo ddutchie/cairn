@@ -3,6 +3,8 @@
  * sconces and roaring forges, barred iron gates that open when their forge is
  * lit, and the chunky voxel Master Smith beside his anvil.
  */
+import { trailSigns, trailTile } from "./trail";
+import { sTrail } from "../../svartalfheim";
 import { textWidth } from "../../../pixel/font";
 import { hudFrame } from "../../../pixel/hud";
 import { clamp } from "../../../pixel/kinds";
@@ -223,7 +225,7 @@ export function drawSvartalfheim(f: FrameCtx): void {
   const to = Math.min(Math.ceil((SVARTALFHEIM_LEN + 40) / PIECE), Math.floor((hero.y + 520) / PIECE));
   for (let i = from; i <= to; i++) {
     const mid = i * PIECE + PIECE * 0.5;
-    fb.drawMesh(cam, getHallPiece(i), sCenterX(mid), mid, 0, 0, 1, 1.0);
+    fb.drawMesh(cam, sTrail.active(mid) ? trailTile(sTrail, mid, ["#df983f", "#90e4ff", "#4a3830", "#454653"], "forge") : getHallPiece(i), sCenterX(mid), mid, 0, 0, 1, 1.0);
   }
   prof?.end("terrain");
 
@@ -328,6 +330,7 @@ function drawSvartalfheimHud(f: FrameCtx): void {
   f.text(`SVARTALFHEIM · ${hall.name}`, lx + 9, top + 1, accent);
   drawHudHealth(f, rx, top + 10);
   drawBoundEmberHud(f, rx, top + 1);
+  trailSigns(f, sTrail, top + 51);
 
   const k = clamp(realm.ember / Math.max(1, realm.emberMax), 0, 1);
   const label = rs.warm ? `EMBER ${Math.ceil(realm.ember)} · WARM` : `EMBER ${Math.ceil(realm.ember)}`;
