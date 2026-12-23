@@ -63,17 +63,25 @@ try {
       Object.assign(s.hero, { x: side ? trail.mid(y, side) : center ? center(y) : point.x, y, z: rs.floorZ(y) });
       if (stage === "flare") s.realm.ember = 30;
       if (name === "jotunheim" && stage === "shut") rs.toggleShutter();
-      if (name === "svartalfheim" && stage === "gate") s.realm.openGates.fill(true);
+      if (name === "svartalfheim") s.realm.openGates = m.GATES_Y.map(gy => gy < y + 40);
       s.bannerTimer = 0;
       s.setKey("KeyW", true);
       for (let i = 0; i < 12; i++) s.step();
       s.setKey("KeyW", false);
       ren.draw(0);
-      const hit = ren.pickWorld(s.W / 2, 205);
+      const ty = s.hero.y + (name === "camp" && stage ? -8 : 9);
+      const tx = side ? trail.mid(ty, side) : s.hero.x;
+      const pt = ren.toScreen2D(ren.lastCam, tx, ty, rs.floorZ(ty));
+      const hit = ren.pickWorld(pt.x, pt.y);
+      if (hit && Math.hypot(hit.x - tx, hit.y - ty) > 3) throw Error("Misplaced tap in " + scene);
+      if (side) {
+        const gap = ren.toScreen2D(ren.lastCam, trail.center(ty), ty, rs.floorZ(ty));
+        if (gap && ren.pickWorld(gap.x, gap.y)) throw Error("Picked void in " + scene);
+      }
       if (hit && !rs.helBargainOpen && !s.realm.catchT) {
-        s.down(s.W / 2, 205);
+        s.down(pt.x, pt.y);
         s.up();
-        if (!s.moveTarget && !s.hero.attackCd) throw Error("Tap ignored in " + scene);
+        if (!s.moveTarget && !s.hero.attackCd) throw Error(JSON.stringify({scene,hit, hero:[s.hero.x,s.hero.y], walkable:rs.walkable(hit.x,hit.y), state:s.state, card:s.storyCard?.title, cutaway:!!s.cutaway}));
       }
       const stats = window.gpuStats();
       return { moved: s.hero.y - y, hit, kind: s.realm?.kind, draws: stats.calls, triangles: stats.tris };

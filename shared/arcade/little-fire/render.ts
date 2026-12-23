@@ -755,9 +755,11 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // a z=0 rock plane sits far above the floor and intercepts click rays before they reach pots/tiles.
     if (this.sim.realm) {
       const terrain = this.sim.realmSystem;
-      const hit = raycastHeightfield(cam, sx, sy, this.W, this.H, (x, y) => terrain.walkable(x, y) ? terrain.floorZ(y) : -9999,
+      // Intersect the continuous elevation first. A void sentinel here would let
+      // rays travel below the floor and pick the far lip of a split trail.
+      const hit = raycastHeightfield(cam, sx, sy, this.W, this.H, (_, y) => terrain.floorZ(y),
         { start: 20, maxDist: 600, step: 8, refine: 4 });
-      return hit ? { x: hit.x, y: hit.y } : null;
+      return hit && terrain.walkable(hit.x, hit.y) ? { x: hit.x, y: hit.y } : null;
     }
     const heightAt = room
       ? (x: number, y: number) => caveSurfaceAt(room.floor, room.decks, caveTileKey(x, y), this.sim.hero.z)?.z ?? -9999
