@@ -121,7 +121,7 @@ export const REALM_BRANCHES: readonly RealmBranch[] = [
   { id: "muspelheim", name: "MUSPELHEIM", openDay: 10, actLabel: "ACT IV", deg: 150, accent: "#ff7248", built: false },
   { id: "niflheim", name: "NIFLHEIM", openDay: 5, actLabel: "ACT II", deg: 122, accent: "#9be0ff", built: true },
   { id: "bifrost", name: "BIFROST", openDay: 4, actLabel: "ACT II", deg: 90, accent: "#c8b4ff", built: true },
-  { id: "jotunheim", name: "JOTUNHEIM", openDay: 7, actLabel: "ACT III", deg: 60, accent: "#d4b47c", built: false },
+  { id: "jotunheim", name: "JOTUNHEIM", openDay: 7, actLabel: "ACT III", deg: 60, accent: "#d4b47c", built: true },
   { id: "svartalfheim", name: "SVARTALFHEIM", openDay: 7, actLabel: "ACT III", deg: 34, accent: "#ffa85c", built: false },
 ];
 

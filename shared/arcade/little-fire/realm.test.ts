@@ -8,9 +8,11 @@ import {
 import {
   HOT_SPRINGS, HVERGELMIR_Y, hvergelmirSpot, inSpring, nCenterX, nFloorZ, NIFLHEIM_X, onNiflheim, springSpot,
 } from "./niflheim";
+import { GIANTS, giantSpot, HALL_Y, hallSpot, jCenterX, jFloorZ, JOTUNHEIM_X, onJotunheim } from "./jotunheim";
 import {
-  CATCH_COST, compass, EMBER_DRAIN, EMBER_MAX, EMBER_STEP, emberLight, giftTier, HEARTH_KEEP, NIFLHEIM_DAY,
-  NIFLHEIM_DRAIN, POST_COST, ROOT_DAY, SHARD_FUEL,
+  CATCH_COST, compass, EMBER_DRAIN, EMBER_MAX, EMBER_STEP, emberLight, GIANT_SLAM_COST, GIANT_SLAM_WARN,
+  giftTier, HEARTH_KEEP, HEARTHSTONE_MAX_FUEL, JOTUNHEIM_DAY, NIFLHEIM_DAY, NIFLHEIM_DRAIN, POST_COST,
+  ROOT_DAY, SHARD_FUEL, SHUTTER_DRAIN_MULT, SHUTTER_LIGHT,
 } from "./systems/realm";
 
 const SIZE = { width: 233, height: 320 };
@@ -354,7 +356,7 @@ describe("Saved climbs", () => {
 describe("The dream camp hub and Ratatoskr", () => {
   it("lists five distinct branches along the northern rim", () => {
     expect(REALM_BRANCHES.map(b => b.id)).toEqual(["muspelheim", "niflheim", "bifrost", "jotunheim", "svartalfheim"]);
-    expect(REALM_BRANCHES.filter(b => b.built).map(b => b.id)).toEqual(["niflheim", "bifrost"]);
+    expect(REALM_BRANCHES.filter(b => b.built).map(b => b.id)).toEqual(["niflheim", "bifrost", "jotunheim"]);
     for (const b of REALM_BRANCHES) {
       const p = branchSpot(b);
       expect(inDreamCamp(p.x, p.y)).toBe(true);
@@ -381,10 +383,10 @@ describe("The dream camp hub and Ratatoskr", () => {
   it("detects unopened branch stubs when walking up to them", () => {
     const sim = atRoot(ROOT_DAY);
     sim.realmSystem.climb();
-    const jotunheim = REALM_BRANCHES.find(b => b.id === "jotunheim")!;
-    const p = branchSpot(jotunheim);
+    const svart = REALM_BRANCHES.find(b => b.id === "svartalfheim")!;
+    const p = branchSpot(svart);
     Object.assign(sim.hero, { x: p.x, y: p.y });
-    expect(sim.realmSystem.nearBranch?.id).toBe("jotunheim");
+    expect(sim.realmSystem.nearBranch?.id).toBe("svartalfheim");
   });
 
   it("emits Ratatoskr gossip on the dawn ticker from day 4 onward", () => {
@@ -455,5 +457,69 @@ describe("Niflheim, the frost mists", () => {
     expect(sim.realmSystem.rimeResinTonight).toBe(true);
     expect(sim.realmSystem.niflheimCleared).toBe(true);
     expect(sim.fire.fuel).toBeCloseTo(hearth + 11, 1);
+  });
+});
+
+describe("Jötunheim, the giants' hills", () => {
+  it("sits far off the valley with seven giants along the ridge", () => {
+    expect(JOTUNHEIM_X).toBeGreaterThan(70000);
+    expect(GIANTS.length).toBe(7);
+    expect(onJotunheim(jCenterX(100), 100)).toBe(true);
+    expect(onJotunheim(jCenterX(100) + 200, 100)).toBe(false);
+    const hall = hallSpot();
+    expect(onJotunheim(hall.x, hall.y)).toBe(true);
+  });
+
+  it("opens in Act III, supports lantern shutter stealth, and wakes giants on open light", () => {
+    const sim = atRoot(JOTUNHEIM_DAY - 1);
+    sim.fire.fuel = 80;
+    sim.realmSystem.climb();
+    Object.assign(sim.hero, { x: DREAM.x, y: DREAM.y });
+    sim.realmSystem.takeEmber();
+    sim.realmSystem.takeEmber();
+    expect(sim.realmSystem.jotunheimBlocked).toBe("locked");
+
+    sim.day = JOTUNHEIM_DAY;
+    expect(sim.realmSystem.enterJotunheim()).toBe(true);
+    expect(sim.realm?.kind).toBe("jotunheim");
+    expect(sim.hasAttemptedCave).toBe(true);
+
+    // Shutter dims light and halves drain.
+    expect(sim.realmSystem.toggleShutter()).toBe(true);
+    expect(sim.realmSystem.light).toBe(SHUTTER_LIGHT);
+    const beforeShut = sim.realm!.ember;
+    for (let i = 0; i < 60; i++) sim.step();
+    expect(beforeShut - sim.realm!.ember).toBeCloseTo(EMBER_DRAIN * SHUTTER_DRAIN_MULT * 60, 2);
+
+    // Stand near a giant while shuttered: stays asleep.
+    const g = giantSpot(GIANTS[0]);
+    Object.assign(sim.hero, { x: g.x + 36, y: g.y, z: g.z });
+    sim.step();
+    expect(sim.realm!.giantSlams?.[GIANTS[0].id]).toBeUndefined();
+
+    // Open the lantern: giant wakes and slams for ember cost.
+    sim.realmSystem.toggleShutter();
+    sim.step();
+    expect(sim.realm!.giantSlams?.[GIANTS[0].id]).toBe(GIANT_SLAM_WARN);
+    const beforeSlam = sim.realm!.ember;
+    for (let i = 0; i < GIANT_SLAM_WARN; i++) sim.step();
+    expect(beforeSlam - sim.realm!.ember).toBeGreaterThanOrEqual(GIANT_SLAM_COST);
+  });
+
+  it("grants the Giant's Hearthstone raising maxFuel to 115", () => {
+    const sim = atRoot(JOTUNHEIM_DAY);
+    sim.fire.fuel = 80;
+    sim.realmSystem.climb();
+    Object.assign(sim.hero, { x: DREAM.x, y: DREAM.y });
+    sim.realmSystem.takeEmber();
+    sim.realmSystem.takeEmber();
+    expect(sim.realmSystem.enterJotunheim()).toBe(true);
+    sim.realm!.ember = 12;
+    Object.assign(sim.hero, { x: jCenterX(HALL_Y), y: HALL_Y - 12, z: jFloorZ(HALL_Y) });
+    sim.step();
+    expect(sim.realm).toBeNull();
+    expect(sim.storyCard?.title).toBe("THE GIANT'S HALL");
+    expect(sim.realmSystem.hasHearthstone).toBe(true);
+    expect(sim.fire.maxFuel).toBe(HEARTHSTONE_MAX_FUEL);
   });
 });
