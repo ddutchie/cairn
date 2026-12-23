@@ -212,8 +212,8 @@ export function drawJotunheim(f: FrameCtx): void {
   fb.overheadDeckCutaway = false;
   const light = rs.light;
   fb.fogR = 30; fb.fogG = 28; fb.fogB = 38;
-  fb.fogStart = shuttered ? 55 : Math.max(120, light * 0.9);
-  fb.fogEnd = shuttered ? 165 : Math.max(300, light * 2.2);
+  fb.fogStart = shuttered ? 146 + hallBlend * 48 : Math.max(120, light * 0.9);
+  fb.fogEnd = shuttered ? 290 + hallBlend * 82 : Math.max(300, light * 2.2);
   fb.skyClouds = 0;
   fb.skyRainbow = 0;
   fb.skyAurora = s.calm ? 0.3 : 0.6;
@@ -231,17 +231,23 @@ export function drawJotunheim(f: FrameCtx): void {
   const heroLight: RigPointLight = {
     x: lanternX + rightX * 3.5, y: lanternY + rightY * 3.5, z: lanternZ + 2.2,
     r: 1, g: shuttered ? 0.6 : 0.75, b: shuttered ? 0.38 : 0.45,
-    intensity: (shuttered ? 0.35 : 0.85 + 0.6 * emberK) * flick,
-    range: Math.max(32, light), shadow: shuttered ? 0 : 1, shadowHole: 3,
+    intensity: (shuttered ? 0.56 : 0.85 + 0.6 * emberK) * flick,
+    range: Math.max(54, light), shadow: shuttered ? 0 : 1, shadowHole: 3,
   };
   const extras: RigPointLight[] = [];
+  // Cool rim light marks the sleeper without exposing the keeper's lantern.
+  for (const giant of GIANTS) {
+    if (Math.abs(giant.y - hero.y) > 230) continue;
+    const p = giantSpot(giant);
+    extras.push({ x: p.x - 16, y: p.y - 18, z: p.z + 34, r: 0.53, g: 0.68, b: 1, intensity: 1.1, range: 81 });
+  }
   if (hall.y - hero.y < 600) {
     extras.push({ x: hall.x, y: hall.y, z: hall.z + 24, r: 1, g: 0.68, b: 0.36, intensity: 1.8, range: 220 });
   }
   const points = budgetRealmLights(heroLight, extras, hero.y, fb.gpuOnly);
   f.flashes.appendTo(points, fb.gpuOnly ? 16 : 8);
   fb.setLights({
-    ambientR: shuttered ? 0.14 : 0.22, ambientG: shuttered ? 0.14 : 0.2, ambientB: shuttered ? 0.2 : 0.26,
+    ambientR: shuttered ? 0.19 : 0.22, ambientG: shuttered ? 0.19 : 0.2, ambientB: shuttered ? 0.28 : 0.26,
     groundR: 0.1, groundG: 0.09, groundB: 0.12,
     sunDirX: 0.2, sunDirY: -0.4, sunDirZ: 0.9,
     sunR: 0.14, sunG: 0.13, sunB: 0.18,

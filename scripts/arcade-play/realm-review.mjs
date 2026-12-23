@@ -60,6 +60,7 @@ try {
       const center = name === "bifrost" ? m.centerX : m[name[0] + "CenterX"];
       Object.assign(s.hero, { x: center ? center(y) : point.x, y, z: rs.floorZ(y) });
       if (stage === "flare") s.realm.ember = 30;
+      if (name === "jotunheim" && stage === "shut") rs.toggleShutter();
       if (name === "svartalfheim" && stage === "gate") s.realm.openGates.fill(true);
       s.bannerTimer = 0;
       s.setKey("KeyW", true);
