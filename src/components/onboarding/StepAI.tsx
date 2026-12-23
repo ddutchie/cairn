@@ -5,7 +5,7 @@ import { Check, KeyRound, Plus } from "lucide-react";
 import { useCairnStore } from "@/store";
 import { Button } from "@/components/ui/button";
 import { AIProviderModal } from "@/components/chat/AIProviderModal";
-import { LocalServersCard } from "@/components/settings/AISettings";
+import { LocalServersCard } from "@/components/settings/ai/LocalServersCard";
 import { localSearchAvailable } from "@/lib/local-search";
 import { Shell, NavRow } from "./shared";
 import { LocalSearchCard } from "./LocalSearchCard";
