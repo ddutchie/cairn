@@ -31,6 +31,7 @@ import { GIANTS, giantSpot, HALL_REACH, HALL_Y, hallSpot, jCenterX, jFloorZ, onJ
 import {
   FORGES, forgeSpot, GATES_Y, nearLitForge, onSvartalfheim, sCenterX, SMITH_REACH, SMITH_Y, smithSpot,
 } from "../svartalfheim";
+import { mCenterX, nearVent, onMuspelheim, SURTR_REACH, SURTR_Y, surtrSpot } from "../muspelheim";
 import { WORLD_R } from "../tuning";
 import type { Enemy, StoryCard } from "../sim";
 import type { SimCtx } from "./ctx";
@@ -85,6 +86,12 @@ export const SVARTALFHEIM_DAY = 7;
 const FORGE_REACH = 42;
 /** Damage multiplier for gusts and brute bites with the Dwarf-forged Grate (30% less). */
 export const GRATE_DAMAGE_MULT = 0.7;
+/** The day Muspelheim's branch opens in Act IV. */
+export const MUSPELHEIM_DAY = 10;
+/** Passive heat gained in Muspelheim per tick, extra near lava vents, and spark vent cost. */
+export const MUSPEL_GAIN = 0.55 / 60;
+export const VENT_GAIN = 3.2 / 60;
+export const VENT_SPARK_COST = 6;
 /** Lighting a rune post costs this much of the ember. */
 export const POST_COST = 2;
 /** How close the hero must stand to light a post, and the warm ring of a lit one. */
@@ -120,7 +127,7 @@ export function giftTier(fuel: number, lit: number): 1 | 2 | 3 {
 
 /** A climb in progress. */
 export interface RealmState {
-  kind: "bifrost" | "niflheim" | "jotunheim" | "svartalfheim";
+  kind: "bifrost" | "niflheim" | "jotunheim" | "svartalfheim" | "muspelheim";
   /** Jötunheim: whether the lantern shutter is closed (dimmer glow, half drain, stealth). */
   shuttered?: boolean;
   /** Jötunheim: active slam warning countdowns keyed by giant id. */
@@ -130,6 +137,9 @@ export interface RealmState {
   /** Svartalfheim: which forges have been lit and which gates are open. */
   litForges?: boolean[];
   openGates?: boolean[];
+  /** Muspelheim: active flare timer and count of flares this trip. */
+  flareTicks?: number;
+  flares?: number;
   /** Fuel in the lantern, and the most it has held this trip (the HUD's bar). */
   ember: number;
   emberMax: number;
@@ -178,6 +188,8 @@ export interface RealmSave {
   hasHearthstone?: boolean;
   svartalfheimCleared?: boolean;
   hasGrate?: boolean;
+  muspelheimCleared?: boolean;
+  muspelCoalUsed?: boolean;
 }
 
 export type RealmCtx = Pick<SimCtx,
@@ -218,6 +230,10 @@ export class RealmSystem {
   svartalfheimCleared = false;
   /** Dwarf-forged Grate permanent relic: gusts & brute bites take 30% less fuel. */
   hasGrate = false;
+  /** Whether the hero has reached Surtr's Gate this run (camp keepsake). */
+  muspelheimCleared = false;
+  /** Whether the once-per-run Muspel Coal has already filled the hearth. */
+  muspelCoalUsed = false;
   private restoreSurface: (() => void) | null = null;
 
   constructor(private readonly ctx: RealmCtx) {}
@@ -243,6 +259,8 @@ export class RealmSystem {
     this.hasHearthstone = false;
     this.svartalfheimCleared = false;
     this.hasGrate = false;
+    this.muspelheimCleared = false;
+    this.muspelCoalUsed = false;
   }
 
   /**
@@ -344,9 +362,56 @@ export class RealmSystem {
     if (this.realm?.kind === "niflheim") return onNiflheim(x, y);
     if (this.realm?.kind === "jotunheim") return onJotunheim(x, y);
     if (this.realm?.kind === "svartalfheim") return onSvartalfheim(x, y, this.realm.openGates ?? []);
+    if (this.realm?.kind === "muspelheim") return onMuspelheim(x, y);
     if (inDreamCamp(x, y)) return true;
     if (!onBridge(x, y)) return false;
     return y < 0 || (this.realm?.ember ?? 0) > 0;
+  }
+
+  /** The hero stands beside Muspelheim's branch in the dream camp. */
+  get atMuspelheimBranch(): boolean {
+    if (!this.inCamp || (this.realm?.catchT ?? 0) > 0) return false;
+    const b = REALM_BRANCHES.find(o => o.id === "muspelheim");
+    if (!b) return false;
+    const p = branchSpot(b);
+    return Math.hypot(this.ctx.hero.x - p.x, this.ctx.hero.y - p.y) <= BRANCH_REACH;
+  }
+
+  get muspelheimBlocked(): "locked" | "used" | "ember" | null {
+    if (this.ctx.day < MUSPELHEIM_DAY) return "locked";
+    if (this.ctx.caveAttempted) return "used";
+    if ((this.realm?.ember ?? 0) <= 0) return "ember";
+    return null;
+  }
+
+  /** Enter Muspelheim from the dream camp's ember branch (spends today's expedition). */
+  enterMuspelheim(): boolean {
+    const r = this.realm;
+    if (!r || !this.inCamp || this.muspelheimBlocked !== null) return false;
+    r.kind = "muspelheim";
+    r.crossed = true;
+    r.flareTicks = 0;
+    r.flares = 0;
+    r.emberMax = EMBER_MAX;
+    this.ctx.caveAttempted = true;
+    this.ctx.enemies.length = 0;
+    Object.assign(this.ctx.hero, { x: mCenterX(18), y: 18, z: 0, yaw: 0, vx: 0, vy: 0, dashTimer: 0 });
+    this.ctx.clearMovementInput();
+    this.ctx.banner("MUSPELHEIM · VENT SPARKS TO STAY BELOW 30", "#ff7248");
+    return true;
+  }
+
+  /** Spend sparks intentionally in Muspelheim to keep the lantern below its flare limit. */
+  ventSpark(): boolean {
+    const r = this.realm;
+    if (!r || r.kind !== "muspelheim") return false;
+    const before = r.ember;
+    r.ember = Math.max(4, r.ember - VENT_SPARK_COST);
+    r.flareTicks = 0;
+    const h = this.ctx.hero;
+    this.ctx.burst(h.x, h.y, h.z + 12, "#ff7248", 16);
+    this.ctx.pops.push({ text: `-${Math.round(before - r.ember)} HEAT`, color: "#ffb347", x: h.x, y: h.y, z: h.z + 28, life: 45 });
+    return true;
   }
 
   /** The hero stands beside Svartalfheim's branch in the dream camp. */
@@ -659,12 +724,13 @@ export class RealmSystem {
 
   /** Whether the contextual button has something to do. */
   get canInteract(): boolean {
-    if (this.realm?.kind === "jotunheim") return true;
+    if (this.realm?.kind === "jotunheim" || this.realm?.kind === "muspelheim") return true;
     if (this.realm?.kind === "svartalfheim") return this.canLightForge;
     return this.canLightPost || this.canTakeEmber ||
       (this.atNiflheimBranch && this.niflheimBlocked === null) ||
       (this.atJotunheimBranch && this.jotunheimBlocked === null) ||
       (this.atSvartalfheimBranch && this.svartalfheimBlocked === null) ||
+      (this.atMuspelheimBranch && this.muspelheimBlocked === null) ||
       this.atRatatoskr || this.atDoor;
   }
 
@@ -672,12 +738,14 @@ export class RealmSystem {
   interact(): boolean {
     if (!this.realm || this.realm.catchT > 0) return false;
     if (this.realm.kind === "jotunheim") return this.toggleShutter();
+    if (this.realm.kind === "muspelheim") return this.ventSpark();
     if (this.realm.kind === "svartalfheim") return this.canLightForge && this.lightForge(this.forgeToLight);
     if (this.canLightPost) return this.lightPost(this.postToLight);
     if (this.canTakeEmber) return this.takeEmber();
     if (this.atNiflheimBranch && this.niflheimBlocked === null) return this.enterNiflheim();
     if (this.atJotunheimBranch && this.jotunheimBlocked === null) return this.enterJotunheim();
     if (this.atSvartalfheimBranch && this.svartalfheimBlocked === null) return this.enterSvartalfheim();
+    if (this.atMuspelheimBranch && this.muspelheimBlocked === null) return this.enterMuspelheim();
     if (this.atRatatoskr) return this.talkToRatatoskr();
     if (this.atDoor) {
       this.leave("out");
@@ -713,6 +781,10 @@ export class RealmSystem {
     }
     if (r.kind === "svartalfheim") {
       this.stepSvartalfheim(r);
+      return;
+    }
+    if (r.kind === "muspelheim") {
+      this.stepMuspelheim(r);
       return;
     }
     r.t++;
@@ -864,6 +936,72 @@ export class RealmSystem {
     if (Math.hypot(h.x - sm.x, h.y - sm.y) <= SMITH_REACH || h.y >= SMITH_Y - SMITH_REACH * 0.7) {
       this.reachMasterSmith(r);
     }
+  }
+
+  /** Step Muspelheim: the lantern fills with heat and flares past `EMBER_MAX`. */
+  private stepMuspelheim(r: RealmState): void {
+    r.t++;
+    const h = this.ctx.hero;
+    this.ctx.stepRealmHero();
+    h.z = 0;
+    this.ctx.stepProjectiles();
+    this.ctx.stepParticles();
+
+    const vent = nearVent(h.x, h.y);
+    r.ember += MUSPEL_GAIN + (vent ? VENT_GAIN : 0);
+    if (r.ember >= EMBER_MAX) {
+      r.ember = EMBER_MAX;
+      r.flareTicks = (r.flareTicks ?? 0) + 1;
+      if (r.flareTicks === 1) {
+        r.flares = (r.flares ?? 0) + 1;
+        this.ctx.banner("LANTERN FLARING · VENT SPARKS!", "#ff4d4d");
+        if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 3);
+      }
+      if (r.flareTicks >= 90) {
+        this.emberOut();
+        return;
+      }
+    } else if ((r.flareTicks ?? 0) > 0) {
+      r.flareTicks = 0;
+    }
+    const su = surtrSpot();
+    if (Math.hypot(h.x - su.x, h.y - su.y) <= SURTR_REACH || h.y >= SURTR_Y - SURTR_REACH * 0.7) {
+      this.reachSurtr(r);
+    }
+  }
+
+  /** Reach Surtr's Gate: receive the Muspel Coal (fills the hearth to its limit once per run). */
+  private reachSurtr(r: RealmState): void {
+    const clean = (r.flareTicks ?? 0) === 0;
+    const fuelHome = Math.max(0, r.ember);
+    this.lastTrip = { outcome: "heimdall", emberLeft: fuelHome, day: this.ctx.day };
+    this.muspelheimCleared = true;
+    const giveCoal = clean && !this.muspelCoalUsed;
+    if (giveCoal) this.muspelCoalUsed = true;
+    this.ctx.addScore(clean ? 500 : 350);
+    this.leave("heimdall");
+    const fire = this.ctx.fire;
+    const before = fire.fuel;
+    fire.fuel = giveCoal ? fire.maxFuel : Math.min(fire.maxFuel, fire.fuel + fuelHome);
+    this.setLevel();
+    fire.stoked = 30;
+    const gained = Math.round(fire.fuel - before);
+    this.ctx.openStoryCard({
+      kind: "left",
+      title: "SURTR'S GATE",
+      accent: "#ff7248",
+      lines: [
+        "THIS IS WHERE THE KEEPER TOOK THE FIRST EMBER.",
+        giveCoal
+          ? "SURTR LETS YOU CARRY ONE MUSPEL COAL HOME."
+          : "YOU STEP HOME WITH A FULL LANTERN OF MUSPEL HEAT.",
+      ],
+      costs: [
+        giveCoal
+          ? "MUSPEL COAL: THE HEARTH FILLS TO ITS LIMIT"
+          : `THE HEARTH GAINS ${gained} FIRE`,
+      ],
+    });
   }
 
   /** Reach the Master Smith: receive the Dwarf-forged Grate (30% less gust/brute hearth loss). */
@@ -1265,7 +1403,7 @@ export class RealmSystem {
     const lit = this.litPosts.flatMap((on, i) => on ? [i] : []);
     if (!lit.length && !this.climbs && !this.gift && !this.lastTrip && !this.ratatoskrTalked &&
       this.rimeResinDay === null && !this.niflheimCleared && !this.jotunheimCleared && !this.hasHearthstone &&
-      !this.svartalfheimCleared && !this.hasGrate) {
+      !this.svartalfheimCleared && !this.hasGrate && !this.muspelheimCleared && !this.muspelCoalUsed) {
       return undefined;
     }
     return {
@@ -1280,6 +1418,8 @@ export class RealmSystem {
       hasHearthstone: this.hasHearthstone || undefined,
       svartalfheimCleared: this.svartalfheimCleared || undefined,
       hasGrate: this.hasGrate || undefined,
+      muspelheimCleared: this.muspelheimCleared || undefined,
+      muspelCoalUsed: this.muspelCoalUsed || undefined,
     };
   }
 
@@ -1295,6 +1435,8 @@ export class RealmSystem {
     this.hasHearthstone = !!save?.hasHearthstone;
     this.svartalfheimCleared = !!save?.svartalfheimCleared;
     this.hasGrate = !!save?.hasGrate;
+    this.muspelheimCleared = !!save?.muspelheimCleared;
+    this.muspelCoalUsed = !!save?.muspelCoalUsed;
     if (this.hasHearthstone) this.ctx.fire.maxFuel = Math.max(this.ctx.fire.maxFuel, HEARTHSTONE_MAX_FUEL);
   }
 }

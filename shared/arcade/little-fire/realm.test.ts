@@ -10,10 +10,12 @@ import {
 } from "./niflheim";
 import { GIANTS, giantSpot, HALL_Y, hallSpot, jCenterX, jFloorZ, JOTUNHEIM_X, onJotunheim } from "./jotunheim";
 import { FORGES, forgeSpot, GATES_Y, onSvartalfheim, sCenterX, SMITH_Y, smithSpot, SVARTALFHEIM_X } from "./svartalfheim";
+import { LAVA_VENTS, mCenterX, MUSPELHEIM_X, nearVent, onMuspelheim, SURTR_Y, surtrSpot, ventSpot } from "./muspelheim";
 import {
   CATCH_COST, compass, EMBER_DRAIN, EMBER_MAX, EMBER_STEP, emberLight, GIANT_SLAM_COST, GIANT_SLAM_WARN,
-  giftTier, HEARTH_KEEP, HEARTHSTONE_MAX_FUEL, JOTUNHEIM_DAY, NIFLHEIM_DAY, NIFLHEIM_DRAIN, POST_COST,
-  ROOT_DAY, SHARD_FUEL, SHUTTER_DRAIN_MULT, SHUTTER_LIGHT, SVARTALFHEIM_DAY,
+  giftTier, HEARTH_KEEP, HEARTHSTONE_MAX_FUEL, JOTUNHEIM_DAY, MUSPEL_GAIN, MUSPELHEIM_DAY, NIFLHEIM_DAY,
+  NIFLHEIM_DRAIN, POST_COST, ROOT_DAY, SHARD_FUEL, SHUTTER_DRAIN_MULT, SHUTTER_LIGHT, SVARTALFHEIM_DAY,
+  VENT_SPARK_COST,
 } from "./systems/realm";
 
 const SIZE = { width: 233, height: 320 };
@@ -357,7 +359,7 @@ describe("Saved climbs", () => {
 describe("The dream camp hub and Ratatoskr", () => {
   it("lists five distinct branches along the northern rim", () => {
     expect(REALM_BRANCHES.map(b => b.id)).toEqual(["muspelheim", "niflheim", "bifrost", "jotunheim", "svartalfheim"]);
-    expect(REALM_BRANCHES.filter(b => b.built).map(b => b.id)).toEqual(["niflheim", "bifrost", "jotunheim", "svartalfheim"]);
+    expect(REALM_BRANCHES.filter(b => b.built).map(b => b.id)).toEqual(["muspelheim", "niflheim", "bifrost", "jotunheim", "svartalfheim"]);
     for (const b of REALM_BRANCHES) {
       const p = branchSpot(b);
       expect(inDreamCamp(p.x, p.y)).toBe(true);
@@ -381,13 +383,13 @@ describe("The dream camp hub and Ratatoskr", () => {
     expect(sim.realmSystem.ratatoskrCard().lines[0]).toContain("3 FIRE");
   });
 
-  it("detects unopened branch stubs when walking up to them", () => {
+  it("detects when standing at a northern realm branch", () => {
     const sim = atRoot(ROOT_DAY);
     sim.realmSystem.climb();
     const musp = REALM_BRANCHES.find(b => b.id === "muspelheim")!;
     const p = branchSpot(musp);
     Object.assign(sim.hero, { x: p.x, y: p.y });
-    expect(sim.realmSystem.nearBranch?.id).toBe("muspelheim");
+    expect(sim.realmSystem.atMuspelheimBranch).toBe(true);
   });
 
   it("emits Ratatoskr gossip on the dawn ticker from day 4 onward", () => {
@@ -558,5 +560,41 @@ describe("Svartalfheim, the dwarf forges", () => {
     expect(sim.storyCard?.title).toBe("THE MASTER SMITH");
     expect(sim.realmSystem.hasGrate).toBe(true);
     expect(sim.realmSystem.svartalfheimCleared).toBe(true);
+  });
+});
+
+describe("Muspelheim, the realm of fire", () => {
+  it("sits far off the valley with six lava vents", () => {
+    expect(MUSPELHEIM_X).toBeGreaterThan(110000);
+    expect(LAVA_VENTS.length).toBe(6);
+    expect(onMuspelheim(mCenterX(100), 100)).toBe(true);
+    const v = ventSpot(LAVA_VENTS[0]);
+    expect(nearVent(v.x, v.y)).toBe(true);
+    expect(onMuspelheim(surtrSpot().x, surtrSpot().y)).toBe(true);
+  });
+
+  it("gains heat instead of losing it, vents sparks, and awards Muspel Coal", () => {
+    const sim = atRoot(MUSPELHEIM_DAY);
+    sim.fire.fuel = 55;
+    sim.realmSystem.climb();
+    Object.assign(sim.hero, { x: DREAM.x, y: DREAM.y });
+    sim.realmSystem.takeEmber();
+    expect(sim.realmSystem.enterMuspelheim()).toBe(true);
+    expect(sim.realm?.kind).toBe("muspelheim");
+
+    const before = sim.realm!.ember;
+    for (let i = 0; i < 60; i++) sim.step();
+    expect(sim.realm!.ember).toBeGreaterThan(before + MUSPEL_GAIN * 50);
+
+    sim.realm!.ember = 26;
+    expect(sim.realmSystem.ventSpark()).toBe(true);
+    expect(sim.realm!.ember).toBeCloseTo(26 - VENT_SPARK_COST, 1);
+
+    Object.assign(sim.hero, { x: mCenterX(SURTR_Y), y: SURTR_Y - 12, z: 0 });
+    sim.step();
+    expect(sim.realm).toBeNull();
+    expect(sim.storyCard?.title).toBe("SURTR'S GATE");
+    expect(sim.realmSystem.muspelCoalUsed).toBe(true);
+    expect(sim.fire.fuel).toBe(sim.fire.maxFuel);
   });
 });

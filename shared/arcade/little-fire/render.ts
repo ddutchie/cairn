@@ -68,6 +68,7 @@ import { drawBifrost } from "./passes/realm/bifrost";
 import { drawNiflheim } from "./passes/realm/niflheim";
 import { drawJotunheim } from "./passes/realm/jotunheim";
 import { drawSvartalfheim } from "./passes/realm/svartalfheim";
+import { drawMuspelheim } from "./passes/realm/muspelheim";
 import { deckZ, inDreamCamp, onBridge } from "./bifrost";
 import { appendSkyBoltLights, skyBoltFlash } from "./passes/projectiles";
 
@@ -1169,6 +1170,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       if (s.realm.kind === "niflheim") drawNiflheim(this.passFrame);
       else if (s.realm.kind === "jotunheim") drawJotunheim(this.passFrame);
       else if (s.realm.kind === "svartalfheim") drawSvartalfheim(this.passFrame);
+      else if (s.realm.kind === "muspelheim") drawMuspelheim(this.passFrame);
       else drawBifrost(this.passFrame);
       return this.snapshot();
     }
