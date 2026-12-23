@@ -168,6 +168,7 @@ export interface RimNomad {
 }
 
 export type LittleFireEvent =
+  | "world-fire-light" | "fire-sputter"
   | "start"
   | "select"
   | "dash"

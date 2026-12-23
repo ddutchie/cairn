@@ -504,7 +504,7 @@ export class RealmSystem {
     r.flareTicks = 0;
     const h = this.ctx.hero;
     this.ctx.burst(h.x, h.y, h.z + 12, "#ff7248", 18);
-    this.ctx.soundAt("fire-sputter", h);
+    this.ctx.events.push("fire-sputter");
     let knocked = 0;
     for (let i = this.ctx.enemies.length - 1; i >= 0; i--) {
       const e = this.ctx.enemies[i];
@@ -1172,7 +1172,7 @@ export class RealmSystem {
       r.flareTicks = (r.flareTicks ?? 0) + 1;
       if (r.flareTicks === 1) {
         r.flares = (r.flares ?? 0) + 1;
-        this.ctx.soundAt("world-fire-light", h);
+        this.ctx.events.push("world-fire-light");
         this.ctx.banner("LANTERN FLARING · VENT SPARKS!", "#ff4d4d");
         if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 3);
         if (this.ctx.enemies.length < 3) {

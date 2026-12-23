@@ -32,6 +32,9 @@ const patterns = [
   { events: ["hero-hurt", "hurt"], lock: 240, pulses: [pulse("impactHeavy", .92, .55, 115)] },
   { events: ["hearth-hit"], lock: 300, pulses: [pulse("impact", .48, .8, 45), pulse("impact", .48, .8, 45, 105)] },
   { events: ["foe-titan-slam"], lock: 250, pulses: [pulse("impactHeavy", .78, .12, 165)] },
+  // Lantern events are local. Spatial ignition and sputter cues elsewhere stay quiet.
+  { events: ["world-fire-light"], lock: 150, pulses: [pulse("warning", .62, .8, 52), pulse("warning", .72, .8, 52, 85)] },
+  { events: ["fire-sputter"], lock: 120, pulses: [pulse("soft", .36, .3, 64)] },
   { events: ["hit-maul", "sting-victory"], lock: 165, pulses: [pulse("impactHeavy", .75, .35, 85)] },
   { events: ["hit-blade", "hit-bow", "hit-magic"], lock: 115, pulses: [pulse("rigid", .42, .92, 32)] },
   { events: ["dash"], lock: 130, pulses: [pulse("rigid", .52, .72, 48)] },
@@ -48,7 +51,7 @@ export class FeedbackGate {
     const rank = patterns.findIndex(p => p.events.some(e => events.includes(e) ||
       (e === "foe-titan-slam" && cues.some(c => c.event === e && c.gain >= .55))));
     if (rank >= 0) {
-      if (now < this.until && (rank >= this.rank || rank > 2)) return;
+      if (now < this.until && (rank >= this.rank || rank > 3)) return;
       const pattern = patterns[rank];
       this.rank = rank;
       this.until = now + pattern.lock;
