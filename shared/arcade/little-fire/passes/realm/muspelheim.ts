@@ -314,7 +314,7 @@ function drawMuspelheimHud(f: FrameCtx, flaring: boolean): void {
   }
 
   let y = top + 34;
-  if (s.bannerTimer > 0) {
+  if (s.bannerTimer > 0 && !flaring) {
     f.bannerBar(y, s.bannerText, s.bannerColor, 0.6, 38, hud.content.cx, {
       elapsed: Math.max(0, s.bannerDuration - s.bannerTimer), calm: s.calm, lx: hud.content.lx, rx: hud.content.rx,
     });

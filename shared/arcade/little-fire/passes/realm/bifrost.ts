@@ -23,7 +23,7 @@ import {
   halfWidth, heading, HEIMDALL_Y, HOLES, POSTS, postSpot, progressAt, RATATOSKR, REALM_BRANCHES, spanAt,
 } from "../../bifrost";
 import { inValhalla } from "../../oaths";
-import { EMBER_MAX, EMBER_STEP, HEARTH_KEEP, POST_COST, VOID_GUST_WARN } from "../../systems/realm";
+import { EMBER_MAX, EMBER_STEP, giftTier, HEARTH_KEEP, POST_COST, VOID_GUST_WARN } from "../../systems/realm";
 import type { FrameCtx } from "../frame";
 import { drawHeroSkillWisps, evaluateHero } from "../hero";
 import { drawActionButton, drawHudHealth } from "../hud/hud";
@@ -308,6 +308,11 @@ function getPiece(i: number): Mesh3D {
       const hi = -half + (b + 1) * w - 0.14;
       const broken = HOLES.some(h => h.y1 > y0 && h.y0 < y1 && h.hi > lo && h.lo < hi);
       if (broken) continue;
+      const lip = HOLES.find(h => h.y0 >= y1 && h.y0 < y1 + PIECE && h.hi > lo && h.lo < hi);
+      if (lip) {
+        const u = (lo + hi) / 2;
+        m.box(cx1 - cxm + rx1 * u, PIECE / 2 + ry1 * u - 1, z1 - zm - 1, w - 0.5, 2, 1.7, DARK_GOLD, -t1);
+      }
       const st: FaceStyle = { c: BANDS[b], vary: 0.04 };
       const topA: V3 = lp(cx0 + rx0 * lo, y0 + ry0 * lo, z0);
       const topB: V3 = lp(cx0 + rx0 * hi, y0 + ry0 * hi, z0);
@@ -573,6 +578,10 @@ function getBranchArchMesh(id: string): Mesh3D {
   const hit = branchArchMeshes.get(id);
   if (hit) return hit;
   const m = new LowPoly(mulberry32(0x41524348 + id.charCodeAt(0) * 31), true);
+  for (const side of [-1, 1]) {
+    m.blob(side * 10, 0, 0, 6, 7, 2.8, ROOT_BARK, 0, 0.2);
+    m.column(side * 9, -2, -1, 2.2, 0.7, 9, 5, DARK_ROOT, { lean: [side * 3, 1] });
+  }
   if (id === "niflheim") {
     const iceStone: FaceStyle = { c: "#4d6682", top: "#c6dae8", topAt: 0.58, vary: 0.08 };
     const ice: FaceStyle = { c: "#72b8e0", top: "#bce6ff", topAt: 0.5, vary: 0.06 };
@@ -862,7 +871,7 @@ export function drawBifrost(f: BifrostFrame): void {
       const ap = s.calm ? 1 : 0.8 + 0.2 * Math.sin(s.animT * 0.08);
       glowBox(fb, cam, gate.x, gate.y + 13, gate.z + 94, 18, 6, Math.round(255 * ap), Math.round(224 * ap), Math.round(108 * ap));
     }
-    fb.drawMesh(cam, getHeimdallMesh(), gate.x, gate.y, gate.z, 0, 1.0, 1.18);
+    fb.drawMesh(cam, getHeimdallMesh(), gate.x, gate.y, gate.z, Math.atan2(hero.x - gate.x, gate.y - hero.y), 1.0, 1.18);
   }
   prof?.end("props");
 
@@ -982,7 +991,7 @@ function drawDreamCamp(f: BifrostFrame, cam: Cam3D, fireK: number): void {
       fb.drawBox(cam, px - 1.1, py - 1.1, 0, px + 1.1, py + 1.1, 2.0, 58, 52, 74);
     }
   });
-  if (rs.lastTrip?.outcome === "heimdall") {
+  if (rs.lastTrip?.outcome === "heimdall" && (rs.lastTrip.destination ?? "bifrost") === "bifrost") {
     const g = fb.glowPaint;
     fb.glowPaint = 210;
     fb.drawMesh(cam, getShardMesh(), DREAM.x + 22, DREAM.y + 18, 0, 0.4, 1, 1.15, 0.45);
@@ -1000,7 +1009,7 @@ function drawDreamCamp(f: BifrostFrame, cam: Cam3D, fireK: number): void {
   if (rs.svartalfheimCleared) {
     fb.drawMesh(cam, getGrateKeepsakeMesh(), DREAM.x + 16, DREAM.y - 22, 0, -0.25, 1, 1.08);
   }
-  if (rs.muspelheimCleared) {
+  if (rs.muspelCoalUsed) {
     const g = fb.glowPaint;
     fb.glowPaint = 210;
     fb.drawMesh(cam, getCoalKeepsakeMesh(), DREAM.x, DREAM.y - 28, 0, 0, 1, 1.2, 0.45);
@@ -1081,6 +1090,25 @@ function drawBifrostHud(f: BifrostFrame, fade: number): void {
     });
     y += 16;
   }
+  const branch = rs.nearBranch;
+  if (branch) {
+    const hints = {
+      muspelheim: rs.muspelCoalUsed ? "HEAT RISES · BANK HEAT" : "HEAT RISES · COAL REFILLS FIRE",
+      niflheim: "DOUBLE COLD · RESIN TONIGHT",
+      jotunheim: rs.hasHearthstone ? "SNEAK · QUIET BONUS" : "SNEAK · HEARTH CAP 115",
+      svartalfheim: rs.hasGrate ? "RUNE FORGE · +10 FIRE" : "FORGE · GRATE GUARDS FIRE",
+      bifrost: "CROSS · LEARN RAID BEARING",
+    };
+    const preview = s.day < branch.openDay ? `OPENS DAY ${branch.openDay}` :
+      branch.id === "muspelheim" && realm.ember >= EMBER_MAX ? "FULL HEAT · FLARE ON ENTRY" : hints[branch.id];
+    f.bannerBar(y, preview, branch.accent, 0.8, 38, hud.content.cx);
+    y += 15;
+  } else if (!camp && !realm.gustWarn && !s.bannerTimer) {
+    const lit = rs.litPosts.filter(Boolean).length;
+    const tier = giftTier(realm.ember, lit);
+    const hint = tier === 3 ? "HORN · FEWER RAIDERS" : tier === 2 ? `SHARD · HORN AT ${lit >= 3 ? 6 : 12}` : "BEARING · SHARD AT 6";
+    f.textC(hint, hud.content.cx, y, accent);
+  }
   if (rs.needsEmber) {
     const text = "TAKE AN EMBER AT THE HEARTH TO CROSS";
     const w = textWidth(text) + 10;
@@ -1113,6 +1141,9 @@ function drawBifrostHud(f: BifrostFrame, fade: number): void {
   }
   if (s.showSheet || s.showSettings) return;
   const kbE = s.controllerMode === "remote" ? "OK" : s.controllerConnected ? "X" : s.inputMode === "pointer" ? "E" : null;
+  if (branch && s.day >= branch.openDay) {
+    f.textC("USES TODAY'S EXPEDITION", hud.content.cx, s.returnShareRect().y - 10, branch.accent);
+  }
   if (rs.postToLight >= 0) {
     const can = rs.canLightPost;
     f.bevelButton(s.feedButtonRect(), can ? `LIGHT THE RUNE POST (-${POST_COST} EMBER)` : "TOO LITTLE EMBER TO LIGHT IT", {
@@ -1130,8 +1161,6 @@ function drawBifrostHud(f: BifrostFrame, fade: number): void {
   } else if (rs.atMuspelheimBranch) {
     const blocked = rs.muspelheimBlocked;
     if (!blocked) {
-      f.bannerBar(y, realm.ember >= EMBER_MAX ? "FULL HEAT · FLARE ON ENTRY" :
-        rs.muspelCoalUsed ? "HEAT RISES · BRING HEAT HOME" : "HEAT RISES · COAL FILLS HEARTH", "#ffb347", 0.8, 38, hud.content.cx);
       if (rs.canReturnShare) f.bevelButton(s.returnShareRect(), `RETURN ${EMBER_STEP} FIRE`, {
         shape: "chamfer", bg: "#302420", accent: "#ffad74", fg: "#fff0db",
         keyBadge: s.inputMode === "pointer" ? "R" : null, depth: 2,
@@ -1179,12 +1208,7 @@ function drawBifrostHud(f: BifrostFrame, fade: number): void {
     f.bevelButton(s.feedButtonRect(), "TALK TO RATATOSKR", {
       shape: "chamfer", bg: "#4a3320", accent: "#e8a860", fg: "#fff0d0", keyBadge: kbE, depth: 3,
     });
-  } else if (rs.nearBranch) {
-    const b = rs.nearBranch;
-    const label = s.day >= b.openDay ? `${b.name} · ROOT STILL GROWING` : `${b.name} · OPENS IN ${b.actLabel}`;
-    f.bevelButton(s.feedButtonRect(), label, {
-      shape: "chamfer", bg: "#242032", accent: b.accent, fg: "#d8d0ec", disabled: true, depth: 3,
-    });
+
   } else if (rs.atDoor) {
     f.bevelButton(s.feedButtonRect(), realm.ember > 0 ? "GO BACK OUT · RETURN THE EMBER" : "GO BACK OUT TO THE VALLEY", {
       shape: "chamfer", bg: "#2b2a44", accent, fg: "#f4efff", keyBadge: kbE, depth: 3,

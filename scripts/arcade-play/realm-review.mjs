@@ -21,7 +21,8 @@ try {
   await page.addScriptTag({ content: outputFiles[0].text });
   const scenes = process.argv.slice(2);
   for (const scene of scenes.length ? scenes : ["camp", ...maps]) {
-    const result = await page.evaluate(name => {
+    const result = await page.evaluate(scene => {
+      const [name, stage] = scene.split("-");
       window.paused = true;
       const { sim: s, ren, maps: m } = window;
       s.startGame("melee");
@@ -37,22 +38,30 @@ try {
         rs.takeEmber();
         if (name !== "camp" && name !== "bifrost" && !rs["enter" + name[0].toUpperCase() + name.slice(1)]()) throw Error(name);
       }
-      const point = {
+      const finish = {
+        bifrost: m.bridgePoint(m.HEIMDALL_Y), muspelheim: m.surtrSpot(), niflheim: m.hvergelmirSpot(),
+        jotunheim: m.hallSpot(), svartalfheim: m.smithSpot(), helheim: m.helSpot(),
+      };
+      const point = stage === "gate" ? finish[name] : name === "camp" && stage ?
+        m.branchSpot(m.REALM_BRANCHES.find(b => b.id === stage)) : {
         camp: m.DREAM, bifrost: m.bridgePoint(58), muspelheim: m.ventSpot(m.LAVA_VENTS[0]),
         niflheim: m.springSpot(m.HOT_SPRINGS[0]), jotunheim: m.giantSpot(m.GIANTS[0]),
         svartalfheim: m.forgeSpot(m.FORGES[0]), helheim: m.helSpot(),
       }[name];
-      const y = point.y - (name === "camp" ? 0 : name === "bifrost" ? 30 : 122);
-      const center = m[name[0] + "CenterX"];
+      const y = point.y - (name === "camp" ? 23 : name === "bifrost" && !stage ? 30 : 122);
+      const center = name === "bifrost" ? m.centerX : m[name[0] + "CenterX"];
       Object.assign(s.hero, { x: center ? center(y) : point.x, y, z: rs.floorZ(y) });
+      if (stage === "flare") s.realm.ember = 30;
+      if (name === "svartalfheim" && stage === "gate") s.realm.openGates.fill(true);
       s.bannerTimer = 0;
       s.setKey("KeyW", true);
       for (let i = 0; i < 12; i++) s.step();
       s.setKey("KeyW", false);
       ren.draw(0);
-      const hit = ren.pickWorld(116, 180);
+      const hit = ren.pickWorld(s.W / 2, 205);
       return { moved: s.hero.y - y, hit, kind: s.realm?.kind };
     }, scene);
+    if (!result.hit || result.moved <= 0 || !result.kind) throw Error(JSON.stringify({ scene, ...result }));
     console.log(scene, result);
     await page.locator("#c").screenshot({ path: `${dir}/${scene}.png` });
   }

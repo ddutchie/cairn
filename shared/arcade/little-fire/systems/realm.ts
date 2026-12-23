@@ -443,11 +443,7 @@ export class RealmSystem {
 
   /** The hero stands beside Muspelheim's branch in the dream camp. */
   get atMuspelheimBranch(): boolean {
-    if (!this.inCamp || (this.realm?.catchT ?? 0) > 0) return false;
-    const b = REALM_BRANCHES.find(o => o.id === "muspelheim");
-    if (!b) return false;
-    const p = branchSpot(b);
-    return Math.hypot(this.ctx.hero.x - p.x, this.ctx.hero.y - p.y) <= BRANCH_REACH;
+    return this.nearBranch?.id === "muspelheim";
   }
 
   get muspelheimBlocked(): "locked" | "used" | "ember" | null {
@@ -528,11 +524,7 @@ export class RealmSystem {
 
   /** The hero stands beside Svartalfheim's branch in the dream camp. */
   get atSvartalfheimBranch(): boolean {
-    if (!this.inCamp || (this.realm?.catchT ?? 0) > 0) return false;
-    const b = REALM_BRANCHES.find(o => o.id === "svartalfheim");
-    if (!b) return false;
-    const p = branchSpot(b);
-    return Math.hypot(this.ctx.hero.x - p.x, this.ctx.hero.y - p.y) <= BRANCH_REACH;
+    return this.nearBranch?.id === "svartalfheim";
   }
 
   get svartalfheimBlocked(): "locked" | "used" | "ember" | null {
@@ -598,11 +590,7 @@ export class RealmSystem {
 
   /** The hero stands beside Jötunheim's branch in the dream camp. */
   get atJotunheimBranch(): boolean {
-    if (!this.inCamp || (this.realm?.catchT ?? 0) > 0) return false;
-    const b = REALM_BRANCHES.find(o => o.id === "jotunheim");
-    if (!b) return false;
-    const p = branchSpot(b);
-    return Math.hypot(this.ctx.hero.x - p.x, this.ctx.hero.y - p.y) <= BRANCH_REACH;
+    return this.nearBranch?.id === "jotunheim";
   }
 
   get jotunheimBlocked(): "locked" | "used" | "ember" | null {
@@ -647,11 +635,7 @@ export class RealmSystem {
 
   /** The hero stands beside Niflheim's branch in the dream camp. */
   get atNiflheimBranch(): boolean {
-    if (!this.inCamp || (this.realm?.catchT ?? 0) > 0) return false;
-    const b = REALM_BRANCHES.find(o => o.id === "niflheim");
-    if (!b) return false;
-    const p = branchSpot(b);
-    return Math.hypot(this.ctx.hero.x - p.x, this.ctx.hero.y - p.y) <= BRANCH_REACH;
+    return this.nearBranch?.id === "niflheim";
   }
 
   /** Why Niflheim can't be entered right now, or null when ready. */
@@ -731,15 +715,17 @@ export class RealmSystem {
     return !!this.realm && this.realm.catchT <= 0 && Math.hypot(h.x - RATATOSKR.x, h.y - RATATOSKR.y) <= RATATOSKR_REACH;
   }
 
-  /** The nearest unopened realm branch stub when standing beside it in the dream camp. */
+  /** Overlapping arch ranges must select the same destination on screen and on input. */
   get nearBranch(): RealmBranch | null {
-    if (!this.inCamp || (this.realm?.catchT ?? 0) > 0) return null;
+    if (!this.inCamp || this.realm!.catchT > 0) return null;
     const h = this.ctx.hero;
-    return REALM_BRANCHES.find(b => {
-      if (b.built) return false;
+    let best: RealmBranch | null = null, reach = BRANCH_REACH;
+    for (const b of REALM_BRANCHES) {
       const p = branchSpot(b);
-      return Math.hypot(h.x - p.x, h.y - p.y) <= BRANCH_REACH;
-    }) ?? null;
+      const d = Math.hypot(h.x - p.x, h.y - p.y);
+      if (d <= reach) { best = b; reach = d; }
+    }
+    return best;
   }
 
   /** Opens Ratatoskr's talk card, naming open branches and teasing about the last trip. */
@@ -764,7 +750,11 @@ export class RealmSystem {
     const lt = this.lastTrip;
     const opener = lt ? this.tripReport(lt)
       : "I RUN THE TRUNK BETWEEN THE EAGLE AND THE SERPENT. BOTH SAY YOUR FIRE IS SMALL.";
-    const gossip = RATATOSKR_GOSSIP[(this.ratatoskrTalked + Math.floor(this.ctx.seed % 17)) % RATATOSKR_GOSSIP.length];
+    const gossip = this.ctx.fire.fuel < 60 && day >= MUSPELHEIM_DAY && !this.muspelCoalUsed
+      ? "YOUR FIRE IS LOW. SURTR HAS A COAL THAT CAN FILL IT."
+      : day >= HELHEIM_DAY && this.lastFallWood > 0
+        ? "I SAW YOUR LOST WOOD BELOW THE DEEPEST CAVERN."
+        : RATATOSKR_GOSSIP[(this.ratatoskrTalked + Math.floor(this.ctx.seed % 17)) % RATATOSKR_GOSSIP.length];
     const lit = this.litPosts.filter(Boolean).length;
     const costs = REALM_BRANCHES.map(b => {
       if (b.built && day >= b.openDay) {
