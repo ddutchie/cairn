@@ -10,6 +10,7 @@ import { rgb } from "../../pixel/terrain";
 import { buildTentFrame, HERO_SPECS, TENT_SIZE } from "../models";
 import { WINDBREAK_OFFSET, WINDWARD_X } from "../systems/storm";
 import { charTint, drawMeshFlames, type MeshFlameOpts } from "./afterlife";
+import { getCoalKeepsakeMesh, getFrostKeepsakeMesh, getGrateKeepsakeMesh, getStoneKeepsakeMesh } from "./realm/keepsakes";
 import type { FrameCtx } from "./frame";
 
 export type CampFrame = Pick<FrameCtx,
@@ -284,6 +285,35 @@ export function drawFirePit(f: CampFrame): void {
     }
 
     if (s.fire.lit && s.fire.fuel > 0) {
+      // The same objects kept at the reflected hearth, now installed around the logs.
+      const rs = s.realmSystem;
+      const { x, y } = s.fire;
+      if (rs.hasHearthstone) {
+        for (const side of [-1, 1]) fb.drawMesh(cam, getStoneKeepsakeMesh(), x + side * 13, y, pitZ, 0, 1.12, 1);
+      }
+      if (rs.hasGrate) {
+        fb.drawMesh(cam, getGrateKeepsakeMesh(), x, y - 9, pitZ + 2, 0, 1.45, 1.1);
+        if (s.fire.hitNotice > 44 && !s.calm) {
+          for (let i = 0; i < 5; i++) {
+            const u = (60 - s.fire.hitNotice + i * 3) % 16;
+            const px = x + (i - 2) * (1 + u / 5), z = pitZ + 6 + u;
+            fb.drawBox(cam, px, y - 10, z, px + 1, y - 9, z + 1, 255, 198, 92);
+          }
+        }
+      }
+      if (rs.rimeResinTonight) fb.drawMesh(cam, getFrostKeepsakeMesh(), x - 9, y - 7, pitZ + 2, 0.35, 0.9, 1.2, 0.35);
+      if (rs.lastTrip?.day === s.day) {
+        if (rs.lastTrip.gift === "coal") {
+          const fall = s.calm ? 0 : Math.pow(clamp(1 - (s.t - rs.coalAt) / 30, 0, 1), 2) * 14;
+          fb.drawMesh(cam, getCoalKeepsakeMesh(), x + 7, y - 6, pitZ + 3 + fall, 0, 1, 1.3, 0.5);
+        }
+        if (rs.lastTrip.gift === "wood" && s.hero.wood > 0) {
+          for (let i = 0; i < Math.min(3, s.hero.wood); i++) {
+            const wy = y - 8 + i * 3;
+            fb.drawBox(cam, x + 16, wy, pitZ, x + 26, wy + 2.8, pitZ + 4, 158, 108, 74);
+          }
+        }
+      }
       // The flame itself is a screen-space billboard (drawn after the blit);
       // orbiting Ember Wisps stay in 3D.
       for (let w = 0; w < s.upgrades.wisp; w++) {

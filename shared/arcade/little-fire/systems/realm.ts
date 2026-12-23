@@ -215,6 +215,8 @@ export interface RealmSave {
   hasGrate?: boolean;
   muspelheimCleared?: boolean;
   muspelCoalUsed?: boolean;
+  fewestFlares?: number;
+  fewestWakes?: number;
   helheimCleared?: boolean;
   lastFallWood?: number;
 }
@@ -223,7 +225,7 @@ export type RealmCtx = Pick<SimCtx,
   | "addScore" | "banner" | "burst" | "calm" | "canWalkTo" | "caveAttempted" | "caveEntrances" | "day" | "enemies" | "events"
   | "fire" | "groundHeight" | "hasOath" | "hero" | "nextId" | "particles" | "phase" | "pops" | "rand" | "riverCenterY" | "riverHalfWidth"
   | "rocks" | "seed" | "shake" | "soundAt" | "state" | "suspendSurface" | "surfaceZ" | "tellStory" | "trees" | "village"
-  | "stepProjectiles" | "stepParticles"> & {
+  | "t" | "stepProjectiles" | "stepParticles"> & {
   /** Moves the hero on the bridge (input, dash, auto-attack), as `stepHero` does on the surface. */
   readonly stepRealmHero: () => void;
   readonly openStoryCard: (card: StoryCard) => void;
@@ -261,6 +263,9 @@ export class RealmSystem {
   muspelheimCleared = false;
   /** Whether the once-per-run Muspel Coal has already filled the hearth. */
   muspelCoalUsed = false;
+  coalAt = -Infinity;
+  fewestFlares?: number;
+  fewestWakes?: number;
   /** Whether the hero has bargained with Hel this run. */
   helheimCleared = false;
   /** Wood lost in the hero's most recent cavern fall, offered back by Hel. */
@@ -302,6 +307,8 @@ export class RealmSystem {
     this.hasGrate = false;
     this.muspelheimCleared = false;
     this.muspelCoalUsed = false;
+    this.coalAt = -Infinity;
+    this.fewestFlares = this.fewestWakes = undefined;
     this.helheimCleared = false;
     this.lastFallWood = 0;
   }
@@ -1285,7 +1292,11 @@ export class RealmSystem {
     const fuelHome = Math.max(0, r.ember);
     this.muspelheimCleared = true;
     const giveCoal = clean && !this.muspelCoalUsed;
-    if (giveCoal) this.muspelCoalUsed = true;
+    if (giveCoal) {
+      this.muspelCoalUsed = true;
+      this.coalAt = this.ctx.t;
+    }
+    this.fewestFlares = Math.min(this.fewestFlares ?? Infinity, r.flares ?? 0);
     this.ctx.addScore(r.flares ? 350 : 500);
     this.ctx.events.push("boon");
     this.leave("heimdall");
@@ -1311,7 +1322,7 @@ export class RealmSystem {
       ],
       costs: [
         ...(giveCoal ? ["MUSPEL COAL · HEARTH FILLED"] : []),
-        ...(!r.flares ? ["NO FLARES · +150 SCORE"] : []),
+        `FLARES ${r.flares ?? 0} · BEST ${this.fewestFlares}${r.flares ? "" : " · +150 SCORE"}`,
         `THE HEARTH GAINS ${gained} FIRE`,
       ],
     });
@@ -1361,6 +1372,7 @@ export class RealmSystem {
   private reachGiantHall(r: RealmState): void {
     const fuelHome = Math.max(0, r.ember);
     const quiet = (r.giantWakes ?? 0) === 0;
+    this.fewestWakes = Math.min(this.fewestWakes ?? Infinity, r.giantWakes ?? 0);
     this.jotunheimCleared = true;
     const firstTime = !this.hasHearthstone;
     this.hasHearthstone = true;
@@ -1392,6 +1404,7 @@ export class RealmSystem {
         firstTime
           ? `GIANT'S HEARTHSTONE: THE HEARTH NOW HOLDS ${HEARTHSTONE_MAX_FUEL}`
           : "THE HEARTHSTONE WARMS YOUR FIRE AGAIN",
+        `GIANTS WOKEN ${r.giantWakes ?? 0} · BEST ${this.fewestWakes}${quiet ? " · +110 SCORE" : ""}`,
         `THE HEARTH GAINS ${gained} FIRE`,
       ],
     });
@@ -1744,7 +1757,9 @@ export class RealmSystem {
   /** At dusk, the ticker repeats his word. */
   duskWord(): void {
     const bearing = this.raidBearing();
+    if (this.rimeResinTonight) this.ctx.tellStory("RIME RESIN COOLS THE LOGS · 25% LESS BURN TONIGHT");
     if (bearing === null) return;
+    if (this.hornTonight) this.ctx.events.push("boon");
     this.ctx.tellStory(`HEIMDALL'S WORD: TONIGHT THEY COME FROM THE ${compass(bearing)}`);
   }
 
@@ -1772,6 +1787,8 @@ export class RealmSystem {
       hasGrate: this.hasGrate || undefined,
       muspelheimCleared: this.muspelheimCleared || undefined,
       muspelCoalUsed: this.muspelCoalUsed || undefined,
+      fewestWakes: this.fewestWakes,
+      fewestFlares: this.fewestFlares,
       helheimCleared: this.helheimCleared || undefined,
       lastFallWood: this.lastFallWood || undefined,
     };
@@ -1791,6 +1808,9 @@ export class RealmSystem {
     this.hasGrate = !!save?.hasGrate;
     this.muspelheimCleared = !!save?.muspelheimCleared;
     this.muspelCoalUsed = !!save?.muspelCoalUsed;
+    this.coalAt = -Infinity;
+    this.fewestWakes = save?.fewestWakes;
+    this.fewestFlares = save?.fewestFlares;
     this.helheimCleared = !!save?.helheimCleared;
     this.lastFallWood = save?.lastFallWood ?? 0;
     if (this.hasHearthstone) this.ctx.fire.maxFuel = Math.max(this.ctx.fire.maxFuel, HEARTHSTONE_MAX_FUEL);

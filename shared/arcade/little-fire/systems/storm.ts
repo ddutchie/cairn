@@ -133,6 +133,7 @@ export class StormSystem {
     const scaled = this.ctx.hasGrate ? Math.max(1, Math.round(raw * GRATE_DAMAGE_MULT)) : raw;
     const loss = Math.min(fire.fuel - 1, scaled);
     fire.fuel -= loss;
+    if (this.ctx.hasGrate) fire.hitNotice = 60;
     fire.level = fire.fuel >= 85 ? 3 : fire.fuel >= 45 ? 2 : 1;
     if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 2.5);
     this.ctx.pops.push({ text: `-${loss} GUST`, color: "#8fb8ff", x: fire.x, y: fire.y, z: 22, life: 50 });

@@ -25,10 +25,18 @@ try {
       const [name, stage] = scene.split("-");
       window.paused = true;
       const { sim: s, ren, maps: m } = window;
+      s.standaloneSeed = 17;
       s.startGame("melee");
       s.day = 13;
       s.fire.fuel = 90;
       const rs = s.realmSystem;
+      if (name === "home") {
+        Object.assign(rs, { hasGrate: true, hasHearthstone: true, rimeResinDay: s.day,
+          lastTrip: { destination: "muspelheim", gift: "coal", day: s.day, outcome: "heimdall", emberLeft: 15 } });
+        for (let i = 0; i < 144; i++) s.step();
+        ren.draw(0);
+        return { kind: "home" };
+      }
       if (name === "helheim") rs.enterHelheim();
       else {
         Object.assign(s.hero, rs.root);
@@ -61,7 +69,7 @@ try {
       const hit = ren.pickWorld(s.W / 2, 205);
       return { moved: s.hero.y - y, hit, kind: s.realm?.kind };
     }, scene);
-    if (!result.hit || result.moved <= 0 || !result.kind) throw Error(JSON.stringify({ scene, ...result }));
+    if (scene !== "home" && (!result.hit || result.moved <= 0 || !result.kind)) throw Error(JSON.stringify({ scene, ...result }));
     console.log(scene, result);
     await page.locator("#c").screenshot({ path: `${dir}/${scene}.png` });
   }

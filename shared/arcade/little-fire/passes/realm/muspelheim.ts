@@ -21,6 +21,7 @@ import { EMBER_MAX, FLARE_LIMIT, VENT_MIN, VENT_SPARK_COST } from "../../systems
 import type { FrameCtx } from "../frame";
 import { drawHeroSkillWisps, evaluateHero } from "../hero";
 import { drawActionButton, drawHudHealth } from "../hud/hud";
+import { getCoalKeepsakeMesh } from "./keepsakes";
 import { budgetRealmLights, buildNoLod, drawBoundEmberHud, flushRealmDeaths, lanternFlicker } from "./shared";
 
 const PIECE = 24;
@@ -189,7 +190,7 @@ export function drawMuspelheim(f: FrameCtx): void {
     extras.push({ x: p.x, y: p.y, z: 14, r: 1, g: 0.42, b: 0.14, intensity: 1.4, range: 130 });
   }
   if (su.y - hero.y < 620) {
-    extras.push({ x: su.x, y: su.y, z: 32, r: 1, g: 0.5, b: 0.18, intensity: 1.9, range: 220 });
+    extras.push({ x: su.x, y: su.y, z: 32, r: 1, g: 0.5, b: 0.18, intensity: 1.18, range: 190 });
   }
   const points = budgetRealmLights(heroLight, extras, hero.y, fb.gpuOnly);
   f.flashes.appendTo(points, fb.gpuOnly ? 16 : 8);
@@ -220,6 +221,12 @@ export function drawMuspelheim(f: FrameCtx): void {
   }
   if (su.y - hero.y < 620) {
     fb.drawMesh(cam, getSurtrGateMesh(), su.x, su.y, 0, 0, 1, 1.18, 0.28);
+    // Iron tongs cradle the same coal that lands at the hearth.
+    if (!rs.muspelCoalUsed) {
+      const lift = s.calm ? 0 : 4 * clamp(1 - (su.y - hero.y - 62) / 100, 0, 1);
+      for (const dx of [-3, 3]) fb.drawBox(cam, su.x - 12 + dx, su.y - 17, 15 + lift, su.x - 10 + dx, su.y, 17 + lift, 118, 112, 104);
+      fb.drawMesh(cam, getCoalKeepsakeMesh(), su.x - 11, su.y - 15, 16 + lift, 0, 1, 1.4, 0.55);
+    }
     fb.drawMesh(cam, getSurtrMesh(), su.x, su.y, 0, 0, 1, 1.25, 0.25);
     drawVoxelFlame(fb, cam, { x: su.x - 44, y: su.y + 24, baseZ: 74, size: 0.72, heat: 1.0, glowK: 1.1, daylight: 0, t: s.t, calm: s.calm, emberBed: true, smoke: false });
     drawVoxelFlame(fb, cam, { x: su.x + 44, y: su.y + 24, baseZ: 74, size: 0.72, heat: 1.0, glowK: 1.1, daylight: 0, t: s.t, calm: s.calm, emberBed: true, smoke: false });
