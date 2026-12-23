@@ -732,3 +732,18 @@ it("refunds shares at the hot arch without spending the attempt or duplicating f
   expect(s.fire.fuel).toBe(80);
   expect(s.realmSystem.muspelheimBlocked).toBeNull();
 });
+
+it("moves the vent sound to the listener's side and drops it on return", () => {
+  const s = atRoot(MUSPELHEIM_DAY);
+  s.climbWorldTree();
+  takeEmbers(s, 1);
+  s.realmSystem.enterMuspelheim();
+  const p = ventSpot(LAVA_VENTS[0]);
+  Object.assign(s.hero, { x: p.x + 12, y: p.y });
+  expect(s.ambience.firePan).toBeLessThan(0);
+  s.hero.x -= 24;
+  expect(s.ambience.firePan).toBeGreaterThan(0);
+  Object.assign(s.hero, surtrSpot());
+  s.step();
+  expect(s.ambience.ash ?? 0).toBe(0);
+});

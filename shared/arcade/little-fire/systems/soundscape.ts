@@ -8,6 +8,8 @@ import { type AcousticEcho, type AcousticProbe, type AcousticReflection, type Ac
 import type { AmbienceLevels } from "../../pixel/ambience";
 import { arcadeFx } from "../../pixel/fx-settings";
 import { clamp } from "../../pixel/kinds";
+import { inSpring, nStretchAt, onIce } from "../niflheim";
+import { LAVA_VENTS, ventSpot } from "../muspelheim";
 import { FOLEY } from "../foley";
 import { cuePriority, TAKES, type LittleFireCue } from "../../pixel/sound";
 import { CAVE_STEP } from "../cave-relief";
@@ -27,7 +29,7 @@ import { computeMusicLevels, type MusicLevels } from "./music";
 const REFLECTION_TICKS = 21;
 
 export type SoundCtx = Pick<SimCtx,
-  | "cycleTick" | "armor" | "heroClass" | "trees" | "village" | "afterlife" | "animT" | "bridgeDeckAt" | "cave" | "cavePathOpen" | "cozyMode" | "currentZone" | "day" | "enemies" | "events"
+  | "realm" | "cycleTick" | "armor" | "heroClass" | "trees" | "village" | "afterlife" | "animT" | "bridgeDeckAt" | "cave" | "cavePathOpen" | "cozyMode" | "currentZone" | "day" | "enemies" | "events"
   | "fire" | "hero" | "isCaveGateBlockedKey" | "isWater" | "npcUnlock" | "npcs" | "phase" | "rimNomad" | "riverCenterY" | "rocks"
   | "snowDepthAt" | "soundRand" | "state" | "surfaceZ" | "t" | "torches" | "villageDressing" | "villageHome" | "villageStage" | "weather" | "zoneAt">;
 
@@ -225,6 +227,8 @@ export class SoundSystem {
    */
   /** The space the hero hears through: reverb on every world effect. */
   get acousticSpace(): AcousticSpace {
+    const kind = this.ctx.realm?.kind;
+    if (kind) return kind === "helheim" ? "crypt" : kind === "svartalfheim" ? "chamber" : "open";
     const cave = this.ctx.cave;
     // The boss chamber keeps its own room; elsewhere a traced measurement wins.
     const traced = this.freshTraced()?.space;
@@ -307,6 +311,30 @@ export class SoundSystem {
           : { fire: 0.55, wind: 0.25 };
       }
       return { wind: 0.25 };
+    }
+    const { realm, hero } = this.ctx;
+    if (realm) {
+      // Hosts fade their existing beds as the listener crosses into a new space.
+      switch (realm.kind) {
+        case "bifrost": return realm.crossed ? { wind: 0.62, mist: 0.25, valhalla: 0.16 } : { fire: 0.68, wind: 0.14 };
+        case "niflheim": {
+          const warm = inSpring(hero.x, hero.y);
+          return { snow: 0.6, wind: warm ? 0.18 : 0.64, river: warm ? 0.56 : 0,
+            blizzard: !warm && nStretchAt(hero.y)?.blizzard ? 0.68 : 0 };
+        }
+        case "jotunheim": return { wind: 0.34, dread: realm.shuttered ? 0.15 : 0.48 };
+        case "svartalfheim": return { cave: 0.56, fire: 0.35, ash: 0.3 };
+        case "muspelheim": {
+          let heat = 0, pan = 0;
+          for (const v of LAVA_VENTS) {
+            const p = ventSpot(v), dx = p.x - hero.x;
+            const level = clamp(1 - (Math.hypot(dx, p.y - hero.y) - p.r) / 90, 0, 1);
+            if (level > heat) { heat = level; pan = clamp(dx / 64, -1, 1); }
+          }
+          return { ash: 0.45, fire: realm.flareTicks ? 0.2 : 0.22 + heat * 0.65, firePan: pan };
+        }
+        case "helheim": return realm.helBargain ? { crypt: 0.08 } : { crypt: 0.48, mist: 0.28 };
+      }
     }
     if (!this.ctx.cave && this.ctx.cozyMode) {
       return {
@@ -738,6 +766,19 @@ export class SoundSystem {
 
   stepSound(): "water" | "snow" | undefined {
     const h = this.ctx.hero;
+    const r = this.ctx.realm;
+    if (r) {
+      switch (r.kind) {
+        case "niflheim":
+          this.soundAt(inSpring(h.x, h.y) ? "step-water" : onIce(h.x, h.y) ? "step-stone" : "step-snow", h);
+          return;
+        case "bifrost": this.soundAt(r.crossed ? "step-stone" : "step-wood", h); return;
+        case "jotunheim": this.soundAt("step-gravel", h, r.shuttered ? 0.5 : 1); return;
+        case "muspelheim": this.soundAt("step-gravel", h); return;
+        case "svartalfheim": this.soundAt("step-stone", h); return;
+        case "helheim": this.soundAt("step-dirt", h, 0.55); return;
+      }
+    }
     const cave = this.ctx.cave;
     if (cave) {
       const key = caveTileKey(h.x, h.y);

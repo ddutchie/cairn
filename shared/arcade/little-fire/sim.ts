@@ -4219,7 +4219,9 @@ export class LittleFireSim implements RendererPort {
       return;
     }
     if (this.realm) {
+      const foot = Math.floor(this.hero.walkPhase / Math.PI);
       this.realmSystem.step();
+      if (this.realm && Math.floor(this.hero.walkPhase / Math.PI) > foot) this.soundSystem.stepSound();
       return;
     }
     const dayBefore = this.day;

@@ -635,6 +635,7 @@ export class RealmSystem {
     const r = this.realm;
     if (!r || r.kind !== "jotunheim") return false;
     r.shuttered = !r.shuttered;
+    this.ctx.soundAt("impact-wood", this.ctx.hero, 0.5);
     const h = this.ctx.hero;
     this.ctx.pops.push({
       text: r.shuttered ? "LANTERN SHUTTERED" : "LANTERN OPEN",
@@ -1051,6 +1052,7 @@ export class RealmSystem {
       // Giants that turn in their sleep nudge their wake reach slightly.
       const sway = g.turns ? Math.sin(r.t * 0.03 + g.id * 2) * 10 : 0;
       if (d <= wakeDist + sway) {
+        this.ctx.soundAt("amb-cave-groan", p);
         slams[g.id] = GIANT_SLAM_WARN;
         r.giantWakes = (r.giantWakes ?? 0) + 1;
         this.ctx.banner("A GIANT STIRS · STEP BACK OR SHUTTER", "#d4b47c");
@@ -1103,6 +1105,7 @@ export class RealmSystem {
         r.slagCd = 105 + Math.floor(this.ctx.rand() * 55);
         const sy = Math.min(SMITH_Y - 140, h.y + 28 + (this.ctx.rand() - 0.3) * 44);
         const sx = sCenterX(sy) + (this.ctx.rand() - 0.5) * 64;
+        this.ctx.soundAt("amb-cave-pebbles", { x: sx, y: sy });
         slag.push({ x: sx, y: sy, timer: 68, max: 68 });
       }
     }
@@ -1179,6 +1182,7 @@ export class RealmSystem {
   /** Step Helheim: pitch-dark descent where only the hero's lantern shines. */
   private stepHelheim(r: RealmState): void {
     r.t++;
+    if (r.t % 301 === 91 && !r.helBargain) this.ctx.soundAt("amb-cave-drip", { x: this.ctx.hero.x - 32, y: this.ctx.hero.y + 64 });
     if (r.helBargain) {
       this.ctx.stepParticles();
       return;
@@ -1414,6 +1418,7 @@ export class RealmSystem {
     }
     if (!gusty) return;
     if (--r.gustCd > 0) return;
+    this.ctx.soundAt("amb-wind-gust", this.ctx.hero);
     r.gustWarn = VOID_GUST_WARN;
     this.ctx.banner("A BLIZZARD GUST · SHELTER IN A HOT SPRING", "#9be0ff");
   }
@@ -1503,6 +1508,7 @@ export class RealmSystem {
     }
     if (!gusty) return;
     if (--r.gustCd > 0) return;
+    this.ctx.soundAt("amb-wind-gust", this.ctx.hero);
     r.gustWarn = VOID_GUST_WARN;
     this.ctx.banner("A GUST FROM THE VOID · SHELTER BY A POST", "#c8b4ff");
   }
