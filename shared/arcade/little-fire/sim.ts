@@ -79,7 +79,7 @@ import { VillageSystem, type Beam } from "./systems/village";
 import { HEARTH_KEEP, HELHEIM_DAY, RealmSystem, type RealmCtx } from "./systems/realm";
 import { valhallaLine } from "./acts";
 import {
-  BOOTS_STRIDE, BURN_DAY, BURN_NIGHT, CAVE_BOSS_DAZE, CAVE_BOSS_HP, CAVE_FALL_DARK, CAVE_FALL_FUEL, CAVE_FALL_HP, CAVE_FALL_IN, CAVE_FALL_OUT, CAVE_SPEED_CAP,
+  BOOTS_STRIDE, BURN_DAY, BURN_NIGHT, CAVE_BOSS_DAZE, CAVE_BOSS_HP, CAVE_FALL_DARK, CAVE_FALL_FUEL, CAVE_FALL_HP, CAVE_FALL_IN, CAVE_FALL_OUT, CAVE_SPEED_CAP, KNOCK_SLIDE,
   CYCLE_FRAMES, DUSK_FRAC, FIRE_FEED_RANGE, FIRE_MAX, FIRE_START, HERO_SPEED_CAP, MAX_TORCHES, MAX_WOOD_DROPS,
   NIGHT_FRAC, NPC_TOPUP_COST, NPC_TOPUP_GAIN, PARTICLE_CAP, TORCH_COST, TREE_RESPAWN_DAYS, TREE_RESPAWN_FRAMES,
   WAYSTONE_STRIDE, WOOD_DROP_TTL, WOOD_FUEL, WORLD_R,
@@ -807,8 +807,8 @@ export class LittleFireSim implements RendererPort {
   worldVersion = 0;
   /** Bumped when the camera should cut to the hero instead of easing there (waking by the fire after a fall). */
   cameraCut = 0;
-  /** The hero's fall in the cavern while its fade plays (`beginCaveFall`). */
-  private caveFall: { t: number; card: StoryCard | null } | null = null;
+  /** The hero's fall in the cavern or a realm while its fade plays (`beginHeroFall`). */
+  private heroFall: { t: number; card: StoryCard | null } | null = null;
   /** Set dressing (graves, wells, tufts…), placed with the world. */
   decor: DecorProp[] = [];
   decorBlockers: DecorProp[] = [];
@@ -1039,6 +1039,7 @@ export class LittleFireSim implements RendererPort {
   surfaceZ(x: number, y: number, z?: number): number {
     const room = this.caveRoom;
     if (room) return caveSurfaceAt(room.floor, room.decks, caveTileKey(x, y), z)?.z ?? 0;
+    if (this.realm) return this.realmSystem.floorZ(y);
     const br = this.bridgeDeckAt(x, y);
     if (br.onBridge) return Math.max(this.groundHeight(x, y), br.z);
     return this.groundHeight(x, y);
@@ -1100,7 +1101,7 @@ export class LittleFireSim implements RendererPort {
   private resetRunState(): void {
     this.slow.reset();
     this.cutaway = null;
-    this.caveFall = null;
+    this.heroFall = null;
     this.meteorShown = false;
     this.killShotAt = -KILL_SHOT_COOLDOWN;
     this.animFrac = 0;
@@ -3719,13 +3720,13 @@ export class LittleFireSim implements RendererPort {
    * then up again on them lying by the little fire; they get up, and the card tells what
    * the fall cost. Under Reduce Motion it all happens at once.
    */
-  private beginCaveFall(): void {
-    if (this.caveFall) return;
+  private beginHeroFall(): void {
+    if (this.heroFall) return;
     if (this.calm) {
-      this.openStoryCard(this.fallInCave());
+      this.openStoryCard(this.fallHome());
       return;
     }
-    this.caveFall = { t: 0, card: null };
+    this.heroFall = { t: 0, card: null };
     // Down where they fell; the pose stays flat through the fade.
     Object.assign(this.hero, { knockdownTimer: CAVE_FALL_OUT + 30, knockdownFrom: CAVE_FALL_OUT + 30, vx: 0, vy: 0, knockVx: 0, knockVy: 0 });
     this.moveTarget = null;
@@ -3734,14 +3735,14 @@ export class LittleFireSim implements RendererPort {
     this.events.push("hero-hurt");
   }
 
-  /** The fall's fade: out in the cavern, a beat of black, then in on the hero by the fire, who gets up. */
-  private stepCaveFall(): void {
-    const fall = this.caveFall!;
+  /** The fall's fade: out where they fell, a beat of black, then in on the hero by the fire, who gets up. */
+  private stepHeroFall(): void {
+    const fall = this.heroFall!;
     fall.t++;
     this.animT++;
     const h = this.hero;
     if (fall.t === CAVE_FALL_OUT) {
-      fall.card = this.fallInCave();
+      fall.card = this.fallHome();
       // Lying by the fire through the black and the fade-in, then a beat more before getting up.
       const lie = CAVE_FALL_DARK + CAVE_FALL_IN + 24;
       Object.assign(h, { knockdownTimer: lie, knockdownFrom: lie + 8 });
@@ -3751,7 +3752,7 @@ export class LittleFireSim implements RendererPort {
     if (fall.t > CAVE_FALL_OUT) this.stepAmbientFx();
     if (fall.t > CAVE_FALL_OUT + CAVE_FALL_DARK && h.knockdownTimer > 0) h.knockdownTimer--;
     if (fall.t > CAVE_FALL_OUT && h.knockdownTimer === 0) {
-      this.caveFall = null;
+      this.heroFall = null;
       h.knockdownFrom = 45;
       if (fall.card) this.openStoryCard(fall.card);
     }
@@ -3759,16 +3760,21 @@ export class LittleFireSim implements RendererPort {
 
   /** How black the screen is in the fall's fade (0 clear, 1 black). */
   get fallFade(): number {
-    const fall = this.caveFall;
+    const fall = this.heroFall;
     if (!fall) return 0;
     if (fall.t < CAVE_FALL_OUT) return fall.t / CAVE_FALL_OUT;
     if (fall.t < CAVE_FALL_OUT + CAVE_FALL_DARK) return 1;
     return Math.max(0, 1 - (fall.t - CAVE_FALL_OUT - CAVE_FALL_DARK) / CAVE_FALL_IN);
   }
 
-  /** True from the hero's fall in the cavern until they are back on their feet by the fire. */
-  get fallingFromCave(): boolean {
-    return !!this.caveFall;
+  /** True from the hero's fall in the cavern or a realm until they are back on their feet by the fire. */
+  get heroFalling(): boolean {
+    return !!this.heroFall;
+  }
+
+  /** Bring the fallen hero back to the fire. Returns the card that says what it cost. */
+  private fallHome(): StoryCard {
+    return this.realm ? this.realmSystem.fallInRealm() : this.fallInCave();
   }
 
   /**
@@ -4169,8 +4175,8 @@ export class LittleFireSim implements RendererPort {
     if (this.state === "play") this.wandererSystem.stepBabble();
 
     if (this.state !== "play" || this.showMap || this.showSheet || this.showSettings || this.npcTrade || this.nomadTrade || this.caveExitConfirm) return;
-    if (this.caveFall) {
-      this.stepCaveFall();
+    if (this.heroFall) {
+      this.stepHeroFall();
       return;
     }
     if (this.cutaway) {
@@ -4226,6 +4232,12 @@ export class LittleFireSim implements RendererPort {
     if (this.realm) {
       const foot = Math.floor(this.hero.walkPhase / Math.PI);
       this.realmSystem.step();
+      // A killing blow lands mid-step, so the fall waits for the realm to finish its tick.
+      if (this.hero.hp <= 0) {
+        if (this.realm) { this.beginHeroFall(); return; }
+        // The same tick brought them home: the fire keeps them.
+        this.hero.hp = 1;
+      }
       if (this.realm && Math.floor(this.hero.walkPhase / Math.PI) > foot) this.soundSystem.stepSound();
       return;
     }
@@ -4308,7 +4320,7 @@ export class LittleFireSim implements RendererPort {
     const h = this.hero;
     if (
       this.state !== "play" || this.hasModalOpen || this.cutaway || this.cozyMode ||
-      this.caveFall || (this.cave && this.caveMode.heroHeld) ||
+      this.heroFall || (this.cave && this.caveMode.heroHeld) ||
       h.knockdownTimer > 0 || h.dashTimer > 0 || h.dashCd > 0
     ) return false;
     const { mx, my } = this.resolveHeroMoveInput();
@@ -4381,8 +4393,8 @@ export class LittleFireSim implements RendererPort {
     const nx = this.cave ? h.x + h.knockVx : clamp(h.x + h.knockVx, -WORLD_R, WORLD_R);
     const ny = this.cave ? h.y + h.knockVy : clamp(h.y + h.knockVy, -WORLD_R, WORLD_R);
     this.trySlideHero(nx, ny, false);
-    h.knockVx *= 0.84;
-    h.knockVy *= 0.84;
+    h.knockVx *= KNOCK_SLIDE;
+    h.knockVy *= KNOCK_SLIDE;
     h.z = this.surfaceZ(h.x, h.y, h.z);
   }
 
@@ -4399,7 +4411,14 @@ export class LittleFireSim implements RendererPort {
     if (h.swingTimer > 0) h.swingTimer--;
     if (h.hurtTimer > 0) h.hurtTimer--;
     if (h.knockGrace > 0) h.knockGrace--;
-    if (h.knockdownTimer > 0) { h.knockdownTimer--; return; }
+    if (h.knockdownTimer > 0) {
+      h.knockdownTimer--;
+      this.slideOnBridge(h.x + h.knockVx, h.y + h.knockVy);
+      h.knockVx *= KNOCK_SLIDE;
+      h.knockVy *= KNOCK_SLIDE;
+      h.z = this.realmSystem.floorZ(h.y);
+      return;
+    }
     if (h.dashTimer > 0) {
       h.dashTimer--;
       this.slideOnBridge(h.x + h.dashVx, h.y + h.dashVy);
@@ -4628,9 +4647,11 @@ export class LittleFireSim implements RendererPort {
 
   private endRun(reason: string, focus: "hero" | "fire"): void {
     if (this.cave) {
-      this.beginCaveFall();
+      this.beginHeroFall();
       return;
     }
+    // Up the World Tree the run goes on too; the step that called this ends in a fall.
+    if (this.realm && focus === "hero") return;
     this.state = "over";
     // Losing ends the saved run too, before the death screen shows.
     this.dawnSave = null;

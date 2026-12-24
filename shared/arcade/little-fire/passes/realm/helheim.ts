@@ -13,13 +13,13 @@ import { LowPoly, type FaceStyle } from "../../../pixel/lowpoly";
 import { makeModel } from "../../../pixel/models";
 import { makeCam3D, meshFromModel, type Mesh3D, type RigPointLight } from "../../../pixel/raster3d";
 import { drawMovingRig } from "../../../pixel/rig";
-import { mulberry32, rgb } from "../../../pixel/terrain";
+import { mulberry32 } from "../../../pixel/terrain";
 import { drawVoxelFlame } from "../../../pixel/voxels";
 import { hCenterX, HEL_HALF, HEL_Y, HELHEIM_LEN, helSpot, hProgressAt, hStretchAt } from "../../helheim";
 import type { FrameCtx } from "../frame";
 import { drawHeroSkillWisps, evaluateHero } from "../hero";
 import { drawActionButton, drawHudHealth } from "../hud/hud";
-import { budgetRealmLights, buildNoLod, drawBoundEmberHud, flushRealmDeaths, lanternFlicker } from "./shared";
+import { budgetRealmLights, buildNoLod, drawBoundEmberHud, drawRealmFx, drawRealmOverlay, lanternFlicker } from "./shared";
 
 const PIECE = 24;
 const STONE: FaceStyle = { c: "#262430", top: "#343040", topAt: 0.55, vary: 0.06 };
@@ -225,12 +225,7 @@ export function drawHelheim(f: FrameCtx): void {
   if (realm.ember > 0) {
     drawVoxelFlame(fb, cam, { x: lanternX, y: lanternY, baseZ: lanternZ - 0.9, size: 0.14 + 0.16 * emberK, heat: 0.5 + 0.4 * emberK, glowK: 1, daylight: 0, t: s.t, calm: s.calm, emberBed: false, smoke: false });
   }
-  flushRealmDeaths(f, "#9b8ac4", [0.62, 0.56, 0.88]);
-  for (const p of s.particles) {
-    const [r, g, b] = rgb(p.color);
-    const sz = Math.max(0.6, p.size * 0.45);
-    fb.drawBox(cam, p.x - sz, p.y - sz, p.z - sz, p.x + sz, p.y + sz, p.z + sz, r, g, b);
-  }
+  drawRealmFx(f, "#9b8ac4", [0.62, 0.56, 0.88]);
   prof?.end("actors");
 
   prof?.begin("post");
@@ -244,10 +239,7 @@ export function drawHelheim(f: FrameCtx): void {
   }
 
   prof?.begin("world-overlay");
-  for (const p of s.pops) {
-    const pt = f.toScreen2D(cam, p.x, p.y, p.z);
-    if (pt) f.textC(p.text, pt.x, pt.y, p.color);
-  }
+  drawRealmOverlay(f);
   prof?.end("world-overlay");
 
   prof?.begin("hud");

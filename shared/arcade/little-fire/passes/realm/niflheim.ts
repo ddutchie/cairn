@@ -14,7 +14,7 @@ import { makeModel } from "../../../pixel/models";
 import { INK } from "../../../pixel/painter";
 import { makeCam3D, meshFromModel, type Mesh3D, type RigPointLight } from "../../../pixel/raster3d";
 import { drawMovingRig } from "../../../pixel/rig";
-import { hash2, mulberry32, rgb } from "../../../pixel/terrain";
+import { hash2, mulberry32 } from "../../../pixel/terrain";
 import { drawVoxelFlame } from "../../../pixel/voxels";
 import {
   HOT_SPRINGS, HVERGELMIR_R, HVERGELMIR_Y, hvergelmirSpot, ICE_PATCHES, onIce, nCenterX, nFloorZ, nHalfWidth,
@@ -24,7 +24,7 @@ import { VOID_GUST_WARN } from "../../systems/realm";
 import type { FrameCtx } from "../frame";
 import { drawHeroSkillWisps, evaluateHero } from "../hero";
 import { drawActionButton, drawHudHealth } from "../hud/hud";
-import { budgetRealmLights, buildNoLod, drawBoundEmberHud, drawWarmMotes, flushRealmDeaths, lanternFlicker } from "./shared";
+import { budgetRealmLights, buildNoLod, drawBoundEmberHud, drawWarmMotes, drawRealmFx, drawRealmOverlay, lanternFlicker } from "./shared";
 
 type V3 = [number, number, number];
 
@@ -325,14 +325,7 @@ export function drawNiflheim(f: FrameCtx): void {
     fb.drawMesh(cam, getWraithMesh(hit), e.x, e.y, e.z + flick, -e.yaw + Math.PI, 1.0, hit ? 1.5 : 1.05, hit ? 0.8 : 0.4);
     fb.glowPaint = g;
   }
-  flushRealmDeaths(f, "#9be0ff", [0.55, 0.88, 1.0]);
-  for (const p of s.particles) {
-    const [r, g, b] = rgb(p.color);
-    const sz = Math.max(0.6, p.size * 0.45);
-    if (p.kind === "smoke") fb.stipple = true;
-    fb.drawBox(cam, p.x - sz, p.y - sz, p.z - sz, p.x + sz, p.y + sz, p.z + sz, r, g, b);
-    fb.stipple = false;
-  }
+  drawRealmFx(f, "#9be0ff", [0.55, 0.88, 1.0]);
   prof?.end("actors");
 
   prof?.begin("post");
@@ -347,10 +340,7 @@ export function drawNiflheim(f: FrameCtx): void {
   }
 
   prof?.begin("world-overlay");
-  for (const p of s.pops) {
-    const pt = f.toScreen2D(cam, p.x, p.y, p.z);
-    if (pt) f.textC(p.text, pt.x, pt.y, p.color);
-  }
+  drawRealmOverlay(f);
   prof?.end("world-overlay");
 
   prof?.begin("hud");

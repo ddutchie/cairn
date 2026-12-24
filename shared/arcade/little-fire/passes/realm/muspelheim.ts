@@ -14,7 +14,7 @@ import { makeModel } from "../../../pixel/models";
 import { INK } from "../../../pixel/painter";
 import { makeCam3D, meshFromModel, type Mesh3D, type RigPointLight } from "../../../pixel/raster3d";
 import { drawMovingRig } from "../../../pixel/rig";
-import { mulberry32, rgb } from "../../../pixel/terrain";
+import { mulberry32 } from "../../../pixel/terrain";
 import { drawVoxelFlame } from "../../../pixel/voxels";
 import {
   LAVA_HALF, VENT_RADIUS, LAVA_VENTS, mCenterX, mProgressAt, mStretchAt, MUSPELHEIM_LEN, SURTR_Y, surtrSpot, ventSpot,
@@ -24,7 +24,7 @@ import type { FrameCtx } from "../frame";
 import { drawHeroSkillWisps, evaluateHero } from "../hero";
 import { drawActionButton, drawHudHealth } from "../hud/hud";
 import { getCoalKeepsakeMesh } from "./keepsakes";
-import { budgetRealmLights, buildNoLod, drawBoundEmberHud, flushRealmDeaths, lanternFlicker } from "./shared";
+import { budgetRealmLights, buildNoLod, drawBoundEmberHud, drawRealmFoe, drawRealmFx, drawRealmOverlay, lanternFlicker } from "./shared";
 
 const PIECE = 24;
 const ASH: FaceStyle = { c: "#3a2824", top: "#4e342e", topAt: 0.55, vary: 0.07 };
@@ -255,21 +255,8 @@ export function drawMuspelheim(f: FrameCtx): void {
     fb.drawBox(cam, x - 0.6, lanternY - 1, lanternZ - 2, x + 0.6, lanternY + 1, lanternZ + 3, 102, 76, 55);
   }
   // Fire chasers spawned when the lantern flares past its limit.
-  for (const e of s.enemies) {
-    if (e.hp <= 0) continue;
-    const fr = f.rigs.foeRig("imp", false, false);
-    const hop = s.calm ? 0 : Math.abs(Math.sin(s.animT * 0.2 + e.id)) * 3;
-    const g = fb.glowPaint;
-    fb.glowPaint = e.hitFlash > 0 ? 255 : 190;
-    fb.drawMesh(cam, fr.kit.parts[0].mesh, e.x, e.y, e.z + hop, -e.yaw + Math.PI, 1.15, e.hitFlash > 0 ? 1.8 : 1.35, 0.45);
-    fb.glowPaint = g;
-  }
-  flushRealmDeaths(f, "#ff7248", [1.0, 0.48, 0.18]);
-  for (const p of s.particles) {
-    const [r, g, b] = rgb(p.color);
-    const sz = Math.max(0.6, p.size * 0.45);
-    fb.drawBox(cam, p.x - sz, p.y - sz, p.z - sz, p.x + sz, p.y + sz, p.z + sz, r, g, b);
-  }
+  for (const e of s.enemies) if (e.hp > 0) drawRealmFoe(f, e, 150);
+  drawRealmFx(f, "#ff7248", [1.0, 0.48, 0.18]);
   prof?.end("actors");
 
   prof?.begin("post");
@@ -283,10 +270,7 @@ export function drawMuspelheim(f: FrameCtx): void {
   }
 
   prof?.begin("world-overlay");
-  for (const p of s.pops) {
-    const pt = f.toScreen2D(cam, p.x, p.y, p.z);
-    if (pt) f.textC(p.text, pt.x, pt.y, p.color);
-  }
+  drawRealmOverlay(f);
   prof?.end("world-overlay");
 
   prof?.begin("hud");

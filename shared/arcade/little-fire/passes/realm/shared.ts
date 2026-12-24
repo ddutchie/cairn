@@ -3,7 +3,9 @@
  * - `buildNoLod`: strips LowPoly's area LOD so thin pillars, gates and posts never vanish at distance.
  * - `budgetRealmLights`: smoothly fades distant point lights using `light-budget.ts` (zero pop-in).
  * - `lanternFlicker`: subtle per-frame flame flicker for realm lantern lights.
- * - `flushRealmDeaths`: crisp shatter burst + flash when realm foes (snuffers, wraiths, chasers) fall.
+ * - `drawRealmFoe`: a foe on its animated rig, posed as on the surface and in the caves.
+ * - `drawRealmFx`: deaths, shots, particles, shockwaves and foe tells. Every realm pass calls it once.
+ * - `drawRealmOverlay`: pop texts, foe health bars and knockdown stars.
  * - `drawWarmMotes`: rising ember/vapor motes when standing in a warm spot.
  * - `drawBoundEmberHud`: clear HUD indicator when the Valhalla `bound-ember` oath is burning the home hearth.
  */
@@ -12,7 +14,15 @@ import { budgetLights } from "../../../pixel/light-budget";
 import type { LowPoly } from "../../../pixel/lowpoly";
 import { INK } from "../../../pixel/painter";
 import type { Cam3D, Mesh3D, RigPointLight } from "../../../pixel/raster3d";
+import { rgb } from "../../../pixel/terrain";
+import { drawMovingRig } from "../../../pixel/rig";
+import type { Enemy } from "../../sim";
+import { evaluateFoe, foeTint } from "../foes";
 import type { FrameCtx } from "../frame";
+import { drawSlamRings } from "../fx";
+import { drawKnockdownStars } from "../hero";
+import { drawEnemyHealthBars } from "../hud/overlays";
+import { drawProjectiles } from "../projectiles";
 
 /** Box-built and architectural realm props keep all faces at distance instead of dropping walls/bars in area LOD. */
 export function buildNoLod(lp: LowPoly): Mesh3D {
@@ -49,7 +59,7 @@ export function budgetRealmLights(
 const lastFoePos = new Map<number, { x: number; y: number; z: number }>();
 
 /** Trigger crisp shatter particle bursts & death flashes for fallen realm foes before clearing `s.deaths`. */
-export function flushRealmDeaths(f: Pick<FrameCtx, "sim" | "flashes">, color: string, rgbFlash: [number, number, number]): void {
+function flushRealmDeaths(f: Pick<FrameCtx, "sim" | "flashes">, color: string, rgbFlash: [number, number, number]): void {
   const s = f.sim;
   for (const e of s.enemies) {
     if (e.hp > 0) lastFoePos.set(e.id, { x: e.x, y: e.y, z: e.z });
@@ -73,6 +83,44 @@ export function flushRealmDeaths(f: Pick<FrameCtx, "sim" | "flashes">, color: st
   }
   s.deaths.length = 0;
   if (lastFoePos.size > 64) lastFoePos.clear();
+}
+
+/** A realm foe on its full rig. `glow` (0 to 255) lights a foe that burns. */
+export function drawRealmFoe(f: FrameCtx, e: Enemy, glow = 0): void {
+  const { fb, cam, sim: s } = f;
+  const rig = f.rigs.foeRig(e.kind, !!e.cave, e.giant);
+  const look = evaluateFoe(f, e, rig, { asleep: (e.dormant ?? 0) > 0 });
+  const tint = foeTint(e, look.glow, Math.hypot(e.x - s.hero.x, e.y - s.hero.y), 1, true);
+  const prev = fb.glowPaint;
+  fb.glowPaint = glow;
+  drawMovingRig(e, fb, cam, rig.kit, look.pose, e.x, e.y, e.z, -e.yaw + Math.PI, tint, 1, look.pitch, 0, look.squash);
+  fb.glowPaint = prev;
+}
+
+/** Everything in flight over a realm. `color` and `flash` tint the burst of a fallen foe. */
+export function drawRealmFx(f: FrameCtx, color: string, flash: [number, number, number]): void {
+  const { fb, cam, sim: s } = f;
+  flushRealmDeaths(f, color, flash);
+  drawProjectiles(f);
+  for (const p of s.particles) {
+    const [r, g, b] = rgb(p.color);
+    const sz = Math.max(0.6, p.size * 0.45);
+    if (p.kind === "smoke") fb.stipple = true;
+    fb.drawBox(cam, p.x - sz, p.y - sz, p.z - sz, p.x + sz, p.y + sz, p.z + sz, r, g, b);
+    fb.stipple = false;
+  }
+  drawSlamRings(f, cam);
+}
+
+/** Text and bars pinned over the realm, drawn after post. */
+export function drawRealmOverlay(f: FrameCtx): void {
+  const { cam, sim: s } = f;
+  for (const p of s.pops) {
+    const pt = f.toScreen2D(cam, p.x, p.y, p.z);
+    if (pt) f.textC(p.text, pt.x, pt.y, p.color);
+  }
+  drawEnemyHealthBars(f, cam);
+  drawKnockdownStars(f, cam);
 }
 
 /** Subtle rising ember/vapor motes when the hero is warmed by a post, forge, or hot spring. */

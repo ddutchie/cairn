@@ -203,4 +203,8 @@ Run `node scripts/arcade-play/compare/run.mjs` from the repo root with Xcode and
 
 Start `npm run arcade:play -- 4188`, then run `PORT=4188 node scripts/arcade-play/realm-review.mjs` in a second terminal with Chrome installed. Append scene names such as `muspelheim-fork jotunheim-right helheim-deal` for specific checks. Screenshots go to `/tmp/realm-review` unless you set `OUT`. Use `W=320 DUO=1` for the cutout or `W=440 TOUCH=0` for desktop.
 
+Append `-fight` to a realm (`helheim-fight`) to check that foes, shots and shockwaves are drawn there. `HERO=range` or `HERO=magic` picks the class.
+
+`npm run arcade:realms` plays every realm down both forks with each class. It prints time, foes, HP lost and ember, then a `play` and a `draw` hash per realm. Name realms to run only those: `npm run arcade:realms -- niflheim`. Compare the hashes before and after a change that should not affect a realm.
+
 Run `node scripts/arcade-play/record-realms.mjs` separately with Chrome and ffmpeg installed. Append lowercase realm IDs to limit the run, for example `muspelheim bifrost`. This replaces the corresponding left and right MP4s in ignored `scratch/realms/`. The recorder renders scripted melee runs offline at 30 fps with brief holds on decisions and no audio. Helheim uses 5,000 HP to isolate cavern navigation. Its right clip skips the shared approach to the altar. Use live play to check sound, challenge and frame pacing.

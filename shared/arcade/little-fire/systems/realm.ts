@@ -34,7 +34,7 @@ import {
 import { mCenterX, mTrail, nearVent, onMuspelheim, SURTR_REACH, SURTR_Y, surtrSpot } from "../muspelheim";
 import { hCenterX, hTrail, HEL_PACT_Y, HEL_REACH, HEL_Y, helSpot, onHelheim } from "../helheim";
 import { inValhalla } from "../oaths";
-import { BURN_DAY, WORLD_R } from "../tuning";
+import { BURN_DAY, CAVE_FALL_HP, WORLD_R } from "../tuning";
 import type { Enemy, StoryCard } from "../sim";
 import type { SimCtx } from "./ctx";
 
@@ -196,7 +196,7 @@ export interface RealmGift {
 /** Summary of the hero's most recent realm trip, for Ratatoskr to tease about. */
 export interface LastTrip {
   destination?: RealmState["kind"];
-  cause?: "cold" | "flare" | "empty";
+  cause?: "cold" | "flare" | "empty" | "blow";
   gained?: number;
   gift?: string;
   outcome: "heimdall" | "fell";
@@ -759,6 +759,7 @@ export class RealmSystem {
   private tripReport(trip: LastTrip): string {
     const place = trip.destination?.toUpperCase() ?? "THE ROOTS";
     if (trip.cause === "flare") return "MUSPELHEIM BURST YOUR LANTERN. VENT EARLIER.";
+    if (trip.cause === "blow") return `${place} STRUCK YOU DOWN. THE FIRE CALLED YOU BACK.`;
     if (trip.outcome === "fell") return `YOUR LAST SPARK DIED IN ${place}.`;
     const gift = trip.gift ? ` · ${trip.gift.toUpperCase()}` : "";
     return `${place} · ${Math.round(trip.gained ?? trip.emberLeft)} FIRE HOME${gift}`;
@@ -1740,6 +1741,23 @@ export class RealmSystem {
       lines: [flare ? "VENT SPARKS BEFORE THE SHELL OPENS." : `YOUR LAST SPARK FADED IN ${destination.toUpperCase()}.`, "YOU WAKE BY YOUR FIRE. IT STILL BURNS."],
       costs: [`THE HEARTH GAVE ${taken} TO THE LANTERN`, "NEXT EXPEDITION AT DAWN"],
     });
+  }
+
+  /** Struck down in a realm: the hero wakes by the hearth, hurt, and the lantern's fire is lost. */
+  fallInRealm(): StoryCard {
+    const { kind, taken, ember } = this.realm!;
+    this.lastTrip = { destination: kind, cause: "blow", outcome: "fell", emberLeft: Math.max(0, Math.round(ember)), gained: 0, day: this.ctx.day };
+    this.leave("fell");
+    const h = this.ctx.hero;
+    h.hp = Math.ceil(h.maxHp * CAVE_FALL_HP);
+    this.ctx.events.push("hero-hurt");
+    return {
+      kind: "fell",
+      title: "YOU AWAKE BY YOUR FIRE",
+      accent: "#c8b4ff",
+      lines: [`${kind.toUpperCase()} STRUCK YOU DOWN.`, "THE FIRE CALLED YOU HOME. IT STILL BURNS."],
+      costs: [`${h.hp} / ${h.maxHp} HP`, `THE HEARTH GAVE ${Math.round(taken)} TO THE LANTERN`, "NEXT EXPEDITION AT DAWN"],
+    };
   }
 
   /** Back to the valley: by the hearth after Heimdall or a fall, at the root after walking out of the camp. */

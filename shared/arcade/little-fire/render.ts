@@ -1175,6 +1175,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       else if (s.realm.kind === "muspelheim") drawMuspelheim(this.passFrame);
       else if (s.realm.kind === "helheim") drawHelheim(this.passFrame);
       else drawBifrost(this.passFrame);
+      this.drawFallFade();
       return this.snapshot();
     }
     if (s.cave) {
@@ -1183,6 +1184,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       // No fire shimmer underground (the last overworld fire's would linger).
       fb.heatHaze = null;
       drawCave(this.passFrame);
+      this.drawFallFade();
       if (sceneOnly) return this.snapshot();
       if (s.showSheet && s.state === "play") drawCharacterSheet(this.passFrame);
       if (s.saveToastTimer > 0 && s.state === "play") drawAutosaveBadge(this.passFrame);
@@ -1329,9 +1331,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       if (s.showSheet) drawCharacterSheet(this.passFrame);
       if (s.showSettings) drawSettingsPanel(this.passFrame);
       if (s.saveToastTimer > 0) drawAutosaveBadge(this.passFrame);
-      // The cavern fall fades the whole frame to black and back.
-      const fade = s.fallFade;
-      if (fade > 0) this.rect(0, 0, this.W, this.H, "#000000", fade);
+      this.drawFallFade();
     } else if (s.state === "over") {
       drawHud(this.passFrame);
       drawGameOver(this.passFrame);
@@ -1341,6 +1341,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     prof?.end("hud");
 
     return this.snapshot();
+  }
+
+  /** A fall in the cavern or a realm fades the whole frame to black, then back in by the fire. */
+  private drawFallFade(): void {
+    const fade = this.sim.fallFade;
+    if (fade > 0) this.rect(0, 0, this.W, this.H, "#000000", fade);
   }
 
   private drawAttract(guest: LittleFireSim): void {

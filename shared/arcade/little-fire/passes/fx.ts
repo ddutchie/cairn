@@ -191,7 +191,7 @@ export function drawSlamRings(f: FxFrame, cam: Cam3D): void {
   fb.glowPaint = 185;
   fb.stipple = true;
 
-  const ringHeight = s.cave ? (x: number, y: number) => s.surfaceZ(x, y) : f.heightFn;
+  const ringHeight = s.cave || s.realm ? (x: number, y: number) => s.surfaceZ(x, y) : f.heightFn;
   const drawGroundRing = (wx: number, wy: number, rIn: number, rOut: number, rCol: number, gCol: number, bCol: number, segs = 18) => {
     if (rOut <= rIn) return;
     let c0 = 1, s0 = 0;
@@ -284,6 +284,8 @@ export function drawSlamRings(f: FxFrame, cam: Cam3D): void {
   fb.stipple = true;
   for (const e of s.enemies) {
     if (e.hp <= 0 || !FOES[e.kind].flies) continue;
+    // Nothing to fall on over the void beside the bridge.
+    if (s.realm && !s.realmSystem.walkable(e.x, e.y)) continue;
     const r = 4 + 3 * clamp(1 - altitudeOf(e)! / 30, 0, 1);
     drawGroundRing(e.x, e.y, 0.4, r, 14, 10, 20, 10);
   }

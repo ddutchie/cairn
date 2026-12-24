@@ -823,3 +823,50 @@ describe("split terrain", () => {
     });
   }
 });
+
+describe("blows in a realm", () => {
+  /** What a foe's blow reaches; none deals damage in a realm yet. */
+  const blows = (sim: LittleFireSim) => sim as unknown as {
+    strikeHero(damage: number): boolean; knockHeroDown(x: number, y: number): void;
+  };
+
+  it.each([false, true])("brings a hero struck down home and keeps the run (Reduce Motion %s)", calm => {
+    const sim = climbed();
+    sim.calm = calm;
+    const wood = sim.hero.wood, fuel = sim.fire.fuel;
+    blows(sim).strikeHero(9999);
+    expect(sim.hero.hp).toBe(0);
+    let blackest = 0;
+    for (let i = 0; i < 400 && !sim.storyCard; i++) {
+      sim.step();
+      blackest = Math.max(blackest, sim.fallFade);
+    }
+    expect(blackest).toBe(calm ? 0 : 1);
+    expect(sim.state).toBe("play");
+    expect(sim.realm).toBeNull();
+    expect(sim.storyCard).toMatchObject({ kind: "fell", title: "YOU AWAKE BY YOUR FIRE" });
+    expect(sim.hero.hp).toBe(Math.ceil(sim.hero.maxHp * 0.35));
+    expect(sim.hero.wood).toBe(wood);
+    expect(sim.fire.lit).toBe(true);
+    // The hearth pays only what the lantern took.
+    expect(sim.fire.fuel).toBe(fuel);
+    expect(Math.hypot(sim.hero.x - sim.fire.x, sim.hero.y - sim.fire.y)).toBeLessThanOrEqual(30);
+    expect(sim.realmSystem.lastTrip).toMatchObject({ destination: "bifrost", cause: "blow", outcome: "fell" });
+  });
+
+  it("slides a hero knocked down, but never off the deck", () => {
+    const sim = climbed();
+    const { x, y } = sim.hero;
+    blows(sim).knockHeroDown(x, y - 10);
+    for (let i = 0; i < 20; i++) sim.step();
+    expect(sim.hero.y - y).toBeGreaterThan(10);
+    expect(sim.hero.z).toBe(deckZ(sim.hero.y));
+
+    const edge = climbed();
+    blows(edge).knockHeroDown(edge.hero.x - 10, edge.hero.y);
+    for (let i = 0; i < 20; i++) {
+      edge.step();
+      expect(onBridge(edge.hero.x, edge.hero.y)).toBe(true);
+    }
+  });
+});

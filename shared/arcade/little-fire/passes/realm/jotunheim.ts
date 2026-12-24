@@ -14,7 +14,7 @@ import { makeModel } from "../../../pixel/models";
 import { INK } from "../../../pixel/painter";
 import { makeCam3D, meshFromModel, type Mesh3D, type RigPointLight } from "../../../pixel/raster3d";
 import { drawMovingRig } from "../../../pixel/rig";
-import { mulberry32, rgb } from "../../../pixel/terrain";
+import { mulberry32 } from "../../../pixel/terrain";
 import { drawVoxelFlame } from "../../../pixel/voxels";
 import {
   GIANTS, onJotunheim, giantSpot, HALL_Y, hallSpot, jCenterX, jFloorZ, jHalfWidth, jProgressAt, jStretchAt, JOTUNHEIM_LEN,
@@ -23,7 +23,7 @@ import { GIANT_SLAM_RADIUS, GIANT_SLAM_WARN } from "../../systems/realm";
 import type { FrameCtx } from "../frame";
 import { drawHeroSkillWisps, evaluateHero } from "../hero";
 import { drawActionButton, drawHudHealth } from "../hud/hud";
-import { budgetRealmLights, buildNoLod, drawBoundEmberHud, flushRealmDeaths, lanternFlicker } from "./shared";
+import { budgetRealmLights, buildNoLod, drawBoundEmberHud, drawRealmFx, drawRealmOverlay, lanternFlicker } from "./shared";
 
 type V3 = [number, number, number];
 
@@ -337,12 +337,7 @@ export function drawJotunheim(f: FrameCtx): void {
       drawVoxelFlame(fb, cam, { x: lanternX, y: lanternY, baseZ: lanternZ - 0.9, size: 0.14 + 0.16 * emberK, heat: 0.5 + 0.4 * emberK, glowK: 1, daylight: 0, t: s.t, calm: s.calm, emberBed: false, smoke: false });
     }
   }
-  flushRealmDeaths(f, "#d4b47c", [0.95, 0.78, 0.48]);
-  for (const p of s.particles) {
-    const [r, g, b] = rgb(p.color);
-    const sz = Math.max(0.6, p.size * 0.45);
-    fb.drawBox(cam, p.x - sz, p.y - sz, p.z - sz, p.x + sz, p.y + sz, p.z + sz, r, g, b);
-  }
+  drawRealmFx(f, "#d4b47c", [0.95, 0.78, 0.48]);
   prof?.end("actors");
 
   prof?.begin("post");
@@ -357,10 +352,7 @@ export function drawJotunheim(f: FrameCtx): void {
   }
 
   prof?.begin("world-overlay");
-  for (const p of s.pops) {
-    const pt = f.toScreen2D(cam, p.x, p.y, p.z);
-    if (pt) f.textC(p.text, pt.x, pt.y, p.color);
-  }
+  drawRealmOverlay(f);
   prof?.end("world-overlay");
 
   prof?.begin("hud");

@@ -208,7 +208,7 @@ export function drawHealGlow(f: Pick<HeroFrame, "fb" | "sim">, cam: Cam3D): void
 export function drawKnockdownStars(f: HeroFrame, cam: Cam3D): void {
   const s = f.sim;
   // No dizzy stars over a hero lying out a fall: they are out cold, then waking.
-  if (s.hero.knockdownTimer > 0 && !s.fallingFromCave) {
+  if (s.hero.knockdownTimer > 0 && !s.heroFalling) {
     const sp = f.toScreen2D(cam, s.hero.x, s.hero.y, s.hero.z + 12);
     if (sp) {
       for (let i = 0; i < 3; i++) {

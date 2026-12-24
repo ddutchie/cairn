@@ -6,6 +6,8 @@ Planning baseline — `d6efef10`, after the first polish pass. This is a product
 
 **Pending sign-off.** Fresh-player comprehension, a complete mesh and failure-shot audit, device performance comparisons, listening and haptics checks, and packaged phone and Metal runs remain open. The sections below retain the original targets.
 
+**What comes next.** Space, foes, bosses and new environment meshes are planned in `REALMS-DEPTH-PLAN.md`, which replaces the place and mesh work in sections 3 and 4.
+
 **Make the player feel the journey in the next night at home.** At dawn they should have a reason to choose one expedition over another. In the realm they should read danger from the landscape, make a decision with their lantern and see its consequences. Back home they should recognize what they brought back even if they skipped the story card.
 
 Keep the small voxel figures, low-poly terrain, dark negative space and single warm flame. Keep the shared daily cave/tree attempt, free camp retreat, persistent posts and safe return on failure. Avoid adding currencies, daily quests or another upgrade screen.

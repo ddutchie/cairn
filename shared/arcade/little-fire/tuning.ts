@@ -92,6 +92,8 @@ export const CAVE_FALL_OUT = 36;
 export const CAVE_FALL_DARK = 20;
 export const CAVE_FALL_IN = 40;
 export const CAVE_FALL_FUEL = 20;
+/** How much of a knockdown's slide carries into the next tick. */
+export const KNOCK_SLIDE = 0.84;
 
 /** Burn multiplier by weather. A storm with a windbreak up burns like a squall. */
 export const SQUALL_BURN = 1.32;

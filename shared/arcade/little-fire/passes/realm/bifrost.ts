@@ -30,7 +30,7 @@ import type { FrameCtx } from "../frame";
 import { drawHeroSkillWisps, evaluateHero } from "../hero";
 import { drawActionButton, drawHudHealth } from "../hud/hud";
 import { addTube } from "../world-tree";
-import { budgetRealmLights, buildNoLod, drawBoundEmberHud, drawWarmMotes, flushRealmDeaths, lanternFlicker } from "./shared";
+import { budgetRealmLights, buildNoLod, drawBoundEmberHud, drawWarmMotes, drawRealmFx, drawRealmOverlay, lanternFlicker } from "./shared";
 
 import { getCoalKeepsakeMesh, getFrostKeepsakeMesh, getGrateKeepsakeMesh, getStoneKeepsakeMesh } from "./keepsakes";
 
@@ -865,17 +865,7 @@ export function drawBifrost(f: BifrostFrame): void {
     fb.drawMesh(cam, getSnufferMesh(hit), e.x, e.y, e.z + flick, -e.yaw + Math.PI, 1.05, hit ? 1.5 : 1.05, hit ? 0.8 : 0.4);
     fb.glowPaint = glow;
   }
-  flushRealmDeaths(f, "#c8e6ff", [0.65, 0.86, 1.0]);
-  for (const p of s.projectiles) {
-    fb.drawRibbon(cam, p.x - p.vx * 2, p.y - p.vy * 2, p.z - p.vz * 2, p.x, p.y, p.z, 2, 130, 239, 223, 235);
-  }
-  for (const p of s.particles) {
-    const [r, g, b] = rgb(p.color);
-    const size = Math.max(0.6, p.size * 0.45);
-    if (p.kind === "smoke") fb.stipple = true;
-    fb.drawBox(cam, p.x - size, p.y - size, p.z - size, p.x + size, p.y + size, p.z + size, r, g, b);
-    fb.stipple = false;
-  }
+  drawRealmFx(f, "#c8e6ff", [0.65, 0.86, 1.0]);
   prof?.end("actors");
 
   prof?.begin("post");
@@ -890,10 +880,7 @@ export function drawBifrost(f: BifrostFrame): void {
   }
 
   prof?.begin("world-overlay");
-  for (const p of s.pops) {
-    const point = f.toScreen2D(cam, p.x, p.y, p.z);
-    if (point) f.textC(p.text, point.x, point.y, p.color);
-  }
+  drawRealmOverlay(f);
   prof?.end("world-overlay");
   prof?.begin("hud");
   drawBifrostHud(f, fade);
