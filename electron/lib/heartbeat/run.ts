@@ -7,6 +7,7 @@
 import { createSessionEventFold } from "../../../shared/agent/session-event-fold";
 import type { SessionEventEnvelope } from "../../../shared/agent/session-event";
 import type { SessionProjection } from "../../../shared/agent/session-projection";
+import { readTodos, type ChecklistItem } from "../../../shared/agent/todos";
 import { stripActivity } from "../../../shared/people/oneonone";
 import { finishBrief, startRefresh } from "../../../shared/today/brief-edit";
 import { TODAY_NOTE_CHARS, localDate } from "../../../shared/today/brief";
@@ -75,6 +76,9 @@ const TODAY_MIN_STEPS = 30;
 const PREP_MIN_STEPS = 20;
 
 const APPROVAL_NOTICE_COOLDOWN_MS = 30_000;
+
+/** The run's card shows this list, so ask for one rather than leaving it to the model. */
+const RUN_CHECKLIST_PROMPT = "When the task has three or more steps, keep a checklist with todo_write: write it before you start and update it as you finish each step. The user follows the run's progress through it.";
 
 /** Project display name from the DB, or null for workspace-scoped automations. */
 
@@ -489,7 +493,25 @@ export async function runAutomation(
     if (!ARTIFACT_TOOLS.has(tool)) return;
     if (!artifacts.some((a) => a.id === ref.id)) artifacts.push(ref);
   };
-  const finalScratch = () => (artifacts.length > 0 ? JSON.stringify({ artifacts }) : null);
+  // What stays on the finished run: what it made, and how far its checklist got.
+  let todos: ChecklistItem[] = [];
+  // The call event fires for refused calls too, so a list only counts once its result succeeds.
+  const proposedTodos = new Map<string, ChecklistItem[]>();
+  const acceptTodos = (callId: string, ok: boolean | undefined) => {
+    const next = proposedTodos.get(callId);
+    proposedTodos.delete(callId);
+    if (!next || !ok) return;
+    todos = next;
+    try {
+      const row = getAutomationRunById(db, run.id);
+      let scratch: Record<string, unknown> = {};
+      if (row?.scratch) {
+        try { scratch = JSON.parse(row.scratch) as Record<string, unknown>; } catch { /* ignore */ }
+      }
+      updateAutomationRun(db, run.id, { scratch: JSON.stringify({ ...scratch, todos }) });
+    } catch { /* best-effort */ }
+  };
+  const finalScratch = () => (artifacts.length > 0 || todos.length > 0 ? JSON.stringify({ artifacts, todos }) : null);
   // Navigation target for the completion notification: the first note/card the
   // run created when there is one, else the automation itself (opens the
   // Automations view) so the notification is always navigable. Computed AFTER
@@ -517,12 +539,14 @@ export async function runAutomation(
     onToolCall: (call) => {
       const label = externalToolLabel(call.name, db);
       currentTool(call.name, label, call.args);
+      if (call.name === "todo_write" && call.callId && Array.isArray(call.args?.todos)) proposedTodos.set(call.callId, readTodos(call.args.todos));
       logTool(call.name, label, call.args);
       emitRun("tool", { tool: call.name, label, args: call.args, status: "start", callId: call.callId });
     },
     onToolResult: (result) => {
       recordArtifact(result.name, result.meta?.cairnRef as { type: "note" | "task"; id: string; title: string } | undefined);
       logToolDone(result.name, result.ok, result.output, result.error);
+      if (result.callId) acceptTodos(result.callId, result.ok);
       flushLog();
       emitRun("toolDone", { tool: result.name, ok: result.ok, output: result.output, error: result.error, callId: result.callId });
     },
@@ -707,7 +731,7 @@ export async function runAutomation(
       externalGetOnly: readOnly,
       usageSource: readOnly ? "today" : undefined,
       // Today has its own: the chat assistant's tells the model to write without asking and reply in markdown.
-      systemPrompt: prep ? PREP_SYSTEM_PROMPT : today ? TODAY_SYSTEM_PROMPT : buildSystemPrompt(req),
+      systemPrompt: prep ? PREP_SYSTEM_PROMPT : today ? TODAY_SYSTEM_PROMPT : `${buildSystemPrompt(req)}\n\n${RUN_CHECKLIST_PROMPT}`,
       llmConfig: {
         baseUrl: cached.baseUrl, model: cached.model, apiKey, provider: provider as "openai",
         maxSteps, temperature: req.config?.temperature,

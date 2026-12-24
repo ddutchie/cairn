@@ -29,7 +29,8 @@ import type { Automation, ScheduleKind } from "@/store/slices/automations";
 import type { AutomationApprovalMode } from "../../../shared/types/automations";
 import type { RegistryAutomationEntry, RegistryRequirement } from "@/types";
 import { AutomationBudgetControl } from "./budget-control";
-import { RUN_TIME, STATUS_COLOR, scheduleLabel, runScratchTool, runScratchArtifacts } from "./automation-format";
+import { RUN_TIME, STATUS_COLOR, scheduleLabel, runScratchTool, runScratchArtifacts, runScratchTodos } from "./automation-format";
+import { RunTodos } from "./run-todos";
 import { AutomationDialog } from "./automation-dialog";
 import { AutomationDetailDialog } from "./automation-detail-dialog";
 import { automationsClient } from "@/lib/ipc/automations";
@@ -344,6 +345,8 @@ export function AutomationsView() {
           const connector = call ? connectorForTool(call.name, connectors) : undefined;
           const currentTool = call ? humanizedRunStep(call.name, call.args, connector?.label || connector?.name, call.label) : null;
           const artifacts = runScratchArtifacts(lastRun);
+          // Shown while the run is going, and after one that didn't finish.
+          const todos = lastRun && lastRun.status !== "done" ? runScratchTodos(lastRun) : [];
           return (
             <ContextMenu key={a.id}>
             <ContextMenuTrigger asChild>
@@ -457,7 +460,12 @@ export function AutomationsView() {
                   ))}
                 </div>
               )}
-              {isRunning && (
+              {todos.length > 0 && (
+                <div className="mt-3">
+                  <RunTodos key={lastRun!.id} todos={todos} stopped={!isRunning} />
+                </div>
+              )}
+              {isRunning && todos.length === 0 && (
                 <div className="mt-3 h-0.5 w-full overflow-hidden rounded-full bg-[var(--accent-dim)]/60">
                   <div className="h-full w-1/3 rounded-full bg-[var(--accent)] animate-cairn-indeterminate" />
                 </div>
@@ -551,6 +559,7 @@ export function AutomationsView() {
       <RunWatcherModal
         automation={watchedAutomation}
         runId={watchedRunId}
+        savedRun={watchedAutomation ? lastRuns[watchedAutomation.id] : undefined}
         onClose={() => { setWatchedAutomation(null); setWatchedRunId(null); }}
       />
     </div>

@@ -1,16 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo } from "react";
+import { useCallback, useEffect, useRef, useState, useMemo } from "react";
 import { flushSync } from "react-dom";
 import {
   ReactFlow,
-  Background,
-  BackgroundVariant,
-  Controls,
-  MiniMap,
   addEdge,
-  useNodesState,
-  useEdgesState,
   useReactFlow,
   ReactFlowProvider,
   ConnectionLineType,
@@ -19,28 +13,17 @@ import {
   type Node,
   type NodeMouseHandler,
   type NodeChangeset,
-  Panel,
 } from "@xyflow/react";
 
-import { Plus, LayoutDashboard, Lightbulb, Pencil, Copy, Trash2, ExternalLink, Maximize, Unlink } from "lucide-react";
-import {
-  ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuLabel,
-  ContextMenuSeparator, ContextMenuTrigger, CONTEXT_MENU_DANGER,
-} from "@/components/ui/context-menu";
-import { revealNote, revealCard } from "@/lib/events";
+import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { cardsClient } from "@/lib/ipc/board";
-import { hasElectron } from "@/lib/ipc/client";
-import { EmptyState } from "@/components/ui/empty-state";
-import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown";
+import { hasElectron, reportIpcError } from "@/lib/ipc/client";
 import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
 import type { IdeaNodeType } from "@/types";
 import { flowClient, persistFlow } from "@/lib/ipc/flow";
 import { id as newId } from "@/lib/utils";
-import { IpcUnavailableError, reportIpcError } from "@/lib/ipc/client";
 import { historyManager, flowHandlers } from "@/lib/history";
-import { onChangeFeed, feedTouches } from "@/store/change-feed";
 import {
   makeAddNodeCmd,
   makeUpdateNodeCmd,
@@ -57,18 +40,14 @@ import { NodeEditModal } from "./NodeEditModal";
 import { applyDagreLayout } from "@/lib/flow-layout";
 import {
   NODE_TYPES, EDGE_TYPES, DEFAULT_EDGE_OPTIONS, CONNECTION_LINE_STYLE,
-  flowNodeToRF, flowEdgeToRF, defaultData, ADD_NODE_MENU, computeGroupAssignments,
+  defaultData, ADD_NODE_MENU, computeGroupAssignments,
 } from "./flow-utils";
-import { Tooltip } from "@/components/ui/tooltip";
-
-/** Room round the flow when fitting it to the view (React Flow 13 reads a bare number as pixels). */
-const FIT_PADDING = "12%";
+import { useFlowData, FIT_PADDING } from "./useFlowData";
+import { FlowOverlays } from "./FlowOverlays";
+import { FlowContextMenu, type FlowMenuTarget } from "./FlowContextMenu";
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
-
-/** Tables whose external changes should reload the open flow. */
-const FLOW_TABLES = ["idea_flows", "idea_flow_nodes", "idea_flow_edges", "notes", "task_cards"] as const;
 export function IdeaFlowView() {
   return (
     <ReactFlowProvider>
@@ -76,11 +55,6 @@ export function IdeaFlowView() {
     </ReactFlowProvider>
   );
 }
-
-type FlowMenuTarget =
-  | { kind: "pane" }
-  | { kind: "node"; node: Node }
-  | { kind: "edge"; edge: Edge };
 
 function IdeaFlowCanvas() {
   const { activeProjectId, columns, activeWorkspaceId, aiConfig } = useCairnStore(useShallow((s) => ({
@@ -91,11 +65,15 @@ function IdeaFlowCanvas() {
   })));
   const aiEnabled = aiConfig.aiEnabled ?? true;
   const addNodeMenu = ADD_NODE_MENU.filter((n) => n.type !== "ai_summary" || aiEnabled);
-  const { fitView, screenToFlowPosition, getInternalNode, deleteElements } = useReactFlow();
+  const { fitView, screenToFlowPosition, getInternalNode } = useReactFlow();
 
-  const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
-  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
-  const [loading, setLoading]       = useState(true);
+  const {
+    nodes, setNodes, onNodesChange,
+    edges, setEdges, onEdgesChange,
+    loading, nodesRef,
+    suppressReload, suppressReloadRef,
+    loadFlow,
+  } = useFlowData({ activeProjectId, fitView });
 
   // Detect touch device for mobile-specific interactions
   const isTouchDevice = typeof navigator !== "undefined" && navigator.maxTouchPoints > 0;
@@ -110,83 +88,10 @@ function IdeaFlowCanvas() {
     nodeId: string; type: IdeaNodeType; data: Record<string, unknown>;
   } | null>(null);
 
-  const nodeCountRef = useRef(0);
-  const initialLoadDone = useRef(false);
   // Debounce group-resize DB writes so we don't hammer SQLite on every pixel change
   const resizeTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
-  // Ref to current nodes so resize handler can read them without stale closure
-  const nodesRef = useRef<Node[]>([]);
   // Capture position/parentId at drag start for undo
   const dragStartStateRef = useRef<{ position: { x: number; y: number }; parentId: string | undefined } | null>(null);
-
-  // Suppress reloads triggered by our own DB writes so they don't
-  // reset React Flow state mid-interaction (e.g. during a connection drag).
-  const suppressReloadRef = useRef(false);
-  const suppressReloadTimer = useRef<ReturnType<typeof setTimeout>>(null);
-  function suppressReload(ms = 1500) {
-    suppressReloadRef.current = true;
-    if (suppressReloadTimer.current) clearTimeout(suppressReloadTimer.current);
-    suppressReloadTimer.current = setTimeout(() => {
-      suppressReloadRef.current = false;
-    }, ms);
-  }
-
-  // Keep nodesRef in sync synchronously (useLayoutEffect) so drag handlers
-  // always read the latest nodes without a render cycle delay.
-  useLayoutEffect(() => { nodesRef.current = nodes; }, [nodes]);
-
-  // ── Load ──────────────────────────────────────────────────────
-
-  const loadFlow = useCallback(async (isInitial = false) => {
-    if (!activeProjectId) return;
-    if (isInitial) setLoading(true);
-    try {
-      const flow = await flowClient.get(activeProjectId);
-      nodeCountRef.current = flow.nodes.length;
-      // Groups must come before their children in the array for React Flow to parent correctly
-      const sorted = [
-        ...flow.nodes.filter((n) => n.type === "group"),
-        ...flow.nodes.filter((n) => n.type !== "group"),
-      ];
-      const incoming = sorted.map(flowNodeToRF);
-
-      if (isInitial) {
-        // First load: replace everything and fit the viewport
-        setNodes(incoming);
-        setEdges(flow.edges.map(flowEdgeToRF));
-        // Fit after React Flow has measured nodes (next frame)
-        setTimeout(() => fitView({ padding: FIT_PADDING, duration: 200 }), 50);
-        initialLoadDone.current = true;
-      } else {
-        // Subsequent loads (MCP/AI writes): merge positions to avoid viewport reset.
-        // Update existing nodes' data in-place; add new nodes; remove deleted ones.
-        setNodes((current) => {
-          const currentMap = new Map(current.map((n) => [n.id, n]));
-          const merged = incoming.map((n) => {
-            const existing = currentMap.get(n.id);
-            return existing ? { ...n, position: existing.position } : n;
-          });
-          return merged;
-        });
-        setEdges(flow.edges.map(flowEdgeToRF));
-      }
-    } catch (err) {
-      // Background reloads (change feed, after an edit) retry on the next
-      // change; only a failed first load is worth a toast.
-      if (isInitial) reportIpcError(err, "Couldn't load the Idea Flow");
-      else if (!(err instanceof IpcUnavailableError)) console.error("[flow] reload failed", err);
-    } finally {
-      if (isInitial) setLoading(false);
-    }
-  }, [activeProjectId, setNodes, setEdges, fitView]);
-
-  // eslint-disable-next-line react-hooks/set-state-in-effect
-  useEffect(() => { loadFlow(true); }, [loadFlow]);
-
-  // Clear the suppress-reload timer on unmount to avoid setting state on a stale ref.
-  useEffect(() => {
-    return () => { if (suppressReloadTimer.current) clearTimeout(suppressReloadTimer.current); };
-  }, []);
 
   // Register flowHandlers so undo/redo commands can patch local React Flow
   // state without a full DB reload (no flicker).
@@ -220,18 +125,6 @@ function IdeaFlowCanvas() {
     };
   }, [setNodes, setEdges]);
 
-  // Re-load on external (MCP/AI/sync/other-window) changes to flow data — but
-  // NOT on our own writes. The change feed attributes writes per window, so
-  // own drags/edits never reload mid-interaction; the store already clears the
-  // undo stack for external changes. Flow nodes can show note/card titles, so
-  // those tables count too.
-  useEffect(() => {
-    return onChangeFeed((e) => {
-      if (suppressReloadRef.current) return;
-      if (feedTouches(e, FLOW_TABLES, /* external */ true)) loadFlow(false);
-    });
-  }, [loadFlow]);
-
   // Close add-menu on outside click
 
   // ── Connect ───────────────────────────────────────────────────
@@ -255,7 +148,7 @@ function IdeaFlowCanvas() {
       setEdges((eds) => addEdge({ ...rfEdge }, eds));
       historyManager.push(makeAddEdgeCmd(rfEdge, activeProjectId));
     },
-    [setEdges, activeProjectId],
+    [setEdges, activeProjectId, suppressReload],
   );
 
   // ── Apply group membership changes ───────────────────────────
@@ -338,7 +231,7 @@ function IdeaFlowCanvas() {
         }
       }
     }
-  }, [setNodes]);
+  }, [setNodes, nodesRef, suppressReload]);
 
   // ── Node drag stop — persist position + resolve group membership ──
 
@@ -390,7 +283,7 @@ function IdeaFlowCanvas() {
       }
       dragStartStateRef.current = null;
     }
-  }, [applyGroupMembership, getInternalNode]);
+  }, [applyGroupMembership, getInternalNode, suppressReload, nodesRef]);
 
   // ── Handle nodes change — intercept resize to persist size + resolve membership ──
 
@@ -419,7 +312,7 @@ function IdeaFlowCanvas() {
         resizeTimers.current.set(id, timer);
       }
     }
-  }, [onNodesChange, applyGroupMembership]);
+  }, [onNodesChange, applyGroupMembership, suppressReload, nodesRef]);
 
   // ── Deletions — persist to DB ─────────────────────────────────
 
@@ -429,7 +322,7 @@ function IdeaFlowCanvas() {
       persistFlow(flowClient.deleteEdge(e.id));
       historyManager.push(makeDeleteEdgeCmd(e, activeProjectId ?? ""));
     });
-  }, [activeProjectId]);
+  }, [activeProjectId, suppressReload]);
 
   const onNodesDelete = useCallback((deleted: Node[]) => {
     suppressReload(1500);
@@ -456,7 +349,7 @@ function IdeaFlowCanvas() {
       persistFlow(flowClient.deleteNode(n.id));
       historyManager.push(makeDeleteNodeCmd(n, activeProjectId ?? ""));
     }
-  }, [activeProjectId]);
+  }, [activeProjectId, suppressReload]);
 
   // ── Double-click node → edit ──────────────────────────────────
 
@@ -500,7 +393,6 @@ function IdeaFlowCanvas() {
       reportIpcError(err, "Couldn't add the node");
       return;
     }
-    nodeCountRef.current += 1;
     const rfNode: Node = {
       id: created.id,
       type,
@@ -555,7 +447,7 @@ function IdeaFlowCanvas() {
       suppressReloadRef.current = false;
       loadFlow(false);
     }
-  }, [setNodes, nodes, loadFlow]);
+  }, [setNodes, nodes, loadFlow, suppressReload, suppressReloadRef]);
 
   // ── Auto-layout ───────────────────────────────────────────────
 
@@ -595,7 +487,7 @@ function IdeaFlowCanvas() {
     }));
     historyManager.push(makeAutoLayoutCmd(prevSnapshot, newSnapshot, setNodes));
     setTimeout(() => fitView({ padding: FIT_PADDING, duration: 300 }), 50);
-  }, [nodes, edges, activeProjectId, setNodes, fitView]);
+  }, [nodes, edges, activeProjectId, setNodes, fitView, suppressReload]);
 
   // ── Promote idea → task ───────────────────────────────────────
 
@@ -706,7 +598,7 @@ function IdeaFlowCanvas() {
       version: 0,
     };
     historyManager.push(makePromoteToTaskCmd(node, newNode.id, createdCard, connectedEdges, activeProjectId));
-  }, [nodes, edges, setNodes, setEdges, activeProjectId, activeWorkspaceId, columns, loadFlow]);
+  }, [nodes, edges, setNodes, setEdges, activeProjectId, activeWorkspaceId, columns, loadFlow, suppressReload]);
 
   // Enrich idea nodes with the onPromote callback so IdeaNode can call it
   const nodesWithCallbacks = useMemo(() =>
@@ -786,155 +678,30 @@ function IdeaFlowCanvas() {
         maxZoom={2}
         proOptions={{ hideAttribution: true }}
       >
-        <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--border)" />
-        <Controls style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 10 }} />
-        {!isTouchDevice && (
-          <MiniMap
-            style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 10, overflow: "hidden" }}
-            nodeColor={(node) => {
-              switch (node.type) {
-                case "group": {
-                  const c = (node.data as Record<string, unknown>).color;
-                  if (c === "green")  return "color-mix(in srgb, var(--success) 35%, transparent)";
-                  if (c === "orange") return "color-mix(in srgb, var(--warning) 35%, transparent)";
-                  if (c === "red")    return "color-mix(in srgb, var(--danger) 35%, transparent)";
-                  return "var(--accent-dim)"; // accent + purple both use accent
-                }
-                case "idea":       return "var(--surface-2)";
-                case "note_ref":   return "color-mix(in srgb, var(--info) 40%, transparent)";
-                case "task_ref":   return "color-mix(in srgb, var(--success) 40%, transparent)";
-                case "url":        return "color-mix(in srgb, var(--warning) 40%, transparent)";
-                case "ai_summary": return "color-mix(in srgb, var(--accent) 35%, transparent)";
-                default:           return "var(--surface-2)";
-              }
-            }}
-            nodeStrokeWidth={0}
-            maskColor="color-mix(in srgb, var(--text-primary) 6%, transparent)"
-          />
-        )}
-
-        {nodes.length === 0 && (
-          <Panel position="top-center">
-            <div className="px-6 py-5 rounded-xl bg-[var(--surface)] border border-[var(--border)] shadow-elev-1 pointer-events-none">
-              <EmptyState
-                icon={Lightbulb}
-                title="Your Idea Flow is empty"
-                description="Double-click the canvas or use “Add node” to start capturing ideas."
-              />
-            </div>
-          </Panel>
-        )}
-
-        <Panel position="top-right">
-          <div className="flex items-center gap-2">
-            <Tooltip content="Auto-arrange nodes">
-              <button
-                onClick={handleAutoLayout}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium shadow-elev-1 bg-[var(--surface)] border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--muted)] transition-colors"
-              >
-                <LayoutDashboard size={13} />
-                Arrange
-              </button>
-            </Tooltip>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="accent" size="sm">
-                <Plus size={13} />
-                Add node
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-[10rem]">
-              {addNodeMenu.map(({ type, label, icon: Icon }) => (
-                <DropdownMenuItem key={type} onSelect={() => void addNode(type, 120 + Math.random() * 300, 120 + Math.random() * 200)}>
-                  <Icon size={12} className="text-[var(--text-tertiary)]" />
-                  {label}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-          </div>
-        </Panel>
+        <FlowOverlays
+          empty={nodes.length === 0}
+          addNodeMenu={addNodeMenu}
+          onAddNode={(type) => void addNode(type, 120 + Math.random() * 300, 120 + Math.random() * 200)}
+          onAutoLayout={handleAutoLayout}
+          isTouchDevice={isTouchDevice}
+        />
       </ReactFlow>
 
 
     </div>
     </ContextMenuTrigger>
-    <ContextMenuContent className="min-w-[180px]">
-      {menuTarget.kind === "pane" && (
-        <>
-          <ContextMenuLabel>Add node</ContextMenuLabel>
-          {addNodeMenu.map(({ type, label, icon: Icon }) => (
-            <ContextMenuItem
-              key={type}
-              onSelect={() => {
-                const pos = screenToFlowPosition(menuPointRef.current);
-                void addNode(type, pos.x, pos.y);
-              }}
-            >
-              <Icon size={13} /> {label}
-            </ContextMenuItem>
-          ))}
-          <ContextMenuSeparator />
-          <ContextMenuItem onSelect={() => fitView({ duration: 250 })}>
-            <Maximize size={13} /> Fit view
-          </ContextMenuItem>
-          <ContextMenuItem onSelect={() => void handleAutoLayout()}>
-            <LayoutDashboard size={13} /> Auto-arrange
-          </ContextMenuItem>
-        </>
-      )}
-      {menuTarget.kind === "node" && (() => {
-        const node = menuTarget.node;
-        const data = node.data as Record<string, unknown>;
-        const isGroup = node.type === "group";
-        return (
-          <>
-            {!isGroup && (
-              <ContextMenuItem
-                onSelect={() => setEditTarget({ nodeId: node.id, type: node.type as IdeaNodeType, data })}
-              >
-                <Pencil size={13} /> Edit
-              </ContextMenuItem>
-            )}
-            {node.type === "note_ref" && typeof data.noteId === "string" && (
-              <ContextMenuItem onSelect={() => revealNote(setView, data.noteId as string)}>
-                <ExternalLink size={13} /> Open note
-              </ContextMenuItem>
-            )}
-            {node.type === "task_ref" && typeof data.cardId === "string" && (
-              <ContextMenuItem onSelect={() => revealCard(setView, data.cardId as string)}>
-                <ExternalLink size={13} /> Open card
-              </ContextMenuItem>
-            )}
-            {node.type === "url" && typeof data.url === "string" && data.url && (
-              <ContextMenuItem onSelect={() => void navigator.clipboard.writeText(data.url as string)}>
-                <Copy size={13} /> Copy URL
-              </ContextMenuItem>
-            )}
-            {!isGroup && (
-              <ContextMenuItem onSelect={() => void duplicateNode(node)}>
-                <Copy size={13} /> Duplicate
-              </ContextMenuItem>
-            )}
-            <ContextMenuSeparator />
-            <ContextMenuItem
-              onSelect={() => void deleteElements({ nodes: [{ id: node.id }] })}
-              className={CONTEXT_MENU_DANGER}
-            >
-              <Trash2 size={13} /> {isGroup ? "Delete group" : "Delete node"}
-            </ContextMenuItem>
-          </>
-        );
-      })()}
-      {menuTarget.kind === "edge" && (
-        <ContextMenuItem
-          onSelect={() => void deleteElements({ edges: [{ id: menuTarget.edge.id }] })}
-          className={CONTEXT_MENU_DANGER}
-        >
-          <Unlink size={13} /> Delete connection
-        </ContextMenuItem>
-      )}
-    </ContextMenuContent>
+    <FlowContextMenu
+      menuTarget={menuTarget}
+      addNodeMenu={addNodeMenu}
+      onAddNodeAtPoint={(type) => {
+        const pos = screenToFlowPosition(menuPointRef.current);
+        void addNode(type, pos.x, pos.y);
+      }}
+      onAutoLayout={handleAutoLayout}
+      onEditNode={(node) => setEditTarget({ nodeId: node.id, type: node.type as IdeaNodeType, data: node.data as Record<string, unknown> })}
+      onDuplicateNode={(node) => void duplicateNode(node)}
+      setView={setView}
+    />
     </ContextMenu>
     {/* Outside the trigger: React bubbles portal events to React parents, which would send
         right-clicks in the modal's fields to the canvas menu instead of the text-field menu. */}

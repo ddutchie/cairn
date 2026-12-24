@@ -1,26 +1,19 @@
 "use client";
 
 import React, { useRef, useCallback, useState, useEffect, useMemo } from "react";
-import ReactMarkdown from "react-markdown";
 import "katex/dist/katex.min.css";
-import { Pin, PinOff, Calendar, Eye, Pencil, Code, ListChecks, ChevronLeft, Sparkles, Maximize2, Minimize2, BotOff } from "lucide-react";
+import { Sparkles } from "lucide-react";
 import { isNoAiTagName, NO_AI_TAG } from "../../../shared/agent/ai-privacy";
 import { WikilinkPicker } from "./WikilinkPicker";
 import { useHiddenPersonaIds } from "@/lib/persona-notes";
 import { Spinner } from "@/components/ui/spinner";
 import { NoteTasksDialog } from "@/components/tasks/NoteTasksDialog";
-import { EmptyState } from "@/components/ui/empty-state";
 import { getActiveWikilink } from "@/lib/wikilink-parser";
 import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
-import { cn, formatRelative, urlTransform } from "@/lib/utils";
-import { NoteExportMenu } from "./note-export-menu";
-import { NoteInsertMenu } from "./note-insert-menu";
+import { cn } from "@/lib/utils";
 import { TemplateBar } from "./template-bar";
-import { Tooltip } from "@/components/ui/tooltip";
-import { Button } from "@/components/ui/button";
 import type { Note } from "@/types";
-import { TableOfContents } from "./TableOfContents";
 import { findSectionTitleAtOffset, extractSectionTextAtOffset } from "./toc-utils";
 import { AITextToolbar, applyFormat, type AITextAction, type FormatAction } from "./ai-text-toolbar";
 import { InlineAIBar, useInlineAI } from "./inline-ai";
@@ -31,16 +24,18 @@ import { hasElectron } from "@/lib/ipc/client";
 import { BacklinksPanel, NoteTagBar } from "./BacklinksPanel";
 import { MDPreviewPanel } from "./MDPreviewPanel";
 import { NoteFindBar } from "./NoteFindBar";
-import { NOTE_FIND_EVENT, consumeNoteFind } from "@/lib/note-find";
-import { stripComments } from "../../../shared/notes/comments";
 import { useScrollToHeading } from "./use-scroll-to-heading";
-import { countWords, toggleCheckboxInSource, diffChangedLines, extractStructuredBlockAtOffset, migrateEditorMode, initialLivePreviewOn } from "./note-editor-utils";
+import { countWords, toggleCheckboxInSource, extractStructuredBlockAtOffset, migrateEditorMode, initialLivePreviewOn } from "./note-editor-utils";
 import { useNoteMarkdownComponents } from "./note-markdown-components";
 import { storage } from "@/lib/storage";
 import { NOTE_EDITOR_MODE_KEY, NOTE_LIVE_PREVIEW_KEY } from "@/lib/constants";
 import { excerptFor } from "@/lib/note-text";
 import { useNoteBody } from "@/hooks/useNoteBody";
-import { IconButton } from "@/components/ui/icon-button";
+import { NoteEditorHeader, type EditorMode } from "./note-editor/NoteEditorHeader";
+import { NoteReadPane } from "./note-editor/NoteReadPane";
+import { useNoteFindSession } from "./note-editor/useNoteFindSession";
+import { useNoteChangeHighlight } from "./note-editor/useNoteChangeHighlight";
+import { useNoteTitleDraft } from "./note-editor/useNoteTitleDraft";
 
 interface NoteEditorProps {
   note: Note;
@@ -48,8 +43,6 @@ interface NoteEditorProps {
   /** Templates only: create a new note from this template. */
   onNewFromTemplate?: () => void;
 }
-
-type EditorMode = "edit" | "read";
 
 /**
  * Note bodies load lazily in Electron (store/note-bodies.ts): mount the editor
@@ -133,20 +126,7 @@ function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) 
     storage.set(NOTE_LIVE_PREVIEW_KEY, next);
   }, []);
   // In-note find bar (⌘F, or opened with a query from a global search result).
-  const [find, setFind] = useState<{ query: string; requestId: number } | null>(null);
-  useEffect(() => {
-    // New note → drop the previous note's find session (its bar would mount
-    // before this note's editor view exists), then honour a request aimed at us.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setFind(null);
-    const open = () => {
-      const req = consumeNoteFind(note.id);
-      if (req) setFind((f) => ({ query: req.query, requestId: (f?.requestId ?? 0) + 1 }));
-    };
-    open(); // request parked before this editor mounted
-    window.addEventListener(NOTE_FIND_EVENT, open);
-    return () => window.removeEventListener(NOTE_FIND_EVENT, open);
-  }, [note.id]);
+  const [find, setFind] = useNoteFindSession(note.id);
   const noteContent0 = note.content ?? "";
   const [wordCount, setWordCount] = useState(() => countWords(noteContent0));
   const [showSemanticPanel, setShowSemanticPanel] = useState(false);
@@ -163,50 +143,12 @@ function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) 
 
   // ── "What's new" highlight ──────────────────────────────────────────────────
   // When this note was changed externally (AI chat / MCP / device sync) since we
-  // last looked, the store carries a change mark with the pre-edit content. We
-  // diff it against the current body to find the new/changed lines, flash them in
-  // the editor, then clear the mark so it only shows once. `changedLines` is
-  // 1-indexed line numbers; empty when there's nothing new.
+  // last looked, the store carries a change mark with the pre-edit content. The
+  // hook diffs it against the current body, flashes the changed lines and
+  // clears the mark so it only shows once.
   const changeMark = noteChangeMarks[noteId];
-  const [changedLines, setChangedLines] = useState<number[]>([]);
-  const changeCount = changedLines.length;
-  // Tracks the last change mark we've already turned into a highlight, keyed by
-  // note. This lets us ignore the store re-render caused by our own
-  // `clearNoteChangeMark` call below — otherwise clearing the mark would make
-  // `changeMark` become undefined, re-run this effect, and immediately wipe the
-  // highlight we just set (the banner would flash and vanish on navigation).
-  const processedMarkRef = useRef<{ noteId: string; changedAt: number } | null>(null);
-  useEffect(() => {
-    if (!changeMark) {
-      // No pending mark. Only reset the highlight when we switch to a note that
-      // genuinely has nothing new — not when the mark we just consumed for THIS
-      // note was cleared by us (that re-render must not erase the highlight).
-      if (processedMarkRef.current?.noteId !== noteId) {
-        setChangedLines([]);
-      }
-      return;
-    }
-    // Skip marks we've already turned into a highlight for this note.
-    if (
-      processedMarkRef.current?.noteId === noteId &&
-      processedMarkRef.current?.changedAt === changeMark.changedAt
-    ) {
-      return;
-    }
-    processedMarkRef.current = { noteId, changedAt: changeMark.changedAt };
-    const lines = diffChangedLines(changeMark.previousContent, noteContent0);
-    setChangedLines(lines);
-    // Clear the store mark now that we've captured its diff — it's a one-shot
-    // "since you last looked" signal. The local `changedLines` keeps driving the
-    // banner + highlights until the user dismisses it (✕), edits, or navigates
-    // away. No auto-timeout — a stale highlight is better than one that vanishes
-    // before the user has read the change.
-    clearNoteChangeMark(noteId);
-    // Depend on the mark's timestamp so a fresh external edit re-triggers.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [noteId, changeMark?.changedAt]);
-
-  const dismissChangeHighlight = useCallback(() => setChangedLines([]), []);
+  const { changedLines, setChangedLines, changeCount, dismiss: dismissChangeHighlight } =
+    useNoteChangeHighlight(noteId, noteContent0, changeMark, clearNoteChangeMark);
 
   // ── AI write lock ─────────────────────────────────────────────────────────
   // When the in-app AI or MCP server is actively writing this note, the editor
@@ -355,7 +297,7 @@ function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) 
         });
       }, 300);
     },
-    [note.id, updateNote]
+    [note.id, updateNote, setChangedLines]
   );
 
   // Flush on note change or unmount so switching notes never drops edits.
@@ -364,49 +306,17 @@ function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [note.id]);
 
-  // Local title state so the input is responsive immediately — store update is debounced.
-  // titleRef always holds the latest value so the debounce callback never captures a stale closure.
-  const [localTitle, setLocalTitle] = useState(note.title);
-  const titleRef = useRef(note.title);
-  const titleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Local title draft (debounced store update). The input stays responsive while
+  // the hook keeps `titleRef` current for the debounce callback.
+  const { localTitle, titleRef, handleTitleChange, handleTitleBlur } = useNoteTitleDraft(note.id, note.title, updateNote);
 
-  // Sync local title when switching to a different note.
+  // Switching notes: clear any preview from the previous note — the selection /
+  // block preview is only refreshed on cursor activity, so it would linger.
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setLocalTitle(note.title);
-    titleRef.current = note.title;
-    // Clear any preview from the previous note — the selection/block preview is
-    // only refreshed on cursor/selection activity, so without this the last
-    // note's preview lingers until you click in the new one.
     setPreviewText(null);
     setBlockPreview(null);
-  }, [note.id]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const handleTitleChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const value = e.target.value;
-      setLocalTitle(value);
-      titleRef.current = value;
-      if (titleTimer.current) clearTimeout(titleTimer.current);
-      titleTimer.current = setTimeout(() => {
-        const t = titleRef.current.trim();
-        if (!t) return; // never save an empty title
-        updateNote(note.id, { title: t });
-      }, 500);
-    },
-    [note.id, updateNote]
-  );
-
-  const handleTitleBlur = useCallback(() => {
-    if (titleTimer.current) clearTimeout(titleTimer.current);
-    const t = titleRef.current.trim();
-    if (!t) {
-      setLocalTitle(note.title);
-      titleRef.current = note.title;
-      return;
-    }
-    updateNote(note.id, { title: t });
-  }, [note.id, note.title, updateNote]);
+  }, [note.id]);
 
   const handleCursorActivity = useCallback(
     (offset: number) => {
@@ -427,7 +337,7 @@ function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) 
         return block;
       });
     },
-    []
+    [titleRef]
   );
 
   // ── AI toolbar — driven by CodeMirror selection events ────────────────────
@@ -600,136 +510,29 @@ function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) 
       }}
     >
       {/* ── Header ─────────────────────────────────────────────────────────── */}
-      <div className="flex flex-wrap md:flex-nowrap items-center justify-between gap-2.5 px-3 py-2.5 md:px-4 md:h-pane-header md:py-0 border-b border-[var(--border)] flex-shrink-0 w-full">
-        <div className="flex items-center justify-between w-full md:w-auto gap-2">
-          {onBack && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={onBack}
-              className="md:hidden gap-1.5 pl-1.5 pr-2.5 h-8 text-[var(--text-secondary)]"
-            >
-              <ChevronLeft size={14} />
-              <span>Notes</span>
-            </Button>
-          )}
-
-          {/* Mode toggle — Edit / Read. Live Preview is a separate toggle
-              (right) since Raw was just "Edit with Live preview off". */}
-          <div className="flex items-center gap-2">
-            <div className="flex items-center gap-0.5 bg-[var(--surface-2)] rounded-md p-0.5">
-              <button
-                onClick={() => { setMode("edit"); setTimeout(() => editorRef.current?.focus(), 50); }}
-                className={cn(
-                  "flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium transition-colors",
-                  mode === "edit"
-                    ? "bg-[var(--surface)] text-[var(--text-primary)] shadow-elev-1"
-                    : "text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]"
-                )}
-              >
-                <Pencil size={11} />
-                Edit
-              </button>
-              <button
-                onClick={() => { flushPending(); setMode("read"); }}
-                className={cn(
-                  "flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium transition-colors",
-                  mode === "read"
-                    ? "bg-[var(--surface)] text-[var(--text-primary)] shadow-elev-1"
-                    : "text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]"
-                )}
-              >
-                <Eye size={11} />
-                Read
-              </button>
-            </div>
-            {mode === "edit" && !isAiWriting && <NoteInsertMenu getView={() => editorRef.current?.getView() ?? null} projectId={note.type === "template" ? undefined : note.projectId} noteTitle={localTitle} />}
-            {/* Live Preview toggle — only meaningful while editing. On = inline
-                widgets + marker hiding; off = raw Markdown. */}
-            {mode === "edit" && (
-              <Tooltip content={livePreviewOn ? "Live preview on — click to edit raw Markdown" : "Live preview off — click to render inline"}>
-                <button
-                  onClick={() => { setLivePreviewOn(!livePreviewOn); setTimeout(() => editorRef.current?.focus(), 50); }}
-                  aria-pressed={livePreviewOn}
-                  className={cn(
-                    "flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium border transition-colors",
-                    livePreviewOn
-                      ? "border-[var(--accent)] text-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_10%,transparent)]"
-                      : "border-[var(--border)] text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]"
-                  )}
-                >
-                  <Code size={11} />
-                  Live preview
-                </button>
-              </Tooltip>
-            )}
-          </div>
-        </div>
-
-        {/* Meta */}
-        <div className="flex items-center gap-2 flex-wrap md:flex-nowrap">
-          {aiEnabled && hasElectron() && (
-            <Tooltip content="Review tasks from this note before they're created">
-              <button
-                // Save the latest edits first: the proposal reads the note as stored.
-                onClick={() => { flushPending(); setTaskSource({}); }}
-                data-testid="note-turn-into-tasks"
-                className="flex items-center gap-1.5 px-2 py-1 rounded-md text-xs transition-colors whitespace-nowrap text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]"
-              >
-                <ListChecks size={12} />
-                Turn into tasks
-              </button>
-            </Tooltip>
-          )}
-
-          {mode === "read" && <NoteExportMenu noteId={note.id} title={note.title} proseRef={proseRef} fontFamilyId={fontFamilyId} />}
-          <div className="flex items-center gap-1">
-          <IconButton
-            label={note.isPinned ? "Unpin note" : "Pin note"} tooltipSide="top"
-            onClick={() => updateNote(note.id, { isPinned: !note.isPinned })}
-            className={cn("size-auto p-1.5", note.isPinned
-                ? "text-[var(--accent)] bg-[var(--accent-dim)]"
-                : "text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]")}
-          >
-            {note.isPinned ? <PinOff size={13} /> : <Pin size={13} />}
-          </IconButton>
-          <IconButton
-            label={noteIsNoAi
-              ? "Never sent to AI from now on. Chats that already read it keep that text. Click to allow AI again"
-              : "Never send this note to AI from now on. Chats that already read it keep that text"} tooltipSide="top"
-            pressed={noteIsNoAi}
-            onClick={toggleNoAi}
-            className={cn("size-auto p-1.5", noteIsNoAi
-                ? "text-[var(--accent)] bg-[var(--accent-dim)]"
-                : "text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]")}
-          >
-            <BotOff size={13} />
-          </IconButton>
-          <IconButton
-            label={showSemanticPanel ? "Hide semantic hubs" : "Show semantic hubs (similar notes)"} tooltipSide="top"
-            onClick={() => setShowSemanticPanel((v) => !v)}
-            className={cn("size-auto p-1.5", showSemanticPanel
-                ? "text-[var(--accent)] bg-[var(--accent-dim)]"
-                : "text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]")}
-          >
-            <Sparkles size={13} />
-          </IconButton>
-          <IconButton
-            label={notesFullscreen ? "Exit distraction-free mode" : "Distraction-free mode"} shortcut="⌘." tooltipSide="top"
-            onClick={() => toggleNotesFullscreen()}
-            className={cn("size-auto p-1.5", notesFullscreen
-                ? "text-[var(--accent)] bg-[var(--accent-dim)]"
-                : "text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]")}
-          >
-            {notesFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-          </IconButton>
-          </div>
-          <span className="text-sm text-[var(--text-tertiary)] flex items-center gap-1 whitespace-nowrap">
-            <Calendar size={10} />
-            {formatRelative(note.updatedAt)}
-          </span>
-        </div>
-      </div>
+      <NoteEditorHeader
+        note={note}
+        onBack={onBack}
+        mode={mode}
+        onEditMode={() => { setMode("edit"); setTimeout(() => editorRef.current?.focus(), 50); }}
+        onReadMode={() => { flushPending(); setMode("read"); }}
+        livePreviewOn={livePreviewOn}
+        onToggleLivePreview={() => { setLivePreviewOn(!livePreviewOn); setTimeout(() => editorRef.current?.focus(), 50); }}
+        getView={() => editorRef.current?.getView() ?? null}
+        noteTitle={localTitle}
+        aiEnabled={aiEnabled}
+        isAiWriting={isAiWriting}
+        onTurnIntoTasks={() => { flushPending(); setTaskSource({}); }}
+        proseRef={proseRef}
+        fontFamilyId={fontFamilyId}
+        onTogglePin={() => updateNote(note.id, { isPinned: !note.isPinned })}
+        noteIsNoAi={noteIsNoAi}
+        onToggleNoAi={toggleNoAi}
+        showSemanticPanel={showSemanticPanel}
+        onToggleSemanticPanel={() => setShowSemanticPanel((v) => !v)}
+        notesFullscreen={notesFullscreen}
+        onToggleFullscreen={() => toggleNotesFullscreen()}
+      />
 
       {/* ── Title ──────────────────────────────────────────────────────────── */}
       <div className="px-6 pt-5 pb-3 flex-shrink-0 border-b border-[var(--border)]">
@@ -869,32 +672,16 @@ function NoteEditorLoaded({ note, onBack, onNewFromTemplate }: NoteEditorProps) 
 
         {/* Read / preview pane */}
         {mode === "read" && (
-          <div ref={previewScrollRef} className={cn("absolute inset-0 overflow-y-auto overflow-x-hidden", (isAiWriting || changeCount > 0) && "pt-8")}>
-            {/* TOC — floats to the right of the content column on wide viewports */}
-            {note.content && (
-              <TableOfContents
-                markdown={note.content}
-                scrollContainerRef={previewScrollRef}
-                notes={notes}
-              />
-            )}
-            <div className="px-6 py-5 max-w-4xl mx-auto">
-              {note.content ? (
-                <div className="prose-cairn" ref={proseRef}>
-                   <ReactMarkdown
-                     remarkPlugins={remarkPlugins}
-                      rehypePlugins={rehypePlugins}
-                     urlTransform={urlTransform}
-                     components={mdComponents}
-                   >
-                    {stripComments(note.content)}
-                  </ReactMarkdown>
-                </div>
-              ) : (
-                <EmptyState icon={Eye} title="Nothing to preview yet" className="py-8" />
-              )}
-            </div>
-          </div>
+          <NoteReadPane
+            note={note}
+            notes={notes}
+            previewScrollRef={previewScrollRef}
+            proseRef={proseRef}
+            remarkPlugins={remarkPlugins}
+            rehypePlugins={rehypePlugins}
+            mdComponents={mdComponents}
+            padded={isAiWriting || changeCount > 0}
+          />
         )}
       </div>
 

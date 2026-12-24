@@ -5,11 +5,14 @@ import { FileText, FolderOpen } from "lucide-react-native";
 import { Host } from "@expo/ui";
 import {
   ContentUnavailableView,
+  NavigationDestination,
   NavigationSplitView,
+  NavigationStack,
   type NavigationSplitViewColumn,
   type NavigationSplitViewVisibility,
 } from "@expo/ui/swift-ui";
 import {
+  navigationSplitViewColumnWidth,
   navigationSplitViewStyle,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
@@ -50,9 +53,10 @@ import { forceCompactBelow } from "@modules/swiftui-modifiers";
  *
  *   iPad — like Mail: the tree sidebar, the project view, the open item.
  *          Column buttons share the floating tab bar's row.
- *   Duo  — the same tree in the sidebar column (hidden by the system when
- *          there isn't room — the column bar then offers its toggle).
- *          Notes is list | note with the list ending on the hinge.
+ *   Duo  — two panes: the left one is the project selector, which slides
+ *          away to the chosen project's view (Back brings it back); the open
+ *          item sits in the right one. Three columns don't fit this window, so
+ *          SwiftUI hid the tree or laid it over the others.
  */
 
 type SplitViewKind = ProjectTab | "calendar";
@@ -73,7 +77,10 @@ interface Selection {
 // Duo folds to the phone layout and remounting when it unfolds.
 let selection: Selection = { projectId: null, view: "overview", noteId: null, cardId: null, composing: false };
 const listeners = new Set<() => void>();
+/** Stays in the left pane while it slides back to the selector. */
+let lastProjectId: string | null = null;
 function setSelection(next: Partial<Selection>) {
+  if (next.projectId) lastProjectId = next.projectId;
   selection = { ...selection, ...next };
   listeners.forEach((l) => l());
 }
@@ -89,6 +96,7 @@ function useSelection(): Selection {
 
 /** Reset the selection (e.g. after a workspace switch unmounts the data). */
 export function resetProjectsSelection() {
+  lastProjectId = null;
   setSelection({ projectId: null, view: "overview", noteId: null, cardId: null, composing: false });
 }
 
@@ -117,6 +125,10 @@ export function showNoteInSplitView(projectId: string, noteId: string) {
 // row. (The Duo's tab bar is a side rail, so its columns keep their own bars.)
 /** Windows narrower than this collapse to one column (SwiftUI decides natively). */
 const BRIDGE_HEADER = Platform.OS === "ios" && Platform.isPad;
+/** Duo: selector and project view share the left pane (see the file comment). */
+const TWO_PANE = Platform.OS === "ios" && !Platform.isPad;
+const PROJECT_PATH = ["project"];
+const ROOT_PATH: string[] = [];
 
 // Feature flag: the projects tree in the iPad's system tab sidebar
 // (modules/tab-sidebar) — reserved for a future enhancement; the split-view
@@ -144,7 +156,7 @@ export function ProjectsSplitView({
   const t = useTheme();
   const { width } = useWindowDimensions();
   const sel = useSelection();
-  const project = projects.find((p) => p.id === sel.projectId) ?? projects[0];
+  const project = projects.find((p) => p.id === (sel.projectId ?? lastProjectId)) ?? projects[0];
   const projectId = project?.id ?? null;
   // Nothing picked yet: the project views below are placeholders (they still need a
   // project to build with, so the first one stands in) and a wide window opens the sidebar.
@@ -207,14 +219,15 @@ export function ProjectsSplitView({
   // The collapsed column follows the selection depth: tree → project view →
   // open item, mirroring the phone drill-down (projects → project → note).
   const compactColumn: NavigationSplitViewColumn =
-    sel.noteId || sel.composing || sel.cardId ? "detail" : sel.projectId ? "content" : "sidebar";
+    sel.noteId || sel.composing || sel.cardId ? "detail" : sel.projectId && !TWO_PANE ? "content" : "sidebar";
   const onCompactColumn = (col: NavigationSplitViewColumn) => {
     if (col === compactColumn) return;
     if (col === "content") setSelection({ noteId: null, cardId: null, composing: false });
-    else if (col === "sidebar") setSelection({ projectId: null, noteId: null, cardId: null, composing: false });
+    // Two panes: "sidebar" is the left pane, so this only closes the item.
+    else if (col === "sidebar") setSelection({ ...(TWO_PANE ? {} : { projectId: null }), noteId: null, cardId: null, composing: false });
     // "detail" carries no pop information — the selection already says what's open.
   };
-  // No width pins on any column: SwiftUI owns all widths. Explicit pins —
+  // No width pins (bar the Duo's half-window left pane): SwiftUI owns the widths. Explicit pins —
   // fixed numbers and stale-prone ideals alike — visibly missed the crease
   // across poses, while the unpinned board always reflowed correctly. Same treatment everywhere.
 
@@ -227,11 +240,12 @@ export function ProjectsSplitView({
   // The sidebar is a flat list of projects: choosing one keeps the current view
   // (Overview / Notes / Board / Calendar) and closes any open item; the views
   // themselves are switched by the segmented control in the project column.
+  // Reopening the project just left (two panes: Back) keeps its open item or draft.
   const onProjectSelect = useCallback((id: string) => {
+    const same = id === (selection.projectId ?? lastProjectId);
     setSelection({
       projectId: id,
-      ...(id !== selection.projectId ? { noteId: null, cardId: null } : {}),
-      composing: false,
+      ...(same ? {} : { noteId: null, cardId: null, composing: false }),
     });
   }, []);
   // Collapsed at the root (nothing chosen yet) no row is highlighted: the fallback
@@ -372,7 +386,7 @@ export function ProjectsSplitView({
         onComposeTask={composeTask}
       />
     );
-  const contentView = !hasSelection ? (
+  const contentView = !hasSelection && !TWO_PANE ? (
     // Blank: the sidebar overlays this column while nothing is picked, so the message
     // goes in the detail column (right), where it can be read.
     <ChromeColumn key="no-project" slot={slot("primary")}>
@@ -503,6 +517,15 @@ export function ProjectsSplitView({
       </ChromeColumn>
     );
 
+  const sidebar = (
+    <ProjectsTreeSidebar title={workspaceName} list={projectsList} onWorkspaceSwitched={onWorkspaceSwitched} onOpenNote={showNoteInSplitView} refreshKey={boardVersion} actionsInDetail={actionsInDetail} />
+  );
+  // Popping the project view (Back or swipe) is what deselects the project. The
+  // right pane stays as it is: clearing it would throw away an unsaved draft.
+  const onPanePath = (path: string[]) => {
+    if (path.length === 0) setSelection({ projectId: null });
+  };
+
   const toggleSidebar = () => setVisibility((v) => (v === "detailOnly" ? "all" : "detailOnly"));
   // iPad tab header: the sidebar toggle. Column bars are bridged (hidden) on
   // iPad, so SwiftUI's own sidebar toggle is invisible with them — this is
@@ -613,21 +636,32 @@ export function ProjectsSplitView({
           // the selection, which recomputes this value.
           preferredCompactColumn={compactColumn}
           onPreferredCompactColumnChange={onCompactColumn}
-          // Automatic: the style owns how many columns fit. ("balanced" was
-          // correct for the old two-column notes split — side by side, never
-          // overlaid — but in a three-column split it pins content+detail and
-          // hides the sidebar everywhere, iPad included.)
+          // Two panes are "balanced": side by side, never overlaid. Three
+          // columns (iPad) stay "automatic" — "balanced" there pins
+          // content+detail and hides the sidebar everywhere.
           // Narrow windows (the unfolded Duo in portrait, ~669pt) are regular width
           // but can't hold the columns: SwiftUI then keeps only the detail and hides
           // the project view behind the sidebar button. Forcing compact width makes
           // the split view collapse like the folded Duo — tree → view → item
           // drill-down — through the real size-class path.
-          modifiers={[tint(t.accent), navigationSplitViewStyle("automatic"), forceCompactBelow(WIDE_MIN_WIDTH)]}
+          modifiers={[tint(t.accent), navigationSplitViewStyle(TWO_PANE ? "balanced" : "automatic"), forceCompactBelow(WIDE_MIN_WIDTH)]}
         >
           <NavigationSplitView.Sidebar>
-            <ProjectsTreeSidebar title={workspaceName} list={projectsList} onWorkspaceSwitched={onWorkspaceSwitched} onOpenNote={showNoteInSplitView} refreshKey={boardVersion} actionsInDetail={actionsInDetail} />
+            {TWO_PANE ? (
+              <NavigationStack
+                path={hasSelection ? PROJECT_PATH : ROOT_PATH}
+                onPathChange={onPanePath}
+                // The left half, so the pane ends on the fold.
+                modifiers={[navigationSplitViewColumnWidth({ ideal: width / 2 })]}
+              >
+                {sidebar}
+                <NavigationDestination value="project">{contentView}</NavigationDestination>
+              </NavigationStack>
+            ) : (
+              sidebar
+            )}
           </NavigationSplitView.Sidebar>
-          <NavigationSplitView.Content>{contentView}</NavigationSplitView.Content>
+          {TWO_PANE ? null : <NavigationSplitView.Content>{contentView}</NavigationSplitView.Content>}
           {/* Detail stays mounted ALWAYS — SwiftUI reserves the slot even for
               a null child, so a conditional only trades the action panel for
               a blank page. Period. */}

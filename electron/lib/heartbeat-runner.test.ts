@@ -371,6 +371,32 @@ describe("runAutomation folder plumbing", () => {
     expect(log.tools[0].output).toBe("made image");
   });
 
+  it("keeps the run's todo checklist on the run row", async () => {
+    const db = makeDb();
+    createWorkspace(db, { id: "ws1", name: "W" });
+    createProject(db, { id: "p1", workspaceId: "ws1", name: "P" });
+    const automation = makeAutomation(db, { projectId: "p1" });
+    const run = createAutomationRun(db, automation.id, "running");
+    const todos = [{ content: "Read inbox", status: "completed" }, { content: "Summarise", status: "in_progress" }];
+    let midRun: string | null = null;
+    runEngineMock.mockImplementation(() => {
+      fireToolStart("todo_write", "todo_write", { todos });
+      fireToolEnd("todo_write", true, "ok");
+      // Neither a refused update nor one without a list replaces it.
+      fireToolStart("todo_write", "todo_write", { todos: [{ content: "Refused", status: "cancelled" }] });
+      fireToolEnd("todo_write", false, "invalid arguments");
+      fireToolStart("todo_write", "todo_write", {});
+      fireToolEnd("todo_write", false, "invalid arguments");
+      midRun = getAutomationRunById(db, run.id)!.scratch;
+      return Promise.resolve({ ok: false, error: "provider down" });
+    });
+
+    await runAutomation({ db, workspacePath: "/tmp" }, run, automation);
+
+    expect(JSON.parse(midRun!).todos).toEqual(todos);
+    expect(JSON.parse(getAutomationRunById(db, run.id)!.scratch!).todos).toEqual(todos);
+  });
+
   it("records a failed coding turn as 'error', not 'done'", async () => {
     const db = makeDb();
     createWorkspace(db, { id: "ws1", name: "W" });

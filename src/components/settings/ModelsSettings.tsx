@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SettingsGroup, SettingsRow } from "./shared";
-import { LocalServersCard } from "./AISettings";
+import { LocalServersCard } from "./ai/LocalServersCard";
 import { BrowseProvidersModal } from "./tools/BrowseProvidersModal";
 
 /**

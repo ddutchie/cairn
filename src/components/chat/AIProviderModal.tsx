@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { ModalShell } from "@/components/ui/modal-shell";
 import { BrowseProvidersModal } from "@/components/settings/tools/BrowseProvidersModal";
-import { ProviderForm, saveNewProvider } from "@/components/settings/ProviderManager";
+import { ProviderForm, saveNewProvider } from "@/components/settings/providers/ProviderForm";
 import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
 import type { RegistryProviderEntry } from "@/types";

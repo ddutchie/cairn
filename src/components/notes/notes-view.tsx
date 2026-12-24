@@ -1,39 +1,30 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback, useMemo, Fragment } from "react";
-import {
-  FileText, Plus, Search, Wand2,
-  FolderPlus, LayoutTemplate,
-  ChevronDown, ChevronRight, Trash2, X,
-} from "lucide-react";
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { FileText, Plus, Wand2 } from "lucide-react";
 import { requestNoteFind } from "@/lib/note-find";
 import { useHiddenPersonaIds, withoutPersonaNotes } from "@/lib/persona-notes";
 import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { EmptyState } from "@/components/ui/empty-state";
 import { MIN_NOTES_SIDEBAR_WIDTH, MAX_NOTES_SIDEBAR_WIDTH } from "@/store/slices/ui";
-import { Tooltip } from "@/components/ui/tooltip";
 import { NoteEditor } from "./note-editor";
 import { PrdModal } from "./notes-view/PrdModal";
 import { MoveNoteModal } from "./notes-view/MoveNoteModal";
 import { useNoteFilter } from "./notes-view/useNoteFilter";
 import { buildFolderTree, type FolderNode } from "./notes-view/buildFolderTree";
-import { NoteListItems } from "./notes-view/NoteListItems";
-import { ArchivedNoteListItem } from "./notes-view/ArchivedNoteListItem";
-import { FolderTreeNode } from "./notes-view/FolderTreeNode";
 import { sortTagsByUsage } from "@/lib/tag-utils";
-import { OverflowPill } from "@/components/ui/overflow-pill";
 import { FolderPickerDialog } from "./notes-view/FolderPickerDialog";
+import { NotesSidebarHeader } from "./notes-view/NotesSidebarHeader";
+import { NotesFilterBar } from "./notes-view/NotesFilterBar";
+import { NotesListBody } from "./notes-view/NotesListBody";
+import { DeleteNoteDialog } from "./notes-view/DeleteNoteDialog";
+import { useNotesDragDrop } from "./notes-view/useNotesDragDrop";
 import { instantiateTemplate, defaultTitleFromTemplate, templateDisplayName, orderTemplatesForProject } from "../../../shared/notes/templates";
 import type { Note } from "@/types";
-import { DialogClose } from "@/components/ui/dialog";
-import { ModalShell } from "@/components/ui/modal-shell";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown";
 import { excerptFor } from "@/lib/note-text";
 import { useResizableDivider } from "@/hooks/useResizableDivider";
-import { IconButton } from "@/components/ui/icon-button";
 
 // ── NotesView orchestrator ──────────────────────────────────────────────────
 
@@ -170,88 +161,12 @@ export function NotesView() {
   const [, setFolderMoveDest]       = useState("");
 
   // Drag-and-drop: note → folder, and folder → folder (reparent subtree)
-  const dragNoteIdRef = useRef<string | null>(null);
-  const dragFolderPathRef = useRef<string | null>(null);
-  const [dropTarget, setDropTarget]              = useState<string | null>(null); // folder path or "__root__"
-  const [isDragging, setIsDragging]              = useState(false);
-
-  const handleNoteDragStart = useCallback((noteId: string) => {
-    dragNoteIdRef.current = noteId;
-    dragFolderPathRef.current = null;
-    setIsDragging(true);
-  }, []);
-
-  const handleNoteDragEnd = useCallback(() => {
-    dragNoteIdRef.current = null;
-    setDropTarget(null);
-    setIsDragging(false);
-  }, []);
-
-  const handleFolderDragStart = useCallback((folderPath: string) => {
-    dragFolderPathRef.current = folderPath;
-    dragNoteIdRef.current = null;
-    setIsDragging(true);
-  }, []);
-
-  const handleFolderDragEndSource = useCallback(() => {
-    dragFolderPathRef.current = null;
-    setDropTarget(null);
-    setIsDragging(false);
-  }, []);
-
-  const handleFolderDragOver = useCallback((folderPath: string) => {
-    // Don't highlight a folder as a drop target when dragging it onto itself
-    // or into one of its own descendants (an illegal reparent).
-    const dragged = dragFolderPathRef.current;
-    if (dragged && (folderPath === dragged || folderPath.startsWith(`${dragged}/`))) {
-      setDropTarget(null);
-      return;
-    }
-    setDropTarget(folderPath);
-  }, []);
-
-  const handleFolderDragLeave = useCallback(() => {
-    setDropTarget(null);
-  }, []);
-
-  const handleFolderDrop = useCallback((folderPath: string) => {
-    const folderPathDragged = dragFolderPathRef.current;
-    if (folderPathDragged && activeProjectId) {
-      // folderPath is the DESTINATION folder ("" = root). Reparent the dragged
-      // subtree so it lives inside the destination folder.
-      moveFolder(activeProjectId, folderPathDragged, folderPath);
-    } else {
-      const noteId = dragNoteIdRef.current;
-      if (noteId) moveNoteToFolder(noteId, folderPath);
-    }
-    dragNoteIdRef.current = null;
-    dragFolderPathRef.current = null;
-    setDropTarget(null);
-    setIsDragging(false);
-  }, [moveNoteToFolder, moveFolder, activeProjectId]);
-
-  // Belt-and-suspenders drag-state reset. The source element's onDragEnd is the
-  // primary reset, but when a note/folder is dropped onto ANOTHER project it is
-  // moved out of this project's list and its DOM node unmounts mid-drag — so its
-  // onDragEnd never fires and the pinned "Move to root" zone would linger. A
-  // document-level dragend/drop listener (active only while dragging) clears the
-  // local drag UI regardless of which element ended the drag.
-  useEffect(() => {
-    if (!isDragging) return;
-    const reset = () => {
-      dragNoteIdRef.current = null;
-      dragFolderPathRef.current = null;
-      setDropTarget(null);
-      setIsDragging(false);
-    };
-    document.addEventListener("dragend", reset);
-    document.addEventListener("drop", reset);
-    return () => {
-      document.removeEventListener("dragend", reset);
-      document.removeEventListener("drop", reset);
-    };
-  }, [isDragging]);
-
+  const {
+    dropTarget, isDragging,
+    handleNoteDragStart, handleNoteDragEnd,
+    handleFolderDragStart, handleFolderDragEndSource,
+    handleFolderDragOver, handleFolderDragLeave, handleFolderDrop, handleRootDragOver,
+  } = useNotesDragDrop({ activeProjectId, moveNoteToFolder, moveFolder });
 
   // Subscribe to allNotes directly so this component re-renders when note
   // content changes (e.g. while typing). The selector functions are stable
@@ -334,8 +249,6 @@ export function NotesView() {
     () => isFiltering ? { rootNotes: filtered, folders: [] as FolderNode[] } : buildFolderTree(notes),
     [notes, isFiltering, filtered],
   );
-
-
 
   // Auto-select first note / newly created note in a single unified effect.
   // Merging the two previous competing effects eliminates the race where both
@@ -541,281 +454,84 @@ export function NotesView() {
   const handleNoteMoveToFolder = useCallback((note: Note) => setFolderMoveNoteId(note.id), []);
   const handleNoteReveal       = useCallback((note: Note) => revealNote(note.id, note.projectId), [revealNote]);
 
+  const noteHandlers = useMemo(() => ({
+    onNoteClick: handleNoteClick,
+    onNotePin: handleNotePin,
+    onNoteDelete: handleNoteDelete,
+    onNoteArchive: handleNoteArchive,
+    onNoteMove: handleNoteMove,
+    onNoteMoveToFolder: handleNoteMoveToFolder,
+    onNoteReveal: handleNoteReveal,
+    onNoteDragStart: handleNoteDragStart,
+    onNoteDragEnd: handleNoteDragEnd,
+  }), [handleNoteClick, handleNotePin, handleNoteDelete, handleNoteArchive, handleNoteMove, handleNoteMoveToFolder, handleNoteReveal, handleNoteDragStart, handleNoteDragEnd]);
+
   return (
     <div className="flex flex-1 min-h-0 overflow-hidden">
       {/* Notes list — hidden in distraction-free mode at the desktop breakpoint only;
           mobile visibility stays governed by mobileShowEditor (Back restores the list). */}
       <div ref={sidebarRef} className={cn("flex-shrink-0 border-r border-[var(--border)] flex flex-col bg-[var(--surface)] relative", mobileShowEditor ? "hidden" : "flex", (notesFullscreen && activeNote) ? "md:hidden" : "md:flex")} style={{ width: `${notesSidebarWidth}px` }}>
-        {/* Header */}
-        <div className="flex items-center justify-between px-3 h-pane-header border-b border-[var(--border)] flex-shrink-0">
-          <span className="text-xs font-medium text-[var(--text-secondary)]">Notes</span>
-          <div className="flex items-center gap-0.5">
-            {aiEnabled && (
-              <Tooltip content="Generate PRD with AI">
-                <Button variant="ghost" size="icon" aria-label="Generate PRD with AI" onClick={() => setPrdModalOpen(true)}>
-                  <Wand2 size={13} />
-                </Button>
-              </Tooltip>
-            )}
-            <Tooltip content="New folder">
-              <Button variant="ghost" size="icon" onClick={() => setNewFolderOpen(true)}><FolderPlus size={13} /></Button>
-            </Tooltip>
-            <Tooltip content="New note">
-              <Button variant="ghost" size="icon" onClick={() => handleCreateNote()}><Plus size={14} /></Button>
-            </Tooltip>
-            <DropdownMenu>
-              <Tooltip content="New from template">
-                <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon"><LayoutTemplate size={13} /></Button>
-                </DropdownMenuTrigger>
-              </Tooltip>
-              <DropdownMenuContent align="end" className="w-60 max-h-[60vh] overflow-y-auto">
-                {workspaceTemplates.length === 0 ? (
-                  <div className="px-2 py-1.5 text-xs text-[var(--text-tertiary)]">No templates yet</div>
-                ) : (
-                  workspaceTemplates.map((t, i) => {
-                    const own = t.projectId === activeProjectId;
-                    const prev = workspaceTemplates[i - 1];
-                    const groupStart = !own && (!prev || prev.projectId !== t.projectId);
-                    return (
-                      <Fragment key={t.id}>
-                        {groupStart && (
-                          <>
-                            {i > 0 && <DropdownMenuSeparator />}
-                            <DropdownMenuLabel>
-                              From {projectNameById.get(t.projectId) ?? "another project"}
-                            </DropdownMenuLabel>
-                          </>
-                        )}
-                        <DropdownMenuItem onClick={() => handleNewFromTemplate(t)} className="flex items-center gap-2 text-xs">
-                          <LayoutTemplate size={11} />
-                          <span className="truncate">{templateDisplayName(t.title)}</span>
-                        </DropdownMenuItem>
-                      </Fragment>
-                    );
-                  })
-                )}
-                <DropdownMenuSeparator />
-                {activeNote && activeNote.type === "note" && (
-                  <DropdownMenuItem onClick={() => handleSaveAsTemplate(activeNote)} className="flex items-center gap-2 text-xs">
-                    <Plus size={11} />Save current note as template
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuItem onClick={handleCreateTemplate} className="flex items-center gap-2 text-xs">
-                  <Plus size={11} />New blank template
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        </div>
+        <NotesSidebarHeader
+          aiEnabled={aiEnabled}
+          onOpenPrd={() => setPrdModalOpen(true)}
+          onNewFolder={() => setNewFolderOpen(true)}
+          onNewNote={() => handleCreateNote()}
+          workspaceTemplates={workspaceTemplates}
+          activeProjectId={activeProjectId}
+          projectNameById={projectNameById}
+          activeNote={activeNote}
+          onNewFromTemplate={handleNewFromTemplate}
+          onSaveAsTemplate={handleSaveAsTemplate}
+          onCreateTemplate={handleCreateTemplate}
+        />
 
-        {/* Search + tag filter */}
-        <div className="px-2 py-2 border-b border-[var(--border-subtle)]">
-          <div className="relative">
-            <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]" />
-            <input ref={filterInputRef} type="text" value={filter} onChange={(e) => setFilter(e.target.value)}
-              placeholder="Filter notes..."
-              className="w-full pl-7 pr-7 py-1.5 text-xs rounded-md bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:outline-none focus:border-[var(--accent)]" />
-            {filter && (
-              <IconButton
-                label="Clear filter"
-                onClick={() => setFilter("")}
-                className="size-auto absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-3)]"
-              >
-                <X size={12} />
-              </IconButton>
-            )}
-          </div>
-          {personaNoteIds.length > 0 && (
-            <button
-              type="button"
-              role="switch"
-              aria-checked={showPersonaNotes}
-              onClick={() => setShowPersonaNotes(!showPersonaNotes)}
-              className="mt-1.5 flex w-full items-center justify-between gap-2 rounded px-0.5 text-xs text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors"
-            >
-              <span>Show people&apos;s notes</span>
-              <span
-                aria-hidden
-                className={cn(
-                  "h-3.5 w-6 rounded-full p-0.5 transition-colors",
-                  showPersonaNotes ? "bg-[var(--accent)]" : "bg-[var(--surface-3)]",
-                )}
-              >
-                <span className={cn("block size-2.5 rounded-full bg-[var(--background)] transition-transform", showPersonaNotes && "translate-x-2.5")} />
-              </span>
-            </button>
-          )}
-          {projectTags.length > 0 && (
-            <div className="mt-1.5">
-              <div className="flex items-center justify-between mb-1 px-0.5">
-                <span className="text-xs text-[var(--text-tertiary)]">Tags</span>
-                {hiddenProjectTags.length > 0 && (
-                  <button
-                    onClick={() => setTagsExpanded((v) => !v)}
-                    className="text-2xs text-[var(--accent)] hover:underline transition-colors"
-                  >
-                    {tagsExpanded ? "Show less" : `Show all ${projectTags.length}`}
-                  </button>
-                )}
-              </div>
-              <div className="flex flex-wrap gap-1">
-                {shownProjectTags.map((tag) => (
-                  <button key={tag.id} onClick={() => setActiveTagId(activeTagId === tag.id ? null : tag.id)}
-                    className={cn("flex items-center gap-1 px-1.5 py-0.5 rounded text-xs border transition-colors",
-                      activeTagId === tag.id
-                        ? "border-[var(--accent)] text-[var(--accent)] bg-[var(--accent-dim)]"
-                        : "border-[var(--border)] text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]")}>
-                    <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: tag.color }} />
-                    {tag.name}
-                  </button>
-                ))}
-                {hiddenProjectTags.length > 0 && (
-                  <OverflowPill
-                    count={hiddenProjectTags.length}
-                    names={hiddenProjectTags.map((t) => t.name)}
-                    onClick={() => setTagsExpanded(true)}
-                  />
-                )}
-              </div>
-            </div>
-          )}
-        </div>
+        <NotesFilterBar
+          filterInputRef={filterInputRef}
+          filter={filter}
+          onFilterChange={setFilter}
+          personaNoteCount={personaNoteIds.length}
+          showPersonaNotes={showPersonaNotes}
+          onShowPersonaNotesChange={setShowPersonaNotes}
+          projectTagCount={projectTags.length}
+          shownProjectTags={shownProjectTags}
+          hiddenProjectTags={hiddenProjectTags}
+          activeTagId={activeTagId}
+          onTagClick={(tagId) => setActiveTagId(activeTagId === tagId ? null : tagId)}
+          tagsExpanded={tagsExpanded}
+          onTagsExpandedChange={setTagsExpanded}
+        />
 
-        {/* List */}
-        <div className="flex-1 overflow-y-auto py-1">
-          {notes.length === 0 && archivedNotes.length === 0 ? (
-            <EmptyState
-              icon={FileText}
-              title="No notes yet"
-              action={
-                <Button variant="ghost" size="xs" onClick={() => handleCreateNote()} className="text-[var(--accent)]">
-                  Create one
-                </Button>
-              }
-              className="py-8"
-            />
-          ) : isFiltering ? (
-            // Flat filtered list
-            filtered.length === 0 ? (
-              filteredTemplates.length > 0 ? null : <EmptyState title="No matching notes" className="py-8" />
-            ) : (
-              <NoteListItems
-                notes={filtered}
-                activeNoteId={activeNote?.id}
-                changedNoteIds={changedNoteIds}
-                onNoteClick={handleNoteClick}
-                onNotePin={handleNotePin}
-                onNoteDelete={handleNoteDelete}
-                onNoteArchive={handleNoteArchive}
-                onNoteMove={handleNoteMove}
-                onNoteMoveToFolder={handleNoteMoveToFolder}
-                onNoteReveal={handleNoteReveal}
-                onNoteDragStart={handleNoteDragStart}
-                onNoteDragEnd={handleNoteDragEnd}
-              />
-            )
-          ) : (
-            // Folder tree
-            <>
-              {/* Folder nodes */}
-              {folderTree.map((node) => (
-                <FolderTreeNode
-                  key={node.path}
-                  node={node}
-                  activeNoteId={activeNote?.id ?? null}
-                  collapsed={collapsedFolders}
-                  changedNoteIds={changedNoteIds}
-                  onToggle={toggleFolder}
-                   onNoteClick={handleNoteClick}
-                  onNotePin={handleNotePin}
-                  onNoteDelete={handleNoteDelete}
-                  onNoteArchive={handleNoteArchive}
-                  onNoteMove={handleNoteMove}
-                  onNoteMoveToFolder={handleNoteMoveToFolder}
-                  onNoteReveal={handleNoteReveal}
-                  onCreateInFolder={(folder) => handleCreateNote(folder)}
-                  onMoveFolderToProject={setMoveFolderPath}
-                  dropTarget={dropTarget}
-                  onNoteDragStart={handleNoteDragStart}
-                  onNoteDragEnd={handleNoteDragEnd}
-                  onFolderDragStart={handleFolderDragStart}
-                  onFolderDragEndSource={handleFolderDragEndSource}
-                  onFolderDragOver={handleFolderDragOver}
-                  onFolderDragLeave={handleFolderDragLeave}
-                  onFolderDrop={handleFolderDrop}
-                />
-              ))}
-              {/* Root notes (no folder) */}
-              <NoteListItems
-                notes={rootNotes}
-                activeNoteId={activeNote?.id}
-                changedNoteIds={changedNoteIds}
-                onNoteClick={handleNoteClick}
-                onNotePin={handleNotePin}
-                onNoteDelete={handleNoteDelete}
-                onNoteArchive={handleNoteArchive}
-                onNoteMove={handleNoteMove}
-                onNoteMoveToFolder={handleNoteMoveToFolder}
-                onNoteReveal={handleNoteReveal}
-                onNoteDragStart={handleNoteDragStart}
-                onNoteDragEnd={handleNoteDragEnd}
-              />
-            </>
-          )}
-
-          {/* Templates — this project's, edited like any note */}
-          {(!isFiltering || filteredTemplates.length > 0) && (
-            <div className="mt-1 border-t border-[var(--border-subtle)]">
-              <div className="flex items-center">
-                <button onClick={() => setShowTemplates((v) => !v)}
-                  className="flex flex-1 items-center gap-1.5 px-3 py-2 text-xs text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] transition-colors">
-                  {showTemplates ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
-                  Templates{templates.length > 0 && <span className="font-mono text-2xs">{templates.length}</span>}
-                </button>
-                <IconButton label="New template" onClick={handleCreateTemplate} className="mr-1.5 text-[var(--text-tertiary)]">
-                  <Plus size={12} />
-                </IconButton>
-              </div>
-              {(showTemplates || isFiltering) && (templates.length === 0 ? (
-                <p className="px-3 pb-2 text-xs text-[var(--text-tertiary)]">
-                  Save any note as a template from the template menu, or start one with +. Templates are shared with your other projects.
-                </p>
-              ) : (
-                <NoteListItems
-                  notes={isFiltering ? filteredTemplates : templates}
-                  activeNoteId={activeNote?.id}
-                  changedNoteIds={changedNoteIds}
-                  onNoteClick={handleNoteClick}
-                  onNotePin={handleNotePin}
-                  onNoteDelete={handleNoteDelete}
-                  onNoteArchive={handleNoteArchive}
-                  onNoteMove={handleNoteMove}
-                  onNoteMoveToFolder={handleNoteMoveToFolder}
-                  onNoteReveal={handleNoteReveal}
-                  onNoteDragStart={handleNoteDragStart}
-                  onNoteDragEnd={handleNoteDragEnd}
-                />
-              ))}
-            </div>
-          )}
-
-          {/* Archived notes */}
-          {archivedNotes.length > 0 && (
-            <div className="mt-1 border-t border-[var(--border-subtle)]">
-              <button onClick={() => setShowArchivedNotes((v) => !v)}
-                className="flex items-center gap-1.5 w-full px-3 py-2 text-xs text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] transition-colors">
-                {showArchivedNotes ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
-                {archivedNotes.length} archived
-              </button>
-              {showArchivedNotes && archivedNotes.map((note) => (
-                <ArchivedNoteListItem key={note.id} note={note}
-                  onRestore={() => restoreNote(note.id)}
-                  onDelete={() => setDeleteNoteId(note.id)} />
-              ))}
-            </div>
-          )}
-        </div>
+        <NotesListBody
+          notes={notes}
+          archivedNotes={archivedNotes}
+          filtered={filtered}
+          filteredTemplates={filteredTemplates}
+          isFiltering={isFiltering}
+          folderTree={folderTree}
+          rootNotes={rootNotes}
+          collapsedFolders={collapsedFolders}
+          changedNoteIds={changedNoteIds}
+          activeNoteId={activeNote?.id}
+          templates={templates}
+          showTemplates={showTemplates}
+          onShowTemplatesChange={setShowTemplates}
+          showArchivedNotes={showArchivedNotes}
+          onShowArchivedNotesChange={setShowArchivedNotes}
+          onCreateNote={() => handleCreateNote()}
+          onCreateTemplate={handleCreateTemplate}
+          onRestoreNote={restoreNote}
+          onRequestDelete={setDeleteNoteId}
+          onToggleFolder={toggleFolder}
+          onCreateInFolder={(folder) => handleCreateNote(folder)}
+          onMoveFolderToProject={setMoveFolderPath}
+          noteHandlers={noteHandlers}
+          dropTarget={dropTarget}
+          onFolderDragStart={handleFolderDragStart}
+          onFolderDragEndSource={handleFolderDragEndSource}
+          onFolderDragOver={handleFolderDragOver}
+          onFolderDragLeave={handleFolderDragLeave}
+          onFolderDrop={handleFolderDrop}
+        />
 
         {/* Move-to-root drop zone — pinned to the bottom of the panel, shown only
             while dragging a note/folder within THIS project (not a cross-project
@@ -829,8 +545,8 @@ export function NotesView() {
                 ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] text-[var(--accent)]"
                 : "border-[var(--border)] text-[var(--text-tertiary)]",
             )}
-            onDragOver={(e) => { e.preventDefault(); setDropTarget("__root__"); }}
-            onDragLeave={() => setDropTarget(null)}
+            onDragOver={(e) => { e.preventDefault(); handleRootDragOver(); }}
+            onDragLeave={handleFolderDragLeave}
             onDrop={(e) => { e.preventDefault(); handleFolderDrop(""); }}
           >
             Move to root
@@ -924,33 +640,13 @@ export function NotesView() {
         />
       )}
 
-      <ModalShell
+      <DeleteNoteDialog
         open={!!deleteNoteId}
+        isTemplate={deleteTarget?.type === "template"}
+        targetTitle={deleteTarget?.title ?? "This note"}
         onClose={() => setDeleteNoteId(null)}
-        size="sm"
-        title={deleteTarget?.type === "template" ? "Delete template?" : "Delete note?"}
-        footer={<>
-          <DialogClose asChild>
-            <Button variant="ghost" size="sm">Cancel</Button>
-          </DialogClose>
-          <Button
-            variant="danger" size="sm"
-            onClick={() => deleteNoteId && handleDelete(deleteNoteId)}
-          >
-            <Trash2 size={13} /> Delete
-          </Button>
-        </>}
-      >
-          <div className="px-5 py-4 space-y-4">
-            <p className="text-sm text-[var(--text-secondary)]">
-              <strong className="text-[var(--text-primary)]">
-                {deleteTarget?.title ?? "This note"}
-              </strong>{" "}
-              will be permanently deleted. This cannot be undone.
-            </p>
-          </div>
-      </ModalShell>
+        onConfirm={() => deleteNoteId && handleDelete(deleteNoteId)}
+      />
      </div>
    );
  }
-
