@@ -70,6 +70,7 @@ import { drawJotunheim } from "./passes/realm/jotunheim";
 import { drawSvartalfheim } from "./passes/realm/svartalfheim";
 import { drawMuspelheim } from "./passes/realm/muspelheim";
 import { drawHelheim } from "./passes/realm/helheim";
+import { drawStageRealm } from "./passes/realm/stage-realm";
 import { appendSkyBoltLights, skyBoltFlash } from "./passes/projectiles";
 
 export { fireLightAtten, phaseGrade, rigSun, sunVisibility, type RigSun } from "../pixel/daycycle";
@@ -750,10 +751,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
    */
   pickWorld(sx: number, sy: number): { x: number; y: number } | null {
     const cam = this.lastCam ?? this.buildCam();
-    const room = this.sim.caveRoom;
+    const room = this.sim.stage?.world;
     // Off-floor rock must return a deep sentinel (-9999), not 0: at deep cavern levels (z = -48..-126),
     // a z=0 rock plane sits far above the floor and intercepts click rays before they reach pots/tiles.
-    if (this.sim.realm) {
+    if (this.sim.realm && !room) {
       const terrain = this.sim.realmSystem;
       // Intersect the continuous elevation first. A void sentinel here would let
       // rays travel below the floor and pick the far lip of a split trail.
@@ -764,8 +765,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const heightAt = room
       ? (x: number, y: number) => caveSurfaceAt(room.floor, room.decks, caveTileKey(x, y), this.sim.hero.z)?.z ?? -9999
       : (x: number, y: number) => this.sim.surfaceZ(x, y);
-    const hit = raycastHeightfield(cam, sx, sy, this.W, this.H, heightAt, { start: 20, maxDist: this.sim.cave ? 600 : 420, step: 10, refine: 4 });
-    return hit && this.sim.cave ? { x: hit.x, y: hit.y } : hit ? { x: clamp(hit.x, -WORLD_R, WORLD_R), y: clamp(hit.y, -WORLD_R, WORLD_R) } : null;
+    const hit = raycastHeightfield(cam, sx, sy, this.W, this.H, heightAt, { start: 20, maxDist: room ? 600 : 420, step: 10, refine: 4 });
+    return hit && room ? { x: hit.x, y: hit.y } : hit ? { x: clamp(hit.x, -WORLD_R, WORLD_R), y: clamp(hit.y, -WORLD_R, WORLD_R) } : null;
   }
 
   /** True when the baked puddle map holds a hollow deep enough to be filled at the current level. */
@@ -1169,7 +1170,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.prevState = s.state;
     if (s.realm) {
       // Up the World Tree: the Bifröst pass owns the frame, sky to HUD.
-      if (s.realm.kind === "niflheim") drawNiflheim(this.passFrame);
+      if (s.realm.stage) drawStageRealm(this.passFrame);
+      else if (s.realm.kind === "niflheim") drawNiflheim(this.passFrame);
       else if (s.realm.kind === "jotunheim") drawJotunheim(this.passFrame);
       else if (s.realm.kind === "svartalfheim") drawSvartalfheim(this.passFrame);
       else if (s.realm.kind === "muspelheim") drawMuspelheim(this.passFrame);

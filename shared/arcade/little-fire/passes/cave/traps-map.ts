@@ -12,6 +12,7 @@ import { CAVE_STEP } from "../../cave-relief";
 import { BLADE_PIVOT, bladeSwing, BOULDER_FUSE, BOULDER_RADIUS, type CaveTrap, DART_FLIGHT, pointAlong, spikeRise } from "../../cave-traps";
 import { HERO_SPECS } from "../../models";
 import type { LittleFireSim } from "../../sim";
+import type { TileStage } from "../../stage";
 import type { FrameCtx } from "../frame";
 
 /** Cave map colours: each route matches its wall lights. */
@@ -45,7 +46,7 @@ export type TrapsMapFrame = Pick<FrameCtx,
  * dart slots in the wall, a lane that glows red between the click and the
  * darts; a grate whose spike tips show before they shoot up; and the boulder.
  */
-export function drawCaveTraps(f: TrapsMapFrame, cam: Cam3D, cave: NonNullable<LittleFireSim["cave"]>): void {
+export function drawCaveTraps(f: TrapsMapFrame, cam: Cam3D, cave: Pick<TileStage, "style" | "traps">): void {
   const s = f.sim, fb = f.fb, hero = s.hero;
   const [fr, fg, fbl] = cave.style.floor;
   // Traps keep their rhythm in calm mode too: it is how they are read.

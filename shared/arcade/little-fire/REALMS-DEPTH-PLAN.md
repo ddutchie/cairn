@@ -1,6 +1,6 @@
 # A Little Fire: realms depth plan
 
-Planned 2026-12-23 against `af4acc5d`. Nothing here is built yet.
+Planned 2026-12-23 against `af4acc5d`. Phases 0 and 1 are built. On 2026-12-23 the stop after phase 2 was lifted: all phases run on, one commit each.
 
 `REALMS-POLISH-PLAN.md` fixed trust, feedback and accounting. This plan covers what it left alone: the realms are still short, flat corridors with almost nothing to fight. More decoration will not close that gap. The realms need the caves' space, foes and climaxes.
 
@@ -167,7 +167,7 @@ Each phase is its own PR with before and after captures.
 | Phase | Work | Size | Done when |
 |---|---|---|---|
 | 0. Faults and baseline (done) | The list above, a committed measuring script, realm hashes | S | All classes' attacks are visible; hashes are stable |
-| 1. Stage engine | Let the cave's walking, routing, sight, traps and terrain read a shared `stage` | L | A grey-box room has a working fight; cave hashes are unchanged |
+| 1. Stage engine (done) | Let the cave's walking, routing, sight, traps and terrain read a shared `stage` | L | A grey-box room has a working fight; cave hashes are unchanged |
 | 2. Svartalfheim pilot | Grey box, then foes, boss, art, sound | L | Passes the review below |
 | 3. Muspelheim | First open-air realm; rising lava | L | Same review |
 | 4. Jötunheim | Giant-scale terrain, stealth, chase | L | Same review |
@@ -176,7 +176,15 @@ Each phase is its own PR with before and after captures.
 | 7. Bifröst | Arenas, Great Snuffer | M | Same review |
 | 8. Balance | Six realms against the cave, all classes, days 4–15 | M | No destination wins every dawn |
 
-**Stop after phase 2 and play it.** If the pilot does not hold up beside a cave, change the approach before converting four more realms.
+The original plan stopped after phase 2 to play the pilot. Each realm still has to pass the review below.
+
+### The stage engine (phase 1)
+
+- `stage.ts` has `TileStage`, the ground a cavern and a realm share. `sim.stage` is whichever the hero stands on, or null.
+- `systems/stage.ts` does the walking, sight, routes and traps. `systems/cave.ts` keeps the expedition: rooms, waves, gates, gear, guardian.
+- `stage-plan.ts` builds a stage from rows of text, near the origin. Letters become marks the realm reads.
+- `passes/stage.ts` draws the rock, supports and pots for both. `passes/realm/stage-realm.ts` is the shared realm frame.
+- `greybox.ts` is the proving room. `realm-review.mjs greybox` captures it.
 
 ### Engineering notes
 

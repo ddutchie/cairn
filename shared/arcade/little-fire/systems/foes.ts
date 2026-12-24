@@ -28,7 +28,7 @@ import type { SimCtx } from "./ctx";
 
 export type FoeSystemCtx = Pick<SimCtx,
   | "addScore" | "addScorch" | "animT" | "banner" | "bridgeWaypoint" | "burst" | "calm" | "canWalkTo" | "cave"
-  | "caveFoeWaypoint" | "caveLineIsClear" | "cleared" | "crossesBridgeRail" | "damageToFire" | "damageToHero"
+  | "foeWaypoint" | "lineIsClear" | "stage" | "cleared" | "crossesBridgeRail" | "damageToFire" | "damageToHero"
   | "day" | "deaths" | "endRun" | "enemies" | "events" | "fire" | "foesSlain" | "hasOath" | "hasSkill" | "hero" | "relicLevel" | "heroClass" | "weapon" | "hitstop" | "realm"
   | "isCaveEntranceBlocked" | "isWater" | "knockHeroDown" | "launchFoeShot" | "moveTarget" | "nextId" | "particles" | "phase"
   | "pops" | "pushDrop" | "rand" | "riverCenterY" | "riverHalfWidth" | "riverSide" | "rocks" | "shake"
@@ -58,7 +58,7 @@ function foeContext(sys: FoeSystem, ctx: FoeSystemCtx): FoeCtx {
     get fire() { return ctx.fire; },
     get calm() { return ctx.calm; },
     get animT() { return ctx.animT; },
-    get inCave() { return !!ctx.cave; },
+    get inCave() { return !!ctx.stage; },
     get t() { return ctx.t; },
     get day() { return ctx.day; },
     get heroClass() { return ctx.heroClass; },
@@ -74,13 +74,13 @@ function foeContext(sys: FoeSystem, ctx: FoeSystemCtx): FoeCtx {
     banner: (text, color) => ctx.banner(text, color),
     unlockForgedWeapon: () => ctx.unlockForgedWeapon(),
     dropWood: (drop) => ctx.pushDrop({ id: ctx.nextId(), ...drop, ttl: WOOD_DROP_TTL }),
-    bound: (v) => (ctx.cave ? v : clamp(v, -WORLD_R, WORLD_R)),
-    open: (fromX, fromY, x, y) => !ctx.cave || ctx.caveLineIsClear(fromX, fromY, x, y),
+    bound: (v) => (ctx.stage ? v : clamp(v, -WORLD_R, WORLD_R)),
+    open: (fromX, fromY, x, y) => !ctx.stage || ctx.lineIsClear(fromX, fromY, x, y),
     surfaceZ: (x, y, z) => ctx.surfaceZ(x, y, z),
     strikeHero: (damage, shake) => sys.strikeHero(damage, shake),
     strikeFire: (damage, shake) => ctx.strikeFire(damage, shake),
     get enemies() { return ctx.enemies; },
-    sighted: (x0, y0, x1, y1) => !ctx.cave || ctx.caveLineIsClear(x0, y0, x1, y1),
+    sighted: (x0, y0, x1, y1) => !ctx.stage || ctx.lineIsClear(x0, y0, x1, y1),
     campAt: (id) => ctx.npcs.find((n) => n.id === id),
     soundAt: (event, at) => ctx.soundAt(event, at),
     burst: (x, y, z, color, count) => ctx.burst(x, y, z, color, count),
@@ -149,7 +149,7 @@ export class FoeSystem {
       } else if (open(e.x, ny)) {
         e.y = ny;
       }
-      if (this.ctx.cave && !def.flies && (e.x !== fromX || e.y !== fromY)) {
+      if (this.ctx.stage && !def.flies && (e.x !== fromX || e.y !== fromY)) {
         e.z = this.ctx.surfaceZ(e.x, e.y, e.z);
       }
     }
@@ -299,7 +299,7 @@ export class FoeSystem {
     const damage = Math.round(tune.damage * dayDmgMult);
 
     // Plain spawns (a champion's brood) carry no task card, nor use one up.
-    const task = !plain && !this.ctx.cave && this.ctx.taskPool.length > 0 ? this.ctx.taskPool[this.taskCursor++ % this.ctx.taskPool.length] : undefined;
+    const task = !plain && !this.ctx.stage && this.ctx.taskPool.length > 0 ? this.ctx.taskPool[this.taskCursor++ % this.ctx.taskPool.length] : undefined;
     const id = this.ctx.nextId();
     const altitude = def.flies ?? 0;
     const foe: Enemy = {
@@ -323,8 +323,8 @@ export class FoeSystem {
       attackCd: def.firstAttackDelay ?? 0,
       cave: this.ctx.cave ? true : undefined,
     };
-    // Champions walk the surface only (the cavern draws its own breed), and never from a champion's brood.
-    const trait = plain || this.ctx.cave ? null : rollChampion(kind, this.ctx.day, () => this.ctx.rand());
+    // Champions walk the surface only (a cavern or a realm places its own), and never from a champion's brood.
+    const trait = plain || this.ctx.stage ? null : rollChampion(kind, this.ctx.day, () => this.ctx.rand());
     if (trait) {
       foe.champion = trait;
       foe.giant = true;
@@ -546,7 +546,7 @@ export class FoeSystem {
   }
 
   isEnemyBlocked(x: number, y: number, climber = false, z?: number): boolean {
-    if (this.ctx.cave) return !this.ctx.canWalkTo(x, y, climber, z);
+    if (this.ctx.stage) return !this.ctx.canWalkTo(x, y, climber, z);
     if (this.ctx.isWater(x, y)) return true;
     if (Math.hypot(x - this.ctx.tent.x, y - this.ctx.tent.y) < 19) return true;
     for (const r of this.ctx.rocks) {
@@ -586,11 +586,11 @@ export class FoeSystem {
   }
 
   stepEnemies(): void {
-    const inCave = !!this.ctx.cave;
+    const stage = this.ctx.stage;
     const frostWard = this.ctx.heroClass === "magic" && this.ctx.hasSkill("frost-ward");
     this.ctx.stepFoeShots();
-    // A glob that ends the run, or the cavern expedition, leaves a different wave in `enemies`.
-    if (this.ctx.state !== "play" || inCave !== !!this.ctx.cave) return;
+    // A glob that ends the run, the cavern expedition or the climb leaves a different wave in `enemies`.
+    if (this.ctx.state !== "play" || stage !== this.ctx.stage) return;
     for (let i = this.ctx.enemies.length - 1; i >= 0; i--) {
       const e = this.ctx.enemies[i];
       if (e.hp <= 0) {
@@ -611,7 +611,7 @@ export class FoeSystem {
       def.tick?.(brain, this.ctx.t);
 
       const dHero = Math.hypot(this.ctx.hero.x - e.x, this.ctx.hero.y - e.y);
-      const dFire = this.ctx.cave ? Infinity : Math.hypot(this.ctx.fire.x - e.x, this.ctx.fire.y - e.y);
+      const dFire = stage ? Infinity : Math.hypot(this.ctx.fire.x - e.x, this.ctx.fire.y - e.y);
 
       if (e.nest) {
         // A burrow wakes when the hero comes into the room and keeps two imps out at most.
@@ -675,19 +675,18 @@ export class FoeSystem {
       if (chosen === "hold") continue;
       let targetHero = chosen ?? false;
 
-      targetHero ||= !!this.ctx.cave;
+      targetHero ||= !!stage;
       let tx = targetHero ? this.ctx.hero.x : this.ctx.fire.x;
       let ty = targetHero ? this.ctx.hero.y : this.ctx.fire.y;
 
       // Kinds that fight from a distance hold a band of range: close in, back off, or plant and act.
       // A ranged foe below a collapsed floor must take the ramp before trying to keep its distance.
-      const cave = this.ctx.cave;
       const collapsedAt = (x: number, y: number) => {
         const key = caveTileKey(x, y);
-        return cave?.traps.some(trap => trap.kind === "collapse" && trap.state === "spent" &&
+        return stage?.traps.some(trap => trap.kind === "collapse" && trap.state === "spent" &&
           trap.lane.some(cell => caveTileKey(cell.x, cell.y) === key));
       };
-      const hasCollapse = !!cave?.collapses && !!def.holdRange;
+      const hasCollapse = !!stage?.collapses && !!def.holdRange;
       const climbingOut = hasCollapse && e.z < this.ctx.hero.z && collapsedAt(e.x, e.y);
       const held = climbingOut ? undefined : def.holdRange?.(e, brain, this.foeCtx, tx, ty, targetHero);
       if (held === "plant") {
@@ -699,10 +698,10 @@ export class FoeSystem {
         tx = held.x;
         ty = held.y;
       }
-      const climber = !!def.climb && !!this.ctx.cave;
+      const climber = !!def.climb && !!stage;
 
-      const waypoint = backOff ? null : this.ctx.cave
-        ? (def.flies ? null : this.ctx.caveFoeWaypoint(e.x, e.y, climber, e.z))
+      const waypoint = backOff ? null : stage
+        ? (def.flies ? null : this.ctx.foeWaypoint(e.x, e.y, climber, e.z))
         : this.ctx.bridgeWaypoint(e.x, e.y, tx, ty, true);
       if (waypoint) {
         tx = waypoint.x;

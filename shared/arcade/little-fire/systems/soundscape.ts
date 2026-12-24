@@ -30,7 +30,7 @@ const REFLECTION_TICKS = 21;
 
 export type SoundCtx = Pick<SimCtx,
   | "realm" | "cycleTick" | "armor" | "heroClass" | "trees" | "village" | "afterlife" | "animT" | "bridgeDeckAt" | "cave" | "cavePathOpen" | "cozyMode" | "currentZone" | "day" | "enemies" | "events"
-  | "fire" | "hero" | "isCaveGateBlockedKey" | "isWater" | "npcUnlock" | "npcs" | "phase" | "rimNomad" | "riverCenterY" | "rocks"
+  | "fire" | "hero" | "closedGateTiles" | "stage" | "isWater" | "npcUnlock" | "npcs" | "phase" | "rimNomad" | "riverCenterY" | "rocks"
   | "snowDepthAt" | "soundRand" | "state" | "surfaceZ" | "t" | "torches" | "villageDressing" | "villageHome" | "villageStage" | "weather" | "zoneAt">;
 
 /**
@@ -150,13 +150,13 @@ export class SoundSystem {
     }
     const { x: fromX, y: fromY } = this.ctx.hero;
     const dx = x - fromX, dy = y - fromY;
-    const cave = this.ctx.cave;
-    if (cave) {
+    const stage = this.ctx.stage;
+    if (stage) {
       const steps = Math.ceil(Math.hypot(dx, dy) / (CAVE_TILE / 3));
       for (let i = 1; i < steps; i++) {
         const sx = fromX + dx * i / steps, sy = fromY + dy * i / steps;
         const key = caveTileKey(sx, sy);
-        if (!cave.world.floor.has(key) || this.ctx.isCaveGateBlockedKey(key)) return true;
+        if (!stage.world.floor.has(key) || this.ctx.closedGateTiles().has(key)) return true;
       }
       return false;
     }

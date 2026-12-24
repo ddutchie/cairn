@@ -38,6 +38,7 @@ import { drawDebugOverlays, recordDebugLights } from "../hud/debug";
 import { drawEnemyHealthBars } from "../hud/overlays";
 import { drawGameOver } from "../hud/panels";
 import { CAVE_IMPACT_TICKS, LiveFoe } from "../shared";
+import { buildNoLod, drawStageProps, drawStageTerrain, rgbHex } from "../stage";
 import { drawCaveTraps } from "./traps-map";
 
 /**
@@ -57,39 +58,6 @@ const GEAR_CHEST_STAGE = { heroSide: 20, heroBack: 12, eyeBack: 105, eyeUp: 61, 
  */
 const CAVE_LIGHT = { ahead: 25, scan: 300, view: 150, fade: 40, gpuGlows: 11, cpuGlows: 4 } as const;
 const sluiceWaterCache = new WeakMap<object, ReturnType<typeof buildSluiceWaterMesh>>();
-function rgbHex(r: number, g: number, b: number): string {
-  const c = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0");
-  return `#${c(r)}${c(g)}${c(b)}`;
-}
-
-/** Box-built cave props keep all faces at distance instead of dropping walls/necks in LowPoly's area LOD. */
-function buildNoLod(lp: LowPoly): Mesh3D {
-  const m = lp.build();
-  m.lod = undefined;
-  return m;
-}
-
-const potIntactMesh: Mesh3D = (() => {
-  const lp = new LowPoly(mulberry32(701), true);
-  lp.box(0, 0, 0, 7, 7, 2, { c: rgbHex(118, 72, 53), vary: 0 });
-  lp.box(0, 0, 2, 11, 10, 4, { c: rgbHex(160, 102, 74), vary: 0 });
-  lp.box(0, 0, 6, 12, 11, 2, { c: rgbHex(128, 70, 50), vary: 0 });
-  lp.box(0, 0, 8, 10, 9, 2, { c: rgbHex(168, 108, 78), vary: 0 });
-  lp.box(0, 0, 10, 5, 5, 2, { c: rgbHex(150, 95, 69), vary: 0 });
-  lp.box(0, 0, 12, 7, 7, 1, { c: rgbHex(190, 128, 86), vary: 0 });
-  return buildNoLod(lp);
-})();
-
-const potBrokenMesh: Mesh3D = (() => {
-  const lp = new LowPoly(mulberry32(702), true);
-  lp.box(0, 0, 0, 7, 7, 2.5, { c: rgbHex(116, 70, 52), vary: 0 });
-  lp.box(-5.25, -0.5, 0, 3.5, 3, 1, { c: rgbHex(140, 88, 66), vary: 0 });
-  lp.box(5.25, 2.5, 0, 3.5, 3, 1.5, { c: rgbHex(158, 100, 74), vary: 0 });
-  lp.box(0.5, 5.25, 0, 3, 2.5, 0.8, { c: rgbHex(150, 95, 70), vary: 0 });
-  lp.box(2.5, -5.75, 0, 3, 2.5, 1, { c: rgbHex(132, 82, 62), vary: 0 });
-  return buildNoLod(lp);
-})();
-
 /** Pale bone-and-obsidian Helheim doorway altar in the deepest cavern chamber (Act IV). */
 const helheimAltarMesh: Mesh3D = (() => {
   const lp = new LowPoly(mulberry32(705), true);
@@ -103,23 +71,6 @@ const helheimAltarMesh: Mesh3D = (() => {
   lp.blob(0, 0, 23, 3.5, 2.6, 2.2, bone, 0, 0.18);
   return buildNoLod(lp);
 })();
-
-const pillarMeshes = new Map<string, Mesh3D>();
-function getPillarMesh(radius: number, wr: number, wg: number, wb: number): Mesh3D {
-  const key = `${radius}|${wr}|${wg}|${wb}`;
-  let mesh = pillarMeshes.get(key);
-  if (!mesh) {
-    const lp = new LowPoly(mulberry32(703), true);
-    lp.box(0, 0, 0, radius * 2, radius * 2, 4, { c: rgbHex(wr + 7, wg + 7, wb + 7), vary: 0 });
-    for (let z = 4; z < 28; z += 8) {
-      const r = radius - 2 - Math.floor(z / 9);
-      lp.box(0, 0, z, r * 2, r * 2, 8, { c: rgbHex(wr + z, wg + z, wb + z), vary: 0 });
-    }
-    mesh = buildNoLod(lp);
-    if (pillarMeshes.size < 64) pillarMeshes.set(key, mesh);
-  }
-  return mesh;
-}
 
 const skylightSpireMeshes = new WeakMap<object, Mesh3D | null>();
 function getSkylightSpireMesh(
@@ -217,7 +168,8 @@ export function drawCave(f: CaveFrame): void {
   const viewHalfX = Math.max(170, Math.ceil(175 * aspect) + CAVE_CHUNK) + Math.round(70 * overlook);
   const viewHalfY = 210 + Math.round(120 * overlook);
   const sceneryRange = Math.max(240, viewHalfX + 24);
-  const { drained, hidden, stamp, input: chunkInput } = caveTerrain(cave, s.seed);
+  const terrain = caveTerrain(cave, s.seed);
+  const { drained } = terrain;
 
   const cache = s.caveGearChest;
   const gearReveal = s.caveGearOpen && s.state === "play" ? cache : null;
@@ -421,48 +373,8 @@ export function drawCave(f: CaveFrame): void {
 
   prof?.end("setup");
   prof?.begin("terrain");
-  const tile = CAVE_TILE;
-  const left = Math.floor((lookX - viewHalfX) / CAVE_CHUNK);
-  const right = Math.floor((lookX + viewHalfX) / CAVE_CHUNK);
-  const near = Math.floor((lookY - viewHalfY) / CAVE_CHUNK);
-  const far = Math.floor((lookY + viewHalfY) / CAVE_CHUNK);
-  // Under a bridge (or just past one, where the steep camera still looks
-  // through it), the nearby decks are left out so the hero stays in view.
-  let underDeck = false;
-  for (let dy = -2; dy <= 0 && !underDeck; dy++) {
-    for (let dx = -1; dx <= 1 && !underDeck; dx++) {
-      const deck = room.decks.get(caveTileKey(hero.x + dx * tile, hero.y + dy * tile));
-      underDeck = !!deck && deck.z > hero.z + CAVE_STEP;
-    }
-  }
-  fb.overheadDeckCutaway = underDeck && !reveal;
-  // Nearest chunks to the camera focus first (so boss cutaways load cleanly too).
-  const focusColumn = Math.floor(lookX / CAVE_CHUNK), focusRow = Math.floor(lookY / CAVE_CHUNK);
-  const order: [number, number, number][] = [];
-  for (let row = near; row <= far; row++) {
-    for (let column = left; column <= right; column++) {
-      order.push([column, row, Math.max(Math.abs(column - focusColumn), Math.abs(row - focusRow))]);
-    }
-  }
-  order.sort((a, b) => a[2] - b[2]);
-  f.caveChunks.beginFrame();
-  for (const [column, row, ring] of order) {
-    {
-      const chunk = f.caveChunks.get(room, stamp, chunkInput, column, row, ring <= 1);
-      if (!chunk) continue;
-      // Where Metal's ray-traced camera cutaway shader (`nativeCutEdge`) is running, leave overhead bridge decks
-      // intact so it fades a window around the hero without popping chunks. On WebGL (`gpuOnly`), stipple-fade
-      // nearby overhead decks like overworld trees; on CPU, omit them.
-      const nearDeck = !fb.shaderCutaway && underDeck && Math.abs(chunk.x - hero.x) < 76 && Math.abs(chunk.y - hero.y) < 76;
-      for (const { mesh, emit, spec, shin, deck } of chunk.layers) {
-        if (deck && nearDeck && !fb.gpuOnly) continue;
-        const fadeDeck = deck && nearDeck && fb.gpuOnly;
-        if (fadeDeck) fb.stipple = true;
-        fb.drawMesh(cam, mesh, chunk.x, chunk.y, 0, 0, 1, 1, emit, spec, shin);
-        if (fadeDeck) fb.stipple = false;
-      }
-    }
-  }
+  const view = { x: lookX, y: lookY, halfX: viewHalfX, halfY: viewHalfY };
+  const hiddenOverhead = drawStageTerrain(f, cam, cave, terrain, view, !reveal);
   prof?.end("terrain");
   prof?.begin("props");
   // Cave props reuse the 6 props-* profiler slots (unused underground):
@@ -530,7 +442,6 @@ export function drawCave(f: CaveFrame): void {
   }
   prof?.end("props-trees");
   prof?.begin("props-scatter");
-  const hiddenOverhead = (z: number) => !fb.shaderCutaway && underDeck && z > hero.z + CAVE_STEP;
   for (const { x, y, phase } of nearby(scenery.minnows)) {
     if (drained(x, y)) continue;
     if (!inView(x, y, -10)) continue;
@@ -623,22 +534,7 @@ export function drawCave(f: CaveFrame): void {
   }
   prof?.end("props-decor");
   prof?.begin("props-rocks");
-  // Cracked stone supports break up the sight lines across each chamber.
-  for (const pillar of nearby(scenery.pillars)) {
-    const { x, y, radius, z: pillarZ } = pillar;
-    if (!inView(x, y, 20)) continue;
-    const base = pillarZ ?? s.surfaceZ(x, y);
-    if (hiddenOverhead(base)) continue;
-    fb.drawMesh(cam, getPillarMesh(radius, wr, wg, wb), x, y, base, 0, 1, 1);
-  }
-  for (const pot of nearby(scenery.pots)) {
-    const { x, y, z: potFixedZ } = pot;
-    if (hidden(x, y)) continue;
-    if (!inView(x, y, 20)) continue;
-    const potZ = potFixedZ ?? s.surfaceZ(x, y);
-    if (hiddenOverhead(potZ)) continue;
-    fb.drawMesh(cam, pot.broken ? potBrokenMesh : potIntactMesh, x, y, potZ, 0, 1, 1);
-  }
+  drawStageProps(f, cam, cave, terrain, view, hiddenOverhead);
   for (const ruin of nearby(scenery.ruins)) {
     if (!inView(ruin.x, ruin.y, 10)) continue;
     drawCaveRuin(fb, cam, ruin, s.surfaceZ(ruin.x, ruin.y), s.calm ? 0 : s.animT);
@@ -689,7 +585,7 @@ export function drawCave(f: CaveFrame): void {
     fb.drawBox(cam, x - 4, handleY - 1.5, z + 13, x + 4, handleY + 1.5, z + 16, 223, 177, 97);
     if (sluice.drained) {
       for (const step of sluice.stairs) {
-        fb.drawBox(cam, step.x, step.y, step.z - 0.25, step.x + tile, step.y + tile, step.z + 0.15, 92, 103, 100);
+        fb.drawBox(cam, step.x, step.y, step.z - 0.25, step.x + CAVE_TILE, step.y + CAVE_TILE, step.z + 0.15, 92, 103, 100);
       }
       // Receding water surface using the cave water shader (`spec: 1.15, shin: 14`) sinking down through the lake & steps.
       if (sluice.drainProgress < 1) {

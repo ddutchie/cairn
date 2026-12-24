@@ -1086,7 +1086,7 @@ describe("Cavern expedition", () => {
         if (foe) {
           const dx = foe.x - sim.hero.x, dy = foe.y - sim.hero.y;
           const distance = Math.hypot(dx, dy) || 1;
-          const blocked = !sim["caveMode"].caveLineIsClear(sim.hero.x, sim.hero.y, foe.x, foe.y);
+          const blocked = !sim["stageSystem"].lineIsClear(sim.hero.x, sim.hero.y, foe.x, foe.y);
           const maxDist = foe.kind === "shaman" ? 42 : sim.heroAttackRange * 0.88;
           const direction = blocked || distance > maxDist ? 1 : distance < 55 && foe.kind !== "shaman" ? -1 : 0;
           sim.moveTarget = direction > 0 ? { x: foe.x, y: foe.y } : {

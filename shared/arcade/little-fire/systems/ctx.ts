@@ -21,6 +21,7 @@ import type { ProjectileSystem } from "./projectiles";
 import type { RealmSystem } from "./realm";
 import type { RimSystem } from "./rim";
 import type { SoundSystem } from "./soundscape";
+import type { StageSystem } from "./stage";
 import type { WandererSystem } from "./wanderers";
 
 export interface SimCtx {
@@ -151,14 +152,21 @@ export interface SimCtx {
   /** Ratatoskr's gossip for the dawn ticker, from day 4 onward. */
   readonly dawnGossip: () => string | null;
   readonly cavePathOpen: CaveMode["cavePathOpen"];
-  isCaveGateBlockedKey(key: number): boolean;
   readonly zoneAt: LittleFireSim["zoneAt"];
   readonly animT: LittleFireSim["animT"];
   healFxT: LittleFireSim["healFxT"];
   readonly bridgeDeckAt: LittleFireSim["bridgeDeckAt"];
   readonly snowDepthAt: LittleFireSim["snowDepthAt"];
-  readonly caveLineIsClear: CaveMode["caveLineIsClear"];
-  readonly caveRoom: LittleFireSim["caveRoom"];
+  /** The tile ground underfoot, a cavern's or a realm's; null on the surface. */
+  readonly stage: LittleFireSim["stage"];
+  readonly lineIsClear: StageSystem["lineIsClear"];
+  readonly solidAt: StageSystem["solidAt"];
+  readonly stepTraps: StageSystem["stepTraps"];
+  readonly resetRoutes: StageSystem["resetRoutes"];
+  readonly foeWaypoint: StageSystem["foeWaypoint"];
+  /** Tiles shut off by closed gates, and a stamp that changes when one may have opened. */
+  readonly closedGateTiles: () => ReadonlySet<number>;
+  readonly gateStamp: () => string;
   readonly breakCavePot: LittleFireSim["caveMode"]["breakCavePot"];
   readonly damageEnemy: LittleFireSim["damageEnemy"];
   readonly foeShots: LittleFireSim["foeShots"];
@@ -197,7 +205,6 @@ export interface SimCtx {
   readonly fireLightRadius: number;
   readonly addScorch: LittleFireSim["addScorch"];
   readonly bridgeWaypoint: LittleFireSim["bridgeWaypoint"];
-  readonly caveFoeWaypoint: LittleFireSim["caveMode"]["caveFoeWaypoint"];
   readonly cleared: LittleFireSim["cleared"];
   readonly crossesBridgeRail: LittleFireSim["crossesBridgeRail"];
   readonly damageToFire: LittleFireSim["fireSystem"]["damageToFire"];

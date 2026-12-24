@@ -11,11 +11,11 @@
  */
 import { textWidth } from "../../../pixel/font";
 import { budgetLights } from "../../../pixel/light-budget";
-import type { LowPoly } from "../../../pixel/lowpoly";
 import { INK } from "../../../pixel/painter";
-import type { Cam3D, Mesh3D, RigPointLight } from "../../../pixel/raster3d";
+import type { Cam3D, RigPointLight } from "../../../pixel/raster3d";
 import { rgb } from "../../../pixel/terrain";
 import { drawMovingRig } from "../../../pixel/rig";
+import { FOES } from "../../foes";
 import type { Enemy } from "../../sim";
 import { evaluateFoe, foeTint } from "../foes";
 import type { FrameCtx } from "../frame";
@@ -24,12 +24,7 @@ import { drawKnockdownStars } from "../hero";
 import { drawEnemyHealthBars } from "../hud/overlays";
 import { drawProjectiles } from "../projectiles";
 
-/** Box-built and architectural realm props keep all faces at distance instead of dropping walls/bars in area LOD. */
-export function buildNoLod(lp: LowPoly): Mesh3D {
-  const m = lp.build();
-  m.lod = undefined;
-  return m;
-}
+export { buildNoLod } from "../stage";
 
 /** Subtle organic lantern flicker (1.0 when calm mode is active). */
 export function lanternFlicker(t: number, calm: boolean): number {
@@ -91,9 +86,11 @@ export function drawRealmFoe(f: FrameCtx, e: Enemy, glow = 0): void {
   const rig = f.rigs.foeRig(e.kind, !!e.cave, e.giant);
   const look = evaluateFoe(f, e, rig, { asleep: (e.dormant ?? 0) > 0 });
   const tint = foeTint(e, look.glow, Math.hypot(e.x - s.hero.x, e.y - s.hero.y), 1, true);
+  // A crawler half up a cliff stands on whichever level is higher.
+  const z = s.stage && FOES[e.kind].climb ? Math.max(e.z, s.surfaceZ(e.x, e.y, e.z)) : e.z;
   const prev = fb.glowPaint;
   fb.glowPaint = glow;
-  drawMovingRig(e, fb, cam, rig.kit, look.pose, e.x, e.y, e.z, -e.yaw + Math.PI, tint, 1, look.pitch, 0, look.squash);
+  drawMovingRig(e, fb, cam, rig.kit, look.pose, e.x, e.y, z, -e.yaw + Math.PI, tint, 1, look.pitch, 0, look.squash);
   fb.glowPaint = prev;
 }
 

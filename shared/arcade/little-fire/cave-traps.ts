@@ -114,7 +114,7 @@ export interface TrapPlacement {
 
 type Row = { y: number; z: number; xs: number[]; walk: number };
 
-function trap(kind: CaveTrapKind, index: number, rest: Partial<CaveTrap>): CaveTrap {
+export function makeTrap(kind: CaveTrapKind, index: number, rest: Partial<CaveTrap>): CaveTrap {
   return {
     kind, index, plate: null, plates: [], lane: [], drops: [], side: 1, path: [], phase: 0,
     state: "armed", timer: 0, roll: null, hits: new Set(), cycle: -1, sprung: false, ...rest,
@@ -194,7 +194,7 @@ export function placeCaveTraps(input: TrapPlacement): CaveTrap[] {
       const plate = plateIn(rows, k);
       if (!plate) continue;
       const path = rows.slice(2, rows.length - 2).map(row => ({ x: row.walk, y: row.y + 6, z: row.z }));
-      traps.push(trap("boulder", index, { plate, plates: [plate], path }));
+      traps.push(makeTrap("boulder", index, { plate, plates: [plate], path }));
       boulderStair = index;
       break;
     }
@@ -221,7 +221,7 @@ export function placeCaveTraps(input: TrapPlacement): CaveTrap[] {
       const row = rows[pick + 2];
       // From the wall the stair hugs least, so the darts cross its whole width.
       const side: -1 | 1 = row.walk - row.xs[0] > row.xs[row.xs.length - 1] + TILE - row.walk ? -1 : 1;
-      traps.push(trap("darts", index, { plate: plates[0], plates, lane: lane(row), side }));
+      traps.push(makeTrap("darts", index, { plate: plates[0], plates, lane: lane(row), side }));
       return true;
     }
     return false;
@@ -239,7 +239,7 @@ export function placeCaveTraps(input: TrapPlacement): CaveTrap[] {
   }
   // Spikes in every vault doorway.
   for (const cell of input.doors) {
-    traps.push(trap("spikes", cell.index, {
+    traps.push(makeTrap("spikes", cell.index, {
       lane: [{ x: cell.door.x, y: cell.door.y, z: cell.z }],
       side: cell.x > cell.door.x ? 1 : -1,
       phase: Math.floor(hash2(cell.door.x, cell.door.y, seed ^ 0x7370696b) * SPIKE_PERIOD),
@@ -253,7 +253,7 @@ export function placeCaveTraps(input: TrapPlacement): CaveTrap[] {
       const k = rows.findIndex((row, k) => k > MOUTH_ROWS && k < rows.length - MOUTH_ROWS && dressed(row)
         && [-1, 0, 1].every(d => !taken.has(row.y + d * TILE)));
       if (k < 0) continue;
-      traps.push(trap("spikes", index, {
+      traps.push(makeTrap("spikes", index, {
         lane: lane(rows[k]), phase: Math.floor(hash2(index, rows[k].y, seed ^ 0x7370696b) * SPIKE_PERIOD),
       }));
       break;
@@ -282,7 +282,7 @@ function placeBladesAndCollapses(input: TrapPlacement, stairs: ReadonlyMap<numbe
       && taken.every(y => Math.abs(y - row.y) > 2 * TILE));
     if (!free.length) return;
     const row = free[Math.floor(roll() * free.length)];
-    traps.push(trap("blade", index, {
+    traps.push(makeTrap("blade", index, {
       lane: row.xs.map(x => ({ x, y: row.y, z: row.z })),
       phase: Math.floor(hash2(index, row.y, seed ^ 0x6277696e) * BLADE_PERIOD),
     }));
@@ -328,7 +328,7 @@ function placeBladesAndCollapses(input: TrapPlacement, stairs: ReadonlyMap<numbe
         drops.push(dx === rampColumn ? COLLAPSE_DEPTH / 2 : COLLAPSE_DEPTH);
       }
     }
-    traps.push(trap("collapse", hall.index, { lane, drops }));
+    traps.push(makeTrap("collapse", hall.index, { lane, drops }));
   }
 }
 

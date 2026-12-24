@@ -48,6 +48,16 @@ try {
         rs.takeEmber();
         if (name !== "camp" && name !== "bifrost" && !rs["enter" + name[0].toUpperCase() + name.slice(1)]()) throw Error(name);
       }
+      if (name === "greybox") {
+        s.setKey("KeyW", true);
+        for (let i = 0; i < 150; i++) s.step();
+        s.setKey("KeyW", false);
+        ren.draw(0);
+        const stats = window.gpuStats();
+        const pt = ren.toScreen2D(ren.lastCam, s.hero.x, s.hero.y - 9, s.hero.z);
+        const hit = ren.pickWorld(pt.x, pt.y);
+        return { moved: 1, hit, kind: s.realm?.kind, draws: stats.calls, triangles: stats.tris, foes: s.enemies.length, hp: s.hero.hp};
+      }
       const finish = {
         bifrost: m.bridgePoint(m.HEIMDALL_Y), muspelheim: m.surtrSpot(), niflheim: m.hvergelmirSpot(),
         jotunheim: m.hallSpot(), svartalfheim: m.smithSpot(), helheim: m.helSpot(),

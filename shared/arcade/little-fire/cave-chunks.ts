@@ -1,9 +1,10 @@
 import type { Mesh3D, Tri3D } from "../pixel/raster3d";
 import { hash2 } from "../pixel/terrain";
-import { CAVE_TILE, caveCellKey, caveTileKey, type buildCave } from "./cave";
+import { CAVE_TILE, caveCellKey, caveTileKey } from "./cave";
 import { caveGrowthMesh, type CaveGrowth } from "./cave-habitats";
 import { CAVE_STEP } from "./cave-relief";
 import { nearbyCaveScenery } from "./cave-scenery";
+import type { CaveLayout, TileStage } from "./stage";
 
 /** Tiles per chunk side. 4 tiles = 48 units: small enough to cull, big enough to batch. */
 export const CAVE_CHUNK_TILES = 4;
@@ -524,9 +525,7 @@ function clamp8(v: number): number {
   return v < 0 ? 0 : v > 255 ? 255 : v;
 }
 
-type CaveLayout = ReturnType<typeof buildCave>;
-
-export function caveTerrain(cave: CaveLayout, seed: number) {
+export function caveTerrain(cave: Pick<TileStage, "built" | "collapses" | "scenery" | "sluice" | "style" | "world">, seed: number) {
   const { world, scenery, style, sluice } = cave;
   // Keep every sealed wall in the stamp, including walls outside the view.
   const sealed = [...scenery.secrets.values()].flat().filter(wall => wall.hits);

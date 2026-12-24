@@ -36,6 +36,10 @@ import { hCenterX, hTrail, HEL_PACT_Y, HEL_REACH, HEL_Y, helSpot, onHelheim } fr
 import { inValhalla } from "../oaths";
 import { BURN_DAY, CAVE_FALL_HP, WORLD_R } from "../tuning";
 import type { Enemy, StoryCard } from "../sim";
+import { FOES } from "../foes";
+import { GREYBOX, GREYBOX_FOES } from "../greybox";
+import type { TileStage } from "../stage";
+import { buildStage, type StageMark, type StagePlan } from "../stage-plan";
 import type { SimCtx } from "./ctx";
 
 /** The day the World Tree's root opens: dawn of Act II. */
@@ -136,7 +140,11 @@ export function giftTier(fuel: number, lit: number): 1 | 2 | 3 {
 
 /** A climb in progress. */
 export interface RealmState {
-  kind: "bifrost" | "niflheim" | "jotunheim" | "svartalfheim" | "muspelheim" | "helheim";
+  kind: "bifrost" | "niflheim" | "jotunheim" | "svartalfheim" | "muspelheim" | "helheim" | "greybox";
+  /** Tile ground, for a realm built of rooms: it walks, fights and draws as a cavern does. */
+  stage?: TileStage;
+  /** The stage's marks by letter, as its plan names them. */
+  marks?: ReadonlyMap<string, readonly StageMark[]>;
   /** Jötunheim: whether the lantern shutter is closed (dimmer glow, half drain, stealth). */
   shuttered?: boolean;
   /** Jötunheim: active slam warning countdowns keyed by giant id. */
@@ -229,7 +237,7 @@ export type RealmCtx = Pick<SimCtx,
   | "addScore" | "banner" | "burst" | "calm" | "canWalkTo" | "caveAttempted" | "caveEntrances" | "day" | "enemies" | "events"
   | "fire" | "groundHeight" | "hasOath" | "hero" | "nextId" | "particles" | "phase" | "pops" | "rand" | "riverCenterY" | "riverHalfWidth"
   | "rocks" | "seed" | "shake" | "soundAt" | "state" | "suspendSurface" | "surfaceZ" | "tellStory" | "trees" | "village"
-  | "t" | "stepProjectiles" | "stepParticles"> & {
+  | "resetRoutes" | "spawnWaveEnemy" | "stepEnemies" | "stepTraps" | "t" | "stepProjectiles" | "stepParticles"> & {
   /** Moves the hero on the bridge (input, dash, auto-attack), as `stepHero` does on the surface. */
   readonly stepRealmHero: () => void;
   readonly openStoryCard: (card: StoryCard) => void;
@@ -421,7 +429,9 @@ export class RealmSystem {
     }
   }
 
-  walkable(x: number, y: number): boolean {
+  /** `z` is the walker's height: on tile ground it picks a deck or the floor under it. */
+  walkable(x: number, y: number, z?: number): boolean {
+    if (this.realm?.stage) return this.ctx.canWalkTo(x, y, false, z);
     if (this.realm?.kind === "niflheim") return onNiflheim(x, y);
     if (this.realm?.kind === "jotunheim") return onJotunheim(x, y);
     if (this.realm?.kind === "svartalfheim") return onSvartalfheim(x, y, this.realm.openGates ?? [], this.realm.gateLift);
@@ -543,6 +553,52 @@ export class RealmSystem {
     if (this.ctx.caveAttempted) return "used";
     if ((this.realm?.ember ?? 0) <= 0) return "ember";
     return null;
+  }
+
+  // ── On tile ground ────────────────────────────────────────────────────────
+
+  /** Swap the ground under the hero for a realm's rooms, at its `@`. */
+  private enterStage(r: RealmState, plan: StagePlan): void {
+    Object.assign(r, buildStage(plan));
+    this.ctx.resetRoutes();
+    this.ctx.enemies.length = 0;
+    Object.assign(this.ctx.hero, r.marks!.get("@")![0], { yaw: 0, vx: 0, vy: 0, dashTimer: 0 });
+    this.ctx.clearMovementInput();
+  }
+
+  /** One tick of moving and fighting on tiles. False when a blow or a trap ended the trip. */
+  private stepStage(r: RealmState): boolean {
+    r.t++;
+    this.ctx.stepRealmHero();
+    this.ctx.stepProjectiles();
+    this.ctx.stepEnemies();
+    if (this.ctx.hero.hp > 0) this.ctx.stepTraps();
+    this.ctx.stepParticles();
+    return this.realm === r && this.ctx.hero.hp > 0;
+  }
+
+  /** The grey-box room (see `greybox.ts`), from the dream camp. */
+  enterGreybox(): boolean {
+    const r = this.realm;
+    if (!r || !this.inCamp || r.ember <= 0) return false;
+    r.kind = "greybox";
+    r.crossed = true;
+    this.enterStage(r, GREYBOX);
+    for (const [mark, kind] of Object.entries(GREYBOX_FOES)) {
+      for (const at of r.marks!.get(mark) ?? []) {
+        const foe = this.ctx.spawnWaveEnemy(kind);
+        Object.assign(foe, at, { z: at.z + (FOES[kind].flies ?? 0) });
+      }
+    }
+    return true;
+  }
+
+  private stepGreybox(r: RealmState): void {
+    if (!this.stepStage(r)) return;
+    r.ember -= EMBER_DRAIN;
+    if (r.ember <= 0) { this.emberOut(); return; }
+    const out = r.marks!.get("X")![0], h = this.ctx.hero;
+    if (!this.ctx.enemies.some(e => e.hp > 0) && Math.hypot(h.x - out.x, h.y - out.y) < 18) this.leave("out");
   }
 
   /** Enter Svartalfheim from the dream camp's forge branch (spends today's expedition). */
@@ -851,6 +907,7 @@ export class RealmSystem {
 
   /** Whether the contextual button has something to do. */
   get canInteract(): boolean {
+    if (this.realm?.kind === "greybox") return false;
     if (this.realm?.kind === "muspelheim") return this.realm.ember >= VENT_MIN;
     if (this.realm?.kind === "jotunheim") return true;
     if (this.realm?.kind === "svartalfheim") return this.canLightForge;
@@ -864,7 +921,7 @@ export class RealmSystem {
 
   /** The contextual action inside the tree. */
   interact(): boolean {
-    if (!this.realm || this.realm.catchT > 0) return false;
+    if (!this.realm || this.realm.catchT > 0 || this.realm.kind === "greybox") return false;
     if (this.realm.kind === "jotunheim") return this.toggleShutter();
     if (this.realm.kind === "muspelheim") return this.ventSpark();
     if (this.realm.kind === "svartalfheim") return this.canLightForge && this.lightForge(this.forgeToLight);
@@ -903,6 +960,10 @@ export class RealmSystem {
     if (this.ctx.hasOath("bound-ember") && !this.inCamp && this.ctx.fire.lit) {
       this.ctx.fire.fuel = Math.max(1, this.ctx.fire.fuel - BURN_DAY);
       this.setLevel();
+    }
+    if (r.kind === "greybox") {
+      this.stepGreybox(r);
+      return;
     }
     if (r.kind === "niflheim") {
       this.stepNiflheim(r);
