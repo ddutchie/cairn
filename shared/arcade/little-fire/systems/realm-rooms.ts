@@ -17,6 +17,7 @@ import {
   CAVE_BOSS_DAMAGE, CAVE_BOSS_DAMAGE_PER_DAY, CAVE_BOSS_HP, CAVE_BOSS_HP_PER_DAY, caveDayDamage, caveDayHealth,
   CAVE_FOE_DAMAGE_MULT, CAVE_FOE_HP_MULT, emberLight, EMBER_MAX, REALM_FOE_DAMAGE, REALM_FOE_DAY_CAP, REALM_FOE_HP,
 } from "../tuning";
+import { Messenger } from "./messenger";
 import type { RealmCtx, RealmState } from "./realm";
 
 export interface FoeSpec { kind: FoeKind; breed?: FoeBreed; hp?: number; damage?: number }
@@ -33,6 +34,8 @@ export interface RoomPlan {
   rise?: number;
   /** Most cinders its foes leave (default `ROOM_CINDERS`). */
   cinders?: number;
+  /** What Ratatoskr says of the next room once this one is won, a line each. Without it he stays away. */
+  gossip?: readonly string[];
 }
 
 /**
@@ -122,6 +125,7 @@ export abstract class RoomRealm {
   boss: Enemy | null = null;
   /** The trip is over: the keeper was reached, a root was taken home, or the lantern failed. */
   ended: "keeper" | "home" | "out" | null = null;
+  readonly messenger = new Messenger();
   readonly closed = new Set<number>();
   protected readonly pits: Set<number>;
   private readonly tall: ReadonlySet<number>;
@@ -404,6 +408,7 @@ export abstract class RoomRealm {
     this.stepKills();
     this.stepRooms();
     this.stepCinders();
+    this.messenger.step(this, this.s.hero);
     if (this.s.hero.hp <= 0) return;
     this.rule();
     const keeper = this.at("K")[0];

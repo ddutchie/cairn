@@ -795,6 +795,37 @@ describe("Helheim's own rule", () => {
   });
 });
 
+describe("Ratatoskr in the realms", () => {
+  it.each(IDS)("waits at a way out in %s, talks once it is won, and runs on", id => {
+    const sim = entered(id), realm = sim.realm!.rooms!, m = realm.messenger;
+    let met = 0;
+    realm.rooms.forEach((room, i) => {
+      if (!room.plan.gossip) return;
+      met++;
+      for (const line of room.plan.gossip) expect(line.length).toBeLessThanOrEqual(36);
+      if (i) skipTo(sim, i);
+      else sim.step();
+      killAll(sim);
+      sim.enemies.length = 0;
+      realm.won[i] = true;
+      realm.openGate(realm.gateOf(i));
+      const hero = { x: 0, y: 0 };
+      m.step(realm, hero);
+      expect(m.mood).toBe("wait");
+      expect(sim.canWalkTo(m.x, m.y, false)).toBe(true);
+      expect(realm.roomAt(m.y)).toBe(i);
+      Object.assign(hero, { x: m.x, y: m.y - 40 });
+      m.step(realm, hero);
+      expect(m.lines(realm)).toEqual(room.plan.gossip);
+      realm.gateOf(i)!.lift = 1;
+      for (let t = 0; t < 400; t++) m.step(realm, hero);
+      expect(m.mood).toBe("gone");
+      expect(m.lines(realm)).toEqual([]);
+    });
+    expect(met).toBeGreaterThanOrEqual(2);
+  });
+});
+
 describe("The Bifröst's light", () => {
   const bridge = (sim: LittleFireSim) => sim.realm!.rooms as Bifrost;
   /** Past the room's foes, with none left to interfere. */

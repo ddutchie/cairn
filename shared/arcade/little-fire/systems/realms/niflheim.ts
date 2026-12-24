@@ -51,7 +51,9 @@ export const NIFLHEIM: RealmPlan = {
     h: { tall: true }, j: {}, C: {}, Q: { foot: [3, 3] }, K: { foot: [5, 3] },
   },
   rooms: [
-    { name: "THE RIME SHORE", raw: true, rise: 6, later: "w", rows: [
+    { name: "THE RIME SHORE", raw: true, rise: 6, later: "w",
+      gossip: ["THIN ICE HOLDS FOR A MOMENT.", "DO NOT STAND ABOUT ON IT."],
+      rows: [
       "           ###           ",
       "       ...........       ",
       "    ....t.......t....    ",
@@ -68,7 +70,9 @@ export const NIFLHEIM: RealmPlan = {
       "        ...R...          ",
       "         .....           ",
     ] },
-    { name: "THE FROZEN FALLS", raw: true, later: "w", rows: [
+    { name: "THE FROZEN FALLS", raw: true, later: "w",
+      gossip: ["THE FROZEN ONES ARE HEAVY.", "LEAD THEM OUT ONTO THE ICE."],
+      rows: [
       "            ###            ",
       "      ..F.........F..      ",
       "     .................     ",
@@ -85,7 +89,9 @@ export const NIFLHEIM: RealmPlan = {
       "        6666666666         ",
       "         66666666          ",
     ] },
-    { name: "THE OPEN LAKE", raw: true, later: "w", rows: [
+    { name: "THE OPEN LAKE", raw: true, later: "w",
+      gossip: ["WARM UP AT THE SPRINGS.", "EACH ONE ONLY LASTS A WHILE."],
+      rows: [
       "              ###              ",
       "          ...........          ",
       "      ...iiiiiiiiiiiii...      ",
@@ -106,7 +112,9 @@ export const NIFLHEIM: RealmPlan = {
       "      ....iiiiiiiii.....       ",
       "         ...........           ",
     ] },
-    { name: "THE BLUE CREVASSE", raw: true, later: "w", rows: [
+    { name: "THE BLUE CREVASSE", raw: true, later: "w",
+      gossip: ["THE WIND AHEAD STEALS FIRE.", "STAND BEHIND A ROCK."],
+      rows: [
       "           ###           ",
       "        .........        ",
       "       ..t....t...       ",
@@ -126,7 +134,9 @@ export const NIFLHEIM: RealmPlan = {
       "      ...........o       ",
       "        .......          ",
     ] },
-    { name: "THE SQUALL", raw: true, later: "w", rows: [
+    { name: "THE SQUALL", raw: true, later: "w",
+      gossip: ["THE BROOD STRIKES IN A LINE.", "LET IT HIT SOUND ICE."],
+      rows: [
       "            ###            ",
       "        ...........        ",
       "     ................~~    ",

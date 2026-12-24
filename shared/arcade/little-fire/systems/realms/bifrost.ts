@@ -53,7 +53,9 @@ export const BIFROST: RealmPlan = {
   },
   props: { L: {}, U: {}, S: { tall: true }, K: { foot: [2, 1] } },
   rooms: [
-    { name: "THE FIRST SPAN", raw: true, cinders: 1, rows: [
+    { name: "THE FIRST SPAN", raw: true, cinders: 1,
+      gossip: ["THE PALE ONES DRINK FIRE.", "HIT THEM AND THEY LET GO."],
+      rows: [
       "          ###          ",
       "         sssss         ",
       "         sssss         ",
@@ -76,7 +78,9 @@ export const BIFROST: RealmPlan = {
       "        ...R...        ",
       "         .....         ",
     ] },
-    { name: "THE WATCH PIER", raw: true, cinders: 4, later: "p", rise: 1, rows: [
+    { name: "THE WATCH PIER", raw: true, cinders: 4, later: "p", rise: 1,
+      gossip: ["THE WINDY SIDE PAYS THE QUICK.", "THE OTHER SIDE IS FOR THE WISE."],
+      rows: [
       "             ###             ",
       "         ...........         ",
       "       ...............       ",
@@ -94,7 +98,9 @@ export const BIFROST: RealmPlan = {
       "            sssss            ",
       "            sssss            ",
     ] },
-    { name: "THE WIND FORK", raw: true, cinders: 2, rise: 2, rows: [
+    { name: "THE WIND FORK", raw: true, cinders: 2, rise: 2,
+      gossip: ["THEY PUT OUT POSTS AS WELL.", "SOMEONE SHOULD STOP THAT."],
+      rows: [
       "              ###              ",
       "            .......            ",
       "            sssssss            ",
@@ -113,7 +119,9 @@ export const BIFROST: RealmPlan = {
       "            .......            ",
       "             .....             ",
     ] },
-    { name: "THE COLD PIER", raw: true, cinders: 4, later: "i", rise: 3, rows: [
+    { name: "THE COLD PIER", raw: true, cinders: 4, later: "i", rise: 3,
+      gossip: ["THE BRIDGE AHEAD IS IN PIECES.", "RIDE THEM. I ALWAYS DO."],
+      rows: [
       "             ###             ",
       "         ....S.S....         ",
       "       ...............       ",
@@ -131,7 +139,9 @@ export const BIFROST: RealmPlan = {
       "            s  ss            ",
       "            sssss            ",
     ] },
-    { name: "THE BROKEN SPAN", raw: true, cinders: 2, rise: 2, rows: [
+    { name: "THE BROKEN SPAN", raw: true, cinders: 2, rise: 2,
+      gossip: ["IT DRINKS THE LAST LIGHT.", "IT HATES TWO POSTS AT ONCE."],
+      rows: [
       "              ###              ",
       "          ...........          ",
       "         .............         ",
@@ -151,7 +161,9 @@ export const BIFROST: RealmPlan = {
       "          ...........          ",
       "             sssss             ",
     ] },
-    { name: "THE LAST LIGHT", raw: true, rise: 1, rows: [
+    { name: "THE LAST LIGHT", raw: true, rise: 1,
+      gossip: ["HEIMDALL HEARD YOU COMING.", "HE HEARS GRASS GROW."],
+      rows: [
       "              ###              ",
       "        rrrrrr...rrrrrr        ",
       "      rrrrrr.......rrrrrr      ",

@@ -25,6 +25,7 @@ import {
   budgetRealmLights, drawBoundEmberHud, drawRealmFx, drawRealmOverlay, drawWarmMotes, lanternFlicker,
 } from "./shared";
 import { BIFROST_KIT } from "./bifrost";
+import { getRatatoskrMesh } from "./dream-camp";
 import { drawHelBargain, HELHEIM_KIT } from "./helheim";
 import { JOTUNHEIM_KIT } from "./jotunheim";
 import { MUSPELHEIM_KIT } from "./muspelheim";
@@ -201,6 +202,14 @@ export function drawStageRealm(f: FrameCtx): void {
     const chest = rooms.at("C")[0];
     if (chest && inView(chest.x, chest.y)) drawCaveChest(fb, cam, chest.x, chest.y, s.gearClaimDay === s.day || s.caveGearOpen ? 1 : 0, chest.z);
     drawCinders(f, cam, rooms);
+    const m = rooms.messenger;
+    if (m.mood !== "gone" && inView(m.x, m.y)) {
+      const hop = s.calm ? 0 : m.mood === "run" ? Math.abs(Math.sin(m.t * 0.32)) * 5 : m.mood === "talk" ? Math.abs(Math.sin(m.t * 0.16)) * 1.4 : 0;
+      // Lit a little from within, so he shows beyond the lantern.
+      fb.glowPaint = 60;
+      fb.drawMesh(cam, getRatatoskrMesh(), m.x, m.y, m.z + hop, m.yaw + (s.calm ? 0 : Math.sin(s.animT * 0.16) * 0.08), 1.5, 1.15);
+      fb.glowPaint = 0;
+    }
   }
   prof?.end("props");
 
@@ -226,6 +235,20 @@ export function drawStageRealm(f: FrameCtx): void {
   prof?.end("post");
   prof?.begin("world-overlay");
   drawRealmOverlay(f);
+  if (rooms) {
+    const m = rooms.messenger, lines = m.lines(rooms), at = lines.length ? f.toScreen2D(cam, m.x, m.y, m.z) : null;
+    // Kept whole on a narrow screen, however near the edge he sits.
+    const half = Math.max(0, ...lines.map(line => textWidth(line))) / 2 + 3;
+    if (at) {
+      const x = Math.round(clamp(at.x, half, f.W - half)), tall = lines.length * 8;
+      // Under him when he sits nearer than the hero, so it never covers the hero.
+      const under = m.y < hero.y - 6;
+      const y = Math.round(under ? at.y + 9 : Math.max(hudFrame(s.hud, f.W, f.H).top.y + 50, at.y - tall - 32));
+      f.rect(x - half, y - 3, half * 2, tall + 4, "#1c1420");
+      f.rect(Math.round(clamp(at.x, 4, f.W - 4)) - 1, under ? y - 6 : y + tall + 1, 3, 3, "#1c1420");
+      lines.forEach((line, i) => f.textC(line, x, y + i * 8, "#ffc08a"));
+    }
+  }
   prof?.end("world-overlay");
   prof?.begin("hud");
   drawStageHud(f, kit, emberK);

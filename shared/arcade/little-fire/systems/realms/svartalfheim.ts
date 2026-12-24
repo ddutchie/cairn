@@ -50,7 +50,9 @@ export const SVARTALFHEIM: RealmPlan = {
     K: {}, A: {}, Q: { foot: [1, 1] }, C: {}, L: { tall: true }, W: { foot: [3, 1], tall: true },
   },
   rooms: [
-    { name: "THE ORE ROAD", raw: true, later: "h", rows: [
+    { name: "THE ORE ROAD", raw: true, later: "h",
+      gossip: ["THE HUSKS ARE THICK-SKINNED.", "HEAT FIXES THAT. SO DO HAMMERS."],
+      rows: [
       "      ###      ",
       "   .........   ",
       "  ...F.......  ",
@@ -68,7 +70,9 @@ export const SVARTALFHEIM: RealmPlan = {
       "    ....R..    ",
       "     .....     ",
     ] },
-    { name: "THE HALL OF IRON", later: "b", rows: [
+    { name: "THE HALL OF IRON", later: "b",
+      gossip: ["THERE IS A DROP AHEAD, AND A VAULT.", "THE SERPENT LIKES THE DROP."],
+      rows: [
       "          ###          ",
       "   .................   ",
       "   .333...B.....333.   ",
@@ -85,7 +89,9 @@ export const SVARTALFHEIM: RealmPlan = {
       "        .......        ",
       "         .....         ",
     ] },
-    { name: "THE BELLOWS SHAFT", later: "b", rows: [
+    { name: "THE BELLOWS SHAFT", later: "b",
+      gossip: ["TWO FORGES, ONE LANTERN.", "THE EAGLE SAYS YOU WILL DITHER."],
+      rows: [
       "              ###              ",
       "         ...........           ",
       "        ...j.....j...          ",
@@ -104,7 +110,9 @@ export const SVARTALFHEIM: RealmPlan = {
       "            .....              ",
       "            .....              ",
     ] },
-    { name: "THE TWIN FORGES", later: "s", rows: [
+    { name: "THE TWIN FORGES", later: "s",
+      gossip: ["THE NEXT ONE WAS NEVER FINISHED.", "LURE IT OVER THE HOT CHANNELS."],
+      rows: [
       "          ###          ",
       "    ...............    ",
       "   .333.......P.....   ",
@@ -120,7 +128,9 @@ export const SVARTALFHEIM: RealmPlan = {
       "        .......        ",
       "         .....         ",
     ] },
-    { name: "THE FOUNDRY FLOOR", rows: [
+    { name: "THE FOUNDRY FLOOR",
+      gossip: ["THE SMITH SAW ALL OF THAT.", "BE NICE ABOUT THE ANVIL."],
+      rows: [
       "           ###           ",
       "      .............      ",
       "    .................    ",

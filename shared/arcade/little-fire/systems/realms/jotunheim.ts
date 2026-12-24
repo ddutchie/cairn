@@ -58,7 +58,9 @@ export const JOTUNHEIM: RealmPlan = {
     T: { foot: [3, 3], tall: true }, U: { foot: [3, 3] }, E: { foot: [1, 1] }, J: { foot: [3, 1] },
   },
   rooms: [
-    { name: "THE FOOTPRINT VALLEY", raw: true, later: "c", cinders: 2, rows: [
+    { name: "THE FOOTPRINT VALLEY", raw: true, later: "c", cinders: 2,
+      gossip: ["THEY ARE ASLEEP. MOSTLY.", "SHUT YOUR LANTERN NEAR THEM."],
+      rows: [
       "           ###           ",
       "      .............      ",
       "    .....c.....c.....    ",
@@ -77,7 +79,9 @@ export const JOTUNHEIM: RealmPlan = {
       "        ...R...          ",
       "         .....           ",
     ] },
-    { name: "THE SLEEPER'S CAMP", raw: true, later: "c", cinders: 2, rows: [
+    { name: "THE SLEEPER'S CAMP", raw: true, later: "c", cinders: 2,
+      gossip: ["WARGS FOLLOW LIGHT.", "IN THE DARK THEY ARE EASY."],
+      rows: [
       "           ###           ",
       "      .............      ",
       "    ....c.......o.c..    ",
@@ -93,7 +97,9 @@ export const JOTUNHEIM: RealmPlan = {
       "      ............       ",
       "         .......         ",
     ] },
-    { name: "UNDER THE TABLE", later: "g", cinders: 2, rows: [
+    { name: "UNDER THE TABLE", later: "g", cinders: 2,
+      gossip: ["CROWS TELL ON PEOPLE.", "I WOULD NEVER."],
+      rows: [
       "            ###            ",
       "     .................     ",
       "   .....l.........c.l...   ",
@@ -110,7 +116,9 @@ export const JOTUNHEIM: RealmPlan = {
       "     ....l...........      ",
       "         .......           ",
     ] },
-    { name: "THE CLIFF STAIR", raw: true, later: "c", cinders: 2, rows: [
+    { name: "THE CLIFF STAIR", raw: true, later: "c", cinders: 2,
+      gossip: ["THE LAST ONE ALWAYS WAKES.", "WHEN HE DOES, RUN."],
+      rows: [
       "           ###           ",
       "     999g99999999g99     ",
       "    99999999999999999    ",
@@ -131,7 +139,9 @@ export const JOTUNHEIM: RealmPlan = {
       "       ..........        ",
       "        ........         ",
     ] },
-    { name: "THE LONG CAUSEWAY", rise: 9, cinders: 2, rows: [
+    { name: "THE LONG CAUSEWAY", rise: 9, cinders: 2,
+      gossip: ["HE MISSED YOU. HE IS SULKING.", "THE EAGLE OWES ME A NUT."],
+      rows: [
       "           ###           ",
       "        .........        ",
       "  ~~~~~~.........~~~~~~  ",

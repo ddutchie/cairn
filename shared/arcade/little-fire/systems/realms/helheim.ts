@@ -43,7 +43,9 @@ export const HELHEIM: RealmPlan = {
     A: {}, L: {}, T: { foot: [2, 2], tall: true }, W: { foot: [3, 1] }, B: {}, H: { tall: true }, K: { foot: [3, 1] },
   },
   rooms: [
-    { name: "THE ROOT STAIR", raw: true, rows: [
+    { name: "THE ROOT STAIR", raw: true,
+      gossip: ["THEY ONLY COME IN THE DARK.", "I DO NOT STAY LONG DOWN HERE."],
+      rows: [
       "          ###          ",
       "        .......        ",
       "     .............     ",
@@ -79,7 +81,9 @@ export const HELHEIM: RealmPlan = {
       "            ....d.......             ",
       "              .......                ",
     ] },
-    { name: "THE RIVER OF BLADES", raw: true, rows: [
+    { name: "THE RIVER OF BLADES", raw: true,
+      gossip: ["THE DOG IS ON A CHAIN.", "COUNT THE LINKS."],
+      rows: [
       "              ###              ",
       "          ...........          ",
       "       .....b.....b.....       ",

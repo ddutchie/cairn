@@ -54,7 +54,9 @@ export const MUSPELHEIM: RealmPlan = {
     V: {}, K: {}, C: {}, D: { foot: [3, 3] }, B: { foot: [1, 1] }, N: { foot: [1, 1], tall: true }, L: { foot: [1, 1] },
   },
   rooms: [
-    { name: "THE ASH SHORE", raw: true, later: "m", rows: [
+    { name: "THE ASH SHORE", raw: true, later: "m",
+      gossip: ["YOUR LANTERN IS FILLING UP.", "VENT IT BEFORE IT VENTS YOU."],
+      rows: [
       "         ###         ",
       "    .............    ",
       "   ...............   ",
@@ -73,7 +75,9 @@ export const MUSPELHEIM: RealmPlan = {
       "        ...R..       ",
       "         ....        ",
     ] },
-    { name: "THE VENT FIELD", raw: true, later: "m", rows: [
+    { name: "THE VENT FIELD", raw: true, later: "m",
+      gossip: ["THE LOW CRUST FLOODS.", "THE CRACKS GLOW FIRST."],
+      rows: [
       "           ###           ",
       "      .............      ",
       "    .....N.......m...    ",
@@ -90,7 +94,9 @@ export const MUSPELHEIM: RealmPlan = {
       "        .........        ",
       "          .....          ",
     ] },
-    { name: "THE GLASS TERRACES", rows: [
+    { name: "THE GLASS TERRACES",
+      gossip: ["HALF THE SLABS SINK AT A TIME.", "I RUN ON THE OTHER HALF."],
+      rows: [
       "          ###              ",
       "    .............          ",
       "   ......h........wwww     ",
@@ -109,7 +115,9 @@ export const MUSPELHEIM: RealmPlan = {
       "        .......            ",
       "         .....             ",
     ] },
-    { name: "THE SINKING CAUSEWAY", rows: [
+    { name: "THE SINKING CAUSEWAY",
+      gossip: ["YOU CANNOT KILL SURTR.", "WAIT FOR HIS BLADE TO STICK."],
+      rows: [
       "          ###          ",
       "       .........       ",
       "       .s.....s.       ",

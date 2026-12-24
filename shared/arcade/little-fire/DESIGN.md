@@ -215,6 +215,7 @@ Each cavern has a marked cache, usually in a side wing. Clear the room to choose
 
 - Foes cost HP. Falling by HP or by ember wakes the hero at the hearth, which keeps burning.
 - Each kill leaves a cinder worth 1 ember, up to 5 a room.
+- Ratatoskr waits by a room's way out (`systems/messenger.ts`). Once the room is won he gives a hint about the next one, then runs on ahead. He is company only: no foe or rule sees him. He skips two of Helheim's rooms.
 - A root at the way in leads home with the lantern's fire and no gift.
 - Svartalfheim spends ember. Lighting a forge (3, or 6 for the rune forge) opens the way, mends a fifth of the hero's HP, heats the floor grates and starts the drop hammers. A husk's plate takes about a fifth of a blow until heat or a hammer softens it. The Unfinished takes 30% until it is lured over a slag channel (2 ember). A vault (4 ember) holds the day's cave gear.
 - Muspelheim fills the lantern instead, and bursts it after a second and a half at the brim. Venting costs six heat, needs ten, and hits everything within 80 units. Lava covers the low crust and each half of the causeway's slabs in turn, with a glow in the cracks as warning. A cinder brute goes off shortly after it falls. Surtr is a test, not a kill: dodge his blade until it sticks, then vent beside it, three times.
