@@ -158,6 +158,11 @@ Already done on this branch:
   title, leading workspace menu, trailing sync/settings).
 - Overview measures its container (two columns ≥600pt, stack below).
 
+Update 2026-12-23: on iPhone (not iPad) the split view is now two columns, not
+three. The left one is a `NavigationStack` (project selector → project view) at
+half the window; the right one is the open item. Three columns don't fit the
+unfolded Duo, so SwiftUI hid the project list or drew it over the other columns.
+
 ## 5. Gaps & next steps (ranked)
 
 ### 5.0 Continuity across unfold/fold — new top priority, outranks all below
