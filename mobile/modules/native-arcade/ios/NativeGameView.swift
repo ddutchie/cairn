@@ -744,7 +744,7 @@ final class NativeGameView: PlatformView {
         let launchArgs = ProcessInfo.processInfo.arguments
         let nightBench = launchArgs.firstIndex(of: "--bench-night").map { i in i + 1 < launchArgs.count ? Int(launchArgs[i + 1]) ?? 8 : 8 }
         if launchArgs.contains("--bench-cave") || nightBench != nil {
-            if let nightBench { game.invokeMethod("startNightBench", withArguments: [nightBench]) }
+            if let nightBench { game.invokeMethod("startNightBench", withArguments: [nightBench, Self.argString("--bench-minutes").flatMap(Double.init) ?? 0]) }
             else { game.invokeMethod("startBench", withArguments: []) }
             #if os(iOS) || os(tvOS)
             // Nobody should touch the screen during a run: a tap takes over from the bench bot.
@@ -3384,7 +3384,7 @@ final class NativeGameView: PlatformView {
                 benchOrder.append(name)
                 benchStats[name] = BenchPhase(start: now)
             }
-            report?("Bench phase: \(name)")
+            report?("Bench phase: \(name) · thermal \(ProcessInfo.processInfo.thermalState.rawValue)")
         }
         if name == "done" {
             if !benchReported {

@@ -21,6 +21,8 @@ export type Gpu3DGameId = "little-fire" | "powder-run" | "tideglass" | "astro-mi
 
 /** What the app hands a runtime to start a game. */
 export interface ArcadeBootPayload {
+  /** No workspace behind the game: A Little Fire makes up its own regions and foes for each run. */
+  standalone?: boolean;
   id: Gpu3DGameId;
   width: number;
   height: number;

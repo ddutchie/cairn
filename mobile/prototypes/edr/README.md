@@ -71,6 +71,7 @@ xcrun simctl launch --console "$SIM_UDID" dev.cairn.edr-prototype \
 - `--metal --fullscreen --muted` — launch directly into the native Metal Night 8 fixture
 - `--gpu-timers --perf-log` — print 1-second frame pacing, CPU/GPU percentiles, RT instance/bent/rebuild counts, and per-pass GPU timings to stdout
 - `--realm <id>` — a new day 10 run inside a World Tree realm (`bifrost`, `niflheim`, `jotunheim`, `svartalfheim`, `muspelheim`, `helheim`), or `camp` for the dream camp; `svartalfheim@B` stands before that mark on its room map (here the bellows forge); `--hero melee|range|magic|keeper` picks the class. The Realms button in the rail (Metal scene) does the same without relaunching
+- `--bench-night N` — night N played by the autopilot from dusk to dawn; add `--bench-minutes M` to hold the night for M minutes with 16 foes always up and nothing able to die (heat, long runs; each minute reports on its own)
 - `--bench-cave` — scripted camp → cavern run (writes `Documents/bench.txt`)
 - `--quality low|balanced|high` — select starting tier (default `high`)
 - `--no-rt`, `--no-rt-shadows`, `--no-rt-bend` — toggle RT features for A/B comparisons

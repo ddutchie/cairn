@@ -43,7 +43,7 @@ import { setupNight8 } from "../../../scripts/arcade-play/games";
 
   window.__arcadeBoot = {
     ...layout(), id: "little-fire", best: window.edrNight8 ? 0 : (window.edrBest ?? 0),
-    save: window.edrNight8 ? undefined : window.edrSave, paused: !active, calm: false,
+    save: window.edrNight8 ? undefined : window.edrSave, paused: !active, calm: false, standalone: true,
     fx: { ...DEFAULT_ARCADE_FX, crisp, res3d, quality: "high", taa: true, upscale: true,
       vignette: "soft", bloom: true, grain: false, weather: true, sfxVolume: 0, ambienceVolume: 0 },
     data: { projects: [], tags: [], labels: [], demo: true }

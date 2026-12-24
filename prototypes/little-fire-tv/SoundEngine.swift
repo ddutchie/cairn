@@ -358,6 +358,10 @@ final class SoundEngine {
                     print("[AudioWatch] \(self.voiceSteals) effect voices cut off in the last second")
                     self.voiceSteals = 0
                 }
+                if self.messageMs.longest > 4 {
+                    print(String(format: "[AudioWatch] main thread %.0f ms on sound in the last second, longest %.1f ms", self.messageMs.total, self.messageMs.longest))
+                }
+                self.messageMs = (0, 0)
                 if !self.engine.isRunning { print("[AudioWatch] engine not running") }
             }
         })
@@ -478,6 +482,13 @@ final class SoundEngine {
             return
         }
         node.play()
+    }
+
+    /// Start an effect on a pooled player, cutting off whatever it still had. `stop()` would do that
+    /// too, but it waits for the audio thread, and a busy fight then held the main thread 50 to 100 ms.
+    private func start(_ buffer: AVAudioPCMBuffer, on player: AVAudioPlayerNode, _ site: String) {
+        player.scheduleBuffer(buffer, at: nil, options: .interrupts, completionHandler: nil)
+        if !player.isPlaying { safePlay(player, site) }
     }
 
     // MARK: Offline rendering (harness only)
@@ -695,7 +706,15 @@ final class SoundEngine {
         started = false
     }
 
+    /// Main-thread time the last second's messages took, and the longest one (ms), for `--audio-watch`.
+    private var messageMs = (total: 0.0, longest: 0.0)
+
     func handleHostMessage(_ json: String) {
+        let began = CACurrentMediaTime()
+        defer {
+            let ms = (CACurrentMediaTime() - began) * 1000
+            messageMs = (messageMs.total + ms, max(messageMs.longest, ms))
+        }
         guard let data = json.data(using: .utf8),
               let msg = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let type = msg["type"] as? String else { return }
@@ -871,7 +890,6 @@ final class SoundEngine {
         let secs = Double(buffer.frameLength) / buffer.format.sampleRate
         guard let slot = pickVoice(seconds: secs, priority: priority) else { return }
         let player = sfxPlayers[slot]
-        player.stop()
         player.volume = max(0, min(1.2, gain))
         #if os(iOS)
         player.volume *= sfxVolumeLevel
@@ -882,8 +900,7 @@ final class SoundEngine {
         let direct = playDirect(buffer, event: event, gain: gain, x: x, z: z, slot: slot)
         player.obstruction = direct ? -100 : 0
         if direct && reverb < 0.01 { return }
-        player.scheduleBuffer(buffer, at: nil, options: [], completionHandler: nil)
-        safePlay(player, "line 522")
+        start(buffer, on: player, "sfx")
     }
 
     /// Dry and room paths share a slot so one steal cuts the same sound on both.
@@ -1020,10 +1037,8 @@ final class SoundEngine {
 
     private func playDirectBuffer(_ out: AVAudioPCMBuffer, gain: Float, slot: Int) {
         let player = directPlayers[slot]
-        player.stop()
         player.volume = max(0, min(1.2, gain)) * sfxVolumeLevel * surroundGain * Self.directLevel
-        player.scheduleBuffer(out, at: nil, options: [], completionHandler: nil)
-        safePlay(player, "direct sfx")
+        start(out, on: player, "direct sfx")
     }
 
     private func updateAmbience(_ levels: [String: Any]) {

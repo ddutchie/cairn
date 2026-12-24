@@ -402,6 +402,51 @@ final class PrototypeController: UIViewController {
         for json in soundLoops.values { nativeSound?.handleHostMessage(json) }
     }
 
+    private let impacts: [String: UIImpactFeedbackGenerator] = [
+        "impact": .init(style: .light), "impactMedium": .init(style: .medium), "impactHeavy": .init(style: .heavy),
+        "rigid": .init(style: .rigid), "soft": .init(style: .soft)
+    ]
+    private let notifications = UINotificationFeedbackGenerator()
+    private let selections = UISelectionFeedbackGenerator()
+
+    private func playHaptic(_ kind: String) {
+        switch kind {
+        case "success": notifications.notificationOccurred(.success)
+        case "warning": notifications.notificationOccurred(.warning)
+        case "error": notifications.notificationOccurred(.error)
+        case "selection": selections.selectionChanged()
+        default: (impacts[kind] ?? impacts["impact"])?.impactOccurred()
+        }
+    }
+
+    private struct Feedback: Decodable {
+        struct Pulse: Decodable { let style: String; let delayMs: Double }
+        let pulses: [Pulse]
+    }
+    /// Counts feedback messages: a new one cuts off the last one's later pulses.
+    private var feedbackCount = 0
+    private static let watchesFeedback = ProcessInfo.processInfo.arguments.contains("--audio-watch")
+
+    /// What the native game posts: vibrations are played here, the rest goes to the sound engine.
+    private func handleNativeMessage(_ json: String) {
+        // The game checks its own VIBRATION setting before it sends any.
+        if json.hasPrefix("{\"type\":\"feedback\"") {
+            guard sceneActive, let feedback = try? JSONDecoder().decode(Feedback.self, from: Data(json.utf8)) else { return }
+            if Self.watchesFeedback { print("[AudioWatch] vibration:", feedback.pulses.map(\.style).joined(separator: ", ")) }
+            feedbackCount += 1
+            let count = feedbackCount
+            for pulse in feedback.pulses {
+                if pulse.delayMs <= 0 { playHaptic(pulse.style); continue }
+                DispatchQueue.main.asyncAfter(deadline: .now() + pulse.delayMs / 1000) { [weak self] in
+                    guard let self, self.feedbackCount == count, self.sceneActive else { return }
+                    self.playHaptic(pulse.style)
+                }
+            }
+            return
+        }
+        playNativeSound(json)
+    }
+
     private func playNativeSound(_ json: String) {
         for kind in ["ambience", "music"] where json.hasPrefix("{\"type\":\"\(kind)\"") { soundLoops[kind] = json }
         nativeSound?.handleHostMessage(json)
@@ -415,7 +460,7 @@ final class PrototypeController: UIViewController {
             if let existing = nativeGame {
                 native = existing
             } else {
-                native = try NativeGameView(resource: "NativeGame", post: { [weak self] json in self?.playNativeSound(json) })
+                native = try NativeGameView(resource: "NativeGame", post: { [weak self] json in self?.handleNativeMessage(json) })
                 // 60 keeps the phone cool in a long session; `--120` is for pacing and GPU runs.
                 native.setMaxRate(ProcessInfo.processInfo.arguments.contains("--120") ? 120 : 60)
                 native.translatesAutoresizingMaskIntoConstraints = false
@@ -533,15 +578,7 @@ final class PrototypeController: UIViewController {
             return
         }
         if game, body["type"] as? String == "haptic", sceneActive, let kind = body["kind"] as? String {
-            switch kind {
-            case "success": UINotificationFeedbackGenerator().notificationOccurred(.success)
-            case "warning": UINotificationFeedbackGenerator().notificationOccurred(.warning)
-            case "error": UINotificationFeedbackGenerator().notificationOccurred(.error)
-            case "selection": UISelectionFeedbackGenerator().selectionChanged()
-            default:
-                let style: UIImpactFeedbackGenerator.FeedbackStyle = kind == "impactHeavy" ? .heavy : kind == "impactMedium" ? .medium : kind == "rigid" ? .rigid : kind == "soft" ? .soft : .light
-                UIImpactFeedbackGenerator(style: style).impactOccurred()
-            }
+            playHaptic(kind)
             return
         }
         if game, body["gameStats"] as? Bool == true {

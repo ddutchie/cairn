@@ -85,13 +85,16 @@ let bench = null;
 let probe;
 let hostHud = null;
 let lastW = 233, lastH = 320;
+const FELT_ONLY = new Set(["foe-fell"]);
 /** Messages to the app (GameToHostMsg), when a host is listening. */
 const postHost = msg => {
   if (typeof nativeArcadePost !== "function") return;
   // AVAudioEngine owns its player pool. Send the same priorities Web Audio
   // uses, without duplicating the cue catalogue in Swift.
   if (msg.type === "events" || msg.type === "soundCues") {
-    nativeArcadePost(JSON.stringify({ ...msg, ...nativeEffectKeys(msg.list) }));
+    // Some events are only felt: asking for their sound would send an empty render each time.
+    const list = msg.list.filter(c => !FELT_ONLY.has(c.event ?? c));
+    nativeArcadePost(JSON.stringify({ ...msg, list, ...nativeEffectKeys(list) }));
   } else nativeArcadePost(JSON.stringify(msg));
 };
 /** Whether the game sits at its top level (title, nothing open), last told to the host. */
@@ -1031,11 +1034,11 @@ function bootGame(boot) {
     hostHud = null;
     surface.W = 233;
     surface.H = 320;
-    sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "touch", best: 0, projects: [] });
+    sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "touch", best: 0, standalone: true });
     setupNight8(sim, 233, 320);
     renderer = new LittleFireRenderer(backend, sim);
   }
-  outbox = createGameOutbox(sim, boot?.best ?? 0, postHost, boot?.id);
+  outbox = createGameOutbox(sim, boot?.best ?? 0, postHost, boot?.id ?? "little-fire");
 }
 
 // Touches by id, matching gpu-arcade-standalone.ts: either steer + hop button, or drag + action button.
@@ -1250,9 +1253,9 @@ globalThis.nativeGame = {
   startBench() {
     bench = startBench(sim);
   },
-  /** `--bench-night N`: night N from dusk to dawn, played by the autopilot. */
-  startNightBench(day) {
-    bench = startNightBench(sim, day);
+  /** `--bench-night N`: night N from dusk to dawn, played by the autopilot; `--bench-minutes M` holds it M minutes. */
+  startNightBench(day, minutes = 0) {
+    bench = startNightBench(sim, day, minutes);
   },
   /** Prototype fixture (`--cave`): straight into the cavern from its mouth, by day. */
   setCave(wade) {
