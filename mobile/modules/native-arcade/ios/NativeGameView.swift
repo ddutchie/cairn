@@ -289,6 +289,9 @@ final class NativeGameView: PlatformView {
     private let aoEnabled = !ProcessInfo.processInfo.arguments.contains("--no-ao")
     private let aoDebug = ProcessInfo.processInfo.arguments.contains("--ao-debug")
     private let fogPipeline: MTLRenderPipelineState
+    /// The march for the usual frame (`nativePlainFog`); `fogPipeline` covers every other one.
+    private let plainFogPipeline: MTLRenderPipelineState
+    private var plainFog = false
     private let fogResolvePipeline: MTLRenderPipelineState
     private let fogDebugPipeline: MTLRenderPipelineState
     private let fogEnabled = !ProcessInfo.processInfo.arguments.contains("--no-fog")
@@ -956,7 +959,7 @@ final class NativeGameView: PlatformView {
         gpuTimers = args.contains("--gpu-timers") || args.contains("--bench-cave") || args.contains("--bench-night") ? NativeGPUTimers(device: device, slots: 3) : nil
         rayScene?.timers = gpuTimers
         print("Ray tracing: \(rt ? "on" : "off") (supported \(device.supportsRaytracing), from render \(device.supportsRaytracingFromRender))")
-        func pipeline(_ vertex: String, _ fragment: String, depth: Bool = false, motion: Bool = false, blend: Bool = false, additive: Bool = false, multiply: Bool = false, premultiplied: Bool = false, cutaway: Bool? = nil, inlineRTShadows: Bool = false, waterRT: Bool = false, kind: Int32 = 4, plain: Bool = false) throws -> MTLRenderPipelineState {
+        func pipeline(_ vertex: String, _ fragment: String, depth: Bool = false, motion: Bool = false, blend: Bool = false, additive: Bool = false, multiply: Bool = false, premultiplied: Bool = false, plainFog: Bool? = nil, cutaway: Bool? = nil, inlineRTShadows: Bool = false, waterRT: Bool = false, kind: Int32 = 4, plain: Bool = false) throws -> MTLRenderPipelineState {
             let descriptor = MTLRenderPipelineDescriptor()
             descriptor.vertexFunction = lib.makeFunction(name: vertex)
             if var cut = cutaway {
@@ -969,6 +972,10 @@ final class NativeGameView: PlatformView {
                 var surfaceKind = kind, plainView = plain
                 constants.setConstantValue(&surfaceKind, type: .int, index: 3)
                 constants.setConstantValue(&plainView, type: .bool, index: 4)
+                descriptor.fragmentFunction = try lib.makeFunction(name: fragment, constantValues: constants)
+            } else if var plainFog {
+                let constants = MTLFunctionConstantValues()
+                constants.setConstantValue(&plainFog, type: .bool, index: 5)
                 descriptor.fragmentFunction = try lib.makeFunction(name: fragment, constantValues: constants)
             } else {
                 descriptor.fragmentFunction = lib.makeFunction(name: fragment)
@@ -1107,7 +1114,8 @@ final class NativeGameView: PlatformView {
         bloomBlurPipeline = try pipeline("nativeFullscreenVertex", "nativeBloomBlur")
         bloomAddPipeline = try pipeline("nativeFullscreenVertex", "nativeBloomAdd", additive: true)
         aoPipeline = try pipeline("nativeFullscreenVertex", "nativeAO", multiply: !aoDebug)
-        fogPipeline = try pipeline("nativeFullscreenVertex", "nativeVolume")
+        fogPipeline = try pipeline("nativeFullscreenVertex", "nativeVolume", plainFog: false)
+        plainFogPipeline = try pipeline("nativeFullscreenVertex", "nativeVolume", plainFog: true)
         fogResolvePipeline = try pipeline("nativeFullscreenVertex", fogDebug ? "nativeVolumeDebug" : "nativeVolumeResolve",
                                           premultiplied: !fogDebug)
         fogDebugPipeline = try pipeline("nativeFullscreenVertex", "nativeVolumeDebug", premultiplied: false)
@@ -1991,6 +1999,8 @@ final class NativeGameView: PlatformView {
         let cutawayOn = frameUniforms[435] > 0.01
         // The shadows view tints the cut instead of removing it, so it keeps the discarding shader.
         let cutInShader = cutawayOn && passView == 10
+        // Little Fire's colours (u[7].w), no lighthouse (u[88].w), no traced light shafts (u[79].w).
+        plainFog = frameUniforms[31] > 0.5 && frameUniforms[355] <= 0.5 && frameUniforms[319] <= 0.5
         sceneBuild = cutInShader ? .cut : frameUniforms[316] == 0 && !isolateShadow && traced == (rayScene != nil) ? .plain : .full
         // The shadow and lighting views sample the same RT texture as the final image.
         let depthPrePassOn = useScreenRTShadows && (!isolateShadow || passView == 10 || passView == 8)
@@ -3029,7 +3039,7 @@ final class NativeGameView: PlatformView {
         pass.colorAttachments[0].storeAction = .store
         gpuTimers?.render(pass, "fog")
         guard let march = command.makeRenderCommandEncoder(descriptor: pass) else { return }
-        march.setRenderPipelineState(fogPipeline)
+        march.setRenderPipelineState(plainFog && (rayScene == nil || rayScene?.top != nil) ? plainFogPipeline : fogPipeline)
         march.setFragmentTexture(depth, index: 0)
         march.setFragmentTexture(prev, index: 2)
         march.setFragmentTexture(shadowDepth, index: 3)
@@ -3058,14 +3068,7 @@ final class NativeGameView: PlatformView {
         resolve.setRenderPipelineState(debug ? fogDebugPipeline : fogResolvePipeline)
         resolve.setFragmentTexture(depth, index: 0)
         resolve.setFragmentTexture(cur, index: 1)
-        resolve.setFragmentTexture(shadowDepth, index: 3)
-        resolve.setFragmentTexture(pointDepth, index: 4)
         resolve.setFragmentBuffer(uniforms, offset: 0, index: 1)
-        if let rayScene, let top = rayScene.top, let materials = rayScene.materials {
-            resolve.setFragmentAccelerationStructure(top, bufferIndex: 2)
-            resolve.setFragmentBuffer(materials, offset: 0, index: 3)
-            resolve.useResources(rayScene.resident, usage: .read, stages: .fragment)
-        }
         resolve.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         resolve.endEncoding()
     }

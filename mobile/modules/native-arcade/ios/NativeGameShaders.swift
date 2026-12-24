@@ -594,10 +594,13 @@ extension NativeGameView {
     }
     // The sky as a thin film of water shows it: its colour and how grey the cloud is, without
     // the clouds' shapes. Most of the screen is wet in rain, and those shapes cost four noise fields a pixel.
-    float3 rtSkySheen(float3 d, constant float4* u) {
+    // `scatter` adds the glow round the sun: bounced light averages the sky over many rays, so it
+    // needs that and not the shapes.
+    float3 rtSkySheen(float3 d, constant float4* u, bool scatter = false) {
         if (u[77].z < 0.5) return u[4].xyz;
         float3 top = u[75].xyz, hor = u[76].xyz;
         float3 col = mix(hor, top, smoothstep(0.0, 0.6, d.z));
+        if (scatter) col += skyScatter(d, u[7].xyz, u[115].xyz);
         float day = saturate(dot(top, float3(0.299, 0.587, 0.114)) / 140.0);
         float storm = smoothstep(0.55, 1.0, u[77].x);
         float3 cloud = (mix(hor, top, 0.25) * mix(0.62, 1.0, day) + 70.0 * day) * (1.0 - 0.38 * storm);
@@ -1840,6 +1843,9 @@ extension NativeGameView {
         float d = max(0.08, 1.0 + g * g - 2.0 * g * cosine);
         return (1.0 - g * g) / (12.5663706 * d * sqrt(d));
     }
+    // The usual fog, with what it never needs compiled out: Little Fire's colours, no lighthouse
+    // beam, no extra light shafts, and traced visibility whenever the device traces.
+    constant bool nativePlainFog [[function_constant(5)]];
     float4 nativeMarchFog(float2 uv, float depthSample, depth2d<float> sun, depth2d<float> point, constant float4* u,
                           float stepJitter, bool fogRT RT_PARAMS) {
         float3 view = nativeViewRay(uv, u);
@@ -1849,7 +1855,7 @@ extension NativeGameView {
         float start = max(14.0, u[2].w * rayScale);
         float end = depthSample >= 1.0 ? 420.0 : min(nativeViewDepth(depthSample, u) * rayScale, 460.0);
         float top = u[47].x;
-        bool spot = u[88].w > 0.5;
+        bool spot = !nativePlainFog && u[88].w > 0.5;
         float ceiling = max(top + 46.0, spot ? u[88].z + 24.0 : -1e9);
         if (ray.z < -0.0001) start = max(start, (ceiling - eye.z) / ray.z);
         else if (ray.z > 0.0001) end = min(end, (ceiling - eye.z) / ray.z);
@@ -1892,7 +1898,7 @@ extension NativeGameView {
         float sunPhase = 0.34 + 0.35 * pow(saturate(dot(ray, u[7].xyz)), 4.0);
         float3 directional = u[8].xyz * (sunPhase * (0.75 + 1.35 * thick) * u[48].x);
         #if NATIVE_FETCH
-        if (u[7].w > 0.5) {
+        if (nativePlainFog || u[7].w > 0.5) {
             // Little Fire's fog coefficients act on display-space light, before grading.
             ambient = u[116].xyz;
             sunPhase = mix(0.34, 1.0, min(1.75, fogPhase(dot(ray, u[7].xyz), 0.56) * 1.55));
@@ -1963,7 +1969,7 @@ extension NativeGameView {
             float3 light = ambient * (0.20 + 0.32 * thick);
             float sunVis = 1.0;
             #if NATIVE_RT
-            if (u[79].w > 0.5 || fogRT) {
+            if (nativePlainFog || u[79].w > 0.5 || fogRT) {
                 if (trace) tracedSun = (u[27].x > 0.5 && rtOccluded(p, u[7].xyz, 300.0, rtScene)) ? 0.0 : 1.0;
                 sunVis = tracedSun;
             } else
@@ -1987,14 +1993,14 @@ extension NativeGameView {
                 #if NATIVE_RT
                 // Traced shafts from the two brightest lights (the shadow-mapped one included); one
                 // where the frame traces fewer than four (caves: u[79].w = 2).
-                if (u[79].w > 0.5 && j < (u[79].w > 3.5 ? 2 : 1) && j + 1 != int(u[27].z)) {
+                if (!nativePlainFog && u[79].w > 0.5 && j < (u[79].w > 3.5 ? 2 : 1) && j + 1 != int(u[27].z)) {
                     if (trace) tracedPoint[j] = (d > 10.0 && rtOccluded(p, -delta / d, d - 10.0, rtScene)) ? 0.0 : 1.0;
                     visibility = tracedPoint[j];
                 }
                 #endif
                 if (j + 1 == int(u[27].z)) {
                     #if NATIVE_RT
-                    if (u[79].w > 0.5 || fogRT) {
+                    if (nativePlainFog || u[79].w > 0.5 || fogRT) {
                         float hole = max(2.0, u[8].w);
                         if (trace) tracedPoint[j] = (d > hole && rtOccluded(p, -delta / d, d - hole, rtScene)) ? 0.0 : 1.0;
                         visibility = tracedPoint[j];
@@ -2005,7 +2011,7 @@ extension NativeGameView {
                     }
                 }
                 #if NATIVE_FETCH
-                if (u[7].w > 0.5) {
+                if (nativePlainFog || u[7].w > 0.5) {
                     float phase = 0.45 + 0.55 * min(1.5, fogPhase(-dot(ray, delta) / max(d, 0.1), 0.35) * 2.0);
                     light += u[117 + j].xyz * (energy * visibility * phase * (0.78 + thick * 0.85) * u[48].y);
                     continue;
@@ -2043,8 +2049,7 @@ extension NativeGameView {
         return half4(mix(cur, old, 0.72));
     }
 
-    half4 nativeFogSample(float2 uv, depth2d<float> depth, texture2d<half> volume,
-                          depth2d<float> sun, depth2d<float> point, constant float4* u RT_PARAMS) {
+    half4 nativeFogSample(float2 uv, depth2d<float> depth, texture2d<half> volume, constant float4* u) {
         constexpr sampler nearest(filter::nearest, address::clamp_to_edge);
         float rawDepth = depth.sample(nearest, uv);
         float z = nativeViewDepth(rawDepth, u);
@@ -2052,30 +2057,33 @@ extension NativeGameView {
         float2 grid = uv * dims - 0.5;
         float2 base = floor(grid), frac = fract(grid);
         float4 sum = float4(0);
-        float weights = 0.0;
+        float weights = 0.0, closest = 1e9;
+        float4 nearest4 = float4(0);
         for (uint i = 0; i < 4; i++) {
             float2 offset = float2(i & 1, i >> 1);
             float2 p = (clamp(base + offset, float2(0), dims - 1.0) + 0.5) / dims;
             float sampleZ = nativeViewDepth(depth.sample(nearest, p), u);
             float2 bilinear = mix(1.0 - frac, frac, offset);
             float weight = bilinear.x * bilinear.y * exp(-abs(sampleZ - z) / max(2.0, z * 0.022));
-            sum += float4(volume.sample(nearest, p)) * weight;
+            float4 tap = float4(volume.sample(nearest, p));
+            float away = abs(sampleZ - z);
+            if (away < closest) { closest = away; nearest4 = tap; }
+            sum += tap * weight;
             weights += weight;
         }
         // Thin blades and silhouettes can miss all four half-resolution taps.
-        // Integrate to the actual surface depth when the taps disagree.
+        // There, take the tap nearest in depth. (Marching the fog again for those pixels looked the
+        // same, and carrying a second march made this pass cost as much as the first.)
         if (weights >= 0.12) return half4(sum / weights);
-        float4 local = nativeMarchFog(uv, rawDepth, sun, point, u, 0.5, u[78].x > 0.5 RT_ARGS);
         float confidence = smoothstep(0.015, 0.12, weights);
-        return half4(mix(local, sum / max(weights, 0.015), confidence));
+        return half4(mix(nearest4, sum / max(weights, 0.015), confidence));
     }
     fragment half4 nativeVolumeResolve(PresentOut in [[stage_in]], depth2d<float> depth [[texture(0)]],
                                        #if NATIVE_FETCH
                                        half4 scene [[color(0)]],
                                        #endif
-                                       texture2d<half> volume [[texture(1)]], depth2d<float> sun [[texture(3)]],
-                                       depth2d<float> point [[texture(4)]], constant float4* u [[buffer(1)]] RT_BIND) {
-        half4 fog = nativeFogSample(in.uv, depth, volume, sun, point, u RT_ARGS);
+                                       texture2d<half> volume [[texture(1)]], constant float4* u [[buffer(1)]]) {
+        half4 fog = nativeFogSample(in.uv, depth, volume, u);
         #if NATIVE_FETCH
         if (u[7].w > 0.5) {
             // Resolve in the same space as the march. Alpha one replaces the destination
@@ -2087,9 +2095,8 @@ extension NativeGameView {
         return fog;
     }
     fragment half4 nativeVolumeDebug(PresentOut in [[stage_in]], depth2d<float> depth [[texture(0)]],
-                                     texture2d<half> volume [[texture(1)]], depth2d<float> sun [[texture(3)]],
-                                     depth2d<float> point [[texture(4)]], constant float4* u [[buffer(1)]] RT_BIND) {
-        half4 fog = nativeFogSample(in.uv, depth, volume, sun, point, u RT_ARGS);
+                                     texture2d<half> volume [[texture(1)]], constant float4* u [[buffer(1)]]) {
+        half4 fog = nativeFogSample(in.uv, depth, volume, u);
         return half4(half3(fog.a * half(0.65)) + fog.rgb * half(1.7), 1.0);
     }
     fragment half4 nativeAO(PresentOut in [[stage_in]], depth2d<float> depth [[texture(0)]],
@@ -2773,7 +2780,7 @@ extension NativeGameView {
             float3 d = t1 * (r * cos(phi)) + t2 * (r * sin(phi)) + n * sqrt(max(0.0, 1.0 - xi.x));
             // In the dark (night, caves) rays reach further and far walls keep more of their bounce.
             RTHit h = rtCast(p + n * (0.08 + z * 0.002), d, mix(64.0, 96.0, dark), rtScene, rtMaterials);
-            if (!h.hit || (h.sway && h.t < 3.0)) { open += 1.0; sky += rtSky(d, u); continue; }
+            if (!h.hit || (h.sway && h.t < 3.0)) { open += 1.0; sky += rtSkySheen(d, u, true); continue; }
             float aoNear = 1.0 - smoothstep(3.0, 14.0, h.t);
             float bounceW = 1.0 - smoothstep(mix(10.0, 24.0, dark), mix(56.0, 90.0, dark), h.t);
             open += 1.0 - aoNear;
@@ -2849,7 +2856,7 @@ extension NativeGameView {
         float3 add = bounce * (0.5 * 0.42 * u[78].z);
         if (u[77].z > 0.5) {
             // Sky through the open rays, at the game's ambient level (the zenith matches it): half the ambient.
-            float scale = dot(u[5].xyz, lumW) / max(dot(rtSky(float3(0.0, 0.0, 1.0), u), lumW), 1e-4);
+            float scale = dot(u[5].xyz, lumW) / max(dot(rtSkySheen(float3(0.0, 0.0, 1.0), u, true), lumW), 1e-4);
             add += sky * 0.25 * scale;
         }
         // Occlusion eases off in the dark, where it would take away most of the little ambient left.

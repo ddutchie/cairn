@@ -174,6 +174,34 @@ What else might leave the scene pass, as the most it could save (the effect remo
 with the trimmed shaders): river foam 25% by the river; thin contact shadows 8% in
 the siege and 20% by the river. Polished props' reflections: nothing measurable.
 
+On an A19 Apple TV, rainy siege (60 s): scene 5.16 ms before the reflection pass and
+the trimmed shaders, 2.51 + 0.60 for reflections after, about 40% less against `taa`
+too. It held 59.9 fps at high quality and thermal 0, but that run was also in open
+air with no music playing, and the earlier one had stepped down to low quality.
+Bounced light (2.82) and fog (2.96) now cost the most.
+
+**Fog and bounced light trimmed the same way.** The fog blend carried a whole second
+march for thin edges its half-size taps missed; it now takes the tap nearest in depth.
+The march has a lean build (`nativePlainFog`: no lighthouse beam or extra light
+shafts). Bounced light's rays that miss see a smooth sky with the sun's glow, not each
+cloud. The picture matches, but rainy nights come out about 2% darker.
+
+| Fixed clock, M5 Pro | Siege | River by day | Svartalfheim |
+|---|---|---|---|
+| Fog march | 0.26 → 0.25 ms | 0.09 → 0.08 ms | 0.17 → 0.15 ms |
+| Fog blend | 0.25 → 0.04 ms | 0.14 → 0.04 ms | 0.10 → 0.04 ms |
+| Bounced light trace | 0.43 → 0.35 ms | 0.31 → 0.29 ms | 0.23 → 0.22 ms |
+| Whole frame | 2.90 → 2.61 ms | 2.35 → 2.12 ms | 1.84 → 1.83 ms |
+
+Not yet timed on the Apple TV: the one run started at thermal 3, with AirPlay audio on.
+
+Tried and dropped, no gain: updating half the probes a frame, fewer probe reads,
+folding the light-aimed ray into the main ray loop.
+
+**The Mac's on-screen GPU time is not the frame's cost.** It reads 11–13 ms in the
+siege because the GPU sits in its lowest clock state (98% of a Metal System Trace)
+while it still makes 60 fps. Compare builds with `gpudebug` instead.
+
 **Before a bench on the TV**, check nothing else is using it: AirPlay music took
 about 1.5 CPU cores and kept it warm. `xcrun xctrace record --template 'Activity
 Monitor' --all-processes --time-limit 6s` lists each process and the thermal state.
