@@ -31,6 +31,11 @@ function entered(id: RoomRealmId, day = 13) {
   sim.startGame("melee");
   sim.day = day;
   equipFor(sim, day, "par");
+  return enter(sim, id);
+}
+
+/** Into a realm from the valley, on a day not yet spent. */
+function enter(sim: LittleFireSim, id: RoomRealmId) {
   sim.fire.fuel = 90;
   if (id === "helheim") {
     expect(sim.realmSystem.enterHelheim()).toBe(true);
@@ -46,13 +51,13 @@ function entered(id: RoomRealmId, day = 13) {
     expect(sim.realm!.rooms).toBeDefined();
     return sim;
   }
-  const enter = {
+  const through = {
     svartalfheim: () => sim.realmSystem.enterSvartalfheim(),
     muspelheim: () => sim.realmSystem.enterMuspelheim(),
     jotunheim: () => sim.realmSystem.enterJotunheim(),
     niflheim: () => sim.realmSystem.enterNiflheim(),
   }[id];
-  expect(enter()).toBe(true);
+  expect(through()).toBe(true);
   return sim;
 }
 
@@ -496,6 +501,39 @@ describe("Jötunheim's giants", () => {
     }
   });
 
+  it("the last one never leaves the hero on an island", () => {
+    const sim = entered("jotunheim"), realm = jotun(sim), { y0, y1 } = realm.causeway;
+    skipTo(sim, 4);
+    put(sim, 0, y0 + 40);
+    const reaches = () => {
+      const start: [number, number] = [sim.hero.x, sim.hero.y], queue = [start], seen = new Set<string>();
+      for (const [x, y] of queue) {
+        if (y > y1 - 30) return true;
+        for (const [dx, dy] of [[6, 0], [-6, 0], [0, 6], [0, -6]]) {
+          const key = `${x + dx},${y + dy}`;
+          if (seen.has(key) || y + dy < y0 || !sim.canWalkTo(x + dx, y + dy, false)) continue;
+          seen.add(key);
+          queue.push([x + dx, y + dy]);
+        }
+      }
+      return false;
+    };
+    // Pacing from side to side as the hand comes down again and again.
+    let blows = 0;
+    for (let i = 0; i < 60 * 50; i++) {
+      sim.enemies.length = 0;
+      sim.hero.hp = sim.hero.maxHp;
+      sim.realm!.ember = 30;
+      const x = sim.hero.x + Math.sign(Math.sin(i / 47)) * 1.2, y = sim.hero.y + (Math.sin(i / 90) > -0.2 ? 0.5 : -0.4);
+      if (y < y1 - 60 && sim.canWalkTo(x, y, false)) put(sim, x, y);
+      realm.step();
+      if (realm.chase.blows === blows) continue;
+      blows = realm.chase.blows;
+      expect(reaches()).toBe(true);
+    }
+    expect(blows).toBeGreaterThan(20);
+  });
+
   it("the last one breaks the causeway, but never cuts it", () => {
     const sim = entered("jotunheim"), realm = jotun(sim), { y0, y1 } = realm.causeway;
     skipTo(sim, 4);
@@ -532,8 +570,30 @@ describe("Jötunheim's giants", () => {
     const held = sim.fire.maxFuel;
     finish(sim);
     expect(sim.storyCard?.title).toBe("THE GIANT'S HALL");
-    expect(sim.realmSystem.hasHearthstone).toBe(true);
-    expect(sim.fire.maxFuel).toBe(Math.max(held, 115));
+    expect(sim.realmSystem.hearthstoneLevel).toBe(1);
+    expect(sim.fire.maxFuel).toBe(held + 15);
+    // A level or a craft works the cap out again: the stone still counts.
+    sim.syncUpgradeStats();
+    expect(sim.fire.maxFuel).toBe(held + 15);
+  });
+
+  it("raises the hearthstone once more on a second clear, and keeps it in the save", () => {
+    const sim = entered("jotunheim"), held = sim.fire.maxFuel;
+    for (const [level, more, gift] of [[1, 15, "hearthstone"], [2, 25, "hearthstone"], [2, 25, undefined]] as const) {
+      finish(sim);
+      expect(sim.realmSystem.hearthstoneLevel).toBe(level);
+      expect(sim.fire.maxFuel).toBe(held + more);
+      expect(sim.realmSystem.lastTrip!.gift).toBe(gift);
+      sim.storyCard = null;
+      sim.allowCaveVisit();
+      enter(sim, "jotunheim");
+    }
+    const saved = sim.realmSystem.save();
+    sim.realmSystem.load(saved);
+    expect(sim.realmSystem.hearthstoneLevel).toBe(2);
+    // A run from before gifts had levels.
+    sim.realmSystem.load({ hasHearthstone: true, hasGrate: true });
+    expect([sim.realmSystem.hearthstoneLevel, sim.realmSystem.grateLevel]).toEqual([1, 1]);
   });
 });
 
@@ -677,7 +737,7 @@ it("Svartalfheim's smith gives the grate", () => {
   const sim = entered("svartalfheim");
   finish(sim);
   expect(sim.storyCard?.title).toBe("THE MASTER SMITH");
-  expect(sim.realmSystem.hasGrate).toBe(true);
+  expect(sim.realmSystem.grateLevel).toBe(1);
   expect(sim.realmSystem.svartalfheimCleared).toBe(true);
 });
 
@@ -792,6 +852,23 @@ describe("Helheim's own rule", () => {
       expect(sim.realmSystem.helOffer("wood").wood).toBe(pack ? 4 : 0);
       expect(sim.realmSystem.helOffer("fire").cost).toBe(pack ? 8 : 4);
     }
+  });
+});
+
+describe("Helheim's river", () => {
+  it("doesn't hold the way on for the dead left on the other bank", () => {
+    const sim = entered("helheim");
+    skipTo(sim, 2);
+    const realm = sim.realm!.rooms as Helheim, f = realm.ferry;
+    const south = sim.enemies.filter(e => e.y < f.south);
+    expect(south.length).toBeGreaterThan(0);
+    for (const e of sim.enemies) if (!south.includes(e)) e.hp = 0;
+    for (let i = 0; i < 3; i++) sim.step();
+    expect(realm.won[2]).toBe(false);
+    Object.assign(sim.hero, { x: f.x, y: f.north + 50 });
+    for (let i = 0; i < 3; i++) sim.step();
+    expect(realm.won[2]).toBe(true);
+    expect(south.some(e => e.hp > 0)).toBe(true);
   });
 });
 

@@ -148,7 +148,7 @@ New foes are entries in `foes/`, with rigs, tells, sounds and tests like the res
 ## Rewards
 
 - **Side room:** the existing gear cache offer, sharing the cave's one claim a day.
-- **Repeat visits:** a second full clear raises the permanent gift once, as relics have a level II. Starting values are Hearthstone 115 → 125 and Grate 30% → 40%. Niflheim's resin, the horn and Muspelheim's heat already pay each visit.
+- **Repeat visits:** a second full clear raises the permanent gift once, as relics have a level II. Hearthstone adds 15, then 25, to the hearth's cap; the Grate takes 30%, then 40%. Niflheim's resin, the horn and Muspelheim's heat already pay each visit.
 - **Skipping the climax** still allows a safe return with leftover ember, but no gift.
 - No new currency and no new upgrade screen.
 
@@ -174,7 +174,7 @@ Each phase is its own PR with before and after captures.
 | 5. Niflheim (done) | Breaking ice, serpent | M | Same review |
 | 6. Helheim (done) | Light-frozen dead, Garmr | M | Same review, entered through a real cave run |
 | 7. Bifröst (done) | Arenas, Great Snuffer | M | Same review |
-| 8. Balance | Six realms against the cave, all classes, days 4–15 | M | No destination wins every dawn |
+| 8. Balance (done) | Six realms against the cave, all classes, days 4–15 | M | No destination wins every dawn |
 
 The original plan stopped after phase 2 to play the pilot. Each realm still has to pass the review below.
 

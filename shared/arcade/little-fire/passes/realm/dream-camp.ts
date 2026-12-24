@@ -638,8 +638,8 @@ function drawCampHud(f: FrameCtx): void {
     const hints = {
       muspelheim: rs.muspelCoalUsed ? "HEAT RISES · BANK HEAT" : "HEAT RISES · COAL REFILLS FIRE",
       niflheim: "DOUBLE COLD · RESIN TONIGHT",
-      jotunheim: rs.hasHearthstone ? "SNEAK · QUIET BONUS" : "SNEAK · HEARTH CAP 115",
-      svartalfheim: rs.hasGrate ? "RUNE FORGE · +10 FIRE" : "FORGE · GRATE GUARDS FIRE",
+      jotunheim: ["SNEAK · HEARTH HOLDS +15", "SNEAK · HEARTHSTONE II", "SNEAK · QUIET BONUS"][rs.hearthstoneLevel],
+      svartalfheim: ["FORGE · GRATE GUARDS FIRE", "FORGE · GRATE II", "RUNE FORGE · +10 FIRE"][rs.grateLevel],
       bifrost: "CROSS · LEARN RAID BEARING",
     };
     const preview = s.day < branch.openDay ? `${branch.name} · OPENS DAY ${branch.openDay}` :

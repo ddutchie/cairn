@@ -76,7 +76,7 @@ import { CaveMode } from "./systems/cave";
 import { FoeSystem } from "./systems/foes";
 import { StormSystem, type Windbreak } from "./systems/storm";
 import { VillageSystem, type Beam } from "./systems/village";
-import { HEARTH_KEEP, HELHEIM_DAY, RealmSystem, type RealmCtx } from "./systems/realm";
+import { GRATE_DAMAGE_MULT, HEARTH_KEEP, HEARTHSTONE_FUEL, HELHEIM_DAY, RealmSystem, type RealmCtx } from "./systems/realm";
 import { StageSystem } from "./systems/stage";
 import { NO_TILES, type TileStage } from "./stage";
 import { valhallaLine } from "./acts";
@@ -1504,7 +1504,7 @@ export class LittleFireSim implements RendererPort {
       this.hero.hp = Math.min(this.hero.hp, this.hero.maxHp);
     }
     this.hero.maxWood = BASE_MAX_WOOD + this.upgrades.boots * 4 + this.boons.waystone * 2;
-    this.fire.maxFuel = FIRE_MAX + this.upgrades.hearth * 25 + this.boons.heartwood * 15;
+    this.fire.maxFuel = FIRE_MAX + this.upgrades.hearth * 25 + this.boons.heartwood * 15 + HEARTHSTONE_FUEL[this.realmSystem.hearthstoneLevel];
     this.fire.fuel = Math.min(this.fire.fuel, this.fire.maxFuel);
   }
 
@@ -1866,7 +1866,7 @@ export class LittleFireSim implements RendererPort {
     get realm() { return sim.realmSystem.realm; },
     get hornTonight() { return sim.realmSystem.hornTonight; },
     get rimeResinTonight() { return sim.realmSystem.rimeResinTonight; },
-    get hasGrate() { return sim.realmSystem.hasGrate; },
+    get grateMult() { return GRATE_DAMAGE_MULT[sim.realmSystem.grateLevel]; },
     duskWord: () => sim.realmSystem.duskWord(),
     dawnGossip: () => sim.realmSystem.dawnGossip(),
     killShot: (...args) => sim.killShot(...args),
@@ -4168,7 +4168,8 @@ export class LittleFireSim implements RendererPort {
       if (npc) Object.assign(npc, camp, { id: npc.id });
     }
     // After the camps: Glass Hero's numbers come from their levels, and must not clamp the saved fuel first.
-    if (this.oaths.includes("glass-hero")) this.syncUpgradeStats();
+    // So does the hearth's cap with the hearthstone, which older saves could lose.
+    if (this.oaths.includes("glass-hero") || this.realmSystem.hearthstoneLevel) this.syncUpgradeStats();
     this.dawnSave = stored;
     this.events.push("start");
     this.banner(`WELCOME BACK · DAY ${save.day}`, "#ffb347");

@@ -377,14 +377,16 @@ describe("Helheim, Valhalla gate, and Bound Ember oath", () => {
     const sim = atRoot(SVARTALFHEIM_DAY);
     const fire = (sim as unknown as { fireSystem: { damageToFire(d: number): number } }).fireSystem;
     const withoutGrate = fire.damageToFire(20);
-    sim.realmSystem.hasGrate = true;
+    sim.realmSystem.grateLevel = 1;
     const withGrate = fire.damageToFire(20);
     expect(withGrate).toBe(Math.round(withoutGrate * 0.7));
+    sim.realmSystem.grateLevel = 2;
+    expect(fire.damageToFire(20)).toBe(Math.round(withoutGrate * 0.6));
 
-    // Storm gust fuel loss is also reduced by 30% when hasGrate is true.
+    // Storm gust fuel loss is also reduced by 30% with the grate.
     const simA = atRoot(SVARTALFHEIM_DAY);
     const simB = atRoot(SVARTALFHEIM_DAY);
-    simB.realmSystem.hasGrate = true;
+    simB.realmSystem.grateLevel = 1;
     simA.phase = "night"; simA.weather = "storm"; simA.fire.fuel = 80;
     simB.phase = "night"; simB.weather = "storm"; simB.fire.fuel = 80;
     const stormA = (simA as unknown as { stormSystem: { load(w: null, cd: number, warn: number): void; step(): void } }).stormSystem;

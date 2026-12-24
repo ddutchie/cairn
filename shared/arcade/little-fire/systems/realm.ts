@@ -68,12 +68,15 @@ export const NIFLHEIM_DAY = 5;
 export const RIME_RESIN_BURN = 0.75;
 /** The day Jötunheim's branch opens in Act III. */
 export const JOTUNHEIM_DAY = 7;
-/** Permanent hearth capacity with the Giant's Hearthstone. */
-export const HEARTHSTONE_MAX_FUEL = 115;
+/** What the Giant's Hearthstone adds to all the hearth can hold: none, once cleared, and cleared again. */
+export const HEARTHSTONE_FUEL = [0, 15, 25] as const;
 /** The day Svartalfheim's branch opens in Act III. */
 export const SVARTALFHEIM_DAY = 7;
-/** Damage multiplier for gusts and brute bites with the Dwarf-forged Grate (30% less). */
-export const GRATE_DAMAGE_MULT = 0.7;
+/** Damage multiplier for gusts and brute bites with the Dwarf-forged Grate: none, once cleared, and cleared again. */
+export const GRATE_DAMAGE_MULT = [1, 0.7, 0.6] as const;
+/** A lasting gift: not yet given, given, or raised by a second full clear. */
+export type GiftLevel = 0 | 1 | 2;
+const raised = (level: GiftLevel): GiftLevel => (level ? 2 : 1);
 /** The day Muspelheim's branch opens in Act IV. */
 export const MUSPELHEIM_DAY = 10;
 /** The day Helheim opens from the cavern's deepest chamber (Act IV). */
@@ -157,6 +160,9 @@ export interface RealmSave {
   hasHearthstone?: boolean;
   svartalfheimCleared?: boolean;
   hasGrate?: boolean;
+  /** Which of those two gifts a second clear has raised. */
+  hearthstoneRaised?: boolean;
+  grateRaised?: boolean;
   muspelheimCleared?: boolean;
   muspelCoalUsed?: boolean;
   fewestFlares?: number;
@@ -168,7 +174,7 @@ export interface RealmSave {
 export type RealmCtx = Pick<SimCtx,
   | "addScore" | "banner" | "burst" | "calm" | "canWalkTo" | "caveAttempted" | "caveEntrances" | "day" | "enemies" | "events"
   | "fire" | "groundHeight" | "hasOath" | "hero" | "nextId" | "particles" | "phase" | "pops" | "rand" | "riverCenterY" | "riverHalfWidth"
-  | "rocks" | "seed" | "shake" | "soundAt" | "state" | "suspendSurface" | "surfaceZ" | "tellStory" | "trees" | "village"
+  | "rocks" | "seed" | "shake" | "soundAt" | "state" | "suspendSurface" | "surfaceZ" | "syncUpgradeStats" | "tellStory" | "trees" | "village"
   | "damageEnemy" | "knockHeroDown" | "resetRoutes" | "shockwaves" | "spawnBoss" | "spawnWaveEnemy" | "strikeHero" | "stepEnemies" | "stepTraps" | "t" | "stepProjectiles" | "stepParticles"> & {
   /** Moves the hero on the bridge (input, dash, auto-attack), as `stepHero` does on the surface. */
   readonly stepRealmHero: () => void;
@@ -200,11 +206,11 @@ export class RealmSystem {
   /** Whether the hero has visited the Giant's Hall this run (camp keepsake). */
   jotunheimCleared = false;
   /** Giant's Hearthstone permanent relic: raises `fire.maxFuel` to 115. */
-  hasHearthstone = false;
+  hearthstoneLevel: GiftLevel = 0;
   /** Whether the hero has visited the Master Smith this run (camp keepsake). */
   svartalfheimCleared = false;
   /** Dwarf-forged Grate permanent relic: gusts & brute bites take 30% less fuel. */
-  hasGrate = false;
+  grateLevel: GiftLevel = 0;
   /** Whether the hero has reached Surtr's Gate this run (camp keepsake). */
   muspelheimCleared = false;
   /** Whether the once-per-run Muspel Coal has already filled the hearth. */
@@ -248,9 +254,9 @@ export class RealmSystem {
     this.rimeResinDay = null;
     this.niflheimCleared = false;
     this.jotunheimCleared = false;
-    this.hasHearthstone = false;
+    this.hearthstoneLevel = 0;
     this.svartalfheimCleared = false;
-    this.hasGrate = false;
+    this.grateLevel = 0;
     this.muspelheimCleared = false;
     this.muspelCoalUsed = false;
     this.coalAt = -Infinity;
@@ -897,8 +903,9 @@ export class RealmSystem {
     const fuelHome = Math.max(0, r.ember);
     const bonusForge = (r.rooms as Svartalfheim).lit.has("N");
     this.svartalfheimCleared = true;
-    const firstTime = !this.hasGrate;
-    this.hasGrate = true;
+    const had = this.grateLevel;
+    this.grateLevel = raised(had);
+    const better = this.grateLevel !== had;
     this.ctx.addScore(bonusForge ? 460 : 340);
     this.ctx.events.push("boon");
     this.leave("heimdall");
@@ -910,7 +917,7 @@ export class RealmSystem {
     const gained = Math.round(fire.fuel - before);
     this.lastTrip = {
       destination: r.kind, outcome: "heimdall", day: this.ctx.day,
-      emberLeft: fuelHome, gained, gift: firstTime ? "grate" : undefined,
+      emberLeft: fuelHome, gained, gift: better ? "grate" : undefined,
     };
     this.ctx.openStoryCard({
       kind: "left",
@@ -923,8 +930,8 @@ export class RealmSystem {
         "YOU WAKE BY YOUR HEARTH WITH IRON OVER ITS COALS.",
       ],
       costs: [
-        firstTime
-          ? "DWARF-FORGED GRATE: GUSTS & BRUTES TAKE 30% LESS FIRE"
+        better
+          ? `DWARF-FORGED GRATE${had ? " II" : ""}: GUSTS & BRUTES TAKE ${Math.round((1 - GRATE_DAMAGE_MULT[this.grateLevel]) * 100)}% LESS FIRE`
           : "THE GRATE IS TEMPERED ANEW",
         ...(bonusForge ? ["RUNE FORGE BONUS: +10 EXTRA HEARTH FIRE"] : []),
         `THE HEARTH GAINS ${gained} FIRE`,
@@ -938,13 +945,14 @@ export class RealmSystem {
     const quiet = (r.giantWakes ?? 0) === 0;
     this.fewestWakes = Math.min(this.fewestWakes ?? Infinity, r.giantWakes ?? 0);
     this.jotunheimCleared = true;
-    const firstTime = !this.hasHearthstone;
-    this.hasHearthstone = true;
+    const had = this.hearthstoneLevel;
+    this.hearthstoneLevel = raised(had);
+    const better = this.hearthstoneLevel !== had;
     this.ctx.addScore(quiet ? 450 : 340);
     this.ctx.events.push("boon");
     this.leave("heimdall");
     const fire = this.ctx.fire;
-    fire.maxFuel = Math.max(fire.maxFuel, HEARTHSTONE_MAX_FUEL);
+    this.ctx.syncUpgradeStats();
     const before = fire.fuel;
     fire.fuel = Math.min(fire.maxFuel, fire.fuel + fuelHome);
     this.setLevel();
@@ -952,7 +960,7 @@ export class RealmSystem {
     const gained = Math.round(fire.fuel - before);
     this.lastTrip = {
       destination: r.kind, outcome: "heimdall", day: this.ctx.day,
-      emberLeft: fuelHome, gained, gift: firstTime ? "hearthstone" : undefined,
+      emberLeft: fuelHome, gained, gift: better ? "hearthstone" : undefined,
     };
     this.ctx.openStoryCard({
       kind: "left",
@@ -965,8 +973,8 @@ export class RealmSystem {
         "YOU WAKE BY YOUR FIRE WITH A DEEPER HEARTH.",
       ],
       costs: [
-        firstTime
-          ? `GIANT'S HEARTHSTONE: THE HEARTH NOW HOLDS ${HEARTHSTONE_MAX_FUEL}`
+        better
+          ? `GIANT'S HEARTHSTONE${had ? " II" : ""}: THE HEARTH NOW HOLDS ${fire.maxFuel}`
           : "THE HEARTHSTONE WARMS YOUR FIRE AGAIN",
         `GIANTS WOKEN ${r.giantWakes ?? 0} · BEST ${this.fewestWakes}${quiet ? " · +110 SCORE" : ""}`,
         `THE HEARTH GAINS ${gained} FIRE`,
@@ -1163,8 +1171,8 @@ export class RealmSystem {
   save(): RealmSave | undefined {
     const lit = this.litPosts.flatMap((on, i) => on ? [i] : []);
     if (!lit.length && !this.climbs && !this.gift && !this.lastTrip && !this.ratatoskrTalked &&
-      this.rimeResinDay === null && !this.niflheimCleared && !this.jotunheimCleared && !this.hasHearthstone &&
-      !this.svartalfheimCleared && !this.hasGrate && !this.muspelheimCleared && !this.muspelCoalUsed &&
+      this.rimeResinDay === null && !this.niflheimCleared && !this.jotunheimCleared && !this.hearthstoneLevel &&
+      !this.svartalfheimCleared && !this.grateLevel && !this.muspelheimCleared && !this.muspelCoalUsed &&
       !this.helheimCleared && !this.lastFallWood) {
       return undefined;
     }
@@ -1177,9 +1185,11 @@ export class RealmSystem {
       rimeResinDay: this.rimeResinDay ?? undefined,
       niflheimCleared: this.niflheimCleared || undefined,
       jotunheimCleared: this.jotunheimCleared || undefined,
-      hasHearthstone: this.hasHearthstone || undefined,
+      hasHearthstone: this.hearthstoneLevel > 0 || undefined,
+      hearthstoneRaised: this.hearthstoneLevel === 2 || undefined,
       svartalfheimCleared: this.svartalfheimCleared || undefined,
-      hasGrate: this.hasGrate || undefined,
+      hasGrate: this.grateLevel > 0 || undefined,
+      grateRaised: this.grateLevel === 2 || undefined,
       muspelheimCleared: this.muspelheimCleared || undefined,
       muspelCoalUsed: this.muspelCoalUsed || undefined,
       fewestWakes: this.fewestWakes,
@@ -1198,9 +1208,9 @@ export class RealmSystem {
     this.rimeResinDay = save?.rimeResinDay ?? null;
     this.niflheimCleared = !!save?.niflheimCleared;
     this.jotunheimCleared = !!save?.jotunheimCleared;
-    this.hasHearthstone = !!save?.hasHearthstone;
+    this.hearthstoneLevel = !save?.hasHearthstone ? 0 : save.hearthstoneRaised ? 2 : 1;
     this.svartalfheimCleared = !!save?.svartalfheimCleared;
-    this.hasGrate = !!save?.hasGrate;
+    this.grateLevel = !save?.hasGrate ? 0 : save.grateRaised ? 2 : 1;
     this.muspelheimCleared = !!save?.muspelheimCleared;
     this.muspelCoalUsed = !!save?.muspelCoalUsed;
     this.coalAt = -Infinity;
@@ -1208,7 +1218,6 @@ export class RealmSystem {
     this.fewestFlares = save?.fewestFlares;
     this.helheimCleared = !!save?.helheimCleared;
     this.lastFallWood = save?.lastFallWood ?? 0;
-    if (this.hasHearthstone) this.ctx.fire.maxFuel = Math.max(this.ctx.fire.maxFuel, HEARTHSTONE_MAX_FUEL);
   }
 }
 

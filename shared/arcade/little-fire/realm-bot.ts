@@ -5,6 +5,7 @@
  * recorder drive it one tick at a time, before `sim.step()`.
  */
 import { caveAttackHits } from "./cave-boss";
+import { CAVE_TILE } from "./cave";
 import { trapHoldsWay } from "./cave-traps";
 import type { HuskBrain } from "./foes";
 import type { Enemy, LittleFireSim } from "./sim";
@@ -34,6 +35,8 @@ interface Wits {
   shun?: (at: Spot) => boolean;
   /** Out of reach: not worth going back for. */
   beyond?: (at: Spot) => boolean;
+  /** Foes left for good, across a river. */
+  behind?: (at: Spot) => boolean;
   /** A foe to leave alone. */
   spare?: Enemy | null;
   /** Whether to press the button on offer. */
@@ -105,6 +108,28 @@ function muspelheim(sim: LittleFireSim, realm: Muspelheim, side: Side): Wits {
   };
 }
 
+/** Out of a dead end: the first step of the shortest walk to anywhere north of `y`. */
+function wayRound(sim: LittleFireSim, y: number): Spot | null {
+  const at = (v: number) => Math.floor(v / CAVE_TILE) * CAVE_TILE + CAVE_TILE / 2, h = sim.hero;
+  const start = { x: at(h.x), y: at(h.y) }, from = new Map<string, Spot>([[`${start.x},${start.y}`, start]]);
+  const queue: Spot[] = [start];
+  for (const spot of queue) {
+    if (spot.y >= y) {
+      let step = spot;
+      for (let back = from.get(`${step.x},${step.y}`)!; back !== start && back !== step; back = from.get(`${step.x},${step.y}`)!) step = back;
+      return step;
+    }
+    if (queue.length > 600) return null;
+    for (const [dx, dy] of [[0, 1], [1, 0], [-1, 0], [0, -1]]) {
+      const next = { x: spot.x + dx * CAVE_TILE, y: spot.y + dy * CAVE_TILE }, key = `${next.x},${next.y}`;
+      if (from.has(key) || !sim.canWalkTo(next.x, next.y, false)) continue;
+      from.set(key, spot);
+      queue.push(next);
+    }
+  }
+  return null;
+}
+
 function jotunheim(sim: LittleFireSim, realm: Jotunheim, side: Side): Wits {
   const h = sim.hero, room = Math.max(0, realm.reached), c = realm.chase;
   const giant = realm.sleepers.find(g => g.room === room && !g.slams && Math.abs(g.y - h.y) < 150);
@@ -114,10 +139,8 @@ function jotunheim(sim: LittleFireSim, realm: Jotunheim, side: Side): Wits {
   let errand: Spot | null = null;
   if (room === 4 && c.phase !== "done") {
     const { y0, y1 } = realm.causeway, ahead = Math.min(y1 - 20, h.y + 40);
-    errand = { x: Math.max(-36, Math.min(36, h.x)), y: Math.max(y0 + 40, ahead) };
-    const way = [0, -12, 12, -24, 24, -36, 36, -48, 48].map(dx => ({ x: h.x + dx, y: h.y + 18 }))
-      .find(at => Math.abs(at.x) < 50 && sim.canWalkTo(at.x, at.y, false) && sim.canWalkTo(at.x, at.y + 10, false));
-    if (way) errand = way.x === h.x ? { x: way.x, y: h.y + 30 } : way;
+    // Far enough ahead that a pocket between two breaks isn't taken for the way on.
+    errand = (h.y > y0 + 10 && wayRound(sim, Math.min(y1 - 20, h.y + 110))) || { x: Math.max(-36, Math.min(36, h.x)), y: Math.max(y0 + 40, ahead) };
   } else if (room === 2 && side > 0 && !foes.length && sim.gearClaimDay !== sim.day) errand = realm.at("C")[0];
   return {
     errand,
@@ -156,13 +179,14 @@ function helheim(sim: LittleFireSim, realm: Helheim, side: Side): Wits {
   let errand: Spot | null = null;
   if (room === 2 && h.y < f.north + 34) {
     const near = foes.some(e => !realm.isDead(e) || (far(e, h) < 60 && e.y < f.south));
-    if (realm.aboard) errand = f.y === f.north ? { x: f.x, y: f.north + 40 } : f.carried ? { x: f.x, y: f.south - 34 } : { x: f.x, y: f.y };
-    else if (h.y > f.north) errand = { x: f.x, y: f.north + 40 };
+    if (realm.aboard) errand = f.y === f.north ? { x: f.x, y: f.north + 50 } : f.carried ? { x: f.x, y: f.south - 34 } : { x: f.x, y: f.y };
+    else if (h.y > f.north) errand = { x: f.x, y: f.north + 50 };
     else if (!near) errand = f.y === f.south ? { x: f.x, y: f.south } : f.to === f.south ? { x: f.x, y: f.south - 30 } : realm.at("B").filter(at => at.y < f.south)[0];
   } else if (room === 1 && side < 0 && realm.bearer && !realm.pack && !foes.some(e => e !== realm.bearer && far(e, h) < 90)) errand = realm.bearer;
   return {
     errand,
     beyond: at => h.y > f.north && at.y < f.north,
+    behind: at => h.y > f.north + 20 && at.y < f.south,
     // They stand still in the light: never on top of one.
     lure: foe => (foe.lost && far(foe, h) < 14 ? { x: foe.x, y: foe.y - 34 } : null),
     spare: side > 0 || room !== 1 ? realm.bearer : null,
@@ -232,7 +256,7 @@ export class RoomBot {
     const prompt = rooms.prompt;
     if (prompt?.can && !prompt.label.startsWith("GO HOME") && (wits.press?.() ?? true)) sim.realmSystem.interact();
 
-    const awake = sim.enemies.filter(e => e.hp > 0 && e !== wits.spare).sort((a, b) => far(a, h) - far(b, h));
+    const awake = sim.enemies.filter(e => e.hp > 0 && e !== wits.spare && !wits.behind?.(e)).sort((a, b) => far(a, h) - far(b, h));
     const foe = awake[0];
     // Marked ground first: out of it by the shortest open way, with a dash for the big blows.
     const struck = (at: Spot) => !!wits.danger?.(at)

@@ -39,11 +39,11 @@ const FORGE_REACH = 34;
 export const SVARTALFHEIM: RealmPlan = {
   style: { floor: [62, 63, 74], wall: [72, 71, 84], trim: [186, 136, 74], prop: "relic" },
   foes: {
-    i: { kind: "imp", breed: "forge" },
-    h: { kind: "husk" },
-    s: { kind: "spitter", breed: "forge" },
-    b: { kind: "bat", breed: "spark" },
-    j: { kind: "husk" },
+    i: { kind: "imp", breed: "forge", damage: 0.75 },
+    h: { kind: "husk", damage: 0.75 },
+    s: { kind: "spitter", breed: "forge", damage: 0.7 },
+    b: { kind: "bat", breed: "spark", damage: 0.6 },
+    j: { kind: "husk", damage: 0.75 },
   },
   props: {
     F: { foot: [3, 1], tall: true }, B: { foot: [3, 1], tall: true }, M: { foot: [3, 1], tall: true }, N: { foot: [3, 1], tall: true },

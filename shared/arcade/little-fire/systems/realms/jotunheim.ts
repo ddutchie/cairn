@@ -48,8 +48,8 @@ export const JOTUNHEIM: RealmPlan = {
   style: { floor: [92, 96, 84], wall: [66, 64, 78], trim: [140, 134, 116], prop: "stone" },
   sunk: { "~": 9, F: 1 },
   foes: {
-    g: { kind: "stalker", breed: "warg", damage: 0.66 },
-    c: { kind: "bat", breed: "crow", damage: 0.55 },
+    g: { kind: "stalker", breed: "warg", damage: 0.52 },
+    c: { kind: "bat", breed: "crow", damage: 0.4 },
     l: { kind: "crawler", breed: "louse", hp: 0.8, damage: 0.8 },
   },
   props: {
@@ -439,12 +439,13 @@ export class Jotunheim extends RoomRealm {
     const hit = Math.abs(h.x - x) <= HAND_HALF.x && Math.abs(h.y - y) <= HAND_HALF.y;
     this.breakAt(x, y);
     if (!hit) return;
-    this.toSafeGround();
+    const way = this.crossing();
+    this.toSafeGround((sx, sy) => !!way && this.joined(way, sx, sy));
     this.knockLoose(4);
     this.s.strikeHero(26, 7);
   }
 
-  /** The slabs under the hand go, unless that would cut the way on. */
+  /** The slabs under the hand go, unless that would cut the way on, or leave the hero on an island. */
   private breakAt(x: number, y: number): void {
     const { floor } = this.stage.world, keys: number[] = [];
     for (const dx of [-12, 0, 12]) for (const dy of [-6, 6]) {
@@ -452,7 +453,8 @@ export class Jotunheim extends RoomRealm {
       if (floor.has(key) && !this.pits.has(key)) keys.push(key);
     }
     for (const key of keys) this.pits.add(key);
-    if (!this.crossable()) {
+    const h = this.s.hero, way = this.crossing();
+    if (!way || (!this.pits.has(caveTileKey(h.x, h.y)) && !this.joined(way, h.x, h.y))) {
       for (const key of keys) this.pits.delete(key);
       return;
     }
@@ -462,8 +464,8 @@ export class Jotunheim extends RoomRealm {
     this.reroute();
   }
 
-  /** Whether the causeway still joins up, wide enough for boots, from one end to the other. */
-  private crossable(): boolean {
+  /** The part of the causeway wide enough for boots that joins one end to the other, or null if none does. */
+  private crossing(): ReadonlySet<number> | null {
     const { y0, y1 } = this.causeway, open = (x: number, y: number) => {
       const key = caveTileKey(x, y);
       return this.stage.world.floor.has(key) && !this.pits.has(key);
@@ -472,16 +474,22 @@ export class Jotunheim extends RoomRealm {
     const queue: [number, number][] = [], seen = new Set<number>();
     const push = (x: number, y: number) => {
       const key = caveTileKey(x, y);
-      if (seen.has(key) || !wide(x, y)) return;
+      if (y < y0 || seen.has(key) || !wide(x, y)) return;
       seen.add(key);
       queue.push([x, y]);
     };
     for (let x = -54; x <= 54; x += 12) push(x, y0 + 18);
+    let through = false;
     for (const [x, y] of queue) {
-      if (y > y1 - 24) return true;
+      if (y > y1 - 24) { through = true; continue; }
       push(x + 12, y); push(x - 12, y); push(x, y + 12); push(x, y - 12);
     }
-    return false;
+    return through ? seen : null;
+  }
+
+  /** Whether a spot is on that part: the set holds the west tile of each pair. */
+  private joined(way: ReadonlySet<number>, x: number, y: number): boolean {
+    return way.has(caveTileKey(x, y)) || way.has(caveTileKey(x - 12, y));
   }
 
   private endChase(): void {

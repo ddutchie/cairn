@@ -288,10 +288,10 @@ export function drawFirePit(f: CampFrame): void {
       // The same objects kept at the reflected hearth, now installed around the logs.
       const rs = s.realmSystem;
       const { x, y } = s.fire;
-      if (rs.hasHearthstone) {
+      if (rs.hearthstoneLevel) {
         for (const side of [-1, 1]) fb.drawMesh(cam, getStoneKeepsakeMesh(), x + side * 13, y, pitZ, 0, 1.12, 1);
       }
-      if (rs.hasGrate) {
+      if (rs.grateLevel) {
         fb.drawMesh(cam, getGrateKeepsakeMesh(), x, y - 9, pitZ + 2, 0, 1.45, 1.1);
         if (s.fire.hitNotice > 44 && !s.calm) {
           for (let i = 0; i < 5; i++) {

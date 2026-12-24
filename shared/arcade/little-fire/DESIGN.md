@@ -223,6 +223,8 @@ Each cavern has a marked cache, usually in a side wing. Clear the room to choose
 - Niflheim burns the lantern double. A hot spring feeds it back for eleven seconds, then goes cold, and softens the ice nearby while it is in use. Thin ice drops anyone who stands on it for under two seconds, for blood and two ember, and freezes over after eight. Thralls stay frozen, and nearly unhurt, until the lantern is close, then are brittle for a moment; led onto ice, they drown. Gusts in the squall blow east and take ember, but not behind a rock. The brood strikes from three pools along a marked line: if it lands on sound ice, its head sticks.
 - Helheim starts at the cavern altar, and is short and quiet on purpose. The dead stand still in any light and take half damage there. Every seven seconds the lantern gutters for two and a half, and they come. Holding it high (2 ember) burns those near and keeps them off for three seconds. Corpse candles never gutter. One of the dead wears the hero's coat and only watches until struck; it carries the lost pack, which sets Hel's terms. A bell calls the ferry over the river of blades. Garmr is chained to his post: fight him, stay beyond the chain, or feed him six ember and walk past. Hel's bargain can be declined.
 
+**Lasting gifts** rise once, on a second full clear: the Giant's Hearthstone adds 15 and then 25 to all the hearth can hold, on top of upgrades, and the Dwarf-forged Grate takes 30% and then 40% off gusts and brute bites. Going home by the root gives no gift.
+
 Return reports retain the destination, outcome and actual hearth gain after caps.
 
 ### What we are not porting

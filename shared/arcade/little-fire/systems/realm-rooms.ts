@@ -308,6 +308,8 @@ export abstract class RoomRealm {
 
   /** Whatever still stands gives up: it falls to nobody, and leaves nothing. */
   protected forget(): void { this.foes.clear(); }
+  /** Left behind for good: it still stands, but its room no longer waits for it. */
+  protected leaveBehind(e: Enemy): void { this.foes.delete(e); }
 
   /** Wake the foes of room `i`: the near ones stir at once, the rest in turn. */
   private wake(i: number, later: boolean): void {
@@ -386,13 +388,13 @@ export abstract class RoomRealm {
     });
   }
 
-  /** The ground went from under the hero: set them on the nearest that didn't. */
-  protected toSafeGround(): void {
+  /** The ground went from under the hero: set them on the nearest that didn't (and that suits). */
+  protected toSafeGround(suits?: (x: number, y: number) => boolean): void {
     const h = this.s.hero;
     if (this.s.canWalkTo(h.x, h.y, false)) return;
     for (let r = 8; r <= 90; r += 8) for (let i = 0; i < 16; i++) {
       const a = (i / 16) * Math.PI * 2, x = h.x + Math.cos(a) * r, y = h.y + Math.sin(a) * r;
-      if (!this.s.canWalkTo(x, y, false)) continue;
+      if (!this.s.canWalkTo(x, y, false) || suits && !suits(x, y)) continue;
       Object.assign(h, { x, y, z: this.s.surfaceZ(x, y) });
       return;
     }

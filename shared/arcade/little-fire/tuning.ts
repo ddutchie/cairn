@@ -98,7 +98,7 @@ export const caveDayHealth = (day: number): number => 1 + Math.min(4, Math.max(0
  */
 export const REALM_FOE_HP = 1.35;
 export const REALM_FOE_DAMAGE = 0.72;
-export const REALM_FOE_DAY_CAP = 9;
+export const REALM_FOE_DAY_CAP = 8;
 
 /** Extra cavern-boss health and damage for each day past the first. */
 export const CAVE_BOSS_HP_PER_DAY = 45;

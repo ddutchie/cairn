@@ -290,6 +290,10 @@ export class Helheim extends RoomRealm {
 
   private stepFerry(): void {
     const f = this.ferry, h = this.s.hero, on = this.aboard;
+    // Over the river: whoever is still on the other bank stays there, and the way on doesn't wait for them.
+    if (this.reached === 2 && h.y > f.north + FERRY_HALF) {
+      for (const e of this.s.enemies) if (e.y < f.south) this.leaveBehind(e);
+    }
     if (!on) { f.aboard = 0; f.carried = false; }
     if (f.y !== f.to) {
       const dy = Math.max(-FERRY_PACE, Math.min(FERRY_PACE, f.to - f.y));

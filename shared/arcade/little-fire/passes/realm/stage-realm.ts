@@ -195,7 +195,11 @@ export function drawStageRealm(f: FrameCtx): void {
     drawGates(f, cam, rooms, kit, inView);
     if (kit.keeper) {
       const at = rooms.at("K")[0];
-      if (at && inView(at.x, at.y, 40)) fb.drawMesh(cam, kit.keeper.mesh, at.x, at.y, at.z, 0, 1, 1.15);
+      if (at && inView(at.x, at.y, 40)) {
+        // They look at whoever comes, without turning their back on the hall, and breathe.
+        const look = clamp(Math.atan2(hero.x - at.x, Math.max(1, at.y - hero.y)), -0.6, 0.6) * clamp((190 - Math.hypot(hero.x - at.x, hero.y - at.y)) / 60, 0, 1);
+        fb.drawMesh(cam, kit.keeper.mesh, at.x, at.y, at.z, look, s.calm ? 1 : 1 + Math.sin(s.animT * 0.045) * 0.012, 1.15);
+      }
     }
     kit.ground2?.(f, cam, rooms);
     // The vault's chest: open once its gear is claimed.
