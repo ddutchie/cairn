@@ -3,7 +3,7 @@ import { buildRig, HUMANOID_PARTS, withSockets, type HumanoidSlots, type PartSpe
 import type { ArmorId, WeaponId } from "./equipment";
 import { FOES, foeTable } from "./foes";
 import { BIPED_PARTS as HERO_PARTS } from "./foes/biped";
-import { foeGlow, foeModel, heroGlow, heroModel, heroWeaponModel, npcModel, penguinModel, type FoeKind, type HeroClass, type NpcRole } from "./models";
+import { FOE_BREEDS, foeGlow, foeModel, heroGlow, heroModel, heroWeaponModel, npcModel, penguinModel, type FoeBreed, type FoeBreedLook, type FoeKind, type HeroClass, type NpcRole } from "./models";
 
 const PENGUIN_PARTS: PartSpec[] = [
   { name: "body", parent: -1, pivot: "bottom" },
@@ -49,6 +49,7 @@ export class CharacterRigs {
   private readonly caveFoeRigs = new Map<FoeKind, FoeRig>();
   private readonly giantFoeRigs = new Map<FoeKind, FoeRig>();
   private readonly giantCaveFoeRigs = new Map<FoeKind, FoeRig>();
+  private readonly bredFoeRigs = new Map<string, FoeRig>();
   private nextCaveWarm = 0;
   private penguinRigKit: RigKit | null = null;
   private readonly npcRigs = new Map<string, RigKit>();
@@ -116,18 +117,28 @@ export class CharacterRigs {
   }
 
   /** A foe's part rig; `cave` gives the pale, crystal-lit cavern breed, `giant` Act II's giant Titan. */
-  foeRig(kind: FoeKind, cave = false, giant = false): FoeRig {
+  foeRig(kind: FoeKind, cave = false, giant = false, breed?: FoeBreed): FoeRig {
+    if (breed) {
+      const key = `${kind}:${breed}`;
+      let bred = this.bredFoeRigs.get(key);
+      if (!bred) this.bredFoeRigs.set(key, bred = this.buildFoeRig(kind, false, giant ? GIANT_RIG_SCALE : 1, breed));
+      return bred;
+    }
     const cache = giant ? (cave ? this.giantCaveFoeRigs : this.giantFoeRigs) : (cave ? this.caveFoeRigs : this.surfaceFoeRigs);
     let r = cache.get(kind);
     if (!r) {
-      const sc = FOE_RIG_SCALE[kind] * (giant ? GIANT_RIG_SCALE : 1);
-      const model = foeModel(kind, cave), glow = foeGlow(kind, cave);
-      const spec = FOES[kind].rig;
-      const kit = buildRig(model, spec.parts, spec.classify, sc, true, glow);
-      r = { kit, slots: kit.slot, quad: spec.gait === "quad", winged: spec.gait === "winged" };
+      r = this.buildFoeRig(kind, cave, giant ? GIANT_RIG_SCALE : 1);
       cache.set(kind, r);
     }
     return r;
+  }
+
+  private buildFoeRig(kind: FoeKind, cave: boolean, scale: number, breed?: FoeBreed): FoeRig {
+    const look: FoeBreedLook | undefined = breed && FOE_BREEDS[breed];
+    const spec = FOES[kind].rig;
+    const kit = buildRig(foeModel(kind, cave, breed), spec.parts, spec.classify,
+      FOE_RIG_SCALE[kind] * scale * (look?.scale ?? 1), true, foeGlow(kind, cave, breed));
+    return { kit, slots: kit.slot, quad: spec.gait === "quad", winged: spec.gait === "winged" };
   }
 
   getPenguinRig(): RigKit {

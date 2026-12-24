@@ -1,12 +1,13 @@
 // Run with arcade:play serving on PORT. Each scene starts from a fresh game.
 // HERO picks the class. "<realm>-fight" adds a wounded imp, one of the hero's shots
 // and a shockwave, and fails if the realm draws none of them.
+// Realms built of rooms are captured by realm-rooms.mjs instead.
 import { chromium } from "playwright";
 import { build } from "esbuild";
 import { mkdir } from "node:fs/promises";
 const dir = process.env.OUT ?? "/tmp/realm-review";
 await mkdir(dir, { recursive: true });
-const maps = ["bifrost", "muspelheim", "niflheim", "jotunheim", "svartalfheim", "helheim"];
+const maps = ["bifrost", "muspelheim", "niflheim", "jotunheim", "helheim"];
 const { outputFiles } = await build({
   stdin: { resolveDir: process.cwd(), contents: maps.map(m =>
     `export * from "./shared/arcade/little-fire/${m}";`).join("\n") },
@@ -60,13 +61,13 @@ try {
       }
       const finish = {
         bifrost: m.bridgePoint(m.HEIMDALL_Y), muspelheim: m.surtrSpot(), niflheim: m.hvergelmirSpot(),
-        jotunheim: m.hallSpot(), svartalfheim: m.smithSpot(), helheim: m.helSpot(),
+        jotunheim: m.hallSpot(), helheim: m.helSpot(),
       };
       const point = stage === "gate" ? finish[name] : name === "camp" && stage ?
         m.branchSpot(m.REALM_BRANCHES.find(b => b.id === stage)) : {
         camp: m.DREAM, bifrost: m.bridgePoint(58), muspelheim: m.ventSpot(m.LAVA_VENTS[0]),
         niflheim: m.springSpot(m.HOT_SPRINGS[0]), jotunheim: m.giantSpot(m.GIANTS[0]),
-        svartalfheim: m.forgeSpot(m.FORGES[0]), helheim: m.helSpot(),
+        helheim: m.helSpot(),
       }[name];
       const trail = m[name[0] + "Trail"];
       const side = stage === "left" ? -1 : stage === "right" ? 1 : 0;
@@ -75,7 +76,6 @@ try {
       Object.assign(s.hero, { x: side ? trail.mid(y, side) : center ? center(y) : point.x, y, z: rs.floorZ(y) });
       if (stage === "flare") s.realm.ember = 30;
       if (name === "jotunheim" && stage === "shut") rs.toggleShutter();
-      if (name === "svartalfheim") s.realm.openGates = m.GATES_Y.map(gy => gy < y + 40);
       s.bannerTimer = 0;
       s.setKey("KeyW", true);
       for (let i = 0; i < 12; i++) s.step();

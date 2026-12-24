@@ -47,7 +47,7 @@ The Ranger takes a quick breath, the Mystic rises in pitch, the Warden braces, a
 
 ### Rebuilding effects
 
-To rebuild the embedded bank, unpack both Kenney archives into separate folders named `impact-sounds` and `rpg-audio` under a common directory. Place `park_ambience_birds.wav`, `park_ambience_river.wav`, `park_ambience_wind.wav` `fire.wav` and `Dark_Rainy_Night(ambience).ogg` in a sibling `field` directory. Follow the command in `scripts/bake-fire-effects.ts` with FFmpeg installed, then run `node mobile/scripts/gen-native-arcade.js`. Regenerate after changing the mapped procedural cues because the bake measures each original take to match levels. The 24 kHz mono μ-law samples decode on first use. A style-specific key keeps cached renders separate.
+To rebuild the embedded bank, unpack both Kenney archives into separate folders named `impact-sounds` and `rpg-audio` under a common directory. Place `park_ambience_birds.wav`, `park_ambience_river.wav`, `park_ambience_wind.wav` `fire.wav` and `Dark_Rainy_Night(ambience).ogg` in a sibling `field` directory. Follow the command in `scripts/bake-fire-effects.ts` with FFmpeg installed, then run `node mobile/scripts/gen-native-arcade.js`. Clips already in the bank are reused, so a cue mixed only from those needs no source files. Regenerate after changing the mapped procedural cues because the bake measures each original take to match levels. The 24 kHz mono μ-law samples decode on first use. A style-specific key keeps cached renders separate.
 
 ### Shared layers
 

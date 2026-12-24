@@ -20,7 +20,7 @@ export const CHAMPION_TRAIT_INFO: Record<ChampionTrait, { name: string; line: st
 /** What a champion of each kind is called (the trait goes in front). */
 const KIND_NAME: Record<FoeKind, string> = {
   imp: "IMP", stalker: "STALKER", brute: "BRUTE", titan: "TITAN", bat: "BAT", spitter: "SPITTER",
-  crawler: "CRAWLER", shaman: "SHAMAN", skeleton: "DANCER", thief: "THIEF", lurker: "LURKER",
+  crawler: "CRAWLER", shaman: "SHAMAN", skeleton: "DANCER", thief: "THIEF", lurker: "LURKER", husk: "HUSK",
 };
 
 /** Kinds that never come as champions (bosses, and the thief, which is about the chase). */

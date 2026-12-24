@@ -69,6 +69,7 @@ export class StageSystem {
     const { world, scenery } = this.ctx.stage!;
     const key = caveTileKey(x, y);
     if (!world.floor.has(key) || (checkGates && this.ctx.closedGateTiles().has(key))) return true;
+    if (bodies && this.ctx.stage!.pits?.has(key)) return true;
     if (walking && onCliffLip(world.floor, x, y, world.decks, z)) return true;
     // Up on a bridge deck, the props on the passage floor below are out of the way.
     const deck = world.decks.get(key);
@@ -95,7 +96,7 @@ export class StageSystem {
   private tileOpen(column: number, row: number): boolean {
     const stage = this.ctx.stage!;
     const key = caveCellKey(column, row);
-    if (stage.blocked.has(key) || stage.potTiles.get(key)?.broken === false) return false;
+    if (stage.blocked.has(key) || stage.pits?.has(key) || stage.potTiles.get(key)?.broken === false) return false;
     if (this.ctx.closedGateTiles().has(key)) return false;
     if (!stage.sluice.drained && stage.sluice.crossingTiles.has(key)) return false;
     return true;
@@ -136,12 +137,12 @@ export class StageSystem {
       // A tapped route steps round pressure plates and cracked flags; walking onto one is the player's own doing.
       const avoid = stage.trapAvoid;
       const closedGates = this.ctx.closedGateTiles();
-      const blocked = stage.blocked, potTiles = stage.potTiles;
+      const { blocked, pits, potTiles } = stage;
       const crossing = stage.sluice.drained ? null : stage.sluice.crossingTiles;
       // Only as far as the hero plus some room: it keeps the field a quarter second and may drift back.
       this.heroFlow.build(floor, tx, ty, 72, (c, r) => {
         const k = caveCellKey(c, r);
-        return !blocked.has(k) && potTiles.get(k)?.broken !== false && !closedGates.has(k) && !(crossing && crossing.has(k)) && !avoid.has(k);
+        return !blocked.has(k) && !pits?.has(k) && potTiles.get(k)?.broken !== false && !closedGates.has(k) && !(crossing && crossing.has(k)) && !avoid.has(k);
       }, decks, hero.z,
         { x: hero.x, y: hero.y, slack: 8 });
     }
@@ -236,11 +237,11 @@ export class StageSystem {
         this.climbFlowOriginY = hero.y;
         this.lastFlowBuildTick = this.ctx.t;
         const closedGates = this.ctx.closedGateTiles();
-        const blocked = stage.blocked, potTiles = stage.potTiles;
+        const { blocked, pits, potTiles } = stage;
         const crossing = stage.sluice.drained ? null : stage.sluice.crossingTiles;
         this.climbFlow.build(floor, hero.x, hero.y, this.foeFlowRadius(true), (c, r) => {
           const k = caveCellKey(c, r);
-          return !blocked.has(k) && potTiles.get(k)?.broken !== false && !closedGates.has(k) && !(crossing && crossing.has(k));
+          return !blocked.has(k) && !pits?.has(k) && potTiles.get(k)?.broken !== false && !closedGates.has(k) && !(crossing && crossing.has(k));
         }, decks, hero.z);
       }
       return this.climbFlow.next(floor, x, y, 2, decks, z);
@@ -258,11 +259,11 @@ export class StageSystem {
       this.foeFlowOriginY = hero.y;
       this.lastFlowBuildTick = this.ctx.t;
       const closedGates = this.ctx.closedGateTiles();
-      const blocked = stage.blocked, potTiles = stage.potTiles;
+      const { blocked, pits, potTiles } = stage;
       const crossing = stage.sluice.drained ? null : stage.sluice.crossingTiles;
       this.foeFlow.build(floor, hero.x, hero.y, this.foeFlowRadius(false), (c, r) => {
         const k = caveCellKey(c, r);
-        return !blocked.has(k) && potTiles.get(k)?.broken !== false && !closedGates.has(k) && !(crossing && crossing.has(k));
+        return !blocked.has(k) && !pits?.has(k) && potTiles.get(k)?.broken !== false && !closedGates.has(k) && !(crossing && crossing.has(k));
       }, decks, hero.z);
     }
     return this.foeFlow.next(floor, x, y, 2, decks, z);

@@ -67,7 +67,6 @@ import { drawCave } from "./passes/cave/cave";
 import { drawBifrost } from "./passes/realm/bifrost";
 import { drawNiflheim } from "./passes/realm/niflheim";
 import { drawJotunheim } from "./passes/realm/jotunheim";
-import { drawSvartalfheim } from "./passes/realm/svartalfheim";
 import { drawMuspelheim } from "./passes/realm/muspelheim";
 import { drawHelheim } from "./passes/realm/helheim";
 import { drawStageRealm } from "./passes/realm/stage-realm";
@@ -1173,7 +1172,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       if (s.realm.stage) drawStageRealm(this.passFrame);
       else if (s.realm.kind === "niflheim") drawNiflheim(this.passFrame);
       else if (s.realm.kind === "jotunheim") drawJotunheim(this.passFrame);
-      else if (s.realm.kind === "svartalfheim") drawSvartalfheim(this.passFrame);
       else if (s.realm.kind === "muspelheim") drawMuspelheim(this.passFrame);
       else if (s.realm.kind === "helheim") drawHelheim(this.passFrame);
       else drawBifrost(this.passFrame);

@@ -1,25 +1,29 @@
 /** Shared by the route tests and the offline video recorder. Advance one sim tick per yield. */
 import { caveBotStep } from "./autopilot";
 import { bTrail, branchSpot, bridgePoint, DREAM, HOLES, REALM_BRANCHES, type RealmBranchId } from "./bifrost";
+import { equipFor } from "./loadout";
 import { hCenterX, hTrail } from "./helheim";
 import { GIANTS, jTrail, jCenterX } from "./jotunheim";
 import type { HeroClass } from "./models";
 import { mCenterX, mTrail } from "./muspelheim";
 import { nCenterX, nTrail } from "./niflheim";
 import type { Side, Trail } from "./realm-trail";
+import { RoomBot } from "./realm-bot";
 import type { LittleFireSim } from "./sim";
-import { sCenterX, sTrail } from "./svartalfheim";
 import { HELHEIM_DAY } from "./systems/realm";
+import { ROOM_REALMS } from "./systems/realms";
 
-export function* playRealm(s: LittleFireSim, id: RealmBranchId | "helheim", hero: HeroClass = "melee", side: Side = -1) {
+export function* playRealm(s: LittleFireSim, id: RealmBranchId | "helheim", hero: HeroClass = "melee", side: Side = -1, day = id === "helheim" ? HELHEIM_DAY : 13) {
   s.startGame(hero);
-  s.day = id === "helheim" ? HELHEIM_DAY : 13;
+  s.day = day;
+  // A realm of rooms is fought, so the hero goes in with the gear of the day.
+  if (id in ROOM_REALMS) equipFor(s, day, "par");
   s.fire.fuel = 90;
   const rs = s.realmSystem;
-  const trails: Record<typeof id, Trail> = { muspelheim: mTrail, helheim: hTrail, niflheim: nTrail, jotunheim: jTrail, svartalfheim: sTrail, bifrost: bTrail };
+  const trails: Partial<Record<typeof id, Trail>> = { muspelheim: mTrail, helheim: hTrail, niflheim: nTrail, jotunheim: jTrail, bifrost: bTrail };
   const trail = trails[id];
   function steer(y: number, x: number) {
-    if (y < trail.start - 45 || y > trail.end + 28) return x;
+    if (!trail || y < trail.start - 45 || y > trail.end + 28) return x;
     return trail.mid(y, side);
   }
   if (id === "helheim") {
@@ -77,6 +81,16 @@ export function* playRealm(s: LittleFireSim, id: RealmBranchId | "helheim", hero
   move(s.hero.x, s.hero.y);
   yield "arch";
   if (id !== "bifrost" && !rs.interact()) throw Error("Branch closed");
+  if (s.realm?.rooms) {
+    // A realm of rooms is played, not walked: the bot fights its way through.
+    const bot = new RoomBot(side);
+    move(s.hero.x, s.hero.y);
+    for (let i = 0; i < 60 * 240 && s.realm; i++) {
+      bot.step(s);
+      yield "travel";
+    }
+    return;
+  }
   if (id === "jotunheim") rs.interact();
   for (let i = 0; i < 2600 && s.realm; i++) {
     const y = s.hero.y, ahead = y + 6;
@@ -97,10 +111,7 @@ export function* playRealm(s: LittleFireSim, id: RealmBranchId | "helheim", hero
         break;
       }
       case "niflheim": x = nCenterX(ahead); break;
-      case "svartalfheim":
-        if (rs.canLightForge) rs.interact();
-        x = sCenterX(ahead);
-        break;
+      default: throw Error(`No route through ${id}`);
     }
     move(steer(ahead, x), ahead);
     yield "travel";

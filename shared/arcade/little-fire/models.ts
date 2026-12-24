@@ -488,7 +488,19 @@ export function npcModel(role: NpcRole, accent: string, household = -1): Model {
  * skeleton that fights to its troupe's beat), ember thief (steals fuel from
  * the fire and runs) and snow lurker (Act IV: hides under the snow, bursts out).
  */
-export type FoeKind = "imp" | "stalker" | "brute" | "titan" | "bat" | "spitter" | "crawler" | "shaman" | "skeleton" | "thief" | "lurker";
+export type FoeKind = "imp" | "stalker" | "brute" | "titan" | "bat" | "spitter" | "crawler" | "shaman" | "skeleton" | "thief" | "lurker" | "husk";
+
+/**
+ * A realm's own colours on a known body: hides shift toward `hide`, every glow
+ * turns to `glow`. `scale` makes it bigger or smaller than its kind.
+ */
+export interface FoeBreedLook { hide: string; mix: number; glow: string; scale?: number }
+export const FOE_BREEDS = {
+  /** Svartalfheim: soot and copper, lit from inside. */
+  spark: { hide: "#4a2a1c", mix: 0.72, glow: "#ffb02e", scale: 0.86 },
+  forge: { hide: "#5a5560", mix: 0.62, glow: "#ff8a2e" },
+} as const satisfies Record<string, FoeBreedLook>;
+export type FoeBreed = keyof typeof FOE_BREEDS;
 
 type Voxel = (x: number, y: number, z: number) => string | null;
 
@@ -509,11 +521,12 @@ const FOE_GLOW: Record<FoeKind, Record<string, number>> = {
   skeleton: { "#b8ffe0": 1, "#7dffc0": 0.7 },
   thief: { "#ffd36b": 1, "#ffb347": 0.9, "#ff6a2a": 0.6 },
   lurker: { "#7fe9ff": 1, "#a8d7ff": 0.6 },
+  husk: { "#ff9a3d": 1, "#ff6a2a": 0.75 },
 };
 
 const FOE_SIZE: Record<FoeKind, [number, number, number]> = {
   imp: [9, 9, 12], stalker: [9, 16, 11], brute: [13, 13, 16], titan: [15, 15, 20], bat: [13, 9, 9],
-  spitter: [11, 11, 12], crawler: [13, 14, 7], shaman: [9, 9, 16], skeleton: [9, 7, 15], thief: [9, 9, 12], lurker: [11, 9, 13],
+  spitter: [11, 11, 12], crawler: [13, 14, 7], shaman: [9, 9, 16], skeleton: [9, 7, 15], thief: [9, 9, 12], lurker: [11, 9, 13], husk: [13, 11, 16],
 };
 
 const FOE_VOXELS: Record<FoeKind, Voxel> = {
@@ -761,6 +774,33 @@ const FOE_VOXELS: Record<FoeKind, Voxel> = {
     if (z === 12) return dx <= 1 && dy >= -1 ? "#f4f8fc" : null;
     return fur;
   },
+  // Forge husk: an empty suit of dwarf plate facing −Y, slab shoulders and a
+  // grated chest with the last of a furnace behind it, a hammer for one fist.
+  husk: (x, y, z) => {
+    const dx = Math.abs(x - 6), dy = y - 5;
+    const iron = (x + y + z) % 3 ? "#6b6a75" : "#5b5a65";
+    const dark = "#33323a", bronze = "#a8783e";
+    if (z < 5) {
+      if (dx < 1 || dx > 3 || dy < -1 || dy > 1) return null;
+      return z === 0 ? dark : z === 4 ? bronze : iron;
+    }
+    // Arms from the slab shoulders: the west one ends in a hammer head.
+    if (dx >= 4) {
+      if (z >= 10 && z <= 13 && Math.abs(dy) <= 2) return z === 13 ? bronze : dx === 6 ? dark : iron;
+      if (x < 6 && z >= 3 && z <= 6 && dx >= 4 && dy >= -4 && dy <= 1) return dy === -4 ? "#8f8e9a" : z === 6 ? bronze : dark;
+      return dx <= 5 && z >= 4 && z <= 9 && dy >= -1 && dy <= 1 ? (z === 4 ? bronze : iron) : null;
+    }
+    // Barrel chest with a glowing grate.
+    if (z <= 12) {
+      if (Math.abs(dy) > 3 || (dx === 3 && Math.abs(dy) === 3)) return null;
+      if (dy === -3 && z >= 7 && z <= 10 && dx <= 2) return dx % 2 ? dark : z === 8 ? "#ff9a3d" : "#ff6a2a";
+      return z === 5 || z === 12 ? bronze : iron;
+    }
+    // Low bucket helm with one slit.
+    if (dx > 2 || Math.abs(dy) > 2) return null;
+    if (z === 14 && dy === -2) return dx <= 1 ? "#ff9a3d" : dark;
+    return z === 15 ? (dx <= 1 && Math.abs(dy) <= 1 ? bronze : null) : iron;
+  },
   // Ember thief: a hunched ash-grey sneak facing −Y, a glowing sack of stolen
   // embers slung on its back (+Y) and ember eyes.
   thief: (x, y, z) => {
@@ -868,8 +908,9 @@ const FOE_VOXELS: Record<FoeKind, Voxel> = {
 };
 
 /** Glowing colours (with emissive strength) for a foe's rig; the cave variant's crystal tints included. */
-export function foeGlow(kind: FoeKind, cave = false): Record<string, number> {
+export function foeGlow(kind: FoeKind, cave = false, breed?: FoeBreed): Record<string, number> {
   const glow = FOE_GLOW[kind];
+  if (breed) return Object.fromEntries(Object.entries(glow).map(([hex, emit]) => [breedTint(hex, true, FOE_BREEDS[breed]), emit]));
   if (!cave || BONE_WHITE.has(kind)) return glow;
   const out: Record<string, number> = {};
   // Softer than the surface glow: the cave is dark enough that full strength blooms to white.
@@ -893,25 +934,38 @@ function caveTint(hex: string, glowing: boolean): string {
   return lerpHex(hex, target, 0.58);
 }
 
+function breedTint(hex: string, glowing: boolean, look: FoeBreedLook): string {
+  const n = parseInt(hex.slice(1), 16);
+  const lum = ((n >> 16) * 0.3 + ((n >> 8) & 255) * 0.59 + (n & 255) * 0.11) / 255;
+  if (glowing) return lerpHex(look.glow, "#fff6dc", Math.max(0, lum - 0.6) * 0.8);
+  // Keep the model's light and dark so its shape still reads.
+  return lerpHex(hex, lerpHex("#0c0a0e", look.hide, Math.min(1.5, 0.55 + lum * 1.6)), look.mix);
+}
+
 /** Kinds that keep their own colours underground (bone stays bone). */
 const BONE_WHITE: ReadonlySet<FoeKind> = new Set(["skeleton"]);
 
 const foeCache = new Map<string, Model>();
 
-export function foeModel(kind: FoeKind, cave = false): Model {
-  if (BONE_WHITE.has(kind)) cave = false;
-  const key = cave ? `${kind}:cave` : kind;
+export function foeModel(kind: FoeKind, cave = false, breed?: FoeBreed): Model {
+  if (BONE_WHITE.has(kind) || breed) cave = false;
+  const key = breed ? `${kind}:${breed}` : cave ? `${kind}:cave` : kind;
   const hit = foeCache.get(key);
   if (hit) return hit;
   const [w, d, h] = FOE_SIZE[kind];
   const voxel = FOE_VOXELS[kind];
   const glow = FOE_GLOW[kind];
-  const m = makeModel(w, d, h, cave
+  const m = makeModel(w, d, h, breed
+    ? (x, y, z) => {
+      const c = voxel(x, y, z);
+      return c && breedTint(c, c in glow, FOE_BREEDS[breed]);
+    }
+    : cave
     ? (x, y, z) => {
       const c = voxel(x, y, z);
       return c && caveTint(c, c in glow);
     }
-    : voxel, { emissive: new Set(Object.keys(foeGlow(kind, cave))) });
+    : voxel, { emissive: new Set(Object.keys(foeGlow(kind, cave, breed))) });
   foeCache.set(key, m);
   return m;
 }

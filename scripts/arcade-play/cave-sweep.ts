@@ -9,15 +9,12 @@
  * The bot fights well and never panics, so read the numbers as a floor on how
  * easy a cavern is: if the bot reaches the boss near full health, a player will too.
  */
-import { HEARTHPLATE_DAY, TRAILCOAT_DAY } from "../../shared/arcade/little-fire/equipment";
 import { DEMO_ARCADE_PROJECTS } from "@cairn/shared/arcade/pixel/arcade-data";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import { caveBotStep } from "@cairn/shared/arcade/little-fire/autopilot";
+import { equipFor, type GearTier as Tier } from "@cairn/shared/arcade/little-fire/loadout";
 import type { HeroClass } from "@cairn/shared/arcade/little-fire/models";
-import { relicOffer, takeRelic } from "@cairn/shared/arcade/little-fire/relics";
 import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
-
-type Tier = "lean" | "par" | "strong";
 
 interface RunReport {
   result: "cleared" | "fell" | "timed out";
@@ -56,35 +53,11 @@ if (days.some(d => !Number.isInteger(d) || d < 1) || !Number.isInteger(seeds) ||
   throw new Error("Usage: arcade:cave-sweep -- [days=1-9|1,3,5] [all|range|magic|melee] [seeds] [lean,par,strong] [--runs]");
 }
 
-/** Gear a run could have by `day` at each tier. */
-function equip(sim: LittleFireSim, day: number, tier: Tier, world: number): void {
-  sim.day = day;
-  sim.nightsSurvived = day - 1;
-  const crafts = tier === "lean" ? 0 : tier === "par" ? Math.floor(day / 3) : Math.floor(day / 2) + 1;
-  for (const npc of sim.npcs) npc.level = Math.min(npc.maxLevel, crafts);
-  if (tier !== "lean" && day >= TRAILCOAT_DAY) sim.armor = tier === "strong" && day >= HEARTHPLATE_DAY ? "hearthplate" : "trailcoat";
-  if ((tier === "par" && day >= 4) || (tier === "strong" && day >= 3)) {
-    sim.hasForgedWeapon = true;
-    sim.weapon = "forge";
-  }
-  // One relic per cavern cleared before today (every day at strong, every other day at par), up to the three carried.
-  const relicCount = tier === "lean" ? 0 : tier === "par" ? Math.floor((day - 1) / 2) : day - 1;
-  for (let i = 0; i < relicCount; i++) {
-    const offer = relicOffer((world * 7919 + day * 131 + i) >>> 0, sim.heroClass, sim.relics, false);
-    // Take the class relic first, then whichever stacks onto one already carried, then the first offered.
-    const pick = offer.find(id => sim.relics.some(r => r.id === id)) ?? offer[0];
-    const next = pick ? takeRelic(sim.relics, pick, sim.relics.length >= 3 ? 0 : undefined) : null;
-    if (next) sim.relics = next;
-  }
-  sim.syncUpgradeStats();
-  sim.hero.hp = sim.hero.maxHp;
-}
-
 function runCave(cls: HeroClass, day: number, tier: Tier, world: number): RunReport {
   const projects = DEMO_ARCADE_PROJECTS.map(p => ({ ...p, id: `${p.id}-sweep-${world}` }));
   const sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "touch", projects });
   sim.startGame(cls);
-  equip(sim, day, tier, world);
+  equipFor(sim, day, tier, world);
   sim.discoverCave();
   const mouth = sim.caveEntrance;
   if (!mouth) throw new Error("No walkable cavern entrance");

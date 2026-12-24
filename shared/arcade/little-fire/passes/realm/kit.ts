@@ -1,0 +1,105 @@
+/**
+ * What a realm built of rooms needs from its art: colours, a mesh for each
+ * mark, what hangs on its walls, its gates and pools, and its keeper.
+ * `stage-realm.ts` draws all of it the same way for every realm.
+ */
+import type { LowPoly } from "../../../pixel/lowpoly";
+import { LowPoly as Builder } from "../../../pixel/lowpoly";
+import type { Cam3D, Mesh3D, RigPointLight } from "../../../pixel/raster3d";
+import { mulberry32 } from "../../../pixel/terrain";
+import type { StageMark } from "../../stage-plan";
+import type { RoomRealm } from "../../systems/realm-rooms";
+import type { FrameCtx } from "../frame";
+import { buildNoLod } from "../stage";
+
+type RGB = readonly [number, number, number];
+
+/** How a mark looks right now. */
+export interface PropLook {
+  mesh: Mesh3D;
+  /** Off the mark, in world units. */
+  dx?: number; dy?: number; dz?: number;
+  yaw?: number;
+  scale?: number;
+  tint?: number;
+  /** 0 to 255: burns with its own light. */
+  glow?: number;
+  light?: { z: number; dy?: number; rgb: RGB; power: number; range: number };
+  flame?: { z: number; dy?: number; size: number };
+}
+
+export interface RealmKit<R extends RoomRealm = RoomRealm> {
+  accent: string;
+  /** Fog, and the sky's top. */
+  fog: RGB;
+  fogEnd?: number;
+  ambient: RGB;
+  ground: RGB;
+  sun: RGB;
+  /** The burst of a small thing breaking. */
+  spark: { color: string; flash: [number, number, number] };
+  prop: (realm: R, char: string, at: StageMark, i: number, t: number) => PropLook | null;
+  /** Marks that lie flat and need no lights: drawn first, under everything. */
+  flat?: string;
+  /** Stands against walls that face the camera, one every few tiles, by room. */
+  walls?: (room: number) => readonly Mesh3D[];
+  /** Small things along the foot of the walls. */
+  litter?: (room: number) => readonly Mesh3D[];
+  gate: { frame: Mesh3D; bars: Mesh3D; /** The bars' own width, scaled to the gap. */ width: number };
+  sideGate?: { frame: Mesh3D; bars: Mesh3D };
+  bridge?: Mesh3D;
+  /** A pool's colour, and how much it glows. Null leaves it a dark drop. */
+  pool: (realm: R, room: number, t: number) => { rgb: RGB; glow: number; z?: number } | null;
+  keeper?: { mesh: Mesh3D; light: RGB };
+  /** Everything only this realm has, on the ground and over it. */
+  ground2?: (f: FrameCtx, cam: Cam3D, realm: R) => void;
+  extra?: (f: FrameCtx, cam: Cam3D, realm: R, lights: RigPointLight[]) => void;
+  lights?: (realm: R, t: number) => RigPointLight[];
+  /** Its meshes by name, for the model viewer. */
+  gallery: Record<string, () => Mesh3D>;
+  /** What the bar under the health says besides the ember. */
+  status?: (realm: R) => { text: string; color: string } | null;
+}
+
+/** Build a mesh once, the first time it is asked for. */
+export function mesh(seed: number, build: (m: LowPoly) => void): () => Mesh3D {
+  let made: Mesh3D | null = null;
+  return () => {
+    if (made) return made;
+    const m = new Builder(mulberry32(seed), true);
+    build(m);
+    return made = buildNoLod(m);
+  };
+}
+
+/** A filled disc on the floor, for a warning or a hot spot. */
+export function floorDisc(fb: FrameCtx["fb"], cam: Cam3D, x: number, y: number, z: number, r: number, [cr, cg, cb]: RGB, glow: number, stipple = true): void {
+  const lights = fb.lights, was = fb.glowPaint;
+  fb.setLights(null);
+  fb.stipple = stipple;
+  fb.glowPaint = glow;
+  const n = 14;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2, b = ((i + 1) / n) * Math.PI * 2;
+    fb.drawTri(cam, x, y, z, x + Math.cos(a) * r, y + Math.sin(a) * r, z, x + Math.cos(b) * r, y + Math.sin(b) * r, z, cr, cg, cb, false);
+  }
+  fb.stipple = false;
+  fb.glowPaint = was;
+  fb.setLights(lights);
+}
+
+/** A ring on the floor. */
+export function floorRing(fb: FrameCtx["fb"], cam: Cam3D, x: number, y: number, z: number, r: number, width: number, [cr, cg, cb]: RGB, glow: number): void {
+  const lights = fb.lights, was = fb.glowPaint;
+  fb.setLights(null);
+  fb.glowPaint = glow;
+  const n = 20;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2, b = ((i + 1) / n) * Math.PI * 2;
+    const ax = Math.cos(a), ay = Math.sin(a), bx = Math.cos(b), by = Math.sin(b), q = r - width;
+    fb.drawTri(cam, x + ax * q, y + ay * q, z, x + ax * r, y + ay * r, z, x + bx * r, y + by * r, z, cr, cg, cb, false);
+    fb.drawTri(cam, x + ax * q, y + ay * q, z, x + bx * r, y + by * r, z, x + bx * q, y + by * q, z, cr, cg, cb, false);
+  }
+  fb.glowPaint = was;
+  fb.setLights(lights);
+}

@@ -207,6 +207,13 @@ Rune posts cost 2 ember to light, stay lit for the run (saved), light the deck r
 | Svartalfheim | Spend three at the gate forge | Spend six at the rune forge for a later bonus |
 | Helheim | Add four wood to the salvage offer | Reduce the fire price to four |
 
+**Realms built of rooms.** Svartalfheim is a fight like a cave run, on the cave's tiles: rooms in order, gates that stay shut until a room is won, a boss that turns on the realm's rule, then the keeper. A full trip takes a bot 45 to 100 seconds.
+
+- Foes cost HP. Falling by HP or by ember wakes the hero at the hearth, which keeps burning.
+- Each kill leaves a cinder worth 1 ember, up to 5 a room.
+- A root at the way in leads home with the lantern's fire and no gift.
+- Svartalfheim spends ember. Lighting a forge (3, or 6 for the rune forge) opens the way, mends a fifth of the hero's HP, heats the floor grates and starts the drop hammers. A husk's plate takes about a fifth of a blow until heat or a hammer softens it. The Unfinished takes 30% until it is lured over a slag channel (2 ember). A vault (4 ember) holds the day's cave gear.
+
 Helheim starts at the cavern altar. Its path changes the terms of the final bargain. The hero can still decline. In Muspelheim a vent costs six heat and requires ten, so repeated attacks cannot exploit the four-heat floor. Return reports retain the destination, outcome and actual hearth gain after caps.
 
 ### What we are not porting

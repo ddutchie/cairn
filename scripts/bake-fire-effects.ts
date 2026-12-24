@@ -8,6 +8,7 @@ import { measureTones, scaleTones } from "../shared/arcade/pixel/mastering";
 import { dbToGain } from "../shared/arcade/pixel/loudness";
 import { sampleSlice } from "../shared/arcade/pixel/synth";
 import { decodeClip } from "../shared/arcade/little-fire/decode-clip";
+import { clips as baked } from "../shared/arcade/little-fire/effects.generated";
 
 const impact = (name: string) => [0, 1, 2].map(i => `impact-sounds/Audio/${name}_00${i}`);
 const rpg = (...names: string[]) => names.map(name => "rpg-audio/Audio/" + name);
@@ -72,6 +73,7 @@ const cues: Record<string, string[] | ReturnType<typeof hit>[]> = {
   "foe-ambient-thief": [hit(pant, 1.34, 0, 1, .25), hit(leather, 1.15, .09, .14, .2)],
   "foe-ambient-shaman": [hit(grunts, 1.22), hit(grunts, .98, .24, .56, .29)],
   "foe-ambient-growl": [hit(growls, .9, 0, 1, .48)],
+  "foe-ambient-husk": [hit(growls, .7, 0, 1, .4), hit(coins, .62, .06, .4, .2)],
   "foe-ambient-heavy": [hit(creature("troll_01", "troll_02", "troll_03"), .84, 0, 1, .51)],
   "foe-ambient-titan": [hit(creature("roar_01", "roar_02", "roar_03"), .66, 0, 1, .68), hit(growls, .59, .09, .35, .61)],
   // Drips land with the visible particles. Keep their attacks short, with the host providing the room tail.
@@ -124,6 +126,7 @@ const cues: Record<string, string[] | ReturnType<typeof hit>[]> = {
   "amb-move-shaman": [hit(cloth, .88, 0, 1, .35), hit(wood, 1.25, .09, .24, .15)],
   "amb-move-thief": [hit(leather, 1.24, 0, 1, .19), hit(coins, 1.17, .08, .18, .12)],
   "amb-move-lurker": [hit(cloth, .68, 0, 1, .31)],
+  "amb-move-husk": [hit(heavy, .92, 0, 1, .2), hit(coins, .71, .05, .4, .16)],
   "amb-move-brute": [hit(heavy, .79, 0, 1, .32), hit(leather, .85, .06, .36, .23)],
   "amb-move-titan": [hit(impact("impactWood_heavy"), .54, 0, 1, .55), hit(impact("impactMining"), .67, .085, .36, .3)],
 
@@ -144,7 +147,8 @@ const cues: Record<string, string[] | ReturnType<typeof hit>[]> = {
   "amb-work-nomad": [hit(leather, .92), hit(wood, .85, .28, .3)],
   "amb-bridge": [hit(rpg("creak1", "creak2", "creak3"), .83, 0, 1, .56)],
 };
-const clips: Record<string, string> = {};
+// Clips already baked are kept, so a new cue mixed from them needs none of the sources.
+const clips: Record<string, string> = { ...baked };
 // Borrow only the voiced centres of words. Each character stays in one register.
 const speech = (file: string, start: number, duration: number) =>
   field(file, [start], duration, "highpass=f=95,lowpass=f=5600", .014, .035)[0];

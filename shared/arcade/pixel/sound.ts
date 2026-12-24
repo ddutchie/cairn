@@ -185,6 +185,7 @@ const LITTLE_FIRE_CUES = {
   ],
   "foe-ambient-growl": [tone("noise", 370, 0.27, 0.24, 0, 190), tone("triangle", 120, 0.22, 0.14, 0.04, 83)],
   "foe-ambient-bat": [tone("triangle", 1250, 0.075, 0.14, 0, 1950), tone("noise", 950, 0.13, 0.14, 0.04, 360)],
+  "foe-ambient-husk": [tone("triangle", 138, 0.24, 0.2, 0, 96), tone("square", 410, 0.05, 0.05, 0.02, 380), tone("noise", 520, 0.2, 0.16, 0.05, 210)],
   "foe-ambient-heavy": [tone("triangle", 104, 0.22, 0.24, 0, 63), tone("noise", 265, 0.26, 0.24, 0.015, 105)],
   "water-drop-light": [tone("triangle", 1420, 0.085, 0.22, 0, 610), tone("noise", 2100, 0.06, 0.14, 0.002, 650)],
   "water-drop-deep": [tone("triangle", 780, 0.13, 0.24, 0, 315), tone("triangle", 1120, 0.10, 0.09, 0.047, 400)],

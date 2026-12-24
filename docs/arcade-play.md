@@ -207,4 +207,12 @@ Append `-fight` to a realm (`helheim-fight`) to check that foes, shots and shock
 
 `npm run arcade:realms` plays every realm down both forks with each class. It prints time, foes, HP lost and ember, then a `play` and a `draw` hash per realm. Name realms to run only those: `npm run arcade:realms -- niflheim`. Compare the hashes before and after a change that should not affect a realm.
 
+Realms built of rooms (`systems/realms/`) are fought, so a bot plays them (`realm-bot.ts`), with the gear of the day from `loadout.ts`. `realm-rooms.mjs` captures every room as the bot goes through:
+
+```bash
+OUT=/tmp/rooms HERO=melee SIDE=1 DAY=13 AT=1,5 node scripts/arcade-play/realm-rooms.mjs svartalfheim 2 3
+```
+
+`AT` is seconds after walking into a room, and the trailing numbers limit it to those rooms. The hero's HP is held above 40% so the trip always ends; set `FAIR=1` to let the bot fall.
+
 Run `node scripts/arcade-play/record-realms.mjs` separately with Chrome and ffmpeg installed. Append lowercase realm IDs to limit the run, for example `muspelheim bifrost`. This replaces the corresponding left and right MP4s in ignored `scratch/realms/`. The recorder renders scripted melee runs offline at 30 fps with brief holds on decisions and no audio. Helheim uses 5,000 HP to isolate cavern navigation. Its right clip skips the shared approach to the altar. Use live play to check sound, challenge and frame pacing.

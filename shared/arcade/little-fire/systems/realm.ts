@@ -28,25 +28,25 @@ import {
   nTrail, onNiflheim,
 } from "../niflheim";
 import { GIANTS, giantSpot, HALL_REACH, HALL_Y, hallSpot, jCenterX, jFloorZ, onJotunheim } from "../jotunheim";
-import {
-  FORGES, forgeSpot, GATES_Y, nearLitForge, onSvartalfheim, sTrail, sCenterX, SMITH_REACH, SMITH_Y, smithSpot,
-} from "../svartalfheim";
 import { mCenterX, mTrail, nearVent, onMuspelheim, SURTR_REACH, SURTR_Y, surtrSpot } from "../muspelheim";
 import { hCenterX, hTrail, HEL_PACT_Y, HEL_REACH, HEL_Y, helSpot, onHelheim } from "../helheim";
 import { inValhalla } from "../oaths";
-import { BURN_DAY, CAVE_FALL_HP, WORLD_R } from "../tuning";
+import { BURN_DAY, CAVE_FALL_HP, EMBER_DRAIN, EMBER_MAX, WORLD_R } from "../tuning";
 import type { Enemy, StoryCard } from "../sim";
 import { FOES } from "../foes";
 import { GREYBOX, GREYBOX_FOES } from "../greybox";
 import type { TileStage } from "../stage";
 import { buildStage, type StageMark, type StagePlan } from "../stage-plan";
 import type { SimCtx } from "./ctx";
+import type { RealmPrompt, RoomRealm } from "./realm-rooms";
+import { Svartalfheim } from "./realms/svartalfheim";
+
+export { EMBER_DRAIN, EMBER_MAX };
 
 /** The day the World Tree's root opens: dawn of Act II. */
 export const ROOT_DAY = 4;
 /** Fuel each take at the reflected hearth moves into the lantern, and the most the lantern holds. */
 export const EMBER_STEP = 10;
-export const EMBER_MAX = 30;
 /** The real hearth must keep at least this much after a take. */
 export const HEARTH_KEEP = 35;
 /** How close the hero must stand to the root to enter, to the reflected hearth to take, to the doorway to leave, or to Ratatoskr / a branch. */
@@ -65,8 +65,6 @@ const RATATOSKR_GOSSIP: readonly string[] = [
   "BRING BACK FIRE, NOT ASH. BOTH ENDS OF THE TREE ARE KEEPING SCORE.",
   "THE OLD KEEPER CLIMBED FURTHER THAN YOU HAVE. STILL, YOU MADE IT PAST THE DOOR.",
 ];
-/** The ember's steady burn on the bridge, per tick (0.25 fuel a second). */
-export const EMBER_DRAIN = 0.25 / 60;
 /** Niflheim's cold drains the ember twice as fast as the Bifröst. */
 export const NIFLHEIM_DRAIN = EMBER_DRAIN * 2;
 /** The day Niflheim's branch opens in Act II. */
@@ -88,8 +86,6 @@ export const GIANT_SLAM_COST = 5;
 export const HEARTHSTONE_MAX_FUEL = 115;
 /** The day Svartalfheim's branch opens in Act III. */
 export const SVARTALFHEIM_DAY = 7;
-/** How close the hero must stand to light a cold dwarf forge. */
-const FORGE_REACH = 42;
 /** Damage multiplier for gusts and brute bites with the Dwarf-forged Grate (30% less). */
 export const GRATE_DAMAGE_MULT = 0.7;
 /** The day Muspelheim's branch opens in Act IV. */
@@ -143,6 +139,8 @@ export interface RealmState {
   kind: "bifrost" | "niflheim" | "jotunheim" | "svartalfheim" | "muspelheim" | "helheim" | "greybox";
   /** Tile ground, for a realm built of rooms: it walks, fights and draws as a cavern does. */
   stage?: TileStage;
+  /** What happens in those rooms (`realm-rooms.ts`). */
+  rooms?: RoomRealm;
   /** The stage's marks by letter, as its plan names them. */
   marks?: ReadonlyMap<string, readonly StageMark[]>;
   /** Jötunheim: whether the lantern shutter is closed (dimmer glow, half drain, stealth). */
@@ -151,9 +149,6 @@ export interface RealmState {
   giantSlams?: Record<number, number>;
   /** Jötunheim: how many times a sleeping giant was woken this trip. */
   giantWakes?: number;
-  /** Svartalfheim: which forges have been lit and which gates are open. */
-  litForges?: boolean[];
-  openGates?: boolean[];
   /** Muspelheim: active flare timer and count of flares this trip. */
   flareTicks?: number;
   flares?: number;
@@ -183,11 +178,6 @@ export interface RealmState {
   iceVy?: number;
   /** Niflheim frost-wraith chill slow ticks remaining. */
   chillTimer?: number;
-  /** Svartalfheim gate vertical lift progress (0 = closed, 1 = raised into ceiling). */
-  gateLift?: number[];
-  /** Svartalfheim falling slag telegraphs in Halls 2 & 3. */
-  slag?: { x: number; y: number; timer: number; max: number }[];
-  slagCd?: number;
   /** Hel's Hall bargain choice prompt open. */
   helBargain?: boolean;
   pact?: "wood" | "fire";
@@ -207,7 +197,8 @@ export interface LastTrip {
   cause?: "cold" | "flare" | "empty" | "blow";
   gained?: number;
   gift?: string;
-  outcome: "heimdall" | "fell";
+  /** `back`: walked home by a root, with the lantern's fire and no gift. */
+  outcome: "heimdall" | "fell" | "back";
   emberLeft: number;
   day: number;
 }
@@ -237,12 +228,14 @@ export type RealmCtx = Pick<SimCtx,
   | "addScore" | "banner" | "burst" | "calm" | "canWalkTo" | "caveAttempted" | "caveEntrances" | "day" | "enemies" | "events"
   | "fire" | "groundHeight" | "hasOath" | "hero" | "nextId" | "particles" | "phase" | "pops" | "rand" | "riverCenterY" | "riverHalfWidth"
   | "rocks" | "seed" | "shake" | "soundAt" | "state" | "suspendSurface" | "surfaceZ" | "tellStory" | "trees" | "village"
-  | "resetRoutes" | "spawnWaveEnemy" | "stepEnemies" | "stepTraps" | "t" | "stepProjectiles" | "stepParticles"> & {
+  | "damageEnemy" | "knockHeroDown" | "resetRoutes" | "shockwaves" | "spawnBoss" | "spawnWaveEnemy" | "strikeHero" | "stepEnemies" | "stepTraps" | "t" | "stepProjectiles" | "stepParticles"> & {
   /** Moves the hero on the bridge (input, dash, auto-attack), as `stepHero` does on the surface. */
   readonly stepRealmHero: () => void;
   readonly openStoryCard: (card: StoryCard) => void;
   /** Clears held keys, drags and a walk target, so nothing carries across a scene change. */
   readonly clearMovementInput: () => void;
+  /** Set out a gear cache at a spot in a realm (null takes it away). It is the cavern's cache: one claim a day. */
+  readonly offerVault: (at: { x: number; y: number; z: number } | null) => void;
 };
 
 export class RealmSystem {
@@ -434,7 +427,6 @@ export class RealmSystem {
     if (this.realm?.stage) return this.ctx.canWalkTo(x, y, false, z);
     if (this.realm?.kind === "niflheim") return onNiflheim(x, y);
     if (this.realm?.kind === "jotunheim") return onJotunheim(x, y);
-    if (this.realm?.kind === "svartalfheim") return onSvartalfheim(x, y, this.realm.openGates ?? [], this.realm.gateLift);
     if (this.realm?.kind === "muspelheim") return onMuspelheim(x, y);
     if (this.realm?.kind === "helheim") return onHelheim(x, y);
     if (inDreamCamp(x, y)) return true;
@@ -566,6 +558,40 @@ export class RealmSystem {
     this.ctx.clearMovementInput();
   }
 
+  /** Set out into a realm built of rooms. */
+  private enterRooms(r: RealmState, rooms: RoomRealm): void {
+    Object.assign(r, { rooms, stage: rooms.stage, marks: rooms.marks, emberMax: Math.max(r.emberMax, r.ember) });
+    this.ctx.resetRoutes();
+    this.ctx.enemies.length = 0;
+    Object.assign(this.ctx.hero, rooms.at("@")[0], { yaw: 0, vx: 0, vy: 0, dashTimer: 0 });
+    this.ctx.clearMovementInput();
+  }
+
+  /** One tick in a realm built of rooms, and its end. */
+  private stepRooms(r: RealmState, rooms: RoomRealm): void {
+    if (!this.stepStage(r)) return;
+    rooms.step();
+    if (this.ctx.hero.hp <= 0) return;
+    r.ember -= rooms.drain;
+    if (r.ember <= 0) this.emberOut();
+    else if (rooms.ended === "home") {
+      this.lastTrip = { destination: r.kind, outcome: "back", emberLeft: Math.round(r.ember), gained: Math.round(r.ember), day: this.ctx.day };
+      this.leave("out");
+    }
+    else if (rooms.ended === "keeper") this.reachKeeper(r);
+  }
+
+  private reachKeeper(r: RealmState): void {
+    switch (r.kind) {
+      case "svartalfheim": this.reachMasterSmith(r); break;
+    }
+  }
+
+  /** What the contextual button offers in a realm built of rooms. */
+  get prompt(): RealmPrompt | null {
+    return this.realm?.rooms?.prompt ?? null;
+  }
+
   /** One tick of moving and fighting on tiles. False when a blow or a trap ended the trip. */
   private stepStage(r: RealmState): boolean {
     r.t++;
@@ -607,60 +633,9 @@ export class RealmSystem {
     if (!r || !this.inCamp || this.svartalfheimBlocked !== null) return false;
     r.kind = "svartalfheim";
     r.crossed = true;
-    r.litForges = FORGES.map(() => false);
-    r.openGates = GATES_Y.map(() => false);
-    r.emberMax = Math.max(r.emberMax, r.ember);
     this.ctx.caveAttempted = true;
-    this.ctx.enemies.length = 0;
-    Object.assign(this.ctx.hero, { x: sCenterX(18), y: 18, z: 0, yaw: 0, vx: 0, vy: 0, dashTimer: 0 });
-    this.ctx.clearMovementInput();
+    this.enterRooms(r, new Svartalfheim(this.ctx, r));
     this.ctx.banner("SVARTALFHEIM · LIGHT THE FORGES TO OPEN THE GATES", "#ffa85c");
-    return true;
-  }
-
-  /** Nearby unlit dwarf forge id, or -1. */
-  get forgeToLight(): number {
-    const r = this.realm;
-    if (!r || r.kind !== "svartalfheim") return -1;
-    const h = this.ctx.hero;
-    const lit = r.litForges ?? [];
-    let nearest = -1, reach = FORGE_REACH;
-    for (const f of FORGES) {
-      if (lit[f.id] || r.openGates?.[f.opensGate]) continue;
-      const p = forgeSpot(f);
-      const d = Math.hypot(p.x - h.x, p.y - h.y);
-      if (d < reach) { nearest = f.id; reach = d; }
-    }
-    return nearest;
-  }
-
-  get canLightForge(): boolean {
-    const i = this.forgeToLight;
-    if (i < 0) return false;
-    return (this.realm?.ember ?? 0) > FORGES[i].cost + 0.5;
-  }
-
-  /** Spend ember fuel to light a cold dwarf forge and open its heavy iron gate. */
-  lightForge(id: number): boolean {
-    const r = this.realm;
-    if (!r || r.kind !== "svartalfheim") return false;
-    const f = FORGES.find(o => o.id === id);
-    if (!f || id !== this.forgeToLight) return false;
-    const lit = r.litForges ?? (r.litForges = FORGES.map(() => false));
-    const gates = r.openGates ?? (r.openGates = GATES_Y.map(() => false));
-    if (lit[f.id] || r.ember <= f.cost + 0.5) return false;
-    r.ember -= f.cost;
-    lit[f.id] = true;
-    r.gateLift ??= GATES_Y.map(() => 0);
-    gates[f.opensGate] = true;
-    this.ctx.soundAt("world-gate", { x: sCenterX(GATES_Y[f.opensGate]), y: GATES_Y[f.opensGate] });
-    const p = forgeSpot(f);
-    this.ctx.burst(p.x, p.y, 18, "#ffa85c", 18);
-    this.ctx.soundAt("world-fire-light", p);
-    this.ctx.events.push("feed");
-    this.ctx.events.push("sting-level");
-    this.ctx.addScore(f.id === 3 ? 140 : 80);
-    this.ctx.pops.push({ text: `${f.name} LIT · GATE RISING`, color: "#ffd58c", x: p.x, y: p.y, z: 32, life: 60 });
     return true;
   }
 
@@ -817,6 +792,7 @@ export class RealmSystem {
     if (trip.cause === "flare") return "MUSPELHEIM BURST YOUR LANTERN. VENT EARLIER.";
     if (trip.cause === "blow") return `${place} STRUCK YOU DOWN. THE FIRE CALLED YOU BACK.`;
     if (trip.outcome === "fell") return `YOUR LAST SPARK DIED IN ${place}.`;
+    if (trip.outcome === "back") return `YOU TURNED BACK IN ${place}. WISE, FOR A WALKER.`;
     const gift = trip.gift ? ` · ${trip.gift.toUpperCase()}` : "";
     return `${place} · ${Math.round(trip.gained ?? trip.emberLeft)} FIRE HOME${gift}`;
   }
@@ -892,6 +868,7 @@ export class RealmSystem {
   get light(): number {
     const r = this.realm;
     if (!r || r.ember <= 0) return 0;
+    if (r.rooms) return r.rooms.sight(emberLight(r.ember));
     if (r.kind === "jotunheim" && r.shuttered) return SHUTTER_LIGHT;
     return emberLight(r.ember);
   }
@@ -899,18 +876,18 @@ export class RealmSystem {
   /** Whether a lit post, hot spring, or lit dwarf forge warms the hero. */
   get warm(): boolean {
     const h = this.ctx.hero;
+    if (this.realm?.rooms) return this.realm.rooms.warm;
     if (this.realm?.kind === "niflheim") return inSpring(h.x, h.y);
     if (this.realm?.kind === "jotunheim") return false;
-    if (this.realm?.kind === "svartalfheim") return nearLitForge(h.x, h.y, this.realm.litForges ?? []);
     return POSTS.some((_, i) => this.litPosts[i] && Math.hypot(postSpot(i).x - h.x, postSpot(i).y - h.y) <= POST_WARMTH);
   }
 
   /** Whether the contextual button has something to do. */
   get canInteract(): boolean {
     if (this.realm?.kind === "greybox") return false;
+    if (this.realm?.rooms) return !!this.prompt?.can;
     if (this.realm?.kind === "muspelheim") return this.realm.ember >= VENT_MIN;
     if (this.realm?.kind === "jotunheim") return true;
-    if (this.realm?.kind === "svartalfheim") return this.canLightForge;
     return this.canLightPost || this.canTakeEmber ||
       (this.atNiflheimBranch && this.niflheimBlocked === null) ||
       (this.atJotunheimBranch && this.jotunheimBlocked === null) ||
@@ -922,9 +899,14 @@ export class RealmSystem {
   /** The contextual action inside the tree. */
   interact(): boolean {
     if (!this.realm || this.realm.catchT > 0 || this.realm.kind === "greybox") return false;
+    if (this.realm.rooms) {
+      const prompt = this.prompt;
+      if (!prompt?.can) return false;
+      prompt.act();
+      return true;
+    }
     if (this.realm.kind === "jotunheim") return this.toggleShutter();
     if (this.realm.kind === "muspelheim") return this.ventSpark();
-    if (this.realm.kind === "svartalfheim") return this.canLightForge && this.lightForge(this.forgeToLight);
     if (this.canLightPost) return this.lightPost(this.postToLight);
     if (this.canTakeEmber) return this.takeEmber();
     if (this.atNiflheimBranch && this.niflheimBlocked === null) return this.enterNiflheim();
@@ -961,6 +943,10 @@ export class RealmSystem {
       this.ctx.fire.fuel = Math.max(1, this.ctx.fire.fuel - BURN_DAY);
       this.setLevel();
     }
+    if (r.rooms) {
+      this.stepRooms(r, r.rooms);
+      return;
+    }
     if (r.kind === "greybox") {
       this.stepGreybox(r);
       return;
@@ -971,10 +957,6 @@ export class RealmSystem {
     }
     if (r.kind === "jotunheim") {
       this.stepJotunheim(r);
-      return;
-    }
-    if (r.kind === "svartalfheim") {
-      this.stepSvartalfheim(r);
       return;
     }
     if (r.kind === "muspelheim") {
@@ -1172,62 +1154,6 @@ export class RealmSystem {
     const hall = hallSpot();
     if (Math.hypot(h.x - hall.x, h.y - hall.y) <= HALL_REACH || h.y >= HALL_Y - HALL_REACH * 0.7) {
       this.reachGiantHall(r);
-    }
-  }
-
-  /** Step Svartalfheim: ember burns slowly outside lit forges, falling slag in Halls 2–3, animated gates, and the Master Smith. */
-  private stepSvartalfheim(r: RealmState): void {
-    r.t++;
-    const h = this.ctx.hero;
-    this.ctx.stepRealmHero();
-    h.z = 0;
-    this.ctx.stepProjectiles();
-    this.ctx.stepParticles();
-    // Smoothly slide open gates into the ceiling.
-    const openGates = r.openGates ?? [];
-    const lift = r.gateLift ?? (r.gateLift = GATES_Y.map((_, i) => openGates[i] ? 1 : 0));
-    for (let i = 0; i < GATES_Y.length; i++) {
-      if (openGates[i] && lift[i] < 1) {
-        lift[i] = Math.min(1, lift[i] + 0.032);
-        if (lift[i] === 1) this.ctx.soundAt("impact-stone", { x: sCenterX(GATES_Y[i]), y: GATES_Y[i] });
-      }
-    }
-    // Falling molten slag hazard in Halls 2 & 3 (telegraphed orange ground ring).
-    const slag = r.slag ?? (r.slag = []);
-    for (let i = slag.length - 1; i >= 0; i--) {
-      const s = slag[i];
-      s.timer--;
-      if (s.timer <= 0) {
-        this.ctx.burst(s.x, s.y, 4, "#ff7248", 12);
-        this.ctx.soundAt("fire-sputter", { x: s.x, y: s.y });
-        if (Math.hypot(h.x - s.x, h.y - s.y) <= 18 && h.dashTimer <= 0) {
-          r.ember -= 2.5;
-          if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 2.5);
-          this.ctx.pops.push({ text: "-2.5 SLAG!", color: "#ff6b4a", x: h.x, y: h.y, z: 24, life: 45 });
-        }
-        slag.splice(i, 1);
-      }
-    }
-    if (h.y >= GATES_Y[0] + 40 && h.y < SMITH_Y - 120) {
-      r.slagCd = (r.slagCd ?? 90) - 1;
-      if (r.slagCd <= 0) {
-        r.slagCd = 105 + Math.floor(this.ctx.rand() * 55);
-        const sy = Math.min(SMITH_Y - 140, h.y + 28 + (this.ctx.rand() - 0.3) * 44);
-        const sx = sTrail.active(sy)
-          ? sTrail.mid(sy, h.x < sCenterX(h.y) ? -1 : 1) + (this.ctx.rand() - 0.5) * 26
-          : sCenterX(sy) + (this.ctx.rand() - 0.5) * 64;
-        this.ctx.soundAt("amb-cave-pebbles", { x: sx, y: sy });
-        slag.push({ x: sx, y: sy, timer: 68, max: 68 });
-      }
-    }
-    if (!this.warm) r.ember -= EMBER_DRAIN * 0.85;
-    if (r.ember <= 0) {
-      this.emberOut();
-      return;
-    }
-    const sm = smithSpot();
-    if (Math.hypot(h.x - sm.x, h.y - sm.y) <= SMITH_REACH || h.y >= SMITH_Y - SMITH_REACH * 0.7) {
-      this.reachMasterSmith(r);
     }
   }
 
@@ -1431,7 +1357,7 @@ export class RealmSystem {
   /** Reach the Master Smith: receive the Dwarf-forged Grate (30% less gust/brute hearth loss). */
   private reachMasterSmith(r: RealmState): void {
     const fuelHome = Math.max(0, r.ember);
-    const bonusForge = !!r.litForges?.[3];
+    const bonusForge = (r.rooms as Svartalfheim).lit.has("N");
     this.svartalfheimCleared = true;
     const firstTime = !this.hasGrate;
     this.hasGrate = true;
@@ -1827,6 +1753,7 @@ export class RealmSystem {
     if (!r) return;
     const ember = Math.max(0, r.ember);
     this.realm = null;
+    this.ctx.offerVault(null);
     this.restoreSurface?.();
     this.restoreSurface = null;
     this.ctx.clearMovementInput();

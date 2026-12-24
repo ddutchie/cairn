@@ -14,8 +14,6 @@ import { drawMovingRig, drawRig, humanoidPose, posePart } from "../../../pixel/r
 import { hash2, mulberry32, rgb } from "../../../pixel/terrain";
 import { drawVoxelFlame } from "../../../pixel/voxels";
 import { CAVE_TILE, caveTileKey, CRYPT_FROM } from "../../cave";
-import { buildCaveBossRig } from "../../cave-boss-models";
-import { drawCaveBoss, drawCaveImpact, drawCaveTelegraph } from "../../cave-boss-visual";
 import { drawCaveChest } from "../../cave-chest-visual";
 import { CAVE_CHUNK, buildSluiceWaterMesh, caveTerrain } from "../../cave-chunks";
 import { drawCaveBurrow, drawCaveCascade, drawCaveGrowth } from "../../cave-habitats";
@@ -23,12 +21,9 @@ import { CAVE_STEP } from "../../cave-relief";
 import { drawCaveRuin } from "../../cave-ruin-models";
 import { CAVE_DRIP_LAND_TICK, caveDripCycle, nearbyCaveScenery } from "../../cave-scenery";
 import { gearAffixLine, gearBase, isWeapon, legendaryPerk, RARITY_COLOR } from "../../equipment";
-import { titanBrain } from "../../foes";
 import { getForestMeshes } from "../../models";
 import { MAX_RELICS, RELIC_BY_ID, relicColor, relicLine } from "../../relics";
-import { FOES } from "../../foes";
 import type { LittleFireSim } from "../../sim";
-import { evaluateFoe, foeTint, shatterFoe } from "../foes";
 import type { FrameCtx } from "../frame";
 import { appendSkyBoltLights, drawSkyBolts, skyBoltFlash } from "../projectiles";
 import { drawHearingDebug, drawSlamRings } from "../fx";
@@ -37,7 +32,7 @@ import { drawActionButton, drawBossBar, drawHudHealth } from "../hud/hud";
 import { drawDebugOverlays, recordDebugLights } from "../hud/debug";
 import { drawEnemyHealthBars } from "../hud/overlays";
 import { drawGameOver } from "../hud/panels";
-import { CAVE_IMPACT_TICKS, LiveFoe } from "../shared";
+import { drawStageFoes } from "../stage-foes";
 import { buildNoLod, drawStageProps, drawStageTerrain, rgbHex } from "../stage";
 import { drawCaveTraps } from "./traps-map";
 
@@ -714,63 +709,11 @@ export function drawCave(f: CaveFrame): void {
   prof?.end("props-drops");
   prof?.end("props");
   prof?.begin("actors");
-  const onFloor = (x: number, y: number) => room.floor.has(caveTileKey(x, y));
-  const ground = (x: number, y: number) => s.surfaceZ(x, y);
-  for (const e of s.enemies) {
-    if (e.caveAttack && e.hp > 0) {
-      drawCaveTelegraph(fb, cam, e.caveAttack, e.accent, onFloor, ground);
-    }
-  }
-  for (const impact of f.caveImpacts) {
-    drawCaveImpact(fb, cam, impact.attack, impact.color, (s.animT - impact.start) / CAVE_IMPACT_TICKS, onFloor, ground);
-  }
-  const caveSeen = new Map<number, LiveFoe>();
-  for (const e of s.enemies) {
-    if (e.hp <= 0) continue;
-    const phase = s.animT * 0.2 + e.id;
-    if (e.caveBoss) {
-      let rig = f.caveBossRigs.get(e.accent);
-      if (!rig) {
-        rig = buildCaveBossRig(e.caveBoss);
-        f.caveBossRigs.set(e.accent, rig);
-      }
-      const yaw = -e.yaw + Math.PI;
-      const xf = drawCaveBoss(fb, cam, rig, e.caveBoss, e.x, e.y, e.z, yaw, phase, e.caveAttack, titanBrain(e)!.slamRecover, e.hitFlash,
-        { ground, time: s.animT, enraged: titanBrain(e)!.enraged, calm: s.calm, dazed: (e.caveDazed ?? 0) > 0 });
-      caveSeen.set(e.id, { kind: e.kind, cave: true, kit: rig, x: e.x, y: e.y, z: e.z, yaw, xf });
-      continue;
-    }
-    if (e.nest) {
-      const pulse = s.calm ? 0.5 : clamp(1 - e.nest.timer / 60, 0, 1);
-      drawCaveBurrow(fb, cam, e.x, e.y, e.z, pulse, e.hitFlash);
-      continue;
-    }
-    const rig = f.rigs.foeRig(e.kind, !!e.cave);
-    // Sleepers hold still and sit darker until they stir.
-    const asleep = (e.dormant ?? 0) > 0;
-    const look = evaluateFoe(f, e, rig, { asleep });
-    const yaw = -e.yaw + Math.PI;
-    const drawZ = FOES[e.kind].climb ? Math.max(e.z, s.surfaceZ(e.x, e.y, e.z)) : e.z;
-    const tint = foeTint(e, look.glow, Math.hypot(e.x - hero.x, e.y - hero.y), 1, true);
-    const xf = drawMovingRig(e, fb, cam, rig.kit, look.pose, e.x, e.y, drawZ, yaw, tint, 1, look.pitch, 0, look.squash);
-    caveSeen.set(e.id, { kind: e.kind, cave: !!e.cave, x: e.x, y: e.y, z: drawZ, yaw, xf });
-  }
-  // Cavern kills shatter too, in the crystal breed's colours.
-  for (const d of s.deaths) {
-    const was = f.liveFoes.get(d.id) ?? caveSeen.get(d.id);
-    if (!was?.xf) continue;
-    shatterFoe(f, was, d);
-    const flash = FOES[d.kind].look.deathFlash ?? { dz: 10, rgb: [0.55, 0.8, 1.0] as const, power: 1.1, size: 20, radius: 105 };
-    if (!s.calm) f.flashes.add(was.x, was.y, was.z + flash.dz, ...flash.rgb, flash.power, flash.size, flash.radius);
-  }
-  s.deaths.length = 0;
-  f.liveFoes = caveSeen;
-  {
-    // On `fxT`, so pieces drift by fractions of a tick through slow motion instead of jumping.
-    const { steps } = f.debrisTick.tick(s.fxT, s.worldVersion);
-    for (let left = steps; left > 1e-6; left -= 1) f.debris.step((x, y) => s.surfaceZ(x, y), Math.min(1, left));
-    f.debris.draw(fb, cam);
-  }
+  drawStageFoes(f, cam, cave, e => {
+    if (!e.nest) return false;
+    drawCaveBurrow(fb, cam, e.x, e.y, e.z, s.calm ? 0.5 : clamp(1 - e.nest.timer / 60, 0, 1), e.hitFlash);
+    return true;
+  });
   if (reveal) {
     drawChestPresent(f, cam, stageX, stageY, stageZ, opening);
   } else {

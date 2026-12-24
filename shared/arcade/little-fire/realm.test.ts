@@ -10,7 +10,6 @@ import {
   HOT_SPRINGS, HVERGELMIR_Y, hvergelmirSpot, inSpring, nCenterX, nFloorZ, NIFLHEIM_X, nTrail, onNiflheim, springSpot,
 } from "./niflheim";
 import { GIANTS, giantSpot, HALL_Y, hallSpot, jCenterX, jFloorZ, JOTUNHEIM_X, jTrail, onJotunheim } from "./jotunheim";
-import { FORGES, forgeSpot, GATES_Y, sTrail, onSvartalfheim, sCenterX, SMITH_Y, smithSpot, SVARTALFHEIM_X } from "./svartalfheim";
 import { LAVA_VENTS, mCenterX, MUSPELHEIM_X, nearVent, mTrail, onMuspelheim, SURTR_Y, surtrSpot, ventSpot } from "./muspelheim";
 import { hCenterX, HEL_Y, HELHEIM_X, helSpot, hTrail, onHelheim } from "./helheim";
 import { OATH_BY_ID } from "./oaths";
@@ -530,42 +529,6 @@ describe("Jötunheim, the giants' hills", () => {
   });
 });
 
-describe("Svartalfheim, the dwarf forges", () => {
-  it("sits far off the valley with closed gates blocking each hall until lit", () => {
-    expect(SVARTALFHEIM_X).toBeGreaterThan(90000);
-    expect(onSvartalfheim(sCenterX(GATES_Y[0]), GATES_Y[0], [false, false, false])).toBe(false);
-    expect(onSvartalfheim(sCenterX(GATES_Y[0]), GATES_Y[0], [true, false, false])).toBe(true);
-    expect(onSvartalfheim(smithSpot().x, smithSpot().y, [true, true, true])).toBe(true);
-  });
-
-  it("spends ember to light forges, opens gates, and grants the Dwarf-forged Grate", () => {
-    const sim = atRoot(SVARTALFHEIM_DAY);
-    sim.fire.fuel = 80;
-    sim.realmSystem.climb();
-    Object.assign(sim.hero, { x: DREAM.x, y: DREAM.y });
-    sim.realmSystem.takeEmber();
-    sim.realmSystem.takeEmber();
-    expect(sim.realmSystem.enterSvartalfheim()).toBe(true);
-    expect(sim.realm?.kind).toBe("svartalfheim");
-
-    const f0 = FORGES[0];
-    const p = forgeSpot(f0);
-    Object.assign(sim.hero, { x: p.x, y: p.y - 16, z: 0 });
-    const before = sim.realm!.ember;
-    expect(sim.realmSystem.forgeToLight).toBe(f0.id);
-    expect(sim.realmSystem.lightForge(f0.id)).toBe(true);
-    expect(sim.realm!.ember).toBeCloseTo(before - f0.cost, 1);
-    expect(sim.realm!.openGates?.[0]).toBe(true);
-
-    Object.assign(sim.hero, { x: sCenterX(SMITH_Y), y: SMITH_Y - 12, z: 0 });
-    sim.step();
-    expect(sim.realm).toBeNull();
-    expect(sim.storyCard?.title).toBe("THE MASTER SMITH");
-    expect(sim.realmSystem.hasGrate).toBe(true);
-    expect(sim.realmSystem.svartalfheimCleared).toBe(true);
-  });
-});
-
 describe("Muspelheim, the realm of fire", () => {
   it("sits far off the valley with six lava vents", () => {
     expect(MUSPELHEIM_X).toBeGreaterThan(110000);
@@ -760,22 +723,6 @@ it("stops the slide and clears lingering chill in a warm spring", () => {
   expect(s.realm).toMatchObject({ chillTimer: 0, iceVy: 0, ember: 20 });
 });
 
-it("selects the nearer twin forge, commits the choice and waits for the bars", () => {
-  const s = atRoot(SVARTALFHEIM_DAY);
-  s.climbWorldTree();
-  takeEmbers(s, 2);
-  s.realmSystem.enterSvartalfheim();
-  Object.assign(s.hero, forgeSpot(FORGES[3]));
-  s.hero.x -= 16;
-  expect(s.realmSystem.forgeToLight).toBe(3);
-  expect(s.realmSystem.interact()).toBe(true);
-  expect(s.realmSystem.forgeToLight).toBe(-1);
-  const y = GATES_Y[2];
-  expect(s.realmSystem.walkable(sCenterX(y), y)).toBe(false);
-  for (let t = 0; t < 32; t++) s.realmSystem.step();
-  expect(s.realmSystem.walkable(sCenterX(y), y)).toBe(true);
-});
-
 it("previews a capped bargain and never invents a lost pack", () => {
   const s = atRoot(HELHEIM_DAY);
   s.realmSystem.enterHelheim();
@@ -812,7 +759,7 @@ describe("Playable realm routes", () => {
 describe("split terrain", () => {
   for (const [trail, walkable] of [
     [bTrail, onBridge], [mTrail, onMuspelheim], [nTrail, onNiflheim],
-    [jTrail, onJotunheim], [sTrail, onSvartalfheim], [hTrail, onHelheim],
+    [jTrail, onJotunheim], [hTrail, onHelheim],
   ] as const) {
     it(`keeps both routes through ${trail.labels.join(" / ")} open and the gap impassable`, () => {
       for (let y = trail.start; y <= trail.end; y += trail.step / 2) {

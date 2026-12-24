@@ -14,6 +14,8 @@ export const NO_TILES: ReadonlySet<number> = new Set();
 export type TileStage =
   & Pick<CaveLayout, "blocked" | "built" | "collapses" | "gates" | "potTiles" | "scenery" | "trapAvoid" | "traps">
   & {
+    /** Tiles feet can't cross but shots can: a pool, a gap whose bridge is up, a low prop. The owner may change it, with a new `gateStamp`. */
+    pits?: ReadonlySet<number>;
     world: Pick<CaveLayout["world"], "decks" | "floor" | "halfLength" | "pots">;
     /** The flooded crossing. A stage without a lake has a drained one, out of reach. */
     sluice: Pick<CaveLayout["sluice"], "crossingTiles" | "drained" | "lakeCells" | "x" | "y">;

@@ -50,6 +50,9 @@ export const NPC_TOPUP_GAIN = 45;
 export const NPC_TOPUP_COST = 1;
 
 /** Ticks a cavern boss reels after charging into rock. */
+/** The most fuel a lantern holds inside the World Tree, and its steady burn per tick (0.25 a second). */
+export const EMBER_MAX = 30;
+export const EMBER_DRAIN = 0.25 / 60;
 export const CAVE_BOSS_DAZE = 75;
 
 /** How far a wound-up strike still reaches when it lands: step out of the ring to dodge. */
@@ -79,6 +82,19 @@ export const CAVE_DEPTH_GROWTH = 0.05;
 export const CAVE_DAY_DAMAGE_GROWTH = 0.06;
 /** Extra cave foe health per day from the fifth to the eighth, when the forge and relics come online. */
 export const CAVE_LATE_HP_GROWTH = 0.08;
+
+/** Foes on tile ground hit harder each day, so a late trip keeps pace with the camp's upgrades. */
+export const caveDayDamage = (day: number): number => 1 + Math.max(0, day - 1) * CAVE_DAY_DAMAGE_GROWTH;
+/** And from day 5 they take longer to fell, once the forge and relics come online. */
+export const caveDayHealth = (day: number): number => 1 + Math.min(4, Math.max(0, day - 4)) * CAVE_LATE_HP_GROWTH;
+
+/**
+ * A World Tree realm's foes, over a cavern's of the same day: tougher, softer
+ * hitting (there is no resting between rooms), and level from day 9, as gear is.
+ */
+export const REALM_FOE_HP = 1.35;
+export const REALM_FOE_DAMAGE = 0.72;
+export const REALM_FOE_DAY_CAP = 9;
 
 /** Extra cavern-boss health and damage for each day past the first. */
 export const CAVE_BOSS_HP_PER_DAY = 45;

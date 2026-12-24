@@ -1,6 +1,6 @@
 # A Little Fire: realms depth plan
 
-Planned 2026-12-23 against `af4acc5d`. Phases 0 and 1 are built. On 2026-12-23 the stop after phase 2 was lifted: all phases run on, one commit each.
+Planned 2026-12-23 against `af4acc5d`. Phases 0 to 2 are built. On 2026-12-23 the stop after phase 2 was lifted: all phases run on, one commit each.
 
 `REALMS-POLISH-PLAN.md` fixed trust, feedback and accounting. This plan covers what it left alone: the realms are still short, flat corridors with almost nothing to fight. More decoration will not close that gap. The realms need the caves' space, foes and climaxes.
 
@@ -168,7 +168,7 @@ Each phase is its own PR with before and after captures.
 |---|---|---|---|
 | 0. Faults and baseline (done) | The list above, a committed measuring script, realm hashes | S | All classes' attacks are visible; hashes are stable |
 | 1. Stage engine (done) | Let the cave's walking, routing, sight, traps and terrain read a shared `stage` | L | A grey-box room has a working fight; cave hashes are unchanged |
-| 2. Svartalfheim pilot | Grey box, then foes, boss, art, sound | L | Passes the review below |
+| 2. Svartalfheim pilot (done) | Grey box, then foes, boss, art, sound | L | Passes the review below |
 | 3. Muspelheim | First open-air realm; rising lava | L | Same review |
 | 4. Jötunheim | Giant-scale terrain, stealth, chase | L | Same review |
 | 5. Niflheim | Breaking ice, serpent | M | Same review |
@@ -185,6 +185,13 @@ The original plan stopped after phase 2 to play the pilot. Each realm still has 
 - `stage-plan.ts` builds a stage from rows of text, near the origin. Letters become marks the realm reads.
 - `passes/stage.ts` draws the rock, supports and pots for both. `passes/realm/stage-realm.ts` is the shared realm frame.
 - `greybox.ts` is the proving room. `realm-review.mjs greybox` captures it.
+
+### Realms built of rooms (from phase 2)
+
+- `systems/realm-rooms.ts` runs what every such realm shares: a plan of rooms in text, foes that wake as the hero walks in, a second wave, gates, bridges, cinders, the boss, the keeper and the root home. Each realm is a subclass in `systems/realms/` with its own rule.
+- `passes/realm/kit.ts` is what a realm's art must supply; `stage-realm.ts` draws it. `passes/stage-foes.ts` draws foes and bosses for caves and realms alike.
+- `realm-boss-looks.ts` re-carves a cavern boss's body for each realm's own.
+- `realm-bot.ts` plays them. `realm-rooms.test.ts` runs every class through every such realm.
 
 ### Engineering notes
 

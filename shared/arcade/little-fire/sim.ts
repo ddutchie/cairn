@@ -1,7 +1,7 @@
 import type { AttractMode } from "./attract";
 import { ScrollView } from "../pixel/scroll-view";
 import { SlowMotion } from "../pixel/slow-motion";
-import { caveBossFor, type CaveBossAttack } from "./cave-boss";
+import type { CaveBossAttack, CaveBossProfile } from "./cave-boss";
 /**
  * A Little Fire — simulation.
  *
@@ -39,7 +39,7 @@ import {
   ARMOR, ARMOR_IDS, type GearRoll, isWeapon, readGearRolls, TRAILCOAT_DAY,
   WEAPONS, WEAPON_IDS, type ArmorId, type EquipmentId, type WeaponId,
 } from "./equipment";
-import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
+import { HERO_SPECS, type FoeBreed, type FoeKind, type HeroClass, type NpcRole } from "./models";
 import { GLASS_HERO_DAMAGE, inValhalla, OATH_BY_ID, oathMultiplier, oathOffer, type OathId } from "./oaths";
 import {
   BLAST_SPLASH, MAX_RELICS, type OwnedRelic, RELIC_BY_ID, relicFromLegacyReward, type RelicId, relicLevel, type RelicLevel,
@@ -316,7 +316,7 @@ export interface Enemy {
   taskTitle?: string;
   accent: string;
   isBoss?: boolean;
-  caveBoss?: ReturnType<typeof caveBossFor>;
+  caveBoss?: CaveBossProfile;
   /** Act III's cavern guardian, underground or climbed out (see `GuardianState`). */
   guardian?: boolean;
   /** The guardian's scripted escape from a visit (roar, run, burrow); no AI or damage meanwhile. */
@@ -354,6 +354,10 @@ export interface Enemy {
   aim?: { x: number; y: number; atFire: boolean };
   /** Hollow shaman's ward: ticks left of halved damage taken. */
   warded?: number;
+  /** Realm breed: its kind's body in the realm's colours. */
+  breed?: FoeBreed;
+  /** What share of a blow gets through its hide right now (a realm sets it: plates that must be softened first). */
+  guard?: number;
   /** Cavern breed: pale and crystal-lit. */
   cave?: boolean;
   /** Act II's giant Titan, drawn a size up (champions too). */
@@ -1667,8 +1671,8 @@ export class LittleFireSim implements RendererPort {
     stepTraps: () => sim.stageSystem.stepTraps(),
     resetRoutes: () => sim.stageSystem.resetRoutes(),
     foeWaypoint: (...args) => sim.stageSystem.foeWaypoint(...args),
-    closedGateTiles: () => sim.cave ? sim.caveMode.closedGates() : NO_TILES,
-    gateStamp: () => sim.cave ? sim.caveMode.gateStamp() : "",
+    closedGateTiles: () => sim.cave ? sim.caveMode.closedGates() : sim.realm?.rooms?.closed ?? NO_TILES,
+    gateStamp: () => sim.cave ? sim.caveMode.gateStamp() : sim.realm?.rooms?.gateStamp ?? "",
     breakCavePot: (...args) => sim.caveMode.breakCavePot(...args),
     damageEnemy: (...args) => sim.damageEnemy(...args),
     get foeShots() { return sim.foeShots; },
@@ -1902,6 +1906,7 @@ export class LittleFireSim implements RendererPort {
       stepRealmHero: () => sim.stepRealmHero(),
       openStoryCard: (card: StoryCard) => sim.openStoryCard(card),
       clearMovementInput: () => sim.clearMovementInput(),
+      offerVault: (at: { x: number; y: number; z: number } | null) => sim.caveMode.offerVault(at),
     });
   }
   private makeSettingsCtx(): SettingsCtx {
@@ -3157,6 +3162,10 @@ export class LittleFireSim implements RendererPort {
   /** A press inside the World Tree: the HUD's buttons, or the start of a drag or tap in the camp or on the bridge. */
   private onRealmDown(x: number, y: number): void {
     if (this.realm!.catchT > 0) return;
+    if (this.caveRewardOpen) {
+      this.chooseCaveReward(this.caveRewardRects().findIndex(rect => inRect(rect, x, y)));
+      return;
+    }
     if (this.realmSystem.helBargainOpen) {
       const rects = this.helBargainRects();
       const choices: ("wood" | "fire" | "keep")[] = ["wood", "fire", "keep"];
@@ -3420,7 +3429,7 @@ export class LittleFireSim implements RendererPort {
     if (this.showSheet) return this.onSheetKey(code, isDown);
 
     const moveKey = LittleFireSim.isMoveKey(code);
-    if (this.cave && !this.onCaveKey(code, isDown, moveKey)) return true;
+    if ((this.cave || this.caveRewardOpen) && !this.onCaveKey(code, isDown, moveKey)) return true;
     // Inside the World Tree: E takes an ember, lights a post or walks back out; the valley's map and clock keys rest.
     if (this.realm) {
       if (this.realmSystem.helBargainOpen) {
@@ -4239,6 +4248,7 @@ export class LittleFireSim implements RendererPort {
       return;
     }
     if (this.realm) {
+      if (this.caveRewardOpen) { this.caveMode.soundCaveChest(); return; }
       const foot = Math.floor(this.hero.walkPhase / Math.PI);
       this.realmSystem.step();
       // A killing blow lands mid-step, so the fall waits for the realm to finish its tick.

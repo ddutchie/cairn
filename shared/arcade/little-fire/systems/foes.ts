@@ -109,6 +109,7 @@ export class FoeSystem {
     const def = FOES[e.kind], brain = e.brain as never;
     if (def.armor) finalDmg = def.armor(e, brain, finalDmg);
     if (e.caveDazed && e.caveDazed > 0) finalDmg = Math.round(finalDmg * 1.5);
+    if (e.guard !== undefined && finalDmg > 0) finalDmg = Math.max(1, Math.round(finalDmg * e.guard));
     // A shaman's ward halves every blow until it fades.
     // (A blow armor already stopped stays stopped: a guarded bone pile takes none.)
     if (e.warded && e.warded > 0 && finalDmg > 0) finalDmg = Math.max(1, Math.round(finalDmg * 0.5));
@@ -463,7 +464,7 @@ export class FoeSystem {
         if (!this.isEnemyBlocked(x, y)) break;
       }
     }
-    const climbing = opts?.allowGuardian !== false ? this.ctx.climbingGuardian() : null;
+    const climbing = opts?.allowGuardian !== false && !this.ctx.stage ? this.ctx.climbingGuardian() : null;
     const mouth = !this.ctx.cave && climbing ? this.ctx.caveEntrance : null;
     if (mouth) {
       // Place it on walkable ground in front of the mouth so the reveal matches its route.
@@ -475,11 +476,11 @@ export class FoeSystem {
     }
     const threat = Math.min(this.ctx.day, CINDER_TRIAL_NIGHT + 5);
     // The giant Titan that closes Act II is a size up on the night's ordinary one.
-    const giant = !this.ctx.cave && this.ctx.day === GIANT_NIGHT;
+    const giant = !this.ctx.stage && this.ctx.day === GIANT_NIGHT;
     const maxHp = Math.round((230 + threat * 39) * (giant ? GIANT_HP_MULT : 1));
     const speed = (0.82 + Math.max(0, threat - 4) * 0.018) * (this.ctx.hasOath("swift-foes") ? SWIFT_FOES_SPEED : 1);
     const damage = Math.round(18 * (1 + (threat - 1) * 0.05) * (giant ? GIANT_DAMAGE_MULT : 1));
-    const task = !this.ctx.cave && this.ctx.taskPool.length > 0 ? this.ctx.taskPool[this.taskCursor++ % this.ctx.taskPool.length] : undefined;
+    const task = !this.ctx.stage && this.ctx.taskPool.length > 0 ? this.ctx.taskPool[this.taskCursor++ % this.ctx.taskPool.length] : undefined;
     const id = this.ctx.nextId();
     const boss: Enemy = {
       id,
@@ -514,7 +515,7 @@ export class FoeSystem {
     this.ctx.events.push("sting-boss");
     if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 3.5);
     // The camera goes to see it arrive (the cavern places its bosses itself, then sends the camera).
-    if (!this.ctx.cave && this.ctx.day <= CINDER_TRIAL_NIGHT) {
+    if (!this.ctx.stage && this.ctx.day <= CINDER_TRIAL_NIGHT) {
       this.ctx.startCutaway("boss", boss.x, boss.y, boss.z + 10, { foeId: boss.id });
     }
     if (climbing) this.ctx.banner(`THE ${boss.title} CLIMBS OUT!`, boss.accent);
@@ -666,7 +667,7 @@ export class FoeSystem {
       }
 
       if (e.caveBoss && this.ctx.stepCaveBoss(e, dHero)) {
-        if (!this.ctx.cave) return;
+        if (this.ctx.stage !== stage || this.ctx.hero.hp <= 0) return;
         continue;
       }
 
@@ -887,7 +888,8 @@ export class FoeSystem {
       for (const dist of [BLINK_DIST, BLINK_DIST * 0.6]) {
         const x = hero.x + Math.cos(away + turn) * dist, y = hero.y + Math.sin(away + turn) * dist;
         if (!this.ctx.cave && Math.hypot(x, y) > WORLD_R - 10) continue;
-        if (!this.ctx.canWalkTo(x, y, false, hero.z)) continue;
+        // Never through a shut gate or the rock.
+        if (!this.ctx.canWalkTo(x, y, false, hero.z) || !this.ctx.lineIsClear(hero.x, hero.y, x, y)) continue;
         this.ctx.burst(hero.x, hero.y, hero.z + 8, "#ffad58", 10);
         Object.assign(hero, { x, y, z: this.ctx.surfaceZ(x, y, hero.z), blinkCd: Math.round(BLINK_COOLDOWN * EMBER_HEART[this.ctx.relicLevel("ember-heart")]), hurtTimer: 14 });
         this.ctx.moveTarget = null;

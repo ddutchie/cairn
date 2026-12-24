@@ -19,7 +19,7 @@ import { gearBase, gearOffer, type GearRoll, RARITY_COLOR, RIMEWEAVE_DAY } from 
 import type { Enemy } from "../sim";
 import {
   CAVE_BOSS_DAMAGE, CAVE_BOSS_DAMAGE_PER_DAY, CAVE_BOSS_DAZE, CAVE_BOSS_HP, CAVE_BOSS_HP_PER_DAY, CAVE_DEPTH_GROWTH,
-  CAVE_DAY_DAMAGE_GROWTH, CAVE_FOE_DAMAGE_MULT, CAVE_FOE_HP_MULT, CAVE_LATE_HP_GROWTH, GUARDIAN_DAMAGE, GUARDIAN_HP, GUARDIAN_SCORE, GUARDIAN_VISIT_SHARE, WORLD_R,
+  caveDayDamage, caveDayHealth, CAVE_FOE_DAMAGE_MULT, CAVE_FOE_HP_MULT, GUARDIAN_DAMAGE, GUARDIAN_HP, GUARDIAN_SCORE, GUARDIAN_VISIT_SHARE, WORLD_R,
 } from "../tuning";
 import { actForDay, GUARDIAN_NIGHT } from "../acts";
 import { MAX_RELICS, type OwnedRelic, RELIC_BY_ID, relicLevel, type RelicId, relicOffer, takeRelic } from "../relics";
@@ -900,24 +900,14 @@ export class CaveMode {
           const sx = sky.x + (idx === 0 ? -18 : 18);
           const sy = sky.y + (idx === 0 ? 12 : -12);
           const enemy = this.ctx.spawnWaveEnemy(foe.kind);
-          enemy.maxHp = enemy.hp = Math.round(enemy.maxHp * CAVE_FOE_HP_MULT * depth * this.dayHealth);
-          enemy.damage = Math.round(enemy.damage * CAVE_FOE_DAMAGE_MULT * depth * this.dayDamage);
+          enemy.maxHp = enemy.hp = Math.round(enemy.maxHp * CAVE_FOE_HP_MULT * depth * caveDayHealth(this.ctx.day));
+          enemy.damage = Math.round(enemy.damage * CAVE_FOE_DAMAGE_MULT * depth * caveDayDamage(this.ctx.day));
           const cruise = FOES[enemy.kind].flies;
           Object.assign(enemy, { x: sx, y: sy, z: sky.lowerZ + (cruise ? Math.min(cruise, 12) : 0) });
           if (cruise) (enemy.brain as BatBrain).altitude = Math.min(cruise, 12);
         }
       }
     }
-  }
-
-  /** Cave foes hit harder each day, so a late cave keeps pace with the camp's upgrades. */
-  private get dayDamage(): number {
-    return 1 + Math.max(0, this.ctx.day - 1) * CAVE_DAY_DAMAGE_GROWTH;
-  }
-
-  /** And from day 5 they take longer to fell, once the forge and relics come online. */
-  private get dayHealth(): number {
-    return 1 + Math.min(4, Math.max(0, this.ctx.day - 4)) * CAVE_LATE_HP_GROWTH;
   }
 
   /**
@@ -1017,8 +1007,8 @@ export class CaveMode {
       const spot = spots[index] ?? { x: region.x + (index % 2 ? 22 : -22), y: region.origin + 30 + index * 18, z: region.level };
       const enemy = this.ctx.spawnWaveEnemy(foe.kind);
       const champMult = foe.keybearer ? 1.35 : 1;
-      enemy.maxHp = enemy.hp = Math.round(enemy.maxHp * CAVE_FOE_HP_MULT * depth * this.dayHealth * champMult);
-      enemy.damage = Math.round(enemy.damage * CAVE_FOE_DAMAGE_MULT * depth * this.dayDamage);
+      enemy.maxHp = enemy.hp = Math.round(enemy.maxHp * CAVE_FOE_HP_MULT * depth * caveDayHealth(this.ctx.day) * champMult);
+      enemy.damage = Math.round(enemy.damage * CAVE_FOE_DAMAGE_MULT * depth * caveDayDamage(this.ctx.day));
       if (foe.keybearer) enemy.accent = "#ffd36b";
       const cruise = FOES[enemy.kind].flies;
       const altitude = cruise ? (foe.dormant ? 30 : cruise) : 0;
@@ -1116,8 +1106,8 @@ export class CaveMode {
         ? candidates.splice(Math.floor(this.ctx.rand() * candidates.length), 1)[0]
         : { x: zone.x + (idx % 2 ? 12 : -12), y: zone.y, z: zone.z };
       const enemy = this.ctx.spawnWaveEnemy(foe.kind);
-      enemy.maxHp = enemy.hp = Math.round(enemy.maxHp * CAVE_FOE_HP_MULT * depth * this.dayHealth);
-      enemy.damage = Math.round(enemy.damage * CAVE_FOE_DAMAGE_MULT * depth * this.dayDamage);
+      enemy.maxHp = enemy.hp = Math.round(enemy.maxHp * CAVE_FOE_HP_MULT * depth * caveDayHealth(this.ctx.day));
+      enemy.damage = Math.round(enemy.damage * CAVE_FOE_DAMAGE_MULT * depth * caveDayDamage(this.ctx.day));
       const cruise = FOES[enemy.kind].flies;
       const altitude = cruise ? cruise : 0;
       Object.assign(enemy, { x: cell.x + 6, y: cell.y + 6, z: cell.z + altitude });
@@ -1149,7 +1139,23 @@ export class CaveMode {
     return !ward || ward.lit;
   }
 
+  /** A cache a realm sets out in a side room, with no cavern round it. */
+  private vault: { x: number; y: number; z: number } | null = null;
+
+  offerVault(at: { x: number; y: number; z: number } | null): void {
+    this.vault = at && this.ctx.gearClaimDay !== this.ctx.day ? at : null;
+    if (!this.vault) return;
+    const owned = this.ctx.ownedEquipment;
+    this.gearChoices = gearOffer(this.ctx.seed ^ Math.imul(this.ctx.day, 0x27d4eb2d), this.ctx.day, this.ctx.afterlife,
+      owned.includes("hearthplate"), owned.includes("rimeweave"));
+    this.gearSoundPlayed = false;
+  }
+
   get caveGearOpen(): boolean {
+    if (this.vault) {
+      return this.ctx.gearClaimDay !== this.ctx.day
+        && Math.hypot(this.ctx.hero.x - this.vault.x, this.ctx.hero.y - this.vault.y) <= 30;
+    }
     const cache = this.gearZone, hero = this.ctx.hero;
     return !!cache && this.cave?.index === cache.regionIndex && this.cave.cleared
       && Math.hypot(hero.x - cache.x, hero.y - cache.y) <= 48 && Math.abs(hero.z - cache.z) <= 15;
@@ -1163,9 +1169,10 @@ export class CaveMode {
       && Math.abs(this.ctx.hero.x - cave.chest.x) < 22 && this.ctx.hero.y > cave.chest.y - 13;
   }
 
-  private soundCaveChest(): void {
-    if (this.caveGearOpen && this.gearZone) {
-      if (!this.gearSoundPlayed) this.ctx.soundAt("world-chest", this.gearZone);
+  soundCaveChest(): void {
+    const cache = this.vault ?? this.gearZone;
+    if (this.caveGearOpen && cache) {
+      if (!this.gearSoundPlayed) this.ctx.soundAt("world-chest", cache);
       this.gearSoundPlayed = true;
       return;
     }
