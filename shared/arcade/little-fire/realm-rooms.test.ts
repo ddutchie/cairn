@@ -690,7 +690,8 @@ describe("a cracked floor", () => {
       dropped++;
     }
     expect(dropped).toBeGreaterThan(20);
-  });
+    // It enters Svartalfheim once per spot tried, about ninety times, so it needs longer than the default.
+  }, 30_000);
 });
 
 describe("Niflheim's ice", () => {
