@@ -153,6 +153,27 @@ At half the picture matches; at a quarter shapes mirrored in the river turn to
 blobs. Polished props still trace theirs in the scene. Fresh `gpudebug` sessions
 agree within about 8%; profiling again in the same session returns the same numbers.
 
+**One scene shader build per surface** (`nativeKind`, `nativePlain`). Land, grass,
+river, world triangles and meshes shared one shader, and each carried the code for
+the rest, the debug views and screen-space reflections. Function constants now
+tell the compiler which surface it is building for. Same picture. `full` and `cut`
+builds, for the debug views, compile when a view first needs them.
+
+| Fixed clock, M5 Pro | Shared shader | One per surface |
+|---|---|---|
+| Rainy siege, scene pass | 0.53–0.54 ms | 0.35–0.36 ms |
+| River by day, scene pass | 0.48 ms | 0.33 ms |
+| Svartalfheim, scene pass | 0.18 ms | 0.12 ms |
+| Rainy siege at high quality, scene pass | 0.53 ms | 0.42 ms |
+| River without ray tracing, whole frame | 1.21–1.28 ms | 1.02–1.09 ms |
+
+A vertex shader value the compiler cannot see is constant (a finish of 0, a flag)
+costs as much as one that varies: say it again in the fragment shader.
+
+What else might leave the scene pass, as the most it could save (the effect removed,
+with the trimmed shaders): river foam 25% by the river; thin contact shadows 8% in
+the siege and 20% by the river. Polished props' reflections: nothing measurable.
+
 **Before a bench on the TV**, check nothing else is using it: AirPlay music took
 about 1.5 CPU cores and kept it warm. `xcrun xctrace record --template 'Activity
 Monitor' --all-processes --time-limit 6s` lists each process and the thermal state.

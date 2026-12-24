@@ -1000,6 +1000,11 @@ extension NativeGameView {
     constant bool nativeCutaway [[function_constant(0)]];
     constant bool nativeInlineRTShadows [[function_constant(1)]];
     constant bool nativeWaterRT [[function_constant(2)]];
+    // The one kind of surface a pipeline draws: 1 land, 2 grass, 3 river, 4 anything else. Each compiles without
+    // the code for the others, which the compiler cannot tell from the vertex data.
+    constant int nativeKind [[function_constant(3)]];
+    // The picture as played: no debug view, and rays traced whenever the build has them.
+    constant bool nativePlain [[function_constant(4)]];
     // Blades aren't in the RT scene. March against the previous depth (which
     // includes grass), using the same history rejection as indirect lighting.
     float nativeContact(float3 start, float3 dir, float reach, float jitter,
@@ -1044,11 +1049,20 @@ extension NativeGameView {
                            depth2d<float> pointMap, texture2d<float> puddleMap,
                            texture2d<float> blueNoise, texture2d<float> giMap, depth2d<float> giDepth,
                            texture2d<float> giRaw, texture2d<float> prevColor, texture2d<half> rtShadowMap, texture2d<float> reflectMap, thread bool& lively RT_PARAMS) {
+        // What the vertex shader always writes for this kind, said again where the compiler can use it.
+        if (nativeKind == 2) in.grassTip = max(in.grassTip, 0.0);
+        else in.grassTip = -1.0;
+        in.flags.z = nativeKind == 1 ? 1.0 : 0.0;
+        if (nativeKind != 4) in.finish = 0.0;
+        if (nativeKind == 3) in.material.w = min(in.material.w, -0.001);
+        else if (nativeKind != 4) in.material.w = max(in.material.w, 0.0);
         bool isGrass = in.grassTip >= 0.0;
         float3 n = isGrass ? normalize(in.normal) : in.normal;
-        bool traced = NATIVE_RT && u[78].x > 0.5;
+        bool traced = NATIVE_RT && (nativePlain || u[78].x > 0.5);
+        // Screen-space reflections (u[114].x) only stand in for traced ones.
+        bool screenReflect = !traced && u[114].x > 0.5;
         // Pass views (u[79].x): 1 AO, 2 GI (bounce + sky, denoised), 3 GI before denoising, 4 reflections, 5 foam, 6 albedo, 7 normal, 8 light.
-        int passView = int(u[79].x);
+        int passView = nativePlain ? 0 : int(u[79].x);
         float contactShadow = 0.0;
         float grassAO = isGrass ? mix(0.50, 0.82, saturate(in.grassTip)) : 1.0;
         float viewAO = grassAO, viewFoam = 0.0, viewReflectK = 0.0, viewSun = 1.0, viewPoint = 1.0, viewSpecOcc = -1.0;
@@ -1108,7 +1122,7 @@ extension NativeGameView {
             }
         }
         if (dot(n, u[0].xyz - in.world) < 0.0) n = -n;
-        if (u[27].w > 0.5) {
+        if (!nativePlain && u[27].w > 0.5) {
             float visibility = u[27].z > 0.5 && in.flags.y > 0.5
                 ? nativePointVisibility(in.world, n, nativePointLight(u), pointMap) : 1.0;
             return half4(half3(visibility), 1.0);
@@ -1218,7 +1232,7 @@ extension NativeGameView {
                 if (sunFacing > 0.0 && tracedShadows && u[27].x > 0.5) visibility = 1.0 - sunHit;
             }
             #endif
-            if (u[27].y > 0.5) return half4(half3(visibility), 1.0);
+            if (!nativePlain && u[27].y > 0.5) return half4(half3(visibility), 1.0);
             viewSun = sunFacing > 0.0 ? visibility : 0.0;
             float sunTransmission = mix(0.42, 1.0, visibility);
             if (u[7].w > 0.5) sunTransmission *= sunTransmission;
@@ -1368,7 +1382,7 @@ extension NativeGameView {
         } else {
             lit = mix(lit, u[4].xyz, puddle * (0.12 + 0.26 * fresnel * fresnel * fresnel) + propWet * 0.08 * fresnel * fresnel);
             color = mix(lit, u[10].xyz, fog);
-            if (u[114].x > 0.5 && (river || puddle > 0.02)) {
+            if (screenReflect && (river || puddle > 0.02)) {
                 // March the mirrored ray through last frame's depth; a hit reads last frame's colour.
                 float3 r = reflect(-view, n);
                 float nz = u[70].w, fz = u[71].w;
@@ -1406,7 +1420,7 @@ extension NativeGameView {
                 viewReflectK = k;
             }
         }
-        if (river && u[78].y > 0.0 && (traced || u[114].x > 0.5)) {
+        if (river && u[78].y > 0.0 && (traced || screenReflect)) {
             // Foam where water meets anything at its level (comp.ts): eight directions around the
             // point find banks, rocks, posts and legs within 12 units. A bank or a wading hero fills
             // several; a leaf or a bird one at most. Traced: level rays a unit above the surface.
