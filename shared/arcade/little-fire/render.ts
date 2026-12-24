@@ -46,7 +46,7 @@ import { WeatherFx, WorldFireflies, type WeatherLight, type WeatherType } from "
 import { Framebuffer3D, ensureFB, makeCam3D, raycastHeightfield, type Cam3D, type Mesh3D, type PortRiverCell, type RigPointLight } from "../pixel/raster3d";
 import { assignShadows, budgetLights, edgeFade } from "../pixel/light-budget";
 import { rgb } from "../pixel/terrain";
-import { createRenderHeightSampler } from "./world/render-height";
+import { createGroundCeiling, createRenderHeightSampler } from "./world/render-height";
 import { aoBilinear, BAKE_CELL, BAKE_N, BAKE_R, bakeGround, bakeIndex, type BakedGround } from "./ground";
 import type { LandCellCache } from "./passes/terrain";
 import { hearthLight, easeSky, lookOf, skyTarget, type SkyState } from "./biomes";
@@ -300,13 +300,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private hgridWorld = -1;
   private sampleRenderHeight: (x: number, y: number) => number;
 
-  private heightAt(x: number, y: number): number {
+  /** The ground's drawn height, sampled afresh for each world. */
+  private heights(): (x: number, y: number) => number {
     if (this.hgridWorld !== this.sim.worldVersion) {
       this.sampleRenderHeight = createRenderHeightSampler(this.sim.createGroundSampler());
       this.hgridWorld = this.sim.worldVersion;
     }
-    return this.sampleRenderHeight(x, y);
+    return this.sampleRenderHeight;
   }
+  private heightAt(x: number, y: number): number { return this.heights()(x, y); }
   private readonly heightFn = (x: number, y: number) => this.heightAt(x, y);
 
   /** Baked ground for the current seed, rebaked on seed change. */
@@ -701,7 +703,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     ozTop: number,
     oRad: number,
   ): "none" | "stipple" | "hide" {
-    if (this.sim.state !== "play" && this.sim.state !== "over") return "none";
+    const { state } = this.sim;
+    if (state !== "play" && state !== "over") return "none";
     // The midpoint can miss both faces. Keep background dressing solid throughout the blend.
     if (this.npcShot) {
       const blocked = blocksSpeaker(cam, this.sim.hero, ox, oy, ozTop, oRad) ||
@@ -732,10 +735,17 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
    */
   private readonly groundHeightFn = (x: number, y: number) => this.sim.groundHeight(x, y);
 
+  private groundCeiling?: (x: number, y: number) => number;
+  private ceilingWorld = -1;
+
   private sunExposure(wx: number, wy: number, wz: number): number {
     const L = this.fb.lights;
     if (!L) return 1;
-    return sunVisibility(this.groundHeightFn, L.sunDirX, L.sunDirY, L.sunDirZ, wx, wy, wz);
+    if (this.ceilingWorld !== this.sim.worldVersion) {
+      this.groundCeiling = createGroundCeiling(this.sim.createGroundSampler());
+      this.ceilingWorld = this.sim.worldVersion;
+    }
+    return sunVisibility(this.groundHeightFn, L.sunDirX, L.sunDirY, L.sunDirZ, wx, wy, wz, this.groundCeiling);
   }
 
   /** Baked ambient occlusion under a world point (canopy shade, creases). */
@@ -965,7 +975,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
   /** What the passes in `passes/` may touch; `draw()` sets the camera and detail centre each frame. */
   private get passFrame(): FrameCtx {
-    return (this.frame ??= this.buildFrame());
+    const f = (this.frame ??= this.buildFrame());
+    f.sim = this.sim;
+    f.heightFn = f.heightAt = this.heights();
+    return f;
   }
 
   private buildFrame(): FrameCtx {
@@ -1071,7 +1084,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       get dropBorn() { return r.dropBorn; },
       get treeMesh() { return r.treeMesh; },
       propRadius: (...a) => r.propRadius(...a),
-      foregroundFade: (...a) => r.foregroundFade(...a),
+      foregroundFade: (cam, fx, fy, fz, ox, oy, oz, rad) => r.foregroundFade(cam, fx, fy, fz, ox, oy, oz, rad),
       get tentMesh() { return r.tentMesh; },
       get tentCloth() { return r.tentCloth; },
       get pitUnlit() { return r.pitUnlit; },
@@ -1086,25 +1099,25 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       get torchAt() { return r.torchAt; },
       get crumbles() { return r.crumbles; },
       set crumbles(v) { r.crumbles = v; },
-      pitBaseZ: (...a) => r.pitBaseZ(...a),
+      pitBaseZ: (x, y) => r.pitBaseZ(x, y),
       get pitLit() { return r.pitLit; },
       get logMesh() { return r.logMesh; },
-      heightAt: (...a) => r.heightAt(...a),
+      heightAt: (x, y) => r.heightAt(x, y),
       get lastWalk() { return r.lastWalk; },
       set lastWalk(v) { r.lastWalk = v; },
       get heroMove() { return r.heroMove; },
       set heroMove(v) { r.heroMove = v; },
       toScreen2D: (...a) => r.toScreen2D(...a),
       px: (...a) => r.px(...a),
-      aoAt: (...a) => r.aoAt(...a),
+      aoAt: (x, y) => r.aoAt(x, y),
       get liveFoes() { return r.liveFoes; },
       set liveFoes(v) { r.liveFoes = v; },
       get debris() { return r.debris; },
       get flashes() { return r.flashes; },
       get decals() { return r.decals; },
       get debrisTick() { return r.debrisTick; },
-      heightFn: (...a) => r.heightFn(...a),
-      get sim() { return r.sim; },
+      heightFn: r.heightFn,
+      sim: r.sim,
       get fb() { return r.fb; },
       get rigs() { return r.characterRigs; },
       sunExposure: (x, y, z) => r.sunExposure(x, y, z),

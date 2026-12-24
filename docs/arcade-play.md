@@ -146,6 +146,20 @@ npm run arcade:stress -- little-fire 233 339
 
 The numbers come from `shared/arcade/pixel/prof.ts`, the engine's central profiler. `Framebuffer3D` counts hot call sites (`tri`, `grid`, `mesh`, `box`, `lit`, `shadow`) into its `prof` field — null in production, so each hook is a single dead branch — and renderers bracket sections with `prof.begin/end`. `PostFx` counts `post`/`bloom` the same way. Any game whose renderer sets `fb.prof` gets the census free; spans appear as games add them (little-fire has terrain/camp/props/actors/fx/post/blit).
 
+### Profiling the native build's script
+
+`scripts/arcade-play/native-profile.mjs` runs the game script the iPhone and Apple TV apps run (`mobile/modules/native-arcade/js/NativeGame.js`) in macOS's own JavaScriptCore with the JIT off, as it runs on the device. It plays the scripted night bench and prints the frame times, the span table, and what the slowest 2% of frames spend their time on:
+
+```bash
+node scripts/arcade-play/native-profile.mjs --frames 3000
+```
+
+- `--sample` lists the hottest functions, `--lines` the hottest lines, and `--tree <function>` what one function calls.
+- `--hash` runs on a fixed clock and hashes everything handed to Metal. Run it before and after an optimisation: the same hash means the same picture.
+- `--day`, `--weather` and `--realm` pick the scene; `--src <dir>` profiles another checkout.
+
+An A19 Apple TV takes about 2.5 times as long per frame as an M-series Mac, more when it is hot. It times the script only, not the GPU.
+
 ### Frame-time trace (`npm run arcade:transition`)
 
 The bench and stress runs report averages; occasional dropped frames need every frame. `scripts/arcade-play/transition.ts` plays A Little Fire from the surface into a cavern, fights through it with the autopilot, runs the hero across the whole cave at running speed, and comes back out. It times each frame's sim step, draw (GPU record mode, as the app runs) and the backend's JS bake before WebGL (`bakePortSoup`), then prints p50/p99/max per phase and the slowest frames, each tagged with what happened on it: entering or leaving the cave, the cave chunk cache cleared, chunks baked, static terrain re-uploaded, and overlapping garbage collections.

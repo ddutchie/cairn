@@ -35,6 +35,8 @@ interface Drop {
   hot: boolean;
   /** Twinkle phase seed. */
   phase: number;
+  /** Which way a streak points: its velocity never changes, so this is worked out once. */
+  ux?: number; uy?: number;
 }
 
 /**
@@ -53,6 +55,12 @@ const PAN_BOTTOM = 3;
 const STEP_BOTTOM = 8;
 /** Ash spawns below the viewport (`h + 4..h + 10`) and drifts upward, so it keeps a deeper bottom band. */
 const ASH_BOTTOM = 12;
+
+function aim(d: Drop): void {
+  const sp = Math.hypot(d.vx, d.vy) || 1;
+  d.ux = d.vx / sp;
+  d.uy = d.vy / sp;
+}
 
 export class WeatherFx {
   private readonly pool: Drop[] = [];
@@ -103,13 +111,14 @@ export class WeatherFx {
     if (type === "none") return;
     const cap = this.poolCap();
     const target = Math.min(cap, Math.round(cap * Math.max(0, intensity)));
-    const pool = this.pool;
+    const pool = this.pool, falls = type === "rain" || type === "snow";
+    const bottom = h + (type === "ash" ? ASH_BOTTOM : STEP_BOTTOM);
     for (let i = pool.length - 1; i >= 0; i--) {
       const d = pool[i];
       d.x += d.vx;
       d.y += d.vy;
       // Rain and snow fall until they leave the screen, so slow far drops reach the bottom of a tall one.
-      if (type !== "rain" && type !== "snow") d.life--;
+      if (!falls) d.life--;
       if (type === "snow") d.x += Math.sin((d.y + d.life) * 0.08) * 0.25 * d.depth;
       else if (type === "firefly") {
         d.x += Math.sin(d.life * 0.05 + d.phase) * 0.14;
@@ -117,11 +126,9 @@ export class WeatherFx {
       }
       // Rain and snow blown out of one side come back in the other: killing them there would leave
       // a tall screen's lower part dry, as the wind carries them off before they fall that far.
-      const falls = type === "rain" || type === "snow";
       if (falls && d.x < -12) d.x += w + 24;
       else if (falls && d.x > w + 12) d.x -= w + 24;
-      const stepBottom = type === "ash" ? ASH_BOTTOM : STEP_BOTTOM;
-      const out = d.life <= 0 || d.y > h + stepBottom || d.y < PAN_TOP || d.x < -12 || d.x > w + 12;
+      const out = d.life <= 0 || d.y > bottom || d.y < PAN_TOP || d.x < -12 || d.x > w + 12;
       if (out) {
         if (pool.length > target) pool.splice(i, 1);
         else pool[i] = this.spawn(false);
@@ -208,28 +215,25 @@ export class WeatherFx {
     const t = this.type;
     if (t === "none" || this.pool.length === 0) return;
     const buf32 = fb.buf32, w = fb.w, h = fb.h, glow = fb.glow;
-    const hasLights = lights !== undefined && lights.length > 0;
+    const lit = lights?.length ?? 0;
     for (const d of this.pool) {
       let lr = ambient, lg = ambient, lb = ambient;
-      if (hasLights) {
-        for (let i = 0; i < lights.length; i++) {
-          const L = lights[i];
-          const dx = d.x - L.x, dy = d.y - L.y;
-          const d2 = dx * dx + dy * dy;
-          const r2 = L.rad * L.rad;
-          if (d2 >= r2) continue;
-          const u = 1 - Math.sqrt(d2) / L.rad;
-          const k = u * u * L.strength;
-          lr += L.r * k;
-          lg += L.g * k;
-          lb += L.b * k;
-        }
+      for (let i = 0; i < lit; i++) {
+        const L = lights![i], rad = L.rad, dx = d.x - L.x;
+        if (dx >= rad || dx <= -rad) continue;
+        const dy = d.y - L.y, d2 = dx * dx + dy * dy;
+        if (d2 >= rad * rad) continue;
+        const u = 1 - Math.sqrt(d2) / rad;
+        const k = u * u * L.strength;
+        lr += L.r * k;
+        lg += L.g * k;
+        lb += L.b * k;
       }
       if (t === "rain") {
         // Streak back along the velocity: near drops are longer and brighter.
         const len = 2 + d.depth * 4, a = 0.22 + d.depth * 0.3;
-        const sp = Math.hypot(d.vx, d.vy) || 1;
-        const ux = d.vx / sp, uy = d.vy / sp;
+        if (d.ux === undefined) aim(d);
+        const ux = d.ux!, uy = d.uy!;
         const cr = Math.min(255, Math.round(170 * lr)), cg = Math.min(255, Math.round(200 * lg)), cb = Math.min(255, Math.round(235 * lb));
         if (fb.gpuOnly) {
           fb.gpuOverlays.push({ kind: "line", x0: d.x, y0: d.y, x1: d.x - ux * len, y1: d.y - uy * len, r: cr, g: cg, b: cb, a });
@@ -247,8 +251,8 @@ export class WeatherFx {
         }
       } else if (t === "dust") {
         const len = 2 + d.depth * 2, a = 0.2 + d.depth * 0.24;
-        const sp = Math.hypot(d.vx, d.vy) || 1;
-        const ux = d.vx / sp, uy = d.vy / sp;
+        if (d.ux === undefined) aim(d);
+        const ux = d.ux!, uy = d.uy!;
         const cr = Math.min(255, Math.round(224 * lr)), cg = Math.min(255, Math.round(192 * lg)), cb = Math.min(255, Math.round(146 * lb));
         if (fb.gpuOnly) {
           fb.gpuOverlays.push({ kind: "line", x0: d.x, y0: d.y, x1: d.x - ux * len, y1: d.y - uy * len, r: cr, g: cg, b: cb, a });

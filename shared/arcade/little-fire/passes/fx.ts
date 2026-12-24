@@ -382,6 +382,10 @@ export function drawWaterGlints(f: FxFrame): void {
 /** How far round the camera raindrops are seen to land, and how long one splash takes. */
 const SPLASH_REACH = 150, SPLASH_TICKS = 72;
 
+/** Where each splash last landed, by its number: it stays put while it plays, so its ground is looked up once. */
+interface Landing { sim: unknown; world: number; x: number; y: number; z: number; pool: boolean }
+const landings: Landing[] = [];
+
 /** Drops hopping up where the rain lands: on open ground, higher from puddles and the river. GPU renderers only. */
 export function drawRainSplashes(f: FxFrame): void {
   const { fb, sim: s, cx, cy } = f, wet = fb.gpuLandWetness;
@@ -394,12 +398,15 @@ export function drawRainSplashes(f: FxFrame): void {
     // Each lands on its own spot of a world-wide grid of tiles, whichever tile the camera is over.
     const px = hash2(i, turn, 11) * span, py = hash2(i, turn, 23) * span;
     const x = px + Math.round((cx - px) / span) * span, y = py + Math.round((cy - py) / span) * span;
+    let at = landings[i];
+    if (at?.x !== x || at.y !== y || at.world !== s.worldVersion || at.sim !== s) at = landings[i] = { sim: s, world: s.worldVersion, x, y, z: NaN, pool: false };
     const ix = Math.floor(((x + wet.extent) / (2 * wet.extent)) * wet.side), iy = Math.floor(((y + wet.extent) / (2 * wet.extent)) * wet.side);
     if (ix < 0 || iy < 0 || ix >= wet.side || iy >= wet.side) continue;
     const mark = wet.puddles[iy * wet.side + ix];
     if (mark > 40 && mark < 140) continue;
-    const pool = mark >= 140 && wet.level > 0.5 || s.isWater(x, y);
-    const z = Math.max(s.surfaceZ(x, y), -1.5), hop = (pool ? 6.5 : 4) * 4 * u * (1 - u), size = (pool ? 1 : 0.75) * (1 - 0.4 * u);
+    if (at.z !== at.z) { at.z = Math.max(s.surfaceZ(x, y), -1.5); at.pool = s.isWater(x, y); }
+    const pool = mark >= 140 && wet.level > 0.5 || at.pool;
+    const z = at.z, hop = (pool ? 6.5 : 4) * 4 * u * (1 - u), size = (pool ? 1 : 0.75) * (1 - 0.4 * u);
     for (let k = 0; k < 3; k++) {
       const a = (k + hash2(i, turn, 5)) * 2.094, r = 0.4 + (pool ? 2.6 : 1.8) * u;
       fb.gpuBillboards.push({ x: x + Math.cos(a) * r, y: y + Math.sin(a) * r, z: z + 0.4 + hop * (0.7 + 0.15 * k), rx: size, ry: size,

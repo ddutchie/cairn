@@ -1548,6 +1548,7 @@ extension NativeGameView {
     //  [-1, 0)    soft radial wisp (alpha fades from centre to rim)
     //  [-3, -2)   filled circle (-2 - a), 1 quad instead of scanline strips
     //  [-5, -4]   textured sprite quad (-4 - a = alpha, texture slot 0)
+    //  <= -8      slanted streak from rect.xy along rect.zw: -(8 * width in sixteenths of a pixel + alpha)
     //  >= 2.0     packed 3x5 bitmap glyph: ((alphaByte << 15) | mask15), 1 quad per character
     struct HUDOut { float4 position [[position]]; float4 color; float2 uv; uint mode [[flat]]; uint glyphMask [[flat]]; };
     vertex HUDOut nativeHUDVertex(uint id [[vertex_id]], uint instance [[instance_id]],
@@ -1568,6 +1569,15 @@ extension NativeGameView {
             mask = packed & 0x7FFFu;
             mode = 3u;
             uv = corners[id];
+        } else if (a <= -8.0) {
+            float sixteenths = floor(-a / 8.0), k = sixteenths / 16.0;
+            a = -a - 8.0 * sixteenths;
+            // Half a width past both ends along the longer axis, and a width across the other one.
+            float2 way = rect.zw;
+            bool steep = abs(way.y) >= abs(way.x);
+            float2 end = steep ? float2(0.0, way.y > 0.0 ? k : -k) * 0.5 : float2(way.x > 0.0 ? k : -k, 0.0) * 0.5;
+            float2 across = steep ? float2(k, 0.0) : float2(0.0, k);
+            p = (rect.xy + mix(-end, way + end, corners[id].y) + across * (corners[id].x - 0.5)) / size;
         } else if (a <= -4.0) {
             a = -a - 4.0;
             mode = 4u;

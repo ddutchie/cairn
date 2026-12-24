@@ -25,6 +25,7 @@ import { GUARDIAN_SURFACE_DAMAGE_MULT } from "../tuning";
 import type { Enemy } from "../sim";
 import { WOOD_DROP_TTL, WORLD_R } from "../tuning";
 import { detourStep } from "../foe-detour";
+import { ROCK_REACH, rockRadius, rocksNear } from "../rock-collision";
 import type { SimCtx } from "./ctx";
 
 export type FoeSystemCtx = Pick<SimCtx,
@@ -552,20 +553,9 @@ export class FoeSystem {
     if (this.ctx.stage) return !this.ctx.canWalkTo(x, y, climber, z);
     if (this.ctx.isWater(x, y)) return true;
     if (Math.hypot(x - this.ctx.tent.x, y - this.ctx.tent.y) < 19) return true;
-    for (const r of this.ctx.rocks) {
-      if (r.kind === "flower") continue;
-      if (Math.abs(r.x - x) > 32 || Math.abs(r.y - y) > 32) continue;
-      const rad =
-        r.kind === "cavern-arch"
-          ? 24 * r.scale
-          : r.kind === "crag"
-            ? 14 * r.scale
-            : r.kind === "ruin"
-              ? (r.variant === 1 ? 13 : (r.variant === 4 ? 12 : 8.5) * r.scale)
-              : r.kind === "crystal"
-                ? 7.5 * r.scale
-                : 9.5 * r.scale;
-      if (Math.hypot(x - r.x, y - r.y) < rad) return true;
+    for (const r of rocksNear(this.ctx.rocks, x, y)) {
+      if (Math.abs(r.x - x) > ROCK_REACH || Math.abs(r.y - y) > ROCK_REACH) continue;
+      if (Math.hypot(x - r.x, y - r.y) < rockRadius(r)) return true;
     }
     if (this.ctx.isCaveEntranceBlocked(x, y)) return true;
     return false;

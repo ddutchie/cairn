@@ -115,6 +115,9 @@ function quantizeMotion(v) {
 function motionCode() {
   const fb = currentFB ?? activeFB();
   if (!fb) return 0;
+  return motionOf(fb);
+}
+function motionOf(fb) {
   const x = fb.motionX, y = fb.motionY, z = fb.motionZ;
   if (x === 0 && y === 0 && z === 0) return 0;
   if (x > 8 || x < -8 || y > 8 || y < -8 || z > 8 || z < -8) return 0;
@@ -143,8 +146,28 @@ function captureWorldTriangle(ax, ay, az, bx, by, bz, cx, cy, cz, r, g, b, emit,
   data[i + 12] = emit; data[i + 13] = sunMul;
   // Negative lighting flag marks emissive flame voxels. Smoke and spell paint stay unlit.
   // Lit ones carry their finish on top.
-  data[i + 14] = lit ? 1 + (currentFB?.finishPaint ?? 0) : emit > 0 && currentFB?.flamePaint ? -1 : 0;
-  data[i + 15] = motionCode();
+  const fb = currentFB;
+  data[i + 14] = lit ? 1 + (fb?.finishPaint ?? 0) : emit > 0 && fb?.flamePaint ? -1 : 0;
+  data[i + 15] = fb ? fb.motionX === 0 && fb.motionY === 0 && fb.motionZ === 0 ? 0 : motionOf(fb) : motionCode();
+  world.size = end;
+}
+/** Both triangles of a flat face, a-b-c and a-c-d, in one go. */
+function captureWorldQuad(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, r, g, b, emit, lit) {
+  const i = world.size, end = i + 32, fb = currentFB;
+  if (end > world.data.length) world.reserve(end);
+  const data = world.data;
+  const kind = lit ? 1 + (fb?.finishPaint ?? 0) : emit > 0 && fb?.flamePaint ? -1 : 0;
+  const motion = fb ? fb.motionX === 0 && fb.motionY === 0 && fb.motionZ === 0 ? 0 : motionOf(fb) : motionCode();
+  data[i] = ax; data[i + 1] = ay; data[i + 2] = az;
+  data[i + 3] = bx; data[i + 4] = by; data[i + 5] = bz;
+  data[i + 6] = cx; data[i + 7] = cy; data[i + 8] = cz;
+  data[i + 9] = r; data[i + 10] = g; data[i + 11] = b;
+  data[i + 12] = emit; data[i + 13] = 1; data[i + 14] = kind; data[i + 15] = motion;
+  data[i + 16] = ax; data[i + 17] = ay; data[i + 18] = az;
+  data[i + 19] = cx; data[i + 20] = cy; data[i + 21] = cz;
+  data[i + 22] = dx; data[i + 23] = dy; data[i + 24] = dz;
+  data[i + 25] = r; data[i + 26] = g; data[i + 27] = b;
+  data[i + 28] = emit; data[i + 29] = 1; data[i + 30] = kind; data[i + 31] = motion;
   world.size = end;
 }
 const terrainUpdates = [], terrainRemovals = [];
@@ -233,7 +256,7 @@ function overlayQuad(x, y, w, h, r, g, b, a) {
 
 // Weather and small effects WebGL draws over the composite (fb.gpuOverlays: rain and dust streaks, snow,
 // ash, fireflies, ember dots, ground-fog wisps), in game pixels under the HUD. Dots are rectangles,
-// streaks a run of pixel steps, wisps soft quads (negative alpha: the HUD shader fades them radially).
+// streaks slanted quads, wisps soft quads (negative alpha: the HUD shader fades them radially).
 // They come in framebuffer pixels; the HUD is in screen pixels, and a big screen's framebuffer is
 // capped smaller (ensureFB's budget), so scale them up as canvas-backend.ts does or they cover only
 // the framebuffer's share of the screen.
@@ -241,40 +264,20 @@ function packWeather(fb) {
   const list = fb.gpuOverlays;
   if (!list?.length) return;
   const sx = surface.W / Math.max(1, fb.w), sy = surface.H / Math.max(1, fb.h);
+  const streakWidth = -8 * Math.round(Math.max(0.8, 0.8 * sx) * 16);
   for (const o of list) {
     const r = o.r / 255, g = o.g / 255, b = o.b / 255;
     if (o.kind === "dot") {
       overlayQuad(Math.round(o.x * sx), Math.round(o.y * sy), Math.max(1, Math.round(o.w * sx)), Math.max(1, Math.round(sy)), r, g, b, o.a);
     } else if (o.kind === "line") {
-      const x0 = o.x0 * sx, y0 = o.y0 * sy, dx = o.x1 * sx - x0, dy = o.y1 * sy - y0;
-      const k = Math.max(0.8, 0.8 * sx);
-      const ax = Math.abs(dx), ay = Math.abs(dy);
-      const span = Math.max(ax, ay);
-      if (span === 0) {
-        overlayQuad(x0 - k / 2, y0 - k / 2, k, k, r, g, b, o.a);
-      } else {
-        // Partition the streak along its dominant axis into edge-to-edge tiles of size <= k:
-        // adjacent quads share an exact edge (no gaps) with disjoint interiors (no alpha doubling).
-        const count = Math.ceil((span + k) / k);
-        const tile = (span + k) / count;
-        if (ay >= ax) {
-          const dir = dy > 0 ? 1 : -1;
-          const yStart = y0 - dir * (k / 2);
-          for (let i = 0; i < count; i++) {
-            const u = i / (count - 1);
-            const y = dir > 0 ? yStart + i * tile : yStart - (i + 1) * tile;
-            overlayQuad(x0 + dx * u - k / 2, y, k, tile, r, g, b, o.a);
-          }
-        } else {
-          const dir = dx > 0 ? 1 : -1;
-          const xStart = x0 - dir * (k / 2);
-          for (let i = 0; i < count; i++) {
-            const u = i / (count - 1);
-            const x = dir > 0 ? xStart + i * tile : xStart - (i + 1) * tile;
-            overlayQuad(x, y0 + dy * u - k / 2, tile, k, r, g, b, o.a);
-          }
-        }
-      }
+      // One quad from end to end: corner, run and alpha, with the width (in sixteenths of a pixel)
+      // carried above the alpha. The HUD shader slants it.
+      const at = overlay.size;
+      if (at + 8 > overlay.data.length) overlay.reserve(at + 8);
+      const data = overlay.data, x0 = o.x0 * sx, y0 = o.y0 * sy;
+      data[at] = x0; data[at + 1] = y0; data[at + 2] = o.x1 * sx - x0; data[at + 3] = o.y1 * sy - y0;
+      data[at + 4] = r; data[at + 5] = g; data[at + 6] = b; data[at + 7] = streakWidth - Math.min(o.a, 0.996);
+      overlay.size = at + 8;
     } else if (o.rx > 0.25 && o.ry > 0.25) {
       overlayQuad((o.x - o.rx) * sx, (o.y - o.ry) * sy, o.rx * 2 * sx, o.ry * 2 * sy, r, g, b, -o.a);
     }
@@ -483,19 +486,20 @@ function captureMesh(mesh, transform, tint, emit, sunMul, lit, swayX = 0, swayY 
   if (dst.size === 0) activeBatches.push(batch);
   const i = dst.size;
   dst.reserve(i + 24);
-  dst.data.set(transform, i);
-  dst.data[i + 12] = tint;
-  dst.data[i + 13] = emit ?? -1;
-  dst.data[i + 14] = sunMul;
-  dst.data[i + 15] = lit ? 1 : 0;
-  dst.data[i + 16] = swayX;
-  dst.data[i + 17] = swayY;
-  dst.data[i + 18] = swayZ;
-  dst.data[i + 19] = swayWeightScale;
-  dst.data[i + 20] = motionCode();
+  const data = dst.data;
+  data.set(transform, i);
+  data[i + 12] = tint;
+  data[i + 13] = emit ?? -1;
+  data[i + 14] = sunMul;
+  data[i + 15] = lit ? 1 : 0;
+  data[i + 16] = swayX;
+  data[i + 17] = swayY;
+  data[i + 18] = swayZ;
+  data[i + 19] = swayWeightScale;
+  data[i + 20] = motionCode();
   // 1: water. 2: metal or ice big enough to trace reflections on.
-  dst.data[i + 21] = (spec >= 0.3 && shin >= 12) ? 1 : batch.mirror ? 2 : 0;
-  dst.data[i + 22] = dst.data[i + 23] = 0;
+  data[i + 21] = (spec >= 0.3 && shin >= 12) ? 1 : batch.mirror ? 2 : 0;
+  data[i + 22] = data[i + 23] = 0;
   dst.size += 24;
   return true;
 }
@@ -1410,6 +1414,7 @@ globalThis.nativeGame = {
       fb.shaderCutaway = shaderCutaway;
       fb.overheadDeckCutaway = false;
       fb.captureGpuTriangle = captureWorldTriangle;
+      fb.captureGpuQuad = captureWorldQuad;
       fb.prepareTerrainBlock = packTerrainBlock;
       fb.terrainBackground = backgroundTerrain;
       fb.shadowSlots = point ? 1 : 0;

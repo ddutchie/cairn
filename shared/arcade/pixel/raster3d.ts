@@ -827,6 +827,10 @@ export class Framebuffer3D {
   captureGpuTriangle?: (ax: number, ay: number, az: number, bx: number, by: number, bz: number,
                         cx: number, cy: number, cz: number, r: number, g: number, b: number,
                         emit: number, sunMul: number, lit: boolean) => void;
+  /** The same for a flat four-cornered face, drawn as a-b-c and a-c-d: a box is all of these. */
+  captureGpuQuad?: (ax: number, ay: number, az: number, bx: number, by: number, bz: number,
+                    cx: number, cy: number, cz: number, dx: number, dy: number, dz: number,
+                    r: number, g: number, b: number, emit: number, lit: boolean) => void;
   /** Optional backend accepting a mesh-space to world-space affine matrix (three rows of four). */
   drawResidentMesh?: (mesh: Mesh3D, transform: ArrayLike<number>, tint: number,
                       emit: number | undefined, sunMul: number, lit: boolean,
@@ -1323,7 +1327,6 @@ export class Framebuffer3D {
     /** Sunlight multiplier for dynamic entities in terrain shadow (1 = open). */
     sunMul = 1,
   ): void {
-    if (this.prof) this.prof.add("tri");
     if (this.gpuOnly) {
       this.recordCam = cam;
       // Direct Metal fast path: Metal performs hardware vertex transform, clipping, and shading.
@@ -1345,6 +1348,7 @@ export class Framebuffer3D {
         cap(ax, ay, az, bx, by, bz, cx, cy, cz, r, g, b, effEmit, sunMul, this.lights !== null);
         return;
       }
+    if (this.prof) this.prof.add("tri");
     }
     // Base color for the record log (lighting below overwrites r/g/b).
     const br = r, bgr = g, bbr = b;
@@ -2166,40 +2170,40 @@ export class Framebuffer3D {
       this.recordCam = cam;
       const effEmit = emit === 0 && this.glowPaint > 0 ? this.glowPaint / 255 : emit;
       const lit = this.lights !== null;
+      const quad: NonNullable<typeof this.captureGpuQuad> = this.captureGpuQuad ??
+        ((ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, qr, qg, qb, e, l) => {
+          cap(ax, ay, az, bx, by, bz, cx, cy, cz, qr, qg, qb, e, 1, l);
+          cap(ax, ay, az, cx, cy, cz, dx, dy, dz, qr, qg, qb, e, 1, l);
+        });
       // top (+Z)
       if (cam.ez < z1) {
         if (cast) { this.cast(x0, y0, z1, x1, y0, z1, x1, y1, z1); this.cast(x0, y0, z1, x1, y1, z1, x0, y1, z1); }
       } else {
-        cap(x0, y0, z1, x1, y0, z1, x1, y1, z1, r, g, b, effEmit, 1, lit);
-        cap(x0, y0, z1, x1, y1, z1, x0, y1, z1, r, g, b, effEmit, 1, lit);
+        quad(x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, r, g, b, effEmit, lit);
       }
       // front/back (+-y)
       const fr = flat ? r : Math.round(r * 0.84), fg = flat ? g : Math.round(g * 0.84), fb = flat ? b : Math.round(b * 0.84);
       if (cam.ey > y0) {
         if (cast) { this.cast(x0, y0, z0, x1, y0, z0, x1, y0, z1); this.cast(x0, y0, z0, x1, y0, z1, x0, y0, z1); }
       } else {
-        cap(x0, y0, z0, x1, y0, z0, x1, y0, z1, fr, fg, fb, effEmit, 1, lit);
-        cap(x0, y0, z0, x1, y0, z1, x0, y0, z1, fr, fg, fb, effEmit, 1, lit);
+        quad(x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, fr, fg, fb, effEmit, lit);
       }
       if (cam.ey < y1) {
         if (cast) { this.cast(x1, y1, z0, x0, y1, z0, x0, y1, z1); this.cast(x1, y1, z0, x0, y1, z1, x1, y1, z1); }
       } else {
-        cap(x1, y1, z0, x0, y1, z0, x0, y1, z1, fr, fg, fb, effEmit, 1, lit);
-        cap(x1, y1, z0, x0, y1, z1, x1, y1, z1, fr, fg, fb, effEmit, 1, lit);
+        quad(x1, y1, z0, x0, y1, z0, x0, y1, z1, x1, y1, z1, fr, fg, fb, effEmit, lit);
       }
       // sides (+-x)
       const sr = flat ? r : Math.round(r * 0.72), sg = flat ? g : Math.round(g * 0.72), sb = flat ? b : Math.round(b * 0.72);
       if (cam.ex > x0) {
         if (cast) { this.cast(x0, y1, z0, x0, y0, z0, x0, y0, z1); this.cast(x0, y1, z0, x0, y0, z1, x0, y1, z1); }
       } else {
-        cap(x0, y1, z0, x0, y0, z0, x0, y0, z1, sr, sg, sb, effEmit, 1, lit);
-        cap(x0, y1, z0, x0, y0, z1, x0, y1, z1, sr, sg, sb, effEmit, 1, lit);
+        quad(x0, y1, z0, x0, y0, z0, x0, y0, z1, x0, y1, z1, sr, sg, sb, effEmit, lit);
       }
       if (cam.ex < x1) {
         if (cast) { this.cast(x1, y0, z0, x1, y1, z0, x1, y1, z1); this.cast(x1, y0, z0, x1, y1, z1, x1, y0, z1); }
       } else {
-        cap(x1, y0, z0, x1, y1, z0, x1, y1, z1, sr, sg, sb, effEmit, 1, lit);
-        cap(x1, y0, z0, x1, y1, z1, x1, y0, z1, sr, sg, sb, effEmit, 1, lit);
+        quad(x1, y0, z0, x1, y1, z0, x1, y1, z1, x1, y0, z1, sr, sg, sb, effEmit, lit);
       }
       return;
     }

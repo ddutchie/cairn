@@ -1,3 +1,4 @@
+import { rockRadius, rocksNear } from "./rock-collision";
 import { TENT } from "./systems/refuge";
 import type { AttractMode } from "./attract";
 import { ScrollView } from "../pixel/scroll-view";
@@ -4700,20 +4701,7 @@ export class LittleFireSim implements RendererPort {
     }
     for (const d of this.decorBlockers) if (Math.hypot(x - d.x, y - d.y) < decorRadius(d)) return false;
     // Collide with solid rocks, crags, cavern mouth arch, crystals, and ruin pillars
-    for (const r of this.rocks) {
-      if (r.kind === "flower") continue;
-      const rad =
-        r.kind === "cavern-arch"
-          ? 24 * r.scale
-          : r.kind === "crag"
-            ? 14 * r.scale
-            : r.kind === "ruin"
-              ? (r.variant === 1 ? 13 : (r.variant === 4 ? 12 : 8.5) * r.scale)
-              : r.kind === "crystal"
-                ? 7.5 * r.scale
-                : 9.5 * r.scale;
-      if (Math.hypot(x - r.x, y - r.y) < rad) return false;
-    }
+    for (const r of rocksNear(this.rocks, x, y)) if (Math.hypot(x - r.x, y - r.y) < rockRadius(r)) return false;
     // Collide with standing tree trunks
     for (const tr of this.trees) {
       if (tr.respawnTimer > 0) continue;

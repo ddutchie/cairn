@@ -71,15 +71,22 @@ export function glintAt(t: number, x: number, y: number): number | null {
   return at < GLINT_TICKS ? at / GLINT_TICKS : null;
 }
 
-/** The part of a convex polygon where `d` is at least `from` (`side` 1) or at most it (`side` -1); points are x, y, z, d. */
-function cut(points: number[][], from: number, side: 1 | -1): number[][] {
-  const out: number[][] = [];
-  points.forEach((a, i) => {
-    const b = points[(i + 1) % points.length], da = (a[3] - from) * side, db = (b[3] - from) * side;
-    if (da >= 0) out.push(a);
-    if (da >= 0 !== db >= 0) { const k = da / (da - db); out.push(a.map((v, j) => v + (b[j] - v) * k)); }
-  });
-  return out;
+/** Corners of the band as it is cut, x, y, z, d each: a triangle cut twice has at most five. */
+const bandIn = new Float64Array(24), bandOut = new Float64Array(24);
+
+/** The part of a convex polygon of `n` corners where `d` is at least `at` (`side` 1) or at most it (`side` -1). */
+function cut(from: Float64Array, n: number, at: number, side: 1 | -1, to: Float64Array): number {
+  let o = 0;
+  for (let i = 0; i < n; i++) {
+    const a = i * 4, b = (i + 1) % n * 4, da = (from[a + 3] - at) * side, db = (from[b + 3] - at) * side;
+    if (da >= 0) { for (let j = 0; j < 4; j++) to[o + j] = from[a + j]; o += 4; }
+    if (da >= 0 !== db >= 0) {
+      const k = da / (da - db);
+      for (let j = 0; j < 4; j++) to[o + j] = from[a + j] + (from[b + j] - from[a + j]) * k;
+      o += 4;
+    }
+  }
+  return o / 4;
 }
 
 function unlit(fb: Framebuffer3D, glow: number, draw: () => void): void {
@@ -95,26 +102,33 @@ function unlit(fb: Framebuffer3D, glow: number, draw: () => void): void {
 export function drawGlint(fb: Framebuffer3D, cam: Cam3D, s: UsableSpot, k: number): void {
   const c = Math.cos(s.yaw) * s.scale, n = Math.sin(s.yaw) * s.scale, rad = s.mesh.rad * s.scale, cz = s.z + s.mesh.cz * s.scale;
   const ax = cam.rx * 0.85 + cam.ux * 0.53, ay = cam.ry * 0.85 + cam.uy * 0.53, az = cam.rz * 0.85 + cam.uz * 0.53;
-  const middle = (k * 2 - 1) * (rad + BAND);
+  const middle = (k * 2 - 1) * (rad + BAND), lo = middle - BAND, hi = middle + BAND;
+  // The same sweep measured in the thing's own space, a shade wider: most facets are nowhere near the
+  // band, and this passes over them before they are placed in the world.
+  const la = ax * c + ay * n, lb = ay * c - ax * n, lc = az * s.scale, off = s.mesh.cz * lc;
+  const under = lo + off - 0.01, over = hi + off + 0.01;
   unlit(fb, 0, () => {
     for (const t of s.mesh.tris) {
-      const ps = [[t.ax, t.ay, t.az], [t.bx, t.by, t.bz], [t.cx, t.cy, t.cz]].map(([x, y, z]) => {
-        const wx = x * c - y * n + s.x, wy = x * n + y * c + s.y, wz = z * s.scale + s.z;
-        return [wx, wy, wz, (wx - s.x) * ax + (wy - s.y) * ay + (wz - cz) * az];
-      });
-      const [p, q, r] = ps;
-      if (Math.max(p[3], q[3], r[3]) < middle - BAND || Math.min(p[3], q[3], r[3]) > middle + BAND) continue;
-      const ux = q[0] - p[0], uy = q[1] - p[1], uz = q[2] - p[2], vx = r[0] - p[0], vy = r[1] - p[1], vz = r[2] - p[2];
+      const da = t.ax * la + t.ay * lb + t.az * lc, db = t.bx * la + t.by * lb + t.bz * lc, dc = t.cx * la + t.cy * lb + t.cz * lc;
+      if ((da < under && db < under && dc < under) || (da > over && db > over && dc > over)) continue;
+      const px = t.ax * c - t.ay * n + s.x, py = t.ax * n + t.ay * c + s.y, pz = t.az * s.scale + s.z;
+      const qx = t.bx * c - t.by * n + s.x, qy = t.bx * n + t.by * c + s.y, qz = t.bz * s.scale + s.z;
+      const rx = t.cx * c - t.cy * n + s.x, ry = t.cx * n + t.cy * c + s.y, rz = t.cz * s.scale + s.z;
+      const pd = (px - s.x) * ax + (py - s.y) * ay + (pz - cz) * az, qd = (qx - s.x) * ax + (qy - s.y) * ay + (qz - cz) * az;
+      const rd = (rx - s.x) * ax + (ry - s.y) * ay + (rz - cz) * az;
+      if ((pd < lo && qd < lo && rd < lo) || (pd > hi && qd > hi && rd > hi)) continue;
+      const ux = qx - px, uy = qy - py, uz = qz - pz, vx = rx - px, vy = ry - py, vz = rz - pz;
       let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-      if (nx * (p[0] - cam.ex) + ny * (p[1] - cam.ey) + nz * (p[2] - cam.ez) >= 0) continue;
+      if (nx * (px - cam.ex) + ny * (py - cam.ey) + nz * (pz - cam.ez) >= 0) continue;
       const l = LIFT / (Math.hypot(nx, ny, nz) || 1);
       nx *= l; ny *= l; nz *= l;
-      const band = cut(cut(ps, middle - BAND, 1), middle + BAND, -1);
+      const p = bandIn;
+      p[0] = px; p[1] = py; p[2] = pz; p[3] = pd; p[4] = qx; p[5] = qy; p[6] = qz; p[7] = qd; p[8] = rx; p[9] = ry; p[10] = rz; p[11] = rd;
+      const end = cut(bandOut, cut(p, 3, lo, 1, bandOut), hi, -1, p) * 4;
       // The thing's own colour shows through, so it reads as light on it and not a stripe.
       const cr = t.r * 0.5 + PALE[0] * 0.4, cg = t.g * 0.5 + PALE[1] * 0.4, cb = t.b * 0.5 + PALE[2] * 0.4;
-      for (let i = 2; i < band.length; i++) {
-        const a = band[0], b = band[i - 1], d = band[i];
-        fb.drawTri(cam, a[0] + nx, a[1] + ny, a[2] + nz, b[0] + nx, b[1] + ny, b[2] + nz, d[0] + nx, d[1] + ny, d[2] + nz, cr, cg, cb, false);
+      for (let i = 8; i < end; i += 4) {
+        fb.drawTri(cam, p[0] + nx, p[1] + ny, p[2] + nz, p[i - 4] + nx, p[i - 3] + ny, p[i - 2] + nz, p[i] + nx, p[i + 1] + ny, p[i + 2] + nz, cr, cg, cb, false);
       }
     }
   });

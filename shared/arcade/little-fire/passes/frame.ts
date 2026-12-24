@@ -20,7 +20,8 @@ type Renderer = LittleFireRenderer<unknown, unknown>;
 type Painter = PixelPainter<unknown, unknown>;
 
 export interface FrameCtx {
-  readonly sim: LittleFireSim;
+  /** The world being drawn, the ground's height in it: plain fields, refreshed as each pass starts, as the passes read them thousands of times a frame. */
+  sim: LittleFireSim;
   readonly fb: Framebuffer3D;
   cam: Cam3D;
   /** Centre of detail (the hero, or the cozy-mode focus) and the squared radius props and actors draw within. */
@@ -47,7 +48,7 @@ export interface FrameCtx {
   readonly flashes: Renderer["flashes"];
   readonly decals: Renderer["decals"];
   readonly debrisTick: Renderer["debrisTick"];
-  readonly heightFn: Renderer["heightFn"];
+  heightFn: Renderer["heightFn"];
   lastWalk: Renderer["lastWalk"];
   heroMove: Renderer["heroMove"];
   readonly toScreen2D: Renderer["toScreen2D"];
@@ -55,7 +56,7 @@ export interface FrameCtx {
   readonly pitBaseZ: Renderer["pitBaseZ"];
   readonly pitLit: Renderer["pitLit"];
   readonly logMesh: Renderer["logMesh"];
-  readonly heightAt: Renderer["heightAt"];
+  heightAt: Renderer["heightAt"];
   readonly propRadius: Renderer["propRadius"];
   readonly foregroundFade: Renderer["foregroundFade"];
   readonly tentMesh: Renderer["tentMesh"];
