@@ -65,7 +65,6 @@ import { drawCharacterSheet, drawTitle, drawGameOver } from "./passes/hud/panels
 import { drawSettingsPanel } from "./passes/hud/settings-panel";
 import { drawCave } from "./passes/cave/cave";
 import { drawBifrost } from "./passes/realm/bifrost";
-import { drawHelheim } from "./passes/realm/helheim";
 import { drawStageRealm } from "./passes/realm/stage-realm";
 import { appendSkyBoltLights, skyBoltFlash } from "./passes/projectiles";
 
@@ -1167,7 +1166,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (s.realm) {
       // Up the World Tree: the Bifröst pass owns the frame, sky to HUD.
       if (s.realm.stage) drawStageRealm(this.passFrame);
-      else if (s.realm.kind === "helheim") drawHelheim(this.passFrame);
       else drawBifrost(this.passFrame);
       this.drawFallFade();
       return this.snapshot();

@@ -205,9 +205,9 @@ Rune posts cost 2 ember to light, stay lit for the run (saved), light the deck r
 | Niflheim | Straight over the lake | Into the frozen longship for the chest |
 | Jötunheim | Straight under the table | Climb into a sleeper's pocket for the chest |
 | Svartalfheim | Spend three at the gate forge | Spend six at the rune forge for a later bonus |
-| Helheim | Add four wood to the salvage offer | Reduce the fire price to four |
+| Helheim | Take the lost pack from the one who wears it: four more wood | Leave it: the fire costs four |
 
-**Realms built of rooms.** Svartalfheim, Muspelheim, Jötunheim and Niflheim are fights like a cave run, on the cave's tiles: rooms in order, gates that stay shut until a room is won, a boss that turns on the realm's rule, then the keeper. A full trip takes a bot 40 to 100 seconds, less for the Keeper class.
+**Realms built of rooms.** Svartalfheim, Muspelheim, Jötunheim, Niflheim and Helheim are fights like a cave run, on the cave's tiles: rooms in order, gates that stay shut until a room is won, a boss that turns on the realm's rule, then the keeper. A full trip takes a bot 40 to 100 seconds, less for the Keeper class.
 
 - Foes cost HP. Falling by HP or by ember wakes the hero at the hearth, which keeps burning.
 - Each kill leaves a cinder worth 1 ember, up to 5 a room.
@@ -217,7 +217,9 @@ Rune posts cost 2 ember to light, stay lit for the run (saved), light the deck r
 - Jötunheim's button shuts the lantern. Open, it burns double. Shut, it burns half, wargs lose the hero, and a warg caught unaware takes nearly twice the damage. Sleepers are terrain: open light within reach, a fight beside one, or a crow left to watch for three and a half seconds all stir them, and a woken one slams three times. The last giant always wakes: his hand breaks the causeway but never cuts it, and he aims better at an open lantern.
 - Niflheim burns the lantern double. A hot spring feeds it back for eleven seconds, then goes cold, and softens the ice nearby while it is in use. Thin ice drops anyone who stands on it for under two seconds, for blood and two ember, and freezes over after eight. Thralls stay frozen, and nearly unhurt, until the lantern is close, then are brittle for a moment; led onto ice, they drown. Gusts in the squall blow east and take ember, but not behind a rock. The brood strikes from three pools along a marked line: if it lands on sound ice, its head sticks.
 
-Helheim starts at the cavern altar. Its path changes the terms of the final bargain. The hero can still decline. Return reports retain the destination, outcome and actual hearth gain after caps.
+- Helheim starts at the cavern altar, and is short and quiet on purpose. The dead stand still in any light and take half damage there. Every seven seconds the lantern gutters for two and a half, and they come. Holding it high (2 ember) burns those near and keeps them off for three seconds. Corpse candles never gutter. One of the dead wears the hero's coat and only watches until struck; it carries the lost pack, which sets Hel's terms. A bell calls the ferry over the river of blades. Garmr is chained to his post: fight him, stay beyond the chain, or feed him six ember and walk past. Hel's bargain can be declined.
+
+Return reports retain the destination, outcome and actual hearth gain after caps.
 
 ### What we are not porting
 

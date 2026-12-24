@@ -23,7 +23,6 @@ import {
   bTrail, branchSpot, BRIDGE_LEN, bridgePoint, deckZ, DREAM, DREAM_DOOR, HEIMDALL_REACH, HEIMDALL_Y, holeAt, inDreamCamp,
   onBridge, POSTS, postAt, postSpot, RATATOSKR, REALM_BRANCHES, spanAt, type RealmBranch,
 } from "../bifrost";
-import { hCenterX, hTrail, HEL_PACT_Y, HEL_REACH, HEL_Y, helSpot, onHelheim } from "../helheim";
 import { inValhalla } from "../oaths";
 import { BURN_DAY, CAVE_FALL_HP, EMBER_DRAIN, emberLight, EMBER_MAX, WORLD_R } from "../tuning";
 import type { Enemy, StoryCard } from "../sim";
@@ -33,6 +32,7 @@ import type { TileStage } from "../stage";
 import { buildStage, type StageMark, type StagePlan } from "../stage-plan";
 import type { SimCtx } from "./ctx";
 import type { RealmPrompt, RoomRealm } from "./realm-rooms";
+import { Helheim } from "./realms/helheim";
 import { Jotunheim } from "./realms/jotunheim";
 import { Niflheim } from "./realms/niflheim";
 import { Muspelheim } from "./realms/muspelheim";
@@ -393,7 +393,6 @@ export class RealmSystem {
   /** `z` is the walker's height: on tile ground it picks a deck or the floor under it. */
   walkable(x: number, y: number, z?: number): boolean {
     if (this.realm?.stage) return this.ctx.canWalkTo(x, y, false, z);
-    if (this.realm?.kind === "helheim") return onHelheim(x, y);
     if (inDreamCamp(x, y)) return true;
     if (!onBridge(x, y)) return false;
     return y < 0 || (this.realm?.ember ?? 0) > 0;
@@ -412,9 +411,7 @@ export class RealmSystem {
       kind: "helheim", ember: take, emberMax: take, taken: take, crossed: true, safeY: 0, risen: [],
       gustCd: 0, gustWarn: 0, catchT: 0, catchY: 0, t: 0,
     };
-    this.ctx.enemies.length = 0;
-    Object.assign(this.ctx.hero, { x: hCenterX(18), y: 18, z: 0, yaw: 0, vx: 0, vy: 0, dashTimer: 0 });
-    this.ctx.clearMovementInput();
+    this.enterRooms(this.realm, new Helheim(this.ctx, this.realm));
     this.ctx.banner("HELHEIM · ONLY YOUR LANTERN REACHES HERE", "#9b8ac4");
     return true;
   }
@@ -494,6 +491,11 @@ export class RealmSystem {
 
   /** One tick in a realm built of rooms, and its end. */
   private stepRooms(r: RealmState, rooms: RoomRealm): void {
+    // Hel waits for an answer, and so does everything else.
+    if (r.helBargain) {
+      this.ctx.stepParticles();
+      return;
+    }
     if (!this.stepStage(r)) return;
     rooms.step();
     if (this.ctx.hero.hp <= 0) return;
@@ -512,6 +514,7 @@ export class RealmSystem {
       case "muspelheim": this.reachSurtr(r); break;
       case "jotunheim": this.reachGiantHall(r); break;
       case "niflheim": this.reachHvergelmir(r); break;
+      case "helheim": this.reachHel(r); break;
     }
   }
 
@@ -844,10 +847,6 @@ export class RealmSystem {
       this.stepGreybox(r);
       return;
     }
-    if (r.kind === "helheim") {
-      this.stepHelheim(r);
-      return;
-    }
     r.t++;
     if (r.catchT > 0) {
       this.stepCatch(r);
@@ -904,35 +903,6 @@ export class RealmSystem {
       return;
     }
     if (h.y >= HEIMDALL_Y - HEIMDALL_REACH) this.reachHeimdall(r);
-  }
-
-  /** Step Helheim: pitch-dark descent where only the hero's lantern shines. */
-  private stepHelheim(r: RealmState): void {
-    r.t++;
-    if (r.t % 301 === 91 && !r.helBargain) this.ctx.soundAt("amb-cave-drip", { x: this.ctx.hero.x - 32, y: this.ctx.hero.y + 64 });
-    if (r.helBargain) {
-      this.ctx.stepParticles();
-      return;
-    }
-    const h = this.ctx.hero;
-    this.ctx.stepRealmHero();
-    h.z = 0;
-    this.ctx.stepProjectiles();
-    this.ctx.stepParticles();
-    r.ember -= EMBER_DRAIN;
-    if (r.ember <= 0) {
-      this.emberOut();
-      return;
-    }
-    if (!r.pact && h.y >= HEL_PACT_Y && hTrail.active(h.y)) {
-      r.pact = h.x < hCenterX(h.y) ? "wood" : "fire";
-      this.ctx.soundAt(r.pact === "wood" ? "impact-wood" : "world-fire-light", h);
-      this.ctx.banner(r.pact === "wood" ? "SALVAGED TIMBER · TRADE WITH HEL" : "FIRE PACT · HEL TAKES ONLY 4", "#e6c8ff");
-    }
-    const hel = helSpot();
-    if (Math.hypot(h.x - hel.x, h.y - hel.y) <= HEL_REACH || h.y >= HEL_Y - HEL_REACH * 0.7) {
-      this.reachHel(r);
-    }
   }
 
   /** Hel's Hall: Show all three choices, including why an offer is unavailable. */

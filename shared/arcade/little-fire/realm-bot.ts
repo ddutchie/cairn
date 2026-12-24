@@ -11,6 +11,7 @@ import type { Side } from "./realm-trail";
 import type { Enemy, LittleFireSim } from "./sim";
 import type { StageMark } from "./stage-plan";
 import type { RoomRealm } from "./systems/realm-rooms";
+import { GARMR_PRICE, type Helheim } from "./systems/realms/helheim";
 import { HAND_HALF, type Jotunheim, SLAM_REACH } from "./systems/realms/jotunheim";
 import { type Muspelheim, VENT_MIN } from "./systems/realms/muspelheim";
 import { ICICLE_REACH, type Niflheim } from "./systems/realms/niflheim";
@@ -29,6 +30,10 @@ interface Wits {
   danger?: (at: Spot) => boolean;
   /** Ground not to step onto now. */
   shun?: (at: Spot) => boolean;
+  /** Out of reach: not worth going back for. */
+  beyond?: (at: Spot) => boolean;
+  /** A foe to leave alone. */
+  spare?: Enemy | null;
   /** Whether to press the button on offer. */
   press?: () => boolean;
 }
@@ -143,11 +148,37 @@ function niflheim(sim: LittleFireSim, realm: Niflheim, side: Side): Wits {
   };
 }
 
+function helheim(sim: LittleFireSim, realm: Helheim, side: Side): Wits {
+  const h = sim.hero, room = Math.max(0, realm.reached), ember = sim.realm!.ember, f = realm.ferry;
+  const foes = sim.enemies.filter(e => e.hp > 0), dead = foes.filter(e => realm.isDead(e) && far(e, h) < 80).length;
+  let errand: Spot | null = null;
+  if (room === 2 && h.y < f.north + 34) {
+    const near = foes.some(e => !realm.isDead(e) || (far(e, h) < 60 && e.y < f.south));
+    if (realm.aboard) errand = f.y === f.north ? { x: f.x, y: f.north + 40 } : f.carried ? { x: f.x, y: f.south - 34 } : { x: f.x, y: f.y };
+    else if (h.y > f.north) errand = { x: f.x, y: f.north + 40 };
+    else if (!near) errand = f.y === f.south ? { x: f.x, y: f.south } : f.to === f.south ? { x: f.x, y: f.south - 30 } : realm.at("B").filter(at => at.y < f.south)[0];
+  } else if (room === 1 && side < 0 && realm.bearer && !realm.pack && !foes.some(e => e !== realm.bearer && far(e, h) < 90)) errand = realm.bearer;
+  return {
+    errand,
+    beyond: at => h.y > f.north && at.y < f.north,
+    // They stand still in the light: never on top of one.
+    lure: foe => (foe.lost && far(foe, h) < 14 ? { x: foe.x, y: foe.y - 34 } : null),
+    spare: side > 0 || room !== 1 ? realm.bearer : null,
+    press: () => {
+      const label = realm.prompt!.label;
+      if (label.startsWith("RING")) return h.y < f.south && f.to !== f.south;
+      if (label.startsWith("GIVE")) return side > 0 && ember > GARMR_PRICE + 9;
+      return dead > 1 && realm.gutterIn < 6 && ember > 10;
+    },
+  };
+}
+
 function witsOf(sim: LittleFireSim, rooms: RoomRealm, side: Side): Wits {
   // By kind, not class: a capture script drives the page's realm from its own bundle.
   switch (sim.realm!.kind) {
     case "svartalfheim": return svartalfheim(sim, rooms as Svartalfheim, side);
     case "muspelheim": return muspelheim(sim, rooms as Muspelheim, side);
+    case "helheim": return helheim(sim, rooms as Helheim, side);
     case "niflheim": return niflheim(sim, rooms as Niflheim, side);
     case "jotunheim": return jotunheim(sim, rooms as Jotunheim, side);
     default: return {};
@@ -167,7 +198,7 @@ export class RoomBot {
     const prompt = rooms.prompt;
     if (prompt?.can && !prompt.label.startsWith("GO HOME") && (wits.press?.() ?? true)) sim.realmSystem.interact();
 
-    const awake = sim.enemies.filter(e => e.hp > 0).sort((a, b) => far(a, h) - far(b, h));
+    const awake = sim.enemies.filter(e => e.hp > 0 && e !== wits.spare).sort((a, b) => far(a, h) - far(b, h));
     const foe = awake[0];
     // Marked ground first: out of it by the shortest open way, with a dash for the big blows.
     const struck = (at: Spot) => !!wits.danger?.(at)
@@ -184,7 +215,7 @@ export class RoomBot {
     }
     const range = sim.heroAttackRange;
     const near = foe && far(foe, h) < Math.max(70, range);
-    const prize = rooms.cinders[0];
+    const prize = rooms.cinders.find(c => !wits.beyond?.(c));
     let goal: Spot | null;
     if (wits.errand && !(near && foe !== rooms.boss && foe.kind !== "husk")) goal = wits.errand;
     else if (foe) {

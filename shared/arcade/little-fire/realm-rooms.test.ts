@@ -10,12 +10,13 @@ import { buildRealm } from "./systems/realm-rooms";
 import { ROOM_REALMS } from "./systems/realms";
 import { CRY_TICKS, HAND_WARN, type Jotunheim, SHUTTER_DRAIN_MULT, SHUTTER_LIGHT } from "./systems/realms/jotunheim";
 import { BRITTLE_TICKS, GUST_PERIOD, ICE_HOLDS, ICE_OPEN, ICICLE_WARN, LOCK, NIFLHEIM_DRAIN, type Niflheim, SPRING_HEAT, THAW_TICKS } from "./systems/realms/niflheim";
+import { CHAIN, GARMR_PRICE, GUTTER, GUTTER_PERIOD, type Helheim, RAISE_COST } from "./systems/realms/helheim";
 import { BLAST_REACH, FLARE_LIMIT, type Muspelheim, SLAB_PERIOD, TIDE_PERIOD, VENT_MIN, VENT_SPARK_COST } from "./systems/realms/muspelheim";
 import { CHANNEL_TICKS, FORGES, type Svartalfheim, VAULT_COST } from "./systems/realms/svartalfheim";
 
 type RoomRealmId = keyof typeof ROOM_REALMS;
 const IDS = Object.keys(ROOM_REALMS) as RoomRealmId[];
-const OPENING_DAY: Record<RoomRealmId, number> = { svartalfheim: 7, muspelheim: 10, jotunheim: 7, niflheim: 5 };
+const OPENING_DAY: Record<RoomRealmId, number> = { svartalfheim: 7, muspelheim: 10, jotunheim: 7, niflheim: 5, helheim: 10 };
 
 function newSim() {
   const sim = new LittleFireSim({ width: 233, height: 339, hud: NO_HUD, inputMode: "touch" });
@@ -30,6 +31,10 @@ function entered(id: RoomRealmId, day = 13) {
   sim.day = day;
   equipFor(sim, day, "par");
   sim.fire.fuel = 90;
+  if (id === "helheim") {
+    expect(sim.realmSystem.enterHelheim()).toBe(true);
+    return sim;
+  }
   Object.assign(sim.hero, sim.realmSystem.root!);
   expect(sim.climbWorldTree()).toBe(true);
   Object.assign(sim.hero, { x: DREAM.x - 20, y: DREAM.y, z: 0 });
@@ -66,6 +71,7 @@ function finish(sim: LittleFireSim) {
   sim.enemies.length = 0;
   Object.assign(sim.hero, rooms.at("K")[0]);
   sim.step();
+  if (sim.realmSystem.helBargainOpen) sim.realmSystem.chooseHelBargain("fire");
   expect(sim.realm).toBeNull();
 }
 
@@ -131,8 +137,9 @@ describe.each(IDS)("the rooms of %s", id => {
       hp = sim.hero.hp;
     }
     expect(sim.realmSystem.lastTrip).toMatchObject({ destination: id, outcome: "heimdall" });
-    expect(ticks).toBeGreaterThan(60 * 25);
-    expect(lost).toBeGreaterThan(20);
+    // Helheim is short and quiet on purpose.
+    expect(ticks).toBeGreaterThan(60 * (id === "helheim" ? 15 : 25));
+    expect(lost).toBeGreaterThan(id === "helheim" ? 10 : 20);
     expect(sim.state).toBe("play");
   });
 
@@ -678,4 +685,105 @@ it("a blink never carries a Mystic through a shut gate", () => {
   (sim as unknown as { strikeHero(damage: number): void }).strikeHero(5);
   expect(foe.hp).toBeGreaterThan(0);
   expect(sim.hero.y).toBeLessThan(gate.y);
+});
+
+describe("Helheim's own rule", () => {
+  const realmOf = (sim: LittleFireSim) => sim.realm!.rooms as Helheim;
+  const dead = (sim: LittleFireSim) => { sim.step(); return sim.enemies.find(e => e.breed === "draugr")!; };
+
+  it("holds the dead still in the light, and lets them come when the lantern gutters", () => {
+    const sim = entered("helheim"), realm = realmOf(sim), h = sim.hero;
+    const e = dead(sim);
+    sim.enemies.length = 0;
+    sim.enemies.push(e);
+    // Away from the candle: only the lantern holds it.
+    const stand = () => { Object.assign(h, { x: realm.at("@")[0].x, y: realm.at("@")[0].y, hp: h.maxHp, attackCd: 99 }); };
+    e.dormant = 0;
+    e.hp = e.maxHp = 9999;
+    sim.realm!.t = 0;
+    stand();
+    Object.assign(e, { x: h.x + 24, y: h.y + 14, z: sim.surfaceZ(h.x + 24, h.y + 14) });
+    sim.step();
+    expect(e.lost).toBe(true);
+    const from = { x: e.x, y: e.y };
+    for (let i = 0; i < 100; i++) { stand(); sim.step(); }
+    expect(Math.hypot(e.x - from.x, e.y - from.y)).toBeLessThan(6);
+    const bright = realm.sight(100);
+    sim.realm!.t = GUTTER_PERIOD - GUTTER / 2;
+    expect(realm.sight(100)).toBeLessThan(bright * 0.6);
+    sim.step();
+    expect(e.lost).toBe(false);
+  });
+
+  it("burns the dead with a lantern held high, for a price", () => {
+    const sim = entered("helheim"), realm = realmOf(sim), e = dead(sim);
+    Object.assign(e, { x: sim.hero.x + 20, y: sim.hero.y + 10, hp: 500, maxHp: 500 });
+    const ember = sim.realm!.ember, light = realm.sight(100);
+    expect(realm.prompt!.label).toContain("RAISE LANTERN");
+    realm.prompt!.act();
+    expect(ember - sim.realm!.ember).toBeCloseTo(RAISE_COST);
+    expect(realm.sight(100)).toBeGreaterThan(light);
+    expect(e.hp).toBeLessThan(500);
+  });
+
+  it("leaves the one in the hero's coat alone until it is struck, and gives the pack back after", () => {
+    const sim = entered("helheim"), realm = realmOf(sim);
+    skipTo(sim, 1);
+    const bearer = realm.bearer!, from = { x: bearer.x, y: bearer.y };
+    for (const e of sim.enemies) if (e !== bearer) e.hp = 0;
+    for (let i = 0; i < 400; i++) { sim.hero.hp = sim.hero.maxHp; for (const e of sim.enemies) if (e !== bearer) e.hp = 0; sim.step(); }
+    expect({ x: bearer.x, y: bearer.y }).toEqual(from);
+    // The way on never waited for it.
+    expect(realm.won[1]).toBe(true);
+    expect(realm.pack).toBe(false);
+    bearer.hp = 0;
+    sim.step();
+    expect(realm.pack).toBe(true);
+  });
+
+  it("ferries whoever stands aboard, and lets nobody cross without it", () => {
+    const sim = entered("helheim"), realm = realmOf(sim), f = realm.ferry, h = sim.hero;
+    skipTo(sim, 2);
+    sim.enemies.length = 0;
+    expect(sim.canWalkTo(f.x, f.south, false)).toBe(false);
+    const bell = realm.at("B").find(at => at.y < f.south)!;
+    Object.assign(h, { x: bell.x, y: bell.y - 14 });
+    expect(realm.prompt!.label).toBe("RING FOR THE FERRY");
+    realm.prompt!.act();
+    for (let i = 0; i < 400 && f.y !== f.south; i++) { sim.enemies.length = 0; sim.step(); }
+    expect(f.y).toBe(f.south);
+    Object.assign(h, { x: f.x, y: f.south, z: sim.surfaceZ(f.x, f.south) });
+    for (let i = 0; i < 400 && f.y !== f.north; i++) { sim.enemies.length = 0; h.hp = h.maxHp; sim.step(); }
+    expect(h.y).toBeGreaterThan(f.north - 14);
+  });
+
+  it("holds Garmr to his chain, and lets him be fed", () => {
+    const sim = entered("helheim"), realm = realmOf(sim);
+    skipTo(sim, 3);
+    const boss = realm.boss!, [post] = realm.at("X");
+    for (let i = 0; i < 500; i++) {
+      sim.hero.hp = sim.hero.maxHp;
+      boss.hp = boss.maxHp;
+      sim.step();
+      expect(Math.hypot(boss.x - post.x, boss.y - post.y)).toBeLessThan(CHAIN + 1);
+    }
+    sim.realm!.ember = 20;
+    Object.assign(sim.hero, { x: post.x, y: realm.rooms[3].y0 + 40 });
+    expect(realm.prompt!.label).toContain(`-${GARMR_PRICE}`);
+    realm.prompt!.act();
+    for (let i = 0; i < 60; i++) sim.step();
+    expect(realm.fed && realm.won[3]).toBe(true);
+    expect(sim.enemies).not.toContain(boss);
+  });
+
+  it("lets Hel's offer turn on whether the pack came along", () => {
+    for (const pack of [true, false]) {
+      const sim = entered("helheim"), realm = realmOf(sim);
+      realm.pack = pack;
+      skipTo(sim, 4);
+      expect(sim.realm!.pact).toBe(pack ? "wood" : "fire");
+      expect(sim.realmSystem.helOffer("wood").wood).toBe(pack ? 4 : 0);
+      expect(sim.realmSystem.helOffer("fire").cost).toBe(pack ? 8 : 4);
+    }
+  });
 });

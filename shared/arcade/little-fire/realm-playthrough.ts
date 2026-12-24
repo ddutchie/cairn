@@ -2,7 +2,6 @@
 import { caveBotStep } from "./autopilot";
 import { bTrail, branchSpot, bridgePoint, DREAM, HOLES, REALM_BRANCHES, type RealmBranchId } from "./bifrost";
 import { equipFor } from "./loadout";
-import { hCenterX, hTrail } from "./helheim";
 import type { HeroClass } from "./models";
 import type { Side, Trail } from "./realm-trail";
 import { RoomBot } from "./realm-bot";
@@ -17,19 +16,19 @@ export function* playRealm(s: LittleFireSim, id: RealmBranchId | "helheim", hero
   if (id in ROOM_REALMS) equipFor(s, day, "par");
   s.fire.fuel = 90;
   const rs = s.realmSystem;
-  const trails: Partial<Record<typeof id, Trail>> = { helheim: hTrail, bifrost: bTrail };
+  const trails: Partial<Record<typeof id, Trail>> = { bifrost: bTrail };
   const trail = trails[id];
   function steer(y: number, x: number) {
     if (!trail || y < trail.start - 45 || y > trail.end + 28) return x;
     return trail.mid(y, side);
   }
   if (id === "helheim") {
-    s.hero.maxHp = s.hero.hp = 5000; // Isolate traversal from combat balance.
     s.discoverCave();
     Object.assign(s.hero, s.caveEntrance!);
     yield "mouth";
     if (!s.enterCave()) throw Error("Cave closed");
     for (let i = 0; i < 36000 && s.cave && !s.canEnterHelheimFromCave; i++) {
+      s.hero.hp = s.hero.maxHp; // The cave has its own tests.
       if (s.caveGearOpen) s.chooseCaveReward(0);
       else if (s.cave.cleared && s.helheimAltarSpot) s.moveTarget = s.helheimAltarSpot;
       else caveBotStep(s);
@@ -37,15 +36,14 @@ export function* playRealm(s: LittleFireSim, id: RealmBranchId | "helheim", hero
     }
     yield "altar";
     if (!s.enterHelheimFromCave()) throw Error("Could not descend");
-    s.setKey("KeyW", true);
-    for (let i = 0; i < 1200 && !rs.helBargainOpen; i++) {
-      const dx = steer(s.hero.y + 6, hCenterX(s.hero.y + 6)) - s.hero.x;
-      s.setKey("KeyA", dx < -1.5);
-      s.setKey("KeyD", dx > 1.5);
-      yield "descent";
+    const bot = new RoomBot(side);
+    for (let i = 0; i < 60 * 240 && s.realm && !rs.helBargainOpen; i++) {
+      bot.step(s);
+      yield "travel";
     }
+    if (!s.realm) return;
     yield "bargain";
-    if (!rs.chooseHelBargain(side === -1 ? "wood" : "fire")) throw Error("Hel unreachable");
+    if (!(["wood", "fire", "keep"] as const).some(choice => rs.chooseHelBargain(choice))) throw Error("Hel unreachable");
     return;
   }
   Object.assign(s.hero, rs.root!, { y: rs.root!.y - 20 });

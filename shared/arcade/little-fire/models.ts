@@ -509,6 +509,10 @@ export const FOE_BREEDS = {
   /** Niflheim: drowned men gone blue, and cold with nothing in it (drawn by its realm's kit). */
   thrall: { hide: "#6d94ad", mix: 0.76, glow: "#c4f0ff" },
   wraith: { hide: "#bfe2f6", mix: 0.86, glow: "#ffffff" },
+  /** Helheim: the dead, grave-grey, with one cold light left in the eyes. */
+  draugr: { hide: "#8d8a9c", mix: 0.62, glow: "#58e0c8", scale: 1.08 },
+  wight: { hide: "#4e4a62", mix: 0.78, glow: "#58e0c8" },
+  shade: { hide: "#322c48", mix: 0.86, glow: "#c8b4ff" },
 } as const satisfies Record<string, FoeBreedLook>;
 export type FoeBreed = keyof typeof FOE_BREEDS;
 

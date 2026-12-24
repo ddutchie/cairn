@@ -21,6 +21,8 @@ import { drawHasher } from "./draw-hash";
 // Pinned, so nothing decorative differs between two runs of the same code.
 let clock = 1_000_000;
 Date.now = () => clock;
+// The ground is baked to a budget in real milliseconds: a busy machine would draw it later.
+performance.now = () => clock;
 let rngSeed = 7;
 Math.random = () => (rngSeed = (rngSeed * 16807) % 2147483647) / 2147483647;
 
@@ -33,6 +35,9 @@ if (unknown.length) throw new Error(`Unknown realm: ${unknown.join(", ")} (use $
 
 for (const id of REALMS) {
   if (asked.length && !asked.includes(id)) continue;
+  // Each realm from the same start, so its hashes don't turn on which ran before it.
+  clock = 1_000_000;
+  rngSeed = 7;
   const play = drawHasher(() => {});
   const draw = drawHasher(() => { clock += 16; });
   for (const cls of CLASSES) {

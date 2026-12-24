@@ -201,9 +201,9 @@ Run `node scripts/arcade-play/compare/run.mjs` from the repo root with Xcode and
 
 ### A Little Fire realm reviews
 
-Start `npm run arcade:play -- 4188`, then run `PORT=4188 node scripts/arcade-play/realm-review.mjs` in a second terminal with Chrome installed. Append scene names such as `bifrost-fork bifrost-right helheim-deal` for specific checks. Screenshots go to `/tmp/realm-review` unless you set `OUT`. Use `W=320 DUO=1` for the cutout or `W=440 TOUCH=0` for desktop.
+Start `npm run arcade:play -- 4188`, then run `PORT=4188 node scripts/arcade-play/realm-review.mjs` in a second terminal with Chrome installed. Append scene names such as `bifrost-fork bifrost-right bifrost-gate` for specific checks. Screenshots go to `/tmp/realm-review` unless you set `OUT`. Use `W=320 DUO=1` for the cutout or `W=440 TOUCH=0` for desktop.
 
-Append `-fight` to a realm (`helheim-fight`) to check that foes, shots and shockwaves are drawn there. `HERO=range` or `HERO=magic` picks the class.
+Append `-fight` to a realm (`bifrost-fight`) to check that foes, shots and shockwaves are drawn there. `HERO=range` or `HERO=magic` picks the class.
 
 `npm run arcade:realms` plays every realm down both forks with each class. It prints time, foes, HP lost and ember, then a `play` and a `draw` hash per realm. Name realms to run only those: `npm run arcade:realms -- niflheim`. Compare the hashes before and after a change that should not affect a realm.
 

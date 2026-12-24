@@ -24,6 +24,7 @@ import type { RealmKit } from "./kit";
 import {
   budgetRealmLights, drawBoundEmberHud, drawRealmFx, drawRealmOverlay, drawWarmMotes, lanternFlicker,
 } from "./shared";
+import { drawHelBargain, HELHEIM_KIT } from "./helheim";
 import { JOTUNHEIM_KIT } from "./jotunheim";
 import { MUSPELHEIM_KIT } from "./muspelheim";
 import { NIFLHEIM_KIT } from "./niflheim";
@@ -34,6 +35,7 @@ export const REALM_KITS: Partial<Record<string, RealmKit>> = {
   muspelheim: MUSPELHEIM_KIT as unknown as RealmKit,
   jotunheim: JOTUNHEIM_KIT as unknown as RealmKit,
   niflheim: NIFLHEIM_KIT as unknown as RealmKit,
+  helheim: HELHEIM_KIT as unknown as RealmKit,
 };
 
 interface Dressing { x: number; y: number; z: number; mesh: Mesh3D; yaw: number }
@@ -264,6 +266,7 @@ function drawStageHud(f: FrameCtx, kit: RealmKit | undefined, emberK: number): v
   const { lx, rx, y: top } = hud.top;
   const accent = kit?.accent ?? "#ffb347";
   if (s.caveGearOpen) { drawCaveRewards(f); return; }
+  if (s.realmSystem.helBargainOpen) { drawHelBargain(f); return; }
   f.band(0, top + 30, 0.65);
   f.circle(lx + 3, top + 3, 3, accent);
   f.text(rooms ? rooms.rooms[rooms.here].name : realm.kind.toUpperCase(), lx + 9, top + 1, accent);

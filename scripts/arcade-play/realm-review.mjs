@@ -7,7 +7,7 @@ import { build } from "esbuild";
 import { mkdir } from "node:fs/promises";
 const dir = process.env.OUT ?? "/tmp/realm-review";
 await mkdir(dir, { recursive: true });
-const maps = ["bifrost", "helheim"];
+const maps = ["bifrost"];
 const { outputFiles } = await build({
   stdin: { resolveDir: process.cwd(), contents: maps.map(m =>
     `export * from "./shared/arcade/little-fire/${m}";`).join("\n") },
@@ -61,12 +61,10 @@ try {
       }
       const finish = {
         bifrost: m.bridgePoint(m.HEIMDALL_Y),
-        helheim: m.helSpot(),
       };
       const point = stage === "gate" ? finish[name] : name === "camp" && stage ?
         m.branchSpot(m.REALM_BRANCHES.find(b => b.id === stage)) : {
         camp: m.DREAM, bifrost: m.bridgePoint(58),
-        helheim: m.helSpot(),
       }[name];
       const trail = m[name[0] + "Trail"];
       const side = stage === "left" ? -1 : stage === "right" ? 1 : 0;

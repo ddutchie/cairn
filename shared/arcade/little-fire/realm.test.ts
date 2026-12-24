@@ -6,7 +6,6 @@ import {
   branchSpot, BRIDGE_LEN, bridgePoint, deckZ, DREAM, DREAM_DOOR, HEIMDALL_Y, HOLES, inDreamCamp, bTrail, onBridge, POSTS,
   postSpot, RATATOSKR, REALM_BRANCHES, REALM_X, SPANS,
 } from "./bifrost";
-import { hCenterX, HEL_Y, HELHEIM_X, helSpot, hTrail, onHelheim } from "./helheim";
 import { OATH_BY_ID } from "./oaths";
 import { emberLight } from "./tuning";
 import {
@@ -400,19 +399,24 @@ describe("The dream camp hub and Ratatoskr", () => {
   });
 });
 
+/** Stand the hero at Hel's table with every room behind them. */
+function toHel(sim: LittleFireSim) {
+  const rooms = sim.realm!.rooms!;
+  rooms.won.fill(true);
+  rooms.reached = rooms.rooms.length - 1;
+  sim.enemies.length = 0;
+  Object.assign(sim.hero, rooms.at("K")[0]);
+}
+
 describe("Helheim, Valhalla gate, and Bound Ember oath", () => {
   it("opens Helheim below the roots and bargains ember for lost fire", () => {
-    expect(HELHEIM_X).toBeGreaterThan(130000);
-    expect(onHelheim(hCenterX(100), 100)).toBe(true);
-    expect(onHelheim(helSpot().x, helSpot().y)).toBe(true);
-
     const sim = atRoot(HELHEIM_DAY);
     sim.fire.fuel = 80;
     expect(sim.realmSystem.enterHelheim(20)).toBe(true);
     expect(sim.realm?.kind).toBe("helheim");
     const hearthBefore = sim.fire.fuel;
     sim.realm!.ember = 14;
-    Object.assign(sim.hero, { x: hCenterX(HEL_Y), y: HEL_Y - 12, z: 0 });
+    toHel(sim);
     sim.step();
     expect(sim.realmSystem.helBargainOpen).toBe(true);
     expect(sim.realmSystem.chooseHelBargain("fire")).toBe(true);
@@ -428,7 +432,7 @@ describe("Helheim, Valhalla gate, and Bound Ember oath", () => {
     sim.realmSystem.recordCaveFall(9);
     expect(sim.realmSystem.enterHelheim(20)).toBe(true);
     sim.realm!.ember = 12;
-    Object.assign(sim.hero, { x: hCenterX(HEL_Y), y: HEL_Y - 12, z: 0 });
+    toHel(sim);
     sim.step();
     expect(sim.realmSystem.helBargainOpen).toBe(true);
     const woodBefore = sim.hero.wood;
@@ -494,7 +498,7 @@ it("previews a capped bargain and never invents a lost pack", () => {
   const s = atRoot(HELHEIM_DAY);
   s.realmSystem.enterHelheim();
   expect(s.realmSystem.chooseHelBargain("keep")).toBe(false);
-  Object.assign(s.hero, helSpot());
+  toHel(s);
   s.step();
   expect(s.realmSystem.chooseHelBargain("wood")).toBe(false);
   expect(s.realmSystem.helBargainOpen).toBe(true);
@@ -525,8 +529,7 @@ describe("Playable realm routes", () => {
 
 describe("split terrain", () => {
   for (const [trail, walkable] of [
-    [bTrail, onBridge], 
-    [hTrail, onHelheim],
+    [bTrail, onBridge],
   ] as const) {
     it(`keeps both routes through ${trail.labels.join(" / ")} open and the gap impassable`, () => {
       for (let y = trail.start; y <= trail.end; y += trail.step / 2) {

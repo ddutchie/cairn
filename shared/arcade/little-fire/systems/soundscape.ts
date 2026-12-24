@@ -8,6 +8,7 @@ import { type AcousticEcho, type AcousticProbe, type AcousticReflection, type Ac
 import type { AmbienceLevels } from "../../pixel/ambience";
 import { arcadeFx } from "../../pixel/fx-settings";
 import { clamp } from "../../pixel/kinds";
+import type { Helheim } from "./realms/helheim";
 import type { Niflheim } from "./realms/niflheim";
 import type { Muspelheim } from "./realms/muspelheim";
 import { FOLEY } from "../foley";
@@ -332,7 +333,7 @@ export class SoundSystem {
           }
           return { ash: 0.45, fire: realm.flareTicks ? 0.2 : 0.22 + heat * 0.65, firePan: pan };
         }
-        case "helheim": return realm.helBargain ? { crypt: 0.08 } : { crypt: 0.48, mist: 0.28 };
+        case "helheim": return realm.helBargain ? { crypt: 0.08 } : { crypt: 0.48, mist: 0.28, dread: 0.5 * (1 - Math.min(1, (realm.rooms as Helheim).steady)) };
       }
     }
     if (!this.ctx.cave && this.ctx.cozyMode) {
