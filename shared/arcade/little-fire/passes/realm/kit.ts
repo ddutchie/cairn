@@ -48,8 +48,14 @@ export interface RealmKit<R extends RoomRealm = RoomRealm> {
   gate: { frame: Mesh3D; bars: Mesh3D; /** The bars' own width, scaled to the gap. */ width: number };
   sideGate?: { frame: Mesh3D; bars: Mesh3D };
   bridge?: Mesh3D;
-  /** A pool's colour, and how much it glows. Null leaves it a dark drop. */
-  pool: (realm: R, room: number, t: number) => { rgb: RGB; glow: number; z?: number } | null;
+  /** Marks that hold a pool (default `~` and `=`). */
+  poolChars?: string;
+  /** A pool's colour, how much it glows and how high it stands over its tile. Null draws nothing. */
+  pool: (realm: R, room: number, t: number, char: string, at: StageMark) => { rgb: RGB; glow: number; z?: number } | null;
+  /** What lies round the rooms, far below. */
+  sea?: { rgb: RGB; glow: number; z: number };
+  /** The lantern's bar, where it holds something other than ember. */
+  gauge?: { label: string; color: (k: number) => string };
   keeper?: { mesh: Mesh3D; light: RGB };
   /** Everything only this realm has, on the ground and over it. */
   ground2?: (f: FrameCtx, cam: Cam3D, realm: R) => void;
@@ -82,6 +88,25 @@ export function floorDisc(fb: FrameCtx["fb"], cam: Cam3D, x: number, y: number, 
   for (let i = 0; i < n; i++) {
     const a = (i / n) * Math.PI * 2, b = ((i + 1) / n) * Math.PI * 2;
     fb.drawTri(cam, x, y, z, x + Math.cos(a) * r, y + Math.sin(a) * r, z, x + Math.cos(b) * r, y + Math.sin(b) * r, z, cr, cg, cb, false);
+  }
+  fb.stipple = false;
+  fb.glowPaint = was;
+  fb.setLights(lights);
+}
+
+/** A flat strip of floor, by its half extents. */
+export function floorRect(fb: FrameCtx["fb"], cam: Cam3D, x: number, y: number, z: number, hx: number, hy: number, [r, g, b]: RGB, glow: number, stipple: boolean): void {
+  const lights = fb.lights, was = fb.glowPaint;
+  fb.setLights(null);
+  fb.stipple = stipple;
+  fb.glowPaint = glow;
+  // Cut into short pieces, so a long one never vanishes when one end passes behind the camera.
+  const nx = Math.max(1, Math.ceil(hx / 30)), ny = Math.max(1, Math.ceil(hy / 30));
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+    const x0 = x - hx + (2 * hx * i) / nx, x1 = x - hx + (2 * hx * (i + 1)) / nx;
+    const y0 = y - hy + (2 * hy * j) / ny, y1 = y - hy + (2 * hy * (j + 1)) / ny;
+    fb.drawTri(cam, x0, y0, z, x1, y0, z, x1, y1, z, r, g, b, false);
+    fb.drawTri(cam, x0, y0, z, x1, y1, z, x0, y1, z, r, g, b, false);
   }
   fb.stipple = false;
   fb.glowPaint = was;

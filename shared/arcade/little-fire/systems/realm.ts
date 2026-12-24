@@ -28,7 +28,6 @@ import {
   nTrail, onNiflheim,
 } from "../niflheim";
 import { GIANTS, giantSpot, HALL_REACH, HALL_Y, hallSpot, jCenterX, jFloorZ, onJotunheim } from "../jotunheim";
-import { mCenterX, mTrail, nearVent, onMuspelheim, SURTR_REACH, SURTR_Y, surtrSpot } from "../muspelheim";
 import { hCenterX, hTrail, HEL_PACT_Y, HEL_REACH, HEL_Y, helSpot, onHelheim } from "../helheim";
 import { inValhalla } from "../oaths";
 import { BURN_DAY, CAVE_FALL_HP, EMBER_DRAIN, EMBER_MAX, WORLD_R } from "../tuning";
@@ -39,6 +38,7 @@ import type { TileStage } from "../stage";
 import { buildStage, type StageMark, type StagePlan } from "../stage-plan";
 import type { SimCtx } from "./ctx";
 import type { RealmPrompt, RoomRealm } from "./realm-rooms";
+import { Muspelheim } from "./realms/muspelheim";
 import { Svartalfheim } from "./realms/svartalfheim";
 
 export { EMBER_DRAIN, EMBER_MAX };
@@ -90,12 +90,6 @@ export const SVARTALFHEIM_DAY = 7;
 export const GRATE_DAMAGE_MULT = 0.7;
 /** The day Muspelheim's branch opens in Act IV. */
 export const MUSPELHEIM_DAY = 10;
-/** Passive heat gained in Muspelheim per tick, extra near lava vents, and spark vent cost. */
-export const MUSPEL_GAIN = 0.55 / 60;
-export const VENT_GAIN = 3.2 / 60;
-export const VENT_SPARK_COST = 6;
-export const VENT_MIN = VENT_SPARK_COST + 4;
-export const FLARE_LIMIT = 90;
 /** The day Helheim opens from the cavern's deepest chamber (Act IV). */
 export const HELHEIM_DAY = 10;
 /** Ember fuel traded to Hel for lost supplies at Hel's Hall. */
@@ -427,7 +421,6 @@ export class RealmSystem {
     if (this.realm?.stage) return this.ctx.canWalkTo(x, y, false, z);
     if (this.realm?.kind === "niflheim") return onNiflheim(x, y);
     if (this.realm?.kind === "jotunheim") return onJotunheim(x, y);
-    if (this.realm?.kind === "muspelheim") return onMuspelheim(x, y);
     if (this.realm?.kind === "helheim") return onHelheim(x, y);
     if (inDreamCamp(x, y)) return true;
     if (!onBridge(x, y)) return false;
@@ -488,50 +481,10 @@ export class RealmSystem {
     if (!r || !this.inCamp || this.muspelheimBlocked !== null) return false;
     r.kind = "muspelheim";
     r.crossed = true;
-    r.flareTicks = 0;
-    r.flares = 0;
-    r.emberMax = EMBER_MAX;
     this.ctx.caveAttempted = true;
-    this.ctx.enemies.length = 0;
-    Object.assign(this.ctx.hero, { x: mCenterX(18), y: 18, z: 0, yaw: 0, vx: 0, vy: 0, dashTimer: 0 });
-    this.ctx.clearMovementInput();
-    this.ctx.banner("MUSPELHEIM · VENT SPARKS TO STAY BELOW 30", "#ff7248");
-    return true;
-  }
-
-  /** Spend sparks intentionally in Muspelheim to keep the lantern below its flare limit and knock back chasers. */
-  ventSpark(): boolean {
-    const r = this.realm;
-    if (!r || r.kind !== "muspelheim") return false;
-    if (r.ember < VENT_MIN) return false;
-    const before = r.ember;
-    r.ember -= VENT_SPARK_COST;
-    r.ventAt = r.t;
-    r.flareTicks = 0;
-    const h = this.ctx.hero;
-    this.ctx.burst(h.x, h.y, h.z + 12, "#ff7248", 18);
-    this.ctx.events.push("fire-sputter");
-    let knocked = 0;
-    for (let i = this.ctx.enemies.length - 1; i >= 0; i--) {
-      const e = this.ctx.enemies[i];
-      const dx = e.x - h.x, dy = e.y - h.y, d = Math.hypot(dx, dy);
-      if (d <= 80) {
-        const nx = d > 0.1 ? dx / d : 0, ny = d > 0.1 ? dy / d : 1;
-        e.x += nx * 36;
-        e.y += ny * 36;
-        e.hitFlash = 8;
-        e.hp -= 12;
-        if (e.hp <= 0) {
-          this.ctx.burst(e.x, e.y, e.z + 10, "#ff7248", 14);
-          this.ctx.enemies.splice(i, 1);
-        }
-        knocked++;
-      }
-    }
-    this.ctx.pops.push({
-      text: knocked > 0 ? `-${Math.round(before - r.ember)} HEAT · SPARK BLAST` : `-${Math.round(before - r.ember)} HEAT`,
-      color: "#ffb347", x: h.x, y: h.y, z: h.z + 28, life: 45,
-    });
+    this.enterRooms(r, new Muspelheim(this.ctx, r));
+    r.emberMax = EMBER_MAX;
+    this.ctx.banner("MUSPELHEIM · VENT SPARKS BEFORE THE LANTERN FILLS", "#ff7248");
     return true;
   }
 
@@ -573,7 +526,7 @@ export class RealmSystem {
     rooms.step();
     if (this.ctx.hero.hp <= 0) return;
     r.ember -= rooms.drain;
-    if (r.ember <= 0) this.emberOut();
+    if (r.ember <= 0 || rooms.ended === "out") this.emberOut();
     else if (rooms.ended === "home") {
       this.lastTrip = { destination: r.kind, outcome: "back", emberLeft: Math.round(r.ember), gained: Math.round(r.ember), day: this.ctx.day };
       this.leave("out");
@@ -584,6 +537,7 @@ export class RealmSystem {
   private reachKeeper(r: RealmState): void {
     switch (r.kind) {
       case "svartalfheim": this.reachMasterSmith(r); break;
+      case "muspelheim": this.reachSurtr(r); break;
     }
   }
 
@@ -886,7 +840,6 @@ export class RealmSystem {
   get canInteract(): boolean {
     if (this.realm?.kind === "greybox") return false;
     if (this.realm?.rooms) return !!this.prompt?.can;
-    if (this.realm?.kind === "muspelheim") return this.realm.ember >= VENT_MIN;
     if (this.realm?.kind === "jotunheim") return true;
     return this.canLightPost || this.canTakeEmber ||
       (this.atNiflheimBranch && this.niflheimBlocked === null) ||
@@ -906,7 +859,6 @@ export class RealmSystem {
       return true;
     }
     if (this.realm.kind === "jotunheim") return this.toggleShutter();
-    if (this.realm.kind === "muspelheim") return this.ventSpark();
     if (this.canLightPost) return this.lightPost(this.postToLight);
     if (this.canTakeEmber) return this.takeEmber();
     if (this.atNiflheimBranch && this.niflheimBlocked === null) return this.enterNiflheim();
@@ -957,10 +909,6 @@ export class RealmSystem {
     }
     if (r.kind === "jotunheim") {
       this.stepJotunheim(r);
-      return;
-    }
-    if (r.kind === "muspelheim") {
-      this.stepMuspelheim(r);
       return;
     }
     if (r.kind === "helheim") {
@@ -1154,66 +1102,6 @@ export class RealmSystem {
     const hall = hallSpot();
     if (Math.hypot(h.x - hall.x, h.y - hall.y) <= HALL_REACH || h.y >= HALL_Y - HALL_REACH * 0.7) {
       this.reachGiantHall(r);
-    }
-  }
-
-  /** Step Muspelheim: the lantern fills with heat, flares spawn fire chasers, and vents push heat higher. */
-  private stepMuspelheim(r: RealmState): void {
-    r.t++;
-    const h = this.ctx.hero;
-    this.ctx.stepRealmHero();
-    h.z = 0;
-    this.ctx.stepProjectiles();
-    this.ctx.stepParticles();
-
-    // Move any active Muspelheim fire chasers toward the hero.
-    for (let i = this.ctx.enemies.length - 1; i >= 0; i--) {
-      const e = this.ctx.enemies[i];
-      if (e.hp <= 0) {
-        this.ctx.burst(e.x, e.y, e.z + 10, "#ff7248", 14);
-        this.ctx.enemies.splice(i, 1);
-        continue;
-      }
-      if (e.hitFlash > 0) e.hitFlash--;
-      const dx = h.x - e.x, dy = h.y - e.y, d = Math.hypot(dx, dy) || 1;
-      e.x += (dx / d) * e.speed;
-      e.y += (dy / d) * e.speed;
-      e.yaw = Math.atan2(dx, dy);
-      if (d <= 16) {
-        r.ember = Math.min(EMBER_MAX, r.ember + 0.14);
-      }
-    }
-
-    const vent = nearVent(h.x, h.y);
-    r.ember += MUSPEL_GAIN + (vent ? VENT_GAIN : 0);
-    if (r.ember >= EMBER_MAX) {
-      r.ember = EMBER_MAX;
-      r.flareTicks = (r.flareTicks ?? 0) + 1;
-      if (r.flareTicks === 1) {
-        r.flares = (r.flares ?? 0) + 1;
-        this.ctx.events.push("world-fire-light");
-        this.ctx.banner("LANTERN FLARING · VENT SPARKS!", "#ff4d4d");
-        if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 3);
-        if (this.ctx.enemies.length < 3) {
-          const cy = Math.min(SURTR_Y - 100, h.y + 68);
-          const spawnX = mTrail.active(cy) ? mTrail.mid(cy, h.x < mCenterX(h.y) ? -1 : 1) : mCenterX(cy);
-          this.ctx.enemies.push({
-            id: this.ctx.nextId(), kind: "imp", x: spawnX + (this.ctx.rand() - 0.5) * 24, y: cy, z: 0,
-            vx: 0, vy: 0, yaw: Math.PI, hp: 18, maxHp: 18, speed: 1.35, damage: 0, hitFlash: 0, attackCd: 0, accent: "#ff6820",
-            brain: { lunge: 0, cool: 0 },
-          });
-        }
-      }
-      if (r.flareTicks >= FLARE_LIMIT) {
-        this.emberOut();
-        return;
-      }
-    } else if ((r.flareTicks ?? 0) > 0) {
-      r.flareTicks = 0;
-    }
-    const su = surtrSpot();
-    if (Math.hypot(h.x - su.x, h.y - su.y) <= SURTR_REACH || h.y >= SURTR_Y - SURTR_REACH * 0.7) {
-      this.reachSurtr(r);
     }
   }
 

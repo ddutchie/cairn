@@ -499,6 +499,9 @@ export const FOE_BREEDS = {
   /** Svartalfheim: soot and copper, lit from inside. */
   spark: { hide: "#4a2a1c", mix: 0.72, glow: "#ffb02e", scale: 0.86 },
   forge: { hide: "#5a5560", mix: 0.62, glow: "#ff8a2e" },
+  /** Muspelheim: black crust over fire, and a brute of cooled ash that is nothing but heat inside. */
+  magma: { hide: "#5c2a22", mix: 0.78, glow: "#ff5a18" },
+  cinder: { hide: "#8b8a94", mix: 0.8, glow: "#ffcf4a", scale: 1.12 },
 } as const satisfies Record<string, FoeBreedLook>;
 export type FoeBreed = keyof typeof FOE_BREEDS;
 

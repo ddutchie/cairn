@@ -24,10 +24,12 @@ import type { RealmKit } from "./kit";
 import {
   budgetRealmLights, drawBoundEmberHud, drawRealmFx, drawRealmOverlay, drawWarmMotes, lanternFlicker,
 } from "./shared";
+import { MUSPELHEIM_KIT } from "./muspelheim";
 import { SVARTALFHEIM_KIT } from "./svartalfheim";
 
 export const REALM_KITS: Partial<Record<string, RealmKit>> = {
   svartalfheim: SVARTALFHEIM_KIT as unknown as RealmKit,
+  muspelheim: MUSPELHEIM_KIT as unknown as RealmKit,
 };
 
 interface Dressing { x: number; y: number; z: number; mesh: Mesh3D; yaw: number }
@@ -67,10 +69,19 @@ function drawPools(f: FrameCtx, cam: Cam3D, rooms: RoomRealm, kit: RealmKit): vo
   const { fb, sim: { hero, animT, calm } } = f, t = calm ? 0 : animT;
   const lights = fb.lights;
   fb.setLights(null);
-  const tiles = [...rooms.at("~"), ...rooms.at("=")];
-  for (const at of tiles) {
+  if (kit.sea) {
+    const { rgb: [r, g, b], glow, z } = kit.sea;
+    fb.glowPaint = glow;
+    const gx = Math.floor(hero.x / 60) * 60, gy = Math.floor(hero.y / 60) * 60;
+    for (let i = -5; i < 5; i++) for (let j = -2; j < 6; j++) {
+      const x = gx + i * 60, y = gy + j * 60, k = 0.94 + 0.06 * Math.sin(x * 0.05 + y * 0.031 + t * 0.012);
+      fb.drawTri(cam, x, y, z, x + 60, y, z, x + 60, y + 60, z, r * k, g * k, b * k, false);
+      fb.drawTri(cam, x, y, z, x + 60, y + 60, z, x, y + 60, z, r * k, g * k, b * k, false);
+    }
+  }
+  for (const char of kit.poolChars ?? "~=") for (const at of rooms.at(char)) {
     if (Math.abs(at.y - hero.y) > 230 || Math.abs(at.x - hero.x) > 210) continue;
-    const room = rooms.roomAt(at.y), pool = kit.pool(rooms, room, t);
+    const room = rooms.roomAt(at.y), pool = kit.pool(rooms, room, t, char, at);
     if (!pool) continue;
     const lift = pool.z ?? 3;
     const wave = 0.9 + 0.1 * Math.sin(at.x * 0.13 + at.y * 0.09 + t * 0.05) + 0.06 * Math.sin(at.x * 0.31 - t * 0.09);
@@ -255,8 +266,8 @@ function drawStageHud(f: FrameCtx, kit: RealmKit | undefined, emberK: number): v
   drawHudHealth(f, rx, top + 10);
   drawBoundEmberHud(f, rx, top + 1);
   const status = rooms && kit?.status?.(rooms);
-  const color = emberK < 0.25 ? "#ff6b4a" : "#ffb347";
-  const label = `EMBER ${Math.ceil(realm.ember)}${rooms?.warm ? " · WARM" : ""}`;
+  const color = kit?.gauge?.color(emberK) ?? (emberK < 0.25 ? "#ff6b4a" : "#ffb347");
+  const label = `${kit?.gauge?.label ?? "EMBER"} ${Math.ceil(realm.ember)}${rooms?.warm ? " · WARM" : ""}`;
   f.text(label, lx, top + 10, color);
   const bx = lx + textWidth(label) + 6, bw = Math.max(20, rx - 40 - bx);
   f.rect(bx, top + 11, bw, 4, "#241a18");

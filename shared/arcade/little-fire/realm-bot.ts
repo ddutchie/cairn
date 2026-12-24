@@ -11,6 +11,7 @@ import type { Side } from "./realm-trail";
 import type { Enemy, LittleFireSim } from "./sim";
 import type { StageMark } from "./stage-plan";
 import type { RoomRealm } from "./systems/realm-rooms";
+import { type Muspelheim, VENT_MIN } from "./systems/realms/muspelheim";
 import { CHANNEL_REACH, HAMMER_REACH, HAMMER_WARN, type Svartalfheim } from "./systems/realms/svartalfheim";
 
 type Spot = { x: number; y: number };
@@ -24,6 +25,8 @@ interface Wits {
   lure?: (foe: Enemy) => Spot | null;
   /** Ground about to hurt. */
   danger?: (at: Spot) => boolean;
+  /** Ground not to step onto now. */
+  shun?: (at: Spot) => boolean;
   /** Whether to press the button on offer. */
   press?: () => boolean;
 }
@@ -63,10 +66,41 @@ function svartalfheim(sim: LittleFireSim, realm: Svartalfheim, side: Side): Wits
   };
 }
 
+function muspelheim(sim: LittleFireSim, realm: Muspelheim, side: Side): Wits {
+  const h = sim.hero, heat = sim.realm!.ember, room = Math.max(0, realm.reached), su = realm.surtr;
+  const foes = sim.enemies.filter(e => e.hp > 0), close = foes.filter(e => far(e, h) < 70).length;
+  const vents = realm.at("V").filter(at => realm.roomAt(at.y) === room);
+  const cold = room === 4 && su.phase !== "done" && heat < VENT_MIN + 0.5;
+  const dry = realm.tideAt(h.x, h.y);
+  let errand: Spot | null = null;
+  if (room === 4 && su.phase === "stuck" && !cold) errand = { x: su.cuts[0].x + (h.x < su.cuts[0].x ? -24 : 24), y: h.y };
+  else if (cold) errand = [...vents].sort((a, b) => far(a, h) - far(b, h))[0];
+  else if (room === 2 && side > 0 && !foes.length && sim.gearClaimDay !== sim.day) {
+    // Out over the crust to the shrine, only on a full tide's dry ground.
+    const [chest] = realm.at("C"), w = realm.at("w")[0];
+    if (realm.tideIn("w", w) > 260 || dry !== Infinity || far(chest, h) < 60) errand = chest;
+  } else if (room === 3 && !close) {
+    const rows = realm.at("S").map(at => at.y), next = rows.filter(y => y > h.y - 8).sort((a, b) => a - b)[0];
+    if (next !== undefined && next - h.y < 70) {
+      // One half of the slabs, and wait for it: it is never long.
+      const x = h.x < 0 ? -24 : 24;
+      errand = { x, y: dry !== Infinity || realm.tideIn("S", { x, y: next, z: 0 }) > 110 ? next + 76 : Math.min(h.y, next - 22) };
+    }
+  }
+  return {
+    errand,
+    danger: at => realm.tideAt(at.x, at.y) < 50 || realm.fuses.some(fuse => far(fuse, at) < 42)
+      || (su.phase === "wind" && su.cuts.some(cut => Math.abs(at.x - cut.x) < cut.hx + 7 && Math.abs(at.y - cut.y) < cut.hy + 7)),
+    shun: at => dry === Infinity && realm.tideAt(at.x, at.y) < 110,
+    press: () => (room === 4 && su.phase !== "done" ? (su.phase === "stuck" && realm.byBlade) || heat > 26 : heat > 24 || (close > 1 && heat > 15)),
+  };
+}
+
 function witsOf(sim: LittleFireSim, rooms: RoomRealm, side: Side): Wits {
   // By kind, not class: a capture script drives the page's realm from its own bundle.
   switch (sim.realm!.kind) {
     case "svartalfheim": return svartalfheim(sim, rooms as Svartalfheim, side);
+    case "muspelheim": return muspelheim(sim, rooms as Muspelheim, side);
     default: return {};
   }
 }
@@ -118,6 +152,10 @@ export class RoomBot {
       // Wait for a blade to swing past.
       const d = far(goal, h) || 1, stride = Math.min(1, 14 / d);
       if (trapHoldsWay(rooms.stage.traps.filter(trap => trap.kind === "blade"), sim.animT, h.x, h.y, h.x + (goal.x - h.x) * stride, h.y + (goal.y - h.y) * stride)) goal = null;
+    }
+    if (goal && wits.shun) {
+      const d = far(goal, h) || 1, at = { x: h.x + ((goal.x - h.x) / d) * 12, y: h.y + ((goal.y - h.y) / d) * 12 };
+      if (d > 12 && wits.shun(at)) goal = null;
     }
     sim.moveTarget = goal && { x: goal.x, y: goal.y };
   }

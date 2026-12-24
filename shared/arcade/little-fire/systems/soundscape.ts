@@ -9,7 +9,7 @@ import type { AmbienceLevels } from "../../pixel/ambience";
 import { arcadeFx } from "../../pixel/fx-settings";
 import { clamp } from "../../pixel/kinds";
 import { inSpring, nStretchAt, onIce } from "../niflheim";
-import { LAVA_VENTS, ventSpot } from "../muspelheim";
+import type { Muspelheim } from "./realms/muspelheim";
 import { FOLEY } from "../foley";
 import { cuePriority, TAKES, type LittleFireCue } from "../../pixel/sound";
 import { CAVE_STEP } from "../cave-relief";
@@ -326,9 +326,8 @@ export class SoundSystem {
         case "svartalfheim": return { cave: 0.56, fire: 0.35, ash: 0.3 };
         case "muspelheim": {
           let heat = 0, pan = 0;
-          for (const v of LAVA_VENTS) {
-            const p = ventSpot(v), dx = p.x - hero.x;
-            const level = clamp(1 - (Math.hypot(dx, p.y - hero.y) - p.r) / 90, 0, 1);
+          for (const p of (realm.rooms as Muspelheim).at("V")) {
+            const dx = p.x - hero.x, level = clamp(1 - (Math.hypot(dx, p.y - hero.y) - 20) / 90, 0, 1);
             if (level > heat) { heat = level; pan = clamp(dx / 64, -1, 1); }
           }
           return { ash: 0.45, fire: realm.flareTicks ? 0.2 : 0.22 + heat * 0.65, firePan: pan };

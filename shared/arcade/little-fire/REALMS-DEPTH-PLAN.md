@@ -169,7 +169,7 @@ Each phase is its own PR with before and after captures.
 | 0. Faults and baseline (done) | The list above, a committed measuring script, realm hashes | S | All classes' attacks are visible; hashes are stable |
 | 1. Stage engine (done) | Let the cave's walking, routing, sight, traps and terrain read a shared `stage` | L | A grey-box room has a working fight; cave hashes are unchanged |
 | 2. Svartalfheim pilot (done) | Grey box, then foes, boss, art, sound | L | Passes the review below |
-| 3. Muspelheim | First open-air realm; rising lava | L | Same review |
+| 3. Muspelheim (done) | First open-air realm; rising lava | L | Same review |
 | 4. Jötunheim | Giant-scale terrain, stealth, chase | L | Same review |
 | 5. Niflheim | Breaking ice, serpent | M | Same review |
 | 6. Helheim | Light-frozen dead, Garmr | M | Same review, entered through a real cave run |

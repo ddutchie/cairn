@@ -38,17 +38,17 @@ export const REALM_BOSS_LOOKS: Record<RealmBossLook, RealmBossBody> = {
       return was.mat === "plate" && (z % 4 === 0) && (x + y) % 3 === 0 ? { part: was.part, mat: "trim" } : was;
     },
   },
-  // Surtr: black glass over fire, and a sword as tall as he is.
+  // Surtr: black glass over fire, waist-deep in it, with a sword twice his height.
   surtr: {
     body: "slam",
     stone: { hideA: "#26161a", hideB: "#1a0f13", plate: "#38222a", trim: "#6a3a34", shadow: "#0e090b" },
-    shape: { h: 32, scale: 2.2, stiffArms: [5] },
+    shape: { h: 50, scale: 5.2, stiffArms: [5] },
     sample(x, y, z, was) {
       const dx = x - 9, dy = y - 6;
       if (dy <= -3 && dy >= -4 && x >= 15 && x <= 17 && z >= 7) {
         if (z <= 9) return x === 16 ? { part: 5, mat: "shadow" } : null;
         if (z === 10) return { part: 5, mat: "trim" };
-        if (z >= 30 && x !== 16) return null;
+        if (z >= 48 || (z >= 45 && x !== 16)) return null;
         return { part: 5, mat: x === 16 ? "core" : "vein" };
       }
       // A crown of flame.

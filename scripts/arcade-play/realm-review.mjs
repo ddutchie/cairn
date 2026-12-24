@@ -7,7 +7,7 @@ import { build } from "esbuild";
 import { mkdir } from "node:fs/promises";
 const dir = process.env.OUT ?? "/tmp/realm-review";
 await mkdir(dir, { recursive: true });
-const maps = ["bifrost", "muspelheim", "niflheim", "jotunheim", "helheim"];
+const maps = ["bifrost", "niflheim", "jotunheim", "helheim"];
 const { outputFiles } = await build({
   stdin: { resolveDir: process.cwd(), contents: maps.map(m =>
     `export * from "./shared/arcade/little-fire/${m}";`).join("\n") },
@@ -60,12 +60,12 @@ try {
         return { moved: 1, hit, kind: s.realm?.kind, draws: stats.calls, triangles: stats.tris, foes: s.enemies.length, hp: s.hero.hp};
       }
       const finish = {
-        bifrost: m.bridgePoint(m.HEIMDALL_Y), muspelheim: m.surtrSpot(), niflheim: m.hvergelmirSpot(),
+        bifrost: m.bridgePoint(m.HEIMDALL_Y), niflheim: m.hvergelmirSpot(),
         jotunheim: m.hallSpot(), helheim: m.helSpot(),
       };
       const point = stage === "gate" ? finish[name] : name === "camp" && stage ?
         m.branchSpot(m.REALM_BRANCHES.find(b => b.id === stage)) : {
-        camp: m.DREAM, bifrost: m.bridgePoint(58), muspelheim: m.ventSpot(m.LAVA_VENTS[0]),
+        camp: m.DREAM, bifrost: m.bridgePoint(58),
         niflheim: m.springSpot(m.HOT_SPRINGS[0]), jotunheim: m.giantSpot(m.GIANTS[0]),
         helheim: m.helSpot(),
       }[name];
@@ -74,7 +74,6 @@ try {
       const y = stage === "fork" ? trail.start - 86 : side ? (trail.start + trail.end) / 2 - 20 : point.y - (stage === "deal" ? 65 : name === "camp" ? 23 : name === "bifrost" && !stage ? 30 : 122);
       const center = name === "bifrost" ? m.centerX : m[name[0] + "CenterX"];
       Object.assign(s.hero, { x: side ? trail.mid(y, side) : center ? center(y) : point.x, y, z: rs.floorZ(y) });
-      if (stage === "flare") s.realm.ember = 30;
       if (name === "jotunheim" && stage === "shut") rs.toggleShutter();
       s.bannerTimer = 0;
       s.setKey("KeyW", true);
@@ -83,12 +82,9 @@ try {
       if (stage === "fight") {
         const { x, y, z } = s.hero, spec = { vx: 0, vy: 0 };
         const tris = () => { ren.draw(0); return window.gpuStats().tris; };
-        const bare = tris();
         const foe = { ...spec, id: 90001, kind: "imp", x: x + 14, y: y + 38, z: rs.floorZ(y + 38), yaw: Math.PI, hp: 9, maxHp: 18,
           speed: 1.35, damage: 0, hitFlash: 0, attackCd: 0, accent: "#ff6820", brain: { lunge: 0, cool: 0 } };
         s.enemies.push(foe);
-        // Only Muspelheim and the bat realms draw foes of their own so far.
-        if (name === "muspelheim" && tris() - bare < 150) throw Error("Foe not on its full rig in " + scene);
         const before = tris();
         s.hero.attackCd = 0;
         if (hero === "melee") s.shockwaves.push({ x, y: y + 20, z: z + 2, r: 24, maxR: 32, life: 12, maxLife: 16, color: "#ffbe62" });

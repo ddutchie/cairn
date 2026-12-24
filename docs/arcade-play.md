@@ -201,7 +201,7 @@ Run `node scripts/arcade-play/compare/run.mjs` from the repo root with Xcode and
 
 ### A Little Fire realm reviews
 
-Start `npm run arcade:play -- 4188`, then run `PORT=4188 node scripts/arcade-play/realm-review.mjs` in a second terminal with Chrome installed. Append scene names such as `muspelheim-fork jotunheim-right helheim-deal` for specific checks. Screenshots go to `/tmp/realm-review` unless you set `OUT`. Use `W=320 DUO=1` for the cutout or `W=440 TOUCH=0` for desktop.
+Start `npm run arcade:play -- 4188`, then run `PORT=4188 node scripts/arcade-play/realm-review.mjs` in a second terminal with Chrome installed. Append scene names such as `niflheim-fork jotunheim-right helheim-deal` for specific checks. Screenshots go to `/tmp/realm-review` unless you set `OUT`. Use `W=320 DUO=1` for the cutout or `W=440 TOUCH=0` for desktop.
 
 Append `-fight` to a realm (`helheim-fight`) to check that foes, shots and shockwaves are drawn there. `HERO=range` or `HERO=magic` picks the class.
 

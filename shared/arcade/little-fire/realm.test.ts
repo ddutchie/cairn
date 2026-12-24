@@ -10,14 +10,12 @@ import {
   HOT_SPRINGS, HVERGELMIR_Y, hvergelmirSpot, inSpring, nCenterX, nFloorZ, NIFLHEIM_X, nTrail, onNiflheim, springSpot,
 } from "./niflheim";
 import { GIANTS, giantSpot, HALL_Y, hallSpot, jCenterX, jFloorZ, JOTUNHEIM_X, jTrail, onJotunheim } from "./jotunheim";
-import { LAVA_VENTS, mCenterX, MUSPELHEIM_X, nearVent, mTrail, onMuspelheim, SURTR_Y, surtrSpot, ventSpot } from "./muspelheim";
 import { hCenterX, HEL_Y, HELHEIM_X, helSpot, hTrail, onHelheim } from "./helheim";
 import { OATH_BY_ID } from "./oaths";
 import {
   CATCH_COST, compass, EMBER_DRAIN, EMBER_MAX, EMBER_STEP, emberLight, GIANT_SLAM_COST, GIANT_SLAM_WARN,
-  giftTier, HEARTH_KEEP, HEARTHSTONE_MAX_FUEL, HELHEIM_DAY, JOTUNHEIM_DAY, MUSPEL_GAIN, MUSPELHEIM_DAY, NIFLHEIM_DAY,
+  giftTier, HEARTH_KEEP, HEARTHSTONE_MAX_FUEL, HELHEIM_DAY, JOTUNHEIM_DAY, MUSPELHEIM_DAY, NIFLHEIM_DAY,
   NIFLHEIM_DRAIN, POST_COST, ROOT_DAY, SHARD_FUEL, SHUTTER_DRAIN_MULT, SHUTTER_LIGHT, SVARTALFHEIM_DAY,
-  VENT_SPARK_COST,
 } from "./systems/realm";
 
 const SIZE = { width: 233, height: 320 };
@@ -529,42 +527,6 @@ describe("Jötunheim, the giants' hills", () => {
   });
 });
 
-describe("Muspelheim, the realm of fire", () => {
-  it("sits far off the valley with six lava vents", () => {
-    expect(MUSPELHEIM_X).toBeGreaterThan(110000);
-    expect(LAVA_VENTS.length).toBe(6);
-    expect(onMuspelheim(mCenterX(100), 100)).toBe(true);
-    const v = ventSpot(LAVA_VENTS[0]);
-    expect(nearVent(v.x, v.y)).toBe(true);
-    expect(onMuspelheim(surtrSpot().x, surtrSpot().y)).toBe(true);
-  });
-
-  it("gains heat instead of losing it, vents sparks, and awards Muspel Coal", () => {
-    const sim = atRoot(MUSPELHEIM_DAY);
-    sim.fire.fuel = 55;
-    sim.realmSystem.climb();
-    Object.assign(sim.hero, { x: DREAM.x, y: DREAM.y });
-    sim.realmSystem.takeEmber();
-    expect(sim.realmSystem.enterMuspelheim()).toBe(true);
-    expect(sim.realm?.kind).toBe("muspelheim");
-
-    const before = sim.realm!.ember;
-    for (let i = 0; i < 60; i++) sim.step();
-    expect(sim.realm!.ember).toBeGreaterThan(before + MUSPEL_GAIN * 50);
-
-    sim.realm!.ember = 26;
-    expect(sim.realmSystem.ventSpark()).toBe(true);
-    expect(sim.realm!.ember).toBeCloseTo(26 - VENT_SPARK_COST, 1);
-
-    Object.assign(sim.hero, { x: mCenterX(SURTR_Y), y: SURTR_Y - 12, z: 0 });
-    sim.step();
-    expect(sim.realm).toBeNull();
-    expect(sim.storyCard?.title).toBe("SURTR'S GATE");
-    expect(sim.realmSystem.muspelCoalUsed).toBe(true);
-    expect(sim.fire.fuel).toBe(sim.fire.maxFuel);
-  });
-});
-
 describe("Helheim, Valhalla gate, and Bound Ember oath", () => {
   it("opens Helheim below the roots and bargains ember for lost fire", () => {
     expect(HELHEIM_X).toBeGreaterThan(130000);
@@ -642,48 +604,6 @@ describe("Helheim, Valhalla gate, and Bound Ember oath", () => {
   });
 });
 
-describe("Realm return accounting and heat", () => {
-  function hotRun() {
-    const sim = atRoot(MUSPELHEIM_DAY);
-    sim.climbWorldTree();
-    takeEmbers(sim, 3);
-    sim.realmSystem.enterMuspelheim();
-    return sim;
-  }
-
-  it("requires the full blast cost even when repeated", () => {
-    const s = hotRun();
-    s.realm!.ember = 9;
-    expect(s.realmSystem.canInteract).toBe(false);
-    expect(s.realmSystem.interact()).toBe(false);
-    expect(s.realm!.ember).toBe(9);
-    s.realm!.ember = 10;
-    expect(s.realmSystem.interact()).toBe(true);
-    expect(s.realm!.ember).toBe(4);
-    expect(s.realmSystem.interact()).toBe(false);
-  });
-
-  it("reports the burst and carries the cause through a save", () => {
-    const s = hotRun();
-    for (let i = 0; i < 90; i++) s.realmSystem.step();
-    expect(s.storyCard?.title).toBe("THE LANTERN BURST");
-    const back = atRoot(MUSPELHEIM_DAY + 1);
-    back.realmSystem.load(s.realmSystem.save());
-    expect(back.realmSystem.dawnGossip()).toContain("MUSPELHEIM");
-    expect(back.realmSystem.lastTrip).toMatchObject({ cause: "flare", gained: 0 });
-  });
-
-  it("records the capped gain after recovery", () => {
-    const s = hotRun();
-    s.step();
-    s.realmSystem.interact();
-    s.fire.fuel = s.fire.maxFuel - 2;
-    Object.assign(s.hero, surtrSpot());
-    s.step();
-    expect(s.realmSystem.lastTrip).toMatchObject({ destination: "muspelheim", gained: 2, gift: "coal" });
-  });
-});
-
 it("refunds shares at the hot arch without spending the attempt or duplicating fuel", () => {
   const s = atRoot(MUSPELHEIM_DAY);
   s.climbWorldTree();
@@ -695,21 +615,6 @@ it("refunds shares at the hot arch without spending the attempt or duplicating f
   expect(s.realm).toMatchObject({ ember: 10, taken: 10 });
   expect(s.fire.fuel).toBe(80);
   expect(s.realmSystem.muspelheimBlocked).toBeNull();
-});
-
-it("moves the vent sound to the listener's side and drops it on return", () => {
-  const s = atRoot(MUSPELHEIM_DAY);
-  s.climbWorldTree();
-  takeEmbers(s, 1);
-  s.realmSystem.enterMuspelheim();
-  const p = ventSpot(LAVA_VENTS[0]);
-  Object.assign(s.hero, { x: p.x + 12, y: p.y });
-  expect(s.ambience.firePan).toBeLessThan(0);
-  s.hero.x -= 24;
-  expect(s.ambience.firePan).toBeGreaterThan(0);
-  Object.assign(s.hero, surtrSpot());
-  s.step();
-  expect(s.ambience.ash ?? 0).toBe(0);
 });
 
 it("stops the slide and clears lingering chill in a warm spring", () => {
@@ -758,7 +663,7 @@ describe("Playable realm routes", () => {
 
 describe("split terrain", () => {
   for (const [trail, walkable] of [
-    [bTrail, onBridge], [mTrail, onMuspelheim], [nTrail, onNiflheim],
+    [bTrail, onBridge], [nTrail, onNiflheim],
     [jTrail, onJotunheim], [hTrail, onHelheim],
   ] as const) {
     it(`keeps both routes through ${trail.labels.join(" / ")} open and the gap impassable`, () => {

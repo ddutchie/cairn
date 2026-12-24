@@ -3181,7 +3181,7 @@ export class LittleFireSim implements RendererPort {
       this.realmSystem.returnShare();
       return;
     }
-    if ((this.realmSystem.canInteract || this.realm?.kind === "muspelheim") && inRect(this.feedButtonRect(), x, y)) {
+    if ((this.realmSystem.canInteract || this.realmSystem.prompt) && inRect(this.feedButtonRect(), x, y)) {
       this.realmSystem.interact();
       return;
     }

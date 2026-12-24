@@ -115,8 +115,8 @@ export abstract class RoomRealm {
   readonly won: boolean[];
   cinders: Cinder[] = [];
   boss: Enemy | null = null;
-  /** The trip is over: the keeper was reached, or a root was taken home. */
-  ended: "keeper" | "home" | null = null;
+  /** The trip is over: the keeper was reached, a root was taken home, or the lantern failed. */
+  ended: "keeper" | "home" | "out" | null = null;
   readonly closed = new Set<number>();
   protected readonly pits: Set<number>;
   private readonly tall: ReadonlySet<number>;
@@ -146,8 +146,12 @@ export abstract class RoomRealm {
   protected onEnter(_i: number): void {}
   /** Whether a won room's way on may open. */
   protected gateReady(_i: number): boolean { return true; }
+  /** Whether a room with no foes left is won. */
+  protected settled(_i: number): boolean { return true; }
   protected onKill(_e: Enemy): void {}
-  /** The realm's own button here, ahead of the way home. */
+  /** What the lantern holds, in the HUD's words. */
+  get fuelName(): string { return "EMBER"; }
+  /** The realm's own button here, when it isn't the way home. */
   protected offer(): RealmPrompt | null { return null; }
   /** Ember lost this tick. Negative is gained. */
   abstract get drain(): number;
@@ -189,11 +193,9 @@ export abstract class RoomRealm {
   }
 
   get prompt(): RealmPrompt | null {
-    const own = this.offer();
-    if (own) return own;
     const root = this.nearest("R", ROOT_REACH);
-    if (!root || this.standing(this.here)) return null;
-    return { label: `GO HOME · ${Math.floor(this.r.ember)} FIRE`, can: true, act: () => { this.ended = "home"; } };
+    if (!root || this.standing(this.here)) return this.offer();
+    return { label: `GO HOME · ${Math.floor(Math.max(0, this.r.ember))} FIRE`, can: true, act: () => { this.ended = "home"; } };
   }
 
   // ── Doing ──────────────────────────────────────────────────────────────────
@@ -331,7 +333,7 @@ export abstract class RoomRealm {
         this.waves[room] = 0;
         this.wake(room, true);
         this.s.soundAt("foe-melee-tell", h);
-      } else if (!left && !this.waves[room]) this.won[room] = true;
+      } else if (!left && !this.waves[room] && this.settled(room)) this.won[room] = true;
     }
   }
   private readonly waves: number[] = [];
@@ -365,7 +367,7 @@ export abstract class RoomRealm {
       if (d > 12) return c.t < CINDER_LIFE;
       this.gain(CINDER_EMBER);
       this.s.soundAt("fire-sputter", h);
-      this.pop(`+${CINDER_EMBER} EMBER`, h, "#ffb35c", 34);
+      this.pop(`+${CINDER_EMBER} ${this.fuelName}`, h, "#ffb35c", 34);
       return false;
     });
   }

@@ -1,333 +1,235 @@
 /**
- * Muspelheim, the realm of fire, rendered: volcanic obsidian causeway flanked
- * by molten rivers and jagged ash crags, glowing lava vents that spike the
- * lantern's heat, Surtr's Gate crowned with fire, and the towering chunky
- * voxel fire giant Surtr.
+ * Muspelheim's kit: cool blue-grey glass underfoot so that orange always means
+ * heat, a sea of lava round it all, and Surtr standing waist-deep behind his
+ * court.
  */
-import { trailSigns, trailTile } from "./trail";
-import { mTrail } from "../../muspelheim";
-import { textWidth } from "../../../pixel/font";
-import { hudFrame } from "../../../pixel/hud";
-import { clamp } from "../../../pixel/kinds";
-import { LowPoly, type FaceStyle } from "../../../pixel/lowpoly";
-import { makeModel } from "../../../pixel/models";
-import { INK } from "../../../pixel/painter";
-import { makeCam3D, meshFromModel, type Mesh3D, type RigPointLight } from "../../../pixel/raster3d";
-import { drawMovingRig } from "../../../pixel/rig";
-import { mulberry32 } from "../../../pixel/terrain";
-import { drawVoxelFlame } from "../../../pixel/voxels";
+import type { FaceStyle } from "../../../pixel/lowpoly";
+import { drawMovingRig, humanoidPose, posePart, type RigKit } from "../../../pixel/rig";
+import { buildCaveBossRig } from "../../cave-boss-models";
 import {
-  LAVA_HALF, VENT_RADIUS, LAVA_VENTS, mCenterX, mProgressAt, mStretchAt, MUSPELHEIM_LEN, SURTR_Y, surtrSpot, ventSpot,
-} from "../../muspelheim";
-import { EMBER_MAX, FLARE_LIMIT, VENT_MIN, VENT_SPARK_COST } from "../../systems/realm";
-import type { FrameCtx } from "../frame";
-import { drawHeroSkillWisps, evaluateHero } from "../hero";
-import { drawActionButton, drawHudHealth } from "../hud/hud";
+  BLAST_REACH, CUT_WARN, FLARE_LIMIT, type Muspelheim, SURTR, TIDE_WARN,
+} from "../../systems/realms/muspelheim";
 import { getCoalKeepsakeMesh } from "./keepsakes";
-import { budgetRealmLights, buildNoLod, drawBoundEmberHud, drawRealmFoe, drawRealmFx, drawRealmOverlay, lanternFlicker } from "./shared";
+import { floorDisc, floorRect, floorRing, mesh, type RealmKit } from "./kit";
 
-const PIECE = 24;
-const ASH: FaceStyle = { c: "#3a2824", top: "#4e342e", topAt: 0.55, vary: 0.07 };
-const OBSIDIAN: FaceStyle = { c: "#261c1c", top: "#382624", topAt: 0.62, vary: 0.08 };
-const LAVA: FaceStyle = { c: "#ff5a24", vary: 0.05 };
+const GLASS: FaceStyle = { c: "#39424f", top: "#66748a", topAt: 0.62, vary: 0.08 };
+const BASALT: FaceStyle = { c: "#2b2a33", top: "#4b4c5a", topAt: 0.6, vary: 0.1 };
+const CHAR: FaceStyle = { c: "#1d1719", vary: 0.12 };
+const BONE: FaceStyle = { c: "#b9ab9a", top: "#dccfb9", topAt: 0.6, vary: 0.06 };
+const LAVA: FaceStyle = { c: "#ff6a26", vary: 0.08 };
+const IRON: FaceStyle = { c: "#4a4148", top: "#6b5f66", topAt: 0.6, vary: 0.06 };
 
-const pieceMeshes = new Map<number, Mesh3D>();
-let ventMesh: Mesh3D | null = null;
-let gateMesh: Mesh3D | null = null;
-let surtrMesh: Mesh3D | null = null;
-
-function getFieldPiece(i: number): Mesh3D {
-  const hit = pieceMeshes.get(i);
-  if (hit) return hit;
-  const m = new LowPoly(mulberry32(0x4d555350 + i), true);
-  const mid = i * PIECE + PIECE * 0.5;
-  const hw = mid >= SURTR_Y - 120 ? LAVA_HALF + 28 : LAVA_HALF;
-  m.box(0, 0, -2, hw * 2, PIECE + 0.5, 2, ASH);
-  const roll = mulberry32(0x4c415641 + i * 13);
-  const crystal: FaceStyle = { c: "#ff6820", top: "#ffe066", topAt: 0.45, vary: 0.06 };
-  for (const side of [-1, 1]) {
-    // Stepped volcanic curb stones along causeway edges
-    m.box(side * (hw - 2), 0, -0.5, 4, PIECE + 0.5, 1.2, OBSIDIAN);
-    // Molten lava rivers flanking the causeway.
-    m.box(side * (hw + 20), 0, -3.5, 38, PIECE + 0.5, 1.5, LAVA);
-    const h = 38 + roll() * 30;
-    m.blob(side * (hw + 44), 0, h * 0.3, 18, 16, h * 0.52, OBSIDIAN, 0, 0.25);
-    // Jagged basalt spires & glowing obsidian crystals along the rim
-    if (roll() < 0.65) {
-      m.column(side * (hw + 32), (roll() - 0.5) * 10, -2, 5.5, 0.6, 22 + roll() * 18, 5, OBSIDIAN, { lean: [-side * 3.5, 0] });
-    }
-    if (roll() < 0.45) {
-      m.column(side * (hw - 3), (roll() - 0.5) * 12, 0, 2.0, 0.2, 7.5, 5, crystal, { lean: [-side * 1.2, 0.5] });
-    }
+const getVentMesh = mesh(0x56454e54, m => {
+  m.column(0, 0, 0.2, 9, 8, 1, 9, LAVA);
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 9) * Math.PI * 2;
+    m.column(Math.cos(a) * 11.5, Math.sin(a) * 11.5, -0.5, 4.2, 2.4, 4 + (i % 3) * 1.6, 5, BASALT, { lean: [-Math.cos(a) * 2, -Math.sin(a) * 2] });
   }
-  // A cooled shelf follows the outside of each vent. Leave a strip of ash between slabs.
-  const vent = LAVA_VENTS.find(v => Math.abs(v.y - mid) < 96);
-  if (vent) {
-    const side = -Math.sign(vent.lat);
-    for (let n = 0; n < 3; n++) {
-      const x = side * (28 + roll() * 3);
-      m.box(x, n * 8 - 8, -0.6, 17 + roll() * 6, 7.7, 1, { c: "#39404a", top: "#736d67", topAt: 0.5 });
-    }
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2 + 0.2;
+    m.box(Math.cos(a) * 19, Math.sin(a) * 19, 0.1, 4, 1.4, 0.5, LAVA, a + Math.PI / 2);
   }
-  pieceMeshes.set(i, buildNoLod(m));
-  return pieceMeshes.get(i)!;
-}
+});
 
-export function getVentMesh(): Mesh3D {
-  if (ventMesh) return ventMesh;
-  const m = new LowPoly(mulberry32(0x56454e54), true);
-  m.column(0, 0, -0.5, 21, 21, 1.2, 10, LAVA);
+/** Hexagonal columns, broken off at different heights. */
+const getColumnsMesh = mesh(0x434f4c53, m => {
+  [[0, 0, 30], [6.5, 1.5, 21], [-6, 2, 24], [3, -6, 13], [-4, -5.5, 9], [9, -4, 6], [1, 6.5, 34]].forEach(([x, y, h]) => m.column(x, y, 0, 3.9, 3.7, h, 6, GLASS));
+});
+const getColumnWallMesh = mesh(0x43574c4c, m => {
+  for (let i = -3; i <= 3; i++) m.column(i * 5.6, (i % 2) * 1.5, 0, 3.5, 3.4, 20 + ((i * 7 + 21) % 5) * 3.4, 6, i % 2 ? BASALT : GLASS);
+});
+/** Lava pouring off the rim into a cracked basin. */
+const getFallMesh = mesh(0x46414c4c, m => {
+  m.box(0, 1, 0, 24, 4, 30, BASALT);
+  m.box(0, -1.4, 3, 9, 1.6, 27, LAVA);
+  m.box(-2.5, -2.4, 6, 2.4, 1, 23, { c: "#ffb14a", vary: 0.05 });
+  m.box(3, -2.4, 3, 1.6, 1, 22, { c: "#ffd06a", vary: 0.05 });
+  m.column(0, -5, 0, 8, 7, 2, 8, BASALT);
+  m.column(0, -5, 1.6, 6, 6, 0.8, 8, LAVA);
+});
+const getShardsMesh = mesh(0x53485244, m => {
+  for (let i = 0; i < 6; i++) m.column((i - 2.5) * 4, (i % 2) * 2, 0, 2.6, 0.4, 10 + ((i * 5) % 7) * 2.2, 5, i % 3 ? BASALT : GLASS, { lean: [(i - 2.5) * 1.5, -2] });
+});
+/** A longship burnt to its ribs. */
+const getShipMesh = mesh(0x53484950, m => {
+  m.seg([-22, 0, 2], [18, 0, 2], 1.8, 1.8, 6, CHAR);
   for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2;
-    m.blob(Math.cos(a) * 21.5, Math.sin(a) * 21.5, 2, 5.2, 4.6, 3.2, OBSIDIAN, 0, 0.26);
+    const x = -18 + i * 5, w = 9 - Math.abs(i - 3.5) * 1.3, h = 9 + (i % 3) * 3;
+    for (const side of [-1, 1]) {
+      m.seg([x, 0, 2], [x, side * w, 6], 1.1, 1, 5, CHAR);
+      m.seg([x, side * w, 6], [x, side * (w + 1.5), i === 5 && side > 0 ? 7 : h], 1, 0.6, 5, i % 3 ? CHAR : { c: "#4a2f26", vary: 0.1 });
+    }
   }
-  for (let i = 0; i < 24; i++) {
-    const a = i * Math.PI / 12;
-    const x = Math.cos(a), y = Math.sin(a);
-    m.box(x * VENT_RADIUS, y * VENT_RADIUS, -0.2, 3, 3, 0.8, LAVA);
-    if (i % 3 === 0) m.blob(x * 14, y * 14, 0.7, 5, 3, 1, OBSIDIAN, 0, 0.2);
+  m.seg([18, 0, 2], [25, 0, 17], 1.6, 1.2, 6, CHAR);
+  m.blob(26, 0, 19, 3, 2.2, 2.6, CHAR);
+  m.box(24, 0, 18, 1.4, 3.2, 1.2, LAVA);
+  m.seg([-4, 0, 2], [-9, 3, 22], 1.4, 0.8, 6, CHAR);
+});
+/** The ribs of something Surtr once killed. */
+const getRibsMesh = mesh(0x52494253, m => {
+  m.seg([-13, 0, 2], [13, 0, 3], 2, 1.6, 6, BONE);
+  for (let i = 0; i < 5; i++) {
+    const x = -10 + i * 5;
+    for (const side of [-1, 1]) {
+      m.seg([x, 0, 3], [x, side * 8, 11], 1.3, 1.1, 5, BONE);
+      m.seg([x, side * 8, 11], [x + 1, side * 4.5, 20 - Math.abs(i - 2) * 2], 1.1, 0.5, 5, BONE);
+    }
   }
-  ventMesh = buildNoLod(m);
-  return ventMesh;
-}
-
-export function getSurtrGateMesh(): Mesh3D {
-  if (gateMesh) return gateMesh;
-  const m = new LowPoly(mulberry32(0x53555247), true);
+});
+const getBrazierMesh = mesh(0x42525a52, m => {
+  for (let i = 0; i < 3; i++) {
+    const a = i * Math.PI * 2 / 3;
+    m.seg([Math.cos(a) * 5, Math.sin(a) * 5, 0], [Math.cos(a) * 2, Math.sin(a) * 2, 12], 1.1, 0.9, 4, IRON);
+  }
+  m.column(0, 0, 11, 4, 7, 4.5, 8, IRON);
+});
+/** Where the coal waits: an anvil-stone gripped by black iron fingers. */
+const getPedestalMesh = mesh(0x50454453, m => {
+  m.column(0, 0, 0, 11, 8, 5, 6, GLASS);
+  m.column(0, 0, 5, 6, 5, 7, 6, BASALT);
+  for (let i = 0; i < 4; i++) {
+    const a = i * Math.PI / 2 + 0.78;
+    m.seg([Math.cos(a) * 5, Math.sin(a) * 5, 11], [Math.cos(a) * 6.4, Math.sin(a) * 6.4, 17], 1, 0.8, 4, IRON);
+    m.seg([Math.cos(a) * 6.4, Math.sin(a) * 6.4, 17], [Math.cos(a) * 3.6, Math.sin(a) * 3.6, 21], 0.8, 0.4, 4, IRON);
+  }
+});
+/** Low ground the lava visits: crust with the fire still in its cracks. */
+const getCrustMesh = mesh(0x43525553, m => {
+  m.box(0, 0, 0.05, 11.8, 11.8, 0.3, { c: "#a23c1c", vary: 0.15 });
+  for (const [x, y, w, d] of [[-3, -3, 5.2, 5], [3, -3.4, 5, 4.4], [-3.4, 3, 4.4, 5], [2.8, 2.6, 5.4, 6]]) m.box(x, y, 0.2, w, d, 0.6, { c: "#332a2f", top: "#4a3d42", topAt: 0.4, vary: 0.12 });
+});
+const getSlabMesh = mesh(0x534c4142, m => {
+  m.box(0, 0, 0, 11.2, 11.2, 0.9, GLASS);
+  m.box(0, 0, 0.05, 11.9, 11.9, 0.3, { c: "#5a2a20", vary: 0.1 });
+});
+const getAshMesh = mesh(0x41534820, m => {
+  m.blob(0, 0, 0, 5, 4, 1.8, { c: "#565058", top: "#79727a", topAt: 0.5, vary: 0.08 }, 0);
+  m.blob(3.5, 2.5, 0, 2.6, 2.2, 1.2, { c: "#565058", vary: 0.08 }, 0);
+});
+const getClinkerMesh = mesh(0x434c4e4b, m => {
+  for (let i = 0; i < 4; i++) m.blob((i % 2) * 5 - 2.5, i * 2 - 3, 0.6, 2 + (i % 3) * 0.6, 1.8, 1.6, i % 3 ? BASALT : { c: "#7d3420", vary: 0.1 }, 0);
+});
+const getGateFrameMesh = mesh(0x4d474652, m => {
   for (const side of [-1, 1]) {
-    m.column(side * 44, 24, -2, 11, 7.5, 76, 6, OBSIDIAN);
-    m.blob(side * 44, 24, 74, 8, 8, 6, LAVA, 0, 0.16);
+    m.column(side * 25, 0, 0, 8.5, 5, 40, 6, BASALT, { lean: [-side * 4, 0] });
+    m.column(side * 31, 3, 0, 5, 3, 25, 6, GLASS);
+    m.box(side * 23.5, -6.2, 12, 1.6, 1.2, 12, LAVA);
   }
-  m.box(0, 24, 68, 108, 12, 9, OBSIDIAN);
-  m.box(0, 24, 77, 74, 8, 5, LAVA);
-  gateMesh = buildNoLod(m);
-  return gateMesh;
+  m.box(0, 0, 36, 52, 8, 5, BASALT);
+  m.box(0, -4.4, 37.4, 34, 1, 1.8, LAVA);
+});
+const getGateBarsMesh = mesh(0x4d474241, m => {
+  for (let i = -3; i <= 3; i++) m.column(i * 5.2, 0, 0, 2.6, 0.5, 26 + (i % 2) * 4, 5, i % 2 ? BASALT : GLASS, { lean: [i * 0.5, 0] });
+  m.box(0, 0, 7, 35, 2, 1.6, LAVA);
+});
+
+let surtrRig: RigKit | null = null;
+
+/** Surtr wading behind his court: he follows the hero, lifts the sword, and brings it down on the marked ground. */
+function drawSurtr(f: Parameters<NonNullable<RealmKit["extra"]>>[0], cam: Parameters<NonNullable<RealmKit["extra"]>>[1], realm: Muspelheim): void {
+  const { fb, sim: s } = f, su = realm.surtr;
+  if (realm.reached < realm.rooms.length - 1) return;
+  const rig = surtrRig ??= buildCaveBossRig(SURTR);
+  const pose = humanoidPose(rig.parts.length, rig.slot, s.calm ? 0 : s.animT * 0.04, 0, -1, 0);
+  const breath = s.calm ? 0 : Math.sin(s.animT * 0.03) * 0.04;
+  // The blade starts upright. Back over the shoulder, then down flat along the court.
+  let arm = 0.1 + breath, lean = 0;
+  if (su.phase === "wind") {
+    const u = 1 - su.t / CUT_WARN;
+    arm = u < 0.86 ? -0.75 * Math.min(1, u * 1.6) : -0.75 + 2.3 * ((u - 0.86) / 0.14) ** 2;
+    lean = u < 0.86 ? -0.12 * u : -0.12 + 0.35 * ((u - 0.86) / 0.14);
+  } else if (su.phase === "stuck") {
+    arm = 1.55; lean = 0.23;
+  } else if (su.phase === "done") {
+    arm = 0.1; lean = 0.42;
+    posePart(rig, pose, "head")!.pitch = 0.5;
+  }
+  pose.parts[0].pitch = lean;
+  posePart(rig, pose, "armR")!.pitch = arm;
+  const swordArm = 36;
+  drawMovingRig(su, fb, cam, rig, pose, su.x - swordArm, realm.court.y1 - 4, -66, 0, su.phase === "wind" ? 1.3 : 1);
 }
 
-/** Towering chunky voxel fire giant Surtr in cracked obsidian armour with blazing greatsword. */
-export function getSurtrMesh(): Mesh3D {
-  if (surtrMesh) return surtrMesh;
-  const m = makeModel(15, 15, 20, (x, y, z) => {
-    const dx = x - 7, dy = y - 7;
-    const adx = Math.abs(dx), ady = Math.abs(dy);
-    // Blazing molten greatsword held on his left side (x = 12)
-    if (x === 12 && y === 5 && z >= 2 && z <= 18) {
-      if (z <= 5) return "#3a2824";
-      return z % 2 === 0 ? "#ff6820" : "#ffe066";
+export const MUSPELHEIM_KIT: RealmKit<Muspelheim> = {
+  accent: "#ff8a4a",
+  fog: [58, 24, 18], fogEnd: 520,
+  ambient: [0.34, 0.28, 0.32], ground: [0.3, 0.13, 0.08], sun: [0.24, 0.16, 0.14],
+  spark: { color: "#ff7a3a", flash: [1, 0.45, 0.16] },
+  sea: { rgb: [74, 26, 20], glow: 70, z: -20 },
+  gauge: { label: "HEAT", color: k => (k > 0.8 ? "#ff4d3a" : k > 0.55 ? "#ff8a3a" : "#ffb347") },
+  poolChars: "~wS",
+  pool(realm, _room, t, char, at) {
+    if (char === "~") return { rgb: [236, 86, 26], glow: 150, z: 2 };
+    const dry = realm.tideIn(char, at);
+    if (dry > TIDE_WARN) return null;
+    // Rising in the cracks first, then over the ground.
+    const u = 1 - dry / TIDE_WARN;
+    const top = char === "w" ? 6.8 : 1.6;
+    return { rgb: [255, 104 + 20 * Math.sin(t * 0.2), 30], glow: 90 + 90 * u, z: 0.9 + (top - 0.9) * u * u };
+  },
+  prop(realm, char, at, i, t) {
+    switch (char) {
+      case "V": return {
+        mesh: getVentMesh(), glow: 40, flame: { z: 1, size: 0.62 + 0.08 * Math.sin(t * 0.07 + i) },
+        light: { z: 14, rgb: [1, 0.44, 0.16], power: 1.3, range: 120 },
+      };
+      case "N": return { mesh: getColumnsMesh(), yaw: i * 1.3 };
+      case "D": return { mesh: getShipMesh(), yaw: 0.5, light: { z: 10, rgb: [1, 0.4, 0.15], power: 0.5, range: 60 } };
+      case "B": return { mesh: getRibsMesh(), yaw: i ? -0.5 : 0.7, scale: 1.15 };
+      case "L": return { mesh: getBrazierMesh(), flame: { z: 14, size: 0.42 }, light: { z: 22, rgb: [1, 0.5, 0.2], power: 1, range: 90 } };
+      case "K": return { mesh: getPedestalMesh(), light: { z: 20, dy: -8, rgb: [1, 0.56, 0.2], power: realm.surtr.phase === "done" ? 1.8 : 0.7, range: 110 } };
+      case "w": return { mesh: getCrustMesh(), tint: 0.9 };
+      case "S": return { mesh: getSlabMesh(), tint: realm.tideIn(char, at) < TIDE_WARN ? 1.35 : 1.05 };
+      default: return null;
     }
-    if (z < 4) {
-      if ((adx === 2 || adx === 3) && ady <= 2) return z === 2 ? "#ff6820" : "#241a18";
-      return null;
+  },
+  walls: room => (room === 3 ? [getFallMesh(), getColumnWallMesh()] : room % 2 ? [getColumnWallMesh(), getFallMesh(), getShardsMesh()] : [getColumnWallMesh(), getShardsMesh(), getColumnWallMesh()]),
+  litter: () => [getAshMesh(), getClinkerMesh(), getClinkerMesh()],
+  gate: { get frame() { return getGateFrameMesh(); }, get bars() { return getGateBarsMesh(); }, width: 36 },
+  ground2(f, cam, realm) {
+    const { fb, sim: s } = f, su = realm.surtr, r = s.realm!;
+    for (const fuse of realm.fuses) {
+      const u = 1 - fuse.t / 46;
+      floorDisc(fb, cam, fuse.x, fuse.y, fuse.z + 1, 36 * (0.3 + 0.7 * u), [255, 170, 50], 90 + 140 * u);
+      floorRing(fb, cam, fuse.x, fuse.y, fuse.z + 1.2, 36, 2, [255, 226, 140], 220);
     }
-    if (z <= 11) {
-      if (adx > 4 || ady > 3 || (adx === 4 && ady === 3)) return null;
-      if (z === 11 && adx >= 3) return "#ff6820";
-      if (dy === -3 && (dx === 0 || z === 8)) return "#ffe066"; // magma chest fissures
-      if (z === 6) return "#ff5818";
-      return (x + y + z) % 3 === 0 ? "#382420" : "#201614";
+    // The blast, for a few ticks after a vent.
+    const since = r.ventAt === undefined ? 99 : r.t - r.ventAt;
+    if (since < 14) floorRing(fb, cam, s.hero.x, s.hero.y, s.hero.z + 2, BLAST_REACH * (since + 2) / 16, 5 * (1 - since / 14) + 1, [255, 190, 90], 230);
+    if (su.phase === "wind") {
+      const u = 1 - su.t / CUT_WARN;
+      for (const cut of su.cuts) {
+        floorRect(fb, cam, cut.x, cut.y, 0.8, cut.hx, cut.hy, [255, 70, 30], 70 + 140 * u, true);
+        floorRect(fb, cam, cut.x, cut.y, 1, cut.hx * u, cut.hy * (cut.hx > cut.hy ? u : 1), [255, 170, 80], 120 + 110 * u, true);
+      }
+    } else if (su.phase === "stuck") {
+      const pulse = s.calm ? 0.5 : 0.5 + 0.5 * Math.sin(s.animT * 0.14);
+      for (const [i, cut] of su.cuts.entries()) floorRect(fb, cam, cut.x, cut.y, 0.8, cut.hx * (i ? 0.3 : 0.75), cut.hy * (i && cut.hx > cut.hy ? 0.3 : 1), i ? [190, 60, 30] : [255, 150 + 60 * pulse, 60], i ? 90 : 170 + 60 * pulse, false);
     }
-    if (z <= 16) {
-      if (adx > 3 || ady > 2 || (adx === 3 && ady === 2)) return null;
-      if (z === 14 && dy === -2 && adx === 1) return "#fff080";
-      if (z === 16) return adx <= 2 ? "#ff6820" : "#ffe066"; // flaming crown
-      return "#241816";
-    }
-    if (z >= 17 && z <= 19 && adx === 3 && ady === 0) return z === 19 ? "#fff080" : "#ff6820";
-    return null;
-  });
-  surtrMesh = meshFromModel(m, 2.1, 2.1, true, false);
-  return surtrMesh;
-}
-
-export function drawMuspelheim(f: FrameCtx): void {
-  const s = f.sim, fb = f.fb, hero = s.hero;
-  const realm = s.realm!;
-  const rs = s.realmSystem;
-  const flaring = (realm.flareTicks ?? 0) > 0;
-  const prof = fb.prof;
-  prof?.begin("setup");
-
-  const su = surtrSpot();
-  const suBlend = clamp((hero.y - (SURTR_Y - 220)) / 180, 0, 1);
-  const camDist = 110 + suBlend * 58;
-  const camHeight = 116 - suBlend * 20;
-  const cam = makeCam3D(
-    { x: mCenterX(hero.y - camDist) * 0.3 + hero.x * 0.7, y: hero.y - camDist, z: hero.z + camHeight },
-    { x: hero.x, y: hero.y + 34 + suBlend * 26, z: hero.z + 4 + suBlend * 44 },
-    fb.w, fb.h, 50, 8, 860,
-  );
-  f.cam = cam;
-  f.lastCam = cam;
-  f.stepFlashes();
-  fb.gpuGrassCount = 0;
-  fb.heatHaze = null;
-  fb.mist = null;
-  fb.waterScale = 1;
-  fb.overheadDeckCutaway = false;
-  fb.fogR = 54; fb.fogG = 22; fb.fogB = 16;
-  fb.fogStart = 180; fb.fogEnd = 640;
-  fb.skyClouds = 0;
-  fb.skyRainbow = 0;
-  fb.skyAurora = 0;
-  f.configurePost(fb.fogR, fb.fogG, fb.fogB);
-  fb.clearSky(32, 12, 10, fb.fogR, fb.fogG, fb.fogB, 0.35);
-
-  const fwdX = Math.sin(hero.yaw), fwdY = Math.cos(hero.yaw);
-  const rightX = Math.cos(hero.yaw), rightY = -Math.sin(hero.yaw);
-  const lanternX = hero.x + fwdX * 1.5 + rightX * 5.6;
-  const lanternY = hero.y + fwdY * 1.5 + rightY * 5.6;
-  const lanternZ = hero.z + 8.8;
-  const emberK = clamp(realm.ember / EMBER_MAX, 0, 1);
-
-  const flick = lanternFlicker(s.animT, s.calm);
-  const heroLight: RigPointLight = {
-    x: lanternX + rightX * 3.5, y: lanternY + rightY * 3.5, z: lanternZ + 2.2,
-    r: 1, g: flaring ? 0.35 : 0.65, b: flaring ? 0.2 : 0.35,
-    intensity: (flaring ? 1.8 : 0.8 + 0.7 * emberK) * flick,
-    range: Math.max(48, rs.light), shadow: 1, shadowHole: 3,
-  };
-  const extras: RigPointLight[] = [];
-  for (const v of LAVA_VENTS) {
-    const p = ventSpot(v);
-    extras.push({ x: p.x, y: p.y, z: 14, r: 1, g: 0.42, b: 0.14, intensity: 1.4, range: 130 });
-  }
-  if (su.y - hero.y < 620) {
-    extras.push({ x: su.x, y: su.y, z: 32, r: 1, g: 0.5, b: 0.18, intensity: 1.18, range: 190 });
-  }
-  const points = budgetRealmLights(heroLight, extras, hero.y, fb.gpuOnly);
-  f.flashes.appendTo(points, fb.gpuOnly ? 16 : 8);
-  fb.setLights({
-    ambientR: 0.28, ambientG: 0.14, ambientB: 0.12,
-    groundR: 0.22, groundG: 0.08, groundB: 0.05,
-    sunDirX: 0.2, sunDirY: -0.4, sunDirZ: 0.9,
-    sunR: 0.22, sunG: 0.1, sunB: 0.08,
-    points,
-  });
-  prof?.end("setup");
-
-  prof?.begin("terrain");
-  const from = Math.max(0, Math.floor((hero.y - 160) / PIECE));
-  const to = Math.min(Math.ceil((MUSPELHEIM_LEN + 40) / PIECE), Math.floor((hero.y + 540) / PIECE));
-  for (let i = from; i <= to; i++) {
-    const mid = i * PIECE + PIECE * 0.5;
-    fb.drawMesh(cam, mTrail.active(mid) ? trailTile(mTrail, mid, ["#ff7236", "#85b5ca", "#663129", "#465163"], "lava") : getFieldPiece(i), mCenterX(mid), mid, 0, 0, 1, 1.0);
-  }
-  prof?.end("terrain");
-
-  prof?.begin("props");
-  for (const v of LAVA_VENTS) {
-    const p = ventSpot(v);
-    if (p.y < hero.y - 160 || p.y > hero.y + 540) continue;
-    fb.drawMesh(cam, getVentMesh(), p.x, p.y, 0, 0, 1, 1.15, 0.35);
-    drawVoxelFlame(fb, cam, { x: p.x, y: p.y, baseZ: 1.5, size: 0.55, heat: 1.0, glowK: 1.0, daylight: 0, t: s.t, calm: s.calm, emberBed: true, smoke: false });
-  }
-  if (su.y - hero.y < 620) {
-    fb.drawMesh(cam, getSurtrGateMesh(), su.x, su.y, 0, 0, 1, 1.18, 0.28);
-    // Iron tongs cradle the same coal that lands at the hearth.
-    if (!rs.muspelCoalUsed) {
-      const lift = s.calm ? 0 : 4 * clamp(1 - (su.y - hero.y - 62) / 100, 0, 1);
-      for (const dx of [-3, 3]) fb.drawBox(cam, su.x - 12 + dx, su.y - 17, 15 + lift, su.x - 10 + dx, su.y, 17 + lift, 118, 112, 104);
-      fb.drawMesh(cam, getCoalKeepsakeMesh(), su.x - 11, su.y - 15, 16 + lift, 0, 1, 1.4, 0.55);
-    }
-    fb.drawMesh(cam, getSurtrMesh(), su.x, su.y, 0, 0, 1, 1.25, 0.25);
-    drawVoxelFlame(fb, cam, { x: su.x - 44, y: su.y + 24, baseZ: 74, size: 0.72, heat: 1.0, glowK: 1.1, daylight: 0, t: s.t, calm: s.calm, emberBed: true, smoke: false });
-    drawVoxelFlame(fb, cam, { x: su.x + 44, y: su.y + 24, baseZ: 74, size: 0.72, heat: 1.0, glowK: 1.1, daylight: 0, t: s.t, calm: s.calm, emberBed: true, smoke: false });
-  }
-  prof?.end("props");
-
-  prof?.begin("actors");
-  const look = evaluateHero(f);
-  drawMovingRig(hero, fb, cam, look.kit, look.pose, hero.x + look.lungeX, hero.y + look.lungeY, hero.z + look.zOff, -hero.yaw + Math.PI, 1.3, 1, look.pitch);
-  drawHeroSkillWisps(f, cam, hero.x + look.lungeX, hero.y + look.lungeY, hero.z + look.zOff);
-  if (realm.ember > 0) {
-    drawVoxelFlame(fb, cam, { x: lanternX, y: lanternY, baseZ: lanternZ - 0.9, size: 0.16 + 0.22 * emberK, heat: 0.7 + 0.4 * emberK, glowK: 1.1, daylight: 0, t: s.t, calm: s.calm, emberBed: false, smoke: false });
-  }
-  const sinceVent = realm.t - (realm.ventAt ?? -100);
-  if (sinceVent < 18 && !s.calm) {
-    for (let i = 0; i < 20; i++) {
-      const a = i * Math.PI / 10, radius = 80 * (sinceVent + 1) / 18;
-      const x = hero.x + radius * Math.cos(a), y = hero.y + radius * Math.sin(a);
-      fb.drawBox(cam, x - 1, y - 1, 1, x + 1, y + 1, 2, 255, 204, 118);
-    }
-  }
-  for (const side of [-1, 1]) {
-    const x = lanternX + side * (flaring ? 4 : 2);
-    fb.drawBox(cam, x - 0.6, lanternY - 1, lanternZ - 2, x + 0.6, lanternY + 1, lanternZ + 3, 102, 76, 55);
-  }
-  // Fire chasers spawned when the lantern flares past its limit.
-  for (const e of s.enemies) if (e.hp > 0) drawRealmFoe(f, e, 150);
-  drawRealmFx(f, "#ff7248", [1.0, 0.48, 0.18]);
-  prof?.end("actors");
-
-  prof?.begin("post");
-  if (f.tryGpuPost()) prof?.end("post");
-  else {
-    f.applyPost();
-    prof?.end("post");
-    prof?.begin("blit");
-    f.blitFB(fb);
-    prof?.end("blit");
-  }
-
-  prof?.begin("world-overlay");
-  drawRealmOverlay(f);
-  prof?.end("world-overlay");
-
-  prof?.begin("hud");
-  drawMuspelheimHud(f, flaring);
-  prof?.end("hud");
-}
-
-function drawMuspelheimHud(f: FrameCtx, flaring: boolean): void {
-  const s = f.sim, realm = s.realm!;
-  const hud = hudFrame(s.hud, f.W, f.H);
-  const { lx, rx, y: top } = hud.top;
-  const accent = "#ff7248";
-  f.band(0, top + 30, 0.65);
-  f.circle(lx + 3, top + 3, 3, accent);
-  f.text(`MUSPELHEIM · ${mStretchAt(s.hero.y)}`, lx + 9, top + 1, accent);
-  drawHudHealth(f, rx, top + 10);
-  drawBoundEmberHud(f, rx, top + 1);
-  trailSigns(f, mTrail, top + 51);
-
-  const k = clamp(realm.ember / EMBER_MAX, 0, 1);
-  const label = flaring ? `FLARING ${Math.round(realm.ember)}/${EMBER_MAX}!` : `HEAT ${Math.round(realm.ember)}/${EMBER_MAX}`;
-  f.text(label, lx, top + 10, flaring || k > 0.8 ? "#ff4d4d" : "#ffb347");
-  const bx = lx + textWidth(label) + 6, bw = Math.max(20, rx - 40 - bx);
-  f.rect(bx, top + 11, bw, 4, "#2c1412");
-  f.rect(bx, top + 11, Math.round(bw * k), 4, flaring || k > 0.8 ? "#ff4d4d" : "#ff8a3a");
-
-  if (realm.ember >= VENT_MIN) f.rect(bx + Math.round(bw * (realm.ember - VENT_SPARK_COST) / EMBER_MAX), top + 10, 1, 6, "#fff0d0");
-  if (flaring) f.rect(bx, top + 16, Math.ceil(bw * (1 - realm.flareTicks! / FLARE_LIMIT)), 2, "#fff0d0");
-  const pw = rx - lx;
-  f.rect(lx, top + 21, pw, 2, "#2c1412");
-  f.rect(lx, top + 21, Math.round(pw * mProgressAt(s.hero.y)), 2, accent);
-  for (const v of LAVA_VENTS) {
-    const x = lx + Math.round(pw * mProgressAt(v.y));
-    f.rect(x - 1, top + 19, 2, 6, "#ff5a24");
-  }
-
-  let y = top + 34;
-  if (s.bannerTimer > 0 && !flaring) {
-    f.bannerBar(y, s.bannerText, s.bannerColor, 0.6, 38, hud.content.cx, {
-      elapsed: Math.max(0, s.bannerDuration - s.bannerTimer), calm: s.calm, lx: hud.content.lx, rx: hud.content.rx,
-    });
-    y += 16;
-  }
-  if (flaring) {
-    const text = "OVERHEATING · VENT SPARKS NOW";
-    const w = textWidth(text) + 10;
-    f.rect(Math.round(hud.content.cx - w / 2), y, w, 10, INK, 0.72);
-    f.textC(text, hud.content.cx, y + 2, "#ff6840");
-  }
-  if (!s.showSheet && !s.showSettings) {
-    const kbE = s.controllerMode === "remote" ? "OK" : s.controllerConnected ? "X" : s.inputMode === "pointer" ? "E" : null;
-    const ready = s.realmSystem.canInteract;
-    f.bevelButton(s.feedButtonRect(), ready ? `VENT -${VENT_SPARK_COST}` : `NEED ${VENT_MIN} HEAT`, {
-      disabled: !ready,
-      shape: "chamfer", bg: flaring ? "#7a2414" : "#5a2e18", accent: flaring ? "#ffe066" : "#ff7248",
-      fg: "#fff0d0", keyBadge: kbE, pulse: flaring && !s.calm && ((s.t >> 3) & 1) === 1, depth: 3,
-    });
-  }
-  if (s.controllerMode !== "remote") drawActionButton(f);
-}
+  },
+  extra(f, cam, realm) {
+    drawSurtr(f, cam, realm);
+    const [at] = realm.at("K"), s = f.sim;
+    if (Math.abs(at.y - s.hero.y) > 230) return;
+    const lift = realm.surtr.phase === "done" && !s.calm ? 3 + Math.sin(s.animT * 0.06) * 1.5 : 0;
+    f.fb.drawMesh(cam, getCoalKeepsakeMesh(), at.x, at.y, at.z + 13 + lift, s.calm ? 0 : s.animT * 0.01, 1.5, 1.4, 0.5);
+  },
+  lights(realm) {
+    const su = realm.surtr, near = realm.reached === realm.rooms.length - 1;
+    return near ? [
+      { x: su.x, y: realm.court.y1 - 30, z: 50, r: 1, g: 0.45, b: 0.16, intensity: 0.8, range: 200 },
+      ...(su.phase === "stuck" ? [{ x: su.cuts[0].x, y: su.cuts[0].y, z: 14, r: 1, g: 0.5, b: 0.2, intensity: 1.4, range: 100 }] : []),
+    ] : [];
+  },
+  gallery: {
+    VENT: getVentMesh, "BASALT COLUMNS": getColumnsMesh, "COLUMN WALL": getColumnWallMesh, "LAVA FALL": getFallMesh, SHARDS: getShardsMesh,
+    "BURNT SHIP": getShipMesh, RIBS: getRibsMesh, BRAZIER: getBrazierMesh, "COAL PEDESTAL": getPedestalMesh, CRUST: getCrustMesh,
+    SLAB: getSlabMesh, "ASH MOUND": getAshMesh, CLINKER: getClinkerMesh, "GATE FRAME": getGateFrameMesh, "GATE BARS": getGateBarsMesh,
+  },
+  status(realm) {
+    const r = realm.flaring, su = realm.surtr;
+    if (r) return { text: `BURSTING IN ${((FLARE_LIMIT - r) / 60).toFixed(1)}`, color: "#ff5a4a" };
+    if (realm.reached < realm.rooms.length - 1) return null;
+    return su.phase === "done" ? { text: "THE COAL IS YOURS", color: "#ffd58c" } : { text: `SURTR'S TEST · ${su.passed}/3`, color: "#ffb07a" };
+  },
+};

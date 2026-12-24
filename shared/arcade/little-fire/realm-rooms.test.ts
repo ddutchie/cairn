@@ -8,11 +8,12 @@ import { playRealm } from "./realm-playthrough";
 import { LittleFireSim } from "./sim";
 import { buildRealm } from "./systems/realm-rooms";
 import { ROOM_REALMS } from "./systems/realms";
+import { BLAST_REACH, FLARE_LIMIT, type Muspelheim, SLAB_PERIOD, TIDE_PERIOD, VENT_MIN, VENT_SPARK_COST } from "./systems/realms/muspelheim";
 import { CHANNEL_TICKS, FORGES, type Svartalfheim, VAULT_COST } from "./systems/realms/svartalfheim";
 
 type RoomRealmId = keyof typeof ROOM_REALMS;
 const IDS = Object.keys(ROOM_REALMS) as RoomRealmId[];
-const OPENING_DAY: Record<RoomRealmId, number> = { svartalfheim: 7 };
+const OPENING_DAY: Record<RoomRealmId, number> = { svartalfheim: 7, muspelheim: 10 };
 
 function newSim() {
   const sim = new LittleFireSim({ width: 233, height: 339, hud: NO_HUD, inputMode: "touch" });
@@ -31,7 +32,10 @@ function entered(id: RoomRealmId, day = 13) {
   expect(sim.climbWorldTree()).toBe(true);
   Object.assign(sim.hero, { x: DREAM.x - 20, y: DREAM.y, z: 0 });
   for (let i = 0; i < 3; i++) sim.realmSystem.interact();
-  const enter = { svartalfheim: () => sim.realmSystem.enterSvartalfheim() }[id];
+  const enter = {
+    svartalfheim: () => sim.realmSystem.enterSvartalfheim(),
+    muspelheim: () => sim.realmSystem.enterMuspelheim(),
+  }[id];
   expect(enter()).toBe(true);
   return sim;
 }
@@ -48,6 +52,17 @@ function skipTo(sim: LittleFireSim, i: number) {
   sim.hero.z = sim.surfaceZ(sim.hero.x, sim.hero.y);
   sim.step();
   expect(rooms.reached).toBe(i);
+}
+
+/** Stand the hero before the keeper with everything won. */
+function finish(sim: LittleFireSim) {
+  const rooms = sim.realm!.rooms!;
+  rooms.reached = rooms.rooms.length - 1;
+  rooms.won.fill(true);
+  sim.enemies.length = 0;
+  Object.assign(sim.hero, rooms.at("K")[0]);
+  sim.step();
+  expect(sim.realm).toBeNull();
 }
 
 function killAll(sim: LittleFireSim) {
@@ -75,11 +90,12 @@ describe.each(IDS)("the rooms of %s", id => {
         queue.push({ x: at.x + dx, y: at.y + dy, z: cell.z });
       }
     }
-    const reach = (at: { x: number; y: number }) => [[0, 0], [12, 0], [-12, 0], [0, 12], [0, -12], [0, -24]]
+    const reach = (at: { x: number; y: number }, wide: number) => [[0, 0], [wide, 0], [-wide, 0], [0, wide], [0, -wide], [0, -24]]
       .some(([dx, dy]) => seen.has(caveTileKey(at.x + dx, at.y + dy)));
     for (const [char, spots] of marks) {
       if ("~".includes(char)) continue;
-      for (const at of spots) expect(reach(at), `${char} at ${at.x},${at.y} in ${built.rooms[built.roomAt(at.y)].name}`).toBe(true);
+      const wide = 12 * Math.max(1, ...(ROOM_REALMS[id].props?.[char]?.foot ?? []));
+      for (const at of spots) expect(reach(at, wide), `${char} at ${at.x},${at.y} in ${built.rooms[built.roomAt(at.y)].name}`).toBe(true);
     }
     expect(marks.get("K")).toHaveLength(1);
     expect(marks.get("R")!.length).toBeGreaterThan(0);
@@ -248,6 +264,121 @@ describe("Svartalfheim's forges", () => {
     expect(realm.bossSoft).toBe(true);
     expect(boss.guard).toBeGreaterThan(1);
   });
+});
+
+describe("Muspelheim's heat", () => {
+  const musp = (sim: LittleFireSim) => sim.realm!.rooms as Muspelheim;
+
+  it("rises on its own, faster by a vent, and vents only at the full price", () => {
+    const sim = entered("muspelheim"), realm = musp(sim), r = sim.realm!;
+    r.ember = 9;
+    expect(sim.realmSystem.interact()).toBe(false);
+    r.ember = VENT_MIN;
+    expect(sim.realmSystem.interact()).toBe(true);
+    expect(r.ember).toBe(VENT_MIN - VENT_SPARK_COST);
+    const away = realm.drain;
+    expect(away).toBeLessThan(0);
+    Object.assign(sim.hero, realm.at("V")[0]);
+    expect(realm.drain).toBeLessThan(away * 4);
+  });
+
+  it("bursts a lantern left full, and Ratatoskr hears of it", () => {
+    const sim = entered("muspelheim");
+    sim.realm!.ember = 30;
+    for (let i = 0; i < FLARE_LIMIT + 3; i++) sim.realmSystem.step();
+    expect(sim.storyCard?.title).toBe("THE LANTERN BURST");
+    expect(sim.realmSystem.lastTrip).toMatchObject({ cause: "flare", gained: 0 });
+    const back = newSim();
+    back.startGame("melee");
+    back.realmSystem.load(sim.realmSystem.save());
+    back.day = sim.day + 1;
+    expect(back.realmSystem.dawnGossip()).toContain("MUSPELHEIM");
+  });
+
+  it("is a weapon when vented", () => {
+    const sim = entered("muspelheim"), realm = musp(sim);
+    sim.step();
+    const foe = realm.spawn("i", { x: sim.hero.x + 30, y: sim.hero.y, z: 0 }, 0);
+    const far = realm.spawn("i", { x: sim.hero.x, y: sim.hero.y + BLAST_REACH + 30, z: 0 }, 0);
+    sim.realmSystem.interact();
+    expect(foe.hp).toBeLessThan(foe.maxHp);
+    expect(far.hp).toBe(far.maxHp);
+  });
+
+  it("brings lava over the low ground on a beat, leaving one half of the slabs dry", () => {
+    const sim = entered("muspelheim"), realm = musp(sim), r = sim.realm!;
+    const crust = realm.at("w")[0], west = realm.at("S")[0], east = realm.at("S").find(at => at.x > 0)!;
+    let wet = 0;
+    for (r.t = 0; r.t < TIDE_PERIOD; r.t++) if (realm.tideIn("w", crust) === 0) wet++;
+    expect(wet / TIDE_PERIOD).toBeGreaterThan(0.2);
+    expect(wet / TIDE_PERIOD).toBeLessThan(0.5);
+    for (r.t = 0; r.t < SLAB_PERIOD; r.t++) expect(realm.tideIn("S", west) + realm.tideIn("S", east)).toBeGreaterThan(0);
+    r.t = TIDE_PERIOD - 60;
+    Object.assign(sim.hero, crust);
+    const hp = sim.hero.hp;
+    for (let i = 0; i < 30; i++) { realm.step(); r.t++; }
+    expect(sim.hero.hp).toBeLessThan(hp);
+  });
+
+  it("sets off a cinder brute that falls close by, unless the hero steps away", () => {
+    for (const [away, hurt] of [[0, true], [60, false]] as const) {
+      const sim = entered("muspelheim"), realm = musp(sim);
+      sim.step();
+      sim.enemies.length = 0;
+      const brute = realm.spawn("h", { x: sim.hero.x, y: sim.hero.y + 6 + away, z: 0 }, 0), hp = sim.hero.hp;
+      brute.hp = 0;
+      for (let i = 0; i < 60; i++) { realm.step(); sim.realm!.t++; }
+      expect(sim.hero.hp < hp).toBe(hurt);
+    }
+  });
+
+  it("has Surtr stick his blade three times, and yield when it is cooled", () => {
+    const sim = entered("muspelheim"), realm = musp(sim), su = realm.surtr;
+    skipTo(sim, 4);
+    killAll(sim);
+    for (let i = 0; i < 60 * 60 && su.phase !== "done"; i++) {
+      killAll(sim);
+      sim.hero.hp = sim.hero.maxHp;
+      sim.realm!.ember = 15;
+      Object.assign(sim.hero, { y: realm.court.y0 + 70 });
+      if (su.phase === "stuck") {
+        Object.assign(sim.hero, { x: su.cuts[0].x + 20 });
+        expect(realm.prompt?.hint).toBe("INTO THE BLADE!");
+        sim.realmSystem.interact();
+      }
+      sim.step();
+    }
+    expect(su.passed).toBe(3);
+    expect(su.phase).toBe("done");
+  });
+
+  it("pays the coal once, capped by the hearth, for a clean arrival", () => {
+    const sim = entered("muspelheim");
+    sim.fire.fuel = sim.fire.maxFuel - 2;
+    sim.realm!.ember = 15;
+    finish(sim);
+    expect(sim.storyCard?.title).toBe("SURTR'S GATE");
+    expect(sim.realmSystem.muspelCoalUsed).toBe(true);
+    expect(sim.realmSystem.lastTrip).toMatchObject({ destination: "muspelheim", gained: 2, gift: "coal" });
+  });
+
+  it("is heard from the vent's side, and not at home", () => {
+    const sim = entered("muspelheim"), vent = musp(sim).at("V").at(-1)!;
+    Object.assign(sim.hero, { x: vent.x + 12, y: vent.y });
+    expect(sim.ambience.firePan).toBeLessThan(0);
+    sim.hero.x -= 24;
+    expect(sim.ambience.firePan).toBeGreaterThan(0);
+    finish(sim);
+    expect(sim.ambience.ash ?? 0).toBe(0);
+  });
+});
+
+it("Svartalfheim's smith gives the grate", () => {
+  const sim = entered("svartalfheim");
+  finish(sim);
+  expect(sim.storyCard?.title).toBe("THE MASTER SMITH");
+  expect(sim.realmSystem.hasGrate).toBe(true);
+  expect(sim.realmSystem.svartalfheimCleared).toBe(true);
 });
 
 it("a blink never carries a Mystic through a shut gate", () => {
