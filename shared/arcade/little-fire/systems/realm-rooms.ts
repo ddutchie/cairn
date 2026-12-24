@@ -382,6 +382,18 @@ export abstract class RoomRealm {
     });
   }
 
+  /** The ground went from under the hero: set them on the nearest that didn't. */
+  protected toSafeGround(): void {
+    const h = this.s.hero;
+    if (this.s.canWalkTo(h.x, h.y, false)) return;
+    for (let r = 8; r <= 90; r += 8) for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2, x = h.x + Math.cos(a) * r, y = h.y + Math.sin(a) * r;
+      if (!this.s.canWalkTo(x, y, false)) continue;
+      Object.assign(h, { x, y, z: this.s.surfaceZ(x, y) });
+      return;
+    }
+  }
+
   protected gain(ember: number): void {
     this.r.ember = Math.min(EMBER_MAX, this.r.ember + ember);
     this.r.emberMax = Math.max(this.r.emberMax, this.r.ember);

@@ -9,12 +9,13 @@ import { LittleFireSim } from "./sim";
 import { buildRealm } from "./systems/realm-rooms";
 import { ROOM_REALMS } from "./systems/realms";
 import { CRY_TICKS, HAND_WARN, type Jotunheim, SHUTTER_DRAIN_MULT, SHUTTER_LIGHT } from "./systems/realms/jotunheim";
+import { BRITTLE_TICKS, GUST_PERIOD, ICE_HOLDS, ICE_OPEN, ICICLE_WARN, LOCK, NIFLHEIM_DRAIN, type Niflheim, SPRING_HEAT, THAW_TICKS } from "./systems/realms/niflheim";
 import { BLAST_REACH, FLARE_LIMIT, type Muspelheim, SLAB_PERIOD, TIDE_PERIOD, VENT_MIN, VENT_SPARK_COST } from "./systems/realms/muspelheim";
 import { CHANNEL_TICKS, FORGES, type Svartalfheim, VAULT_COST } from "./systems/realms/svartalfheim";
 
 type RoomRealmId = keyof typeof ROOM_REALMS;
 const IDS = Object.keys(ROOM_REALMS) as RoomRealmId[];
-const OPENING_DAY: Record<RoomRealmId, number> = { svartalfheim: 7, muspelheim: 10, jotunheim: 7 };
+const OPENING_DAY: Record<RoomRealmId, number> = { svartalfheim: 7, muspelheim: 10, jotunheim: 7, niflheim: 5 };
 
 function newSim() {
   const sim = new LittleFireSim({ width: 233, height: 339, hud: NO_HUD, inputMode: "touch" });
@@ -37,6 +38,7 @@ function entered(id: RoomRealmId, day = 13) {
     svartalfheim: () => sim.realmSystem.enterSvartalfheim(),
     muspelheim: () => sim.realmSystem.enterMuspelheim(),
     jotunheim: () => sim.realmSystem.enterJotunheim(),
+    niflheim: () => sim.realmSystem.enterNiflheim(),
   }[id];
   expect(enter()).toBe(true);
   return sim;
@@ -518,6 +520,142 @@ describe("Jötunheim's giants", () => {
     expect(sim.storyCard?.title).toBe("THE GIANT'S HALL");
     expect(sim.realmSystem.hasHearthstone).toBe(true);
     expect(sim.fire.maxFuel).toBe(Math.max(held, 115));
+  });
+});
+
+describe("Niflheim's ice", () => {
+  const frost = (sim: LittleFireSim) => sim.realm!.rooms as Niflheim;
+  const put = (sim: LittleFireSim, x: number, y: number) => Object.assign(sim.hero, { x, y, z: sim.surfaceZ(x, y) });
+  /** On the lake with nothing about, standing on a slab ringed by others. */
+  function onLake() {
+    const sim = entered("niflheim"), realm = frost(sim);
+    skipTo(sim, 2);
+    sim.enemies.length = 0;
+    const slab = [...realm.ice.values()].find(at => realm.roomAt(at.y) === 2 && realm.springs.every(s => Math.hypot(s.x - at.x, s.y - at.y) > 90)
+      && [[12, 0], [-12, 0], [0, 12], [0, -12]].every(([dx, dy]) => realm.iceAt(at.x + dx, at.y + dy)))!;
+    put(sim, slab.x, slab.y);
+    return { sim, realm, slab };
+  }
+
+  it("burns the lantern double, and a spring feeds it until the spring goes cold", () => {
+    const { sim, realm } = onLake();
+    expect(realm.drain).toBe(NIFLHEIM_DRAIN);
+    const spring = realm.springs.find(at => realm.roomAt(at.y) === 2)!;
+    put(sim, spring.x, spring.y);
+    sim.realm!.ember = 10;
+    sim.step();
+    expect(realm.warm).toBe(true);
+    expect(realm.drain).toBeLessThan(0);
+    for (let i = 0; i < SPRING_HEAT; i++) sim.step();
+    expect(realm.warm).toBe(false);
+    expect(sim.realm!.ember).toBeGreaterThan(14);
+    expect(sim.realm!.ember).toBeLessThan(20);
+  });
+
+  it("drops whoever stands still, sets them on firm ground, and skins over again", () => {
+    const { sim, realm, slab } = onLake();
+    const hp = sim.hero.hp, ember = sim.realm!.ember;
+    for (let i = 0; i < ICE_HOLDS + 2 && !slab.open; i++) realm.step();
+    expect(slab.open).toBeGreaterThan(0);
+    expect(sim.canWalkTo(slab.x, slab.y, false)).toBe(false);
+    expect(sim.canWalkTo(sim.hero.x, sim.hero.y, false)).toBe(true);
+    expect(sim.hero.hp).toBeLessThan(hp);
+    expect(sim.realm!.ember).toBeLessThan(ember);
+    put(sim, 0, realm.rooms[2].y0 + 14);
+    for (let i = 0; i < ICE_OPEN; i++) realm.step();
+    expect(slab.open).toBe(0);
+    expect(sim.canWalkTo(slab.x, slab.y, false)).toBe(true);
+  });
+
+  it("holds a hero who keeps moving", () => {
+    const { sim, realm } = onLake();
+    for (let i = 0; i < 10; i++) realm.step();
+    expect(Math.max(...[...realm.ice.values()].map(at => at.crack))).toBeLessThan(0.2);
+    expect(sim.hero.hp).toBe(sim.hero.maxHp);
+  });
+
+  it("keeps a thrall frozen until the light is close, then brittle for a while", () => {
+    const { sim, realm } = onLake();
+    const thrall = realm.spawn("t", { x: sim.hero.x, y: sim.hero.y + 130, z: 0 }, 2);
+    realm.step();
+    expect([thrall.lost, thrall.guard! < 1, realm.thawed(thrall)]).toEqual([true, true, 0]);
+    put(sim, thrall.x, thrall.y - 40);
+    for (let i = 0; i < THAW_TICKS + 1; i++) realm.step();
+    expect(thrall.lost).toBe(false);
+    expect(thrall.guard).toBeGreaterThan(1);
+    // Off the ice, so nothing but time passes.
+    put(sim, 0, realm.rooms[2].y0 + 14);
+    Object.assign(thrall, { x: 0, y: realm.rooms[2].y0 + 10 });
+    for (let i = 0; i < BRITTLE_TICKS; i++) realm.step();
+    expect(thrall.guard).toBeUndefined();
+  });
+
+  it("drowns a thrall led onto it", () => {
+    const { sim, realm, slab } = onLake();
+    const thrall = realm.spawn("t", { ...slab }, 2);
+    thrall.maxHp = thrall.hp = 500;
+    for (let i = 0; i < THAW_TICKS + ICE_HOLDS && thrall.hp === 500; i++) {
+      if (thrall.lost !== false) put(sim, slab.x, slab.y - 36);
+      else put(sim, 0, realm.rooms[2].y0 + 14);
+      realm.step();
+    }
+    expect(thrall.hp).toBeLessThan(400);
+  });
+
+  it("drops icicles on whoever lingers under them, once", () => {
+    const sim = entered("niflheim"), realm = frost(sim);
+    skipTo(sim, 3);
+    sim.enemies.length = 0;
+    const [spike] = realm.icicles;
+    put(sim, spike.x, spike.y);
+    const hp = sim.hero.hp;
+    for (let i = 0; i < ICICLE_WARN; i++) realm.step();
+    expect(spike.t).toBe(0);
+    expect(sim.hero.hp).toBeLessThan(hp);
+  });
+
+  it("blows the hero east in the squall, but not behind a rock", () => {
+    const sim = entered("niflheim"), realm = frost(sim);
+    skipTo(sim, 4);
+    sim.enemies.length = 0;
+    const rock = realm.at("N").find(at => at.y > realm.rooms[4].y0 + 80)!;
+    for (const [dx, held] of [[26, true], [-30, false]] as const) {
+      put(sim, rock.x + dx, rock.y);
+      const x = sim.hero.x;
+      for (sim.realm!.t = 0; sim.realm!.t < GUST_PERIOD; sim.realm!.t++) realm.step();
+      expect(sim.hero.x > x + 8).toBe(!held);
+    }
+  });
+
+  it("traps the brood's head when it strikes sound ice, and it hides between strikes", () => {
+    const sim = entered("niflheim"), realm = frost(sim), b = realm.brood;
+    skipTo(sim, 5);
+    expect(sim.enemies).not.toContain(realm.boss);
+    const slab = [...realm.ice.values()].filter(at => realm.roomAt(at.y) === 5)
+      .sort((p, q) => Math.hypot(p.x - realm.pool.x, p.y - realm.pool.y - 60) - Math.hypot(q.x - realm.pool.x, q.y - realm.pool.y - 60))[0];
+    const until = (done: () => boolean) => { for (let i = 0; i < 600 && !done(); i++) { slab.crack = 0; realm.step(); } };
+    until(() => b.phase === "rise");
+    expect(sim.enemies).toContain(realm.boss);
+    put(sim, slab.x, slab.y);
+    until(() => b.phase === "rise" && b.t < LOCK);
+    expect(realm.inStrike(slab.x, slab.y)).toBe(true);
+    put(sim, 0, realm.rooms[5].y0 + 14);
+    const hp = sim.hero.hp;
+    until(() => b.phase === "trapped");
+    expect(b.trapped).toBe(1);
+    expect(realm.boss!.guard).toBeGreaterThan(1);
+    expect(sim.hero.hp).toBe(hp);
+    until(() => b.phase === "under");
+    expect(sim.enemies).not.toContain(realm.boss);
+    expect(realm.won[5]).toBe(false);
+  });
+
+  it("gives resin for tonight at Hvergelmir", () => {
+    const sim = entered("niflheim");
+    finish(sim);
+    expect(sim.storyCard?.title).toBe("HVERGELMIR");
+    expect(sim.realmSystem.rimeResinTonight).toBe(true);
+    expect(sim.realmSystem.niflheimCleared).toBe(true);
   });
 });
 

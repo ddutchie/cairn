@@ -171,7 +171,7 @@ Each phase is its own PR with before and after captures.
 | 2. Svartalfheim pilot (done) | Grey box, then foes, boss, art, sound | L | Passes the review below |
 | 3. Muspelheim (done) | First open-air realm; rising lava | L | Same review |
 | 4. Jötunheim (done) | Giant-scale terrain, stealth, chase | L | Same review |
-| 5. Niflheim | Breaking ice, serpent | M | Same review |
+| 5. Niflheim (done) | Breaking ice, serpent | M | Same review |
 | 6. Helheim | Light-frozen dead, Garmr | M | Same review, entered through a real cave run |
 | 7. Bifröst | Arenas, Great Snuffer | M | Same review |
 | 8. Balance | Six realms against the cave, all classes, days 4–15 | M | No destination wins every dawn |

@@ -13,6 +13,7 @@ import type { StageMark } from "./stage-plan";
 import type { RoomRealm } from "./systems/realm-rooms";
 import { HAND_HALF, type Jotunheim, SLAM_REACH } from "./systems/realms/jotunheim";
 import { type Muspelheim, VENT_MIN } from "./systems/realms/muspelheim";
+import { ICICLE_REACH, type Niflheim } from "./systems/realms/niflheim";
 import { CHANNEL_REACH, HAMMER_REACH, HAMMER_WARN, type Svartalfheim } from "./systems/realms/svartalfheim";
 
 type Spot = { x: number; y: number };
@@ -119,11 +120,35 @@ function jotunheim(sim: LittleFireSim, realm: Jotunheim, side: Side): Wits {
   };
 }
 
+function niflheim(sim: LittleFireSim, realm: Niflheim, side: Side): Wits {
+  const h = sim.hero, room = Math.max(0, realm.reached), ember = sim.realm!.ember, b = realm.brood;
+  const foes = sim.enemies.filter(e => e.hp > 0), close = foes.some(e => far(e, h) < 70 && !e.lost);
+  let errand: Spot | null = null;
+  if (room === 5 && (b.phase === "under" || b.phase === "rise")) {
+    // On sound ice within its reach, never still for long.
+    const a = realm.time * 0.012, { x, y } = realm.pool;
+    const south = x === 0 ? 1 : 0, turn = Math.sin(a) * 0.7 + (south ? Math.PI / 2 : x < 0 ? 0 : Math.PI);
+    errand = { x: x + Math.cos(turn) * 52, y: y + Math.sin(turn) * 38 };
+  } else if (!close) {
+    const spring = realm.springs.find(at => at.heat > 0 && realm.roomAt(at.y) === room && far(at, h) < 200);
+    if (spring && (!spring.used || (ember < 14 && spring.heat > 60))) errand = spring;
+    else if (room === 2 && side > 0 && !foes.length && sim.gearClaimDay !== sim.day) errand = realm.at("C")[0];
+  }
+  return {
+    errand,
+    // Frozen men take warmth, not blows.
+    lure: foe => ((realm.thawed(foe) ?? 1) < 1 && far(foe, h) > realm.thawReach - 8 ? foe : null),
+    danger: at => realm.inStrike(at.x, at.y, 5) || realm.icicles.some(it => !!it.t && far(it, at) < ICICLE_REACH + 5)
+      || (realm.iceAt(at.x, at.y)?.crack ?? 0) > 0.6,
+  };
+}
+
 function witsOf(sim: LittleFireSim, rooms: RoomRealm, side: Side): Wits {
   // By kind, not class: a capture script drives the page's realm from its own bundle.
   switch (sim.realm!.kind) {
     case "svartalfheim": return svartalfheim(sim, rooms as Svartalfheim, side);
     case "muspelheim": return muspelheim(sim, rooms as Muspelheim, side);
+    case "niflheim": return niflheim(sim, rooms as Niflheim, side);
     case "jotunheim": return jotunheim(sim, rooms as Jotunheim, side);
     default: return {};
   }

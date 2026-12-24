@@ -23,10 +23,6 @@ import {
   bTrail, branchSpot, BRIDGE_LEN, bridgePoint, deckZ, DREAM, DREAM_DOOR, HEIMDALL_REACH, HEIMDALL_Y, holeAt, inDreamCamp,
   onBridge, POSTS, postAt, postSpot, RATATOSKR, REALM_BRANCHES, spanAt, type RealmBranch,
 } from "../bifrost";
-import {
-  HVERGELMIR_REACH, HVERGELMIR_Y, hvergelmirSpot, inSpring, nCenterX, nFloorZ, NIFLHEIM_LEN, nStretchAt, onIce,
-  nTrail, onNiflheim,
-} from "../niflheim";
 import { hCenterX, hTrail, HEL_PACT_Y, HEL_REACH, HEL_Y, helSpot, onHelheim } from "../helheim";
 import { inValhalla } from "../oaths";
 import { BURN_DAY, CAVE_FALL_HP, EMBER_DRAIN, emberLight, EMBER_MAX, WORLD_R } from "../tuning";
@@ -38,6 +34,7 @@ import { buildStage, type StageMark, type StagePlan } from "../stage-plan";
 import type { SimCtx } from "./ctx";
 import type { RealmPrompt, RoomRealm } from "./realm-rooms";
 import { Jotunheim } from "./realms/jotunheim";
+import { Niflheim } from "./realms/niflheim";
 import { Muspelheim } from "./realms/muspelheim";
 import { Svartalfheim } from "./realms/svartalfheim";
 
@@ -65,12 +62,8 @@ const RATATOSKR_GOSSIP: readonly string[] = [
   "BRING BACK FIRE, NOT ASH. BOTH ENDS OF THE TREE ARE KEEPING SCORE.",
   "THE OLD KEEPER CLIMBED FURTHER THAN YOU HAVE. STILL, YOU MADE IT PAST THE DOOR.",
 ];
-/** Niflheim's cold drains the ember twice as fast as the Bifröst. */
-export const NIFLHEIM_DRAIN = EMBER_DRAIN * 2;
 /** The day Niflheim's branch opens in Act II. */
 export const NIFLHEIM_DAY = 5;
-/** Blizzard gusts in Niflheim's last stretch tear off more fuel than void gusts. */
-export const BLIZZARD_GUST_COST = 4;
 /** Rime resin lowers tonight's hearth burn rate by 25%. */
 export const RIME_RESIN_BURN = 0.75;
 /** The day Jötunheim's branch opens in Act III. */
@@ -147,7 +140,6 @@ export interface RealmState {
   gustCd: number;
   gustWarn: number;
   windRun?: number;
-  springGift?: boolean;
   /** A missed step being caught: ticks left, and the post it carries the hero to. */
   catchT: number;
   catchY: number;
@@ -156,8 +148,6 @@ export interface RealmState {
   /** Niflheim rime-ice glide velocity. */
   iceVx?: number;
   iceVy?: number;
-  /** Niflheim frost-wraith chill slow ticks remaining. */
-  chillTimer?: number;
   /** Hel's Hall bargain choice prompt open. */
   helBargain?: boolean;
   pact?: "wood" | "fire";
@@ -395,7 +385,6 @@ export class RealmSystem {
   /** Where the hero may walk inside the tree. */
   floorZ(y: number): number {
     switch (this.realm?.kind) {
-      case "niflheim": return nFloorZ(y);
       case "bifrost": return deckZ(y);
       default: return 0;
     }
@@ -404,7 +393,6 @@ export class RealmSystem {
   /** `z` is the walker's height: on tile ground it picks a deck or the floor under it. */
   walkable(x: number, y: number, z?: number): boolean {
     if (this.realm?.stage) return this.ctx.canWalkTo(x, y, false, z);
-    if (this.realm?.kind === "niflheim") return onNiflheim(x, y);
     if (this.realm?.kind === "helheim") return onHelheim(x, y);
     if (inDreamCamp(x, y)) return true;
     if (!onBridge(x, y)) return false;
@@ -523,6 +511,7 @@ export class RealmSystem {
       case "svartalfheim": this.reachMasterSmith(r); break;
       case "muspelheim": this.reachSurtr(r); break;
       case "jotunheim": this.reachGiantHall(r); break;
+      case "niflheim": this.reachHvergelmir(r); break;
     }
   }
 
@@ -621,15 +610,8 @@ export class RealmSystem {
     if (!r || !this.inCamp || this.niflheimBlocked !== null) return false;
     r.kind = "niflheim";
     r.crossed = true;
-    r.risen = [];
-    r.gustCd = VOID_GUST_GAP;
-    r.gustWarn = 0;
-    r.emberMax = Math.max(r.emberMax, r.ember);
     this.ctx.caveAttempted = true;
-    this.ctx.enemies.length = 0;
-    const sx = nCenterX(18), sz = nFloorZ(18);
-    Object.assign(this.ctx.hero, { x: sx, y: 18, z: sz, yaw: 0, vx: 0, vy: 0, dashTimer: 0 });
-    this.ctx.clearMovementInput();
+    this.enterRooms(r, new Niflheim(this.ctx, r));
     this.ctx.banner("NIFLHEIM · COLD DRAINS THE EMBER TWICE AS FAST", "#9be0ff");
     return true;
   }
@@ -794,7 +776,6 @@ export class RealmSystem {
   get warm(): boolean {
     const h = this.ctx.hero;
     if (this.realm?.rooms) return this.realm.rooms.warm;
-    if (this.realm?.kind === "niflheim") return inSpring(h.x, h.y);
     return POSTS.some((_, i) => this.litPosts[i] && Math.hypot(postSpot(i).x - h.x, postSpot(i).y - h.y) <= POST_WARMTH);
   }
 
@@ -863,10 +844,6 @@ export class RealmSystem {
       this.stepGreybox(r);
       return;
     }
-    if (r.kind === "niflheim") {
-      this.stepNiflheim(r);
-      return;
-    }
     if (r.kind === "helheim") {
       this.stepHelheim(r);
       return;
@@ -927,85 +904,6 @@ export class RealmSystem {
       return;
     }
     if (h.y >= HEIMDALL_Y - HEIMDALL_REACH) this.reachHeimdall(r);
-  }
-
-  /** Step a Niflheim expedition: double cold drain, rime ice slide, frost wraiths, blizzard gusts, and Hvergelmir. */
-  private stepNiflheim(r: RealmState): void {
-    r.t++;
-    const h = this.ctx.hero;
-    const prevX = h.x, prevY = h.y;
-    const wasWarm = this.warm;
-    this.ctx.stepRealmHero();
-    // Keep hero grounded along Niflheim's gentle undulating snow floor.
-    h.z = nFloorZ(h.y);
-    // Rime ice carries the hero with directional momentum decay so releasing movement glides smoothly.
-    const dx = h.x - prevX, dy = h.y - prevY;
-    if (onIce(h.x, h.y) && h.dashTimer <= 0) {
-      r.iceVx = (r.iceVx ?? 0) * 0.78 + dx * 0.34;
-      r.iceVy = (r.iceVy ?? 0) * 0.78 + dy * 0.34;
-    } else {
-      r.iceVx = (r.iceVx ?? 0) * 0.65;
-      r.iceVy = (r.iceVy ?? 0) * 0.65;
-    }
-    if (Math.hypot(r.iceVx ?? 0, r.iceVy ?? 0) > 0.08 && h.dashTimer <= 0) {
-      const slideX = h.x + (r.iceVx ?? 0);
-      const slideY = h.y + (r.iceVy ?? 0);
-      if (onNiflheim(slideX, slideY)) {
-        h.x = slideX;
-        h.y = slideY;
-        h.z = nFloorZ(h.y);
-      } else {
-        r.iceVx = 0;
-        r.iceVy = 0;
-      }
-    }
-    if (this.warm) {
-      if (!wasWarm) this.ctx.soundAt("step-water", h);
-      if (nTrail.active(h.y) && !r.springGift) {
-        r.springGift = true;
-        const gain = Math.min(2, EMBER_MAX - r.ember);
-        r.ember += gain;
-        r.emberMax = Math.max(r.emberMax, r.ember);
-        this.ctx.banner(`SPRING COALS · +${Math.round(gain)} EMBER`, "#98f2ef");
-      }
-      r.chillTimer = 0;
-      r.iceVx = r.iceVy = 0;
-    }
-    // Frost-wraith chill debuff gently pulls back hero stride.
-    if ((r.chillTimer ?? 0) > 0) {
-      r.chillTimer!--;
-      if (h.dashTimer <= 0) {
-        const pullX = h.x - dx * 0.32;
-        const pullY = h.y - dy * 0.32;
-        if (onNiflheim(pullX, pullY)) {
-          h.x = pullX;
-          h.y = pullY;
-          h.z = nFloorZ(h.y);
-        }
-      }
-    }
-    this.ctx.stepProjectiles();
-    this.stepSnuffers(r);
-    this.ctx.stepParticles();
-
-    // Cold drains twice as fast unless warmed inside a hot spring.
-    if (!this.warm) r.ember -= NIFLHEIM_DRAIN;
-
-    const stretch = nStretchAt(h.y);
-    if (stretch && stretch.wraiths > 0 && !r.risen.includes(stretch.index)) {
-      r.risen.push(stretch.index);
-      this.raiseWraiths(stretch.wraiths, h.y);
-    }
-    this.stepBlizzardGusts(r, !!stretch?.blizzard);
-
-    if (r.ember <= 0) {
-      this.emberOut();
-      return;
-    }
-    const hv = hvergelmirSpot();
-    if (Math.hypot(h.x - hv.x, h.y - hv.y) <= HVERGELMIR_REACH || h.y >= HVERGELMIR_Y - HVERGELMIR_REACH * 0.7) {
-      this.reachHvergelmir(r);
-    }
   }
 
   /** Step Helheim: pitch-dark descent where only the hero's lantern shines. */
@@ -1227,44 +1125,6 @@ export class RealmSystem {
     });
   }
 
-  private raiseWraiths(count: number, y: number): void {
-    const hp = 18 + this.ctx.day;
-    for (let i = 0; i < count; i++) {
-      const side = i % 2 === 0 ? -1 : 1;
-      const wy = Math.min(NIFLHEIM_LEN - 160, y + 85 + i * 50 + this.ctx.rand() * 25);
-      const wx = nCenterX(wy) + side * (28 + this.ctx.rand() * 20);
-      this.ctx.enemies.push({
-        id: this.ctx.nextId(), kind: "bat", x: wx, y: wy, z: nFloorZ(wy) + 10, vx: 0, vy: 0, yaw: 0,
-        hp, maxHp: hp, speed: SNUFFER_SPEED * 1.05, damage: 0, hitFlash: 0, attackCd: 0, accent: "#9be0ff",
-        brain: { altitude: 8, swoopPhase: "cruise", swoopTimer: 0, flankSign: side, snuffer: { latched: false, cool: 0, phase: this.ctx.rand() * 6.28 } },
-      });
-    }
-    this.ctx.banner("FROST WRAITHS STIR IN THE MIST · STRIKE THEM", "#9be0ff");
-  }
-
-  private stepBlizzardGusts(r: RealmState, gusty: boolean): void {
-    if (r.gustWarn > 0) {
-      if (--r.gustWarn > 0) return;
-      const h = this.ctx.hero;
-      const sheltered = inSpring(h.x, h.y);
-      this.ctx.events.push("storm-gust");
-      if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 3);
-      if (sheltered) {
-        this.ctx.pops.push({ text: "THE SPRING SHELTERED YOU", color: "#9be0ff", x: h.x, y: h.y, z: h.z + 26, life: 50 });
-      } else {
-        r.ember -= BLIZZARD_GUST_COST;
-        this.ctx.pops.push({ text: `-${BLIZZARD_GUST_COST} EMBER`, color: "#9be0ff", x: h.x, y: h.y, z: h.z + 26, life: 50 });
-      }
-      r.gustCd = VOID_GUST_GAP + Math.floor(this.ctx.rand() * VOID_GUST_SPREAD);
-      return;
-    }
-    if (!gusty) return;
-    if (--r.gustCd > 0) return;
-    this.ctx.soundAt("amb-wind-gust", this.ctx.hero);
-    r.gustWarn = VOID_GUST_WARN;
-    this.ctx.banner("A BLIZZARD GUST · SHELTER IN A HOT SPRING", "#9be0ff");
-  }
-
   /** Hvergelmir judges the warmth brought through the frost mists and grants Rime Resin for tonight. */
   private reachHvergelmir(r: RealmState): void {
     const fuelHome = Math.max(0, r.ember);
@@ -1428,15 +1288,11 @@ export class RealmSystem {
         if (!b.latched) {
           b.latched = true;
           this.ctx.soundAt("fire-sputter", e);
-          const frost = r.kind === "niflheim";
-          if (frost) r.chillTimer = Math.max(r.chillTimer ?? 0, 50);
           this.ctx.pops.push({
-            text: frost ? "FROST CHILL!" : "A SNUFFER LATCHED ON",
-            color: frost ? "#9be0ff" : "#c8e6ff",
+            text: "A SNUFFER LATCHED ON", color: "#c8e6ff",
             x: e.x, y: e.y, z: e.z + 20, life: 45,
           });
         }
-        if (r.kind === "niflheim") r.chillTimer = Math.max(r.chillTimer ?? 0, 20);
         e.x = lx + Math.cos(b.phase) * 7;
         e.y = ly + Math.sin(b.phase) * 7;
         e.z = lz + 2 + Math.sin(b.phase * 1.7) * 2;

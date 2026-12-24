@@ -6,16 +6,13 @@ import {
   branchSpot, BRIDGE_LEN, bridgePoint, deckZ, DREAM, DREAM_DOOR, HEIMDALL_Y, HOLES, inDreamCamp, bTrail, onBridge, POSTS,
   postSpot, RATATOSKR, REALM_BRANCHES, REALM_X, SPANS,
 } from "./bifrost";
-import {
-  HOT_SPRINGS, HVERGELMIR_Y, hvergelmirSpot, inSpring, nCenterX, nFloorZ, NIFLHEIM_X, nTrail, onNiflheim, springSpot,
-} from "./niflheim";
 import { hCenterX, HEL_Y, HELHEIM_X, helSpot, hTrail, onHelheim } from "./helheim";
 import { OATH_BY_ID } from "./oaths";
 import { emberLight } from "./tuning";
 import {
   CATCH_COST, compass, EMBER_DRAIN, EMBER_MAX, EMBER_STEP,
-  giftTier, HEARTH_KEEP, HELHEIM_DAY, MUSPELHEIM_DAY, NIFLHEIM_DAY,
-  NIFLHEIM_DRAIN, POST_COST, ROOT_DAY, SHARD_FUEL, SVARTALFHEIM_DAY,
+  giftTier, HEARTH_KEEP, HELHEIM_DAY, MUSPELHEIM_DAY,
+  POST_COST, ROOT_DAY, SHARD_FUEL, SVARTALFHEIM_DAY,
 } from "./systems/realm";
 
 const SIZE = { width: 233, height: 320 };
@@ -403,66 +400,6 @@ describe("The dream camp hub and Ratatoskr", () => {
   });
 });
 
-describe("Niflheim, the frost mists", () => {
-  it("sits far off the valley and marks hot springs as warm", () => {
-    expect(NIFLHEIM_X).toBeGreaterThan(50000);
-    expect(onNiflheim(nCenterX(100), 100)).toBe(true);
-    expect(onNiflheim(nCenterX(100) + 200, 100)).toBe(false);
-    const sp = springSpot(HOT_SPRINGS[0]);
-    expect(inSpring(sp.x, sp.y)).toBe(true);
-    const hv = hvergelmirSpot();
-    expect(inSpring(hv.x, hv.y)).toBe(true);
-  });
-
-  it("opens on day 5, drains the ember twice as fast in the cold, and warms in hot springs", () => {
-    const sim = atRoot(NIFLHEIM_DAY - 1);
-    sim.fire.fuel = 80;
-    sim.realmSystem.climb();
-    Object.assign(sim.hero, { x: DREAM.x, y: DREAM.y });
-    sim.realmSystem.takeEmber();
-    sim.realmSystem.takeEmber();
-    expect(sim.realmSystem.niflheimBlocked).toBe("locked");
-
-    sim.day = NIFLHEIM_DAY;
-    const branch = branchSpot(REALM_BRANCHES.find(b => b.id === "niflheim")!);
-    Object.assign(sim.hero, { x: branch.x, y: branch.y });
-    expect(sim.realmSystem.atNiflheimBranch).toBe(true);
-    expect(sim.realmSystem.enterNiflheim()).toBe(true);
-    expect(sim.realm?.kind).toBe("niflheim");
-    expect(sim.hasAttemptedCave).toBe(true);
-
-    const before = sim.realm!.ember;
-    for (let i = 0; i < 60; i++) sim.step();
-    expect(before - sim.realm!.ember).toBeCloseTo(NIFLHEIM_DRAIN * 60, 1);
-
-    // Standing inside a hot spring stops cold drain.
-    const sp = springSpot(HOT_SPRINGS[0]);
-    Object.assign(sim.hero, { x: sp.x, y: sp.y, z: sp.z });
-    const warmStart = sim.realm!.ember;
-    for (let i = 0; i < 30; i++) sim.step();
-    expect(sim.realm!.ember).toBeCloseTo(warmStart, 3);
-  });
-
-  it("grants Rime Resin and returns remaining ember when reaching Hvergelmir", () => {
-    const sim = atRoot(NIFLHEIM_DAY);
-    sim.fire.fuel = 80;
-    sim.realmSystem.climb();
-    Object.assign(sim.hero, { x: DREAM.x, y: DREAM.y });
-    sim.realmSystem.takeEmber();
-    sim.realmSystem.takeEmber();
-    expect(sim.realmSystem.enterNiflheim()).toBe(true);
-    const hearth = sim.fire.fuel;
-    sim.realm!.ember = 11;
-    Object.assign(sim.hero, { x: nCenterX(HVERGELMIR_Y), y: HVERGELMIR_Y - 12, z: nFloorZ(HVERGELMIR_Y) });
-    sim.step();
-    expect(sim.realm).toBeNull();
-    expect(sim.storyCard?.title).toBe("HVERGELMIR");
-    expect(sim.realmSystem.rimeResinTonight).toBe(true);
-    expect(sim.realmSystem.niflheimCleared).toBe(true);
-    expect(sim.fire.fuel).toBeCloseTo(hearth + 11, 1);
-  });
-});
-
 describe("Helheim, Valhalla gate, and Bound Ember oath", () => {
   it("opens Helheim below the roots and bargains ember for lost fire", () => {
     expect(HELHEIM_X).toBeGreaterThan(130000);
@@ -553,17 +490,6 @@ it("refunds shares at the hot arch without spending the attempt or duplicating f
   expect(s.realmSystem.muspelheimBlocked).toBeNull();
 });
 
-it("stops the slide and clears lingering chill in a warm spring", () => {
-  const s = atRoot(NIFLHEIM_DAY);
-  s.climbWorldTree();
-  takeEmbers(s, 2);
-  s.realmSystem.enterNiflheim();
-  Object.assign(s.hero, springSpot(HOT_SPRINGS[0]));
-  Object.assign(s.realm!, { chillTimer: 16, iceVy: 1 });
-  s.step();
-  expect(s.realm).toMatchObject({ chillTimer: 0, iceVy: 0, ember: 20 });
-});
-
 it("previews a capped bargain and never invents a lost pack", () => {
   const s = atRoot(HELHEIM_DAY);
   s.realmSystem.enterHelheim();
@@ -599,7 +525,7 @@ describe("Playable realm routes", () => {
 
 describe("split terrain", () => {
   for (const [trail, walkable] of [
-    [bTrail, onBridge], [nTrail, onNiflheim],
+    [bTrail, onBridge], 
     [hTrail, onHelheim],
   ] as const) {
     it(`keeps both routes through ${trail.labels.join(" / ")} open and the gap impassable`, () => {

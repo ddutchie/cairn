@@ -506,6 +506,9 @@ export const FOE_BREEDS = {
   warg: { hide: "#8a8c98", mix: 0.72, glow: "#ffd257", scale: 1.22 },
   crow: { hide: "#2a2834", mix: 0.86, glow: "#ffb44a", scale: 0.95 },
   louse: { hide: "#b59a78", mix: 0.74, glow: "#ffe1a0", scale: 0.92 },
+  /** Niflheim: drowned men gone blue, and cold with nothing in it (drawn by its realm's kit). */
+  thrall: { hide: "#6d94ad", mix: 0.76, glow: "#c4f0ff" },
+  wraith: { hide: "#bfe2f6", mix: 0.86, glow: "#ffffff" },
 } as const satisfies Record<string, FoeBreedLook>;
 export type FoeBreed = keyof typeof FOE_BREEDS;
 

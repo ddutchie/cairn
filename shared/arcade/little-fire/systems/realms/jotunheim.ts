@@ -474,18 +474,6 @@ export class Jotunheim extends RoomRealm {
     return false;
   }
 
-  /** The ground went from under the hero: set them on the nearest that didn't. */
-  private toSafeGround(): void {
-    const h = this.s.hero;
-    if (this.s.canWalkTo(h.x, h.y, false)) return;
-    for (let r = 8; r <= 90; r += 8) for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * Math.PI * 2, x = h.x + Math.cos(a) * r, y = h.y + Math.sin(a) * r;
-      if (!this.s.canWalkTo(x, y, false)) continue;
-      Object.assign(h, { x, y, z: this.s.surfaceZ(x, y) });
-      return;
-    }
-  }
-
   private endChase(): void {
     Object.assign(this.chase, { phase: "done", hand: null, t: 0 });
     // Nothing follows under her lintel.

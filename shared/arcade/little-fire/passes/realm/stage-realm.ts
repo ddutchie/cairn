@@ -26,12 +26,14 @@ import {
 } from "./shared";
 import { JOTUNHEIM_KIT } from "./jotunheim";
 import { MUSPELHEIM_KIT } from "./muspelheim";
+import { NIFLHEIM_KIT } from "./niflheim";
 import { SVARTALFHEIM_KIT } from "./svartalfheim";
 
 export const REALM_KITS: Partial<Record<string, RealmKit>> = {
   svartalfheim: SVARTALFHEIM_KIT as unknown as RealmKit,
   muspelheim: MUSPELHEIM_KIT as unknown as RealmKit,
   jotunheim: JOTUNHEIM_KIT as unknown as RealmKit,
+  niflheim: NIFLHEIM_KIT as unknown as RealmKit,
 };
 
 interface Dressing { x: number; y: number; z: number; mesh: Mesh3D; yaw: number }
@@ -89,7 +91,7 @@ function drawPools(f: FrameCtx, cam: Cam3D, rooms: RoomRealm, kit: RealmKit): vo
     const wave = 0.9 + 0.1 * Math.sin(at.x * 0.13 + at.y * 0.09 + t * 0.05) + 0.06 * Math.sin(at.x * 0.31 - t * 0.09);
     // Slow darker rafts drift across it, so it never reads as one flat sheet.
     const raft = Math.sin(at.x * 0.21 + t * 0.011) * Math.sin(at.y * 0.17 - t * 0.008 + at.x * 0.05) > 0.45 ? 0.74 : 1;
-    const [r, g, b] = pool.rgb.map(c => Math.min(255, c * wave * raft));
+    const [r, g, b] = pool.rgb.map(c => Math.min(255, pool.still ? c : c * wave * raft));
     fb.glowPaint = pool.glow;
     const z = at.z + lift, x0 = at.x - 6, x1 = at.x + 6, y0 = at.y - 6, y1 = at.y + 6;
     fb.drawTri(cam, x0, y0, z, x1, y0, z, x1, y1, z, r, g, b, false);
@@ -199,7 +201,7 @@ export function drawStageRealm(f: FrameCtx): void {
   prof?.end("props");
 
   prof?.begin("actors");
-  drawStageFoes(f, cam, stage);
+  drawStageFoes(f, cam, stage, rooms && kit?.foe && (e => kit.foe!(f, cam, rooms, e)));
   const look = evaluateHero(f);
   const hx = hero.x + look.lungeX, hy = hero.y + look.lungeY, hz = hero.z + look.zOff;
   drawMovingRig(hero, fb, cam, look.kit, look.pose, hx, hy, hz, -hero.yaw + Math.PI, 1.3, 1, look.pitch);

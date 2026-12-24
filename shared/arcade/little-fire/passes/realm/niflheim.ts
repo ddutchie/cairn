@@ -1,167 +1,33 @@
 /**
- * Niflheim, the frost mists, rendered: a winding snow-and-glacier canyon
- * wrapped in dense mist that hides everything past the lantern's glow, dotted
- * with slick rime-ice patches, steaming geothermal hot springs, chunky voxel
- * frost wraiths, and Hvergelmir's ancestral stone spring basin at the end.
+ * Niflheim's kit: white mist over blue ice, with a lake that shows what it has
+ * kept. Venom green is kept for one thing, the brood: whatever glows green is
+ * about to strike.
  */
-import { trailSigns, trailTile } from "./trail";
-import { nTrail } from "../../niflheim";
-import { textWidth } from "../../../pixel/font";
-import { hudFrame } from "../../../pixel/hud";
-import { clamp } from "../../../pixel/kinds";
-import { LowPoly, type FaceStyle } from "../../../pixel/lowpoly";
+import type { FaceStyle } from "../../../pixel/lowpoly";
 import { makeModel } from "../../../pixel/models";
-import { INK } from "../../../pixel/painter";
-import { makeCam3D, meshFromModel, type Mesh3D, type RigPointLight } from "../../../pixel/raster3d";
-import { drawMovingRig } from "../../../pixel/rig";
-import { hash2, mulberry32 } from "../../../pixel/terrain";
-import { drawVoxelFlame } from "../../../pixel/voxels";
+import { meshFromModel, type Cam3D, type Mesh3D } from "../../../pixel/raster3d";
+import type { Enemy } from "../../sim";
 import {
-  HOT_SPRINGS, HVERGELMIR_R, HVERGELMIR_Y, hvergelmirSpot, ICE_PATCHES, onIce, nCenterX, nFloorZ, nHalfWidth,
-  NIFLHEIM_LEN, nProgressAt, nStretchAt, springSpot,
-} from "../../niflheim";
-import { VOID_GUST_WARN } from "../../systems/realm";
+  GUST_BLOW, GUST_PERIOD, ICICLE_REACH, ICICLE_WARN, LOCK, type Niflheim, RISE, SPRING_HEAT, SPRING_REACH, STRIKE_HALF,
+} from "../../systems/realms/niflheim";
 import type { FrameCtx } from "../frame";
-import { drawHeroSkillWisps, evaluateHero } from "../hero";
-import { drawActionButton, drawHudHealth } from "../hud/hud";
-import { budgetRealmLights, buildNoLod, drawBoundEmberHud, drawWarmMotes, drawRealmFx, drawRealmOverlay, lanternFlicker } from "./shared";
+import { floorDisc, floorRing, mesh, type RealmKit } from "./kit";
 
-type V3 = [number, number, number];
+const SNOW: FaceStyle = { c: "#a9c0d4", top: "#e2eef8", topAt: 0.5, vary: 0.05 };
+const ICE: FaceStyle = { c: "#4f94c4", top: "#a4daf4", topAt: 0.6, vary: 0.08 };
+const DEEP: FaceStyle = { c: "#2b5f92", top: "#5da5d6", topAt: 0.6, vary: 0.1 };
+const BASALT: FaceStyle = { c: "#36424e", top: "#566876", topAt: 0.6, vary: 0.1 };
+const WATER: FaceStyle = { c: "#3f9fa4", vary: 0.03 };
+const COLDWATER: FaceStyle = { c: "#3d6f8c", vary: 0.03 };
+const PLANK: FaceStyle = { c: "#4e4038", top: "#75645a", topAt: 0.6, vary: 0.1 };
+const TAR: FaceStyle = { c: "#2c2624", top: "#453c38", topAt: 0.6, vary: 0.08 };
+const SAIL: FaceStyle = { c: "#8a4a48", top: "#a86a64", topAt: 0.6, vary: 0.08 };
+const HIDE: FaceStyle = { c: "#264250", top: "#46707f", topAt: 0.55, vary: 0.1 };
+const BELLY: FaceStyle = { c: "#8fb4b8", top: "#a8ccd0", topAt: 0.6, vary: 0.05 };
+const VENOM: FaceStyle = { c: "#c8f25a", vary: 0 };
+const TOOTH: FaceStyle = { c: "#e6f0ea", vary: 0.03 };
 
-const PIECE = 24;
-const SNOW: FaceStyle = { c: "#9db4cc", top: "#d0e0ee", topAt: 0.55, vary: 0.05 };
-const ICE: FaceStyle = { c: "#6fa8cf", top: "#9cd2f0", topAt: 0.55, vary: 0.05 };
-const CLIFF: FaceStyle = { c: "#4d6682", top: "#c6dae8", topAt: 0.62, vary: 0.09 };
-const BASALT: FaceStyle = { c: "#3b4652", top: "#536470", topAt: 0.6, vary: 0.08 };
-const SPRING_WATER: FaceStyle = { c: "#3cc9c4", vary: 0.03 };
-
-const pieceMeshes = new Map<number, Mesh3D>();
-let springMesh: Mesh3D | null = null;
-let hvergelmirMesh: Mesh3D | null = null;
-let wraithMesh: Mesh3D | null = null;
-let wraithHitMesh: Mesh3D | null = null;
-
-function getValleyPiece(i: number): Mesh3D {
-  const hit = pieceMeshes.get(i);
-  if (hit) return hit;
-  const m = new LowPoly(mulberry32(0x4e49464c + i), true);
-  const y0 = i * PIECE, y1 = y0 + PIECE, mid = y0 + PIECE * 0.5;
-  const cx0 = nCenterX(y0), cx1 = nCenterX(y1), cxm = nCenterX(mid);
-  const z0 = nFloorZ(y0), z1 = nFloorZ(y1), zm = nFloorZ(mid);
-  const hw0 = nHalfWidth(y0), hw1 = nHalfWidth(y1);
-  const lp = (wx: number, wy: number, wz: number): V3 => [wx - cxm, wy - mid, wz - zm];
-
-  // Snow valley floor divided across width so mist & lantern light read smoothly.
-  const cols = 4;
-  for (let c = 0; c < cols; c++) {
-    const f0 = -1 + (c / cols) * 2;
-    const f1 = -1 + ((c + 1) / cols) * 2;
-    const a: V3 = lp(cx0 + f0 * hw0, y0, z0);
-    const b: V3 = lp(cx0 + f1 * hw0, y0, z0);
-    const cc: V3 = lp(cx1 + f1 * hw1, y1, z1);
-    const d: V3 = lp(cx1 + f0 * hw1, y1, z1);
-    m.tri(a, b, cc, SNOW, [0, 0, -4]);
-    m.tri(a, cc, d, SNOW, [0, 0, -4]);
-  }
-
-  // Embedded slick rime-ice patches where present.
-  for (const p of ICE_PATCHES) {
-    if (p.y1 <= y0 || p.y0 >= y1) continue;
-    const iy0 = Math.max(y0, p.y0), iy1 = Math.min(y1, p.y1);
-    const ia: V3 = lp(nCenterX(iy0) + p.lo, iy0, nFloorZ(iy0) + 0.35);
-    const ib: V3 = lp(nCenterX(iy0) + p.hi, iy0, nFloorZ(iy0) + 0.35);
-    const ic: V3 = lp(nCenterX(iy1) + p.hi, iy1, nFloorZ(iy1) + 0.35);
-    const id: V3 = lp(nCenterX(iy1) + p.lo, iy1, nFloorZ(iy1) + 0.35);
-    m.tri(ia, ib, ic, ICE, [0, 0, -2]);
-    m.tri(ia, ic, id, ICE, [0, 0, -2]);
-  }
-
-  // Flanking glacier cliff walls with snow ledges, frozen stumps, glacier cairns, and ice crystal clusters.
-  const roll = mulberry32(0x474c4143 + i * 17);
-  const frozenBark: FaceStyle = { c: "#4a4340", top: "#c6dae8", topAt: 0.55, vary: 0.08 };
-  for (const side of [-1, 1]) {
-    const h = 42 + roll() * 26;
-    const hwMid = nHalfWidth(mid);
-    const base = lp(cxm + side * (hwMid + 12), mid, zm - 2);
-    m.blob(base[0], base[1], base[2] + h * 0.35, 16 + roll() * 8, 16 + roll() * 6, h * 0.52, CLIFF, 0, 0.24);
-    if (roll() < 0.5) {
-      m.column(base[0] - side * 8, base[1], base[2], 6.5, 1.2, 22 + roll() * 18, 5, ICE);
-    }
-    const edgeX = side * (hwMid - 4);
-    const scatter = roll();
-    if (scatter < 0.34) {
-      // Frozen pine stump with snow cap
-      m.column(edgeX, (roll() - 0.5) * 10, -0.5, 3.0, 2.4, 5.2, 6, frozenBark);
-    } else if (scatter < 0.66) {
-      // Cracked glacier cairn
-      const cy = (roll() - 0.5) * 10;
-      m.blob(edgeX, cy, 1.4, 3.8, 3.2, 2.2, BASALT, 0, 0.24);
-      m.blob(edgeX, cy, 3.8, 2.5, 2.2, 1.5, CLIFF, 0, 0.22);
-    } else {
-      // Ice crystal cluster
-      const cy = (roll() - 0.5) * 10;
-      m.column(edgeX, cy, -0.4, 2.2, 0.2, 9.5, 5, ICE, { lean: [-side * 1.4, 0.6] });
-      m.column(edgeX - side * 2.2, cy + 1.5, -0.4, 1.6, 0.2, 6.2, 5, ICE, { lean: [side * 0.8, -0.8] });
-    }
-  }
-
-  const mesh = m.build();
-  // A sled broke on the downwind bank just before the squall.
-  if (y0 <= 1160 && y1 > 1160) {
-    const x = -nHalfWidth(mid) + 9;
-    for (const side of [-1, 1]) m.box(x + side * 4, 0, -0.6, 1.6, side < 0 ? 10 : 19, 2.5, frozenBark);
-    for (let j = 0; j < 4; j++) m.box(x, -6 + j * 4, 1.6, 11, 3, 1.4, frozenBark, j === 3 ? 0.65 : 0);
-    m.blob(x - 3, -5, 2.8, 5, 4, 1.8, SNOW, 0, 0.2);
-  }
-  pieceMeshes.set(i, mesh);
-  return mesh;
-}
-
-/** A steaming geothermal hot spring pool rimmed in dark mossy basalt. */
-export function getSpringMesh(): Mesh3D {
-  if (springMesh) return springMesh;
-  const m = new LowPoly(mulberry32(0x5350524e), true);
-  // Wet shingle reaches the warmth boundary, then a creek narrows into ice.
-  m.column(0, 0, -1, 34, 34, 1.35, 16, BASALT);
-  for (let j = 0; j < 5; j++) {
-    m.box(3 * Math.sin(j), -25 - j * 5, -1.2, 9 - j, 6, 1.8, j < 2 ? SPRING_WATER : ICE);
-  }
-  // Warm turquoise water disc slightly above snow floor.
-  m.column(0, 0, -0.5, 27, 27, 1.2, 12, SPRING_WATER);
-  // Ring of faceted basalt boulders cradling the spring.
-  for (let i = 0; i < 10; i++) {
-    const a = (i / 10) * Math.PI * 2;
-    m.blob(Math.cos(a) * 27.5, Math.sin(a) * 27.5, 1.5, 5.2, 4.6, 3.0 + (i % 2) * 1.1, BASALT, 0, 0.26);
-  }
-  springMesh = buildNoLod(m);
-  return springMesh;
-}
-
-/** Hvergelmir: the grand ancestral spring basin with twin ancient basalt monoliths. */
-export function getHvergelmirMesh(): Mesh3D {
-  if (hvergelmirMesh) return hvergelmirMesh;
-  const m = new LowPoly(mulberry32(0x48564552), true);
-  m.column(0, 0, -1, HVERGELMIR_R, HVERGELMIR_R, 1.8, 16, SPRING_WATER);
-  for (let i = 0; i < 14; i++) {
-    const a = (i / 14) * Math.PI * 2;
-    m.blob(Math.cos(a) * (HVERGELMIR_R + 1), Math.sin(a) * (HVERGELMIR_R + 1), 2.5, 8, 7, 4.5 + (i % 3) * 1.2, BASALT, 0, 0.25);
-  }
-  // Twin ancient frost-carved monoliths crowning the north edge of the spring.
-  for (const side of [-1, 1]) {
-    m.column(side * 34, 38, -2, 8.5, 5.5, 62, 6, BASALT);
-    m.blob(side * 34, 38, 60, 7.5, 7.0, 4.5, CLIFF, 0, 0.18);
-  }
-  m.box(0, 38, 56, 78, 9, 7, BASALT);
-  m.blob(0, 38, 65, 12, 8, 6, ICE, 0, 0.18);
-  hvergelmirMesh = buildNoLod(m);
-  return hvergelmirMesh;
-}
-
-/** Chunky voxel frost wraith matching A Little Fire's creature style. */
-export function getWraithMesh(hit: boolean): Mesh3D {
-  if (hit && wraithHitMesh) return wraithHitMesh;
-  if (!hit && wraithMesh) return wraithMesh;
-  const m = makeModel(9, 9, 12, (x, y, z) => {
+const wraith = (hit: boolean) => { let made: Mesh3D | null = null; return () => made ??= meshFromModel(makeModel(9, 9, 12, (x, y, z) => {
     const dx = x - 4, dy = y - 4;
     const adx = Math.abs(dx), ady = Math.abs(dy);
     const d = adx + ady;
@@ -184,222 +50,349 @@ export function getWraithMesh(hit: boolean): Mesh3D {
     if (z === 10 && dx === 0 && dy === 0) return hit ? "#ffffff" : "#9be0ff";
     if (z === 11 && dx === 0 && dy === 0) return "#ffffff";
     return null;
-  });
-  const mesh = meshFromModel(m, 1.32, 1.32, true, false);
-  if (hit) wraithHitMesh = mesh;
-  else wraithMesh = mesh;
-  return mesh;
+  }), 1.5, 1.5, true, false); };
+const getWraithMesh = wraith(false), getWraithHitMesh = wraith(true);
+
+/** A waterfall stopped in one night: hung curtains, a bulge halfway, and a skirt of broken ice. */
+const getFallMesh = mesh(0x46414c4c, m => {
+  m.blob(0, 5, 22, 25, 7, 34, BASALT, 1, 0.16);
+  for (let i = -3; i <= 3; i++) {
+    const tall = 58 - Math.abs(i) * 5, wide = 4.6 - (Math.abs(i) % 2) * 1.2;
+    m.column(i * 6.2, -1 - (i % 2 ? 1.6 : 0), 3, wide, wide * 0.7, tall, 6, i % 2 ? ICE : DEEP, { jitter: 0.12 });
+    m.blob(i * 6.2, -4, 22 + (i % 3) * 5, wide * 1.05, 3, 6, ICE, 0, 0.18);
+    m.blob(i * 6.6, -6, 2, 5, 4.4, 4.6, i % 2 ? SNOW : ICE, 0, 0.24);
+  }
+  m.blob(0, 0, 61, 24, 8, 5, SNOW, 1, 0.14);
+});
+const getBoatMesh = mesh(0x424f4154, m => {
+  // Turned over on the shore, ribs showing where the planks have gone.
+  for (let i = -4; i <= 4; i++) {
+    const k = Math.cos((i / 5.4) * Math.PI / 2);
+    if (i !== 1 && i !== 2) m.blob(i * 5, 0, 1, 4.6, 11 * k, 11 * k, PLANK, 0, 0.07);
+    else m.seg([i * 5, -11 * k, 1], [i * 5, 0, 11 * k], 1.4, 1.4, 5, TAR);
+  }
+  m.seg([-24, 0, 10], [24, 0, 10], 1.5, 1.5, 5, TAR);
+  m.blob(-12, 3, 9.6, 11, 6, 3, SNOW, 0, 0.16);
+});
+/** The longship, frozen where it sank: whole to the north, stove in to the south. */
+const getShipMesh = mesh(0x53484950, m => {
+  m.box(0, 1, -0.2, 132, 36, 1, PLANK);
+  for (let i = -5; i <= 5; i++) m.box(i * 12, 1, 0.7, 1, 35, 0.7, TAR);
+  // North side, its shields still up.
+  for (let j = 0; j < 4; j++) m.box(0, 20 + j * 1.3, j * 5, 146 - j * 2, 3, 5.2, j % 2 ? PLANK : TAR);
+  for (let i = -5; i <= 5; i++) m.column(i * 12.4, 17.6, 9, 4.4, 1.3, 8.6, 9, i % 2 ? SAIL : { c: "#b7a05c", top: "#d2bd78", topAt: 0.6, vary: 0.05 });
+  // South side: a low broken edge.
+  for (const [x, w, z] of [[-52, 34, 5], [-26, 14, 3], [28, 20, 4], [50, 22, 6]]) m.box(x, -18, 0, w, 3, z, PLANK);
+  for (let i = -4; i <= 4; i++) if (i && Math.abs(i) !== 1) m.seg([i * 13, -18, 0], [i * 13.4, -21, 8 + (i % 3) * 2], 1.3, 0.8, 5, TAR);
+  // Stem and stern, curling up out of the ice, and a dragon with rime on its teeth.
+  for (const side of [-1, 1]) {
+    m.seg([side * 66, 1, 0], [side * 78, 1, 20], 7, 5, 7, TAR);
+    m.seg([side * 78, 1, 20], [side * 79, 1, 40], 5, 3.6, 7, TAR);
+  }
+  m.blob(-81, 1, 45, 9, 4.6, 5, TAR, 1, 0.08);
+  m.box(-90, 1, 41, 8, 5, 3, PLANK);
+  for (const y of [-2, 4]) m.box(-85, y, 47, 2.4, 1.4, 2, SAIL);
+  // The mast lies over the north side with its sail frozen stiff.
+  m.seg([6, 6, 0], [24, 30, 64], 2.8, 2, 7, PLANK);
+  m.seg([-14, 26, 50], [52, 33, 60], 1.6, 1.6, 6, PLANK);
+  for (let i = 0; i < 6; i++) m.box(-8 + i * 11, 28 + i, 26 + (i % 2) * 5, 10, 1.4, 27 - (i % 3) * 6, i % 2 ? SAIL : { c: "#b9b0a4", top: "#cfc8bd", topAt: 0.6, vary: 0.06 });
+  m.blob(-46, 20, 19, 18, 4, 3, SNOW, 0, 0.18);
+  m.blob(44, 21, 19, 14, 4, 3, SNOW, 0, 0.18);
+});
+const spring = (hot: boolean) => mesh(0x53505247, m => {
+  m.column(0, 0, -0.8, 27, 27, 1.5, 14, BASALT);
+  m.column(0, 0, 0.2, 21, 21, 1, 14, hot ? WATER : COLDWATER);
+  for (let i = 0; i < 11; i++) {
+    const a = (i / 11) * Math.PI * 2;
+    // Open to the south, where boots come in.
+    if (Math.sin(a) < -0.7) continue;
+    m.blob(Math.cos(a) * 23, Math.sin(a) * 23, 1.6, 4.6, 4.2, 3.2 + (i % 3) * 1.4, hot ? BASALT : SNOW, 0, 0.24);
+  }
+});
+const getSpringMesh = spring(true), getColdSpringMesh = spring(false);
+const getHvergelmirMesh = mesh(0x48564552, m => {
+  m.column(0, 0, -0.6, 32, 20, 2, 16, WATER);
+  for (let i = 0; i < 13; i++) {
+    const a = (i / 13) * Math.PI * 2;
+    m.blob(Math.cos(a) * 32, Math.sin(a) * 19, 2, 5.4, 4.8, 4 + (i % 3) * 1.6, BASALT, 0, 0.22);
+  }
+  for (const side of [-1, 1]) {
+    m.column(side * 31, 18, 0, 7, 5, 48, 6, BASALT, { lean: [-side * 4, 0] });
+    m.blob(side * 27, 18, 48, 6, 5, 4, SNOW, 0, 0.18);
+    for (let i = 0; i < 3; i++) m.box(side * (31 - i), 13, 12 + i * 10, 4, 1, 1.8, WATER);
+  }
+  // The root it rises under, dripping.
+  m.seg([-46, 26, 34], [0, 22, 58], 7, 9, 7, TAR);
+  m.seg([0, 22, 58], [48, 27, 38], 9, 6, 7, TAR);
+  for (let i = -3; i <= 3; i++) m.column(i * 9, 20, 50 - Math.abs(i) * 5 - 11, 0.3, 1.8, 12, 5, ICE);
+});
+/** A pool the brood uses: a ring of plates heaved up from below. */
+const getPoolMesh = mesh(0x504f4f4c, m => {
+  for (let i = 0; i < 11; i++) {
+    const a = (i / 11) * Math.PI * 2 + 0.2, r = 19 + (i % 3);
+    m.box(Math.cos(a) * r, Math.sin(a) * r, 9, 9, 5, 3 + (i % 3) * 2.4, i % 2 ? ICE : SNOW, a + Math.PI / 2);
+  }
+});
+const getRockMesh = mesh(0x4e524f43, m => {
+  m.blob(-4, 0, 9, 10, 7, 14, BASALT, 1, 0.24);
+  m.blob(7, 1, 5, 7, 6, 9, BASALT, 1, 0.24);
+  // Snow packed on the side the wind comes from.
+  m.blob(-13, 0, 4, 7, 7, 7, SNOW, 0, 0.18);
+  m.blob(-4, 1, 20, 8, 5.4, 3.4, SNOW, 0, 0.18);
+});
+const getIcicleMesh = mesh(0x4943494c, m => {
+  m.column(0, 0, 0, 0.4, 5, 26, 6, ICE, { jitter: 0.1 });
+  m.column(4, 1, 9, 0.3, 3, 17, 5, DEEP);
+  m.column(-4, 1, 12, 0.3, 2.8, 14, 5, ICE);
+});
+const getShatteredMesh = mesh(0x53484154, m => {
+  for (let i = 0; i < 8; i++) {
+    const a = i * 2.4;
+    m.box(Math.cos(a) * (3 + i * 1.2), Math.sin(a) * (3 + i * 1.2), 0, 4.6, 3, 2 + (i % 3) * 1.6, i % 2 ? ICE : DEEP, a);
+  }
+});
+/** The block a thrall stands in. */
+const getBlockMesh = mesh(0x424c4f43, m => {
+  m.column(0, 0, 0, 15, 11, 30, 7, ICE, { jitter: 0.1 });
+  m.blob(3, 1, 30, 9, 8, 4, SNOW, 0, 0.2);
+  for (let i = 0; i < 5; i++) m.blob(Math.cos(i * 1.3) * 14, Math.sin(i * 1.3) * 12, 1, 5, 4.4, 4, i % 2 ? SNOW : ICE, 0, 0.22);
+});
+/** Tall seams of old ice, blue at the heart. */
+const getSeracMesh = mesh(0x53455241, m => {
+  m.column(-10, 2, 0, 8, 6, 36, 5, DEEP, { jitter: 0.16, lean: [2, 1] });
+  m.column(2, 2, 0, 9, 7, 45, 5, ICE, { jitter: 0.14 });
+  m.column(13, 2, 0, 7, 6, 30, 5, DEEP, { jitter: 0.18, lean: [-2, 1] });
+  m.blob(2, 2, 45, 7, 6, 3, SNOW, 0, 0.18);
+});
+const getStrataMesh = mesh(0x53545241, m => {
+  for (let j = 0; j < 7; j++) m.box((j % 2) * 1.4 - 0.7, 2 + (j % 3) * 0.5, j * 6.4, 37, 6, 6.6, j % 3 === 1 ? { c: "#8cc8ea", top: "#c4e8f8", topAt: 0.6, vary: 0.05 } : DEEP);
+  // Something with too many ribs, a long way in.
+  for (let i = 0; i < 6; i++) m.seg([-13 + i * 5, -1.6, 13], [-11 + i * 5, -1.6, 23 - Math.abs(i - 2)], 0.9, 0.5, 4, { c: "#1d4468", vary: 0 });
+  m.seg([-16, -1.6, 13], [16, -1.6, 14], 1.2, 0.8, 4, { c: "#1d4468", vary: 0 });
+});
+const getCragMesh = mesh(0x43524147, m => {
+  m.blob(-8, 2, 9, 13, 6, 20, BASALT, 1, 0.22);
+  m.blob(9, 2, 6, 11, 6, 13, BASALT, 1, 0.24);
+  m.blob(-7, 1, 27, 11, 5.6, 4, SNOW, 0, 0.18);
+  m.blob(10, 1, 17, 9, 5.4, 3.4, SNOW, 0, 0.18);
+  for (let i = 0; i < 4; i++) m.column(-14 + i * 8, -3.4, 11 + (i % 2) * 5, 0.3, 1.8, 11, 5, ICE);
+});
+const getDriftMesh = mesh(0x44524946, m => {
+  m.blob(0, 0, 0, 7, 5, 3.6, SNOW, 1, 0.16);
+  m.blob(5, -3, 0, 4, 3, 2, SNOW, 0, 0.16);
+});
+const getShardMesh = mesh(0x53484152, m => {
+  for (let i = 0; i < 3; i++) m.column(i * 3 - 3, (i % 2) * 2, 0, 1.9, 0.4, 7 + (i % 2) * 5, 5, i % 2 ? ICE : DEEP, { lean: [(i - 1) * 2, 0] });
+});
+/** Two tusks of ice: nothing over the way to hide who walks under. */
+const getGateFrameMesh = mesh(0x4e474652, m => {
+  for (const side of [-1, 1]) {
+    m.seg([side * 30, 1, 0], [side * 26, 1, 24], 8, 6, 6, DEEP);
+    m.seg([side * 26, 1, 24], [side * 17, 0, 44], 6, 1.4, 6, ICE);
+    m.blob(side * 32, 0, 2, 8, 7, 6, SNOW, 0, 0.2);
+  }
+});
+const getGateBarsMesh = mesh(0x4e474241, m => {
+  for (let i = -3; i <= 3; i++) m.column(i * 5.4, (i % 2) * 1.6, 0, 3.6, 1.2, 24 - Math.abs(i) * 2 + (i % 2) * 4, 5, i % 2 ? ICE : DEEP, { jitter: 0.12 });
+});
+const serpentHead = (open: boolean) => mesh(0x42524f4f, m => {
+  // Long wedge of a skull facing south, brow horns swept back.
+  m.blob(0, 2, 6, 11, 13, 8, HIDE, 1, 0.08);
+  m.blob(0, -13, 5.4, 8, 12, 5, HIDE, 1, 0.08);
+  m.blob(0, -11, open ? -4 : 0.6, 7, 12, 2.6, BELLY, 1, 0.06);
+  if (open) m.blob(0, -7, 0.4, 5, 8, 3, { c: "#6d2438", vary: 0.05 }, 1, 0.05);
+  for (const side of [-1, 1]) {
+    m.box(side * 6.4, -5, 8.6, 3.4, 5, 3, VENOM);
+    m.box(side * 6.6, -4, 11.6, 5, 9, 2, HIDE);
+    m.seg([side * 7, 6, 11], [side * 13, 22, 18], 3, 0.6, 6, TOOTH);
+    m.seg([side * 9, 7, 5], [side * 17, 15, 5], 2.4, 0.5, 5, TOOTH);
+    for (let i = 0; i < 4; i++) m.column(side * (6.6 - i * 0.7), -10 - i * 3.6, open ? -1.4 : 0.4, 0.2, 1.1, 4.4, 4, TOOTH);
+  }
+  for (let i = 0; i < 3; i++) m.column(0, 4 + i * 5, 11 - i, 2.4, 0.3, 6 - i, 4, ICE);
+});
+const getHeadMesh = serpentHead(false), getHeadOpenMesh = serpentHead(true);
+const getNeckMesh = mesh(0x4e45434b, m => {
+  m.blob(0, 0, 0, 9, 9, 8.4, HIDE, 1, 0.08);
+  m.blob(0, -5, -2, 6, 5, 6, BELLY, 0, 0.06);
+  m.column(0, 3, 6, 2.6, 0.3, 6, 4, ICE);
+});
+
+function drawWraith(f: FrameCtx, cam: Cam3D, e: Enemy): void {
+  const { fb, sim: s } = f, t = s.calm ? 0 : s.animT, was = fb.glowPaint;
+  const yaw = -e.yaw + Math.PI, bob = Math.sin(t * 0.09 + e.id) * 2;
+  if (e.dormant) fb.stipple = true;
+  fb.glowPaint = e.hitFlash ? 200 : 70;
+  fb.drawMesh(cam, e.hitFlash ? getWraithHitMesh() : getWraithMesh(), e.x, e.y, e.z + bob, yaw + Math.sin(t * 0.05 + e.id) * 0.2, 1, e.dormant ? 0.7 : 1.1);
+  // It trails off into the mist behind it.
+  fb.stipple = true;
+  for (let i = 1; i <= 2; i++) {
+    fb.drawMesh(cam, getWraithMesh(), e.x - Math.sin(e.yaw) * i * 5, e.y - Math.cos(e.yaw) * i * 5, e.z + bob + i * 1.5, yaw, 1 - i * 0.24, 0.9);
+  }
+  fb.stipple = false;
+  fb.glowPaint = was;
 }
 
-export function drawNiflheim(f: FrameCtx): void {
-  const s = f.sim, fb = f.fb, hero = s.hero;
-  const realm = s.realm!;
-  const rs = s.realmSystem;
-  const prof = fb.prof;
-  prof?.begin("setup");
-
-  const hv = hvergelmirSpot();
-  const gateBlend = clamp((hero.y - (HVERGELMIR_Y - 220)) / 180, 0, 1);
-  const camDist = 108 + gateBlend * 38;
-  const camHeight = 114 - gateBlend * 18;
-  const cam = makeCam3D(
-    { x: nCenterX(hero.y - camDist) * 0.3 + hero.x * 0.7, y: hero.y - camDist, z: hero.z + camHeight },
-    { x: hero.x, y: hero.y + 34 + gateBlend * 22, z: hero.z + 4 + gateBlend * 31 },
-    fb.w, fb.h, 50, 8, 860,
-  );
-  f.cam = cam;
-  f.lastCam = cam;
-  f.stepFlashes();
-  fb.gpuGrassCount = 0;
-  fb.heatHaze = null;
-  fb.mist = null;
-  fb.waterScale = 1;
-  fb.overheadDeckCutaway = false;
-  const light = rs.light;
-  fb.fogR = 28; fb.fogG = 42; fb.fogB = 62;
-  fb.fogStart = Math.max(90, light * 0.85);
-  fb.fogEnd = Math.max(240, light * 2.1) + gateBlend * 120;
-  fb.skyClouds = 0;
-  fb.skyRainbow = 0;
-  fb.skyAurora = s.calm ? 0.5 : 0.9;
-  f.configurePost(fb.fogR, fb.fogG, fb.fogB);
-  fb.clearSky(14, 24, 42, fb.fogR, fb.fogG, fb.fogB, 0.4);
-
-  const fwdX = Math.sin(hero.yaw), fwdY = Math.cos(hero.yaw);
-  const rightX = Math.cos(hero.yaw), rightY = -Math.sin(hero.yaw);
-  const lanternX = hero.x + fwdX * 1.5 + rightX * 5.6;
-  const lanternY = hero.y + fwdY * 1.5 + rightY * 5.6;
-  const lanternZ = hero.z + 8.8;
-  const emberK = clamp(realm.ember / Math.max(1, realm.emberMax), 0, 1);
-
-  const flick = lanternFlicker(s.animT, s.calm);
-  const heroLight: RigPointLight = {
-    x: lanternX + rightX * 3.5, y: lanternY + rightY * 3.5, z: lanternZ + 2.2,
-    r: 1, g: 0.72 + 0.1 * emberK, b: 0.44, intensity: (0.75 + 0.65 * emberK) * flick, range: Math.max(40, light), shadow: 1, shadowHole: 3,
-  };
-  const extras: RigPointLight[] = [];
-  for (const sp of HOT_SPRINGS) {
-    const p = springSpot(sp);
-    extras.push({ x: p.x, y: p.y, z: p.z + 18, r: 0.35, g: 0.92, b: 0.88, intensity: 1.15, range: 115 });
+function drawBrood(f: FrameCtx, cam: Cam3D, realm: Niflheim, e: Enemy): void {
+  const { fb, sim: s } = f, b = realm.brood, from = realm.pool, t = s.calm ? 0 : s.animT;
+  const sway = b.phase === "rise" ? Math.sin(t * 0.09) * 5 : b.phase === "trapped" ? Math.sin(t * 0.7) * 1.6 : 0;
+  const head = { x: b.head.x + sway, y: b.head.y, z: b.head.z };
+  // Its neck climbs out of the pool and over, higher the nearer the head is.
+  const reach = Math.hypot(head.x - from.x, head.y - from.y), arch = 16 + Math.max(0, 40 - reach * 0.12);
+  const n = 11, tint = e.hitFlash ? 1.9 : 1;
+  for (let i = 0; i < n; i++) {
+    const u = i / n, lift = b.phase === "sink" ? b.head.z : arch;
+    const x = from.x + (head.x - from.x) * u + Math.sin(u * 5 + t * 0.06) * 4 * (1 - u), y = from.y + (head.y - from.y) * u + (1 - Math.min(1, reach / 40)) * 9 * Math.sin(u * Math.PI);
+    fb.drawMesh(cam, getNeckMesh(), x, y, -10 + (head.z + 12) * u + Math.sin(u * Math.PI) * lift, Math.PI - e.yaw, 1.24 - u * 0.4, tint);
   }
-  if (hv.y - hero.y < 600) {
-    extras.push({ x: hv.x, y: hv.y, z: hv.z + 32, r: 0.45, g: 0.98, b: 0.92, intensity: 1.1, range: 185 });
-  }
-  const points = budgetRealmLights(heroLight, extras, hero.y, fb.gpuOnly);
-  f.flashes.appendTo(points, fb.gpuOnly ? 16 : 8);
-  fb.setLights({
-    ambientR: 0.24, ambientG: 0.32, ambientB: 0.48,
-    groundR: 0.12, groundG: 0.18, groundB: 0.28,
-    sunDirX: 0.2, sunDirY: -0.4, sunDirZ: 0.9,
-    sunR: 0.18, sunG: 0.24, sunB: 0.38,
-    points,
-  });
-  prof?.end("setup");
-
-  prof?.begin("terrain");
-  const from = Math.max(0, Math.floor((hero.y - 160) / PIECE));
-  const to = Math.min(Math.ceil((NIFLHEIM_LEN + 40) / PIECE), Math.floor((hero.y + 520) / PIECE));
-  for (let i = from; i <= to; i++) {
-    const mid = i * PIECE + PIECE * 0.5;
-    fb.drawMesh(cam, nTrail.active(mid) ? trailTile(nTrail, mid, ["#98d9ff", "#56edcf", "#6994b5", "#b5cfde"], "ice") : getValleyPiece(i), nCenterX(mid), mid, nFloorZ(mid), 0, 1, 1.0);
-  }
-  prof?.end("terrain");
-
-  prof?.begin("props");
-  for (const sp of HOT_SPRINGS) {
-    const p = springSpot(sp);
-    if (p.y < hero.y - 160 || p.y > hero.y + 520) continue;
-    fb.drawMesh(cam, getSpringMesh(), p.x, p.y, p.z, 0, 1, 1.08, 0.22);
-    // Gentle rising steam puffs.
-    for (let k = 0; k < 2; k++) {
-      const lift = ((s.animT * 0.35 + k * 14 + p.y) % 28);
-      const sx = p.x + Math.sin(s.animT * 0.04 + k * 2.1 + p.y) * 9;
-      const sy = p.y + Math.cos(s.animT * 0.03 + k * 1.7) * 9;
-      fb.stipple = true;
-      fb.drawBox(cam, sx - 2.6, sy - 2.6, p.z + lift, sx + 2.6, sy + 2.6, p.z + lift + 4.2, 200, 236, 244);
-      fb.stipple = false;
-    }
-  }
-  if (hv.y - hero.y < 600) {
-    fb.drawMesh(cam, getHvergelmirMesh(), hv.x, hv.y, hv.z, 0, 1, 1.15, 0.28);
-    for (let k = 0; k < 4; k++) {
-      const lift = ((s.animT * 0.4 + k * 10) % 40);
-      const sx = hv.x + Math.sin(s.animT * 0.035 + k * 1.8) * 20;
-      const sy = hv.y + Math.cos(s.animT * 0.03 + k * 2.2) * 16;
-      fb.stipple = true;
-      fb.drawBox(cam, sx - 4, sy - 4, hv.z + lift, sx + 4, sy + 4, hv.z + lift + 6, 210, 244, 250);
-      fb.stipple = false;
-    }
-  }
-  // Falling snow motes suspended around the hero.
-  const snowFirst = Math.floor((hero.y - 120) / 40), snowLast = Math.floor((hero.y + 420) / 40);
-  for (let c = snowFirst; c <= snowLast; c++) {
-    for (let k = 0; k < 4; k++) {
-      const mx = nCenterX(c * 40) + (hash2(c, k, 31) - 0.5) * 180;
-      const my = c * 40 + hash2(c, k, 32) * 40;
-      const mz = hero.z + 4 + ((hash2(c, k, 33) * 110 - s.animT * 0.45) % 110 + 110) % 110;
-      fb.drawBox(cam, mx - 0.8, my - 0.8, mz - 0.8, mx + 0.8, my + 0.8, mz + 0.8, 224, 240, 255, false, 1);
-    }
-  }
-  prof?.end("props");
-
-  prof?.begin("actors");
-  const look = evaluateHero(f);
-  drawMovingRig(hero, fb, cam, look.kit, look.pose, hero.x + look.lungeX, hero.y + look.lungeY, hero.z + look.zOff, -hero.yaw + Math.PI, 1.3, 1, look.pitch);
-  drawHeroSkillWisps(f, cam, hero.x + look.lungeX, hero.y + look.lungeY, hero.z + look.zOff);
-  if (realm.ember > 0) {
-    drawVoxelFlame(fb, cam, { x: lanternX, y: lanternY, baseZ: lanternZ - 0.9, size: 0.14 + 0.16 * emberK, heat: 0.5 + 0.4 * emberK, glowK: 1, daylight: 0, t: s.t, calm: s.calm, emberBed: false, smoke: false });
-  }
-  if (rs.warm) drawWarmMotes(fb, cam, hero.x, hero.y, hero.z, s.animT, s.calm, 96, 232, 224);
-  for (const e of s.enemies) {
-    if (e.hp <= 0) continue;
-    const flick = s.calm ? 0 : Math.sin(s.animT * 0.12 + e.id) * 1.4;
-    const hit = e.hitFlash > 0;
-    const g = fb.glowPaint;
-    fb.glowPaint = hit ? 255 : 210;
-    if (!s.calm) for (let j = 1; j <= 3; j++) {
-      const x = e.x - Math.sin(e.yaw) * j * 3, y = e.y - Math.cos(e.yaw) * j * 3;
-      const z = e.z + flick - j;
-      fb.drawBox(cam, x - 1, y - 1, z, x + 1, y + 1, z + 1, 140, 208, 246);
-    }
-    fb.drawMesh(cam, getWraithMesh(hit), e.x, e.y, e.z + flick, -e.yaw + Math.PI, 1.0, hit ? 1.5 : 1.05, hit ? 0.8 : 0.4);
-    fb.glowPaint = g;
-  }
-  drawRealmFx(f, "#9be0ff", [0.55, 0.88, 1.0]);
-  prof?.end("actors");
-
-  prof?.begin("post");
-  if (f.tryGpuPost()) {
-    prof?.end("post");
-  } else {
-    f.applyPost();
-    prof?.end("post");
-    prof?.begin("blit");
-    f.blitFB(fb);
-    prof?.end("blit");
-  }
-
-  prof?.begin("world-overlay");
-  drawRealmOverlay(f);
-  prof?.end("world-overlay");
-
-  prof?.begin("hud");
-  drawNiflheimHud(f);
-  prof?.end("hud");
+  const open = b.phase === "strike" || (b.phase === "rise" && b.t < LOCK) || b.phase === "trapped";
+  fb.drawMesh(cam, open ? getHeadOpenMesh() : getHeadMesh(), head.x, head.y, head.z + 4, Math.PI - e.yaw, 1.15, tint * 1.1);
 }
 
-function drawNiflheimHud(f: FrameCtx): void {
-  const s = f.sim, realm = s.realm!, rs = s.realmSystem;
-  const hud = hudFrame(s.hud, f.W, f.H);
-  const { lx, rx, y: top } = hud.top;
-  const accent = "#9be0ff";
-  f.band(0, top + 30, 0.65);
-  const st = nStretchAt(s.hero.y);
-  const where = s.hero.y >= HVERGELMIR_Y - 110 ? "HVERGELMIR" : st ? st.name : "FROST MISTS";
-  f.circle(lx + 3, top + 3, 3, accent);
-  f.text(`NIFLHEIM · ${where}`, lx + 9, top + 1, accent);
-  drawHudHealth(f, rx, top + 10);
-  drawBoundEmberHud(f, rx, top + 1);
-  trailSigns(f, nTrail, top + 51);
-
-  const k = clamp(realm.ember / Math.max(1, realm.emberMax), 0, 1);
-  const footing = rs.warm ? "WARM" : realm.chillTimer ? "CHILLED" : onIce(s.hero.x, s.hero.y) ? "ICE · GLIDE" : "COLD 2X";
-  const label = `EMBER ${Math.ceil(realm.ember)} · ${footing}`;
-  f.text(label, lx, top + 10, k < 0.25 ? "#ff6b4a" : "#ffb347");
-  const bx = lx + textWidth(label) + 6, bw = Math.max(20, rx - 40 - bx);
-  f.rect(bx, top + 11, bw, 4, "#182434");
-  f.rect(bx, top + 11, Math.round(bw * k), 4, k < 0.25 ? "#ff6b4a" : "#ffb347");
-
-  const pw = rx - lx;
-  f.rect(lx, top + 21, pw, 2, "#182434");
-  f.rect(lx, top + 21, Math.round(pw * nProgressAt(s.hero.y)), 2, accent);
-  for (const sp of HOT_SPRINGS) {
-    const x = lx + Math.round(pw * nProgressAt(sp.y));
-    f.rect(x - 1, top + 19, 2, 6, "#4de0d6");
-  }
-
-  let y = top + 34;
-  if (s.bannerTimer > 0) {
-    f.bannerBar(y, s.bannerText, s.bannerColor, 0.6, 38, hud.content.cx, {
-      elapsed: Math.max(0, s.bannerDuration - s.bannerTimer), calm: s.calm, lx: hud.content.lx, rx: hud.content.rx,
-    });
-    y += 16;
-  }
-  if (realm.gustWarn > 0) {
-    const text = rs.warm ? "BLIZZARD · THE SPRING SHELTERS YOU" : "BLIZZARD · GET TO A HOT SPRING";
-    const flash = !s.calm && ((s.t >> 3) & 1) === 1;
-    const w = textWidth(text) + 10;
-    f.rect(Math.round(hud.content.cx - w / 2), y, w, 10, INK, 0.72);
-    f.textC(text, hud.content.cx, y + 2, flash ? "#ffffff" : rs.warm ? accent : "#ff9e44");
-    if (!s.calm) {
-      const kk = 1 - realm.gustWarn / VOID_GUST_WARN;
-      for (let i = 0; i < 6 + Math.round(kk * 10); i++) {
-        const ly = Math.round(y + 14 + ((i * 47) % Math.max(1, f.H - y - 50)));
-        const len = 18 + ((i * 23) % 24);
-        const lx2 = f.W - ((s.t * (7 + (i % 3) * 2) + i * 67) % (f.W + len));
-        f.rect(lx2, ly, len, 1, "#d8f0ff", 0.4 + 0.4 * kk);
+export const NIFLHEIM_KIT: RealmKit<Niflheim> = {
+  accent: "#9be0ff",
+  fog: [104, 132, 158], fogEnd: 400,
+  ambient: [0.42, 0.48, 0.58], ground: [0.2, 0.25, 0.32], sun: [0.26, 0.29, 0.34],
+  spark: { color: "#cfeeff", flash: [0.6, 0.85, 1] },
+  poolChars: "~i",
+  pool(realm, _room, t, char, at) {
+    if (char === "~") return { rgb: [20, 46, 76], glow: 40, z: 12 };
+    const tile = realm.iceAt(at.x, at.y)!;
+    if (tile.open) {
+      const k = tile.open < 60 ? 1 - tile.open / 60 : 0;
+      return { rgb: [18 + 60 * k, 50 + 90 * k, 78 + 110 * k], glow: 40, z: 0.5 };
+    }
+    // Clear in places, with the dark showing through, and white where it has begun to go.
+    const deep = Math.sin(at.x * 0.043 + 1.7) * Math.sin(at.y * 0.051 + at.x * 0.02), clear = 0.92 - 0.12 * deep + 0.02 * Math.sin(at.x * 1.7 + at.y * 2.3), c = Math.min(1, tile.crack * 1.2);
+    const flick = tile.crack > 0.6 && !((t >> 2) & 1) ? 1.14 : 1;
+    return { rgb: [(84 * clear + 120 * c) * flick, (150 * clear + 80 * c) * flick, (196 * clear + 44 * c) * flick], glow: 60, z: 0.5, still: true };
+  },
+  prop(realm, char, at, i, t) {
+    switch (char) {
+      // From the lake beyond, only their broken lip stands between the camera and the hero.
+      case "F": return realm.here > realm.roomAt(at.y) ? { mesh: getDriftMesh(), scale: 2.6 } : { mesh: getFallMesh(), light: { z: 26, dy: -20, rgb: [0.45, 0.75, 1], power: 0.8, range: 100 } };
+      case "O": return { mesh: getBoatMesh(), yaw: 0.3 };
+      case "D": return { mesh: getShipMesh(), dx: -14, dy: 0, light: { z: 30, dy: -10, rgb: [0.6, 0.8, 1], power: 0.7, range: 120 } };
+      case "S": {
+        const it = realm.springs[i], k = it.heat / SPRING_HEAT;
+        return k > 0 ? { mesh: getSpringMesh(), light: { z: 16, rgb: [0.45, 0.95, 0.9], power: 0.45 + 0.4 * k, range: 85 } } : { mesh: getColdSpringMesh() };
+      }
+      case "N": return { mesh: getRockMesh() };
+      case "Q": return { mesh: getPoolMesh(), yaw: i * 1.3 };
+      case "K": return { mesh: getHvergelmirMesh(), light: { z: 24, dy: -10, rgb: [0.45, 0.95, 0.9], power: 0.9, range: 140 } };
+      case "d": {
+        const left = realm.icicles[i].t;
+        if (left === 0) return { mesh: getShatteredMesh() };
+        const u = left === null ? 0 : Math.max(0, 1 - left / 12), shake = left === null ? 0 : Math.sin(t * 1.3) * 1.4;
+        return { mesh: getIcicleMesh(), dx: shake, dz: 64 * (1 - u * u), light: undefined, tint: 1.15, yaw: at.x };
+      }
+      default: return null;
+    }
+  },
+  walls: room => (room === 3 ? [getStrataMesh(), getSeracMesh(), getStrataMesh()] : room === 0 || room === 4 ? [getCragMesh(), getCragMesh(), getSeracMesh()] : [getSeracMesh(), getCragMesh()]),
+  litter: room => (room === 3 ? [getShardMesh(), getShardMesh(), getDriftMesh()] : [getDriftMesh(), getDriftMesh(), getShardMesh()]),
+  gate: { get frame() { return getGateFrameMesh(); }, get bars() { return getGateBarsMesh(); }, width: 36 },
+  foe(f, cam, realm, e) {
+    if (e.breed === "wraith") { drawWraith(f, cam, e); return true; }
+    if (e !== realm.boss) return false;
+    drawBrood(f, cam, realm, e);
+    return true;
+  },
+  ground2(f, cam, realm) {
+    const { fb, sim: s } = f, h = s.hero, b = realm.brood, t = s.calm ? 0 : s.animT, was = fb.glowPaint;
+    const bar = (x: number, y: number, z: number, hx: number, hy: number, [r, g, bl]: readonly [number, number, number]) =>
+      fb.drawBox(cam, x - hx, y - hy, z, x + hx, y + hy, z + 0.5, r, g, bl);
+    // Cracks run out from where weight has been.
+    fb.glowPaint = 130;
+    for (const tile of realm.ice.values()) {
+      if (tile.open || tile.crack < 0.18 || Math.abs(tile.y - h.y) > 200 || Math.abs(tile.x - h.x) > 150) continue;
+      const k = tile.crack, z = tile.z + 0.6;
+      bar(tile.x, tile.y, z, 5.6 * k, 0.5, [238, 250, 255]);
+      bar(tile.x + 1.5, tile.y, z, 0.5, 5.6 * k, [238, 250, 255]);
+      if (k > 0.55) { bar(tile.x - 3, tile.y + 2.6, z, 2.6, 0.5, [30, 62, 92]); bar(tile.x + 3, tile.y - 3, z, 0.5, 2.6, [30, 62, 92]); }
+    }
+    for (const at of realm.icicles) {
+      if (!at.t) continue;
+      const u = 1 - at.t / ICICLE_WARN;
+      floorDisc(fb, cam, at.x, at.y, at.z + 1, ICICLE_REACH * u, [40, 84, 130], 60);
+      floorRing(fb, cam, at.x, at.y, at.z + 1.2, ICICLE_REACH, 2, [255, 255, 255], 190);
+    }
+    // Steam off a hot spring, less as it cools.
+    fb.stipple = true;
+    for (const at of realm.springs) {
+      if (at.heat <= 0 || Math.abs(at.y - h.y) > 220) continue;
+      const k = at.heat / SPRING_HEAT;
+      for (let i = 0; i < 7 * k; i++) {
+        const u = ((t * 0.006 + i * 0.37) % 1), a = i * 2.4, r = 2 + 4 * u;
+        const x = at.x + Math.cos(a) * 13 + Math.sin(t * 0.02 + i) * 3, y = at.y + Math.sin(a) * 11, z = at.z + 4 + u * 30;
+        fb.drawBox(cam, x - r, y - r, z, x + r, y + r, z + r, 222, 244, 246);
       }
     }
-  }
-  if (s.controllerMode !== "remote") drawActionButton(f);
-}
+    fb.stipple = false;
+    for (const at of realm.springs) if (at.heat > 0 && Math.abs(at.y - h.y) < 220) floorRing(fb, cam, at.x, at.y, at.z + 0.8, SPRING_REACH, 1.2, [120, 240, 230], 90 + 70 * (at.heat / SPRING_HEAT));
+    // The brood: bubbles where it will come up, then the line of its strike.
+    const from = realm.pool;
+    if (b.phase === "under" && b.t < 74) {
+      const u = 1 - b.t / 74;
+      floorDisc(fb, cam, from.x, from.y, 0.8, 18 * u, [120, 170, 60], 110);
+      fb.glowPaint = 200;
+      for (let i = 0; i < 9; i++) {
+        const p = (t * 0.03 + i * 0.29) % 1, a = i * 2.4, r = 1 + 2.4 * u * (1 - p);
+        const x = from.x + Math.cos(a) * (3 + (i % 4) * 4), y = from.y + Math.sin(a) * (3 + (i % 4) * 4);
+        fb.drawBox(cam, x - r, y - r, 1 + p * 5, x + r, y + r, 1 + p * 5 + r * 2, 200, 242, 90);
+      }
+    } else if (b.phase === "rise" || b.phase === "strike") {
+      const locked = b.phase === "strike" || b.t <= LOCK, u = Math.min(1, 1 - (b.t - LOCK) / (RISE - LOCK));
+      const dx = b.to.x - from.x, dy = b.to.y - from.y, d = Math.hypot(dx, dy) || 1;
+      for (let along = 26; along < d; along += 13) {
+        floorDisc(fb, cam, from.x + (dx / d) * along, from.y + (dy / d) * along, 1, locked ? 8 : 4, [190, 240, 80], locked ? 200 : 80 + 60 * u);
+      }
+      floorRing(fb, cam, b.to.x, b.to.y, 1.2, STRIKE_HALF + 4, 2.4, locked ? [235, 255, 140] : [170, 210, 90], locked ? 230 : 130);
+    }
+    fb.glowPaint = was;
+  },
+  extra(f, cam, realm) {
+    const { fb, sim: s } = f, h = s.hero, t = s.animT;
+    // Thralls in their ice: it goes thin, then goes.
+    for (const e of s.enemies) {
+      const k = realm.thawed(e);
+      if (k === null || k >= 1 || e.hp <= 0 || Math.abs(e.y - h.y) > 230) continue;
+      fb.stipple = k > 0;
+      fb.drawMesh(cam, getBlockMesh(), e.x + (k ? Math.sin(t * 0.9) * 0.6 * k : 0), e.y, e.z, e.id, 1 - 0.12 * k, 1 + 0.4 * k);
+    }
+    fb.stipple = false;
+    // Snow on the wind: slow everywhere, sideways and thick in the squall.
+    if (s.calm) return;
+    const was = fb.glowPaint, blow = realm.here === 4 ? 0.25 + realm.gust * 1.6 : 0.06, n = realm.here === 4 ? 46 : 20;
+    fb.glowPaint = 150;
+    for (let i = 0; i < n; i++) {
+      const x = h.x - 130 + ((i * 71 + t * (0.5 + blow * 4.2)) % 260), y = h.y - 70 + (i * 47) % 230, z = h.z + 4 + ((i * 29 + (260 - (t * 0.4) % 260)) % 60);
+      const w = 0.7 + blow * 5;
+      fb.drawBox(cam, x - w, y - 0.6, z, x + w, y + 0.6, z + 1, 236, 246, 252);
+    }
+    fb.glowPaint = was;
+  },
+  lights(realm) {
+    const b = realm.brood;
+    if (b.phase === "away") return [];
+    if (b.phase === "under") return b.t < 74 ? [{ x: realm.pool.x, y: realm.pool.y - 6, z: 12, r: 0.7, g: 1, b: 0.3, intensity: 1.1, range: 80 }] : [];
+    return [{ x: b.head.x, y: b.head.y - 18, z: b.head.z + 24, r: 0.8, g: 1, b: 0.5, intensity: 1, range: 90 }];
+  },
+  gallery: {
+    WRAITH: getWraithMesh, "FROZEN FALL": getFallMesh, "TURNED BOAT": getBoatMesh, LONGSHIP: getShipMesh, SPRING: getSpringMesh, "COLD SPRING": getColdSpringMesh,
+    HVERGELMIR: getHvergelmirMesh, "BROOD POOL": getPoolMesh, "SNOW ROCK": getRockMesh, ICICLE: getIcicleMesh, SHATTERED: getShatteredMesh, "ICE BLOCK": getBlockMesh,
+    SERAC: getSeracMesh, STRATA: getStrataMesh, CRAG: getCragMesh, DRIFT: getDriftMesh, SHARDS: getShardMesh, "GATE FRAME": getGateFrameMesh, "GATE BARS": getGateBarsMesh,
+    "BROOD HEAD": getHeadMesh, "BROOD HEAD OPEN": getHeadOpenMesh, "BROOD NECK": getNeckMesh,
+  },
+  status(realm) {
+    const b = realm.brood;
+    if (b.phase === "trapped") return { text: "ITS HEAD IS STUCK · STRIKE", color: "#ffd58c" };
+    if (realm.reached === 5 && b.phase !== "away") return { text: "STAND ON ICE · STEP OFF THE LINE", color: "#c8f25a" };
+    const spring = realm.spring;
+    if (spring) return { text: `HOT SPRING · ${Math.ceil(spring.heat / 60)}S LEFT`, color: "#98f2ef" };
+    if (realm.here === 4) {
+      const wait = GUST_PERIOD - GUST_BLOW - realm.time % GUST_PERIOD;
+      return wait > 0 ? { text: `GUST IN ${Math.ceil(wait / 60)}`, color: "#cfe4f4" } : { text: "GUST · GET BEHIND A ROCK", color: "#ffffff" };
+    }
+    return null;
+  },
+};

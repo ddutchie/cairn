@@ -4,7 +4,6 @@ import { bTrail, branchSpot, bridgePoint, DREAM, HOLES, REALM_BRANCHES, type Rea
 import { equipFor } from "./loadout";
 import { hCenterX, hTrail } from "./helheim";
 import type { HeroClass } from "./models";
-import { nCenterX, nTrail } from "./niflheim";
 import type { Side, Trail } from "./realm-trail";
 import { RoomBot } from "./realm-bot";
 import type { LittleFireSim } from "./sim";
@@ -18,7 +17,7 @@ export function* playRealm(s: LittleFireSim, id: RealmBranchId | "helheim", hero
   if (id in ROOM_REALMS) equipFor(s, day, "par");
   s.fire.fuel = 90;
   const rs = s.realmSystem;
-  const trails: Partial<Record<typeof id, Trail>> = { helheim: hTrail, niflheim: nTrail, bifrost: bTrail };
+  const trails: Partial<Record<typeof id, Trail>> = { helheim: hTrail, bifrost: bTrail };
   const trail = trails[id];
   function steer(y: number, x: number) {
     if (!trail || y < trail.start - 45 || y > trail.end + 28) return x;
@@ -98,7 +97,6 @@ export function* playRealm(s: LittleFireSim, id: RealmBranchId | "helheim", hero
         x = bridgePoint(ahead).x + (gap ? gap.lo < -6 ? 8 : -8 : 0);
         break;
       }
-      case "niflheim": x = nCenterX(ahead); break;
       default: throw Error(`No route through ${id}`);
     }
     move(steer(ahead, x), ahead);

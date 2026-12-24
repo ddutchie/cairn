@@ -8,6 +8,7 @@ import { LowPoly as Builder } from "../../../pixel/lowpoly";
 import type { Cam3D, Mesh3D, RigPointLight } from "../../../pixel/raster3d";
 import { mulberry32 } from "../../../pixel/terrain";
 import type { StageMark } from "../../stage-plan";
+import type { Enemy } from "../../sim";
 import type { RoomRealm } from "../../systems/realm-rooms";
 import type { FrameCtx } from "../frame";
 import { buildNoLod } from "../stage";
@@ -51,7 +52,7 @@ export interface RealmKit<R extends RoomRealm = RoomRealm> {
   /** Marks that hold a pool (default `~` and `=`). */
   poolChars?: string;
   /** A pool's colour, how much it glows and how high it stands over its tile. Null draws nothing. */
-  pool: (realm: R, room: number, t: number, char: string, at: StageMark) => { rgb: RGB; glow: number; z?: number } | null;
+  pool: (realm: R, room: number, t: number, char: string, at: StageMark) => { rgb: RGB; glow: number; z?: number; /** It lies still: no swell, no rafts. */ still?: boolean } | null;
   /** What lies round the rooms, far below. */
   sea?: { rgb: RGB; glow: number; z: number };
   /** The lantern's bar, where it holds something other than ember. */
@@ -59,6 +60,8 @@ export interface RealmKit<R extends RoomRealm = RoomRealm> {
   keeper?: { mesh: Mesh3D; light: RGB };
   /** Everything only this realm has, on the ground and over it. */
   ground2?: (f: FrameCtx, cam: Cam3D, realm: R) => void;
+  /** Draw a foe its own way, instead of on its rig: true if it did. */
+  foe?: (f: FrameCtx, cam: Cam3D, realm: R, e: Enemy) => boolean;
   extra?: (f: FrameCtx, cam: Cam3D, realm: R, lights: RigPointLight[]) => void;
   lights?: (realm: R, t: number) => RigPointLight[];
   /** Its meshes by name, for the model viewer. */

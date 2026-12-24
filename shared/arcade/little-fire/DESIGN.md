@@ -202,12 +202,12 @@ Rune posts cost 2 ember to light, stay lit for the run (saved), light the deck r
 |---|---|---|
 | Muspelheim | Straight on past the terraces | Out over the crust at low tide for the chest |
 | Bifröst | Race the wind for three ember | Sheltered crossing |
-| Niflheim | Glide on ice | Visit a spring for two ember |
+| Niflheim | Straight over the lake | Into the frozen longship for the chest |
 | Jötunheim | Straight under the table | Climb into a sleeper's pocket for the chest |
 | Svartalfheim | Spend three at the gate forge | Spend six at the rune forge for a later bonus |
 | Helheim | Add four wood to the salvage offer | Reduce the fire price to four |
 
-**Realms built of rooms.** Svartalfheim, Muspelheim and Jötunheim are fights like a cave run, on the cave's tiles: rooms in order, gates that stay shut until a room is won, a boss that turns on the realm's rule, then the keeper. A full trip takes a bot 40 to 100 seconds, less for the Keeper class.
+**Realms built of rooms.** Svartalfheim, Muspelheim, Jötunheim and Niflheim are fights like a cave run, on the cave's tiles: rooms in order, gates that stay shut until a room is won, a boss that turns on the realm's rule, then the keeper. A full trip takes a bot 40 to 100 seconds, less for the Keeper class.
 
 - Foes cost HP. Falling by HP or by ember wakes the hero at the hearth, which keeps burning.
 - Each kill leaves a cinder worth 1 ember, up to 5 a room.
@@ -215,6 +215,7 @@ Rune posts cost 2 ember to light, stay lit for the run (saved), light the deck r
 - Svartalfheim spends ember. Lighting a forge (3, or 6 for the rune forge) opens the way, mends a fifth of the hero's HP, heats the floor grates and starts the drop hammers. A husk's plate takes about a fifth of a blow until heat or a hammer softens it. The Unfinished takes 30% until it is lured over a slag channel (2 ember). A vault (4 ember) holds the day's cave gear.
 - Muspelheim fills the lantern instead, and bursts it after a second and a half at the brim. Venting costs six heat, needs ten, and hits everything within 80 units. Lava covers the low crust and each half of the causeway's slabs in turn, with a glow in the cracks as warning. A cinder brute goes off shortly after it falls. Surtr is a test, not a kill: dodge his blade until it sticks, then vent beside it, three times.
 - Jötunheim's button shuts the lantern. Open, it burns double. Shut, it burns half, wargs lose the hero, and a warg caught unaware takes nearly twice the damage. Sleepers are terrain: open light within reach, a fight beside one, or a crow left to watch for three and a half seconds all stir them, and a woken one slams three times. The last giant always wakes: his hand breaks the causeway but never cuts it, and he aims better at an open lantern.
+- Niflheim burns the lantern double. A hot spring feeds it back for eleven seconds, then goes cold, and softens the ice nearby while it is in use. Thin ice drops anyone who stands on it for under two seconds, for blood and two ember, and freezes over after eight. Thralls stay frozen, and nearly unhurt, until the lantern is close, then are brittle for a moment; led onto ice, they drown. Gusts in the squall blow east and take ember, but not behind a rock. The brood strikes from three pools along a marked line: if it lands on sound ice, its head sticks.
 
 Helheim starts at the cavern altar. Its path changes the terms of the final bargain. The hero can still decline. Return reports retain the destination, outcome and actual hearth gain after caps.
 
