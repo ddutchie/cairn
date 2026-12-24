@@ -241,7 +241,7 @@ export class Muspelheim extends RoomRealm {
     r.flareTicks = (r.flareTicks ?? 0) + 1;
     if (r.flareTicks === 1) {
       r.flares = (r.flares ?? 0) + 1;
-      this.s.events.push("world-fire-light");
+      this.s.events.push("lantern-flare");
       this.s.banner("LANTERN FLARING · VENT SPARKS!", "#ff4d4d");
       if (!this.s.calm) this.s.shake = Math.max(this.s.shake, 3);
       // The flare draws something out of the lava.
@@ -271,7 +271,7 @@ export class Muspelheim extends RoomRealm {
       if (--fuse.t > 0) continue;
       this.fuses.splice(i, 1);
       this.s.burst(fuse.x, fuse.y, fuse.z + 8, "#ffb03a", 26);
-      this.s.soundAt("foe-titan-slam", fuse);
+      this.s.soundAt("blow-burst", fuse);
       if (!this.s.calm) this.s.shake = Math.max(this.s.shake, 3);
       if (this.near(fuse, FUSE_REACH)) this.s.strikeHero(18, 4);
       for (const e of this.s.enemies) {
@@ -339,7 +339,7 @@ export class Muspelheim extends RoomRealm {
       Object.assign(su, sticks ? { phase: "stuck", t: CUT_STUCK } : { phase: "rest", t: 40, swings: su.swings - 1 });
       if (!this.s.calm) this.s.shake = Math.max(this.s.shake, 7);
       for (const cut of su.cuts) this.s.burst(cut.x, Math.min(cut.y, h.y + 20), 6, "#ff8a3a", 18);
-      this.s.soundAt("foe-titan-slam", { x: su.cuts[0].x, y: h.y });
+      this.s.soundAt("blow-fire", { x: su.cuts[0].x, y: h.y });
       if (su.cuts.some(cut => Muspelheim.within(cut, h.x, h.y))) {
         this.s.knockHeroDown(h.x + 1, h.y + 20);
         this.s.strikeHero(24, 7);

@@ -238,7 +238,7 @@ export class Svartalfheim extends RoomRealm {
       if (this.channels[i]) return;
       out.push({ at, reach: 24, prompt: () => this.price("FILL THE CHANNEL", CHANNEL_COST, () => {
         this.channels[i] = CHANNEL_TICKS;
-        this.s.soundAt("world-fire-light", at);
+        this.s.soundAt("channel-pour", at);
         if (!this.told) this.s.banner("LURE IT OVER THE HOT IRON", this.accent);
         this.told = true;
       }) });
@@ -249,8 +249,7 @@ export class Svartalfheim extends RoomRealm {
   private light(f: ForgeSpec, at: StageMark): void {
     this.lit.add(f.char);
     this.s.burst(at.x, at.y - 8, at.z + 18, "#ffa85c", 18);
-    this.s.soundAt("world-fire-light", at);
-    this.s.events.push("feed");
+    this.s.soundAt("forge-light", at);
     this.s.addScore(f.score);
     // What the fire costs the lantern, it gives back as rest.
     this.mend(0.2);
@@ -276,7 +275,7 @@ export class Svartalfheim extends RoomRealm {
     this.at("T").forEach((at, i) => {
       if (this.hammerIn(i, at) !== 0) return;
       const heard = this.near(at, 220);
-      if (heard) this.s.soundAt("foe-titan-slam", at, 0.6);
+      if (heard) this.s.soundAt("blow-hammer", at, 0.6);
       if (heard && !this.s.calm) this.s.shake = Math.max(this.s.shake, 1.6);
       this.s.burst(at.x, at.y, at.z + 3, "#ffb066", 8);
       for (const e of enemies) {

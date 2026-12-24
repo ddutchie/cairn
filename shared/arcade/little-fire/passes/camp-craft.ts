@@ -5,7 +5,7 @@ import { mulberry32 } from "../../pixel/terrain";
 import type { NpcRole } from "../models";
 import type { NpcsFrame } from "./npcs";
 
-const oak = { c: "#79442b" }, cut = { c: "#d49856" }, iron: FaceStyle = { c: "#475369", finish: "metal" };
+const oak = { c: "#79442b" }, cut = { c: "#d49856" }, iron: FaceStyle = { c: "#475369", finish: "worn" };
 const flax = { c: "#ffe2a1" }, stone = { c: "#787784" };
 const cache = new Map<string, Mesh3D>();
 

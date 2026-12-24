@@ -13,11 +13,11 @@ import { getCoalKeepsakeMesh } from "./keepsakes";
 import { floorDisc, floorRect, floorRing, mesh, type RealmKit } from "./kit";
 
 const GLASS: FaceStyle = { c: "#39424f", top: "#66748a", topAt: 0.62, vary: 0.08, finish: "crystal" };
-const BASALT: FaceStyle = { c: "#2b2a33", top: "#4b4c5a", topAt: 0.6, vary: 0.1 };
+const BASALT: FaceStyle = { c: "#2b2a33", top: "#4b4c5a", topAt: 0.6, vary: 0.1, finish: "satin" };
 const CHAR: FaceStyle = { c: "#1d1719", vary: 0.12 };
 const BONE: FaceStyle = { c: "#b9ab9a", top: "#dccfb9", topAt: 0.6, vary: 0.06 };
 const LAVA: FaceStyle = { c: "#ff6a26", vary: 0.08 };
-const IRON: FaceStyle = { c: "#4a4148", top: "#6b5f66", topAt: 0.6, vary: 0.06, finish: "metal" };
+const IRON: FaceStyle = { c: "#4a4148", top: "#6b5f66", topAt: 0.6, vary: 0.06, finish: "worn" };
 
 const getVentMesh = mesh(0x56454e54, m => {
   m.column(0, 0, 0.2, 9, 8, 1, 9, LAVA);

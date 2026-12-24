@@ -282,7 +282,7 @@ export class Niflheim extends RoomRealm {
     const h = this.s.hero;
     this.toSafeGround();
     this.r.iceVx = this.r.iceVy = 0;
-    this.s.soundAt("step-water", h, 1.5);
+    this.s.soundAt("ice-plunge", h);
     this.s.banner("THROUGH THE ICE · KEEP MOVING", this.accent);
     this.chill(PLUNGE_EMBER);
     this.s.strikeHero(PLUNGE_DAMAGE, 4);
@@ -317,10 +317,12 @@ export class Niflheim extends RoomRealm {
       spring.used = true;
       this.gain(SPRING_EMBER);
       this.mend(SPRING_MEND);
-      this.s.soundAt("step-water", spring);
+      this.s.soundAt("spring-warm", spring);
       this.pop(`SPRING COALS · +${SPRING_EMBER} EMBER`, this.s.hero, "#98f2ef", 60);
     }
-    if (--spring.heat <= 0) this.pop("THE SPRING GOES COLD", spring, "#9be0ff", 80);
+    if (--spring.heat > 0) return;
+    this.s.soundAt("spring-cold", spring);
+    this.pop("THE SPRING GOES COLD", spring, "#9be0ff", 80);
   }
 
   /** How far through the ice the lantern's warmth has got, 0 to 1. Null for anything but a thrall. */
@@ -445,7 +447,7 @@ export class Niflheim extends RoomRealm {
     b.t--;
     switch (b.phase) {
       case "under":
-        if (b.t === (this.angry ? BUBBLES - 22 : BUBBLES)) this.s.soundAt("step-water", from, 1.4);
+        if (b.t === (this.angry ? BUBBLES - 22 : BUBBLES)) this.s.soundAt("water-boil", from);
         if (b.t > 0) return;
         Object.assign(b, { phase: "rise", t: this.angry ? RISE - 14 : RISE, head: { x: from.x, y: from.y, z: 0 } });
         this.s.enemies.push(boss);
@@ -492,7 +494,7 @@ export class Niflheim extends RoomRealm {
     const hit = this.inStrike(h.x, h.y);
     const caught = !!tile && !tile.open;
     b.strikes++;
-    this.s.soundAt("foe-titan-slam", b.to);
+    this.s.soundAt("blow-ice", b.to);
     this.s.burst(b.to.x, b.to.y, 6, "#e2f6ff", 24);
     if (!this.s.calm) this.s.shake = Math.max(this.s.shake, 7);
     if (caught) {

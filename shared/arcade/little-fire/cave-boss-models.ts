@@ -19,7 +19,7 @@ function saturate(hex: string, amount: number): string {
 /** Exact same voxel scale as Cinder Titan so every boss belongs to the same craft. */
 const VOXEL_SCALE = 1.85;
 
-export interface BossStone { hideA: string; hideB: string; plate: string; trim: string; shadow: string; /** Polished all over but its shadows and its light. */ finish?: "metal" | "gloss" }
+export interface BossStone { hideA: string; hideB: string; plate: string; trim: string; shadow: string; /** Polished all over but its shadows and its light. */ finish?: "metal" | "brushed" | "gloss" }
 
 /** Variant base stone palettes: volcanic obsidian (Ash), glacial slate (Rime), eldritch basalt (Hollow). */
 const VARIANT_STONE = [

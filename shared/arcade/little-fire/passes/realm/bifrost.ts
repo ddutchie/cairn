@@ -15,10 +15,10 @@ import { BANDS, drawRainbowWindow, drawVoid, getBranchArchMesh, glowBox } from "
 import { floorRing, mesh, type RealmKit } from "./kit";
 import { buildNoLod } from "./shared";
 
-const STONE: FaceStyle = { c: "#464258", top: "#5b5670", topAt: 0.55, vary: 0.09 };
+const STONE: FaceStyle = { c: "#464258", top: "#5b5670", topAt: 0.55, vary: 0.09, finish: "satin" };
 const SLATE: FaceStyle = { c: "#322e4c", top: "#443f62", topAt: 0.55, vary: 0.09 };
 const GOLD: FaceStyle = { c: "#c9ae68", top: "#f0dfa0", topAt: 0.55, vary: 0.07, finish: "metal" };
-const DARK_GOLD: FaceStyle = { c: "#8f7538", top: "#b89a52", topAt: 0.6, vary: 0.06, finish: "metal" };
+const DARK_GOLD: FaceStyle = { c: "#8f7538", top: "#b89a52", topAt: 0.6, vary: 0.06, finish: "brushed" };
 const BARK: FaceStyle = { c: "#4a3f56", top: "#66795a", topAt: 0.6, vary: 0.12 };
 const LEAF: FaceStyle = { c: "#2c4f48", top: "#4c8a68", topAt: 0.5, vary: 0.14, finish: "thin" };
 
@@ -32,7 +32,7 @@ let snufferHitMesh: Mesh3D | null = null;
 export function getPostMesh(): Mesh3D {
   if (postMesh) return postMesh;
   const m = new LowPoly(mulberry32(0x504f5354), true);
-  const darkIron: FaceStyle = { c: "#34303e", vary: 0.06, finish: "metal" };
+  const darkIron: FaceStyle = { c: "#34303e", vary: 0.06, finish: "worn" };
   // Stepped octagonal base pedestal with corner fins.
   m.column(0, 0, -2, 6.8, 6.2, 3.2, 8, STONE, { spin: Math.PI / 8 });
   m.column(0, 0, 1.2, 5.2, 4.4, 3.0, 8, STONE, { spin: Math.PI / 8 });
@@ -353,7 +353,8 @@ export const BIFROST_KIT: RealmKit<Bifrost> = {
     drawVoid(f, cam, h.y, () => realm.at("K")[0].x);
     drawBelow(f, cam, realm);
     // The way back is the same window the hero came through.
-    for (const at of realm.at("R")) drawRainbowWindow(f, cam, at.x, at.y + 10, at.z + 1.2, 0, 1);
+    const r = s.realm, stir = r ? Math.max(0, 1 - (r.t - (r.through ?? 0)) / 150) : 0;
+    for (const at of realm.at("R")) drawRainbowWindow(f, cam, at.x, at.y + 10, at.z + 1.2, 0, 1, stir);
     for (const at of realm.shards) {
       if (Math.abs(at.y - h.y) > 230) continue;
       const k = 0.35 + 0.65 * realm.glow(at.x, at.y), was = fb.glowPaint;

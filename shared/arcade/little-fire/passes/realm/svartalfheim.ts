@@ -10,8 +10,8 @@ import { floorDisc, floorRing, mesh, type RealmKit } from "./kit";
 
 const STONE: FaceStyle = { c: "#4c4c58", top: "#666674", topAt: 0.6, vary: 0.08 };
 const DARK: FaceStyle = { c: "#2c2627", vary: 0.05 };
-const IRON: FaceStyle = { c: "#64636e", top: "#85848f", topAt: 0.7, vary: 0.05, finish: "metal" };
-const BRONZE: FaceStyle = { c: "#a5753c", top: "#d0a05c", topAt: 0.6, vary: 0.06, finish: "metal" };
+const IRON: FaceStyle = { c: "#64636e", top: "#85848f", topAt: 0.7, vary: 0.05, finish: "brushed" };
+const BRONZE: FaceStyle = { c: "#a5753c", top: "#d0a05c", topAt: 0.6, vary: 0.06, finish: "brushed" };
 const COAL: FaceStyle = { c: "#1a1516", vary: 0.12 };
 
 /** The mouth every forge shares: dark, with a bronze sill. */
@@ -95,7 +95,7 @@ const getHammerMesh = mesh(0x48414d52, m => {
   m.box(0, 0, 0, 22, 22, 9, IRON);
   m.box(0, 0, 9, 17, 17, 6, DARK);
   m.box(0, 0, 3, 23, 23, 2, BRONZE);
-  m.box(0, 0, 15, 6, 6, 60, { c: "#45434c", vary: 0.04, finish: "metal" });
+  m.box(0, 0, 15, 6, 6, 60, { c: "#45434c", vary: 0.04, finish: "worn" });
 });
 const getAnvilBedMesh = mesh(0x42454431, m => {
   m.box(0, 0, 0.1, 26, 26, 0.9, DARK);

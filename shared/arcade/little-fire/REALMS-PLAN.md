@@ -10,7 +10,7 @@ The cavern goes down; the World Tree goes up. A root of the tree opens on the va
 |---|---|
 | The ember, taken at the reflected hearth in the dream camp | Built |
 | The root on the rim, the dream camp, one expedition a day shared with the cavern | Built |
-| The Bifröst: six spans, rune posts, holes, void gusts, snuffers, Heimdall's gate and gifts | Built |
+| The Bifröst: rune posts, holes, void gusts, snuffers, Heimdall's gate and gifts | Built |
 | The camp as hub and Ratatoskr | Built |
 | Niflheim, the frost mists | Built |
 | Jötunheim, the giants' hills | Built |
@@ -117,7 +117,7 @@ Alfheim and Vanaheim are left for later. They have less to say about fire, so th
 
 ## The rest of the plan, realm by realm
 
-None of this is built yet. Each realm follows the Bifröst's pattern so they read as one game: you leave from the dream camp along its own branch, carry the ember you took at the reflected hearth, meet one new idea per stretch, and end at a keeper who judges the ember and sends you home with a gift. The valley stands still the whole time, and a dead ember always wakes you by the hearth. Every realm is laid out far off the valley's map, like the Bifröst (`REALM_X`), each at its own offset. Numbers are starting points for tuning.
+All of this is now built; the numbers below are where tuning started, and `DESIGN.md` has what they became. Each realm follows the Bifröst's pattern so they read as one game: you leave from the dream camp along its own branch, carry the ember you took at the reflected hearth, meet one new idea per stretch, and end at a keeper who judges the ember and sends you home with a gift. The valley stands still the whole time, and a dead ember always wakes you by the hearth. Every realm is laid out far off the valley's map, like the Bifröst (`REALM_X`), each at its own offset. Numbers are starting points for tuning.
 
 ### The dream camp as the hub, and Ratatoskr
 
@@ -194,7 +194,7 @@ A harder rule for players who want it: with this oath sworn, the valley does not
 Each step is its own PR, runs `npm run arcade:fingerprint` before and after, and explains any change to the hash.
 
 1. **The ember, the dream camp, the root and the Bifröst.** Built (PR 461). Visual pass upgraded all 3D models to native voxel + dynamic LowPoly lighting, with the root entrance always facing south.
-2. **The camp as hub and Ratatoskr.** Built. Five branches along the northern rim, voxel Ratatoskr on his mossy stump with talk card and dawn ticker gossip, lit-post rune pips and rainbow shard / spring stone keepsakes.
+2. **The camp as hub and Ratatoskr.** Built. Five branches along the northern rim, voxel Ratatoskr on the runestone with talk card and dawn ticker gossip, lit-post rune pips and rainbow shard / spring stone keepsakes.
 3. **Niflheim.** Built. Opens day 5: frost mists, double cold drain, rime ice sliding, chunky voxel frost wraiths, blizzard gusts, steaming hot springs, Hvergelmir, and Rime Resin (-25% burn rate tonight).
 4. **Jötunheim and Svartalfheim.** Both built (Act III, day 7). Jötunheim: sleeping voxel giants, shutter-lantern stealth, telegraphed slams, Giant's Hearthstone (`maxFuel = 115`). Svartalfheim: cold dwarf forges, iron gates, twin-forge choice, voxel Master Smith, Dwarf-forged Grate (-30% gust/brute loss).
 5. **Muspelheim.** Built (Act IV, day 10: inverse heat-gain lantern, lava vents, flare limit, `VENT SPARK (-6 HEAT)`, Surtr's Gate with voxel Surtr, Muspel Coal filling the hearth to its limit once per run).
@@ -241,4 +241,4 @@ Ratatoskr carries the story between trips. His gossip can ride on the dawn ticke
 - [ ] Is Act II, day 4, the right time for the root to open, or should it wait for Act III? Built at day 4.
 - [x] Should the ember take a fixed 10, 20 or 30, or should the player hold the button to fill it? Built as 10 a press, up to 30.
 - [ ] Do lit rune posts and other realm progress last only for the run, or carry over between runs? Built as run-only.
-- [ ] Does the Bifröst camera sit behind the hero, or does a side view read better? Built behind the hero; not yet tried on a phone.
+- [x] Does the Bifröst camera sit behind the hero, or does a side view read better? Built behind the hero, and played on a phone that way.

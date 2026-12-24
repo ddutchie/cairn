@@ -127,6 +127,9 @@ const KILL_SHOT_COOLDOWN = 360;
 const STORY_SCROLL_SPEED = 9 / 120;
 /** A finger that moves less than this on the story is a tap (it closes the card), not a drag. */
 const STORY_TAP_SLOP = 4;
+/** A swipe dashes: this far across the screen, finger down to finger up within this many ticks. Longer is steering. */
+const FLICK_REACH = 24;
+const FLICK_TICKS = 13;
 export type DayPhase = "day" | "dusk" | "night";
 export type TerrainZone = "clearing" | "woods" | "cavern" | "crags" | "ruins" | "hollow";
 export type WeatherKind = "clear" | "breeze" | "mist" | "ash" | "squall" | "storm" | "snow" | "blizzard";
@@ -171,7 +174,7 @@ export interface RimNomad {
 }
 
 export type LittleFireEvent =
-  | "world-fire-light" | "fire-sputter"
+  | "world-fire-light" | "fire-sputter" | "lantern-flare" | "lantern-raise" | "tree-rise" | "torch-plant" | "rune-read"
   | "start"
   | "select"
   | "dash"
@@ -889,6 +892,8 @@ export class LittleFireSim implements RendererPort {
   dragOrigin: { x: number; y: number } | null = null;
   dragCurrent: { x: number; y: number } | null = null;
   private dragMoved = false;
+  /** Tick the finger went down on the world. */
+  private dragAt = 0;
   moveTarget: { x: number; y: number } | null = null;
   raycast: ((sx: number, sy: number) => { x: number; y: number } | null) | null = null;
 
@@ -1860,6 +1865,8 @@ export class LittleFireSim implements RendererPort {
     get villageStage() { return sim.villageStage; },
     // Heimdall's word names where tonight's raiders come from; otherwise half come from the burned village.
     villageRaidBearing: () => sim.realmSystem.raidBearing() ?? sim.villageSystem.raidBearing(),
+    campTalk: who => sim.realmSystem.campTalk(who),
+    get lastTrip() { return sim.realmSystem.lastTrip; },
     get realm() { return sim.realmSystem.realm; },
     get hornTonight() { return sim.realmSystem.hornTonight; },
     get rimeResinTonight() { return sim.realmSystem.rimeResinTonight; },
@@ -2976,9 +2983,23 @@ export class LittleFireSim implements RendererPort {
     const rs = this.runestoneHit;
     if (rs && Math.hypot(x - rs.x, y - rs.y) <= rs.r && this.readRunestone(true)) return;
 
+    this.grab(x, y);
+  }
+
+  /** A finger on the world: a tap, the start of a drag, or a swipe, told apart as it moves and lifts. */
+  private grab(x: number, y: number): void {
     this.dragOrigin = { x, y };
     this.dragCurrent = { x, y };
     this.dragMoved = false;
+    this.dragAt = this.t;
+  }
+
+  /** Dash the way a quick swipe went, now the finger is up. */
+  private flick(): void {
+    const from = this.dragOrigin, to = this.dragCurrent;
+    if (!from || !to || this.dismissingTrade || this.t - this.dragAt > FLICK_TICKS) return;
+    const dx = to.x - from.x, dy = from.y - to.y;
+    if (Math.hypot(dx, dy) >= FLICK_REACH) this.dashHero(dx, dy);
   }
 
   private onTitleDown(x: number, y: number): void {
@@ -3049,8 +3070,7 @@ export class LittleFireSim implements RendererPort {
     } else if (this.isActionButtonHit(x, y)) {
       this.performAction();
     } else {
-      this.dragOrigin = this.dragCurrent = { x, y };
-      this.dragMoved = false;
+      this.grab(x, y);
       this.moveTarget = null;
     }
   }
@@ -3136,6 +3156,7 @@ export class LittleFireSim implements RendererPort {
   }
 
   up(): void {
+    if (this.dragMoved) this.flick();
     if (this.wakeTouch) { this.wakeTouch = false; return; }
     if (this.storyScroll.isDragging) {
       if (this.storyScroll.release() < STORY_TAP_SLOP) this.dismissStoryCard();
@@ -3187,9 +3208,7 @@ export class LittleFireSim implements RendererPort {
     }
     if (this.controllerMode !== "remote" && inRect(this.dashButtonRect(), x, y)) { this.dashHero(); return; }
     if (this.isActionButtonHit(x, y)) { this.performAction(); return; }
-    this.dragOrigin = { x, y };
-    this.dragCurrent = { x, y };
-    this.dragMoved = false;
+    this.grab(x, y);
   }
 
   /** A tap on the bridge: strike a snuffer in reach, or walk there. */
@@ -4340,14 +4359,14 @@ export class LittleFireSim implements RendererPort {
   static readonly DASH_SPEED = 6.2;
 
   /** Burst forward in the current move direction (or facing yaw) with a 1.5s cooldown. */
-  dashHero(): boolean {
+  dashHero(towardX = 0, towardY = 0): boolean {
     const h = this.hero;
     if (
       this.state !== "play" || this.hasModalOpen || this.cutaway || this.cozyMode ||
       this.heroFall || (this.cave && this.caveMode.heroHeld) ||
       h.knockdownTimer > 0 || h.dashTimer > 0 || h.dashCd > 0
     ) return false;
-    const { mx, my } = this.resolveHeroMoveInput();
+    const { mx, my } = towardX || towardY ? { mx: towardX, my: towardY } : this.resolveHeroMoveInput();
     const mag = Math.hypot(mx, my);
     const dx = mag > 0.05 ? mx / mag : Math.sin(h.yaw);
     const dy = mag > 0.05 ? my / mag : Math.cos(h.yaw);

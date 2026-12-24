@@ -248,7 +248,7 @@ export class Jotunheim extends RoomRealm {
   private toggle(): void {
     const r = this.r, h = this.s.hero;
     r.shuttered = !r.shuttered;
-    this.s.soundAt("impact-wood", h, 0.5);
+    this.s.soundAt(r.shuttered ? "lantern-shut" : "lantern-open", h);
     this.pop(r.shuttered ? "LANTERN SHUT" : "LANTERN OPEN", h, r.shuttered ? "#a8b4c4" : "#ffd58c", 40);
   }
 
@@ -306,7 +306,7 @@ export class Jotunheim extends RoomRealm {
     // The hand follows until it starts to fall.
     if (g.t > SLAM_WARN) Object.assign(g.at, { x: h.x, y: h.y });
     if (--g.t > 0) return;
-    this.s.soundAt("foe-titan-slam", g.at);
+    this.s.soundAt("blow-hand", g.at);
     this.s.burst(g.at.x, g.at.y, this.s.surfaceZ(g.at.x, g.at.y) + 5, "#d4b47c", 18);
     if (!this.s.calm) this.s.shake = Math.max(this.s.shake, 5);
     for (const e of this.s.enemies) {
@@ -434,7 +434,7 @@ export class Jotunheim extends RoomRealm {
     c.hand = null;
     c.blows++;
     c.t = Math.max(HAND_REST_LEAST, HAND_REST - c.blows * 2);
-    this.s.soundAt("foe-titan-slam", { x, y });
+    this.s.soundAt("blow-hand", { x, y });
     this.s.burst(x, y, h.z + 4, "#c8b89a", 22);
     if (!this.s.calm) this.s.shake = Math.max(this.s.shake, 7);
     const hit = Math.abs(h.x - x) <= HAND_HALF.x && Math.abs(h.y - y) <= HAND_HALF.y;

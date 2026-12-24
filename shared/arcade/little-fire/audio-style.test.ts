@@ -118,7 +118,7 @@ it("pins the baked bank stats so a stale regeneration is noticed", () => {
   // Baked from CC0 sources outside the repo (scripts/bake-fire-effects.ts):
   // every bank renders all TAKES takes, and the clip table holds exactly the
   // files the banks reference. Re-bake after adding cues, then update the count.
-  expect(banks.size).toBe(154);
+  expect(banks.size).toBe(201);
   const referenced = new Set<string>();
   for (const [event, takes] of banks) {
     expect(takes, event).toHaveLength(TAKES);

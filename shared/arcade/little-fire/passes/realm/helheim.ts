@@ -15,7 +15,7 @@ const STONE: FaceStyle = { c: "#3a3648", top: "#5a546c", topAt: 0.55, vary: 0.08
 const SLATE: FaceStyle = { c: "#2a2736", top: "#423d54", topAt: 0.55, vary: 0.08 };
 const BONE: FaceStyle = { c: "#8e8894", top: "#bdb4c2", topAt: 0.6, vary: 0.06 };
 const ROOT: FaceStyle = { c: "#3c3034", top: "#5e4c4e", topAt: 0.55, vary: 0.12 };
-const IRON: FaceStyle = { c: "#6a6e84", top: "#a6acca", topAt: 0.6, vary: 0.07, finish: "metal" };
+const IRON: FaceStyle = { c: "#6a6e84", top: "#a6acca", topAt: 0.6, vary: 0.07, finish: "worn" };
 const RUST: FaceStyle = { c: "#6b4238", top: "#8a5848", topAt: 0.6, vary: 0.1 };
 const WAX: FaceStyle = { c: "#a8a0c4", top: "#d8d0ec", topAt: 0.6, vary: 0.04, finish: "wax" };
 /** A corpse candle burns down from the skull. */

@@ -372,19 +372,19 @@ export function heroModel(cls: HeroClass, armor: ArmorId = "clothes", weapon: We
 /** What shines on a hero in any class, weapon and armour: steel, gilding and the staffs' crystals. */
 export const HERO_SHINE: Shine = {
   // Plate.
-  "#758ba4": "metal", "#c2d6e2": "metal", "#b67b29": "metal", "#ffe086": "metal", "#46536a": "metal", "#41516a": "metal", "#364258": "metal",
+  "#758ba4": "metal", "#c2d6e2": "metal", "#b67b29": "metal", "#ffe086": "metal", "#46536a": "brushed", "#41516a": "brushed", "#364258": "brushed",
   // Blades, heads and hafts.
-  "#c7d4e6": "metal", "#ffb347": "metal", "#bfccdb": "metal", "#65748e": "metal", "#fff0c6": "metal",
-  "#c3bacf": "metal", "#726d85": "metal", "#b5f2da": "metal", "#6b9f91": "metal",
+  "#c7d4e6": "metal", "#ffb347": "metal", "#bfccdb": "metal", "#65748e": "worn", "#fff0c6": "metal",
+  "#c3bacf": "metal", "#726d85": "worn", "#b5f2da": "metal", "#6b9f91": "worn",
   "#c9942a": "metal", "#fff0a6": "metal", "#e8b43c": "metal", "#ffd24a": "metal", "#fff4b8": "metal",
-  "#d49b2a": "metal", "#fff2a8": "metal", "#ffbe3b": "metal", "#a97130": "metal",
+  "#d49b2a": "metal", "#fff2a8": "metal", "#ffbe3b": "metal", "#a97130": "worn",
   // Staff crystals.
   "#2ee6c8": "crystal", "#a8fff0": "crystal", "#86c6f1": "crystal", "#e6faff": "crystal", "#bc87ed": "crystal", "#f2daff": "crystal",
 };
 
 /** What shines on the traders: the smith's hammer, helm and rivets, brooches, and the mystic's orb. */
 export const NPC_SHINE: Shine = {
-  "#a8b4c4": "metal", "#525660": "metal", "#aa9370": "metal", "#c4cbd3": "metal", "#f7c969": "metal", "#ebb259": "metal", "#2ee6c8": "crystal",
+  "#a8b4c4": "metal", "#525660": "worn", "#aa9370": "worn", "#c4cbd3": "metal", "#f7c969": "metal", "#ebb259": "metal", "#2ee6c8": "crystal",
 };
 
 export function heroGlow(cls: HeroClass): Readonly<Record<string, number>> | undefined {

@@ -8,6 +8,7 @@ import { measureTones, scaleTones } from "../shared/arcade/pixel/mastering";
 import { dbToGain } from "../shared/arcade/pixel/loudness";
 import { sampleSlice } from "../shared/arcade/pixel/synth";
 import { decodeClip } from "../shared/arcade/little-fire/decode-clip";
+import { REALM_SOUNDS } from "../shared/arcade/little-fire/realm-sounds";
 import { clips as baked } from "../shared/arcade/little-fire/effects.generated";
 
 const impact = (name: string) => [0, 1, 2].map(i => `impact-sounds/Audio/${name}_00${i}`);
@@ -46,6 +47,15 @@ const pain = field("grunts", [6.91, 29.82, 44.91], .45, "highpass=f=85,lowpass=f
 const creature = (...names: string[]) => names.map(name => "voices/creatures/" + name);
 const growls = creature("monster_01", "monster_02", "monster_06");
 const grunts = creature("grunt_03", "grunt_04", "grunt_05");
+const ice = field("ice.ogg", [.51, 2.47, 3.95], .46, "highpass=f=110,lowpass=f=8800,volume=-4dB", .012, .19);
+const embers = field("fire", [8.55, 10.47, 11.57], .45, "highpass=f=520,lowpass=f=7600,volume=15dB", .025, .23);
+const gale = field("park_ambience_wind", [2.76, 6.48, 8.54], 1.46, "highpass=f=95,lowpass=f=720,lowpass=f=720,volume=17dB", .42, .72);
+const leaves = impact("footstep_grass");
+const steel = impact("impactMetal_medium");
+const plate = impact("impactPlate_light");
+const timber = impact("impactWood_heavy");
+const creak = rpg("creak1", "creak2", "creak3");
+const latch = rpg("metalClick", "metalLatch", "metalClick");
 const clicks = creature("bug_02", "bug_03", "bug_04");
 const chirps = creature("cute_01", "cute_02", "cute_04");
 const cues: Record<string, string[] | ReturnType<typeof hit>[]> = {
@@ -87,16 +97,16 @@ const cues: Record<string, string[] | ReturnType<typeof hit>[]> = {
   "amb-cave-groan": [hit(cavern, .81), hit(stone, .55, .12, .14, .42)],
   "amb-cave-moan": [hit(cavern, 1.28)],
   "amb-crypt-settle": [hit(stone, .64), hit(stone, .82, .21, .54), hit(cavern, .95, .09, .48)],
-  "amb-ice": field("ice.ogg", [.51, 2.47, 3.95], .46, "highpass=f=110,lowpass=f=8800,volume=-4dB", .012, .19),
+  "amb-ice": ice,
   "amb-snow-slip": [hit(snow, .68), hit(snow, .86, .214, .55), hit(snow, 1.16, .39, .23)],
   // Separate the rain transients from the low rolls so neither doubles the looping rain bed.
   "amb-rain-roof": field(storm, [108.88, 134.38, 215.64], .84, "highpass=f=1400,lowpass=f=7600,volume=8dB", .085, .31),
   "amb-thunder": field(storm, [89.72, 52.18, 108.27], 1.92, "highpass=f=36,lowpass=f=1550,volume=-3dB", .045, .91),
   "amb-bird-chirp": field("park_ambience_birds", [1.49, 9.73, 19.11], .24, birds, .035, .09),
   "amb-bird-trill": field("park_ambience_birds", [10.72, 22.04, 22.79], .62, birds, .07, .14),
-  "amb-ember-pop": field("fire", [8.55, 10.47, 11.57], .45, "highpass=f=520,lowpass=f=7600,volume=15dB", .025, .23),
+  "amb-ember-pop": embers,
   "amb-river-ripple": river,
-  "amb-wind-gust": field("park_ambience_wind", [2.76, 6.48, 8.54], 1.46, "highpass=f=95,lowpass=f=720,lowpass=f=720,volume=17dB", .42, .72),
+  "amb-wind-gust": gale,
   "step-grass": impact("footstep_grass"),
   "step-snow": impact("footstep_snow"),
   "step-wood": [hit(impact("footstep_wood")), hit(wood, .74, .013, .72), hit(impact("impactWood_heavy"), .68, .027, .42)],
@@ -145,6 +155,55 @@ const cues: Record<string, string[] | ReturnType<typeof hit>[]> = {
   "amb-work-peddler": coins,
   "amb-work-wayfarer": cloth,
   "amb-work-nomad": [hit(leather, .92), hit(wood, .85, .28, .3)],
+  // The World Tree (realm-sounds.ts). Everything here comes from clips other cues already use.
+  "arch-bifrost": [hit(gale, 1.25, 0, 1, .9), hit(plate, 1.7, .3, .16, .3)],
+  "arch-muspelheim": [hit(gale, .8, 0, 1, .9), hit(embers, .7, .3, .9), hit(embers, .95, .62, .6)],
+  "arch-niflheim": [hit(gale, 1.1), hit(ice, 1.15, .42, .5)],
+  "arch-jotunheim": [hit(gale, .62, 0, 1, 1.3), hit(cavern, .7, .3, .8)],
+  "arch-svartalfheim": [hit(gale, .85, 0, .8, .9), hit(steel, .8, .42, .42), hit(steel, .98, .68, .28)],
+  "arch-helheim": [hit(cavern, .92), hit(gale, .7, .1, .5, 1.1)],
+  "tree-out": [hit(gale, 1.15, 0, 1, .7), hit(leaves, .85, .3, .3)],
+  "tree-rise": [hit(cavern, .6), hit(stone, .5, .15, .7), hit(creak, .6, .45, .9), hit(timber, .5, .95, .8), hit(stone, .62, 1.3, .6), hit(timber, .58, 1.7, .7)],
+  "ratatoskr": [hit(chirps, 1.7, 0, 1, .12), hit(chirps, 1.95, .14, .8, .11), hit(chirps, 1.6, .3, .7, .14)],
+  "ember-draw": [hit(embers, 1.1)],
+  "lantern-shut": [hit(latch, .92), hit(plate, 1.6, .02, .3, .16)],
+  "lantern-open": [hit(latch, 1.2), hit(embers, 1.25, .05, .35, .22)],
+  "lantern-raise": [hit(latch, 1.1, 0, .35), hit(embers, .85, .05)],
+  "lantern-flare": [hit(embers, .62), hit(embers, .8, .16, .9), hit(plate, 1.3, 0, .2, .2)],
+  "rune-light": [hit(embers, .9), hit(stone, 1.2, 0, .25, .2)],
+  "forge-light": [hit(gale, .9, 0, .8, .5), hit(embers, .66, .36), hit(steel, .74, .62, .4)],
+  "channel-pour": [hit(river, .55), hit(embers, .6, .12, .8), hit(embers, .75, .42, .6)],
+  "ferry-bell": [hit(steel, .5), hit(steel, .66, 0, .3), hit(creak, .9, .5, .12)],
+  "spring-warm": [hit(river, .8), hit(plunks, .7, .12, .6), hit(plunks, .85, .38, .5)],
+  "spring-cold": [hit(snow, .8), hit(ice, 1.1, .3, .7)],
+  "ice-plunge": [hit(ice, .85), hit(plunks, .5, .05, 1), hit(river, .75, .12, 1.1)],
+  "water-boil": [hit(river, .5), hit(plunks, .45, .1, .8), hit(plunks, .55, .34, .8), hit(plunks, .5, .6, .8)],
+  "torch-plant": [hit(impact("impactPlank_medium"), .85), hit(embers, .95, .13, .8)],
+  "blow-hammer": [hit(steel, .55), hit(heavy, .6, 0, .7), hit(plate, .6, .02, .4)],
+  "blow-hand": [hit(stone, .45), hit(heavy, .5, 0, .8), hit(stone, .62, .16, .5), hit(stone, .9, .34, .25)],
+  "blow-ice": [hit(ice, .7), hit(stone, .75, 0, .6), hit(heavy, .7, 0, .5)],
+  "blow-fire": [hit(embers, .5), hit(heavy, .55, 0, .9), hit(embers, .66, .16, .8)],
+  "blow-burst": [hit(heavy, .7), hit(embers, .6, .02, .9), hit(stone, 1.1, .1, .35)],
+  // Things of the valley and caves that were still only synthesised.
+  "world-fire-light": [hit(embers, .85), hit(embers, 1.15, .16, .5, .3)],
+  "world-gate": [hit(stone, .6, 0, .7), hit(creak, .62, .03, 1, .5), hit(timber, .55, .4, .8)],
+  "world-chest": [hit(latch, .9), hit(creak, 1.1, .05, .6, .4)],
+  "world-pot-break": [hit(stone, 1.8), hit(coins, 1.5, .03, .4, .2), hit(stone, 2.1, .1, .5)],
+  "trap-click": [hit(latch, 1.3)],
+  "trap-spikes": [hit(plate, 1.4), hit(stone, 1.3, 0, .4)],
+  "trap-blade": [hit(cloth, .8), hit(plate, 1.2, .05, .35, .25)],
+  "trap-rumble": [hit(cavern, .7), hit(stone, .55, .2, .5), hit(stone, .65, .5, .4)],
+  "trap-crumble": [hit(stone, .85), hit(stone, 1.1, .12, .7), hit(stone, 1.35, .22, .6)],
+  "trap-crash": [hit(stone, .5), hit(heavy, .55, 0, .8), hit(timber, .6, .05, .5)],
+  "foe-titan-slam": [hit(heavy, .5), hit(stone, .55, .02, .7)],
+  "body-fall": [hit(heavy, .85), hit(cloth, .8, .06, .5)],
+  "fire-sputter": [hit(embers, .85), hit(snow, 1.1, .04, .8, .25)],
+  "storm-gust": [hit(gale, 1.4, 0, 1, .8), hit(leaves, .6, .1, .3)],
+  "wood-pickup": [hit(wood, .95, 0, 1, .2)],
+  "feed": [hit(impact("impactWood_medium"), .85), hit(embers, 1, .06, .6, .35)],
+  "hearth-hit": [hit(timber, .8), hit(embers, .9, .02, .6)],
+  "amb-branch-creak": [hit(creak, .75)],
+  "amb-leaves": [hit(leaves, .6), hit(leaves, .75, .3, .6)],
   "amb-bridge": [hit(rpg("creak1", "creak2", "creak3"), .83, 0, 1, .56)],
 };
 // Clips already baked are kept, so a new cue mixed from them needs none of the sources.
@@ -214,7 +273,7 @@ const banks = Object.entries(cues).map(([event, recipe]) => {
     const level = Math.min(dbToGain(target - recorded.loudness), .88 / recorded.peak);
     // Keep the synthetic calls, movement rhythms and low end prominent in the new mixes.
     // Keep the buzzy vowel generator well behind the human voice in Hybrid.
-    const blend = event.startsWith("voice-") ? 16 : excerpts.has(layers[0].file) ? 1 : event.startsWith("foe-death-") ? .72 : event.startsWith("amb-move-") ? .9 : 1.3;
+    const blend = event.startsWith("voice-") ? 16 : /^(arch|tree)-/.test(event) ? .6 : event in REALM_SOUNDS ? .9 : excerpts.has(layers[0].file) ? 1 : event.startsWith("foe-death-") ? .72 : event.startsWith("amb-move-") ? .9 : 1.3;
     const hybrid = measureTones([...original, ...scaleTones(tones, level * blend)]);
     const trim = Math.min(dbToGain(target - hybrid.loudness), .88 / hybrid.peak);
     if (!Number.isFinite(level + trim)) throw Error(event);

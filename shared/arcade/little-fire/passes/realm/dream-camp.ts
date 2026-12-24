@@ -229,15 +229,20 @@ export function getWindowMeshes(): Mesh3D[] {
   return windowMeshes;
 }
 
-/** The rainbow window in its arch: colour runs inward through the panes while the way is open. */
-export function drawRainbowWindow(f: Pick<FrameCtx, "fb" | "sim">, cam: Cam3D, x: number, y: number, z: number, yaw: number, open: number): void {
+/**
+ * The rainbow window in its arch: colour runs inward through the panes while the way is open, and
+ * `stir` (0..1) sends ripples out from the middle, each pane swaying to and fro through the arch.
+ */
+export function drawRainbowWindow(f: Pick<FrameCtx, "fb" | "sim">, cam: Cam3D, x: number, y: number, z: number, yaw: number, open: number, stir = 0): void {
   const { fb, sim: s } = f, lights = fb.lights, glow = fb.glowPaint;
   if (!fb.gpuOnly) fb.setLights(null);
   getWindowMeshes().forEach((mesh, i) => {
     const wave = s.calm ? 0.5 : 0.5 + 0.5 * Math.sin(s.animT * 0.045 - i * 0.9);
     const k = open * (0.72 + 0.28 * wave);
     fb.glowPaint = Math.round(60 + 150 * k);
-    fb.drawMesh(cam, mesh, x, y, z, yaw, 1, 0.3 + 0.75 * k, 0.45 * k);
+    // Panes run from the rim in, so the wave leaves the middle first; the rim itself hardly moves.
+    const sway = s.calm || !stir ? 0 : Math.sin(s.animT * 0.3 + i * 1.1) * stir * open * Math.min(3.2, i * 0.7);
+    fb.drawMesh(cam, mesh, x - Math.sin(yaw) * sway, y + Math.cos(yaw) * sway, z, yaw, 1, 0.3 + 0.75 * k + 0.05 * Math.abs(sway), 0.45 * k);
   });
   fb.glowPaint = glow;
   if (!fb.gpuOnly) fb.setLights(lights);
@@ -341,8 +346,8 @@ export function getBranchArchMesh(id: string): Mesh3D {
     m.blob(0, 0, 23.2, 5.5, 4.0, 2.4, crag, 0, 0.2);
   } else if (id === "svartalfheim") {
     const basalt: FaceStyle = { c: "#2f2a2d", top: "#463d3a", topAt: 0.6, vary: 0.07 };
-    const bronze: FaceStyle = { c: "#9c703c", top: "#c89858", topAt: 0.58, vary: 0.06, finish: "metal" };
-    const iron: FaceStyle = { c: "#4e4c54", vary: 0.05, finish: "metal" };
+    const bronze: FaceStyle = { c: "#9c703c", top: "#c89858", topAt: 0.58, vary: 0.06, finish: "brushed" };
+    const iron: FaceStyle = { c: "#4e4c54", vary: 0.05, finish: "worn" };
     for (const side of [-1, 1]) {
       m.box(side * 9.5, 0, -1, 6.5, 6.5, 19, basalt);
       m.box(side * 9.5, -1.5, 17, 7.6, 7.4, 3.2, bronze);
@@ -545,7 +550,8 @@ function drawCamp(f: FrameCtx, cam: Cam3D, fireK: number): void {
     const yaw = p.rad - Math.PI / 2;
     if (b.id === "bifrost") {
       fb.drawMesh(cam, getBranchArchMesh(b.id), p.x, p.y, 0, yaw, 1, 1.1);
-      drawRainbowWindow(f, cam, p.x, p.y, 1.2, yaw, s.realmSystem.bifrostBlocked === "used" ? 0.2 : 1);
+      drawRainbowWindow(f, cam, p.x, p.y, 1.2, yaw, s.realmSystem.bifrostBlocked === "used" ? 0.2 : 1,
+        0.6 * Math.max(0, 1 - Math.hypot(s.hero.x - p.x, s.hero.y - p.y) / 46));
       continue;
     }
     fb.drawMesh(cam, getBranchArchMesh(b.id), p.x, p.y, 0, yaw, 1, s.day >= b.openDay ? 1.08 : 0.78);
@@ -562,7 +568,7 @@ function drawCamp(f: FrameCtx, cam: Cam3D, fireK: number): void {
   const watching = Math.hypot(s.hero.x - perch.x, s.hero.y - perch.y) < 95 ? s.hero : DREAM;
   const tailFlick = s.calm ? 0 : Math.sin(s.animT * 0.16) * 0.08;
   const rYaw = Math.atan2(watching.x - perch.x, perch.y - watching.y) + tailFlick;
-  fb.drawMesh(cam, getRatatoskrMesh(), perch.x, perch.y, PERCH + rBob, rYaw, 1, 1.15);
+  fb.drawMesh(cam, getRatatoskrMesh(), perch.x, perch.y, PERCH + rBob + s.realmSystem.welcomeHop, rYaw, 1, 1.15);
 
   // Keepsakes in the clearing: one glowing pip per lit Bifröst rune post, and sculpted keepsakes per cleared realm.
   const rs = s.realmSystem;

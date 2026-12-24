@@ -411,6 +411,35 @@ describe("The dream camp hub and Ratatoskr", () => {
     expect(sim.realmSystem.ratatoskrCard().lines[0]).toContain("3 FIRE");
   });
 
+  it("hops for a hero back from a realm, and has each camp speak of the trip once", () => {
+    const sim = atRoot(ROOT_DAY);
+    const rs = sim.realmSystem;
+    const hops = () => { let top = 0; for (let i = 0; i < 120; i++) { sim.step(); top = Math.max(top, rs.welcomeHop); } return top; };
+    rs.climb();
+    expect(hops()).toBe(0);
+    rs.lastTrip = { destination: "niflheim", outcome: "heimdall", emberLeft: 9, day: ROOT_DAY };
+    rs.realm!.t = 0;
+    expect(hops()).toBeGreaterThan(5);
+
+    const camp = new LittleFireSim(SIZE);
+    startOnDay(camp, 5);
+    const npc = camp.npcs[0];
+    npc.level = 0;
+    npc.discovered = true;
+    camp.npcs = [npc];
+    Object.assign(camp.hero, { x: npc.fireX + 30, y: npc.fireY });
+    camp.realmSystem.lastTrip = { destination: "niflheim", outcome: "heimdall", emberLeft: 9, day: 5 };
+    camp.step();
+    expect(npc.say).toContain("NIFLHEIM");
+    npc.sayTimer = 0;
+    camp.step();
+    expect(npc.sayTimer).toBe(0);
+    // Old news is let lie, and every realm has something said of it.
+    expect(camp.realmSystem.campTalk(0)).not.toBeNull();
+    camp.realmSystem.lastTrip = { destination: "helheim", outcome: "fell", emberLeft: 0, day: 3 };
+    expect(camp.realmSystem.campTalk(0)).toBeNull();
+  });
+
   it("puts Ratatoskr's card on screen in the camp, and takes it off again", () => {
     const sim = new LittleFireSim(SIZE);
     startOnDay(sim, 10);

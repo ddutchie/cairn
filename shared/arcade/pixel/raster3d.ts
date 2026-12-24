@@ -33,8 +33,12 @@ export interface Tri3D {
  * partly in its own colour and mirrors only faintly. Light behind or inside ice, crystal (gloss
  * otherwise), wax (and packed snow) and anything thin (leaves, cloth, caps, spirits) glows through
  * them. Wax and thin things mirror nothing.
+ *
+ * A fraction is wear, 0 to 0.4: `brushed` and `worn` are metal, `satin` is gloss (rubbed stone,
+ * oiled leather, varnish). The rougher, the wider and fainter the glint and the less it mirrors;
+ * rain smooths it again.
  */
-export const FINISH = { metal: 1, ice: 2, gloss: 3, crystal: 4, wax: 5, thin: 6 } as const;
+export const FINISH = { metal: 1, brushed: 1.2, worn: 1.4, ice: 2, gloss: 3, satin: 3.4, crystal: 4, wax: 5, thin: 6 } as const;
 
 export interface RigPointLight {
   x: number; y: number; z: number;

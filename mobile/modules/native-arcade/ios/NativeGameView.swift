@@ -1290,7 +1290,7 @@ final class NativeGameView: PlatformView {
         if let fg, fg.output.width == output.width, fg.output.height == output.height,
            fgInputSize == SIMD2(input.width, input.height) { return true }
         #if canImport(MetalFX)
-        guard #available(iOS 26.0, macOS 26.0, tvOS 27.1, *) else { return disableFrameGen("needs iOS 26") }
+        guard #available(iOS 26.0, macOS 26.0, tvOS 27.2, *) else { return disableFrameGen("needs iOS 26") }
         let d = MTLFXFrameInterpolatorDescriptor()
         d.colorTextureFormat = .rgba16Float
         d.outputTextureFormat = .rgba16Float
@@ -1350,7 +1350,7 @@ final class NativeGameView: PlatformView {
         let current = fg.color[fgCurrent]
         var generated = false
         #if canImport(MetalFX)
-        if fgHistory, #available(iOS 26.0, macOS 26.0, tvOS 27.1, *), let fi = fgInterpolator as? MTLFXFrameInterpolator, let motion {
+        if fgHistory, #available(iOS 26.0, macOS 26.0, tvOS 27.2, *), let fi = fgInterpolator as? MTLFXFrameInterpolator, let motion {
             fi.colorTexture = current
             fi.prevColorTexture = fg.color[fgCurrent ^ 1]
             fi.depthTexture = depth

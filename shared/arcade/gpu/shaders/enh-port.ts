@@ -301,7 +301,8 @@ void main() {
   base *= (1.0 - 0.22 * uLandWet.x * (1.0 - 0.85 * shelter)) * (1.0 - 0.16 * puddle);
   // Props and creatures soak too, their tops most.
   float propWet = uWetExtra.y * (0.55 + 0.45 * max(vNrm.z, 0.0));
-  base *= 1.0 - 0.16 * propWet;
+  // Stone, bark and thatch drink the rain and darken; what is polished only gets a film.
+  base *= 1.0 - (vFinish < 0.5 ? 0.28 : 0.1) * propWet;
   // The film of water rain leaves on everything open to the sky: patchy on the ground, thickest round puddles.
   float groundFilm = uLandWet.x * (1.0 - shelter) * wetPatch(vWorldPos.xy) * max(vNrm.z, 0.0);
   float film = max(groundFilm, propWet);
@@ -336,6 +337,9 @@ void main() {
   bool ice = vFinish > 1.5 && vFinish < 2.5;
   bool dull = vFinish > 4.5; // wax and thin things
   bool gloss = vFinish > 2.5 && !dull;
+  // How worn a metal or gloss is, 0 polished to 1: the finish's fraction (raster3d.ts). Rain fills the scratches.
+  float rough = metal ? (vFinish - 1.0) * 2.5 : (gloss && vFinish < 3.5 ? (vFinish - 3.0) * 2.5 : 0.0);
+  rough *= 1.0 - 0.65 * propWet;
   // Light from behind or within (ice, crystal, wax, thin things), before the material colours it.
   bool clear = ice || vFinish > 3.5;
   vec3 through = vec3(0.0);
@@ -375,7 +379,7 @@ void main() {
       }
       if (vFinish > 0.5 && pd > 0.0) {
         float nh = max(dot(n, normalize(l / max(d, 0.001) + vDir)), 0.0);
-        spec += uPtCol[i] * glintTint * (atten * ptVis * (metal ? 0.65 * pow(nh, 20.0) : (gloss ? 0.55 * pow(nh, 32.0) : (dull ? (vFinish < 5.5 ? 0.12 * pow(nh, 10.0) : 0.0) : 0.4 * pow(nh, 48.0)))));
+        spec += uPtCol[i] * glintTint * (atten * ptVis * (metal ? mix(0.65, 0.2, rough) * pow(nh, mix(20.0, 5.0, rough)) : (gloss ? mix(0.55, 0.16, rough) * pow(nh, mix(32.0, 7.0, rough)) : (dull ? (vFinish < 5.5 ? 0.12 * pow(nh, 10.0) : 0.0) : 0.4 * pow(nh, 48.0)))));
       }
       if (clear) {
         // No shadow term: these faces shade themselves, and that is the light let through.
@@ -464,11 +468,11 @@ void main() {
   oGlow = vec4(glowCol, min(splash / 60.0, 0.5));
   // Material tag: 0 = sky, 0.04 = self-emissive (flames/crystals, skip AO darkening),
   // 0.12 = matte surface (both lit & pre-shaded games like Tideglass),
-  // 0.12..0.77 = glossy/wet specular (shin >= 11), ice and gloss, 0.88 = metal (tinted SSR), 1.0 = water (full SSR).
-  float glossy = clamp((vEmit.w >= 11.0 ? vEmit.z * 0.65 : 0.0) + puddle * 0.62 + film * (groundFilm > 0.0 ? 0.06 : 0.2), 0.0, 0.65);
+  // 0.12..0.77 = glossy/wet specular (shin >= 11), ice and gloss, 0.84 (worn) .. 0.94 (polished) = metal (tinted SSR), 1.0 = water (full SSR).
+  float glossy = clamp((vEmit.w >= 11.0 ? vEmit.z * 0.65 : 0.0) + puddle * 0.62 + film * (groundFilm > 0.0 ? 0.06 : 0.3), 0.0, 0.65);
   if (ice) glossy = max(glossy, 0.5);
-  if (gloss) glossy = max(glossy, 0.2);
-  float mat = vEmit.x > 0.25 ? 0.04 : (isWater ? 1.0 : (metal ? 0.88 : 0.12 + glossy));
+  if (gloss) glossy = max(glossy, 0.2 * (1.0 - rough));
+  float mat = vEmit.x > 0.25 ? 0.04 : (isWater ? 1.0 : (metal ? 0.94 - 0.1 * rough : 0.12 + glossy));
   oNorm = vec4(n * 0.5 + 0.5, mat);
 
   vec3 c = clamp(floor(fogged + 0.5), 0.0, uGradeMax);

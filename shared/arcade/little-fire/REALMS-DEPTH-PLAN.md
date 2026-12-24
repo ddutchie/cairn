@@ -204,6 +204,8 @@ The original plan stopped after phase 2 to play the pilot. Each realm still has 
 
 ## Review for each realm
 
+The scripted runs (`npm run arcade:realms`) cover the first four. The rest need a person: none has been signed off by play yet.
+
 - [ ] The scripted run takes 45 seconds or more, meets at least 15 foes of three kinds, and loses HP. Jötunheim counts sleepers and hunters; Helheim may use eight foes.
 - [ ] The realm's rule forces at least two decisions that change the ember by 3 or more.
 - [ ] Every class can finish on its opening day with ordinary gear, and a careless run fails.

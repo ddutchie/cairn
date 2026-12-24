@@ -32,6 +32,8 @@ The additional CC0 sources below go in the same `field` directory. The cavern an
 | [Ice cracking by timbreknight](https://freesound.org/people/timbreknight/sounds/342546/) | [Ogg preview](https://cdn.freesound.org/previews/342/342546_3562222-lq.ogg) saved as `ice.ogg` |
 | [4 dry snow steps by Iwan “qubodup” Gabovitch](https://opengameart.org/content/4-dry-snow-steps) | [MP3 preview](https://opengameart.org/sites/default/files/ssd.mp3) saved as `ssd.mp3` |
 
+The World Tree's 29 cues (`shared/arcade/little-fire/realm-sounds.ts`) cover each arch, the way out, the root breaking ground, the lantern, what each realm lets you use, and a blow for each material that lands (`blow-*`). All but the runestone's chime layer recordings other cues already use, so they need no sources of their own. Another 19 cues of the valley and caves are mixed the same way: gates, traps, chests, pots, gusts, feeding the fire and the titan's slam. Attack warnings, birds, penguins, spells and weapon swings stay procedural.
+
 ### Hero and creature voices
 
 World auditions → Hero reactions plays a six-second sequence with the selected hero and enemy. The encounter is compressed for comparison. During play the hero waits 54 ticks after a distant call to react. Warnings cancel a pending response. A response has a 15-second cooldown and pain has a separate 100-tick cooldown. Pain follows a surviving hit and leaves the existing damage alert intact. Breath, effort and reactions share a pause to prevent overlapping lines. Enemy approach plays each creature’s call, movement and combat sequence.

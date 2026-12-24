@@ -229,7 +229,19 @@ Each cavern has a marked cache, usually in a side wing. Clear the room to choose
 
 **Lasting gifts** rise once, on a second full clear: the Giant's Hearthstone adds 15 and then 25 to all the hearth can hold, on top of upgrades, and the Dwarf-forged Grate takes 30% and then 40% off gusts and brute bites. Going home by the root gives no gift.
 
-Return reports retain the destination, outcome and actual hearth gain after caps.
+Return reports retain the destination, outcome and actual hearth gain after caps. For a day after, each wanderer camp has a line about the trip the first time the hero comes by (`campTalk`), and Ratatoskr hops when the hero climbs back up.
+
+The dream camp shows the valley's own camp: the same trees, stones, tent and runestone, where the seed put them. The Bifröst's arch holds a rainbow window that ripples as the hero nears it and after they step through.
+
+### Surfaces and weather on them
+
+A face's finish (`FINISH` in `pixel/raster3d.ts`) says how it takes light: metal, ice, gloss, crystal, wax or thin. Metal and gloss also carry wear. Blades, gilding and trim are polished; plate and fittings are brushed; old iron, hafts and forge work are worn; carved stone in the realms is satin. Wear widens and fades the glint and the reflection.
+
+Rain wets the ground and what stands on it. Matte things darken, worn metal smooths and shines, drops ring on the ground and the river, and the film dries off after. The wet patches belong to the ground, not the camera.
+
+### Touch
+
+A drag steers, a tap walks or acts, and a quick swipe dashes the way it went: 24 pixels or more, finger down to finger up within 13 ticks (`FLICK_REACH`, `FLICK_TICKS`). The dash button still works and they share one cooldown.
 
 ### What we are not porting
 

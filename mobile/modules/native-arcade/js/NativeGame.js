@@ -445,13 +445,15 @@ function evictMesh() {
 }
 /** Small or scattered metal only glints: a mirror a few pixels wide shows nothing, and its pipeline costs more over the whole mesh. */
 const MIRROR_AREA = 120, WAX = 5;
+/** Worn metal and satin (their finish's fraction, FINISH in raster3d.ts) glint but are not worth a ray. */
+const polished = finish => finish > 0 && finish < WAX && finish % 1 < 0.3;
 function mirrors(tris) {
   let area = 0, whole = 0;
   for (const t of tris) {
     const ux = t.bx - t.ax, uy = t.by - t.ay, uz = t.bz - t.az, vx = t.cx - t.ax, vy = t.cy - t.ay, vz = t.cz - t.az;
     const a = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
     whole += a;
-    if (t.finish && t.finish < WAX) area += a;
+    if (polished(t.finish)) area += a;
   }
   return area > MIRROR_AREA && area > whole * 0.2;
 }

@@ -105,6 +105,10 @@ final class SoundEngine {
     }
     private var sfxPending: [String: [PendingEffect]] = [:]
     private var staleEffects = 0
+    /// Of those, the ones every voice was too busy with something more important to play.
+    private var refusedEffects = 0
+    /// And the ones whose first render came too late, or came to nothing.
+    private var lateEffects: [String] = [] { didSet { if lateEffects.count > 60 { lateEffects.removeFirst() } } }
     private static let effectRate = 44100.0
     private var bedTargets: [String: Float] = [:]
     private var ambPlayers: [String: AVAudioPlayerNode] = [:]
@@ -345,8 +349,10 @@ final class SoundEngine {
                     print(String(format: "[AudioWatch] output silent %.0f ms with music playing", gap))
                 }
                 if self.staleEffects > 0 || !self.sfxPending.isEmpty {
-                    print("[AudioWatch] pending keys \(self.sfxPending.count), missed effects \(self.staleEffects)")
+                    print("[AudioWatch] pending keys \(self.sfxPending.count), missed effects \(self.staleEffects), \(self.refusedEffects) for want of a voice; late: \(self.lateEffects.joined(separator: ", "))")
                     self.staleEffects = 0
+                    self.lateEffects.removeAll()
+                    self.refusedEffects = 0
                 }
                 if self.voiceSteals > 0 {
                     print("[AudioWatch] \(self.voiceSteals) effect voices cut off in the last second")
@@ -825,7 +831,8 @@ final class SoundEngine {
 
     private func playSfx(_ event: String, gain: Float, x: Float, y: Float, z: Float, reverb: Float, priority: Int) {
         guard gain > 0.01 else { return }
-        if let buffer = sfxCache[event] {
+        if let buffer = sfxCache[event] ?? Self.loadCachedEffect(event) {
+            sfxCache[event] = buffer
             scheduleSfx(buffer, event: event, gain: gain, x: x, y: y, z: z, reverb: reverb, priority: priority)
             return
         }
@@ -842,12 +849,18 @@ final class SoundEngine {
             let requests = self.sfxPending.removeValue(forKey: event) ?? []
             guard rate == Self.effectRate, let buffer = Self.makeMonoBuffer(rate: rate, bytes: bytes) else {
                 self.staleEffects += requests.count
+                self.lateEffects.append(event + " (no sound)")
                 return
             }
             self.sfxCache[event] = buffer
+            Self.saveCachedEffect(event, bytes: bytes)
             let now = CACurrentMediaTime()
             for r in requests {
-                guard now - r.at < 0.25 else { self.staleEffects += 1; continue }
+                guard now - r.at < 0.25 else {
+                    self.staleEffects += 1
+                    self.lateEffects.append(String(format: "%@ (%.0f ms)", event, (now - r.at) * 1000))
+                    continue
+                }
                 self.scheduleSfx(buffer, event: event, gain: r.gain, x: r.x, y: r.y, z: r.z, reverb: r.reverb, priority: r.priority)
             }
         }
@@ -891,6 +904,7 @@ final class SoundEngine {
                 (slots[$0].priority, slots[$0].end) < (slots[$1].priority, slots[$1].end)
             }), slots[victim].priority <= priority else {
                 staleEffects += 1
+                refusedEffects += 1
                 return nil
             }
             index = victim
@@ -1166,6 +1180,32 @@ final class SoundEngine {
         withUnsafeBytes(of: &r) { out.append(contentsOf: $0) }
         out.append(bytes)
         try? out.write(to: url, options: .atomic)
+    }
+
+    /// Rendered effects, kept between launches: a first play that has to wait for its render comes too
+    /// late to be heard. The folder belongs to one build of the app, since the next may sound different.
+    private static let effectCacheDir: URL? = {
+        let files = FileManager.default
+        guard let base = files.urls(for: .cachesDirectory, in: .userDomainMask).first,
+              let app = Bundle.main.executableURL,
+              let built = (try? files.attributesOfItem(atPath: app.path))?[.modificationDate] as? Date else { return nil }
+        let prefix = "alittlefire-effects-", name = prefix + String(Int(built.timeIntervalSince1970))
+        for old in (try? files.contentsOfDirectory(atPath: base.path)) ?? [] where old.hasPrefix(prefix) && old != name {
+            try? files.removeItem(at: base.appendingPathComponent(old))
+        }
+        let dir = base.appendingPathComponent(name, isDirectory: true)
+        try? files.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }()
+
+    private static func loadCachedEffect(_ key: String) -> AVAudioPCMBuffer? {
+        guard let url = effectCacheDir?.appendingPathComponent(key + ".pcm"), let data = try? Data(contentsOf: url) else { return nil }
+        return makeMonoBuffer(rate: effectRate, bytes: data)
+    }
+
+    private static func saveCachedEffect(_ key: String, bytes: Data) {
+        guard let url = effectCacheDir?.appendingPathComponent(key + ".pcm") else { return }
+        DispatchQueue.global(qos: .utility).async { try? bytes.write(to: url, options: .atomic) }
     }
 
     private func playStinger(_ id: String) {

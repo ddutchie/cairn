@@ -279,8 +279,7 @@ export class Bifrost extends RoomRealm {
 
   private kindled(at: StageMark): void {
     this.s.burst(at.x, at.y, at.z + 22, "#ffd58c", 18);
-    this.s.soundAt("world-fire-light", at);
-    this.s.events.push("feed");
+    this.s.soundAt("rune-light", at);
   }
 
   // ── Snuffers ───────────────────────────────────────────────────────────────

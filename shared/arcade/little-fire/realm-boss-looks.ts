@@ -21,7 +21,7 @@ export const REALM_BOSS_LOOKS: Record<RealmBossLook, RealmBossBody> = {
   // The Smith's iron giant, one side never plated: bare frame with the fire showing through.
   unfinished: {
     body: "slam",
-    stone: { hideA: "#4a4a54", hideB: "#3e3e48", plate: "#70707e", trim: "#a8783e", shadow: "#201d22", finish: "metal" },
+    stone: { hideA: "#4a4a54", hideB: "#3e3e48", plate: "#70707e", trim: "#a8783e", shadow: "#201d22", finish: "brushed" },
     shape: { scale: 2.05 },
     sample(x, y, z, was) {
       const dx = x - 9, dy = y - 6;

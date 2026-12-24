@@ -312,9 +312,10 @@ void main() {
     // --- Screen-Space Reflections (SSR) on water & glossy/wet surfaces ---
     bool useSsr = uQuality > 0.5 || (uDebugView > 5.5 && uDebugView < 6.5);
     if (useSsr && mat > 0.24) {
-      // Metal (0.88): soft, and in its own colour.
+      // Metal (0.84 worn .. 0.94 polished): soft, and in its own colour.
       bool metal = mat > 0.82 && mat < 0.97;
-      float reflStrength = metal ? 0.6 : clamp((mat - 0.18) / 0.82, 0.0, 1.0);
+      float worn = metal ? clamp((0.94 - mat) * 10.0, 0.0, 1.0) : 0.0;
+      float reflStrength = metal ? 0.6 - 0.48 * worn : clamp((mat - 0.18) / 0.82, 0.0, 1.0);
       vec3 R = reflect(-V, N);
       if (dot(R, N) > 0.0) {
         float maxDist = 180.0;
@@ -330,7 +331,7 @@ void main() {
           float edge = smoothstep(0.0, 0.08, min(min(hitUv.x, 1.0 - hitUv.x), min(hitUv.y, 1.0 - hitUv.y)));
           float distFade = 1.0 - smoothstep(0.65, 1.0, tCur / maxDist);
           // Smooth water stays crisp (LOD 0); glossy/wet surfaces sample mip-softened reflections.
-          float ssrLod = (1.0 - reflStrength) * 2.2;
+          float ssrLod = (1.0 - reflStrength) * 2.2 + worn;
           hitCol = textureLod(uScene, hitUv, ssrLod).rgb + texture(uBloom, hitUv).rgb * 0.65;
           hitK = edge * distFade;
         }

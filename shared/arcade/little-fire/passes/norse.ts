@@ -132,11 +132,11 @@ export function bedroll(index: number): Mesh3D {
   return mesh;
 }
 
-const iron: FaceStyle = { c: "#536073", finish: "metal" }, brass: FaceStyle = { c: "#efb854", finish: "metal" };
+const iron: FaceStyle = { c: "#536073", finish: "worn" }, brass: FaceStyle = { c: "#efb854", finish: "metal" };
 
 /** Front faces local +Y. Alternate painted wedges around a raised centre. */
 function roundel(m: LowPoly, x: number, y: number, z: number, paint: string) {
-  m.seg([x, y, z], [x, y + .8, z], 4.5, 4.5, 12, { c: "#bec4c5", finish: "metal" });
+  m.seg([x, y, z], [x, y + .8, z], 4.5, 4.5, 12, { c: "#bec4c5", finish: "brushed" });
   for (let i = 0; i < 12; i++) {
     const a = i * Math.PI / 6, b = a + Math.PI / 6;
     m.tri([x, y + 1.2, z], [x + 3.8 * Math.cos(a), y + .9, z + 3.8 * Math.sin(a)],

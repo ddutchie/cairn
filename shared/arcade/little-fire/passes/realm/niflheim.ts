@@ -16,7 +16,7 @@ import { floorDisc, floorRing, mesh, type RealmKit } from "./kit";
 const SNOW: FaceStyle = { c: "#a9c0d4", top: "#e2eef8", topAt: 0.5, vary: 0.05, finish: "wax" };
 const ICE: FaceStyle = { c: "#4f94c4", top: "#a4daf4", topAt: 0.6, vary: 0.08, finish: "ice" };
 const DEEP: FaceStyle = { c: "#2b5f92", top: "#5da5d6", topAt: 0.6, vary: 0.1, finish: "ice" };
-const BASALT: FaceStyle = { c: "#36424e", top: "#566876", topAt: 0.6, vary: 0.1 };
+const BASALT: FaceStyle = { c: "#36424e", top: "#566876", topAt: 0.6, vary: 0.1, finish: "satin" };
 const WATER: FaceStyle = { c: "#3f9fa4", vary: 0.03, finish: "ice" };
 const COLDWATER: FaceStyle = { c: "#3d6f8c", vary: 0.03, finish: "ice" };
 const PLANK: FaceStyle = { c: "#4e4038", top: "#75645a", topAt: 0.6, vary: 0.1 };
@@ -80,7 +80,7 @@ const getShipMesh = mesh(0x53484950, m => {
   for (let i = -5; i <= 5; i++) m.box(i * 12, 1, 0.7, 1, 35, 0.7, TAR);
   // North side, its shields still up.
   for (let j = 0; j < 4; j++) m.box(0, 20 + j * 1.3, j * 5, 146 - j * 2, 3, 5.2, j % 2 ? PLANK : TAR);
-  for (let i = -5; i <= 5; i++) m.column(i * 12.4, 17.6, 9, 4.4, 1.3, 8.6, 9, i % 2 ? SAIL : { c: "#b7a05c", top: "#d2bd78", topAt: 0.6, vary: 0.05, finish: "metal" });
+  for (let i = -5; i <= 5; i++) m.column(i * 12.4, 17.6, 9, 4.4, 1.3, 8.6, 9, i % 2 ? SAIL : { c: "#b7a05c", top: "#d2bd78", topAt: 0.6, vary: 0.05, finish: "brushed" });
   // South side: a low broken edge.
   for (const [x, w, z] of [[-52, 34, 5], [-26, 14, 3], [28, 20, 4], [50, 22, 6]]) m.box(x, -18, 0, w, 3, z, PLANK);
   for (let i = -4; i <= 4; i++) if (i && Math.abs(i) !== 1) m.seg([i * 13, -18, 0], [i * 13.4, -21, 8 + (i % 3) * 2], 1.3, 0.8, 5, TAR);

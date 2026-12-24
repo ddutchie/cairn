@@ -154,7 +154,7 @@ export class CutawaySystem {
 
   private treeBreaksGround(c: Cutaway): void {
     const since = c.t - TREE_RISE.at;
-    if (since === 0) this.ctx.events.push("sting-cave");
+    if (since === 0) this.ctx.events.push("tree-rise", "sting-cave");
     if (since < 0 || since > TREE_RISE.len * 0.7 || since % 12) return;
     const randomState = this.ctx.rand.state;
     this.ctx.dust(c.x + (since % 24 ? 18 : -18), c.y + 6, c.z, "#a0907c", 14, 1.6);

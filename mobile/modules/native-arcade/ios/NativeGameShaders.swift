@@ -1035,7 +1035,8 @@ extension NativeGameView {
         } else if (in.material.w >= 0.0 && in.material.w < 0.01) {
             // Props and creatures soak in the rain too, their tops most (u[66].x is 0 underground).
             propWet = u[66].x * (0.55 + 0.45 * max(n.z, 0.0));
-            base *= 1.0 - 0.16 * propWet;
+            // Stone, bark and thatch drink the rain and darken; what is polished only gets a film.
+            base *= 1.0 - (in.finish < 0.5 ? 0.28 : 0.1) * propWet;
             film = propWet;
         }
         bool river = in.material.w < 0.0;
@@ -1083,6 +1084,9 @@ extension NativeGameView {
         float3 light = float3(1.0);
         float3 view = normalize(u[0].xyz - in.world);
         bool metal = in.finish > 0.5 && in.finish < 1.5, dull = in.finish > 4.5, gloss = in.finish > 2.5 && !dull;
+        // How worn a metal or gloss is, 0 polished to 1: the finish's fraction (raster3d.ts). Rain fills the scratches.
+        float rough = metal ? (in.finish - 1.0) * 2.5 : gloss && in.finish < 3.5 ? (in.finish - 3.0) * 2.5 : 0.0;
+        rough *= 1.0 - 0.65 * propWet;
         // Light from behind or within (ice, crystal, wax, thin things), before the material colours it.
         bool clear = (in.finish > 1.5 && in.finish < 2.5) || in.finish > 3.5;
         float3 through = 0.0;
@@ -1246,7 +1250,7 @@ extension NativeGameView {
                 if (in.finish > 0.5) {
                     float3 toLight = delta / max(d, 0.01);
                     float nh = saturate(dot(n, normalize(toLight + view))) * step(0.0, dot(n, toLight));
-                    glint += c.xyz * (c.w * reach * reach * pointVisibility * (metal ? 0.65 * pow(nh, 20.0) : gloss ? 0.55 * pow(nh, 32.0) : dull ? (in.finish < 5.5 ? 0.12 * pow(nh, 10.0) : 0.0) : 0.4 * pow(nh, 48.0)));
+                    glint += c.xyz * (c.w * reach * reach * pointVisibility * (metal ? mix(0.65, 0.2, rough) * pow(nh, mix(20.0, 5.0, rough)) : gloss ? mix(0.55, 0.16, rough) * pow(nh, mix(32.0, 7.0, rough)) : dull ? (in.finish < 5.5 ? 0.12 * pow(nh, 10.0) : 0.0) : 0.4 * pow(nh, 48.0)));
                 }
                 if (clear) {
                     // No shadow term: these faces shade themselves, and that is the light let through.
@@ -1273,7 +1277,7 @@ extension NativeGameView {
         if (film > 0.02) {
             bool ground = in.flags.z > 0.5;
             lit = mix(lit, rtSky(ground ? float3(0.0, 0.0, 1.0) : reflect(-view, n), u),
-                      film * (ground ? 0.2 : 0.07 + 0.5 * pow(fresnel, 4.0)) * (1.0 - puddle) * saturate(viewAO * 1.4));
+                      film * (ground ? 0.2 : 0.1 + 0.6 * pow(fresnel, 4.0)) * (1.0 - puddle) * saturate(viewAO * 1.4));
         }
         // Drops landing: bright rings on standing water, fainter on wet earth.
         float3 splash = min(light, 1.2) * (rings.z * (river ? 0.3 : max(0.24 * puddle, 0.035 * film)));
@@ -1294,17 +1298,17 @@ extension NativeGameView {
         float3 ssrColor = 0.0;
         float ssrK = 0.0;
         #if NATIVE_RT
-        if (nativeWaterRT && traced && in.finish > 0.5 && !dull) {
+        if (nativeWaterRT && traced && in.finish > 0.5 && !dull && rough < 0.8) {
             // Polished, not a mirror: each frame's ray leans a little differently and TAA blurs them together.
             float3 xi = float3(fract(blueNoise.read(uint2(in.position.xy) & 63u).gr + u[78].w * float2(0.7548777, 0.5698403)), 0.0);
             xi.z = fract(xi.x + xi.y * 1.618034);
-            float3 r = normalize(reflect(-view, n) + (xi - 0.5) * (metal ? 0.07 : gloss ? 0.09 : 0.05));
+            float3 r = normalize(reflect(-view, n) + (xi - 0.5) * ((metal ? 0.07 : gloss ? 0.09 : 0.05) + 0.25 * rough));
             if (dot(r, n) < 0.0) r = reflect(r, n);
             float3 reflection = rtSky(r, u);
             RTHit h = rtCast(in.world + n * 0.15, r, 260.0, rtScene, rtMaterials);
             if (h.hit) reflection = rtShade(h, u);
             float fBase = metal ? 0.34 : gloss ? 0.16 : 0.45;
-            float k = (fBase + (1.0 - fBase) * pow(fresnel, 4.0)) * 0.78 * saturate(viewAO * 1.4);
+            float k = (fBase + (1.0 - fBase) * pow(fresnel, 4.0)) * 0.78 * (1.0 - 0.7 * rough) * saturate(viewAO * 1.4);
             // One bright ember in a jittered ray would sparkle for a second.
             reflection = min(reflection, 1.0) * mix(float3(1.0), glintTint, 0.8);
             // Metal keeps more of its own light than it gives up: the dark roof it mirrors would only dull it.

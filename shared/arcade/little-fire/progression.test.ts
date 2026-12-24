@@ -1045,6 +1045,34 @@ describe("Cavern expedition", () => {
     expect(caveSim.hero.y).toBeGreaterThan(caveStartY + 20);
   });
 
+  it("dashes the way of a quick swipe, and still steers with a slow drag or a short one", () => {
+    const swipe = (sim: LittleFireSim, dx: number, dy: number, ticks: number) => {
+      sim.hero.dashCd = sim.hero.dashTimer = 0;
+      sim.down(116, 170);
+      for (let i = 1; i <= ticks; i++) { sim.move(116 + dx * i / ticks, 170 + dy * i / ticks); sim.step(); }
+      sim.up();
+      return sim.hero.dashTimer > 0;
+    };
+    const sim = new LittleFireSim({ width: 233, height: 320, inputMode: "touch" });
+    sim.startGame("melee");
+    for (const place of [sim, openCave()]) {
+      expect(swipe(place, 40, 0, 6)).toBe(true);
+      expect(place.hero.dashVx).toBeGreaterThan(6);
+      // Up the screen is away from the camera.
+      expect(swipe(place, 0, -40, 6)).toBe(true);
+      expect(place.hero.dashVy).toBeGreaterThan(6);
+      expect(place.dragOrigin).toBeNull();
+      expect(swipe(place, 40, 0, 30)).toBe(false);
+      expect(swipe(place, 12, 0, 6)).toBe(false);
+    }
+    // Not again before the dash is ready, and never from under a panel.
+    sim.hero.dashCd = 40;
+    sim.down(116, 170); sim.move(160, 170); sim.up();
+    expect(sim.hero.dashTimer).toBe(0);
+    sim.showSheet = true;
+    expect(swipe(sim, 40, 0, 6)).toBe(false);
+  });
+
   it("routes a room with no onward edge back to the other end of its incoming edge", () => {
     let checked = 0;
     for (let seed = 1; seed <= 60; seed++) {

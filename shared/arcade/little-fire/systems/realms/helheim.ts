@@ -190,7 +190,7 @@ export class Helheim extends RoomRealm {
 
   private raise(): void {
     this.raised = RAISE_TICKS;
-    this.s.events.push("world-fire-light");
+    this.s.events.push("lantern-raise");
     this.pop("LANTERN HIGH", this.s.hero, "#ffd58c", 40);
     for (const e of this.s.enemies) {
       if (e.hp > 0 && this.isDead(e) && this.lit(e.x, e.y)) this.s.damageEnemy(e, RAISE_BURN * 2, 0, 0);
@@ -334,7 +334,7 @@ export class Helheim extends RoomRealm {
     return this.bells.map(at => ({ at, reach: BELL_REACH, prompt: () => ({ label: "RING FOR THE FERRY", can: true, act: () => {
       const f = this.ferry;
       f.to = this.s.hero.y > f.north ? f.north : f.south;
-      this.s.soundAt("world-gate", this.s.hero);
+      this.s.soundAt("ferry-bell", this.s.hero);
       this.pop("THE FERRY COMES", this.s.hero, "#9b8ac4", 60);
     } }) }));
   }

@@ -140,6 +140,10 @@ export interface SimCtx {
   dragCurrent: LittleFireSim["dragCurrent"];
   dragMoved: LittleFireSim["dragMoved"];
   readonly cave: CaveMode["cave"];
+  /** What the camps say of the hero's last trip to a realm (`RealmSystem.campTalk`). */
+  readonly campTalk: RealmSystem["campTalk"];
+  /** How that trip ended: a new object for each trip. */
+  readonly lastTrip: RealmSystem["lastTrip"];
   /** A climb up the World Tree in progress (see `realm.ts`). */
   readonly realm: RealmSystem["realm"];
   /** Heimdall's horn thins tonight's raid, and his word rides the dusk ticker. */

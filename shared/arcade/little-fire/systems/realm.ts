@@ -121,6 +121,8 @@ export interface RealmState {
   crossed: boolean;
   /** Ticks since the climb began (the arrival fades in). */
   t: number;
+  /** `t` when the hero stepped through an arch: its window still ripples behind them. */
+  through?: number;
   /** Niflheim rime-ice glide velocity. */
   iceVx?: number;
   iceVy?: number;
@@ -185,6 +187,16 @@ export type RealmCtx = Pick<SimCtx,
   readonly clearMovementInput: () => void;
   /** Set out a gear cache at a spot in a realm (null takes it away). It is the cavern's cache: one claim a day. */
   readonly offerVault: (at: { x: number; y: number; z: number } | null) => void;
+};
+
+/** What the camps say to a hero who came home from a realm with its gift. */
+const HOME_TALK: Readonly<Record<string, readonly string[]>> = {
+  bifrost: ["YOU CROSSED THE RAINBOW! DID HEIMDALL SMILE?", "THERE IS COLOUR ON YOUR BOOTS STILL.", "WE SAW THE BRIDGE BURN BRIGHT LAST NIGHT."],
+  niflheim: ["YOUR CLOAK IS STILL WHITE FROM NIFLHEIM.", "YOU WARMED THE GREAT SPRING? SIT, THAW.", "I CAN HEAR THE FROST CRACKING OFF YOU."],
+  jotunheim: ["YOU WALKED PAST SLEEPING GIANTS? HUSH!", "THE HILLS SNORED ALL NIGHT. YOUR DOING?", "JOTUNHEIM, AND NOT ONE FOOTPRINT ON YOU."],
+  svartalfheim: ["YOU SMELL OF DWARF FORGES. GOOD IRON DOWN THERE?", "THE DWARVES LET YOU LEAVE? THEY LIKE YOU.", "I FELT THE HAMMERS THROUGH THE GROUND."],
+  muspelheim: ["YOUR EYEBROWS WILL GROW BACK, FRIEND.", "YOU CARRIED FIRE OUT OF MUSPELHEIM? BOLD.", "THE SKY WAS RED IN THE SOUTH. WAS THAT YOU?"],
+  helheim: ["YOU CAME BACK FROM HEL. FEW CAN SAY SO.", "DID YOU SEE ANYONE WE KNEW DOWN THERE?", "YOU LOOK PALE. STAY BY THE FIRE A WHILE."],
 };
 
 export class RealmSystem {
@@ -507,11 +519,12 @@ export class RealmSystem {
 
   /** Set out into a realm built of rooms. */
   private enterRooms(r: RealmState, rooms: RoomRealm): void {
-    Object.assign(r, { rooms, stage: rooms.stage, marks: rooms.marks, emberMax: Math.max(r.emberMax, r.ember) });
+    Object.assign(r, { rooms, stage: rooms.stage, marks: rooms.marks, emberMax: Math.max(r.emberMax, r.ember), through: r.t });
     this.ctx.resetRoutes();
     this.ctx.enemies.length = 0;
     Object.assign(this.ctx.hero, rooms.at("@")[0], { yaw: 0, vx: 0, vy: 0, dashTimer: 0 });
     this.ctx.clearMovementInput();
+    if (r.kind !== "greybox") this.ctx.soundAt(`arch-${r.kind}`, this.ctx.hero);
   }
 
   /** One tick in a realm built of rooms, and its end. */
@@ -677,8 +690,7 @@ export class RealmSystem {
     r.emberMax = Math.max(r.emberMax, r.ember);
     const h = this.ctx.hero;
     this.ctx.burst(h.x, h.y, h.z + 12, "#ffb35c", 12);
-    this.ctx.soundAt("world-fire-light", h);
-    this.ctx.events.push("feed");
+    this.ctx.soundAt("ember-draw", h);
     this.ctx.pops.push({ text: `+${EMBER_STEP} EMBER · HEARTH ${Math.round(fire.fuel)}`, color: "#ffb35c", x: h.x, y: h.y, z: h.z + 30, life: 60 });
     return true;
   }
@@ -718,6 +730,7 @@ export class RealmSystem {
   talkToRatatoskr(): boolean {
     if (!this.atRatatoskr) return false;
     this.ratatoskrTalked++;
+    this.ctx.soundAt("ratatoskr", this.ratatoskr);
     this.ctx.openStoryCard(this.ratatoskrCard());
     return true;
   }
@@ -759,6 +772,26 @@ export class RealmSystem {
       lines: [opener, gossip],
       costs,
     };
+  }
+
+  /** How high Ratatoskr is off his stone: three hops of welcome for a hero back from a realm. */
+  get welcomeHop(): number {
+    const t = (this.realm?.t ?? 0) - 24;
+    if (this.ctx.calm || !this.lastTrip || !this.inCamp || t < 0 || t >= 66) return 0;
+    return Math.sin((t % 22) / 22 * Math.PI) * (9 - Math.floor(t / 22) * 2);
+  }
+
+  /** What the camps make of the hero's last trip, today's or yesterday's: a line each, by who is asked. */
+  campTalk(who: number): string | null {
+    const trip = this.lastTrip;
+    if (!trip?.destination || this.ctx.day - trip.day > 1) return null;
+    const place = trip.destination.toUpperCase();
+    const lines = trip.outcome === "fell"
+      ? [`${place} THREW YOU BACK? REST BY MY FIRE.`, `I HEARD ${place} PUT YOUR LANTERN OUT.`, `NOBODY WINS ${place} THE FIRST TIME. EAT SOMETHING.`]
+      : trip.outcome === "back"
+        ? [`YOU SAW ${place} AND TURNED ROUND. GOOD SENSE.`, `${place} WILL STILL BE THERE TOMORROW.`, `HOME FROM ${place} IN ONE PIECE. THAT COUNTS.`]
+        : HOME_TALK[trip.destination] ?? [`THEY SAY YOU WALKED ${place} AND CAME HOME.`];
+    return lines[who % lines.length];
   }
 
   /** Ratatoskr's line for the dawn ticker, from day 4 onward. */
@@ -1195,6 +1228,7 @@ export class RealmSystem {
         Object.assign(h, { x: root.x, y: root.y - 30, yaw: Math.PI, vx: 0, vy: 0, dashTimer: 0 });
         h.z = this.ctx.surfaceZ(h.x, h.y);
       }
+      this.ctx.soundAt("tree-out", h);
       this.ctx.banner(ember > 0 ? `BACK IN THE VALLEY · ${Math.round(ember)} FIRE BACK TO THE HEARTH` : "BACK IN THE VALLEY", "#c8b4ff");
       return;
     }
