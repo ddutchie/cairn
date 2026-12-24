@@ -96,6 +96,7 @@ function useSelection(): Selection {
 
 /** Reset the selection (e.g. after a workspace switch unmounts the data). */
 export function resetProjectsSelection() {
+  lastProjectId = null;
   setSelection({ projectId: null, view: "overview", noteId: null, cardId: null, composing: false });
 }
 
@@ -239,11 +240,12 @@ export function ProjectsSplitView({
   // The sidebar is a flat list of projects: choosing one keeps the current view
   // (Overview / Notes / Board / Calendar) and closes any open item; the views
   // themselves are switched by the segmented control in the project column.
+  // Reopening the project just left (two panes: Back) keeps its open item or draft.
   const onProjectSelect = useCallback((id: string) => {
+    const same = id === (selection.projectId ?? lastProjectId);
     setSelection({
       projectId: id,
-      ...(id !== selection.projectId ? { noteId: null, cardId: null } : {}),
-      composing: false,
+      ...(same ? {} : { noteId: null, cardId: null, composing: false }),
     });
   }, []);
   // Collapsed at the root (nothing chosen yet) no row is highlighted: the fallback
@@ -518,9 +520,10 @@ export function ProjectsSplitView({
   const sidebar = (
     <ProjectsTreeSidebar title={workspaceName} list={projectsList} onWorkspaceSwitched={onWorkspaceSwitched} onOpenNote={showNoteInSplitView} refreshKey={boardVersion} actionsInDetail={actionsInDetail} />
   );
-  // Popping the project view (Back or swipe) is what deselects the project.
+  // Popping the project view (Back or swipe) is what deselects the project. The
+  // right pane stays as it is: clearing it would throw away an unsaved draft.
   const onPanePath = (path: string[]) => {
-    if (path.length === 0) setSelection({ projectId: null, noteId: null, cardId: null, composing: false });
+    if (path.length === 0) setSelection({ projectId: null });
   };
 
   const toggleSidebar = () => setVisibility((v) => (v === "detailOnly" ? "all" : "detailOnly"));
