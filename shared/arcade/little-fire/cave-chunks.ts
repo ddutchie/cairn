@@ -126,7 +126,7 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
         ax: t.ax * c - t.ay * s + x - ox, ay: t.ax * s + t.ay * c + y - oy, az: t.az * scale + z,
         bx: t.bx * c - t.by * s + x - ox, by: t.bx * s + t.by * c + y - oy, bz: t.bz * scale + z,
         cx: t.cx * c - t.cy * s + x - ox, cy: t.cx * s + t.cy * c + y - oy, cz: t.cz * scale + z,
-        r: t.r, g: t.g, b: t.b,
+        r: t.r, g: t.g, b: t.b, finish: t.finish,
       });
     }
   };

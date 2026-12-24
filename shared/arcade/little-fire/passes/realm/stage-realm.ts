@@ -21,7 +21,7 @@ import { drawActionButton, drawBossBar, drawHudHealth } from "../hud/hud";
 import { drawStageProps, drawStageTerrain } from "../stage";
 import { drawStageFoes } from "../stage-foes";
 import { drawUsables, drawUsePointer, type Usable } from "../usable";
-import type { RealmKit } from "./kit";
+import { poolTile, type RealmKit } from "./kit";
 import {
   budgetRealmLights, drawBoundEmberHud, drawRealmFx, drawRealmOverlay, drawWarmMotes, lanternFlicker,
 } from "./shared";
@@ -94,6 +94,15 @@ function drawPools(f: FrameCtx, cam: Cam3D, rooms: RoomRealm, kit: RealmKit): vo
     const room = rooms.roomAt(at.y), pool = kit.pool(rooms, room, t, char, at);
     if (!pool) continue;
     const lift = pool.z ?? 3;
+    if (pool.surface) {
+      const [r, g, b] = pool.rgb, peak = Math.max(r, g, b, 1), ice = pool.surface === "ice";
+      const hue = Math.round((r / peak) * 15) << 8 | Math.round((g / peak) * 15) << 4 | Math.round((b / peak) * 15);
+      fb.setLights(lights);
+      // Ice keeps a little light of its own, so the floor reads beyond the lantern.
+      fb.drawMesh(cam, poolTile(hue, ice), at.x, at.y, at.z + lift, 0, 1, peak / 255, ice ? 0.24 : 0, ice ? 0 : 1.15, ice ? 0 : 14);
+      fb.setLights(null);
+      continue;
+    }
     const wave = 0.9 + 0.1 * Math.sin(at.x * 0.13 + at.y * 0.09 + t * 0.05) + 0.06 * Math.sin(at.x * 0.31 - t * 0.09);
     // Slow darker rafts drift across it, so it never reads as one flat sheet.
     const raft = Math.sin(at.x * 0.21 + t * 0.011) * Math.sin(at.y * 0.17 - t * 0.008 + at.x * 0.05) > 0.45 ? 0.74 : 1;

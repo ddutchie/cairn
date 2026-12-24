@@ -15,11 +15,13 @@ const STONE: FaceStyle = { c: "#3a3648", top: "#5a546c", topAt: 0.55, vary: 0.08
 const SLATE: FaceStyle = { c: "#2a2736", top: "#423d54", topAt: 0.55, vary: 0.08 };
 const BONE: FaceStyle = { c: "#8e8894", top: "#bdb4c2", topAt: 0.6, vary: 0.06 };
 const ROOT: FaceStyle = { c: "#3c3034", top: "#5e4c4e", topAt: 0.55, vary: 0.12 };
-const IRON: FaceStyle = { c: "#6a6e84", top: "#a6acca", topAt: 0.6, vary: 0.07 };
+const IRON: FaceStyle = { c: "#6a6e84", top: "#a6acca", topAt: 0.6, vary: 0.07, finish: "metal" };
 const RUST: FaceStyle = { c: "#6b4238", top: "#8a5848", topAt: 0.6, vary: 0.1 };
-const WAX: FaceStyle = { c: "#a8a0c4", top: "#d8d0ec", topAt: 0.6, vary: 0.04 };
+const WAX: FaceStyle = { c: "#a8a0c4", top: "#d8d0ec", topAt: 0.6, vary: 0.04, finish: "wax" };
+/** A corpse candle burns down from the skull. */
+const TALLOW: FaceStyle = { ...BONE, finish: "wax" };
 const NAIL: FaceStyle = { c: "#a39a8c", top: "#cfc6b2", topAt: 0.55, vary: 0.12 };
-const CLOTH: FaceStyle = { c: "#52405e", top: "#6e587c", topAt: 0.6, vary: 0.08 };
+const CLOTH: FaceStyle = { c: "#52405e", top: "#6e587c", topAt: 0.6, vary: 0.08, finish: "thin" };
 
 let helMesh: Mesh3D | null = null;
 /** Chunky voxel Hel: half living pale skin, half spectral dark-blue shadow, hooded cloak. */
@@ -92,7 +94,7 @@ const getGreatRootMesh = mesh(0x47524f54, m => {
 });
 const getCandleMesh = mesh(0x43414e44, m => {
   m.column(0, 0, 0, 7, 5.6, 3, 7, SLATE);
-  m.column(0, 0, 3, 2.6, 2.2, 13, 6, BONE, { jitter: 0.08 });
+  m.column(0, 0, 3, 2.6, 2.2, 13, 6, TALLOW, { jitter: 0.08 });
   m.blob(0, 0, 18, 4, 3.6, 3.6, BONE, 1, 0.08);
   m.box(-1.5, -3.4, 18, 1.4, 1.2, 1.6, SLATE);
   m.box(1.5, -3.4, 18, 1.4, 1.2, 1.6, SLATE);
@@ -217,7 +219,7 @@ export const HELHEIM_KIT: RealmKit<Helheim> = {
   spark: { color: "#9b8ac4", flash: [0.62, 0.56, 0.88] },
   sea: { rgb: [14, 12, 24], glow: 20, z: -60 },
   poolChars: "~f",
-  pool: (_realm, _room, _t, char) => ({ rgb: [30, 34, 56], glow: 40, z: char === "f" ? -8 : 10 }),
+  pool: (_realm, _room, _t, char) => ({ rgb: [52, 60, 98], glow: 40, z: char === "f" ? -8 : 10, surface: "water" }),
   prop(realm, char, at, i, t) {
     switch (char) {
       case "A": return { mesh: CAIRNS[i % 3](), yaw: ((i * 37) % 7 - 3) * 0.12 };

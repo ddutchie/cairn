@@ -23,7 +23,18 @@ export interface Tri3D {
   r: number; g: number; b: number;
   /** Emissive strength (0..1) for glowing voxels such as eyes and cores; rigs only. */
   emit?: number;
+  /** How the face takes light on the GPU: `FINISH`. Absent: matte. */
+  finish?: number;
 }
+
+/**
+ * Surface finishes, by number so the shaders can read them. Lights glint off them all. Metal tints
+ * what it mirrors with its own colour, ice mirrors white, gloss (black glass, cooled lava) glints
+ * partly in its own colour and mirrors only faintly. Light behind or inside ice, crystal (gloss
+ * otherwise), wax (and packed snow) and anything thin (leaves, cloth, caps, spirits) glows through
+ * them. Wax and thin things mirror nothing.
+ */
+export const FINISH = { metal: 1, ice: 2, gloss: 3, crystal: 4, wax: 5, thin: 6 } as const;
 
 export interface RigPointLight {
   x: number; y: number; z: number;
@@ -87,6 +98,8 @@ export interface PortTri {
   /** Height-mist result (evaluated by the real evalMist at record time). */
   mist: number; mistR: number; mistG: number; mistB: number;
   stipple: boolean;
+  /** `FINISH` number; 0 or missing = matte. */
+  finish?: number;
   /** World units this tri's object moved since last frame (per-object motion; 0 for the static world). */
   mvx: number; mvy: number; mvz: number;
 }
@@ -676,6 +689,8 @@ export class Framebuffer3D {
    * and magic bolts. Callers set it around the draw and reset it to 0.
    */
   glowPaint = 0;
+  /** `FINISH` number for loose triangles drawn while set (GPU only); 0 = matte. Meshes carry their own. */
+  finishPaint = 0;
   /** Identifies flame geometry separately from other glow paint during native capture. */
   flamePaint = false;
   /**
@@ -913,7 +928,7 @@ export class Framebuffer3D {
           ax, ay, az, bx, by, bz, cx, cy, cz, r, g, b, lights,
           pre: preCopy, emit: effEmit, spec, shin, sunMul, maxPoints,
           mist: this.triMist, mistR: this.triMistR, mistG: this.triMistG, mistB: this.triMistB,
-          stipple, mvx: 0, mvy: 0, mvz: 0,
+          stipple, finish: 0, mvx: 0, mvy: 0, mvz: 0,
         };
         this.recordPool[idx] = t;
       } else {
@@ -926,6 +941,7 @@ export class Framebuffer3D {
         t.mist = this.triMist; t.mistR = this.triMistR; t.mistG = this.triMistG; t.mistB = this.triMistB;
         t.stipple = stipple;
       }
+      t.finish = this.finishPaint;
       t.mvx = this.motionX; t.mvy = this.motionY; t.mvz = this.motionZ;
       rec.push(t);
       return;

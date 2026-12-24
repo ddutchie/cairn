@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildRig, heldTransforms, meshShellIssues, partTransforms, RigSpecError, resolveParents, type Xf } from "../pixel/rig";
+import { buildRig, heldTransforms, meshShellIssues, partTransforms, RigSpecError, resolveParents, type RigKit, type Xf } from "../pixel/rig";
 import type { Tri3D } from "../pixel/raster3d";
 import { CharacterRigs } from "./character-rigs";
 import { ARMOR_IDS, WEAPON_IDS } from "./equipment";
@@ -230,4 +230,15 @@ it("keeps all seven household outfits connected to their rigs", async () => {
     const kit = rigs.getNpcRig(person.role, person.accent, i);
     expect(kit.issues, person.name).toEqual([]);
   }
+});
+
+it("shines what is metal and leaves cloth and hide matte", () => {
+  const shiny = (kit: RigKit) => kit.parts.flatMap(p => p.mesh.tris).filter(t => t.finish).length;
+  const blade = (kit: RigKit) => kit.held![0].mesh.tris.filter(t => t.finish).length;
+  expect(shiny(rigs.heroRig("melee", "hearthplate", "standard"))).toBeGreaterThan(20);
+  expect(shiny(rigs.heroRig("melee", "clothes", "standard"))).toBe(0);
+  expect(blade(rigs.heroRig("melee", "clothes", "standard"))).toBeGreaterThan(0);
+  // The husk's plate, in its own colours, the cave's and a realm's.
+  for (const kit of [rigs.foeRig("husk"), rigs.foeRig("husk", true), rigs.foeRig("husk", false, false, "forge")]) expect(shiny(kit.kit)).toBeGreaterThan(20);
+  expect(shiny(rigs.foeRig("stalker").kit)).toBe(0);
 });

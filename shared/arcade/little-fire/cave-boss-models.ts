@@ -19,11 +19,11 @@ function saturate(hex: string, amount: number): string {
 /** Exact same voxel scale as Cinder Titan so every boss belongs to the same craft. */
 const VOXEL_SCALE = 1.85;
 
-export interface BossStone { hideA: string; hideB: string; plate: string; trim: string; shadow: string }
+export interface BossStone { hideA: string; hideB: string; plate: string; trim: string; shadow: string; /** Polished all over but its shadows and its light. */ finish?: "metal" | "gloss" }
 
 /** Variant base stone palettes: volcanic obsidian (Ash), glacial slate (Rime), eldritch basalt (Hollow). */
 const VARIANT_STONE = [
-  { hideA: "#2d1a22", hideB: "#1f1118", plate: "#482934", trim: "#693c46", shadow: "#160d12" },
+  { hideA: "#2d1a22", hideB: "#1f1118", plate: "#482934", trim: "#693c46", shadow: "#160d12", finish: "gloss" },
   { hideA: "#1c2a3a", hideB: "#131e2c", plate: "#2c4157", trim: "#476580", shadow: "#0d1520" },
   { hideA: "#251c35", hideB: "#181226", plate: "#3a2d52", trim: "#584476", shadow: "#120d1c" },
 ] as const;
@@ -563,7 +563,7 @@ export function isQuadBoss(boss: Profile): boolean {
 }
 
 export function buildCaveBossRig(boss: Profile) {
-  const { blueprint: bp, stone } = bossBody(boss);
+  const { blueprint: bp, stone } = bossBody(boss), { finish } = stone;
   const hot = saturate(boss.color, 1.85);
   const hideA = lerpHex(stone.hideA, hot, 0.1);
   const hideB = lerpHex(stone.hideB, hot, 0.06);
@@ -625,5 +625,6 @@ export function buildCaveBossRig(boss: Profile) {
     bp.scale,
     true,
     { [palette.core]: 1, [palette.vein]: 0.65 },
+    finish && Object.fromEntries([hideA, hideB, palette.plate, palette.trim].map(hex => [hex, finish])),
   );
 }

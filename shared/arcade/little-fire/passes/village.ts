@@ -85,7 +85,7 @@ function fenceModelTris(m: Mesh3D, yaw: number, sc: number, tx: number, ty: numb
       ax: (t.ax * c - t.ay * s) * sc + tx, ay: (t.ax * s + t.ay * c) * sc + ty, az: t.az * sc + tz,
       bx: (t.bx * c - t.by * s) * sc + tx, by: (t.bx * s + t.by * c) * sc + ty, bz: t.bz * sc + tz,
       cx: (t.cx * c - t.cy * s) * sc + tx, cy: (t.cx * s + t.cy * c) * sc + ty, cz: t.cz * sc + tz,
-      r: Math.round(t.r * mul), g: Math.round(t.g * mul), b: Math.round(t.b * mul),
+      r: Math.round(t.r * mul), g: Math.round(t.g * mul), b: Math.round(t.b * mul), finish: t.finish,
     });
   }
 }

@@ -5,7 +5,7 @@
  */
 import { assemblyTicks, drawAssembly, splitMesh } from "../../pixel/assemble";
 import { clamp } from "../../pixel/kinds";
-import type { Mesh3D, Tri3D } from "../../pixel/raster3d";
+import { FINISH, type Mesh3D, type Tri3D } from "../../pixel/raster3d";
 import { rgb } from "../../pixel/terrain";
 import { buildTentFrame, HERO_SPECS, TENT_SIZE } from "../models";
 import { WINDBREAK_OFFSET, WINDWARD_X } from "../systems/storm";
@@ -60,6 +60,7 @@ export function drawTent(f: CampFrame): void {
         const poleH = cls === "keeper" ? 26 : 22;
         fb.drawBox(cam, fx - 0.7, fy - 0.7, fz, fx + 0.7, fy + 0.7, fz + poleH, cls === "keeper" ? 212 : 96, cls === "keeper" ? 168 : 62, cls === "keeper" ? 54 : 34, true);
         // 3-segment waving pennant cloth anchored at the mast.
+        fb.finishPaint = FINISH.thin;
         const segs = 3, len = 8.4, h = 6;
         let px = fx + 0.7, py = fy, pzTop = fz + poleH - 1, pzBot = fz + poleH - 7;
         for (let i = 1; i <= segs; i++) {
@@ -79,6 +80,7 @@ export function drawTent(f: CampFrame): void {
           fb.drawTri(cam, px, py, pzBot, nx, ny, nzTop, px, py, pzTop, rr, gg, bb, true);
           px = nx; py = ny; pzTop = nzTop; pzBot = nzBot;
         }
+        fb.finishPaint = 0;
         flagIdx++;
       }
       fb.stipple = false;
@@ -178,6 +180,8 @@ function drawClothTent(f: CampFrame, tentZ: number): void {
   // Shudder wave from bump/shockwave.
   const shudder = s.calm ? 0 : Math.sin(t * 0.55) * cloth.jolt * 1.4;
 
+  // The canvas lets the hearth behind it show.
+  fb.finishPaint = FINISH.thin;
   // Draw left (side = -1) and right (side = +1) subdivided cloth slopes.
   for (const side of [-1, 1] as const) {
     // Normal pointing outward from this slope in local space.
@@ -246,8 +250,10 @@ function drawClothTent(f: CampFrame, tentZ: number): void {
   const tf = toWorld(0, -d + 1, h), tb = toWorld(0, d - 1, h);
   const trR = Math.round(122 * charK), trG = Math.round(78 * charK), trB = Math.round(40 * charK);
   fb.drawTri(cam, bl[0], bl[1], bl[2], brP[0], brP[1], brP[2], tb[0], tb[1], tb[2], trR, trG, trB, true);
+  fb.finishPaint = 0;
   fb.drawTri(cam, fl[0], fl[1], fl[2], fr[0], fr[1], fr[2], tf[0], tf[1], tf[2], 38, 26, 18, true);
 
+  fb.finishPaint = FINISH.thin;
   // The free corners follow the local wake while each flap's outer seam stays anchored.
   for (const side of [-1, 1] as const) {
     const flapWave = s.calm ? 0 : Math.sin(t * (cw.speed * 1.4 + 0.08) + side * 1.4) * (0.9 + cw.amp * 1.4);
@@ -262,6 +268,7 @@ function drawClothTent(f: CampFrame, tentZ: number): void {
     fb.drawTri(cam, outer[0], outer[1], outer[2], inner[0], inner[1], inner[2], tf[0], tf[1], tf[2], fR, fG, fB, true);
   }
 
+  fb.finishPaint = 0;
   fb.drawMesh(cam, tentFrame, tx, ty, tentZ, yaw, 1, charK);
 }
 

@@ -12,8 +12,8 @@
  * `Debris` turns a rig into tumbling parts on death (`shatter`), pooled with
  * a cap. Pure TypeScript, no DOM.
  */
-import type { Model } from "./models";
-import { meshModelParts, voxelCube, type Cam3D, type Framebuffer3D, type Mesh3D, type Tri3D } from "./raster3d";
+import { voxelShades, type Model } from "./models";
+import { FINISH, meshModelParts, voxelCube, type Cam3D, type Framebuffer3D, type Mesh3D, type Tri3D } from "./raster3d";
 
 export type V3 = [number, number, number];
 
@@ -145,6 +145,20 @@ export interface PartSpec {
   shift?: V3;
 }
 
+/** Voxel colours (`#rrggbb`) and the finish each takes. */
+export type Shine = Readonly<Record<string, keyof typeof FINISH>>;
+
+/** Give a voxel mesh's faces the finish of the colour they were cut from. Needs unshaded tri colours. */
+export function shineMesh(mesh: Mesh3D, shine: Shine): Mesh3D {
+  const finishByRgb = new Map<number, number>();
+  for (const [hex, finish] of Object.entries(shine)) for (const shade of voxelShades(hex)) finishByRgb.set(shade, FINISH[finish]);
+  for (const t of [...mesh.tris, ...(mesh.lod?.tris ?? [])]) {
+    const finish = finishByRgb.get((t.r << 16) | (t.g << 8) | t.b);
+    if (finish && !t.emit) t.finish = finish;
+  }
+  return mesh;
+}
+
 /** A structural mistake in a rig spec: thrown at build, since specs are static. */
 export class RigSpecError extends Error {}
 
@@ -173,6 +187,8 @@ export function buildRig(
   m: Model, specs: PartSpec[], classify: (x: number, y: number, z: number) => number, scale: number, flat = true,
   /** Voxel colours (`#rrggbb`) that glow, with their emissive strength 0..1. Needs `flat` (unshaded tri colours). */
   glow?: Readonly<Record<string, number>>,
+  /** Voxel colours (`#rrggbb`) that shine, with their finish. */
+  shine?: Shine,
 ): RigKit {
   const glowByRgb = new Map<number, number>();
   for (const [hex, emit] of Object.entries(glow ?? {})) glowByRgb.set(parseInt(hex.slice(1), 16), emit);
@@ -189,6 +205,7 @@ export function buildRig(
         if (emit) t.emit = emit;
       }
     }
+    if (shine) shineMesh(mesh, shine);
     // Pivot from the part's bounds (mesh space).
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
     for (const t of mesh.tris) {

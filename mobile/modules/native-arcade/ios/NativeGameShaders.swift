@@ -26,6 +26,8 @@ extension NativeGameView {
         float3 prev;
         // 0..1 root-to-tip on grass blades; -1 on all other geometry.
         float grassTip;
+        // 0 matte, 1 metal, 2 ice, 3 gloss, 4 crystal, 5 wax, 6 thin (FINISH in raster3d.ts); left out, it is 0.
+        float finish [[flat]];
     };
     float3 nativeViewClip(float3 p, float4 eye, float4 right, float4 up, float4 fwd) {
         float3 d = p - eye.xyz;
@@ -50,7 +52,7 @@ extension NativeGameView {
         float n = u[2].w, f = u[3].w;
         return {float4(dot(d, u[1].xyz) * u[0].w + u[67].x * z, dot(d, u[2].xyz) * u[1].w + u[67].y * z, f * (z - n) / (f - n), z),
                 p, normal, float4(nativeLinear(float3(v[9], v[10], v[11]) / 255.0), v[12]), float3(v[13], v[14], land), z,
-                nativeNowClip(p, u), nativePrevClip(p - (land > 0.5 ? float3(0.0) : nativeMotion(v[15], u)), u), -1.0};
+                nativeNowClip(p, u), nativePrevClip(p - (land > 0.5 ? float3(0.0) : nativeMotion(v[15], u)), u), -1.0, max(v[14] - 1.0, 0.0)};
     }
     vertex WorldOut nativeWorldVertex(uint id [[vertex_id]], const device float* vertices [[buffer(0)]],
                                        constant float4* u [[buffer(1)]]) {
@@ -176,9 +178,9 @@ extension NativeGameView {
         float emission = style.y < 0.0 ? v[12] : style.y;
         float tint = style.y < 0.0 && emission > 0.0 ? max(style.x, 1.15) : style.x;
         float3 color = nativeLinear(saturate(float3(v[9], v[10], v[11]) * (tint / 255.0)));
-        bool waterMesh = transform[5].y > 0.5 && abs(normal.z) > 0.88;
+        bool waterMesh = transform[5].y > 0.5 && transform[5].y < 1.5 && abs(normal.z) > 0.88;
         return {clip, p, normal, float4(color, waterMesh ? -1.0 : emission), float3(style.zw, 0.0), z,
-                nativeNowClip(p, u), nativePrevClip(p - nativeMotion(transform[5].x, u), u), -1.0};
+                nativeNowClip(p, u), nativePrevClip(p - nativeMotion(transform[5].x, u), u), -1.0, v[15]};
     }
     vertex WorldOut nativeRiverVertex(uint id [[vertex_id]], uint instance [[instance_id]],
                                        const device float4* cells [[buffer(0)]], constant float4* u [[buffer(1)]]) {
@@ -332,6 +334,19 @@ extension NativeGameView {
         float fade = smoothstep(0.0, 0.06, ray.z) * (1.0 - smoothstep(0.35, 0.75, ray.z));
         return (band * float3(255.0, 225.0, 255.0) * 0.32 + inside * 255.0) * fade * k;
     }
+    // As glowThrough (enh-port.ts): light let through from behind or within, per light.
+    float nativeGlowThrough(float3 n, float3 v, float3 toLight, float d, float finish) {
+        bool thin = finish > 5.5, wax = finish > 4.5 && !thin;
+        float wrap = wax ? 0.4 : 0.12;
+        float back = max(wrap - dot(n, toLight), 0.0) / (1.0 + wrap);
+        float along = pow(saturate(dot(v, -normalize(toLight + n * 0.3))), 3.0);
+        return (0.45 * back + (thin ? 0.35 : 0.7) * along) * (wax ? 5.0 * exp(-d / 9.0) : 1.0);
+    }
+    // As wetPatch (puddle.ts).
+    float nativeWetPatch(float2 world) {
+        float a = sin(world.x * 0.11 + 1.7 * sin(world.y * 0.07)) + sin(world.y * 0.13 + 1.3 * sin(world.x * 0.09));
+        return 0.35 + 0.65 * smoothstep(-0.9, 1.3, a);
+    }
     // As PUDDLE_GLSL: level is the puddle level (u[109].x), deeper marks fill first.
     float nativePuddleCellFill(float fill, float mark) {
         float depth = saturate((mark - 0.55) / 0.45);
@@ -341,6 +356,7 @@ extension NativeGameView {
         if (level <= 0.12) return 0.0;
         float2 grid = (world + wet.z) * (wet.y / (2.0 * wet.z));
         if (any(grid < 0.0) || any(grid >= wet.y)) return 0.0;
+        grid += 0.12 * float2(sin(world.y * 0.62 + 1.3 * sin(world.x * 0.37)) + 0.6 * sin(world.y * 1.31), sin(world.x * 0.57 + 1.1 * sin(world.y * 0.41)) + 0.6 * sin(world.x * 1.23));
         float fill = smoothstep(0.12, 0.95, level);
         int2 first = int2(floor(grid - 0.5));
         float closest = -1.0;
@@ -993,7 +1009,8 @@ extension NativeGameView {
         float viewAO = grassAO, viewFoam = 0.0, viewReflectK = 0.0, viewSun = 1.0, viewPoint = 1.0, viewSpecOcc = -1.0;
         float3 viewGI = 0.0, viewReflect = 0.0, viewSky = 0.0;
         float3 base = isGrass ? nativeLinear(in.material.xyz) : in.material.xyz;
-        float puddle = 0.0, propWet = 0.0;
+        // film: the water rain leaves on everything open to the sky.
+        float puddle = 0.0, propWet = 0.0, film = 0.0;
         float wakeFoam = 0.0;
         if (in.flags.z > 0.5) {
             for (int i = 0; i < int(u[33].x); i++) {
@@ -1006,6 +1023,7 @@ extension NativeGameView {
             puddle = nativePuddleMask(in.world.xy, wet, u[109].x, puddleMap);
             float shelter = nativeLandShelter(in.world.xy, wet, puddleMap);
             base *= (1.0 - 0.22 * wet.x * (1.0 - 0.85 * shelter)) * (1.0 - 0.16 * puddle);
+            film = wet.x * (1.0 - shelter) * nativeWetPatch(in.world.xy) * max(n.z, 0.0);
             if (puddle > 0.02) {
                 float puddleFoam = 0.0;
                 float2 ws = nativeWaterWake(in.world.xy, u[4].w, u, puddleFoam) * 0.7 + nativeRainRings(in.world.xy, u[4].w, u[109].y);
@@ -1015,6 +1033,7 @@ extension NativeGameView {
             // Props and creatures soak in the rain too, their tops most (u[66].x is 0 underground).
             propWet = u[66].x * (0.55 + 0.45 * max(n.z, 0.0));
             base *= 1.0 - 0.16 * propWet;
+            film = propWet;
         }
         bool river = in.material.w < 0.0;
         // Resident river cells carry their negative width and authored sRGB colour.
@@ -1058,6 +1077,14 @@ extension NativeGameView {
             return half4(half3(visibility), 1.0);
         }
         float3 light = float3(1.0);
+        float3 view = normalize(u[0].xyz - in.world);
+        bool metal = in.finish > 0.5 && in.finish < 1.5, dull = in.finish > 4.5, gloss = in.finish > 2.5 && !dull;
+        // Light from behind or within (ice, crystal, wax, thin things), before the material colours it.
+        bool clear = (in.finish > 1.5 && in.finish < 2.5) || in.finish > 3.5;
+        float3 through = 0.0;
+        // Metal colours what it mirrors, ice mirrors white, gloss is half and half.
+        float3 glintTint = mix(float3(1.0), base / max(max3(base.r, base.g, base.b), 0.001), metal ? 1.0 : gloss ? 0.5 : 0.0);
+        float3 glint = 0.0;
         if (in.flags.y > 0.5) {
             light = mix(u[6].xyz, u[5].xyz, n.z * 0.5 + 0.5);
             bool giApplied = false;
@@ -1156,6 +1183,7 @@ extension NativeGameView {
             float sunTransmission = mix(0.42, 1.0, visibility);
             if (u[7].w > 0.5) sunTransmission *= sunTransmission;
             light += u[8].xyz * sunFacing * in.flags.x * sunTransmission;
+            if (clear) through += u[8].xyz * (in.flags.x * (0.5 * pow(saturate(dot(view, -u[7].xyz)), 3.0) + (in.finish > 5.5 ? 0.3 * saturate(-dot(n, u[7].xyz)) : 0.0)));
             for (int i = 0; i < int(u[10].w); i++) {
                 float4 p = nativeLightPos(i, u);
                 float3 delta = p.xyz - in.world;
@@ -1205,18 +1233,39 @@ extension NativeGameView {
                     radiance += float3(1.5, 0.25, 0.025) * nearFire;
                 }
                 light += radiance * (c.w * 1.35 * reach * reach * face * pointVisibility);
+                if (film > 0.02) {
+                    // Firelight and lanterns shine off the water film.
+                    float3 toLight = delta / max(d, 0.01);
+                    float nh = saturate(dot(n, normalize(toLight + view))) * step(0.0, dot(n, toLight));
+                    glint += c.xyz * (c.w * reach * reach * pointVisibility * film * 1.6 * pow(nh, 14.0));
+                }
+                if (in.finish > 0.5) {
+                    float3 toLight = delta / max(d, 0.01);
+                    float nh = saturate(dot(n, normalize(toLight + view))) * step(0.0, dot(n, toLight));
+                    glint += c.xyz * (c.w * reach * reach * pointVisibility * (metal ? 0.65 * pow(nh, 20.0) : gloss ? 0.55 * pow(nh, 32.0) : dull ? (in.finish < 5.5 ? 0.12 * pow(nh, 10.0) : 0.0) : 0.4 * pow(nh, 48.0)));
+                }
+                if (clear) {
+                    // No shadow term: these faces shade themselves, and that is the light let through.
+                    through += c.xyz * (c.w * 1.35 * reach * reach * nativeGlowThrough(n, view, delta / max(d, 0.01), d, in.finish));
+                }
                 if (reach > 0.05) viewPoint = min(viewPoint, pointVisibility);
             }
         }
         float fog = clamp((in.z - u[9].x) / max(1.0, u[9].y - u[9].x), 0.0, 0.85);
+        // It comes out deeper in the material's own colour (ice and crystal filter out most of the light's),
+        // and never brighter than a lit face.
+        if (clear && in.finish < 4.5) through = mix(through, float3(dot(through, float3(0.299, 0.587, 0.114))), 0.7);
+        if (clear) light += min(through, 0.8) * mix(float3(1.0), base / max(max3(base.r, base.g, base.b), 0.001), 0.6);
         float3 lit = base * (light + max(0.0, in.material.w) * 1.85);
         if (in.flags.y < -0.5) {
             // Leave a gold core and orange shoulders as red spills into HDR bloom.
             float heat = in.material.w;
             lit = base * (float3(1.0) + heat * float3(3.4, 0.31, 0.05));
         }
-        float3 view = normalize(u[0].xyz - in.world);
+        lit += glint * glintTint;
         float fresnel = 1.0 - saturate(dot(n, view));
+        // The film mirrors the sky; standing water below traces what else it sees.
+        if (film > 0.02) lit = mix(lit, rtSky(reflect(-view, n), u), film * ((in.flags.z > 0.5 ? 0.17 : 0.07) + 0.5 * pow(fresnel, 4.0)) * (1.0 - puddle) * saturate(viewAO * 1.4));
         if (surfaceRiver) {
             if (viewSun > 0.0 && u[27].x > 0.5) {
                 float3 h = normalize(u[7].xyz + view);
@@ -1231,7 +1280,25 @@ extension NativeGameView {
         float3 ssrColor = 0.0;
         float ssrK = 0.0;
         #if NATIVE_RT
-        if (nativeWaterRT && traced && (river || puddle > 0.02)) {
+        if (nativeWaterRT && traced && in.finish > 0.5 && !dull) {
+            // Polished, not a mirror: each frame's ray leans a little differently and TAA blurs them together.
+            float3 xi = float3(fract(blueNoise.read(uint2(in.position.xy) & 63u).gr + u[78].w * float2(0.7548777, 0.5698403)), 0.0);
+            xi.z = fract(xi.x + xi.y * 1.618034);
+            float3 r = normalize(reflect(-view, n) + (xi - 0.5) * (metal ? 0.07 : gloss ? 0.09 : 0.05));
+            if (dot(r, n) < 0.0) r = reflect(r, n);
+            float3 reflection = rtSky(r, u);
+            RTHit h = rtCast(in.world + n * 0.15, r, 260.0, rtScene, rtMaterials);
+            if (h.hit) reflection = rtShade(h, u);
+            float fBase = metal ? 0.34 : gloss ? 0.16 : 0.45;
+            float k = (fBase + (1.0 - fBase) * pow(fresnel, 4.0)) * 0.78 * saturate(viewAO * 1.4);
+            // One bright ember in a jittered ray would sparkle for a second.
+            reflection = min(reflection, 1.0) * mix(float3(1.0), glintTint, 0.8);
+            // Metal keeps more of its own light than it gives up: the dark roof it mirrors would only dull it.
+            color = lit * (1.0 - k * (metal ? 0.4 : 1.0)) + reflection * k;
+            color = mix(color, u[10].xyz, fog);
+            viewReflect = reflection;
+            viewReflectK = k;
+        } else if (nativeWaterRT && traced && (river || puddle > 0.02)) {
             // As comp.ts SSR: water mirrors from 0.5 even seen from above, wet ground from 0.28.
             // A ray never leaves the screen here: what it misses is the sky.
             float3 r = reflect(-view, n);
@@ -1241,7 +1308,7 @@ extension NativeGameView {
                 RTHit h = rtCast(in.world + n * 0.15, r, 420.0, rtScene, rtMaterials);
                 if (h.hit) { reflection = rtShade(h, u); skyGlow = 0.0; }
             }
-            float fBase = river ? 0.5 : 0.28;
+            float fBase = river ? 0.5 : 0.45;
             float k = (fBase + (1.0 - fBase) * pow(fresnel, 4.0)) * (river ? 1.0 : saturate(puddle)) * 0.78;
             // Specular occlusion: wet ground in a crevice (low GI occlusion) can't see the sky it would mirror.
             if (!river) k *= saturate(viewAO * 1.4);
@@ -1281,7 +1348,7 @@ extension NativeGameView {
                     }
                     t *= 1.35;
                 }
-                float fBase = river ? 0.5 : 0.28;
+                float fBase = river ? 0.5 : 0.45;
                 float k = (fBase + (1.0 - fBase) * pow(fresnel, 4.0)) * (river ? 1.0 : saturate(puddle)) * 0.78;
                 // A ray that misses (most, from the high camera) sees the sky, as the traced path and comp.ts.
                 float3 skyGlow = 0.0;

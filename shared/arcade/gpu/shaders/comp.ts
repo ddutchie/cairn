@@ -312,7 +312,9 @@ void main() {
     // --- Screen-Space Reflections (SSR) on water & glossy/wet surfaces ---
     bool useSsr = uQuality > 0.5 || (uDebugView > 5.5 && uDebugView < 6.5);
     if (useSsr && mat > 0.24) {
-      float reflStrength = clamp((mat - 0.18) / 0.82, 0.0, 1.0);
+      // Metal (0.88): soft, and in its own colour.
+      bool metal = mat > 0.82 && mat < 0.97;
+      float reflStrength = metal ? 0.6 : clamp((mat - 0.18) / 0.82, 0.0, 1.0);
       vec3 R = reflect(-V, N);
       if (dot(R, N) > 0.0) {
         float maxDist = 180.0;
@@ -350,6 +352,7 @@ void main() {
           ssrCol = mix(volCol, hitCol, hitK / max(envK, 1e-4));
           ssrWeight = envK * fresnel * reflStrength;
         }
+        if (metal) ssrCol *= mix(vec3(1.0), rgb / max(max(rgb.r, max(rgb.g, rgb.b)), 1e-3), 0.8);
       }
     }
 

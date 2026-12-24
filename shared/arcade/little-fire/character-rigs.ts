@@ -3,7 +3,7 @@ import { buildRig, HUMANOID_PARTS, withSockets, type HumanoidSlots, type PartSpe
 import type { ArmorId, WeaponId } from "./equipment";
 import { FOES, foeTable } from "./foes";
 import { BIPED_PARTS as HERO_PARTS } from "./foes/biped";
-import { FOE_BREEDS, foeGlow, foeModel, heroGlow, heroModel, heroWeaponModel, npcModel, penguinModel, type FoeBreed, type FoeBreedLook, type FoeKind, type HeroClass, type NpcRole } from "./models";
+import { FOE_BREEDS, foeGlow, foeModel, foeShine, HERO_SHINE, heroGlow, heroModel, heroWeaponModel, NPC_SHINE, npcModel, penguinModel, type FoeBreed, type FoeBreedLook, type FoeKind, type HeroClass, type NpcRole } from "./models";
 
 const PENGUIN_PARTS: PartSpec[] = [
   { name: "body", parent: -1, pivot: "bottom" },
@@ -99,7 +99,7 @@ export class CharacterRigs {
         if (z < 4) return (x < 5 ? 1 : 2) + (z < 2 ? 6 : 0);
         if (x <= 2 && z >= 5) return z < 7 ? 6 : 4;
         return 0;
-      }, 1.35, true, heroGlow(cls));
+      }, 1.35, true, heroGlow(cls), HERO_SHINE);
       this.heroBodies.set(key, k);
     }
     return k;
@@ -110,7 +110,7 @@ export class CharacterRigs {
     let m = this.heroWeapons.get(key);
     if (!m) {
       // Re-centred on the grip, so it sits in the hand wherever the socket is.
-      m = buildRig(heroWeaponModel(cls, weapon), [{ name: "root", parent: null, pivot: HERO_GRIP }], () => 0, 1.35, true, heroGlow(cls)).parts[0].mesh;
+      m = buildRig(heroWeaponModel(cls, weapon), [{ name: "root", parent: null, pivot: HERO_GRIP }], () => 0, 1.35, true, heroGlow(cls), HERO_SHINE).parts[0].mesh;
       this.heroWeapons.set(key, m);
     }
     return m;
@@ -137,7 +137,7 @@ export class CharacterRigs {
     const look: FoeBreedLook | undefined = breed && FOE_BREEDS[breed];
     const spec = FOES[kind].rig;
     const kit = buildRig(foeModel(kind, cave, breed), spec.parts, spec.classify,
-      FOE_RIG_SCALE[kind] * scale * (look?.scale ?? 1), true, foeGlow(kind, cave, breed));
+      FOE_RIG_SCALE[kind] * scale * (look?.scale ?? 1), true, foeGlow(kind, cave, breed), foeShine(kind, cave, breed));
     return { kit, slots: kit.slot, quad: spec.gait === "quad", winged: spec.gait === "winged" };
   }
 
@@ -163,7 +163,7 @@ export class CharacterRigs {
         if (z >= 10) return 3;
         if (x <= 2) return 4;
         return 0;
-      }, 1.35);
+      }, 1.35, true, undefined, NPC_SHINE);
       this.npcRigs.set(key, kit);
     }
     return kit;

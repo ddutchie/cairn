@@ -12,12 +12,12 @@ import {
 import { getCoalKeepsakeMesh } from "./keepsakes";
 import { floorDisc, floorRect, floorRing, mesh, type RealmKit } from "./kit";
 
-const GLASS: FaceStyle = { c: "#39424f", top: "#66748a", topAt: 0.62, vary: 0.08 };
+const GLASS: FaceStyle = { c: "#39424f", top: "#66748a", topAt: 0.62, vary: 0.08, finish: "crystal" };
 const BASALT: FaceStyle = { c: "#2b2a33", top: "#4b4c5a", topAt: 0.6, vary: 0.1 };
 const CHAR: FaceStyle = { c: "#1d1719", vary: 0.12 };
 const BONE: FaceStyle = { c: "#b9ab9a", top: "#dccfb9", topAt: 0.6, vary: 0.06 };
 const LAVA: FaceStyle = { c: "#ff6a26", vary: 0.08 };
-const IRON: FaceStyle = { c: "#4a4148", top: "#6b5f66", topAt: 0.6, vary: 0.06 };
+const IRON: FaceStyle = { c: "#4a4148", top: "#6b5f66", topAt: 0.6, vary: 0.06, finish: "metal" };
 
 const getVentMesh = mesh(0x56454e54, m => {
   m.column(0, 0, 0.2, 9, 8, 1, 9, LAVA);
@@ -96,7 +96,7 @@ const getPedestalMesh = mesh(0x50454453, m => {
 /** Low ground the lava visits: crust with the fire still in its cracks. */
 const getCrustMesh = mesh(0x43525553, m => {
   m.box(0, 0, 0.05, 11.8, 11.8, 0.3, { c: "#a23c1c", vary: 0.15 });
-  for (const [x, y, w, d] of [[-3, -3, 5.2, 5], [3, -3.4, 5, 4.4], [-3.4, 3, 4.4, 5], [2.8, 2.6, 5.4, 6]]) m.box(x, y, 0.2, w, d, 0.6, { c: "#332a2f", top: "#4a3d42", topAt: 0.4, vary: 0.12 });
+  for (const [x, y, w, d] of [[-3, -3, 5.2, 5], [3, -3.4, 5, 4.4], [-3.4, 3, 4.4, 5], [2.8, 2.6, 5.4, 6]]) m.box(x, y, 0.2, w, d, 0.6, { c: "#332a2f", top: "#4a3d42", topAt: 0.4, vary: 0.12, finish: "gloss" });
 });
 const getSlabMesh = mesh(0x534c4142, m => {
   m.box(0, 0, 0, 11.2, 11.2, 0.9, GLASS);

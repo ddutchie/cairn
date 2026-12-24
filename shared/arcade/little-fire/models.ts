@@ -14,6 +14,7 @@ import { makeModel, type Model } from "../pixel/models";
 import { meshFromModel, type Mesh3D } from "../pixel/raster3d";
 import { mulberry32 } from "../pixel/terrain";
 import type { ArmorId, WeaponId } from "./equipment";
+import type { Shine } from "../pixel/rig";
 
 export type HeroClass = "range" | "magic" | "melee" | "keeper";
 
@@ -368,6 +369,24 @@ export function heroModel(cls: HeroClass, armor: ArmorId = "clothes", weapon: We
 }
 
 /** Emissive hex palette for lanterns and the Keeper’s crown, eyes and weapon. */
+/** What shines on a hero in any class, weapon and armour: steel, gilding and the staffs' crystals. */
+export const HERO_SHINE: Shine = {
+  // Plate.
+  "#758ba4": "metal", "#c2d6e2": "metal", "#b67b29": "metal", "#ffe086": "metal", "#46536a": "metal", "#41516a": "metal", "#364258": "metal",
+  // Blades, heads and hafts.
+  "#c7d4e6": "metal", "#ffb347": "metal", "#bfccdb": "metal", "#65748e": "metal", "#fff0c6": "metal",
+  "#c3bacf": "metal", "#726d85": "metal", "#b5f2da": "metal", "#6b9f91": "metal",
+  "#c9942a": "metal", "#fff0a6": "metal", "#e8b43c": "metal", "#ffd24a": "metal", "#fff4b8": "metal",
+  "#d49b2a": "metal", "#fff2a8": "metal", "#ffbe3b": "metal", "#a97130": "metal",
+  // Staff crystals.
+  "#2ee6c8": "crystal", "#a8fff0": "crystal", "#86c6f1": "crystal", "#e6faff": "crystal", "#bc87ed": "crystal", "#f2daff": "crystal",
+};
+
+/** What shines on the traders: the smith's hammer, helm and rivets, brooches, and the mystic's orb. */
+export const NPC_SHINE: Shine = {
+  "#a8b4c4": "metal", "#525660": "metal", "#aa9370": "metal", "#c4cbd3": "metal", "#f7c969": "metal", "#ebb259": "metal", "#2ee6c8": "crystal",
+};
+
 export function heroGlow(cls: HeroClass): Readonly<Record<string, number>> | undefined {
   if (cls !== "keeper") return { "#ffcf62": 0.85 };
   return {
@@ -963,6 +982,13 @@ function breedTint(hex: string, glowing: boolean, look: FoeBreedLook): string {
 const BONE_WHITE: ReadonlySet<FoeKind> = new Set(["skeleton"]);
 
 const foeCache = new Map<string, Model>();
+
+const HUSK_PLATE = ["#6b6a75", "#5b5a65", "#33323a", "#a8783e", "#8f8e9a"];
+/** The husk is an empty suit of plate; nothing else that hunts you wears metal. */
+export function foeShine(kind: FoeKind, cave = false, breed?: FoeBreed): Shine | undefined {
+  if (kind !== "husk") return undefined;
+  return Object.fromEntries(HUSK_PLATE.map(hex => [breed ? breedTint(hex, false, FOE_BREEDS[breed]) : cave ? caveTint(hex, false) : hex, "metal"]));
+}
 
 export function foeModel(kind: FoeKind, cave = false, breed?: FoeBreed): Model {
   if (BONE_WHITE.has(kind) || breed) cave = false;
@@ -1747,9 +1773,9 @@ export function getForestMeshes(): ForestMeshes {
 
   // Glowing cavern crystal spires
   const cryLp = new LowPoly(rand, true);
-  cryLp.column(0, 0, 0, 4.5, 0, 18, 5, { c: "#2ee6c8", top: "#a8fff0", topAt: 0.4, vary: 0.08 }, { lean: [2, 1] });
-  cryLp.column(-4, 2, 0, 3.2, 0, 12, 5, { c: "#7a52aa", top: "#b58cff", topAt: 0.4, vary: 0.08 }, { lean: [-3, 2] });
-  cryLp.column(4, -2, 0, 3.0, 0, 11, 5, { c: "#2ee6c8", vary: 0.08 }, { lean: [3, -1] });
+  cryLp.column(0, 0, 0, 4.5, 0, 18, 5, { c: "#2ee6c8", top: "#a8fff0", topAt: 0.4, vary: 0.08, finish: "crystal" }, { lean: [2, 1] });
+  cryLp.column(-4, 2, 0, 3.2, 0, 12, 5, { c: "#7a52aa", top: "#b58cff", topAt: 0.4, vary: 0.08, finish: "crystal" }, { lean: [-3, 2] });
+  cryLp.column(4, -2, 0, 3.0, 0, 11, 5, { c: "#2ee6c8", vary: 0.08, finish: "crystal" }, { lean: [3, -1] });
   const crystalCluster = cryLp.build();
   crystalCluster.lod = undefined;
 
@@ -1802,7 +1828,7 @@ export function getForestMeshes(): ForestMeshes {
     const x = leanX + side * 7, y = leanY - 4;
     lp.seg([leanX * 0.55, leanY * 0.55, trunkH * 0.55], [x, y, trunkH - 1],
       1.35, 0.6, 4, { c: "#a4ab99" }, { cap: false });
-    lp.blob(x, y, trunkH, 6.8, 6, 5.4, { c: "#436335", top: "#73904c", topAt: 0.45 });
+    lp.blob(x, y, trunkH, 6.8, 6, 5.4, { c: "#436335", top: "#73904c", topAt: 0.45, finish: "thin" });
     // Short dark bark scars break up the silver trunk.
     for (const t of [0.18, 0.47, 0.68]) {
       const radius = 2.6 - t;
@@ -1817,7 +1843,7 @@ export function getForestMeshes(): ForestMeshes {
       lp.seg([x * 0.5, y * 0.5, -0.5], [x, y, z], 0.42, 0.28, 3, { c: "#487039" }, { cap: false });
       for (const side of [-1, 1]) {
         lp.frond(x * 0.65, y * 0.65, (z + 0.5) * 0.3 - 0.5, a + side * 1.2, 2.8, 1.1, -1.8,
-          { c: side > 0 ? "#68863e" : "#416332" });
+          { c: side > 0 ? "#68863e" : "#416332", finish: "thin" });
       }
     }
     const mesh = lp.build();
@@ -1825,8 +1851,8 @@ export function getForestMeshes(): ForestMeshes {
     return mesh;
   });
 
-  sapLp.blob(-3.6, 0, 7.4, 3.5, 3.2, 3, { c: "#548439", top: "#88aa55", topAt: 0.45 });
-  sapLp.blob(3, 1, 8, 3, 3, 3.6, { c: "#355a33", top: "#73954b", topAt: 0.45 });
+  sapLp.blob(-3.6, 0, 7.4, 3.5, 3.2, 3, { c: "#548439", top: "#88aa55", topAt: 0.45, finish: "thin" });
+  sapLp.blob(3, 1, 8, 3, 3, 3.6, { c: "#355a33", top: "#73954b", topAt: 0.45, finish: "thin" });
   const sapling = sapLp.build();
   sapling.lod = undefined;
 

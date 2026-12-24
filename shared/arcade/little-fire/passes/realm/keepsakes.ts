@@ -29,8 +29,8 @@ export function getStoneKeepsakeMesh(): Mesh3D {
 export function getGrateKeepsakeMesh(): Mesh3D {
   if (grateKeepsakeMesh) return grateKeepsakeMesh;
   const m = new LowPoly(mulberry32(0x47524154), true);
-  const iron: FaceStyle = { c: "#585662", vary: 0.05 };
-  const bronze: FaceStyle = { c: "#b88446", vary: 0.05 };
+  const iron: FaceStyle = { c: "#585662", vary: 0.05, finish: "metal" };
+  const bronze: FaceStyle = { c: "#b88446", vary: 0.05, finish: "metal" };
   m.box(0, 0, 0, 8.5, 6.5, 1.2, bronze);
   for (let x = -3; x <= 3; x += 2) m.box(x, 0, 1.2, 0.9, 5.6, 2.4, iron);
   grateKeepsakeMesh = buildNoLod(m);

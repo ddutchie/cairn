@@ -65,6 +65,7 @@ function writeWorld(records, output, mesh, lit) {
     bytes[i + 12] = t.emit ?? 0; bytes[i + 13] = t.sunMul ?? 1; bytes[i + 14] = (lit ?? !!t.lights) ? 1 : 0;
     if (mesh) {
       const index = i / stride * 3;
+      bytes[i + 15] = t.finish ?? 0;
       bytes[i + 16] = mesh.sway?.[index] ?? -1;
       bytes[i + 17] = mesh.sway?.[index + 1] ?? -1;
       bytes[i + 18] = mesh.sway?.[index + 2] ?? -1;
@@ -138,7 +139,8 @@ function captureWorldTriangle(ax, ay, az, bx, by, bz, cx, cy, cz, r, g, b, emit,
   data[i + 9] = r; data[i + 10] = g; data[i + 11] = b;
   data[i + 12] = emit; data[i + 13] = sunMul;
   // Negative lighting flag marks emissive flame voxels. Smoke and spell paint stay unlit.
-  data[i + 14] = lit ? 1 : emit > 0 && currentFB?.flamePaint ? -1 : 0;
+  // Lit ones carry their finish on top.
+  data[i + 14] = lit ? 1 + (currentFB?.finishPaint ?? 0) : emit > 0 && currentFB?.flamePaint ? -1 : 0;
   data[i + 15] = motionCode();
   world.size = end;
 }
@@ -441,6 +443,18 @@ function evictMesh() {
   freeMeshIds.push(oldest.id);
   return true;
 }
+/** Small or scattered metal only glints: a mirror a few pixels wide shows nothing, and its pipeline costs more over the whole mesh. */
+const MIRROR_AREA = 120, WAX = 5;
+function mirrors(tris) {
+  let area = 0, whole = 0;
+  for (const t of tris) {
+    const ux = t.bx - t.ax, uy = t.by - t.ay, uz = t.bz - t.az, vx = t.cx - t.ax, vy = t.cy - t.ay, vz = t.cz - t.az;
+    const a = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
+    whole += a;
+    if (t.finish && t.finish < WAX) area += a;
+  }
+  return area > MIRROR_AREA && area > whole * 0.2;
+}
 function captureMesh(mesh, transform, tint, emit, sunMul, lit, swayX = 0, swayY = 0, swayZ = 0, swayWeightScale = 0, spec = 0, shin = 0) {
   const triangles = mesh.tris.length;
   if (triangles === 0) return true;
@@ -451,7 +465,7 @@ function captureMesh(mesh, transform, tint, emit, sunMul, lit, swayX = 0, swayY 
     // Everything resident was drawn just now: leave this one on the streamed path.
     while (full() || meshTriangles + triangles > MESH_TRIANGLES) if (!evictMesh()) return false;
     const id = freeMeshIds.pop() ?? residentBatches.length + 1;
-    batch = { id, mesh, triangles, lastFrame: meshFrame, instances: new Stream() };
+    batch = { id, mesh, triangles, lastFrame: meshFrame, instances: new Stream(), mirror: mirrors(mesh.tris) };
     residentBatches[id - 1] = batch;
     mesh[BATCH] = batch;
     meshTriangles += triangles;
@@ -474,7 +488,8 @@ function captureMesh(mesh, transform, tint, emit, sunMul, lit, swayX = 0, swayY 
   dst.data[i + 18] = swayZ;
   dst.data[i + 19] = swayWeightScale;
   dst.data[i + 20] = motionCode();
-  dst.data[i + 21] = (spec >= 0.3 && shin >= 12) ? 1 : 0;
+  // 1: water. 2: metal or ice big enough to trace reflections on.
+  dst.data[i + 21] = (spec >= 0.3 && shin >= 12) ? 1 : batch.mirror ? 2 : 0;
   dst.data[i + 22] = dst.data[i + 23] = 0;
   dst.size += 24;
   return true;
@@ -1258,12 +1273,17 @@ globalThis.nativeGame = {
     }
   },
   /** Prototype fixture (`--realm`, Realms menu): a new day 10 run, in the dream camp ("camp") or just inside a realm. */
-  setRealm(id, hero) {
+  setRealm(where, hero) {
+    // "svartalfheim@F" stands before that realm's middle F mark (its room map's letters).
+    const [id, mark] = where.split("@");
     cancelInput();
     bench = null;
     sim.standaloneSeed = 42;
     startOnDay(sim, 10, hero);
     enterRealm(sim, id);
+    const spots = mark && sim.realm?.rooms?.at(mark), at = spots?.[spots.length >> 1];
+    if (!at) return;
+    Object.assign(sim.hero, { x: at.x + 4, y: at.y - 28, z: at.z });
   },
   setCozyNight(exitAfterFrames) {
     if (sim.state === "title") {
@@ -1289,6 +1309,7 @@ globalThis.nativeGame = {
   setWetGround() {
     sim.weather = "storm";
     renderer.wet = 1;
+    renderer.puddleLevel = 1;
   },
   frame(steps, alpha, residentRiver, residentMeshes, skipBlobShadows, metalSway, shadows, debug, point, pointView, flatTerrain) {
     const frameStart = performance.now();

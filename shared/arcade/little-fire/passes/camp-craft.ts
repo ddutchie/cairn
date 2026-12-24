@@ -1,11 +1,11 @@
 import { bargainAge } from "../systems/camp-moments";
-import { LowPoly } from "../../pixel/lowpoly";
+import { type FaceStyle, LowPoly } from "../../pixel/lowpoly";
 import type { Mesh3D } from "../../pixel/raster3d";
 import { mulberry32 } from "../../pixel/terrain";
 import type { NpcRole } from "../models";
 import type { NpcsFrame } from "./npcs";
 
-const oak = { c: "#79442b" }, cut = { c: "#d49856" }, iron = { c: "#475369" };
+const oak = { c: "#79442b" }, cut = { c: "#d49856" }, iron: FaceStyle = { c: "#475369", finish: "metal" };
 const flax = { c: "#ffe2a1" }, stone = { c: "#787784" };
 const cache = new Map<string, Mesh3D>();
 
@@ -30,13 +30,13 @@ function craft(id: NpcRole, snow: boolean) {
     m.box(0, 2, 3, half * 2, 1, h - 5, { c: dye });
     m.box(0, 1, 4, half * 2, 1, 1.5, flax);
   }
-  const gold = { c: "#ffbe32" }, silver = { c: "#dceafa" }, ink = { c: "#18182b" };
+  const gold: FaceStyle = { c: "#ffbe32", finish: "metal" }, silver: FaceStyle = { c: "#dceafa", finish: "metal" }, frost = { c: "#dceafa" }, ink = { c: "#18182b" };
   switch (id) {
     case "smith":
       m.box(0, 1, 20, 27, 13, 3, iron);
       m.box(0, 2, 23, 18, 10, 3, stone);
       m.box(0, 2, 26, 9, 7, 6, iron);
-      m.box(0, 1, 32, 11, 8, 2, snow ? silver : stone);
+      m.box(0, 1, 32, 11, 8, 2, snow ? frost : stone);
       m.box(0, 0, 4, 17, 4, 12, ink);
       m.box(0, -2, 10, 10, 2, 3, { c: "#ff7026" });
       m.box(0, -7, 8, 29, 7, 2, cut);
@@ -52,7 +52,7 @@ function craft(id: NpcRole, snow: boolean) {
     case "wayfarer":
       for (const s of [-1, 1]) {
         m.seg([-s*10,-2,0], [s*10,-2,32], 2,2,4,cut);
-        m.seg([s*10,-2,32], [s*11,-5,35], 2,1,4,snow ? silver : oak);
+        m.seg([s*10,-2,32], [s*11,-5,35], 2,1,4,snow ? frost : oak);
         m.seg([0,-2,16], [s*3,-2,21], 2.2,2.2,4,iron);
       }
       for (const x of [-8,0,8]) for (const s of [-1,1])

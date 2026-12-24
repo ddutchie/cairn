@@ -13,15 +13,15 @@ import {
 import type { FrameCtx } from "../frame";
 import { floorDisc, floorRing, mesh, type RealmKit } from "./kit";
 
-const SNOW: FaceStyle = { c: "#a9c0d4", top: "#e2eef8", topAt: 0.5, vary: 0.05 };
-const ICE: FaceStyle = { c: "#4f94c4", top: "#a4daf4", topAt: 0.6, vary: 0.08 };
-const DEEP: FaceStyle = { c: "#2b5f92", top: "#5da5d6", topAt: 0.6, vary: 0.1 };
+const SNOW: FaceStyle = { c: "#a9c0d4", top: "#e2eef8", topAt: 0.5, vary: 0.05, finish: "wax" };
+const ICE: FaceStyle = { c: "#4f94c4", top: "#a4daf4", topAt: 0.6, vary: 0.08, finish: "ice" };
+const DEEP: FaceStyle = { c: "#2b5f92", top: "#5da5d6", topAt: 0.6, vary: 0.1, finish: "ice" };
 const BASALT: FaceStyle = { c: "#36424e", top: "#566876", topAt: 0.6, vary: 0.1 };
-const WATER: FaceStyle = { c: "#3f9fa4", vary: 0.03 };
-const COLDWATER: FaceStyle = { c: "#3d6f8c", vary: 0.03 };
+const WATER: FaceStyle = { c: "#3f9fa4", vary: 0.03, finish: "ice" };
+const COLDWATER: FaceStyle = { c: "#3d6f8c", vary: 0.03, finish: "ice" };
 const PLANK: FaceStyle = { c: "#4e4038", top: "#75645a", topAt: 0.6, vary: 0.1 };
 const TAR: FaceStyle = { c: "#2c2624", top: "#453c38", topAt: 0.6, vary: 0.08 };
-const SAIL: FaceStyle = { c: "#8a4a48", top: "#a86a64", topAt: 0.6, vary: 0.08 };
+const SAIL: FaceStyle = { c: "#8a4a48", top: "#a86a64", topAt: 0.6, vary: 0.08, finish: "thin" };
 const HIDE: FaceStyle = { c: "#264250", top: "#46707f", topAt: 0.55, vary: 0.1 };
 const BELLY: FaceStyle = { c: "#8fb4b8", top: "#a8ccd0", topAt: 0.6, vary: 0.05 };
 const VENOM: FaceStyle = { c: "#c8f25a", vary: 0 };
@@ -80,7 +80,7 @@ const getShipMesh = mesh(0x53484950, m => {
   for (let i = -5; i <= 5; i++) m.box(i * 12, 1, 0.7, 1, 35, 0.7, TAR);
   // North side, its shields still up.
   for (let j = 0; j < 4; j++) m.box(0, 20 + j * 1.3, j * 5, 146 - j * 2, 3, 5.2, j % 2 ? PLANK : TAR);
-  for (let i = -5; i <= 5; i++) m.column(i * 12.4, 17.6, 9, 4.4, 1.3, 8.6, 9, i % 2 ? SAIL : { c: "#b7a05c", top: "#d2bd78", topAt: 0.6, vary: 0.05 });
+  for (let i = -5; i <= 5; i++) m.column(i * 12.4, 17.6, 9, 4.4, 1.3, 8.6, 9, i % 2 ? SAIL : { c: "#b7a05c", top: "#d2bd78", topAt: 0.6, vary: 0.05, finish: "metal" });
   // South side: a low broken edge.
   for (const [x, w, z] of [[-52, 34, 5], [-26, 14, 3], [28, 20, 4], [50, 22, 6]]) m.box(x, -18, 0, w, 3, z, PLANK);
   for (let i = -4; i <= 4; i++) if (i && Math.abs(i) !== 1) m.seg([i * 13, -18, 0], [i * 13.4, -21, 8 + (i % 3) * 2], 1.3, 0.8, 5, TAR);
@@ -165,7 +165,7 @@ const getSeracMesh = mesh(0x53455241, m => {
   m.blob(2, 2, 45, 7, 6, 3, SNOW, 0, 0.18);
 });
 const getStrataMesh = mesh(0x53545241, m => {
-  for (let j = 0; j < 7; j++) m.box((j % 2) * 1.4 - 0.7, 2 + (j % 3) * 0.5, j * 6.4, 37, 6, 6.6, j % 3 === 1 ? { c: "#8cc8ea", top: "#c4e8f8", topAt: 0.6, vary: 0.05 } : DEEP);
+  for (let j = 0; j < 7; j++) m.box((j % 2) * 1.4 - 0.7, 2 + (j % 3) * 0.5, j * 6.4, 37, 6, 6.6, j % 3 === 1 ? { c: "#8cc8ea", top: "#c4e8f8", topAt: 0.6, vary: 0.05, finish: "ice" } : DEEP);
   // Something with too many ribs, a long way in.
   for (let i = 0; i < 6; i++) m.seg([-13 + i * 5, -1.6, 13], [-11 + i * 5, -1.6, 23 - Math.abs(i - 2)], 0.9, 0.5, 4, { c: "#1d4468", vary: 0 });
   m.seg([-16, -1.6, 13], [16, -1.6, 14], 1.2, 0.8, 4, { c: "#1d4468", vary: 0 });
@@ -255,16 +255,16 @@ export const NIFLHEIM_KIT: RealmKit<Niflheim> = {
   spark: { color: "#cfeeff", flash: [0.6, 0.85, 1] },
   poolChars: "~i",
   pool(realm, _room, t, char, at) {
-    if (char === "~") return { rgb: [20, 46, 76], glow: 40, z: 12 };
+    if (char === "~") return { rgb: [20, 46, 76], glow: 40, z: 12, surface: "water" };
     const tile = realm.iceAt(at.x, at.y)!;
     if (tile.open) {
       const k = tile.open < 60 ? 1 - tile.open / 60 : 0;
-      return { rgb: [18 + 60 * k, 50 + 90 * k, 78 + 110 * k], glow: 40, z: 0.5 };
+      return { rgb: [18 + 60 * k, 50 + 90 * k, 78 + 110 * k], glow: 40, z: 0.5, surface: "water" };
     }
     // Clear in places, with the dark showing through, and white where it has begun to go.
     const deep = Math.sin(at.x * 0.043 + 1.7) * Math.sin(at.y * 0.051 + at.x * 0.02), clear = 0.92 - 0.12 * deep + 0.02 * Math.sin(at.x * 1.7 + at.y * 2.3), c = Math.min(1, tile.crack * 1.2);
     const flick = tile.crack > 0.6 && !((t >> 2) & 1) ? 1.14 : 1;
-    return { rgb: [(84 * clear + 120 * c) * flick, (150 * clear + 80 * c) * flick, (196 * clear + 44 * c) * flick], glow: 60, z: 0.5, still: true };
+    return { rgb: [(84 * clear + 120 * c) * flick, (150 * clear + 80 * c) * flick, (196 * clear + 44 * c) * flick], glow: 60, z: 0.5, surface: "ice" };
   },
   prop(realm, char, at, i, t) {
     switch (char) {

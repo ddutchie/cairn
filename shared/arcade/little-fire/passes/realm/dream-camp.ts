@@ -339,7 +339,7 @@ export function getBranchArchMesh(id: string): Mesh3D {
   }
   if (id === "niflheim") {
     const iceStone: FaceStyle = { c: "#4d6682", top: "#c6dae8", topAt: 0.58, vary: 0.08 };
-    const ice: FaceStyle = { c: "#72b8e0", top: "#bce6ff", topAt: 0.5, vary: 0.06 };
+    const ice: FaceStyle = { c: "#72b8e0", top: "#bce6ff", topAt: 0.5, vary: 0.06, finish: "ice" };
     for (const side of [-1, 1]) {
       m.column(side * 9.5, 0, -1, 3.6, 2.6, 19, 6, iceStone, { jitter: 0.1 });
       m.column(side * 12.2, -1, 0, 2.2, 0.4, 11, 5, ice, { lean: [side * 1.5, -0.5] });
@@ -357,8 +357,8 @@ export function getBranchArchMesh(id: string): Mesh3D {
     m.blob(0, 0, 23.2, 5.5, 4.0, 2.4, crag, 0, 0.2);
   } else if (id === "svartalfheim") {
     const basalt: FaceStyle = { c: "#2f2a2d", top: "#463d3a", topAt: 0.6, vary: 0.07 };
-    const bronze: FaceStyle = { c: "#9c703c", top: "#c89858", topAt: 0.58, vary: 0.06 };
-    const iron: FaceStyle = { c: "#4e4c54", vary: 0.05 };
+    const bronze: FaceStyle = { c: "#9c703c", top: "#c89858", topAt: 0.58, vary: 0.06, finish: "metal" };
+    const iron: FaceStyle = { c: "#4e4c54", vary: 0.05, finish: "metal" };
     for (const side of [-1, 1]) {
       m.box(side * 9.5, 0, -1, 6.5, 6.5, 19, basalt);
       m.box(side * 9.5, -1.5, 17, 7.6, 7.4, 3.2, bronze);
@@ -367,7 +367,7 @@ export function getBranchArchMesh(id: string): Mesh3D {
     m.box(0, -1.6, 22.8, 16, 4.6, 2.4, bronze);
   } else {
     // Muspelheim: jagged obsidian arch with molten cracks
-    const obs: FaceStyle = { c: "#261c1c", top: "#3a2824", topAt: 0.6, vary: 0.08 };
+    const obs: FaceStyle = { c: "#261c1c", top: "#3a2824", topAt: 0.6, vary: 0.08, finish: "gloss" };
     const lava: FaceStyle = { c: "#ff5a24", vary: 0.05 };
     for (const side of [-1, 1]) {
       m.column(side * 9.5, 0, -1, 4.2, 2.6, 20, 5, obs, { lean: [-side * 1.6, 0], jitter: 0.14 });
@@ -385,8 +385,8 @@ export function getBranchArchMesh(id: string): Mesh3D {
 export function getShardMesh(): Mesh3D {
   if (shardMesh) return shardMesh;
   const m = new LowPoly(mulberry32(0x53485244), true);
-  m.column(0, 0, 0, 2.6, 0.3, 8.2, 5, { c: "#c8b4ff", vary: 0.08 });
-  m.column(2.8, 1.4, 0, 1.8, 0.2, 5.4, 5, { c: "#72e08e", vary: 0.08 });
+  m.column(0, 0, 0, 2.6, 0.3, 8.2, 5, { c: "#c8b4ff", vary: 0.08, finish: "crystal" });
+  m.column(2.8, 1.4, 0, 1.8, 0.2, 5.4, 5, { c: "#72e08e", vary: 0.08, finish: "crystal" });
   shardMesh = buildNoLod(m);
   return shardMesh;
 }

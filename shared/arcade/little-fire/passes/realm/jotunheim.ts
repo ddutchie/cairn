@@ -38,7 +38,7 @@ const getBodyMesh = mesh(0x4a424f44, m => {
     m.box(43, side * 9, 8, 9, 12, 2.4, FUR);
   }
   m.box(3, 0, 6, 4, 31, 12, LEATHER);
-  m.box(3, -14.5, 9, 5.4, 4, 7, { c: "#a0803e", top: "#caa552", topAt: 0.6, vary: 0.04 });
+  m.box(3, -14.5, 9, 5.4, 4, 7, { c: "#a0803e", top: "#caa552", topAt: 0.6, vary: 0.04, finish: "metal" });
   // The far arm behind his head.
   m.seg([-26, 13, 12], [-42, 17, 10], 6.5, 5.5, 7, SKIN);
 });

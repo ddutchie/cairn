@@ -38,6 +38,14 @@ import { drawUsables, drawUsePointer } from "../usable";
 import { caveUsables } from "../usables";
 import { drawCaveTraps } from "./traps-map";
 
+/** A gate lever's gilded grip: warm while it waits, green once thrown. */
+const leverGrip = (c: string) => {
+  const m = new LowPoly(mulberry32(86), true);
+  m.box(0, 0, 0, 7, 3, 3, { c, vary: 0, finish: "metal" });
+  return m.build();
+};
+const leverCap = { set: leverGrip("#f5c35f"), pulled: leverGrip("#8cd2aa") };
+
 /**
  * The chest reveal's staging, relative to the chest: where the hero stands
  * (`heroBack` south of it), the camera eye and its target, the rig yaw that
@@ -601,7 +609,7 @@ export function drawCave(f: CaveFrame): void {
     const handleY = y - 5 + (pulled ? 10 : 0);
     fb.drawBox(cam, x - 6, y - 5, z, x + 6, y + 5, z + 3.5, wr, wg, wb);
     fb.drawRibbon(cam, x, y, z + 3, x, handleY, z + 13, 2, 148, 107, 62, 255);
-    fb.drawBox(cam, x - 3.5, handleY - 1.5, z + 12, x + 3.5, handleY + 1.5, z + 15, pulled ? 140 : 245, pulled ? 210 : 195, pulled ? 170 : 95, false, pulled ? 0.2 : 0.65);
+    fb.drawMesh(cam, leverCap[pulled ? "pulled" : "set"], x, handleY, z + 12, 0, 1, 1, pulled ? 0.2 : 0.65);
   }
   for (const drop of cave.drops) {
     if (!inView(drop.lipX, drop.lipY, 24)) continue;

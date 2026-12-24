@@ -391,6 +391,8 @@ final class PrototypeController: UIViewController {
                 native = existing
             } else {
                 native = try NativeGameView(resource: "NativeGame")
+                // 60 keeps the phone cool in a long session; `--120` is for pacing and GPU runs.
+                native.setMaxRate(ProcessInfo.processInfo.arguments.contains("--120") ? 120 : 60)
                 native.translatesAutoresizingMaskIntoConstraints = false
                 sceneHost.addSubview(native)
                 NSLayoutConstraint.activate([

@@ -70,7 +70,7 @@ xcrun simctl launch --console "$SIM_UDID" dev.cairn.edr-prototype \
 
 - `--metal --fullscreen --muted` — launch directly into the native Metal Night 8 fixture
 - `--gpu-timers --perf-log` — print 1-second frame pacing, CPU/GPU percentiles, RT instance/bent/rebuild counts, and per-pass GPU timings to stdout
-- `--realm <id>` — a new day 10 run inside a World Tree realm (`bifrost`, `niflheim`, `jotunheim`, `svartalfheim`, `muspelheim`, `helheim`), or `camp` for the dream camp; `--hero melee|range|magic|keeper` picks the class. The Realms button in the rail (Metal scene) does the same without relaunching
+- `--realm <id>` — a new day 10 run inside a World Tree realm (`bifrost`, `niflheim`, `jotunheim`, `svartalfheim`, `muspelheim`, `helheim`), or `camp` for the dream camp; `svartalfheim@B` stands before that mark on its room map (here the bellows forge); `--hero melee|range|magic|keeper` picks the class. The Realms button in the rail (Metal scene) does the same without relaunching
 - `--bench-cave` — scripted camp → cavern run (writes `Documents/bench.txt`)
 - `--quality low|balanced|high` — select starting tier (default `high`)
 - `--no-rt`, `--no-rt-shadows`, `--no-rt-bend` — toggle RT features for A/B comparisons
@@ -565,8 +565,8 @@ fallback for those cases.
 
 ### 120 Hz and frame pacing
 
-Metal mode asks for 120 Hz (80–120 Hz range). `--60` restores the 60 Hz cap
-as a control. `make-project.rb` merges `CADisableMinimumFrameDurationOnPhone`
+CairnEDR runs Metal mode at 60 fps so the phone stays cool. Launch it with
+`--120` to ask for 120 Hz (80–120 Hz range); the 120 Hz figures below need it. `make-project.rb` merges `CADisableMinimumFrameDurationOnPhone`
 into the generated Info.plist; without it iPhones hold apps at 60 Hz. The
 device setting Accessibility › Motion › Limit Frame Rate also caps every app
 at 60 Hz while `maximumFramesPerSecond` still reports 120, so check it first.

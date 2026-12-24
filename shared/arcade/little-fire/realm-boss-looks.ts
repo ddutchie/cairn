@@ -21,7 +21,7 @@ export const REALM_BOSS_LOOKS: Record<RealmBossLook, RealmBossBody> = {
   // The Smith's iron giant, one side never plated: bare frame with the fire showing through.
   unfinished: {
     body: "slam",
-    stone: { hideA: "#4a4a54", hideB: "#3e3e48", plate: "#70707e", trim: "#a8783e", shadow: "#201d22" },
+    stone: { hideA: "#4a4a54", hideB: "#3e3e48", plate: "#70707e", trim: "#a8783e", shadow: "#201d22", finish: "metal" },
     shape: { scale: 2.05 },
     sample(x, y, z, was) {
       const dx = x - 9, dy = y - 6;
@@ -41,7 +41,7 @@ export const REALM_BOSS_LOOKS: Record<RealmBossLook, RealmBossBody> = {
   // Surtr: black glass over fire, waist-deep in it, with a sword twice his height.
   surtr: {
     body: "slam",
-    stone: { hideA: "#26161a", hideB: "#1a0f13", plate: "#38222a", trim: "#6a3a34", shadow: "#0e090b" },
+    stone: { hideA: "#26161a", hideB: "#1a0f13", plate: "#38222a", trim: "#6a3a34", shadow: "#0e090b", finish: "gloss" },
     shape: { h: 50, scale: 5.2, stiffArms: [5] },
     sample(x, y, z, was) {
       const dx = x - 9, dy = y - 6;
@@ -76,7 +76,7 @@ export const REALM_BOSS_LOOKS: Record<RealmBossLook, RealmBossBody> = {
   // One of Níðhöggr's brood: a wingless drake, pale-bellied, that lives under the ice.
   brood: {
     body: "ring",
-    stone: { hideA: "#2c4a5a", hideB: "#223c4a", plate: "#4a7488", trim: "#a8d2dc", shadow: "#12222c" },
+    stone: { hideA: "#2c4a5a", hideB: "#223c4a", plate: "#4a7488", trim: "#a8d2dc", shadow: "#12222c", finish: "gloss" },
     sample: (x, y, z, was) => (was?.mat === "core" && y >= 16 ? { part: was.part, mat: "trim" } : (was && z <= 6 && was.part === 0 ? { part: 0, mat: "trim" } : was)),
   },
   // Garmr: a hound the colour of old blood, still wearing his broken chain.

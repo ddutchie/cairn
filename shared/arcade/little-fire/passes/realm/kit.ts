@@ -7,6 +7,7 @@ import type { LowPoly } from "../../../pixel/lowpoly";
 import { LowPoly as Builder } from "../../../pixel/lowpoly";
 import type { Cam3D, Mesh3D, RigPointLight } from "../../../pixel/raster3d";
 import { mulberry32 } from "../../../pixel/terrain";
+import { CAVE_TILE } from "../../cave";
 import type { StageMark } from "../../stage-plan";
 import type { Enemy } from "../../sim";
 import type { RoomRealm } from "../../systems/realm-rooms";
@@ -52,7 +53,7 @@ export interface RealmKit<R extends RoomRealm = RoomRealm> {
   /** Marks that hold a pool (default `~` and `=`). */
   poolChars?: string;
   /** A pool's colour, how much it glows and how high it stands over its tile. Null draws nothing. */
-  pool: (realm: R, room: number, t: number, char: string, at: StageMark) => { rgb: RGB; glow: number; z?: number; /** It lies still: no swell, no rafts. */ still?: boolean } | null;
+  pool: (realm: R, room: number, t: number, char: string, at: StageMark) => { rgb: RGB; glow: number; z?: number; /** It lies still: no swell, no rafts. */ still?: boolean; /** Water or ice, lit and mirroring; without it, a flat glow. */ surface?: "water" | "ice" } | null;
   /** What lies round the rooms, far below. */
   sea?: { rgb: RGB; glow: number; z: number };
   /** The lantern's bar, where it holds something other than ember. */
@@ -79,6 +80,20 @@ export function mesh(seed: number, build: (m: LowPoly) => void): () => Mesh3D {
     build(m);
     return made = buildNoLod(m);
   };
+}
+
+/** One tile of a pool's surface, `hue` as 0xRGB; `drawPools` tints it, so a few hues cover every pool. */
+const poolTiles = new Map<number, Mesh3D>();
+export function poolTile(hue: number, ice: boolean): Mesh3D {
+  const key = ice ? hue | 0x1000 : hue;
+  let made = poolTiles.get(key);
+  if (!made) {
+    const m = new Builder(mulberry32(1), true), c = "#" + hue.toString(16).padStart(3, "0").replace(/./g, "$&$&"), style = { c, vary: 0, finish: ice ? "ice" as const : undefined }, h = CAVE_TILE / 2;
+    m.tri([-h, -h, 0], [h, -h, 0], [h, h, 0], style, [0, 0, -1]);
+    m.tri([-h, -h, 0], [h, h, 0], [-h, h, 0], style, [0, 0, -1]);
+    poolTiles.set(key, made = buildNoLod(m));
+  }
+  return made;
 }
 
 /** A filled disc on the floor, for a warning or a hot spot. */

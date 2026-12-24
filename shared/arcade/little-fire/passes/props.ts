@@ -6,7 +6,7 @@ import { LIGHTNING_BURN } from "../tuning";
 import { getFlora, speciesFor } from "../../pixel/flora";
 import { clamp } from "../../pixel/kinds";
 import { propMesh } from "../../pixel/props";
-import type { Mesh3D, PortStaticGeometry, Tri3D } from "../../pixel/raster3d";
+import { FINISH, type Mesh3D, type PortStaticGeometry, type Tri3D } from "../../pixel/raster3d";
 import { hash2, vnoise } from "../../pixel/terrain";
 import { drawCaveRuin, ruinMeshes } from "../cave-ruin-models";
 import { BAKE_R, bakeIndex } from "../ground";
@@ -213,7 +213,7 @@ function bakeRockTris(mesh: Mesh3D, x: number, y: number, z: number, yaw: number
       ax: (t.ax * c - t.ay * s) * scale + x, ay: (t.ax * s + t.ay * c) * scale + y, az: t.az * scale + z,
       bx: (t.bx * c - t.by * s) * scale + x, by: (t.bx * s + t.by * c) * scale + y, bz: t.bz * scale + z,
       cx: (t.cx * c - t.cy * s) * scale + x, cy: (t.cx * s + t.cy * c) * scale + y, cz: t.cz * scale + z,
-      r: t.r, g: t.g, b: t.b,
+      r: t.r, g: t.g, b: t.b, finish: t.finish,
     });
   }
 }
@@ -768,6 +768,7 @@ function snowyTreeMesh(mesh: Mesh3D, level: 1 | 2 | 3): Mesh3D {
       r: Math.round(t.r * (1 - k) + 236 * k),
       g: Math.round(t.g * (1 - k) + 243 * k),
       b: Math.round(t.b * (1 - k) + 252 * k),
+      finish: k > 0.3 ? FINISH.wax : t.finish,
     };
   });
   // Build a fresh Mesh3D without spreading `mesh`, so host-attached GPU batch handles (e.g. `mesh[BATCH]`) aren't copied.

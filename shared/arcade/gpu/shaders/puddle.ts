@@ -38,6 +38,11 @@ vec2 rainRings(vec2 world, float time, float rain) {
   }
   return slope;
 }
+/** How much of the ground's wetness gathers here, 0.35..1: broad, uneven patches. */
+float wetPatch(vec2 world) {
+  float a = sin(world.x * 0.11 + 1.7 * sin(world.y * 0.07)) + sin(world.y * 0.13 + 1.3 * sin(world.x * 0.09));
+  return 0.35 + 0.65 * smoothstep(-0.9, 1.3, a);
+}
 float puddleCellFill(float fill, float mark) {
   float depth = clamp((mark - 0.55) / 0.45, 0.0, 1.0);
   return clamp((fill - (1.0 - depth) * 0.55) / 0.45, 0.0, 1.0);
@@ -47,6 +52,8 @@ float puddleMask(vec2 world) {
   if (wet <= 0.12) return 0.0;
   vec2 grid = (world + uLandWet.z) * (uLandWet.y / (2.0 * uLandWet.z));
   if (any(lessThan(grid, vec2(0.0))) || any(greaterThanEqual(grid, vec2(uLandWet.y)))) return 0.0;
+  // Uneven banks: the outline wanders by up to a fifth of a cell.
+  grid += 0.12 * vec2(sin(world.y * 0.62 + 1.3 * sin(world.x * 0.37)) + 0.6 * sin(world.y * 1.31), sin(world.x * 0.57 + 1.1 * sin(world.y * 0.41)) + 0.6 * sin(world.x * 1.23));
   float fill = smoothstep(0.12, 0.95, wet);
   ivec2 first = ivec2(floor(grid - 0.5));
   float closest = -1.0;

@@ -4,7 +4,8 @@
  * Tree drift past below, then the golden roofs of Asgard.
  */
 import { LowPoly, type FaceStyle } from "../../../pixel/lowpoly";
-import { makeModel } from "../../../pixel/models";
+import { makeModel, voxelShades } from "../../../pixel/models";
+import { shineMesh } from "../../../pixel/rig";
 import { meshFromModel, type Cam3D, type Mesh3D } from "../../../pixel/raster3d";
 import { hash2, mulberry32, rgb } from "../../../pixel/terrain";
 import { caveTileKey } from "../../cave";
@@ -16,10 +17,10 @@ import { buildNoLod } from "./shared";
 
 const STONE: FaceStyle = { c: "#464258", top: "#5b5670", topAt: 0.55, vary: 0.09 };
 const SLATE: FaceStyle = { c: "#322e4c", top: "#443f62", topAt: 0.55, vary: 0.09 };
-const GOLD: FaceStyle = { c: "#c9ae68", top: "#f0dfa0", topAt: 0.55, vary: 0.07 };
-const DARK_GOLD: FaceStyle = { c: "#8f7538", top: "#b89a52", topAt: 0.6, vary: 0.06 };
+const GOLD: FaceStyle = { c: "#c9ae68", top: "#f0dfa0", topAt: 0.55, vary: 0.07, finish: "metal" };
+const DARK_GOLD: FaceStyle = { c: "#8f7538", top: "#b89a52", topAt: 0.6, vary: 0.06, finish: "metal" };
 const BARK: FaceStyle = { c: "#4a3f56", top: "#66795a", topAt: 0.6, vary: 0.12 };
-const LEAF: FaceStyle = { c: "#2c4f48", top: "#4c8a68", topAt: 0.5, vary: 0.14 };
+const LEAF: FaceStyle = { c: "#2c4f48", top: "#4c8a68", topAt: 0.5, vary: 0.14, finish: "thin" };
 
 let postMesh: Mesh3D | null = null;
 let gateMesh: Mesh3D | null = null;
@@ -31,7 +32,7 @@ let snufferHitMesh: Mesh3D | null = null;
 export function getPostMesh(): Mesh3D {
   if (postMesh) return postMesh;
   const m = new LowPoly(mulberry32(0x504f5354), true);
-  const darkIron: FaceStyle = { c: "#34303e", vary: 0.06 };
+  const darkIron: FaceStyle = { c: "#34303e", vary: 0.06, finish: "metal" };
   // Stepped octagonal base pedestal with corner fins.
   m.column(0, 0, -2, 6.8, 6.2, 3.2, 8, STONE, { spin: Math.PI / 8 });
   m.column(0, 0, 1.2, 5.2, 4.4, 3.0, 8, STONE, { spin: Math.PI / 8 });
@@ -92,8 +93,8 @@ export function getGateMesh(): Mesh3D {
   // Peaked crest gable & hanging rainbow keystone crystal
   m.tri([-22, -4.8, 86], [22, -4.8, 86], [0, -4.8, 100], GOLD, [0, 0, 86], true);
   m.tri([-22, 4.8, 86], [22, 4.8, 86], [0, 4.8, 100], GOLD, [0, 0, 86], true);
-  m.blob(0, -1, 72.5, 4.2, 3.0, 6.0, { c: "#c8b4ff", vary: 0.05 }, 0, 0.08);
-  m.blob(0, -2, 89, 3.2, 2.2, 3.2, { c: "#ffe066", vary: 0.05 }, 0, 0.06);
+  m.blob(0, -1, 72.5, 4.2, 3.0, 6.0, { c: "#c8b4ff", vary: 0.05, finish: "crystal" }, 0, 0.08);
+  m.blob(0, -2, 89, 3.2, 2.2, 3.2, { c: "#ffe066", vary: 0.05, finish: "crystal" }, 0, 0.06);
   gateMesh = buildNoLod(m);
   return gateMesh;
 }
@@ -189,7 +190,10 @@ export function getHeimdallMesh(): Mesh3D {
     if (z === 18 && adx === 4 && ady === 0) return "#ffffff";
     return null;
   });
-  heimdallMesh = meshFromModel(m, 1.95, 1.95, true, false);
+  heimdallMesh = shineMesh(meshFromModel(m, 1.95, 1.95, true, false), Object.fromEntries([
+    // His spear, horn, pauldrons, buckle and helm.
+    "#b8e6ff", "#f0d060", "#a8b4c4", "#c8a038", "#e8c860", "#f5dfa0", "#fff0b8", "#fff0a8", "#c9a84c", "#ffe066", "#e8c85a", "#f5d870", "#d4b048",
+  ].map(hex => [hex, "metal" as const])));
   return heimdallMesh;
 }
 
@@ -226,7 +230,8 @@ export function getSnufferMesh(hit: boolean): Mesh3D {
     if (z === 11 && dx === 0 && dy === 0) return hit ? "#ffffff" : "#9ec8f8";
     return null;
   });
-  const mesh = meshFromModel(m, 1.28, 1.28, true, false);
+  const mesh = shineMesh(meshFromModel(m, 1.28, 1.28, true, false), Object.fromEntries(
+    ["#8ec8ff", "#c8e6ff", "#a8d8ff", "#d8eeff", "#e8f6ff", "#9ec8f8"].flatMap(voxelShades).map(hex => [hex, "thin"] as const)));
   if (hit) snufferHitMesh = mesh;
   else snufferMesh = mesh;
   return mesh;
@@ -245,7 +250,7 @@ const getGateFrameMesh = mesh(0x42474652, m => {
     m.box(side * 25, 0, 0, 10, 10, 5, STONE);
     m.column(side * 25, 0, 5, 3.4, 2.8, 22, 7, GOLD);
     m.box(side * 25, 0, 27, 8, 8, 3, DARK_GOLD);
-    m.blob(side * 25, 0, 32, 2.6, 2.6, 3, { c: "#c8b4ff", vary: 0.05 }, 0, 0.08);
+    m.blob(side * 25, 0, 32, 2.6, 2.6, 3, { c: "#c8b4ff", vary: 0.05, finish: "crystal" }, 0, 0.08);
   }
 });
 /** Bars of light. */
