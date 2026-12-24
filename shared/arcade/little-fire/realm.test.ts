@@ -237,7 +237,7 @@ describe("Saved climbs", () => {
     sim.suspend();
     sim.persist(write);
     expect(saved).toBeNull();
-    const spot = sim.realm!.rooms!.at("L").toSorted((a, b) => a.y - b.y)[1];
+    const spot = [...sim.realm!.rooms!.at("L")].sort((a, b) => a.y - b.y)[1];
     Object.assign(sim.hero, { x: spot.x + 14, y: spot.y, z: spot.z });
     expect(sim.realmSystem.interact()).toBe(true);
     sim.realm!.ember = 0;

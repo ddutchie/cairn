@@ -221,14 +221,14 @@ describe("Svartalfheim's forges", () => {
   it("soften a husk's plate over a hot grate", () => {
     const sim = entered("svartalfheim"), realm = svart(sim), grate = realm.at("H").at(-1)!;
     const husk = realm.spawn("h", grate, 0);
-    sim.damageEnemy(husk, 100, 0, 0);
+    sim["damageEnemy"](husk, 100, 0, 0);
     const cold = husk.maxHp - husk.hp;
     husk.hp = husk.maxHp;
     realm.lit.add("F");
     sim.step();
     expect((husk.brain as HuskBrain).soft).toBeGreaterThan(0);
     const before = husk.hp;
-    sim.damageEnemy(husk, 100, 0, 0);
+    sim["damageEnemy"](husk, 100, 0, 0);
     expect(before - husk.hp).toBeGreaterThan(cold * 3);
   });
 
