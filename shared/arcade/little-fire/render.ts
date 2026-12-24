@@ -1165,6 +1165,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       if (s.realm.stage) drawStageRealm(this.passFrame);
       else drawDreamCamp(this.passFrame);
       this.drawFallFade();
+      if (!sceneOnly && s.showSettings) drawSettingsPanel(this.passFrame);
       return this.snapshot();
     }
     if (s.cave) {

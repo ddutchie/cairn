@@ -1129,3 +1129,104 @@ describe("The Bifröst's light", () => {
     expect(sim.realmSystem.gift).toMatchObject({ day: 4, tier: 3 });
   });
 });
+
+describe.each(IDS)("in %s, the valley's own business stays in the valley:", id => {
+  it.each(["gamepad", "remote"] as const)("an attack from a %s never feeds the hearth", mode => {
+    const sim = entered(id);
+    sim.setControllerConnected(mode);
+    sim.hero.wood = 9;
+    // The rooms start at the valley fire's own coordinates.
+    Object.assign(sim.hero, { x: sim.fire.x + 6, y: sim.fire.y + 30 });
+    const { fuel } = sim.fire, torches = sim.torches.length;
+    expect(sim.canFeedFire).toBe(false);
+    sim.setKey("Space", true);
+    sim.setKey("Space", false);
+    expect(sim.fire.fuel).toBe(fuel);
+    expect(sim.hero.wood).toBe(9);
+    expect(sim.torches.length).toBe(torches);
+  });
+
+  it("opens the settings, which are drawn there, and not the sheet, which is not", () => {
+    const sim = entered(id);
+    sim.setKey("KeyG", true);
+    expect(sim.showSheet).toBe(false);
+    expect(sim.showSettings).toBe(true);
+    sim.setKey("KeyG", true);
+    expect(sim.showSettings).toBe(false);
+  });
+
+  it("lets a keeper's sky bolts fade, and a hurt hero's heart be heard", () => {
+    const sim = newSim();
+    startOnDay(sim, 13, "keeper");
+    enter(sim, id);
+    sim.performAction(sim.hero.x, sim.hero.y + 60);
+    const [bolt] = sim.skyBolts;
+    expect(bolt).toBeTruthy();
+    let beats = 0;
+    for (let i = 0; i < 120; i++) {
+      sim.hero.hp = sim.hero.maxHp * 0.2;
+      sim.step();
+      beats += sim.events.filter(e => e === "heartbeat").length;
+      sim.events.length = 0;
+    }
+    expect(sim.skyBolts).not.toContain(bolt);
+    expect(beats).toBeGreaterThan(0);
+  });
+});
+
+describe("What the review turned up", () => {
+  it("never lets the hands cut the causeway where rocks already narrow it", () => {
+    for (let k = 0; k < 24; k++) {
+      const sim = entered("jotunheim"), realm = sim.realm!.rooms as Jotunheim, { y0, y1 } = realm.causeway;
+      realm.reached = 4;
+      const y = y0 + 40 + (k % 12) * ((y1 - y0 - 110) / 12);
+      const x = [0, 12, -12, 24, -24, 36, -36].find(at => sim.canWalkTo(at, y, false, sim.surfaceZ(at, y)))!;
+      Object.assign(sim.hero, { x, y, z: sim.surfaceZ(x, y) });
+      const hands = realm as unknown as { breakAt(x: number, y: number): void };
+      for (let blow = 0; blow < 25; blow++) hands.breakAt(((blow * 37 + k * 11) % 81) - 40, Math.max(y0 + 40, Math.min(y1 - 52, y + 38)));
+      // Walk it in small steps, rocks and all.
+      const seen = new Set([`${x},${y}`]), queue = [[x, y]];
+      let across = false;
+      for (const [px, py] of queue) {
+        if (py > y1 - 34) { across = true; break; }
+        for (const [dx, dy] of [[4, 0], [-4, 0], [0, 4], [0, -4]]) {
+          const nx = px + dx, ny = py + dy, at = `${nx},${ny}`, tile = sim.stage!.world.floor.get(caveTileKey(nx, ny));
+          if (seen.has(at) || ny < y0 || !tile || !sim.canWalkTo(nx, ny, false, tile.z)) continue;
+          seen.add(at);
+          queue.push([nx, ny]);
+        }
+      }
+      expect(across, `trial ${k}`).toBe(true);
+    }
+  });
+
+  it("feeding Garmr leaves the pack bearer worth killing", () => {
+    const sim = entered("helheim"), realm = sim.realm!.rooms as Helheim;
+    skipTo(sim, 1);
+    const foes = (realm as unknown as { foes: Map<unknown, unknown> }).foes;
+    expect(foes.has(realm.bearer)).toBe(true);
+    realm.boss = sim.spawnWaveEnemy("brute");
+    foes.set(realm.boss, 3);
+    (realm as unknown as { feed(): void }).feed();
+    expect(foes.has(realm.boss)).toBe(false);
+    expect(foes.has(realm.bearer)).toBe(true);
+  });
+
+  it("asks a whole ember of the hearth before the way down to Helheim opens", () => {
+    for (const [fuel, open] of [[36, false], [44, false], [45, true]] as const) {
+      const sim = newSim();
+      startOnDay(sim, 13);
+      sim.fire.lit = true;
+      sim.fire.fuel = fuel;
+      expect(sim.realmSystem.enterHelheim()).toBe(open);
+      if (!open) expect(sim.fire.fuel).toBe(fuel);
+    }
+  });
+
+  it("drops the Muspel Coal in on the valley's clock", () => {
+    const sim = entered("muspelheim");
+    for (let i = 0; i < 300; i++) { sim.hero.hp = sim.hero.maxHp; sim.realm!.ember = 5; sim.step(); }
+    finish(sim);
+    expect(sim.realmSystem.coalAt).toBeLessThanOrEqual(sim.t);
+  });
+});

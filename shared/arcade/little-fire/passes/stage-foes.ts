@@ -14,11 +14,11 @@ import { evaluateFoe, foeTint, shatterFoe } from "./foes";
 import type { FrameCtx } from "./frame";
 import { CAVE_IMPACT_TICKS, type LiveFoe } from "./shared";
 
-/** `special` draws a foe its own way and returns true. */
+/** `special` draws a foe its own way and returns true. Returns the fallen it drew, which have no rig here to shatter. */
 export function drawStageFoes(
   f: Pick<FrameCtx, "caveBossRigs" | "caveImpacts" | "debris" | "debrisTick" | "fb" | "flashes" | "liveFoes" | "rigs" | "sim">,
   cam: Cam3D, stage: TileStage, special?: (e: Enemy) => boolean,
-): void {
+): FrameCtx["sim"]["deaths"] {
   const { fb, sim: s } = f, { hero } = s;
   const onFloor = (x: number, y: number) => stage.world.floor.has(caveTileKey(x, y));
   const ground = (x: number, y: number) => s.surfaceZ(x, y);
@@ -50,9 +50,10 @@ export function drawStageFoes(
     seen.set(e.id, { kind: e.kind, cave: !!e.cave, giant: e.giant, kit: e.breed && rig.kit, x: e.x, y: e.y, z, yaw, xf });
   }
   // The fallen shatter too, in their breed's colours.
+  const unshattered: FrameCtx["sim"]["deaths"] = [];
   for (const d of s.deaths) {
     const was = f.liveFoes.get(d.id) ?? seen.get(d.id);
-    if (!was?.xf) continue;
+    if (!was?.xf) { unshattered.push(d); continue; }
     shatterFoe(f, was, d);
     const flash = FOES[d.kind].look.deathFlash ?? { dz: 10, rgb: [0.55, 0.8, 1.0] as const, power: 1.1, size: 20, radius: 105 };
     if (!s.calm) f.flashes.add(was.x, was.y, was.z + flash.dz, ...flash.rgb, flash.power, flash.size, flash.radius);
@@ -63,4 +64,5 @@ export function drawStageFoes(
   const { steps } = f.debrisTick.tick(s.fxT, s.worldVersion);
   for (let left = steps; left > 1e-6; left -= 1) f.debris.step(ground, Math.min(1, left));
   f.debris.draw(fb, cam);
+  return unshattered;
 }

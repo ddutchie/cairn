@@ -78,7 +78,7 @@ import { CaveMode } from "./systems/cave";
 import { FoeSystem } from "./systems/foes";
 import { StormSystem, type Windbreak } from "./systems/storm";
 import { VillageSystem, type Beam } from "./systems/village";
-import { GRATE_DAMAGE_MULT, HEARTH_KEEP, HEARTHSTONE_FUEL, HELHEIM_DAY, RealmSystem, ROOT_DAY, type RealmCtx } from "./systems/realm";
+import { EMBER_STEP, GRATE_DAMAGE_MULT, HEARTH_KEEP, HEARTHSTONE_FUEL, HELHEIM_DAY, RealmSystem, ROOT_DAY, type RealmCtx } from "./systems/realm";
 import { StageSystem } from "./systems/stage";
 import { NO_TILES, type TileStage } from "./stage";
 import { valhallaLine } from "./acts";
@@ -1794,6 +1794,7 @@ export class LittleFireSim implements RendererPort {
     get nightsSurvived() { return sim.nightsSurvived; },
     set nightsSurvived(v) { sim.nightsSurvived = v; },
     get caveEntrance() { return sim.caveEntrance; },
+    get helheimAltarSpot() { return sim.helheimAltarSpot; },
     set caveEntrance(v) { sim.caveEntrance = v; },
     syncUpgradeStats: (...args) => sim.syncUpgradeStats(...args),
     get selectedItem() { return sim.selectedItem; },
@@ -2090,6 +2091,7 @@ export class LittleFireSim implements RendererPort {
   set cave(v) { this.caveMode.cave = v; }
   /** The chest's relics this cavern visit, and the one waiting for a relic to give up. */
   get chestOffer() { return this.caveMode.chestOffer; }
+  get chestTaken() { return this.caveMode.chestTaken; }
   get pendingRelic() { return this.caveMode.pendingRelic; }
   get caveSeen() { return this.caveMode.caveSeen; }
   set caveSeen(v) { this.caveMode.caveSeen = v; }
@@ -2119,7 +2121,7 @@ export class LittleFireSim implements RendererPort {
   /** In Act IV, a pale bone altar beside the deepest cavern chamber's chest opens the way down to Helheim. */
   get helheimAltarSpot(): { x: number; y: number; z: number } | null {
     const cave = this.cave;
-    if (!cave || this.day < HELHEIM_DAY || cave.index !== cave.regions.length - 1 || !this.fire.lit || this.fire.fuel <= HEARTH_KEEP) return null;
+    if (!cave || this.day < HELHEIM_DAY || cave.index !== cave.regions.length - 1 || !this.fire.lit || this.fire.fuel < HEARTH_KEEP + EMBER_STEP) return null;
     const cx = cave.chest.x, cy = cave.chest.y;
     for (const [ox, oy] of [[24, -8], [-24, -8], [0, -24], [18, -18]] as const) {
       const ax = cx + ox, ay = cy + oy;
@@ -2130,7 +2132,30 @@ export class LittleFireSim implements RendererPort {
   get canEnterHelheimFromCave(): boolean {
     const spot = this.helheimAltarSpot;
     if (!spot || this.caveRewardOpen || this.caveExitConfirm || this.state !== "play") return false;
-    return Math.hypot(this.hero.x - spot.x, this.hero.y - spot.y) <= 28;
+    const reach = Math.hypot(this.hero.x - spot.x, this.hero.y - spot.y);
+    const { chest } = this.cave!;
+    // Beside the spent chest, whichever stands nearer: the way down or the way home.
+    return reach <= 28 && !(this.caveMode.atChest && Math.hypot(this.hero.x - chest.x, this.hero.y - chest.y) < reach);
+  }
+  /** At the spent chest, with the way down to Helheim left alone: climb home. */
+  get canClimbOut(): boolean {
+    return this.state === "play" && !this.caveExitConfirm && this.caveMode.chestTaken && this.caveMode.atChest && !this.canEnterHelheimFromCave;
+  }
+  /** Take the way out the hero stands at in the last chamber. */
+  private takeLastWay(): boolean {
+    if (this.canEnterHelheimFromCave) return this.enterHelheimFromCave();
+    if (!this.canClimbOut) return false;
+    this.leaveCave();
+    return true;
+  }
+  /** The way down was announced this trip. */
+  private helheimTold = false;
+  private tellHelheim(): void {
+    if (!this.helheimAltarSpot) { this.helheimTold = false; return; }
+    if (this.helheimTold || this.bannerTimer > 0 || this.caveRewardOpen) return;
+    this.helheimTold = true;
+    this.events.push("sting-valhalla");
+    this.banner("A WAY DOWN TO HELHEIM · BESIDE THE CHEST", "#c9b8ff");
   }
   enterHelheimFromCave(): boolean {
     if (!this.canEnterHelheimFromCave) return false;
@@ -2257,8 +2282,9 @@ export class LittleFireSim implements RendererPort {
   }
   get hearthWard() { return this.fireSystem.hearthWard; }
   get heroFireDist() { return this.fireSystem.heroFireDist; }
-  get canFeedFire() { return this.fireSystem.canFeedFire; }
-  get canPlaceTorch() { return this.fireSystem.canPlaceTorch; }
+  // A realm's rooms stand at the valley's own coordinates, so its fire and ground are out of reach up there.
+  get canFeedFire() { return !this.realm && this.fireSystem.canFeedFire; }
+  get canPlaceTorch() { return !this.realm && this.fireSystem.canPlaceTorch; }
   placeTorch(): boolean { return this.fireSystem.placeTorch(); }
   feedFire(): boolean { return this.fireSystem.feedFire(); }
   get fireLightRadius() { return this.fireSystem.fireLightRadius; }
@@ -3064,8 +3090,8 @@ export class LittleFireSim implements RendererPort {
       this.caveMode.caveMapDrag = { x, y, panX: this.caveMapPanX, pan: this.caveMapPan, moved: false };
     } else if (inRect(this.caveExitButtonRect(), x, y)) {
       this.openCaveExitConfirm();
-    } else if (this.canEnterHelheimFromCave && inRect(this.feedButtonRect(), x, y)) {
-      this.enterHelheimFromCave();
+    } else if ((this.canEnterHelheimFromCave || this.canClimbOut) && inRect(this.feedButtonRect(), x, y)) {
+      this.takeLastWay();
     } else if ((this.canDrainCaveLake || this.nearbyGateLever || this.nearbyCaveDrop || this.nearbyCrackedWall) && inRect(this.feedButtonRect(), x, y)) {
       this.performAction();
     } else if (this.controllerMode !== "remote" && inRect(this.dashButtonRect(), x, y)) {
@@ -3108,7 +3134,7 @@ export class LittleFireSim implements RendererPort {
   }
 
   private hasNearbyInteract(): boolean {
-    return Boolean(
+    return !this.realm && Boolean(
       this.canFeedFire || this.nearbyEdgeEvent || this.nearbyRimNomad || this.nearbyNpc ||
       this.canPlaceTorch || this.nearbyCozyPenguin || this.canBuildWindbreak || this.nearbyRunestone,
     );
@@ -3116,6 +3142,7 @@ export class LittleFireSim implements RendererPort {
 
   /** Trigger the highest-priority nearby world interaction (shared by the prompt button and E/F). */
   private triggerNearbyInteract(): boolean {
+    if (this.realm) return false;
     if (this.nearbyEdgeEvent) { this.claimEdgeEvent(this.nearbyEdgeEvent); return true; }
     if (this.nearbyRimNomad) { this.openNomadTrade(this.nearbyRimNomad); return true; }
     if (this.nearbyNpc) { this.openNpcTrade(this.nearbyNpc); return true; }
@@ -3413,7 +3440,10 @@ export class LittleFireSim implements RendererPort {
     }
     if (this.showSettings) return this.settingsSystem.onKey(code, isDown);
     if (isDown && code === "KeyG" && !this.hideGraphicsMenu && (this.state === "title" || (this.state === "play" && (!this.hasModalOpen || this.showSheet)))) {
-      if (this.state === "play" && !this.showSheet) {
+      if (this.realm) {
+        // Up the tree the sheet's other pages rest, so the settings open on their own.
+        this.toggleSettings();
+      } else if (this.state === "play" && !this.showSheet) {
         this.toggleSheet("graphics");
       } else if (this.state === "play" && this.showSheet) {
         return this.onSheetKey(code, isDown);
@@ -3711,12 +3741,13 @@ export class LittleFireSim implements RendererPort {
     }
     if (code === "Escape") return false;
     if (isDown && (code === "KeyE" || code === "KeyF")) {
-      if (this.canEnterHelheimFromCave) this.enterHelheimFromCave();
-      else if (this.canDrainCaveLake || this.nearbyGateLever || this.nearbyCaveDrop || this.nearbyCrackedWall) this.performAction();
+      if (this.takeLastWay()) return false;
+      if (this.canDrainCaveLake || this.nearbyGateLever || this.nearbyCaveDrop || this.nearbyCrackedWall) this.performAction();
       return false;
     }
     if (code === "Space") {
-      if (isDown) this.performAction();
+      // The remote has one button for both.
+      if (isDown && !(this.controllerMode === "remote" && this.takeLastWay())) this.performAction();
       return false;
     }
     return moveKey;
@@ -4271,6 +4302,7 @@ export class LittleFireSim implements RendererPort {
 
     if (this.cave) {
       this.caveMode.stepCave();
+      this.tellHelheim();
       return;
     }
     if (this.realm) {
@@ -4283,7 +4315,12 @@ export class LittleFireSim implements RendererPort {
         // The same tick brought them home: the fire keeps them.
         this.hero.hp = 1;
       }
-      if (this.realm && Math.floor(this.hero.walkPhase / Math.PI) > foot) this.soundSystem.stepSound();
+      if (this.realm) {
+        if (Math.floor(this.hero.walkPhase / Math.PI) > foot) this.soundSystem.stepSound();
+        this.soundSystem.stepEnemyCall();
+        this.soundSystem.stepWarnings();
+        this.stepSkyBolts();
+      }
       return;
     }
     if (this.realmSystem.revealRoot()) return;
@@ -4349,6 +4386,8 @@ export class LittleFireSim implements RendererPort {
       const hp = this.hero.hp, maxHp = this.hero.maxHp;
       Object.assign(this.hero, surfaceHero, { hp, maxHp });
       this.slow.reset();
+      // `animT` went back: sounds timed against the trip's clock would hold their tongue for as long as it took.
+      this.soundSystem.resetRun();
     };
     Object.assign(this, { enemies: [], projectiles: [], foeShots: [], particles: [], pops: [], shockwaves: [],
       scorches: [], skyBolts: [], drops: [], deaths: [], trees: [], rand: seededRandom(seed) });

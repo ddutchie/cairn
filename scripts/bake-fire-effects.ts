@@ -206,8 +206,8 @@ const cues: Record<string, string[] | ReturnType<typeof hit>[]> = {
   "amb-leaves": [hit(leaves, .6), hit(leaves, .75, .3, .6)],
   "amb-bridge": [hit(rpg("creak1", "creak2", "creak3"), .83, 0, 1, .56)],
 };
-// Clips already baked are kept, so a new cue mixed from them needs none of the sources.
-const clips: Record<string, string> = { ...baked };
+// Only what the cues use. A clip already baked stands in when its source is not at hand.
+const clips: Record<string, string> = {};
 // Borrow only the voiced centres of words. Each character stays in one register.
 const speech = (file: string, start: number, duration: number) =>
   field(file, [start], duration, "highpass=f=95,lowpass=f=5600", .014, .035)[0];
@@ -234,6 +234,16 @@ for (const [role, actor, speed] of [
   say("cheer", hit(high ? [speech("151223", .035, .65)] : laughter, speed));
 }
 
+function sourceOf(path: string, root: string) {
+  const excerpt = excerpts.get(path);
+  return excerpt ? join(root, "field", excerpt.source) : join(root, path + ".ogg");
+}
+
+function clip(path: string) {
+  const root = process.argv[2], old = (baked as Record<string, string>)[path];
+  return old && !(root && existsSync(sourceOf(path, root))) ? old : encode(path);
+}
+
 function encode(path: string) {
   const root = process.argv[2];
   if (!root || !existsSync(root)) {
@@ -246,8 +256,8 @@ function encode(path: string) {
   }
   const excerpt = excerpts.get(path);
   const source = excerpt
-    ? ["-ss", String(excerpt.start), "-i", join(root, "field", excerpt.source)]
-    : ["-i", join(root, path + ".ogg")];
+    ? ["-ss", String(excerpt.start), "-i", sourceOf(path, root)]
+    : ["-i", sourceOf(path, root)];
   const filter = excerpt?.filter ?? "silenceremove=start_periods=1:start_threshold=-52dB:start_silence=0.006";
   const pcm = execFileSync("ffmpeg", ["-v", "error", ...source, "-ac", "1", "-ar", "24000",
     "-af", filter, "-t", String(excerpt?.duration ?? 2), "-f", "mulaw", "-"]);
@@ -263,7 +273,7 @@ const banks = Object.entries(cues).map(([event, recipe]) => {
   const takes = originals.map((original, i) => {
     const layers = hits.map(({ files, ratio, at, gain, seconds }, j) => {
       const file = files[(i + j) % files.length];
-      const sample = decodeClip(clips[file] ??= encode(file));
+      const sample = decodeClip(clips[file] ??= clip(file));
       const speed = ratio * [1, .965, 1.03][i];
       return { file, tone: sampleSlice(sample, at, 0, seconds, speed, gain) };
     });

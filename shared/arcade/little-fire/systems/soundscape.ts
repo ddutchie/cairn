@@ -735,7 +735,7 @@ export class SoundSystem {
       this.nextHeartbeatAt = this.ctx.animT + Math.round(40 + 100 * health);
     }
     const fire = this.ctx.fire;
-    if (!this.ctx.cave && fire.lit && fire.fuel > 0 && fire.fuel < fire.maxFuel * 0.2 && this.ctx.animT >= this.nextSputterAt) {
+    if (!this.ctx.cave && !this.ctx.realm && fire.lit && fire.fuel > 0 && fire.fuel < fire.maxFuel * 0.2 && this.ctx.animT >= this.nextSputterAt) {
       this.soundAt("fire-sputter", fire);
       this.nextSputterAt = this.ctx.animT + 150 + Math.round(this.ctx.soundRand() * 110);
     }

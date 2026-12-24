@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BENCH_WORLD_SEED } from "./bench";
+import { detourStep, type FoeProgress } from "./foe-detour";
 import { THIEF_ESCAPE, type ThiefBrain } from "./foes/thief";
 import { LittleFireSim, type Enemy } from "./sim";
 
@@ -75,4 +76,14 @@ describe("foes find their way", () => {
     }
     expect(stuck).toEqual([]);
   }, 30_000);
+
+  it("drops a way round when the foe is knocked off it, or its target is somewhere else", () => {
+    const yes = () => true;
+    const onRoute = (): { x: number; y: number; progress?: FoeProgress } => ({
+      x: 0, y: 0, progress: { tx: 200, ty: 0, best: 200, idle: 0, route: [{ x: 9, y: 9 }, { x: 18, y: 9 }], ttl: 100 },
+    });
+    expect(detourStep(onRoute(), 210, 0, false, yes, yes)).toEqual({ x: 9, y: 9 });
+    expect(detourStep(Object.assign(onRoute(), { x: -30 }), 200, 0, false, yes, yes)).toBeNull();
+    expect(detourStep(onRoute(), -200, 0, false, yes, yes)).toBeNull();
+  });
 });

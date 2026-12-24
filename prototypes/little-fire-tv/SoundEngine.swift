@@ -839,6 +839,11 @@ final class SoundEngine {
     private func ensureStarted() -> Bool {
         ensureMusicTimer()
         if started && engine.isRunning { return true }
+        // A player keeps saying it is playing after its engine stopped (a call, Siri) but stays silent
+        // once the engine is back, so clear them all; effects start afresh and the loops pick up.
+        for p in sfxPlayers + directPlayers { p.stop() }
+        for p in ambPlayers.values { p.stop() }
+        for p in musicPlayers.values { p.stop() }
         do {
             try engine.start()
             started = true
@@ -1204,7 +1209,11 @@ final class SoundEngine {
         guard let base = files.urls(for: .cachesDirectory, in: .userDomainMask).first,
               let app = Bundle.main.executableURL,
               let built = (try? files.attributesOfItem(atPath: app.path))?[.modificationDate] as? Date else { return nil }
-        let prefix = "alittlefire-effects-", name = prefix + String(Int(built.timeIntervalSince1970))
+        // The Mac prototype loads the game, and with it the sounds' recipes, from outside the app.
+        let arguments = ProcessInfo.processInfo.arguments
+        let script = arguments.firstIndex(of: "--script").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
+        let scriptBuilt = script.flatMap { (try? files.attributesOfItem(atPath: $0))?[.modificationDate] as? Date }
+        let prefix = "alittlefire-effects-", name = prefix + String(Int(max(built, scriptBuilt ?? built).timeIntervalSince1970))
         for old in (try? files.contentsOfDirectory(atPath: base.path)) ?? [] where old.hasPrefix(prefix) && old != name {
             try? files.removeItem(at: base.appendingPathComponent(old))
         }

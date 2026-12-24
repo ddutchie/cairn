@@ -325,7 +325,7 @@ export class Helheim extends RoomRealm {
     const e = this.boss!;
     this.fed = true;
     this.s.enemies.splice(this.s.enemies.indexOf(e), 1);
-    this.forget();
+    this.leaveBehind(e);
     this.s.events.push("trade");
     this.s.banner("GARMR TAKES THE EMBER AND LIES DOWN", "#ffd58c");
   }

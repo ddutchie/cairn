@@ -84,6 +84,7 @@ export interface SimCtx {
   readonly heroLevel: LittleFireSim["heroLevel"];
   nightsSurvived: LittleFireSim["nightsSurvived"];
   caveEntrance: LittleFireSim["caveEntrance"];
+  readonly helheimAltarSpot: LittleFireSim["helheimAltarSpot"];
   readonly syncUpgradeStats: LittleFireSim["syncUpgradeStats"];
   selectedItem: LittleFireSim["selectedItem"];
   relics: LittleFireSim["relics"];

@@ -363,6 +363,8 @@ export function drawCaveMap(f: TrapsMapFrame, cave: NonNullable<LittleFireSim["c
       f.strokeRect(sx(cave.sluice.x) - 2, sy(cave.sluice.y) - 2, 5, 5, cave.sluice.drained ? "#5f6b78" : "#3fa9ff");
     }
     if (seenAt(cave.chest.x, cave.chest.y)) f.rect(sx(cave.chest.x) - 2, sy(cave.chest.y) - 2, 5, 4, "#ffcf5a");
+    const below = s.helheimAltarSpot;
+    if (below && seenAt(below.x, below.y)) f.text("HELHEIM", sx(below.x) + 5, sy(below.y) - 2, "#c9b8ff");
     const gear = s.caveGearZone;
     if (gear && seenAt(gear.x, gear.y)) {
       const gx = sx(gear.x), gy = sy(gear.y);

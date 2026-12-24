@@ -429,8 +429,9 @@ export class RealmSystem {
   /** Enter Helheim from below (the cavern's deepest chamber, Act IV). Never revives a dead hearth. */
   enterHelheim(emberStart = 20): boolean {
     if (this.realm || this.ctx.day < HELHEIM_DAY || !this.ctx.fire.lit || this.ctx.fire.fuel <= 0) return false;
-    const take = Math.max(0, Math.min(emberStart, Math.max(0, this.ctx.fire.fuel - HEARTH_KEEP)));
-    if (take <= 0) return false;
+    const take = Math.min(emberStart, this.ctx.fire.fuel - HEARTH_KEEP);
+    // Less than one ember would go out within sight of the way in.
+    if (take < EMBER_STEP) return false;
     this.climbs++;
     this.ctx.fire.fuel -= take;
     this.setLevel();
@@ -960,14 +961,13 @@ export class RealmSystem {
     const fuelHome = Math.max(0, r.ember);
     this.muspelheimCleared = true;
     const giveCoal = clean && !this.muspelCoalUsed;
-    if (giveCoal) {
-      this.muspelCoalUsed = true;
-      this.coalAt = this.ctx.t;
-    }
+    if (giveCoal) this.muspelCoalUsed = true;
     this.fewestFlares = Math.min(this.fewestFlares ?? Infinity, r.flares ?? 0);
     this.ctx.addScore(r.flares ? 350 : 500);
     this.ctx.events.push("boon");
     this.leave("heimdall");
+    // On the valley's clock, which only runs again now.
+    if (giveCoal) this.coalAt = this.ctx.t;
     const fire = this.ctx.fire;
     const before = fire.fuel;
     fire.fuel = giveCoal ? fire.maxFuel : Math.min(fire.maxFuel, fire.fuel + fuelHome);

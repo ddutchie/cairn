@@ -694,8 +694,8 @@ export function drawCave(f: CaveFrame): void {
         if (!unlocked) fb.drawBox(cam, region.x - 12, y, g, region.x + 12, y + 4, g + 24, wr - 15, wg - 15, wb - 15);
         if (unlocked) {
           const openingExit = reveal === cave.chest;
-          drawCaveChest(fb, cam, chestX, chestY, openingExit ? opening : 0, chestLevel);
-          if (!openingExit && !s.calm) drawChestGlints(f, cam, chestX, chestY, chestLevel);
+          drawCaveChest(fb, cam, chestX, chestY, openingExit ? opening : s.chestTaken ? 1 : 0, chestLevel);
+          if (!openingExit && !s.chestTaken && !s.calm) drawChestGlints(f, cam, chestX, chestY, chestLevel);
         }
       }
     }
@@ -815,7 +815,7 @@ export function drawCave(f: CaveFrame): void {
   const keyRoom = lockedMainGate?.lock ? cave.regions.find(r => r.keyId === lockedMainGate.lock) : undefined;
   const objective = cave.cleared && cave.index === sluice.index
     ? (open ? `CROSS THE STEPS${nextDir}` : `DRAIN THE FLOODED PASSAGE (${dirLabel(sluice.x, sluice.y)})`)
-    : chestAhead ? "CHEST AHEAD"
+    : chestAhead ? s.helheimAltarSpot ? s.chestTaken ? "HELHEIM BELOW · OR CLIMB OUT" : "CHEST · WAY DOWN TO HELHEIM" : "CHEST AHEAD"
     : open && barredExitHere ? `UNBAR THE GATE (${dirLabel(barredExitHere.x, barredExitHere.y)})`
     : open && lockedMainGate ? `GATE SEALED · FIND KEY${keyRoom ? ` (${dirLabel(keyRoom.x, keyRoom.origin)})` : ""}`
     : open ? `PATH OPEN${nextDir}` : cave.cleared && ward
@@ -853,6 +853,10 @@ export function drawCave(f: CaveFrame): void {
     if (s.canEnterHelheimFromCave) {
       f.bevelButton(s.feedButtonRect(), "DESCEND TO HELHEIM", {
         shape: "chamfer", bg: "#281e3c", accent: "#9b8ac4", fg: "#f0e8ff", keyBadge: kbE, pulse: !s.calm && ((s.t >> 4) & 1) === 1, depth: 3,
+      });
+    } else if (s.canClimbOut) {
+      f.bevelButton(s.feedButtonRect(), "CLIMB OUT", {
+        shape: "chamfer", bg: "#1c3f58", accent: "#a8d7ff", fg: "#e8fbff", keyBadge: kbE, depth: 3,
       });
     } else if (s.canDrainCaveLake) {
       f.bevelButton(s.feedButtonRect(), "DRAIN FLOODED PASSAGE", {

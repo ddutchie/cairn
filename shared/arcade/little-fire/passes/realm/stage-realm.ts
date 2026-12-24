@@ -239,7 +239,8 @@ export function drawStageRealm(f: FrameCtx): void {
   prof?.end("props");
 
   prof?.begin("actors");
-  drawStageFoes(f, cam, stage, rooms && kit?.foe && (e => kit.foe!(f, cam, rooms, e)));
+  // Foes a realm draws itself burst with its own sparks in `drawRealmFx`.
+  s.deaths.push(...drawStageFoes(f, cam, stage, rooms && kit?.foe && (e => kit.foe!(f, cam, rooms, e))));
   const look = evaluateHero(f);
   const hx = hero.x + look.lungeX, hy = hero.y + look.lungeY, hz = hero.z + look.zOff;
   drawMovingRig(hero, fb, cam, look.kit, look.pose, hx, hy, hz, -hero.yaw + Math.PI, 1.3, 1, look.pitch);

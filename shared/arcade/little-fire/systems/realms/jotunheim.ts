@@ -469,7 +469,7 @@ export class Jotunheim extends RoomRealm {
   private crossing(): ReadonlySet<number> | null {
     const { y0, y1 } = this.causeway, open = (x: number, y: number) => {
       const key = caveTileKey(x, y);
-      return this.stage.world.floor.has(key) && !this.pits.has(key);
+      return this.stage.world.floor.has(key) && !this.pits.has(key) && !this.closed.has(key);
     };
     const wide = (x: number, y: number) => open(x, y) && open(x + 12, y);
     const queue: [number, number][] = [], seen = new Set<number>();

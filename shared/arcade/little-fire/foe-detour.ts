@@ -24,6 +24,8 @@ const REACHED = 4;
 /** Search cell sizes: the finer one finds the tight gaps the first misses. And how many cells one search may open. */
 const GRID = 9, FINE_GRID = 4;
 const MAX_CELLS = 900;
+/** A way round is dropped once its goal has moved this far, or the foe has been knocked this far off it. */
+const MOVED_ON = 90, KNOCKED_OFF = 20;
 /** A way round ends once it is this much closer than it began. */
 const GAIN = 45;
 
@@ -86,7 +88,9 @@ export function detourStep(foe: Point & { progress?: FoeProgress }, tx: number, 
   let p = foe.progress;
   if (p?.route) {
     while (p.route.length && Math.hypot(p.route[0].x - foe.x, p.route[0].y - foe.y) < 3) p.route.shift();
-    if (p.route.length && --p.ttl! > 0) return p.route[0];
+    const [next] = p.route;
+    if (next && --p.ttl! > 0 && Math.hypot(p.tx - tx, p.ty - ty) <= MOVED_ON
+      && Math.hypot(next.x - foe.x, next.y - foe.y) <= KNOCKED_OFF) return next;
     p = undefined;
   }
   // A new goal (the hero moved off, the next bridge) starts the count again.

@@ -89,7 +89,7 @@ function getRegionFloorBuckets(cave: Pick<ReturnType<typeof buildCave>, "world" 
 export type CaveCtx = Pick<SimCtx,
   | "H" | "W" | "addScore" | "animT" | "banner" | "burst" | "calm" | "canWalkTo" | "cancel" | "prepareCave" | "caveEntrance" | "caveEntrances"
   | "damageEnemy" | "damageToHero" | "day" | "endRun" | "enemies" | "events" | "groundHeight" | "hero"
-  | "dust" | "healFxT" | "heroClass" | "hud" | "keys" | "knockHeroDown" | "moveTarget" | "phase" | "pops" | "rand" | "riverCenterY"
+  | "dust" | "healFxT" | "helheimAltarSpot" | "heroClass" | "hud" | "keys" | "knockHeroDown" | "moveTarget" | "phase" | "pops" | "rand" | "riverCenterY"
   | "riverHalfWidth" | "seed" | "shake" | "shockwaves" | "showMap" | "showSheet" | "soundAt" | "spawnBoss" | "spawnWaveEnemy"
   | "state" | "stepEnemies" | "stepEnemyCall" | "stepHero" | "stepParticles" | "stepProjectiles" | "stepSkyBolts"
   | "stepSoundscape" | "stepWarnings" | "surfaceZ" | "suspendSurface" | "syncUpgradeStats" | "t" | "trees" | "relics"
@@ -235,6 +235,8 @@ export class CaveMode {
   private lastGateSound = -1;
 
   private chestSoundPlayed = false;
+  /** The last chest is spent, and the hero stayed below for the way down beside it. */
+  chestTaken = false;
 
   get canDrainCaveLake(): boolean {
     const sluice = this.cave?.sluice;
@@ -716,7 +718,7 @@ export class CaveMode {
     this.caveAttempted = true;
     this.resetRoutes();
     this.lastGateSound = -1;
-    this.chestSoundPlayed = false;
+    this.chestSoundPlayed = this.chestTaken = false;
     this.cave = { ...this.takeLayout(), index: 0, cleared: false };
     const owned = this.ctx.ownedEquipment;
     const wings = this.cave.sideZones.filter(zone => zone.kind === "side_wing");
@@ -1163,7 +1165,10 @@ export class CaveMode {
 
   get caveRewardOpen(): boolean { return this.caveGearOpen || this.caveChestOpen; }
 
-  get caveChestOpen(): boolean {
+  get caveChestOpen(): boolean { return !this.chestTaken && this.atChest; }
+
+  /** The hero stands at the last chamber's chest, its foes beaten. */
+  get atChest(): boolean {
     const cave = this.cave;
     return !!cave?.cleared && cave.index === cave.regions.length - 1
       && Math.abs(this.ctx.hero.x - cave.chest.x) < 22 && this.ctx.hero.y > cave.chest.y - 13;
@@ -1207,7 +1212,7 @@ export class CaveMode {
       id = this.pendingRelic;
       this.pendingRelic = null;
       if (index === MAX_RELICS) {
-        this.leaveCave();
+        this.closeChest();
         this.ctx.banner("YOU KEEP WHAT YOU CARRY", "#ffd58c");
         return true;
       }
@@ -1226,10 +1231,19 @@ export class CaveMode {
     const level = relicLevel(taken!, id);
     this.ctx.relics = taken!;
     this.ctx.syncUpgradeStats();
-    this.leaveCave();
+    this.closeChest();
     this.ctx.events.push("boon", "sting-relic");
     this.ctx.banner(`FOUND ${RELIC_BY_ID[id].name}${level === 2 ? " II" : ""}`, "#ffd58c");
     return true;
+  }
+
+  /** The chest is the end of the trip, unless the way down to Helheim stands open beside it. */
+  private closeChest(): void {
+    if (!this.ctx.helheimAltarSpot) return this.leaveCave();
+    this.chestTaken = true;
+    this.ctx.cancel();
+    this.ctx.moveTarget = null;
+    this.ctx.keys.clear();
   }
 
   leaveCave(): void {
