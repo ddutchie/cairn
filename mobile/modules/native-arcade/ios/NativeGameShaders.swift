@@ -304,12 +304,13 @@ extension NativeGameView {
         return v > 0.0 && v < 0.5 ? saturate(v * (255.0 / 120.0)) : 0.0;
     }
     // As rainRings (puddle.ts): a drop per 7-unit cell now and then, its ring spreading over ~1 s. z is the bright crest.
-    float3 nativeRainRings(float2 world, float time, float rain) {
+    // Standing water looks at the four cells round it; wet earth, where a ring barely shows, only at its own.
+    float3 nativeRainRings(float2 world, float time, float rain, bool standing) {
         if (rain <= 0.01) return 0.0;
         float2 g = world / 7.0;
-        float2 first = floor(g - 0.5);
+        float2 first = floor(standing ? g - 0.5 : g);
         float3 rings = 0.0;
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < (standing ? 4 : 1); i++) {
             float2 c = first + float2(float(i & 1), float(i >> 1));
             float h = fract(sin(dot(c, float2(127.1, 311.7))) * 43758.5453);
             float h2 = fract(sin(dot(c, float2(269.5, 183.3))) * 43758.5453);
@@ -356,6 +357,8 @@ extension NativeGameView {
         if (level <= 0.12) return 0.0;
         float2 grid = (world + wet.z) * (wet.y / (2.0 * wet.z));
         if (any(grid < 0.0) || any(grid >= wet.y)) return 0.0;
+        // The second channel: whether a cell that can hold water is in reach. Most ground stops here.
+        if (map.read(uint2(grid)).g < 0.5) return 0.0;
         grid += 0.12 * float2(sin(world.y * 0.62 + 1.3 * sin(world.x * 0.37)) + 0.6 * sin(world.y * 1.31), sin(world.x * 0.57 + 1.1 * sin(world.y * 0.41)) + 0.6 * sin(world.x * 1.23));
         float fill = smoothstep(0.12, 0.95, level);
         int2 first = int2(floor(grid - 0.5));
@@ -588,6 +591,17 @@ extension NativeGameView {
         float3 col = mix(hor, top, smoothstep(0.0, 0.6, d.z)) + skyScatter(d, u[7].xyz, u[115].xyz);
         float4 cloud = skyClouds(d, top, hor, u[7].xyz, u[115].xyz, u[5].w, u[77].x);
         return nativeLinear(saturate(mix(col, cloud.rgb, cloud.a) / 255.0));
+    }
+    // The sky as a thin film of water shows it: its colour and how grey the cloud is, without
+    // the clouds' shapes. Most of the screen is wet in rain, and those shapes cost four noise fields a pixel.
+    float3 rtSkySheen(float3 d, constant float4* u) {
+        if (u[77].z < 0.5) return u[4].xyz;
+        float3 top = u[75].xyz, hor = u[76].xyz;
+        float3 col = mix(hor, top, smoothstep(0.0, 0.6, d.z));
+        float day = saturate(dot(top, float3(0.299, 0.587, 0.114)) / 140.0);
+        float storm = smoothstep(0.55, 1.0, u[77].x);
+        float3 cloud = (mix(hor, top, 0.25) * mix(0.62, 1.0, day) + 70.0 * day) * (1.0 - 0.38 * storm);
+        return nativeLinear(saturate(mix(col, cloud, smoothstep(0.25, 0.85, u[77].x) * 0.9) / 255.0));
     }
     inline float4 nativeLightPos(int i, constant float4* u) { return i < 8 ? u[11 + i * 2] : u[92 + (i - 8) * 2]; }
     inline float4 nativeLightCol(int i, constant float4* u) { return i < 8 ? u[12 + i * 2] : u[93 + (i - 8) * 2]; }
@@ -1026,7 +1040,7 @@ extension NativeGameView {
             base *= (1.0 - 0.22 * wet.x * (1.0 - 0.85 * shelter)) * (1.0 - 0.16 * puddle);
             film = wet.x * (1.0 - shelter) * nativeWetPatch(in.world.xy) * max(n.z, 0.0);
             base *= 1.0 - 0.2 * film;
-            if (film > 0.02 || puddle > 0.02) rings = nativeRainRings(in.world.xy, u[4].w, u[109].y);
+            if (film > 0.02 || puddle > 0.02) rings = nativeRainRings(in.world.xy, u[4].w, u[109].y, puddle > 0.02);
             if (puddle > 0.02) {
                 float puddleFoam = 0.0;
                 float2 ws = nativeWaterWake(in.world.xy, u[4].w, u, puddleFoam) * 0.7 + rings.xy;
@@ -1048,7 +1062,7 @@ extension NativeGameView {
             float time = u[4].w;
             float2 wp = p * (u[66].w > 0.0 ? u[66].w : 1.0);
             float wave = sin(time * 1.15 + dot(wp, float2(0.11, 0.14)));
-            rings = nativeRainRings(p, time, u[109].y);
+            rings = nativeRainRings(p, time, u[109].y, true);
             float2 ws = nativeWaterWake(p, time, u, wakeFoam) + rings.xy;
             float2 slope = nativeWaterSlope(wp, time, u);
             if (surfaceRiver) {
@@ -1245,7 +1259,7 @@ extension NativeGameView {
                     // Firelight and lanterns shine off the water film.
                     float3 toLight = delta / max(d, 0.01);
                     float nh = saturate(dot(n, normalize(toLight + view))) * step(0.0, dot(n, toLight));
-                    glint += c.xyz * (c.w * reach * reach * pointVisibility * film * (in.flags.z > 0.5 ? 0.4 : 1.6) * pow(nh, 14.0));
+                    glint += c.xyz * (c.w * reach * reach * pointVisibility * film * (in.flags.z > 0.5 ? 0.22 : 0.85) * pow(nh, 14.0));
                 }
                 if (in.finish > 0.5) {
                     float3 toLight = delta / max(d, 0.01);
@@ -1276,8 +1290,8 @@ extension NativeGameView {
         // The ground's sheen does not depend on the view, or it would slide along with the camera.
         if (film > 0.02) {
             bool ground = in.flags.z > 0.5;
-            lit = mix(lit, rtSky(ground ? float3(0.0, 0.0, 1.0) : reflect(-view, n), u),
-                      film * (ground ? 0.2 : 0.1 + 0.6 * pow(fresnel, 4.0)) * (1.0 - puddle) * saturate(viewAO * 1.4));
+            lit = mix(lit, rtSkySheen(ground ? float3(0.0, 0.0, 1.0) : reflect(-view, n), u),
+                      film * (ground ? 0.1 : 0.04 + 0.34 * pow(fresnel, 4.0)) * (1.0 - puddle) * saturate(viewAO * 1.4));
         }
         // Drops landing: bright rings on standing water, fainter on wet earth.
         float3 splash = min(light, 1.2) * (rings.z * (river ? 0.3 : max(0.24 * puddle, 0.035 * film)));
@@ -1321,13 +1335,13 @@ extension NativeGameView {
             // A ray never leaves the screen here: what it misses is the sky.
             float3 r = reflect(-view, n);
             float3 skyGlow = 0.0;
-            float3 reflection = rtSky(r, u, skyGlow);
-            if (r.z > -0.2) {
-                RTHit h = rtCast(in.world + n * 0.15, r, 420.0, rtScene, rtMaterials);
-                if (h.hit) { reflection = rtShade(h, u); skyGlow = 0.0; }
-            }
-            float fBase = river ? 0.5 : 0.45;
-            float k = (fBase + (1.0 - fBase) * pow(fresnel, 4.0)) * (river ? 1.0 : saturate(puddle)) * 0.78;
+            RTHit h;
+            h.hit = false;
+            // The faint rim of a puddle takes the sky alone; only its body is worth a ray.
+            if (r.z > -0.2 && (river || puddle > 0.12)) h = rtCast(in.world + n * 0.15, r, river ? 420.0 : 160.0, rtScene, rtMaterials);
+            float3 reflection = h.hit ? rtShade(h, u) : rtSky(r, u, skyGlow);
+            float fBase = river ? 0.5 : 0.3;
+            float k = (fBase + (1.0 - fBase) * pow(fresnel, 4.0)) * (river ? 0.78 : 0.62 * saturate(puddle));
             // Specular occlusion: wet ground in a crevice (low GI occlusion) can't see the sky it would mirror.
             if (!river) k *= saturate(viewAO * 1.4);
             viewSpecOcc = river ? 1.0 : saturate(viewAO * 1.4);
@@ -1338,7 +1352,7 @@ extension NativeGameView {
         } else
         #endif
         {
-            lit = mix(lit, u[4].xyz, puddle * (0.18 + 0.38 * fresnel * fresnel * fresnel) + propWet * 0.14 * fresnel * fresnel);
+            lit = mix(lit, u[4].xyz, puddle * (0.12 + 0.26 * fresnel * fresnel * fresnel) + propWet * 0.08 * fresnel * fresnel);
             color = mix(lit, u[10].xyz, fog);
             if (u[114].x > 0.5 && (river || puddle > 0.02)) {
                 // March the mirrored ray through last frame's depth; a hit reads last frame's colour.
@@ -1366,8 +1380,8 @@ extension NativeGameView {
                     }
                     t *= 1.35;
                 }
-                float fBase = river ? 0.5 : 0.45;
-                float k = (fBase + (1.0 - fBase) * pow(fresnel, 4.0)) * (river ? 1.0 : saturate(puddle)) * 0.78;
+                float fBase = river ? 0.5 : 0.3;
+                float k = (fBase + (1.0 - fBase) * pow(fresnel, 4.0)) * (river ? 0.78 : 0.62 * saturate(puddle));
                 // A ray that misses (most, from the high camera) sees the sky, as the traced path and comp.ts.
                 float3 skyGlow = 0.0;
                 float3 sky = rtSky(r, u, skyGlow);

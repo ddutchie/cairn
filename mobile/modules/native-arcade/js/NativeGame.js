@@ -162,7 +162,7 @@ const extraLights = new Float32Array(64);
 const surf2d = new Surface2D();
 let mode2d = false;
 let was2d = false;
-let wasCave = false;
+let wasSpace = "";
 let demoWorld;
 let cachedPuddles = null;
 let puddleMap = null;
@@ -1285,7 +1285,13 @@ globalThis.nativeGame = {
     bench = null;
     sim.standaloneSeed = 42;
     startOnDay(sim, 10, hero);
-    enterRealm(sim, id);
+    // "camp" stays in the dream camp at the tree's roots.
+    if (id !== "camp") enterRealm(sim, id);
+    else {
+      sim.fire.fuel = sim.fire.maxFuel;
+      Object.assign(sim.hero, { x: sim.realmSystem.root.x, y: sim.realmSystem.root.y - 20 });
+      sim.climbWorldTree();
+    }
     const spots = mark && sim.realm?.rooms?.at(mark), at = spots?.[spots.length >> 1];
     if (!at) return;
     Object.assign(sim.hero, { x: at.x + 4, y: at.y - 28, z: at.z });
@@ -1311,10 +1317,17 @@ globalThis.nativeGame = {
     renderer.heightAt = (x, y) => x < -BAKE_R || x >= BAKE_R || y < -BAKE_R || y >= BAKE_R
       ? sim.groundHeight(x, y) : sample(x, y);
   },
-  setWetGround() {
-    sim.weather = "storm";
-    renderer.wet = 1;
-    renderer.puddleLevel = renderer.rain = 1;
+  /** The valley's weather, eased in at once (`--weather mist`). */
+  setWeather(kind) {
+    sim.weather = kind;
+    renderer.fogK = kind === "mist" ? 1 : 0;
+  },
+  /** `part`: "" is the whole storm; "film" or "puddles" leaves only that on the ground, under a dry sky (to time each). */
+  setWetGround(part) {
+    sim.weather = part ? "clear" : "storm";
+    renderer.wet = part === "puddles" ? 0 : 1;
+    renderer.puddleLevel = part === "film" ? 0 : 1;
+    renderer.rain = part ? 0 : 1;
   },
   frame(steps, alpha, residentRiver, residentMeshes, skipBlobShadows, metalSway, shadows, debug, point, pointView, flatTerrain) {
     const frameStart = performance.now();
@@ -1421,11 +1434,11 @@ globalThis.nativeGame = {
       postHost({ type: "frame", probe });
       probe = undefined;
     }
-    const isCave = !!sim.cave;
+    const space = sim.cave ? "cave" : sim.realm?.kind ?? "";
     const demo = sim.attract?.guest;
-    const cut = isCave !== wasCave || mode2d !== was2d || demoWorld !== demo?.worldVersion;
+    const cut = space !== wasSpace || mode2d !== was2d || demoWorld !== demo?.worldVersion;
     demoWorld = demo?.worldVersion;
-    wasCave = isCave;
+    wasSpace = space;
     was2d = mode2d;
     if (mode2d) {
       uniforms[43] = 0;
@@ -1468,7 +1481,7 @@ globalThis.nativeGame = {
       newMeshes, instances: packedInstances.view(), batches, shadowCasters, grass, grassCount, puddleMap,
       // Lights that get a traced shadow ray: caves hold many torches close together, where the two
       // strongest carry the shadows you see and four rays a pixel cost most of the cave's GPU time.
-      shadowRays: sim?.cave ? 2 : 4,
+      shadowRays: sim?.cave || sim?.realm ? 2 : 4,
       // What the scene held, for the bench's slowest-GPU-frame lines.
       gpuNote: bench ? `${sim.enemies.filter(e => e.hp > 0 && Math.hypot(e.x - sim.hero.x, e.y - sim.hero.y) < 200).length} foes near · ${sim.particles?.length ?? 0} particles · ${fb.gpuOverlays?.length ?? 0} weather bits` : null,
       // Balanced draws only this prefix of the tufts, as WebGL does.

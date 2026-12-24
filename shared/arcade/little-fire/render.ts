@@ -437,7 +437,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const cozyTargetBlend = s.cozyMode ? 1 : 0;
     const focusNpc = s.npcUnlock?.npc ?? s.npcTrade ?? s.nomadTrade;
     const npcTargetBlend = focusNpc ? 1 : 0;
-    const gearOpen = s.showSheet && (s.sheetTab === "hero" || s.sheetTab === "equipment") && !s.cave && !isTitle;
+    const gearOpen = s.showSheet && (s.sheetTab === "hero" || s.sheetTab === "equipment") && !s.cave && !s.realm && !isTitle;
     const gearTargetBlend = gearOpen ? 1 : 0;
     const cameraCut = s.cameraCut !== this.cameraCut;
     this.cameraCut = s.cameraCut;
@@ -611,10 +611,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const s = this.sim;
     const h = s.hero;
     const swing = 0.12;
+    // Underground and up the tree, walls stand close: a shorter reach, over the floor that is there.
+    const inside = !!(s.cave || s.realm);
     // In front of the hero and a little aside, on whichever side keeps the tent out of the way.
     const clear = (a: number, dist: number) => {
       const t = s.tent;
-      if (s.cave) {
+      if (inside) {
         const x = Math.sin(a) * dist, y = Math.cos(a) * dist;
         return [0.4, 0.7, 1].every(k => s.canWalkTo(h.x + x * k, h.y + y * k, true, h.z));
       }
@@ -628,9 +630,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       return true;
     };
     const angles = [0.45, -0.45, 1.1, -1.1, 1.8, -1.8, Math.PI];
-    let distance = s.cave ? 72 : 98;
+    let distance = inside ? 72 : 98;
     let side = angles.find(o => clear(h.yaw + o, distance));
-    if (side === undefined && s.cave) {
+    if (side === undefined && inside) {
       distance = 54;
       side = angles.find(o => clear(h.yaw + o, distance));
     }
@@ -639,12 +641,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const a = h.yaw + side + turn;
     const ex = h.x + Math.sin(a) * distance;
     const ey = h.y + Math.cos(a) * distance;
-    const groundZ = s.cave ? s.surfaceZ(ex, ey, h.z) : this.heightAt(ex, ey);
+    const groundZ = inside ? s.surfaceZ(ex, ey, h.z) : this.heightAt(ex, ey);
     const target = { x: h.x, y: h.y, z: h.z + 12 };
     const eye = {
       x: ex,
       y: ey,
-      z: Math.max(h.z + (s.cave ? 20 : 26), groundZ + 10),
+      z: Math.max(h.z + (inside ? 20 : 26), groundZ + 10),
     };
     return this.centerSheetShot(eye, target, s.sheetLayout().window);
   }
@@ -1165,6 +1167,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       if (s.realm.stage) drawStageRealm(this.passFrame);
       else drawDreamCamp(this.passFrame);
       this.drawFallFade();
+      if (!sceneOnly && s.showSheet && s.state === "play") drawCharacterSheet(this.passFrame);
       if (!sceneOnly && s.showSettings) drawSettingsPanel(this.passFrame);
       return this.snapshot();
     }
@@ -1485,7 +1488,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** The exact settings the CPU post stage uses; the GPU path mirrors them. */
   private postSettings(): { bloom: number; vignette: number; grain: number; seed: number } {
     const s = this.sim;
-    const dark = s.cave ? 0.62 : 1 - s.daylight;
+    const dark = s.cave ? 0.62 : s.realm ? 0.3 : 1 - s.daylight;
     const fx = arcadeFx();
     return { bloom: fx.bloom ? 0.38 + 0.34 * dark : 0, vignette: vignetteFor(s.calm ? 0.9 : 1.1), grain: s.calm || !fx.grain ? 0 : 180, seed: s.t >> 1 };
   }
@@ -1548,6 +1551,19 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         lift: [0.009, 0.019, 0.035], gamma: [0.98, 1, 1.02],
         gain: [1, 1.025, 1.055], sat: 0.98, filmic: 0.78,
       });
+      return;
+    }
+    if (s.realm) {
+      // Up the World Tree there is no valley sky: its weather, hour and mist stay below, whatever the day.
+      fb.glowFloor = 430;
+      fb.giGain = 2.2;
+      fb.bloomWide = 0.35;
+      this.post.setGrade(fb, phaseGrade(1, 0));
+      const level = s.hero.z;
+      fb.mist = {
+        r: hr, g: hg, b: hb, top: level - 1, depth: 10, amount: 0.2, near: 195, patch: 0.4, lightGain: 0.8,
+        volTop: level - 1, volAmount: 0.2, haze: 0.46, density: 1.1, shafts: 1, glow: 1.8,
+      };
       return;
     }
     const dark = 1 - s.daylight;

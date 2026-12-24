@@ -515,7 +515,7 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
         const dzdx = ((z10 + z11) - (z00 + z01)) / (2 * step);
         const dzdy = ((z01 + z11) - (z00 + z10)) / (2 * step);
         const nl = Math.sqrt(dzdx * dzdx + dzdy * dzdy + 1);
-        const landSpec = 0.35 * f.wet + 0.65 * puddle + 0.28 * cellCol.snow;
+        const landSpec = 0.2 * f.wet + 0.45 * puddle + 0.28 * cellCol.snow;
         const landShin = puddle > 0 ? 14 : 10;
         fb.litAt(cam, -dzdx / nl, -dzdy / nl, 1 / nl, mx, my, (z00 + z10 + z01 + z11) * 0.25, L, 8, landSpec, landShin);
       }

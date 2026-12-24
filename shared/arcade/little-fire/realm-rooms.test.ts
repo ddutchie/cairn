@@ -4,6 +4,7 @@ import { caveTileKey } from "./cave";
 import type { HuskBrain } from "./foes";
 import { playRealm } from "./realm-playthrough";
 import { enterRealm, hearOut, type RoomRealmId, startOnDay } from "./realm-start";
+import { LittleFireRenderer } from "./render";
 import { LittleFireSim } from "./sim";
 import { buildRealm } from "./systems/realm-rooms";
 import { ROOM_REALMS } from "./systems/realms";
@@ -1146,13 +1147,45 @@ describe.each(IDS)("in %s, the valley's own business stays in the valley:", id =
     expect(sim.torches.length).toBe(torches);
   });
 
-  it("opens the settings, which are drawn there, and not the sheet, which is not", () => {
+  it("opens the character sheet by key and by its button, on the pages that mean something there", () => {
     const sim = entered(id);
+    sim.setKey("KeyC", true);
+    expect(sim.showSheet).toBe(true);
+    const at = sim.animT, layout = sim.sheetLayout();
+    expect([layout.camp, layout.map]).toEqual([null, null]);
+    for (let i = 0; i < 5; i++) {
+      sim.step();
+      sim.setKey("Tab", true);
+      expect(["hero", "equipment", "graphics"]).toContain(sim.sheetTab);
+    }
+    expect(sim.animT).toBe(at);
+    sim.setKey("KeyM", true);
+    expect(sim.showMap).toBe(false);
+    sim.setKey("KeyC", true);
+    expect(sim.showSheet).toBe(false);
+    const button = sim.realmSheetButtonRect();
+    sim.down(button.x + 2, button.y + 2);
+    expect(sim.showSheet).toBe(true);
+    sim.setKey("KeyG", true);
+    expect(sim.sheetTab).toBe("graphics");
     sim.setKey("KeyG", true);
     expect(sim.showSheet).toBe(false);
-    expect(sim.showSettings).toBe(true);
-    sim.setKey("KeyG", true);
-    expect(sim.showSettings).toBe(false);
+  });
+
+  it("looks the same whatever the valley's weather and hour", () => {
+    const look = (weather: string) => {
+      const sim = entered(id);
+      sim.weather = weather as typeof sim.weather;
+      sim.cycleTick = weather === "clear" ? 600 : 4200;
+      const fb = { fogR: 9, fogG: 9, fogB: 9 } as { mist?: unknown; giGain?: number; bloomWide?: number; glowFloor?: number };
+      const grades: unknown[] = [];
+      const r = Object.create(LittleFireRenderer.prototype, {
+        sim: { value: sim }, fb: { value: fb }, post: { value: { setGrade: (_: unknown, g: unknown) => grades.push(g) } },
+      });
+      r.configurePost(9, 9, 9);
+      return [fb, grades];
+    };
+    expect(look("mist")).toEqual(look("clear"));
   });
 
   it("lets a keeper's sky bolts fade, and a hurt hero's heart be heard", () => {

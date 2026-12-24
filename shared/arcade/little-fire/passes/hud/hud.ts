@@ -380,6 +380,13 @@ function drawDomeCooldownRing(
   }
 }
 
+/** The way into the character sheet up the World Tree, where the valley's compass and map are not drawn. */
+export function drawRealmSheetButton(f: HudFrame): void {
+  const s = f.sim;
+  const label = s.controllerMode === "remote" ? "PLAY MENU" : s.controllerMode === "gamepad" ? "Y HERO" : s.inputMode === "pointer" ? "C HERO" : "HERO";
+  f.pill(s.realmSheetButtonRect(), label, { active: s.showSheet, fg: "#fff2a0", border: "#ffb347" });
+}
+
 export function drawActionButton(f: HudFrame): void {
   const s = f.sim;
   const ab = s.actionButtonRect();

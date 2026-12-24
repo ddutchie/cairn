@@ -6,8 +6,10 @@
 import { textWidth } from "../../../pixel/font";
 import { hudFrame } from "../../../pixel/hud";
 import { clamp } from "../../../pixel/kinds";
+import { LowPoly } from "../../../pixel/lowpoly";
 import { makeCam3D, type Cam3D, type Mesh3D, type RigPointLight } from "../../../pixel/raster3d";
 import { drawMovingRig } from "../../../pixel/rig";
+import { mulberry32 } from "../../../pixel/terrain";
 import { drawVoxelFlame } from "../../../pixel/voxels";
 import { CAVE_TILE, caveTileKey } from "../../cave";
 import { drawCaveChest } from "../../cave-chest-visual";
@@ -17,13 +19,13 @@ import { drawCaveRewards } from "../cave/cave";
 import { drawCaveTraps } from "../cave/traps-map";
 import type { FrameCtx } from "../frame";
 import { drawHeroSkillWisps, evaluateHero } from "../hero";
-import { drawActionButton, drawBossBar, drawHudHealth } from "../hud/hud";
-import { drawStageProps, drawStageTerrain } from "../stage";
+import { drawActionButton, drawBossBar, drawHudHealth, drawRealmSheetButton } from "../hud/hud";
+import { buildNoLod, drawStageProps, drawStageTerrain, rgbHex } from "../stage";
 import { drawStageFoes } from "../stage-foes";
 import { drawUsables, drawUsePointer, type Usable } from "../usable";
 import { poolTile, type RealmKit } from "./kit";
 import {
-  budgetRealmLights, drawBoundEmberHud, drawRealmFx, drawRealmOverlay, drawWarmMotes, lanternFlicker,
+  budgetRealmLights, gearLight, REALM_LIGHTS, drawBoundEmberHud, drawRealmFx, drawRealmOverlay, drawWarmMotes, lanternFlicker,
 } from "./shared";
 import { BIFROST_KIT } from "./bifrost";
 import { getRatatoskrMesh } from "./dream-camp";
@@ -75,32 +77,69 @@ function dressingOf(rooms: RoomRealm, kit: RealmKit): Dressing[] {
   return out;
 }
 
+/** The far floor under a realm, baked in one piece round the hero and again when they cross into the next 60 units. */
+const seas = new WeakMap<RealmKit, Map<string, Mesh3D>>();
+function seaMesh(kit: RealmKit, gx: number, gy: number): Mesh3D {
+  let made = seas.get(kit);
+  if (!made) seas.set(kit, made = new Map());
+  const key = `${gx},${gy}`;
+  let mesh = made.get(key);
+  if (!mesh) {
+    const lp = new LowPoly(mulberry32(1), true), [r, g, b] = kit.sea!.rgb;
+    for (let i = -5; i < 5; i++) for (let j = -2; j < 6; j++) {
+      const x = i * 60, y = j * 60, k = 0.94 + 0.06 * Math.sin((gx + x) * 0.05 + (gy + y) * 0.031);
+      const style = { c: rgbHex(r * k, g * k, b * k), vary: 0 };
+      lp.tri([x, y, 0], [x + 60, y, 0], [x + 60, y + 60, 0], style, [0, 0, -1]);
+      lp.tri([x, y, 0], [x + 60, y + 60, 0], [x, y + 60, 0], style, [0, 0, -1]);
+    }
+    mesh = buildNoLod(lp);
+    if (made.size > 24) made.clear();
+    made.set(key, mesh);
+  }
+  return mesh;
+}
+
+interface PoolTile { x: number; y: number; z: number; rgb: readonly [number, number, number]; ice: boolean }
+/** A chunk of water or ice: baked into one mesh once its tiles have held still for a moment. */
+interface PoolChunk { x: number; y: number; stamp: number; still: number; mesh: Mesh3D | null; tiles: PoolTile[]; ice: boolean }
+const POOL_CHUNK = CAVE_TILE * 6, POOL_SETTLE = 20;
+const poolChunks = new WeakMap<RoomRealm, Map<string, PoolChunk>>();
+
+function bakePool(chunk: PoolChunk): Mesh3D {
+  const lp = new LowPoly(mulberry32(1), true), h = CAVE_TILE / 2;
+  for (const { x, y, z, rgb: [r, g, b] } of chunk.tiles) {
+    const px = x - chunk.x, py = y - chunk.y, style = { c: rgbHex(r, g, b), vary: 0, finish: chunk.ice ? "ice" as const : undefined };
+    lp.tri([px - h, py - h, z], [px + h, py - h, z], [px + h, py + h, z], style, [0, 0, -1]);
+    lp.tri([px - h, py - h, z], [px + h, py + h, z], [px - h, py + h, z], style, [0, 0, -1]);
+  }
+  return buildNoLod(lp);
+}
+
 function drawPools(f: FrameCtx, cam: Cam3D, rooms: RoomRealm, kit: RealmKit): void {
   const { fb, sim: { hero, animT, calm } } = f, t = calm ? 0 : animT;
   const lights = fb.lights;
   fb.setLights(null);
   if (kit.sea) {
-    const { rgb: [r, g, b], glow, z } = kit.sea;
+    const { glow, z } = kit.sea;
     fb.glowPaint = glow;
     const gx = Math.floor(hero.x / 60) * 60, gy = Math.floor(hero.y / 60) * 60;
-    for (let i = -5; i < 5; i++) for (let j = -2; j < 6; j++) {
-      const x = gx + i * 60, y = gy + j * 60, k = 0.94 + 0.06 * Math.sin(x * 0.05 + y * 0.031 + t * 0.012);
-      fb.drawTri(cam, x, y, z, x + 60, y, z, x + 60, y + 60, z, r * k, g * k, b * k, false);
-      fb.drawTri(cam, x, y, z, x + 60, y + 60, z, x, y + 60, z, r * k, g * k, b * k, false);
-    }
+    fb.drawMesh(cam, seaMesh(kit, gx, gy), gx, gy, z, 0, 1, 1);
   }
+  let chunks = poolChunks.get(rooms);
+  if (!chunks) poolChunks.set(rooms, chunks = new Map());
+  const seen = new Set<PoolChunk>();
   for (const char of kit.poolChars ?? "~=") for (const at of rooms.at(char)) {
     if (Math.abs(at.y - hero.y) > 230 || Math.abs(at.x - hero.x) > 210) continue;
     const room = rooms.roomAt(at.y), pool = kit.pool(rooms, room, t, char, at);
     if (!pool) continue;
     const lift = pool.z ?? 3;
     if (pool.surface) {
-      const [r, g, b] = pool.rgb, peak = Math.max(r, g, b, 1), ice = pool.surface === "ice";
-      const hue = Math.round((r / peak) * 15) << 8 | Math.round((g / peak) * 15) << 4 | Math.round((b / peak) * 15);
-      fb.setLights(lights);
-      // Ice keeps a little light of its own, so the floor reads beyond the lantern.
-      fb.drawMesh(cam, poolTile(hue, ice), at.x, at.y, at.z + lift, 0, 1, peak / 255, ice ? 0.24 : 0, ice ? 0 : 1.15, ice ? 0 : 14);
-      fb.setLights(null);
+      const ice = pool.surface === "ice", column = Math.floor(at.x / POOL_CHUNK), row = Math.floor(at.y / POOL_CHUNK);
+      const key = `${column},${row},${ice ? 1 : 0}`;
+      let chunk = chunks.get(key);
+      if (!chunk) chunks.set(key, chunk = { x: (column + 0.5) * POOL_CHUNK, y: (row + 0.5) * POOL_CHUNK, stamp: 0, still: 0, mesh: null, tiles: [], ice });
+      if (!seen.has(chunk)) { seen.add(chunk); chunk.tiles.length = 0; }
+      chunk.tiles.push({ x: at.x, y: at.y, z: at.z + lift, rgb: pool.rgb, ice });
       continue;
     }
     const wave = 0.9 + 0.1 * Math.sin(at.x * 0.13 + at.y * 0.09 + t * 0.05) + 0.06 * Math.sin(at.x * 0.31 - t * 0.09);
@@ -114,6 +153,20 @@ function drawPools(f: FrameCtx, cam: Cam3D, rooms: RoomRealm, kit: RealmKit): vo
   }
   fb.glowPaint = 0;
   fb.setLights(lights);
+  for (const chunk of seen) {
+    let stamp = chunk.tiles.length;
+    for (const { x, y, z, rgb: [r, g, b] } of chunk.tiles) stamp = Math.imul(stamp ^ (r * 4 | 0) ^ (g * 4 | 0) << 10 ^ (b * 4 | 0) << 20 ^ (z * 8 | 0) ^ x * 31 ^ y * 17, 16777619);
+    if (stamp !== chunk.stamp) { chunk.stamp = stamp; chunk.still = 0; chunk.mesh = null; } else chunk.still++;
+    if (!chunk.mesh && chunk.still >= POOL_SETTLE) chunk.mesh = bakePool(chunk);
+    // Ice keeps a little light of its own, so the floor reads beyond the lantern.
+    const emit = chunk.ice ? 0.24 : 0, spec = chunk.ice ? 0 : 1.15, shin = chunk.ice ? 0 : 14;
+    if (chunk.mesh) fb.drawMesh(cam, chunk.mesh, chunk.x, chunk.y, 0, 0, 1, 1, emit, spec, shin);
+    else for (const { x, y, z, rgb: [r, g, b] } of chunk.tiles) {
+      const peak = Math.max(r, g, b, 1);
+      const hue = Math.round((r / peak) * 15) << 8 | Math.round((g / peak) * 15) << 4 | Math.round((b / peak) * 15);
+      fb.drawMesh(cam, poolTile(hue, chunk.ice), x, y, z, 0, 1, peak / 255, emit, spec, shin);
+    }
+  }
 }
 
 export function drawStageRealm(f: FrameCtx): void {
@@ -121,7 +174,8 @@ export function drawStageRealm(f: FrameCtx): void {
   const realm = s.realm!, stage = realm.stage!, rooms = realm.rooms, kit = REALM_KITS[realm.kind];
   const prof = fb.prof;
   prof?.begin("setup");
-  const cam = makeCam3D(
+  const gear = s.showSheet && (s.sheetTab === "hero" || s.sheetTab === "equipment") ? f.gearShot() : null;
+  const cam = gear ? makeCam3D(gear.eye, gear.target, fb.w, fb.h, 50, 5, 380) : makeCam3D(
     { x: hero.x, y: hero.y - 105, z: hero.z + 155 }, { x: hero.x, y: hero.y + 22, z: hero.z }, fb.w, fb.h, 50, 8, kit?.fogEnd ?? 440,
   );
   f.cam = f.lastCam = cam;
@@ -129,7 +183,6 @@ export function drawStageRealm(f: FrameCtx): void {
   f.stepCaveBlows();
   fb.gpuGrassCount = 0;
   fb.heatHaze = null;
-  fb.mist = null;
   fb.waterScale = 2.2;
   const [fr, fg, fbl] = kit?.fog ?? stage.style.floor.map(c => c >> 2);
   fb.fogR = fr; fb.fogG = fg; fb.fogB = fbl;
@@ -180,7 +233,8 @@ export function drawStageRealm(f: FrameCtx): void {
     } });
   }
   const points = budgetRealmLights(heroLight, extras, hero.y, fb.gpuOnly);
-  f.flashes.appendTo(points, fb.gpuOnly ? 16 : 8);
+  if (gear) points.push(gearLight(hero));
+  f.flashes.appendTo(points, fb.gpuOnly ? REALM_LIGHTS.gpu + 1 : REALM_LIGHTS.cpu);
   const [ar, ag, ab] = kit?.ambient ?? [0.26, 0.27, 0.31], [gr, gg, gb] = kit?.ground ?? [0.14, 0.15, 0.18], [sr, sg, sb] = kit?.sun ?? [0.14, 0.14, 0.16];
   fb.setLights({
     ambientR: ar, ambientG: ag, ambientB: ab, groundR: gr, groundG: gg, groundB: gb,
@@ -240,7 +294,8 @@ export function drawStageRealm(f: FrameCtx): void {
 
   prof?.begin("actors");
   // Foes a realm draws itself burst with its own sparks in `drawRealmFx`.
-  s.deaths.push(...drawStageFoes(f, cam, stage, rooms && kit?.foe && (e => kit.foe!(f, cam, rooms, e))));
+  // The sheet's close portrait leaves them out: one in reach would fill it.
+  if (!gear) s.deaths.push(...drawStageFoes(f, cam, stage, rooms && kit?.foe && (e => kit.foe!(f, cam, rooms, e))));
   const look = evaluateHero(f);
   const hx = hero.x + look.lungeX, hy = hero.y + look.lungeY, hz = hero.z + look.zOff;
   drawMovingRig(hero, fb, cam, look.kit, look.pose, hx, hy, hz, -hero.yaw + Math.PI, 1.3, 1, look.pitch);
@@ -259,6 +314,7 @@ export function drawStageRealm(f: FrameCtx): void {
   prof?.begin("post");
   if (!f.tryGpuPost()) { f.applyPost(); f.blitFB(fb); }
   prof?.end("post");
+  if (s.showSheet) return;
   prof?.begin("world-overlay");
   drawRealmOverlay(f);
   drawUsePointer(f, cam, usable);
@@ -358,7 +414,10 @@ function drawStageHud(f: FrameCtx, kit: RealmKit | undefined, emberK: number): v
     });
   }
   else if (rooms?.met && !s.showSheet && !s.showSettings) drawFarewell(f, rooms, accent, s.feedButtonRect());
-  if (s.controllerMode !== "remote" && !rooms?.met) drawActionButton(f);
+  if (!rooms?.met) {
+    drawRealmSheetButton(f);
+    if (s.controllerMode !== "remote") drawActionButton(f);
+  }
 }
 
 /** What the realm's keeper says, over the button that ends the visit and clear of them both. */

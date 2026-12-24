@@ -37,6 +37,7 @@ import { buildNoLod, drawStageProps, drawStageTerrain, rgbHex } from "../stage";
 import { drawUsables, drawUsePointer } from "../usable";
 import { caveUsables } from "../usables";
 import { drawCaveTraps } from "./traps-map";
+import { gearLight } from "../realm/shared";
 
 /** A gate lever's gilded grip: warm while it waits, green once thrown. */
 const leverGrip = (c: string) => {
@@ -334,8 +335,7 @@ export function drawCave(f: CaveFrame): void {
     r: 1, g: 0.75, b: 0.49, intensity: 0.99, range: 118 + s.caveSightBonus * 12, shadow: 1, shadowHole: 3,
   };
   const points = [torch, ...chosen];
-  if (gear) points.push({ x: hero.x + 3, y: hero.y - 4, z: hero.z + 24,
-    r: 0.48, g: 0.69, b: 1, intensity: 0.95, range: 48 });
+  if (gear) points.push(gearLight(hero));
   // The cube the hero holds up at the chest lights the alcove.
   if (reveal && opening > 0.05) {
     const [cr, cg, cb] = CHEST_STAGE.cube;

@@ -32,6 +32,9 @@ export function lanternFlicker(t: number, calm: boolean): number {
   return 0.94 + Math.sin(t * 0.23) * 0.04 + Math.sin(t * 0.59) * 0.025;
 }
 
+/** Lights a realm may burn at once. Every lit pixel and every step of the fog pays for each one, so realms keep to the caves' number. */
+export const REALM_LIGHTS = { gpu: 11, cpu: 8 } as const;
+
 /** Smoothly budget & fade realm point lights around the hero so lights never hard-pop as you walk. */
 export function budgetRealmLights(
   heroLight: RigPointLight,
@@ -39,7 +42,7 @@ export function budgetRealmLights(
   heroY: number,
   gpuOnly: boolean,
 ): RigPointLight[] {
-  const limit = gpuOnly ? 16 : 8;
+  const limit = gpuOnly ? REALM_LIGHTS.gpu : REALM_LIGHTS.cpu;
   const maxExtras = Math.max(0, limit - 1);
   const budgeted = budgetLights(
     extras,
@@ -49,6 +52,11 @@ export function budgetRealmLights(
     560,
   );
   return [heroLight, ...budgeted];
+}
+
+/** A soft light on the hero while the sheet shows them close. */
+export function gearLight(hero: { x: number; y: number; z: number }): RigPointLight {
+  return { x: hero.x + 3, y: hero.y - 4, z: hero.z + 24, r: 0.48, g: 0.69, b: 1, intensity: 0.95, range: 48 };
 }
 
 const lastFoePos = new Map<number, { x: number; y: number; z: number }>();

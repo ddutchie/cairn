@@ -1247,6 +1247,12 @@ export class LittleFireSim implements RendererPort {
     return { ...mb, y: mb.y - mb.h - 2 };
   }
 
+  /** The same button up the World Tree, where no map sits under it. */
+  realmSheetButtonRect(): { x: number; y: number; w: number; h: number } {
+    const mb = this.mapButtonRect();
+    return this.controllerMode === "remote" ? { ...mb, w: 48 } : mb;
+  }
+
   caveExitButtonRect(): { x: number; y: number; w: number; h: number } {
     const hero = this.sheetButtonRect();
     const w = Math.max(hero.w, this.inputMode === "pointer" ? 44 : 32);
@@ -1956,6 +1962,7 @@ export class LittleFireSim implements RendererPort {
       get hideGraphicsMenu() { return sim.hideGraphicsMenu; },
       get day() { return sim.day; },
       get cave() { return sim.cave; },
+      get realm() { return sim.realm; },
       get fire() { return sim.fire; },
       get npcs() { return sim.npcs; },
       get rimNomad() { return sim.rimNomad; },
@@ -2964,7 +2971,7 @@ export class LittleFireSim implements RendererPort {
     }
     if (this.oathChoices) { this.onOathDown(x, y); return; }
     // The HUD's MAP button still toggles the map with the menu open (on narrow screens the panel covers it).
-    if (this.showSheet && !this.cave && inRect(this.mapButtonRect(), x, y)) { this.cycleMap(); return; }
+    if (this.showSheet && !this.cave && !this.realm && inRect(this.mapButtonRect(), x, y)) { this.cycleMap(); return; }
     if (this.showSheet) { this.onSheetDown(x, y); return; }
     if (this.cave) { this.onCaveDown(x, y); return; }
     if (this.realm) { this.onRealmDown(x, y); return; }
@@ -3232,6 +3239,7 @@ export class LittleFireSim implements RendererPort {
       this.realmSystem.returnShare();
       return;
     }
+    if (inRect(this.realmSheetButtonRect(), x, y)) { this.toggleSheet(); return; }
     if ((this.realmSystem.canInteract || this.realmSystem.prompt) && inRect(this.feedButtonRect(), x, y)) {
       this.realmSystem.interact();
       return;
@@ -3440,10 +3448,7 @@ export class LittleFireSim implements RendererPort {
     }
     if (this.showSettings) return this.settingsSystem.onKey(code, isDown);
     if (isDown && code === "KeyG" && !this.hideGraphicsMenu && (this.state === "title" || (this.state === "play" && (!this.hasModalOpen || this.showSheet)))) {
-      if (this.realm) {
-        // Up the tree the sheet's other pages rest, so the settings open on their own.
-        this.toggleSettings();
-      } else if (this.state === "play" && !this.showSheet) {
+      if (this.state === "play" && !this.showSheet) {
         this.toggleSheet("graphics");
       } else if (this.state === "play" && this.showSheet) {
         return this.onSheetKey(code, isDown);
@@ -3498,7 +3503,11 @@ export class LittleFireSim implements RendererPort {
         return true;
       }
       if (isDown && (code === "KeyE" || code === "KeyF")) { this.realmSystem.interact(); return true; }
-      if (code === "KeyM" || code === "Tab" || code === "TabPrev" || code === "KeyN" || code === "KeyP" || code === "KeyC") return true;
+      if (code === "KeyC") {
+        if (isDown) this.toggleSheet();
+        return true;
+      }
+      if (code === "KeyM" || code === "Tab" || code === "TabPrev" || code === "KeyN" || code === "KeyP") return true;
     }
 
     if (this.npcUnlock) {

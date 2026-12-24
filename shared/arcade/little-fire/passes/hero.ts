@@ -79,7 +79,7 @@ function heroIdle(s: HeroPoseFrame["sim"], kit: RigKit, pose: RigPose, still: nu
     left.pitch -= .32 * rest;
     head.yaw -= .13 * rest;
   }
-  if (s.cave || !rest) return;
+  if (s.cave || s.realm || !rest) return;
   const warm = s.fire?.lit ? clamp((47 - Math.hypot(h.x - s.fire.x, h.y - s.fire.y)) / 22, 0, 1) : 0;
   const cold = isSnowy(s.weather) ? (1 - warm) * rest * (cls === "keeper" ? .25 : 1) : 0;
   const shiver = cold * Math.max(0, Math.sin(t * .035)) ** 6 * Math.sin(t * .91);

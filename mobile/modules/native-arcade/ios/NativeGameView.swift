@@ -158,6 +158,8 @@ final class NativeGameView: PlatformView {
     /// `--quality low|balanced|high` (default high), the WebGL arcade's tier names. Low keeps the
     /// raster passes (shadow maps, screen-space AO, fog); balanced adds ray-traced reflections,
     /// foam and denoised GI, depth of field and wide bloom; high adds traced shadows with bent trees.
+    /// The flag's low starts without ray tracing at all; low from the menu or from heat, on a GPU that
+    /// has it, keeps the traced light and renders fewer pixels (see `tracing`).
     /// `--no-…` flags still turn single features off. `--adaptive-quality` steps down a tier while
     /// the phone is at thermal state serious or worse, and back up after 20 s cooler.
     enum Quality: Int, Comparable {
@@ -183,7 +185,11 @@ final class NativeGameView: PlatformView {
     /// Passes switched off from the perf HUD's settings rows (fx.passesOff), to inspect each one.
     private var passOff: Set<String> = []
     private func passOn(_ key: String) -> Bool { !passOff.contains(key) }
-    private var rtGI: Bool { allowRTGI && quality >= .balanced && passOn("rtgi") }
+    /// Ray tracing stays on at every quality where the GPU has it: on the A19, SSGI and shadow maps
+    /// took a third more GPU time than the traced passes they stood in for, so a hot device got hotter.
+    /// There, low traces the same light over fewer pixels (`taauRatio`).
+    private var tracing: Bool { rayScene != nil }
+    private var rtGI: Bool { allowRTGI && tracing && passOn("rtgi") }
     /// `--gpu-timers`: per-pass GPU time in each report.
     private var gpuTimers: NativeGPUTimers?
     /// Ray-traced surface shadows (sun and every point light); the maps stay for fog and the fallback.
@@ -389,9 +395,9 @@ final class NativeGameView: PlatformView {
     private var taauRatio: Double {
         if let override = Self.taauRatioOverride { return override }
         #if os(tvOS)
-        return rayScene != nil ? (2.0 / 3.0) : 0.5
+        return rayScene != nil && quality >= .balanced ? (2.0 / 3.0) : 0.5
         #else
-        return 2.0 / 3.0
+        return tracing && quality < .balanced ? 0.5 : 2.0 / 3.0
         #endif
     }
     private var taaOn = defaultTaaOn
@@ -771,8 +777,9 @@ final class NativeGameView: PlatformView {
         if ProcessInfo.processInfo.arguments.contains("--uncached-ridge") {
             game.invokeMethod("disableRidgeCache", withArguments: [])
         }
+        if let weather = Self.argString("--weather") { game.invokeMethod("setWeather", withArguments: [weather]) }
         if ProcessInfo.processInfo.arguments.contains("--wet-ground") {
-            game.invokeMethod("setWetGround", withArguments: [])
+            game.invokeMethod("setWetGround", withArguments: [Self.argString("--wet-part") ?? ""])
         }
         #if os(macOS)
         // `--tier a12|a15|a19|custom` wins over the saved GFX → DEVICE, for benches.
@@ -787,6 +794,10 @@ final class NativeGameView: PlatformView {
         let lib = try device.makeLibrary(source: (rt ? "#define NATIVE_RT 1\n" : "#define NATIVE_RT 0\n") + Self.shaders, options: compileOptions)
         rayScene = rt ? try NativeRayScene(device: device, library: lib) : nil
         if !rt {
+            targetQuality = .low
+            quality = .low
+        } else if ProcessInfo.processInfo.arguments.contains("--hot") {
+            // The low tier with ray tracing, as a device at its hottest runs it (to time it cool).
             targetQuality = .low
             quality = .low
         } else if deviceTier != "custom" {
@@ -1729,7 +1740,7 @@ final class NativeGameView: PlatformView {
         }
 
         stepQuality()
-        if !is2DOnly, let rayScene, quality >= .balanced {
+        if !is2DOnly, let rayScene {
             // Static resident BLASes avoid 60+ bent-tree compute dispatches and ~28 BVH rebuilds/s
             // across all platforms; raster rendering in `scene` still applies full Metal wind sway.
             rayScene.bendSwaying = false
@@ -1741,8 +1752,8 @@ final class NativeGameView: PlatformView {
                             instances: instances, batches: batches, instanceCount: instanceCount,
                             focus: focus)
         }
-        let traced = !is2DOnly && quality >= .balanced && rayScene?.top != nil
-        let useScreenRTShadows = traced && allowRTShadows && quality >= .balanced && passOn("rtshadows") &&
+        let traced = !is2DOnly && rayScene?.top != nil
+        let useScreenRTShadows = traced && allowRTShadows && passOn("rtshadows") &&
             !shadowDebug && !pointDebug && rtShadowTracePipeline != nil && rtShadowFilterPipeline != nil &&
             rtShadowHistory.count == 2 && rtShadowFinal != nil
         // With RT shadows (screen-space or inline), both surface shadows and fog trace rtScene directly — skip shadow maps.
@@ -2394,10 +2405,24 @@ final class NativeGameView: PlatformView {
 
     private func updatePuddles(_ map: Data, side: Int) {
         guard side > 0, copy(map, into: &puddleBytes) == side * side, let puddleBytes else { return }
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: side, height: side, mipmapped: false)
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg8Unorm, width: side, height: side, mipmapped: false)
         descriptor.usage = .shaderRead
         guard let texture = device.makeTexture(descriptor: descriptor) else { return }
-        texture.replace(region: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0, withBytes: puddleBytes.contents(), bytesPerRow: side)
+        // Red is the game's mark. Green says a cell that can hold water (128 up) is this one or beside it,
+        // so the shader leaves dry ground after one read.
+        let marks = puddleBytes.contents().assumingMemoryBound(to: UInt8.self)
+        var texels = [UInt8](repeating: 0, count: side * side * 2)
+        for y in 0..<side {
+            for x in 0..<side {
+                let mark = marks[y * side + x]
+                texels[(y * side + x) * 2] = mark
+                guard mark >= 128 else { continue }
+                for ny in max(0, y - 1)...min(side - 1, y + 1) {
+                    for nx in max(0, x - 1)...min(side - 1, x + 1) { texels[(ny * side + nx) * 2 + 1] = 255 }
+                }
+            }
+        }
+        texture.replace(region: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0, withBytes: texels, bytesPerRow: side * 2)
         puddleTexture = texture
     }
 
@@ -2864,7 +2889,8 @@ final class NativeGameView: PlatformView {
                 setLiveQuality(Quality(rawValue: quality.rawValue - 1)!)
                 hotStepAt = now
                 print("Quality: \(quality.name) (hot)")
-            } else if userMaxRate <= 60 && !thermalCap30 {
+            } else if userMaxRate <= 60 && !thermalCap30, ProcessInfo.processInfo.thermalState == .critical || now - hotStepAt > 45 {
+                // Half the frames is the last resort: low needs a while to show in the temperature.
                 thermalCap30 = true
                 hotStepAt = now
                 applyDisplayRate()
@@ -2948,9 +2974,9 @@ final class NativeGameView: PlatformView {
     /// Ray-traced GI and SSGI need different targets, so a quality change that flips RT GI
     /// (a thermal step, a menu change, the Mac DEVICE row) rebuilds them.
     private func setLiveQuality(_ next: Quality) {
-        let hadGI = rtGI
+        let ratio = taauRatio
         quality = next
-        if rtGI != hadGI, color != nil { rebuildTargets() }
+        if taauRatio != ratio, color != nil { rebuildTargets() }
     }
 
     private func countFrame(gpuMS: Double) {
@@ -3034,7 +3060,7 @@ final class NativeGameView: PlatformView {
             "missed": pace.missedPresents,
             "quality": quality.name,
             "thermal": ProcessInfo.processInfo.thermalState.rawValue,
-            "rt": rayScene != nil && quality >= .balanced,
+            "rt": rayScene != nil,
             "width": width,
             "height": height,
             "renderW": renderW,
@@ -3163,9 +3189,7 @@ final class NativeGameView: PlatformView {
         }
         #endif
         if deviceTier == "custom", let q = Self.qualityFromPayload(json, nestedKey: "fx") {
-            let hadGI = rtGI
             applyQuality(q)
-            if rtGI != hadGI, color != nil { rebuildTargets() }
         }
         if let view = Self.passViewFromPayload(json, nestedKey: "fx") {
             requestedView = view

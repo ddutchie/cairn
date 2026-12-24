@@ -23,12 +23,12 @@ import { TENT } from "../../systems/refuge";
 import { drawHearthGifts, drawPennants, drawWindbreak } from "../camp";
 import type { FrameCtx } from "../frame";
 import { drawHeroSkillWisps, evaluateHero } from "../hero";
-import { drawActionButton, drawHudHealth } from "../hud/hud";
+import { drawActionButton, drawHudHealth, drawRealmSheetButton } from "../hud/hud";
 import { drawStoryCard } from "../hud/overlays";
 import { rockStaticMesh, treeMeshFor } from "../props";
 import { drawUsables, drawUsePointer, type Usable } from "../usable";
 import { addTube } from "../world-tree";
-import { budgetRealmLights, buildNoLod, drawBoundEmberHud, drawRealmFx, drawRealmOverlay, lanternFlicker } from "./shared";
+import { budgetRealmLights, gearLight, REALM_LIGHTS, buildNoLod, drawBoundEmberHud, drawRealmFx, drawRealmOverlay, lanternFlicker } from "./shared";
 
 import { getCoalKeepsakeMesh, getFrostKeepsakeMesh } from "./keepsakes";
 
@@ -385,7 +385,8 @@ export function drawDreamCamp(f: FrameCtx): void {
   const realm = s.realm!;
   const prof = fb.prof;
   prof?.begin("setup");
-  const cam = makeCam3D(
+  const gear = s.showSheet && (s.sheetTab === "hero" || s.sheetTab === "equipment") ? f.gearShot() : null;
+  const cam = gear ? makeCam3D(gear.eye, gear.target, fb.w, fb.h, 50, 5, 380) : makeCam3D(
     { x: hero.x, y: hero.y - 104, z: hero.z + 112 },
     { x: hero.x, y: hero.y + 30, z: hero.z + 4 },
     fb.w, fb.h, 50, 8, 860,
@@ -395,7 +396,6 @@ export function drawDreamCamp(f: FrameCtx): void {
   f.stepFlashes();
   fb.gpuGrassCount = 0;
   fb.heatHaze = null;
-  fb.mist = null;
   fb.waterScale = 1;
   fb.overheadDeckCutaway = false;
   fb.fogR = 26; fb.fogG = 20; fb.fogB = 52;
@@ -439,7 +439,8 @@ export function drawDreamCamp(f: FrameCtx): void {
     });
   }
   const points = budgetRealmLights(heroLight, extras, hero.y, fb.gpuOnly);
-  f.flashes.appendTo(points, fb.gpuOnly ? 16 : 8);
+  if (gear) points.push(gearLight(hero));
+  f.flashes.appendTo(points, fb.gpuOnly ? REALM_LIGHTS.gpu + 1 : REALM_LIGHTS.cpu);
   fb.setLights({
     ambientR: 0.18, ambientG: 0.15, ambientB: 0.32,
     groundR: 0.1, groundG: 0.08, groundB: 0.2,
@@ -481,6 +482,7 @@ export function drawDreamCamp(f: FrameCtx): void {
     prof?.end("blit");
   }
 
+  if (s.showSheet) return;
   prof?.begin("world-overlay");
   drawRealmOverlay(f);
   if (!s.showSheet && !s.showSettings && !s.storyCard) drawUsePointer(f, cam, usable);
@@ -712,6 +714,7 @@ export function drawCampHud(f: FrameCtx): void {
     y += 14;
   }
   if (s.showSheet || s.showSettings) return;
+  drawRealmSheetButton(f);
   const kbE = s.controllerMode === "remote" ? "OK" : s.controllerConnected ? "X" : s.inputMode === "pointer" ? "E" : null;
   if (branch && s.day >= branch.openDay) {
     f.textC(`${branch.name} · ${s.hasAttemptedCave ? "CLOSED" : "USES TODAY'S TRIP"}`, hud.content.cx, s.returnShareRect().y - 10, branch.accent);
