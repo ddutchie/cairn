@@ -1020,10 +1020,30 @@ extension NativeGameView {
         }
         return 0.0;
     }
+    // The moving surface of a puddle and of open water: shared by the scene and its reflection pass.
+    float3 nativePuddleNormal(float3 n, float2 p, float puddle, float3 rings, constant float4* u) {
+        float foam = 0.0;
+        float2 ws = nativeWaterWake(p, u[4].w, u, foam) * 0.7 + rings.xy;
+        return normalize(n + float3(ws * puddle, 0.0));
+    }
+    float3 nativeRiverNormal(float2 p, bool surfaceRiver, constant float4* u, thread float3& rings, thread float& wakeFoam) {
+        float time = u[4].w;
+        float2 wp = p * (u[66].w > 0.0 ? u[66].w : 1.0);
+        rings = nativeRainRings(p, time, u[109].y, true);
+        float2 ws = nativeWaterWake(p, time, u, wakeFoam) + rings.xy;
+        float2 slope = nativeWaterSlope(wp, time, u);
+        if (surfaceRiver) {
+            // The river's short crossing ripples give way to wind chop in storms.
+            float2 ripple = float2(sin(wp.x * 0.28 + u[5].w * 2.1 + wp.y * 0.14),
+                                   cos(wp.y * 0.34 - u[5].w * 1.7 + wp.x * 0.11)) * 0.09;
+            slope = mix(ripple, slope, smoothstep(2.0, 9.0, abs(u[32].w)));
+        }
+        return normalize(float3(slope + ws, 1.0));
+    }
     half4 nativeWorldShade(WorldOut in, constant float4* u, depth2d<float> shadowMap,
                            depth2d<float> pointMap, texture2d<float> puddleMap,
                            texture2d<float> blueNoise, texture2d<float> giMap, depth2d<float> giDepth,
-                           texture2d<float> giRaw, texture2d<float> prevColor, texture2d<half> rtShadowMap , thread bool& lively RT_PARAMS) {
+                           texture2d<float> giRaw, texture2d<float> prevColor, texture2d<half> rtShadowMap, texture2d<float> reflectMap, thread bool& lively RT_PARAMS) {
         bool isGrass = in.grassTip >= 0.0;
         float3 n = isGrass ? normalize(in.normal) : in.normal;
         bool traced = NATIVE_RT && u[78].x > 0.5;
@@ -1052,11 +1072,7 @@ extension NativeGameView {
             film = wet.x * (1.0 - shelter) * nativeWetPatch(in.world.xy) * max(n.z, 0.0);
             base *= 1.0 - 0.2 * film;
             if (film > 0.02 || puddle > 0.02) rings = nativeRainRings(in.world.xy, u[4].w, u[109].y, puddle > 0.02);
-            if (puddle > 0.02) {
-                float puddleFoam = 0.0;
-                float2 ws = nativeWaterWake(in.world.xy, u[4].w, u, puddleFoam) * 0.7 + rings.xy;
-                n = normalize(n + float3(ws * puddle, 0.0));
-            }
+            if (puddle > 0.02) n = nativePuddleNormal(n, in.world.xy, puddle, rings, u);
         } else if (in.material.w >= 0.0 && in.material.w < 0.01) {
             // Props and creatures soak in the rain too, their tops most (u[66].x is 0 underground).
             propWet = u[66].x * (0.55 + 0.45 * max(n.z, 0.0));
@@ -1073,16 +1089,7 @@ extension NativeGameView {
             float time = u[4].w;
             float2 wp = p * (u[66].w > 0.0 ? u[66].w : 1.0);
             float wave = sin(time * 1.15 + dot(wp, float2(0.11, 0.14)));
-            rings = nativeRainRings(p, time, u[109].y, true);
-            float2 ws = nativeWaterWake(p, time, u, wakeFoam) + rings.xy;
-            float2 slope = nativeWaterSlope(wp, time, u);
-            if (surfaceRiver) {
-                // The river's short crossing ripples give way to wind chop in storms.
-                float2 ripple = float2(sin(wp.x * 0.28 + u[5].w * 2.1 + wp.y * 0.14),
-                                       cos(wp.y * 0.34 - u[5].w * 1.7 + wp.x * 0.11)) * 0.09;
-                slope = mix(ripple, slope, smoothstep(2.0, 9.0, abs(u[32].w)));
-            }
-            n = normalize(float3(slope + ws, 1.0));
+            n = nativeRiverNormal(p, surfaceRiver, u, rings, wakeFoam);
             float fresnel = 1.0 - saturate(normalize(u[0].xyz - in.world).z);
             if (surfaceRiver) {
                 // Reconstruct the four near-water quads from terrain.ts without extra draws.
@@ -1317,7 +1324,7 @@ extension NativeGameView {
             }
         }
         float3 color;
-        // The sun or moon mirrored in water: headroom over white for the bloom, as the sky's own glow.
+        // The sun or moon mirrored in water without ray tracing: headroom over white for the bloom, as the sky's own glow.
         float3 reflectGlow = 0.0;
         // Screen-space reflections without ray tracing (u[114].x): last frame's resolved colour.
         float3 ssrColor = 0.0;
@@ -1341,28 +1348,24 @@ extension NativeGameView {
             color = mix(color, u[10].xyz, fog);
             viewReflect = reflection;
             viewReflectK = k;
-        } else if (nativeWaterRT && traced && (river || puddle > 0.02)) {
+        } else
+        #endif
+        if (traced && (river || puddle > 0.02)) {
             // As comp.ts SSR: water mirrors from 0.5 even seen from above, wet ground from 0.28.
-            // A ray never leaves the screen here: what it misses is the sky.
-            float3 r = reflect(-view, n);
-            float3 skyGlow = 0.0;
-            RTHit h;
-            h.hit = false;
-            // The faint rim of a puddle takes the sky alone; only its body is worth a ray.
-            if (r.z > -0.2 && (river || puddle > 0.12)) h = rtCast(in.world + n * 0.15, r, river ? 420.0 : 160.0, rtScene, rtMaterials);
-            float3 reflection = h.hit ? rtShade(h, u) : rtSky(r, u, skyGlow);
+            // What it mirrors comes from nativeReflectFragment's pass, with the sun or moon's glow in it.
+            constexpr sampler rs(filter::linear, address::clamp_to_edge);
+            float4 mirrored = reflectMap.sample(rs, in.position.xy / float2(giDepth.get_width(), giDepth.get_height()));
+            // Alpha is how much of the sample is water: dry ground beside it has nothing to mix in.
+            float3 reflection = mirrored.a > 0.02 ? mirrored.rgb / mirrored.a : rtSkySheen(reflect(-view, n), u);
             float fBase = river ? 0.5 : 0.3;
             float k = (fBase + (1.0 - fBase) * pow(fresnel, 4.0)) * (river ? 0.78 : 0.62 * saturate(puddle));
             // Specular occlusion: wet ground in a crevice (low GI occlusion) can't see the sky it would mirror.
             if (!river) k *= saturate(viewAO * 1.4);
             viewSpecOcc = river ? 1.0 : saturate(viewAO * 1.4);
             color = mix(mix(lit, u[10].xyz, fog), reflection, k);
-            reflectGlow = skyGlow * k;
             viewReflect = reflection;
             viewReflectK = k;
-        } else
-        #endif
-        {
+        } else {
             lit = mix(lit, u[4].xyz, puddle * (0.12 + 0.26 * fresnel * fresnel * fresnel) + propWet * 0.08 * fresnel * fresnel);
             color = mix(lit, u[10].xyz, fog);
             if (u[114].x > 0.5 && (river || puddle > 0.02)) {
@@ -1525,6 +1528,49 @@ extension NativeGameView {
                                  texture2d<float> blueNoise [[texture(7)]]) {
         if (nativeCutHash(in.position.xy, blueNoise) < u[108].w * nativeCutEdge(in.world, u)) discard_fragment();
     }
+    #if NATIVE_RT
+    // What water and puddles mirror, traced at half the scene's size a side: their own pass costs less than
+    // the same rays in the scene shader, which every dry pixel of ground had to carry. rgb with alpha 1 on water.
+    // params: scene pixels per pixel here, 1 when this frame's scene depth is there to test against.
+    fragment half4 nativeReflectFragment(WorldOut in [[stage_in]], constant float4* u [[buffer(1)]],
+                                         constant float2& params [[buffer(4)]],
+                                         texture2d<float> puddleMap [[texture(5)]],
+                                         depth2d<float> sceneDepth [[texture(9)]] RT_BIND) {
+        bool river = in.material.w < 0.0;
+        // Past the edge the scene draws a puddle to, so its edge pixels have something to sample.
+        float puddle = !river && in.flags.z > 0.5 ? nativePuddleMask(in.world.xy, u[66].xyz, u[109].x, puddleMap) : 0.0;
+        if (!river && puddle <= 0.004) { discard_fragment(); return 0.0h; }
+        if (params.y > 0.5) {
+            // Behind, or cut away in front of, what the scene shows at every corner of this pixel.
+            float nearest = 1e9, furthest = 0.0, nz = u[70].w, fz = u[71].w;
+            uint2 last = uint2(sceneDepth.get_width(), sceneDepth.get_height()) - 1u;
+            for (int i = 0; i < 4; i++) {
+                float2 corner = in.position.xy + (float2(i & 1, i >> 1) - 0.5) * 0.98;
+                float z = nz * fz / (fz - sceneDepth.read(min(uint2(corner * params.x), last)) * (fz - nz));
+                nearest = min(nearest, z);
+                furthest = max(furthest, z);
+            }
+            if (in.cur.z > furthest + 3.0 || in.cur.z < nearest - 3.0) { discard_fragment(); return 0.0h; }
+        }
+        float foam = 0.0;
+        float3 rings, n;
+        if (river) n = nativeRiverNormal(in.world.xy, in.material.w < -1.0 && u[7].w > 0.5, u, rings, foam);
+        else {
+            rings = nativeRainRings(in.world.xy, u[4].w, u[109].y, true);
+            n = nativePuddleNormal(in.normal, in.world.xy, puddle, rings, u);
+        }
+        float3 view = normalize(u[0].xyz - in.world);
+        if (dot(n, view) < 0.0) n = -n;
+        // A ray never leaves the screen here: what it misses is the sky.
+        float3 r = reflect(-view, n), skyGlow = 0.0;
+        RTHit h;
+        h.hit = false;
+        // The faint rim of a puddle takes the sky alone; only its body is worth a ray.
+        if (r.z > -0.2 && (river || puddle > 0.12)) h = rtCast(in.world + n * 0.15, r, river ? 420.0 : 160.0, rtScene, rtMaterials);
+        float3 reflection = h.hit ? rtShade(h, u) : rtSky(r, u, skyGlow);
+        return half4(half3(min(reflection + skyGlow, 60.0)), 1.0);
+    }
+    #endif
     // Camera cutaway, inline RT shadow, and water RT function constants are declared above nativeWorldShade.
     fragment WorldTargets nativeWorldFragment(WorldOut in [[stage_in]], constant float4* u [[buffer(1)]],
                                               depth2d<float> shadowMap [[texture(3)]],
@@ -1535,7 +1581,8 @@ extension NativeGameView {
                                               depth2d<float> giDepth [[texture(9)]],
                                               texture2d<float> giRaw [[texture(10)]],
                                               texture2d<float> prevColor [[texture(12)]],
-                                              texture2d<half> rtShadowMap [[texture(13)]] RT_BIND) {
+                                              texture2d<half> rtShadowMap [[texture(13)]],
+                                              texture2d<float> reflectMap [[texture(14)]] RT_BIND) {
         // Camera cutaway: see nativeCutEdge.
         float cutK = 0.0;
         if (nativeCutaway && u[108].w > 0.01) {
@@ -1546,7 +1593,7 @@ extension NativeGameView {
         }
         WorldTargets out;
         bool lively = false;
-        out.color = nativeWorldShade(in, u, shadowMap, pointMap, puddleMap, blueNoise, giMap, giDepth, giRaw, prevColor, rtShadowMap, lively RT_ARGS);
+        out.color = nativeWorldShade(in, u, shadowMap, pointMap, puddleMap, blueNoise, giMap, giDepth, giRaw, prevColor, rtShadowMap, reflectMap, lively RT_ARGS);
         if (cutK > 0.0) out.color.rgb = mix(out.color.rgb, half3(0.2, 0.45, 1.0), half(0.7 * cutK));
         // A point that was behind last frame's camera has no history.
         if (in.prev.z <= u[70].w || in.cur.z <= 0.0) { out.motion = half4(0.0); return out; }

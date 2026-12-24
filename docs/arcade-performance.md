@@ -113,3 +113,46 @@ Storm, night 8, M5 Pro, scene pass fragment time (0.74 ms):
 | Light loop with fewer square roots and powers | −1%, dropped |
 | Shorter puddle rays, or none on faint puddles | no gain, dropped |
 | One puddle ray per 2 × 2 pixels, shared | no gain, dropped: sharing costs what the rays save |
+
+**Render sizes** (Apple TV with ray tracing, 1920 × 1080 out). `ResolutionLadder`
+steps down when the median of 24 GPU frames misses the frame time, and tries one
+step up after 20 s without (longer each time that fails). Low quality starts at 50%.
+Everything traced or marched shrinks with the scene.
+
+| Pass | 67% | 58% | 50% | 42% |
+|---|---|---|---|---|
+| Scene, depth, motion | 1280 × 720 | 1114 × 626 | 960 × 540 | 806 × 454 |
+| Water and puddle reflections | 640 × 360 | 557 × 313 | 480 × 270 | 403 × 227 |
+| Bounced light, traced shadows | 480 × 270 | 418 × 235 | 360 × 202 | 302 × 170 |
+| Fog | 384 × 216 | 334 × 188 | 288 × 162 | 242 × 136 |
+| Bloom (wide bloom is half this) | 640 × 360 | 557 × 313 | 480 × 270 | 403 × 227 |
+| Depth of field (close-ups; off at low quality) | 960 × 540 | 960 × 540 | 960 × 540 | 960 × 540 |
+| Upscaling, grade, HUD | 1920 × 1080 | 1920 × 1080 | 1920 × 1080 | 1920 × 1080 |
+| GPU time at a fixed clock (M5 Pro, rainy siege) | 3.08 ms | 2.91 ms | 2.75 ms | 2.47 ms |
+
+`--res-step N` holds a step and `--no-dynamic-res` turns the ladder off.
+
+On a hot TV an earlier ladder (fog and light full size until the last step) cut
+frames missed by the GPU from 136 to 18 over 48 s of the night, but the rate stayed
+at 38 fps: the script, slowed to 17.6 ms by the same heat, missed them instead.
+
+**Reflections in their own pass** (`nativeReflectFragment`). Water and puddles used
+to trace their mirror rays in the scene shader. Drawing the land and water again
+for the rays alone is cheaper even at full size, as the shader for every dry pixel
+of ground no longer carries the ray tracing code. Scene plus reflections, M5 Pro:
+
+| | Rainy siege | River by day |
+|---|---|---|
+| In the scene shader | 0.79–0.85 ms | 0.69 ms |
+| Own pass, full size | 0.72 ms | 0.55 ms |
+| Own pass, half a side (kept) | 0.63–0.66 ms | 0.52 ms |
+| Own pass, a quarter a side | 0.61–0.64 ms | 0.48 ms |
+
+The reflection pass itself is 0.19 ms at full size and 0.11 at half in the siege.
+At half the picture matches; at a quarter shapes mirrored in the river turn to
+blobs. Polished props still trace theirs in the scene. Fresh `gpudebug` sessions
+agree within about 8%; profiling again in the same session returns the same numbers.
+
+**Before a bench on the TV**, check nothing else is using it: AirPlay music took
+about 1.5 CPU cores and kept it warm. `xcrun xctrace record --template 'Activity
+Monitor' --all-processes --time-limit 6s` lists each process and the thermal state.
