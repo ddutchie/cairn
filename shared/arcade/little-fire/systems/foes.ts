@@ -24,6 +24,7 @@ import { caveBossFor } from "../cave-boss";
 import { GUARDIAN_SURFACE_DAMAGE_MULT } from "../tuning";
 import type { Enemy } from "../sim";
 import { WOOD_DROP_TTL, WORLD_R } from "../tuning";
+import { detourStep } from "../foe-detour";
 import type { SimCtx } from "./ctx";
 
 export type FoeSystemCtx = Pick<SimCtx,
@@ -76,6 +77,7 @@ function foeContext(sys: FoeSystem, ctx: FoeSystemCtx): FoeCtx {
     dropWood: (drop) => ctx.pushDrop({ id: ctx.nextId(), ...drop, ttl: WOOD_DROP_TTL }),
     bound: (v) => (ctx.stage ? v : clamp(v, -WORLD_R, WORLD_R)),
     open: (fromX, fromY, x, y) => !ctx.stage || ctx.lineIsClear(fromX, fromY, x, y),
+    standable: (x, y) => !sys.isEnemyBlocked(x, y),
     surfaceZ: (x, y, z) => ctx.surfaceZ(x, y, z),
     strikeHero: (damage, shake) => sys.strikeHero(damage, shake),
     strikeFire: (damage, shake) => ctx.strikeFire(damage, shake),
@@ -703,9 +705,16 @@ export class FoeSystem {
       }
       const climber = !!def.climb && !!stage;
 
-      const waypoint = backOff ? null : stage
+      let waypoint = held && !held.travels ? null : stage
         ? (def.flies ? null : this.ctx.foeWaypoint(e.x, e.y, climber, e.z))
         : this.ctx.bridgeWaypoint(e.x, e.y, tx, ty, true);
+      let detour: ReturnType<typeof detourStep> = null;
+      // The stage's own routes know its walls; out in the valley a stuck foe looks for its own.
+      if (!stage && !def.flies && !e.pinned && !(held && !held.travels)) {
+        detour = detourStep(e, waypoint?.x ?? tx, waypoint?.y ?? ty, !!waypoint, (x, y) => !this.isEnemyBlocked(x, y),
+          (ax, ay, bx, by) => !this.isEnemyBlocked((ax + bx) / 2, (ay + by) / 2) && !this.ctx.crossesBridgeRail(ax, ay, bx, by));
+        waypoint = detour ?? waypoint;
+      }
       if (waypoint) {
         tx = waypoint.x;
         ty = waypoint.y;
@@ -750,7 +759,12 @@ export class FoeSystem {
           }
         }
 
-        if (!directBlocked && !(e.steerTimer && e.steerTimer > 0) && !this.ctx.crossesBridgeRail(prevX, prevY, nx, ny)) {
+        if (detour) {
+          // Already checked step by step: skirting would only lead it off its way.
+          const step = Math.min(moveSpeed, dist);
+          e.x += (dx / dist) * step;
+          e.y += (dy / dist) * step;
+        } else if (!directBlocked && !(e.steerTimer && e.steerTimer > 0) && !this.ctx.crossesBridgeRail(prevX, prevY, nx, ny)) {
           e.x = nx;
           e.y = ny;
         } else {

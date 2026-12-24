@@ -34,6 +34,7 @@ import { decorRadius, type DecorProp } from "./decor";
 import { caveTileKey } from "./cave";
 import { Fog, FOG_SIGHT } from "./fog";
 import { checkSave, cloneSave, hasReachedValhalla, readMasteredClasses, SAVE_VERSION, type LittleFireSave, type SaveKind, type ValhallaRecord } from "./save";
+import type { FoeProgress } from "./foe-detour";
 import { generateStandaloneWorld } from "./standalone-world";
 import { caveSurfaceAt } from "./cave-nav";
 import {
@@ -340,6 +341,8 @@ export interface Enemy {
   steerDir?: 1 | -1;
   steerTimer?: number;
   stuckTicks?: number;
+  /** Whether it is still getting closer to where it is going, and its way round when it is not. */
+  progress?: FoeProgress;
   /** Consecutive cave ticks outside the floor backstop. */
   belowFloorTicks?: number;
   /** Cavern ambush: ticks it holds still, unless the hero comes near or strikes it first. */
