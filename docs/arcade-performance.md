@@ -76,3 +76,40 @@ Night-8 stress, jitless: ~29.6ms avg / ~26.2 p50. Spans: actors ~10, terrain
 ~10, props ~4.4, post ~2.5 (CPU; GPU path expected ~0.1), fx ~1.6.
 Engine: ~7.1k tris, ~5.1k mesh tris submitted, ~3.8k litAt, 930 grid tris.
 Sim: 0.3ms (never the problem).
+
+## A Little Fire on Metal (Apple TV)
+
+**Heat sets the budget.** Cool, an A19 Apple TV spends about 13 ms of GPU time on
+a night frame. Once hot its clock falls below half and the same frame takes about
+27 ms, and the script slows too. Only compare runs whose first second logs the
+same `thermal` number. After an afternoon of benches 8 minutes' rest was not
+enough. Close the game while it rests: it keeps running after `devicectl` stops
+watching it. If a run starts warm, compare each pass with `taa`, whose work is
+fixed.
+
+**Reading the pass times.** When frames overlap, the first pass of a frame (`depth`)
+also counts the wait for the frame before it. 10 ms there means the GPU is
+late, not that depth is slow.
+
+**Timing one part of a shader.** `gpucapture` saves a frame from a run started
+with `MTL_CAPTURE_ENABLED=1`, and `gpudebug` replays it at a fixed clock
+(`profile run --gpu-state high --exec serial`, then `/performance/encoders`,
+which fills in a few seconds later). Capture the same frozen frame with a part
+removed and compare the scene pass. Repeats agree within about 5%. Per-shader
+costs came back empty on macOS 27.2.
+
+Storm, night 8, M5 Pro, scene pass fragment time (0.74 ms):
+
+| Part | Share |
+|---|---|
+| Point lights | 22%, growing with the number of lights |
+| Puddles | 19%, nearly all of it the reflection ray |
+| Bounced light lookup | 11% |
+| Wet sheen, damp patches, drop rings | within the noise |
+
+| Change | Result |
+|---|---|
+| Light grid (`nativeLightMask`): a pixel or ray skips lights that cannot reach it | scene −9%, bounced light −10%, same picture; about the same on the TV, measured against `taa` |
+| Light loop with fewer square roots and powers | −1%, dropped |
+| Shorter puddle rays, or none on faint puddles | no gain, dropped |
+| One puddle ray per 2 × 2 pixels, shared | no gain, dropped: sharing costs what the rays save |

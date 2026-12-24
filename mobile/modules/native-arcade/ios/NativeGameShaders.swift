@@ -605,6 +605,15 @@ extension NativeGameView {
     }
     inline float4 nativeLightPos(int i, constant float4* u) { return i < 8 ? u[11 + i * 2] : u[92 + (i - 8) * 2]; }
     inline float4 nativeLightCol(int i, constant float4* u) { return i < 8 ? u[12 + i * 2] : u[93 + (i - 8) * 2]; }
+    // The lights whose reach takes in this spot, a bit each: u[121] = grid corner xy and cells per unit xy,
+    // then 16 × 16 cells of 16 bits. The view fills it each frame (lightGrid); nothing reaches past its edge.
+    // A siege lights a dozen fires and lanterns, and any one spot sees two or three of them.
+    uint nativeLightMask(float2 world, constant float4* u) {
+        float2 g = (world - u[121].xy) * u[121].zw;
+        if (any(g < 0.0) || any(g >= 16.0)) return 0u;
+        uint cell = uint(g.y) * 16u + uint(g.x);
+        return (((constant uint*)(u + 122))[cell >> 1] >> ((cell & 1u) * 16u)) & 0xFFFFu;
+    }
     #if NATIVE_RT
     using namespace metal::raytracing;
     struct RTMaterial { float4 rows[3]; const device float* records; uint stride; uint kind; float4 style; };
@@ -661,7 +670,8 @@ extension NativeGameView {
         if (h.lit) {
             light = mix(u[6].xyz, u[5].xyz, h.n.z * 0.5 + 0.5);
             light += u[8].xyz * max(dot(h.n, u[7].xyz), 0.0) * h.sunK;
-            for (int i = 0; i < int(u[10].w); i++) {
+            for (uint mask = nativeLightMask(h.p.xy, u); mask != 0u; mask &= mask - 1u) {
+                int i = int(ctz(mask));
                 float4 p = nativeLightPos(i, u), c = nativeLightCol(i, u);
                 float3 delta = p.xyz - h.p;
                 float d = length(delta);
@@ -677,8 +687,8 @@ extension NativeGameView {
     // How far round a point light its flame's glowing cubes reach.
     constant float RT_FLAME_R = 3.0;
     bool rtNearLight(float3 q, constant float4* u) {
-        for (int i = 0; i < int(u[10].w); i++) {
-            if (distance(nativeLightPos(i, u).xyz, q) < RT_FLAME_R + 1.0) return true;
+        for (uint mask = nativeLightMask(q.xy, u); mask != 0u; mask &= mask - 1u) {
+            if (distance(nativeLightPos(int(ctz(mask)), u).xyz, q) < RT_FLAME_R + 1.0) return true;
         }
         return false;
     }
@@ -694,7 +704,8 @@ extension NativeGameView {
         if (h.lit) {
             light = mix(u[6].xyz, u[5].xyz, h.n.z * 0.5 + 0.5);
             light += u[8].xyz * max(dot(h.n, u[7].xyz), 0.0) * h.sunK;
-            for (int i = 0; i < int(u[10].w); i++) {
+            for (uint mask = nativeLightMask(h.p.xy, u); mask != 0u; mask &= mask - 1u) {
+                int i = int(ctz(mask));
                 float4 p = nativeLightPos(i, u), c = nativeLightCol(i, u);
                 float3 delta = p.xyz - h.p;
                 float d = length(delta);
@@ -1206,13 +1217,13 @@ extension NativeGameView {
             if (u[7].w > 0.5) sunTransmission *= sunTransmission;
             light += u[8].xyz * sunFacing * in.flags.x * sunTransmission;
             if (clear) through += u[8].xyz * (in.flags.x * (0.5 * pow(saturate(dot(view, -u[7].xyz)), 3.0) + (in.finish > 5.5 ? 0.3 * saturate(-dot(n, u[7].xyz)) : 0.0)));
-            for (int i = 0; i < int(u[10].w); i++) {
+            // The whole group walks the same lights, so every lane reaches the checkerboard shadow shuffle together.
+            for (uint mask = simd_or(nativeLightMask(in.world.xy, u)); mask != 0u; mask &= mask - 1u) {
+                int i = int(ctz(mask));
                 float4 p = nativeLightPos(i, u);
                 float3 delta = p.xyz - in.world;
                 float d = length(delta);
                 float reach = saturate(1.0 - d / max(p.w, 0.01));
-                // Reject whole groups so every lane participating in the
-                // checkerboard shadow shuffle still reaches it together.
                 if (simd_all(reach == 0.0)) continue;
                 float4 c = nativeLightCol(i, u);
                 float face = 0.45 + 0.55 * max(0.0, dot(delta / max(d, 0.01), n));
@@ -2736,14 +2747,15 @@ extension NativeGameView {
         // into a cone round its flame, and count the glow it hits, weighted by the cone and the pick.
         // Hemisphere rays rarely find a flame a few units across; this finds it every frame.
         {
-            int nl = int(u[10].w);
+            uint near = nativeLightMask(p.xy, u);
             float wsum = 0.0;
-            for (int i = 0; i < nl; i++) wsum += rtLightWeight(i, p, u);
+            for (uint mask = near; mask != 0u; mask &= mask - 1u) wsum += rtLightWeight(int(ctz(mask)), p, u);
             if (wsum > 0.0) {
                 float2 xl = fract(base2 + float2(0.3819660, 0.7548777));
                 float pick = xl.x * wsum, pdf = 0.0;
                 int li = 0;
-                for (int i = 0; i < nl; i++) {
+                for (uint mask = near; mask != 0u; mask &= mask - 1u) {
+                    int i = int(ctz(mask));
                     float w = rtLightWeight(i, p, u);
                     li = i; pdf = w / wsum;
                     if (pick < w) break;

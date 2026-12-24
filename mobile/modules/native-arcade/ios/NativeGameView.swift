@@ -420,7 +420,42 @@ final class NativeGameView: PlatformView {
         u[i + 2] = srgbToLinear(u[i + 2])
     }
 
-    private static let uniformFloats = 484
+    /// u[0...120], then the light grid: u[121] and 16 × 16 cells of 16 bits (nativeLightMask).
+    private static let uniformFloats = 484 + 4 + 128
+
+    /// `--no-light-grid`: every cell takes in every light, to time what the grid saves.
+    private static let gridOff = ProcessInfo.processInfo.arguments.contains("--no-light-grid")
+    /// Which of up to 16 lights can reach each cell of a grid laid over all of them, so a pixel or a ray
+    /// skips the rest. A cell takes in every light that touches it; none reaches past the grid's edge.
+    private static func lightGrid(_ u: UnsafeMutablePointer<Float>) {
+        let count = min(16, max(0, Int(u[43])))
+        let lights = (0..<count).map { i -> SIMD3<Float> in
+            let at = i < 8 ? 44 + i * 8 : 368 + (i - 8) * 8
+            // A unit to spare for rounding, and never less than a flame's own glow (rtNearLight).
+            return SIMD3(u[at], u[at + 1], max(u[at + 3], 4) + 1)
+        }
+        var low = SIMD2<Float>(repeating: .greatestFiniteMagnitude), high = -low
+        for l in lights {
+            low = simd_min(low, SIMD2(l.x - l.z, l.y - l.z))
+            high = simd_max(high, SIMD2(l.x + l.z, l.y + l.z))
+        }
+        if lights.isEmpty { low = .zero; high = .one }
+        let cell = (high - low) / 16
+        u[484] = low.x; u[485] = low.y; u[486] = 1 / cell.x; u[487] = 1 / cell.y
+        UnsafeMutableRawPointer(u + 488).withMemoryRebound(to: UInt16.self, capacity: 256) { cells in
+            for y in 0..<16 {
+                for x in 0..<16 {
+                    let a = low + SIMD2(Float(x), Float(y)) * cell
+                    var bits: UInt16 = 0
+                    for (i, l) in lights.enumerated() {
+                        let at = SIMD2(l.x, l.y)
+                        if gridOff || simd_distance_squared(at, simd_clamp(at, a, a + cell)) < l.z * l.z { bits |= 1 << UInt16(i) }
+                    }
+                    cells[y * 16 + x] = bits
+                }
+            }
+        }
+    }
     // `--camera-motion` ignores each mover's own motion (u[72].x = 0), the control.
     private static let objectMotion: Float = ProcessInfo.processInfo.arguments.contains("--camera-motion") ? 0 : 1
     private var depthTargets: [MTLTexture] = []
@@ -1648,6 +1683,7 @@ final class NativeGameView: PlatformView {
         if let extra = frame.doubles("extraLights"), extra.count == 64 {
             for i in 0..<64 { frameUniforms[368 + i] = Float(extra[i]) }
         }
+        Self.lightGrid(frameUniforms)
         let jitter = taa ? Self.halton(taaFrame, phases: taau ? Self.jitterPhases(taauRatio) : 8) * SIMD2<Float>(2 / Float(color.width), 2 / Float(color.height)) : .zero
         frameUniforms[268] = jitter.x
         frameUniforms[269] = jitter.y
