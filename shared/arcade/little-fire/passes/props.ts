@@ -161,7 +161,7 @@ export function drawRocks(f: PropsFrame): void {
       const r = s.rocks[index];
       const mesh = rockFlameMesh(r, forest);
       if (!mesh) continue;
-      if ((r.x - cx) ** 2 + (r.y - cy) ** 2 > propR2) continue;
+      if ((r.x - cx) * (r.x - cx) + (r.y - cy) * (r.y - cy) > propR2) continue;
       const fade = f.foregroundFade(cam, focusX, focusY, focusZ, r.x, r.y, r.z + mesh.cz * r.scale, mesh.rad * r.scale);
       if (fade !== "none") continue;
       drawMeshFlames(fb, cam, s, mesh, r.x, r.y, r.z, r.yaw, r.scale, f.afterlife, STONE_FLAMES);
@@ -376,7 +376,7 @@ export function drawScatter(f: PropsFrame): void {
   const bakedGrass = f.ground().grass;
   for (let si = 0; si < f.scatterCache.length; si++) {
     const sc = f.scatterCache[si];
-    if ((sc.x - cx) ** 2 + (sc.y - cy) ** 2 > propR2) continue;
+    if ((sc.x - cx) * (sc.x - cx) + (sc.y - cy) * (sc.y - cy) > propR2) continue;
     if (sc.pebble) {
       fb.drawBox(cam, sc.x - sc.w, sc.y - sc.w * 0.7, sc.z, sc.x + sc.w, sc.y + sc.w * 0.7, sc.z + sc.h, 120, 108, 96, true);
     } else if (fb.gpuOnly) {
@@ -534,13 +534,13 @@ export function drawGrass(f: PropsFrame): void {
         const column = (gx + BAKE_R) / grassCell * GRASS_GRID_WIDTH;
         const seedDx2 = (gx - anchorX) ** 2;
         for (let gy = gy0; gy <= gy1 && count + rest < maxCap; gy += grassCell) {
-          if (seedDx2 + (gy - anchorY) ** 2 > maxSeedRadius2) continue;
+          if (seedDx2 + (gy - anchorY) * (gy - anchorY) > maxSeedRadius2) continue;
           const index = column + (gy + BAKE_R) / grassCell;
           let placement = grid[index];
           if (placement === undefined) placement = grid[index] = placeGrass(f, bakedGrass, gx, gy, ss);
           if (!placement) continue;
           const { x, y, z, scale, yaw, reed, first, tall } = placement;
-          if ((x - anchorX) ** 2 + (y - anchorY) ** 2 > r2Max) continue;
+          if ((x - anchorX) * (x - anchorX) + (y - anchorY) * (y - anchorY) > r2Max) continue;
           const localSnow = s.snowCover > 0.05 ? s.snowDepthAt(x, y) : 0;
           if (tall && localSnow < 0.05) {
             for (let i = 0; i < tall.length; i += 5) {
@@ -647,7 +647,7 @@ export function drawTrees(f: PropsFrame): void {
   const wind = s.calm ? 0 : treeWind(s.weather, s.gustWarn);
   for (const index of nearbyScenery(s.trees, cx, cy, Math.sqrt(propR2))) {
     const tr = s.trees[index];
-    if ((tr.x - cx) ** 2 + (tr.y - cy) ** 2 > propR2) continue;
+    if ((tr.x - cx) * (tr.x - cx) + (tr.y - cy) * (tr.y - cy) > propR2) continue;
     if (tr.respawnTimer > 0) {
       const isSap = tr.respawnTimer < CYCLE_FRAMES;
       const mesh = isSap ? forest.sapling : forest.stump;
@@ -724,7 +724,7 @@ export function drawDrops(f: PropsFrame): void {
   for (const d of s.drops) {
     liveDrop.add(d.id);
     if (!f.dropBorn.has(d.id)) f.dropBorn.set(d.id, s.t);
-    if ((d.x - cx) ** 2 + (d.y - cy) ** 2 > propR2) continue;
+    if ((d.x - cx) * (d.x - cx) + (d.y - cy) * (d.y - cy) > propR2) continue;
     const age = s.t - f.dropBorn.get(d.id)!;
     const hop = s.calm ? 0 : dropHop(age);
     const bob = Math.sin(d.bob) * 1.8 + 2;

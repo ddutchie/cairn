@@ -267,9 +267,10 @@ export class GroundFog {
       w.vy = w.vy * 0.88 + driftY * 0.12;
       for (let j = 0; j < clearings.length; j++) {
         const c = clearings[j];
-        const dx = w.x - c.x, dy = w.y - c.y;
-        const pushR = c.r * 1.15;
-        if (Math.abs(dx) > pushR || Math.abs(dy) > pushR) continue;
+        const pushR = c.r * 1.15, dx = w.x - c.x;
+        if (dx > pushR || dx < -pushR) continue;
+        const dy = w.y - c.y;
+        if (dy > pushR || dy < -pushR) continue;
         const d2 = dx * dx + dy * dy;
         if (d2 >= pushR * pushR || d2 < 1e-4) continue;
         const d = Math.sqrt(d2);

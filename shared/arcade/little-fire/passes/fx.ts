@@ -148,12 +148,12 @@ export function drawBlobShadows(f: FxFrame): void {
     cast(s.rimNomad.x, s.rimNomad.y, 6);
   }
   if (!s.cozyMode) for (const e of s.enemies) {
-    if (e.hp <= 0 || (e.x - cx) ** 2 + (e.y - cy) ** 2 > propR2) continue;
+    if (e.hp <= 0 || (e.x - cx) * (e.x - cx) + (e.y - cy) * (e.y - cy) > propR2) continue;
     const rad = FOES[e.kind].shadowRadius?.(e, e.brain as never) ?? 6;
     cast(e.x, e.y, rad);
   }
   for (const p of s.penguins) {
-    if ((p.x - cx) ** 2 + (p.y - cy) ** 2 > propR2 || s.isWater(p.x, p.y)) continue;
+    if ((p.x - cx) * (p.x - cx) + (p.y - cy) * (p.y - cy) > propR2 || s.isWater(p.x, p.y)) continue;
     cast(p.x, p.y, 4);
   }
   cast(s.hero.x, s.hero.y, 7);
@@ -162,11 +162,11 @@ export function drawBlobShadows(f: FxFrame): void {
     cast(tc.x, tc.y, 3);
   }
   for (const tr of s.trees) {
-    if (tr.respawnTimer > 0 || (tr.x - cx) ** 2 + (tr.y - cy) ** 2 > propR2) continue;
+    if (tr.respawnTimer > 0 || (tr.x - cx) * (tr.x - cx) + (tr.y - cy) * (tr.y - cy) > propR2) continue;
     cast(tr.x, tr.y, 5);
   }
   for (const r of s.rocks) {
-    if ((r.x - cx) ** 2 + (r.y - cy) ** 2 > propR2) continue;
+    if ((r.x - cx) * (r.x - cx) + (r.y - cy) * (r.y - cy) > propR2) continue;
     cast(r.x, r.y, 3 + r.scale * 2);
   }
   f.fb.setLights(rig);

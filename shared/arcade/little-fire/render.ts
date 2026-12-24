@@ -43,7 +43,7 @@ import { Wildlife, type WildlifeEnv } from "./wildlife";
 import { Debris, type RigKit } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
 import { WeatherFx, WorldFireflies, type WeatherLight, type WeatherType } from "../pixel/weather";
-import { Framebuffer3D, ensureFB, makeCam3D, raycastHeightfield, type Cam3D, type Mesh3D, type PortRiverCell, type RigPointLight } from "../pixel/raster3d";
+import { Framebuffer3D, ensureFB, makeCam3D, raycastHeightfield, type Cam3D, type LightRig, type Mesh3D, type PortRiverCell, type RigPointLight } from "../pixel/raster3d";
 import { assignShadows, budgetLights, edgeFade } from "../pixel/light-budget";
 import { rgb } from "../pixel/terrain";
 import { createGroundCeiling, createRenderHeightSampler } from "./world/render-height";
@@ -744,7 +744,28 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (this.ceilingWorld !== this.sim.worldVersion) {
       this.groundCeiling = createGroundCeiling(this.sim.createGroundSampler());
       this.ceilingWorld = this.sim.worldVersion;
+      this.sunSeen.clear();
     }
+    // A shadow edge moves slowly and few spots change between frames, so the answer for a spot (4 units
+    // a side) is kept until the light has turned by about a quarter of a degree.
+    if (Math.abs(L.sunDirX - this.sunSeenX) + Math.abs(L.sunDirY - this.sunSeenY) + Math.abs(L.sunDirZ - this.sunSeenZ) > 0.005 || this.sunSeen.size > 2000) {
+      this.sunSeen.clear();
+      this.sunSeenX = L.sunDirX;
+      this.sunSeenY = L.sunDirY;
+      this.sunSeenZ = L.sunDirZ;
+    }
+    const spot = ((wx >> 2) + 4096) * 8192 * 256 + ((wy >> 2) + 4096) * 256 + ((wz >> 2) & 255);
+    let seen = this.sunSeen.get(spot);
+    if (seen === undefined) this.sunSeen.set(spot, seen = this.sunAt(L, wx, wy, wz));
+    return seen;
+  }
+
+  private readonly sunSeen = new Map<number, number>();
+  private sunSeenX = 0;
+  private sunSeenY = 0;
+  private sunSeenZ = 0;
+
+  private sunAt(L: LightRig, wx: number, wy: number, wz: number): number {
     return sunVisibility(this.groundHeightFn, L.sunDirX, L.sunDirY, L.sunDirZ, wx, wy, wz, this.groundCeiling);
   }
 
@@ -1107,7 +1128,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       set lastWalk(v) { r.lastWalk = v; },
       get heroMove() { return r.heroMove; },
       set heroMove(v) { r.heroMove = v; },
-      toScreen2D: (...a) => r.toScreen2D(...a),
+      toScreen2D: (cam, wx, wy, wz) => r.toScreen2D(cam, wx, wy, wz),
       px: (...a) => r.px(...a),
       aoAt: (x, y) => r.aoAt(x, y),
       get liveFoes() { return r.liveFoes; },
@@ -1445,7 +1466,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private leafyTrees(x: number, y: number): { x: number; y: number; top: number }[] {
     const s = this.sim, out: { x: number; y: number; top: number }[] = [];
     for (const tr of s.trees) {
-      if (tr.respawnTimer > 0 || (tr.x - x) ** 2 + (tr.y - y) ** 2 > 170 * 170) continue;
+      if (tr.respawnTimer > 0 || (tr.x - x) * (tr.x - x) + (tr.y - y) * (tr.y - y) > 170 * 170) continue;
       const m = this.treeMesh.get(tr.id);
       if (!m) continue;
       const look = treeLook(s, tr);
@@ -1464,7 +1485,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
     if (s.calm || steps <= 0 || !arcadeFx().weather) return;
     const hx = s.hero.x, hy = s.hero.y, R2 = 220 * 220;
-    const close = (x: number, y: number) => (x - hx) ** 2 + (y - hy) ** 2 < R2;
+    const close = (x: number, y: number) => (x - hx) * (x - hx) + (y - hy) * (y - hy) < R2;
     const fires: { x: number; y: number; z: number }[] = [];
     if (s.fire.lit && s.fire.fuel > 0 && close(s.fire.x, s.fire.y)) fires.push({ x: s.fire.x, y: s.fire.y, z: this.pitBaseZ(s.fire.x, s.fire.y) + 8 });
     for (const n of s.npcs) if (close(n.fireX, n.fireY)) fires.push({ x: n.fireX, y: n.fireY, z: n.fireZ + 8 });

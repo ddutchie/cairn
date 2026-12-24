@@ -245,6 +245,33 @@ because the system moves it to the efficiency cores. The power figures are the p
 game: script p95 13–14 ms against 3–4. The packaged Cairn app and `scripts/run-little-fire-tv.js` have it. The
 Electron in `node_modules` does not, so `npm run dev` runs the game slower than the shipped app.
 
+**The world tree branch did not make a frame dearer.** `6d61a16a`, before it, against `b724cc12`, on an
+M5 Pro (GPU at a fixed clock from one captured frame each; script in JavaScriptCore without JIT, 800–1000 frames):
+
+| | GPU before | GPU after | Script before | Script after |
+|---|---|---|---|---|
+| Night 8, clear | 3.5 ms | 2.5 ms | 4.2 ms (default weather) | 3.3 ms (default weather) |
+| Night 8, storm | 3.4 ms | 2.7 ms | | |
+| Night 3 | | | 3.2 ms | 3.1 ms |
+| Day | 2.6 ms | 2.2 ms | | |
+| Cave | 1.8 ms | 1.6 ms | | |
+
+The realms' script takes 0.5–1.0 ms. Render size, tier and sound load are the same. The heat runs above are
+nonstop night 8 sieges, which an ordinary session is not, and the old build has not been run on the TV that way.
+
+**The script stays on one thread.** Night 8 in Hermes on the Mac, held to 30 fps, by the core it was asked to
+run on: 175 mW user-interactive, 184 mW user-initiated, 177 mW utility (which only managed about 25 fps), and
+65 mW background at 17 fps, too slow to play. A slower core saves nothing at a held frame rate. Two runtimes
+cannot share objects, so a second thread would also have to copy the game's state across every frame. Less work
+is the saving; more threads is not. This is a Mac result, not a TV one.
+
+What a last pass took out, night 8 rain, in millions of instructions a frame (50.3 before, 47.3 after, 6% less):
+sun checks for a rig are kept per 4-unit spot, a log at rest keeps its height, the grade's curves are rebuilt only
+when they would change by half a colour step, and hot calls no longer gather and spread argument lists or square
+with `**`, both of which are slow built-ins in Hermes. The rest of the profile is flat: no function is over 5%.
+Hermes's own sampling profiler (`enableSamplingProfiler`, needs `withEnableSampleProfiling`) finds these; the
+JavaScriptCore profile does not show them.
+
 **Before a bench on the TV**, check nothing else is using it: AirPlay music took
 about 1.5 CPU cores and kept it warm. `xcrun xctrace record --template 'Activity
 Monitor' --all-processes --time-limit 6s` lists each process and the thermal state.

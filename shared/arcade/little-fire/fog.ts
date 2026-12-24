@@ -42,7 +42,7 @@ export class Fog {
     for (let cy = Math.max(0, r0); cy <= Math.min(SIDE - 1, r1); cy++) {
       for (let cx = Math.max(0, c0); cx <= Math.min(SIDE - 1, c1); cx++) {
         const mx = (cx + 0.5) * FOG_CELL - WORLD_R, my = (cy + 0.5) * FOG_CELL - WORLD_R;
-        if ((mx - x) ** 2 + (my - y) ** 2 > r * r) continue;
+        if ((mx - x) * (mx - x) + (my - y) * (my - y) > r * r) continue;
         const i = cy * SIDE + cx;
         this.bits[i >> 3] |= 1 << (i & 7);
       }
