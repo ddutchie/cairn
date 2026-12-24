@@ -41,6 +41,7 @@ const CUTS_WANTED = 3;
 const FUSE = 46, FUSE_REACH = 36;
 
 export const MUSPELHEIM: RealmPlan = {
+  farewell: { name: "SURTR", lines: ["YOU CARRIED THE HEAT AND HELD IT.", "FEW CROSS MY FIELD UNBURNT."] },
   style: { floor: [66, 74, 90], wall: [48, 42, 50], trim: [112, 126, 150], prop: "crystal" },
   sunk: { w: 1 },
   foes: {
@@ -60,7 +61,7 @@ export const MUSPELHEIM: RealmPlan = {
       "         ###         ",
       "    .............    ",
       "   ...............   ",
-      "  .m......V......m.  ",
+      "  .m..V..........m.  ",
       "  ............N....  ",
       "  ..N...........N..  ",
       "   ......i.i......   ",
@@ -81,7 +82,7 @@ export const MUSPELHEIM: RealmPlan = {
       "           ###           ",
       "      .............      ",
       "    .....N.......m...    ",
-      "   ...V.......N....V..   ",
+      "   ...V.........N..V..   ",
       "   ......h.....h......   ",
       "   ..N................   ",
       "   ........N..N.....m.   ",
@@ -233,6 +234,7 @@ export class Muspelheim extends RoomRealm {
   }
 
   private stepHeat(): void {
+    if (this.met) return;
     const r = this.r, h = this.s.hero;
     r.ember = Math.min(EMBER_MAX, r.ember);
     if (r.ember < EMBER_MAX) { r.flareTicks = 0; return; }

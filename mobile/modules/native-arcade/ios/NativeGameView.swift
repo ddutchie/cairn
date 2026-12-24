@@ -469,7 +469,7 @@ final class NativeGameView: PlatformView {
     private var inset = "off"
     private var width = 233
     private var height = 320
-    private var lastResize: [Int] = []
+    private var lastResize: [Double] = []
     private var lastTime: CFTimeInterval = 0
     private var bank: CFTimeInterval = 0
     private var frames = 0
@@ -750,6 +750,9 @@ final class NativeGameView: PlatformView {
             // Nobody should touch the screen during a run: a tap takes over from the bench bot.
             DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = true }
             #endif
+        }
+        if let realm = Self.argString("--realm") {
+            game.invokeMethod("setRealm", withArguments: [realm, Self.argString("--hero") ?? "melee"])
         }
         if ProcessInfo.processInfo.arguments.contains("--shadow-day") {
             game.invokeMethod("setDaylight", withArguments: [])
@@ -1166,8 +1169,7 @@ final class NativeGameView: PlatformView {
         let scale = Self.pixelScaleOverride.map { CGFloat(max(1, $0)) }
             ?? max(1, min((bounds.height / 320).rounded(), floor(bounds.width / 160)))
         let w = max(1, Int(bounds.width / scale)), h = max(1, Int(bounds.height / scale))
-        let resize = [w, h, Int(ceil(hudInsets.top / scale)), Int(ceil(hudInsets.bottom / scale)),
-                      Int(ceil(hudInsets.left / scale)), Int(ceil(hudInsets.right / scale))]
+        let resize = [Double(w), Double(h), hudInsets.top, hudInsets.bottom, hudInsets.left, hudInsets.right, scale]
         guard resize != lastResize else { return }
         lastResize = resize
         script.call("resize", resize)
@@ -3202,6 +3204,11 @@ final class NativeGameView: PlatformView {
 
     func sendStick(_ x: Double, _ y: Double) {
         script.call("stick", [x, y])
+    }
+
+    /// Prototype only: a new run inside a World Tree realm, or in the dream camp ("camp").
+    func startRealm(_ id: String, hero: String) {
+        script.call("setRealm", [id, hero])
     }
 
     func setController(_ connected: Bool) {

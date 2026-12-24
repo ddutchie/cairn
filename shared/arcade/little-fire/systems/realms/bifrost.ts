@@ -15,7 +15,7 @@ import type { Enemy } from "../../sim";
 import type { StageMark } from "../../stage-plan";
 import { EMBER_DRAIN } from "../../tuning";
 import type { RealmCtx, RealmState } from "../realm";
-import { type RealmPlan, type RealmPrompt, RoomRealm } from "../realm-rooms";
+import { type RealmPlan, type RealmUse, RoomRealm } from "../realm-rooms";
 
 /** Rune posts along the bridge: the run remembers which are lit. */
 export const POST_COUNT = 5;
@@ -44,6 +44,7 @@ export const SHARD_HALF = 30, SHARD_DEEP = 18;
 const SHARD_SWING = 34, SHARD_TURN = 0.0165;
 
 export const BIFROST: RealmPlan = {
+  farewell: { name: "HEIMDALL", lines: ["I SAW YOUR EMBER FROM AFAR.", "IT STILL BURNS. YOU MAY PASS."] },
   style: { floor: [92, 86, 122], wall: [44, 38, 74], trim: [214, 186, 112], prop: "stone", open: true },
   foes: {
     n: { kind: "bat", breed: "snuffer" },
@@ -123,7 +124,7 @@ export const BIFROST: RealmPlan = {
       gossip: ["THE BRIDGE AHEAD IS IN PIECES.", "RIDE THEM. I ALWAYS DO."],
       rows: [
       "             ###             ",
-      "         ....S.S....         ",
+      "         .S.......S.         ",
       "       ...............       ",
       "      ....h.......h....      ",
       "     ...................     ",
@@ -498,11 +499,15 @@ export class Bifrost extends RoomRealm {
 
   // ── The round ──────────────────────────────────────────────────────────────
 
-  protected override offer(): RealmPrompt | null {
-    const pyre = this.at("U").findIndex((at, i) => !this.pyres[i] && this.near(at, POST_REACH));
-    if (pyre >= 0 && this.drinking) return this.price("RELIGHT IT", POST_COST, () => this.feedPyre(pyre));
-    const post = this.posts.findIndex((at, i) => !this.lit[i] && this.near(at, POST_REACH));
-    return post < 0 ? null : this.price("LIGHT THE POST", POST_COST, () => this.lightPost(post));
+  override uses(): RealmUse[] {
+    const out: RealmUse[] = [];
+    if (this.drinking) this.at("U").forEach((at, i) => {
+      if (!this.pyres[i]) out.push({ at, reach: POST_REACH, prompt: () => this.price("RELIGHT IT", POST_COST, () => this.feedPyre(i)) });
+    });
+    this.posts.forEach((at, i) => {
+      if (!this.lit[i]) out.push({ at, reach: POST_REACH, prompt: () => this.price("LIGHT THE POST", POST_COST, () => this.lightPost(i)) });
+    });
+    return out;
   }
 
   protected override rule(): void {

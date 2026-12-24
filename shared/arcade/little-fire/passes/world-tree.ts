@@ -22,7 +22,7 @@ const DOOR: FaceStyle = { c: "#110d18", vary: 0 };
 let rootMesh: Mesh3D | null = null;
 let portalMesh: Mesh3D | null = null;
 
-function getPortalMesh(): Mesh3D {
+export function getPortalMesh(): Mesh3D {
   if (portalMesh) return portalMesh;
   const m = new LowPoly(mulberry32(0x504f5254), true);
   const veil: FaceStyle = { c: "#9a82f0", vary: 0.04 };

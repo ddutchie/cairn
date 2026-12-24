@@ -1,3 +1,5 @@
+import { arcadeHud, MAX_BOTTOM_RESERVE } from "../../src/games/pixel/hud";
+import { cornerSafeInsets } from "../../src/lib/screen-corners";
 import { DEFAULT_ARCADE_FX, res3dScale } from "../../../shared/arcade/pixel/fx-settings";
 import { NO_HUD } from "../../../shared/arcade/pixel/hud";
 import { HAPTICS } from "../../../shared/arcade/pixel/sound";
@@ -32,10 +34,9 @@ import { setupNight8 } from "../../../scripts/arcade-play/games";
     let hud = NO_HUD;
     if (fullscreen) {
       const style = getComputedStyle(safeArea);
-      const inset = (key, index) => Math.ceil(Math.max(parseFloat(style[key]) || 0, nativeInsets[index]) / k);
-      const left = inset("paddingLeft", 3), right = inset("paddingRight", 1);
-      hud = { top: inset("paddingTop", 0) + Math.ceil(48 / k), bottom: inset("paddingBottom", 2),
-        left, right, topLeft: left, topRight: right, bottomLeft: left, bottomRight: right };
+      const inset = (key, index) => Math.max(parseFloat(style[key]) || 0, nativeInsets[index]);
+      hud = arcadeHud(cornerSafeInsets({ top: inset("paddingTop", 0), right: inset("paddingRight", 1),
+        bottom: inset("paddingBottom", 2), left: inset("paddingLeft", 3) }, { maxBottom: MAX_BOTTOM_RESERVE }), k);
     }
     return { viewW, viewH, k, width: Math.floor(viewW / k), height: Math.floor(viewH / k), hud };
   }

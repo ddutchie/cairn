@@ -15,7 +15,7 @@ import type { Enemy } from "../../sim";
 import type { StageMark } from "../../stage-plan";
 import { EMBER_DRAIN } from "../../tuning";
 import type { RealmCtx, RealmState } from "../realm";
-import { type RealmPlan, type RealmPrompt, RoomRealm } from "../realm-rooms";
+import { type RealmPlan, type RealmPrompt, type RealmUse, RoomRealm } from "../realm-rooms";
 
 /** The share of the lantern's light that carries down here. */
 const DARK = 0.46;
@@ -32,6 +32,7 @@ const FERRY_PACE = 0.62, FERRY_WAIT = 34, BELL_REACH = 26;
 export const CHAIN = 104, GARMR_PRICE = 6;
 
 export const HELHEIM: RealmPlan = {
+  farewell: { name: "HEL", lines: ["NOBODY WALKS IN HERE WARM.", "SIT. I HAVE AN OFFER."], go: "HEAR HER OFFER" },
   style: { floor: [62, 58, 78], wall: [40, 36, 54], trim: [112, 104, 126], prop: "stone" },
   sunk: { "~": 4, f: 1 },
   foes: {
@@ -88,7 +89,7 @@ export const HELHEIM: RealmPlan = {
       "          ...........          ",
       "       .....b.....b.....       ",
       "       .................       ",
-      "       ..L.......B...L..       ",
+      "       ..L.........B.L..       ",
       "  ~~~~~~~~~~~fffff~~~~~~~~~~~  ",
       "  ~~~~~~~~~~~fffff~~~~~~~~~~~  ",
       "  ~~~~~~~~~~~fffff~~~~~~~~~~~  ",
@@ -99,7 +100,7 @@ export const HELHEIM: RealmPlan = {
       "  ~~~~~~~~~~~fffff~~~~~~~~~~~  ",
       "  ~~~~~~~~~~~fffff~~~~~~~~~~~  ",
       "  ~~~~~~~~~~~fffff~~~~~~~~~~~  ",
-      "       ..........B..L...       ",
+      "       ............B..L.       ",
       "       ....W............       ",
       "       ..d....s.s....d..       ",
       "         .............         ",
@@ -280,12 +281,13 @@ export class Helheim extends RoomRealm {
     return Math.abs(h.y - f.y) <= FERRY_HALF && Math.abs(h.x - f.x) <= 31;
   }
 
-  /** The bell in reach, when the ferry isn't at its bank. */
-  private get bell(): StageMark | null {
-    const at = this.nearest("B", BELL_REACH), f = this.ferry;
-    if (!at) return null;
-    const bank = at.y > f.north ? f.north : f.south;
-    return f.y === bank || f.to === bank ? null : at;
+  /** The bells that would call the ferry: those on a bank it is neither at nor bound for. */
+  private get bells(): StageMark[] {
+    const f = this.ferry;
+    return this.at("B").filter(at => {
+      const bank = at.y > f.north ? f.north : f.south;
+      return f.y !== bank && f.to !== bank;
+    });
   }
 
   private stepFerry(): void {
@@ -328,13 +330,18 @@ export class Helheim extends RoomRealm {
     this.s.banner("GARMR TAKES THE EMBER AND LIES DOWN", "#ffd58c");
   }
 
-  protected override offer(): RealmPrompt | null {
-    if (this.bell) return { label: "RING FOR THE FERRY", can: true, act: () => {
+  override uses(): RealmUse[] {
+    return this.bells.map(at => ({ at, reach: BELL_REACH, prompt: () => ({ label: "RING FOR THE FERRY", can: true, act: () => {
       const f = this.ferry;
       f.to = this.s.hero.y > f.north ? f.north : f.south;
       this.s.soundAt("world-gate", this.s.hero);
       this.pop("THE FERRY COMES", this.s.hero, "#9b8ac4", 60);
-    } };
+    } }) }));
+  }
+
+  protected override offer(): RealmPrompt | null {
+    const bell = super.offer();
+    if (bell) return bell;
     if (this.here === 3 && this.boss && this.boss.hp > 0 && !this.fed) return this.price("GIVE HIM EMBER", GARMR_PRICE, () => this.feed());
     if (this.here === 4 || this.raised) return null;
     return this.price("RAISE LANTERN", RAISE_COST, () => this.raise());

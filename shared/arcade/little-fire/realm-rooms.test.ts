@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { NO_HUD } from "../pixel/hud";
-import { centerX, DREAM } from "./dream-camp";
 import { caveTileKey } from "./cave";
 import type { HuskBrain } from "./foes";
-import { equipFor } from "./loadout";
 import { playRealm } from "./realm-playthrough";
+import { enterRealm, hearOut, type RoomRealmId, startOnDay } from "./realm-start";
 import { LittleFireSim } from "./sim";
 import { buildRealm } from "./systems/realm-rooms";
 import { ROOM_REALMS } from "./systems/realms";
@@ -15,7 +14,6 @@ import { CHAIN, GARMR_PRICE, GUTTER, GUTTER_PERIOD, type Helheim, RAISE_COST } f
 import { BLAST_REACH, FLARE_LIMIT, type Muspelheim, SLAB_PERIOD, TIDE_PERIOD, VENT_MIN, VENT_SPARK_COST } from "./systems/realms/muspelheim";
 import { CHANNEL_TICKS, FORGES, type Svartalfheim, VAULT_COST } from "./systems/realms/svartalfheim";
 
-type RoomRealmId = keyof typeof ROOM_REALMS;
 const IDS = Object.keys(ROOM_REALMS) as RoomRealmId[];
 const OPENING_DAY: Record<RoomRealmId, number> = { svartalfheim: 7, muspelheim: 10, jotunheim: 7, niflheim: 5, helheim: 10, bifrost: 4 };
 
@@ -28,36 +26,13 @@ function newSim() {
 /** Just inside a realm, with a full lantern. */
 function entered(id: RoomRealmId, day = 13) {
   const sim = newSim();
-  sim.startGame("melee");
-  sim.day = day;
-  equipFor(sim, day, "par");
+  startOnDay(sim, day);
   return enter(sim, id);
 }
 
 /** Into a realm from the valley, on a day not yet spent. */
 function enter(sim: LittleFireSim, id: RoomRealmId) {
-  sim.fire.fuel = 90;
-  if (id === "helheim") {
-    expect(sim.realmSystem.enterHelheim()).toBe(true);
-    return sim;
-  }
-  Object.assign(sim.hero, sim.realmSystem.root!);
-  expect(sim.climbWorldTree()).toBe(true);
-  Object.assign(sim.hero, { x: DREAM.x - 20, y: DREAM.y, z: 0 });
-  for (let i = 0; i < 3; i++) sim.realmSystem.interact();
-  if (id === "bifrost") {
-    Object.assign(sim.hero, { x: centerX(4), y: 4, z: 0 });
-    sim.step();
-    expect(sim.realm!.rooms).toBeDefined();
-    return sim;
-  }
-  const through = {
-    svartalfheim: () => sim.realmSystem.enterSvartalfheim(),
-    muspelheim: () => sim.realmSystem.enterMuspelheim(),
-    jotunheim: () => sim.realmSystem.enterJotunheim(),
-    niflheim: () => sim.realmSystem.enterNiflheim(),
-  }[id];
-  expect(through()).toBe(true);
+  expect(enterRealm(sim, id)).toBe(true);
   return sim;
 }
 
@@ -82,7 +57,7 @@ function finish(sim: LittleFireSim) {
   rooms.won.fill(true);
   sim.enemies.length = 0;
   Object.assign(sim.hero, rooms.at("K")[0]);
-  sim.step();
+  expect(hearOut(sim)).toBe(true);
   if (sim.realmSystem.helBargainOpen) sim.realmSystem.chooseHelBargain("fire");
   expect(sim.realm).toBeNull();
 }
@@ -155,6 +130,44 @@ describe.each(IDS)("the rooms of %s", id => {
     expect(sim.state).toBe("play");
   });
 
+  it("keeps every gate and bridge clear of what stands and what is used", () => {
+    const rooms = entered(id).realm!.rooms!;
+    for (const gate of rooms.gates) {
+      const span = gate.char === "=" ? Math.max(...rooms.at("=").filter(at => rooms.roomAt(at.y) === gate.room).map(at => Math.abs(at.y - gate.y))) : 0;
+      for (const [char, marks] of rooms.marks) {
+        const prop = rooms.plan.props?.[char];
+        // The giant asleep before the Cliff Stair's gate is there to be crept round.
+        if (!prop || char === "G") continue;
+        for (const at of marks) {
+          if (Math.abs(at.y - gate.y) > span + 44) continue;
+          expect(Math.abs(at.x - gate.x) - gate.half - (prop.foot?.[0] ?? 1) * 6, `${rooms.rooms[gate.room].name} ${char}`).toBeGreaterThanOrEqual(0);
+        }
+      }
+    }
+  });
+
+  it("ends with the keeper, who waits for the hero to choose to go home", () => {
+    const sim = entered(id), rooms = sim.realm!.rooms!;
+    rooms.reached = rooms.rooms.length - 1;
+    rooms.won.fill(true);
+    sim.enemies.length = 0;
+    const keeper = rooms.at("K")[0];
+    Object.assign(sim.hero, { x: keeper.x, y: keeper.y - 30 });
+    sim.step();
+    expect(rooms.met).toBe(true);
+    // A press in the heat of it does nothing yet.
+    expect(sim.realmSystem.prompt).toBeNull();
+    const ember = sim.realm!.ember, hp = sim.hero.hp;
+    for (let i = 0; i < 60 * 30; i++) sim.step();
+    expect(sim.realm!.ember).toBe(ember);
+    expect(sim.hero.hp).toBeGreaterThanOrEqual(hp);
+    expect(sim.storyCard).toBeNull();
+    expect(sim.realmSystem.prompt?.can).toBe(true);
+    expect(hearOut(sim)).toBe(true);
+    if (id === "helheim") expect(sim.realmSystem.helBargainOpen).toBe(true);
+    else expect(sim.realmSystem.lastTrip).toMatchObject({ destination: id, outcome: "heimdall" });
+  });
+
   it("can be won on the day it opens", () => {
     const sim = newSim();
     for (const _at of playRealm(sim, id, "melee", -1, OPENING_DAY[id])) sim.step();
@@ -197,8 +210,9 @@ describe.each(IDS)("the rooms of %s", id => {
   });
 });
 
+const svart = (sim: LittleFireSim) => sim.realm!.rooms as Svartalfheim;
+
 describe("Svartalfheim's forges", () => {
-  const svart = (sim: LittleFireSim) => sim.realm!.rooms as Svartalfheim;
 
   it("cost ember, heat the grates, mend the hero and open the gate once the room is quiet", () => {
     const sim = entered("svartalfheim"), realm = svart(sim), [forge] = realm.at("F");
@@ -594,6 +608,88 @@ describe("Jötunheim's giants", () => {
     // A run from before gifts had levels.
     sim.realmSystem.load({ hasHearthstone: true, hasGrate: true });
     expect([sim.realmSystem.hearthstoneLevel, sim.realmSystem.grateLevel]).toEqual([1, 1]);
+  });
+});
+
+describe("what can be used", () => {
+  it("is what the button offers, wherever the hero stands by it", () => {
+    const sim = entered("svartalfheim"), realm = svart(sim);
+    sim.enemies.length = 0;
+    expect(realm.uses().length).toBe(6);
+    for (const use of realm.uses()) {
+      Object.assign(sim.hero, { x: use.at.x, y: use.at.y - 17 });
+      expect(realm.useInReach?.at).toBe(use.at);
+      expect(realm.prompt!.label).toBe(use.prompt().label);
+    }
+    Object.assign(sim.hero, { x: realm.at("R")[0].x, y: realm.at("R")[0].y });
+    expect(realm.useInReach).toBeNull();
+  });
+
+  it("drops off the list once used", () => {
+    const sim = entered("svartalfheim"), realm = svart(sim), [forge] = realm.at("F");
+    Object.assign(sim.hero, { x: forge.x, y: forge.y - 17 });
+    realm.prompt!.act();
+    expect(realm.uses().some(use => use.at === forge)).toBe(false);
+    expect(realm.useInReach).toBeNull();
+  });
+});
+
+describe("Svartalfheim's usable things", () => {
+  it("have no raised ground between them and the camera", () => {
+    const realm = svart(entered("svartalfheim"));
+    for (const char of "FBMNWC") for (const at of realm.at(char)) {
+      const half = ((realm.plan.props![char].foot?.[0] ?? 1) - 1) / 2;
+      for (let dx = -half; dx <= half; dx++) for (let dy = 1; dy <= 3; dy++) {
+        const ground = realm.stage.world.floor.get(caveTileKey(at.x + dx * 12, at.y - dy * 12));
+        if (ground) expect(ground.z - at.z, `${char} ${dx},${dy}`).toBeLessThan(6);
+      }
+    }
+  });
+});
+
+describe("a tapped walk", () => {
+  it("goes round a pillar it is pressed against", () => {
+    const sim = entered("svartalfheim"), realm = svart(sim), forge = realm.at("B")[0];
+    const pillar = [...realm.stage.scenery.pillars.values()].flat().find(p => realm.roomAt(p.y) === 1 && p.x < forge.x)!;
+    for (let k = 0; k < 24; k++) {
+      const a = k / 24 * Math.PI * 2, reach = pillar.radius + 0.7, goal = { x: pillar.x - Math.cos(a) * 34, y: pillar.y - Math.sin(a) * 34 };
+      const from = { x: pillar.x + Math.cos(a) * reach, y: pillar.y + Math.sin(a) * reach };
+      if (!sim.canWalkTo(from.x, from.y) || !sim.canWalkTo(goal.x, goal.y)) continue;
+      Object.assign(sim.hero, from, { z: 0 });
+      sim.moveTarget = goal;
+      for (let i = 0; i < 120; i++) {
+        sim.enemies.length = 0;
+        sim.hero.hp = sim.hero.maxHp;
+        sim.step();
+      }
+      expect(Math.hypot(sim.hero.x - goal.x, sim.hero.y - goal.y), `from ${k}`).toBeLessThan(8);
+    }
+  });
+});
+
+describe("a cracked floor", () => {
+  it("never leaves the hero stuck in its edge, wherever they stood", () => {
+    let dropped = 0;
+    // Over and round the patch in the Bellows Shaft.
+    for (let dx = -3; dx <= 39; dx += 4) for (let dy = -3; dy <= 27; dy += 4) {
+      const sim = entered("svartalfheim"), stage = sim.realm!.rooms!.stage;
+      const trap = stage.traps.find(t => t.kind === "collapse")!;
+      const x = Math.min(...trap.lane.map(c => c.x)) + dx, y = Math.min(...trap.lane.map(c => c.y)) + dy;
+      if (!sim.canWalkTo(x, y)) continue;
+      Object.assign(sim.hero, { x, y, z: 0 });
+      Object.assign(trap, { state: "armed" });
+      for (let i = 0; i < 240 && trap.state !== "spent"; i++) {
+        sim.enemies.length = 0;
+        Object.assign(sim.hero, { x, y });
+        sim["stageSystem"].stepTraps();
+        sim.animT++;
+      }
+      if (trap.state !== "spent") continue;
+      sim.hero.z = sim.surfaceZ(sim.hero.x, sim.hero.y);
+      expect(sim.canWalkTo(sim.hero.x, sim.hero.y, false, sim.hero.z), `${dx},${dy}`).toBe(true);
+      dropped++;
+    }
+    expect(dropped).toBeGreaterThan(20);
   });
 });
 

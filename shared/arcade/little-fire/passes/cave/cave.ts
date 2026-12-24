@@ -34,6 +34,8 @@ import { drawEnemyHealthBars } from "../hud/overlays";
 import { drawGameOver } from "../hud/panels";
 import { drawStageFoes } from "../stage-foes";
 import { buildNoLod, drawStageProps, drawStageTerrain, rgbHex } from "../stage";
+import { drawUsables, drawUsePointer } from "../usable";
+import { caveUsables } from "../usables";
 import { drawCaveTraps } from "./traps-map";
 
 /**
@@ -703,6 +705,8 @@ export function drawCave(f: CaveFrame): void {
     fb.drawBox(cam, helAltar.x - 4, helAltar.y - 1.2, helAltar.z + 3, helAltar.x + 4, helAltar.y + 1.2, helAltar.z + 18, 155, 138, 220, false, 1);
     fb.glowPaint = g;
   }
+  const usable = reveal || s.caveExitConfirm ? [] : caveUsables(s, helheimAltarMesh);
+  drawUsables(f, cam, usable);
   prof?.end("props-grass");
   prof?.begin("props-drops");
   if (!s.calm) drawCaveAmbience(f, cam, cave, drained);
@@ -771,6 +775,7 @@ export function drawCave(f: CaveFrame): void {
   }
   drawEnemyHealthBars(f, cam);
   drawKnockdownStars(f, cam);
+  drawUsePointer(f, cam, usable);
   drawDebugOverlays(f, cam);
   prof?.end("world-overlay");
   prof?.begin("hud");

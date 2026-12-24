@@ -5,7 +5,7 @@
  * the owner's business: it asks `closedGateTiles` and `gateStamp`.
  */
 import { CAVE_TILE, caveBodyAt, caveCellKey, caveTileKey } from "../cave";
-import { CaveFlow, onCliffLip } from "../cave-nav";
+import { CaveFlow, clearOfLips, onCliffLip } from "../cave-nav";
 import { CAVE_STEP } from "../cave-relief";
 import { nearbyCaveScenery } from "../cave-scenery";
 import { type CaveTrap, stepCaveTraps, TRAP_DAMAGE, type TrapWalker } from "../cave-traps";
@@ -299,6 +299,10 @@ export class StageSystem {
           stage.trapAvoid.delete(key);
           this.ctx.burst(cell.x + 6, cell.y + 6, cell.z, "#8a7a6a", 5);
         });
+        // Whoever stood by the new edge is now inside its lip, which is solid: they would never get out.
+        for (const walker of [hero, ...foes.map(({ foe }) => foe)]) {
+          if (onCliffLip(stage.world.floor, walker.x, walker.y, stage.world.decks)) Object.assign(walker, clearOfLips(walker.x, walker.y));
+        }
         stage.collapses++;
         if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 3.5);
       },

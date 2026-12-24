@@ -39,6 +39,7 @@ export const BUBBLES = 66, RISE = 74, LOCK = 27, STRIKE = 9, TRAPPED = 160, STRI
 const DOWN = 58, SINK = 22, STRIKE_FAR = 124;
 
 export const NIFLHEIM: RealmPlan = {
+  farewell: { name: "HVERGELMIR", lines: ["THE SPRING STEAMS AT YOUR LIGHT.", "ITS RESIN IS YOURS TO CARRY."] },
   style: { floor: [152, 172, 192], wall: [72, 102, 132], trim: [186, 206, 222], prop: "stone" },
   sunk: { "~": 5, Q: 2 },
   foes: {

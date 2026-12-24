@@ -12,7 +12,7 @@ import type { HuskBrain } from "../../foes";
 import { EMBER_DRAIN } from "../../tuning";
 import type { StageMark } from "../../stage-plan";
 import type { RealmCtx, RealmState } from "../realm";
-import { type RealmPlan, type RealmPrompt, RoomRealm } from "../realm-rooms";
+import { type RealmPlan, type RealmUse, RoomRealm } from "../realm-rooms";
 
 export interface ForgeSpec { char: string; name: string; cost: number; score: number; note?: string }
 
@@ -37,6 +37,7 @@ const SOFT_TICKS = 150;
 const FORGE_REACH = 34;
 
 export const SVARTALFHEIM: RealmPlan = {
+  farewell: { name: "THE MASTER SMITH", lines: ["YOU KEPT MY FORGES HOT.", "TAKE IRON HOME FOR YOUR FIRE."] },
   style: { floor: [62, 63, 74], wall: [72, 71, 84], trim: [186, 136, 74], prop: "relic" },
   foes: {
     i: { kind: "imp", breed: "forge", damage: 0.75 },
@@ -55,7 +56,7 @@ export const SVARTALFHEIM: RealmPlan = {
       rows: [
       "      ###      ",
       "   .........   ",
-      "  ...F.......  ",
+      "  .F.........  ",
       "  .........h.  ",
       "  ...HHH.....  ",
       "  ...HHH..Q..  ",
@@ -74,11 +75,11 @@ export const SVARTALFHEIM: RealmPlan = {
       gossip: ["THERE IS A DROP AHEAD, AND A VAULT.", "THE SERPENT LIKES THE DROP."],
       rows: [
       "          ###          ",
-      "   .................   ",
-      "   .333...B.....333.   ",
-      "   .3s3.........3s3.   ",
-      "   .222.........222.   ",
-      "   .111.HHHHHHH.111.   ",
+      "   ....B............   ",
+      "   33...........333.   ",
+      "   3s...........3s3.   ",
+      "   22...........222.   ",
+      "   11...HHHHHHH.111.   ",
       "   .....HHHHHHH.....   ",
       "   ..P..HHHHHHH..P..   ",
       "   ...h....T....h...   ",
@@ -100,7 +101,7 @@ export const SVARTALFHEIM: RealmPlan = {
       "        ~~~~~~===~~~~          ",
       "        ~~~~~~===~~~~          ",
       " LCL    .............          ",
-      " ...    .P.....W...P.          ",
+      " ...    .P.W.......P.          ",
       " ...+....b.........b.          ",
       " ...    ......i......          ",
       "        ...___...___.          ",
@@ -211,35 +212,38 @@ export class Svartalfheim extends RoomRealm {
     return this.at("H").some(at => Math.abs(at.x - x) <= 9 && Math.abs(at.y - y) <= 9 && this.powered(this.roomAt(at.y)));
   }
 
-  protected override offer(): RealmPrompt | null {
+  override uses(): RealmUse[] {
+    const out: RealmUse[] = [];
     for (const f of FORGES) {
       const at = this.at(f.char)[0], room = this.roomAt(at.y);
-      if (this.lit.has(f.char) || this.forgeIn(room) || !this.near(at, FORGE_REACH)) continue;
-      return this.price(f.name, f.cost, () => this.light(f, at), f.note);
+      if (this.lit.has(f.char) || this.forgeIn(room)) continue;
+      out.push({ at, reach: FORGE_REACH, prompt: () => this.price(f.name, f.cost, () => this.light(f, at), f.note) });
     }
     const winch = this.at("W")[0], bridge = this.gateOf(2, "=");
-    if (bridge && !bridge.open && this.near(winch, FORGE_REACH)) {
-      return this.price("LOWER THE BRIDGE", CHANNEL_COST, () => {
+    if (bridge && !bridge.open) {
+      out.push({ at: winch, reach: FORGE_REACH, prompt: () => this.price("LOWER THE BRIDGE", CHANNEL_COST, () => {
         this.openGate(bridge);
         this.pop("THE GRATES HEAT", winch);
-      });
+      }) });
     }
     const vault = this.gateOf(2, "+");
-    if (vault && !vault.open && this.near(vault, 30)) {
-      return this.price("OPEN THE VAULT", VAULT_COST, () => {
+    if (vault && !vault.open) {
+      out.push({ at: vault, reach: 30, prompt: () => this.price("OPEN THE VAULT", VAULT_COST, () => {
         this.openGate(vault);
         this.vaultOpen = true;
         this.s.offerVault(this.at("C")[0]);
-      }, "SEALED BY THE SMITH · GEAR INSIDE");
+      }, "SEALED BY THE SMITH · GEAR INSIDE") });
     }
-    const i = this.boss && this.boss.hp > 0 ? this.at("U").findIndex((at, n) => !this.channels[n] && this.near(at, 24)) : -1;
-    if (i < 0) return null;
-    return this.price("FILL THE CHANNEL", CHANNEL_COST, () => {
-      this.channels[i] = CHANNEL_TICKS;
-      this.s.soundAt("world-fire-light", this.at("U")[i]);
-      if (!this.told) this.s.banner("LURE IT OVER THE HOT IRON", this.accent);
-      this.told = true;
+    if (this.boss && this.boss.hp > 0) this.at("U").forEach((at, i) => {
+      if (this.channels[i]) return;
+      out.push({ at, reach: 24, prompt: () => this.price("FILL THE CHANNEL", CHANNEL_COST, () => {
+        this.channels[i] = CHANNEL_TICKS;
+        this.s.soundAt("world-fire-light", at);
+        if (!this.told) this.s.banner("LURE IT OVER THE HOT IRON", this.accent);
+        this.told = true;
+      }) });
     });
+    return out;
   }
 
   private light(f: ForgeSpec, at: StageMark): void {

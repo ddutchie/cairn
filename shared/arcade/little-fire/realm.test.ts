@@ -1,6 +1,7 @@
 import { playRealm } from "./realm-playthrough";
 import { describe, expect, it } from "vitest";
 import type { LittleFireSave, ValhallaRecord } from "./save";
+import { hearOut } from "./realm-start";
 import { LittleFireSim } from "./sim";
 import { BRANCH_HALF, branchSpot, centerX, DREAM, DREAM_DOOR, inDreamCamp, RATATOSKR, REALM_BRANCHES, REALM_X } from "./dream-camp";
 import { OATH_BY_ID } from "./oaths";
@@ -191,7 +192,7 @@ describe("The fire rule on the bridge", () => {
     const r = sim.realm!;
     r.ember = 14;
     toKeeper(sim);
-    sim.step();
+    expect(hearOut(sim)).toBe(true);
     expect(sim.realm).toBeNull();
     expect(sim.storyCard?.title).toBe("HEIMDALL'S GATE");
     expect(sim.realmSystem.gift).toMatchObject({ day: ROOT_DAY, tier: 3 });
@@ -270,7 +271,7 @@ describe("Saved climbs", () => {
     sim.step();
     sim.realm!.ember = 3;
     toKeeper(sim);
-    sim.step();
+    expect(hearOut(sim)).toBe(true);
     for (let i = 0; i < 40; i++) sim.step();
     expect(sim.dismissStoryCard()).toBe(true);
     sim.suspend();
@@ -349,7 +350,7 @@ describe("Helheim, Valhalla gate, and Bound Ember oath", () => {
     const hearthBefore = sim.fire.fuel;
     sim.realm!.ember = 14;
     toHel(sim);
-    sim.step();
+    expect(hearOut(sim)).toBe(true);
     expect(sim.realmSystem.helBargainOpen).toBe(true);
     expect(sim.realmSystem.chooseHelBargain("fire")).toBe(true);
     expect(sim.realm).toBeNull();
@@ -365,7 +366,7 @@ describe("Helheim, Valhalla gate, and Bound Ember oath", () => {
     expect(sim.realmSystem.enterHelheim(20)).toBe(true);
     sim.realm!.ember = 12;
     toHel(sim);
-    sim.step();
+    expect(hearOut(sim)).toBe(true);
     expect(sim.realmSystem.helBargainOpen).toBe(true);
     const woodBefore = sim.hero.wood;
     expect(sim.realmSystem.chooseHelBargain("wood")).toBe(true);
@@ -411,7 +412,7 @@ describe("Helheim, Valhalla gate, and Bound Ember oath", () => {
     Object.assign(sim.hero, { x: centerX(4), y: 4, z: 0 });
     sim.step();
     toKeeper(sim);
-    sim.step();
+    expect(hearOut(sim)).toBe(true);
     expect(sim.storyCard?.title).toBe("VALHALLA GATE");
   });
 });
@@ -434,7 +435,7 @@ it("previews a capped bargain and never invents a lost pack", () => {
   s.realmSystem.enterHelheim();
   expect(s.realmSystem.chooseHelBargain("keep")).toBe(false);
   toHel(s);
-  s.step();
+  expect(hearOut(s)).toBe(true);
   expect(s.realmSystem.chooseHelBargain("wood")).toBe(false);
   expect(s.realmSystem.helBargainOpen).toBe(true);
   const offer = s.realmSystem.helOffer("fire");

@@ -17,6 +17,8 @@ import { OATH_BY_ID, oathTier, type OathId, type OathTier } from "../../oaths";
 import { bridgeBounds, type StoryCard, type NpcUnlock, type RimNomad, type WandererCamp } from "../../sim";
 import type { FrameCtx } from "../frame";
 import { drawKnockdownStars } from "../hero";
+import { drawUsePointer } from "../usable";
+import { type ValleyFrame, valleyUsables } from "../usables";
 
 export type OverlaysFrame = Pick<FrameCtx,
   | "H" | "W" | "aoAt" | "bevelButton" | "bevelPanel" | "cam" | "circle" | "fb" | "heightAt" | "heroMove" | "lastWalk"
@@ -232,7 +234,7 @@ export function drawNomadTrade(f: OverlaysFrame, nomad: RimNomad): void {
   f.pill(layout.close, pad && s.tradeFocus === "close" ? (remote ? "OK · CLOSE" : "A · CLOSE") : remote ? "CLOSE · BACK" : pad ? "CLOSE · B" : keyHints ? "CLOSE · ESC" : "CLOSE", { border: "#65584c", fg: "#d5c1a4" });
 }
 
-export function drawWorldOverlays(f: OverlaysFrame): void {
+export function drawWorldOverlays(f: OverlaysFrame & ValleyFrame): void {
   const { cam } = f;
   const s = f.sim;
   if (s.npcUnlock || s.npcTrade || s.nomadTrade || s.storyCard) return;
@@ -244,6 +246,7 @@ export function drawWorldOverlays(f: OverlaysFrame): void {
     return;
   }
 
+  drawUsePointer(f, cam, valleyUsables(f));
   const entrance = s.caveEntrance;
   if (entrance && s.phase === "day" && !s.hasAttemptedCave &&
       Math.hypot(entrance.x - s.hero.x, entrance.y - s.hero.y) < 125) {

@@ -21,6 +21,7 @@ import { EMBER_MAX, EMBER_STEP, HEARTH_KEEP } from "../../systems/realm";
 import type { FrameCtx } from "../frame";
 import { drawHeroSkillWisps, evaluateHero } from "../hero";
 import { drawActionButton, drawHudHealth } from "../hud/hud";
+import { drawUsables, drawUsePointer, type Usable } from "../usable";
 import { addTube } from "../world-tree";
 import { budgetRealmLights, buildNoLod, drawBoundEmberHud, drawRealmFx, drawRealmOverlay, lanternFlicker } from "./shared";
 
@@ -451,6 +452,8 @@ export function drawDreamCamp(f: FrameCtx): void {
   prof?.begin("terrain");
   drawVoid(f, cam, hero.y);
   drawCamp(f, cam, fireK);
+  const usable = campUsables(f);
+  drawUsables(f, cam, usable);
   // The Bifröst, as far as it can be made out from here.
   for (let i = 0; i < BRIDGE_SEEN / PIECE; i++) {
     const mid = i * PIECE + PIECE / 2, k = 1 - mid / BRIDGE_SEEN;
@@ -485,6 +488,7 @@ export function drawDreamCamp(f: FrameCtx): void {
 
   prof?.begin("world-overlay");
   drawRealmOverlay(f);
+  if (!s.showSheet && !s.showSettings) drawUsePointer(f, cam, usable);
   prof?.end("world-overlay");
   prof?.begin("hud");
   drawCampHud(f);
@@ -572,6 +576,35 @@ function drawCamp(f: FrameCtx, cam: Cam3D, fireK: number): void {
     fb.drawMesh(cam, getCoalKeepsakeMesh(), DREAM.x, DREAM.y - 28, 0, 0, 1, 1.2, 0.45);
     fb.glowPaint = g;
   }
+}
+
+/** What the camp's button can use: in reach, the same one it acts on. */
+function campUsables(f: FrameCtx): Usable[] {
+  const s = f.sim, rs = s.realmSystem, { nearBranch } = rs;
+  if (!rs.inCamp) return [];
+  const pit = s.fire.lit ? f.pitLit : f.pitUnlit;
+  const out: Usable[] = [
+    { spot: { mesh: pit, x: DREAM.x, y: DREAM.y, z: 0, yaw: 0, scale: 1 }, near: rs.atHearth, can: !rs.takeBlocked, bare: true },
+  ];
+  const blocked: Record<string, string | null> = {
+    muspelheim: rs.muspelheimBlocked, svartalfheim: rs.svartalfheimBlocked, jotunheim: rs.jotunheimBlocked, niflheim: rs.niflheimBlocked,
+  };
+  for (const b of REALM_BRANCHES) {
+    if (b.id === "bifrost") continue;
+    const p = branchSpot(b), shut = !!blocked[b.id];
+    out.push({
+      spot: { mesh: getBranchArchMesh(b.id), x: p.x, y: p.y, z: 0, yaw: p.rad - Math.PI / 2, scale: 1 },
+      near: !rs.atHearth && nearBranch === b, can: !shut, quiet: shut,
+    });
+  }
+  const atArch = rs.atHearth || (!!nearBranch && nearBranch.id !== "bifrost");
+  out.push({
+    spot: { mesh: getRatatoskrMesh(), x: RATATOSKR.x, y: RATATOSKR.y, z: 6.2, yaw: 0, scale: 1 }, near: !atArch && rs.atRatatoskr, can: true, bare: true,
+  }, {
+    spot: { mesh: getDoorMesh(), x: DREAM_DOOR.x, y: DREAM_DOOR.y, z: 0, yaw: Math.PI / 2, scale: 1 },
+    near: !atArch && !rs.atRatatoskr && rs.atDoor, can: true, quiet: true,
+  });
+  return out;
 }
 
 /** A small self-lit box, unaffected by the scene's lights. */

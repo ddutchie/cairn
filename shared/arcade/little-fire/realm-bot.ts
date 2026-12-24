@@ -254,6 +254,7 @@ export class RoomBot {
     if (sim.caveGearOpen) { sim.chooseCaveReward(0); return; }
     const h = sim.hero, wits = witsOf(sim, rooms, this.side);
     const prompt = rooms.prompt;
+    if (rooms.met) { if (prompt) sim.realmSystem.interact(); return; }
     if (prompt?.can && !prompt.label.startsWith("GO HOME") && (wits.press?.() ?? true)) sim.realmSystem.interact();
 
     const awake = sim.enemies.filter(e => e.hp > 0 && e !== wits.spare && !wits.behind?.(e)).sort((a, b) => far(a, h) - far(b, h));

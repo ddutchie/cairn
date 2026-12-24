@@ -20,6 +20,7 @@ import { drawHeroSkillWisps, evaluateHero } from "../hero";
 import { drawActionButton, drawBossBar, drawHudHealth } from "../hud/hud";
 import { drawStageProps, drawStageTerrain } from "../stage";
 import { drawStageFoes } from "../stage-foes";
+import { drawUsables, drawUsePointer, type Usable } from "../usable";
 import type { RealmKit } from "./kit";
 import {
   budgetRealmLights, drawBoundEmberHud, drawRealmFx, drawRealmOverlay, drawWarmMotes, lanternFlicker,
@@ -159,6 +160,16 @@ export function drawStageRealm(f: FrameCtx): void {
     }
     extras.push(...kit.lights?.(rooms, s.animT) ?? []);
   }
+  // What this room holds to use, as drawn: a mark's own prop, or a side gate's frame.
+  const near = rooms?.useInReach, usable: Usable[] = [], canUse = !!near?.prompt().can;
+  for (const use of rooms?.uses() ?? []) {
+    if (rooms!.met || rooms!.roomAt(use.at.y) !== rooms!.here || !inView(use.at.x, use.at.y)) continue;
+    const look = props.find(p => p.at === use.at)?.look, mesh = look?.mesh ?? kit?.sideGate?.frame, { at } = use;
+    if (!mesh) continue;
+    usable.push({ near: near?.at === at, can: canUse, spot: {
+      mesh, x: at.x + (look?.dx ?? 0), y: at.y + (look?.dy ?? 0), z: at.z + (look?.dz ?? 0), yaw: look?.yaw ?? 0, scale: look?.scale ?? 1,
+    } });
+  }
   const points = budgetRealmLights(heroLight, extras, hero.y, fb.gpuOnly);
   f.flashes.appendTo(points, fb.gpuOnly ? 16 : 8);
   const [ar, ag, ab] = kit?.ambient ?? [0.26, 0.27, 0.31], [gr, gg, gb] = kit?.ground ?? [0.14, 0.15, 0.18], [sr, sg, sb] = kit?.sun ?? [0.14, 0.14, 0.16];
@@ -201,6 +212,7 @@ export function drawStageRealm(f: FrameCtx): void {
         fb.drawMesh(cam, kit.keeper.mesh, at.x, at.y, at.z, look, s.calm ? 1 : 1 + Math.sin(s.animT * 0.045) * 0.012, 1.15);
       }
     }
+    drawUsables(f, cam, usable);
     kit.ground2?.(f, cam, rooms);
     // The vault's chest: open once its gear is claimed.
     const chest = rooms.at("C")[0];
@@ -239,6 +251,7 @@ export function drawStageRealm(f: FrameCtx): void {
   prof?.end("post");
   prof?.begin("world-overlay");
   drawRealmOverlay(f);
+  drawUsePointer(f, cam, usable);
   if (rooms) {
     const m = rooms.messenger, lines = m.lines(rooms), at = lines.length ? f.toScreen2D(cam, m.x, m.y, m.z) : null;
     // Kept whole on a narrow screen, however near the edge he sits.
@@ -326,6 +339,7 @@ function drawStageHud(f: FrameCtx, kit: RealmKit | undefined, emberK: number): v
   const prompt = s.realmSystem.prompt;
   if (prompt && !s.showSheet && !s.showSettings) {
     const rect = s.feedButtonRect();
+    if (rooms?.met) drawFarewell(f, rooms, accent, rect);
     if (prompt.hint) f.textC(prompt.hint, hud.content.cx, rect.y - 14, "#ffd58c");
     const key = s.controllerMode === "remote" ? "OK" : s.controllerConnected ? "X" : s.inputMode === "pointer" ? "E" : null;
     f.bevelButton(rect, prompt.label, {
@@ -333,5 +347,16 @@ function drawStageHud(f: FrameCtx, kit: RealmKit | undefined, emberK: number): v
       fg: prompt.can ? "#fff0c8" : "#9b8878", keyBadge: prompt.can ? key : null, disabled: !prompt.can, depth: 3,
     });
   }
-  if (s.controllerMode !== "remote") drawActionButton(f);
+  else if (rooms?.met && !s.showSheet && !s.showSettings) drawFarewell(f, rooms, accent, s.feedButtonRect());
+  if (s.controllerMode !== "remote" && !rooms?.met) drawActionButton(f);
+}
+
+/** What the realm's keeper says, over the button that ends the visit and clear of them both. */
+function drawFarewell(f: FrameCtx, rooms: RoomRealm, accent: string, button: { x: number; y: number; w: number }): void {
+  const { name, lines } = rooms.plan.farewell, tall = 12 + lines.length * 9;
+  const half = Math.max(textWidth(name), ...lines.map(line => textWidth(line))) / 2 + 6;
+  const cx = Math.max(half + 2, Math.round(button.x + button.w / 2)), y = button.y - 6 - tall;
+  f.rect(cx - half, y - 3, half * 2, tall + 2, "#1c1420");
+  f.textC(name, cx, y, accent);
+  lines.forEach((line, i) => f.textC(line, cx, y + 11 + i * 9, "#fff0c8"));
 }

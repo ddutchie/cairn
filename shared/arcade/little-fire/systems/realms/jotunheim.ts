@@ -45,6 +45,7 @@ export const HAND_WARN = 58, HAND_HALF = { x: 20, y: 17 };
 const HAND_REST = 40, HAND_REST_LEAST = 22;
 
 export const JOTUNHEIM: RealmPlan = {
+  farewell: { name: "THE GIANTESS", lines: ["SMALL FEET. BIG FIRE.", "WARM YOURSELF, THEN TAKE A STONE."] },
   style: { floor: [92, 96, 84], wall: [66, 64, 78], trim: [140, 134, 116], prop: "stone" },
   sunk: { "~": 9, F: 1 },
   foes: {

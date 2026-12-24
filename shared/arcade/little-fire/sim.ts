@@ -4467,7 +4467,7 @@ export class LittleFireSim implements RendererPort {
     if (rs.walkable(nx, ny, h.z)) { h.x = nx; h.y = ny; return true; }
     if (rs.walkable(nx, h.y, h.z)) { h.x = nx; return true; }
     if (rs.walkable(h.x, ny, h.z)) { h.y = ny; return true; }
-    return false;
+    return this.slipRound(nx, ny, (x, y) => rs.walkable(x, y, h.z));
   }
 
   /** Resolve hero movement vector from keyboard, drag joystick, or tap-to-move waypoint. */
@@ -4546,6 +4546,20 @@ export class LittleFireSim implements RendererPort {
     }
     if (this.canWalkTo(h.x, ny, false, h.z) && !this.crossesBridgeRail(h.x, h.y, h.x, ny)) {
       h.y = ny; return true;
+    }
+    return !!this.stage && this.slipRound(nx, ny, (x, y) => this.canWalkTo(x, y, false, h.z));
+  }
+
+  /**
+   * Against something round neither axis is free, and a tapped walk would stop there. Turn it along
+   * the edge instead, never so far that it stops gaining on where it was going.
+   */
+  private slipRound(nx: number, ny: number, open: (x: number, y: number) => boolean): boolean {
+    if (!this.moveTarget) return false;
+    const h = this.hero, dx = nx - h.x, dy = ny - h.y;
+    for (const turn of [0.7, -0.7, 1.05, -1.05, 1.35, -1.35]) {
+      const c = Math.cos(turn), n = Math.sin(turn), x = h.x + dx * c - dy * n, y = h.y + dx * n + dy * c;
+      if (open(x, y)) { h.x = x; h.y = y; return true; }
     }
     return false;
   }

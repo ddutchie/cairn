@@ -49,6 +49,8 @@ export interface RoomPlan {
 export interface RealmPlan extends Pick<StagePlan, "props" | "style" | "sunk" | "wall"> {
   rooms: readonly RoomPlan[];
   foes: Readonly<Record<string, FoeSpec>>;
+  /** What the keeper says once reached, and the button that ends the visit when it isn't the way home. */
+  farewell: { name: string; lines: readonly string[]; go?: string };
 }
 
 export interface RealmGate {
@@ -66,6 +68,9 @@ export interface RealmGate {
 /** What the contextual button offers here. */
 export interface RealmPrompt { label: string; can: boolean; act: () => void; hint?: string }
 
+/** Something in a room the hero can use now, and what the button does within `reach` of it. */
+export interface RealmUse { at: StageMark; reach: number; prompt: () => RealmPrompt }
+
 export interface Cinder { x: number; y: number; z: number; t: number }
 
 /** A room's foes leave this many cinders at most, so farming one never pays. */
@@ -73,6 +78,8 @@ export const ROOM_CINDERS = 5;
 export const CINDER_EMBER = 1;
 const CINDER_LIFE = 60 * 25;
 const ROOT_REACH = 26, KEEPER_REACH = 44;
+/** The keeper speaks for this long before the way home is offered, so a tap meant for a foe cannot end the visit. */
+export const FAREWELL_HOLD = 60;
 
 /** The rooms as one stage, with where each begins and what stands in it. */
 export function buildRealm(plan: RealmPlan) {
@@ -125,6 +132,9 @@ export abstract class RoomRealm {
   boss: Enemy | null = null;
   /** The trip is over: the keeper was reached, a root was taken home, or the lantern failed. */
   ended: "keeper" | "home" | "out" | null = null;
+  /** Ticks since the keeper was reached. From then on nothing burns or hurts, and the hero stays as long as they like. */
+  metFor = -1;
+  private kept = { ember: 0, hp: 0 };
   readonly messenger = new Messenger();
   readonly closed = new Set<number>();
   protected readonly pits: Set<number>;
@@ -161,7 +171,9 @@ export abstract class RoomRealm {
   /** What the lantern holds, in the HUD's words. */
   get fuelName(): string { return "EMBER"; }
   /** The realm's own button here, when it isn't the way home. */
-  protected offer(): RealmPrompt | null { return null; }
+  /** What can be used, near or far, first come first. The button and the marks on things both read this. */
+  uses(): RealmUse[] { return []; }
+  protected offer(): RealmPrompt | null { return this.useInReach?.prompt() ?? null; }
   /** Ember lost this tick. Negative is gained. */
   abstract get drain(): number;
   /** The lantern's reach, from what its ember gives. */
@@ -203,9 +215,24 @@ export abstract class RoomRealm {
     return n;
   }
 
+  get met(): boolean { return this.metFor >= 0; }
+
+  /** At the root that leads home, with nothing left to fight. */
+  private get atRoot(): boolean { return !!this.nearest("R", ROOT_REACH) && !this.standing(this.here); }
+
+  /** The thing the button is for, if it is for a thing. */
+  get useInReach(): RealmUse | null {
+    if (this.met || this.atRoot) return null;
+    return this.uses().find(use => this.near(use.at, use.reach)) ?? null;
+  }
+
   get prompt(): RealmPrompt | null {
-    const root = this.nearest("R", ROOT_REACH);
-    if (!root || this.standing(this.here)) return this.offer();
+    if (this.met) {
+      if (this.metFor < FAREWELL_HOLD) return null;
+      const home = `GO HOME · ${Math.floor(Math.max(0, this.r.ember))} FIRE`;
+      return { label: this.plan.farewell.go ?? home, can: true, act: () => { this.ended = "keeper"; } };
+    }
+    if (!this.atRoot) return this.offer();
     return { label: `GO HOME · ${Math.floor(Math.max(0, this.r.ember))} FIRE`, can: true, act: () => { this.ended = "home"; } };
   }
 
@@ -414,6 +441,14 @@ export abstract class RoomRealm {
     if (this.s.hero.hp <= 0) return;
     this.rule();
     const keeper = this.at("K")[0];
-    if (this.done && keeper && !this.ended && this.near(keeper, KEEPER_REACH)) this.ended = "keeper";
+    if (this.met) {
+      this.metFor++;
+      this.r.ember = this.kept.ember;
+      this.s.hero.hp = Math.max(this.s.hero.hp, this.kept.hp);
+    } else if (this.done && keeper && !this.ended && this.near(keeper, KEEPER_REACH)) {
+      this.metFor = 0;
+      this.kept = { ember: this.r.ember, hp: this.s.hero.hp };
+      this.s.clearMovementInput();
+    }
   }
 }

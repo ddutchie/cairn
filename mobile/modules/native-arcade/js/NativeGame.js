@@ -27,6 +27,9 @@ import { MUSIC_RATE } from "../../../../shared/arcade/pixel/music-synth";
 import { MASTER_RENDER_GAIN } from "../../../../shared/arcade/pixel/mastering";
 import { createGameOutbox } from "../../../../shared/arcade/bridge";
 import { strongestReflection } from "../../../../shared/arcade/pixel/acoustics";
+import { enterRealm, startOnDay } from "../../../../shared/arcade/little-fire/realm-start";
+import { arcadeHud, MAX_BOTTOM_RESERVE } from "../../../src/games/pixel/hud";
+import { cornerSafeInsets } from "../../../src/lib/screen-corners";
 import { benchStep, startBench, startNightBench } from "../../../../shared/arcade/little-fire/bench";
 import { setupFireCapture, setupNight8 } from "../../../../scripts/arcade-play/games";
 import { TERRAIN_WORKER_SOURCE } from "../../../../shared/arcade/little-fire/passes/terrain-worker-source";
@@ -1166,10 +1169,12 @@ globalThis.nativeGame = {
   blueNoise: STBN_RG_B64,
   blueNoiseSize: STBN_SIZE,
   blueNoiseSlices: STBN_SLICES,
-  resize(w, h, top, bottom, left, right) {
+  /** Size in game pixels; safe-area insets in points (all 0: nothing to clear) and the points per game pixel. */
+  resize(w, h, top, bottom, left, right, scale) {
     lastW = w;
     lastH = h;
-    renderer.resize(w, h, hostHud ?? { top, bottom, left, right, topLeft: left, topRight: right, bottomLeft: left, bottomRight: right });
+    const clear = top || bottom || left || right;
+    renderer.resize(w, h, hostHud ?? (clear ? arcadeHud(cornerSafeInsets({ top, right, bottom, left }, { maxBottom: MAX_BOTTOM_RESERVE }), scale) : NO_HUD));
   },
   down(x, y) { sim.down(x, y); },
   move(x, y, dx = 0, dy = 0) { sim.move(x, y, dx, dy); },
@@ -1251,6 +1256,14 @@ globalThis.nativeGame = {
       sim.hero.y = best.y;
       sim.hero.z = sim.surfaceZ(best.x, best.y);
     }
+  },
+  /** Prototype fixture (`--realm`, Realms menu): a new day 10 run, in the dream camp ("camp") or just inside a realm. */
+  setRealm(id, hero) {
+    cancelInput();
+    bench = null;
+    sim.standaloneSeed = 42;
+    startOnDay(sim, 10, hero);
+    enterRealm(sim, id);
   },
   setCozyNight(exitAfterFrames) {
     if (sim.state === "title") {

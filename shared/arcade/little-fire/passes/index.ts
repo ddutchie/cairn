@@ -15,6 +15,8 @@ import { drawParticles, drawProjectiles } from "./projectiles";
 import { drawDecor, drawDrops, drawGrass, drawRocks, drawScatter, drawTrees, drawUndergrowth } from "./props";
 import { DECOR_RADIUS } from "./shared";
 import { drawBridge, drawCaveEntrances, drawFences, drawHorizonMountains, drawTerrainAndRiver } from "./terrain";
+import { drawUsables } from "./usable";
+import { valleyUsables } from "./usables";
 import { drawWorldTree } from "./world-tree";
 
 export interface Pass {
@@ -75,6 +77,7 @@ function drawProps(f: FrameCtx): void {
   prof?.end("props-trees");
   prof?.begin("props-drops");
   drawDrops(f);
+  drawUsables(f, f.cam, valleyUsables(f));
   prof?.end("props-drops");
 }
 

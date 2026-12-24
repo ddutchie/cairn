@@ -10,7 +10,7 @@ import { Canvas, Image, type SkImage } from "@shopify/react-native-skia";
 import { useSharedValue, type SharedValue } from "react-native-reanimated";
 import { getMeta, setMeta } from "@/db";
 import { useModalOpenHaptic } from "@/haptics";
-import { hudFromInsets, type PixelHud } from "@/games/pixel/hud";
+import { hudFromInsets, MAX_BOTTOM_RESERVE, type PixelHud } from "@/games/pixel/hud";
 import { INK } from "@cairn/shared/arcade/pixel/painter";
 import { SAMPLING } from "@/games/pixel/skia-backend";
 import { useCornerSafeInsets } from "@/lib/use-corner-safe-insets";
@@ -67,11 +67,6 @@ const STEP_MS = 1000 / 60;
 /** Narrowest playfield, in game pixels; the scale factor is chosen to keep at least this. */
 const MIN_GAME_W = 160;
 const TARGET_GAME_H = 320;
-/**
- * Most of the bottom safe area is only the home indicator, which the game can
- * draw under; reserve just this much (points) so the bottom HUD sits low.
- */
-const MAX_BOTTOM_RESERVE = 12;
 
 function loadBest(key: string): number {
   const n = parseInt(getMeta(key) ?? "", 10);

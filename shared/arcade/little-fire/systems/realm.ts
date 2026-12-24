@@ -466,7 +466,7 @@ export class RealmSystem {
     if (!this.stepStage(r)) return;
     rooms.step();
     if (this.ctx.hero.hp <= 0) return;
-    r.ember -= rooms.drain;
+    if (!rooms.met) r.ember -= rooms.drain;
     if (r.ember <= 0 || rooms.ended === "out") this.emberOut();
     else if (rooms.ended === "home") {
       this.lastTrip = { destination: r.kind, outcome: "back", emberLeft: Math.round(r.ember), gained: Math.round(r.ember), day: this.ctx.day };
@@ -770,7 +770,7 @@ export class RealmSystem {
     const r = this.realm;
     if (!r) return;
     // Bound Ember oath (Valhalla): the real hearth keeps burning at day rate while inside the tree.
-    if (this.ctx.hasOath("bound-ember") && !this.inCamp && this.ctx.fire.lit) {
+    if (this.ctx.hasOath("bound-ember") && !this.inCamp && !r.rooms?.met && this.ctx.fire.lit) {
       this.ctx.fire.fuel = Math.max(1, this.ctx.fire.fuel - BURN_DAY);
       this.setLevel();
     }
