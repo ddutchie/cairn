@@ -3,7 +3,6 @@ import { caveBotStep } from "./autopilot";
 import { bTrail, branchSpot, bridgePoint, DREAM, HOLES, REALM_BRANCHES, type RealmBranchId } from "./bifrost";
 import { equipFor } from "./loadout";
 import { hCenterX, hTrail } from "./helheim";
-import { GIANTS, jTrail, jCenterX } from "./jotunheim";
 import type { HeroClass } from "./models";
 import { nCenterX, nTrail } from "./niflheim";
 import type { Side, Trail } from "./realm-trail";
@@ -19,7 +18,7 @@ export function* playRealm(s: LittleFireSim, id: RealmBranchId | "helheim", hero
   if (id in ROOM_REALMS) equipFor(s, day, "par");
   s.fire.fuel = 90;
   const rs = s.realmSystem;
-  const trails: Partial<Record<typeof id, Trail>> = { helheim: hTrail, niflheim: nTrail, jotunheim: jTrail, bifrost: bTrail };
+  const trails: Partial<Record<typeof id, Trail>> = { helheim: hTrail, niflheim: nTrail, bifrost: bTrail };
   const trail = trails[id];
   function steer(y: number, x: number) {
     if (!trail || y < trail.start - 45 || y > trail.end + 28) return x;
@@ -90,7 +89,6 @@ export function* playRealm(s: LittleFireSim, id: RealmBranchId | "helheim", hero
     }
     return;
   }
-  if (id === "jotunheim") rs.interact();
   for (let i = 0; i < 2600 && s.realm; i++) {
     const y = s.hero.y, ahead = y + 6;
     let x: number;
@@ -98,11 +96,6 @@ export function* playRealm(s: LittleFireSim, id: RealmBranchId | "helheim", hero
       case "bifrost": {
         const gap = HOLES.find(h => y >= h.y0 - 32 && y <= h.y1 + 5);
         x = bridgePoint(ahead).x + (gap ? gap.lo < -6 ? 8 : -8 : 0);
-        break;
-      }
-      case "jotunheim": {
-        const g = GIANTS.find(g => Math.abs(y - g.y) < 81);
-        x = jCenterX(ahead) - (g ? Math.sign(g.lat) * 30 : 0);
         break;
       }
       case "niflheim": x = nCenterX(ahead); break;

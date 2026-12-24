@@ -26,7 +26,6 @@ import {
 import { getCoalKeepsakeMesh, getFrostKeepsakeMesh, getGrateKeepsakeMesh, getStoneKeepsakeMesh } from "../little-fire/passes/realm/keepsakes";
 import { getGateMesh, getHeimdallMesh, getPostMesh, getRatatoskrMesh, getSnufferMesh, getDoorMesh, getBranchArchMesh, getShardMesh } from "../little-fire/passes/realm/bifrost";
 import { getHelHallMesh, getHelMesh } from "../little-fire/passes/realm/helheim";
-import { getGiantessMesh, getGiantMesh, getHallMesh } from "../little-fire/passes/realm/jotunheim";
 import { getHvergelmirMesh, getWraithMesh, getSpringMesh } from "../little-fire/passes/realm/niflheim";
 import { REALM_KITS } from "../little-fire/passes/realm/stage-realm";
 import { REALM_BOSSES } from "../little-fire/systems/realms";
@@ -117,9 +116,6 @@ export function littleFireCatalogue(): CatalogueEntry[] {
   out.push({ game: "little-fire", id: "", group: "REALM", name: "RATATOSKR", mesh: getRatatoskrMesh() });
   out.push({ game: "little-fire", id: "", group: "REALM", name: "SNUFFER", mesh: getSnufferMesh(false) });
   out.push({ game: "little-fire", id: "", group: "REALM", name: "FROST WRAITH", mesh: getWraithMesh(false) });
-  out.push({ game: "little-fire", id: "", group: "REALM", name: "SLEEPING GIANT", mesh: getGiantMesh(false) });
-  out.push({ game: "little-fire", id: "", group: "REALM", name: "WAKING GIANT", mesh: getGiantMesh(true) });
-  out.push({ game: "little-fire", id: "", group: "REALM", name: "GIANTESS", mesh: getGiantessMesh() });
   out.push({ game: "little-fire", id: "", group: "REALM", name: "HEL", mesh: getHelMesh() });
   out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "VALLEY DOOR", mesh: getDoorMesh() });
   out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "NIFLHEIM ARCH", mesh: getBranchArchMesh("niflheim") });
@@ -137,7 +133,6 @@ export function littleFireCatalogue(): CatalogueEntry[] {
   out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "RUNE POST", mesh: getPostMesh() });
   out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "HEIMDALL GATE", mesh: getGateMesh() });
   out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "HVERGELMIR", mesh: getHvergelmirMesh() });
-  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "GIANT HALL", mesh: getHallMesh() });
   out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "HEL HALL", mesh: getHelHallMesh() });
   for (const [realm, kit] of Object.entries(REALM_KITS)) {
     for (const [name, mesh] of Object.entries(kit!.gallery)) {

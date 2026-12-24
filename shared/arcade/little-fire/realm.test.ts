@@ -9,13 +9,13 @@ import {
 import {
   HOT_SPRINGS, HVERGELMIR_Y, hvergelmirSpot, inSpring, nCenterX, nFloorZ, NIFLHEIM_X, nTrail, onNiflheim, springSpot,
 } from "./niflheim";
-import { GIANTS, giantSpot, HALL_Y, hallSpot, jCenterX, jFloorZ, JOTUNHEIM_X, jTrail, onJotunheim } from "./jotunheim";
 import { hCenterX, HEL_Y, HELHEIM_X, helSpot, hTrail, onHelheim } from "./helheim";
 import { OATH_BY_ID } from "./oaths";
+import { emberLight } from "./tuning";
 import {
-  CATCH_COST, compass, EMBER_DRAIN, EMBER_MAX, EMBER_STEP, emberLight, GIANT_SLAM_COST, GIANT_SLAM_WARN,
-  giftTier, HEARTH_KEEP, HEARTHSTONE_MAX_FUEL, HELHEIM_DAY, JOTUNHEIM_DAY, MUSPELHEIM_DAY, NIFLHEIM_DAY,
-  NIFLHEIM_DRAIN, POST_COST, ROOT_DAY, SHARD_FUEL, SHUTTER_DRAIN_MULT, SHUTTER_LIGHT, SVARTALFHEIM_DAY,
+  CATCH_COST, compass, EMBER_DRAIN, EMBER_MAX, EMBER_STEP,
+  giftTier, HEARTH_KEEP, HELHEIM_DAY, MUSPELHEIM_DAY, NIFLHEIM_DAY,
+  NIFLHEIM_DRAIN, POST_COST, ROOT_DAY, SHARD_FUEL, SVARTALFHEIM_DAY,
 } from "./systems/realm";
 
 const SIZE = { width: 233, height: 320 };
@@ -463,70 +463,6 @@ describe("Niflheim, the frost mists", () => {
   });
 });
 
-describe("Jötunheim, the giants' hills", () => {
-  it("sits far off the valley with seven giants along the ridge", () => {
-    expect(JOTUNHEIM_X).toBeGreaterThan(70000);
-    expect(GIANTS.length).toBe(7);
-    expect(onJotunheim(jCenterX(100), 100)).toBe(true);
-    expect(onJotunheim(jCenterX(100) + 200, 100)).toBe(false);
-    const hall = hallSpot();
-    expect(onJotunheim(hall.x, hall.y)).toBe(true);
-  });
-
-  it("opens in Act III, supports lantern shutter stealth, and wakes giants on open light", () => {
-    const sim = atRoot(JOTUNHEIM_DAY - 1);
-    sim.fire.fuel = 80;
-    sim.realmSystem.climb();
-    Object.assign(sim.hero, { x: DREAM.x, y: DREAM.y });
-    sim.realmSystem.takeEmber();
-    sim.realmSystem.takeEmber();
-    expect(sim.realmSystem.jotunheimBlocked).toBe("locked");
-
-    sim.day = JOTUNHEIM_DAY;
-    expect(sim.realmSystem.enterJotunheim()).toBe(true);
-    expect(sim.realm?.kind).toBe("jotunheim");
-    expect(sim.hasAttemptedCave).toBe(true);
-
-    // Shutter dims light and halves drain.
-    expect(sim.realmSystem.toggleShutter()).toBe(true);
-    expect(sim.realmSystem.light).toBe(SHUTTER_LIGHT);
-    const beforeShut = sim.realm!.ember;
-    for (let i = 0; i < 60; i++) sim.step();
-    expect(beforeShut - sim.realm!.ember).toBeCloseTo(EMBER_DRAIN * SHUTTER_DRAIN_MULT * 60, 2);
-
-    // Stand near a giant while shuttered: stays asleep.
-    const g = giantSpot(GIANTS[0]);
-    Object.assign(sim.hero, { x: g.x + 36, y: g.y, z: g.z });
-    sim.step();
-    expect(sim.realm!.giantSlams?.[GIANTS[0].id]).toBeUndefined();
-
-    // Open the lantern: giant wakes and slams for ember cost.
-    sim.realmSystem.toggleShutter();
-    sim.step();
-    expect(sim.realm!.giantSlams?.[GIANTS[0].id]).toBe(GIANT_SLAM_WARN);
-    const beforeSlam = sim.realm!.ember;
-    for (let i = 0; i < GIANT_SLAM_WARN; i++) sim.step();
-    expect(beforeSlam - sim.realm!.ember).toBeGreaterThanOrEqual(GIANT_SLAM_COST);
-  });
-
-  it("grants the Giant's Hearthstone raising maxFuel to 115", () => {
-    const sim = atRoot(JOTUNHEIM_DAY);
-    sim.fire.fuel = 80;
-    sim.realmSystem.climb();
-    Object.assign(sim.hero, { x: DREAM.x, y: DREAM.y });
-    sim.realmSystem.takeEmber();
-    sim.realmSystem.takeEmber();
-    expect(sim.realmSystem.enterJotunheim()).toBe(true);
-    sim.realm!.ember = 12;
-    Object.assign(sim.hero, { x: jCenterX(HALL_Y), y: HALL_Y - 12, z: jFloorZ(HALL_Y) });
-    sim.step();
-    expect(sim.realm).toBeNull();
-    expect(sim.storyCard?.title).toBe("THE GIANT'S HALL");
-    expect(sim.realmSystem.hasHearthstone).toBe(true);
-    expect(sim.fire.maxFuel).toBe(HEARTHSTONE_MAX_FUEL);
-  });
-});
-
 describe("Helheim, Valhalla gate, and Bound Ember oath", () => {
   it("opens Helheim below the roots and bargains ember for lost fire", () => {
     expect(HELHEIM_X).toBeGreaterThan(130000);
@@ -664,7 +600,7 @@ describe("Playable realm routes", () => {
 describe("split terrain", () => {
   for (const [trail, walkable] of [
     [bTrail, onBridge], [nTrail, onNiflheim],
-    [jTrail, onJotunheim], [hTrail, onHelheim],
+    [hTrail, onHelheim],
   ] as const) {
     it(`keeps both routes through ${trail.labels.join(" / ")} open and the gap impassable`, () => {
       for (let y = trail.start; y <= trail.end; y += trail.step / 2) {

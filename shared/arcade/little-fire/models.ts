@@ -502,6 +502,10 @@ export const FOE_BREEDS = {
   /** Muspelheim: black crust over fire, and a brute of cooled ash that is nothing but heat inside. */
   magma: { hide: "#5c2a22", mix: 0.78, glow: "#ff5a18" },
   cinder: { hide: "#8b8a94", mix: 0.8, glow: "#ffcf4a", scale: 1.12 },
+  /** Jötunheim: grey wolves the size of ponies, crows, and what lives in a giant's beard. */
+  warg: { hide: "#8a8c98", mix: 0.72, glow: "#ffd257", scale: 1.22 },
+  crow: { hide: "#2a2834", mix: 0.86, glow: "#ffb44a", scale: 0.95 },
+  louse: { hide: "#b59a78", mix: 0.74, glow: "#ffe1a0", scale: 0.92 },
 } as const satisfies Record<string, FoeBreedLook>;
 export type FoeBreed = keyof typeof FOE_BREEDS;
 

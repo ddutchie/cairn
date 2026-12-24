@@ -8,12 +8,13 @@ import { playRealm } from "./realm-playthrough";
 import { LittleFireSim } from "./sim";
 import { buildRealm } from "./systems/realm-rooms";
 import { ROOM_REALMS } from "./systems/realms";
+import { CRY_TICKS, HAND_WARN, type Jotunheim, SHUTTER_DRAIN_MULT, SHUTTER_LIGHT } from "./systems/realms/jotunheim";
 import { BLAST_REACH, FLARE_LIMIT, type Muspelheim, SLAB_PERIOD, TIDE_PERIOD, VENT_MIN, VENT_SPARK_COST } from "./systems/realms/muspelheim";
 import { CHANNEL_TICKS, FORGES, type Svartalfheim, VAULT_COST } from "./systems/realms/svartalfheim";
 
 type RoomRealmId = keyof typeof ROOM_REALMS;
 const IDS = Object.keys(ROOM_REALMS) as RoomRealmId[];
-const OPENING_DAY: Record<RoomRealmId, number> = { svartalfheim: 7, muspelheim: 10 };
+const OPENING_DAY: Record<RoomRealmId, number> = { svartalfheim: 7, muspelheim: 10, jotunheim: 7 };
 
 function newSim() {
   const sim = new LittleFireSim({ width: 233, height: 339, hud: NO_HUD, inputMode: "touch" });
@@ -35,6 +36,7 @@ function entered(id: RoomRealmId, day = 13) {
   const enter = {
     svartalfheim: () => sim.realmSystem.enterSvartalfheim(),
     muspelheim: () => sim.realmSystem.enterMuspelheim(),
+    jotunheim: () => sim.realmSystem.enterJotunheim(),
   }[id];
   expect(enter()).toBe(true);
   return sim;
@@ -370,6 +372,152 @@ describe("Muspelheim's heat", () => {
     expect(sim.ambience.firePan).toBeGreaterThan(0);
     finish(sim);
     expect(sim.ambience.ash ?? 0).toBe(0);
+  });
+});
+
+describe("Jötunheim's giants", () => {
+  const jotun = (sim: LittleFireSim) => sim.realm!.rooms as Jotunheim;
+  const put = (sim: LittleFireSim, x: number, y: number) => Object.assign(sim.hero, { x, y, z: sim.surfaceZ(x, y) });
+  /** Beside the first sleeper, with nothing else about. */
+  function bySleeper() {
+    const sim = entered("jotunheim"), realm = jotun(sim), g = realm.sleepers.find(it => it.room === 1)!;
+    skipTo(sim, 1);
+    sim.enemies.length = 0;
+    put(sim, g.x, g.y - 45);
+    return { sim, realm, g };
+  }
+
+  it("shuts the lantern for less light and less burn", () => {
+    const sim = entered("jotunheim"), realm = jotun(sim), open = realm.drain;
+    sim.step();
+    expect(sim.realmSystem.interact()).toBe(true);
+    expect(sim.realmSystem.light).toBe(SHUTTER_LIGHT);
+    expect(realm.drain).toBeLessThan(open * SHUTTER_DRAIN_MULT);
+    sim.realmSystem.interact();
+    expect(sim.realmSystem.light).toBeGreaterThan(SHUTTER_LIGHT);
+  });
+
+  it("sleep through a shut lantern, and wake to an open one", () => {
+    const { sim, realm, g } = bySleeper();
+    sim.realm!.shuttered = true;
+    for (let i = 0; i < 300; i++) realm.step();
+    expect(g.stir).toBe(0);
+    sim.realm!.shuttered = false;
+    for (let i = 0; i < 200 && !g.slams; i++) realm.step();
+    expect(g.slams).toBeGreaterThan(0);
+    expect(sim.realm!.giantWakes).toBe(1);
+  });
+
+  it("wake to a fight beside them", () => {
+    const { sim, realm, g } = bySleeper();
+    sim.realm!.shuttered = true;
+    const foe = realm.spawn("l", { x: g.x + 20, y: g.y - 50, z: 0 }, 1);
+    foe.maxHp = foe.hp = 9999;
+    realm.step();
+    for (let i = 0; i < 12 && !g.slams; i++) { foe.hp--; realm.step(); }
+    expect(g.slams).toBeGreaterThan(0);
+  });
+
+  it("slam where the hero stood, and settle after three", () => {
+    const { sim, realm, g } = bySleeper();
+    while (!g.slams) realm.step();
+    sim.realm!.shuttered = true;
+    const ember = sim.realm!.ember, hp = sim.hero.hp;
+    while (g.slams === 3) realm.step();
+    expect(sim.hero.hp).toBeLessThan(hp);
+    expect(sim.realm!.ember).toBeLessThan(ember);
+    put(sim, 0, realm.rooms[1].y0 + 20);
+    for (let i = 0; i < 400 && g.slams; i++) {
+      // Out from under it each time it falls.
+      if (g.t === 60) put(sim, sim.hero.x > 0 ? -50 : 50, realm.rooms[1].y0 + 40);
+      sim.hero.hp = sim.hero.maxHp;
+      realm.step();
+    }
+    expect(g.slams).toBe(0);
+    expect(g.stir).toBeLessThan(0.5);
+  });
+
+  it("lose the wargs in the dark, and pay for catching one unaware", () => {
+    const sim = entered("jotunheim"), realm = jotun(sim);
+    sim.step();
+    sim.enemies.length = 0;
+    const warg = realm.spawn("g", { x: sim.hero.x, y: sim.hero.y + 90, z: 0 }, 0);
+    realm.step();
+    expect(warg.lost).toBe(false);
+    sim.realm!.shuttered = true;
+    realm.step();
+    expect(warg.lost).toBe(true);
+    const at = { x: warg.x, y: warg.y };
+    for (let i = 0; i < 60; i++) sim.step();
+    expect(Math.hypot(warg.x - at.x, warg.y - at.y)).toBeLessThan(30);
+    expect(warg.guard).toBeGreaterThan(1);
+  });
+
+  it("are told of the hero by a crow left to watch, but not by one struck", () => {
+    for (const struck of [false, true]) {
+      const { sim, realm, g } = bySleeper();
+      sim.realm!.shuttered = true;
+      const crow = realm.spawn("c", { x: sim.hero.x, y: sim.hero.y - 20, z: 0 }, 1);
+      for (let i = 0; i < CRY_TICKS + 2; i++) {
+        crow.hitFlash = struck && i % 100 === 50 ? 5 : 0;
+        realm.step();
+      }
+      expect(g.stir > 0.3).toBe(!struck);
+    }
+  });
+
+  it("blow the hero back down the stair, unless a rock stands in the way", () => {
+    const sim = entered("jotunheim"), realm = jotun(sim), room = realm.rooms[3];
+    sim.realm!.shuttered = true;
+    skipTo(sim, 3);
+    sim.enemies.length = 0;
+    const rock = realm.at("N").find(at => at.y > room.y0 && at.y < room.y1)!;
+    for (const [x, held] of [[rock.x, true], [rock.x - 40, false]] as const) {
+      put(sim, x, rock.y - 14);
+      const y = sim.hero.y;
+      for (sim.realm!.t = 0; sim.realm!.t < 330; sim.realm!.t++) realm.step();
+      expect(sim.hero.y < y - 8).toBe(!held);
+    }
+  });
+
+  it("the last one breaks the causeway, but never cuts it", () => {
+    const sim = entered("jotunheim"), realm = jotun(sim), { y0, y1 } = realm.causeway;
+    skipTo(sim, 4);
+    put(sim, 0, y0 + 40);
+    for (let i = 0; i < 60 * 40; i++) {
+      sim.enemies.length = 0;
+      sim.hero.hp = sim.hero.maxHp;
+      sim.realm!.ember = 30;
+      if (i % HAND_WARN === 0) {
+        const y = y0 + 40 + (i / 2400) * (y1 - y0 - 90), x = [0, 30, -30].find(at => sim.canWalkTo(at, y, false));
+        if (x !== undefined) put(sim, x, y);
+      }
+      realm.step();
+    }
+    expect(realm.chase.broken).toBeGreaterThan(12);
+    // A route still runs from the near end to the far one.
+    put(sim, 0, y0 + 20);
+    let far = 0;
+    const seen = new Set<string>(["0,0"]), queue: [number, number][] = [[0, 0]];
+    for (const [i, j] of queue) {
+      far = Math.max(far, y0 + 20 + j * 6);
+      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const key = `${i + di},${j + dj}`, x = (i + di) * 6, y = y0 + 20 + (j + dj) * 6;
+        if (seen.has(key) || y > y1 - 14 || y < y0 || !sim.canWalkTo(x, y, false)) continue;
+        seen.add(key);
+        queue.push([i + di, j + dj]);
+      }
+    }
+    expect(far).toBeGreaterThan(y1 - 30);
+  });
+
+  it("she gives the hearthstone, and keeps the fuel that fits", () => {
+    const sim = entered("jotunheim");
+    const held = sim.fire.maxFuel;
+    finish(sim);
+    expect(sim.storyCard?.title).toBe("THE GIANT'S HALL");
+    expect(sim.realmSystem.hasHearthstone).toBe(true);
+    expect(sim.fire.maxFuel).toBe(Math.max(held, 115));
   });
 });
 

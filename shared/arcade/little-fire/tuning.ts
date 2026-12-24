@@ -53,6 +53,10 @@ export const NPC_TOPUP_COST = 1;
 /** The most fuel a lantern holds inside the World Tree, and its steady burn per tick (0.25 a second). */
 export const EMBER_MAX = 30;
 export const EMBER_DRAIN = 0.25 / 60;
+/** How far a lantern shows, from its fuel. */
+export function emberLight(fuel: number): number {
+  return fuel <= 0 ? 0 : 46 + fuel * 5.2;
+}
 export const CAVE_BOSS_DAZE = 75;
 
 /** How far a wound-up strike still reaches when it lands: step out of the ring to dodge. */

@@ -36,12 +36,14 @@ export interface StagePlan {
   props?: Readonly<Record<string, PropFoot>>;
   /** Dressed stone and flags instead of raw rock, by row. */
   built?: (row: number) => boolean;
+  /** Treads a row's zero stands at. */
+  rise?: (row: number) => number;
 }
 
 const PILLAR_RADIUS = 10;
 type Cell = { x: number; y: number; z: number };
 
-export function buildStage({ rows, style, wall = "", sunk = {}, props = {}, built }: StagePlan) {
+export function buildStage({ rows, style, wall = "", sunk = {}, props = {}, built, rise }: StagePlan) {
   type World = TileStage["world"];
   const floor: World["floor"] = new Map(), decks: World["decks"] = new Map();
   const marks = new Map<string, StageMark[]>();
@@ -56,15 +58,16 @@ export function buildStage({ rows, style, wall = "", sunk = {}, props = {}, buil
   const left = -Math.floor(Math.max(...rows.map(row => row.length)) / 2) * CAVE_TILE;
   rows.forEach((row, r) => {
     const y = (rows.length - 1 - r) * CAVE_TILE;
-    let z = 0, stripOf = "";
+    const level = (rise?.(r) ?? 0) * CAVE_STEP;
+    let z = level, stripOf = "";
     let strip: Cell[] = [];
     [...row].forEach((c, i) => {
       const x = left + i * CAVE_TILE, mid = { x: x + CAVE_TILE / 2, y: y + CAVE_TILE / 2, z };
       if (c !== stripOf) stripOf = "";
       if (wall.includes(c)) mark(c, { ...mid, z: 0 });
-      if (c === " " || wall.includes(c)) { z = 0; return; }
-      if (c === ".") z = 0;
-      else if (c >= "0" && c <= "9") z = Number(c) * CAVE_STEP;
+      if (c === " " || wall.includes(c)) { z = level; return; }
+      if (c === ".") z = level;
+      else if (c >= "0" && c <= "9") z = level + Number(c) * CAVE_STEP;
       mid.z = z - (sunk[c] ?? 0) * CAVE_STEP;
       const key = caveTileKey(x, y);
       floor.set(key, { x, y, z: mid.z, base: mid.z });

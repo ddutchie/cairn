@@ -6,7 +6,7 @@
 import type { BossBlueprint, BossStone, VoxelCell } from "./cave-boss-models";
 import type { CaveAttackShape } from "./cave-boss";
 
-export type RealmBossLook = "unfinished" | "surtr" | "brood" | "garmr" | "snuffer";
+export type RealmBossLook = "unfinished" | "surtr" | "jotun" | "brood" | "garmr" | "snuffer";
 
 interface RealmBossBody {
   body: CaveAttackShape;
@@ -57,6 +57,20 @@ export const REALM_BOSS_LOOKS: Record<RealmBossLook, RealmBossBody> = {
         return Math.abs(dy) <= 1 && z <= tall ? { part: 3, mat: z >= tall - 1 ? "core" : "vein" } : null;
       }
       return was;
+    },
+  },
+  // The giant who wakes: granite under fur, with a long beard and moss on his shoulders.
+  jotun: {
+    body: "slam",
+    stone: { hideA: "#77727c", hideB: "#69646e", plate: "#8d8894", trim: "#5d6b46", shadow: "#2b2830" },
+    shape: { scale: 5.2 },
+    sample(x, y, z, was) {
+      const dx = x - 9, dy = y - 6;
+      if (z >= 19) return z === 19 && Math.abs(dx) <= 2 && Math.abs(dy) <= 2 ? { part: 3, mat: "shadow" } : null;
+      if (z >= 9 && z <= 14 && dy === -3 && Math.abs(dx) <= (z - 7) / 2) return { part: 3, mat: z % 2 ? "shadow" : "plate" };
+      if (!was) return null;
+      if (was.part === 0 && z >= 13) return { part: 0, mat: (x + y) % 2 ? "body" : "shadow" };
+      return was.mat === "vein" || was.mat === "trim" || (was.part === 0 && was.mat === "core") ? { part: was.part, mat: "body" } : was;
     },
   },
   // One of Níðhöggr's brood: a wingless drake, pale-bellied, that lives under the ice.

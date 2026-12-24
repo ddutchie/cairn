@@ -340,6 +340,8 @@ export interface Enemy {
   belowFloorTicks?: number;
   /** Cavern ambush: ticks it holds still, unless the hero comes near or strikes it first. */
   dormant?: number;
+  /** Has lost track of the hero: it does nothing of its own until its realm says otherwise. */
+  lost?: boolean;
   /** Cavern burrow: never moves, sends an imp every `timer` ticks while the hero is near. */
   nest?: { timer: number };
   /** The burrow that sent this imp. */

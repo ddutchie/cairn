@@ -27,10 +27,9 @@ import {
   HVERGELMIR_REACH, HVERGELMIR_Y, hvergelmirSpot, inSpring, nCenterX, nFloorZ, NIFLHEIM_LEN, nStretchAt, onIce,
   nTrail, onNiflheim,
 } from "../niflheim";
-import { GIANTS, giantSpot, HALL_REACH, HALL_Y, hallSpot, jCenterX, jFloorZ, onJotunheim } from "../jotunheim";
 import { hCenterX, hTrail, HEL_PACT_Y, HEL_REACH, HEL_Y, helSpot, onHelheim } from "../helheim";
 import { inValhalla } from "../oaths";
-import { BURN_DAY, CAVE_FALL_HP, EMBER_DRAIN, EMBER_MAX, WORLD_R } from "../tuning";
+import { BURN_DAY, CAVE_FALL_HP, EMBER_DRAIN, emberLight, EMBER_MAX, WORLD_R } from "../tuning";
 import type { Enemy, StoryCard } from "../sim";
 import { FOES } from "../foes";
 import { GREYBOX, GREYBOX_FOES } from "../greybox";
@@ -38,6 +37,7 @@ import type { TileStage } from "../stage";
 import { buildStage, type StageMark, type StagePlan } from "../stage-plan";
 import type { SimCtx } from "./ctx";
 import type { RealmPrompt, RoomRealm } from "./realm-rooms";
+import { Jotunheim } from "./realms/jotunheim";
 import { Muspelheim } from "./realms/muspelheim";
 import { Svartalfheim } from "./realms/svartalfheim";
 
@@ -75,13 +75,6 @@ export const BLIZZARD_GUST_COST = 4;
 export const RIME_RESIN_BURN = 0.75;
 /** The day Jötunheim's branch opens in Act III. */
 export const JOTUNHEIM_DAY = 7;
-/** Shuttered lantern glow radius and burn multiplier in Jötunheim. */
-export const SHUTTER_LIGHT = 36;
-export const SHUTTER_DRAIN_MULT = 0.5;
-/** Sleeping giant slam telegraph ticks, radius, and ember cost on hit. */
-export const GIANT_SLAM_WARN = 90;
-export const GIANT_SLAM_RADIUS = 56;
-export const GIANT_SLAM_COST = 5;
 /** Permanent hearth capacity with the Giant's Hearthstone. */
 export const HEARTHSTONE_MAX_FUEL = 115;
 /** The day Svartalfheim's branch opens in Act III. */
@@ -117,11 +110,6 @@ export const SHARD_FUEL = 36;
 /** Heimdall's horn: the share of tonight's raiders who still come. */
 export const HORN_RAIDERS = 0.67;
 
-/** The ember's light on the bridge, from its fuel. */
-export function emberLight(fuel: number): number {
-  return fuel <= 0 ? 0 : 46 + fuel * 5.2;
-}
-
 /** Heimdall's judgement of an ember that arrives with `fuel`, with `lit` posts lit this run: 1 to 3. */
 export function giftTier(fuel: number, lit: number): 1 | 2 | 3 {
   const base = fuel >= 12 ? 3 : fuel >= 6 ? 2 : 1;
@@ -139,8 +127,6 @@ export interface RealmState {
   marks?: ReadonlyMap<string, readonly StageMark[]>;
   /** Jötunheim: whether the lantern shutter is closed (dimmer glow, half drain, stealth). */
   shuttered?: boolean;
-  /** Jötunheim: active slam warning countdowns keyed by giant id. */
-  giantSlams?: Record<number, number>;
   /** Jötunheim: how many times a sleeping giant was woken this trip. */
   giantWakes?: number;
   /** Muspelheim: active flare timer and count of flares this trip. */
@@ -410,7 +396,6 @@ export class RealmSystem {
   floorZ(y: number): number {
     switch (this.realm?.kind) {
       case "niflheim": return nFloorZ(y);
-      case "jotunheim": return jFloorZ(y);
       case "bifrost": return deckZ(y);
       default: return 0;
     }
@@ -420,7 +405,6 @@ export class RealmSystem {
   walkable(x: number, y: number, z?: number): boolean {
     if (this.realm?.stage) return this.ctx.canWalkTo(x, y, false, z);
     if (this.realm?.kind === "niflheim") return onNiflheim(x, y);
-    if (this.realm?.kind === "jotunheim") return onJotunheim(x, y);
     if (this.realm?.kind === "helheim") return onHelheim(x, y);
     if (inDreamCamp(x, y)) return true;
     if (!onBridge(x, y)) return false;
@@ -538,6 +522,7 @@ export class RealmSystem {
     switch (r.kind) {
       case "svartalfheim": this.reachMasterSmith(r); break;
       case "muspelheim": this.reachSurtr(r); break;
+      case "jotunheim": this.reachGiantHall(r); break;
     }
   }
 
@@ -611,30 +596,9 @@ export class RealmSystem {
     if (!r || !this.inCamp || this.jotunheimBlocked !== null) return false;
     r.kind = "jotunheim";
     r.crossed = true;
-    r.shuttered = false;
-    r.giantSlams = {};
-    r.giantWakes = 0;
-    r.emberMax = Math.max(r.emberMax, r.ember);
     this.ctx.caveAttempted = true;
-    this.ctx.enemies.length = 0;
-    Object.assign(this.ctx.hero, { x: jCenterX(18), y: 18, z: jFloorZ(18), yaw: 0, vx: 0, vy: 0, dashTimer: 0 });
-    this.ctx.clearMovementInput();
+    this.enterRooms(r, new Jotunheim(this.ctx, r));
     this.ctx.banner("JOTUNHEIM · SHUTTER THE LANTERN TO SNEAK PAST", "#d4b47c");
-    return true;
-  }
-
-  /** Toggle the lantern shutter in Jötunheim (dim glow + half drain + stealth). */
-  toggleShutter(): boolean {
-    const r = this.realm;
-    if (!r || r.kind !== "jotunheim") return false;
-    r.shuttered = !r.shuttered;
-    this.ctx.soundAt("impact-wood", this.ctx.hero, 0.5);
-    const h = this.ctx.hero;
-    this.ctx.pops.push({
-      text: r.shuttered ? "LANTERN SHUTTERED" : "LANTERN OPEN",
-      color: r.shuttered ? "#a8b4c4" : "#ffd58c",
-      x: h.x, y: h.y, z: h.z + 28, life: 40,
-    });
     return true;
   }
 
@@ -818,12 +782,11 @@ export class RealmSystem {
     return i >= 0 && (this.realm?.ember ?? 0) > POST_COST + 0.5;
   }
 
-  /** The hero's light (radius) up here: the ember's glow, dimmed when shuttered in Jötunheim. */
+  /** The hero's light (radius) up here: the ember's glow, through whatever the realm does to it. */
   get light(): number {
     const r = this.realm;
     if (!r || r.ember <= 0) return 0;
     if (r.rooms) return r.rooms.sight(emberLight(r.ember));
-    if (r.kind === "jotunheim" && r.shuttered) return SHUTTER_LIGHT;
     return emberLight(r.ember);
   }
 
@@ -832,7 +795,6 @@ export class RealmSystem {
     const h = this.ctx.hero;
     if (this.realm?.rooms) return this.realm.rooms.warm;
     if (this.realm?.kind === "niflheim") return inSpring(h.x, h.y);
-    if (this.realm?.kind === "jotunheim") return false;
     return POSTS.some((_, i) => this.litPosts[i] && Math.hypot(postSpot(i).x - h.x, postSpot(i).y - h.y) <= POST_WARMTH);
   }
 
@@ -840,7 +802,6 @@ export class RealmSystem {
   get canInteract(): boolean {
     if (this.realm?.kind === "greybox") return false;
     if (this.realm?.rooms) return !!this.prompt?.can;
-    if (this.realm?.kind === "jotunheim") return true;
     return this.canLightPost || this.canTakeEmber ||
       (this.atNiflheimBranch && this.niflheimBlocked === null) ||
       (this.atJotunheimBranch && this.jotunheimBlocked === null) ||
@@ -858,7 +819,6 @@ export class RealmSystem {
       prompt.act();
       return true;
     }
-    if (this.realm.kind === "jotunheim") return this.toggleShutter();
     if (this.canLightPost) return this.lightPost(this.postToLight);
     if (this.canTakeEmber) return this.takeEmber();
     if (this.atNiflheimBranch && this.niflheimBlocked === null) return this.enterNiflheim();
@@ -905,10 +865,6 @@ export class RealmSystem {
     }
     if (r.kind === "niflheim") {
       this.stepNiflheim(r);
-      return;
-    }
-    if (r.kind === "jotunheim") {
-      this.stepJotunheim(r);
       return;
     }
     if (r.kind === "helheim") {
@@ -1049,59 +1005,6 @@ export class RealmSystem {
     const hv = hvergelmirSpot();
     if (Math.hypot(h.x - hv.x, h.y - hv.y) <= HVERGELMIR_REACH || h.y >= HVERGELMIR_Y - HVERGELMIR_REACH * 0.7) {
       this.reachHvergelmir(r);
-    }
-  }
-
-  giantWakeRadius(g: typeof GIANTS[number]): number {
-    const r = this.realm!;
-    const reach = r.shuttered ? 24 : Math.min(115, this.light * 0.72);
-    return reach + (g.turns ? Math.sin(r.t * 0.03 + g.id * 2) * 10 : 0);
-  }
-
-  /** Step Jötunheim: shutter stealth, waking sleeping giants, telegraphed slams, and the Giant's Hall. */
-  private stepJotunheim(r: RealmState): void {
-    r.t++;
-    const h = this.ctx.hero;
-    this.ctx.stepRealmHero();
-    h.z = jFloorZ(h.y);
-    this.ctx.stepProjectiles();
-    this.ctx.stepParticles();
-
-    r.ember -= EMBER_DRAIN * (r.shuttered ? SHUTTER_DRAIN_MULT : 1);
-
-    const slams = r.giantSlams ?? (r.giantSlams = {});
-    for (const g of GIANTS) {
-      const p = giantSpot(g);
-      const d = Math.hypot(h.x - p.x, h.y - p.y);
-      if (slams[g.id] && slams[g.id] > 0) {
-        slams[g.id]--;
-        if (slams[g.id] === 0) {
-          this.ctx.soundAt("foe-titan-slam", p);
-          if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 4);
-          this.ctx.burst(p.x, p.y, p.z + 6, "#d4b47c", 16);
-          if (d <= GIANT_SLAM_RADIUS) {
-            r.ember -= GIANT_SLAM_COST;
-            this.ctx.pops.push({ text: `-${GIANT_SLAM_COST} EMBER`, color: "#ff9e44", x: h.x, y: h.y, z: h.z + 28, life: 50 });
-          }
-          delete slams[g.id];
-        }
-        continue;
-      }
-      // Giants that turn in their sleep nudge their wake reach slightly.
-      if (d <= this.giantWakeRadius(g)) {
-        this.ctx.soundAt("amb-cave-groan", p);
-        slams[g.id] = GIANT_SLAM_WARN;
-        r.giantWakes = (r.giantWakes ?? 0) + 1;
-      }
-    }
-
-    if (r.ember <= 0) {
-      this.emberOut();
-      return;
-    }
-    const hall = hallSpot();
-    if (Math.hypot(h.x - hall.x, h.y - hall.y) <= HALL_REACH || h.y >= HALL_Y - HALL_REACH * 0.7) {
-      this.reachGiantHall(r);
     }
   }
 
@@ -1310,7 +1213,7 @@ export class RealmSystem {
       accent: "#d4b47c",
       lines: [
         quiet
-          ? "SHE SMILES BY HER HEARTH. NOT A SINGLE GIANT WOKE."
+          ? "SHE SMILES BY HER HEARTH. ONLY THE LAST OF THEM WOKE."
           : "SHE LAUGHS AT YOUR FOOTSTEPS AND SETS A STONE IN YOUR PACK.",
         "YOU WAKE BY YOUR FIRE WITH A DEEPER HEARTH.",
       ],

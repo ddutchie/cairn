@@ -15,7 +15,7 @@ import type { TileStage } from "../stage";
 import { buildStage, type StageMark, type StagePlan } from "../stage-plan";
 import {
   CAVE_BOSS_DAMAGE, CAVE_BOSS_DAMAGE_PER_DAY, CAVE_BOSS_HP, CAVE_BOSS_HP_PER_DAY, caveDayDamage, caveDayHealth,
-  CAVE_FOE_DAMAGE_MULT, CAVE_FOE_HP_MULT, EMBER_MAX, REALM_FOE_DAMAGE, REALM_FOE_DAY_CAP, REALM_FOE_HP,
+  CAVE_FOE_DAMAGE_MULT, CAVE_FOE_HP_MULT, emberLight, EMBER_MAX, REALM_FOE_DAMAGE, REALM_FOE_DAY_CAP, REALM_FOE_HP,
 } from "../tuning";
 import type { RealmCtx, RealmState } from "./realm";
 
@@ -29,6 +29,8 @@ export interface RoomPlan {
   later?: string;
   /** Raw rock under foot instead of the realm's dressed stone. */
   raw?: boolean;
+  /** Treads its whole ground stands above the first room's. */
+  rise?: number;
   /** Most cinders its foes leave (default `ROOM_CINDERS`). */
   cinders?: number;
 }
@@ -72,16 +74,19 @@ const ROOT_REACH = 26, KEEPER_REACH = 44;
 /** The rooms as one stage, with where each begins and what stands in it. */
 export function buildRealm(plan: RealmPlan) {
   const wide = Math.max(...plan.rooms.flatMap(room => room.rows.map(row => row.length)));
-  const rows: string[] = [], raw: boolean[] = [];
+  const rows: string[] = [], raw: boolean[] = [], rise: number[] = [];
   for (const room of [...plan.rooms].reverse()) {
     const width = Math.max(...room.rows.map(row => row.length));
-    for (const row of room.rows) {
+    room.rows.forEach((row, r) => {
       rows.push(" ".repeat((wide - width) >> 1) + row.padEnd(width));
       raw.push(!!room.raw);
-    }
+      // A gate in the wall stands as high as the floor that leads to it.
+      const way = row.indexOf("#");
+      rise.push((room.rise ?? 0) + (way >= 0 && !row.trim().replace(/#/g, "") ? Number(room.rows[r + 1][way]) || 0 : 0));
+    });
   }
   const built = buildStage({
-    ...plan, rows, sunk: { "~": 1, "=": 1, ...plan.sunk }, built: r => !raw[r],
+    ...plan, rows, sunk: { "~": 1, "=": 1, ...plan.sunk }, built: r => !raw[r], rise: r => rise[r],
   });
   let y = 0;
   const rooms = plan.rooms.map(room => {
@@ -157,6 +162,8 @@ export abstract class RoomRealm {
   abstract get drain(): number;
   /** The lantern's reach, from what its ember gives. */
   sight(light: number): number { return light; }
+  /** How far the lantern shows right now. */
+  protected get shine(): number { return this.sight(emberLight(this.r.ember)); }
   /** Somewhere warm: the HUD says so. */
   get warm(): boolean { return false; }
 
@@ -294,6 +301,9 @@ export abstract class RoomRealm {
     this.s.banner(profile.name.toUpperCase(), profile.color);
     return this.boss = boss;
   }
+
+  /** Whatever still stands gives up: it falls to nobody, and leaves nothing. */
+  protected forget(): void { this.foes.clear(); }
 
   /** Wake the foes of room `i`: the near ones stir at once, the rest in turn. */
   private wake(i: number, later: boolean): void {

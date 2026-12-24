@@ -24,12 +24,14 @@ import type { RealmKit } from "./kit";
 import {
   budgetRealmLights, drawBoundEmberHud, drawRealmFx, drawRealmOverlay, drawWarmMotes, lanternFlicker,
 } from "./shared";
+import { JOTUNHEIM_KIT } from "./jotunheim";
 import { MUSPELHEIM_KIT } from "./muspelheim";
 import { SVARTALFHEIM_KIT } from "./svartalfheim";
 
 export const REALM_KITS: Partial<Record<string, RealmKit>> = {
   svartalfheim: SVARTALFHEIM_KIT as unknown as RealmKit,
   muspelheim: MUSPELHEIM_KIT as unknown as RealmKit,
+  jotunheim: JOTUNHEIM_KIT as unknown as RealmKit,
 };
 
 interface Dressing { x: number; y: number; z: number; mesh: Mesh3D; yaw: number }

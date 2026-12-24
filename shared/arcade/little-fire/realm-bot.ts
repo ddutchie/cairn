@@ -11,6 +11,7 @@ import type { Side } from "./realm-trail";
 import type { Enemy, LittleFireSim } from "./sim";
 import type { StageMark } from "./stage-plan";
 import type { RoomRealm } from "./systems/realm-rooms";
+import { HAND_HALF, type Jotunheim, SLAM_REACH } from "./systems/realms/jotunheim";
 import { type Muspelheim, VENT_MIN } from "./systems/realms/muspelheim";
 import { CHANNEL_REACH, HAMMER_REACH, HAMMER_WARN, type Svartalfheim } from "./systems/realms/svartalfheim";
 
@@ -96,11 +97,34 @@ function muspelheim(sim: LittleFireSim, realm: Muspelheim, side: Side): Wits {
   };
 }
 
+function jotunheim(sim: LittleFireSim, realm: Jotunheim, side: Side): Wits {
+  const h = sim.hero, room = Math.max(0, realm.reached), c = realm.chase;
+  const giant = realm.sleepers.find(g => g.room === room && !g.slams && Math.abs(g.y - h.y) < 150);
+  const foes = sim.enemies.filter(e => e.hp > 0);
+  // Dark beside a sleeper, on the causeway, and to creep up on a warg. Light to be fair to everything else.
+  const dark = !!giant || room === 4 || foes.some(e => e.lost && far(e, h) < 160);
+  let errand: Spot | null = null;
+  if (room === 4 && c.phase !== "done") {
+    const { y0, y1 } = realm.causeway, ahead = Math.min(y1 - 20, h.y + 40);
+    errand = { x: Math.max(-36, Math.min(36, h.x)), y: Math.max(y0 + 40, ahead) };
+    const way = [0, -12, 12, -24, 24, -36, 36, -48, 48].map(dx => ({ x: h.x + dx, y: h.y + 18 }))
+      .find(at => Math.abs(at.x) < 50 && sim.canWalkTo(at.x, at.y, false) && sim.canWalkTo(at.x, at.y + 10, false));
+    if (way) errand = way.x === h.x ? { x: way.x, y: h.y + 30 } : way;
+  } else if (room === 2 && side > 0 && !foes.length && sim.gearClaimDay !== sim.day) errand = realm.at("C")[0];
+  return {
+    errand,
+    danger: at => realm.sleepers.some(g => g.slams && g.t < 74 && far(g.at, at) < SLAM_REACH + 6)
+      || (!!c.hand && Math.abs(at.x - c.hand.x) < HAND_HALF.x + 7 && Math.abs(at.y - c.hand.y) < HAND_HALF.y + 7),
+    press: () => dark !== realm.shut,
+  };
+}
+
 function witsOf(sim: LittleFireSim, rooms: RoomRealm, side: Side): Wits {
   // By kind, not class: a capture script drives the page's realm from its own bundle.
   switch (sim.realm!.kind) {
     case "svartalfheim": return svartalfheim(sim, rooms as Svartalfheim, side);
     case "muspelheim": return muspelheim(sim, rooms as Muspelheim, side);
+    case "jotunheim": return jotunheim(sim, rooms as Jotunheim, side);
     default: return {};
   }
 }

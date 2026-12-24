@@ -7,7 +7,7 @@ import { build } from "esbuild";
 import { mkdir } from "node:fs/promises";
 const dir = process.env.OUT ?? "/tmp/realm-review";
 await mkdir(dir, { recursive: true });
-const maps = ["bifrost", "niflheim", "jotunheim", "helheim"];
+const maps = ["bifrost", "niflheim", "helheim"];
 const { outputFiles } = await build({
   stdin: { resolveDir: process.cwd(), contents: maps.map(m =>
     `export * from "./shared/arcade/little-fire/${m}";`).join("\n") },
@@ -61,12 +61,12 @@ try {
       }
       const finish = {
         bifrost: m.bridgePoint(m.HEIMDALL_Y), niflheim: m.hvergelmirSpot(),
-        jotunheim: m.hallSpot(), helheim: m.helSpot(),
+        helheim: m.helSpot(),
       };
       const point = stage === "gate" ? finish[name] : name === "camp" && stage ?
         m.branchSpot(m.REALM_BRANCHES.find(b => b.id === stage)) : {
         camp: m.DREAM, bifrost: m.bridgePoint(58),
-        niflheim: m.springSpot(m.HOT_SPRINGS[0]), jotunheim: m.giantSpot(m.GIANTS[0]),
+        niflheim: m.springSpot(m.HOT_SPRINGS[0]),
         helheim: m.helSpot(),
       }[name];
       const trail = m[name[0] + "Trail"];
@@ -74,7 +74,6 @@ try {
       const y = stage === "fork" ? trail.start - 86 : side ? (trail.start + trail.end) / 2 - 20 : point.y - (stage === "deal" ? 65 : name === "camp" ? 23 : name === "bifrost" && !stage ? 30 : 122);
       const center = name === "bifrost" ? m.centerX : m[name[0] + "CenterX"];
       Object.assign(s.hero, { x: side ? trail.mid(y, side) : center ? center(y) : point.x, y, z: rs.floorZ(y) });
-      if (name === "jotunheim" && stage === "shut") rs.toggleShutter();
       s.bannerTimer = 0;
       s.setKey("KeyW", true);
       for (let i = 0; i < 12; i++) s.step();

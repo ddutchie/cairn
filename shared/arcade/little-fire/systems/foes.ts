@@ -637,6 +637,8 @@ export class FoeSystem {
         this.ctx.pops.push({ text: "!", color: "#ffd58c", x: e.x, y: e.y, z: e.z + 18, life: 30 });
       }
 
+      if (e.lost) continue;
+
       // A wound-up strike plants the foe until it lands.
       if (e.windup) {
         e.yaw = Math.atan2((e.aim?.x ?? this.ctx.hero.x) - e.x, (e.aim?.y ?? this.ctx.hero.y) - e.y);

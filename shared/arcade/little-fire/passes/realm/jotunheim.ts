@@ -1,137 +1,200 @@
 /**
- * Jötunheim, the giants' hills, rendered: twilight highlands framed by craggy
- * granite ridges, chunky voxel sleeping giants that wake with glowing amber
- * eyes and a telegraphed ground slam when open lantern light touches them, and
- * the friendly Giantess beside her warm hearth at the Giant's Hall.
+ * Jötunheim's kit: twilight hills where the furniture is terrain. Sleepers lie
+ * across the way as big as houses, breathing. Amber is kept for eyes: whatever
+ * glows amber has seen the hero.
  */
-import { trailSigns, trailTile } from "./trail";
-import { jTrail } from "../../jotunheim";
-import { textWidth } from "../../../pixel/font";
-import { hudFrame } from "../../../pixel/hud";
-import { clamp } from "../../../pixel/kinds";
-import { LowPoly, type FaceStyle } from "../../../pixel/lowpoly";
+import type { FaceStyle } from "../../../pixel/lowpoly";
 import { makeModel } from "../../../pixel/models";
-import { INK } from "../../../pixel/painter";
-import { makeCam3D, meshFromModel, type Mesh3D, type RigPointLight } from "../../../pixel/raster3d";
-import { drawMovingRig } from "../../../pixel/rig";
-import { mulberry32 } from "../../../pixel/terrain";
-import { drawVoxelFlame } from "../../../pixel/voxels";
+import { meshFromModel, type Cam3D, type Mesh3D } from "../../../pixel/raster3d";
+import { drawMovingRig, humanoidPose, posePart, type RigKit } from "../../../pixel/rig";
+import { buildCaveBossRig } from "../../cave-boss-models";
 import {
-  GIANTS, onJotunheim, giantSpot, HALL_Y, hallSpot, jCenterX, jFloorZ, jHalfWidth, jProgressAt, jStretchAt, JOTUNHEIM_LEN,
-} from "../../jotunheim";
-import { GIANT_SLAM_RADIUS, GIANT_SLAM_WARN } from "../../systems/realm";
+  HAND_HALF, HAND_WARN, JOTUN, type Jotunheim, SLAM_REACH, SLAM_WARN, SLEEPER_HALF, type Sleeper,
+} from "../../systems/realms/jotunheim";
 import type { FrameCtx } from "../frame";
-import { drawHeroSkillWisps, evaluateHero } from "../hero";
-import { drawActionButton, drawHudHealth } from "../hud/hud";
-import { budgetRealmLights, buildNoLod, drawBoundEmberHud, drawRealmFx, drawRealmOverlay, lanternFlicker } from "./shared";
+import { floorDisc, floorRect, floorRing, mesh, type RealmKit } from "./kit";
 
-type V3 = [number, number, number];
+const SKIN: FaceStyle = { c: "#77727c", top: "#96909a", topAt: 0.6, vary: 0.07 };
+const FUR: FaceStyle = { c: "#5a4a3c", top: "#7d6a55", topAt: 0.5, vary: 0.16 };
+const WOOL: FaceStyle = { c: "#6b4238", top: "#8a5a48", topAt: 0.6, vary: 0.1 };
+const BEARD: FaceStyle = { c: "#8f7a5c", top: "#b09a76", topAt: 0.5, vary: 0.14 };
+const LEATHER: FaceStyle = { c: "#4a3528", top: "#6b4f3a", topAt: 0.6, vary: 0.08 };
+const WOOD: FaceStyle = { c: "#5f4632", top: "#86684a", topAt: 0.6, vary: 0.09 };
+const CRAG: FaceStyle = { c: "#4a4754", top: "#747082", topAt: 0.6, vary: 0.1 };
+const MOSS: FaceStyle = { c: "#46543c", top: "#6d8256", topAt: 0.5, vary: 0.12 };
+const BONE: FaceStyle = { c: "#b8ad98", top: "#ddd3ba", topAt: 0.6, vary: 0.05 };
+const CLAY: FaceStyle = { c: "#8a5a40", top: "#a87452", topAt: 0.6, vary: 0.06 };
+const DARK: FaceStyle = { c: "#1c1a20", vary: 0.04 };
 
-const PIECE = 24;
-const RIDGE: FaceStyle = { c: "#4b4c42", top: "#5c614c", topAt: 0.55, vary: 0.07 };
-const CRAG: FaceStyle = { c: "#46424c", top: "#6b6672", topAt: 0.62, vary: 0.09 };
-const PATH: FaceStyle = { c: "#787062", top: "#948a78", topAt: 0.6, vary: 0.06 };
-const TIMBER: FaceStyle = { c: "#5a3d2a", vary: 0.07 };
-
-const pieceMeshes = new Map<number, Mesh3D>();
-let giantSleepMesh: Mesh3D | null = null;
-let giantAwakeMesh: Mesh3D | null = null;
-let giantessMesh: Mesh3D | null = null;
-let hallMesh: Mesh3D | null = null;
-
-function getRidgePiece(i: number): Mesh3D {
-  const hit = pieceMeshes.get(i);
-  if (hit) return hit;
-  const m = new LowPoly(mulberry32(0x4a4f544e + i), true);
-  const y0 = i * PIECE, y1 = y0 + PIECE, mid = y0 + PIECE * 0.5;
-  const cx0 = jCenterX(y0), cx1 = jCenterX(y1), cxm = jCenterX(mid);
-  const z0 = jFloorZ(y0), z1 = jFloorZ(y1), zm = jFloorZ(mid);
-  const hw0 = jHalfWidth(y0), hw1 = jHalfWidth(y1);
-  const lp = (wx: number, wy: number, wz: number): V3 => [wx - cxm, wy - mid, wz - zm];
-
-  const cols = 4;
-  for (let c = 0; c < cols; c++) {
-    const f0 = -1 + (c / cols) * 2;
-    const f1 = -1 + ((c + 1) / cols) * 2;
-    const a: V3 = lp(cx0 + f0 * hw0, y0, z0);
-    const b: V3 = lp(cx0 + f1 * hw0, y0, z0);
-    const cc: V3 = lp(cx1 + f1 * hw1, y1, z1);
-    const d: V3 = lp(cx1 + f0 * hw1, y1, z1);
-    m.tri(a, b, cc, RIDGE, [0, 0, -4]);
-    m.tri(a, cc, d, RIDGE, [0, 0, -4]);
-  }
-  const roll = mulberry32(0x43524147 + i * 19);
-  const mossRock: FaceStyle = { c: "#4b5244", top: "#66784e", topAt: 0.52, vary: 0.1 };
-  const hwMid = jHalfWidth(mid);
+/** A sleeper from the neck down, on his back along x, head to the west. */
+const getBodyMesh = mesh(0x4a424f44, m => {
+  // Hips, thighs and the knees drawn up, then boots at the east end.
+  m.blob(8, 0, 9, 17, 15, 11, WOOL, 1, 0.1);
   for (const side of [-1, 1]) {
-    const h = 44 + roll() * 30;
-    const base = lp(cxm + side * (hwMid + 14), mid, zm - 3);
-    m.blob(base[0], base[1], base[2] + h * 0.35, 18 + roll() * 8, 16 + roll() * 6, h * 0.52, CRAG, 0, 0.25);
-    // Mossy boulders & stacked trail cairns along ridge margins.
-    const edgeX = side * (hwMid - 4);
-    const cy = (roll() - 0.5) * 10;
-    if (roll() < 0.5) {
-      m.blob(edgeX, cy, 1.5, 4.4, 3.8, 2.6, mossRock, 0, 0.24);
-    } else {
-      m.blob(edgeX, cy, 1.2, 3.4, 3.0, 1.8, CRAG, 0, 0.22);
-      m.blob(edgeX, cy, 3.3, 2.2, 2.0, 1.4, PATH, 0, 0.2);
-    }
+    m.seg([14, side * 7, 10], [30, side * 9, 20 + side * 2], 8, 7, 7, WOOL);
+    m.seg([30, side * 9, 20 + side * 2], [43, side * 9, 6], 7, 5.5, 7, WOOL);
+    m.box(45, side * 9, 0, 13, 11, 8, LEATHER);
+    m.box(50, side * 9, 7, 6, 11, 10, LEATHER);
+    m.box(43, side * 9, 8, 9, 12, 2.4, FUR);
   }
-  // Occasional weathered giant footprint depressions along the highland path.
-  if (i % 5 === 2 && mid < HALL_Y - 120) {
-    const side = (i % 10 === 2) ? -1 : 1;
-    const dirt = { c: "#39342c", vary: 0.07 };
-    m.blob(side * 12, -4, 0, 4, 4, 0.58, dirt, 0, 0.12);
-    m.blob(side * 13, 2, 0, 5, 4, 0.7, dirt, 0, 0.13);
-    for (let toe = 0; toe < 4; toe++) m.blob(side * (9 + toe * 2.5), 7 - toe * 0.45, 0, 1.2, 1.6, 0.65, dirt, 0, 0.1);
+  m.box(3, 0, 6, 4, 31, 12, LEATHER);
+  m.box(3, -14.5, 9, 5.4, 4, 7, { c: "#a0803e", top: "#caa552", topAt: 0.6, vary: 0.04 });
+  // The far arm behind his head.
+  m.seg([-26, 13, 12], [-42, 17, 10], 6.5, 5.5, 7, SKIN);
+});
+/** His chest and belly: this part breathes. */
+const getChestMesh = mesh(0x43485354, m => {
+  m.blob(-14, 0, 11, 21, 17, 15, FUR, 1, 0.12);
+  m.blob(-24, 0, 11, 11, 17.5, 11, { c: "#7a6248", top: "#a58862", topAt: 0.45, vary: 0.18 }, 1, 0.2);
+  for (let i = 0; i < 5; i++) m.box(-20 + i * 6, -14.8 + Math.abs(i - 2), 12, 1.4, 1.6, 5, LEATHER);
+});
+const head = (awake: boolean) => mesh(0x48454144, m => {
+  m.blob(-41, 0, 11, 11, 11.5, 10.5, SKIN, 1, 0.08);
+  // Brow, nose up, cheeks, and a beard over his chest.
+  m.box(-41, 0, 19.4, 4, 15, 3.4, SKIN, 0, 0);
+  m.blob(-37, 0, 22, 3.6, 3.2, 4.4, SKIN, 0, 0.1);
+  m.blob(-30, 0, 16, 9, 9.5, 6.5, BEARD, 1, 0.2);
+  m.blob(-23, 0, 19, 7, 6, 4.4, BEARD, 1, 0.22);
+  m.blob(-50, 0, 11, 6, 12, 9, FUR, 1, 0.2);
+  for (const side of [-1, 1]) {
+    m.box(-43.5, side * 4.6, 20.6, 3.4, 4.6, 1.6, awake ? { c: "#ffb44a", vary: 0 } : DARK);
+    m.blob(-42, side * 11.5, 11, 2.4, 2, 3.6, SKIN, 0, 0.1);
+    m.seg([-46, side * 9, 17], [-52, side * 15, 25], 2.6, 0.6, 6, BONE);
   }
-  const mesh = m.build();
-  pieceMeshes.set(i, mesh);
-  return mesh;
-}
+});
+const getHeadMesh = head(false), getHeadAwakeMesh = head(true);
+/** The near arm, thrown out across the way: its back is stepped so boots can climb it. */
+const getArmMesh = mesh(0x41524d20, m => {
+  m.box(-8, 0, -12, 112, 33, 5.7, FUR);
+  m.box(-8, 0, -6.4, 112, 12.4, 6, SKIN);
+  for (let i = 0; i < 6; i++) m.box(-54 + i * 17, 0, -6.2, 3, 13, 6.4, { c: "#5f5a66", vary: 0.06 });
+  // The bracer and the open hand at the far end.
+  m.box(26, 0, -6.3, 15, 13.4, 6.7, LEATHER);
+  for (let i = 0; i < 4; i++) m.box(56, -9 + i * 6, -10, 15, 4.6, 7.4, SKIN);
+});
+const getBootMesh = mesh(0x424f4f54, m => {
+  m.box(0, 2, 0, 24, 33, 4, DARK);
+  m.blob(0, -8, 9, 11.5, 14, 9, LEATHER, 1, 0.08);
+  m.column(0, 10, 4, 11, 12, 28, 8, LEATHER, { lean: [2, 2] });
+  m.column(2, 12, 29, 13.5, 12.5, 6, 8, FUR, { jitter: 0.12 });
+  for (let i = 0; i < 4; i++) m.box(0, -4 + i * 2.6, 13 + i * 4.6, 12, 1.6, 1.4, BONE, i % 2 ? 0.25 : -0.25);
+});
+const getTableLegMesh = mesh(0x5441424c, m => {
+  m.column(0, 0, 0, 17, 13, 9, 8, WOOD);
+  m.column(0, 0, 9, 11, 12, 34, 8, WOOD);
+  m.column(0, 0, 43, 16, 17, 7, 8, WOOD);
+  for (let i = 0; i < 3; i++) m.box(-6 + i * 6, -11.6, 12 + i * 5, 1.6, 1, 14, LEATHER);
+});
+const getCupMesh = mesh(0x43555020, m => {
+  m.column(0, 0, 0, 13, 17, 27, 12, CLAY);
+  m.column(0, 0, 26, 18, 18, 3, 12, { c: "#c98f5e", top: "#dba873", topAt: 0.6, vary: 0.04 });
+  m.column(0, 0, 28.4, 14.5, 14.5, 0.9, 12, DARK);
+  m.seg([16, 0, 21], [26, 0, 18], 2.8, 2.8, 6, CLAY);
+  m.seg([26, 0, 18], [15, 0, 7], 2.8, 2.8, 6, CLAY);
+  for (let i = 0; i < 12; i++) {
+    const a = i * Math.PI / 6;
+    m.box(Math.cos(a) * 15.6, Math.sin(a) * 15.6, 13, 2.4, 1, 3, { c: "#3e6470", vary: 0.05 }, a + Math.PI / 2);
+  }
+});
+const getSpoonMesh = mesh(0x53504f4e, m => {
+  m.seg([-34, 0, 1.4], [12, 0, 1.4], 1.7, 2, 6, WOOD);
+  m.blob(22, 0, 1.4, 12, 8.4, 2, WOOD, 1, 0.05);
+  m.blob(22, 0, 2.9, 9.4, 6, 0.8, DARK, 1, 0.05);
+});
+const getCrumbMesh = mesh(0x4352554d, m => {
+  m.blob(0, 0, 3.6, 8, 6.6, 5, { c: "#a07b4c", top: "#cda86c", topAt: 0.5, vary: 0.14 }, 1, 0.24);
+  m.blob(7, -4, 1.6, 3.6, 3, 2.2, { c: "#8d6a40", top: "#b89058", topAt: 0.5, vary: 0.14 }, 0, 0.24);
+});
+/** The mouth of his coat pocket, laced round the ledge. */
+const getPocketMesh = mesh(0x504f434b, m => {
+  for (let i = 0; i <= 6; i++) {
+    const a = Math.PI * (i / 6);
+    m.blob(Math.cos(a) * 15 + 1, Math.sin(a) * 9 + 9, 6, 5, 4, 8, WOOL, 0, 0.14);
+  }
+  for (let i = 0; i < 4; i++) m.box(-10 + i * 7, 18, 11, 1.4, 1.6, 6, BONE);
+});
+const getColdFireMesh = mesh(0x46495245, m => {
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 9) * Math.PI * 2;
+    m.blob(Math.cos(a) * 10, Math.sin(a) * 10, 2, 3.4, 3, 3, CRAG, 0, 0.2);
+  }
+  for (let i = 0; i < 3; i++) m.seg([Math.cos(i * 2.1) * 9, Math.sin(i * 2.1) * 9, 2], [-Math.cos(i * 2.1) * 6, -Math.sin(i * 2.1) * 6, 6], 2.6, 2.2, 6, { c: "#2c2422", vary: 0.12 });
+});
+const getRockMesh = mesh(0x524f434b, m => {
+  m.blob(-4, 0, 9, 10, 7, 15, CRAG, 1, 0.24);
+  m.blob(7, 1, 5, 7, 6, 10, CRAG, 1, 0.24);
+  m.blob(-4, 1, 21, 7, 5, 3, MOSS, 0, 0.2);
+});
+const getBenchMesh = mesh(0x42454e43, m => {
+  for (const x of [-14, 14]) m.box(x, 0, 0, 5, 9, 11, WOOD);
+  m.box(0, 0, 11, 40, 11, 3.4, WOOD);
+  m.box(4, 0, 14.4, 17, 10, 1.6, WOOL);
+});
+const getHearthMesh = mesh(0x48525448, m => {
+  for (let i = 0; i < 12; i++) {
+    const a = i * Math.PI / 6;
+    m.blob(Math.cos(a) * 17, Math.sin(a) * 17, 3, 5, 4.6, 5, CRAG, 0, 0.16);
+  }
+  for (let i = 0; i < 3; i++) m.seg([Math.cos(i * 2.1) * 14, Math.sin(i * 2.1) * 14, 3], [-Math.cos(i * 2.1) * 9, -Math.sin(i * 2.1) * 9, 8], 3.4, 3, 6, WOOD);
+});
+const getCliffMesh = mesh(0x434c4946, m => {
+  m.blob(-9, 1, 10, 13, 6, 22, CRAG, 1, 0.22);
+  m.blob(9, 2, 8, 12, 6, 17, CRAG, 1, 0.24);
+  m.blob(-8, 1, 30, 9, 4.6, 3.6, MOSS, 0, 0.2);
+});
+const getPineMesh = mesh(0x50494e45, m => {
+  m.column(0, 1, 0, 2.4, 1.8, 11, 6, WOOD);
+  for (let i = 0; i < 4; i++) m.column(0, 1, 7 + i * 7, 10 - i * 2.1, 2, 9, 7, MOSS, { jitter: 0.12 });
+});
+/** Wainscot as high as a barn. */
+const getWallMesh = mesh(0x57414c4c, m => {
+  for (let i = -2; i <= 2; i++) m.box(i * 7.2, 2, 0, 6.8, 4, 32 + ((i * 5 + 10) % 3) * 2, WOOD);
+  m.box(0, -0.6, 26, 37, 2.6, 3.4, LEATHER);
+});
+const getShieldMesh = mesh(0x53484c44, m => {
+  m.box(0, 2, 0, 36, 4, 33, WOOD);
+  for (let i = 0; i < 12; i++) {
+    const a = i * Math.PI / 6;
+    m.box(Math.cos(a) * 9, -1, 18 + Math.sin(a) * 9 - 2.4, 5.4, 2, 5, i % 2 ? { c: "#7d3b34", vary: 0.05 } : { c: "#c2a65e", vary: 0.05 });
+  }
+  m.blob(0, -2, 18, 4, 2.4, 4, CRAG, 0, 0.05);
+});
+const getStonesMesh = mesh(0x53544f4e, m => {
+  for (let i = 0; i < 3; i++) m.blob(i * 4 - 4, (i % 2) * 3, 1, 2.8, 2.4, 2, i ? CRAG : MOSS, 0, 0.24);
+});
+const getTuftMesh = mesh(0x54554654, m => {
+  for (let i = 0; i < 6; i++) m.seg([i - 2.5, (i % 3) - 1, 0], [(i - 2.5) * 1.9, (i % 3) - 1.6, 5 + (i % 3) * 2], 0.9, 0.2, 4, MOSS);
+});
+/** Two standing stones that lean together and never meet, so nothing hides the hero passing under. */
+const getGateFrameMesh = mesh(0x4a474652, m => {
+  for (const side of [-1, 1]) {
+    m.column(side * 28, 1, 0, 9, 5, 42, 6, CRAG, { jitter: 0.1, lean: [-side * 6, 0] });
+    m.blob(side * 23, 0, 41, 6, 5, 3, MOSS, 0, 0.2);
+    m.blob(side * 34, 3, 4, 6, 6, 7, CRAG, 0, 0.2);
+    for (let i = 0; i < 3; i++) m.box(side * (26 - i), -7.4 + i * 0.7, 9 + i * 9, 5, 1, 1.6, BONE, 0, 0);
+  }
+});
+/** Shut with a fallen branch as thick as a tree. */
+const getGateBarsMesh = mesh(0x4a474241, m => {
+  m.seg([-19, 0, 5], [19, 0, 8], 5.4, 4.6, 7, WOOD);
+  m.seg([-18, 0, 19], [18, 0, 14], 4.4, 5, 7, WOOD);
+  for (let i = -2; i <= 2; i++) m.seg([i * 7, 0, 6], [i * 8, -4, 22 + (i % 2) * 5], 1.9, 0.7, 5, WOOD);
+});
+/** The hand that comes down on the causeway, palm to the ground. */
+const getHandMesh = mesh(0x48414e44, m => {
+  m.box(0, 4, 0, 34, 20, 10, SKIN);
+  for (let i = 0; i < 4; i++) {
+    m.box(-12.6 + i * 8.4, -12, 0.5, 7.2, 15, 7.6, SKIN);
+    m.box(-12.6 + i * 8.4, -18.6, 2, 5, 2.4, 4, BONE);
+  }
+  m.box(21, 1, 1, 9, 9, 7, SKIN, 0.5);
+  m.box(0, 13, 1, 27, 8, 13, LEATHER);
+  m.seg([0, 14, 8], [-70, 74, 62], 9, 13, 8, FUR);
+});
 
-/** Towering chunky voxel hill-giant (asleep or awake with glowing amber eyes). */
-export function getGiantMesh(awake: boolean): Mesh3D {
-  if (awake && giantAwakeMesh) return giantAwakeMesh;
-  if (!awake && giantSleepMesh) return giantSleepMesh;
-  const m = makeModel(15, 15, 17, (x, y, z) => {
-    const dx = x - 7, dy = y - 7;
-    const adx = Math.abs(dx), ady = Math.abs(dy);
-    // Boots & heavy stone legs
-    if (z < 4) {
-      if ((adx === 2 || adx === 3) && ady <= 2) return z < 1 ? "#3e3a42" : "#5e5a66";
-      return null;
-    }
-    // Broad stone torso wrapped in mossy fur mantle
-    if (z <= 10) {
-      if (adx > 4 || ady > 3 || (adx === 4 && ady === 3)) return null;
-      if (z === 10 && adx >= 2 && ady >= 0) return "#566844"; // mossy shoulders
-      if (z === 9 && adx <= 4 && ady <= 3) return (x + y) % 2 === 0 ? "#685848" : "#524438"; // fur collar
-      if (z === 6) return dx === 0 && dy === -3 ? "#c8a052" : "#443428"; // belt
-      if (adx === 4) return z < 6 ? "#4c4a54" : "#6c6874";
-      return (x + z) % 2 === 0 ? "#6a6e7c" : "#5a5e6c";
-    }
-    // Head & curved stone horns
-    if (z <= 14) {
-      if (adx > 3 || ady > 2 || (adx === 3 && ady === 2)) return null;
-      if (z === 12 && dy === -2 && adx === 1) return awake ? "#ff8838" : "#221e24";
-      if (z === 11 && dy === -2 && adx <= 1) return "#4a4650"; // beard
-      if (dy === 2 && z >= 12) return "#546842"; // mossy crown
-      return z === 14 ? "#7a7682" : "#6a6e7c";
-    }
-    if (z === 15 && adx === 3 && ady === 0) return "#d8ccb2";
-    if (z === 16 && adx === 4 && ady === 0) return "#e8dec8";
-    return null;
-  });
-  const mesh = meshFromModel(m, 2.05, 2.05, true, false);
-  if (awake) giantAwakeMesh = mesh;
-  else giantSleepMesh = mesh;
-  return mesh;
-}
-
-/** Friendly Giantess standing by her warm hearth at the Giant's Hall. */
+let giantess: Mesh3D | null = null;
 export function getGiantessMesh(): Mesh3D {
-  if (giantessMesh) return giantessMesh;
+  if (giantess) return giantess;
   const m = makeModel(15, 15, 18, (x, y, z) => {
     const dx = x - 7, dy = y - 7;
     const adx = Math.abs(dx), ady = Math.abs(dy);
@@ -155,265 +218,150 @@ export function getGiantessMesh(): Mesh3D {
     if (z === 16 && adx <= 2 && ady <= 1) return "#d8b468";
     return null;
   });
-  giantessMesh = meshFromModel(m, 2.0, 2.0, true, false);
-  return giantessMesh;
+  return giantess = meshFromModel(m, 4.4, 4.4, true, false);
 }
 
-/** Megalithic stone & timber Giant's Hall arch framing the warm hearth. */
-export function getHallMesh(): Mesh3D {
-  if (hallMesh) return hallMesh;
-  const m = new LowPoly(mulberry32(0x48414c4c), true);
-  const mossCap: FaceStyle = { c: "#4d5c42", top: "#6b7c54", topAt: 0.5, vary: 0.1 };
-  for (const side of [-1, 1]) {
-    // Stepped megalith plinth + faceted granite shaft + carved timber capital
-    m.column(side * 42, 26, -2, 11.5, 10.5, 6, 6, CRAG, { jitter: 0.1 });
-    m.column(side * 42, 26, 4, 9.2, 7.6, 54, 6, CRAG, { jitter: 0.12 });
-    m.box(side * 42, 26, 57, 21, 19, 8, TIMBER);
-    m.blob(side * 42 + side * 4, 24, 66, 7.5, 6.5, 3.8, mossCap, 0, 0.22);
+let chaser: RigKit | null = null;
+
+function drawSleeper(f: FrameCtx, cam: Cam3D, realm: Jotunheim, g: Sleeper, i: number): void {
+  const { fb, sim: s } = f, awake = g.slams > 0;
+  const t = s.calm ? 0 : s.animT;
+  const slow = realm.sleepers[i].room === 3 ? realm.breath : 0.5 + 0.5 * Math.sin(t * 0.028 + i * 2);
+  fb.drawMesh(cam, getBodyMesh(), g.x, g.y, g.z, 0, 1, 1);
+  // Breath lifts his chest, and his head rolls once something bothers him.
+  fb.drawMesh(cam, getChestMesh(), g.x, g.y, g.z + slow * 1.8, 0, 1 + slow * 0.03, 1);
+  const restless = awake ? 0.12 * Math.sin(t * 0.2) : g.stir * 0.1 * Math.sin(t * 0.13);
+  fb.drawMesh(cam, awake ? getHeadAwakeMesh() : getHeadMesh(), g.x, g.y, g.z + (awake ? 4 : 0), restless, 1, awake ? 1.35 : 1);
+  if (awake) {
+    const u = Math.min(1, 1 - (g.t - 0) / SLAM_WARN), z = s.surfaceZ(g.at.x, g.at.y);
+    if (g.t <= SLAM_WARN) fb.drawMesh(cam, getHandMesh(), g.at.x, g.at.y, z + 130 * (1 - u * u * u) + 2, 0, 1, 1.1);
   }
-  m.box(0, 26, 60, 108, 16, 10, TIMBER);
-  m.box(0, 26, 70, 74, 14, 7, CRAG);
-  m.blob(0, 26, 77, 14, 9, 5.2, mossCap, 0, 0.22);
-  // Low stone hearth ring in the hall centre.
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2;
-    m.blob(Math.cos(a) * 14, Math.sin(a) * 14, 2, 4.5, 4.0, 2.6, CRAG, 0, 0.22);
-  }
-  for (const side of [-1, 1]) {
-    for (const y of [-6, 12]) m.box(side * 33, y, -1, 9, 5, 11, CRAG);
-    m.box(side * 33, 3, 10, 12, 30, 4, PATH);
-  }
-  hallMesh = buildNoLod(m);
-  return hallMesh;
 }
 
-export function drawJotunheim(f: FrameCtx): void {
-  const s = f.sim, fb = f.fb, hero = s.hero;
-  const realm = s.realm!;
-  const rs = s.realmSystem;
-  const shuttered = !!realm.shuttered;
-  const prof = fb.prof;
-  prof?.begin("setup");
+function drawChase(f: FrameCtx, cam: Cam3D, realm: Jotunheim): void {
+  const { fb, sim: s } = f, c = realm.chase;
+  if (c.phase === "asleep" && realm.here !== 4) return;
+  if (c.phase === "done") return;
+  const rig = chaser ??= buildCaveBossRig(JOTUN);
+  const pose = humanoidPose(rig.parts.length, rig.slot, s.calm ? 0 : s.animT * 0.05, c.phase === "on" ? 0.5 : 0, -1, 0);
+  const up = c.hand ? 1 - c.t / HAND_WARN : 0;
+  posePart(rig, pose, "head")!.pitch = 0.3;
+  posePart(rig, pose, c.side > 0 ? "armL" : "armR")!.pitch = -1.6 * Math.min(1, up * 2.4);
+  // He wades beside the causeway, a little ahead, where the camera can see him.
+  const y = (c.phase === "on" ? c.y : realm.causeway.y0 + 60) + 150, sink = c.phase === "on" ? 0 : -34;
+  drawMovingRig(c, fb, cam, rig, pose, Math.max(-104, Math.min(-74, s.hero.x - 74)), y, 54 - 74 + sink, -0.55, c.phase === "on" ? 1.15 : 0.7, 1);
+  if (c.hand) fb.drawMesh(cam, getHandMesh(), c.hand.x, c.hand.y, 54 + 150 * (1 - up ** 3), 0, 0.95, 1.1);
+}
 
-  const hall = hallSpot();
-  const hallBlend = clamp((hero.y - (HALL_Y - 220)) / 180, 0, 1);
-  const camDist = 110 + hallBlend * 38;
-  const camHeight = 116 - hallBlend * 20;
-  const cam = makeCam3D(
-    { x: jCenterX(hero.y - camDist) * 0.3 + hero.x * 0.7, y: hero.y - camDist, z: hero.z + camHeight },
-    { x: hero.x, y: hero.y + 34 + hallBlend * 24, z: hero.z + 4 + hallBlend * 32 },
-    fb.w, fb.h, 50, 8, 860,
-  );
-  f.cam = cam;
-  f.lastCam = cam;
-  f.stepFlashes();
-  fb.gpuGrassCount = 0;
-  fb.heatHaze = null;
-  fb.mist = null;
-  fb.waterScale = 1;
-  fb.overheadDeckCutaway = false;
-  const light = rs.light;
-  fb.fogR = 30; fb.fogG = 28; fb.fogB = 38;
-  fb.fogStart = shuttered ? 146 + hallBlend * 48 : Math.max(120, light * 0.9);
-  fb.fogEnd = shuttered ? 290 + hallBlend * 82 : Math.max(300, light * 2.2);
-  fb.skyClouds = 0;
-  fb.skyRainbow = 0;
-  fb.skyAurora = s.calm ? 0.3 : 0.6;
-  f.configurePost(fb.fogR, fb.fogG, fb.fogB);
-  fb.clearSky(18, 16, 26, fb.fogR, fb.fogG, fb.fogB, 0.35);
-
-  const fwdX = Math.sin(hero.yaw), fwdY = Math.cos(hero.yaw);
-  const rightX = Math.cos(hero.yaw), rightY = -Math.sin(hero.yaw);
-  const lanternX = hero.x + fwdX * 1.5 + rightX * 5.6;
-  const lanternY = hero.y + fwdY * 1.5 + rightY * 5.6;
-  const lanternZ = hero.z + 8.8;
-  const emberK = clamp(realm.ember / Math.max(1, realm.emberMax), 0, 1);
-
-  const flick = lanternFlicker(s.animT, s.calm);
-  const heroLight: RigPointLight = {
-    x: lanternX + rightX * 3.5, y: lanternY + rightY * 3.5, z: lanternZ + 2.2,
-    r: 1, g: shuttered ? 0.6 : 0.75, b: shuttered ? 0.38 : 0.45,
-    intensity: (shuttered ? 0.56 : 0.85 + 0.6 * emberK) * flick,
-    range: Math.max(54, light), shadow: shuttered ? 0 : 1, shadowHole: 3,
-  };
-  const extras: RigPointLight[] = [];
-  // Cool rim light marks the sleeper without exposing the keeper's lantern.
-  for (const giant of GIANTS) {
-    if (Math.abs(giant.y - hero.y) > 230) continue;
-    const p = giantSpot(giant);
-    extras.push({ x: p.x - 16, y: p.y - 18, z: p.z + 34, r: 0.53, g: 0.68, b: 1, intensity: 1.1, range: 81 });
-  }
-  if (hall.y - hero.y < 600) {
-    extras.push({ x: hall.x, y: hall.y, z: hall.z + 24, r: 1, g: 0.68, b: 0.36, intensity: 1.8, range: 220 });
-  }
-  const points = budgetRealmLights(heroLight, extras, hero.y, fb.gpuOnly);
-  f.flashes.appendTo(points, fb.gpuOnly ? 16 : 8);
-  fb.setLights({
-    ambientR: shuttered ? 0.19 : 0.22, ambientG: shuttered ? 0.19 : 0.2, ambientB: shuttered ? 0.28 : 0.26,
-    groundR: 0.1, groundG: 0.09, groundB: 0.12,
-    sunDirX: 0.2, sunDirY: -0.4, sunDirZ: 0.9,
-    sunR: 0.14, sunG: 0.13, sunB: 0.18,
-    points,
-  });
-  prof?.end("setup");
-
-  prof?.begin("terrain");
-  const from = Math.max(0, Math.floor((hero.y - 160) / PIECE));
-  const to = Math.min(Math.ceil((JOTUNHEIM_LEN + 40) / PIECE), Math.floor((hero.y + 520) / PIECE));
-  for (let i = from; i <= to; i++) {
-    const mid = i * PIECE + PIECE * 0.5;
-    fb.drawMesh(cam, jTrail.active(mid) ? trailTile(jTrail, mid, ["#ffae68", "#c9d6c0", "#685244", "#596454"], "hill") : getRidgePiece(i), jCenterX(mid), mid, jFloorZ(mid), 0, 1, 1.0);
-    // In Stretch 3 (dark causeway), stepping stones only show clearly when the shutter is open.
-    if (mid >= 1200 && mid < HALL_Y - 60 && !shuttered && (i & 1) === 0) {
-      const cx = jCenterX(mid), cz = jFloorZ(mid);
-      fb.drawBox(cam, cx - 10, mid - 8, cz, cx + 10, mid + 8, cz + 0.6, 130, 118, 96);
+export const JOTUNHEIM_KIT: RealmKit<Jotunheim> = {
+  accent: "#d4b47c",
+  fog: [42, 44, 62], fogEnd: 540,
+  ambient: [0.38, 0.38, 0.47], ground: [0.16, 0.15, 0.17], sun: [0.24, 0.22, 0.28],
+  spark: { color: "#d4b47c", flash: [1, 0.8, 0.5] },
+  sea: { rgb: [58, 62, 84], glow: 40, z: -70 },
+  poolChars: "~",
+  pool: () => ({ rgb: [56, 60, 82], glow: 40, z: 0 }),
+  prop(realm, char, _at, i) {
+    switch (char) {
+      case "A": return { mesh: getArmMesh() };
+      case "B": return { mesh: getBootMesh(), yaw: -0.7 };
+      case "T": return { mesh: getTableLegMesh(), yaw: i * 0.7 };
+      case "U": return { mesh: getCupMesh(), yaw: 0.8 };
+      case "W": return { mesh: getSpoonMesh(), yaw: -0.3 };
+      case "E": return { mesh: getCrumbMesh(), yaw: i * 2 };
+      case "C": return { mesh: getPocketMesh(), light: { z: 16, rgb: [1, 0.78, 0.45], power: 0.8, range: 60 } };
+      case "L": return { mesh: getColdFireMesh(), light: { z: 10, rgb: [1, 0.45, 0.2], power: 0.5, range: 60 } };
+      case "N": return { mesh: getRockMesh(), yaw: i % 2 ? Math.PI : 0 };
+      case "J": return { mesh: getBenchMesh() };
+      case "H": return {
+        mesh: getHearthMesh(), flame: { z: 5, size: 1.3 }, light: { z: 30, rgb: [1, 0.66, 0.34], power: realm.here === 5 ? 1.9 : 1.2, range: 200 },
+      };
+      default: return null;
     }
-  }
-  prof?.end("terrain");
-
-  prof?.begin("props");
-  const slams = realm.giantSlams ?? {};
-  for (const g of GIANTS) {
-    const p = giantSpot(g);
-    if (p.y < hero.y - 160 || p.y > hero.y + 540) continue;
-    const slamLeft = slams[g.id] ?? 0;
-    const awake = slamLeft > 0;
-    const frac = awake ? 1 - slamLeft / GIANT_SLAM_WARN : 0;
-    // Plant the feet. A sleeper shifts weight before the impact.
-    const turn = g.turns ? Math.sin(realm.t * 0.03 + g.id * 2) * 0.25 : 0;
-    const scale = s.calm ? 1 : awake ? 1 + 0.12 * Math.sin(frac * Math.PI) : 1 + 0.012 * Math.sin(s.animT * 0.04 + g.id);
-    fb.drawMesh(cam, getGiantMesh(awake), p.x, p.y, p.z, turn, scale, awake ? 1.55 : 1.08);
-    // The wake check is radial. Show its actual edge, including the turning reach.
-    const radius = awake ? GIANT_SLAM_RADIUS : rs.giantWakeRadius(g);
-    for (let k = 0; k < 40; k++) {
-      const a = k * Math.PI / 20;
-      const x = p.x + radius * Math.cos(a), y = p.y + radius * Math.sin(a);
-      if (!onJotunheim(x, y)) continue;
-      const z = jFloorZ(y) + 0.4;
-      fb.drawBox(cam, x - 1, y - 1, z, x + 1, y + 1, z + 0.7, 248, awake ? 100 : 196, awake ? 48 : 132);
-    }
-    // Crisp Titan-style shockwave ground ring matching `drawSlamRings()` when woken.
-    if (awake) {
-      const rig = fb.lights;
-      fb.setLights(null);
-      fb.glowPaint = 195;
-      fb.stipple = true;
-      const rOuter = 14 + frac * (GIANT_SLAM_RADIUS - 14);
-      const rInner = Math.max(4, rOuter - 5.5);
-      const segs = 18;
-      const gCol = Math.round(150 * (1 - frac) + 52);
-      for (let k = 0; k < segs; k++) {
-        const a0 = (k / segs) * Math.PI * 2, a1 = ((k + 1) / segs) * Math.PI * 2;
-        const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
-        const x0i = p.x + c0 * rInner, y0i = p.y + s0 * rInner, z0i = jFloorZ(y0i) + 0.85;
-        const x0o = p.x + c0 * rOuter, y0o = p.y + s0 * rOuter, z0o = jFloorZ(y0o) + 0.85;
-        const x1i = p.x + c1 * rInner, y1i = p.y + s1 * rInner, z1i = jFloorZ(y1i) + 0.85;
-        const x1o = p.x + c1 * rOuter, y1o = p.y + s1 * rOuter, z1o = jFloorZ(y1o) + 0.85;
-        fb.drawTri(cam, x0i, y0i, z0i, x0o, y0o, z0o, x1o, y1o, z1o, 255, gCol, 58, false);
-        fb.drawTri(cam, x0i, y0i, z0i, x1o, y1o, z1o, x1i, y1i, z1i, 255, gCol, 58, false);
+  },
+  walls: room => (room === 2 || room === 5 ? [getWallMesh(), getWallMesh(), getShieldMesh()] : [getCliffMesh(), getCliffMesh(), getPineMesh()]),
+  litter: room => (room === 2 || room === 5 ? [getCrumbMesh()] : [getStonesMesh(), getTuftMesh(), getTuftMesh()]),
+  gate: { get frame() { return getGateFrameMesh(); }, get bars() { return getGateBarsMesh(); }, width: 36 },
+  ground2(f, cam, realm) {
+    const { fb, sim: s } = f, h = s.hero, c = realm.chase;
+    for (const g of realm.sleepers) {
+      if (Math.abs(g.y - h.y) > 210) continue;
+      if (g.slams) {
+        if (g.t > SLAM_WARN) continue;
+        const u = 1 - g.t / SLAM_WARN, z = s.surfaceZ(g.at.x, g.at.y) + 1;
+        floorDisc(fb, cam, g.at.x, g.at.y, z, SLAM_REACH * u, [255, 150, 50], 90 + 120 * u);
+        floorRing(fb, cam, g.at.x, g.at.y, z + 0.3, SLAM_REACH, 2.4, [255, 200, 110], 225);
+        continue;
       }
-      fb.stipple = false;
-      fb.glowPaint = 0;
-      fb.setLights(rig);
+      // Where light or a footfall would reach him: dots, amber as he stirs.
+      const reach = realm.wakeReach, k = Math.min(1, g.stir * 1.6), was = fb.glowPaint;
+      const corners: [number, number, number][] = [[1, 1, 0], [-1, 1, 1], [-1, -1, 2], [1, -1, 3]];
+      fb.glowPaint = 110 + 110 * k;
+      const dot = (x: number, y: number) => {
+        if (!s.canWalkTo(x, y, false)) return;
+        const z = s.surfaceZ(x, y);
+        fb.drawBox(cam, x - 0.9, y - 0.9, z + 0.3, x + 0.9, y + 0.9, z + 1, 150 + 105 * k, 170 + 10 * k, 190 - 130 * k);
+      };
+      for (const [sx, sy, q] of corners) for (let n = 0; n < 7; n++) {
+        const a = (q + n / 7) * Math.PI / 2;
+        dot(g.x + sx * SLEEPER_HALF.x + Math.cos(a) * reach, g.y + sy * SLEEPER_HALF.y + Math.sin(a) * reach);
+      }
+      for (let x = -48; x <= 48; x += 12) for (const side of [-1, 1]) dot(g.x + x, g.y + side * (SLEEPER_HALF.y + reach));
+      fb.glowPaint = was;
     }
-  }
-  if (hall.y - hero.y < 600) {
-    fb.drawMesh(cam, getHallMesh(), hall.x, hall.y, hall.z, 0, 1, 1.15);
-    drawVoxelFlame(fb, cam, { x: hall.x, y: hall.y, baseZ: hall.z + 3, size: 1.0, heat: 0.95, glowK: 1, daylight: 0, t: s.t, calm: s.calm, emberBed: true, smoke: false });
-    fb.drawMesh(cam, getGiantessMesh(), hall.x + 20, hall.y + 16, hall.z, -0.3, 1, 1.15);
-  }
-  prof?.end("props");
-
-  prof?.begin("actors");
-  const look = evaluateHero(f);
-  drawMovingRig(hero, fb, cam, look.kit, look.pose, hero.x + look.lungeX, hero.y + look.lungeY, hero.z + look.zOff, -hero.yaw + Math.PI, 1.3, 1, look.pitch);
-  drawHeroSkillWisps(f, cam, hero.x + look.lungeX, hero.y + look.lungeY, hero.z + look.zOff);
-  if (realm.ember > 0) {
-    if (shuttered) {
-      // Closed dark-iron lantern shutter casing so stealth state is unmistakable on the hero model.
-      fb.drawBox(cam, lanternX - 1.5, lanternY - 1.5, lanternZ - 1.6, lanternX + 1.5, lanternY + 1.5, lanternZ + 2.1, 46, 48, 56);
-      fb.drawBox(cam, lanternX - 0.5, lanternY - 1.6, lanternZ - 0.4, lanternX + 0.5, lanternY - 1.5, lanternZ + 0.8, 185, 118, 54);
-    } else {
-      drawVoxelFlame(fb, cam, { x: lanternX, y: lanternY, baseZ: lanternZ - 0.9, size: 0.14 + 0.16 * emberK, heat: 0.5 + 0.4 * emberK, glowK: 1, daylight: 0, t: s.t, calm: s.calm, emberBed: false, smoke: false });
+    // Crows about to cry, and the hand's shadow.
+    for (const e of s.enemies) {
+      const k = e.breed === "crow" ? realm.watching(e) : 0;
+      if (k > 0.35) floorRing(fb, cam, e.x, e.y, s.surfaceZ(e.x, e.y) + 1, 5 + 15 * (1 - k), 1.6, [255, 180, 74], 120 + 120 * k);
     }
-  }
-  drawRealmFx(f, "#d4b47c", [0.95, 0.78, 0.48]);
-  prof?.end("actors");
-
-  prof?.begin("post");
-  if (f.tryGpuPost()) {
-    prof?.end("post");
-  } else {
-    f.applyPost();
-    prof?.end("post");
-    prof?.begin("blit");
-    f.blitFB(fb);
-    prof?.end("blit");
-  }
-
-  prof?.begin("world-overlay");
-  drawRealmOverlay(f);
-  prof?.end("world-overlay");
-
-  prof?.begin("hud");
-  drawJotunheimHud(f, shuttered);
-  prof?.end("hud");
-}
-
-function drawJotunheimHud(f: FrameCtx, shuttered: boolean): void {
-  const s = f.sim, realm = s.realm!;
-  const hud = hudFrame(s.hud, f.W, f.H);
-  const { lx, rx, y: top } = hud.top;
-  const accent = "#d4b47c";
-  f.band(0, top + 30, 0.65);
-  const st = jStretchAt(s.hero.y);
-  const where = s.hero.y >= HALL_Y - 120 ? "GIANT'S HALL" : st ? st.name : "GIANTS' HILLS";
-  f.circle(lx + 3, top + 3, 3, accent);
-  f.text(`JOTUNHEIM · ${where}`, lx + 9, top + 1, accent);
-  drawHudHealth(f, rx, top + 10);
-  drawBoundEmberHud(f, rx, top + 1);
-  trailSigns(f, jTrail, top + 51);
-
-  const k = clamp(realm.ember / Math.max(1, realm.emberMax), 0, 1);
-  const label = shuttered ? `EMBER ${Math.ceil(realm.ember)} · SHUTTERED` : `EMBER ${Math.ceil(realm.ember)} · OPEN`;
-  f.text(label, lx, top + 10, shuttered ? "#b0b8c8" : k < 0.25 ? "#ff6b4a" : "#ffb347");
-  const bx = lx + textWidth(label) + 6, bw = Math.max(20, rx - 40 - bx);
-  f.rect(bx, top + 11, bw, 4, "#242028");
-  f.rect(bx, top + 11, Math.round(bw * k), 4, shuttered ? "#8d98a8" : k < 0.25 ? "#ff6b4a" : "#ffb347");
-
-  const pw = rx - lx;
-  f.rect(lx, top + 21, pw, 2, "#242028");
-  f.rect(lx, top + 21, Math.round(pw * jProgressAt(s.hero.y)), 2, accent);
-  for (const g of GIANTS) {
-    const x = lx + Math.round(pw * jProgressAt(g.y));
-    const awake = (realm.giantSlams?.[g.id] ?? 0) > 0;
-    f.rect(x - 1, top + 19, 2, 6, awake ? "#ff7040" : "#8b7a5e");
-  }
-
-  let y = top + 34;
-  if (s.bannerTimer > 0) {
-    f.bannerBar(y, s.bannerText, s.bannerColor, 0.6, 38, hud.content.cx, {
-      elapsed: Math.max(0, s.bannerDuration - s.bannerTimer), calm: s.calm, lx: hud.content.lx, rx: hud.content.rx,
-    });
-    y += 16;
-  }
-  const waking = GIANTS.some(g => {
-    if (!realm.giantSlams?.[g.id]) return false;
-    const p = giantSpot(g);
-    return Math.hypot(s.hero.x - p.x, s.hero.y - p.y) <= GIANT_SLAM_RADIUS + 14;
-  });
-  if (waking) {
-    const text = "SLAM · LEAVE THE RING";
-    const w = textWidth(text) + 10;
-    f.rect(Math.round(hud.content.cx - w / 2), y, w, 10, INK, 0.72);
-    f.textC(text, hud.content.cx, y + 2, "#ff9e44");
-  }
-  if (!s.showSheet && !s.showSettings) {
-    const kbE = s.controllerMode === "remote" ? "OK" : s.controllerConnected ? "X" : s.inputMode === "pointer" ? "E" : null;
-    f.bevelButton(s.feedButtonRect(), shuttered ? "OPEN LANTERN" : "SHUTTER LANTERN", {
-      shape: "chamfer", bg: shuttered ? "#3a3644" : "#5a4224", accent: shuttered ? "#b0b8c8" : "#ffd58c",
-      fg: shuttered ? "#f0f2f8" : "#fff2a0", keyBadge: kbE, depth: 3,
-    });
-  }
-  if (s.controllerMode !== "remote") drawActionButton(f);
-}
+    if (c.hand) {
+      const u = 1 - c.t / HAND_WARN;
+      floorRect(fb, cam, c.hand.x, c.hand.y, h.z + 0.8, HAND_HALF.x, HAND_HALF.y, [255, 140, 50], 70 + 150 * u, true);
+      floorRect(fb, cam, c.hand.x, c.hand.y, h.z + 1.1, HAND_HALF.x * u, HAND_HALF.y * u, [255, 205, 120], 210, true);
+    }
+    // His breath, coming down the stair.
+    const g = realm.sleepers.find(it => it.room === 3)!, blow = realm.breath;
+    if (blow > 0.05 && Math.abs(g.y - h.y) < 230) {
+      const was = fb.glowPaint;
+      fb.glowPaint = 120;
+      for (let i = 0; i < 26; i++) {
+        const x = g.x - 84 + (i * 37) % 170, y = g.y - 24 - ((i * 53 + s.animT * 4.4) % 170);
+        if (!s.canWalkTo(x, y, false) || realm.sheltered(x, y)) continue;
+        const z = s.surfaceZ(x, y) + 5 + (i % 4) * 4;
+        fb.drawBox(cam, x - 0.6, y - 9 * blow, z, x + 0.6, y + 5 * blow, z + 0.9, 206, 218, 235);
+      }
+      fb.glowPaint = was;
+    }
+  },
+  extra(f, cam, realm) {
+    const { fb, sim: s } = f, h = s.hero;
+    realm.sleepers.forEach((g, i) => { if (Math.abs(g.y - h.y) < 270) drawSleeper(f, cam, realm, g, i); });
+    if (realm.reached >= 3) drawChase(f, cam, realm);
+    const [k] = realm.at("K");
+    if (Math.abs(k.y - h.y) > 260) return;
+    // She sits by the fire and turns to whoever comes in.
+    const look = Math.max(-0.6, Math.min(0.6, (k.x - h.x) * 0.006)), nod = s.calm ? 0 : Math.sin(s.animT * 0.03) * 0.8;
+    fb.drawMesh(cam, getGiantessMesh(), k.x + 24, k.y + 4, k.z + nod - 1, look, 1, 1.15);
+  },
+  lights(realm) {
+    const out = realm.sleepers.map(g => ({
+      x: g.x - 30, y: g.y - 26, z: g.z + 36, r: g.slams ? 1 : 0.5, g: g.slams ? 0.66 : 0.62, b: g.slams ? 0.28 : 0.95, intensity: g.slams ? 1.4 : 0.8, range: 110,
+    }));
+    if (realm.chase.phase === "on") out.push({ x: -40, y: realm.chase.y + 60, z: 120, r: 0.75, g: 0.72, b: 0.8, intensity: 0.6, range: 200 });
+    return out;
+  },
+  gallery: {
+    "SLEEPER BODY": getBodyMesh, "SLEEPER CHEST": getChestMesh, "SLEEPER HEAD": getHeadMesh, "SLEEPER HEAD AWAKE": getHeadAwakeMesh, "SLEEPER ARM": getArmMesh,
+    "GIANT HAND": getHandMesh, "GIANT BOOT": getBootMesh, "TABLE LEG": getTableLegMesh, "GIANT CUP": getCupMesh, "GIANT SPOON": getSpoonMesh,
+    CRUMB: getCrumbMesh, POCKET: getPocketMesh, "COLD FIRE": getColdFireMesh, "MOSSY ROCK": getRockMesh, BENCH: getBenchMesh, HEARTH: getHearthMesh,
+    CLIFF: getCliffMesh, PINE: getPineMesh, WAINSCOT: getWallMesh, "SHIELD WALL": getShieldMesh, STONES: getStonesMesh, TUFT: getTuftMesh,
+    "GATE FRAME": getGateFrameMesh, "GATE BARS": getGateBarsMesh, GIANTESS: getGiantessMesh,
+  },
+  status(realm) {
+    const near = realm.sleepers.find(g => g.room === realm.here);
+    if (realm.chase.phase === "on") return { text: realm.shut ? "HE IS GUESSING · RUN" : "HE SEES YOUR LIGHT · RUN", color: realm.shut ? "#c8d2e0" : "#ffb44a" };
+    if (near?.slams) return { text: `AWAKE · ${near.slams} MORE`, color: "#ffb44a" };
+    if (near && near.stir > 0.02) return { text: `HE STIRS · ${Math.round(near.stir * 100)}`, color: near.stir > 0.6 ? "#ffb44a" : "#d8c8a0" };
+    return realm.shut ? { text: "SHUT · THE WARGS ARE BLIND", color: "#a8b4c4" } : null;
+  },
+};
