@@ -303,7 +303,9 @@ void main() {
   float propWet = uWetExtra.y * (0.55 + 0.45 * max(vNrm.z, 0.0));
   base *= 1.0 - 0.16 * propWet;
   // The film of water rain leaves on everything open to the sky: patchy on the ground, thickest round puddles.
-  float film = max(uLandWet.x * (1.0 - shelter) * wetPatch(vWorldPos.xy) * max(vNrm.z, 0.0), propWet);
+  float groundFilm = uLandWet.x * (1.0 - shelter) * wetPatch(vWorldPos.xy) * max(vNrm.z, 0.0);
+  float film = max(groundFilm, propWet);
+  base *= 1.0 - 0.2 * groundFilm;
   if (vFlags.w > 0.5) {
     ivec2 px = ivec2(gl_FragCoord.xy);
     if (((px.x + px.y + int(uStippleFlip)) & 1) != 0) discard;
@@ -313,16 +315,18 @@ void main() {
   vec3 vDir = normalize(uEye - vWorldPos);
   bool isWater = vEmit.z >= 0.3 && vEmit.w >= 12.0 && abs(n.z) > 0.88;
   float wakeFoam = 0.0;
+  bool wetGround = uLandWet.x * (1.0 - shelter) > 0.05;
+  vec3 rings = isWater || puddle > 0.02 || wetGround ? rainRings(vWorldPos.xy, uTime, uWetExtra.x) : vec3(0.0);
   if (isWater) {
     // Phase 4: animated per-pixel water ripple normal perturbation + wake ripples.
     vec2 wp = vWorldPos.xy * uWaterScale;
     float w1 = sin(wp.x * 0.28 + uTime * 2.1 + wp.y * 0.14);
     float w2 = cos(wp.y * 0.34 - uTime * 1.7 + wp.x * 0.11);
-    vec2 ws = waterWake(vWorldPos.xy, uTime, wakeFoam) + rainRings(vWorldPos.xy, uTime, uWetExtra.x);
+    vec2 ws = waterWake(vWorldPos.xy, uTime, wakeFoam) + rings.xy;
     n = normalize(vec3(n.x + w1 * 0.09 + ws.x, n.y + w2 * 0.09 + ws.y, n.z));
   } else if (puddle > 0.02) {
     float pf = 0.0;
-    vec2 ws = waterWake(vWorldPos.xy, uTime, pf) * 0.7 + rainRings(vWorldPos.xy, uTime, uWetExtra.x);
+    vec2 ws = waterWake(vWorldPos.xy, uTime, pf) * 0.7 + rings.xy;
     n = normalize(vec3(n.x + ws.x * puddle, n.y + ws.y * puddle, n.z));
   }
 
@@ -367,7 +371,7 @@ void main() {
       acc += uPtCol[i] * (atten * (0.45 + 0.55 * pd) * ptVis);
       if (film > 0.02 && pd > 0.0) {
         // Firelight and lanterns shine off the water film.
-        spec += uPtCol[i] * (atten * ptVis * film * 0.75 * pow(max(dot(n, normalize(l / max(d, 0.001) + vDir)), 0.0), 18.0));
+        spec += uPtCol[i] * (atten * ptVis * (groundFilm > 0.0 ? 0.25 : 0.75) * film * pow(max(dot(n, normalize(l / max(d, 0.001) + vDir)), 0.0), 18.0));
       }
       if (vFinish > 0.5 && pd > 0.0) {
         float nh = max(dot(n, normalize(l / max(d, 0.001) + vDir)), 0.0);
@@ -428,6 +432,11 @@ void main() {
   if (clear && vFinish < 4.5) through = mix(through, vec3(dot(through, vec3(0.299, 0.587, 0.114))), 0.7);
   if (clear) light += min(through, vec3(0.8)) * mix(vec3(1.0), base / max(max(base.r, max(base.g, base.b)), 1.0), 0.6);
   vec3 rawLit = base * light + base * vEmit.x + spec * 255.0;
+  // The ground's own sheen does not depend on the view, or it would slide along with the camera.
+  rawLit = mix(rawLit, uFogCol, groundFilm * (1.0 - puddle) * 0.1);
+  // Drops landing: bright rings on standing water, fainter on wet earth.
+  float splash = rings.z * (isWater ? 90.0 : max(90.0 * puddle, 20.0 * groundFilm));
+  rawLit += min(light, vec3(1.2)) * splash;
   float puddleFresnel = pow(1.0 - max(dot(n, vDir), 0.0), 3.0);
   rawLit = mix(rawLit, uFogCol, puddle * (0.18 + 0.38 * puddleFresnel));
   if (isWater) {
@@ -451,11 +460,12 @@ void main() {
   vec3 emGlow = base * (vEmit.x * (1.0 / 255.0));
   vec3 glowCol = (over * 0.9 + emGlow * 1.15 + spec * 1.1) * (1.0 - fog);
   if (uHdrHighlights < 0.5) glowCol = clamp(glowCol, 0.0, 1.0);
-  oGlow = vec4(glowCol, 0.0);
+  // Alpha tells TAA the pixel is changing, or it would average the moving rings away.
+  oGlow = vec4(glowCol, min(splash / 60.0, 0.5));
   // Material tag: 0 = sky, 0.04 = self-emissive (flames/crystals, skip AO darkening),
   // 0.12 = matte surface (both lit & pre-shaded games like Tideglass),
   // 0.12..0.77 = glossy/wet specular (shin >= 11), ice and gloss, 0.88 = metal (tinted SSR), 1.0 = water (full SSR).
-  float glossy = clamp((vEmit.w >= 11.0 ? vEmit.z * 0.65 : 0.0) + puddle * 0.62 + film * 0.2, 0.0, 0.65);
+  float glossy = clamp((vEmit.w >= 11.0 ? vEmit.z * 0.65 : 0.0) + puddle * 0.62 + film * (groundFilm > 0.0 ? 0.06 : 0.2), 0.0, 0.65);
   if (ice) glossy = max(glossy, 0.5);
   if (gloss) glossy = max(glossy, 0.2);
   float mat = vEmit.x > 0.25 ? 0.04 : (isWater ? 1.0 : (metal ? 0.88 : 0.12 + glossy));

@@ -188,7 +188,7 @@ const rockBakes = new WeakMap<readonly RockProp[], RockBake>();
 const ROCK_IDENT = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
 
 /** Mesh + instance params for one rock, exactly as drawRockSingle submits it. Null when live. */
-function rockStaticMesh(r: RockProp, forest: ReturnType<typeof getForestMeshes>): { mesh: Mesh3D; emit: number; spec: number; shin: number } | null {
+export function rockStaticMesh(r: RockProp, forest: ReturnType<typeof getForestMeshes>): { mesh: Mesh3D; emit: number; spec: number; shin: number } | null {
   if (r.kind === "flower" || r.kind === "runestone") return null;
   if (r.kind === "cavern-arch") return { mesh: forest.cavernArch, emit: 0, spec: 0, shin: 0 };
   if (r.kind === "crystal") return { mesh: forest.crystalCluster, emit: 0.55, spec: 1.0, shin: 42 };
@@ -206,7 +206,7 @@ function rockFlameMesh(r: RockProp, forest: ReturnType<typeof getForestMeshes>):
   return r.kind === "crag" || r.kind === "cavern-arch" || (r.kind === "ruin" && sm) ? sm!.mesh : null;
 }
 
-function bakeRockTris(mesh: Mesh3D, x: number, y: number, z: number, yaw: number, scale: number, out: Tri3D[]): void {
+export function bakeRockTris(mesh: Mesh3D, x: number, y: number, z: number, yaw: number, scale: number, out: Tri3D[]): void {
   const c = Math.cos(yaw), s = Math.sin(yaw);
   for (const t of mesh.tris) {
     out.push({

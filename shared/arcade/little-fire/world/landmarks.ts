@@ -6,6 +6,9 @@ import { WORLD_SCALE as WS } from "../ground";
 import type { WorldDraft } from "./generate";
 import type { Terrain } from "./terrain";
 
+/** The runestone by the clearing: `y` is towards the river (times the river's side). */
+export const RUNESTONE = { x: 4, y: 76, yaw: 0.12 } as const;
+
 export function placeLandmarks(terrain: Terrain, draft: WorldDraft, rand: () => number): void {
   for (const [cx, baseY, sc, yaw] of [
     [-78, 66, 0.85, 0.2],
@@ -25,16 +28,16 @@ export function placeLandmarks(terrain: Terrain, draft: WorldDraft, rand: () => 
       });
     }
   }
-  const wayY = 76 * terrain.riverSide;
-  if (!terrain.waterAt(4, wayY)) {
+  const wayY = RUNESTONE.y * terrain.riverSide;
+  if (!terrain.waterAt(RUNESTONE.x, wayY)) {
     draft.rocks.push({
-      x: 4,
+      x: RUNESTONE.x,
       y: wayY,
-      z: terrain.groundHeight(4, wayY),
+      z: terrain.groundHeight(RUNESTONE.x, wayY),
       kind: "runestone",
       variant: 0,
       scale: 1.0,
-      yaw: 0.12,
+      yaw: RUNESTONE.yaw,
     });
   }
 

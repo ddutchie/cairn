@@ -112,6 +112,7 @@ export function littleFireCatalogue(): CatalogueEntry[] {
   // World Tree & Norse realms characters, creatures, and landmarks
   out.push({ game: "little-fire", id: "", group: "REALM", name: "RATATOSKR", mesh: getRatatoskrMesh() });
   out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "VALLEY DOOR", mesh: getDoorMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "BIFROST ARCH", mesh: getBranchArchMesh("bifrost") });
   out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "NIFLHEIM ARCH", mesh: getBranchArchMesh("niflheim") });
   out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "JOTUNHEIM ARCH", mesh: getBranchArchMesh("jotunheim") });
   out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "SVARTALFHEIM ARCH", mesh: getBranchArchMesh("svartalfheim") });

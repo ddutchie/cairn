@@ -20,7 +20,7 @@
  */
 import { mulberry32 } from "../../pixel/terrain";
 import {
-  BRANCH_HALF, branchSpot, centerX, DREAM, DREAM_DOOR, inDreamCamp, RATATOSKR, REALM_BRANCHES, type RealmBranch,
+  branchSpot, DREAM, DREAM_DOOR, inDreamCamp, inDreamWay, ratatoskrAt, REALM_BRANCHES, type RealmBranch,
 } from "../dream-camp";
 import { inValhalla } from "../oaths";
 import { BURN_DAY, CAVE_FALL_HP, EMBER_DRAIN, emberLight, EMBER_MAX, WORLD_R } from "../tuning";
@@ -28,6 +28,8 @@ import type { StoryCard } from "../sim";
 import { FOES } from "../foes";
 import { GREYBOX, GREYBOX_FOES } from "../greybox";
 import type { TileStage } from "../stage";
+import { RUNESTONE } from "../world/landmarks";
+import { TENT } from "./refuge";
 import { buildStage, type StageMark, type StagePlan } from "../stage-plan";
 import type { SimCtx } from "./ctx";
 import type { RealmPrompt, RoomRealm } from "./realm-rooms";
@@ -173,7 +175,7 @@ export interface RealmSave {
 
 export type RealmCtx = Pick<SimCtx,
   | "addScore" | "banner" | "burst" | "calm" | "canWalkTo" | "caveAttempted" | "caveEntrances" | "day" | "enemies" | "events"
-  | "fire" | "groundHeight" | "hasOath" | "hero" | "nextId" | "particles" | "phase" | "pops" | "rand" | "riverCenterY" | "riverHalfWidth"
+  | "fire" | "groundHeight" | "hasOath" | "hero" | "nextId" | "particles" | "phase" | "pops" | "rand" | "riverCenterY" | "riverSide" | "startCutaway" | "riverHalfWidth"
   | "rocks" | "seed" | "shake" | "soundAt" | "state" | "suspendSurface" | "surfaceZ" | "syncUpgradeStats" | "tellStory" | "trees" | "village"
   | "damageEnemy" | "knockHeroDown" | "resetRoutes" | "shockwaves" | "spawnBoss" | "spawnWaveEnemy" | "strikeHero" | "stepEnemies" | "stepTraps" | "t" | "stepProjectiles" | "stepParticles"> & {
   /** Moves the hero on the bridge (input, dash, auto-attack), as `stepHero` does on the surface. */
@@ -223,6 +225,12 @@ export class RealmSystem {
   /** Wood lost in the hero's most recent cavern fall, offered back by Hel. */
   lastFallWood = 0;
   private restoreSurface: (() => void) | null = null;
+  /** The root is about to break the ground: it waits for Act II's card to close (`revealRoot`). */
+  revealing = false;
+  /** The valley's trees while the hero is in the tree (they are put away with the surface), for the camp's reflection. */
+  valleyTrees: RealmCtx["trees"] | null = null;
+  /** What of the valley round the hearth stands in the dream camp too, in valley coordinates. */
+  reflection: { trees: RealmCtx["trees"]; rocks: RealmCtx["rocks"] } = { trees: [], rocks: [] };
 
   /** Record wood lost during a cavern fall so Hel can offer to return it. */
   recordCaveFall(wood: number): void {
@@ -246,6 +254,8 @@ export class RealmSystem {
   reset(): void {
     this.realm = null;
     this.restoreSurface = null;
+    this.revealing = false;
+    this.valleyTrees = null;
     this.litPosts = Array<boolean>(POST_COUNT).fill(false);
     this.climbs = 0;
     this.gift = null;
@@ -317,6 +327,25 @@ export class RealmSystem {
     return !!this.root && this.ctx.day >= ROOT_DAY && this.ctx.state === "play";
   }
 
+  /** The root can be climbed today; `rootNew` until the hero first goes in. */
+  get rootCalls(): boolean {
+    return this.rootOpen && !this.revealing && !this.realm && this.ctx.phase === "day" && !this.ctx.caveAttempted;
+  }
+
+  get rootNew(): boolean {
+    return this.rootCalls && this.climbs === 0;
+  }
+
+  /** Fly the camera to the root as it breaks the ground, once, after Act II's card. True when it holds the world. */
+  revealRoot(): boolean {
+    if (!this.revealing) return false;
+    this.revealing = false;
+    const root = this.root;
+    if (!root) return false;
+    this.ctx.banner(`THE WORLD TREE'S ROOT RISES TO THE ${compass(Math.atan2(root.y - this.ctx.fire.y, root.x - this.ctx.fire.x))}`, "#c8b4ff");
+    return this.ctx.startCutaway("tree", root.x, root.y + 10, root.z + 26);
+  }
+
   /** The hero stands at the open root by day. */
   get nearRoot(): boolean {
     const root = this.root;
@@ -337,6 +366,7 @@ export class RealmSystem {
   climb(): boolean {
     if (!this.canClimb) return false;
     this.climbs++;
+    this.reflectCamp();
     this.restoreSurface = this.ctx.suspendSurface((this.ctx.seed ^ Math.imul(this.climbs, 0x2c1b3c6d) ^ 0x42494652) >>> 0);
     this.realm = {
       kind: "bifrost", ember: 0, emberMax: 0, taken: 0, crossed: false, t: 0,
@@ -353,7 +383,25 @@ export class RealmSystem {
 
   // ── In the dream camp ─────────────────────────────────────────────────────
 
-  /** Whether the hero is in the dream camp or on its branch (not yet out on the bridge or in another realm). */
+  /** Keep what stands round the hearth, for the dream to show in the same places; only the arches' own spots are cleared. */
+  private reflectCamp(): void {
+    const stands = (p: { x: number; y: number }) => Math.hypot(p.x, p.y) < DREAM.r - 8 && !inDreamWay(p.x + DREAM.x, p.y + DREAM.y);
+    this.valleyTrees = this.ctx.trees;
+    const rocks = this.ctx.rocks.filter(r => r.kind !== "runestone" && stands(r));
+    // Where the river lies over its spot the valley has no runestone; the dream always does.
+    rocks.push({ ...RUNESTONE, y: RUNESTONE.y * this.ctx.riverSide, z: 0, kind: "runestone", variant: 0, scale: 1 });
+    this.reflection = { trees: this.ctx.trees.filter(t => t.respawnTimer <= 0 && stands(t)), rocks };
+  }
+
+  /** The hearth, tent, trunks and stones of the dream camp stop the hero as the valley's do. */
+  private dreamBlocked(x: number, y: number): boolean {
+    const vx = x - DREAM.x, vy = y - DREAM.y;
+    if (Math.hypot(vx, vy) < 13 || Math.hypot(vx - TENT.x, vy - TENT.y) < 20) return true;
+    return this.reflection.trees.some(t => Math.hypot(vx - t.x, vy - t.y) < 7.5) ||
+      this.reflection.rocks.some(r => r.kind !== "flower" && Math.hypot(vx - r.x, vy - r.y) < (r.kind === "crag" ? 14 : 9.5) * r.scale);
+  }
+
+  /** Whether the hero is in the dream camp (not yet in a realm). */
   get inCamp(): boolean {
     return !!this.realm && this.realm.kind === "bifrost" && !this.realm.rooms;
   }
@@ -361,9 +409,9 @@ export class RealmSystem {
   /** `z` is the walker's height: on tile ground it picks a deck or the floor under it. */
   walkable(x: number, y: number, z?: number): boolean {
     if (this.realm?.stage) return this.ctx.canWalkTo(x, y, false, z);
-    if (inDreamCamp(x, y)) return true;
-    // One step past the branch's end, for a hero with fire: `step` takes it from there.
-    return y >= 0 && y < 12 && Math.abs(x - centerX(y)) <= BRANCH_HALF && (this.realm?.ember ?? 0) > 0;
+    if (!inDreamCamp(x, y)) return false;
+    // Whoever is already against something may still walk off it.
+    return !this.dreamBlocked(x, y) || this.dreamBlocked(this.ctx.hero.x, this.ctx.hero.y);
   }
 
   /** Enter Helheim from below (the cavern's deepest chamber, Act IV). Never revives a dead hearth. */
@@ -381,6 +429,16 @@ export class RealmSystem {
     this.enterRooms(this.realm, new Helheim(this.ctx, this.realm));
     this.ctx.banner("HELHEIM · ONLY YOUR LANTERN REACHES HERE", "#9b8ac4");
     return true;
+  }
+
+  /** The hero stands before the rainbow window in the dream camp. */
+  get atBifrostPortal(): boolean {
+    return this.nearBranch?.id === "bifrost";
+  }
+
+  get bifrostBlocked(): "used" | "ember" | null {
+    if (this.ctx.caveAttempted) return "used";
+    return (this.realm?.ember ?? 0) <= 0 ? "ember" : null;
   }
 
   /** The hero stands beside Muspelheim's branch in the dream camp. */
@@ -631,10 +689,16 @@ export class RealmSystem {
     return !!this.realm && Math.hypot(h.x - DREAM_DOOR.x, h.y - DREAM_DOOR.y) <= DOOR_REACH;
   }
 
-  /** The hero stands beside Ratatoskr's mossy root stump. */
+  /** Ratatoskr's perch, on top of the dream's runestone. */
+  get ratatoskr(): { x: number; y: number } {
+    return ratatoskrAt(this.ctx.riverSide);
+  }
+
+  /** The hero stands beside Ratatoskr's runestone. */
   get atRatatoskr(): boolean {
     const h = this.ctx.hero;
-    return !!this.realm && Math.hypot(h.x - RATATOSKR.x, h.y - RATATOSKR.y) <= RATATOSKR_REACH;
+    const at = this.ratatoskr;
+    return !!this.realm && Math.hypot(h.x - at.x, h.y - at.y) <= RATATOSKR_REACH;
   }
 
   /** Overlapping arch ranges must select the same destination on screen and on input. */
@@ -707,10 +771,10 @@ export class RealmSystem {
     return RATATOSKR_GOSSIP[idx];
   }
 
-  /** The hero stands at the branch's end with an empty lantern: the bridge won't hold them yet. */
+  /** The hero stands at an open arch with an empty lantern: nothing beyond will hold them yet. */
   get needsEmber(): boolean {
-    const r = this.realm;
-    return !!r && r.ember <= 0 && this.ctx.hero.y > -24 && this.ctx.hero.y < 0;
+    const b = this.nearBranch;
+    return !!b && this.ctx.day >= b.openDay && !this.ctx.caveAttempted && (this.realm?.ember ?? 0) <= 0;
   }
 
   private setLevel(): void {
@@ -737,6 +801,7 @@ export class RealmSystem {
     if (this.realm?.kind === "greybox") return false;
     if (this.realm?.rooms) return !!this.prompt?.can;
     return this.canTakeEmber ||
+      (this.atBifrostPortal && this.bifrostBlocked === null) ||
       (this.atNiflheimBranch && this.niflheimBlocked === null) ||
       (this.atJotunheimBranch && this.jotunheimBlocked === null) ||
       (this.atSvartalfheimBranch && this.svartalfheimBlocked === null) ||
@@ -754,6 +819,7 @@ export class RealmSystem {
       return true;
     }
     if (this.canTakeEmber) return this.takeEmber();
+    if (this.atBifrostPortal && this.bifrostBlocked === null) return this.enterBifrost();
     if (this.atNiflheimBranch && this.niflheimBlocked === null) return this.enterNiflheim();
     if (this.atJotunheimBranch && this.jotunheimBlocked === null) return this.enterJotunheim();
     if (this.atSvartalfheimBranch && this.svartalfheimBlocked === null) return this.enterSvartalfheim();
@@ -786,8 +852,7 @@ export class RealmSystem {
     this.ctx.stepRealmHero();
     this.ctx.stepProjectiles();
     this.ctx.stepParticles();
-    // In the camp nothing burns: the dream holds the lantern still. The first step onto the bridge ends that.
-    if (this.ctx.hero.y >= 0) this.cross(r);
+    // In the camp nothing burns: the dream holds the lantern still. Going through an arch ends that.
   }
 
   /** Hel's Hall: Show all three choices, including why an offer is unavailable. */
@@ -1016,11 +1081,14 @@ export class RealmSystem {
   }
 
   /** The first step onto the bridge spends today's expedition. */
-  private cross(r: RealmState): void {
+  enterBifrost(): boolean {
+    const r = this.realm;
+    if (!r || !this.inCamp || this.bifrostBlocked !== null) return false;
     r.crossed = true;
     this.ctx.caveAttempted = true;
     this.enterRooms(r, new Bifrost(this.ctx, r, this.litPosts));
     this.ctx.banner("THE BIFROST · KEEP THE EMBER ALIVE", "#c8b4ff");
+    return true;
   }
 
   // ── Leaving ────────────────────────────────────────────────────────────────

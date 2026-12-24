@@ -8,6 +8,7 @@ import type { AcousticSpace } from "../../pixel/acoustics";
 import { arcadeFx } from "../../pixel/fx-settings";
 import { clamp } from "../../pixel/kinds";
 import type { Cam3D } from "../../pixel/raster3d";
+import { hash2 } from "../../pixel/terrain";
 import { drawVoxelFlame } from "../../pixel/voxels";
 import { altitudeOf, FOES, type FoeTellPaint } from "../foes";
 import { STRIKE_REACH } from "../foes";
@@ -375,6 +376,35 @@ export function drawWaterGlints(f: FxFrame): void {
     const w = 2.5 + hw * 0.03;
     f.rect(sp.x - w / 2, sp.y, w, 26 * fl, "#ffb347", g.a * fl * glintK);
     f.rect(sp.x - w / 4, sp.y, w / 2, 40 * fl, "#ffd9a0", g.a * 1.2 * fl * glintK);
+  }
+}
+
+/** How far round the camera raindrops are seen to land, and how long one splash takes. */
+const SPLASH_REACH = 150, SPLASH_TICKS = 72;
+
+/** Drops hopping up where the rain lands: on open ground, higher from puddles and the river. GPU renderers only. */
+export function drawRainSplashes(f: FxFrame): void {
+  const { fb, sim: s, cx, cy } = f, wet = fb.gpuLandWetness;
+  if (!fb.gpuOnly || s.stage || s.calm || !wet || wet.rain < 0.05) return;
+  const span = SPLASH_REACH * 2, light = 0.3 + 0.7 * s.daylight;
+  for (let i = 0; i < 64 * wet.rain; i++) {
+    const clock = s.t + hash2(i, 3, 7) * SPLASH_TICKS, turn = Math.floor(clock / SPLASH_TICKS);
+    const u = (clock / SPLASH_TICKS - turn) * 2;
+    if (u >= 1) continue;
+    // Each lands on its own spot of a world-wide grid of tiles, whichever tile the camera is over.
+    const px = hash2(i, turn, 11) * span, py = hash2(i, turn, 23) * span;
+    const x = px + Math.round((cx - px) / span) * span, y = py + Math.round((cy - py) / span) * span;
+    const ix = Math.floor(((x + wet.extent) / (2 * wet.extent)) * wet.side), iy = Math.floor(((y + wet.extent) / (2 * wet.extent)) * wet.side);
+    if (ix < 0 || iy < 0 || ix >= wet.side || iy >= wet.side) continue;
+    const mark = wet.puddles[iy * wet.side + ix];
+    if (mark > 40 && mark < 140) continue;
+    const pool = mark >= 140 && wet.level > 0.5 || s.isWater(x, y);
+    const z = Math.max(s.surfaceZ(x, y), -1.5), hop = (pool ? 6.5 : 4) * 4 * u * (1 - u), size = (pool ? 1 : 0.75) * (1 - 0.4 * u);
+    for (let k = 0; k < 3; k++) {
+      const a = (k + hash2(i, turn, 5)) * 2.094, r = 0.4 + (pool ? 2.6 : 1.8) * u;
+      fb.gpuBillboards.push({ x: x + Math.cos(a) * r, y: y + Math.sin(a) * r, z: z + 0.4 + hop * (0.7 + 0.15 * k), rx: size, ry: size,
+        r: 190 * light, g: 214 * light, b: 240 * light, a: 0.75 * (1 - u * u), glow: 0 });
+    }
   }
 }
 

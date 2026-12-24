@@ -62,7 +62,7 @@ A root of the World Tree breaks through the ground on the valley's rim, at a see
 - **When it opens.** Dawn on day 4, at the start of Act II. The Act II card says it has opened, and the compass shows it while it is open.
 - **How you go in.** Walk to the root and press ENTER THE WORLD TREE. It costs no fire.
 - **One expedition a day.** Each day you choose the cavern or the bridge, not both. The day's expedition is spent on the first step onto the bridge, so a hero can look into the dream camp and walk back out. In Act III that is a real choice: a day on the bridge is a day the guardian is not wounded.
-- **Inside the tree.** The dream camp at the roots is the hub: a clearing walled by roots, with the tent, the doorway back out and the reflected hearth. The first branch leads from it to the Bifröst. Later branches lead to the other realms. Ratatoskr, the squirrel who carries insults between the eagle at the top and the serpent at the roots, is planned to live there as the guide and heckler who says which branches are open. (The plan first called this hub the Crown, at the top of the tree; the dream camp at the roots took its place.)
+- **Inside the tree.** The dream camp at the roots is the hub: a clearing walled by roots, with the tent, the doorway back out and the reflected hearth. It stands as the valley's camp does, thing for thing. A rainbow window on its rim opens onto the Bifröst, and an arch each onto the other realms. Ratatoskr, the squirrel who carries insults between the eagle at the top and the serpent at the roots, is planned to live there as the guide and heckler who says which branches are open. (The plan first called this hub the Crown, at the top of the tree; the dream camp at the roots took its place.)
 
 ## First realm: the Bifröst crossing
 
@@ -122,7 +122,7 @@ None of this is built yet. Each realm follows the Bifröst's pattern so they rea
 ### The dream camp as the hub, and Ratatoskr
 
 - **Branches.** Each realm gets a branch leaving the clearing in its own direction. A branch that isn't open yet is shown as a root that hasn't grown, with a rune that says which act opens it. Only one branch can be walked a day, since the day's expedition is spent on the first step past the clearing.
-- **Ratatoskr.** The squirrel who runs up and down the tree carrying insults between the eagle at the top and the serpent at the roots. He sits on the root wall of the clearing. Talking to him names the branches that are open today and teases you about the last trip ("YOU CAME BACK WITH 3 FUEL. THE SERPENT LAUGHED."). His gossip also rides on the dawn ticker beside the lines already there.
+- **Ratatoskr.** The squirrel who runs up and down the tree carrying insults between the eagle at the top and the serpent at the roots. He sits on the runestone. Talking to him names the branches that are open today and teases you about the last trip ("YOU CAME BACK WITH 3 FUEL. THE SERPENT LAUGHED."). His gossip also rides on the dawn ticker beside the lines already there.
 - **Keepsakes.** What realms send home that stays (relics, lit posts, a realm cleared) shows up in the camp: a lit post's rune on the wall, a hearthstone by the reflected hearth. The camp is where you see how far you've come.
 - **Reuses:** the camp scene, the NPC talk card, the dawn ticker.
 

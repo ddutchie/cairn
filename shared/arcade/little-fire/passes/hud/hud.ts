@@ -142,12 +142,14 @@ export function drawHud(f: HudFrame): void {
       e => e.hp > 0 && e.kind === "thief" && !!(e.brain as { campId?: string } | undefined)?.campId,
     );
     const mapPulse = !s.calm && ((s.t >> 4) & 1) ? 1 : 0;
-    const mapAccent = campRaid ? "#ff4d6d" : rimEv ? rimEv.accent : null;
+    // Until the hero first goes in, the World Tree calls from the map each day it can be climbed.
+    const treeCalls = !s.cave && s.realmSystem.rootNew;
+    const mapAccent = campRaid ? "#ff4d6d" : treeCalls ? "#c8b4ff" : rimEv ? rimEv.accent : null;
     if (s.controllerMode === "remote") {
       // Single unified menu hint on Siri Remote (Play/Pause opens HERO · GEAR · CAMP · MAP · GFX).
       const menuRect = { x: mb.x, y: mb.y, w: 48, h: mb.h };
       f.pill(menuRect, "PLAY MENU", { active: s.showSheet, fg: "#fff2a0", border: "#ffb347" });
-      const alertColor = campRaid ? "#ff4d6d" : (s.newSkill || s.newWeapon) ? "#ff8a3d" : rimEv ? rimEv.accent : null;
+      const alertColor = campRaid ? "#ff4d6d" : (s.newSkill || s.newWeapon) ? "#ff8a3d" : treeCalls ? "#c8b4ff" : rimEv ? rimEv.accent : null;
       if (alertColor) {
         f.circle(menuRect.x + menuRect.w - 2, menuRect.y + 2, 3 + mapPulse, "#fff2a0");
         f.circle(menuRect.x + menuRect.w - 2, menuRect.y + 2, 2, alertColor);
@@ -465,7 +467,7 @@ export function drawCompassStrip(f: HudFrame, cam: Cam3D, lx: number, rx: number
     markers.push({ ...s.caveEntrance, label: "OPEN CAVE", col: "#a8eaff", hot: true, showLabel: true });
   }
   const root = s.realmSystem.root;
-  if (root && s.realmSystem.rootOpen && !s.hasAttemptedCave && s.phase === "day") {
+  if (root && s.realmSystem.rootCalls) {
     markers.push({ x: root.x, y: root.y, label: "WORLD TREE", col: "#c8b4ff", hot: true, showLabel: true });
   }
   if (s.edgeEvent && !s.edgeEvent.claimed) {

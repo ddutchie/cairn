@@ -64,6 +64,7 @@ import { drawMapOverlay } from "./passes/hud/map-overlay";
 import { drawCharacterSheet, drawTitle, drawGameOver } from "./passes/hud/panels";
 import { drawSettingsPanel } from "./passes/hud/settings-panel";
 import { drawCave } from "./passes/cave/cave";
+import { inDreamCamp } from "./dream-camp";
 import { drawDreamCamp } from "./passes/realm/dream-camp";
 import { drawStageRealm } from "./passes/realm/stage-realm";
 import { appendSkyBoltLights, skyBoltFlash } from "./passes/projectiles";
@@ -135,7 +136,7 @@ export function pickWeather(weather: WeatherKind, zone: string, height: number, 
   if (weather === "ash") return { type: "ash", intensity: 0.75 };
   if (weather === "squall" || weather === "storm") {
     if (height > SNOW_LINE) return { type: "snow", intensity: weather === "storm" ? 1 : 0.8 };
-    return { type: "rain", intensity: weather === "storm" ? 1 : 0.9 };
+    return { type: "rain", intensity: weather === "storm" ? 0.7 : 0.45 };
   }
   if (zone === "crags") return { type: "ash", intensity: weather === "breeze" ? 0.4 : 0.22 };
   if (weather === "clear" && daylight < 0.55 && (zone === "hollow" || zone === "woods")) return { type: "firefly", intensity: 0.45 };
@@ -326,7 +327,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         riverCenterY: (x) => s.riverCenterY(x),
         riverHalfWidth: (x) => s.riverHalfWidth(x),
         npcFires: s.npcs.map((n) => ({ x: n.fireX, y: n.fireY })),
-        trees: s.trees.map((t) => ({ x: t.x, y: t.y, scale: t.scale })),
+        trees: (s.realmSystem.valleyTrees ?? s.trees).map((t) => ({ x: t.x, y: t.y, scale: t.scale })),
         rocks: s.rocks.map((r) => ({ x: r.x, y: r.y, scale: r.scale })),
         tent: { x: s.tent.x, y: s.tent.y },
         fire: { x: s.fire.x, y: s.fire.y },
@@ -483,7 +484,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const tx = cut ? this.camSX + (cut.x - this.camSX) * ck : this.camSX;
     const ty = cut ? this.camSY + (cut.y - this.camSY) * ck : this.camSY;
     const tz = cut ? this.camSZ + (cut.z - this.camSZ) * ck : this.camSZ;
-    const shotZoom = cut?.kind === "meteor" || cut?.kind === "dawn" ? 0.8 : cut?.kind === "village" ? 1 : 1.15;
+    const shotZoom = cut?.kind === "meteor" || cut?.kind === "dawn" || cut?.kind === "tree" ? 0.8 : cut?.kind === "village" ? 1 : 1.15;
     const zoomNow = this.camZoom + (shotZoom - this.camZoom) * ck + arrival.zoom * (1 - ck);
     const ax = tx + arrival.x * (1 - ck), ay = ty + arrival.y * (1 - ck);
     const shake = s.calm || s.cozyMode || focusNpc || outcome || gearOpen ? 0 : s.shake;
@@ -751,7 +752,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // a z=0 rock plane sits far above the floor and intercepts click rays before they reach pots/tiles.
     if (this.sim.realm && !room) {
       const hit = raycastHeightfield(cam, sx, sy, this.W, this.H, () => 0, { start: 20, maxDist: 600, step: 8, refine: 4 });
-      return hit && this.sim.realmSystem.walkable(hit.x, hit.y) ? { x: hit.x, y: hit.y } : null;
+      return hit && inDreamCamp(hit.x, hit.y) ? { x: hit.x, y: hit.y } : null;
     }
     const heightAt = room
       ? (x: number, y: number) => caveSurfaceAt(room.floor, room.decks, caveTileKey(x, y), this.sim.hero.z)?.z ?? -9999

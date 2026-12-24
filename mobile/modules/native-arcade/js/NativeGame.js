@@ -1309,7 +1309,7 @@ globalThis.nativeGame = {
   setWetGround() {
     sim.weather = "storm";
     renderer.wet = 1;
-    renderer.puddleLevel = 1;
+    renderer.puddleLevel = renderer.rain = 1;
   },
   frame(steps, alpha, residentRiver, residentMeshes, skipBlobShadows, metalSway, shadows, debug, point, pointView, flatTerrain) {
     const frameStart = performance.now();

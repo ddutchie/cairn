@@ -139,7 +139,7 @@ export class WeatherFx {
     // Spawn upwind of the screen edge so slanted streaks cover the far side.
     const x = r() * (w + 24) - 12 - wind * 10;
     if (t === "rain") {
-      return { x, y: anywhere ? r() * h : -8 - r() * 10, vx: wind * 1.6 * depth, vy: (3.2 + r()) * depth, depth, life: 200, hot: false, phase };
+      return { x, y: anywhere ? r() * h : -8 - r() * 10, vx: wind * 1.2 * depth, vy: (2.3 + r() * 0.8) * depth, depth, life: 200, hot: false, phase };
     }
     if (t === "snow") {
       return { x, y: anywhere ? r() * h : -4 - r() * 6, vx: wind * 0.45 * depth, vy: (0.35 + r() * 0.25) * depth, depth, life: 900, hot: false, phase };

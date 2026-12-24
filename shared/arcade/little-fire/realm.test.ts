@@ -1,9 +1,12 @@
 import { playRealm } from "./realm-playthrough";
 import { describe, expect, it } from "vitest";
 import type { LittleFireSave, ValhallaRecord } from "./save";
-import { hearOut } from "./realm-start";
+import { DEMO_DATA } from "../pixel/arcade-data";
+import type { FrameCtx } from "./passes/frame";
+import { drawCampHud } from "./passes/realm/dream-camp";
+import { enterRealm, hearOut, startOnDay } from "./realm-start";
 import { LittleFireSim } from "./sim";
-import { BRANCH_HALF, branchSpot, centerX, DREAM, DREAM_DOOR, inDreamCamp, RATATOSKR, REALM_BRANCHES, REALM_X } from "./dream-camp";
+import { branchSpot, DREAM, DREAM_DOOR, inDreamCamp, inDreamWay, REALM_BRANCHES, REALM_X } from "./dream-camp";
 import { OATH_BY_ID } from "./oaths";
 import { emberLight } from "./tuning";
 import {
@@ -38,12 +41,18 @@ function takeEmbers(sim: LittleFireSim, takes: number) {
   for (let i = 0; i < takes; i++) expect(sim.realmSystem.interact()).toBe(true);
 }
 
+/** Stand the hero at the rainbow window. */
+function toPortal(sim: LittleFireSim) {
+  const { x, y } = branchSpot(REALM_BRANCHES.find(b => b.id === "bifrost")!);
+  Object.assign(sim.hero, { x, y, z: 0 });
+}
+
 /** Out on the bridge with two embers (20 fuel) in the lantern: the first step has been taken. */
 function climbed(fuel = 90) {
   const sim = inCamp(fuel);
   takeEmbers(sim, 2);
-  Object.assign(sim.hero, { x: centerX(4), y: 4, z: 0 });
-  sim.step();
+  toPortal(sim);
+  expect(sim.realmSystem.interact()).toBe(true);
   expect(sim.realm!.crossed).toBe(true);
   return sim;
 }
@@ -58,6 +67,58 @@ function toKeeper(sim: LittleFireSim) {
 }
 
 describe("The World Tree's root", () => {
+  /** Act II's first morning, its card on screen. */
+  function actTwo(calm = false) {
+    const sim = new LittleFireSim(SIZE);
+    sim.calm = calm;
+    sim.startGame("melee");
+    while (sim.storyCard) { sim.step(); sim.dismissStoryCard(); }
+    sim.day = ROOT_DAY;
+    (sim as unknown as { openActCard(): void }).openActCard();
+    expect(sim.storyCard).toBeTruthy();
+    return sim;
+  }
+  const closeCard = (sim: LittleFireSim) => { for (let i = 0; i < 90 && sim.storyCard; i++) { sim.step(); sim.dismissStoryCard(); } };
+
+  it("breaks the ground in its own cutaway once Act II's card closes, and only then", () => {
+    const sim = actTwo();
+    expect(sim.treeRisen).toBe(0);
+    expect(sim.realmSystem.rootCalls).toBe(false);
+    closeCard(sim);
+    for (let i = 0; i < 3; i++) sim.step();
+    expect(sim.cutaway?.kind).toBe("tree");
+    expect(sim.cutaway).toMatchObject({ x: sim.realmSystem.root!.x });
+    expect(sim.bannerText).toContain("WORLD TREE");
+    const t = sim.t;
+    for (let i = 0; i < 400 && sim.cutaway; i++) sim.step();
+    expect(sim.cutaway).toBeNull();
+    // The world waited for it.
+    expect(sim.t - t).toBeLessThanOrEqual(400);
+    expect(sim.treeRisen).toBe(1);
+    expect(sim.realmSystem.rootNew).toBe(true);
+    for (let i = 0; i < 60; i++) sim.step();
+    expect(sim.cutaway).toBeNull();
+  });
+
+  it("only names the way under Reduce Motion", () => {
+    const sim = actTwo(true);
+    closeCard(sim);
+    for (let i = 0; i < 3; i++) sim.step();
+    expect(sim.cutaway).toBeNull();
+    expect(sim.bannerText).toContain("WORLD TREE");
+    expect(sim.treeRisen).toBe(1);
+  });
+
+  it("calls from the map until the hero first goes in", () => {
+    const sim = atRoot();
+    expect(sim.realmSystem.rootNew).toBe(true);
+    sim.climbWorldTree();
+    Object.assign(sim.hero, { x: DREAM_DOOR.x + 10, y: DREAM_DOOR.y, z: 0 });
+    sim.realmSystem.interact();
+    expect(sim.realmSystem.rootCalls).toBe(true);
+    expect(sim.realmSystem.rootNew).toBe(false);
+  });
+
   it("is placed with every world and opens at dawn of Act II", () => {
     const sim = atRoot(ROOT_DAY - 1);
     expect(sim.nearRoot).toBe(false);
@@ -103,8 +164,50 @@ describe("The World Tree's root", () => {
 describe("The dream camp at the roots", () => {
   it("lies far off the valley's map", () => {
     expect(DREAM.x).toBeGreaterThan(REALM_X - 100);
-    expect(inDreamCamp(centerX(-10), -10)).toBe(true);
-    expect(inDreamCamp(centerX(-10) + 60, -10)).toBe(false);
+    expect(inDreamCamp(DREAM.x, DREAM.y + DREAM.r + 5)).toBe(false);
+  });
+
+  it("stands everything where the valley's camp has it, runestone and all", () => {
+    const worlds = new Set<number>();
+    for (let n = 1; n <= 16; n++) {
+      const sim = new LittleFireSim({ ...SIZE, projects: DEMO_DATA.projects.map(p => ({ ...p, id: `${p.id}-${n}`, name: `${p.name} ${n}` })) });
+      worlds.add(sim.seed);
+      sim.startGame("melee");
+      sim.day = ROOT_DAY;
+      const near = sim.trees.filter(t => t.respawnTimer <= 0 && Math.hypot(t.x, t.y) < DREAM.r - 8 && !inDreamWay(DREAM.x + t.x, DREAM.y + t.y)).map(t => t.id);
+      const root = sim.realmSystem.root!;
+      Object.assign(sim.hero, { x: root.x, y: root.y - 20 });
+      expect(sim.climbWorldTree()).toBe(true);
+      const rs = sim.realmSystem, { trees, rocks } = rs.reflection;
+      // Only the arches' and the doorway's own spots are cleared.
+      expect(trees.map(t => t.id)).toEqual(near);
+      const stone = rocks.filter(r => r.kind === "runestone");
+      expect(stone).toHaveLength(1);
+      expect(Math.sign(stone[0].y)).toBe(sim.riverSide);
+      expect(rs.ratatoskr).toEqual({ x: DREAM.x + stone[0].x, y: DREAM.y + stone[0].y });
+      // What stands there stops the hero, as at home.
+      expect(rs.walkable(DREAM.x + sim.tent.x, DREAM.y + sim.tent.y)).toBe(false);
+      expect(rs.walkable(DREAM.x, DREAM.y)).toBe(false);
+      for (const t of trees) expect(rs.walkable(DREAM.x + t.x, DREAM.y + t.y)).toBe(false);
+      for (const b of REALM_BRANCHES) { const p = branchSpot(b); expect(rs.walkable(p.x, p.y)).toBe(true); }
+      expect(rs.walkable(DREAM_DOOR.x, DREAM_DOOR.y)).toBe(true);
+      // However thick the trees, there is a way from where the hero wakes to the hearth and to every arch.
+      const step = 5, seen = new Set<string>(), queue: [number, number][] = [[0, 0]];
+      while (queue.length) {
+        const [i, j] = queue.pop()!, key = `${i}:${j}`;
+        if (seen.has(key) || !rs.walkable(sim.hero.x + i * step, sim.hero.y + j * step)) continue;
+        seen.add(key);
+        queue.push([i + 1, j], [i - 1, j], [i, j + 1], [i, j - 1]);
+      }
+      const reached = (x: number, y: number, by: number) => [...seen].some(k => {
+        const [i, j] = k.split(":").map(Number);
+        return Math.hypot(sim.hero.x + i * step - x, sim.hero.y + j * step - y) < by;
+      });
+      expect(reached(DREAM.x, DREAM.y, 30), `hearth, world ${n}`).toBe(true);
+      expect(reached(rs.ratatoskr.x, rs.ratatoskr.y, 24), `runestone, world ${n}`).toBe(true);
+      for (const b of REALM_BRANCHES) { const p = branchSpot(b); expect(reached(p.x, p.y, 10), `${b.id}, world ${n}`).toBe(true); }
+    }
+    expect(worlds.size).toBe(16);
   });
 
   it("takes the ember from the reflected hearth, a share at a time", () => {
@@ -124,20 +227,16 @@ describe("The dream camp at the roots", () => {
     expect(sim.fire.fuel).toBe(HEARTH_KEEP + 4);
   });
 
-  it("holds the hero back at the branch's end until the lantern is lit", () => {
+  it("keeps the rainbow window shut until the lantern is lit", () => {
     const sim = inCamp();
-    const p = { x: centerX(-14), y: -14 };
-    Object.assign(sim.hero, { x: p.x, y: p.y, z: 0 });
+    toPortal(sim);
     expect(sim.realmSystem.needsEmber).toBe(true);
-    sim.setKey("KeyW", true);
-    for (let i = 0; i < 60; i++) sim.step();
-    expect(sim.hero.y).toBeLessThan(0);
+    expect(sim.realmSystem.interact()).toBe(false);
     expect(sim.realm!.crossed).toBe(false);
-    sim.setKey("KeyW", false);
     takeEmbers(sim, 1);
-    Object.assign(sim.hero, { x: p.x, y: p.y, z: 0 });
-    sim.setKey("KeyW", true);
-    for (let i = 0; i < 60; i++) sim.step();
+    toPortal(sim);
+    expect(sim.realmSystem.needsEmber).toBe(false);
+    expect(sim.realmSystem.interact()).toBe(true);
     expect(sim.realm!.rooms).toBeDefined();
     expect(sim.realm!.crossed).toBe(true);
     expect(sim.hasAttemptedCave).toBe(true);
@@ -262,13 +361,13 @@ describe("Saved climbs", () => {
     };
     const sim = inCamp();
     takeEmbers(sim, 2);
-    Object.assign(sim.hero, { x: RATATOSKR.x, y: RATATOSKR.y - 10 });
+    Object.assign(sim.hero, { x: sim.realmSystem.ratatoskr.x, y: sim.realmSystem.ratatoskr.y - 10 });
     expect(sim.realmSystem.talkToRatatoskr()).toBe(true);
     for (let i = 0; i < 35; i++) sim.step();
     expect(sim.dismissStoryCard()).toBe(true);
     // Complete a crossing with 3 ember left.
-    Object.assign(sim.hero, { x: centerX(4), y: 4, z: 0 });
-    sim.step();
+    toPortal(sim);
+    expect(sim.realmSystem.interact()).toBe(true);
     sim.realm!.ember = 3;
     toKeeper(sim);
     expect(hearOut(sim)).toBe(true);
@@ -298,7 +397,7 @@ describe("The dream camp hub and Ratatoskr", () => {
   it("opens Ratatoskr's card naming open branches and reacting to the last trip", () => {
     const sim = atRoot(ROOT_DAY);
     sim.realmSystem.climb();
-    Object.assign(sim.hero, { x: RATATOSKR.x, y: RATATOSKR.y - 10 });
+    Object.assign(sim.hero, { x: sim.realmSystem.ratatoskr.x, y: sim.realmSystem.ratatoskr.y - 10 });
     expect(sim.realmSystem.atRatatoskr).toBe(true);
     expect(sim.realmSystem.interact()).toBe(true);
     expect(sim.storyCard?.title).toBe("RATATOSKR");
@@ -310,6 +409,30 @@ describe("The dream camp hub and Ratatoskr", () => {
     expect(sim.realmSystem.ratatoskrCard().lines[0]).toContain("SPARK");
     sim.realmSystem.lastTrip = { outcome: "heimdall", emberLeft: 3, day: ROOT_DAY };
     expect(sim.realmSystem.ratatoskrCard().lines[0]).toContain("3 FIRE");
+  });
+
+  it("puts Ratatoskr's card on screen in the camp, and takes it off again", () => {
+    const sim = new LittleFireSim(SIZE);
+    startOnDay(sim, 10);
+    expect(enterRealm(sim, "camp")).toBe(true);
+    const at = sim.realmSystem.ratatoskr;
+    Object.assign(sim.hero, { x: at.x, y: at.y - 20, z: 0 });
+    const shown = () => {
+      const drawn: string[] = [];
+      const write = (text: string) => { drawn.push(text); };
+      const clip = (_x: number, _y: number, _w: number, _h: number, draw: () => void) => draw();
+      const frame = { sim, W: SIZE.width, H: SIZE.height, text: write, textC: write, clip };
+      // Shapes are not looked at: every other draw call does nothing.
+      drawCampHud(new Proxy(frame, { get: (f, key) => Reflect.get(f, key) ?? (() => {}) }) as unknown as FrameCtx);
+      return drawn;
+    };
+    expect(shown()).not.toContain("RATATOSKR");
+    expect(sim.realmSystem.interact()).toBe(true);
+    expect(shown()).toContain("RATATOSKR");
+    for (let i = 0; i < 120 && !sim.storyCardReady; i++) sim.step();
+    expect(shown()).toContain("TAP TO CONTINUE");
+    expect(sim.dismissStoryCard()).toBe(true);
+    expect(shown()).not.toContain("RATATOSKR");
   });
 
   it("detects when standing at a northern realm branch", () => {
@@ -409,8 +532,8 @@ describe("Helheim, Valhalla gate, and Bound Ember oath", () => {
     sim.realmSystem.climb();
     Object.assign(sim.hero, { x: DREAM.x, y: DREAM.y });
     sim.realmSystem.takeEmber();
-    Object.assign(sim.hero, { x: centerX(4), y: 4, z: 0 });
-    sim.step();
+    toPortal(sim);
+    expect(sim.realmSystem.interact()).toBe(true);
     toKeeper(sim);
     expect(hearOut(sim)).toBe(true);
     expect(sim.storyCard?.title).toBe("VALHALLA GATE");
@@ -493,14 +616,13 @@ describe("blows in a realm", () => {
     expect(sim.realmSystem.lastTrip).toMatchObject({ destination: "bifrost", cause: "blow", outcome: "fell" });
   });
 
-  it("slides a hero knocked down, but never off the branch", () => {
+  it("slides a hero knocked down, but never off the clearing", () => {
     const sim = inCamp();
-    Object.assign(sim.hero, { x: centerX(-40), y: -40, z: 0 });
+    Object.assign(sim.hero, { x: DREAM.x + DREAM.r - 4, y: DREAM.y, z: 0 });
     blows(sim).knockHeroDown(sim.hero.x - 10, sim.hero.y);
     for (let i = 0; i < 20; i++) {
       sim.step();
       expect(inDreamCamp(sim.hero.x, sim.hero.y)).toBe(true);
     }
-    expect(Math.abs(sim.hero.x - centerX(sim.hero.y))).toBeLessThanOrEqual(BRANCH_HALF);
   });
 });

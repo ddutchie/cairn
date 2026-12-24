@@ -1,5 +1,5 @@
 /** Straight into a World Tree realm, geared for the day: for tests and the native prototype. */
-import { centerX, DREAM } from "./dream-camp";
+import { DREAM } from "./dream-camp";
 import { equipFor } from "./loadout";
 import type { HeroClass } from "./models";
 import type { LittleFireSim } from "./sim";
@@ -38,10 +38,6 @@ export function enterRealm(sim: LittleFireSim, id: RoomRealmId | "camp"): boolea
     case "muspelheim": return rs.enterMuspelheim();
     case "jotunheim": return rs.enterJotunheim();
     case "niflheim": return rs.enterNiflheim();
-    case "bifrost":
-      // No arch: the bridge starts where the branch ends.
-      Object.assign(sim.hero, { x: centerX(4), y: 4, z: 0 });
-      sim.step();
-      return !!sim.realm?.rooms;
+    case "bifrost": return rs.enterBifrost();
   }
 }

@@ -1,3 +1,4 @@
+import { TENT } from "./systems/refuge";
 import type { AttractMode } from "./attract";
 import { ScrollView } from "../pixel/scroll-view";
 import { SlowMotion } from "../pixel/slow-motion";
@@ -76,7 +77,7 @@ import { CaveMode } from "./systems/cave";
 import { FoeSystem } from "./systems/foes";
 import { StormSystem, type Windbreak } from "./systems/storm";
 import { VillageSystem, type Beam } from "./systems/village";
-import { GRATE_DAMAGE_MULT, HEARTH_KEEP, HEARTHSTONE_FUEL, HELHEIM_DAY, RealmSystem, type RealmCtx } from "./systems/realm";
+import { GRATE_DAMAGE_MULT, HEARTH_KEEP, HEARTHSTONE_FUEL, HELHEIM_DAY, RealmSystem, ROOT_DAY, type RealmCtx } from "./systems/realm";
 import { StageSystem } from "./systems/stage";
 import { NO_TILES, type TileStage } from "./stage";
 import { valhallaLine } from "./acts";
@@ -661,11 +662,7 @@ export class LittleFireSim implements RendererPort {
     hurtTimer: 0,
   };
 
-  tent = {
-    x: -36,
-    y: -30,
-    yaw: 0.65,
-  };
+  tent = { ...TENT };
 
   day = 1;
   caveEntrances: { x: number; y: number; z: number }[] = [];
@@ -2423,6 +2420,8 @@ export class LittleFireSim implements RendererPort {
   /** The fleeing guardian, while its escape plays: the cave camera follows it (`passes/cave/cave.ts`). */
   get guardianEscape() { return this.caveMode.guardianEscape; }
   meteorFall(): { x: number; y: number; z: number; u: number } | null { return this.cutawaySystem.meteorFall(); }
+  /** How far the World Tree's root has risen from the ground, 0..1. */
+  get treeRisen(): number { return this.realmSystem.revealing ? 0 : this.cutawaySystem.treeRisen; }
   skipCutaway(): void { this.cutawaySystem.skip(); }
 
   get nearbyRunestone(): RockProp | null { return this.storySystem.nearbyRunestone; }
@@ -3862,7 +3861,11 @@ export class LittleFireSim implements RendererPort {
     this.clearMovementInput();
     this.storySystem.openStoryCard(outcome);
   }
-  private openActCard(): void { this.storySystem.openActCard(); }
+  private openActCard(): void {
+    this.storySystem.openActCard();
+    // Shown once the act's card closes.
+    if (this.day === ROOT_DAY) this.realmSystem.revealing = !!this.realmSystem.root && this.realmSystem.climbs === 0;
+  }
   private openValhallaDawn(showCutaway = true): void { this.storySystem.openValhallaDawn(showCutaway); }
   private openValhallaCard(): void { this.storySystem.openValhallaCard(); }
 
@@ -4261,6 +4264,7 @@ export class LittleFireSim implements RendererPort {
       if (this.realm && Math.floor(this.hero.walkPhase / Math.PI) > foot) this.soundSystem.stepSound();
       return;
     }
+    if (this.realmSystem.revealRoot()) return;
     const dayBefore = this.day;
     this.clockSystem.stepClock();
     if (this.cutaway) return;

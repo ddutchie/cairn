@@ -8,6 +8,7 @@ import { PixelPainter } from "../../../pixel/painter";
 import { FOG_CELL, FOG_SIGHT } from "../../fog";
 import { HERO_SPECS } from "../../models";
 import { WORLD_R } from "../../sim";
+import { compassDir } from "../../systems/rim";
 import { drawCharacterFrame, drawStatChip, type PanelsFrame } from "./panels";
 
 export function drawMap(f: PanelsFrame, embedded = false): void {
@@ -178,6 +179,19 @@ export function drawMap(f: PanelsFrame, embedded = false): void {
       f.textC("CAVE", clamp(x, cx - R + 14, cx + R - 14), y - 10, "#a8eaff");
     }
   }
+  // The World Tree is tall enough to be known from anywhere once it stands.
+  const { root, rootOpen, rootCalls, rootNew, revealing } = s.realmSystem;
+  if (root && rootOpen && !revealing) {
+    const [tx, ty] = at(root.x, root.y);
+    const col = rootCalls ? "#c8b4ff" : "#7d7396";
+    f.rect(tx - 1, ty - 1, 3, 5, col);
+    f.circle(tx, ty - 3, 3, col);
+    if (rootCalls) {
+      const pulse = rootNew && !s.calm && ((s.t >> 4) & 1) ? 1 : 0;
+      f.strokeRect(tx - 5 - pulse, ty - 8 - pulse, 11 + pulse * 2, 14 + pulse * 2, col);
+      f.textC("WORLD TREE", clamp(tx, cx - R + 26, cx + R - 26), ty - 16 < cy - R + 2 ? ty + 9 : ty - 16, col);
+    }
+  }
   if (s.edgeEvent && !s.edgeEvent.claimed) {
     const [ex, ey] = at(s.edgeEvent.x, s.edgeEvent.y);
     const pulse = !s.calm && ((s.t >> 3) & 1) ? 1 : 0;
@@ -223,13 +237,16 @@ export function drawMap(f: PanelsFrame, embedded = false): void {
   // Right / bottom insight column matching Hero / Gear / Camp.
   let y = wide ? panel.y + 36 : mapWin.y + mapWin.h + 6;
   const beaconH = wide ? 24 : 22;
-  const beaconBorder = s.edgeEvent && !s.edgeEvent.claimed
+  const beaconBorder = rootNew ? "#c8b4ff" : s.edgeEvent && !s.edgeEvent.claimed
     ? s.edgeEvent.accent
     : openCaveKnown ? "#a8eaff"
     : bramKnown && s.rimNomad && !s.rimNomad.tradedToday ? s.rimNomad.accent
     : "#36445e";
   f.bevelPanel({ x: colX, y, w: colW, h: beaconH }, { bg: "#182136", border: beaconBorder, shadow: false });
-  if (s.edgeEvent && !s.edgeEvent.claimed) {
+  if (rootNew && root) {
+    f.text(fit(`WORLD TREE · ${compassDir(root.x - s.fire.x, root.y - s.fire.y)}`, colW - 10), colX + 5, y + 4, "#c8b4ff");
+    f.text(fit("ITS ROOT IS OPEN TODAY", colW - 10), colX + 5, y + 13, "#ecf2ff", 1, null);
+  } else if (s.edgeEvent && !s.edgeEvent.claimed) {
     f.text(fit(`RIM EVENT · ${s.edgeEvent.dirLabel}`, colW - 10), colX + 5, y + 4, s.edgeEvent.accent);
     f.text(fit(s.edgeEvent.title.toUpperCase(), colW - 10), colX + 5, y + 13, "#ecf2ff", 1, null);
   } else if (openCaveKnown) {

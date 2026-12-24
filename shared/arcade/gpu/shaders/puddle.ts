@@ -16,32 +16,33 @@ float landShelter(vec2 world) {
   float v = texelFetch(uPuddleMap, cell, 0).r;
   return v > 0.0 && v < 0.5 ? clamp(v * (255.0 / 120.0), 0.0, 1.0) : 0.0;
 }
-/** Raindrop rings: each 3-unit cell may hold a drop, its ring spreading and fading over ~1 s. */
-vec2 rainRings(vec2 world, float time, float rain) {
-  if (rain <= 0.01) return vec2(0.0);
-  vec2 g = world / 3.0;
+/** Raindrop rings: each 7-unit cell may hold a drop, its ring spreading and fading over ~1 s. xy: ripple slope, z: the bright crest. */
+vec3 rainRings(vec2 world, float time, float rain) {
+  if (rain <= 0.01) return vec3(0.0);
+  vec2 g = world / 7.0;
   vec2 first = floor(g - 0.5);
-  vec2 slope = vec2(0.0);
+  vec3 rings = vec3(0.0);
   for (int i = 0; i < 4; i++) {
     vec2 c = first + vec2(float(i & 1), float(i >> 1));
     float h = fract(sin(dot(c, vec2(127.1, 311.7))) * 43758.5453);
     float h2 = fract(sin(dot(c, vec2(269.5, 183.3))) * 43758.5453);
-    float life = time * 1.1 + h * 7.0;
+    float life = time * 0.6 + h * 7.0;
     float ph = fract(life);
     // A new drop lands each cycle; only some cells get one, more in heavier rain.
-    if (fract(sin(floor(life) * 12.9898 + h2 * 78.233) * 43758.5453) > rain * 0.85) continue;
-    vec2 d = world - (c + 0.25 + 0.5 * vec2(h, h2)) * 3.0;
+    if (fract(sin(floor(life) * 12.9898 + h2 * 78.233) * 43758.5453) > rain * 0.5) continue;
+    vec2 d = world - (c + 0.25 + 0.5 * vec2(h, h2)) * 7.0;
     float r = length(d);
-    float x = (r - ph * 1.8) / 0.32;
+    // Wide enough to cover one of the game's chunky pixels.
+    float x = (r - 0.3 - ph * 3.8) / 0.9;
     float w = exp(-x * x) * (1.0 - ph) * (1.0 - ph);
-    slope += (r > 0.001 ? d / r : vec2(0.0)) * (w * sin(x * 2.4) * 0.55);
+    rings += vec3((r > 0.001 ? d / r : vec2(0.0)) * (w * sin(x * 2.4) * 0.7), w);
   }
-  return slope;
+  return rings;
 }
-/** How much of the ground's wetness gathers here, 0.35..1: broad, uneven patches. */
+/** How much of the ground's wetness gathers here, 0.25..1: broad, uneven patches. */
 float wetPatch(vec2 world) {
-  float a = sin(world.x * 0.11 + 1.7 * sin(world.y * 0.07)) + sin(world.y * 0.13 + 1.3 * sin(world.x * 0.09));
-  return 0.35 + 0.65 * smoothstep(-0.9, 1.3, a);
+  float a = sin(world.x * 0.17 + 1.7 * sin(world.y * 0.11)) + sin(world.y * 0.19 + 1.3 * sin(world.x * 0.14));
+  return 0.25 + 0.75 * smoothstep(-0.3, 0.8, a);
 }
 float puddleCellFill(float fill, float mark) {
   float depth = clamp((mark - 0.55) / 0.45, 0.0, 1.0);
@@ -68,11 +69,11 @@ float puddleMask(vec2 world) {
     float d = length(offset);
     float cf = puddleCellFill(fill, mark);
     if (cf <= 0.0) continue;
-    float radius = mix(0.12, 0.45, cf) * mix(0.84, 1.0, mark);
+    float radius = mix(0.16, 0.72, cf) * mix(0.84, 1.0, mark);
     float margin = radius - d;
     second = max(second, min(margin, closest));
     closest = max(closest, margin);
-    strength = max(strength, mark * sqrt(cf) * (1.0 - smoothstep(0.48, 0.78, d)));
+    strength = max(strength, mark * sqrt(cf) * (1.0 - smoothstep(0.72, 1.0, d)));
   }
   // Close the saddle between two nearby puddles as the ground saturates.
   float blend = 0.52 * fill * fill;

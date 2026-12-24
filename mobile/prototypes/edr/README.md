@@ -170,7 +170,9 @@ The regular **A Little Fire** scene stores a local run and high score.
 shared arcade cues and ambience recipes through Web Audio. Touch the game once
 to start audio on iOS. The app forwards gameplay haptics and pauses the
 simulation and audio when its scene goes inactive. Use **Mute** or
-`--muted` for a silent benchmark.
+`--muted` for a silent benchmark. The **Metal** scene plays through the app's
+own `SoundEngine.swift` instead and needs no first touch. Like Cairn, it is
+silent when the phone is on silent. `--audio-levels` prints its levels.
 
 ### Native simulation probe
 

@@ -41,7 +41,7 @@ describe("mist and blizzard", () => {
     const { SNOW_LINE } = await import("./weather");
     expect(pickWeather("storm", "clearing", SNOW_LINE + 1)).toEqual({ type: "snow", intensity: 1 });
     expect(pickWeather("squall", "clearing", SNOW_LINE + 1)).toEqual({ type: "snow", intensity: 0.8 });
-    expect(pickWeather("storm", "clearing", 0)).toEqual({ type: "rain", intensity: 1 });
+    expect(pickWeather("storm", "clearing", 0)).toEqual({ type: "rain", intensity: 0.7 });
 
     const sim = new LittleFireSim({ ...SIZE, projects: DEMO_DATA.projects });
     sim.startGame("melee");

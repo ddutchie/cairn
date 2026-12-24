@@ -11,7 +11,7 @@ import { hash2, mulberry32, rgb } from "../../../pixel/terrain";
 import { caveTileKey } from "../../cave";
 import { type Bifrost, DOUSE_TICKS, DRINK_TICKS, POST_WARMTH, RIM_WARN, SHARD_DEEP, SHARD_HALF, VOID_GUST_WARN } from "../../systems/realms/bifrost";
 import { addTube } from "../world-tree";
-import { BANDS, drawVoid, getBranchArchMesh, glowBox } from "./dream-camp";
+import { BANDS, drawRainbowWindow, drawVoid, getBranchArchMesh, glowBox } from "./dream-camp";
 import { floorRing, mesh, type RealmKit } from "./kit";
 import { buildNoLod } from "./shared";
 
@@ -352,6 +352,8 @@ export const BIFROST_KIT: RealmKit<Bifrost> = {
     const { fb, sim: s } = f, h = s.hero, t = s.calm ? 0 : s.animT;
     drawVoid(f, cam, h.y, () => realm.at("K")[0].x);
     drawBelow(f, cam, realm);
+    // The way back is the same window the hero came through.
+    for (const at of realm.at("R")) drawRainbowWindow(f, cam, at.x, at.y + 10, at.z + 1.2, 0, 1);
     for (const at of realm.shards) {
       if (Math.abs(at.y - h.y) > 230) continue;
       const k = 0.35 + 0.65 * realm.glow(at.x, at.y), was = fb.glowPaint;

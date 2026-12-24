@@ -1,6 +1,6 @@
 /** Shared by the route tests and the offline video recorder. Advance one sim tick per yield. */
 import { caveBotStep } from "./autopilot";
-import { branchSpot, centerX, DREAM, REALM_BRANCHES, type RealmBranchId } from "./dream-camp";
+import { branchSpot, DREAM, REALM_BRANCHES, type RealmBranchId } from "./dream-camp";
 import { equipFor } from "./loadout";
 import type { HeroClass } from "./models";
 import { RoomBot, type Side } from "./realm-bot";
@@ -49,8 +49,17 @@ export function* playRealm(s: LittleFireSim, id: RealmBranchId | "helheim", hero
     s.setKey("KeyW", dy > 1.5);
     s.setKey("KeyS", dy < -1.5);
   }
-  for (let i = 0; i < 60 && s.hero.x < DREAM.x - 2; i++) {
-    move(DREAM.x, DREAM.y);
+  /** Towards a spot, stepping sideways for a moment when a trunk or stone stops the hero. */
+  let last = { x: 0, y: 0 }, around = 0;
+  function walk(x: number, y: number) {
+    const h = s.hero;
+    if (Math.hypot(h.x - last.x, h.y - last.y) < 0.2) around = 14;
+    last = { x: h.x, y: h.y };
+    if (around-- > 0) move(h.x + (y - h.y), h.y - (x - h.x));
+    else move(x, y);
+  }
+  for (let i = 0; i < 200 && !rs.atHearth; i++) {
+    walk(DREAM.x, DREAM.y);
     yield "camp";
   }
   const shares = id === "muspelheim" ? 1 : 3;
@@ -60,19 +69,14 @@ export function* playRealm(s: LittleFireSim, id: RealmBranchId | "helheim", hero
     yield "take";
   }
   const arch = branchSpot(REALM_BRANCHES.find(b => b.id === id)!);
-  for (let i = 0; i < 120 && rs.nearBranch?.id !== id; i++) {
-    move(arch.x, arch.y);
+  for (let i = 0; i < 400 && rs.nearBranch?.id !== id; i++) {
+    walk(arch.x, arch.y);
     yield "approach";
   }
   if (rs.nearBranch?.id !== id) throw Error("Wrong arch");
   move(s.hero.x, s.hero.y);
   yield "arch";
-  if (id !== "bifrost" && !rs.interact()) throw Error("Branch closed");
-  // The Bifröst has no arch: its bridge starts where the branch ends.
-  for (let i = 0; i < 200 && !s.realm?.rooms; i++) {
-    move(centerX(s.hero.y + 6), s.hero.y + 6);
-    yield "branch";
-  }
+  if (!rs.interact()) throw Error("Branch closed");
   const bot = new RoomBot(side);
   move(s.hero.x, s.hero.y);
   for (let i = 0; i < 60 * 240 && s.realm; i++) {

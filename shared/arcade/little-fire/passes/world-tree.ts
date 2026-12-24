@@ -189,6 +189,9 @@ export function facing(_x: number, _y: number): number {
   return 0;
 }
 
+/** How far down the root starts when it breaks the ground. */
+const ROOT_DEPTH = 170;
+
 export function drawWorldTree(f: RootFrame): void {
   const { sim: s, fb, cam } = f;
   const root = s.realmSystem.root;
@@ -198,9 +201,11 @@ export function drawWorldTree(f: RootFrame): void {
   if (Math.hypot(root.x - focus.x, root.y - focus.y) >= 900) return;
   // The root breaks through the ground at dawn of Act II.
   if (s.day < ROOT_DAY) return;
+  const risen = s.treeRisen;
+  if (risen <= 0) return;
   const yaw = facing(root.x, root.y);
-  fb.drawMesh(cam, getRootMesh(), root.x, root.y, root.z, yaw, 1, 1.05);
-  if (s.phase !== "day" || s.hasAttemptedCave) return;
+  fb.drawMesh(cam, getRootMesh(), root.x, root.y, root.z - ROOT_DEPTH * (1 - risen), yaw, 1, 1.05);
+  if (risen < 1 || s.phase !== "day" || s.hasAttemptedCave) return;
   // Shimmering portal inner glow + glowing Norse runes along the arch while the climb is open today.
   const lights = fb.lights;
   const glow = fb.glowPaint;

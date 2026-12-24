@@ -6,7 +6,7 @@ import type { SeededRandom } from "../../pixel/terrain";
 import type { StoryCard } from "../sim";
 
 export interface Cutaway {
-  kind: "boss" | "meteor" | "village" | "cavern" | "dawn";
+  kind: "boss" | "meteor" | "village" | "cavern" | "dawn" | "tree";
   card?: StoryCard;
   foeId?: number;
   x: number;
@@ -24,8 +24,10 @@ export interface Cutaway {
  */
 const CARD_AT = { village: 72, cavern: 56 } as const;
 /** Cutaway lengths in ticks, and where in a meteor's the rock lands (a share of its length). */
-export const CUTAWAY_TICKS = { boss: 120, meteor: 196, village: 194, cavern: 134, dawn: 134 } as const;
+export const CUTAWAY_TICKS = { boss: 120, meteor: 196, village: 194, cavern: 134, dawn: 134, tree: 210 } as const;
 export const METEOR_IMPACT_AT = 0.5;
+/** When the World Tree's root starts to break the ground in its cutaway, and how long it takes to stand. */
+export const TREE_RISE = { at: 44, len: 84 } as const;
 export const METEOR_APPROACH = { x: 94, y: 32, z: 120 } as const;
 
 export interface CutawayCtx {
@@ -95,6 +97,14 @@ export class CutawaySystem {
     };
   }
 
+  /** How far the World Tree's root has risen, 0..1: all the way but in its own cutaway. */
+  get treeRisen(): number {
+    const c = this.active;
+    if (c?.kind !== "tree") return 1;
+    const u = Math.min(1, Math.max(0, (c.t - TREE_RISE.at) / TREE_RISE.len));
+    return 1 - (1 - u) ** 3;
+  }
+
   /** Cut the trip short: the camera comes straight back. */
   skip(): void {
     const c = this.active;
@@ -133,12 +143,23 @@ export class CutawaySystem {
       this.ctx.rand.state = randomState;
       this.ctx.shake = Math.max(this.ctx.shake, 3);
     }
+    if (c.kind === "tree") this.treeBreaksGround(c);
     if (c.t >= c.len) this.finish(c);
   }
 
   private finish(c: Cutaway): void {
     this.active = null;
     if (c.card && !this.ctx.storyCard) this.ctx.openStoryCard(c.card);
+  }
+
+  private treeBreaksGround(c: Cutaway): void {
+    const since = c.t - TREE_RISE.at;
+    if (since === 0) this.ctx.events.push("sting-cave");
+    if (since < 0 || since > TREE_RISE.len * 0.7 || since % 12) return;
+    const randomState = this.ctx.rand.state;
+    this.ctx.dust(c.x + (since % 24 ? 18 : -18), c.y + 6, c.z, "#a0907c", 14, 1.6);
+    this.ctx.rand.state = randomState;
+    this.ctx.shake = Math.max(this.ctx.shake, 3);
   }
 
   private meteorLands(c: Cutaway): void {

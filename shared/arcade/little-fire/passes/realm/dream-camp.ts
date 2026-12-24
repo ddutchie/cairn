@@ -1,7 +1,7 @@
 /**
- * The dream camp at the World Tree's roots, drawn: the reflected hearth, the
- * tent, the doorway back out, an arch to each realm, and the first branch with
- * the Bifröst going on from its end. The rules are in `systems/realm.ts`; the
+ * The dream camp at the World Tree's roots, drawn: the valley's camp as the
+ * seed laid it out, the doorway back out, and an arch to each realm, the
+ * Bifröst's a window of rainbow light. The rules are in `systems/realm.ts`; the
  * layout in `dream-camp.ts`. It owns the frame from sky to HUD.
  */
 import { textWidth } from "../../../pixel/font";
@@ -15,41 +15,47 @@ import { drawMovingRig } from "../../../pixel/rig";
 import { hash2, mulberry32, rgb } from "../../../pixel/terrain";
 import { drawVoxelFlame } from "../../../pixel/voxels";
 import {
-  BRANCH_FROM, BRANCH_HALF, branchSpot, centerX, DREAM, DREAM_DOOR, DREAM_TENT, heading, RATATOSKR, REALM_BRANCHES,
+  branchSpot, DREAM, DREAM_DOOR, REALM_BRANCHES,
 } from "../../dream-camp";
 import { EMBER_MAX, EMBER_STEP, HEARTH_KEEP } from "../../systems/realm";
+import { getForestMeshes } from "../../models";
+import { TENT } from "../../systems/refuge";
+import { drawHearthGifts, drawPennants, drawWindbreak } from "../camp";
 import type { FrameCtx } from "../frame";
 import { drawHeroSkillWisps, evaluateHero } from "../hero";
 import { drawActionButton, drawHudHealth } from "../hud/hud";
+import { drawStoryCard } from "../hud/overlays";
+import { rockStaticMesh, treeMeshFor } from "../props";
 import { drawUsables, drawUsePointer, type Usable } from "../usable";
 import { addTube } from "../world-tree";
 import { budgetRealmLights, buildNoLod, drawBoundEmberHud, drawRealmFx, drawRealmOverlay, lanternFlicker } from "./shared";
 
-import { getCoalKeepsakeMesh, getFrostKeepsakeMesh, getGrateKeepsakeMesh, getStoneKeepsakeMesh } from "./keepsakes";
+import { getCoalKeepsakeMesh, getFrostKeepsakeMesh } from "./keepsakes";
 
 type V3 = [number, number, number];
 
-/** Deck pieces: this long along the bridge, each cut into six bands of colour across it. */
-const PIECE = 12;
-/** Half the bridge's width, and how far of it shows from the branch. */
-const DECK_HALF = 15, BRIDGE_SEEN = 216;
+/** The rainbow, from its outside in. */
 export const BANDS = ["#ff5f6b", "#ffa24a", "#ffe066", "#72e08e", "#5ab4ff", "#b07cff"] as const;
 
-const pieceMeshes = new Map<number, Mesh3D>();
+let windowMeshes: Mesh3D[] | null = null;
 let campMesh: Mesh3D | null = null;
 let doorMesh: Mesh3D | null = null;
 let doorLightMesh: Mesh3D | null = null;
-let branchMesh: Mesh3D | null = null;
 const branchArchMeshes = new Map<string, Mesh3D>();
 let ratatoskrMesh: Mesh3D | null = null;
-let stumpMesh: Mesh3D | null = null;
 let shardMesh: Mesh3D | null = null;
 
 const ROOT_BARK: FaceStyle = { c: "#54495c", top: "#687a52", topAt: 0.62, vary: 0.1 };
 const DARK_ROOT: FaceStyle = { c: "#3a3242", top: "#4c5a3f", topAt: 0.68, vary: 0.09 };
 const MOSS: FaceStyle = { c: "#435638", top: "#5c7547", topAt: 0.45, vary: 0.12 };
 const STONE: FaceStyle = { c: "#464258", top: "#5b5670", topAt: 0.55, vary: 0.09 };
-const KEEL: FaceStyle = { c: "#262044", vary: 0.06 };
+/** How tall the runestone stands: Ratatoskr's perch. */
+const PERCH = 26;
+
+/** Whether a bearing from the hearth (degrees) runs within `by` of an arch or the doorway. */
+function nearWay(deg: number, by: number): boolean {
+  return [180, ...REALM_BRANCHES.map(b => b.deg)].some(d => Math.abs(((deg - d) % 360 + 540) % 360 - 180) < by);
+}
 
 /**
  * The dream camp's undulating mossy clearing, stone stepping path, dream
@@ -62,7 +68,7 @@ function getCampMesh(): Mesh3D {
 
   // Multi-ring clearing ground (avoids long radial fan shading artifacts).
   const rings = 4;
-  const segs = 20;
+  const segs = 28;
   const rMax = DREAM.r + 6;
   const ringPts: V3[][] = [];
   for (let ri = 1; ri <= rings; ri++) {
@@ -101,34 +107,26 @@ function getCampMesh(): Mesh3D {
     m.tri(outer[s], under[k], outer[k], DARK_ROOT, [0, 0, -4]);
   }
 
-  // Stepping stones leading from doorway → hearth → branch entrance.
+  // Stepping stones from the doorway to the hearth.
   for (const [sx, sy, sz, yaw] of [
-    [-70, -2, 0.1, 0.2], [-50, -3, 0.1, -0.15], [-32, -1, 0.1, 0.3],
-    [0, 32, 0.1, 0.1], [2, 54, 0.1, -0.2], [4, 76, 0.0, 0.05],
-    [22, -6, 0.1, 0.4], [38, -12, 0.1, -0.1],
+    [-104, -2, 0.1, 0.2], [-84, 3, 0.1, -0.2], [-64, -1, 0.1, 0.3], [-44, 2, 0.1, -0.15], [-26, -1, 0.1, 0.1],
   ] as const) {
     m.box(sx, sy, -0.6 + sz, 9 + roll() * 4, 7 + roll() * 3, 1.1, STONE, yaw);
   }
 
-  // Organic moss mounds, edge boulders, ferns, and glowing dream mushrooms.
+  // Moss and ferns out by the roots, past everything the valley puts here.
   for (let i = 0; i < 18; i++) {
     const a = roll() * Math.PI * 2;
-    const r = 34 + roll() * (DREAM.r - 40);
-    if (Math.abs(Math.sin(a) - 1) < 0.12 && r > 60) continue; // keep branch mouth clear
+    const r = DREAM.r - 26 + roll() * 22;
+    if (nearWay(a * 180 / Math.PI, 11)) continue;
     const mx = Math.cos(a) * r, my = Math.sin(a) * r;
-    if (roll() < 0.5) {
-      m.blob(mx, my, -0.4, 5 + roll() * 6, 4 + roll() * 5, 1.6 + roll() * 1.4, MOSS, 0, 0.26);
-    } else {
-      m.blob(mx, my, 0.2, 3.5 + roll() * 3.5, 3 + roll() * 3, 2.2 + roll() * 2, STONE, 0, 0.25);
-    }
-    if (roll() < 0.55) {
-      m.frond(mx + 2, my, 0.4, roll() * 6.28, 7 + roll() * 4, 2.2, 1.2, MOSS);
-    }
+    m.blob(mx, my, -0.4, 5 + roll() * 6, 4 + roll() * 5, 1.6 + roll() * 1.4, MOSS, 0, 0.26);
+    if (roll() < 0.55) m.frond(mx + 2, my, 0.4, roll() * 6.28, 7 + roll() * 4, 2.2, 1.2, MOSS);
   }
   // Tiny glowing spirit mushrooms clustered along the root wall.
   for (let i = 0; i < 9; i++) {
     const deg = -10 + i * 24;
-    if (Math.abs(deg - 90) < 28 || Math.abs(deg - 180) < 22) continue;
+    if (nearWay(deg, 9)) continue;
     const a = deg * Math.PI / 180;
     const r = DREAM.r - 14 - roll() * 10;
     const mx = Math.cos(a) * r, my = Math.sin(a) * r;
@@ -138,9 +136,8 @@ function getCampMesh(): Mesh3D {
   }
 
   // Sweeping Yggdrasil roots arching out of the edge and curving overhead like a vault.
-  for (let deg = -18; deg <= 198; deg += 24) {
-    if (Math.abs(deg - 90) < 30) continue; // branch mouth
-    if (Math.abs(deg - 180) < 16) continue; // doorway back out
+  // They rise between the arches.
+  for (const deg of [-18, 5, 34, 48, 80, 113, 141, 199]) {
     const a = deg * Math.PI / 180;
     const ca = Math.cos(a), sa = Math.sin(a);
     const r0 = DREAM.r - 2;
@@ -160,14 +157,6 @@ function getCampMesh(): Mesh3D {
       [ca * (r0 - 16), sa * (r0 - 16), 1.5],
       [ca * (r0 - 30), sa * (r0 - 30), -2],
     ], [4.6, 2.8, 0.8], 5, DARK_ROOT);
-  }
-
-  // Twin carved runestone markers framing the mouth of the first branch.
-  for (const side of [-1, 1]) {
-    const px = side * (BRANCH_HALF + 8), py = DREAM.r - 8;
-    m.box(px, py, -1, 7, 7, 2.6, STONE);
-    m.seg([px, py, 1], [px, py, 16], 2.8, 2.0, 6, STONE);
-    m.blob(px, py, 17, 2.6, 2.6, 2.0, { c: "#9a82f0", vary: 0.06 }, 0, 0.12);
   }
 
   campMesh = m.build();
@@ -212,72 +201,46 @@ function getDoorLightMesh(): Mesh3D {
   return doorLightMesh;
 }
 
-/** The first branch: an organic curved bark bridge from the clearing out to the Bifröst landing. */
-function getBranchMesh(): Mesh3D {
-  if (branchMesh) return branchMesh;
-  const m = new LowPoly(mulberry32(0x4252414e), true);
-  const y0 = BRANCH_FROM - 6, y1 = 10;
-  const steps = 10;
-  for (let i = 0; i < steps; i++) {
-    const ya = y0 + (y1 - y0) * (i / steps);
-    const yb = y0 + (y1 - y0) * ((i + 1) / steps);
-    const xa = centerX(ya), xb = centerX(yb);
-    const hw = BRANCH_HALF + (i === 0 ? 4 : i === steps - 1 ? 2 : 0);
-    // Flat walkable upper bark deck
-    const p00: V3 = [xa - hw, ya, -0.3], p10: V3 = [xa + hw, ya, -0.3];
-    const p01: V3 = [xb - hw, yb, -0.3], p11: V3 = [xb + hw, yb, -0.3];
-    // Tapered organic underside keel
-    const k00: V3 = [xa - hw * 0.72, ya, -8.5], k10: V3 = [xa + hw * 0.72, ya, -8.5];
-    const k01: V3 = [xb - hw * 0.72, yb, -8.5], k11: V3 = [xb + hw * 0.72, yb, -8.5];
-    m.tri(p00, p10, p11, ROOT_BARK, [xa, ya, -4]);
-    m.tri(p00, p11, p01, ROOT_BARK, [xa, ya, -4]);
-    m.tri(p00, k00, k01, DARK_ROOT, [xa, ya, -4]);
-    m.tri(p00, k01, p01, DARK_ROOT, [xa, ya, -4]);
-    m.tri(p10, p11, k11, DARK_ROOT, [xa, ya, -4]);
-    m.tri(p10, k11, k10, DARK_ROOT, [xa, ya, -4]);
-    m.tri(k00, k10, k11, DARK_ROOT, [xa, ya, -4]);
-    m.tri(k00, k11, k01, DARK_ROOT, [xa, ya, -4]);
-  }
-  // Raised gnarled root-rails curving along both edges of the branch.
-  for (const side of [-1, 1]) {
-    const rail: V3[] = [];
-    const radii: number[] = [];
-    for (let i = 0; i <= 6; i++) {
-      const y = y0 + (y1 - y0) * (i / 6);
-      rail.push([centerX(y) + side * (BRANCH_HALF + 1.5), y, 0.9 + Math.sin(i * 1.1) * 0.9]);
-      radii.push(i === 0 || i === 6 ? 2.4 : 1.9);
+/** Half the rainbow window's width, and the height its arch springs from. */
+const WINDOW_HALF = 14.4, WINDOW_SPRING = 17;
+
+/** The window's panes, one for each colour from the frame in, then the pale light in the middle. */
+export function getWindowMeshes(): Mesh3D[] {
+  if (windowMeshes) return windowMeshes;
+  const wide = WINDOW_HALF / (BANDS.length + 1);
+  /** The outline of an arch `r` wide of the middle: up one side, over, and down the other. */
+  const outline = (r: number): V3[] => {
+    const pts: V3[] = [[r, 0, 0]];
+    for (let i = 0; i <= 12; i++) pts.push([Math.cos(i / 12 * Math.PI) * r, 0, WINDOW_SPRING + Math.sin(i / 12 * Math.PI) * r]);
+    pts.push([-r, 0, 0]);
+    return pts;
+  };
+  windowMeshes = [...BANDS, "#fff6ff"].map((c, i) => {
+    const m = new LowPoly(mulberry32(0x57494e44 + i), true), st: FaceStyle = { c, vary: 0.05, finish: "crystal" };
+    const out = outline(WINDOW_HALF - i * wide), inn = i < BANDS.length ? outline(WINDOW_HALF - (i + 1) * wide) : out.map((): V3 => [0, 0, WINDOW_SPRING]);
+    for (let k = 0; k + 1 < out.length; k++) {
+      m.tri(out[k], out[k + 1], inn[k + 1], st, null, true);
+      m.tri(out[k], inn[k + 1], inn[k], st, null, true);
     }
-    addTube(m, rail, radii, 5, DARK_ROOT);
-  }
-  branchMesh = m.build();
-  return branchMesh;
+    // The middle pane's fan leaves the foot open between its two sides.
+    if (i === BANDS.length) m.tri(out[0], out[out.length - 1], [0, 0, WINDOW_SPRING], st, null, true);
+    return buildNoLod(m);
+  });
+  return windowMeshes;
 }
 
-/** One piece of deck, from `i * PIECE` along the bridge, centred on its own middle. */
-function getPiece(i: number): Mesh3D {
-  const hit = pieceMeshes.get(i);
-  if (hit) return hit;
-  const m = new LowPoly(mulberry32(0x42494652 + i), true);
-  const y0 = i * PIECE, y1 = y0 + PIECE, mid = y0 + PIECE / 2;
-  const cxm = centerX(mid), t0 = heading(y0), t1 = heading(y1);
-  // The two ends of the piece at `u` across the bridge, from its own middle.
-  const near = (u: number, z: number): V3 => [centerX(y0) - cxm + Math.cos(t0) * u, -PIECE / 2 - Math.sin(t0) * u, z];
-  const far = (u: number, z: number): V3 => [centerX(y1) - cxm + Math.cos(t1) * u, PIECE / 2 - Math.sin(t1) * u, z];
-  const w = (DECK_HALF * 2) / BANDS.length;
-  BANDS.forEach((c, b) => {
-    const lo = -DECK_HALF + b * w + 0.14, hi = lo + w - 0.28, st: FaceStyle = { c, vary: 0.04 }, inside: V3 = [(lo + hi) / 2, 0, -1.1];
-    const [ta, tb, tc, td] = [near(lo, 0), near(hi, 0), far(hi, 0), far(lo, 0)];
-    const [ba, bb, bc, bd] = [near(lo, -2.2), near(hi, -2.2), far(hi, -2.2), far(lo, -2.2)];
-    m.tri(ta, tb, tc, st, inside);
-    m.tri(ta, tc, td, st, inside);
-    for (const [p, q, r, t] of [[ba, bd, bc, bb], [ta, ba, bd, td], [tb, tc, bc, bb]]) {
-      m.tri(p, q, r, KEEL, inside);
-      m.tri(p, r, t, KEEL, inside);
-    }
+/** The rainbow window in its arch: colour runs inward through the panes while the way is open. */
+export function drawRainbowWindow(f: Pick<FrameCtx, "fb" | "sim">, cam: Cam3D, x: number, y: number, z: number, yaw: number, open: number): void {
+  const { fb, sim: s } = f, lights = fb.lights, glow = fb.glowPaint;
+  if (!fb.gpuOnly) fb.setLights(null);
+  getWindowMeshes().forEach((mesh, i) => {
+    const wave = s.calm ? 0.5 : 0.5 + 0.5 * Math.sin(s.animT * 0.045 - i * 0.9);
+    const k = open * (0.72 + 0.28 * wave);
+    fb.glowPaint = Math.round(60 + 150 * k);
+    fb.drawMesh(cam, mesh, x, y, z, yaw, 1, 0.3 + 0.75 * k, 0.45 * k);
   });
-  const mesh = m.build();
-  pieceMeshes.set(i, mesh);
-  return mesh;
+  fb.glowPaint = glow;
+  if (!fb.gpuOnly) fb.setLights(lights);
 }
 
 /** Ratatoskr: a chunky voxel squirrel carrying gossip between the eagle and the serpent. */
@@ -318,21 +281,42 @@ export function getRatatoskrMesh(): Mesh3D {
   return ratatoskrMesh;
 }
 
-/** Mossy root stump where Ratatoskr perches in the dream camp. */
-function getStumpMesh(): Mesh3D {
-  if (stumpMesh) return stumpMesh;
-  const m = new LowPoly(mulberry32(0x52415453), true);
-  m.column(0, 0, -1, 7.6, 6.2, 6.5, 7, DARK_ROOT);
-  m.blob(0, 0, 5.4, 5.8, 5.6, 1.4, MOSS, 0, 0.22);
-  stumpMesh = buildNoLod(m);
-  return stumpMesh;
-}
-
 /** Distinct sculpted mini-archway per northern realm branch so each reads by silhouette & colour. */
 export function getBranchArchMesh(id: string): Mesh3D {
   const hit = branchArchMeshes.get(id);
   if (hit) return hit;
   const m = new LowPoly(mulberry32(0x41524348 + id.charCodeAt(0) * 31), true);
+  if (id === "bifrost") {
+    // Pale carved stones round the window, gold at the springing and the crown.
+    const pale: FaceStyle = { c: "#8d88a8", top: "#c4c0dc", topAt: 0.55, vary: 0.08 };
+    const gold: FaceStyle = { c: "#c9ae68", top: "#f0dfa0", topAt: 0.55, vary: 0.07, finish: "metal" };
+    m.box(0, 0, -1.6, 44, 13, 2.6, STONE);
+    m.box(0, -8, -1.8, 28, 8, 2.2, STONE);
+    for (const side of [-1, 1]) {
+      const px = side * (WINDOW_HALF + 3);
+      m.box(px, 0, 0, 7.4, 8, 3, STONE);
+      for (let i = 0; i < 3; i++) m.box(px, 0, 3 + i * 4.4, 5.8, 6.2, 4.1, pale, (i - 1) * 0.05);
+      m.box(px, 0, WINDOW_SPRING - 1, 7.2, 7.2, 2.4, gold);
+      addTube(m, [
+        [side * 27, 2, -3], [side * 22.5, 2.5, 10], [side * 21.5, 2.5, 24], [side * 15, 2.5, 35.5], [side * 5, 2.5, 38],
+      ], [5, 3.8, 3.2, 2.6, 1.6], 6, ROOT_BARK, false, side * 0.12);
+    }
+    const stones = 11, r = WINDOW_HALF + 3;
+    for (let i = 0; i < stones; i++) {
+      const a0 = (i + 0.04) / stones * Math.PI, a1 = (i + 0.96) / stones * Math.PI, key = i === (stones - 1) / 2;
+      const lo = r - 3 - (key ? 1.2 : 0), hi = r + 3 + (key ? 3 : 0), d = key ? 4.2 : 3.1, st = key ? gold : pale;
+      const at = (a: number, q: number, y: number): V3 => [Math.cos(a) * q, y, WINDOW_SPRING + 1.2 + Math.sin(a) * q];
+      const mid = at((a0 + a1) / 2, r, 0);
+      const c = [at(a0, lo, -d), at(a0, hi, -d), at(a1, hi, -d), at(a1, lo, -d), at(a0, lo, d), at(a0, hi, d), at(a1, hi, d), at(a1, lo, d)];
+      for (const [p, q, u, v] of [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4], [3, 2, 6, 7], [1, 2, 6, 5], [0, 3, 7, 4]]) {
+        m.tri(c[p], c[q], c[u], st, mid);
+        m.tri(c[p], c[u], c[v], st, mid);
+      }
+    }
+    const built = buildNoLod(m);
+    branchArchMeshes.set(id, built);
+    return built;
+  }
   for (const side of [-1, 1]) {
     m.blob(side * 10, 0, 0, 6, 7, 2.8, ROOT_BARK, 0, 0.2);
     m.column(side * 9, -2, -1, 2.2, 0.7, 9, 5, DARK_ROOT, { lean: [side * 3, 1] });
@@ -397,7 +381,7 @@ export function drawDreamCamp(f: FrameCtx): void {
   const prof = fb.prof;
   prof?.begin("setup");
   const cam = makeCam3D(
-    { x: centerX(hero.y - 100) * 0.35 + hero.x * 0.65, y: hero.y - 104, z: hero.z + 112 },
+    { x: hero.x, y: hero.y - 104, z: hero.z + 112 },
     { x: hero.x, y: hero.y + 30, z: hero.z + 4 },
     fb.w, fb.h, 50, 8, 860,
   );
@@ -438,6 +422,17 @@ export function drawDreamCamp(f: FrameCtx): void {
     extras.push({ x: DREAM.x, y: DREAM.y, z: 14, r: 1, g: 0.66, b: 0.38, intensity: (0.9 + 0.8 * fireK) * flick, range: 90 + 110 * fireK, shadow: 1 });
   }
   extras.push({ x: DREAM_DOOR.x - 6, y: DREAM_DOOR.y, z: 14, r: 0.7, g: 0.9, b: 0.75, intensity: 0.7, range: 60 });
+  for (const tc of s.torches) {
+    if (Math.hypot(tc.x, tc.y) < DREAM.r - 8) extras.push({ x: DREAM.x + tc.x, y: DREAM.y + tc.y, z: 12, r: 1, g: 0.66, b: 0.38, intensity: 0.7, range: 70 });
+  }
+  // The rainbow falls on the ground before its window.
+  const gate = branchSpot(REALM_BRANCHES.find(b => b.id === "bifrost")!), open = s.realmSystem.bifrostBlocked === "used" ? 0.25 : 1;
+  for (const [across, r, g, b] of [[-9, 1, 0.45, 0.5], [0, 0.65, 1, 0.7], [9, 0.55, 0.6, 1]] as const) {
+    extras.push({
+      x: gate.x - Math.cos(gate.rad) * 14 - Math.sin(gate.rad) * across, y: gate.y - Math.sin(gate.rad) * 14 + Math.cos(gate.rad) * across, z: 12,
+      r, g, b, intensity: 0.8 * open, range: 48,
+    });
+  }
   const points = budgetRealmLights(heroLight, extras, hero.y, fb.gpuOnly);
   f.flashes.appendTo(points, fb.gpuOnly ? 16 : 8);
   fb.setLights({
@@ -454,11 +449,6 @@ export function drawDreamCamp(f: FrameCtx): void {
   drawCamp(f, cam, fireK);
   const usable = campUsables(f);
   drawUsables(f, cam, usable);
-  // The Bifröst, as far as it can be made out from here.
-  for (let i = 0; i < BRIDGE_SEEN / PIECE; i++) {
-    const mid = i * PIECE + PIECE / 2, k = 1 - mid / BRIDGE_SEEN;
-    fb.drawMesh(cam, getPiece(i), centerX(mid), mid, 0, 0, 1, 0.35 + 0.6 * k, 0.12 + 0.3 * k);
-  }
   prof?.end("terrain");
 
   prof?.begin("actors");
@@ -488,23 +478,54 @@ export function drawDreamCamp(f: FrameCtx): void {
 
   prof?.begin("world-overlay");
   drawRealmOverlay(f);
-  if (!s.showSheet && !s.showSettings) drawUsePointer(f, cam, usable);
+  if (!s.showSheet && !s.showSettings && !s.storyCard) drawUsePointer(f, cam, usable);
   prof?.end("world-overlay");
   prof?.begin("hud");
   drawCampHud(f);
   prof?.end("hud");
 }
 
-/** The dream camp: ground and roots, the reflected hearth, the tent, the doorway, and the branch out. */
+/** What stands round the valley's hearth, each thing the same way from this one. */
+function drawReflection(f: FrameCtx, cam: Cam3D): void {
+  const s = f.sim, fb = f.fb, hero = s.hero, forest = getForestMeshes(), { trees, rocks } = s.realmSystem.reflection;
+  const put = (mesh: Mesh3D, at: { x: number; y: number; yaw: number; scale: number }, tint: number, emit = 0, spec = 0, shin = 0) => {
+    const x = DREAM.x + at.x, y = DREAM.y + at.y;
+    const fade = f.foregroundFade(cam, hero.x, hero.y, hero.z, x, y, (mesh.cz + mesh.rad) * at.scale, mesh.rad * at.scale);
+    if (fade === "hide") return;
+    fb.stipple = fade === "stipple";
+    fb.drawMesh(cam, mesh, x, y, 0, at.yaw, at.scale, tint, emit, spec, shin);
+    fb.stipple = false;
+  };
+  put(f.tentMesh, { ...TENT, scale: 1 }, 0.9);
+  drawPennants(f, DREAM.x + TENT.x, DREAM.y + TENT.y, () => 0);
+  for (const tr of trees) put(treeMeshFor(f, tr, forest.birchTrees), tr, 0.9);
+  for (const r of rocks) {
+    if (r.kind === "runestone") {
+      put(forest.runestoneParts.body, r, 0.95);
+      put(forest.runestoneParts.runesLit, r, 1, s.calm ? 0.7 : 0.6 + 0.2 * Math.sin(s.animT * 0.06), 0.6, 24);
+      continue;
+    }
+    const still = rockStaticMesh(r, forest);
+    if (still) put(still.mesh, r, 0.92, still.emit, still.spec, still.shin);
+    else if (r.kind === "flower") put(forest.flowers[r.variant % forest.flowers.length], r, 0.95);
+  }
+  for (const tc of s.torches) {
+    if (Math.hypot(tc.x, tc.y) >= DREAM.r - 8) continue;
+    const x = DREAM.x + tc.x, y = DREAM.y + tc.y;
+    fb.drawMesh(cam, f.torchMesh, x, y, 0, 0, 1, 1);
+    drawVoxelFlame(fb, cam, { x: x + 0.3, y: y + 0.2, baseZ: 10, size: 0.3, heat: 0.75, glowK: 1, daylight: 0, t: s.t, calm: s.calm, emberBed: false, smoke: false });
+  }
+  drawWindbreak(f, DREAM);
+}
+
+/** The dream camp: ground and roots, the reflected camp and hearth, the doorway, and the arches. */
 function drawCamp(f: FrameCtx, cam: Cam3D, fireK: number): void {
   const s = f.sim, fb = f.fb;
   fb.drawMesh(cam, getCampMesh(), DREAM.x, DREAM.y, 0, 0, 1, 0.95, 0.06);
-  // The first branch: an organic curved Yggdrasil bough out to the bridge's start landing.
-  fb.drawMesh(cam, getBranchMesh(), 0, 0, 0, 0, 1, 0.92, 0.05);
-  // The tent, as it stands at home.
-  fb.drawMesh(cam, f.tentMesh, DREAM_TENT.x, DREAM_TENT.y, 0, Math.PI / 2, 1, 0.9);
+  drawReflection(f, cam);
   // The reflected hearth: the camp's own fire pit, with the real fire's flame in it.
   fb.drawMesh(cam, s.fire.lit ? f.pitLit : f.pitUnlit, DREAM.x, DREAM.y, 0, 0, 1, 0.95);
+  drawHearthGifts(f, DREAM.x, DREAM.y, 0);
   if (fireK > 0) {
     drawVoxelFlame(fb, cam, { x: DREAM.x, y: DREAM.y, baseZ: 3, size: 0.45 + 0.6 * fireK, heat: 0.55 + 0.45 * fireK, glowK: 1, daylight: 0, t: s.t, calm: s.calm, emberBed: true, smoke: false });
   }
@@ -520,9 +541,13 @@ function drawCamp(f: FrameCtx, cam: Cam3D, fireK: number): void {
 
   // Distinct sculpted mini-archways for each northern realm branch along the clearing rim.
   for (const b of REALM_BRANCHES) {
-    if (b.id === "bifrost") continue;
     const p = branchSpot(b);
     const yaw = p.rad - Math.PI / 2;
+    if (b.id === "bifrost") {
+      fb.drawMesh(cam, getBranchArchMesh(b.id), p.x, p.y, 0, yaw, 1, 1.1);
+      drawRainbowWindow(f, cam, p.x, p.y, 1.2, yaw, s.realmSystem.bifrostBlocked === "used" ? 0.2 : 1);
+      continue;
+    }
     fb.drawMesh(cam, getBranchArchMesh(b.id), p.x, p.y, 0, yaw, 1, s.day >= b.openDay ? 1.08 : 0.78);
     const [cr, cg, cb] = rgb(b.accent);
     const bright = s.day >= b.openDay ? 1.0 : 0.35;
@@ -531,15 +556,13 @@ function drawCamp(f: FrameCtx, cam: Cam3D, fireK: number): void {
     glowBox(fb, cam, rx, ry, 10.5, 4.2, 11.5, Math.round(cr * bright), Math.round(cg * bright), Math.round(cb * bright));
   }
 
-  // Ratatoskr perched on his mossy root stump, gently bobbing and turning toward the hero.
-  fb.drawMesh(cam, getStumpMesh(), RATATOSKR.x, RATATOSKR.y, 0, 0, 1, 0.95);
+  // Ratatoskr on top of the runestone, gently bobbing and turning toward the hero.
+  const perch = s.realmSystem.ratatoskr;
   const rBob = s.calm ? 0 : Math.sin(s.animT * 0.09) * 0.45;
-  const distHero = Math.hypot(s.hero.x - RATATOSKR.x, s.hero.y - RATATOSKR.y);
-  const targetX = distHero < 95 ? s.hero.x : DREAM.x;
-  const targetY = distHero < 95 ? s.hero.y : DREAM.y;
+  const watching = Math.hypot(s.hero.x - perch.x, s.hero.y - perch.y) < 95 ? s.hero : DREAM;
   const tailFlick = s.calm ? 0 : Math.sin(s.animT * 0.16) * 0.08;
-  const rYaw = Math.atan2(targetX - RATATOSKR.x, RATATOSKR.y - targetY) + tailFlick;
-  fb.drawMesh(cam, getRatatoskrMesh(), RATATOSKR.x, RATATOSKR.y, 6.2 + rBob, rYaw, 1, 1.15);
+  const rYaw = Math.atan2(watching.x - perch.x, perch.y - watching.y) + tailFlick;
+  fb.drawMesh(cam, getRatatoskrMesh(), perch.x, perch.y, PERCH + rBob, rYaw, 1, 1.15);
 
   // Keepsakes in the clearing: one glowing pip per lit Bifröst rune post, and sculpted keepsakes per cleared realm.
   const rs = s.realmSystem;
@@ -564,12 +587,6 @@ function drawCamp(f: FrameCtx, cam: Cam3D, fireK: number): void {
     fb.drawMesh(cam, getFrostKeepsakeMesh(), DREAM.x - 24, DREAM.y + 16, 0, 0.3, 1, 1.15, 0.4);
     fb.glowPaint = g;
   }
-  if (rs.jotunheimCleared) {
-    fb.drawMesh(cam, getStoneKeepsakeMesh(), DREAM.x - 12, DREAM.y - 22, 0, 0.2, 1, 1.05);
-  }
-  if (rs.svartalfheimCleared) {
-    fb.drawMesh(cam, getGrateKeepsakeMesh(), DREAM.x + 16, DREAM.y - 22, 0, -0.25, 1, 1.08);
-  }
   if (rs.muspelCoalUsed) {
     const g = fb.glowPaint;
     fb.glowPaint = 210;
@@ -588,18 +605,18 @@ function campUsables(f: FrameCtx): Usable[] {
   ];
   const blocked: Record<string, string | null> = {
     muspelheim: rs.muspelheimBlocked, svartalfheim: rs.svartalfheimBlocked, jotunheim: rs.jotunheimBlocked, niflheim: rs.niflheimBlocked,
+    bifrost: rs.bifrostBlocked,
   };
   for (const b of REALM_BRANCHES) {
-    if (b.id === "bifrost") continue;
     const p = branchSpot(b), shut = !!blocked[b.id];
     out.push({
       spot: { mesh: getBranchArchMesh(b.id), x: p.x, y: p.y, z: 0, yaw: p.rad - Math.PI / 2, scale: 1 },
       near: !rs.atHearth && nearBranch === b, can: !shut, quiet: shut,
     });
   }
-  const atArch = rs.atHearth || (!!nearBranch && nearBranch.id !== "bifrost");
+  const atArch = rs.atHearth || !!nearBranch;
   out.push({
-    spot: { mesh: getRatatoskrMesh(), x: RATATOSKR.x, y: RATATOSKR.y, z: 6.2, yaw: 0, scale: 1 }, near: !atArch && rs.atRatatoskr, can: true, bare: true,
+    spot: { mesh: getRatatoskrMesh(), ...rs.ratatoskr, z: PERCH, yaw: 0, scale: 1 }, near: !atArch && rs.atRatatoskr, can: true, bare: true,
   }, {
     spot: { mesh: getDoorMesh(), x: DREAM_DOOR.x, y: DREAM_DOOR.y, z: 0, yaw: Math.PI / 2, scale: 1 },
     near: !atArch && !rs.atRatatoskr && rs.atDoor, can: true, quiet: true,
@@ -618,7 +635,7 @@ export function glowBox(fb: FrameCtx["fb"], cam: Cam3D, x: number, y: number, z:
 }
 
 /** Motes in the void round the bridge, fixed in space so they glide past. */
-export function drawVoid(f: FrameCtx, cam: Cam3D, y: number, middle: (y: number) => number = centerX): void {
+export function drawVoid(f: FrameCtx, cam: Cam3D, y: number, middle: (y: number) => number = () => DREAM.x): void {
   const fb = f.fb;
   const lights = fb.lights, glow = fb.glowPaint;
   if (!fb.gpuOnly) fb.setLights(null);
@@ -642,10 +659,11 @@ export function drawVoid(f: FrameCtx, cam: Cam3D, y: number, middle: (y: number)
   if (!fb.gpuOnly) fb.setLights(lights);
 }
 
-/** The camp's HUD: the lantern, health, and what the hero stands by. */
-function drawCampHud(f: FrameCtx): void {
+/** The camp's HUD: the lantern, health, and what the hero stands by; or Ratatoskr's card while it is open. */
+export function drawCampHud(f: FrameCtx): void {
   const s = f.sim, realm = s.realm!, rs = s.realmSystem;
   const hud = hudFrame(s.hud, f.W, f.H);
+  if (s.storyCard) { drawStoryCard(f, s.storyCard, hud.bottom, s.storyCardReady); return; }
   const { lx, rx, y: top } = hud.top;
   const accent = "#c8b4ff";
   f.band(0, top + 30, 0.65);
@@ -681,7 +699,7 @@ function drawCampHud(f: FrameCtx): void {
     y += 15;
   }
   if (rs.needsEmber) {
-    const text = "TAKE AN EMBER AT THE HEARTH TO CROSS";
+    const text = "TAKE AN EMBER AT THE HEARTH FIRST";
     const w = textWidth(text) + 10;
     f.rect(Math.round(hud.content.cx - w / 2), y, w, 10, INK, 0.72);
     f.textC(text, hud.content.cx, y + 2, "#ffb347");
@@ -700,10 +718,11 @@ function drawCampHud(f: FrameCtx): void {
       shape: "chamfer", bg: blocked ? "#2a2436" : "#5a3a1c", accent: blocked ? "#6b6380" : "#ffb35c", fg: blocked ? "#9b93b0" : "#fff2a0",
       keyBadge: blocked ? null : kbE, disabled: !!blocked, depth: 3,
     });
-  } else if (branch && branch.id !== "bifrost") {
+  } else if (branch) {
     const blocked = {
       muspelheim: rs.muspelheimBlocked, svartalfheim: rs.svartalfheimBlocked,
       jotunheim: rs.jotunheimBlocked, niflheim: rs.niflheimBlocked,
+      bifrost: rs.bifrostBlocked,
     }[branch.id];
     if (rs.canReturnShare) f.bevelButton(s.returnShareRect(), `RETURN ${EMBER_STEP}`, {
       shape: "chamfer", bg: "#302420", accent: "#ffad74", fg: "#fff0db",

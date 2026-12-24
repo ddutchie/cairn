@@ -91,6 +91,9 @@ final class PrototypeController: UIViewController {
     private let resolutionValues = ["game", "double", "full"]
     private var game = false
     private var nativeGame: NativeGameView?
+    private var nativeSound: SoundEngine?
+    /// The game only posts a loop's levels when they change, so a new engine is given the last ones.
+    private var soundLoops: [String: String] = [:]
     private var nativeSelected = false
     private var sourceVersion = 0
     private let status = UILabel()
@@ -281,6 +284,7 @@ final class PrototypeController: UIViewController {
         muted.toggle()
         mute.setTitle(muted ? "Unmute" : "Mute", for: .normal)
         web.evaluateJavaScript("window.setGameMuted?.(\(muted))", completionHandler: nil)
+        updateNativeSound()
     }
 
     @objc private func toggleFullscreen() { setFullscreen(!fullscreen) }
@@ -300,7 +304,10 @@ final class PrototypeController: UIViewController {
 
     func setSceneActive(_ active: Bool) {
         sceneActive = active
-        if nativeSelected { nativeGame?.setRunning(active) }
+        if nativeSelected {
+            nativeGame?.setRunning(active)
+            updateNativeSound()
+        }
         else if game { web.evaluateJavaScript("window.setGameActive?.(\(active))", completionHandler: nil) }
     }
 
@@ -311,7 +318,7 @@ final class PrototypeController: UIViewController {
         nativeSelected = scenePicker.selectedSegmentIndex == 3
         game = scenePicker.selectedSegmentIndex != 0
         graphicsControls.isHidden = !game || nativeSelected
-        mute.isHidden = !game || nativeSelected
+        mute.isHidden = !game
         updateRail()
         if nativeSelected {
             web.evaluateJavaScript("window.setGameActive?.(false)", completionHandler: nil)
@@ -320,6 +327,7 @@ final class PrototypeController: UIViewController {
         }
         nativeGame?.setRunning(false)
         nativeGame?.isHidden = true
+        updateNativeSound()
         sceneFPS.isHidden = !fullscreen || !game
         lastGameInsets = nil
         status.text = "Waiting for frames…"
@@ -382,6 +390,23 @@ final class PrototypeController: UIViewController {
                                  UIMenu(title: "Go to", options: .displayInline, children: starts)])
     }
 
+    /// The Metal game's sound plays through the app's own engine while it is on screen and not muted.
+    private func updateNativeSound() {
+        guard nativeSelected, sceneActive, !muted, let game = nativeGame else {
+            nativeSound?.close()
+            nativeSound = nil
+            return
+        }
+        guard nativeSound == nil else { return }
+        nativeSound = SoundEngine { [weak game] method, name, done in game?.renderAudio(method, name, done: done) }
+        for json in soundLoops.values { nativeSound?.handleHostMessage(json) }
+    }
+
+    private func playNativeSound(_ json: String) {
+        for kind in ["ambience", "music"] where json.hasPrefix("{\"type\":\"\(kind)\"") { soundLoops[kind] = json }
+        nativeSound?.handleHostMessage(json)
+    }
+
     private func showNativeGame() {
         status.text = "Starting native Metal Night 8…"
         sceneFPS.isHidden = !fullscreen
@@ -390,7 +415,7 @@ final class PrototypeController: UIViewController {
             if let existing = nativeGame {
                 native = existing
             } else {
-                native = try NativeGameView(resource: "NativeGame")
+                native = try NativeGameView(resource: "NativeGame", post: { [weak self] json in self?.playNativeSound(json) })
                 // 60 keeps the phone cool in a long session; `--120` is for pacing and GPU runs.
                 native.setMaxRate(ProcessInfo.processInfo.arguments.contains("--120") ? 120 : 60)
                 native.translatesAutoresizingMaskIntoConstraints = false
@@ -409,6 +434,7 @@ final class PrototypeController: UIViewController {
                 }
                 nativeGame = native
             }
+            updateNativeSound()
             native.isHidden = false
             sceneHost.bringSubviewToFront(native)
             native.hdr = toggle.isOn
