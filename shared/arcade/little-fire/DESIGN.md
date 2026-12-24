@@ -173,30 +173,34 @@ Each cavern has a marked cache, usually in a side wing. Clear the room to choose
 
 ### The World Tree and the Bifröst
 
-**Built** (`systems/realm.ts`, `bifrost.ts`, `passes/realm/bifrost.ts`, `passes/world-tree.ts`). The cavern goes down; the World Tree goes up. The whole plan, later realms included, is in `REALMS-PLAN.md`.
+**Built** (`systems/realm.ts`, `systems/realms/bifrost.ts`, `dream-camp.ts`, `passes/realm/`, `passes/world-tree.ts`). The cavern goes down; the World Tree goes up. The whole plan, later realms included, is in `REALMS-PLAN.md`.
 
-**The fire rule.** The hearth never leaves the valley, and by default the hearth waits for the hero. The Bound Ember oath keeps it burning outside the dream camp. Going in is free. The valley stands still while the hero is inside: the trip reuses the cavern's `suspendSurface`, so the clock, the fire's burn and every surface system wait. Out on the bridge the ember is everything: it burns down (0.25 a second), its fuel sets the lantern's light (`emberLight`), and the bridge only shows where a light reaches. If it goes out, the bridge fades, the hero wakes by the hearth (which has only lost what was taken) and the bridge is closed until dawn. Fire left in the lantern goes back into the hearth, from Heimdall or by walking back out through the camp's doorway.
+**The fire rule.** The hearth never leaves the valley, and by default the hearth waits for the hero. The Bound Ember oath keeps it burning outside the dream camp. Going in is free. The valley stands still while the hero is inside: the trip reuses the cavern's `suspendSurface`, so the clock, the fire's burn and every surface system wait. Out on the bridge the ember is everything: it burns down (0.25 a second), its fuel sets the lantern's light (`emberLight`), and the bridge only takes colour where a light reaches. If it goes out, the hero wakes by the hearth (which has only lost what was taken) and the bridge is closed until dawn. Fire left in the lantern goes back into the hearth, from Heimdall or by walking back out through the camp's doorway.
 
 **The dream camp.** Through the root the hero wakes in a dream of their own camp at the tree's roots (`DREAM`): a clearing walled by roots, with the tent, a doorway back out to the valley, and the reflected hearth, whose flame is the real fire's. The ember is taken there, `EMBER_STEP` (10) at a time into a lantern that holds `EMBER_MAX` (30), refused when the real hearth would keep less than `HEARTH_KEEP` (35). Nothing burns in the camp. The first branch leads from the clearing to the bridge's start, and the bridge won't hold a hero whose lantern is empty. The day's expedition is spent on the first step onto the bridge, not at the door, so a hero can look in, take nothing, and walk back out. Ratatoskr and the branch arches guide the choice of expedition. Muspelheim lets the hero return a share before setting out.
 
 **The root.** A root of the World Tree breaks through the rim at dawn of Act II (`ROOT_DAY` 4): two great roots arching into a doorway that faces the camp, with the trunk rising behind. It is placed with the world from its own seeded roll, on a compass axis clear of the cave mouths, the village, the river, trunks and rocks, and moves nothing. The Act II card says it has opened; the compass shows WORLD TREE by day while it is open. The arch and trunk stop the hero only. Each day is one expedition: the cavern or the bridge (they share `caveAttempted`), so in Act III a day spent on the bridge is a day the guardian is not wounded.
 
-**The Bifröst.** A bridge of light from the tree's first branch to Heimdall's gate, the same every run, laid out far off the valley's map (`REALM_X`) so nothing on the surface is ever nearby. Six spans between five rune posts, one hazard added per span:
+**The Bifröst.** A bridge of light from the tree's first branch to Heimdall's gate: seven stretches over the void, on the cave's tiles like the other realms (see "Realms built of rooms"). Spans of light join stone piers, and a pier's gate stays shut until its fight is won.
 
-| Span | Hazard |
+| Stretch | What it asks |
 |---|---|
-| 1 | None: learn that the bridge only shows inside your light |
-| 2 | Broken planks: holes that only show inside the light. A step into one is caught by the light at the last post, for 4 ember |
-| 3 | Void gusts, telegraphed 2 s ahead: 3 ember unless sheltered by a post |
-| 4 | Snuffers (2): pale, burned-out flames that latch onto the lantern and drink 1 ember a second until struck |
-| 5 | Gusts, snuffers (2) and more holes |
-| 6 | The long dark: no post, four holes and three snuffers |
+| The First Span | The first snuffer, and the first post to light |
+| The Watch Pier | A fight in the open, beside a post |
+| The Wind Fork | Race the wind up one arm for three ember, or take the sheltered one |
+| The Cold Pier | The biggest fight. Snuffers go for the posts too |
+| The Broken Span | Cross on sliding shards of the bridge |
+| The Last Light | The Great Snuffer |
+| Heimdall's Gate | Six colours up to Asgard |
 
-Rune posts cost 2 ember to light, stay lit for the run (saved), light the deck round them and hold the ember while the hero stands in their warmth. Snuffers are foes the hero's attacks already hit (a bat's body and tuning, with `damage` 0), moved by the realm; they never hurt the hero, so the climb cannot end the run.
+- **Posts.** Five rune posts cost 2 ember each, stay lit for the run (saved), hold the ember while the hero stands in their warmth, and shelter from gusts (3 ember, telegraphed 2 s ahead).
+- **Snuffers** are burned-out flames. They latch onto the lantern and drink until struck, or go for a lit post and put it out if nobody stops them. They do no harm to HP.
+- **Falling.** A step off the bridge is caught by the light at the last pier, for 4 ember.
+- **The Great Snuffer** takes 30% of a blow. In the dark, the outer platform falls away and it drinks the lantern up close. One lit post brings the platform back. Both at once burn it open for four and a half seconds, then go dark.
 
 **Heimdall's gate.** He judges the ember, never the hearth (`giftTier`): 12+ fuel is bright, 6+ steady, less faint, and three or more lit posts raise it a step. Every crossing earns his word: tonight's raiders all come from the side he names (the dusk ticker repeats it). Steady adds a rainbow shard (36 fuel into the hearth). Bright adds Gjallarhorn: a third fewer raiders tonight. A flash of light sets the hero down by the fire with a card.
 
-**Route choices.** Each split rejoins before the destination. The same trail sections define visible edges and walkable surfaces. The center gap blocks movement and ignores taps.
+**Route choices.** Each split rejoins before the destination.
 
 | Realm | Left | Right |
 |---|---|---|
@@ -207,7 +211,7 @@ Rune posts cost 2 ember to light, stay lit for the run (saved), light the deck r
 | Svartalfheim | Spend three at the gate forge | Spend six at the rune forge for a later bonus |
 | Helheim | Take the lost pack from the one who wears it: four more wood | Leave it: the fire costs four |
 
-**Realms built of rooms.** Svartalfheim, Muspelheim, Jötunheim, Niflheim and Helheim are fights like a cave run, on the cave's tiles: rooms in order, gates that stay shut until a room is won, a boss that turns on the realm's rule, then the keeper. A full trip takes a bot 40 to 100 seconds, less for the Keeper class.
+**Realms built of rooms.** All six realms are fights like a cave run, on the cave's tiles: rooms in order, gates that stay shut until a room is won, a boss that turns on the realm's rule, then the keeper. A full trip takes a bot 30 to 100 seconds, less for the Keeper class.
 
 - Foes cost HP. Falling by HP or by ember wakes the hero at the hearth, which keeps burning.
 - Each kill leaves a cinder worth 1 ember, up to 5 a room.
@@ -216,7 +220,6 @@ Rune posts cost 2 ember to light, stay lit for the run (saved), light the deck r
 - Muspelheim fills the lantern instead, and bursts it after a second and a half at the brim. Venting costs six heat, needs ten, and hits everything within 80 units. Lava covers the low crust and each half of the causeway's slabs in turn, with a glow in the cracks as warning. A cinder brute goes off shortly after it falls. Surtr is a test, not a kill: dodge his blade until it sticks, then vent beside it, three times.
 - Jötunheim's button shuts the lantern. Open, it burns double. Shut, it burns half, wargs lose the hero, and a warg caught unaware takes nearly twice the damage. Sleepers are terrain: open light within reach, a fight beside one, or a crow left to watch for three and a half seconds all stir them, and a woken one slams three times. The last giant always wakes: his hand breaks the causeway but never cuts it, and he aims better at an open lantern.
 - Niflheim burns the lantern double. A hot spring feeds it back for eleven seconds, then goes cold, and softens the ice nearby while it is in use. Thin ice drops anyone who stands on it for under two seconds, for blood and two ember, and freezes over after eight. Thralls stay frozen, and nearly unhurt, until the lantern is close, then are brittle for a moment; led onto ice, they drown. Gusts in the squall blow east and take ember, but not behind a rock. The brood strikes from three pools along a marked line: if it lands on sound ice, its head sticks.
-
 - Helheim starts at the cavern altar, and is short and quiet on purpose. The dead stand still in any light and take half damage there. Every seven seconds the lantern gutters for two and a half, and they come. Holding it high (2 ember) burns those near and keeps them off for three seconds. Corpse candles never gutter. One of the dead wears the hero's coat and only watches until struck; it carries the lost pack, which sets Hel's terms. A bell calls the ferry over the river of blades. Garmr is chained to his post: fight him, stay beyond the chain, or feed him six ember and walk past. Hel's bargain can be declined.
 
 Return reports retain the destination, outcome and actual hearth gain after caps.

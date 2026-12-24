@@ -16,9 +16,11 @@ export type TileStage =
   & {
     /** Tiles feet can't cross but shots can: a pool, a gap whose bridge is up, a low prop. The owner may change it, with a new `gateStamp`. */
     pits?: ReadonlySet<number>;
+    /** Floor that is not baked: whoever owns it draws something else there, or nothing. A change needs `collapses` raised. */
+    bare?: ReadonlySet<number>;
     world: Pick<CaveLayout["world"], "decks" | "floor" | "halfLength" | "pots">;
     /** The flooded crossing. A stage without a lake has a drained one, out of reach. */
     sluice: Pick<CaveLayout["sluice"], "crossingTiles" | "drained" | "lakeCells" | "x" | "y">;
     /** Colours of the baked rock, and which growth hangs from it (`cave-habitats.ts`). */
-    style: { floor: readonly [number, number, number]; wall: readonly [number, number, number]; trim: readonly [number, number, number]; prop: string };
+    style: { floor: readonly [number, number, number]; wall: readonly [number, number, number]; trim: readonly [number, number, number]; prop: string; /** It ends in the open: no walls round it, only an edge. */ open?: boolean };
   };

@@ -2,16 +2,11 @@ import { playRealm } from "./realm-playthrough";
 import { describe, expect, it } from "vitest";
 import type { LittleFireSave, ValhallaRecord } from "./save";
 import { LittleFireSim } from "./sim";
-import {
-  branchSpot, BRIDGE_LEN, bridgePoint, deckZ, DREAM, DREAM_DOOR, HEIMDALL_Y, HOLES, inDreamCamp, bTrail, onBridge, POSTS,
-  postSpot, RATATOSKR, REALM_BRANCHES, REALM_X, SPANS,
-} from "./bifrost";
+import { BRANCH_HALF, branchSpot, centerX, DREAM, DREAM_DOOR, inDreamCamp, RATATOSKR, REALM_BRANCHES, REALM_X } from "./dream-camp";
 import { OATH_BY_ID } from "./oaths";
 import { emberLight } from "./tuning";
 import {
-  CATCH_COST, compass, EMBER_DRAIN, EMBER_MAX, EMBER_STEP,
-  giftTier, HEARTH_KEEP, HELHEIM_DAY, MUSPELHEIM_DAY,
-  POST_COST, ROOT_DAY, SHARD_FUEL, SVARTALFHEIM_DAY,
+  compass, EMBER_DRAIN, EMBER_MAX, EMBER_STEP, giftTier, HEARTH_KEEP, HELHEIM_DAY, MUSPELHEIM_DAY, ROOT_DAY, SHARD_FUEL, SVARTALFHEIM_DAY,
 } from "./systems/realm";
 
 const SIZE = { width: 233, height: 320 };
@@ -46,36 +41,20 @@ function takeEmbers(sim: LittleFireSim, takes: number) {
 function climbed(fuel = 90) {
   const sim = inCamp(fuel);
   takeEmbers(sim, 2);
-  const p = bridgePoint(30);
-  Object.assign(sim.hero, { x: p.x, y: p.y, z: p.z });
+  Object.assign(sim.hero, { x: centerX(4), y: 4, z: 0 });
   sim.step();
   expect(sim.realm!.crossed).toBe(true);
   return sim;
 }
 
-describe("The Bifröst layout", () => {
-  it("runs from the branch to Heimdall far off the valley's map", () => {
-    expect(bridgePoint(0).x).toBeGreaterThan(REALM_X - 100);
-    expect(HEIMDALL_Y).toBeLessThan(BRIDGE_LEN);
-    expect(SPANS.map(s => s.index)).toEqual([1, 2, 3, 4, 5, 6]);
-    expect(POSTS).toHaveLength(5);
-  });
-
-  it("leaves a strip to walk past every hole", () => {
-    for (const hole of HOLES) {
-      const y = (hole.y0 + hole.y1) / 2;
-      const free = [-14, -10, -6, 0, 6, 10, 14].some(lat => lat < hole.lo || lat > hole.hi);
-      expect(free, `hole at ${y}`).toBe(true);
-    }
-  });
-
-  it("walls off the sides but not the holes", () => {
-    const p = bridgePoint(410);
-    expect(onBridge(p.x, p.y)).toBe(true);
-    expect(onBridge(p.x + 60, p.y)).toBe(false);
-    expect(deckZ(1000)).toBeGreaterThan(deckZ(100));
-  });
-});
+/** Stand the hero at Heimdall's gate with every room behind them. */
+function toKeeper(sim: LittleFireSim) {
+  const rooms = sim.realm!.rooms!;
+  rooms.won.fill(true);
+  rooms.reached = rooms.rooms.length - 1;
+  sim.enemies.length = 0;
+  Object.assign(sim.hero, rooms.at("K")[0]);
+}
 
 describe("The World Tree's root", () => {
   it("is placed with every world and opens at dawn of Act II", () => {
@@ -107,9 +86,12 @@ describe("The World Tree's root", () => {
   it("shares the day's one expedition with the cavern, spent on the first step onto the bridge", () => {
     const sim = climbed();
     expect(sim.hasAttemptedCave).toBe(true);
-    Object.assign(sim.hero, { x: DREAM_DOOR.x + 10, y: DREAM_DOOR.y, z: 0 });
-    expect(sim.realmSystem.atDoor).toBe(true);
-    expect(sim.realmSystem.interact()).toBe(true);
+    sim.step();
+    for (const e of sim.enemies) e.hp = 0;
+    Object.assign(sim.hero, sim.realm!.rooms!.at("R")[0]);
+    sim.step();
+    sim.realm!.rooms!.prompt!.act();
+    sim.step();
     expect(sim.realm).toBeNull();
     expect(sim.canClimb).toBe(false);
     expect(sim.realmSystem.climbBlocked).toBe("used");
@@ -118,6 +100,12 @@ describe("The World Tree's root", () => {
 });
 
 describe("The dream camp at the roots", () => {
+  it("lies far off the valley's map", () => {
+    expect(DREAM.x).toBeGreaterThan(REALM_X - 100);
+    expect(inDreamCamp(centerX(-10), -10)).toBe(true);
+    expect(inDreamCamp(centerX(-10) + 60, -10)).toBe(false);
+  });
+
   it("takes the ember from the reflected hearth, a share at a time", () => {
     const sim = inCamp(90);
     takeEmbers(sim, 3);
@@ -137,7 +125,7 @@ describe("The dream camp at the roots", () => {
 
   it("holds the hero back at the branch's end until the lantern is lit", () => {
     const sim = inCamp();
-    const p = bridgePoint(-14);
+    const p = { x: centerX(-14), y: -14 };
     Object.assign(sim.hero, { x: p.x, y: p.y, z: 0 });
     expect(sim.realmSystem.needsEmber).toBe(true);
     sim.setKey("KeyW", true);
@@ -149,7 +137,7 @@ describe("The dream camp at the roots", () => {
     Object.assign(sim.hero, { x: p.x, y: p.y, z: 0 });
     sim.setKey("KeyW", true);
     for (let i = 0; i < 60; i++) sim.step();
-    expect(sim.hero.y).toBeGreaterThan(0);
+    expect(sim.realm!.rooms).toBeDefined();
     expect(sim.realm!.crossed).toBe(true);
     expect(sim.hasAttemptedCave).toBe(true);
   });
@@ -175,19 +163,13 @@ describe("The fire rule on the bridge", () => {
     const sim = climbed(90);
     expect(sim.fire.fuel).toBe(90 - 2 * EMBER_STEP);
     const tick = sim.cycleTick, fuel = sim.fire.fuel, ember = sim.realm!.ember;
-    for (let i = 0; i < 300; i++) sim.step();
+    for (let i = 0; i < 300; i++) {
+      sim.realm!.rooms!.cinders.length = 0;
+      sim.step();
+    }
     expect(sim.cycleTick).toBe(tick);
     expect(sim.fire.fuel).toBe(fuel);
-    expect(sim.realm!.ember).toBeCloseTo(ember - 300 * EMBER_DRAIN, 5);
-  });
-
-  it("walks the bridge with the movement keys", () => {
-    const sim = climbed();
-    const y = sim.hero.y;
-    sim.setKey("KeyW", true);
-    for (let i = 0; i < 60; i++) sim.step();
-    expect(sim.hero.y).toBeGreaterThan(y + 30);
-    expect(sim.hero.z).toBeCloseTo(deckZ(sim.hero.y));
+    expect(sim.realm!.ember).toBeLessThan(ember - 280 * EMBER_DRAIN); // A landed blow holds everything for a few ticks.
   });
 
   it("sends the hero home to a hearth that only lost the ember taken when it dies", () => {
@@ -203,64 +185,12 @@ describe("The fire rule on the bridge", () => {
     expect(Math.hypot(sim.hero.x - sim.fire.x, sim.hero.y - sim.fire.y)).toBeLessThan(40);
   });
 
-  it("catches a step into a hole at the last post, for some of the ember", () => {
-    const sim = climbed();
-    const r = sim.realm!;
-    r.safeY = POSTS[0];
-    const hole = HOLES[0];
-    const y = (hole.y0 + hole.y1) / 2;
-    const p = bridgePoint(y);
-    Object.assign(sim.hero, { x: p.x - 8, y, z: p.z });
-    const ember = r.ember;
-    sim.step();
-    expect(r.catchT).toBeGreaterThan(0);
-    expect(r.ember).toBeLessThan(ember - CATCH_COST + 0.01);
-    for (let i = 0; i < 60; i++) sim.step();
-    expect(r.catchT).toBe(0);
-    expect(Math.abs(sim.hero.y - POSTS[0])).toBeLessThan(20);
-  });
-
-  it("lights a rune post for part of the ember, and its warmth holds the ember", () => {
-    const sim = climbed();
-    const r = sim.realm!;
-    const spot = postSpot(0);
-    Object.assign(sim.hero, { x: spot.x + 14, y: spot.y, z: spot.z });
-    expect(sim.realmSystem.canLightPost).toBe(true);
-    const ember = r.ember;
-    expect(sim.realmSystem.interact()).toBe(true);
-    expect(r.ember).toBeCloseTo(ember - POST_COST);
-    expect(sim.realmSystem.litPosts[0]).toBe(true);
-    const held = r.ember;
-    for (let i = 0; i < 120; i++) sim.step();
-    expect(r.ember).toBeCloseTo(held);
-  });
-
-  it("raises snuffers that drink the ember until they are struck down", () => {
-    const sim = climbed();
-    const r = sim.realm!;
-    const p = bridgePoint(SPANS[3].from + 10);
-    Object.assign(sim.hero, { x: p.x, y: p.y, z: p.z });
-    sim.step();
-    expect(sim.enemies.length).toBe(SPANS[3].snuffers);
-    const e = sim.enemies[0];
-    Object.assign(e, { x: sim.hero.x + 3, y: sim.hero.y + 3 });
-    // Keep the hero's blows out of it, to watch it drink.
-    sim.hero.attackCd = 9999;
-    const ember = r.ember;
-    for (let i = 0; i < 60; i++) sim.step();
-    expect(r.ember).toBeLessThan(ember - 0.9);
-    sim.hero.attackCd = 0;
-    for (let i = 0; i < 400 && sim.enemies.some(o => o.hp > 0 && Math.hypot(o.x - sim.hero.x, o.y - sim.hero.y) < 30); i++) sim.step();
-    expect(sim.enemies.filter(o => Math.hypot(o.x - sim.hero.x, o.y - sim.hero.y) < 30)).toHaveLength(0);
-  });
-
   it("brings the rest of the ember home from Heimdall, with his gifts", () => {
     const sim = climbed(56);
     const hearth = sim.fire.fuel;
     const r = sim.realm!;
     r.ember = 14;
-    const p = bridgePoint(HEIMDALL_Y - 20);
-    Object.assign(sim.hero, { x: p.x, y: p.y, z: p.z });
+    toKeeper(sim);
     sim.step();
     expect(sim.realm).toBeNull();
     expect(sim.storyCard?.title).toBe("HEIMDALL'S GATE");
@@ -307,7 +237,7 @@ describe("Saved climbs", () => {
     sim.suspend();
     sim.persist(write);
     expect(saved).toBeNull();
-    const spot = postSpot(1);
+    const spot = sim.realm!.rooms!.at("L").toSorted((a, b) => a.y - b.y)[1];
     Object.assign(sim.hero, { x: spot.x + 14, y: spot.y, z: spot.z });
     expect(sim.realmSystem.interact()).toBe(true);
     sim.realm!.ember = 0;
@@ -329,15 +259,17 @@ describe("Saved climbs", () => {
       saved = s && "kind" in s && s.kind !== "record" ? JSON.parse(JSON.stringify(s)) as LittleFireSave : saved;
       return true;
     };
-    const sim = climbed();
+    const sim = inCamp();
+    takeEmbers(sim, 2);
     Object.assign(sim.hero, { x: RATATOSKR.x, y: RATATOSKR.y - 10 });
     expect(sim.realmSystem.talkToRatatoskr()).toBe(true);
     for (let i = 0; i < 35; i++) sim.step();
     expect(sim.dismissStoryCard()).toBe(true);
     // Complete a crossing with 3 ember left.
+    Object.assign(sim.hero, { x: centerX(4), y: 4, z: 0 });
+    sim.step();
     sim.realm!.ember = 3;
-    const p = bridgePoint(HEIMDALL_Y - 20);
-    Object.assign(sim.hero, { x: p.x, y: p.y, z: p.z });
+    toKeeper(sim);
     sim.step();
     for (let i = 0; i < 40; i++) sim.step();
     expect(sim.dismissStoryCard()).toBe(true);
@@ -474,8 +406,9 @@ describe("Helheim, Valhalla gate, and Bound Ember oath", () => {
     sim.realmSystem.climb();
     Object.assign(sim.hero, { x: DREAM.x, y: DREAM.y });
     sim.realmSystem.takeEmber();
-    const p = bridgePoint(HEIMDALL_Y - 20);
-    Object.assign(sim.hero, { x: p.x, y: p.y, z: p.z });
+    Object.assign(sim.hero, { x: centerX(4), y: 4, z: 0 });
+    sim.step();
+    toKeeper(sim);
     sim.step();
     expect(sim.storyCard?.title).toBe("VALHALLA GATE");
   });
@@ -527,20 +460,6 @@ describe("Playable realm routes", () => {
   }
 });
 
-describe("split terrain", () => {
-  for (const [trail, walkable] of [
-    [bTrail, onBridge],
-  ] as const) {
-    it(`keeps both routes through ${trail.labels.join(" / ")} open and the gap impassable`, () => {
-      for (let y = trail.start; y <= trail.end; y += trail.step / 2) {
-        expect(walkable(trail.mid(y, -1), y)).toBe(true);
-        expect(walkable(trail.mid(y, 1), y)).toBe(true);
-        if (y > trail.start && y < trail.end) expect(walkable(trail.center(y), y)).toBe(false);
-      }
-    });
-  }
-});
-
 describe("blows in a realm", () => {
   /** What a foe's blow reaches; none deals damage in a realm yet. */
   const blows = (sim: LittleFireSim) => sim as unknown as {
@@ -571,19 +490,14 @@ describe("blows in a realm", () => {
     expect(sim.realmSystem.lastTrip).toMatchObject({ destination: "bifrost", cause: "blow", outcome: "fell" });
   });
 
-  it("slides a hero knocked down, but never off the deck", () => {
-    const sim = climbed();
-    const { x, y } = sim.hero;
-    blows(sim).knockHeroDown(x, y - 10);
-    for (let i = 0; i < 20; i++) sim.step();
-    expect(sim.hero.y - y).toBeGreaterThan(10);
-    expect(sim.hero.z).toBe(deckZ(sim.hero.y));
-
-    const edge = climbed();
-    blows(edge).knockHeroDown(edge.hero.x - 10, edge.hero.y);
+  it("slides a hero knocked down, but never off the branch", () => {
+    const sim = inCamp();
+    Object.assign(sim.hero, { x: centerX(-40), y: -40, z: 0 });
+    blows(sim).knockHeroDown(sim.hero.x - 10, sim.hero.y);
     for (let i = 0; i < 20; i++) {
-      edge.step();
-      expect(onBridge(edge.hero.x, edge.hero.y)).toBe(true);
+      sim.step();
+      expect(inDreamCamp(sim.hero.x, sim.hero.y)).toBe(true);
     }
+    expect(Math.abs(sim.hero.x - centerX(sim.hero.y))).toBeLessThanOrEqual(BRANCH_HALF);
   });
 });

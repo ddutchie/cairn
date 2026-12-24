@@ -201,13 +201,13 @@ Run `node scripts/arcade-play/compare/run.mjs` from the repo root with Xcode and
 
 ### A Little Fire realm reviews
 
-Start `npm run arcade:play -- 4188`, then run `PORT=4188 node scripts/arcade-play/realm-review.mjs` in a second terminal with Chrome installed. Append scene names such as `bifrost-fork bifrost-right bifrost-gate` for specific checks. Screenshots go to `/tmp/realm-review` unless you set `OUT`. Use `W=320 DUO=1` for the cutout or `W=440 TOUCH=0` for desktop.
+Start `npm run arcade:play -- 4188`, then run `PORT=4188 node scripts/arcade-play/realm-review.mjs` in a second terminal with Chrome installed. It covers the dream camp: `camp`, `camp-<realm>` for a realm's arch, and `greybox` for the proving room. Screenshots go to `/tmp/realm-review` unless you set `OUT`. Use `W=320 DUO=1` for the cutout or `W=440 TOUCH=0` for desktop.
 
-Append `-fight` to a realm (`bifrost-fight`) to check that foes, shots and shockwaves are drawn there. `HERO=range` or `HERO=magic` picks the class.
+`HERO=range` or `HERO=magic` picks the class.
 
-`npm run arcade:realms` plays every realm down both forks with each class. It prints time, foes, HP lost and ember, then a `play` and a `draw` hash per realm. Name realms to run only those: `npm run arcade:realms -- niflheim`. Compare the hashes before and after a change that should not affect a realm.
+`npm run arcade:realms` plays every realm both ways with each class. It prints time, foes, HP lost and ember, then a `play` and a `draw` hash per realm. Name realms to run only those: `npm run arcade:realms -- niflheim`. Compare the hashes before and after a change that should not affect a realm.
 
-Realms built of rooms (`systems/realms/`) are fought, so a bot plays them (`realm-bot.ts`), with the gear of the day from `loadout.ts`. `realm-rooms.mjs` captures every room as the bot goes through:
+The realms (`systems/realms/`) are fought, so a bot plays them (`realm-bot.ts`), with the gear of the day from `loadout.ts`. `realm-rooms.mjs` captures every room as the bot goes through:
 
 ```bash
 OUT=/tmp/rooms HERO=melee SIDE=1 DAY=13 AT=1,5 node scripts/arcade-play/realm-rooms.mjs svartalfheim 2 3

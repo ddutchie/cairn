@@ -64,7 +64,7 @@ import { drawMapOverlay } from "./passes/hud/map-overlay";
 import { drawCharacterSheet, drawTitle, drawGameOver } from "./passes/hud/panels";
 import { drawSettingsPanel } from "./passes/hud/settings-panel";
 import { drawCave } from "./passes/cave/cave";
-import { drawBifrost } from "./passes/realm/bifrost";
+import { drawDreamCamp } from "./passes/realm/dream-camp";
 import { drawStageRealm } from "./passes/realm/stage-realm";
 import { appendSkyBoltLights, skyBoltFlash } from "./passes/projectiles";
 
@@ -750,12 +750,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // Off-floor rock must return a deep sentinel (-9999), not 0: at deep cavern levels (z = -48..-126),
     // a z=0 rock plane sits far above the floor and intercepts click rays before they reach pots/tiles.
     if (this.sim.realm && !room) {
-      const terrain = this.sim.realmSystem;
-      // Intersect the continuous elevation first. A void sentinel here would let
-      // rays travel below the floor and pick the far lip of a split trail.
-      const hit = raycastHeightfield(cam, sx, sy, this.W, this.H, (_, y) => terrain.floorZ(y),
-        { start: 20, maxDist: 600, step: 8, refine: 4 });
-      return hit && terrain.walkable(hit.x, hit.y) ? { x: hit.x, y: hit.y } : null;
+      const hit = raycastHeightfield(cam, sx, sy, this.W, this.H, () => 0, { start: 20, maxDist: 600, step: 8, refine: 4 });
+      return hit && this.sim.realmSystem.walkable(hit.x, hit.y) ? { x: hit.x, y: hit.y } : null;
     }
     const heightAt = room
       ? (x: number, y: number) => caveSurfaceAt(room.floor, room.decks, caveTileKey(x, y), this.sim.hero.z)?.z ?? -9999
@@ -1164,9 +1160,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (s.state === "play" && this.prevState !== "play") this.runStartT = sceneOnly ? -1 : s.t;
     this.prevState = s.state;
     if (s.realm) {
-      // Up the World Tree: the Bifröst pass owns the frame, sky to HUD.
+      // Up the World Tree: the camp at its roots, or a realm. Each owns the frame, sky to HUD.
       if (s.realm.stage) drawStageRealm(this.passFrame);
-      else drawBifrost(this.passFrame);
+      else drawDreamCamp(this.passFrame);
       this.drawFallFade();
       return this.snapshot();
     }

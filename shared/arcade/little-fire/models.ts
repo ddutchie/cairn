@@ -512,6 +512,9 @@ export const FOE_BREEDS = {
   /** Helheim: the dead, grave-grey, with one cold light left in the eyes. */
   draugr: { hide: "#8d8a9c", mix: 0.62, glow: "#58e0c8", scale: 1.08 },
   wight: { hide: "#4e4a62", mix: 0.78, glow: "#58e0c8" },
+  /** The Bifröst: fires fed until nothing was left (drawn by its realm's kit), and raiders burned down to pale ash. */
+  snuffer: { hide: "#2a3854", mix: 0.85, glow: "#c8e6ff" },
+  burnt: { hide: "#b3aec4", mix: 0.74, glow: "#8ec8ff" },
   shade: { hide: "#322c48", mix: 0.86, glow: "#c8b4ff" },
 } as const satisfies Record<string, FoeBreedLook>;
 export type FoeBreed = keyof typeof FOE_BREEDS;

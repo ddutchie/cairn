@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { NO_HUD } from "../pixel/hud";
-import { DREAM } from "./bifrost";
+import { DREAM } from "./dream-camp";
 import { caveTileKey } from "./cave";
 import { FOES } from "./foes";
 import type { HeroClass } from "./models";

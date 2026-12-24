@@ -24,6 +24,7 @@ import type { RealmKit } from "./kit";
 import {
   budgetRealmLights, drawBoundEmberHud, drawRealmFx, drawRealmOverlay, drawWarmMotes, lanternFlicker,
 } from "./shared";
+import { BIFROST_KIT } from "./bifrost";
 import { drawHelBargain, HELHEIM_KIT } from "./helheim";
 import { JOTUNHEIM_KIT } from "./jotunheim";
 import { MUSPELHEIM_KIT } from "./muspelheim";
@@ -36,6 +37,7 @@ export const REALM_KITS: Partial<Record<string, RealmKit>> = {
   jotunheim: JOTUNHEIM_KIT as unknown as RealmKit,
   niflheim: NIFLHEIM_KIT as unknown as RealmKit,
   helheim: HELHEIM_KIT as unknown as RealmKit,
+  bifrost: BIFROST_KIT as unknown as RealmKit,
 };
 
 interface Dressing { x: number; y: number; z: number; mesh: Mesh3D; yaw: number }

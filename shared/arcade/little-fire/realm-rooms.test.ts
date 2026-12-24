@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { NO_HUD } from "../pixel/hud";
-import { DREAM } from "./bifrost";
+import { centerX, DREAM } from "./dream-camp";
 import { caveTileKey } from "./cave";
 import type { HuskBrain } from "./foes";
 import { equipFor } from "./loadout";
@@ -8,6 +8,7 @@ import { playRealm } from "./realm-playthrough";
 import { LittleFireSim } from "./sim";
 import { buildRealm } from "./systems/realm-rooms";
 import { ROOM_REALMS } from "./systems/realms";
+import { type Bifrost, CATCH_COST, DOUSE_TICKS, DRINK_TICKS, OPEN_TICKS, POST_COST, POST_COUNT, RIM_WARN, VOID_GUST_COST, WIND_PRIZE } from "./systems/realms/bifrost";
 import { CRY_TICKS, HAND_WARN, type Jotunheim, SHUTTER_DRAIN_MULT, SHUTTER_LIGHT } from "./systems/realms/jotunheim";
 import { BRITTLE_TICKS, GUST_PERIOD, ICE_HOLDS, ICE_OPEN, ICICLE_WARN, LOCK, NIFLHEIM_DRAIN, type Niflheim, SPRING_HEAT, THAW_TICKS } from "./systems/realms/niflheim";
 import { CHAIN, GARMR_PRICE, GUTTER, GUTTER_PERIOD, type Helheim, RAISE_COST } from "./systems/realms/helheim";
@@ -16,7 +17,7 @@ import { CHANNEL_TICKS, FORGES, type Svartalfheim, VAULT_COST } from "./systems/
 
 type RoomRealmId = keyof typeof ROOM_REALMS;
 const IDS = Object.keys(ROOM_REALMS) as RoomRealmId[];
-const OPENING_DAY: Record<RoomRealmId, number> = { svartalfheim: 7, muspelheim: 10, jotunheim: 7, niflheim: 5, helheim: 10 };
+const OPENING_DAY: Record<RoomRealmId, number> = { svartalfheim: 7, muspelheim: 10, jotunheim: 7, niflheim: 5, helheim: 10, bifrost: 4 };
 
 function newSim() {
   const sim = new LittleFireSim({ width: 233, height: 339, hud: NO_HUD, inputMode: "touch" });
@@ -39,6 +40,12 @@ function entered(id: RoomRealmId, day = 13) {
   expect(sim.climbWorldTree()).toBe(true);
   Object.assign(sim.hero, { x: DREAM.x - 20, y: DREAM.y, z: 0 });
   for (let i = 0; i < 3; i++) sim.realmSystem.interact();
+  if (id === "bifrost") {
+    Object.assign(sim.hero, { x: centerX(4), y: 4, z: 0 });
+    sim.step();
+    expect(sim.realm!.rooms).toBeDefined();
+    return sim;
+  }
   const enter = {
     svartalfheim: () => sim.realmSystem.enterSvartalfheim(),
     muspelheim: () => sim.realmSystem.enterMuspelheim(),
@@ -137,9 +144,9 @@ describe.each(IDS)("the rooms of %s", id => {
       hp = sim.hero.hp;
     }
     expect(sim.realmSystem.lastTrip).toMatchObject({ destination: id, outcome: "heimdall" });
-    // Helheim is short and quiet on purpose.
+    // Helheim is short and quiet on purpose. The Keeper comes after Valhalla, and may not be touched at all.
     expect(ticks).toBeGreaterThan(60 * (id === "helheim" ? 15 : 25));
-    expect(lost).toBeGreaterThan(id === "helheim" ? 10 : 20);
+    if (cls !== "keeper") expect(lost).toBeGreaterThan(id === "helheim" ? 10 : 20);
     expect(sim.state).toBe("play");
   });
 
@@ -785,5 +792,135 @@ describe("Helheim's own rule", () => {
       expect(sim.realmSystem.helOffer("wood").wood).toBe(pack ? 4 : 0);
       expect(sim.realmSystem.helOffer("fire").cost).toBe(pack ? 8 : 4);
     }
+  });
+});
+
+describe("The Bifröst's light", () => {
+  const bridge = (sim: LittleFireSim) => sim.realm!.rooms as Bifrost;
+  /** Past the room's foes, with none left to interfere. */
+  function quiet(sim: LittleFireSim, room: number) {
+    if (room) skipTo(sim, room);
+    else sim.step();
+    killAll(sim);
+    sim.step();
+    return bridge(sim);
+  }
+
+  it("keeps a post for every run, and its warmth holds the ember", () => {
+    const sim = entered("bifrost", 4), realm = quiet(sim, 0), r = sim.realm!, [post] = realm.posts;
+    expect(realm.posts).toHaveLength(POST_COUNT);
+    Object.assign(sim.hero, { x: post.x + 14, y: post.y, z: post.z });
+    const ember = r.ember;
+    expect(sim.realmSystem.interact()).toBe(true);
+    expect(r.ember).toBeCloseTo(ember - POST_COST);
+    expect(sim.realmSystem.litPosts).toEqual([true, false, false, false, false]);
+    realm.cinders.length = 0;
+    const held = r.ember;
+    for (let i = 0; i < 120; i++) sim.step();
+    expect(r.ember).toBeCloseTo(held);
+  });
+
+  it("is drunk by a snuffer until it is struck", () => {
+    const sim = entered("bifrost", 4), realm = quiet(sim, 0), r = sim.realm!;
+    realm.cinders.length = 0;
+    const e = realm.spawn("n", { x: sim.hero.x + 6, y: sim.hero.y, z: 0 }, 0);
+    e.hp = e.maxHp = 9999;
+    sim.hero.attackCd = 9999;
+    const ember = r.ember;
+    for (let i = 0; i < 90; i++) sim.step();
+    expect(realm.latched(e)).toBe(true);
+    expect(ember - r.ember).toBeGreaterThan(1.5);
+    e.hitFlash = 4;
+    sim.step();
+    expect(realm.latched(e)).toBe(false);
+  });
+
+  it("loses a post to a snuffer left alone with it", () => {
+    const sim = entered("bifrost", 4), realm = quiet(sim, 0), [post] = realm.posts;
+    realm.lit[0] = true;
+    let e = realm.spawn("n", post, 0);
+    if (e.id % 2 === 0) e = realm.spawn("n", post, 0);
+    for (let i = 0; i < DOUSE_TICKS + 200 && realm.lit[0]; i++) sim.step();
+    expect(realm.lit[0]).toBe(false);
+  });
+
+  it("catches a hero who steps off it, on the last pier, for some ember", () => {
+    const sim = entered("bifrost", 4), realm = quiet(sim, 0), r = sim.realm!;
+    const pier = { x: sim.hero.x, y: sim.hero.y };
+    sim.step();
+    const ember = r.ember, lane = realm.at("m")[0];
+    Object.assign(sim.hero, { x: lane.x - 200, y: lane.y });
+    sim.step();
+    expect(ember - r.ember).toBeGreaterThanOrEqual(CATCH_COST);
+    expect(Math.hypot(sim.hero.x - pier.x, sim.hero.y - pier.y)).toBeLessThan(20);
+  });
+
+  it("pays a hero who outruns the wind, once, and charges one who doesn't", () => {
+    for (const fast of [true, false]) {
+      const sim = entered("bifrost", 4), realm = quiet(sim, 2), r = sim.realm!, fork = realm.rooms[2], gate = realm.gateOf(2)!;
+      realm.cinders.length = 0;
+      r.ember = 15;
+      Object.assign(sim.hero, { x: gate.x - 90, y: fork.y0 + 100 });
+      sim.hero.z = sim.surfaceZ(sim.hero.x, sim.hero.y);
+      sim.step();
+      expect(realm.windRun).toBeGreaterThan(0);
+      if (fast) Object.assign(sim.hero, { x: gate.x, y: fork.y1 - 30 });
+      for (let i = 0; i < 200 && realm.windRun; i++) sim.step();
+      expect(realm.windRun).toBe(0);
+      if (fast) expect(r.ember).toBeGreaterThan(15 + WIND_PRIZE - 0.5);
+      else expect(r.ember).toBeLessThan(15 - VOID_GUST_COST);
+      expect(realm.windRun).toBe(0);
+    }
+  });
+
+  it("carries a hero over the broken span on a shard", () => {
+    const sim = entered("bifrost", 4), realm = quiet(sim, 4), [shard] = realm.shards, r = sim.realm!;
+    realm.cinders.length = 0;
+    Object.assign(sim.hero, { x: shard.x, y: shard.y });
+    const x = sim.hero.x, ember = r.ember;
+    let far = 0;
+    for (let i = 0; i < 200; i++) {
+      sim.step();
+      far = Math.max(far, Math.abs(sim.hero.x - x));
+      expect(realm.shardUnder(sim.hero.x, sim.hero.y)).toBe(shard);
+    }
+    expect(far).toBeGreaterThan(20);
+    expect(ember - r.ember).toBeLessThan(CATCH_COST);
+  });
+
+  it("loses the arena's edge in the dark, and gets it back with a post", () => {
+    const sim = entered("bifrost", 4), realm = quiet(sim, 4);
+    skipTo(sim, 5);
+    const boss = realm.boss!, [rim] = realm.at("r"), [pyre, other] = realm.at("U");
+    for (const e of sim.enemies) if (e !== boss) e.hp = 0;
+    boss.hp = boss.maxHp = 1e6;
+    sim.hero.maxHp = sim.hero.hp = 1e6;
+    for (let i = 0; i < RIM_WARN * 2 + 5; i++) sim.step();
+    expect(realm.rimOut).toBe(true);
+    expect(sim.canWalkTo(rim.x, rim.y, false)).toBe(false);
+    expect(boss.guard).toBeLessThan(1);
+    sim.realm!.ember = 30;
+    Object.assign(sim.hero, { x: pyre.x, y: pyre.y - 14 });
+    expect(sim.realmSystem.interact()).toBe(true);
+    sim.step();
+    expect(realm.rimOut).toBe(false);
+    expect(sim.canWalkTo(rim.x, rim.y, false)).toBe(true);
+    // Both at once burn it open, and then it drinks them dark.
+    Object.assign(sim.hero, { x: other.x, y: other.y - 14 });
+    realm.pyres[0] = DRINK_TICKS;
+    expect(sim.realmSystem.interact()).toBe(true);
+    sim.step();
+    expect(boss.guard).toBeGreaterThan(1);
+    for (let i = 0; i < OPEN_TICKS + 2; i++) sim.step();
+    expect(boss.guard).toBeLessThan(1);
+    expect(realm.pyres).toEqual([0, 0]);
+  });
+
+  it("weighs every post still lit at Heimdall's gate", () => {
+    const sim = entered("bifrost", 4), realm = bridge(sim);
+    realm.lit.fill(true);
+    sim.realm!.ember = 7;
+    finish(sim);
+    expect(sim.realmSystem.gift).toMatchObject({ day: 4, tier: 3 });
   });
 });

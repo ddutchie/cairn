@@ -1,13 +1,12 @@
 // Run with arcade:play serving on PORT. Each scene starts from a fresh game.
-// HERO picks the class. "<realm>-fight" adds a wounded imp, one of the hero's shots
-// and a shockwave, and fails if the realm draws none of them.
+// HERO picks the class. "camp-<realm>" stands at that realm's arch.
 // Realms built of rooms are captured by realm-rooms.mjs instead.
 import { chromium } from "playwright";
 import { build } from "esbuild";
 import { mkdir } from "node:fs/promises";
 const dir = process.env.OUT ?? "/tmp/realm-review";
 await mkdir(dir, { recursive: true });
-const maps = ["bifrost"];
+const maps = ["dream-camp"];
 const { outputFiles } = await build({
   stdin: { resolveDir: process.cwd(), contents: maps.map(m =>
     `export * from "./shared/arcade/little-fire/${m}";`).join("\n") },
@@ -23,7 +22,7 @@ try {
   await page.waitForFunction(() => window.sim && window.ren);
   await page.addScriptTag({ content: outputFiles[0].text });
   const scenes = process.argv.slice(2);
-  for (const scene of scenes.length ? scenes : ["camp", ...maps]) {
+  for (const scene of scenes.length ? scenes : ["camp"]) {
     const result = await page.evaluate(({ scene, hero }) => {
       const [name, stage] = scene.split("-");
       window.paused = true;
@@ -47,7 +46,7 @@ try {
         Object.assign(s.hero, m.DREAM);
         rs.takeEmber();
         rs.takeEmber();
-        if (name !== "camp" && name !== "bifrost" && !rs["enter" + name[0].toUpperCase() + name.slice(1)]()) throw Error(name);
+        if (name !== "camp" && !rs["enter" + name[0].toUpperCase() + name.slice(1)]()) throw Error(name);
       }
       if (name === "greybox") {
         s.setKey("KeyW", true);
@@ -59,50 +58,19 @@ try {
         const hit = ren.pickWorld(pt.x, pt.y);
         return { moved: 1, hit, kind: s.realm?.kind, draws: stats.calls, triangles: stats.tris, foes: s.enemies.length, hp: s.hero.hp};
       }
-      const finish = {
-        bifrost: m.bridgePoint(m.HEIMDALL_Y),
-      };
-      const point = stage === "gate" ? finish[name] : name === "camp" && stage ?
-        m.branchSpot(m.REALM_BRANCHES.find(b => b.id === stage)) : {
-        camp: m.DREAM, bifrost: m.bridgePoint(58),
-      }[name];
-      const trail = m[name[0] + "Trail"];
-      const side = stage === "left" ? -1 : stage === "right" ? 1 : 0;
-      const y = stage === "fork" ? trail.start - 86 : side ? (trail.start + trail.end) / 2 - 20 : point.y - (stage === "deal" ? 65 : name === "camp" ? 23 : name === "bifrost" && !stage ? 30 : 122);
-      const center = name === "bifrost" ? m.centerX : m[name[0] + "CenterX"];
-      Object.assign(s.hero, { x: side ? trail.mid(y, side) : center ? center(y) : point.x, y, z: rs.floorZ(y) });
+      const point = stage ? m.branchSpot(m.REALM_BRANCHES.find(b => b.id === stage)) : m.DREAM;
+      const y = point.y - 23;
+      Object.assign(s.hero, { x: point.x, y, z: 0 });
       s.bannerTimer = 0;
       s.setKey("KeyW", true);
       for (let i = 0; i < 12; i++) s.step();
       s.setKey("KeyW", false);
-      if (stage === "fight") {
-        const { x, y, z } = s.hero, spec = { vx: 0, vy: 0 };
-        const tris = () => { ren.draw(0); return window.gpuStats().tris; };
-        const foe = { ...spec, id: 90001, kind: "imp", x: x + 14, y: y + 38, z: rs.floorZ(y + 38), yaw: Math.PI, hp: 9, maxHp: 18,
-          speed: 1.35, damage: 0, hitFlash: 0, attackCd: 0, accent: "#ff6820", brain: { lunge: 0, cool: 0 } };
-        s.enemies.push(foe);
-        const before = tris();
-        s.hero.attackCd = 0;
-        if (hero === "melee") s.shockwaves.push({ x, y: y + 20, z: z + 2, r: 24, maxR: 32, life: 12, maxLife: 16, color: "#ffbe62" });
-        else {
-          s.performAction(foe.x, foe.y);
-          if (!s.projectiles.length) throw Error("No shot fired in " + scene);
-          for (const p of s.projectiles) { p.x += p.vx * 3; p.y += p.vy * 3; }
-        }
-        if (tris() <= before) throw Error("Attack not drawn in " + scene);
-        s.hero.attackCd = 0;
-      }
       ren.draw(0);
-      const ty = s.hero.y + (name === "camp" && stage ? -8 : 9);
-      const tx = side ? trail.mid(ty, side) : s.hero.x;
-      const pt = ren.toScreen2D(ren.lastCam, tx, ty, rs.floorZ(ty));
+      const tx = s.hero.x, ty = s.hero.y + (stage ? -8 : 9);
+      const pt = ren.toScreen2D(ren.lastCam, tx, ty, 0);
       const hit = ren.pickWorld(pt.x, pt.y);
       if (hit && Math.hypot(hit.x - tx, hit.y - ty) > 3) throw Error("Misplaced tap in " + scene);
-      if (side) {
-        const gap = ren.toScreen2D(ren.lastCam, trail.center(ty), ty, rs.floorZ(ty));
-        if (gap && ren.pickWorld(gap.x, gap.y)) throw Error("Picked void in " + scene);
-      }
-      if (hit && !rs.helBargainOpen && !s.realm.catchT) {
+      if (hit && !rs.helBargainOpen) {
         s.down(pt.x, pt.y);
         s.up();
         if (!s.moveTarget && !s.hero.attackCd) throw Error(JSON.stringify({scene,hit, hero:[s.hero.x,s.hero.y], walkable:rs.walkable(hit.x,hit.y), state:s.state, card:s.storyCard?.title, cutaway:!!s.cutaway}));

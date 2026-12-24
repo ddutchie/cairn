@@ -1047,7 +1047,7 @@ export class LittleFireSim implements RendererPort {
   surfaceZ(x: number, y: number, z?: number): number {
     const room = this.stage?.world;
     if (room) return caveSurfaceAt(room.floor, room.decks, caveTileKey(x, y), z)?.z ?? 0;
-    if (this.realm) return this.realmSystem.floorZ(y);
+    if (this.realm) return 0;
     const br = this.bridgeDeckAt(x, y);
     if (br.onBridge) return Math.max(this.groundHeight(x, y), br.z);
     return this.groundHeight(x, y);
@@ -3163,7 +3163,6 @@ export class LittleFireSim implements RendererPort {
 
   /** A press inside the World Tree: the HUD's buttons, or the start of a drag or tap in the camp or on the bridge. */
   private onRealmDown(x: number, y: number): void {
-    if (this.realm!.catchT > 0) return;
     if (this.caveRewardOpen) {
       this.chooseCaveReward(this.caveRewardRects().findIndex(rect => inRect(rect, x, y)));
       return;
@@ -3449,7 +3448,6 @@ export class LittleFireSim implements RendererPort {
       }
       if (isDown && (code === "KeyE" || code === "KeyF")) { this.realmSystem.interact(); return true; }
       if (code === "KeyM" || code === "Tab" || code === "TabPrev" || code === "KeyN" || code === "KeyP" || code === "KeyC") return true;
-      if (this.realm.catchT > 0 && (code === "Space" || code === "Enter" || code === "KeyJ")) return true;
     }
 
     if (this.npcUnlock) {

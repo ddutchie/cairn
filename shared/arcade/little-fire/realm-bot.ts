@@ -7,16 +7,18 @@
 import { caveAttackHits } from "./cave-boss";
 import { trapHoldsWay } from "./cave-traps";
 import type { HuskBrain } from "./foes";
-import type { Side } from "./realm-trail";
 import type { Enemy, LittleFireSim } from "./sim";
 import type { StageMark } from "./stage-plan";
 import type { RoomRealm } from "./systems/realm-rooms";
+import { type Bifrost, OPEN_TICKS, SHARD_DEEP, SHARD_HALF } from "./systems/realms/bifrost";
 import { GARMR_PRICE, type Helheim } from "./systems/realms/helheim";
 import { HAND_HALF, type Jotunheim, SLAM_REACH } from "./systems/realms/jotunheim";
 import { type Muspelheim, VENT_MIN } from "./systems/realms/muspelheim";
 import { ICICLE_REACH, type Niflheim } from "./systems/realms/niflheim";
 import { CHANNEL_REACH, HAMMER_REACH, HAMMER_WARN, type Svartalfheim } from "./systems/realms/svartalfheim";
 
+/** Which way the bot goes where a realm offers two: -1 left, 1 right. */
+export type Side = -1 | 1;
 type Spot = { x: number; y: number };
 const far = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.y - b.y);
 
@@ -173,9 +175,41 @@ function helheim(sim: LittleFireSim, realm: Helheim, side: Side): Wits {
   };
 }
 
+function bifrost(sim: LittleFireSim, realm: Bifrost, side: Side): Wits {
+  const h = sim.hero, room = Math.max(0, realm.reached), ember = sim.realm!.ember;
+  const foes = sim.enemies.filter(e => e.hp > 0), close = foes.some(e => far(e, h) < 70);
+  const span = realm.shards, south = span[0].y - SHARD_DEEP, north = span[2].y + SHARD_DEEP;
+  const boss = realm.boss && realm.boss.hp > 0 ? realm.boss : null;
+  let errand: Spot | null = null;
+  if (h.y > south - 26 && h.y < north && !(h.y < south && close)) {
+    // Onto the next shard while it overlaps the one underfoot, and ride until then.
+    const on = realm.shardUnder(h.x, h.y), next = span.find(at => at.y > h.y + (on ? SHARD_DEEP : 0));
+    const step = on && next ? (on.x + next.x) / 2 : on?.x ?? span[0].x;
+    const wide = !on || !next || Math.abs(on.x - next.x) < SHARD_HALF * 1.3;
+    errand = { x: step, y: wide && Math.abs(step - h.x) < 9 ? h.y + 24 : h.y };
+  } else if (boss) {
+    const cold = realm.at("U").filter((_, i) => !realm.pyres[i]).sort((a, b) => far(a, h) - far(b, h));
+    if (!realm.open && ember > 4 && cold.length) errand = { x: cold[0].x, y: cold[0].y - 14 };
+  } else {
+    const post = realm.posts.find((at, i) => !realm.lit[i] && realm.roomAt(at.y) === room);
+    const fork = realm.rooms[2], gate = realm.gateOf(2)!;
+    if (!close && post && ember > 7 && (room !== 2 || side > 0) && far(post, h) < 260 && post.y > h.y - 60) errand = { x: post.x, y: post.y - 14 };
+    else if (room === 2 && !close && h.y > fork.y0 + 30 && h.y < fork.y0 + 100) errand = { x: gate.x + (side < 0 ? -96 : 84), y: fork.y0 + 116 };
+  }
+  return {
+    errand,
+    // Across the broken span, or on the fork's other arm.
+    beyond: at => (h.y > north && at.y < north) || (room === 2 && Math.sign(at.x - realm.gateOf(2)!.x) !== Math.sign(h.x - realm.gateOf(2)!.x)),
+    // Fight the Great Snuffer in the middle: its rim goes.
+    danger: at => !!boss && realm.rimIn < 60 && far(at, realm.at("X")[0]) > 128,
+    press: () => (realm.prompt!.label.startsWith("RELIGHT") ? ember > 3 && realm.open < OPEN_TICKS : ember > 7),
+  };
+}
+
 function witsOf(sim: LittleFireSim, rooms: RoomRealm, side: Side): Wits {
   // By kind, not class: a capture script drives the page's realm from its own bundle.
   switch (sim.realm!.kind) {
+    case "bifrost": return bifrost(sim, rooms as Bifrost, side);
     case "svartalfheim": return svartalfheim(sim, rooms as Svartalfheim, side);
     case "muspelheim": return muspelheim(sim, rooms as Muspelheim, side);
     case "helheim": return helheim(sim, rooms as Helheim, side);

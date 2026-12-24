@@ -60,7 +60,7 @@ Fixed 2026-12-23. Each item describes the fault as it was.
 
 ## The approach
 
-**Rebuild the five ground realms as rooms on the cave's tile engine. Keep the Bifröst as a bridge.**
+**Rebuild the five ground realms as rooms on the cave's tile engine. Keep the Bifröst as a bridge.** (Phase 7 moved the bridge onto the same tiles.)
 
 A cave is a map of 12-unit tiles with heights. Walking, foe routes, line of sight, traps, relief and terrain meshes all read from it. A realm that supplies the same map inherits all of them.
 
@@ -139,7 +139,7 @@ New foes are entries in `foes/`, with rigs, tells, sounds and tests like the res
 
 ### 6. Bifröst, stakes and a finale
 
-- Keep the ribbon, the light rule, the posts and the wind fork.
+- Keep the light rule, the posts and the wind fork. The ribbon itself went: the bridge is built on tiles like the other five, so fights, routes and gates come from the shared code. Only the dream camp keeps the old free ground.
 - Widen three post platforms into small arenas so fights have room.
 - Give snuffers their own kind and rig, and let groups try to put out a lit post.
 - **Climax: the Great Snuffer** on the last platform before Heimdall. It drinks the light, so the arena shrinks. Relight two posts to burn it open.
@@ -173,7 +173,7 @@ Each phase is its own PR with before and after captures.
 | 4. Jötunheim (done) | Giant-scale terrain, stealth, chase | L | Same review |
 | 5. Niflheim (done) | Breaking ice, serpent | M | Same review |
 | 6. Helheim (done) | Light-frozen dead, Garmr | M | Same review, entered through a real cave run |
-| 7. Bifröst | Arenas, Great Snuffer | M | Same review |
+| 7. Bifröst (done) | Arenas, Great Snuffer | M | Same review |
 | 8. Balance | Six realms against the cave, all classes, days 4–15 | M | No destination wins every dawn |
 
 The original plan stopped after phase 2 to play the pilot. Each realm still has to pass the review below.

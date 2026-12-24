@@ -1,27 +1,19 @@
 /** Shared by the route tests and the offline video recorder. Advance one sim tick per yield. */
 import { caveBotStep } from "./autopilot";
-import { bTrail, branchSpot, bridgePoint, DREAM, HOLES, REALM_BRANCHES, type RealmBranchId } from "./bifrost";
+import { branchSpot, centerX, DREAM, REALM_BRANCHES, type RealmBranchId } from "./dream-camp";
 import { equipFor } from "./loadout";
 import type { HeroClass } from "./models";
-import type { Side, Trail } from "./realm-trail";
-import { RoomBot } from "./realm-bot";
+import { RoomBot, type Side } from "./realm-bot";
 import type { LittleFireSim } from "./sim";
 import { HELHEIM_DAY } from "./systems/realm";
-import { ROOM_REALMS } from "./systems/realms";
 
 export function* playRealm(s: LittleFireSim, id: RealmBranchId | "helheim", hero: HeroClass = "melee", side: Side = -1, day = id === "helheim" ? HELHEIM_DAY : 13) {
   s.startGame(hero);
   s.day = day;
-  // A realm of rooms is fought, so the hero goes in with the gear of the day.
-  if (id in ROOM_REALMS) equipFor(s, day, "par");
+  // A realm is fought, so the hero goes in with the gear of the day.
+  equipFor(s, day, "par");
   s.fire.fuel = 90;
   const rs = s.realmSystem;
-  const trails: Partial<Record<typeof id, Trail>> = { bifrost: bTrail };
-  const trail = trails[id];
-  function steer(y: number, x: number) {
-    if (!trail || y < trail.start - 45 || y > trail.end + 28) return x;
-    return trail.mid(y, side);
-  }
   if (id === "helheim") {
     s.discoverCave();
     Object.assign(s.hero, s.caveEntrance!);
@@ -76,28 +68,15 @@ export function* playRealm(s: LittleFireSim, id: RealmBranchId | "helheim", hero
   move(s.hero.x, s.hero.y);
   yield "arch";
   if (id !== "bifrost" && !rs.interact()) throw Error("Branch closed");
-  if (s.realm?.rooms) {
-    // A realm of rooms is played, not walked: the bot fights its way through.
-    const bot = new RoomBot(side);
-    move(s.hero.x, s.hero.y);
-    for (let i = 0; i < 60 * 240 && s.realm; i++) {
-      bot.step(s);
-      yield "travel";
-    }
-    return;
+  // The Bifröst has no arch: its bridge starts where the branch ends.
+  for (let i = 0; i < 200 && !s.realm?.rooms; i++) {
+    move(centerX(s.hero.y + 6), s.hero.y + 6);
+    yield "branch";
   }
-  for (let i = 0; i < 2600 && s.realm; i++) {
-    const y = s.hero.y, ahead = y + 6;
-    let x: number;
-    switch (id) {
-      case "bifrost": {
-        const gap = HOLES.find(h => y >= h.y0 - 32 && y <= h.y1 + 5);
-        x = bridgePoint(ahead).x + (gap ? gap.lo < -6 ? 8 : -8 : 0);
-        break;
-      }
-      default: throw Error(`No route through ${id}`);
-    }
-    move(steer(ahead, x), ahead);
+  const bot = new RoomBot(side);
+  move(s.hero.x, s.hero.y);
+  for (let i = 0; i < 60 * 240 && s.realm; i++) {
+    bot.step(s);
     yield "travel";
   }
 }
