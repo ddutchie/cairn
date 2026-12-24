@@ -19,6 +19,10 @@ simulation_path = File.join(output, "NativeSimulation.js")
 File.write(simulation_path, bundle(esbuild, File.join(__dir__, "NativeSimulation.js")))
 native_game_path = File.join(output, "NativeGame.js")
 File.write(native_game_path, bundle(esbuild, File.join(module_dir, "js/NativeGame.js")))
+# The game runs in Hermes, from the copy CocoaPods fetched for the app (`npx pod-install` in mobile/).
+hermes = File.join(root, "mobile/ios/Pods/hermes-engine/destroot")
+bytecode_path = File.join(output, "NativeGame.hbc")
+abort "Could not compile NativeGame.js for Hermes" unless system(File.join(hermes, "bin/hermesc"), "-O", "-w", "-emit-binary", "-out", bytecode_path, native_game_path)
 sky_table_path = File.join(output, "SkyTable.json")
 sky_js = IO.popen(["node", "-e", "process.stdout.write(require(process.argv[1]).buildSync({entryPoints:[process.argv[2]],bundle:true,write:false,platform:'node',format:'cjs'}).outputFiles[0].text)", esbuild, File.join(__dir__, "SkyTable.ts")], &:read)
 abort "Could not bundle SkyTable.ts" unless $?.success?
@@ -37,12 +41,19 @@ project = Xcodeproj::Project.new(project_path)
 target = project.new_target(:application, "CairnEDR", :ios, "17.0")
 local_swift = %w[EDRPrototype.swift NativeSimulationProbe.swift SkyLab.swift].map { |filename| File.join(__dir__, filename) }
 module_swift = %w[NativeGameView.swift NativeGameShaders.swift NativeGameScript.swift NativeRayScene.swift NativeGPUTimers.swift SoundEngine.swift].map { |filename| File.join(module_dir, "ios", filename) }
-target.add_file_references((local_swift + module_swift).map { |path| project.main_group.new_file(path) })
+hermes_sources = %w[HermesRuntime.mm HermesEngine.swift].map { |filename| File.join(module_dir, "hermes", filename) }
+target.add_file_references((local_swift + module_swift + hermes_sources).map { |path| project.main_group.new_file(path) })
 target.resources_build_phase.add_file_reference(project.main_group.new_file(File.join(__dir__, "FrameSource.html")))
 target.resources_build_phase.add_file_reference(project.main_group.new_file(game_path))
 target.resources_build_phase.add_file_reference(project.main_group.new_file(simulation_path))
 target.resources_build_phase.add_file_reference(project.main_group.new_file(native_game_path))
+target.resources_build_phase.add_file_reference(project.main_group.new_file(bytecode_path))
 target.resources_build_phase.add_file_reference(project.main_group.new_file(sky_table_path))
+framework = project.frameworks_group.new_file(File.join(hermes, "Library/Frameworks/universal/hermesvm.xcframework"))
+target.frameworks_build_phase.add_file_reference(framework)
+embed = target.new_copy_files_build_phase("Embed Frameworks")
+embed.symbol_dst_subfolder_spec = :frameworks
+embed.add_file_reference(framework).settings = { "ATTRIBUTES" => %w[CodeSignOnCopy RemoveHeadersOnCopy] }
 # A folder reference: music and ambience have files of the same name.
 audio = project.main_group.new_reference(File.realpath(File.join(module_dir, "ios/AudioAssets")))
 audio.last_known_file_type = "folder"
@@ -51,6 +62,11 @@ target.build_configurations.each do |configuration|
   configuration.build_settings.merge!(
     "PRODUCT_BUNDLE_IDENTIFIER" => "dev.cairn.edr-prototype",
     "SWIFT_VERSION" => "6.0",
+    "SWIFT_OBJC_BRIDGING_HEADER" => File.join(module_dir, "hermes/Hermes-Bridging-Header.h"),
+    "HEADER_SEARCH_PATHS" => ["$(inherited)", File.join(hermes, "include")],
+    "CLANG_CXX_LANGUAGE_STANDARD" => "c++20",
+    "CLANG_ENABLE_OBJC_ARC" => "YES",
+    "LD_RUNPATH_SEARCH_PATHS" => ["$(inherited)", "@executable_path/Frameworks"],
     "GENERATE_INFOPLIST_FILE" => "YES",
     "INFOPLIST_KEY_CFBundleDisplayName" => "Cairn EDR",
     "INFOPLIST_KEY_UIApplicationSceneManifest_Generation" => "YES",

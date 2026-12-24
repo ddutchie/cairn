@@ -1,6 +1,5 @@
 import Foundation
 import ImageIO
-import JavaScriptCore
 @preconcurrency import Metal
 #if canImport(MetalFX)
 import MetalFX
@@ -17,24 +16,22 @@ typealias PlatformView = NSView
 typealias PlatformEdgeInsets = NSEdgeInsets
 #endif
 
-/// The context belongs to this serial queue. Only immutable requests and replies cross to the view.
+/// The engine belongs to this serial queue. Only immutable requests and replies cross to the view.
 private final class NativeTerrainWorker: @unchecked Sendable {
     private let queue = DispatchQueue(label: "cairn.terrain", qos: .userInitiated)
     private let source: String
-    private var context: JSContext?
+    private var engine: ScriptEngine?
 
     init(source: String) { self.source = source }
 
     func submit(_ request: String, complete: @escaping @Sendable (String?) -> Void) {
         queue.async { [self] in
             autoreleasepool {
-                if context == nil {
-                    context = JSContext()
-                    context?.evaluateScript(source)
+                if engine == nil {
+                    engine = ScriptEngines.make()
+                    try? engine?.run(source: source)
                 }
-                context?.exception = nil
-                let reply = context?.objectForKeyedSubscript("buildTerrainJSON")?.call(withArguments: [request])
-                complete(context?.exception == nil && reply?.isString == true ? reply?.toString() : nil)
+                complete(engine?.callGlobal("buildTerrainJSON", request))
             }
         }
     }
@@ -84,8 +81,6 @@ final class NativeGameView: PlatformView {
         didSet { needsLayout = true }
     }
     #endif
-    private let context: JSContext
-    private let game: JSValue
     /// After init, every call into the game script goes through here, off the main thread.
     private let script: NativeGameScript
     /// A second, game-less copy of the script on its own VM and queue, only for rendering sounds:
@@ -657,6 +652,8 @@ final class NativeGameView: PlatformView {
     private var thermalCap40 = false
     /// Last resort on a 60 Hz panel once quality is already low: an even 30.
     private var thermalCap30 = false
+    /// `--fps 30|60|120`: the rate to run at whatever the app asks for (benches).
+    private static let fpsArg = argInt("--fps").map { Float($0) }
     private var maxRate: Float { thermalCap30 ? 30 : thermalCap40 ? 40 : thermalCap60 ? 60 : min(userMaxRate, 120) }
     // Frame generation fills in a 60 Hz cap (the user's or the thermal one): the panel runs at
     // 120, 60 real + 60 generated. Uncapped, the game renders every refresh itself as before.
@@ -832,79 +829,69 @@ final class NativeGameView: PlatformView {
     /// fixture. `post` receives the game's GameToHostMsg JSON on the main thread.
     init(resource: String, scriptURL explicitURL: URL? = nil, boot: String? = nil, prepareAudio: Bool = true, post: ((String) -> Void)? = nil) throws {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(),
-              let context = JSContext(),
+              let engine = ScriptEngines.make(),
               let url = explicitURL ?? Self.scriptURL(resource) else {
             throw NativeGameError.unavailable
         }
-        self.context = context
         self.device = device
         self.queue = queue
         self.adaptiveQuality = boot != nil || ProcessInfo.processInfo.arguments.contains("--adaptive-quality")
-        let now: @convention(block) () -> Double = { CACurrentMediaTime() * 1000 }
-        context.setObject(now, forKeyedSubscript: "nativeClockMS" as NSString)
-        context.evaluateScript("globalThis.performance = { now: nativeClockMS }")
+        engine.installClock()
         #if os(tvOS)
         // Apple TV picks quality and resolution per model; the menu keeps only the look toggles.
-        context.evaluateScript("globalThis.nativeLockedGraphics = true")
+        engine.setGlobal("nativeLockedGraphics", true)
         #elseif os(iOS)
         // Embedded Expo iOS app exposes its own JS-side settings UI; hide the in-game GFX menu.
-        context.evaluateScript("globalThis.nativeHideGraphicsMenu = true")
+        engine.setGlobal("nativeHideGraphicsMenu", true)
         #else
         // The Mac prototype can run as each Apple TV (GFX → DEVICE), to look at and bench each one.
-        context.evaluateScript("globalThis.nativeDevicePicker = true")
+        engine.setGlobal("nativeDevicePicker", true)
         #endif
         if let post {
             // The script runs on its own queue; messages go out on the main thread.
-            let send: @convention(block) (String) -> Void = { message in
+            engine.setGlobal("nativeArcadePost") { message in
                 DispatchQueue.main.async { post(message) }
             }
-            context.setObject(send, forKeyedSubscript: "nativeArcadePost" as NSString)
         }
-        context.evaluateScript(try String(contentsOf: url, encoding: .utf8), withSourceURL: url)
-        if let exception = context.exception { throw NativeGameError.script(exception.toString()) }
-        guard let game = context.objectForKeyedSubscript("nativeGame"), !game.isUndefined else {
-            throw NativeGameError.unavailable
-        }
-        self.game = game
-        self.script = NativeGameScript(context: context, game: game)
-        game.invokeMethod("boot", withArguments: [boot as Any? ?? NSNull()])
-        if let exception = context.exception { throw NativeGameError.script(exception.toString()) }
+        try engine.run(contentsOf: url)
+        self.script = NativeGameScript(engine: engine)
+        _ = try engine.call("boot", [boot as Any? ?? NSNull()], copying: false)
         if ProcessInfo.processInfo.arguments.contains("--cave") || ProcessInfo.processInfo.arguments.contains("--cave-water") {
-            game.invokeMethod("setCave", withArguments: [ProcessInfo.processInfo.arguments.contains("--cave-water")])
+            engine.tell("setCave", [ProcessInfo.processInfo.arguments.contains("--cave-water")])
         }
         let launchArgs = ProcessInfo.processInfo.arguments
         let nightBench = launchArgs.firstIndex(of: "--bench-night").map { i in i + 1 < launchArgs.count ? Int(launchArgs[i + 1]) ?? 8 : 8 }
         if launchArgs.contains("--bench-cave") || nightBench != nil {
-            if let nightBench { game.invokeMethod("startNightBench", withArguments: [nightBench, Self.argString("--bench-minutes").flatMap(Double.init) ?? 0]) }
-            else { game.invokeMethod("startBench", withArguments: []) }
+            if let nightBench { engine.tell("startNightBench", [nightBench, Self.argString("--bench-minutes").flatMap(Double.init) ?? 0]) }
+            else { engine.tell("startBench") }
             #if os(iOS) || os(tvOS)
             // Nobody should touch the screen during a run: a tap takes over from the bench bot.
             DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = true }
             #endif
         }
         if let realm = Self.argString("--realm") {
-            game.invokeMethod("setRealm", withArguments: [realm, Self.argString("--hero") ?? "melee"])
+            engine.tell("setRealm", [realm, Self.argString("--hero") ?? "melee"])
         }
         if ProcessInfo.processInfo.arguments.contains("--shadow-day") {
-            game.invokeMethod("setDaylight", withArguments: [])
+            engine.tell("setDaylight")
         }
         if ProcessInfo.processInfo.arguments.contains("--cozy-night") {
             let exitAfterFrames = ProcessInfo.processInfo.arguments.contains("--cozy-exit") ? 180 : 0
-            game.invokeMethod("setCozyNight", withArguments: [exitAfterFrames])
+            engine.tell("setCozyNight", [exitAfterFrames])
         }
         if ProcessInfo.processInfo.arguments.contains("--cozy-cycle") {
-            game.invokeMethod("setCozyCycle", withArguments: [])
+            engine.tell("setCozyCycle")
         }
         let edgeWalk = ProcessInfo.processInfo.arguments.contains("--edge-walk")
         if edgeWalk || ProcessInfo.processInfo.arguments.contains("--terrain-walk") {
-            game.invokeMethod("setTerrainWalk", withArguments: [edgeWalk])
+            engine.tell("setTerrainWalk", [edgeWalk])
         }
         if ProcessInfo.processInfo.arguments.contains("--uncached-ridge") {
-            game.invokeMethod("disableRidgeCache", withArguments: [])
+            engine.tell("disableRidgeCache")
         }
-        if let weather = Self.argString("--weather") { game.invokeMethod("setWeather", withArguments: [weather]) }
+        if let weather = Self.argString("--weather") { engine.tell("setWeather", [weather]) }
         if ProcessInfo.processInfo.arguments.contains("--wet-ground") {
-            game.invokeMethod("setWetGround", withArguments: [Self.argString("--wet-part") ?? ""])
+            engine.tell("setWetGround", [Self.argString("--wet-part") ?? ""])
         }
         #if os(macOS)
         // `--tier a12|a15|a19|custom` wins over the saved GFX → DEVICE, for benches.
@@ -1170,15 +1157,14 @@ final class NativeGameView: PlatformView {
             radVolPipeline = try? device.makeComputePipelineState(function: radFn)
         }
         if !ProcessInfo.processInfo.arguments.contains("--sync-terrain"),
-           let source = game.objectForKeyedSubscript("terrainWorkerSource")?.toString() {
+           let source = engine.property("terrainWorkerSource") as? String {
             let worker = NativeTerrainWorker(source: source)
-            let request: @convention(block) (String) -> Void = { [weak self] payload in
+            engine.setGlobal("nativeTerrainRequest") { [weak self] payload in
                 worker.submit(payload) { [weak self] reply in
                     self?.script.call("terrainReady", [reply ?? ""])
                 }
             }
-            context.setObject(request, forKeyedSubscript: "nativeTerrainRequest" as NSString)
-            game.invokeMethod("enableBackgroundTerrain", withArguments: [])
+            engine.tell("enableBackgroundTerrain")
         }
         let blank = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: 1, height: 1, mipmapped: false)
         blank.usage = .shaderRead
@@ -1186,12 +1172,12 @@ final class NativeGameView: PlatformView {
         if let logoURL = Self.splashLogoURL() {
             hudSpriteTexture = Self.loadSpriteTexture(device: device, queue: queue, url: logoURL)
         }
-        context.setObject(hudSpriteTexture != nil, forKeyedSubscript: "nativeHasHudSprite" as NSString)
-        grassTemplateCount = copy(game.objectForKeyedSubscript("grassTemplate"), into: &grassTemplate) / 16
-        if let encoded = game.objectForKeyedSubscript("blueNoise")?.toString(),
+        engine.setGlobal("nativeHasHudSprite", hudSpriteTexture != nil)
+        grassTemplateCount = copy((engine.property("grassTemplate") as? FrameTypedArray)?.data, into: &grassTemplate) / 16
+        if let encoded = engine.property("blueNoise") as? String,
            let data = Data(base64Encoded: encoded) {
-            let side = Int(game.objectForKeyedSubscript("blueNoiseSize")?.toInt32() ?? 64)
-            let slices = max(1, Int(game.objectForKeyedSubscript("blueNoiseSlices")?.toInt32() ?? 1))
+            let side = Int(engine.property("blueNoiseSize") as? Double ?? 64)
+            let slices = max(1, Int(engine.property("blueNoiseSlices") as? Double ?? 1))
             let tall = side * slices
             let noise = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg8Unorm, width: side, height: tall, mipmapped: false)
             noise.usage = .shaderRead
@@ -1250,8 +1236,11 @@ final class NativeGameView: PlatformView {
         CAFrameRateRange(minimum: rate > 60 ? 80 : rate, maximum: rate, preferred: rate)
     }
 
+    var tracesRays: Bool { rayScene != nil }
+
     func setMaxRate(_ rate: Float) {
-        let clamped: Float = rate <= 60 ? 60 : 120
+        let wanted = Self.fpsArg ?? rate
+        let clamped: Float = wanted <= 30 ? 30 : wanted <= 60 ? 60 : 120
         guard userMaxRate != clamped else { return }
         userMaxRate = clamped
         applyDisplayRate()
@@ -1629,18 +1618,13 @@ final class NativeGameView: PlatformView {
         return device.makeTexture(descriptor: descriptor)
     }
 
-    private func copy(_ value: JSValue?, into buffer: inout MTLBuffer?) -> Int {
-        guard let value, !value.isNull, !value.isUndefined,
-              let object = JSValueToObject(context.jsGlobalContextRef, value.jsValueRef, nil) else { return 0 }
-        let length = JSObjectGetTypedArrayByteLength(context.jsGlobalContextRef, object, nil)
-        guard length > 0 else { return 0 }
-        if buffer == nil || buffer!.length < length {
-            buffer = device.makeBuffer(length: max(length, (buffer?.length ?? 0) * 2), options: .storageModeShared)
-        }
-        // The JS pointer is valid only until the next JavaScriptCore API call.
-        guard let bytes = JSObjectGetTypedArrayBytesPtr(context.jsGlobalContextRef, object, nil), let buffer else { return 0 }
-        buffer.contents().copyMemory(from: bytes, byteCount: length)
-        return length
+    /// Where captures go: Documents, or Caches on tvOS, where an app may write nowhere else.
+    private nonisolated static var dumpFolder: URL? {
+        #if os(tvOS)
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        #else
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        #endif
     }
 
     private static let step = 1.0 / 60.0
@@ -2301,7 +2285,12 @@ final class NativeGameView: PlatformView {
         #if targetEnvironment(simulator)
         presenter.present(drawable)
         #else
-        if fgOn { presenter.present(drawable) } else if maxRate <= 60 { command.present(drawable, afterMinimumDuration: 0.85 / Double(maxRate)) } else { command.present(drawable) }
+        if fgOn { presenter.present(drawable) } else if maxRate <= 30 {
+            // A frame's GPU work takes one refresh or two here. Shown as soon as they are done, frames
+            // land unevenly, so each waits for the refresh after the one its own tick was aiming at.
+            // (Aiming at that one itself still left a late frame every second or so.)
+            command.present(drawable, atTime: link.targetTimestamp + 1.0 / 60 - 0.004)
+        } else if maxRate <= 60 { command.present(drawable, afterMinimumDuration: 0.85 / Double(maxRate)) } else { command.present(drawable) }
         #endif
         #if !targetEnvironment(simulator)
         // The simulator has no presented-time callbacks; its pacing lines read zero.
@@ -2435,7 +2424,7 @@ final class NativeGameView: PlatformView {
             #if os(macOS)
             if let handler { handler(png); return }
             #endif
-            guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+            guard let docs = Self.dumpFolder else { return }
             try? png.write(to: docs.appendingPathComponent(name + ".png"))
             print("Captured \(name) (\(w)×\(h)), \(bad) non-finite pixels")
             fflush(stdout)
@@ -3112,7 +3101,7 @@ final class NativeGameView: PlatformView {
                 setLiveQuality(Quality(rawValue: quality.rawValue - 1)!)
                 hotStepAt = now
                 print("Quality: \(quality.name) (hot)")
-            } else if userMaxRate <= 60 && !thermalCap30, ProcessInfo.processInfo.thermalState == .critical || now - hotStepAt > 45 {
+            } else if userMaxRate <= 60 && userMaxRate > 30 && !thermalCap30, ProcessInfo.processInfo.thermalState == .critical || now - hotStepAt > 45 {
                 // Half the frames is the last resort: low needs a while to show in the temperature.
                 thermalCap30 = true
                 hotStepAt = now
@@ -3481,20 +3470,14 @@ final class NativeGameView: PlatformView {
     /// Renders a synth SFX or ambience loop on the JS queue and returns `(sampleRate, Float32 PCM bytes)`.
     nonisolated static func makeAudioScript(url: URL, ready: @escaping @MainActor @Sendable (NativeGameScript?) -> Void) {
         DispatchQueue.global(qos: .utility).async {
-            guard let source = try? String(contentsOf: url, encoding: .utf8), let context = JSContext() else {
-                DispatchQueue.main.async { ready(nil) }
-                return
-            }
-            let now: @convention(block) () -> Double = { CACurrentMediaTime() * 1000 }
-            context.setObject(now, forKeyedSubscript: "nativeClockMS" as NSString)
-            context.evaluateScript("globalThis.performance = { now: nativeClockMS }")
-            context.evaluateScript(source, withSourceURL: url)
-            guard context.exception == nil, let game = context.objectForKeyedSubscript("nativeGame"), !game.isUndefined else {
+            let engine = ScriptEngines.make()
+            engine?.installClock()
+            guard let engine, (try? engine.run(contentsOf: url)) != nil else {
                 print("Audio script unavailable; sounds render on the game queue")
                 DispatchQueue.main.async { ready(nil) }
                 return
             }
-            let audio = NativeGameScript(context: context, game: game, label: "cairn.game.audio", qos: .utility)
+            let audio = NativeGameScript(engine: engine, label: "cairn.game.audio", qos: .utility)
             DispatchQueue.main.async { ready(audio) }
         }
     }
@@ -3710,11 +3693,10 @@ final class NativeGameView: PlatformView {
         }
         report?(text)
         NSLog("%@", text)
-        if let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+        if let docs = Self.dumpFolder {
             try? text.write(to: docs.appendingPathComponent("bench.txt"), atomically: true, encoding: .utf8)
         }
     }
 
-    private enum NativeGameError: Error { case unavailable, script(String) }
 
 }

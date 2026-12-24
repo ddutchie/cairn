@@ -460,6 +460,7 @@ final class PrototypeController: UIViewController {
             if let existing = nativeGame {
                 native = existing
             } else {
+                HermesEngine.use()
                 native = try NativeGameView(resource: "NativeGame", post: { [weak self] json in self?.handleNativeMessage(json) })
                 // 60 keeps the phone cool in a long session; `--120` is for pacing and GPU runs.
                 native.setMaxRate(ProcessInfo.processInfo.arguments.contains("--120") ? 120 : 60)

@@ -149,7 +149,7 @@ Opens `http://127.0.0.1:4180/` (backed by `esbuild --watch`, so edits to `music-
 
 ### Build-Time Audio Baking (Apple TV & Mac)
 
-Because tvOS runs `JavaScriptCore` without a JIT, `scripts/bake-little-fire-audio.mjs` pre-bakes all 14 stereo 44.1 kHz music tracks, 7 stingers, and 17 stereo ambience beds on your Mac into `prototypes/little-fire-tv/AudioAssets/` (~8 MB total of `.m4a` AAC via Apple `afconvert`), gated by a SHA-256 hash of the audio sources (`manifest.json`):
+Because tvOS runs JavaScript without a JIT, `scripts/bake-little-fire-audio.mjs` pre-bakes all 14 stereo 44.1 kHz music tracks, 7 stingers, and 17 stereo ambience beds on your Mac into `prototypes/little-fire-tv/AudioAssets/` (~8 MB total of `.m4a` AAC via Apple `afconvert`), gated by a SHA-256 hash of the audio sources (`manifest.json`):
 
 ```bash
 # Hash-gated bake (~15 ms when unchanged, ~8 s when audio sources change)

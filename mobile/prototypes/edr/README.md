@@ -9,6 +9,10 @@ The native renderer sources (`NativeGameView.swift`, `NativeGameScript.swift`, `
 `NativeGPUTimers.swift`, `NativeGame.js`) live in the Expo module
 `mobile/modules/native-arcade`; this project compiles them from there.
 
+The game script runs in Hermes (`mobile/modules/native-arcade/hermes`), from the copy CocoaPods fetched
+for the Cairn app: run `npx pod-install` in `mobile/` once if `mobile/ios/Pods/hermes-engine` is missing.
+Launch with `--engine jsc` to run it in JavaScriptCore instead.
+
 Generate the Xcode project with `ruby mobile/prototypes/edr/make-project.rb`
 using the same `xcodeproj` gem as CocoaPods. Open the printed project, select an
 HDR-capable iPhone or iPad, and choose your development team for the CairnEDR

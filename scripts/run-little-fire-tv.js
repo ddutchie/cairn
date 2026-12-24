@@ -96,6 +96,16 @@ if (needBuild) {
     ],
     { stdio: "inherit" },
   );
+  // Without this entitlement macOS makes JavaScriptCore interpret the game, at about four times the cost.
+  const entitlements = path.join(os.tmpdir(), "cairn-little-fire-tv.entitlements");
+  fs.writeFileSync(
+    entitlements,
+    `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>com.apple.security.cs.allow-jit</key><true/></dict></plist>
+`,
+  );
+  execFileSync("codesign", ["--force", "--sign", "-", "--entitlements", entitlements, OUT_BIN], { stdio: "inherit" });
   console.log(`[little-fire-tv] built ${OUT_BIN}`);
 } else {
   console.log(`[little-fire-tv] up to date (${OUT_BIN})`);

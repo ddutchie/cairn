@@ -202,6 +202,49 @@ folding the light-aimed ray into the main ray loop.
 siege because the GPU sits in its lowest clock state (98% of a Metal System Trace)
 while it still makes 60 fps. Compare builds with `gpudebug` instead.
 
+**The Apple TV runs at 30 fps: steady, but still hot.** 80 s of rainy
+night on an A19, each run starting at thermal 1 with AirPlay speakers on (one run each):
+
+| | Heat | Frame rate |
+|---|---|---|
+| 60 fps | critical after about 56 s | 60, then 30 |
+| 60 fps with under half the GPU work (no ray tracing, fog, AO or bloom; 720p) | critical after about 47 s | 60, then 30 |
+| 30 fps | stayed at 1 | 30 |
+| 30 fps for six minutes | critical after 77 s, and stayed there | 30 throughout, 2 refreshes missed |
+| 30 fps with MetalFX frames between | stayed at 1 | uneven: 257 refreshes missed |
+
+At 60 the app used one CPU core, about 77% of it on the script's thread: tvOS has no JIT, so the
+script runs in JavaScriptCore's interpreter. Halving the GPU work alone did not delay the
+heat, which points at the script, but 80 s is too short to settle it: compare over
+several minutes. With the game closed and AirPlay on, the box already sits at thermal 1.
+Milliseconds mislead here, because the chip slows its clock when it has time to spare: a frame's script
+takes about 6 ms at 60 fps and 16 ms at 30.
+
+At 30, a frame's GPU work takes one refresh or two, so each frame is given a time to
+appear (`present(_:atTime:)`). That took uneven frames from one a second to 3 in 41 s.
+`--fps 60` runs the old rate.
+
+**The Apple TV and EDR apps run the script in Hermes** (`mobile/modules/native-arcade/hermes`), from
+bytecode; `--engine jsc` goes back to JavaScriptCore. The Cairn mobile app, the Mac and the web keep
+their engines. The same frame of a rainy siege on the TV differs by 0.003 of 255 on average.
+
+| Rainy night 8 | JavaScriptCore | Hermes |
+|---|---|---|
+| M5 Pro without JIT, a frame | 3.26–3.33 ms | 2.42 ms |
+| M5 Pro with JIT, a frame | 0.42 ms | |
+| Apple TV at 30 fps, a frame before it got hot (one run each) | 13.2 ms | 11.7 ms |
+| Apple TV at 30 fps, time to critical (one run each) | 77 s | about 95 s |
+| iPhone Duo at 60 fps, the app's CPU power (two runs each) | about 445 mW | about 130 mW |
+| iPhone Duo at 60 fps, a frame | 6.4–6.6 ms | 8.4–8.5 ms |
+
+So Hermes does not fix the TV's heat. On the Duo it saves power although its frames take longer, probably
+because the system moves it to the efficiency cores. The power figures are the process's own counters
+(`proc_pid_rusage`, `ri_energy_nj`) after the first 5 s; they leave out the GPU and were not taken on the TV.
+
+**A Mac program needs `com.apple.security.cs.allow-jit` to get the JIT**, or JavaScriptCore interprets the
+game: script p95 13–14 ms against 3–4. The packaged Cairn app and `scripts/run-little-fire-tv.js` have it. The
+Electron in `node_modules` does not, so `npm run dev` runs the game slower than the shipped app.
+
 **Before a bench on the TV**, check nothing else is using it: AirPlay music took
 about 1.5 CPU cores and kept it warm. `xcrun xctrace record --template 'Activity
 Monitor' --all-processes --time-limit 6s` lists each process and the thermal state.

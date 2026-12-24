@@ -1,7 +1,7 @@
 /* eslint-disable */
 /**
  * Bundles the native arcade game driver (modules/native-arcade/js/NativeGame.js) for the
- * JavaScriptCore context the Metal renderer runs it in. Writes
+ * JavaScript engine the Metal renderer runs it in. Writes
  * modules/native-arcade/ios/NativeGame.js, which the pod ships as a resource.
  *
  * Run from anywhere:  node mobile/scripts/gen-native-arcade.js
