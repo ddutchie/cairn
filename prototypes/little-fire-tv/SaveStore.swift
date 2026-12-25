@@ -74,12 +74,8 @@ final class SaveStore {
             fxDict.removeValue(forKey: "inset")
             self.fx = fxDict
             persist()
-        } else if type == "score", let score = msg["score"] as? Int, score > best {
+        } else if type == "best", let score = msg["best"] as? Int, score > best {
             self.best = score
-            persist()
-        } else if type == "over", let score = msg["score"] as? Int {
-            if score > best { self.best = score }
-            self.save = nil
             persist()
         }
     }

@@ -11,6 +11,7 @@
  *   node scripts/run-little-fire-tv.js --build-only  # compile only
  *   node scripts/run-little-fire-tv.js --force       # force recompile
  *   node scripts/run-little-fire-tv.js --app         # build the signed app instead, which can play with friends
+ *   node scripts/run-little-fire-tv.js --phone=<device>  # build the iPhone app, install and open it (--phone only builds)
  *   node scripts/run-little-fire-tv.js -- --no-rt    # pass args to the game (A12-style low path)
  */
 
@@ -68,20 +69,36 @@ execFileSync(process.execPath, [path.join(ROOT, "scripts/bake-little-fire-audio.
 });
 
 // Game Center only answers a signed app with its own identifier, so games with friends need the real thing.
-if (args.has("--app")) {
+const phone = process.argv.find(arg => /^--phone(=|$)/.test(arg));
+if (args.has("--app") || phone) {
   // The xcodeproj gem comes with CocoaPods.
   const pods = fs.globSync("/opt/homebrew/Cellar/cocoapods/*/libexec").at(-1);
-  const out = path.join(os.tmpdir(), "cairn-little-fire-mac");
+  const out = path.join(os.tmpdir(), "cairn-little-fire-apps");
   const project = execFileSync("/opt/homebrew/opt/ruby/bin/ruby", [path.join(ROOT, "prototypes/little-fire-tv/make-project.rb"), out],
     { encoding: "utf8", env: { ...process.env, GEM_HOME: pods } }).trim().split("\n").at(-1);
-  execFileSync("xcodebuild", ["-quiet", "-project", project, "-scheme", "ALittleFireMac", "-configuration", "Release",
-    "-destination", `platform=macOS,arch=${process.arch === "x64" ? "x86_64" : "arm64"}`, "-derivedDataPath", path.join(out, "build"),
-    "-allowProvisioningUpdates", "build"], { stdio: "inherit" });
+  const build = (scheme, destination) => {
+    // Each its own build folder, so both can build at once.
+    const derived = path.join(out, scheme);
+    execFileSync("xcodebuild", ["-quiet", "-project", project, "-scheme", scheme, "-configuration", "Release",
+      "-destination", destination, "-derivedDataPath", derived, "-allowProvisioningUpdates", "build"], { stdio: "inherit" });
+    return path.join(derived, "Build/Products", scheme === "ALittleFireMac" ? "Release" : "Release-iphoneos", `${scheme}.app`);
+  };
+  if (phone) {
+    const app = build("ALittleFirePhone", "generic/platform=iOS"), device = phone.split("=")[1];
+    console.log(`[little-fire-tv] built ${app}`);
+    if (device && !buildOnly) {
+      const devicectl = (...rest) => execFileSync("xcrun", ["devicectl", "device", ...rest], { stdio: "inherit" });
+      devicectl("install", "app", "--device", device, app);
+      devicectl("process", "launch", "--terminate-existing", "--device", device, "com.cairn.alittlefire", ...gameArgs);
+    }
+    return;
+  }
   // Game Center refused an app run from the temporary folder.
   const app = path.join(os.homedir(), "Applications/A Little Fire.app");
   fs.mkdirSync(path.dirname(app), { recursive: true });
+  const built = build("ALittleFireMac", `platform=macOS,arch=${process.arch === "x64" ? "x86_64" : "arm64"}`);
   fs.rmSync(app, { recursive: true, force: true });
-  execFileSync("ditto", [path.join(out, "build/Build/Products/Release/ALittleFireMac.app"), app]);
+  execFileSync("ditto", [built, app]);
   console.log(`[little-fire-tv] built ${app}`);
   if (!buildOnly) spawn(path.join(app, "Contents/MacOS/ALittleFireMac"), gameArgs, { stdio: "inherit" }).on("exit", code => process.exit(code ?? 0));
   return;

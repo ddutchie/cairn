@@ -1029,10 +1029,11 @@ function bootGame(boot) {
     try { setArcadeFx(capCrisp(boot.fx ?? {}, PHONE_MAX_CRISP)); } finally { applyingHostFx = false; }
     lastW = boot.width;
     lastH = boot.height;
-    hostHud = boot.hud;
+    // Without one, the margins follow the safe areas the view sends.
+    hostHud = boot.hud ?? null;
     surface.W = boot.width;
     surface.H = boot.height;
-    const spec = { width: boot.width, height: boot.height, hud: boot.hud, inputMode: boot.inputMode ?? "touch",
+    const spec = { width: boot.width, height: boot.height, hud: boot.hud ?? NO_HUD, inputMode: boot.inputMode ?? "touch",
       best: boot.best, projects: boot.data?.projects };
     if (boot.id === "little-fire") {
       sim = new LittleFireSim({ ...spec, save: boot.save, standalone: Boolean(boot.standalone), controller: boot.controller ?? false });

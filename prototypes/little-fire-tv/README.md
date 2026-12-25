@@ -1,4 +1,4 @@
-# A Little Fire — Standalone macOS & Apple TV (tvOS) Prototype
+# A Little Fire — Standalone macOS, Apple TV & iPhone Prototype
 
 Standalone native Metal host for **A Little Fire** with full hardware game-controller support (`GCController`), procedural non-workspace worlds, live in-game Graphics Settings, and native `AVAudioEngine` procedural audio.
 
@@ -63,6 +63,17 @@ Launch with `--engine jsc` to run it in JavaScriptCore instead.
 xcodebuild -project prototypes/little-fire-tv/ALittleFireTV.xcodeproj -scheme ALittleFireTV \
   -destination generic/platform=tvOS -derivedDataPath /tmp/alittlefire-tv-dd CODE_SIGNING_ALLOWED=NO build
 ```
+
+### iPhone and iPad
+```bash
+node scripts/run-little-fire-tv.js --phone=<device>   # name or id from `xcrun devicectl list devices`
+```
+Builds the signed app, installs it and opens it. `--phone` on its own only builds. It takes the place of the
+connection test app (`prototypes/little-fire-link/`), which has the same identifier. Add `-- --felag` to have the
+autopilot find a group and play. It runs in Hermes, as on Apple TV, at up to 60 frames a second.
+
+In the simulator there is no ray tracing. `make-project.rb <folder>` writes the project to build it from,
+with the scheme `ALittleFirePhone`.
 
 ---
 

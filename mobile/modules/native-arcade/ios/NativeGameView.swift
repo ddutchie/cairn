@@ -6,6 +6,7 @@ import MetalFX
 #endif
 import os
 import QuartzCore
+import simd
 #if os(iOS) || os(tvOS)
 import UIKit
 typealias PlatformView = UIView
@@ -902,7 +903,13 @@ final class NativeGameView: PlatformView {
         let compileOptions = MTLCompileOptions()
         compileOptions.preserveInvariance = true
         // Apple GPUs can blend the authored mist directly against the tile's scene colour.
-        compileOptions.preprocessorMacros = ["NATIVE_FETCH": NSNumber(value: device.supportsFamily(.apple1) ? 1 : 0)]
+        #if targetEnvironment(simulator)
+        // The simulator's device says it can, then refuses the shader.
+        let fetch = false
+        #else
+        let fetch = device.supportsFamily(.apple1)
+        #endif
+        compileOptions.preprocessorMacros = ["NATIVE_FETCH": NSNumber(value: fetch ? 1 : 0)]
         let lib = try device.makeLibrary(source: (rt ? "#define NATIVE_RT 1\n" : "#define NATIVE_RT 0\n") + Self.shaders, options: compileOptions)
         rayScene = rt ? try NativeRayScene(device: device, library: lib) : nil
         if !rt {
@@ -3527,7 +3534,11 @@ final class NativeGameView: PlatformView {
         }
     }
 
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { sendTouches(touches, kind: "down") }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        // Playing by hand: drop a controller's button hints until it is used again.
+        setController(false)
+        sendTouches(touches, kind: "down")
+    }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { sendTouches(touches, kind: "move") }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { sendTouches(touches, kind: "up") }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { sendTouches(touches, kind: "up") }

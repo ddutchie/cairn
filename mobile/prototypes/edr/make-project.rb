@@ -39,7 +39,7 @@ File.write(info_path, <<~PLIST)
 PLIST
 project = Xcodeproj::Project.new(project_path)
 target = project.new_target(:application, "CairnEDR", :ios, "17.0")
-local_swift = %w[EDRPrototype.swift NativeSimulationProbe.swift SkyLab.swift].map { |filename| File.join(__dir__, filename) }
+local_swift = %w[EDRPrototype.swift NativeSimulationProbe.swift SkyLab.swift ../../../prototypes/little-fire-tv/PhoneHaptics.swift].map { |filename| File.expand_path(filename, __dir__) }
 module_swift = %w[NativeGameView.swift NativeGameShaders.swift NativeGameScript.swift NativeRayScene.swift NativeGPUTimers.swift SoundEngine.swift].map { |filename| File.join(module_dir, "ios", filename) }
 hermes_sources = %w[HermesRuntime.mm HermesEngine.swift].map { |filename| File.join(module_dir, "hermes", filename) }
 target.add_file_references((local_swift + module_swift + hermes_sources).map { |path| project.main_group.new_file(path) })
