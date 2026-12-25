@@ -22,7 +22,7 @@ function trap(rest: Partial<CaveTrap>): CaveTrap {
 function run(traps: CaveTrap[], hero: TrapWalker, ticks: number, foes: TrapWalker[] = [], from = 0) {
   const struck: number[] = [];
   const cues: string[] = [];
-  const hooks: TrapHooks = { hero, foes, strike: walker => struck.push(walker.id), cue: event => cues.push(event), collapse: () => cues.push("collapse") };
+  const hooks: TrapHooks = { listener: hero, heroes: [hero], foes, strike: walker => struck.push(walker.id), cue: event => cues.push(event), collapse: () => cues.push("collapse") };
   for (let t = from; t < from + ticks; t++) stepCaveTraps(traps, t, hooks);
   return { struck, cues };
 }

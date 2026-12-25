@@ -9,6 +9,7 @@ import { caveTileKey } from "../cave";
 import { CAVE_STEP } from "../cave-relief";
 import type { CaveBossProfile } from "../cave-boss";
 import { FOES, type TitanBrain } from "../foes";
+import { bySize, GROUP_BOSS_HP, GROUP_FOE_HP } from "../group";
 import type { FoeBreed, FoeKind } from "../models";
 import type { Enemy } from "../sim";
 import type { TileStage } from "../stage";
@@ -134,7 +135,8 @@ export abstract class RoomRealm {
   ended: "keeper" | "home" | "out" | null = null;
   /** Ticks since the keeper was reached. From then on nothing burns or hurts, and the hero stays as long as they like. */
   metFor = -1;
-  private kept = { ember: 0, hp: 0 };
+  /** The ember then, and each hero's health. */
+  private kept = { ember: 0, hp: [] as number[] };
   readonly messenger = new Messenger();
   readonly closed = new Set<number>();
   protected readonly pits: Set<number>;
@@ -198,6 +200,19 @@ export abstract class RoomRealm {
     return Math.hypot(at.x - this.s.hero.x, at.y - this.s.hero.y) <= reach;
   }
 
+  /** Whether any hero on their feet passes `test`. */
+  protected any(test: () => boolean): boolean {
+    if (!this.s.shared) return test();
+    let found = false;
+    this.s.eachStanding(() => { found ||= test(); });
+    return found;
+  }
+
+  /** Whether a hero on their feet is within reach of a spot. */
+  protected anyNear(at: { x: number; y: number }, reach: number): boolean {
+    return this.any(() => this.near(at, reach));
+  }
+
   /** The closest `char` within reach of the hero. */
   nearest(char: string, reach: number): StageMark | null {
     let best: StageMark | null = null;
@@ -230,10 +245,19 @@ export abstract class RoomRealm {
     if (this.met) {
       if (this.metFor < FAREWELL_HOLD) return null;
       const home = `GO HOME · ${Math.floor(Math.max(0, this.r.ember))} FIRE`;
-      return { label: this.plan.farewell.go ?? home, can: true, act: () => { this.ended = "keeper"; } };
+      return { label: this.plan.farewell.go ?? home, can: true, act: () => this.goHome("keeper", () => this.met) };
     }
     if (!this.atRoot) return this.offer();
-    return { label: `GO HOME · ${Math.floor(Math.max(0, this.r.ember))} FIRE`, can: true, act: () => { this.ended = "home"; } };
+    return { label: `GO HOME · ${Math.floor(Math.max(0, this.r.ember))} FIRE`, can: true, act: () => this.goHome("home", () => this.atRoot) };
+  }
+
+  /** End the visit, once the group agrees. */
+  private goHome(how: "keeper" | "home", holds: () => boolean): void {
+    this.s.together({ what: "GO HOME", cost: `${Math.floor(Math.max(0, this.r.ember))} FIRE GOES HOME` }, holds, () => {
+      this.r.leader = this.s.me.id;
+      this.ended = how;
+      return true;
+    });
   }
 
   // ── Doing ──────────────────────────────────────────────────────────────────
@@ -249,11 +273,13 @@ export abstract class RoomRealm {
     return true;
   }
 
-  /** Rest by a fire: a share of the hero's full health back. */
+  /** Rest by a fire: a share of their full health back for every hero on their feet. */
   protected mend(share: number): void {
-    const h = this.s.hero, was = h.hp;
-    h.hp = Math.min(h.maxHp, Math.round(h.hp + h.maxHp * share));
-    if (h.hp > was) this.s.pops.push({ text: `+${h.hp - was}`, color: "#9dfb63", x: h.x, y: h.y, z: h.z + 20, life: 50 });
+    this.s.eachStanding(() => {
+      const h = this.s.hero, was = h.hp;
+      h.hp = Math.min(h.maxHp, Math.round(h.hp + h.maxHp * share));
+      if (h.hp > was) this.s.pops.push({ text: `+${h.hp - was}`, color: "#9dfb63", x: h.x, y: h.y, z: h.z + 20, life: 50 });
+    });
   }
 
   /** A button that costs ember. */
@@ -310,7 +336,7 @@ export abstract class RoomRealm {
   spawn(char: string, at: StageMark, room: number, dormant = 0): Enemy {
     const spec = this.plan.foes[char];
     const e = this.s.spawnWaveEnemy(spec.kind);
-    e.maxHp = e.hp = Math.round(e.maxHp * REALM_FOE_HP * CAVE_FOE_HP_MULT * caveDayHealth(this.s.day) * (spec.hp ?? 1));
+    e.maxHp = e.hp = Math.round(e.maxHp * bySize(GROUP_FOE_HP, this.s.players.length) * REALM_FOE_HP * CAVE_FOE_HP_MULT * caveDayHealth(this.s.day) * (spec.hp ?? 1));
     e.damage = Math.round(e.damage * REALM_FOE_DAMAGE * CAVE_FOE_DAMAGE_MULT * caveDayDamage(Math.min(REALM_FOE_DAY_CAP, this.s.day)) * (spec.damage ?? 1));
     Object.assign(e, { x: at.x, y: at.y, z: at.z + (FOES[e.kind].flies ?? 0), yaw: Math.PI });
     e.breed = spec.breed;
@@ -322,7 +348,7 @@ export abstract class RoomRealm {
   protected spawnBoss(profile: CaveBossProfile, share = 1): Enemy {
     const at = this.at("X")[0], days = clamp(this.s.day - 1, 0, REALM_FOE_DAY_CAP);
     const boss = this.s.spawnBoss();
-    const hp = Math.round((CAVE_BOSS_HP + days * CAVE_BOSS_HP_PER_DAY) * share);
+    const hp = Math.round((CAVE_BOSS_HP + days * CAVE_BOSS_HP_PER_DAY) * share * bySize(GROUP_BOSS_HP, this.s.players.length));
     Object.assign(boss, {
       ...at, hp, maxHp: hp, damage: Math.round(REALM_FOE_DAMAGE * CAVE_BOSS_DAMAGE * (1 + days * CAVE_BOSS_DAMAGE_PER_DAY)),
       caveBoss: profile, speed: profile.speed, accent: profile.color, yaw: Math.PI,
@@ -358,7 +384,7 @@ export abstract class RoomRealm {
 
   private stepRooms(): void {
     const i = this.reached + 1, h = this.s.hero;
-    if (i < this.rooms.length && h.y > this.rooms[i].y0 + (i ? 18 : -99)) {
+    if (i < this.rooms.length && this.any(() => this.s.hero.y > this.rooms[i].y0 + (i ? 18 : -99))) {
       this.reached = i;
       this.onEnter(i);
       this.wake(i, false);
@@ -398,21 +424,28 @@ export abstract class RoomRealm {
   }
 
   private stepCinders(): void {
-    const h = this.s.hero;
     this.cinders = this.cinders.filter(c => {
-      const dx = h.x - c.x, dy = h.y - c.y, d = Math.hypot(dx, dy) || 1;
-      // They drift to the lantern, over gaps too, so one never lies out of reach.
-      if (++c.t > 20 && d < 90) {
-        c.x += (dx / d) * Math.min(d, 2.6);
-        c.y += (dy / d) * Math.min(d, 2.6);
-        c.z += (h.z - c.z) * 0.1;
-      }
-      if (d > 12) return c.t < CINDER_LIFE;
-      this.gain(CINDER_EMBER);
-      this.s.soundAt("fire-sputter", h);
-      this.pop(`+${CINDER_EMBER} ${this.fuelName}`, h, "#ffb35c", 34);
-      return false;
+      let lies = true;
+      this.s.asNearest(c.x, c.y, () => { lies = this.drift(c); });
+      return lies;
     });
+  }
+
+  /** A cinder's tick, by the hero nearest it. False once it is gone. */
+  private drift(c: Cinder): boolean {
+    const h = this.s.hero;
+    const dx = h.x - c.x, dy = h.y - c.y, d = Math.hypot(dx, dy) || 1;
+    // They drift to the lantern, over gaps too, so one never lies out of reach.
+    if (++c.t > 20 && d < 90) {
+      c.x += (dx / d) * Math.min(d, 2.6);
+      c.y += (dy / d) * Math.min(d, 2.6);
+      c.z += (h.z - c.z) * 0.1;
+    }
+    if (d > 12) return c.t < CINDER_LIFE;
+    this.gain(CINDER_EMBER);
+    this.s.soundAt("fire-sputter", h);
+    this.pop(`+${CINDER_EMBER} ${this.fuelName}`, h, "#ffb35c", 34);
+    return false;
   }
 
   /** The ground went from under the hero: set them on the nearest that didn't (and that suits). */
@@ -437,17 +470,17 @@ export abstract class RoomRealm {
     this.stepKills();
     this.stepRooms();
     this.stepCinders();
-    this.messenger.step(this, this.s.hero);
-    if (this.s.hero.hp <= 0) return;
+    this.s.asNearest(this.messenger.x, this.messenger.y, () => this.messenger.step(this, this.s.hero));
+    if (this.s.allDown) return;
     this.rule();
     const keeper = this.at("K")[0];
     if (this.met) {
       this.metFor++;
       this.r.ember = this.kept.ember;
-      this.s.hero.hp = Math.max(this.s.hero.hp, this.kept.hp);
-    } else if (this.done && keeper && !this.ended && this.near(keeper, KEEPER_REACH)) {
+      for (const { body, id, fallen } of this.s.players) if (!fallen) body.hp = Math.max(body.hp, this.kept.hp[id]);
+    } else if (this.done && keeper && !this.ended && this.anyNear(keeper, KEEPER_REACH)) {
       this.metFor = 0;
-      this.kept = { ember: this.r.ember, hp: this.s.hero.hp };
+      this.kept = { ember: this.r.ember, hp: this.s.players.map(({ body }) => body.hp) };
       this.s.clearMovementInput();
     }
   }

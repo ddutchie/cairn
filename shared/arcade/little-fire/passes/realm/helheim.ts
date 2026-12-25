@@ -340,6 +340,12 @@ export function drawHelBargain(f: FrameCtx): void {
   const s = f.sim, rs = s.realmSystem;
   const rects = s.helBargainRects();
   const { x, y, w } = rects[0];
+  if (!rs.helAsksHere) {
+    f.bevelPanel({ x: x - 8, y: y - 24, w: w + 16, h: 34 }, { bg: "#181426", border: "#9b8ac4" });
+    f.textC("HEL'S BARGAIN", x + w / 2, y - 16, "#d8d0ff");
+    f.textC(`${s.players.find(p => p.id === s.realm?.leader)?.name ?? "A FRIEND"} SPEAKS FOR YOU ALL`, x + w / 2, y - 4, "#9b8ac4");
+    return;
+  }
   f.bevelPanel({ x: x - 8, y: y - 24, w: w + 16, h: rects.length * 28 + 26 }, { bg: "#181426", border: "#9b8ac4" });
   f.textC("HEL'S BARGAIN", x + w / 2, y - 16, "#d8d0ff");
   const rows = (["wood", "fire", "keep"] as const).map((choice, i) => {

@@ -202,20 +202,19 @@ export class Niflheim extends RoomRealm {
   private readonly thaw = new Map<Enemy, { warm: number; brittle: number }>();
   /** The serpent: which pool, what it is doing and where its strike lands. */
   readonly brood = { phase: "away" as "away" | "under" | "rise" | "strike" | "down" | "trapped" | "sink", t: 0, pool: 0, to: { x: 0, y: 0 }, head: { x: 0, y: 0, z: 0 }, strikes: 0, trapped: 0, called: false };
-  private was = { x: 0, y: 0, hp: 0 };
+  /** Where each hero stood and how they fared last tick, and how the ice carries them, by player. */
+  private readonly was: { x: number; y: number; hp: number; vx: number; vy: number }[] = [];
 
   constructor(s: RealmCtx, r: RealmState) {
     super(s, r, NIFLHEIM);
     for (const at of this.at("i")) this.ice.set(caveTileKey(at.x, at.y), { ...at, crack: 0, open: 0 });
     this.icicles = this.at("d").map(at => ({ ...at, t: null }));
     this.springs = this.at("S").map(at => ({ ...at, heat: SPRING_HEAT, used: false }));
-    r.iceVx = r.iceVy = 0;
-    this.was = { ...this.at("@")[0], hp: s.hero.hp };
   }
 
   override get accent(): string { return "#9be0ff"; }
   /** The spring warming the hero, while it has heat. */
-  get spring() { return this.springs.find(at => at.heat > 0 && this.near(at, SPRING_REACH)); }
+  get spring() { return this.springs.find(at => at.heat > 0 && this.anyNear(at, SPRING_REACH)); }
   override get warm(): boolean { return !!this.spring; }
   override get drain(): number { return this.warm ? (this.r.ember < EMBER_MAX ? -SPRING_GAIN : 0) : NIFLHEIM_DRAIN; }
 
@@ -245,7 +244,6 @@ export class Niflheim extends RoomRealm {
   }
 
   private stepIce(): void {
-    const h = this.s.hero;
     let froze = false;
     for (const [key, tile] of this.ice) {
       if (tile.open) {
@@ -272,16 +270,19 @@ export class Niflheim extends RoomRealm {
       this.pop("DOWN HE GOES!", e, "#9be0ff", 60);
       this.s.damageEnemy(e, DROWN, 0, 0);
     }
-    if (h.dashTimer > 0) return;
-    const through = press(h, 1);
-    if (through) this.breakIce(through);
-    if (this.iceAt(h.x, h.y)?.open) this.plunge();
+    this.s.eachStanding(() => {
+      const h = this.s.hero;
+      if (h.dashTimer > 0) return;
+      const through = press(h, 1);
+      if (through) this.breakIce(through);
+      if (this.iceAt(h.x, h.y)?.open) this.plunge();
+    });
   }
 
   private plunge(): void {
     const h = this.s.hero;
     this.toSafeGround();
-    this.r.iceVx = this.r.iceVy = 0;
+    Object.assign(this.before, { vx: 0, vy: 0 });
     this.s.soundAt("ice-plunge", h);
     this.s.banner("THROUGH THE ICE · KEEP MOVING", this.accent);
     this.chill(PLUNGE_EMBER);
@@ -292,15 +293,21 @@ export class Niflheim extends RoomRealm {
     if (this.spend(cost)) this.pop(`-${cost} EMBER`, this.s.hero, "#9be0ff");
   }
 
+  /** The hero as they were last tick. */
+  private get before() {
+    const { me, hero } = this.s;
+    return this.was[me.id] ??= { x: hero.x, y: hero.y, hp: hero.hp, vx: 0, vy: 0 };
+  }
+
   /** Ice carries the hero on a little after they stop. */
   private slide(): void {
-    const h = this.s.hero, r = this.r;
-    const dx = h.x - this.was.x, dy = h.y - this.was.y;
+    const h = this.s.hero, was = this.before;
+    const dx = h.x - was.x, dy = h.y - was.y;
     const on = !!this.iceAt(h.x, h.y) && h.dashTimer <= 0 && Math.hypot(dx, dy) < 6;
-    r.iceVx = (r.iceVx ?? 0) * 0.78 + (on ? dx * 0.2 : 0);
-    r.iceVy = (r.iceVy ?? 0) * 0.78 + (on ? dy * 0.2 : 0);
-    if (!on || Math.hypot(r.iceVx, r.iceVy) < 0.08) return;
-    this.push(r.iceVx, r.iceVy);
+    was.vx = was.vx * 0.78 + (on ? dx * 0.2 : 0);
+    was.vy = was.vy * 0.78 + (on ? dy * 0.2 : 0);
+    if (!on || Math.hypot(was.vx, was.vy) < 0.08) return;
+    this.push(was.vx, was.vy);
   }
 
   private push(dx: number, dy: number): void {
@@ -342,7 +349,7 @@ export class Niflheim extends RoomRealm {
         e.dormant = 0;
         e.lost = true;
         e.guard = FROZEN_GUARD;
-        const near = this.near(e, this.thawReach);
+        const near = this.anyNear(e, this.thawReach);
         at.warm = Math.max(0, at.warm + (near ? 1 : -0.5));
         if (at.warm < THAW_TICKS) continue;
         at.brittle = BRITTLE_TICKS;
@@ -359,7 +366,7 @@ export class Niflheim extends RoomRealm {
   /** A wraith's touch takes warmth as well as blood. */
   private stepTouch(): void {
     const h = this.s.hero;
-    if (h.hp < this.was.hp && this.s.enemies.some(e => e.breed === "wraith" && e.hp > 0 && this.near(e, 26))) this.chill(1);
+    if (h.hp < this.before.hp && this.s.enemies.some(e => e.breed === "wraith" && e.hp > 0 && this.near(e, 26))) this.chill(1);
   }
 
   protected override onKill(e: Enemy): void {
@@ -372,7 +379,7 @@ export class Niflheim extends RoomRealm {
     for (const at of this.icicles) {
       if (at.t === 0) continue;
       if (at.t === null) {
-        if (!this.near(at, ICICLE_NEAR)) continue;
+        if (!this.anyNear(at, ICICLE_NEAR)) continue;
         at.t = ICICLE_WARN;
         this.s.soundAt("impact-stone", at, 0.5);
       }
@@ -380,7 +387,8 @@ export class Niflheim extends RoomRealm {
       this.s.burst(at.x, at.y, at.z + 5, "#cfeeff", 18);
       this.s.soundAt("impact-stone", at, 1.3);
       for (const e of this.s.enemies) if (e.hp > 0 && Math.hypot(e.x - at.x, e.y - at.y) <= ICICLE_REACH + 4) this.s.damageEnemy(e, 70, 0, 0);
-      if (this.near(at, ICICLE_REACH) && this.s.strikeHero(17, 4)) return;
+      this.s.eachStanding(() => { if (this.near(at, ICICLE_REACH)) this.s.strikeHero(17, 4); });
+      if (this.s.allDown) return;
     }
   }
 
@@ -400,16 +408,23 @@ export class Niflheim extends RoomRealm {
 
   private stepGust(): void {
     const h = this.s.hero, into = this.r.t % GUST_PERIOD;
-    if (this.here !== 4) return;
+    if (!this.any(() => this.here === 4)) return;
     if (into === GUST_PERIOD - GUST_BLOW - 50) {
       this.s.soundAt("amb-wind-gust", h);
       if (!this.gusted) this.s.banner("A GUST FROM THE WEST · GET BEHIND A ROCK", this.accent);
       this.gusted = true;
     }
     const blow = this.gust;
-    if (!blow || this.sheltered(h.x, h.y)) return;
-    if (h.dashTimer <= 0) this.push(blow * 1.35, 0);
-    this.r.ember -= blow * 0.045;
+    if (!blow) return;
+    let bare = false;
+    this.s.eachStanding(() => {
+      const { hero } = this.s;
+      if (this.here !== 4 || this.sheltered(hero.x, hero.y)) return;
+      bare = true;
+      if (hero.dashTimer <= 0) this.push(blow * 1.35, 0);
+    });
+    // The one ember they carry gutters once, however many stand in the wind.
+    if (bare) this.r.ember -= blow * 0.045;
   }
   private gusted = false;
 
@@ -439,7 +454,7 @@ export class Niflheim extends RoomRealm {
     return order[this.s.rand() < 0.7 ? 0 : order.length - 1].i;
   }
 
-  private stepBrood(): void {
+  private readonly stepBrood = (): void => {
     const b = this.brood, boss = this.boss, h = this.s.hero;
     if (!boss || b.phase === "away") return;
     if (boss.hp <= 0) { b.phase = "away"; return; }
@@ -487,11 +502,13 @@ export class Niflheim extends RoomRealm {
       }
     }
     Object.assign(boss, { x: b.head.x, y: b.head.y, z: b.head.z, yaw: Math.atan2(b.to.x - from.x, b.to.y - from.y), lost: true });
-  }
+  };
 
   private land(boss: Enemy): void {
-    const b = this.brood, h = this.s.hero, tile = this.iceAt(b.to.x, b.to.y);
-    const hit = this.inStrike(h.x, h.y);
+    const b = this.brood, tile = this.iceAt(b.to.x, b.to.y);
+    // Judged now: the strike is over by the time it lands on anyone.
+    const hit = new Set<object>();
+    this.s.eachStanding(() => { if (this.inStrike(this.s.hero.x, this.s.hero.y)) hit.add(this.s.hero); });
     const caught = !!tile && !tile.open;
     b.strikes++;
     this.s.soundAt("blow-ice", b.to);
@@ -509,23 +526,28 @@ export class Niflheim extends RoomRealm {
       b.called = true;
       for (const side of [-1, 1]) this.spawn("w", { x: side * 70, y: this.rooms[5].y0 + 120, z: 0 }, 5).aggroTimer = 200;
     }
-    if (hit) {
+    this.s.eachStanding(() => {
+      if (!hit.has(this.s.hero)) return;
       this.chill(3);
       this.s.strikeHero(24, 7);
-    }
+    });
   }
 
   protected override rule(): void {
-    const h = this.s.hero;
-    this.slide();
-    this.stepTouch();
+    this.s.eachStanding(() => {
+      this.slide();
+      this.stepTouch();
+    });
     this.stepSpring();
     this.stepThralls();
-    for (const step of [() => this.stepIce(), () => this.stepIcicles(), () => this.stepBrood()]) {
+    for (const step of [() => this.stepIce(), () => this.stepIcicles(), () => this.s.asNearest(this.pool.x, this.pool.y, this.stepBrood)]) {
       step();
-      if (h.hp <= 0) return;
+      if (this.s.allDown) return;
     }
     this.stepGust();
-    this.was = { x: h.x, y: h.y, hp: h.hp };
+    this.s.eachPlayer(() => {
+      const { x, y, hp } = this.s.hero;
+      Object.assign(this.before, { x, y, hp });
+    });
   }
 }

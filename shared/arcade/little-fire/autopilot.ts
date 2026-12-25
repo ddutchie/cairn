@@ -17,6 +17,8 @@ import { trapHoldsWay } from "./cave-traps";
  * firing, so the policy only decides where to stand and when to spend wood.
  */
 import { FALLEN_TICKS, LIFT_REACH } from "./group";
+import type { HeroBody } from "./player";
+import { RoomBot } from "./realm-bot";
 import { isSnowy, weatherForDay } from "./weather";
 import { HERO_SPECS, type HeroClass } from "./models";
 import { CYCLE_FRAMES, DUSK_FRAC, FIRE_FEED_RANGE, NIGHT_FRAC, WOOD_FUEL, WORLD_R, type EdgeEvent, type LittleFireSim, type NpcTradeAction, type WandererCamp } from "./sim";
@@ -56,6 +58,7 @@ export class Autopilot {
   private waypointDeadline = 0;
   private blockedWaypoint: { x: number; y: number } | null = null;
   private treeId: number | null = null;
+  private readonly delver = new TripBot();
 
   constructor(opts: AutopilotOptions = {}) {
     this.tradeUpgrades = opts.tradeUpgrades ?? true;
@@ -84,6 +87,7 @@ export class Autopilot {
     if (sim.state !== "play") return;
     // Playing a friend, it has nothing to do with this device's panels.
     if (sim.isLocal && (sim.cozyMode || sim.npcUnlock || sim.npcTrade || sim.nomadTrade || sim.showMap || sim.showSheet)) return;
+    if (sim.cave || sim.realm) { this.delver.step(sim); return; }
     if (sim.hasForgedWeapon && sim.weapon !== "forge") sim.equipItem("forge");
     if (sim.ownedEquipment.includes("trailcoat") && sim.armor === "clothes") {
       const armor = sim.heroClass === "melee" && sim.ownedEquipment.includes("hearthplate") ? "hearthplate" : "trailcoat";
@@ -535,6 +539,29 @@ export function caveBotStep(sim: LittleFireSim): void {
 }
 
 /**
+ * Plays one hero of a group in a cave or a realm: lifts the fallen, takes its own pick from a
+ * chest, and fights on. When to come and go is left to the player on this device.
+ */
+export class TripBot {
+  private readonly rooms = new RoomBot();
+
+  step(sim: LittleFireSim): void {
+    const h = sim.hero;
+    const fallen = sim.shared && sim.players.find(p => p.fallen && Math.hypot(p.body.x - h.x, p.body.y - h.y) < 420);
+    if (fallen) {
+      const { x, y, z } = fallen.body;
+      sim.moveTarget = Math.hypot(x - h.x, y - h.y) <= LIFT_REACH - 6 ? null : sim.cave ? caveDetourTarget(sim, { x, y }, z) : { x, y };
+      return;
+    }
+    if (sim.realm) {
+      if (sim.realm.rooms) this.rooms.step(sim);
+    } else if (sim.caveGearOpen || sim.caveChestOpen) sim.chooseCaveReward(0);
+    else if (sim.chestTaken) sim.moveTarget = null;
+    else caveBotStep(sim);
+  }
+}
+
+/**
  * Fight through the world's cavern from its mouth, then come back out. Travel
  * to the mouth is skipped so runs compare combat and loot alone. With
  * `retreat`, leaves as soon as the first room is cleared.
@@ -652,7 +679,7 @@ interface BotRoute {
   /** Tiles a step stuck on (a solid body grazing the way), left out when the route is searched again. */
   avoid: Set<number>;
 }
-const wardRoutes = new WeakMap<LittleFireSim, BotRoute>();
+const wardRoutes = new WeakMap<HeroBody, BotRoute>();
 /** Ticks the hero may go without getting closer to a step before the bot routes round it. */
 const ROUTE_STUCK = 45;
 /** Ticks before a route that found no way is searched again (a gate may have opened since). */
@@ -661,7 +688,7 @@ const ROUTE_RETRY = 30;
 function caveDetourTarget(sim: LittleFireSim, destination: CavePoint, goalZ?: number): CavePoint {
   const key = caveTileKey(destination.x, destination.y);
   const goalKey = goalZ !== undefined ? key * 1024 + Math.round(goalZ) : key;
-  const cached = wardRoutes.get(sim);
+  const cached = wardRoutes.get(sim.hero);
   // Draining the sluice lowers its stairs, unbarring opens gates, and a collapse drops its floor.
   const unbarred = sim.cave?.gates.reduce((n, g) => n + (g.unbarred ? 1 : 0), 0) ?? 0;
   const terrain = `${sim.cave?.sluice.drained}|${sim.cave?.collapses}|${unbarred}`;
@@ -752,7 +779,7 @@ function caveDetourTarget(sim: LittleFireSim, destination: CavePoint, goalZ?: nu
   if (start && sim.canWalkTo(start.x + 6, start.y + 6, false, start.z) && Math.hypot(sim.hero.x - start.x - 6, sim.hero.y - start.y - 6) > 2.5) {
     steps.unshift({ x: start.x + 6, y: start.y + 6 });
   }
-  wardRoutes.set(sim, { cave: sim.cave, destination: goalKey, terrain, steps, at: sim.animT, avoid,
+  wardRoutes.set(sim.hero, { cave: sim.cave, destination: goalKey, terrain, steps, at: sim.animT, avoid,
     progress: { step: -1, best: Infinity, since: sim.animT } });
   return steps[0] ?? destination;
 }

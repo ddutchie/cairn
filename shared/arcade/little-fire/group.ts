@@ -8,6 +8,8 @@ export const GROUP_RAIDERS: BySize = [1, 1.5, 1.9];
 /** How many more raiders may be alive at once. */
 export const GROUP_CROWD: BySize = [0, 3, 5];
 export const GROUP_BOSS_HP: BySize = [1, 1.7, 2.3];
+/** Health of the foes in a cave or realm: a room holds the same number for any group. */
+export const GROUP_FOE_HP: BySize = [1, 1.4, 1.75];
 export const GROUP_BURN: BySize = [1, 1.15, 1.3];
 
 export function bySize(values: BySize, players: number): number {
@@ -32,3 +34,10 @@ export const GROUP_LOOKS = [
   { name: "KETIL", color: "#8fd0ff" },
   { name: "RUNA", color: "#d9a6ff" },
 ] as const;
+
+/** A trip needs everyone's yes. Ticks they have to answer, ticks to the door once they have, and ticks before a refused caller may ask again. */
+export const ASK_TICKS = 1200;
+export const GATHER_TICKS = 300;
+export const ASK_AGAIN_TICKS = 1800;
+/** How long a hero nobody is holding thinks it over. */
+export const MIND_TICKS = 60;

@@ -27,7 +27,7 @@ import type { LittleFireSim } from "../../sim";
 import type { FrameCtx } from "../frame";
 import { appendSkyBoltLights, drawSkyBolts, skyBoltFlash } from "../projectiles";
 import { drawHearingDebug, drawSlamRings } from "../fx";
-import { HEAL_FX_TICKS, drawHealGlow, drawHeroSkillWisps, drawKnockdownStars, evaluateHero } from "../hero";
+import { HEAL_FX_TICKS, drawFriendsBelow, drawFriendTags, drawHealGlow, drawHeroSkillWisps, drawKnockdownStars, eachFriend, evaluateHero, friendLanterns } from "../hero";
 import { drawActionButton, drawBossBar, drawHudHealth } from "../hud/hud";
 import { drawDebugOverlays, recordDebugLights } from "../hud/debug";
 import { drawEnemyHealthBars } from "../hud/overlays";
@@ -295,6 +295,8 @@ export function drawCave(f: CaveFrame): void {
     const pulse = s.calm ? 0 : Math.sin(s.animT * 0.09) * 0.12;
     bosses.push({ x: e.x, y: e.y, z: e.z + 30, r: br / 255, g: bg / 255, b: bb / 255, intensity: (1.1 + pulse + gather * 1.1) * near, range: 150 + gather * 40 });
   }
+  const friends = friendLanterns(s, 0.8, 100);
+  bosses.push(...friends);
   // A heal lights the floor round the hero green as it fades.
   const healAge = s.animT - s.healFxT;
   if (healAge >= 0 && healAge < HEAL_FX_TICKS) {
@@ -304,11 +306,11 @@ export function drawCave(f: CaveFrame): void {
   // a readable shadow. Chosen from every candidate, before the light budget, so
   // that a light entering the budget can't take a shadow away at full strength.
   const fromHero = (p: RigPointLight) => Math.hypot(p.x - hero.x, p.y - hero.y) - p.range * 0.5;
-  assignShadows([...glows, ...bosses], [...bosses, ...glows.filter(p => p.range >= 70)], fb.shadowSlots - 1, fromHero, CAVE_LIGHT.fade);
+  assignShadows([...glows, ...bosses], [...bosses.filter(p => !friends.includes(p)), ...glows.filter(p => p.range >= 70)], fb.shadowSlots - 1, fromHero, CAVE_LIGHT.fade);
   // The software renderer pays for every light on every lit triangle, so it
   // keeps fewer than the GPU's sixteen slots (which also hold the torch, a boss,
   // the chest cube and two flashes).
-  const slots = fb.gpuOnly ? CAVE_LIGHT.gpuGlows : CAVE_LIGHT.cpuGlows;
+  const slots = (fb.gpuOnly ? CAVE_LIGHT.gpuGlows : CAVE_LIGHT.cpuGlows) - friends.length;
   const chosen = budgetLights(glows, slots, reach, CAVE_LIGHT.fade, CAVE_LIGHT.view);
   // The light shafts only follow the first four lights: the torch and three glows.
   const ranked = chosen.map(reach).sort((a, b) => a - b);
@@ -742,6 +744,7 @@ export function drawCave(f: CaveFrame): void {
     fb.drawBox(cam, lanternX - 1.2, lanternY - 1.2, lanternZ + 1.6, lanternX + 1.2, lanternY + 1.2, lanternZ + 2.3, 58, 48, 44);
     drawVoxelFlame(fb, cam, { x: lanternX, y: lanternY, baseZ: lanternZ - 0.9, size: 0.2, heat: 0.75, glowK: 1, daylight: 0, t: s.t, calm: s.calm, emberBed: false, smoke: false });
   }
+  drawFriendsBelow(f, cam);
   for (const p of s.projectiles) {
     fb.drawRibbon(cam, p.x - p.vx * 2, p.y - p.vy * 2, p.z - p.vz * 2,
       p.x, p.y, p.z, 2, 130, 239, 223, 235);
@@ -783,6 +786,8 @@ export function drawCave(f: CaveFrame): void {
   }
   drawEnemyHealthBars(f, cam);
   drawKnockdownStars(f, cam);
+  eachFriend(s, () => drawKnockdownStars(f, cam));
+  drawFriendTags(f, cam);
   drawUsePointer(f, cam, usable);
   drawDebugOverlays(f, cam);
   prof?.end("world-overlay");

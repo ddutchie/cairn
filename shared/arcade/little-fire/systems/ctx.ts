@@ -22,6 +22,7 @@ import type { RealmSystem } from "./realm";
 import type { RimSystem } from "./rim";
 import type { SoundSystem } from "./soundscape";
 import type { StageSystem } from "./stage";
+import type { TripSystem } from "./trips";
 import type { WandererSystem } from "./wanderers";
 
 export interface SimCtx {
@@ -31,6 +32,15 @@ export interface SimCtx {
   readonly listener: LittleFireSim["hero"];
   /** Who is in the run, and whose turn it is: see `LittleFireSim.asPlayer`. */
   readonly players: LittleFireSim["players"];
+  /** The player being worked on. */
+  readonly me: LittleFireSim["me"];
+  readonly asPlayer: LittleFireSim["asPlayer"];
+  readonly asNearest: LittleFireSim["asNearest"];
+  /** Nobody is left standing (alone, the hero is out of health). */
+  readonly allDown: LittleFireSim["allDown"];
+  readonly placeHeroes: LittleFireSim["placeHeroes"];
+  /** Ask the group first, or go at once alone: see `TripSystem.together`. */
+  readonly together: TripSystem["together"];
   readonly shared: LittleFireSim["shared"];
   readonly isLocal: LittleFireSim["isLocal"];
   readonly heroDown: LittleFireSim["heroDown"];

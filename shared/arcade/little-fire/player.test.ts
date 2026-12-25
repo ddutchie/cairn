@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DEMO_ARCADE_PROJECTS } from "../pixel/arcade-data";
 import { NO_HUD } from "../pixel/hud";
 import { newHeroBody, Player } from "./player";
+import { GATHER_TICKS } from "./group";
 import { LittleFireSim } from "./sim";
 
 function run() {
@@ -68,15 +69,19 @@ describe("players", () => {
     expect(friend.body.maxHp).toBeGreaterThan(sim.hero.maxHp);
   });
 
-  it("puts every hero back where they stood after a cave", () => {
+  it("puts every hero back at the door after a cave, as hurt as they left it", () => {
     const sim = run();
     sim.discoverCave();
     Object.assign(sim.hero, sim.caveEntrance);
+    const door = { x: sim.hero.x, y: sim.hero.y };
     const friend = join(sim, "melee", sim.hero.x + 5, sim.hero.y);
-    const at = { x: friend.body.x, y: friend.body.y };
     expect(sim.enterCave()).toBe(true);
+    sim.asPlayer(friend, () => sim.trips.answer(true));
+    for (let i = 0; i < GATHER_TICKS; i++) sim.step();
+    expect(sim.cave).not.toBeNull();
     Object.assign(friend.body, { x: 1, y: 2, hp: 33 });
     sim.startGame("range"); // leaves the cave first
-    expect(friend.body).toMatchObject({ ...at, hp: 33 });
+    expect(friend.body.hp).toBe(33);
+    expect(Math.hypot(friend.body.x - door.x, friend.body.y - door.y)).toBeLessThan(40);
   });
 });

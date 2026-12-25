@@ -54,7 +54,7 @@ export interface CaveTrap {
   timer: number;
   /** Boulder: where it is while it rolls, and where its rubble lies after. */
   roll: { x: number; y: number; z: number; along: number; speed: number; spin: number } | null;
-  /** Walkers already struck this firing (foe ids; the hero is -1). */
+  /** Walkers already struck this firing (foe ids; heroes are below zero). */
   hits: Set<number>;
   /** Spikes: the rhythm cycle `hits` belongs to. */
   cycle: number;
@@ -373,9 +373,11 @@ export function onTrapTile(cell: CaveTrapCell, x: number, y: number, z: number):
 export interface TrapWalker { id: number; x: number; y: number; z: number }
 
 export interface TrapHooks {
-  hero: TrapWalker;
+  /** Where the traps are heard from. */
+  listener: { readonly y: number };
+  heroes: TrapWalker[];
   foes: readonly TrapWalker[];
-  /** A trap strikes a walker (the hero has id -1); `kx`, `ky` push it away. */
+  /** A trap strikes a walker (heroes have ids below zero); `kx`, `ky` push it away. */
   strike(walker: TrapWalker, trap: CaveTrap, kx: number, ky: number): void;
   cue(event: "trap-click" | "trap-darts" | "trap-spikes" | "trap-rumble" | "trap-crash" | "trap-blade" | "trap-crumble",
     at: { x: number; y: number; z: number }): void;
@@ -385,7 +387,7 @@ export interface TrapHooks {
 
 /** One tick of every trap. Spikes run on `t`; plate traps on their own state. */
 export function stepCaveTraps(traps: readonly CaveTrap[], t: number, hooks: TrapHooks): void {
-  const walkers = [hooks.hero, ...hooks.foes];
+  const walkers = [...hooks.heroes, ...hooks.foes];
   const strikeOnce = (trap: CaveTrap, walker: TrapWalker, kx: number, ky: number) => {
     if (trap.hits.has(walker.id)) return;
     trap.hits.add(walker.id);
@@ -398,7 +400,7 @@ export function stepCaveTraps(traps: readonly CaveTrap[], t: number, hooks: Trap
       const cycle = Math.floor((t + trap.phase) / SPIKE_PERIOD);
       if (cycle !== trap.cycle) { trap.cycle = cycle; trap.hits.clear(); }
       if (rise < 1) continue;
-      if ((t + trap.phase) % SPIKE_PERIOD === SPIKE_PERIOD - SPIKE_UP && Math.abs(hooks.hero.y - cell.y) < 160) {
+      if ((t + trap.phase) % SPIKE_PERIOD === SPIKE_PERIOD - SPIKE_UP && Math.abs(hooks.listener.y - cell.y) < 160) {
         hooks.cue("trap-spikes", { x: cell.x + 6, y: cell.y + 6, z: cell.z });
       }
       for (const walker of walkers) {
@@ -414,7 +416,7 @@ export function stepCaveTraps(traps: readonly CaveTrap[], t: number, hooks: Trap
       const cycle = Math.floor(((t + trap.phase) * 2) / BLADE_PERIOD + 0.5);
       if (cycle !== trap.cycle) { trap.cycle = cycle; trap.hits.clear(); }
       const swing = bladeSwing(trap, t);
-      if (Math.abs(swing.angle) < 0.08 && Math.abs(hooks.hero.y - row.y) < 160) hooks.cue("trap-blade", swing);
+      if (Math.abs(swing.angle) < 0.08 && Math.abs(hooks.listener.y - row.y) < 160) hooks.cue("trap-blade", swing);
       const ahead = bladeSwing(trap, t + 1).x - swing.x;
       for (const walker of walkers) {
         if (Math.abs(walker.y - swing.y) > 5 || Math.abs(walker.z - row.z) > 7 || !bladeAt(trap, t, walker.x, 4)) continue;

@@ -84,6 +84,9 @@ import { StormSystem, type Windbreak } from "./systems/storm";
 import { VillageSystem, type Beam } from "./systems/village";
 import { EMBER_STEP, GRATE_DAMAGE_MULT, HEARTH_KEEP, HEARTHSTONE_FUEL, HELHEIM_DAY, RealmSystem, ROOT_DAY, type RealmCtx } from "./systems/realm";
 import { StageSystem } from "./systems/stage";
+import { TripSystem } from "./systems/trips";
+import { tripAskLayout } from "./passes/hud/trip-ask";
+import { CAVE_STEP } from "./cave-relief";
 import { NO_TILES, type TileStage } from "./stage";
 import { valhallaLine } from "./acts";
 import {
@@ -661,8 +664,10 @@ export class LittleFireSim implements RendererPort {
     }
   }
 
-  /** True while several heroes share the valley: nothing one does holds the others' world still. */
-  get shared(): boolean { return this.players.length > 1 && !this.cave && !this.realm; }
+  /** True while several heroes are in the run: nothing one does holds the others' world still. */
+  get shared(): boolean { return this.players.length > 1; }
+  /** Nobody is left standing. */
+  get allDown(): boolean { return this.shared ? this.players.every(p => p.fallen) : this.hero.hp <= 0; }
   /** Whether the player being worked on is the one on this device. */
   get isLocal(): boolean { return this.me === this.local; }
   /** Whether the hero being worked on has fallen and waits for a friend. */
@@ -689,6 +694,40 @@ export class LittleFireSim implements RendererPort {
   /** In a group, turn to whoever stands nearest (x, y). End with `turnBack`. */
   private turnToNearest(x: number, y: number, porter?: boolean): void {
     if (this.shared) this.turnTo(this.nearestPlayer(x, y, porter));
+  }
+
+  /** Do `work` as whoever stands nearest (x, y). */
+  private asNearest(x: number, y: number, work: () => void): void {
+    if (this.shared) this.asPlayer(this.nearestPlayer(x, y), work);
+    else work();
+  }
+
+  /**
+   * Set everyone down at a spot: the hero being worked on right there, the others on open
+   * ground beside them. The rest of `at` goes to each of them.
+   */
+  private placeHeroes(at: Partial<HeroBody> & { x: number; y: number }): void {
+    const first = Object.assign(this.hero, at);
+    if (!this.shared) return;
+    const { z } = first, taken: HeroBody[] = [first];
+    const open = (x: number, y: number) => (this.realm && !this.stage ? this.realmSystem.walkable(x, y)
+      : this.canWalkTo(x, y, false, z) && this.stageSystem.lineIsClear(first.x, first.y, x, y));
+    for (const player of this.players) {
+      const { body } = player;
+      if (body === first) continue;
+      player.moveTarget = null;
+      let spot = { x: first.x, y: first.y };
+      search: for (const r of [16, 24, 34]) {
+        for (const turn of [0, 4, 6, 2, 7, 5, 1, 3]) {
+          const x = first.x + Math.cos(turn * Math.PI / 4) * r, y = first.y + Math.sin(turn * Math.PI / 4) * r;
+          if (!open(x, y) || taken.some(b => Math.hypot(b.x - x, b.y - y) < 12)) continue;
+          spot = { x, y };
+          break search;
+        }
+      }
+      Object.assign(body, at, spot, { z: this.surfaceZ(spot.x, spot.y, z) });
+      taken.push(body);
+    }
   }
 
   /** In a group, turn to the hero a foe hunts: the nearest, held until another is clearly nearer. */
@@ -1764,12 +1803,18 @@ export class LittleFireSim implements RendererPort {
   /** What the extracted systems (`systems/`) may touch. Getters, so they follow the sim replacing arrays on a new run. */
   private readonly ctx: SimCtx = ((sim: LittleFireSim): SimCtx => ({
     get seed() { return sim.seed; },
-    stepHero: (...args) => sim.stepHero(...args),
+    stepHero: () => { if (sim.heroDown) sim.stepFallen(); else sim.stepHero(); },
     get listener() { return sim.local.body; },
     get shared() { return sim.shared; },
     get isLocal() { return sim.isLocal; },
     get heroDown() { return sim.heroDown; },
     get players() { return sim.players; },
+    get me() { return sim.me; },
+    asPlayer: (player, work) => sim.asPlayer(player, work),
+    asNearest: (x, y, work) => sim.asNearest(x, y, work),
+    get allDown() { return sim.allDown; },
+    placeHeroes: (at) => sim.placeHeroes(at),
+    together: (...args) => sim.trips.together(...args),
     eachPlayer: (work) => sim.eachPlayer(work),
     eachStanding: (work) => sim.eachStanding(work),
     turnToNearest: (...args) => sim.turnToNearest(...args),
@@ -2007,6 +2052,8 @@ export class LittleFireSim implements RendererPort {
     get taskPool() { return sim.taskPool; },
   }))(this);
 
+  /** The question a group answers before it goes anywhere. */
+  readonly trips = new TripSystem(this.ctx);
   private readonly penguinSystem = new PenguinSystem(this.ctx);
   private readonly caveMode = new CaveMode(this.ctx);
   private readonly stageSystem = new StageSystem(this.ctx);
@@ -2231,13 +2278,24 @@ export class LittleFireSim implements RendererPort {
   hasCaveKey(keyId: string): boolean { return this.caveMode.collectedKeys.has(keyId); }
   discoverCave(...args: Parameters<CaveMode["discoverCave"]>) { return this.caveMode.discoverCave(...args); }
   get hasAttemptedCave() { return this.caveMode.hasAttemptedCave; }
-  get canEnterCave() { return this.isLocal && !this.heroDown && this.caveMode.canEnterCave; }
+  get canEnterCave() { return !this.heroDown && this.caveMode.canEnterCave; }
   /** A trip inside the World Tree in progress (its dream camp and the Bifröst), or null. */
   get realm() { return this.realmSystem.realm; }
   /** The hero stands at the World Tree's open root by day; `canClimb` when today's expedition is still free. */
   get nearRoot() { return this.realmSystem.nearRoot; }
-  get canClimb() { return this.isLocal && !this.heroDown && this.realmSystem.canClimb; }
-  climbWorldTree(): boolean { return this.realmSystem.climb(); }
+  get canClimb() { return !this.heroDown && this.realmSystem.canClimb; }
+  climbWorldTree(): boolean {
+    if (!this.canClimb) return false;
+    return this.trips.together({ what: "CLIMB THE WORLD TREE", cost: "THE DREAM CAMP IS FREE" }, () => this.canClimb, () => {
+      this.gather();
+      return this.realmSystem.climb();
+    });
+  }
+  /** Everyone comes to the door the hero being worked on stands at. */
+  private gather(): void {
+    const { x, y } = this.hero;
+    if (this.shared) this.placeHeroes({ x, y, vx: 0, vy: 0, dashTimer: 0, knockdownTimer: 0, knockVx: 0, knockVy: 0 });
+  }
   /** In Act IV, a pale bone altar beside the deepest cavern chamber's chest opens the way down to Helheim. */
   get helheimAltarSpot(): { x: number; y: number; z: number } | null {
     const cave = this.cave;
@@ -2265,8 +2323,10 @@ export class LittleFireSim implements RendererPort {
   private takeLastWay(): boolean {
     if (this.canEnterHelheimFromCave) return this.enterHelheimFromCave();
     if (!this.canClimbOut) return false;
-    this.leaveCave();
-    return true;
+    return this.trips.together({ what: "CLIMB OUT", cost: "THE CAVERN SEALS UNTIL DAWN" }, () => this.canClimbOut, () => {
+      this.leaveCave();
+      return true;
+    });
   }
   /** The way down was announced this trip. */
   private helheimTold = false;
@@ -2279,8 +2339,11 @@ export class LittleFireSim implements RendererPort {
   }
   enterHelheimFromCave(): boolean {
     if (!this.canEnterHelheimFromCave) return false;
-    this.leaveCave();
-    return this.realmSystem.enterHelheim();
+    const plan = { what: "GO DOWN TO HELHEIM", cost: `TAKES ${this.realmSystem.helheimToll} FROM THE FIRE` };
+    return this.trips.together(plan, () => this.canEnterHelheimFromCave, () => {
+      this.leaveCave();
+      return this.realmSystem.enterHelheim();
+    });
   }
   /** Layout rects for the 3-choice bargain modal at Hel's Hall. */
   helBargainRects(): { x: number; y: number; w: number; h: number }[] {
@@ -2292,7 +2355,13 @@ export class LittleFireSim implements RendererPort {
   }
   /** Act III's cavern guardian, once woken (owned by `systems/cave.ts`). */
   get guardian() { return this.caveMode.guardian; }
-  enterCave(...args: Parameters<CaveMode["enterCave"]>) { return this.caveMode.enterCave(...args); }
+  enterCave(): boolean {
+    if (!this.canEnterCave) return false;
+    return this.trips.together({ what: "ENTER THE CAVERN", cost: "USES TODAY'S TRIP" }, () => this.canEnterCave, () => {
+      this.gather();
+      return this.caveMode.enterCave();
+    });
+  }
   /** The tile ground underfoot: the cavern's, or a realm's that is built of tiles. */
   get stage(): TileStage | null { return this.cave ?? this.realm?.stage ?? null; }
   get caveRoom() { return this.caveMode.caveRoom; }
@@ -3088,6 +3157,12 @@ export class LittleFireSim implements RendererPort {
       return;
     }
     if (this.oathChoices) { this.onOathDown(x, y); return; }
+    if (this.trips.ask) {
+      const { panel, yes, no } = tripAskLayout(this.hud, this.W, this.H);
+      if (inRect(yes, x, y)) this.trips.answer(true);
+      else if (inRect(no, x, y)) this.trips.answer(false);
+      if (inRect(panel, x, y)) return;
+    }
     // The HUD's MAP button still toggles the map with the menu open (on narrow screens the panel covers it).
     if (this.showSheet && !this.cave && !this.realm && inRect(this.mapButtonRect(), x, y)) { this.cycleMap(); return; }
     if (this.showSheet) { this.onSheetDown(x, y); return; }
@@ -3534,6 +3609,13 @@ export class LittleFireSim implements RendererPort {
     return /^(Arrow(Up|Down|Left|Right)|Key[WASD])$/.test(code);
   }
 
+  /** Y or N on a keyboard, the shoulders on a controller, PLAY or BACK on the remote. True when it was an answer. */
+  private answerTrip(code: string): boolean {
+    const remote = this.controllerMode === "remote";
+    if (code === "KeyY" || (this.controllerMode === "gamepad" && code === "Tab") || (remote && code === "KeyC")) return this.trips.waiting && this.trips.answer(true);
+    return (code === "KeyN" || (this.controllerMode === "gamepad" && code === "TabPrev") || (remote && code === "Escape")) && this.trips.answer(false);
+  }
+
   setKey(code: string, isDown: boolean): boolean {
     if (code === "RemoteClick") {
       if (isDown) {
@@ -3601,6 +3683,7 @@ export class LittleFireSim implements RendererPort {
       return true;
     }
     if (this.oathChoices) return this.onOathKey(code, isDown);
+    if (this.trips.ask && isDown && this.answerTrip(code)) return true;
     if (this.showSheet) return this.onSheetKey(code, isDown);
 
     const moveKey = LittleFireSim.isMoveKey(code);
@@ -3794,6 +3877,14 @@ export class LittleFireSim implements RendererPort {
   }
 
   private openCaveExitConfirm(): void {
+    // In a group the question to everyone is the confirmation.
+    if (this.shared) {
+      this.trips.together({ what: "TURN BACK", cost: "THE CAVERN SEALS UNTIL DAWN" }, () => !!this.cave, () => {
+        this.retreatFromCave();
+        return true;
+      });
+      return;
+    }
     this.caveExitConfirm = true;
     this.caveExitFocus = "stay";
     this.clearMovementInput();
@@ -3925,8 +4016,10 @@ export class LittleFireSim implements RendererPort {
     }
     this.heroFall = { t: 0, card: null };
     // Down where they fell; the pose stays flat through the fade.
-    Object.assign(this.hero, { knockdownTimer: CAVE_FALL_OUT + 30, knockdownFrom: CAVE_FALL_OUT + 30, vx: 0, vy: 0, knockVx: 0, knockVy: 0 });
-    this.moveTarget = null;
+    this.eachPlayer(() => {
+      Object.assign(this.hero, { knockdownTimer: CAVE_FALL_OUT + 30, knockdownFrom: CAVE_FALL_OUT + 30, vx: 0, vy: 0, knockVx: 0, knockVy: 0 });
+      this.moveTarget = null;
+    });
     this.keys.clear();
     this.cancel();
     this.events.push("hero-hurt");
@@ -3942,15 +4035,17 @@ export class LittleFireSim implements RendererPort {
       fall.card = this.fallHome();
       // Lying by the fire through the black and the fade-in, then a beat more before getting up.
       const lie = CAVE_FALL_DARK + CAVE_FALL_IN + 24;
-      Object.assign(h, { knockdownTimer: lie, knockdownFrom: lie + 8 });
+      for (const { body } of this.players) Object.assign(body, { knockdownTimer: lie, knockdownFrom: lie + 8 });
       // The camera cuts to the fire rather than flying there from wherever it last was on the surface.
       this.cameraCut++;
     }
     if (fall.t > CAVE_FALL_OUT) this.stepAmbientFx();
-    if (fall.t > CAVE_FALL_OUT + CAVE_FALL_DARK && h.knockdownTimer > 0) h.knockdownTimer--;
+    if (fall.t > CAVE_FALL_OUT + CAVE_FALL_DARK && h.knockdownTimer > 0) {
+      for (const { body } of this.players) body.knockdownTimer = Math.max(0, body.knockdownTimer - 1);
+    }
     if (fall.t > CAVE_FALL_OUT && h.knockdownTimer === 0) {
       this.heroFall = null;
-      h.knockdownFrom = 45;
+      for (const { body } of this.players) body.knockdownFrom = 45;
       if (fall.card) this.openStoryCard(fall.card);
     }
   }
@@ -3983,15 +4078,18 @@ export class LittleFireSim implements RendererPort {
     this.leaveCave();
     const spot = [[0, 30], [0, -30], [30, 0], [-30, 0]].find(([dx, dy]) => this.canWalkTo(this.fire.x + dx, this.fire.y + dy));
     const [dx, dy] = spot ?? [0, 30];
-    Object.assign(this.hero, {
+    this.placeHeroes({
       x: this.fire.x + dx, y: this.fire.y + dy, yaw: Math.atan2(-dx, -dy),
       vx: 0, vy: 0, knockdownTimer: 0, knockdownFrom: 45, knockVx: 0, knockVy: 0, hurtTimer: 0,
     });
     this.hero.z = this.surfaceZ(this.hero.x, this.hero.y);
-    const lostWood = this.hero.wood;
-    this.hero.wood = 0;
+    let lostWood = 0;
+    for (const { body } of this.players) {
+      lostWood += body.wood;
+      body.wood = 0;
+      body.hp = Math.ceil(body.maxHp * CAVE_FALL_HP);
+    }
     this.realmSystem.recordCaveFall(lostWood);
-    this.hero.hp = Math.ceil(this.hero.maxHp * CAVE_FALL_HP);
     // Never let the fall itself put the fire out: it keeps at least a sliver.
     const before = this.fire.fuel;
     this.fire.fuel = Math.max(Math.min(before, this.fire.maxFuel * 0.15), before - CAVE_FALL_FUEL);
@@ -4024,7 +4122,7 @@ export class LittleFireSim implements RendererPort {
     // Step out from under the arch, so the hero is in plain view.
     const mouth = this.caveEntrance;
     if (mouth && this.canWalkTo(mouth.x, mouth.y - 24)) {
-      Object.assign(this.hero, { x: mouth.x, y: mouth.y - 24, yaw: Math.PI });
+      this.placeHeroes({ x: mouth.x, y: mouth.y - 24, yaw: Math.PI });
       this.hero.z = this.surfaceZ(this.hero.x, this.hero.y);
     }
     this.bannerTimer = 0;
@@ -4426,17 +4524,26 @@ export class LittleFireSim implements RendererPort {
     }
     this.animT++;
 
+    if (shared && this.trips.step()) return;
+    if (shared && (this.cave || this.realm)) {
+      this.stepMinds();
+      // A friend's last choice can end the trip; the valley goes on from the next tick.
+      if (!this.cave && !this.realm) return;
+    }
     if (this.cave) {
       this.caveMode.stepCave();
       this.tellHelheim();
       return;
     }
     if (this.realm) {
-      if (this.caveRewardOpen) { this.caveMode.soundCaveChest(); return; }
+      if (this.caveRewardOpen) {
+        this.caveMode.soundCaveChest();
+        if (!shared) return;
+      }
       const foot = Math.floor(this.hero.walkPhase / Math.PI);
       this.realmSystem.step();
       // A killing blow lands mid-step, so the fall waits for the realm to finish its tick.
-      if (this.hero.hp <= 0) {
+      if (this.allDown) {
         if (this.realm) { this.beginHeroFall(); return; }
         // The same tick brought them home: the fire keeps them.
         this.hero.hp = 1;
@@ -4534,6 +4641,12 @@ export class LittleFireSim implements RendererPort {
       Object.assign(this, { t, animT, nextId, hitstop, shake, flash, furthestDist, killShotAt });
       Object.assign(this, { enemies, projectiles, foeShots, particles, pops, shockwaves, scorches, skyBolts, drops, deaths, trees, rand });
       for (const { body, was } of surfaceBodies) Object.assign(body, was, { hp: body.hp, maxHp: body.maxHp });
+      // The trip is over for those who lay fallen too.
+      for (const player of this.players) if (player.fallen) {
+        player.fallen = player.lift = 0;
+        player.body.hp = Math.max(1, Math.round(player.body.maxHp * LIFT_HP));
+      }
+      this.trips.drop();
       this.slow.reset();
       // `animT` went back: sounds timed against the trip's clock would hold their tongue for as long as it took.
       this.soundSystem.resetRun();
@@ -4603,8 +4716,9 @@ export class LittleFireSim implements RendererPort {
   private stepFallen(): void {
     const me = this.me, { body } = me;
     body.hurtTimer = 0;
-    const near = me.fallen < FALLEN_TICKS && this.players.some(p => !p.fallen && p.body.knockdownTimer <= 0 &&
-      Math.hypot(p.body.x - body.x, p.body.y - body.y) <= LIFT_REACH);
+    // On a trip there is no dawn to wake at: they can be lifted for as long as it lasts.
+    const near = (!!this.cave || !!this.realm || me.fallen < FALLEN_TICKS) && this.players.some(p => !p.fallen && p.body.knockdownTimer <= 0 &&
+      Math.hypot(p.body.x - body.x, p.body.y - body.y) <= LIFT_REACH && (!this.stage || Math.abs(p.body.z - body.z) <= CAVE_STEP * 2));
     if (!near) {
       me.lift = Math.max(0, me.lift - 2);
       if (me.fallen < FALLEN_TICKS) me.fallen++;
@@ -4701,6 +4815,7 @@ export class LittleFireSim implements RendererPort {
    * are not: `RealmSystem` catches a step into one).
    */
   private stepRealmHero(): void {
+    if (this.heroDown) { this.stepFallen(); return; }
     const h = this.hero;
     if (h.attackCd > 0) h.attackCd--;
     if (h.blinkCd > 0) h.blinkCd--;

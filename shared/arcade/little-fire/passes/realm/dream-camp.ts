@@ -22,7 +22,7 @@ import { getForestMeshes } from "../../models";
 import { TENT } from "../../systems/refuge";
 import { drawHearthGifts, drawPennants, drawWindbreak } from "../camp";
 import type { FrameCtx } from "../frame";
-import { drawHeroSkillWisps, evaluateHero } from "../hero";
+import { drawFriendsBelow, drawHeroSkillWisps, evaluateHero, friendLanterns } from "../hero";
 import { drawActionButton, drawHudHealth, drawRealmSheetButton } from "../hud/hud";
 import { drawStoryCard } from "../hud/overlays";
 import { rockStaticMesh, treeMeshFor } from "../props";
@@ -438,7 +438,7 @@ export function drawDreamCamp(f: FrameCtx): void {
       r, g, b, intensity: 0.8 * open, range: 48,
     });
   }
-  const points = budgetRealmLights(heroLight, extras, hero.y, fb.gpuOnly);
+  const points = budgetRealmLights(heroLight, extras, hero.y, fb.gpuOnly, friendLanterns(s, heroLight.intensity, heroLight.range));
   if (gear) points.push(gearLight(hero));
   f.flashes.appendTo(points, fb.gpuOnly ? REALM_LIGHTS.gpu + 1 : REALM_LIGHTS.cpu);
   fb.setLights({
@@ -468,6 +468,7 @@ export function drawDreamCamp(f: FrameCtx): void {
   if (realm.ember > 0) {
     drawVoxelFlame(fb, cam, { x: lanternX, y: lanternY, baseZ: lanternZ - 0.9, size: 0.14 + 0.16 * emberK, heat: 0.5 + 0.4 * emberK, glowK: 1, daylight: 0, t: s.t, calm: s.calm, emberBed: false, smoke: false });
   }
+  drawFriendsBelow(f, cam, realm.ember > 0);
   drawRealmFx(f, "#c8e6ff", [0.65, 0.86, 1.0]);
   prof?.end("actors");
 

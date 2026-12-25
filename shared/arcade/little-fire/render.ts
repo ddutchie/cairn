@@ -60,6 +60,7 @@ import { CYCLE_FRAMES, WORLD_R, type LittleFireSim, type WandererCamp, type Weat
 import { forFires, drawParticleFx, drawWaterGlints } from "./passes/fx";
 import { drawWorldOverlays, drawColliders } from "./passes/hud/overlays";
 import { drawAutosaveBadge, drawHud } from "./passes/hud/hud";
+import { drawTripAsk } from "./passes/hud/trip-ask";
 import { drawMapOverlay } from "./passes/hud/map-overlay";
 import { drawCharacterSheet, drawTitle, drawGameOver } from "./passes/hud/panels";
 import { drawSettingsPanel } from "./passes/hud/settings-panel";
@@ -1217,6 +1218,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.drawFallFade();
       if (!sceneOnly && s.showSheet && s.state === "play") drawCharacterSheet(this.passFrame);
       if (!sceneOnly && s.showSettings) drawSettingsPanel(this.passFrame);
+      if (!sceneOnly) drawTripAsk(this.passFrame);
       return this.snapshot();
     }
     if (s.cave) {
@@ -1229,6 +1231,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       if (sceneOnly) return this.snapshot();
       if (s.showSheet && s.state === "play") drawCharacterSheet(this.passFrame);
       if (s.saveToastTimer > 0 && s.state === "play") drawAutosaveBadge(this.passFrame);
+      drawTripAsk(this.passFrame);
       return this.snapshot();
     }
     // Pre-build cavern foe rigs one per frame while walking up to a discovered cave mouth.
@@ -1372,6 +1375,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       if (s.showSheet) drawCharacterSheet(this.passFrame);
       if (s.showSettings) drawSettingsPanel(this.passFrame);
       if (s.saveToastTimer > 0) drawAutosaveBadge(this.passFrame);
+      drawTripAsk(this.passFrame);
       this.drawFallFade();
     } else if (s.state === "over") {
       drawHud(this.passFrame);

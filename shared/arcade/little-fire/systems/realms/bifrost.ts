@@ -224,7 +224,8 @@ export class Bifrost extends RoomRealm {
   windRun?: number;
   readonly shards: Shard[];
   private readonly snuffers = new WeakMap<Enemy, Snuffer>();
-  private safe: StageMark;
+  /** The last firm ground under each hero, by player. */
+  private readonly safe: StageMark[] = [];
   private readonly broken: { x: number; y0: number; y1: number };
 
   constructor(s: RealmCtx, r: RealmState, readonly lit: boolean[]) {
@@ -232,7 +233,6 @@ export class Bifrost extends RoomRealm {
     this.posts = [...this.at("L")].sort((a, b) => a.y - b.y);
     this.doused = this.posts.map(() => 0);
     this.pyres = this.at("U").map(() => 0);
-    this.safe = this.at("@")[0];
     const lane = this.at("m"), ys = lane.map(at => at.y);
     this.broken = { x: lane.reduce((sum, at) => sum + at.x, 0) / lane.length, y0: Math.min(...ys) - 6, y1: Math.max(...ys) + 6 };
     this.shards = [0, 1, 2].map(i => ({ x: this.broken.x, y: this.broken.y0 + SHARD_DEEP * (1 + 2 * i), phase: i * 2.1 }));
@@ -243,13 +243,16 @@ export class Bifrost extends RoomRealm {
 
   override get accent(): string { return "#c8b4ff"; }
   override get drain(): number {
-    return (this.warm ? 0 : EMBER_DRAIN) + (this.drinking && this.near(this.boss!, DRINK_REACH) ? SNUFFER_DRAIN / 2 : 0);
+    return (this.warm ? 0 : EMBER_DRAIN) + (this.drinking && this.anyNear(this.boss!, DRINK_REACH) ? SNUFFER_DRAIN / 2 : 0);
   }
   override get warm(): boolean { return this.sheltered; }
 
-  /** Beside a post that burns. */
+  private readonly byFire = (): boolean =>
+    this.posts.some((at, i) => this.lit[i] && this.near(at, POST_WARMTH)) || this.at("U").some((at, i) => this.pyres[i] > 0 && this.near(at, POST_WARMTH));
+
+  /** Someone stands beside a post that burns: it keeps the one ember they all carry. */
   get sheltered(): boolean {
-    return this.posts.some((at, i) => this.lit[i] && this.near(at, POST_WARMTH)) || this.at("U").some((at, i) => this.pyres[i] > 0 && this.near(at, POST_WARMTH));
+    return this.any(this.byFire);
   }
 
   // ── Light ──────────────────────────────────────────────────────────────────
@@ -262,7 +265,8 @@ export class Bifrost extends RoomRealm {
   /** How brightly the bridge shows at a spot: 0 dark, 1 full. */
   glow(x: number, y: number): number {
     const by = (at: { x: number; y: number }, reach: number) => Math.min(1, Math.max(0, 1.6 - (Math.hypot(x - at.x, y - at.y) / reach) * 1.2));
-    let k = by(this.s.hero, Math.max(30, this.shine));
+    let k = 0;
+    for (const { body } of this.s.players) k = Math.max(k, by(body, Math.max(30, this.shine)));
     this.posts.forEach((at, i) => { if (this.lit[i]) k = Math.max(k, by(at, 105)); });
     this.at("U").forEach((at, i) => { if (this.pyres[i] > 0) k = Math.max(k, by(at, 80)); });
     return Math.max(k, by(this.at("K")[0], 130), by(this.at("@")[0], 60));
@@ -299,7 +303,8 @@ export class Bifrost extends RoomRealm {
   latched(e: Enemy): boolean { return !!this.snuffers.get(e)?.latched; }
 
   private stepSnuffers(): void {
-    const h = this.s.hero, lantern = { x: h.x + Math.cos(h.yaw) * 6, y: h.y - Math.sin(h.yaw) * 6, z: h.z + 10 };
+    const lanternOf = (h: { x: number; y: number; z: number; yaw: number }) => ({ x: h.x + Math.cos(h.yaw) * 6, y: h.y - Math.sin(h.yaw) * 6, z: h.z + 10 });
+    let lantern = lanternOf(this.s.hero);
     const on = this.posts.map(() => false);
     for (const e of this.s.enemies) {
       const b = this.snuffers.get(e);
@@ -313,6 +318,7 @@ export class Bifrost extends RoomRealm {
       }
       if (e.pinned) continue;
       const post = b.post >= 0 && this.lit[b.post] ? this.posts[b.post] : null;
+      if (this.s.shared) this.s.asNearest(e.x, e.y, () => { lantern = lanternOf(this.s.hero); });
       const goal = post ? { x: post.x, y: post.y, z: post.z + 28 } : lantern;
       const dx = goal.x - e.x, dy = goal.y - e.y, d = Math.hypot(dx, dy) || 1;
       if (b.latched || d <= SNUFFER_LATCH && !b.cool) {
@@ -347,15 +353,15 @@ export class Bifrost extends RoomRealm {
 
   private stepWind(): void {
     const h = this.s.hero, fork = this.rooms[2];
-    if (this.here !== 2) return;
-    const lane = h.x < this.gateOf(2)!.x - 54;
+    if (!this.any(() => this.here === 2)) return;
+    const lane = this.any(() => this.here === 2 && this.s.hero.x < this.gateOf(2)!.x - 54);
     if (this.windRun === undefined && lane) {
       this.windRun = WIND_RUN_TICKS;
       this.s.soundAt("amb-wind-gust", h);
       this.s.banner("OUTRUN THE WIND", "#ffe0a8");
     }
     if (this.windRun) {
-      if (h.y > fork.y1 - 62) {
+      if (this.any(() => this.s.hero.y > fork.y1 - 62)) {
         this.windRun = 0;
         this.gain(WIND_PRIZE);
         this.s.events.push("boon");
@@ -397,21 +403,23 @@ export class Bifrost extends RoomRealm {
   }
 
   private stepShards(): void {
-    const h = this.s.hero;
-    if (Math.abs(this.here - 4) > 1) return;
-    const under = this.shardUnder(h.x, h.y), was = under?.x ?? 0;
+    if (!this.any(() => Math.abs(this.here - 4) <= 1)) return;
+    const riders = this.s.players.map(({ body }) => {
+      const under = this.shardUnder(body.x, body.y);
+      return { body, under, was: under?.x ?? 0 };
+    });
     for (const at of this.shards) at.x = this.broken.x + SHARD_SWING * Math.sin(this.r.t * SHARD_TURN + at.phase);
-    if (under) h.x += under.x - was;
+    for (const { body, under, was } of riders) if (under) body.x += under.x - was;
     this.moor();
   }
 
   /** The bridge went from under the hero: the light catches them at the last pier. */
-  private catchFall(): void {
-    const h = this.s.hero;
+  private readonly catchFall = (): void => {
+    const h = this.s.hero, { id } = this.s.me;
     const key = caveTileKey(h.x, h.y);
     if (this.stage.world.floor.has(key) && !(this.looseKeys.has(key) && this.pits.has(key))) {
       // Piers are safe to come back to. Spans, shards and the rim are not.
-      if (!this.loose(h.x, h.y)) this.safe = { x: h.x, y: h.y, z: h.z };
+      if (!this.loose(h.x, h.y)) this.safe[id] = { x: h.x, y: h.y, z: h.z };
       return;
     }
     // A shard's edge is judged by the shard, not by its tiles.
@@ -424,10 +432,10 @@ export class Bifrost extends RoomRealm {
     this.r.ember -= CATCH_COST;
     this.s.burst(h.x, h.y, h.z + 6, "#c8b4ff", 14);
     this.s.events.push("hero-hurt");
-    Object.assign(h, this.safe, { vx: 0, vy: 0, dashTimer: 0 });
+    Object.assign(h, this.safe[id] ?? this.at("@")[0], { vx: 0, vy: 0, dashTimer: 0 });
     this.toSafeGround();
     this.s.banner(`THE LIGHT CAUGHT YOU · -${CATCH_COST} EMBER`, this.accent);
-  }
+  };
 
   private readonly looseKeys = new Set(["m", "r", "s"].flatMap(char => this.at(char)).map(at => caveTileKey(at.x, at.y)));
   loose(x: number, y: number): boolean { return this.looseKeys.has(caveTileKey(x, y)); }
@@ -514,7 +522,7 @@ export class Bifrost extends RoomRealm {
     this.stepWind();
     this.stepShards();
     this.stepGreatSnuffer();
-    this.catchFall();
+    this.s.eachPlayer(this.catchFall);
   }
 
   /** How many posts burn: Heimdall counts them. */

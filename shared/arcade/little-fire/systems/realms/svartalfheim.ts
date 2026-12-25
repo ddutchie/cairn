@@ -264,7 +264,7 @@ export class Svartalfheim extends RoomRealm {
   }
 
   protected override rule(): void {
-    const { hero, enemies } = this.s;
+    const { enemies } = this.s;
     for (const e of enemies) {
       if (e.kind !== "husk" || e.hp <= 0) continue;
       const brain = e.brain as HuskBrain;
@@ -283,13 +283,14 @@ export class Svartalfheim extends RoomRealm {
         if (e.kind === "husk") (e.brain as HuskBrain).soft = SOFT_TICKS;
         this.s.damageEnemy(e, 34, 0, 0);
       }
-      if (this.near(at, HAMMER_REACH) && hero.dashTimer <= 0) this.s.strikeHero(14, 4);
+      this.s.eachStanding(() => { if (this.near(at, HAMMER_REACH) && this.s.hero.dashTimer <= 0) this.s.strikeHero(14, 4); });
     });
     this.channels.forEach((left, i) => {
       if (!left) return;
       this.channels[i]--;
       // The hero can't stand in what melts iron.
-      if (this.near(this.at("U")[i], CHANNEL_REACH - 6) && this.channels[i] < CHANNEL_TICKS - 70 && this.r.t % 40 === 0) this.s.strikeHero(4, 1);
+      if (this.channels[i] >= CHANNEL_TICKS - 70 || this.r.t % 40) return;
+      this.s.eachStanding(() => { if (this.near(this.at("U")[i], CHANNEL_REACH - 6)) this.s.strikeHero(4, 1); });
     });
     const boss = this.boss;
     if (!boss || boss.hp <= 0) return;

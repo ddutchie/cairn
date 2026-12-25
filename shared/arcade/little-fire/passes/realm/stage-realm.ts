@@ -18,7 +18,7 @@ import type { RoomRealm } from "../../systems/realm-rooms";
 import { drawCaveRewards } from "../cave/cave";
 import { drawCaveTraps } from "../cave/traps-map";
 import type { FrameCtx } from "../frame";
-import { drawHeroSkillWisps, evaluateHero } from "../hero";
+import { drawFriendsBelow, drawHeroSkillWisps, evaluateHero, friendLanterns } from "../hero";
 import { drawActionButton, drawBossBar, drawHudHealth, drawRealmSheetButton } from "../hud/hud";
 import { buildNoLod, drawStageProps, drawStageTerrain, rgbHex } from "../stage";
 import { drawStageFoes } from "../stage-foes";
@@ -232,7 +232,7 @@ export function drawStageRealm(f: FrameCtx): void {
       mesh, x: at.x + (look?.dx ?? 0), y: at.y + (look?.dy ?? 0), z: at.z + (look?.dz ?? 0), yaw: look?.yaw ?? 0, scale: look?.scale ?? 1,
     } });
   }
-  const points = budgetRealmLights(heroLight, extras, hero.y, fb.gpuOnly);
+  const points = budgetRealmLights(heroLight, extras, hero.y, fb.gpuOnly, friendLanterns(s, heroLight.intensity, heroLight.range));
   if (gear) points.push(gearLight(hero));
   f.flashes.appendTo(points, fb.gpuOnly ? REALM_LIGHTS.gpu + 1 : REALM_LIGHTS.cpu);
   const [ar, ag, ab] = kit?.ambient ?? [0.26, 0.27, 0.31], [gr, gg, gb] = kit?.ground ?? [0.14, 0.15, 0.18], [sr, sg, sb] = kit?.sun ?? [0.14, 0.14, 0.16];
@@ -306,6 +306,7 @@ export function drawStageRealm(f: FrameCtx): void {
       glowK: 1, daylight: 0, t: s.t, calm: s.calm, emberBed: false, smoke: false,
     });
   }
+  if (!gear) drawFriendsBelow(f, cam, realm.ember > 0);
   if (rooms?.warm) drawWarmMotes(fb, cam, hero.x, hero.y, hero.z, s.animT, s.calm, 255, 168, 72);
   if (rooms && kit) kit.extra?.(f, cam, rooms, extras);
   drawRealmFx(f, kit?.spark.color ?? "#ffa85c", kit?.spark.flash ?? [1, 0.62, 0.24]);

@@ -10,7 +10,7 @@
 import type { ArmorId, EquipmentId, GearRoll, WeaponId } from "./equipment";
 import { GROUP_LOOKS } from "./group";
 import type { HeroClass } from "./models";
-import type { OwnedRelic } from "./relics";
+import type { OwnedRelic, RelicId } from "./relics";
 import type { LittleFireSim, TerrainZone } from "./sim";
 import type { GearSlot } from "./systems/sheet";
 
@@ -59,6 +59,33 @@ export function newHeroBody(x: number, y: number, z: number, maxHp: number): Her
   };
 }
 
+/** A hop off a cave ledge in progress. */
+export interface DropHop {
+  fromX: number; fromY: number; fromZ: number;
+  toX: number; toY: number; toZ: number;
+  t: number; dur: number; toRegion: number;
+}
+
+/** What one hero has seen and been offered on the trip under way: everyone gets their own pick from a chest. */
+export interface TripFinds {
+  /** The chest's relics (`relics.ts`), drawn on entering. */
+  chestOffer: RelicId[];
+  gearChoices: GearRoll[];
+  /** A relic taken with three carried: waiting for the one to give up. */
+  pendingRelic: RelicId | null;
+  /** The last chest is spent, and the hero stayed below: for the way down beside it, or for their friends. */
+  chestTaken: boolean;
+  chestSounded: boolean;
+  gearSounded: boolean;
+  /** The cave tile and reach the map was last revealed from. */
+  sightKey: number;
+  sightRadius: number;
+}
+
+export const newFinds = (): TripFinds => ({
+  chestOffer: [], gearChoices: [], pendingRelic: null, chestTaken: false, chestSounded: false, gearSounded: false, sightKey: -1, sightRadius: -1,
+});
+
 export class Player {
   constructor(public heroClass: HeroClass, public body: HeroBody, readonly id = 0) {}
 
@@ -97,6 +124,9 @@ export class Player {
   currentZone: TerrainZone = "clearing";
   /** `animT` when the hero last drank from a healing pot: the renderer plays the heal glow from it. */
   healFxT = -999;
+
+  dropHop: DropHop | null = null;
+  finds = newFinds();
 
   /** Where a tap sent the hero. */
   moveTarget: { x: number; y: number } | null = null;

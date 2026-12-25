@@ -279,16 +279,17 @@ export class Jotunheim extends RoomRealm {
   }
 
   private stepSleepers(): void {
-    const h = this.s.hero, blows = this.countBlows();
-    for (const g of this.sleepers) {
-      if (Math.abs(g.y - h.y) > 260) { g.stir = Math.max(0, g.stir - SETTLE); continue; }
-      if (g.slams) { this.stepSlam(g); continue; }
+    const blows = this.countBlows();
+    for (const g of this.sleepers) this.s.asNearest(g.x, g.y, () => {
+      const h = this.s.hero;
+      if (Math.abs(g.y - h.y) > 260) { g.stir = Math.max(0, g.stir - SETTLE); return; }
+      if (g.slams) { this.stepSlam(g); return; }
       const d = Jotunheim.fromBody(g, h.x, h.y);
       const lit = d <= this.wakeReach;
       if (lit) this.stirBy(g, STIR_LIGHT * (this.shut ? 0.6 : 1));
       for (const e of blows) if (Jotunheim.fromBody(g, e.x, e.y) <= NOISE_REACH) this.stirBy(g, STIR_BLOW);
       if (!lit && !blows.length && !g.slams) g.stir = Math.max(0, g.stir - SETTLE);
-    }
+    });
   }
 
   /** Foes struck since the last tick. */
@@ -312,10 +313,12 @@ export class Jotunheim extends RoomRealm {
     for (const e of this.s.enemies) {
       if (e.hp > 0 && Math.hypot(e.x - g.at.x, e.y - g.at.y) <= SLAM_REACH) this.s.damageEnemy(e, 60, 0, 0);
     }
-    if (this.near(g.at, SLAM_REACH)) {
+    this.s.eachStanding(() => {
+      if (!this.near(g.at, SLAM_REACH)) return;
       this.knockLoose(4);
-      if (this.s.strikeHero(20, 6)) return;
-    }
+      this.s.strikeHero(20, 6);
+    });
+    if (this.s.allDown) return;
     if (--g.slams > 0) g.t = SLAM_WARN + SLAM_GAP;
     else g.stir = 0.25;
   }
@@ -328,10 +331,11 @@ export class Jotunheim extends RoomRealm {
   // ── What hunts by light ────────────────────────────────────────────────────
 
   private stepHunters(): void {
-    const h = this.s.hero, light = this.shine;
+    const light = this.shine;
     for (const e of this.s.enemies) {
       if (e.hp <= 0) continue;
-      const d = Math.hypot(e.x - h.x, e.y - h.y);
+      let d = 0;
+      this.s.asNearest(e.x, e.y, () => { d = Math.hypot(e.x - this.s.hero.x, e.y - this.s.hero.y); });
       if (e.breed === "warg") {
         const was = e.lost;
         e.lost = !(e.aggroTimer ?? 0) && !e.windup && d > (this.shut ? WARG_NOSE : light * WARG_SIGHT);
@@ -358,7 +362,7 @@ export class Jotunheim extends RoomRealm {
   private cry(e: Enemy): void {
     this.s.soundAt("foe-bat-tell", e, 1.4);
     this.pop("CAW! CAW!", e, "#ffb44a", 60);
-    for (const g of this.sleepers) if (g.room === this.here) this.stirBy(g, STIR_CRY);
+    for (const g of this.sleepers) if (this.any(() => g.room === this.here)) this.s.asNearest(g.x, g.y, () => this.stirBy(g, STIR_CRY));
     for (const other of this.s.enemies) if (other.breed === "warg") other.aggroTimer = 240;
   }
 
@@ -385,14 +389,18 @@ export class Jotunheim extends RoomRealm {
   }
 
   private stepBreath(): void {
-    const h = this.s.hero, g = this.sleepers.find(it => it.room === 3)!;
-    if (this.here !== 3 || h.y > g.y - 24 || g.slams) return;
-    if (this.r.t % BREATH_PERIOD === BREATH_PERIOD - BREATH_OUT) this.s.soundAt("amb-wind-gust", h);
-    const blow = this.breath;
-    if (!blow || this.sheltered(h.x, h.y) || h.dashTimer > 0) return;
-    const y = h.y - blow * 1.5;
-    if (this.s.canWalkTo(h.x, y, false, h.z)) { h.y = y; h.z = this.s.surfaceZ(h.x, y, h.z); }
-    if (!this.shut) this.r.ember -= blow * 0.018;
+    const g = this.sleepers.find(it => it.room === 3)!, blow = this.breath;
+    let bare = false;
+    this.s.eachStanding(() => {
+      const h = this.s.hero;
+      if (this.here !== 3 || h.y > g.y - 24 || g.slams) return;
+      if (this.r.t % BREATH_PERIOD === BREATH_PERIOD - BREATH_OUT) this.s.soundAt("amb-wind-gust", h);
+      if (!blow || this.sheltered(h.x, h.y) || h.dashTimer > 0) return;
+      bare = true;
+      const y = h.y - blow * 1.5;
+      if (this.s.canWalkTo(h.x, y, false, h.z)) { h.y = y; h.z = this.s.surfaceZ(h.x, y, h.z); }
+    });
+    if (bare && !this.shut) this.r.ember -= blow * 0.018;
   }
 
   // ── The chase ──────────────────────────────────────────────────────────────
@@ -400,7 +408,8 @@ export class Jotunheim extends RoomRealm {
   get causeway() { return this.rooms[4]; }
   protected override settled(room: number): boolean { return room !== 4 || this.chase.phase === "done"; }
 
-  private stepChase(): void {
+  /** Run as the hero he is after: whoever wakes him, then whoever is nearest him. */
+  private readonly stepChase = (): void => {
     const c = this.chase, h = this.s.hero, { y0, y1 } = this.causeway;
     if (this.reached < 4 || c.phase === "done") return;
     if (c.phase === "asleep") {
@@ -414,7 +423,7 @@ export class Jotunheim extends RoomRealm {
     c.y += (h.y - c.y) * 0.04;
     // He follows the light. In the dark he has to guess.
     if (!this.shut) Object.assign(c.seen, { x: h.x, y: h.y });
-    if (h.y > y1 - 34) return this.endChase();
+    if (this.any(() => this.s.hero.y > y1 - 34)) return this.endChase();
     if (--c.t > 0) return;
     if (!c.hand) {
       c.side = -c.side;
@@ -437,14 +446,19 @@ export class Jotunheim extends RoomRealm {
     this.s.soundAt("blow-hand", { x, y });
     this.s.burst(x, y, h.z + 4, "#c8b89a", 22);
     if (!this.s.calm) this.s.shake = Math.max(this.s.shake, 7);
-    const hit = Math.abs(h.x - x) <= HAND_HALF.x && Math.abs(h.y - y) <= HAND_HALF.y;
+    const under = (at: { x: number; y: number }) => Math.abs(at.x - x) <= HAND_HALF.x && Math.abs(at.y - y) <= HAND_HALF.y;
+    const hit = this.s.players.filter(({ body }) => under(body));
     this.breakAt(x, y);
-    if (!hit) return;
+    if (!hit.length) return;
     const way = this.crossing();
-    this.toSafeGround((sx, sy) => !!way && this.joined(way, sx, sy));
-    this.knockLoose(4);
-    this.s.strikeHero(26, 7);
-  }
+    for (const player of hit) this.s.asPlayer(player, () => {
+      // The ground goes from under a fallen friend too, but he only strikes those on their feet.
+      this.toSafeGround((sx, sy) => !!way && this.joined(way, sx, sy));
+      if (player.fallen) return;
+      this.knockLoose(4);
+      this.s.strikeHero(26, 7);
+    });
+  };
 
   /** The slabs under the hand go, unless that would cut the way on, or leave the hero on an island. */
   private breakAt(x: number, y: number): void {
@@ -454,8 +468,10 @@ export class Jotunheim extends RoomRealm {
       if (floor.has(key) && !this.pits.has(key)) keys.push(key);
     }
     for (const key of keys) this.pits.add(key);
-    const h = this.s.hero, way = this.crossing();
-    if (!way || (!this.pits.has(caveTileKey(h.x, h.y)) && !this.joined(way, h.x, h.y))) {
+    const { y0, y1 } = this.causeway, way = this.crossing();
+    const stranded = (h: { x: number; y: number }) => !this.pits.has(caveTileKey(h.x, h.y)) && !this.joined(way!, h.x, h.y);
+    // Alone, wherever the hero is counts; friends still to come or already over are not on it.
+    if (!way || this.s.players.some(({ body }) => (!this.s.shared || (body.y > y0 + 24 && body.y < y1 - 24)) && stranded(body))) {
       for (const key of keys) this.pits.delete(key);
       return;
     }
@@ -504,9 +520,9 @@ export class Jotunheim extends RoomRealm {
 
   protected override rule(): void {
     this.stepSleepers();
-    if (this.s.hero.hp <= 0) return;
+    if (this.s.allDown) return;
     this.stepHunters();
     this.stepBreath();
-    this.stepChase();
+    this.s.asNearest(0, this.chase.phase === "asleep" ? this.causeway.y1 : this.chase.y, this.stepChase);
   }
 }

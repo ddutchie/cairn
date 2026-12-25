@@ -20,7 +20,7 @@ import type { Enemy } from "../../sim";
 import { evaluateFoe, foeTint } from "../foes";
 import type { FrameCtx } from "../frame";
 import { drawSlamRings } from "../fx";
-import { drawKnockdownStars } from "../hero";
+import { drawFriendTags, drawKnockdownStars, eachFriend } from "../hero";
 import { drawEnemyHealthBars } from "../hud/overlays";
 import { drawProjectiles } from "../projectiles";
 
@@ -41,9 +41,10 @@ export function budgetRealmLights(
   extras: readonly RigPointLight[],
   heroY: number,
   gpuOnly: boolean,
+  friends: readonly RigPointLight[] = [],
 ): RigPointLight[] {
   const limit = gpuOnly ? REALM_LIGHTS.gpu : REALM_LIGHTS.cpu;
-  const maxExtras = Math.max(0, limit - 1);
+  const maxExtras = Math.max(0, limit - 1 - friends.length);
   const budgeted = budgetLights(
     extras,
     maxExtras,
@@ -51,7 +52,7 @@ export function budgetRealmLights(
     95,
     560,
   );
-  return [heroLight, ...budgeted];
+  return [heroLight, ...friends, ...budgeted];
 }
 
 /** A soft light on the hero while the sheet shows them close. */
@@ -126,6 +127,8 @@ export function drawRealmOverlay(f: FrameCtx): void {
   }
   drawEnemyHealthBars(f, cam);
   drawKnockdownStars(f, cam);
+  eachFriend(s, () => drawKnockdownStars(f, cam));
+  drawFriendTags(f, cam);
 }
 
 /** Subtle rising ember/vapor motes when the hero is warmed by a post, forge, or hot spring. */

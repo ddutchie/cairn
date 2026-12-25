@@ -26,6 +26,7 @@ import { inValhalla } from "../oaths";
 import { BURN_DAY, CAVE_FALL_HP, EMBER_DRAIN, emberLight, EMBER_MAX, WORLD_R } from "../tuning";
 import type { StoryCard } from "../sim";
 import { FOES } from "../foes";
+import { GROUP_PAUSE } from "../group";
 import { GREYBOX, GREYBOX_FOES } from "../greybox";
 import type { TileStage } from "../stage";
 import { RUNESTONE } from "../world/landmarks";
@@ -83,6 +84,8 @@ const raised = (level: GiftLevel): GiftLevel => (level ? 2 : 1);
 export const MUSPELHEIM_DAY = 10;
 /** The day Helheim opens from the cavern's deepest chamber (Act IV). */
 export const HELHEIM_DAY = 10;
+/** What the lantern takes from the hearth on the way down there. */
+const HELHEIM_EMBER = 20;
 /** Ember fuel traded to Hel for lost supplies at Hel's Hall. */
 export const HEL_BARGAIN_COST = 8;
 /** A rainbow shard: what it gives the hearth when it comes home. */
@@ -123,11 +126,11 @@ export interface RealmState {
   t: number;
   /** `t` when the hero stepped through an arch: its window still ripples behind them. */
   through?: number;
-  /** Niflheim rime-ice glide velocity. */
-  iceVx?: number;
-  iceVy?: number;
   /** Hel's Hall bargain choice prompt open. */
   helBargain?: boolean;
+  /** In a group, who asked to end the visit: Hel bargains with them. How long she has waited. */
+  leader?: number;
+  helWait?: number;
   pact?: "wood" | "fire";
 }
 
@@ -179,6 +182,7 @@ export type RealmCtx = Pick<SimCtx,
   | "addScore" | "banner" | "burst" | "calm" | "canWalkTo" | "caveAttempted" | "caveEntrances" | "day" | "enemies" | "events"
   | "fire" | "groundHeight" | "hasOath" | "hero" | "nextId" | "particles" | "phase" | "pops" | "rand" | "riverCenterY" | "riverSide" | "startCutaway" | "riverHalfWidth"
   | "rocks" | "seed" | "shake" | "soundAt" | "state" | "suspendSurface" | "surfaceZ" | "syncUpgradeStats" | "tellStory" | "trees" | "village"
+  | "me" | "isLocal" | "heroDown" | "shared" | "players" | "asPlayer" | "asNearest" | "eachPlayer" | "eachStanding" | "allDown" | "placeHeroes" | "together"
   | "damageEnemy" | "knockHeroDown" | "resetRoutes" | "shockwaves" | "spawnBoss" | "spawnWaveEnemy" | "strikeHero" | "stepEnemies" | "stepTraps" | "t" | "stepProjectiles" | "stepParticles"> & {
   /** Moves the hero on the bridge (input, dash, auto-attack), as `stepHero` does on the surface. */
   readonly stepRealmHero: () => void;
@@ -383,7 +387,7 @@ export class RealmSystem {
     this.realm = {
       kind: "bifrost", ember: 0, emberMax: 0, taken: 0, crossed: false, t: 0,
     };
-    Object.assign(this.ctx.hero, {
+    this.ctx.placeHeroes({
       x: DREAM_DOOR.x + 24, y: DREAM_DOOR.y, z: 0, yaw: Math.PI / 2, vx: 0, vy: 0,
       dashTimer: 0, knockdownTimer: 0, knockVx: 0, knockVy: 0, hurtTimer: 0,
     });
@@ -426,8 +430,11 @@ export class RealmSystem {
     return !this.dreamBlocked(x, y) || this.dreamBlocked(this.ctx.hero.x, this.ctx.hero.y);
   }
 
+  /** What going down to Helheim takes from the fire. */
+  get helheimToll(): number { return Math.max(0, Math.round(Math.min(HELHEIM_EMBER, this.ctx.fire.fuel - HEARTH_KEEP))); }
+
   /** Enter Helheim from below (the cavern's deepest chamber, Act IV). Never revives a dead hearth. */
-  enterHelheim(emberStart = 20): boolean {
+  enterHelheim(emberStart = HELHEIM_EMBER): boolean {
     if (this.realm || this.ctx.day < HELHEIM_DAY || !this.ctx.fire.lit || this.ctx.fire.fuel <= 0) return false;
     const take = Math.min(emberStart, this.ctx.fire.fuel - HEARTH_KEEP);
     // Less than one ember would go out within sight of the way in.
@@ -514,7 +521,7 @@ export class RealmSystem {
     Object.assign(r, buildStage(plan));
     this.ctx.resetRoutes();
     this.ctx.enemies.length = 0;
-    Object.assign(this.ctx.hero, r.marks!.get("@")![0], { yaw: 0, vx: 0, vy: 0, dashTimer: 0 });
+    this.ctx.placeHeroes({ ...r.marks!.get("@")![0], yaw: 0, vx: 0, vy: 0, dashTimer: 0 });
     this.ctx.clearMovementInput();
   }
 
@@ -523,7 +530,7 @@ export class RealmSystem {
     Object.assign(r, { rooms, stage: rooms.stage, marks: rooms.marks, emberMax: Math.max(r.emberMax, r.ember), through: r.t });
     this.ctx.resetRoutes();
     this.ctx.enemies.length = 0;
-    Object.assign(this.ctx.hero, rooms.at("@")[0], { yaw: 0, vx: 0, vy: 0, dashTimer: 0 });
+    this.ctx.placeHeroes({ ...rooms.at("@")[0], yaw: 0, vx: 0, vy: 0, dashTimer: 0 });
     this.ctx.clearMovementInput();
     if (r.kind !== "greybox") this.ctx.soundAt(`arch-${r.kind}`, this.ctx.hero);
   }
@@ -533,11 +540,14 @@ export class RealmSystem {
     // Hel waits for an answer, and so does everything else.
     if (r.helBargain) {
       this.ctx.stepParticles();
+      r.helWait = (r.helWait ?? 0) + 1;
+      const leader = this.ctx.shared && r.helWait >= GROUP_PAUSE && this.ctx.players.find(p => p.id === r.leader);
+      if (leader) this.ctx.asPlayer(leader, () => this.chooseHelBargain("keep"));
       return;
     }
     if (!this.stepStage(r)) return;
     rooms.step();
-    if (this.ctx.hero.hp <= 0) return;
+    if (this.ctx.allDown) return;
     if (!rooms.met) r.ember -= rooms.drain;
     if (r.ember <= 0 || rooms.ended === "out") this.emberOut();
     else if (rooms.ended === "home") {
@@ -566,12 +576,12 @@ export class RealmSystem {
   /** One tick of moving and fighting on tiles. False when a blow or a trap ended the trip. */
   private stepStage(r: RealmState): boolean {
     r.t++;
-    this.ctx.stepRealmHero();
+    this.ctx.eachPlayer(this.ctx.stepRealmHero);
     this.ctx.stepProjectiles();
     this.ctx.stepEnemies();
-    if (this.ctx.hero.hp > 0) this.ctx.stepTraps();
+    if (!this.ctx.allDown) this.ctx.stepTraps();
     this.ctx.stepParticles();
-    return this.realm === r && this.ctx.hero.hp > 0;
+    return this.realm === r && !this.ctx.allDown;
   }
 
   /** The grey-box room (see `greybox.ts`), from the dream camp. */
@@ -732,7 +742,8 @@ export class RealmSystem {
     if (!this.atRatatoskr) return false;
     this.ratatoskrTalked++;
     this.ctx.soundAt("ratatoskr", this.ratatoskr);
-    this.ctx.openStoryCard(this.ratatoskrCard());
+    // A friend hears him out on their own screen.
+    if (this.ctx.isLocal) this.ctx.openStoryCard(this.ratatoskrCard());
     return true;
   }
 
@@ -845,7 +856,7 @@ export class RealmSystem {
 
   /** The contextual action inside the tree. */
   interact(): boolean {
-    if (!this.realm || this.realm.kind === "greybox") return false;
+    if (!this.realm || this.realm.kind === "greybox" || this.ctx.heroDown) return false;
     if (this.realm.rooms) {
       const prompt = this.prompt;
       if (!prompt?.can) return false;
@@ -853,17 +864,26 @@ export class RealmSystem {
       return true;
     }
     if (this.canTakeEmber) return this.takeEmber();
-    if (this.atBifrostPortal && this.bifrostBlocked === null) return this.enterBifrost();
-    if (this.atNiflheimBranch && this.niflheimBlocked === null) return this.enterNiflheim();
-    if (this.atJotunheimBranch && this.jotunheimBlocked === null) return this.enterJotunheim();
-    if (this.atSvartalfheimBranch && this.svartalfheimBlocked === null) return this.enterSvartalfheim();
-    if (this.atMuspelheimBranch && this.muspelheimBlocked === null) return this.enterMuspelheim();
+    if (this.atBifrostPortal && this.bifrostBlocked === null) return this.cross(() => this.enterBifrost());
+    if (this.atNiflheimBranch && this.niflheimBlocked === null) return this.cross(() => this.enterNiflheim());
+    if (this.atJotunheimBranch && this.jotunheimBlocked === null) return this.cross(() => this.enterJotunheim());
+    if (this.atSvartalfheimBranch && this.svartalfheimBlocked === null) return this.cross(() => this.enterSvartalfheim());
+    if (this.atMuspelheimBranch && this.muspelheimBlocked === null) return this.cross(() => this.enterMuspelheim());
     if (this.atRatatoskr) return this.talkToRatatoskr();
     if (this.atDoor) {
-      this.leave("out");
-      return true;
+      return this.ctx.together({ what: "LEAVE THE ROOTS", cost: "THE EMBER GOES BACK TO THE HEARTH" }, () => this.inCamp && this.atDoor, () => {
+        this.leave("out");
+        return true;
+      });
     }
     return false;
+  }
+
+  /** Go through the arch the hero stands at, once the group agrees. */
+  private cross(enter: () => boolean): boolean {
+    const arch = this.nearBranch!;
+    return this.ctx.together({ what: `CROSS TO ${arch.name}`, cost: `USES TODAY'S TRIP AND ${Math.round(this.realm!.ember)} FIRE` },
+      () => this.nearBranch === arch && (this.realm?.ember ?? 0) > 0, enter);
   }
 
   step(): void {
@@ -883,7 +903,7 @@ export class RealmSystem {
       return;
     }
     r.t++;
-    this.ctx.stepRealmHero();
+    this.ctx.eachPlayer(this.ctx.stepRealmHero);
     this.ctx.stepProjectiles();
     this.ctx.stepParticles();
     // In the camp nothing burns: the dream holds the lantern still. Going through an arch ends that.
@@ -907,10 +927,15 @@ export class RealmSystem {
     return { cost, wood, hp, gain: Math.max(0, gain), reason };
   }
 
+  /** Whether the bargain is for the player being worked on to strike. */
+  get helAsksHere(): boolean {
+    return !this.ctx.shared || this.realm?.leader === this.ctx.me.id;
+  }
+
   /** Resolve Hel's bargain choice: restore lost cavern wood (+small boon), trade for +24 hearth fire, or keep all ember. */
   chooseHelBargain(choice: "wood" | "fire" | "keep"): boolean {
     const r = this.realm;
-    if (!r || !this.helBargainOpen) return false;
+    if (!r || !this.helBargainOpen || !this.helAsksHere) return false;
     const offer = this.helOffer(choice);
     if (offer.reason) return false;
     const fuelHome = Math.max(0, r.ember);
@@ -1196,7 +1221,7 @@ export class RealmSystem {
     this.lastTrip = { destination: kind, cause: "blow", outcome: "fell", emberLeft: Math.max(0, Math.round(ember)), gained: 0, day: this.ctx.day };
     this.leave("fell");
     const h = this.ctx.hero;
-    h.hp = Math.ceil(h.maxHp * CAVE_FALL_HP);
+    for (const { body } of this.ctx.players) body.hp = Math.ceil(body.maxHp * CAVE_FALL_HP);
     this.ctx.events.push("hero-hurt");
     return {
       kind: "fell",
@@ -1225,7 +1250,7 @@ export class RealmSystem {
       this.setLevel();
       const root = this.root;
       if (root) {
-        Object.assign(h, { x: root.x, y: root.y - 30, yaw: Math.PI, vx: 0, vy: 0, dashTimer: 0 });
+        this.ctx.placeHeroes({ x: root.x, y: root.y - 30, yaw: Math.PI, vx: 0, vy: 0, dashTimer: 0 });
         h.z = this.ctx.surfaceZ(h.x, h.y);
       }
       this.ctx.soundAt("tree-out", h);
@@ -1234,7 +1259,7 @@ export class RealmSystem {
     }
     const fire = this.ctx.fire;
     const spot = [[0, 30], [0, -30], [30, 0], [-30, 0]].find(([dx, dy]) => this.ctx.canWalkTo(fire.x + dx, fire.y + dy)) ?? [0, 30];
-    Object.assign(h, {
+    this.ctx.placeHeroes({
       x: fire.x + spot[0], y: fire.y + spot[1], yaw: Math.atan2(-spot[0], -spot[1]),
       vx: 0, vy: 0, dashTimer: 0, knockdownTimer: 0, knockVx: 0, knockVy: 0, hurtTimer: 0,
     });

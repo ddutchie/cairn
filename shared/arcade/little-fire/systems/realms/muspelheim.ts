@@ -181,7 +181,7 @@ export class Muspelheim extends RoomRealm {
   override get accent(): string { return "#ff8a4a"; }
   override get fuelName(): string { return "HEAT"; }
   /** Beside a vent, the lantern fills fast. */
-  get byVent(): boolean { return !!this.nearest("V", VENT_REACH); }
+  get byVent(): boolean { return this.any(() => !!this.nearest("V", VENT_REACH)); }
   override get drain(): number { return -(MUSPEL_GAIN + (this.byVent ? VENT_GAIN : 0)); }
 
   protected override onEnter(room: number): void {
@@ -235,7 +235,7 @@ export class Muspelheim extends RoomRealm {
 
   private stepHeat(): void {
     if (this.met) return;
-    const r = this.r, h = this.s.hero;
+    const r = this.r;
     r.ember = Math.min(EMBER_MAX, r.ember);
     if (r.ember < EMBER_MAX) { r.flareTicks = 0; return; }
     r.flareTicks = (r.flareTicks ?? 0) + 1;
@@ -247,8 +247,11 @@ export class Muspelheim extends RoomRealm {
       // The flare draws something out of the lava.
       if (this.chase < 3) {
         this.chase++;
-        const a = this.s.rand() * Math.PI * 2, x = h.x + Math.cos(a) * 54, y = h.y + Math.sin(a) * 54;
-        if (this.s.canWalkTo(x, y, false)) this.spawn("i", { x, y, z: this.s.surfaceZ(x, y) }, Math.max(0, this.reached)).aggroTimer = 200;
+        const front = this.rooms[Math.max(0, this.reached)];
+        this.s.asNearest(0, front.y0, () => {
+          const h = this.s.hero, a = this.s.rand() * Math.PI * 2, x = h.x + Math.cos(a) * 54, y = h.y + Math.sin(a) * 54;
+          if (this.s.canWalkTo(x, y, false)) this.spawn("i", { x, y, z: this.s.surfaceZ(x, y) }, Math.max(0, this.reached)).aggroTimer = 200;
+        });
       }
     }
     if (r.flareTicks >= FLARE_LIMIT) this.ended = "out";
@@ -273,7 +276,7 @@ export class Muspelheim extends RoomRealm {
       this.s.burst(fuse.x, fuse.y, fuse.z + 8, "#ffb03a", 26);
       this.s.soundAt("blow-burst", fuse);
       if (!this.s.calm) this.s.shake = Math.max(this.s.shake, 3);
-      if (this.near(fuse, FUSE_REACH)) this.s.strikeHero(18, 4);
+      this.s.eachStanding(() => { if (this.near(fuse, FUSE_REACH)) this.s.strikeHero(18, 4); });
       for (const e of this.s.enemies) {
         if (e.hp > 0 && Math.hypot(e.x - fuse.x, e.y - fuse.y) <= FUSE_REACH + 6) this.s.damageEnemy(e, 90, 0, 0);
       }
@@ -281,13 +284,16 @@ export class Muspelheim extends RoomRealm {
   }
 
   private stepLava(): void {
-    const { hero, enemies } = this.s;
+    const { enemies } = this.s;
     if (this.r.t % 24) return;
-    if (this.tideAt(hero.x, hero.y) === 0) {
+    this.s.eachStanding(() => {
+      const { hero } = this.s;
+      if (this.tideAt(hero.x, hero.y) !== 0) return;
       this.r.ember += 1.5;
       this.pop("LAVA!", hero, "#ff7a3a", 30);
-      if (this.s.strikeHero(9, 2)) return;
-    }
+      this.s.strikeHero(9, 2);
+    });
+    if (this.s.allDown) return;
     // What is born of it doesn't mind it. Brutes do.
     for (const e of enemies) if (e.hp > 0 && e.breed === "cinder" && this.tideAt(e.x, e.y) === 0) this.s.damageEnemy(e, 14, 0, 0);
   }
@@ -319,7 +325,7 @@ export class Muspelheim extends RoomRealm {
     return Math.abs(x - cut.x) <= cut.hx + pad && Math.abs(y - cut.y) <= cut.hy + pad;
   }
 
-  private stepSurtr(): void {
+  private readonly stepSurtr = (): void => {
     const su = this.surtr, last = this.rooms.length - 1, h = this.s.hero;
     // Only a hero on the court itself is tested.
     if (this.reached < last || su.phase === "done" || h.y < this.court.y0 + 26) return;
@@ -340,10 +346,12 @@ export class Muspelheim extends RoomRealm {
       if (!this.s.calm) this.s.shake = Math.max(this.s.shake, 7);
       for (const cut of su.cuts) this.s.burst(cut.x, Math.min(cut.y, h.y + 20), 6, "#ff8a3a", 18);
       this.s.soundAt("blow-fire", { x: su.cuts[0].x, y: h.y });
-      if (su.cuts.some(cut => Muspelheim.within(cut, h.x, h.y))) {
-        this.s.knockHeroDown(h.x + 1, h.y + 20);
+      this.s.eachStanding(() => {
+        const { hero } = this.s;
+        if (!su.cuts.some(cut => Muspelheim.within(cut, hero.x, hero.y))) return;
+        this.s.knockHeroDown(hero.x + 1, hero.y + 20);
         this.s.strikeHero(24, 7);
-      }
+      });
       if (sticks) this.s.banner(su.passed ? "THE BLADE IS STUCK · VENT INTO IT" : "THE BLADE IS STUCK · STAND BY IT AND VENT", this.accent);
       return;
     }
@@ -352,7 +360,7 @@ export class Muspelheim extends RoomRealm {
     Object.assign(su, { phase: "rest", t: CUT_REST, swings: su.passed });
     this.r.ember += 3;
     this.s.banner("SURTR PULLS IT FREE", this.accent);
-  }
+  };
 
   private coolBlade(): void {
     const su = this.surtr;
@@ -373,6 +381,7 @@ export class Muspelheim extends RoomRealm {
     this.stepHeat();
     this.stepFuses();
     this.stepLava();
-    this.stepSurtr();
+    // He tests whoever stands nearest him.
+    this.s.asNearest(this.surtr.x, this.court.y1, this.stepSurtr);
   }
 }

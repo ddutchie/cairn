@@ -184,7 +184,7 @@ export class Helheim extends RoomRealm {
 
   /** Whether light the dead can't cross falls on a spot. */
   lit(x: number, y: number): boolean {
-    return Math.hypot(x - this.s.hero.x, y - this.s.hero.y) <= this.shine
+    return this.anyNear({ x, y }, this.shine)
       || this.at("L").some(at => Math.hypot(x - at.x, y - at.y) <= CANDLE_REACH);
   }
 
@@ -227,7 +227,7 @@ export class Helheim extends RoomRealm {
       if (!this.isDead(e) || e.hp <= 0) continue;
       if (e === this.bearer && this.bearerWatches) {
         e.lost = true;
-        e.yaw = Math.atan2(this.s.hero.x - e.x, this.s.hero.y - e.y);
+        this.s.asNearest(e.x, e.y, () => { e.yaw = Math.atan2(this.s.hero.x - e.x, this.s.hero.y - e.y); });
         continue;
       }
       const lit = this.lit(e.x, e.y), was = e.lost;
@@ -291,17 +291,21 @@ export class Helheim extends RoomRealm {
   }
 
   private stepFerry(): void {
-    const f = this.ferry, h = this.s.hero, on = this.aboard;
+    // It waits for everyone on their feet.
+    const f = this.ferry, on = !this.any(() => !this.aboard);
     // Over the river: whoever is still on the other bank stays there, and the way on doesn't wait for them.
-    if (this.reached === 2 && h.y > f.north + FERRY_HALF) {
+    if (this.reached === 2 && !this.any(() => this.s.hero.y <= f.north + FERRY_HALF)) {
       for (const e of this.s.enemies) if (e.y < f.south) this.leaveBehind(e);
     }
     if (!on) { f.aboard = 0; f.carried = false; }
     if (f.y !== f.to) {
+      const riders: { y: number }[] = [];
+      this.s.eachPlayer(() => { if (this.aboard) riders.push(this.s.hero); });
       const dy = Math.max(-FERRY_PACE, Math.min(FERRY_PACE, f.to - f.y));
       f.y += dy;
       this.moor();
-      if (on) h.y = Math.max(f.y - 13, Math.min(f.y + 13, h.y + dy));
+      // Whoever is on it is carried, a fallen friend too.
+      riders.forEach(h => { h.y = Math.max(f.y - 13, Math.min(f.y + 13, h.y + dy)); });
       if (this.r.t % 60 === 0) this.s.soundAt("step-water", { x: f.x, y: f.y }, 0.7);
       if (f.y === f.to) { f.carried = on; this.s.soundAt("impact-wood", { x: f.x, y: f.y }); }
       return;

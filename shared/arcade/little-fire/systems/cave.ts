@@ -16,6 +16,8 @@ import { CAVE_STEP } from "../cave-relief";
 import { CAVE_DRIP_LAND_TICK, caveDripCycle, nearbyCaveScenery } from "../cave-scenery";
 import { type BatBrain, FOES, type TitanBrain } from "../foes";
 import { gearBase, gearOffer, type GearRoll, RARITY_COLOR, RIMEWEAVE_DAY } from "../equipment";
+import { bySize, GROUP_BOSS_HP, GROUP_FOE_HP } from "../group";
+import { type DropHop, newFinds } from "../player";
 import type { Enemy } from "../sim";
 import {
   CAVE_BOSS_DAMAGE, CAVE_BOSS_DAMAGE_PER_DAY, CAVE_BOSS_DAZE, CAVE_BOSS_HP, CAVE_BOSS_HP_PER_DAY, CAVE_DEPTH_GROWTH,
@@ -93,7 +95,7 @@ export type CaveCtx = Pick<SimCtx,
   | "riverHalfWidth" | "seed" | "shake" | "shockwaves" | "showMap" | "showSheet" | "soundAt" | "spawnBoss" | "spawnWaveEnemy"
   | "state" | "stepEnemies" | "stepEnemyCall" | "stepHero" | "stepParticles" | "stepProjectiles" | "stepSkyBolts"
   | "stepSoundscape" | "stepWarnings" | "surfaceZ" | "suspendSurface" | "syncUpgradeStats" | "t" | "trees" | "relics"
-  | "resetRoutes" | "solidAt" | "stepTraps" | "startCutaway" | "afterlife" | "caveTrapDamageMult" | "caveSightBonus" | "gearClaimDay" | "claimCaveGear" | "ownedEquipment">;
+  | "resetRoutes" | "me" | "shared" | "players" | "eachPlayer" | "eachStanding" | "asNearest" | "allDown" | "heroDown" | "isLocal" | "placeHeroes" | "solidAt" | "stepTraps" | "startCutaway" | "afterlife" | "caveTrapDamageMult" | "caveSightBonus" | "gearClaimDay" | "claimCaveGear" | "ownedEquipment">;
 
 export class CaveMode {
   constructor(private readonly ctx: CaveCtx) {
@@ -161,18 +163,16 @@ export class CaveMode {
 
   cave: (ReturnType<typeof buildCave> & { index: number; cleared: boolean }) | null = null;
 
-  /** The chest's relics this visit (`relics.ts`), drawn on entering. */
-  chestOffer: RelicId[] = [];
-  gearChoices: GearRoll[] = [];
+  // What the hero being worked on is offered (`TripFinds`).
+  get chestOffer(): RelicId[] { return this.ctx.me.finds.chestOffer; }
+  get gearChoices(): GearRoll[] { return this.ctx.me.finds.gearChoices; }
+  get pendingRelic(): RelicId | null { return this.ctx.me.finds.pendingRelic; }
+  get chestTaken(): boolean { return this.ctx.me.finds.chestTaken; }
   gearCache: CaveSideZone | null = null;
-  private gearSoundPlayed = false;
 
   get gearZone(): CaveSideZone | null {
     return this.cave && this.ctx.gearClaimDay !== this.ctx.day ? this.gearCache : null;
   }
-  /** A relic taken with three carried: waiting for the one to give up. */
-  pendingRelic: RelicId | null = null;
-
   restoreSurface: (() => void) | null = null;
 
   caveAttempted = false;
@@ -186,9 +186,6 @@ export class CaveMode {
   /** Which side route each tunnel or overpass tile belongs to. */
   private caveRouteTiles = new Map<number, string>();
 
-  private caveSightKey = -1;
-  private caveSightRadius = CAVE_SIGHT_TILES;
-
   /** How far the cave map is dragged north/east of the hero, in screen pixels. */
   caveMapPan = 0;
   caveMapPanX = 0;
@@ -200,12 +197,9 @@ export class CaveMode {
   clearedRegions = new Set<number>();
   /** Cross-room keys collected by clearing key-holding chambers during this expedition. */
   collectedKeys = new Set<string>();
-  /** Active parabolic hop off a one-way overlook drop ledge. */
-  dropHop: {
-    fromX: number; fromY: number; fromZ: number;
-    toX: number; toY: number; toZ: number;
-    t: number; dur: number; toRegion: number;
-  } | null = null;
+  /** The hero's hop off a one-way overlook ledge. */
+  get dropHop(): DropHop | null { return this.ctx.me.dropHop; }
+  set dropHop(v) { this.ctx.me.dropHop = v; }
   /**
    * Each fought chamber's reinforcements still to come, by region: they gather at their marks once the
    * room is empty, then pour in. Kept per room, so stepping into a side wing doesn't drop the hub's.
@@ -234,9 +228,19 @@ export class CaveMode {
 
   private lastGateSound = -1;
 
-  private chestSoundPlayed = false;
-  /** The last chest is spent, and the hero stayed below for the way down beside it. */
-  chestTaken = false;
+  /** This hero stops where they stand; on this device their keys and finger let go too. */
+  private stopHero(): void {
+    this.ctx.moveTarget = null;
+    if (!this.ctx.isLocal) return;
+    this.ctx.cancel();
+    this.ctx.keys.clear();
+  }
+
+  /** Whether chamber `i` is won: alone, the one the hero is in. */
+  private won(i: number): boolean {
+    const cave = this.cave;
+    return !!cave && (this.ctx.shared ? this.clearedRegions.has(i) : cave.cleared && cave.index === i);
+  }
 
   get canDrainCaveLake(): boolean {
     const sluice = this.cave?.sluice;
@@ -340,7 +344,7 @@ export class CaveMode {
     if (!drop || this.dropHop) return false;
     const h = this.ctx.hero;
     this.ctx.moveTarget = null;
-    this.ctx.cancel();
+    if (this.ctx.isLocal) this.ctx.cancel();
     h.yaw = Math.atan2(drop.landX - h.x, drop.landY - h.y);
     this.dropHop = {
       fromX: h.x, fromY: h.y, fromZ: h.z,
@@ -374,10 +378,29 @@ export class CaveMode {
   /** One tick underground, in place of the surface's. */
   stepCave(): void {
     if (!this.cave) return;
-    if (this.caveRewardOpen) {
+    // Alone the world waits for the choice; friends go on around it.
+    if (this.caveRewardOpen && !this.ctx.shared) {
       this.soundCaveChest();
       return;
     }
+    this.ctx.eachPlayer(this.stepDelver);
+    // Smoothly animate the sluice water draining away over ~1.25s with subtle rumble & foam bursts.
+    const sluice = this.cave.sluice;
+    if (sluice.drained && sluice.drainProgress < 1) {
+      sluice.drainProgress = Math.min(1, sluice.drainProgress + 1 / 75);
+      if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 0.85 * (1 - sluice.drainProgress));
+      if (Math.round(sluice.drainProgress * 75) % 8 === 0 && sluice.stairs.length > 0) {
+        const s = sluice.stairs[Math.floor(this.ctx.rand() * sluice.stairs.length)];
+        this.ctx.dust(s.x + 6, s.y + 6, sluice.level - 12 * sluice.drainProgress, "#9fe8e0", 5);
+      }
+    }
+    this.ctx.eachStanding(this.touchWardsAndSprings);
+    this.stepChambers();
+  }
+
+  /** One hero's own movement: a hop off a ledge, or walking and fighting. */
+  private readonly stepDelver = (): void => {
+    if (!this.cave) return;
     if (this.dropHop) {
       const hop = this.dropHop;
       hop.t++;
@@ -411,16 +434,11 @@ export class CaveMode {
       this.ctx.stepHero();
     }
     this.revealCave();
-    // Smoothly animate the sluice water draining away over ~1.25s with subtle rumble & foam bursts.
-    const sluice = this.cave.sluice;
-    if (sluice.drained && sluice.drainProgress < 1) {
-      sluice.drainProgress = Math.min(1, sluice.drainProgress + 1 / 75);
-      if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 0.85 * (1 - sluice.drainProgress));
-      if (Math.round(sluice.drainProgress * 75) % 8 === 0 && sluice.stairs.length > 0) {
-        const s = sluice.stairs[Math.floor(this.ctx.rand() * sluice.stairs.length)];
-        this.ctx.dust(s.x + 6, s.y + 6, sluice.level - 12 * sluice.drainProgress, "#9fe8e0", 5);
-      }
-    }
+  };
+
+  /** What a hero sets off by standing near it. */
+  private readonly touchWardsAndSprings = (): void => {
+    if (!this.cave) return;
     for (const ward of this.cave.wards) {
       if (ward && !ward.lit && Math.hypot(this.ctx.hero.x - ward.x, this.ctx.hero.y - ward.y) < 16) {
         ward.lit = true;
@@ -437,6 +455,11 @@ export class CaveMode {
       this.ctx.events.push("select");
       this.ctx.banner("RESTORED AT THE SPRING", "#8fffe0");
     }
+  };
+
+  /** Everything underground but the heroes' own steps. */
+  private stepChambers(): void {
+    if (!this.cave) return;
     this.removeFoesBelowFloor();
     this.ctx.stepProjectiles();
     this.ctx.stepEnemies();
@@ -480,23 +503,60 @@ export class CaveMode {
       this.lastGateSound = this.cave.index;
       this.ctx.soundAt("world-gate", gate ? { x: gate.x, y: gate.y } : { x: region.x, y: region.gateY });
     }
-    // Enter any region whose 3D bounds (x, y, and story height z) the hero steps into.
-    for (let i = 0; i < this.cave.regions.length; i++) {
-      if (i === this.cave.index) continue;
-      const r = this.cave.regions[i];
-      const dx = Math.abs(this.ctx.hero.x - r.x);
-      const dy = Math.abs(this.ctx.hero.y - r.origin);
-      if (dx >= r.width - 6 || dy >= r.depth - 12 || !onRegionStory(r, this.ctx.hero.z)) continue;
+    if (this.ctx.shared) this.enterChambersTogether(this.cave);
+    else this.enterChambers(this.cave);
+  }
+
+  /** Whether the hero stands in a region: its 3D bounds (x, y, and story height z). */
+  private standsIn(r: ReturnType<typeof buildCave>["regions"][number]): boolean {
+    const { hero } = this.ctx;
+    return Math.abs(hero.x - r.x) < r.width - 6 && Math.abs(hero.y - r.origin) < r.depth - 12 && onRegionStory(r, hero.z);
+  }
+
+  /**
+   * One chamber at a time is the fight, wherever the group is spread. It stays so while anyone
+   * stands in it, unless it is won and a friend's isn't; walking into a new one always starts it.
+   */
+  private enterChambersTogether(cave: NonNullable<CaveMode["cave"]>): void {
+    let next = -1, held = false;
+    this.ctx.eachStanding(() => {
+      cave.regions.forEach((region, i) => {
+        if (!this.standsIn(region)) return;
+        if (i === cave.index) { held = true; return; }
+        if (this.visitedRegions.has(i)) {
+          if (next < 0 || !this.clearedRegions.has(i)) next = i;
+          return;
+        }
+        const open = region.role === "side_wing" || this.cavePathOpen || cave.edges.some(edge =>
+          (edge.to === i && this.clearedRegions.has(edge.from)) || (edge.from === i && this.clearedRegions.has(edge.to)));
+        if (!open) return;
+        cave.index = i;
+        next = -1;
+        held = true;
+        this.visitedRegions.add(i);
+        this.startCaveEncounter();
+      });
+    });
+    if (next < 0 || (held && !(this.clearedRegions.has(cave.index) && !this.clearedRegions.has(next)))) return;
+    cave.index = next;
+    cave.cleared = this.clearedRegions.has(next);
+  }
+
+  private enterChambers(cave: NonNullable<CaveMode["cave"]>): void {
+    for (let i = 0; i < cave.regions.length; i++) {
+      if (i === cave.index) continue;
+      const r = cave.regions[i];
+      if (!this.standsIn(r)) continue;
       if (this.visitedRegions.has(i)) {
         // Backtracking into a visited chamber makes it the active region again, restoring its clearance
         // without re-spawning its encounter. Otherwise an uncleared side wing keeps the hub's gate logic.
-        this.cave.index = i;
-        this.cave.cleared = this.clearedRegions.has(i);
+        cave.index = i;
+        cave.cleared = this.clearedRegions.has(i);
         break;
       }
       // Unvisited room: optional side wings can be entered anytime; critical-path rooms require current room clear/open.
-      if (r.role === "side_wing" || this.cavePathOpen || this.clearedRegions.has(this.cave.index)) {
-        this.cave.index = i;
+      if (r.role === "side_wing" || this.cavePathOpen || this.clearedRegions.has(cave.index)) {
+        cave.index = i;
         this.visitedRegions.add(i);
         this.startCaveEncounter();
         break;
@@ -552,11 +612,13 @@ export class CaveMode {
     this.guardianFoe = null;
   }
 
+  private get guardianHp(): number { return Math.round(GUARDIAN_HP * bySize(GROUP_BOSS_HP, this.ctx.players.length)); }
+
   /** The guardian, woken if it has not been yet. */
   private wakeGuardian(): GuardianState {
     this.guardian ??= {
       seed: (this.ctx.seed ^ Math.imul(this.caveRun + 1, 0x9e3779b9) ^ 0x47554152) >>> 0,
-      hp: GUARDIAN_HP, maxHp: GUARDIAN_HP, defeated: false,
+      hp: this.guardianHp, maxHp: this.guardianHp, defeated: false,
     };
     return this.guardian;
   }
@@ -632,13 +694,15 @@ export class CaveMode {
       return;
     }
     g.hp = foe.hp = Math.max(1, this.guardianFloor);
-    const hero = this.ctx.hero;
-    const d = Math.hypot(foe.x - hero.x, foe.y - hero.y) || 1;
-    foe.fleeing = { phase: "roar", t: 0, dx: (foe.x - hero.x) / d, dy: (foe.y - hero.y) / d };
-    // The scene plays out to its end: the hero stops where they are until the guardian is gone.
-    this.ctx.moveTarget = null;
+    this.ctx.asNearest(foe.x, foe.y, () => {
+      const hero = this.ctx.hero;
+      const d = Math.hypot(foe.x - hero.x, foe.y - hero.y) || 1;
+      foe.fleeing = { phase: "roar", t: 0, dx: (foe.x - hero.x) / d, dy: (foe.y - hero.y) / d };
+      foe.yaw = Math.atan2(hero.x - foe.x, hero.y - foe.y);
+    });
+    // The scene plays out to its end: the heroes stop where they are until the guardian is gone.
+    this.ctx.eachPlayer(() => { this.ctx.moveTarget = null; });
     foe.caveAttack = undefined;
-    foe.yaw = Math.atan2(hero.x - foe.x, hero.y - foe.y);
     this.ctx.events.push("sting-boss");
     this.ctx.banner(`THE ${foe.caveBoss?.name.toUpperCase() ?? "GUARDIAN"} ROARS`, foe.accent);
   }
@@ -648,14 +712,15 @@ export class CaveMode {
     flee.t++;
     if (flee.phase === "roar") {
       if (flee.t === GUARDIAN_ROAR_BLAST) {
-        const hero = this.ctx.hero;
         this.ctx.shockwaves.push({ x: foe.x, y: foe.y, z: foe.z, r: 4, maxR: 96, life: 24, maxLife: 24, color: foe.accent });
         this.ctx.soundAt("trap-crash", foe);
         if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 5);
-        if (Math.hypot(hero.x - foe.x, hero.y - foe.y) < 110) {
+        this.ctx.eachStanding(() => {
+          const { hero } = this.ctx;
+          if (Math.hypot(hero.x - foe.x, hero.y - foe.y) >= 110) return;
           hero.knockGrace = 0;
           this.ctx.knockHeroDown(foe.x, foe.y);
-        }
+        });
       }
       if (flee.t >= GUARDIAN_ROAR_TICKS) {
         Object.assign(flee, { phase: "run", t: 0 });
@@ -718,7 +783,6 @@ export class CaveMode {
     this.caveAttempted = true;
     this.resetRoutes();
     this.lastGateSound = -1;
-    this.chestSoundPlayed = this.chestTaken = false;
     this.cave = { ...this.takeLayout(), index: 0, cleared: false };
     const owned = this.ctx.ownedEquipment;
     const wings = this.cave.sideZones.filter(zone => zone.kind === "side_wing");
@@ -734,27 +798,28 @@ export class CaveMode {
       z: region.level, radius: 28, claimed: false,
     };
     this.gearCache = this.placeGearCache(this.gearCache);
-    this.gearChoices = gearOffer(this.caveSeed ^ Math.imul(this.gearCache.regionIndex + 1, 0x27d4eb2d),
-      this.ctx.day, this.ctx.afterlife, owned.includes("hearthplate"), owned.includes("rimeweave"));
-    this.gearSoundPlayed = false;
     this.visitedRegions.clear();
     this.clearedRegions.clear();
     this.collectedKeys.clear();
-    this.dropHop = null;
     this.triggeredSideZones.clear();
     this.pendingWaves.clear();
     this.visitedRegions.add(0);
-    // Act III's chest is the guardian's, with the cursed crown in it.
-    this.chestOffer = relicOffer(this.caveSeed ^ 0x52454c43, this.ctx.heroClass, this.ctx.relics, actForDay(this.ctx.day)?.number === 3);
-    this.pendingRelic = null;
-    Object.assign(this.ctx.hero, { x: 0, y: this.entryY(this.cave), z: 0, yaw: 0 });
+    const gearSeed = this.caveSeed ^ Math.imul(this.gearCache.regionIndex + 1, 0x27d4eb2d);
+    this.ctx.eachPlayer(() => {
+      const { me } = this.ctx;
+      me.dropHop = null;
+      me.finds = newFinds();
+      this.offerGear(gearSeed);
+      // Act III's chest is the guardian's, with the cursed crown in it.
+      me.finds.chestOffer = relicOffer(this.caveSeed ^ 0x52454c43, me.heroClass, me.relics, actForDay(this.ctx.day)?.number === 3);
+    });
+    this.ctx.placeHeroes({ x: 0, y: this.entryY(this.cave), z: 0, yaw: 0 });
     this.caveSeen.clear();
     this.caveGlimpsed.clear();
     this.caveRouteTiles.clear();
     this.cave.tunnels.forEach((tunnel, band) => tunnel?.tiles.forEach(key => this.caveRouteTiles.set(key, `t${band}`)));
     this.cave.overpasses.forEach((overpass, band) => overpass?.tiles.forEach(key => this.caveRouteTiles.set(key, `o${band}`)));
     this.cave.skybridges.forEach((sb, idx) => sb.tiles.forEach(key => this.caveRouteTiles.set(key, `s${idx}`)));
-    this.caveSightKey = -1;
     this.revealCave();
     this.ctx.cancel();
     this.ctx.moveTarget = null;
@@ -762,6 +827,14 @@ export class CaveMode {
     this.startCaveEncounter();
     this.ctx.events.push("sting-cave");
     return true;
+  }
+
+  /** Lay out this hero's gear: each finds their own in the cache. */
+  private offerGear(seed: number): void {
+    const { me, ownedEquipment: owned } = this.ctx;
+    me.finds.gearChoices = gearOffer(seed ^ Math.imul(me.id, 0x9e3779b1), this.ctx.day, this.ctx.afterlife,
+      owned.includes("hearthplate"), owned.includes("rimeweave"));
+    me.finds.gearSounded = false;
   }
 
   /** Give the chest a clear tile on the wing's active floor. */
@@ -806,9 +879,10 @@ export class CaveMode {
     const column = Math.floor(this.ctx.hero.x / CAVE_TILE), row = Math.floor(this.ctx.hero.y / CAVE_TILE);
     const here = caveCellKey(column, row);
     const sight = CAVE_SIGHT_TILES + this.ctx.caveSightBonus;
-    if (here === this.caveSightKey && sight === this.caveSightRadius) return;
-    this.caveSightKey = here;
-    this.caveSightRadius = sight;
+    const { finds } = this.ctx.me;
+    if (here === finds.sightKey && sight === finds.sightRadius) return;
+    finds.sightKey = here;
+    finds.sightRadius = sight;
     for (let dr = -sight; dr <= sight; dr++) {
       for (let dc = -sight; dc <= sight; dc++) {
         if (dc * dc + dr * dr > sight * sight) continue;
@@ -851,7 +925,7 @@ export class CaveMode {
     if (cave.index === cave.regions.length - 1) {
       const boss = this.ctx.spawnBoss();
       const caveBoss = caveBossFor(this.caveSeed);
-      const hp = CAVE_BOSS_HP + days * CAVE_BOSS_HP_PER_DAY;
+      const hp = Math.round((CAVE_BOSS_HP + days * CAVE_BOSS_HP_PER_DAY) * bySize(GROUP_BOSS_HP, this.ctx.players.length));
       const damage = Math.round(CAVE_BOSS_DAMAGE * (1 + days * CAVE_BOSS_DAMAGE_PER_DAY));
       Object.assign(boss, {
         x: region.x, y: origin + 37, z: region.level, hp, maxHp: hp, damage,
@@ -882,7 +956,7 @@ export class CaveMode {
     if (plan.nest) {
       const spot = take(...PERCH_BANDS.floor, true);
       if (spot) {
-        const hp = 50 + cave.index * 6 + days * 8;
+        const hp = Math.round((50 + cave.index * 6 + days * 8) * this.foeShare);
         Object.assign(this.ctx.spawnWaveEnemy("brute"), {
           ...spot, hp, maxHp: hp, speed: 0, damage: 0, nest: { timer: 90 },
         });
@@ -902,7 +976,7 @@ export class CaveMode {
           const sx = sky.x + (idx === 0 ? -18 : 18);
           const sy = sky.y + (idx === 0 ? 12 : -12);
           const enemy = this.ctx.spawnWaveEnemy(foe.kind);
-          enemy.maxHp = enemy.hp = Math.round(enemy.maxHp * CAVE_FOE_HP_MULT * depth * caveDayHealth(this.ctx.day));
+          enemy.maxHp = enemy.hp = Math.round(enemy.maxHp * this.foeShare * CAVE_FOE_HP_MULT * depth * caveDayHealth(this.ctx.day));
           enemy.damage = Math.round(enemy.damage * CAVE_FOE_DAMAGE_MULT * depth * caveDayDamage(this.ctx.day));
           const cruise = FOES[enemy.kind].flies;
           Object.assign(enemy, { x: sx, y: sy, z: sky.lowerZ + (cruise ? Math.min(cruise, 12) : 0) });
@@ -922,8 +996,6 @@ export class CaveMode {
     const region = cave.regions[cave.index];
     const { origin } = region;
     const maxDx = region.width - 18, maxDy = region.depth - 18;
-    const clear2 = clearance * clearance;
-    const hx = this.ctx.hero.x, hy = this.ctx.hero.y;
     const bucket = getRegionFloorBuckets(cave)[cave.index] ?? [];
     // Candidate tiles inside the chamber on its active story (checks decks first for stacked upper chambers!).
     const candidates: { key: number; deck: boolean; x: number; y: number; z: number; base: number }[] = [];
@@ -935,8 +1007,7 @@ export class CaveMode {
       const deck = !!deckCell && Math.abs(deckCell.z - region.level) <= CAVE_STEP * 2;
       const cell = deck ? deckCell : floorCell;
       if (Math.abs(cell.z - region.level) > CAVE_STEP * 3) continue;
-      const dx = cx - hx, dy = cy - hy;
-      if (dx * dx + dy * dy > clear2 && !cave.blocked.has(key) && this.ctx.canWalkTo(cx, cy, false, cell.z)) {
+      if (this.clearOfHeroes(cx, cy, clearance) && !cave.blocked.has(key) && this.ctx.canWalkTo(cx, cy, false, cell.z)) {
         candidates.push({ key, deck, x: cell.x, y: cell.y, z: cell.z, base: cell.base });
       }
     }
@@ -1000,6 +1071,14 @@ export class CaveMode {
     return reach;
   }
 
+  /** A chamber holds as many foes however many come; for more heroes each is tougher. */
+  private get foeShare(): number { return bySize(GROUP_FOE_HP, this.ctx.players.length); }
+
+  /** Whether a spot is more than `clearance` from every hero. */
+  private clearOfHeroes(x: number, y: number, clearance: number): boolean {
+    return this.ctx.players.every(({ body }) => (body.x - x) ** 2 + (body.y - y) ** 2 > clearance * clearance);
+  }
+
   /** Spawns a chamber's foes at their spots, hardened for the cave and its depth. */
   private spawnCaveFoes(foes: CaveFoePlan[], spots: ({ x: number; y: number; z: number } | null)[]): void {
     const cave = this.cave!;
@@ -1009,7 +1088,7 @@ export class CaveMode {
       const spot = spots[index] ?? { x: region.x + (index % 2 ? 22 : -22), y: region.origin + 30 + index * 18, z: region.level };
       const enemy = this.ctx.spawnWaveEnemy(foe.kind);
       const champMult = foe.keybearer ? 1.35 : 1;
-      enemy.maxHp = enemy.hp = Math.round(enemy.maxHp * CAVE_FOE_HP_MULT * depth * caveDayHealth(this.ctx.day) * champMult);
+      enemy.maxHp = enemy.hp = Math.round(enemy.maxHp * this.foeShare * CAVE_FOE_HP_MULT * depth * caveDayHealth(this.ctx.day) * champMult);
       enemy.damage = Math.round(enemy.damage * CAVE_FOE_DAMAGE_MULT * depth * caveDayDamage(this.ctx.day));
       if (foe.keybearer) enemy.accent = "#ffd36b";
       const cruise = FOES[enemy.kind].flies;
@@ -1030,7 +1109,9 @@ export class CaveMode {
     if (!pending) return false;
     if (pending.timer === 0) {
       // Foes with no open tile 72 units clear of the hero stay out of this wave rather than land on the hero.
-      const take = this.caveSpawnPicker(72);
+      let take!: ReturnType<CaveMode["caveSpawnPicker"]>;
+      const { x, origin } = cave.regions[cave.index];
+      this.ctx.asNearest(x, origin, () => { take = this.caveSpawnPicker(72); });
       pending.marked = [];
       for (const foe of pending.waves[0]) {
         const spot = take(...PERCH_BANDS[foe.perch]) ?? take(...PERCH_BANDS.floor);
@@ -1061,23 +1142,26 @@ export class CaveMode {
   private stepSideZones(): void {
     const cave = this.cave;
     if (!cave) return;
-    const hero = this.ctx.hero;
     for (const zone of cave.sideZones) {
       if ((zone.kind === "grotto" || zone.kind === "ward_pocket") && !this.triggeredSideZones.has(zone.id)) {
-        if (Math.hypot(hero.x - zone.x, hero.y - zone.y) < 105 && Math.abs(hero.z - zone.z) <= CAVE_STEP * 2) {
+        this.ctx.asNearest(zone.x, zone.y, () => {
+          const { hero } = this.ctx;
+          if (Math.hypot(hero.x - zone.x, hero.y - zone.y) >= 105 || Math.abs(hero.z - zone.z) > CAVE_STEP * 2) return;
           this.triggeredSideZones.add(zone.id);
           this.spawnSideZoneAmbush(zone);
-        }
+        });
       } else if (zone.kind === "side_wing" && !zone.claimed && this.clearedRegions.has(zone.regionIndex)) {
         zone.claimed = true;
         if (zone.reward === "shrine") {
-          const healed = Math.min(20, hero.maxHp - hero.hp);
-          hero.hp += healed;
-          this.ctx.healFxT = this.ctx.animT;
           this.ctx.addScore(100);
-          this.ctx.soundAt("world-heal", hero);
-          this.ctx.events.push("world-heal");
-          this.ctx.burst(hero.x, hero.y, 12, "#ffd36b", 16);
+          this.ctx.eachStanding(() => {
+            const { hero } = this.ctx;
+            hero.hp += Math.min(20, hero.maxHp - hero.hp);
+            this.ctx.healFxT = this.ctx.animT;
+            this.ctx.soundAt("world-heal", hero);
+            this.ctx.events.push("world-heal");
+            this.ctx.burst(hero.x, hero.y, 12, "#ffd36b", 16);
+          });
           this.ctx.banner("EMBER SHRINE BLESSING · +20 HP & +100", "#ffd36b");
         } else if (zone.reward === "cache") {
           this.ctx.addScore(75);
@@ -1098,7 +1182,7 @@ export class CaveMode {
     const candidates: { x: number; y: number; z: number }[] = [];
     for (const cell of cave.world.floor.values()) {
       const d = Math.hypot(cell.x + 6 - zone.x, cell.y + 6 - zone.y);
-      if (d <= zone.radius && Math.hypot(cell.x + 6 - this.ctx.hero.x, cell.y + 6 - this.ctx.hero.y) > 26 &&
+      if (d <= zone.radius && this.clearOfHeroes(cell.x + 6, cell.y + 6, 26) &&
           !cave.blocked.has(caveTileKey(cell.x, cell.y))) {
         candidates.push(cell);
       }
@@ -1108,7 +1192,7 @@ export class CaveMode {
         ? candidates.splice(Math.floor(this.ctx.rand() * candidates.length), 1)[0]
         : { x: zone.x + (idx % 2 ? 12 : -12), y: zone.y, z: zone.z };
       const enemy = this.ctx.spawnWaveEnemy(foe.kind);
-      enemy.maxHp = enemy.hp = Math.round(enemy.maxHp * CAVE_FOE_HP_MULT * depth * caveDayHealth(this.ctx.day));
+      enemy.maxHp = enemy.hp = Math.round(enemy.maxHp * this.foeShare * CAVE_FOE_HP_MULT * depth * caveDayHealth(this.ctx.day));
       enemy.damage = Math.round(enemy.damage * CAVE_FOE_DAMAGE_MULT * depth * caveDayDamage(this.ctx.day));
       const cruise = FOES[enemy.kind].flies;
       const altitude = cruise ? cruise : 0;
@@ -1145,21 +1229,19 @@ export class CaveMode {
   private vault: { x: number; y: number; z: number } | null = null;
 
   offerVault(at: { x: number; y: number; z: number } | null): void {
-    this.vault = at && this.ctx.gearClaimDay !== this.ctx.day ? at : null;
+    this.vault = at && this.ctx.players.some(p => p.gearClaimDay !== this.ctx.day) ? at : null;
     if (!this.vault) return;
-    const owned = this.ctx.ownedEquipment;
-    this.gearChoices = gearOffer(this.ctx.seed ^ Math.imul(this.ctx.day, 0x27d4eb2d), this.ctx.day, this.ctx.afterlife,
-      owned.includes("hearthplate"), owned.includes("rimeweave"));
-    this.gearSoundPlayed = false;
+    this.ctx.eachPlayer(() => this.offerGear(this.ctx.seed ^ Math.imul(this.ctx.day, 0x27d4eb2d)));
   }
 
   get caveGearOpen(): boolean {
+    if (this.ctx.heroDown) return false;
     if (this.vault) {
       return this.ctx.gearClaimDay !== this.ctx.day
         && Math.hypot(this.ctx.hero.x - this.vault.x, this.ctx.hero.y - this.vault.y) <= 30;
     }
     const cache = this.gearZone, hero = this.ctx.hero;
-    return !!cache && this.cave?.index === cache.regionIndex && this.cave.cleared
+    return !!cache && this.won(cache.regionIndex)
       && Math.hypot(hero.x - cache.x, hero.y - cache.y) <= 48 && Math.abs(hero.z - cache.z) <= 15;
   }
 
@@ -1170,19 +1252,19 @@ export class CaveMode {
   /** The hero stands at the last chamber's chest, its foes beaten. */
   get atChest(): boolean {
     const cave = this.cave;
-    return !!cave?.cleared && cave.index === cave.regions.length - 1
+    return !!cave && !this.ctx.heroDown && this.won(cave.regions.length - 1)
       && Math.abs(this.ctx.hero.x - cave.chest.x) < 22 && this.ctx.hero.y > cave.chest.y - 13;
   }
 
   soundCaveChest(): void {
-    const cache = this.vault ?? this.gearZone;
+    const cache = this.vault ?? this.gearZone, { finds } = this.ctx.me;
     if (this.caveGearOpen && cache) {
-      if (!this.gearSoundPlayed) this.ctx.soundAt("world-chest", cache);
-      this.gearSoundPlayed = true;
+      if (!finds.gearSounded) this.ctx.soundAt("world-chest", cache);
+      finds.gearSounded = true;
       return;
     }
-    if (!this.cave || this.chestSoundPlayed) return;
-    this.chestSoundPlayed = true;
+    if (!this.cave || finds.chestSounded) return;
+    finds.chestSounded = true;
     this.ctx.soundAt("world-chest", this.cave.chest);
   }
 
@@ -1197,9 +1279,7 @@ export class CaveMode {
       if (!Number.isInteger(index) || index < 0 || index > this.gearChoices.length) return false;
       const roll = this.gearChoices[index];
       this.ctx.claimCaveGear(roll);
-      this.ctx.cancel();
-      this.ctx.moveTarget = null;
-      this.ctx.keys.clear();
+      this.stopHero();
       if (roll) {
         this.ctx.events.push("boon", "sting-relic");
         this.ctx.banner(`FOUND ${gearBase(this.ctx.heroClass, roll.id).name.toUpperCase()} · ${roll.rarity.toUpperCase()}`, RARITY_COLOR[roll.rarity]);
@@ -1207,10 +1287,11 @@ export class CaveMode {
       return true;
     }
     let id: RelicId, taken: OwnedRelic[] | null;
+    const { finds } = this.ctx.me;
     if (this.pendingRelic) {
       if (index < 0 || index > MAX_RELICS) return false;
       id = this.pendingRelic;
-      this.pendingRelic = null;
+      finds.pendingRelic = null;
       if (index === MAX_RELICS) {
         this.closeChest();
         this.ctx.banner("YOU KEEP WHAT YOU CARRY", "#ffd58c");
@@ -1223,7 +1304,7 @@ export class CaveMode {
       id = offered;
       taken = takeRelic(this.ctx.relics, id);
       if (!taken) {
-        this.pendingRelic = id;
+        finds.pendingRelic = id;
         this.ctx.events.push("select");
         return true;
       }
@@ -1237,13 +1318,11 @@ export class CaveMode {
     return true;
   }
 
-  /** The chest is the end of the trip, unless the way down to Helheim stands open beside it. */
+  /** The chest is the end of the trip, once everyone has had their pick, unless the way down to Helheim stands open beside it. */
   private closeChest(): void {
-    if (!this.ctx.helheimAltarSpot) return this.leaveCave();
-    this.chestTaken = true;
-    this.ctx.cancel();
-    this.ctx.moveTarget = null;
-    this.ctx.keys.clear();
+    this.ctx.me.finds.chestTaken = true;
+    if (!this.ctx.helheimAltarSpot && this.ctx.players.every(p => p.finds.chestTaken)) return this.leaveCave();
+    this.stopHero();
   }
 
   leaveCave(): void {
@@ -1251,7 +1330,7 @@ export class CaveMode {
     this.restoreSurface?.();
     this.restoreSurface = null;
     this.guardianFoe = null;
-    this.dropHop = null;
+    for (const player of this.ctx.players) player.dropHop = null;
     this.collectedKeys.clear();
     this.cave = null;
     this.ctx.showMap = false;
@@ -1340,7 +1419,7 @@ export class CaveMode {
       if (attack.shape === "line") {
         for (let step = 6; step <= attack.reach; step += 6) {
           const x = attack.x + attack.dx * step, y = attack.y + attack.dy * step;
-          if (Math.hypot(x - this.ctx.hero.x, y - this.ctx.hero.y) < 18) {
+          if (this.ctx.players.some(({ body, fallen }) => !fallen && Math.hypot(x - body.x, y - body.y) < 18)) {
             stoppedByHero = true;
             break;
           }
@@ -1349,19 +1428,21 @@ export class CaveMode {
           e.y = y;
         }
       }
-      const hit = caveAttackHits(attack, this.ctx.hero.x, this.ctx.hero.y, this.ctx.hero.z);
-      if (hit) {
+      let hit = false, over = false;
+      this.ctx.eachStanding(() => {
+        if (!caveAttackHits(attack, this.ctx.hero.x, this.ctx.hero.y, this.ctx.hero.z)) return;
+        hit = true;
         const damage = this.ctx.damageToHero(e.damage, this.ctx.heroClass === "melee" ? 0.85 : 1);
         this.ctx.hero.hp = Math.max(0, this.ctx.hero.hp - damage);
         this.ctx.hero.hurtTimer = 18;
         this.ctx.events.push("hero-hurt");
         this.ctx.pops.push({ text: `-${damage} HP`, color: "#ff4d6d", x: this.ctx.hero.x, y: this.ctx.hero.y, z: 20, life: 45 });
-        if (this.ctx.hero.hp <= 0) {
-          this.ctx.endRun("FALLEN IN THE CAVERN", "hero");
-          return true;
-        }
-        this.ctx.knockHeroDown(attack.x, attack.y);
-      }
+        if (this.ctx.hero.hp > 0) { this.ctx.knockHeroDown(attack.x, attack.y); return; }
+        this.ctx.endRun("FALLEN IN THE CAVERN", "hero");
+        // A friend still standing fights on.
+        over = !this.ctx.heroDown || this.ctx.allDown;
+      });
+      if (over) return true;
       // A charge that ran into rock leaves the boss reeling and open.
       if (attack.blocked && !stoppedByHero) {
         e.caveDazed = CAVE_BOSS_DAZE;

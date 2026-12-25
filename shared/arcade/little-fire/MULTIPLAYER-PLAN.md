@@ -92,8 +92,9 @@ Starting values for tuning. One player must match today's game exactly.
 | Boss health | ×1 | ×1.7 | ×2.3 |
 | Fire burn | ×1 | ×1.15 | ×1.3 |
 | Ordinary foe health and damage | ×1 | ×1 | ×1 |
+| Foe health in caves and realms | ×1 | ×1.4 | ×1.75 |
 
-- More foes instead of tougher ones, so each hero's hits still feel the same.
+- More foes instead of tougher ones, so each hero's hits still feel the same. Caves and realms are the exception: their rooms are laid out for a set number of foes, so those foes have more health instead.
 - Caves and realms use the same number of players, fixed when the group enters.
 - When someone leaves, the next wave uses the new number. A wave already running does not change.
 - Foes that hunt heroes take the nearest standing one, and hold that choice briefly so they don't flicker between two.
@@ -176,10 +177,13 @@ Each phase ends in something that can be played or measured. The solo game stays
   - Left for phase 2: foes only see the local hero, a friend is not drawn, and pickups, sounds, falling and attacks assume the local hero. Caves and realms step only the local hero until phase 3. A save holds only the local hero until phase 6.
 - [x] **2. Two heroes on one device.** The second is driven by the autopilot. Adds foe targeting, falling and lifting, scaling and panels that don't freeze the world. *Done when* a two-hero run reaches dawn of day 4. Autopilot groups of two and three reach dawn of day 12 in every world tried (`scripts/arcade-play/group-run.ts`; `group-shot.ts` draws one). The solo fingerprints and realm playthroughs are unchanged, and script work still reads 45.3 million instructions a frame.
   - A group has no camera cutaways (the card or banner comes alone, as under Reduce Motion), no slow motion and no fireside rest with a penguin, since each would hold the world for everyone. A group's run is never saved over the player's solo run.
-  - Left for phase 3: only the local hero can go into a cave or up the tree, and friends wait while they do.
   - Left for phase 4: the local player alone picks the oath and closes the dawn card, until there are other players' answers to count.
   - Left for phase 7: the autopilots never fall by themselves, so the scaling numbers still need people to test them.
-- [ ] **3. Trips together.** The yes or no message, gathering at the door, and caves and realms with several heroes. *Done when* two heroes clear a cave and one realm, and return to the valley exactly as they left it.
+- [x] **3. Trips together.** The yes or no message, gathering at the door, and caves and realms with several heroes. *Done when* two heroes clear a cave and one realm, and return to the valley exactly as they left it. Autopilot groups of two and three clear all six realms and most caverns (`scripts/arcade-play/group-trip.ts`), and `trips.test.ts` compares the valley before and after. Solo play is unchanged.
+  - Answers: tap YES or NO, `Y` and `N` on a keyboard, RB and LB on a controller, PLAY and BACK on the Siri Remote. While a question is open those buttons do nothing else.
+  - The group shares one lantern's ember. In a cave one chamber fights at a time, wherever the heroes are. Everyone takes their own relic and gear, and the trip ends once all have chosen. Hel bargains with whoever asked to go home.
+  - Left for phase 4: a friend's answer comes from their autopilot until there are other devices.
+  - Left for phase 7: the cavern and realm health numbers come from autopilot runs, and need people to test them.
 - [ ] **4. Play over the network.** Host, guests, own-hero movement and guaranteed messages, tested first with simulated delay and loss in one process. *Done when* a phone and an Apple TV finish night 3 together.
 - [ ] **5. Queue, invitations and heroes.** The Félag screens for touch, controller and Siri Remote. *Done when* three strangers can go from title to day 1 without help.
   - Quick calls come with this phase.

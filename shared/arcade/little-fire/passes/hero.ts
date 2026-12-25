@@ -5,7 +5,8 @@
 import { isSnowy } from "../weather";
 import { isWeapon } from "../equipment";
 import { clamp } from "../../pixel/kinds";
-import type { Cam3D } from "../../pixel/raster3d";
+import type { Cam3D, RigPointLight } from "../../pixel/raster3d";
+import { drawVoxelFlame } from "../../pixel/voxels";
 import { drawMovingRig, humanoidPose, idleLayer, posePart, type RigKit, type RigPose } from "../../pixel/rig";
 import type { HeroClass } from "../models";
 import { LIFT_TICKS } from "../group";
@@ -133,19 +134,48 @@ export function eachFriend(s: LittleFireSim, work: (friend: Player) => void): vo
 /** Each friend's walk easing between frames; the local hero's is the renderer's own. */
 const strides = new WeakMap<Player, { lastWalk: number; heroMove: number }>();
 
-export function drawFriends(f: HeroFrame): void {
+export function drawFriends(f: HeroFrame, draw: (f: HeroFrame) => void = drawHero): void {
   const { lastWalk, heroMove } = f;
   eachFriend(f.sim, friend => {
     const stride = strides.get(friend) ?? { lastWalk: friend.body.walkPhase, heroMove: 0 };
     f.lastWalk = stride.lastWalk;
     f.heroMove = stride.heroMove;
-    drawHero(f);
+    draw(f);
     stride.lastWalk = f.lastWalk;
     stride.heroMove = f.heroMove;
     strides.set(friend, stride);
   });
   f.lastWalk = lastWalk;
   f.heroMove = heroMove;
+}
+
+/** Where a hero's lantern hangs from the belt on their free side, and the way it swings out. */
+const hipLantern = (h: LittleFireSim["hero"]) => {
+  const sin = Math.sin(h.yaw), cos = Math.cos(h.yaw);
+  return { x: h.x + sin * 1.5 + cos * 5.6, y: h.y + cos * 1.5 - sin * 5.6, z: h.z + 8.8, outX: cos * 3.7, outY: -sin * 3.7 };
+};
+
+/** Friends in a cave or up the World Tree, each with their lantern while it burns. */
+export function drawFriendsBelow(f: HeroFrame, cam: Cam3D, lit = true): void {
+  drawFriends(f, () => {
+    const s = f.sim, { hero } = s, { fb } = f, look = evaluateHero(f);
+    const x = hero.x + look.lungeX, y = hero.y + look.lungeY, z = hero.z + look.zOff;
+    drawMovingRig(hero, fb, cam, look.kit, look.pose, x, y, z, -hero.yaw + Math.PI, 1.3, 1, look.pitch);
+    drawHeroSkillWisps(f, cam, x, y, z);
+    drawHealGlow(f, cam);
+    if (!lit || look.down > 0) return;
+    const at = hipLantern(hero);
+    drawVoxelFlame(fb, cam, { x: at.x, y: at.y, baseZ: at.z - 0.9, size: 0.2, heat: 0.75, glowK: 1, daylight: 0, t: s.t, calm: s.calm, emberBed: false, smoke: false });
+  });
+}
+
+/** The light of each friend's lantern. Only the local hero's throws shadows. */
+export function friendLanterns(s: LittleFireSim, intensity: number, range: number): RigPointLight[] {
+  if (s.players.length === 1) return [];
+  return s.players.filter(p => p !== s.local).map(({ body }) => {
+    const at = hipLantern(body);
+    return { x: at.x + at.outX, y: at.y + at.outY, z: at.z + 2.2, r: 1, g: 0.75, b: 0.47, intensity, range };
+  });
 }
 
 /** A name over each friend, their health while hurt, and how far a fallen one has been lifted. */
