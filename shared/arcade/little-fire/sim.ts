@@ -4,6 +4,7 @@ import type { AttractMode } from "./attract";
 import { ScrollView } from "../pixel/scroll-view";
 import { SlowMotion } from "../pixel/slow-motion";
 import type { CaveBossAttack, CaveBossProfile } from "./cave-boss";
+import { BASE_MAX_WOOD, newHeroBody, Player, type HeroBody } from "./player";
 /**
  * A Little Fire — simulation.
  *
@@ -45,7 +46,7 @@ import {
 import { HERO_SPECS, type FoeBreed, type FoeKind, type HeroClass, type NpcRole } from "./models";
 import { GLASS_HERO_DAMAGE, inValhalla, OATH_BY_ID, oathMultiplier, oathOffer, type OathId } from "./oaths";
 import {
-  BLAST_SPLASH, MAX_RELICS, type OwnedRelic, RELIC_BY_ID, relicFromLegacyReward, type RelicId, relicLevel, type RelicLevel,
+  BLAST_SPLASH, MAX_RELICS, RELIC_BY_ID, relicFromLegacyReward, type RelicId, relicLevel, type RelicLevel,
   relicStats, type RelicStats, RUNE_AXE, STORMCALLER_JUMPS,
 } from "./relics";
 import { AXE_DAMAGE, AXE_RANGE, AXE_SPEED, BASH_STAGGER, EXPLOSIVE_SPLASH, ROPE_EVERY, skillsFor, skillTier, type Skill, type SkillId } from "./skills";
@@ -101,8 +102,7 @@ export { SURVIVE_NIGHTS, CINDER_TRIAL_NIGHT, TITAN_SLAM_WINDUP, TITAN_SLAM_RECOV
 export { type BridgeSpec, bridgeBounds } from "./bridge-collision";
 
 
-/** Default wood carry capacity before Trail Pack upgrades. */
-export const BASE_MAX_WOOD = 8;
+export { BASE_MAX_WOOD };
 
 export type LittleFireState = "title" | "play" | "over";
 
@@ -608,39 +608,68 @@ export class LittleFireSim implements RendererPort {
   events: LittleFireEvent[] = [];
   cleared: string[] = [];
 
+  /** Everyone in the run. A solo run has one. */
+  players: Player[] = [new Player("magic", newHeroBody(0, 42, 0, 100))];
+  /** The player on this device: the camera, sound, menus and input are theirs. */
+  local = this.players[0];
+  /** The player being worked on: the local one, except inside `asPlayer`. */
+  private me = this.local;
+  /** The body of the player being worked on. A field, since it is read thousands of times a frame. */
+  hero: HeroBody = this.me.body;
+
+  /** Run `work` as `player`: their hero, class, gear and target stand in for the local one's meanwhile. */
+  asPlayer<T>(player: Player, work: () => T): T {
+    const before = this.me;
+    if (player === before) return work();
+    this.me = player;
+    this.hero = player.body;
+    try { return work(); } finally {
+      this.me = before;
+      this.hero = before.body;
+    }
+  }
+
+  /** Do `work` as each player in turn. */
+  private eachPlayer(work: () => void): void {
+    for (const player of this.players) this.asPlayer(player, work);
+  }
+
+  // What the player being worked on carries (`player.ts`).
   /** Character class picker on the title screen, and active hero in play. */
-  heroClass: HeroClass = "magic";
-  hero = {
-    x: 0,
-    y: 42,
-    z: 0,
-    vx: 0,
-    vy: 0,
-    yaw: Math.PI,
-    hp: 100,
-    maxHp: 100,
-    wood: 2,
-    maxWood: BASE_MAX_WOOD,
-    walkPhase: 0,
-    attackCd: 0,
-    swingTimer: 0,
-    forgedSwing: false,
-    hurtTimer: 0,
-    knockdownTimer: 0,
-    /** The knockdown's full length: the pose falls over its first 8 ticks (`knockdownPose`). */
-    knockdownFrom: 45,
-    knockVx: 0,
-    knockVy: 0,
-    knockGrace: 0,
-    /** Ember blink: ticks until the Mystic can blink again. */
-    blinkCd: 0,
-    /** Remaining ticks of active dash burst. */
-    dashTimer: 0,
-    /** Ticks until the hero can dash again. */
-    dashCd: 0,
-    dashVx: 0,
-    dashVy: 0,
-  };
+  get heroClass(): HeroClass { return this.me.heroClass; }
+  set heroClass(v) { this.me.heroClass = v; }
+  get weapon(): WeaponId { return this.me.weapon; }
+  set weapon(v) { this.me.weapon = v; }
+  get armor(): ArmorId { return this.me.armor; }
+  set armor(v) { this.me.armor = v; }
+  get hasForgedWeapon() { return this.me.hasForgedWeapon; }
+  set hasForgedWeapon(v) { this.me.hasForgedWeapon = v; }
+  get gearRolls() { return this.me.gearRolls; }
+  set gearRolls(v) { this.me.gearRolls = v; }
+  get gearClaimDay() { return this.me.gearClaimDay; }
+  set gearClaimDay(v) { this.me.gearClaimDay = v; }
+  private get legacyArmor() { return this.me.legacyArmor; }
+  private set legacyArmor(v) { this.me.legacyArmor = v; }
+  get relics() { return this.me.relics; }
+  set relics(v) { this.me.relics = v; }
+  get selectedItem(): EquipmentId { return this.me.selectedItem; }
+  set selectedItem(v) { this.me.selectedItem = v; }
+  get gearSlot(): GearSlot { return this.me.gearSlot; }
+  set gearSlot(v) { this.me.gearSlot = v; }
+  get skillsSeen() { return this.me.skillsSeen; }
+  set skillsSeen(v) { this.me.skillsSeen = v; }
+  get weaponSeen() { return this.me.weaponSeen; }
+  set weaponSeen(v) { this.me.weaponSeen = v; }
+  private get skillShots() { return this.me.skillShots; }
+  private set skillShots(v) { this.me.skillShots = v; }
+  get chill() { return this.me.chill; }
+  set chill(v) { this.me.chill = v; }
+  get currentZone(): TerrainZone { return this.me.currentZone; }
+  set currentZone(v) { this.me.currentZone = v; }
+  get healFxT() { return this.me.healFxT; }
+  set healFxT(v) { this.me.healFxT = v; }
+  get moveTarget() { return this.me.moveTarget; }
+  set moveTarget(v) { this.me.moveTarget = v; }
 
   /** Upgrades traded for wood at scattered NPC camps. */
   upgrades = {
@@ -682,12 +711,9 @@ export class LittleFireSim implements RendererPort {
   tradesMade = 0;
   campTopUps = 0;
   furthestDist = 0;
-  currentZone: TerrainZone = "clearing";
   weather: WeatherKind = "clear";
   /** Dynamic snow blanket depth across the valley (`0..1`), built up during snowfalls and melted by sun, rain, and fires. */
   snowCover = 0;
-  /** Act IV / blizzard winter chill (0..1): builds far from fires, melts near hearth, camps, or torches. */
-  chill = 0;
   /** True when the unified menu is open on the MAP tab (surface or cave). */
   get showMap(): boolean { return this.showSheet && this.sheetTab === "map"; }
   /** True while the cave exit confirmation menu is open. */
@@ -714,25 +740,10 @@ export class LittleFireSim implements RendererPort {
   showSheet = false;
   private campSelection: CampId = "hearth";
   sheetTab: SheetTab = "hero";
-  /** The GEAR tab's selected slot. */
-  gearSlot: GearSlot = "weapon";
-  /** How many class skills the hero sheet has shown since they came; fewer than the act's marks the newest NEW. */
-  skillsSeen = 1;
-  /** Whether the hero sheet has shown the newly forged weapon. */
-  weaponSeen = false;
   /** The skill slot (1–3) tagged NEW while the sheet is open, or 0. */
   sheetFresh = 0;
-  selectedItem: EquipmentId = "standard";
-  weapon: WeaponId = "standard";
-  /** Arrows loosed this run, for the rope arrow (every `ROPE_EVERY`th). */
-  private skillShots = 0;
   /** Shot/strike count used to prime every-4th-hit class skills (Rope Arrows, Tempest Nova). */
   get skillCharge(): number { return this.skillShots; }
-  armor: ArmorId = "clothes";
-  hasForgedWeapon = false;
-  gearRolls: Partial<Record<EquipmentId, GearRoll>> = {};
-  gearClaimDay = 0;
-  private legacyArmor: ArmorId[] = [];
   private caveGearSave: LittleFireSave | null = null;
   private chargedPatches: { x: number; y: number; z: number; damage: number; life: number; hit: Set<number> }[] = [];
   private keyboardColliders = false;
@@ -805,8 +816,6 @@ export class LittleFireSim implements RendererPort {
   pops: PopText[] = [];
   /** The debug skip-to-night counter last acted on (see `ArcadeFx.skipNight`). */
   private seenSkipNight = arcadeFx().skipNight;
-  /** `animT` when the hero last drank from a healing pot: the renderer plays the heal glow from it. */
-  healFxT = -999;
   /** Gameplay clock: stops during hitstop and on skipped slow-motion ticks, so rig poses and debris freeze with the action. */
   animT = 0;
   /** How far between gameplay ticks slow motion has drifted (0..1); see `fxT`. */
@@ -898,7 +907,6 @@ export class LittleFireSim implements RendererPort {
   private dragMoved = false;
   /** Tick the finger went down on the world. */
   private dragAt = 0;
-  moveTarget: { x: number; y: number } | null = null;
   raycast: ((sx: number, sy: number) => { x: number; y: number } | null) | null = null;
 
   constructor(spec: LittleFireSpec) {
@@ -1423,7 +1431,7 @@ export class LittleFireSim implements RendererPort {
       fog.reveal(this.fire.x, this.fire.y, FOG_SIGHT * 1.5);
       for (const n of this.npcs) if (n.discovered) fog.reveal(n.fireX, n.fireY, FOG_SIGHT);
     }
-    if (this.t % 6 === 0) fog.reveal(this.hero.x, this.hero.y, FOG_SIGHT);
+    if (this.t % 6 === 0) for (const { body } of this.players) fog.reveal(body.x, body.y, FOG_SIGHT);
   }
 
   private cycleMap(): void {
@@ -1506,6 +1514,13 @@ export class LittleFireSim implements RendererPort {
     this.upgrades.hearth = byId("keeper");
     this.upgrades.wisp = byId("mystic");
 
+    this.eachPlayer(() => this.syncHeroCaps());
+    this.fire.maxFuel = FIRE_MAX + this.upgrades.hearth * 25 + this.boons.heartwood * 15 + HEARTHSTONE_FUEL[this.realmSystem.hearthstoneLevel];
+    this.fire.fuel = Math.min(this.fire.fuel, this.fire.maxFuel);
+  }
+
+  /** The hero's health and wood caps, from their class, level and relics and the group's upgrades. */
+  private syncHeroCaps(): void {
     const baseHp = LittleFireSim.BASE_HP[this.heroClass];
     const prevMaxHp = this.hero.maxHp;
     this.hero.maxHp = this.hasOath("glass-hero") ? 1
@@ -1516,8 +1531,6 @@ export class LittleFireSim implements RendererPort {
       this.hero.hp = Math.min(this.hero.hp, this.hero.maxHp);
     }
     this.hero.maxWood = BASE_MAX_WOOD + this.upgrades.boots * 4 + this.boons.waystone * 2;
-    this.fire.maxFuel = FIRE_MAX + this.upgrades.hearth * 25 + this.boons.heartwood * 15 + HEARTHSTONE_FUEL[this.realmSystem.hearthstoneLevel];
-    this.fire.fuel = Math.min(this.fire.fuel, this.fire.maxFuel);
   }
 
   /** Current scaled attack damage (single source of truth for combat and HUD/sheet). */
@@ -1573,10 +1586,8 @@ export class LittleFireSim implements RendererPort {
     this.soundSystem.resetRun();
     this.impactProbe = undefined;
     this.impactEcho = undefined;
-    this.hero = this.createInitialHero(cls);
-    this.skillShots = 0;
+    this.hero = this.me.body = newHeroBody(0, 38, this.groundHeight(0, 38), LittleFireSim.BASE_HP[cls]);
     this.fire = this.createInitialFire();
-    this.moveTarget = null;
     this.dragOrigin = null;
     this.dragCurrent = null;
     this.events.push("start");
@@ -1597,12 +1608,12 @@ export class LittleFireSim implements RendererPort {
     this.realmSystem.abandon();
     this.caveEntrance = null;
     this.caveEntrances = [];
-    this.relics = [];
     this.fog = new Fog();
     this.caveMode.caveAttempted = false;
     this.caveMode.caveRun++;
     this.caveMode.resetGuardian();
-    this.heroClass = cls;
+    // Everything a hero carries starts over with a new player; the body follows once the ground is built.
+    this.players = [this.local = this.me = new Player(cls, this.hero)];
     this.state = "play";
     this.score = 0;
     this.cleared = [];
@@ -1615,23 +1626,12 @@ export class LittleFireSim implements RendererPort {
     this.tradesMade = 0;
     this.campTopUps = 0;
     this.furthestDist = 0;
-    this.currentZone = "clearing";
     this.weather = "clear";
     this.stormSystem.reset();
     this.snowCover = 0;
-    this.chill = 0;
     this.showMap = false;
     this.showSheet = false;
     this.sheetTab = "hero";
-    this.skillsSeen = 1;
-    this.weaponSeen = false;
-    this.selectedItem = "standard";
-    this.weapon = "standard";
-    this.armor = "clothes";
-    this.hasForgedWeapon = false;
-    this.gearRolls = {};
-    this.gearClaimDay = 0;
-    this.legacyArmor = [];
     this.caveGearSave = null;
     this.chargedPatches = [];
     this.foeSystem.taskCursor = 0;
@@ -1643,18 +1643,6 @@ export class LittleFireSim implements RendererPort {
     this.edgeEventsClaimed = 0;
     this.rimSystem.lastEdgeKind = null;
     this.rimSystem.prevNomadQuad = -1;
-  }
-
-  private createInitialHero(cls: HeroClass): typeof this.hero {
-    const maxHp = LittleFireSim.BASE_HP[cls];
-    return {
-      x: 0, y: 38, z: this.groundHeight(0, 38),
-      vx: 0, vy: 0, yaw: Math.PI,
-      hp: maxHp, maxHp, wood: 2, maxWood: BASE_MAX_WOOD,
-      walkPhase: 0, attackCd: 0, swingTimer: 0, forgedSwing: false,
-      hurtTimer: 0, knockdownTimer: 0, knockdownFrom: 45, knockVx: 0, knockVy: 0, knockGrace: 0, blinkCd: 0,
-      dashTimer: 0, dashCd: 0, dashVx: 0, dashVy: 0,
-    };
   }
 
   private createInitialFire(): typeof this.fire {
@@ -2426,8 +2414,6 @@ export class LittleFireSim implements RendererPort {
 
   hasOath(id: OathId): boolean { return this.oaths.includes(id); }
 
-  /** The cave relics carried (`relics.ts`), up to three. */
-  relics: OwnedRelic[] = [];
 
   /** The carried relics' numbers, combined. */
   get relicStats(): RelicStats { return relicStats(this.relics); }
@@ -4343,8 +4329,7 @@ export class LittleFireSim implements RendererPort {
     this.stepFog();
     this.villageSystem.step();
     if (this.day !== dayBefore && this.state === "play" && this.handleDawnTransition()) return;
-    this.stepHero();
-    this.stepChill();
+    this.eachPlayer(this.stepValleyHero);
     this.wandererSystem.stepNpcsAndWisps();
     this.penguinSystem.step();
     this.woodlandSystem.stepTreesAndDrops();
@@ -4386,7 +4371,7 @@ export class LittleFireSim implements RendererPort {
     this.caveGearSave = this.snapshotRun("day");
     const surfacePatches = this.chargedPatches;
     this.chargedPatches = [];
-    const surfaceHero = { ...this.hero };
+    const surfaceBodies = this.players.map(({ body }) => ({ body, was: { ...body } }));
     const { enemies, projectiles, foeShots, particles, pops, shockwaves, scorches, skyBolts, drops, deaths, trees, rand } = this;
     const { t, animT, nextId, hitstop, shake, flash, furthestDist, killShotAt } = this;
     const restore = () => {
@@ -4394,8 +4379,7 @@ export class LittleFireSim implements RendererPort {
       this.chargedPatches = surfacePatches;
       Object.assign(this, { t, animT, nextId, hitstop, shake, flash, furthestDist, killShotAt });
       Object.assign(this, { enemies, projectiles, foeShots, particles, pops, shockwaves, scorches, skyBolts, drops, deaths, trees, rand });
-      const hp = this.hero.hp, maxHp = this.hero.maxHp;
-      Object.assign(this.hero, surfaceHero, { hp, maxHp });
+      for (const { body, was } of surfaceBodies) Object.assign(body, was, { hp: body.hp, maxHp: body.maxHp });
       this.slow.reset();
       // `animT` went back: sounds timed against the trip's clock would hold their tongue for as long as it took.
       this.soundSystem.resetRun();
@@ -4433,6 +4417,12 @@ export class LittleFireSim implements RendererPort {
     this.events.push("dash");
     return true;
   }
+
+  /** One player's hero in the valley. A field, so stepping the list makes no closure. */
+  private readonly stepValleyHero = (): void => {
+    this.stepHero();
+    this.stepChill();
+  };
 
   private stepHero(): void {
     const h = this.hero;
@@ -4550,6 +4540,7 @@ export class LittleFireSim implements RendererPort {
   private resolveHeroMoveInput(): { mx: number; my: number; dragging: boolean } {
     const h = this.hero;
     let mx = 0, my = 0;
+    if (this.me !== this.local) return { mx: this.me.steer.x, my: this.me.steer.y, dragging: true };
     if (this.keys.has("ArrowLeft") || this.keys.has("KeyA")) mx -= 1;
     if (this.keys.has("ArrowRight") || this.keys.has("KeyD")) mx += 1;
     if (this.keys.has("ArrowUp") || this.keys.has("KeyW")) my += 1;
@@ -4644,7 +4635,7 @@ export class LittleFireSim implements RendererPort {
     const zone = this.cave ? this.currentZone : this.zoneAt(this.hero.x, this.hero.y);
     if (zone === this.currentZone) return;
     this.currentZone = zone;
-    if (zone !== "clearing" && zone !== "woods") {
+    if (this.me === this.local && zone !== "clearing" && zone !== "woods") {
       const npc = this.npcs.find((n) => n.zone === zone);
       if (npc) this.banner(`ENTERED ${npc.zoneLabel} · ${npc.name}'S FIRE AHEAD`, npc.accent);
     }

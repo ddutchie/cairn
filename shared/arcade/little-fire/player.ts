@@ -1,0 +1,95 @@
+/**
+ * One player in a run: their hero's body, and everything that goes with that
+ * hero rather than with the valley. The sim keeps a list of these (a solo run is
+ * a list of one) and works on one at a time (`LittleFireSim.asPlayer`).
+ *
+ * What the group shares stays on the sim: the fire, the camps' upgrades, boons,
+ * oaths, score. So does what belongs to this device alone, such as open menus,
+ * held keys and the finger on the screen.
+ */
+import type { ArmorId, EquipmentId, GearRoll, WeaponId } from "./equipment";
+import type { HeroClass } from "./models";
+import type { OwnedRelic } from "./relics";
+import type { TerrainZone } from "./sim";
+import type { GearSlot } from "./systems/sheet";
+
+/** Default wood carry capacity before Trail Pack upgrades. */
+export const BASE_MAX_WOOD = 8;
+
+/** Where a hero stands, their health and wood, and the timers of what they are doing. */
+export interface HeroBody {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  yaw: number;
+  hp: number;
+  maxHp: number;
+  wood: number;
+  maxWood: number;
+  walkPhase: number;
+  attackCd: number;
+  swingTimer: number;
+  forgedSwing: boolean;
+  hurtTimer: number;
+  knockdownTimer: number;
+  /** The knockdown's full length: the pose falls over its first 8 ticks (`knockdownPose`). */
+  knockdownFrom: number;
+  knockVx: number;
+  knockVy: number;
+  knockGrace: number;
+  /** Ember blink: ticks until the Mystic can blink again. */
+  blinkCd: number;
+  /** Remaining ticks of active dash burst. */
+  dashTimer: number;
+  /** Ticks until the hero can dash again. */
+  dashCd: number;
+  dashVx: number;
+  dashVy: number;
+}
+
+export function newHeroBody(x: number, y: number, z: number, maxHp: number): HeroBody {
+  return {
+    x, y, z, vx: 0, vy: 0, yaw: Math.PI, hp: maxHp, maxHp, wood: 2, maxWood: BASE_MAX_WOOD,
+    walkPhase: 0, attackCd: 0, swingTimer: 0, forgedSwing: false,
+    hurtTimer: 0, knockdownTimer: 0, knockdownFrom: 45, knockVx: 0, knockVy: 0, knockGrace: 0,
+    blinkCd: 0, dashTimer: 0, dashCd: 0, dashVx: 0, dashVy: 0,
+  };
+}
+
+export class Player {
+  constructor(public heroClass: HeroClass, public body: HeroBody) {}
+
+  weapon: WeaponId = "standard";
+  armor: ArmorId = "clothes";
+  hasForgedWeapon = false;
+  gearRolls: Partial<Record<EquipmentId, GearRoll>> = {};
+  /** The day a cavern cache last gave gear. */
+  gearClaimDay = 0;
+  /** Outfits an older save already owned. */
+  legacyArmor: ArmorId[] = [];
+  /** The cave relics carried (`relics.ts`), up to three. */
+  relics: OwnedRelic[] = [];
+  /** Arrows loosed this run, for the rope arrow (every `ROPE_EVERY`th). */
+  skillShots = 0;
+
+  /** The hero sheet's selected item, and the GEAR tab's selected slot. */
+  selectedItem: EquipmentId = "standard";
+  gearSlot: GearSlot = "weapon";
+  /** How many class skills the hero sheet has shown since they came; fewer than the act's marks the newest NEW. */
+  skillsSeen = 1;
+  /** Whether the hero sheet has shown the newly forged weapon. */
+  weaponSeen = false;
+
+  /** Act IV / blizzard winter chill (0..1): builds far from fires, melts near hearth, camps, or torches. */
+  chill = 0;
+  currentZone: TerrainZone = "clearing";
+  /** `animT` when the hero last drank from a healing pot: the renderer plays the heal glow from it. */
+  healFxT = -999;
+
+  /** Where a tap sent the hero. */
+  moveTarget: { x: number; y: number } | null = null;
+  /** Which way a player on another device is steering (up to length 1). This device's own player steers by its keys, stick and finger. */
+  readonly steer = { x: 0, y: 0 };
+}
