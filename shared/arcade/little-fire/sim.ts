@@ -1,6 +1,7 @@
 import { rockRadius, rocksNear } from "./rock-collision";
 import { TENT } from "./systems/refuge";
 import type { AttractMode } from "./attract";
+import type { Felag } from "./net/felag";
 import { ScrollView } from "../pixel/scroll-view";
 import { SlowMotion } from "../pixel/slow-motion";
 import type { CaveBossAttack, CaveBossProfile } from "./cave-boss";
@@ -590,7 +591,7 @@ export class LittleFireSim implements RendererPort {
   showSettings = false;
   settingsFocus = 0;
   /** Title-screen focus for D-pad / Stick / Siri Remote / Arrow-key navigation. */
-  titleFocus: "class" | "valhalla" | "gfx" | "new-run" = "class";
+  titleFocus: "class" | "valhalla" | "gfx" | "new-run" | "felag" = "class";
   /** The projects the current world is built from: the live workspace, or a resumed run's own. */
   projects: ArcadeProject[];
   seed: number;
@@ -940,6 +941,8 @@ export class LittleFireSim implements RendererPort {
   nomadTrade: RimNomad | null = null;
   /** Debug freeze: pauses the clock, AI, fire and particles for inspection (KeyP or tap the phase label). */
   attract?: AttractMode;
+  /** The screens for playing with friends, in the apps that can. */
+  felag?: Felag;
   private wakeKey?: string;
   private wakeTouch = false;
   private wakeStick = false;
@@ -1324,7 +1327,7 @@ export class LittleFireSim implements RendererPort {
     const x0 = Math.round(f.content.cx - totalW / 2);
     // Dock above the start button: button sits at bottom.y-28 (h 20),
     // cards sit 6px above it so the middle of the screen stays clear.
-    const y0 = Math.round(f.bottom.y - 28 - 6 - CLASS_CARD_H);
+    const y0 = Math.round(this.titleRowY - 6 - CLASS_CARD_H);
     return classes.map((id, i) => ({
       id,
       x: x0 + i * (cardW + gap),
@@ -1337,7 +1340,7 @@ export class LittleFireSim implements RendererPort {
   /** The start button; with a saved run waiting it shrinks to NEW RUN, left of CONTINUE on the same row. */
   startButtonRect(): { x: number; y: number; w: number; h: number } {
     const f = hudFrame(this.hud, this.W, this.H);
-    const y = f.bottom.y - 28;
+    const y = this.titleRowY;
     if (this.savedRun) {
       const row = this.titleRow();
       return { x: row.x, y, w: TITLE_NEW_RUN_W, h: 20 };
@@ -1349,11 +1352,25 @@ export class LittleFireSim implements RendererPort {
   /** CONTINUE on the title screen, beside NEW RUN under the class cards, when a saved run is waiting. */
   continueButtonRect(): { x: number; y: number; w: number; h: number } | null {
     if (!this.savedRun) return null;
-    const f = hudFrame(this.hud, this.W, this.H);
     const row = this.titleRow();
     const x = row.x + TITLE_NEW_RUN_W + 6;
-    return { x, y: f.bottom.y - 28, w: row.x + row.w - x, h: 20 };
+    // Where the row reaches the edge of the screen, FELAG takes its end.
+    const { rx } = hudFrame(this.hud, this.W, this.H).content, full = this.felag && !this.felagBelow && rx - (row.x + row.w) < 54;
+    return { x, y: this.titleRowY, w: row.x + row.w - x - (full ? 54 : 0), h: 20 };
   }
+
+  /** The title's way to a game with friends: beside the solo run, or under it on a narrow screen. */
+  felagButtonRect(): { x: number; y: number; w: number; h: number } | null {
+    if (!this.felag) return null;
+    const { content, bottom } = hudFrame(this.hud, this.W, this.H), start = this.startButtonRect(), last = this.continueButtonRect() ?? start;
+    const x = last.x + last.w + 6;
+    if (!this.felagBelow) return { x, y: start.y, w: Math.min(112, content.rx - x), h: 20 };
+    const width = Math.min(148, content.rx - content.lx - 24);
+    return { x: Math.round(content.cx - width / 2), y: bottom.y - 28, w: width, h: 20 };
+  }
+  private get felagBelow(): boolean { return !!this.felag && this.W < this.H; }
+  /** Where the title's solo buttons lie, over the one for playing with friends when it is below. */
+  private get titleRowY(): number { return hudFrame(this.hud, this.W, this.H).bottom.y - (this.felagBelow ? 54 : 28); }
 
   /** The title's Valhalla toggle, once Valhalla has been reached: right of the note line above the cards. */
   valhallaToggleRect(): { x: number; y: number; w: number; h: number } | null {
@@ -1455,7 +1472,7 @@ export class LittleFireSim implements RendererPort {
   /** Claim an action or dash touch independently of the finger driving the drag. */
   pressActionButton(x: number, y: number): boolean {
     if (this.state !== "play" || this.showMap || this.showSheet || this.showSettings || this.npcUnlock || this.storyCard || this.oathChoices ||
-      this.npcTrade || this.nomadTrade || this.cozyMode || this.caveRewardOpen || this.caveExitConfirm) return false;
+      this.npcTrade || this.nomadTrade || this.cozyMode || this.caveRewardOpen || this.caveExitConfirm || this.felag?.calling) return false;
     if (this.isActionButtonHit(x, y)) {
       this.performAction();
       // The button owns this touch even if the attack is still on cooldown.
@@ -3145,6 +3162,7 @@ export class LittleFireSim implements RendererPort {
   down(x: number, y: number): void {
     this.wakeTouch = !!this.attract?.wake();
     if (this.wakeTouch) return;
+    if (this.felag?.down(x, y)) return;
     if (this.showSettings) {
       this.settingsSystem.onDown(x, y);
       return;
@@ -3261,6 +3279,8 @@ export class LittleFireSim implements RendererPort {
         return;
       }
     }
+    const fb = this.felagButtonRect();
+    if (fb && inRect(fb, x, y, 2)) { this.felag!.show(); return; }
     const sb = this.startButtonRect();
     if (x >= sb.x - 8 && x <= sb.x + sb.w + 8 && y >= sb.y - 8 && y <= sb.y + sb.h + 8) {
       this.requestNewRun();
@@ -3535,7 +3555,7 @@ export class LittleFireSim implements RendererPort {
     return Boolean(
       this.showSettings || this.showSheet || this.showMap ||
       this.storyCard || this.oathChoices || this.npcUnlock ||
-      this.npcTrade || this.nomadTrade || this.caveRewardOpen || this.caveExitConfirm,
+      this.npcTrade || this.nomadTrade || this.caveRewardOpen || this.caveExitConfirm || this.felag?.calling,
     );
   }
 
@@ -3660,6 +3680,7 @@ export class LittleFireSim implements RendererPort {
       this.events.push("panel");
       return true;
     }
+    if (this.felag?.key(code, isDown)) return true;
     if (this.showSettings) return this.settingsSystem.onKey(code, isDown);
     if (isDown && code === "KeyG" && !this.hideGraphicsMenu && (this.state === "title" || (this.state === "play" && (!this.hasModalOpen || this.showSheet)))) {
       if (this.state === "play" && !this.showSheet) {
@@ -3699,6 +3720,7 @@ export class LittleFireSim implements RendererPort {
     if (this.oathChoices) return this.onOathKey(code, isDown);
     if (this.trips.ask && isDown && this.answerTrip(code)) return true;
     if (this.showSheet) return this.onSheetKey(code, isDown);
+    if (isDown && this.felag?.callable && this.felag.opens(code)) { this.felag.callOut(); return true; }
 
     const moveKey = LittleFireSim.isMoveKey(code);
     if ((this.cave || this.caveRewardOpen) && !this.onCaveKey(code, isDown, moveKey)) return true;
@@ -3807,7 +3829,8 @@ export class LittleFireSim implements RendererPort {
     }
     if (code === "ArrowUp" || code === "KeyW") {
       const topTarget = this.hideGraphicsMenu ? (this.valhallaReached ? "valhalla" : "class") : "gfx";
-      const next = this.titleFocus === "new-run" ? "class"
+      const next = this.titleFocus === "felag" ? (this.savedRun ? "new-run" : "class")
+        : this.titleFocus === "new-run" ? "class"
         : this.titleFocus === "class" ? (this.valhallaReached ? "valhalla" : topTarget)
         : topTarget;
       if (next !== this.titleFocus) {
@@ -3820,6 +3843,7 @@ export class LittleFireSim implements RendererPort {
       const next = this.titleFocus === "gfx" ? (this.valhallaReached ? "valhalla" : "class")
         : this.titleFocus === "valhalla" ? "class"
         : this.titleFocus === "class" && this.savedRun ? "new-run"
+        : this.felag ? "felag"
         : this.titleFocus;
       if (next !== this.titleFocus) {
         this.titleFocus = next;
@@ -3851,6 +3875,10 @@ export class LittleFireSim implements RendererPort {
     if (code === "Space" || code === "Enter") {
       if (this.titleFocus === "gfx") {
         this.toggleSettings();
+        return true;
+      }
+      if (this.titleFocus === "felag") {
+        this.felag!.show();
         return true;
       }
       if (this.titleFocus === "valhalla" && this.valhallaReached) {

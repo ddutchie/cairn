@@ -5,6 +5,7 @@ import { LittleFireSim, WORLD_R, FIRE_MAX } from "../../../../shared/arcade/litt
 import { BAKE_R } from "../../../../shared/arcade/little-fire/ground";
 import { LittleFireRenderer } from "../../../../shared/arcade/little-fire/render";
 import { Autopilot } from "../../../../shared/arcade/little-fire/autopilot";
+import { Felag } from "../../../../shared/arcade/little-fire/net/felag";
 import { Fellowship } from "../../../../shared/arcade/little-fire/net/session";
 import { PowderRunRenderer } from "../../../../shared/arcade/powder-run/render";
 import { PowderRunSim } from "../../../../shared/arcade/powder-run/sim";
@@ -1013,9 +1014,11 @@ function playByItself() {
       const { ask } = sim.trips;
       if (ask && !ask.yes.has(sim.local)) sim.trips.answer(true);
       if (sim.state === "play") bot.tick(sim);
+      if (ticks % 1800 === 0) sim.felag.press(`call:${(ticks / 1800) % 5}`);
     }
     step();
-    if (ticks++ % 600 === 0) postHost({ type: "link", do: "log", text: fellowship.pulse });
+    if (ticks % 600 === 0) postHost({ type: "link", do: "log", text: fellowship.pulse });
+    if (ticks++ % 1800 === 120) postHost({ type: "link", do: "log", text: `said: ${[...sim.felag.bubbles].map(([id, { text }]) => `${sim.players[id].name} ${text}`).join(", ") || "nothing"}` });
   };
 }
 
@@ -1036,6 +1039,7 @@ function bootGame(boot) {
       if (sceneOnly) setupFireCapture(sim, lastW, lastH, boot.captureScene, boot.captureTicks, boot.captureWeather);
       if (boot.link && boot.standalone) {
         fellowship = new Fellowship(sim, postHost, boot.link.rank, () => performance.now());
+        sim.felag = new Felag(sim, fellowship);
         if (boot.link.auto) playByItself();
       }
       renderer = new LittleFireRenderer(backend, sim);
@@ -1456,7 +1460,7 @@ globalThis.nativeGame = {
     outbox.afterDraw(arcadeFx(), paused);
     outbox.ambience(performance.now(), paused);
     // At the top of the title screen the Apple TV's Menu button belongs to the system (Home).
-    const menuRoot = sim.state === "title" && !sim.attract?.guest && !sim.showSettings && !sim.confirmNewRun && (sim.titleFocus ?? "class") === "class";
+    const menuRoot = sim.state === "title" && !sim.attract?.guest && !sim.showSettings && !sim.felag?.open && !sim.confirmNewRun && (sim.titleFocus ?? "class") === "class";
     if (menuRoot !== lastMenuRoot) {
       lastMenuRoot = menuRoot;
       postHost({ type: "menuRoot", root: menuRoot });

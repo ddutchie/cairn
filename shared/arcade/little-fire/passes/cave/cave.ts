@@ -28,6 +28,7 @@ import type { FrameCtx } from "../frame";
 import { appendSkyBoltLights, drawSkyBolts, skyBoltFlash } from "../projectiles";
 import { drawHearingDebug, drawSlamRings } from "../fx";
 import { HEAL_FX_TICKS, drawFriendsBelow, drawFriendTags, drawHealGlow, drawHeroSkillWisps, drawKnockdownStars, eachFriend, evaluateHero, friendLanterns } from "../hero";
+import { drawBubbles } from "../hud/felag";
 import { drawActionButton, drawBossBar, drawHudHealth } from "../hud/hud";
 import { drawDebugOverlays, recordDebugLights } from "../hud/debug";
 import { drawEnemyHealthBars } from "../hud/overlays";
@@ -788,6 +789,7 @@ export function drawCave(f: CaveFrame): void {
   drawKnockdownStars(f, cam);
   eachFriend(s, () => drawKnockdownStars(f, cam));
   drawFriendTags(f, cam);
+  drawBubbles(f, cam);
   drawUsePointer(f, cam, usable);
   drawDebugOverlays(f, cam);
   prof?.end("world-overlay");

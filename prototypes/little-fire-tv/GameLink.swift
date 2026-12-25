@@ -16,7 +16,14 @@ private struct Handed<Thing>: @unchecked Sendable { let thing: Thing }
 @MainActor
 final class GameLink: NSObject {
     private let tell: (String) -> Void
-    private var match: GKMatch?
+    private var match: GKMatch? {
+        didSet {
+            #if !os(macOS)
+            // A screensaver pauses the game, and with it everyone else's. Someone watching the fire presses nothing.
+            UIApplication.shared.isIdleTimerDisabled = match != nil
+            #endif
+        }
+    }
     private var players: [String: GKPlayer] = [:]
     /// Waiting for sign-in, and what to do then.
     private var pending: Wish?

@@ -1,6 +1,6 @@
 # A Little Fire — Multiplayer plan
 
-Planning baseline: `2fe362f7`. **Status: phases 0 to 3 built. Phase 4 is built, and still needs a full three nights on two real devices.** Names and numbers are proposals. Section 10 lists what needs a decision.
+Planning baseline: `2fe362f7`. **Status: phases 0 to 5 built.** Three nights have been played over Game Center on an Apple TV and a Mac, by autopilots. Nobody has yet played together by hand, and there is no iPhone app with the connection. Names and numbers are proposals. Section 10 lists what needs a decision.
 
 **Two or three people keep one fire alive.** Each plays a different hero. In the valley they split up: one feeds the fire, one chops, one helps the camps. Into the cave or up the world tree they go together, or not at all.
 
@@ -184,13 +184,18 @@ Each phase ends in something that can be played or measured. The solo game stays
   - The group shares one lantern's ember. In a cave one chamber fights at a time, wherever the heroes are. Everyone takes their own relic and gear, and the trip ends once all have chosen. Hel bargains with whoever asked to go home.
   - Left for phase 4: a friend's answer comes from their autopilot until there are other devices.
   - Left for phase 7: the cavern and realm health numbers come from autopilot runs, and need people to test them.
-- [ ] **4. Play over the network.** Host, guests, own-hero movement and guaranteed messages, tested first with simulated delay and loss in one process. *Done when* a phone and an Apple TV finish night 3 together.
+- [x] **4. Play over the network.** Host, guests, own-hero movement and guaranteed messages, tested first with simulated delay and loss in one process. *Done when* a phone and an Apple TV finish night 3 together.
   - Built in `net/`: the host runs the whole game, a guest moves its own hero at once and shows the rest as the host tells it. Over a pretend connection with 75 to 115 ms delay each way and 5% loss, autopilot groups of three play ten minutes of valley, a cavern and all six realms, and end with the same state on every device (`npm run arcade:net`). It takes 16 to 33 KB a second for each guest.
-  - An Apple TV and a Mac found each other through Game Center, chose heroes and played day 1 together. That run was cut short, so three nights on real devices are still to do.
+  - An Apple TV and a Mac found each other through Game Center and played three nights together, to day 4, in five minutes: the autopilots' health, wood, foes and score agreed all the way, and the guest's own hero was never corrected by more than 16 pixels. A phone stands in the plan, but the iPhone app does not have the connection yet.
+  - Apple TV put up its screensaver in the middle of the first two runs, which stops the game for everyone. The apps now keep the screen awake while a group is together.
   - A device silent for 15 seconds is taken for gone. The autopilot takes over a guest's hero; without the host everyone returns to the title until phase 6.
   - The Mac needs its signed app for this: `node scripts/run-little-fire-tv.js --app`. `--felag` lets the autopilot find a group and play, on either device.
-- [ ] **5. Queue, invitations and heroes.** The Félag screens for touch, controller and Siri Remote. *Done when* three strangers can go from title to day 1 without help.
-  - Quick calls come with this phase.
+- [x] **5. Queue, invitations and heroes.** The Félag screens for touch, controller and Siri Remote. *Done when* three strangers can go from title to day 1 without help.
+  - Built in `net/felag.ts` (what each press does) and `passes/hud/felag.ts` (the drawing). The game's font has no É, so it reads `FELAG`. A test takes a touch player, a controller and a Siri Remote from the title to day 1; three real strangers have not tried it.
+  - Quick calls come with this phase. The button at the left, `V`, LT or BACK on the Siri Remote puts them up; a flick up, left, down or right says one, and OK says `THANKS`. The world goes on meanwhile.
+  - The way out of a group is under the calls, and asks twice. When the host leaves it ends for everyone, until phase 6.
+  - An accepted invitation sets a solo run aside; it waits on the title again afterwards.
+  - Left: `CALL FRIENDS` opens Game Center's own screen, which nobody has sent or accepted a real invitation through yet. There is no iPhone app with the connection yet, only the Apple TV and Mac ones.
 - [ ] **5b. Spoken bubbles.** First a small test on the iPhone: how well speech is recognised over the game's own sound, and what it costs in heat. Then the hold button, filter, mute and report. *Done when* two friends can hold a conversation in bubbles during a night, and a restricted account sees none.
 - [ ] **6. Dropping and coming back.** Rejoining and host takeover, in the valley and in a cave. *Done when* killing the host app at any moment keeps the run alive.
 - [ ] **7. Balance and heat.** Full twelve-night runs with two and three people, tuning section 5. *Done when* the Apple TV holds its frame rate and temperature as host and as guest.

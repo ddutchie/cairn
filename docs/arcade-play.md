@@ -104,6 +104,12 @@ npm run arcade:cave-sweep -- 3,5,7 melee 8 lean,par,strong --runs
 
 `scripts/arcade-play/cave-sweep.ts` gears the hero as a run would be by each day (hero level, camp crafts, armour, the forged weapon and relics) at three tiers (`lean`, `par`, `strong`), then sends the cave bot through freshly seeded caverns. Per day, tier and class it prints how many runs cleared and fell, the health share on reaching the boss, at its lowest and at the end, the worst room's cost, foes met and time taken. `--runs` lists every run that fell or timed out, with where it stalled. The bot never panics, so read the numbers as a floor: if it reaches the boss near full health, a player will too.
 
+## A Little Fire with friends
+
+`npm run arcade:net -- [world] [day] [minutes] [cave|realm]` plays autopilots on three devices over a pretend connection with delay and loss, then compares every device's game with the host's. `group-run.ts` and `group-trip.ts` in `scripts/arcade-play/` do the same on one device.
+
+`node scripts/arcade-play/run-ts.mjs scripts/arcade-play/felag-shot.ts out.png [480x270] [touch|pointer|gamepad|remote]` draws the screens for playing with friends on one sheet. For a real connection see [the Apple TV prototype](../prototypes/little-fire-tv/README.md).
+
 ## Screen-space acoustics in A Little Fire
 
 For new games, see the [arcade audio integration guide](arcade-new-game.md#arcade-audio).

@@ -1,0 +1,208 @@
+import { describe, expect, it } from "vitest";
+import type { LittleFireSim } from "../sim";
+import { BUBBLE_TICKS, CALLS, LONG_WAIT } from "./felag";
+import { devices } from "./test-devices";
+
+const tap = (sim: LittleFireSim, code: string) => { sim.setKey(code, true); sim.setKey(code, false); };
+/** Touch a button of the screens by its name. */
+const touch = (sim: LittleFireSim, id: string) => {
+  const button = sim.felag!.buttons.find(b => b.id === id);
+  if (!button) throw new Error(`no ${id} on ${sim.felag!.screen}`);
+  sim.down(button.x + button.w / 2, button.y + button.h / 2);
+  sim.up();
+};
+const flick = (sim: LittleFireSim, x: number, y: number) => { sim.setStick(x, y); sim.setStick(0, 0); };
+const click = (sim: LittleFireSim) => tap(sim, "RemoteClick");
+
+/** Two devices in a run together: the first hosts. */
+function together() {
+  const group = devices([2, 1]), { all: [host, guest], pass } = group;
+  for (const { fellowship } of [host, guest]) fellowship.seek();
+  pass(2);
+  host.fellowship.choose("range"); pass(0.5); guest.fellowship.choose("melee"); pass(1);
+  for (const { fellowship } of [host, guest]) fellowship.setReady(true);
+  pass(2);
+  for (const { sim } of [host, guest]) { sim.storyCard = null; }
+  pass(0.5);
+  return { ...group, host, guest };
+}
+
+describe("the way into a fellowship", () => {
+  it("takes three strangers from the title to day 1 by touch, controller and Siri Remote", () => {
+    const { all: [phone, pad, remote], pass } = devices([1, 2, 3]);
+    pad.sim.setControllerConnected("gamepad");
+    remote.sim.setControllerConnected("remote");
+
+    const way = phone.sim.felagButtonRect()!;
+    phone.sim.down(way.x + 5, way.y + 5); phone.sim.up();
+    touch(phone.sim, "find");
+    pass(1);
+    expect(phone.sim.felag!.screen).toBe("wait");
+
+    flick(pad.sim, 0, -1);
+    expect(pad.sim.titleFocus).toBe("felag");
+    tap(pad.sim, "Space"); tap(pad.sim, "Space");
+    flick(remote.sim, 0, -1); click(remote.sim); click(remote.sim);
+    pass(2);
+    expect([phone, pad, remote].map(d => d.sim.felag!.screen)).toEqual(["heroes", "heroes", "heroes"]);
+
+    // Each takes one, whatever was left; a hero that is taken is passed over.
+    const taken = phone.fellowship.friends.find(f => !f.me && f.hero)?.hero;
+    if (taken) touch(phone.sim, `hero:${taken}`);
+    pass(0.5);
+    for (const { sim, fellowship } of [pad, remote]) {
+      if (!fellowship.pick) flick(sim, 1, 0);
+      pass(1);
+    }
+    if (!phone.fellowship.pick) touch(phone.sim, `hero:${["range", "magic", "melee"].find(h => phone.fellowship.free(h as never))}`);
+    pass(1);
+    touch(phone.sim, "ready"); tap(pad.sim, "Space"); click(remote.sim);
+    pass(1.5);
+    expect([phone, pad, remote].map(d => [d.fellowship.stage, d.sim.state, d.sim.day, d.sim.felag!.screen])).toEqual(Array(3).fill(["playing", "play", 1, "closed"]));
+    expect(new Set(phone.sim.players.map(p => p.heroClass)).size).toBe(3);
+  }, 20_000);
+
+  it("is left with one press, and offers a run alone after a long wait", () => {
+    const { all: [a], pass } = devices([1]);
+    a.sim.setControllerConnected("remote");
+    a.sim.felag!.show();
+    click(a.sim);
+    pass(1);
+    tap(a.sim, "Escape");
+    expect([a.fellowship.stage, a.sim.felag!.screen]).toEqual(["off", "menu"]);
+    click(a.sim);
+    pass(LONG_WAIT / 60 + 2);
+    expect(a.sim.felag!.buttons.map(b => b.id)).toEqual(["wait", "alone"]);
+    click(a.sim);
+    pass(1);
+    expect(a.sim.felag!.longWait).toBe(false);
+    pass(LONG_WAIT / 60 + 1);
+    flick(a.sim, 1, 0); click(a.sim);
+    pass(0.5);
+    expect([a.fellowship.stage, a.sim.state, a.sim.players.length, a.sim.felag!.screen]).toEqual(["off", "play", 1, "closed"]);
+  }, 20_000);
+
+  it("sets a solo run aside for an accepted invitation, and gives it back", () => {
+    const { all: [a, b], pass } = devices([1, 2]);
+    a.sim.startGame("range");
+    pass(1);
+    a.in = true;
+    a.fellowship.hear({ type: "link", is: "found", me: "p0" });
+    pass(0.2);
+    expect([a.sim.state, a.sim.felag!.open]).toEqual(["title", true]);
+    expect(a.sim.savedRun?.heroClass).toBe("range");
+    tap(a.sim, "Escape");
+    expect([a.sim.felag!.open, b.fellowship.stage]).toEqual([false, "off"]);
+    expect(a.sim.continueRun()).toBe(true);
+  });
+
+  it("says why it ended, and stays out of the solo game", () => {
+    const { all: [a], pass } = devices([1]);
+    a.refuse = 9;
+    a.sim.felag!.show();
+    touch(a.sim, "find");
+    pass(12);
+    expect([a.sim.felag!.screen, a.fellowship.note]).toEqual(["menu", "NOT SIGNED IN"]);
+    tap(a.sim, "Escape");
+    a.sim.startGame("range");
+    a.sim.storyCard = null;
+    tap(a.sim, "KeyV");
+    expect(a.sim.felag!.calling).toBe(false);
+    expect(a.sim.felag!.callable).toBe(false);
+  }, 20_000);
+
+  it("keeps every button on the screen and apart, whatever its shape", () => {
+    for (const [w, h] of [[480, 270], [390, 180], [180, 390], [320, 240]]) {
+      const { all: [a, b], pass } = devices([1, 2]);
+      const check = () => {
+        const { buttons } = a.sim.felag!;
+        for (const r of buttons) expect(r.x >= 0 && r.y >= 0 && r.x + r.w <= w && r.y + r.h <= h, `${r.id} at ${w}x${h}`).toBe(true);
+        for (const r of buttons) for (const q of buttons) if (r !== q) expect(r.x + r.w <= q.x || q.x + q.w <= r.x || r.y + r.h <= q.y || q.y + q.h <= r.y, `${r.id} and ${q.id} at ${w}x${h}`).toBe(true);
+      };
+      a.sim.resize(w, h);
+      const way = a.sim.felagButtonRect()!, start = a.sim.startButtonRect();
+      expect(way.x + way.w <= w && way.y + way.h <= h).toBe(true);
+      expect(way.x >= start.x + start.w || way.y >= start.y + start.h).toBe(true);
+      // With every hero won and a run waiting, the row is at its longest.
+      a.sim.masteredClasses = new Set(["range", "magic", "melee"]);
+      a.sim.savedRun = { day: 12, heroClass: "range" } as never;
+      const full = a.sim.felagButtonRect()!, cont = a.sim.continueButtonRect()!;
+      expect(full.w >= 40 && full.x + full.w <= w && (full.x >= cont.x + cont.w || full.y >= cont.y + cont.h) && cont.w >= 80, `title at ${w}x${h}`).toBe(true);
+      a.sim.savedRun = null;
+      a.sim.felag!.show(); check();
+      a.fellowship.seek(); pass(1); check();
+      b.fellowship.seek(); pass(1); check();
+      a.fellowship.choose("magic"); pass(0.5); b.fellowship.choose("range"); pass(0.5);
+      a.fellowship.setReady(true); b.fellowship.setReady(true); pass(1.5);
+      a.sim.storyCard = null;
+      a.sim.felag!.callOut(); check();
+    }
+  }, 20_000);
+});
+
+describe("quick calls", () => {
+  it("reach the others, fade, and are said by flick, key or touch", () => {
+    const { host, guest, pass } = together();
+    host.sim.setControllerConnected("gamepad");
+    tap(host.sim, "KeyV");
+    expect(host.sim.felag!.calling).toBe(true);
+    flick(host.sim, 0, 1);
+    pass(0.5);
+    const from = host.sim.local.id;
+    expect(guest.sim.felag!.bubbles.get(from)?.text).toBe("HELP");
+    expect(host.sim.felag!.bubbles.get(from)?.text).toBe("HELP");
+    pass(BUBBLE_TICKS / 60 + 1);
+    expect(guest.sim.felag!.bubbles.size + host.sim.felag!.bubbles.size).toBe(0);
+
+    guest.sim.setControllerConnected("remote");
+    tap(guest.sim, "Escape"); click(guest.sim);
+    pass(0.5);
+    expect(host.sim.felag!.bubbles.get(guest.sim.local.id)?.text).toBe("THANKS");
+    pass(1);
+    guest.sim.setControllerConnected(false);
+    const { callButton } = guest.sim.felag!;
+    guest.sim.down(callButton.x + 3, callButton.y + 3); guest.sim.up();
+    touch(guest.sim, "call:3");
+    pass(0.5);
+    expect(host.sim.felag!.bubbles.get(guest.sim.local.id)?.text).toBe(CALLS[3]);
+  }, 20_000);
+
+  it("say nothing by a stick or key already held, and never stop the world", () => {
+    const { host, pass } = together(), { sim } = host;
+    sim.setControllerConnected("gamepad");
+    sim.setStick(1, 0);
+    tap(sim, "KeyV");
+    sim.setStick(0.9, 0.1);
+    const at = sim.cycleTick;
+    pass(0.5);
+    expect([sim.felag!.calling, sim.felag!.bubbles.size]).toEqual([true, 0]);
+    expect(sim.cycleTick).toBeGreaterThan(at + 20);
+    sim.setStick(0, 0); sim.setStick(-1, 0);
+    expect(sim.felag!.bubbles.get(sim.local.id)?.text).toBe("COME HERE");
+    sim.setStick(0, 0);
+    sim.setKey("KeyD", true);
+    tap(sim, "KeyV"); sim.setKey("KeyD", true);
+    expect(sim.felag!.calling).toBe(true);
+    sim.setKey("KeyD", false);
+    tap(sim, "Escape");
+    expect(sim.felag!.calling).toBe(false);
+  }, 20_000);
+
+  it("hold the way out, asked twice", () => {
+    const { host, guest, pass } = together(), { sim } = guest;
+    sim.setControllerConnected("remote");
+    tap(sim, "Escape"); tap(sim, "KeyC");
+    expect([sim.felag!.sure, guest.fellowship.stage]).toEqual([true, "playing"]);
+    tap(sim, "KeyC");
+    pass(1);
+    expect([guest.fellowship.stage, sim.state, sim.felag!.screen]).toEqual(["off", "title", "closed"]);
+    expect([host.fellowship.stage, host.sim.players.filter(p => p.mind).length]).toEqual(["playing", 1]);
+  }, 20_000);
+
+  it("are ignored when they make no sense", () => {
+    const { host, guest, pass } = together();
+    for (const text of ["C9", "C-1", "Cx", "C"]) guest.fellowship.send("p0", text, true);
+    pass(0.5);
+    expect([...host.sim.felag!.bubbles.values()].filter(b => b.text !== "HELP")).toEqual([]);
+  }, 20_000);
+});

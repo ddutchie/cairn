@@ -21,6 +21,7 @@ import { evaluateFoe, foeTint } from "../foes";
 import type { FrameCtx } from "../frame";
 import { drawSlamRings } from "../fx";
 import { drawFriendTags, drawKnockdownStars, eachFriend } from "../hero";
+import { drawBubbles } from "../hud/felag";
 import { drawEnemyHealthBars } from "../hud/overlays";
 import { drawProjectiles } from "../projectiles";
 
@@ -129,6 +130,7 @@ export function drawRealmOverlay(f: FrameCtx): void {
   drawKnockdownStars(f, cam);
   eachFriend(s, () => drawKnockdownStars(f, cam));
   drawFriendTags(f, cam);
+  drawBubbles(f, cam);
 }
 
 /** Subtle rising ember/vapor motes when the hero is warmed by a post, forge, or hot spring. */

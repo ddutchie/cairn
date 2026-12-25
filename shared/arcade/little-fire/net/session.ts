@@ -68,6 +68,10 @@ export class Fellowship implements Link {
   private host = "";
   private savedRun: LittleFireSim["savedRun"] = null;
   private readonly simStep: () => void;
+  /** Everyone's id, in the order of the players in the game. */
+  private seats: string[] = [];
+  /** A friend has made a quick call: which player, and which call. */
+  called: (player: number, call: number) => void = () => {};
 
   /** `rank`: how well this device would host. The highest does; the group stays put when it is a tie. */
   constructor(private readonly sim: LittleFireSim, private readonly post: (wish: LinkWish) => void, private readonly rank: number,
@@ -113,6 +117,11 @@ export class Fellowship implements Link {
     this.helloAt = 0;
   }
 
+  /** Tell everyone one of the quick calls. */
+  call(index: number): void {
+    if (this.stage === "playing") for (const id of this.peers) this.send(id, `C${index}`, true);
+  }
+
   // ── What the screen shows ──────────────────────────────────────────────────
 
   /** Whether nobody else has this hero. */
@@ -142,7 +151,11 @@ export class Fellowship implements Link {
     if (news.is === "got") {
       if (!this.here.has(news.from)) return;
       if (news.text[0] === "H") this.greet(news.from, news.text);
-      else if (this.stage === "playing") this.inbox.push([news.from, news.text]);
+      else if (this.stage !== "playing") return;
+      else if (news.text[0] === "C") {
+        const player = this.seats.indexOf(news.from);
+        if (player >= 0) this.called(player, Number(news.text.slice(1)));
+      } else this.inbox.push([news.from, news.text]);
       return;
     }
     // An invitation can be accepted at any time; anything else is about a search already given up.
@@ -276,6 +289,7 @@ export class Fellowship implements Link {
     const { sim } = this, mine = seats.findIndex(([id]) => id === this.me);
     this.savedRun = sim.ownRun;
     this.host = host;
+    this.seats = seats.map(([id]) => id);
     this.inbox = [];
     this.post({ type: "link", do: "close" });
     this.to("playing");

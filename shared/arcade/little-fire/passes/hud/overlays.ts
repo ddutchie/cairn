@@ -17,6 +17,7 @@ import { OATH_BY_ID, oathTier, type OathId, type OathTier } from "../../oaths";
 import { bridgeBounds, type StoryCard, type NpcUnlock, type RimNomad, type WandererCamp } from "../../sim";
 import type { FrameCtx } from "../frame";
 import { drawFriendTags, drawKnockdownStars, eachFriend } from "../hero";
+import { drawBubbles } from "./felag";
 import { drawUsePointer } from "../usable";
 import { type ValleyFrame, valleyUsables } from "../usables";
 
@@ -332,6 +333,7 @@ export function drawWorldOverlays(f: OverlaysFrame & ValleyFrame): void {
   drawKnockdownStars(f, cam);
   eachFriend(s, () => drawKnockdownStars(f, cam));
   drawFriendTags(f, cam);
+  drawBubbles(f, cam);
 
   // Bridge project sign labels when near a crossing
   for (const b of s.bridges) {

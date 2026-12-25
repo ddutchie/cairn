@@ -89,7 +89,7 @@ export function drawCharacterFrame(
 
 
 /** A class's emblem in a disc of its cloak colour: the bow, the staff, the axe, or the keeper's sun. */
-function drawClassEmblem(f: PanelsFrame, cls: HeroClass, ix: number, iy: number): void {
+export function drawClassEmblem(f: PanelsFrame, cls: HeroClass, ix: number, iy: number): void {
   const spec = HERO_SPECS[cls];
   f.circle(ix, iy, 9, spec.cloak, 0.7);
   if (cls === "range") {
@@ -194,6 +194,17 @@ export function drawTitle(f: PanelsFrame): void {
       keyBadge: s.titleFocus === "class" ? (remote ? "OK" : pad ? "A" : pointer ? "ENT" : null) : null,
       pulse: s.titleFocus === "class" && ((s.t >> 4) & 1) === 1,
       depth: 3,
+    });
+  }
+
+  const felag = s.felagButtonRect();
+  if (felag) {
+    const focused = s.titleFocus === "felag";
+    if (focused) f.strokeRect(felag.x - 2, felag.y - 2, felag.w + 4, felag.h + 4, "#fff2a0");
+    const full = "FELAG · PLAY TOGETHER";
+    f.bevelButton(felag, textWidth(full) + (focused ? 22 : 0) <= felag.w - 4 ? full : "FELAG", {
+      shape: "chamfer", bg: "#24425e", accent: focused ? "#fff2a0" : "#8fd0ff", fg: "#e8f4ff",
+      keyBadge: focused ? (remote ? "OK" : pad ? "A" : pointer ? "ENT" : null) : null, depth: 3,
     });
   }
 

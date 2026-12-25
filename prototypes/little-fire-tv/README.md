@@ -21,6 +21,8 @@ What this does:
 
 Useful flags:
 - `node scripts/run-little-fire-tv.js --build-only` — compile without launching.
+- `node scripts/run-little-fire-tv.js --app` — build and open the signed app in `~/Applications` instead. Only this one can play with friends, since Game Center needs a signed app.
+- `node scripts/run-little-fire-tv.js --app -- --felag` — the autopilot finds a group and plays, printing how it goes on `FELAG` lines. The Apple TV app takes `--felag` too. Each device needs its own Game Center account, and a display that is off stops the game.
 - `node scripts/run-little-fire-tv.js --force` — force Swift recompilation.
 
 Saves, best score, and graphics settings persist in:
@@ -176,7 +178,7 @@ xcrun devicectl device install app --device "$UDID" \
 
 # Night 8 stress bench (prints fps, missed refreshes, GPU/JS p50/p95/p99, per-pass GPU ms, thermal)
 xcrun devicectl device process launch --device "$UDID" --console --terminate-existing \
-  com.cairn.alittlefire.tv -- --bench-night 8 --bench-exit
+  com.cairn.alittlefire -- --bench-night 8 --bench-exit
 ```
 
 Useful A/B flags after `--`: `--quality low|balanced|high`, `--taau-pct 50|67`, `--gi-full`, `--bench-cave`.
@@ -187,7 +189,7 @@ To check whether the A19 GPU is staying at its lowest clock state (`Minimum`) wi
 rm -rf /tmp/tv-perf.trace
 xcrun xctrace record --device "$UDID" --template 'Game Performance' \
   --time-limit 45s --output /tmp/tv-perf.trace \
-  --launch -- com.cairn.alittlefire.tv --bench-night 8 --bench-exit
+  --launch -- com.cairn.alittlefire --bench-night 8 --bench-exit
 
 # Export GPU P-states, thermal state, and app CPU %
 xcrun xctrace export --input /tmp/tv-perf.trace \
