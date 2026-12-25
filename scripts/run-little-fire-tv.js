@@ -10,6 +10,7 @@
  *   node scripts/run-little-fire-tv.js               # build (if needed) and launch
  *   node scripts/run-little-fire-tv.js --build-only  # compile only
  *   node scripts/run-little-fire-tv.js --force       # force recompile
+ *   node scripts/run-little-fire-tv.js --app         # build the signed app instead, which can play with friends
  *   node scripts/run-little-fire-tv.js -- --no-rt    # pass args to the game (A12-style low path)
  */
 
@@ -40,6 +41,7 @@ const SWIFT_SOURCES = [
   path.join(ROOT, "mobile/modules/native-arcade/ios/NativeGameView.swift"),
   path.join(ROOT, "mobile/modules/native-arcade/ios/NativeGameShaders.swift"),
   path.join(ROOT, "prototypes/little-fire-tv/GameControllerDriver.swift"),
+  path.join(ROOT, "prototypes/little-fire-tv/GameLink.swift"),
   path.join(ROOT, "prototypes/little-fire-tv/SaveStore.swift"),
   path.join(ROOT, "prototypes/little-fire-tv/SoundEngine.swift"),
   path.join(ROOT, "prototypes/little-fire-tv/PerfOverlay.swift"),
@@ -65,6 +67,26 @@ execFileSync(process.execPath, [path.join(ROOT, "scripts/bake-little-fire-audio.
   stdio: "inherit",
 });
 
+// Game Center only answers a signed app with its own identifier, so games with friends need the real thing.
+if (args.has("--app")) {
+  // The xcodeproj gem comes with CocoaPods.
+  const pods = fs.globSync("/opt/homebrew/Cellar/cocoapods/*/libexec").at(-1);
+  const out = path.join(os.tmpdir(), "cairn-little-fire-mac");
+  const project = execFileSync("/opt/homebrew/opt/ruby/bin/ruby", [path.join(ROOT, "prototypes/little-fire-tv/make-project.rb"), out],
+    { encoding: "utf8", env: { ...process.env, GEM_HOME: pods } }).trim().split("\n").at(-1);
+  execFileSync("xcodebuild", ["-quiet", "-project", project, "-scheme", "ALittleFireMac", "-configuration", "Release",
+    "-destination", `platform=macOS,arch=${process.arch === "x64" ? "x86_64" : "arm64"}`, "-derivedDataPath", path.join(out, "build"),
+    "-allowProvisioningUpdates", "build"], { stdio: "inherit" });
+  // Game Center refused an app run from the temporary folder.
+  const app = path.join(os.homedir(), "Applications/A Little Fire.app");
+  fs.mkdirSync(path.dirname(app), { recursive: true });
+  fs.rmSync(app, { recursive: true, force: true });
+  execFileSync("ditto", [path.join(out, "build/Build/Products/Release/ALittleFireMac.app"), app]);
+  console.log(`[little-fire-tv] built ${app}`);
+  if (!buildOnly) spawn(path.join(app, "Contents/MacOS/ALittleFireMac"), gameArgs, { stdio: "inherit" }).on("exit", code => process.exit(code ?? 0));
+  return;
+}
+
 // 2. Compile the standalone Swift prototype if out of date.
 const needBuild = force || !fs.existsSync(OUT_BIN) || fs.statSync(OUT_BIN).mtimeMs < newestMtime([...SWIFT_SOURCES, __filename]);
 if (needBuild) {
@@ -87,6 +109,7 @@ if (needBuild) {
       "-framework", "AVFoundation",
       "-framework", "Foundation",
       "-framework", "GameController",
+      "-framework", "GameKit",
       "-framework", "JavaScriptCore",
       "-framework", "Metal",
       "-framework", "MetalFX",

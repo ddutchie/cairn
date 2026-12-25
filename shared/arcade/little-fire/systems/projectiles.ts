@@ -6,7 +6,7 @@ import { PITCH_BURN, STORM_GLASS_REACH, STORM_GLASS_SHARE } from "../relics";
 import { clamp } from "../../pixel/kinds";
 import { SPIT_SPLASH } from "../foes/spitter";
 import { FOES } from "../foes";
-import type { Enemy, Projectile } from "../sim";
+import type { Enemy, FoeShot, Projectile } from "../sim";
 import {
   BURN_SHARE, BURN_TICKS, CHAIN_RANGE, CHAIN_SHARE, ROPE_BOSS_TICKS, ROPE_TICKS,
 } from "../skills";
@@ -15,13 +15,22 @@ import type { SimCtx } from "./ctx";
 export type ProjectileCtx = Pick<SimCtx,
   | "breakCavePot" | "burst" | "lineIsClear" | "damageEnemy" | "enemies" | "fire" | "stage"
   | "foeShots" | "gearBurst" | "hasSkill" | "hero" | "turnToOwner" | "turnBack" | "eachStanding" | "relicLevel" | "particles" | "pops" | "projectiles" | "rand" | "soundAt" | "strikeFire"
-  | "strikeHero" | "surfaceZ" | "t">;
+  | "leap" | "shotSpark" | "strikeHero" | "surfaceZ" | "t">;
 
 /** The axe heads back to the hand, with this long to get there. */
 function turnAxe(p: Projectile): void {
   if (p.returning) return;
   p.returning = true;
   p.life = 120;
+}
+
+/** A glob flies on a tick along its arc. True when it lands. */
+export function flyFoeShot(shot: FoeShot): boolean {
+  const u = ++shot.age / shot.life;
+  shot.x = shot.x0 + (shot.tx - shot.x0) * u;
+  shot.y = shot.y0 + (shot.ty - shot.y0) * u;
+  shot.z = shot.z0 + (shot.tz - shot.z0) * u + Math.sin(Math.PI * u) * 34;
+  return u >= 1;
 }
 
 export class ProjectileSystem {
@@ -65,19 +74,7 @@ export class ProjectileSystem {
       p.life--;
 
       if (p.cls === "magic" && (this.ctx.t & 1) === 0) {
-        this.ctx.particles.push({
-          x: p.x + (this.ctx.rand() - 0.5) * 4,
-          y: p.y + (this.ctx.rand() - 0.5) * 4,
-          z: p.z,
-          vx: (this.ctx.rand() - 0.5) * 0.4,
-          vy: (this.ctx.rand() - 0.5) * 0.4,
-          vz: 0.3,
-          size: 2,
-          color: p.forged ? "#ffad58" : p.color,
-          life: 14,
-          maxLife: 14,
-          kind: "spark",
-        });
+        this.ctx.shotSpark(p);
       }
 
       const room = this.ctx.stage?.world;
@@ -181,15 +178,7 @@ export class ProjectileSystem {
     }
     if (!next) return;
     const dx = next.x - from.x, dy = next.y - from.y, l = Math.hypot(dx, dy) || 1;
-    // A run of sparks along the leap.
-    const steps = Math.max(3, Math.round(l / 8));
-    for (let k = 1; k < steps; k++) {
-      const u = k / steps;
-      this.ctx.particles.push({
-        x: from.x + dx * u, y: from.y + dy * u, z: from.z + 10 + (next.z - from.z) * u + Math.sin(u * Math.PI) * 6,
-        vx: 0, vy: 0, vz: 0.2, size: 2, color: p.forged ? "#ffad58" : "#9ff7ea", life: 12, maxLife: 12, kind: "spark",
-      });
-    }
+    this.ctx.leap(from, next, p.forged ? "#ffad58" : "#9ff7ea");
     this.ctx.damageEnemy(next, Math.max(1, Math.round(p.damage * Math.max(CHAIN_SHARE, STORM_GLASS_SHARE[glass]))), dx / l, dy / l, true, false);
   }
 
@@ -209,11 +198,7 @@ export class ProjectileSystem {
   stepFoeShots(): void {
     for (let i = this.ctx.foeShots.length - 1; i >= 0; i--) {
       const shot = this.ctx.foeShots[i];
-      const u = ++shot.age / shot.life;
-      shot.x = shot.x0 + (shot.tx - shot.x0) * u;
-      shot.y = shot.y0 + (shot.ty - shot.y0) * u;
-      shot.z = shot.z0 + (shot.tz - shot.z0) * u + Math.sin(Math.PI * u) * 34;
-      if (u < 1) continue;
+      if (!flyFoeShot(shot)) continue;
       this.ctx.foeShots.splice(i, 1);
       this.ctx.soundAt("foe-spit-splash", { x: shot.tx, y: shot.ty });
       this.ctx.burst(shot.tx, shot.ty, shot.tz + 3, shot.cave ? "#9ff1ff" : "#ff9a3d", 9);

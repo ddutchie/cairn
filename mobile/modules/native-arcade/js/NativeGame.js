@@ -4,6 +4,8 @@ import { AstroMinerSim } from "../../../../shared/arcade/astro-miner/sim";
 import { LittleFireSim, WORLD_R, FIRE_MAX } from "../../../../shared/arcade/little-fire/sim";
 import { BAKE_R } from "../../../../shared/arcade/little-fire/ground";
 import { LittleFireRenderer } from "../../../../shared/arcade/little-fire/render";
+import { Autopilot } from "../../../../shared/arcade/little-fire/autopilot";
+import { Fellowship } from "../../../../shared/arcade/little-fire/net/session";
 import { PowderRunRenderer } from "../../../../shared/arcade/powder-run/render";
 import { PowderRunSim } from "../../../../shared/arcade/powder-run/sim";
 import { TideglassRenderer } from "../../../../shared/arcade/tideglass/render";
@@ -79,6 +81,8 @@ const noop = () => {};
 // The game: booted by the app with an ArcadeBootPayload (shared/arcade/bridge.ts), or the
 // prototype's Night 8 fixture when nothing boots it.
 let sim, renderer, outbox;
+/** Games with friends, where the app can find them. */
+let fellowship = null;
 let paused = false;
 /** `--bench-cave`: the scripted profiling run (shared/arcade/little-fire/bench.ts). */
 let bench = null;
@@ -998,6 +1002,23 @@ subscribeArcadeFx(() => {
 });
 
 let sceneOnly = false;
+/** `--felag`: look for a group, play the hero by itself and say how it goes, to test a real connection hands off. */
+function playByItself() {
+  const bot = new Autopilot(), step = sim.step;
+  let ticks = 0;
+  sim.step = () => {
+    if (fellowship.stage === "off" && ticks % 300 === 0) fellowship.seek();
+    if (fellowship.stage === "gathering" && fellowship.friends.length > 1) fellowship.setReady(true);
+    if (fellowship.stage === "playing") {
+      const { ask } = sim.trips;
+      if (ask && !ask.yes.has(sim.local)) sim.trips.answer(true);
+      if (sim.state === "play") bot.tick(sim);
+    }
+    step();
+    if (ticks++ % 600 === 0) postHost({ type: "link", do: "log", text: fellowship.pulse });
+  };
+}
+
 function bootGame(boot) {
   sceneOnly = boot?.id === "little-fire" && !!boot.captureScene;
   if (boot) {
@@ -1013,6 +1034,10 @@ function bootGame(boot) {
     if (boot.id === "little-fire") {
       sim = new LittleFireSim({ ...spec, save: boot.save, standalone: Boolean(boot.standalone), controller: boot.controller ?? false });
       if (sceneOnly) setupFireCapture(sim, lastW, lastH, boot.captureScene, boot.captureTicks, boot.captureWeather);
+      if (boot.link && boot.standalone) {
+        fellowship = new Fellowship(sim, postHost, boot.link.rank, () => performance.now());
+        if (boot.link.auto) playByItself();
+      }
       renderer = new LittleFireRenderer(backend, sim);
     } else if (boot.id === "powder-run") {
       sim = new PowderRunSim(spec);
@@ -1072,7 +1097,8 @@ globalThis.nativeGame = {
   /** A HostToGameMsg as JSON. Size comes from the view's own layout, while HUD insets come from the host. */
   command(json) {
     const msg = JSON.parse(json);
-    if (msg.type === "resize") {
+    if (msg.type === "link") fellowship?.hear(msg);
+    else if (msg.type === "resize") {
       hostHud = msg.hud;
       renderer.resize(lastW, lastH, hostHud);
     } else if (msg.type === "pause") {

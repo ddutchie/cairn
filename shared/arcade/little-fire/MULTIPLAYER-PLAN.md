@@ -1,6 +1,6 @@
 # A Little Fire — Multiplayer plan
 
-Planning baseline: `2fe362f7`. **Status: phases 0 and 1 built.** Names and numbers are proposals. Section 10 lists what needs a decision.
+Planning baseline: `2fe362f7`. **Status: phases 0 to 3 built. Phase 4 is built, and still needs a full three nights on two real devices.** Names and numbers are proposals. Section 10 lists what needs a decision.
 
 **Two or three people keep one fire alive.** Each plays a different hero. In the valley they split up: one feeds the fire, one chops, one helps the camps. Into the cave or up the world tree they go together, or not at all.
 
@@ -185,6 +185,10 @@ Each phase ends in something that can be played or measured. The solo game stays
   - Left for phase 4: a friend's answer comes from their autopilot until there are other devices.
   - Left for phase 7: the cavern and realm health numbers come from autopilot runs, and need people to test them.
 - [ ] **4. Play over the network.** Host, guests, own-hero movement and guaranteed messages, tested first with simulated delay and loss in one process. *Done when* a phone and an Apple TV finish night 3 together.
+  - Built in `net/`: the host runs the whole game, a guest moves its own hero at once and shows the rest as the host tells it. Over a pretend connection with 75 to 115 ms delay each way and 5% loss, autopilot groups of three play ten minutes of valley, a cavern and all six realms, and end with the same state on every device (`npm run arcade:net`). It takes 16 to 33 KB a second for each guest.
+  - An Apple TV and a Mac found each other through Game Center, chose heroes and played day 1 together. That run was cut short, so three nights on real devices are still to do.
+  - A device silent for 15 seconds is taken for gone. The autopilot takes over a guest's hero; without the host everyone returns to the title until phase 6.
+  - The Mac needs its signed app for this: `node scripts/run-little-fire-tv.js --app`. `--felag` lets the autopilot find a group and play, on either device.
 - [ ] **5. Queue, invitations and heroes.** The Félag screens for touch, controller and Siri Remote. *Done when* three strangers can go from title to day 1 without help.
   - Quick calls come with this phase.
 - [ ] **5b. Spoken bubbles.** First a small test on the iPhone: how well speech is recognised over the game's own sound, and what it costs in heat. Then the hold button, filter, mute and report. *Done when* two friends can hold a conversation in bubbles during a night, and a restricted account sees none.

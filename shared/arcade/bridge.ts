@@ -33,6 +33,8 @@ export interface ArcadeBootPayload {
   /** Input mode for the sim ("touch" on mobile, "pointer" on desktop). */
   inputMode?: "touch" | "pointer";
   best: number;
+  /** The app can find other players (`LinkNews`). The highest number in a group runs the game for all. `auto`: find a group and play by itself, for tests. */
+  link?: { rank: number; auto?: boolean };
   calm: boolean;
   paused?: boolean;
   fx: ArcadeFx;
@@ -41,8 +43,32 @@ export interface ArcadeBootPayload {
   save?: unknown;
 }
 
+/** The app's matchmaker to the game: who is there, and what they sent. A standalone A Little Fire only. */
+export type LinkNews = { type: "link" } & (
+  /** In a match, as `me`; `here` follows for each player as they connect. */
+  | { is: "found"; me: string }
+  | { is: "here" | "gone"; id: string }
+  | { is: "got"; from: string; text: string }
+  /** Looking failed, or the match broke. `final`: trying again would not help. */
+  | { is: "refused"; why: string; final?: boolean });
+
+/** The game to the app's matchmaker. */
+export type LinkWish = { type: "link" } & (
+  /** Join the queue, or show the screen for inviting friends. Only apps with the same `version` may meet. */
+  | { do: "find" | "invite"; version: number }
+  /** Two are here: look for a third while they choose. */
+  | { do: "more"; version: number }
+  /** Everyone is here: let nobody else in. */
+  | { do: "close" }
+  /** Out of the queue or the match. */
+  | { do: "leave" }
+  | { do: "send"; to: string; text: string; sure: boolean }
+  /** For the console of a test run. */
+  | { do: "log"; text: string });
+
 /** App → game. */
 export type HostToGameMsg =
+  | LinkNews
   | { type: "resize"; width: number; height: number; viewW: number; viewH: number; k: number; hud: PixelHud }
   | { type: "pause"; paused: boolean }
   | { type: "wake"; probe: number }
@@ -53,6 +79,7 @@ export type HostToGameMsg =
 
 /** Game → app. */
 export type GameToHostMsg =
+  | LinkWish
   | { type: "ready" }
   | { type: "frame"; probe: number }
   | { type: "impactEcho"; echo: AcousticEcho; audible: boolean; debug: boolean }

@@ -9,9 +9,9 @@
  */
 import type { ArmorId, EquipmentId, GearRoll, WeaponId } from "./equipment";
 import { GROUP_LOOKS } from "./group";
-import type { HeroClass } from "./models";
+import type { HeroClass, NpcRole } from "./models";
 import type { OwnedRelic, RelicId } from "./relics";
-import type { LittleFireSim, TerrainZone } from "./sim";
+import type { LittleFireSim, StoryCard, TerrainZone } from "./sim";
 import type { GearSlot } from "./systems/sheet";
 
 /** Default wood carry capacity before Trail Pack upgrades. */
@@ -86,6 +86,9 @@ export const newFinds = (): TripFinds => ({
   chestOffer: [], gearChoices: [], pendingRelic: null, chestTaken: false, chestSounded: false, gearSounded: false, sightKey: -1, sightRadius: -1,
 });
 
+/** What one player alone is shown: a card to read, or what a camp's upgrade gave them. */
+export type PlayerNews = { card: StoryCard } | { unlock: NpcRole; reward: string };
+
 export class Player {
   constructor(public heroClass: HeroClass, public body: HeroBody, readonly id = 0) {}
 
@@ -131,5 +134,7 @@ export class Player {
   /** Where a tap sent the hero. */
   moveTarget: { x: number; y: number } | null = null;
   /** Which way a player on another device is steering (up to length 1). This device's own player steers by its keys, stick and finger. */
-  readonly steer = { x: 0, y: 0 };
+  readonly steer = { x: 0, y: 0, drag: true };
+  /** The player's own device, when it is another than this one: their input arrives with `tick`, and news only they should see goes to `tell`. */
+  remote?: { tick: () => void; tell: (news: PlayerNews) => void };
 }

@@ -3446,6 +3446,9 @@ final class NativeGameView: PlatformView {
         script.call("command", [json])
     }
 
+    /// News for the game alone (`LinkNews`), many times a second: nothing in it is about the picture.
+    func tell(_ json: String) { script.call("command", [json]) }
+
     func sendKey(_ code: String, down: Bool) {
         script.call("key", [code, down])
     }

@@ -779,6 +779,12 @@ export class CaveMode {
 
   enterCave(): boolean {
     if (!this.canEnterCave) return false;
+    this.goUnder();
+    return true;
+  }
+
+  /** Take everyone down into today's cavern. */
+  goUnder(): void {
     this.restoreSurface = this.ctx.suspendSurface(this.caveSeed ^ 0xcafe);
     this.caveAttempted = true;
     this.resetRoutes();
@@ -826,7 +832,6 @@ export class CaveMode {
     this.ctx.keys.clear();
     this.startCaveEncounter();
     this.ctx.events.push("sting-cave");
-    return true;
   }
 
   /** Lay out this hero's gear: each finds their own in the cache. */

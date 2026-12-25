@@ -5,7 +5,7 @@ import { ScrollView } from "../pixel/scroll-view";
 import { SlowMotion } from "../pixel/slow-motion";
 import type { CaveBossAttack, CaveBossProfile } from "./cave-boss";
 import { FALLEN_TICKS, GROUP_PAUSE, LIFT_HP, LIFT_REACH, LIFT_TICKS, PREY_SWITCH } from "./group";
-import { BASE_MAX_WOOD, newHeroBody, Player, type HeroBody } from "./player";
+import { BASE_MAX_WOOD, newHeroBody, Player, type HeroBody, type PlayerNews } from "./player";
 /**
  * A Little Fire — simulation.
  *
@@ -181,7 +181,7 @@ export interface RimNomad {
 }
 
 /** Events the whole group hears as if at their own fire, whoever caused them. */
-const EVERYONES_EVENTS: ReadonlySet<string> = new Set(["foe-fell", "hearth-hit", "win", "over"]);
+export const EVERYONES_EVENTS: ReadonlySet<string> = new Set(["foe-fell", "hearth-hit", "win", "over"]);
 
 export type LittleFireEvent =
   | "world-fire-light" | "fire-sputter" | "lantern-flare" | "lantern-raise" | "tree-rise" | "torch-plant" | "rune-read"
@@ -658,10 +658,15 @@ export class LittleFireSim implements RendererPort {
     if (this.events.length <= this.turnEvents) return;
     for (const event of this.events.splice(this.turnEvents)) {
       if (event.startsWith("sting-") || EVERYONES_EVENTS.has(event)) this.events.push(event);
-      else if (event === "hero-hurt") this.soundSystem.soundAt(`amb-pain-${heroClass}`, body, .78);
-      // The hosts play any event's sound by name; a cue only adds where it comes from.
-      else if (event !== "panel" && event !== "select") this.soundSystem.soundAt(event as LittleFireCue["event"], body);
+      else this.hearFrom(event, heroClass, body);
     }
+  }
+
+  /** Something a friend of class `heroClass` did at `at`, heard from there. */
+  private hearFrom(event: LittleFireEvent, heroClass: HeroClass, at: { x: number; y: number }): void {
+    if (event === "hero-hurt") this.soundSystem.soundAt(`amb-pain-${heroClass}`, at, .78);
+    // The hosts play any event's sound by name; a cue only adds where it comes from.
+    else if (event !== "panel" && event !== "select") this.soundSystem.soundAt(event as LittleFireCue["event"], at);
   }
 
   /** True while several heroes are in the run: nothing one does holds the others' world still. */
@@ -1807,6 +1812,7 @@ export class LittleFireSim implements RendererPort {
     get listener() { return sim.local.body; },
     get shared() { return sim.shared; },
     get isLocal() { return sim.isLocal; },
+    tell: (news) => sim.tell(news),
     get heroDown() { return sim.heroDown; },
     get players() { return sim.players; },
     get me() { return sim.me; },
@@ -2006,6 +2012,14 @@ export class LittleFireSim implements RendererPort {
     soundAt: (...args) => sim.soundSystem.soundAt(...args),
     burst: (x, y, z, color, count) => sim.particleSystem.spawnBurst(x, y, z, color, count),
     dust: (...args) => sim.particleSystem.spawnDust(...args),
+    hearthEmber: (...args) => sim.particleSystem.hearthEmber(...args),
+    hearthSmoke: (...args) => sim.particleSystem.hearthSmoke(...args),
+    campSmoke: (...args) => sim.particleSystem.campSmoke(...args),
+    campEmber: (...args) => sim.particleSystem.campEmber(...args),
+    torchEmber: (...args) => sim.particleSystem.torchEmber(...args),
+    drift: (...args) => sim.particleSystem.drift(...args),
+    shotSpark: (...args) => sim.particleSystem.shotSpark(...args),
+    leap: (...args) => sim.particleSystem.leap(...args),
     addScore: (points) => sim.addScore(points),
     isWater: (x, y) => sim.isWater(x, y),
     // Named arguments on the calls each foe makes every tick: gathering and spreading a list costs more than some of them do.
@@ -3186,7 +3200,7 @@ export class LittleFireSim implements RendererPort {
 
     // Debug: phase label freezes, cycle bar jumps phase while frozen
     const pr = this.phaseRect();
-    if (x >= pr.x && x <= pr.x + pr.w && y >= pr.y && y <= pr.y + pr.h) {
+    if (!this.shared && x >= pr.x && x <= pr.x + pr.w && y >= pr.y && y <= pr.y + pr.h) {
       this.frozen = !this.frozen;
       this.events.push("panel");
       return;
@@ -3740,6 +3754,8 @@ export class LittleFireSim implements RendererPort {
       return true;
     }
     if (isDown && code === "KeyC") { this.toggleSheet(); return true; }
+    // Inspection keys: they would hold or jump the clock for friends too.
+    if (this.shared && (code === "KeyP" || code === "KeyN")) return true;
     if (isDown && code === "KeyP") { this.frozen = !this.frozen; this.events.push("panel"); return true; }
     if (isDown && code === "KeyN") { this.cyclePhase(); return true; }
     if (this.showMap || this.showSheet) {
@@ -4184,10 +4200,41 @@ export class LittleFireSim implements RendererPort {
     this.events.push("select");
   }
 
-  /** Swears the offered oath at `index`, or refuses them all (-1). */
+  /** While a dawn card or the oaths hold a group's world: who has closed the card, or which oath each wants (-1 for none). */
+  readonly votes = new Map<number, number>();
+
+  /** Who the group still waits for, once this player has voted; empty before that. */
+  get awaited(): string {
+    if (!this.votes.has(this.local.id)) return "";
+    return this.players.filter(p => !p.mind && !this.votes.has(p.id)).map(p => p.name).join(" AND ");
+  }
+
+  /** The vote of the player being worked on. True once everyone has voted; heroes nobody holds don't. */
+  private vote(choice: number): boolean {
+    this.votes.set(this.me.id, choice);
+    this.events.push("select");
+    return this.players.every(p => p.mind || this.votes.has(p.id));
+  }
+
+  /** Swears the offered oath at `index`, or refuses them all (-1). A group's most wanted is sworn. */
   swearOath(index: number): void {
     const choices = this.oathChoices;
     if (!choices) return;
+    if (!this.shared) { this.takeOath(index); return; }
+    if (index >= -1 && index < choices.length && this.vote(index)) this.takeOath(this.wantedOath());
+  }
+
+  /** The choice most of the group made; the day's seed breaks a tie. */
+  private wantedOath(): number {
+    const votes = [...this.votes.values()], most = Math.max(...votes.map(v => votes.filter(o => o === v).length));
+    const tied = [...new Set(votes)].filter(v => votes.filter(o => o === v).length === most).sort((a, b) => a - b);
+    return tied[(this.seed + this.day) % tied.length] ?? -1;
+  }
+
+  private takeOath(index: number): void {
+    const choices = this.oathChoices;
+    if (!choices) return;
+    this.votes.clear();
     this.oathChoices = null;
     this.oathDay = this.day;
     this.events.push("select");
@@ -4216,6 +4263,14 @@ export class LittleFireSim implements RendererPort {
   /** Closes the story card, once it has been up long enough to read. */
   dismissStoryCard(): boolean {
     if (!this.storyCardReady) return false;
+    // What holds everyone's world closes once everyone has read it.
+    if (this.shared && this.storyCard?.kind !== "lore" && !this.vote(0)) return true;
+    this.closeStoryCard();
+    return true;
+  }
+
+  private closeStoryCard(): void {
+    this.votes.clear();
     this.storyCard = null;
     this.storyStickY = 0;
     if (this.cutaway?.kind === "village") this.cutaway.t = Math.ceil(this.cutaway.len * 0.8);
@@ -4227,7 +4282,6 @@ export class LittleFireSim implements RendererPort {
       this.oathsAfterCard = false;
       this.offerOaths();
     }
-    return true;
   }
 
   // ── Saved runs ─────────────────────────────────────────────────────────────
@@ -4293,6 +4347,25 @@ export class LittleFireSim implements RendererPort {
     if (start >= 0) this.events.splice(start, 1);
     this.events.push("select");
     return true;
+  }
+
+  /** The player's own run, to set aside for a game with friends: the one on the title, or the one being played as last safe to save. */
+  get ownRun(): LittleFireSave | null {
+    if (this.state !== "play" || this.shared) return this.savedRun;
+    return this.canSaveNow ? this.snapshotRun("day") : this.dawnSave;
+  }
+
+  /** Out of a game with friends, with the solo run that waited on the title waiting there again. */
+  backToTitle(savedRun: LittleFireSave | null): void {
+    this.beginRun(this.heroClass, this.liveProjects);
+    this.pendingSave = undefined;
+    this.dawnSave = null;
+    this.events.length = 0;
+    this.bannerTimer = 0;
+    this.storyCard = null;
+    this.state = "title";
+    this.titleFocus = "class";
+    this.savedRun = savedRun;
   }
 
   /** Picks up the saved run offered on the title screen, restored afresh so nothing the preview did carries in. */
@@ -4465,14 +4538,7 @@ export class LittleFireSim implements RendererPort {
     // A story card still counts down its hold while frozen, so it can close; the world stays paused under it.
     if (this.frozen && !this.npcUnlock && !this.storyCard && !this.cave) return;
     this.t++;
-    if (!this.caveRewardOpen) { this.caveRewardOpenedT = -1; this.caveRewardArmed = false; }
-    else if (this.caveRewardOpenedT < 0) this.caveRewardOpenedT = this.t;
-    else if (this.t - this.caveRewardOpenedT > 24) this.caveRewardArmed = true;
-    if (this.bannerTimer > 0) this.bannerTimer--;
-    if (this.saveToastTimer > 0) this.saveToastTimer--;
-    if (this.storyTimer > 0 && !this.storyCard) this.storyTimer--;
-    if (this.shake > 0) this.shake = Math.max(0, this.shake - 0.35);
-    if (this.flash > 0) this.flash = Math.max(0, this.flash - 0.5);
+    this.stepScreen();
     // Speakers keep talking through the trade and upgrade close-ups, which hold the world still.
     if (this.state === "play") this.wandererSystem.stepBabble();
 
@@ -4520,7 +4586,7 @@ export class LittleFireSim implements RendererPort {
     if (fx.slowMotion && (this.t & 3)) return;
     if (fx.skipNight !== this.seenSkipNight) {
       this.seenSkipNight = fx.skipNight;
-      if (!this.cave) this.setPhase("night");
+      if (!this.cave && !shared) this.setPhase("night");
     }
     this.animT++;
 
@@ -4580,6 +4646,18 @@ export class LittleFireSim implements RendererPort {
     if (this.t % DAY_AUTOSAVE_TICKS === 0) this.suspend();
   }
 
+  /** What only this screen shows, a tick on: its tickers, its shake and the chest cards it holds open. */
+  private stepScreen(): void {
+    if (!this.caveRewardOpen) { this.caveRewardOpenedT = -1; this.caveRewardArmed = false; }
+    else if (this.caveRewardOpenedT < 0) this.caveRewardOpenedT = this.t;
+    else if (this.t - this.caveRewardOpenedT > 24) this.caveRewardArmed = true;
+    if (this.bannerTimer > 0) this.bannerTimer--;
+    if (this.saveToastTimer > 0) this.saveToastTimer--;
+    if (this.storyTimer > 0 && !this.storyCard) this.storyTimer--;
+    if (this.shake > 0) this.shake = Math.max(0, this.shake - 0.35);
+    if (this.flash > 0) this.flash = Math.max(0, this.flash - 0.5);
+  }
+
   /** Up, down or the stick scrolls the open story card. */
   private stepStoryScroll(): void {
     const keyDir = (this.keys.has("ArrowDown") || this.keys.has("KeyS") ? 1 : 0)
@@ -4589,17 +4667,18 @@ export class LittleFireSim implements RendererPort {
     this.storyScroll.step(!this.calm);
   }
 
-  /** A group waits at most `GROUP_PAUSE` on a dawn card or oath; then it closes, refusing the oaths. */
+  /** A group waits at most `GROUP_PAUSE` on a dawn card or oath; then it closes, on the votes that are in. */
   private endGroupPause(): void {
-    if (this.storyCard && this.storyCard.kind !== "lore" && this.t - this.storyCardAt >= GROUP_PAUSE) this.dismissStoryCard();
-    else if (this.oathChoices && this.t - this.oathOfferAt >= GROUP_PAUSE) this.swearOath(-1);
+    if (this.storyCard && this.storyCard.kind !== "lore" && this.t - this.storyCardAt >= GROUP_PAUSE) this.closeStoryCard();
+    else if (this.oathChoices && this.t - this.oathOfferAt >= GROUP_PAUSE) this.takeOath(this.wantedOath());
   }
 
-  /** The heroes nobody is holding decide what to do. */
+  /** The heroes nobody is holding decide what to do, and those held far away do what their players sent. */
   private stepMinds(): void {
     for (const player of this.players) {
-      const { mind } = player;
+      const { mind, remote } = player;
       if (mind && !player.fallen) this.asPlayer(player, () => mind.tick(this));
+      else if (remote) this.asPlayer(player, remote.tick);
     }
   }
 
@@ -4629,7 +4708,8 @@ export class LittleFireSim implements RendererPort {
    * the RNG are blanked, and the returned function puts them all back.
    */
   private suspendSurface(seed: number): () => void {
-    this.caveGearSave = this.snapshotRun("day");
+    // A group's trip never touches the player's own saved run.
+    this.caveGearSave = this.shared ? null : this.snapshotRun("day");
     const surfacePatches = this.chargedPatches;
     this.chargedPatches = [];
     const surfaceBodies = this.players.map(({ body }) => ({ body, was: { ...body } }));
@@ -4749,14 +4829,19 @@ export class LittleFireSim implements RendererPort {
     });
   }
 
-  private stepHero(): void {
-    const h = this.hero;
+  /** A tick off everything the hero is waiting out. */
+  private coolDown(h: HeroBody): void {
     if (h.attackCd > 0) h.attackCd--;
     if (h.blinkCd > 0) h.blinkCd--;
     if (h.dashCd > 0) h.dashCd--;
     if (h.swingTimer > 0) h.swingTimer--;
     if (h.hurtTimer > 0) h.hurtTimer--;
     if (h.knockGrace > 0) h.knockGrace--;
+  }
+
+  private stepHero(): void {
+    const h = this.hero;
+    this.coolDown(h);
 
     if (h.knockdownTimer > 0) { this.stepHeroKnockdown(); return; }
     // The guardian's escape plays to its end before the hero moves or strikes again.
@@ -4817,12 +4902,7 @@ export class LittleFireSim implements RendererPort {
   private stepRealmHero(): void {
     if (this.heroDown) { this.stepFallen(); return; }
     const h = this.hero;
-    if (h.attackCd > 0) h.attackCd--;
-    if (h.blinkCd > 0) h.blinkCd--;
-    if (h.dashCd > 0) h.dashCd--;
-    if (h.swingTimer > 0) h.swingTimer--;
-    if (h.hurtTimer > 0) h.hurtTimer--;
-    if (h.knockGrace > 0) h.knockGrace--;
+    this.coolDown(h);
     if (h.knockdownTimer > 0) {
       h.knockdownTimer--;
       this.slideOnBridge(h.x + h.knockVx, h.y + h.knockVy);
@@ -4888,7 +4968,7 @@ export class LittleFireSim implements RendererPort {
     let mx = 0, my = 0;
     if (!this.isLocal) {
       const { steer } = this.me;
-      if (steer.x !== 0 || steer.y !== 0) return { mx: steer.x, my: steer.y, dragging: true };
+      if (steer.x !== 0 || steer.y !== 0) return { mx: steer.x, my: steer.y, dragging: steer.drag };
     } else if (this.players.length > 1 && this.hasModalOpen) {
       // The world goes on behind an open panel; the keys and stick are the panel's.
       return { mx: 0, my: 0, dragging: false };
@@ -4977,6 +5057,19 @@ export class LittleFireSim implements RendererPort {
     if (this.me === this.local && zone !== "clearing" && zone !== "woods") {
       const npc = this.npcs.find((n) => n.zone === zone);
       if (npc) this.banner(`ENTERED ${npc.zoneLabel} · ${npc.name}'S FIRE AHEAD`, npc.accent);
+    }
+  }
+
+  /** What only one player is told: shown here, or sent to a friend's own screen. A hero nobody holds needs no telling. */
+  private tell(news: PlayerNews): void {
+    if (!this.isLocal) { this.me.remote?.tell(news); return; }
+    if ("card" in news) this.openStoryCard(news.card);
+    else {
+      const npc = this.npcs.find(n => n.id === news.unlock);
+      if (npc) this.npcUnlock = { npc, reward: news.reward };
+      this.keys.clear();
+      this.moveTarget = null;
+      this.cancel();
     }
   }
 

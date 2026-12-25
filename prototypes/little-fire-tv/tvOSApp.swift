@@ -61,6 +61,7 @@ final class LittleFireTVViewController: GCEventViewController {
     private var controllerDriver: GameControllerDriver?
     private var soundEngine: SoundEngine?
     private var perfOverlay: PerfOverlay?
+    private lazy var link = GameLink { [weak self] json in self?.gameView?.tell(json) }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -89,6 +90,7 @@ final class LittleFireTVViewController: GCEventViewController {
             "controller": "remote",
             "best": saveStore.best,
             "fx": bootFx,
+            "link": GameLink.boot,
         ]
         if let saved = saveStore.save {
             boot["save"] = saved
@@ -103,6 +105,7 @@ final class LittleFireTVViewController: GCEventViewController {
                 scriptURL: scriptURL,
                 boot: bootJson,
                 post: { [weak self] json in
+                    if self?.link.handle(json) == true { return }
                     if json.contains("\"menuRoot\"") {
                         // tvOS HIG: Menu at an app's top level returns to the Home Screen.
                         self?.controllerUserInteractionEnabled = json.contains("\"root\":true")
@@ -134,6 +137,7 @@ final class LittleFireTVViewController: GCEventViewController {
                 self?.gameView?.renderAudio(method, name, done: done)
             }
             gv.setRunning(true)
+            _ = link
         } catch {
             showFatalLabel("Failed to start A Little Fire:\n\(error)")
             return

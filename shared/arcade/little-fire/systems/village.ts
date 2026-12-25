@@ -414,6 +414,20 @@ export class VillageSystem {
         this.ctx.pops.push({ text: "+50 FOUND", color: "#ffd27a", x: sign.x, y: sign.y, z: this.ctx.surfaceZ(sign.x, sign.y) + 20, life: 50 });
       }
     }
+    this.smoke();
+    if (this.stage === "standing" || !this.smouldering) return;
+    if (this.emberCd > 0) {
+      this.emberCd--;
+      return;
+    }
+    this.ctx.eachStanding(() => this.burnHero(v));
+  }
+
+  /** Embers round the beams burn a hero standing in them. */
+  /** Smoke from the chimneys while the village stands, and from its ruins after. */
+  smoke(): void {
+    const v = this.village, { hero } = this.ctx;
+    if (!v) return;
     // While the village stands, a thread of smoke rises from each chimney.
     if (this.stage === "standing") {
       if (this.ctx.calm || (this.ctx.t % 18) !== 0) return;
@@ -447,14 +461,8 @@ export class VillageSystem {
         });
       }
     }
-    if (this.emberCd > 0) {
-      this.emberCd--;
-      return;
-    }
-    this.ctx.eachStanding(() => this.burnHero(v));
   }
 
-  /** Embers round the beams burn a hero standing in them. */
   private burnHero(v: Village): void {
     const hero = this.ctx.hero;
     const burning = v.cottages.find(c => Math.hypot(c.embers.x - hero.x, c.embers.y - hero.y) < c.embers.r);

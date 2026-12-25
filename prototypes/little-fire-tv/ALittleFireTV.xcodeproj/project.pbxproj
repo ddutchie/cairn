@@ -11,6 +11,7 @@
 		A6C83270C3CE9F7BBB64E9C8 /* HermesEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32205A11170DCA6A9021EEBA /* HermesEngine.swift */; };
 		AA0000010000000000000001 /* tvOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000001 /* tvOSApp.swift */; };
 		AA0000020000000000000001 /* GameControllerDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000020000000000000001 /* GameControllerDriver.swift */; };
+		AA0000160000000000000001 /* GameLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000160000000000000001 /* GameLink.swift */; };
 		AA0000030000000000000001 /* SaveStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000030000000000000001 /* SaveStore.swift */; };
 		AA0000040000000000000001 /* NativeGameView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000040000000000000001 /* NativeGameView.swift */; };
 		AA0000050000000000000001 /* NativeRayScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000050000000000000001 /* NativeRayScene.swift */; };
@@ -49,6 +50,8 @@
 		B1642E95A06573FB5A9611CD /* hermesvm.xcframework */ = {isa = PBXFileReference; includeInIndex = 1; name = hermesvm.xcframework; path = "../../mobile/ios/Pods/hermes-engine/destroot/Library/Frameworks/universal/hermesvm.xcframework"; sourceTree = SOURCE_ROOT; };
 		BB0000010000000000000001 /* tvOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = tvOSApp.swift; sourceTree = "<group>"; };
 		BB0000020000000000000001 /* GameControllerDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameControllerDriver.swift; sourceTree = "<group>"; };
+		BB0000160000000000000001 /* GameLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameLink.swift; sourceTree = "<group>"; };
+		BB0000170000000000000001 /* ALittleFireTV.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ALittleFireTV.entitlements; sourceTree = "<group>"; };
 		BB0000030000000000000001 /* SaveStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaveStore.swift; sourceTree = "<group>"; };
 		BB0000040000000000000001 /* NativeGameView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeGameView.swift; path = "../../mobile/modules/native-arcade/ios/NativeGameView.swift"; sourceTree = "<group>"; };
 		BB0000050000000000000001 /* NativeRayScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeRayScene.swift; path = "../../mobile/modules/native-arcade/ios/NativeRayScene.swift"; sourceTree = "<group>"; };
@@ -105,6 +108,8 @@
 			children = (
 				BB0000010000000000000001 /* tvOSApp.swift */,
 				BB0000020000000000000001 /* GameControllerDriver.swift */,
+				BB0000160000000000000001 /* GameLink.swift */,
+				BB0000170000000000000001 /* ALittleFireTV.entitlements */,
 				BB0000030000000000000001 /* SaveStore.swift */,
 				BB00000F0000000000000001 /* PerfOverlay.swift */,
 				BB0000110000000000000001 /* SoundEngine.swift */,
@@ -236,6 +241,7 @@
 			files = (
 				AA0000010000000000000001 /* tvOSApp.swift in Sources */,
 				AA0000020000000000000001 /* GameControllerDriver.swift in Sources */,
+				AA0000160000000000000001 /* GameLink.swift in Sources */,
 				AA0000030000000000000001 /* SaveStore.swift in Sources */,
 				AA00000F0000000000000001 /* PerfOverlay.swift in Sources */,
 				AA0000090000000000000001 /* SoundEngine.swift in Sources */,
@@ -295,6 +301,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = "App Icon & Top Shelf Image";
 				CLANG_CXX_LANGUAGE_STANDARD = "c++20";
 				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGN_ENTITLEMENTS = ALittleFireTV.entitlements;
 				DEVELOPMENT_TEAM = DA48HNTSEZ;
 				GENERATE_INFOPLIST_FILE = NO;
 				HEADER_SEARCH_PATHS = (
@@ -306,7 +313,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.cairn.alittlefire.tv;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cairn.alittlefire;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_OBJC_BRIDGING_HEADER = "../../mobile/modules/native-arcade/hermes/Hermes-Bridging-Header.h";
@@ -319,6 +326,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = "App Icon & Top Shelf Image";
 				CLANG_CXX_LANGUAGE_STANDARD = "c++20";
 				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGN_ENTITLEMENTS = ALittleFireTV.entitlements;
 				DEVELOPMENT_TEAM = DA48HNTSEZ;
 				GENERATE_INFOPLIST_FILE = NO;
 				HEADER_SEARCH_PATHS = (
@@ -330,7 +338,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.cairn.alittlefire.tv;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cairn.alittlefire;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_OBJC_BRIDGING_HEADER = "../../mobile/modules/native-arcade/hermes/Hermes-Bridging-Header.h";

@@ -7,8 +7,11 @@ final class PrototypeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
     private var gameView: NativeGameView!
     private var controllerDriver: GameControllerDriver!
     private var soundEngine: SoundEngine?
+    private var awake: NSObjectProtocol?
     private var perfOverlay: PerfOverlay?
     private let saveStore = SaveStore()
+    /// Only the signed app (`--app`) may use Game Center.
+    private lazy var link: GameLink? = Bundle.main.bundleIdentifier == nil ? nil : GameLink { [weak self] json in self?.gameView?.tell(json) }
     private let scriptPath: String
     private let audioDir: URL?
 
@@ -47,6 +50,7 @@ final class PrototypeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
             "best": saveStore.best,
             "fx": saveStore.fx ?? ["crisp": 0],
         ]
+        if link != nil { boot["link"] = GameLink.boot }
         if let saved = saveStore.save {
             boot["save"] = saved
         }
@@ -59,6 +63,7 @@ final class PrototypeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
                 scriptURL: URL(fileURLWithPath: scriptPath),
                 boot: bootJson,
                 post: { [weak self] json in
+                    if self?.link?.handle(json) == true { return }
                     if json.contains("\"type\":\"feedback\"") {
                         self?.controllerDriver?.playFeedback(json)
                         return
@@ -94,6 +99,8 @@ final class PrototypeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         gameView.setRunning(true)
+        // A controller doesn't count as using the Mac, and a dark display stops the game, for friends too.
+        awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled], reason: "Playing A Little Fire")
 
         controllerDriver = GameControllerDriver(
             onKey: { [weak self] code, down in
@@ -155,6 +162,7 @@ let scriptPath: String = {
     if let idx = CommandLine.arguments.firstIndex(of: "--script"), idx + 1 < CommandLine.arguments.count {
         return CommandLine.arguments[idx + 1]
     }
+    if let bundled = Bundle.main.path(forResource: "NativeGame", ofType: "js") { return bundled }
     return FileManager.default.currentDirectoryPath + "/mobile/modules/native-arcade/ios/NativeGame.js"
 }()
 
@@ -162,10 +170,12 @@ let audioDir: URL? = {
     if let idx = CommandLine.arguments.firstIndex(of: "--audio-dir"), idx + 1 < CommandLine.arguments.count {
         return URL(fileURLWithPath: CommandLine.arguments[idx + 1], isDirectory: true)
     }
+    if let bundled = Bundle.main.url(forResource: "AudioAssets", withExtension: nil) { return bundled }
     let fallback = FileManager.default.currentDirectoryPath + "/prototypes/little-fire-tv/AudioAssets"
     return FileManager.default.fileExists(atPath: fallback) ? URL(fileURLWithPath: fallback, isDirectory: true) : nil
 }()
 
+setlinebuf(stdout) // so a log sent to a file is up to date
 MainActor.assumeIsolated {
     let app = NSApplication.shared
     app.setActivationPolicy(.regular)

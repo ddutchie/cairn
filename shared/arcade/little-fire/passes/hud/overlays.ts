@@ -98,7 +98,8 @@ export function drawStoryCard(f: OverlaysFrame, outcome: StoryCard, bottom: HudR
     : outcome.lines.flatMap(line => wrap(line, chars));
   const costs = outcome.costs.flatMap(line => wrap(line, chars));
   const skill = outcome.skill ? [...wrap(`NEW SKILL · ${outcome.skill.name}`, chars), ...wrap(outcome.skill.line, chars)] : [];
-  const hint = wrap(f.sim.controllerMode === "remote" ? "PRESS OK TO CONTINUE" : f.sim.controllerConnected ? "PRESS A TO CONTINUE" : f.sim.inputMode === "touch" ? "TAP TO CONTINUE" : "CLICK OR ENTER TO CONTINUE", chars);
+  const awaited = outcome.kind === "lore" ? "" : f.sim.awaited;
+  const hint = wrap(awaited ? `WAITING FOR ${awaited}` : f.sim.controllerMode === "remote" ? "PRESS OK TO CONTINUE" : f.sim.controllerConnected ? "PRESS A TO CONTINUE" : f.sim.inputMode === "touch" ? "TAP TO CONTINUE" : "CLICK OR ENTER TO CONTINUE", chars);
   const lineH = 9;
   const room = Math.max(1, Math.floor((bottom.y - 3 - 34 - 28 - (skill.length ? 6 : 0)) / lineH) - title.length - costs.length - skill.length - hint.length);
   // The runestone's story scrolls when the screen cannot hold it all; other cards keep their newest lines.
@@ -521,7 +522,8 @@ export function drawOathPanel(f: OverlaysFrame, choices: readonly OathId[]): voi
   });
   // The raised card's oath in full, and how to swear it.
   const d = layout.detail;
-  if (s.oathFocus >= 0 && choices[s.oathFocus]) {
+  if (s.awaited) f.textC(`WAITING FOR ${s.awaited}`, d.x + d.w / 2, d.y + 9, "#d5c1a4");
+  else if (s.oathFocus >= 0 && choices[s.oathFocus]) {
     const oath = OATH_BY_ID[choices[s.oathFocus]];
     const tier = OATH_TIER_STYLE[oathTier(oath)];
     f.bevelPanel(d, { bg: "#211a14", border: tier.frame, cut: 2, shadow: false });

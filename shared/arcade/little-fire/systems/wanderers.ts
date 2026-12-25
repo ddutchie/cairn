@@ -16,8 +16,9 @@ import { CYCLE_FRAMES, NPC_TOPUP_COST, NPC_TOPUP_GAIN } from "../tuning";
 import type { SimCtx } from "./ctx";
 
 export type WandererCtx = Pick<SimCtx,
+  | "campSmoke" | "campEmber" | "torchEmber" | "drift"
   | "H" | "W" | "addScore" | "banner" | "boons" | "burst" | "calm" | "campTopUps" | "cancel" | "cozyMode"
-  | "campTalk" | "currentZone" | "lastTrip" | "edgeEvent" | "enemies" | "events" | "fire" | "groundHeight" | "hero" | "listener" | "heroDown" | "isLocal" | "eachStanding" | "turnToNearest" | "turnBack" | "groupRelicLevel" | "heroAttackDamage"
+  | "campTalk" | "tell" | "currentZone" | "lastTrip" | "edgeEvent" | "enemies" | "events" | "fire" | "groundHeight" | "hero" | "listener" | "heroDown" | "isLocal" | "eachStanding" | "turnToNearest" | "turnBack" | "groupRelicLevel" | "heroAttackDamage"
   | "heroChopDamage" | "heroClass" | "hud" | "keys" | "moveTarget" | "nextId" | "npcTrade" | "npcUnlock" | "npcs"
   | "particles" | "phase" | "pops" | "projectiles" | "rand" | "rimNomad" | "setRimNomadSay" | "soundAt"
   | "soundRand" | "state" | "syncUpgradeStats" | "t" | "torches" | "tradesMade" | "unlockForgedWeapon" | "heroClass" | "hasSkill" | "relicLevel" | "fireLightRadius" | "day"
@@ -208,12 +209,9 @@ export class WandererSystem {
       life: 65,
     });
     this.ctx.burst(npc.fireX, npc.fireY, npc.fireZ + 8, npc.accent, 14);
-    if (showUnlock && isLocal) {
-      this.voice(npc.id, npc, "cheer");
-      this.ctx.npcUnlock = { npc, reward };
-      this.ctx.keys.clear();
-      this.ctx.moveTarget = null;
-      this.ctx.cancel();
+    if (showUnlock) {
+      if (isLocal) this.voice(npc.id, npc, "cheer");
+      this.ctx.tell({ unlock: npc.id, reward });
     }
     return true;
   }
@@ -250,19 +248,7 @@ export class WandererSystem {
           this.ctx.banner(`${n.name}'S CRAFT FADED${n.level > 0 ? ` TO LV${n.level}` : "!"}`, "#ff9e44");
           this.ctx.pops.push({ text: n.level > 0 ? `FADED LV${n.level}` : "CRAFT FADED", color: "#ff9e44", x: n.x, y: n.y, z: n.z + 24, life: 60 });
         } else if (n.stackFuel < 32 && (this.ctx.t & 15) === 0 && d < 280) {
-          this.ctx.particles.push({
-            x: n.fireX + (this.ctx.rand() - 0.5) * 4,
-            y: n.fireY + (this.ctx.rand() - 0.5) * 4,
-            z: n.fireZ + 8,
-            vx: (this.ctx.rand() - 0.5) * 0.15,
-            vy: (this.ctx.rand() - 0.5) * 0.15,
-            vz: 0.55 + this.ctx.rand() * 0.25,
-            size: 2,
-            color: "#8b98bc",
-            life: 32,
-            maxLife: 32,
-            kind: "smoke",
-          });
+          this.ctx.campSmoke(n);
         }
       }
       if (d < 85 && !n.discovered) {
@@ -287,19 +273,7 @@ export class WandererSystem {
       }
       // Ambient flame sparks from the NPC's little fire
       if ((this.ctx.t & 7) === 0 && d < 280) {
-        this.ctx.particles.push({
-          x: n.fireX + (this.ctx.rand() - 0.5) * 5,
-          y: n.fireY + (this.ctx.rand() - 0.5) * 5,
-          z: n.fireZ + 3,
-          vx: (this.ctx.rand() - 0.5) * 0.2,
-          vy: (this.ctx.rand() - 0.5) * 0.2,
-          vz: 0.55 + this.ctx.rand() * 0.45,
-          size: 2,
-          color: this.ctx.rand() < 0.5 ? n.accent : "#ffb347",
-          life: 20,
-          maxLife: 20,
-          kind: "ember",
-        });
+        this.ctx.campEmber(n);
       }
     }
 
@@ -374,19 +348,7 @@ export class WandererSystem {
     for (const tc of this.ctx.torches) {
       if (tc.cd > 0) tc.cd--;
       if ((this.ctx.t & 5) === 0 && Math.hypot(this.ctx.hero.x - tc.x, this.ctx.hero.y - tc.y) < 260) {
-        this.ctx.particles.push({
-          x: tc.x + (this.ctx.rand() - 0.5) * 4,
-          y: tc.y + (this.ctx.rand() - 0.5) * 4,
-          z: tc.z + 9,
-          vx: (this.ctx.rand() - 0.5) * 0.25,
-          vy: (this.ctx.rand() - 0.5) * 0.25,
-          vz: 0.65 + this.ctx.rand() * 0.45,
-          size: 2,
-          color: "#ffb347",
-          life: 18,
-          maxLife: 18,
-          kind: "ember",
-        });
+        this.ctx.torchEmber(tc);
       }
       if (tc.cd === 0) {
         const foe = this.ctx.enemies.find((e) => e.hp > 0 && Math.hypot(e.x - tc.x, e.y - tc.y) <= 85);
@@ -416,44 +378,7 @@ export class WandererSystem {
       }
     }
 
-    // Ambient forest fireflies (at dusk/night) & drifting autumn leaves (in breeze/squall)
-    if (!this.ctx.calm && (this.ctx.t & 7) === 0) {
-      if (this.ctx.phase !== "day" || this.ctx.currentZone === "hollow") {
-        const a = this.ctx.rand() * Math.PI * 2;
-        const r = 20 + this.ctx.rand() * 110;
-        const fx = this.ctx.hero.x + Math.cos(a) * r;
-        const fy = this.ctx.hero.y + Math.sin(a) * r;
-        this.ctx.particles.push({
-          x: fx,
-          y: fy,
-          z: this.ctx.groundHeight(fx, fy) + 6 + this.ctx.rand() * 12,
-          vx: (this.ctx.rand() - 0.5) * 0.35,
-          vy: (this.ctx.rand() - 0.5) * 0.35,
-          vz: (this.ctx.rand() - 0.5) * 0.2,
-          size: 2,
-          color: this.ctx.currentZone === "hollow" ? "#2ee6c8" : "#c8ff7a",
-          life: 36,
-          maxLife: 36,
-          kind: "firefly",
-        });
-      } else if (this.ctx.weather !== "clear") {
-        const lx = this.ctx.hero.x + (this.ctx.rand() - 0.5) * 160;
-        const ly = this.ctx.hero.y + (this.ctx.rand() - 0.5) * 160;
-        this.ctx.particles.push({
-          x: lx,
-          y: ly,
-          z: this.ctx.groundHeight(lx, ly) + 28,
-          vx: -0.6 - this.ctx.rand() * 0.5,
-          vy: -0.3,
-          vz: -0.55,
-          size: 2,
-          color: this.ctx.rand() < 0.5 ? "#d9823b" : "#c4512d",
-          life: 38,
-          maxLife: 38,
-          kind: "leaf",
-        });
-      }
-    }
+    this.ctx.drift();
 
     // Orbiting Ember Wisps around the main campfire (traded from Vela the Hollow Mystic)
     if (this.ctx.upgrades.wisp > 0 && this.ctx.fire.lit) {

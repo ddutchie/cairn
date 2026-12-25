@@ -182,7 +182,7 @@ export type RealmCtx = Pick<SimCtx,
   | "addScore" | "banner" | "burst" | "calm" | "canWalkTo" | "caveAttempted" | "caveEntrances" | "day" | "enemies" | "events"
   | "fire" | "groundHeight" | "hasOath" | "hero" | "nextId" | "particles" | "phase" | "pops" | "rand" | "riverCenterY" | "riverSide" | "startCutaway" | "riverHalfWidth"
   | "rocks" | "seed" | "shake" | "soundAt" | "state" | "suspendSurface" | "surfaceZ" | "syncUpgradeStats" | "tellStory" | "trees" | "village"
-  | "me" | "isLocal" | "heroDown" | "shared" | "players" | "asPlayer" | "asNearest" | "eachPlayer" | "eachStanding" | "allDown" | "placeHeroes" | "together"
+  | "me" | "tell" | "isLocal" | "heroDown" | "shared" | "players" | "asPlayer" | "asNearest" | "eachPlayer" | "eachStanding" | "allDown" | "placeHeroes" | "together"
   | "damageEnemy" | "knockHeroDown" | "resetRoutes" | "shockwaves" | "spawnBoss" | "spawnWaveEnemy" | "strikeHero" | "stepEnemies" | "stepTraps" | "t" | "stepProjectiles" | "stepParticles"> & {
   /** Moves the hero on the bridge (input, dash, auto-attack), as `stepHero` does on the surface. */
   readonly stepRealmHero: () => void;
@@ -446,7 +446,7 @@ export class RealmSystem {
     this.realm = {
       kind: "helheim", ember: take, emberMax: take, taken: take, crossed: true, t: 0,
     };
-    this.enterRooms(this.realm, new Helheim(this.ctx, this.realm));
+    this.enterRooms(this.realm, this.roomsOf(this.realm));
     this.ctx.banner("HELHEIM · ONLY YOUR LANTERN REACHES HERE", "#9b8ac4");
     return true;
   }
@@ -496,7 +496,7 @@ export class RealmSystem {
     r.kind = "muspelheim";
     r.crossed = true;
     this.ctx.caveAttempted = true;
-    this.enterRooms(r, new Muspelheim(this.ctx, r));
+    this.enterRooms(r, this.roomsOf(r));
     r.emberMax = EMBER_MAX;
     this.ctx.banner("MUSPELHEIM · VENT SPARKS BEFORE THE LANTERN FILLS", "#ff7248");
     return true;
@@ -522,6 +522,37 @@ export class RealmSystem {
     this.ctx.resetRoutes();
     this.ctx.enemies.length = 0;
     this.ctx.placeHeroes({ ...r.marks!.get("@")![0], yaw: 0, vx: 0, vy: 0, dashTimer: 0 });
+    this.ctx.clearMovementInput();
+  }
+
+  private roomsOf(r: RealmState): RoomRealm {
+    switch (r.kind) {
+      case "svartalfheim": return new Svartalfheim(this.ctx, r);
+      case "muspelheim": return new Muspelheim(this.ctx, r);
+      case "jotunheim": return new Jotunheim(this.ctx, r);
+      case "niflheim": return new Niflheim(this.ctx, r);
+      case "helheim": return new Helheim(this.ctx, r);
+      default: return new Bifrost(this.ctx, r, this.litPosts);
+    }
+  }
+
+  /** Go where the device running the game says the group is: the dream camp, or a realm's rooms. */
+  follow(kind: RealmState["kind"], rooms: boolean): void {
+    if (!this.realm) {
+      this.reflectCamp();
+      this.restoreSurface = this.ctx.suspendSurface(this.ctx.seed);
+      this.realm = { kind, ember: 0, emberMax: 0, taken: 0, crossed: false, t: 0 };
+    }
+    this.realm.kind = kind;
+    if (rooms) this.enterRooms(this.realm, this.roomsOf(this.realm));
+  }
+
+  /** The valley as it was left. */
+  stepOut(): void {
+    this.realm = null;
+    this.ctx.offerVault(null);
+    this.restoreSurface?.();
+    this.restoreSurface = null;
     this.ctx.clearMovementInput();
   }
 
@@ -615,7 +646,7 @@ export class RealmSystem {
     r.kind = "svartalfheim";
     r.crossed = true;
     this.ctx.caveAttempted = true;
-    this.enterRooms(r, new Svartalfheim(this.ctx, r));
+    this.enterRooms(r, this.roomsOf(r));
     this.ctx.banner("SVARTALFHEIM · LIGHT THE FORGES TO OPEN THE GATES", "#ffa85c");
     return true;
   }
@@ -639,7 +670,7 @@ export class RealmSystem {
     r.kind = "jotunheim";
     r.crossed = true;
     this.ctx.caveAttempted = true;
-    this.enterRooms(r, new Jotunheim(this.ctx, r));
+    this.enterRooms(r, this.roomsOf(r));
     this.ctx.banner("JOTUNHEIM · SHUTTER THE LANTERN TO SNEAK PAST", "#d4b47c");
     return true;
   }
@@ -664,7 +695,7 @@ export class RealmSystem {
     r.kind = "niflheim";
     r.crossed = true;
     this.ctx.caveAttempted = true;
-    this.enterRooms(r, new Niflheim(this.ctx, r));
+    this.enterRooms(r, this.roomsOf(r));
     this.ctx.banner("NIFLHEIM · COLD DRAINS THE EMBER TWICE AS FAST", "#9be0ff");
     return true;
   }
@@ -742,8 +773,7 @@ export class RealmSystem {
     if (!this.atRatatoskr) return false;
     this.ratatoskrTalked++;
     this.ctx.soundAt("ratatoskr", this.ratatoskr);
-    // A friend hears him out on their own screen.
-    if (this.ctx.isLocal) this.ctx.openStoryCard(this.ratatoskrCard());
+    this.ctx.tell({ card: this.ratatoskrCard() });
     return true;
   }
 
@@ -1144,7 +1174,7 @@ export class RealmSystem {
     if (!r || !this.inCamp || this.bifrostBlocked !== null) return false;
     r.crossed = true;
     this.ctx.caveAttempted = true;
-    this.enterRooms(r, new Bifrost(this.ctx, r, this.litPosts));
+    this.enterRooms(r, this.roomsOf(r));
     this.ctx.banner("THE BIFROST · KEEP THE EMBER ALIVE", "#c8b4ff");
     return true;
   }
@@ -1237,11 +1267,7 @@ export class RealmSystem {
     const r = this.realm;
     if (!r) return;
     const ember = Math.max(0, r.ember);
-    this.realm = null;
-    this.ctx.offerVault(null);
-    this.restoreSurface?.();
-    this.restoreSurface = null;
-    this.ctx.clearMovementInput();
+    this.stepOut();
     const h = this.ctx.hero;
     if (how === "out") {
       // The lantern's fire goes back the way it came, into the hearth, and the hero steps out of the root.

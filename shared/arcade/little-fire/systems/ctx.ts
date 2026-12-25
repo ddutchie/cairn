@@ -11,6 +11,8 @@
  * new run), and services are bound to the sim. Call `rand()` exactly where
  * the inline code did, or every seeded world changes.
  */
+import type { PlayerNews } from "../player";
+import type { ParticleSystem } from "./particles";
 import type { LittleFireSim } from "../sim";
 // The system classes, named directly: reaching them through LittleFireSim
 // is circular for TypeScript 6 (the mobile app's compiler).
@@ -43,6 +45,15 @@ export interface SimCtx {
   readonly together: TripSystem["together"];
   readonly shared: LittleFireSim["shared"];
   readonly isLocal: LittleFireSim["isLocal"];
+  readonly hearthEmber: ParticleSystem["hearthEmber"];
+  readonly hearthSmoke: ParticleSystem["hearthSmoke"];
+  readonly campSmoke: ParticleSystem["campSmoke"];
+  readonly campEmber: ParticleSystem["campEmber"];
+  readonly torchEmber: ParticleSystem["torchEmber"];
+  readonly drift: ParticleSystem["drift"];
+  readonly shotSpark: ParticleSystem["shotSpark"];
+  readonly leap: ParticleSystem["leap"];
+  readonly tell: (news: PlayerNews) => void;
   readonly heroDown: LittleFireSim["heroDown"];
   readonly eachPlayer: LittleFireSim["eachPlayer"];
   readonly eachStanding: LittleFireSim["eachStanding"];

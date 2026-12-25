@@ -56,6 +56,7 @@
     "arcade:bench": "node scripts/arcade-play/bench.mjs",
     "arcade:fingerprint": "node scripts/arcade-play/run-ts.mjs scripts/arcade-play/fingerprint.ts",
     "arcade:realms": "node scripts/arcade-play/run-ts.mjs scripts/arcade-play/realms.ts",
+    "arcade:net": "node scripts/arcade-play/run-ts.mjs scripts/arcade-play/net-run.ts",
     "arcade:stress": "node scripts/arcade-play/stress.mjs",
     "screenshots": "playwright test -c playwright.screenshots.config.ts",
     "screenshots:update": "playwright test -c playwright.screenshots.config.ts",

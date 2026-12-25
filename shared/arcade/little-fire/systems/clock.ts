@@ -19,6 +19,7 @@ import { HORN_RAIDERS, RIME_RESIN_BURN } from "./realm";
 import type { SimCtx } from "./ctx";
 
 export type ClockCtx = Pick<SimCtx,
+  | "hearthEmber" | "hearthSmoke"
   | "addScore" | "banner" | "tellStory" | "bossSpawnedTonight" | "burst" | "caveAttempted" | "caveEntrance" | "relicLevel" | "relicStats"
   | "cycleTick" | "day" | "deaths" | "hasOath" | "prepareCave" | "discoverCave" | "edgeEvent" | "endRun" | "enemies" | "events" | "fire" | "fireLightRadius" | "hero" | "players" | "eachPlayer" | "eachStanding" | "groupRelicLevel" | "wakeFallen"
   | "heroClass" | "heroLevel" | "masteredClasses" | "nightsSurvived" | "npcs" | "particles" | "phase" | "rand"
@@ -140,38 +141,11 @@ export class ClockSystem {
       if (this.ctx.fire.hurtTimer > 0) this.ctx.fire.hurtTimer--;
 
       if ((this.ctx.t & 1) === 0) {
-        this.ctx.particles.push({
-          x: this.ctx.fire.x + (this.ctx.rand() - 0.5) * 7,
-          y: this.ctx.fire.y + (this.ctx.rand() - 0.5) * 7,
-          z: 4,
-          vx: (this.ctx.rand() - 0.5) * 0.25,
-          vy: (this.ctx.rand() - 0.5) * 0.25,
-          vz: 0.65 + this.ctx.rand() * 0.55,
-          size: this.ctx.fire.level >= 2 ? 3 : 2,
-          color: this.ctx.rand() < 0.45 ? "#fff2a0" : this.ctx.rand() < 0.8 ? "#ff9e44" : "#ff5232",
-          life: 22,
-          maxLife: 22,
-          kind: "ember", hearth: true,
-        });
+        this.ctx.hearthEmber();
       }
 
       // Steam when rain or snow hits the fire, smoke when it burns low
-      const steamy = isRainy(this.ctx.weather) || (isSnowy(this.ctx.weather) && (this.ctx.t & 15) === 0);
-      if ((steamy || this.ctx.fire.fuel < 20) && (this.ctx.t & 7) === 0) {
-        this.ctx.particles.push({
-          x: this.ctx.fire.x + (this.ctx.rand() - 0.5) * 10,
-          y: this.ctx.fire.y + (this.ctx.rand() - 0.5) * 10,
-          z: 10,
-          vx: (this.ctx.rand() - 0.5) * 0.2,
-          vy: (this.ctx.rand() - 0.5) * 0.2,
-          vz: 0.7 + this.ctx.rand() * 0.4,
-          size: 3,
-          color: steamy ? "#c8d8ea" : "#5a5a62",
-          life: 60,
-          maxLife: 60,
-          kind: "smoke", hearth: true,
-        });
-      }
+      this.ctx.hearthSmoke();
 
       if (this.ctx.fire.fuel <= 0) {
         this.ctx.endRun("THE LITTLE FIRE WENT OUT", "fire");
