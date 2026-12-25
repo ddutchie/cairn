@@ -7,7 +7,7 @@ import { drawEdgeEvent, drawNpcs, drawRimNomad } from "./npcs";
 import { drawFirePit, drawTent, drawTorches, drawVillage, drawWindbreak } from "./camp";
 import { drawFoes } from "./foes";
 import type { FrameCtx } from "./frame";
-import { drawAtmosphere, drawBlobShadows, drawHearingDebug, drawSlamRings, drawVoxelFlames } from "./fx";
+import { drawAtmosphere, drawBlobShadows, drawHearingDebug, drawRainSplashes, drawSlamRings, drawVoxelFlames } from "./fx";
 import { drawHero } from "./hero";
 import { drawPenguins } from "./penguins";
 import { drawWildlife } from "./wildlife";
@@ -15,6 +15,9 @@ import { drawParticles, drawProjectiles } from "./projectiles";
 import { drawDecor, drawDrops, drawGrass, drawRocks, drawScatter, drawTrees, drawUndergrowth } from "./props";
 import { DECOR_RADIUS } from "./shared";
 import { drawBridge, drawCaveEntrances, drawFences, drawHorizonMountains, drawTerrainAndRiver } from "./terrain";
+import { drawUsables } from "./usable";
+import { valleyUsables } from "./usables";
+import { drawWorldTree } from "./world-tree";
 
 export interface Pass {
   readonly name: string;
@@ -25,6 +28,7 @@ export interface Pass {
 function drawTerrain(f: FrameCtx): void {
   drawTerrainAndRiver(f);
   drawCaveEntrances(f);
+  drawWorldTree(f);
   drawHorizonMountains(f);
   f.prints.draw(f.fb, f.cam, f.heightFn, f.cx, f.cy, DECOR_RADIUS * f.viewScale);
   for (const b of f.sim.bridges) drawBridge(f, f.cam, b);
@@ -73,6 +77,7 @@ function drawProps(f: FrameCtx): void {
   prof?.end("props-trees");
   prof?.begin("props-drops");
   drawDrops(f);
+  drawUsables(f, f.cam, valleyUsables(f));
   prof?.end("props-drops");
 }
 
@@ -100,6 +105,7 @@ function drawEffects(f: FrameCtx): void {
   drawBlobShadows(f);
   drawSlamRings(f, f.cam);
   drawHearingDebug(f, f.cam);
+  drawRainSplashes(f);
   drawAtmosphere(f, f.cam, f.zone, ...f.horizon);
 }
 

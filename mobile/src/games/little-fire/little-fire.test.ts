@@ -63,6 +63,8 @@ describe("LittleFireSim", () => {
     sim.step();
     expect(sim.hero.x).toBeGreaterThan(beforeCast);
 
+    // Held longer than a swipe, letting go just stops.
+    for (let i = 0; i < 15; i++) sim.step();
     sim.up();
     const afterRelease = sim.hero.x;
     sim.step();
@@ -1113,6 +1115,9 @@ describe("little-fire weather pick (slice 15)", () => {
     expect(sim.day).toBe(4);
     sim.skipCutaway();
     sim.storyCard = null;
+    // The World Tree's root rises once the card is away, and holds the clock while the camera looks.
+    sim.step();
+    sim.skipCutaway();
 
     const nm = sim.rimNomad!;
     expect(nm).not.toBeNull();

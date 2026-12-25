@@ -2,7 +2,8 @@ import type { Cam3D, Framebuffer3D } from "../pixel/raster3d";
 import { fadePose } from "../pixel/pose-fade";
 import { drawMovingRig, humanoidPose, posePart, quadrupedPose, type RigKit } from "../pixel/rig";
 import { rgb } from "../pixel/terrain";
-import { caveAttackHits, type caveBossFor, type CaveBossAttack } from "./cave-boss";
+import { isQuadBoss } from "./cave-boss-models";
+import { caveAttackHits, type CaveBossProfile, type CaveBossAttack } from "./cave-boss";
 
 type Ground = (x: number, y: number) => number;
 
@@ -21,11 +22,11 @@ export interface CaveBossFx {
 }
 
 export function drawCaveBoss(
-  fb: Framebuffer3D, cam: Cam3D, rig: RigKit, boss: ReturnType<typeof caveBossFor>, x: number, y: number, z: number, yaw: number,
+  fb: Framebuffer3D, cam: Cam3D, rig: RigKit, boss: CaveBossProfile, x: number, y: number, z: number, yaw: number,
   phase: number, attack: CaveBossAttack | undefined, recovery: number, hitFlash: number, fx: CaveBossFx = {},
 ): ReturnType<typeof drawMovingRig> {
   const progress = attack ? 1 - attack.remaining / attack.duration : 0;
-  const quadruped = boss.move === "ring";
+  const quadruped = isQuadBoss(boss);
   const floating = boss.move === "cross" || boss.move === "mark";
   const moving = attack || recovery || floating ? 0 : 1;
   const recoil = fx.calm || attack ? 0 : hitFlash / 8;
@@ -78,7 +79,7 @@ function drawDazed(fb: Framebuffer3D, cam: Cam3D, x: number, y: number, z: numbe
 
 /** A pulsing ring of the boss's colour at its feet, and motes rising off it. */
 function drawBossAura(
-  fb: Framebuffer3D, cam: Cam3D, boss: ReturnType<typeof caveBossFor>, x: number, y: number, z: number, progress: number, fx: CaveBossFx,
+  fb: Framebuffer3D, cam: Cam3D, boss: CaveBossProfile, x: number, y: number, z: number, progress: number, fx: CaveBossFx,
 ): void {
   const [r, g, b] = rgb(boss.color);
   const t = fx.time ?? 0;

@@ -85,7 +85,7 @@ function fenceModelTris(m: Mesh3D, yaw: number, sc: number, tx: number, ty: numb
       ax: (t.ax * c - t.ay * s) * sc + tx, ay: (t.ax * s + t.ay * c) * sc + ty, az: t.az * sc + tz,
       bx: (t.bx * c - t.by * s) * sc + tx, by: (t.bx * s + t.by * c) * sc + ty, bz: t.bz * sc + tz,
       cx: (t.cx * c - t.cy * s) * sc + tx, cy: (t.cx * s + t.cy * c) * sc + ty, cz: t.cz * sc + tz,
-      r: Math.round(t.r * mul), g: Math.round(t.g * mul), b: Math.round(t.b * mul),
+      r: Math.round(t.r * mul), g: Math.round(t.g * mul), b: Math.round(t.b * mul), finish: t.finish,
     });
   }
 }
@@ -107,7 +107,7 @@ function fenceRunPlacement(r: VillageFenceRun): { mx: number; my: number; tz: nu
 const VILLAGE_IDENT = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
 
 /** drawBox's 12 tris for one box, with its face shading — the static mesh path. */
-function boxTris(b: VillageBox, out: Tri3D[]): void {
+export function boxTris(b: Pick<VillageBox, "x0" | "y0" | "z0" | "x1" | "y1" | "z1" | "r" | "g" | "b"> & Partial<VillageBox>, out: Tri3D[]): void {
   const { x0, y0, z0, x1, y1, z1, r, g, b: bb } = b;
   const sh = (v: number, k: number) => Math.round(v * k);
   const fr = sh(r, 0.84), fg = sh(g, 0.84), fb = sh(bb, 0.84);
@@ -197,7 +197,7 @@ function buildTimberwork(f: CampFrame, v: Village, stage: VillageStage): Village
   return items;
 }
 
-function meshFromTris(tris: Tri3D[]): Mesh3D | null {
+export function meshFromTris(tris: Tri3D[]): Mesh3D | null {
   if (!tris.length) return null;
   let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
   for (let i = 0; i < tris.length; i++) {

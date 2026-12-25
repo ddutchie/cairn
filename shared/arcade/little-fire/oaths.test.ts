@@ -35,7 +35,7 @@ describe("Valhalla", () => {
     expect(new Set(a).size).toBe(3);
     const sworn = ["glass-hero", "lone-road", "swift-foes", "no-torches", "hungry-fire", "dark-nights", "cold-hearth"] as const;
     // Lantern Bearer covers No Torches' ground: with No Torches sworn, only two remain.
-    expect(oathOffer(7, 14, [...sworn]).sort()).toEqual(["no-bridges", "open-ground"]);
+    expect(oathOffer(7, 14, [...sworn]).sort()).toEqual(["bound-ember", "no-bridges", "open-ground"]);
     expect(oathOffer(7, 14, OATHS.map(o => o.id))).toEqual([]);
     expect(oathMultiplier(["swift-foes", "glass-hero"])).toBe(2.3);
   });

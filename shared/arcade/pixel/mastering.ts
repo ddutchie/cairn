@@ -32,13 +32,13 @@ export const CATEGORY_TARGET: Record<MixCategory, number> = {
   step: -34, // footsteps
 };
 
-const BIG = new Set(["foe-death-titan", "foe-titan-slam", "kill-big", "boss-down", "trap-crash", "trap-rumble", "boss", "kraken", "aground"]);
+const BIG = new Set(["tree-rise", "foe-death-titan", "foe-titan-slam", "kill-big", "boss-down", "trap-crash", "trap-rumble", "boss", "kraken", "aground"]);
 const ALARM = new Set(["hurt", "hero-hurt", "hearth-hit", "heartbeat"]);
 const UI = new Set(["page", "select", "panel", "turn", "spot", "pick", "note", "lock", "glass", "comms", "error"]);
 const COMBAT = new Set(["attack", "kill", "hit", "miss", "slice", "body-fall", "spark"]);
 
 export function mixCategory(event: string): MixCategory {
-  if (BIG.has(event)) return "big";
+  if (BIG.has(event) || event.startsWith("blow-")) return "big";
   if (ALARM.has(event)) return "alarm";
   if (event.startsWith("sting-")) return "sting";
   if (event.startsWith("step")) return "step";

@@ -23,6 +23,10 @@ import {
   type HeroClass,
   type NpcRole,
 } from "../little-fire/models";
+import { getCoalKeepsakeMesh, getFrostKeepsakeMesh, getGrateKeepsakeMesh, getStoneKeepsakeMesh } from "../little-fire/passes/realm/keepsakes";
+import { getBranchArchMesh, getDoorMesh, getRatatoskrMesh, getShardMesh } from "../little-fire/passes/realm/dream-camp";
+import { REALM_KITS } from "../little-fire/passes/realm/stage-realm";
+import { REALM_BOSSES } from "../little-fire/systems/realms";
 
 import type { CatalogueEntry } from "./catalogue";
 
@@ -57,10 +61,10 @@ export function littleFireCatalogue(): CatalogueEntry[] {
     foe("FOE", kind, false);
     if (kind !== "titan") foe("CAVE FOE", kind, true);
   });
-  for (let index = 0; index < 15; index++) {
-    const profile = caveBossFor(index);
+  const bosses = [...Array.from({ length: 15 }, (_, i) => caveBossFor(i)), ...REALM_BOSSES];
+  bosses.forEach((profile, index) => {
     const rig = buildCaveBossRig(profile);
-    out.push({ game: "little-fire", id: `little-fire/boss/${index}`, group: "CAVE BOSS", name: profile.name.toUpperCase(), mesh: rig.parts[0].mesh, preview: { color: profile.color, draw(fb, cam, elapsed) {
+    out.push({ game: "little-fire", id: `little-fire/boss/${index}`, group: profile.look ? "REALM BOSS" : "CAVE BOSS", name: profile.name.toUpperCase(), mesh: rig.parts[0].mesh, preview: { color: profile.color, draw(fb, cam, elapsed) {
       const cycleLength = 18 + profile.windup + profile.recovery + 28;
       const tick = elapsed % cycleLength;
       const attack = planCaveBossAttack(profile, Math.floor(elapsed / cycleLength), 0, 0, 0, 45);
@@ -76,7 +80,7 @@ export function littleFireCatalogue(): CatalogueEntry[] {
       drawCaveBoss(fb, cam, rig, profile, 0, travel, 0, Math.PI, tick * 0.16, windingUp ? attack : undefined, recovery, 0, { time: elapsed });
       return `${attack.shape.toUpperCase()} · ${windingUp ? "WINDUP" : impact < 0 ? "READY" : recovery ? "RECOVERY" : "READY"}`;
     } } });
-  }
+  });
   vox("CRITTER", "PENGUIN", penguinModel(), 1.1);
   out.push({ game: "little-fire", id: "PROP-FIREWOOD LOG", group: "PROP", name: "FIREWOOD LOG", mesh: buildLogMesh() });
   out.push({ game: "little-fire", id: "", group: "PROP", name: "FIRE PIT · LIT", mesh: buildFirePitMesh(true) });
@@ -105,5 +109,23 @@ export function littleFireCatalogue(): CatalogueEntry[] {
   forest.rocks.forEach((mesh, i) => out.push({ game: "little-fire", id: "", group: "ROCK", name: `BOULDER ${i}`, mesh }));
   forest.flowers.forEach((mesh, i) => out.push({ game: "little-fire", id: "", group: "FLORA", name: `FLOWERS ${i}`, mesh }));
   getMountainRanges().forEach((mesh, i) => out.push({ game: "little-fire", id: "", group: "RANGE", name: `ALPINE RANGE ${i}`, mesh }));
+  // World Tree & Norse realms characters, creatures, and landmarks
+  out.push({ game: "little-fire", id: "", group: "REALM", name: "RATATOSKR", mesh: getRatatoskrMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "VALLEY DOOR", mesh: getDoorMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "BIFROST ARCH", mesh: getBranchArchMesh("bifrost") });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "NIFLHEIM ARCH", mesh: getBranchArchMesh("niflheim") });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "JOTUNHEIM ARCH", mesh: getBranchArchMesh("jotunheim") });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "SVARTALFHEIM ARCH", mesh: getBranchArchMesh("svartalfheim") });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "MUSPELHEIM ARCH", mesh: getBranchArchMesh("muspelheim") });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "BRIDGE SHARD", mesh: getShardMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "MUSPEL COAL", mesh: getCoalKeepsakeMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "RIME RESIN", mesh: getFrostKeepsakeMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "HEARTHSTONE", mesh: getStoneKeepsakeMesh() });
+  out.push({ game: "little-fire", id: "", group: "REALM PROP", name: "IRON GRATE", mesh: getGrateKeepsakeMesh() });
+  for (const [realm, kit] of Object.entries(REALM_KITS)) {
+    for (const [name, mesh] of Object.entries(kit!.gallery)) {
+      out.push({ game: "little-fire", id: `little-fire/${realm}/${name}`, group: realm.toUpperCase(), name, mesh: mesh() });
+    }
+  }
   return out.map((entry) => ({ ...entry, id: entry.id || `little-fire/${entry.group}/${entry.name}` }));
 }

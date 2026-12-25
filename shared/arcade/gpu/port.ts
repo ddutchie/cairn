@@ -48,7 +48,7 @@ export interface PortGroup {
   preB: Float32Array;
   /** Per-tri mist result: mist, mistR, mistG, mistB. */
   mist: Float32Array;
-  /** Per-tri flags: lit, hasPre, maxPoints, stipple. */
+  /** Per-tri flags: lit (1 + the finish; 0 = unlit), hasPre, maxPoints, stipple. */
   flags: Float32Array;
   /** Per-tri emission: emit, sunMul, spec, shin. */
   emit: Float32Array;
@@ -158,7 +158,7 @@ export function bakePortSoup(records: PortTri[], scratch?: PortSoupScratch): Por
       if (nl > 1e-9) { const inv = 1 / nl; nx *= inv; ny *= inv; nz *= inv; } else { nx = 0; ny = 0; nz = 1; }
       const r = t.r, gr = t.g, b = t.b;
       const tm = t.mist, tmr = t.mistR, tmg = t.mistG, tmb = t.mistB;
-      const fl0 = t.lights ? 1 : 0, fl1 = t.pre ? 1 : 0, fl2 = t.maxPoints, fl3 = t.stipple ? 1 : 0;
+      const fl0 = t.lights ? 1 + (t.finish ?? 0) : 0, fl1 = t.pre ? 1 : 0, fl2 = t.maxPoints, fl3 = t.stipple ? 1 : 0;
       const em0 = t.emit, em1 = t.sunMul, em2 = t.spec, em3 = t.shin;
       const mvx = t.mvx, mvy = t.mvy, mvz = t.mvz;
 

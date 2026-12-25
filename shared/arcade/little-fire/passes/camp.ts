@@ -5,11 +5,12 @@
  */
 import { assemblyTicks, drawAssembly, splitMesh } from "../../pixel/assemble";
 import { clamp } from "../../pixel/kinds";
-import type { Mesh3D, Tri3D } from "../../pixel/raster3d";
+import { FINISH, type Mesh3D, type Tri3D } from "../../pixel/raster3d";
 import { rgb } from "../../pixel/terrain";
 import { buildTentFrame, HERO_SPECS, TENT_SIZE } from "../models";
 import { WINDBREAK_OFFSET, WINDWARD_X } from "../systems/storm";
 import { charTint, drawMeshFlames, type MeshFlameOpts } from "./afterlife";
+import { getCoalKeepsakeMesh, getFrostKeepsakeMesh, getGrateKeepsakeMesh, getStoneKeepsakeMesh } from "./realm/keepsakes";
 import type { FrameCtx } from "./frame";
 
 export type CampFrame = Pick<FrameCtx,
@@ -33,6 +34,46 @@ function clothWind(weather: string, gustWarn: number): { amp: number; speed: num
   }
 }
 
+/** A waving pennant beside the tent for each class mastered. */
+export function drawPennants(f: CampFrame, tentX: number, tentY: number, heightAt: (x: number, y: number) => number): void {
+  const { cam, fb } = f, s = f.sim;
+  // Class Mastery Trophy Pennants beside the tent — waving cloth ribbons in the wind.
+  const cw = s.calm ? { amp: 0, speed: 0 } : clothWind(s.weather, s.gustWarn);
+  let flagIdx = 0;
+  for (const cls of ["range", "magic", "melee", "keeper"] as const) {
+    if (!s.masteredClasses.has(cls)) continue;
+    const fx = tentX + 20 + flagIdx * 8;
+    const fy = tentY + 4;
+    const fz = heightAt(fx, fy);
+    const [cr, cg, cb] = rgb(HERO_SPECS[cls].accent);
+    const poleH = cls === "keeper" ? 26 : 22;
+    fb.drawBox(cam, fx - 0.7, fy - 0.7, fz, fx + 0.7, fy + 0.7, fz + poleH, cls === "keeper" ? 212 : 96, cls === "keeper" ? 168 : 62, cls === "keeper" ? 54 : 34, true);
+    // 3-segment waving pennant cloth anchored at the mast.
+    fb.finishPaint = FINISH.thin;
+    const segs = 3, len = 8.4, h = 6;
+    let px = fx + 0.7, py = fy, pzTop = fz + poleH - 1, pzBot = fz + poleH - 7;
+    for (let i = 1; i <= segs; i++) {
+      const u = i / segs;
+      const wave = s.calm ? 0 : Math.sin(s.animT * (0.14 + cw.speed * 0.5) - u * 2.4 + flagIdx * 1.7) * (0.6 + cw.amp * 1.1) * u;
+      const nx = fx + 0.7 + u * len;
+      const ny = fy + wave;
+      const taper = 1 - u * 0.42;
+      const midZ = fz + 18 + wave * 0.15;
+      const nzTop = midZ + (h * 0.5) * taper;
+      const nzBot = midZ - (h * 0.5) * taper;
+      const shade = 1 - u * 0.12 + (wave > 0 ? 0.05 : -0.04);
+      const rr = clamp(Math.round(cr * shade), 0, 255);
+      const gg = clamp(Math.round(cg * shade), 0, 255);
+      const bb = clamp(Math.round(cb * shade), 0, 255);
+      fb.drawTri(cam, px, py, pzBot, nx, ny, nzBot, nx, ny, nzTop, rr, gg, bb, true);
+      fb.drawTri(cam, px, py, pzBot, nx, ny, nzTop, px, py, pzTop, rr, gg, bb, true);
+      px = nx; py = ny; pzTop = nzTop; pzBot = nzBot;
+    }
+    fb.finishPaint = 0;
+    flagIdx++;
+  }
+}
+
 export function drawTent(f: CampFrame): void {
   const { cam } = f;
   const s = f.sim;
@@ -47,39 +88,7 @@ export function drawTent(f: CampFrame): void {
       drawClothTent(f, tentZ);
       if (!fb.stipple) drawMeshFlames(fb, cam, s, f.tentMesh, s.tent.x, s.tent.y, tentZ, s.tent.yaw, 1, f.afterlife, TENT_FLAMES);
 
-      // Class Mastery Trophy Pennants beside the tent — waving cloth ribbons in the wind.
-      const cw = s.calm ? { amp: 0, speed: 0 } : clothWind(s.weather, s.gustWarn);
-      let flagIdx = 0;
-      for (const cls of ["range", "magic", "melee", "keeper"] as const) {
-        if (!s.masteredClasses.has(cls)) continue;
-        const fx = s.tent.x + 20 + flagIdx * 8;
-        const fy = s.tent.y + 4;
-        const fz = f.heightAt(fx, fy);
-        const [cr, cg, cb] = rgb(HERO_SPECS[cls].accent);
-        const poleH = cls === "keeper" ? 26 : 22;
-        fb.drawBox(cam, fx - 0.7, fy - 0.7, fz, fx + 0.7, fy + 0.7, fz + poleH, cls === "keeper" ? 212 : 96, cls === "keeper" ? 168 : 62, cls === "keeper" ? 54 : 34, true);
-        // 3-segment waving pennant cloth anchored at the mast.
-        const segs = 3, len = 8.4, h = 6;
-        let px = fx + 0.7, py = fy, pzTop = fz + poleH - 1, pzBot = fz + poleH - 7;
-        for (let i = 1; i <= segs; i++) {
-          const u = i / segs;
-          const wave = s.calm ? 0 : Math.sin(s.animT * (0.14 + cw.speed * 0.5) - u * 2.4 + flagIdx * 1.7) * (0.6 + cw.amp * 1.1) * u;
-          const nx = fx + 0.7 + u * len;
-          const ny = fy + wave;
-          const taper = 1 - u * 0.42;
-          const midZ = fz + 18 + wave * 0.15;
-          const nzTop = midZ + (h * 0.5) * taper;
-          const nzBot = midZ - (h * 0.5) * taper;
-          const shade = 1 - u * 0.12 + (wave > 0 ? 0.05 : -0.04);
-          const rr = clamp(Math.round(cr * shade), 0, 255);
-          const gg = clamp(Math.round(cg * shade), 0, 255);
-          const bb = clamp(Math.round(cb * shade), 0, 255);
-          fb.drawTri(cam, px, py, pzBot, nx, ny, nzBot, nx, ny, nzTop, rr, gg, bb, true);
-          fb.drawTri(cam, px, py, pzBot, nx, ny, nzTop, px, py, pzTop, rr, gg, bb, true);
-          px = nx; py = ny; pzTop = nzTop; pzBot = nzBot;
-        }
-        flagIdx++;
-      }
+      drawPennants(f, s.tent.x, s.tent.y, f.heightAt);
       fb.stipple = false;
     }
   }
@@ -177,6 +186,8 @@ function drawClothTent(f: CampFrame, tentZ: number): void {
   // Shudder wave from bump/shockwave.
   const shudder = s.calm ? 0 : Math.sin(t * 0.55) * cloth.jolt * 1.4;
 
+  // The canvas lets the hearth behind it show.
+  fb.finishPaint = FINISH.thin;
   // Draw left (side = -1) and right (side = +1) subdivided cloth slopes.
   for (const side of [-1, 1] as const) {
     // Normal pointing outward from this slope in local space.
@@ -245,8 +256,10 @@ function drawClothTent(f: CampFrame, tentZ: number): void {
   const tf = toWorld(0, -d + 1, h), tb = toWorld(0, d - 1, h);
   const trR = Math.round(122 * charK), trG = Math.round(78 * charK), trB = Math.round(40 * charK);
   fb.drawTri(cam, bl[0], bl[1], bl[2], brP[0], brP[1], brP[2], tb[0], tb[1], tb[2], trR, trG, trB, true);
+  fb.finishPaint = 0;
   fb.drawTri(cam, fl[0], fl[1], fl[2], fr[0], fr[1], fr[2], tf[0], tf[1], tf[2], 38, 26, 18, true);
 
+  fb.finishPaint = FINISH.thin;
   // The free corners follow the local wake while each flap's outer seam stays anchored.
   for (const side of [-1, 1] as const) {
     const flapWave = s.calm ? 0 : Math.sin(t * (cw.speed * 1.4 + 0.08) + side * 1.4) * (0.9 + cw.amp * 1.4);
@@ -261,7 +274,17 @@ function drawClothTent(f: CampFrame, tentZ: number): void {
     fb.drawTri(cam, outer[0], outer[1], outer[2], inner[0], inner[1], inner[2], tf[0], tf[1], tf[2], fR, fG, fB, true);
   }
 
+  fb.finishPaint = 0;
   fb.drawMesh(cam, tentFrame, tx, ty, tentZ, yaw, 1, charK);
+}
+
+/** The realms' lasting gifts, built into the hearth at (x, y). */
+export function drawHearthGifts(f: CampFrame, x: number, y: number, pitZ: number): void {
+  const { cam, fb } = f, rs = f.sim.realmSystem;
+  if (rs.hearthstoneLevel) {
+    for (const side of [-1, 1]) fb.drawMesh(cam, getStoneKeepsakeMesh(), x + side * 13, y, pitZ, 0, 1.12, 1);
+  }
+  if (rs.grateLevel) fb.drawMesh(cam, getGrateKeepsakeMesh(), x, y - 9, pitZ + 2, 0, 1.45, 1.1);
 }
 
 export function drawFirePit(f: CampFrame): void {
@@ -284,6 +307,32 @@ export function drawFirePit(f: CampFrame): void {
     }
 
     if (s.fire.lit && s.fire.fuel > 0) {
+      // The same objects kept at the reflected hearth, now installed around the logs.
+      const rs = s.realmSystem;
+      const { x, y } = s.fire;
+      drawHearthGifts(f, x, y, pitZ);
+      if (rs.grateLevel) {
+        if (s.fire.hitNotice > 44 && !s.calm) {
+          for (let i = 0; i < 5; i++) {
+            const u = (60 - s.fire.hitNotice + i * 3) % 16;
+            const px = x + (i - 2) * (1 + u / 5), z = pitZ + 6 + u;
+            fb.drawBox(cam, px, y - 10, z, px + 1, y - 9, z + 1, 255, 198, 92);
+          }
+        }
+      }
+      if (rs.rimeResinTonight) fb.drawMesh(cam, getFrostKeepsakeMesh(), x - 9, y - 7, pitZ + 2, 0.35, 0.9, 1.2, 0.35);
+      if (rs.lastTrip?.day === s.day) {
+        if (rs.lastTrip.gift === "coal") {
+          const fall = s.calm ? 0 : Math.pow(clamp(1 - (s.t - rs.coalAt) / 30, 0, 1), 2) * 14;
+          fb.drawMesh(cam, getCoalKeepsakeMesh(), x + 7, y - 6, pitZ + 3 + fall, 0, 1, 1.3, 0.5);
+        }
+        if (rs.lastTrip.gift === "wood" && s.hero.wood > 0) {
+          for (let i = 0; i < Math.min(3, s.hero.wood); i++) {
+            const wy = y - 8 + i * 3;
+            fb.drawBox(cam, x + 16, wy, pitZ, x + 26, wy + 2.8, pitZ + 4, 158, 108, 74);
+          }
+        }
+      }
       // The flame itself is a screen-space billboard (drawn after the blit);
       // orbiting Ember Wisps stay in 3D.
       for (let w = 0; w < s.upgrades.wisp; w++) {
@@ -333,13 +382,14 @@ function pushWindbreakBox(
   );
 }
 
-export function drawWindbreak(f: CampFrame): void {
+/** `dream` draws it that far from where it stands, on the dream camp's level ground. */
+export function drawWindbreak(f: CampFrame, dream?: { x: number; y: number }): void {
   const wb = f.sim.windbreak;
-  if (!wb || (wb.x - f.cx) ** 2 + (wb.y - f.cy) ** 2 > f.propR2) return;
+  if (!wb || !dream && (wb.x - f.cx) ** 2 + (wb.y - f.cy) ** 2 > f.propR2) return;
   const { cam, fb } = f;
   const sway = wb.hurt > 0 && !f.sim.calm ? Math.sin(f.sim.t * 1.7) * wb.hurt * 0.08 : 0;
   // The arc's centre is the fire; it spans 150° facing the wind.
-  const ox = wb.x - WINDWARD_X * WINDBREAK_OFFSET, oy = wb.y;
+  const ox = wb.x - WINDWARD_X * WINDBREAK_OFFSET + (dream?.x ?? 0), oy = wb.y + (dream?.y ?? 0);
   const r = WINDBREAK_OFFSET, arc = (150 * Math.PI) / 180;
   const stakes = 9;
   const standing = Math.max(3, Math.ceil(stakes * wb.hp / wb.maxHp));
@@ -348,7 +398,7 @@ export function drawWindbreak(f: CampFrame): void {
     const a = (u - 0.5) * arc;
     return { x: ox + WINDWARD_X * Math.cos(a) * r, y: oy + Math.sin(a) * r, lx: -WINDWARD_X * Math.cos(a), ly: -Math.sin(a) };
   };
-  if (fb.gpuOnly && fb.drawResidentMesh && sway === 0) {
+  if (fb.gpuOnly && fb.drawResidentMesh && sway === 0 && !dream) {
     const key = `${f.sim.worldVersion}:${wb.x}:${wb.y}:${standing}`;
     let hit = windbreakBakes.get(wb);
     if (!hit || hit.key !== key) {
@@ -399,7 +449,7 @@ export function drawWindbreak(f: CampFrame): void {
   }
   for (let i = lost; i < stakes - lost; i++) {
     const p = at(i / (stakes - 1));
-    const z = f.heightAt(p.x, p.y);
+    const z = dream ? 0 : f.heightAt(p.x, p.y);
     const h = 20 + ((i * 5) % 5);
     // Each stake leans in over the fire, more while it shudders.
     const lean = 3 + sway;
@@ -412,7 +462,7 @@ export function drawWindbreak(f: CampFrame): void {
   const pieces = Math.ceil((u1 - u0) * 22);
   for (let k = 0; k <= pieces; k++) {
     const p = at(u0 + ((u1 - u0) * k) / pieces);
-    const z = f.heightAt(p.x, p.y);
+    const z = dream ? 0 : f.heightAt(p.x, p.y);
     for (const [dz, cr, cg, cb] of [[2, 112, 132, 64], [7, 96, 120, 56], [12, 124, 142, 70]] as const) {
       const lean = (dz / 22) * (3 + sway);
       const x = p.x + p.lx * lean, y = p.y + p.ly * lean;

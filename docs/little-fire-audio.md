@@ -32,6 +32,8 @@ The additional CC0 sources below go in the same `field` directory. The cavern an
 | [Ice cracking by timbreknight](https://freesound.org/people/timbreknight/sounds/342546/) | [Ogg preview](https://cdn.freesound.org/previews/342/342546_3562222-lq.ogg) saved as `ice.ogg` |
 | [4 dry snow steps by Iwan “qubodup” Gabovitch](https://opengameart.org/content/4-dry-snow-steps) | [MP3 preview](https://opengameart.org/sites/default/files/ssd.mp3) saved as `ssd.mp3` |
 
+The World Tree's 29 cues (`shared/arcade/little-fire/realm-sounds.ts`) cover each arch, the way out, the root breaking ground, the lantern, what each realm lets you use, and a blow for each material that lands (`blow-*`). All but the runestone's chime layer recordings other cues already use, so they need no sources of their own. Another 19 cues of the valley and caves are mixed the same way: gates, traps, chests, pots, gusts, feeding the fire and the titan's slam. Attack warnings, birds, penguins, spells and weapon swings stay procedural.
+
 ### Hero and creature voices
 
 World auditions → Hero reactions plays a six-second sequence with the selected hero and enemy. The encounter is compressed for comparison. During play the hero waits 54 ticks after a distant call to react. Warnings cancel a pending response. A response has a 15-second cooldown and pain has a separate 100-tick cooldown. Pain follows a surviving hit and leaves the existing damage alert intact. Breath, effort and reactions share a pause to prevent overlapping lines. Enemy approach plays each creature’s call, movement and combat sequence.
@@ -47,7 +49,7 @@ The Ranger takes a quick breath, the Mystic rises in pitch, the Warden braces, a
 
 ### Rebuilding effects
 
-To rebuild the embedded bank, unpack both Kenney archives into separate folders named `impact-sounds` and `rpg-audio` under a common directory. Place `park_ambience_birds.wav`, `park_ambience_river.wav`, `park_ambience_wind.wav` `fire.wav` and `Dark_Rainy_Night(ambience).ogg` in a sibling `field` directory. Follow the command in `scripts/bake-fire-effects.ts` with FFmpeg installed, then run `node mobile/scripts/gen-native-arcade.js`. Regenerate after changing the mapped procedural cues because the bake measures each original take to match levels. The 24 kHz mono μ-law samples decode on first use. A style-specific key keeps cached renders separate.
+To rebuild the embedded bank, unpack both Kenney archives into separate folders named `impact-sounds` and `rpg-audio` under a common directory. Place `park_ambience_birds.wav`, `park_ambience_river.wav`, `park_ambience_wind.wav` `fire.wav` and `Dark_Rainy_Night(ambience).ogg` in a sibling `field` directory. Follow the command in `scripts/bake-fire-effects.ts` with FFmpeg installed, then run `node mobile/scripts/gen-native-arcade.js`. Clips already in the bank are reused, so a cue mixed only from those needs no source files. Regenerate after changing the mapped procedural cues because the bake measures each original take to match levels. The 24 kHz mono μ-law samples decode on first use. A style-specific key keeps cached renders separate.
 
 ### Shared layers
 
@@ -147,7 +149,7 @@ Opens `http://127.0.0.1:4180/` (backed by `esbuild --watch`, so edits to `music-
 
 ### Build-Time Audio Baking (Apple TV & Mac)
 
-Because tvOS runs `JavaScriptCore` without a JIT, `scripts/bake-little-fire-audio.mjs` pre-bakes all 14 stereo 44.1 kHz music tracks, 7 stingers, and 17 stereo ambience beds on your Mac into `prototypes/little-fire-tv/AudioAssets/` (~8 MB total of `.m4a` AAC via Apple `afconvert`), gated by a SHA-256 hash of the audio sources (`manifest.json`):
+Because tvOS runs JavaScript without a JIT, `scripts/bake-little-fire-audio.mjs` pre-bakes all 14 stereo 44.1 kHz music tracks, 7 stingers, and 17 stereo ambience beds on your Mac into `prototypes/little-fire-tv/AudioAssets/` (~8 MB total of `.m4a` AAC via Apple `afconvert`), gated by a SHA-256 hash of the audio sources (`manifest.json`):
 
 ```bash
 # Hash-gated bake (~15 ms when unchanged, ~8 s when audio sources change)

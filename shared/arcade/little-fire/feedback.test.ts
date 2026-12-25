@@ -45,3 +45,13 @@ it("rumbles on dash, ignores passive fire-impact, and falls back to shared HAPTI
   expect(gate.take(["dash"], [], 10)?.[0].style).toBe("rigid");
   expect(gate.take(["world-heal"], [], 200)?.[0].style).toBe("success");
 });
+
+it("lets the flare warning interrupt gathering without buzzing for distant fires", () => {
+  const gate = new FeedbackGate();
+  expect(gate.take(["feed"], [], 0)).toHaveLength(1);
+  expect(gate.take(["world-fire-light"], [], 12)?.map(p => p.delayMs)).toEqual([0, 85]);
+  expect(gate.take(["fire-sputter"], [], 20)).toBeUndefined();
+  expect(gate.take(["fire-sputter"], [], 180)?.[0].style).toBe("soft");
+  const fire = { event: "world-fire-light", gain: .8, x: 1, y: 1, muffle: 0, pan: 0 } as const;
+  expect(gate.take([], [fire], 350)).toBeUndefined();
+});

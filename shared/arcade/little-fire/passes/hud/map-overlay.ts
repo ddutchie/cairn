@@ -176,6 +176,11 @@ export function drawMapOverlay(f: MapOverlayFrame): void {
     const isOpen = !!openCave && (c === openCave || Math.hypot(c.x - openCave.x, c.y - openCave.y) < 1);
     mark(px, py, 5, isOpen ? "#a8eaff" : "#8890a8");
   }
+  const { root, rootOpen, rootCalls, revealing } = s.realmSystem;
+  if (root && rootOpen && !revealing && (root.x - h.x) ** 2 + (root.y - h.y) ** 2 <= reach * reach) {
+    const [px, py] = at(root.x, root.y);
+    mark(px, py, 6, rootCalls ? "#c8b4ff" : "#7d7396");
+  }
   for (const tc of s.torches) {
     if (!near(tc.x, tc.y)) continue;
     const [px, py] = at(tc.x, tc.y);
@@ -210,6 +215,7 @@ export function drawMapOverlay(f: MapOverlayFrame): void {
   ];
   if (v) targets.push({ x: v.x, y: v.y, color: v.burned ? "#c08a6a" : "#f0dcaa" });
   if (openCave && fog.known(openCave.x, openCave.y)) targets.push({ x: openCave.x, y: openCave.y, color: "#a8eaff" });
+  if (root && rootCalls) targets.push({ x: root.x, y: root.y, color: "#c8b4ff", label: "TREE" });
   if (s.rimNomad && fog.known(s.rimNomad.x, s.rimNomad.y)) targets.push({ x: s.rimNomad.x, y: s.rimNomad.y, color: "#ffd27a" });
   for (const n of s.npcs) if (n.discovered) targets.push({ x: n.fireX, y: n.fireY, color: n.accent });
   for (const tg of targets) {

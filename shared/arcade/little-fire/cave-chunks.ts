@@ -1,9 +1,10 @@
 import type { Mesh3D, Tri3D } from "../pixel/raster3d";
 import { hash2 } from "../pixel/terrain";
-import { CAVE_TILE, caveCellKey, caveTileKey, type buildCave } from "./cave";
+import { CAVE_TILE, caveCellKey, caveTileKey } from "./cave";
 import { caveGrowthMesh, type CaveGrowth } from "./cave-habitats";
 import { CAVE_STEP } from "./cave-relief";
 import { nearbyCaveScenery } from "./cave-scenery";
+import type { CaveLayout, TileStage } from "./stage";
 
 /** Tiles per chunk side. 4 tiles = 48 units: small enough to cull, big enough to batch. */
 export const CAVE_CHUNK_TILES = 4;
@@ -21,6 +22,9 @@ export interface CaveChunkInput {
   decks: ReadonlyMap<number, FloorCell>;
   /** World `halfLength`: the far wall of the last chamber is left open for the chest view. */
   halfLength: number;
+  /** No walls round it, and the tiles left out of it (`TileStage`). */
+  open?: boolean;
+  bare?: ReadonlySet<number>;
   floorRgb: Rgb;
   wallRgb: Rgb;
   trimRgb: Rgb;
@@ -66,6 +70,8 @@ export interface CaveChunk {
  * Heights of the flat overlays above a floor: each its own, so where two meet
  * (a nosing and a cliff lip at a corner) neither shares the other's plane.
  */
+/** How thick a stage with open sides looks. */
+const OPEN_EDGE = 15;
 const JOINT = 0.03, NOSING = 0.05, LIP = 0.07, COPING = 0.09;
 
 /** Shade of a cliff band whose top sits at `top` under a lip at `z`: full for the first 12 units, down to 55% 66 units down. */
@@ -120,12 +126,16 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
         ax: t.ax * c - t.ay * s + x - ox, ay: t.ax * s + t.ay * c + y - oy, az: t.az * scale + z,
         bx: t.bx * c - t.by * s + x - ox, by: t.bx * s + t.by * c + y - oy, bz: t.bz * scale + z,
         cx: t.cx * c - t.cy * s + x - ox, cy: t.cx * s + t.cy * c + y - oy, cz: t.cz * scale + z,
-        r: t.r, g: t.g, b: t.b,
+        r: t.r, g: t.g, b: t.b, finish: t.finish,
       });
     }
   };
 
-  const cellAt = (x: number, y: number) => floor.get(caveTileKey(x, y));
+  const { bare } = input;
+  const cellAt = (x: number, y: number) => {
+    const key = caveTileKey(x, y);
+    return bare?.has(key) ? undefined : floor.get(key);
+  };
   const open = (cell: FloorCell | undefined): cell is FloorCell => !!cell && !hidden(cell.x + 6, cell.y + 6);
   /** Whether the tile at (x, y) is baked with a far (north) wall along its north edge. */
   const farWallAt = (x: number, y: number) => {
@@ -192,7 +202,10 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
     for (let c = 0; c < CAVE_CHUNK_TILES; c += 2) {
       // Flat 2×2 patches share one quad: on screen a tile is ~8 px, so the
       // per-triangle cost, not the fill, is what the floor pays for.
-      const block = [0, 1, 2, 3].map(i => floor.get(caveCellKey(baseColumn + c + (i & 1), baseRow + r + (i >> 1))));
+      const block = [0, 1, 2, 3].map(i => {
+        const key = caveCellKey(baseColumn + c + (i & 1), baseRow + r + (i >> 1));
+        return bare?.has(key) ? undefined : floor.get(key);
+      });
       const first = block[0];
       if (first && block.every(cell => open(cell) && cell.z === first.z && dry(cell) && !atCliff(cell))) {
         const { x, y, z } = first;
@@ -267,7 +280,7 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
   function bakeEdges(cell: FloorCell, withFloor: boolean): void {
     const { x, y, z, base } = cell;
     /** The footing under the walls: a little below this cell's chamber floor. */
-    const footing = Math.min(z, base) - 3;
+    const footing = Math.min(z, base) - (input.open ? OPEN_EDGE : 3);
     const south = cellAt(x, y - tile);
     const west = cellAt(x - tile, y);
     const east = cellAt(x + tile, y);
@@ -334,6 +347,7 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
         quad([x, y, z], [x + tile, y, z], [x + tile, y + tile, z], [x, y + tile, z], fr + shade, fg + shade, fb + shade, 0, 0, 1);
       }
     }
+    if (input.open) return;
     const height = wallHeight(x, y, base);
     // A neighbouring slab on the same wall run hides this slab's end up to its own height.
     const sideRun = (dy: number, side: number) => {
@@ -524,9 +538,7 @@ function clamp8(v: number): number {
   return v < 0 ? 0 : v > 255 ? 255 : v;
 }
 
-type CaveLayout = ReturnType<typeof buildCave>;
-
-export function caveTerrain(cave: CaveLayout, seed: number) {
+export function caveTerrain(cave: Pick<TileStage, "bare" | "built" | "collapses" | "scenery" | "sluice" | "style" | "world">, seed: number) {
   const { world, scenery, style, sluice } = cave;
   // Keep every sealed wall in the stamp, including walls outside the view.
   const sealed = [...scenery.secrets.values()].flat().filter(wall => wall.hits);
@@ -539,7 +551,7 @@ export function caveTerrain(cave: CaveLayout, seed: number) {
   const input = (): CaveChunkInput => ({
     floor: world.floor, decks: world.decks, built: cave.built, halfLength: world.halfLength,
     floorRgb: style.floor, wallRgb: style.wall, trimRgb: style.trim, prop: style.prop, seed, hidden, drained,
-    surfaceZ: (x, y) => world.floor.get(caveTileKey(x, y))?.z ?? 0,
+    surfaceZ: (x, y) => world.floor.get(caveTileKey(x, y))?.z ?? 0, open: style.open, bare: cave.bare,
     water: scenery.water, plants: scenery.plants, growth: scenery.growth,
   });
   return { hidden, drained, stamp, input };

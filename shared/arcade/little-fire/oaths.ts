@@ -7,7 +7,7 @@ import { mulberry32 } from "../pixel/terrain";
 import { FINAL_NIGHT } from "./acts";
 
 export type OathId = "no-torches" | "swift-foes" | "hungry-fire" | "glass-hero" | "dark-nights" | "lone-road"
-  | "cold-hearth" | "no-bridges" | "open-ground" | "lantern-bearer";
+  | "cold-hearth" | "no-bridges" | "open-ground" | "lantern-bearer" | "bound-ember";
 
 export interface Oath {
   id: OathId;
@@ -40,6 +40,7 @@ export const OATHS: readonly Oath[] = [
   { id: "no-bridges", name: "NO BRIDGES", line: "THE BRIDGES ARE BARRED AT NIGHT", bonus: 0.3, quote: "BE HOME BY DUSK" },
   { id: "open-ground", name: "OPEN GROUND", line: "NO WINDBREAKS", bonus: 0.2, quote: "LET THE STORM HAVE IT" },
   { id: "lantern-bearer", name: "LANTERN BEARER", line: "NO TORCHES, BUT YOU CARRY A LIGHT", bonus: 0.2, quote: "THE LIGHT GOES WHERE I GO" },
+  { id: "bound-ember", name: "BOUND EMBER", line: "THE HEARTH BURNS INSIDE THE TREE", bonus: 0.35, quote: "HOME DOES NOT WAIT" },
 ];
 
 export const OATH_BY_ID = Object.fromEntries(OATHS.map(o => [o.id, o])) as Record<OathId, Oath>;

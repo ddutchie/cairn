@@ -96,6 +96,8 @@ export interface FoeCtx {
   bound(v: number): number;
   /** Whether a flyer can cross this segment. Rock and closed gates stop it underground. */
   open(fromX: number, fromY: number, x: number, y: number): boolean;
+  /** Whether a foe on foot can stand here. */
+  standable(x: number, y: number): boolean;
   surfaceZ(x: number, y: number, z?: number): number;
   /** A blow on the hero or the fire, with its screen shake. True when it ends the run. */
   strikeHero(damage: number, shake?: number): boolean;
@@ -131,6 +133,9 @@ export interface FoeMotion {
   calm: boolean;
   animT: number;
 }
+
+/** Where a foe goes instead of its target. One that `travels` crosses bridges to get there; one backing off stays on its bank. */
+export interface HeldPoint { x: number; y: number; travels?: boolean }
 
 export interface FoeArchetype<B = undefined> {
   kind: FoeKind;
@@ -176,10 +181,10 @@ export interface FoeArchetype<B = undefined> {
   target?: (e: Enemy, b: B, ctx: FoeCtx, dHero: number, dFire: number) => boolean | "hold";
   /**
    * After choosing a target, for kinds that fight from a distance: "plant" holds
-   * still (having acted if it was ready), a point backs off toward it, and
+   * still (having acted if it was ready), a point moves it there, and
    * undefined closes in as usual.
    */
-  holdRange?: (e: Enemy, b: B, ctx: FoeCtx, tx: number, ty: number, targetHero: boolean) => "plant" | { x: number; y: number } | undefined;
+  holdRange?: (e: Enemy, b: B, ctx: FoeCtx, tx: number, ty: number, targetHero: boolean) => "plant" | HeldPoint | undefined;
   /** Move speed this tick, from `speed` (apply factors one at a time: order matters to the bit). */
   speed?: (e: Enemy, b: B, speed: number) => number;
   /** End movement abilities when the shared melee wind-up takes over. */

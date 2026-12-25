@@ -58,6 +58,7 @@ export interface AcousticEcho {
 const REFLECTIVE = new Set([
   "impact-magic", "foe-titan-slam", "foe-spit-splash",
   "foe-death-brute", "foe-death-titan", "trap-crash", "amb-thunder",
+  "blow-hammer", "blow-hand", "blow-ice", "blow-fire", "blow-burst",
 ]);
 
 export function isReflectiveImpact(event: string): boolean {

@@ -1,7 +1,9 @@
+import { rockRadius, rocksNear } from "./rock-collision";
+import { TENT } from "./systems/refuge";
 import type { AttractMode } from "./attract";
 import { ScrollView } from "../pixel/scroll-view";
 import { SlowMotion } from "../pixel/slow-motion";
-import { caveBossFor, type CaveBossAttack } from "./cave-boss";
+import type { CaveBossAttack, CaveBossProfile } from "./cave-boss";
 /**
  * A Little Fire — simulation.
  *
@@ -33,13 +35,14 @@ import { decorRadius, type DecorProp } from "./decor";
 import { caveTileKey } from "./cave";
 import { Fog, FOG_SIGHT } from "./fog";
 import { checkSave, cloneSave, hasReachedValhalla, readMasteredClasses, SAVE_VERSION, type LittleFireSave, type SaveKind, type ValhallaRecord } from "./save";
+import type { FoeProgress } from "./foe-detour";
 import { generateStandaloneWorld } from "./standalone-world";
 import { caveSurfaceAt } from "./cave-nav";
 import {
   ARMOR, ARMOR_IDS, type GearRoll, isWeapon, readGearRolls, TRAILCOAT_DAY,
   WEAPONS, WEAPON_IDS, type ArmorId, type EquipmentId, type WeaponId,
 } from "./equipment";
-import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
+import { HERO_SPECS, type FoeBreed, type FoeKind, type HeroClass, type NpcRole } from "./models";
 import { GLASS_HERO_DAMAGE, inValhalla, OATH_BY_ID, oathMultiplier, oathOffer, type OathId } from "./oaths";
 import {
   BLAST_SPLASH, MAX_RELICS, type OwnedRelic, RELIC_BY_ID, relicFromLegacyReward, type RelicId, relicLevel, type RelicLevel,
@@ -76,9 +79,12 @@ import { CaveMode } from "./systems/cave";
 import { FoeSystem } from "./systems/foes";
 import { StormSystem, type Windbreak } from "./systems/storm";
 import { VillageSystem, type Beam } from "./systems/village";
+import { EMBER_STEP, GRATE_DAMAGE_MULT, HEARTH_KEEP, HEARTHSTONE_FUEL, HELHEIM_DAY, RealmSystem, ROOT_DAY, type RealmCtx } from "./systems/realm";
+import { StageSystem } from "./systems/stage";
+import { NO_TILES, type TileStage } from "./stage";
 import { valhallaLine } from "./acts";
 import {
-  BOOTS_STRIDE, BURN_DAY, BURN_NIGHT, CAVE_BOSS_DAZE, CAVE_BOSS_HP, CAVE_FALL_DARK, CAVE_FALL_FUEL, CAVE_FALL_HP, CAVE_FALL_IN, CAVE_FALL_OUT, CAVE_SPEED_CAP,
+  BOOTS_STRIDE, BURN_DAY, BURN_NIGHT, CAVE_BOSS_DAZE, CAVE_BOSS_HP, CAVE_FALL_DARK, CAVE_FALL_FUEL, CAVE_FALL_HP, CAVE_FALL_IN, CAVE_FALL_OUT, CAVE_SPEED_CAP, KNOCK_SLIDE,
   CYCLE_FRAMES, DUSK_FRAC, FIRE_FEED_RANGE, FIRE_MAX, FIRE_START, HERO_SPEED_CAP, MAX_TORCHES, MAX_WOOD_DROPS,
   NIGHT_FRAC, NPC_TOPUP_COST, NPC_TOPUP_GAIN, PARTICLE_CAP, TORCH_COST, TREE_RESPAWN_DAYS, TREE_RESPAWN_FRAMES,
   WAYSTONE_STRIDE, WOOD_DROP_TTL, WOOD_FUEL, WORLD_R,
@@ -123,6 +129,9 @@ const KILL_SHOT_COOLDOWN = 360;
 const STORY_SCROLL_SPEED = 9 / 120;
 /** A finger that moves less than this on the story is a tap (it closes the card), not a drag. */
 const STORY_TAP_SLOP = 4;
+/** A swipe dashes: this far across the screen, finger down to finger up within this many ticks. Longer is steering. */
+const FLICK_REACH = 24;
+const FLICK_TICKS = 13;
 export type DayPhase = "day" | "dusk" | "night";
 export type TerrainZone = "clearing" | "woods" | "cavern" | "crags" | "ruins" | "hollow";
 export type WeatherKind = "clear" | "breeze" | "mist" | "ash" | "squall" | "storm" | "snow" | "blizzard";
@@ -167,6 +176,7 @@ export interface RimNomad {
 }
 
 export type LittleFireEvent =
+  | "world-fire-light" | "fire-sputter" | "lantern-flare" | "lantern-raise" | "tree-rise" | "torch-plant" | "rune-read"
   | "start"
   | "select"
   | "dash"
@@ -312,7 +322,7 @@ export interface Enemy {
   taskTitle?: string;
   accent: string;
   isBoss?: boolean;
-  caveBoss?: ReturnType<typeof caveBossFor>;
+  caveBoss?: CaveBossProfile;
   /** Act III's cavern guardian, underground or climbed out (see `GuardianState`). */
   guardian?: boolean;
   /** The guardian's scripted escape from a visit (roar, run, burrow); no AI or damage meanwhile. */
@@ -332,10 +342,14 @@ export interface Enemy {
   steerDir?: 1 | -1;
   steerTimer?: number;
   stuckTicks?: number;
+  /** Whether it is still getting closer to where it is going, and its way round when it is not. */
+  progress?: FoeProgress;
   /** Consecutive cave ticks outside the floor backstop. */
   belowFloorTicks?: number;
   /** Cavern ambush: ticks it holds still, unless the hero comes near or strikes it first. */
   dormant?: number;
+  /** Has lost track of the hero: it does nothing of its own until its realm says otherwise. */
+  lost?: boolean;
   /** Cavern burrow: never moves, sends an imp every `timer` ticks while the hero is near. */
   nest?: { timer: number };
   /** The burrow that sent this imp. */
@@ -350,6 +364,10 @@ export interface Enemy {
   aim?: { x: number; y: number; atFire: boolean };
   /** Hollow shaman's ward: ticks left of halved damage taken. */
   warded?: number;
+  /** Realm breed: its kind's body in the realm's colours. */
+  breed?: FoeBreed;
+  /** What share of a blow gets through its hide right now (a realm sets it: plates that must be softened first). */
+  guard?: number;
   /** Cavern breed: pale and crystal-lit. */
   cave?: boolean;
   /** Act II's giant Titan, drawn a size up (champions too). */
@@ -651,11 +669,7 @@ export class LittleFireSim implements RendererPort {
     hurtTimer: 0,
   };
 
-  tent = {
-    x: -36,
-    y: -30,
-    yaw: 0.65,
-  };
+  tent = { ...TENT };
 
   day = 1;
   caveEntrances: { x: number; y: number; z: number }[] = [];
@@ -805,8 +819,8 @@ export class LittleFireSim implements RendererPort {
   worldVersion = 0;
   /** Bumped when the camera should cut to the hero instead of easing there (waking by the fire after a fall). */
   cameraCut = 0;
-  /** The hero's fall in the cavern while its fade plays (`beginCaveFall`). */
-  private caveFall: { t: number; card: StoryCard | null } | null = null;
+  /** The hero's fall in the cavern or a realm while its fade plays (`beginHeroFall`). */
+  private heroFall: { t: number; card: StoryCard | null } | null = null;
   /** Set dressing (graves, wells, tufts…), placed with the world. */
   decor: DecorProp[] = [];
   decorBlockers: DecorProp[] = [];
@@ -882,6 +896,8 @@ export class LittleFireSim implements RendererPort {
   dragOrigin: { x: number; y: number } | null = null;
   dragCurrent: { x: number; y: number } | null = null;
   private dragMoved = false;
+  /** Tick the finger went down on the world. */
+  private dragAt = 0;
   moveTarget: { x: number; y: number } | null = null;
   raycast: ((sx: number, sy: number) => { x: number; y: number } | null) | null = null;
 
@@ -930,7 +946,7 @@ export class LittleFireSim implements RendererPort {
 
   /** A held drag into a bank-side rail can slide around the open end. */
   private slideAroundBridgeMouth(x: number, y: number, dx: number, dy: number): { x: number; y: number } | null {
-    if (this.cave) return null;
+    if (this.stage) return null;
     const stride = Math.hypot(dx, dy);
     for (const bridge of this.bridges) {
       const c = Math.cos(bridge.yaw), s = Math.sin(bridge.yaw);
@@ -969,7 +985,7 @@ export class LittleFireSim implements RendererPort {
 
   /** Route a ground mover through the bridge mouths before it turns toward its target. */
   private bridgeWaypoint(px: number, py: number, tx: number, ty: number, enemy: boolean): { x: number; y: number } | null {
-    if (this.cave) return null;
+    if (this.stage) return null;
     const sourceSide = Math.sign(py - this.riverCenterY(px));
     const targetSide = Math.sign(ty - this.riverCenterY(tx));
     const sourceDeck = this.bridgeDeckAt(px, py).bridge;
@@ -1029,14 +1045,15 @@ export class LittleFireSim implements RendererPort {
    * the passage beneath it.
    */
   caveBaseAt(x: number, y: number, z?: number): number {
-    const room = this.caveRoom;
+    const room = this.stage?.world;
     return room ? caveSurfaceAt(room.floor, room.decks, caveTileKey(x, y), z)?.base ?? 0 : 0;
   }
 
   /** Walkable surface Z (bridge deck or ground). In the cavern, `z` picks the deck or the floor under it. */
   surfaceZ(x: number, y: number, z?: number): number {
-    const room = this.caveRoom;
+    const room = this.stage?.world;
     if (room) return caveSurfaceAt(room.floor, room.decks, caveTileKey(x, y), z)?.z ?? 0;
+    if (this.realm) return 0;
     const br = this.bridgeDeckAt(x, y);
     if (br.onBridge) return Math.max(this.groundHeight(x, y), br.z);
     return this.groundHeight(x, y);
@@ -1055,12 +1072,12 @@ export class LittleFireSim implements RendererPort {
 
   /** True if (x, y) is in the water channel and NOT on a bridge. Never underground. */
   isWater(x: number, y: number): boolean {
-    return !this.cave && this.terrain.waterAt(x, y);
+    return !this.stage && this.terrain.waterAt(x, y);
   }
 
   /** A swept step hits either rail even when both endpoints sit outside the deck. */
   crossesBridgeRail(px: number, py: number, nx: number, ny: number): boolean {
-    return !this.cave && this.terrain.crossesBridgeRail(px, py, nx, ny);
+    return !this.stage && this.terrain.crossesBridgeRail(px, py, nx, ny);
   }
 
   /**
@@ -1090,13 +1107,15 @@ export class LittleFireSim implements RendererPort {
       const { x, y, z } = this.rimNomad;
       if (Math.hypot(x - this.village.x, y - this.village.y) < 40) this.village.stall = { x, y, z };
     }
+    // Last, from its own roll: the World Tree's root on the rim (it opens in Act II).
+    this.realmSystem.placeRoot();
   }
 
   /** What a new world never carries over. Draws nothing from `rand` and reads nothing. */
   private resetRunState(): void {
     this.slow.reset();
     this.cutaway = null;
-    this.caveFall = null;
+    this.heroFall = null;
     this.meteorShown = false;
     this.killShotAt = -KILL_SHOT_COOLDOWN;
     this.animFrac = 0;
@@ -1229,6 +1248,12 @@ export class LittleFireSim implements RendererPort {
     return { ...mb, y: mb.y - mb.h - 2 };
   }
 
+  /** The same button up the World Tree, where no map sits under it. */
+  realmSheetButtonRect(): { x: number; y: number; w: number; h: number } {
+    const mb = this.mapButtonRect();
+    return this.controllerMode === "remote" ? { ...mb, w: 48 } : mb;
+  }
+
   caveExitButtonRect(): { x: number; y: number; w: number; h: number } {
     const hero = this.sheetButtonRect();
     const w = Math.max(hero.w, this.inputMode === "pointer" ? 44 : 32);
@@ -1307,6 +1332,11 @@ export class LittleFireSim implements RendererPort {
     const w = Math.min(this.controllerConnected && this.W >= 480 ? 200 : 154, Math.max(0, right - left));
     const x = Math.max(left, Math.min(Math.round(f.content.cx - w / 2 - 16), right - w));
     return { x, y: f.bottom.y - 24, w, h: 20 };
+  }
+
+  returnShareRect() {
+    const button = this.feedButtonRect();
+    return { ...button, y: button.y - 25 };
   }
 
   /** Debug: the phase label up top (tap to freeze) and the day-cycle bar below it (tap to jump phase while frozen). */
@@ -1486,7 +1516,7 @@ export class LittleFireSim implements RendererPort {
       this.hero.hp = Math.min(this.hero.hp, this.hero.maxHp);
     }
     this.hero.maxWood = BASE_MAX_WOOD + this.upgrades.boots * 4 + this.boons.waystone * 2;
-    this.fire.maxFuel = FIRE_MAX + this.upgrades.hearth * 25 + this.boons.heartwood * 15;
+    this.fire.maxFuel = FIRE_MAX + this.upgrades.hearth * 25 + this.boons.heartwood * 15 + HEARTHSTONE_FUEL[this.realmSystem.hearthstoneLevel];
     this.fire.fuel = Math.min(this.fire.fuel, this.fire.maxFuel);
   }
 
@@ -1518,7 +1548,7 @@ export class LittleFireSim implements RendererPort {
     for (let tier = 0; tier < this.upgrades.boots; tier++) boots += BOOTS_STRIDE[Math.min(tier, BOOTS_STRIDE.length - 1)];
     const stride = roll?.affix === "stride" ? 0.04 : 0;
     const raw = (1 + boots + this.boons.waystone * WAYSTONE_STRIDE) * (ARMOR[armor].speed + stride) * this.relicStats.speed;
-    return Math.min(raw, this.cave ? CAVE_SPEED_CAP : HERO_SPEED_CAP);
+    return Math.min(raw, this.stage ? CAVE_SPEED_CAP : HERO_SPEED_CAP);
   }
 
   /** Start a new run with the chosen hero class, in a world built from the workspace (or freshly generated in standalone mode). */
@@ -1564,6 +1594,7 @@ export class LittleFireSim implements RendererPort {
     this.caveMode.restoreSurface?.();
     this.caveMode.restoreSurface = null;
     this.cave = null;
+    this.realmSystem.abandon();
     this.caveEntrance = null;
     this.caveEntrances = [];
     this.relics = [];
@@ -1648,8 +1679,14 @@ export class LittleFireSim implements RendererPort {
     suspendSurface: (...args) => sim.suspendSurface(...args),
     damageToHero: (...args) => sim.fireSystem.damageToHero(...args),
     knockHeroDown: (...args) => sim.knockHeroDown(...args),
-    caveLineIsClear: (...args) => sim.caveMode.caveLineIsClear(...args),
-    get caveRoom() { return sim.caveRoom; },
+    get stage() { return sim.stage; },
+    lineIsClear: (...args) => sim.stageSystem.lineIsClear(...args),
+    solidAt: (...args) => sim.stageSystem.solidAt(...args),
+    stepTraps: () => sim.stageSystem.stepTraps(),
+    resetRoutes: () => sim.stageSystem.resetRoutes(),
+    foeWaypoint: (...args) => sim.stageSystem.foeWaypoint(...args),
+    closedGateTiles: () => sim.cave ? sim.caveMode.closedGates() : sim.realm?.rooms?.closed ?? NO_TILES,
+    gateStamp: () => sim.cave ? sim.caveMode.gateStamp() : sim.realm?.rooms?.gateStamp ?? "",
     breakCavePot: (...args) => sim.caveMode.breakCavePot(...args),
     damageEnemy: (...args) => sim.damageEnemy(...args),
     get foeShots() { return sim.foeShots; },
@@ -1664,7 +1701,6 @@ export class LittleFireSim implements RendererPort {
     hasSkill: (id) => sim.hasSkill(id),
     get cave() { return sim.cave; },
     get cavePathOpen() { return sim.cavePathOpen; },
-    isCaveGateBlockedKey: (key: number) => sim.caveMode.isCaveGateBlockedKey(key),
     zoneAt: (...args) => sim.zoneAt(...args),
     get animT() { return sim.animT; },
     get healFxT() { return sim.healFxT; },
@@ -1765,6 +1801,7 @@ export class LittleFireSim implements RendererPort {
     get nightsSurvived() { return sim.nightsSurvived; },
     set nightsSurvived(v) { sim.nightsSurvived = v; },
     get caveEntrance() { return sim.caveEntrance; },
+    get helheimAltarSpot() { return sim.helheimAltarSpot; },
     set caveEntrance(v) { sim.caveEntrance = v; },
     syncUpgradeStats: (...args) => sim.syncUpgradeStats(...args),
     get selectedItem() { return sim.selectedItem; },
@@ -1815,21 +1852,21 @@ export class LittleFireSim implements RendererPort {
     dust: (...args) => sim.particleSystem.spawnDust(...args),
     addScore: (points) => sim.addScore(points),
     isWater: (x, y) => sim.isWater(x, y),
-    isEnemyBlocked: (...args) => sim.isEnemyBlocked(...args),
-    surfaceZ: (...args) => sim.surfaceZ(...args),
+    // Named arguments on the calls each foe makes every tick: gathering and spreading a list costs more than some of them do.
+    isEnemyBlocked: (x, y, climber, z) => sim.isEnemyBlocked(x, y, climber, z),
+    surfaceZ: (x, y, z) => sim.surfaceZ(x, y, z),
     riverCenterY: (x) => sim.riverCenterY(x),
     addScorch: (...args) => sim.addScorch(...args),
-    bridgeWaypoint: (...args) => sim.bridgeWaypoint(...args),
-    caveFoeWaypoint: (...args) => sim.caveMode.caveFoeWaypoint(...args),
+    bridgeWaypoint: (px, py, tx, ty, enemy) => sim.bridgeWaypoint(px, py, tx, ty, enemy),
     get cleared() { return sim.cleared; },
-    crossesBridgeRail: (...args) => sim.crossesBridgeRail(...args),
+    crossesBridgeRail: (px, py, nx, ny) => sim.crossesBridgeRail(px, py, nx, ny),
     damageToFire: (...args) => sim.fireSystem.damageToFire(...args),
     get deaths() { return sim.deaths; },
     get foesSlain() { return sim.foesSlain; },
     set foesSlain(v) { sim.foesSlain = v; },
     get hitstop() { return sim.hitstop; },
     set hitstop(v) { sim.hitstop = v; },
-    isCaveEntranceBlocked: (...args) => sim.isCaveEntranceBlocked(...args),
+    isCaveEntranceBlocked: (x, y) => sim.isCaveEntranceBlocked(x, y),
     launchFoeShot: (...args) => sim.projectileSystem.launchFoeShot(...args),
     pushDrop: (...args) => sim.pushDrop(...args),
     get projects() { return sim.projects; },
@@ -1838,7 +1875,16 @@ export class LittleFireSim implements RendererPort {
     get villageDressing() { return sim.villageDressing; },
     get villageHome() { return sim.villageSystem.home; },
     get villageStage() { return sim.villageStage; },
-    villageRaidBearing: () => sim.villageSystem.raidBearing(),
+    // Heimdall's word names where tonight's raiders come from; otherwise half come from the burned village.
+    villageRaidBearing: () => sim.realmSystem.raidBearing() ?? sim.villageSystem.raidBearing(),
+    campTalk: who => sim.realmSystem.campTalk(who),
+    get lastTrip() { return sim.realmSystem.lastTrip; },
+    get realm() { return sim.realmSystem.realm; },
+    get hornTonight() { return sim.realmSystem.hornTonight; },
+    get rimeResinTonight() { return sim.realmSystem.rimeResinTonight; },
+    get grateMult() { return GRATE_DAMAGE_MULT[sim.realmSystem.grateLevel]; },
+    duskWord: () => sim.realmSystem.duskWord(),
+    dawnGossip: () => sim.realmSystem.dawnGossip(),
     killShot: (...args) => sim.killShot(...args),
     startCutaway: (...args) => sim.startCutaway(...args),
     get meteorShown() { return sim.meteorShown; },
@@ -1852,6 +1898,7 @@ export class LittleFireSim implements RendererPort {
 
   private readonly penguinSystem = new PenguinSystem(this.ctx);
   private readonly caveMode = new CaveMode(this.ctx);
+  private readonly stageSystem = new StageSystem(this.ctx);
   private readonly projectileSystem = new ProjectileSystem(this.ctx);
   private readonly soundSystem = new SoundSystem(this.ctx);
   private readonly cozySystem = new CozySystem(this.ctx);
@@ -1867,6 +1914,19 @@ export class LittleFireSim implements RendererPort {
   private readonly sheetSystem = new SheetSystem(this.makeSheetCtx());
   private readonly settingsSystem = new SettingsSystem(this.makeSettingsCtx());
   private readonly storySystem = new StorySystem(this.makeStoryCtx());
+  /** The World Tree's root and its realms (the Bifröst). Read by the renderer and the HUD. */
+  readonly realmSystem = new RealmSystem(this.makeRealmCtx());
+  private makeRealmCtx(): RealmCtx {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const sim = this;
+    // The shared ctx's getters and setters, plus what only a climb needs.
+    return Object.assign(Object.create(this.ctx) as RealmCtx, {
+      stepRealmHero: () => sim.stepRealmHero(),
+      openStoryCard: (card: StoryCard) => sim.openStoryCard(card),
+      clearMovementInput: () => sim.clearMovementInput(),
+      offerVault: (at: { x: number; y: number; z: number } | null) => sim.caveMode.offerVault(at),
+    });
+  }
   private makeSettingsCtx(): SettingsCtx {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const sim = this;
@@ -1904,6 +1964,7 @@ export class LittleFireSim implements RendererPort {
       get hideGraphicsMenu() { return sim.hideGraphicsMenu; },
       get day() { return sim.day; },
       get cave() { return sim.cave; },
+      get realm() { return sim.realm; },
       get fire() { return sim.fire; },
       get npcs() { return sim.npcs; },
       get rimNomad() { return sim.rimNomad; },
@@ -2039,6 +2100,7 @@ export class LittleFireSim implements RendererPort {
   set cave(v) { this.caveMode.cave = v; }
   /** The chest's relics this cavern visit, and the one waiting for a relic to give up. */
   get chestOffer() { return this.caveMode.chestOffer; }
+  get chestTaken() { return this.caveMode.chestTaken; }
   get pendingRelic() { return this.caveMode.pendingRelic; }
   get caveSeen() { return this.caveMode.caveSeen; }
   set caveSeen(v) { this.caveMode.caveSeen = v; }
@@ -2059,9 +2121,69 @@ export class LittleFireSim implements RendererPort {
   discoverCave(...args: Parameters<CaveMode["discoverCave"]>) { return this.caveMode.discoverCave(...args); }
   get hasAttemptedCave() { return this.caveMode.hasAttemptedCave; }
   get canEnterCave() { return this.caveMode.canEnterCave; }
+  /** A trip inside the World Tree in progress (its dream camp and the Bifröst), or null. */
+  get realm() { return this.realmSystem.realm; }
+  /** The hero stands at the World Tree's open root by day; `canClimb` when today's expedition is still free. */
+  get nearRoot() { return this.realmSystem.nearRoot; }
+  get canClimb() { return this.realmSystem.canClimb; }
+  climbWorldTree(): boolean { return this.realmSystem.climb(); }
+  /** In Act IV, a pale bone altar beside the deepest cavern chamber's chest opens the way down to Helheim. */
+  get helheimAltarSpot(): { x: number; y: number; z: number } | null {
+    const cave = this.cave;
+    if (!cave || this.day < HELHEIM_DAY || cave.index !== cave.regions.length - 1 || !this.fire.lit || this.fire.fuel < HEARTH_KEEP + EMBER_STEP) return null;
+    const cx = cave.chest.x, cy = cave.chest.y;
+    for (const [ox, oy] of [[24, -8], [-24, -8], [0, -24], [18, -18]] as const) {
+      const ax = cx + ox, ay = cy + oy;
+      if (this.canWalkTo(ax, ay, true)) return { x: ax, y: ay, z: this.surfaceZ(ax, ay) };
+    }
+    return { x: cx + 22, y: cy - 10, z: this.surfaceZ(cx, cy) };
+  }
+  get canEnterHelheimFromCave(): boolean {
+    const spot = this.helheimAltarSpot;
+    if (!spot || this.caveRewardOpen || this.caveExitConfirm || this.state !== "play") return false;
+    const reach = Math.hypot(this.hero.x - spot.x, this.hero.y - spot.y);
+    const { chest } = this.cave!;
+    // Beside the spent chest, whichever stands nearer: the way down or the way home.
+    return reach <= 28 && !(this.caveMode.atChest && Math.hypot(this.hero.x - chest.x, this.hero.y - chest.y) < reach);
+  }
+  /** At the spent chest, with the way down to Helheim left alone: climb home. */
+  get canClimbOut(): boolean {
+    return this.state === "play" && !this.caveExitConfirm && this.caveMode.chestTaken && this.caveMode.atChest && !this.canEnterHelheimFromCave;
+  }
+  /** Take the way out the hero stands at in the last chamber. */
+  private takeLastWay(): boolean {
+    if (this.canEnterHelheimFromCave) return this.enterHelheimFromCave();
+    if (!this.canClimbOut) return false;
+    this.leaveCave();
+    return true;
+  }
+  /** The way down was announced this trip. */
+  private helheimTold = false;
+  private tellHelheim(): void {
+    if (!this.helheimAltarSpot) { this.helheimTold = false; return; }
+    if (this.helheimTold || this.bannerTimer > 0 || this.caveRewardOpen) return;
+    this.helheimTold = true;
+    this.events.push("sting-valhalla");
+    this.banner("A WAY DOWN TO HELHEIM · BESIDE THE CHEST", "#c9b8ff");
+  }
+  enterHelheimFromCave(): boolean {
+    if (!this.canEnterHelheimFromCave) return false;
+    this.leaveCave();
+    return this.realmSystem.enterHelheim();
+  }
+  /** Layout rects for the 3-choice bargain modal at Hel's Hall. */
+  helBargainRects(): { x: number; y: number; w: number; h: number }[] {
+    const hud = hudFrame(this.hud, this.W, this.H);
+    const w = Math.min(200, Math.max(132, hud.content.rx - hud.content.lx - 16));
+    const x = Math.round(hud.content.cx - w / 2);
+    const y0 = Math.min(hud.bottom.y - 94, Math.round(this.H * 0.61));
+    return [0, 1, 2].map(i => ({ x, y: y0 + i * 28, w, h: 24 }));
+  }
   /** Act III's cavern guardian, once woken (owned by `systems/cave.ts`). */
   get guardian() { return this.caveMode.guardian; }
   enterCave(...args: Parameters<CaveMode["enterCave"]>) { return this.caveMode.enterCave(...args); }
+  /** The tile ground underfoot: the cavern's, or a realm's that is built of tiles. */
+  get stage(): TileStage | null { return this.cave ?? this.realm?.stage ?? null; }
   get caveRoom() { return this.caveMode.caveRoom; }
   private startCaveEncounter(...args: Parameters<CaveMode["startCaveEncounter"]>) { return this.caveMode.startCaveEncounter(...args); }
   caveRewardRects(...args: Parameters<CaveMode["caveRewardRects"]>) { return this.caveMode.caveRewardRects(...args); }
@@ -2093,8 +2215,8 @@ export class LittleFireSim implements RendererPort {
   pendingImpactProbe() { return this.soundSystem.pendingImpactProbe(); }
   hearReflection(...args: Parameters<SoundSystem["hearReflection"]>) { return this.soundSystem.hearReflection(...args); }
   get weaponReflection() { return this.soundSystem.weaponReflection; }
-  /** Debug: the cave's routes as they stand (see CaveMode.debugRoutes); null above ground. */
-  debugRoutes() { return this.caveMode.debugRoutes(); }
+  /** Debug: the stage's routes as they stand (see StageSystem.debugRoutes); null off tile ground. */
+  debugRoutes() { return this.stageSystem.debugRoutes(); }
   /** Debug: sounds played lately, for the sound-cue overlay. */
   audioStats?: string[];
   get cueStats() { return this.soundSystem.cueStats; }
@@ -2169,8 +2291,9 @@ export class LittleFireSim implements RendererPort {
   }
   get hearthWard() { return this.fireSystem.hearthWard; }
   get heroFireDist() { return this.fireSystem.heroFireDist; }
-  get canFeedFire() { return this.fireSystem.canFeedFire; }
-  get canPlaceTorch() { return this.fireSystem.canPlaceTorch; }
+  // A realm's rooms stand at the valley's own coordinates, so its fire and ground are out of reach up there.
+  get canFeedFire() { return !this.realm && this.fireSystem.canFeedFire; }
+  get canPlaceTorch() { return !this.realm && this.fireSystem.canPlaceTorch; }
   placeTorch(): boolean { return this.fireSystem.placeTorch(); }
   feedFire(): boolean { return this.fireSystem.feedFire(); }
   get fireLightRadius() { return this.fireSystem.fireLightRadius; }
@@ -2342,6 +2465,8 @@ export class LittleFireSim implements RendererPort {
   /** The fleeing guardian, while its escape plays: the cave camera follows it (`passes/cave/cave.ts`). */
   get guardianEscape() { return this.caveMode.guardianEscape; }
   meteorFall(): { x: number; y: number; z: number; u: number } | null { return this.cutawaySystem.meteorFall(); }
+  /** How far the World Tree's root has risen from the ground, 0..1. */
+  get treeRisen(): number { return this.realmSystem.revealing ? 0 : this.cutawaySystem.treeRisen; }
   skipCutaway(): void { this.cutawaySystem.skip(); }
 
   get nearbyRunestone(): RockProp | null { return this.storySystem.nearbyRunestone; }
@@ -2416,7 +2541,7 @@ export class LittleFireSim implements RendererPort {
     const wall = this.nearbyCrackedWall;
     const wallAim = wall && ((aimX === undefined || aimY === undefined)
       ? !target : Math.hypot(wall.x - aimX, wall.y - aimY) < 16);
-    const pot = this.caveRoom?.pots.find(pot => !pot.broken &&
+    const pot = this.stage?.world.pots.find(pot => !pot.broken &&
       Math.hypot(pot.x - this.hero.x, pot.y - this.hero.y) <= range && this.hasClearAttackLine(pot.x, pot.y));
     let tx = wallAim ? wall.x : aimX, ty = wallAim ? wall.y : aimY;
     let aimEnemy: Enemy | null = target?.kind === "enemy" ? target.enemy : null;
@@ -2542,7 +2667,7 @@ export class LittleFireSim implements RendererPort {
         }
       }
     }
-    for (const pot of this.caveRoom?.pots ?? []) {
+    for (const pot of this.stage?.world.pots ?? []) {
       if (pot.broken) continue;
       const px = pot.x - this.hero.x, py = pot.y - this.hero.y;
       const distance = Math.hypot(px, py);
@@ -2693,14 +2818,14 @@ export class LittleFireSim implements RendererPort {
       return;
     }
     const hitPot = (a.aimX !== undefined && a.aimY !== undefined
-      ? this.caveRoom?.pots.find(p => !p.broken && Math.hypot(p.x - a.tx, p.y - a.ty) < 12
+      ? this.stage?.world.pots.find(p => !p.broken && Math.hypot(p.x - a.tx, p.y - a.ty) < 12
           && Math.hypot(p.x - this.hero.x, p.y - this.hero.y) <= a.range
           && this.hasClearAttackLine(p.x, p.y))
       : a.pot) ?? null;
     if (hitPot) {
       const pz = this.surfaceZ(hitPot.x, hitPot.y);
       this.skyBolts.push({ x0: hitPot.x, y0: hitPot.y, z0: pz + 52, x1: hitPot.x, y1: hitPot.y, z1: pz + 4, life: 12, maxLife: 12, color: "#ffe066", seed: this.nextId++ });
-      this.caveMode.breakCavePot(hitPot as NonNullable<typeof this.caveRoom>["pots"][number]);
+      this.caveMode.breakCavePot(hitPot as TileStage["world"]["pots"][number]);
     } else {
       // Strike the ground ahead with a golden spark even when swinging into open air.
       const sx = this.hero.x + a.ux * 42, sy = this.hero.y + a.uy * 42, sz = this.surfaceZ(sx, sy, this.hero.z);
@@ -2727,7 +2852,7 @@ export class LittleFireSim implements RendererPort {
       for (const e of this.enemies) {
         if (e.hp <= 0 || foeIgnored(e) || patch.hit.has(e.id) || Math.abs(e.z - patch.z) > 9
           || Math.hypot(e.x - patch.x, e.y - patch.y) > 32
-          || !this.caveMode.caveLineIsClear(patch.x, patch.y, e.x, e.y)) continue;
+          || !this.stageSystem.lineIsClear(patch.x, patch.y, e.x, e.y)) continue;
         patch.hit.add(e.id);
         this.smiteWithSkyBolt(e, patch.damage, 0, patch.hit);
       }
@@ -2739,7 +2864,7 @@ export class LittleFireSim implements RendererPort {
     for (const e of this.enemies) {
       if (e === target || e.hp <= 0 || foeIgnored(e) || excluded?.has(e.id) || Math.abs(e.z - target.z) > 16
         || Math.hypot(e.x - target.x, e.y - target.y) > 30
-        || !this.caveMode.caveLineIsClear(target.x, target.y, e.x, e.y)) continue;
+        || !this.stageSystem.lineIsClear(target.x, target.y, e.x, e.y)) continue;
       this.damageEnemy(e, Math.max(1, Math.round(damage * 0.29)), 0, 0);
     }
   }
@@ -2766,7 +2891,7 @@ export class LittleFireSim implements RendererPort {
       const next = this.enemies
         .filter(e => e.hp > 0 && !hit.has(e.id) && !foeIgnored(e)
           && Math.hypot(e.x - prev.x, e.y - prev.y) <= 95
-          && this.caveMode.caveLineIsClear(prev.x, prev.y, e.x, e.y))
+          && this.stageSystem.lineIsClear(prev.x, prev.y, e.x, e.y))
         .sort((a, b) => Math.hypot(a.x - prev.x, a.y - prev.y) - Math.hypot(b.x - prev.x, b.y - prev.y))[0];
       if (!next) break;
       hit.add(next.id);
@@ -2848,9 +2973,10 @@ export class LittleFireSim implements RendererPort {
     }
     if (this.oathChoices) { this.onOathDown(x, y); return; }
     // The HUD's MAP button still toggles the map with the menu open (on narrow screens the panel covers it).
-    if (this.showSheet && !this.cave && inRect(this.mapButtonRect(), x, y)) { this.cycleMap(); return; }
+    if (this.showSheet && !this.cave && !this.realm && inRect(this.mapButtonRect(), x, y)) { this.cycleMap(); return; }
     if (this.showSheet) { this.onSheetDown(x, y); return; }
     if (this.cave) { this.onCaveDown(x, y); return; }
+    if (this.realm) { this.onRealmDown(x, y); return; }
     if (this.npcUnlock) { this.dismissNpcUnlock(); return; }
     if (this.cozyMode) { this.exitCozyMode(); return; }
     if (this.nomadTrade || this.npcTrade) { this.onTradeDown(x, y); return; }
@@ -2881,6 +3007,7 @@ export class LittleFireSim implements RendererPort {
     }
 
     if (this.canEnterCave && inRect(this.feedButtonRect(), x, y)) { this.enterCave(); return; }
+    if (this.canClimb && inRect(this.feedButtonRect(), x, y)) { this.climbWorldTree(); return; }
     if (this.hasNearbyInteract()) {
       const fb = this.feedButtonRect();
       if (x >= fb.x - 6 && x <= fb.x + fb.w + 6 && y >= fb.y - 6 && y <= fb.y + fb.h + 6) {
@@ -2894,9 +3021,23 @@ export class LittleFireSim implements RendererPort {
     const rs = this.runestoneHit;
     if (rs && Math.hypot(x - rs.x, y - rs.y) <= rs.r && this.readRunestone(true)) return;
 
+    this.grab(x, y);
+  }
+
+  /** A finger on the world: a tap, the start of a drag, or a swipe, told apart as it moves and lifts. */
+  private grab(x: number, y: number): void {
     this.dragOrigin = { x, y };
     this.dragCurrent = { x, y };
     this.dragMoved = false;
+    this.dragAt = this.t;
+  }
+
+  /** Dash the way a quick swipe went, now the finger is up. */
+  private flick(): void {
+    const from = this.dragOrigin, to = this.dragCurrent;
+    if (!from || !to || this.dismissingTrade || this.t - this.dragAt > FLICK_TICKS) return;
+    const dx = to.x - from.x, dy = from.y - to.y;
+    if (Math.hypot(dx, dy) >= FLICK_REACH) this.dashHero(dx, dy);
   }
 
   private onTitleDown(x: number, y: number): void {
@@ -2958,6 +3099,8 @@ export class LittleFireSim implements RendererPort {
       this.caveMode.caveMapDrag = { x, y, panX: this.caveMapPanX, pan: this.caveMapPan, moved: false };
     } else if (inRect(this.caveExitButtonRect(), x, y)) {
       this.openCaveExitConfirm();
+    } else if ((this.canEnterHelheimFromCave || this.canClimbOut) && inRect(this.feedButtonRect(), x, y)) {
+      this.takeLastWay();
     } else if ((this.canDrainCaveLake || this.nearbyGateLever || this.nearbyCaveDrop || this.nearbyCrackedWall) && inRect(this.feedButtonRect(), x, y)) {
       this.performAction();
     } else if (this.controllerMode !== "remote" && inRect(this.dashButtonRect(), x, y)) {
@@ -2965,8 +3108,7 @@ export class LittleFireSim implements RendererPort {
     } else if (this.isActionButtonHit(x, y)) {
       this.performAction();
     } else {
-      this.dragOrigin = this.dragCurrent = { x, y };
-      this.dragMoved = false;
+      this.grab(x, y);
       this.moveTarget = null;
     }
   }
@@ -3001,7 +3143,7 @@ export class LittleFireSim implements RendererPort {
   }
 
   private hasNearbyInteract(): boolean {
-    return Boolean(
+    return !this.realm && Boolean(
       this.canFeedFire || this.nearbyEdgeEvent || this.nearbyRimNomad || this.nearbyNpc ||
       this.canPlaceTorch || this.nearbyCozyPenguin || this.canBuildWindbreak || this.nearbyRunestone,
     );
@@ -3009,6 +3151,7 @@ export class LittleFireSim implements RendererPort {
 
   /** Trigger the highest-priority nearby world interaction (shared by the prompt button and E/F). */
   private triggerNearbyInteract(): boolean {
+    if (this.realm) return false;
     if (this.nearbyEdgeEvent) { this.claimEdgeEvent(this.nearbyEdgeEvent); return true; }
     if (this.nearbyRimNomad) { this.openNomadTrade(this.nearbyRimNomad); return true; }
     if (this.nearbyNpc) { this.openNpcTrade(this.nearbyNpc); return true; }
@@ -3052,6 +3195,7 @@ export class LittleFireSim implements RendererPort {
   }
 
   up(): void {
+    if (this.dragMoved) this.flick();
     if (this.wakeTouch) { this.wakeTouch = false; return; }
     if (this.storyScroll.isDragging) {
       if (this.storyScroll.release() < STORY_TAP_SLOP) this.dismissStoryCard();
@@ -3068,11 +3212,53 @@ export class LittleFireSim implements RendererPort {
       if (!w) {
         // In a cave, raycast returning null means the tap hit off-floor solid rock — ignore it so
         // tapping rock far from a drop lip or lever cannot accidentally trigger an un-aimed action.
-        if (!this.cave || !this.raycast) this.performAction();
+        if ((!this.cave && !this.realm) || !this.raycast) this.performAction();
       } else if (this.cave) this.onCaveTap(w);
+      else if (this.realm) this.onRealmTap(w);
       else this.onSurfaceTap(w);
     }
     this.cancel();
+  }
+
+  /** A press inside the World Tree: the HUD's buttons, or the start of a drag or tap in the camp or on the bridge. */
+  private onRealmDown(x: number, y: number): void {
+    if (this.caveRewardOpen) {
+      this.chooseCaveReward(this.caveRewardRects().findIndex(rect => inRect(rect, x, y)));
+      return;
+    }
+    if (this.realmSystem.helBargainOpen) {
+      const rects = this.helBargainRects();
+      const choices: ("wood" | "fire" | "keep")[] = ["wood", "fire", "keep"];
+      for (let i = 0; i < rects.length; i++) {
+        if (inRect(rects[i], x, y)) {
+          this.realmSystem.chooseHelBargain(choices[i]);
+          return;
+        }
+      }
+      return;
+    }
+    if (this.realmSystem.canReturnShare && inRect(this.returnShareRect(), x, y)) {
+      this.realmSystem.returnShare();
+      return;
+    }
+    if (inRect(this.realmSheetButtonRect(), x, y)) { this.toggleSheet(); return; }
+    if ((this.realmSystem.canInteract || this.realmSystem.prompt) && inRect(this.feedButtonRect(), x, y)) {
+      this.realmSystem.interact();
+      return;
+    }
+    if (this.controllerMode !== "remote" && inRect(this.dashButtonRect(), x, y)) { this.dashHero(); return; }
+    if (this.isActionButtonHit(x, y)) { this.performAction(); return; }
+    this.grab(x, y);
+  }
+
+  /** A tap on the bridge: strike a snuffer in reach, or walk there. */
+  private onRealmTap(w: { x: number; y: number }): void {
+    const foe = this.enemies.find(e => e.hp > 0 && Math.hypot(e.x - w.x, e.y - w.y) < 22 && this.hasClearAttackLine(e.x, e.y));
+    if (foe && Math.hypot(foe.x - this.hero.x, foe.y - this.hero.y) <= this.heroAttackRange + 12) {
+      this.performAction(foe.x, foe.y);
+    } else if (this.realmSystem.walkable(w.x, w.y)) {
+      this.moveTarget = w;
+    }
   }
 
   private onCaveTap(w: { x: number; y: number }): void {
@@ -3091,7 +3277,7 @@ export class LittleFireSim implements RendererPort {
     } else if (this.nearbyCrackedWall && Math.hypot(this.nearbyCrackedWall.x - w.x, this.nearbyCrackedWall.y - w.y) < 16) {
       this.performAction(this.nearbyCrackedWall.x, this.nearbyCrackedWall.y);
     } else {
-      const pot = this.caveRoom?.pots.find(p => !p.broken && Math.hypot(p.x - w.x, p.y - w.y) < 16 &&
+      const pot = this.stage?.world.pots.find(p => !p.broken && Math.hypot(p.x - w.x, p.y - w.y) < 16 &&
         Math.hypot(p.x - this.hero.x, p.y - this.hero.y) <= this.heroAttackRange && this.hasClearAttackLine(p.x, p.y));
       if (pot) this.performAction(pot.x, pot.y);
       else if (this.canWalkTo(w.x, w.y, false, this.surfaceZ(w.x, w.y, this.hero.z))) this.moveTarget = w;
@@ -3302,7 +3488,29 @@ export class LittleFireSim implements RendererPort {
     if (this.showSheet) return this.onSheetKey(code, isDown);
 
     const moveKey = LittleFireSim.isMoveKey(code);
-    if (this.cave && !this.onCaveKey(code, isDown, moveKey)) return true;
+    if ((this.cave || this.caveRewardOpen) && !this.onCaveKey(code, isDown, moveKey)) return true;
+    // Inside the World Tree: E takes an ember, lights a post or walks back out; the valley's map and clock keys rest.
+    if (this.realm) {
+      if (this.realmSystem.helBargainOpen) {
+        if (isDown) {
+          if (code === "Digit1" || code === "KeyE" || (code === "KeyC" && this.controllerMode === "remote")) this.realmSystem.chooseHelBargain("wood");
+          else if (code === "Digit2" || code === "Space" || code === "Enter") this.realmSystem.chooseHelBargain("fire");
+          else if (code === "Digit3" || code === "Escape") this.realmSystem.chooseHelBargain("keep");
+        }
+        return true;
+      }
+      if (isDown && (code === "KeyR" || (code === "KeyC" && this.controllerConnected)) && this.realmSystem.returnShare()) return true;
+      if (isDown && code === "Space" && this.controllerMode === "remote" && this.realmSystem.canInteract) {
+        this.realmSystem.interact();
+        return true;
+      }
+      if (isDown && (code === "KeyE" || code === "KeyF")) { this.realmSystem.interact(); return true; }
+      if (code === "KeyC") {
+        if (isDown) this.toggleSheet();
+        return true;
+      }
+      if (code === "KeyM" || code === "Tab" || code === "TabPrev" || code === "KeyN" || code === "KeyP") return true;
+    }
 
     if (this.npcUnlock) {
       if (isDown && (code === "Escape" || code === "Space" || code === "Enter")) this.dismissNpcUnlock(code !== "Escape");
@@ -3346,14 +3554,14 @@ export class LittleFireSim implements RendererPort {
     }
 
     if (isDown && (code === "KeyE" || code === "KeyF")) {
-      if (this.enterCave() || this.triggerNearbyInteract()) return true;
+      if (this.enterCave() || this.climbWorldTree() || this.triggerNearbyInteract()) return true;
     }
     if (isDown && (code === "Space" || code === "Enter" || code === "KeyJ")) {
       // A can also open a trade or tend the hearth. Keep portable torch spending on X.
       if (this.controllerMode === "gamepad" && code === "Space" &&
           (this.nearbyNpc || this.nearbyRimNomad || this.canFeedFire || this.promptWindbreak) &&
           this.triggerNearbyInteract()) return true;
-      if (this.controllerMode === "remote" && (this.enterCave() || this.triggerNearbyInteract())) return true;
+      if (this.controllerMode === "remote" && (this.enterCave() || this.climbWorldTree() || this.triggerNearbyInteract())) return true;
       this.performAction();
       return true;
     }
@@ -3544,11 +3752,13 @@ export class LittleFireSim implements RendererPort {
     }
     if (code === "Escape") return false;
     if (isDown && (code === "KeyE" || code === "KeyF")) {
+      if (this.takeLastWay()) return false;
       if (this.canDrainCaveLake || this.nearbyGateLever || this.nearbyCaveDrop || this.nearbyCrackedWall) this.performAction();
       return false;
     }
     if (code === "Space") {
-      if (isDown) this.performAction();
+      // The remote has one button for both.
+      if (isDown && !(this.controllerMode === "remote" && this.takeLastWay())) this.performAction();
       return false;
     }
     return moveKey;
@@ -3591,13 +3801,13 @@ export class LittleFireSim implements RendererPort {
    * then up again on them lying by the little fire; they get up, and the card tells what
    * the fall cost. Under Reduce Motion it all happens at once.
    */
-  private beginCaveFall(): void {
-    if (this.caveFall) return;
+  private beginHeroFall(): void {
+    if (this.heroFall) return;
     if (this.calm) {
-      this.openStoryCard(this.fallInCave());
+      this.openStoryCard(this.fallHome());
       return;
     }
-    this.caveFall = { t: 0, card: null };
+    this.heroFall = { t: 0, card: null };
     // Down where they fell; the pose stays flat through the fade.
     Object.assign(this.hero, { knockdownTimer: CAVE_FALL_OUT + 30, knockdownFrom: CAVE_FALL_OUT + 30, vx: 0, vy: 0, knockVx: 0, knockVy: 0 });
     this.moveTarget = null;
@@ -3606,14 +3816,14 @@ export class LittleFireSim implements RendererPort {
     this.events.push("hero-hurt");
   }
 
-  /** The fall's fade: out in the cavern, a beat of black, then in on the hero by the fire, who gets up. */
-  private stepCaveFall(): void {
-    const fall = this.caveFall!;
+  /** The fall's fade: out where they fell, a beat of black, then in on the hero by the fire, who gets up. */
+  private stepHeroFall(): void {
+    const fall = this.heroFall!;
     fall.t++;
     this.animT++;
     const h = this.hero;
     if (fall.t === CAVE_FALL_OUT) {
-      fall.card = this.fallInCave();
+      fall.card = this.fallHome();
       // Lying by the fire through the black and the fade-in, then a beat more before getting up.
       const lie = CAVE_FALL_DARK + CAVE_FALL_IN + 24;
       Object.assign(h, { knockdownTimer: lie, knockdownFrom: lie + 8 });
@@ -3623,7 +3833,7 @@ export class LittleFireSim implements RendererPort {
     if (fall.t > CAVE_FALL_OUT) this.stepAmbientFx();
     if (fall.t > CAVE_FALL_OUT + CAVE_FALL_DARK && h.knockdownTimer > 0) h.knockdownTimer--;
     if (fall.t > CAVE_FALL_OUT && h.knockdownTimer === 0) {
-      this.caveFall = null;
+      this.heroFall = null;
       h.knockdownFrom = 45;
       if (fall.card) this.openStoryCard(fall.card);
     }
@@ -3631,16 +3841,21 @@ export class LittleFireSim implements RendererPort {
 
   /** How black the screen is in the fall's fade (0 clear, 1 black). */
   get fallFade(): number {
-    const fall = this.caveFall;
+    const fall = this.heroFall;
     if (!fall) return 0;
     if (fall.t < CAVE_FALL_OUT) return fall.t / CAVE_FALL_OUT;
     if (fall.t < CAVE_FALL_OUT + CAVE_FALL_DARK) return 1;
     return Math.max(0, 1 - (fall.t - CAVE_FALL_OUT - CAVE_FALL_DARK) / CAVE_FALL_IN);
   }
 
-  /** True from the hero's fall in the cavern until they are back on their feet by the fire. */
-  get fallingFromCave(): boolean {
-    return !!this.caveFall;
+  /** True from the hero's fall in the cavern or a realm until they are back on their feet by the fire. */
+  get heroFalling(): boolean {
+    return !!this.heroFall;
+  }
+
+  /** Bring the fallen hero back to the fire. Returns the card that says what it cost. */
+  private fallHome(): StoryCard {
+    return this.realm ? this.realmSystem.fallInRealm() : this.fallInCave();
   }
 
   /**
@@ -3659,6 +3874,7 @@ export class LittleFireSim implements RendererPort {
     this.hero.z = this.surfaceZ(this.hero.x, this.hero.y);
     const lostWood = this.hero.wood;
     this.hero.wood = 0;
+    this.realmSystem.recordCaveFall(lostWood);
     this.hero.hp = Math.ceil(this.hero.maxHp * CAVE_FALL_HP);
     // Never let the fall itself put the fire out: it keeps at least a sliver.
     const before = this.fire.fuel;
@@ -3709,7 +3925,11 @@ export class LittleFireSim implements RendererPort {
     this.clearMovementInput();
     this.storySystem.openStoryCard(outcome);
   }
-  private openActCard(): void { this.storySystem.openActCard(); }
+  private openActCard(): void {
+    this.storySystem.openActCard();
+    // Shown once the act's card closes.
+    if (this.day === ROOT_DAY) this.realmSystem.revealing = !!this.realmSystem.root && this.realmSystem.climbs === 0;
+  }
   private openValhallaDawn(showCutaway = true): void { this.storySystem.openValhallaDawn(showCutaway); }
   private openValhallaCard(): void { this.storySystem.openValhallaCard(); }
 
@@ -3800,7 +4020,7 @@ export class LittleFireSim implements RendererPort {
 
   /** Whether the run is somewhere a daytime save can be taken: on the surface, by day, with no card open. */
   private get canSaveNow(): boolean {
-    return this.state === "play" && !this.cave && this.phase !== "night" && !this.cozyMode && !this.npcUnlock &&
+    return this.state === "play" && !this.cave && !this.realm && this.phase !== "night" && !this.cozyMode && !this.npcUnlock &&
       !this.npcTrade && !this.nomadTrade && !this.cutaway && !this.storyCard && !this.oathChoices && !this.showSheet && !this.showMap && !this.showSettings && !this.frozen;
   }
 
@@ -3938,6 +4158,7 @@ export class LittleFireSim implements RendererPort {
       windbreak: this.stormSystem.windbreak,
       gustCd: this.stormSystem.gustCd,
       guardian: this.caveMode.guardian,
+      realm: this.realmSystem.save(),
       village: this.villageSystem.village,
       fog: this.fog.encode(),
       oaths: this.oaths.length ? [...this.oaths] : undefined,
@@ -3990,6 +4211,7 @@ export class LittleFireSim implements RendererPort {
       this.caveEntrance = this.caveEntrances.find(e => Math.hypot(e.x - saved.x, e.y - saved.y) < 1) ?? saved;
     }
     if (save.village) this.villageSystem.load(save.village);
+    this.realmSystem.load(save.realm);
     this.oaths = (save.oaths ?? []).filter(id => id in OATH_BY_ID);
     this.valhallaRun = !!save.valhallaRun;
     this.oathDay = save.oathDay ?? save.day;
@@ -4013,7 +4235,8 @@ export class LittleFireSim implements RendererPort {
       if (npc) Object.assign(npc, camp, { id: npc.id });
     }
     // After the camps: Glass Hero's numbers come from their levels, and must not clamp the saved fuel first.
-    if (this.oaths.includes("glass-hero")) this.syncUpgradeStats();
+    // So does the hearth's cap with the hearthstone, which older saves could lose.
+    if (this.oaths.includes("glass-hero") || this.realmSystem.hearthstoneLevel) this.syncUpgradeStats();
     this.dawnSave = stored;
     this.events.push("start");
     this.banner(`WELCOME BACK · DAY ${save.day}`, "#ffb347");
@@ -4038,8 +4261,8 @@ export class LittleFireSim implements RendererPort {
     if (this.state === "play") this.wandererSystem.stepBabble();
 
     if (this.state !== "play" || this.showMap || this.showSheet || this.showSettings || this.npcTrade || this.nomadTrade || this.caveExitConfirm) return;
-    if (this.caveFall) {
-      this.stepCaveFall();
+    if (this.heroFall) {
+      this.stepHeroFall();
       return;
     }
     if (this.cutaway) {
@@ -4090,8 +4313,28 @@ export class LittleFireSim implements RendererPort {
 
     if (this.cave) {
       this.caveMode.stepCave();
+      this.tellHelheim();
       return;
     }
+    if (this.realm) {
+      if (this.caveRewardOpen) { this.caveMode.soundCaveChest(); return; }
+      const foot = Math.floor(this.hero.walkPhase / Math.PI);
+      this.realmSystem.step();
+      // A killing blow lands mid-step, so the fall waits for the realm to finish its tick.
+      if (this.hero.hp <= 0) {
+        if (this.realm) { this.beginHeroFall(); return; }
+        // The same tick brought them home: the fire keeps them.
+        this.hero.hp = 1;
+      }
+      if (this.realm) {
+        if (Math.floor(this.hero.walkPhase / Math.PI) > foot) this.soundSystem.stepSound();
+        this.soundSystem.stepEnemyCall();
+        this.soundSystem.stepWarnings();
+        this.stepSkyBolts();
+      }
+      return;
+    }
+    if (this.realmSystem.revealRoot()) return;
     const dayBefore = this.day;
     this.clockSystem.stepClock();
     if (this.cutaway) return;
@@ -4154,6 +4397,8 @@ export class LittleFireSim implements RendererPort {
       const hp = this.hero.hp, maxHp = this.hero.maxHp;
       Object.assign(this.hero, surfaceHero, { hp, maxHp });
       this.slow.reset();
+      // `animT` went back: sounds timed against the trip's clock would hold their tongue for as long as it took.
+      this.soundSystem.resetRun();
     };
     Object.assign(this, { enemies: [], projectiles: [], foeShots: [], particles: [], pops: [], shockwaves: [],
       scorches: [], skyBolts: [], drops: [], deaths: [], trees: [], rand: seededRandom(seed) });
@@ -4167,14 +4412,14 @@ export class LittleFireSim implements RendererPort {
   static readonly DASH_SPEED = 6.2;
 
   /** Burst forward in the current move direction (or facing yaw) with a 1.5s cooldown. */
-  dashHero(): boolean {
+  dashHero(towardX = 0, towardY = 0): boolean {
     const h = this.hero;
     if (
       this.state !== "play" || this.hasModalOpen || this.cutaway || this.cozyMode ||
-      this.caveFall || (this.cave && this.caveMode.heroHeld) ||
+      this.heroFall || (this.cave && this.caveMode.heroHeld) ||
       h.knockdownTimer > 0 || h.dashTimer > 0 || h.dashCd > 0
     ) return false;
-    const { mx, my } = this.resolveHeroMoveInput();
+    const { mx, my } = towardX || towardY ? { mx: towardX, my: towardY } : this.resolveHeroMoveInput();
     const mag = Math.hypot(mx, my);
     const dx = mag > 0.05 ? mx / mag : Math.sin(h.yaw);
     const dy = mag > 0.05 ? my / mag : Math.cos(h.yaw);
@@ -4244,9 +4489,61 @@ export class LittleFireSim implements RendererPort {
     const nx = this.cave ? h.x + h.knockVx : clamp(h.x + h.knockVx, -WORLD_R, WORLD_R);
     const ny = this.cave ? h.y + h.knockVy : clamp(h.y + h.knockVy, -WORLD_R, WORLD_R);
     this.trySlideHero(nx, ny, false);
-    h.knockVx *= 0.84;
-    h.knockVy *= 0.84;
+    h.knockVx *= KNOCK_SLIDE;
+    h.knockVy *= KNOCK_SLIDE;
     h.z = this.surfaceZ(h.x, h.y, h.z);
+  }
+
+  /**
+   * The hero on the Bifröst: the same input, dash and auto-attack as on the
+   * surface, but walking the bridge of light (its sides are walls, its holes
+   * are not: `RealmSystem` catches a step into one).
+   */
+  private stepRealmHero(): void {
+    const h = this.hero;
+    if (h.attackCd > 0) h.attackCd--;
+    if (h.blinkCd > 0) h.blinkCd--;
+    if (h.dashCd > 0) h.dashCd--;
+    if (h.swingTimer > 0) h.swingTimer--;
+    if (h.hurtTimer > 0) h.hurtTimer--;
+    if (h.knockGrace > 0) h.knockGrace--;
+    if (h.knockdownTimer > 0) {
+      h.knockdownTimer--;
+      this.slideOnBridge(h.x + h.knockVx, h.y + h.knockVy);
+      h.knockVx *= KNOCK_SLIDE;
+      h.knockVy *= KNOCK_SLIDE;
+      h.z = this.surfaceZ(h.x, h.y, h.z);
+      return;
+    }
+    if (h.dashTimer > 0) {
+      h.dashTimer--;
+      this.slideOnBridge(h.x + h.dashVx, h.y + h.dashVy);
+      h.z = this.surfaceZ(h.x, h.y, h.z);
+      if (!this.calm && (h.dashTimer & 1) === 0) this.particleSystem.spawnBurst(h.x, h.y, h.z + 2, "#c8b4ff", 2);
+      return;
+    }
+    const { mx, my } = this.resolveHeroMoveInput();
+    if (mx !== 0 || my !== 0) {
+      const spd = HERO_SPECS[this.heroClass].speed * this.heroSpeedMult;
+      const l = Math.hypot(mx, my);
+      const ux = l > 1 ? mx / l : mx, uy = l > 1 ? my / l : my;
+      const startX = h.x, startY = h.y;
+      if (!this.slideOnBridge(h.x + ux * spd, h.y + uy * spd)) this.moveTarget = null;
+      h.yaw = Math.atan2(ux, uy);
+      h.walkPhase += 0.28 * Math.min(1, Math.hypot(h.x - startX, h.y - startY) / spd);
+    }
+    h.z = this.surfaceZ(h.x, h.y, h.z);
+    if (h.attackCd === 0) this.tryHeroAutoAttack(mx === 0 && my === 0);
+  }
+
+  /** Step the hero to `(nx, ny)` on the bridge, sliding along its side when the full step would leave it. */
+  private slideOnBridge(nx: number, ny: number): boolean {
+    const h = this.hero;
+    const rs = this.realmSystem;
+    if (rs.walkable(nx, ny, h.z)) { h.x = nx; h.y = ny; return true; }
+    if (rs.walkable(nx, h.y, h.z)) { h.x = nx; return true; }
+    if (rs.walkable(h.x, ny, h.z)) { h.y = ny; return true; }
+    return this.slipRound(nx, ny, (x, y) => rs.walkable(x, y, h.z));
   }
 
   /** Resolve hero movement vector from keyboard, drag joystick, or tap-to-move waypoint. */
@@ -4270,15 +4567,16 @@ export class LittleFireSim implements RendererPort {
         return { mx: (dx / l) * k, my: (dy / l) * k, dragging: true };
       }
     } else if (mx === 0 && my === 0 && this.moveTarget) {
-      const routed = this.cave
-        ? this.caveMode.caveHeroWaypoint(this.moveTarget.x, this.moveTarget.y)
+      const routed = this.stage
+        ? this.stageSystem.heroWaypoint(this.moveTarget.x, this.moveTarget.y)
+        : this.realm ? this.moveTarget
         : this.bridgeWaypoint(h.x, h.y, this.moveTarget.x, this.moveTarget.y, false) || this.moveTarget;
       const dx = routed.x - h.x;
       const dy = routed.y - h.y;
       const d = Math.hypot(dx, dy);
-      if (d < (!this.cave && routed === this.moveTarget ? 6 : 2)) {
-        // A cave route waypoint is a step on the way, not the destination.
-        if (!this.cave || Math.hypot(this.moveTarget.x - h.x, this.moveTarget.y - h.y) < 2) this.moveTarget = null;
+      if (d < (!this.stage && routed === this.moveTarget ? 6 : 2)) {
+        // A route waypoint on tiles is a step on the way, not the destination.
+        if (!this.stage || Math.hypot(this.moveTarget.x - h.x, this.moveTarget.y - h.y) < 2) this.moveTarget = null;
       } else {
         mx = dx / d;
         my = dy / d;
@@ -4306,6 +4604,12 @@ export class LittleFireSim implements RendererPort {
   /** Attempt to move hero to `(nx, ny)`, sliding along bridge mouths or single axes on collision. */
   private trySlideHero(nx: number, ny: number, allowBridgeSlide: boolean): boolean {
     const h = this.hero;
+    // The World Tree's root stands on the rim from Act II: walk round it, or in at its door.
+    if (!this.cave && this.realmSystem.blocksHero(nx, ny) && !this.realmSystem.blocksHero(h.x, h.y)) {
+      if (!this.realmSystem.blocksHero(nx, h.y) && this.canWalkTo(nx, h.y, false, h.z)) { h.x = nx; return true; }
+      if (!this.realmSystem.blocksHero(h.x, ny) && this.canWalkTo(h.x, ny, false, h.z)) { h.y = ny; return true; }
+      return false;
+    }
     if (this.canWalkTo(nx, ny, false, h.z) && !this.crossesBridgeRail(h.x, h.y, nx, ny)) {
       h.x = nx; h.y = ny; return true;
     }
@@ -4318,6 +4622,20 @@ export class LittleFireSim implements RendererPort {
     }
     if (this.canWalkTo(h.x, ny, false, h.z) && !this.crossesBridgeRail(h.x, h.y, h.x, ny)) {
       h.y = ny; return true;
+    }
+    return !!this.stage && this.slipRound(nx, ny, (x, y) => this.canWalkTo(x, y, false, h.z));
+  }
+
+  /**
+   * Against something round neither axis is free, and a tapped walk would stop there. Turn it along
+   * the edge instead, never so far that it stops gaining on where it was going.
+   */
+  private slipRound(nx: number, ny: number, open: (x: number, y: number) => boolean): boolean {
+    if (!this.moveTarget) return false;
+    const h = this.hero, dx = nx - h.x, dy = ny - h.y;
+    for (const turn of [0.7, -0.7, 1.05, -1.05, 1.35, -1.35]) {
+      const c = Math.cos(turn), n = Math.sin(turn), x = h.x + dx * c - dy * n, y = h.y + dx * n + dy * c;
+      if (open(x, y)) { h.x = x; h.y = y; return true; }
     }
     return false;
   }
@@ -4355,16 +4673,16 @@ export class LittleFireSim implements RendererPort {
   }
 
   private hasClearAttackLine(x: number, y: number): boolean {
-    return this.caveMode.caveLineIsClear(this.hero.x, this.hero.y, x, y);
+    return this.stageSystem.lineIsClear(this.hero.x, this.hero.y, x, y);
   }
 
   /** `z` is the walker's height in the cavern: it decides whether a bridge deck or the passage under it is underfoot. */
   canWalkTo(x: number, y: number, climber = false, z?: number): boolean {
-    const cave = this.cave;
-    if (cave) {
-      const { sluice } = cave;
+    const stage = this.stage;
+    if (stage) {
+      const { sluice } = stage;
       if (!sluice.drained && sluice.crossingTiles.has(caveTileKey(x, y))) return false;
-      return !this.caveMode.caveSolidAt(x, y, true, !climber, true, z);
+      return !this.stageSystem.solidAt(x, y, true, !climber, true, z);
     }
     if (this.isWater(x, y)) return false;
     // No Bridges (a Valhalla oath): the decks are barred after dark.
@@ -4384,20 +4702,7 @@ export class LittleFireSim implements RendererPort {
     }
     for (const d of this.decorBlockers) if (Math.hypot(x - d.x, y - d.y) < decorRadius(d)) return false;
     // Collide with solid rocks, crags, cavern mouth arch, crystals, and ruin pillars
-    for (const r of this.rocks) {
-      if (r.kind === "flower") continue;
-      const rad =
-        r.kind === "cavern-arch"
-          ? 24 * r.scale
-          : r.kind === "crag"
-            ? 14 * r.scale
-            : r.kind === "ruin"
-              ? (r.variant === 1 ? 13 : (r.variant === 4 ? 12 : 8.5) * r.scale)
-              : r.kind === "crystal"
-                ? 7.5 * r.scale
-                : 9.5 * r.scale;
-      if (Math.hypot(x - r.x, y - r.y) < rad) return false;
-    }
+    for (const r of rocksNear(this.rocks, x, y)) if (Math.hypot(x - r.x, y - r.y) < rockRadius(r)) return false;
     // Collide with standing tree trunks
     for (const tr of this.trees) {
       if (tr.respawnTimer > 0) continue;
@@ -4439,9 +4744,11 @@ export class LittleFireSim implements RendererPort {
 
   private endRun(reason: string, focus: "hero" | "fire"): void {
     if (this.cave) {
-      this.beginCaveFall();
+      this.beginHeroFall();
       return;
     }
+    // Up the World Tree the run goes on too; the step that called this ends in a fall.
+    if (this.realm && focus === "hero") return;
     this.state = "over";
     // Losing ends the saved run too, before the death screen shows.
     this.dawnSave = null;

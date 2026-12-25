@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DEMO_DATA } from "../pixel/arcade-data";
 import { arcadeFx, DEFAULT_ARCADE_FX, setArcadeFx } from "../pixel/fx-settings";
 import { LittleFireSim } from "./sim";
-import { generateStandaloneWorld } from "./standalone-world";
+import { generateStandaloneWorld, OMEN_LENGTH } from "./standalone-world";
 
 describe("standalone world & controller input", () => {
   it("generates deterministic lore regions for a fixed seed", () => {
@@ -260,5 +260,15 @@ describe("standalone world & controller input", () => {
     } finally {
       delete g.nativeHideGraphicsMenu;
     }
+  });
+
+  it("gives every foe of a run its own name, short enough to show", () => {
+    const seen = new Set<string>();
+    for (let seed = 1; seed <= 200; seed++) {
+      const names = generateStandaloneWorld(seed).flatMap(p => p.tasks.map(t => t.title));
+      expect(new Set(names).size).toBe(names.length);
+      for (const name of names) { expect(name.length).toBeLessThanOrEqual(OMEN_LENGTH); seen.add(name); }
+    }
+    expect(seen.size).toBeGreaterThan(500);
   });
 });

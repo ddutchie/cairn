@@ -10,7 +10,7 @@
  * Mesh space: +Z up, the base on z = 0, centred on the Z axis.
  */
 
-import type { Mesh3D, Tri3D } from "./raster3d";
+import { FINISH, type Mesh3D, type Tri3D } from "./raster3d";
 import { mulberry32, rgb } from "./terrain";
 
 type V3 = [number, number, number];
@@ -29,6 +29,8 @@ export interface FaceStyle {
   topAt?: number;
   /** Random brightness spread per face, 0..1 (default 0.06). */
   vary?: number;
+  /** `FINISH` (GPU only): how it glints, mirrors what is round it, and lets light through. */
+  finish?: keyof typeof FINISH;
 }
 
 /**
@@ -108,6 +110,7 @@ export class LowPoly {
     }
     const ch = (v: number) => Math.max(0, Math.min(255, Math.round(v * k)));
     const t: BuildTri = { ax: a[0], ay: a[1], az: a[2], bx: b[0], by: b[1], bz: b[2], cx: c[0], cy: c[1], cz: c[2], r: ch(base[0]), g: ch(base[1]), b: ch(base[2]) };
+    if (style.finish) t.finish = FINISH[style.finish];
     if (cur?.sway) {
       t.sw = [cur.sway(a), cur.sway(b), cur.sway(c)];
       this.anySway = true;

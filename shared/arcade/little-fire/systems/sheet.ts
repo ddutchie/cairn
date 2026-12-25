@@ -40,6 +40,7 @@ export interface SheetCtx {
   readonly hideGraphicsMenu: boolean;
   readonly day: number;
   readonly cave: unknown;
+  readonly realm: unknown;
   readonly fire: { x: number; y: number };
   readonly npcs: WandererCamp[];
   readonly rimNomad: RimNomad | null;
@@ -148,7 +149,7 @@ export class SheetSystem {
       hero: tab(0),
       equipment: tab(1),
       camp: tabs.includes("camp") ? tab(tabs.indexOf("camp")) : null,
-      map: tab(tabs.indexOf("map")),
+      map: tabs.includes("map") ? tab(tabs.indexOf("map")) : null,
       graphics: tabs.includes("graphics") ? tab(tabs.indexOf("graphics")) : null,
       close: tab(tabs.length), lb, rb };
   }
@@ -156,6 +157,8 @@ export class SheetSystem {
   get visibleTabs(): readonly SheetTab[] {
     let tabs = this.ctx.hideGraphicsMenu ? SHEET_TABS_NO_GFX : SHEET_TABS;
     if (this.ctx.cave) tabs = tabs.filter(t => t !== "camp");
+    // The valley's camps and map mean nothing up the World Tree.
+    if (this.ctx.realm) tabs = tabs.filter(t => t !== "camp" && t !== "map");
     return tabs;
   }
 
@@ -278,7 +281,7 @@ export class SheetSystem {
     } else if (layout.camp && inRect(layout.camp, x, y)) {
       s.sheetTab = "camp";
       this.tabFocus = false;
-    } else if (inRect(layout.map, x, y)) {
+    } else if (layout.map && inRect(layout.map, x, y)) {
       s.sheetTab = "map";
       this.tabFocus = false;
     } else if (layout.graphics && inRect(layout.graphics, x, y)) {
@@ -340,6 +343,7 @@ export class SheetSystem {
       return true;
     }
     if (code === "KeyM") {
+      if (!this.visibleTabs.includes("map")) return true;
       if (s.sheetTab === "map") this.toggle();
       else {
         s.sheetTab = "map";

@@ -11,7 +11,8 @@ import { runGpuBench } from "@app/components/arcade/gpu-bench";
 import { mountPerfOverlay } from "@app/components/arcade/perf-overlay";
 import { createFrameProbe } from "@cairn/shared/arcade/pixel/hitch";
 import { StepClock } from "@cairn/shared/arcade/pixel/step-clock";
-import { playEvents } from "@app/components/arcade/sound";
+import { playEvents, playSound } from "@app/components/arcade/sound";
+import { AmbiencePlayer } from "@app/components/arcade/ambience";
 import { DEBUG3D_VIEWS, DESKTOP_ARCADE_FX, arcadeFx, setArcadeFx, type Debug3dView } from "@cairn/shared/arcade/pixel/fx-settings";
 import { Profiler } from "@cairn/shared/arcade/pixel/prof";
 import { findGame, setupNight8 } from "./games";
@@ -190,6 +191,8 @@ const perf = mountPerfOverlay(gameView, (patch) => setArcadeFx(patch), {
     });
   },
 });
+const ambience = game.id === "little-fire" ? new AmbiencePlayer() : null;
+window.addEventListener("pagehide", () => ambience?.stop());
 const probe = createFrameProbe(sim, ren);
 const audit = mountPassAudit(optsEl, canvas);
 const tick = (now: number) => {
@@ -207,8 +210,14 @@ const tick = (now: number) => {
   for (let i = 0; i < steps; i++) {
     sim.step();
     probe.stepped();
-    playEvents(sim.events, undefined, game.id === "little-fire" ? arcadeFx().audioStyle : "original");
+    const audioStyle = ambience ? arcadeFx().audioStyle : "original";
+    playEvents(sim.events, undefined, audioStyle);
+    if (ambience && sim.soundCues?.length) {
+      for (const cue of sim.soundCues) playSound(cue.event, { gain: cue.gain, pan: cue.pan, muffle: cue.muffle, audioStyle });
+      sim.soundCues.length = 0;
+    }
   }
+  ambience?.update(sim.ambience, win.paused || sim.state === "over");
   sim.persist?.(writeSave);
   const t = performance.now();
   const stepMs = t - tickStart;

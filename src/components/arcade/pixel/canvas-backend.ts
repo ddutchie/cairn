@@ -174,7 +174,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         const nLen = Math.hypot(nx, ny, nz);
         if (nLen > 1e-6) { nx /= nLen; ny /= nLen; nz /= nLen; }
         else { nx = 0; ny = 0; nz = 1; }
-        const em = t.emit ?? 0;
+        const em = t.emit ?? 0, finish = t.finish ?? 0;
         const wa = swayW ? swayW[i * 3] : -1;
         const wb = swayW ? swayW[i * 3 + 1] : -1;
         const wc = swayW ? swayW[i * 3 + 2] : -1;
@@ -182,15 +182,15 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         verts[o] = t.ax; verts[o + 1] = t.ay; verts[o + 2] = t.az;
         verts[o + 3] = nx; verts[o + 4] = ny; verts[o + 5] = nz;
         verts[o + 6] = t.r; verts[o + 7] = t.g; verts[o + 8] = t.b;
-        verts[o + 9] = em; verts[o + 10] = wa; verts[o + 11] = 0;
+        verts[o + 9] = em; verts[o + 10] = wa; verts[o + 11] = finish;
         verts[o + 12] = t.bx; verts[o + 13] = t.by; verts[o + 14] = t.bz;
         verts[o + 15] = nx; verts[o + 16] = ny; verts[o + 17] = nz;
         verts[o + 18] = t.r; verts[o + 19] = t.g; verts[o + 20] = t.b;
-        verts[o + 21] = em; verts[o + 22] = wb; verts[o + 23] = 0;
+        verts[o + 21] = em; verts[o + 22] = wb; verts[o + 23] = finish;
         verts[o + 24] = t.cx; verts[o + 25] = t.cy; verts[o + 26] = t.cz;
         verts[o + 27] = nx; verts[o + 28] = ny; verts[o + 29] = nz;
         verts[o + 30] = t.r; verts[o + 31] = t.g; verts[o + 32] = t.b;
-        verts[o + 33] = em; verts[o + 34] = wc; verts[o + 35] = 0;
+        verts[o + 33] = em; verts[o + 34] = wc; verts[o + 35] = finish;
       }
       const id = this.residentMeshNextId++;
       ren.uploadResidentMesh(id, verts, triCount);

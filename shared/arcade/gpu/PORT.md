@@ -107,7 +107,7 @@ node scripts/arcade-play/shot.mjs 'http://localhost:4191/?g=gpu-port' /tmp/port.
 - **G-Buffer MRT (`sceneFbo`)**: 4 color attachments + 24-bit hardware depth:
   - `COLOR_ATTACHMENT0` (`sceneTex`, mipmapped RGBA16F or RGBA8): lit/graded scene RGB + coverage alpha. The float path preserves highlight headroom and rolls it off after fog and bloom.
   - `COLOR_ATTACHMENT1` (`glowTex`, RGBA16F or RGBA8): bright/emissive RGB plus billboard coverage in alpha for the reactive mask (`fb.glowPaint` forwarded to `emit` in `capture()` when `gpuOnly`, so magic bolts, ribbons, sparks, embers, torches, beacons and voxel bursts bloom and bounce light).
-  - `COLOR_ATTACHMENT2` (`gNormalTex`, RGBA8): exact world-space normal (`N * 0.5 + 0.5`, including per-pixel water ripples) + material/reflectivity tag in A (`0` sky, `0.04` self-emissive, `0.12` matte, `0.12..0.77` glossy/wet `shin >= 11`, `1.0` water).
+  - `COLOR_ATTACHMENT2` (`gNormalTex`, RGBA8): exact world-space normal (`N * 0.5 + 0.5`, including per-pixel water ripples) + material/reflectivity tag in A (`0` sky, `0.04` self-emissive, `0.12` matte, `0.12..0.77` glossy/wet `shin >= 11`, ice, gloss, crystal and the film of rain, `0.88` metal, `1.0` water).
   - `COLOR_ATTACHMENT3` (`motionTex`, RGBA16F or RGBA8): previous-frame UV offset, view-depth change, and validity.
   - `DEPTH_ATTACHMENT` (`sceneDepthTex`, `DEPTH_COMPONENT24`, `NEAREST`).
 - **GTAO + Horizon-Visibility SSGI (`AOGI_FS` → `aoGiFbo` at half-res, separable 5-tap depth+normal bilateral blur H+V `AOGI_BLUR_FS`, then joint bilateral 3×3 upsample in `COMP_FS`)**:

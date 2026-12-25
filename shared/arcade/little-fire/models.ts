@@ -14,6 +14,7 @@ import { makeModel, type Model } from "../pixel/models";
 import { meshFromModel, type Mesh3D } from "../pixel/raster3d";
 import { mulberry32 } from "../pixel/terrain";
 import type { ArmorId, WeaponId } from "./equipment";
+import type { Shine } from "../pixel/rig";
 
 export type HeroClass = "range" | "magic" | "melee" | "keeper";
 
@@ -368,6 +369,24 @@ export function heroModel(cls: HeroClass, armor: ArmorId = "clothes", weapon: We
 }
 
 /** Emissive hex palette for lanterns and the Keeper’s crown, eyes and weapon. */
+/** What shines on a hero in any class, weapon and armour: steel, gilding and the staffs' crystals. */
+export const HERO_SHINE: Shine = {
+  // Plate.
+  "#758ba4": "metal", "#c2d6e2": "metal", "#b67b29": "metal", "#ffe086": "metal", "#46536a": "brushed", "#41516a": "brushed", "#364258": "brushed",
+  // Blades, heads and hafts.
+  "#c7d4e6": "metal", "#ffb347": "metal", "#bfccdb": "metal", "#65748e": "worn", "#fff0c6": "metal",
+  "#c3bacf": "metal", "#726d85": "worn", "#b5f2da": "metal", "#6b9f91": "worn",
+  "#c9942a": "metal", "#fff0a6": "metal", "#e8b43c": "metal", "#ffd24a": "metal", "#fff4b8": "metal",
+  "#d49b2a": "metal", "#fff2a8": "metal", "#ffbe3b": "metal", "#a97130": "worn",
+  // Staff crystals.
+  "#2ee6c8": "crystal", "#a8fff0": "crystal", "#86c6f1": "crystal", "#e6faff": "crystal", "#bc87ed": "crystal", "#f2daff": "crystal",
+};
+
+/** What shines on the traders: the smith's hammer, helm and rivets, brooches, and the mystic's orb. */
+export const NPC_SHINE: Shine = {
+  "#a8b4c4": "metal", "#525660": "worn", "#aa9370": "worn", "#c4cbd3": "metal", "#f7c969": "metal", "#ebb259": "metal", "#2ee6c8": "crystal",
+};
+
 export function heroGlow(cls: HeroClass): Readonly<Record<string, number>> | undefined {
   if (cls !== "keeper") return { "#ffcf62": 0.85 };
   return {
@@ -488,7 +507,36 @@ export function npcModel(role: NpcRole, accent: string, household = -1): Model {
  * skeleton that fights to its troupe's beat), ember thief (steals fuel from
  * the fire and runs) and snow lurker (Act IV: hides under the snow, bursts out).
  */
-export type FoeKind = "imp" | "stalker" | "brute" | "titan" | "bat" | "spitter" | "crawler" | "shaman" | "skeleton" | "thief" | "lurker";
+export type FoeKind = "imp" | "stalker" | "brute" | "titan" | "bat" | "spitter" | "crawler" | "shaman" | "skeleton" | "thief" | "lurker" | "husk";
+
+/**
+ * A realm's own colours on a known body: hides shift toward `hide`, every glow
+ * turns to `glow`. `scale` makes it bigger or smaller than its kind.
+ */
+export interface FoeBreedLook { hide: string; mix: number; glow: string; scale?: number }
+export const FOE_BREEDS = {
+  /** Svartalfheim: soot and copper, lit from inside. */
+  spark: { hide: "#4a2a1c", mix: 0.72, glow: "#ffb02e", scale: 0.86 },
+  forge: { hide: "#5a5560", mix: 0.62, glow: "#ff8a2e" },
+  /** Muspelheim: black crust over fire, and a brute of cooled ash that is nothing but heat inside. */
+  magma: { hide: "#5c2a22", mix: 0.78, glow: "#ff5a18" },
+  cinder: { hide: "#8b8a94", mix: 0.8, glow: "#ffcf4a", scale: 1.12 },
+  /** Jötunheim: grey wolves the size of ponies, crows, and what lives in a giant's beard. */
+  warg: { hide: "#8a8c98", mix: 0.72, glow: "#ffd257", scale: 1.22 },
+  crow: { hide: "#2a2834", mix: 0.86, glow: "#ffb44a", scale: 0.95 },
+  louse: { hide: "#b59a78", mix: 0.74, glow: "#ffe1a0", scale: 0.92 },
+  /** Niflheim: drowned men gone blue, and cold with nothing in it (drawn by its realm's kit). */
+  thrall: { hide: "#6d94ad", mix: 0.76, glow: "#c4f0ff" },
+  wraith: { hide: "#bfe2f6", mix: 0.86, glow: "#ffffff" },
+  /** Helheim: the dead, grave-grey, with one cold light left in the eyes. */
+  draugr: { hide: "#8d8a9c", mix: 0.62, glow: "#58e0c8", scale: 1.08 },
+  wight: { hide: "#4e4a62", mix: 0.78, glow: "#58e0c8" },
+  /** The Bifröst: fires fed until nothing was left (drawn by its realm's kit), and raiders burned down to pale ash. */
+  snuffer: { hide: "#2a3854", mix: 0.85, glow: "#c8e6ff" },
+  burnt: { hide: "#b3aec4", mix: 0.74, glow: "#8ec8ff" },
+  shade: { hide: "#322c48", mix: 0.86, glow: "#c8b4ff" },
+} as const satisfies Record<string, FoeBreedLook>;
+export type FoeBreed = keyof typeof FOE_BREEDS;
 
 type Voxel = (x: number, y: number, z: number) => string | null;
 
@@ -509,11 +557,12 @@ const FOE_GLOW: Record<FoeKind, Record<string, number>> = {
   skeleton: { "#b8ffe0": 1, "#7dffc0": 0.7 },
   thief: { "#ffd36b": 1, "#ffb347": 0.9, "#ff6a2a": 0.6 },
   lurker: { "#7fe9ff": 1, "#a8d7ff": 0.6 },
+  husk: { "#ff9a3d": 1, "#ff6a2a": 0.75 },
 };
 
 const FOE_SIZE: Record<FoeKind, [number, number, number]> = {
   imp: [9, 9, 12], stalker: [9, 16, 11], brute: [13, 13, 16], titan: [15, 15, 20], bat: [13, 9, 9],
-  spitter: [11, 11, 12], crawler: [13, 14, 7], shaman: [9, 9, 16], skeleton: [9, 7, 15], thief: [9, 9, 12], lurker: [11, 9, 13],
+  spitter: [11, 11, 12], crawler: [13, 14, 7], shaman: [9, 9, 16], skeleton: [9, 7, 15], thief: [9, 9, 12], lurker: [11, 9, 13], husk: [13, 11, 16],
 };
 
 const FOE_VOXELS: Record<FoeKind, Voxel> = {
@@ -761,6 +810,33 @@ const FOE_VOXELS: Record<FoeKind, Voxel> = {
     if (z === 12) return dx <= 1 && dy >= -1 ? "#f4f8fc" : null;
     return fur;
   },
+  // Forge husk: an empty suit of dwarf plate facing −Y, slab shoulders and a
+  // grated chest with the last of a furnace behind it, a hammer for one fist.
+  husk: (x, y, z) => {
+    const dx = Math.abs(x - 6), dy = y - 5;
+    const iron = (x + y + z) % 3 ? "#6b6a75" : "#5b5a65";
+    const dark = "#33323a", bronze = "#a8783e";
+    if (z < 5) {
+      if (dx < 1 || dx > 3 || dy < -1 || dy > 1) return null;
+      return z === 0 ? dark : z === 4 ? bronze : iron;
+    }
+    // Arms from the slab shoulders: the west one ends in a hammer head.
+    if (dx >= 4) {
+      if (z >= 10 && z <= 13 && Math.abs(dy) <= 2) return z === 13 ? bronze : dx === 6 ? dark : iron;
+      if (x < 6 && z >= 3 && z <= 6 && dx >= 4 && dy >= -4 && dy <= 1) return dy === -4 ? "#8f8e9a" : z === 6 ? bronze : dark;
+      return dx <= 5 && z >= 4 && z <= 9 && dy >= -1 && dy <= 1 ? (z === 4 ? bronze : iron) : null;
+    }
+    // Barrel chest with a glowing grate.
+    if (z <= 12) {
+      if (Math.abs(dy) > 3 || (dx === 3 && Math.abs(dy) === 3)) return null;
+      if (dy === -3 && z >= 7 && z <= 10 && dx <= 2) return dx % 2 ? dark : z === 8 ? "#ff9a3d" : "#ff6a2a";
+      return z === 5 || z === 12 ? bronze : iron;
+    }
+    // Low bucket helm with one slit.
+    if (dx > 2 || Math.abs(dy) > 2) return null;
+    if (z === 14 && dy === -2) return dx <= 1 ? "#ff9a3d" : dark;
+    return z === 15 ? (dx <= 1 && Math.abs(dy) <= 1 ? bronze : null) : iron;
+  },
   // Ember thief: a hunched ash-grey sneak facing −Y, a glowing sack of stolen
   // embers slung on its back (+Y) and ember eyes.
   thief: (x, y, z) => {
@@ -868,8 +944,9 @@ const FOE_VOXELS: Record<FoeKind, Voxel> = {
 };
 
 /** Glowing colours (with emissive strength) for a foe's rig; the cave variant's crystal tints included. */
-export function foeGlow(kind: FoeKind, cave = false): Record<string, number> {
+export function foeGlow(kind: FoeKind, cave = false, breed?: FoeBreed): Record<string, number> {
   const glow = FOE_GLOW[kind];
+  if (breed) return Object.fromEntries(Object.entries(glow).map(([hex, emit]) => [breedTint(hex, true, FOE_BREEDS[breed]), emit]));
   if (!cave || BONE_WHITE.has(kind)) return glow;
   const out: Record<string, number> = {};
   // Softer than the surface glow: the cave is dark enough that full strength blooms to white.
@@ -893,25 +970,45 @@ function caveTint(hex: string, glowing: boolean): string {
   return lerpHex(hex, target, 0.58);
 }
 
+function breedTint(hex: string, glowing: boolean, look: FoeBreedLook): string {
+  const n = parseInt(hex.slice(1), 16);
+  const lum = ((n >> 16) * 0.3 + ((n >> 8) & 255) * 0.59 + (n & 255) * 0.11) / 255;
+  if (glowing) return lerpHex(look.glow, "#fff6dc", Math.max(0, lum - 0.6) * 0.8);
+  // Keep the model's light and dark so its shape still reads.
+  return lerpHex(hex, lerpHex("#0c0a0e", look.hide, Math.min(1.5, 0.55 + lum * 1.6)), look.mix);
+}
+
 /** Kinds that keep their own colours underground (bone stays bone). */
 const BONE_WHITE: ReadonlySet<FoeKind> = new Set(["skeleton"]);
 
 const foeCache = new Map<string, Model>();
 
-export function foeModel(kind: FoeKind, cave = false): Model {
-  if (BONE_WHITE.has(kind)) cave = false;
-  const key = cave ? `${kind}:cave` : kind;
+const HUSK_PLATE = ["#6b6a75", "#5b5a65", "#33323a", "#a8783e", "#8f8e9a"];
+/** The husk is an empty suit of plate; nothing else that hunts you wears metal. */
+export function foeShine(kind: FoeKind, cave = false, breed?: FoeBreed): Shine | undefined {
+  if (kind !== "husk") return undefined;
+  return Object.fromEntries(HUSK_PLATE.map(hex => [breed ? breedTint(hex, false, FOE_BREEDS[breed]) : cave ? caveTint(hex, false) : hex, "metal"]));
+}
+
+export function foeModel(kind: FoeKind, cave = false, breed?: FoeBreed): Model {
+  if (BONE_WHITE.has(kind) || breed) cave = false;
+  const key = breed ? `${kind}:${breed}` : cave ? `${kind}:cave` : kind;
   const hit = foeCache.get(key);
   if (hit) return hit;
   const [w, d, h] = FOE_SIZE[kind];
   const voxel = FOE_VOXELS[kind];
   const glow = FOE_GLOW[kind];
-  const m = makeModel(w, d, h, cave
+  const m = makeModel(w, d, h, breed
+    ? (x, y, z) => {
+      const c = voxel(x, y, z);
+      return c && breedTint(c, c in glow, FOE_BREEDS[breed]);
+    }
+    : cave
     ? (x, y, z) => {
       const c = voxel(x, y, z);
       return c && caveTint(c, c in glow);
     }
-    : voxel, { emissive: new Set(Object.keys(foeGlow(kind, cave))) });
+    : voxel, { emissive: new Set(Object.keys(foeGlow(kind, cave, breed))) });
   foeCache.set(key, m);
   return m;
 }
@@ -1676,9 +1773,9 @@ export function getForestMeshes(): ForestMeshes {
 
   // Glowing cavern crystal spires
   const cryLp = new LowPoly(rand, true);
-  cryLp.column(0, 0, 0, 4.5, 0, 18, 5, { c: "#2ee6c8", top: "#a8fff0", topAt: 0.4, vary: 0.08 }, { lean: [2, 1] });
-  cryLp.column(-4, 2, 0, 3.2, 0, 12, 5, { c: "#7a52aa", top: "#b58cff", topAt: 0.4, vary: 0.08 }, { lean: [-3, 2] });
-  cryLp.column(4, -2, 0, 3.0, 0, 11, 5, { c: "#2ee6c8", vary: 0.08 }, { lean: [3, -1] });
+  cryLp.column(0, 0, 0, 4.5, 0, 18, 5, { c: "#2ee6c8", top: "#a8fff0", topAt: 0.4, vary: 0.08, finish: "crystal" }, { lean: [2, 1] });
+  cryLp.column(-4, 2, 0, 3.2, 0, 12, 5, { c: "#7a52aa", top: "#b58cff", topAt: 0.4, vary: 0.08, finish: "crystal" }, { lean: [-3, 2] });
+  cryLp.column(4, -2, 0, 3.0, 0, 11, 5, { c: "#2ee6c8", vary: 0.08, finish: "crystal" }, { lean: [3, -1] });
   const crystalCluster = cryLp.build();
   crystalCluster.lod = undefined;
 
@@ -1731,7 +1828,7 @@ export function getForestMeshes(): ForestMeshes {
     const x = leanX + side * 7, y = leanY - 4;
     lp.seg([leanX * 0.55, leanY * 0.55, trunkH * 0.55], [x, y, trunkH - 1],
       1.35, 0.6, 4, { c: "#a4ab99" }, { cap: false });
-    lp.blob(x, y, trunkH, 6.8, 6, 5.4, { c: "#436335", top: "#73904c", topAt: 0.45 });
+    lp.blob(x, y, trunkH, 6.8, 6, 5.4, { c: "#436335", top: "#73904c", topAt: 0.45, finish: "thin" });
     // Short dark bark scars break up the silver trunk.
     for (const t of [0.18, 0.47, 0.68]) {
       const radius = 2.6 - t;
@@ -1746,7 +1843,7 @@ export function getForestMeshes(): ForestMeshes {
       lp.seg([x * 0.5, y * 0.5, -0.5], [x, y, z], 0.42, 0.28, 3, { c: "#487039" }, { cap: false });
       for (const side of [-1, 1]) {
         lp.frond(x * 0.65, y * 0.65, (z + 0.5) * 0.3 - 0.5, a + side * 1.2, 2.8, 1.1, -1.8,
-          { c: side > 0 ? "#68863e" : "#416332" });
+          { c: side > 0 ? "#68863e" : "#416332", finish: "thin" });
       }
     }
     const mesh = lp.build();
@@ -1754,8 +1851,8 @@ export function getForestMeshes(): ForestMeshes {
     return mesh;
   });
 
-  sapLp.blob(-3.6, 0, 7.4, 3.5, 3.2, 3, { c: "#548439", top: "#88aa55", topAt: 0.45 });
-  sapLp.blob(3, 1, 8, 3, 3, 3.6, { c: "#355a33", top: "#73954b", topAt: 0.45 });
+  sapLp.blob(-3.6, 0, 7.4, 3.5, 3.2, 3, { c: "#548439", top: "#88aa55", topAt: 0.45, finish: "thin" });
+  sapLp.blob(3, 1, 8, 3, 3, 3.6, { c: "#355a33", top: "#73954b", topAt: 0.45, finish: "thin" });
   const sapling = sapLp.build();
   sapling.lod = undefined;
 

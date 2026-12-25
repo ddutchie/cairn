@@ -19,6 +19,7 @@ import type { Penguin } from "./systems/penguins";
 import type { Windbreak } from "./systems/storm";
 import type { GuardianState } from "./systems/cave";
 import type { Village } from "./systems/village";
+import type { RealmSave } from "./systems/realm";
 
 /**
  * Bump whenever the shape or meaning of a save changes, and add the step that
@@ -135,6 +136,8 @@ export interface LittleFireSave {
   gustCd?: number;
   /** Act III's cavern guardian, once it has woken (optional for the same reason). */
   guardian?: GuardianState | null;
+  /** The World Tree: rune posts lit on the Bifröst, climbs, and Heimdall's gift for tonight (optional; none before Act II). */
+  realm?: RealmSave;
   /** The village as the run left it (optional for the same reason; a save without it rebuilds it from the seed). */
   village?: Village | null;
   /** The overlay map's fog of war, as hex (optional; a save without it starts the fog afresh). */

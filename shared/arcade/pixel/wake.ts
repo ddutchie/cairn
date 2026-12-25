@@ -43,6 +43,9 @@ interface WakeStamp {
 export class WakeField {
   private readonly stamps: WakeStamp[] = [];
   private readonly order: WakeStamp[] = [];
+  /** The stamps that bend props (all but trails), rebuilt after the list changes. */
+  private readonly benders: WakeStamp[] = [];
+  private bendersStale = false;
 
   constructor(readonly cap = 20) {}
 
@@ -52,6 +55,7 @@ export class WakeField {
 
   clear(): void {
     this.stamps.length = 0;
+    this.benders.length = 0;
   }
 
   /** Advance all active wakes and expire old ones. */
@@ -60,7 +64,10 @@ export class WakeField {
     const s = this.stamps;
     for (let i = s.length - 1; i >= 0; i--) {
       s[i].age += dt;
-      if (s[i].age >= s[i].maxAge) s.splice(i, 1);
+      if (s[i].age >= s[i].maxAge) {
+        s.splice(i, 1);
+        this.bendersStale = true;
+      }
     }
   }
 
@@ -111,6 +118,7 @@ export class WakeField {
       s.splice(worst, 1);
     }
     s.push(st);
+    this.bendersStale = true;
   }
 
   /**
@@ -135,18 +143,39 @@ export class WakeField {
     }
   }
 
+  /** Whether anything within `r` of a point could be bent; false means `bendAt` answers zero there. */
+  reaches(x: number, y: number, r: number): boolean {
+    const s = this.bending();
+    for (let i = 0; i < s.length; i++) {
+      const st = s[i], far = r + st.r, dx = x - st.x;
+      if (dx > far || dx < -far) continue;
+      const dy = y - st.y;
+      if (dy <= far && dy >= -far) return true;
+    }
+    return false;
+  }
+
+  private bending(): readonly WakeStamp[] {
+    const s = this.benders;
+    if (this.bendersStale) {
+      this.bendersStale = false;
+      s.length = 0;
+      for (const st of this.stamps) if (!st.trail) s.push(st);
+    }
+    return s;
+  }
+
   /** Evaluate bending at a point. Cloth can ignore the still footprints that hold grass apart. */
   bendAt(x: number, y: number, calm: boolean, out: WakeBend, movingOnly = false): void {
     out.bx = 0;
     out.by = 0;
     out.bz = 0;
-    const s = this.stamps;
-    for (let i = 0; i < s.length; i++) {
-      const st = s[i];
-      if (st.trail || (movingOnly && st.vx === 0 && st.vy === 0)) continue;
-      const dx = x - st.x, dy = y - st.y;
-      const r = st.r;
-      if (Math.abs(dx) > r || Math.abs(dy) > r) continue;
+    const s = this.bending(), n = s.length;
+    for (let i = 0; i < n; i++) {
+      const st = s[i], r = st.r, dx = x - st.x;
+      if (dx > r || dx < -r) continue;
+      const dy = y - st.y;
+      if (dy > r || dy < -r || (movingOnly && st.vx === 0 && st.vy === 0)) continue;
       const d2 = dx * dx + dy * dy;
       if (d2 >= r * r) continue;
       const d = Math.sqrt(d2);
@@ -254,9 +283,10 @@ export class GroundFog {
       w.vy = w.vy * 0.88 + driftY * 0.12;
       for (let j = 0; j < clearings.length; j++) {
         const c = clearings[j];
-        const dx = w.x - c.x, dy = w.y - c.y;
-        const pushR = c.r * 1.15;
-        if (Math.abs(dx) > pushR || Math.abs(dy) > pushR) continue;
+        const pushR = c.r * 1.15, dx = w.x - c.x;
+        if (dx > pushR || dx < -pushR) continue;
+        const dy = w.y - c.y;
+        if (dy > pushR || dy < -pushR) continue;
         const d2 = dx * dx + dy * dy;
         if (d2 >= pushR * pushR || d2 < 1e-4) continue;
         const d = Math.sqrt(d2);

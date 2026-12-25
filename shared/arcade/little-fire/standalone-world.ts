@@ -17,13 +17,37 @@ const REGION_SUFFIXES = [
   "WOODS", "CRAGS", "VALE", "REACH", "HOLLOW", "RUINS", "FEN", "SPIRE", "WATCH", "DEEP", "MIRE", "RIDGE",
 ] as const;
 
-const OMEN_ADJECTIVES = [
-  "ASHEN", "CINDER", "RIME", "HOLLOW", "BONE", "EMBER", "FROST", "DUSK", "GHOST", "IRON", "BLEAK", "WILD",
+/** What is written over a foe's head has room for this many letters. */
+export const OMEN_LENGTH = 14;
+
+/** Foes are named two ways: what they are ("BONE HERALD"), or who they are ("SKOLL ASHMAW"). */
+const OMENS = [
+  {
+    first: ["ASHEN", "CINDER", "RIME", "HOLLOW", "BONE", "EMBER", "FROST", "DUSK", "GHOST", "IRON", "BLEAK", "WILD",
+      "GRIM", "BLIND", "PALE", "STARVED", "MOSS", "BARROW", "WINTER", "OATHLESS", "GNARLED", "SUNKEN", "RAVEN", "SOOT"],
+    last: ["STALKER", "WARDEN", "HERALD", "REAVER", "MAW", "HUNTER", "SENTINEL", "WRAITH", "GNAWER",
+      "THRALL", "DRAUGR", "PROWLER", "HOWLER", "THIEF", "LURKER", "REVENANT", "FANG", "WALKER", "SHADE", "CREEPER", "DROWNER", "WATCHER", "RAIDER", "SPAWN"],
+  },
+  {
+    first: ["SKOLL", "HATI", "GRIMR", "YRSA", "HROK", "ULF", "SKADI", "GEIR", "RAGNA", "STYRR", "VIDAR", "HELGA",
+      "BRANN", "ORM", "SIGRUN", "TYRFI", "KARI", "FENJA", "MENJA", "HRIM", "DAGNY", "KETIL", "ASKR", "GUNNR"],
+    last: ["ASHMAW", "COLDHAND", "ONE-EYE", "BONEBITE", "NOFIRE", "WOLFSKIN", "BLACKTOE", "RIMEBORN", "COALEATER", "CROWFOOD", "NIGHTFOOT", "THE LEAN",
+      "ICETOOTH", "ROTBEARD", "LONGCLAW", "THE MUTE", "EMBERSICK", "GRAVELEG", "SPLITLIP", "HEARTHBANE", "THE UNFED", "STONEJAW", "SMOKEEYE", "HALFDEAD"],
+  },
 ] as const;
 
-const OMEN_NOUNS = [
-  "TITAN", "STALKER", "WARDEN", "HERALD", "REAVER", "SHAMAN", "MAW", "HUNTER", "SENTINEL", "WRAITH", "BRUTE", "GNAWER",
-] as const;
+/** A foe's name from two draws; one already `used`, or too long to show, gives way to the next along. */
+function omenName(a: number, b: number, used: Set<string>): string {
+  const scaled = a * OMENS.length, { first, last } = OMENS[Math.floor(scaled)];
+  const row = Math.floor((scaled % 1) * first.length), column = Math.floor(b * last.length);
+  for (let k = 0; k < first.length * last.length; k++) {
+    const name = `${first[(row + Math.floor(k / last.length)) % first.length]} ${last[(column + k) % last.length]}`;
+    if (name.length > OMEN_LENGTH || used.has(name)) continue;
+    used.add(name);
+    return name;
+  }
+  return first[row];
+}
 
 const LORE_NOTES = [
   "OLD HEARTH", "RUNESTONE", "CHARRED SIGN", "BROKEN BRIDGE", "DEEP CAVERN", "COLD WIND",
@@ -39,7 +63,7 @@ export function generateStandaloneWorld(seed?: number): ArcadeProject[] {
   const pick = <T>(arr: readonly T[]): T => arr[Math.floor(rnd() * arr.length)];
 
   const count = 4 + Math.floor(rnd() * 3); // 4..6 regions
-  const usedNames = new Set<string>();
+  const usedNames = new Set<string>(), usedOmens = new Set<string>();
   const projects: ArcadeProject[] = [];
 
   for (let i = 0; i < count; i++) {
@@ -55,7 +79,7 @@ export function generateStandaloneWorld(seed?: number): ArcadeProject[] {
       const overdue = rnd() < 0.35;
       tasks.push({
         id: `lf-${s}-${i}-${j}`,
-        title: `${pick(OMEN_ADJECTIVES)} ${pick(OMEN_NOUNS)}`,
+        title: omenName(rnd(), rnd(), usedOmens),
         priority: PRIORITIES[Math.floor(rnd() * PRIORITIES.length)],
         dueMin: overdue ? -Math.floor(15 + rnd() * 240) : Math.floor(30 + rnd() * 480),
         overdue,

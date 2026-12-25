@@ -14,6 +14,7 @@ import { DARK_NIGHTS_RAIDERS, HUNGRY_FIRE_BURN } from "../oaths";
 import { AURORA_RAIDERS } from "../tuning";
 import { auroraTonight } from "../weather";
 import { SLOW_COAL } from "../relics";
+import { HORN_RAIDERS, RIME_RESIN_BURN } from "./realm";
 import type { SimCtx } from "./ctx";
 
 export type ClockCtx = Pick<SimCtx,
@@ -22,7 +23,7 @@ export type ClockCtx = Pick<SimCtx,
   | "heroClass" | "heroLevel" | "masteredClasses" | "nightsSurvived" | "npcs" | "particles" | "phase" | "rand"
   | "relocateRimNomad" | "selectedItem" | "shockwaves" | "slowActive" | "snowCover" | "spawnBoss" | "spawnCampRaider" | "spawnDuskInterceptor" | "spawnEdgeEvent"
   | "spawnTimer" | "spawnWaveEnemy" | "syncUpgradeStats" | "t" | "torches" | "upgrades" | "waveBudget"
-  | "waveClearedTonight" | "weather" | "windbreak" | "guardian" | "villageRaidBearing" | "seed">;
+  | "waveClearedTonight" | "weather" | "windbreak" | "guardian" | "villageRaidBearing" | "seed" | "hornTonight" | "rimeResinTonight" | "duskWord" | "dawnGossip">;
 
 export class ClockSystem {
   private campRaidTonight = false;
@@ -34,6 +35,7 @@ export class ClockSystem {
     let n = raidersForNight(this.ctx.day);
     if (auroraTonight(this.ctx.seed, this.ctx.day, this.ctx.weather)) n = Math.max(1, Math.round(n * AURORA_RAIDERS));
     if (this.ctx.hasOath("dark-nights")) n = Math.round(n * DARK_NIGHTS_RAIDERS);
+    if (this.ctx.hornTonight) n = Math.max(1, Math.round(n * HORN_RAIDERS));
     return this.ctx.heroClass === "keeper" ? n * 2 : n;
   }
 
@@ -85,6 +87,7 @@ export class ClockSystem {
         else if (caughtOut) this.ctx.banner("DUSK AMBUSH · RUN FOR THE FIRE!", "#ff9e44");
         else if (isGusty(this.ctx.weather)) this.ctx.banner(`DUSK · A ${this.ctx.weather === "blizzard" ? "BLIZZARD" : "STORM"} IS COMING · BUILD A WINDBREAK`, "#8fb8ff");
         else this.ctx.banner("DUSK FALLS · HEAD BACK & STOKE THE FIRE", "#ffb347");
+        this.ctx.duskWord();
       } else if (nextPhase === "night") {
         this.ctx.edgeEvent = null;
         this.ctx.bossSpawnedTonight = false;
@@ -119,7 +122,8 @@ export class ClockSystem {
       const weatherMult = weatherBurn(this.ctx.weather, !!this.ctx.windbreak);
       const oath = this.ctx.hasOath("hungry-fire") ? HUNGRY_FIRE_BURN : 1;
       const coal = SLOW_COAL[this.ctx.relicLevel("slow-coal")];
-      const rate = (this.ctx.phase === "night" ? BURN_NIGHT : BURN_DAY) * dayChill * weatherMult * burnMult * oath * coal;
+      const resin = this.ctx.rimeResinTonight ? RIME_RESIN_BURN : 1;
+      const rate = (this.ctx.phase === "night" ? BURN_NIGHT : BURN_DAY) * dayChill * weatherMult * burnMult * oath * coal * resin;
       this.ctx.fire.fuel = Math.max(0, this.ctx.fire.fuel - rate);
       this.ctx.fire.level = this.ctx.fire.fuel >= 85 ? 3 : this.ctx.fire.fuel >= 45 ? 2 : 1;
       if (this.ctx.fire.stoked > 0) this.ctx.fire.stoked--;
@@ -251,8 +255,8 @@ export class ClockSystem {
       this.ctx.weather = weatherForDay(this.ctx.day);
       this.ctx.relocateRimNomad();
 
-      // The day's line of the run's story follows the dawn news.
-      const story = dawnLine(this.ctx.day, !!this.ctx.guardian?.defeated);
+      // The day's line of the run's story follows the dawn news; open mornings carry Ratatoskr's gossip.
+      const story = dawnLine(this.ctx.day, !!this.ctx.guardian?.defeated) ?? this.ctx.dawnGossip();
       // It gets its own line under the banner, so a later event banner cannot cut it off.
       if (story) this.ctx.tellStory(story);
       if (this.ctx.nightsSurvived === SURVIVE_NIGHTS) {

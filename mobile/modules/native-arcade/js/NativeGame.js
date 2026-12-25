@@ -27,6 +27,9 @@ import { MUSIC_RATE } from "../../../../shared/arcade/pixel/music-synth";
 import { MASTER_RENDER_GAIN } from "../../../../shared/arcade/pixel/mastering";
 import { createGameOutbox } from "../../../../shared/arcade/bridge";
 import { strongestReflection } from "../../../../shared/arcade/pixel/acoustics";
+import { enterRealm, startOnDay } from "../../../../shared/arcade/little-fire/realm-start";
+import { arcadeHud, MAX_BOTTOM_RESERVE } from "../../../src/games/pixel/hud";
+import { cornerSafeInsets } from "../../../src/lib/screen-corners";
 import { benchStep, startBench, startNightBench } from "../../../../shared/arcade/little-fire/bench";
 import { setupFireCapture, setupNight8 } from "../../../../scripts/arcade-play/games";
 import { TERRAIN_WORKER_SOURCE } from "../../../../shared/arcade/little-fire/passes/terrain-worker-source";
@@ -62,6 +65,7 @@ function writeWorld(records, output, mesh, lit) {
     bytes[i + 12] = t.emit ?? 0; bytes[i + 13] = t.sunMul ?? 1; bytes[i + 14] = (lit ?? !!t.lights) ? 1 : 0;
     if (mesh) {
       const index = i / stride * 3;
+      bytes[i + 15] = t.finish ?? 0;
       bytes[i + 16] = mesh.sway?.[index] ?? -1;
       bytes[i + 17] = mesh.sway?.[index + 1] ?? -1;
       bytes[i + 18] = mesh.sway?.[index + 2] ?? -1;
@@ -81,13 +85,16 @@ let bench = null;
 let probe;
 let hostHud = null;
 let lastW = 233, lastH = 320;
+const FELT_ONLY = new Set(["foe-fell"]);
 /** Messages to the app (GameToHostMsg), when a host is listening. */
 const postHost = msg => {
   if (typeof nativeArcadePost !== "function") return;
   // AVAudioEngine owns its player pool. Send the same priorities Web Audio
   // uses, without duplicating the cue catalogue in Swift.
   if (msg.type === "events" || msg.type === "soundCues") {
-    nativeArcadePost(JSON.stringify({ ...msg, ...nativeEffectKeys(msg.list) }));
+    // Some events are only felt: asking for their sound would send an empty render each time.
+    const list = msg.list.filter(c => !FELT_ONLY.has(c.event ?? c));
+    nativeArcadePost(JSON.stringify({ ...msg, list, ...nativeEffectKeys(list) }));
   } else nativeArcadePost(JSON.stringify(msg));
 };
 /** Whether the game sits at its top level (title, nothing open), last told to the host. */
@@ -108,6 +115,9 @@ function quantizeMotion(v) {
 function motionCode() {
   const fb = currentFB ?? activeFB();
   if (!fb) return 0;
+  return motionOf(fb);
+}
+function motionOf(fb) {
   const x = fb.motionX, y = fb.motionY, z = fb.motionZ;
   if (x === 0 && y === 0 && z === 0) return 0;
   if (x > 8 || x < -8 || y > 8 || y < -8 || z > 8 || z < -8) return 0;
@@ -135,8 +145,29 @@ function captureWorldTriangle(ax, ay, az, bx, by, bz, cx, cy, cz, r, g, b, emit,
   data[i + 9] = r; data[i + 10] = g; data[i + 11] = b;
   data[i + 12] = emit; data[i + 13] = sunMul;
   // Negative lighting flag marks emissive flame voxels. Smoke and spell paint stay unlit.
-  data[i + 14] = lit ? 1 : emit > 0 && currentFB?.flamePaint ? -1 : 0;
-  data[i + 15] = motionCode();
+  // Lit ones carry their finish on top.
+  const fb = currentFB;
+  data[i + 14] = lit ? 1 + (fb?.finishPaint ?? 0) : emit > 0 && fb?.flamePaint ? -1 : 0;
+  data[i + 15] = fb ? fb.motionX === 0 && fb.motionY === 0 && fb.motionZ === 0 ? 0 : motionOf(fb) : motionCode();
+  world.size = end;
+}
+/** Both triangles of a flat face, a-b-c and a-c-d, in one go. */
+function captureWorldQuad(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, r, g, b, emit, lit) {
+  const i = world.size, end = i + 32, fb = currentFB;
+  if (end > world.data.length) world.reserve(end);
+  const data = world.data;
+  const kind = lit ? 1 + (fb?.finishPaint ?? 0) : emit > 0 && fb?.flamePaint ? -1 : 0;
+  const motion = fb ? fb.motionX === 0 && fb.motionY === 0 && fb.motionZ === 0 ? 0 : motionOf(fb) : motionCode();
+  data[i] = ax; data[i + 1] = ay; data[i + 2] = az;
+  data[i + 3] = bx; data[i + 4] = by; data[i + 5] = bz;
+  data[i + 6] = cx; data[i + 7] = cy; data[i + 8] = cz;
+  data[i + 9] = r; data[i + 10] = g; data[i + 11] = b;
+  data[i + 12] = emit; data[i + 13] = 1; data[i + 14] = kind; data[i + 15] = motion;
+  data[i + 16] = ax; data[i + 17] = ay; data[i + 18] = az;
+  data[i + 19] = cx; data[i + 20] = cy; data[i + 21] = cz;
+  data[i + 22] = dx; data[i + 23] = dy; data[i + 24] = dz;
+  data[i + 25] = r; data[i + 26] = g; data[i + 27] = b;
+  data[i + 28] = emit; data[i + 29] = 1; data[i + 30] = kind; data[i + 31] = motion;
   world.size = end;
 }
 const terrainUpdates = [], terrainRemovals = [];
@@ -154,7 +185,7 @@ const extraLights = new Float32Array(64);
 const surf2d = new Surface2D();
 let mode2d = false;
 let was2d = false;
-let wasCave = false;
+let wasSpace = "";
 let demoWorld;
 let cachedPuddles = null;
 let puddleMap = null;
@@ -225,7 +256,7 @@ function overlayQuad(x, y, w, h, r, g, b, a) {
 
 // Weather and small effects WebGL draws over the composite (fb.gpuOverlays: rain and dust streaks, snow,
 // ash, fireflies, ember dots, ground-fog wisps), in game pixels under the HUD. Dots are rectangles,
-// streaks a run of pixel steps, wisps soft quads (negative alpha: the HUD shader fades them radially).
+// streaks slanted quads, wisps soft quads (negative alpha: the HUD shader fades them radially).
 // They come in framebuffer pixels; the HUD is in screen pixels, and a big screen's framebuffer is
 // capped smaller (ensureFB's budget), so scale them up as canvas-backend.ts does or they cover only
 // the framebuffer's share of the screen.
@@ -233,40 +264,20 @@ function packWeather(fb) {
   const list = fb.gpuOverlays;
   if (!list?.length) return;
   const sx = surface.W / Math.max(1, fb.w), sy = surface.H / Math.max(1, fb.h);
+  const streakWidth = -8 * Math.round(Math.max(0.8, 0.8 * sx) * 16);
   for (const o of list) {
     const r = o.r / 255, g = o.g / 255, b = o.b / 255;
     if (o.kind === "dot") {
       overlayQuad(Math.round(o.x * sx), Math.round(o.y * sy), Math.max(1, Math.round(o.w * sx)), Math.max(1, Math.round(sy)), r, g, b, o.a);
     } else if (o.kind === "line") {
-      const x0 = o.x0 * sx, y0 = o.y0 * sy, dx = o.x1 * sx - x0, dy = o.y1 * sy - y0;
-      const k = Math.max(0.8, 0.8 * sx);
-      const ax = Math.abs(dx), ay = Math.abs(dy);
-      const span = Math.max(ax, ay);
-      if (span === 0) {
-        overlayQuad(x0 - k / 2, y0 - k / 2, k, k, r, g, b, o.a);
-      } else {
-        // Partition the streak along its dominant axis into edge-to-edge tiles of size <= k:
-        // adjacent quads share an exact edge (no gaps) with disjoint interiors (no alpha doubling).
-        const count = Math.ceil((span + k) / k);
-        const tile = (span + k) / count;
-        if (ay >= ax) {
-          const dir = dy > 0 ? 1 : -1;
-          const yStart = y0 - dir * (k / 2);
-          for (let i = 0; i < count; i++) {
-            const u = i / (count - 1);
-            const y = dir > 0 ? yStart + i * tile : yStart - (i + 1) * tile;
-            overlayQuad(x0 + dx * u - k / 2, y, k, tile, r, g, b, o.a);
-          }
-        } else {
-          const dir = dx > 0 ? 1 : -1;
-          const xStart = x0 - dir * (k / 2);
-          for (let i = 0; i < count; i++) {
-            const u = i / (count - 1);
-            const x = dir > 0 ? xStart + i * tile : xStart - (i + 1) * tile;
-            overlayQuad(x, y0 + dy * u - k / 2, tile, k, r, g, b, o.a);
-          }
-        }
-      }
+      // One quad from end to end: corner, run and alpha, with the width (in sixteenths of a pixel)
+      // carried above the alpha. The HUD shader slants it.
+      const at = overlay.size;
+      if (at + 8 > overlay.data.length) overlay.reserve(at + 8);
+      const data = overlay.data, x0 = o.x0 * sx, y0 = o.y0 * sy;
+      data[at] = x0; data[at + 1] = y0; data[at + 2] = o.x1 * sx - x0; data[at + 3] = o.y1 * sy - y0;
+      data[at + 4] = r; data[at + 5] = g; data[at + 6] = b; data[at + 7] = streakWidth - Math.min(o.a, 0.996);
+      overlay.size = at + 8;
     } else if (o.rx > 0.25 && o.ry > 0.25) {
       overlayQuad((o.x - o.rx) * sx, (o.y - o.ry) * sy, o.rx * 2 * sx, o.ry * 2 * sy, r, g, b, -o.a);
     }
@@ -438,6 +449,20 @@ function evictMesh() {
   freeMeshIds.push(oldest.id);
   return true;
 }
+/** Small or scattered metal only glints: a mirror a few pixels wide shows nothing, and its pipeline costs more over the whole mesh. */
+const MIRROR_AREA = 120, WAX = 5;
+/** Worn metal and satin (their finish's fraction, FINISH in raster3d.ts) glint but are not worth a ray. */
+const polished = finish => finish > 0 && finish < WAX && finish % 1 < 0.3;
+function mirrors(tris) {
+  let area = 0, whole = 0;
+  for (const t of tris) {
+    const ux = t.bx - t.ax, uy = t.by - t.ay, uz = t.bz - t.az, vx = t.cx - t.ax, vy = t.cy - t.ay, vz = t.cz - t.az;
+    const a = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
+    whole += a;
+    if (polished(t.finish)) area += a;
+  }
+  return area > MIRROR_AREA && area > whole * 0.2;
+}
 function captureMesh(mesh, transform, tint, emit, sunMul, lit, swayX = 0, swayY = 0, swayZ = 0, swayWeightScale = 0, spec = 0, shin = 0) {
   const triangles = mesh.tris.length;
   if (triangles === 0) return true;
@@ -448,7 +473,7 @@ function captureMesh(mesh, transform, tint, emit, sunMul, lit, swayX = 0, swayY 
     // Everything resident was drawn just now: leave this one on the streamed path.
     while (full() || meshTriangles + triangles > MESH_TRIANGLES) if (!evictMesh()) return false;
     const id = freeMeshIds.pop() ?? residentBatches.length + 1;
-    batch = { id, mesh, triangles, lastFrame: meshFrame, instances: new Stream() };
+    batch = { id, mesh, triangles, lastFrame: meshFrame, instances: new Stream(), mirror: mirrors(mesh.tris) };
     residentBatches[id - 1] = batch;
     mesh[BATCH] = batch;
     meshTriangles += triangles;
@@ -461,18 +486,20 @@ function captureMesh(mesh, transform, tint, emit, sunMul, lit, swayX = 0, swayY 
   if (dst.size === 0) activeBatches.push(batch);
   const i = dst.size;
   dst.reserve(i + 24);
-  dst.data.set(transform, i);
-  dst.data[i + 12] = tint;
-  dst.data[i + 13] = emit ?? -1;
-  dst.data[i + 14] = sunMul;
-  dst.data[i + 15] = lit ? 1 : 0;
-  dst.data[i + 16] = swayX;
-  dst.data[i + 17] = swayY;
-  dst.data[i + 18] = swayZ;
-  dst.data[i + 19] = swayWeightScale;
-  dst.data[i + 20] = motionCode();
-  dst.data[i + 21] = (spec >= 0.3 && shin >= 12) ? 1 : 0;
-  dst.data[i + 22] = dst.data[i + 23] = 0;
+  const data = dst.data;
+  data.set(transform, i);
+  data[i + 12] = tint;
+  data[i + 13] = emit ?? -1;
+  data[i + 14] = sunMul;
+  data[i + 15] = lit ? 1 : 0;
+  data[i + 16] = swayX;
+  data[i + 17] = swayY;
+  data[i + 18] = swayZ;
+  data[i + 19] = swayWeightScale;
+  data[i + 20] = motionCode();
+  // 1: water. 2: metal or ice big enough to trace reflections on.
+  data[i + 21] = (spec >= 0.3 && shin >= 12) ? 1 : batch.mirror ? 2 : 0;
+  data[i + 22] = data[i + 23] = 0;
   dst.size += 24;
   return true;
 }
@@ -1011,11 +1038,11 @@ function bootGame(boot) {
     hostHud = null;
     surface.W = 233;
     surface.H = 320;
-    sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "touch", best: 0, projects: [] });
+    sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "touch", best: 0, standalone: true });
     setupNight8(sim, 233, 320);
     renderer = new LittleFireRenderer(backend, sim);
   }
-  outbox = createGameOutbox(sim, boot?.best ?? 0, postHost, boot?.id);
+  outbox = createGameOutbox(sim, boot?.best ?? 0, postHost, boot?.id ?? "little-fire");
 }
 
 // Touches by id, matching gpu-arcade-standalone.ts: either steer + hop button, or drag + action button.
@@ -1166,10 +1193,12 @@ globalThis.nativeGame = {
   blueNoise: STBN_RG_B64,
   blueNoiseSize: STBN_SIZE,
   blueNoiseSlices: STBN_SLICES,
-  resize(w, h, top, bottom, left, right) {
+  /** Size in game pixels; safe-area insets in points (all 0: nothing to clear) and the points per game pixel. */
+  resize(w, h, top, bottom, left, right, scale) {
     lastW = w;
     lastH = h;
-    renderer.resize(w, h, hostHud ?? { top, bottom, left, right, topLeft: left, topRight: right, bottomLeft: left, bottomRight: right });
+    const clear = top || bottom || left || right;
+    renderer.resize(w, h, hostHud ?? (clear ? arcadeHud(cornerSafeInsets({ top, right, bottom, left }, { maxBottom: MAX_BOTTOM_RESERVE }), scale) : NO_HUD));
   },
   down(x, y) { sim.down(x, y); },
   move(x, y, dx = 0, dy = 0) { sim.move(x, y, dx, dy); },
@@ -1228,9 +1257,9 @@ globalThis.nativeGame = {
   startBench() {
     bench = startBench(sim);
   },
-  /** `--bench-night N`: night N from dusk to dawn, played by the autopilot. */
-  startNightBench(day) {
-    bench = startNightBench(sim, day);
+  /** `--bench-night N`: night N from dusk to dawn, played by the autopilot; `--bench-minutes M` holds it M minutes. */
+  startNightBench(day, minutes = 0) {
+    bench = startNightBench(sim, day, minutes);
   },
   /** Prototype fixture (`--cave`): straight into the cavern from its mouth, by day. */
   setCave(wade) {
@@ -1251,6 +1280,25 @@ globalThis.nativeGame = {
       sim.hero.y = best.y;
       sim.hero.z = sim.surfaceZ(best.x, best.y);
     }
+  },
+  /** Prototype fixture (`--realm`, Realms menu): a new day 10 run, in the dream camp ("camp") or just inside a realm. */
+  setRealm(where, hero) {
+    // "svartalfheim@F" stands before that realm's middle F mark (its room map's letters).
+    const [id, mark] = where.split("@");
+    cancelInput();
+    bench = null;
+    sim.standaloneSeed = 42;
+    startOnDay(sim, 10, hero);
+    // "camp" stays in the dream camp at the tree's roots.
+    if (id !== "camp") enterRealm(sim, id);
+    else {
+      sim.fire.fuel = sim.fire.maxFuel;
+      Object.assign(sim.hero, { x: sim.realmSystem.root.x, y: sim.realmSystem.root.y - 20 });
+      sim.climbWorldTree();
+    }
+    const spots = mark && sim.realm?.rooms?.at(mark), at = spots?.[spots.length >> 1];
+    if (!at) return;
+    Object.assign(sim.hero, { x: at.x + 4, y: at.y - 28, z: at.z });
   },
   setCozyNight(exitAfterFrames) {
     if (sim.state === "title") {
@@ -1273,9 +1321,17 @@ globalThis.nativeGame = {
     renderer.heightAt = (x, y) => x < -BAKE_R || x >= BAKE_R || y < -BAKE_R || y >= BAKE_R
       ? sim.groundHeight(x, y) : sample(x, y);
   },
-  setWetGround() {
-    sim.weather = "storm";
-    renderer.wet = 1;
+  /** The valley's weather, eased in at once (`--weather mist`). */
+  setWeather(kind) {
+    sim.weather = kind;
+    renderer.fogK = kind === "mist" ? 1 : 0;
+  },
+  /** `part`: "" is the whole storm; "film" or "puddles" leaves only that on the ground, under a dry sky (to time each). */
+  setWetGround(part) {
+    sim.weather = part ? "clear" : "storm";
+    renderer.wet = part === "puddles" ? 0 : 1;
+    renderer.puddleLevel = part === "film" ? 0 : 1;
+    renderer.rain = part ? 0 : 1;
   },
   frame(steps, alpha, residentRiver, residentMeshes, skipBlobShadows, metalSway, shadows, debug, point, pointView, flatTerrain) {
     const frameStart = performance.now();
@@ -1358,6 +1414,7 @@ globalThis.nativeGame = {
       fb.shaderCutaway = shaderCutaway;
       fb.overheadDeckCutaway = false;
       fb.captureGpuTriangle = captureWorldTriangle;
+      fb.captureGpuQuad = captureWorldQuad;
       fb.prepareTerrainBlock = packTerrainBlock;
       fb.terrainBackground = backgroundTerrain;
       fb.shadowSlots = point ? 1 : 0;
@@ -1382,11 +1439,11 @@ globalThis.nativeGame = {
       postHost({ type: "frame", probe });
       probe = undefined;
     }
-    const isCave = !!sim.cave;
+    const space = sim.cave ? "cave" : sim.realm?.kind ?? "";
     const demo = sim.attract?.guest;
-    const cut = isCave !== wasCave || mode2d !== was2d || demoWorld !== demo?.worldVersion;
+    const cut = space !== wasSpace || mode2d !== was2d || demoWorld !== demo?.worldVersion;
     demoWorld = demo?.worldVersion;
-    wasCave = isCave;
+    wasSpace = space;
     was2d = mode2d;
     if (mode2d) {
       uniforms[43] = 0;
@@ -1429,7 +1486,7 @@ globalThis.nativeGame = {
       newMeshes, instances: packedInstances.view(), batches, shadowCasters, grass, grassCount, puddleMap,
       // Lights that get a traced shadow ray: caves hold many torches close together, where the two
       // strongest carry the shadows you see and four rays a pixel cost most of the cave's GPU time.
-      shadowRays: sim?.cave ? 2 : 4,
+      shadowRays: sim?.cave || sim?.realm ? 2 : 4,
       // What the scene held, for the bench's slowest-GPU-frame lines.
       gpuNote: bench ? `${sim.enemies.filter(e => e.hp > 0 && Math.hypot(e.x - sim.hero.x, e.y - sim.hero.y) < 200).length} foes near · ${sim.particles?.length ?? 0} particles · ${fb.gpuOverlays?.length ?? 0} weather bits` : null,
       // Balanced draws only this prefix of the tufts, as WebGL does.

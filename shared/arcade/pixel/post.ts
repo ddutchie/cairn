@@ -106,7 +106,10 @@ export class PostFx {
   private k0 = 0; private k1 = 0; private k2 = 0;
   private f0 = -1;
 
-  /** Install `g` as the framebuffer's per-tri grade (cached by value). */
+  /**
+   * Install `g` as the framebuffer's per-tri grade. The curves are rebuilt once it has moved half an
+   * 8-bit step from the grade they were built for: daylight moves it a hair every frame.
+   */
   setGrade(fb: Framebuffer3D, g: PostGrade | null): void {
     if (!g) {
       fb.gradeLUT = null;
@@ -115,9 +118,11 @@ export class PostFx {
     const lf = g.lift, gm = g.gamma, gn = g.gain, fm = g.filmic ?? 0;
     if (
       !this.hasLut ||
-      lf[0] !== this.l0 || lf[1] !== this.l1 || lf[2] !== this.l2 ||
-      gm[0] !== this.g0 || gm[1] !== this.g1 || gm[2] !== this.g2 ||
-      gn[0] !== this.k0 || gn[1] !== this.k1 || gn[2] !== this.k2 ||
+      Math.max(
+        Math.abs(lf[0] - this.l0), Math.abs(lf[1] - this.l1), Math.abs(lf[2] - this.l2),
+        Math.abs(gm[0] - this.g0), Math.abs(gm[1] - this.g1), Math.abs(gm[2] - this.g2),
+        Math.abs(gn[0] - this.k0), Math.abs(gn[1] - this.k1), Math.abs(gn[2] - this.k2),
+      ) > 1 / 512 ||
       fm !== this.f0
     ) {
       this.hasLut = true;

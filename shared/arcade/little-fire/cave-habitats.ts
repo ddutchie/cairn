@@ -1,4 +1,4 @@
-import { LowPoly } from "../pixel/lowpoly";
+import { LowPoly, type FaceStyle } from "../pixel/lowpoly";
 import { mulberry32 } from "../pixel/terrain";
 import type { Cam3D, Framebuffer3D, Mesh3D } from "../pixel/raster3d";
 
@@ -8,7 +8,7 @@ export type CaveGrowth = "fungi" | "reeds" | "roots" | "dripstone" | "stalagmite
 const rock = { c: "#4e6260", vary: 0.21 };
 const moss = { c: "#467454", vary: 0.22 };
 const stem = { c: "#426b5f", vary: 0.18 };
-const cap = { c: "#70d7c7", vary: 0.12 };
+const cap: FaceStyle = { c: "#70d7c7", vary: 0.12, finish: "thin" };
 const root = { c: "#53604a", vary: 0.19 };
 const pale = { c: "#7d8c86", vary: 0.16 };
 const grit = { c: "#5a6662", vary: 0.26 };
