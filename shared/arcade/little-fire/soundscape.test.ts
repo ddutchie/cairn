@@ -372,7 +372,7 @@ it("uses stone footsteps on village flagstones and snow when they are buried", (
   const { x, y } = sim.villageDressing!.paving[0];
   const hero = { ...sim.hero, x, y, z: sim.surfaceZ(x, y) };
   let depth = 0;
-  const audio = new SoundSystem({ ...sim["ctx"], hero, snowDepthAt: () => depth });
+  const audio = new SoundSystem({ ...sim["ctx"], hero, listener: hero, snowDepthAt: () => depth });
   audio.stepSound();
   depth = 1;
   audio.stepSound();

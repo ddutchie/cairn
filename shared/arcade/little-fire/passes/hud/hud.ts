@@ -470,6 +470,12 @@ export function drawCompassStrip(f: HudFrame, cam: Cam3D, lx: number, rx: number
       };
     }),
   ];
+  for (const p of s.players) {
+    if (p === s.local) continue;
+    const d = Math.hypot(p.body.x - s.hero.x, p.body.y - s.hero.y);
+    const down = p.fallen > 0;
+    markers.push({ x: p.body.x, y: p.body.y, label: `${p.name}${down ? " FALLEN" : ""} ${Math.round(d / 10)}M`, col: down ? "#ff4d6d" : p.color, hot: down, priority: down, showLabel: d > 120 });
+  }
   if (s.caveEntrance && !s.hasAttemptedCave && s.phase === "day") {
     markers.push({ ...s.caveEntrance, label: "OPEN CAVE", col: "#a8eaff", hot: true, showLabel: true });
   }

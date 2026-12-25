@@ -14,7 +14,7 @@ import type { SimCtx } from "./ctx";
 
 export type ProjectileCtx = Pick<SimCtx,
   | "breakCavePot" | "burst" | "lineIsClear" | "damageEnemy" | "enemies" | "fire" | "stage"
-  | "foeShots" | "gearBurst" | "hasSkill" | "hero" | "relicLevel" | "particles" | "pops" | "projectiles" | "rand" | "soundAt" | "strikeFire"
+  | "foeShots" | "gearBurst" | "hasSkill" | "hero" | "turnToOwner" | "turnBack" | "eachStanding" | "relicLevel" | "particles" | "pops" | "projectiles" | "rand" | "soundAt" | "strikeFire"
   | "strikeHero" | "surfaceZ" | "t">;
 
 /** The axe heads back to the hand, with this long to get there. */
@@ -28,8 +28,15 @@ export class ProjectileSystem {
   constructor(private readonly ctx: ProjectileCtx) {}
 
   stepProjectiles(): void {
+    this.stepShots();
+    this.ctx.turnBack();
+  }
+
+  /** Each shot flies as whoever loosed it: their skills ride on it. */
+  private stepShots(): void {
     for (let i = this.ctx.projectiles.length - 1; i >= 0; i--) {
       const p = this.ctx.projectiles[i];
+      this.ctx.turnToOwner(p.by);
       if (p.returning && this.stepReturningAxe(p)) {
         this.ctx.projectiles.splice(i, 1);
         continue;
@@ -215,8 +222,13 @@ export class ProjectileSystem {
           this.ctx.fire.hurtTimer = 18;
           if (this.ctx.strikeFire(shot.damage)) return;
         }
-      } else if (Math.hypot(shot.tx - this.ctx.hero.x, shot.ty - this.ctx.hero.y) <= SPIT_SPLASH && this.ctx.hero.hurtTimer <= 0) {
-        if (this.ctx.strikeHero(shot.damage)) return;
+      } else {
+        let ended = false;
+        this.ctx.eachStanding(() => {
+          const { hero } = this.ctx;
+          if (!ended && Math.hypot(shot.tx - hero.x, shot.ty - hero.y) <= SPIT_SPLASH && hero.hurtTimer <= 0) ended = this.ctx.strikeHero(shot.damage);
+        });
+        if (ended) return;
       }
     }
   }

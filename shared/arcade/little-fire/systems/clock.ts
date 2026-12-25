@@ -4,6 +4,7 @@
  * the sim, which the renderer, saves and a cave expedition all read.
  */
 import { TRAILCOAT_DAY } from "../equipment";
+import { bySize, GROUP_BURN, GROUP_CROWD, GROUP_RAIDERS } from "../group";
 import { CINDER_TRIAL_NIGHT, raidersForNight, SURVIVE_NIGHTS } from "../night-waves";
 import type { DayPhase } from "../sim";
 import { isGusty, isRainy, isSnowy, weatherBurn, weatherForDay } from "../weather";
@@ -19,7 +20,7 @@ import type { SimCtx } from "./ctx";
 
 export type ClockCtx = Pick<SimCtx,
   | "addScore" | "banner" | "tellStory" | "bossSpawnedTonight" | "burst" | "caveAttempted" | "caveEntrance" | "relicLevel" | "relicStats"
-  | "cycleTick" | "day" | "deaths" | "hasOath" | "prepareCave" | "discoverCave" | "edgeEvent" | "endRun" | "enemies" | "events" | "fire" | "fireLightRadius" | "hero"
+  | "cycleTick" | "day" | "deaths" | "hasOath" | "prepareCave" | "discoverCave" | "edgeEvent" | "endRun" | "enemies" | "events" | "fire" | "fireLightRadius" | "hero" | "players" | "eachPlayer" | "eachStanding" | "groupRelicLevel" | "wakeFallen"
   | "heroClass" | "heroLevel" | "masteredClasses" | "nightsSurvived" | "npcs" | "particles" | "phase" | "rand"
   | "relocateRimNomad" | "selectedItem" | "shockwaves" | "slowActive" | "snowCover" | "spawnBoss" | "spawnCampRaider" | "spawnDuskInterceptor" | "spawnEdgeEvent"
   | "spawnTimer" | "spawnWaveEnemy" | "syncUpgradeStats" | "t" | "torches" | "upgrades" | "waveBudget"
@@ -36,6 +37,8 @@ export class ClockSystem {
     if (auroraTonight(this.ctx.seed, this.ctx.day, this.ctx.weather)) n = Math.max(1, Math.round(n * AURORA_RAIDERS));
     if (this.ctx.hasOath("dark-nights")) n = Math.round(n * DARK_NIGHTS_RAIDERS);
     if (this.ctx.hornTonight) n = Math.max(1, Math.round(n * HORN_RAIDERS));
+    const size = this.ctx.players.length;
+    if (size > 1) return Math.round(n * bySize(GROUP_RAIDERS, size));
     return this.ctx.heroClass === "keeper" ? n * 2 : n;
   }
 
@@ -80,9 +83,13 @@ export class ClockSystem {
       this.ctx.phase = nextPhase;
       this.ctx.events.push(nextPhase === "night" ? "sting-night" : nextPhase === "dusk" ? "sting-dusk" : "sting-dawn");
       if (nextPhase === "dusk") {
-        const distFromFire = Math.hypot(this.ctx.hero.x - this.ctx.fire.x, this.ctx.hero.y - this.ctx.fire.y);
-        const caughtOut = this.ctx.day >= 2 && distFromFire > Math.max(150, this.ctx.fireLightRadius + 40);
-        if (caughtOut) this.ctx.spawnDuskInterceptor();
+        let caughtOut = false;
+        this.ctx.eachStanding(() => {
+          const distFromFire = Math.hypot(this.ctx.hero.x - this.ctx.fire.x, this.ctx.hero.y - this.ctx.fire.y);
+          if (this.ctx.day < 2 || distFromFire <= Math.max(150, this.ctx.fireLightRadius + 40)) return;
+          caughtOut = true;
+          this.ctx.spawnDuskInterceptor();
+        });
         if (this.guardianRising) this.ctx.banner(`DUSK · THE ${this.guardianName} IS CLIMBING OUT`, "#ff6b4a");
         else if (caughtOut) this.ctx.banner("DUSK AMBUSH · RUN FOR THE FIRE!", "#ff9e44");
         else if (isGusty(this.ctx.weather)) this.ctx.banner(`DUSK · A ${this.ctx.weather === "blizzard" ? "BLIZZARD" : "STORM"} IS COMING · BUILD A WINDBREAK`, "#8fb8ff");
@@ -121,9 +128,9 @@ export class ClockSystem {
       const dayChill = Math.min(2.15, 1 + (this.ctx.day - 1) * 0.10);
       const weatherMult = weatherBurn(this.ctx.weather, !!this.ctx.windbreak);
       const oath = this.ctx.hasOath("hungry-fire") ? HUNGRY_FIRE_BURN : 1;
-      const coal = SLOW_COAL[this.ctx.relicLevel("slow-coal")];
+      const coal = SLOW_COAL[this.ctx.groupRelicLevel("slow-coal")];
       const resin = this.ctx.rimeResinTonight ? RIME_RESIN_BURN : 1;
-      const rate = (this.ctx.phase === "night" ? BURN_NIGHT : BURN_DAY) * dayChill * weatherMult * burnMult * oath * coal * resin;
+      const rate = (this.ctx.phase === "night" ? BURN_NIGHT : BURN_DAY) * dayChill * weatherMult * burnMult * oath * coal * resin * bySize(GROUP_BURN, this.ctx.players.length);
       this.ctx.fire.fuel = Math.max(0, this.ctx.fire.fuel - rate);
       this.ctx.fire.level = this.ctx.fire.fuel >= 85 ? 3 : this.ctx.fire.fuel >= 45 ? 2 : 1;
       if (this.ctx.fire.stoked > 0) this.ctx.fire.stoked--;
@@ -176,7 +183,7 @@ export class ClockSystem {
       if (--this.ctx.spawnTimer <= 0) {
         const active = this.ctx.enemies.reduce((count, e) => count + Number(e.hp > 0 && !e.isBoss), 0);
         const keeper = this.ctx.heroClass === "keeper";
-        const capacity = (keeper ? 11 : 5) + Math.min(3, Math.floor(this.ctx.day / 3)) - active;
+        const capacity = (keeper ? 11 : 5) + Math.min(3, Math.floor(this.ctx.day / 3)) + bySize(GROUP_CROWD, this.ctx.players.length) - active;
         if (capacity <= 0) {
           this.ctx.spawnTimer = keeper ? 14 : 24;
         } else {
@@ -187,7 +194,8 @@ export class ClockSystem {
           if (this.ctx.waveBudget === this.raiders()) this.ctx.events.push("sting-wave");
           for (let k = 0; k < pack; k++) this.ctx.spawnWaveEnemy(undefined, bearing);
           this.ctx.waveBudget -= pack;
-          const baseCd = Math.max(111, 168 - this.ctx.day * 5);
+          // A bigger wave comes faster, so it still fits in the night.
+          const baseCd = Math.round(Math.max(111, 168 - this.ctx.day * 5) / bySize(GROUP_RAIDERS, this.ctx.players.length));
           this.ctx.spawnTimer = keeper ? Math.round(baseCd * 0.55) : baseCd;
           if (!this.ctx.bossSpawnedTonight && hasBossTonight(this.ctx.day, !!this.ctx.guardian?.defeated) && this.ctx.waveBudget <= Math.floor(this.raiders() * 0.79)) {
             this.ctx.bossSpawnedTonight = true;
@@ -234,7 +242,8 @@ export class ClockSystem {
       if (this.ctx.heroLevel !== oldLevel) this.ctx.syncUpgradeStats();
 
       this.ctx.addScore(150 * this.ctx.nightsSurvived + Math.round(this.ctx.fire.fuel));
-      this.ctx.hero.hp = Math.min(this.ctx.hero.maxHp, this.ctx.hero.hp + 35 + this.ctx.relicStats.heal);
+      this.ctx.wakeFallen();
+      this.ctx.eachPlayer(() => { this.ctx.hero.hp = Math.min(this.ctx.hero.maxHp, this.ctx.hero.hp + 35 + this.ctx.relicStats.heal); });
 
       for (const e of this.ctx.enemies) {
         this.ctx.burst(e.x, e.y, e.z + 8, "#fff2a0", 6);

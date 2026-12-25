@@ -27,6 +27,21 @@ import type { WandererSystem } from "./wanderers";
 export interface SimCtx {
   // Members take their types from the sim, so a signature can't drift.
   readonly hero: LittleFireSim["hero"];
+  /** The hero on this device: where sounds are heard from. `hero` may be a friend while they act. */
+  readonly listener: LittleFireSim["hero"];
+  /** Who is in the run, and whose turn it is: see `LittleFireSim.asPlayer`. */
+  readonly players: LittleFireSim["players"];
+  readonly shared: LittleFireSim["shared"];
+  readonly isLocal: LittleFireSim["isLocal"];
+  readonly heroDown: LittleFireSim["heroDown"];
+  readonly eachPlayer: LittleFireSim["eachPlayer"];
+  readonly eachStanding: LittleFireSim["eachStanding"];
+  readonly turnToNearest: LittleFireSim["turnToNearest"];
+  readonly turnToPrey: LittleFireSim["turnToPrey"];
+  readonly turnToOwner: LittleFireSim["turnToOwner"];
+  readonly turnBack: LittleFireSim["turnBack"];
+  readonly groupRelicLevel: LittleFireSim["groupRelicLevel"];
+  readonly wakeFallen: LittleFireSim["wakeFallen"];
   readonly fire: LittleFireSim["fire"];
   readonly tent: LittleFireSim["tent"];
   enemies: LittleFireSim["enemies"];

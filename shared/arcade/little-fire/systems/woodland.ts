@@ -8,7 +8,7 @@ import { MAX_WOOD_DROPS, TREE_RESPAWN_FRAMES, WOOD_DROP_TTL } from "../tuning";
 import type { SimCtx } from "./ctx";
 
 export type WoodlandCtx = Pick<SimCtx,
-  | "soundAt" | "addScore" | "drops" | "events" | "hero" | "heroChopDamage" | "heroClass" | "nextId" | "burst"
+  | "soundAt" | "addScore" | "drops" | "events" | "hero" | "turnToNearest" | "turnBack" | "heroChopDamage" | "heroClass" | "nextId" | "burst"
   | "pops" | "rand" | "relicLevel" | "surfaceZ" | "t" | "trees" | "treesChopped">;
 
 export class WoodlandSystem {
@@ -94,6 +94,7 @@ export class WoodlandSystem {
       d.y += d.vy;
       d.vx *= 0.84;
       d.vy *= 0.84;
+      this.ctx.turnToNearest(d.x, d.y, true);
       const dist = Math.hypot(this.ctx.hero.x - d.x, this.ctx.hero.y - d.y);
       // One at rest keeps its height, checked now and then in case the ground or a bridge changed.
       if (dist < 40 || Math.abs(d.vx) + Math.abs(d.vy) > 0.001 || this.ctx.t % 16 === i % 16) d.z = this.ctx.surfaceZ(d.x, d.y);
@@ -112,5 +113,6 @@ export class WoodlandSystem {
         }
       }
     }
+    this.ctx.turnBack();
   }
 }

@@ -902,10 +902,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
     // Lantern Bearer (a Valhalla oath): no torches, but a warm light goes with the hero.
     if (s.hasOath("lantern-bearer") && !s.cave) {
-      pts.push({ x: s.hero.x, y: s.hero.y, z: s.hero.z + 16, r: 1, g: 0.72, b: 0.36, intensity: 0.9 * flicker * fa.fire, range: 120 * fa.range });
+      for (const { body } of s.players) pts.push({ x: body.x, y: body.y, z: body.z + 16, r: 1, g: 0.72, b: 0.36, intensity: 0.9 * flicker * fa.fire, range: 120 * fa.range });
     }
     if (fa.aura > 0.01) {
-      pts.push({ x: s.hero.x, y: s.hero.y, z: s.hero.z + 12, r: 0.55, g: 0.75, b: 0.85, intensity: 0.5 * fa.aura, range: 75 });
+      for (const { body } of s.players) pts.push({ x: body.x, y: body.y, z: body.z + 12, r: 0.55, g: 0.75, b: 0.85, intensity: 0.5 * fa.aura, range: 75 });
     }
     if (s.rimNomad) {
       const nm = s.rimNomad;

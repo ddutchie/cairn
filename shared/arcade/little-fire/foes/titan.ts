@@ -102,7 +102,10 @@ export const titan = defineFoe<TitanBrain>({
         ctx.soundAt("foe-titan-slam", e);
         ctx.shake(5.5);
 
-        if (dHero <= slamRadius) {
+        let ended = false;
+        ctx.eachStanding(() => {
+          const { hero } = ctx;
+          if (ended || Math.hypot(hero.x - e.x, hero.y - e.y) > slamRadius) return;
           const slamDmg = ctx.damageToHero(e.damage, ctx.heroClass === "melee" ? 0.85 : 1.1);
           hero.hp = Math.max(0, hero.hp - slamDmg);
           hero.hurtTimer = 18;
@@ -110,10 +113,12 @@ export const titan = defineFoe<TitanBrain>({
           ctx.pop({ text: `-${slamDmg} HP`, color: "#ff4d6d", x: hero.x, y: hero.y, z: hero.z + 20, life: 45 });
           if (hero.hp <= 0) {
             ctx.endRun(`CRUSHED BY THE ${e.title ?? "CINDER TITAN"}`, "hero");
-            return "end";
+            ended = !ctx.heroDown;
+            return;
           }
           ctx.knockHeroDown(e.x, e.y);
-        }
+        });
+        if (ended) return "end";
 
         if (dFire <= 58) {
           const fireDamage = ctx.damageToFire(e.damage * (1 - dFire / 75) * 0.7);

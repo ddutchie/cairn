@@ -156,7 +156,7 @@ export function drawBlobShadows(f: FxFrame): void {
     if ((p.x - cx) * (p.x - cx) + (p.y - cy) * (p.y - cy) > propR2 || s.isWater(p.x, p.y)) continue;
     cast(p.x, p.y, 4);
   }
-  cast(s.hero.x, s.hero.y, 7);
+  for (const { body } of s.players) cast(body.x, body.y, 7);
   for (const tc of s.torches) {
     if ((tc.x - cx) ** 2 + (tc.y - cy) ** 2 > propR2) continue;
     cast(tc.x, tc.y, 3);

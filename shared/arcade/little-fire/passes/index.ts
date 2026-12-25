@@ -8,7 +8,7 @@ import { drawFirePit, drawTent, drawTorches, drawVillage, drawWindbreak } from "
 import { drawFoes } from "./foes";
 import type { FrameCtx } from "./frame";
 import { drawAtmosphere, drawBlobShadows, drawHearingDebug, drawRainSplashes, drawSlamRings, drawVoxelFlames } from "./fx";
-import { drawHero } from "./hero";
+import { drawFriends, drawHero } from "./hero";
 import { drawPenguins } from "./penguins";
 import { drawWildlife } from "./wildlife";
 import { drawParticles, drawProjectiles } from "./projectiles";
@@ -96,6 +96,7 @@ function drawActors(f: FrameCtx): void {
   prof?.end("actors-fx");
   prof?.begin("actors-hero");
   drawHero(f);
+  drawFriends(f);
   prof?.end("actors-hero");
 }
 

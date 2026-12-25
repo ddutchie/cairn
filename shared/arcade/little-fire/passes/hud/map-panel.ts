@@ -228,7 +228,13 @@ export function drawMap(f: PanelsFrame, embedded = false): void {
     }
   }
 
-  // 8. Hero marker
+  // 8. Friends, then the hero
+  for (const p of s.players) {
+    if (p === s.local) continue;
+    const [px, py] = at(p.body.x, p.body.y);
+    f.circle(px, py, 3, p.fallen ? "#ff4d6d" : "#ffffff");
+    f.circle(px, py, 1.8, p.color);
+  }
   const [hx, hy] = at(s.hero.x, s.hero.y);
   const pulse = !s.calm && ((s.t >> 4) & 1) ? 1 : 0;
   f.circle(hx, hy, 3 + pulse, "#ffffff");

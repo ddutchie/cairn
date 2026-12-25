@@ -17,7 +17,7 @@ import type { SimCtx } from "./ctx";
 
 export type WandererCtx = Pick<SimCtx,
   | "H" | "W" | "addScore" | "banner" | "boons" | "burst" | "calm" | "campTopUps" | "cancel" | "cozyMode"
-  | "campTalk" | "currentZone" | "lastTrip" | "edgeEvent" | "enemies" | "events" | "fire" | "groundHeight" | "hero" | "heroAttackDamage"
+  | "campTalk" | "currentZone" | "lastTrip" | "edgeEvent" | "enemies" | "events" | "fire" | "groundHeight" | "hero" | "listener" | "heroDown" | "isLocal" | "eachStanding" | "turnToNearest" | "turnBack" | "groupRelicLevel" | "heroAttackDamage"
   | "heroChopDamage" | "heroClass" | "hud" | "keys" | "moveTarget" | "nextId" | "npcTrade" | "npcUnlock" | "npcs"
   | "particles" | "phase" | "pops" | "projectiles" | "rand" | "rimNomad" | "setRimNomadSay" | "soundAt"
   | "soundRand" | "state" | "syncUpgradeStats" | "t" | "torches" | "tradesMade" | "unlockForgedWeapon" | "heroClass" | "hasSkill" | "relicLevel" | "fireLightRadius" | "day"
@@ -42,7 +42,7 @@ export class WandererSystem {
   /** Start a speaker babbling `text` (replacing what they were saying); only within earshot. */
   babble(who: object, voice: VoiceName, at: { x: number; y: number }, text: string, delay = 0): void {
     this.babbles = this.babbles.filter(b => b.who !== who);
-    if (Math.hypot(at.x - this.ctx.hero.x, at.y - this.ctx.hero.y) > 150) return;
+    if (Math.hypot(at.x - this.ctx.listener.x, at.y - this.ctx.listener.y) > 150) return;
     this.babbles.push({ who, voice, at, plan: babblePlan(text, arcadeFx().audioStyle === "original" ? 14 : 5), question: text.trimEnd().endsWith("?"), next: this.ctx.t + delay });
   }
 
@@ -69,7 +69,7 @@ export class WandererSystem {
 
   /** Nearest Wanderer NPC camp within interaction range (54 units of the NPC or their fire). */
   get nearbyNpc(): WandererCamp | null {
-    if (this.ctx.state !== "play") return null;
+    if (this.ctx.state !== "play" || this.ctx.heroDown) return null;
     let best: WandererCamp | null = null;
     let bestD = 54;
     for (const n of this.ctx.npcs) {
@@ -137,13 +137,16 @@ export class WandererSystem {
 
   /** Spend wood on the specified camp action. */
   tradeWithNpc(action: NpcTradeAction, npc: WandererCamp | null = this.nearbyNpc, { showUnlock = true } = {}): boolean {
-    if (this.ctx.state !== "play" || !npc || this.ctx.npcUnlock || this.ctx.cozyMode) return false;
+    if (this.ctx.state !== "play" || !npc) return false;
+    // The panels are this device's; a friend trading leaves them be.
+    const { isLocal } = this.ctx;
+    if (isLocal && (this.ctx.npcUnlock || this.ctx.cozyMode)) return false;
     const options = this.npcTradeOptions(npc);
     const offer = options[action];
     if (!offer.enabled) return false;
-    const wasOpen = this.ctx.npcTrade === npc;
+    const wasOpen = isLocal && this.ctx.npcTrade === npc;
     npc.discovered = true;
-    this.ctx.npcTrade = null;
+    if (isLocal) this.ctx.npcTrade = null;
     this.ctx.hero.wood -= offer.cost;
 
     if (action === "topup") {
@@ -205,7 +208,7 @@ export class WandererSystem {
       life: 65,
     });
     this.ctx.burst(npc.fireX, npc.fireY, npc.fireZ + 8, npc.accent, 14);
-    if (showUnlock) {
+    if (showUnlock && isLocal) {
       this.voice(npc.id, npc, "cheer");
       this.ctx.npcUnlock = { npc, reward };
       this.ctx.keys.clear();
@@ -215,12 +218,21 @@ export class WandererSystem {
     return true;
   }
 
+  /** Everyone resting by the fire at (x, y) mends a little. */
+  private mendAt(x: number, y: number): void {
+    this.ctx.eachStanding(() => {
+      const { hero } = this.ctx;
+      if (hero.hp < hero.maxHp && Math.hypot(hero.x - x, hero.y - y) < 64) hero.hp = Math.min(hero.maxHp, hero.hp + 1);
+    });
+  }
+
   stepNpcsAndWisps(): void {
     this.moments.step(this.ctx, this.babbles.length > 0);
     const fadeMult = Math.max(0.55, 1 - this.ctx.boons.heartwood * 0.12);
     const lanternDmgMult = 1 + this.ctx.boons.lantern * 0.15;
     for (const n of this.ctx.npcs) {
       if (n.sayTimer > 0) n.sayTimer--;
+      this.ctx.turnToNearest(n.fireX, n.fireY);
       const d = Math.hypot(this.ctx.hero.x - n.fireX, this.ctx.hero.y - n.fireY);
       if (n.level > 0) {
         const drain = (100 / (CYCLE_FRAMES * 2.8)) * (1 + (n.level - 1) * 0.28) * fadeMult;
@@ -271,9 +283,7 @@ export class WandererSystem {
         // NPC turns to face the hero when you visit their camp
         n.yaw = Math.atan2(this.ctx.hero.x - n.x, this.ctx.hero.y - n.y);
         // Warm rest by a wanderer's fire slowly mends HP
-        if ((this.ctx.t & 15) === 0 && this.ctx.hero.hp < this.ctx.hero.maxHp) {
-          this.ctx.hero.hp = Math.min(this.ctx.hero.maxHp, this.ctx.hero.hp + 1);
-        }
+        if ((this.ctx.t & 15) === 0) this.mendAt(n.fireX, n.fireY);
       }
       // Ambient flame sparks from the NPC's little fire
       if ((this.ctx.t & 7) === 0 && d < 280) {
@@ -296,6 +306,7 @@ export class WandererSystem {
     if (this.ctx.rimNomad) {
       const nm = this.ctx.rimNomad;
       if (nm.sayTimer > 0) nm.sayTimer--;
+      this.ctx.turnToNearest(nm.fireX, nm.fireY);
       const nd = Math.hypot(this.ctx.hero.x - nm.fireX, this.ctx.hero.y - nm.fireY);
       if (nd < 95 && !nm.discovered) {
         nm.discovered = true;
@@ -304,9 +315,7 @@ export class WandererSystem {
       }
       if (nd < 64) {
         nm.yaw = Math.atan2(this.ctx.hero.x - nm.x, this.ctx.hero.y - nm.y);
-        if ((this.ctx.t & 15) === 0 && this.ctx.hero.hp < this.ctx.hero.maxHp) {
-          this.ctx.hero.hp = Math.min(this.ctx.hero.maxHp, this.ctx.hero.hp + 1);
-        }
+        if ((this.ctx.t & 15) === 0) this.mendAt(nm.fireX, nm.fireY);
       }
       if ((this.ctx.t & 7) === 0 && nd < 280) {
         this.ctx.particles.push({
@@ -324,6 +333,8 @@ export class WandererSystem {
         });
       }
     }
+
+    this.ctx.turnBack();
 
     if (this.ctx.edgeEvent && !this.ctx.edgeEvent.claimed && !this.ctx.calm && (this.ctx.t & 7) === 0 && Math.hypot(this.ctx.hero.x - this.ctx.edgeEvent.x, this.ctx.hero.y - this.ctx.edgeEvent.y) < 300) {
       const ev = this.ctx.edgeEvent;
@@ -344,7 +355,7 @@ export class WandererSystem {
 
     // Hearth Keeper Act II skill (Living Hearth): the campfire itself smites foes inside its light.
     if (this.ctx.heroClass === "keeper" && this.ctx.hasSkill("living-hearth") && this.ctx.fire.lit && this.ctx.fire.fuel > 0 && (this.ctx.t % 28) === 0) {
-      const solarMult = SOLAR_EMBER_DMG[this.ctx.relicLevel("solar-ember")];
+      const solarMult = SOLAR_EMBER_DMG[this.ctx.groupRelicLevel("solar-ember")];
       const foe = this.ctx.enemies.find((e) => e.hp > 0 && Math.hypot(e.x - this.ctx.fire.x, e.y - this.ctx.fire.y) <= this.ctx.fireLightRadius + 18);
       if (foe) {
         const dx = foe.x - this.ctx.fire.x, dy = foe.y - this.ctx.fire.y, dist = Math.hypot(dx, dy) || 1;
@@ -395,7 +406,7 @@ export class WandererSystem {
             vx: (dx / dist) * 5.0,
             vy: (dy / dist) * 5.0,
             vz,
-            damage: Math.round(11 * lanternDmgMult * SOLAR_EMBER_DMG[this.ctx.relicLevel("solar-ember")]),
+            damage: Math.round(11 * lanternDmgMult * SOLAR_EMBER_DMG[this.ctx.groupRelicLevel("solar-ember")]),
             splash: 0,
             life: 24,
             color: "#ffb347",

@@ -22,7 +22,7 @@ export function compassDir(dx: number, dy: number): string {
 
 export type RimCtx = Pick<SimCtx,
   | "t" | "calm" | "addScore" | "babble" | "banner" | "boons" | "bridges" | "burst" | "canWalkTo" | "decorBlockers" | "edgeEvent"
-  | "edgeEventsClaimed" | "events" | "fire" | "groundHeight" | "hero" | "isWater" | "nextId" | "npcs" | "pops"
+  | "edgeEventsClaimed" | "events" | "fire" | "groundHeight" | "hero" | "heroDown" | "isWater" | "nextId" | "npcs" | "pops"
   | "rand" | "rimNomad" | "riverCenterY" | "riverHalfWidth" | "riverSide" | "rocks" | "state" | "syncUpgradeStats"
   | "torches" | "tradesMade" | "trees" | "villageHome" | "hud" | "W" | "H" | "keys" | "moveTarget" | "cancel"
   | "nomadTrade" | "caveEntrance" | "day" | "startCutaway" | "meteorShown" | "spawnAmbushPack" | "weather">;
@@ -103,7 +103,7 @@ export class RimSystem {
   /** Daytime map-edge event within interaction range. */
   get nearbyEdgeEvent(): EdgeEvent | null {
     const ev = this.ctx.edgeEvent;
-    if (this.ctx.state !== "play" || !ev || ev.claimed) return null;
+    if (this.ctx.state !== "play" || this.ctx.heroDown || !ev || ev.claimed) return null;
     return Math.hypot(this.ctx.hero.x - ev.x, this.ctx.hero.y - ev.y) <= 54 ? ev : null;
   }
 
@@ -146,7 +146,7 @@ export class RimSystem {
   /** Nomadic outer-rim Peddler within interaction range (54 units of Bram or their lantern fire). */
   get nearbyRimNomad(): RimNomad | null {
     const nm = this.ctx.rimNomad;
-    if (this.ctx.state !== "play" || !nm) return null;
+    if (this.ctx.state !== "play" || this.ctx.heroDown || !nm) return null;
     const d = Math.min(Math.hypot(this.ctx.hero.x - nm.x, this.ctx.hero.y - nm.y), Math.hypot(this.ctx.hero.x - nm.fireX, this.ctx.hero.y - nm.fireY));
     return d <= 54 ? nm : null;
   }

@@ -8,9 +8,10 @@
  * held keys and the finger on the screen.
  */
 import type { ArmorId, EquipmentId, GearRoll, WeaponId } from "./equipment";
+import { GROUP_LOOKS } from "./group";
 import type { HeroClass } from "./models";
 import type { OwnedRelic } from "./relics";
-import type { TerrainZone } from "./sim";
+import type { LittleFireSim, TerrainZone } from "./sim";
 import type { GearSlot } from "./systems/sheet";
 
 /** Default wood carry capacity before Trail Pack upgrades. */
@@ -59,7 +60,16 @@ export function newHeroBody(x: number, y: number, z: number, maxHp: number): Her
 }
 
 export class Player {
-  constructor(public heroClass: HeroClass, public body: HeroBody) {}
+  constructor(public heroClass: HeroClass, public body: HeroBody, readonly id = 0) {}
+
+  get name(): string { return GROUP_LOOKS[this.id % 3].name; }
+  get color(): string { return GROUP_LOOKS[this.id % 3].color; }
+  /** What plays this hero when nobody does (the autopilot). Runs as this player each valley tick. */
+  mind?: { tick(sim: LittleFireSim): void };
+  /** Ticks since this hero fell in a group, waiting for a friend; 0 while standing. */
+  fallen = 0;
+  /** Ticks a friend has been lifting them. */
+  lift = 0;
 
   weapon: WeaponId = "standard";
   armor: ArmorId = "clothes";

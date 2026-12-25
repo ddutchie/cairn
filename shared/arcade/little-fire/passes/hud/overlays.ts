@@ -16,7 +16,7 @@ import { GIANT_RIG_SCALE } from "../../character-rigs";
 import { OATH_BY_ID, oathTier, type OathId, type OathTier } from "../../oaths";
 import { bridgeBounds, type StoryCard, type NpcUnlock, type RimNomad, type WandererCamp } from "../../sim";
 import type { FrameCtx } from "../frame";
-import { drawKnockdownStars } from "../hero";
+import { drawFriendTags, drawKnockdownStars, eachFriend } from "../hero";
 import { drawUsePointer } from "../usable";
 import { type ValleyFrame, valleyUsables } from "../usables";
 
@@ -329,6 +329,8 @@ export function drawWorldOverlays(f: OverlaysFrame & ValleyFrame): void {
   drawEnemyHealthBars(f, cam);
 
   drawKnockdownStars(f, cam);
+  eachFriend(s, () => drawKnockdownStars(f, cam));
+  drawFriendTags(f, cam);
 
   // Bridge project sign labels when near a crossing
   for (const b of s.bridges) {

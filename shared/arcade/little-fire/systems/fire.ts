@@ -12,7 +12,7 @@ import type { SimCtx } from "./ctx";
 
 export type FireCtx = Pick<SimCtx,
   | "addScore" | "armorGuard" | "burst" | "calm" | "canWalkTo" | "cave" | "relicLevel" | "relicStats" | "endRun" | "events" | "fire"
-  | "grateMult" | "hasOath" | "hasSkill" | "hero" | "heroClass" | "phase"
+  | "grateMult" | "hasOath" | "hasSkill" | "hero" | "heroDown" | "eachStanding" | "heroClass" | "phase"
   | "nearbyEdgeEvent" | "nearbyNpc" | "nearbyRimNomad" | "nextId" | "nightsSurvived" | "particles" | "pops"
   | "rand" | "shake" | "soundAt" | "state" | "surfaceZ" | "torches">;
 
@@ -30,7 +30,11 @@ export class FireSystem {
   }
 
   damageToFire(damage: number): number {
-    const shield = this.hearthShieldUp ? Math.max(HEARTH_SHIELD_BLOCK, HEARTH_IRON_BLOCK[this.ctx.relicLevel("hearth-iron")]) : 0;
+    // In a group, whoever stands there as Warden shields it.
+    let shield = 0;
+    this.ctx.eachStanding(() => {
+      if (this.hearthShieldUp) shield = Math.max(HEARTH_SHIELD_BLOCK, HEARTH_IRON_BLOCK[this.ctx.relicLevel("hearth-iron")]);
+    });
     return Math.max(1, Math.round(damage * (1 - this.hearthWard) * (1 - shield) * this.ctx.grateMult));
   }
 
@@ -51,12 +55,12 @@ export class FireSystem {
     // another log for a rounded "+0 FIRE" or award points.
     const { lit, fuel, maxFuel } = this.ctx.fire;
     if (lit && Math.round(maxFuel - fuel) < 1) return false;
-    return this.ctx.state === "play" && this.ctx.hero.wood > 0 && this.heroFireDist <= FIRE_FEED_RANGE;
+    return this.ctx.state === "play" && !this.ctx.heroDown && this.ctx.hero.wood > 0 && this.heroFireDist <= FIRE_FEED_RANGE;
   }
 
   get canPlaceTorch(): boolean {
     return (
-      this.ctx.state === "play" &&
+      this.ctx.state === "play" && !this.ctx.heroDown &&
       !this.ctx.hasOath("no-torches") && !this.ctx.hasOath("lantern-bearer") &&
       this.ctx.hero.wood >= TORCH_COST &&
       this.ctx.torches.length < MAX_TORCHES &&
@@ -154,10 +158,11 @@ export class FireSystem {
     const fireDamage = this.damageToFire(damage);
     // Refresh one HUD cue independently of combat invulnerability.
     this.ctx.fire.hitNotice = 60;
-    if (this.hearthShieldUp) {
+    this.ctx.eachStanding(() => {
+      if (!this.hearthShieldUp) return;
       const { hero } = this.ctx;
       this.ctx.burst((hero.x + this.ctx.fire.x) / 2, (hero.y + this.ctx.fire.y) / 2, hero.z + 12, "#ffd58c", 8);
-    }
+    });
     this.ctx.fire.fuel = Math.max(0, this.ctx.fire.fuel - fireDamage);
     this.ctx.events.push("hearth-hit");
     if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, shake);

@@ -5,8 +5,9 @@
 import { fireLightAtten } from "../../pixel/daycycle";
 import { clamp } from "../../pixel/kinds";
 import { rgb } from "../../pixel/terrain";
-import type { RigPointLight } from "../../pixel/raster3d";
+import type { Cam3D, RigPointLight } from "../../pixel/raster3d";
 import type { FrameCtx } from "./frame";
+import { eachFriend } from "./hero";
 
 export type ProjectilesFrame = Pick<FrameCtx,
   | "cam" | "fb" | "sim">;
@@ -56,22 +57,8 @@ export function drawProjectiles(f: ProjectilesFrame): void {
         }
       }
     }
-    if (s.heroClass === "melee" && s.hero.swingTimer > 0 && !s.calm) {
-      const k = s.hero.swingTimer / 12;
-      const forged = s.hero.forgedSwing;
-      const rad = forged ? 26 : 15;
-      const segments = forged ? 7 : 4;
-      const baseA = forged ? s.hero.yaw - 1.95 + (1 - k) * 0.8 : s.hero.yaw - 1;
-      for (let i = 0; i < segments; i++) {
-        const a0 = baseA + i * 0.5, a1 = a0 + 0.5;
-        fb.drawRibbon(
-          cam,
-          s.hero.x + Math.sin(a0) * rad, s.hero.y + Math.cos(a0) * rad, s.hero.z + 10,
-          s.hero.x + Math.sin(a1) * rad, s.hero.y + Math.cos(a1) * rad, s.hero.z + 10,
-          (forged ? 2.4 : 1.4) * k, 255, forged ? 177 : 224, forged ? 83 : 155, Math.round(150 * k),
-        );
-      }
-    }
+    drawSwingArc(fb, cam, s);
+    eachFriend(s, () => drawSwingArc(fb, cam, s));
     drawSkyBolts(fb, cam, s);
     fb.glowPaint = 0;
     fb.setLights(rig);
@@ -204,5 +191,24 @@ export function drawParticles(f: ProjectilesFrame): void {
       fb.glowPaint = 0;
       fb.setLights(prevLights);
     }
+  }
+}
+
+/** The light a Warden's blade leaves along its swing. */
+function drawSwingArc(fb: ProjectilesFrame["fb"], cam: Cam3D, s: ProjectilesFrame["sim"]): void {
+  if (s.heroClass !== "melee" || s.hero.swingTimer <= 0 || s.calm) return;
+  const k = s.hero.swingTimer / 12;
+  const forged = s.hero.forgedSwing;
+  const rad = forged ? 26 : 15;
+  const segments = forged ? 7 : 4;
+  const baseA = forged ? s.hero.yaw - 1.95 + (1 - k) * 0.8 : s.hero.yaw - 1;
+  for (let i = 0; i < segments; i++) {
+    const a0 = baseA + i * 0.5, a1 = a0 + 0.5;
+    fb.drawRibbon(
+      cam,
+      s.hero.x + Math.sin(a0) * rad, s.hero.y + Math.cos(a0) * rad, s.hero.z + 10,
+      s.hero.x + Math.sin(a1) * rad, s.hero.y + Math.cos(a1) * rad, s.hero.z + 10,
+      (forged ? 2.4 : 1.4) * k, 255, forged ? 177 : 224, forged ? 83 : 155, Math.round(150 * k),
+    );
   }
 }

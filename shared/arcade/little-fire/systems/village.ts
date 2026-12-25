@@ -86,7 +86,7 @@ export function ruinSignLine(v: Village): string {
 }
 
 export type VillageCtx = Pick<SimCtx,
-  | "addScore" | "banner" | "burst" | "calm" | "canWalkTo" | "cycleTick" | "day" | "endRun" | "events" | "fire" | "hero" | "heroChopDamage"
+  | "addScore" | "banner" | "burst" | "calm" | "canWalkTo" | "cycleTick" | "day" | "endRun" | "events" | "fire" | "hero" | "eachStanding" | "heroChopDamage"
   | "isWater" | "nextId" | "npcs" | "particles" | "phase" | "pops" | "projects" | "pushDrop" | "rand" | "rocks" | "seed" | "shake" | "state"
   | "riverCenterY" | "riverHalfWidth" | "riverSide" | "surfaceZ" | "t" | "trees" | "zoneAt" | "spawnAmbushPack">;
 
@@ -451,6 +451,12 @@ export class VillageSystem {
       this.emberCd--;
       return;
     }
+    this.ctx.eachStanding(() => this.burnHero(v));
+  }
+
+  /** Embers round the beams burn a hero standing in them. */
+  private burnHero(v: Village): void {
+    const hero = this.ctx.hero;
     const burning = v.cottages.find(c => Math.hypot(c.embers.x - hero.x, c.embers.y - hero.y) < c.embers.r);
     if (!burning || hero.knockdownTimer > 0) return;
     this.emberCd = EMBER_TICK;

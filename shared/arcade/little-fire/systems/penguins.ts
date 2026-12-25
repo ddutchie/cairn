@@ -41,7 +41,7 @@ export interface Penguin {
 }
 
 export type PenguinCtx = Pick<SimCtx,
-  | "hero" | "fire" | "tent" | "enemies" | "npcs" | "rimNomad" | "phase" | "weather" | "snowCover" | "calm" | "t"
+  | "hero" | "turnToNearest" | "turnBack" | "fire" | "tent" | "enemies" | "npcs" | "rimNomad" | "phase" | "weather" | "snowCover" | "calm" | "t"
   | "events" | "pops" | "particles"
   | "rand" | "soundRand" | "nextId" | "soundAt" | "burst" | "addScore"
   | "isWater" | "isEnemyBlocked" | "surfaceZ" | "riverCenterY">;
@@ -176,6 +176,7 @@ export class PenguinSystem {
       const waddleBefore = p.waddlePhase;
       if (p.hopTimer > 0) p.hopTimer--;
 
+      ctx.turnToNearest(p.x, p.y);
       const dHero = Math.hypot(ctx.hero.x - p.x, ctx.hero.y - p.y);
       const nearDanger = ctx.enemies.some((e) => e.hp > 0 && Math.hypot(e.x - p.x, e.y - p.y) < 44);
 
@@ -279,5 +280,6 @@ export class PenguinSystem {
         ctx.soundAt("penguin-pat", p);
       }
     }
+    ctx.turnBack();
   }
 }

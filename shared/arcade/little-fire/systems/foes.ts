@@ -26,12 +26,13 @@ import type { Enemy } from "../sim";
 import { WOOD_DROP_TTL, WORLD_R } from "../tuning";
 import { detourStep } from "../foe-detour";
 import { ROCK_REACH, rockRadius, rocksNear } from "../rock-collision";
+import { bySize, GROUP_BOSS_HP } from "../group";
 import type { SimCtx } from "./ctx";
 
 export type FoeSystemCtx = Pick<SimCtx,
   | "addScore" | "addScorch" | "animT" | "banner" | "bridgeWaypoint" | "burst" | "calm" | "canWalkTo" | "cave"
   | "foeWaypoint" | "lineIsClear" | "stage" | "cleared" | "crossesBridgeRail" | "damageToFire" | "damageToHero"
-  | "day" | "deaths" | "endRun" | "enemies" | "events" | "fire" | "foesSlain" | "hasOath" | "hasSkill" | "hero" | "relicLevel" | "heroClass" | "weapon" | "hitstop" | "realm"
+  | "day" | "deaths" | "endRun" | "enemies" | "events" | "fire" | "foesSlain" | "hasOath" | "hasSkill" | "hero" | "heroDown" | "players" | "shared" | "eachStanding" | "eachPlayer" | "turnToPrey" | "turnBack" | "relicLevel" | "heroClass" | "weapon" | "hitstop" | "realm"
   | "isCaveEntranceBlocked" | "isWater" | "knockHeroDown" | "launchFoeShot" | "moveTarget" | "nextId" | "particles" | "phase"
   | "pops" | "pushDrop" | "rand" | "riverCenterY" | "riverHalfWidth" | "riverSide" | "rocks" | "shake"
   | "caveEntrance" | "shockwaves" | "killShot" | "slowMotion" | "startCutaway" | "soundAt" | "state" | "stepCaveBoss" | "stepFoeShots" | "shieldFire" | "climbingGuardian" | "slayGuardian" | "strikeFire" | "surfaceZ" | "npcs"
@@ -81,6 +82,8 @@ function foeContext(sys: FoeSystem, ctx: FoeSystemCtx): FoeCtx {
     standable: (x, y) => !sys.isEnemyBlocked(x, y),
     surfaceZ: (x, y, z) => ctx.surfaceZ(x, y, z),
     strikeHero: (damage, shake) => sys.strikeHero(damage, shake),
+    get heroDown() { return ctx.heroDown && ctx.state === "play"; },
+    eachStanding: (work) => ctx.eachStanding(work),
     strikeFire: (damage, shake) => ctx.strikeFire(damage, shake),
     get enemies() { return ctx.enemies; },
     sighted: (x0, y0, x1, y1) => !ctx.stage || ctx.lineIsClear(x0, y0, x1, y1),
@@ -200,7 +203,7 @@ export class FoeSystem {
       if (def.onDeath) def.onDeath(e, this.foeCtx);
       else this.ctx.addScorch(e.x, e.y, 14, 900);
       if (this.ctx.heroClass === "magic") this.ctx.addScorch(e.x, e.y, 24);
-      if (this.ctx.heroClass === "melee" && this.ctx.hero.hp < this.ctx.hero.maxHp) {
+      if (this.ctx.heroClass === "melee" && !this.ctx.heroDown && this.ctx.hero.hp < this.ctx.hero.maxHp) {
         // Half in the caves, whose rooms send wave after wave: the fight should cost something.
         this.ctx.hero.hp = Math.min(this.ctx.hero.maxHp, this.ctx.hero.hp + (this.ctx.cave ? 2 : 4));
       }
@@ -480,7 +483,7 @@ export class FoeSystem {
     const threat = Math.min(this.ctx.day, CINDER_TRIAL_NIGHT + 5);
     // The giant Titan that closes Act II is a size up on the night's ordinary one.
     const giant = !this.ctx.stage && this.ctx.day === GIANT_NIGHT;
-    const maxHp = Math.round((230 + threat * 39) * (giant ? GIANT_HP_MULT : 1));
+    const maxHp = Math.round((230 + threat * 39) * (giant ? GIANT_HP_MULT : 1) * bySize(GROUP_BOSS_HP, this.ctx.players.length));
     const speed = (0.82 + Math.max(0, threat - 4) * 0.018) * (this.ctx.hasOath("swift-foes") ? SWIFT_FOES_SPEED : 1);
     const damage = Math.round(18 * (1 + (threat - 1) * 0.05) * (giant ? GIANT_DAMAGE_MULT : 1));
     const task = !this.ctx.stage && this.ctx.taskPool.length > 0 ? this.ctx.taskPool[this.taskCursor++ % this.ctx.taskPool.length] : undefined;
@@ -579,8 +582,23 @@ export class FoeSystem {
   }
 
   stepEnemies(): void {
+    this.stepWave();
+    this.ctx.turnBack();
+  }
+
+  /** Any standing Mystic's frost slows what comes near them. */
+  private inFrost(e: Enemy): boolean {
+    let cold = false;
+    this.ctx.eachStanding(() => {
+      const { hero } = this.ctx;
+      cold ||= this.ctx.heroClass === "magic" && this.ctx.hasSkill("frost-ward") && Math.hypot(hero.x - e.x, hero.y - e.y) <= FROST_R;
+    });
+    return cold;
+  }
+
+  private stepWave(): void {
     const stage = this.ctx.stage;
-    const frostWard = this.ctx.heroClass === "magic" && this.ctx.hasSkill("frost-ward");
+    const frostWard = !this.ctx.shared && this.ctx.heroClass === "magic" && this.ctx.hasSkill("frost-ward");
     this.ctx.stepFoeShots();
     // A glob that ends the run, the cavern expedition or the climb leaves a different wave in `enemies`.
     if (this.ctx.state !== "play" || stage !== this.ctx.stage) return;
@@ -590,6 +608,7 @@ export class FoeSystem {
         this.ctx.enemies.splice(i, 1);
         continue;
       }
+      this.ctx.turnToPrey(e);
       if (e.hitFlash > 0) e.hitFlash--;
       if (e.struck) e.struck--;
       if (e.burn && this.stepBurn(e)) continue;
@@ -718,7 +737,7 @@ export class FoeSystem {
       let moveSpeed = def.speed ? def.speed(e, brain, e.speed) : e.speed;
       // A rope arrow holds it; the Mystic's frost ward slows it.
       if (e.pinned) moveSpeed = 0;
-      else if (e.chilled || (frostWard && !def.flies && dHero <= FROST_R)) moveSpeed *= FROST_SLOW;
+      else if (e.chilled || (!def.flies && (frostWard ? dHero <= FROST_R : this.ctx.shared && this.inFrost(e)))) moveSpeed *= FROST_SLOW;
 
       const blocked = (bx: number, by: number) => this.isEnemyBlocked(bx, by, climber, e.z) ||
         (hasCollapse && backOff && !!collapsedAt(bx, by));
@@ -919,6 +938,7 @@ export class FoeSystem {
     this.ctx.pops.push({ text: `-${taken} HP`, color: "#ff4d6d", x: this.ctx.hero.x, y: this.ctx.hero.y, z: this.ctx.hero.z + 22, life: 40 });
     if (this.ctx.hero.hp > 0) return false;
     this.ctx.endRun("FALLEN IN THE DARK WOODS", "hero");
-    return true;
+    // In a group they only go down, while a friend still stands.
+    return !this.ctx.heroDown || this.ctx.state !== "play";
   }
 }

@@ -4,6 +4,7 @@ import type { AttractMode } from "./attract";
 import { ScrollView } from "../pixel/scroll-view";
 import { SlowMotion } from "../pixel/slow-motion";
 import type { CaveBossAttack, CaveBossProfile } from "./cave-boss";
+import { FALLEN_TICKS, GROUP_PAUSE, LIFT_HP, LIFT_REACH, LIFT_TICKS, PREY_SWITCH } from "./group";
 import { BASE_MAX_WOOD, newHeroBody, Player, type HeroBody } from "./player";
 /**
  * A Little Fire — simulation.
@@ -31,6 +32,7 @@ import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { fnv1a } from "../pixel/sim-kit";
 import { mulberry32, seededRandom, type SeededRandom } from "../pixel/terrain";
+import type { LittleFireCue } from "../pixel/sound";
 import { inRect, tickerDuration } from "../pixel/ui";
 import { decorRadius, type DecorProp } from "./decor";
 import { caveTileKey } from "./cave";
@@ -174,6 +176,9 @@ export interface RimNomad {
   sayTimer: number;
   sayDuration: number;
 }
+
+/** Events the whole group hears as if at their own fire, whoever caused them. */
+const EVERYONES_EVENTS: ReadonlySet<string> = new Set(["foe-fell", "hearth-hit", "win", "over"]);
 
 export type LittleFireEvent =
   | "world-fire-light" | "fire-sputter" | "lantern-flare" | "lantern-raise" | "tree-rise" | "torch-plant" | "rune-read"
@@ -337,6 +342,8 @@ export interface Enemy {
   caveDazed?: number;
   /** Ticks remaining to prioritize the hero after taking direct hero damage. */
   aggroTimer?: number;
+  /** In a group, the hero it hunts (`Player.id`). */
+  prey?: number;
   /** Per-kind state, made by the kind's `brain()` at spawn (see `foes/`). */
   brain?: unknown;
   steerDir?: 1 | -1;
@@ -440,6 +447,8 @@ export interface Projectile {
   splash: number;
   life: number;
   color: string;
+  /** The friend who loosed it (`Player.id`); left out for the player on this device and the camp. */
+  by?: number;
   /** Fired by an orbiting Ember Wisp: targets enemies only, never chops trees. */
   fromWisp?: boolean;
   forged?: boolean;
@@ -621,12 +630,108 @@ export class LittleFireSim implements RendererPort {
   asPlayer<T>(player: Player, work: () => T): T {
     const before = this.me;
     if (player === before) return work();
+    this.turnTo(player);
+    try { return work(); } finally { this.turnTo(before); }
+  }
+
+  /** Where `events` stood, and how hard the screen shook, when a friend's turn began. */
+  private turnEvents = 0;
+  private turnShake = 0;
+
+  /** Work on `player` from here on, until turned to another. `asPlayer` where a function will do. */
+  private turnTo(player: Player): void {
+    if (player === this.me) return;
+    if (this.me !== this.local) this.hearFriend();
     this.me = player;
     this.hero = player.body;
-    try { return work(); } finally {
-      this.me = before;
-      this.hero = before.body;
+    this.turnEvents = this.events.length;
+    this.turnShake = this.shake;
+  }
+
+  /** What a friend's turn did is heard from where they stand, and shakes only a screen close by. */
+  private hearFriend(): void {
+    const { body, heroClass } = this.me, mine = this.local.body;
+    if (Math.hypot(body.x - mine.x, body.y - mine.y) > 160) this.shake = Math.min(this.shake, this.turnShake);
+    if (this.events.length <= this.turnEvents) return;
+    for (const event of this.events.splice(this.turnEvents)) {
+      if (event.startsWith("sting-") || EVERYONES_EVENTS.has(event)) this.events.push(event);
+      else if (event === "hero-hurt") this.soundSystem.soundAt(`amb-pain-${heroClass}`, body, .78);
+      // The hosts play any event's sound by name; a cue only adds where it comes from.
+      else if (event !== "panel" && event !== "select") this.soundSystem.soundAt(event as LittleFireCue["event"], body);
     }
+  }
+
+  /** True while several heroes share the valley: nothing one does holds the others' world still. */
+  get shared(): boolean { return this.players.length > 1 && !this.cave && !this.realm; }
+  /** Whether the player being worked on is the one on this device. */
+  get isLocal(): boolean { return this.me === this.local; }
+  /** Whether the hero being worked on has fallen and waits for a friend. */
+  get heroDown(): boolean { return this.me.fallen > 0; }
+
+  /** Do `work` as each player still on their feet. */
+  private eachStanding(work: () => void): void {
+    if (!this.shared) { work(); return; }
+    for (const player of this.players) if (!player.fallen) this.asPlayer(player, work);
+  }
+
+  /** The standing player nearest (x, y), preferring one with room for wood when `porter`. */
+  private nearestPlayer(x: number, y: number, porter = false): Player {
+    let best = this.local, bestD = Infinity;
+    for (const player of this.players) {
+      if (player.fallen) continue;
+      const h = player.body;
+      const d = Math.hypot(h.x - x, h.y - y) + (porter && h.wood >= h.maxWood ? 1e6 : 0);
+      if (d < bestD) { best = player; bestD = d; }
+    }
+    return best;
+  }
+
+  /** In a group, turn to whoever stands nearest (x, y). End with `turnBack`. */
+  private turnToNearest(x: number, y: number, porter?: boolean): void {
+    if (this.shared) this.turnTo(this.nearestPlayer(x, y, porter));
+  }
+
+  /** In a group, turn to the hero a foe hunts: the nearest, held until another is clearly nearer. */
+  private turnToPrey(e: Enemy): void {
+    if (!this.shared) return;
+    const near = this.nearestPlayer(e.x, e.y);
+    const held = this.players.find(p => p.id === e.prey && !p.fallen);
+    const away = (p: Player) => Math.hypot(p.body.x - e.x, p.body.y - e.y);
+    const prey = held && away(near) > away(held) * PREY_SWITCH ? held : near;
+    e.prey = prey.id;
+    this.turnTo(prey);
+  }
+
+  /** In a group, turn to the player with this id (undefined is the local one). */
+  private turnToOwner(id: number | undefined): void {
+    if (this.players.length > 1) this.turnTo(this.players.find(p => p.id === id) ?? this.local);
+  }
+
+  private turnBack(): void { this.turnTo(this.local); }
+
+  /** The best level of a relic anyone carries: for those that help the fire and its wards. */
+  private groupRelicLevel(id: RelicId): 0 | RelicLevel {
+    if (!this.shared) return this.relicLevel(id);
+    let best: 0 | RelicLevel = 0;
+    for (const player of this.players) {
+      const level = relicLevel(player.relics, id);
+      if (level > best) best = level;
+    }
+    return best;
+  }
+
+  /** Adds a friend to the run, standing by the local hero. `mind` plays them. */
+  addPlayer(heroClass: HeroClass, mind?: Player["mind"]): Player {
+    const near = this.local.body, x = near.x + 16, y = near.y;
+    const player = new Player(heroClass, newHeroBody(x, y, this.surfaceZ(x, y), LittleFireSim.BASE_HP[heroClass]), this.players.length);
+    player.mind = mind;
+    this.players.push(player);
+    // The day-one save `startGame` took is of a solo run.
+    this.dawnSave = null;
+    this.pendingSave = undefined;
+    this.asPlayer(player, () => this.syncHeroCaps());
+    player.body.hp = player.body.maxHp;
+    return player;
   }
 
   /** Do `work` as each player in turn. */
@@ -1420,7 +1525,7 @@ export class LittleFireSim implements RendererPort {
   campLayout() { return this.sheetSystem.campLayout(); }
   get gearChoices(): EquipmentId[] { return this.sheetSystem.gearChoices; }
   get gearChoice(): EquipmentId { return this.sheetSystem.gearChoice; }
-  get gearPreview(): EquipmentId | null { return this.sheetSystem.gearPreview; }
+  get gearPreview(): EquipmentId | null { return this.isLocal ? this.sheetSystem.gearPreview : null; }
   selectGearSlot(slot: GearSlot): void { this.sheetSystem.selectGearSlot(slot); }
 
   /** Reveals the fog around the hero; a new run knows only the fire's clearing (an older save also its found camps). */
@@ -1497,11 +1602,15 @@ export class LittleFireSim implements RendererPort {
 
   private get legendaryWeapon(): boolean { return this.gearRolls[this.weapon]?.rarity === "legendary"; }
 
+  /** The smith's work arms the whole group. */
   private unlockForgedWeapon(): boolean {
-    if (this.hasForgedWeapon) return false;
-    this.hasForgedWeapon = true;
-    this.selectedItem = "forge";
-    return true;
+    let any = false;
+    this.eachPlayer(() => {
+      if (this.hasForgedWeapon) return;
+      this.hasForgedWeapon = any = true;
+      this.selectedItem = "forge";
+    });
+    return any;
   }
 
   private static readonly BASE_HP: Record<HeroClass, number> = { range: 100, magic: 100, melee: 120, keeper: 145 };
@@ -1525,7 +1634,8 @@ export class LittleFireSim implements RendererPort {
     const prevMaxHp = this.hero.maxHp;
     this.hero.maxHp = this.hasOath("glass-hero") ? 1
       : baseHp + (this.heroLevel - 1) * 10 + this.upgrades.boots * 25 + this.boons.waystone * 10 + this.relicStats.health;
-    if (this.hero.maxHp > prevMaxHp) {
+    if (this.heroDown) this.hero.hp = 0;
+    else if (this.hero.maxHp > prevMaxHp) {
       this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + (this.hero.maxHp - prevMaxHp));
     } else {
       this.hero.hp = Math.min(this.hero.hp, this.hero.maxHp);
@@ -1655,6 +1765,19 @@ export class LittleFireSim implements RendererPort {
   private readonly ctx: SimCtx = ((sim: LittleFireSim): SimCtx => ({
     get seed() { return sim.seed; },
     stepHero: (...args) => sim.stepHero(...args),
+    get listener() { return sim.local.body; },
+    get shared() { return sim.shared; },
+    get isLocal() { return sim.isLocal; },
+    get heroDown() { return sim.heroDown; },
+    get players() { return sim.players; },
+    eachPlayer: (work) => sim.eachPlayer(work),
+    eachStanding: (work) => sim.eachStanding(work),
+    turnToNearest: (...args) => sim.turnToNearest(...args),
+    turnToPrey: (e) => sim.turnToPrey(e),
+    turnToOwner: (id) => sim.turnToOwner(id),
+    turnBack: () => sim.turnBack(),
+    groupRelicLevel: (id) => sim.groupRelicLevel(id),
+    wakeFallen: () => sim.wakeFallen(),
     stepProjectiles: () => sim.stepProjectiles(),
     gearBurst: (...args) => sim.gearBurst(...args),
     stepEnemies: (...args) => sim.stepEnemies(...args),
@@ -1877,7 +2000,7 @@ export class LittleFireSim implements RendererPort {
     startCutaway: (...args) => sim.startCutaway(...args),
     get meteorShown() { return sim.meteorShown; },
     set meteorShown(v) { sim.meteorShown = v; },
-    slowMotion: (...args) => sim.slow.start(...args),
+    slowMotion: (...args) => { if (!sim.shared) sim.slow.start(...args); },
     get slowActive() { return sim.slow.active; },
     stepCaveBoss: (...args) => sim.caveMode.stepCaveBoss(...args),
     stepFoeShots: (...args) => sim.projectileSystem.stepFoeShots(...args),
@@ -2108,12 +2231,12 @@ export class LittleFireSim implements RendererPort {
   hasCaveKey(keyId: string): boolean { return this.caveMode.collectedKeys.has(keyId); }
   discoverCave(...args: Parameters<CaveMode["discoverCave"]>) { return this.caveMode.discoverCave(...args); }
   get hasAttemptedCave() { return this.caveMode.hasAttemptedCave; }
-  get canEnterCave() { return this.caveMode.canEnterCave; }
+  get canEnterCave() { return this.isLocal && !this.heroDown && this.caveMode.canEnterCave; }
   /** A trip inside the World Tree in progress (its dream camp and the Bifröst), or null. */
   get realm() { return this.realmSystem.realm; }
   /** The hero stands at the World Tree's open root by day; `canClimb` when today's expedition is still free. */
   get nearRoot() { return this.realmSystem.nearRoot; }
-  get canClimb() { return this.realmSystem.canClimb; }
+  get canClimb() { return this.isLocal && !this.heroDown && this.realmSystem.canClimb; }
   climbWorldTree(): boolean { return this.realmSystem.climb(); }
   /** In Act IV, a pale bone altar beside the deepest cavern chamber's chest opens the way down to Helheim. */
   get helheimAltarSpot(): { x: number; y: number; z: number } | null {
@@ -2307,6 +2430,11 @@ export class LittleFireSim implements RendererPort {
     this.particleSystem.spawnBurst(tr.x, tr.y, tr.z + 28, "#fff2c0", 16);
     if (!this.calm) this.shake = Math.max(this.shake, 3);
     this.pops.push({ text: "STRUCK!", color: "#fff2c0", x: tr.x, y: tr.y, z: tr.z + 34, life: 50 });
+    this.eachStanding(() => this.shockHero(tr));
+  }
+
+  /** Lightning at `tr` hurts a hero standing too close. */
+  private shockHero(tr: TreeNode): void {
     const h = this.hero;
     if (Math.hypot(tr.x - h.x, tr.y - h.y) < LIGHTNING_HURT_R && h.knockdownTimer <= 0 && h.hp > 0) {
       h.hp = Math.max(0, h.hp - LIGHTNING_DAMAGE);
@@ -2435,7 +2563,7 @@ export class LittleFireSim implements RendererPort {
    * Reduce Motion, and none within `KILL_SHOT_COOLDOWN` of the last.
    */
   killShot(x: number, y: number, z: number, ticks: number): boolean {
-    if (this.calm || ticks <= 0 || this.t - this.killShotAt < KILL_SHOT_COOLDOWN) return false;
+    if (this.shared || this.calm || ticks <= 0 || this.t - this.killShotAt < KILL_SHOT_COOLDOWN) return false;
     this.killShotAt = this.t;
     this.slow.start(ticks, KILL_SHOT_FLOOR, 0.35, { x, y, z });
     return true;
@@ -2443,7 +2571,8 @@ export class LittleFireSim implements RendererPort {
 
   /** Fly the camera to (x, y, z) and back, holding the world. */
   startCutaway(kind: Cutaway["kind"], x: number, y: number, z: number, details?: Pick<Cutaway, "card" | "foeId">): boolean {
-    return this.cutawaySystem.start(kind, x, y, z, details);
+    // It would hold the world for everyone; a group gets the card or banner alone, as under Reduce Motion.
+    return !this.shared && this.cutawaySystem.start(kind, x, y, z, details);
   }
   get cutawayBlend(): number { return this.cutawaySystem.blend; }
   /** Who waits at the end of today's cavern: its family (Ash, Rime, Hollow), colour, and whether it is the guardian. */
@@ -2585,7 +2714,7 @@ export class LittleFireSim implements RendererPort {
       .sort((a, b) => a.d - b.d)[0];
 
     // The Warden's throwing axe: a foe out of the blade's reach, and the axe in hand.
-    if (this.heroClass === "melee" && this.hasSkill("throwing-axe") && !this.projectiles.some(p => p.axe)) {
+    if (this.heroClass === "melee" && this.hasSkill("throwing-axe") && !this.projectiles.some(p => p.axe && (p.by ?? this.local.id) === this.me.id)) {
       const throwAt = this.axeTarget(aimEnemy, range + 4);
       if (throwAt) {
         this.throwAxe(throwAt);
@@ -2693,6 +2822,7 @@ export class LittleFireSim implements RendererPort {
       this.projectiles.push({
         id: this.nextId++,
         cls: this.heroClass,
+        by: this.isLocal ? undefined : this.me.id,
         x: startX, y: startY, z: startZ,
         vx, vy, vz,
         volleyHits: volley,
@@ -2742,7 +2872,7 @@ export class LittleFireSim implements RendererPort {
     const startZ = h.z + 11;
     const vz = clamp((e.z + (FOES[e.kind].flies ? 5 : 8) - startZ) / Math.max(4, dist / AXE_SPEED), -2.2, 2.2);
     this.projectiles.push({
-      id: this.nextId++, cls: "melee",
+      id: this.nextId++, cls: "melee", by: this.isLocal ? undefined : this.me.id,
       x: h.x + ux * 8, y: h.y + uy * 8, z: startZ, vx: ux * AXE_SPEED, vy: uy * AXE_SPEED, vz,
       damage: Math.round(this.heroAttackDamage * AXE_DAMAGE * RUNE_AXE[this.relicLevel("rune-axe")]), splash: 0,
       life: Math.ceil(AXE_RANGE / AXE_SPEED) + 6, color: "#d8dde6", axe: true, legendary: this.legendaryWeapon,
@@ -4006,12 +4136,14 @@ export class LittleFireSim implements RendererPort {
 
   /** Whether the run is somewhere a daytime save can be taken: on the surface, by day, with no card open. */
   private get canSaveNow(): boolean {
-    return this.state === "play" && !this.cave && !this.realm && this.phase !== "night" && !this.cozyMode && !this.npcUnlock &&
+    // A group's run is not the player's own to save over their solo one.
+    return this.players.length === 1 && this.state === "play" && !this.cave && !this.realm && this.phase !== "night" && !this.cozyMode && !this.npcUnlock &&
       !this.npcTrade && !this.nomadTrade && !this.cutaway && !this.storyCard && !this.oathChoices && !this.showSheet && !this.showMap && !this.showSettings && !this.frozen;
   }
 
   /** The dawn checkpoint: taken as each day begins, when every foe is gone. */
   private checkpointRun(): void {
+    if (this.players.length > 1) return;
     this.dawnSave = this.snapshotRun("dawn");
     this.pendingSave = this.dawnSave;
   }
@@ -4246,7 +4378,11 @@ export class LittleFireSim implements RendererPort {
     // Speakers keep talking through the trade and upgrade close-ups, which hold the world still.
     if (this.state === "play") this.wandererSystem.stepBabble();
 
-    if (this.state !== "play" || this.showMap || this.showSheet || this.showSettings || this.npcTrade || this.nomadTrade || this.caveExitConfirm) return;
+    if (this.state !== "play") return;
+    // A group's world runs on behind one player's panels; only the cards at dawn hold it, and not for ever.
+    const shared = this.shared;
+    if (shared) this.endGroupPause();
+    else if (this.showMap || this.showSheet || this.showSettings || this.npcTrade || this.nomadTrade || this.caveExitConfirm) return;
     if (this.heroFall) {
       this.stepHeroFall();
       return;
@@ -4257,16 +4393,8 @@ export class LittleFireSim implements RendererPort {
       this.stepAmbientFx();
       return;
     }
-    if (this.npcUnlock || this.storyCard || this.oathChoices) {
-      if (this.storyCard) {
-        const keyDir = (this.keys.has("ArrowDown") || this.keys.has("KeyS") ? 1 : 0)
-          - (this.keys.has("ArrowUp") || this.keys.has("KeyW") ? 1 : 0);
-        const scrollInput = keyDir !== 0 ? keyDir : -this.storyStickY;
-        if (scrollInput !== 0 && this.storyScroll.scrollable) {
-          this.storyScroll.scrollBy(scrollInput * 1.8);
-        }
-        this.storyScroll.step(!this.calm);
-      }
+    if (this.storyCard) this.stepStoryScroll();
+    if (shared ? this.oathChoices || (this.storyCard && this.storyCard.kind !== "lore") : this.npcUnlock || this.storyCard || this.oathChoices) {
       this.animT++;
       this.stepAmbientFx();
       return;
@@ -4277,6 +4405,7 @@ export class LittleFireSim implements RendererPort {
       this.stepAmbientFx();
       return;
     }
+    if (shared) this.hitstop = 0;
     if (this.hitstop > 0) {
       this.hitstop--;
       return;
@@ -4329,7 +4458,9 @@ export class LittleFireSim implements RendererPort {
     this.stepFog();
     this.villageSystem.step();
     if (this.day !== dayBefore && this.state === "play" && this.handleDawnTransition()) return;
+    if (shared) this.stepMinds();
     this.eachPlayer(this.stepValleyHero);
+    if (this.state !== "play") return;
     this.wandererSystem.stepNpcsAndWisps();
     this.penguinSystem.step();
     this.woodlandSystem.stepTreesAndDrops();
@@ -4340,6 +4471,29 @@ export class LittleFireSim implements RendererPort {
     this.soundSystem.stepWarnings();
     this.stepAmbientFx();
     if (this.t % DAY_AUTOSAVE_TICKS === 0) this.suspend();
+  }
+
+  /** Up, down or the stick scrolls the open story card. */
+  private stepStoryScroll(): void {
+    const keyDir = (this.keys.has("ArrowDown") || this.keys.has("KeyS") ? 1 : 0)
+      - (this.keys.has("ArrowUp") || this.keys.has("KeyW") ? 1 : 0);
+    const scrollInput = keyDir !== 0 ? keyDir : -this.storyStickY;
+    if (scrollInput !== 0 && this.storyScroll.scrollable) this.storyScroll.scrollBy(scrollInput * 1.8);
+    this.storyScroll.step(!this.calm);
+  }
+
+  /** A group waits at most `GROUP_PAUSE` on a dawn card or oath; then it closes, refusing the oaths. */
+  private endGroupPause(): void {
+    if (this.storyCard && this.storyCard.kind !== "lore" && this.t - this.storyCardAt >= GROUP_PAUSE) this.dismissStoryCard();
+    else if (this.oathChoices && this.t - this.oathOfferAt >= GROUP_PAUSE) this.swearOath(-1);
+  }
+
+  /** The heroes nobody is holding decide what to do. */
+  private stepMinds(): void {
+    for (const player of this.players) {
+      const { mind } = player;
+      if (mind && !player.fallen) this.asPlayer(player, () => mind.tick(this));
+    }
   }
 
   /** Advance particles and sky bolts together (used on active play and held-world frames). */
@@ -4399,7 +4553,7 @@ export class LittleFireSim implements RendererPort {
   dashHero(towardX = 0, towardY = 0): boolean {
     const h = this.hero;
     if (
-      this.state !== "play" || this.hasModalOpen || this.cutaway || this.cozyMode ||
+      this.state !== "play" || (this.isLocal && this.hasModalOpen) || this.cutaway || this.cozyMode ||
       this.heroFall || (this.cave && this.caveMode.heroHeld) ||
       h.knockdownTimer > 0 || h.dashTimer > 0 || h.dashCd > 0
     ) return false;
@@ -4420,9 +4574,66 @@ export class LittleFireSim implements RendererPort {
 
   /** One player's hero in the valley. A field, so stepping the list makes no closure. */
   private readonly stepValleyHero = (): void => {
+    if (this.heroDown) { this.stepFallen(); return; }
     this.stepHero();
     this.stepChill();
   };
+
+  /** The hero being worked on goes down and waits for a friend. False when that leaves nobody standing. */
+  private fallInGroup(): boolean {
+    const { body } = this.me;
+    this.me.fallen = 1;
+    this.me.lift = 0;
+    // Flat on their back until lifted: the knockdown's pose, held.
+    Object.assign(body, { hp: 0, vx: 0, vy: 0, knockVx: 0, knockVy: 0, dashTimer: 0, swingTimer: 0, knockdownTimer: 100, knockdownFrom: 200 });
+    this.moveTarget = null;
+    if (this.isLocal) {
+      this.showSheet = this.showSettings = false;
+      this.npcTrade = this.nomadTrade = this.npcUnlock = null;
+      this.clearMovementInput();
+      this.cancel();
+    }
+    if (this.players.every(p => p.fallen)) return false;
+    this.soundSystem.soundAt("body-fall", body);
+    this.banner(`${this.me.name} HAS FALLEN · STAND CLOSE TO LIFT THEM`, "#ff4d6d");
+    return true;
+  }
+
+  /** A fallen hero: a friend standing close lifts them, until they have lain too long. */
+  private stepFallen(): void {
+    const me = this.me, { body } = me;
+    body.hurtTimer = 0;
+    const near = me.fallen < FALLEN_TICKS && this.players.some(p => !p.fallen && p.body.knockdownTimer <= 0 &&
+      Math.hypot(p.body.x - body.x, p.body.y - body.y) <= LIFT_REACH);
+    if (!near) {
+      me.lift = Math.max(0, me.lift - 2);
+      if (me.fallen < FALLEN_TICKS) me.fallen++;
+      return;
+    }
+    if (++me.lift >= LIFT_TICKS) this.standUp("UP AGAIN!");
+  }
+
+  private standUp(text: string): void {
+    const me = this.me, { body } = me;
+    me.fallen = me.lift = 0;
+    Object.assign(body, { hp: Math.max(1, Math.round(body.maxHp * LIFT_HP)), knockdownTimer: 0, knockdownFrom: 45, knockGrace: 150, hurtTimer: 60 });
+    me.healFxT = this.animT;
+    this.events.push("world-heal");
+    this.pops.push({ text, color: "#8dff9a", x: body.x, y: body.y, z: body.z + 26, life: 60 });
+  }
+
+  /** Dawn: whoever still lies fallen wakes by the fire, without the wood they carried. */
+  private wakeFallen(): void {
+    this.eachPlayer(() => {
+      if (!this.heroDown) return;
+      const h = this.hero;
+      const spot = [0, 1, 2, 3, 4, 5, 6, 7].map(i => ({ x: Math.cos(i * Math.PI / 4) * 34, y: Math.sin(i * Math.PI / 4) * 34 }))
+        .find(p => this.canWalkTo(p.x, p.y)) ?? { x: 0, y: 38 };
+      Object.assign(h, spot, { z: this.surfaceZ(spot.x, spot.y), wood: 0 });
+      this.standUp("AWAKE");
+      if (this.isLocal) this.cameraCut++;
+    });
+  }
 
   private stepHero(): void {
     const h = this.hero;
@@ -4536,28 +4747,41 @@ export class LittleFireSim implements RendererPort {
     return this.slipRound(nx, ny, (x, y) => rs.walkable(x, y, h.z));
   }
 
-  /** Resolve hero movement vector from keyboard, drag joystick, or tap-to-move waypoint. */
-  private resolveHeroMoveInput(): { mx: number; my: number; dragging: boolean } {
-    const h = this.hero;
+  /** This device's keys, stick or drag, or null when none of them is steering. */
+  private deviceMoveInput(): { mx: number; my: number; dragging: boolean } | null {
     let mx = 0, my = 0;
-    if (this.me !== this.local) return { mx: this.me.steer.x, my: this.me.steer.y, dragging: true };
     if (this.keys.has("ArrowLeft") || this.keys.has("KeyA")) mx -= 1;
     if (this.keys.has("ArrowRight") || this.keys.has("KeyD")) mx += 1;
     if (this.keys.has("ArrowUp") || this.keys.has("KeyW")) my += 1;
     if (this.keys.has("ArrowDown") || this.keys.has("KeyS")) my -= 1;
+    if (mx !== 0 || my !== 0) return { mx, my, dragging: false };
 
     // A controller stick moves like a drag: analog speed, no snapping to eight directions.
-    if (mx === 0 && my === 0 && (this.stick.x !== 0 || this.stick.y !== 0)) {
-      return { mx: this.stick.x, my: this.stick.y, dragging: true };
-    } else if (mx === 0 && my === 0 && this.dragOrigin && this.dragCurrent && this.dragMoved) {
-      const dx = this.dragCurrent.x - this.dragOrigin.x;
-      const dy = -(this.dragCurrent.y - this.dragOrigin.y);
-      const l = Math.hypot(dx, dy);
-      if (l > 4) {
-        const k = Math.min(1, l / 28);
-        return { mx: (dx / l) * k, my: (dy / l) * k, dragging: true };
-      }
-    } else if (mx === 0 && my === 0 && this.moveTarget) {
+    if (this.stick.x !== 0 || this.stick.y !== 0) return { mx: this.stick.x, my: this.stick.y, dragging: true };
+    if (!this.dragOrigin || !this.dragCurrent || !this.dragMoved) return null;
+    const dx = this.dragCurrent.x - this.dragOrigin.x;
+    const dy = -(this.dragCurrent.y - this.dragOrigin.y);
+    const l = Math.hypot(dx, dy);
+    if (l <= 4) return { mx: 0, my: 0, dragging: false };
+    const k = Math.min(1, l / 28);
+    return { mx: (dx / l) * k, my: (dy / l) * k, dragging: true };
+  }
+
+  /** Resolve hero movement vector from keyboard, drag joystick, or tap-to-move waypoint. */
+  private resolveHeroMoveInput(): { mx: number; my: number; dragging: boolean } {
+    const h = this.hero;
+    let mx = 0, my = 0;
+    if (!this.isLocal) {
+      const { steer } = this.me;
+      if (steer.x !== 0 || steer.y !== 0) return { mx: steer.x, my: steer.y, dragging: true };
+    } else if (this.players.length > 1 && this.hasModalOpen) {
+      // The world goes on behind an open panel; the keys and stick are the panel's.
+      return { mx: 0, my: 0, dragging: false };
+    } else {
+      const own = this.deviceMoveInput();
+      if (own) return own;
+    }
+    if (this.moveTarget) {
       const routed = this.stage
         ? this.stageSystem.heroWaypoint(this.moveTarget.x, this.moveTarget.y)
         : this.realm ? this.moveTarget
@@ -4734,6 +4958,10 @@ export class LittleFireSim implements RendererPort {
   private strikeHero(damage: number, shake = 2.5): boolean { return this.foeSystem.strikeHero(damage, shake); }
 
   private endRun(reason: string, focus: "hero" | "fire"): void {
+    if (this.shared && focus === "hero") {
+      if (this.fallInGroup()) return;
+      reason = "THE FELLOWSHIP HAS FALLEN";
+    }
     if (this.cave) {
       this.beginHeroFall();
       return;
@@ -4744,7 +4972,8 @@ export class LittleFireSim implements RendererPort {
     // Losing ends the saved run too, before the death screen shows.
     this.dawnSave = null;
     const mastered = this.masteredClasses.size ? Array.from(this.masteredClasses) : undefined;
-    this.pendingSave = this.valhallaReached || mastered
+    // Losing with friends leaves the player's own saved run alone.
+    if (this.players.length === 1) this.pendingSave = this.valhallaReached || mastered
       ? { v: SAVE_VERSION, kind: "record", ...(this.valhallaReached ? { valhalla: true as const } : {}), ...(mastered ? { mastered } : {}) }
       : null;
     this.bannerText = reason;

@@ -240,6 +240,14 @@ export function drawMapOverlay(f: MapOverlayFrame): void {
     f.textC(text, tx, ty, tg.color, 1);
   }
 
+  for (const p of s.players) {
+    if (p === s.local) continue;
+    const [px, py] = at(p.body.x, p.body.y);
+    if (!inBox(px, py)) continue;
+    f.px(px, py, "#ffffff", 3);
+    f.px(px, py, p.fallen ? "#ff4d6d" : p.color, 1);
+  }
+
   // The hero: an arrow the way they face.
   const fxw = Math.sin(h.yaw), fyw = Math.cos(h.yaw);
   let hx = fxw * ax + fyw * bx, hy = fxw * ay + fyw * by;

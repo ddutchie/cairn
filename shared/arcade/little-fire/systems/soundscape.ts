@@ -31,7 +31,7 @@ const REFLECTION_TICKS = 21;
 
 export type SoundCtx = Pick<SimCtx,
   | "realm" | "cycleTick" | "armor" | "heroClass" | "trees" | "village" | "afterlife" | "animT" | "bridgeDeckAt" | "cave" | "cavePathOpen" | "cozyMode" | "currentZone" | "day" | "enemies" | "events"
-  | "fire" | "hero" | "closedGateTiles" | "stage" | "isWater" | "npcUnlock" | "npcs" | "phase" | "rimNomad" | "riverCenterY" | "rocks"
+  | "fire" | "hero" | "listener" | "isLocal" | "closedGateTiles" | "stage" | "isWater" | "npcUnlock" | "npcs" | "phase" | "rimNomad" | "riverCenterY" | "rocks"
   | "snowDepthAt" | "soundRand" | "state" | "surfaceZ" | "t" | "torches" | "villageDressing" | "villageHome" | "villageStage" | "weather" | "zoneAt">;
 
 /**
@@ -75,7 +75,7 @@ export class SoundSystem {
 
   soundAt(event: LittleFireCue["event"], source: { x: number; y: number; z?: number }, level = 1): void {
     const { x, y } = source;
-    const distance = Math.hypot(x - this.ctx.hero.x, y - this.ctx.hero.y);
+    const distance = Math.hypot(x - this.ctx.listener.x, y - this.ctx.listener.y);
     if (distance >= 240) {
       this.cueStats.distant++;
       return;
@@ -108,9 +108,9 @@ export class SoundSystem {
       : falloff * (blocked ? 0.45 : 1));
     // Air takes the top end off far sounds; rock in the way takes more.
     const muffle = clamp(distance / 240 * 0.45 + (blocked ? 0.5 : 0), 0, 1);
-    const dx = clamp((x - this.ctx.hero.x) / 240, -1, 1);
-    const dy = clamp((y - this.ctx.hero.y) / 240, -1, 1);
-    const dz = source.z !== undefined ? clamp((source.z - this.ctx.hero.z) / 120, -1, 1) : 0;
+    const dx = clamp((x - this.ctx.listener.x) / 240, -1, 1);
+    const dy = clamp((y - this.ctx.listener.y) / 240, -1, 1);
+    const dz = source.z !== undefined ? clamp((source.z - this.ctx.listener.z) / 120, -1, 1) : 0;
     const cue: LittleFireCue = { event, x, y, gain, pan: this.soundPan(x, y), muffle, dx, dy, dz };
     if (event.startsWith("foe-ambient-") || event in FOLEY || event.startsWith("voice-")) {
       cue.take = this.voiceTakes.get(event) ?? 0;
@@ -125,21 +125,21 @@ export class SoundSystem {
     if (isReflectiveImpact(event) && (arcadeFx().acoustics || arcadeFx().debug3d === "acoustics")) {
       this.impactProbe = {
         source: [x, y, (source.z ?? this.ctx.surfaceZ(x, y)) + 3],
-        listener: [this.ctx.hero.x, this.ctx.hero.y, this.ctx.hero.z + 11],
+        listener: [this.ctx.listener.x, this.ctx.listener.y, this.ctx.listener.z + 11],
         unitsPerMeter: 10,
-        space: this.ctx.cave ?? this.ctx.hero,
+        space: this.ctx.cave ?? this.ctx.listener,
         impact: { event, gain, at: Date.now() },
       };
     }
   }
 
   private soundDirY(x: number, y: number): number {
-    const dx = x - this.ctx.hero.x, dy = y - this.ctx.hero.y;
+    const dx = x - this.ctx.listener.x, dy = y - this.ctx.listener.y;
     return clamp(dy / Math.max(22, Math.hypot(dx, dy)), -0.85, 0.85);
   }
 
   private soundPan(x: number, y: number): number {
-    const dx = x - this.ctx.hero.x, dy = y - this.ctx.hero.y;
+    const dx = x - this.ctx.listener.x, dy = y - this.ctx.listener.y;
     return clamp(dx / Math.max(22, Math.hypot(dx, dy)), -0.85, 0.85);
   }
 
@@ -149,7 +149,7 @@ export class SoundSystem {
       const i = Math.floor((x - traced.originX) / traced.spacing), j = Math.floor((y - traced.originY) / traced.spacing);
       if (i >= 0 && j >= 0 && i < traced.n && j < traced.n) return traced.blocked[j * traced.n + i] === 1;
     }
-    const { x: fromX, y: fromY } = this.ctx.hero;
+    const { x: fromX, y: fromY } = this.ctx.listener;
     const dx = x - fromX, dy = y - fromY;
     const stage = this.ctx.stage;
     if (stage) {
@@ -186,7 +186,7 @@ export class SoundSystem {
   /** The impact still waiting to be measured, dropped once stale or from another space. */
   pendingImpactProbe(): AcousticProbe | undefined {
     const impact = this.impactProbe;
-    if (impact?.impact && (impact.space !== (this.ctx.cave ?? this.ctx.hero) || Date.now() - impact.impact.at > MAX_ECHO_MS)) {
+    if (impact?.impact && (impact.space !== (this.ctx.cave ?? this.ctx.listener) || Date.now() - impact.impact.at > MAX_ECHO_MS)) {
       this.impactProbe = undefined;
     }
     return this.impactProbe;
@@ -216,9 +216,9 @@ export class SoundSystem {
 
   get weaponReflection(): AcousticReflection | undefined {
     const sample = this.acousticSample;
-    if (this.ctx.state !== "play" || !sample || sample.probe.space !== (this.ctx.cave ?? this.ctx.hero) || this.ctx.t - sample.tick > REFLECTION_TICKS) return undefined;
+    if (this.ctx.state !== "play" || !sample || sample.probe.space !== (this.ctx.cave ?? this.ctx.listener) || this.ctx.t - sample.tick > REFLECTION_TICKS) return undefined;
     const [x, y, z] = sample.probe.listener;
-    if (Math.hypot(x - this.ctx.hero.x, y - this.ctx.hero.y, z - this.ctx.hero.z - 11) > 18) return undefined;
+    if (Math.hypot(x - this.ctx.listener.x, y - this.ctx.listener.y, z - this.ctx.listener.z - 11) > 18) return undefined;
     return sample.reflection;
   }
 
@@ -235,7 +235,7 @@ export class SoundSystem {
     const traced = this.freshTraced()?.space;
     if (traced && !(cave && cave.index === cave.regions.length - 1)) return traced;
     if (cave) return cave.index === cave.regions.length - 1 ? "chamber" : cave.index >= CRYPT_FROM ? "crypt" : "cave";
-    return this.ctx.zoneAt(this.ctx.hero.x, this.ctx.hero.y) === "ruins" ? "ruins" : "open";
+    return this.ctx.zoneAt(this.ctx.listener.x, this.ctx.listener.y) === "ruins" ? "ruins" : "open";
   }
 
   get ambience(): AmbienceLevels {
@@ -264,7 +264,7 @@ export class SoundSystem {
     }
     const vh = this.ctx.villageHome;
     const inVillage = !this.ctx.cave && this.ctx.villageStage === "standing" && !!vh
-      && Math.hypot(this.ctx.hero.x - vh.x, this.ctx.hero.y - vh.y) < 220;
+      && Math.hypot(this.ctx.listener.x - vh.x, this.ctx.listener.y - vh.y) < 220;
     const caveSanctuary = !!this.ctx.cave && !!this.ctx.cave.regions[this.ctx.cave.index]?.sanctuary;
     return computeMusicLevels({
       state: this.ctx.state,
@@ -291,10 +291,10 @@ export class SoundSystem {
   private get danger(): number {
     let d = 0;
     for (const e of this.ctx.enemies) {
-      if (e.hp <= 0 || e.dormant || Math.hypot(e.x - this.ctx.hero.x, e.y - this.ctx.hero.y) >= 170) continue;
+      if (e.hp <= 0 || e.dormant || Math.hypot(e.x - this.ctx.listener.x, e.y - this.ctx.listener.y) >= 170) continue;
       d += e.isBoss ? 3 : FOES[e.kind].menace ?? 1;
     }
-    if (d > 0 && this.ctx.hero.hp < this.ctx.hero.maxHp * 0.3) d += 1.5;
+    if (d > 0 && this.ctx.listener.hp < this.ctx.listener.maxHp * 0.3) d += 1.5;
     return d;
   }
 
@@ -348,7 +348,7 @@ export class SoundSystem {
     const surf = { level: 0, pan: 0, dirY: 0, weight: 0 };
     const river = { level: 0, pan: 0, dirY: 0, weight: 0 };
     const mix = (bed: typeof fire, x: number, y: number, reach: number, gain: number) => {
-      const proximity = clamp(1 - Math.hypot(x - this.ctx.hero.x, y - this.ctx.hero.y) / reach, 0, 1);
+      const proximity = clamp(1 - Math.hypot(x - this.ctx.listener.x, y - this.ctx.listener.y) / reach, 0, 1);
       if (proximity <= 0) return;
       const level = proximity * gain * (this.soundObstructed(x, y) ? 0.22 : 1);
       bed.level = Math.max(bed.level, level);
@@ -363,7 +363,7 @@ export class SoundSystem {
     const cave = this.ctx.cave;
     if (cave) {
       if (cave.style.prop === "brazier") {
-        for (const brazier of nearbyCaveScenery(cave.scenery.decor, this.ctx.hero.x, this.ctx.hero.y, 85)) mix(fire, brazier.x, brazier.y, 85, 0.5);
+        for (const brazier of nearbyCaveScenery(cave.scenery.decor, this.ctx.listener.x, this.ctx.listener.y, 85)) mix(fire, brazier.x, brazier.y, 85, 0.5);
       }
       for (const spring of cave.springs) mix(surf, spring.x, spring.y, 95, 0.25);
       for (const fall of cave.falls) mix(surf, fall.x, fall.y, 150, 0.8);
@@ -386,13 +386,13 @@ export class SoundSystem {
     }
     if (this.ctx.rimNomad) mix(fire, this.ctx.rimNomad.fireX, this.ctx.rimNomad.fireY, 115, 0.6);
     for (const torch of this.ctx.torches) mix(fire, torch.x, torch.y, 85, 0.42);
-    for (const x of [this.ctx.hero.x - 36, this.ctx.hero.x, this.ctx.hero.x + 36]) mix(river, x, this.ctx.riverCenterY(x), 95, 0.65);
+    for (const x of [this.ctx.listener.x - 36, this.ctx.listener.x, this.ctx.listener.x + 36]) mix(river, x, this.ctx.riverCenterY(x), 95, 0.65);
     const wind = isGusty(this.ctx.weather) ? 1 : this.ctx.weather === "squall" ? 0.9 : this.ctx.weather === "breeze" ? 0.55 : this.ctx.weather === "snow" ? 0.45 : this.ctx.weather === "mist" ? 0.12 : 0.25;
     // At night the drone sits low on its own and climbs with each foe near; it falls back once they're gone.
     const tension = this.ctx.phase === "night" ? clamp(0.22 + danger * 0.14, 0, 1) : this.ctx.phase === "dusk" ? 0.12 : clamp(danger * 0.1, 0, 0.5);
     // Above the snow line rain falls as snow, so fade out the rain bed as the hero climbs past it.
-    const rainScale = clamp((SNOW_LINE + 3 - this.ctx.hero.z) / 6, 0, 1);
-    const zone = this.ctx.zoneAt(this.ctx.hero.x, this.ctx.hero.y);
+    const rainScale = clamp((SNOW_LINE + 3 - this.ctx.listener.z) / 6, 0, 1);
+    const zone = this.ctx.zoneAt(this.ctx.listener.x, this.ctx.listener.y);
     const blizzard = this.ctx.weather === "blizzard" ? 0.77 : 0;
     const snow = this.ctx.weather === "snow" ? 0.65 : this.ctx.weather === "blizzard" ? 0.35 : 0;
     const mist = this.ctx.weather === "mist" ? 0.72 : 0;
@@ -428,7 +428,7 @@ export class SoundSystem {
     let best = Infinity;
     for (const foe of this.ctx.enemies) {
       if (foe.hp <= 0 || foe.dormant || foe.nest) continue;
-      const distance = Math.hypot(foe.x - this.ctx.hero.x, foe.y - this.ctx.hero.y);
+      const distance = Math.hypot(foe.x - this.ctx.listener.x, foe.y - this.ctx.listener.y);
       if (distance >= 225) continue;
       const def = FOES[foe.kind];
       // Give the whole pack a beat of silence during a warning or strike.
@@ -463,7 +463,7 @@ export class SoundSystem {
   /** A strike the sim chose (storm nights): the flash now, thunder close behind. */
   strike(x: number, y: number): void {
     this.lightning = { t: this.ctx.animT, x, y };
-    const d = Math.hypot(x - this.ctx.hero.x, y - this.ctx.hero.y);
+    const d = Math.hypot(x - this.ctx.listener.x, y - this.ctx.listener.y);
     this.pendingThunder = { at: this.ctx.animT + 4 + Math.round(d * 0.08), x, y };
   }
 
@@ -506,6 +506,7 @@ export class SoundSystem {
   }
 
   exert(): void {
+    if (!this.ctx.isLocal) return;
     const { animT, hero, heroClass } = this.ctx;
     if (animT < this.nextEffort || animT < this.hushUntil || animT < this.voiceUntil) return;
     this.voiceUntil = animT + 42;
@@ -514,6 +515,7 @@ export class SoundSystem {
   }
 
   private dressStep(wet: boolean, bridge = false): void {
+    if (!this.ctx.isLocal) return;
     const { hero, armor, heroClass, animT } = this.ctx;
     if (wet) this.wetUntil = animT + 55;
     if (bridge && animT >= this.nextCreak && animT >= this.hushUntil) {
@@ -653,11 +655,11 @@ export class SoundSystem {
     while (this.stepEchoes.length && this.ctx.animT >= this.stepEchoes[0].at) {
       const echo = this.stepEchoes.shift()!;
       if (this.soundCues.length < 48) {
-        this.soundCues.push({ event: echo.event, x: this.ctx.hero.x, y: this.ctx.hero.y, gain: echo.gain, pan: echo.pan, muffle: 0.7 });
+        this.soundCues.push({ event: echo.event, x: this.ctx.listener.x, y: this.ctx.listener.y, gain: echo.gain, pan: echo.pan, muffle: 0.7 });
       }
     }
     if (this.ctx.state !== "play" || this.ctx.animT < this.nextAmbientCallAt) return;
-    const zone = this.ctx.cave ? this.ctx.currentZone : this.ctx.zoneAt(this.ctx.hero.x, this.ctx.hero.y);
+    const zone = this.ctx.cave ? this.ctx.currentZone : this.ctx.zoneAt(this.ctx.listener.x, this.ctx.listener.y);
     const { hero, fire } = this.ctx;
     const riverY = this.ctx.cave ? Infinity : this.ctx.riverCenterY(hero.x);
     // Leave room for combat tells and the existing low-fuel sputter.
@@ -688,8 +690,8 @@ export class SoundSystem {
       if (rock) return this.soundAt(zone === "crags" ? "amb-scree" : "amb-ruin", rock);
     }
     const at = {
-      x: this.ctx.hero.x + Math.cos(pick.angle) * pick.distance,
-      y: this.ctx.hero.y + Math.sin(pick.angle) * pick.distance,
+      x: this.ctx.listener.x + Math.cos(pick.angle) * pick.distance,
+      y: this.ctx.listener.y + Math.sin(pick.angle) * pick.distance,
     };
     if (wildlife || pick.call === "amb-leaves" || pick.call === "amb-branch-creak" || pick.call === "amb-wind-gust") {
       const tree = this.ctx.trees.find(t => t.hp > 0 && Math.hypot(t.x - at.x, t.y - at.y) < 60);

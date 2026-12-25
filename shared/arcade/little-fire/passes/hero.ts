@@ -8,6 +8,9 @@ import { clamp } from "../../pixel/kinds";
 import type { Cam3D } from "../../pixel/raster3d";
 import { drawMovingRig, humanoidPose, idleLayer, posePart, type RigKit, type RigPose } from "../../pixel/rig";
 import type { HeroClass } from "../models";
+import { LIFT_TICKS } from "../group";
+import type { Player } from "../player";
+import type { LittleFireSim } from "../sim";
 import type { FrameCtx } from "./frame";
 
 export type HeroFrame = Pick<FrameCtx,
@@ -121,6 +124,46 @@ export function drawHero(f: HeroFrame): void {
   drawHeroSkillWisps(f, f.cam, x, y, h.z + zOff);
 }
 
+/** Work on each friend in the run in turn: `s.hero`, their class and gear are theirs meanwhile. */
+export function eachFriend(s: LittleFireSim, work: (friend: Player) => void): void {
+  if (s.players.length === 1) return;
+  for (const player of s.players) if (player !== s.local) s.asPlayer(player, () => work(player));
+}
+
+/** Each friend's walk easing between frames; the local hero's is the renderer's own. */
+const strides = new WeakMap<Player, { lastWalk: number; heroMove: number }>();
+
+export function drawFriends(f: HeroFrame): void {
+  const { lastWalk, heroMove } = f;
+  eachFriend(f.sim, friend => {
+    const stride = strides.get(friend) ?? { lastWalk: friend.body.walkPhase, heroMove: 0 };
+    f.lastWalk = stride.lastWalk;
+    f.heroMove = stride.heroMove;
+    drawHero(f);
+    stride.lastWalk = f.lastWalk;
+    stride.heroMove = f.heroMove;
+    strides.set(friend, stride);
+  });
+  f.lastWalk = lastWalk;
+  f.heroMove = heroMove;
+}
+
+/** A name over each friend, their health while hurt, and how far a fallen one has been lifted. */
+export function drawFriendTags(f: Pick<FrameCtx, "sim" | "toScreen2D" | "rect" | "textC">, cam: Cam3D): void {
+  const s = f.sim;
+  if (s.players.length === 1) return;
+  for (const { body, name, color, fallen, lift } of s.players) {
+    if (body === s.local.body && !fallen) continue;
+    const sp = f.toScreen2D(cam, body.x, body.y, body.z + (fallen ? 14 : 26));
+    if (!sp) continue;
+    f.textC(fallen ? `${name} · ${lift ? "LIFTING" : "FALLEN"}` : name, sp.x, sp.y - 8, fallen ? "#ff4d6d" : color);
+    const full = fallen ? lift / LIFT_TICKS : body.hp / body.maxHp;
+    if (!fallen && full >= 1) continue;
+    f.rect(sp.x - 12, sp.y - 1, 24, 4, "#05070d", 0.85);
+    f.rect(sp.x - 11, sp.y, Math.round(22 * full), 2, fallen ? "#8dff9a" : color);
+  }
+}
+
 /** Orbiting glowing wisps around the hero indicating ready/active class skills (surface and cave). */
 export function drawHeroSkillWisps(f: Pick<HeroFrame, "sim" | "fb">, cam: HeroFrame["cam"], x: number, y: number, baseZ: number): void {
   const s = f.sim, fb = f.fb;
@@ -208,7 +251,7 @@ export function drawHealGlow(f: Pick<HeroFrame, "fb" | "sim">, cam: Cam3D): void
 export function drawKnockdownStars(f: HeroFrame, cam: Cam3D): void {
   const s = f.sim;
   // No dizzy stars over a hero lying out a fall: they are out cold, then waking.
-  if (s.hero.knockdownTimer > 0 && !s.heroFalling) {
+  if (s.hero.knockdownTimer > 0 && !s.heroFalling && !s.heroDown) {
     const sp = f.toScreen2D(cam, s.hero.x, s.hero.y, s.hero.z + 12);
     if (sp) {
       for (let i = 0; i < 3; i++) {

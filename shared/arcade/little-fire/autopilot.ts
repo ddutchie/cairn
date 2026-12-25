@@ -16,6 +16,7 @@ import { trapHoldsWay } from "./cave-traps";
  * routing across the river); the sim's own auto-attack/auto-chop handles
  * firing, so the policy only decides where to stand and when to spend wood.
  */
+import { FALLEN_TICKS, LIFT_REACH } from "./group";
 import { isSnowy, weatherForDay } from "./weather";
 import { HERO_SPECS, type HeroClass } from "./models";
 import { CYCLE_FRAMES, DUSK_FRAC, FIRE_FEED_RANGE, NIGHT_FRAC, WOOD_FUEL, WORLD_R, type EdgeEvent, type LittleFireSim, type NpcTradeAction, type WandererCamp } from "./sim";
@@ -80,7 +81,9 @@ export class Autopilot {
       sim.swearOath(-1);
       return;
     }
-    if (sim.state !== "play" || sim.cozyMode || sim.npcUnlock || sim.npcTrade || sim.nomadTrade || sim.showMap || sim.showSheet) return;
+    if (sim.state !== "play") return;
+    // Playing a friend, it has nothing to do with this device's panels.
+    if (sim.isLocal && (sim.cozyMode || sim.npcUnlock || sim.npcTrade || sim.nomadTrade || sim.showMap || sim.showSheet)) return;
     if (sim.hasForgedWeapon && sim.weapon !== "forge") sim.equipItem("forge");
     if (sim.ownedEquipment.includes("trailcoat") && sim.armor === "clothes") {
       const armor = sim.heroClass === "melee" && sim.ownedEquipment.includes("hearthplate") ? "hearthplate" : "trailcoat";
@@ -93,6 +96,7 @@ export class Autopilot {
       this.excursion = null;
       this.treeId = null;
     }
+    if (this.liftFriend(sim)) return;
     const fuelTarget = sim.phase === "night" ? sim.fire.maxFuel * this.feedThreshold : sim.fire.maxFuel - WOOD_FUEL / 2;
     // A storm is coming: put the windbreak up before stoking.
     if (sim.phase !== "day" && sim.canBuildWindbreak) sim.buildWindbreak();
@@ -105,6 +109,18 @@ export class Autopilot {
     } else this.dayMove(sim);
 
     this.focusFire(sim);
+  }
+
+  /** Go and stand by a fallen friend, unless the fire can't spare it. True while on the way or lifting. */
+  private liftFriend(sim: LittleFireSim): boolean {
+    if (!sim.shared || (sim.fire.lit && sim.fire.fuel < sim.fire.maxFuel * 0.2)) return false;
+    const h = sim.hero;
+    const friend = sim.players.find(p => p.fallen > 0 && p.fallen < FALLEN_TICKS && Math.hypot(p.body.x - h.x, p.body.y - h.y) < 420);
+    if (!friend) return false;
+    if (Math.hypot(friend.body.x - h.x, friend.body.y - h.y) > LIFT_REACH - 6) this.travelTo(sim, friend.body.x, friend.body.y);
+    else sim.moveTarget = null;
+    this.focusFire(sim);
+    return true;
   }
 
   /** Focus fire like a competent player: prefer the boss and anything chewing

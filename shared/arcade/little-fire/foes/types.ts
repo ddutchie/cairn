@@ -99,6 +99,10 @@ export interface FoeCtx {
   /** Whether a foe on foot can stand here. */
   standable(x: number, y: number): boolean;
   surfaceZ(x: number, y: number, z?: number): number;
+  /** The hero has fallen and waits for a friend: the run goes on. */
+  readonly heroDown: boolean;
+  /** Do `work` with `hero` as each hero still standing, for a blow that covers ground. */
+  eachStanding(work: () => void): void;
   /** A blow on the hero or the fire, with its screen shake. True when it ends the run. */
   strikeHero(damage: number, shake?: number): boolean;
   strikeFire(damage: number, shake?: number): boolean;
