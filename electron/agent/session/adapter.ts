@@ -91,7 +91,7 @@ export function createAdapter(sessionId: string, now: () => number = Date.now, r
         break;
       case "tool/result": {
         streamStart = now(); // the next model request starts once the tools are back
-        const cairnRef = event.isError ? undefined : extractCairnRef(event.name, event.text);
+        const cairnRef = event.isError ? undefined : event.ref ?? extractCairnRef(event.name, event.text);
         events.push(ev("tool/result", {
           callId: event.callId, name: event.name, args: args.get(event.callId),
           ...(event.isError ? { error: event.text, ok: false } : { output: event.text, ok: true }),
@@ -99,11 +99,8 @@ export function createAdapter(sessionId: string, now: () => number = Date.now, r
         }));
         // After a note write, push fresh content so a plan's task list updates live.
         if (readNote && !event.isError && (event.name === "ensure_note" || event.name === "edit_note")) {
-          try {
-            const id = (JSON.parse(event.text) as { id?: unknown }).id;
-            const content = typeof id === "string" ? readNote(id) : undefined;
-            if (typeof id === "string" && content !== undefined) projections.push(makeSessionProjection(sessionId, "note-updated", { noteId: id, content }));
-          } catch { /* non-JSON output */ }
+          const content = cairnRef && readNote(cairnRef.id);
+          if (cairnRef && content !== undefined) projections.push(makeSessionProjection(sessionId, "note-updated", { noteId: cairnRef.id, content }));
         }
         args.delete(event.callId);
         break;

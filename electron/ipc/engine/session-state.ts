@@ -51,7 +51,7 @@ export interface SessionState {
   /** What the usage recorder bills this session's turns to. */
   usage?: UsageMeta;
   /** What each file held when the session last read or wrote it (see the file tools). */
-  observed?: Map<string, string>;
+  observed?: Map<string, import("../../agent/index").ObservedFile>;
   /** The People flag as first seen, so the session's tool list stays the same if it is switched mid-conversation (prompt cache). */
   people?: boolean;
   /** Outstanding `ask_questions` cards, by tool call id. */

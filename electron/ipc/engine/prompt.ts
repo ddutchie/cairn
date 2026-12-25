@@ -154,7 +154,7 @@ async function runEnginePromptInner(a: EnginePromptArgs): Promise<void> {
     source: a.usageSource ?? (chat ? "chat" : "coding"), workspaceId: a.workspaceId ?? "", projectId: a.projectId,
     provider: a.llmConfig.provider, model: a.llmConfig.model, baseUrl: a.llmConfig.baseUrl,
   };
-  const observed = (st.observed ??= new Map<string, string>());
+  const observed = (st.observed ??= new Map());
   const role = a.role ?? "default";
   const planning = a.sessionMode === "plan" && !chat && role === "default";
   const prepared = prepareAttachments(a.prompt, a.attachments);

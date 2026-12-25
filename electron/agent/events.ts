@@ -3,6 +3,7 @@
  * these events and every projection (live UI, replay, stats) is a fold over
  * them. See docs/plans/agent-engine-design.md §1.
  */
+import type { CairnRef } from "../../shared/agent/cairn-ref";
 import type { RetryReason } from "../../shared/agent/retry";
 import type { AssistantMessage, JsonObject } from "@earendil-works/pi-ai";
 import type { AskSpec } from "./gate";
@@ -56,7 +57,8 @@ export type AgentEvent =
   | { type: "approval/decided"; callId: string; approved: boolean; by: DecisionSource; reason?: string; ruleId?: string; grant?: GrantKind }
   /** `callId`: the approved call this grant came from. */
   | { type: "rule/added"; rule: Rule; callId?: string }
-  | { type: "tool/result"; callId: string; name: string; text: string; isError: boolean }
+  /** `ref`: the note or task the result is about, when `text` was cut and no longer says. */
+  | { type: "tool/result"; callId: string; name: string; text: string; isError: boolean; ref?: CairnRef }
   | { type: "auto/paused"; reason: string }
   /** Waiting before a failed request is sent again. No `maxAttempts` while offline, which is limited by time. */
   | { type: "retry"; reason: RetryReason; attempt: number; maxAttempts?: number; delayMs: number; error: string }

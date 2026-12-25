@@ -77,6 +77,10 @@ const EXTRA_OVERFLOW = /exceeded the model's context size/i;
 export const isOverflow = (message: AssistantMessage, contextWindow: number): boolean =>
   isContextOverflow(message, contextWindow) || (message.stopReason === "error" && EXTRA_OVERFLOW.test(message.errorMessage ?? ""));
 
+/** The same, from the error text alone. */
+export const isOverflowError = (errorMessage: string): boolean =>
+  isOverflow({ role: "assistant", content: [], stopReason: "error", errorMessage } as unknown as AssistantMessage, 0);
+
 // ── user content ─────────────────────────────────────────────────────────
 
 /** Text alone stays a string; attached images make it a block list. */

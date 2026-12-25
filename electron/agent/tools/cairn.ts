@@ -9,7 +9,7 @@ import * as z from "zod";
 import { executeTool } from "./cairn-executor";
 import type { LLMConfig } from "../../lib/llm";
 import type { ChatRequest } from "../../lib/chat-prompt";
-import { CHAT_QUERY_DB_DESCRIPTION, compactToolSchemas, TOOL_SCHEMAS, toolParametersJsonSchema } from "../host-store";
+import { CHAT_QUERY_DB_DESCRIPTION, compactToolSchemas, findLiveNoteByTitle, TOOL_SCHEMAS, toolParametersJsonSchema } from "../host-store";
 import { APPROVAL_SAFE_TOOLS, PEOPLE_READ_ACTIONS, approvalPreview, confirmsByDefault } from "../../../shared/agent/tool-risk";
 import { defineTool, type AgentTool, type ToolContext } from "../tool-types";
 import type { RiskInfo } from "../rules";
@@ -32,6 +32,19 @@ const ASK_QUESTIONS_DESCRIPTION =
 
 /** Tools whose result the chat draws as a card: cut JSON would leave no card. */
 const CARD_TOOLS = new Set(["propose_tasks", "suggest_connections", "ask_questions"]);
+
+/**
+ * Why replacing a note's text is refused: the note is too long for one result, so the model may
+ * have seen only its start and end, and rewriting it from that would lose the middle.
+ */
+function longNoteRefusal(db: Database.Database, args: Record<string, unknown>, maxResultChars = Infinity): string | undefined {
+  if (typeof args.content !== "string" || args.overwrite === true) return undefined;
+  const existing = findLiveNoteByTitle(db, String(args.projectId), String(args.title));
+  const text = typeof existing?.content === "string" ? existing.content : "";
+  // As get_item sends it: JSON, with the note's other fields around it.
+  if (JSON.stringify(text).length + 1_000 <= maxResultChars) return undefined;
+  return `"${String(args.title)}" is too long to read in one go, so replacing its text could lose parts you haven't seen. Change it with edit_note, or read all of it first and pass overwrite:true.`;
+}
 
 export function cairnRisk(name: string, args: Record<string, unknown> = {}): RiskInfo {
   if (APPROVAL_SAFE_TOOLS.has(name)) return { class: "READ" };
@@ -69,6 +82,8 @@ export function cairnTools(deps: CairnToolDeps, opts: { exclude?: ReadonlySet<st
             }
           }
         }
+        const refusal = name === "ensure_note" ? longNoteRefusal(deps.getDb(), args as Record<string, unknown>, ctx.maxResultChars) : undefined;
+        if (refusal) return fail(refusal);
         const out = await executeTool(
           deps.getDb(), deps.req, deps.workspacePath, deps.llmConfig, name, args as Record<string, unknown>,
           undefined, deps.getWin, undefined, ctx.callId,

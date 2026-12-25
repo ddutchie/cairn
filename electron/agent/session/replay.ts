@@ -116,7 +116,7 @@ export function replayFromRecords(
         if (call) {
           if (event.isError) { call.ok = false; call.error = event.text; } else {
             call.ok = true; call.output = event.text;
-            const ref = extractCairnRef(event.name, event.text);
+            const ref = event.ref ?? extractCairnRef(event.name, event.text);
             if (ref) call.cairnRef = ref;
           }
         }

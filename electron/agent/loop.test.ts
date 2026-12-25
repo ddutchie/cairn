@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { applyCompaction, type CompactionTrigger } from "./context";
 import type { AgentEvent } from "./events";
 import type { Gate } from "./gate";
+import { createAdapter } from "./session/adapter";
+import { replayFromRecords } from "./session/replay";
 import { runTurn } from "./loop";
 import { repairInterrupted } from "./repair";
 import { createReviewerState, type Reviewer } from "./reviewer";
@@ -96,6 +98,26 @@ describe("runTurn: basics", () => {
     expect(ofType(events, "error")[0].message).toContain("invalid api key");
     expect(types(events)).not.toContain("retry");
     expect(events.at(-1)).toEqual({ type: "turn/end", reason: "error" });
+  });
+});
+
+describe("runTurn: long results", () => {
+  it("keeps the link to the note a cut result was about, live and in history", async () => {
+    const h = makeHarness();
+    const getItem = defineTool({
+      name: "get_item", description: "Read a note", parameters: Type.Object({}), risk: () => ({ class: "READ" }),
+      execute: async () => ({ content: JSON.stringify({ type: "note", id: "n1", title: "Plan", content: "x".repeat(200_000) }) }),
+    });
+    h.faux.setResponses([toolUse(call("get_item", {}, "c1")), fauxAssistantMessage("done")]);
+    const events = await drive(runTurn(h.opts({ tools: [getItem] })));
+    const result = ofType(events, "tool/result")[0];
+    const ref = { type: "note", id: "n1", title: "Plan" };
+    expect(result.text).toContain("result cut");
+    expect(result.ref).toEqual(ref);
+    const shown = createAdapter("s", () => 1)(result).events[0] as unknown as { data: { meta?: unknown } };
+    expect(shown.data.meta).toEqual({ cairnRef: ref });
+    const replayed = JSON.stringify(replayFromRecords(events.map((event, i) => ({ seq: i, time: i, event })) as never));
+    expect(replayed).toContain('"cairnRef":{"type":"note","id":"n1","title":"Plan"}');
   });
 });
 
@@ -218,6 +240,15 @@ describe("runTurn: compaction", () => {
     expect(ofType(events, "retry").map((r) => r.reason)).toEqual(["offline", "offline"]);
     expect(types(events)).not.toContain("error");
     expect(events.at(-1)).toEqual({ type: "turn/end", reason: "stop" });
+  });
+
+  it("doesn't send a summary request again when it was too long", async () => {
+    const h = makeHarness();
+    h.faux.setResponses([fail("prompt is too long: 9000 tokens")]);
+    let tries = 0;
+    const events = await drive(runTurn(h.opts({ sleep: noWait, compaction: { compact: async () => { tries++; throw new Error("500: exceeded the model's context size"); } } })));
+    expect(tries).toBe(1);
+    expect(types(events)).not.toContain("retry");
   });
 
   it("gives up with an overflow end when compaction cannot help", async () => {

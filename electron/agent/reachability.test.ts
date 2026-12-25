@@ -29,4 +29,19 @@ describe("isOffline", () => {
       expect(after).toBe(api === "google-generative-ai" ? undefined : "7");
     } finally { server.close(); }
   });
+
+  it("remembers a Gemini host from a reply that worked", async () => {
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(`data: ${JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text: "hi" }] }, finishReason: "STOP" }] })}\n\n`);
+    });
+    await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
+    try {
+      const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+      const { model, streamFn } = createRouteStream({ api: "google-generative-ai", baseUrl, model: "m", apiKey: "k" });
+      const reply = await streamFn(model, { systemPrompt: "", messages: [{ role: "user", content: "hi", timestamp: 1 }] }).result();
+      expect(reply.stopReason).toBe("stop");
+      expect(isOffline(NOT_FOUND, baseUrl, up)).toBe(true);
+    } finally { server.close(); }
+  });
 });

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
-import { claimTakenMessage, _resetChatMessageQueues, queuedFor, useChatMessageQueue, useQueueDrain, waitForSessionIdle } from "./useChatMessageQueue";
+import { claimTakenMessage, _resetChatMessageQueues, queuedFor, useChatMessageQueue, useQueueDrain, waitForSessionIdle, waitsForReply } from "./useChatMessageQueue";
 import { useSessionConversation } from "./useSessionConversation";
 
 afterEach(() => {
@@ -142,5 +142,14 @@ describe("offering the queue to a running turn", () => {
     expect(result.current.queued.map((m) => m.id)).toEqual(["2"]);
     expect(claimTakenMessage("1")?.content).toBe("1");
     expect(claimTakenMessage("1")).toBeUndefined();
+  });
+});
+
+describe("waitsForReply", () => {
+  it("holds back commands, voice and questions about the graph", () => {
+    expect(waitsForReply({ content: "use blue" })).toBe(false);
+    expect(waitsForReply({ content: " /compact" })).toBe(true);
+    expect(waitsForReply({ content: "hi", context: "spoken" })).toBe(true);
+    expect(waitsForReply({ content: "What links to this?", onGraph: true })).toBe(true);
   });
 });

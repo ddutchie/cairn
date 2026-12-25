@@ -1,9 +1,14 @@
+import { mkdtempSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { isOverflow } from "../agent/context";
 import { buildToolset } from "../agent/tools/index";
+import { cairnTools } from "../agent/tools/cairn";
+import { createNote } from "../db/queries";
 import { runQuery, SQL_TABLES } from "../mcp/tools/sql";
-import { makeDb } from "../test-support/db";
+import { makeDb, seedProject, seedWorkspace } from "../test-support/db";
 import { seedLeo } from "../persona-evals/personas";
 import { COMPACT_CHAT_MAX_CONTEXT, usesCompactChatTools } from "../../shared/models/model-catalog";
 import { buildCompactSystemPrompt, COMPACT_SQL_TABLES, CHAT_QUERY_DB_DESCRIPTION, compactToolSchemas } from "./compact-tools";
@@ -105,5 +110,27 @@ describe("query_db in the full chat set", () => {
     expect(CHAT_QUERY_DB_DESCRIPTION).toContain("task_cards(id, title");
     expect(CHAT_QUERY_DB_DESCRIPTION).not.toContain("(see get_db_schema)");
     expect(CHAT_QUERY_DB_DESCRIPTION).toContain("call get_db_schema only for others");
+  });
+});
+
+describe("replacing a note's text", () => {
+  it("refuses while the note is too long to have been read whole, and offers a way that works", async () => {
+    const db = makeDb();
+    seedWorkspace(db); seedProject(db);
+    const projectId = "proj1";
+    createNote(db, { id: "long", projectId, workspaceId: "ws1", title: "Long", content: "a".repeat(20_000) });
+    createNote(db, { id: "short", projectId, workspaceId: "ws1", title: "Short", content: "a".repeat(5_000) });
+    const workspacePath = mkdtempSync(path.join(os.tmpdir(), "compact-notes-"));
+    const tool = cairnTools({ getDb: () => db, req: { message: "", threadId: "t" }, workspacePath, llmConfig: {} as never }, { compact: true }).find((t) => t.name === "ensure_note")!;
+    const write = (title: string, extra = {}) => tool.execute({ projectId, title, content: "z".repeat(9_000), ...extra } as never, { sessionId: "s", callId: "c", workspaceRoot: "/", maxResultChars: 15_000 });
+
+    const refused = await write("Long");
+    expect(refused.isError).toBe(true);
+    expect(refused.content).toContain("overwrite:true");
+    // What the message asks for is something a small model's tools list.
+    expect((tool.parameters as { properties: object }).properties).toHaveProperty("overwrite");
+    expect((await write("Long", { overwrite: true })).isError).toBeFalsy();
+    expect((await write("Short")).isError).toBeFalsy();
+    expect((await write("New")).isError).toBeFalsy();
   });
 });

@@ -52,7 +52,7 @@ const COMPACT_TOOLS: readonly CompactTool[] = [
   { name: "query_db", description: QUERY_DB_DESCRIPTION, args: ["sql", "limit"] },
   { name: "search_notes", args: ["query", "projectId", "mode", "folder", "tag", "limit"] },
   { name: "get_item" },
-  { name: "ensure_note", description: "Create a note, or update the one with the same title in the project. content replaces the note's text; omit it to keep the text.", args: ["projectId", "title", "content", "folder", "tagNames"] },
+  { name: "ensure_note", description: "Create a note, or update the one with the same title in the project. content replaces the note's text; omit it to keep the text.", args: ["projectId", "title", "content", "folder", "tagNames", "overwrite"] },
   { name: "edit_note" },
   { name: "create_task", args: ["projectId", "title", "description", "priority", "dueDate", "columnType", "tagNames"] },
   { name: "update_tasks", args: ["cardIds", "title", "description", "priority", "dueDate", "columnType", "assignee", "archived", "tagNames", "blockedBy", "unblockFrom"] },

@@ -10,7 +10,7 @@ import { useCairnStore } from "@/store";
 import { chatSessionId } from "../../../../shared/agent/session-identity";
 import { useShallow } from "zustand/react/shallow";
 import { useChatStream } from "@/hooks/useChatStream";
-import { useChatMessageQueue, queuedFor, waitForSessionIdle, type QueuedMessage } from "@/hooks/useChatMessageQueue";
+import { useChatMessageQueue, queuedFor, waitForSessionIdle, type QueuedMessage, waitsForReply } from "@/hooks/useChatMessageQueue";
 import { buildGraphContext } from "@/components/graph/graph-ai-utils";
 import { useGraphData } from "@/hooks/useGraphData";
 import { ipcResult } from "@/store/ipc";
@@ -582,10 +582,10 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
     if (!fromQueue && isLoadingRef.current) {
       if (!content.trim() && attachments.length === 0) return;
       const queuedThread = targetThreadId;
-      const waits = opts.context !== undefined || content.trim().startsWith("/");
+      const waits = waitsForReply({ content, context: opts.context, onGraph: isView(activeView, "graph") });
       enqueue({
         id: id(), content, threadId: queuedThread, attachments, context: opts.context,
-        // The running reply can take it at its next step. Voice follows whole turns, and a command is not a message.
+        // The running reply can take it at its next step.
         ...(waits ? {} : { steer: { sessionId: chatSessionId(queuedThread), workspaceId: activeWorkspaceId ?? undefined, prompt: () => {
           const s = useCairnStore.getState();
           const projectId = s.chatThreads.find((t) => t.id === queuedThread)?.projectId;

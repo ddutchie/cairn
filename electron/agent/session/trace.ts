@@ -45,6 +45,7 @@ export function createTraceAdapter(parentId: string, childId: string) {
         projections.push(trace({
           trace: "tool-done", tool: names.get(event.callId) ?? event.name, callId: event.callId, ok: !event.isError,
           ...(event.isError ? { error: event.text || "tool error" } : { output: event.text }),
+          ...(event.ref ? { cairnRef: event.ref } : {}),
         }));
         break;
       case "approval/asked": {

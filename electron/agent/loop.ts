@@ -28,7 +28,7 @@ import {
 import { abortableSleep, createRetryPlan, DEFAULT_RETRY, requestedDelayMs, type RetryPolicy } from "../../shared/agent/retry";
 import type { AgentEvent, DecisionSource, UserImage } from "./events";
 import { FULL_OUTPUT_TOOL, limitOutput, resultLimit } from "./tool-output";
-import { contextTokens, estimateAll, isOverflow, usedTokens, userContent, withContext, type CompactionResult, type CompactionTrigger } from "./context";
+import { contextTokens, estimateAll, isOverflow, isOverflowError, usedTokens, userContent, withContext, type CompactionResult, type CompactionTrigger } from "./context";
 import { Gate, type AskInput } from "./gate";
 import type { TurnHooks } from "./hooks";
 import { callSignature, decide, type Decision, type PolicyMode } from "./policy";
@@ -36,6 +36,7 @@ import { repairInterrupted } from "./repair";
 import { createReviewerState, recordVerdict, type Reviewer, type ReviewerState } from "./reviewer";
 import { grantRule, offeredGrants, type GrantKind, type RiskInfo, type RuleStore } from "./rules";
 import type { AgentTool, ToolOutput } from "./tool-types";
+import { extractCairnRef, type CairnRef } from "../../shared/agent/cairn-ref";
 import { measureRequest } from "./request-measure";
 import { isOffline } from "./reachability";
 import type { SessionUsageBreakdown } from "../../shared/agent/session-wire";
@@ -250,7 +251,8 @@ export async function* runTurn(o: TurnOptions): AsyncGenerator<AgentEvent> {
         return true;
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        if (!o.signal?.aborted && (yield* waitToRetry(o, plan, message))) continue;
+        // Too long to summarize stays too long, however often it is sent.
+        if (!o.signal?.aborted && !isOverflowError(message) && (yield* waitToRetry(o, plan, message))) continue;
         yield { type: "compaction/failed" };
         if (!o.signal?.aborted) yield { type: "error", message: `Compaction failed: ${message}` };
         return false;
@@ -371,6 +373,7 @@ async function* runToolCalls(
 
   // Phase 2: run what was approved. Consecutive `parallel` tools overlap.
   const outputs = new Map<string, ToolOutput>();
+  const refs = new Map<string, CairnRef>();
   const runnable = prepared.filter((p) => !p.refusal && p.tool);
   for (let i = 0; i < runnable.length;) {
     const batch = [runnable[i]];
@@ -384,7 +387,10 @@ async function* runToolCalls(
         const max = resultLimit(o.model.contextWindow, p.tool!.maxResultChars);
         const out = await p.tool!.execute(p.args, { sessionId: o.sessionId, callId: p.call.id, signal: o.signal, workspaceRoot: o.workspaceRoot, readOnly: p.readOnly, maxResultChars: max });
         // Saved only where the model has the tool to read it back.
-        outputs.set(p.call.id, await limitOutput(out, max, toolMap.has(FULL_OUTPUT_TOOL) ? o.saveOutput : undefined));
+        const limited = await limitOutput(out, max, toolMap.has(FULL_OUTPUT_TOOL) ? o.saveOutput : undefined);
+        outputs.set(p.call.id, limited);
+        const ref = limited !== out && !out.isError ? extractCairnRef(p.call.name, textOf(out)) : undefined;
+        if (ref) refs.set(p.call.id, ref);
       } catch (err) {
         outputs.set(p.call.id, { content: `Tool error: ${err instanceof Error ? err.message : String(err)}`, isError: true });
       }
@@ -403,7 +409,8 @@ async function* runToolCalls(
       if (post.block) { text = `Blocked by PostToolUse hook: ${post.block}`; isError = true; original = undefined; }
       else if (post.context) { text = `${text}\n\n<hook_context>\n${post.context}\n</hook_context>`; original = undefined; }
     }
-    yield { type: "tool/result", callId: p.call.id, name: p.call.name, text, isError };
+    const ref = isError ? undefined : refs.get(p.call.id);
+    yield { type: "tool/result", callId: p.call.id, name: p.call.name, text, isError, ...(ref ? { ref } : {}) };
     messages.push(resultMessage(p.call, text, isError, original));
   }
   return messages;

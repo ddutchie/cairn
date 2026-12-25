@@ -55,6 +55,13 @@ const offeredTo = new Map<string, { sessionId: string; workspaceId?: string }>()
 const taken = new Map<string, QueuedMessage>();
 let watching = false;
 
+/** Whether a queued chat message has to wait for the reply to end instead of joining it. */
+export function waitsForReply(m: { content: string; context?: string; onGraph?: boolean }): boolean {
+  // Voice follows whole turns, a command is not a message, and a graph question is sent with a
+  // system prompt of its own (the graph and the selected node), which a running turn can't change.
+  return m.context !== undefined || m.content.trim().startsWith("/") || m.onGraph === true;
+}
+
 function removeTaken(id: string): QueuedMessage | undefined {
   for (const [key, items] of queues) {
     const item = items.find((q) => q.id === id);

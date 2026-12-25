@@ -201,7 +201,7 @@ export function ensure_note(db: Database.Database, snap: Snapshot, workspacePath
     if (oldLen >= CLOBBER_GUARD_MIN_EXISTING && newLen < oldLen * CLOBBER_GUARD_SHRINK_RATIO) {
       return {
         error: "possible_accidental_overwrite",
-        message: `Refusing to shrink note "${title}" from ${oldLen} to ${newLen} characters. This often means the content arrived truncated. If the shrink is intentional, retry with overwrite:true. To add content instead of replacing, use append_to_note; to edit a section, use patch_note.`,
+        message: `Refusing to shrink note "${title}" from ${oldLen} to ${newLen} characters. This often means the content arrived truncated. If the shrink is intentional, retry with overwrite:true. To add to the note or change a section, use edit_note.`,
         existing_length: oldLen,
         new_length: newLen,
         note_id: existing.id,
