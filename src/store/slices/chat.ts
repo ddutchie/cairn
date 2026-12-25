@@ -515,7 +515,9 @@ export const createChatSlice: StateCreator<CairnStore, [], [], ChatSlice> = (
 
   async compactChatThread(threadId) {
     const messages = get().chatMessages.filter((m) => m.threadId === threadId);
+    const notice = (content: string) => set((s) => ({ chatMessages: [...s.chatMessages, { id: id(), threadId, role: "system", content, createdAt: now() }] }));
     if (messages.length < 4) {
+      notice("Nothing to summarise yet.");
       return;
     }
     const aiConfig = get().aiConfig;
@@ -525,7 +527,7 @@ export const createChatSlice: StateCreator<CairnStore, [], [], ChatSlice> = (
       id: tempId,
       threadId,
       role: "system",
-      content: "Compacting chat history...",
+      content: "Summarising earlier conversation…",
       createdAt: now(),
     };
     set((s) => ({ chatMessages: [...s.chatMessages, tempMsg] }));
@@ -546,10 +548,11 @@ export const createChatSlice: StateCreator<CairnStore, [], [], ChatSlice> = (
       },
     }));
 
-    // Drop the "Compacting…" placeholder regardless of outcome.
+    // Drop the placeholder regardless of outcome.
     set((s) => ({ chatMessages: s.chatMessages.filter((m) => m.id !== tempId) }));
 
-    if ("error" in result) console.warn("[chat] compact failed", result.error);
+    if ("error" in result) notice(`Couldn't summarise the conversation: ${result.error}`);
+    else if (!result.data.compacted) notice("Nothing to summarise yet.");
     else {
       // Reload this thread's messages from the (now compacted) engine session log so
       // the summary node + retained tail render, and the thread persists across

@@ -1,10 +1,12 @@
 "use client";
 
+import { COMPACTION_ENTRY } from "../../shared/agent/compaction";
 import { useLayoutEffect, useRef } from "react";
 import { useCairnStore } from "@/store";
 import type { SuggestedAction, ChatHistoryEntry } from "@/types";
-import { useSessionConversation } from "./useSessionConversation";
-import { isBenignTurnEnd } from "../../shared/agent/turn-end-reason";
+import { claimTakenMessage } from "./useChatMessageQueue";
+import { useSessionConversation, type SessionConversationSnapshot } from "./useSessionConversation";
+import { BLOCKED_MESSAGE_NOTICE, isBenignTurnEnd } from "../../shared/agent/turn-end-reason";
 import { isCairnReadTool } from "../../shared/agent/tool-names";
 import { sessionClient } from "@/lib/ipc/session";
 import type { ConversationLiveToolCall, PendingQuestion as ConversationPendingQuestion, PendingQuestionOption as ConversationPendingQuestionOption } from "@/lib/conversation/message";
@@ -41,6 +43,8 @@ export interface UseChatStreamResult {
   /** Streaming text lives in a store; subscribe with `useLiveStream` (or render via the live bubble). */
   streamStore: import("@/lib/conversation/live-stream-store").LiveStreamStore;
   subagents: import("@/types").ChatSubagent[];
+  /** The model request is waiting to be sent again (offline, a busy provider). */
+  retry: import("../../shared/agent/retry").RetryNotice | null;
   pendingQuestions: PendingQuestion[] | null;
   pendingQuestionCallId: string | undefined;
   sendStream: (req: ChatStreamRequest) => void;
@@ -83,6 +87,16 @@ export function useChatStream(
     if (sessionId?.startsWith("chat-")) return sessionId.slice("chat-".length) || null;
     return threadId;
   };
+  /** Store what the model has said and done so far as a message. */
+  const saveReply = (turnThreadId: string, snapshot: SessionConversationSnapshot, sessionId: string | undefined) => {
+    const assistant = snapshot.assistant;
+    addMessage(turnThreadId, "assistant", snapshot.text, assistant?.contextRefs as never, snapshot.toolCalls as never, stagedActions(sessionId), snapshot.thought, undefined, snapshot.subagents, undefined, undefined, undefined, undefined, snapshot.stats as never);
+    if (assistant?.usage) setThreadUsage(turnThreadId, assistant.usage as never);
+    clearStagedActions(sessionId);
+    if (snapshot.toolCalls.some((tool) => !["suggest_connections", "ask_questions", COMPACTION_ENTRY].includes(tool.tool) && !isCairnReadTool(tool.tool)) || snapshot.subagents.some((agent) => (agent.toolCalls ?? []).some((tool) => !isCairnReadTool(tool.tool)))) {
+      useCairnStore.getState().hydrateFromElectron(true).catch((error) => console.error("[useChatStream] post-write hydrate failed", error));
+    }
+  };
   const controller = useSessionConversation({
     sessionId: threadId ? `chat-${threadId}` : null,
     // Every engine event names its session. An unscoped one would be taken by
@@ -113,6 +127,14 @@ export function useChatStream(
         }
       },
       onUsage: (usage) => { if (threadId) setThreadUsage(threadId, usage as never); },
+      onUserMessage: (message, snapshot, sessionId) => {
+        const turnThreadId = threadForTurn(sessionId);
+        if (!turnThreadId) return;
+        if (snapshot.text.trim() || snapshot.thought?.trim() || snapshot.toolCalls.length || snapshot.subagents.length) saveReply(turnThreadId, snapshot, sessionId);
+        const queued = claimTakenMessage(message.id);
+        addMessage(turnThreadId, "user", queued?.content ?? message.text, undefined, undefined, undefined, undefined, queued?.attachments?.map((a) => ({ url: a.dataUrl, name: a.name, kind: a.kind })));
+        if (message.blocked) addMessage(turnThreadId, "system", BLOCKED_MESSAGE_NOTICE);
+      },
       onTurnEnd: (reason, snapshot, detail, sessionId) => {
         const turnThreadId = threadForTurn(sessionId);
         if (!turnThreadId) return;
@@ -137,14 +159,8 @@ export function useChatStream(
           onTurnFinishedRef.current?.(turnThreadId);
           return;
         }
-        const assistant = snapshot.assistant;
-        addMessage(turnThreadId, "assistant", snapshot.text, assistant?.contextRefs as never, snapshot.toolCalls as never, stagedActions(sessionId), snapshot.thought, undefined, snapshot.subagents, undefined, undefined, undefined, undefined, snapshot.stats as never);
-        if (assistant?.usage) setThreadUsage(turnThreadId, assistant.usage as never);
-        clearStagedActions(sessionId);
+        saveReply(turnThreadId, snapshot, sessionId);
         addFailureNotice();
-        if (snapshot.toolCalls.some((tool) => !["suggest_connections", "ask_questions"].includes(tool.tool) && !isCairnReadTool(tool.tool)) || snapshot.subagents.some((agent) => (agent.toolCalls ?? []).some((tool) => !isCairnReadTool(tool.tool)))) {
-          useCairnStore.getState().hydrateFromElectron(true).catch((error) => console.error("[useChatStream] post-write hydrate failed", error));
-        }
         onTurnFinishedRef.current?.(turnThreadId);
       },
     },

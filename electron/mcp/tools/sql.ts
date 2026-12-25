@@ -287,7 +287,7 @@ function checkTokens(db: Database.Database, tokens: SqlToken[], exposed: Set<str
     const v = t.value;
     if (v === "main" || v === "temp") throw new QueryRefused("Use plain table names (notes, not main.notes).");
     if (v.startsWith("sqlite_") || v.startsWith("pragma_") || forbidden.has(v)) {
-      throw new QueryRefused(`"${t.text}" isn't available. Readable tables: ${[...exposed].join(", ")}. Call get_db_schema for their columns.`);
+      throw new QueryRefused(`"${t.text}" isn't available. Readable tables: ${[...exposed].join(", ")}.`);
     }
   }
   // SQLite reads a string next to "." as a name ('main'.'notes'), which would skip the curated views.
@@ -332,7 +332,7 @@ function checkProgram(db: Database.Database, sql: string, allowedPages: Set<numb
       throw new QueryRefused("Only read queries run here.");
     }
     if ((op.opcode === "OpenRead" || op.opcode === "ReopenIdx") && (op.p3 !== 0 || !allowedPages.has(op.p2))) {
-      throw new QueryRefused("That query reads a table this tool doesn't expose. Call get_db_schema for the readable tables.");
+      throw new QueryRefused("That query reads a table this tool doesn't expose.");
     }
   }
 }

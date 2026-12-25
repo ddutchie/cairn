@@ -9,7 +9,7 @@
  * session is closed, cleared or destroyed. No other module keeps a
  * session-keyed map.
  */
-import type { HostSend } from "../../agent/host";
+import type { ContextFact, HostSend } from "../../agent/host";
 import type { Profile } from "../../agent/loop";
 import type { PermissionPreset } from "../../agent/profiles";
 import type { ChatApprovalPolicy } from "../../../shared/agent/chat-approval";
@@ -27,6 +27,7 @@ export interface SpawnContext {
   profile: Profile;
   route: ModelRoute;
   systemPrompt: string;
+  currentFacts?: () => readonly ContextFact[];
   /** Read when a child starts: the tools its parent has at that moment. */
   tools: () => readonly AgentTool[];
   reasoningEffort?: string;
@@ -49,8 +50,8 @@ export interface SessionState {
   tap?: HostSend;
   /** What the usage recorder bills this session's turns to. */
   usage?: UsageMeta;
-  /** Files the shell tool has touched, for the watcher. */
-  observed?: Set<string>;
+  /** What each file held when the session last read or wrote it (see the file tools). */
+  observed?: Map<string, string>;
   /** The People flag as first seen, so the session's tool list stays the same if it is switched mid-conversation (prompt cache). */
   people?: boolean;
   /** Outstanding `ask_questions` cards, by tool call id. */

@@ -12,7 +12,6 @@
  *    emitted, so a transport answering instantly cannot race the waiter
  */
 import {
-  isContextOverflow,
   validateToolCall,
   type Api,
   type AssistantMessage,
@@ -26,9 +25,10 @@ import {
   type ToolResultMessage,
   type UserMessage,
 } from "@earendil-works/pi-ai";
-import { abortableSleep, DEFAULT_RETRY, isRetryableErrorMessage, retryDelayMs, withJitter, type RetryPolicy } from "../../shared/agent/retry";
+import { abortableSleep, createRetryPlan, DEFAULT_RETRY, requestedDelayMs, type RetryPolicy } from "../../shared/agent/retry";
 import type { AgentEvent, DecisionSource, UserImage } from "./events";
-import { estimateAll, userContent, withContext, type CompactionResult, type CompactionTrigger } from "./context";
+import { FULL_OUTPUT_TOOL, limitOutput, resultLimit } from "./tool-output";
+import { contextTokens, estimateAll, isOverflow, usedTokens, userContent, withContext, type CompactionResult, type CompactionTrigger } from "./context";
 import { Gate, type AskInput } from "./gate";
 import type { TurnHooks } from "./hooks";
 import { callSignature, decide, type Decision, type PolicyMode } from "./policy";
@@ -37,6 +37,7 @@ import { createReviewerState, recordVerdict, type Reviewer, type ReviewerState }
 import { grantRule, offeredGrants, type GrantKind, type RiskInfo, type RuleStore } from "./rules";
 import type { AgentTool, ToolOutput } from "./tool-types";
 import { measureRequest } from "./request-measure";
+import { isOffline } from "./reachability";
 import type { SessionUsageBreakdown } from "../../shared/agent/session-wire";
 
 export type StreamFn = (model: Model<Api>, context: Context, options?: SimpleStreamOptions) => AssistantMessageEventStream;
@@ -48,6 +49,15 @@ export interface Profile {
   mode: PolicyMode;
   deniedTools?: readonly string[];
   externalAlwaysAsks?: boolean;
+}
+
+/** A user message waiting for a running turn. */
+export interface QueuedInput {
+  id: string;
+  input: string;
+  /** Text only the model sees with it. */
+  context?: string;
+  images?: readonly UserImage[];
 }
 
 export interface TurnOptions {
@@ -89,6 +99,11 @@ export interface TurnOptions {
    * the stream starts; it must not change the request, and a throw is ignored.
    */
   onRequest?: (request: { context: Context; model: Model<Api>; options: Omit<SimpleStreamOptions, "signal">; attempt: number }) => void;
+  /**
+   * Messages the user sent while the turn runs. Asked before each step after the first, and before the
+   * first of a turn the user didn't start (a goal round). What it returns must be handed over: it is not offered again.
+   */
+  takeMessages?: () => readonly QueuedInput[];
   /** Pure rewrite of the history sent to the model (e.g. tool-output pruning). The stored history is untouched. */
   transformContext?: (messages: Message[]) => Message[];
   /**
@@ -98,8 +113,14 @@ export interface TurnOptions {
   compaction?: {
     threshold?: number;
     maxPerTurn?: number;
+    /** Told the size of each request that went through, so a summary can be started before it is needed. Never waited for. */
+    prepare?(history: readonly Message[], tokens: number): void;
+    /** Whether there is anything to fold; without it `compact` is always tried. */
+    canCompact?(history: readonly Message[]): boolean;
     compact(history: readonly Message[], trigger: CompactionTrigger): Promise<CompactionResult | undefined>;
   };
+  /** Keeps the whole text of a result that is too long for the model; returns the id it can be read by. */
+  saveOutput?: (text: string) => Promise<string>;
   /** Command hooks around the prompt, tool calls and the end of the turn. */
   hooks?: TurnHooks;
   /** Transient-error retry. Defaults to DEFAULT_RETRY; `{ enabled: false, … }` turns it off. */
@@ -112,14 +133,24 @@ const MAX_STOP_CONTINUATIONS = 3;
 
 export { DEFAULT_RETRY };
 
+type RetryPlan = ReturnType<typeof createRetryPlan>;
+
+/** Wait before sending a failed request again. False when it isn't worth it, or the turn was stopped meanwhile. */
+async function* waitToRetry(o: TurnOptions, plan: RetryPlan, error: string | undefined, headers?: Record<string, string>): AsyncGenerator<AgentEvent, boolean> {
+  const step = plan.next({ message: error, requestedMs: requestedDelayMs(headers, error), offline: isOffline(error, o.model.baseUrl) });
+  if (!step) return false;
+  yield { type: "retry", ...step, error: error ?? "" };
+  await (o.sleep ?? abortableSleep)(step.delayMs, o.signal);
+  return !o.signal?.aborted;
+}
+
 /**
  * One assistant response, retrying transient failures. Only retries while
  * nothing has been emitted for the attempt, so a user never sees output from an
  * attempt that is then silently replaced.
  */
 async function* streamAssistant(o: TurnOptions, tools: readonly AgentTool[], sent: { request?: SessionUsageBreakdown }): AsyncGenerator<AgentEvent, AssistantMessage> {
-  const policy = o.retry ?? DEFAULT_RETRY;
-  const sleep = o.sleep ?? abortableSleep;
+  const plan = createRetryPlan(o.retry ?? DEFAULT_RETRY);
   for (let attempt = 0; ; attempt++) {
     let emitted = false;
     const context: Context = {
@@ -129,7 +160,11 @@ async function* streamAssistant(o: TurnOptions, tools: readonly AgentTool[], sen
     };
     sent.request = measureRequest(context);
     if (o.onRequest) { try { o.onRequest({ context, model: o.model, options: { sessionId: o.sessionId, ...o.streamOptions }, attempt }); } catch { /* a capture never stops a turn */ } }
-    const stream = o.streamFn(o.model, context, { sessionId: o.sessionId, ...o.streamOptions, signal: o.signal });
+    let headers: Record<string, string> | undefined;
+    const stream = o.streamFn(o.model, context, {
+      sessionId: o.sessionId, ...o.streamOptions, signal: o.signal,
+      onResponse: (response, model) => { headers = response.headers; return o.streamOptions?.onResponse?.(response, model); },
+    });
     for await (const ev of stream) {
       if (ev.type === "text_delta") { emitted = true; yield { type: "assistant/delta", text: ev.delta }; }
       else if (ev.type === "thinking_delta") { emitted = true; yield { type: "assistant/thinking", text: ev.delta }; }
@@ -137,15 +172,8 @@ async function* streamAssistant(o: TurnOptions, tools: readonly AgentTool[], sen
     }
     const final = await stream.result();
 
-    const retryable = policy.enabled && final.stopReason === "error" && !emitted && attempt < policy.maxRetries
-      && !isContextOverflow(final, o.model.contextWindow) && isRetryableErrorMessage(final.errorMessage);
-    if (!retryable) return final;
-
-    const base = retryDelayMs(policy, attempt + 1);
-    const delayMs = withJitter(base);
-    yield { type: "retry", attempt: attempt + 1, maxAttempts: policy.maxRetries, delayMs, error: final.errorMessage ?? "" };
-    await sleep(delayMs, o.signal);
-    if (o.signal?.aborted) return { ...final, stopReason: "aborted" };
+    if (final.stopReason !== "error" || emitted || isOverflow(final, o.model.contextWindow)) return final;
+    if (!(yield* waitToRetry(o, plan, final.errorMessage, headers))) return o.signal?.aborted ? { ...final, stopReason: "aborted" } : final;
   }
 }
 
@@ -178,44 +206,66 @@ export async function* runTurn(o: TurnOptions): AsyncGenerator<AgentEvent> {
   const doomAcked = o.doomAcked ?? new Set<string>();
   const recent: string[] = [];
 
+  /** Add a prompt to the conversation; false when a hook blocked it. */
+  const addPrompt = async function* (p: Omit<QueuedInput, "id">, marks: { agentAuthored?: true; queuedId?: string }): AsyncGenerator<AgentEvent, boolean> {
+    const images = p.images?.length ? [...p.images] : undefined;
+    const hook = await o.hooks?.userPrompt?.(p.input).catch(() => ({} as { block?: string; context?: string }));
+    if (hook?.block) {
+      // Not added to history: a later turn would otherwise send it to the model after all.
+      yield { type: "user/message", content: p.input, ...(images ? { images } : {}), blocked: true, ...marks };
+      yield { type: "error", message: `Prompt blocked by a hook: ${hook.block}` };
+      return false;
+    }
+    const context = [hook?.context ? `<hook_context>\n${hook.context}\n</hook_context>` : "", p.context ?? ""].filter(Boolean).join("\n\n") || undefined;
+    o.history.push({ role: "user", content: userContent(withContext(p.input, context), images), timestamp: Date.now() } satisfies UserMessage);
+    // The context is logged with the prompt, so a replayed history matches the live one.
+    yield { type: "user/message", content: p.input, ...(images ? { images } : {}), ...(context ? { context } : {}), ...marks };
+    return true;
+  };
+
   o.history.splice(0, o.history.length, ...repairInterrupted(o.history));
   yield { type: "turn/start", sessionId: o.sessionId, profile: o.profile.id };
-  const images = o.images?.length ? [...o.images] : undefined;
-  const promptHook = await o.hooks?.userPrompt?.(o.input).catch(() => ({} as { block?: string; context?: string }));
-  if (promptHook?.block) {
-    // Not added to history: a later turn would otherwise send it to the model after all.
-    yield { type: "user/message", content: o.input, ...(images ? { images } : {}), blocked: true };
-    yield { type: "error", message: `Prompt blocked by a hook: ${promptHook.block}` };
+  if (!(yield* addPrompt(o, o.inputAgentAuthored ? { agentAuthored: true } : {}))) {
     yield { type: "turn/end", reason: "error" };
     return;
   }
-  const context = [promptHook?.context ? `<hook_context>\n${promptHook.context}\n</hook_context>` : "", o.context ?? ""].filter(Boolean).join("\n\n") || undefined;
-  o.history.push({ role: "user", content: userContent(withContext(o.input, context), images), timestamp: Date.now() } satisfies UserMessage);
-  // The context is logged with the prompt, so a replayed history matches the live one.
-  yield { type: "user/message", content: o.input, ...(images ? { images } : {}), ...(context ? { context } : {}), ...(o.inputAgentAuthored ? { agentAuthored: true as const } : {}) };
   let stopContinuations = 0;
 
   let compactions = 0;
-  let lastContextTokens = 0;
+  let lastContextTokens = contextTokens(o.history);
   const maxCompactions = o.compaction?.maxPerTurn ?? 2;
   /** Try to compact; a failure is reported but never fatal. */
   const tryCompact = async function* (trigger: CompactionTrigger): AsyncGenerator<AgentEvent, boolean> {
     if (!o.compaction || compactions >= maxCompactions) return false;
+    if (o.compaction.canCompact && !o.compaction.canCompact(o.history)) return false;
     compactions++;
-    try {
-      const result = await o.compaction.compact(o.history, trigger);
-      if (!result) return false;
-      o.history.splice(0, o.history.length, ...result.history);
-      yield result.event;
-      return true;
-    } catch (err) {
-      if (!o.signal?.aborted) yield { type: "error", message: `Compaction failed: ${err instanceof Error ? err.message : String(err)}` };
-      return false;
+    yield { type: "compaction/start", tokensBefore: estimateAll(o.history) };
+    const plan = createRetryPlan(o.retry ?? DEFAULT_RETRY);
+    for (;;) {
+      try {
+        const result = await o.compaction.compact(o.history, trigger);
+        if (!result) { yield { type: "compaction/failed" }; return false; }
+        o.history.splice(0, o.history.length, ...result.history);
+        yield result.event;
+        return true;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (!o.signal?.aborted && (yield* waitToRetry(o, plan, message))) continue;
+        yield { type: "compaction/failed" };
+        if (!o.signal?.aborted) yield { type: "error", message: `Compaction failed: ${message}` };
+        return false;
+      }
     }
   };
 
   for (let step = 0; step < maxSteps; step++) {
     if (o.signal?.aborted) { yield { type: "turn/end", reason: "aborted" }; return; }
+    if (step > 0 || o.inputAgentAuthored) {
+      for (const { id, ...message } of o.takeMessages?.() ?? []) {
+        // What the user says now can be a reason to repeat a call, so repeats are counted afresh.
+        if (yield* addPrompt(message, { queuedId: id })) recent.length = 0;
+      }
+    }
     const threshold = o.compaction?.threshold;
     // The last request's size, plus what arrived since (tool results): one big batch of
     // results must compact before the request that would carry it, not after it fails.
@@ -236,7 +286,7 @@ export async function* runTurn(o: TurnOptions): AsyncGenerator<AgentEvent> {
     }
 
     if (final.stopReason === "aborted") { yield { type: "turn/end", reason: "aborted" }; return; }
-    if (final.stopReason === "error" && isContextOverflow(final, o.model.contextWindow)) {
+    if (final.stopReason === "error" && isOverflow(final, o.model.contextWindow)) {
       yield { type: "context/overflow" };
       if (yield* tryCompact("overflow")) { step--; continue; }
       yield { type: "turn/end", reason: "overflow" };
@@ -249,7 +299,8 @@ export async function* runTurn(o: TurnOptions): AsyncGenerator<AgentEvent> {
     }
 
     o.history.push(final);
-    lastContextTokens = final.usage.totalTokens || final.usage.input + final.usage.cacheRead + final.usage.cacheWrite + final.usage.output;
+    lastContextTokens = usedTokens(final);
+    o.compaction?.prepare?.(o.history, lastContextTokens);
     yield { type: "assistant/message", message: final, ...(sent.request ? { request: sent.request } : {}) };
 
     const calls = final.content.filter((b): b is ToolCall => b.type === "toolCall");
@@ -330,7 +381,10 @@ async function* runToolCalls(
     await Promise.all(batch.map(async (p) => {
       if (o.signal?.aborted) { outputs.set(p.call.id, { content: "Cancelled before it ran.", isError: true }); return; }
       try {
-        outputs.set(p.call.id, await p.tool!.execute(p.args, { sessionId: o.sessionId, callId: p.call.id, signal: o.signal, workspaceRoot: o.workspaceRoot, readOnly: p.readOnly }));
+        const max = resultLimit(o.model.contextWindow, p.tool!.maxResultChars);
+        const out = await p.tool!.execute(p.args, { sessionId: o.sessionId, callId: p.call.id, signal: o.signal, workspaceRoot: o.workspaceRoot, readOnly: p.readOnly, maxResultChars: max });
+        // Saved only where the model has the tool to read it back.
+        outputs.set(p.call.id, await limitOutput(out, max, toolMap.has(FULL_OUTPUT_TOOL) ? o.saveOutput : undefined));
       } catch (err) {
         outputs.set(p.call.id, { content: `Tool error: ${err instanceof Error ? err.message : String(err)}`, isError: true });
       }

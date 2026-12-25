@@ -11,11 +11,12 @@ import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import type { LoadSessionMessagesResult } from "../../shared/agent/session-wire";
 import { makeSessionProjection, type SessionProjection } from "../../shared/agent/session-projection";
 import type { SessionEventEnvelope } from "../../shared/agent/session-event";
-import { buildContextView, renderTranscript, compactHistory, compactionThreshold, pruneImages, pruneToolResults } from "./context";
+import { copyOutputs, saveOutput } from "./tool-output";
+import { applyCompaction, buildContextView, canCompact, PreparedSummary, renderTranscript, compactHistory, compactionThreshold, pruneImages, pruneToolResults } from "./context";
 import type { AgentEvent, GoalPhase, GoalState, ScheduleEntry, UserImage } from "./events";
 import { Gate, type AskSpec, type HumanDecision } from "./gate";
 import type { TurnHooks } from "./hooks";
-import { runTurn, type Profile, type StreamFn } from "./loop";
+import { runTurn, type Profile, type QueuedInput, type StreamFn } from "./loop";
 import type { CapturedRequest } from "./request-capture";
 import { createRouteStream, reasoningOption, type ModelRoute, type RoutedStream } from "./provider";
 import { createModelReviewer, createReviewerState, type Reviewer, type ReviewerState } from "./reviewer";
@@ -60,6 +61,8 @@ export interface HostDeps {
   beforeOpen?: (id: string) => Promise<void>;
   /** Reads a note's current content, so note writes can refresh a live plan view. */
   readNote?: (noteId: string) => string | undefined;
+  /** Whether this route may write a summary in the background. Off by default: a local server would slow the reply down. */
+  backgroundSummaries?: (route: ModelRoute) => boolean;
   /** Called for each `approval/asked`, e.g. to raise a desktop notification. */
   onAsk?: (ask: AskSpec) => void;
   /** Each settled assistant message (e.g. to record token usage). */
@@ -67,6 +70,9 @@ export interface HostDeps {
   /** Each request as it goes to the provider (the request capture, see request-capture.ts). */
   onRequest?: (sessionId: string, request: CapturedRequest) => void;
 }
+
+/** Something true now that can change during a session (the date, the open project). */
+export interface ContextFact { label: string; value: string }
 
 export interface PromptRequest {
   sessionId: string;
@@ -79,6 +85,12 @@ export interface PromptRequest {
    * first, and again after a compaction folds it away.
    */
   standingContext?: readonly string[];
+  /**
+   * Facts sent when they differ from what the conversation last said, so an unchanged one costs
+   * nothing and a changed one is appended without touching what the provider has cached. Read at
+   * each turn: goal rounds and reminders reuse a request that may be days old.
+   */
+  currentFacts?: () => readonly ContextFact[];
   images?: readonly UserImage[];
   cwd: string;
   profile: Profile;
@@ -117,11 +129,27 @@ export interface ChildInfo { id: string; label: string; running: boolean }
 /** The history as each request sends it: old bulky tool output and images stubbed. */
 const requestView = (messages: Message[]): Message[] => pruneImages(pruneToolResults(messages));
 
-/** This turn's context: standing entries the model can't currently see, then the per-turn text. */
-export function turnContext(history: readonly Message[], req: Pick<PromptRequest, "context" | "standingContext">): string | undefined {
+const factStart = (label: string) => `<session_context>\n${label}: `;
+const renderFact = (f: ContextFact) => `${factStart(f.label)}${f.value}\n</session_context>`;
+
+/** Whether the newest thing the conversation says about this fact is its current value. */
+function isLatestFact(history: readonly Message[], fact: ContextFact): boolean {
+  for (let i = history.length - 1; i >= 0; i--) {
+    const m = history[i];
+    if (m.role !== "user") continue;
+    const text = typeof m.content === "string" ? m.content : m.content.map((b) => (b.type === "text" ? b.text : "")).join("\n");
+    const at = text.lastIndexOf(factStart(fact.label));
+    if (at >= 0) return text.startsWith(renderFact(fact), at);
+  }
+  return false;
+}
+
+/** This turn's context: changed facts and standing entries the model can't currently see, then the per-turn text. */
+export function turnContext(history: readonly Message[], req: Pick<PromptRequest, "context" | "standingContext" | "currentFacts">): string | undefined {
   const visible = (text: string) => history.some((m) => m.role === "user"
     && (typeof m.content === "string" ? m.content.includes(text) : m.content.some((b) => b.type === "text" && b.text.includes(text))));
-  const parts = [...(req.standingContext ?? []).filter((text) => text && !visible(text)), req.context ?? ""].filter(Boolean);
+  const facts = (req.currentFacts?.() ?? []).filter((f) => !isLatestFact(history, f)).map(renderFact);
+  const parts = [...facts, ...(req.standingContext ?? []).filter((text) => text && !visible(text)), req.context ?? ""].filter(Boolean);
   return parts.join("\n\n") || undefined;
 }
 
@@ -141,6 +169,8 @@ interface Session {
   /** The last request, so a reminder can prompt the session the same way. */
   lastReq?: PromptRequest;
   timers: Map<string, ReturnType<typeof setTimeout>>;
+  /** A summary being written ahead of the next compaction. */
+  prepared: PreparedSummary;
   /** Things that happened while the model wasn't looking (finished jobs); shown at the next turn. */
   notices: string[];
 }
@@ -154,6 +184,8 @@ export class AgentHost {
   readonly gate = new Gate();
   private readonly sessions = new Map<string, Session>();
   private readonly opening = new Map<string, Promise<Session>>();
+  /** Messages the user has queued per session, for the running turn to take (see `setInbox`). */
+  private readonly inboxes = new Map<string, readonly QueuedInput[]>();
   /**
    * Asks whose grant the human scoped to the workspace, awaiting the resulting rule. Keyed by the
    * session the ask was shown under (a subagent asks through its parent) and the call.
@@ -190,6 +222,7 @@ export class AgentHost {
           running: false,
           timers: new Map(),
           notices: [],
+          prepared: new PreparedSummary(),
         };
         this.sessions.set(id, session);
         for (const entry of foldSchedules(records)) this.arm(session, entry);
@@ -207,11 +240,28 @@ export class AgentHost {
   async fork(opts: ForkOptions): Promise<number> {
     if (this.isRunning(opts.from)) throw new Error("The session is still working. Fork it when the turn has finished.");
     if (this.sessions.has(opts.to) || this.opening.has(opts.to)) throw new Error(`Session ${opts.to} already exists.`);
-    return forkSessionLog(this.deps.root, opts);
+    const copied = await forkSessionLog(this.deps.root, opts);
+    await copyOutputs(this.deps.root, opts.from, opts.to);
+    return copied;
   }
 
   isRunning(id: string): boolean { return this.sessions.get(id)?.running === true; }
   runningIds(): string[] { return [...this.sessions.values()].filter((s) => s.running).map((s) => s.id); }
+
+  /**
+   * What the user has queued for a session, replacing what was queued before. A turn takes these at
+   * its next step; those it doesn't get to are dropped when it ends, because the window that queued
+   * them still holds them and sends them as prompts.
+   */
+  setInbox(id: string, messages: readonly QueuedInput[]): void {
+    if (messages.length) this.inboxes.set(id, messages); else this.inboxes.delete(id);
+  }
+
+  private takeInbox(id: string): readonly QueuedInput[] {
+    const messages = this.inboxes.get(id) ?? [];
+    this.inboxes.delete(id);
+    return messages;
+  }
 
   abort(id: string): void {
     this.sessions.get(id)?.controller?.abort();
@@ -221,8 +271,10 @@ export class AgentHost {
   /** Forget in-memory state and cancel anything pending; the log stays. */
   release(id: string): void {
     this.abort(id);
+    this.sessions.get(id)?.prepared.drop();
     for (const t of this.sessions.get(id)?.timers.values() ?? []) clearTimeout(t);
     this.sessions.delete(id);
+    this.inboxes.delete(id);
   }
 
   /** Delete the session's log as well, and its subagents'. */
@@ -274,6 +326,7 @@ export class AgentHost {
       return outcome;
     } finally {
       session.running = false;
+      this.inboxes.delete(session.id);
       this.rearmReminders(session);
     }
   }
@@ -302,8 +355,10 @@ export class AgentHost {
         inputAgentAuthored: req.agentAuthored || Boolean(session.parent),
         context: turnContext(session.history, req),
         images: req.images,
+        takeMessages: session.parent ? undefined : () => this.takeInbox(session.id),
         tools: req.tools,
         hooks: req.hooks,
+        saveOutput: (text) => saveOutput(this.deps.root, session.id, text),
         get profile() { return resolveProfile?.(session.parent ?? session.id, req.profile) ?? req.profile; },
         rules: this.ruleView(session),
         gate: this.gate,
@@ -321,7 +376,19 @@ export class AgentHost {
         onRequest: this.deps.onRequest ? (r) => this.deps.onRequest?.(req.sessionId, r) : undefined,
         compaction: {
           threshold,
-          compact: (history, trigger) => compactHistory(history, trigger, { model, streamFn: streamFn as StreamFn, signal: controller.signal }),
+          // Nobody waits for an unattended run, so a summary it may not need isn't worth paying for.
+          prepare: threshold && req.profile.interactive && this.deps.backgroundSummaries?.(req.route)
+            ? (history, tokens) => session.prepared.prepare(history, tokens, threshold, { model, streamFn: streamFn as StreamFn })
+            : undefined,
+          canCompact: (history) => canCompact(history, model),
+          compact: async (history, trigger) => {
+            const result = (threshold && await session.prepared.take(history, trigger, threshold, controller.signal)) || await compactHistory(history, trigger, { model, streamFn: streamFn as StreamFn, signal: controller.signal });
+            // The turn goes on after this, so what the fold took away and the model still needs goes back in.
+            const context = result && turnContext(result.history, { standingContext: req.standingContext, currentFacts: req.currentFacts });
+            if (!result || !context) return result;
+            const event = { ...result.event, context };
+            return { event, history: applyCompaction(history, event) };
+          },
         },
       });
       for await (const event of events) {
@@ -336,6 +403,7 @@ export class AgentHost {
       this.deps.send("session:event", { sessionId: req.sessionId, event: failedTurnEnd(message) });
     } finally {
       req.signal?.removeEventListener("abort", link);
+      if (controller.signal.aborted) session.prepared.drop();
       session.controller = undefined;
     }
     return outcome;
@@ -352,6 +420,7 @@ export class AgentHost {
     try {
       await this.deps.consent?.(route, { unattended: false });
       const { model, streamFn } = (this.deps.routeStream ?? createRouteStream)(route);
+      session.prepared.drop();
       const result = await compactHistory(session.history, "manual", { model, streamFn: streamFn as StreamFn, keepRecentTokens: MANUAL_KEEP_RECENT_TOKENS });
       if (!result) return false;
       session.history.splice(0, session.history.length, ...result.history);

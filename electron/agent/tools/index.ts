@@ -14,6 +14,7 @@ import { jobTools, type JobToolDeps } from "./jobs";
 import { scheduleTools, type ScheduleDeps } from "./schedule";
 import { fsTools, type FsDeps } from "./fs";
 import { lspTool, type LspDeps } from "./lsp";
+import { outputTool, type OutputToolDeps } from "./output";
 import { planTools, type PlanDeps } from "./plan";
 import { subagentTools, type SubagentDeps } from "./subagent";
 import { sessionTools, type SessionToolDeps } from "./sessions";
@@ -27,6 +28,8 @@ export type ToolSurface = "chat" | "coding" | "automation-dev";
 
 export interface ToolsetDeps {
   surface: ToolSurface;
+  /** Chat with a small-context model: the compact Cairn tools (`electron/lib/compact-tools.ts`), and no session search. */
+  compact?: boolean;
   cairn?: CairnToolDeps;
   external?: ExternalToolDeps;
   /** Receives MCP server instructions, for the system prompt. */
@@ -45,13 +48,16 @@ export interface ToolsetDeps {
   /** Search of earlier chats and coding sessions; offered on chat and coding. */
   sessions?: SessionToolDeps;
   lsp?: LspDeps;
+  /** Where results too long to show are saved. */
+  outputs?: OutputToolDeps;
 }
 
 /** The surface's tools in the order they are sent. The order is fixed: it is the front of the cached request prefix. */
 export async function buildToolset(d: ToolsetDeps): Promise<AgentTool[]> {
   const tools: AgentTool[] = [];
   const add = (...more: AgentTool[]) => { tools.push(...more); };
-  if (d.cairn) add(...cairnTools(d.cairn, { exclude: d.cairn.exclude }));
+  const compact = d.surface === "chat" && d.compact === true;
+  if (d.cairn) add(...cairnTools(d.cairn, { exclude: d.cairn.exclude, compact, chat: d.surface === "chat" }));
   if (d.surface !== "chat" && d.fs) {
     add(...fsTools(d.fs));
     if (d.surface === "coding") {
@@ -60,7 +66,7 @@ export async function buildToolset(d: ToolsetDeps): Promise<AgentTool[]> {
       if (skill) add(skill);
     }
   }
-  if (d.sessions && d.surface !== "automation-dev") add(...sessionTools(d.sessions));
+  if (d.sessions && !compact && d.surface !== "automation-dev") add(...sessionTools(d.sessions));
   if (d.subagents && d.surface !== "automation-dev") add(...subagentTools(d.subagents));
   if (d.subagents && d.surface === "coding") add(...workflowTools(d.subagents));
   if (d.surface === "coding") {
@@ -71,6 +77,7 @@ export async function buildToolset(d: ToolsetDeps): Promise<AgentTool[]> {
     const lsp = d.lsp && lspTool(d.lsp);
     if (lsp) add(lsp);
   }
+  if (d.outputs && d.surface !== "automation-dev") add(outputTool(d.outputs));
   if (d.plan && d.surface === "coding") add(...planTools(d.plan));
   // Connector tools go last, in name order. Providers cache a request by its prefix and the tool
   // list is at the front of it, so a server that connects late or drops out must not shift the

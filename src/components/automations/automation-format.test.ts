@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeCron, describeInterval, scheduleLabel } from "./automation-format";
+import { describeCron, describeInterval, scheduleLabel, runScratchWaiting } from "./automation-format";
 
 describe("describeCron", () => {
   it.each([
@@ -34,5 +34,16 @@ describe("scheduleLabel", () => {
     expect(describeInterval("every 1 hours")).toBe("Every hour");
     expect(scheduleLabel({ scheduleKind: "every", scheduleExpr: "every 6 hours" })).toBe("Every 6 hours");
     expect(scheduleLabel({ scheduleKind: "cron", scheduleExpr: "0 9 L * *" })).toBe("0 9 L * *");
+  });
+});
+
+describe("runScratchWaiting", () => {
+  const run = (scratch: unknown) => ({ scratch: JSON.stringify(scratch) }) as never;
+  it("says why a run waits, until the next try starts", () => {
+    const waiting = { reason: "offline", attempt: 3, delayMs: 8000, resumeAt: 10_000 };
+    expect(runScratchWaiting(run({ waiting }), 9_000)).toBe("Can't reach the model, waiting to try again");
+    expect(runScratchWaiting(run({ waiting }), 10_001)).toBeNull();
+    expect(runScratchWaiting(run({ currentTool: "read" }), 0)).toBeNull();
+    expect(runScratchWaiting(undefined)).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 /** Shared boot + store helpers for the real-Electron QA specs. */
-import { _electron as electron, type ElectronApplication, type Page } from "@playwright/test";
+import { _electron as electron, expect, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -128,3 +128,20 @@ export async function configureLlm(page: Page, base: string, model: string): Pro
   await storeCall(page, "setAgentConfig", { baseUrl: base, model, apiKey: "local", maxSteps: 8, autoApprove: true });
 }
 
+/** Reload so the shell opens on the seeded project, and clear the What's New window that covers it. */
+export async function openShell(page: Page, projectId: string): Promise<void> {
+  await page.waitForTimeout(2_000); // reloading while the seeded data is still being saved can crash the page
+  await page.reload();
+  await page.waitForFunction(() => !!(window as unknown as { __cairnStoreRef?: unknown }).__cairnStoreRef);
+  await page.getByText("Skip all").click();
+  await storeCall(page, "setActiveProject", projectId);
+}
+
+/** Type a message in a composer and send it, waiting until the composer has let go of the text. */
+export async function say(box: Locator, text: string): Promise<void> {
+  await box.click();
+  await box.fill(text);
+  await expect(box).toHaveValue(text);
+  await box.press("Enter");
+  await expect(box).toHaveValue("");
+}

@@ -2,6 +2,7 @@
  * The singleton engine host and session lifecycle. (F5/B4: split out of
  * `electron/ipc/engine-bridge.ts`; no logic changes.)
  */
+import { isOwnNetworkHost } from "../../../shared/net/address";
 import type { DbContext } from "../result-helpers";
 import { broadcastEvent } from "../registry";
 import { AgentHost } from "../../agent/host";
@@ -69,6 +70,8 @@ export function getEngineHost(ctx: DbContext): AgentHost {
     askTtlMs: undefined,
     // Ask once per cloud host before notes leave (electron/lib/ai-consent.ts).
     consent: (route, { unattended }) => ensureAiConsent(route.baseUrl, { unattended }),
+    // A server on the user's own hardware often runs one request at a time, so a summary would hold up the reply.
+    backgroundSummaries: (route) => { try { return !isOwnNetworkHost(new URL(route.baseUrl).hostname); } catch { return false; } },
     resolveProfile: resolveEngineProfile,
     globalRules: (sessionId) => {
       const st = getSessionState(sessionId);

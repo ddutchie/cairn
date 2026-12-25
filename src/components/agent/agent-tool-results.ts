@@ -3,7 +3,7 @@
  * (none for read-only tools), the token estimate of the full result, and the note or task it touched.
  * Used by AgentChatPane for the session's own calls and for its subagents' calls.
  */
-import { fullResultTokens, redactAgentToolCall } from "@/lib/redact-agent-transcript";
+import { fullResultTokens, redactAgentToolCall, transcriptOutput } from "@/lib/redact-agent-transcript";
 
 // ── Cairn tool ref extraction ─────────────────────────────────────────────────
 
@@ -64,7 +64,7 @@ function finishedCall(name: string, ok: boolean, output: string | undefined, err
   return {
     running: false,
     ok,
-    output: READ_ONLY_TOOLS.has(name) ? undefined : redactAgentToolCall({ output }).output,
+    output: READ_ONLY_TOOLS.has(name) ? undefined : transcriptOutput(name, output),
     resultTokens: fullResultTokens(output, error),
     error: redactAgentToolCall({ error }).error,
   };

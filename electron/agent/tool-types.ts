@@ -10,6 +10,8 @@ export interface ToolContext {
   workspaceRoot: string;
   /** The call was approved under plan mode: the tool must not change anything (EXEC runs in a read-only sandbox). */
   readOnly?: boolean;
+  /** The most characters of this result the model will get; a tool that pages can fit its page to it. */
+  maxResultChars?: number;
 }
 
 export interface ToolOutput {
@@ -23,6 +25,8 @@ export interface AgentTool<P extends TSchema = TSchema> extends Tool<P> {
   preview?(args: Static<P>): string;
   /** `exclusive` (default) runs alone; `parallel` may overlap with other parallel calls. */
   concurrency?: "parallel" | "exclusive";
+  /** Longest result the model gets from this tool, when shorter than the general limit (see `tool-output.ts`). Infinity: never cut. */
+  maxResultChars?: number;
   execute(args: Static<P>, ctx: ToolContext): Promise<ToolOutput>;
 }
 

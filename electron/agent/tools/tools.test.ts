@@ -120,6 +120,40 @@ describe("fs tools", () => {
     expect(await readFile(path.join(dir, "notes.md"), "utf8")).toContain("# bye");
   });
 
+  it("won't overwrite a file that changed since it was read", async () => {
+    const dir = await workspace();
+    const file = path.join(dir, "notes.md");
+    const t = fsTools({ cwd: dir, rgPath });
+    const write = (content: string) => run(get(t, "write"), { file_path: "notes.md", content });
+    await run(get(t, "read"), { file_path: "notes.md" });
+    expect((await write("mine\n")).isError).toBeFalsy();
+    expect((await write("mine again\nsecond\n")).isError).toBeFalsy();
+    await writeFile(file, "mine again\nsecond\nthe person's own line\n");
+
+    const refused = await write("mine only\n");
+    expect(refused.isError).toBe(true);
+    expect(text(refused)).toContain("has changed since you last read it");
+    // An edit only touches its own text, so it goes ahead, but doesn't count as having read the rest.
+    expect((await run(get(t, "edit"), { file_path: "notes.md", old_string: "second", new_string: "2nd" })).isError).toBeFalsy();
+    expect((await write("mine only\n")).isError).toBe(true);
+    expect(await readFile(file, "utf8")).toBe("mine again\n2nd\nthe person's own line\n");
+
+    await run(get(t, "read"), { file_path: "notes.md" });
+    expect((await write("mine only\n")).isError).toBeFalsy();
+  });
+
+  it("edits and rewrites a file with Windows line endings without mixing them", async () => {
+    const dir = await workspace();
+    const file = path.join(dir, "win.txt");
+    await writeFile(file, "one\r\ntwo\r\n");
+    const t = fsTools({ cwd: dir, rgPath });
+    await run(get(t, "read"), { file_path: "win.txt" });
+    expect((await run(get(t, "edit"), { file_path: "win.txt", old_string: "one\ntwo", new_string: "1\n2\n3" })).isError).toBeFalsy();
+    expect(await readFile(file, "utf8")).toBe("1\r\n2\r\n3\r\n");
+    await run(get(t, "write"), { file_path: "win.txt", content: "a\nb\n" });
+    expect(await readFile(file, "utf8")).toBe("a\r\nb\r\n");
+  });
+
   it("creates new files (and parent dirs) without a prior read", async () => {
     const dir = await workspace();
     const t = fsTools({ cwd: dir, rgPath });

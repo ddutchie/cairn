@@ -133,3 +133,6 @@ export function describeTurnEndReason(reason: TurnEndReasonLike | undefined): st
       return `Agent turn ended abnormally (${kind})`;
   }
 }
+
+/** Shown under a message sent mid-turn that a hook refused; the turn goes on without it. */
+export const BLOCKED_MESSAGE_NOTICE = "A hook blocked this message, so it wasn't sent.";

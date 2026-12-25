@@ -17,6 +17,8 @@ import { toConversationSubagent } from "@/lib/conversation/message";
 import type { ConversationMessage } from "@/lib/conversation/message";
 import { useLiveStream } from "@/lib/conversation/live-stream-store";
 import { ConversationToolCall } from "./ConversationToolCall";
+import { CompactionLine } from "./CompactionLine";
+import { COMPACTION_ENTRY } from "../../../shared/agent/compaction";
 import { ConversationSubagentBlock } from "./ConversationSubagentBlock";
 import { messageStatsSegments } from "../../../shared/chat/message-stats";
 import type { ConnectorMeta } from "@/components/shared/ConnectorToolCard";
@@ -90,6 +92,10 @@ const ConversationMessageBubbleBody = React.memo(function ConversationMessageBub
       </div>
     );
   }
+
+  // `/compact` between turns is nobody's message: no avatar, just the line.
+  const only = message.toolCalls?.length === 1 ? message.toolCalls[0] : undefined;
+  if (only?.name === COMPACTION_ENTRY && !hasContent && !hasReasoning && !message.isStreaming) return <CompactionLine entry={only} />;
 
   return (
     <div className={cn("group flex gap-2 items-start", isUser && "flex-row-reverse")}>

@@ -396,7 +396,9 @@ Decision: no vendoring or locking phase — dsh is replaced outright, so
   clamps an unoffered effort instead of throwing mid-turn.
 * Retry moved into the loop: 5 tries, 500 ms doubling, 10 s cap, ±10 % jitter,
   only while nothing has been emitted for the attempt, never for context
-  overflow; emits `retry` events. pi-ai gets `maxRetries: 0`.
+  overflow; emits `retry` events. pi-ai gets `maxRetries: 0`. The waits come from
+  `createRetryPlan`: the provider's requested delay (up to 15 min), and up to an hour
+  while offline. Writing a summary mid-turn is retried the same way.
 * Context overflow ends the turn with `context/overflow` / `overflow` so the
   caller can compact and re-run.
 * **No replay translation.** Sessions persist pi-ai's own `AssistantMessage`
@@ -443,6 +445,15 @@ credential store, OAuth flows, catalog providers.
   (`compactionThreshold` = 80% of the message budget) and, on provider overflow, compacts and
   retries the step. At most `maxPerTurn` (2); a failing compactor is reported as `error` and the
   turn continues, an unhelpful one ends the turn with `overflow` as before.
+* The size check starts from the last reply's measured usage (`contextTokens`), so a chat without tool
+  calls compacts too. A reply from before the last compaction measured the old history and is not used.
+* `PreparedSummary`: near the threshold the older part is summarized in the background, and
+  `compact` swaps it in. Only for interactive turns on servers outside the user's own network.
+* `currentFacts` (date, open project) are appended when they differ from the newest mention. A compaction
+  mid-turn stores the facts and standing context it folded away in the event's `context`.
+* In the transcript a compaction is an entry among the reply's tool calls (`COMPACTION_ENTRY`,
+  `shared/agent/compaction.ts`), drawn by `CompactionLine`. The adapter sends it live and
+  `replayFromRecords` rebuilds it from the log. `/compact` runs outside a turn, so its entry stands alone.
 * Not yet: image offload (events carry no images yet), manual `/compact` command wiring.
 
 ## Tools (ported)

@@ -9,7 +9,7 @@ import * as z from "zod";
 import { executeTool } from "./cairn-executor";
 import type { LLMConfig } from "../../lib/llm";
 import type { ChatRequest } from "../../lib/chat-prompt";
-import { TOOL_SCHEMAS, toolParametersJsonSchema } from "../host-store";
+import { CHAT_QUERY_DB_DESCRIPTION, compactToolSchemas, TOOL_SCHEMAS, toolParametersJsonSchema } from "../host-store";
 import { APPROVAL_SAFE_TOOLS, PEOPLE_READ_ACTIONS, approvalPreview, confirmsByDefault } from "../../../shared/agent/tool-risk";
 import { defineTool, type AgentTool, type ToolContext } from "../tool-types";
 import type { RiskInfo } from "../rules";
@@ -30,6 +30,9 @@ export interface CairnToolDeps {
 const ASK_QUESTIONS_DESCRIPTION =
   "Ask the user a structured list of clarifying questions via an inline form and WAIT for their answers. This tool BLOCKS: it returns the user's answers as the tool result ({ok:true, answers:[{id, custom}]}). Do NOT write a closing message telling the user to fill in a form — just call the tool, then continue using the answers it returns to complete the task in the same turn.";
 
+/** Tools whose result the chat draws as a card: cut JSON would leave no card. */
+const CARD_TOOLS = new Set(["propose_tasks", "suggest_connections", "ask_questions"]);
+
 export function cairnRisk(name: string, args: Record<string, unknown> = {}): RiskInfo {
   if (APPROVAL_SAFE_TOOLS.has(name)) return { class: "READ" };
   if (name === "people" && PEOPLE_READ_ACTIONS.has(String(args.action))) return { class: "READ" };
@@ -39,10 +42,13 @@ export function cairnRisk(name: string, args: Record<string, unknown> = {}): Ris
   return { class: "WRITE_CAIRN" };
 }
 
-export function cairnTools(deps: CairnToolDeps, opts: { exclude?: ReadonlySet<string> } = {}): AgentTool[] {
+export function cairnTools(deps: CairnToolDeps, opts: { exclude?: ReadonlySet<string>; compact?: boolean; /** Chat's full set: `query_db` lists the main tables. */ chat?: boolean } = {}): AgentTool[] {
   const tools: AgentTool[] = [];
-  for (const [name, { description, schema }] of Object.entries(TOOL_SCHEMAS) as Array<[string, { description: string; schema: z.ZodType }]>) {
+  const entries = (opts.compact ? compactToolSchemas() : Object.entries(TOOL_SCHEMAS)) as Array<[string, { description: string; schema: z.ZodType }]>;
+  for (const [name, entry] of entries) {
     if (opts.exclude?.has(name)) continue;
+    const { schema } = entry;
+    const description = opts.chat && !opts.compact && name === "query_db" ? CHAT_QUERY_DB_DESCRIPTION : entry.description;
     const risk = cairnRisk(name);
     tools.push(defineTool({
       name,
@@ -50,6 +56,7 @@ export function cairnTools(deps: CairnToolDeps, opts: { exclude?: ReadonlySet<st
       parameters: fromJsonSchema(toolParametersJsonSchema(schema)),
       risk: (args) => (name === "people" ? cairnRisk(name, args as Record<string, unknown>) : risk),
       preview: (args) => approvalPreview(name, args),
+      ...(CARD_TOOLS.has(name) ? { maxResultChars: Infinity } : {}),
       concurrency: risk.class === "READ" ? "parallel" : "exclusive",
       async execute(args, ctx) {
         if (name === "ask_questions" && deps.askQuestions) {

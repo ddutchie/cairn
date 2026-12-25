@@ -124,7 +124,7 @@ async function runEngineCommand(ctx: DbContext, req: { sessionId: string; line: 
 export async function previewEnginePrompt(ctx: DbContext, cwd: string): Promise<SystemPromptPreview> {
   try {
     const text = buildAgentSystemPrompt({ projectName: "Project", cwd: cwd || ctx.workspacePath || process.cwd(), mode: "execute", role: "default" });
-    const chat = buildSystemPrompt({ message: "", threadId: "preview", projectId: "", workspaceId: "" } as never);
+    const chat = buildSystemPrompt({ message: "", threadId: "preview", projectId: "", workspaceId: "" } as never, { liveFacts: true });
     const { buildInventory } = await import("../lib/tool-inventory");
     const tools = (await buildInventory()).coding.map((t) => ({ name: t.name, description: t.description })).sort((a, b) => a.name.localeCompare(b.name));
     return {

@@ -9,6 +9,11 @@ import { sessionClient } from "@/lib/ipc/session";
  * thread's reply finishes, is kept on Stop, drains after errors too, and
  * survives switching to another thread.
  *
+ * While a turn runs, the queue is also offered to it (`steer`): the engine takes
+ * what is there before its next step, and reports each message it took with a
+ * `user/message` event, which removes it here. This queue stays the owner: what
+ * the turn never got to is still in it and is sent as usual when the turn ends.
+ *
  * Used by the chat panel (src/components/chat/chat-panel) and the coding-agent
  * pane (src/components/agent/AgentChatPane).
  */
@@ -28,6 +33,11 @@ export interface QueuedMessage {
   threadId?: string;
   /** Text only the model sees with this message (voice mode's speaking guidance). */
   context?: string;
+  /**
+   * Lets the running turn take this message at its next step. Left out for what must wait for the
+   * turn to end (slash commands, voice); everything queued behind such a message waits too.
+   */
+  steer?: { sessionId: string; workspaceId?: string; /** The text for the model, mentions resolved. */ prompt: () => Promise<string> };
 }
 
 // One queue per thread/session, held outside React: it survives switching
@@ -37,9 +47,67 @@ const queues = new Map<string, QueuedMessage[]>();
 const listeners = new Set<() => void>();
 const EMPTY: QueuedMessage[] = [];
 
+/** Resolved prompts of the queued messages that may be taken by a running turn, by message id. */
+const prompts = new Map<string, string>();
+/** Queues whose session has been sent an inbox, so an emptied queue withdraws it. */
+const offeredTo = new Map<string, { sessionId: string; workspaceId?: string }>();
+/** Messages a turn took, until the surface showing the session has drawn them. */
+const taken = new Map<string, QueuedMessage>();
+let watching = false;
+
+function removeTaken(id: string): QueuedMessage | undefined {
+  for (const [key, items] of queues) {
+    const item = items.find((q) => q.id === id);
+    if (item) { writeQueue(key, items.filter((q) => q !== item)); return item; }
+  }
+  return undefined;
+}
+
+/** The queued message a running turn took (`user/message`), removed from its queue. Undefined when another window queued it. */
+export function claimTakenMessage(id: string): QueuedMessage | undefined {
+  const item = taken.get(id) ?? removeTaken(id);
+  taken.delete(id);
+  return item;
+}
+
+/** Tell the engine what a running turn may take now: the queue up to the first message that must wait. */
+function offer(key: string): void {
+  const items = queues.get(key) ?? EMPTY;
+  const target = items.find((q) => q.steer)?.steer ?? offeredTo.get(key);
+  if (!target) return;
+  offeredTo.set(key, { sessionId: target.sessionId, workspaceId: target.workspaceId });
+  const wait = items.findIndex((q) => !q.steer || !prompts.has(q.id));
+  const ready = wait < 0 ? items : items.slice(0, wait);
+  void sessionClient.setInbox({
+    sessionId: target.sessionId, workspaceId: target.workspaceId,
+    messages: ready.map((q) => ({ id: q.id, prompt: prompts.get(q.id)!, attachments: q.attachments })),
+  }).catch(() => { /* still queued: sent when the turn ends */ });
+}
+
+function prepare(key: string, msg: QueuedMessage): void {
+  if (!msg.steer) return;
+  if (!watching) {
+    // Not left to the surface that shows the session: with none open, a taken message would be sent again.
+    watching = true;
+    sessionClient.onEvent(({ event }) => {
+      if (event.type !== "user/message") return;
+      const id = (event.data as { id?: unknown } | undefined)?.id;
+      const item = typeof id === "string" ? removeTaken(id) : undefined;
+      if (item) taken.set(item.id, item);
+    });
+  }
+  void msg.steer.prompt().then((prompt) => {
+    if (!queuedFor(key).some((q) => q.id === msg.id)) return;
+    prompts.set(msg.id, prompt);
+    offer(key);
+  }).catch(() => { /* waits for the turn to end */ });
+}
+
 function writeQueue(key: string, next: QueuedMessage[]): void {
+  for (const q of queues.get(key) ?? EMPTY) if (!next.some((n) => n.id === q.id)) prompts.delete(q.id);
   if (next.length === 0) queues.delete(key); else queues.set(key, next);
   for (const fn of listeners) fn();
+  offer(key);
 }
 function subscribe(fn: () => void): () => void {
   listeners.add(fn);
@@ -53,7 +121,7 @@ export function queuedFor(key: string): QueuedMessage[] {
 
 /** Test hook: drop every queue. */
 export function _resetChatMessageQueues(): void {
-  queues.clear();
+  queues.clear(); prompts.clear(); offeredTo.clear(); taken.clear();
   for (const fn of listeners) fn();
 }
 
@@ -103,6 +171,7 @@ export function useChatMessageQueue<T extends QueuedMessage = QueuedMessage>(key
     const k = forKey ?? activeKeyRef.current;
     const current = queues.get(k) ?? EMPTY;
     writeQueue(k, front ? [msg, ...current] : [...current, msg]);
+    prepare(k, msg);
   }, []);
 
   const removeQueued = useCallback((qid: string) => {
@@ -118,6 +187,12 @@ export function useChatMessageQueue<T extends QueuedMessage = QueuedMessage>(key
     if (item) writeQueue(k, [item, ...current.filter((q) => q.id !== qid)]);
   }, []);
 
+  /** Keep a message back until the running turn has ended. */
+  const holdQueued = useCallback((qid: string) => {
+    const k = activeKeyRef.current;
+    writeQueue(k, (queues.get(k) ?? EMPTY).map((q) => (q.id === qid ? { ...q, steer: undefined } : q)));
+  }, []);
+
   const clearQueue = useCallback((forKey?: string) => {
     writeQueue(forKey ?? activeKeyRef.current, []);
   }, []);
@@ -131,7 +206,7 @@ export function useChatMessageQueue<T extends QueuedMessage = QueuedMessage>(key
     return next;
   }, []);
 
-  return { queued, queueExpanded, setQueueExpanded, enqueue, removeQueued, promoteQueued, clearQueue, drainNext };
+  return { queued, queueExpanded, setQueueExpanded, enqueue, removeQueued, promoteQueued, holdQueued, clearQueue, drainNext };
 }
 
 /**

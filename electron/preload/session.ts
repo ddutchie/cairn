@@ -1,6 +1,7 @@
 /** Cairn native agent sessions (chat + coding). */
 
 import { invokeContract, sendContract, shareIpcEvent } from "./ipc";
+import type { SessionInboxRequest } from "../../shared/ipc/events";
 import type { CodingSessionCreateInput } from "../../shared/agent/session-wire";
 
 export const sessionApi = {
@@ -17,6 +18,8 @@ export const sessionApi = {
     runningIds: () => invokeContract("session:running-ids"),
     /** Abort the current in-flight turn for this session. */
     abort: (sessionId: string) => sendContract("session:abort", { sessionId }),
+    /** The messages queued for a session; its running turn takes them at the next step. */
+    setInbox: (req: SessionInboxRequest) => sendContract("session:inbox", req),
     /** This window started or stopped showing a session. */
     setOnScreen: (sessionId: string, onScreen: boolean) => sendContract("session:on-screen", { sessionId, onScreen }),
     /** Clear message history for a session (start fresh). */

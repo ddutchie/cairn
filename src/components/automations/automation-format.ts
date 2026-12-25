@@ -1,3 +1,4 @@
+import { retryNoticeText, type RetryNotice } from "../../../shared/agent/retry";
 import type { RelativeTimeOptions } from "@/lib/utils";
 import type { Automation, AutomationRun } from "@/store/slices/automations";
 import { readTodos, type ChecklistItem } from "../../../shared/agent/todos";
@@ -105,6 +106,17 @@ export function runScratchTool(run: AutomationRun | undefined): { name: string; 
       label: typeof s.currentToolLabel === "string" ? s.currentToolLabel : undefined,
       args: s.currentToolArgs && typeof s.currentToolArgs === "object" ? s.currentToolArgs as Record<string, unknown> : undefined,
     };
+  } catch {
+    return null;
+  }
+}
+
+/** Why a run is waiting to reach the model, or null when it isn't. */
+export function runScratchWaiting(run: AutomationRun | undefined, now = Date.now()): string | null {
+  if (!run?.scratch) return null;
+  try {
+    const { waiting } = JSON.parse(run.scratch) as { waiting?: RetryNotice };
+    return waiting && waiting.resumeAt > now ? retryNoticeText(waiting, false) : null;
   } catch {
     return null;
   }

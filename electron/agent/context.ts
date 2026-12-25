@@ -4,7 +4,7 @@
  * last `keepCount` messages with a summary, and old bulky tool output is
  * pruned at request time. Nothing here mutates or deletes logged data.
  */
-import type { Api, AssistantMessage, Message, Model, ToolResultMessage, UserMessage } from "@earendil-works/pi-ai";
+import { isContextOverflow, type Api, type AssistantMessage, type Message, type Model, type ToolResultMessage, type UserMessage } from "@earendil-works/pi-ai";
 import { COMPACTION_THRESHOLD_RATIO } from "../../shared/models/model-catalog";
 import type { AgentEvent, UserImage } from "./events";
 import { repairInterrupted } from "./repair";
@@ -42,11 +42,40 @@ export function estimateTokens(message: Message): number {
 
 export const estimateAll = (messages: readonly Message[]): number => messages.reduce((n, m) => n + estimateTokens(m), 0);
 
+/** The size of the request a reply answered, reply included. */
+export const usedTokens = (m: AssistantMessage): number =>
+  m.usage.totalTokens || m.usage.input + m.usage.cacheRead + m.usage.cacheWrite + m.usage.output;
+
+/**
+ * The conversation's size up to its newest reply, when a turn starts: what the provider measured
+ * then. A reply from before the last compaction measured the history that was folded away, so
+ * there (and where nothing was measured) it is estimated.
+ */
+export function contextTokens(history: readonly Message[]): number {
+  let last = history.length - 1;
+  while (last >= 0 && history[last].role !== "assistant") last--;
+  if (last < 0) return 0;
+  const reply = history[last] as AssistantMessage;
+  // A compaction puts its summary first, and the next one replaces it.
+  const summary = history.find(isSummaryMessage);
+  const measured = summary && reply.timestamp <= summary.timestamp ? 0 : usedTokens(reply);
+  return measured || estimateAll(history.slice(0, last + 1));
+}
+
 /** Token count at which to compact: 80% of the message budget (window minus reserved output). */
 export function compactionThreshold(contextWindow: number, maxTokens: number): number | undefined {
   if (!(contextWindow > 0) || maxTokens >= contextWindow) return undefined;
   return Math.floor(COMPACTION_THRESHOLD_RATIO * (contextWindow - Math.max(0, maxTokens)));
 }
+
+// ── overflow ─────────────────────────────────────────────────────────────
+
+/** Overflow wordings pi-ai doesn't know: Apple's `fm serve` answers a 500 that would otherwise be retried. */
+const EXTRA_OVERFLOW = /exceeded the model's context size/i;
+
+/** Whether a reply failed because the request didn't fit the model's context window. */
+export const isOverflow = (message: AssistantMessage, contextWindow: number): boolean =>
+  isContextOverflow(message, contextWindow) || (message.stopReason === "error" && EXTRA_OVERFLOW.test(message.errorMessage ?? ""));
 
 // ── user content ─────────────────────────────────────────────────────────
 
@@ -61,16 +90,16 @@ export const withContext = (text: string, context?: string): string => (context 
 
 // ── derived view ─────────────────────────────────────────────────────────
 
-export function summaryMessage(summary: string, timestamp: number): Message {
-  return { role: "user", content: `${SUMMARY_PREFIX}${summary}`, timestamp };
+export function summaryMessage(summary: string, timestamp: number, context?: string): Message {
+  return { role: "user", content: withContext(`${SUMMARY_PREFIX}${summary}`, context), timestamp };
 }
 
 export const isSummaryMessage = (m: Message): boolean => m.role === "user" && typeof m.content === "string" && m.content.startsWith(SUMMARY_PREFIX);
 
 /** Apply a compaction to a message list: summary + the last `keepCount` messages. */
-export function applyCompaction(messages: readonly Message[], c: Pick<CompactionEvent, "summary" | "keepCount">, timestamp = Date.now()): Message[] {
+export function applyCompaction(messages: readonly Message[], c: Pick<CompactionEvent, "summary" | "keepCount" | "context">, timestamp = Date.now()): Message[] {
   const keep = c.keepCount > 0 ? messages.slice(-c.keepCount) : [];
-  return [summaryMessage(c.summary, timestamp), ...keep];
+  return [summaryMessage(c.summary, timestamp, c.context), ...keep];
 }
 
 /**
@@ -197,6 +226,12 @@ Write a dense, factual summary in markdown with these sections (omit empty ones)
 If the conversation begins with an earlier summary, merge it into your result instead of repeating it. Never invent details. Do not address the user.`;
 
 const RESULT_CLIP = 1_500;
+/** How far before the threshold a background summary starts (a quarter of a small threshold). */
+const PREPARE_LEAD_TOKENS = 30_000;
+/** A held summary is used while what was said since fits this share of the threshold, so the next compaction isn't due at once. */
+const MAX_TAIL_SHARE = 0.6;
+/** Background summaries that may fail before a session stops trying. */
+const MAX_PREPARE_FAILURES = 2;
 
 function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}… [${text.length - max} more chars]` : text;
@@ -248,10 +283,65 @@ export async function summarize(head: readonly Message[], o: CompactorOptions): 
   return text;
 }
 
+/** Recent conversation kept word for word beside a summary. */
+function keepRecentTokens(model: Model<Api>): number {
+  return Math.min(20_000, Math.floor(Math.max(0, model.contextWindow - (model.maxTokens || 0)) / 4));
+}
+
+/**
+ * A summary written before it is needed. Writing one takes long enough to notice in the middle of
+ * a turn, so once a conversation nears the threshold its older part is summarized in the
+ * background and `compact` only has to swap the result in. Until then the history is untouched: an early
+ * swap would throw away what the provider has cached. One per session; lives in memory only.
+ */
+export class PreparedSummary {
+  private current?: { last: Message; controller: AbortController; summary: Promise<string | undefined> };
+  private failures = 0;
+
+  /** Start a summary if the conversation (`tokens` long) is close enough to `threshold` and none is held. */
+  prepare(history: readonly Message[], tokens: number, threshold: number, o: Omit<CompactorOptions, "signal">): void {
+    if (this.current || this.failures >= MAX_PREPARE_FAILURES) return;
+    if (tokens < threshold - Math.min(PREPARE_LEAD_TOKENS, Math.floor(threshold / 4))) return;
+    const plan = planCompaction(history, o.keepRecentTokens ?? keepRecentTokens(o.model));
+    if (!plan) return;
+    const controller = new AbortController();
+    const summary = summarize(plan.head, { ...o, signal: controller.signal }).catch(() => {
+      if (!controller.signal.aborted) this.failures++;
+      return undefined;
+    });
+    this.current = { last: plan.head[plan.head.length - 1], controller, summary };
+  }
+
+  /** Compact with the held summary. Undefined when there is none, it failed, or too much was said since it was started. */
+  async take(history: readonly Message[], trigger: CompactionTrigger, threshold: number, signal?: AbortSignal): Promise<CompactionResult | undefined> {
+    const held = this.current;
+    if (!held) return undefined;
+    const keepCount = history.length - 1 - history.lastIndexOf(held.last);
+    if (keepCount >= history.length || estimateAll(history.slice(history.length - keepCount)) > threshold * MAX_TAIL_SHARE) { this.drop(); return undefined; }
+    const stop = () => held.controller.abort();
+    if (signal?.aborted) stop(); else signal?.addEventListener("abort", stop, { once: true });
+    const summary = await held.summary.finally(() => signal?.removeEventListener("abort", stop));
+    if (signal?.aborted) { this.drop(); throw new Error("compaction aborted"); }
+    this.current = undefined;
+    if (!summary) return undefined;
+    this.failures = 0;
+    const event: CompactionEvent = { type: "compaction", summary, keepCount, tokensBefore: estimateAll(history), trigger };
+    return { event, history: applyCompaction(history, event) };
+  }
+
+  /** Stop and forget the held summary: the user stopped the turn, or the history was replaced. */
+  drop(): void {
+    this.current?.controller.abort();
+    this.current = undefined;
+  }
+}
+
+/** Whether `compactHistory` would find anything to fold. */
+export const canCompact = (history: readonly Message[], model: Model<Api>): boolean => planCompaction(history, keepRecentTokens(model)) !== undefined;
+
 /** Compact a history. Returns undefined when there is nothing worth folding. */
 export async function compactHistory(history: readonly Message[], trigger: CompactionTrigger, o: CompactorOptions): Promise<CompactionResult | undefined> {
-  const budget = Math.max(0, o.model.contextWindow - (o.model.maxTokens || 0));
-  const keepRecent = o.keepRecentTokens ?? Math.min(20_000, Math.floor(budget / 4));
+  const keepRecent = o.keepRecentTokens ?? keepRecentTokens(o.model);
   const plan = planCompaction(history, keepRecent);
   if (!plan) return undefined;
   const summary = await summarize(plan.head, o);

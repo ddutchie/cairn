@@ -1065,6 +1065,15 @@ describe("append_to_note", () => {
 // ── patch_note ────────────────────────────────────────────────────────────────
 
 describe("patch_note", () => {
+  it("matches curly quotes typed plain, and inserts the new text literally", async () => {
+    const db = makeDb();
+    seed(db);
+    updateNote(db, "note1", { content: "Cost is “low” – ok" });
+    await exec(db, "patch_note", { noteId: "note1", oldString: "\"low\" - ok", newString: "\"low\" - $& $1" });
+    const note = await exec(db, "get_note", { noteId: "note1" }) as Record<string, unknown>;
+    expect(note.content).toBe("Cost is “low” – $& $1");
+  });
+
   it("replaces a unique string", async () => {
     const db = makeDb();
     seed(db);
