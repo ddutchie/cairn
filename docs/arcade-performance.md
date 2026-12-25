@@ -272,6 +272,13 @@ with `**`, both of which are slow built-ins in Hermes. The rest of the profile i
 Hermes's own sampling profiler (`enableSamplingProfiler`, needs `withEnableSampleProfiling`) finds these; the
 JavaScriptCore profile does not show them.
 
+**Plants are tested by the patch.** Decor, undergrowth and flowers sway, so they cannot be baked into the ground
+as rocks are. `passes/plants.ts` keeps each one's placement and wind phase and asks view, camera fade and
+footsteps of a 140-unit patch at a time: 47.3 to 45.1 million instructions a frame, 5% less, and drawing props
+18% quicker. Over 180 frames the 58,599 meshes in view were the same as before; flowers just out of view no
+longer cast a shadow into it. The first try used 60-unit patches and saved nothing, because they held fewer than two plants each. The
+same treatment for trees saved 0.1 million, so it was left out.
+
 **Before a bench on the TV**, check nothing else is using it: AirPlay music took
 about 1.5 CPU cores and kept it warm. `xcrun xctrace record --template 'Activity
 Monitor' --all-processes --time-limit 6s` lists each process and the thermal state.

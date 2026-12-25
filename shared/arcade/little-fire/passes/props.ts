@@ -6,6 +6,7 @@ import { LIGHTNING_BURN } from "../tuning";
 import { getFlora, speciesFor } from "../../pixel/flora";
 import { clamp } from "../../pixel/kinds";
 import { propMesh } from "../../pixel/props";
+import { DECOR_SWAY, drawPlanting, FLOWER_SWAY, plantOut, type Planting } from "./plants";
 import { FINISH, type Mesh3D, type PortStaticGeometry, type Tri3D } from "../../pixel/raster3d";
 import { hash2, vnoise } from "../../pixel/terrain";
 import { drawCaveRuin, ruinMeshes } from "../cave-ruin-models";
@@ -20,7 +21,7 @@ import { DECOR_RADIUS, dropHop, treeWind } from "./shared";
 
 export type PropsFrame = Pick<FrameCtx,
   | "bendOut" | "cam" | "cozyBlend" | "cx" | "cy" | "cz" | "dropBorn" | "fb" | "foregroundFade" | "gpuGrassBuf"
-  | "gpuGrassCount" | "gpuGrassBalancedCount" | "gpuGrassKey" | "gpuGrassVer" | "ground" | "heightAt" | "liveDrop" | "logMesh" | "propR2"
+  | "gpuGrassCount" | "gpuGrassBalancedCount" | "gpuGrassKey" | "gpuGrassVer" | "ground" | "heightAt" | "liveDrop" | "logMesh" | "mayFade" | "propR2"
   | "afterlife" | "scatterCache" | "scatterWorld" | "sim" | "treeMesh" | "viewScale" | "wake">;
 
 /** Afterlife flames: a tree's crown burns; a landmark stone has a few flames on top. */
@@ -151,11 +152,8 @@ export function drawRocks(f: PropsFrame): void {
     }
   }
   // Flowers sway, runestones glow, ruin fountains flow, afterlife flames flicker: still live.
-  for (const index of nearbyScenery(s.rocks, cx, cy, viewR)) {
-    const r = s.rocks[index];
-    if (r.kind !== "flower" && r.kind !== "runestone" && !(r.kind === "ruin" && r.variant === 1)) continue;
-    drawRockSingle(f, forest, r);
-  }
+  drawPlanting(f, bake.flowers, viewR, false);
+  for (const r of bake.live) drawRockSingle(f, forest, r);
   if (f.afterlife > 0.05) {
     for (const index of nearbyScenery(s.rocks, cx, cy, viewR)) {
       const r = s.rocks[index];
@@ -182,7 +180,7 @@ interface RockBakeCell {
   groups: RockBakeGroup[];
   rocks: RockProp[];
 }
-interface RockBake { version: number; cells: RockBakeCell[]; maxRadius: number; }
+interface RockBake { version: number; cells: RockBakeCell[]; maxRadius: number; flowers: Planting; live: RockProp[]; }
 const rockBakes = new WeakMap<readonly RockProp[], RockBake>();
 /** World-space identity for baked rock instances (verts are already placed). */
 const ROCK_IDENT = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
@@ -275,7 +273,11 @@ function getRockBake(s: LittleFireSim, forest: ReturnType<typeof getForestMeshes
       maxRadius = Math.max(maxRadius, cell.r);
       staticCells.push(cell);
     }
-    bake = { version: s.worldVersion, cells: staticCells, maxRadius };
+    const flowers = plantOut(s.rocks.filter((r) => r.kind === "flower").map((r) => ({
+      mesh: forest.flowers[r.variant % forest.flowers.length], x: r.x, y: r.y, z: r.z, yaw: r.yaw, scale: r.scale, emit: 0, sways: true,
+    })), FLOWER_SWAY);
+    const live = s.rocks.filter((r) => r.kind === "runestone" || (r.kind === "ruin" && r.variant === 1));
+    bake = { version: s.worldVersion, cells: staticCells, maxRadius, flowers, live };
     rockBakes.set(s.rocks, bake);
   }
   return bake;
@@ -309,25 +311,11 @@ function drawRockSingle(f: PropsFrame, forest: ReturnType<typeof getForestMeshes
       mesh = r.variant === 4 ? ruinMeshes.arch : r.variant % 2 ? ruinMeshes.column : forest.ruinPillar;
     } else if (r.kind === "runestone") {
       mesh = forest.runestone;
-    } else if (r.kind === "flower") {
-      mesh = forest.flowers[r.variant % forest.flowers.length];
-      if (!s.calm) {
-        const w = treeWind(s.weather, s.gustWarn) * 0.45 * (0.6 + 0.4 * Math.sin(s.t * 0.08 + r.x * 0.04));
-        fb.swayX = w;
-        fb.swayY = w * 0.35;
-      }
-      f.wake.bendAt(r.x, r.y, s.calm, f.bendOut);
-      fb.swayX += f.bendOut.bx * 0.7;
-      fb.swayY += f.bendOut.by * 0.7;
-      fb.swayZ = f.bendOut.bz * 0.8;
-      fb.swayH = (mesh.cz + mesh.rad) * r.scale;
     } else {
       mesh = forest.rocks[r.variant % forest.rocks.length];
     }
-    const rockFade = r.kind === "flower"
-      ? "none"
-      : f.foregroundFade(cam, focusX, focusY, focusZ, r.x, r.y, r.z + (mesh.cz + mesh.rad) * r.scale, mesh.rad * r.scale);
-    if (rockFade === "hide") { fb.swayX = fb.swayY = fb.swayZ = 0; return; }
+    const rockFade = f.foregroundFade(cam, focusX, focusY, focusZ, r.x, r.y, r.z + (mesh.cz + mesh.rad) * r.scale, mesh.rad * r.scale);
+    if (rockFade === "hide") return;
     fb.stipple = rockFade === "stipple";
     if (r.kind === "runestone") {
       // A story line waits unread: the carvings light rune green and breathe (steady under Reduce Motion).
@@ -345,7 +333,6 @@ function drawRockSingle(f: PropsFrame, forest: ReturnType<typeof getForestMeshes
     const burns = r.kind === "crag" || r.kind === "ruin" || r.kind === "runestone" || r.kind === "cavern-arch";
     if (burns && rockFade === "none") drawMeshFlames(fb, cam, s, mesh, r.x, r.y, r.z, r.yaw, r.scale, f.afterlife, STONE_FLAMES);
     fb.stipple = false;
-    fb.swayX = fb.swayY = fb.swayZ = 0;
 }
 
 /** Camp scatter: pebbles and dry tufts seeded around the clearing to break the ground grid where it is barest. Render-only, deterministic, no sim state. */
@@ -605,36 +592,18 @@ export function drawUndergrowth(f: PropsFrame): void {
   drawDecorList(f, undergrowthOf(s), r);
 }
 
+const plantedDecor = new WeakMap<readonly DecorProp[], { ver: number; length: number; planting: Planting }>();
+
 function drawDecorList(f: PropsFrame, list: readonly DecorProp[], decorR: number): void {
-  const { cam } = f;
-  const s = f.sim;
-  const fb = f.fb;
-  const { cx, cy, cx: focusX, cy: focusY, cz: focusZ } = f;
-  const wind = s.calm ? 0 : treeWind(s.weather, s.gustWarn);
-  for (const index of nearbyScenery(list, cx, cy, decorR)) {
-    const d = list[index];
-    if (Math.abs(d.x - cx) > decorR || Math.abs(d.y - cy) > decorR) continue;
-    const mesh = propMesh(d.kind, d.v);
-    if (fb.sphereHidden(cam, d.x, d.y, d.z + mesh.cz * d.s, mesh.rad * d.s + (mesh.sway ? 6 : 0))) continue;
-    const dFade = f.foregroundFade(cam, focusX, focusY, focusZ, d.x, d.y, d.z + (mesh.cz + mesh.rad) * d.s, mesh.rad * d.s);
-    if (dFade === "hide") continue;
-    fb.stipple = dFade === "stipple";
-    if (mesh.sway) {
-      if (wind) {
-        const sw = wind * 1.6 * (0.6 + 0.4 * Math.sin(s.t * 0.09 + d.x * 0.05 + d.y * 0.03));
-        fb.swayX = sw;
-        fb.swayY = sw * 0.4;
-      }
-      f.wake.bendAt(d.x, d.y, s.calm, f.bendOut);
-      fb.swayX += f.bendOut.bx;
-      fb.swayY += f.bendOut.by;
-      fb.swayZ = f.bendOut.bz;
-      fb.swayH = (mesh.cz + mesh.rad) * d.s;
-    }
-    fb.drawMesh(cam, mesh, d.x, d.y, d.z, d.yaw, d.s, 1, d.kind === "shroom" ? 0.55 : 0);
-    fb.stipple = false;
-    fb.swayX = fb.swayY = fb.swayZ = 0;
+  let hit = plantedDecor.get(list);
+  if (!hit || hit.ver !== f.sim.worldVersion || hit.length !== list.length) {
+    const planting = plantOut(list.map((d) => {
+      const mesh = propMesh(d.kind, d.v);
+      return { mesh, x: d.x, y: d.y, z: d.z, yaw: d.yaw, scale: d.s, emit: d.kind === "shroom" ? 0.55 : 0, sways: !!mesh.sway };
+    }), DECOR_SWAY);
+    plantedDecor.set(list, hit = { ver: f.sim.worldVersion, length: list.length, planting });
   }
+  drawPlanting(f, hit.planting, decorR, true);
 }
 
 /** Low-Poly Faceted Trees (or Stumps / Regrowing Saplings) */

@@ -693,6 +693,20 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.fb.focus = { dist: Math.max(10, dist), amount: k * k * (3 - 2 * k) };
   }
 
+  /**
+   * Whether anything within `r` of a spot could be in the camera's way. False means `foregroundFade` answers
+   * "none" there; `r` must cover the thing itself and 26 units more, the furthest that test reaches.
+   */
+  private mayFade(cam: Cam3D, fx: number, fy: number, x: number, y: number, r: number): boolean {
+    const { state } = this.sim;
+    if (state !== "play" && state !== "over") return false;
+    if (this.npcShot) return true;
+    const sx = fx - cam.ex, sy = fy - cam.ey, dx = x - cam.ex, dy = y - cam.ey;
+    const t = clamp((dx * sx + dy * sy) / (sx * sx + sy * sy || 1), -0.15, 0.96);
+    const ox = dx - sx * t, oy = dy - sy * t;
+    return ox * ox + oy * oy < r * r;
+  }
+
   private foregroundFade(
     cam: Cam3D,
     fx: number,
@@ -713,8 +727,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
     const close = this.cozyBlend > 0.05 || this.gearBlend > 0.05;
     const dx = ox - cam.ex, dy = oy - cam.ey;
-    const eyeDist = Math.hypot(dx, dy);
-    if (close && eyeDist < oRad + 26 && ozTop > cam.ez - 30) return "hide";
+    if (close && Math.hypot(dx, dy) < oRad + 26 && ozTop > cam.ez - 30) return "hide";
 
     const sx = fx - cam.ex, sy = fy - cam.ey;
     const len2 = sx * sx + sy * sy || 1;
@@ -1105,6 +1118,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       get dropBorn() { return r.dropBorn; },
       get treeMesh() { return r.treeMesh; },
       propRadius: (...a) => r.propRadius(...a),
+      mayFade: (cam, fx, fy, x, y, r2) => r.mayFade(cam, fx, fy, x, y, r2),
       foregroundFade: (cam, fx, fy, fz, ox, oy, oz, rad) => r.foregroundFade(cam, fx, fy, fz, ox, oy, oz, rad),
       get tentMesh() { return r.tentMesh; },
       get tentCloth() { return r.tentCloth; },

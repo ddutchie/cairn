@@ -143,18 +143,34 @@ export class WakeField {
     }
   }
 
-  /** Evaluate bending at a point. Cloth can ignore the still footprints that hold grass apart. */
-  bendAt(x: number, y: number, calm: boolean, out: WakeBend, movingOnly = false): void {
-    out.bx = 0;
-    out.by = 0;
-    out.bz = 0;
+  /** Whether anything within `r` of a point could be bent; false means `bendAt` answers zero there. */
+  reaches(x: number, y: number, r: number): boolean {
+    const s = this.bending();
+    for (let i = 0; i < s.length; i++) {
+      const st = s[i], far = r + st.r, dx = x - st.x;
+      if (dx > far || dx < -far) continue;
+      const dy = y - st.y;
+      if (dy <= far && dy >= -far) return true;
+    }
+    return false;
+  }
+
+  private bending(): readonly WakeStamp[] {
     const s = this.benders;
     if (this.bendersStale) {
       this.bendersStale = false;
       s.length = 0;
       for (const st of this.stamps) if (!st.trail) s.push(st);
     }
-    const n = s.length;
+    return s;
+  }
+
+  /** Evaluate bending at a point. Cloth can ignore the still footprints that hold grass apart. */
+  bendAt(x: number, y: number, calm: boolean, out: WakeBend, movingOnly = false): void {
+    out.bx = 0;
+    out.by = 0;
+    out.bz = 0;
+    const s = this.bending(), n = s.length;
     for (let i = 0; i < n; i++) {
       const st = s[i], r = st.r, dx = x - st.x;
       if (dx > r || dx < -r) continue;

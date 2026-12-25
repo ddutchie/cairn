@@ -650,12 +650,31 @@ export function glowOf(r: number, g: number, b: number, lr: number, lg: number, 
  * mesh was ~200 allocations a frame on the phone's interpreter.
  */
 const RESIDENT_TRANSFORM = new Float32Array(12);
-function residentTransform(c: number, s: number, scale: number, tx: number, ty: number, tz: number): Float32Array {
-  const m = RESIDENT_TRANSFORM;
+function residentTransform(c: number, s: number, scale: number, tx: number, ty: number, tz: number, m = RESIDENT_TRANSFORM): Float32Array {
   m[0] = c * scale; m[1] = -s * scale; m[2] = 0; m[3] = tx;
   m[4] = s * scale; m[5] = c * scale; m[6] = 0; m[7] = ty;
   m[8] = 0; m[9] = 0; m[10] = scale; m[11] = tz;
   return m;
+}
+
+/** A mesh that stays where it stands, with its placement worked out once (see `drawPlaced`). */
+export interface PlacedMesh {
+  readonly mesh: Mesh3D;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  /** Height of the middle of the placed mesh. */
+  readonly cz: number;
+  readonly yaw: number;
+  readonly scale: number;
+  readonly transform: Float32Array;
+}
+
+export function placeMesh(mesh: Mesh3D, x: number, y: number, z: number, yaw: number, scale: number): PlacedMesh {
+  return {
+    mesh, x, y, z, cz: z + mesh.cz * scale, yaw, scale,
+    transform: residentTransform(Math.cos(yaw), Math.sin(yaw), scale, x, y, z, new Float32Array(12)),
+  };
 }
 
 export class Framebuffer3D {
@@ -1694,6 +1713,15 @@ export class Framebuffer3D {
     return y - ayz > ky || -y - ayz > ky;
   }
 
+  /** Whether a world-space sphere is wholly out of view, partly in it, or wholly in. */
+  sphereView(cam: Cam3D, wx: number, wy: number, wz: number, rad: number): "out" | "part" | "in" {
+    if (this.sphereHidden(cam, wx, wy, wz, rad)) return "out";
+    const dx = wx - cam.ex, dy = wy - cam.ey, dz = wz - cam.ez;
+    const z = dx * cam.fx + dy * cam.fy + dz * cam.fz;
+    const x = Math.abs(dx * cam.rx + dy * cam.ry + dz * cam.rz), y = Math.abs(dx * cam.ux + dy * cam.uy + dz * cam.uz);
+    return z - rad >= cam.near && z + rad <= cam.far && x + rad * cam.sx <= cam.ax * z && y + rad * cam.sy <= cam.ay * z ? "in" : "part";
+  }
+
   /**
    * True when an off-screen lit mesh still lies inside the GPU sun shadow box
    * or primary point-light shadow range so its shadow shouldn't pop out.
@@ -1720,6 +1748,28 @@ export class Framebuffer3D {
       if (px * px + py * py + pz * pz <= plim * plim) return true;
     }
     return false;
+  }
+
+  /** Whether `mesh` covers too few pixels at (x, y, z) to need more than its coarse version. */
+  private coarseAt(cam: Cam3D, x: number, y: number, z: number, rad: number): boolean {
+    const depth = (x - cam.ex) * cam.fx + (y - cam.ey) * cam.fy + (z - cam.ez) * cam.fz;
+    return depth > 0 && (rad * cam.focal) / depth < (this.gpuOnly ? LOD_PX * 0.5 : LOD_PX);
+  }
+
+  /** `drawMesh` for a mesh that never moves. Call it only for one in view: unlike `drawMesh`, it does not check. */
+  drawPlaced(cam: Cam3D, p: PlacedMesh, emit = 0): void {
+    let mesh = p.mesh;
+    if (this.gpuOnly && this.drawResidentMesh && !this.stipple) {
+      const sx = this.swayX, sy = this.swayY, sz = this.swayZ;
+      const rad = mesh.rad * p.scale + Math.abs(sx) + Math.abs(sy) + Math.abs(sz);
+      this.recordCam = cam;
+      if (mesh.lod && this.coarseAt(cam, p.x, p.y, p.cz, rad)) mesh = mesh.lod;
+      if (this.drawResidentMesh(mesh, p.transform, 1, emit, 1, this.lights !== null, sx, sy, sz, p.scale / Math.max(1e-3, this.swayH), 0, 0)) {
+        if (this.prof) { this.prof.add("mesh"); this.prof.add("meshtri", p.mesh.tris.length); }
+        return;
+      }
+    }
+    this.drawMesh(cam, p.mesh, p.x, p.y, p.z, p.yaw, p.scale, 1, emit);
   }
 
   /** Draw a Mesh3D at world (tx, ty, tz) rotated around Z by `yaw`. */
@@ -1755,11 +1805,7 @@ export class Framebuffer3D {
       }
       return;
     }
-    if (mesh.lod) {
-      const depth = (tx - cam.ex) * cam.fx + (ty - cam.ey) * cam.fy + (wz - cam.ez) * cam.fz;
-      const lodPx = this.gpuOnly ? LOD_PX * 0.5 : LOD_PX;
-      if (depth > 0 && (rad * cam.focal) / depth < lodPx) mesh = mesh.lod;
-    }
+    if (mesh.lod && this.coarseAt(cam, tx, ty, wz, rad)) mesh = mesh.lod;
     const c = Math.cos(yaw), s = Math.sin(yaw);
     if (this.gpuOnly && this.drawResidentMesh && !this.stipple &&
         this.drawResidentMesh(mesh, residentTransform(c, s, scale, tx, ty, tz), tint, emit, sunMul, this.lights !== null,
