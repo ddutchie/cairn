@@ -67,7 +67,7 @@ bytecode = File.join(output, "NativeGame.hbc")
 abort "Could not compile NativeGame.js for Hermes" unless system(File.join(hermes, "bin/hermesc"), "-O", "-w", "-emit-binary", "-out", bytecode, script)
 runtime = %w[HermesRuntime.mm HermesEngine.swift].map { |name| File.join(module_dir, "hermes", name) }
 phone = add.("ALittleFirePhone", :ios, "17.0", shared + here.(%w[PhoneHaptics.swift phoneApp.swift]) + engine + runtime,
-             [script, bytecode, logo, *here.(%w[Phone.xcassets])], {
+             [script, bytecode, logo, *here.(%w[Phone.xcassets PrivacyInfo.xcprivacy])], {
   "CODE_SIGN_ENTITLEMENTS" => entitlements.("ALittleFirePhone", []),
   "SWIFT_VERSION" => "6.0",
   "SWIFT_OBJC_BRIDGING_HEADER" => File.join(module_dir, "hermes/Hermes-Bridging-Header.h"),
@@ -77,6 +77,9 @@ phone = add.("ALittleFirePhone", :ios, "17.0", shared + here.(%w[PhoneHaptics.sw
   "LD_RUNPATH_SEARCH_PATHS" => ["$(inherited)", "@executable_path/Frameworks"],
   "ASSETCATALOG_COMPILER_APPICON_NAME" => "AppIcon",
   "TARGETED_DEVICE_FAMILY" => "1,2",
+  # Only Game Center's own encryption, so App Store Connect need not ask about it for every build.
+  "INFOPLIST_KEY_ITSAppUsesNonExemptEncryption" => "NO",
+  "INFOPLIST_KEY_LSApplicationCategoryType" => "public.app-category.games",
   "INFOPLIST_KEY_UIApplicationSceneManifest_Generation" => "YES",
   "INFOPLIST_KEY_UILaunchScreen_Generation" => "YES",
   "INFOPLIST_KEY_UIStatusBarHidden" => "YES",

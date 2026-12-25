@@ -72,6 +72,13 @@ Builds the signed app, installs it and opens it. `--phone` on its own only build
 connection test app (`prototypes/little-fire-link/`), which has the same identifier. Add `-- --felag` to have the
 autopilot find a group and play. It runs in Hermes, as on Apple TV, at up to 60 frames a second.
 
+To play it on a phone that is not at hand, upload it to TestFlight, for internal testers only:
+```bash
+node scripts/run-little-fire-tv.js --testflight
+```
+Xcode must be signed in to the team's Apple account. Otherwise set `ASC_KEY_ID` and `ASC_ISSUER_ID` for a key in
+`~/.appstoreconnect/private_keys/`. The Mac app can host meanwhile, even with its screen locked: `--app -- --felag`.
+
 In the simulator there is no ray tracing. `make-project.rb <folder>` writes the project to build it from,
 with the scheme `ALittleFirePhone`.
 
