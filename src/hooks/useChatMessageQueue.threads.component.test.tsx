@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
-import { _resetChatMessageQueues, queuedFor, useChatMessageQueue, useQueueDrain, waitForSessionIdle } from "./useChatMessageQueue";
+import { claimTakenMessage, _resetChatMessageQueues, queuedFor, useChatMessageQueue, useQueueDrain, waitForSessionIdle, waitsForReply } from "./useChatMessageQueue";
 import { useSessionConversation } from "./useSessionConversation";
 
 afterEach(() => {
@@ -101,5 +101,55 @@ describe("session running state", () => {
     expect(result.current.isLoading).toBe(false);
     rerender({ id: "chat-a" });
     expect(result.current.isLoading).toBe(true);
+  });
+});
+
+describe("offering the queue to a running turn", () => {
+  const listeners = new Set<(e: unknown) => void>();
+  const setInbox = vi.fn();
+  const emit = (event: unknown) => act(() => { listeners.forEach((l) => l({ sessionId: "s", event })); });
+  const lastInbox = () => setInbox.mock.calls.at(-1)?.[0].messages.map((m: { id: string; prompt: string }) => [m.id, m.prompt]);
+  const steer = (prompt: () => Promise<string>) => ({ steer: { sessionId: "s", prompt } });
+  const stub = () => {
+    setInbox.mockClear();
+    vi.stubGlobal("electron", { session: { setInbox, onEvent: (cb: (e: unknown) => void) => { listeners.add(cb); return () => listeners.delete(cb); } } });
+  };
+
+  it("offers messages in order, up to the first that must wait", async () => {
+    stub();
+    const { result } = renderHook(() => useChatMessageQueue("a"));
+    let finish!: (text: string) => void;
+    await act(async () => {
+      result.current.enqueue({ ...msg("1"), ...steer(() => new Promise((r) => { finish = r; })) });
+      result.current.enqueue({ ...msg("2"), ...steer(async () => "two") });
+    });
+    expect(lastInbox()).toEqual([]);
+    await act(async () => { finish("one"); });
+    expect(lastInbox()).toEqual([["1", "one"], ["2", "two"]]);
+    await act(async () => { result.current.enqueue(msg("/compact")); result.current.enqueue({ ...msg("3"), ...steer(async () => "three") }); });
+    expect(lastInbox()).toEqual([["1", "one"], ["2", "two"]]);
+    act(() => { result.current.holdQueued("2"); });
+    expect(lastInbox()).toEqual([["1", "one"]]);
+    act(() => { result.current.clearQueue(); });
+    expect(lastInbox()).toEqual([]);
+  });
+
+  it("drops a taken message once, whether or not anything shows the session", async () => {
+    stub();
+    const { result } = renderHook(() => useChatMessageQueue("a"));
+    await act(async () => { result.current.enqueue({ ...msg("1"), ...steer(async () => "one") }); result.current.enqueue(msg("2")); });
+    emit({ type: "user/message", data: { id: "1", text: "one" } });
+    expect(result.current.queued.map((m) => m.id)).toEqual(["2"]);
+    expect(claimTakenMessage("1")?.content).toBe("1");
+    expect(claimTakenMessage("1")).toBeUndefined();
+  });
+});
+
+describe("waitsForReply", () => {
+  it("holds back commands, voice and questions about the graph", () => {
+    expect(waitsForReply({ content: "use blue" })).toBe(false);
+    expect(waitsForReply({ content: " /compact" })).toBe(true);
+    expect(waitsForReply({ content: "hi", context: "spoken" })).toBe(true);
+    expect(waitsForReply({ content: "What links to this?", onGraph: true })).toBe(true);
   });
 });

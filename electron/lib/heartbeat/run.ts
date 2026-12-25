@@ -416,19 +416,19 @@ export async function runAutomation(
   // Report the tool currently executing into the run's scratch JSON so the
   // Automations view can show a live "running: <tool>" chip while the run is
   // in flight.
-  const currentTool = (tool: string, label?: string, args?: unknown) => {
+  const patchScratch = (patch: Record<string, unknown>) => {
     try {
       const row = getAutomationRunById(db, run.id);
       let scratch: Record<string, unknown> = {};
       if (row?.scratch) {
         try { scratch = JSON.parse(row.scratch) as Record<string, unknown>; } catch { /* ignore */ }
       }
-      scratch.currentTool = tool;
-      scratch.currentToolLabel = label;
-      scratch.currentToolArgs = args && typeof args === "object" ? args : undefined;
-      updateAutomationRun(db, run.id, { scratch: JSON.stringify(scratch) });
+      updateAutomationRun(db, run.id, { scratch: JSON.stringify({ ...scratch, ...patch }) });
     } catch { /* best-effort */ }
   };
+  const currentTool = (tool: string, label?: string, args?: unknown) => patchScratch({
+    currentTool: tool, currentToolLabel: label, currentToolArgs: args && typeof args === "object" ? args : undefined,
+  });
 
   // Live run activity streamed to the renderer (the "watch this run" view).
   // Best-effort: no send sink (tests) → nothing streams, the run still records.
@@ -703,6 +703,8 @@ export async function runAutomation(
   const tapWithErrors: HostSend = (channel, payload) => {
     if (channel === "session:projection") {
       const p = payload as SessionProjection;
+      // Offline or a busy provider can hold a run for a while: say so on its card and to anyone watching.
+      if (p.kind === "retry") { patchScratch({ waiting: p.data }); emitRun("waiting", { waiting: p.data }); }
       if (p.kind === "error") turnError = (p.data as { message?: string }).message ?? "Agent turn failed.";
     }
     if (channel === "session:event") {

@@ -4,12 +4,11 @@ import net from "node:net";
 import { Type } from "typebox";
 import { isPrivateAddress } from "../../../shared/net/address";
 import { defineTool, type AgentTool } from "../tool-types";
-import { clampMiddle, fail, ok } from "./schema";
+import { fail, ok } from "./schema";
 
 export { isPrivateAddress };
 
 const MAX_BYTES = 2 * 1024 * 1024;
-const MAX_CHARS = 60_000;
 const MAX_REDIRECTS = 5;
 const TIMEOUT_MS = 20_000;
 
@@ -71,7 +70,7 @@ export function webFetchTool(): AgentTool {
           if (/^(image|audio|video)\//.test(type) || type.includes("octet-stream") || type.includes("pdf")) return fail(`Unsupported content type: ${type}`);
           const body = await readCapped(res);
           const text = type.includes("html") ? htmlToText(body) : body;
-          return ok(clampMiddle(text, MAX_CHARS) || "(empty response)");
+          return ok(text || "(empty response)");
         }
         return fail("Too many redirects");
       } catch (err) {

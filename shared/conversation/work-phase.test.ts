@@ -25,7 +25,7 @@ describe("overallPhase", () => {
 
   it("surfaces blocking states in order of how much they need the user", () => {
     expect(overallPhase({ retrying: true })).toBe("retrying");
-    expect(overallPhase({ retrying: true, compacting: true })).toBe("compacting");
+    expect(overallPhase({ retrying: true, compacting: true })).toBe("retrying");
     expect(overallPhase({ retrying: true, compacting: true, waiting: true })).toBe("waiting");
   });
 });

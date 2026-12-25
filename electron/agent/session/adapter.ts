@@ -5,6 +5,7 @@
  * per-session `seq` and the tool-call args needed to enrich results.
  */
 import { extractCairnRef } from "../../../shared/agent/cairn-ref";
+import { COMPACTION_ENTRY } from "../../../shared/agent/compaction";
 import type { AgentEvent } from "../events";
 import { makeSessionProjection, type SessionProjection } from "../../../shared/agent/session-projection";
 import type { SessionEventEnvelope } from "../../../shared/agent/session-event";
@@ -31,6 +32,7 @@ export function createAdapter(sessionId: string, now: () => number = Date.now, r
   const ev = (type: string, data: unknown): RendererEvent => ({ type, seq: ++seq, time: now(), data });
   // The renderer describes a failed turn from its `turn/end`, so that event carries the failure.
   let lastError: string | undefined;
+  let compactionId = "";
 
   // Per-turn throughput from the live stream: TTFT of the turn's first stream, decode time from each
   // stream's first token to its message, and provider-reported output tokens summed over streams.
@@ -89,7 +91,7 @@ export function createAdapter(sessionId: string, now: () => number = Date.now, r
         break;
       case "tool/result": {
         streamStart = now(); // the next model request starts once the tools are back
-        const cairnRef = event.isError ? undefined : extractCairnRef(event.name, event.text);
+        const cairnRef = event.isError ? undefined : event.ref ?? extractCairnRef(event.name, event.text);
         events.push(ev("tool/result", {
           callId: event.callId, name: event.name, args: args.get(event.callId),
           ...(event.isError ? { error: event.text, ok: false } : { output: event.text, ok: true }),
@@ -97,11 +99,8 @@ export function createAdapter(sessionId: string, now: () => number = Date.now, r
         }));
         // After a note write, push fresh content so a plan's task list updates live.
         if (readNote && !event.isError && (event.name === "ensure_note" || event.name === "edit_note")) {
-          try {
-            const id = (JSON.parse(event.text) as { id?: unknown }).id;
-            const content = typeof id === "string" ? readNote(id) : undefined;
-            if (typeof id === "string" && content !== undefined) projections.push(makeSessionProjection(sessionId, "note-updated", { noteId: id, content }));
-          } catch { /* non-JSON output */ }
+          const content = cairnRef && readNote(cairnRef.id);
+          if (cairnRef && content !== undefined) projections.push(makeSessionProjection(sessionId, "note-updated", { noteId: cairnRef.id, content }));
         }
         args.delete(event.callId);
         break;
@@ -115,14 +114,22 @@ export function createAdapter(sessionId: string, now: () => number = Date.now, r
         break;
       }
       case "retry":
-        projections.push(makeSessionProjection(sessionId, "retry", { attempt: event.attempt, maxRetries: event.maxAttempts, delayMs: event.delayMs, error: event.error }));
+        projections.push(makeSessionProjection(sessionId, "retry", { reason: event.reason, attempt: event.attempt, ...(event.maxAttempts !== undefined ? { maxRetries: event.maxAttempts } : {}), delayMs: event.delayMs, resumeAt: now() + event.delayMs, error: event.error }));
         break;
-      case "context/overflow":
-        projections.push(makeSessionProjection(sessionId, "compact", { status: "start", auto: true }));
+      case "compaction/start":
+        compactionId = `compaction-${++seq}-${now()}`;
+        events.push(ev("tool/call", { callId: compactionId, name: COMPACTION_ENTRY, args: { tokensBefore: event.tokensBefore } }));
+        projections.push(makeSessionProjection(sessionId, "compact", { status: "start" }));
+        break;
+      case "compaction/failed":
+        events.push(ev("tool/result", { callId: compactionId, name: COMPACTION_ENTRY, error: "failed" }));
+        projections.push(makeSessionProjection(sessionId, "compact", { status: "end" }));
         break;
       case "compaction":
-        projections.push(makeSessionProjection(sessionId, "compact-result", { messageCount: event.keepCount, summary: event.summary }));
-        projections.push(makeSessionProjection(sessionId, "compact", { status: "end", auto: event.trigger !== "manual" }));
+        // `/compact` runs outside a turn, so there is no reply to show it in: the transcript is read again.
+        if (event.trigger === "manual") projections.push(makeSessionProjection(sessionId, "compact-result", {}));
+        else events.push(ev("tool/result", { callId: compactionId, name: COMPACTION_ENTRY, output: event.summary }));
+        projections.push(makeSessionProjection(sessionId, "compact", { status: "end" }));
         break;
       case "auto/paused":
         projections.push(makeSessionProjection(sessionId, "error", { message: event.reason, code: "auto-paused" }));
@@ -153,7 +160,11 @@ export function createAdapter(sessionId: string, now: () => number = Date.now, r
         }));
         break;
       }
-      case "user/message": case "rule/added": case "schedule/changed": break;
+      case "user/message":
+        // The window that sent a prompt already shows it; a queued one only appears once it is taken in.
+        if (event.queuedId) events.push(ev("user/message", { id: event.queuedId, text: event.content, ...(event.blocked ? { blocked: true } : {}) }));
+        break;
+      case "rule/added": case "schedule/changed": break;
     }
     return { events, projections };
   };

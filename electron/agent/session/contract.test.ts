@@ -12,6 +12,8 @@ import type { AgentEvent } from "../events";
 import { runTurn } from "../loop";
 import { drive, makeHarness } from "../test-harness";
 import { createAdapter } from "./adapter";
+import { isPersisted } from "./format";
+import { replayFromRecords } from "./replay";
 
 type Visibility = "event" | "projection" | "log-only";
 
@@ -28,9 +30,11 @@ const SAMPLES: { [T in AgentEvent["type"]]: { visibility: Visibility; event: Ext
   "rule/added": { visibility: "log-only", event: { type: "rule/added", rule: {} as never } },
   "tool/result": { visibility: "event", event: { type: "tool/result", callId: "c", name: "echo", text: "ok", isError: false } },
   "auto/paused": { visibility: "projection", event: { type: "auto/paused", reason: "too many blocks" } },
-  "retry": { visibility: "projection", event: { type: "retry", attempt: 1, maxAttempts: 3, delayMs: 100, error: "e" } },
-  "context/overflow": { visibility: "projection", event: { type: "context/overflow" } },
-  "compaction": { visibility: "projection", event: { type: "compaction", summary: "s", keepCount: 2, tokensBefore: 10, trigger: "threshold" } },
+  "retry": { visibility: "projection", event: { type: "retry", reason: "error", attempt: 1, maxAttempts: 3, delayMs: 100, error: "e" } },
+  "context/overflow": { visibility: "log-only", event: { type: "context/overflow" } },
+  "compaction/start": { visibility: "event", event: { type: "compaction/start", tokensBefore: 10 } },
+  "compaction/failed": { visibility: "event", event: { type: "compaction/failed" } },
+  "compaction": { visibility: "event", event: { type: "compaction", summary: "s", keepCount: 2, tokensBefore: 10, trigger: "threshold" } },
   "session/title": { visibility: "projection", event: { type: "session/title", title: "t" } },
   "goal/changed": { visibility: "projection", event: { type: "goal/changed", operation: "create", goal: null } },
   "schedule/changed": { visibility: "log-only", event: { type: "schedule/changed", operation: "add", schedule: {} as never } },
@@ -133,5 +137,43 @@ describe("a scripted turn as the renderer sees it", () => {
     expect(projections.find((p) => p.kind === "retry")?.data).toMatchObject({ attempt: 1, error: "upstream 500" });
     expect(seen.text).toBe("recovered");
     expect(seen.turnEnd).toBe("stop");
+  });
+});
+
+describe("a compaction as the renderer sees it", () => {
+  const event = { type: "compaction" as const, summary: "SUMMARY", keepCount: 1, tokensBefore: 900, trigger: "threshold" as const };
+  const run = async (compaction: Parameters<typeof runTurn>[0]["compaction"]) => {
+    const h = makeHarness();
+    h.faux.setResponses([fauxAssistantMessage("answer")]);
+    const events = await drive(runTurn(h.opts({ history: [{ role: "user", content: "q", timestamp: 1 }, fauxAssistantMessage("x".repeat(4_000))], compaction })));
+    const results: FoldedToolResult[] = [];
+    const calls: string[] = [];
+    const fold = createSessionEventFold({ onToolCall: (c) => calls.push(c.name), onToolResult: (r) => results.push(r) });
+    const adapt = createAdapter("s1");
+    for (const ev of events) adapt(ev).events.forEach(fold);
+    return { events, calls, results };
+  };
+
+  it("arrives in the reply, and a reload puts it in the same place", async () => {
+    const { events, results } = await run({ threshold: 10, compact: async (h) => ({ event, history: [...h] }) });
+    expect(results[0]).toMatchObject({ name: "compaction", ok: true, output: "SUMMARY" });
+    const { messages } = replayFromRecords(events.filter(isPersisted).map((e, i) => ({ seq: i, time: i, event: e })));
+    expect(messages.at(-1)).toMatchObject({ content: "answer", toolCalls: [{ tool: "compaction", ok: true, output: "SUMMARY" }] });
+  });
+
+  it("is closed as failed when no summary came, and never opened with nothing to fold", async () => {
+    const failed = await run({ threshold: 10, compact: async () => { throw new Error("model down"); } });
+    expect(failed.results).toEqual([expect.objectContaining({ name: "compaction", ok: false })]);
+    const none = await run({ threshold: 10, canCompact: () => false, compact: async () => undefined });
+    expect(none.calls).toEqual([]);
+  });
+
+  it("stands on its own after /compact", () => {
+    const at = (e: AgentEvent, i: number) => ({ seq: i, time: i, event: e });
+    const { messages } = replayFromRecords([
+      { type: "turn/start", sessionId: "s", profile: "chat" }, { type: "user/message", content: "q" },
+      { type: "assistant/message", message: fauxAssistantMessage("a") }, { type: "turn/end", reason: "stop" }, { ...event, trigger: "manual" },
+    ].map((e, i) => at(e as AgentEvent, i)));
+    expect(messages.map((m) => [m.role, m.content, m.toolCalls?.length ?? 0])).toEqual([["user", "q", 0], ["assistant", "a", 0], ["assistant", "", 1]]);
   });
 });

@@ -1,3 +1,4 @@
+import { COMPACTION_ENTRY } from "../../shared/agent/compaction";
 import { estimateTextTokens } from "../../shared/agent/token-estimate";
 import { redactSensitiveText, redactValue } from "../../shared/chat/redaction";
 
@@ -17,6 +18,11 @@ export function redactToolOutput(value: string | undefined): string | undefined 
     redacted = redactSensitiveText(bounded);
   }
   return redacted.slice(0, MAX_TOOL_OUTPUT_LENGTH);
+}
+
+/** A finished call's output as the transcript keeps it: a compaction's summary whole, a tool's result cut short. */
+export function transcriptOutput(name: string, value: string | undefined): string | undefined {
+  return name === COMPACTION_ENTRY && value ? redactSensitiveText(value) : redactToolOutput(value);
 }
 
 export function prettyToolOutput(value: string | undefined): string | undefined {

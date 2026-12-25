@@ -24,8 +24,9 @@ import { normalizeAgentSessionPayload } from "@/lib/conversation/session";
 import { useCairnStore } from "@/store";
 import { createSessionEventFold, type RendererSessionEvent } from "../../../shared/agent/session-event-fold";
 import type { SessionEventEnvelope } from "../../../shared/agent/session-event";
-import type { SessionProjection } from "../../../shared/agent/session-projection";
-import { isBenignTurnEnd } from "../../../shared/agent/turn-end-reason";
+import type { SessionProjection, SessionProjectionData } from "../../../shared/agent/session-projection";
+import { claimTakenMessage } from "@/hooks/useChatMessageQueue";
+import { BLOCKED_MESSAGE_NOTICE, isBenignTurnEnd } from "../../../shared/agent/turn-end-reason";
 import { subagentToolDonePatch, toolResultPatch } from "./agent-tool-results";
 
 type Store = ReturnType<typeof useCairnStore.getState>;
@@ -74,6 +75,17 @@ export function createCodingSessionSync(store: () => Store = useCairnStore.getSt
       onToolResult: (result) => {
         if (!result.callId) return;
         store().updateAgentToolCall(sessionId, result.callId, toolResultPatch(result));
+      },
+      onUserMessage: (message) => {
+        const s = store();
+        const queued = claimTakenMessage(message.id);
+        // The reply so far ends here; what comes next starts a new one below the message.
+        s.finaliseAgentMessage(sessionId);
+        s.addAgentMessage(sessionId, {
+          id: id(), role: "user", content: queued?.content ?? message.text, timestamp: new Date().toISOString(),
+          images: queued?.attachments?.length ? queued.attachments.map((a) => ({ url: a.dataUrl, name: a.name, kind: a.kind })) : undefined,
+        });
+        if (message.blocked) s.addAgentMessage(sessionId, { id: id(), role: "error", content: BLOCKED_MESSAGE_NOTICE, timestamp: new Date().toISOString() });
       },
       onTurnEnd: (reason, detail) => {
         const s = store();
@@ -154,7 +166,7 @@ export function createCodingSessionSync(store: () => Store = useCairnStore.getSt
           break;
         }
         case "retry": {
-          const retry = { attempt: e.attempt, maxRetries: e.maxRetries, delayMs: e.delayMs };
+          const retry = projection.data as SessionProjectionData["retry"];
           s.setCodingLive(sessionId, { retry });
           clearRetryTimer(sessionId);
           retryTimers.set(sessionId, setTimeout(() => {
@@ -165,15 +177,15 @@ export function createCodingSessionSync(store: () => Store = useCairnStore.getSt
         }
         case "compact":
           s.setCodingLive(sessionId, { compacting: e.status === "start" });
-          if (e.status === "end" && e.auto) s.addAgentMessage(sessionId, { id: id(), role: "system", content: "----- Session Compacted -----", timestamp: new Date().toISOString() });
           break;
         case "compact-result":
+          // `/compact` only: a summary written during a turn arrives among the reply's tool calls.
+          if (e.message) { s.addAgentMessage(sessionId, { id: id(), role: "system", content: e.message, timestamp: new Date().toISOString() }); break; }
           void (async () => {
             try {
               const messages = normalizeAgentSessionPayload(await sessionClient.getSessionMessages(sessionId)).messages;
               if (messages.length) useCairnStore.setState((st) => ({ terminalSessions: st.terminalSessions.map((t) => t.sessionId === sessionId ? { ...t, messages } : t) }));
             } catch (err) { console.warn("[coding-session-sync] compact reload failed", err); }
-            store().addAgentMessage(sessionId, { id: id(), role: "system", content: e.messageCount > 0 ? `Context compacted — session history summarised into ${e.messageCount} messages.` : "Nothing to compact — session history is too short.", timestamp: new Date().toISOString() });
           })();
           break;
       }

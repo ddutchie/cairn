@@ -52,6 +52,7 @@ import { ConversationQueueDock, ConversationWorkingStatus, type ConversationQueu
 import { SubagentCatalogAction } from "@/components/conversation/SubagentCatalogAction";
 import { AgentPermissionSelect } from "./AgentPermissionSelect";
 import type { SessionProjection } from "../../../shared/agent/session-projection";
+import { retryNoticeText } from "../../../shared/agent/retry";
 import { useSessionConversation } from "@/hooks/useSessionConversation";
 import { ensureCodingSessionSync } from "./coding-session-sync";
 import { IconButton } from "@/components/ui/icon-button";
@@ -117,7 +118,7 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
   // current run finishes. Kept on Stop and drained after errors too. Attachments
   // are queued alongside so staged images/PDFs are never silently dropped. One
   // queue per session, so switching sessions keeps what was queued.
-  const { queued, queueExpanded, setQueueExpanded, enqueue, removeQueued, promoteQueued, clearQueue, drainNext } = useChatMessageQueue<{ id: string; content: string; attachments?: Array<{ kind: "image" | "pdf"; name: string; dataUrl: string }> }>(session.sessionId);
+  const { queued, queueExpanded, setQueueExpanded, enqueue, removeQueued, promoteQueued, holdQueued, clearQueue, drainNext } = useChatMessageQueue(session.sessionId);
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const lastSessionIdRef = useRef(session.sessionId);
   useEffect(() => {
@@ -388,7 +389,14 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
     // queued alongside the text so staged images/PDFs are never dropped.
     if (isLoading) {
       if (!trimmed && attachments.length === 0) return;
-      enqueue({ id: id(), content: trimmed, attachments });
+      enqueue({
+        id: id(), content: trimmed, attachments,
+        // The running turn can take it at its next step; a command waits for the turn to end.
+        ...(trimmed.startsWith("/") ? {} : { steer: { sessionId: session.sessionId, workspaceId: activeWorkspaceId ?? undefined, prompt: () => {
+          const s = useCairnStore.getState();
+          return resolvePromptContext(trimmed, s.notes, s.cards, s.columns, session.cwd || null, s.loadNoteBody, s.tags);
+        } } }),
+      });
       setInput("");
       return;
     }
@@ -626,6 +634,8 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
   // "Send now" on a queued prompt: it goes to the head of the queue; a running
   // turn is stopped, and the prompt is sent once that turn has really ended.
   function handleSendQueuedNow(qid: string) {
+    // Already taken by the running turn: stopping that now would leave it unanswered.
+    if (!queuedFor(session.sessionId).some((q) => q.id === qid)) return;
     promoteQueued(qid);
     if (isLoading) handleStop();
     else void sendQueued(session.sessionId);
@@ -702,8 +712,8 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
               ))}
             </div>
           )}
-          {isLoading && !pendingQuestions && pendingApprovals.length === 0 && <ConversationWorkingStatus phase={overallPhase({ retrying: Boolean(retryInfo), compacting: isCompacting })} label={isCompacting ? "Compacting context — you can queue messages below" : "Agent is working — you can queue messages below"} />}
-          <ConversationQueueDock items={queued as ConversationQueuedItem[]} expanded={queueExpanded} onToggle={() => setQueueExpanded((v) => !v)} onRemove={removeQueued} onSendNow={handleSendQueuedNow} busy={isLoading} noun="message" />
+          {(isLoading || isCompacting) && !pendingQuestions && pendingApprovals.length === 0 && <ConversationWorkingStatus phase={overallPhase({ retrying: Boolean(retryInfo), compacting: isCompacting })} label={retryInfo ? retryNoticeText(retryInfo) : isCompacting ? isLoading ? "Summarising earlier conversation — you can queue messages below" : "Summarising earlier conversation…" : "Agent is working — you can queue messages below"} />}
+          <ConversationQueueDock items={queued as ConversationQueuedItem[]} expanded={queueExpanded} onToggle={() => setQueueExpanded((v) => !v)} onRemove={removeQueued} onHold={holdQueued} onSendNow={handleSendQueuedNow} busy={isLoading} noun="message" />
           {session.mode === "execute" && planNoteContent && <PlanTaskList content={planNoteContent} />}
           <AgentGoalChip goal={sessionGoal} />
           {session.mode === "execute" && (sessionTodos?.length ?? 0) > 0 && <AgentTodoDock todos={sessionTodos ?? []} live={false} />}
@@ -723,7 +733,7 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
         // composer footer, same spot as chat's approvals picker. Keyed by
         // session so a switch never flashes the previous session's preset.
         approvalControl: <AgentPermissionSelect key={session.sessionId} sessionId={session.sessionId} />,
-        statusText: retryInfo ? `Transient error — retrying (${retryInfo.attempt}/${retryInfo.maxRetries}) in ${Math.round(retryInfo.delayMs / 1000)}s…` : pendingQuestions ? "Waiting for your answers…" : pendingApprovals.length > 0 ? "Waiting for your approval…" : isCompacting ? "Compacting context…" : isLoading ? "Working… click ◼ to stop" : "Shift+Enter for new line · Enter to send",
+        statusText: pendingQuestions ? "Waiting for your answers…" : pendingApprovals.length > 0 ? "Waiting for your approval…" : isCompacting ? "Summarising earlier conversation…" : isLoading ? "Working… click ◼ to stop" : "Shift+Enter for new line · Enter to send",
       }}
     />
     </ConversationSurfaceContext.Provider>

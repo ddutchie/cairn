@@ -1,3 +1,5 @@
+import type { RetryNotice } from "./retry";
+
 /** Typed, non-durable UI projections for a Cairn agent session. */
 
 export type SessionProjectionKind =
@@ -57,9 +59,9 @@ export type SessionProjectionData = {
   "plan-note": { noteId?: string; planContent?: string };
   "mode-change": { mode: "plan" | "execute"; planNoteId?: string };
   "note-updated": { noteId: string; content: string };
-  retry: { attempt: number; maxRetries: number; delayMs: number; error: string };
-  compact: { status: "start" | "end"; auto?: boolean };
-  "compact-result": { messageCount: number; summary: string };
+  retry: RetryNotice & { error: string };
+  compact: { status: "start" | "end" };
+  "compact-result": { /** Why `/compact` did nothing; absent when it worked. */ message?: string };
   title: { title: string | null };
   error: { message: string; code?: SessionBusyReason | string };
   jobs: { ownerSession?: string; jobs: JobSummary[] };

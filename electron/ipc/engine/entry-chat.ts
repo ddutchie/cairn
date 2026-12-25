@@ -9,11 +9,23 @@ import { runEnginePrompt } from "./prompt";
 import { chatApprovalPolicyFor, chatSystemPrompt } from "./permissions";
 import type { Attachment } from "../../agent/attachments";
 import type { ChatRequest } from "../../lib/chat-prompt";
+import { currentDateFact, openProjectFact } from "../../lib/session-facts";
+import type { ContextFact } from "../../agent/host";
 import type { AgentLLMConfig } from "../../lib/session-runtime-types";
 import { makeSessionProjection } from "../../../shared/agent/session-projection";
 import { rejectBusy } from "../session-guards";
 import { routeFromConfig } from "../../agent/route";
+import { usesCompactChatTools } from "../../../shared/models/model-catalog";
 import { mentionContext } from "./mentions";
+
+/** Today's date and the open project, sent when they change. */
+function chatFacts(ctx: DbContext, req: ChatRequest): ContextFact[] {
+  const project = req.projectId
+    ? ctx.db.prepare("SELECT id, name FROM projects WHERE id = ? AND deleted_at IS NULL").get(req.projectId) as { id: string; name: string } | undefined
+    : undefined;
+  const where = openProjectFact({ workspaceId: req.workspaceId, project });
+  return where ? [currentDateFact(), where] : [currentDateFact()];
+}
 
 /** A chat turn on the engine. Mirrors the checks `runChatPrompt` makes before it starts. */
 export async function runEngineChat(ctx: DbContext, req: ChatRequest): Promise<void> {
@@ -29,21 +41,26 @@ export async function runEngineChat(ctx: DbContext, req: ChatRequest): Promise<v
   // that does answers with its own error, which is shown in plain words.
   const { provider, baseUrl, model, apiKey } = resolveAIConfig(req.config);
   const policy = chatApprovalPolicyFor(req);
+  const contextWindow = req.config?.contextLimit ?? req.config?.contextWindow;
+  // A request with its own system prompt (the PRD chat) was written for the full toolset.
+  const compact = !req.systemPrompt && usesCompactChatTools(contextWindow);
   await runEnginePrompt({
     ctx, sessionId, prompt: req.message, cwd: ctx.workspacePath, attachments: req.images as Attachment[] | undefined,
     projectId: req.projectId, workspaceId: req.workspaceId,
-    systemPrompt: chatSystemPrompt(req, policy),
+    systemPrompt: chatSystemPrompt(req, policy, compact),
     llmConfig: {
       baseUrl, model, apiKey, provider,
       maxSteps: req.config?.maxSteps ?? 30,
       temperature: req.config?.temperature,
       maxTokens: req.config?.maxTokens,
-      contextWindow: req.config?.contextLimit ?? req.config?.contextWindow,
+      contextWindow,
       reasoningEffort: req.config?.reasoningEffort,
       isReasoningModel: req.config?.isReasoningModel,
       apiMode: req.config?.apiMode,
     } as AgentLLMConfig,
-    chat: { req, policy },
+    chat: { req, policy, compact },
+    // The PRD chat's own prompt carries its date and project.
+    currentFacts: req.systemPrompt ? undefined : () => chatFacts(ctx, req),
     context: [req.context, mentionContext(ctx, req.workspaceId, req.message)].filter(Boolean).join("\n\n") || undefined,
   });
 }

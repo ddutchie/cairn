@@ -120,6 +120,79 @@ describe("fs tools", () => {
     expect(await readFile(path.join(dir, "notes.md"), "utf8")).toContain("# bye");
   });
 
+  it("won't overwrite a file that changed since it was read", async () => {
+    const dir = await workspace();
+    const file = path.join(dir, "notes.md");
+    const t = fsTools({ cwd: dir, rgPath });
+    const write = (content: string) => run(get(t, "write"), { file_path: "notes.md", content });
+    await run(get(t, "read"), { file_path: "notes.md" });
+    expect((await write("mine\n")).isError).toBeFalsy();
+    expect((await write("mine again\nsecond\n")).isError).toBeFalsy();
+    await writeFile(file, "mine again\nsecond\nthe person's own line\n");
+
+    const refused = await write("mine only\n");
+    expect(refused.isError).toBe(true);
+    expect(text(refused)).toContain("has changed since you last read it");
+    // An edit only touches its own text, so it goes ahead, but doesn't count as having read the rest.
+    expect((await run(get(t, "edit"), { file_path: "notes.md", old_string: "second", new_string: "2nd" })).isError).toBeFalsy();
+    expect((await write("mine only\n")).isError).toBe(true);
+    expect(await readFile(file, "utf8")).toBe("mine again\n2nd\nthe person's own line\n");
+
+    await run(get(t, "read"), { file_path: "notes.md" });
+    expect((await write("mine only\n")).isError).toBeFalsy();
+  });
+
+  it("reads a long file in whole-line pages, and only rewrites it once every line was shown", async () => {
+    const dir = await workspace();
+    const file = path.join(dir, "long.txt");
+    const body = Array.from({ length: 600 }, (_, i) => `line ${i + 1} ${"x".repeat(30)}`).join("\n");
+    await writeFile(file, body);
+    const t = fsTools({ cwd: dir, rgPath });
+    const small = ctx({ maxResultChars: 6_000 });
+    const write = () => run(get(t, "write"), { file_path: "long.txt", content: "short" });
+
+    let page = text(await run(get(t, "read"), { file_path: "long.txt" }, small));
+    expect(page.length).toBeLessThanOrEqual(6_000);
+    const refused = await write();
+    expect(refused.isError).toBe(true);
+    expect(text(refused)).toMatch(/You have not seen all of long\.txt \(lines \d+-600\)/);
+    expect(await readFile(file, "utf8")).toBe(body);
+
+    const seen = [page];
+    for (let next = /offset (\d+)$/.exec(page); next; next = /offset (\d+)$/.exec(page)) {
+      page = text(await run(get(t, "read"), { file_path: "long.txt", offset: Number(next[1]) }, small));
+      expect(page.length).toBeLessThanOrEqual(6_000);
+      seen.push(page);
+    }
+    for (const n of [1, 300, 600]) expect(seen.join("\n")).toContain(`line ${n} x`);
+    expect((await write()).isError).toBeFalsy();
+  });
+
+  it("still edits a part-read file, without counting that as reading the rest", async () => {
+    const dir = await workspace();
+    const file = path.join(dir, "long.txt");
+    await writeFile(file, `first\n${"y".repeat(3_000)}\nlast\n`);
+    const t = fsTools({ cwd: dir, rgPath });
+    // The long line is only shown in part.
+    await run(get(t, "read"), { file_path: "long.txt" });
+    expect(text(await run(get(t, "write"), { file_path: "long.txt", content: "x" }))).toContain("(line 2)");
+    expect((await run(get(t, "edit"), { file_path: "long.txt", old_string: "first", new_string: "1st" })).isError).toBeFalsy();
+    expect((await run(get(t, "write"), { file_path: "long.txt", content: "x" })).isError).toBe(true);
+    expect(await readFile(file, "utf8")).toContain("y".repeat(3_000));
+  });
+
+  it("edits and rewrites a file with Windows line endings without mixing them", async () => {
+    const dir = await workspace();
+    const file = path.join(dir, "win.txt");
+    await writeFile(file, "one\r\ntwo\r\n");
+    const t = fsTools({ cwd: dir, rgPath });
+    await run(get(t, "read"), { file_path: "win.txt" });
+    expect((await run(get(t, "edit"), { file_path: "win.txt", old_string: "one\ntwo", new_string: "1\n2\n3" })).isError).toBeFalsy();
+    expect(await readFile(file, "utf8")).toBe("1\r\n2\r\n3\r\n");
+    await run(get(t, "write"), { file_path: "win.txt", content: "a\nb\n" });
+    expect(await readFile(file, "utf8")).toBe("a\r\nb\r\n");
+  });
+
   it("creates new files (and parent dirs) without a prior read", async () => {
     const dir = await workspace();
     const t = fsTools({ cwd: dir, rgPath });

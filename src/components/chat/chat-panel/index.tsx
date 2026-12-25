@@ -1,5 +1,6 @@
 "use client";
 
+import { COMPACTION_ENTRY } from "../../../../shared/agent/compaction";
 import { ForkSessionMenu } from "@/components/agent/ForkSessionMenu";
 import React, { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback, useSyncExternalStore } from "react";
 import { type VirtuosoHandle } from "react-virtuoso";
@@ -9,7 +10,7 @@ import { useCairnStore } from "@/store";
 import { chatSessionId } from "../../../../shared/agent/session-identity";
 import { useShallow } from "zustand/react/shallow";
 import { useChatStream } from "@/hooks/useChatStream";
-import { useChatMessageQueue, queuedFor, waitForSessionIdle, type QueuedMessage } from "@/hooks/useChatMessageQueue";
+import { useChatMessageQueue, queuedFor, waitForSessionIdle, type QueuedMessage, waitsForReply } from "@/hooks/useChatMessageQueue";
 import { buildGraphContext } from "@/components/graph/graph-ai-utils";
 import { useGraphData } from "@/hooks/useGraphData";
 import { ipcResult } from "@/store/ipc";
@@ -53,6 +54,8 @@ import { toConversationMessage } from "@/lib/conversation/message";
 import { toLiveConversationMessage, withLiveTurn } from "@/components/conversation/conversation-live";
 import { CHAT_JUMP_EVENT, clearChatJump, findJumpMessageId, peekChatJump } from "@/lib/chat-jump";
 import { ActionsList } from "./ActionsList";
+import { retryNoticeText } from "../../../../shared/agent/retry";
+import { overallPhase } from "../../../../shared/conversation/work-phase";
 import { ConversationQueueDock, ConversationWorkingStatus, type ConversationQueuedItem } from "@/components/conversation/ConversationComposerParts";
 import { ConversationPane } from "@/components/conversation/ConversationPane";
 
@@ -184,7 +187,7 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
   // at enqueue time so queued images/PDFs are never lost. One queue per thread:
   // it survives switching threads and is sent when that thread's reply ends,
   // whether or not the thread is on screen.
-  const { queued, queueExpanded, setQueueExpanded, enqueue, removeQueued, promoteQueued, clearQueue, drainNext } = useChatMessageQueue<QueuedMessage>(threadId);
+  const { queued, queueExpanded, setQueueExpanded, enqueue, removeQueued, promoteQueued, holdQueued, clearQueue, drainNext } = useChatMessageQueue<QueuedMessage>(threadId);
   // Threads with a queued send in flight, so two triggers never send two messages.
   const drainingRef = useRef(new Set<string>());
   const drainThread = useCallback(async (id: string) => {
@@ -219,7 +222,7 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
   const allowImages = supportsImageInput(getModelInfo(aiConfig.model));
   const allowPdf = supportsPdfInput(getModelInfo(aiConfig.model));
 
-  const { isLoading, toolCalls, streamStore, subagents, pendingQuestions, sendStream, stopStream, clearQuestions, answerQuestions, syncRunning } = useChatStream(threadId, { onTurnFinished: (id) => { void drainThread(id); } });
+  const { isLoading, retry, toolCalls, streamStore, subagents, pendingQuestions, sendStream, stopStream, clearQuestions, answerQuestions, syncRunning } = useChatStream(threadId, { onTurnFinished: (id) => { void drainThread(id); } });
 
   const project   = useMemo(() => projects.find((p) => p.id === activeProjectId),   [projects, activeProjectId]);
   const workspace = useMemo(() => workspaces.find((w) => w.id === activeWorkspaceId), [workspaces, activeWorkspaceId]);
@@ -578,7 +581,17 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
     // queued alongside the text so staged images/PDFs are never silently dropped.
     if (!fromQueue && isLoadingRef.current) {
       if (!content.trim() && attachments.length === 0) return;
-      enqueue({ id: id(), content, threadId: targetThreadId!, attachments, context: opts.context }, targetThreadId!);
+      const queuedThread = targetThreadId;
+      const waits = waitsForReply({ content, context: opts.context, onGraph: isView(activeView, "graph") });
+      enqueue({
+        id: id(), content, threadId: queuedThread, attachments, context: opts.context,
+        // The running reply can take it at its next step.
+        ...(waits ? {} : { steer: { sessionId: chatSessionId(queuedThread), workspaceId: activeWorkspaceId ?? undefined, prompt: () => {
+          const s = useCairnStore.getState();
+          const projectId = s.chatThreads.find((t) => t.id === queuedThread)?.projectId;
+          return resolvePromptContext(content, s.notes, s.cards, s.columns, s.projects.find((p) => p.id === projectId)?.codeDirectory ?? null, s.loadNoteBody, s.tags);
+        } } }),
+      }, queuedThread);
       if (!opts.keepInput) setInput("");
       return;
     }
@@ -687,7 +700,7 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
             content: m.content || "",
           });
         } else if (m.role === "assistant") {
-          const toolCalls = m.toolCalls?.filter((tc) => tc.callId && tc.args);
+          const toolCalls = m.toolCalls?.filter((tc) => tc.callId && tc.args && tc.tool !== COMPACTION_ENTRY);
           if (toolCalls && toolCalls.length > 0) {
             history.push({
               role: "assistant",
@@ -806,7 +819,8 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
   }, []);
 
   const handleSendQueuedNow = useCallback((qid: string) => {
-    if (!threadId) return;
+    // Already taken by the running reply: stopping that now would leave it unanswered.
+    if (!threadId || !queuedFor(threadId).some((q) => q.id === qid)) return;
     promoteQueued(qid);
     if (isLoadingRef.current) stopStream();
     else void drainThread(threadId);
@@ -932,8 +946,8 @@ export function ChatPanel({ prefill, onPrefillConsumed, popoutMode }: ChatPanelP
           composerBefore={(
             <div className={cn("flex-shrink-0 border-t border-[var(--border)] bg-[var(--surface)]", isView(activeView, "chat") && "max-w-3xl mx-auto w-full")}>
               {!popoutMode && <VoiceBar sessionId={threadId ? chatSessionId(threadId) : null} onSend={handleVoiceSend} onPillChange={setVoicePill} />}
-              {isLoading && <ConversationWorkingStatus label="Cairn is working — you can queue messages below" />}
-              <ConversationQueueDock items={queued as ConversationQueuedItem[]} expanded={queueExpanded} onToggle={() => setQueueExpanded((v) => !v)} onRemove={removeQueued} onSendNow={handleSendQueuedNow} busy={isLoading} noun="message" />
+              {isLoading && <ConversationWorkingStatus phase={overallPhase({ retrying: Boolean(retry) })} label={retry ? retryNoticeText(retry) : "Cairn is working — you can queue messages below"} />}
+              <ConversationQueueDock items={queued as ConversationQueuedItem[]} expanded={queueExpanded} onToggle={() => setQueueExpanded((v) => !v)} onRemove={removeQueued} onHold={holdQueued} onSendNow={handleSendQueuedNow} busy={isLoading} noun="message" />
             </div>
           )}
           composerRef={inputRef}

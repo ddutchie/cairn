@@ -34,6 +34,7 @@ export function buildSessionMock({ noop, makeListener }: SessionMockHelpers) {
     isRunning: () => Promise.resolve({ running: false, pendingQuestions: [], pendingAsks: [] }),
     runningIds: () => Promise.resolve({ ids: [] }),
     abort: noop,
+    setInbox: noop,
     clear: noop,
     destroy: noop,
     compactNow: noop,

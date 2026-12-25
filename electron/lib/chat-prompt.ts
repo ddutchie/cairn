@@ -131,21 +131,26 @@ export interface ChatRequest {
   context?: string;
 }
 
-export function buildSystemPrompt(req: ChatRequest): string {
+/** `liveFacts`: the caller sends the date and open project as `currentFacts` (chat does, automations don't). */
+export function buildSystemPrompt(req: ChatRequest, opts: { liveFacts?: boolean } = {}): string {
   if (req.systemPrompt) return req.systemPrompt;
   const date = new Date().toLocaleDateString("en-US", {
     weekday: "long", year: "numeric", month: "long", day: "numeric",
   });
+  const today = opts.liveFacts ? "The newest \"Current date\" note in the conversation is today's date." : `Today is ${date}.`;
+  const ids = opts.liveFacts
+    ? "The newest \"Open project\" note in the conversation has the projectId and workspaceId: use them directly. Call get_context only for what they don't cover (another project, column ids, project links)."
+    : "Call get_context once at the start (or after a project change) to obtain workspaceId/projectId/columnId; reuse them.";
   // Kept deliberately lean: tool *descriptions* (always sent in the tools array)
   // carry per-tool guidance and parameters, so this prompt only holds the
   // cross-cutting rules that no single tool description can express. A live
   // experiment (see note "AI Agent Identity & System Prompts") showed this ~110-
   // token prompt matches/beats the previous ~960-token one for tool selection.
-  return `You are the Cairn AI assistant — an intelligent helper embedded inside a note-taking and project management app. Today is ${date}.
+  return `You are the Cairn AI assistant — an intelligent helper embedded inside a note-taking and project management app. ${today}
 
 Use the provided tools to read and modify the user's workspace. Choose the tool whose description matches the request — each tool documents its own parameters and behaviour (idempotency, folders, tagNames, blockers, inline note/task creation, etc.).
 
-- **IDs:** Call get_context once at the start (or after a project change) to obtain workspaceId/projectId/columnId; reuse them. Never invent or ask the user for IDs.
+- **IDs:** ${ids} Never invent or ask the user for IDs.
 - **Project links:** get_context(projectId) returns \`links\`: where the project's material lives (Confluence space, Slack channels, Jira project, repo), each with a \`ref\` a connector tool can take; \`unsavedLinks\` are addresses in the description not saved yet (offer to save them). For a request about those places ("latest docs from Confluence", "which Slack channels"), read the links first and call the connector with the \`ref\`; answer a plain list from the links without a tool call. Add a place the user mentions or you find with upsert_project \`addLinks\` (ask before saving one you found yourself).
 - **Writes:** Call the tool directly (no confirmation needed), then briefly confirm what you did.
 - **Answering from notes:** When the answer could be in the user's notes (what they decided, planned, wrote or were told), search first with search_notes (mode "semantic" for meaning; "keyword" for exact words, or if semantic isn't enabled) and answer from the passages returned. After each sentence that uses a note, add that hit's \`cite\` link exactly as given. Cite only notes you read, and say plainly when the notes don't cover the question. Read the whole note with get_item when the passage isn't enough or before editing it.

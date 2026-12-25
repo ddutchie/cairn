@@ -9,6 +9,7 @@
  */
 import type { SessionEventEnvelope } from "../../../shared/agent/session-event";
 import type { SessionProjection } from "../../../shared/agent/session-projection";
+import type { SessionInboxRequest } from "../../../shared/ipc/events";
 import type { CodingSessionCreateInput } from "../../../shared/agent/session-wire";
 import { domainCall, type ElectronApi } from "./client";
 
@@ -30,6 +31,8 @@ export const sessionClient = {
   runningIds: () => session((s) => s.runningIds()),
   /** Abort the current in-flight turn for this session. */
   abort: (sessionId: string) => send((s) => s.abort(sessionId)),
+  /** The messages queued for a session, replacing what was sent before; its running turn takes them at the next step. */
+  setInbox: (req: SessionInboxRequest) => send((s) => s.setInbox(req)),
   /** Tell the main process this window started or stopped showing a session (approval notices skip shown ones). */
   setOnScreen: (sessionId: string, onScreen: boolean) => send((s) => s.setOnScreen(sessionId, onScreen)),
   /** Clear message history for a session (start fresh). */

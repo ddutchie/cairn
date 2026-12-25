@@ -147,3 +147,8 @@ export function isLocalBaseUrl(baseUrl: string): boolean {
     return false;
   }
 }
+
+/** Whether a host is this computer or on the user's own network (loopback, private or link-local). */
+export function isOwnNetworkHost(host: string): boolean {
+  return ["loopback", "private", "link-local"].includes(classifyHost(host));
+}

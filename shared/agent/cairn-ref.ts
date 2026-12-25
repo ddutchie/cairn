@@ -19,10 +19,12 @@ function getItemType(output: unknown): string | undefined {
   }
 }
 
+export interface CairnRef { type: "note" | "task"; id: string; title: string }
+
 export function extractCairnRef(
   toolName: string,
   output: unknown,
-): { type: "note" | "task"; id: string; title: string } | undefined {
+): CairnRef | undefined {
 
   if (!output) return undefined;
   // get_item reads a note OR a task; its result says which.

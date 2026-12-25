@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { applyCompaction, type CompactionTrigger } from "./context";
 import type { AgentEvent } from "./events";
 import type { Gate } from "./gate";
+import { createAdapter } from "./session/adapter";
+import { replayFromRecords } from "./session/replay";
 import { runTurn } from "./loop";
 import { repairInterrupted } from "./repair";
 import { createReviewerState, type Reviewer } from "./reviewer";
@@ -99,6 +101,26 @@ describe("runTurn: basics", () => {
   });
 });
 
+describe("runTurn: long results", () => {
+  it("keeps the link to the note a cut result was about, live and in history", async () => {
+    const h = makeHarness();
+    const getItem = defineTool({
+      name: "get_item", description: "Read a note", parameters: Type.Object({}), risk: () => ({ class: "READ" }),
+      execute: async () => ({ content: JSON.stringify({ type: "note", id: "n1", title: "Plan", content: "x".repeat(200_000) }) }),
+    });
+    h.faux.setResponses([toolUse(call("get_item", {}, "c1")), fauxAssistantMessage("done")]);
+    const events = await drive(runTurn(h.opts({ tools: [getItem] })));
+    const result = ofType(events, "tool/result")[0];
+    const ref = { type: "note", id: "n1", title: "Plan" };
+    expect(result.text).toContain("result cut");
+    expect(result.ref).toEqual(ref);
+    const shown = createAdapter("s", () => 1)(result).events[0] as unknown as { data: { meta?: unknown } };
+    expect(shown.data.meta).toEqual({ cairnRef: ref });
+    const replayed = JSON.stringify(replayFromRecords(events.map((event, i) => ({ seq: i, time: i, event })) as never));
+    expect(replayed).toContain('"cairnRef":{"type":"note","id":"n1","title":"Plan"}');
+  });
+});
+
 describe("runTurn: retry and overflow", () => {
 
   it("retries a transient failure before any output and then succeeds", async () => {
@@ -107,7 +129,7 @@ describe("runTurn: retry and overflow", () => {
     const events = await drive(runTurn(h.opts({ sleep: noWait })));
     const retries = ofType(events, "retry");
     expect(retries.map((r) => r.attempt)).toEqual([1, 2]);
-    expect(retries[0]).toMatchObject({ maxAttempts: 5, error: expect.stringContaining("overloaded") });
+    expect(retries[0]).toMatchObject({ reason: "busy", maxAttempts: 10, error: expect.stringContaining("overloaded") });
     expect(types(events)).not.toContain("error");
     expect(events.at(-1)).toEqual({ type: "turn/end", reason: "stop" });
     expect(h.history.map((m) => m.role)).toEqual(["user", "assistant"]);
@@ -145,6 +167,36 @@ describe("runTurn: retry and overflow", () => {
     expect(events.at(-1)).toEqual({ type: "turn/end", reason: "aborted" });
   });
 
+  it("waits as long as the response asked, and still tells the caller's own listener", async () => {
+    const h = makeHarness();
+    h.faux.setResponses([fail("429 slow down"), fauxAssistantMessage("done")]);
+    const waits: number[] = [], seen: number[] = [];
+    const base = h.opts();
+    const events = await drive(runTurn({
+      ...base,
+      sleep: async (ms) => { waits.push(ms); },
+      streamOptions: { onResponse: (r) => { seen.push(r.status); } },
+      streamFn: (m, c, options) => {
+        void options?.onResponse?.({ status: 429, headers: { "retry-after": "40" } }, m);
+        return base.streamFn(m, c, { ...options, onResponse: undefined });
+      },
+    }));
+    expect(waits).toHaveLength(1);
+    expect(waits[0]).toBeGreaterThanOrEqual(40_000);
+    expect(seen).toEqual([429, 429]);
+    expect(events.at(-1)).toEqual({ type: "turn/end", reason: "stop" });
+  });
+
+  it("rides out a lost network for longer than an ordinary error gets", async () => {
+    const h = makeHarness();
+    h.faux.setResponses([...Array.from({ length: 30 }, () => fail("Connection error.: connect ENETUNREACH")), fauxAssistantMessage("back")]);
+    const events = await drive(runTurn(h.opts({ sleep: noWait })));
+    const retries = ofType(events, "retry");
+    expect(retries).toHaveLength(30);
+    expect(retries.at(-1)).toMatchObject({ reason: "offline", attempt: 30 });
+    expect(events.at(-1)).toEqual({ type: "turn/end", reason: "stop" });
+  });
+
   it("does not retry a context overflow; it ends the turn so the caller can compact", async () => {
     const h = makeHarness();
     h.faux.setResponses([fail("This model's maximum context length is 8192 tokens (prompt is too long)"), fauxAssistantMessage("never")]);
@@ -174,6 +226,29 @@ describe("runTurn: compaction", () => {
     expect(events.at(-1)).toEqual({ type: "turn/end", reason: "stop" });
     expect(h.history[0]).toMatchObject({ role: "user" });
     expect((h.history[0] as { content: string }).content).toContain("S");
+  });
+
+  it("waits and tries the summary again when the network drops while it is written", async () => {
+    const h = makeHarness();
+    h.faux.setResponses([fail("prompt is too long: 9000 tokens"), fauxAssistantMessage("after")]);
+    const calls: string[] = [];
+    let failures = 2;
+    const events = await drive(runTurn(h.opts({ sleep: noWait, compaction: { compact: async (history, trigger) => {
+      if (failures-- > 0) throw new Error("Connection error.: connect ENETUNREACH");
+      return compact(calls)(history, trigger);
+    } } })));
+    expect(ofType(events, "retry").map((r) => r.reason)).toEqual(["offline", "offline"]);
+    expect(types(events)).not.toContain("error");
+    expect(events.at(-1)).toEqual({ type: "turn/end", reason: "stop" });
+  });
+
+  it("doesn't send a summary request again when it was too long", async () => {
+    const h = makeHarness();
+    h.faux.setResponses([fail("prompt is too long: 9000 tokens")]);
+    let tries = 0;
+    const events = await drive(runTurn(h.opts({ sleep: noWait, compaction: { compact: async () => { tries++; throw new Error("500: exceeded the model's context size"); } } })));
+    expect(tries).toBe(1);
+    expect(types(events)).not.toContain("retry");
   });
 
   it("gives up with an overflow end when compaction cannot help", async () => {

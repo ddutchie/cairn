@@ -29,6 +29,7 @@ import { googleGenerativeAIApi } from "@earendil-works/pi-ai/api/google-generati
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import type { StreamFn } from "./loop";
+import { noteAnswered } from "./reachability";
 
 export type WireApi = "openai-completions" | "openai-responses" | "anthropic-messages" | "google-generative-ai";
 
@@ -147,6 +148,14 @@ export function createRouteStream(route: ModelRoute): RoutedStream {
   // pi-ai only honours an apiKey override for providers that declare api-key
   // auth, and a keyless local server still needs a non-empty value on the wire.
   const apiKey = route.apiKey && route.apiKey.length > 0 ? route.apiKey : "local";
-  const streamFn: StreamFn = (m, context, options) => models.streamSimple(m, context, { ...options, apiKey, maxRetries: 0 });
+  const streamFn: StreamFn = (m, context, options) => {
+    const stream = models.streamSimple(m, context, {
+      ...options, apiKey, maxRetries: 0,
+      onResponse: (response, answeredBy) => { noteAnswered(route.baseUrl); return options?.onResponse?.(response, answeredBy); },
+    });
+    // Google's client reports only failed responses through onResponse.
+    void stream.result().then((reply) => { if (reply.stopReason !== "error" && reply.stopReason !== "aborted") noteAnswered(route.baseUrl); }, () => {});
+    return stream;
+  };
   return { model, streamFn };
 }

@@ -1,4 +1,5 @@
 /** Log → the transcript shape `db:session:messages` returns (one bubble per user message / assistant turn). */
+import { COMPACTION_ENTRY } from "../../../shared/agent/compaction";
 import { extractCairnRef } from "../../../shared/agent/cairn-ref";
 import { withBreakdown, type ContextRingState, type LoadSessionMessagesResult, type ReplayMessage, type ReplaySubagent, type ReplayToolCall, type SessionTodoItem, type SessionUsageMetrics } from "../../../shared/agent/session-wire";
 import { readTodos } from "../../../shared/agent/todos";
@@ -115,10 +116,17 @@ export function replayFromRecords(
         if (call) {
           if (event.isError) { call.ok = false; call.error = event.text; } else {
             call.ok = true; call.output = event.text;
-            const ref = extractCairnRef(event.name, event.text);
+            const ref = event.ref ?? extractCairnRef(event.name, event.text);
             if (ref) call.cairnRef = ref;
           }
         }
+        break;
+      }
+      case "compaction": {
+        // `/compact` ran between turns: its entry stands on its own, not in the reply before it.
+        if (event.trigger === "manual") bubble = undefined;
+        (open().toolCalls ??= []).push({ tool: COMPACTION_ENTRY, label: COMPACTION_ENTRY, callId: `compaction-${++n}`, args: JSON.stringify({ tokensBefore: event.tokensBefore }), ok: true, output: event.summary });
+        if (event.trigger === "manual") bubble = undefined;
         break;
       }
       default: break;

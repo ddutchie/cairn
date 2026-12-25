@@ -18,6 +18,11 @@ npx vitest run electron/persona-evals shared/persona-evals src/components/calend
 CAIRN_LIVE_TESTS=1 npx vitest run electron/persona-evals/persona.live.test.ts
 ```
 
+`CAIRN_PERSONA_TOOLS=compact` checks the small-context chat toolset instead of the full one, and
+`CAIRN_PERSONA_CONTEXT` sets the model's context window. Add `--silent=false` to see requests, tokens
+and tool calls per question. The "changes" tests let the write tools run and read the result back
+from the database.
+
 Live answers vary between runs, so a single live failure is a reason to look,
 not a verdict. The graders only check what a right answer can't miss: the cards
 it names exist, every overdue card is there, citations resolve to notes, and

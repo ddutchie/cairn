@@ -53,6 +53,18 @@ describe("coding-session-sync", () => {
     expect(useCairnStore.getState().codingLive[SID]).toEqual({ running: false, retry: null, compacting: false });
   });
 
+  it("puts a message taken in mid-turn between the reply before it and after it", async () => {
+    const sync = createCodingSessionSync();
+    sync.onEvent(event("turn/start"));
+    sync.onEvent(event("tool/call", { callId: "c1", name: "read", args: {} }));
+    sync.onEvent(event("tool/result", { callId: "c1", name: "read", ok: true, output: "x" }));
+    sync.onEvent(event("user/message", { id: "q1", text: "use blue" }));
+    sync.onEvent(event("assistant/chunk", { chunk: { type: "text-delta", text: "Blue" } }));
+    await flush();
+    sync.onEvent(event("turn/end", { reason: { kind: "stop" } }));
+    expect(session().messages!.map((m) => [m.role, m.content, m.isStreaming ?? false])).toEqual([["assistant", "", false], ["user", "use blue", false], ["assistant", "Blue", false]]);
+  });
+
   it("adds an error message when a turn fails", () => {
     const sync = createCodingSessionSync();
     sync.onEvent(event("turn/start"));
@@ -89,17 +101,27 @@ describe("coding-session-sync", () => {
 
     sync.onProjection(projection("compact", { status: "start" }));
     expect(useCairnStore.getState().codingLive[SID]?.compacting).toBe(true);
-    sync.onProjection(projection("compact", { status: "end", auto: true }));
+    sync.onProjection(projection("compact", { status: "end" }));
     expect(useCairnStore.getState().codingLive[SID]?.compacting).toBe(false);
-    expect(session().messages!.at(-1)!.content).toBe("----- Session Compacted -----");
+    sync.onProjection(projection("compact-result", { message: "Nothing to summarise yet." }));
+    expect(session().messages!.at(-1)!.content).toBe("Nothing to summarise yet.");
+  });
+
+  it("keeps a whole summary, however long, in the reply it was written during", () => {
+    const sync = createCodingSessionSync();
+    const summary = "s".repeat(12_000);
+    sync.onEvent(event("turn/start"));
+    sync.onEvent(event("tool/call", { callId: "k", name: "compaction", args: { tokensBefore: 96_000 } }));
+    sync.onEvent(event("tool/result", { callId: "k", name: "compaction", output: summary }));
+    expect(session().messages!.at(-1)!.toolCalls).toEqual([expect.objectContaining({ name: "compaction", ok: true, running: false, output: summary, args: { tokensBefore: 96_000 } })]);
   });
 
   it("clears the retry notice once its back-off has passed", () => {
     vi.useFakeTimers();
     try {
       const sync = createCodingSessionSync();
-      sync.onProjection(projection("retry", { attempt: 1, maxRetries: 3, delayMs: 1000 }));
-      expect(useCairnStore.getState().codingLive[SID]?.retry).toEqual({ attempt: 1, maxRetries: 3, delayMs: 1000 });
+      sync.onProjection(projection("retry", { reason: "error", attempt: 1, maxRetries: 3, delayMs: 1000, resumeAt: 5 }));
+      expect(useCairnStore.getState().codingLive[SID]?.retry).toMatchObject({ reason: "error", attempt: 1, delayMs: 1000 });
       vi.advanceTimersByTime(1600);
       expect(useCairnStore.getState().codingLive[SID]?.retry).toBeNull();
     } finally {

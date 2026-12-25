@@ -17,6 +17,8 @@ import { cairnNameLookup } from "@/lib/cairn-name-lookup";
 import { approvalPreview, approvalScopeLabel, riskForTool } from "@/lib/tool-risk";
 import { registerBuiltinToolViews } from "@/lib/tool-views";
 import type { ConversationToolCall } from "@/lib/conversation/message";
+import { CompactionLine } from "./CompactionLine";
+import { COMPACTION_ENTRY } from "../../../shared/agent/compaction";
 import { CairnToolCard } from "./CairnToolCard";
 import { cairnToolView } from "./cairn-tool-views";
 import { isCairnTool } from "@/lib/cairn-tool-names";
@@ -223,6 +225,7 @@ function ToolCallBody({ toolCall }: { toolCall: ConversationToolCall }) {
 
 /** Render a tool from its durable/live state, independent of session kind. */
 export function ConversationToolCall({ toolCall, sessionId, connectors, subagentId }: ConversationToolCallProps) {
+  if (toolCall.name === COMPACTION_ENTRY) return <CompactionLine entry={toolCall} />;
   // Keyed by the per-ask nonce: engine can ask twice for one callId (the tool
   // gate, then a sandbox escalation), and the second ask must get fresh
   // buttons rather than inherit the first card's "Allowed — running…" state.

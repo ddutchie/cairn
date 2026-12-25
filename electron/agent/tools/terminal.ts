@@ -1,7 +1,7 @@
 /** terminal_*: persistent shells the model can type into across tool calls. */
 import { Type } from "typebox";
 import { defineTool, type AgentTool } from "../tool-types";
-import { clampMiddle, fail, ok } from "./schema";
+import { clampMiddle, fail, ok, stringEnum } from "./schema";
 import type { SandboxMode } from "../sandbox";
 import type { TerminalRegistry } from "../terminals";
 
@@ -53,7 +53,7 @@ export function terminalTools({ registry, owner, cwd, sandbox }: TerminalDeps): 
     defineTool({
       name: "terminal_signal",
       description: "Send a signal (default SIGINT, i.e. Ctrl-C) to the terminal's shell.",
-      parameters: Type.Object({ id: Type.String(), signal: Type.Optional(Type.Union(SIGNALS.map((s) => Type.Literal(s)))) }),
+      parameters: Type.Object({ id: Type.String(), signal: Type.Optional(stringEnum(SIGNALS)) }),
       risk: () => ({ class: "EXEC", command: "terminal_signal" }),
       execute: (a) => attempt(() => { registry.signal(owner, a.id, a.signal ?? "SIGINT"); return `Sent ${a.signal ?? "SIGINT"} to ${a.id}.`; }),
     }),

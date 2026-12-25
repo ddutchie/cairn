@@ -11,6 +11,7 @@ import { type ChatPopoutPayload, type SessionPopoutProfile } from "../../../shar
 import { normalizeSessionMessages, applyApprovalProjection } from "@/lib/conversation/session";
 import { toLiveConversationMessage, withLiveTurn } from "@/components/conversation/conversation-live";
 import { useSessionConversation } from "@/hooks/useSessionConversation";
+import { retryNoticeText } from "../../../shared/agent/retry";
 import { useSessionRunningIds } from "@/hooks/useSessionRunningIds";
 import { buildSessionRegistry, type SessionSummary } from "@/lib/session-registry";
 import { SessionRow } from "@/components/agent/SessionRow";
@@ -372,6 +373,8 @@ function SessionPopoutConversation({ selection, browserOpen, onToggleBrowser, on
     sessionId,
     acceptUnscopedEvents: profile === "chat",
     adapter: {
+      // The log already holds the message and the reply before it.
+      onUserMessage: () => { void loadHistory().then(handleHistoryLoaded); },
       // A finished turn has no open asks (the engine clears them on turn/end).
       onTurnEnd: () => { pendingApprovalsRef.current.clear(); void loadHistory().then(handleHistoryLoaded); },
       onProjection: (projection) => {
@@ -446,6 +449,6 @@ function SessionPopoutConversation({ selection, browserOpen, onToggleBrowser, on
     onAnswerQuestions={sessionConversation.answerQuestions}
     showSessionStatus
     placeholder={profile === "coding" ? "Ask about your code…" : "Ask about your project…"}
-    composerProps={{ statusText: "Shift+Enter for new line · Enter to send", providerCheck: profile === "coding" ? "agent" : "ai" }}
+    composerProps={{ statusText: sessionConversation.retry ? retryNoticeText(sessionConversation.retry) : "Shift+Enter for new line · Enter to send", providerCheck: profile === "coding" ? "agent" : "ai" }}
   /></AISettingsLinkContext.Provider>;
 }

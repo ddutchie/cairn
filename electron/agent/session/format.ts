@@ -30,7 +30,7 @@ export interface SessionRecord {
 
 /** Events that are display-only and not worth persisting. */
 export function isPersisted(event: AgentEvent): boolean {
-  return event.type !== "assistant/delta" && event.type !== "assistant/thinking";
+  return !["assistant/delta", "assistant/thinking", "compaction/start", "compaction/failed"].includes(event.type);
 }
 
 export function serializeLine(value: SessionHeader | SessionRecord): string {

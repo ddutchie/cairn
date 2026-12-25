@@ -14,6 +14,7 @@ import {
 import { canonicalCommand, type Rule } from "../../agent/rules";
 import { getCachedConfig } from "../../lib/config-cache";
 import { buildSystemPrompt, withPersonality, type ChatRequest } from "../../lib/chat-prompt";
+import { buildCompactSystemPrompt } from "../../lib/compact-tools";
 import type { ApprovalMode } from "../../../shared/agent/approval-mode";
 import { resolveChatApprovalPolicy, type ChatApprovalPolicy } from "../../../shared/agent/chat-approval";
 import { makeSessionProjection } from "../../../shared/agent/session-projection";
@@ -76,8 +77,8 @@ export function setEnginePermission(sessionId: string, preset: string, fallback:
   return view;
 }
 
-export function chatSystemPrompt(req: ChatRequest, policy: ChatApprovalPolicy): string {
-  const base = withPersonality(buildSystemPrompt(req), req.personality);
+export function chatSystemPrompt(req: ChatRequest, policy: ChatApprovalPolicy, compact = false): string {
+  const base = withPersonality(compact ? buildCompactSystemPrompt() : buildSystemPrompt(req, { liveFacts: true }), req.personality);
   if (policy === "allow-all") return base;
   return `${base}\n\n## Tool approvals\nExternal tools (like web search via Tavily)${policy === "safe" ? " and destructive operations" : ""} require user approval. To use them, simply call the tool — the system will automatically show an approval card to the user and pause your turn until they respond. Do NOT ask for permission in your text and do NOT use ask_questions to request approval. Just call the tool.`;
 }

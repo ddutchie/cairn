@@ -497,6 +497,13 @@ const MIN_AUTO_OUTPUT_TOKENS = 4096;
 /** On Auto, output may take at most this share of the context window. */
 const AUTO_OUTPUT_WINDOW_SHARE = 0.25;
 
+/** Largest context window that gets the compact chat toolset: covers the common 32k and 40k local setups. */
+export const COMPACT_CHAT_MAX_CONTEXT = 40_960;
+
+/** Whether chat should offer the compact toolset (`electron/lib/compact-tools.ts`) for a model with this context window. */
+export const usesCompactChatTools = (contextWindow?: number | null): boolean =>
+  typeof contextWindow === "number" && contextWindow > 0 && contextWindow <= COMPACT_CHAT_MAX_CONTEXT;
+
 /** Share of the message budget (window − output) at which proactive compaction fires. */
 export const COMPACTION_THRESHOLD_RATIO = 0.8;
 

@@ -9,7 +9,7 @@ import { defineTool, type AgentTool } from "../tool-types";
 import type { JobRegistry } from "../jobs";
 import { platformShell, runProcess } from "../../lib/proc";
 import { sandboxDenialHint, sandboxStatus, sandboxUnavailable, wrapSandboxed, type SandboxOptions } from "../sandbox";
-import { clampMiddle, fail, ok } from "./schema";
+import { fail, ok } from "./schema";
 import { isNoAiNoteFile } from "./fs";
 import { EMPTY_NO_AI_INDEX, type NoAiIndex } from "../../../shared/agent/ai-privacy";
 
@@ -48,13 +48,15 @@ export async function commandOpensNoAiNote(command: string, cwd: string, index: 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_TIMEOUT_MS = 600_000;
 const MAX_OUTPUT_CHARS = 30_000;
-const KEEP_BYTES = 4 * MAX_OUTPUT_CHARS;
+/** Captured output: past what the model is shown, the loop saves it (see `tool-output.ts`). */
+const KEEP_BYTES = 2_000_000;
 
 export function bashTool(deps: BashDeps): AgentTool {
   // Read per call so toggling the setting applies to the next command, not the next session.
   const sandboxOf = (): SandboxOptions | undefined => (typeof deps.sandbox === "function" ? deps.sandbox() : deps.sandbox);
   return defineTool({
     name: "bash",
+    maxResultChars: MAX_OUTPUT_CHARS,
     description: process.platform === "win32"
       ? "Run a PowerShell command in the session working directory. Output is combined stdout/stderr."
       : "Run a bash command in the session working directory. Output is combined stdout/stderr.",
@@ -101,7 +103,7 @@ export function bashTool(deps: BashDeps): AgentTool {
         maxChars: KEEP_BYTES, keep: "tail", combine: true,
       }).then((r) => {
         if (r.error) return fail(`Failed to start shell: ${r.error}`);
-        const body = clampMiddle(r.stdout.trimEnd(), MAX_OUTPUT_CHARS);
+        const body = r.stdout.trimEnd();
         const hint = r.code !== 0 && sandboxOf() && !a.unsandboxed ? sandboxDenialHint(r.stdout, ctx.readOnly) : undefined;
         if (r.aborted) return fail(`${body}\n[aborted]`.trim());
         if (r.timedOut) return fail(`${body}\n[timed out after ${timeout}ms and was killed]`.trim());

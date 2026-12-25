@@ -27,7 +27,7 @@ export function streamingPhase(turn: { hasContent: boolean; hasReasoning: boolea
  */
 export function overallPhase(state: { retrying?: boolean; compacting?: boolean; waiting?: boolean }): WorkPhase {
   if (state.waiting) return "waiting";
-  if (state.compacting) return "compacting";
   if (state.retrying) return "retrying";
+  if (state.compacting) return "compacting";
   return "working";
 }
