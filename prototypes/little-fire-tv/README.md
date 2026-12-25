@@ -77,7 +77,8 @@ To play it on a phone that is not at hand, upload it to TestFlight, for internal
 node scripts/run-little-fire-tv.js --testflight
 ```
 Xcode must be signed in to the team's Apple account. Otherwise set `ASC_KEY_ID` and `ASC_ISSUER_ID` for a key in
-`~/.appstoreconnect/private_keys/`. The Mac app can host meanwhile, even with its screen locked: `--app -- --felag`.
+`~/.appstoreconnect/private_keys/`; that way signs with this Mac's Apple Distribution certificate and the profile
+"A Little Fire App Store". The Mac app can host meanwhile, even with its screen locked: `--app -- --felag`.
 
 In the simulator there is no ray tracing. `make-project.rb <folder>` writes the project to build it from,
 with the scheme `ALittleFirePhone`.

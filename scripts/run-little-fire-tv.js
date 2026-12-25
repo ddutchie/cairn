@@ -95,7 +95,10 @@ if (args.has("--app") || phone || testflight) {
     const access = key && issuer ? ["-authenticationKeyID", key, "-authenticationKeyIssuerID", issuer,
       "-authenticationKeyPath", path.join(os.homedir(), `.appstoreconnect/private_keys/AuthKey_${key}.p8`)] : [];
     // Xcode picks the next free build number itself.
-    const wanted = { method: "app-store-connect", destination: buildOnly ? "export" : "upload", teamID: "DA48HNTSEZ", signingStyle: "automatic", testFlightInternalTestingOnly: true };
+    const wanted = { method: "app-store-connect", destination: buildOnly ? "export" : "upload", teamID: "DA48HNTSEZ", testFlightInternalTestingOnly: true,
+      // A key may not use Apple's own copy of the certificate, so it signs with this Mac's and a profile made for it.
+      ...(access.length ? { signingStyle: "manual", signingCertificate: "Apple Distribution", provisioningProfiles: { "com.cairn.alittlefire": "A Little Fire App Store" } }
+        : { signingStyle: "automatic" }) };
     execFileSync("plutil", ["-convert", "xml1", "-o", options, "-"], { input: JSON.stringify(wanted) });
     execFileSync("xcodebuild", ["-exportArchive", "-archivePath", archive, "-exportOptionsPlist", options,
       "-exportPath", path.join(out, "testflight"), "-allowProvisioningUpdates", ...access], { stdio: "inherit" });
