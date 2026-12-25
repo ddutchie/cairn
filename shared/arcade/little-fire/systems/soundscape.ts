@@ -8,6 +8,9 @@ import { type AcousticEcho, type AcousticProbe, type AcousticReflection, type Ac
 import type { AmbienceLevels } from "../../pixel/ambience";
 import { arcadeFx } from "../../pixel/fx-settings";
 import { clamp } from "../../pixel/kinds";
+import type { Helheim } from "./realms/helheim";
+import type { Niflheim } from "./realms/niflheim";
+import type { Muspelheim } from "./realms/muspelheim";
 import { FOLEY } from "../foley";
 import { cuePriority, TAKES, type LittleFireCue } from "../../pixel/sound";
 import { CAVE_STEP } from "../cave-relief";
@@ -27,8 +30,8 @@ import { computeMusicLevels, type MusicLevels } from "./music";
 const REFLECTION_TICKS = 21;
 
 export type SoundCtx = Pick<SimCtx,
-  | "cycleTick" | "armor" | "heroClass" | "trees" | "village" | "afterlife" | "animT" | "bridgeDeckAt" | "cave" | "cavePathOpen" | "cozyMode" | "currentZone" | "day" | "enemies" | "events"
-  | "fire" | "hero" | "isCaveGateBlockedKey" | "isWater" | "npcUnlock" | "npcs" | "phase" | "rimNomad" | "riverCenterY" | "rocks"
+  | "realm" | "cycleTick" | "armor" | "heroClass" | "trees" | "village" | "afterlife" | "animT" | "bridgeDeckAt" | "cave" | "cavePathOpen" | "cozyMode" | "currentZone" | "day" | "enemies" | "events"
+  | "fire" | "hero" | "closedGateTiles" | "stage" | "isWater" | "npcUnlock" | "npcs" | "phase" | "rimNomad" | "riverCenterY" | "rocks"
   | "snowDepthAt" | "soundRand" | "state" | "surfaceZ" | "t" | "torches" | "villageDressing" | "villageHome" | "villageStage" | "weather" | "zoneAt">;
 
 /**
@@ -148,13 +151,13 @@ export class SoundSystem {
     }
     const { x: fromX, y: fromY } = this.ctx.hero;
     const dx = x - fromX, dy = y - fromY;
-    const cave = this.ctx.cave;
-    if (cave) {
+    const stage = this.ctx.stage;
+    if (stage) {
       const steps = Math.ceil(Math.hypot(dx, dy) / (CAVE_TILE / 3));
       for (let i = 1; i < steps; i++) {
         const sx = fromX + dx * i / steps, sy = fromY + dy * i / steps;
         const key = caveTileKey(sx, sy);
-        if (!cave.world.floor.has(key) || this.ctx.isCaveGateBlockedKey(key)) return true;
+        if (!stage.world.floor.has(key) || this.ctx.closedGateTiles().has(key)) return true;
       }
       return false;
     }
@@ -225,6 +228,8 @@ export class SoundSystem {
    */
   /** The space the hero hears through: reverb on every world effect. */
   get acousticSpace(): AcousticSpace {
+    const kind = this.ctx.realm?.kind;
+    if (kind) return kind === "helheim" ? "crypt" : kind === "svartalfheim" ? "chamber" : "open";
     const cave = this.ctx.cave;
     // The boss chamber keeps its own room; elsewhere a traced measurement wins.
     const traced = this.freshTraced()?.space;
@@ -307,6 +312,29 @@ export class SoundSystem {
           : { fire: 0.55, wind: 0.25 };
       }
       return { wind: 0.25 };
+    }
+    const { realm, hero } = this.ctx;
+    if (realm) {
+      // Hosts fade their existing beds as the listener crosses into a new space.
+      switch (realm.kind) {
+        case "bifrost": return realm.crossed ? { wind: 0.62, mist: 0.25, valhalla: 0.16 } : { fire: 0.68, wind: 0.14 };
+        case "niflheim": {
+          const rooms = realm.rooms as Niflheim, warm = rooms.warm;
+          return { snow: 0.6, wind: warm ? 0.18 : 0.64, river: warm ? 0.56 : 0,
+            blizzard: !warm && rooms.here === 4 ? 0.42 + 0.4 * rooms.gust : 0 };
+        }
+        case "jotunheim": return { wind: 0.34, dread: realm.shuttered ? 0.15 : 0.48 };
+        case "svartalfheim": return { cave: 0.56, fire: 0.35, ash: 0.3 };
+        case "muspelheim": {
+          let heat = 0, pan = 0;
+          for (const p of (realm.rooms as Muspelheim).at("V")) {
+            const dx = p.x - hero.x, level = clamp(1 - (Math.hypot(dx, p.y - hero.y) - 20) / 90, 0, 1);
+            if (level > heat) { heat = level; pan = clamp(dx / 64, -1, 1); }
+          }
+          return { ash: 0.45, fire: realm.flareTicks ? 0.2 : 0.22 + heat * 0.65, firePan: pan };
+        }
+        case "helheim": return realm.helBargain ? { crypt: 0.08 } : { crypt: 0.48, mist: 0.28, dread: 0.5 * (1 - Math.min(1, (realm.rooms as Helheim).steady)) };
+      }
     }
     if (!this.ctx.cave && this.ctx.cozyMode) {
       return {
@@ -707,7 +735,7 @@ export class SoundSystem {
       this.nextHeartbeatAt = this.ctx.animT + Math.round(40 + 100 * health);
     }
     const fire = this.ctx.fire;
-    if (!this.ctx.cave && fire.lit && fire.fuel > 0 && fire.fuel < fire.maxFuel * 0.2 && this.ctx.animT >= this.nextSputterAt) {
+    if (!this.ctx.cave && !this.ctx.realm && fire.lit && fire.fuel > 0 && fire.fuel < fire.maxFuel * 0.2 && this.ctx.animT >= this.nextSputterAt) {
       this.soundAt("fire-sputter", fire);
       this.nextSputterAt = this.ctx.animT + 150 + Math.round(this.ctx.soundRand() * 110);
     }
@@ -738,6 +766,19 @@ export class SoundSystem {
 
   stepSound(): "water" | "snow" | undefined {
     const h = this.ctx.hero;
+    const r = this.ctx.realm;
+    if (r) {
+      switch (r.kind) {
+        case "niflheim":
+          this.soundAt((r.rooms as Niflheim).warm ? "step-water" : (r.rooms as Niflheim).iceAt(h.x, h.y) ? "step-stone" : "step-snow", h);
+          return;
+        case "bifrost": this.soundAt(r.crossed ? "step-stone" : "step-wood", h); return;
+        case "jotunheim": this.soundAt("step-gravel", h, r.shuttered ? 0.5 : 1); return;
+        case "muspelheim": this.soundAt("step-gravel", h); return;
+        case "svartalfheim": this.soundAt("step-stone", h); return;
+        case "helheim": this.soundAt("step-dirt", h, 0.55); return;
+      }
+    }
     const cave = this.ctx.cave;
     if (cave) {
       const key = caveTileKey(h.x, h.y);

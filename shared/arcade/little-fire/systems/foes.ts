@@ -24,12 +24,14 @@ import { caveBossFor } from "../cave-boss";
 import { GUARDIAN_SURFACE_DAMAGE_MULT } from "../tuning";
 import type { Enemy } from "../sim";
 import { WOOD_DROP_TTL, WORLD_R } from "../tuning";
+import { detourStep } from "../foe-detour";
+import { ROCK_REACH, rockRadius, rocksNear } from "../rock-collision";
 import type { SimCtx } from "./ctx";
 
 export type FoeSystemCtx = Pick<SimCtx,
   | "addScore" | "addScorch" | "animT" | "banner" | "bridgeWaypoint" | "burst" | "calm" | "canWalkTo" | "cave"
-  | "caveFoeWaypoint" | "caveLineIsClear" | "cleared" | "crossesBridgeRail" | "damageToFire" | "damageToHero"
-  | "day" | "deaths" | "endRun" | "enemies" | "events" | "fire" | "foesSlain" | "hasOath" | "hasSkill" | "hero" | "relicLevel" | "heroClass" | "weapon" | "hitstop"
+  | "foeWaypoint" | "lineIsClear" | "stage" | "cleared" | "crossesBridgeRail" | "damageToFire" | "damageToHero"
+  | "day" | "deaths" | "endRun" | "enemies" | "events" | "fire" | "foesSlain" | "hasOath" | "hasSkill" | "hero" | "relicLevel" | "heroClass" | "weapon" | "hitstop" | "realm"
   | "isCaveEntranceBlocked" | "isWater" | "knockHeroDown" | "launchFoeShot" | "moveTarget" | "nextId" | "particles" | "phase"
   | "pops" | "pushDrop" | "rand" | "riverCenterY" | "riverHalfWidth" | "riverSide" | "rocks" | "shake"
   | "caveEntrance" | "shockwaves" | "killShot" | "slowMotion" | "startCutaway" | "soundAt" | "state" | "stepCaveBoss" | "stepFoeShots" | "shieldFire" | "climbingGuardian" | "slayGuardian" | "strikeFire" | "surfaceZ" | "npcs"
@@ -58,7 +60,7 @@ function foeContext(sys: FoeSystem, ctx: FoeSystemCtx): FoeCtx {
     get fire() { return ctx.fire; },
     get calm() { return ctx.calm; },
     get animT() { return ctx.animT; },
-    get inCave() { return !!ctx.cave; },
+    get inCave() { return !!ctx.stage; },
     get t() { return ctx.t; },
     get day() { return ctx.day; },
     get heroClass() { return ctx.heroClass; },
@@ -74,13 +76,14 @@ function foeContext(sys: FoeSystem, ctx: FoeSystemCtx): FoeCtx {
     banner: (text, color) => ctx.banner(text, color),
     unlockForgedWeapon: () => ctx.unlockForgedWeapon(),
     dropWood: (drop) => ctx.pushDrop({ id: ctx.nextId(), ...drop, ttl: WOOD_DROP_TTL }),
-    bound: (v) => (ctx.cave ? v : clamp(v, -WORLD_R, WORLD_R)),
-    open: (fromX, fromY, x, y) => !ctx.cave || ctx.caveLineIsClear(fromX, fromY, x, y),
+    bound: (v) => (ctx.stage ? v : clamp(v, -WORLD_R, WORLD_R)),
+    open: (fromX, fromY, x, y) => !ctx.stage || ctx.lineIsClear(fromX, fromY, x, y),
+    standable: (x, y) => !sys.isEnemyBlocked(x, y),
     surfaceZ: (x, y, z) => ctx.surfaceZ(x, y, z),
     strikeHero: (damage, shake) => sys.strikeHero(damage, shake),
     strikeFire: (damage, shake) => ctx.strikeFire(damage, shake),
     get enemies() { return ctx.enemies; },
-    sighted: (x0, y0, x1, y1) => !ctx.cave || ctx.caveLineIsClear(x0, y0, x1, y1),
+    sighted: (x0, y0, x1, y1) => !ctx.stage || ctx.lineIsClear(x0, y0, x1, y1),
     campAt: (id) => ctx.npcs.find((n) => n.id === id),
     soundAt: (event, at) => ctx.soundAt(event, at),
     burst: (x, y, z, color, count) => ctx.burst(x, y, z, color, count),
@@ -109,6 +112,7 @@ export class FoeSystem {
     const def = FOES[e.kind], brain = e.brain as never;
     if (def.armor) finalDmg = def.armor(e, brain, finalDmg);
     if (e.caveDazed && e.caveDazed > 0) finalDmg = Math.round(finalDmg * 1.5);
+    if (e.guard !== undefined && finalDmg > 0) finalDmg = Math.max(1, Math.round(finalDmg * e.guard));
     // A shaman's ward halves every blow until it fades.
     // (A blow armor already stopped stays stopped: a guarded bone pile takes none.)
     if (e.warded && e.warded > 0 && finalDmg > 0) finalDmg = Math.max(1, Math.round(finalDmg * 0.5));
@@ -134,8 +138,10 @@ export class FoeSystem {
     if (!unstoppable) {
       const kb = 5 / Math.sqrt(FOE_MASS[e.kind]);
       const fromX = e.x, fromY = e.y;
-      const nx = this.ctx.cave ? e.x + kx * kb : clamp(e.x + kx * kb, -WORLD_R, WORLD_R);
-      const ny = this.ctx.cave ? e.y + ky * kb : clamp(e.y + ky * kb, -WORLD_R, WORLD_R);
+      // Off the valley's map (underground, or up the World Tree) nothing is clamped to its edge.
+      const free = !!this.ctx.cave || !!this.ctx.realm;
+      const nx = free ? e.x + kx * kb : clamp(e.x + kx * kb, -WORLD_R, WORLD_R);
+      const ny = free ? e.y + ky * kb : clamp(e.y + ky * kb, -WORLD_R, WORLD_R);
       const open = (x: number, y: number) => def.flies
         ? this.foeCtx.open(e.x, e.y, x, y)
         : !this.isEnemyBlocked(x, y, false, e.z) && !this.ctx.crossesBridgeRail(e.x, e.y, x, y);
@@ -147,7 +153,7 @@ export class FoeSystem {
       } else if (open(e.x, ny)) {
         e.y = ny;
       }
-      if (this.ctx.cave && !def.flies && (e.x !== fromX || e.y !== fromY)) {
+      if (this.ctx.stage && !def.flies && (e.x !== fromX || e.y !== fromY)) {
         e.z = this.ctx.surfaceZ(e.x, e.y, e.z);
       }
     }
@@ -297,7 +303,7 @@ export class FoeSystem {
     const damage = Math.round(tune.damage * dayDmgMult);
 
     // Plain spawns (a champion's brood) carry no task card, nor use one up.
-    const task = !plain && !this.ctx.cave && this.ctx.taskPool.length > 0 ? this.ctx.taskPool[this.taskCursor++ % this.ctx.taskPool.length] : undefined;
+    const task = !plain && !this.ctx.stage && this.ctx.taskPool.length > 0 ? this.ctx.taskPool[this.taskCursor++ % this.ctx.taskPool.length] : undefined;
     const id = this.ctx.nextId();
     const altitude = def.flies ?? 0;
     const foe: Enemy = {
@@ -321,8 +327,8 @@ export class FoeSystem {
       attackCd: def.firstAttackDelay ?? 0,
       cave: this.ctx.cave ? true : undefined,
     };
-    // Champions walk the surface only (the cavern draws its own breed), and never from a champion's brood.
-    const trait = plain || this.ctx.cave ? null : rollChampion(kind, this.ctx.day, () => this.ctx.rand());
+    // Champions walk the surface only (a cavern or a realm places its own), and never from a champion's brood.
+    const trait = plain || this.ctx.stage ? null : rollChampion(kind, this.ctx.day, () => this.ctx.rand());
     if (trait) {
       foe.champion = trait;
       foe.giant = true;
@@ -461,7 +467,7 @@ export class FoeSystem {
         if (!this.isEnemyBlocked(x, y)) break;
       }
     }
-    const climbing = opts?.allowGuardian !== false ? this.ctx.climbingGuardian() : null;
+    const climbing = opts?.allowGuardian !== false && !this.ctx.stage ? this.ctx.climbingGuardian() : null;
     const mouth = !this.ctx.cave && climbing ? this.ctx.caveEntrance : null;
     if (mouth) {
       // Place it on walkable ground in front of the mouth so the reveal matches its route.
@@ -473,11 +479,11 @@ export class FoeSystem {
     }
     const threat = Math.min(this.ctx.day, CINDER_TRIAL_NIGHT + 5);
     // The giant Titan that closes Act II is a size up on the night's ordinary one.
-    const giant = !this.ctx.cave && this.ctx.day === GIANT_NIGHT;
+    const giant = !this.ctx.stage && this.ctx.day === GIANT_NIGHT;
     const maxHp = Math.round((230 + threat * 39) * (giant ? GIANT_HP_MULT : 1));
     const speed = (0.82 + Math.max(0, threat - 4) * 0.018) * (this.ctx.hasOath("swift-foes") ? SWIFT_FOES_SPEED : 1);
     const damage = Math.round(18 * (1 + (threat - 1) * 0.05) * (giant ? GIANT_DAMAGE_MULT : 1));
-    const task = !this.ctx.cave && this.ctx.taskPool.length > 0 ? this.ctx.taskPool[this.taskCursor++ % this.ctx.taskPool.length] : undefined;
+    const task = !this.ctx.stage && this.ctx.taskPool.length > 0 ? this.ctx.taskPool[this.taskCursor++ % this.ctx.taskPool.length] : undefined;
     const id = this.ctx.nextId();
     const boss: Enemy = {
       id,
@@ -512,7 +518,7 @@ export class FoeSystem {
     this.ctx.events.push("sting-boss");
     if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 3.5);
     // The camera goes to see it arrive (the cavern places its bosses itself, then sends the camera).
-    if (!this.ctx.cave && this.ctx.day <= CINDER_TRIAL_NIGHT) {
+    if (!this.ctx.stage && this.ctx.day <= CINDER_TRIAL_NIGHT) {
       this.ctx.startCutaway("boss", boss.x, boss.y, boss.z + 10, { foeId: boss.id });
     }
     if (climbing) this.ctx.banner(`THE ${boss.title} CLIMBS OUT!`, boss.accent);
@@ -544,23 +550,12 @@ export class FoeSystem {
   }
 
   isEnemyBlocked(x: number, y: number, climber = false, z?: number): boolean {
-    if (this.ctx.cave) return !this.ctx.canWalkTo(x, y, climber, z);
+    if (this.ctx.stage) return !this.ctx.canWalkTo(x, y, climber, z);
     if (this.ctx.isWater(x, y)) return true;
     if (Math.hypot(x - this.ctx.tent.x, y - this.ctx.tent.y) < 19) return true;
-    for (const r of this.ctx.rocks) {
-      if (r.kind === "flower") continue;
-      if (Math.abs(r.x - x) > 32 || Math.abs(r.y - y) > 32) continue;
-      const rad =
-        r.kind === "cavern-arch"
-          ? 24 * r.scale
-          : r.kind === "crag"
-            ? 14 * r.scale
-            : r.kind === "ruin"
-              ? (r.variant === 1 ? 13 : (r.variant === 4 ? 12 : 8.5) * r.scale)
-              : r.kind === "crystal"
-                ? 7.5 * r.scale
-                : 9.5 * r.scale;
-      if (Math.hypot(x - r.x, y - r.y) < rad) return true;
+    for (const r of rocksNear(this.ctx.rocks, x, y)) {
+      if (Math.abs(r.x - x) > ROCK_REACH || Math.abs(r.y - y) > ROCK_REACH) continue;
+      if (Math.hypot(x - r.x, y - r.y) < rockRadius(r)) return true;
     }
     if (this.ctx.isCaveEntranceBlocked(x, y)) return true;
     return false;
@@ -584,11 +579,11 @@ export class FoeSystem {
   }
 
   stepEnemies(): void {
-    const inCave = !!this.ctx.cave;
+    const stage = this.ctx.stage;
     const frostWard = this.ctx.heroClass === "magic" && this.ctx.hasSkill("frost-ward");
     this.ctx.stepFoeShots();
-    // A glob that ends the run, or the cavern expedition, leaves a different wave in `enemies`.
-    if (this.ctx.state !== "play" || inCave !== !!this.ctx.cave) return;
+    // A glob that ends the run, the cavern expedition or the climb leaves a different wave in `enemies`.
+    if (this.ctx.state !== "play" || stage !== this.ctx.stage) return;
     for (let i = this.ctx.enemies.length - 1; i >= 0; i--) {
       const e = this.ctx.enemies[i];
       if (e.hp <= 0) {
@@ -609,7 +604,7 @@ export class FoeSystem {
       def.tick?.(brain, this.ctx.t);
 
       const dHero = Math.hypot(this.ctx.hero.x - e.x, this.ctx.hero.y - e.y);
-      const dFire = this.ctx.cave ? Infinity : Math.hypot(this.ctx.fire.x - e.x, this.ctx.fire.y - e.y);
+      const dFire = stage ? Infinity : Math.hypot(this.ctx.fire.x - e.x, this.ctx.fire.y - e.y);
 
       if (e.nest) {
         // A burrow wakes when the hero comes into the room and keeps two imps out at most.
@@ -633,6 +628,8 @@ export class FoeSystem {
         e.aggroTimer = 90;
         this.ctx.pops.push({ text: "!", color: "#ffd58c", x: e.x, y: e.y, z: e.z + 18, life: 30 });
       }
+
+      if (e.lost) continue;
 
       // A wound-up strike plants the foe until it lands.
       if (e.windup) {
@@ -664,7 +661,7 @@ export class FoeSystem {
       }
 
       if (e.caveBoss && this.ctx.stepCaveBoss(e, dHero)) {
-        if (!this.ctx.cave) return;
+        if (this.ctx.stage !== stage || this.ctx.hero.hp <= 0) return;
         continue;
       }
 
@@ -673,19 +670,18 @@ export class FoeSystem {
       if (chosen === "hold") continue;
       let targetHero = chosen ?? false;
 
-      targetHero ||= !!this.ctx.cave;
+      targetHero ||= !!stage;
       let tx = targetHero ? this.ctx.hero.x : this.ctx.fire.x;
       let ty = targetHero ? this.ctx.hero.y : this.ctx.fire.y;
 
       // Kinds that fight from a distance hold a band of range: close in, back off, or plant and act.
       // A ranged foe below a collapsed floor must take the ramp before trying to keep its distance.
-      const cave = this.ctx.cave;
       const collapsedAt = (x: number, y: number) => {
         const key = caveTileKey(x, y);
-        return cave?.traps.some(trap => trap.kind === "collapse" && trap.state === "spent" &&
+        return stage?.traps.some(trap => trap.kind === "collapse" && trap.state === "spent" &&
           trap.lane.some(cell => caveTileKey(cell.x, cell.y) === key));
       };
-      const hasCollapse = !!cave?.collapses && !!def.holdRange;
+      const hasCollapse = !!stage?.collapses && !!def.holdRange;
       const climbingOut = hasCollapse && e.z < this.ctx.hero.z && collapsedAt(e.x, e.y);
       const held = climbingOut ? undefined : def.holdRange?.(e, brain, this.foeCtx, tx, ty, targetHero);
       if (held === "plant") {
@@ -697,11 +693,18 @@ export class FoeSystem {
         tx = held.x;
         ty = held.y;
       }
-      const climber = !!def.climb && !!this.ctx.cave;
+      const climber = !!def.climb && !!stage;
 
-      const waypoint = backOff ? null : this.ctx.cave
-        ? (def.flies ? null : this.ctx.caveFoeWaypoint(e.x, e.y, climber, e.z))
+      let waypoint = held && !held.travels ? null : stage
+        ? (def.flies ? null : this.ctx.foeWaypoint(e.x, e.y, climber, e.z))
         : this.ctx.bridgeWaypoint(e.x, e.y, tx, ty, true);
+      let detour: ReturnType<typeof detourStep> = null;
+      // The stage's own routes know its walls; out in the valley a stuck foe looks for its own.
+      if (!stage && !def.flies && !e.pinned && !(held && !held.travels)) {
+        detour = detourStep(e, waypoint?.x ?? tx, waypoint?.y ?? ty, !!waypoint, (x, y) => !this.isEnemyBlocked(x, y),
+          (ax, ay, bx, by) => !this.isEnemyBlocked((ax + bx) / 2, (ay + by) / 2) && !this.ctx.crossesBridgeRail(ax, ay, bx, by));
+        waypoint = detour ?? waypoint;
+      }
       if (waypoint) {
         tx = waypoint.x;
         ty = waypoint.y;
@@ -746,7 +749,12 @@ export class FoeSystem {
           }
         }
 
-        if (!directBlocked && !(e.steerTimer && e.steerTimer > 0) && !this.ctx.crossesBridgeRail(prevX, prevY, nx, ny)) {
+        if (detour) {
+          // Already checked step by step: skirting would only lead it off its way.
+          const step = Math.min(moveSpeed, dist);
+          e.x += (dx / dist) * step;
+          e.y += (dy / dist) * step;
+        } else if (!directBlocked && !(e.steerTimer && e.steerTimer > 0) && !this.ctx.crossesBridgeRail(prevX, prevY, nx, ny)) {
           e.x = nx;
           e.y = ny;
         } else {
@@ -886,7 +894,8 @@ export class FoeSystem {
       for (const dist of [BLINK_DIST, BLINK_DIST * 0.6]) {
         const x = hero.x + Math.cos(away + turn) * dist, y = hero.y + Math.sin(away + turn) * dist;
         if (!this.ctx.cave && Math.hypot(x, y) > WORLD_R - 10) continue;
-        if (!this.ctx.canWalkTo(x, y, false, hero.z)) continue;
+        // Never through a shut gate or the rock.
+        if (!this.ctx.canWalkTo(x, y, false, hero.z) || !this.ctx.lineIsClear(hero.x, hero.y, x, y)) continue;
         this.ctx.burst(hero.x, hero.y, hero.z + 8, "#ffad58", 10);
         Object.assign(hero, { x, y, z: this.ctx.surfaceZ(x, y, hero.z), blinkCd: Math.round(BLINK_COOLDOWN * EMBER_HEART[this.ctx.relicLevel("ember-heart")]), hurtTimer: 14 });
         this.ctx.moveTarget = null;

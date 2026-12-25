@@ -23,7 +23,22 @@ export interface Tri3D {
   r: number; g: number; b: number;
   /** Emissive strength (0..1) for glowing voxels such as eyes and cores; rigs only. */
   emit?: number;
+  /** How the face takes light on the GPU: `FINISH`. Absent: matte. */
+  finish?: number;
 }
+
+/**
+ * Surface finishes, by number so the shaders can read them. Lights glint off them all. Metal tints
+ * what it mirrors with its own colour, ice mirrors white, gloss (black glass, cooled lava) glints
+ * partly in its own colour and mirrors only faintly. Light behind or inside ice, crystal (gloss
+ * otherwise), wax (and packed snow) and anything thin (leaves, cloth, caps, spirits) glows through
+ * them. Wax and thin things mirror nothing.
+ *
+ * A fraction is wear, 0 to 0.4: `brushed` and `worn` are metal, `satin` is gloss (rubbed stone,
+ * oiled leather, varnish). The rougher, the wider and fainter the glint and the less it mirrors;
+ * rain smooths it again.
+ */
+export const FINISH = { metal: 1, brushed: 1.2, worn: 1.4, ice: 2, gloss: 3, satin: 3.4, crystal: 4, wax: 5, thin: 6 } as const;
 
 export interface RigPointLight {
   x: number; y: number; z: number;
@@ -87,6 +102,8 @@ export interface PortTri {
   /** Height-mist result (evaluated by the real evalMist at record time). */
   mist: number; mistR: number; mistG: number; mistB: number;
   stipple: boolean;
+  /** `FINISH` number; 0 or missing = matte. */
+  finish?: number;
   /** World units this tri's object moved since last frame (per-object motion; 0 for the static world). */
   mvx: number; mvy: number; mvz: number;
 }
@@ -633,12 +650,31 @@ export function glowOf(r: number, g: number, b: number, lr: number, lg: number, 
  * mesh was ~200 allocations a frame on the phone's interpreter.
  */
 const RESIDENT_TRANSFORM = new Float32Array(12);
-function residentTransform(c: number, s: number, scale: number, tx: number, ty: number, tz: number): Float32Array {
-  const m = RESIDENT_TRANSFORM;
+function residentTransform(c: number, s: number, scale: number, tx: number, ty: number, tz: number, m = RESIDENT_TRANSFORM): Float32Array {
   m[0] = c * scale; m[1] = -s * scale; m[2] = 0; m[3] = tx;
   m[4] = s * scale; m[5] = c * scale; m[6] = 0; m[7] = ty;
   m[8] = 0; m[9] = 0; m[10] = scale; m[11] = tz;
   return m;
+}
+
+/** A mesh that stays where it stands, with its placement worked out once (see `drawPlaced`). */
+export interface PlacedMesh {
+  readonly mesh: Mesh3D;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  /** Height of the middle of the placed mesh. */
+  readonly cz: number;
+  readonly yaw: number;
+  readonly scale: number;
+  readonly transform: Float32Array;
+}
+
+export function placeMesh(mesh: Mesh3D, x: number, y: number, z: number, yaw: number, scale: number): PlacedMesh {
+  return {
+    mesh, x, y, z, cz: z + mesh.cz * scale, yaw, scale,
+    transform: residentTransform(Math.cos(yaw), Math.sin(yaw), scale, x, y, z, new Float32Array(12)),
+  };
 }
 
 export class Framebuffer3D {
@@ -676,6 +712,8 @@ export class Framebuffer3D {
    * and magic bolts. Callers set it around the draw and reset it to 0.
    */
   glowPaint = 0;
+  /** `FINISH` number for loose triangles drawn while set (GPU only); 0 = matte. Meshes carry their own. */
+  finishPaint = 0;
   /** Identifies flame geometry separately from other glow paint during native capture. */
   flamePaint = false;
   /**
@@ -808,6 +846,10 @@ export class Framebuffer3D {
   captureGpuTriangle?: (ax: number, ay: number, az: number, bx: number, by: number, bz: number,
                         cx: number, cy: number, cz: number, r: number, g: number, b: number,
                         emit: number, sunMul: number, lit: boolean) => void;
+  /** The same for a flat four-cornered face, drawn as a-b-c and a-c-d: a box is all of these. */
+  captureGpuQuad?: (ax: number, ay: number, az: number, bx: number, by: number, bz: number,
+                    cx: number, cy: number, cz: number, dx: number, dy: number, dz: number,
+                    r: number, g: number, b: number, emit: number, lit: boolean) => void;
   /** Optional backend accepting a mesh-space to world-space affine matrix (three rows of four). */
   drawResidentMesh?: (mesh: Mesh3D, transform: ArrayLike<number>, tint: number,
                       emit: number | undefined, sunMul: number, lit: boolean,
@@ -913,7 +955,7 @@ export class Framebuffer3D {
           ax, ay, az, bx, by, bz, cx, cy, cz, r, g, b, lights,
           pre: preCopy, emit: effEmit, spec, shin, sunMul, maxPoints,
           mist: this.triMist, mistR: this.triMistR, mistG: this.triMistG, mistB: this.triMistB,
-          stipple, mvx: 0, mvy: 0, mvz: 0,
+          stipple, finish: 0, mvx: 0, mvy: 0, mvz: 0,
         };
         this.recordPool[idx] = t;
       } else {
@@ -926,6 +968,7 @@ export class Framebuffer3D {
         t.mist = this.triMist; t.mistR = this.triMistR; t.mistG = this.triMistG; t.mistB = this.triMistB;
         t.stipple = stipple;
       }
+      t.finish = this.finishPaint;
       t.mvx = this.motionX; t.mvy = this.motionY; t.mvz = this.motionZ;
       rec.push(t);
       return;
@@ -1303,7 +1346,6 @@ export class Framebuffer3D {
     /** Sunlight multiplier for dynamic entities in terrain shadow (1 = open). */
     sunMul = 1,
   ): void {
-    if (this.prof) this.prof.add("tri");
     if (this.gpuOnly) {
       this.recordCam = cam;
       // Direct Metal fast path: Metal performs hardware vertex transform, clipping, and shading.
@@ -1325,6 +1367,7 @@ export class Framebuffer3D {
         cap(ax, ay, az, bx, by, bz, cx, cy, cz, r, g, b, effEmit, sunMul, this.lights !== null);
         return;
       }
+    if (this.prof) this.prof.add("tri");
     }
     // Base color for the record log (lighting below overwrites r/g/b).
     const br = r, bgr = g, bbr = b;
@@ -1670,6 +1713,15 @@ export class Framebuffer3D {
     return y - ayz > ky || -y - ayz > ky;
   }
 
+  /** Whether a world-space sphere is wholly out of view, partly in it, or wholly in. */
+  sphereView(cam: Cam3D, wx: number, wy: number, wz: number, rad: number): "out" | "part" | "in" {
+    if (this.sphereHidden(cam, wx, wy, wz, rad)) return "out";
+    const dx = wx - cam.ex, dy = wy - cam.ey, dz = wz - cam.ez;
+    const z = dx * cam.fx + dy * cam.fy + dz * cam.fz;
+    const x = Math.abs(dx * cam.rx + dy * cam.ry + dz * cam.rz), y = Math.abs(dx * cam.ux + dy * cam.uy + dz * cam.uz);
+    return z - rad >= cam.near && z + rad <= cam.far && x + rad * cam.sx <= cam.ax * z && y + rad * cam.sy <= cam.ay * z ? "in" : "part";
+  }
+
   /**
    * True when an off-screen lit mesh still lies inside the GPU sun shadow box
    * or primary point-light shadow range so its shadow shouldn't pop out.
@@ -1696,6 +1748,28 @@ export class Framebuffer3D {
       if (px * px + py * py + pz * pz <= plim * plim) return true;
     }
     return false;
+  }
+
+  /** Whether `mesh` covers too few pixels at (x, y, z) to need more than its coarse version. */
+  private coarseAt(cam: Cam3D, x: number, y: number, z: number, rad: number): boolean {
+    const depth = (x - cam.ex) * cam.fx + (y - cam.ey) * cam.fy + (z - cam.ez) * cam.fz;
+    return depth > 0 && (rad * cam.focal) / depth < (this.gpuOnly ? LOD_PX * 0.5 : LOD_PX);
+  }
+
+  /** `drawMesh` for a mesh that never moves. Call it only for one in view: unlike `drawMesh`, it does not check. */
+  drawPlaced(cam: Cam3D, p: PlacedMesh, emit = 0): void {
+    let mesh = p.mesh;
+    if (this.gpuOnly && this.drawResidentMesh && !this.stipple) {
+      const sx = this.swayX, sy = this.swayY, sz = this.swayZ;
+      const rad = mesh.rad * p.scale + Math.abs(sx) + Math.abs(sy) + Math.abs(sz);
+      this.recordCam = cam;
+      if (mesh.lod && this.coarseAt(cam, p.x, p.y, p.cz, rad)) mesh = mesh.lod;
+      if (this.drawResidentMesh(mesh, p.transform, 1, emit, 1, this.lights !== null, sx, sy, sz, p.scale / Math.max(1e-3, this.swayH), 0, 0)) {
+        if (this.prof) { this.prof.add("mesh"); this.prof.add("meshtri", p.mesh.tris.length); }
+        return;
+      }
+    }
+    this.drawMesh(cam, p.mesh, p.x, p.y, p.z, p.yaw, p.scale, 1, emit);
   }
 
   /** Draw a Mesh3D at world (tx, ty, tz) rotated around Z by `yaw`. */
@@ -1731,11 +1805,7 @@ export class Framebuffer3D {
       }
       return;
     }
-    if (mesh.lod) {
-      const depth = (tx - cam.ex) * cam.fx + (ty - cam.ey) * cam.fy + (wz - cam.ez) * cam.fz;
-      const lodPx = this.gpuOnly ? LOD_PX * 0.5 : LOD_PX;
-      if (depth > 0 && (rad * cam.focal) / depth < lodPx) mesh = mesh.lod;
-    }
+    if (mesh.lod && this.coarseAt(cam, tx, ty, wz, rad)) mesh = mesh.lod;
     const c = Math.cos(yaw), s = Math.sin(yaw);
     if (this.gpuOnly && this.drawResidentMesh && !this.stipple &&
         this.drawResidentMesh(mesh, residentTransform(c, s, scale, tx, ty, tz), tint, emit, sunMul, this.lights !== null,
@@ -2146,40 +2216,40 @@ export class Framebuffer3D {
       this.recordCam = cam;
       const effEmit = emit === 0 && this.glowPaint > 0 ? this.glowPaint / 255 : emit;
       const lit = this.lights !== null;
+      const quad: NonNullable<typeof this.captureGpuQuad> = this.captureGpuQuad ??
+        ((ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, qr, qg, qb, e, l) => {
+          cap(ax, ay, az, bx, by, bz, cx, cy, cz, qr, qg, qb, e, 1, l);
+          cap(ax, ay, az, cx, cy, cz, dx, dy, dz, qr, qg, qb, e, 1, l);
+        });
       // top (+Z)
       if (cam.ez < z1) {
         if (cast) { this.cast(x0, y0, z1, x1, y0, z1, x1, y1, z1); this.cast(x0, y0, z1, x1, y1, z1, x0, y1, z1); }
       } else {
-        cap(x0, y0, z1, x1, y0, z1, x1, y1, z1, r, g, b, effEmit, 1, lit);
-        cap(x0, y0, z1, x1, y1, z1, x0, y1, z1, r, g, b, effEmit, 1, lit);
+        quad(x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, r, g, b, effEmit, lit);
       }
       // front/back (+-y)
       const fr = flat ? r : Math.round(r * 0.84), fg = flat ? g : Math.round(g * 0.84), fb = flat ? b : Math.round(b * 0.84);
       if (cam.ey > y0) {
         if (cast) { this.cast(x0, y0, z0, x1, y0, z0, x1, y0, z1); this.cast(x0, y0, z0, x1, y0, z1, x0, y0, z1); }
       } else {
-        cap(x0, y0, z0, x1, y0, z0, x1, y0, z1, fr, fg, fb, effEmit, 1, lit);
-        cap(x0, y0, z0, x1, y0, z1, x0, y0, z1, fr, fg, fb, effEmit, 1, lit);
+        quad(x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, fr, fg, fb, effEmit, lit);
       }
       if (cam.ey < y1) {
         if (cast) { this.cast(x1, y1, z0, x0, y1, z0, x0, y1, z1); this.cast(x1, y1, z0, x0, y1, z1, x1, y1, z1); }
       } else {
-        cap(x1, y1, z0, x0, y1, z0, x0, y1, z1, fr, fg, fb, effEmit, 1, lit);
-        cap(x1, y1, z0, x0, y1, z1, x1, y1, z1, fr, fg, fb, effEmit, 1, lit);
+        quad(x1, y1, z0, x0, y1, z0, x0, y1, z1, x1, y1, z1, fr, fg, fb, effEmit, lit);
       }
       // sides (+-x)
       const sr = flat ? r : Math.round(r * 0.72), sg = flat ? g : Math.round(g * 0.72), sb = flat ? b : Math.round(b * 0.72);
       if (cam.ex > x0) {
         if (cast) { this.cast(x0, y1, z0, x0, y0, z0, x0, y0, z1); this.cast(x0, y1, z0, x0, y0, z1, x0, y1, z1); }
       } else {
-        cap(x0, y1, z0, x0, y0, z0, x0, y0, z1, sr, sg, sb, effEmit, 1, lit);
-        cap(x0, y1, z0, x0, y0, z1, x0, y1, z1, sr, sg, sb, effEmit, 1, lit);
+        quad(x0, y1, z0, x0, y0, z0, x0, y0, z1, x0, y1, z1, sr, sg, sb, effEmit, lit);
       }
       if (cam.ex < x1) {
         if (cast) { this.cast(x1, y0, z0, x1, y1, z0, x1, y1, z1); this.cast(x1, y0, z0, x1, y1, z1, x1, y0, z1); }
       } else {
-        cap(x1, y0, z0, x1, y1, z0, x1, y1, z1, sr, sg, sb, effEmit, 1, lit);
-        cap(x1, y0, z0, x1, y1, z1, x1, y0, z1, sr, sg, sb, effEmit, 1, lit);
+        quad(x1, y0, z0, x1, y1, z0, x1, y1, z1, x1, y0, z1, sr, sg, sb, effEmit, lit);
       }
       return;
     }

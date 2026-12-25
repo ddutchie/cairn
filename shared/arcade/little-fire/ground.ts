@@ -196,7 +196,7 @@ export function bakeGround(src: BakedGroundSource): BakedGround {
       // Puddles gather where the ground dips and is nearly flat: concavity against the 8 neighbours,
       // with a bonus on rutted road and a little noise. The mark (140..255) is the hollow's depth, and
       // deeper hollows fill first in rain (see PUDDLE_GLSL). Never in camp, by fires or in the cavern.
-      if (rCamp >= 52 && !nearNpcFire && zone !== "cavern" && ix > 0 && iy > 0 && ix < n - 1 && iy < n - 1) {
+      if (rCamp >= 44 && !nearNpcFire && zone !== "cavern" && ix > 0 && iy > 0 && ix < n - 1 && iy < n - 1) {
         let sum = 0;
         for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) sum += heights[(iy + dy) * n + ix + dx];
         const dip = sum / 8 - h;
@@ -204,7 +204,7 @@ export function bakeGround(src: BakedGroundSource): BakedGround {
         const slope = Math.hypot(gx, gy) / (4 * BAKE_CELL);
         if (slope < 0.25) {
           const score = clamp(dip / 3, 0, 0.6) + (onRoad ? 0.22 : 0) + hash2(ix, iy, 31 + salt) * 0.25 - slope;
-          if (score > 0.45) puddles[i] = Math.round(140 + Math.min(1, score) * 115);
+          if (score > 0.42) puddles[i] = Math.round(140 + Math.min(1, score) * 115);
         }
       }
 

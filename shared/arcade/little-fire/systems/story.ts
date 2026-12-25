@@ -95,6 +95,7 @@ export class StorySystem {
     if (!fromTap && !this.nearbyRunestone) return false;
     const lines = this.storyLines();
     this.ctx.storyLinesRead = lines.length;
+    this.ctx.events.push("rune-read");
     this.openStoryCard({
       kind: "lore",
       title: "THE RUNESTONE · THE STORY SO FAR",

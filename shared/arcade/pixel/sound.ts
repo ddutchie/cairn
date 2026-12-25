@@ -1,4 +1,5 @@
 import { FOLEY, debris } from "../little-fire/foley";
+import { REALM_SOUNDS } from "../little-fire/realm-sounds";
 import { muffleCutoff, SPACES, type AcousticReflection, type AcousticSpace } from "./acoustics";
 import { masterTrim, scaleTones } from "./mastering";
 import { lowpassPcm, MAX_EFFECT_SECONDS, RATE, renderPcm, reverbPcm, type Tone } from "./synth";
@@ -114,6 +115,7 @@ const LITTLE_FIRE_WEAPONS = {
 const SMALL_FALL = [tone("noise", 1400, 0.18, 0.3, 0, 300), tone("triangle", 380, 0.16, 0.2, 0, 120)];
 const LITTLE_FIRE_CUES = {
   ...FOLEY,
+  ...REALM_SOUNDS,
   dash: WHOOSH,
   "world-fire-light": [tone("noise", 480, 0.34, 0.37, 0, 2100), tone("noise", 4300, 0.045, 0.25, 0.16, 850)],
   "world-pot-break": [tone("noise", 4500, 0.12, 0.37, 0, 970), tone("triangle", 740, 0.12, 0.18, 0, 290), tone("noise", 2600, 0.07, 0.2, 0.09, 820)],
@@ -185,6 +187,7 @@ const LITTLE_FIRE_CUES = {
   ],
   "foe-ambient-growl": [tone("noise", 370, 0.27, 0.24, 0, 190), tone("triangle", 120, 0.22, 0.14, 0.04, 83)],
   "foe-ambient-bat": [tone("triangle", 1250, 0.075, 0.14, 0, 1950), tone("noise", 950, 0.13, 0.14, 0.04, 360)],
+  "foe-ambient-husk": [tone("triangle", 138, 0.24, 0.2, 0, 96), tone("square", 410, 0.05, 0.05, 0.02, 380), tone("noise", 520, 0.2, 0.16, 0.05, 210)],
   "foe-ambient-heavy": [tone("triangle", 104, 0.22, 0.24, 0, 63), tone("noise", 265, 0.26, 0.24, 0.015, 105)],
   "water-drop-light": [tone("triangle", 1420, 0.085, 0.22, 0, 610), tone("noise", 2100, 0.06, 0.14, 0.002, 650)],
   "water-drop-deep": [tone("triangle", 780, 0.13, 0.24, 0, 315), tone("triangle", 1120, 0.10, 0.09, 0.047, 400)],

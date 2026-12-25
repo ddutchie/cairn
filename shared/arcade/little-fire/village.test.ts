@@ -1,4 +1,5 @@
-import { BEDS } from "./systems/refuge";
+import { BEDS, TENT, TRAVEL } from "./systems/refuge";
+import { localsAt } from "./systems/residents";
 import { describe, expect, it } from "vitest";
 import { DEMO_DATA } from "../pixel/arcade-data";
 import { LittleFireSim } from "./sim";
@@ -298,6 +299,22 @@ it("routes the morning shift around cottages, then returns the workers to the ma
     }
     for (let t = 250; t < 1120; t += 10) {
       expect(at(t).filter(r => !sim.canWalkTo(r.x, r.y))).toEqual([]);
+    }
+  }
+});
+
+it("walks the refugees round the tent, whichever side the village lies", () => {
+  const village = runOn(10).village!;
+  for (let k = 0; k < 72; k++) {
+    const bearing = (k / 72) * Math.PI * 2;
+    let last: { x: number; y: number }[] = [];
+    for (let t = 0; t <= TRAVEL; t += 2) {
+      const now = localsAt({ ...village, bearing, refuge: [t, t, t] }, 0);
+      for (const [i, p] of now.entries()) {
+        expect(Math.hypot(p.x - TENT.x, p.y - TENT.y)).toBeGreaterThan(20);
+        if (last[i]) expect(Math.hypot(p.x - last[i].x, p.y - last[i].y)).toBeLessThan(5);
+      }
+      last = now;
     }
   }
 });

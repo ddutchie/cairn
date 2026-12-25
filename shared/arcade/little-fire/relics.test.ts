@@ -82,6 +82,33 @@ describe("cave relics", () => {
     expect(sim.relics).toEqual([{ id: offered[1], level: 1 }]);
   });
 
+  it("are taken without giving up the way down to Helheim beside the chest, or the way home", () => {
+    const spent = () => {
+      const sim = atChest(11);
+      sim.fire.fuel = 80;
+      expect(sim.helheimAltarSpot).toBeTruthy();
+      expect(sim.chooseCaveReward(0)).toBe(true);
+      expect(sim.relics).toHaveLength(1);
+      expect(sim.cave).not.toBeNull();
+      expect(sim.caveChestOpen).toBe(false);
+      expect(sim.chooseCaveReward(1)).toBe(false);
+      return sim;
+    };
+    const home = spent();
+    expect(home.canClimbOut).toBe(true);
+    home.setKey("KeyE", true);
+    expect(home.cave).toBeNull();
+    expect(home.realm).toBeNull();
+
+    const down = spent();
+    const altar = down.helheimAltarSpot!;
+    Object.assign(down.hero, { x: altar.x, y: altar.y });
+    expect(down.canClimbOut).toBe(false);
+    down.setKey("KeyE", true);
+    expect(down.realm?.kind).toBe("helheim");
+    expect(down.relics).toHaveLength(1);
+  });
+
   it("are chosen at the chest, and with three carried, one is given up or the new one left", () => {
     const sim = atChest();
     const offered = sim.chestOffer;

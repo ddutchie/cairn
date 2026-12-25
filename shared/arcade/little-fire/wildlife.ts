@@ -195,8 +195,8 @@ export class Wildlife {
   }
 
   private scared(e: WildlifeEnv, x: number, y: number, r: number): { x: number; y: number } | null {
-    if ((x - e.x) ** 2 + (y - e.y) ** 2 < r * r) return e;
-    for (const t of e.threats) if ((x - t.x) ** 2 + (y - t.y) ** 2 < r * r) return t;
+    if ((x - e.x) * (x - e.x) + (y - e.y) * (y - e.y) < r * r) return e;
+    for (const t of e.threats) if ((x - t.x) * (x - t.x) + (y - t.y) * (y - t.y) < r * r) return t;
     return null;
   }
 
@@ -210,7 +210,7 @@ export class Wildlife {
     // Crows come down among the burned cottages.
     if (out && e.ruins.length && !this.flocks.some((f) => !f.flushed && f.birds[0]?.crow) && r() < 0.01) {
       const ru = e.ruins[Math.floor(r() * e.ruins.length)];
-      if ((ru.x - e.x) ** 2 + (ru.y - e.y) ** 2 < RING_OUT ** 2 && !this.scared(e, ru.x, ru.y, FLUSH_R * 1.5)) {
+      if ((ru.x - e.x) * (ru.x - e.x) + (ru.y - e.y) * (ru.y - e.y) < RING_OUT ** 2 && !this.scared(e, ru.x, ru.y, FLUSH_R * 1.5)) {
         const birds: Bird[] = [];
         const n = 3 + Math.floor(r() * 3);
         for (let i = 0; i < n; i++) {
@@ -241,7 +241,7 @@ export class Wildlife {
     }
     for (let fi = this.flocks.length - 1; fi >= 0; fi--) {
       const f = this.flocks[fi];
-      const far = (f.x - e.x) ** 2 + (f.y - e.y) ** 2 > (RING_OUT * 1.6) ** 2;
+      const far = (f.x - e.x) * (f.x - e.x) + (f.y - e.y) * (f.y - e.y) > (RING_OUT * 1.6) ** 2;
       if (!f.flushed) {
         const by = f.birds.find((b) => this.scared(e, b.x, b.y, FLUSH_R));
         const from = by ? this.scared(e, by.x, by.y, FLUSH_R) : null;
@@ -384,7 +384,7 @@ export class Wildlife {
     const HOP = 14;
     for (let i = this.frogs.length - 1; i >= 0; i--) {
       const f = this.frogs[i];
-      if ((f.x - e.x) ** 2 + (f.y - e.y) ** 2 > (RING_OUT * 1.5) ** 2) { this.frogs.splice(i, 1); continue; }
+      if ((f.x - e.x) * (f.x - e.x) + (f.y - e.y) * (f.y - e.y) > (RING_OUT * 1.5) ** 2) { this.frogs.splice(i, 1); continue; }
       if (f.hopT > 0) {
         const u = ++f.hopT / HOP;
         f.x = f.fromX + (f.toX - f.fromX) * u;
@@ -439,7 +439,7 @@ export class Wildlife {
     }
     for (let i = this.leaves.length - 1; i >= 0; i--) {
       const l = this.leaves[i];
-      if ((l.x - e.x) ** 2 + (l.y - e.y) ** 2 > (RING_OUT * 1.4) ** 2) { this.leaves.splice(i, 1); continue; }
+      if ((l.x - e.x) * (l.x - e.x) + (l.y - e.y) * (l.y - e.y) > (RING_OUT * 1.4) ** 2) { this.leaves.splice(i, 1); continue; }
       if (l.state === "fall") {
         l.phase += 0.09;
         // Side to side as it falls: a leaf swings, it doesn't drop straight.
@@ -508,7 +508,7 @@ export class Wildlife {
     }
     for (let i = this.dragonflies.length - 1; i >= 0; i--) {
       const d = this.dragonflies[i];
-      const far = (d.x - e.x) ** 2 + (d.y - e.y) ** 2 > (RING_OUT * 1.4) ** 2;
+      const far = (d.x - e.x) * (d.x - e.x) + (d.y - e.y) * (d.y - e.y) > (RING_OUT * 1.4) ** 2;
       if (far || (!out && r() < 0.01)) { this.dragonflies.splice(i, 1); continue; }
       d.phase += 0.1;
       if (d.hover > 0) {

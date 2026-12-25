@@ -142,12 +142,14 @@ export function drawHud(f: HudFrame): void {
       e => e.hp > 0 && e.kind === "thief" && !!(e.brain as { campId?: string } | undefined)?.campId,
     );
     const mapPulse = !s.calm && ((s.t >> 4) & 1) ? 1 : 0;
-    const mapAccent = campRaid ? "#ff4d6d" : rimEv ? rimEv.accent : null;
+    // Until the hero first goes in, the World Tree calls from the map each day it can be climbed.
+    const treeCalls = !s.cave && s.realmSystem.rootNew;
+    const mapAccent = campRaid ? "#ff4d6d" : treeCalls ? "#c8b4ff" : rimEv ? rimEv.accent : null;
     if (s.controllerMode === "remote") {
       // Single unified menu hint on Siri Remote (Play/Pause opens HERO · GEAR · CAMP · MAP · GFX).
       const menuRect = { x: mb.x, y: mb.y, w: 48, h: mb.h };
       f.pill(menuRect, "PLAY MENU", { active: s.showSheet, fg: "#fff2a0", border: "#ffb347" });
-      const alertColor = campRaid ? "#ff4d6d" : (s.newSkill || s.newWeapon) ? "#ff8a3d" : rimEv ? rimEv.accent : null;
+      const alertColor = campRaid ? "#ff4d6d" : (s.newSkill || s.newWeapon) ? "#ff8a3d" : treeCalls ? "#c8b4ff" : rimEv ? rimEv.accent : null;
       if (alertColor) {
         f.circle(menuRect.x + menuRect.w - 2, menuRect.y + 2, 3 + mapPulse, "#fff2a0");
         f.circle(menuRect.x + menuRect.w - 2, menuRect.y + 2, 2, alertColor);
@@ -224,6 +226,13 @@ export function drawHud(f: HudFrame): void {
     const hunting = g && !g.defeated && actForDay(s.day)?.number === 3;
     f.bevelButton(s.feedButtonRect(), hunting ? `ENTER CAVERN · GUARDIAN ${Math.ceil((g.hp / g.maxHp) * 100)}%` : "ENTER CAVERN", {
       bg: "#293e5b", accent: "#a8d7ff", fg: "#eff8ff", keyBadge: kbE, depth: 3,
+    });
+  } else if (s.nearRoot) {
+    // The World Tree: going in is free; the ember is taken at the reflected hearth inside.
+    const blocked = s.realmSystem.climbBlocked;
+    f.bevelButton(s.feedButtonRect(), blocked === "used" ? "THE TREE IS CLOSED UNTIL DAWN" : "ENTER THE WORLD TREE", {
+      bg: blocked ? "#2a2436" : "#3a2c5c", accent: blocked ? "#6b6380" : "#c8b4ff", fg: blocked ? "#9b93b0" : "#f4efff",
+      keyBadge: blocked ? null : kbE, disabled: !!blocked, depth: 3,
     });
   } else if (ev) {
     const fb = s.feedButtonRect();
@@ -371,6 +380,13 @@ function drawDomeCooldownRing(
   }
 }
 
+/** The way into the character sheet up the World Tree, where the valley's compass and map are not drawn. */
+export function drawRealmSheetButton(f: HudFrame): void {
+  const s = f.sim;
+  const label = s.controllerMode === "remote" ? "PLAY MENU" : s.controllerMode === "gamepad" ? "Y HERO" : s.inputMode === "pointer" ? "C HERO" : "HERO";
+  f.pill(s.realmSheetButtonRect(), label, { active: s.showSheet, fg: "#fff2a0", border: "#ffb347" });
+}
+
 export function drawActionButton(f: HudFrame): void {
   const s = f.sim;
   const ab = s.actionButtonRect();
@@ -456,6 +472,10 @@ export function drawCompassStrip(f: HudFrame, cam: Cam3D, lx: number, rx: number
   ];
   if (s.caveEntrance && !s.hasAttemptedCave && s.phase === "day") {
     markers.push({ ...s.caveEntrance, label: "OPEN CAVE", col: "#a8eaff", hot: true, showLabel: true });
+  }
+  const root = s.realmSystem.root;
+  if (root && s.realmSystem.rootCalls) {
+    markers.push({ x: root.x, y: root.y, label: "WORLD TREE", col: "#c8b4ff", hot: true, showLabel: true });
   }
   if (s.edgeEvent && !s.edgeEvent.claimed) {
     const d = Math.hypot(s.edgeEvent.x - s.hero.x, s.edgeEvent.y - s.hero.y);

@@ -101,6 +101,7 @@ export const FOLEY = {
   "amb-move-shaman": [brush(1770, .25, .22), ...wood(490, .072), ...wood(755, .117)],
   "amb-move-thief": [brush(1200, .128, .26), ...metal(1570, .083)],
   "amb-move-lurker": [brush(3300, .14, .21), brush(2100, .08, .17, .15)],
+  "amb-move-husk": [...metal(420), ...metal(610, .19), brush(300, .2, .24)],
   "amb-move-brute": [...wood(113), brush(390, .24, .33), brush(2300, .11, .1, .1)],
   "amb-move-titan": [ring(107, .52, .34, 0, 45), brush(310, .52, .33), ...wood(390, .19), ...wood(620, .32), ...debris(.21, .86, 8, 1050, 726)],
 } satisfies Record<`amb-gear-${ArmorId}` | `amb-kit-${HeroClass}` | `amb-${"effort" | "pain" | "alert"}-${HeroClass}`
@@ -109,7 +110,7 @@ export const FOLEY = {
 export function woundCue(kind: FoeKind) {
   switch (kind) {
     case "skeleton": return "amb-wound-bone";
-    case "brute": case "titan": case "stalker": return "amb-wound-heavy";
+    case "brute": case "titan": case "stalker": case "husk": return "amb-wound-heavy";
     case "lurker": case "spitter": case "crawler": return "amb-wound-hiss";
     default: return "amb-wound-small";
   }

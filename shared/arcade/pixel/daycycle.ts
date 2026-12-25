@@ -115,10 +115,14 @@ export function sunVisibility(
   heightAt: (x: number, y: number) => number,
   dirX: number, dirY: number, dirZ: number,
   wx: number, wy: number, wz: number,
+  /** A cheap height the ground near a spot stays under: `heightAt` is only asked where the ray dips below it. */
+  ceiling?: (x: number, y: number) => number,
 ): number {
   if (dirZ <= 0.05) return 1;
   for (let t = 12; t <= 140; t += 16) {
-    if (heightAt(wx + dirX * t, wy + dirY * t) > wz + dirZ * t + 1.5) return 0.25;
+    const x = wx + dirX * t, y = wy + dirY * t, z = wz + dirZ * t + 1.5;
+    if (ceiling && ceiling(x, y) <= z) continue;
+    if (heightAt(x, y) > z) return 0.25;
   }
   return 1;
 }

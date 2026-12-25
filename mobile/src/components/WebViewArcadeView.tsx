@@ -11,9 +11,8 @@ import { getMeta, setMeta } from "@/db";
 import { isArcadeMuted, playArcadeImpactEcho, playArcadeSound, releaseArcadeSounds, updateArcadeAmbience } from "@/games/pixel/arcade-audio";
 import { isMusicStinger, SUPERSEDED_BY_STINGER } from "@cairn/shared/arcade/little-fire/systems/music";
 import { playArcadeStinger, releaseArcadeMusic, setArcadeMusic, stepArcadeMusic } from "@/games/pixel/arcade-music";
-import { hudFromInsets } from "@/games/pixel/hud";
+import { arcadeHud, MAX_BOTTOM_RESERVE } from "@/games/pixel/hud";
 import { haptics, useModalOpenHaptic } from "@/haptics";
-import { cornerClearance } from "@/lib/screen-corners";
 import { useCornerSafeInsets } from "@/lib/use-corner-safe-insets";
 import { useMotion } from "@/lib/use-motion";
 import type { ArcadeBootPayload, GameToHostMsg, Gpu3DGameId, HostToGameMsg } from "@cairn/shared/arcade/bridge";
@@ -30,7 +29,6 @@ export type { Gpu3DGameId };
 
 const MIN_GAME_W = 160;
 const TARGET_GAME_H = 320;
-const MAX_BOTTOM_RESERVE = 12;
 
 /** A game's stored save, or null; an empty value is a cleared save. */
 function loadSave(key: string | null): unknown {
@@ -142,11 +140,7 @@ function WebHost({
   const k = Math.max(1, Math.min(Math.round(height / TARGET_GAME_H), Math.floor(width / MIN_GAME_W)));
   const gw = Math.ceil(width / k);
   const gh = Math.ceil(height / k);
-  // Bottom-right action buttons fit comfortably under the Duo side rail: only clear the rounded corner.
-  const hud = useMemo(
-    () => hudFromInsets({ ...safe, bottomRight: Math.ceil(cornerClearance(safe.bottom)) }, k),
-    [safe, k],
-  );
+  const hud = useMemo(() => arcadeHud(safe, k), [safe, k]);
 
   const focused = useIsFocused();
   const effectivePaused = paused || background || !focused;

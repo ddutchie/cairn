@@ -9,6 +9,10 @@ The native renderer sources (`NativeGameView.swift`, `NativeGameScript.swift`, `
 `NativeGPUTimers.swift`, `NativeGame.js`) live in the Expo module
 `mobile/modules/native-arcade`; this project compiles them from there.
 
+The game script runs in Hermes (`mobile/modules/native-arcade/hermes`), from the copy CocoaPods fetched
+for the Cairn app: run `npx pod-install` in `mobile/` once if `mobile/ios/Pods/hermes-engine` is missing.
+Launch with `--engine jsc` to run it in JavaScriptCore instead.
+
 Generate the Xcode project with `ruby mobile/prototypes/edr/make-project.rb`
 using the same `xcodeproj` gem as CocoaPods. Open the printed project, select an
 HDR-capable iPhone or iPad, and choose your development team for the CairnEDR
@@ -70,6 +74,8 @@ xcrun simctl launch --console "$SIM_UDID" dev.cairn.edr-prototype \
 
 - `--metal --fullscreen --muted` — launch directly into the native Metal Night 8 fixture
 - `--gpu-timers --perf-log` — print 1-second frame pacing, CPU/GPU percentiles, RT instance/bent/rebuild counts, and per-pass GPU timings to stdout
+- `--realm <id>` — a new day 10 run inside a World Tree realm (`bifrost`, `niflheim`, `jotunheim`, `svartalfheim`, `muspelheim`, `helheim`), or `camp` for the dream camp; `svartalfheim@B` stands before that mark on its room map (here the bellows forge); `--hero melee|range|magic|keeper` picks the class. The Realms button in the rail (Metal scene) does the same without relaunching
+- `--bench-night N` — night N played by the autopilot from dusk to dawn; add `--bench-minutes M` to hold the night for M minutes with 16 foes always up and nothing able to die (heat, long runs; each minute reports on its own)
 - `--bench-cave` — scripted camp → cavern run (writes `Documents/bench.txt`)
 - `--quality low|balanced|high` — select starting tier (default `high`)
 - `--no-rt`, `--no-rt-shadows`, `--no-rt-bend` — toggle RT features for A/B comparisons
@@ -169,7 +175,9 @@ The regular **A Little Fire** scene stores a local run and high score.
 shared arcade cues and ambience recipes through Web Audio. Touch the game once
 to start audio on iOS. The app forwards gameplay haptics and pauses the
 simulation and audio when its scene goes inactive. Use **Mute** or
-`--muted` for a silent benchmark.
+`--muted` for a silent benchmark. The **Metal** scene plays through the app's
+own `SoundEngine.swift` instead and needs no first touch. Like Cairn, it is
+silent when the phone is on silent. `--audio-levels` prints its levels.
 
 ### Native simulation probe
 
@@ -564,8 +572,8 @@ fallback for those cases.
 
 ### 120 Hz and frame pacing
 
-Metal mode asks for 120 Hz (80–120 Hz range). `--60` restores the 60 Hz cap
-as a control. `make-project.rb` merges `CADisableMinimumFrameDurationOnPhone`
+CairnEDR runs Metal mode at 60 fps so the phone stays cool. Launch it with
+`--120` to ask for 120 Hz (80–120 Hz range); the 120 Hz figures below need it. `make-project.rb` merges `CADisableMinimumFrameDurationOnPhone`
 into the generated Info.plist; without it iPhones hold apps at 60 Hz. The
 device setting Accessibility › Motion › Limit Frame Rate also caps every app
 at 60 Hz while `maximumFramesPerSecond` still reports 120, so check it first.

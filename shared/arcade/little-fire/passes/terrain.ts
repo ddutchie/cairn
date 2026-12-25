@@ -144,7 +144,7 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
     const watR = Math.round(br + (hSkyR - br) * fkBase);
     const watG = Math.round(bg + (hSkyG - bg) * fkBase);
     const watB = Math.round(bb + (hSkyB - bb) * fkBase);
-    const fineWater = step === FINE && (cmx - cx) ** 2 + (cmy - cy) ** 2 < fineWaterR2;
+    const fineWater = step === FINE && (cmx - cx) * (cmx - cx) + (cmy - cy) * (cmy - cy) < fineWaterR2;
     // On the GPU the composite draws the foam (fb.waterFoam), aware of what meets the water.
     const tileFoam = !fb.gpuOnly;
     if (!fineWater) {
@@ -515,7 +515,7 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
         const dzdx = ((z10 + z11) - (z00 + z01)) / (2 * step);
         const dzdy = ((z01 + z11) - (z00 + z10)) / (2 * step);
         const nl = Math.sqrt(dzdx * dzdx + dzdy * dzdy + 1);
-        const landSpec = 0.35 * f.wet + 0.65 * puddle + 0.28 * cellCol.snow;
+        const landSpec = 0.2 * f.wet + 0.45 * puddle + 0.28 * cellCol.snow;
         const landShin = puddle > 0 ? 14 : 10;
         fb.litAt(cam, -dzdx / nl, -dzdy / nl, 1 / nl, mx, my, (z00 + z10 + z01 + z11) * 0.25, L, 8, landSpec, landShin);
       }

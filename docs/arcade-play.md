@@ -146,6 +146,20 @@ npm run arcade:stress -- little-fire 233 339
 
 The numbers come from `shared/arcade/pixel/prof.ts`, the engine's central profiler. `Framebuffer3D` counts hot call sites (`tri`, `grid`, `mesh`, `box`, `lit`, `shadow`) into its `prof` field — null in production, so each hook is a single dead branch — and renderers bracket sections with `prof.begin/end`. `PostFx` counts `post`/`bloom` the same way. Any game whose renderer sets `fb.prof` gets the census free; spans appear as games add them (little-fire has terrain/camp/props/actors/fx/post/blit).
 
+### Profiling the native build's script
+
+`scripts/arcade-play/native-profile.mjs` runs the game script the iPhone and Apple TV apps run (`mobile/modules/native-arcade/js/NativeGame.js`) in macOS's own JavaScriptCore with the JIT off, as it runs on the device. It plays the scripted night bench and prints the frame times, the span table, and what the slowest 2% of frames spend their time on:
+
+```bash
+node scripts/arcade-play/native-profile.mjs --frames 3000
+```
+
+- `--sample` lists the hottest functions, `--lines` the hottest lines, and `--tree <function>` what one function calls.
+- `--hash` runs on a fixed clock and hashes everything handed to Metal. Run it before and after an optimisation: the same hash means the same picture.
+- `--day`, `--weather` and `--realm` pick the scene; `--src <dir>` profiles another checkout.
+
+An A19 Apple TV takes about 2.5 times as long per frame as an M-series Mac, more when it is hot. It times the script only, not the GPU.
+
 ### Frame-time trace (`npm run arcade:transition`)
 
 The bench and stress runs report averages; occasional dropped frames need every frame. `scripts/arcade-play/transition.ts` plays A Little Fire from the surface into a cavern, fights through it with the autopilot, runs the hero across the whole cave at running speed, and comes back out. It times each frame's sim step, draw (GPU record mode, as the app runs) and the backend's JS bake before WebGL (`bakePortSoup`), then prints p50/p99/max per phase and the slowest frames, each tagged with what happened on it: entering or leaving the cave, the cave chunk cache cleared, chunks baked, static terrain re-uploaded, and overlapping garbage collections.
@@ -193,8 +207,27 @@ Run `node scripts/little-fire-sheets.mjs tmp/little-fire-sheets --village` to co
 
 Run `node scripts/arcade-play/compare/run.mjs` from the repo root with Xcode and Google Chrome installed. It opens a temporary Metal window per scene and uses headless Chrome for WebGL. The native bundle must be current (`node mobile/scripts/gen-native-arcade.js`).
 
+- For Metal alone, `node scripts/arcade-play/compare/metal.mjs <out dir> "wet night --wet-ground" "fall day --realm niflheim@F"` saves one PNG per quoted shot (name, scene, CairnEDR launch flags), with ray tracing where the Mac has it. Colours and reflections match the phone; timings do not.
 - The default run captures the title scene and day, dusk, night and river variants of the Night 8 fixture. The river view places the hero on the bridge nearest camp. Frozen scenes show the assembled fire pit to avoid freezing the stone drop on its first frame. Use the optional scenes `hearth 60` and `coals 60` for isolated nighttime fire comparisons at high and low fuel. Use `node scripts/arcade-play/compare/run.mjs day 15` to advance 15 extra simulation ticks after fixture setup.
 - Both renderers skip the HUD and world labels, hold simulation time, shader time and interpolation fixed, and draw 40 frames for temporal history. The test checks the actual tick, seed, phase, weather, camera and dimensions. It fails on CPU fallback in the browser. GPU noise and temporal history can vary slightly across runs.
 - Outputs under `tmp/little-fire-sheets/parity/` include individual PNGs, a pair with WebGL on the left and Metal on the right, and JSON with settings, camera and RGB error metrics. Inspect contacts and moving effects alongside the metrics.
 - Defaults are High, 233×339 logical pixels at 2×, TAA on, upscaling and grain off. Set `CAPTURE_SCALE=4`, `CAPTURE_GRAIN=1`, `CAPTURE_QUALITY=low|balanced|high` or `CAPTURE_DIR` to override. The window must fit the screen. Use Apple silicon with hardware ray tracing for the High RT comparison.
 - Run `CAPTURE_WEATHER=mist node scripts/arcade-play/compare/run.mjs river` for settled mist at the bridge. Other overrides are `clear`, `breeze`, `ash`, `squall`, `storm`, `snow` and `blizzard`. Weather runs skip the title, prefix filenames with the weather, and draw 180 frames so the fog transition reaches about 97%. They override the current weather without simulating past days of snow accumulation or changing the season.
+
+### A Little Fire realm reviews
+
+Start `npm run arcade:play -- 4188`, then run `PORT=4188 node scripts/arcade-play/realm-review.mjs` in a second terminal with Chrome installed. It covers the dream camp: `camp`, `camp-<realm>` for a realm's arch, and `greybox` for the proving room. Screenshots go to `/tmp/realm-review` unless you set `OUT`. Use `W=320 DUO=1` for the cutout or `W=440 TOUCH=0` for desktop.
+
+`HERO=range` or `HERO=magic` picks the class.
+
+`npm run arcade:realms` plays every realm both ways with each class. It prints time, foes, HP lost and ember, then a `play` and a `draw` hash per realm. Name realms to run only those: `npm run arcade:realms -- niflheim`. Compare the hashes before and after a change that should not affect a realm.
+
+The realms (`systems/realms/`) are fought, so a bot plays them (`realm-bot.ts`), with the gear of the day from `loadout.ts`. `realm-rooms.mjs` captures every room as the bot goes through:
+
+```bash
+OUT=/tmp/rooms HERO=melee SIDE=1 DAY=13 AT=1,5 node scripts/arcade-play/realm-rooms.mjs svartalfheim 2 3
+```
+
+`AT` is seconds after walking into a room, and the trailing numbers limit it to those rooms. The hero's HP is held above 40% so the trip always ends; set `FAIR=1` to let the bot fall.
+
+Run `node scripts/arcade-play/record-realms.mjs` separately with Chrome and ffmpeg installed. Append lowercase realm IDs to limit the run, for example `muspelheim bifrost`. This replaces the corresponding left and right MP4s in ignored `scratch/realms/`. The recorder renders scripted melee runs offline at 30 fps with brief holds on decisions and no audio. Helheim uses 5,000 HP to isolate cavern navigation. Its right clip skips the shared approach to the altar. Use live play to check sound, challenge and frame pacing.

@@ -138,7 +138,7 @@ export function drawParticles(f: ProjectilesFrame): void {
   const s = f.sim;
   const fb = f.fb;
   {
-    const nightK = clamp(fireLightAtten(s.daylight).bloom / 0.58, 0, 1);
+    const nightK = s.realm ? 1 : clamp(fireLightAtten(s.daylight).bloom / 0.58, 0, 1);
     let prevLights = fb.lights;
     let lightsOff = false;
     for (const p of s.particles) {

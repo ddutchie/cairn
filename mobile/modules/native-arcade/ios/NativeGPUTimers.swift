@@ -111,7 +111,13 @@ final class NativeGPUTimers {
         var idle: [(String, UInt64)] = []
         for (name, a, b) in spans {
             // A pass that starts after everything before it finished: the GPU sat idle in between.
-            if a > reached, a - reached > 0 { idle.append(("idle before \(name)", a - reached)) }
+            if a > reached, a - reached > 0 {
+                let label = "idle before \(name)"
+                idle.append((label, a - reached))
+                // Work with no pass of its own (MetalFX) shows here.
+                if sums[label] == nil { order.append(label) }
+                sums[label, default: 0] += Double(a - reached) * msPerTick
+            }
             let added = b > max(a, reached) ? b - max(a, reached) : 0
             reached = max(reached, b)
             if sums[name] == nil { order.append(name) }
@@ -133,7 +139,7 @@ final class NativeGPUTimers {
     /// Average ms per frame for each pass since the last report, most expensive first.
     func report() -> String {
         guard frames > 0 else { return "GPU passes: no samples" }
-        let rows = order.map { ($0, sums[$0]! / Double(frames)) }.sorted { $0.1 > $1.1 }
+        let rows = order.map { ($0, sums[$0]! / Double(frames)) }.filter { $0.1 >= 0.05 || !$0.0.hasPrefix("idle") }.sorted { $0.1 > $1.1 }
         var text = "GPU passes (ms/frame): " + rows.map { String(format: "%@ %.2f", $0.0, $0.1) }.joined(separator: " · ")
         for w in worst {
             text += String(format: "\n    slow GPU frame %.2f ms: ", w.ms)

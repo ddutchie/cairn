@@ -6,6 +6,7 @@ import type { FoeKind } from "../models";
 import { bat } from "./bat";
 import { brute } from "./brute";
 import { crawler } from "./crawler";
+import { husk } from "./husk";
 import { imp } from "./imp";
 import { shaman } from "./shaman";
 import { skeleton } from "./skeleton";
@@ -17,7 +18,7 @@ import { titan } from "./titan";
 import type { AnyFoeArchetype, FoeLook, FoeTuning } from "./types";
 
 export const FOES: Readonly<Record<FoeKind, AnyFoeArchetype>> = {
-  imp, stalker, brute, titan, bat, spitter, crawler, shaman, skeleton, thief, lurker,
+  imp, stalker, brute, titan, bat, spitter, crawler, shaman, skeleton, thief, lurker, husk,
 };
 
 /** A per-kind table read from the definitions (kept for callers that index by kind). */
@@ -41,6 +42,7 @@ export const FOE_MASS = foeTable(t => t.mass);
 
 export type { AnyFoeArchetype, FoeArchetype, FoeCtx, FoeLook, FoeRigSpec, FoeTellPaint, FoeTuning } from "./types";
 export { altitudeOf, outOfBladeReach, type BatBrain } from "./bat";
+export type { HuskBrain } from "./husk";
 export { imp, type ImpBrain } from "./imp";
 export { titanBrain, type TitanBrain } from "./titan";
 export type { CrawlerBrain } from "./crawler";

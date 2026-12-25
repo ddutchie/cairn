@@ -43,10 +43,10 @@ import { Wildlife, type WildlifeEnv } from "./wildlife";
 import { Debris, type RigKit } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
 import { WeatherFx, WorldFireflies, type WeatherLight, type WeatherType } from "../pixel/weather";
-import { Framebuffer3D, ensureFB, makeCam3D, raycastHeightfield, type Cam3D, type Mesh3D, type PortRiverCell, type RigPointLight } from "../pixel/raster3d";
+import { Framebuffer3D, ensureFB, makeCam3D, raycastHeightfield, type Cam3D, type LightRig, type Mesh3D, type PortRiverCell, type RigPointLight } from "../pixel/raster3d";
 import { assignShadows, budgetLights, edgeFade } from "../pixel/light-budget";
 import { rgb } from "../pixel/terrain";
-import { createRenderHeightSampler } from "./world/render-height";
+import { createGroundCeiling, createRenderHeightSampler } from "./world/render-height";
 import { aoBilinear, BAKE_CELL, BAKE_N, BAKE_R, bakeGround, bakeIndex, type BakedGround } from "./ground";
 import type { LandCellCache } from "./passes/terrain";
 import { hearthLight, easeSky, lookOf, skyTarget, type SkyState } from "./biomes";
@@ -64,6 +64,9 @@ import { drawMapOverlay } from "./passes/hud/map-overlay";
 import { drawCharacterSheet, drawTitle, drawGameOver } from "./passes/hud/panels";
 import { drawSettingsPanel } from "./passes/hud/settings-panel";
 import { drawCave } from "./passes/cave/cave";
+import { inDreamCamp } from "./dream-camp";
+import { drawDreamCamp } from "./passes/realm/dream-camp";
+import { drawStageRealm } from "./passes/realm/stage-realm";
 import { appendSkyBoltLights, skyBoltFlash } from "./passes/projectiles";
 
 export { fireLightAtten, phaseGrade, rigSun, sunVisibility, type RigSun } from "../pixel/daycycle";
@@ -133,7 +136,7 @@ export function pickWeather(weather: WeatherKind, zone: string, height: number, 
   if (weather === "ash") return { type: "ash", intensity: 0.75 };
   if (weather === "squall" || weather === "storm") {
     if (height > SNOW_LINE) return { type: "snow", intensity: weather === "storm" ? 1 : 0.8 };
-    return { type: "rain", intensity: weather === "storm" ? 1 : 0.9 };
+    return { type: "rain", intensity: weather === "storm" ? 0.7 : 0.45 };
   }
   if (zone === "crags") return { type: "ash", intensity: weather === "breeze" ? 0.4 : 0.22 };
   if (weather === "clear" && daylight < 0.55 && (zone === "hollow" || zone === "woods")) return { type: "firefly", intensity: 0.45 };
@@ -297,13 +300,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private hgridWorld = -1;
   private sampleRenderHeight: (x: number, y: number) => number;
 
-  private heightAt(x: number, y: number): number {
+  /** The ground's drawn height, sampled afresh for each world. */
+  private heights(): (x: number, y: number) => number {
     if (this.hgridWorld !== this.sim.worldVersion) {
       this.sampleRenderHeight = createRenderHeightSampler(this.sim.createGroundSampler());
       this.hgridWorld = this.sim.worldVersion;
     }
-    return this.sampleRenderHeight(x, y);
+    return this.sampleRenderHeight;
   }
+  private heightAt(x: number, y: number): number { return this.heights()(x, y); }
   private readonly heightFn = (x: number, y: number) => this.heightAt(x, y);
 
   /** Baked ground for the current seed, rebaked on seed change. */
@@ -324,7 +329,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         riverCenterY: (x) => s.riverCenterY(x),
         riverHalfWidth: (x) => s.riverHalfWidth(x),
         npcFires: s.npcs.map((n) => ({ x: n.fireX, y: n.fireY })),
-        trees: s.trees.map((t) => ({ x: t.x, y: t.y, scale: t.scale })),
+        trees: (s.realmSystem.valleyTrees ?? s.trees).map((t) => ({ x: t.x, y: t.y, scale: t.scale })),
         rocks: s.rocks.map((r) => ({ x: r.x, y: r.y, scale: r.scale })),
         tent: { x: s.tent.x, y: s.tent.y },
         fire: { x: s.fire.x, y: s.fire.y },
@@ -434,7 +439,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const cozyTargetBlend = s.cozyMode ? 1 : 0;
     const focusNpc = s.npcUnlock?.npc ?? s.npcTrade ?? s.nomadTrade;
     const npcTargetBlend = focusNpc ? 1 : 0;
-    const gearOpen = s.showSheet && (s.sheetTab === "hero" || s.sheetTab === "equipment") && !s.cave && !isTitle;
+    const gearOpen = s.showSheet && (s.sheetTab === "hero" || s.sheetTab === "equipment") && !s.cave && !s.realm && !isTitle;
     const gearTargetBlend = gearOpen ? 1 : 0;
     const cameraCut = s.cameraCut !== this.cameraCut;
     this.cameraCut = s.cameraCut;
@@ -481,7 +486,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const tx = cut ? this.camSX + (cut.x - this.camSX) * ck : this.camSX;
     const ty = cut ? this.camSY + (cut.y - this.camSY) * ck : this.camSY;
     const tz = cut ? this.camSZ + (cut.z - this.camSZ) * ck : this.camSZ;
-    const shotZoom = cut?.kind === "meteor" || cut?.kind === "dawn" ? 0.8 : cut?.kind === "village" ? 1 : 1.15;
+    const shotZoom = cut?.kind === "meteor" || cut?.kind === "dawn" || cut?.kind === "tree" ? 0.8 : cut?.kind === "village" ? 1 : 1.15;
     const zoomNow = this.camZoom + (shotZoom - this.camZoom) * ck + arrival.zoom * (1 - ck);
     const ax = tx + arrival.x * (1 - ck), ay = ty + arrival.y * (1 - ck);
     const shake = s.calm || s.cozyMode || focusNpc || outcome || gearOpen ? 0 : s.shake;
@@ -608,10 +613,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const s = this.sim;
     const h = s.hero;
     const swing = 0.12;
+    // Underground and up the tree, walls stand close: a shorter reach, over the floor that is there.
+    const inside = !!(s.cave || s.realm);
     // In front of the hero and a little aside, on whichever side keeps the tent out of the way.
     const clear = (a: number, dist: number) => {
       const t = s.tent;
-      if (s.cave) {
+      if (inside) {
         const x = Math.sin(a) * dist, y = Math.cos(a) * dist;
         return [0.4, 0.7, 1].every(k => s.canWalkTo(h.x + x * k, h.y + y * k, true, h.z));
       }
@@ -625,9 +632,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       return true;
     };
     const angles = [0.45, -0.45, 1.1, -1.1, 1.8, -1.8, Math.PI];
-    let distance = s.cave ? 72 : 98;
+    let distance = inside ? 72 : 98;
     let side = angles.find(o => clear(h.yaw + o, distance));
-    if (side === undefined && s.cave) {
+    if (side === undefined && inside) {
       distance = 54;
       side = angles.find(o => clear(h.yaw + o, distance));
     }
@@ -636,12 +643,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const a = h.yaw + side + turn;
     const ex = h.x + Math.sin(a) * distance;
     const ey = h.y + Math.cos(a) * distance;
-    const groundZ = s.cave ? s.surfaceZ(ex, ey, h.z) : this.heightAt(ex, ey);
+    const groundZ = inside ? s.surfaceZ(ex, ey, h.z) : this.heightAt(ex, ey);
     const target = { x: h.x, y: h.y, z: h.z + 12 };
     const eye = {
       x: ex,
       y: ey,
-      z: Math.max(h.z + (s.cave ? 20 : 26), groundZ + 10),
+      z: Math.max(h.z + (inside ? 20 : 26), groundZ + 10),
     };
     return this.centerSheetShot(eye, target, s.sheetLayout().window);
   }
@@ -686,6 +693,20 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.fb.focus = { dist: Math.max(10, dist), amount: k * k * (3 - 2 * k) };
   }
 
+  /**
+   * Whether anything within `r` of a spot could be in the camera's way. False means `foregroundFade` answers
+   * "none" there; `r` must cover the thing itself and 26 units more, the furthest that test reaches.
+   */
+  private mayFade(cam: Cam3D, fx: number, fy: number, x: number, y: number, r: number): boolean {
+    const { state } = this.sim;
+    if (state !== "play" && state !== "over") return false;
+    if (this.npcShot) return true;
+    const sx = fx - cam.ex, sy = fy - cam.ey, dx = x - cam.ex, dy = y - cam.ey;
+    const t = clamp((dx * sx + dy * sy) / (sx * sx + sy * sy || 1), -0.15, 0.96);
+    const ox = dx - sx * t, oy = dy - sy * t;
+    return ox * ox + oy * oy < r * r;
+  }
+
   private foregroundFade(
     cam: Cam3D,
     fx: number,
@@ -696,7 +717,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     ozTop: number,
     oRad: number,
   ): "none" | "stipple" | "hide" {
-    if (this.sim.state !== "play" && this.sim.state !== "over") return "none";
+    const { state } = this.sim;
+    if (state !== "play" && state !== "over") return "none";
     // The midpoint can miss both faces. Keep background dressing solid throughout the blend.
     if (this.npcShot) {
       const blocked = blocksSpeaker(cam, this.sim.hero, ox, oy, ozTop, oRad) ||
@@ -705,8 +727,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
     const close = this.cozyBlend > 0.05 || this.gearBlend > 0.05;
     const dx = ox - cam.ex, dy = oy - cam.ey;
-    const eyeDist = Math.hypot(dx, dy);
-    if (close && eyeDist < oRad + 26 && ozTop > cam.ez - 30) return "hide";
+    if (close && Math.hypot(dx, dy) < oRad + 26 && ozTop > cam.ez - 30) return "hide";
 
     const sx = fx - cam.ex, sy = fy - cam.ey;
     const len2 = sx * sx + sy * sy || 1;
@@ -727,10 +748,38 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
    */
   private readonly groundHeightFn = (x: number, y: number) => this.sim.groundHeight(x, y);
 
+  private groundCeiling?: (x: number, y: number) => number;
+  private ceilingWorld = -1;
+
   private sunExposure(wx: number, wy: number, wz: number): number {
     const L = this.fb.lights;
     if (!L) return 1;
-    return sunVisibility(this.groundHeightFn, L.sunDirX, L.sunDirY, L.sunDirZ, wx, wy, wz);
+    if (this.ceilingWorld !== this.sim.worldVersion) {
+      this.groundCeiling = createGroundCeiling(this.sim.createGroundSampler());
+      this.ceilingWorld = this.sim.worldVersion;
+      this.sunSeen.clear();
+    }
+    // A shadow edge moves slowly and few spots change between frames, so the answer for a spot (4 units
+    // a side) is kept until the light has turned by about a quarter of a degree.
+    if (Math.abs(L.sunDirX - this.sunSeenX) + Math.abs(L.sunDirY - this.sunSeenY) + Math.abs(L.sunDirZ - this.sunSeenZ) > 0.005 || this.sunSeen.size > 2000) {
+      this.sunSeen.clear();
+      this.sunSeenX = L.sunDirX;
+      this.sunSeenY = L.sunDirY;
+      this.sunSeenZ = L.sunDirZ;
+    }
+    const spot = ((wx >> 2) + 4096) * 8192 * 256 + ((wy >> 2) + 4096) * 256 + ((wz >> 2) & 255);
+    let seen = this.sunSeen.get(spot);
+    if (seen === undefined) this.sunSeen.set(spot, seen = this.sunAt(L, wx, wy, wz));
+    return seen;
+  }
+
+  private readonly sunSeen = new Map<number, number>();
+  private sunSeenX = 0;
+  private sunSeenY = 0;
+  private sunSeenZ = 0;
+
+  private sunAt(L: LightRig, wx: number, wy: number, wz: number): number {
+    return sunVisibility(this.groundHeightFn, L.sunDirX, L.sunDirY, L.sunDirZ, wx, wy, wz, this.groundCeiling);
   }
 
   /** Baked ambient occlusion under a world point (canopy shade, creases). */
@@ -744,14 +793,18 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
    */
   pickWorld(sx: number, sy: number): { x: number; y: number } | null {
     const cam = this.lastCam ?? this.buildCam();
-    const room = this.sim.caveRoom;
+    const room = this.sim.stage?.world;
     // Off-floor rock must return a deep sentinel (-9999), not 0: at deep cavern levels (z = -48..-126),
     // a z=0 rock plane sits far above the floor and intercepts click rays before they reach pots/tiles.
+    if (this.sim.realm && !room) {
+      const hit = raycastHeightfield(cam, sx, sy, this.W, this.H, () => 0, { start: 20, maxDist: 600, step: 8, refine: 4 });
+      return hit && inDreamCamp(hit.x, hit.y) ? { x: hit.x, y: hit.y } : null;
+    }
     const heightAt = room
       ? (x: number, y: number) => caveSurfaceAt(room.floor, room.decks, caveTileKey(x, y), this.sim.hero.z)?.z ?? -9999
       : (x: number, y: number) => this.sim.surfaceZ(x, y);
-    const hit = raycastHeightfield(cam, sx, sy, this.W, this.H, heightAt, { start: 20, maxDist: this.sim.cave ? 600 : 420, step: 10, refine: 4 });
-    return hit && this.sim.cave ? { x: hit.x, y: hit.y } : hit ? { x: clamp(hit.x, -WORLD_R, WORLD_R), y: clamp(hit.y, -WORLD_R, WORLD_R) } : null;
+    const hit = raycastHeightfield(cam, sx, sy, this.W, this.H, heightAt, { start: 20, maxDist: room ? 600 : 420, step: 10, refine: 4 });
+    return hit && room ? { x: hit.x, y: hit.y } : hit ? { x: clamp(hit.x, -WORLD_R, WORLD_R), y: clamp(hit.y, -WORLD_R, WORLD_R) } : null;
   }
 
   /** True when the baked puddle map holds a hollow deep enough to be filled at the current level. */
@@ -956,7 +1009,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
   /** What the passes in `passes/` may touch; `draw()` sets the camera and detail centre each frame. */
   private get passFrame(): FrameCtx {
-    return (this.frame ??= this.buildFrame());
+    const f = (this.frame ??= this.buildFrame());
+    f.sim = this.sim;
+    f.heightFn = f.heightAt = this.heights();
+    return f;
   }
 
   private buildFrame(): FrameCtx {
@@ -1062,7 +1118,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       get dropBorn() { return r.dropBorn; },
       get treeMesh() { return r.treeMesh; },
       propRadius: (...a) => r.propRadius(...a),
-      foregroundFade: (...a) => r.foregroundFade(...a),
+      mayFade: (cam, fx, fy, x, y, r2) => r.mayFade(cam, fx, fy, x, y, r2),
+      foregroundFade: (cam, fx, fy, fz, ox, oy, oz, rad) => r.foregroundFade(cam, fx, fy, fz, ox, oy, oz, rad),
       get tentMesh() { return r.tentMesh; },
       get tentCloth() { return r.tentCloth; },
       get pitUnlit() { return r.pitUnlit; },
@@ -1077,25 +1134,25 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       get torchAt() { return r.torchAt; },
       get crumbles() { return r.crumbles; },
       set crumbles(v) { r.crumbles = v; },
-      pitBaseZ: (...a) => r.pitBaseZ(...a),
+      pitBaseZ: (x, y) => r.pitBaseZ(x, y),
       get pitLit() { return r.pitLit; },
       get logMesh() { return r.logMesh; },
-      heightAt: (...a) => r.heightAt(...a),
+      heightAt: (x, y) => r.heightAt(x, y),
       get lastWalk() { return r.lastWalk; },
       set lastWalk(v) { r.lastWalk = v; },
       get heroMove() { return r.heroMove; },
       set heroMove(v) { r.heroMove = v; },
-      toScreen2D: (...a) => r.toScreen2D(...a),
+      toScreen2D: (cam, wx, wy, wz) => r.toScreen2D(cam, wx, wy, wz),
       px: (...a) => r.px(...a),
-      aoAt: (...a) => r.aoAt(...a),
+      aoAt: (x, y) => r.aoAt(x, y),
       get liveFoes() { return r.liveFoes; },
       set liveFoes(v) { r.liveFoes = v; },
       get debris() { return r.debris; },
       get flashes() { return r.flashes; },
       get decals() { return r.decals; },
       get debrisTick() { return r.debrisTick; },
-      heightFn: (...a) => r.heightFn(...a),
-      get sim() { return r.sim; },
+      heightFn: r.heightFn,
+      sim: r.sim,
       get fb() { return r.fb; },
       get rigs() { return r.characterRigs; },
       sunExposure: (x, y, z) => r.sunExposure(x, y, z),
@@ -1153,12 +1210,22 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // leave the pit stones suspended in mid-air for every captured frame.
     if (s.state === "play" && this.prevState !== "play") this.runStartT = sceneOnly ? -1 : s.t;
     this.prevState = s.state;
+    if (s.realm) {
+      // Up the World Tree: the camp at its roots, or a realm. Each owns the frame, sky to HUD.
+      if (s.realm.stage) drawStageRealm(this.passFrame);
+      else drawDreamCamp(this.passFrame);
+      this.drawFallFade();
+      if (!sceneOnly && s.showSheet && s.state === "play") drawCharacterSheet(this.passFrame);
+      if (!sceneOnly && s.showSettings) drawSettingsPanel(this.passFrame);
+      return this.snapshot();
+    }
     if (s.cave) {
       // The cavern's haze parts round the hero and foes as the valley mist does.
       this.stepWakeAndPrints(true);
       // No fire shimmer underground (the last overworld fire's would linger).
       fb.heatHaze = null;
       drawCave(this.passFrame);
+      this.drawFallFade();
       if (sceneOnly) return this.snapshot();
       if (s.showSheet && s.state === "play") drawCharacterSheet(this.passFrame);
       if (s.saveToastTimer > 0 && s.state === "play") drawAutosaveBadge(this.passFrame);
@@ -1305,9 +1372,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       if (s.showSheet) drawCharacterSheet(this.passFrame);
       if (s.showSettings) drawSettingsPanel(this.passFrame);
       if (s.saveToastTimer > 0) drawAutosaveBadge(this.passFrame);
-      // The cavern fall fades the whole frame to black and back.
-      const fade = s.fallFade;
-      if (fade > 0) this.rect(0, 0, this.W, this.H, "#000000", fade);
+      this.drawFallFade();
     } else if (s.state === "over") {
       drawHud(this.passFrame);
       drawGameOver(this.passFrame);
@@ -1317,6 +1382,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     prof?.end("hud");
 
     return this.snapshot();
+  }
+
+  /** A fall in the cavern or a realm fades the whole frame to black, then back in by the fire. */
+  private drawFallFade(): void {
+    const fade = this.sim.fallFade;
+    if (fade > 0) this.rect(0, 0, this.W, this.H, "#000000", fade);
   }
 
   private drawAttract(guest: LittleFireSim): void {
@@ -1409,7 +1480,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private leafyTrees(x: number, y: number): { x: number; y: number; top: number }[] {
     const s = this.sim, out: { x: number; y: number; top: number }[] = [];
     for (const tr of s.trees) {
-      if (tr.respawnTimer > 0 || (tr.x - x) ** 2 + (tr.y - y) ** 2 > 170 * 170) continue;
+      if (tr.respawnTimer > 0 || (tr.x - x) * (tr.x - x) + (tr.y - y) * (tr.y - y) > 170 * 170) continue;
       const m = this.treeMesh.get(tr.id);
       if (!m) continue;
       const look = treeLook(s, tr);
@@ -1428,7 +1499,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
     if (s.calm || steps <= 0 || !arcadeFx().weather) return;
     const hx = s.hero.x, hy = s.hero.y, R2 = 220 * 220;
-    const close = (x: number, y: number) => (x - hx) ** 2 + (y - hy) ** 2 < R2;
+    const close = (x: number, y: number) => (x - hx) * (x - hx) + (y - hy) * (y - hy) < R2;
     const fires: { x: number; y: number; z: number }[] = [];
     if (s.fire.lit && s.fire.fuel > 0 && close(s.fire.x, s.fire.y)) fires.push({ x: s.fire.x, y: s.fire.y, z: this.pitBaseZ(s.fire.x, s.fire.y) + 8 });
     for (const n of s.npcs) if (close(n.fireX, n.fireY)) fires.push({ x: n.fireX, y: n.fireY, z: n.fireZ + 8 });
@@ -1465,7 +1536,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** The exact settings the CPU post stage uses; the GPU path mirrors them. */
   private postSettings(): { bloom: number; vignette: number; grain: number; seed: number } {
     const s = this.sim;
-    const dark = s.cave ? 0.62 : 1 - s.daylight;
+    const dark = s.cave ? 0.62 : s.realm ? 0.3 : 1 - s.daylight;
     const fx = arcadeFx();
     return { bloom: fx.bloom ? 0.38 + 0.34 * dark : 0, vignette: vignetteFor(s.calm ? 0.9 : 1.1), grain: s.calm || !fx.grain ? 0 : 180, seed: s.t >> 1 };
   }
@@ -1528,6 +1599,19 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         lift: [0.009, 0.019, 0.035], gamma: [0.98, 1, 1.02],
         gain: [1, 1.025, 1.055], sat: 0.98, filmic: 0.78,
       });
+      return;
+    }
+    if (s.realm) {
+      // Up the World Tree there is no valley sky: its weather, hour and mist stay below, whatever the day.
+      fb.glowFloor = 430;
+      fb.giGain = 2.2;
+      fb.bloomWide = 0.35;
+      this.post.setGrade(fb, phaseGrade(1, 0));
+      const level = s.hero.z;
+      fb.mist = {
+        r: hr, g: hg, b: hb, top: level - 1, depth: 10, amount: 0.2, near: 195, patch: 0.4, lightGain: 0.8,
+        volTop: level - 1, volAmount: 0.2, haze: 0.46, density: 1.1, shafts: 1, glow: 1.8,
+      };
       return;
     }
     const dark = 1 - s.daylight;

@@ -13,7 +13,7 @@ import {
 import type { SimCtx } from "./ctx";
 
 export type ProjectileCtx = Pick<SimCtx,
-  | "breakCavePot" | "burst" | "cave" | "caveLineIsClear" | "caveRoom" | "damageEnemy" | "enemies" | "fire"
+  | "breakCavePot" | "burst" | "lineIsClear" | "damageEnemy" | "enemies" | "fire" | "stage"
   | "foeShots" | "gearBurst" | "hasSkill" | "hero" | "relicLevel" | "particles" | "pops" | "projectiles" | "rand" | "soundAt" | "strikeFire"
   | "strikeHero" | "surfaceZ" | "t">;
 
@@ -34,11 +34,11 @@ export class ProjectileSystem {
         this.ctx.projectiles.splice(i, 1);
         continue;
       }
-      if (!this.ctx.caveLineIsClear(p.x, p.y, p.x + p.vx, p.y + p.vy)) {
+      if (!this.ctx.lineIsClear(p.x, p.y, p.x + p.vx, p.y + p.vy)) {
         if (p.axe && !p.returning) { turnAxe(p); continue; }
         if (p.bank) {
-          const blockedX = !this.ctx.caveLineIsClear(p.x, p.y, p.x + p.vx, p.y);
-          const blockedY = !this.ctx.caveLineIsClear(p.x, p.y, p.x, p.y + p.vy);
+          const blockedX = !this.ctx.lineIsClear(p.x, p.y, p.x + p.vx, p.y);
+          const blockedY = !this.ctx.lineIsClear(p.x, p.y, p.x, p.y + p.vy);
           if (blockedX || !blockedY) p.vx *= -1;
           if (blockedY || !blockedX) p.vy *= -1;
           this.ctx.soundAt("impact-magic", p);
@@ -73,9 +73,9 @@ export class ProjectileSystem {
         });
       }
 
-      const room = this.ctx.caveRoom;
+      const room = this.ctx.stage?.world;
       const pot = room?.pots.find(pot => !pot.broken && Math.hypot(p.x - pot.x, p.y - pot.y) < 7 &&
-        this.ctx.caveLineIsClear(p.x, p.y, pot.x, pot.y));
+        this.ctx.lineIsClear(p.x, p.y, pot.x, pot.y));
       if (pot) {
         this.ctx.breakCavePot(pot);
         if (p.axe) turnAxe(p);
@@ -87,7 +87,7 @@ export class ProjectileSystem {
       const fromTurret = Boolean(p.fromWisp);
       for (const e of this.ctx.enemies) {
         if (e.hp <= 0 || p.piercedFoe === e.id || p.volleyHits?.has(e.id)) continue;
-        if (Math.hypot(e.x - p.x, e.y - p.y) <= 16 && this.ctx.caveLineIsClear(p.x, p.y, e.x, e.y)) {
+        if (Math.hypot(e.x - p.x, e.y - p.y) <= 16 && this.ctx.lineIsClear(p.x, p.y, e.x, e.y)) {
           hit = true;
           if (p.splash > 0 && !p.fromWisp) this.ctx.soundAt("impact-magic", p);
           const l = Math.hypot(p.vx, p.vy) || 1;
@@ -105,7 +105,7 @@ export class ProjectileSystem {
             for (const other of this.ctx.enemies) {
               if (other === e || other.hp <= 0 || p.volleyHits?.has(other.id)) continue;
               if (Math.hypot(other.x - p.x, other.y - p.y) <= p.splash &&
-                this.ctx.caveLineIsClear(p.x, p.y, other.x, other.y)) {
+                this.ctx.lineIsClear(p.x, p.y, other.x, other.y)) {
                 p.volleyHits?.add(other.id);
                 this.ctx.damageEnemy(other, Math.round(damage * 0.65), p.vx / l, p.vy / l, fromHero, fromTurret);
               }
@@ -170,7 +170,7 @@ export class ProjectileSystem {
     for (const o of this.ctx.enemies) {
       if (o === from || o.hp <= 0) continue;
       const d = Math.hypot(o.x - from.x, o.y - from.y);
-      if (d > p.splash && d <= bestD && this.ctx.caveLineIsClear(from.x, from.y, o.x, o.y)) { next = o; bestD = d; }
+      if (d > p.splash && d <= bestD && this.ctx.lineIsClear(from.x, from.y, o.x, o.y)) { next = o; bestD = d; }
     }
     if (!next) return;
     const dx = next.x - from.x, dy = next.y - from.y, l = Math.hypot(dx, dy) || 1;
@@ -210,7 +210,7 @@ export class ProjectileSystem {
       this.ctx.foeShots.splice(i, 1);
       this.ctx.soundAt("foe-spit-splash", { x: shot.tx, y: shot.ty });
       this.ctx.burst(shot.tx, shot.ty, shot.tz + 3, shot.cave ? "#9ff1ff" : "#ff9a3d", 9);
-      if (shot.atFire && !this.ctx.cave) {
+      if (shot.atFire && !this.ctx.stage) {
         if (Math.hypot(shot.tx - this.ctx.fire.x, shot.ty - this.ctx.fire.y) <= 24 && this.ctx.fire.hurtTimer === 0) {
           this.ctx.fire.hurtTimer = 18;
           if (this.ctx.strikeFire(shot.damage)) return;

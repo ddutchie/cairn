@@ -11,7 +11,7 @@ export function drawWildlife(f: FrameCtx): void {
   const { sim: s, fb, cam } = f;
   if (s.state !== "play" || s.cave) return;
   const w = f.wildlife;
-  const near = (x: number, y: number) => (x - f.cx) ** 2 + (y - f.cy) ** 2 <= f.propR2;
+  const near = (x: number, y: number) => (x - f.cx) * (x - f.cx) + (y - f.cy) * (y - f.cy) <= f.propR2;
   const t = s.calm ? 0 : s.t;
   for (const fl of w.flocks) {
     if (!near(fl.x, fl.y) && !fl.flushed) continue;

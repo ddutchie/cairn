@@ -52,6 +52,18 @@ export function putAlpha(buf: Uint8Array, i: number, r: number, g: number, b: nu
   buf[i + 3] = a < 0 ? 0 : a < 255 ? a : 255;
 }
 
+/** How flat shading scales a voxel's colour by what is round it. */
+const SHADE = { under: 0.7, front: 1.14, back: 0.86 } as const;
+
+/** Every colour (0xRRGGBB) a flat-shaded voxel of `hex` can end up as, so a rig can still find it. */
+export function voxelShades(hex: string): number[] {
+  const c = rgb(hex), out = new Uint8Array(4);
+  return [1, ...Object.values(SHADE)].map(f => {
+    put(out, 0, c[0] * f, c[1] * f, c[2] * f);
+    return (out[0] << 16) | (out[1] << 8) | out[2];
+  });
+}
+
 export function makeModel(w: number, d: number, h: number, fn: VoxelFn, style?: ModelStyle): Model {
   const V: (string | null)[] = new Array(w * d * h);
   for (let z = 0; z < h; z++) for (let y = 0; y < d; y++) for (let x = 0; x < w; x++) V[(z * d + y) * w + x] = fn(x, y, z) || null;
@@ -158,9 +170,9 @@ export function makeModel(w: number, d: number, h: number, fn: VoxelFn, style?: 
         let f = 1;
         // Emissive voxels keep their exact colour (rigs find them by it).
         if (emissive?.has(v)) f = 1;
-        else if (at(x, y, z + 1)) f = 0.7;
-        else if (!at(x, y - 1, z)) f = 1.14;
-        else if (!at(x, y + 1, z)) f = 0.86;
+        else if (at(x, y, z + 1)) f = SHADE.under;
+        else if (!at(x, y - 1, z)) f = SHADE.front;
+        else if (!at(x, y + 1, z)) f = SHADE.back;
         rr = r * f;
         gg = g * f;
         bb = b * f;

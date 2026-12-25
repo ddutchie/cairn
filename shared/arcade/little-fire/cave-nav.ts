@@ -48,6 +48,15 @@ export function onCliffLip(floor: Floor, x: number, y: number, decks: Decks = NO
     || (ly < RIM && drop(0, -1)) || (ly > CAVE_TILE - RIM && drop(0, 1));
 }
 
+/** The spot nearest (x, y) on its own tile that no lip can reach, for a walker the ground has just dropped beside or under. */
+export function clearOfLips(x: number, y: number): { x: number; y: number } {
+  const inside = (v: number) => {
+    const edge = Math.floor(v / CAVE_TILE) * CAVE_TILE;
+    return Math.min(edge + CAVE_TILE - RIM - 0.1, Math.max(edge + RIM + 0.1, v));
+  };
+  return { x: inside(x), y: inside(y) };
+}
+
 /** Whether a walker can cross directly between two neighbouring tiles. */
 export function caveStepOk(floor: Floor, a: { z: number }, column: number, row: number, maxStep = CAVE_STEP,
   decks: Decks = NO_DECKS): boolean {

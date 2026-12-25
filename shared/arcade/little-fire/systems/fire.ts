@@ -12,7 +12,7 @@ import type { SimCtx } from "./ctx";
 
 export type FireCtx = Pick<SimCtx,
   | "addScore" | "armorGuard" | "burst" | "calm" | "canWalkTo" | "cave" | "relicLevel" | "relicStats" | "endRun" | "events" | "fire"
-  | "hasOath" | "hasSkill" | "hero" | "heroClass" | "phase"
+  | "grateMult" | "hasOath" | "hasSkill" | "hero" | "heroClass" | "phase"
   | "nearbyEdgeEvent" | "nearbyNpc" | "nearbyRimNomad" | "nextId" | "nightsSurvived" | "particles" | "pops"
   | "rand" | "shake" | "soundAt" | "state" | "surfaceZ" | "torches">;
 
@@ -31,7 +31,7 @@ export class FireSystem {
 
   damageToFire(damage: number): number {
     const shield = this.hearthShieldUp ? Math.max(HEARTH_SHIELD_BLOCK, HEARTH_IRON_BLOCK[this.ctx.relicLevel("hearth-iron")]) : 0;
-    return Math.max(1, Math.round(damage * (1 - this.hearthWard) * (1 - shield)));
+    return Math.max(1, Math.round(damage * (1 - this.hearthWard) * (1 - shield) * this.ctx.grateMult));
   }
 
   damageToHero(damage: number, classMultiplier: number): number {

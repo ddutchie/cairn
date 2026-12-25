@@ -4,10 +4,20 @@
  * about the cavern; the sim layers that on top.
  */
 import { clamp } from "../../pixel/kinds";
-import { fbm, fbmSampler, type FbmSampler } from "../../pixel/terrain";
+import { fbmSampler, type FbmSampler } from "../../pixel/terrain";
 import { bridgeBounds, bridgeRailHit, type BridgeSpec } from "../bridge-collision";
 import { WORLD_SCALE as WS } from "../ground";
 import type { TerrainZone } from "../sim";
+
+/** The last world's noise, kept outside `Terrain` so a terrain can still be sent to the worker. */
+let noiseSalt = NaN, noiseSampler: FbmSampler;
+function groundNoise(salt: number): FbmSampler {
+  if (salt !== noiseSalt) {
+    noiseSalt = salt;
+    noiseSampler = fbmSampler(salt);
+  }
+  return noiseSampler;
+}
 
 export class Terrain {
   // From seed bits, set in the constructor.
@@ -94,7 +104,8 @@ export class Terrain {
   /** Point on any arched wooden bridge, returning deck height above ground if on a bridge. */
   bridgeDeckAt(x: number, y: number): { onBridge: boolean; z: number; bridge?: BridgeSpec } {
     for (const b of this.bridges) {
-      const dx = x - b.x, dy = y - b.y;
+      const dx = x - b.x, dy = y - b.y, far = b.halfW + b.halfLen;
+      if (dx > far || dx < -far || dy > far || dy < -far) continue;
       const c = Math.cos(-b.yaw), s = Math.sin(-b.yaw);
       const lx = dx * c - dy * s;
       const ly = dx * s + dy * c;
@@ -149,7 +160,7 @@ export class Terrain {
     const clearingFlat = clamp((r - 70) / 50, 0, 1);
     const nx = (x + this.terrainOffX) * 0.0045;
     const ny = (y + this.terrainOffY) * 0.0045;
-    const n = noise ? noise.at(nx, ny) : fbm(nx, ny, this.terrainSalt);
+    const n = (noise ?? groundNoise(this.terrainSalt)).at(nx, ny);
     let h = (2.5 + Math.max(0, n - 0.42) * this.terrainRelief) * clearingFlat;
 
     if (r < 410) {

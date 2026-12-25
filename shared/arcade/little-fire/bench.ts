@@ -37,7 +37,11 @@ interface RouteSearch {
 }
 
 export interface BenchState {
-  phase: "walk" | "cave" | "dusk" | "night" | "done";
+  phase: "walk" | "cave" | "dusk" | "night" | `siege ${number}` | "done";
+  /** `--bench-minutes M`: hold the night this many steps, fighting all the way; 0 plays it to dawn. */
+  siegeSteps: number;
+  /** The clock the siege holds at, once night has come. */
+  heldTick?: number;
   /** `--bench-night N`: the overworld bot playing night N from dusk to dawn. */
   bot?: Autopilot;
   peakFoes: number;
@@ -70,7 +74,7 @@ export function startBench(sim: LittleFireSim): BenchState {
   sim.allowCaveVisit();
   return {
     phase: "walk", steps: 0, note: null, enterMs: 0, botMs: 0, route: null, search: null, replans: 0,
-    lastX: sim.hero.x, lastY: sim.hero.y, sidestep: 0, side: 1, region: "", bossSeen: false, peakFoes: 0,
+    lastX: sim.hero.x, lastY: sim.hero.y, sidestep: 0, side: 1, region: "", bossSeen: false, peakFoes: 0, siegeSteps: 0,
   };
 }
 
@@ -81,12 +85,20 @@ export function startBench(sim: LittleFireSim): BenchState {
  */
 export const BENCH_NIGHT_STEPS = 60 * 240;
 
-export function startNightBench(sim: LittleFireSim, day: number): BenchState {
+/** Foes kept alive through a siege: as many as a late wave has up at once. */
+export const SIEGE_FOES = 16;
+
+/**
+ * With `minutes`, the night never ends: the clock holds, every foe that falls is replaced, and
+ * neither the hero nor the fire can die. For heat, and for anything else that only shows after
+ * minutes of fighting; each minute reports on its own ("siege 1", "siege 2").
+ */
+export function startNightBench(sim: LittleFireSim, day: number, minutes = 0): BenchState {
   sim.standaloneSeed = BENCH_WORLD_SEED;
   setupNight(sim, "melee", day, true);
   return {
     phase: "dusk", steps: 0, note: `night ${day}`, enterMs: 0, botMs: 0, route: null, search: null, replans: 0,
-    lastX: sim.hero.x, lastY: sim.hero.y, sidestep: 0, side: 1, region: "", bossSeen: false, peakFoes: 0, bot: new Autopilot(),
+    lastX: sim.hero.x, lastY: sim.hero.y, sidestep: 0, side: 1, region: "", bossSeen: false, peakFoes: 0, bot: new Autopilot(), siegeSteps: minutes * 3600,
   };
 }
 
@@ -94,6 +106,7 @@ export function benchStep(sim: LittleFireSim, bench: BenchState, now: () => numb
   sim.hero.hp = sim.hero.maxHp;
   if (sim.fire) sim.fire.fuel = sim.fire.maxFuel;
   bench.steps++;
+  if (bench.bot && bench.siegeSteps && siegeStep(sim, bench)) return;
   if (bench.bot) {
     const alive = sim.enemies.filter(e => e.hp > 0).length;
     if (alive > bench.peakFoes) bench.peakFoes = alive;
@@ -110,6 +123,29 @@ export function benchStep(sim: LittleFireSim, bench: BenchState, now: () => numb
   }
   if (bench.phase === "walk") walkStep(sim, bench, now);
   else if (bench.phase === "cave") caveStep(sim, bench);
+}
+
+/** Hold the night and keep the foes coming; true once the bench has nothing else to do this step. */
+function siegeStep(sim: LittleFireSim, bench: BenchState): boolean {
+  if (bench.heldTick === undefined) {
+    if (sim.phase !== "night") return false;
+    // The timed part starts with the night.
+    bench.heldTick = sim.cycleTick;
+    bench.steps = 0;
+  }
+  if (bench.steps >= bench.siegeSteps) {
+    bench.note += `, ${Math.round(bench.siegeSteps / 3600)} min siege, up to ${bench.peakFoes} foes at once`;
+    bench.phase = "done";
+    return true;
+  }
+  sim.cycleTick = bench.heldTick;
+  bench.phase = `siege ${Math.floor(bench.steps / 3600) + 1}`;
+  let alive = sim.enemies.filter(e => e.hp > 0).length;
+  for (; alive < SIEGE_FOES; alive++) sim.spawnWaveEnemy();
+  bench.peakFoes = Math.max(bench.peakFoes, alive);
+  sim.storyCard = null;
+  bench.bot!.tick(sim);
+  return true;
 }
 
 function walkStep(sim: LittleFireSim, bench: BenchState, now: () => number): void {

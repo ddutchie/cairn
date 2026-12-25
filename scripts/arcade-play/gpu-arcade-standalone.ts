@@ -63,7 +63,7 @@ function createGame(
   };
   switch (id) {
     case "little-fire": {
-      const sim = new LittleFireSim({ ...spec, save: boot.save });
+      const sim = new LittleFireSim({ ...spec, save: boot.save, standalone: boot.standalone });
       window.__arcadePrototypeStart?.(sim, boot.width, boot.height);
       return { sim, renderer: new LittleFireRenderer(backend, sim) };
     }

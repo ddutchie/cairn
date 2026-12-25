@@ -1,11 +1,12 @@
 import { lerpHex } from "../pixel/kinds";
 import { makeModel } from "../pixel/models";
 import { buildRig, HUMANOID_PARTS, QUAD_PARTS, type PartSpec } from "../pixel/rig";
-import type { caveBossFor } from "./cave-boss";
+import type { CaveBossProfile } from "./cave-boss";
+import { REALM_BOSS_LOOKS } from "./realm-boss-looks";
 
-type Profile = ReturnType<typeof caveBossFor>;
-type Material = "body" | "plate" | "trim" | "shadow" | "vein" | "core";
-type VoxelCell = { part: number; mat: Material } | null;
+type Profile = CaveBossProfile;
+export type Material = "body" | "plate" | "trim" | "shadow" | "vein" | "core";
+export type VoxelCell = { part: number; mat: Material } | null;
 
 /** Push a colour away from grey so boss runes & cores burn as bright as overworld magma. */
 function saturate(hex: string, amount: number): string {
@@ -18,14 +19,16 @@ function saturate(hex: string, amount: number): string {
 /** Exact same voxel scale as Cinder Titan so every boss belongs to the same craft. */
 const VOXEL_SCALE = 1.85;
 
+export interface BossStone { hideA: string; hideB: string; plate: string; trim: string; shadow: string; /** Polished all over but its shadows and its light. */ finish?: "metal" | "brushed" | "gloss" }
+
 /** Variant base stone palettes: volcanic obsidian (Ash), glacial slate (Rime), eldritch basalt (Hollow). */
 const VARIANT_STONE = [
-  { hideA: "#2d1a22", hideB: "#1f1118", plate: "#482934", trim: "#693c46", shadow: "#160d12" },
+  { hideA: "#2d1a22", hideB: "#1f1118", plate: "#482934", trim: "#693c46", shadow: "#160d12", finish: "gloss" },
   { hideA: "#1c2a3a", hideB: "#131e2c", plate: "#2c4157", trim: "#476580", shadow: "#0d1520" },
   { hideA: "#251c35", hideB: "#181226", plate: "#3a2d52", trim: "#584476", shadow: "#120d1c" },
 ] as const;
 
-interface BossBlueprint {
+export interface BossBlueprint {
   w: number;
   d: number;
   h: number;
@@ -545,9 +548,22 @@ function limbBend(grid: readonly VoxelCell[], w: number, d: number, h: number): 
   return { elbow: [mid(4), mid(5)], knee: [mid(1), mid(2)] };
 }
 
+function bossBody(boss: Profile): { blueprint: BossBlueprint; stone: BossStone } {
+  const look = boss.look && REALM_BOSS_LOOKS[boss.look];
+  const base = BLUEPRINTS[look?.body ?? boss.move];
+  return {
+    blueprint: look ? { ...base, ...look.shape, sample: (x, y, z, variant) => look.sample(x, y, z, base.sample(x, y, z, variant)) } : base,
+    stone: look?.stone ?? VARIANT_STONE[boss.variant] ?? VARIANT_STONE[0],
+  };
+}
+
+/** Whether a boss goes on four legs. */
+export function isQuadBoss(boss: Profile): boolean {
+  return !!bossBody(boss).blueprint.quad;
+}
+
 export function buildCaveBossRig(boss: Profile) {
-  const bp = BLUEPRINTS[boss.move];
-  const stone = VARIANT_STONE[boss.variant] ?? VARIANT_STONE[0];
+  const { blueprint: bp, stone } = bossBody(boss), { finish } = stone;
   const hot = saturate(boss.color, 1.85);
   const hideA = lerpHex(stone.hideA, hot, 0.1);
   const hideB = lerpHex(stone.hideB, hot, 0.06);
@@ -609,5 +625,6 @@ export function buildCaveBossRig(boss: Profile) {
     bp.scale,
     true,
     { [palette.core]: 1, [palette.vein]: 0.65 },
+    finish && Object.fromEntries([hideA, hideB, palette.plate, palette.trim].map(hex => [hex, finish])),
   );
 }

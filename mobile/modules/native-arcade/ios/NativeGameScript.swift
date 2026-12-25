@@ -30,7 +30,7 @@ final class FrameData: @unchecked Sendable {
     private let fields: [String: Any]
     /// How long the script's frame took in total (JS invoke + bridge convert), in ms.
     var jsMS: Double = 0
-    /// How long `nativeGame.frame(...)` itself ran in JSC, in ms.
+    /// How long `nativeGame.frame(...)` itself ran, in ms.
     var invokeMS: Double = 0
     /// How long `FrameData.convert(...)` took to copy the return value into Swift, in ms.
     var convertMS: Double = 0
@@ -111,13 +111,106 @@ final class FrameData: @unchecked Sendable {
     }
 }
 
+enum NativeGameError: Error { case unavailable, script(String) }
+
+/// One JavaScript engine with a script in it. Not thread-safe: callers keep to one queue at a time.
+protocol ScriptEngine: AnyObject {
+    /// How long the last `call` spent copying its result out, in ms.
+    var copyMS: Double { get }
+    /// Gives the script `performance.now()`.
+    func installClock()
+    func setGlobal(_ name: String, _ value: Bool)
+    /// A global function taking one string.
+    func setGlobal(_ name: String, _ body: @escaping (String) -> Void)
+    func run(contentsOf url: URL) throws
+    func run(source: String) throws
+    /// Calls a method of `nativeGame`. Its result is copied out (see `FrameData`) when `copying`.
+    func call(_ method: String, _ args: [Any], copying: Bool) throws -> Any?
+    /// Copies out a property of `nativeGame`.
+    func property(_ name: String) -> Any?
+    /// Calls a global function with one string; nil unless it returns one.
+    func callGlobal(_ name: String, _ argument: String) -> String?
+}
+
+extension ScriptEngine {
+    /// Fire and forget: the script reports its own trouble.
+    func tell(_ method: String, _ args: [Any] = []) { _ = try? call(method, args, copying: false) }
+}
+
+/// What new games run in. An app that ships another engine sets this before it makes a view.
+enum ScriptEngines {
+    nonisolated(unsafe) static var make: () -> ScriptEngine? = { SystemScriptEngine() }
+}
+
+/// JavaScriptCore, which every Apple system has. Apps get it without the JIT.
+final class SystemScriptEngine: ScriptEngine {
+    private let context: JSContext
+    private lazy var game: JSValue? = context.objectForKeyedSubscript("nativeGame").flatMap { $0.isUndefined ? nil : $0 }
+    private(set) var copyMS = 0.0
+
+    init?() {
+        guard let context = JSContext() else { return nil }
+        self.context = context
+    }
+
+    func installClock() {
+        let now: @convention(block) () -> Double = { CACurrentMediaTime() * 1000 }
+        context.setObject(now, forKeyedSubscript: "nativeClockMS" as NSString)
+        context.evaluateScript("globalThis.performance = { now: nativeClockMS }")
+    }
+
+    func setGlobal(_ name: String, _ value: Bool) { context.setObject(value, forKeyedSubscript: name as NSString) }
+
+    func setGlobal(_ name: String, _ body: @escaping (String) -> Void) {
+        let block: @convention(block) (String) -> Void = body
+        context.setObject(block, forKeyedSubscript: name as NSString)
+    }
+
+    func run(contentsOf url: URL) throws {
+        context.evaluateScript(try String(contentsOf: url, encoding: .utf8), withSourceURL: url)
+        try check()
+    }
+
+    func run(source: String) throws {
+        context.evaluateScript(source)
+        try check()
+    }
+
+    private func check() throws {
+        guard let exception = context.exception else { return }
+        context.exception = nil
+        throw NativeGameError.script(exception.toString())
+    }
+
+    func call(_ method: String, _ args: [Any], copying: Bool) throws -> Any? {
+        copyMS = 0
+        context.exception = nil
+        let value = game?.invokeMethod(method, withArguments: args)
+        try check()
+        guard copying, let value else { return nil }
+        let start = CACurrentMediaTime()
+        defer { copyMS = (CACurrentMediaTime() - start) * 1000 }
+        return FrameData.convert(context.jsGlobalContextRef, value.jsValueRef)
+    }
+
+    func property(_ name: String) -> Any? {
+        guard let value = game?.objectForKeyedSubscript(name) else { return nil }
+        return FrameData.convert(context.jsGlobalContextRef, value.jsValueRef)
+    }
+
+    func callGlobal(_ name: String, _ argument: String) -> String? {
+        context.exception = nil
+        let reply = context.objectForKeyedSubscript(name)?.call(withArguments: [argument])
+        return context.exception == nil && reply?.isString == true ? reply?.toString() : nil
+    }
+}
+
 /// Runs the game script on its own serial queue, off the main thread. After `start()`, every call
 /// into the context goes through here, in order.
 final class NativeGameScript: @unchecked Sendable {
     private static let signposter = OSSignposter(subsystem: "dev.cairn.arcade", category: .pointsOfInterest)
     private let queue: DispatchQueue
-    private let context: JSContext
-    private let game: JSValue
+    private let engine: ScriptEngine
     private let lock = NSLock()
     private var status = "synchronous"
     private var framesSinceStatus = 0
@@ -163,9 +256,8 @@ final class NativeGameScript: @unchecked Sendable {
         }
     }
 
-    init(context: JSContext, game: JSValue, label: String = "cairn.game", qos: DispatchQoS = .userInteractive) {
-        self.context = context
-        self.game = game
+    init(engine: ScriptEngine, label: String = "cairn.game", qos: DispatchQoS = .userInteractive) {
+        self.engine = engine
         self.queue = DispatchQueue(label: label, qos: qos)
     }
 
@@ -179,7 +271,7 @@ final class NativeGameScript: @unchecked Sendable {
             let state = Self.signposter.beginInterval("script.call", "\(method, privacy: .public)")
             defer { Self.signposter.endInterval("script.call", state) }
             timed("call", method, queued: queued) {
-                autoreleasepool { _ = game.invokeMethod(method, withArguments: args) }
+                autoreleasepool { engine.tell(method, args) }
             }
         }
     }
@@ -193,12 +285,7 @@ final class NativeGameScript: @unchecked Sendable {
             let state = Self.signposter.beginInterval("script.request", "\(label, privacy: .public)")
             var result: FrameData?
             timed("request", label, queued: queued) { autoreleasepool {
-                context.exception = nil
-                if let value = game.invokeMethod(method, withArguments: args),
-                   !value.isNull, !value.isUndefined,
-                   let fields = FrameData.convert(context.jsGlobalContextRef, value.jsValueRef) as? [String: Any] {
-                    result = FrameData(fields)
-                }
+                if let fields = (try? engine.call(method, args, copying: true)) as? [String: Any] { result = FrameData(fields) }
             } }
             Self.signposter.endInterval("script.request", state)
             let ready = result
@@ -216,30 +303,23 @@ final class NativeGameScript: @unchecked Sendable {
             var failure: String?
             timed("frame", "frame", queued: queued) { autoreleasepool {
                 let start = CACurrentMediaTime()
-                context.exception = nil
-                let invokeState = Self.signposter.beginInterval("script.invoke")
-                let value = game.invokeMethod("frame", withArguments: args)
-                let afterInvoke = CACurrentMediaTime()
-                Self.signposter.endInterval("script.invoke", invokeState)
-                if let exc = context.exception {
-                    failure = exc.toString()
-                } else if let value, !value.isNull, !value.isUndefined {
-                    let convertState = Self.signposter.beginInterval("script.convert")
-                    let fields = FrameData.convert(context.jsGlobalContextRef, value.jsValueRef) as? [String: Any]
-                    let afterConvert = CACurrentMediaTime()
-                    Self.signposter.endInterval("script.convert", convertState)
-                    if let fields {
+                do {
+                    if let fields = try engine.call("frame", args, copying: true) as? [String: Any] {
                         let data = FrameData(fields)
-                        data.invokeMS = (afterInvoke - start) * 1000
-                        data.convertMS = (afterConvert - afterInvoke) * 1000
-                        data.jsMS = (afterConvert - start) * 1000
+                        data.jsMS = (CACurrentMediaTime() - start) * 1000
+                        data.convertMS = engine.copyMS
+                        data.invokeMS = data.jsMS - data.convertMS
                         result = data
                     }
+                } catch NativeGameError.script(let message) {
+                    failure = message
+                } catch {
+                    failure = error.localizedDescription
                 }
                 framesSinceStatus += 1
                 if framesSinceStatus >= 30 {
                     framesSinceStatus = 0
-                    let s = game.invokeMethod("terrainStatus", withArguments: [])?.toString() ?? "synchronous"
+                    let s = (try? engine.call("terrainStatus", [], copying: true)) as? String ?? "synchronous"
                     lock.withLock { status = s }
                 }
             } }

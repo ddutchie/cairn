@@ -5,13 +5,15 @@
 import { hudFrame } from "../../../pixel/hud";
 import { clamp } from "../../../pixel/kinds";
 import { INK, PixelPainter } from "../../../pixel/painter";
+import { LowPoly } from "../../../pixel/lowpoly";
 import type { Cam3D } from "../../../pixel/raster3d";
-import { hash2 } from "../../../pixel/terrain";
+import { hash2, mulberry32 } from "../../../pixel/terrain";
 import { CAVE_TILE, caveCellKey, caveTileKey, CRYPT_FROM } from "../../cave";
 import { CAVE_STEP } from "../../cave-relief";
 import { BLADE_PIVOT, bladeSwing, BOULDER_FUSE, BOULDER_RADIUS, type CaveTrap, DART_FLIGHT, pointAlong, spikeRise } from "../../cave-traps";
 import { HERO_SPECS } from "../../models";
 import type { LittleFireSim } from "../../sim";
+import type { TileStage } from "../../stage";
 import type { FrameCtx } from "../frame";
 
 /** Cave map colours: each route matches its wall lights. */
@@ -45,7 +47,7 @@ export type TrapsMapFrame = Pick<FrameCtx,
  * dart slots in the wall, a lane that glows red between the click and the
  * darts; a grate whose spike tips show before they shoot up; and the boulder.
  */
-export function drawCaveTraps(f: TrapsMapFrame, cam: Cam3D, cave: NonNullable<LittleFireSim["cave"]>): void {
+export function drawCaveTraps(f: TrapsMapFrame, cam: Cam3D, cave: Pick<TileStage, "style" | "traps">): void {
   const s = f.sim, fb = f.fb, hero = s.hero;
   const [fr, fg, fbl] = cave.style.floor;
   // Traps keep their rhythm in calm mode too: it is how they are read.
@@ -120,6 +122,11 @@ export function drawCaveTraps(f: TrapsMapFrame, cam: Cam3D, cave: NonNullable<Li
   }
 }
 
+/** The crescent, hung from its arm at the origin: along the arm is down, across it is X. */
+const blade = new LowPoly(mulberry32(85), true);
+for (const side of [-1, 1]) blade.tri([side * 6, 0, 1.5], [0, 0, -3.5], [0, 0, -0.6], { c: "#c4c8d2", vary: 0, finish: "metal" }, null, true);
+const bladeMesh = { ...blade.build(), cz: 0, rad: 7 };
+
 /** A beam across the stair, an iron arm, and a crescent blade at the end of it. */
 export function drawTrapBlade(f: TrapsMapFrame, cam: Cam3D, trap: CaveTrap, t: number): void {
   const fb = f.fb;
@@ -133,9 +140,8 @@ export function drawTrapBlade(f: TrapsMapFrame, cam: Cam3D, trap: CaveTrap, t: n
   const px = Math.cos(swing.angle), pz = Math.sin(swing.angle);
   const at = (along: number, across: number): [number, number, number] =>
     [swing.x + dx * along + px * across, swing.y, swing.z + dz * along + pz * across];
-  const tipA = at(-1.5, 6), tipB = at(-1.5, -6), belly = at(3.5, 0), inner = at(0.6, 0);
-  fb.drawTri(cam, ...tipA, ...belly, ...inner, 196, 200, 210, true, null, 0, 0.8, 24);
-  fb.drawTri(cam, ...inner, ...belly, ...tipB, 196, 200, 210, true, null, 0, 0.8, 24);
+  const tipA = at(-1.5, 6), tipB = at(-1.5, -6), belly = at(3.5, 0);
+  fb.drawMeshPose(cam, bladeMesh, swing.x, swing.y, swing.z, 0, 0, -swing.angle);
   // The edge catches the light.
   fb.drawRibbon(cam, ...tipA, ...belly, 0.5, 236, 240, 248, 255);
   fb.drawRibbon(cam, ...belly, ...tipB, 0.5, 236, 240, 248, 255);
@@ -357,6 +363,8 @@ export function drawCaveMap(f: TrapsMapFrame, cave: NonNullable<LittleFireSim["c
       f.strokeRect(sx(cave.sluice.x) - 2, sy(cave.sluice.y) - 2, 5, 5, cave.sluice.drained ? "#5f6b78" : "#3fa9ff");
     }
     if (seenAt(cave.chest.x, cave.chest.y)) f.rect(sx(cave.chest.x) - 2, sy(cave.chest.y) - 2, 5, 4, "#ffcf5a");
+    const below = s.helheimAltarSpot;
+    if (below && seenAt(below.x, below.y)) f.text("HELHEIM", sx(below.x) + 5, sy(below.y) - 2, "#c9b8ff");
     const gear = s.caveGearZone;
     if (gear && seenAt(gear.x, gear.y)) {
       const gx = sx(gear.x), gy = sy(gear.y);

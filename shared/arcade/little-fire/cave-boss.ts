@@ -1,4 +1,5 @@
 import { CAVE_STEP } from "./cave-relief";
+import type { RealmBossLook } from "./realm-boss-looks";
 
 export type CaveAttackShape = "slam" | "line" | "mark" | "ring" | "cross";
 
@@ -16,7 +17,7 @@ const variants = [
   { name: "Hollow", color: ["#c2a0ed", "#e390dd", "#a7cb7c", "#d7a3ff", "#dbc885"], windup: 47, bonus: 3 },
 ] as const;
 
-export function caveBossFor(seed: number) {
+export function caveBossFor(seed: number): CaveBossProfile {
   const index = (seed >>> 0) % 15;
   const type = index % archetypes.length;
   const variant = Math.floor(index / archetypes.length);
@@ -26,6 +27,20 @@ export function caveBossFor(seed: number) {
     move: base.move, reach: base.reach + style.bonus,
     recovery: base.recovery, speed: base.speed, windup: style.windup,
   };
+}
+
+/** A boss's name, blow and pace. `look` swaps the stone body its move has for one of a realm's own. */
+export interface CaveBossProfile {
+  index: number;
+  variant: number;
+  name: string;
+  color: string;
+  move: CaveAttackShape;
+  reach: number;
+  recovery: number;
+  speed: number;
+  windup: number;
+  look?: RealmBossLook;
 }
 
 export interface CaveBossAttack {
@@ -69,7 +84,7 @@ export function caveAttackHits(attack: CaveBossAttack, x: number, y: number, flo
 }
 
 export function planCaveBossAttack(
-  boss: ReturnType<typeof caveBossFor>, count: number, x: number, y: number, targetX: number, targetY: number,
+  boss: CaveBossProfile, count: number, x: number, y: number, targetX: number, targetY: number,
 ): CaveBossAttack {
   const shape = count % 2 && boss.variant === 1 ? (boss.move === "mark" ? "ring" : "mark") :
     count % 2 && boss.variant === 2 ? (boss.move === "cross" ? "line" : "cross") : boss.move;
@@ -90,7 +105,7 @@ export function planCaveBossAttack(
  * `step` counts the follow-ups already thrown in this chain; null ends it.
  */
 export function caveBossFollowUp(
-  boss: ReturnType<typeof caveBossFor>, previous: CaveBossAttack, step: number,
+  boss: CaveBossProfile, previous: CaveBossAttack, step: number,
   x: number, y: number, targetX: number, targetY: number,
 ): CaveBossAttack | null {
   const chain = previous.shape === "mark" && boss.move === "mark" ? 2 : 1;

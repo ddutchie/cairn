@@ -21,6 +21,8 @@ export interface ThiefBrain {
   carry: number;
   /** Optional wanderer camp id when raiding an outer camp's wood stack instead of the main fire. */
   campId?: string;
+  /** The way it runs with its sack, picked once: a point that moved with it could swing it between two bridges. */
+  away?: number;
 }
 
 export const thief = defineFoe<ThiefBrain>({
@@ -78,9 +80,20 @@ export const thief = defineFoe<ThiefBrain>({
     const camp = b.campId ? ctx.campAt?.(b.campId) : undefined;
     const tx = camp ? camp.fireX : ctx.fire.x;
     const ty = camp ? camp.fireY : ctx.fire.y;
-    if (!b.carry) return camp ? { x: tx, y: ty } : undefined;
-    const dx = e.x - tx, dy = e.y - ty, d = Math.hypot(dx, dy) || 1;
-    return { x: ctx.bound(e.x + (dx / d) * 120), y: ctx.bound(e.y + (dy / d) * 120) };
+    if (!b.carry) return camp ? { x: tx, y: ty, travels: true } : undefined;
+    const out = THIEF_ESCAPE + 40;
+    const end = (a: number) => ({ x: ctx.bound(tx + Math.cos(a) * out), y: ctx.bound(ty + Math.sin(a) * out) });
+    if (b.away === undefined) {
+      // Straight out, or the nearest way whose end is on open ground and still far enough off.
+      const start = b.away = Math.atan2(e.y - ty, e.x - tx);
+      for (let k = 0; k < 24; k++) {
+        const a = start + (k & 1 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 12), to = end(a);
+        if (Math.hypot(to.x - tx, to.y - ty) <= THIEF_ESCAPE || !ctx.standable(to.x, to.y)) continue;
+        b.away = a;
+        break;
+      }
+    }
+    return { ...end(b.away), travels: true };
   },
   speed: (_e, b, speed) => (b.carry ? speed * 1.3 : speed),
   loot: (e, ctx) => {

@@ -34,7 +34,7 @@ function pine(rand: () => number, flat: boolean): Mesh3D {
     const u = k / (tiers - 1);
     const z = h * (0.2 + 0.62 * u), rad = h * (0.3 - 0.2 * u) * r(0.9, 1.08), th = h * (0.3 - 0.12 * u);
     const ph = rand() * 6.283;
-    const tone = { c: u > 0.6 ? "#2f5a38" : "#24452c", top: flat ? ["#295237", "#315d3b", "#386842", "#407349", "#50814c"][k] : "#3f7046", topAt: 0.55, vary: 0.08 };
+    const tone: FaceStyle = { c: u > 0.6 ? "#2f5a38" : "#24452c", top: flat ? ["#295237", "#315d3b", "#386842", "#407349", "#50814c"][k] : "#3f7046", topAt: 0.55, vary: 0.08, finish: "thin" };
     const cx = lx * (z / h), cy = ly * (z / h);
     lp.column(cx, cy, z, rad, 0, th, 7, tone, {
       deform: (v) => {
@@ -59,8 +59,8 @@ function broadleaf(rand: () => number, autumn: boolean, flat: boolean): Mesh3D {
   const top: [number, number, number] = [r(-3, 3), r(-3, 3), h];
   lp.seg([0, 0, -1], top, 3.4, 2, 5, BARK, { cap: false });
   const leaf: FaceStyle = autumn
-    ? { c: "#6b4a22", top: "#a8742c", topAt: 0.45, vary: 0.1 }
-    : { c: "#2b4630", top: "#4a6e45", topAt: 0.45, vary: 0.09 };
+    ? { c: "#6b4a22", top: "#a8742c", topAt: 0.45, vary: 0.1, finish: "thin" }
+    : { c: "#2b4630", top: "#4a6e45", topAt: 0.45, vary: 0.09, finish: "thin" };
   const crownZ = h + 6;
   const clump = (x: number, y: number, z: number, s: number) =>
     lp.blob(x, y, z, s, s, s * 0.78, leaf, 1, 0.18, {
@@ -95,8 +95,8 @@ function willow(rand: () => number, flat: boolean): Mesh3D {
     p = q;
     rad *= 0.78;
   }
-  const leaf: FaceStyle = { c: "#4f6b34", top: "#7d9a4a", topAt: 0.4, vary: 0.09 };
-  const strand: FaceStyle = { c: "#5f7d3c", vary: 0.12 };
+  const leaf: FaceStyle = { c: "#4f6b34", top: "#7d9a4a", topAt: 0.4, vary: 0.09, finish: "thin" };
+  const strand: FaceStyle = { c: "#5f7d3c", vary: 0.12, finish: "thin" };
   const crowns: [number, number, number][] = [
     [p[0] + r(-4, 4), p[1] + r(-4, 4), p[2] + 4],
     [p[0] + r(-6, 6), p[1] + r(-6, 6), p[2] + 1],

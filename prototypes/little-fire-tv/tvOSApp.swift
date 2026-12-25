@@ -96,6 +96,7 @@ final class LittleFireTVViewController: GCEventViewController {
         let bootData = try! JSONSerialization.data(withJSONObject: boot)
         let bootJson = String(data: bootData, encoding: .utf8)!
 
+        HermesEngine.use()
         do {
             let gv = try NativeGameView(
                 resource: "NativeGame",
@@ -118,7 +119,9 @@ final class LittleFireTVViewController: GCEventViewController {
             )
             gv.frame = view.bounds
             gv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            gv.setMaxRate(60)
+            // At 60 a siege overheats the box within a minute and it falls to 30 anyway. Starting at 30 it
+            // still gets hot, but the rate never changes. (docs/arcade-performance.md)
+            gv.setMaxRate(gv.tracesRays ? 30 : 60)
             view.addSubview(gv)
             let overlay = PerfOverlay(frame: .zero)
             overlay.attach(to: view)

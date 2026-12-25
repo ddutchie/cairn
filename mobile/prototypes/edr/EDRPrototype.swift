@@ -18,22 +18,45 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
+    private weak var prototype: PrototypeController?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: windowScene)
-        window.rootViewController = ProcessInfo.processInfo.arguments.contains("--sky-lab") ? SkyLabController() : PrototypeController()
+        if ProcessInfo.processInfo.arguments.contains("--sky-lab") {
+            window.rootViewController = SkyLabController()
+        } else {
+            let controller = PrototypeController()
+            prototype = controller
+            window.rootViewController = RailController(rootViewController: controller)
+        }
         self.window = window
         window.makeKeyAndVisible()
     }
 
     func sceneWillResignActive(_ scene: UIScene) {
-        (window?.rootViewController as? PrototypeController)?.setSceneActive(false)
+        prototype?.setSceneActive(false)
     }
 
     func sceneDidBecomeActive(_ scene: UIScene) {
-        (window?.rootViewController as? PrototypeController)?.setSceneActive(true)
+        prototype?.setSceneActive(true)
     }
+}
+
+/// Holds the prototype's buttons as real bar items, which iOS docks in the side rail on the iPhone Duo
+/// and floats at the top right elsewhere, as Cairn's own game screens do.
+final class RailController: UINavigationController {
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        let clear = UINavigationBarAppearance()
+        clear.configureWithTransparentBackground()
+        navigationBar.standardAppearance = clear
+        navigationBar.scrollEdgeAppearance = clear
+        navigationBar.compactAppearance = clear
+    }
+
+    override var childForStatusBarHidden: UIViewController? { topViewController }
+    override var childForHomeIndicatorAutoHidden: UIViewController? { topViewController }
 }
 
 final class DisplayView: UIView {
@@ -68,13 +91,18 @@ final class PrototypeController: UIViewController {
     private let resolutionValues = ["game", "double", "full"]
     private var game = false
     private var nativeGame: NativeGameView?
+    private var nativeSound: SoundEngine?
+    /// The game only posts a loop's levels when they change, so a new engine is given the last ones.
+    private var soundLoops: [String: String] = [:]
     private var nativeSelected = false
     private var sourceVersion = 0
     private let status = UILabel()
     private let sceneFPS = UILabel()
     private let controls = UIStackView()
-    private let exitFullscreen = UIButton(type: .system)
+    private let fullscreenItem = UIBarButtonItem()
     private let mute = UIButton(type: .system)
+    private let realms = UIBarButtonItem(title: "Realms", image: UIImage(systemName: "tree"))
+    private var realmHero = "melee"
     private var windowedConstraints: [NSLayoutConstraint] = []
     private var fullscreenConstraints: [NSLayoutConstraint] = []
     private var fullscreen = false
@@ -118,20 +146,13 @@ final class PrototypeController: UIViewController {
         graphicsControls.spacing = 12
         graphicsControls.addArrangedSubview(controlGroup("Crisp", crispPicker))
         graphicsControls.addArrangedSubview(controlGroup("Resolution", resolutionPicker))
-        let enter = UIButton(type: .system)
-        enter.setTitle("Full screen", for: .normal)
-        enter.addTarget(self, action: #selector(toggleFullscreen), for: .touchUpInside)
-        enter.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-        row.addArrangedSubview(enter)
         mute.setTitle(muted ? "Unmute" : "Mute", for: .normal)
         mute.addTarget(self, action: #selector(toggleSound), for: .touchUpInside)
         row.addArrangedSubview(mute)
-        exitFullscreen.configuration = .gray()
-        exitFullscreen.configuration?.image = UIImage(systemName: "arrow.down.right.and.arrow.up.left")
-        exitFullscreen.accessibilityLabel = "Exit full screen"
-        exitFullscreen.addTarget(self, action: #selector(toggleFullscreen), for: .touchUpInside)
-        exitFullscreen.translatesAutoresizingMaskIntoConstraints = false
-        exitFullscreen.isHidden = true
+        fullscreenItem.target = self
+        fullscreenItem.action = #selector(toggleFullscreen)
+        realms.menu = realmMenu()
+        updateRail()
         sceneFPS.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
         sceneFPS.textColor = .white
         sceneFPS.backgroundColor = UIColor.black.withAlphaComponent(0.75)
@@ -154,7 +175,6 @@ final class PrototypeController: UIViewController {
         view.addSubview(sceneHost)
         view.addSubview(controls)
         view.addSubview(sceneFPS)
-        view.addSubview(exitFullscreen)
         let safe = view.safeAreaLayoutGuide
         windowedConstraints = [
             sceneHost.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
@@ -180,12 +200,9 @@ final class PrototypeController: UIViewController {
             controls.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
             controls.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
             controls.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -12),
-            exitFullscreen.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -6),
-            exitFullscreen.topAnchor.constraint(equalTo: safe.topAnchor),
-            exitFullscreen.widthAnchor.constraint(equalToConstant: 44),
-            exitFullscreen.heightAnchor.constraint(equalToConstant: 44),
+            // Mid-edge: the game's own HUD fills the corners.
             sceneFPS.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 6),
-            sceneFPS.centerYAnchor.constraint(equalTo: exitFullscreen.centerYAnchor)
+            sceneFPS.centerYAnchor.constraint(equalTo: view.centerYAnchor)
         ])
         NSLayoutConstraint.activate(windowedConstraints)
         status.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
@@ -214,17 +231,46 @@ final class PrototypeController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         sendGameInsets()
+        // The bar places its buttons after this view, so look again once it has.
+        DispatchQueue.main.async { [weak self] in self?.sendGameInsets() }
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.sendGameInsets() }
+    }
+
+    /// They can arrive or change without a layout pass (at launch, on a fold or a turn).
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        sendGameInsets()
+    }
+
+    /// The window's own insets, not the view's: those add the bar the buttons float in, which the game draws under.
+    /// Unfolded, the iPhone Duo leaves the button rail out of them, so the right one also clears the buttons themselves.
+    private var windowInsets: UIEdgeInsets {
+        guard fullscreen, let window = view.window else { return .zero }
+        var insets = window.safeAreaInsets
+        let buttons = (navigationItem.rightBarButtonItems ?? []).compactMap { $0.frame(in: window) }.filter { !$0.isEmpty }
+        if let left = buttons.map(\.minX).min(), left > window.bounds.midX {
+            insets.right = max(insets.right, window.bounds.maxX - left + 8)
+        }
+        return insets
+    }
+
+    private func updateRail() {
+        fullscreenItem.title = fullscreen ? "Exit full screen" : "Full screen"
+        fullscreenItem.image = UIImage(systemName: fullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+        navigationItem.rightBarButtonItems = nativeSelected ? [fullscreenItem, realms] : [fullscreenItem]
     }
 
     private func sendGameInsets(force: Bool = false) {
         guard game else { return }
         if nativeSelected {
-            let safe = fullscreen ? view.safeAreaInsets : .zero
-            nativeGame?.hudInsets = UIEdgeInsets(top: safe.top + (fullscreen ? 48 : 0),
-                                                 left: safe.left, bottom: safe.bottom, right: safe.right)
+            nativeGame?.hudInsets = windowInsets
             return
         }
-        let insets = fullscreen ? view.safeAreaInsets : .zero
+        let insets = windowInsets
         guard force || insets != lastGameInsets else { return }
         lastGameInsets = insets
         let values = [insets.top, insets.right, insets.bottom, insets.left].map { String(Double($0)) }
@@ -238,6 +284,7 @@ final class PrototypeController: UIViewController {
         muted.toggle()
         mute.setTitle(muted ? "Unmute" : "Mute", for: .normal)
         web.evaluateJavaScript("window.setGameMuted?.(\(muted))", completionHandler: nil)
+        updateNativeSound()
     }
 
     @objc private func toggleFullscreen() { setFullscreen(!fullscreen) }
@@ -248,7 +295,7 @@ final class PrototypeController: UIViewController {
         NSLayoutConstraint.deactivate(value ? windowedConstraints : fullscreenConstraints)
         NSLayoutConstraint.activate(value ? fullscreenConstraints : windowedConstraints)
         controls.isHidden = value
-        exitFullscreen.isHidden = !value
+        updateRail()
         sceneFPS.isHidden = !value || !game
         setNeedsStatusBarAppearanceUpdate()
         setNeedsUpdateOfHomeIndicatorAutoHidden()
@@ -257,7 +304,10 @@ final class PrototypeController: UIViewController {
 
     func setSceneActive(_ active: Bool) {
         sceneActive = active
-        if nativeSelected { nativeGame?.setRunning(active) }
+        if nativeSelected {
+            nativeGame?.setRunning(active)
+            updateNativeSound()
+        }
         else if game { web.evaluateJavaScript("window.setGameActive?.(\(active))", completionHandler: nil) }
     }
 
@@ -268,7 +318,8 @@ final class PrototypeController: UIViewController {
         nativeSelected = scenePicker.selectedSegmentIndex == 3
         game = scenePicker.selectedSegmentIndex != 0
         graphicsControls.isHidden = !game || nativeSelected
-        mute.isHidden = !game || nativeSelected
+        mute.isHidden = !game
+        updateRail()
         if nativeSelected {
             web.evaluateJavaScript("window.setGameActive?.(false)", completionHandler: nil)
             showNativeGame()
@@ -276,6 +327,7 @@ final class PrototypeController: UIViewController {
         }
         nativeGame?.setRunning(false)
         nativeGame?.isHidden = true
+        updateNativeSound()
         sceneFPS.isHidden = !fullscreen || !game
         lastGameInsets = nil
         status.text = "Waiting for frames…"
@@ -316,6 +368,90 @@ final class PrototypeController: UIViewController {
         web.loadFileURL(url, allowingReadAccessTo: url)
     }
 
+    /// Jump into any World Tree realm, as any class (the native Metal scene only).
+    private func realmMenu() -> UIMenu {
+        let places = [("camp", "Dream camp"), ("bifrost", "Bifröst"), ("niflheim", "Niflheim"), ("jotunheim", "Jötunheim"),
+                      ("svartalfheim", "Svartalfheim"), ("muspelheim", "Muspelheim"), ("helheim", "Helheim")]
+        let classes = [("melee", "Melee"), ("range", "Ranged"), ("magic", "Magic"), ("keeper", "Keeper")]
+        let heroes = classes.map { id, name in
+            UIAction(title: name, state: id == realmHero ? .on : .off) { [weak self] _ in
+                guard let self else { return }
+                self.realmHero = id
+                self.realms.menu = self.realmMenu()
+            }
+        }
+        let starts = places.map { id, name in
+            UIAction(title: name) { [weak self] _ in
+                guard let self else { return }
+                self.nativeGame?.startRealm(id, hero: self.realmHero)
+            }
+        }
+        return UIMenu(children: [UIMenu(title: "Play as", options: [.displayInline, .singleSelection], children: heroes),
+                                 UIMenu(title: "Go to", options: .displayInline, children: starts)])
+    }
+
+    /// The Metal game's sound plays through the app's own engine while it is on screen and not muted.
+    private func updateNativeSound() {
+        guard nativeSelected, sceneActive, !muted, let game = nativeGame else {
+            nativeSound?.close()
+            nativeSound = nil
+            return
+        }
+        guard nativeSound == nil else { return }
+        nativeSound = SoundEngine { [weak game] method, name, done in game?.renderAudio(method, name, done: done) }
+        for json in soundLoops.values { nativeSound?.handleHostMessage(json) }
+    }
+
+    private let impacts: [String: UIImpactFeedbackGenerator] = [
+        "impact": .init(style: .light), "impactMedium": .init(style: .medium), "impactHeavy": .init(style: .heavy),
+        "rigid": .init(style: .rigid), "soft": .init(style: .soft)
+    ]
+    private let notifications = UINotificationFeedbackGenerator()
+    private let selections = UISelectionFeedbackGenerator()
+
+    private func playHaptic(_ kind: String) {
+        switch kind {
+        case "success": notifications.notificationOccurred(.success)
+        case "warning": notifications.notificationOccurred(.warning)
+        case "error": notifications.notificationOccurred(.error)
+        case "selection": selections.selectionChanged()
+        default: (impacts[kind] ?? impacts["impact"])?.impactOccurred()
+        }
+    }
+
+    private struct Feedback: Decodable {
+        struct Pulse: Decodable { let style: String; let delayMs: Double }
+        let pulses: [Pulse]
+    }
+    /// Counts feedback messages: a new one cuts off the last one's later pulses.
+    private var feedbackCount = 0
+    private static let watchesFeedback = ProcessInfo.processInfo.arguments.contains("--audio-watch")
+
+    /// What the native game posts: vibrations are played here, the rest goes to the sound engine.
+    private func handleNativeMessage(_ json: String) {
+        // The game checks its own VIBRATION setting before it sends any.
+        if json.hasPrefix("{\"type\":\"feedback\"") {
+            guard sceneActive, let feedback = try? JSONDecoder().decode(Feedback.self, from: Data(json.utf8)) else { return }
+            if Self.watchesFeedback { print("[AudioWatch] vibration:", feedback.pulses.map(\.style).joined(separator: ", ")) }
+            feedbackCount += 1
+            let count = feedbackCount
+            for pulse in feedback.pulses {
+                if pulse.delayMs <= 0 { playHaptic(pulse.style); continue }
+                DispatchQueue.main.asyncAfter(deadline: .now() + pulse.delayMs / 1000) { [weak self] in
+                    guard let self, self.feedbackCount == count, self.sceneActive else { return }
+                    self.playHaptic(pulse.style)
+                }
+            }
+            return
+        }
+        playNativeSound(json)
+    }
+
+    private func playNativeSound(_ json: String) {
+        for kind in ["ambience", "music"] where json.hasPrefix("{\"type\":\"\(kind)\"") { soundLoops[kind] = json }
+        nativeSound?.handleHostMessage(json)
+    }
+
     private func showNativeGame() {
         status.text = "Starting native Metal Night 8…"
         sceneFPS.isHidden = !fullscreen
@@ -324,7 +460,10 @@ final class PrototypeController: UIViewController {
             if let existing = nativeGame {
                 native = existing
             } else {
-                native = try NativeGameView(resource: "NativeGame")
+                HermesEngine.use()
+                native = try NativeGameView(resource: "NativeGame", post: { [weak self] json in self?.handleNativeMessage(json) })
+                // 60 keeps the phone cool in a long session; `--120` is for pacing and GPU runs.
+                native.setMaxRate(ProcessInfo.processInfo.arguments.contains("--120") ? 120 : 60)
                 native.translatesAutoresizingMaskIntoConstraints = false
                 sceneHost.addSubview(native)
                 NSLayoutConstraint.activate([
@@ -341,6 +480,7 @@ final class PrototypeController: UIViewController {
                 }
                 nativeGame = native
             }
+            updateNativeSound()
             native.isHidden = false
             sceneHost.bringSubviewToFront(native)
             native.hdr = toggle.isOn
@@ -439,15 +579,7 @@ final class PrototypeController: UIViewController {
             return
         }
         if game, body["type"] as? String == "haptic", sceneActive, let kind = body["kind"] as? String {
-            switch kind {
-            case "success": UINotificationFeedbackGenerator().notificationOccurred(.success)
-            case "warning": UINotificationFeedbackGenerator().notificationOccurred(.warning)
-            case "error": UINotificationFeedbackGenerator().notificationOccurred(.error)
-            case "selection": UISelectionFeedbackGenerator().selectionChanged()
-            default:
-                let style: UIImpactFeedbackGenerator.FeedbackStyle = kind == "impactHeavy" ? .heavy : kind == "impactMedium" ? .medium : kind == "rigid" ? .rigid : kind == "soft" ? .soft : .light
-                UIImpactFeedbackGenerator(style: style).impactOccurred()
-            }
+            playHaptic(kind)
             return
         }
         if game, body["gameStats"] as? Bool == true {

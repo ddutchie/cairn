@@ -1,4 +1,4 @@
-import { BEDS, TRAVEL, HOUSEHOLDS } from "./refuge";
+import { BEDS, TRAVEL, HOUSEHOLDS, tentBerth } from "./refuge";
 export { HOUSEHOLDS } from "./refuge";
 import { CYCLE_FRAMES, DUSK_FRAC, NIGHT_FRAC } from "../tuning";
 import { SQUARE_R, doorOf, type WorkRoute, type Village, type VillageDressing } from "./village";
@@ -66,7 +66,7 @@ export function residentsAt(v: Village, tick: number, dressing?: VillageDressing
   });
 }
 
-/** Follow the village bearing, then circle the hearth to the assigned bed. */
+/** Follow the village bearing, then circle the hearth, outside the tent, to the assigned bed. */
 export function localsAt(v: Village, tick: number, dressing?: VillageDressing | null) {
   if (!v.burned) return residentsAt(v, tick, dressing);
   return (v.refuge ?? []).map((elapsed, index) => {
@@ -76,7 +76,7 @@ export function localsAt(v: Village, tick: number, dressing?: VillageDressing | 
     const at = (t: number) => {
       const a = v.bearing + turn * ramp((t - .55) / .45);
       const radius = 168 + index * 25;
-      const r = radius + (Math.hypot(bed.x, bed.y) - 11 - radius) * ramp(t / .65);
+      const r = Math.max(tentBerth(a), radius + (Math.hypot(bed.x, bed.y) - 11 - radius) * ramp(t / .65));
       return { x: Math.cos(a) * r, y: Math.sin(a) * r };
     };
     const { x, y } = at(u), next = at(u + .002);

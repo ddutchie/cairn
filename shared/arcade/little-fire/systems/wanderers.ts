@@ -17,7 +17,7 @@ import type { SimCtx } from "./ctx";
 
 export type WandererCtx = Pick<SimCtx,
   | "H" | "W" | "addScore" | "banner" | "boons" | "burst" | "calm" | "campTopUps" | "cancel" | "cozyMode"
-  | "currentZone" | "edgeEvent" | "enemies" | "events" | "fire" | "groundHeight" | "hero" | "heroAttackDamage"
+  | "campTalk" | "currentZone" | "lastTrip" | "edgeEvent" | "enemies" | "events" | "fire" | "groundHeight" | "hero" | "heroAttackDamage"
   | "heroChopDamage" | "heroClass" | "hud" | "keys" | "moveTarget" | "nextId" | "npcTrade" | "npcUnlock" | "npcs"
   | "particles" | "phase" | "pops" | "projectiles" | "rand" | "rimNomad" | "setRimNomadSay" | "soundAt"
   | "soundRand" | "state" | "syncUpgradeStats" | "t" | "torches" | "tradesMade" | "unlockForgedWeapon" | "heroClass" | "hasSkill" | "relicLevel" | "fireLightRadius" | "day"
@@ -28,6 +28,8 @@ export class WandererSystem {
 
   moments = new CampMoments();
   wispCd = 0;
+  /** The trip each camp has already had its say about. */
+  private readonly heard = new Map<WandererCamp, object>();
 
   /** Who is babbling right now (one line per speaker), and what is left to say. */
   babbles: { who: object; voice: VoiceName; at: { x: number; y: number }; plan: BabbleStep[]; question: boolean; next: number }[] = [];
@@ -149,7 +151,7 @@ export class WandererSystem {
       npc.stackFuel += gain;
       this.ctx.campTopUps++;
       this.ctx.addScore(35);
-      this.ctx.events.push("feed");
+      this.ctx.events.push("torch-plant");
       this.voice(npc.id, npc, "huh");
       this.setNpcSay(npc, `GOOD TIMBER! THAT KEEPS LV${npc.level} BURNING BRIGHT.`, 180, 12);
       this.ctx.pops.push({
@@ -260,6 +262,10 @@ export class WandererSystem {
           this.setNpcSay(n, n.say, 220);
         }
         this.ctx.addScore(50);
+      } else if (d < 85 && n.sayTimer <= 0 && !this.ctx.npcTrade && this.ctx.lastTrip && this.heard.get(n) !== this.ctx.lastTrip) {
+        this.heard.set(n, this.ctx.lastTrip);
+        const talk = this.ctx.campTalk(this.ctx.npcs.indexOf(n));
+        if (talk) this.setNpcSay(n, talk, 220);
       }
       if (d < 64) {
         // NPC turns to face the hero when you visit their camp

@@ -52,21 +52,14 @@ Requires Xcode with the tvOS SDK installed, an Apple Developer account (free or 
    - Choose your **Team** (and customize the Bundle Identifier if needed, e.g. `com.<yourname>.alittlefire.tv`).
 4. Pick your paired **Apple TV** in the Xcode run destination dropdown and press **⌘R**.
 
+The game script runs in Hermes, from the copy CocoaPods fetched for the Cairn app: run `npx pod-install` in
+`mobile/` once if `mobile/ios/Pods/hermes-engine` is missing. The build compiles the script to bytecode.
+Launch with `--engine jsc` to run it in JavaScriptCore instead.
+
 ### Verify tvOS compilation from the terminal (without signing)
 ```bash
-xcrun -sdk appletvos swiftc -swift-version 6 -target arm64-apple-tvos17.0 \
-  -parse-as-library -module-cache-path /tmp/tvos-mc -o /tmp/alittlefire-tv-bin \
-  -framework UIKit -framework AVFoundation -framework Metal -framework MetalFX \
-  -framework JavaScriptCore -framework GameController -framework QuartzCore \
-  prototypes/little-fire-tv/tvOSApp.swift \
-  prototypes/little-fire-tv/GameControllerDriver.swift \
-  prototypes/little-fire-tv/SaveStore.swift \
-  prototypes/little-fire-tv/SoundEngine.swift \
-  mobile/modules/native-arcade/ios/NativeGameView.swift \
-  mobile/modules/native-arcade/ios/NativeGameShaders.swift \
-  mobile/modules/native-arcade/ios/NativeRayScene.swift \
-  mobile/modules/native-arcade/ios/NativeGameScript.swift \
-  mobile/modules/native-arcade/ios/NativeGPUTimers.swift
+xcodebuild -project prototypes/little-fire-tv/ALittleFireTV.xcodeproj -scheme ALittleFireTV \
+  -destination generic/platform=tvOS -derivedDataPath /tmp/alittlefire-tv-dd CODE_SIGNING_ALLOWED=NO build
 ```
 
 ---

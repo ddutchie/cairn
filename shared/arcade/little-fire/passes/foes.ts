@@ -50,7 +50,7 @@ export function drawFoes(f: FoesFrame): void {
   const seen = new Map<number, LiveFoe>();
   const darkness = clamp((1 - s.daylight) / 0.84, 0, 1);
   if (!s.cozyMode) for (const e of s.enemies) {
-    if (e.hp <= 0 || (e.x - cx) ** 2 + (e.y - cy) ** 2 > propR2) continue;
+    if (e.hp <= 0 || (e.x - cx) * (e.x - cx) + (e.y - cy) * (e.y - cy) > propR2) continue;
     const reveal = s.cutaway;
     const rise = reveal?.foeId === e.id && !s.calm ? clamp((reveal.t / reveal.len - 0.15) / 0.32, 0, 1) : 1;
     const bob = -28 * (1 - rise * rise * (3 - 2 * rise));

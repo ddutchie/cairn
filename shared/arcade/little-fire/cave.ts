@@ -1,4 +1,5 @@
 import type { CaveGrowth } from "./cave-habitats";
+import type { TileStage } from "./stage";
 import { bucketCaveScenery, nearbyCaveScenery } from "./cave-scenery";
 import { collapseRuin } from "./cave-ruins";
 import { CAVE_STEP, CHAMBER_NAMES, COMBAT_CHAMBERS, chamberRelief, type ChamberKind } from "./cave-relief";
@@ -2414,7 +2415,7 @@ const CRYSTAL_RADIUS = 3.5;
  * shrine, an unbroken pot, a ward stone, the sluice lever or a crystal cluster.
  * Shots fly past these; only walkers collide.
  */
-export function caveBodyAt(cave: ReturnType<typeof buildCave>, x: number, y: number): boolean {
+export function caveBodyAt(cave: Pick<TileStage, "gates" | "scenery" | "sluice">, x: number, y: number): boolean {
   const { scenery, sluice } = cave;
   for (const prop of nearbyCaveScenery(scenery.decor, x, y, 10)) {
     if (Math.abs(x - prop.x) < DECOR_HALF && Math.abs(y - prop.y) < DECOR_HALF - 1) return true;
