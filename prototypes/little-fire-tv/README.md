@@ -68,8 +68,9 @@ xcodebuild -project prototypes/little-fire-tv/ALittleFireTV.xcodeproj -scheme AL
 ```bash
 node scripts/run-little-fire-tv.js --phone=<device>   # name or id from `xcrun devicectl list devices`
 ```
-Builds the signed app, installs it and opens it. `--phone` on its own only builds. It takes the place of the
-connection test app (`prototypes/little-fire-link/`), which has the same identifier. Add `-- --felag` to have the
+Builds the signed app, installs it and opens it. `--phone` on its own only builds. If the connection
+test app (`prototypes/little-fire-link/`) is on the phone, delete it first: it has the same identifier, and iOS would
+reopen its SwiftUI window in the game, which stays black and then crashes. Add `-- --felag` to have the
 autopilot find a group and play. It runs in Hermes, as on Apple TV, at up to 60 frames a second.
 
 To play it on a phone that is not at hand, upload it to TestFlight, for internal testers only:
