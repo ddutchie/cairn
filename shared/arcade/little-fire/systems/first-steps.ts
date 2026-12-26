@@ -1,5 +1,5 @@
 /**
- * What a new player is told to do, one thing at a time: move, chop, feed the
+ * What a player is told to do in their first game on a device, one thing at a time: move, chop, feed the
  * fire. It only watches the run, so it asks for nothing already done, and it
  * is quiet from the first night on.
  */
@@ -34,6 +34,9 @@ const nearest = <T extends { x: number; y: number }>(from: { x: number; y: numbe
 
 export class FirstSteps {
   goal: Goal | null = null;
+  /** `on`: this is the first game on this device. */
+  constructor(private readonly on: boolean) {}
+
   private start?: { x: number; y: number };
   private moved = false;
   private gathered = false;
@@ -43,7 +46,7 @@ export class FirstSteps {
   private doneAt = -1;
 
   step(s: Run): void {
-    if (s.state !== "play") { this.goal = null; return; }
+    if (!this.on || s.state !== "play") { this.goal = null; return; }
     const { hero, fire } = s;
     if (!this.start) {
       this.start = { x: hero.x, y: hero.y };

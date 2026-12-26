@@ -1,3 +1,4 @@
+import { FirstSteps } from "./systems/first-steps";
 import { Autopilot, setupNight } from "./autopilot";
 import { CYCLE_FRAMES, NIGHT_FRAC, LittleFireSim } from "./sim";
 import { generateStandaloneWorld } from "./standalone-world";
@@ -51,6 +52,7 @@ export class AttractMode {
         // Cross dusk naturally so the clock initializes the real wave budget and boss.
         if (day !== 8) guest.cycleTick = Math.floor(CYCLE_FRAMES * NIGHT_FRAC) - 30;
       }
+      guest.firstSteps = new FirstSteps(false);
       // Distinguish guest terrain and pending worker results from ordinary run revisions.
       guest.worldVersion = 1_000_000 + this.index;
       this.guest = guest;

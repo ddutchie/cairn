@@ -1,6 +1,7 @@
 # Writes the Xcode project for the Mac and iPhone apps that can play with friends into the
 # folder given, and prints its path. The Apple TV app has its own project, ALittleFireTV.xcodeproj.
 require "fileutils"
+require "json"
 require "xcodeproj"
 
 output = ARGV.fetch(0)
@@ -52,8 +53,23 @@ add = lambda do |name, platform, version, sources, resources, settings|
   target
 end
 
+# The phone's icon in the sizes a Mac wants.
+icons = File.join(output, "Mac.xcassets")
+FileUtils.rm_rf(icons)
+FileUtils.mkdir_p(File.join(icons, "AppIcon.appiconset"))
+images = [16, 32, 128, 256, 512].product([1, 2]).map do |size, scale|
+  name = "#{size}@#{scale}x.png"
+  system("sips", "-z", *[(size * scale).to_s] * 2, File.join(__dir__, "Phone.xcassets/AppIcon.appiconset/icon.png"),
+         "--out", File.join(icons, "AppIcon.appiconset", name), out: File::NULL) or abort "Could not size the Mac icon"
+  { filename: name, idiom: "mac", size: "#{size}x#{size}", scale: "#{scale}x" }
+end
+info = { author: "xcode", version: 1 }
+File.write(File.join(icons, "Contents.json"), JSON.generate({ info: info }))
+File.write(File.join(icons, "AppIcon.appiconset/Contents.json"), JSON.generate({ images: images, info: info }))
+
 script, logo = %w[NativeGame.js steam-logo.png].map { |name| File.join(native, name) }
-mac = add.("ALittleFireMac", :osx, "14.0", shared + here.(%w[PerfOverlay.swift main.swift]) + engine, [script, logo], {
+mac = add.("ALittleFireMac", :osx, "14.0", shared + here.(%w[PerfOverlay.swift main.swift]) + engine, [script, logo, icons], {
+  "ASSETCATALOG_COMPILER_APPICON_NAME" => "AppIcon",
   "CODE_SIGN_IDENTITY" => "Apple Development",
   "CODE_SIGN_ENTITLEMENTS" => entitlements.("ALittleFireMac", sandbox),
   "ENABLE_HARDENED_RUNTIME" => "YES",

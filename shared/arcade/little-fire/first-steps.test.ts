@@ -1,11 +1,11 @@
 import { expect, it } from "vitest";
 import { DEMO_DATA } from "../pixel/arcade-data";
 import type { Cam3D } from "../pixel/raster3d";
-import { drawBearings, type Bearing, type CompassFrame } from "./passes/hud/compass";
-import { LittleFireSim } from "./sim";
+import { drawBearings, onRing, type Bearing, type CompassFrame } from "./passes/hud/compass";
+import { LittleFireSim, type LittleFireSpec } from "./sim";
 
-function fresh() {
-  const sim = new LittleFireSim({ width: 230, height: 330, projects: DEMO_DATA.projects, inputMode: "touch" });
+function fresh(stored: Partial<LittleFireSpec> = {}) {
+  const sim = new LittleFireSim({ width: 230, height: 330, projects: DEMO_DATA.projects, inputMode: "touch", ...stored });
   sim.startGame("range");
   sim.step();
   return sim;
@@ -49,6 +49,23 @@ it("asks for nothing already done, and only shows how to move after day 1", () =
   later.hero.x += 30;
   later.step();
   expect(goal(later)).toBeNull();
+});
+
+it("says nothing once this device has seen a game", () => {
+  expect(goal(fresh({ best: 40 }))).toBeNull();
+  const sim = fresh();
+  sim.best = 40;
+  sim.startGame("range");
+  sim.step();
+  expect(goal(sim)).toBeNull();
+});
+
+it("puts what is behind on the row below, on the side it is on", () => {
+  const cam = { fx: 0, fy: 1, rx: 1, ry: 0 } as Cam3D;
+  expect(onRing(cam, 0, 1)).toEqual({ along: 0, behind: false });
+  expect(onRing(cam, 0.01, -1)).toMatchObject({ along: expect.closeTo(0, 1), behind: true });
+  expect(onRing(cam, 1, -1)).toEqual({ along: expect.closeTo(0.5), behind: true });
+  expect(onRing(cam, -1, -1)).toEqual({ along: expect.closeTo(-0.5), behind: true });
 });
 
 it("never writes one compass label over another, and gives way to the most pressing", () => {

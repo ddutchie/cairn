@@ -1029,7 +1029,9 @@ export class LittleFireSim implements RendererPort {
   private waveBudget = 0;
 
   /** What a new player is told to do next. */
-  firstSteps = new FirstSteps();
+  firstSteps = new FirstSteps(false);
+  /** Nothing is stored on this device but, at most, a first day. */
+  private readonly newPlayer: boolean;
   bannerText = "";
   bannerColor = "#fff2a0";
   bannerTimer = 0;
@@ -1091,6 +1093,7 @@ export class LittleFireSim implements RendererPort {
       this.saveNotice = "YOUR SAVED RUN COULD NOT BE LOADED BY THIS VERSION";
       this.pendingSave = null;
     }
+    this.newPlayer = this.best === 0 && (check.status === "ok" ? check.save.day === 1 : spec.save == null);
     this.buildWorld();
   }
 
@@ -1779,7 +1782,7 @@ export class LittleFireSim implements RendererPort {
     this.savedRun = null;
     this.saveNotice = null;
     this.confirmNewRun = false;
-    this.firstSteps = new FirstSteps();
+    this.firstSteps = new FirstSteps(this.newPlayer && this.best === 0);
     this.caveExitConfirm = false;
     this.caveExitFocus = "stay";
     this.valhallaRun = this.valhallaReached && this.valhallaMode;

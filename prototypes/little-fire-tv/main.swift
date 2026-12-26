@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Metal
 
 @MainActor
 final class PrototypeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
@@ -12,6 +13,11 @@ final class PrototypeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
     private let saveStore = SaveStore()
     /// Only the signed app (`--app`) may use Game Center.
     private lazy var link: GameLink? = Bundle.main.bundleIdentifier == nil ? nil : GameLink { [weak self] json in self?.gameView?.tell(json) }
+    /// High quality and 3x through TAAU are for a GPU that traces rays in hardware (M3 on).
+    /// Older ones start as an A15 Apple TV: shadow maps, 2x.
+    private static let startingGraphics: [String: Any] =
+        MTLCreateSystemDefaultDevice()?.supportsFamily(.apple9) == true
+            ? ["quality": "high", "crisp": 3, "res3d": "full", "upscale": true, "taa": true] : ["device": "a15"]
     private let scriptPath: String
     private let audioDir: URL?
 
@@ -48,7 +54,7 @@ final class PrototypeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
             "inputMode": "pointer",
             "standalone": true,
             "best": saveStore.best,
-            "fx": saveStore.fx ?? ["crisp": 0],
+            "fx": saveStore.fx ?? Self.startingGraphics,
         ]
         if link != nil { boot["link"] = GameLink.boot }
         if let saved = saveStore.save {

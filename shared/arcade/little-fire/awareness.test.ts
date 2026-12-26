@@ -33,12 +33,10 @@ it.each([6, 9])("keeps one camera-relative hearth warning on night %i", day => {
   sim.fire.hitNotice = 1;
   hit();
   expect(sim.fire.hitNotice).toBe(60);
-  expect(compass(sim, 1).slice(-2)).toEqual([">", "FIRE HIT!"]);
-  expect(compass(sim, -1).slice(-2)).toEqual(["<", "FIRE HIT!"]);
-  expect(compass(sim, 1).filter(label => label === "FIRE HIT!")).toHaveLength(1);
+  for (const side of [1, -1]) expect(compass(sim, side).filter(label => label.includes("HIT!"))).toEqual(["FIRE HIT! BEHIND"]);
   sim.fire.hitNotice = 1;
   sim["clockSystem"].stepClock();
-  expect(compass(sim, 1)).not.toContain("FIRE HIT!");
+  expect(compass(sim, 1).join()).not.toContain("FIRE HIT!");
 });
 
 it("guides low fuel recovery without repeating alerts or overriding hits", () => {

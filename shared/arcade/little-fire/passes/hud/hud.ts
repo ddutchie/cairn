@@ -93,7 +93,7 @@ export function drawHud(f: HudFrame): void {
     f.rect(f.W - edge, edge, edge, f.H - edge * 2, "#a8eaff", a);
   }
 
-  f.band(0, ty + 32, 0.65);
+  f.band(0, ty + 40, 0.65);
 
   const phaseCol = s.phase === "day" ? "#fff2a0" : s.phase === "dusk" ? "#ff9e44" : "#8fb8ff";
   const weatherTag = s.weather === "blizzard" ? " · BLIZZARD" : s.weather === "mist" ? " · MIST" : s.weather === "ash" ? " · ASH" : s.weather === "snow" ? " · SNOW" : s.weather === "storm" ? " · STORM" : s.weather === "squall" ? " · RAIN" : s.weather === "breeze" ? " · WIND" : "";
@@ -188,17 +188,17 @@ export function drawHud(f: HudFrame): void {
     const label = s.chill >= 0.75 ? `FREEZING ${pct}% · SEEK FIRE` : `CHILL ${pct}%`;
     const bw = textWidth(label) + 10;
     const bx = Math.round(frameRect.content.cx - bw / 2);
-    const by = ty + 43;
+    const by = ty + 51;
     f.rect(bx, by, bw, 10, INK, 0.72);
     f.textC(label, frameRect.content.cx, by + 2, s.chill >= 0.75 ? "#a8eaff" : "#c7e4ff");
   }
   const chillOff = showChill ? 12 : 0;
 
-  const boss = drawBossBar(f, frameRect, ty + 44 + chillOff, bossBarName(s.day));
+  const boss = drawBossBar(f, frameRect, ty + 52 + chillOff, bossBarName(s.day));
 
   // What to do next has a row of its own over the news, for as long as a new player needs it.
   const goal = s.state === "play" ? s.firstSteps.goal : null;
-  const goalY = (boss ? ty + 60 : ty + 43) + chillOff;
+  const goalY = (boss ? ty + 68 : ty + 51) + chillOff;
   const bannerY = goalY + (goal ? drawGoal(f, goal, goalY, frameRect.content) : 0);
   if (s.bannerTimer > 0) {
     f.bannerBar(bannerY, s.bannerText, s.bannerColor, 0.6, 38, frameRect.content.cx, {
@@ -223,7 +223,7 @@ export function drawHud(f: HudFrame): void {
   // action dome under the retry dock.
   if (s.state === "over") return;
 
-  if (s.gustWarn > 0) drawGustWarning(f, frameRect, (boss ? ty + 77 : ty + 60) + chillOff + (story ? 15 : 0));
+  if (s.gustWarn > 0) drawGustWarning(f, frameRect, (boss ? ty + 85 : ty + 68) + chillOff + (story ? 15 : 0));
 
   // Claim Edge Event, Trade Bram, Trade/Top-up NPC, Feed/Light Main Fire, OR Place Portable Torch button
   const ev = s.nearbyEdgeEvent;
@@ -273,7 +273,7 @@ export function drawHud(f: HudFrame): void {
       shape: "chamfer", bg: "#255372", accent: npc.accent, fg: "#fff2a0", keyBadge: kbE, depth: 3,
     });
   } else if (s.promptWindbreak) {
-    f.bevelButton(s.feedButtonRect(), `BUILD WINDBREAK · ${WINDBREAK_COST} WOOD`, {
+    f.bevelButton(s.feedButtonRect(), `WINDBREAK · ${WINDBREAK_COST} WOOD`, {
       shape: "chamfer", bg: "#2b4560", accent: "#c9e6ff", fg: "#fff2a0", keyBadge: kbE, pulse: !s.calm && ((s.t >> 4) & 1) === 1, depth: 3,
     });
   } else if (s.canFeedFire) {
@@ -295,7 +295,7 @@ export function drawHud(f: HudFrame): void {
     });
   } else if (s.canPlaceTorch) {
     const fb = s.feedButtonRect();
-    f.bevelButton(fb, "PLACE TORCH · 2 WOOD", { shape: "chamfer", bg: "#6c3f1c", accent: "#ffb347", fg: "#fff2a0", keyBadge: kbE, depth: 3 });
+    f.bevelButton(fb, "TORCH · 2 WOOD", { shape: "chamfer", bg: "#6c3f1c", accent: "#ffb347", fg: "#fff2a0", keyBadge: kbE, depth: 3 });
   } else if (s.nearbyCozyPenguin) {
     const fb = s.feedButtonRect();
     f.bevelButton(fb, "SIT WITH PENGUIN", { shape: "chamfer", bg: "#24465e", accent: "#c7e4ff", fg: "#fff2a0", keyBadge: kbE, depth: 3 });
@@ -307,11 +307,10 @@ export function drawHud(f: HudFrame): void {
 
 /** The next thing to do, large, and how to steer with a finger. Returns the height it takes. */
 function drawGoal(f: HudFrame, goal: Goal, y: number, content: ReturnType<typeof hudFrame>["content"]): number {
-  const s = f.sim, scale = textWidth(goal.text, 2) + 16 <= content.rx - content.lx ? 2 : 1;
-  const w = textWidth(goal.text, scale) + 14, h = scale * 5 + 8, x = Math.round(content.cx - w / 2);
+  const s = f.sim, w = textWidth(goal.text) + 14, h = 13, x = Math.round(content.cx - w / 2);
   f.rect(x, y, w, h, INK, 0.8);
   f.rect(x, y, 2, h, GOAL_COLOR);
-  f.textC(goal.text, content.cx + 1, y + 4, GOAL_COLOR, scale);
+  f.textC(goal.text, content.cx + 1, y + 4, GOAL_COLOR);
   if (goal.kind === "move" && s.controllerMode === "none" && s.inputMode === "touch") {
     // A thumb sliding out from where it was put down.
     const cx = Math.round(content.cx), cy = Math.round(f.H * 0.72), reach = s.calm ? 14 : Math.min(1, ((s.t % 90) / 50)) * 16;
