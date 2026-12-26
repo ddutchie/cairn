@@ -317,11 +317,11 @@ CONTINUE plays the saved run at once. It used to show the run behind the title f
 
 ### First steps
 
-`systems/first-steps.ts` watches day 1 of the first game on a device (no best score, and no save past day 1) and names one thing to do at a time: move, walk to a tree, chop, pick up the wood, take it to the fire, feed it. It asks for nothing the player has already done, and is silent from the first night. The line is drawn under the compass (`drawGoal`), and the thing it means has a gold pointer over it and a gold picture on the compass.
+`systems/first-steps.ts` watches day 1 of the first game on a device (no best score, and no save past day 1) and names one thing to do at a time: move, walk to a tree, chop, pick up the wood, take it to the fire, feed it. It asks for nothing the player has already done, and is silent from the first night. The line is drawn under the top rows (`drawGoal`), and the thing it means has a gold pointer over it and a gold picture on the compass.
 
 ### Compass
 
-`passes/hud/compass.ts`: a ring seen flattened, with N, E, S and W and a picture for each kind of place. What is ahead is on the top row, what is behind on the row under it, on the side it is on, and its words say BEHIND. The most pressing thing keeps its words when two would overlap.
+`passes/hud/compass.ts`: pictures round the edges of the play area, with N, E, S and W. Each stands where a line from the hero to its place leaves the screen, so what is behind is at the bottom. A place in sight has none, unless it is a warning. Pictures that would touch slide apart along the edge, and the most pressing keeps its words when two would overlap.
 
 ### Old saves
 

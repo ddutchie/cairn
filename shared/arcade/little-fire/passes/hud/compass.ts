@@ -1,16 +1,18 @@
 /**
- * The compass: a ring seen flattened, across the top of the screen. The way the
- * camera faces is the middle of the top row, and what is behind is on the row
- * under it, as it is on the ground. Each place has its own picture.
+ * The compass: pictures round the edges of the play area, each where a line from
+ * the hero to its place leaves the screen, so walking towards it is walking there.
+ * A place already in sight needs none.
  */
 import { textWidth } from "../../../pixel/font";
 import { clamp } from "../../../pixel/kinds";
 import { INK } from "../../../pixel/painter";
-import type { Cam3D } from "../../../pixel/raster3d";
-import { compassAngle, type CompassMarker } from "../../../pixel/ui";
+import type { CompassMarker } from "../../../pixel/ui";
 import type { FrameCtx } from "../frame";
 
-export type CompassFrame = Pick<FrameCtx, "rect" | "text" | "textC">;
+export type CompassFrame = Pick<FrameCtx, "rect" | "text">;
+type Point = { x: number; y: number };
+/** The play area's edges, for the middles of the pictures. */
+export interface Edges { l: number; t: number; r: number; b: number }
 
 /** Five by five, a row of the picture to each word. */
 export const COMPASS_ICONS = {
@@ -34,63 +36,92 @@ export interface Bearing extends CompassMarker {
 }
 
 const CARDINALS = [["N", 0, 1], ["E", 1, 0], ["S", 0, -1], ["W", -1, 0]] as const;
-const ROW = 8;
-export const COMPASS_HEIGHT = ROW * 2 + 1;
-
-/** Where a direction falls on the ring: along a row from -1 to 1, ahead or behind. */
-export function onRing(cam: Cam3D, dx: number, dy: number): { along: number; behind: boolean } {
-  const k = compassAngle(cam, dx, dy) / (Math.PI / 2), behind = Math.abs(k) > 1;
-  return { along: behind ? Math.sign(k) * (2 - Math.abs(k)) : k, behind };
-}
+/** Pictures sharing an edge stand at least this far apart. */
+const APART = 10;
 
 const rank = (m: Bearing) => m.priority ? 3 : m.goal ? 2 : m.hot ? 1 : 0;
 
-export function drawBearings(
-  f: CompassFrame, cam: Cam3D, markers: readonly Bearing[], from: { x: number; y: number },
-  { y, lx, rx, minDist, pulse }: { y: number; lx: number; rx: number; minDist: number; pulse: boolean },
-): void {
-  if (rx - lx < 24) return;
-  const mid = (lx + rx) / 2, half = (rx - lx) / 2 - 6;
-  const at = (dx: number, dy: number) => {
-    const { along, behind } = onRing(cam, dx, dy);
-    return { x: Math.round(mid + along * half), top: y + (behind ? ROW : 0), behind };
-  };
-  f.rect(lx, y, rx - lx, COMPASS_HEIGHT, INK, 0.55);
-  // The hero, between what is ahead and what is behind.
-  f.rect(lx, y + ROW, rx - lx, 1, "#8b98bc", 0.35);
-  f.rect(Math.round(mid) - 2, y + ROW, 5, 1, "#ffffff");
-  f.rect(Math.round(mid), y + ROW - 1, 1, 1, "#ffffff");
+/** How far round the edges, clockwise from the top left, a line from `from` leaves them. */
+export function edgeAt({ l, t, r, b }: Edges, from: Point, dx: number, dy: number): number {
+  const w = r - l, h = b - t;
+  const x = clamp(from.x, l, r), y = clamp(from.y, t, b);
+  const kx = dx ? ((dx > 0 ? r : l) - x) / dx : Infinity, ky = dy ? ((dy > 0 ? b : t) - y) / dy : Infinity;
+  if (ky <= kx) return dy < 0 ? x + dx * ky - l : w + h + r - (x + dx * ky);
+  return dx > 0 ? w + y + dy * kx - t : w * 2 + h + b - (y + dy * kx);
+}
 
-  // Places from the most to the least pressing: the first keeps its words.
-  const words: [number, number][] = [];
+export function pointAt({ l, t, r, b }: Edges, along: number): Point & { side: "top" | "right" | "bottom" | "left" } {
+  const w = r - l, h = b - t, round = (w + h) * 2, k = ((along % round) + round) % round;
+  if (k < w) return { x: Math.round(l + k), y: t, side: "top" };
+  if (k < w + h) return { x: r, y: Math.round(t + k - w), side: "right" };
+  if (k < w * 2 + h) return { x: Math.round(r - (k - w - h)), y: b, side: "bottom" };
+  return { x: l, y: Math.round(b - (k - w * 2 - h)), side: "left" };
+}
+
+export function drawBearings(
+  f: CompassFrame, markers: readonly Bearing[], from: Point,
+  { edges, minDist, pulse, project }: {
+    edges: Edges; minDist: number; pulse: boolean;
+    /** Where a spot on the ground is on the screen; null behind the camera. */
+    project: (x: number, y: number) => Point | null;
+  },
+): void {
+  const hero = project(from.x, from.y);
+  if (!hero || edges.r - edges.l < 40 || edges.b - edges.t < 40) return;
+  // A step that way, since the place itself may be behind the camera.
+  const toward = (dx: number, dy: number): number | null => {
+    const d = Math.hypot(dx, dy) || 1, step = project(from.x + (dx / d) * 12, from.y + (dy / d) * 12);
+    return step && edgeAt(edges, hero, step.x - hero.x, step.y - hero.y);
+  };
+  const inSight = (m: Point) => {
+    const p = project(m.x, m.y);
+    return !!p && p.x > edges.l && p.x < edges.r && p.y > edges.t && p.y < edges.b;
+  };
+
+  // Places from the most to the least pressing: the first keeps its spot and its words.
+  const boxes: { l: number; t: number; r: number; b: number }[] = [];
+  const free = (l: number, t: number, r: number, b: number) => !boxes.some(it => l < it.r && r > it.l && t < it.b && b > it.t);
+  const spots: Point[] = [];
+  const clear = (p: Point) => spots.every(it => Math.abs(it.x - p.x) >= APART || Math.abs(it.y - p.y) >= APART);
   const placed = markers
-    .filter(m => m.priority || Math.hypot(m.x - from.x, m.y - from.y) >= minDist)
+    .filter(m => m.priority || (Math.hypot(m.x - from.x, m.y - from.y) >= minDist && !inSight(m)))
     .sort((a, b) => rank(b) - rank(a))
-    .map(m => {
-      const spot = at(m.x - from.x, m.y - from.y);
-      const text = spot.behind ? `${m.label} BEHIND` : m.label;
-      let label: number | null = null;
-      if (m.priority || m.goal || m.showLabel || m.hot) {
-        const w = textWidth(text) / 2, cx = clamp(spot.x, lx + w, rx - w);
-        if (!words.some(([l, r]) => cx - w < r + 5 && cx + w > l - 5)) { words.push([cx - w, cx + w]); label = cx; }
-      }
-      return { m, ...spot, text, label };
+    .flatMap(m => {
+      const along = toward(m.x - from.x, m.y - from.y);
+      if (along === null) return [];
+      let spot = pointAt(edges, along);
+      for (let i = 1; !clear(spot) && i <= 12; i++) spot = pointAt(edges, along + Math.ceil(i / 2) * APART * (i % 2 ? 1 : -1));
+      spots.push(spot);
+      boxes.push({ l: spot.x - 4, t: spot.y - 4, r: spot.x + 5, b: spot.y + 5 });
+      return [{ m, spot }];
     });
+  const words = placed.map(({ m, spot: { x, y, side } }) => {
+    if (!(m.priority || m.goal || m.showLabel || m.hot)) return null;
+    const w = textWidth(m.label);
+    const at = side === "left" ? { x: x + 8, y: y - 2 } : side === "right" ? { x: x - 7 - w, y: y - 2 }
+      : { x: Math.round(clamp(x - w / 2, edges.l - 2, edges.r + 2 - w)), y: side === "top" ? y + 7 : y - 11 };
+    const box = [at.x - 2, at.y - 2, at.x + w + 1, at.y + 7] as const;
+    if (!free(...box)) return null;
+    boxes.push({ l: box[0], t: box[1], r: box[2], b: box[3] });
+    return { ...at, w };
+  });
 
   for (const [name, dx, dy] of CARDINALS) {
-    const { x, top } = at(dx, dy);
-    if (!placed.some(p => p.top === top && Math.abs(p.x - x) < 7)) f.textC(name, x, top + 2, name === "N" ? "#ffffff" : "#8b98bc");
+    const along = toward(dx, dy), p = along === null ? null : pointAt(edges, along);
+    if (!p || !free(p.x - 3, p.y - 4, p.x + 4, p.y + 5)) continue;
+    f.rect(p.x - 3, p.y - 4, 7, 9, INK, 0.45);
+    f.text(name, p.x - 1, p.y - 2, name === "N" ? "#ffffff" : "#aab6d6");
   }
   // The most pressing last, on top.
-  for (const { m, x, top, text, label } of placed.reverse()) {
-    const lit = !!(m.goal || m.hot) && pulse;
-    f.rect(x - 3, top + 1, 7, 7, lit ? m.col : INK, lit ? 0.4 : 0.85);
+  for (const [i, { m, spot: { x, y } }] of [...placed.entries()].reverse()) {
+    const lit = !!(m.goal || m.hot) && pulse, word = words[i];
+    f.rect(x - 4, y - 4, 9, 9, INK, 0.8);
+    if (lit) f.rect(x - 4, y - 4, 9, 9, m.col, 0.4);
     COMPASS_ICONS[m.icon].split(" ").forEach((row, j) => {
-      for (const run of row.matchAll(/#+/g)) f.rect(x - 2 + run.index, top + 2 + j, run[0].length, 1, m.col);
+      for (const run of row.matchAll(/#+/g)) f.rect(x - 2 + run.index, y - 2 + j, run[0].length, 1, m.col);
     });
-    if (label === null) continue;
-    const below = y + COMPASS_HEIGHT + 1, w = textWidth(text);
-    if (m.priority || m.goal) f.rect(Math.round(label - w / 2) - 2, below, w + 3, 8, INK, 0.85);
-    f.textC(text, label, below + 1, m.col);
+    if (!word) continue;
+    f.rect(word.x - 2, word.y - 2, word.w + 3, 9, INK, m.priority || m.goal ? 0.85 : 0.55);
+    f.text(m.label, word.x, word.y, m.col);
   }
 }

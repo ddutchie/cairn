@@ -14,7 +14,7 @@ import { actForDay, bossBarName } from "../../acts";
 import type { FrameCtx } from "../frame";
 import { inValhalla } from "../../oaths";
 import type { Goal } from "../../systems/first-steps";
-import { drawBearings, type Bearing } from "./compass";
+import { drawBearings, type Bearing, type Edges } from "./compass";
 import { drawOathPanel, drawStoryCard, drawNomadTrade, drawNpcTrade, drawNpcUnlock, getStoryCardRect } from "./overlays";
 
 export type HudFrame = Pick<FrameCtx,
@@ -93,7 +93,7 @@ export function drawHud(f: HudFrame): void {
     f.rect(f.W - edge, edge, edge, f.H - edge * 2, "#a8eaff", a);
   }
 
-  f.band(0, ty + 40, 0.65);
+  f.band(0, ty + 21, 0.65);
 
   const phaseCol = s.phase === "day" ? "#fff2a0" : s.phase === "dusk" ? "#ff9e44" : "#8fb8ff";
   const weatherTag = s.weather === "blizzard" ? " · BLIZZARD" : s.weather === "mist" ? " · MIST" : s.weather === "ash" ? " · ASH" : s.weather === "snow" ? " · SNOW" : s.weather === "storm" ? " · STORM" : s.weather === "squall" ? " · RAIN" : s.weather === "breeze" ? " · WIND" : "";
@@ -142,7 +142,9 @@ export function drawHud(f: HudFrame): void {
   if (s.state !== "over") {
     const sb2 = s.sheetButtonRect();
     const mb = s.mapButtonRect();
-    drawCompassStrip(f, cam, lx, rx, ty + 23);
+    drawCompass(f, cam, {
+      l: frameRect.content.lx + 2, r: frameRect.content.rx - 3, t: ty + 27, b: Math.min(sb2.y, s.actionButtonRect().y) - 7,
+    });
     const rimEv = !s.cave && s.edgeEvent && !s.edgeEvent.claimed ? s.edgeEvent : null;
     const campRaid = !s.cave && s.enemies.some(
       e => e.hp > 0 && e.kind === "thief" && !!(e.brain as { campId?: string } | undefined)?.campId,
@@ -188,17 +190,17 @@ export function drawHud(f: HudFrame): void {
     const label = s.chill >= 0.75 ? `FREEZING ${pct}% · SEEK FIRE` : `CHILL ${pct}%`;
     const bw = textWidth(label) + 10;
     const bx = Math.round(frameRect.content.cx - bw / 2);
-    const by = ty + 51;
+    const by = ty + 43;
     f.rect(bx, by, bw, 10, INK, 0.72);
     f.textC(label, frameRect.content.cx, by + 2, s.chill >= 0.75 ? "#a8eaff" : "#c7e4ff");
   }
   const chillOff = showChill ? 12 : 0;
 
-  const boss = drawBossBar(f, frameRect, ty + 52 + chillOff, bossBarName(s.day));
+  const boss = drawBossBar(f, frameRect, ty + 44 + chillOff, bossBarName(s.day));
 
   // What to do next has a row of its own over the news, for as long as a new player needs it.
   const goal = s.state === "play" ? s.firstSteps.goal : null;
-  const goalY = (boss ? ty + 68 : ty + 51) + chillOff;
+  const goalY = (boss ? ty + 60 : ty + 43) + chillOff;
   const bannerY = goalY + (goal ? drawGoal(f, goal, goalY, frameRect.content) : 0);
   if (s.bannerTimer > 0) {
     f.bannerBar(bannerY, s.bannerText, s.bannerColor, 0.6, 38, frameRect.content.cx, {
@@ -223,7 +225,7 @@ export function drawHud(f: HudFrame): void {
   // action dome under the retry dock.
   if (s.state === "over") return;
 
-  if (s.gustWarn > 0) drawGustWarning(f, frameRect, (boss ? ty + 85 : ty + 68) + chillOff + (story ? 15 : 0));
+  if (s.gustWarn > 0) drawGustWarning(f, frameRect, (boss ? ty + 77 : ty + 60) + chillOff + (story ? 15 : 0));
 
   // Claim Edge Event, Trade Bram, Trade/Top-up NPC, Feed/Light Main Fire, OR Place Portable Torch button
   const ev = s.nearbyEdgeEvent;
@@ -464,10 +466,10 @@ export function drawActionButton(f: HudFrame): void {
 }
 
 /**
- * Compass strip below the HUD: pins Home Camp, the 4 Wanderer NPC fires, and any active Edge Event
+ * The compass round the play area: pins Home Camp, the 4 Wanderer NPC fires, and any active Edge Event
  * along the camera's ground-plane bearing.
  */
-export function drawCompassStrip(f: HudFrame, cam: Cam3D, lx: number, rx: number, y: number): void {
+export function drawCompass(f: HudFrame, cam: Cam3D, edges: Edges): void {
   const s = f.sim;
   // One persistent label, with incoming damage taking precedence over fuel advice.
   const hit = s.fire.hitNotice > 0;
@@ -569,7 +571,10 @@ export function drawCompassStrip(f: HudFrame, cam: Cam3D, lx: number, rx: number
   }
   // A player still being shown the ropes sees only the fire, the thing to do, friends and danger.
   const shown = goal ? markers.filter(m => m.goal || m.priority || m.friend || m.icon === "fire" || m.icon === "foe") : markers;
-  drawBearings(f, cam, shown, s.hero, { y, lx, rx, minDist: 22, pulse: !s.calm && ((s.t >> 4) & 1) === 1 });
+  drawBearings(f, shown, s.hero, {
+    edges, minDist: 22, pulse: !s.calm && ((s.t >> 4) & 1) === 1,
+    project: (x, y) => f.toScreen2D(cam, x, y, s.hero.z),
+  });
 }
 
 /**

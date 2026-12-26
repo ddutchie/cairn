@@ -1,7 +1,6 @@
 import { expect, it } from "vitest";
 import { DEMO_DATA } from "../pixel/arcade-data";
-import type { Cam3D } from "../pixel/raster3d";
-import { drawBearings, onRing, type Bearing, type CompassFrame } from "./passes/hud/compass";
+import { drawBearings, edgeAt, pointAt, type Bearing, type CompassFrame } from "./passes/hud/compass";
 import { LittleFireSim, type LittleFireSpec } from "./sim";
 
 function fresh(stored: Partial<LittleFireSpec> = {}) {
@@ -60,25 +59,25 @@ it("says nothing once this device has seen a game", () => {
   expect(goal(sim)).toBeNull();
 });
 
-it("puts what is behind on the row below, on the side it is on", () => {
-  const cam = { fx: 0, fy: 1, rx: 1, ry: 0 } as Cam3D;
-  expect(onRing(cam, 0, 1)).toEqual({ along: 0, behind: false });
-  expect(onRing(cam, 0.01, -1)).toMatchObject({ along: expect.closeTo(0, 1), behind: true });
-  expect(onRing(cam, 1, -1)).toEqual({ along: expect.closeTo(0.5), behind: true });
-  expect(onRing(cam, -1, -1)).toEqual({ along: expect.closeTo(-0.5), behind: true });
+const edges = { l: 10, t: 40, r: 210, b: 240 }, middle = { x: 110, y: 140 };
+
+it("puts a place where a line from the hero to it leaves the screen", () => {
+  const at = (dx: number, dy: number) => pointAt(edges, edgeAt(edges, middle, dx, dy));
+  expect(at(0, -1)).toEqual({ x: 110, y: 40, side: "top" });
+  expect(at(0, 1)).toEqual({ x: 110, y: 240, side: "bottom" });
+  expect(at(-2, 1)).toEqual({ x: 10, y: 190, side: "left" });
+  expect(at(4, -1)).toEqual({ x: 210, y: 115, side: "right" });
+  expect(at(-1, 2)).toEqual({ x: 60, y: 240, side: "bottom" });
 });
 
-it("never writes one compass label over another, and gives way to the most pressing", () => {
-  const labels: { text: string; l: number; r: number }[] = [];
-  const f = {
-    rect() {}, text() {},
-    textC(text: string, cx: number) { labels.push({ text, l: cx - text.length * 2, r: cx + text.length * 2 }); },
-  } as unknown as CompassFrame;
-  const at = (x: number, label: string, more: Partial<Bearing> = {}): Bearing => ({ icon: "event", x, y: 100, label, col: "#ffffff", hot: true, ...more });
-  drawBearings(f, { fx: 0, fy: 1, rx: 1, ry: 0 } as Cam3D,
-    [at(0, "METEOR 30M"), at(4, "FIRE HIT!", { priority: true }), at(-5, "TREE 10M", { goal: true }), at(500, "BRAM 90M")],
-    { x: 0, y: 0 }, { y: 20, lx: 10, rx: 220, minDist: 22, pulse: false });
+it("writes no compass label over another or over a picture, and leaves out what is in sight", () => {
+  const labels: { text: string; x: number; y: number }[] = [];
+  const f = { rect() {}, text(text: string, x: number, y: number) { labels.push({ text, x, y }); } } as unknown as CompassFrame;
+  const at = (x: number, y: number, label: string, more: Partial<Bearing> = {}): Bearing => ({ icon: "event", x, y, label, col: "#ffffff", hot: true, ...more });
+  drawBearings(f, [at(0, 400, "METEOR 30M"), at(4, 400, "FIRE HIT!", { priority: true }), at(-500, 0, "BRAM 90M"), at(30, 30, "RUINS 4M")],
+    { x: 0, y: 0 }, { edges, minDist: 22, pulse: false, project: (x, y) => ({ x: middle.x + x, y: middle.y - y }) });
   const words = labels.filter(it => it.text.length > 1);
   expect(words.map(it => it.text)).toEqual(["BRAM 90M", "FIRE HIT!"]);
-  for (const a of words) for (const b of words) if (a !== b) expect(a.r < b.l || b.r < a.l).toBe(true);
+  expect(words[0].x).toBeLessThan(30);
+  expect(words[1].y).toBeLessThan(60);
 });

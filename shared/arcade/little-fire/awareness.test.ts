@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { DEMO_DATA } from "../pixel/arcade-data";
 import { PixelPainter } from "../pixel/painter";
 import type { Cam3D } from "../pixel/raster3d";
-import { drawBossBar, drawCompassStrip, type HudFrame } from "./passes/hud/hud";
+import { drawBossBar, drawCompass, type HudFrame } from "./passes/hud/hud";
 import { LittleFireSim } from "./sim";
 
 function run(day: number) {
@@ -18,10 +18,11 @@ function compass(sim: LittleFireSim, right: number) {
   const labels: string[] = [];
   const painter = Object.assign(Object.create(PixelPainter.prototype), {
     sim, rect() {}, px() {},
+    toScreen2D: (_: Cam3D, x: number, y: number) => ({ x: 240 + (x - sim.hero.x) * right, y: 135 - (y - sim.hero.y) }),
     text(label: string) { labels.push(label); },
     textC(label: string) { labels.push(label); },
   }) as HudFrame;
-  drawCompassStrip(painter, { rx: right, ry: 0, fx: 0, fy: 1 } as Cam3D, 10, 470, 24);
+  drawCompass(painter, {} as Cam3D, { l: 10, t: 40, r: 470, b: 220 });
   return labels;
 }
 
@@ -33,7 +34,7 @@ it.each([6, 9])("keeps one camera-relative hearth warning on night %i", day => {
   sim.fire.hitNotice = 1;
   hit();
   expect(sim.fire.hitNotice).toBe(60);
-  for (const side of [1, -1]) expect(compass(sim, side).filter(label => label.includes("HIT!"))).toEqual(["FIRE HIT! BEHIND"]);
+  for (const side of [1, -1]) expect(compass(sim, side).filter(label => label.includes("HIT!"))).toEqual(["FIRE HIT!"]);
   sim.fire.hitNotice = 1;
   sim["clockSystem"].stepClock();
   expect(compass(sim, 1).join()).not.toContain("FIRE HIT!");
