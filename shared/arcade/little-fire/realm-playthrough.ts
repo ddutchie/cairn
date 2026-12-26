@@ -1,5 +1,6 @@
 /** Shared by the route tests and the offline video recorder. Advance one sim tick per yield. */
 import { caveBotStep } from "./autopilot";
+import { BotPace } from "./bot-pace";
 import { branchSpot, DREAM, REALM_BRANCHES, type RealmBranchId } from "./dream-camp";
 import { equipFor } from "./loadout";
 import type { HeroClass } from "./models";
@@ -28,9 +29,11 @@ export function* playRealm(s: LittleFireSim, id: RealmBranchId | "helheim", hero
     }
     yield "altar";
     if (!s.enterHelheimFromCave()) throw Error("Could not descend");
-    const bot = new RoomBot(side);
+    const bot = new RoomBot(side), pace = new BotPace();
     for (let i = 0; i < 60 * 240 && s.realm && !rs.helBargainOpen; i++) {
+      pace.begin(s);
       bot.step(s);
+      pace.end(s);
       yield "travel";
     }
     if (!s.realm) return;
@@ -77,10 +80,12 @@ export function* playRealm(s: LittleFireSim, id: RealmBranchId | "helheim", hero
   move(s.hero.x, s.hero.y);
   yield "arch";
   if (!rs.interact()) throw Error("Branch closed");
-  const bot = new RoomBot(side);
+  const bot = new RoomBot(side), pace = new BotPace();
   move(s.hero.x, s.hero.y);
   for (let i = 0; i < 60 * 240 && s.realm; i++) {
+    pace.begin(s);
     bot.step(s);
+    pace.end(s);
     yield "travel";
   }
 }

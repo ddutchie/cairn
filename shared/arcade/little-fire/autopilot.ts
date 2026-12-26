@@ -17,6 +17,7 @@ import { trapHoldsWay } from "./cave-traps";
  * routing across the river); the sim's own auto-attack/auto-chop handles
  * firing, so the policy only decides where to stand and when to spend wood.
  */
+import { backOff, BotPace, nearestFoe } from "./bot-pace";
 import { FALLEN_TICKS, LIFT_REACH } from "./group";
 import type { HeroBody } from "./player";
 import { RoomBot } from "./realm-bot";
@@ -70,6 +71,9 @@ export class Autopilot {
   private treeId: number | null = null;
   private summoned = 0;
   private readonly delver = new TripBot();
+  private readonly pace = new BotPace();
+  private foe: Foe | null = null;
+  private mark: Foe | null = null;
 
   constructor(opts: AutopilotOptions = {}) {
     this.tradeUpgrades = opts.tradeUpgrades ?? true;
@@ -81,6 +85,13 @@ export class Autopilot {
   }
 
   tick(sim: LittleFireSim): void {
+    if (sim.state !== "play" || sim.cutaway || sim.storyCard || sim.oathChoices) return this.decide(sim);
+    this.pace.begin(sim);
+    this.decide(sim);
+    this.pace.end(sim);
+  }
+
+  private decide(sim: LittleFireSim): void {
     if (!sim.isLocal) {
       // Cards and oaths are for whoever plays on this device.
       if (sim.storyCard || sim.oathChoices || sim.state !== "play") return;
@@ -117,8 +128,8 @@ export class Autopilot {
     if (this.liftFriend(sim) || this.comeWhenCalled(sim)) return;
     const fuelTarget = sim.phase === "night" ? sim.fire.maxFuel * this.feedThreshold : sim.fire.maxFuel - WOOD_FUEL / 2;
     // A storm is coming: put the windbreak up before stoking.
-    if (sim.phase !== "day" && sim.canBuildWindbreak) sim.buildWindbreak();
-    if (sim.canFeedFire && sim.fire.fuel < fuelTarget) sim.feedFire();
+    if (sim.phase !== "day" && sim.canBuildWindbreak && this.pace.deed()) sim.buildWindbreak();
+    if (sim.canFeedFire && sim.fire.fuel < fuelTarget && this.pace.deed()) sim.feedFire();
 
     if (sim.phase === "night") {
       if (sim.fire.fuel < sim.fire.maxFuel * 0.28 && sim.hero.wood > 0 && !sim.canFeedFire) {
@@ -159,22 +170,21 @@ export class Autopilot {
   private focusFire(sim: LittleFireSim): void {
     const h = sim.hero;
     if (h.attackCd > 0 || h.knockdownTimer > 0) return;
-    let bx = 0, by = 0, best = Infinity, found = false;
+    let pick: Foe | null = null, best = Infinity;
     for (const e of sim.enemies) {
       if (e.hp <= 0) continue;
       const d = Math.hypot(e.x - h.x, e.y - h.y);
       if (d > sim.heroAttackRange + 4) continue;
       if (sim.heroClass === "melee" && outOfBladeReach(e)) continue;
       const dFire = Math.hypot(e.x - sim.fire.x, e.y - sim.fire.y);
-      const score = d - (dFire < 68 ? 43 : 0) - (e.isBoss ? 21 : 0) - (e.hp <= sim.heroAttackDamage ? 23 : 0);
+      const score = d - (dFire < 68 ? 43 : 0) - (e.isBoss ? 21 : 0) - (e.hp <= sim.heroAttackDamage ? 23 : 0) - (e === this.mark ? 14 : 0);
       if (score < best) {
         best = score;
-        bx = e.x;
-        by = e.y;
-        found = true;
+        pick = e;
       }
     }
-    if (found) sim.performAction(bx, by);
+    this.mark = pick;
+    if (pick) sim.performAction(pick.x, pick.y);
   }
 
   /** Dodge an incoming Cinder Titan Ground Slam: sprint clear of the telegraph ring during windup. */
@@ -200,12 +210,8 @@ export class Autopilot {
   private nightMove(sim: LittleFireSim): void {
     const h = sim.hero;
     const range = sim.heroAttackRange;
-    let nearest: { x: number; y: number; d: number } | null = null;
-    for (const e of sim.enemies) {
-      if (e.hp <= 0) continue;
-      const d = Math.hypot(e.x - h.x, e.y - h.y);
-      if (!nearest || d < nearest.d) nearest = { x: e.x, y: e.y, d };
-    }
+    this.foe = nearestFoe(sim.enemies, h, this.foe);
+    const nearest = this.foe && { x: this.foe.x, y: this.foe.y, d: Math.hypot(this.foe.x - h.x, this.foe.y - h.y) };
 
     // Strafe around the fire rather than backing straight into trees or
     // another pack. Move in short steps so the policy can react to a lunge.
@@ -240,26 +246,9 @@ export class Autopilot {
   }
 
   private retreat(sim: LittleFireSim, threat: { x: number; y: number }, wantsFuel: boolean): void {
-    const h = sim.hero;
-    const away = Math.atan2(h.y - threat.y, h.x - threat.x);
-    let best = -Infinity;
-    let target = { x: h.x, y: h.y };
-    for (const turn of [0, -0.65, 0.65, -1.3, 1.3, -1.95, 1.95]) {
-      const dx = Math.cos(away + turn), dy = Math.sin(away + turn);
-      const x = h.x + dx * 24, y = h.y + dy * 24;
-      if (!sim.canWalkTo(x, y) || !sim.canWalkTo(h.x + dx * 8, h.y + dy * 8) ||
-          sim.crossesBridgeRail(h.x, h.y, x, y)) continue;
-      let space = 90;
-      for (const foe of sim.enemies) {
-        if (foe.hp > 0) space = Math.min(space, Math.hypot(foe.x - x, foe.y - y));
-      }
-      const fireD = Math.hypot(x - sim.fire.x, y - sim.fire.y);
-      const score = space - (wantsFuel ? 1.6 : 1.15) * Math.max(0, fireD - 40);
-      if (score > best) {
-        best = score;
-        target = { x, y };
-      }
-    }
+    const { x, y } = sim.hero;
+    const target = backOff(sim, threat, (tx, ty) => sim.canWalkTo(tx, ty) && !sim.crossesBridgeRail(x, y, tx, ty),
+      at => (wantsFuel ? 1.6 : 1.15) * Math.max(0, Math.hypot(at.x - sim.fire.x, at.y - sim.fire.y) - 40));
     this.routeTo(sim, target.x, target.y);
   }
 
@@ -562,7 +551,7 @@ export function caveBotStep(sim: LittleFireSim): void {
     // Shots carry over a ledge but feet don't: route round when the straight walk crosses a drop.
     sim.moveTarget = direction > 0
       ? (!sighted || crossesDrop(sim, foe) ? routes.next(foe, foeStoryZ(sim, foe)) : { x: foe.x, y: foe.y })
-      : direction < 0 ? { x: sim.hero.x - 24 * dx / dist, y: sim.hero.y - 24 * dy / dist }
+      : direction < 0 ? backOff(sim, foe, (x, y) => sim.canWalkTo(x, y, false, sim.hero.z))
       : null;
   }
 }

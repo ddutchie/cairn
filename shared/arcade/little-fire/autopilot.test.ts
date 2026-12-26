@@ -29,9 +29,10 @@ it("holds a healthy Mystic near the hearth but retreats when wounded", () => {
   const foe = sim.spawnWaveEnemy("imp");
   Object.assign(foe, { x: 0, y: -25 });
   const bot = new Autopilot();
-  bot.tick(sim);
+  const think = () => { for (let i = 0; i < 20; i++) bot.tick(sim); };
+  think();
   expect(sim.moveTarget).toBeNull();
   sim.hero.hp = 10;
-  bot.tick(sim);
+  think();
   expect(sim.moveTarget).not.toBeNull();
 });

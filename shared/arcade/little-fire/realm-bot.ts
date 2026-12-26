@@ -4,6 +4,7 @@
  * realm's rule on the foes that need it. Tests, `arcade:realms` and the video
  * recorder drive it one tick at a time, before `sim.step()`.
  */
+import { backOff, nearestFoe } from "./bot-pace";
 import { caveAttackHits } from "./cave-boss";
 import { CAVE_TILE } from "./cave";
 import { trapHoldsWay } from "./cave-traps";
@@ -245,6 +246,7 @@ function witsOf(sim: LittleFireSim, rooms: RoomRealm, side: Side): Wits {
 
 export class RoomBot {
   private stalled = 0;
+  private foe: Enemy | null = null;
   private health = 0;
   constructor(private readonly side: Side = -1) {}
 
@@ -259,7 +261,7 @@ export class RoomBot {
     if (prompt?.can && !prompt.label.startsWith("GO HOME") && (wits.press?.() ?? true)) sim.realmSystem.interact();
 
     const awake = sim.enemies.filter(e => e.hp > 0 && e !== wits.spare && !wits.behind?.(e)).sort((a, b) => far(a, h) - far(b, h));
-    const foe = awake[0];
+    const foe = this.foe = nearestFoe(awake, h, this.foe);
     // Marked ground first: out of it by the shortest open way, with a dash for the big blows.
     const struck = (at: Spot) => !!wits.danger?.(at)
       || awake.some(e => e.caveAttack && e.caveAttack.remaining < 40 && caveAttackHits(e.caveAttack, at.x, at.y));
@@ -284,8 +286,9 @@ export class RoomBot {
       const lure = wits.lure?.(foe);
       const sees = sim["stageSystem"].lineIsClear(h.x, h.y, foe.x, foe.y);
       if (lure && this.stalled < 500) goal = lure;
-      else if (this.stalled > 120 || !sees || far(foe, h) > range * 0.8) goal = foe;
-      else if (sim.heroClass !== "melee" && far(foe, h) < 38) goal = { x: h.x * 2 - foe.x, y: h.y * 2 - foe.y };
+      // Getting nowhere: go closer for a while, then back off again, as shots fly past a foe underfoot.
+      else if (this.stalled % 240 > 120 || !sees || far(foe, h) > range * 0.8) goal = foe;
+      else if (sim.heroClass !== "melee" && far(foe, h) < 38) goal = backOff(sim, foe, (x, y) => sim.canWalkTo(x, y, false, h.z) && !struck({ x, y }));
       else goal = null;
     } else goal = prize ?? this.onward(rooms);
     if (goal && rooms.stage.traps) {
