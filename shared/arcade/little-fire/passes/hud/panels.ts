@@ -3,7 +3,7 @@
  * plus re-exports of the map and character sheet panels.
  */
 import { ADVANCE, textWidth } from "../../../pixel/font";
-import { hudFrame } from "../../../pixel/hud";
+import { hudFrame, type PixelHud } from "../../../pixel/hud";
 import { INK, PixelPainter } from "../../../pixel/painter";
 import { HERO_SPECS, type HeroClass } from "../../models";
 import type { LittleFireSim } from "../../sim";
@@ -125,26 +125,38 @@ export function drawClassEmblem(f: PanelsFrame, cls: HeroClass, ix: number, iy: 
 }
 
 
+/** Rows over which an edge's shade thins out. */
+const SHADE_FADE = 28;
+
+/** Darkens the scene from the screen's top or bottom edge for `solid` rows, then thins out in steps, so text on it needs no box. */
+export function edgeShade(f: Pick<PanelsFrame, "W" | "H" | "rect">, side: "top" | "bottom", solid: number, alpha = 0.7): void {
+  const strip = (from: number, h: number, a: number) => f.rect(0, side === "top" ? from : f.H - from - h, f.W, h, INK, a);
+  strip(0, solid, alpha);
+  for (let i = 0; i < SHADE_FADE; i += 2) strip(solid + i, 2, alpha * (1 - (i + 1) / SHADE_FADE) ** 1.5);
+}
+
+/** The game's logo at the top of the title and the demo, in the same place on both, with centred lines under it. */
+export function drawLogoHeader(f: PanelsFrame, hud: PixelHud, lines: [text: string, color: string][], scale = 1): void {
+  const { content, top: row } = hudFrame(hud, f.W, f.H), cx = content.cx;
+  const top = Math.max(row.y + 8, 12);
+  const logoH = Math.min(42, Math.round(Math.max(80, content.rx - content.lx - 24) / LOGO_ASPECT));
+  const logoW = Math.round(logoH * LOGO_ASPECT);
+  const textY = top + logoH + 6;
+  edgeShade(f, "top", textY + lines.length * 9 * scale);
+  if (!f.hudImage("steam-logo", Math.round(cx - logoW / 2), top, logoW, logoH)) {
+    f.textC("A LITTLE FIRE", cx, top + Math.round((logoH - 10) / 2), "#ffb347", 2);
+  }
+  lines.forEach(([text, color], i) => f.textC(text, cx, textY + i * 9 * scale, color, scale));
+}
+const LOGO_ASPECT = 1012 / 320;
+
 export function drawTitle(f: PanelsFrame): void {
   const s = f.sim;
-  const frameRect = hudFrame(s.hud, f.W, f.H);
-  const cx = frameRect.content.cx;
-  const top = Math.max(frameRect.top.y + 10, 14);
-
-  const maxLogoW = Math.max(80, frameRect.content.rx - frameRect.content.lx - 24);
-  const logoH = Math.min(42, Math.round(maxLogoW / (1012 / 320)));
-  const logoW = Math.round(logoH * (1012 / 320));
-  const bandTop = top - 6;
-  const subY = top + logoH + 4;
-  f.band(bandTop, (subY + 18) - bandTop, 0.68);
-  if (!f.hudImage("steam-logo", Math.round(cx - logoW / 2), top - 2, logoW, logoH)) {
-    f.textC("A LITTLE FIRE", cx, top + 2, "#ffb347", 2);
-    f.textC("CHOP BY DAY · DEFEND THE FLAME BY NIGHT", cx, top + 20, "#fff2a0");
-    f.textC("KEEP CAMP STACKS LIT · SEEK RIM EVENTS BY DAY", cx, top + 29, "#a8e05f");
-  } else {
-    f.textC("CHOP BY DAY · DEFEND THE FLAME BY NIGHT", cx, subY, "#fff2a0");
-    f.textC("KEEP CAMP STACKS LIT · SEEK RIM EVENTS BY DAY", cx, subY + 9, "#a8e05f");
-  }
+  const cx = hudFrame(s.hud, f.W, f.H).content.cx;
+  drawLogoHeader(f, s.hud, [
+    ["CHOP BY DAY · DEFEND THE FLAME BY NIGHT", "#fff2a0"],
+    ["KEEP CAMP STACKS LIT · SEEK RIM EVENTS BY DAY", "#a8e05f"],
+  ]);
 
   const cards = s.classCardRects();
   const saved = s.savedRun;

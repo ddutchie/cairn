@@ -62,7 +62,7 @@ import { drawWorldOverlays, drawColliders } from "./passes/hud/overlays";
 import { drawAutosaveBadge, drawHud } from "./passes/hud/hud";
 import { drawFelag, drawGroupHud } from "./passes/hud/felag";
 import { drawMapOverlay } from "./passes/hud/map-overlay";
-import { drawCharacterSheet, drawTitle, drawGameOver } from "./passes/hud/panels";
+import { drawCharacterSheet, drawGameOver, drawLogoHeader, drawTitle, edgeShade } from "./passes/hud/panels";
 import { drawSettingsPanel } from "./passes/hud/settings-panel";
 import { drawCave } from "./passes/cave/cave";
 import { inDreamCamp } from "./dream-camp";
@@ -1396,25 +1396,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   }
 
   private drawAttract(guest: LittleFireSim): void {
-    const { top, bottom } = hudFrame(this.host.hud, this.W, this.H);
+    const { bottom, content } = hudFrame(this.host.hud, this.W, this.H);
     const scale = this.W >= 480 && this.H >= 240 ? 2 : 1;
     const prompt = this.host.controllerMode !== "none" ? "PRESS ANY BUTTON TO PLAY"
       : this.host.inputMode === "touch" ? "TAP TO PLAY" : "PRESS ANY KEY TO PLAY";
-    const y = top.y + 6 * scale;
-    const logoH = 16 * scale;
-    const logoW = Math.round(logoH * (1012 / 320));
-    const boxW = Math.max(108 * scale, logoW + 14 * scale);
-    this.rect(top.cx - boxW / 2, y - 4 * scale, boxW, 27 * scale, "#101424", 0.75);
-    if (this.hudImage("steam-logo", Math.round(top.cx - logoW / 2), y - 2 * scale, logoW, logoH)) {
-      this.textC(HERO_SPECS[guest.heroClass].name + " · DEMO", top.cx, y + 15 * scale, "#ede2cc", scale);
-    } else {
-      this.textC("A LITTLE FIRE", top.cx, y, "#ffca76", scale);
-      this.textC(HERO_SPECS[guest.heroClass].name + " · DEMO", top.cx, y + 9 * scale, "#ede2cc", scale);
-    }
-    const width = (prompt.length * 6 + 12) * scale;
+    drawLogoHeader(this.passFrame, this.host.hud, [[`${HERO_SPECS[guest.heroClass].name} · DEMO`, "#ede2cc"]], scale);
     const base = bottom.y - 13 * scale;
-    this.rect(bottom.cx - width / 2, base - 4 * scale, width, 13 * scale, "#101424", 0.82);
-    this.textC(prompt, bottom.cx, base, "#fff1cd", scale);
+    edgeShade(this.passFrame, "bottom", this.H - base + 4 * scale);
+    this.textC(prompt, content.cx, base, "#fff1cd", scale);
   }
 
   private chestRevealTarget: { x: number; y: number } | null = null;
