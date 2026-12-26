@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 # Homebridge's own Node; any from 18 on will do. Raspberry Pi OS leaves MemoryMax out, so Node keeps to a limit itself.
 ExecStart=/opt/homebridge/bin/node --max-old-space-size=100 /opt/little-fire-relay/relay.cjs
-Environment=PORT=4392 SITES=https://ddutchie.github.io
+Environment=PORT=4392 SITES=https://ddutchie.github.io,app://little-fire
 Restart=always
 RestartSec=5
 

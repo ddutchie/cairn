@@ -5,6 +5,7 @@
  *
  * Usage:
  *   npm run arcade:build-steamdeck
+ *   npm run arcade:build-steamdeck -- --relay wss://example.net    (with friends: prototypes/little-fire-relay/)
  *
  * Output:
  *   dist-steamdeck/A-Little-Fire-x86_64.AppImage
@@ -32,7 +33,7 @@ mkdirSync(webDir, { recursive: true });
 
 // 1. Export the standalone static web bundle into dist-steamdeck/app/web
 console.log("1/3 Exporting A Little Fire web bundle...");
-execFileSync(process.execPath, [join(here, "export-little-fire.mjs"), "--out", webDir], {
+execFileSync(process.execPath, [join(here, "export-little-fire.mjs"), "--out", webDir, ...process.argv.slice(2)], {
   cwd: root,
   stdio: "inherit",
 });
@@ -41,7 +42,7 @@ execFileSync(process.execPath, [join(here, "export-little-fire.mjs"), "--out", w
 console.log("2/3 Staging Electron shell...");
 
 const mainCjs = `"use strict";
-const { app, BrowserWindow, ipcMain, protocol } = require("electron");
+const { app, BrowserWindow, clipboard, ipcMain, protocol } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -161,6 +162,7 @@ app.whenReady().then(() => {
   });
 
   ipcMain.on("quit", () => app.quit());
+  ipcMain.on("copy", (_event, text) => clipboard.writeText(String(text)));
   ipcMain.on("bench-report", (_event, text) => {
     process.stdout.write(String(text) + "\\n");
   });
@@ -201,6 +203,9 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("__littleFireApp", {
   quit: () => ipcRenderer.send("quit"),
+  // Where a friend's browser finds the game: this app's own address means nothing there.
+  site: "https://ddutchie.github.io/little-fire/",
+  copy: (text) => ipcRenderer.send("copy", text),
   get: (key) => ipcRenderer.sendSync("store-get", key),
   set: (key, value) => ipcRenderer.sendSync("store-set", key, value),
   report: (text) => ipcRenderer.send("bench-report", text),

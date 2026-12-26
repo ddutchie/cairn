@@ -17,8 +17,8 @@ import { statsPage } from "./stats";
 const env = process.env, PORT = Number(env.PORT ?? 4392);
 /** The page of figures, for the home network: the tunnel never leads here. 0 leaves it out. */
 const STATS_PORT = Number(env.STATS_PORT ?? 4393);
-/** Pages that may use this, besides ones on this computer when `LOCAL` is set. */
-const SITES = new Set((env.SITES ?? "https://ddutchie.github.io").split(","));
+/** Pages that may use this, the Steam Deck app's own among them, besides ones on this computer when `LOCAL` is set. */
+const SITES = new Set((env.SITES ?? "https://ddutchie.github.io,app://little-fire").split(","));
 const LOCAL = env.LOCAL === "1";
 const MOST_SOCKETS = 200, MOST_EACH = 12, LONGEST = 64 * 1024;
 /** What one browser may send, a second and at once: about five times a host's busiest. */

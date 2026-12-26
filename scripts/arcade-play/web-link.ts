@@ -177,7 +177,9 @@ export class WebLink {
   }
 
   private async share(code: string): Promise<void> {
-    const url = `${location.origin}${location.pathname}?join=${code}`;
+    const app = window.__littleFireApp, url = `${app?.site ?? location.origin + location.pathname}?join=${code}`;
+    // A controller's press counts for nothing with the browser, so the app does the copying.
+    if (app?.copy) { app.copy(url); this.hear({ type: "link", is: "shared" }); return; }
     // A browser gives the clipboard only to a finished tap or click, and this may be the start of one.
     const give = async (): Promise<void> => {
       if (this.touch && navigator.share) await navigator.share({ title: "A Little Fire", url });

@@ -50,6 +50,9 @@ declare global {
   interface Window {
     __littleFireApp?: {
       quit(): void;
+      /** The game's page on the web, for links to give a friend, and the app's own way to copy one. */
+      site?: string;
+      copy?(text: string): void;
       get?(key: string): unknown;
       set?(key: string, value: unknown): boolean;
       report?(text: string): void;
@@ -231,7 +234,7 @@ function boot(): void {
 
   let sim = createSim(benchMode ? null : readJson<unknown>(SAVE_KEY));
   let fellowship: Fellowship | null = null;
-  const link = LITTLE_FIRE_RELAY && !benchMode && !window.__littleFireApp
+  const link = LITTLE_FIRE_RELAY && !benchMode
     ? new WebLink(LITTLE_FIRE_RELAY, isTouch, (news) => fellowship?.hear(news)) : null;
   /** A browser with a mouse hosts before a phone, which may be locked at any moment. */
   const gatherAround = () => {
