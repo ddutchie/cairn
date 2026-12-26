@@ -16,6 +16,7 @@ import { setupNight } from "@cairn/shared/arcade/little-fire/autopilot";
 import { FeedbackGate } from "@cairn/shared/arcade/little-fire/feedback";
 import { Felag } from "@cairn/shared/arcade/little-fire/net/felag";
 import { isRoomCode } from "@cairn/shared/arcade/little-fire/net/relay";
+import type { PlayedOn } from "@cairn/shared/arcade/little-fire/net/relay-log";
 import { Fellowship } from "@cairn/shared/arcade/little-fire/net/session";
 import { LittleFireRenderer } from "@cairn/shared/arcade/little-fire/render";
 import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
@@ -29,7 +30,7 @@ import { fbSizeFor } from "@cairn/shared/arcade/pixel/raster3d";
 import { fitScreen, type ScreenFit } from "@cairn/shared/arcade/pixel/screen-fit";
 import { isRunOver } from "@cairn/shared/arcade/pixel/results";
 import { STEP_MS, StepClock } from "@cairn/shared/arcade/pixel/step-clock";
-import { onTicks, WebLink } from "./web-link";
+import { deviceKind, onTicks, WebLink } from "./web-link";
 
 /** Where browsers meet (`prototypes/little-fire-relay/`), set by the export; empty leaves playing with friends out. */
 declare const LITTLE_FIRE_RELAY: string;
@@ -234,8 +235,10 @@ function boot(): void {
 
   let sim = createSim(benchMode ? null : readJson<unknown>(SAVE_KEY));
   let fellowship: Fellowship | null = null;
+  /** For the relay's figures: this kind of device, and the picture it began with. */
+  let playedOn: PlayedOn | undefined;
   const link = LITTLE_FIRE_RELAY && !benchMode
-    ? new WebLink(LITTLE_FIRE_RELAY, isTouch, (news) => fellowship?.hear(news)) : null;
+    ? new WebLink(LITTLE_FIRE_RELAY, isTouch, (news) => fellowship?.hear(news), () => playedOn) : null;
   /** A browser with a mouse hosts before a phone, which may be locked at any moment. */
   const gatherAround = () => {
     if (!link) return;
@@ -982,6 +985,8 @@ function boot(): void {
   // Arm the WebGL2 path and draw the first GPU frame before the compositor paints,
   // so Frame 0 never flashes the 48k CPU software rasterizer.
   const start = () => {
+    const { quality: picture, crisp: sharp } = arcadeFx();
+    playedOn = { device: deviceKind(), picture, sharp, auto: canFit ? !!ownLook : sameLook(arcadeFx(), defaultFx(isTouch)) };
     if (new URLSearchParams(location.search).get("cpu") !== "1") {
       ren.draw(0);
       ren.draw(0);

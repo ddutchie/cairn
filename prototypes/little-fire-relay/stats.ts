@@ -1,11 +1,14 @@
 /** The page of figures: one plain page, drawn afresh for each visit. Everything on it is a checked number or a word from here. */
-import { GROUP_HEROES, type GameRecord } from "../../shared/arcade/little-fire/net/relay-log";
+import { DEVICES, GROUP_HEROES, PICTURES, SHARPEST, type Device, type GameRecord, type PlayedOn } from "../../shared/arcade/little-fire/net/relay-log";
 import { HERO_SPECS } from "../../shared/arcade/little-fire/models";
 import { drawClassEmblem } from "../../shared/arcade/little-fire/passes/hud/emblem";
 import { ADVANCE, FONT, fontSafe, GLYPH_H, GLYPH_W, textWidth } from "../../shared/arcade/pixel/font";
 
 const DAY = 86_400_000;
 const ENDS: Record<GameRecord["end"], string> = { fire: "The fire went out", hero: "The heroes fell", left: "The host left", nobody: "Nobody came" };
+const DEVICE: Record<Device, string> = { iphone: "iPhone", ipad: "iPad", android: "Android", mac: "Mac", windows: "Windows", linux: "Linux", deck: "Steam Deck", other: "Something else" };
+const PICTURE: Record<PlayedOn["picture"], string> = { low: "Low", balanced: "Balanced", high: "High" };
+const sharpness = (sharp: number) => sharp < 2 ? "Pixel look" : `Sharp ${sharp}×`;
 type Played = GameRecord & { game: NonNullable<GameRecord["game"]> };
 
 const number = (n: number) => n.toLocaleString("en");
@@ -62,13 +65,14 @@ export function statsPage(records: readonly GameRecord[], now: { playing: number
   const perDay = new Map(dates.map(d => [d, 0]));
   for (const { at: ended } of played) perDay.set(date(ended), (perDay.get(date(ended)) ?? 0) + 1);
   const heroes = played.flatMap(r => r.game.heroes), best = Math.max(0, ...played.map(r => r.game.day)), slain = sum(played.map(r => r.game.slain));
+  const on = played.flatMap(r => r.on ?? []).filter(one => one !== null), chosen = on.filter(({ auto }) => auto).length;
   const reached: [string, number][] = [[1, 1], [2, 3], [4, 6], [7, 9], [10, 12], [13, Infinity]].map(([a, b]) =>
     [a === b ? `Day ${a}` : b === Infinity ? `Day ${a} on` : `Days ${a} to ${b}`, played.filter(({ game }) => game.day >= a && game.day <= b).length]);
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>A Little Fire · games</title><link rel="icon" href="icon.png"><style>
 :root{color-scheme:dark;--bg:#0a0f1e;--card:#1c1a2a;--line:#3a3650;--ink:#fff0c8;--dim:#a3aed0;--gold:#ffd58c;--bar:#e8872e}
 *{box-sizing:border-box;margin:0;padding:0}body{background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif;padding:2rem 1.25rem 3rem}
 main{max-width:1000px;margin:auto;display:grid;gap:1rem;grid-template-columns:repeat(3,minmax(0,1fr))}header,.tiles,.wide{grid-column:1/-1}
-header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem 1.5rem}h1{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .9rem;font-size:1rem;font-weight:500;color:var(--dim)}h1 img{display:block}h1 img:first-child{border-radius:12px}.letters{display:block;max-width:100%;fill:var(--gold);shape-rendering:crispEdges}.tile .letters{fill:var(--ink)}.emblem{vertical-align:middle;margin-right:.4rem}.who{display:inline-block;margin-right:.9rem}nav{display:flex;gap:.25rem}nav a{color:var(--dim);text-decoration:none;padding:.35rem .7rem;border-radius:3px}nav a[aria-current]{color:var(--ink);background:var(--card);box-shadow:inset 0 0 0 1px var(--line);font-weight:600}
+header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem 1.5rem}h1{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .9rem;font-size:1rem;font-weight:500;color:var(--dim)}h1 img{display:block}h1 img:first-child{border-radius:12px}.letters{display:block;max-width:100%;fill:var(--gold);shape-rendering:crispEdges}.tile .letters{fill:var(--ink)}.emblem{vertical-align:middle;margin-right:.4rem}.who{display:flex;align-items:center;padding:.1rem 0}.who small{color:var(--dim);margin-left:.5rem}nav{display:flex;gap:.25rem}nav a{color:var(--dim);text-decoration:none;padding:.35rem .7rem;border-radius:3px}nav a[aria-current]{color:var(--ink);background:var(--card);box-shadow:inset 0 0 0 1px var(--line);font-weight:600}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:1rem}.tile,section{background:var(--card);border:2px solid var(--line);border-top-color:var(--bar);border-radius:3px;padding:1rem 1.1rem}.tile span,.tile small,section p{color:var(--dim);font-size:.85rem;display:block}.tile strong{display:block;padding:.45rem 0 .5rem}
 h2{padding:.2rem 0 .5rem}section p{margin-bottom:.9rem}dt{font-size:.9rem;margin-top:.55rem}dd{display:flex;align-items:center;gap:.5rem;height:1.2rem}dd i{background:var(--bar);height:12px;border-radius:0 2px 2px 0;flex:none}dd b{font-size:.85rem;white-space:nowrap}dd b span{color:var(--dim);font-weight:400}
 .columns{display:flex;align-items:flex-end;gap:2px;height:150px;border-bottom:1px solid var(--line);margin-top:1.6rem}.columns div{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;position:relative;outline-offset:2px}.columns i{background:var(--bar);width:100%;max-width:24px;border-radius:2px 2px 0 0}.columns em{font:600 .8rem system-ui;visibility:hidden}.columns em.top{visibility:visible}
@@ -81,7 +85,10 @@ ${columns("Games a day", "By the day they ended", [...perDay])}
 ${rows("Heroes chosen", "Seats filled by each hero", GROUP_HEROES.map(id => [emblem(id) + hero(id), heroes.filter(h => h === id).length]))}
 ${rows("How games ended", "And waits that nobody answered", (["fire", "hero", "left", "nobody"] as const).map(end => [ENDS[end], recent.filter(r => r.end === end).length]))}
 ${rows("How far they got", "The day each game ended on", reached)}
-<section class="wide"><h2>${letters("Latest games", 3)}</h2><p>${played.length ? "Newest first, up to 25" : "No games in this period yet."}</p>${played.length ? `<div class="scroll"><table><tr><th>Ended<th>Heroes<th class="n">Day<th class="n">Foes<th class="n">Score<th class="n">Length<th>Ending<th>Met by<th>Connection</tr>${played.slice(-25).reverse().map(({ at: ended, game, seconds, end, how }) =>
-    `<tr><td>${date(ended)}, ${new Date(ended).toLocaleTimeString("en", { hour: "numeric", minute: "2-digit" })}<td>${game.heroes.map(id => `<span class="who">${emblem(id)}${hero(id)}</span>`).join("")}<td class="n">${game.day}<td class="n">${number(game.slain)}<td class="n">${number(game.score)}<td class="n">${length(seconds)}<td>${ENDS[end]}<td>${how === "link" ? "Link" : "Open game"}<td>${game.direct ? "Direct" : "Through the Pi"}</tr>`).join("")}</table></div>` : ""}</section>
+${rows("Devices", on.length < heroes.length ? `Known for ${number(on.length)} of ${plural(heroes.length, "seat")}: not bots, or games before this was kept` : "Seats played on each", DEVICES.map((id): [string, number] => [DEVICE[id], on.filter(({ device }) => device === id).length]).filter(([, n]) => n || !on.length))}
+${rows("Starting graphics", on.length ? `The game chose for ${number(chosen)}, the player for ${number(on.length - chosen)}` : "The quality each game began with", PICTURES.map(id => [PICTURE[id], on.filter(({ picture }) => picture === id).length]))}
+${rows("Sharpness", "How fine the picture began", Array.from({ length: SHARPEST + 1 }, (_, sharp) => sharp).filter(sharp => sharp !== 1).map(sharp => [sharpness(sharp), on.filter(one => one.sharp === sharp).length]))}
+<section class="wide"><h2>${letters("Latest games", 3)}</h2><p>${played.length ? "Newest first, up to 25" : "No games in this period yet."}</p>${played.length ? `<div class="scroll"><table><tr><th>Ended<th>Heroes<th class="n">Day<th class="n">Foes<th class="n">Score<th class="n">Length<th>Ending<th>Met by<th>Connection</tr>${played.slice(-25).reverse().map(({ at: ended, game, seconds, end, how, on }) =>
+    `<tr><td>${date(ended)}, ${new Date(ended).toLocaleTimeString("en", { hour: "numeric", minute: "2-digit" })}<td>${game.heroes.map((id, i) => `<span class="who">${emblem(id)}${hero(id)}${on?.[i] ? `<small>${DEVICE[on[i].device]}, ${PICTURE[on[i].picture].toLowerCase()}, ${sharpness(on[i].sharp).toLowerCase()}${on[i].auto ? "" : " (own choice)"}</small>` : ""}</span>`).join("")}<td class="n">${game.day}<td class="n">${number(game.slain)}<td class="n">${number(game.score)}<td class="n">${length(seconds)}<td>${ENDS[end]}<td>${how === "link" ? "Link" : "Open game"}<td>${game.direct ? "Direct" : "Through the Pi"}</tr>`).join("")}</table></div>` : ""}</section>
 </main><script>setInterval(async()=>{if(document.hidden||document.querySelector(".columns :focus,.columns :hover"))return;try{const page=new DOMParser().parseFromString(await(await fetch(location.href)).text(),"text/html");document.getElementById("all").replaceWith(page.getElementById("all"))}catch{}},15000)</script></body></html>`;
 }

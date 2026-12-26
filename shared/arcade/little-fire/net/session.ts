@@ -420,7 +420,7 @@ export class Fellowship {
     const { sim } = this;
     if (!this.code || !this.hosting || (sim.state !== "play" && sim.state !== "over")) return;
     this.tellAt = this.now() + TELL_EVERY;
-    this.post({ type: "link", do: "tell", game: { heroes: sim.players.map(p => p.heroClass), day: sim.day, slain: sim.foesSlain, score: Math.round(sim.score), direct: false, ...sim.state === "over" && { fell: sim.overFocus } } });
+    this.post({ type: "link", do: "tell", game: { heroes: sim.players.map(p => p.heroClass), day: sim.day, slain: sim.foesSlain, score: Math.round(sim.score), direct: false, seats: this.seats, ...sim.state === "over" && { fell: sim.overFocus } } });
   }
 
   /** Someone's app closed or their connection broke. */

@@ -124,6 +124,9 @@ describe("the way into a fellowship", () => {
       const way = a.sim.felagButtonRect()!, start = a.sim.startButtonRect();
       expect(way.x + way.w <= w && way.y + way.h <= h).toBe(true);
       expect(way.x >= start.x + start.w || way.y >= start.y + start.h).toBe(true);
+      // The row ends where the cards above it do.
+      const cards = a.sim.classCardRects(), end = cards.at(-1)!.x + cards.at(-1)!.w;
+      if (way.y === start.y) expect([start.x, way.x + way.w], `row at ${w}x${h}`).toEqual([cards[0].x, end]);
       // With every hero won and a run waiting, the row is at its longest.
       a.sim.masteredClasses = new Set(["range", "magic", "melee"]);
       a.sim.savedRun = { day: 12, heroClass: "range" } as never;

@@ -192,10 +192,11 @@ export function drawTitle(f: PanelsFrame): void {
   if (felag) {
     const focused = s.titleFocus === "felag";
     if (focused) f.strokeRect(felag.x - 2, felag.y - 2, felag.w + 4, felag.h + 4, "#fff2a0");
-    const full = "PLAY WITH FRIENDS";
-    f.bevelButton(felag, textWidth(full) + (focused ? 22 : 0) <= felag.w - 4 ? full : "FRIENDS", {
+    const full = "PLAY WITH FRIENDS", label = textWidth(full) <= felag.w - 4 ? full : "FRIENDS";
+    f.bevelButton(felag, label, {
       shape: "chamfer", bg: "#24425e", accent: focused ? "#fff2a0" : "#8fd0ff", fg: "#e8f4ff",
-      keyBadge: focused ? (remote ? "OK" : pad ? "A" : pointer ? "ENT" : null) : null, depth: 3,
+      // The outline alone says it is picked where the name needs the room.
+      keyBadge: focused && textWidth(label) + 22 <= felag.w - 4 ? (remote ? "OK" : pad ? "A" : pointer ? "ENT" : null) : null, depth: 3,
     });
   }
 

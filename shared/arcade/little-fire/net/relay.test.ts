@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { isRoomCode, RelayRooms, ROOM_WAITS, type RelayNews } from "./relay";
-import { readRecord, type GameRecord } from "./relay-log";
+import { readPlayedOn, readRecord, type GameRecord } from "./relay-log";
 
 let told: Record<string, RelayNews[]>, now: number, rooms: RelayRooms, log: GameRecord[];
 const last = (id: string) => told[id]?.at(-1);
@@ -88,6 +88,24 @@ describe("the relay's rooms", () => {
     now = 45_000; tell({ day: 2, fell: "hero" });
     rooms.leave("a");
     expect(log.map(({ end, seconds, game }) => [end, seconds, game?.day])).toEqual([["fire", 10, 1], ["hero", 30, 2]]);
+  });
+
+  it("writes down what each hero was played on, and never whose they were", () => {
+    const phone = { device: "iphone", picture: "high", sharp: 3, auto: true } as const, deck = { device: "deck", picture: "low", sharp: 0, auto: false } as const;
+    const tell = (more = {}) => rooms.hear("a", { do: "tell", game: { heroes: ["magic", "melee", "range"], day: 1, slain: 0, score: 0, direct: false, seats: ["b", "c", "a"], ...more } });
+    for (const id of ["a", "b", "c"]) rooms.hear(id, { do: "find", version: 1 });
+    // The host's word may come before the others'.
+    rooms.hear("a", { do: "close", on: phone }); tell();
+    rooms.hear("b", { do: "close", on: deck });
+    rooms.hear("c", { do: "close", on: { device: "<b>", picture: "high", sharp: 3, auto: true } as never });
+    tell({ fell: "fire" });
+    // Someone who left has a bot in their place when the rest try again.
+    rooms.leave("b"); tell(); tell({ fell: "fire" });
+    expect(log.map(({ on }) => on)).toEqual([[deck, null, phone], [null, null, phone]]);
+    expect(JSON.stringify(log)).not.toContain("seats");
+    expect(readRecord(JSON.stringify(log[0]))).toEqual(log[0]);
+    for (const bad of [null, { ...phone, sharp: 9 }, { ...phone, picture: "best" }]) expect(readPlayedOn(bad)).toBeNull();
+    expect(readPlayedOn({ ...phone, name: "someone" })).toEqual(phone);
   });
 
   it("knows a host who left from a wait nobody answered", () => {

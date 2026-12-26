@@ -7,10 +7,21 @@
  */
 import type { LinkNews, LinkWish } from "@cairn/shared/arcade/bridge";
 import type { RelayNews, RelayWish } from "@cairn/shared/arcade/little-fire/net/relay";
+import type { Device, PlayedOn } from "@cairn/shared/arcade/little-fire/net/relay-log";
 
 const NO_ANSWER = 8000;
 /** Tells a browser its own address as others see it, which a direct connection needs. */
 const ADDRESS_FINDER = "stun:stun.l.google.com:19302";
+
+/** The kind of device this is, and no more than that. */
+export function deviceKind(): Device {
+  const { userAgent: ua, maxTouchPoints } = navigator;
+  if (window.__littleFireApp) return "deck";
+  if (/iPhone|iPod/.test(ua)) return "iphone";
+  // An iPad says it is a Mac, but no Mac has a touch screen.
+  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && maxTouchPoints > 1)) return "ipad";
+  return /Android/.test(ua) ? "android" : /Macintosh/.test(ua) ? "mac" : /Windows/.test(ua) ? "windows" : /Linux|CrOS|X11/.test(ua) ? "linux" : "other";
+}
 
 type Signal = { sdp: RTCSessionDescriptionInit } | { ice: RTCIceCandidateInit };
 
@@ -72,14 +83,15 @@ export class WebLink {
   private readonly peers = new Map<string, Peer>();
   private timer = 0;
 
-  constructor(private readonly url: string, private readonly touch: boolean, private readonly hear: (news: LinkNews) => void) {}
+  constructor(private readonly url: string, private readonly touch: boolean, private readonly hear: (news: LinkNews) => void,
+    private readonly on: () => PlayedOn | undefined = () => undefined) {}
 
   handle(wish: LinkWish): void {
     switch (wish.do) {
       case "find": case "invite": return this.look({ do: wish.do, version: wish.version });
       case "join": return this.look({ do: "join", version: wish.version, code: wish.code });
       case "send": return this.send(wish.to, wish.text, wish.sure);
-      case "close": return this.ask({ do: "close" });
+      case "close": return this.ask({ do: "close", on: this.on() });
       case "leave": return this.leave();
       case "tell":
         this.wasDirect ||= this.ways.includes("direct");

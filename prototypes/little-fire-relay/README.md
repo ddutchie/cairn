@@ -9,7 +9,8 @@ browser. It introduces players, lists open games, and passes messages along.
   server, so strangers never learn each other's address.
 
 It needs no account. For each game it writes down the heroes, days, foes, score, length
-and how it ended, never who played or their address. See the figures at
+and how it ended, and for each hero the kind of device and the graphics it started with,
+never who played or their address. (The website's privacy page says the same: keep them in step.) See the figures at
 `http://homebridge.local:4393` on the home network, or read the log:
 
 ```bash

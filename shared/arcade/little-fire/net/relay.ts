@@ -4,7 +4,7 @@
  * sockets are the server's (`prototypes/little-fire-relay/`), and a browser's side
  * is `scripts/arcade-play/web-link.ts`. It knows nothing of the game.
  */
-import { readGame, type GameRecord, type GameTold } from "./relay-log";
+import { readGame, readPlayedOn, type GameRecord, type GameTold, type PlayedOn } from "./relay-log";
 
 /** A browser to the relay. */
 export type RelayWish =
@@ -14,7 +14,7 @@ export type RelayWish =
   | { do: "invite"; version: number }
   | { do: "join"; version: number; code: string }
   /** The run has begun: let nobody else in. */
-  | { do: "close" }
+  | { do: "close"; on?: PlayedOn }
   /** From the host, now and then: how the run is going. */
   | { do: "tell"; game: GameTold }
   /** What two browsers need to connect directly. Only in rooms where they may. */
@@ -45,6 +45,8 @@ export const isRoomCode = (code: unknown): code is string =>
 interface Room { code: string; version: number; open: boolean; begun: boolean; since: number; here: string[];
   /** When it began, who tells of it, and the last they said. */
   beganAt: number; teller?: string; game?: GameTold; written: boolean;
+  /** What each plays on, and whose the heroes are. Only the first is written down, by hero. */
+  on: Map<string, PlayedOn>; seats: string[];
 }
 
 export class RelayRooms {
@@ -77,15 +79,26 @@ export class RelayRooms {
           : found.version !== wish.version ? "RELOAD THE PAGE TO JOIN THIS GAME" : "THAT GAME IS FULL" });
         return !!found;
       }
-      case "close":
-        if (room && !room.begun) { room.begun = true; room.beganAt = this.now(); }
-        return !!room;
+      case "close": {
+        if (!room) return false;
+        if (!room.begun) { room.begun = true; room.beganAt = this.now(); }
+        const on = readPlayedOn(wish.on);
+        if (on) room.on.set(id, on);
+        return true;
+      }
       case "tell": {
         const game = readGame(wish.game);
         if (!room?.begun || !game || (room.teller ??= id) !== id) return false;
         // The same group tries again: another run, and another line.
-        if (room.game?.fell && !game.fell) { room.written = false; room.beganAt = this.now(); }
+        if (room.game?.fell && !game.fell) {
+          room.written = false;
+          room.beganAt = this.now();
+          // A bot has the hero of whoever is gone.
+          for (const other of room.on.keys()) if (!room.here.includes(other)) room.on.delete(other);
+        }
         room.game = game;
+        const { seats } = wish.game;
+        if (Array.isArray(seats) && seats.length === game.heroes.length) room.seats = seats;
         if (game.fell) this.close(room);
         return true;
       }
@@ -120,8 +133,8 @@ export class RelayRooms {
     const { game: told, open, begun } = room, at = this.now();
     // Begun without a word from its host: there is nothing to tell.
     if (begun && !told) return;
-    const { fell, ...game } = told ?? {};
-    this.write({ at, how: open ? "open" : "link", seconds: Math.round((at - (begun ? room.beganAt : room.since)) / 1000), end: begun ? fell ?? "left" : "nobody", ...told && { game: game as Omit<GameTold, "fell"> } });
+    const { fell, ...game } = told ?? {}, on = told?.heroes.map((_, i) => room.on.get(room.seats[i]) ?? null);
+    this.write({ at, how: open ? "open" : "link", seconds: Math.round((at - (begun ? room.beganAt : room.since)) / 1000), end: begun ? fell ?? "left" : "nobody", ...told && { game: game as GameRecord["game"], ...on?.some(Boolean) && { on } } });
   }
 
   /** Everyone in rooms that waited or lasted too long, for the server to let go. */
@@ -145,7 +158,7 @@ export class RelayRooms {
     if (this.rooms.size >= this.most) return null;
     let code: string;
     do code = Array.from({ length: CODE_LENGTH }, () => LETTERS[this.roll(LETTERS.length)]).join(""); while (this.rooms.has(code));
-    const room: Room = { code, version, open, begun: false, since: this.now(), here: [], beganAt: 0, written: false };
+    const room: Room = { code, version, open, begun: false, since: this.now(), here: [], beganAt: 0, written: false, on: new Map(), seats: [] };
     this.rooms.set(code, room);
     return room;
   }

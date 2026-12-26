@@ -1393,6 +1393,10 @@ export class LittleFireSim implements RendererPort {
       const row = this.titleRow();
       return { x: row.x, y, w: TITLE_NEW_RUN_W, h: 20 };
     }
+    if (this.felagBeside) {
+      const row = this.titleRow();
+      return { x: row.x, y, w: row.w - this.felagBeside - 6, h: 20 };
+    }
     const w = this.titleWide;
     return { x: Math.round(f.content.cx - w / 2), y, w, h: 20 };
   }
@@ -1407,21 +1411,20 @@ export class LittleFireSim implements RendererPort {
     if (!this.savedRun) return null;
     const row = this.titleRow();
     const x = row.x + TITLE_NEW_RUN_W + 6;
-    // Where the row reaches the edge of the screen, FELAG takes its end.
-    const { rx } = hudFrame(this.hud, this.W, this.H).content, full = this.felag && !this.felagBelow && rx - (row.x + row.w) < 54;
-    return { x, y: this.titleRowY, w: row.x + row.w - x - (full ? 54 : 0), h: 20 };
+    return { x, y: this.titleRowY, w: row.x + row.w - x - (this.felagBeside && this.felagBeside + 6), h: 20 };
   }
 
-  /** The title's way to a game with friends: beside the solo run, or under it on a narrow screen. */
+  /** The title's way to a game with friends: at the end of the solo run's row, or under it on a narrow screen. */
   felagButtonRect(): { x: number; y: number; w: number; h: number } | null {
     if (!this.felag) return null;
-    const { content, bottom } = hudFrame(this.hud, this.W, this.H), start = this.startButtonRect(), last = this.continueButtonRect() ?? start;
-    const x = last.x + last.w + 6;
-    if (!this.felagBelow) return { x, y: start.y, w: Math.min(112, content.rx - x), h: 20 };
+    const { content, bottom } = hudFrame(this.hud, this.W, this.H), row = this.titleRow(), w = this.felagBeside;
+    if (w) return { x: row.x + row.w - w, y: this.titleRowY, w, h: 20 };
     const width = this.titleWide;
     return { x: Math.round(content.cx - width / 2), y: bottom.y - 28, w: width, h: 20 };
   }
   private get felagBelow(): boolean { return !!this.felag && this.W < this.H; }
+  /** How much of the title's row it takes: room for its whole name, or for FRIENDS alone where CONTINUE is there too. */
+  private get felagBeside(): number { return !this.felag || this.felagBelow ? 0 : this.savedRun ? 50 : 84; }
   /** Where the title's solo buttons lie, over the one for playing with friends when it is below. */
   private get titleRowY(): number { return hudFrame(this.hud, this.W, this.H).bottom.y - (this.felagBelow ? 54 : 28); }
 
