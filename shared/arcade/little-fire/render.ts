@@ -1058,7 +1058,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       get H() { return r.H; },
       band: (...a) => r.band(...a),
       bannerBar: (...a) => r.bannerBar(...a),
-      drawCompass: (...a) => r.drawCompass(...a),
       textC: (...a) => r.textC(...a),
       hudImage: (...a) => r.hudImage(...a),
       bevelPanel: (...a) => r.bevelPanel(...a),

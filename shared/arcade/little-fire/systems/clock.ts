@@ -94,7 +94,7 @@ export class ClockSystem {
         if (this.guardianRising) this.ctx.banner(`DUSK · THE ${this.guardianName} IS CLIMBING OUT`, "#ff6b4a");
         else if (caughtOut) this.ctx.banner("DUSK AMBUSH · RUN FOR THE FIRE!", "#ff9e44");
         else if (isGusty(this.ctx.weather)) this.ctx.banner(`DUSK · A ${this.ctx.weather === "blizzard" ? "BLIZZARD" : "STORM"} IS COMING · BUILD A WINDBREAK`, "#8fb8ff");
-        else this.ctx.banner("DUSK FALLS · HEAD BACK & STOKE THE FIRE", "#ffb347");
+        else this.ctx.banner("NIGHT IS COMING · GO BACK AND FEED THE FIRE", "#ffb347");
         this.ctx.duskWord();
       } else if (nextPhase === "night") {
         this.ctx.edgeEvent = null;

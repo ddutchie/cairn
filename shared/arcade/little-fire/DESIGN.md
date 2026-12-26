@@ -311,9 +311,17 @@ One saved run per workspace. Saves are not synced between devices.
 
 ### Title screen
 
-When a save exists, the title shows **CONTINUE · DAY 7 · RANGER** (with the act name once acts exist) above class selection; Enter continues on a keyboard. The start button becomes **NEW RUN**. Starting over takes two asks: the first turns the button into "TAP AGAIN TO START OVER" with "YOUR DAY 7 RUN WILL BE LOST" above, so a stray tap cannot lose a run.
+When a save exists, the title shows **CONTINUE · DAY 7 · RANGER** (with the act name once acts exist) above class selection; Enter continues on a keyboard. The start button becomes **NEW GAME**. Starting over takes two asks: the first turns the button into "TAP AGAIN TO START OVER" with "YOUR DAY 7 GAME WILL BE LOST" above, so a stray tap cannot lose a run.
 
-CONTINUE takes two presses too, like the Valhalla toggle's preview. The first (`pressContinue`) loads the saved run behind the title: its camp, torches, weather, time of day and, past the Cinder Trial, Valhalla's look. The button becomes **PLAY · DAY 7 · RANGER**, and the second press plays it, restored afresh from the save so nothing the title did while it showed carries in. NEW RUN still works from the preview, with the same confirm.
+CONTINUE plays the saved run at once. It used to show the run behind the title first and play on a second press, but a new player took the first press for a dead button (2026-12-25).
+
+### First steps
+
+`systems/first-steps.ts` watches day 1 and names one thing to do at a time: move, walk to a tree, chop, pick up the wood, take it to the fire, feed it. It asks for nothing the player has already done, and is silent from the first night. The line is drawn large under the compass (`drawGoal`), and the thing it means has a gold pointer over it and a gold picture on the compass. How to move is shown on any day, until the hero has walked a little.
+
+### Compass
+
+`passes/hud/compass.ts`: a strip a half-turn wide with N, E, S and W, and a picture for each kind of place. What lies behind the hero queues at the nearer end beside an arrow. The most pressing thing keeps its words when two would overlap.
 
 ### Old saves
 

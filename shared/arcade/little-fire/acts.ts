@@ -118,6 +118,11 @@ export function actCard(act: Act, detail: ActCardDetail = {}): ActCard | null {
   return card;
 }
 
+/** Compass points in full, for a sentence. */
+const WINDS: Record<string, string> = {
+  N: "NORTH", NE: "NORTHEAST", E: "EAST", SE: "SOUTHEAST", S: "SOUTH", SW: "SOUTHWEST", W: "WEST", NW: "NORTHWEST",
+};
+
 function actCardText(act: Act, detail: ActCardDetail): ActCard | null {
   const title = `ACT ${act.numeral} · ${act.name}`;
   const { guardian, villageDir } = detail;
@@ -128,7 +133,7 @@ function actCardText(act: Act, detail: ActCardDetail): ActCard | null {
         lines: ["A LITTLE FIRE IN A CLEARING: THE LAST WARM HEARTH IN THE VALLEY. KEEP IT ALIVE."],
         costs: [
           "CHOP BY DAY · FEED THE FIRE BEFORE DUSK",
-          villageDir ? `BRAM TRADES IN THE VILLAGE, UP THE ROAD ${villageDir}` : "BRAM TRADES IN THE VILLAGE",
+          villageDir ? `BRAM TRADES IN THE VILLAGE TO THE ${WINDS[villageDir] ?? villageDir}` : "BRAM TRADES IN THE VILLAGE",
           "A TITAN COMES ON NIGHT 3",
         ],
       };

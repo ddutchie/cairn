@@ -13,16 +13,20 @@ import { GUST_WARN, WINDBREAK_COST } from "../../tuning";
 import { actForDay, bossBarName } from "../../acts";
 import type { FrameCtx } from "../frame";
 import { inValhalla } from "../../oaths";
+import type { Goal } from "../../systems/first-steps";
+import { drawBearings, type Bearing } from "./compass";
 import { drawOathPanel, drawStoryCard, drawNomadTrade, drawNpcTrade, drawNpcUnlock, getStoryCardRect } from "./overlays";
 
 export type HudFrame = Pick<FrameCtx,
   | "strokeRect"
-  | "H" | "W" | "aoAt" | "band" | "bannerBar" | "bevelButton" | "bevelPanel" | "cam" | "circle" | "clip" | "drawCompass"
+  | "H" | "W" | "aoAt" | "band" | "bannerBar" | "bevelButton" | "bevelPanel" | "cam" | "circle" | "clip"
   | "fb" | "heightAt" | "heroMove" | "lastWalk" | "line" | "pill" | "px" | "rect" | "rigs" | "sim"
   | "speechBubble" | "sunExposure" | "text" | "textC" | "toScreen2D">;
 
 /** The story ticker and the runestone: a pale rune green. */
 const STORY_COLOR = "#a8f4e8";
+/** What a new player is told to do next, here and on the compass. */
+const GOAL_COLOR = "#ffd45e";
 
 export function drawHud(f: HudFrame): void {
   const { cam } = f;
@@ -89,12 +93,12 @@ export function drawHud(f: HudFrame): void {
     f.rect(f.W - edge, edge, edge, f.H - edge * 2, "#a8eaff", a);
   }
 
-  f.band(0, ty + 24, 0.65);
+  f.band(0, ty + 32, 0.65);
 
   const phaseCol = s.phase === "day" ? "#fff2a0" : s.phase === "dusk" ? "#ff9e44" : "#8fb8ff";
   const weatherTag = s.weather === "blizzard" ? " · BLIZZARD" : s.weather === "mist" ? " · MIST" : s.weather === "ash" ? " · ASH" : s.weather === "snow" ? " · SNOW" : s.weather === "storm" ? " · STORM" : s.weather === "squall" ? " · RAIN" : s.weather === "breeze" ? " · WIND" : "";
   const act = actForDay(s.day);
-  const phaseLabel = `${act ? `${act.numeral} · ` : inValhalla(s.day) ? "VALHALLA · " : ""}DAY ${s.day} · ${s.phase.toUpperCase()}${weatherTag}`;
+  const phaseLabel = `${act ? `ACT ${act.numeral} · ` : inValhalla(s.day) ? "VALHALLA · " : ""}${s.phase === "night" ? "NIGHT" : "DAY"} ${s.day}${s.phase === "dusk" ? " · DUSK" : ""}${weatherTag}`;
   f.circle(lx + 3, ty + 3, 3, phaseCol);
   f.text(phaseLabel, lx + 9, ty + 1, phaseCol);
   if (s.frozen) {
@@ -123,13 +127,15 @@ export function drawHud(f: HudFrame): void {
 
   drawHudHealth(f, rx, ty + 10);
 
-  // Day-to-night cycle progress bar
+  // The day, dusk and night each in their own colour, bright as far as the hour has come.
   const frac = clamp(s.cycleTick / CYCLE_FRAMES, 0, 1);
-  const barW = rx - lx;
-  f.rect(lx, ty + 18, barW, 2, "#151c2e");
-  f.rect(lx, ty + 18, Math.round(barW * frac), 2, phaseCol);
-  f.rect(lx + Math.round(barW * DUSK_FRAC), ty + 17, 1, 4, "#ff9e44");
-  f.rect(lx + Math.round(barW * NIGHT_FRAC), ty + 17, 1, 4, "#ff4d6d");
+  const barW = rx - lx, now = Math.round(barW * frac);
+  for (const [from, to, color] of [[0, DUSK_FRAC, "#fff2a0"], [DUSK_FRAC, NIGHT_FRAC, "#ff9e44"], [NIGHT_FRAC, 1, "#5f83e0"]] as const) {
+    const x0 = Math.round(barW * from), x1 = Math.round(barW * to) - (to < 1 ? 1 : 0);
+    f.rect(lx + x0, ty + 18, x1 - x0, 2, color, 0.3);
+    if (now > x0) f.rect(lx + x0, ty + 18, Math.min(now, x1) - x0, 2, color);
+  }
+  f.rect(lx + clamp(now, 1, barW - 1) - 1, ty + 17, 2, 4, "#ffffff");
 
   // Compass Strip + HERO character sheet button + MAP button (hidden on the
   // death panel so the retry dock owns the bottom and taps can't mis-hit).
@@ -182,15 +188,18 @@ export function drawHud(f: HudFrame): void {
     const label = s.chill >= 0.75 ? `FREEZING ${pct}% · SEEK FIRE` : `CHILL ${pct}%`;
     const bw = textWidth(label) + 10;
     const bx = Math.round(frameRect.content.cx - bw / 2);
-    const by = ty + 38;
+    const by = ty + 43;
     f.rect(bx, by, bw, 10, INK, 0.72);
     f.textC(label, frameRect.content.cx, by + 2, s.chill >= 0.75 ? "#a8eaff" : "#c7e4ff");
   }
   const chillOff = showChill ? 12 : 0;
 
-  const boss = drawBossBar(f, frameRect, ty + 39 + chillOff, bossBarName(s.day));
+  const boss = drawBossBar(f, frameRect, ty + 44 + chillOff, bossBarName(s.day));
 
-  const bannerY = (boss ? ty + 55 : ty + 38) + chillOff;
+  // What to do next has a row of its own over the news, for as long as a new player needs it.
+  const goal = s.state === "play" ? s.firstSteps.goal : null;
+  const goalY = (boss ? ty + 60 : ty + 43) + chillOff;
+  const bannerY = goalY + (goal ? drawGoal(f, goal, goalY, frameRect.content) : 0);
   if (s.bannerTimer > 0) {
     f.bannerBar(bannerY, s.bannerText, s.bannerColor, 0.6, 38, frameRect.content.cx, {
       elapsed: Math.max(0, s.bannerDuration - s.bannerTimer),
@@ -214,7 +223,7 @@ export function drawHud(f: HudFrame): void {
   // action dome under the retry dock.
   if (s.state === "over") return;
 
-  if (s.gustWarn > 0) drawGustWarning(f, frameRect, (boss ? ty + 72 : ty + 55) + chillOff + (story ? 15 : 0));
+  if (s.gustWarn > 0) drawGustWarning(f, frameRect, (boss ? ty + 77 : ty + 60) + chillOff + (story ? 15 : 0));
 
   // Claim Edge Event, Trade Bram, Trade/Top-up NPC, Feed/Light Main Fire, OR Place Portable Torch button
   const ev = s.nearbyEdgeEvent;
@@ -264,15 +273,18 @@ export function drawHud(f: HudFrame): void {
       shape: "chamfer", bg: "#255372", accent: npc.accent, fg: "#fff2a0", keyBadge: kbE, depth: 3,
     });
   } else if (s.promptWindbreak) {
-    f.bevelButton(s.feedButtonRect(), `BUILD WINDBREAK (${WINDBREAK_COST}W)`, {
+    f.bevelButton(s.feedButtonRect(), `BUILD WINDBREAK · ${WINDBREAK_COST} WOOD`, {
       shape: "chamfer", bg: "#2b4560", accent: "#c9e6ff", fg: "#fff2a0", keyBadge: kbE, pulse: !s.calm && ((s.t >> 4) & 1) === 1, depth: 3,
     });
   } else if (s.canFeedFire) {
     const fb = s.feedButtonRect();
     const label = !s.fire.lit
-      ? (s.inputMode === "pointer" || s.controllerConnected) ? "LIGHT FIRE (1W)" : "TAP: LIGHT FIRE"
-      : (s.inputMode === "pointer" || s.controllerConnected) ? "FEED FIRE (1W)" : "TAP: FEED FIRE";
-    f.bevelButton(fb, label, { shape: "chamfer", bg: "#7e401c", accent: "#ffb347", fg: "#fff2a0", keyBadge: kbE, depth: 3 });
+      ? (s.inputMode === "pointer" || s.controllerConnected) ? "LIGHT FIRE · 1 WOOD" : "TAP: LIGHT FIRE"
+      : (s.inputMode === "pointer" || s.controllerConnected) ? "FEED FIRE · 1 WOOD" : "TAP: FEED FIRE";
+    f.bevelButton(fb, label, {
+      shape: "chamfer", bg: "#7e401c", accent: "#ffb347", fg: "#fff2a0", keyBadge: kbE, depth: 3,
+      pulse: s.firstSteps.goal?.kind === "fire" && (s.calm || ((s.t >> 4) & 1) === 1),
+    });
   } else if (s.nearbyRunestone) {
     f.bevelButton(s.feedButtonRect(), "READ THE RUNESTONE", {
       shape: "chamfer", bg: "#1f4a4a", accent: STORY_COLOR, fg: "#fff2a0", keyBadge: kbE, depth: 3,
@@ -283,7 +295,7 @@ export function drawHud(f: HudFrame): void {
     });
   } else if (s.canPlaceTorch) {
     const fb = s.feedButtonRect();
-    f.bevelButton(fb, "PLACE TORCH (2W)", { shape: "chamfer", bg: "#6c3f1c", accent: "#ffb347", fg: "#fff2a0", keyBadge: kbE, depth: 3 });
+    f.bevelButton(fb, "PLACE TORCH · 2 WOOD", { shape: "chamfer", bg: "#6c3f1c", accent: "#ffb347", fg: "#fff2a0", keyBadge: kbE, depth: 3 });
   } else if (s.nearbyCozyPenguin) {
     const fb = s.feedButtonRect();
     f.bevelButton(fb, "SIT WITH PENGUIN", { shape: "chamfer", bg: "#24465e", accent: "#c7e4ff", fg: "#fff2a0", keyBadge: kbE, depth: 3 });
@@ -291,6 +303,23 @@ export function drawHud(f: HudFrame): void {
 
   // On Apple TV Siri Remote, auto-attack handles combat and Clickpad Center handles contextual actions.
   if (s.controllerMode !== "remote") drawActionButton(f);
+}
+
+/** The next thing to do, large, and how to steer with a finger. Returns the height it takes. */
+function drawGoal(f: HudFrame, goal: Goal, y: number, content: ReturnType<typeof hudFrame>["content"]): number {
+  const s = f.sim, scale = textWidth(goal.text, 2) + 16 <= content.rx - content.lx ? 2 : 1;
+  const w = textWidth(goal.text, scale) + 14, h = scale * 5 + 8, x = Math.round(content.cx - w / 2);
+  f.rect(x, y, w, h, INK, 0.8);
+  f.rect(x, y, 2, h, GOAL_COLOR);
+  f.textC(goal.text, content.cx + 1, y + 4, GOAL_COLOR, scale);
+  if (goal.kind === "move" && s.controllerMode === "none" && s.inputMode === "touch") {
+    // A thumb sliding out from where it was put down.
+    const cx = Math.round(content.cx), cy = Math.round(f.H * 0.72), reach = s.calm ? 14 : Math.min(1, ((s.t % 90) / 50)) * 16;
+    f.circle(cx, cy, 20, INK, 0.35);
+    f.circle(cx, cy, 20, "#ffffff", 0.7, true);
+    f.circle(cx + Math.round(reach), cy, 6, "#ffffff", 0.85);
+  }
+  return h + 5;
 }
 
 /**
@@ -405,6 +434,8 @@ export function drawActionButton(f: HudFrame): void {
     subFg: down ? "#ff8d5c" : "#d8f2ff",
     disabled: down,
     active,
+    // Lit while a new player is being told to press it.
+    pulse: s.firstSteps.goal?.kind === "tree" && target?.kind === "tree" && (s.calm || ((s.t >> 4) & 1) === 1),
     depth: 3,
   });
   if (!down && s.hero.attackCd > 0) {
@@ -448,13 +479,16 @@ export function drawCompassStrip(f: HudFrame, cam: Cam3D, lx: number, rx: number
     : !s.canFeedFire ? "LOW · RETURN"
     : s.canEnterCave || s.nearbyEdgeEvent || s.nearbyRimNomad || s.nearbyNpc || s.promptWindbreak ? "LOW FUEL"
     : "LOW · FEED FIRE";
-  const markers = [
+  const goal = s.firstSteps.goal, toFire = goal?.kind === "fire";
+  const markers: Bearing[] = [
     {
+      icon: "fire",
       x: s.fire.x,
       y: s.fire.y,
       priority: hit || low,
-      label: hit ? "FIRE HIT!" : advice ?? `CAMP ${Math.round(s.heroFireDist / 10)}M`,
-      col: hit ? "#fff2a0" : low ? "#ffb347" : s.fire.fuel < 35 ? "#ff4d6d" : "#ffb347",
+      goal: toFire,
+      label: hit ? "FIRE HIT!" : advice ?? `FIRE ${Math.round(s.heroFireDist / 10)}M`,
+      col: hit ? "#fff2a0" : low ? "#ffb347" : toFire ? GOAL_COLOR : s.fire.fuel < 35 ? "#ff4d6d" : "#ffb347",
       hot: s.heroFireDist > 90 || s.phase !== "day" || s.fire.fuel < 40,
       showLabel: s.heroFireDist > 85,
     },
@@ -462,6 +496,7 @@ export function drawCompassStrip(f: HudFrame, cam: Cam3D, lx: number, rx: number
       const d = Math.hypot(n.fireX - s.hero.x, n.fireY - s.hero.y);
       const low = n.level > 0 && n.stackFuel < 32;
       return {
+        icon: "person" as const,
         x: n.fireX,
         y: n.fireY,
         label: `${n.name} ${Math.round(d / 10)}M`,
@@ -474,21 +509,24 @@ export function drawCompassStrip(f: HudFrame, cam: Cam3D, lx: number, rx: number
     if (p === s.local) continue;
     const d = Math.hypot(p.body.x - s.hero.x, p.body.y - s.hero.y);
     const down = p.fallen > 0;
-    markers.push({ x: p.body.x, y: p.body.y, label: `${p.name}${down ? " FALLEN" : ""} ${Math.round(d / 10)}M`, col: down ? "#ff4d6d" : p.color, hot: down, priority: down, showLabel: d > 120 });
+    markers.push({ icon: "person", friend: true, x: p.body.x, y: p.body.y, label: `${p.name}${down ? " FALLEN" : ""} ${Math.round(d / 10)}M`, col: down ? "#ff4d6d" : p.color, hot: down, priority: down, showLabel: d > 120 });
   }
   if (s.caveEntrance && !s.hasAttemptedCave && s.phase === "day") {
-    markers.push({ ...s.caveEntrance, label: "OPEN CAVE", col: "#a8eaff", hot: true, showLabel: true });
+    // Not yet for a player still being shown how to keep the fire.
+    const d = Math.hypot(s.caveEntrance.x - s.hero.x, s.caveEntrance.y - s.hero.y);
+    markers.push({ icon: "cave", ...s.caveEntrance, label: `CAVE ${Math.round(d / 10)}M`, col: "#a8eaff", hot: !goal });
   }
   const root = s.realmSystem.root;
   if (root && s.realmSystem.rootCalls) {
-    markers.push({ x: root.x, y: root.y, label: "WORLD TREE", col: "#c8b4ff", hot: true, showLabel: true });
+    markers.push({ icon: "root", x: root.x, y: root.y, label: "WORLD TREE", col: "#c8b4ff", hot: true, showLabel: true });
   }
   if (s.edgeEvent && !s.edgeEvent.claimed) {
     const d = Math.hypot(s.edgeEvent.x - s.hero.x, s.edgeEvent.y - s.hero.y);
     markers.push({
+      icon: "event",
       x: s.edgeEvent.x,
       y: s.edgeEvent.y,
-      label: `${s.edgeEvent.dirLabel} ${Math.round(d / 10)}M`,
+      label: `${s.edgeEvent.title.split(" ").at(-1)} ${Math.round(d / 10)}M`,
       col: s.edgeEvent.accent,
       hot: true,
       showLabel: true,
@@ -498,6 +536,7 @@ export function drawCompassStrip(f: HudFrame, cam: Cam3D, lx: number, rx: number
     const nm = s.rimNomad;
     const d = Math.hypot(nm.fireX - s.hero.x, nm.fireY - s.hero.y);
     markers.push({
+      icon: "person",
       x: nm.fireX,
       y: nm.fireY,
       label: `BRAM ${Math.round(d / 10)}M`,
@@ -510,12 +549,13 @@ export function drawCompassStrip(f: HudFrame, cam: Cam3D, lx: number, rx: number
   const v = s.village;
   if (v && s.villageStage === "burning" && s.phase === "day" && v.cottages.some(c => c.beams.some(b => b.hp > 0))) {
     const d = Math.hypot(v.x - s.hero.x, v.y - s.hero.y);
-    markers.push({ x: v.x, y: v.y, label: `RUINS ${Math.round(d / 10)}M`, col: "#ff9e44", hot: false, showLabel: d > 120 });
+    markers.push({ icon: "ruins", x: v.x, y: v.y, label: `RUINS ${Math.round(d / 10)}M`, col: "#ff9e44", hot: false, showLabel: d > 120 });
   }
   for (const e of s.enemies) {
     if (!e.isBoss || e.hp <= 0) continue;
     const d = Math.hypot(e.x - s.hero.x, e.y - s.hero.y);
     markers.push({
+      icon: "foe",
       x: e.x,
       y: e.y,
       label: `BOSS ${Math.round(d / 10)}M`,
@@ -524,7 +564,13 @@ export function drawCompassStrip(f: HudFrame, cam: Cam3D, lx: number, rx: number
       showLabel: true,
     });
   }
-  f.drawCompass(y, lx, rx, cam, markers, s.hero.x, s.hero.y, s.calm, s.t, 22, 0.22);
+  if (goal?.spot && !toFire) {
+    const { x, y, label } = goal.spot, d = Math.hypot(x - s.hero.x, y - s.hero.y);
+    markers.push({ icon: goal.kind === "wood" ? "wood" : "tree", x, y, label: `${label} ${Math.round(d / 10)}M`, col: GOAL_COLOR, goal: true });
+  }
+  // A player still being shown the ropes sees only the fire, the thing to do, friends and danger.
+  const shown = goal ? markers.filter(m => m.goal || m.priority || m.friend || m.icon === "fire" || m.icon === "foe") : markers;
+  drawBearings(f, cam, shown, s.hero, { y, lx, rx, minDist: 22, pulse: !s.calm && ((s.t >> 4) & 1) === 1 });
 }
 
 /**

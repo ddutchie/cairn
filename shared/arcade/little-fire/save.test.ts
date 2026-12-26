@@ -77,40 +77,35 @@ describe("Saved runs", () => {
   });
 
 
-  it("shows the saved run behind the title on the first CONTINUE, and plays it on the second", () => {
+  it("plays the saved run on the first CONTINUE, as it was saved", () => {
     const { store, write } = storage();
     const played = playedRun();
     played.suspend();
     played.persist(write);
     const save = store.save!;
     const sim = new LittleFireSim({ ...SIZE, save });
-    expect(sim.pressContinue()).toBe(true);
-    expect(sim.state).toBe("title");
-    expect(sim.previewingSave).toBe(true);
+    // The title runs a while first; the run still resumes as saved.
+    for (let i = 0; i < 120; i++) sim.step();
+    const button = sim.continueButtonRect()!;
+    sim.down(button.x + 4, button.y + 4);
+    sim.up();
+    expect(sim.state).toBe("play");
     expect(sim.day).toBe(save.day);
     expect(sim.torches).toEqual(save.torches);
-    expect(sim.savedRun).toBeTruthy();
-    // The title runs a while behind the preview; the run still resumes as saved.
-    for (let i = 0; i < 120; i++) sim.step();
-    sim.pressContinue();
-    expect(sim.state).toBe("play");
-    expect(sim.previewingSave).toBe(false);
     expect(runState(sim)).toBe(runState(resume(save)));
   });
 
-  it("starts a new run over a previewed save once confirmed", () => {
+  it("starts a new run over a save once confirmed", () => {
     const { store, write } = storage();
     const played = playedRun();
     played.suspend();
     played.persist(write);
     const sim = new LittleFireSim({ ...SIZE, save: store.save! });
-    sim.pressContinue();
     sim.requestNewRun("melee");
     expect(sim.state).toBe("title");
     sim.requestNewRun("melee");
     expect(sim.state).toBe("play");
     expect(sim.day).toBe(1);
-    expect(sim.previewingSave).toBe(false);
   });
   it("writes a dawn checkpoint when a run starts and as each day begins", () => {
     const { store, write } = storage();
@@ -263,15 +258,12 @@ describe("Saved runs", () => {
     expect(store.save).toMatchObject({ day: 1, heroClass: "melee" });
   });
 
-  it("continues with Enter on the title screen: once to show the run, again to play it", () => {
+  it("continues with Enter on the title screen", () => {
     const sim = playedRun();
     const { store, write } = storage();
     sim.suspend();
     sim.persist(write);
     const title = new LittleFireSim({ ...SIZE, inputMode: "pointer", save: store.save });
-    title.setKey("Enter", true);
-    expect(title.state).toBe("title");
-    title.setKey("Enter", false);
     title.setKey("Enter", true);
     expect(title.state).toBe("play");
     expect(title.day).toBe(2);

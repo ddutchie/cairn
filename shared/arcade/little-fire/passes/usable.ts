@@ -169,8 +169,12 @@ type MarkerFrame = Pick<FrameCtx, "rect" | "sim" | "toScreen2D">;
 function drawUseMarker(f: MarkerFrame, cam: Cam3D, s: UsableSpot, can: boolean): void {
   const at = f.toScreen2D(cam, s.x, s.y, s.z + shapeOf(s.mesh).top * s.scale + 4);
   if (!at) return;
+  drawPointer(f, at, can ? "#e8f6ff" : "#8a8690");
+}
+
+/** A small arrow bobbing over a point of the picture. */
+export function drawPointer(f: Pick<FrameCtx, "rect" | "sim">, at: { x: number; y: number }, color: string): void {
   const x = Math.round(at.x), y = Math.round(at.y + (f.sim.calm ? 0 : Math.sin(f.sim.animT * 0.1) * 1.5)) - 6;
-  const color = can ? "#e8f6ff" : "#8a8690";
   for (let i = 0; i < 6; i++) f.rect(x - 6 + i, y - 1 + i, 13 - i * 2, 2, "#1c1420");
   for (let i = 0; i < 4; i++) f.rect(x - 4 + i, y + i, 9 - i * 2, 1, color);
 }

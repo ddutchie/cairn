@@ -64,6 +64,7 @@ import { bridgeBounds, bridgeRailHit } from "./bridge-collision";
 import { ParticleSystem } from "./systems/particles";
 import { WoodlandSystem } from "./systems/woodland";
 import { ClockSystem } from "./systems/clock";
+import { FirstSteps } from "./systems/first-steps";
 import { FireSystem } from "./systems/fire";
 import { WandererSystem } from "./systems/wanderers";
 import { RimSystem } from "./systems/rim";
@@ -545,7 +546,7 @@ const DAY_AUTOSAVE_TICKS = 1800;
 
 /** A title-screen class card's height. */
 const CLASS_CARD_H = 46;
-/** NEW RUN's width when it shares the row with CONTINUE. */
+/** NEW GAME's width when it shares the row with CONTINUE. */
 const TITLE_NEW_RUN_W = 62;
 
 export function seedFromProjects(projects: ArcadeProject[]): number {
@@ -608,8 +609,6 @@ export class LittleFireSim implements RendererPort {
   saveNotice: string | null = null;
   /** A new run was asked for while a saved run exists: the next ask starts it. */
   confirmNewRun = false;
-  /** CONTINUE was pressed once: the saved run stands behind the title, and a second press plays it. */
-  previewingSave = false;
   /** The latest dawn checkpoint, kept to fall back on at night and underground. */
   private dawnSave: LittleFireSave | null = null;
   /** A save the host has not written yet: a save, null to clear the stored one, undefined for nothing. */
@@ -1029,6 +1028,8 @@ export class LittleFireSim implements RendererPort {
   private spawnTimer = 0;
   private waveBudget = 0;
 
+  /** What a new player is told to do next. */
+  firstSteps = new FirstSteps();
   bannerText = "";
   bannerColor = "#fff2a0";
   bannerTimer = 0;
@@ -1341,7 +1342,7 @@ export class LittleFireSim implements RendererPort {
     }));
   }
 
-  /** The start button; with a saved run waiting it shrinks to NEW RUN, left of CONTINUE on the same row. */
+  /** The start button; with a saved run waiting it shrinks to NEW GAME, left of CONTINUE on the same row. */
   startButtonRect(): { x: number; y: number; w: number; h: number } {
     const f = hudFrame(this.hud, this.W, this.H);
     const y = this.titleRowY;
@@ -1358,7 +1359,7 @@ export class LittleFireSim implements RendererPort {
     return this.edgeToEdge ? this.titleRow().w : Math.min(148, content.rx - content.lx - 24);
   }
 
-  /** CONTINUE on the title screen, beside NEW RUN under the class cards, when a saved run is waiting. */
+  /** CONTINUE on the title screen, beside NEW GAME under the class cards, when a saved run is waiting. */
   continueButtonRect(): { x: number; y: number; w: number; h: number } | null {
     if (!this.savedRun) return null;
     const row = this.titleRow();
@@ -1771,16 +1772,16 @@ export class LittleFireSim implements RendererPort {
     this.dragOrigin = null;
     this.dragCurrent = null;
     this.events.push("start");
-    this.banner("KEEP THE LITTLE FIRE ALIVE · CHOP WOOD & SEEK CAMPS", "#ffb347");
+    this.banner("KEEP THE LITTLE FIRE ALIVE", "#ffb347");
   }
 
   private resetProgressForNewRun(cls: HeroClass): void {
     this.savedRun = null;
     this.saveNotice = null;
     this.confirmNewRun = false;
+    this.firstSteps = new FirstSteps();
     this.caveExitConfirm = false;
     this.caveExitFocus = "stay";
-    this.previewingSave = false;
     this.valhallaRun = this.valhallaReached && this.valhallaMode;
     this.caveMode.restoreSurface?.();
     this.caveMode.restoreSurface = null;
@@ -2643,7 +2644,7 @@ export class LittleFireSim implements RendererPort {
    * Valhalla toggle is on.
    */
   get afterlife(): boolean {
-    if (this.state === "title" && !this.previewingSave) return this.valhallaReached && this.valhallaMode;
+    if (this.state === "title") return this.valhallaReached && this.valhallaMode;
     return this.valhallaRun || inValhalla(this.day);
   }
 
@@ -3297,7 +3298,7 @@ export class LittleFireSim implements RendererPort {
       return;
     }
     const cb = this.continueButtonRect();
-    if (cb && inRect(cb, x, y)) this.pressContinue();
+    if (cb && inRect(cb, x, y)) this.continueRun();
     const vt = this.valhallaToggleRect();
     if (vt && inRect(vt, x, y)) this.toggleValhallaMode();
   }
@@ -3903,7 +3904,7 @@ export class LittleFireSim implements RendererPort {
     // With a saved run: on controller, A (Space) continues and X (KeyE) starts a new run;
     // on keyboard, Enter continues and Space asks for a new run.
     if (this.savedRun && (code === "Enter" || (this.controllerConnected && code === "Space"))) {
-      this.pressContinue();
+      this.continueRun();
       return true;
     }
     if (this.savedRun && this.controllerConnected && code === "KeyE") {
@@ -4367,26 +4368,6 @@ export class LittleFireSim implements RendererPort {
     } else this.saveRetry = 120;
   }
 
-  /**
-   * CONTINUE on the title screen. The first press loads the saved run behind
-   * the title, so its camp, weather and time of day show; the second plays it.
-   */
-  pressContinue(): boolean {
-    if (this.state !== "title" || !this.savedRun) return false;
-    if (this.previewingSave) return this.continueRun();
-    const saved = this.savedRun;
-    this.restoreRun(saved);
-    // Back to the title, the save still on offer.
-    this.state = "title";
-    this.savedRun = saved;
-    this.previewingSave = true;
-    this.bannerTimer = 0;
-    const start = this.events.lastIndexOf("start");
-    if (start >= 0) this.events.splice(start, 1);
-    this.events.push("select");
-    return true;
-  }
-
   /** The player's own run, to set aside for a game with friends: the one on the title, or the one being played as last safe to save. */
   get ownRun(): LittleFireSave | null {
     if (this.state !== "play" || this.shared) return this.savedRun;
@@ -4406,7 +4387,7 @@ export class LittleFireSim implements RendererPort {
     this.savedRun = savedRun;
   }
 
-  /** Picks up the saved run offered on the title screen, restored afresh so nothing the preview did carries in. */
+  /** CONTINUE on the title screen: picks up the saved run it offers. */
   continueRun(): boolean {
     if (this.state !== "title" || !this.savedRun) return false;
     this.restoreRun(this.savedRun);
@@ -4691,6 +4672,7 @@ export class LittleFireSim implements RendererPort {
     else if (this.t - this.caveRewardOpenedT > 24) this.caveRewardArmed = true;
     if (this.bannerTimer > 0) this.bannerTimer--;
     if (this.saveToastTimer > 0) this.saveToastTimer--;
+    this.firstSteps.step(this);
     if (this.storyTimer > 0 && !this.storyCard) this.storyTimer--;
     if (this.shake > 0) this.shake = Math.max(0, this.shake - 0.35);
     if (this.flash > 0) this.flash = Math.max(0, this.flash - 0.5);

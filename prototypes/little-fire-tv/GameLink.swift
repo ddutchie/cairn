@@ -138,7 +138,7 @@ final class GameLink: NSObject {
         guard match == nil, !searching else { return }
         let request = request(wish.version ?? 0)
         if wish.do == "invite" {
-            guard let screen = GKMatchmakerViewController(matchRequest: request) else { return refuse("COULD NOT CALL FRIENDS", final: true) }
+            guard let screen = GKMatchmakerViewController(matchRequest: request) else { return refuse("COULD NOT INVITE FRIENDS", final: true) }
             screen.matchmakerDelegate = self
             invitation = screen
             return present(screen)
@@ -260,7 +260,7 @@ extension GameLink: GKMatchmakerViewControllerDelegate, GKLocalPlayerListener {
         DispatchQueue.main.async { self.closed(screen, why: "") }
     }
     nonisolated func matchmakerViewController(_ screen: GKMatchmakerViewController, didFailWithError error: Error) {
-        DispatchQueue.main.async { self.closed(screen, why: "COULD NOT CALL FRIENDS") }
+        DispatchQueue.main.async { self.closed(screen, why: "COULD NOT INVITE FRIENDS") }
     }
     nonisolated func matchmakerViewController(_ screen: GKMatchmakerViewController, didFind match: GKMatch) {
         let found = Handed(thing: match)

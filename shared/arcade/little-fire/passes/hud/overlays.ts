@@ -18,7 +18,7 @@ import { bridgeBounds, type StoryCard, type NpcUnlock, type RimNomad, type Wande
 import type { FrameCtx } from "../frame";
 import { drawFriendTags, drawKnockdownStars, eachFriend } from "../hero";
 import { drawBubbles } from "./felag";
-import { drawUsePointer } from "../usable";
+import { drawPointer, drawUsePointer } from "../usable";
 import { type ValleyFrame, valleyUsables } from "../usables";
 
 export type OverlaysFrame = Pick<FrameCtx,
@@ -249,6 +249,8 @@ export function drawWorldOverlays(f: OverlaysFrame & ValleyFrame): void {
   }
 
   drawUsePointer(f, cam, valleyUsables(f));
+  const aim = s.firstSteps.goal?.spot, over = aim && f.toScreen2D(cam, aim.x, aim.y, aim.z);
+  if (over) drawPointer(f, over, "#ffd45e");
   const entrance = s.caveEntrance;
   if (entrance && s.phase === "day" && !s.hasAttemptedCave &&
       Math.hypot(entrance.x - s.hero.x, entrance.y - s.hero.y) < 125) {

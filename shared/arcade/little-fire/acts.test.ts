@@ -85,7 +85,7 @@ describe("Acts", () => {
   });
 
   it("opens Acts II to IV with a card that holds the world until it is dismissed", () => {
-    expect(actCard(ACTS[0], { villageDir: "NW" })?.costs).toContain("BRAM TRADES IN THE VILLAGE, UP THE ROAD NW");
+    expect(actCard(ACTS[0], { villageDir: "NW" })?.costs).toContain("BRAM TRADES IN THE VILLAGE TO THE NORTHWEST");
     expect(actCard(ACTS[1])?.lines[0]).toContain("BURNED THE VILLAGE");
 
     const sim = runAt(3);
@@ -131,7 +131,7 @@ describe("Act I's card", () => {
     const sim = new LittleFireSim({ width: 233, height: 320 });
     sim.requestNewRun("melee");
     expect(sim.storyCard?.title).toBe("ACT I · THE CLEARING");
-    expect(sim.storyCard?.costs.some(c => /UP THE ROAD (N|NE|E|SE|S|SW|W|NW)$/.test(c))).toBe(true);
+    expect(sim.storyCard?.costs.some(c => /VILLAGE TO THE (NORTH|SOUTH|EAST|WEST)/.test(c))).toBe(true);
     const bare = new LittleFireSim({ width: 233, height: 320 });
     bare.startGame("melee");
     expect(bare.storyCard).toBeNull();

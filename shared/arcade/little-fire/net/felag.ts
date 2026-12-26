@@ -252,7 +252,7 @@ export class Felag {
       return of.map(([id, label], i) => ({ id, label, x: from + i * (bw + 6), y: bottom - 20, w: bw, h: 20 }));
     };
     if (screen === "menu") {
-      const list: [string, string][] = [["find", "FIND A HEARTH"], ["invite", "CALL FRIENDS"], ["back", "BACK"]];
+      const list: [string, string][] = [["find", "FIND PLAYERS"], ["invite", "INVITE FRIENDS"], ["back", "BACK"]];
       return list.map(([id, label], i) => ({ id, label, x: Math.round(cx - 60), y: y + 58 + i * 25, w: 120, h: 20 }));
     }
     if (screen === "wait") return this.longWait ? row(["wait", "KEEP WAITING"], ["alone", "PLAY ALONE"]) : row(["leave", "LEAVE"]);

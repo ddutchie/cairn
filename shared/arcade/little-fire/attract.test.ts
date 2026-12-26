@@ -89,7 +89,7 @@ it("consumes a complete wake gesture including stick diagonals and touch drags",
   expect(sim.state).toBe("title");
 });
 
-it("keeps the saved run intact until a second deliberate press previews it", () => {
+it("keeps the saved run intact until a second deliberate press plays it", () => {
   const played = title();
   played.startGame("range");
   played.suspend();
@@ -102,10 +102,10 @@ it("keeps the saved run intact until a second deliberate press previews it", () 
   sim.setKey("Space", true);
   sim.setKey("Space", true);
   sim.setKey("Space", false);
-  expect(sim.previewingSave).toBe(false);
+  expect(sim.state).toBe("title");
   expect(sim.savedRun).toEqual(save);
   sim.setKey("Space", true);
-  expect(sim.previewingSave).toBe(true);
+  expect(sim.state).toBe("play");
   advance(sim, IDLE_TICKS);
   expect(sim.attract.guest).toBeUndefined();
 });

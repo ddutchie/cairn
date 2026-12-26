@@ -8,7 +8,7 @@ import { clamp } from "./kinds";
 import type { Model } from "./models";
 import type { Framebuffer3D } from "./raster3d";
 import { CHUNK, MARGIN, chunkTop, visibleChunks, type Terrain } from "./terrain";
-import { shadeHex, tickerOffset, type ActionPillOpts, type BannerTickerOpts, type BevelBtnOpts, type BevelPanelOpts, type CompassCam, type CompassMarker, type PillOpts, type Rect, type SpeechOpts } from "./ui";
+import { compassAngle, shadeHex, tickerOffset, type ActionPillOpts, type BannerTickerOpts, type BevelBtnOpts, type BevelPanelOpts, type CompassCam, type CompassMarker, type PillOpts, type Rect, type SpeechOpts } from "./ui";
 
 export const INK = "#0a0f1e";
 export const FIRE = ["#ffffff", "#fff2a0", "#ffb347", "#ef5a24", "#7a3a2a"];
@@ -469,7 +469,7 @@ export abstract class PixelPainter<Img = unknown, Frame = unknown> {
       const dx = m.x - heroX, dy = m.y - heroY;
       const d = Math.hypot(dx, dy);
       if (d < minDist && !m.priority) continue;
-      const a = d === 0 ? 0 : Math.atan2(dx * cam.rx + dy * cam.ry, dx * cam.fx + dy * cam.fy);
+      const a = compassAngle(cam, dx, dy);
       const k = a / (Math.PI / 2);
       const edge = Math.abs(k) > 1;
       const px = Math.round(mid + clamp(k, -1, 1) * half);

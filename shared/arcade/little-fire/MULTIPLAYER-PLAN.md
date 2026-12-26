@@ -13,7 +13,7 @@ The mode is called **Félag**, Old Norse for a fellowship: people who pool what 
 | Step | What the player sees |
 | --- | --- |
 | Title | A new `FÉLAG` entry beside the solo run |
-| Choose | `FIND A HEARTH` joins the queue. `CALL FRIENDS` sends an invitation |
+| Choose | `FIND PLAYERS` joins the queue. `INVITE FRIENDS` sends an invitation |
 | Wait | "Sending word on the wind", with three stones round an unlit fire. One lights for each person found. Leaving is always one press |
 | Two found | A 20-second countdown starts, so nobody waits forever for a third. A third person joining resets it to 10 |
 | Heroes | Ranger, Mystic and Warden, one of each. First to pick gets it, and picks can change until everyone is ready |
@@ -37,7 +37,7 @@ The mode is called **Félag**, Old Norse for a fellowship: people who pool what 
 
 Free speech between strangers needs care, since Apple's rules for user content ask for filtering, reporting and blocking:
 
-- **Proposed: spoken bubbles only when the whole group came through `CALL FRIENDS`.** Anyone from the queue makes it quick calls only.
+- **Proposed: spoken bubbles only when the whole group came through `INVITE FRIENDS`.** Anyone from the queue makes it quick calls only.
 - Words are filtered before they are sent and again before they are shown. Any player can be muted or reported from the pause menu.
 - Game Center says when a player may not communicate (`isPersonalizedCommunicationRestricted`, always true for underage accounts). They neither send nor see spoken bubbles.
 
@@ -195,7 +195,7 @@ Each phase ends in something that can be played or measured. The solo game stays
   - Quick calls come with this phase. The button at the left, `V`, LT or BACK on the Siri Remote puts them up; a flick up, left, down or right says one, and OK says `THANKS`. The world goes on meanwhile.
   - The way out of a group is under the calls, and asks twice. When the host leaves it ends for everyone, until phase 6.
   - An accepted invitation sets a solo run aside; it waits on the title again afterwards.
-  - Left: `CALL FRIENDS` opens Game Center's own screen, which nobody has sent or accepted a real invitation through yet. The iPhone app has found the Mac and played with it from a real Duo. Folding and unfolding have been tried in the simulator only.
+  - Left: `INVITE FRIENDS` opens Game Center's own screen, which nobody has sent or accepted a real invitation through yet. The iPhone app has found the Mac and played with it from a real Duo. Folding and unfolding have been tried in the simulator only.
 - [ ] **5b. Spoken bubbles.** First a small test on the iPhone: how well speech is recognised over the game's own sound, and what it costs in heat. Then the hold button, filter, mute and report. *Done when* two friends can hold a conversation in bubbles during a night, and a restricted account sees none.
 - [ ] **6. Dropping and coming back.** Rejoining and host takeover, in the valley and in a cave. *Done when* killing the host app at any moment keeps the run alive.
 - [ ] **7. Balance and heat.** Full twelve-night runs with two and three people, tuning section 5. *Done when* the Apple TV holds its frame rate and temperature as host and as guest.

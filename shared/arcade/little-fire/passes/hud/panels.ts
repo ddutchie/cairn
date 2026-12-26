@@ -155,7 +155,6 @@ export function drawTitle(f: PanelsFrame): void {
   const cx = hudFrame(s.hud, f.W, f.H).content.cx;
   drawLogoHeader(f, s.hud, [
     ["CHOP BY DAY · DEFEND THE FLAME BY NIGHT", "#fff2a0"],
-    ["KEEP CAMP STACKS LIT · SEEK RIM EVENTS BY DAY", "#a8e05f"],
   ]);
 
   const cards = s.classCardRects();
@@ -177,7 +176,7 @@ export function drawTitle(f: PanelsFrame): void {
     drawClassEmblem(f, c.id, classCenter, c.y + 22);
     if (mastered) drawMasteryCrown(f, classCenter, c.y + 1);
 
-    const stat = c.id === "range" ? "LONG RANGE" : c.id === "magic" ? "AOE MAGIC" : c.id === "keeper" ? "SKY BOLTS" : "FAST CHOP";
+    const stat = c.id === "range" ? "SHOOTS FAR" : c.id === "magic" ? "HITS GROUPS" : c.id === "keeper" ? "SKY BOLTS" : "CHOPS FAST";
     f.textC(stat, classCenter, c.y + 35, sel ? spec.accent : "#8b98bc");
   }
 
@@ -187,7 +186,7 @@ export function drawTitle(f: PanelsFrame): void {
   const remote = s.controllerMode === "remote";
   const newRunFocused = s.titleFocus === "new-run";
   const startLabel = s.confirmNewRun ? "SURE?"
-    : saved ? "NEW RUN" : (pointer || pad) ? "SPARK THE FIRE" : "TAP TO SPARK THE FIRE";
+    : saved ? "NEW GAME" : `START AS ${HERO_SPECS[s.heroClass].name}`;
   if (newRunFocused) f.strokeRect(sb.x - 2, sb.y - 2, sb.w + 4, sb.h + 4, "#fff2a0");
   f.bevelButton(sb, startLabel, {
     shape: "chamfer",
@@ -205,10 +204,8 @@ export function drawTitle(f: PanelsFrame): void {
   const cb = s.continueButtonRect();
   if (saved && cb) {
     // The class too, when it fits beside the key badge.
-    // Pressed once, the run stands behind the title: the button now plays it.
-    const verb = s.previewingSave ? "PLAY" : "CONTINUE";
-    const full = `${verb} · DAY ${saved.day} · ${HERO_SPECS[saved.heroClass].name}`;
-    const label = textWidth(full) + (pointer || pad ? 22 : 0) <= cb.w - 10 ? full : `${verb} · DAY ${saved.day}`;
+    const full = `CONTINUE · DAY ${saved.day} · ${HERO_SPECS[saved.heroClass].name}`;
+    const label = textWidth(full) + (pointer || pad ? 22 : 0) <= cb.w - 10 ? full : `CONTINUE · DAY ${saved.day}`;
     f.bevelButton(cb, label, {
       shape: "chamfer",
       bg: "#8c4418",
@@ -224,8 +221,8 @@ export function drawTitle(f: PanelsFrame): void {
   if (felag) {
     const focused = s.titleFocus === "felag";
     if (focused) f.strokeRect(felag.x - 2, felag.y - 2, felag.w + 4, felag.h + 4, "#fff2a0");
-    const full = "FELAG · PLAY TOGETHER";
-    f.bevelButton(felag, textWidth(full) + (focused ? 22 : 0) <= felag.w - 4 ? full : "FELAG", {
+    const full = "PLAY WITH FRIENDS";
+    f.bevelButton(felag, textWidth(full) + (focused ? 22 : 0) <= felag.w - 4 ? full : "FRIENDS", {
       shape: "chamfer", bg: "#24425e", accent: focused ? "#fff2a0" : "#8fd0ff", fg: "#e8f4ff",
       keyBadge: focused ? (remote ? "OK" : pad ? "A" : pointer ? "ENT" : null) : null, depth: 3,
     });
@@ -247,7 +244,7 @@ export function drawTitle(f: PanelsFrame): void {
   // One line above the cards: the start-over warning, an old save's notice, or Best + Valhalla.
   const noteY = cards[0].y - 19;
   if (saved && s.confirmNewRun) {
-    const msg = `YOUR DAY ${saved.day} RUN WILL BE LOST`;
+    const msg = `YOUR DAY ${saved.day} GAME WILL BE LOST`;
     const mw = textWidth(msg) + 12;
     f.pill({ x: Math.round(cx - mw / 2), y: noteY, w: mw, h: 14 }, msg, {
       bg: "#2a121b", border: "#ff5e8a", fg: "#ff5e8a",
@@ -274,10 +271,13 @@ export function drawTitle(f: PanelsFrame): void {
         active: s.valhallaMode, activeBg: "#a3243c", activeFg: "#ffe0e6", bg: "#3a1a22",
         border: valFocused ? "#fff2a0" : s.valhallaMode ? "#ff5e8a" : "#7a3a48",
       });
-    } else if (s.best > 0) {
+    } else {
+      const row = cards[cards.length - 1];
+      f.text("CHOOSE YOUR HERO", cards[0].x + 1, noteY + 5, "#fff2a0");
+      if (s.best <= 0) return;
       const bestLabel = `BEST ${s.best}`;
       const bw = textWidth(bestLabel) + 12;
-      f.pill({ x: Math.round(cx - bw / 2), y: noteY, w: bw, h: 14 }, bestLabel, {
+      f.pill({ x: row.x + row.w - bw, y: noteY, w: bw, h: 14 }, bestLabel, {
         bg: "#111829", border: "#3a465e", fg: "#c7d4e6",
       });
     }

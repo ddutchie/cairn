@@ -132,6 +132,10 @@ export interface CompassMarker {
   showLabel?: boolean;
 }
 
+/** How far right of the way the camera faces an offset lies, in radians. */
+export const compassAngle = (cam: Pick<CompassCam, "fx" | "fy" | "rx" | "ry">, dx: number, dy: number): number =>
+  dx === 0 && dy === 0 ? 0 : Math.atan2(dx * cam.rx + dy * cam.ry, dx * cam.fx + dy * cam.fy);
+
 export interface CompassCam {
   ex: number;
   ey: number;
