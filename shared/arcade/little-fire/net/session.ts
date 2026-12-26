@@ -11,11 +11,11 @@ import type { LittleFireSim } from "../sim";
 import { GuestGame } from "./guest";
 import { HostGame, type Seat } from "./host";
 import type { Link } from "./link";
+import { GROUP_HEROES } from "./relay-log";
 
 /** Apps with different numbers here would not understand each other, and are never matched. */
 export const NET_VERSION = 1;
-/** One of each; the Hearth Keeper is balanced to stand alone. */
-export const GROUP_HEROES: readonly HeroClass[] = ["range", "magic", "melee"];
+export { GROUP_HEROES };
 
 const SECOND = 1000;
 /** With two here, how long a third is waited for, and how long the last to come has to choose. */
@@ -26,7 +26,7 @@ const NOBODY_CAME = 10 * SECOND;
 const TRIES = 3, TRY_AGAIN = 4 * SECOND;
 /** A device silent this long (asleep, or its app put away) is taken for gone; the others play on. */
 export const GONE_QUIET = 15 * SECOND;
-const HELLO_EVERY = SECOND / 4;
+const HELLO_EVERY = SECOND / 4, TELL_EVERY = 20 * SECOND;
 
 export type Stage = "off" | "seeking" | "gathering" | "playing";
 
@@ -65,6 +65,7 @@ export class Fellowship implements Link {
   private counted = 0;
   private helloAt = 0;
   private game: HostGame | GuestGame | null = null;
+  private tellAt = 0;
   private host = "";
   private savedRun: LittleFireSim["savedRun"] = null;
   private readonly simStep: () => void;
@@ -120,7 +121,7 @@ export class Fellowship implements Link {
 
   leave(note = ""): void {
     if (this.stage === "off") return;
-    if (this.stage === "playing") this.endGame();
+    if (this.stage === "playing") { this.tell(); this.endGame(); }
     if (!this.helped) this.post({ type: "link", do: "leave" });
     this.forget();
     this.note = note;
@@ -280,7 +281,9 @@ export class Fellowship implements Link {
       this.simStep();
     }
     else if (game instanceof HostGame) {
+      const was = this.sim.state;
       game.step(this.simStep);
+      if (now >= this.tellAt || this.sim.state !== was) this.tell();
       for (const id of this.peers) if (!this.couch && game.silence(id) > GONE_QUIET) { this.here.delete(id); this.lost(id); }
     } else if (game) {
       game.step();
@@ -345,12 +348,21 @@ export class Fellowship implements Link {
     this.host = host;
     this.seats = seats.map(([id]) => id);
     this.inbox = [];
+    this.tellAt = 0;
     if (!this.helped) this.post({ type: "link", do: "close" });
     this.to("playing");
     const clock = this.now;
     this.game = host === this.me
       ? new HostGame(sim, this, seed, seats.map(([id, heroClass]): Seat => ({ id, heroClass: heroClass! })), clock)
       : new GuestGame(sim, this, host, seed, seats.map(([, hero]) => hero!), mine, clock);
+  }
+
+  /** As host of a match with a code: how the run stands, for the meeting place's own count. */
+  private tell(): void {
+    const { sim } = this;
+    if (!this.code || !this.hosting || (sim.state !== "play" && sim.state !== "over")) return;
+    this.tellAt = this.now() + TELL_EVERY;
+    this.post({ type: "link", do: "tell", game: { heroes: sim.players.map(p => p.heroClass), day: sim.day, slain: sim.foesSlain, score: Math.round(sim.score), direct: false, ...sim.state === "over" && { fell: sim.overFocus } } });
   }
 
   /** Someone's app closed or their connection broke. */

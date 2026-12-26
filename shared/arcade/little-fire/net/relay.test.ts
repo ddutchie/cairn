@@ -1,13 +1,14 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { isRoomCode, RelayRooms, ROOM_WAITS, type RelayNews } from "./relay";
+import { readRecord, type GameRecord } from "./relay-log";
 
-let told: Record<string, RelayNews[]>, now: number, rooms: RelayRooms;
+let told: Record<string, RelayNews[]>, now: number, rooms: RelayRooms, log: GameRecord[];
 const last = (id: string) => told[id]?.at(-1);
 const code = (id: string) => (told[id].find(n => n.is === "room") as { code: string }).code;
 beforeEach(() => {
-  told = {}; now = 0;
+  told = {}; now = 0; log = [];
   let n = 0;
-  rooms = new RelayRooms((id, news) => (told[id] ??= []).push(news), () => now, max => (n += 7) % max, 3);
+  rooms = new RelayRooms((id, news) => (told[id] ??= []).push(news), () => now, max => (n += 7) % max, 3, record => log.push(record));
 });
 
 describe("the relay's rooms", () => {
@@ -57,6 +58,36 @@ describe("the relay's rooms", () => {
     expect(rooms.size).toBe(2);
     now = ROOM_WAITS + 1;
     expect(rooms.overdue).toEqual(["b", "c"]);
+  });
+
+  it("writes down each run once, by its host's word but its own clock", () => {
+    const game = { heroes: ["magic", "melee"], day: 3, slain: 12, score: 900, direct: true };
+    const tell = (id: string, more = {}) => rooms.hear(id, { do: "tell", game: { ...game, ...more } } as never);
+    for (const id of ["a", "b"]) rooms.hear(id, { do: "find", version: 1 });
+    expect(tell("a")).toBe(false);
+    now = 5000;
+    rooms.hear("a", { do: "close" });
+    expect(tell("a", { name: "someone" })).toBe(true);
+    expect(tell("b")).toBe(false);
+    for (const bad of [{ heroes: ["magic", "magic"] }, { heroes: ["<b>", "melee"] }, { slain: -1 }, { day: 1.5 }, { score: 1e12 }]) expect(tell("a", bad)).toBe(false);
+    now = 65_000;
+    tell("a", { slain: 20, fell: "fire" });
+    rooms.leave("a"); rooms.leave("b");
+    expect(log).toEqual([{ at: 65_000, how: "open", seconds: 60, end: "fire", game: { ...game, slain: 20 } }]);
+    expect(readRecord(JSON.stringify(log[0]))).toEqual(log[0]);
+    expect(readRecord("{\"at\":1}")).toBeNull();
+  });
+
+  it("knows a host who left from a wait nobody answered", () => {
+    rooms.hear("a", { do: "invite", version: 1 });
+    now = 9000;
+    rooms.leave("a");
+    for (const id of ["b", "c"]) rooms.hear(id, { do: "find", version: 1 });
+    rooms.hear("b", { do: "close" });
+    rooms.hear("b", { do: "tell", game: { heroes: ["range", "melee"], day: 1, slain: 0, score: 0, direct: false } });
+    expect(rooms.present).toEqual({ playing: 2, waiting: 0 });
+    rooms.leave("b");
+    expect(log.map(({ how, end, seconds }) => [how, end, seconds])).toEqual([["link", "nobody", 9], ["open", "left", 0]]);
   });
 
   it("shrugs at nonsense", () => {

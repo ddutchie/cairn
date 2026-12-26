@@ -4,6 +4,7 @@
  * sockets are the server's (`prototypes/little-fire-relay/`), and a browser's side
  * is `scripts/arcade-play/web-link.ts`. It knows nothing of the game.
  */
+import { readGame, type GameRecord, type GameTold } from "./relay-log";
 
 /** A browser to the relay. */
 export type RelayWish =
@@ -14,6 +15,8 @@ export type RelayWish =
   | { do: "join"; version: number; code: string }
   /** The run has begun: let nobody else in. */
   | { do: "close" }
+  /** From the host, now and then: how the run is going. */
+  | { do: "tell"; game: GameTold }
   /** What two browsers need to connect directly. Only in rooms where they may. */
   | { do: "signal"; to: string; data: unknown }
   | { do: "send"; to: string; text: string };
@@ -39,7 +42,10 @@ export const ROOM_WAITS = 30 * 60_000, ROOM_LASTS = 8 * 3_600_000;
 export const isRoomCode = (code: unknown): code is string =>
   typeof code === "string" && code.length === CODE_LENGTH && [...code].every(letter => LETTERS.includes(letter));
 
-interface Room { code: string; version: number; open: boolean; begun: boolean; since: number; here: string[] }
+interface Room { code: string; version: number; open: boolean; begun: boolean; since: number; here: string[];
+  /** When it began, who tells of it, and the last they said. */
+  beganAt: number; teller?: string; game?: GameTold; written: boolean;
+}
 
 export class RelayRooms {
   private readonly rooms = new Map<string, Room>();
@@ -47,9 +53,16 @@ export class RelayRooms {
 
   /** `roll(n)`: a whole number under n nobody can guess. `most`: rooms at once. */
   constructor(private readonly tell: (id: string, news: RelayNews) => void, private readonly now: () => number,
-    private readonly roll: (n: number) => number, private readonly most = 100) {}
+    private readonly roll: (n: number) => number, private readonly most = 100,
+    private readonly write: (record: GameRecord) => void = () => {}) {}
 
   get size(): number { return this.rooms.size; }
+  /** Players in a run, and waiting for one, just now. */
+  get present(): { playing: number; waiting: number } {
+    let playing = 0, waiting = 0;
+    for (const { begun, here } of this.rooms.values()) if (begun) playing += here.length; else waiting += here.length;
+    return { playing, waiting };
+  }
 
   /** Do what a browser asks. False when it made no sense, or named a room that is not there. */
   hear(id: string, wish: RelayWish): boolean {
@@ -65,8 +78,15 @@ export class RelayRooms {
         return !!found;
       }
       case "close":
-        if (room) room.begun = true;
+        if (room && !room.begun) { room.begun = true; room.beganAt = this.now(); }
         return !!room;
+      case "tell": {
+        const game = readGame(wish.game);
+        if (!room?.begun || !game || (room.teller ??= id) !== id) return false;
+        room.game = game;
+        if (game.fell) this.close(room);
+        return true;
+      }
       case "signal":
         if (!room || room.open || !this.together(room, id, wish.to)) return false;
         this.tell(wish.to, { is: "signal", from: id, data: wish.data });
@@ -85,7 +105,21 @@ export class RelayRooms {
     this.roomOf.delete(id);
     room.here = room.here.filter(other => other !== id);
     for (const other of room.here) this.tell(other, { is: "gone", id });
+    if (room.teller === id || !room.here.length) this.close(room);
     if (!room.here.length) this.rooms.delete(room.code);
+  }
+
+  /** Write down every run still going: the relay is about to stop. */
+  stop(): void { for (const room of this.rooms.values()) if (room.begun) this.close(room); }
+
+  private close(room: Room): void {
+    if (room.written) return;
+    room.written = true;
+    const { game: told, open, begun } = room, at = this.now();
+    // Begun without a word from its host: there is nothing to tell.
+    if (begun && !told) return;
+    const { fell, ...game } = told ?? {};
+    this.write({ at, how: open ? "open" : "link", seconds: Math.round((at - (begun ? room.beganAt : room.since)) / 1000), end: begun ? fell ?? "left" : "nobody", ...told && { game: game as Omit<GameTold, "fell"> } });
   }
 
   /** Everyone in rooms that waited or lasted too long, for the server to let go. */
@@ -109,7 +143,7 @@ export class RelayRooms {
     if (this.rooms.size >= this.most) return null;
     let code: string;
     do code = Array.from({ length: CODE_LENGTH }, () => LETTERS[this.roll(LETTERS.length)]).join(""); while (this.rooms.has(code));
-    const room: Room = { code, version, open, begun: false, since: this.now(), here: [] };
+    const room: Room = { code, version, open, begun: false, since: this.now(), here: [], beganAt: 0, written: false };
     this.rooms.set(code, room);
     return room;
   }

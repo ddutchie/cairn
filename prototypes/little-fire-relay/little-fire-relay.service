@@ -4,14 +4,16 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-# Homebridge's own Node; any from 18 on will do.
-ExecStart=/opt/homebridge/bin/node /opt/little-fire-relay/relay.cjs
+# Homebridge's own Node; any from 18 on will do. Raspberry Pi OS leaves MemoryMax out, so Node keeps to a limit itself.
+ExecStart=/opt/homebridge/bin/node --max-old-space-size=100 /opt/little-fire-relay/relay.cjs
 Environment=PORT=4392 SITES=https://ddutchie.github.io
 Restart=always
 RestartSec=5
 
-# An account of its own that exists only while it runs, sees no home folders and writes nothing.
+# An account of its own that exists only while it runs, sees no home folders and writes only its log of games,
+# /var/lib/little-fire-relay/games.jsonl.
 DynamicUser=yes
+StateDirectory=little-fire-relay
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -25,9 +27,9 @@ RestrictNamespaces=yes
 LockPersonality=yes
 CapabilityBoundingSet=
 SystemCallFilter=@system-service
-# It talks to the tunnel on this machine, and to nothing else at home or beyond.
+# It talks to the tunnel on this machine, and shows its figures to the home network.
 IPAddressDeny=any
-IPAddressAllow=localhost
+IPAddressAllow=localhost 192.168.0.0/16
 MemoryMax=200M
 CPUQuota=50%
 TasksMax=64

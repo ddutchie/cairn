@@ -1,15 +1,20 @@
 /**
  * The meeting place for A Little Fire in browsers, small enough for a Raspberry Pi.
  * It introduces players, lists open games, and passes messages along for those who
- * cannot or should not connect directly. It keeps nothing: no accounts, no log of
- * who came. The rules are in `shared/arcade/little-fire/net/relay.ts`.
+ * cannot or should not connect directly. It has no accounts, and
+ * writes down only what each game was like, never who came. The rules are in `shared/arcade/little-fire/net/relay.ts`.
  */
 import { randomBytes, randomInt } from "node:crypto";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
 import { RelayRooms, type RelayNews, type RelayWish } from "../../shared/arcade/little-fire/net/relay";
+import { readRecord, type GameRecord } from "../../shared/arcade/little-fire/net/relay-log";
+import { statsPage } from "./stats";
 
 const env = process.env, PORT = Number(env.PORT ?? 4392);
+/** The page of figures, for the home network: the tunnel never leads here. 0 leaves it out. */
+const STATS_PORT = Number(env.STATS_PORT ?? 4393);
 /** Pages that may use this, besides ones on this computer when `LOCAL` is set. */
 const SITES = new Set((env.SITES ?? "https://ddutchie.github.io").split(","));
 const LOCAL = env.LOCAL === "1";
@@ -21,6 +26,22 @@ const MOST_WRONG = 20;
 /** This far behind, a browser is not listening any more. */
 const MOST_WAITING = 1024 * 1024;
 
+/** Games remembered at most, and written in a day at most, so nobody can fill the card. */
+const MOST_GAMES = 10_000, MOST_A_DAY = 1000;
+/** Without a folder of its own, it remembers only while it runs. */
+const LOG = env.STATE_DIRECTORY && `${env.STATE_DIRECTORY}/games.jsonl`;
+const games: GameRecord[] = LOG && existsSync(LOG) ? readFileSync(LOG, "utf8").split("\n").flatMap(line => readRecord(line) ?? []).slice(-MOST_GAMES) : [];
+if (LOG) writeFileSync(LOG, games.map(game => `${JSON.stringify(game)}\n`).join(""));
+
+function write(record: GameRecord): void {
+  if (games.filter(({ at }) => record.at - at < 86_400_000).length >= MOST_A_DAY) return;
+  games.push(record);
+  if (games.length > MOST_GAMES) games.shift();
+  try { if (LOG) appendFileSync(LOG, `${JSON.stringify(record)}\n`); } catch (error) { console.error("Could not write the log:", (error as Error).message); }
+  const { how, end, seconds, game } = record;
+  console.log(!game ? `nobody came (${how}), after ${seconds} s` : `game over (${how}, ${game.direct ? "direct" : "relayed"}): ${game.heroes.join(" + ")}, day ${game.day}, ${game.slain} foes, ${game.score} points, ${seconds} s, ${end}`);
+}
+
 interface Guest { socket: WebSocket; from: string; alive: boolean; messages: number; bytes: number; at: number }
 const guests = new Map<string, Guest>(), wrong = new Map<string, number>();
 
@@ -28,7 +49,7 @@ const rooms = new RelayRooms((id: string, news: RelayNews) => {
   const socket = guests.get(id)?.socket;
   if (!socket) return;
   if (socket.bufferedAmount > MOST_WAITING) socket.terminate(); else socket.send(JSON.stringify(news));
-}, Date.now, n => randomInt(n));
+}, Date.now, n => randomInt(n), undefined, write);
 
 const welcome = (origin?: string) => !!origin && (SITES.has(origin) || (LOCAL && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)));
 
@@ -88,4 +109,11 @@ setInterval(() => wrong.clear(), 60_000);
 
 // Only this machine can reach it: the tunnel is the way in.
 http.listen(PORT, "127.0.0.1", () => console.log(`A Little Fire's relay is on port ${PORT}`));
-for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => process.exit(0));
+if (STATS_PORT) createServer((req, res) => {
+  const url = new URL(req.url ?? "/", "http://pi"), days = Number(url.searchParams.get("days") ?? 30);
+  if (req.method !== "GET" || url.pathname !== "/") { res.writeHead(404).end(); return; }
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store");
+  res.end(statsPage(games, rooms.present, [7, 30, 90].includes(days) ? days : 30, Date.now()));
+}).listen(STATS_PORT, LOCAL ? "127.0.0.1" : "0.0.0.0", () => console.log(`Its figures are on port ${STATS_PORT}`));
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => { rooms.stop(); process.exit(0); });

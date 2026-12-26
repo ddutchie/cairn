@@ -8,7 +8,15 @@ browser. It introduces players, lists open games, and passes messages along.
 - **Open games** (`FIND PLAYERS`, and the list on the website): always through the
   server, so strangers never learn each other's address.
 
-It needs no account and keeps nothing on disk. The rules are in
+It needs no account. For each game it writes down the heroes, days, foes, score, length
+and how it ended, never who played or their address. See the figures at
+`http://homebridge.local:4393` on the home network, or read the log:
+
+```bash
+ssh pi@homebridge.local 'journalctl -u little-fire-relay -n 50 --no-pager -o short'
+```
+
+ The rules are in
 `shared/arcade/little-fire/net/relay.ts`, the sockets and limits in `server.ts`, and the
 browser's side in `scripts/arcade-play/web-link.ts`.
 

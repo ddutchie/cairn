@@ -5,6 +5,7 @@
  * (`WebViewArcadeView.tsx`) serves both.
  */
 
+import type { GameTold } from "./little-fire/net/relay-log";
 import type { AcousticEcho, AcousticReflection } from "./pixel/acoustics";
 import { reflectedWeapon } from "./pixel/acoustics";
 import type { AmbienceLevels } from "./pixel/ambience";
@@ -64,6 +65,8 @@ export type LinkWish = { type: "link" } & (
   /** Into the match with this code, and give out the link to it (browsers only). */
   | { do: "join"; version: number; code: string }
   | { do: "share"; code: string }
+  /** From the host of a match with a code: how the run is going. */
+  | { do: "tell"; game: GameTold }
   /** Two are here: look for a third while they choose. */
   | { do: "more"; version: number }
   /** Everyone is here: let nobody else in. */

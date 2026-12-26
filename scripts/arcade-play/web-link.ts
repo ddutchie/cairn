@@ -79,6 +79,7 @@ export class WebLink {
       case "send": return this.send(wish.to, wish.text, wish.sure);
       case "close": return this.ask({ do: "close" });
       case "leave": return this.leave();
+      case "tell": return this.ask({ do: "tell", game: { ...wish.game, direct: this.ways.includes("direct") } });
       case "share": return void this.share(wish.code);
     }
   }
