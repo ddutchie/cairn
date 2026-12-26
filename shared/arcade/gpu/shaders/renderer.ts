@@ -2010,6 +2010,8 @@ export function makePortRenderer(
         for (const loc of [ml.iRow0, ml.iRow1, ml.iRow2, ml.iStyle, ml.iSway, ml.iMat, ml.iVel]) {
           if (loc >= 0) { gl.enableVertexAttribArray(loc); gl.vertexAttribDivisor(loc, 1); }
         }
+        // Whole faces, by their winding: corners tested one by one can disagree, and leave a black patch.
+        gl.enable(gl.CULL_FACE);
         for (let bi = 0; bi < residentRanges.length; bi++) {
           const r = residentRanges[bi];
           gl.bindBuffer(gl.ARRAY_BUFFER, meshInstBuf);
@@ -2028,6 +2030,7 @@ export function makePortRenderer(
           gl.drawArraysInstanced(gl.TRIANGLES, 0, r.triCount * 3, r.count);
           frameDrawCalls++;
         }
+        gl.disable(gl.CULL_FACE);
         for (const loc of [ml.aPos, ml.aNrm, ml.aCol, ml.aMeshMeta]) {
           if (loc >= 0) gl.disableVertexAttribArray(loc);
         }

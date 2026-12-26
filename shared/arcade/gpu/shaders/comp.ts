@@ -324,7 +324,7 @@ void main() {
         bool hit = traceReflection(P, R, sz, maxDist, hitUv, tCur);
         // Open water mirrors more even seen from above, so it reads from the high game camera.
         float fBase = mat > 0.97 ? 0.5 : 0.28;
-        float fresnel = fBase + (1.0 - fBase) * pow(1.0 - max(dot(N, V), 0.0), 4.0);
+        float fresnel = fBase + (1.0 - fBase) * pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 4.0);
         float hitK = 0.0;
         vec3 hitCol = vec3(0.0);
         if (hit && hitUv.x >= 0.0 && hitUv.x <= 1.0 && hitUv.y >= 0.0 && hitUv.y <= 1.0) {

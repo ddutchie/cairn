@@ -221,7 +221,8 @@ void main() {
     float d2 = dot(l, l);
     if (d2 >= uPtPrm[i].z) continue;
     float d = sqrt(d2);
-    float u = 1.0 - d * uPtPrm[i].y;
+    // Rounding can take the rim below 0, and one invalid pixel blurs into a black square.
+    float u = max(1.0 - d * uPtPrm[i].y, 0.0);
     float atten = uPtPrm[i].x * u * sqrt(u);
     if (atten <= 0.001) continue;
     float pd = d > 0.000001 ? max(dot(l, n) / d, 0.0) : 1.0;

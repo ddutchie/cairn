@@ -107,10 +107,6 @@ void main() {
   vec3 n = vec3(dot(aNrm, iRow0.xyz), dot(aNrm, iRow1.xyz), dot(aNrm, iRow2.xyz));
   float n2 = dot(n, n);
   n = n2 > 1e-12 ? n * inversesqrt(n2) : vec3(0.0, 0.0, 1.0);
-  if (dot(n, uEye - wp) < 0.0) {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    return;
-  }
   float emission = iStyle.y < 0.0 ? aMeshMeta.x : iStyle.y;
   float tint = iStyle.y < 0.0 && emission > 0.0 ? max(iStyle.x, 1.15) : iStyle.x;
   vWorldPos = wp;
@@ -360,7 +356,8 @@ void main() {
       float d2 = dot(l, l);
       if (d2 >= uPtPrm[i].z) continue;
       float d = sqrt(d2);
-      float u = 1.0 - d * uPtPrm[i].y;
+      // Rounding can take the rim below 0, and one invalid pixel blurs into a black square.
+      float u = max(1.0 - d * uPtPrm[i].y, 0.0);
       float atten = uPtPrm[i].x * u * sqrt(u);
       if (atten <= 0.001) continue;
       float pd = d > 0.000001 ? max(dot(l, n) / d, 0.0) : 1.0;
@@ -400,7 +397,7 @@ void main() {
       if (fd > 0.0) fill = uFillCol * fd;
     }
     // Phase 1: subtle Fresnel rim light on non-flat upright surfaces so characters/props pop at night.
-    float rimK = (1.0 - abs(n.z)) * pow(1.0 - max(dot(n, vDir), 0.0), 3.0) * 0.14;
+    float rimK = (1.0 - abs(n.z)) * pow(1.0 - clamp(dot(n, vDir), 0.0, 1.0), 3.0) * 0.14;
     vec3 rim = (uAmbient + uSunCol * 0.45) * rimK;
     if (clear) through += uSunCol * (vEmit.y * (0.5 * pow(max(dot(vDir, -uSunDir), 0.0), 3.0) + (vFinish > 5.5 ? 0.3 * max(-sd, 0.0) : 0.0)));
     light = amb + uSunCol * sunF + fill + acc + rim;
@@ -441,10 +438,10 @@ void main() {
   // Drops landing: bright rings on standing water, fainter on wet earth.
   float splash = rings.z * (isWater ? 90.0 : max(90.0 * puddle, 20.0 * groundFilm));
   rawLit += min(light, vec3(1.2)) * splash;
-  float puddleFresnel = pow(1.0 - max(dot(n, vDir), 0.0), 3.0);
+  float puddleFresnel = pow(1.0 - clamp(dot(n, vDir), 0.0, 1.0), 3.0);
   rawLit = mix(rawLit, uFogCol, puddle * (0.12 + 0.26 * puddleFresnel));
   if (isWater) {
-    float fres = pow(1.0 - max(dot(n, vDir), 0.0), 3.0);
+    float fres = pow(1.0 - clamp(dot(n, vDir), 0.0, 1.0), 3.0);
     float shimmer = 0.5 + 0.5 * sin(vWorldPos.x * 0.42 + uTime * 2.8 - vWorldPos.y * 0.25);
     rawLit = mix(rawLit, uFogCol * (1.06 + shimmer * 0.08), fres * 0.34);
     if (wakeFoam > 0.01) {

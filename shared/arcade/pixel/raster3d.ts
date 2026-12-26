@@ -2416,7 +2416,7 @@ export class Framebuffer3D {
       const d2 = lx * lx + ly * ly + lz * lz;
       if (d2 >= ptR2[i]) continue;
       const d = Math.sqrt(d2);
-      const u = 1 - d * ptInvR[i];
+      const u = Math.max(0, 1 - d * ptInvR[i]);
       const atten = p.intensity * u * Math.sqrt(u);
       if (atten <= 0.001) continue;
       let pd = d > 1e-6 ? (lx * nx + ly * ny + lz * nz) / d : 1;
