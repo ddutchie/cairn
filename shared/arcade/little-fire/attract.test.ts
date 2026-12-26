@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { AttractMode, IDLE_TICKS, SCENE_TICKS } from "./attract";
+import { AttractMode, IDLE_TICKS, SCENES, SCENE_TICKS } from "./attract";
 import { LittleFireSim } from "./sim";
 
 function title() {
@@ -30,27 +30,33 @@ it("starts a separate live run after 20 seconds of uninterrupted class selection
   expect(sim.state).toBe("title");
 });
 
-it("rotates unlocked heroes through distinct worlds, storms, waves and a Titan", () => {
+it("rotates unlocked heroes through distinct worlds, storms, waves and a Titan, with trips between", () => {
   const sim = title();
   advance(sim, IDLE_TICKS);
   const worlds = new Set<number>();
   const heroes = new Set<string>();
-  for (const day of [1, 8, 2, 6]) {
+  for (const { day, trip } of SCENES) {
     const guest = sim.attract!.guest!;
     expect(guest.day).toBe(day);
     worlds.add(guest.seed);
     heroes.add(guest.heroClass);
     let combat = false, titan = false;
+    expect([!!guest.cave, guest.realm?.kind]).toEqual(trip === "cave" ? [true, undefined] : [false, trip]);
+    const start = { x: guest.hero.x, y: guest.hero.y };
+    let away = 0;
     for (let i = 0; i < SCENE_TICKS; i++) {
       combat ||= guest.enemies.length > 0;
       titan ||= guest.enemies.some(e => e.kind === "titan");
       sim.step();
+      away = Math.max(away, Math.hypot(guest.hero.x - start.x, guest.hero.y - start.y));
     }
+    // Something to see: a way travelled, and foes met on it.
+    if (trip) expect([away > 250, combat]).toEqual([true, true]);
     if (day === 8) expect(guest.weather).toBe("storm");
     if (day === 2) expect(combat).toBe(true);
     if (day === 6) expect(titan).toBe(true);
   }
-  expect(worlds.size).toBe(4);
+  expect(worlds.size).toBe(SCENES.length);
   expect(heroes).toEqual(new Set(["magic", "range", "melee"]));
 });
 

@@ -1473,8 +1473,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       drawGameOver(this.passFrame);
     }
     this.W = across;
-    const fade = this.host.attract?.fade;
-    if (fade) this.rect(0, 0, this.W, this.H, "#000000", fade);
+    this.drawAttractFade();
     prof?.end("hud");
 
     return this.snapshot();
@@ -1507,6 +1506,11 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const s = this.sim, f = this.passFrame, across = this.W;
     if (s.showSheet && !s.joined) return;
     if (s.cave) drawCaveLabels(f); else if (s.realm!.stage) drawRealmLabels(f); else drawCampLabels(f);
+    if (s !== this.host) {
+      this.drawAttract(s);
+      this.drawAttractFade();
+      return;
+    }
     if (s.joined) this.W = s.W;
     if (s.cave) drawCaveHud(f); else if (s.realm!.stage) drawRealmHud(f); else drawCampHud(f);
     this.W = across;
@@ -1516,6 +1520,11 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private drawFallFade(): void {
     const fade = this.sim.fallFade;
     if (fade > 0) this.rect(0, 0, this.W, this.H, "#000000", fade);
+  }
+
+  private drawAttractFade(): void {
+    const fade = this.host.attract?.fade;
+    if (fade) this.rect(0, 0, this.W, this.H, "#000000", fade);
   }
 
   private drawAttract(guest: LittleFireSim): void {
