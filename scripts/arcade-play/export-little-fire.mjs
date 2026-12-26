@@ -260,6 +260,10 @@ const html = `<!doctype html>
       #splash { transition: none; }
       .splash-logo { animation: none; }
     }
+    /* From the Home Screen, iOS leaves the status bar's height out of everything but vh. */
+    @media (display-mode: standalone), (display-mode: fullscreen) {
+      html, body, #stage, #splash, #pause-overlay { height: 100vh; }
+    }
     .splash-sub {
       letter-spacing: 0.14em;
       font-size: 11px;

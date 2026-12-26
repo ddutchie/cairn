@@ -459,8 +459,8 @@ function boot(): void {
     if (dimsChanged) ren.resize(gw, gh, hud);
     ren.draw(0);
   };
-  window.addEventListener("resize", onResize);
-  window.visualViewport?.addEventListener("resize", onResize);
+  // The stage itself, since a phone being turned announces its resize before the page has its new size.
+  new ResizeObserver(onResize).observe(stage);
   // Dragging the window to a screen with another pixel density fires no resize.
   const watchDpr = () => {
     const mq = window.matchMedia?.(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
