@@ -50,8 +50,8 @@ interface Axis {
 
 /** Landscape fits the height (the 3D view keeps its vertical field of view, so rows only add detail). */
 export const LANDSCAPE_FIT: Axis = { target: 320, min: 288, max: 480, crossMin: 180, crossMax: 960 };
-/** Portrait fits the width, as the phone layout was designed at 233 columns. */
-export const PORTRAIT_FIT: Axis = { target: 233, min: 200, max: 300, crossMin: 320, crossMax: 460 };
+/** Portrait fits the width, as the phone layout was designed at 233 columns. The tallest phones are 21:9. */
+export const PORTRAIT_FIT: Axis = { target: 233, min: 200, max: 300, crossMin: 320, crossMax: 640 };
 
 /** Under the target costs twice as much as over: fewer rows than the design squeezes the HUD. */
 function cost(g: number, target: number): number {

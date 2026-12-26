@@ -48,7 +48,7 @@ describe("fitScreen", () => {
   });
 
   it("fits portrait phones by width", () => {
-    expect(grid(390, 844, 3)).toBe("234x460@5");
+    expect(grid(390, 844, 3)).toBe("234x506@5");
   });
 
   it("falls back to a fractional fit when no whole number fits", () => {

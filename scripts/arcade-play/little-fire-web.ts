@@ -187,6 +187,7 @@ function boot(): void {
       hud,
       inputMode: isTouch ? "touch" : "pointer",
       standalone: true,
+      edgeToEdge: isTouch,
       best,
       save,
     });
@@ -276,8 +277,12 @@ function boot(): void {
   const syncPauseUi = () => {
     pauseOverlay.hidden = !paused;
   };
+  // An iPhone's browser keeps its bars; only a page on the Home Screen has the whole screen.
+  const homeScreen = document.getElementById("home-screen") as HTMLDialogElement | null;
+  const viaHomeScreen = isTouch && !document.fullscreenEnabled && "standalone" in navigator && !navigator.standalone;
   const syncFullUi = () => {
     if (!btnFull) return;
+    if (viaHomeScreen) { btnFull.hidden = false; return; }
     if (window.__littleFireApp || !document.fullscreenEnabled) {
       btnFull.hidden = true;
       return;
@@ -355,6 +360,7 @@ function boot(): void {
   });
 
   btnFull?.addEventListener("click", () => {
+    if (viaHomeScreen) return homeScreen?.showModal();
     if (!document.fullscreenEnabled) return;
     if (document.fullscreenElement) void document.exitFullscreen();
     else void document.documentElement.requestFullscreen();

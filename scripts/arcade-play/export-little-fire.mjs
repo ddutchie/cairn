@@ -84,7 +84,13 @@ const html = `<!doctype html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#121016" />
+  <meta name="theme-color" content="#0a0f1e" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="A Little Fire" />
+  <link rel="manifest" href="./app.webmanifest" />
+  <link rel="apple-touch-icon" href="./icon.png" />
   <title>A Little Fire</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23121016'/%3E%3Cpath d='M16 5c2.5 4.2 7 7.6 7 13.2a7 7 0 1 1-14 0c0-3.2 1.7-6.2 3.8-8.3.2 2 1.2 3.3 2.3 3.9-.3-3.1.2-6.1.9-8.8Z' fill='%23f59e0b'/%3E%3Cpath d='M16 14.5c1.5 2 3.2 3.8 3.2 6.3a3.2 3.2 0 1 1-6.4 0c0-2.1 1.3-4.1 3.2-6.3Z' fill='%23fef3c7'/%3E%3C/svg%3E" />
   <style>
@@ -194,6 +200,14 @@ const html = `<!doctype html>
       color: rgba(243, 237, 226, 0.68);
       line-height: 1.45;
     }
+    #home-screen {
+      margin: auto;
+      color: inherit;
+      user-select: text;
+    }
+    #home-screen::backdrop {
+      background: rgba(12, 10, 16, 0.72);
+    }
     .pause-actions {
       display: flex;
       gap: 10px;
@@ -278,12 +292,23 @@ const html = `<!doctype html>
     </div>
   </div>
 
+  <dialog id="home-screen" class="pause-card" aria-labelledby="home-title">
+    <h1 id="home-title">Play full screen</h1>
+    <p>In your browser's menu, tap Share, then Add to Home Screen. Open the game from its new icon and it fills the screen.<br /><br />It keeps its own saved run there, apart from this page's.</p>
+    <form method="dialog" class="pause-actions"><button class="pill pill-primary">Got it</button></form>
+  </dialog>
+
   <script type="module" src="./little-fire.js"></script>
 </body>
 </html>
 `;
 
 writeFileSync(join(outDir, "index.html"), html, "utf8");
+copyFileSync(join(root, "prototypes/little-fire-tv/Phone.xcassets/AppIcon.appiconset/icon.png"), join(outDir, "icon.png"));
+writeFileSync(join(outDir, "app.webmanifest"), JSON.stringify({
+  name: "A Little Fire", short_name: "A Little Fire", start_url: "./", scope: "./", display: "fullscreen",
+  background_color: "#0a0f1e", theme_color: "#0a0f1e", icons: [{ src: "./icon.png", sizes: "1024x1024", type: "image/png" }],
+}, null, 2));
 const logoSrc = join(root, "prototypes/little-fire-steam/artwork/steam-logo.png");
 if (existsSync(logoSrc)) copyFileSync(logoSrc, join(outDir, "steam-logo.png"));
 
