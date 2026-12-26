@@ -11,7 +11,7 @@
 
 import type Database from "better-sqlite3";
 import { insertLlmUsage, type LlmUsageRecord, type UsageSource } from "../db/usage-queries";
-import { classifyHost } from "../../shared/net/address";
+import { isOwnNetworkHost } from "../../shared/net/address";
 import { endpointLogoSlug } from "../../shared/models/model-catalog";
 import { getCachedConfig } from "./config-cache";
 import { estimateCostUsd } from "./model-pricing";
@@ -82,8 +82,7 @@ function isLocalHost(host: string): boolean {
   // Usage "Local" labelling (display only — never a fetch or key decision,
   // see shared/net/address.ts Q3): loopback, private and link-local all read
   // as Local. Invalid input falls through to the hostname display as before.
-  const c = classifyHost(host);
-  return c === "loopback" || c === "private" || c === "link-local";
+  return isOwnNetworkHost(host);
 }
 
 /** Slug → display name for common provider slugs (community/manual installs). */

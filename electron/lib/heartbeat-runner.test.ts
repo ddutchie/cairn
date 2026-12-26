@@ -397,6 +397,28 @@ describe("runAutomation folder plumbing", () => {
     expect(JSON.parse(getAutomationRunById(db, run.id)!.scratch!).todos).toEqual(todos);
   });
 
+  it("notes on the run row that it is waiting to reach the model, without failing the run", async () => {
+    const db = makeDb();
+    createWorkspace(db, { id: "ws1", name: "W" });
+    createProject(db, { id: "p1", workspaceId: "ws1", name: "P" });
+    const automation = makeAutomation(db, { projectId: "p1" });
+    const run = createAutomationRun(db, automation.id, "running");
+    const waiting = { reason: "offline", attempt: 1, delayMs: 2000, resumeAt: 5 };
+    const sent: Array<Record<string, unknown>> = [];
+    let midRun: string | null = null;
+    runEngineMock.mockImplementation((opts) => {
+      opts.tap("session:projection", { sessionId: run.id, kind: "retry", data: waiting });
+      midRun = getAutomationRunById(db, run.id)!.scratch;
+      return Promise.resolve({ ok: true });
+    });
+
+    await runAutomation({ db, workspacePath: "/tmp", send: (_channel: string, payload: unknown) => { sent.push(payload as Record<string, unknown>); } }, run, automation);
+
+    expect(JSON.parse(midRun!).waiting).toEqual(waiting);
+    expect(sent).toContainEqual(expect.objectContaining({ event: "waiting", waiting }));
+    expect(getAutomationRunById(db, run.id)!.status).toBe("done");
+  });
+
   it("records a failed coding turn as 'error', not 'done'", async () => {
     const db = makeDb();
     createWorkspace(db, { id: "ws1", name: "W" });

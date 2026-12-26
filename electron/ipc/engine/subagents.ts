@@ -30,7 +30,7 @@ export function subagentDeps(ctx: DbContext): SubagentDeps {
       const out = await host().prompt({
         sessionId: childId, parentSession: parent, prompt: req.prompt, cwd: sc.cwd, profile: sc.profile, route: sc.route,
         systemPrompt: `${sc.systemPrompt}${SUBAGENT_PROMPT}`, tools: sc.tools(), reasoningEffort: sc.reasoningEffort,
-        temperature: sc.temperature, maxSteps: sc.maxSteps, signal: req.signal,
+        temperature: sc.temperature, maxSteps: sc.maxSteps, currentFacts: sc.currentFacts, signal: req.signal,
       });
       return { childId, ...out };
     },

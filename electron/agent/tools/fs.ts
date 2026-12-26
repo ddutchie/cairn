@@ -1,23 +1,32 @@
 /**
  * Filesystem tools: read, write, edit, read_image, glob, grep. Same names and
  * argument shapes the model already knows. Write and edit refuse to touch an
- * existing file this session has not read (so edits are made against content
- * the model has actually seen).
+ * existing file this session has not read, and write also refuses one that has
+ * changed since (so nobody else's changes are replaced unseen).
  */
+import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { mkdir, open, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Type } from "typebox";
 import { defineTool, type AgentTool } from "../tool-types";
 import { runProcess } from "../../lib/proc";
-import { clampMiddle, fail, ok } from "./schema";
+import { lineEnding, replaceText, withLineEnding } from "../../../shared/text/replace-text";
+import { clampMiddle, fail, ok, stringEnum } from "./schema";
 import { EMPTY_NO_AI_INDEX, markdownIsNoAi, NO_AI_FILE_REFUSAL, type NoAiIndex } from "../../../shared/agent/ai-privacy";
+
+/** A file as this session last read or wrote it. */
+export interface ObservedFile {
+  hash: string;
+  /** Line ranges (1-based, inclusive) the model hasn't been shown. Empty once it has seen the whole file. */
+  unseen: Array<[from: number, to: number]>;
+}
 
 export interface FsDeps {
   /** Session working directory; relative paths resolve against it. */
   cwd: string;
-  /** Absolute paths this session has read or written. Pass the same set for the whole session. */
-  observed?: Set<string>;
+  /** What this session knows of each file, by absolute path. Pass the same map for the whole session. */
+  observed?: Map<string, ObservedFile>;
   /** Absolute path of the ripgrep binary. */
   rgPath: string;
   /** The notes the person marked no-ai, so their files stay closed. Read per call. */
@@ -26,9 +35,18 @@ export interface FsDeps {
 
 const DEFAULT_READ_LIMIT = 2000;
 const MAX_LINE_CHARS = 2000;
+/** Room a page of `read` leaves for its "continue with offset" line. */
+const CONTINUE_NOTE_CHARS = 100;
 const MAX_SEARCH_BYTES = 256 * 1024;
 const MAX_GLOB_RESULTS = 1000;
 const IMAGE_TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
+
+const hashOf = (content: Buffer | string) => createHash("sha1").update(content).digest("hex");
+
+/** `ranges` without the lines `from` to `to`. */
+function without(ranges: ObservedFile["unseen"], from: number, to: number): ObservedFile["unseen"] {
+  return ranges.flatMap(([a, b]): ObservedFile["unseen"] => (to < a || from > b ? [[a, b]] : [...(a < from ? [[a, from - 1] as [number, number]] : []), ...(b > to ? [[to + 1, b] as [number, number]] : [])]));
+}
 
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -125,7 +143,7 @@ async function dropNoAiLines(stdout: string, bare: boolean, cwd: string, index: 
 }
 
 export function fsTools(deps: FsDeps, opts: { readOnly?: boolean } = {}): AgentTool[] {
-  const observed = deps.observed ?? new Set<string>();
+  const observed = deps.observed ?? new Map<string, ObservedFile>();
   const abs = (p: string) => path.resolve(deps.cwd, p);
   const judged = (p: string) => riskPath(deps.cwd, p);
   const noAiIndex = () => { try { return deps.noAi?.() ?? EMPTY_NO_AI_INDEX; } catch { return EMPTY_NO_AI_INDEX; } };
@@ -140,21 +158,33 @@ export function fsTools(deps: FsDeps, opts: { readOnly?: boolean } = {}): AgentT
     }),
     risk: (a) => ({ class: "READ", paths: [judged(a.file_path)] }),
     concurrency: "parallel",
-    async execute(a) {
+    async execute(a, ctx) {
       const file = abs(a.file_path);
       if (await isNoAiNoteFile(file, noAiIndex())) return fail(NO_AI_FILE_REFUSAL);
       try {
         const buf = await readFile(file);
         if (buf.subarray(0, 8192).includes(0)) return fail(`${a.file_path} looks like a binary file`);
-        observed.add(file);
+        const hash = hashOf(buf);
+        const before = observed.get(file);
         const lines = buf.toString("utf8").split("\n");
         const start = Math.max(1, Math.floor(a.offset ?? 1));
         const limit = Math.max(1, Math.floor(a.limit ?? DEFAULT_READ_LIMIT));
-        const slice = lines.slice(start - 1, start - 1 + limit);
-        if (slice.length === 0) return ok(`(no lines at offset ${start}; the file has ${lines.length} lines)`);
-        const body = slice.map((l, i) => `${String(start + i).padStart(6)}\t${l.length > MAX_LINE_CHARS ? `${l.slice(0, MAX_LINE_CHARS)}…` : l}`).join("\n");
-        const more = start - 1 + slice.length < lines.length ? `\n… ${lines.length - (start - 1 + slice.length)} more lines; continue with offset ${start + slice.length}` : "";
-        return ok(body + more);
+        let unseen: ObservedFile["unseen"] = before?.hash === hash ? before.unseen : [[1, lines.length]];
+        // Whole lines up to what the model gets of one result, so the loop never cuts the middle out of a page.
+        let room = (ctx.maxResultChars ?? Infinity) - CONTINUE_NOTE_CHARS;
+        const shown: string[] = [];
+        for (const line of lines.slice(start - 1, start - 1 + limit)) {
+          const n = start + shown.length;
+          const row = `${String(n).padStart(6)}\t${line.length > MAX_LINE_CHARS ? `${line.slice(0, MAX_LINE_CHARS)}…` : line}`;
+          room -= row.length + 1;
+          if (room < 0 && shown.length > 0) break;
+          shown.push(row);
+          if (line.length <= MAX_LINE_CHARS) unseen = without(unseen, n, n);
+        }
+        observed.set(file, { hash, unseen });
+        if (shown.length === 0) return ok(`(no lines at offset ${start}; the file has ${lines.length} lines)`);
+        const next = start + shown.length;
+        return ok(shown.join("\n") + (next <= lines.length ? `\n… ${lines.length - next + 1} more lines; continue with offset ${next}` : ""));
       } catch (err) {
         return fail(`Cannot read ${a.file_path}: ${errText(err)}`);
       }
@@ -213,7 +243,7 @@ export function fsTools(deps: FsDeps, opts: { readOnly?: boolean } = {}): AgentT
       pattern: Type.String({ description: "Regular expression." }),
       path: Type.Optional(Type.String({ description: "File or directory to search. Defaults to the working directory." })),
       glob: Type.Optional(Type.String({ description: "Only search files matching this glob." })),
-      output_mode: Type.Optional(Type.Union([Type.Literal("content"), Type.Literal("files_with_matches"), Type.Literal("count")], { description: "content (default) shows matching lines." })),
+      output_mode: Type.Optional(stringEnum(["content", "files_with_matches", "count"], { description: "content (default) shows matching lines." })),
       ignore_case: Type.Optional(Type.Boolean()),
       context: Type.Optional(Type.Number({ description: "Lines of context around each match (content mode)." })),
     }),
@@ -246,11 +276,6 @@ export function fsTools(deps: FsDeps, opts: { readOnly?: boolean } = {}): AgentT
 
   if (opts.readOnly) return [read, readImage, glob, grep];
 
-  const guardObserved = async (file: string, shown: string): Promise<string | undefined> => {
-    const exists = await stat(file).then(() => true, () => false);
-    return exists && !observed.has(file) ? `Read ${shown} before changing it` : undefined;
-  };
-
   const write = defineTool({
     name: "write",
     description: "Create or fully replace a UTF-8 text file. Read an existing file before overwriting it; prefer edit for targeted changes.",
@@ -262,14 +287,21 @@ export function fsTools(deps: FsDeps, opts: { readOnly?: boolean } = {}): AgentT
     preview: (a) => a.content,
     async execute(a) {
       const file = abs(a.file_path);
-      const refusal = await guardObserved(file, a.file_path);
-      if (refusal) return fail(refusal);
       try {
-        const existed = await stat(file).then(() => true, () => false);
+        const current = await readFile(file).catch((err: NodeJS.ErrnoException) => { if (err.code === "ENOENT") return undefined; throw err; });
+        const seen = observed.get(file);
+        if (current && !seen) return fail(`Read ${a.file_path} before changing it`);
+        if (current && seen?.hash !== hashOf(current)) return fail(`${a.file_path} has changed since you last read it. Read it again and keep those changes, or use edit.`);
+        if (current && seen?.unseen.length) {
+          const [from, to] = seen.unseen[0];
+          return fail(`You have not seen all of ${a.file_path} (${from === to ? `line ${from}` : `lines ${from}-${to}`}${seen.unseen.length > 1 ? " and more" : ""}), so writing it would lose that text. Use edit, or read the rest first.`);
+        }
+        // The model never sees line endings, so a rewrite keeps the file's own.
+        const content = current && lineEnding(current.toString("utf8")) === "\r\n" ? withLineEnding(a.content, "\r\n") : a.content;
         await mkdir(path.dirname(file), { recursive: true });
-        await writeFile(file, a.content, "utf8");
-        observed.add(file);
-        return ok(`${existed ? "Updated" : "Created"} ${a.file_path} (${a.content.split("\n").length} lines)`);
+        await writeFile(file, content, "utf8");
+        observed.set(file, { hash: hashOf(content), unseen: [] });
+        return ok(`${current ? "Updated" : "Created"} ${a.file_path} (${a.content.split("\n").length} lines)`);
       } catch (err) {
         return fail(`Cannot write ${a.file_path}: ${errText(err)}`);
       }
@@ -291,16 +323,18 @@ export function fsTools(deps: FsDeps, opts: { readOnly?: boolean } = {}): AgentT
       const file = abs(a.file_path);
       let text: string;
       try { text = await readFile(file, "utf8"); } catch (err) { return fail(`Cannot read ${a.file_path}: ${errText(err)}`); }
-      const refusal = await guardObserved(file, a.file_path);
-      if (refusal) return fail(refusal);
+      const seen = observed.get(file);
+      if (!seen) return fail(`Read ${a.file_path} before changing it`);
       if (!a.old_string) return fail("old_string must not be empty");
       if (a.old_string === a.new_string) return fail("old_string and new_string are identical");
-      const count = text.split(a.old_string).length - 1;
+      const { text: next, count } = replaceText(text, a.old_string, a.new_string, a.replace_all);
       if (count === 0) return fail(`old_string not found in ${a.file_path}`);
       if (count > 1 && !a.replace_all) return fail(`old_string appears ${count} times in ${a.file_path}; add context to make it unique or set replace_all`);
-      const next = a.replace_all ? text.split(a.old_string).join(a.new_string) : text.replace(a.old_string, () => a.new_string);
+      if (next === text) return fail(`${a.file_path} already reads like new_string there; nothing was changed`);
       try { await writeFile(file, next, "utf8"); } catch (err) { return fail(`Cannot write ${a.file_path}: ${errText(err)}`); }
-      observed.add(file);
+      // If someone else changed the file too, the model hasn't seen all of it: a later write must read it first.
+      // Line numbers may have moved, so a part-read file counts as unread for `write`.
+      if (seen.hash === hashOf(text)) observed.set(file, { hash: hashOf(next), unseen: seen.unseen.length ? [[1, next.split("\n").length]] : [] });
       return ok(`Edited ${a.file_path} (${a.replace_all ? count : 1} replacement${count > 1 && a.replace_all ? "s" : ""})`);
     },
   });

@@ -5,7 +5,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useEffect, useState } from "react";
 import { contextLimitForModel, modelInfoForModel } from "@/lib/models-dev";
 import { OutputBudgetWarning } from "../OutputBudgetWarning";
-import { effectiveOutputTokens } from "../../../../shared/models/model-catalog";
+import { effectiveOutputTokens, usesCompactChatTools } from "../../../../shared/models/model-catalog";
 import { SettingsGroup, SettingsRow, Toggle, StepperSettingsRow } from "../shared";
 import { ProviderManager } from "../ProviderManager";
 
@@ -169,6 +169,12 @@ export function ChatModelSettings() {
             })
           }
         />
+
+        {usesCompactChatTools(aiConfig.contextLimit ?? 128000) && (
+          <p className="text-xs text-[var(--text-tertiary)]">
+            With a context window this small, chat uses a shorter set of tools. It can find and edit notes and tasks and look up projects, but it can&apos;t change projects or people, or use idea flows or earlier conversations.
+          </p>
+        )}
 
         {/* Max output tokens — Auto (default) sends a bounded 32K cap (clamped to
             the model's limit.output) so the model finishes naturally; a

@@ -1,7 +1,7 @@
 /** todo_write: the session's working checklist. The latest list replaces the previous one. */
 import { Type } from "typebox";
 import { defineTool, type AgentTool } from "../tool-types";
-import { ok } from "./schema";
+import { ok, stringEnum } from "./schema";
 
 export interface TodoItem {
   content: string;
@@ -17,7 +17,7 @@ export function todoTool(onChange?: (todos: TodoItem[], sessionId: string) => vo
     parameters: Type.Object({
       todos: Type.Array(Type.Object({
         content: Type.String(),
-        status: Type.Union([Type.Literal("pending"), Type.Literal("in_progress"), Type.Literal("completed")]),
+        status: stringEnum(["pending", "in_progress", "completed"]),
         activeForm: Type.Optional(Type.String({ description: "Present-tense label shown while in progress." })),
       })),
     }),

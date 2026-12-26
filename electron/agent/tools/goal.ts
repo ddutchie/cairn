@@ -2,7 +2,7 @@
 import { Type } from "typebox";
 import { defineTool, type AgentTool } from "../tool-types";
 import type { GoalPhase, GoalState } from "../events";
-import { fail, ok } from "./schema";
+import { fail, ok, stringEnum } from "./schema";
 
 export interface GoalDeps {
   get(): GoalState | null;
@@ -43,7 +43,7 @@ export function goalTools(deps: GoalDeps): AgentTool[] {
       name: "update_goal",
       description: "Update the current goal. Use phase 'complete' once the objective is met, 'blocked' (with blockedReason) when you cannot proceed, 'paused' to stop for now.",
       parameters: Type.Object({
-        phase: Type.Optional(Type.Union([Type.Literal("active"), Type.Literal("paused"), Type.Literal("blocked"), Type.Literal("complete")])),
+        phase: Type.Optional(stringEnum(["active", "paused", "blocked", "complete"])),
         blockedReason: Type.Optional(Type.String()),
       }),
       risk: read,

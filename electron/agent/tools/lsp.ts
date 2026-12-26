@@ -3,7 +3,7 @@ import path from "node:path";
 import { Type } from "typebox";
 import { defineTool, type AgentTool } from "../tool-types";
 import type { LspManager } from "../lsp";
-import { fail, ok } from "./schema";
+import { fail, ok, stringEnum } from "./schema";
 
 export interface LspDeps { manager: LspManager; cwd: string }
 
@@ -13,7 +13,7 @@ export function lspTool({ manager, cwd }: LspDeps): AgentTool | undefined {
     name: "lsp",
     description: "Code navigation through the language server (TypeScript/JavaScript): find a symbol's definition, its references or implementations, or read its hover info. Lines and columns are 1-based.",
     parameters: Type.Object({
-      operation: Type.Union([Type.Literal("definition"), Type.Literal("references"), Type.Literal("implementation"), Type.Literal("hover")]),
+      operation: stringEnum(["definition", "references", "implementation", "hover"]),
       path: Type.String({ description: "File path, relative to the working directory." }),
       line: Type.Number(),
       character: Type.Number(),

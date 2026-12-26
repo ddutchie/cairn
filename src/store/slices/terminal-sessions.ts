@@ -12,6 +12,7 @@
  * Agent-view tab state, the workbench tabs/folders and the coding-session history.
  */
 
+import type { RetryNotice } from "../../../shared/agent/retry";
 import { StateCreator } from "zustand";
 import type { CairnStore } from "../index";
 import { forgetSessionPrompts } from "./session-prompt-guard";
@@ -46,7 +47,8 @@ export type AgentWorkbenchTab = "editor" | "touched" | "diff" | "git" | "archite
 
 export interface CodingLiveState {
   running: boolean;
-  retry: { attempt: number; maxRetries: number; delayMs: number } | null;
+  /** The model request is waiting to be sent again. */
+  retry: RetryNotice | null;
   compacting: boolean;
 }
 

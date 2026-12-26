@@ -29,7 +29,7 @@ import type { Automation, ScheduleKind } from "@/store/slices/automations";
 import type { AutomationApprovalMode } from "../../../shared/types/automations";
 import type { RegistryAutomationEntry, RegistryRequirement } from "@/types";
 import { AutomationBudgetControl } from "./budget-control";
-import { RUN_TIME, STATUS_COLOR, scheduleLabel, runScratchTool, runScratchArtifacts, runScratchTodos } from "./automation-format";
+import { RUN_TIME, STATUS_COLOR, scheduleLabel, runScratchTool, runScratchWaiting, runScratchArtifacts, runScratchTodos } from "./automation-format";
 import { RunTodos } from "./run-todos";
 import { AutomationDialog } from "./automation-dialog";
 import { AutomationDetailDialog } from "./automation-detail-dialog";
@@ -344,6 +344,7 @@ export function AutomationsView() {
           const call = runScratchTool(lastRun);
           const connector = call ? connectorForTool(call.name, connectors) : undefined;
           const currentTool = call ? humanizedRunStep(call.name, call.args, connector?.label || connector?.name, call.label) : null;
+          const waiting = runScratchWaiting(lastRun);
           const artifacts = runScratchArtifacts(lastRun);
           // Shown while the run is going, and after one that didn't finish.
           const todos = lastRun && lastRun.status !== "done" ? runScratchTodos(lastRun) : [];
@@ -391,7 +392,7 @@ export function AutomationsView() {
                     {isRunning ? (
                       <span className="inline-flex items-center gap-1.5 text-[var(--accent)] animate-pulse">
                         <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
-                        Running{currentTool ? `: ${currentTool}` : "…"}
+                        {waiting ?? `Running${currentTool ? `: ${currentTool}` : "…"}`}
                       </span>
                     ) : lastRun && (
                       <span className={cn("inline-flex items-center gap-1 capitalize", STATUS_COLOR[lastRun.status])}>

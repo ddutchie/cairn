@@ -9,8 +9,12 @@
  * hosted one. Each check seeds a persona's workspace, asks the chat agent the
  * plan's question with the real tools and system prompt, and grades the reply
  * with the pure graders in shared/persona-evals/graders.ts. The agent runs
- * headless: any write it tries is denied and counted, because none of these
- * questions asks for a change.
+ * headless: outside the "changes" checks, any write it tries is denied and counted,
+ * because none of those questions asks for a change.
+ *
+ * CAIRN_PERSONA_TOOLS=compact runs them on the toolset chat offers a small-context
+ * model, and CAIRN_PERSONA_CONTEXT sets the context window. The "changes" checks do
+ * write, to the seeded in-memory workspace, and read the database back.
  *
  * Answers vary from run to run, so a single failure is a signal to look, not a
  * verdict. The graders only check things a right answer can't miss: the cards
@@ -32,7 +36,10 @@ import { createRouteStream } from "../agent/provider";
 import { createRuleStore } from "../agent/rules";
 import { drive, ofType } from "../agent/test-harness";
 import { cairnTools } from "../agent/tools/cairn";
-import { CHAT_EXCLUDED_TOOLS } from "../lib/tool-schemas";
+import { CHAT_EXCLUDED_TOOLS, cairnToolExclusions } from "../lib/tool-schemas";
+import { turnContext } from "../agent/host";
+import { currentDateFact, openProjectFact } from "../lib/session-facts";
+import { buildCompactSystemPrompt } from "../lib/compact-tools";
 import { buildSystemPrompt, type ChatRequest } from "../lib/chat-prompt";
 import type { LLMConfig } from "../lib/llm";
 import { syncNotesFromDisk } from "../notes-files";
@@ -50,18 +57,29 @@ const LIVE_TIMEOUT = 180_000;
 
 interface Answer { text: string; tools: string[]; deniedWrites: string[] }
 
-/** One chat turn on a seeded workspace, as the ⌘/ chat runs it, minus the UI. */
-async function ask(db: Database.Database, workspacePath: string, ws: string, projectId: string | undefined, message: string): Promise<Answer> {
+/** Which toolset to check: "compact" is what chat offers a small-context model (electron/lib/compact-tools.ts). */
+const COMPACT = process.env.CAIRN_PERSONA_TOOLS === "compact";
+const CONTEXT_WINDOW = Number(process.env.CAIRN_PERSONA_CONTEXT) || undefined;
+
+/** One chat turn on a seeded workspace, as the ⌘/ chat runs it, minus the UI. `allowWrites` lets the write tools run. */
+async function ask(db: Database.Database, workspacePath: string, ws: string, projectId: string | undefined, message: string, allowWrites = false): Promise<Answer> {
   const req: ChatRequest = { message, threadId: "persona-live", workspaceId: ws, projectId };
-  const { model, streamFn } = createRouteStream({ baseUrl: BASE_URL, model: MODEL, apiKey: API_KEY, api: "openai-completions", maxTokens: 4096 });
-  const tools = cairnTools({ getDb: () => db, req, workspacePath, llmConfig: llm }, { exclude: new Set(CHAT_EXCLUDED_TOOLS) });
+  const { model, streamFn } = createRouteStream({ baseUrl: BASE_URL, model: MODEL, apiKey: API_KEY, api: "openai-completions", contextWindow: CONTEXT_WINDOW, maxTokens: 4096 });
+  // No person reviews a preview here, so cards are created directly, as in an automation.
+  const exclude = COMPACT ? cairnToolExclusions({ chat: true, interactive: false }) : new Set<string>(CHAT_EXCLUDED_TOOLS);
+  const tools = cairnTools({ getDb: () => db, req, workspacePath, llmConfig: llm }, { exclude, compact: COMPACT, chat: true });
+  const started = performance.now();
+  const project = projectId ? db.prepare("SELECT id, name FROM projects WHERE id = ?").get(projectId) as { id: string; name: string } : undefined;
   const history: Message[] = [];
   const events = await drive(runTurn({
     sessionId: "persona-live", model, streamFn, history, input: message, tools,
-    systemPrompt: buildSystemPrompt(req), workspaceRoot: workspacePath,
-    profile: { id: "persona-live", interactive: false, mode: "ask" }, rules: createRuleStore(), gate: new Gate(),
+    context: turnContext([], { currentFacts: () => [currentDateFact(), openProjectFact({ workspaceId: ws, project })!] }),
+    systemPrompt: COMPACT ? buildCompactSystemPrompt() : buildSystemPrompt(req, { liveFacts: true }), workspaceRoot: workspacePath,
+    profile: { id: "persona-live", interactive: false, mode: allowWrites ? "yolo" : "ask" }, rules: createRuleStore(), gate: new Gate(),
     maxSteps: 12,
   }));
+  const inputs = ofType(events, "assistant/message").map((e) => e.message.usage.input + e.message.usage.cacheRead);
+  console.log(`[persona] ${COMPACT ? "compact" : "full"} "${message.slice(0, 40)}": ${inputs.length} requests, ${inputs.reduce((n, t) => n + t, 0)} input tokens, largest ${Math.max(...inputs)}, ${Math.round((performance.now() - started) / 1000)}s, tools ${ofType(events, "tool/call").map((e) => e.name).join(" ")}`);
   const end = events.at(-1);
   // A turn that errored or ran out of steps has no answer to grade: say so instead of failing on an empty reply.
   if (end?.type === "turn/end" && end.reason !== "stop") throw new Error(`turn ended with "${end.reason}" before an answer`);
@@ -141,6 +159,47 @@ describe.skipIf(!up)(`persona checks, live: ${MODEL} @ ${BASE_URL}`, () => {
     // Far-off and finished work stays out of a "this week" answer.
     expect(titlesMentioned(a.text, titlesOf(LEO_CARDS, ["l-own", "l-sent"])), a.text).toEqual([]);
   }, LIVE_TIMEOUT);
+
+  describe("changes", () => {
+    const statusOf = (id: string) => (db.prepare("SELECT c.type FROM task_cards t JOIN board_columns c ON c.id = t.column_id WHERE t.id = ?").get(id) as { type: string }).type;
+    /** Everything about the cards except the ones named, to catch a change nobody asked for. */
+    const others = (...ids: string[]) => JSON.stringify(db.prepare(`SELECT id, title, column_id, due_date, priority, archived_at, deleted_at FROM task_cards WHERE id NOT IN (${ids.map(() => "?").join(",")}) ORDER BY id`).all(...ids));
+
+    it("moves the named card to done and touches no other", async () => {
+      seedMaya(db);
+      const before = others("m-login");
+      const a = await ask(db, emptyDir, MAYA.ws, MAYA.project, `I finished "${titlesOf(MAYA_CARDS, ["m-login"])[0]}". Mark it done.`, true);
+      expect(statusOf("m-login"), a.text).toBe("done");
+      expect(others("m-login")).toBe(before);
+    }, LIVE_TIMEOUT);
+
+    it("changes a due date and priority", async () => {
+      seedLeo(db);
+      const before = others("l-invoice");
+      const a = await ask(db, emptyDir, LEO.ws, LEO.project, `Push "${titlesOf(LEO_CARDS, ["l-invoice"])[0]}" to 2026-12-18 and make it high priority.`, true);
+      expect(db.prepare("SELECT due_date, priority FROM task_cards WHERE id = 'l-invoice'").get(), a.text).toEqual({ due_date: "2026-12-18", priority: "high" });
+      expect(others("l-invoice")).toBe(before);
+    }, LIVE_TIMEOUT);
+
+    it("creates one task in the open project", async () => {
+      seedMaya(db);
+      const count = () => (db.prepare("SELECT count(*) AS n FROM task_cards").get() as { n: number }).n;
+      const before = count();
+      const a = await ask(db, emptyDir, MAYA.ws, MAYA.project, "Add a high priority task called \"Rotate the signing keys\", due 2026-12-20.", true);
+      expect(count(), a.text).toBe(before + 1);
+      expect(db.prepare("SELECT project_id, priority, due_date FROM task_cards WHERE title = 'Rotate the signing keys'").get()).toEqual({ project_id: MAYA.project, priority: "high", due_date: "2026-12-20" });
+    }, LIVE_TIMEOUT);
+
+    it("creates a note, then adds to it without losing its text", async () => {
+      seedMaya(db);
+      const content = () => (db.prepare("SELECT content FROM notes WHERE title = 'Launch checklist' AND deleted_at IS NULL").all() as { content: string }[]).map((n) => n.content);
+      await ask(db, emptyDir, MAYA.ws, MAYA.project, "Create a note called \"Launch checklist\" with three bullets: test payments, write release post, email beta users.", true);
+      expect(content()).toHaveLength(1);
+      const a = await ask(db, emptyDir, MAYA.ws, MAYA.project, "Add a bullet \"warn support\" to my Launch checklist note.", true);
+      expect(content(), a.text).toHaveLength(1);
+      for (const line of ["test payments", "release post", "beta users", "warn support"]) expect(content()[0].toLowerCase(), a.text).toContain(line);
+    }, LIVE_TIMEOUT);
+  });
 
   describe("Priya's vault", () => {
     let root: string;

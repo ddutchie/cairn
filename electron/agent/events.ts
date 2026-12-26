@@ -3,6 +3,8 @@
  * these events and every projection (live UI, replay, stats) is a fold over
  * them. See docs/plans/agent-engine-design.md §1.
  */
+import type { CairnRef } from "../../shared/agent/cairn-ref";
+import type { RetryReason } from "../../shared/agent/retry";
 import type { AssistantMessage, JsonObject } from "@earendil-works/pi-ai";
 import type { AskSpec } from "./gate";
 import type { SessionUsageBreakdown } from "../../shared/agent/session-wire";
@@ -45,7 +47,7 @@ export type AgentEvent =
   /** `context`: text only the model sees, appended to the prompt (hook output, mode reminders). Logged so replay rebuilds the same message. */
   /** `synthetic`: the engine wrote this prompt, not the user (a Stop hook asking for more work). The model sees it; the transcript and session search don't. */
   /** `agentAuthored`: the engine or the agent wrote this prompt (a goal round, a reminder, a subagent's task). Shown like any prompt, but never counted as something the user asked for. */
-  | { type: "user/message"; content: string; images?: UserImage[]; blocked?: true; context?: string; synthetic?: true; agentAuthored?: true }
+  | { type: "user/message"; content: string; images?: UserImage[]; blocked?: true; context?: string; synthetic?: true; agentAuthored?: true; /** Sent while the turn was running and taken in at a step: the id the sender queued it under. */ queuedId?: string }
   | { type: "assistant/delta"; text: string }
   | { type: "assistant/thinking"; text: string }
   /** `request`: what the request that produced this reply was made of (estimated tokens per part; see request-measure.ts). */
@@ -55,11 +57,16 @@ export type AgentEvent =
   | { type: "approval/decided"; callId: string; approved: boolean; by: DecisionSource; reason?: string; ruleId?: string; grant?: GrantKind }
   /** `callId`: the approved call this grant came from. */
   | { type: "rule/added"; rule: Rule; callId?: string }
-  | { type: "tool/result"; callId: string; name: string; text: string; isError: boolean }
+  /** `ref`: the note or task the result is about, when `text` was cut and no longer says. */
+  | { type: "tool/result"; callId: string; name: string; text: string; isError: boolean; ref?: CairnRef }
   | { type: "auto/paused"; reason: string }
-  | { type: "retry"; attempt: number; maxAttempts: number; delayMs: number; error: string }
+  /** Waiting before a failed request is sent again. No `maxAttempts` while offline, which is limited by time. */
+  | { type: "retry"; reason: RetryReason; attempt: number; maxAttempts?: number; delayMs: number; error: string }
   | { type: "context/overflow" }
-  | { type: "compaction"; summary: string; keepCount: number; tokensBefore: number; trigger: "threshold" | "overflow" | "manual" }
+  /** A summary is being written; followed by `compaction`, or `compaction/failed` when none came of it. Display only. */
+  | { type: "compaction/start"; tokensBefore: number }
+  | { type: "compaction/failed" }
+  | { type: "compaction"; summary: string; /** Model-only context kept beside the summary: facts and plans the fold took away. */ context?: string; keepCount: number; tokensBefore: number; trigger: "threshold" | "overflow" | "manual" }
   /** `auto`: named by the model after the first reply; never replaces a `user` title. Absent = user (older logs). */
   | { type: "session/title"; title: string; source?: "auto" | "user" }
   | { type: "goal/changed"; operation: "create" | "update" | "round" | "clear"; goal: GoalState | null }

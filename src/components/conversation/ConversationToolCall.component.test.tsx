@@ -185,3 +185,23 @@ describe("file and diff links by surface", () => {
     expect(useCairnStore.getState().sessionPresentation).toBe("center");
   });
 });
+
+describe("a compaction in the transcript", () => {
+  const entry = (over: Partial<ToolCall>) => call({ name: "compaction", args: { tokensBefore: 96_000 }, ...over });
+
+  it("is one closed line that opens to the summary", () => {
+    render(<ConversationToolCall toolCall={entry({ output: "The vault word is MARIGOLD." })} />);
+    const line = screen.getByRole("button", { name: "Earlier conversation summarised · was 96K tokens" });
+    expect(line.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText(/MARIGOLD/)).toBeNull();
+    fireEvent.click(line);
+    expect(screen.getByText(/MARIGOLD/)).toBeTruthy();
+  });
+
+  it("says when it is being written and when none came of it", () => {
+    const { rerender } = render(<ConversationToolCall toolCall={entry({ running: true })} />);
+    expect(screen.getByText("Summarising earlier conversation…")).toBeTruthy();
+    rerender(<ConversationToolCall toolCall={entry({ ok: false, error: "failed" })} />);
+    expect(screen.getByText("Couldn't summarise the earlier conversation")).toBeTruthy();
+  });
+});

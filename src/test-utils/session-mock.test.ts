@@ -26,6 +26,7 @@ const EXPECTED_METHODS = [
   "isRunning",
   "runningIds",
   "abort",
+  "setInbox",
   "clear",
   "destroy",
   "compactNow",

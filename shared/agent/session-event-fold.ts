@@ -38,6 +38,14 @@ export interface FoldedStats {
   outputTokens?: number;
 }
 
+export interface FoldedUserMessage {
+  /** The id it was queued under. */
+  id: string;
+  text: string;
+  /** A hook refused it, so the model never saw it. */
+  blocked?: boolean;
+}
+
 export interface SessionEventFoldHandlers {
   onText?: (text: string) => void;
   onReasoning?: (text: string) => void;
@@ -61,9 +69,9 @@ export interface SessionEventFoldHandlers {
    *   structured failure message on `kind:"error"`. Without this, every failure
    *   mode rendered identically as "(error)" and the actual cause was lost.
    */
+  /** A queued message was taken in by the running turn. */
+  onUserMessage?: (message: FoldedUserMessage) => void;
   onTurnEnd?: (reason?: string, detail?: string) => void;
-  onCompaction?: (status: "start" | "summary" | "end", data: Record<string, unknown>) => void;
-  onRetry?: (data: Record<string, unknown>) => void;
   onPlanMode?: (active: boolean) => void;
   onCommand?: (phase: "run" | "done", data: Record<string, unknown>) => void;
 }
@@ -157,15 +165,6 @@ export function createSessionEventFold(handlers: SessionEventFoldHandlers) {
       return;
     }
 
-    if (event.type === "llm/retry" || event.type === "llm/retry-started") {
-      handlers.onRetry?.(data);
-      return;
-    }
-    if (event.type === "compaction/start" || event.type === "compaction/summary" || event.type === "compaction/end") {
-      const status = event.type === "compaction/start" ? "start" : event.type === "compaction/summary" ? "summary" : "end";
-      handlers.onCompaction?.(status, data);
-      return;
-    }
     if (event.type === "plan/mode") {
       handlers.onPlanMode?.(Boolean(data.active));
       return;
@@ -250,6 +249,11 @@ export function createSessionEventFold(handlers: SessionEventFoldHandlers) {
       if (reasoningSummary) handlers.onReasoningSummary?.(reasoningSummary);
       if (finalUsage) handlers.onUsage?.(finalUsage);
       handlers.onAssistantMessage?.({ text, reasoning, reasoningSummary: reasoningSummary || undefined, reasoningItems: reasoningItems?.length ? reasoningItems : undefined, usage: finalUsage, contextRefs: Array.isArray(data.contextRefs) ? data.contextRefs : undefined });
+      return;
+    }
+
+    if (event.type === "user/message") {
+      if (typeof data.id === "string") handlers.onUserMessage?.({ id: data.id, text: String(data.text ?? ""), ...(data.blocked === true ? { blocked: true } : {}) });
       return;
     }
 

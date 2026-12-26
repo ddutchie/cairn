@@ -1,5 +1,6 @@
 "use client";
 
+import { retryNoticeText, type RetryNotice } from "../../../shared/agent/retry";
 import React, { useEffect, useRef, useState } from "react";
 import { Bot, CheckCircle2, TerminalSquare, User, XCircle } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
@@ -59,11 +60,12 @@ export function RunWatcherModal({
   // Every call the run is waiting on, oldest first; the card shows the first.
   const [approvals, setApprovals] = useState<Array<{ tool: string; label: string; callId: string }>>([]);
   const approval = approvals[0] ?? null;
+  const [waiting, setWaiting] = useState<RetryNotice | null>(null);
   const dropApproval = (callId: string) => setApprovals((p) => p.filter((a) => a.callId !== callId));
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    setRecipe(null); setAssistant(""); setThought(""); setTools([]); setLiveTodos(null); setFinished(false); setApprovals([]); /* eslint-disable-line react-hooks/set-state-in-effect */
+    setRecipe(null); setAssistant(""); setThought(""); setTools([]); setLiveTodos(null); setFinished(false); setApprovals([]); setWaiting(null); /* eslint-disable-line react-hooks/set-state-in-effect */
     if (!runId) return;
     const toolSeq = { n: 0 };
     // A refused todo_write still sends its call, so a list is shown once its result succeeds.
@@ -84,6 +86,7 @@ export function RunWatcherModal({
       .catch(() => { /* the live events still arrive */ });
     const unsubscribe = automationsClient.onRunEvent((e) => {
       if (e.runId !== runId) return;
+      setWaiting(e.event === "waiting" ? e.waiting ?? null : null);
       switch (e.event) {
         case "started": setRecipe(e.recipe ?? ""); break;
         case "token": setAssistant((p) => p + (e.delta ?? "")); break;
@@ -203,6 +206,8 @@ export function RunWatcherModal({
             </div>
           </div>
         )}
+
+        {waiting && isLive && <div className="text-xs text-[var(--text-secondary)]">{retryNoticeText(waiting)}</div>}
 
         {approval && (
           <div className="rounded-lg border border-[var(--accent)] bg-[var(--accent)]/10 p-3 space-y-2">

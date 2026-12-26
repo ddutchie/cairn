@@ -2,6 +2,7 @@ import { mkdtemp, readdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
 import { AgentHost, SessionBusyError, type HostDeps, type PromptRequest } from "./host";
 import { presetRules } from "./rules";
@@ -9,7 +10,11 @@ import { goalTools } from "./tools/goal";
 import { scheduleTools } from "./tools/schedule";
 import { subagentTools } from "./tools/subagent";
 import { todoTool } from "./tools/todo";
+import { outputTool } from "./tools/output";
+import { readOutput } from "./tool-output";
 import { readSession } from "./session/log";
+import { replayFromRecords } from "./session/replay";
+import { defineTool } from "./tool-types";
 import { call, makeHarness, makeTools, toolUse, until } from "./test-harness";
 
 async function setup(init: Partial<HostDeps> = {}) {
@@ -50,6 +55,68 @@ describe("AgentHost", () => {
     expect(t.host.isRunning("s1")).toBe(false);
   });
 
+  describe("messages sent while a turn runs", () => {
+    /** A turn of `steps` tool calls that queues messages while the first one runs. */
+    const steering = async (queue: Array<{ id: string; input: string; context?: string }>, over: Partial<PromptRequest> = {}) => {
+      const t = await setup();
+      const seen: string[][] = [];
+      const tools = [defineTool({
+        name: "work", description: "Work", parameters: Type.Object({}), risk: () => ({ class: "READ" }),
+        execute: async () => { if (!t.of("user/message").length) t.host.setInbox("s1", queue); return { content: "worked" }; },
+      })];
+      const reply = (message: ReturnType<typeof fauxAssistantMessage>) => (context: { messages: Array<{ role: string; content: unknown }> }) => {
+        seen.push(context.messages.map((m) => `${m.role}:${typeof m.content === "string" ? m.content : ""}`));
+        return message;
+      };
+      t.h.faux.setResponses([reply(toolUse(call("work", {}, "c1"))), reply(fauxAssistantMessage("done")), reply(fauxAssistantMessage("next"))] as never);
+      const outcome = await t.host.prompt(t.req({ tools, ...over }));
+      return { t, seen, outcome };
+    };
+
+    it("takes them in at the next step, logs them and tells the window", async () => {
+      const { t, seen, outcome } = await steering([{ id: "q1", input: "use blue", context: "ctx" }, { id: "q2", input: "and hurry" }]);
+      expect(seen).toHaveLength(2);
+      expect(seen[1].slice(-3)).toEqual(["toolResult:", "user:use blue\n\nctx", "user:and hurry"]);
+      expect(outcome).toMatchObject({ reason: "stop", text: "done" });
+      expect(t.of("user/message").map((e) => e.payload.event.data)).toEqual([{ id: "q1", text: "use blue" }, { id: "q2", text: "and hurry" }]);
+      const log = await readSession(t.root, "s1");
+      expect(replayFromRecords(log!.records).messages.map((m) => [m.role, m.content])).toEqual([
+        ["user", "hello"], ["assistant", ""], ["user", "use blue"], ["user", "and hurry"], ["assistant", "done"],
+      ]);
+      // Taken once: the next turn starts without them.
+      await t.host.prompt(t.req({ prompt: "again" }));
+      expect(seen[2].filter((m) => m.startsWith("user:use blue"))).toHaveLength(1);
+    });
+
+    it("leaves them to the window when the turn ends without another step", async () => {
+      const t = await setup();
+      t.h.faux.setResponses([() => { t.host.setInbox("s1", [{ id: "q1", input: "late" }]); return fauxAssistantMessage("done"); }, toolUse(call("echo", { text: "x" })), fauxAssistantMessage("ok")] as never);
+      await t.host.prompt(t.req());
+      await t.host.prompt(t.req({ prompt: "late" }));
+      expect(t.of("user/message")).toEqual([]);
+    });
+
+    it("does not take one it has no step left to answer", async () => {
+      const { t, outcome } = await steering([{ id: "q1", input: "more" }], { maxSteps: 1 });
+      expect(outcome.reason).toBe("max-steps");
+      expect(t.of("user/message")).toEqual([]);
+    });
+
+    it("forgets one that is withdrawn before it is taken", async () => {
+      const { t } = await steering([]);
+      expect(t.of("user/message")).toEqual([]);
+    });
+
+    it("runs the prompt hook, and goes on without a message it blocks", async () => {
+      const { t, seen, outcome } = await steering([{ id: "q1", input: "secret" }, { id: "q2", input: "fine" }], {
+        hooks: { userPrompt: async (text) => (text === "secret" ? { block: "no" } : {}) },
+      });
+      expect(seen[1].filter((m) => m.startsWith("user:"))).toEqual(["user:hello", "user:fine"]);
+      expect(t.of("user/message")[0].payload.event.data).toEqual({ id: "q1", text: "secret", blocked: true });
+      expect(outcome.reason).toBe("stop");
+    });
+  });
+
   it("numbers renderer events in order", async () => {
     const t = await setup();
     t.h.faux.setResponses([fauxAssistantMessage("a")]);
@@ -63,7 +130,7 @@ describe("AgentHost", () => {
     const t = await setup();
     t.h.faux.setResponses([toolUse(call("write_file", { path: "src/a.ts" }, "c1")), fauxAssistantMessage("done")]);
     const run = t.host.prompt(t.req());
-    await until(() => t.host.pendingAsks("s1").length > 0);
+    await until(() => t.proj("approval").length > 0);
     const ask = t.proj("approval").find((p) => p.payload.data.status === "required")!.payload.data;
     expect(t.host.pendingAsks("s1")).toHaveLength(1);
     expect(t.host.respondTool("s1", "c1", "wrong-nonce", { approved: true })).toBe(false);
@@ -94,7 +161,7 @@ describe("AgentHost", () => {
     const t = await setup();
     t.h.faux.setResponses([toolUse(call("write_file", { path: "src/a.ts" }, "c1")), fauxAssistantMessage("ok")]);
     const run = t.host.prompt(t.req());
-    await until(() => t.host.pendingAsks("s1").length > 0);
+    await until(() => t.proj("approval").length > 0);
     t.host.respondTool("s1", "c1", t.proj("approval")[0].payload.data.nonce, { approved: true, grant: "session" });
     await run;
 
@@ -191,8 +258,9 @@ describe("AgentHost", () => {
     }
     t.h.faux.setResponses([fauxAssistantMessage("a summary")]);
     expect(await t.host.compact("s1", "/ws", t.req().route)).toBe(true);
-    expect(t.proj("compact-result")[0].payload.data.summary).toBe("a summary");
-    expect(t.proj("compact").at(-1)?.payload.data).toMatchObject({ status: "end", auto: false });
+    expect(t.proj("compact-result")[0].payload.data).toEqual({});
+    expect((await t.host.loadMessages("s1")).messages.at(-1)?.toolCalls).toEqual([expect.objectContaining({ tool: "compaction", output: "a summary" })]);
+    expect(t.proj("compact").at(-1)?.payload.data).toMatchObject({ status: "end" });
   });
 
   it("asks for consent before a turn reaches the model, and a no stops the turn", async () => {
@@ -430,5 +498,71 @@ describe("AgentHost", () => {
         expect(Object.values(loaded.contextRing!.byModel)[0].turns).toBe(2);
       }
     });
+  });
+});
+
+describe("context upkeep", () => {
+  const big = (n: number) => "w".repeat(n);
+
+  it("appends a new date without changing anything already sent", async () => {
+    const requests: Array<{ system?: string; messages: string[] }> = [];
+    const t = await setup({ onRequest: (_id, r) => { requests.push({ system: r.context.systemPrompt, messages: r.context.messages.map((m) => JSON.stringify(m.content)) }); } });
+    t.h.faux.setResponses([1, 2, 3].map((n) => fauxAssistantMessage(`ok ${n}`)));
+    let today = "Monday";
+    const req = t.req({ currentFacts: () => [{ label: "Current date", value: today }] });
+    await t.host.prompt(req);
+    await t.host.prompt(req);
+    today = "Tuesday";
+    await t.host.prompt(req);
+    for (let i = 1; i < requests.length; i++) {
+      expect(requests[i].system).toBe(requests[i - 1].system);
+      expect(requests[i].messages.slice(0, requests[i - 1].messages.length)).toEqual(requests[i - 1].messages);
+    }
+    const all = requests[2].messages.join("\n");
+    expect(all.match(/Current date: Monday/g)).toHaveLength(1);
+    expect(requests[2].messages.at(-1)).toContain("Current date: Tuesday");
+  });
+
+  it("cuts a huge result, saves the whole of it and logs what the model saw", async () => {
+    const t = await setup();
+    const tool = { ...makeTools([])[0], execute: async () => ({ content: big(200_000) }) };
+    t.h.faux.setResponses([toolUse(call("echo", { text: "x" }, "c1")), fauxAssistantMessage("done")]);
+    await t.host.prompt(t.req({ tools: [tool, outputTool({ root: t.root })] }));
+    const logged = (await readSession(t.root, "s1"))!.records.map((r) => r.event).find((e) => e.type === "tool/result") as { text: string };
+    expect(logged.text.length).toBeLessThan(51_000);
+    const id = /id "([a-f0-9]+)"/.exec(logged.text)![1];
+    expect((await readOutput(t.root, "s1", id))!.length).toBe(200_000);
+  });
+
+  it("puts the date and the plan back when a compaction folds them away mid-turn", async () => {
+    const t = await setup();
+    const model = { ...t.h.faux.getModel(), contextWindow: 7_000, maxTokens: 1_000 };
+    const host = new AgentHost({ root: t.root, send: () => {}, routeStream: () => ({ model, streamFn: t.h.opts().streamFn }) });
+    const tool = { ...makeTools([])[0], execute: async () => ({ content: big(12_000) }) };
+    t.h.faux.setResponses([
+      ...[1, 2, 3, 4, 5, 6].map((n) => toolUse(call("echo", { text: `${n}` }, `c${n}`))),
+      ...Array.from({ length: 6 }, () => fauxAssistantMessage("SUMMARY or answer")),
+    ]);
+    const plan = "<session_context>\nTHE PLAN\n</session_context>";
+    await host.prompt(t.req({ tools: [tool], standingContext: [plan], currentFacts: () => [{ label: "Current date", value: "Monday" }] }));
+    const event = (await readSession(t.root, "s1"))!.records.map((r) => r.event).find((e) => e.type === "compaction") as { summary: string; context?: string };
+    expect(event.summary).not.toContain("THE PLAN");
+    expect(event.context).toContain("THE PLAN");
+    expect(event.context).toContain("Current date: Monday");
+  });
+
+  it("writes summaries early only where allowed and someone is waiting", async () => {
+    const run = async (allowed: boolean, interactive: boolean) => {
+      const t = await setup();
+      const model = { ...t.h.faux.getModel(), contextWindow: 9_000, maxTokens: 1_000 };
+      const host = new AgentHost({ root: t.root, send: () => {}, backgroundSummaries: () => allowed, routeStream: () => ({ model, streamFn: t.h.opts().streamFn }) });
+      t.h.faux.setResponses(Array.from({ length: 6 }, () => fauxAssistantMessage(big(11_000))));
+      const req = t.req({ profile: { id: "coding", interactive, mode: "ask" }, prompt: big(6_000) });
+      await host.prompt(req);
+      await host.prompt(req);
+      return t.h.faux.state.callCount;
+    };
+    expect(await run(true, true)).toBeGreaterThan(await run(false, true));
+    expect(await run(true, false)).toBe(await run(false, false));
   });
 });

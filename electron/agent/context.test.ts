@@ -1,6 +1,6 @@
 import { fauxAssistantMessage, fauxToolCall, type Message, type ToolResultMessage } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "vitest";
-import { applyCompaction, buildContextView, compactHistory, compactionThreshold, estimateTokens, isSummaryMessage, planCompaction, pruneImages, pruneToolResults, userContent, withContext } from "./context";
+import { applyCompaction, buildContextView, PreparedSummary, compactHistory, compactionThreshold, contextTokens, estimateTokens, isSummaryMessage, planCompaction, pruneImages, pruneToolResults, userContent, withContext } from "./context";
 import type { AgentEvent } from "./events";
 import { turnContext } from "./host";
 import { runTurn } from "./loop";
@@ -177,5 +177,90 @@ describe("prompt context", () => {
     expect(turnContext([user(withContext("go", plan))], { standingContext: [plan] })).toBeUndefined();
     // A compaction folded the message away: it is sent again.
     expect(turnContext(applyCompaction([user(withContext("go", plan)), fauxAssistantMessage("ok")], { summary: "S", keepCount: 1 }), { standingContext: [plan] })).toBe(plan);
+  });
+});
+
+describe("facts that change during a session", () => {
+  const day = (value: string) => ({ currentFacts: () => [{ label: "Current date", value }] });
+  const said = (value: string) => user(withContext("hi", turnContext([], day(value))));
+
+  it("sends a fact first, then only when it changes", () => {
+    expect(turnContext([], day("Monday"))).toBe("<session_context>\nCurrent date: Monday\n</session_context>");
+    expect(turnContext([said("Monday"), fauxAssistantMessage("ok")], day("Monday"))).toBeUndefined();
+    expect(turnContext([said("Monday")], day("Tuesday"))).toContain("Current date: Tuesday");
+  });
+
+  it("goes by the newest mention, so going back to an earlier value is sent again", () => {
+    expect(turnContext([said("A"), said("B")], day("A"))).toContain("Current date: A");
+    expect(turnContext([said("A"), said("B")], day("B"))).toBeUndefined();
+  });
+});
+
+describe("a summary prepared in the background", () => {
+  const long = (n: number): Message[] => Array.from({ length: n }, (_, i) => [user(`q${i} ${"x".repeat(400)}`), fauxAssistantMessage(`a${i} ${"y".repeat(400)}`)]).flat();
+  const setup = (...replies: Parameters<ReturnType<typeof makeHarness>["faux"]["setResponses"]>[0]) => {
+    const h = makeHarness();
+    h.faux.setResponses(replies);
+    return { h, o: { model: h.faux.getModel(), streamFn: h.opts().streamFn, keepRecentTokens: 300 }, prepared: new PreparedSummary() };
+  };
+
+  it("waits until the threshold is near, then swaps in and keeps everything said since", async () => {
+    const { h, o, prepared } = setup(fauxAssistantMessage("SUMMARY"));
+    const history = long(10);
+    prepared.prepare(history, 700, 1_000, o);
+    expect(await prepared.take(history, "threshold", 1_000)).toBeUndefined();
+    prepared.prepare(history, 800, 1_000, o);
+    prepared.prepare(history, 900, 1_000, o); // one at a time
+    history.push(user("newest"));
+    const out = (await prepared.take(history, "threshold", 2_000))!;
+    expect(h.faux.state.callCount).toBe(1);
+    expect(isSummaryMessage(out.history[0])).toBe(true);
+    expect(text(out.history[out.history.length - 1])).toBe("newest");
+    expect(out.history.slice(1)).toEqual(history.slice(-out.event.keepCount));
+    // Used up: the next one starts from scratch.
+    expect(await prepared.take(out.history, "threshold", 2_000)).toBeUndefined();
+  });
+
+  it("is not used when too much was said since, the history was replaced, or it failed", async () => {
+    const far = setup(fauxAssistantMessage("S"));
+    const history = long(10);
+    far.prepared.prepare(history, 900, 1_000, far.o);
+    history.push(user("z".repeat(8_000)));
+    expect(await far.prepared.take(history, "threshold", 1_000)).toBeUndefined();
+
+    const replaced = setup(fauxAssistantMessage("S"));
+    replaced.prepared.prepare(long(10), 900, 1_000, replaced.o);
+    expect(await replaced.prepared.take(long(3), "threshold", 1_000)).toBeUndefined();
+
+    const failed = setup(fauxAssistantMessage(""), fauxAssistantMessage(""), fauxAssistantMessage("S"));
+    const h2 = long(10);
+    for (let i = 0; i < 3; i++) { failed.prepared.prepare(h2, 900, 1_000, failed.o); expect(await failed.prepared.take(h2, "threshold", 2_000)).toBeUndefined(); }
+    expect(failed.h.faux.state.callCount).toBe(2);
+  });
+});
+
+describe("the size of a conversation when a turn starts", () => {
+  const reply = (totalTokens: number, timestamp: number): Message => {
+    const m = fauxAssistantMessage("ok");
+    return { ...m, timestamp, usage: { ...m.usage, totalTokens } };
+  };
+
+  it("is what the provider measured, unless that was before a compaction", () => {
+    expect(contextTokens([user("q")])).toBe(0);
+    expect(contextTokens([user("q"), reply(9_000, 5), user("next")])).toBe(9_000);
+    const folded = applyCompaction([user("q"), reply(9_000, 5)], { summary: "S", keepCount: 1 }, 6);
+    expect(contextTokens(folded)).toBeLessThan(100);
+    expect(contextTokens([...folded, user("q2"), reply(700, 7)])).toBe(700);
+  });
+
+  it("compacts a plain back-and-forth before the message that would not fit", async () => {
+    const h = makeHarness();
+    h.faux.setResponses([fauxAssistantMessage("answer")]);
+    const triggers: string[] = [];
+    await drive(runTurn(h.opts({
+      history: [user("q"), reply(900, 5)], input: "next",
+      compaction: { threshold: 800, compact: async (_h, trigger) => { triggers.push(trigger); return undefined; } },
+    })));
+    expect(triggers).toEqual(["threshold"]);
   });
 });

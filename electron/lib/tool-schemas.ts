@@ -544,7 +544,7 @@ export const MCP_TOOLS: { name: string; category: ToolCategory }[] = Object.keys
  *   - `pattern`  — e.g. the ~230-tok ISO-8601 regex on datetime fields
  *   - `minimum` / `maximum` — numeric bounds (esp. the 9e15 integer ceiling)
  *   - `default`  — informational only, not an instruction
- *   - `additionalProperties: false` — verbose; models don't rely on it
+ *   - `additionalProperties: false` and `{}` — verbose; models don't rely on it
  * Field `description` text is deliberately KEPT (it drives arg correctness).
  */
 export function toolParametersJsonSchema(schema: z.ZodType): Record<string, unknown> {
@@ -562,7 +562,7 @@ function stripSchemaNoise(node: unknown): unknown {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(node)) {
     if (k === "pattern" || k === "minimum" || k === "maximum" || k === "default") continue;
-    if (k === "additionalProperties" && v === false) continue;
+    if (k === "additionalProperties" && (v === false || (v && typeof v === "object" && Object.keys(v).length === 0))) continue;
     out[k] = stripSchemaNoise(v);
   }
   return out;

@@ -39,3 +39,4 @@ export * from "./session/adapter";
 export * from "./session/legacy-import";
 export * from "./tools/index";
 export * from "./tools/schema";
+export { prepareAttachments } from "./attachments";

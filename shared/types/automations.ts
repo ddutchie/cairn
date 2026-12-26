@@ -3,6 +3,7 @@
  * and the typed IPC contract (`shared/ipc/contract.ts`).
  */
 
+import type { RetryNotice } from "../agent/retry";
 import type { ID } from "./domain";
 
 export type ScheduleKind = "cron" | "every" | "once";
@@ -186,7 +187,7 @@ export interface RunLog {
 
 /** Live run activity pushed on `automation:run` (the "watch this run" view). */
 export interface AutomationRunEvent {
-  event: "started" | "token" | "thought" | "tool" | "toolDone" | "toolConfirmRequired" | "approval" | "approvalResolved" | "finished";
+  event: "started" | "token" | "thought" | "tool" | "toolDone" | "toolConfirmRequired" | "approval" | "approvalResolved" | "waiting" | "finished";
   automationId: string;
   runId: string;
   delta?: string;
@@ -201,4 +202,6 @@ export interface AutomationRunEvent {
   content?: string;
   exhausted?: boolean;
   callId?: string;
+  /** On "waiting": the model request will be sent again. */
+  waiting?: RetryNotice;
 }

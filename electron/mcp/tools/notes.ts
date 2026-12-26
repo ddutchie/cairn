@@ -5,6 +5,7 @@ import * as q from "../../db/queries";
 import { newId } from "../../db/utils";
 import { normalizeNoteTitle } from "../../host-shared/text-utils";
 import { searchNotesSql } from "./sql-reads";
+import { replaceText } from "../../../shared/text/replace-text";
 import { dedupeFoldersCaseInsensitive, normalizeFolderPath } from "../../../shared/notes/folder-tree";
 import { instantiateTemplate, defaultTitleFromTemplate, templateDisplayName, orderTemplatesForProject } from "../../../shared/notes/templates";
 import {
@@ -200,7 +201,7 @@ export function ensure_note(db: Database.Database, snap: Snapshot, workspacePath
     if (oldLen >= CLOBBER_GUARD_MIN_EXISTING && newLen < oldLen * CLOBBER_GUARD_SHRINK_RATIO) {
       return {
         error: "possible_accidental_overwrite",
-        message: `Refusing to shrink note "${title}" from ${oldLen} to ${newLen} characters. This often means the content arrived truncated. If the shrink is intentional, retry with overwrite:true. To add content instead of replacing, use append_to_note; to edit a section, use patch_note.`,
+        message: `Refusing to shrink note "${title}" from ${oldLen} to ${newLen} characters. This often means the content arrived truncated. If the shrink is intentional, retry with overwrite:true. To add to the note or change a section, use edit_note.`,
         existing_length: oldLen,
         new_length: newLen,
         note_id: existing.id,
@@ -319,10 +320,9 @@ export function patch_note(db: Database.Database, snap: Snapshot, workspacePath:
   const note = snap.notes.find((n) => n.id === noteId);
   if (!note) return { error: `Note not found: no note has id '${noteId}'. The id may be wrong or stale — call search_notes to find the correct note id, then retry. Do not retry with the same id.` };
   const existing = (note.content as string) ?? "";
-  const count = existing.split(oldString).length - 1;
+  const { text: newContent, count } = replaceText(existing, oldString, replacement ?? "", all);
   if (count === 0) return { error: `oldString not found in note content — the exact text you provided does not appear in the note, so nothing was changed. Do NOT retry with the same oldString; it will fail again. Call get_note to read the current content, copy the exact text (including whitespace/markdown) you want to replace, then retry. To add new content instead, use append_to_note.` };
   if (count > 1 && !all) return { error: `oldString matches ${count} times — set replaceAll: true to replace every occurrence, or add more surrounding context to oldString so it matches exactly one location. Do not retry the same oldString without one of these changes.` };
-  const newContent = all ? existing.split(oldString).join(replacement) : existing.replace(oldString, replacement);
   lockNote(db, noteId);
   try {
     const proj = snap.projects.find((p) => p.id === note.projectId);

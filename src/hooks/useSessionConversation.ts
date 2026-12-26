@@ -2,11 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ChatSubagent, TokenBreakdown } from "@/types";
-import { fullResultTokens, redactSensitiveText, redactToolOutput, redactTranscriptValue } from "@/lib/redact-agent-transcript";
+import { fullResultTokens, redactSensitiveText, redactToolOutput, redactTranscriptValue, transcriptOutput } from "@/lib/redact-agent-transcript";
 import { estimateToolCallTokens } from "../../shared/agent/token-estimate";
-import { cairnRefFromMeta, createSessionEventFold, type FoldedToolCall, type FoldedToolResult, type FoldedUsage, type FoldedStats, type RendererSessionEvent } from "../../shared/agent/session-event-fold";
+import { cairnRefFromMeta, createSessionEventFold, type FoldedToolCall, type FoldedToolResult, type FoldedUsage, type FoldedUserMessage, type FoldedStats, type RendererSessionEvent } from "../../shared/agent/session-event-fold";
 import type { SessionEventEnvelope } from "../../shared/agent/session-event";
 import type { SessionProjection } from "../../shared/agent/session-projection";
+import type { RetryNotice } from "../../shared/agent/retry";
 import { foldSessionStats } from "../../shared/session-stats";
 import { createLiveStreamStore } from "@/lib/conversation/live-stream-store";
 import { sessionClient } from "@/lib/ipc/session";
@@ -67,6 +68,8 @@ export interface SessionConversationAdapter {
   trackToolCall?: (call: FoldedToolCall) => boolean;
   onToolResult?: (result: FoldedToolResult, sessionId?: string) => void;
   onAssistantMessage?: (message: SessionConversationSnapshot["assistant"]) => void;
+  /** The running turn took in a queued message. `snapshot` is the reply up to it; the live reply starts again after it. */
+  onUserMessage?: (message: FoldedUserMessage, snapshot: SessionConversationSnapshot, sessionId?: string) => void;
   onTurnEnd?: (reason: string | undefined, snapshot: SessionConversationSnapshot, detail?: string, sessionId?: string) => void;
   onProjection?: (projection: SessionProjection) => void;
 }
@@ -99,7 +102,7 @@ export function resolveSessionToolResult(current: SessionConversationToolCall[],
     // runs — otherwise the card stays as "Allow once / Always allow" until the
     // next turn's history reload, which is exactly the bug the user reported
     // (tool results only appearing on turn end).
-    ...item, status: "done" as const, output: redactToolOutput(result.output), ok: result.ok,
+    ...item, status: "done" as const, output: transcriptOutput(item.tool, result.output), ok: result.ok,
     resultTokens: fullResultTokens(result.output, result.error),
     // The persisted meta ref survives the 8k output truncation that breaks JSON parsing of large results.
     ...(cairnRefFromMeta(result.meta) ? { cairnRef: cairnRefFromMeta(result.meta) } : {}),
@@ -124,10 +127,20 @@ interface SessionTransient {
   stats: FoldedStats | undefined;
   events: Array<{ type: string; time?: unknown; data?: unknown }>;
   running: boolean;
+  /** The model request is waiting to be sent again. */
+  retry: RetryNotice | null;
 }
 
 function newTransient(): SessionTransient {
-  return { text: "", thought: "", tools: [], subagents: [], assistant: undefined, stats: undefined, events: [], running: false };
+  return { text: "", thought: "", tools: [], subagents: [], assistant: undefined, stats: undefined, events: [], running: false, retry: null };
+}
+
+/** What a session's live reply holds, as it is saved: nothing in it is still running. */
+function snapshotOf(t: SessionTransient): SessionConversationSnapshot {
+  return {
+    toolCalls: t.tools.map((item) => item.status === "running" ? { ...item, status: "done" as const } : item),
+    text: t.text, thought: t.thought, subagents: t.subagents, assistant: t.assistant, stats: t.stats,
+  };
 }
 
 /** Map key for a (possibly undefined) event session id. */
@@ -144,6 +157,7 @@ export function useSessionConversation({ sessionId, acceptUnscopedEvents = false
   const [streamStore] = useState(createLiveStreamStore);
   const [toolCalls, setToolCalls] = useState<SessionConversationToolCall[]>([]);
   const [subagents, setSubagents] = useState<ChatSubagent[]>([]);
+  const [retry, setRetry] = useState<RetryNotice | null>(null);
   const [questionsBySession, setQuestionsBySession] = useState<Record<string, SessionConversationQuestion[]>>({});
   const [questionCallsBySession, setQuestionCallsBySession] = useState<Record<string, string | undefined>>({});
   const [questionNoncesBySession, setQuestionNoncesBySession] = useState<Record<string, string | undefined>>({});
@@ -174,6 +188,7 @@ export function useSessionConversation({ sessionId, acceptUnscopedEvents = false
     if (id !== sessionIdRef.current) return;
     const t = transientsRef.current.get(transientKey(id));
     setIsLoading(t?.running ?? false);
+    setRetry(t?.retry ?? null);
     streamStore.set(t?.text ?? "", t?.thought ?? "");
     setToolCalls(t ? [...t.tools] : []);
     setSubagents(t ? [...t.subagents] : []);
@@ -222,7 +237,7 @@ export function useSessionConversation({ sessionId, acceptUnscopedEvents = false
     transientsRef.current.set(key, newTransient());
     if (id === sessionIdRef.current) {
       cancelStreamFlush();
-      setIsLoading(false); streamStore.set("", ""); setToolCalls([]); setSubagents([]);
+      setIsLoading(false); setRetry(null); streamStore.set("", ""); setToolCalls([]); setSubagents([]);
     }
     // keep events for live stats fallback until next turn/start clears it —
     // note the fresh transient starts with empty events, matching the old
@@ -289,6 +304,15 @@ export function useSessionConversation({ sessionId, acceptUnscopedEvents = false
           if (isActive(key)) setToolCalls([...t.tools]);
         },
         onAssistantMessage: (message) => { getTransient(key).assistant = message; adapterRef.current.onAssistantMessage?.(message); },
+        onUserMessage: (message) => {
+          const t = getTransient(key);
+          // A subagent still working stays with the live reply, where its updates arrive.
+          const running = t.subagents.filter((s) => s.running);
+          const snapshot = snapshotOf({ ...t, subagents: t.subagents.filter((s) => !s.running) });
+          t.text = ""; t.thought = ""; t.tools = []; t.subagents = running; t.assistant = undefined;
+          adapterRef.current.onUserMessage?.(message, snapshot, eventSessionId);
+          if (isActive(key)) { cancelStreamFlush(); syncSessionUI(eventSessionId ?? null); }
+        },
         onTurnEnd: (reason, detail) => {
           const t = getTransient(key);
           // Live fallback: harness only derives stats on reload (foldSessionStats over the
@@ -307,14 +331,14 @@ export function useSessionConversation({ sessionId, acceptUnscopedEvents = false
               }
             }
           }
-          const snapshot = { toolCalls: t.tools.map((item) => item.status === "running" ? { ...item, status: "done" as const } : item), text: t.text, thought: t.thought, subagents: t.subagents, assistant: t.assistant, stats: liveStats ?? t.stats };
+          const snapshot = { ...snapshotOf(t), stats: liveStats ?? t.stats };
           adapterRef.current.onTurnEnd?.(reason, snapshot, detail, eventSessionId);
           watchedRef.current.delete(key);
           transientsRef.current.delete(key);
           foldsRef.current.delete(key);
           if (isActive(key)) {
             cancelStreamFlush();
-            setIsLoading(false); streamStore.set("", ""); setToolCalls([]); setSubagents([]);
+            setIsLoading(false); setRetry(null); streamStore.set("", ""); setToolCalls([]); setSubagents([]);
           }
         },
         onCommand: (phase, data) => {
@@ -350,30 +374,6 @@ export function useSessionConversation({ sessionId, acceptUnscopedEvents = false
             cur.tools = resolveSessionToolResult(cur.tools, { callId, name: `plan:${active ? "on" : "off"}`, ok: true, output: label } as never);
             if (isActive(key)) setToolCalls([...cur.tools]);
           }, 50);
-        },
-        onRetry: (data) => {
-          const t = getTransient(key);
-          const attempt = String(data.attempt ?? data.retry ?? "?");
-          t.tools = appendSessionToolCall(t.tools, { name: "retry", args: { attempt, error: String(data.error ?? data.message ?? "") }, callId: `retry-${Date.now()}` });
-          if (isActive(key)) setToolCalls([...t.tools]);
-          setTimeout(() => {
-            const cur = getTransient(key);
-            cur.tools = resolveSessionToolResult(cur.tools, { callId: cur.tools[cur.tools.length - 1]?.callId, name: "retry", ok: true, output: `Retry ${attempt} scheduled` } as never);
-            if (isActive(key)) setToolCalls([...cur.tools]);
-          }, 10);
-        },
-        onCompaction: (status) => {
-          const t = getTransient(key);
-          const label = status === "start" ? "Compacting context…" : status === "summary" ? "Summarizing…" : "Compaction done";
-          t.tools = appendSessionToolCall(t.tools, { name: `compact:${status}`, args: { status: label }, callId: `compact-${Date.now()}` });
-          if (isActive(key)) setToolCalls([...t.tools]);
-          if (status === "end") {
-            setTimeout(() => {
-              const cur = getTransient(key);
-              cur.tools = cur.tools.map((tool) => tool.tool.startsWith("compact:") && tool.status === "running" ? { ...tool, status: "done" as const, ok: true } : tool);
-              if (isActive(key)) setToolCalls([...cur.tools]);
-            }, 300);
-          }
         },
       });
       foldsRef.current.set(key, fold);
@@ -414,6 +414,17 @@ export function useSessionConversation({ sessionId, acceptUnscopedEvents = false
         else if (data.trace === "tool-call") { ensureSubagent(key, childId); updateSubagent(key, childId, (item) => ({ ...item, toolCalls: [...(item.toolCalls ?? []), { tool: String(data.tool), label: String(data.label ?? data.tool), callId: typeof data.callId === "string" ? data.callId : undefined, args: data.args ? JSON.stringify(redactTranscriptValue(data.args)) : undefined, callTokens: estimateToolCallTokens(String(data.tool), data.args, undefined).call }] })); }
         else if (data.trace === "tool-done") updateSubagent(key, childId, (item) => ({ ...item, toolCalls: (item.toolCalls ?? []).map((tool) => tool.callId === data.callId ? { ...tool, output: redactToolOutput(typeof data.output === "string" ? data.output : undefined), resultTokens: fullResultTokens(data.output, data.error), ok: data.ok !== false, error: typeof data.error === "string" ? redactSensitiveText(data.error) : undefined } : tool) }));
          else if (data.trace === "usage") { ensureSubagent(key, childId); updateSubagent(key, childId, (item) => ({ ...item, lastUsage: { promptTokens: Number(data.promptTokens ?? 0), completionTokens: Number(data.completionTokens ?? 0), reasoningTokens: Number(data.reasoningTokens ?? 0), costUsd: typeof data.costUsd === "number" ? data.costUsd : undefined, breakdown: data.breakdown as TokenBreakdown | undefined } })); }
+      } else if (projection.kind === "retry") {
+        const t = getTransient(key);
+        const notice = projection.data as RetryNotice;
+        t.retry = notice;
+        if (isActive(key)) setRetry(notice);
+        // The next try has started, and may be silent for a while.
+        setTimeout(() => {
+          if (transientsRef.current.get(key)?.retry !== notice) return;
+          t.retry = null;
+          if (isActive(key)) setRetry(null);
+        }, notice.delayMs + 500);
       } else if (projection.kind === "approval" && typeof data.callId === "string") {
         const t = getTransient(key);
         t.tools = t.tools.map((item) => item.callId === data.callId
@@ -447,10 +458,7 @@ export function useSessionConversation({ sessionId, acceptUnscopedEvents = false
     // tool calls and partial reply are saved instead of lost ("Send now" stops a running turn).
     const t = transientsRef.current.get(transientKey(id));
     if (t && (t.tools.length > 0 || t.text.trim() || t.thought.trim() || t.subagents.length > 0)) {
-      adapterRef.current.onTurnEnd?.("aborted", {
-        toolCalls: t.tools.map((item) => item.status === "running" ? { ...item, status: "done" as const } : item),
-        text: t.text, thought: t.thought, subagents: t.subagents, assistant: t.assistant, stats: t.stats,
-      }, undefined, id ?? undefined);
+      adapterRef.current.onTurnEnd?.("aborted", snapshotOf(t), undefined, id ?? undefined);
     }
     resetTransient(true);
   };
@@ -480,6 +488,7 @@ export function useSessionConversation({ sessionId, acceptUnscopedEvents = false
     streamStore,
     toolCalls,
     subagents,
+    retry,
     pendingQuestions: sessionId ? questionsBySession[sessionId] ?? null : null,
     pendingQuestionCallId: sessionId ? questionCallsBySession[sessionId] : undefined,
     pendingQuestionNonce: sessionId ? questionNoncesBySession[sessionId] : undefined,

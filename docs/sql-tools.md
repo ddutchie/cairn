@@ -30,6 +30,18 @@ WHERE n.folder = 'Specs' ORDER BY h.score DESC
 
 The search covers every live workspace in the database file, like the SQL tables do (the file usually holds one workspace; filter on `workspace_id` if it holds several). It does not post a "search" notification. The hits are built from ids the search returned, with hidden and deleted rows removed, so the read-only checks above are unchanged. It needs the embeddings runtime like `search_notes` with `mode: "semantic"`; without it `query_db` returns that error. Without `near` the `near_*` tables don't exist.
 
+## Compact chat toolset
+
+When the chat model's context window is 40,960 tokens or less (`usesCompactChatTools` in `shared/models/model-catalog.ts`), chat offers the tools in `electron/lib/compact-tools.ts` instead of the full set. Reads go through `query_db`, whose description there carries the main tables, so the model needs no `get_db_schema` call. `near` is left out; `search_notes` covers search by meaning and returns citation links. Writes use the ordinary tools with fewer arguments. The open project's id is sent as a note in the conversation, when it changes, because `get_context` is not offered.
+
+Chats with their own system prompt (the PRD chat), automations, coding sessions and MCP always get the full set. Connector tools and, when they are turned on, subagents are still added.
+
+To check a model on it: `CAIRN_PERSONA_TOOLS=compact CAIRN_PERSONA_CONTEXT=32768 npm run test:live -- electron/persona-evals/persona.live.test.ts --project node`.
+
+## Full chat toolset
+
+Chat with a larger window keeps every tool and takes two things from the compact set: `query_db` lists the main tables (`CHAT_QUERY_DB_DESCRIPTION`), and the open project's ids are sent in the conversation (`openProjectFact`). `get_db_schema` and `get_context` are still offered for the rest. In five rounds of the persona checks on Qwen4 35B (2026-12-24) this took 24.6 requests a round instead of 29.2, and 232k input tokens instead of 270k, with 5 failed checks out of 40 against 6. The table list alone saved nothing. Automations, coding sessions and MCP are unchanged.
+
 ## Live check against a model
 
 `electron/mcp/sql-tools.live.test.ts` (opt-in) gives a model the current read tools, the SQL tools, the SQL tools with `near`, or everything, asks the same questions on each, and totals calls, turns and tokens over the whole conversation against ground-truth SQL:

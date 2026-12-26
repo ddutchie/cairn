@@ -1,7 +1,7 @@
 /**
  * System prompt builder for the Cairn native coding agent.
  *
- * Context-aware: includes project name, cwd, active task title, and date.
+ * Context-aware: includes project name, cwd, and active task title. The date is sent as a fact (`session-facts.ts`).
  */
 
 import { loadProjectInstructions } from "./project-instructions";
@@ -43,9 +43,6 @@ export function buildAgentSystemPrompt(ctx: AgentPromptContext): string {
  * notes, tasks, tags, or boards (those tools are not offered at all).
  */
 function buildAutomationDevPrompt(ctx: AgentPromptContext): string {
-  const date = new Date().toLocaleDateString("en-US", {
-    weekday: "long", year: "numeric", month: "long", day: "numeric",
-  });
   const taskLine = ctx.taskTitle ? ` for "${ctx.taskTitle.replace(/^Develop:\s*/i, "")}"` : "";
   return `You are the automation builder — you create and test the scripts for a Cairn automation${taskLine}.
 
@@ -67,7 +64,7 @@ Your working directory is the automation's folder. Everything you do happens HER
 At run time the automation resolves scripts by NAME from \`scripts/\` and runs them with a per-run scratch folder as cwd. Env always includes \`CAIRN_OUT_DIR\` (a durable out/ folder) — copy anything worth keeping there. Keep scripts deterministic, bounded, and non-interactive: no prompts, no long sleeps, exit 0 on success with useful output.
 
 ## When done
-Summarise what you built and what changed in \`manifest.json\`. Tell the user to open the Automations view → this automation's details → "Sync from manifest" → "Run now". Date: ${date}`;
+Summarise what you built and what changed in \`manifest.json\`. Tell the user to open the Automations view → this automation's details → "Sync from manifest" → "Run now".`;
 }
 
 /**
@@ -85,9 +82,6 @@ export function approvedPlanContext(plan: { content?: string; noteId?: string })
 }
 
 function buildExecuteModePrompt(ctx: AgentPromptContext): string {
-  const date = new Date().toLocaleDateString("en-US", {
-    weekday: "long", year: "numeric", month: "long", day: "numeric",
-  });
 
   const taskLine = ctx.taskTitle
     ? `\n**Active task:** ${ctx.taskTitle}`
@@ -102,8 +96,7 @@ You are not just a code executor. You are an active participant in the project: 
 
 ## Context
 **Project:** ${ctx.projectName}${taskLine}
-**Code directory:** ${ctx.cwd}
-**Date:** ${date}${taskSection}
+**Code directory:** ${ctx.cwd}${taskSection}
 
 All file tools are scoped to the code directory above. Use relative paths such as \`src/...\` with \`read\`, \`grep\`, and \`glob\`; do not invent or query another checkout with an absolute path. If an optional tool path is not needed, omit the field entirely rather than sending an empty string. If a path is not under this code directory, it is outside this session's workspace.${ctx.sandboxNote ? `\n\n${ctx.sandboxNote}` : ""}${ctx.worktree ? `\n\n${worktreeNote(ctx.worktree)}` : ""}
 

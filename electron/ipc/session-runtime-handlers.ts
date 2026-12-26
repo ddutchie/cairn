@@ -18,11 +18,14 @@ import { forgetWindowSessions, markSessionOnScreen, setWindowVisibleCheck } from
 import type { AgentSession, AgentLLMConfig } from "../lib/session-runtime-types";
 import type { ChatRequest } from "../lib/chat-prompt";
 import { emitSessionChip } from "./engine-commands";
+import { currentDateFact } from "../lib/session-facts";
 import { approvedPlanContext, buildAgentSystemPrompt } from "../lib/coding-session-prompt";
 import { getSandboxMode, sandboxPolicyNote } from "../agent/index";
 import { normaliseBaseUrl } from "../lib/llm";
 import { DEFAULT_LLM, resolveAgentLlmConfig } from "../lib/llm-config";
 import type { DbContext } from "./handlers";
+import type { SessionInboxRequest } from "../../shared/ipc/events";
+import { prepareAttachments } from "../agent/index";
 import * as q from "../db/queries";
 import { ts } from "../db/utils";
 import { resolveLlmApiKey } from "../lib/secure-store";
@@ -240,6 +243,17 @@ export function registerSessionRuntimeHandlers(
     cancelQuestions(sessionId);
   });
 
+  // ── session:inbox ────────────────────────────────────────────────────────
+  // What the user has queued while a turn runs; the turn takes it at its next step.
+  onSession("session:inbox", (_event, { sessionId, workspaceId, messages }: SessionInboxRequest) => {
+    const mentions = sessionId.startsWith("chat-") || q.normalizeSessionRole(q.getCodingSessionById(ctx.db, sessionId)?.role) === "default";
+    getEngineHost(ctx).setInbox(sessionId, messages.map((m) => {
+      const { text, images } = prepareAttachments(m.prompt, m.attachments);
+      const people = mentions ? mentionContext(ctx, workspaceId, m.prompt) : undefined;
+      return { id: m.id, input: text, images, ...(people ? { context: `<session_context>\n${people}\n</session_context>` } : {}) };
+    }));
+  });
+
   // ── session:prompt ───────────────────────────────────────────────────────
   onSession("session:prompt", async (event, req: AgentPromptRequest) => {
     const storedProfile = q.getSessionProfile(ctx.db, req.sessionId)?.profile;
@@ -341,7 +355,7 @@ export function registerSessionRuntimeHandlers(
       ? approvedPlanContext(sessionRow?.planContent?.trim() ? { content: sessionRow.planContent } : { noteId: planContent?.trim() ? planNoteId ?? undefined : undefined })
       : undefined;
 
-    await runEnginePrompt({ ctx, sessionId, prompt, cwd, projectId, workspaceId, systemPrompt, llmConfig, role, attachments: req.attachments, sessionMode: mode, standingContext: approvedPlan ? [approvedPlan] : undefined,
+    await runEnginePrompt({ ctx, sessionId, prompt, cwd, projectId, workspaceId, systemPrompt, llmConfig, role, attachments: req.attachments, sessionMode: mode, currentFacts: () => [currentDateFact()], standingContext: approvedPlan ? [approvedPlan] : undefined,
       // A restricted (file-tools-only) session has no People tools, so nothing is attached there.
       context: role === "default" ? mentionContext(ctx, workspaceId, prompt) : undefined });
   });
@@ -400,6 +414,7 @@ export function registerSessionRuntimeHandlers(
       await runEnginePrompt({
         ctx, sessionId, cwd, projectId, workspaceId, llmConfig, role, sessionMode: "execute",
         systemPrompt: buildAgentSystemPrompt({ projectName, cwd, taskTitle, workspaceId, projectId, mode: "execute", role, sandboxNote: sandboxPolicyNote(getSandboxMode()), worktree: q.getSessionWorktreeFor(ctx.db, sessionId) ?? undefined }),
+        currentFacts: () => [currentDateFact()],
         standingContext: approvedPlan && role === "default" ? [approvedPlan] : undefined,
         prompt: planNoteId
           ? `The plan has been approved. Begin implementation now, following the approved PRD exactly. The PRD note ID is ${planNoteId} — you can re-read it via get_item if needed.`
@@ -416,11 +431,9 @@ export function registerSessionRuntimeHandlers(
   // (idle), runs ctx.compaction.compactNow(agent), then disposes it.
   onSession("session:compact-now", async (event, req: { sessionId: string; config?: { baseUrl?: string; model?: string; apiKey?: string; contextWindow?: number; apiMode?: "responses" | "completions" | "anthropic-messages" } }) => {
     const { sessionId } = req;
-    const send = (channel: string, payload: unknown) => {
-      broadcastEvent(channel, payload);
-    };
+    const notice = (message: string) => broadcastEvent("session:projection", makeSessionProjection(sessionId, "compact-result", { message }));
     if (getEngineHost(ctx).isRunning(sessionId)) {
-      send("session:compact-result", { sessionId, messageCount: 0, summary: "Can't compact while the agent is working — try again when it finishes." });
+      notice("Can't summarise while the agent is working. Try again when it finishes.");
       return;
     }
     const sessionRow = q.getCodingSessionById(ctx.db, sessionId) as { cwd?: string } | undefined;
@@ -437,12 +450,9 @@ export function registerSessionRuntimeHandlers(
     {
       try {
         const outcome = await compactEngineSession(ctx, { sessionId, cwd, llmConfig });
-        if (outcome === "nothing") {
-          send("session:compact-result", { sessionId, messageCount: 0, summary: "Nothing to compact." });
-          send("session:compact", { sessionId, status: "end" });
-        }
+        if (outcome === "nothing") notice("Nothing to summarise yet.");
       } catch (e) {
-        send("session:compact-result", { sessionId, messageCount: 0, summary: `Compaction unavailable: ${(e as Error).message}` });
+        notice(`Couldn't summarise the conversation: ${(e as Error).message}`);
       }
       return;
     }

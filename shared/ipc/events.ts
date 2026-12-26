@@ -105,6 +105,12 @@ export interface IpcEvents {
   "voice:overlay-action": "interrupt" | "end";
 }
 
+export interface SessionInboxRequest {
+  sessionId: string;
+  workspaceId?: string;
+  messages: Array<{ id: string; prompt: string; attachments?: Array<{ kind?: "image" | "pdf"; name?: string; dataUrl: string }> }>;
+}
+
 /**
  * Renderer → main fire-and-forget messages (ipcRenderer.send / registerIpcOn)
  * and their payloads. `unknown` marks a request whose shape is still defined
@@ -116,6 +122,8 @@ export interface IpcSends {
   "user-style:abort": undefined;
   "session:prompt": unknown;
   "session:abort": { sessionId: string };
+  /** The messages queued for a session, replacing what was sent before; the running turn takes them at its next step. */
+  "session:inbox": SessionInboxRequest;
   /** A surface in this window started or stopped showing a session (for approval notices). */
   "session:on-screen": { sessionId: string; onScreen: boolean };
   "session:clear": { sessionId: string };
@@ -149,6 +157,7 @@ const SEND_CHANNELS: { [S in IpcSendChannel]: true } = {
   "user-style:abort": true,
   "session:prompt": true,
   "session:abort": true,
+  "session:inbox": true,
   "session:on-screen": true,
   "session:clear": true,
   "session:destroy": true,
