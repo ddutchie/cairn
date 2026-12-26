@@ -76,13 +76,13 @@ test app (`prototypes/little-fire-link/`) is on the phone, delete it first: it h
 reopen its SwiftUI window in the game, which stays black and then crashes. Add `-- --felag` to have the
 autopilot find a group and play. It runs in Hermes, as on Apple TV, at up to 60 frames a second.
 
-To play it on a phone that is not at hand, upload it to TestFlight, for internal testers only:
+To play it on a device that is not at hand, upload the iPhone, Apple TV and Mac apps to TestFlight, for internal testers only:
 ```bash
-node scripts/run-little-fire-tv.js --testflight
+node scripts/run-little-fire-tv.js --testflight        # or one of them: --testflight=phone, =tv, =mac
 ```
 Xcode must be signed in to the team's Apple account. Otherwise set `ASC_KEY_ID` and `ASC_ISSUER_ID` for a key in
-`~/.appstoreconnect/private_keys/`; that way signs with this Mac's Apple Distribution certificate and the profile
-"A Little Fire App Store". The Mac app can host meanwhile, even with its screen locked: `--app -- --felag`.
+`~/.appstoreconnect/private_keys/`; that way signs with this Mac's Apple Distribution certificate and the profiles
+"A Little Fire App Store", "A Little Fire TV App Store" and "A Little Fire Mac App Store". The Mac app can host meanwhile, even with its screen locked: `--app -- --felag`.
 
 In the simulator there is no ray tracing. `make-project.rb <folder>` writes the project to build it from,
 with the scheme `ALittleFirePhone`.

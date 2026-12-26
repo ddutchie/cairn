@@ -47,7 +47,10 @@ add = lambda do |name, platform, version, sources, resources, settings|
       "MARKETING_VERSION" => "1.0",
       "CURRENT_PROJECT_VERSION" => "1",
       "GENERATE_INFOPLIST_FILE" => "YES",
-      "INFOPLIST_KEY_CFBundleDisplayName" => "A Little Fire"
+      "INFOPLIST_KEY_CFBundleDisplayName" => "A Little Fire",
+      "INFOPLIST_KEY_LSApplicationCategoryType" => "public.app-category.games",
+      # Only Game Center's own encryption, so App Store Connect need not ask about it for every build.
+      "INFOPLIST_KEY_ITSAppUsesNonExemptEncryption" => "NO"
     }.merge(settings))
   end
   target
@@ -68,7 +71,7 @@ File.write(File.join(icons, "Contents.json"), JSON.generate({ info: info }))
 File.write(File.join(icons, "AppIcon.appiconset/Contents.json"), JSON.generate({ images: images, info: info }))
 
 script, logo = %w[NativeGame.js steam-logo.png].map { |name| File.join(native, name) }
-mac = add.("ALittleFireMac", :osx, "14.0", shared + here.(%w[Couch.swift PerfOverlay.swift main.swift]) + engine, [script, logo, icons], {
+mac = add.("ALittleFireMac", :osx, "14.0", shared + here.(%w[Couch.swift PerfOverlay.swift main.swift]) + engine, [script, logo, icons, *here.(%w[PrivacyInfo.xcprivacy])], {
   "ASSETCATALOG_COMPILER_APPICON_NAME" => "AppIcon",
   "CODE_SIGN_IDENTITY" => "Apple Development",
   "CODE_SIGN_ENTITLEMENTS" => entitlements.("ALittleFireMac", sandbox),
@@ -93,9 +96,6 @@ phone = add.("ALittleFirePhone", :ios, "17.0", shared + here.(%w[PhoneHaptics.sw
   "LD_RUNPATH_SEARCH_PATHS" => ["$(inherited)", "@executable_path/Frameworks"],
   "ASSETCATALOG_COMPILER_APPICON_NAME" => "AppIcon",
   "TARGETED_DEVICE_FAMILY" => "1,2",
-  # Only Game Center's own encryption, so App Store Connect need not ask about it for every build.
-  "INFOPLIST_KEY_ITSAppUsesNonExemptEncryption" => "NO",
-  "INFOPLIST_KEY_LSApplicationCategoryType" => "public.app-category.games",
   "INFOPLIST_KEY_UIApplicationSceneManifest_Generation" => "YES",
   "INFOPLIST_KEY_UILaunchScreen_Generation" => "YES",
   "INFOPLIST_KEY_UIStatusBarHidden" => "YES",

@@ -12,7 +12,8 @@
  *   node scripts/run-little-fire-tv.js --force       # force recompile
  *   node scripts/run-little-fire-tv.js --app         # build the signed app instead, which can play with friends
  *   node scripts/run-little-fire-tv.js --phone=<device>  # build the iPhone app, install and open it (--phone only builds)
- *   node scripts/run-little-fire-tv.js --testflight  # upload the iPhone app for internal testers (with --build-only, stop before the upload)
+ *   node scripts/run-little-fire-tv.js --testflight  # upload the iPhone, Apple TV and Mac apps for internal testers
+ *                                                    # (--testflight=tv for one of phone, tv, mac; with --build-only, stop before the upload)
  *   node scripts/run-little-fire-tv.js -- --no-rt    # pass args to the game (A12-style low path)
  */
 
@@ -72,7 +73,7 @@ execFileSync(process.execPath, [path.join(ROOT, "scripts/bake-little-fire-audio.
 
 // Game Center only answers a signed app with its own identifier, so games with friends need the real thing.
 const phone = process.argv.find(arg => /^--phone(=|$)/.test(arg));
-const testflight = args.has("--testflight");
+const testflight = process.argv.find(arg => /^--testflight(=|$)/.test(arg));
 if (args.has("--app") || phone || testflight) {
   // The xcodeproj gem comes with CocoaPods.
   const pods = fs.globSync("/opt/homebrew/Cellar/cocoapods/*/libexec").at(-1);
@@ -87,22 +88,32 @@ if (args.has("--app") || phone || testflight) {
     return path.join(derived, "Build/Products", scheme === "ALittleFireMac" ? "Release" : "Release-iphoneos", `${scheme}.app`);
   };
   if (testflight) {
-    const archive = path.join(out, "ALittleFirePhone.xcarchive");
-    execFileSync("xcodebuild", ["-quiet", "-project", project, "-scheme", "ALittleFirePhone", "-configuration", "Release", "-destination", "generic/platform=iOS",
-      "-derivedDataPath", path.join(out, "ALittleFirePhone"), "-archivePath", archive, "-allowProvisioningUpdates", "archive"], { stdio: "inherit" });
-    const options = path.join(out, "testflight.plist");
+    const apps = {
+      phone: { project, scheme: "ALittleFirePhone", platform: "iOS", profile: "A Little Fire App Store" },
+      tv: { project: path.join(ROOT, "prototypes/little-fire-tv/ALittleFireTV.xcodeproj"), scheme: "ALittleFireTV", platform: "tvOS", profile: "A Little Fire TV App Store" },
+      mac: { project, scheme: "ALittleFireMac", platform: "macOS", profile: "A Little Fire Mac App Store" },
+    };
+    const only = testflight.split("=")[1];
+    if (only && !apps[only]) throw new Error(`--testflight=${only}: expected one of ${Object.keys(apps).join(", ")}`);
     // Xcode's own account, or else a key from App Store Connect.
     const { ASC_KEY_ID: key, ASC_ISSUER_ID: issuer } = process.env;
     const access = key && issuer ? ["-authenticationKeyID", key, "-authenticationKeyIssuerID", issuer,
       "-authenticationKeyPath", path.join(os.homedir(), `.appstoreconnect/private_keys/AuthKey_${key}.p8`)] : [];
-    // Xcode picks the next free build number itself.
-    const wanted = { method: "app-store-connect", destination: buildOnly ? "export" : "upload", teamID: "DA48HNTSEZ", testFlightInternalTestingOnly: true,
-      // A key may not use Apple's own copy of the certificate, so it signs with this Mac's and a profile made for it.
-      ...(access.length ? { signingStyle: "manual", signingCertificate: "Apple Distribution", provisioningProfiles: { "com.cairn.alittlefire": "A Little Fire App Store" } }
-        : { signingStyle: "automatic" }) };
-    execFileSync("plutil", ["-convert", "xml1", "-o", options, "-"], { input: JSON.stringify(wanted) });
-    execFileSync("xcodebuild", ["-exportArchive", "-archivePath", archive, "-exportOptionsPlist", options,
-      "-exportPath", path.join(out, "testflight"), "-allowProvisioningUpdates", ...access], { stdio: "inherit" });
+    for (const { project, scheme, platform, profile } of only ? [apps[only]] : Object.values(apps)) {
+      const archive = path.join(out, `${scheme}.xcarchive`);
+      execFileSync("xcodebuild", ["-quiet", "-project", project, "-scheme", scheme, "-configuration", "Release", "-destination", `generic/platform=${platform}`,
+        "-derivedDataPath", path.join(out, scheme), "-archivePath", archive, "-allowProvisioningUpdates", "archive"], { stdio: "inherit" });
+      const options = path.join(out, `${scheme}-testflight.plist`);
+      // Xcode picks the next free build number itself.
+      const wanted = { method: "app-store-connect", destination: buildOnly ? "export" : "upload", teamID: "DA48HNTSEZ", testFlightInternalTestingOnly: true,
+        // A key may not use Apple's own copy of the certificate, so it signs with this Mac's and a profile made for it.
+        ...(access.length ? { signingStyle: "manual", signingCertificate: "Apple Distribution", provisioningProfiles: { "com.cairn.alittlefire": profile },
+          ...(platform === "macOS" && { installerSigningCertificate: "3rd Party Mac Developer Installer" }) }
+          : { signingStyle: "automatic" }) };
+      execFileSync("plutil", ["-convert", "xml1", "-o", options, "-"], { input: JSON.stringify(wanted) });
+      execFileSync("xcodebuild", ["-exportArchive", "-archivePath", archive, "-exportOptionsPlist", options,
+        "-exportPath", path.join(out, `${scheme}-testflight`), "-allowProvisioningUpdates", ...access], { stdio: "inherit" });
+    }
     return;
   }
   if (phone) {
