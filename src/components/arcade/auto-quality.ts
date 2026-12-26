@@ -22,7 +22,7 @@ const FIRST = 2;
 const HOPELESS = 10;
 
 /** Milliseconds a frame may take. 60 a second leaves 16.7, less what the game itself needs, a worse scene, and a phone's heat. */
-export const BUDGET_MS = { touch: 7, desktop: 9 } as const;
+export const BUDGET_MS = { touch: 8, desktop: 9 } as const;
 /** Slower than this in play, and it is the picture that holds the game up. */
 export const TOO_SLOW_MS = 13;
 
@@ -30,7 +30,7 @@ export const lookOf = ({ quality, crisp, res3d, upscale, taa }: Look): Look => (
 export const sameLook = (a: Look, b: Look): boolean =>
   a.quality === b.quality && a.crisp === b.crisp && a.res3d === b.res3d && a.upscale === b.upscale && a.taa === b.taa;
 
-/** The richest of `count` looks whose cost is within `budget`, or the cheapest. Null when nothing could be timed. */
+/** The richest of `count` looks whose cost is within `budget`. The cheapest only where the next can't keep up at all: it is a plain sight. Null when nothing could be timed. */
 export async function richest(count: number, first: number, budget: number, cost: (look: number) => Promise<number | null>): Promise<number | null> {
   const start = await cost(first);
   if (start === null) return null;
@@ -39,7 +39,7 @@ export async function richest(count: number, first: number, budget: number, cost
     if (start > budget * HOPELESS) return 0;
     for (let look = first - 1; look > 0; look--) {
       const ms = await cost(look);
-      if (ms !== null && ms <= budget) return look;
+      if (ms !== null && ms <= (look === 1 ? Math.max(budget, TOO_SLOW_MS) : budget)) return look;
     }
     return 0;
   }

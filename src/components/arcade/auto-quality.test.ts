@@ -17,7 +17,9 @@ it("goes up while the picture still fits", async () => {
 
 it("goes down until it fits, and settles for the cheapest", async () => {
   expect(await choose([2, 6, 12, 20, 30])).toEqual({ look: 1, timed: [2, 1] });
-  expect((await choose([9, 12, 20, 40, 60])).look).toBe(0);
+  expect((await choose([9, 14, 20, 40, 60])).look).toBe(0);
+  // Barely over is no reason for the plainest picture.
+  expect((await choose([7, 8, 9, 14, 20])).look).toBe(1);
 });
 
 it("wastes no time on a device with no real GPU", async () => {
