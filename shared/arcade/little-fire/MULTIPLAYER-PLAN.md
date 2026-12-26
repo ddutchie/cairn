@@ -1,6 +1,6 @@
 # A Little Fire — Multiplayer plan
 
-Planning baseline: `2fe362f7`. **Status: phases 0 to 5 built.** Three nights have been played over Game Center on an Apple TV and a Mac, by autopilots. The iPhone app is built with the connection, but has not run on a real phone yet. Nobody has yet played together by hand. Names and numbers are proposals. Section 10 lists what needs a decision.
+Planning baseline: `2fe362f7`. **Status: phases 0 to 5 built.** Three nights have been played over Game Center on an Apple TV and a Mac, by autopilots. On 2026-12-25 a person on an iPhone Duo, with the app from TestFlight, joined the Mac's autopilot and played with it for about a minute and a half, until they chose to leave. No two people have yet played together. Names and numbers are proposals. Section 10 lists what needs a decision.
 
 **Two or three people keep one fire alive.** Each plays a different hero. In the valley they split up: one feeds the fire, one chops, one helps the camps. Into the cave or up the world tree they go together, or not at all.
 
@@ -156,7 +156,7 @@ Two failures to plan for, both seen here:
 
 - **Mobile data, a lost connection and three players.** Not tested yet.
 - **Whether a released app may also keep running while locked.** This was a development build started from the Mac. A TestFlight build would show it.
-- **The phone app.** Built from `prototypes/little-fire-tv/` with the same identifier as the Apple TV and Mac apps, for iPhone and iPad. The EDR prototype stays as the bench for graphics tests. It still needs a run on a real phone, and a store build.
+- **The phone app.** Built from `prototypes/little-fire-tv/` with the same identifier as the Apple TV and Mac apps, for iPhone and iPad. The EDR prototype stays as the bench for graphics tests. It runs on a real iPhone Duo from TestFlight. Heat over a long session is not measured yet.
 
 If Game Center cannot match the two, the fallback is a small relay of our own. Keep the connection behind one interface so the game does not care. That interface would also allow Android later.
 
@@ -195,7 +195,7 @@ Each phase ends in something that can be played or measured. The solo game stays
   - Quick calls come with this phase. The button at the left, `V`, LT or BACK on the Siri Remote puts them up; a flick up, left, down or right says one, and OK says `THANKS`. The world goes on meanwhile.
   - The way out of a group is under the calls, and asks twice. When the host leaves it ends for everyone, until phase 6.
   - An accepted invitation sets a solo run aside; it waits on the title again afterwards.
-  - Left: `CALL FRIENDS` opens Game Center's own screen, which nobody has sent or accepted a real invitation through yet. The iPhone app has been tried in the simulator only: the title and `FELAG` panel, touch, and folding and unfolding the Duo. The simulator was not signed in to Game Center.
+  - Left: `CALL FRIENDS` opens Game Center's own screen, which nobody has sent or accepted a real invitation through yet. The iPhone app has found the Mac and played with it from a real Duo. Folding and unfolding have been tried in the simulator only.
 - [ ] **5b. Spoken bubbles.** First a small test on the iPhone: how well speech is recognised over the game's own sound, and what it costs in heat. Then the hold button, filter, mute and report. *Done when* two friends can hold a conversation in bubbles during a night, and a restricted account sees none.
 - [ ] **6. Dropping and coming back.** Rejoining and host takeover, in the valley and in a cave. *Done when* killing the host app at any moment keeps the run alive.
 - [ ] **7. Balance and heat.** Full twelve-night runs with two and three people, tuning section 5. *Done when* the Apple TV holds its frame rate and temperature as host and as guest.
