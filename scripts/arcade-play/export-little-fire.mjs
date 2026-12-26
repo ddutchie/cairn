@@ -119,12 +119,15 @@ const html = `<!doctype html>
     #controls {
       position: fixed;
       top: calc(10px + var(--sat));
-      right: calc(10px + var(--sar));
-      z-index: 20;
+      left: calc(10px + var(--sal));
+      z-index: 35;
       display: flex;
       gap: 6px;
       opacity: 0.55;
       transition: opacity 160ms ease;
+    }
+    #controls[hidden] {
+      display: none;
     }
     #controls:hover, #controls:focus-within {
       opacity: 1;

@@ -215,7 +215,11 @@ function boot(): void {
   const held = new Set<string>();
 
   const controls = document.getElementById("controls");
-  if (controls && window.__littleFireApp) controls.hidden = true;
+  /** Only on the title and while paused, where it covers nothing of the game. */
+  const syncControls = () => {
+    if (controls) controls.hidden = Boolean(window.__littleFireApp) || !(paused || sim.state === "title");
+  };
+  syncControls();
 
   const pauseOverlay = document.getElementById("pause-overlay")!;
   const btnFull = document.getElementById("btn-full") as HTMLButtonElement | null;
@@ -600,6 +604,7 @@ function boot(): void {
 
     persistNow();
 
+    syncControls();
     const over = isRunOver(sim);
     if (over !== ended) ended = over;
 
