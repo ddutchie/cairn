@@ -7,6 +7,7 @@ import { ADVANCE, textWidth, wrap } from "../../../pixel/font";
 import { arcadeFx } from "../../../pixel/fx-settings";
 import { clamp } from "../../../pixel/kinds";
 import { INK, PixelPainter } from "../../../pixel/painter";
+import type { Rect } from "../../../pixel/ui";
 import { actForDay, ACTS } from "../../acts";
 import { gearBase, isWeapon, legendaryPerk, RARITY_COLOR } from "../../equipment";
 import { HERO_SPECS } from "../../models";
@@ -60,10 +61,9 @@ export function drawCharacterSheet(f: PanelsFrame): void {
 function drawGraphicsTab(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLayout"]>): void {
   const s = f.sim;
   const fx = arcadeFx();
-  const { panel, equip, graphicsRows } = layout;
-  const wide = equip.x > panel.x + 8;
+  const { panel, equip, graphicsRows, wide } = layout;
   if (wide) {
-    f.textC("GRAPHICS & AUDIO", panel.x + Math.round((equip.x - panel.x) / 2), layout.close.y + 8, "#fff2a0");
+    f.textC("GRAPHICS & AUDIO", panel.x + Math.round((equip.x - panel.x) / 2), layout.hero.y + 8, "#fff2a0");
   }
   for (const row of graphicsRows) drawSettingsRow(f, row, !s.sheetTabFocus && s.settingsFocus === row.index, fx);
   if (layout.caveExit) {
@@ -82,12 +82,18 @@ function drawGraphicsTab(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheet
   f.textC(hint, panel.x + Math.round(panel.w / 2), panel.y + panel.h - 11, "#8b98bc");
 }
 
+/** The shade behind a line along the window's top or bottom, as wide as the opening it lies in and down to its end. */
+function captionBand(f: PanelsFrame, win: Rect, opening: Rect, side: "top" | "bottom", h: number, alpha: number): void {
+  const top = side === "top" ? win.y : win.y + win.h - h;
+  const bottom = side === "top" ? win.y + h : opening.y + opening.h;
+  f.rect(opening.x, top, opening.w, bottom - top, INK, alpha);
+}
+
 /** The HERO tab: live 3D portrait in the window, scannable stats, class skills, gear summary, and oaths. */
 function drawHeroSheet(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLayout"]>): void {
   const s = f.sim;
   const spec = HERO_SPECS[s.heroClass];
-  const { panel, window: win, equip, slots } = layout;
-  const wide = equip.x > panel.x + 8;
+  const { panel, window: win, opening, equip, slots, wide } = layout;
   const colX = equip.x, colW = equip.w;
   const bottomY = panel.y + panel.h - 8;
   const fit = (text: string, width = colW - 8) => PixelPainter.clip(text, Math.max(1, Math.floor(width / ADVANCE)));
@@ -96,9 +102,9 @@ function drawHeroSheet(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLa
   const actColor = act ? act.accent : "#ff7a95";
 
   if (win.h >= 38) {
-    f.rect(win.x, win.y, win.w, 14, INK, 0.65);
+    captionBand(f, win, opening, "top", 14, 0.65);
     f.textC(fit(`${spec.name} · LEVEL ${s.heroLevel}`, win.w - 8), win.x + win.w / 2, win.y + 5, "#fff2a0");
-    f.rect(win.x, win.y + win.h - 14, win.w, 14, INK, 0.72);
+    captionBand(f, win, opening, "bottom", 14, 0.72);
     f.textC(fit(actLabel, win.w - 8), win.x + win.w / 2, win.y + win.h - 9, actColor);
   }
 
@@ -207,7 +213,7 @@ function drawHeroSheet(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLa
 /** The hearth and discovered camps, with at-a-glance status tiles and a live view of the selected site. */
 function drawCampSheet(f: PanelsFrame): void {
   const s = f.sim;
-  const { cards, x, w, detailY, window: win } = s.campLayout();
+  const { cards, x, w, detailY, window: win, opening } = s.campLayout();
   const site = s.selectedCamp;
   const cx = x + w / 2;
   const fit = (text: string, width = w - 6) => PixelPainter.clip(text, Math.max(1, Math.floor(width / ADVANCE)));
@@ -215,12 +221,12 @@ function drawCampSheet(f: PanelsFrame): void {
   const showEventBanner = !s.cave && hasEvent && win.h >= 44;
 
   if (!s.cave && win.h >= 30) {
-    f.rect(win.x, win.y, win.w, 14, INK, 0.72);
+    captionBand(f, win, opening, "top", 14, 0.72);
     const heading = site.wanderer ? `${site.name} · ${site.wanderer.zoneLabel}` : site.nomad ? "BRAM · RIM PEDDLER" : "THE LITTLE FIRE";
     f.textC(fit(heading, win.w - 8), win.x + win.w / 2, win.y + 5, site.accent);
     if (!site.known) f.textC("CAMP NOT YET FOUND", win.x + win.w / 2, win.y + win.h / 2, "#8b98bc");
     if (showEventBanner && s.edgeEvent) {
-      f.rect(win.x, win.y + win.h - 14, win.w, 14, INK, 0.8);
+      captionBand(f, win, opening, "bottom", 14, 0.8);
       f.textC(
         fit(`EVENT · ${s.edgeEvent.title} (${s.edgeEvent.dirLabel})`, win.w - 8),
         win.x + win.w / 2,
@@ -321,7 +327,7 @@ function drawCampSheet(f: PanelsFrame): void {
 /** The live fitting room: inspect a choice before committing it, or read carried relics. */
 function drawEquipment(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLayout"]>): void {
   const s = f.sim;
-  const { window: win, slots, items, relicRows, equip, detailY } = layout;
+  const { window: win, opening, slots, items, relicRows, equip, detailY } = layout;
   const spec = HERO_SPECS[s.heroClass];
   const selected = s.gearChoice;
   const preview = s.gearPreview;
@@ -334,11 +340,11 @@ function drawEquipment(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLa
   };
 
   if (win.h >= 38) {
-    f.rect(win.x, win.y, win.w, 14, INK, 0.65);
+    captionBand(f, win, opening, "top", 14, 0.65);
     f.textC(fit(`${spec.name} · LEVEL ${s.heroLevel}`, win.w - 8), win.x + win.w / 2, win.y + 5, "#fff2a0");
     if (preview) {
       const item = gearBase(s.heroClass, preview);
-      f.rect(win.x, win.y + win.h - 15, win.w, 15, INK, 0.78);
+      captionBand(f, win, opening, "bottom", 15, 0.78);
       f.textC(fit(`TRYING ON · ${item.name.toUpperCase()}`, win.w - 8), win.x + win.w / 2, win.y + win.h - 10, "#fff2a0");
     }
   }

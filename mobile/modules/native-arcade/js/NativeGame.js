@@ -89,6 +89,8 @@ let paused = false;
 let bench = null;
 let probe;
 let hostHud = null;
+/** The host puts nothing of its own over the game. */
+let edgeToEdge = false;
 let lastW = 233, lastH = 320;
 const FELT_ONLY = new Set(["foe-fell"]);
 /** Messages to the app (GameToHostMsg), when a host is listening. */
@@ -1031,12 +1033,13 @@ function bootGame(boot) {
     lastH = boot.height;
     // Without one, the margins follow the safe areas the view sends.
     hostHud = boot.hud ?? null;
+    edgeToEdge = Boolean(boot.edgeToEdge);
     surface.W = boot.width;
     surface.H = boot.height;
     const spec = { width: boot.width, height: boot.height, hud: boot.hud ?? NO_HUD, inputMode: boot.inputMode ?? "touch",
       best: boot.best, projects: boot.data?.projects };
     if (boot.id === "little-fire") {
-      sim = new LittleFireSim({ ...spec, save: boot.save, standalone: Boolean(boot.standalone), controller: boot.controller ?? false });
+      sim = new LittleFireSim({ ...spec, save: boot.save, standalone: Boolean(boot.standalone), edgeToEdge, controller: boot.controller ?? false });
       if (sceneOnly) setupFireCapture(sim, lastW, lastH, boot.captureScene, boot.captureTicks, boot.captureWeather);
       if (boot.link && boot.standalone) {
         fellowship = new Fellowship(sim, postHost, boot.link.rank, () => performance.now());
@@ -1229,7 +1232,9 @@ globalThis.nativeGame = {
     lastW = w;
     lastH = h;
     const clear = top || bottom || left || right;
-    renderer.resize(w, h, hostHud ?? (clear ? arcadeHud(cornerSafeInsets({ top, right, bottom, left }, { maxBottom: MAX_BOTTOM_RESERVE }), scale) : NO_HUD));
+    const hud = hostHud ?? (clear ? arcadeHud(cornerSafeInsets({ top, right, bottom, left }, { maxBottom: MAX_BOTTOM_RESERVE }), scale) : NO_HUD);
+    // An empty side rail (the iPhone Duo's) holds only the camera at its top, which the top row clears.
+    renderer.resize(w, h, edgeToEdge && right > left ? { ...hud, right: 0 } : hud);
   },
   down(x, y) { sim.down(x, y); },
   move(x, y, dx = 0, dy = 0) { sim.move(x, y, dx, dy); },

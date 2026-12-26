@@ -532,6 +532,8 @@ export interface LittleFireSpec {
   save?: unknown;
   /** Standalone mode (macOS / Apple TV): procedurally generate game-specific worlds on each new run. */
   standalone?: boolean;
+  /** The host leaves the game the whole screen, so the character sheet reaches its edges instead of floating as a card. */
+  edgeToEdge?: boolean;
   /** Active controller type (`"gamepad"` / `"remote"` / `"none"`, or boolean for gamepad). */
   controller?: boolean | ControllerMode;
 }
@@ -576,6 +578,7 @@ export class LittleFireSim implements RendererPort {
   hud: PixelHud;
   readonly inputMode: InputMode;
   private readonly standalone: boolean;
+  private readonly edgeToEdge: boolean;
   /** A standalone run's world seed; unset, each run gets a fresh random world. Benches fix it. */
   standaloneSeed?: number;
   get isStandalone(): boolean { return this.standalone; }
@@ -1067,6 +1070,7 @@ export class LittleFireSim implements RendererPort {
     this.hud = spec.hud ?? NO_HUD;
     this.inputMode = spec.inputMode ?? "touch";
     this.standalone = Boolean(spec.standalone);
+    this.edgeToEdge = Boolean(spec.edgeToEdge);
     this.setControllerConnected(spec.controller ?? false);
     this.best = spec.best ?? 0;
     this.liveProjects = spec.projects?.length
@@ -1345,8 +1349,13 @@ export class LittleFireSim implements RendererPort {
       const row = this.titleRow();
       return { x: row.x, y, w: TITLE_NEW_RUN_W, h: 20 };
     }
-    const w = Math.min(148, f.content.rx - f.content.lx - 24);
+    const w = this.titleWide;
     return { x: Math.round(f.content.cx - w / 2), y, w, h: 20 };
+  }
+  /** A title button's width when it has a row to itself: edge to edge, as wide as the cards above. */
+  private get titleWide(): number {
+    const { content } = hudFrame(this.hud, this.W, this.H);
+    return this.edgeToEdge ? this.titleRow().w : Math.min(148, content.rx - content.lx - 24);
   }
 
   /** CONTINUE on the title screen, beside NEW RUN under the class cards, when a saved run is waiting. */
@@ -1365,7 +1374,7 @@ export class LittleFireSim implements RendererPort {
     const { content, bottom } = hudFrame(this.hud, this.W, this.H), start = this.startButtonRect(), last = this.continueButtonRect() ?? start;
     const x = last.x + last.w + 6;
     if (!this.felagBelow) return { x, y: start.y, w: Math.min(112, content.rx - x), h: 20 };
-    const width = Math.min(148, content.rx - content.lx - 24);
+    const width = this.titleWide;
     return { x: Math.round(content.cx - width / 2), y: bottom.y - 28, w: width, h: 20 };
   }
   private get felagBelow(): boolean { return !!this.felag && this.W < this.H; }
@@ -2148,6 +2157,7 @@ export class LittleFireSim implements RendererPort {
       get W() { return sim.W; },
       get H() { return sim.H; },
       get hud() { return sim.hud; },
+      get edgeToEdge() { return sim.edgeToEdge; },
       get controllerConnected() { return sim.controllerConnected; },
       get bumperHints() { return sim.controllerConnected && sim.controllerMode !== "remote"; },
       get hideGraphicsMenu() { return sim.hideGraphicsMenu; },

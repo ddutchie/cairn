@@ -259,13 +259,12 @@ export function drawCaveMap(f: TrapsMapFrame, cave: NonNullable<LittleFireSim["c
 
   const title = `${cave.style.name.toUpperCase()} · MAP`;
   if (layout) {
-    const wide = layout.equip.x > layout.panel.x + 8;
-    if (wide) {
+    if (layout.wide) {
       const availW = layout.equip.x - layout.panel.x - 16;
       f.textC(
         PixelPainter.clip(title, Math.max(1, Math.floor(availW / PixelPainter.advance()))),
         layout.panel.x + Math.round((layout.equip.x - layout.panel.x) / 2),
-        layout.close.y + 8,
+        layout.hero.y + 8,
         "#c7e4ff",
       );
     }

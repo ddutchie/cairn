@@ -47,7 +47,7 @@ export function drawCharacterFrame(
 ): void {
   const { x, y, w, h } = layout.panel;
   const s = f.sim;
-  const win = s.showSheet && s.sheetTab === "camp" ? s.campLayout().window : layout.window;
+  const win = s.showSheet && s.sheetTab === "camp" ? s.campLayout().opening : layout.opening;
   const bg = s.cave ? "#131a29" : "#11192c";
   const portrait = showPortrait ?? (
     win.h >= 12 && (
@@ -55,6 +55,17 @@ export function drawCharacterFrame(
       (s.sheetTab === "camp" && !s.cave && s.selectedCamp.known)
     )
   );
+  if (layout.full) {
+    if (!portrait) { f.rect(0, 0, f.W, f.H, bg); return; }
+    f.rect(0, 0, f.W, win.y, bg);
+    f.rect(0, win.y + win.h, f.W, f.H - win.y - win.h, bg);
+    f.rect(win.x + win.w, win.y, f.W - win.x - win.w, win.h, bg);
+    // A line where the view meets the panel; the other sides are the screen's own.
+    if (win.y > 0) f.rect(0, win.y - 1, win.w, 1, accent);
+    if (win.y + win.h < f.H) f.rect(0, win.y + win.h, win.w, 1, accent);
+    if (win.w < f.W) f.rect(win.x + win.w, win.y, 1, win.h, accent);
+    return;
+  }
   if (portrait) {
     f.rect(0, 0, f.W, win.y, "#000000");
     f.rect(0, win.y + win.h, f.W, f.H - win.y - win.h, "#000000");

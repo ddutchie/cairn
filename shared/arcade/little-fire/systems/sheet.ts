@@ -33,6 +33,8 @@ export interface SheetCtx {
   readonly W: number;
   readonly H: number;
   readonly hud: PixelHud;
+  /** The sheet reaches the screen's edges instead of floating as a card. */
+  readonly edgeToEdge: boolean;
   /** A gamepad is driving: the tab row makes room for LB / RB labels. */
   readonly controllerConnected: boolean;
   readonly bumperHints: boolean;
@@ -76,6 +78,9 @@ export interface SheetCtx {
   retreatFromCave(): void;
 }
 
+/** The widest the controls get beside the portrait. */
+const FULL_CONTROLS_W = 250;
+
 export class SheetSystem {
   /** True when D-pad / Siri Remote focus sits on the top tab bar (Left/Right switches tabs). */
   tabFocus = false;
@@ -83,27 +88,32 @@ export class SheetSystem {
   constructor(private readonly ctx: SheetCtx) {}
 
   sheetLayout() {
-    const s = this.ctx;
+    const s = this.ctx, full = s.edgeToEdge;
     const f = hudFrame(s.hud, s.W, s.H);
     const available = f.content.rx - f.content.lx - 6;
     const wide = available >= 292;
-    const w = Math.max(1, Math.min(wide ? 418 : 224, available));
-    const h = Math.min(314, s.H - s.hud.top - s.hud.bottom - 16);
-    const x = Math.round(f.content.cx - w / 2);
+    // Full, the panel is all that the corners leave clear, and only its backdrop reaches the glass.
+    const w = full ? s.W - s.hud.left - s.hud.right : Math.max(1, Math.min(wide ? 418 : 224, available));
+    const h = full ? s.H - s.hud.top - s.hud.bottom : Math.min(314, s.H - s.hud.top - s.hud.bottom - 16);
+    const x = full ? s.hud.left : Math.round(f.content.cx - w / 2);
     const y = s.hud.top + Math.round((s.H - s.hud.top - s.hud.bottom - h) / 2);
     const panel = { x, y, w, h };
     // On the expanded display the portrait may meet the fold, while every button stays to its right.
-    const controlsX = wide ? Math.max(x + Math.floor(w / 2), Math.ceil(s.W / 2)) + 8 : x + 8;
+    const controlsX = wide ? Math.max(x + Math.floor(w / 2), Math.ceil(s.W / 2), x + w - 8 - FULL_CONTROLS_W) + 8 : x + 8;
     const controlsW = x + w - 8 - controlsX;
     const tabs = this.visibleTabs;
     const slotCount = tabs.length + 1;
     const tabGap = 2;
     // With a gamepad, an LB slot before the first tab and an RB slot after the last (before close).
     const bumperW = s.bumperHints ? 13 : 0, bumperSpan = s.bumperHints ? bumperW + tabGap : 0;
-    const tabW = Math.floor((controlsW - tabGap * (slotCount - 1) - bumperSpan * 2) / slotCount);
+    // Full, the row stops short of a camera in the top right corner.
+    const tabsW = full ? Math.min(x + w - 8, s.W - s.hud.topRight) - controlsX : controlsW;
+    const tabW = Math.floor((tabsW - tabGap * (slotCount - 1) - bumperSpan * 2) / slotCount);
     const tab = (i: number) => ({ x: controlsX + bumperSpan + i * (tabW + tabGap) + (i === tabs.length ? bumperSpan : 0), y: y + 8, w: tabW, h: 21 });
     const lb = s.bumperHints ? { x: controlsX, y: y + 8, w: bumperW, h: 21 } : null;
     const rb = s.bumperHints ? { x: tab(tabs.length - 1).x + tabW + tabGap, y: y + 8, w: bumperW, h: 21 } : null;
+    const close = tab(tabs.length);
+    if (full) close.w = controlsX + tabsW - close.x;
     const choices = this.gearChoices;
     const split = choices.length > 3 && (!wide || h < 250);
     const gearRows = Math.max(3, split ? Math.ceil(choices.length / 2) : choices.length);
@@ -117,6 +127,8 @@ export class SheetSystem {
     const window = wide
       ? { x: x + 4, y: y + 26, w: controlsX - x - 12, h: h - 31 }
       : { x: x + 4, y: y + 35, w: w - 8, h: Math.max(0, categoryY - y - 40) };
+    // What the backdrop leaves open for the live view: full, it runs behind the tabs and off the screen's edges.
+    const opening = !full ? window : wide ? { x: 0, y: 0, w: controlsX - 8, h: s.H } : { x: 0, y: 0, w: s.W, h: window.y + window.h };
     const categoryW = Math.floor((controlsW - 6) / 3);
     const slots = (["weapon", "armor", "relic0"] as const).map((id, i) => ({
       id, x: controlsX + i * (categoryW + 3), y: categoryY, w: categoryW, h: 21,
@@ -145,13 +157,13 @@ export class SheetSystem {
     const caveExit = s.cave
       ? { x: gfxX, y: gfxTop + graphicsSettingsRows().length * (gfxRowH + 2) + 2, w: gfxW, h: gfxRowH }
       : null;
-    return { panel, window, slots, items, relicRows, graphicsRows, caveExit, equip, detailY,
+    return { full, wide, panel, window, opening, slots, items, relicRows, graphicsRows, caveExit, equip, detailY,
       hero: tab(0),
       equipment: tab(1),
       camp: tabs.includes("camp") ? tab(tabs.indexOf("camp")) : null,
       map: tabs.includes("map") ? tab(tabs.indexOf("map")) : null,
       graphics: tabs.includes("graphics") ? tab(tabs.indexOf("graphics")) : null,
-      close: tab(tabs.length), lb, rb };
+      close, lb, rb };
   }
 
   get visibleTabs(): readonly SheetTab[] {
@@ -182,9 +194,8 @@ export class SheetSystem {
   }
 
   campLayout() {
-    const { panel, equip, slots, window } = this.sheetLayout();
-    const stacked = equip.x === panel.x + 8;
-    const extra = stacked && !this.ctx.cave ? clamp(panel.h - 260, 0, 40) : 0;
+    const { panel, equip, slots, window, opening, wide } = this.sheetLayout();
+    const extra = !wide && !this.ctx.cave ? clamp(panel.h - 260, 0, 40) : 0;
     const top = this.ctx.cave ? panel.y + 38 : slots[0].y + extra;
     const h = panel.h >= 244 ? 24 : 19;
     const w = Math.floor((equip.w - 4) / 2);
@@ -192,7 +203,7 @@ export class SheetSystem {
     const cards = sites.map((site, i) => ({
       site, x: equip.x + (i % 2) * (w + 4), y: top + Math.floor(i / 2) * (h + 3), w, h,
     }));
-    return { cards, window: { ...window, h: window.h + extra }, x: equip.x, w: equip.w, detailY: top + Math.ceil(cards.length / 2) * (h + 3) + 5 };
+    return { cards, window: { ...window, h: window.h + extra }, opening: { ...opening, h: opening.h + extra }, x: equip.x, w: equip.w, detailY: top + Math.ceil(cards.length / 2) * (h + 3) + 5 };
   }
 
   /** What the selected gear slot can wear: the owned weapons or armor; a relic slot has no choices. */
@@ -255,8 +266,7 @@ export class SheetSystem {
 
   /** Whether the Hero sheet's skill card for `tier` (1..3) fits in the current panel height. */
   heroSkillCardFits(tier: number): boolean {
-    const { panel, window: win, equip, slots } = this.sheetLayout();
-    const wide = equip.x > panel.x + 8;
+    const { panel, window: win, slots, wide } = this.sheetLayout();
     const bottomY = panel.y + panel.h - 8;
     const chipH = wide ? 17 : 15;
     const skillH = wide ? 24 : 21;
@@ -269,7 +279,7 @@ export class SheetSystem {
   onDown(x: number, y: number): void {
     const s = this.ctx;
     const layout = this.sheetLayout();
-    if (inRect(layout.close, x, y) || !inRect(layout.panel, x, y)) {
+    if (inRect(layout.close, x, y) || (!layout.full && !inRect(layout.panel, x, y))) {
       this.toggle();
     } else if (inRect(layout.hero, x, y)) {
       s.sheetTab = "hero";

@@ -1,3 +1,4 @@
+import { NO_HUD } from "../pixel/hud";
 import { titanBrain } from "./foes";
 import { nearbyCaveScenery } from "./cave-scenery";
 import { describe, expect, it } from "vitest";
@@ -88,6 +89,35 @@ describe("A Little Fire progression", () => {
         expect(sim.sheetTab).toBe(id);
         expect(chrome()).toEqual(frame);
       }
+    }
+  });
+
+  it("stretches the sheet to the screen's edges only for a host that asks, clear of the camera", () => {
+    // The iPhone Duo folded, in an app that puts nothing in its side rail: only the camera at its top is in the way.
+    const camera = { ...NO_HUD, top: 5, topRight: 44 };
+    const open = (edgeToEdge: boolean, width: number, hud = camera) => {
+      const sim = new LittleFireSim({ width, height: 339, inputMode: "touch", hud, edgeToEdge });
+      sim.startGame("melee");
+      tap(sim, sim.sheetButtonRect());
+      return sim;
+    };
+    const rail = { ...camera, right: 44 }, card = open(false, 233, rail).sheetLayout();
+    expect(card.opening).toEqual(card.window);
+    expect(card.panel.x + card.panel.w).toBeLessThanOrEqual(233 - rail.right);
+
+    for (const width of [233, 466]) for (const hud of [camera, NO_HUD]) {
+      const sim = open(true, width, hud);
+      const { opening, close, equip, wide } = sim.sheetLayout();
+      expect(wide).toBe(width === 466);
+      expect(opening).toMatchObject({ x: 0, y: 0 });
+      expect(close.x + close.w).toBe(width - Math.max(8, hud.topRight));
+      expect(equip.x + equip.w).toBe(width - 8);
+      if (wide) expect(opening.w).toBeGreaterThanOrEqual(width / 2);
+      else expect(opening.w).toBe(width);
+      tap(sim, { x: width - 4, y: 336, w: 0, h: 0 });
+      expect(sim.showSheet).toBe(true);
+      tap(sim, close);
+      expect(sim.showSheet).toBe(false);
     }
   });
 

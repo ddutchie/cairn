@@ -52,7 +52,7 @@ final class LittleFirePhoneController: UIViewController {
         // The view sends its real size and safe areas before the first frame.
         var boot: [String: Any] = [
             "id": "little-fire", "width": 233, "height": 320,
-            "inputMode": "touch", "standalone": true, "best": saves.best, "link": GameLink.boot,
+            "inputMode": "touch", "standalone": true, "edgeToEdge": true, "best": saves.best, "link": GameLink.boot,
         ]
         if let fx = saves.fx { boot["fx"] = fx }
         if let save = saves.save { boot["save"] = save }

@@ -16,8 +16,7 @@ export function drawMap(f: PanelsFrame, embedded = false): void {
   const spec = HERO_SPECS[s.heroClass];
   const accent = s.cave ? "#a8d7ff" : spec.accent;
   const layout = s.sheetLayout();
-  const { panel, window: win, equip } = layout;
-  const wide = equip.x > panel.x + 8;
+  const { panel, window: win, equip, wide } = layout;
   const bottomY = panel.y + panel.h - 8;
 
   if (!embedded) drawCharacterFrame(f, layout, accent, false);
@@ -27,7 +26,8 @@ export function drawMap(f: PanelsFrame, embedded = false): void {
   const mapWin = wide
     ? (() => {
         const maxW = Math.max(win.w, panel.w - 24 - minInfoW);
-        const topY = panel.y + 28;
+        // Full, the map is wide enough to reach under the tabs.
+        const topY = panel.y + (layout.full ? 35 : 28);
         const side = Math.max(52, Math.min(maxW, panel.y + panel.h - 8 - topY));
         return {
           x: panel.x + 8,
@@ -53,13 +53,13 @@ export function drawMap(f: PanelsFrame, embedded = false): void {
   // Title sits above the map in both orientations; CLOSE stays anchored top-right (skipped when embedded in Sheet).
   if (!embedded) {
     if (wide) {
-      f.textC("THE FOREST MAP", mapWin.x + mapWin.w / 2, layout.close.y + 8, "#fff2a0");
+      f.textC("THE FOREST MAP", mapWin.x + mapWin.w / 2, layout.hero.y + 8, "#fff2a0");
     } else {
       f.text(fit("THE FOREST MAP", layout.close.x - colX - 6), colX + 2, layout.close.y + 8, "#fff2a0");
     }
     f.pill(layout.close, s.controllerMode === "remote" ? "BACK" : s.controllerConnected ? "B CLOSE" : "CLOSE", { border: "#657495" });
   } else if (wide) {
-    f.textC("THE FOREST MAP", mapWin.x + mapWin.w / 2, layout.close.y + 8, "#fff2a0");
+    f.textC("THE FOREST MAP", mapWin.x + mapWin.w / 2, layout.hero.y + 8, "#fff2a0");
   }
 
   f.rect(mapWin.x, mapWin.y, mapWin.w, mapWin.h, "#0d1610");
