@@ -11,7 +11,7 @@ import { getMeta, setMeta } from "@/db";
 import { isArcadeMuted, playArcadeImpactEcho, playArcadeSound, releaseArcadeSounds, updateArcadeAmbience } from "@/games/pixel/arcade-audio";
 import { isMusicStinger, SUPERSEDED_BY_STINGER } from "@cairn/shared/arcade/little-fire/systems/music";
 import { playArcadeStinger, releaseArcadeMusic, setArcadeMusic, stepArcadeMusic } from "@/games/pixel/arcade-music";
-import { arcadeHud, MAX_BOTTOM_RESERVE } from "@/games/pixel/hud";
+import { arcadeHud, MAX_BOTTOM_RESERVE } from "@cairn/shared/arcade/pixel/hud";
 import { haptics, useModalOpenHaptic } from "@/haptics";
 import { useCornerSafeInsets } from "@/lib/use-corner-safe-insets";
 import { useMotion } from "@/lib/use-motion";

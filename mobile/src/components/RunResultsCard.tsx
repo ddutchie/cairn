@@ -1,6 +1,6 @@
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import type { ClearedTask } from "@cairn/shared/arcade/pixel/results";
-import { bottomPanelFrame, type CornerSafeInsets } from "@/lib/screen-corners";
+import { bottomPanelFrame, type CornerSafeInsets } from "@cairn/shared/arcade/pixel/screen-corners";
 
 // The games' own palette, so the results read as part of the arcade rather than
 // as a sheet from the rest of the app.

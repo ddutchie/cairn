@@ -10,7 +10,7 @@ import { Canvas, Image, type SkImage } from "@shopify/react-native-skia";
 import { useSharedValue, type SharedValue } from "react-native-reanimated";
 import { getMeta, setMeta } from "@/db";
 import { useModalOpenHaptic } from "@/haptics";
-import { hudFromInsets, MAX_BOTTOM_RESERVE, type PixelHud } from "@/games/pixel/hud";
+import { hudFromInsets, MAX_BOTTOM_RESERVE, type PixelHud } from "@cairn/shared/arcade/pixel/hud";
 import { INK } from "@cairn/shared/arcade/pixel/painter";
 import { SAMPLING } from "@/games/pixel/skia-backend";
 import { useCornerSafeInsets } from "@/lib/use-corner-safe-insets";

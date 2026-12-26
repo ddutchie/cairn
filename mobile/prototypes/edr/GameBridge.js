@@ -1,7 +1,6 @@
-import { arcadeHud, MAX_BOTTOM_RESERVE } from "../../src/games/pixel/hud";
-import { cornerSafeInsets } from "../../src/lib/screen-corners";
+import { arcadeHud, MAX_BOTTOM_RESERVE, NO_HUD } from "../../../shared/arcade/pixel/hud";
+import { cornerSafeInsets } from "../../../shared/arcade/pixel/screen-corners";
 import { DEFAULT_ARCADE_FX, res3dScale } from "../../../shared/arcade/pixel/fx-settings";
-import { NO_HUD } from "../../../shared/arcade/pixel/hud";
 import { HAPTICS } from "../../../shared/arcade/pixel/sound";
 import { createGameAudio } from "./GameAudio";
 import { setupNight8 } from "../../../scripts/arcade-play/games";

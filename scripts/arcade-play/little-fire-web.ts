@@ -19,7 +19,8 @@ import { LittleFireRenderer } from "@cairn/shared/arcade/little-fire/render";
 import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
 import { arcadeFx, DESKTOP_ARCADE_FX, nativeCrisp, parseArcadeFx, resolutionModes, setArcadeFx, setArcadeScreenScale, subscribeArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import { createFrameProbe } from "@cairn/shared/arcade/pixel/hitch";
-import { NO_HUD, type PixelHud } from "@cairn/shared/arcade/pixel/hud";
+import { arcadeHud, MAX_BOTTOM_RESERVE, NO_HUD, type PixelHud } from "@cairn/shared/arcade/pixel/hud";
+import { cornerSafeInsets } from "@cairn/shared/arcade/pixel/screen-corners";
 import { INK } from "@cairn/shared/arcade/pixel/painter";
 import { canPause } from "@cairn/shared/arcade/pixel/pause";
 import { fbSizeFor } from "@cairn/shared/arcade/pixel/raster3d";
@@ -123,13 +124,10 @@ function computeFit(stage: HTMLElement): ScreenFit {
 
 function readSafeHud(scale: number): PixelHud {
   const style = getComputedStyle(document.documentElement);
-  const px = (name: string) => Math.ceil((parseFloat(style.getPropertyValue(name)) || 0) / Math.max(0.5, scale));
-  const top = px("--sat");
-  const bottom = px("--sab");
-  const left = px("--sal");
-  const right = px("--sar");
-  if (!top && !bottom && !left && !right) return NO_HUD;
-  return { top, bottom, left, right, topLeft: left, topRight: right, bottomLeft: left, bottomRight: right };
+  const pt = (name: string) => parseFloat(style.getPropertyValue(name)) || 0;
+  const insets = { top: pt("--sat"), bottom: pt("--sab"), left: pt("--sal"), right: pt("--sar") };
+  if (!Object.values(insets).some(Boolean)) return NO_HUD;
+  return arcadeHud(cornerSafeInsets(insets, { maxBottom: MAX_BOTTOM_RESERVE }), scale);
 }
 
 function boot(): void {

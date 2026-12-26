@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { HUD_PAD, NO_HUD, hudFrame } from "@cairn/shared/arcade/pixel/hud";
-import { cornerSafeInsets } from "../../lib/screen-corners";
-import { hudFromInsets } from "./hud";
+import { arcadeHud, HUD_PAD, hudFrame, hudFromInsets, NO_HUD } from "./hud";
+import { cornerSafeInsets } from "./screen-corners";
 
 describe("hudFrame", () => {
   it("is a plain margin with no insets (desktop)", () => {
@@ -24,5 +23,11 @@ describe("hudFrame", () => {
     expect(f.content.rx).toBeLessThanOrEqual(480 - hud.right);
     expect(f.top.y).toBeGreaterThanOrEqual(hud.top);
     expect(f.bottom.y).toBeLessThanOrEqual(380 - hud.bottom);
+  });
+
+  it("lets the bottom-right buttons into the free space under the folded Duo's side rail", () => {
+    const f = hudFrame(arcadeHud(cornerSafeInsets({ top: 0, right: 84, bottom: 34, left: 0 }, { maxBottom: 12 }), 2), 233, 339);
+    expect(f.bottom.rx).toBeGreaterThan(f.content.rx + 15);
+    expect(f.top.rx).toBeLessThanOrEqual(f.content.rx);
   });
 });
