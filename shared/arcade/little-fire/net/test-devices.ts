@@ -20,6 +20,7 @@ export function devices(ranks: readonly number[]) {
         if (wish.do === "send") link?.send(wish.to, wish.text, wish.sure);
         else if (wish.do === "leave") device.go();
         else if (wish.do === "close") closed.by ||= id;
+        else if (wish.do === "share") return;
         else if (device.refuse > 0) { device.refuse--; device.fellowship.hear({ type: "link", is: "refused", why: "NOT SIGNED IN" }); }
         else {
           link ??= net.join(id);

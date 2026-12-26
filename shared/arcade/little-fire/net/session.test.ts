@@ -65,6 +65,24 @@ describe("a fellowship", () => {
     expect([b.fellowship.stage, b.fellowship.note]).toEqual(["off", "NOT SIGNED IN"]);
   });
 
+  it("waits for friends coming by its code, and goes to theirs", () => {
+    const { all: [a, b], pass } = devices([1, 1]);
+    a.alone = true;
+    a.fellowship.seek("invite");
+    a.fellowship.hear({ type: "link", is: "found", me: "p0", code: "ABCDE" });
+    pass(60);
+    expect([a.fellowship.stage, a.fellowship.byLink, a.sim.felag!.buttons[0].label]).toEqual(["gathering", true, "COPY LINK"]);
+    a.sim.felag!.press("share");
+    expect(a.wishes).toEqual([{ type: "link", do: "invite", version: 1 }, { type: "link", do: "share", code: "ABCDE" }]);
+    a.fellowship.hear({ type: "link", is: "shared" });
+    expect(a.sim.felag!.buttons[0].label).toBe("LINK COPIED");
+    b.fellowship.join("ABCDE");
+    expect(b.wishes).toEqual([{ type: "link", do: "join", version: 1, code: "ABCDE" }]);
+    b.fellowship.leave();
+    b.fellowship.seek();
+    expect(b.wishes.at(-1)).toMatchObject({ do: "find" });
+  });
+
   it("plays on when a friend goes, and ends for all when the host does", () => {
     const { all: [a, b, c], pass } = devices([3, 1, 1]);
     for (const d of [a, b, c]) d.fellowship.seek();

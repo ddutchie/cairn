@@ -90,11 +90,31 @@ export class Fellowship implements Link {
     this.retryAt = 0;
     this.to("seeking");
     this.how = how;
-    this.post({ type: "link", do: how, version: NET_VERSION });
+    this.look();
   }
   private how: "find" | "invite" = "find";
+  /** Whether this match is for friends alone, who come by its link. */
+  get byLink(): boolean { return !!this.code && this.how === "invite"; }
+
+  /** Go to a friend's match, from the link they gave. */
+  join(code: string): void {
+    if (this.stage !== "off") return;
+    this.joining = code;
+    this.seek("invite");
+  }
+  private joining = "";
+  private look(): void {
+    const { joining: code } = this;
+    this.post({ type: "link", version: NET_VERSION, ...code ? { do: "join", code } : { do: this.how } });
+  }
+
+  share(): void { if (this.code) this.post({ type: "link", do: "share", code: this.code }); }
   /** Both players are at this screen: there is nobody to wait for, or to look for. */
   couch = false;
+  /** Friends reach this match by its code. */
+  code = "";
+  /** The link to it has been given out. */
+  shared = false;
   /** After a run at one screen, the last one's start may still be on its way here. */
   private stale = false;
 
@@ -185,6 +205,7 @@ export class Fellowship implements Link {
         if (this.stage === "playing") { if (!this.helped) return; this.leave(); }
         this.me = news.me;
         this.couch = !!news.couch;
+        this.code = news.code ?? "";
         if (this.couch && this.sim.couch?.side) this.pick = null;
         else this.pick ??= GROUP_HEROES.includes(this.sim.heroClass) ? this.sim.heroClass : null;
         this.to("gathering");
@@ -200,6 +221,7 @@ export class Fellowship implements Link {
         else if (this.stage === "playing") this.lost(news.id);
         else this.lead = null;
         break;
+      case "shared": this.shared = true; break;
       case "refused":
         if (this.stage !== "seeking") return this.leave(news.why);
         if (!news.final && ++this.tries < TRIES) this.retryAt = this.now() + TRY_AGAIN;
@@ -244,10 +266,10 @@ export class Fellowship implements Link {
     const now = this.now();
     if (this.stage === "seeking" && this.retryAt && now >= this.retryAt) {
       this.retryAt = 0;
-      this.post({ type: "link", do: this.how, version: NET_VERSION });
+      this.look();
     }
     if (this.stage === "gathering") {
-      if (!this.here.size && this.since > NOBODY_CAME && !this.couch) this.again();
+      if (!this.here.size && this.since > NOBODY_CAME && !this.couch && !this.code) this.again();
       else if (this.leader === this.me) this.arrange(now);
     }
     if (this.stage === "gathering" || this.hosting) this.sayHello(now);
@@ -308,6 +330,7 @@ export class Fellowship implements Link {
 
   /** Nobody came, or they began without us: back to the queue. */
   private again(): void {
+    if (this.byLink) return this.leave("THEY SET OUT WITHOUT YOU");
     this.post({ type: "link", do: "leave" });
     this.forget();
     this.stage = "off";
@@ -365,7 +388,8 @@ export class Fellowship implements Link {
     this.counted = 0;
     this.ready = false;
     this.host = "";
-    this.couch = this.helped = false;
+    this.couch = this.helped = this.shared = false;
+    this.code = this.joining = "";
   }
 
   private to(stage: Stage): void { this.stage = stage; this.stageAt = this.now(); }

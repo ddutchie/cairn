@@ -1,0 +1,36 @@
+[Unit]
+Description=A Little Fire's meeting place for browsers
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Homebridge's own Node; any from 18 on will do.
+ExecStart=/opt/homebridge/bin/node /opt/little-fire-relay/relay.cjs
+Environment=PORT=4392 SITES=https://ddutchie.github.io
+Restart=always
+RestartSec=5
+
+# An account of its own that exists only while it runs, sees no home folders and writes nothing.
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+# It talks to the tunnel on this machine, and to nothing else at home or beyond.
+IPAddressDeny=any
+IPAddressAllow=localhost
+MemoryMax=200M
+CPUQuota=50%
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

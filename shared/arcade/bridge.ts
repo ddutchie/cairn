@@ -48,10 +48,12 @@ export interface ArcadeBootPayload {
 
 /** The app's matchmaker to the game: who is there, and what they sent. A standalone A Little Fire only. */
 export type LinkNews = { type: "link" } & (
-  /** In a match, as `me`; `here` follows for each player as they connect. */
-  | { is: "found"; me: string; couch?: boolean }
+  /** In a match, as `me`; `here` follows for each player as they connect. With a `code`, friends join by it, and it stays however long they take. */
+  | { is: "found"; me: string; couch?: boolean; code?: string }
   | { is: "here" | "gone"; id: string }
   | { is: "got"; from: string; text: string }
+  /** The link to this game is on the clipboard, or sent. */
+  | { is: "shared" }
   /** Looking failed, or the match broke. `final`: trying again would not help. */
   | { is: "refused"; why: string; final?: boolean });
 
@@ -59,6 +61,9 @@ export type LinkNews = { type: "link" } & (
 export type LinkWish = { type: "link" } & (
   /** Join the queue, or show the screen for inviting friends. Only apps with the same `version` may meet. */
   | { do: "find" | "invite"; version: number }
+  /** Into the match with this code, and give out the link to it (browsers only). */
+  | { do: "join"; version: number; code: string }
+  | { do: "share"; code: string }
   /** Two are here: look for a third while they choose. */
   | { do: "more"; version: number }
   /** Everyone is here: let nobody else in. */

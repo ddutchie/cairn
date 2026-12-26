@@ -4,7 +4,7 @@ Planning baseline: `2fe362f7`. **Status: phases 0 to 5 built.** Three nights hav
 
 **Two or three people keep one fire alive.** Each plays a different hero. In the valley they split up: one feeds the fire, one chops, one helps the camps. Into the cave or up the world tree they go together, or not at all.
 
-**Scope.** Only the dedicated A Little Fire apps, on iPhone, iPad and Apple TV. The world is always a generated one (`standalone-world.ts`). The game inside Cairn, the web version and Android stay single-player. They share the simulation, so they must keep playing exactly as they do now.
+**Scope.** Only the dedicated A Little Fire apps, on iPhone, iPad and Apple TV. The world is always a generated one (`standalone-world.ts`). The game inside Cairn and Android stay single-player. Browsers play together through a small server of our own (`prototypes/little-fire-relay/`), but not yet with the apps. They share the simulation, so they must keep playing exactly as they do now.
 
 ## 1. From the title screen to the first log
 

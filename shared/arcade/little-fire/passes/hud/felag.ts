@@ -60,8 +60,11 @@ export function drawFelag(f: PanelsFrame, felag: Felag): void {
     line(`WHO WALKS WITH YOUR ${HERO_SPECS[s.heroClass].name}?`, 23);
     line("A RUN WITH BOTS IS NOT SAVED", 34, DIM);
   } else if (screen === "wait") {
-    line(felag.longWait ? "NO WORD YET" : `SENDING WORD ON THE WIND${".".repeat(1 + (s.calm ? 2 : (felag.t >> 5) % 3))}`, 23);
-    if (felag.longWait) line("KEEP WAITING, OR LIGHT YOUR OWN FIRE", 34, DIM);
+    if (fellowship.byLink) {
+      line("SEND A FRIEND THE LINK TO THIS FIRE", 23);
+      line(`GAME ${fellowship.code}`, 34, GOLD);
+    } else line(felag.longWait ? "NO WORD YET" : `SENDING WORD ON THE WIND${".".repeat(1 + (s.calm ? 2 : (felag.t >> 5) % 3))}`, 23);
+    if (felag.longWait && !fellowship.byLink) line("KEEP WAITING, OR LIGHT YOUR OWN FIRE", 34, DIM);
     drawSeats(f, cx, felag.seatsY, fellowship.friends.length);
   } else {
     const { countdown, friends } = fellowship;

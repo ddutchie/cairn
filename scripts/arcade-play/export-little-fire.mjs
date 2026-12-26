@@ -7,6 +7,7 @@
  *   npm run arcade:export-little-fire
  *   npm run arcade:export-little-fire -- ../ddutchie.github.io/little-fire
  *   npm run arcade:export-little-fire -- --out ./dist-little-fire
+ *   npm run arcade:export-little-fire -- --relay wss://example.net    (with friends: prototypes/little-fire-relay/)
  */
 import * as esbuild from "esbuild";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -16,6 +17,10 @@ import { gzipSync } from "node:zlib";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
+
+const args = process.argv.slice(2), relayAt = args.indexOf("--relay");
+const relay = relayAt < 0 ? "" : args.splice(relayAt, 2)[1];
+if (relay && !/^wss?:\/\/[^/]+$/.test(relay)) throw new Error(`--relay wants wss://host, not ${relay}`);
 
 function parseOutDir(argv) {
   for (let i = 0; i < argv.length; i++) {
@@ -27,7 +32,7 @@ function parseOutDir(argv) {
   return join(root, "dist-little-fire");
 }
 
-const outDir = parseOutDir(process.argv.slice(2));
+const outDir = parseOutDir(args);
 mkdirSync(outDir, { recursive: true });
 
 const alias = {
@@ -56,6 +61,7 @@ const common = {
   minify: true,
   target: ["es2022"],
   alias,
+  define: { LITTLE_FIRE_RELAY: JSON.stringify(relay) },
   logLevel: "warning",
 };
 

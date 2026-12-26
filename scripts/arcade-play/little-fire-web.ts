@@ -12,6 +12,9 @@ import { mountPerfOverlay } from "@app/components/arcade/perf-overlay";
 import { createCanvasBackend, gpuPassMs, gpuRenderStats, setGpuAudit } from "@app/components/arcade/pixel/canvas-backend";
 import { context, playEvents, playImpactEcho, playSound, setSoundPaused } from "@app/components/arcade/sound";
 import { FeedbackGate } from "@cairn/shared/arcade/little-fire/feedback";
+import { Felag } from "@cairn/shared/arcade/little-fire/net/felag";
+import { isRoomCode } from "@cairn/shared/arcade/little-fire/net/relay";
+import { Fellowship } from "@cairn/shared/arcade/little-fire/net/session";
 import { LittleFireRenderer } from "@cairn/shared/arcade/little-fire/render";
 import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
 import { arcadeFx, DESKTOP_ARCADE_FX, nativeCrisp, parseArcadeFx, resolutionModes, setArcadeFx, setArcadeScreenScale, subscribeArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
@@ -22,11 +25,17 @@ import { canPause } from "@cairn/shared/arcade/pixel/pause";
 import { fbSizeFor } from "@cairn/shared/arcade/pixel/raster3d";
 import { fitScreen, type ScreenFit } from "@cairn/shared/arcade/pixel/screen-fit";
 import { isRunOver } from "@cairn/shared/arcade/pixel/results";
-import { StepClock } from "@cairn/shared/arcade/pixel/step-clock";
+import { STEP_MS, StepClock } from "@cairn/shared/arcade/pixel/step-clock";
+import { onTicks, WebLink } from "./web-link";
+
+/** Where browsers meet (`prototypes/little-fire-relay/`), set by the export; empty leaves playing with friends out. */
+declare const LITTLE_FIRE_RELAY: string;
 
 const SAVE_KEY = "littleFire:save";
 const BEST_KEY = "littleFire:best";
 const FX_KEY = "littleFire:fx:v3";
+/** A browser may wake a hidden page only once a second. */
+const MOST_STEPS_HIDDEN = Math.ceil(1500 / STEP_MS);
 const OLD_FX_KEY = "littleFire:fx:v2";
 
 declare global {
@@ -183,6 +192,28 @@ function boot(): void {
     });
 
   let sim = createSim(benchMode ? null : readJson<unknown>(SAVE_KEY));
+  let fellowship: Fellowship | null = null;
+  const link = LITTLE_FIRE_RELAY && !benchMode && !window.__littleFireApp
+    ? new WebLink(LITTLE_FIRE_RELAY, isTouch, (news) => fellowship?.hear(news)) : null;
+  /** A browser with a mouse hosts before a phone, which may be locked at any moment. */
+  const gatherAround = () => {
+    if (!link) return;
+    fellowship = new Fellowship(sim, (wish) => link.handle(wish), isTouch ? 1 : 2, () => performance.now());
+    sim.felag = new Felag(sim, fellowship);
+  };
+  gatherAround();
+  // On this computer only, for tests to look on.
+  if (link && location.hostname === "localhost") Object.assign(window, { __fire: { link, get sim() { return sim; }, get fellowship() { return fellowship; } } });
+  /** Others are here, or on their way: the game goes on whatever this page does. */
+  const together = () => !!fellowship && fellowship.stage !== "off" && !fellowship.helped;
+  const invited = new URLSearchParams(location.search).get("join")?.toUpperCase();
+  if (invited && fellowship) {
+    // Once: a reload later is a visit like any other.
+    history.replaceState(null, "", location.pathname);
+    sim.felag!.show();
+    if (isRoomCode(invited)) (fellowship as Fellowship).join(invited);
+    else (fellowship as Fellowship).note = "THAT LINK IS NOT COMPLETE";
+  }
   const backend = createCanvasBackend(canvas, {
     gpu3D: new URLSearchParams(location.search).get("cpu") !== "1",
     // Draw at the screen's own pixels, so the page never rescales the frame.
@@ -274,6 +305,11 @@ function boot(): void {
 
   const setPaused = (next: boolean) => {
     if (next === paused) return;
+    // Nobody can stop the others' world: the quick calls come up instead, with the way out.
+    if (next && together()) {
+      if (sim.felag!.callable) sim.felag!.callOut();
+      return;
+    }
     if (next) {
       for (const code of held) sim.setKey(code, false);
       held.clear();
@@ -307,7 +343,9 @@ function boot(): void {
     if (!benchMode) writeJson(SAVE_KEY, null);
     ambience.stop();
     music.stop();
+    fellowship?.leave();
     sim = createSim(null);
+    gatherAround();
     applyCalm();
     ren = new LittleFireRenderer(backend, sim);
     probe = createFrameProbe(sim, ren);
@@ -544,9 +582,21 @@ function boot(): void {
     if (document.hidden) {
       sim.suspend?.();
       persistNow();
-      if (canPause(sim.state)) setPaused(true);
+      if (!together() && canPause(sim.state)) setPaused(true);
     }
+    if (!paused) setSoundPaused(document.hidden && together());
   });
+  // A hidden page draws nothing, but its friends still need its world, or its hero.
+  if (link) {
+    let ticked = performance.now();
+    onTicks(() => {
+      const now = performance.now(), gap = now - ticked;
+      ticked = now;
+      if (!document.hidden || !together()) return;
+      for (let i = clock.advance(gap, MOST_STEPS_HIDDEN); i > 0; i--) sim.step();
+      sim.events.length = sim.soundCues.length = 0;
+    });
+  }
   window.addEventListener("pagehide", () => {
     sim.suspend?.();
     persistNow();
@@ -568,7 +618,7 @@ function boot(): void {
         ambience.stop();
         music.stop();
       }
-      clock.reset();
+      if (!together()) clock.reset();
       perf.idle();
       requestAnimationFrame(frame);
       return;

@@ -117,6 +117,7 @@ export class Felag {
       case "find": case "invite": fellowship.seek(id); break;
       case "wait": this.aloneAt = this.t; break;
       case "ready": this.ready(); break;
+      case "share": fellowship.share(); break;
       case "back":
         if (this.helpers) this.showHelpers(false);
         else this.menu = this.calls = false;
@@ -283,6 +284,7 @@ export class Felag {
         : [...this.others.map((hero): [string, string] => [`with:${hero}`, `A ${HERO_SPECS[hero].name}`]), ["both", "BOTH"], ["back", "BACK"]];
       return list.map(([id, label], i) => ({ id, label, x: Math.round(cx - 60), y: bottom - 95 + i * 25, w: 120, h: 20 }));
     }
+    if (screen === "wait" && fellowship.byLink) return row(["share", fellowship.shared ? "LINK COPIED" : "COPY LINK"], ["leave", "LEAVE"]);
     if (screen === "wait") return this.longWait ? row(["wait", "KEEP WAITING"], ["alone", "PLAY ALONE"]) : row(["leave", "LEAVE"]);
     if (screen !== "heroes") return [];
     const bw = Math.min(68, Math.floor((w - 24) / 3)), from = Math.round(cx - (bw * 3 + 8) / 2);
