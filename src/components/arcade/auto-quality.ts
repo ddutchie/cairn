@@ -52,22 +52,26 @@ export async function richest(count: number, first: number, budget: number, cost
   return best;
 }
 
-/** Milliseconds for one frame, the GPU's work included; null without a 3D context. */
+/** Milliseconds for one frame, the GPU's work included; null without a 3D context. The quickest of a few: a shader still being built or another app only ever adds. */
 export function frameCost(draw: () => void, atLeastMs: number): number | null {
   if (!gpuSync()) return null;
   const start = performance.now();
-  let frames = 0, spent = 0;
-  // Safari's clock steps by whole milliseconds, so time many frames as one.
-  while (spent < atLeastMs) {
+  let from = start, best = Infinity;
+  // Twice at the least, or a single hiccup would be all there is to go by.
+  for (let timed = 0; timed < 2 || from - start < atLeastMs; timed++) {
+    // Safari's clock steps by whole milliseconds, so time a few frames as one.
     for (let i = 0; i < 4; i++) draw();
     gpuSync();
-    frames += 4;
-    spent = performance.now() - start;
+    const now = performance.now();
+    best = Math.min(best, (now - from) / 4);
+    from = now;
   }
-  return spent / frames;
+  return best;
 }
 
 const SETTLE_FRAMES = 8, TIMED_MS = 90;
+/** A frame this slow time after time, and there is no real GPU. A phone building its shaders is over it sooner. */
+const HOPELESS_MS = 2500;
 const breathe = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 
 /** Which of `LOOKS` this device can hold, or null when it can't tell in `patienceMs`. */
@@ -81,17 +85,21 @@ export function fitLook(draw: () => void, budget: number, wear: (look: Look) => 
     if (!gpuSync()) return null;
     until ||= performance.now() + patienceMs;
     await breathe();
-    const once = performance.now();
-    draw();
-    gpuSync();
-    const alone = performance.now() - once;
-    // One frame says enough of a computer with no real GPU.
-    if (alone <= budget * HOPELESS) {
+    const since = performance.now();
+    let alone = Infinity;
+    for (let from = since; alone > budget * HOPELESS && from - since < HOPELESS_MS; from = performance.now()) {
+      draw();
+      gpuSync();
+      alone = performance.now() - from;
+      await breathe();
+    }
+    const hopeless = alone > budget * HOPELESS;
+    if (!hopeless) {
       for (let i = 0; i < SETTLE_FRAMES; i++) draw();
       gpuSync();
       await breathe();
     }
-    const ms = alone > budget * HOPELESS ? alone : frameCost(draw, TIMED_MS);
+    const ms = hopeless ? alone : frameCost(draw, TIMED_MS);
     onTimed?.(look, ms);
     await breathe();
     return ms;

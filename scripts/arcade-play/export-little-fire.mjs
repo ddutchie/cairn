@@ -260,6 +260,36 @@ const html = `<!doctype html>
       #splash { transition: none; }
       .splash-logo { animation: none; }
     }
+    /* A strip of its own above the title, so it covers nothing. */
+    #home-tip {
+      --tip: calc(48px + var(--sat));
+      position: fixed;
+      inset: 0 0 auto;
+      height: var(--tip);
+      padding: var(--sat) calc(6px + var(--sar)) 0 calc(14px + var(--sal));
+      z-index: 35;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: #1c1622;
+      font-size: 14px;
+      line-height: 1.25;
+    }
+    #home-tip[hidden] { display: none; }
+    #home-tip:not([hidden]) ~ #stage { top: calc(48px + var(--sat)); }
+    #home-tip span { flex: 1; }
+    #home-tip svg { vertical-align: -3px; }
+    #home-tip .pill { font-size: 13px; padding: 8px 13px; }
+    #tip-close {
+      appearance: none;
+      border: 0;
+      background: none;
+      color: inherit;
+      font-size: 20px;
+      width: 40px;
+      height: 44px;
+    }
+    .home-steps { text-align: left; font-size: 14px; line-height: 1.5; margin: 0 0 16px; padding-left: 22px; }
     /* From the Home Screen, iOS leaves the status bar's height out of everything but vh. */
     @media (display-mode: standalone), (display-mode: fullscreen) {
       html, body, #stage, #splash, #pause-overlay { height: 100vh; }
@@ -275,6 +305,11 @@ const html = `<!doctype html>
   <div id="splash" aria-hidden="true">
     <img class="splash-logo" src="./steam-logo.png" alt="A Little Fire" />
     <div class="splash-sub">LIGHTING THE HEARTH…</div>
+  </div>
+  <div id="home-tip" role="note" hidden>
+    <span>Want it full screen?</span>
+    <button id="tip-how" class="pill pill-primary" type="button">Show me how</button>
+    <button id="tip-close" type="button" aria-label="Close">×</button>
   </div>
   <div id="stage">
     <canvas id="game" aria-label="A Little Fire"></canvas>
@@ -298,7 +333,13 @@ const html = `<!doctype html>
 
   <dialog id="home-screen" class="pause-card" aria-labelledby="home-title">
     <h1 id="home-title">Play full screen</h1>
-    <p>In your browser's menu, tap Share, then Add to Home Screen. Open the game from its new icon and it fills the screen.<br /><br />It keeps its own saved run there, apart from this page's.</p>
+    <ol class="home-steps">
+      <li>Open the menu beside the web address</li>
+      <li>Tap <svg width="15" height="18" viewBox="0 0 15 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6.5H2v10h11v-10h-3M7.5 11V1.5M4.8 4 7.5 1.3 10.2 4"/></svg> <b>Share</b></li>
+      <li>Tap <b>Add to Home Screen</b>. If you don't see it, tap <b>View More</b> first</li>
+      <li>Open the game from its new icon</li>
+    </ol>
+    <p>It keeps its own saved game there, apart from this page's.</p>
     <form method="dialog" class="pause-actions"><button class="pill pill-primary">Got it</button></form>
   </dialog>
 

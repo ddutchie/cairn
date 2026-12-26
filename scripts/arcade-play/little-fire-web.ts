@@ -40,9 +40,11 @@ const FX_KEY = "littleFire:fx:v3";
 /** A browser may wake a hidden page only once a second. */
 const MOST_STEPS_HIDDEN = Math.ceil(1500 / STEP_MS);
 const OLD_FX_KEY = "littleFire:fx:v2";
+/** The word about the Home Screen was closed. */
+const TIP_KEY = "littleFire:homeTip:v1";
 /** What this device was found to hold, by GPU and picture size; `off` once the player has chosen a look. */
 const AUTO_KEY = "littleFire:auto:v1";
-interface AutoLook { off?: boolean; found?: Record<string, number> }
+interface AutoLook { off?: boolean; fits?: Record<string, number> }
 
 declare global {
   interface Window {
@@ -304,7 +306,7 @@ function boot(): void {
   /** Behind the splash, once for each screen and GPU: a night raid at the camp, drawn at a few looks and timed. */
   const fitToDevice = async () => {
     const key = `${gpuName()} ${gw}x${gh}x${fit.k}`;
-    const known = auto.found?.[key];
+    const known = auto.fits?.[key];
     if (known !== undefined && LOOKS[known]) return wear(known);
     // Out of sight a page is slowed down, and would settle for too little.
     if (document.hidden) return;
@@ -324,7 +326,7 @@ function boot(): void {
     probe = createFrameProbe(sim, ren);
     if (look === null || document.hidden) return;
     wear(look);
-    writeJson(AUTO_KEY, { ...auto, found: { ...auto.found, [key]: look } });
+    writeJson(AUTO_KEY, { ...auto, fits: { ...auto.fits, [key]: look } });
   };
   const slowWatch = new SlowWatch();
   /** One look down when the picture itself has become too slow. Not remembered: a warm phone cools. */
@@ -352,9 +354,20 @@ function boot(): void {
   // An iPhone's browser keeps its bars; only a page on the Home Screen has the whole screen.
   const homeScreen = document.getElementById("home-screen") as HTMLDialogElement | null;
   const viaHomeScreen = isTouch && !document.fullscreenEnabled && "standalone" in navigator && !navigator.standalone;
+  const homeTip = document.getElementById("home-tip");
+  let tipWanted = viaHomeScreen && !readJson<boolean>(TIP_KEY);
+  /** On the title only: it takes a strip of the screen. */
+  const syncTip = () => { if (homeTip) homeTip.hidden = !(tipWanted && sim.state === "title"); };
+  document.getElementById("tip-how")?.addEventListener("click", () => homeScreen?.showModal());
+  document.getElementById("tip-close")?.addEventListener("click", () => {
+    tipWanted = false;
+    writeJson(TIP_KEY, true);
+    syncTip();
+    syncFullUi();
+  });
   const syncFullUi = () => {
     if (!btnFull) return;
-    if (viaHomeScreen) { btnFull.hidden = false; return; }
+    if (viaHomeScreen) { btnFull.hidden = tipWanted; return; }
     if (window.__littleFireApp || !document.fullscreenEnabled) {
       btnFull.hidden = true;
       return;
@@ -738,6 +751,7 @@ function boot(): void {
     persistNow();
 
     syncControls();
+    syncTip();
     const over = isRunOver(sim);
     if (over !== ended) ended = over;
 

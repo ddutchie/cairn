@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 
 vi.mock("./pixel/canvas-backend", () => ({ gpuSync: () => true }));
-const { richest, SlowWatch } = await import("./auto-quality");
+const { fitLook, frameCost, LOOKS, richest, SlowWatch } = await import("./auto-quality");
 
 /** The look chosen on a device where each costs `ms`, and which were timed. */
 async function choose(ms: (number | null)[], budget = 7) {
@@ -41,4 +41,26 @@ it("asks for a check when play stays slow, not at one long stall", () => {
   expect(run(() => 33, 400)).toBe(1);
   // Then it leaves it for half a minute.
   expect(run(() => 33, 180 + 700)).toBe(1);
+});
+
+/** A device whose frames cost what `ms` says, by how many it has drawn. */
+function device(ms: (frame: number) => number) {
+  let now = 0, frames = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  return { draw: () => { now += ms(frames++); }, drawn: () => frames };
+}
+
+it("isn't fooled by a phone still building its shaders", async () => {
+  const phone = device(frame => frame < 3 ? 250 : frame % 9 === 0 ? 60 : 3);
+  expect(await fitLook(phone.draw, 8, () => {})).toBe(LOOKS.length - 1);
+  const busy = device(frame => frame === 1 ? 90 : 3);
+  expect(frameCost(busy.draw, 90)).toBe(3);
+  vi.restoreAllMocks();
+});
+
+it("gives up on a computer with no real GPU within a few frames", async () => {
+  const none = device(() => 3000);
+  expect(await fitLook(none.draw, 9, () => {})).toBe(0);
+  expect(none.drawn()).toBe(2);
+  vi.restoreAllMocks();
 });
