@@ -28,6 +28,10 @@ export const GROUP_PAUSE = 1200;
 /** A foe turns to another hero only when they are this much nearer than the one it hunts. */
 export const PREY_SWITCH = 0.7;
 
+/** Heroes nearer each other than this ease apart, by at most this much a tick each: slower than a walk, so nobody can block a passage. */
+export const ELBOW_ROOM = 11;
+export const GIVE_WAY = 0.7;
+
 /** The names heroes go by in a group, and the colour each is marked with. */
 export const GROUP_LOOKS = [
   { name: "YRSA", color: "#ffd27a" },

@@ -6,7 +6,7 @@ import type { Felag } from "./net/felag";
 import { ScrollView } from "../pixel/scroll-view";
 import { SlowMotion } from "../pixel/slow-motion";
 import type { CaveBossAttack, CaveBossProfile } from "./cave-boss";
-import { FALLEN_TICKS, GROUP_PAUSE, LIFT_HP, LIFT_REACH, LIFT_TICKS, PREY_SWITCH } from "./group";
+import { ELBOW_ROOM, FALLEN_TICKS, GIVE_WAY, GROUP_PAUSE, LIFT_HP, LIFT_REACH, LIFT_TICKS, PREY_SWITCH } from "./group";
 import { BASE_MAX_WOOD, newHeroBody, Player, type HeroBody, type PlayerNews } from "./player";
 /**
  * A Little Fire — simulation.
@@ -4939,6 +4939,7 @@ export class LittleFireSim implements RendererPort {
     const { mx, my, dragging } = this.resolveHeroMoveInput();
     const previousWalkPhase = h.walkPhase;
     if (mx !== 0 || my !== 0) this.moveHeroStep(mx, my, dragging);
+    this.giveWay();
 
     h.z = this.surfaceZ(h.x, h.y, h.z);
     // The rig's feet reach their lowest pose at each sine zero crossing.
@@ -4999,8 +5000,30 @@ export class LittleFireSim implements RendererPort {
       h.yaw = Math.atan2(ux, uy);
       h.walkPhase += 0.28 * Math.min(1, Math.hypot(h.x - startX, h.y - startY) / spd);
     }
+    this.giveWay();
     h.z = this.surfaceZ(h.x, h.y, h.z);
     if (h.attackCd === 0) this.tryHeroAutoAttack(mx === 0 && my === 0);
+  }
+
+  /** Two heroes don't stand in one spot: each eases off the other. Not off a fallen one, who is lifted from close by. */
+  private giveWay(): void {
+    const { hero: h, me, realm, stage } = this;
+    for (const other of this.players) {
+      const { body } = other;
+      if (other === me || other.fallen || Math.abs(body.z - h.z) > ELBOW_ROOM) continue;
+      let dx = h.x - body.x, dy = h.y - body.y, d = Math.hypot(dx, dy);
+      if (d >= ELBOW_ROOM) continue;
+      // Where a friend already stands is near enough to where a tap sent this one.
+      if (this.moveTarget && Math.hypot(this.moveTarget.x - body.x, this.moveTarget.y - body.y) < ELBOW_ROOM) this.moveTarget = null;
+      if (d < 0.5) { dx = me.id < other.id ? -1 : 1; dy = 0; d = 1; }
+      const push = Math.min(GIVE_WAY, (ELBOW_ROOM - Math.hypot(h.x - body.x, h.y - body.y)) / 2);
+      const nx = h.x + (dx / d) * push, ny = h.y + (dy / d) * push;
+      const free = (x: number, y: number) => realm && !stage ? this.realmSystem.walkable(x, y, h.z)
+        : this.canWalkTo(x, y, false, h.z) && !this.crossesBridgeRail(h.x, h.y, x, y) && (!!stage || !this.realmSystem.blocksHero(x, y));
+      if (free(nx, ny)) { h.x = nx; h.y = ny; }
+      else if (free(nx, h.y)) h.x = nx;
+      else if (free(h.x, ny)) h.y = ny;
+    }
   }
 
   /** Step the hero to `(nx, ny)` on the bridge, sliding along its side when the full step would leave it. */

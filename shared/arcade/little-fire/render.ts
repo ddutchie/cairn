@@ -69,7 +69,7 @@ import { aimCave, drawCave, drawCaveHud, drawCaveLabels } from "./passes/cave/ca
 import { inDreamCamp } from "./dream-camp";
 import { aimCamp, drawCampHud, drawCampLabels, drawDreamCamp } from "./passes/realm/dream-camp";
 import { aimRealm, drawRealmHud, drawRealmLabels, drawStageRealm } from "./passes/realm/stage-realm";
-import { PULL_LOWER, PULL_MOST, tripPull } from "./trip-camera";
+import { friendNear, PULL_LOWER, PULL_MOST, TOGETHER, tripPull } from "./trip-camera";
 import { appendSkyBoltLights, skyBoltFlash } from "./passes/projectiles";
 
 export { fireLightAtten, phaseGrade, rigSun, sunVisibility, type RigSun } from "../pixel/daycycle";
@@ -369,22 +369,26 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   viewW = 0;
   private viewX = 0;
   get camW(): number { return this.viewX ? this.fb.w * 2 : this.fb.w; }
-  /** On a trip, what the camera follows and how far it is pulled back: for one player, always their hero from the usual distance. */
+  /** On a trip, what the camera follows and how far it is pulled back: for one player alone, always their hero from the usual distance. */
   focus: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 };
   pull = 1;
   private pullTick = -1;
   private pullShot = "";
+  private friendNear = false;
 
   private aimTrip(): void {
     const s = this.sim;
-    if (!s.joined) { this.focus = s.hero; this.pull = 1; this.pullTick = -1; return; }
-    const { x, y, z } = middleOf(s), want = Math.min(PULL_MOST, tripPull(s, this.camW / this.fb.h));
-    const shot = `${s.cameraCut} ${s.cave?.index} ${s.realm?.kind} ${!!s.stage}`;
+    if (!s.shared) { this.focus = s.hero; this.pull = 1; this.pullTick = -1; return; }
+    this.friendNear = friendNear(s, this.friendNear);
+    const want = s.joined ? clamp(tripPull(s, this.camW / this.fb.h), 1 / TOGETHER, PULL_MOST) : this.friendNear ? 1 / TOGETHER : 1;
+    const shot = `${s.couch?.view} ${s.cameraCut} ${s.cave?.index} ${s.realm?.kind} ${!!s.stage}`;
     if (this.pullTick < 0 || shot !== this.pullShot || s.calm) this.pull = want;
     // Out quicker than in, so nobody runs off the edge.
     else this.pull += (want - this.pull) * (1 - Math.exp((want > this.pull ? -0.14 : -0.05) * Math.max(0, s.t - this.pullTick)));
     this.pullTick = s.t;
     this.pullShot = shot;
+    if (!s.joined) { this.focus = s.hero; return; }
+    const { x, y, z } = middleOf(s);
     this.focus = { x, y: y - PULL_LOWER * this.pull, z };
   }
 
@@ -451,7 +455,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       zt = 1.45;
     } else if (joined) {
       // Eased back a little further than it must be, so nobody walks along the very edge.
-      zt = zoomFor(s, this.camW / this.fb.h);
+      zt = Math.min(TOGETHER, zoomFor(s, this.camW / this.fb.h));
     } else if (!isTitle && !s.calm) {
       if (Math.abs(s.hero.vx) + Math.abs(s.hero.vy) > 0.15) {
         rx += Math.sin(s.hero.yaw) * 8;
@@ -482,6 +486,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }
     }
 
+    this.friendNear = s.shared && friendNear(s, this.friendNear);
+    const wide = this.friendNear && !joined && !isTitle && !isOver && !outcome && !s.calm ? TOGETHER : 1;
+    zt *= wide;
+
     const camRes = this.camTick.tick(s.t, s.worldVersion);
     const cozyTargetBlend = s.cozyMode ? 1 : 0;
     // One camera for two leaves the close views out: the other player is still walking about.
@@ -499,7 +507,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.camFY = this.camSY = ry;
       this.camFZ = this.camSZ = rz;
       this.arrival.reset();
-      this.camZoom = joined ? zt : 1;
+      this.camZoom = joined ? zt : wide;
       this.cozyBlend = isTitle ? 0 : cozyTargetBlend;
       this.npcBlend = isTitle ? 0 : npcTargetBlend;
       this.gearBlend = gearTargetBlend;
@@ -1362,7 +1370,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     fb.fogEnd = cozy
       ? (fb.gpuOnly ? 980 + day * 180 : 660 + day * 120)
       : (fb.gpuOnly ? 800 + day * 180 : 560 + day * 100);
-    if (s.joined) {
+    if (s.shared) {
       // The haze stays as far off the heroes as it was when the camera pulls back from them.
       const back = 262 * (1 / Math.min(1, this.camZoom) - 1);
       fb.fogStart += back;

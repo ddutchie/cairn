@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { NO_HUD } from "../pixel/hud";
 import { Autopilot, TripBot } from "./autopilot";
-import { ASK_AGAIN_TICKS, ASK_TICKS, FALLEN_TICKS, GATHER_TICKS, LIFT_TICKS, MIND_TICKS } from "./group";
+import { ASK_AGAIN_TICKS, ASK_TICKS, ELBOW_ROOM, FALLEN_TICKS, GATHER_TICKS, LIFT_TICKS, MIND_TICKS } from "./group";
 import { equipFor } from "./loadout";
 import type { HeroClass } from "./models";
 import { enterRealm, type RoomRealmId } from "./realm-start";
@@ -27,6 +27,31 @@ const steps = (sim: LittleFireSim, n: number) => { for (let i = 0; i < n; i++) s
 const press = (sim: LittleFireSim, code: string) => { sim.setKey(code, true); sim.setKey(code, false); };
 /** Everything a trip must put back. */
 const valley = (sim: LittleFireSim) => JSON.stringify([sim.day, sim.phase, sim.cycleTick, sim.weather, sim.trees, sim.enemies, sim.drops, sim.torches, sim.npcs.map(n => [n.x, n.y])]);
+
+describe("heroes side by side", () => {
+  it("ease apart when they stand in one spot, in the valley, a cavern and the camp, and never into rock", () => {
+    for (const where of ["valley", "cave", "camp"] as const) {
+      const { sim, joined: [friend] } = atMouth(13, ["melee"]);
+      sim.trips.together = (_plan, _holds, go) => go();
+      if (where === "cave") sim.enterCave(); else if (where === "camp") enterRealm(sim, "camp"); else Object.assign(sim.hero, { x: 0, y: 40 });
+      sim.enemies.length = 0;
+      const { hero } = sim;
+      Object.assign(friend.body, { x: hero.x, y: hero.y, z: hero.z });
+      steps(sim, 60);
+      expect(Math.hypot(hero.x - friend.body.x, hero.y - friend.body.y), where).toBeGreaterThan(ELBOW_ROOM - 1.5);
+      if (where !== "camp") for (const { body } of sim.players) expect(sim.canWalkTo(body.x, body.y, false, body.z), where).toBe(true);
+    }
+  });
+
+  it("lets one walk past another who stands in the way", () => {
+    const { sim, joined: [friend] } = atMouth(3, ["melee"]);
+    sim.enemies.length = 0;
+    Object.assign(sim.hero, { x: -40, y: 40 }); Object.assign(friend.body, { x: 0, y: 40 });
+    sim.setKey("KeyD", true);
+    steps(sim, 120);
+    expect(sim.hero.x).toBeGreaterThan(friend.body.x);
+  });
+});
 
 describe("a trip together", () => {
   it("asks everyone, then takes them all from the door", () => {

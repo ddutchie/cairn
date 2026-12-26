@@ -12,6 +12,13 @@ export const CAMP_SHOT: Shot = { eyeY: -104, eyeZ: 112, lookY: 30, lookZ: 4 };
 
 /** The furthest two players pull it back: rock closes in sooner than the valley's open ground does. */
 export const PULL_MOST = 1.45;
+/** A friend in the picture draws every camera back a little, to this share of its closeness, so there is room for both. */
+export const TOGETHER = 0.87;
+/** Whether one is close enough for that; `was` keeps it from going back and forth at the edge. */
+export function friendNear({ local, players }: LittleFireSim, was: boolean): boolean {
+  return players.some(p => p !== local && Math.hypot(p.body.x - local.body.x, p.body.y - local.body.y) < (was ? 230 : 185));
+}
+
 /** For two, it follows a little nearer the viewer than their middle, which lifts them clear of the buttons. */
 export const PULL_LOWER = 12;
 

@@ -97,6 +97,9 @@ describe("a group's game over the network", () => {
       game.run(500);
       expect([hostSim, a, b].map(sim => !!sim.cave)).toEqual([yes, yes, yes]);
       expect(hostSim.trips.ask).toBeNull();
+      // A guest shows its own blow before the host has it: compare with no fight on.
+      still(game);
+      game.run(30);
       same(game);
     }
   });
