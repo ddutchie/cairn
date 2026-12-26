@@ -10,6 +10,8 @@ import { createServer, type IncomingMessage } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
 import { RelayRooms, type RelayNews, type RelayWish } from "../../shared/arcade/little-fire/net/relay";
 import { readRecord, type GameRecord } from "../../shared/arcade/little-fire/net/relay-log";
+import icon from "./art/icon.png";
+import logo from "./art/logo.png";
 import { statsPage } from "./stats";
 
 const env = process.env, PORT = Number(env.PORT ?? 4392);
@@ -111,6 +113,8 @@ setInterval(() => wrong.clear(), 60_000);
 http.listen(PORT, "127.0.0.1", () => console.log(`A Little Fire's relay is on port ${PORT}`));
 if (STATS_PORT) createServer((req, res) => {
   const url = new URL(req.url ?? "/", "http://pi"), days = Number(url.searchParams.get("days") ?? 30);
+  const picture = { "/icon.png": icon, "/logo.png": logo }[url.pathname];
+  if (picture) { res.setHeader("Content-Type", "image/png"); res.setHeader("Cache-Control", "max-age=86400"); res.end(picture); return; }
   if (req.method !== "GET" || url.pathname !== "/") { res.writeHead(404).end(); return; }
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.setHeader("Cache-Control", "no-store");

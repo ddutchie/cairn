@@ -67,6 +67,8 @@ export class WebLink {
   private socket: WebSocket | null = null;
   private inRoom = false;
   private direct = false;
+  /** Someone here was reached directly, though they may have gone since. */
+  private wasDirect = false;
   private readonly peers = new Map<string, Peer>();
   private timer = 0;
 
@@ -79,7 +81,9 @@ export class WebLink {
       case "send": return this.send(wish.to, wish.text, wish.sure);
       case "close": return this.ask({ do: "close" });
       case "leave": return this.leave();
-      case "tell": return this.ask({ do: "tell", game: { ...wish.game, direct: this.ways.includes("direct") } });
+      case "tell":
+        this.wasDirect ||= this.ways.includes("direct");
+        return this.ask({ do: "tell", game: { ...wish.game, direct: this.wasDirect } });
       case "share": return void this.share(wish.code);
     }
   }
@@ -166,7 +170,7 @@ export class WebLink {
     clearTimeout(this.timer);
     const { socket } = this;
     this.socket = null;
-    this.inRoom = this.direct = false;
+    this.inRoom = this.direct = this.wasDirect = false;
     socket?.close();
     for (const { direct } of this.peers.values()) direct?.close();
     this.peers.clear();
