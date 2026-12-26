@@ -91,6 +91,25 @@ describe("A Little Fire progression", () => {
     }
   });
 
+  it("goes back to the stats from an open slot, wherever the button is touched", () => {
+    let overMap = 0;
+    for (const [width, height] of [[180, 390], [233, 339], [390, 180]]) {
+      const sim = new LittleFireSim({ width, height, inputMode: "touch", hud: NO_HUD, edgeToEdge: true });
+      sim.startGame("melee");
+      tap(sim, sim.sheetButtonRect());
+      for (let at = 0.05; at < 1; at += 0.1) for (let down = 0.1; down < 1; down += 0.2) {
+        tap(sim, sim.sheetLayout().slots[0]);
+        expect(sim.gearOpen).toBe(true);
+        const back = sim.sheetLayout().back!, map = sim.mapButtonRect(), x = back.x + at * back.w, y = back.y + down * back.h;
+        if (x >= map.x && x <= map.x + map.w && y >= map.y && y <= map.y + map.h) overMap++;
+        tap(sim, { x, y, w: 0, h: 0 });
+        expect([sim.showSheet, sim.sheetTab, sim.gearOpen], `${width}x${height} at ${x},${y}`).toEqual([true, "hero", false]);
+      }
+    }
+    // The MAP button lies hidden under it.
+    expect(overMap).toBeGreaterThan(0);
+  });
+
   it("stretches the sheet to the screen's edges only for a host that asks, clear of the camera", () => {
     // The iPhone Duo folded, in an app that puts nothing in its side rail: only the camera at its top is in the way.
     const camera = { ...NO_HUD, top: 5, topRight: 44 };

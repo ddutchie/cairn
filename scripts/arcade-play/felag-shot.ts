@@ -46,6 +46,10 @@ felag.callOut(); shot();
 felag.press("call:4");
 fellowship.called(1, 2); fellowship.called(2, 0);
 shot();
+for (const player of all()) player.fellowship.pick = player.sim.local.heroClass;
+(sim as unknown as { endRun(reason: string, focus: string): void }).endRun("THE FIRE WENT OUT", "fire");
+pass(1.5); shot();
+first.fellowship.tryAgain(true); pass(1); shot();
 function all() { return [me, first, second]; }
 const columns = width > height ? 2 : 4, rows = Math.ceil(shots.length / columns), line = width * 4;
 const sheet = new Uint8ClampedArray(columns * rows * line * height);

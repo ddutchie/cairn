@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LittleFireSim } from "../sim";
 import { BUBBLE_TICKS, CALLS, LONG_WAIT } from "./felag";
+import { WAIT_FOR_AGAIN, WAIT_FOR_THIRD } from "./session";
 import { devices } from "./test-devices";
 
 const tap = (sim: LittleFireSim, code: string) => { sim.setKey(code, true); sim.setKey(code, false); };
@@ -136,6 +137,7 @@ describe("the way into a fellowship", () => {
       a.fellowship.setReady(true); b.fellowship.setReady(true); pass(1.5);
       a.sim.storyCard = null;
       a.sim.felag!.callOut(); check();
+      a.sim.state = "over"; pass(0.1); check();
     }
   }, 20_000);
 });
@@ -201,7 +203,7 @@ describe("quick calls", () => {
 
   it("are ignored when they make no sense", () => {
     const { host, guest, pass } = together();
-    for (const text of ["C9", "C-1", "Cx", "C"]) guest.fellowship.send("p0", text, true);
+    for (const text of ["C9", "C-1", "Cx", "C"]) guest.fellowship["send"]("p0", text, true);
     pass(0.5);
     expect([...host.sim.felag!.bubbles.values()].filter(b => b.text !== "HELP")).toEqual([]);
   }, 20_000);
@@ -264,5 +266,94 @@ describe("a run with bots", () => {
     b.sim.felag!.show();
     touch(b.sim, "helpers");
     expect([b.sim.felag!.screen, b.fellowship.note]).toEqual(["menu", "THE HEARTH KEEPER WALKS ALONE"]);
+  });
+});
+
+describe("trying again together", () => {
+  const lose = (sim: LittleFireSim) => (sim as unknown as { endRun(reason: string, focus: string): void }).endRun("THE FIRE WENT OUT", "fire");
+  /** A run three play, or two, lost to the night. The first hosts. */
+  function lost(ranks = [3, 2, 1]) {
+    const group = devices(ranks), { all, pass } = group;
+    for (const { fellowship } of all) fellowship.seek();
+    pass(1);
+    for (const { fellowship } of all) fellowship.setReady(true);
+    pass(WAIT_FOR_THIRD / 1000 + 1);
+    all[0].sim.day = 4;
+    lose(all[0].sim);
+    pass(1.5);
+    expect(all.map(d => [d.sim.state, d.sim.felag!.screen])).toEqual(all.map(() => ["over", "again"]));
+    return group;
+  }
+  const how = (all: ReturnType<typeof devices>["all"]) => all.map(d => [d.fellowship.stage, d.sim.state, d.sim.day]);
+
+  it("begins a new run with the same heroes once everyone wants it, as often as they like", () => {
+    const { all, pass, closed } = lost(), heroes = all[0].sim.players.map(p => p.heroClass);
+    const mine = all.map(d => d.sim.local.heroClass);
+    for (let round = 0; round < 2; round++) {
+      touch(all[1].sim, "again");
+      pass(1);
+      for (const d of all) expect(d.fellowship.willing).toEqual(all[0].sim.players.map(p => p.heroClass === mine[1]));
+      expect(all[2].fellowship.countdown).toBeGreaterThan(WAIT_FOR_AGAIN / 1000 - 4);
+      touch(all[0].sim, "again"); tap(all[2].sim, "Space");
+      pass(2);
+      expect(how(all)).toEqual(Array(3).fill(["playing", "play", 1]));
+      expect(all.map(d => d.sim.players.map(p => p.heroClass))).toEqual(Array(3).fill(heroes));
+      expect(all.map(d => d.sim.local.heroClass)).toEqual(mine);
+      expect(all.every(d => d.sim.players.every(p => !p.mind) && !d.fellowship.again)).toBe(true);
+      // The two that follow hear of the new world, and are heard in it.
+      for (const d of all) d.sim.storyCard = null;
+      pass(1);
+      const from = all[2].sim.local.id, before = all[0].sim.players[from].body.x;
+      all[2].sim.setKey("ArrowLeft", true); pass(1.5); all[2].sim.setKey("ArrowLeft", false); pass(1);
+      const now = all[0].sim.players[from].body;
+      expect(now.x).toBeLessThan(before - 10);
+      expect(Math.hypot(all[1].sim.players[from].body.x - now.x, all[1].sim.players[from].body.y - now.y)).toBeLessThan(3);
+      lose(all[0].sim);
+      pass(1.5);
+      expect(all.map(d => d.sim.state)).toEqual(["over", "over", "over"]);
+    }
+    expect(closed.by).toBeTruthy();
+  }, 30_000);
+
+  it("takes along whoever is still here when the time is up, and waits when they think better of it", () => {
+    const { all, pass } = lost([2, 1]);
+    touch(all[1].sim, "again"); pass(1);
+    touch(all[1].sim, "again"); pass(WAIT_FOR_AGAIN / 1000 + 2);
+    expect(all.map(d => [d.sim.state, d.fellowship.countdown])).toEqual([["over", null], ["over", null]]);
+    touch(all[1].sim, "again"); pass(WAIT_FOR_AGAIN / 1000 + 2);
+    expect(how(all)).toEqual(Array(2).fill(["playing", "play", 1]));
+  }, 30_000);
+
+  it("gives a bot the hero of whoever leaves, and ends for all when the host does", () => {
+    const { all: [host, b, c], pass } = lost();
+    touch(c.sim, "quit"); expect(c.fellowship.stage).toBe("playing"); touch(c.sim, "quit");
+    pass(1);
+    expect([c.fellowship.stage, c.sim.state]).toEqual(["off", "title"]);
+    touch(host.sim, "again"); touch(b.sim, "again"); pass(2);
+    expect(how([host, b])).toEqual(Array(2).fill(["playing", "play", 1]));
+    expect(host.sim.players.map(p => !!p.mind)).toEqual([false, false, true]);
+    lose(host.sim); pass(1.5);
+    touch(host.sim, "quit"); touch(host.sim, "quit"); pass(1);
+    expect([b.fellowship.stage, b.fellowship.note, b.sim.state]).toEqual(["off", "YOUR HOST HAS GONE", "title"]);
+  }, 30_000);
+
+  it("isn't answered by a press meant for the fight, and starts at once with bots", () => {
+    const { all: [a], pass } = devices([1]);
+    a.sim.savedRun = { day: 7, heroClass: "range" } as never;
+    a.fellowship.playWithHelpers(["magic"]);
+    pass(1);
+    lose(a.sim);
+    pass(0.1);
+    tap(a.sim, "Space");
+    pass(1);
+    expect([a.sim.state, a.fellowship.again]).toEqual(["over", false]);
+    flick(a.sim, -1, 0);
+    expect(a.sim.felag!.focus).toBe(0);
+    flick(a.sim, 1, 0);
+    tap(a.sim, "Space");
+    pass(0.2);
+    expect([a.sim.state, a.sim.players.map(p => !!p.mind)]).toEqual(["play", [false, true]]);
+    a.fellowship.leave();
+    expect((a.sim.savedRun as { day: number } | null)?.day).toBe(7);
   });
 });

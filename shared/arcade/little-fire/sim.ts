@@ -1448,7 +1448,8 @@ export class LittleFireSim implements RendererPort {
   /** Retry button on the game-over panel (bottom-docked with the panel). */
   retryButtonRect(): { x: number; y: number; w: number; h: number } {
     const f = hudFrame(this.hud, this.W, this.H);
-    const w = Math.min(132, f.content.rx - f.content.lx - 24);
+    // With friends, the way out lies beside it.
+    const w = Math.min(this.felag?.screen === "again" ? 152 : 132, f.content.rx - f.content.lx - 24);
     const h = 18;
     // Panel is h=80 docked at bottom.y-h-14; button sits 10px above panel bottom.
     const y = f.bottom.y - 14 - 10 - h;
@@ -3276,9 +3277,13 @@ export class LittleFireSim implements RendererPort {
       else if (inRect(no, x, y)) this.trips.answer(false);
       if (inRect(panel, x, y)) return;
     }
-    // The HUD's MAP button still toggles the map with the menu open (on narrow screens the panel covers it).
-    if (this.showSheet && !this.cave && !this.realm && inRect(this.mapButtonRect(), x, y)) { this.cycleMap(); return; }
-    if (this.showSheet) { this.onSheetDown(x, y); return; }
+    if (this.showSheet) {
+      // The HUD's MAP button still turns the menu to the map, where the menu leaves it in sight.
+      const { full, panel } = this.sheetLayout(), covered = full || inRect(panel, x, y);
+      if (!covered && !this.cave && !this.realm && inRect(this.mapButtonRect(), x, y)) this.cycleMap();
+      else this.onSheetDown(x, y);
+      return;
+    }
     if (this.cave) { this.onCaveDown(x, y); return; }
     if (this.realm) { this.onRealmDown(x, y); return; }
     if (this.npcUnlock) { this.dismissNpcUnlock(); return; }
@@ -3690,7 +3695,7 @@ export class LittleFireSim implements RendererPort {
       return;
     }
     this.storyStickY = 0;
-    if (this.state === "title" || this.hasModalOpen) {
+    if (this.state === "title" || this.hasModalOpen || this.felag?.screen === "again") {
       this.stick.x = 0;
       this.stick.y = 0;
       // One direction per deflection, even when a thumb lands diagonally.

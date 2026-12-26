@@ -83,6 +83,8 @@ export class RelayRooms {
       case "tell": {
         const game = readGame(wish.game);
         if (!room?.begun || !game || (room.teller ??= id) !== id) return false;
+        // The same group tries again: another run, and another line.
+        if (room.game?.fell && !game.fell) { room.written = false; room.beganAt = this.now(); }
         room.game = game;
         if (game.fell) this.close(room);
         return true;

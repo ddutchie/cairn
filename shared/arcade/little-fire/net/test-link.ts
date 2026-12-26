@@ -26,10 +26,7 @@ export class TestNetwork {
 
   join(id: string): Link {
     this.boxes.set(id, []);
-    const { boxes } = this;
     return {
-      me: id,
-      get peers() { return [...boxes.keys()].filter(other => other !== id); },
       send: (to, text, sure) => this.send(id, to, text, sure),
       receive: take => {
         const box = this.boxes.get(id)!;

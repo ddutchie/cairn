@@ -22,8 +22,11 @@ export const BUBBLE_TICKS = 5 * SECOND, CALL_AGAIN = SECOND;
 /** Waited this long for anyone at all: offer a run alone. */
 export const LONG_WAIT = 60 * SECOND;
 
+/** A press meant for the fight that was just lost does not answer for what comes after it. */
+const LET_GO = 40;
+
 export interface FelagButton extends Rect { id: string; label: string }
-export type FelagScreen = "closed" | "menu" | "helpers" | "wait" | "heroes" | "calls";
+export type FelagScreen = "closed" | "menu" | "helpers" | "wait" | "heroes" | "calls" | "again";
 
 export class Felag {
   /** What each hero said last, by player id, and the tick it was said. */
@@ -38,6 +41,8 @@ export class Felag {
   private helpers = false;
   private calls = false;
   private stage: Fellowship["stage"] = "off";
+  /** When the run ended, while its end is on the screen. */
+  private endedAt: number | null = null;
   /** When this player began to wait with nobody else there. */
   private aloneAt = 0;
   private together = 1;
@@ -57,12 +62,12 @@ export class Felag {
 
   get screen(): FelagScreen {
     const { stage, friends } = this.fellowship;
-    if (stage === "playing") return this.calls ? "calls" : "closed";
+    if (stage === "playing") return this.fellowship.ended ? "again" : this.calls ? "calls" : "closed";
     if (stage === "off") return !this.menu ? "closed" : this.helpers ? "helpers" : "menu";
     return friends.length > 1 ? "heroes" : "wait";
   }
   /** Whether it covers the title. */
-  get open(): boolean { return this.screen !== "closed" && !this.calling; }
+  get open(): boolean { return !["closed", "calls", "again"].includes(this.screen); }
   /** Whether the quick calls are up. The world goes on behind them. */
   get calling(): boolean { return this.screen === "calls"; }
   get longWait(): boolean { return this.t - this.aloneAt > LONG_WAIT; }
@@ -86,6 +91,12 @@ export class Felag {
       this.bubbles.clear();
       // Why it ended is told on the first screen.
       this.menu = stage !== "playing" && (this.menu || !!fellowship.note);
+    }
+    if (!fellowship.ended) this.endedAt = null;
+    else if (this.endedAt === null) {
+      this.endedAt = this.t;
+      this.focus = 1;
+      this.sure = false;
     }
     if (this.open) {
       sim.showSettings = false;
@@ -117,6 +128,7 @@ export class Felag {
       case "find": case "invite": fellowship.seek(id); break;
       case "wait": this.aloneAt = this.t; break;
       case "ready": this.ready(); break;
+      case "again": fellowship.tryAgain(!fellowship.again); break;
       case "share": fellowship.share(); break;
       case "back":
         if (this.helpers) this.showHelpers(false);
@@ -189,7 +201,7 @@ export class Felag {
   /** True when the key was for these screens. */
   key(code: string, isDown: boolean): boolean {
     const { screen } = this;
-    if (screen === "closed") return false;
+    if (screen === "closed" || (screen === "again" && this.sim.showSettings)) return false;
     if (!isDown) { this.held.delete(code); return true; }
     if (this.held.has(code)) return true;
     const way = LETTERS[code] ?? code, ok = code === "Space" || code === "Enter";
@@ -200,6 +212,10 @@ export class Felag {
       else if (code === "Escape" || code === "KeyV") this.press("back");
       else if (code === (this.sim.controllerMode === "remote" ? "KeyC" : "KeyE")) this.press("quit");
       return true;
+    }
+    if (screen === "again") {
+      if (code === "Escape") return false;
+      if (!this.answering) return true;
     }
     if (code === "Escape") { this.press(screen === "menu" || screen === "helpers" ? "back" : "leave"); return true; }
     const step = way === "ArrowLeft" || way === "ArrowUp" ? -1 : way === "ArrowRight" || way === "ArrowDown" ? 1 : 0;
@@ -215,6 +231,9 @@ export class Felag {
     } else if (ok) this.press(buttons[Math.min(this.focus, buttons.length - 1)].id);
     return true;
   }
+
+  /** Whether the end has been up long enough for a press to be about it. */
+  private get answering(): boolean { return this.endedAt !== null && this.t - this.endedAt > LET_GO; }
 
   private nextHero(step: number): void {
     const { fellowship } = this, n = GROUP_HEROES.length;
@@ -233,6 +252,8 @@ export class Felag {
       this.callOut();
       return true;
     }
+    if (screen === "again" && sim.showSettings) return false;
+    if (screen === "again" && !this.answering) return true;
     const hit = this.buttons.find(button => inRect(button, x, y, 1));
     if (hit) this.press(hit.id);
     else if (screen === "calls") { this.calls = false; sim.events.push("panel"); }
@@ -272,6 +293,13 @@ export class Felag {
       return [
         ...CALLS.map((label, i) => ({ id: `call:${i}`, label, x: at[i][0], y: y + 5 + at[i][1] * 22, w: at[i][2], h: 19 })),
         { id: "quit", label: !this.sure ? "LEAVE THE GROUP" : fellowship.helped ? "SURE? THE RUN ENDS" : fellowship.hosting ? "SURE? IT ENDS FOR ALL" : "SURE? THEY GO ON", x: x + 24, y: y + h - 21, w: w - 48, h: 16 },
+      ];
+    }
+    if (screen === "again") {
+      const { x: left, y: top, w: across, h: high } = this.sim.retryButtonRect(), out = 46;
+      return [
+        { id: "quit", label: this.sure ? "SURE?" : "LEAVE", x: left, y: top, w: out, h: high },
+        { id: "again", label: fellowship.again ? "NOT YET" : "TRY AGAIN", x: left + out + 6, y: top, w: across - out - 6, h: high },
       ];
     }
     const row = (...of: [id: string, label: string][]): FelagButton[] => {

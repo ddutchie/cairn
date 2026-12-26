@@ -10,7 +10,8 @@ import { GROUP_LOOKS } from "../../group";
 import { HERO_SPECS, type HeroClass } from "../../models";
 import type { Felag, FelagButton } from "../../net/felag";
 import type { FrameCtx } from "../frame";
-import { drawClassEmblem, type PanelsFrame } from "./panels";
+import { drawClassEmblem } from "./emblem";
+import type { PanelsFrame } from "./panels";
 import { drawTripAsk } from "./trip-ask";
 
 const GOLD = "#ffd58c", PALE = "#fff0c8", DIM = "#8b98bc", RED = "#ff8a8a";
@@ -78,9 +79,21 @@ export function drawFelag(f: PanelsFrame, felag: Felag): void {
   });
 }
 
+/** Under a lost run's score: who wants to try again, and the buttons for it. `y`: the first free line. */
+export function drawTryAgain(f: PanelsFrame, felag: Felag, cx: number, y: number): void {
+  const { fellowship: { willing, countdown, again, helped, hosting }, buttons, sure } = felag, { players } = f.sim;
+  if (!helped) players.forEach(({ name, color }, i) => {
+    const x = Math.round(cx + (i - (players.length - 1) / 2) * 50), yes = willing[i];
+    f.circle(x, y + 2, 3, yes ? color : "#4a5166");
+    f.textC(name, x, y + 8, yes ? color : DIM);
+  });
+  f.textC(sure && hosting && !helped ? "YOU HOST: IT ENDS FOR ALL" : helped ? "THE SAME HEROES, A NEW FIRE" : countdown !== null ? `A NEW FIRE IN ${countdown}` : again ? "WAITING FOR YOUR HOST" : "TOGETHER AGAIN?", cx, helped ? y + 8 : y + 18, PALE);
+  buttons.forEach((button, i) => drawButton(f, button, i === felag.focus));
+}
+
 function drawButton(f: PanelsFrame, button: FelagButton, focused: boolean): void {
   const s = f.sim, shown = focused && (s.controllerConnected || s.inputMode === "pointer");
-  const back = button.id === "leave" || button.id === "back";
+  const back = ["leave", "back", "quit"].includes(button.id);
   if (shown) f.strokeRect(button.x - 2, button.y - 2, button.w + 4, button.h + 4, "#fff2a0");
   f.bevelButton(button, button.label, {
     shape: "chamfer", bg: back ? "#3a2230" : "#8c4418", accent: shown ? "#fff2a0" : back ? "#8a5a68" : "#ffb347", fg: "#fff2a0",

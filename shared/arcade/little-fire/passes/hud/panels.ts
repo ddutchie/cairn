@@ -9,6 +9,7 @@ import { INK, PixelPainter } from "../../../pixel/painter";
 import { HERO_SPECS } from "../../models";
 import type { LittleFireSim } from "../../sim";
 import type { FrameCtx } from "../frame";
+import { drawTryAgain } from "./felag";
 import { drawMasteryCrown } from "./gear-icons";
 
 export { drawClassEmblem };
@@ -258,7 +259,8 @@ export function drawGameOver(f: PanelsFrame): void {
   const s = f.sim;
   const frameRect = hudFrame(s.hud, f.W, f.H);
   const w = Math.min(168, frameRect.content.rx - frameRect.content.lx - 12);
-  const h = 80;
+  const together = s.felag?.screen === "again" ? s.felag : null;
+  const h = together ? 110 : 80;
   const x = Math.round(frameRect.content.cx - w / 2);
   // Bottom-docked so the death spot stays visible: panel hugs the bottom HUD.
   const y = Math.round(frameRect.bottom.y - h - 14);
@@ -271,6 +273,7 @@ export function drawGameOver(f: PanelsFrame): void {
   f.textC(`FOES: ${s.foesSlain} · TASKS: ${s.cleared.length} · RIM: ${s.edgeEventsClaimed}`, frameRect.content.cx, y + 33, "#8dff9a");
   f.textC(`SCORE ${s.score} · BEST ${s.best}`, frameRect.content.cx, y + 42, "#fff2a0");
 
+  if (together) return drawTryAgain(f, together, frameRect.content.cx, y + 53);
   f.bevelButton(
     s.retryButtonRect(),
     (s.inputMode === "pointer" || s.controllerConnected) ? "RETRY" : "TAP TO RETRY",

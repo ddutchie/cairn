@@ -604,7 +604,9 @@ describe("LittleFireSim", () => {
     const tickBefore = sim.cycleTick;
     sim.step();
     expect(sim.cycleTick).toBe(tickBefore);
-    sim.down(mb.x + mb.w / 2, mb.y + mb.h / 2);
+    // The open menu covers the button, so the way out is the menu's own.
+    const { close } = sim.sheetLayout();
+    sim.down(close.x + close.w / 2, close.y + close.h / 2);
     expect(sim.showMap).toBe(false);
 
     // Walk away from central campfire and plant a portable Camp Torch

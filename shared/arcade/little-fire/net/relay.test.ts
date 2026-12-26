@@ -78,6 +78,18 @@ describe("the relay's rooms", () => {
     expect(readRecord("{\"at\":1}")).toBeNull();
   });
 
+  it("writes a line for each run the same group plays", () => {
+    const tell = (more = {}) => rooms.hear("a", { do: "tell", game: { heroes: ["magic", "melee"], day: 1, slain: 0, score: 0, direct: false, ...more } });
+    for (const id of ["a", "b"]) rooms.hear(id, { do: "find", version: 1 });
+    rooms.hear("a", { do: "close" });
+    tell(); now = 10_000; tell({ fell: "fire" });
+    now = 15_000; tell({ fell: "fire" });
+    rooms.hear("a", { do: "close" }); tell({ day: 2 });
+    now = 45_000; tell({ day: 2, fell: "hero" });
+    rooms.leave("a");
+    expect(log.map(({ end, seconds, game }) => [end, seconds, game?.day])).toEqual([["fire", 10, 1], ["hero", 30, 2]]);
+  });
+
   it("knows a host who left from a wait nobody answered", () => {
     rooms.hear("a", { do: "invite", version: 1 });
     now = 9000;

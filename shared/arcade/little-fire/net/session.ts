@@ -26,6 +26,8 @@ const NOBODY_CAME = 10 * SECOND;
 const TRIES = 3, TRY_AGAIN = 4 * SECOND;
 /** A device silent this long (asleep, or its app put away) is taken for gone; the others play on. */
 export const GONE_QUIET = 15 * SECOND;
+/** After a run, how long the rest have to answer once someone wants to try again. Whoever is still here then comes along. */
+export const WAIT_FOR_AGAIN = 20 * SECOND;
 const HELLO_EVERY = SECOND / 4, TELL_EVERY = 20 * SECOND;
 
 export type Stage = "off" | "seeking" | "gathering" | "playing";
@@ -33,17 +35,22 @@ export type Stage = "off" | "seeking" | "gathering" | "playing";
 interface Lead {
   /** Everyone here, in the order they came: the hero each has, and whether they are ready. */
   seats: [id: string, hero: HeroClass | null, ready: boolean][];
-  /** Milliseconds until the run begins without waiting further. */
+  /** Milliseconds until the run begins without waiting further. After a run, `ready` and this are about the next. */
   left: number | null;
   /** The run has begun, from this seed. */
   seed?: number;
+  /** How many this group has played before it. */
+  run?: number;
 }
 
-interface Hello { v: number; rank: number; pick: HeroClass | null; ready: boolean; lead?: Lead }
+interface Hello { v: number; rank: number; pick: HeroClass | null; ready: boolean; lead?: Lead;
+  /** The number of the run this player wants next, when the last is over. */
+  again?: number;
+}
 
 export interface Friend { id: string; hero: HeroClass | null; ready: boolean; me: boolean }
 
-export class Fellowship implements Link {
+export class Fellowship {
   stage: Stage = "off";
   /** Why the last try ended, for the screen. */
   note = "";
@@ -67,6 +74,10 @@ export class Fellowship implements Link {
   private game: HostGame | GuestGame | null = null;
   private tellAt = 0;
   private host = "";
+  /** Runs this group has played before this one. */
+  private run = 0;
+  /** This player wants another run with the same group. */
+  again = false;
   private savedRun: LittleFireSim["savedRun"] = null;
   private readonly simStep: () => void;
   /** Everyone's id, in the order of the players in the game. */
@@ -135,9 +146,7 @@ export class Fellowship implements Link {
     this.note = "";
     this.helped = true;
     this.me = "me";
-    this.begin(this.me, this.rollSeed(), [sim.heroClass, ...helpers].map((hero, i) => [i ? `helper ${i}` : this.me, hero, true]));
-    for (const id of this.seats.slice(1)) (this.game as HostGame).lose(id, new Autopilot());
-    sim["banner"](`${sim.players.slice(1).map(p => p.name).join(" AND ")} WALK${helpers.length > 1 ? "" : "S"} WITH YOU`, "#ffd58c");
+    this.begin(this.me, { seats: [sim.heroClass, ...helpers].map((hero, i) => [i ? `helper ${i}` : this.me, hero, true]), left: null, seed: this.rollSeed() });
   }
   /** The others in this run are all bots, and always were: there is no link. */
   helped = false;
@@ -153,6 +162,16 @@ export class Fellowship implements Link {
   setReady(ready: boolean): void {
     if (this.stage !== "gathering" || !this.pick) return;
     this.ready = ready;
+    this.helloAt = 0;
+  }
+
+  /** Whether a run is over and this group may have another. Two at one screen choose heroes again instead. */
+  get ended(): boolean { return this.stage === "playing" && !this.couch && this.sim.state === "over"; }
+
+  /** Ask for another run with everyone still here, or think better of it. */
+  tryAgain(again: boolean): void {
+    if (!this.ended) return;
+    this.again = again;
     this.helloAt = 0;
   }
 
@@ -181,6 +200,9 @@ export class Fellowship implements Link {
     return `${this.stage}: ${how}; day ${sim.day} ${sim.phase} tick ${sim.cycleTick}, ${sim.state}, fire ${Math.round(sim.fire.fuel)}, foes ${sim.enemies.length}, slain ${sim.foesSlain}, score ${sim.score}, heroes ${sim.players.map(p => `${p.heroClass} ${Math.round(p.body.hp)}hp ${p.body.wood}w at ${Math.round(p.body.x)},${Math.round(p.body.y)}`).join(" | ")}`;
   }
 
+  /** Who wants another run, in the order of the players. A bot always does. */
+  get willing(): boolean[] { return (this.lead?.seats ?? []).map(([id, , ready]) => id === this.me ? this.again : ready); }
+
   /** Whole seconds until the run begins, once there are two. */
   get countdown(): number | null { return this.lead?.left == null ? null : Math.ceil(this.lead.left / SECOND); }
   get hosting(): boolean { return this.game instanceof HostGame; }
@@ -195,7 +217,11 @@ export class Fellowship implements Link {
       else if (news.text[0] === "C") {
         const player = this.seats.indexOf(news.from);
         if (player >= 0) this.called(player, Number(news.text.slice(1)));
-      } else this.inbox.push([news.from, news.text]);
+      } else {
+        // Whatever is still on its way from the group's last run is not about this one.
+        const [, run = "0", text] = /^(?:R(\d+);)?([^]*)$/.exec(news.text)!;
+        if (Number(run) === this.run) this.inbox.push([news.from, text]);
+      }
       return;
     }
     // An invitation can be accepted at any time; anything else is about a search already given up.
@@ -237,6 +263,12 @@ export class Fellowship implements Link {
     friend.hello = hello;
     // The other player at this screen is done with the last run's score.
     if (this.couch && this.stage === "playing" && this.sim.state === "over" && hello.lead?.seed === undefined) this.regather();
+    if (this.stage === "playing" && from === this.host && hello.lead?.seed !== undefined) {
+      const { run = 0 } = hello.lead;
+      if (run > this.run) this.begin(from, hello.lead);
+      else if (run === this.run && this.ended) this.lead = hello.lead;
+      return;
+    }
     if (this.stage !== "gathering" || this.leader !== from || !hello.lead) return;
     this.lead = hello.lead;
     // Someone else was quicker to the hero this player asked for.
@@ -248,8 +280,8 @@ export class Fellowship implements Link {
     if (this.couch && !this.pick) this.pick = GROUP_HEROES.find(hero => this.free(hero))!;
     if (hello.lead.seed === undefined) { this.stale = false; return; }
     if (this.stale) return;
-    if (hello.lead.seats.some(([id]) => id === this.me)) this.begin(from, hello.lead.seed, hello.lead.seats);
-    else this.again();
+    if (hello.lead.seats.some(([id]) => id === this.me)) this.begin(from, hello.lead);
+    else this.lookAgain();
   }
 
   // ── Gathering ──────────────────────────────────────────────────────────────
@@ -270,10 +302,11 @@ export class Fellowship implements Link {
       this.look();
     }
     if (this.stage === "gathering") {
-      if (!this.here.size && this.since > NOBODY_CAME && !this.couch && !this.code) this.again();
+      if (!this.here.size && this.since > NOBODY_CAME && !this.couch && !this.code) this.lookAgain();
       else if (this.leader === this.me) this.arrange(now);
     }
-    if (this.stage === "gathering" || this.hosting) this.sayHello(now);
+    if (this.ended && this.hosting) this.arrangeAgain(now);
+    if (this.stage === "gathering" || this.hosting || this.ended) this.sayHello(now);
     const { game } = this;
     // Whoever closes the last screen, or was brought back to the title, has left.
     if (game && this.sim.state === "title") {
@@ -319,20 +352,32 @@ export class Fellowship implements Link {
     if (this.pick && this.given.get(this.me) !== this.pick) { this.pick = this.given.get(this.me) ?? null; this.ready = false; }
     if (go) {
       this.lead.seed = this.rollSeed();
-      this.begin(this.me, this.lead.seed, seats);
+      this.begin(this.me, this.lead);
     }
+  }
+
+  /** As host, once a run is over: who wants another, and when it begins. */
+  private arrangeAgain(now: number): void {
+    const next = this.run + 1, { lead } = this;
+    if (!lead) return;
+    const seats = lead.seats.map(([id, hero]): Lead["seats"][number] => [id, hero,
+      id === this.me ? this.again : !this.here.has(id) || this.here.get(id)!.hello?.again === next]);
+    const asked = seats.some(([id, , ready]) => ready && (id === this.me || this.here.has(id)));
+    this.deadline = asked ? this.deadline ?? now + WAIT_FOR_AGAIN : null;
+    this.lead = { ...lead, seats, left: this.deadline === null ? null : Math.max(0, this.deadline - now) };
+    if (asked && (seats.every(([, , ready]) => ready) || now >= this.deadline!)) this.begin(this.me, { seats, left: null, seed: this.rollSeed(), run: next });
   }
 
   private sayHello(now: number): void {
     if (now < this.helloAt) return;
     this.helloAt = now + HELLO_EVERY;
-    const { pick, ready, rank } = this, leads = this.hosting || this.leader === this.me;
-    const hello: Hello = { v: NET_VERSION, rank, pick, ready, ...leads && this.lead && { lead: this.lead } };
+    const { pick, ready, rank } = this, leads = this.stage === "playing" ? this.hosting : this.leader === this.me;
+    const hello: Hello = { v: NET_VERSION, rank, pick, ready, ...this.again && this.ended && { again: this.run + 1 }, ...leads && this.lead && { lead: this.lead } };
     for (const id of this.here.keys()) this.send(id, `H${JSON.stringify(hello)}`, false);
   }
 
   /** Nobody came, or they began without us: back to the queue. */
-  private again(): void {
+  private lookAgain(): void {
     if (this.byLink) return this.leave("THEY SET OUT WITHOUT YOU");
     this.post({ type: "link", do: "leave" });
     this.forget();
@@ -342,19 +387,32 @@ export class Fellowship implements Link {
 
   // ── Playing ────────────────────────────────────────────────────────────────
 
-  private begin(host: string, seed: number, seats: Lead["seats"]): void {
-    const { sim } = this, mine = seats.findIndex(([id]) => id === this.me);
+  /** The run `lead` tells of: the group's first, or another after one that is over. */
+  private begin(host: string, lead: Lead): void {
+    if (this.game) { this.tell(); this.endGame(); }
+    const { sim } = this, { seats, run = 0 } = lead, seed = lead.seed!, mine = seats.findIndex(([id]) => id === this.me);
     this.savedRun = sim.ownRun;
     this.host = host;
     this.seats = seats.map(([id]) => id);
     this.inbox = [];
     this.tellAt = 0;
-    if (!this.helped) this.post({ type: "link", do: "close" });
+    this.run = run;
+    this.again = false;
+    this.deadline = null;
+    this.helloAt = 0;
+    // Nobody has answered about the run after this one.
+    this.lead = { ...lead, seats: seats.map(([id, hero]) => [id, hero, false]), left: null };
+    if (!this.helped && !run) this.post({ type: "link", do: "close" });
     this.to("playing");
     const clock = this.now;
     this.game = host === this.me
-      ? new HostGame(sim, this, seed, seats.map(([id, heroClass]): Seat => ({ id, heroClass: heroClass! })), clock)
-      : new GuestGame(sim, this, host, seed, seats.map(([, hero]) => hero!), mine, clock);
+      ? new HostGame(sim, this.line, seed, seats.map(([id, heroClass]): Seat => ({ id, heroClass: heroClass! })), clock)
+      : new GuestGame(sim, this.line, host, seed, seats.map(([, hero]) => hero!), mine, clock);
+    // Nobody is behind these heroes: a run with bots, or friends who left in the last one.
+    const bots = seats.flatMap(([id], i) => id === this.me || this.here.has(id) ? [] : [i]);
+    if (!(this.game instanceof HostGame) || !bots.length) return;
+    for (const i of bots) this.game.lose(this.seats[i], new Autopilot());
+    sim["banner"](`${bots.map(i => sim.players[i].name).join(" AND ")} WALK${bots.length > 1 ? "" : "S"} WITH YOU`, "#ffd58c");
   }
 
   /** As host of a match with a code: how the run stands, for the meeting place's own count. */
@@ -391,7 +449,8 @@ export class Fellowship implements Link {
   }
 
   private forget(): void {
-    this.stale = false;
+    this.stale = this.again = false;
+    this.run = 0;
     this.here.clear();
     this.given.clear();
     this.inbox = [];
@@ -408,11 +467,14 @@ export class Fellowship implements Link {
 
   // ── The link the game plays over ───────────────────────────────────────────
 
-  get peers(): readonly string[] { return [...this.here.keys()]; }
-  send(to: string, text: string, sure: boolean): void { this.post({ type: "link", do: "send", to, text, sure }); }
-  receive(take: (from: string, text: string) => void): void {
-    const { inbox } = this;
-    this.inbox = [];
-    for (const [from, text] of inbox) take(from, text);
-  }
+  private get peers(): readonly string[] { return [...this.here.keys()]; }
+  private send(to: string, text: string, sure: boolean): void { this.post({ type: "link", do: "send", to, text, sure }); }
+  private readonly line: Link = {
+    send: (to, text, sure) => this.send(to, this.run ? `R${this.run};${text}` : text, sure),
+    receive: take => {
+      const { inbox } = this;
+      this.inbox = [];
+      for (const [from, text] of inbox) take(from, text);
+    },
+  };
 }

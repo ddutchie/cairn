@@ -5,9 +5,6 @@
  */
 
 export interface Link {
-  /** This device's id, and the other players' while they are connected. */
-  readonly me: string;
-  readonly peers: readonly string[];
   /** Send text to one player. `sure` arrives, in order, unless the link breaks; without it, sooner or not at all. */
   send(to: string, text: string, sure: boolean): void;
   /** Hand over everything that has arrived since the last call, oldest first. */
