@@ -2367,6 +2367,11 @@ export class LittleFireSim implements RendererPort {
   get nearbyBarredGate() { return this.caveMode.nearbyBarredGate; }
   get nearbyKeyLockedGate() { return this.caveMode.nearbyKeyLockedGate; }
   get nearbyCaveDrop() { return this.caveMode.nearbyCaveDrop; }
+  /** The cavern's rooms this visit has been in, and those it has won. */
+  get caveRooms(): { been: ReadonlySet<number>; won: ReadonlySet<number> } {
+    return { been: this.caveMode.visitedRegions, won: this.caveMode.clearedRegions };
+  }
+
   hasCaveKey(keyId: string): boolean { return this.caveMode.collectedKeys.has(keyId); }
   discoverCave(...args: Parameters<CaveMode["discoverCave"]>) { return this.caveMode.discoverCave(...args); }
   get hasAttemptedCave() { return this.caveMode.hasAttemptedCave; }

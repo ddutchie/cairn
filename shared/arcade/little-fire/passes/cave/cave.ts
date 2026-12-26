@@ -31,6 +31,7 @@ import { drawHearingDebug, drawSlamRings } from "../fx";
 import { HEAL_FX_TICKS, drawFriendsBelow, drawFriendTags, drawHealGlow, drawHeroSkillWisps, drawKnockdownStars, eachFriend, evaluateHero, friendLanterns } from "../hero";
 import { drawBubbles } from "../hud/felag";
 import { drawActionButton, drawBossBar, drawHudHealth, screenRows } from "../hud/hud";
+import { drawRoomMap } from "./room-map";
 import { drawDebugOverlays, recordDebugLights } from "../hud/debug";
 import { drawEnemyHealthBars } from "../hud/overlays";
 import { drawGameOver } from "../hud/panels";
@@ -845,12 +846,12 @@ export function drawCaveHud(f: CaveFrame): void {
   }
   const { lx, rx, y: top } = hud.top;
   const accent = "#a8eaff";
-  const { own, all, farX, news } = screenRows(f, hud);
+  const { own, all, news } = screenRows(f, hud);
   if (own) f.text(s.local.name, lx, top + 10, s.local.color);
   else {
-    f.rect(0, 0, all, top + 24, INK, 0.65);
+    f.rect(0, 0, all, top + 20, INK, 0.65);
     f.circle(lx + 3, top + 3, 3, accent);
-    f.text(`${style.name.toUpperCase()} · ${cave.index + 1}/${cave.rooms.length}`, lx + 9, top + 1, accent);
+    f.text(style.name.toUpperCase(), lx + 9, top + 1, accent);
   }
   drawHudHealth(f, rx, top + 10);
   const ward = cave.wards[cave.index];
@@ -879,13 +880,11 @@ export function drawCaveHud(f: CaveFrame): void {
     : "CLEAR THE ENCOUNTER";
   if (!own) f.text(objective, lx, top + 10, chestAhead || (open && (lockedMainGate || barredExitHere)) ? "#ffd58c" : open ? "#8dff9a" : "#fff2a0");
 
-  for (let i = 0; i < cave.rooms.length && !own; i++) {
-    const x = lx + Math.round(i * (farX - lx) / cave.rooms.length);
-    const right = lx + Math.round((i + 1) * (farX - lx) / cave.rooms.length);
-    const color = i < cave.index || (i === cave.index && open) ? "#8dff9a" : i === cave.index ? accent : "#151c2e";
-    f.rect(x, top + 18, right - x - 2, 2, color);
+  if (!own) {
+    const boss = drawBossBar(f, { ...hud, content: news }, top + 23, "CAVERN BOSS");
+    // Behind a panel it would only be in the way.
+    if (!choosing && !s.caveExitConfirm && s.state === "play") drawRoomMap(f, lx, top + (boss ? 38 : 23));
   }
-  if (!own) drawBossBar(f, { ...hud, content: news }, top + 29, "CAVERN BOSS");
   if (choosing) {
     drawCaveRewards(f);
   } else if (s.state === "over") {

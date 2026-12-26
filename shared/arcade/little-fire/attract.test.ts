@@ -115,3 +115,12 @@ it("keeps the saved run intact until a second deliberate press plays it", () => 
   advance(sim, IDLE_TICKS);
   expect(sim.attract.guest).toBeUndefined();
 });
+
+it("starts whichever button of the title was last chosen", () => {
+  for (const focus of ["felag", "gfx", "new-run"] as const) {
+    const sim = title();
+    sim.titleFocus = focus;
+    advance(sim, IDLE_TICKS);
+    expect(sim.attract?.guest, focus).toBeDefined();
+  }
+});

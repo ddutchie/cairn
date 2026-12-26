@@ -15,7 +15,7 @@ export const CAVE_TILE = 12;
 const NECK_HALF_WIDTH = 2 * CAVE_TILE;
 const NECK_LENGTH = 5 * CAVE_TILE;
 /** Macro grid spacing between room centres (56 tiles = 672 units: roomy stairs for traps & overpasses). */
-const CELL_SPACING = 672;
+export const CELL_SPACING = 672;
 /** How far each chamber sits below the one before it: the cavern runs down into the earth. */
 export const CAVE_DESCENT = 12;
 /** A chamber's base floor level. */

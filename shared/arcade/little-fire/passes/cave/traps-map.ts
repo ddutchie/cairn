@@ -369,7 +369,7 @@ export function drawCaveMap(f: TrapsMapFrame, cave: NonNullable<LittleFireSim["c
       }
     }
     // Chamber names, once the hero has reached them: beside the west wall, clear of the stairs.
-    for (let i = 0; i <= cave.index; i++) {
+    for (const i of s.caveRooms.been) {
       const r = regions[i], label = `${i + 1} ${r.name.toUpperCase()}`;
       const x = Math.max(left + 2, sx(r.x - r.width) - 4 - label.length * PixelPainter.advance());
       f.text(label, x, sy(r.origin) - 3, i === cave.index ? "#c7e4ff" : "#8b98bc");
@@ -381,11 +381,11 @@ export function drawCaveMap(f: TrapsMapFrame, cave: NonNullable<LittleFireSim["c
   });
   f.strokeRect(left - 1, top - 1, right - left + 2, bottom - top + 2, "#3a4660");
 
-  // Depth gauge: one notch per chamber, south at the bottom, the hero's lit.
+  // A notch per chamber: the hero's is lit, and those they have been in show.
   const gx = right + 6, gh = bottom - top;
   for (let i = 0; i < regions.length; i++) {
     const y = Math.round(bottom - (i + 0.5) * gh / regions.length);
-    const color = i === cave.index ? "#ffffff" : i < cave.index ? "#8b98bc" : "#2a3248";
+    const color = i === cave.index ? "#ffffff" : s.caveRooms.been.has(i) ? "#8b98bc" : "#2a3248";
     f.rect(gx, y - 1, 6, 3, color);
   }
 

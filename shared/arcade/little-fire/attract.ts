@@ -55,7 +55,7 @@ export class AttractMode {
   }
 
   step(host: LittleFireSim): void {
-    if (host.state !== "title" || host.felag?.open || host.titleFocus !== "class" || host.showSettings ||
+    if (host.state !== "title" || host.felag?.open || host.showSettings ||
         host.confirmNewRun || host.frozen) {
       this.wake();
       return;
