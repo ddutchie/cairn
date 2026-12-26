@@ -112,7 +112,7 @@ If no Xbox/PlayStation/MFi controller is connected on Apple TV, the Siri Remote 
 |---|---|
 | Move (360° analog) / Menu nav | **Touch surface / Clickpad ring** |
 | Context Play Action (Feed fire, Trade, Cave, Drain, Break, Pry, Confirm) | **Clickpad Center** (`OK`) |
-| Pause & Unified Menu (`HERO · GEAR · CAMP · MAP · GFX`) | **Play / Pause** |
+| Pause & Unified Menu (`HERO · WORLD · SETTINGS`) | **Play / Pause** |
 | Back / Close | **Back (`<`)** |
 
 ---

@@ -51,21 +51,19 @@ function drawCalls(f: FrameCtx, felag: Felag): void {
 /** Over the title, from choosing how to find friends to choosing heroes. */
 export function drawFelag(f: PanelsFrame, felag: Felag): void {
   const s = f.sim, { panel, screen, fellowship, buttons } = felag, cx = panel.x + panel.w / 2;
-  f.rect(0, 0, f.W, f.H, "#05070d", 0.45);
-  f.bevelPanel(panel, { bg: "#14182a", border: GOLD });
-  f.textC("FELAG", cx, panel.y + 8, GOLD, 2);
+  f.textC("FELAG", cx, panel.y + 6, GOLD, 2);
   const line = (text: string, y: number, color = PALE) => f.textC(text, cx, panel.y + y, color);
   if (screen === "menu") {
-    line("UP TO THREE HEROES ROUND ONE FIRE", 25);
-    line(fellowship.note || "ONE RANGER, ONE MYSTIC, ONE WARDEN", 38, fellowship.note ? RED : DIM);
+    line("UP TO THREE HEROES ROUND ONE FIRE", 23);
+    line(fellowship.note || "ONE RANGER, ONE MYSTIC, ONE WARDEN", 34, fellowship.note ? RED : DIM);
   } else if (screen === "wait") {
-    line(felag.longWait ? "NO WORD YET" : `SENDING WORD ON THE WIND${".".repeat(1 + (s.calm ? 2 : (felag.t >> 5) % 3))}`, 25);
+    line(felag.longWait ? "NO WORD YET" : `SENDING WORD ON THE WIND${".".repeat(1 + (s.calm ? 2 : (felag.t >> 5) % 3))}`, 23);
     if (felag.longWait) line("KEEP WAITING, OR LIGHT YOUR OWN FIRE", 34, DIM);
-    drawStones(f, cx, panel.y + 78, 1);
+    drawSeats(f, cx, felag.seatsY, fellowship.friends.length);
   } else {
     const { countdown, friends } = fellowship;
-    line(countdown === null ? "CHOOSE YOUR HERO" : `CHOOSE · THE FIRE IS LIT IN ${countdown}`, 25);
-    if (friends.length < 3) line("A THIRD MAY STILL COME", 33, DIM);
+    line(countdown === null ? "CHOOSE YOUR HERO" : `CHOOSE · THE JOURNEY STARTS IN ${countdown}`, 23);
+    if (friends.length < 3) line("A THIRD MAY STILL COME", 34, DIM);
   }
   buttons.forEach((button, i) => {
     if (button.id.startsWith("hero:")) drawHeroCard(f, felag, button);
@@ -83,19 +81,15 @@ function drawButton(f: PanelsFrame, button: FelagButton, focused: boolean): void
   });
 }
 
-/** Three stones round an unlit fire: one glows for each hero who is here. */
-function drawStones(f: PanelsFrame, cx: number, cy: number, here: number): void {
-  f.line(cx - 9, cy + 4, cx + 9, cy - 3, "#5b3d2a");
-  f.line(cx - 9, cy + 5, cx + 9, cy - 2, "#3d281c");
-  f.line(cx - 9, cy - 3, cx + 9, cy + 4, "#6b4932");
-  f.line(cx - 9, cy - 2, cx + 9, cy + 5, "#3d281c");
+/** A stone for each hero the fire has room for: it glows once they are here. */
+function drawSeats(f: PanelsFrame, cx: number, cy: number, here: number): void {
   GROUP_LOOKS.forEach(({ color }, i) => {
-    const angle = Math.PI * (0.5 + i * 2 / 3), x = Math.round(cx + Math.cos(angle) * 30), y = Math.round(cy - Math.sin(angle) * 19);
-    const lit = i < here;
-    if (lit) f.circle(x, y, 9, color, f.sim.calm ? 0.2 : 0.18 + 0.08 * Math.sin(f.sim.t / 18));
-    f.circle(x, y + 1, 5, "#070a12");
-    f.circle(x, y, 4, lit ? color : "#4a5166");
-    f.rect(x - 2, y - 2, 2, 1, "#ffffff", lit ? 0.7 : 0.25);
+    const x = Math.round(cx + (i - 1) * 56), lit = i < here;
+    if (lit) f.circle(x, cy, 9, color, f.sim.calm ? 0.2 : 0.18 + 0.08 * Math.sin(f.sim.t / 18));
+    f.circle(x, cy + 1, 5, "#070a12");
+    f.circle(x, cy, 4, lit ? color : "#4a5166");
+    f.rect(x - 2, cy - 2, 2, 1, "#ffffff", lit ? 0.7 : 0.25);
+    f.textC(!i ? "YOU" : lit ? "HERE" : "WAITING", x, cy + 12, lit ? color : DIM);
   });
 }
 

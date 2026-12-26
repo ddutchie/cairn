@@ -20,12 +20,12 @@ if (hand === "pointer") sim.inputMode = "pointer";
 const ren = new LittleFireRenderer(new MemBackend(), sim);
 const shots: Uint8Array[] = [];
 const shot = () => {
-  ren.draw(0);
+  for (let i = 0; i < 90; i++) { sim.t++; ren.draw(0); }
   const { buf } = (ren as unknown as { surface: MemSurface }).surface;
   shots.push(new Uint8Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer));
 };
 pass(0.5); shot();
-felag.show(); shot();
+felag.show(); pass(0.1); shot();
 fellowship.seek(); pass(1); shot();
 pass(LONG_WAIT / 60 + 1); shot();
 for (const { fellowship: friend } of [first, second]) friend.seek();

@@ -10,7 +10,6 @@ import type { LittleFireSim } from "../../sim";
 import type { FrameCtx } from "../frame";
 import { drawMasteryCrown } from "./gear-icons";
 
-export { drawMap } from "./map-panel";
 export { drawCharacterSheet } from "./sheet-panel";
 
 export type PanelsFrame = Pick<FrameCtx,
@@ -38,23 +37,16 @@ export function drawStatChip(
 }
 
 
-/** The shared frame stays in place with a live window for hero, gear, or a known surface camp. */
+/** The shared frame stays in place with a live window on the hero. */
 export function drawCharacterFrame(
   f: PanelsFrame,
   layout: ReturnType<LittleFireSim["sheetLayout"]>,
   accent: string,
-  showPortrait?: boolean,
 ): void {
   const { x, y, w, h } = layout.panel;
   const s = f.sim;
-  const win = s.showSheet && s.sheetTab === "camp" ? s.campLayout().opening : layout.opening;
+  const win = layout.opening, { portrait } = layout;
   const bg = s.cave ? "#131a29" : "#11192c";
-  const portrait = showPortrait ?? (
-    win.h >= 12 && (
-      s.sheetTab === "hero" || s.sheetTab === "equipment" ||
-      (s.sheetTab === "camp" && !s.cave && s.selectedCamp.known)
-    )
-  );
   if (layout.full) {
     if (!portrait) { f.rect(0, 0, f.W, f.H, bg); return; }
     f.rect(0, 0, f.W, win.y, bg);

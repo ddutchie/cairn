@@ -49,7 +49,6 @@ describe("A Little Fire progression", () => {
     expect(sim.ownedEquipment).not.toContain("hearthplate");
 
     tap(sim, sim.sheetButtonRect());
-    tap(sim, sim.sheetLayout().equipment);
     // Try on the trailcoat, then confirm it after changing viewport size.
     tap(sim, sim.sheetLayout().slots.find(slot => slot.id === "armor")!);
     const row = sim.sheetLayout().items.find(rect => rect.id === "trailcoat")!;
@@ -72,18 +71,18 @@ describe("A Little Fire progression", () => {
     expect(sim.ownedEquipment).not.toContain("trailcoat");
   });
 
-  it("keeps the sheet and tab hit targets fixed as Hero, Gear and Camp change", () => {
+  it("keeps the menu and its hit targets fixed as the page changes", () => {
     const sim = new LittleFireSim({ width: 233, height: 320, inputMode: "touch" });
     sim.startGame("melee");
     tap(sim, sim.sheetButtonRect());
     const chrome = () => {
-      const { panel, hero, equipment, camp, close } = sim.sheetLayout();
-      return { panel, hero, equipment, camp, close };
+      const { panel, hero, world, settings, close } = sim.sheetLayout();
+      return { panel, hero, world, settings, close };
     };
     for (const width of [233, 320]) {
       sim.resize(width, 320);
       const frame = chrome();
-      const tab = (["equipment", "camp", "hero"] as const);
+      const tab = (["world", "settings", "hero"] as const);
       for (const id of tab) {
         tap(sim, frame[id]!);
         expect(sim.sheetTab).toBe(id);
@@ -107,10 +106,13 @@ describe("A Little Fire progression", () => {
 
     for (const width of [233, 466]) for (const hud of [camera, NO_HUD]) {
       const sim = open(true, width, hud);
-      const { opening, close, equip, wide } = sim.sheetLayout();
+      const { opening, close, settings, equip, wide } = sim.sheetLayout();
       expect(wide).toBe(width === 466);
       expect(opening).toMatchObject({ x: 0, y: 0 });
-      expect(close.x + close.w).toBe(width - Math.max(8, hud.topRight));
+      const tabsEnd = settings!.x + settings!.w, clear = width - Math.max(8, hud.topRight);
+      expect(tabsEnd).toBeLessThanOrEqual(clear);
+      expect(tabsEnd).toBeGreaterThan(clear - 3);
+      expect(close.x + close.w).toBe(width - 8);
       expect(equip.x + equip.w).toBe(width - 8);
       if (wide) expect(opening.w).toBeGreaterThanOrEqual(width / 2);
       else expect(opening.w).toBe(width);
@@ -121,25 +123,25 @@ describe("A Little Fire progression", () => {
     }
   });
 
-  it("opens Camp on the hearth and lets the player inspect a Wanderer without moving", () => {
+  it("opens World on the fire and lets the player look at a camp without moving", () => {
     const sim = new LittleFireSim({ width: 233, height: 320, inputMode: "touch" });
     sim.startGame("melee");
     const wanderer = sim.npcs[0];
     wanderer.discovered = true;
     const before = { x: sim.hero.x, y: sim.hero.y, tick: sim.cycleTick };
     tap(sim, sim.sheetButtonRect());
-    tap(sim, sim.sheetLayout().camp!);
-    expect(sim.selectedCamp.id).toBe("hearth");
-    tap(sim, sim.campLayout().cards.find(card => card.site.id === wanderer.id)!);
-    expect(sim.selectedCamp.wanderer).toBe(wanderer);
+    tap(sim, sim.sheetLayout().world!);
+    expect(sim.chosenPlace.id).toBe("hearth");
+    tap(sim, sim.worldLayout().rows.find(row => row.place.id === wanderer.id)!);
+    expect(sim.chosenPlace).toMatchObject({ name: wanderer.name, at: { x: wanderer.fireX, y: wanderer.fireY } });
     sim.resize(320, 320);
     sim.step();
-    expect(sim.selectedCamp.id).toBe(wanderer.id);
+    expect(sim.chosenPlace.id).toBe(wanderer.id);
     expect(sim.hero).toMatchObject({ x: before.x, y: before.y });
     expect(sim.cycleTick).toBe(before.tick);
     tap(sim, sim.sheetLayout().close);
     tap(sim, sim.sheetButtonRect());
-    expect(sim.selectedCamp.id).toBe("hearth");
+    expect(sim.chosenPlace.id).toBe("hearth");
   });
 
   it("tries on and equips gear in the cavern without advancing the encounter or exiting", () => {
@@ -153,7 +155,8 @@ describe("A Little Fire progression", () => {
     const before = { x: sim.hero.x, y: sim.hero.y };
     tap(sim, sim.sheetButtonRect());
     expect(sim.showSheet).toBe(true);
-    expect(sim.sheetTab).toBe("equipment");
+    expect(sim.sheetTab).toBe("hero");
+    expect(sim.gearOpen).toBe(true);
     expect(sim.gearPreview).toBe("forge");
     expect(sim.weapon).toBe("standard");
     for (let i = 0; i < 30; i++) sim.step();
@@ -992,11 +995,11 @@ describe("Cavern expedition", () => {
     expect(sim.showSheet).toBe(false);
     expect(sim.caveExitConfirm).toBe(false);
 
-    // Pressing Menu (KeyG) opens the unified sheet on the GFX tab, with Exit Cavern at the bottom.
+    // Pressing Menu (KeyG) opens the menu on its SETTINGS page, with Exit Cavern at the bottom.
     sim.setKey("KeyG", true);
     sim.setKey("KeyG", false);
     expect(sim.showSheet).toBe(true);
-    expect(sim.sheetTab).toBe("graphics");
+    expect(sim.sheetTab).toBe("settings");
     expect(sim.sheetLayout().caveExit).not.toBeNull();
 
     // Pressing B (Escape) closes the menu and keeps the hero in the cave.
@@ -1006,7 +1009,7 @@ describe("Cavern expedition", () => {
     expect(sim.cave).toBe(cave);
 
     // Re-open Menu (KeyG), step Up from row 0? No, Up from 0 focuses tab bar; Up again? ArrowUp wraps only within rows,
-    // so tapping the Exit Cavern row in GFX retreats from the cave.
+    // so tapping the Exit Cavern row in SETTINGS retreats from the cave.
     sim.setKey("KeyG", true);
     sim.setKey("KeyG", false);
     tap(sim, sim.sheetLayout().caveExit!);
@@ -1062,7 +1065,6 @@ describe("Cavern expedition", () => {
 
     // Also works in the cave without exiting.
     const caveSim = openCave();
-    expect(caveSim.sheetLayout().camp).toBeNull();
     caveSim.setControllerConnected("gamepad");
     const caveStartY = caveSim.hero.y;
     caveSim.setKey("KeyW", true);

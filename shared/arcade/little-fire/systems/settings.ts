@@ -107,7 +107,7 @@ const ALL_GRAPHICS_SETTINGS_ROWS: readonly SettingsRowDef[] = [
   },
   {
     id: "sfxVolume",
-    label: "SFX",
+    label: "EFFECTS",
     value: (fx) => volumeLabel(fx.sfxVolume),
     step: (fx, dir) => ({ sfxVolume: cycle(VOLUME_VALUES, fx.sfxVolume, dir) }),
   },
@@ -124,6 +124,10 @@ const ALL_GRAPHICS_SETTINGS_ROWS: readonly SettingsRowDef[] = [
     step: (fx) => ({ perfOverlay: !fx.perfOverlay }),
   },
 ];
+
+/** What a host that picks the graphics but has no settings of its own (the A Little Fire phone app) still leaves to the player. */
+export const SOUND_ROWS: readonly SettingsRowDef[] = ["musicVolume", "ambienceVolume", "sfxVolume", "vibration"]
+  .map(id => ALL_GRAPHICS_SETTINGS_ROWS.find(row => row.id === id)!);
 
 /** Rows a host that picks the device's settings itself (Apple TV: `nativeLockedGraphics`) leaves out. */
 const HOST_PICKED_ROWS = new Set(["quality", "crisp", "taa", "upscale"]);
@@ -332,9 +336,7 @@ export class SettingsSystem {
     s.events.push("panel");
   }
 
-  stepRow(index: number, dir: 1 | -1): void {
-    const def = graphicsSettingsRows()[index];
-    if (!def) return;
+  step(def: SettingsRowDef, dir: 1 | -1): void {
     setArcadeFx(def.step(arcadeFx(), dir));
     this.ctx.events.push("select");
   }
@@ -348,7 +350,7 @@ export class SettingsSystem {
     const row = layout.rows.find((r) => inRect(r, x, y));
     if (row) {
       this.ctx.settingsFocus = row.index;
-      this.stepRow(row.index, 1);
+      this.step(row.def, 1);
     }
   }
 
@@ -371,11 +373,11 @@ export class SettingsSystem {
       return true;
     }
     if (code === "ArrowLeft" || code === "KeyA") {
-      this.stepRow(s.settingsFocus, -1);
+      this.step(graphicsSettingsRows()[s.settingsFocus], -1);
       return true;
     }
     if (code === "ArrowRight" || code === "KeyD" || code === "Space" || code === "Enter") {
-      this.stepRow(s.settingsFocus, 1);
+      this.step(graphicsSettingsRows()[s.settingsFocus], 1);
       return true;
     }
     return true;

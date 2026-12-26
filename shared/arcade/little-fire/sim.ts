@@ -70,7 +70,8 @@ import { WandererSystem } from "./systems/wanderers";
 import { RimSystem } from "./systems/rim";
 import { CozySystem } from "./systems/cozy";
 import { CutawaySystem, type Cutaway, type CutawayCtx } from "./systems/cutaway";
-import { SheetSystem, type CampSite, type GearSlot, type SheetCtx, type SheetTab } from "./systems/sheet";
+import { nextStep, placesOf, type NextStep, type Place } from "./systems/places";
+import { SheetSystem, type GearSlot, type SheetCtx, type SheetTab } from "./systems/sheet";
 import { SettingsSystem, type SettingsCtx } from "./systems/settings";
 import { StorySystem, type StoryCtx } from "./systems/story";
 export { CUTAWAY_TICKS, METEOR_APPROACH, METEOR_IMPACT_AT, type Cutaway } from "./systems/cutaway";
@@ -280,8 +281,6 @@ export interface WandererCamp {
   sayTimer: number;
   sayDuration: number;
 }
-
-export type CampId = "hearth" | "bram" | NpcRole;
 
 export type NpcTradeAction = "upgrade" | "topup";
 
@@ -535,6 +534,8 @@ export interface LittleFireSpec {
   standalone?: boolean;
   /** The host leaves the game the whole screen, so the character sheet reaches its edges instead of floating as a card. */
   edgeToEdge?: boolean;
+  /** The host has no settings of its own, so the menu offers sound and vibration even where the host picks the graphics. */
+  soundSettings?: boolean;
   /** Active controller type (`"gamepad"` / `"remote"` / `"none"`, or boolean for gamepad). */
   controller?: boolean | ControllerMode;
 }
@@ -543,6 +544,10 @@ export type ControllerMode = "none" | "gamepad" | "remote";
 
 /** Ticks between the quiet daytime saves (30 s), so a run killed without warning loses little. */
 const DAY_AUTOSAVE_TICKS = 1800;
+
+/** How far from a compass picture's middle a tap still means it, and how long its name then shows (4 s). */
+const COMPASS_TAP = 11;
+const COMPASS_ASKED_TICKS = 240;
 
 /** A title-screen class card's height. */
 const CLASS_CARD_H = 46;
@@ -580,6 +585,7 @@ export class LittleFireSim implements RendererPort {
   readonly inputMode: InputMode;
   private readonly standalone: boolean;
   private readonly edgeToEdge: boolean;
+  private readonly soundSettings: boolean;
   /** A standalone run's world seed; unset, each run gets a fresh random world. Benches fix it. */
   standaloneSeed?: number;
   get isStandalone(): boolean { return this.standalone; }
@@ -867,19 +873,19 @@ export class LittleFireSim implements RendererPort {
   /** Dynamic snow blanket depth across the valley (`0..1`), built up during snowfalls and melted by sun, rain, and fires. */
   snowCover = 0;
   /** True when the unified menu is open on the MAP tab (surface or cave). */
-  get showMap(): boolean { return this.showSheet && this.sheetTab === "map"; }
+  get showMap(): boolean { return this.showSheet && this.sheetTab === "world"; }
   /** True while the cave exit confirmation menu is open. */
   caveExitConfirm = false;
   /** Focused option in the cave exit confirmation menu (`"stay"` by default to prevent accidental exit). */
   caveExitFocus: "stay" | "exit" = "stay";
   set showMap(v: boolean) {
     if (v) {
-      if (!this.showSheet) this.toggleSheet("map");
+      if (!this.showSheet) this.toggleSheet("world");
       else {
-        this.sheetTab = "map";
+        this.sheetTab = "world";
         this.sheetSystem.tabFocus = false;
       }
-    } else if (this.showSheet && this.sheetTab === "map") {
+    } else if (this.showSheet && this.sheetTab === "world") {
       this.showSheet = false;
     }
   }
@@ -890,7 +896,7 @@ export class LittleFireSim implements RendererPort {
   /** What of the valley the overlay map shows: revealed as the hero walks, kept in the save. */
   fog = new Fog();
   showSheet = false;
-  private campSelection: CampId = "hearth";
+  private placeId = "hearth";
   sheetTab: SheetTab = "hero";
   /** The skill slot (1–3) tagged NEW while the sheet is open, or 0. */
   sheetFresh = 0;
@@ -1044,6 +1050,22 @@ export class LittleFireSim implements RendererPort {
   storyDuration = 160;
   /** The runestone's circle on screen, set by the renderer each frame; null when it is not drawn. */
   runestoneHit: { x: number; y: number; r: number } | null = null;
+  /** Where the compass's pictures stand on screen this frame, set by the renderer. */
+  compassSpots: readonly { id: string; x: number; y: number }[] = [];
+  private asked: { id: string; until: number } | null = null;
+  /** The place on the compass whose picture was just tapped: its name shows for a while. */
+  get compassAsked(): string | null { return this.asked && this.t < this.asked.until ? this.asked.id : null; }
+
+  private askCompass({ x, y }: { x: number; y: number }): boolean {
+    if (this.cave || this.realm) return false;
+    const reach = (p: { x: number; y: number }) => Math.hypot(p.x - x, p.y - y);
+    const spot = this.compassSpots.reduce<{ id: string; x: number; y: number } | null>((a, b) => a && reach(a) <= reach(b) ? a : b, null);
+    if (!spot || reach(spot) > COMPASS_TAP) return false;
+    this.asked = { id: spot.id, until: this.t + COMPASS_ASKED_TICKS };
+    this.events.push("select");
+    return true;
+  }
+
   /** How many of the story's lines the player has read off the runestone; the stone glows while more are waiting. */
   storyLinesRead = 0;
   /** The runestone card's story: scrolls itself slowly, and a drag or stick/D-pad scrolls it by hand. */
@@ -1074,6 +1096,7 @@ export class LittleFireSim implements RendererPort {
     this.inputMode = spec.inputMode ?? "touch";
     this.standalone = Boolean(spec.standalone);
     this.edgeToEdge = Boolean(spec.edgeToEdge);
+    this.soundSettings = Boolean(spec.soundSettings);
     this.setControllerConnected(spec.controller ?? false);
     this.best = spec.best ?? 0;
     this.liveProjects = spec.projects?.length
@@ -1594,9 +1617,15 @@ export class LittleFireSim implements RendererPort {
   }
 
   sheetLayout() { return this.sheetSystem.sheetLayout(); }
-  get campSites(): CampSite[] { return this.sheetSystem.campSites; }
-  get selectedCamp(): CampSite { return this.sheetSystem.selectedCamp; }
-  campLayout() { return this.sheetSystem.campLayout(); }
+  worldLayout() { return this.sheetSystem.worldLayout(); }
+  /** The place chosen on the menu's WORLD page. */
+  get chosenPlace(): Place { return this.sheetSystem.place; }
+  get gearOpen(): boolean { return this.sheetSystem.gearOpen; }
+  betterGear(slot: "weapon" | "armor"): EquipmentId | null { return this.sheetSystem.betterGear(slot); }
+  /** What the menu says to do next; underground and up the World Tree the HUD says it. */
+  get nextStep(): NextStep | null {
+    return this.cave || this.realm ? null : nextStep(this, this.betterGear("weapon") ?? this.betterGear("armor"));
+  }
   get gearChoices(): EquipmentId[] { return this.sheetSystem.gearChoices; }
   get gearChoice(): EquipmentId { return this.sheetSystem.gearChoice; }
   get gearPreview(): EquipmentId | null { return this.isLocal ? this.sheetSystem.gearPreview : null; }
@@ -1615,19 +1644,19 @@ export class LittleFireSim implements RendererPort {
 
   private cycleMap(): void {
     if (!MAP_OVERLAY_ENABLED) {
-      if (this.showSheet && this.sheetTab === "map") this.toggleSheet();
+      if (this.showSheet && this.sheetTab === "world") this.toggleSheet();
       else if (this.showSheet) {
-        this.sheetTab = "map";
+        this.sheetTab = "world";
         this.sheetSystem.tabFocus = false;
         this.events.push("select");
       } else {
-        this.toggleSheet("map");
+        this.toggleSheet("world");
       }
       return;
     }
     if (this.showMap) this.toggleSheet();
     else if (this.mapOverlay && this.mapZoom === 0) this.mapZoom = 1;
-    else if (this.mapOverlay) { this.mapOverlay = false; this.toggleSheet("map"); }
+    else if (this.mapOverlay) { this.mapOverlay = false; this.toggleSheet("world"); }
     else { this.mapOverlay = true; this.mapZoom = 0; this.events.push("panel"); }
   }
 
@@ -2165,13 +2194,12 @@ export class LittleFireSim implements RendererPort {
       get controllerConnected() { return sim.controllerConnected; },
       get bumperHints() { return sim.controllerConnected && sim.controllerMode !== "remote"; },
       get hideGraphicsMenu() { return sim.hideGraphicsMenu; },
+      get soundSettings() { return sim.soundSettings; },
       get day() { return sim.day; },
       get cave() { return sim.cave; },
       get realm() { return sim.realm; },
-      get fire() { return sim.fire; },
-      get npcs() { return sim.npcs; },
-      get rimNomad() { return sim.rimNomad; },
-      get fog() { return sim.fog; },
+      get places() { return placesOf(sim); },
+      get nextStep() { return sim.nextStep; },
       get ownedEquipment() { return sim.ownedEquipment; },
       get weapon() { return sim.weapon; },
       get armor() { return sim.armor; },
@@ -2188,18 +2216,17 @@ export class LittleFireSim implements RendererPort {
       get weaponSeen() { return sim.weaponSeen; }, set weaponSeen(v) { sim.weaponSeen = v; },
       get gearSlot() { return sim.gearSlot; }, set gearSlot(v) { sim.gearSlot = v; },
       get selectedItem() { return sim.selectedItem; }, set selectedItem(v) { sim.selectedItem = v; },
-      get campSelection() { return sim.campSelection; }, set campSelection(v) { sim.campSelection = v; },
+      get placeId() { return sim.placeId; }, set placeId(v) { sim.placeId = v; },
       get settingsFocus() { return sim.settingsFocus; }, set settingsFocus(v) { sim.settingsFocus = v; },
       get caveMapPan() { return sim.caveMapPan; }, set caveMapPan(v) { sim.caveMapPan = v; },
       get caveMapPanX() { return sim.caveMapPanX; }, set caveMapPanX(v) { sim.caveMapPanX = v; },
       get moveTarget() { return sim.moveTarget; }, set moveTarget(v) { sim.moveTarget = v; },
       equipItem: (id) => sim.equipItem(id),
-      stepSettingsRow: (index, dir) => sim.settingsSystem.stepRow(index, dir),
+      stepSetting: (row, dir) => sim.settingsSystem.step(row, dir),
       cancel: () => sim.cancel(),
       clearMovementInput: () => sim.clearMovementInput(),
       startCaveMapDrag: (x, y) => { sim.caveMode.caveMapDrag = { x, y, panX: sim.caveMapPanX, pan: sim.caveMapPan, moved: false }; },
-      toggleCaveMap: () => sim.caveMode.toggleCaveMap(),
-      cycleMap: () => sim.cycleMap(),
+      gearWorth: id => isWeapon(id) ? sim.attackDamageFor(id) / sim.attackDelayFor(id) : sim.guardFor(id),
       retreatFromCave: () => sim.retreatFromCave(),
     };
   }
@@ -2620,8 +2647,12 @@ export class LittleFireSim implements RendererPort {
     return clamp(this.snowCover * (1 - melt), 0, 1);
   }
 
+  /** Finding friends: the title's fire is lit, with the dark all round it. */
+  get gathering(): boolean { return this.state === "title" && !!this.felag?.open; }
+
   /** Ambient daylight factor: 1 at noon, 0.55 at dusk, 0.14 at deep night. */
   get daylight(): number {
+    if (this.gathering) return 0.04;
     const f = this.cycleTick / CYCLE_FRAMES;
     if (f < DUSK_FRAC) return 1;
     if (f < NIGHT_FRAC) {
@@ -3447,6 +3478,7 @@ export class LittleFireSim implements RendererPort {
       return;
     }
     if (this.state === "play" && this.dragOrigin && !this.dragMoved && !this.dismissingTrade && !this.caveRewardOpen) {
+      if (this.askCompass(this.dragOrigin)) { this.cancel(); return; }
       const w = this.raycast?.(this.dragOrigin.x, this.dragOrigin.y) ?? null;
       if (!w) {
         // In a cave, raycast returning null means the tap hit off-floor solid rock — ignore it so
@@ -3698,7 +3730,7 @@ export class LittleFireSim implements RendererPort {
     if (this.showSettings) return this.settingsSystem.onKey(code, isDown);
     if (isDown && code === "KeyG" && !this.hideGraphicsMenu && (this.state === "title" || (this.state === "play" && (!this.hasModalOpen || this.showSheet)))) {
       if (this.state === "play" && !this.showSheet) {
-        this.toggleSheet("graphics");
+        this.toggleSheet("settings");
       } else if (this.state === "play" && this.showSheet) {
         return this.onSheetKey(code, isDown);
       } else {
@@ -3786,7 +3818,7 @@ export class LittleFireSim implements RendererPort {
       return true;
     }
     if (isDown && (code === "KeyM" || code === "Tab" || code === "TabPrev")) {
-      this.toggleSheet("map");
+      this.toggleSheet("world");
       return true;
     }
     if (isDown && code === "KeyC") { this.toggleSheet(); return true; }

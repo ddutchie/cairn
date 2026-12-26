@@ -73,7 +73,7 @@ it("puts a place where a line from the hero to it leaves the screen", () => {
 it("writes no compass label over another or over a picture, and leaves out what is in sight", () => {
   const labels: { text: string; x: number; y: number }[] = [];
   const f = { rect() {}, text(text: string, x: number, y: number) { labels.push({ text, x, y }); } } as unknown as CompassFrame;
-  const at = (x: number, y: number, label: string, more: Partial<Bearing> = {}): Bearing => ({ icon: "event", x, y, label, col: "#ffffff", hot: true, ...more });
+  const at = (x: number, y: number, label: string, more: Partial<Bearing> = {}): Bearing => ({ id: label, icon: "event", x, y, label, col: "#ffffff", showLabel: true, ...more });
   drawBearings(f, [at(0, 400, "METEOR 30M"), at(4, 400, "FIRE HIT!", { priority: true }), at(-500, 0, "BRAM 90M"), at(30, 30, "RUINS 4M")],
     { x: 0, y: 0 }, { edges, minDist: 22, pulse: false, project: (x, y) => ({ x: middle.x + x, y: middle.y - y }) });
   const words = labels.filter(it => it.text.length > 1);

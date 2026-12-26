@@ -52,7 +52,7 @@ it("opens on tab navigation and returns there from the first settings row", () =
   press(sim, "KeyC");
   expect(sim.sheetTabFocus).toBe(true);
   press(sim, "ArrowLeft");
-  expect(sim.sheetTab).toBe("graphics");
+  expect(sim.sheetTab).toBe("settings");
   press(sim);
   expect(sim.sheetTabFocus).toBe(false);
   press(sim, "ArrowUp");

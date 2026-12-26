@@ -385,7 +385,7 @@ export function drawDreamCamp(f: FrameCtx): void {
   const realm = s.realm!;
   const prof = fb.prof;
   prof?.begin("setup");
-  const gear = s.showSheet && (s.sheetTab === "hero" || s.sheetTab === "equipment") ? f.gearShot() : null;
+  const gear = s.showSheet && s.sheetLayout().portrait ? f.gearShot() : null;
   const cam = gear ? makeCam3D(gear.eye, gear.target, fb.w, fb.h, 50, 5, 380) : makeCam3D(
     { x: hero.x, y: hero.y - 104, z: hero.z + 112 },
     { x: hero.x, y: hero.y + 30, z: hero.z + 4 },

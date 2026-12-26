@@ -145,3 +145,30 @@ it("keeps vibration and the final settings row above the footer in landscape", (
   expect(rows.some(r => r.def.id === "vibration")).toBe(true);
   expect(rows.every(r => r.y + r.h < footerY)).toBe(true);
 });
+
+it("names what is near, happening or tapped on the compass, and leaves the rest as pictures", () => {
+  const sim = run(2);
+  sim.phase = "day";
+  Object.assign(sim.fire, { fuel: 100, lowFuel: false });
+  sim.firstSteps.goal = null;
+  sim.edgeEvent = null;
+  sim.rimNomad = null;
+  const [near, far, event] = sim.npcs;
+  Object.assign(sim.hero, { x: near.fireX + 240, y: near.fireY });
+  sim.npcs = [near, far];
+  Object.assign(far, { fireX: sim.hero.x + 600, fireY: sim.hero.y });
+  const names = () => compass(sim, 1).join();
+  expect(names()).toContain(near.name);
+  expect(names()).not.toContain(far.name);
+  const spot = sim.compassSpots.find(it => it.id === far.id)!;
+  const before = { x: sim.hero.x, y: sim.hero.y };
+  sim.down(spot.x, spot.y);
+  sim.up();
+  expect(sim.moveTarget).toBeNull();
+  expect(sim.hero).toMatchObject(before);
+  expect(names()).toContain(far.name);
+  sim.t += 300;
+  expect(names()).not.toContain(far.name);
+  sim.edgeEvent = { id: 1, kind: "shrine", title: "OLD SHRINE", rewardLabel: "", dirLabel: "N", x: event.fireX + 900, y: event.fireY + 900, z: 0, accent: "#ffffff", claimed: false } as never;
+  expect(names()).toContain("SHRINE");
+});

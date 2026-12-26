@@ -28,6 +28,10 @@ export const COMPASS_ICONS = {
 } as const;
 
 export interface Bearing extends CompassMarker {
+  /** The same place from frame to frame, so a tap can ask for its name. */
+  id: string;
+  /** The player tapped it to read its name. */
+  asked?: boolean;
   icon: keyof typeof COMPASS_ICONS;
   /** What the player is being told to do now: over all but a warning. */
   goal?: boolean;
@@ -39,7 +43,7 @@ const CARDINALS = [["N", 0, 1], ["E", 1, 0], ["S", 0, -1], ["W", -1, 0]] as cons
 /** Pictures sharing an edge stand at least this far apart. */
 const APART = 10;
 
-const rank = (m: Bearing) => m.priority ? 3 : m.goal ? 2 : m.hot ? 1 : 0;
+const rank = (m: Bearing) => m.priority ? 4 : m.goal ? 3 : m.asked ? 2 : m.showLabel ? 1 : 0;
 
 /** How far round the edges, clockwise from the top left, a line from `from` leaves them. */
 export function edgeAt({ l, t, r, b }: Edges, from: Point, dx: number, dy: number): number {
@@ -58,6 +62,10 @@ export function pointAt({ l, t, r, b }: Edges, along: number): Point & { side: "
   return { x: l, y: Math.round(b - (k - w * 2 - h)), side: "left" };
 }
 
+/** Where a picture stands this frame. */
+export interface PlacedBearing extends Point { id: string }
+
+/** Draws the pictures, with words only for those that `rank`, and says where each one went. */
 export function drawBearings(
   f: CompassFrame, markers: readonly Bearing[], from: Point,
   { edges, minDist, pulse, project }: {
@@ -65,9 +73,9 @@ export function drawBearings(
     /** Where a spot on the ground is on the screen; null behind the camera. */
     project: (x: number, y: number) => Point | null;
   },
-): void {
+): PlacedBearing[] {
   const hero = project(from.x, from.y);
-  if (!hero || edges.r - edges.l < 40 || edges.b - edges.t < 40) return;
+  if (!hero || edges.r - edges.l < 40 || edges.b - edges.t < 40) return [];
   // A step that way, since the place itself may be behind the camera.
   const toward = (dx: number, dy: number): number | null => {
     const d = Math.hypot(dx, dy) || 1, step = project(from.x + (dx / d) * 12, from.y + (dy / d) * 12);
@@ -96,7 +104,7 @@ export function drawBearings(
       return [{ m, spot }];
     });
   const words = placed.map(({ m, spot: { x, y, side } }) => {
-    if (!(m.priority || m.goal || m.showLabel || m.hot)) return null;
+    if (!rank(m)) return null;
     const w = textWidth(m.label);
     const at = side === "left" ? { x: x + 8, y: y - 2 } : side === "right" ? { x: x - 7 - w, y: y - 2 }
       : { x: Math.round(clamp(x - w / 2, edges.l - 2, edges.r + 2 - w)), y: side === "top" ? y + 7 : y - 11 };
@@ -124,4 +132,5 @@ export function drawBearings(
     f.rect(word.x - 2, word.y - 2, word.w + 3, 9, INK, m.priority || m.goal ? 0.85 : 0.55);
     f.text(m.label, word.x, word.y, m.col);
   }
+  return placed.map(({ m, spot }) => ({ id: m.id, x: spot.x, y: spot.y }));
 }

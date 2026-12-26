@@ -1152,11 +1152,11 @@ describe.each(IDS)("in %s, the valley's own business stays in the valley:", id =
     sim.setKey("KeyC", true);
     expect(sim.showSheet).toBe(true);
     const at = sim.animT, layout = sim.sheetLayout();
-    expect([layout.camp, layout.map]).toEqual([null, null]);
+    expect(layout.world).toBeNull();
     for (let i = 0; i < 5; i++) {
       sim.step();
       sim.setKey("Tab", true);
-      expect(["hero", "equipment", "graphics"]).toContain(sim.sheetTab);
+      expect(["hero", "settings"]).toContain(sim.sheetTab);
     }
     expect(sim.animT).toBe(at);
     sim.setKey("KeyM", true);
@@ -1167,7 +1167,7 @@ describe.each(IDS)("in %s, the valley's own business stays in the valley:", id =
     sim.down(button.x + 2, button.y + 2);
     expect(sim.showSheet).toBe(true);
     sim.setKey("KeyG", true);
-    expect(sim.sheetTab).toBe("graphics");
+    expect(sim.sheetTab).toBe("settings");
     sim.setKey("KeyG", true);
     expect(sim.showSheet).toBe(false);
   });

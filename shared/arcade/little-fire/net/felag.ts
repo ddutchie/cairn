@@ -90,6 +90,10 @@ export class Felag {
       // An invitation was accepted in the middle of a solo run, which waits on the title.
       if (stage !== "off" && sim.state !== "title") sim.backToTitle(sim.ownRun);
     }
+    if (sim.state === "title" && sim.fire.lit !== this.open) {
+      sim.fire.lit = this.open;
+      sim.fire.fuel = sim.fire.maxFuel;
+    }
     const count = fellowship.friends.length;
     if (count !== this.together) {
       if (stage === "gathering") sim.events.push(count > this.together ? "sting-wave" : "panel");
@@ -228,11 +232,14 @@ export class Felag {
     return { x: under.x, y: under.y - under.h - 2, w: Math.max(under.w, 40), h: under.h };
   }
 
+  /** The quick calls' panel; while gathering, the clear column the words and buttons keep to, fire and all. */
   get panel(): Rect {
-    const { sim, screen } = this, { content } = hudFrame(sim.hud, sim.W, sim.H);
-    const w = Math.min(screen === "calls" ? 212 : 236, content.rx - content.lx - 8), h = screen === "calls" ? 96 : 140;
-    return { x: Math.round(content.cx - w / 2), y: Math.round((sim.H - h) / 2 + (screen === "calls" ? sim.H * 0.12 : 0)), w, h };
+    const { sim } = this, { content, top, bottom } = hudFrame(sim.hud, sim.W, sim.H), calls = this.screen === "calls";
+    const w = Math.min(calls ? 212 : 260, content.rx - content.lx - 8), x = Math.round(content.cx - w / 2);
+    return calls ? { x, y: Math.round((sim.H - 96) / 2 + sim.H * 0.12), w, h: 96 } : { x, y: top.y + 4, w, h: bottom.y - top.y - 6 };
   }
+  /** Where each hero's place is shown while waiting, over the buttons. */
+  get seatsY(): number { return this.buttons[0].y - 34; }
 
   get buttons(): FelagButton[] {
     const { panel, screen, fellowship } = this, { x, y, w, h } = panel, cx = x + w / 2, bottom = y + h - 8;
@@ -253,13 +260,13 @@ export class Felag {
     };
     if (screen === "menu") {
       const list: [string, string][] = [["find", "FIND PLAYERS"], ["invite", "INVITE FRIENDS"], ["back", "BACK"]];
-      return list.map(([id, label], i) => ({ id, label, x: Math.round(cx - 60), y: y + 58 + i * 25, w: 120, h: 20 }));
+      return list.map(([id, label], i) => ({ id, label, x: Math.round(cx - 60), y: bottom - 70 + i * 25, w: 120, h: 20 }));
     }
     if (screen === "wait") return this.longWait ? row(["wait", "KEEP WAITING"], ["alone", "PLAY ALONE"]) : row(["leave", "LEAVE"]);
     if (screen !== "heroes") return [];
     const bw = Math.min(68, Math.floor((w - 24) / 3)), from = Math.round(cx - (bw * 3 + 8) / 2);
     return [
-      ...GROUP_HEROES.map((id, i) => ({ id: `hero:${id}`, label: "", x: from + i * (bw + 4), y: y + 42, w: bw, h: 60 })),
+      ...GROUP_HEROES.map((id, i) => ({ id: `hero:${id}`, label: "", x: from + i * (bw + 4), y: bottom - 88, w: bw, h: 60 })),
       ...row(["leave", "LEAVE"], ["ready", !fellowship.pick ? "PICK A HERO" : fellowship.ready ? "NOT YET" : "READY"]),
     ];
   }

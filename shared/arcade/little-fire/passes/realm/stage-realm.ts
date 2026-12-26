@@ -174,7 +174,7 @@ export function drawStageRealm(f: FrameCtx): void {
   const realm = s.realm!, stage = realm.stage!, rooms = realm.rooms, kit = REALM_KITS[realm.kind];
   const prof = fb.prof;
   prof?.begin("setup");
-  const gear = s.showSheet && (s.sheetTab === "hero" || s.sheetTab === "equipment") ? f.gearShot() : null;
+  const gear = s.showSheet && s.sheetLayout().portrait ? f.gearShot() : null;
   const cam = gear ? makeCam3D(gear.eye, gear.target, fb.w, fb.h, 50, 5, 380) : makeCam3D(
     { x: hero.x, y: hero.y - 105, z: hero.z + 155 }, { x: hero.x, y: hero.y + 22, z: hero.z }, fb.w, fb.h, 50, 8, kit?.fogEnd ?? 440,
   );

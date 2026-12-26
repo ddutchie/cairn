@@ -189,27 +189,28 @@ describe("standalone world & controller input", () => {
     const sim = new LittleFireSim({ width: 418, height: 240, standalone: true });
     sim.startGame();
 
-    // KeyM opens the unified menu directly on the MAP tab
+    // KeyM opens the unified menu directly on the WORLD page
     sim.setKey("KeyM", true);
     sim.setKey("KeyM", false);
     expect(sim.showSheet).toBe(true);
     expect(sim.showMap).toBe(true);
-    expect(sim.sheetTab).toBe("map");
+    expect(sim.sheetTab).toBe("world");
 
-    // TabPrev (LB / Shift+Tab) moves from map -> camp, and KeyD moves camp selection
+    // Down moves through the places; TabPrev (LB / Shift+Tab) goes back to the hero
+    sim.npcs[0].discovered = true;
+    const before = sim.chosenPlace.id;
+    sim.setKey("KeyS", true);
+    expect(sim.chosenPlace.id).not.toBe(before);
     sim.setKey("TabPrev", true);
     sim.setKey("TabPrev", false);
-    expect(sim.sheetTab).toBe("camp");
+    expect(sim.sheetTab).toBe("hero");
     expect(sim.showMap).toBe(false);
-    const campBefore = sim.selectedCamp.id;
-    sim.setKey("KeyD", true);
-    expect(sim.selectedCamp.id).not.toBe(campBefore);
 
     // KeyM from another tab jumps straight to MAP; KeyM on MAP closes the menu
     sim.setKey("KeyM", true);
     sim.setKey("KeyM", false);
     expect(sim.showSheet).toBe(true);
-    expect(sim.sheetTab).toBe("map");
+    expect(sim.sheetTab).toBe("world");
     sim.setKey("KeyM", true);
     sim.setKey("KeyM", false);
     expect(sim.showSheet).toBe(false);
@@ -242,21 +243,38 @@ describe("standalone world & controller input", () => {
       sim.down(r.x + r.w / 2, r.y + r.h / 2);
       expect(sim.showSettings).toBe(false);
 
-      // In-game sheet: omits GFX tab and Tab cycles only HERO -> GEAR -> CAMP -> MAP
+      // In-game sheet: leaves the settings page out
       sim.startGame();
       sim.setKey("KeyG", true);
       expect(sim.showSheet).toBe(false);
       sim.setKey("KeyC", true);
       sim.setKey("KeyC", false);
-      expect(sim.sheetLayout().graphics).toBeNull();
+      expect(sim.sheetLayout().settings).toBeNull();
       const seen: string[] = [];
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < 2; i++) {
         seen.push(sim.sheetTab);
         sim.setKey("Tab", true);
         sim.setKey("Tab", false);
       }
-      expect(seen).toEqual(["hero", "equipment", "camp", "map"]);
+      expect(seen).toEqual(["hero", "world"]);
       expect(sim.sheetTab).toBe("hero");
+
+      // A host with no settings of its own leaves sound and vibration here, and no graphics.
+      const alone = new LittleFireSim({ width: 230, height: 335, standalone: true, edgeToEdge: true, soundSettings: true });
+      alone.startGame();
+      alone.setKey("KeyC", true);
+      const tab = alone.sheetLayout().settings!;
+      alone.down(tab.x + 2, tab.y + 2);
+      expect(alone.sheetTab).toBe("settings");
+      expect(alone.sheetLayout().settingRows.map(row => row.def.id)).toEqual(["musicVolume", "ambienceVolume", "sfxVolume", "vibration"]);
+      // The rows stand under the live view of the hero.
+      const { portrait, window, settingRows } = alone.sheetLayout();
+      expect(portrait).toBe(true);
+      expect(settingRows[0].y).toBeGreaterThan(window.y + window.h);
+      const row = settingRows[3], was = arcadeFx().vibration;
+      alone.down(row.x + 2, row.y + 2);
+      expect(arcadeFx().vibration).toBe(!was);
+      setArcadeFx({ vibration: was });
     } finally {
       delete g.nativeHideGraphicsMenu;
     }

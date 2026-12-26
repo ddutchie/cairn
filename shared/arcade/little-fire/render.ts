@@ -194,9 +194,11 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private cameraCut = 0;
   private cozyBlend = 0;
   private npcBlend = 0;
-  /** The GEAR close-up: how far the camera has come in on the hero. */
+  /** The HERO close-up: how far the camera has come in on the hero. */
   private gearBlend = 0;
-  private campFocus: { x: number; y: number; z: number } | null = null;
+  /** 0 = the usual title, 1 = the lit fire in the dark while friends gather. */
+  private gatherK = 0;
+
   private npcShot: {
     /** A camp NPC or Bram: anyone with a fire of their own. */
     npc: Pick<WandererCamp, "x" | "y" | "z" | "fireX" | "fireY" | "fireZ">;
@@ -372,7 +374,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private detailFocus(): { x: number; y: number; z: number } {
     const s = this.sim;
     if (s.state === "title") return { x: 0, y: 8, z: 8 };
-    if (this.campFocus) return this.campFocus;
     if (this.npcShot && this.npcBlend > 0.05) return this.npcShot.target;
     if (this.cozyBlend > 0.05) return { x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10 };
     if (s.state === "over" && s.overFocus === "fire") return { x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10 };
@@ -440,7 +441,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const cozyTargetBlend = s.cozyMode ? 1 : 0;
     const focusNpc = s.npcUnlock?.npc ?? s.npcTrade ?? s.nomadTrade;
     const npcTargetBlend = focusNpc ? 1 : 0;
-    const gearOpen = s.showSheet && (s.sheetTab === "hero" || s.sheetTab === "equipment") && !s.cave && !s.realm && !isTitle;
+    const gearOpen = s.showSheet && s.sheetLayout().portrait && !s.cave && !s.realm && !isTitle;
     const gearTargetBlend = gearOpen ? 1 : 0;
     const cameraCut = s.cameraCut !== this.cameraCut;
     this.cameraCut = s.cameraCut;
@@ -472,7 +473,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         if (Math.abs(cozyTargetBlend - this.cozyBlend) < 0.002) this.cozyBlend = cozyTargetBlend;
         this.npcBlend += (npcTargetBlend - this.npcBlend) * kc;
         if (Math.abs(npcTargetBlend - this.npcBlend) < 0.002) this.npcBlend = npcTargetBlend;
-        // The GEAR close-up comes in quicker than a trade's: the sheet is open and waiting.
+        // The HERO close-up comes in quicker than a trade's: the sheet is open and waiting.
         this.gearBlend += (gearTargetBlend - this.gearBlend) * (1 - Math.exp(-0.16 * dt));
         if (Math.abs(gearTargetBlend - this.gearBlend) < 0.002) this.gearBlend = gearTargetBlend;
       }
@@ -528,6 +529,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       target.x += (cozyTx - target.x) * u;
       target.y += (cozyTy - target.y) * u;
       target.z += (cozyTz - target.z) * u;
+    }
+    if (this.gatherK > 0.001) {
+      // Low before the fire, which burns between the words and the buttons.
+      const k = this.gatherK, { x, y } = s.fire, z = this.heightAt(x, y);
+      const to = (p: { x: number; y: number; z: number }, tx: number, ty: number, tz: number) => {
+        p.x += (tx - p.x) * k; p.y += (ty - p.y) * k; p.z += (tz - p.z) * k;
+      };
+      to(eye, x + (s.calm ? 0 : Math.sin(s.t * 0.006) * 10), y - 98, z + 44);
+      to(target, x, y, z + (this.W < this.H ? 4 : -2));
     }
     if (focusNpc && this.npcShot?.npc !== focusNpc) {
       const npc = focusNpc;
@@ -596,17 +606,11 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       target.x += (dx / d) * shift;
       target.y += (dy / d) * shift;
     }
-    if (this.campFocus) {
-      const center = this.campFocus;
-      const x = center.x + 34, y = center.y - 122;
-      const shot = this.centerSheetShot({ x, y, z: Math.max(center.z + 125, this.heightAt(x, y) + 55) }, center, s.campLayout().window);
-      return makeCam3D(shot.eye, shot.target, this.fb.w, this.fb.h, 50, 8, farPlane);
-    }
     return makeCam3D(eye, target, this.fb.w, this.fb.h, 50, 8, farPlane);
   }
 
   /**
-   * The GEAR close-up: the camera in front of the hero and a little to one
+   * The HERO close-up: the camera in front of the hero and a little to one
    * side, turning slowly about them, moved so the hero stands in the sheet's
    * window rather than at the middle of the screen.
    */
@@ -898,7 +902,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const fires: RigPointLight[] = [];
     if (s.fire.lit && s.fire.fuel > 0) {
       const light = hearthLight(s.fire.fuel, s.fire.stoked, s.calm);
-      fires.push({ x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10, ...light, intensity: light.intensity * flicker * fa.fire, range: s.fireLightRadius * fa.range });
+      fires.push({ x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10, ...light, intensity: light.intensity * flicker * fa.fire, range: s.fireLightRadius * fa.range * (1 - 0.6 * this.gatherK) });
       pts.push(fires[0]);
     }
     // Lantern Bearer (a Valhalla oath): no torches, but a warm light goes with the hero.
@@ -1204,8 +1208,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   draw(alpha = 0, sceneOnly = false): Frame {
     const s = this.sim;
     const fb = this.fb;
-    const camp = s.state === "play" && s.showSheet && s.sheetTab === "camp" && !s.cave ? s.selectedCamp : null;
-    this.campFocus = camp?.known ? { x: camp.x, y: camp.y, z: this.heightAt(camp.x, camp.y) + 8 } : null;
     // Frozen comparisons start after setup. Triggering the assembly here would
     // leave the pit stones suspended in mid-air for every captured frame.
     if (s.state === "play" && this.prevState !== "play") this.runStartT = sceneOnly ? -1 : s.t;
@@ -1260,6 +1262,11 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const tr = mixC(this.sky.top[0], top[0]), tg = mixC(this.sky.top[1], top[1]), tb = mixC(this.sky.top[2], top[2]);
     let hr = mixC(this.sky.hor[0], hor[0]), hg = mixC(this.sky.hor[1], hor[1]), hb = mixC(this.sky.hor[2], hor[2]);
 
+    // Gathering friends, all but the fire's own glow is lost in the dark.
+    const gk = this.gatherK += ((s.gathering ? 1 : 0) - this.gatherK) * (s.calm ? 1 : 0.06);
+    const dim = (c: number, to: number) => Math.round(c + (to - c) * gk);
+    hr = dim(hr, 4); hg = dim(hg, 5); hb = dim(hb, 10);
+
     // Lightning lights the whole sky (and the fog the world fades into), so water and puddles reflect it too.
     const fk = this.flash * 0.6;
     const bfk = skyBoltFlash(s) * 0.32;
@@ -1278,7 +1285,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     fb.skyClouds = this.skyCover;
     fb.skyRainbow = this.rainbow;
     fb.skyAurora = this.aurora;
-    fb.clearSky(strikeLit(tr, 175, 210), strikeLit(tg, 180, 195), strikeLit(tb, 210, 165), hr, hg, hb, 0.35);
+    fb.clearSky(strikeLit(dim(tr, 2), 175, 210), strikeLit(dim(tg, 3), 180, 195), strikeLit(dim(tb, 7), 210, 165), hr, hg, hb, 0.35);
 
     const prof = this.fb.prof;
     prof?.begin("setup");
@@ -1292,6 +1299,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     fb.fogEnd = cozy
       ? (fb.gpuOnly ? 980 + day * 180 : 660 + day * 120)
       : (fb.gpuOnly ? 800 + day * 180 : 560 + day * 100);
+    fb.fogStart += (95 - fb.fogStart) * gk;
+    fb.fogEnd += (180 - fb.fogEnd) * gk;
     const dfCam = this.detailFocus();
     const focusX = dfCam.x;
     const focusY = dfCam.y;
@@ -1424,7 +1433,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const playing = s.state === "play";
     const cx = playing ? s.hero.x : 0;
     const cy = playing ? s.hero.y : 8;
-    const focus = s.cutaway || this.campFocus ? this.detailFocus() : { x: this.camSX, y: this.camSY, z: this.camSZ };
+    const focus = s.cutaway ? this.detailFocus() : { x: this.camSX, y: this.camSY, z: this.camSZ };
     if (this.hasWxCam) {
       const pOld = projectToScreen(cam, this.fb.w, this.fb.h, this.fb.w, this.fb.h, this.prevWxCamX, this.prevWxCamY, this.prevWxCamZ);
       const pNew = projectToScreen(cam, this.fb.w, this.fb.h, this.fb.w, this.fb.h, focus.x, focus.y, focus.z);
@@ -1617,6 +1626,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // and a soft halo round the fire and torches on top of the tight bloom.
     fb.giGain = 2.2 + 1.3 * dark;
     fb.bloomWide = 0.35 + 0.45 * dark;
+    // Gathering friends, its light stays close about it.
+    const near = 1 - 0.75 * this.gatherK;
+    fb.giGain *= near;
+    fb.bloomWide *= near;
     const grade = phaseGrade(s.daylight, warm);
     const hk = this.hellK;
     if (hk > 0) {
@@ -1656,7 +1669,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       // mist reads far heavier than at night. Overcast light makes softer shafts.
       density: (1.35 + MIST_DAY_DENSITY * k) * (1 - MIST_DAY_THIN * k * s.daylight),
       shafts: 1.5 * (1 - 0.4 * k * s.daylight),
-      glow: 2.2 * (1 - MIST_DAY_GLOW * k),
+      glow: 2.2 * near * (1 - MIST_DAY_GLOW * k),
       clearings: this.clearings,
     };
   }

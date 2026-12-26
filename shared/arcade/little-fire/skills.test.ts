@@ -61,7 +61,7 @@ describe("class skills", () => {
     expect(sim.newSkill).toBe(false);
     Object.assign(sim, { day: 4 });
     expect(sim.newSkill).toBe(true);
-    sim.sheetTab = "camp";
+    sim.sheetTab = "world";
     sim.setKey("KeyC", true);
     expect(sim.showSheet).toBe(true);
     // The sheet opens on the hero, the new skill (II) tagged.
@@ -84,17 +84,17 @@ describe("class skills", () => {
     expect(next.newSkill).toBe(false);
   });
 
-  it("moves through the sheet's HERO, GEAR, CAMP, MAP and GFX tabs with Tab", () => {
+  it("moves through the menu's pages with Tab", () => {
     const sim = runOn("magic", 1);
     sim.setKey("KeyC", true);
     sim.setKey("KeyC", false);
     const seen: string[] = [];
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 3; i++) {
       seen.push(sim.sheetTab);
       sim.setKey("Tab", true);
       sim.setKey("Tab", false);
     }
-    expect(seen).toEqual(["hero", "equipment", "camp", "map", "graphics"]);
+    expect(seen).toEqual(["hero", "world", "settings"]);
     expect(sim.sheetTab).toBe("hero");
   });
 

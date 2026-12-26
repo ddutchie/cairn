@@ -239,7 +239,7 @@ export function drawCave(f: CaveFrame): void {
   const nearby = <T extends { x: number; y: number }>(buckets: ReadonlyMap<number, T[]>) =>
     nearbyCaveScenery(buckets, lookX, lookY, sceneryRange);
   const closer = 1 - 0.28 * push;
-  const gear = s.showSheet && (s.sheetTab === "hero" || s.sheetTab === "equipment") ? f.gearShot() : null;
+  const gear = s.showSheet && s.sheetLayout().portrait ? f.gearShot() : null;
   const cam = gear ? makeCam3D(gear.eye, gear.target, fb.w, fb.h, 50, 5, 380) : makeCam3D(
     { x: blend(lookX, stageCenterX), y: blend(lookY - 105 * closer - 25 * overlook, revealY - stage.eyeBack),
       z: blend(level + 155 * closer + 40 * overlook, revealZ + stage.eyeUp) },

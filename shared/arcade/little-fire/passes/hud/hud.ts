@@ -25,6 +25,8 @@ export type HudFrame = Pick<FrameCtx,
 
 /** The story ticker and the runestone: a pale rune green. */
 const STORY_COLOR = "#a8f4e8";
+/** How close a place on the compass is named without asking (25 m). */
+const NAME_NEAR = 250;
 /** What a new player is told to do next, here and on the compass. */
 const GOAL_COLOR = "#ffd45e";
 
@@ -481,97 +483,70 @@ export function drawCompass(f: HudFrame, cam: Cam3D, edges: Edges): void {
     : s.canEnterCave || s.nearbyEdgeEvent || s.nearbyRimNomad || s.nearbyNpc || s.promptWindbreak ? "LOW FUEL"
     : "LOW · FEED FIRE";
   const goal = s.firstSteps.goal, toFire = goal?.kind === "fire";
+  // Names only for what is near, tapped, or happening now: a picture each is enough for the rest.
+  const place = (id: string, x: number, y: number, name: string, more: Pick<Bearing, "icon" | "col"> & Partial<Bearing>): Bearing => {
+    const d = Math.hypot(x - s.hero.x, y - s.hero.y);
+    return { id, x, y, label: `${name} ${Math.round(d / 10)}M`, asked: s.compassAsked === id, showLabel: d < NAME_NEAR, ...more };
+  };
   const markers: Bearing[] = [
-    {
+    place("fire", s.fire.x, s.fire.y, "FIRE", {
       icon: "fire",
-      x: s.fire.x,
-      y: s.fire.y,
       priority: hit || low,
       goal: toFire,
-      label: hit ? "FIRE HIT!" : advice ?? `FIRE ${Math.round(s.heroFireDist / 10)}M`,
+      ...(hit ? { label: "FIRE HIT!" } : advice ? { label: advice } : {}),
       col: hit ? "#fff2a0" : low ? "#ffb347" : toFire ? GOAL_COLOR : s.fire.fuel < 35 ? "#ff4d6d" : "#ffb347",
       hot: s.heroFireDist > 90 || s.phase !== "day" || s.fire.fuel < 40,
-      showLabel: s.heroFireDist > 85,
-    },
+    }),
     ...s.npcs.map((n) => {
-      const d = Math.hypot(n.fireX - s.hero.x, n.fireY - s.hero.y);
       const low = n.level > 0 && n.stackFuel < 32;
-      return {
-        icon: "person" as const,
-        x: n.fireX,
-        y: n.fireY,
-        label: `${n.name} ${Math.round(d / 10)}M`,
+      return place(n.id, n.fireX, n.fireY, n.name, {
+        icon: "person",
         col: low ? "#ff9e44" : n.accent,
         hot: low || (s.phase === "day" && s.hero.wood >= s.npcUpgradeCost(n) && n.level < n.maxLevel),
-      };
+      });
     }),
   ];
   for (const p of s.players) {
     if (p === s.local) continue;
-    const d = Math.hypot(p.body.x - s.hero.x, p.body.y - s.hero.y);
     const down = p.fallen > 0;
-    markers.push({ icon: "person", friend: true, x: p.body.x, y: p.body.y, label: `${p.name}${down ? " FALLEN" : ""} ${Math.round(d / 10)}M`, col: down ? "#ff4d6d" : p.color, hot: down, priority: down, showLabel: d > 120 });
+    markers.push(place(`player:${p.id}`, p.body.x, p.body.y, `${p.name}${down ? " FALLEN" : ""}`, {
+      icon: "person", friend: true, col: down ? "#ff4d6d" : p.color, hot: down, priority: down,
+    }));
   }
   if (s.caveEntrance && !s.hasAttemptedCave && s.phase === "day") {
     // Not yet for a player still being shown how to keep the fire.
-    const d = Math.hypot(s.caveEntrance.x - s.hero.x, s.caveEntrance.y - s.hero.y);
-    markers.push({ icon: "cave", ...s.caveEntrance, label: `CAVE ${Math.round(d / 10)}M`, col: "#a8eaff", hot: !goal });
+    markers.push(place("cave", s.caveEntrance.x, s.caveEntrance.y, "CAVE", { icon: "cave", col: "#a8eaff", hot: !goal }));
   }
   const root = s.realmSystem.root;
   if (root && s.realmSystem.rootCalls) {
-    markers.push({ icon: "root", x: root.x, y: root.y, label: "WORLD TREE", col: "#c8b4ff", hot: true, showLabel: true });
+    const isNew = s.realmSystem.rootNew;
+    markers.push(place("tree", root.x, root.y, "WORLD TREE", { icon: "root", col: "#c8b4ff", hot: isNew, ...(isNew && { showLabel: true }) }));
   }
-  if (s.edgeEvent && !s.edgeEvent.claimed) {
-    const d = Math.hypot(s.edgeEvent.x - s.hero.x, s.edgeEvent.y - s.hero.y);
-    markers.push({
-      icon: "event",
-      x: s.edgeEvent.x,
-      y: s.edgeEvent.y,
-      label: `${s.edgeEvent.title.split(" ").at(-1)} ${Math.round(d / 10)}M`,
-      col: s.edgeEvent.accent,
-      hot: true,
-      showLabel: true,
-    });
+  const ev = s.edgeEvent;
+  if (ev && !ev.claimed) {
+    markers.push(place("event", ev.x, ev.y, ev.title.split(" ").at(-1)!, { icon: "event", col: ev.accent, hot: true, showLabel: true }));
   }
   if (s.rimNomad) {
     const nm = s.rimNomad;
-    const d = Math.hypot(nm.fireX - s.hero.x, nm.fireY - s.hero.y);
-    markers.push({
-      icon: "person",
-      x: nm.fireX,
-      y: nm.fireY,
-      label: `BRAM ${Math.round(d / 10)}M`,
-      col: nm.accent,
-      hot: !nm.tradedToday && s.hero.wood >= nm.offerCost,
-      showLabel: !nm.tradedToday && d < 520,
-    });
+    markers.push(place("bram", nm.fireX, nm.fireY, "BRAM", {
+      icon: "person", col: nm.accent, hot: !nm.tradedToday && s.hero.wood >= nm.offerCost,
+    }));
   }
   // The burning ruins, while beams are left to salvage.
   const v = s.village;
   if (v && s.villageStage === "burning" && s.phase === "day" && v.cottages.some(c => c.beams.some(b => b.hp > 0))) {
-    const d = Math.hypot(v.x - s.hero.x, v.y - s.hero.y);
-    markers.push({ icon: "ruins", x: v.x, y: v.y, label: `RUINS ${Math.round(d / 10)}M`, col: "#ff9e44", hot: false, showLabel: d > 120 });
+    markers.push(place("ruins", v.x, v.y, "RUINS", { icon: "ruins", col: "#ff9e44" }));
   }
-  for (const e of s.enemies) {
-    if (!e.isBoss || e.hp <= 0) continue;
-    const d = Math.hypot(e.x - s.hero.x, e.y - s.hero.y);
-    markers.push({
-      icon: "foe",
-      x: e.x,
-      y: e.y,
-      label: `BOSS ${Math.round(d / 10)}M`,
-      col: "#ff5a2a",
-      hot: true,
-      showLabel: true,
-    });
-  }
+  s.enemies.forEach((e, i) => {
+    if (e.isBoss && e.hp > 0) markers.push(place(`boss:${i}`, e.x, e.y, "BOSS", { icon: "foe", col: "#ff5a2a", hot: true, showLabel: true }));
+  });
   if (goal?.spot && !toFire) {
-    const { x, y, label } = goal.spot, d = Math.hypot(x - s.hero.x, y - s.hero.y);
-    markers.push({ icon: goal.kind === "wood" ? "wood" : "tree", x, y, label: `${label} ${Math.round(d / 10)}M`, col: GOAL_COLOR, goal: true });
+    const { x, y, label } = goal.spot;
+    markers.push(place("goal", x, y, label, { icon: goal.kind === "wood" ? "wood" : "tree", col: GOAL_COLOR, goal: true }));
   }
   // A player still being shown the ropes sees only the fire, the thing to do, friends and danger.
   const shown = goal ? markers.filter(m => m.goal || m.priority || m.friend || m.icon === "fire" || m.icon === "foe") : markers;
-  drawBearings(f, shown, s.hero, {
+  s.compassSpots = drawBearings(f, shown, s.hero, {
     edges, minDist: 22, pulse: !s.calm && ((s.t >> 4) & 1) === 1,
     project: (x, y) => f.toScreen2D(cam, x, y, s.hero.z),
   });

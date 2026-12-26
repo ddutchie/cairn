@@ -1,7 +1,4 @@
-/**
- * Character sheet modal (`C` or `HERO` button): Hero stats & class skills,
- * Gear fitting room & relics, and Camp status switcher.
- */
+/** The menu's pages: HERO (portrait, gear and skills), WORLD (`map-panel.ts`) and SETTINGS. */
 import { drawSettingsRow } from "./settings-panel";
 import { ADVANCE, textWidth, wrap } from "../../../pixel/font";
 import { arcadeFx } from "../../../pixel/fx-settings";
@@ -15,71 +12,56 @@ import { OATH_BY_ID } from "../../oaths";
 import { MAX_RELICS, RELIC_BY_ID, relicColor } from "../../relics";
 import type { LittleFireSim } from "../../sim";
 import { CLASS_SKILLS, skillTier } from "../../skills";
+import { heroSkillY, SKILL_H, STAT_H } from "../../systems/sheet";
 import { drawCaveMap } from "../cave/traps-map";
 import { drawEquipmentIcon, drawRelicIcon } from "./gear-icons";
-import { drawMap } from "./map-panel";
+import { drawWorld } from "./map-panel";
 import { drawCharacterFrame, drawStatChip, type PanelsFrame } from "./panels";
 
-/** Unified pause menu / character sheet (`C`, `Y`, or Siri Remote Play/Pause): Hero, Gear, Camp, Map, and Graphics. */
+type Layout = ReturnType<LittleFireSim["sheetLayout"]>;
+const fitTo = (text: string, width: number) => PixelPainter.clip(text, Math.max(1, Math.floor(width / ADVANCE)));
+
+/** The menu (`C`, `Y`, or Siri Remote Play/Pause). */
 export function drawCharacterSheet(f: PanelsFrame): void {
   const s = f.sim;
-  const spec = HERO_SPECS[s.heroClass];
-  const accent = s.cave ? "#a8d7ff" : spec.accent;
+  const accent = s.cave ? "#a8d7ff" : HERO_SPECS[s.heroClass].accent;
   const layout = s.sheetLayout();
-  const hasViewport = s.sheetTab === "hero" || s.sheetTab === "equipment" || s.sheetTab === "camp";
-
-  drawCharacterFrame(f, layout, accent, hasViewport);
-  const tabs = [
-    ["hero", layout.hero, "HERO"], ["equipment", layout.equipment, "GEAR"],
-    ["camp", layout.camp, "CAMP"], ["map", layout.map, "MAP"], ["graphics", layout.graphics, "GFX"],
-  ] as const;
-  for (const [id, rect, label] of tabs) {
+  drawCharacterFrame(f, layout, accent);
+  for (const [id, label] of [["hero", "HERO"], ["world", "WORLD"], ["settings", "SETTINGS"]] as const) {
+    const rect = layout[id];
     if (!rect) continue;
     const active = s.sheetTab === id;
     const focused = active && s.sheetTabFocus;
     f.pill(rect, label, { active, border: focused ? "#fff2a0" : accent });
     if (focused) f.strokeRect(rect.x - 1, rect.y - 1, rect.w + 2, rect.h + 2, "#fff2a0");
   }
-  // Bumper hints in the tab row (the layout makes room with a gamepad): LB to the previous tab, RB to the next.
   for (const [rect, label] of [[layout.lb, "LB"], [layout.rb, "RB"]] as const) {
     if (rect) f.textC(label, rect.x + Math.round(rect.w / 2), rect.y + Math.round((rect.h - 6) / 2), "#8b98bc");
   }
-  f.pill(layout.close, s.controllerMode === "remote" ? "<" : s.controllerConnected ? "B" : "X", { border: "#657495" });
 
-  if (s.sheetTab === "equipment") drawEquipment(f, layout);
-  else if (s.sheetTab === "camp") drawCampSheet(f);
-  else if (s.sheetTab === "map") {
-    if (s.cave) drawCaveMap(f, s.cave, true);
-    else drawMap(f, true);
-  } else if (s.sheetTab === "graphics") {
-    drawGraphicsTab(f, layout);
-  } else {
-    drawHeroSheet(f, layout);
-  }
+  if (s.sheetTab === "world") {
+    if (s.cave) drawCaveMap(f, s.cave);
+    else drawWorld(f);
+  } else if (s.sheetTab === "settings") drawSettings(f, layout);
+  else drawHero(f, layout);
+
+  if (layout.back) f.bevelButton(layout.back, "< STATS", { bg: "#263d66", accent: "#6ea6f0", depth: 3 });
+  const key = s.controllerMode === "gamepad" ? "B: " : s.controllerMode === "remote" ? "BACK: " : s.inputMode === "pointer" ? "ESC: " : "";
+  f.bevelButton(layout.close, `${key}BACK TO GAME`, { bg: "#6c3f1c", accent: "#ffb347", fg: "#fff2a0", depth: 3 });
 }
 
-function drawGraphicsTab(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLayout"]>): void {
+function drawSettings(f: PanelsFrame, layout: Layout): void {
   const s = f.sim;
   const fx = arcadeFx();
-  const { panel, equip, graphicsRows, wide } = layout;
-  if (wide) {
-    f.textC("GRAPHICS & AUDIO", panel.x + Math.round((equip.x - panel.x) / 2), layout.hero.y + 8, "#fff2a0");
-  }
-  for (const row of graphicsRows) drawSettingsRow(f, row, !s.sheetTabFocus && s.settingsFocus === row.index, fx);
-  if (layout.caveExit) {
-    const r = layout.caveExit;
-    const focused = !s.sheetTabFocus && s.settingsFocus === graphicsRows.length;
-    f.rect(r.x, r.y, r.w, r.h, focused ? "#6c2438" : "#3a2230", 0.94);
-    f.strokeRect(r.x, r.y, r.w, r.h, focused ? "#ff5e8a" : "#b198c4");
-    const label = PixelPainter.clip("EXIT CAVERN (SEALS UNTIL DAWN)", Math.max(1, Math.floor((r.w - 10) / ADVANCE)));
-    f.textC(label, r.x + Math.round(r.w / 2), r.y + Math.floor((r.h - 6) / 2), focused ? "#ffffff" : "#f4d4d8");
-  }
-  const hint = s.controllerMode === "remote"
-    ? "SWIPE / RING · OK CHANGE · BACK CLOSE"
-    : s.controllerConnected
-      ? "L-STICK · A CHANGE · LB/RB TABS · B CLOSE"
-      : "ARROWS / CLICK TO CHANGE · TAB TABS · ESC CLOSE";
-  f.textC(hint, panel.x + Math.round(panel.w / 2), panel.y + panel.h - 11, "#8b98bc");
+  // On touch nothing is chosen until a finger changes it, so no row looks picked.
+  const shows = !s.sheetTabFocus && (s.controllerConnected || s.inputMode === "pointer");
+  for (const row of layout.settingRows) drawSettingsRow(f, row, shows && s.settingsFocus === row.index, fx);
+  const r = layout.caveExit;
+  if (!r) return;
+  const focused = shows && s.settingsFocus === layout.settingRows.length;
+  f.rect(r.x, r.y, r.w, r.h, focused ? "#6c2438" : "#3a2230", 0.94);
+  f.strokeRect(r.x, r.y, r.w, r.h, focused ? "#ff5e8a" : "#b198c4");
+  f.textC(fitTo("LEAVE THE CAVE (SHUT UNTIL DAWN)", r.w - 10), r.x + Math.round(r.w / 2), r.y + Math.floor((r.h - 6) / 2), focused ? "#ffffff" : "#f4d4d8");
 }
 
 /** The shade behind a line along the window's top or bottom, as wide as the opening it lies in and down to its end. */
@@ -89,59 +71,93 @@ function captionBand(f: PanelsFrame, win: Rect, opening: Rect, side: "top" | "bo
   f.rect(opening.x, top, opening.w, bottom - top, INK, alpha);
 }
 
-/** The HERO tab: live 3D portrait in the window, scannable stats, class skills, gear summary, and oaths. */
-function drawHeroSheet(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLayout"]>): void {
+/** The HERO page: the live portrait with the gear round it, over the stats and skills or the open slot. */
+function drawHero(f: PanelsFrame, layout: Layout): void {
+  const s = f.sim;
+  const { window: win, opening, wide } = layout;
+  const preview = s.gearPreview;
+  if (win.h) {
+    const act = actForDay(s.day);
+    const two = wide || win.h >= 130;
+    captionBand(f, win, opening, "bottom", two ? 23 : 13, 0.72);
+    const cx = win.x + win.w / 2, name = `${HERO_SPECS[s.heroClass].name} · LEVEL ${s.heroLevel}`;
+    if (two) f.textC(fitTo(act ? `DAY ${s.day} · ${act.name}` : `DAY ${s.day} · VALHALLA`, win.w - 8), cx, win.y + win.h - 9, act?.accent ?? "#ff7a95");
+    f.textC(fitTo(preview ? `TRYING ON · ${gearBase(s.heroClass, preview).name.toUpperCase()}` : two ? name : `${name} · DAY ${s.day}`, win.w - 8),
+      cx, win.y + win.h - (two ? 18 : 9), "#fff2a0");
+  }
+  drawSlots(f, layout);
+  if (s.gearOpen) drawOpenSlot(f, layout);
+  else drawStats(f, layout);
+}
+
+/** What the hero wears and carries, each in its box; a dot marks a slot with something better in the pack. */
+function drawSlots(f: PanelsFrame, { slots, beside }: Layout): void {
+  const s = f.sim;
+  const picks = s.gearOpen || (!s.sheetTabFocus && (s.controllerConnected || s.inputMode === "pointer"));
+  for (const { id, box, named } of slots) {
+    const chosen = picks && s.gearSlot === id;
+    const relic = id.startsWith("relic") ? s.relics[Number(id.slice(5))] : undefined;
+    const cx = box.x + Math.floor(box.w / 2), cy = box.y + Math.floor(box.h / 2);
+    const worn = id === "weapon" ? s.weapon : id === "armor" ? s.armor : null;
+    const color = worn ? RARITY_COLOR[s.gearRolls[worn]?.rarity ?? "common"] : relic ? relicColor(relic.id) : "#657495";
+    f.rect(box.x, box.y, box.w, box.h, chosen ? "#2b354c" : "#0b0f1a", beside ? 0.82 : 1);
+    f.strokeRect(box.x, box.y, box.w, box.h, chosen ? "#fff2a0" : color);
+    if (worn) drawEquipmentIcon(f, s.heroClass, worn, cx, cy);
+    else if (relic) drawRelicIcon(f, relic.id, cx, cy);
+    else f.circle(cx, cy, 3, "#36445e", 1, true);
+    if ((id === "weapon" || id === "armor") && s.betterGear(id)) {
+      f.circle(box.x + box.w - 1, box.y + 1, 3, INK);
+      f.circle(box.x + box.w - 1, box.y + 1, 2, "#8dff9a");
+    }
+    if (!named) continue;
+    const label = id === "weapon" ? "WEAPON" : id === "armor" ? "ARMOR" : relic ? "RELIC" : "EMPTY";
+    const lw = textWidth(label), lx = clamp(Math.round(cx - lw / 2), box.x - 6, box.x + box.w + 6 - lw);
+    f.rect(lx - 1, box.y + box.h + 1, lw + 1, 7, INK, 0.7);
+    f.text(label, lx, box.y + box.h + 2, chosen ? "#fff2a0" : "#d6e0f2", 1, null);
+  }
+}
+
+/** What to do next, health, stats, the class's skills, and Valhalla's oaths. */
+function drawStats(f: PanelsFrame, layout: Layout): void {
   const s = f.sim;
   const spec = HERO_SPECS[s.heroClass];
-  const { panel, window: win, opening, equip, slots, wide } = layout;
-  const colX = equip.x, colW = equip.w;
-  const bottomY = panel.y + panel.h - 8;
-  const fit = (text: string, width = colW - 8) => PixelPainter.clip(text, Math.max(1, Math.floor(width / ADVANCE)));
-  const act = actForDay(s.day);
-  const actLabel = act ? `ACT ${act.numeral} · ${act.name} · DAY ${s.day}` : `VALHALLA · DAY ${s.day}`;
-  const actColor = act ? act.accent : "#ff7a95";
-
-  if (win.h >= 38) {
-    captionBand(f, win, opening, "top", 14, 0.65);
-    f.textC(fit(`${spec.name} · LEVEL ${s.heroLevel}`, win.w - 8), win.x + win.w / 2, win.y + 5, "#fff2a0");
-    captionBand(f, win, opening, "bottom", 14, 0.72);
-    f.textC(fit(actLabel, win.w - 8), win.x + win.w / 2, win.y + win.h - 9, actColor);
+  const { body, next } = layout;
+  const colX = body.x, colW = body.w, bottomY = body.y + body.h;
+  const fit = (text: string, width = colW - 8) => fitTo(text, width);
+  if (next) {
+    const step = s.nextStep!;
+    f.bevelPanel(next, { bg: "#26202c", border: step.color, shadow: false });
+    f.text("DO THIS NEXT", next.x + 6, next.y + 4, "#b8a99a");
+    f.text(fit(step.text, next.w - 18), next.x + 6, next.y + 13, step.color);
+    f.text(">", next.x + next.w - 8, next.y + 9, step.color);
   }
+  let y = heroSkillY(body, !!next, 0) - 22 - (STAT_H + 3) * 2;
 
-  let y = wide ? panel.y + 36 : slots[0].y;
-  if (win.h < 38) {
-    f.textC(fit(`${spec.name} L${s.heroLevel} · DAY ${s.day}`), colX + colW / 2, y, spec.accent);
-    y += 10;
-  }
-
-  // Health bar across the controls column.
   const hpFrac = clamp(s.hero.hp / Math.max(1, s.hero.maxHp), 0, 1);
   const hpText = `${Math.ceil(s.hero.hp)}/${s.hero.maxHp}`;
-  const barX = colX + 14;
-  const barW = Math.max(20, colW - 18 - textWidth(hpText));
-  f.text("HP", colX, y, "#c7e4ff");
+  const barX = colX + textWidth("HEALTH") + 5;
+  const barW = Math.max(20, colX + colW - textWidth(hpText) - 5 - barX);
+  f.text("HEALTH", colX, y, "#c7e4ff");
   f.rect(barX, y, barW, 6, INK);
   f.rect(barX + 1, y + 1, Math.round((barW - 2) * hpFrac), 4, hpFrac > 0.5 ? "#8dff9a" : hpFrac > 0.25 ? "#ffb347" : "#ff4d6d");
   f.text(hpText, colX + colW - textWidth(hpText), y, "#c7e4ff");
-  y += 10;
+  y += 11;
 
-  // 2x2 stat chips: scannable combat and pack numbers.
-  const gap = 3;
-  const chipW = Math.floor((colW - gap) / 2);
-  const rightW = colW - chipW - gap;
-  const chipH = wide ? 17 : 15;
-  drawStatChip(f, colX, y, chipW, chipH, "ATK", `${s.heroAttackDamage}`, "#fff2a0");
-  drawStatChip(f, colX + chipW + gap, y, rightW, chipH, "CHOP", `${s.heroChopDamage}`, "#a8e05f");
-  y += chipH + gap;
-  drawStatChip(f, colX, y, chipW, chipH, "SPD", `${Math.round(s.heroSpeedMult * 100)}%`, "#c7e4ff");
-  drawStatChip(f, colX + chipW + gap, y, rightW, chipH, "PACK", `${s.hero.wood}/${s.hero.maxWood}`, "#ffb347");
-  y += chipH + 6;
+  const chipW = Math.floor((colW - 3) / 2);
+  const speed = Math.round((s.heroSpeedMult - 1) * 100), guard = Math.round(s.guardFor(s.armor) * 100);
+  ([
+    ["DAMAGE", `${s.heroAttackDamage}`, "#fff2a0"], ["CHOPPING", `${s.heroChopDamage}`, "#a8e05f"],
+    ["SPEED", speed ? `${speed > 0 ? "+" : ""}${speed}%` : "NORMAL", "#c7e4ff"], ["ARMOR", guard ? `-${guard}% HARM` : "NONE", "#8dff9a"],
+  ] as const).forEach(([label, value, color], i) => {
+    const left = i % 2 === 0;
+    drawStatChip(f, left ? colX : colX + chipW + 3, y + (i >> 1) * (STAT_H + 3), left ? chipW : colW - chipW - 3, STAT_H, label, value, color);
+  });
+  y = heroSkillY(body, !!next, 0);
+  if (y + SKILL_H <= bottomY) f.text("SKILLS", colX, y - 9, "#8b98bc");
 
   // Class skills: one slot per act, I to III.
-  f.text("CLASS SKILLS", colX, y, "#8b98bc");
-  y += 9;
   const have = skillTier(s.day);
-  const skillH = wide ? 24 : 21;
+  const skillH = SKILL_H;
   CLASS_SKILLS[s.heroClass].forEach((skill, i) => {
     if (y + skillH > bottomY) return;
     const owned = i < have;
@@ -153,9 +169,9 @@ function drawHeroSheet(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLa
     const nameY = slot.y + (skillH >= 23 ? 4 : 3);
     const lineY = slot.y + (skillH >= 23 ? 13 : 11);
     const freshW = fresh ? textWidth("NEW") + 9 : 0;
-    f.text(fit(skill.name, slot.w - 22 - freshW), slot.x + 19, nameY, owned ? "#ecf2ff" : "#5d6886");
-    const line = owned ? skill.line : `COMES WITH ACT ${ACTS[i].numeral}`;
-    f.text(fit(line, slot.w - 22), slot.x + 19, lineY, owned ? "#c7d4e6" : "#4a5470", 1, null);
+    f.text(fit(skill.name, slot.w - 22 - freshW), slot.x + 19, nameY, owned ? "#ecf2ff" : "#7683a5");
+    const line = owned ? skill.line : `COMES ON DAY ${ACTS[i].firstDay}`;
+    f.text(fit(line, slot.w - 22), slot.x + 19, lineY, owned ? "#c7d4e6" : "#7683a5", 1, null);
     if (fresh && ((s.t >> 4) & 1) === 0) {
       const tw = textWidth("NEW") + 6;
       f.rect(slot.x + slot.w - tw - 3, slot.y + 3, tw, 9, "#fff2a0");
@@ -163,26 +179,6 @@ function drawHeroSheet(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLa
     }
     y += skillH + 3;
   });
-
-  // Compact equipped gear & relic strip when vertical space allows.
-  const gearStripH = 19;
-  const reserveOaths = s.oaths.length ? 22 : 0;
-  if (y + gearStripH + reserveOaths <= bottomY) {
-    y += 2;
-    f.bevelPanel({ x: colX, y, w: colW, h: gearStripH }, { bg: "#151d30", border: "#2a3346", shadow: false });
-    const cy = Math.round(y + gearStripH / 2);
-    drawEquipmentIcon(f, s.heroClass, s.weapon, colX + 10, cy);
-    drawEquipmentIcon(f, s.heroClass, s.armor, colX + 25, cy);
-    const guardPct = Math.round(s.guardFor(s.armor) * 100);
-    f.text(`GUARD ${guardPct}%`, colX + 36, cy - 2, guardPct > 0 ? "#8dff9a" : "#8b98bc");
-    for (let i = 0; i < MAX_RELICS; i++) {
-      const rx = colX + colW - 10 - (MAX_RELICS - 1 - i) * 14;
-      const relic = s.relics[i];
-      if (relic) drawRelicIcon(f, relic.id, rx, cy);
-      else f.circle(rx, cy, 3.5, "#2a3346", 1, true);
-    }
-    y += gearStripH + 4;
-  }
 
   // Valhalla's sworn oaths, and what they add to the score.
   if (s.oaths.length && y + 18 <= bottomY) {
@@ -206,154 +202,24 @@ function drawHeroSheet(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLa
     y = ly;
   }
   if (s.hearthWard > 0 && y + 8 <= bottomY) {
-    f.textC(fit(`HEARTH WARD · ${Math.round(s.hearthWard * 100)}% LESS FIRE DMG`), colX + colW / 2, bottomY - 6, "#ffd58c");
+    f.textC(fit(`THE FIRE TAKES ${Math.round(s.hearthWard * 100)}% LESS HARM`), colX + colW / 2, bottomY - 6, "#ffd58c");
   }
 }
 
-/** The hearth and discovered camps, with at-a-glance status tiles and a live view of the selected site. */
-function drawCampSheet(f: PanelsFrame): void {
+/** The open slot: try a choice on before putting it on, or read the relics. */
+function drawOpenSlot(f: PanelsFrame, layout: Layout): void {
   const s = f.sim;
-  const { cards, x, w, detailY, window: win, opening } = s.campLayout();
-  const site = s.selectedCamp;
-  const cx = x + w / 2;
-  const fit = (text: string, width = w - 6) => PixelPainter.clip(text, Math.max(1, Math.floor(width / ADVANCE)));
-  const hasEvent = !!(s.edgeEvent && !s.edgeEvent.claimed);
-  const showEventBanner = !s.cave && hasEvent && win.h >= 44;
-
-  if (!s.cave && win.h >= 30) {
-    captionBand(f, win, opening, "top", 14, 0.72);
-    const heading = site.wanderer ? `${site.name} · ${site.wanderer.zoneLabel}` : site.nomad ? "BRAM · RIM PEDDLER" : "THE LITTLE FIRE";
-    f.textC(fit(heading, win.w - 8), win.x + win.w / 2, win.y + 5, site.accent);
-    if (!site.known) f.textC("CAMP NOT YET FOUND", win.x + win.w / 2, win.y + win.h / 2, "#8b98bc");
-    if (showEventBanner && s.edgeEvent) {
-      captionBand(f, win, opening, "bottom", 14, 0.8);
-      f.textC(
-        fit(`EVENT · ${s.edgeEvent.title} (${s.edgeEvent.dirLabel})`, win.w - 8),
-        win.x + win.w / 2,
-        win.y + win.h - 9,
-        s.edgeEvent.accent,
-      );
-    }
-  }
-
-  cards.forEach(card => {
-    const cs = card.site;
-    const active = cs.id === site.id;
-    const known = cs.known;
-    const wNpc = cs.wanderer;
-    const nomad = cs.nomad;
-    const stackFrac = wNpc && wNpc.level > 0 ? clamp(wNpc.stackFuel / Math.max(1, wNpc.stackMax), 0, 1) : 0;
-    const fireFrac = cs.id === "hearth" ? clamp(s.fire.fuel / Math.max(1, s.fire.maxFuel), 0, 1) : 0;
-    const raided = !!wNpc && known && s.enemies.some(
-      e => e.hp > 0 && e.kind === "thief" && (e.brain as { campId?: string } | undefined)?.campId === wNpc.id,
-    );
-    const lowWarn = raided || (cs.id === "hearth" && fireFrac <= 0.25) || (!!wNpc && known && wNpc.level > 0 && stackFrac <= 0.25);
-    const warnPulse = lowWarn && !active && (s.calm || ((s.t >> 4) & 1) === 0);
-    const border = active ? "#fff2a0" : warnPulse ? "#ff4d6d" : known ? cs.accent : "#2a3346";
-    const bg = active ? "#26324a" : known ? "#161f33" : "#0f1524";
-    f.bevelPanel(card, { bg, border, shadow: false });
-
-    const ty = card.y + (card.h >= 22 ? 5 : 4);
-    const barY = card.y + card.h - 5;
-    const barW = card.w - 8;
-
-    let badge = "";
-    let badgeColor = "#8b98bc";
-    let barFrac = -1;
-    let barColor = "#8dff9a";
-
-    if (!known) {
-      badge = "???";
-      badgeColor = "#4a5470";
-    } else if (wNpc) {
-      badge = raided ? "RAID!" : wNpc.level > 0 ? `L${wNpc.level}` : "IDLE";
-      badgeColor = raided ? "#ff4d6d" : wNpc.level > 0 ? "#ecf2ff" : "#5d6886";
-      if (wNpc.level > 0) {
-        barFrac = stackFrac;
-        barColor = stackFrac > 0.5 ? "#8dff9a" : stackFrac > 0.25 ? "#ffb347" : "#ff4d6d";
-      }
-    } else if (nomad) {
-      badge = nomad.tradedToday ? "DONE" : `${nomad.offerCost}W`;
-      badgeColor = nomad.tradedToday ? "#5d6886" : "#fff2a0";
-    } else {
-      badge = `${Math.round(fireFrac * 100)}%`;
-      badgeColor = fireFrac > 0.25 ? "#ffb347" : "#ff4d6d";
-      barFrac = fireFrac;
-      barColor = fireFrac > 0.25 ? "#ffb347" : "#ff4d6d";
-    }
-
-    const badgeW = badge ? textWidth(badge) : 0;
-    const nameColor = !known ? "#5d6886" : active ? "#fff2a0" : cs.accent;
-    f.text(fit(cs.name, card.w - 10 - badgeW), card.x + 4, ty, nameColor);
-    if (badge) f.text(badge, card.x + card.w - 4 - badgeW, ty, badgeColor);
-
-    if (barFrac >= 0) {
-      f.rect(card.x + 4, barY, barW, 2, INK);
-      f.rect(card.x + 4, barY, Math.round(barW * barFrac), 2, barColor);
-    } else if (known && nomad && card.h >= 22) {
-      const sub = nomad.tradedToday ? "TRADED TODAY" : nomad.dirLabel;
-      f.text(fit(sub, barW), card.x + 4, barY - 4, "#8b98bc", 1, null);
-    }
-  });
-
-  const line = (text: string, offset: number, color: string) => f.textC(fit(text), cx, detailY + offset, color);
-  if (!site.known) {
-    if (s.cave || win.h < 30) line("CAMP NOT YET FOUND", 4, "#8b98bc");
-    return;
-  }
-  if (site.wanderer) {
-    const n = site.wanderer;
-    line(`${n.title} · LEVEL ${n.level}/${n.maxLevel}`, 0, n.accent);
-    line(n.upgradeLabel.split(" (")[0].toUpperCase(), 10, "#c7d4e6");
-    const pct = Math.round(n.stackFuel / Math.max(1, n.stackMax) * 100);
-    line(n.level ? `WOOD STACK ${pct}% · TOP UP 1W` : "WOOD STACK IDLE", 20, pct > 50 ? "#8dff9a" : pct > 25 ? "#ffb347" : "#ff4d6d");
-    return;
-  }
-  if (site.nomad) {
-    const n = site.nomad;
-    line(`RIM PEDDLER · ${n.dirLabel}`, 0, site.accent);
-    line(n.tradedToday ? "TRADED TODAY" : `${n.offerLabel} · ${n.offerCost}W`, 11, "#c7d4e6");
-    return;
-  }
-  line(`FIRE ${Math.ceil(s.fire.fuel)}/${s.fire.maxFuel} · TORCHES ${s.torches.length}`, 0, "#ffb347");
-  line(`METEOR ${s.boons.meteor} · WAY ${s.boons.waystone} · HEART ${s.boons.heartwood} · WISP ${s.boons.lantern}`, 11, "#a8f4e8");
-  line(
-    hasEvent && !showEventBanner && s.edgeEvent ? `${s.edgeEvent.title} · ${s.edgeEvent.dirLabel}` : `RIM EVENTS CLAIMED ${s.edgeEventsClaimed}`,
-    22,
-    "#c7d4e6",
-  );
-}
-
-/** The live fitting room: inspect a choice before committing it, or read carried relics. */
-function drawEquipment(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLayout"]>): void {
-  const s = f.sim;
-  const { window: win, opening, slots, items, relicRows, equip, detailY } = layout;
+  const { items, relicRows, equip, detailY } = layout;
   const spec = HERO_SPECS[s.heroClass];
   const selected = s.gearChoice;
   const preview = s.gearPreview;
   const relicSlot = s.gearSlot.startsWith("relic");
   const center = equip.x + equip.w / 2;
-  const fit = (text: string, width = equip.w - 8) => PixelPainter.clip(text, Math.max(1, Math.floor(width / ADVANCE)));
+  const fit = (text: string, width = equip.w - 8) => fitTo(text, width);
   const detail = (line: string, y: number, color: string) => {
     wrap(line, Math.max(1, Math.floor((equip.w - 8) / ADVANCE))).slice(0, 2)
       .forEach((row, i) => f.textC(row, center, y + i * 8, color));
   };
-
-  if (win.h >= 38) {
-    captionBand(f, win, opening, "top", 14, 0.65);
-    f.textC(fit(`${spec.name} · LEVEL ${s.heroLevel}`, win.w - 8), win.x + win.w / 2, win.y + 5, "#fff2a0");
-    if (preview) {
-      const item = gearBase(s.heroClass, preview);
-      captionBand(f, win, opening, "bottom", 15, 0.78);
-      f.textC(fit(`TRYING ON · ${item.name.toUpperCase()}`, win.w - 8), win.x + win.w / 2, win.y + win.h - 10, "#fff2a0");
-    }
-  }
-
-  slots.forEach(slot => {
-    const active = slot.id === "relic0" ? relicSlot : s.gearSlot === slot.id;
-    const label = slot.id === "relic0" ? "RELICS" : slot.id.toUpperCase();
-    f.pill(slot, label, { active, border: active ? spec.accent : "#657495" });
-  });
 
   if (relicSlot) {
     relicRows.forEach((row, i) => {
@@ -370,9 +236,9 @@ function drawEquipment(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLa
       if (rank) f.text(rank, row.x + row.w - rankWidth, Math.round(cy) - 2, "#fff2a0");
     });
     const relic = s.relics[Number(s.gearSlot.slice(5))];
-    const line = relic ? RELIC_BY_ID[relic.id].lines[relic.level - 1] : "FIND RELICS IN CAVERN CHESTS";
+    const line = relic ? RELIC_BY_ID[relic.id].lines[relic.level - 1] : "FIND RELICS IN CAVE CHESTS";
     detail(line, detailY + 5, "#c7d4e6");
-    f.textC(`${s.relics.length}/${MAX_RELICS} RELICS CARRIED`, center, equip.y + 7, "#8b98bc");
+    f.textC(`${s.relics.length} OF ${MAX_RELICS} RELICS CARRIED`, center, equip.y + 7, "#8b98bc");
     return;
   }
 
@@ -385,7 +251,7 @@ function drawEquipment(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLa
     const cy = Math.round(row.y + row.h / 2);
     const info = gearBase(s.heroClass, row.id);
     const grid = row.w < equip.w;
-    const label = row.id === worn && !grid ? "EQUIPPED" : "";
+    const label = row.id === worn && !grid ? "WORN" : "";
     const labelWidth = label ? textWidth(label) + 6 : 0;
     const name = info.name.toUpperCase();
     const stack = !grid && row.h >= 19 && textWidth(name) + labelWidth > row.w - 27;
@@ -408,23 +274,26 @@ function drawEquipment(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLa
     const source = roll.rarity === "legendary" ? legendaryPerk(s.heroClass, selected) : "CAVE FIND";
     f.textC(fit(`${roll.rarity.toUpperCase()} · ${source}`), center, detailY + 16, RARITY_COLOR[roll.rarity]);
   } else {
-    const source = selected === "forge" ? "TORIN OR SURFACE TITAN" : selected === "trailcoat" ? "DAY 3 REWARD"
-      : selected === "hearthplate" ? "EARLIER RUN REWARD" : "STARTING GEAR";
-    const hint = items.length === 1 ? (weaponSlot ? "TORIN · TITANS · CAVE CACHES" : "CAVE CACHES · TRAILCOAT DAY 3") : source;
+    const source = selected === "forge" ? "FROM TORIN OR A TITAN" : selected === "trailcoat" ? "FROM DAY 3"
+      : selected === "hearthplate" ? "FROM AN EARLIER RUN" : "YOU STARTED WITH THIS";
+    const hint = items.length === 1 ? (weaponSlot ? "FIND MORE FROM TORIN, TITANS AND CAVES" : "FIND MORE IN CAVES, AND ON DAY 3") : source;
     f.textC(fit(hint), center, detailY + 16, "#a7b6d8");
   }
-  if (isWeapon(selected)) {
-    const damage = s.attackDamageFor(selected);
-    const comparison = preview ? `ATK ${s.heroAttackDamage} > ${damage}` : `ATK ${damage}`;
-    const delay = (s.attackDelayFor(selected) / 60).toFixed(2);
-    const reach = roll?.affix === "reach" ? " · +12 REACH" : "";
-    f.textC(fit(`${comparison} · ${delay}S${reach}`), center, detailY + 26, "#fff2a0");
-  } else {
-    const speed = Math.round(s.speedFor(selected) * 100), guard = Math.round(s.guardFor(selected) * 100);
-    const oldSpeed = Math.round(s.heroSpeedMult * 100), oldGuard = Math.round(s.guardFor(s.armor) * 100);
-    const stats = preview ? `SPD ${oldSpeed}>${speed}% · GRD ${oldGuard}>${guard}%` : `SPD ${speed}% · GUARD ${guard}%`;
-    f.textC(fit(stats), center, detailY + 26, "#fff2a0");
+  // What changes, for the better in green and the worse in red.
+  const stats: [string, number, number, string][] = isWeapon(selected)
+    ? [["DAMAGE", s.heroAttackDamage, s.attackDamageFor(selected), ""],
+      ["HITS A MINUTE", Math.round(3600 / s.attackDelayFor(s.weapon)), Math.round(3600 / s.attackDelayFor(selected)), ""]]
+    : [["SPEED", Math.round(s.heroSpeedMult * 100), Math.round(s.speedFor(selected) * 100), "%"],
+      ["LESS HARM", Math.round(s.guardFor(s.armor) * 100), Math.round(s.guardFor(selected) * 100), "%"]];
+  const parts = stats.map(([label, now, then, unit]) => ({
+    text: `${label} ${preview && then !== now ? `${now} > ${then}` : then}${unit}`,
+    color: !preview || then === now ? "#c7d4e6" : then > now ? "#8dff9a" : "#ff6b84",
+  }));
+  let x = Math.round(center - (parts.reduce((w, part) => w + textWidth(part.text), 0) + 10) / 2);
+  for (const part of parts) {
+    f.text(part.text, x, detailY + 26, part.color);
+    x += textWidth(part.text) + 10;
   }
-  if (preview) f.pill(equip, fit(`EQUIP ${item.name.toUpperCase()}`), { active: true, border: spec.accent });
-  else f.textC("CURRENTLY EQUIPPED", center, equip.y + 8, "#8b98bc");
+  if (preview) f.pill(equip, fit(`PUT ON ${item.name.toUpperCase()}`), { active: true, border: spec.accent });
+  else f.textC(s.gearSlot === "weapon" ? "IN YOUR HANDS NOW" : "YOU ARE WEARING THIS", center, equip.y + 8, "#8b98bc");
 }

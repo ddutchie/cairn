@@ -1039,7 +1039,7 @@ function bootGame(boot) {
     const spec = { width: boot.width, height: boot.height, hud: boot.hud ?? NO_HUD, inputMode: boot.inputMode ?? "touch",
       best: boot.best, projects: boot.data?.projects };
     if (boot.id === "little-fire") {
-      sim = new LittleFireSim({ ...spec, save: boot.save, standalone: Boolean(boot.standalone), edgeToEdge, controller: boot.controller ?? false });
+      sim = new LittleFireSim({ ...spec, save: boot.save, standalone: Boolean(boot.standalone), edgeToEdge, soundSettings: Boolean(boot.soundSettings), controller: boot.controller ?? false });
       if (sceneOnly) setupFireCapture(sim, lastW, lastH, boot.captureScene, boot.captureTicks, boot.captureWeather);
       if (boot.link && boot.standalone) {
         fellowship = new Fellowship(sim, postHost, boot.link.rank, () => performance.now());

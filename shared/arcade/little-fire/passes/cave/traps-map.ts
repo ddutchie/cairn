@@ -2,9 +2,8 @@
  * Cavern traps (blades, falling rock, darts, spikes, the boulder) and the
  * cavern map.
  */
-import { hudFrame } from "../../../pixel/hud";
 import { clamp } from "../../../pixel/kinds";
-import { INK, PixelPainter } from "../../../pixel/painter";
+import { PixelPainter } from "../../../pixel/painter";
 import { LowPoly } from "../../../pixel/lowpoly";
 import type { Cam3D } from "../../../pixel/raster3d";
 import { hash2, mulberry32 } from "../../../pixel/terrain";
@@ -231,15 +230,11 @@ export function drawBoulderBall(f: TrapsMapFrame, cam: Cam3D, x: number, y: numb
   }
 }
 
-export function drawCaveMap(f: TrapsMapFrame, cave: NonNullable<LittleFireSim["cave"]>, embedded = false): void {
+/** The WORLD page underground. */
+export function drawCaveMap(f: TrapsMapFrame, cave: NonNullable<LittleFireSim["cave"]>): void {
   const s = f.sim;
-  const frameRect = hudFrame(s.hud, f.W, f.H);
-  const layout = embedded ? s.sheetLayout() : null;
-  if (!embedded) f.rect(0, 0, f.W, f.H, INK, 0.92);
-  const top = layout ? layout.panel.y + 36 : frameRect.top.y + 30;
-  const bottom = layout ? layout.panel.y + layout.panel.h - 32 : frameRect.bottom.y - 44;
-  const left = layout ? layout.panel.x + 10 : frameRect.content.lx + 2;
-  const right = layout ? layout.panel.x + layout.panel.w - 22 : frameRect.content.rx - 16;
+  const { panel, wide, equip, hero: heroTab, close } = s.sheetLayout();
+  const top = panel.y + 36, bottom = close.y - 28, left = panel.x + 10, right = panel.x + panel.w - 22;
   const cell = 3, scale = cell / CAVE_TILE;
   const regions = cave.regions;
   // Centre on the hero, scrolled by the 2D drag, kept within the cave bounds.
@@ -258,18 +253,10 @@ export function drawCaveMap(f: TrapsMapFrame, cave: NonNullable<LittleFireSim["c
   const seenAt = (x: number, y: number) => s.caveSeen.has(caveTileKey(x, y));
 
   const title = `${cave.style.name.toUpperCase()} · MAP`;
-  if (layout) {
-    if (layout.wide) {
-      const availW = layout.equip.x - layout.panel.x - 16;
-      f.textC(
-        PixelPainter.clip(title, Math.max(1, Math.floor(availW / PixelPainter.advance()))),
-        layout.panel.x + Math.round((layout.equip.x - layout.panel.x) / 2),
-        layout.hero.y + 8,
-        "#c7e4ff",
-      );
-    }
-  } else {
-    f.textC(title, (left + right) / 2, frameRect.top.y + 14, "#c7e4ff");
+  if (wide) {
+    const availW = equip.x - panel.x - 16;
+    f.textC(PixelPainter.clip(title, Math.max(1, Math.floor(availW / PixelPainter.advance()))),
+      panel.x + Math.round((equip.x - panel.x) / 2), heroTab.y + 8, "#c7e4ff");
   }
   const { floor, decks } = cave.world;
   const wet = caveMapWater(f, cave);
@@ -400,7 +387,6 @@ export function drawCaveMap(f: TrapsMapFrame, cave: NonNullable<LittleFireSim["c
     const color = i === cave.index ? "#ffffff" : i < cave.index ? "#8b98bc" : "#2a3248";
     f.rect(gx, y - 1, 6, 3, color);
   }
-  if (!embedded) f.text(`${regions[cave.index].level}`, gx - 2, top - 10, "#8b98bc");
 
   // Legend in the routes' own light colours, then how to work it.
   const legend: [string, string][] = [
@@ -420,7 +406,7 @@ export function drawCaveMap(f: TrapsMapFrame, cave: NonNullable<LittleFireSim["c
       ? "BACK TO CLOSE · SWIPE TO SCROLL"
       : s.controllerConnected
         ? "B TO CLOSE · L-STICK TO SCROLL"
-        : s.inputMode === "pointer" ? "M TO CLOSE · W/S OR DRAG TO SCROLL" : "DRAG TO SCROLL · TAP TO CLOSE";
+        : s.inputMode === "pointer" ? "M TO CLOSE · W/S OR DRAG TO SCROLL" : "DRAG TO SCROLL";
     f.textC(mapHint, (left + right) / 2, bottom + 18, "#ffffff");
   }
 }
