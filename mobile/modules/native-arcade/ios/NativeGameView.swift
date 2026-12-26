@@ -1224,8 +1224,49 @@ final class NativeGameView: PlatformView {
     required init?(coder: NSCoder) { nil }
 
     /// How much of the screen this view has: two players split it, and what the light costs, between two views.
-    var screenShare = 1.0 {
-        didSet { if screenShare != oldValue, color != nil { rebuildTargets() } }
+    private var screenShare = 1.0
+    /// A change of the view's part of the screen that waits for the first picture drawn for it. `stale`: frames the
+    /// script had begun before it, still to be shown as they were.
+    private struct Reshare { var stale: Int; let share: Double; let shown: @MainActor @Sendable () -> Void }
+    private var reshare: Reshare?
+    /// Called once the frame being encoded is done.
+    private var onDrawn: (@MainActor @Sendable () -> Void)?
+    /// Frames of the world since the view last showed only words.
+    private var worldFrames = 0
+
+    /// Gives the view another part of the screen without a gap in the picture. `place` moves it; it keeps what it
+    /// shows, at its own size, until the first frame the script begins from now on, and `shown` follows that one.
+    func share(_ share: Double, place: () -> Void = {}, shown: @escaping @MainActor @Sendable () -> Void = {}) {
+        metalLayer.contentsGravity = .left
+        guard drawLink != nil, color != nil else {
+            reshare = nil
+            screenShare = share
+            place()
+            performLayout()
+            shown()
+            return
+        }
+        reshare = Reshare(stale: framesBegun, share: share, shown: shown)
+        place()
+        performLayout()
+    }
+
+    private var framesBegun: Int { (scriptBusy ? 1 : 0) + (readyFrame == nil ? 0 : 1) }
+
+    /// Before a frame is encoded: makes the change it was drawn for.
+    private func settleShare() {
+        guard readyFrame != nil, let next = reshare else { return }
+        if next.stale > 0 { reshare!.stale -= 1; return }
+        reshare = nil
+        onDrawn = next.shown
+        let same = screenShare == next.share
+        screenShare = next.share
+        fitTargets(rebuild: !same)
+    }
+
+    private func takeDrawn() -> (@MainActor @Sendable () -> Void)? {
+        defer { onDrawn = nil }
+        return onDrawn
     }
     /// Lets touches and clicks through to the view behind.
     var passesTouches = false
@@ -1321,9 +1362,10 @@ final class NativeGameView: PlatformView {
         let screenScale = window?.windowScene?.screen.scale ?? traitCollection.displayScale
         #else
         let screenScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-        metalLayer.contentsScale = screenScale
         #endif
-        metalLayer.drawableSize = CGSize(width: bounds.width * screenScale, height: bounds.height * screenScale)
+        metalLayer.contentsScale = screenScale
+        screenSize = CGSize(width: bounds.width * screenScale, height: bounds.height * screenScale)
+        if reshare == nil { metalLayer.drawableSize = screenSize }
         guard bounds.width > 0, bounds.height > 0 else { return }
         let scale = Self.pixelScaleOverride.map { CGFloat(max(1, $0)) }
             ?? max(1, min((bounds.height / 320).rounded(), floor(bounds.width / 160)))
@@ -1331,12 +1373,21 @@ final class NativeGameView: PlatformView {
         let resize = [Double(w), Double(h), hudInsets.top, hudInsets.bottom, hudInsets.left, hudInsets.right, scale]
         guard resize != lastResize else { return }
         lastResize = resize
+        reshare?.stale = framesBegun
         script.call("resize", resize)
-        if color == nil || w != width || h != height {
-            width = w
-            height = h
-            rebuildTargets()
-        }
+        if reshare == nil { fitTargets() }
+    }
+    private var screenSize = CGSize.zero
+
+    /// The drawable and the render targets, for the size the script was last given.
+    private func fitTargets(rebuild: Bool = false) {
+        guard lastResize.count > 1 else { return }
+        if metalLayer.drawableSize != screenSize { metalLayer.drawableSize = screenSize }
+        let w = Int(lastResize[0]), h = Int(lastResize[1])
+        guard rebuild || color == nil || w != width || h != height else { return }
+        width = w
+        height = h
+        rebuildTargets()
     }
 
     private func rebuildTargets() {
@@ -1622,7 +1673,13 @@ final class NativeGameView: PlatformView {
         takeShot(command, drawable.texture)
         command.present(drawable)
         inFlight += 1
-        command.addCompletedHandler { [weak self] _ in Task { @MainActor [weak self] in self?.inFlight -= 1 } }
+        let drawn = takeDrawn()
+        command.addCompletedHandler { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.inFlight -= 1
+                drawn?()
+            }
+        }
         command.commit()
     }
 
@@ -1746,6 +1803,7 @@ final class NativeGameView: PlatformView {
             return
         }
         if drainNext { drainNext = false; pace.aheadSkips += 1; return }
+        settleShare()
         let taa = taaOn && depthTargets.count == 2 && history.count == 2
         if taa { depth = depthTargets[taaFrame & 1] }
         guard let color, let depth, window != nil else { return }
@@ -1787,7 +1845,10 @@ final class NativeGameView: PlatformView {
             fogValid = false
         }
         let wordsOnly = frame.bool("wordsOnly")
-        if metalLayer.isOpaque == wordsOnly { metalLayer.isOpaque = !wordsOnly }
+        // Opaque again only when its words are off the screen: what is clear in them would turn black.
+        worldFrames = wordsOnly ? 0 : min(worldFrames + 1, 9)
+        let opaque = !wordsOnly && (metalLayer.isOpaque || worldFrames > 8)
+        if metalLayer.isOpaque != opaque { metalLayer.isOpaque = opaque }
         if wordsOnly {
             hudCount = copy(frame.bytes("overlay"), into: &overlay) / 32
             presentWords()
@@ -2357,6 +2418,7 @@ final class NativeGameView: PlatformView {
         #endif
         inFlight += 1
         let gpuState = Self.signposter.beginInterval("gpuFrame", id: Self.signposter.makeSignpostID())
+        let drawn = takeDrawn()
         command.addCompletedHandler { [weak self] buffer in
             Self.signposter.endInterval("gpuFrame", gpuState)
             let success = buffer.status == .completed
@@ -2368,6 +2430,7 @@ final class NativeGameView: PlatformView {
                     self.dismissSplashIfNeeded()
                     self.countFrame(gpuMS: gpuMS)
                 }
+                drawn?()
             }
         }
         gpuTimers?.finish(command, note: String(format: "cutaway %@ · %d lights · %d instances · %d dynamic tris · %d overlay quads · %@",
