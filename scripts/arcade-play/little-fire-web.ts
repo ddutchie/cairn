@@ -166,10 +166,8 @@ function boot(): void {
   setArcadeFx(initialFx);
   // The Deck's build comes tuned for the Deck.
   const canFit = !benchMode && !window.__littleFireApp;
-  const auto: AutoLook = readJson<AutoLook>(AUTO_KEY) ?? {
-    // Settings from before the game chose by itself: only a look other than the one everybody got was a choice.
-    off: readJson<unknown>(FX_KEY) !== null && !sameLook(initialFx, defaultFx(isTouch)),
-  };
+  // Without this, any saved look is from before the game chose by itself, and was picked over a poor default: fit it once.
+  const auto: AutoLook = readJson<AutoLook>(AUTO_KEY) ?? {};
   /** The look the game chose, while the player leaves it to it. */
   let ownLook: Look | null = canFit && !auto.off ? lookOf(initialFx) : null;
   /** Its place in `LOOKS`. */
