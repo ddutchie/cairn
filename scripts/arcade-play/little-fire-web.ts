@@ -5,12 +5,14 @@
  * zero Electron/React dependencies, and procedural standalone worlds.
  */
 import { AmbiencePlayer } from "@app/components/arcade/ambience";
+import { BUDGET_MS, fitLook, frameCost, LOOKS, lookOf, sameLook, SlowWatch, TOO_SLOW_MS, type Look } from "@app/components/arcade/auto-quality";
 import { createGamepadPoller, rumbleGamepad } from "@app/components/arcade/gamepad";
 import { benchText, runGpuBench } from "@app/components/arcade/gpu-bench";
 import { MusicPlayer, withStingers } from "@app/components/arcade/music";
 import { mountPerfOverlay } from "@app/components/arcade/perf-overlay";
 import { createCanvasBackend, gpuPassMs, gpuRenderStats, setGpuAudit } from "@app/components/arcade/pixel/canvas-backend";
 import { context, playEvents, playImpactEcho, playSound, setSoundPaused } from "@app/components/arcade/sound";
+import { setupNight } from "@cairn/shared/arcade/little-fire/autopilot";
 import { FeedbackGate } from "@cairn/shared/arcade/little-fire/feedback";
 import { Felag } from "@cairn/shared/arcade/little-fire/net/felag";
 import { isRoomCode } from "@cairn/shared/arcade/little-fire/net/relay";
@@ -38,6 +40,9 @@ const FX_KEY = "littleFire:fx:v3";
 /** A browser may wake a hidden page only once a second. */
 const MOST_STEPS_HIDDEN = Math.ceil(1500 / STEP_MS);
 const OLD_FX_KEY = "littleFire:fx:v2";
+/** What this device was found to hold, by GPU and picture size; `off` once the player has chosen a look. */
+const AUTO_KEY = "littleFire:auto:v1";
+interface AutoLook { off?: boolean; found?: Record<string, number> }
 
 declare global {
   interface Window {
@@ -97,6 +102,30 @@ function loadFx(isTouch: boolean): ArcadeFx {
   return { ...defaults, sfxVolume, ambienceVolume, musicVolume };
 }
 
+/** The GPU's name where the browser gives it. */
+function gpuName(): string {
+  const gl = document.createElement("canvas").getContext("webgl2");
+  if (!gl) return "none";
+  const named = gl.getExtension("WEBGL_debug_renderer_info");
+  const name = String(gl.getParameter(named ? named.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  gl.getExtension("WEBGL_lose_context")?.loseContext();
+  return name;
+}
+
+/** A night at its busiest: a storm, the fire and torches lit, and a pack around the camp. */
+function raidScene(sim: LittleFireSim): void {
+  setupNight(sim, "magic", 9, true);
+  // Its ground is not the player's: the renderer must not take one for the other.
+  sim.worldVersion = 2_000_000;
+  sim.storyCard = null;
+  sim.phase = "night";
+  for (let i = 0; i < 12; i++) {
+    const foe = sim.spawnWaveEnemy(i % 3 ? "imp" : "brute"), a = (i / 12) * Math.PI * 2;
+    Object.assign(foe, { x: Math.cos(a) * 60, y: Math.sin(a) * 60 });
+  }
+  for (let i = 0; i < 40; i++) sim.step();
+}
+
 function readBest(): number {
   const n = readJson<unknown>(BEST_KEY);
   return typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0;
@@ -135,6 +164,16 @@ function boot(): void {
   const isTouch = detectTouch();
   const initialFx = loadFx(isTouch);
   setArcadeFx(initialFx);
+  // The Deck's build comes tuned for the Deck.
+  const canFit = !benchMode && !window.__littleFireApp;
+  const auto: AutoLook = readJson<AutoLook>(AUTO_KEY) ?? {
+    // Settings from before the game chose by itself: only a look other than the one everybody got was a choice.
+    off: readJson<unknown>(FX_KEY) !== null && !sameLook(initialFx, defaultFx(isTouch)),
+  };
+  /** The look the game chose, while the player leaves it to it. */
+  let ownLook: Look | null = canFit && !auto.off ? lookOf(initialFx) : null;
+  /** Its place in `LOOKS`. */
+  let step = -1;
 
   const stage = document.getElementById("stage") ?? document.body;
   const canvas = document.getElementById("game") as HTMLCanvasElement;
@@ -258,6 +297,43 @@ function boot(): void {
   const btnQuit = document.getElementById("btn-quit") as HTMLButtonElement | null;
 
   let benching = false;
+  let fitting = false;
+  const wear = (look: number) => {
+    step = look;
+    ownLook = LOOKS[look];
+    setArcadeFx(ownLook);
+  };
+  /** Behind the splash, once for each screen and GPU: a night raid at the camp, drawn at a few looks and timed. */
+  const fitToDevice = async () => {
+    const key = `${gpuName()} ${gw}x${gh}x${fit.k}`;
+    const known = auto.found?.[key];
+    if (known !== undefined && LOOKS[known]) return wear(known);
+    // Out of sight a page is slowed down, and would settle for too little.
+    if (document.hidden) return;
+    const raid = createSim(null), before = lookOf(arcadeFx());
+    raidScene(raid);
+    const scene = new LittleFireRenderer(backend, raid);
+    fitting = true;
+    let look: number | null = null;
+    try {
+      look = await fitLook(() => scene.draw(0), isTouch ? BUDGET_MS.touch : BUDGET_MS.desktop, setArcadeFx,
+        (i, ms) => console.debug(`look ${i}: ${ms?.toFixed(1)} ms a frame`));
+    } finally {
+      setArcadeFx(before);
+      fitting = false;
+    }
+    ren = new LittleFireRenderer(backend, sim);
+    probe = createFrameProbe(sim, ren);
+    if (look === null || document.hidden) return;
+    wear(look);
+    writeJson(AUTO_KEY, { ...auto, found: { ...auto.found, [key]: look } });
+  };
+  const slowWatch = new SlowWatch();
+  /** One look down when the picture itself has become too slow. Not remembered: a warm phone cools. */
+  const easeOff = () => {
+    const ms = frameCost(() => ren.draw(0), 30);
+    if (ms !== null && ms > TOO_SLOW_MS && step > 0) wear(step - 1);
+  };
   let probe = createFrameProbe(sim, ren);
   const perf = mountPerfOverlay(stage, (patch) => setArcadeFx(patch), {
     title: () => `little-fire ${gw}x${gh} (${window.__littleFireApp ? "deck" : "web"})`,
@@ -330,7 +406,12 @@ function boot(): void {
   // Persist any changes made inside the game's own GFX/audio settings panel (G / View).
   // Never overwrite the user's saved settings during automated --bench runs.
   subscribeArcadeFx(() => {
-    if (!benchMode) writeJson(FX_KEY, arcadeFx());
+    if (benchMode || fitting || benching) return;
+    writeJson(FX_KEY, arcadeFx());
+    if (!ownLook || sameLook(ownLook, arcadeFx())) return;
+    // Theirs to choose from here on.
+    ownLook = null;
+    writeJson(AUTO_KEY, { ...auto, off: true });
   });
   syncPauseUi();
   syncFullUi();
@@ -690,6 +771,8 @@ function boot(): void {
       writeJson(BEST_KEY, best);
     }
 
+    if (ownLook && step > 0 && !paused && sim.state === "play" && slowWatch.frame(gap)) easeOff();
+
     requestAnimationFrame(frame);
   };
 
@@ -883,13 +966,18 @@ function boot(): void {
 
   // Arm the WebGL2 path and draw the first GPU frame before the compositor paints,
   // so Frame 0 never flashes the 48k CPU software rasterizer.
-  if (new URLSearchParams(location.search).get("cpu") !== "1") {
-    ren.draw(0);
-    ren.draw(0);
-  }
-  dismissSplash();
-
-  requestAnimationFrame(frame);
+  const start = () => {
+    if (new URLSearchParams(location.search).get("cpu") !== "1") {
+      ren.draw(0);
+      ren.draw(0);
+    }
+    dismissSplash();
+    last = performance.now();
+    clock.reset();
+    requestAnimationFrame(frame);
+  };
+  if (ownLook) void fitToDevice().catch((error: unknown) => console.warn("Couldn't time the picture:", error)).then(start);
+  else start();
 }
 
 if (document.readyState === "loading") {
