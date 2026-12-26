@@ -120,6 +120,10 @@ export interface FrameCtx {
   readonly W: Painter["W"];
   /** How wide the picture `cam` takes is, in game pixels: `W`, or both halves of a screen two players share. */
   readonly viewW: Renderer["viewW"];
+  /** In a cavern or a realm: what the camera follows, how far it is pulled back (1 is the usual distance), and how wide its picture is in the framebuffer's pixels. */
+  readonly focus: Renderer["focus"];
+  readonly pull: Renderer["pull"];
+  readonly camW: Renderer["camW"];
   readonly speechBubble: Painter["speechBubble"];
   readonly H: Painter["H"];
   readonly band: Painter["band"];

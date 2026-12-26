@@ -21,10 +21,10 @@ import { EMBER_MAX, EMBER_STEP, HEARTH_KEEP } from "../../systems/realm";
 import { getForestMeshes } from "../../models";
 import { TENT } from "../../systems/refuge";
 import { drawHearthGifts, drawPennants, drawWindbreak } from "../camp";
+import { CAMP_SHOT } from "../../trip-camera";
 import type { FrameCtx } from "../frame";
 import { drawFriendsBelow, drawHeroSkillWisps, evaluateHero, friendLanterns } from "../hero";
-import { drawActionButton, drawHudHealth, drawRealmSheetButton } from "../hud/hud";
-import { drawStoryCard } from "../hud/overlays";
+import { drawActionButton, drawCard, drawHudHealth, drawRealmSheetButton, screenRows } from "../hud/hud";
 import { rockStaticMesh, treeMeshFor } from "../props";
 import { drawUsables, drawUsePointer, type Usable } from "../usable";
 import { addTube } from "../world-tree";
@@ -380,17 +380,20 @@ export function getShardMesh(): Mesh3D {
   return shardMesh;
 }
 
+/** The hero's close-up while their sheet shows it, otherwise the camp's own camera. */
+export function aimCamp(f: FrameCtx): Cam3D {
+  const s = f.sim, { fb, focus: { x, y, z }, pull, camW } = f, { eyeY, eyeZ, lookY, lookZ } = CAMP_SHOT;
+  const gear = s.showSheet && s.sheetLayout().portrait ? f.gearShot() : null;
+  return gear ? makeCam3D(gear.eye, gear.target, fb.w, fb.h, 50, 5, 380)
+    : makeCam3D({ x, y: y + eyeY * pull, z: z + eyeZ * pull }, { x, y: y + lookY * pull, z: z + lookZ * pull }, camW, fb.h, 50, 8, 860);
+}
+
 export function drawDreamCamp(f: FrameCtx): void {
   const s = f.sim, fb = f.fb, hero = s.hero;
   const realm = s.realm!;
   const prof = fb.prof;
   prof?.begin("setup");
-  const gear = s.showSheet && s.sheetLayout().portrait ? f.gearShot() : null;
-  const cam = gear ? makeCam3D(gear.eye, gear.target, fb.w, fb.h, 50, 5, 380) : makeCam3D(
-    { x: hero.x, y: hero.y - 104, z: hero.z + 112 },
-    { x: hero.x, y: hero.y + 30, z: hero.z + 4 },
-    fb.w, fb.h, 50, 8, 860,
-  );
+  const cam = aimCamp(f);
   f.cam = cam;
   f.lastCam = cam;
   f.stepFlashes();
@@ -438,8 +441,8 @@ export function drawDreamCamp(f: FrameCtx): void {
       r, g, b, intensity: 0.8 * open, range: 48,
     });
   }
-  const points = budgetRealmLights(heroLight, extras, hero.y, fb.gpuOnly, friendLanterns(s, heroLight.intensity, heroLight.range));
-  if (gear) points.push(gearLight(hero));
+  const points = budgetRealmLights(heroLight, extras, f.focus.y, fb.gpuOnly, friendLanterns(s, heroLight.intensity, heroLight.range));
+  if (s.showSheet && s.sheetLayout().portrait) points.push(gearLight(hero));
   f.flashes.appendTo(points, fb.gpuOnly ? REALM_LIGHTS.gpu + 1 : REALM_LIGHTS.cpu);
   fb.setLights({
     ambientR: 0.18, ambientG: 0.15, ambientB: 0.32,
@@ -451,7 +454,7 @@ export function drawDreamCamp(f: FrameCtx): void {
   prof?.end("setup");
 
   prof?.begin("terrain");
-  drawVoid(f, cam, hero.y);
+  drawVoid(f, cam, f.focus.y);
   drawCamp(f, cam, fireK);
   const usable = campUsables(f);
   drawUsables(f, cam, usable);
@@ -483,14 +486,13 @@ export function drawDreamCamp(f: FrameCtx): void {
     prof?.end("blit");
   }
 
-  if (s.showSheet) return;
-  prof?.begin("world-overlay");
-  drawRealmOverlay(f);
-  if (!s.showSheet && !s.showSettings && !s.storyCard) drawUsePointer(f, cam, usable);
-  prof?.end("world-overlay");
-  prof?.begin("hud");
-  drawCampHud(f);
-  prof?.end("hud");
+}
+
+/** What is written on the things in the camp. */
+export function drawCampLabels(f: FrameCtx): void {
+  const s = f.sim;
+  if (!s.joined || !s.couch!.side) drawRealmOverlay(f);
+  if (!s.showSheet && !s.showSettings && !s.storyCard) drawUsePointer(f, f.cam, campUsables(f));
 }
 
 /** What stands round the valley's hearth, each thing the same way from this one. */
@@ -649,7 +651,7 @@ export function drawVoid(f: FrameCtx, cam: Cam3D, y: number, middle: (y: number)
   const lights = fb.lights, glow = fb.glowPaint;
   if (!fb.gpuOnly) fb.setLights(null);
   fb.glowPaint = 190;
-  const first = Math.floor((y - 160) / 40), last = Math.floor((y + 580) / 40);
+  const first = Math.floor((y - 160 * f.pull) / 40), last = Math.floor((y + 580 * f.pull) / 40);
   for (let c = first; c <= last; c++) {
     for (let k = 0; k < 5; k++) {
       const side = hash2(c, k, 11) < 0.5 ? -1 : 1;
@@ -672,27 +674,35 @@ export function drawVoid(f: FrameCtx, cam: Cam3D, y: number, middle: (y: number)
 export function drawCampHud(f: FrameCtx): void {
   const s = f.sim, realm = s.realm!, rs = s.realmSystem;
   const hud = hudFrame(s.hud, f.W, f.H);
-  if (s.storyCard) { drawStoryCard(f, s.storyCard, hud.bottom, s.storyCardReady); return; }
+  if (drawCard(f)) return;
   const { lx, rx, y: top } = hud.top;
   const accent = "#c8b4ff";
-  f.band(0, top + 30, 0.65);
-  f.circle(lx + 3, top + 3, 3, accent);
-  f.text("THE ROOTS OF THE WORLD TREE", lx + 9, top + 1, accent);
-  drawHudHealth(f, rx, top + 10);
-  drawBoundEmberHud(f, rx, top + 1);
-  const label = `LANTERN ${Math.ceil(realm.ember)}/${EMBER_MAX} · HEARTH ${Math.round(s.fire.fuel)}`;
-  f.text(label, lx, top + 10, "#ffb347");
-  const bx = lx + textWidth(label) + 6, bw = Math.max(20, rx - 40 - bx);
-  f.rect(bx, top + 11, bw, 4, "#1c1630");
-  f.rect(bx, top + 11, Math.round(bw * clamp(realm.ember / EMBER_MAX, 0, 1)), 4, "#ffb347");
+  const { own, all, news } = screenRows(f, hud);
+  if (own) {
+    f.text(s.local.name, lx, top + 10, s.local.color);
+    drawHudHealth(f, rx, top + 10);
+  } else {
+    f.rect(0, 0, all, top + 30, INK, 0.65);
+    drawHudHealth(f, rx, top + 10);
+    f.circle(lx + 3, top + 3, 3, accent);
+    f.text("THE ROOTS OF THE WORLD TREE", lx + 9, top + 1, accent);
+    drawBoundEmberHud(f, rx, top + 1);
+    const label = `LANTERN ${Math.ceil(realm.ember)}/${EMBER_MAX} · HEARTH ${Math.round(s.fire.fuel)}`;
+    f.text(label, lx, top + 10, "#ffb347");
+    const bx = lx + textWidth(label) + 6, bw = Math.max(20, rx - 40 - bx);
+    f.rect(bx, top + 11, bw, 4, "#1c1630");
+    f.rect(bx, top + 11, Math.round(bw * clamp(realm.ember / EMBER_MAX, 0, 1)), 4, "#ffb347");
+  }
 
   let y = top + 34;
   if (s.bannerTimer > 0) {
-    f.bannerBar(y, s.bannerText, s.bannerColor, 0.6, 38, hud.content.cx, {
-      elapsed: Math.max(0, s.bannerDuration - s.bannerTimer), calm: s.calm, lx: hud.content.lx, rx: hud.content.rx,
+    if (!own) f.bannerBar(y, s.bannerText, s.bannerColor, 0.6, 38, news.cx, {
+      elapsed: Math.max(0, s.bannerDuration - s.bannerTimer), calm: s.calm, lx: news.lx, rx: news.rx, across: all,
     });
     y += 16;
   }
+  // Each player is told about what they stand by, unless their own menu is over it.
+  if (s.joined && (s.showSheet || s.showSettings)) return;
   const branch = rs.nearBranch;
   if (branch) {
     const hints = {

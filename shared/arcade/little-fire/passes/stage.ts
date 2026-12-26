@@ -5,11 +5,10 @@
 import { LowPoly } from "../../pixel/lowpoly";
 import type { Cam3D, Mesh3D } from "../../pixel/raster3d";
 import { mulberry32 } from "../../pixel/terrain";
-import { CAVE_TILE, caveTileKey } from "../cave";
 import { CAVE_CHUNK, type caveTerrain } from "../cave-chunks";
 import { CAVE_STEP } from "../cave-relief";
 import { nearbyCaveScenery } from "../cave-scenery";
-import type { TileStage } from "../stage";
+import { isUnderDeck, type TileStage } from "../stage";
 import type { FrameCtx } from "./frame";
 
 type StageFrame = Pick<FrameCtx, "caveChunks" | "fb" | "sim">;
@@ -78,15 +77,8 @@ export function drawStageTerrain(f: StageFrame, cam: Cam3D, stage: TileStage, te
   const right = Math.floor((view.x + view.halfX) / CAVE_CHUNK);
   const near = Math.floor((view.y - view.halfY) / CAVE_CHUNK);
   const far = Math.floor((view.y + view.halfY) / CAVE_CHUNK);
-  // Under a bridge (or just past one, where the steep camera still looks
-  // through it), the nearby decks are left out so the hero stays in view.
-  let underDeck = false;
-  for (let dy = -2; dy <= 0 && !underDeck; dy++) {
-    for (let dx = -1; dx <= 1 && !underDeck; dx++) {
-      const deck = stage.world.decks.get(caveTileKey(hero.x + dx * CAVE_TILE, hero.y + dy * CAVE_TILE));
-      underDeck = !!deck && deck.z > hero.z + CAVE_STEP;
-    }
-  }
+  // Under a bridge the nearby decks are left out, so the hero stays in view.
+  const underDeck = isUnderDeck(stage, hero);
   fb.overheadDeckCutaway = underDeck && cutaway;
   // Nearest chunks to the camera focus first (so boss cutaways load cleanly too).
   const focusColumn = Math.floor(view.x / CAVE_CHUNK), focusRow = Math.floor(view.y / CAVE_CHUNK);

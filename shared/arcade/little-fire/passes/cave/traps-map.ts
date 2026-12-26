@@ -21,6 +21,7 @@ const CAVE_MAP_COLORS = {
   stair: "#e0a85a", tunnel: "#c27ae8", overpass: "#7fc4ff", deck: "#d8e8ff",
 } as const;
 
+type TrapsFrame = TrapsMapFrame & Pick<FrameCtx, "focus" | "pull">;
 export type TrapsMapFrame = Pick<FrameCtx,
   | "H" | "W" | "caveMapCache" | "circle" | "clip" | "fb" | "px" | "rect" | "sim" | "strokeRect" | "text"
   | "textC">;
@@ -46,14 +47,14 @@ export type TrapsMapFrame = Pick<FrameCtx,
  * dart slots in the wall, a lane that glows red between the click and the
  * darts; a grate whose spike tips show before they shoot up; and the boulder.
  */
-export function drawCaveTraps(f: TrapsMapFrame, cam: Cam3D, cave: Pick<TileStage, "style" | "traps">): void {
-  const s = f.sim, fb = f.fb, hero = s.hero;
+export function drawCaveTraps(f: TrapsFrame, cam: Cam3D, cave: Pick<TileStage, "style" | "traps">): void {
+  const s = f.sim, fb = f.fb, { focus, pull } = f;
   const [fr, fg, fbl] = cave.style.floor;
   // Traps keep their rhythm in calm mode too: it is how they are read.
   const t = s.animT;
   const aspect = Math.max(1, fb.w / Math.max(1, fb.h));
   const nearX = Math.max(190, Math.ceil(190 * aspect) + 48);
-  const near = (x: number, y: number) => Math.abs(x - hero.x) < nearX && Math.abs(y - hero.y) < 220;
+  const near = (x: number, y: number) => Math.abs(x - focus.x) < nearX * pull && Math.abs(y - focus.y) < 220 * pull;
   for (const trap of cave.traps) {
     for (const { x, y, z } of trap.plates) {
       if (!near(x, y)) continue;
@@ -182,17 +183,17 @@ export function drawTrapCollapse(f: TrapsMapFrame, cam: Cam3D, trap: CaveTrap, [
 }
 
 /** The boulder: dropping from the roof in the fuse, rolling down the stair, rubble where it broke. */
-export function drawTrapBoulder(f: TrapsMapFrame, cam: Cam3D, trap: CaveTrap): void {
-  const hero = f.sim.hero, fb = f.fb;
+export function drawTrapBoulder(f: TrapsFrame, cam: Cam3D, trap: CaveTrap): void {
+  const { fb, focus, pull } = f;
   if (trap.state === "fuse") {
     const start = trap.path[0];
-    if (Math.abs(start.y - hero.y) > 260) return;
+    if (Math.abs(start.y - focus.y) > 260 * pull) return;
     const fall = trap.timer / BOULDER_FUSE;
     drawBoulderBall(f, cam, start.x, start.y, start.z + BOULDER_RADIUS + fall * fall * 46, 0, 0.4);
     return;
   }
   const ball = trap.roll;
-  if (!ball || Math.abs(ball.y - hero.y) > 260) return;
+  if (!ball || Math.abs(ball.y - focus.y) > 260 * pull) return;
   if (trap.state === "spent") {
     for (const [dx, dy, size] of [[-5, -2, 3], [4, 1, 4], [0, 5, 2.5], [-2, -6, 2], [6, -4, 2.5]] as const) {
       fb.drawBox(cam, ball.x + dx - size, ball.y + dy - size, ball.z, ball.x + dx + size, ball.y + dy + size, ball.z + size * 1.2, 118, 108, 98);

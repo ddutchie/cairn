@@ -210,7 +210,7 @@ export const MUSPELHEIM_KIT: RealmKit<Muspelheim> = {
   extra(f, cam, realm) {
     drawSurtr(f, cam, realm);
     const [at] = realm.at("K"), s = f.sim;
-    if (Math.abs(at.y - s.hero.y) > 230) return;
+    if (Math.abs(at.y - f.focus.y) > 230 * f.pull) return;
     const lift = realm.surtr.phase === "done" && !s.calm ? 3 + Math.sin(s.animT * 0.06) * 1.5 : 0;
     f.fb.drawMesh(cam, getCoalKeepsakeMesh(), at.x, at.y, at.z + 13 + lift, s.calm ? 0 : s.animT * 0.01, 1.5, 1.4, 0.5);
   },

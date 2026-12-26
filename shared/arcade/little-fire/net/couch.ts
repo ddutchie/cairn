@@ -5,14 +5,16 @@
  * screen is shared:
  *
  *   whole   the title, choosing heroes and the end: the first copy draws it all
- *   joined  they are close: the first copy draws the valley for both, from a
+ *   joined  they are close: the first copy draws the world for both, from a
  *           camera that pulls back as they part, and each its own player's
  *           buttons in their half
- *   split   too far apart for that, or on a trip: each copy draws its own half
+ *   split   too far apart for that: each copy draws its own half
  */
 import type { CouchNews, CouchWish } from "../../bridge";
 import type { PixelHud } from "../../pixel/hud";
+import { isUnderDeck } from "../stage";
 import type { LittleFireSim } from "../sim";
+import { PULL_MOST, tripPull } from "../trip-camera";
 
 export type CouchView = "whole" | "joined" | "split";
 /** This copy's place: 0 is the first player, on the left. */
@@ -20,6 +22,8 @@ export interface Couch { side: 0 | 1; view: CouchView }
 
 /** The joined camera pulls back this far (1 is the usual distance) before the screen splits, and joins again only once they are clearly closer. */
 export const ZOOM_LEAST = 0.64, ZOOM_JOIN = 0.82;
+/** The same for a cavern or a realm, where it splits at `PULL_MOST`; and how much higher than the other one may stand. */
+const PULL_JOIN = 1.18, STEP_MOST = 24, STEP_JOIN = 15;
 /** The screen stays as it is for at least this long (ticks), so running back and forth does not flicker. */
 const HOLD = 90;
 /** Space between a half's buttons and the middle of the screen, in game pixels. */
@@ -40,7 +44,7 @@ export function zoomFor(sim: LittleFireSim, aspect: number): number {
   const [a, b] = seated(sim);
   if (!a || !b) return 1;
   const across = Math.abs(a.x - b.x), away = Math.abs(a.y - b.y);
-  return Math.min(1, 182 * aspect / Math.max(1, across), 185 / Math.max(1, away));
+  return Math.min(1, 182 * aspect / Math.max(1, across), 150 / Math.max(1, away));
 }
 
 /** One copy's part in sharing the screen: it does as the app says, and the first player's says when to share it another way. */
@@ -80,10 +84,18 @@ export class CouchSeat {
     this.post({ type: "couch", do: "view", view: next });
   }
 
+  /** On a trip: too far apart for one camera. */
+  private apart(split: boolean, aspect: number): boolean {
+    const { sim } = this, [a, b] = seated(sim);
+    return tripPull(sim, aspect) > (split ? PULL_JOIN : PULL_MOST) || Math.abs(a.z - b.z) > (split ? STEP_JOIN : STEP_MOST) ||
+      // Only the first player is shown through a bridge overhead.
+      (!!sim.stage && isUnderDeck(sim.stage, b));
+  }
+
   private want(now: CouchView, aspect: number): CouchView {
     const { sim } = this;
     if (sim.state !== "play" || seated(sim).length < 2) return "whole";
-    if (sim.cave || sim.realm) return "split";
+    if (sim.cave || sim.realm) return this.apart(now === "split", aspect) ? "split" : "joined";
     return zoomFor(sim, aspect) < (now === "split" ? ZOOM_JOIN : ZOOM_LEAST) ? "split" : "joined";
   }
 }

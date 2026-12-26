@@ -31,6 +31,30 @@ const NAME_NEAR = 250;
 /** What a new player is told to do next, here and on the compass. */
 const GOAL_COLOR = "#ffd45e";
 
+/**
+ * Two players under one camera: the first copy's rows about the world cross the whole screen (`all`, up to `farX`,
+ * with the news in the middle), and the second's draws only what is its own player's (`own`).
+ */
+export function screenRows(f: Pick<HudFrame, "sim" | "W" | "viewW">, { top, content }: ReturnType<typeof hudFrame>) {
+  const { joined, couch } = f.sim, all = joined ? f.viewW : f.W;
+  return {
+    own: joined && couch!.side === 1, all, farX: joined ? all - top.lx : top.rx,
+    news: joined ? { ...content, lx: content.lx, rx: all - content.lx, cx: Math.round(all / 2) } : content,
+  };
+}
+
+/** A card of news or of a story, if one is up. What everyone reads is shown once, across both halves of a shared picture. */
+export function drawCard(f: HudFrame): boolean {
+  const s = f.sim, { storyCard: card } = s;
+  // With friends a run can end while a card is up.
+  if (!card || s.state === "over") return false;
+  const shared = s.joined && card.kind !== "lore";
+  if (shared && s.couch!.side) return true;
+  const hud = shared ? { ...s.hud, right: s.hud.left, bottomRight: s.hud.bottomLeft } : s.hud;
+  drawStoryCard(f, card, hudFrame(hud, shared ? f.viewW : f.W, f.H).bottom, s.storyCardReady);
+  return true;
+}
+
 export function drawHud(f: HudFrame): void {
   const { cam } = f;
   const s = f.sim;
@@ -57,16 +81,7 @@ export function drawHud(f: HudFrame): void {
     f.textC(skipHint, frameRect.bottom.cx, frameRect.bottom.y - 36, "#c9bfa3");
   }
 
-  // With friends a run can end while a card is up.
-  if (s.storyCard && s.state !== "over") {
-    // What everyone reads is shown once, across both halves.
-    if (s.joined && s.storyCard.kind !== "lore") {
-      if (!s.couch!.side) drawStoryCard(f, s.storyCard, hudFrame({ ...s.hud, right: s.hud.left, bottomRight: s.hud.bottomLeft }, f.viewW, f.H).bottom, s.storyCardReady);
-      return;
-    }
-    drawStoryCard(f, s.storyCard, frameRect.bottom, s.storyCardReady);
-    return;
-  }
+  if (drawCard(f)) return;
 
   if (s.oathChoices) {
     drawOathPanel(f, s.oathChoices);
@@ -90,11 +105,8 @@ export function drawHud(f: HudFrame): void {
   }
 
   const lx = frameRect.top.lx, rx = frameRect.top.rx, ty = frameRect.top.y;
-  // Two players under one camera: the first copy's rows about the valley cross the whole screen, and the second's draws only what is its own player's.
-  const own = s.joined && s.couch!.side === 1, all = s.joined ? f.viewW : f.W;
+  const { own, all, farX, news } = screenRows(f, frameRect);
   const covered = s.joined && (s.showSheet || s.showMap || s.showSettings);
-  const farX = s.joined ? all - lx : rx, news = s.joined
-    ? { lx: frameRect.content.lx, rx: all - frameRect.content.lx, cx: Math.round(all / 2) } : frameRect.content;
 
   // Act IV / blizzard winter chill: subtle frost rim on the screen edges and a seek-fire cue when cold.
   const showChill = s.chill > 0.2 && !s.cave;
@@ -215,7 +227,7 @@ export function drawHud(f: HudFrame): void {
   }
   const chillOff = showChill ? 12 : 0;
 
-  const boss = !own && drawBossBar(f, s.joined ? { ...frameRect, content: { ...frameRect.content, ...news } } : frameRect, ty + 44 + chillOff, bossBarName(s.day));
+  const boss = !own && drawBossBar(f, { ...frameRect, content: news }, ty + 44 + chillOff, bossBarName(s.day));
 
   // What to do next has a row of its own over the news, for as long as a new player needs it.
   const goal = s.state === "play" && !covered ? s.firstSteps.goal : null;

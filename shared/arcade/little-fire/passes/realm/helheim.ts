@@ -247,23 +247,24 @@ export const HELHEIM_KIT: RealmKit<Helheim> = {
     return true;
   },
   ground2(f, cam, realm) {
-    const { fb, sim: s } = f, h = s.hero, t = s.calm ? 0 : s.animT, was = fb.glowPaint;
+    const { fb, sim: s } = f, h = f.focus, t = s.calm ? 0 : s.animT, was = fb.glowPaint;
     // The edge the dead can't cross. It shivers before it falls in.
     const reach = s.realmSystem.light, soon = realm.gutterIn <= GUTTER_WARN;
     fb.glowPaint = soon ? 220 : 130;
-    for (let i = 0; i < 40; i++) {
+    const lit = s.joined ? s.players.map(p => p.body) : [s.hero];
+    for (const at of lit) for (let i = 0; i < 40; i++) {
       const a = (i / 40) * Math.PI * 2, r = reach + (soon ? Math.sin(t * 0.8 + i * 2) * 1.6 : 0);
-      const x = h.x + Math.cos(a) * r, y = h.y + Math.sin(a) * r;
+      const x = at.x + Math.cos(a) * r, y = at.y + Math.sin(a) * r;
       if (!s.canWalkTo(x, y, false)) continue;
       const z = s.surfaceZ(x, y);
       if (soon) fb.drawBox(cam, x - 1.1, y - 1.1, z + 0.3, x + 1.1, y + 1.1, z + 1.2, 88, 224, 200);
       else fb.drawBox(cam, x - 0.9, y - 0.9, z + 0.3, x + 0.9, y + 0.9, z + 1, 255, 196, 120);
     }
     fb.glowPaint = was;
-    for (const at of realm.at("L")) if (Math.abs(at.y - h.y) < 230) floorRing(fb, cam, at.x, at.y, at.z + 0.7, CANDLE_REACH, 1.3, [150, 136, 226], 130);
+    for (const at of realm.at("L")) if (Math.abs(at.y - h.y) < 230 * f.pull) floorRing(fb, cam, at.x, at.y, at.z + 0.7, CANDLE_REACH, 1.3, [150, 136, 226], 130);
     fb.glowPaint = 235;
     for (const at of realm.at("L")) {
-      if (Math.abs(at.y - h.y) > 230) continue;
+      if (Math.abs(at.y - h.y) > 230 * f.pull) continue;
       const w = 1.7 + Math.sin(t * 0.2 + at.x) * 0.3;
       fb.drawBox(cam, at.x - w, at.y - w, at.z + 21, at.x + w, at.y + w, at.z + 25, 158, 142, 255);
       fb.drawBox(cam, at.x - w * 0.5, at.y - w * 0.5, at.z + 25, at.x + w * 0.5, at.y + w * 0.5, at.z + 28 + w, 224, 216, 255);
@@ -271,7 +272,7 @@ export const HELHEIM_KIT: RealmKit<Helheim> = {
     fb.glowPaint = was;
     // His chain, and how far it lets him come.
     const [post] = realm.at("X"), dog = realm.boss;
-    if (Math.abs(post.y - h.y) > 260 || !dog || dog.hp <= 0 || realm.fed) return;
+    if (Math.abs(post.y - h.y) > 260 * f.pull || !dog || dog.hp <= 0 || realm.fed) return;
     for (let i = 0; i < 44; i++) {
       const a = (i / 44) * Math.PI * 2, x = post.x + Math.cos(a) * (CHAIN + 14), y = post.y + Math.sin(a) * (CHAIN + 14);
       if (s.canWalkTo(x, y, false)) fb.drawBox(cam, x - 2.6, y - 0.8, 0.3, x + 2.6, y + 0.8, 0.9, 150, 62, 60);
@@ -284,9 +285,9 @@ export const HELHEIM_KIT: RealmKit<Helheim> = {
     }
   },
   extra(f, cam, realm) {
-    const { fb, sim: s } = f, h = s.hero, t = s.calm ? 0 : s.animT, was = fb.glowPaint;
+    const { fb, sim: s } = f, h = f.focus, t = s.calm ? 0 : s.animT, was = fb.glowPaint;
     const boat = realm.ferry;
-    if (Math.abs(boat.y - h.y) < 250) {
+    if (Math.abs(boat.y - h.y) < 250 * f.pull) {
       const z = -5 + Math.sin(t * 0.04) * 0.5;
       fb.drawMesh(cam, getFerryMesh(), boat.x, boat.y, z, 0, 1, 1);
       // A lamp at the prow, so it can be seen coming.
@@ -296,10 +297,10 @@ export const HELHEIM_KIT: RealmKit<Helheim> = {
     }
     if (realm.fed) {
       const [post] = realm.at("X");
-      if (Math.abs(post.y - h.y) < 230) fb.drawMesh(cam, getSleepingHoundMesh(), post.x + 34, post.y + 6, Math.sin(t * 0.03) * 0.6, 0, 1.15, 1.1);
+      if (Math.abs(post.y - h.y) < 230 * f.pull) fb.drawMesh(cam, getSleepingHoundMesh(), post.x + 34, post.y + 6, Math.sin(t * 0.03) * 0.6, 0, 1.15, 1.1);
     }
     const [k] = realm.at("K");
-    if (Math.abs(k.y - h.y) < 260) {
+    if (Math.abs(k.y - h.y) < 260 * f.pull) {
       const look = Math.max(-0.5, Math.min(0.5, (k.x - h.x) * 0.008));
       fb.drawMesh(cam, getHelMesh(), k.x, k.y + 11, k.z + 6 + Math.sin(t * 0.03) * 0.5, look, 1.45, 1.3);
       if (realm.pack || s.realmSystem.lastFallWood) for (let i = 0; i < 3; i++) fb.drawBox(cam, k.x + 7, k.y - 7 + i * 3, k.z + 10, k.x + 17, k.y - 4.4 + i * 3, k.z + 13, 158, 108, 74);

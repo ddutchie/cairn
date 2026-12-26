@@ -283,9 +283,9 @@ export const JOTUNHEIM_KIT: RealmKit<Jotunheim> = {
   litter: room => (room === 2 || room === 5 ? [getCrumbMesh()] : [getStonesMesh(), getTuftMesh(), getTuftMesh()]),
   gate: { get frame() { return getGateFrameMesh(); }, get bars() { return getGateBarsMesh(); }, width: 36 },
   ground2(f, cam, realm) {
-    const { fb, sim: s } = f, h = s.hero, c = realm.chase;
+    const { fb, sim: s } = f, h = f.focus, c = realm.chase;
     for (const g of realm.sleepers) {
-      if (Math.abs(g.y - h.y) > 210) continue;
+      if (Math.abs(g.y - h.y) > 210 * f.pull) continue;
       if (g.slams) {
         if (g.t > SLAM_WARN) continue;
         const u = 1 - g.t / SLAM_WARN, z = s.surfaceZ(g.at.x, g.at.y) + 1;
@@ -321,7 +321,7 @@ export const JOTUNHEIM_KIT: RealmKit<Jotunheim> = {
     }
     // His breath, coming down the stair.
     const g = realm.sleepers.find(it => it.room === 3)!, blow = realm.breath;
-    if (blow > 0.05 && Math.abs(g.y - h.y) < 230) {
+    if (blow > 0.05 && Math.abs(g.y - h.y) < 230 * f.pull) {
       const was = fb.glowPaint;
       fb.glowPaint = 120;
       for (let i = 0; i < 26; i++) {
@@ -334,11 +334,11 @@ export const JOTUNHEIM_KIT: RealmKit<Jotunheim> = {
     }
   },
   extra(f, cam, realm) {
-    const { fb, sim: s } = f, h = s.hero;
-    realm.sleepers.forEach((g, i) => { if (Math.abs(g.y - h.y) < 270) drawSleeper(f, cam, realm, g, i); });
+    const { fb, sim: s } = f, h = f.focus;
+    realm.sleepers.forEach((g, i) => { if (Math.abs(g.y - h.y) < 270 * f.pull) drawSleeper(f, cam, realm, g, i); });
     if (realm.reached >= 3) drawChase(f, cam, realm);
     const [k] = realm.at("K");
-    if (Math.abs(k.y - h.y) > 260) return;
+    if (Math.abs(k.y - h.y) > 260 * f.pull) return;
     // She sits by the fire and turns to whoever comes in.
     const look = Math.max(-0.6, Math.min(0.6, (k.x - h.x) * 0.006)), nod = s.calm ? 0 : Math.sin(s.animT * 0.03) * 0.8;
     fb.drawMesh(cam, getGiantessMesh(), k.x + 24, k.y + 4, k.z + nod - 1, look, 1, 1.15);

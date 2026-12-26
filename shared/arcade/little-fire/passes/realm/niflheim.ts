@@ -298,13 +298,13 @@ export const NIFLHEIM_KIT: RealmKit<Niflheim> = {
     return true;
   },
   ground2(f, cam, realm) {
-    const { fb, sim: s } = f, h = s.hero, b = realm.brood, t = s.calm ? 0 : s.animT, was = fb.glowPaint;
+    const { fb, sim: s } = f, h = f.focus, b = realm.brood, t = s.calm ? 0 : s.animT, was = fb.glowPaint;
     const bar = (x: number, y: number, z: number, hx: number, hy: number, [r, g, bl]: readonly [number, number, number]) =>
       fb.drawBox(cam, x - hx, y - hy, z, x + hx, y + hy, z + 0.5, r, g, bl);
     // Cracks run out from where weight has been.
     fb.glowPaint = 130;
     for (const tile of realm.ice.values()) {
-      if (tile.open || tile.crack < 0.18 || Math.abs(tile.y - h.y) > 200 || Math.abs(tile.x - h.x) > 150) continue;
+      if (tile.open || tile.crack < 0.18 || Math.abs(tile.y - h.y) > 200 * f.pull || Math.abs(tile.x - h.x) > 150 * f.pull) continue;
       const k = tile.crack, z = tile.z + 0.6;
       bar(tile.x, tile.y, z, 5.6 * k, 0.5, [238, 250, 255]);
       bar(tile.x + 1.5, tile.y, z, 0.5, 5.6 * k, [238, 250, 255]);
@@ -319,7 +319,7 @@ export const NIFLHEIM_KIT: RealmKit<Niflheim> = {
     // Steam off a hot spring, less as it cools.
     fb.stipple = true;
     for (const at of realm.springs) {
-      if (at.heat <= 0 || Math.abs(at.y - h.y) > 220) continue;
+      if (at.heat <= 0 || Math.abs(at.y - h.y) > 220 * f.pull) continue;
       const k = at.heat / SPRING_HEAT;
       for (let i = 0; i < 7 * k; i++) {
         const u = ((t * 0.006 + i * 0.37) % 1), a = i * 2.4, r = 2 + 4 * u;
@@ -328,7 +328,7 @@ export const NIFLHEIM_KIT: RealmKit<Niflheim> = {
       }
     }
     fb.stipple = false;
-    for (const at of realm.springs) if (at.heat > 0 && Math.abs(at.y - h.y) < 220) floorRing(fb, cam, at.x, at.y, at.z + 0.8, SPRING_REACH, 1.2, [120, 240, 230], 90 + 70 * (at.heat / SPRING_HEAT));
+    for (const at of realm.springs) if (at.heat > 0 && Math.abs(at.y - h.y) < 220 * f.pull) floorRing(fb, cam, at.x, at.y, at.z + 0.8, SPRING_REACH, 1.2, [120, 240, 230], 90 + 70 * (at.heat / SPRING_HEAT));
     // The brood: bubbles where it will come up, then the line of its strike.
     const from = realm.pool;
     if (b.phase === "under" && b.t < 74) {
@@ -351,11 +351,11 @@ export const NIFLHEIM_KIT: RealmKit<Niflheim> = {
     fb.glowPaint = was;
   },
   extra(f, cam, realm) {
-    const { fb, sim: s } = f, h = s.hero, t = s.animT;
+    const { fb, sim: s } = f, h = f.focus, t = s.animT;
     // Thralls in their ice: it goes thin, then goes.
     for (const e of s.enemies) {
       const k = realm.thawed(e);
-      if (k === null || k >= 1 || e.hp <= 0 || Math.abs(e.y - h.y) > 230) continue;
+      if (k === null || k >= 1 || e.hp <= 0 || Math.abs(e.y - h.y) > 230 * f.pull) continue;
       fb.stipple = k > 0;
       fb.drawMesh(cam, getBlockMesh(), e.x + (k ? Math.sin(t * 0.9) * 0.6 * k : 0), e.y, e.z, e.id, 1 - 0.12 * k, 1 + 0.4 * k);
     }

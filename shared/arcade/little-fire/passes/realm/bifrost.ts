@@ -293,8 +293,8 @@ const BOUGHS = [bough(0), bough(1), bough(2)], HALLS = [hall(0), hall(1)];
 
 /** What drifts by below, every so far along: boughs first, then halls. */
 function drawBelow(f: Parameters<NonNullable<RealmKit<Bifrost>["ground2"]>>[0], cam: Cam3D, realm: Bifrost): void {
-  const { fb, sim: s } = f, h = s.hero, end = realm.rooms[realm.rooms.length - 1].y1, mid = realm.at("K")[0].x;
-  for (let i = Math.floor((h.y - 160) / 105); i <= Math.floor((h.y + 260) / 105); i++) {
+  const { fb, sim: s } = f, h = f.focus, end = realm.rooms[realm.rooms.length - 1].y1, mid = realm.at("K")[0].x;
+  for (let i = Math.floor((h.y - 160 * f.pull) / 105); i <= Math.floor((h.y + 260 * f.pull) / 105); i++) {
     const side = i % 2 ? 1 : -1, y = i * 105 + hash2(i, 3, 5) * 40, near = Math.max(0, Math.min(1, y / end));
     const asgard = hash2(i, 7, 9) < near * 1.7 - 0.35;
     // The fork's middle is open: something passes there too.
@@ -349,14 +349,14 @@ export const BIFROST_KIT: RealmKit<Bifrost> = {
     return true;
   },
   ground2(f, cam, realm) {
-    const { fb, sim: s } = f, h = s.hero, t = s.calm ? 0 : s.animT;
+    const { fb, sim: s } = f, h = f.focus, t = s.calm ? 0 : s.animT;
     drawVoid(f, cam, h.y, () => realm.at("K")[0].x);
     drawBelow(f, cam, realm);
     // The way back is the same window the hero came through.
     const r = s.realm, stir = r ? Math.max(0, 1 - (r.t - (r.through ?? 0)) / 150) : 0;
     for (const at of realm.at("R")) drawRainbowWindow(f, cam, at.x, at.y + 10, at.z + 1.2, 0, 1, stir);
     for (const at of realm.shards) {
-      if (Math.abs(at.y - h.y) > 230) continue;
+      if (Math.abs(at.y - h.y) > 230 * f.pull) continue;
       const k = 0.35 + 0.65 * realm.glow(at.x, at.y), was = fb.glowPaint;
       fb.glowPaint = 90 * k;
       fb.drawMesh(cam, getShardMesh(), at.x, at.y, realm.at("m")[0].z, 0, 1, k * 1.1);
@@ -365,7 +365,7 @@ export const BIFROST_KIT: RealmKit<Bifrost> = {
     // Gold along the edges of the piers, so a pier and the drop never read alike.
     const { floor } = realm.stage.world, { bare } = realm.stage;
     for (const cell of floor.values()) {
-      if (Math.abs(cell.y - h.y) > 220 || realm.loose(cell.x + 6, cell.y + 6)) continue;
+      if (Math.abs(cell.y - h.y) > 220 * f.pull || realm.loose(cell.x + 6, cell.y + 6)) continue;
       for (const side of [-1, 1]) {
         const key = caveTileKey(cell.x + side * 12, cell.y);
         if (floor.has(key) && !bare?.has(key)) continue;
@@ -375,7 +375,7 @@ export const BIFROST_KIT: RealmKit<Bifrost> = {
     }
     // Runes on the posts, waking as the lantern comes near, and the ring each one warms.
     realm.posts.forEach((at, i) => {
-      if (Math.abs(at.y - h.y) > 230) return;
+      if (Math.abs(at.y - h.y) > 230 * f.pull) return;
       const near = Math.max(0, Math.min(1, 1 - (Math.hypot(at.x - h.x, at.y - h.y) - 30) / 70)), on = realm.lit[i];
       glowBox(fb, cam, at.x, at.y - 3.4, at.z + 14.5, 0.75, 7, on ? 255 : 95 + 115 * near, on ? 200 : 80 + 85 * near, on ? 105 : 255);
       if (on) floorRing(fb, cam, at.x, at.y, at.z + 0.7, POST_WARMTH, 1.2, [214, 168, 96], 110);
@@ -398,7 +398,7 @@ export const BIFROST_KIT: RealmKit<Bifrost> = {
   },
   extra(f) {
     // The wind, before it lands.
-    const { fb, sim: s } = f, realm = s.realm!.rooms as Bifrost, h = s.hero;
+    const { fb, sim: s } = f, realm = s.realm!.rooms as Bifrost, h = f.focus;
     if (s.calm || realm.here !== 2 || !(realm.windRun || realm.gustIn < VOID_GUST_WARN) || !f.cam) return;
     const k = realm.windRun ? 1 : 1 - realm.gustIn / VOID_GUST_WARN;
     for (let i = 0; i < 4 + k * 10; i++) {

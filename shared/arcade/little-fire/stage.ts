@@ -4,7 +4,8 @@
  * (`systems/stage.ts`) and the baked terrain (`cave-chunks.ts`) read only this,
  * so whatever supplies a stage gets all of them.
  */
-import type { buildCave } from "./cave";
+import { CAVE_TILE, caveTileKey, type buildCave } from "./cave";
+import { CAVE_STEP } from "./cave-relief";
 
 export type CaveLayout = ReturnType<typeof buildCave>;
 
@@ -24,3 +25,14 @@ export type TileStage =
     /** Colours of the baked rock, and which growth hangs from it (`cave-habitats.ts`). */
     style: { floor: readonly [number, number, number]; wall: readonly [number, number, number]; trim: readonly [number, number, number]; prop: string; /** It ends in the open: no walls round it, only an edge. */ open?: boolean };
   };
+
+/** Whether a bridge hides whoever stands there: right overhead, or just past them, where the steep camera still looks through it. */
+export function isUnderDeck(stage: TileStage, at: { x: number; y: number; z: number }): boolean {
+  for (let dy = -2; dy <= 0; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const deck = stage.world.decks.get(caveTileKey(at.x + dx * CAVE_TILE, at.y + dy * CAVE_TILE));
+      if (deck && deck.z > at.z + CAVE_STEP) return true;
+    }
+  }
+  return false;
+}

@@ -9,17 +9,19 @@ import { clamp } from "../../../pixel/kinds";
 import { LowPoly } from "../../../pixel/lowpoly";
 import { makeCam3D, type Cam3D, type Mesh3D, type RigPointLight } from "../../../pixel/raster3d";
 import { drawMovingRig } from "../../../pixel/rig";
+import { INK } from "../../../pixel/painter";
 import { mulberry32 } from "../../../pixel/terrain";
+import { STAGE_SHOT } from "../../trip-camera";
 import { drawVoxelFlame } from "../../../pixel/voxels";
 import { CAVE_TILE, caveTileKey } from "../../cave";
 import { drawCaveChest } from "../../cave-chest-visual";
 import { CAVE_CHUNK, caveTerrain } from "../../cave-chunks";
 import type { RoomRealm } from "../../systems/realm-rooms";
-import { drawCaveRewards } from "../cave/cave";
+import { drawCaveRewards, FOG_BACK } from "../cave/cave";
 import { drawCaveTraps } from "../cave/traps-map";
 import type { FrameCtx } from "../frame";
 import { drawFriendsBelow, drawHeroSkillWisps, evaluateHero, friendLanterns } from "../hero";
-import { drawActionButton, drawBossBar, drawHudHealth, drawRealmSheetButton } from "../hud/hud";
+import { drawActionButton, drawBossBar, drawHudHealth, drawRealmSheetButton, screenRows } from "../hud/hud";
 import { buildNoLod, drawStageProps, drawStageTerrain, rgbHex } from "../stage";
 import { drawStageFoes } from "../stage-foes";
 import { drawUsables, drawUsePointer, type Usable } from "../usable";
@@ -116,7 +118,7 @@ function bakePool(chunk: PoolChunk): Mesh3D {
 }
 
 function drawPools(f: FrameCtx, cam: Cam3D, rooms: RoomRealm, kit: RealmKit): void {
-  const { fb, sim: { hero, animT, calm } } = f, t = calm ? 0 : animT;
+  const { fb, focus: hero, pull, sim: { animT, calm } } = f, t = calm ? 0 : animT;
   const lights = fb.lights;
   fb.setLights(null);
   if (kit.sea) {
@@ -129,7 +131,7 @@ function drawPools(f: FrameCtx, cam: Cam3D, rooms: RoomRealm, kit: RealmKit): vo
   if (!chunks) poolChunks.set(rooms, chunks = new Map());
   const seen = new Set<PoolChunk>();
   for (const char of kit.poolChars ?? "~=") for (const at of rooms.at(char)) {
-    if (Math.abs(at.y - hero.y) > 230 || Math.abs(at.x - hero.x) > 210) continue;
+    if (Math.abs(at.y - hero.y) > 230 * pull || Math.abs(at.x - hero.x) > 210 * pull) continue;
     const room = rooms.roomAt(at.y), pool = kit.pool(rooms, room, t, char, at);
     if (!pool) continue;
     const lift = pool.z ?? 3;
@@ -169,15 +171,25 @@ function drawPools(f: FrameCtx, cam: Cam3D, rooms: RoomRealm, kit: RealmKit): vo
   }
 }
 
+const isNear = ({ focus, pull }: FrameCtx, x: number, y: number, pad = 0) =>
+  Math.abs(x - focus.x) < 200 * pull + pad && y > focus.y - 130 * pull - pad && y < focus.y + 215 * pull + pad;
+
+/** The hero's close-up while their sheet shows it, otherwise the realm's own camera. */
+export function aimRealm(f: FrameCtx): Cam3D {
+  const s = f.sim, { fb, focus: { x, y, z }, pull, camW } = f, { eyeY, eyeZ, lookY } = STAGE_SHOT;
+  const gear = s.showSheet && s.sheetLayout().portrait ? f.gearShot() : null;
+  return gear ? makeCam3D(gear.eye, gear.target, fb.w, fb.h, 50, 5, 380)
+    : makeCam3D({ x, y: y + eyeY * pull, z: z + eyeZ * pull }, { x, y: y + lookY * pull, z }, camW, fb.h, 50, 8, fogEnd(f));
+}
+const fogEnd = ({ sim, pull }: FrameCtx) => (REALM_KITS[sim.realm!.kind]?.fogEnd ?? 440) + FOG_BACK * (pull - 1);
+
 export function drawStageRealm(f: FrameCtx): void {
-  const s = f.sim, fb = f.fb, hero = s.hero;
+  // `focus`: what the camera follows, which everything near it is drawn around.
+  const s = f.sim, { fb, focus, pull } = f, hero = s.hero;
   const realm = s.realm!, stage = realm.stage!, rooms = realm.rooms, kit = REALM_KITS[realm.kind];
   const prof = fb.prof;
   prof?.begin("setup");
-  const gear = s.showSheet && s.sheetLayout().portrait ? f.gearShot() : null;
-  const cam = gear ? makeCam3D(gear.eye, gear.target, fb.w, fb.h, 50, 5, 380) : makeCam3D(
-    { x: hero.x, y: hero.y - 105, z: hero.z + 155 }, { x: hero.x, y: hero.y + 22, z: hero.z }, fb.w, fb.h, 50, 8, kit?.fogEnd ?? 440,
-  );
+  const gear = s.showSheet && s.sheetLayout().portrait, cam = aimRealm(f);
   f.cam = f.lastCam = cam;
   f.stepFlashes();
   f.stepCaveBlows();
@@ -186,7 +198,7 @@ export function drawStageRealm(f: FrameCtx): void {
   fb.waterScale = 2.2;
   const [fr, fg, fbl] = kit?.fog ?? stage.style.floor.map(c => c >> 2);
   fb.fogR = fr; fb.fogG = fg; fb.fogB = fbl;
-  fb.fogStart = 235; fb.fogEnd = kit?.fogEnd ?? 440;
+  fb.fogStart = 235 + FOG_BACK * (pull - 1); fb.fogEnd = fogEnd(f);
   fb.skyClouds = fb.skyRainbow = fb.skyAurora = 0;
   f.configurePost(fb.fogR, fb.fogG, fb.fogB);
   fb.clearSky(fr >> 1, fg >> 1, fbl >> 1, fb.fogR, fb.fogG, fb.fogB, 0.35);
@@ -199,7 +211,7 @@ export function drawStageRealm(f: FrameCtx): void {
     r: 1, g: 0.7 + 0.1 * emberK, b: 0.42, intensity: (0.8 + 0.6 * emberK) * lanternFlicker(s.animT, s.calm),
     range: Math.max(40, s.realmSystem.light), shadow: 1, shadowHole: 3,
   };
-  const inView = (x: number, y: number, pad = 0) => Math.abs(x - hero.x) < 200 + pad && y > hero.y - 130 - pad && y < hero.y + 215 + pad;
+  const inView = (x: number, y: number, pad = 0) => isNear(f, x, y, pad);
   // Every mark's look, once: its light joins the budget and its mesh is drawn below.
   const props: { at: { x: number; y: number; z: number }; char: string; look: NonNullable<ReturnType<RealmKit["prop"]>> }[] = [];
   const extras: RigPointLight[] = [];
@@ -222,17 +234,8 @@ export function drawStageRealm(f: FrameCtx): void {
     }
     extras.push(...kit.lights?.(rooms, s.animT) ?? []);
   }
-  // What this room holds to use, as drawn: a mark's own prop, or a side gate's frame.
-  const near = rooms?.useInReach, usable: Usable[] = [], canUse = !!near?.prompt().can;
-  for (const use of rooms?.uses() ?? []) {
-    if (rooms!.met || rooms!.roomAt(use.at.y) !== rooms!.here || !inView(use.at.x, use.at.y)) continue;
-    const look = props.find(p => p.at === use.at)?.look, mesh = look?.mesh ?? kit?.sideGate?.frame, { at } = use;
-    if (!mesh) continue;
-    usable.push({ near: near?.at === at, can: canUse, spot: {
-      mesh, x: at.x + (look?.dx ?? 0), y: at.y + (look?.dy ?? 0), z: at.z + (look?.dz ?? 0), yaw: look?.yaw ?? 0, scale: look?.scale ?? 1,
-    } });
-  }
-  const points = budgetRealmLights(heroLight, extras, hero.y, fb.gpuOnly, friendLanterns(s, heroLight.intensity, heroLight.range));
+  const usable = realmUsables(f);
+  const points = budgetRealmLights(heroLight, extras, focus.y, fb.gpuOnly, friendLanterns(s, heroLight.intensity, heroLight.range));
   if (gear) points.push(gearLight(hero));
   f.flashes.appendTo(points, fb.gpuOnly ? REALM_LIGHTS.gpu + 1 : REALM_LIGHTS.cpu);
   const [ar, ag, ab] = kit?.ambient ?? [0.26, 0.27, 0.31], [gr, gg, gb] = kit?.ground ?? [0.14, 0.15, 0.18], [sr, sg, sb] = kit?.sun ?? [0.14, 0.14, 0.16];
@@ -244,7 +247,7 @@ export function drawStageRealm(f: FrameCtx): void {
 
   prof?.begin("terrain");
   const aspect = Math.max(1, fb.w / Math.max(1, fb.h));
-  const view = { x: hero.x, y: hero.y, halfX: Math.max(170, Math.ceil(175 * aspect) + CAVE_CHUNK), halfY: 210 };
+  const view = { x: focus.x, y: focus.y, halfX: Math.max(170, Math.ceil(175 * aspect) + CAVE_CHUNK) * pull, halfY: 210 * pull };
   const terrain = caveTerrain(stage, s.seed);
   const hiddenOverhead = drawStageTerrain(f, cam, stage, terrain, view);
   if (rooms && kit) drawPools(f, cam, rooms, kit);
@@ -315,18 +318,44 @@ export function drawStageRealm(f: FrameCtx): void {
   prof?.begin("post");
   if (!f.tryGpuPost()) { f.applyPost(); f.blitFB(fb); }
   prof?.end("post");
-  if (s.showSheet) return;
+}
+
+/** What this room holds to use, as drawn: a mark's own prop, or a side gate's frame. */
+function realmUsables(f: FrameCtx): Usable[] {
+  const s = f.sim, realm = s.realm!, { rooms } = realm, kit = REALM_KITS[realm.kind];
+  const near = rooms?.useInReach, usable: Usable[] = [], canUse = !!near?.prompt().can;
+  for (const use of rooms?.uses() ?? []) {
+    if (rooms!.met || rooms!.roomAt(use.at.y) !== rooms!.here || !isNear(f, use.at.x, use.at.y)) continue;
+    const { at } = use;
+    let look: ReturnType<RealmKit["prop"]> = null;
+    for (const [char, marks] of rooms!.marks) {
+      const i = marks.indexOf(at);
+      if (i >= 0) { look = kit?.prop(rooms!, char, at, i, s.animT) ?? null; break; }
+    }
+    const mesh = look?.mesh ?? kit?.sideGate?.frame;
+    if (!mesh) continue;
+    usable.push({ near: near?.at === at, can: canUse, spot: {
+      mesh, x: at.x + (look?.dx ?? 0), y: at.y + (look?.dy ?? 0), z: at.z + (look?.dz ?? 0), yaw: look?.yaw ?? 0, scale: look?.scale ?? 1,
+    } });
+  }
+  return usable;
+}
+
+/** What is written on the things in the realm. */
+export function drawRealmLabels(f: FrameCtx): void {
+  const s = f.sim, { cam } = f, { rooms } = s.realm!, prof = f.fb.prof;
   prof?.begin("world-overlay");
-  drawRealmOverlay(f);
-  drawUsePointer(f, cam, usable);
-  if (rooms) {
+  const own = s.joined && s.couch!.side === 1;
+  if (!own) drawRealmOverlay(f);
+  drawUsePointer(f, cam, realmUsables(f));
+  if (rooms && !own) {
     const m = rooms.messenger, lines = m.lines(rooms), at = lines.length ? f.toScreen2D(cam, m.x, m.y, m.z) : null;
     // Kept whole on a narrow screen, however near the edge he sits.
     const half = Math.max(0, ...lines.map(line => textWidth(line))) / 2 + 3;
     if (at) {
       const x = Math.round(clamp(at.x, half, f.W - half)), tall = lines.length * 8;
       // Under him when he sits nearer than the hero, so it never covers the hero.
-      const under = m.y < hero.y - 6;
+      const under = m.y < s.hero.y - 6;
       const y = Math.round(under ? at.y + 9 : Math.max(hudFrame(s.hud, f.W, f.H).top.y + 50, at.y - tall - 32));
       f.rect(x - half, y - 3, half * 2, tall + 4, "#1c1420");
       f.rect(Math.round(clamp(at.x, 4, f.W - 4)) - 1, under ? y - 6 : y + tall + 1, 3, 3, "#1c1420");
@@ -334,9 +363,6 @@ export function drawStageRealm(f: FrameCtx): void {
     }
   }
   prof?.end("world-overlay");
-  prof?.begin("hud");
-  drawStageHud(f, kit, emberK);
-  prof?.end("hud");
 }
 
 function drawGates(f: FrameCtx, cam: Cam3D, rooms: RoomRealm, kit: RealmKit, inView: (x: number, y: number, pad?: number) => boolean): void {
@@ -370,39 +396,49 @@ function drawCinders(f: FrameCtx, cam: Cam3D, rooms: RoomRealm): void {
   fb.glowPaint = was;
 }
 
-function drawStageHud(f: FrameCtx, kit: RealmKit | undefined, emberK: number): void {
-  const s = f.sim, realm = s.realm!, rooms = realm.rooms, hud = hudFrame(s.hud, f.W, f.H);
+export function drawRealmHud(f: FrameCtx): void {
+  const s = f.sim, realm = s.realm!, rooms = realm.rooms, hud = hudFrame(s.hud, f.W, f.H), kit = REALM_KITS[realm.kind];
+  const emberK = clamp(realm.ember / Math.max(1, realm.emberMax), 0, 1);
   const { lx, rx, y: top } = hud.top;
   const accent = kit?.accent ?? "#ffb347";
-  if (s.caveGearOpen) { drawCaveRewards(f); return; }
-  if (s.realmSystem.helBargainOpen) { drawHelBargain(f); return; }
-  f.band(0, top + 30, 0.65);
-  f.circle(lx + 3, top + 3, 3, accent);
-  f.text(rooms ? rooms.rooms[rooms.here].name : realm.kind.toUpperCase(), lx + 9, top + 1, accent);
-  drawHudHealth(f, rx, top + 10);
-  drawBoundEmberHud(f, rx, top + 1);
-  const status = rooms && kit?.status?.(rooms);
-  const color = kit?.gauge?.color(emberK) ?? (emberK < 0.25 ? "#ff6b4a" : "#ffb347");
-  const label = `${kit?.gauge?.label ?? "EMBER"} ${Math.ceil(realm.ember)}${rooms?.warm ? " · WARM" : ""}`;
-  f.text(label, lx, top + 10, color);
-  const bx = lx + textWidth(label) + 6, bw = Math.max(20, rx - 40 - bx);
-  f.rect(bx, top + 11, bw, 4, "#241a18");
-  f.rect(bx, top + 11, Math.round(bw * emberK), 4, color);
-  let below = top + 34;
-  if (rooms) {
-    // One pip a room: won, here, still to come.
-    const n = rooms.rooms.length, gap = 3, w = Math.floor((rx - lx - gap * (n - 1)) / n);
-    for (let i = 0; i < n; i++) {
-      f.rect(lx + i * (w + gap), top + 21, w, 2, rooms.won[i] ? "#ffd58c" : i === rooms.here ? accent : "#3a3036");
+  // A choice takes the player's screen, but not the rows two of them share.
+  const choice = s.caveGearOpen ? drawCaveRewards : s.realmSystem.helBargainOpen ? drawHelBargain : null;
+  if (choice && !s.joined) { choice(f); return; }
+  const { own, all, farX, news } = screenRows(f, hud);
+  if (own) {
+    f.text(s.local.name, lx, top + 10, s.local.color);
+    drawHudHealth(f, rx, top + 10);
+  } else {
+    f.rect(0, 0, all, top + 30, INK, 0.65);
+    f.circle(lx + 3, top + 3, 3, accent);
+    f.text(rooms ? rooms.rooms[rooms.here].name : realm.kind.toUpperCase(), lx + 9, top + 1, accent);
+    drawHudHealth(f, rx, top + 10);
+    drawBoundEmberHud(f, rx, top + 1);
+    const status = rooms && kit?.status?.(rooms);
+    const color = kit?.gauge?.color(emberK) ?? (emberK < 0.25 ? "#ff6b4a" : "#ffb347");
+    const label = `${kit?.gauge?.label ?? "EMBER"} ${Math.ceil(realm.ember)}${rooms?.warm ? " · WARM" : ""}`;
+    f.text(label, lx, top + 10, color);
+    const bx = lx + textWidth(label) + 6, bw = Math.max(20, rx - 40 - bx);
+    f.rect(bx, top + 11, bw, 4, "#241a18");
+    f.rect(bx, top + 11, Math.round(bw * emberK), 4, color);
+    let below = top + 34;
+    if (rooms) {
+      // One pip a room: won, here, still to come.
+      const n = rooms.rooms.length, gap = 3, w = Math.floor((farX - lx - gap * (n - 1)) / n);
+      for (let i = 0; i < n; i++) {
+        f.rect(lx + i * (w + gap), top + 21, w, 2, rooms.won[i] ? "#ffd58c" : i === rooms.here ? accent : "#3a3036");
+      }
+      if (status) f.textC(status.text, news.cx, top + 25, status.color);
+      if (drawBossBar(f, { ...hud, content: news }, below, rooms.boss?.caveBoss?.name.toUpperCase() ?? "")) below += 24;
     }
-    if (status) f.textC(status.text, hud.content.cx, top + 25, status.color);
-    if (drawBossBar(f, hud, below, rooms.boss?.caveBoss?.name.toUpperCase() ?? "")) below += 24;
+    if (s.bannerTimer > 0) {
+      f.bannerBar(below, s.bannerText, s.bannerColor, 0.6, 38, news.cx, {
+        elapsed: Math.max(0, s.bannerDuration - s.bannerTimer), calm: s.calm, lx: news.lx, rx: news.rx, across: all,
+      });
+    }
   }
-  if (s.bannerTimer > 0) {
-    f.bannerBar(below, s.bannerText, s.bannerColor, 0.6, 38, hud.content.cx, {
-      elapsed: Math.max(0, s.bannerDuration - s.bannerTimer), calm: s.calm, lx: hud.content.lx, rx: hud.content.rx,
-    });
-  }
+  if (s.joined && (s.showSheet || s.showSettings)) return;
+  if (choice) { choice(f); return; }
   const prompt = s.realmSystem.prompt;
   if (prompt && !s.showSheet && !s.showSettings) {
     const rect = s.feedButtonRect();

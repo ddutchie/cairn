@@ -65,10 +65,11 @@ import { drawFelag, drawGroupHud } from "./passes/hud/felag";
 import { drawMapOverlay } from "./passes/hud/map-overlay";
 import { drawCharacterSheet, drawGameOver, drawLogoHeader, drawTitle, edgeShade } from "./passes/hud/panels";
 import { drawSettingsPanel } from "./passes/hud/settings-panel";
-import { drawCave } from "./passes/cave/cave";
+import { aimCave, drawCave, drawCaveHud, drawCaveLabels } from "./passes/cave/cave";
 import { inDreamCamp } from "./dream-camp";
-import { drawDreamCamp } from "./passes/realm/dream-camp";
-import { drawStageRealm } from "./passes/realm/stage-realm";
+import { aimCamp, drawCampHud, drawCampLabels, drawDreamCamp } from "./passes/realm/dream-camp";
+import { aimRealm, drawRealmHud, drawRealmLabels, drawStageRealm } from "./passes/realm/stage-realm";
+import { PULL_LOWER, PULL_MOST, tripPull } from "./trip-camera";
 import { appendSkyBoltLights, skyBoltFlash } from "./passes/projectiles";
 
 export { fireLightAtten, phaseGrade, rigSun, sunVisibility, type RigSun } from "../pixel/daycycle";
@@ -367,6 +368,26 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** How wide the picture the camera takes is, in game pixels, and where this copy's screen begins in it: two players under one camera each have a half (`net/couch.ts`). */
   viewW = 0;
   private viewX = 0;
+  get camW(): number { return this.viewX ? this.fb.w * 2 : this.fb.w; }
+  /** On a trip, what the camera follows and how far it is pulled back: for one player, always their hero from the usual distance. */
+  focus: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 };
+  pull = 1;
+  private pullTick = -1;
+  private pullShot = "";
+
+  private aimTrip(): void {
+    const s = this.sim;
+    if (!s.joined) { this.focus = s.hero; this.pull = 1; this.pullTick = -1; return; }
+    const { x, y, z } = middleOf(s), want = Math.min(PULL_MOST, tripPull(s, this.camW / this.fb.h));
+    const shot = `${s.cameraCut} ${s.cave?.index} ${s.realm?.kind} ${!!s.stage}`;
+    if (this.pullTick < 0 || shot !== this.pullShot || s.calm) this.pull = want;
+    // Out quicker than in, so nobody runs off the edge.
+    else this.pull += (want - this.pull) * (1 - Math.exp((want > this.pull ? -0.14 : -0.05) * Math.max(0, s.t - this.pullTick)));
+    this.pullTick = s.t;
+    this.pullShot = shot;
+    this.focus = { x, y: y - PULL_LOWER * this.pull, z };
+  }
+
   /** The second copy leaves the world to the first: it draws only its own player's words and buttons. */
   get wordsOnly(): boolean { const { couch } = this.host; return couch?.side === 1 && couch.view !== "split"; }
 
@@ -417,7 +438,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (both) {
       rx = both.x + both.vx * subDt;
       // A little nearer the viewer, which lifts the two clear of the buttons.
-      ry = both.y + both.vy * subDt + 20 / this.camZoom;
+      ry = both.y + both.vy * subDt - 24 / this.camZoom;
       rz = both.z + 8;
     }
 
@@ -430,7 +451,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       zt = 1.45;
     } else if (joined) {
       // Eased back a little further than it must be, so nobody walks along the very edge.
-      zt = zoomFor(s, this.fb.w * (this.viewX ? 2 : 1) / this.fb.h);
+      zt = zoomFor(s, this.camW / this.fb.h);
     } else if (!isTitle && !s.calm) {
       if (Math.abs(s.hero.vx) + Math.abs(s.hero.vy) > 0.15) {
         rx += Math.sin(s.hero.yaw) * 8;
@@ -633,7 +654,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       target.x += (dx / d) * shift;
       target.y += (dy / d) * shift;
     }
-    return makeCam3D(eye, target, this.viewX ? this.fb.w * 2 : this.fb.w, this.fb.h, 50, 8, farPlane);
+    return makeCam3D(eye, target, this.camW, this.fb.h, 50, 8, farPlane);
   }
 
   /**
@@ -1154,6 +1175,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       mayFade: (cam, fx, fy, x, y, r2) => r.mayFade(cam, fx, fy, x, y, r2),
       foregroundFade: (cam, fx, fy, fz, ox, oy, oz, rad) => r.foregroundFade(cam, fx, fy, fz, ox, oy, oz, rad),
       get viewW() { return r.viewW; },
+      get focus() { return r.focus; },
+      get pull() { return r.pull; },
+      get camW() { return r.camW; },
       get tentMesh() { return r.tentMesh; },
       get tentCloth() { return r.tentCloth; },
       get pitUnlit() { return r.pitUnlit; },
@@ -1245,12 +1269,16 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.prevState = s.state;
     if (s.realm) {
       // Up the World Tree: the camp at its roots, or a realm. Each owns the frame, sky to HUD.
+      this.aimTrip();
       if (s.realm.stage) drawStageRealm(this.passFrame);
       else drawDreamCamp(this.passFrame);
+      this.drawTripWords();
       this.drawFallFade();
+      if (s.joined) this.W = s.W;
       if (!sceneOnly && s.showSheet && s.state === "play") drawCharacterSheet(this.passFrame);
       if (!sceneOnly && s.showSettings) drawSettingsPanel(this.passFrame);
       if (!sceneOnly) drawGroupHud(this.passFrame);
+      this.W = this.viewW;
       return this.snapshot();
     }
     if (s.cave) {
@@ -1258,12 +1286,16 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.stepWakeAndPrints(true);
       // No fire shimmer underground (the last overworld fire's would linger).
       fb.heatHaze = null;
+      this.aimTrip();
       drawCave(this.passFrame);
+      this.drawTripWords();
       this.drawFallFade();
       if (sceneOnly) return this.snapshot();
+      if (s.joined) this.W = s.W;
       if (s.showSheet && s.state === "play") drawCharacterSheet(this.passFrame);
       if (s.saveToastTimer > 0 && s.state === "play") drawAutosaveBadge(this.passFrame);
       drawGroupHud(this.passFrame);
+      this.W = this.viewW;
       return this.snapshot();
     }
     // Pre-build cavern foe rigs one per frame while walking up to a discovered cave mouth.
@@ -1443,16 +1475,33 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** The second player's half of a screen drawn by the first copy: a see-through picture of only what is theirs. */
   private drawWords(alpha: number): Frame {
     const s = this.sim, f = this.passFrame;
-    if (!s.joined || s.state !== "play") return this.snapshot();
-    f.cam = this.lastCam = this.buildCam(alpha);
-    ({ x: f.cx, y: f.cy, z: f.cz } = this.detailFocus());
-    f.propR2 = this.propRadius() ** 2;
-    if (s.mapOverlay && !s.showMap && !s.showSettings) drawMapOverlay(f);
-    if (!s.showSheet && !s.showSettings) { drawWorldOverlays(f); drawHud(f); }
+    // The first copy's fade to black is for the whole screen.
+    if (!s.joined || s.state !== "play" || s.fallFade > 0) return this.snapshot();
+    if (s.cave || s.realm) {
+      this.aimTrip();
+      f.cam = this.lastCam = s.cave ? aimCave(f).cam : s.realm!.stage ? aimRealm(f) : aimCamp(f);
+      if (!s.showSheet && !s.showSettings) this.drawTripWords();
+    } else {
+      f.cam = this.lastCam = this.buildCam(alpha);
+      ({ x: f.cx, y: f.cy, z: f.cz } = this.detailFocus());
+      f.propR2 = this.propRadius() ** 2;
+      if (s.mapOverlay && !s.showMap && !s.showSettings) drawMapOverlay(f);
+      if (!s.showSheet && !s.showSettings) { drawWorldOverlays(f); drawHud(f); }
+    }
     if (s.showSheet) drawCharacterSheet(f);
     if (s.showSettings) drawSettingsPanel(f);
     drawGroupHud(f);
     return this.snapshot();
+  }
+
+  /** What is written over a cavern or a realm: on what stands in it, then this player's own part of the screen. */
+  private drawTripWords(): void {
+    const s = this.sim, f = this.passFrame, across = this.W;
+    if (s.showSheet && !s.joined) return;
+    if (s.cave) drawCaveLabels(f); else if (s.realm!.stage) drawRealmLabels(f); else drawCampLabels(f);
+    if (s.joined) this.W = s.W;
+    if (s.cave) drawCaveHud(f); else if (s.realm!.stage) drawRealmHud(f); else drawCampHud(f);
+    this.W = across;
   }
 
   /** A fall in the cavern or a realm fades the whole frame to black, then back in by the fire. */

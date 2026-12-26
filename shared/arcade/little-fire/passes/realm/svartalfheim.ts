@@ -282,7 +282,7 @@ export const SVARTALFHEIM_KIT: RealmKit<Svartalfheim> = {
       if (realm.boss && !realm.bossSoft) floorRing(fb, cam, at.x, at.y, at.z + 1, CHANNEL_REACH - 2 + (s.calm ? 0 : Math.sin(s.animT * 0.12) * 1.6), 2, [255, 226, 140], 230);
     });
     realm.at("T").forEach((at, i) => {
-      if (Math.abs(at.y - s.hero.y) > 220) return;
+      if (Math.abs(at.y - f.focus.y) > 220 * f.pull) return;
       const left = realm.hammerIn(i, at);
       // It hangs over its bed, shivers, drops in five ticks and is winched slowly back.
       const since = Number.isFinite(left) ? 169 - left : 999;
