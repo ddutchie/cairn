@@ -2,7 +2,7 @@
  * The in-play HUD: health, fuel, boss bar, action button and compass strip.
  */
 import { textWidth } from "../../../pixel/font";
-import { hudFrame } from "../../../pixel/hud";
+import { HUD_PAD, hudFrame } from "../../../pixel/hud";
 import { clamp } from "../../../pixel/kinds";
 import { INK } from "../../../pixel/painter";
 import type { Cam3D } from "../../../pixel/raster3d";
@@ -28,6 +28,8 @@ export type HudFrame = Pick<FrameCtx,
 const STORY_COLOR = "#a8f4e8";
 /** How close a place on the compass is named without asking (25 m). */
 const NAME_NEAR = 250;
+/** How far down a side rail its clock and signal reach, with a picture's room, for each unit it is wide. */
+const RAIL_CLOCK = 1.3;
 /** What a new player is told to do next, here and on the compass. */
 const GOAL_COLOR = "#ffd45e";
 
@@ -173,8 +175,11 @@ export function drawHud(f: HudFrame): void {
   if (s.state !== "over") {
     const sb2 = s.sheetButtonRect();
     const mb = s.mapButtonRect();
+    // A side rail (the unfolded iPhone Duo's: an inset on the right alone) is empty below its clock; a notch isn't.
+    const rail = s.hud.left || s.couch ? 0 : s.hud.right;
     if (!own) drawCompass(f, cam, {
-      l: news.lx + 2, r: news.rx - 3, t: ty + 27, b: Math.min(sb2.y, s.actionButtonRect().y) - 7,
+      l: news.lx + 2, r: rail ? all - HUD_PAD - 3 : news.rx - 3, t: ty + 27, b: Math.min(sb2.y, s.actionButtonRect().y) - 7,
+      ...(rail && { corner: { x: news.rx - 3, y: Math.round(rail * RAIL_CLOCK) } }),
     });
     const rimEv = !s.cave && s.edgeEvent && !s.edgeEvent.claimed ? s.edgeEvent : null;
     const campRaid = !s.cave && s.enemies.some(

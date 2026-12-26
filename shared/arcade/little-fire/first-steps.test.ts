@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { DEMO_DATA } from "../pixel/arcade-data";
-import { drawBearings, edgeAt, pointAt, type Bearing, type CompassFrame } from "./passes/hud/compass";
+import { clearPointAt, drawBearings, edgeAt, pointAt, type Bearing, type CompassFrame } from "./passes/hud/compass";
 import { LittleFireSim, type LittleFireSpec } from "./sim";
 
 function fresh(stored: Partial<LittleFireSpec> = {}) {
@@ -80,4 +80,15 @@ it("writes no compass label over another or over a picture, and leaves out what 
   expect(words.map(it => it.text)).toEqual(["BRAM 90M", "FIRE HIT!"]);
   expect(words[0].x).toBeLessThan(30);
   expect(words[1].y).toBeLessThan(60);
+});
+
+it("goes round a corner that is the system's, by the nearer way", () => {
+  const edges = { l: 10, t: 40, r: 470, b: 220, corner: { x: 430, y: 90 } }, w = 460;
+  for (let along = 0; along < 1280; along++) {
+    const p = clearPointAt(edges, along), plain = pointAt(edges, along);
+    expect(p.x >= 430 && p.y < 90).toBe(false);
+    if (!(plain.x >= 430 && plain.y < 90)) expect(p).toEqual(plain);
+  }
+  expect(clearPointAt(edges, w - 30)).toMatchObject({ side: "top", x: 429 });
+  expect(clearPointAt(edges, w + 40)).toMatchObject({ side: "right", y: 90 });
 });

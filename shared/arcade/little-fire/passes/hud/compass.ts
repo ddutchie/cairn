@@ -12,7 +12,11 @@ import type { FrameCtx } from "../frame";
 export type CompassFrame = Pick<FrameCtx, "rect" | "text">;
 type Point = { x: number; y: number };
 /** The play area's edges, for the middles of the pictures. */
-export interface Edges { l: number; t: number; r: number; b: number }
+export interface Edges {
+  l: number; t: number; r: number; b: number;
+  /** The top right corner is the system's (a clock, the signal) from this far across and down to here. */
+  corner?: Point;
+}
 
 /** Five by five, a row of the picture to each word. */
 export const COMPASS_ICONS = {
@@ -62,6 +66,14 @@ export function pointAt({ l, t, r, b }: Edges, along: number): Point & { side: "
   return { x: l, y: Math.round(b - (k - w * 2 - h)), side: "left" };
 }
 
+/** As `pointAt`, but by the nearer way out of a corner that is taken. */
+export function clearPointAt(edges: Edges, along: number): ReturnType<typeof pointAt> {
+  const { l, t, r, b, corner } = edges, w = r - l, round = (w + b - t) * 2, k = ((along % round) + round) % round;
+  if (!corner) return pointAt(edges, k);
+  const from = Math.min(w, corner.x - l) - 1, to = w + Math.max(0, corner.y - t);
+  return pointAt(edges, k <= from || k >= to ? k : k - from < to - k ? from : to);
+}
+
 /** Where a picture stands this frame. */
 export interface PlacedBearing extends Point { id: string }
 
@@ -97,8 +109,8 @@ export function drawBearings(
     .flatMap(m => {
       const along = toward(m.x - from.x, m.y - from.y);
       if (along === null) return [];
-      let spot = pointAt(edges, along);
-      for (let i = 1; !clear(spot) && i <= 12; i++) spot = pointAt(edges, along + Math.ceil(i / 2) * APART * (i % 2 ? 1 : -1));
+      let spot = clearPointAt(edges, along);
+      for (let i = 1; !clear(spot) && i <= 12; i++) spot = clearPointAt(edges, along + Math.ceil(i / 2) * APART * (i % 2 ? 1 : -1));
       spots.push(spot);
       boxes.push({ l: spot.x - 4, t: spot.y - 4, r: spot.x + 5, b: spot.y + 5 });
       return [{ m, spot }];
@@ -115,7 +127,7 @@ export function drawBearings(
   });
 
   for (const [name, dx, dy] of CARDINALS) {
-    const along = toward(dx, dy), p = along === null ? null : pointAt(edges, along);
+    const along = toward(dx, dy), p = along === null ? null : clearPointAt(edges, along);
     if (!p || !free(p.x - 3, p.y - 4, p.x + 4, p.y + 5)) continue;
     f.rect(p.x - 3, p.y - 4, 7, 9, INK, 0.45);
     f.text(name, p.x - 1, p.y - 2, name === "N" ? "#ffffff" : "#aab6d6");
