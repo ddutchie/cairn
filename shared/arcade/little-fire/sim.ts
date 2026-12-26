@@ -684,6 +684,8 @@ export class LittleFireSim implements RendererPort {
 
   /** True while several heroes are in the run: nothing one does holds the others' world still. */
   get shared(): boolean { return this.players.length > 1; }
+  /** Whether anyone but this device's player is playing: a group of theirs with bots alone may stop for them. */
+  private get peopled(): boolean { return this.players.some(p => p !== this.local && !p.mind); }
   /** Nobody is left standing. */
   get allDown(): boolean { return this.shared ? this.players.every(p => p.fallen) : this.hero.hp <= 0; }
   /** Whether the player being worked on is the one on this device. */
@@ -4628,8 +4630,8 @@ export class LittleFireSim implements RendererPort {
 
     if (this.state !== "play") return;
     // A group's world runs on behind one player's panels; only the cards at dawn hold it, and not for ever.
-    const shared = this.shared;
-    if (shared) this.endGroupPause();
+    const { shared, peopled } = this;
+    if (peopled) this.endGroupPause();
     else if (this.showMap || this.showSheet || this.showSettings || this.npcTrade || this.nomadTrade || this.caveExitConfirm) return;
     if (this.heroFall) {
       this.stepHeroFall();
@@ -4642,7 +4644,7 @@ export class LittleFireSim implements RendererPort {
       return;
     }
     if (this.storyCard) this.stepStoryScroll();
-    if (shared ? this.oathChoices || (this.storyCard && this.storyCard.kind !== "lore") : this.npcUnlock || this.storyCard || this.oathChoices) {
+    if (peopled ? this.oathChoices || (this.storyCard && this.storyCard.kind !== "lore") : this.npcUnlock || this.storyCard || this.oathChoices) {
       this.animT++;
       this.stepAmbientFx();
       return;

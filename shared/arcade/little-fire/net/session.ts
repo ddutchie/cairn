@@ -101,11 +101,25 @@ export class Fellowship implements Link {
   leave(note = ""): void {
     if (this.stage === "off") return;
     if (this.stage === "playing") this.endGame();
-    this.post({ type: "link", do: "leave" });
+    if (!this.helped) this.post({ type: "link", do: "leave" });
     this.forget();
     this.note = note;
     this.to("off");
   }
+
+  /** A run at once, with a bot for each of `helpers` in place of friends: nobody is looked for. */
+  playWithHelpers(helpers: readonly HeroClass[]): void {
+    const { sim } = this;
+    if (this.stage !== "off" || !GROUP_HEROES.includes(sim.heroClass)) return;
+    this.note = "";
+    this.helped = true;
+    this.me = "me";
+    this.begin(this.me, this.rollSeed(), [sim.heroClass, ...helpers].map((hero, i) => [i ? `helper ${i}` : this.me, hero, true]));
+    for (const id of this.seats.slice(1)) (this.game as HostGame).lose(id, new Autopilot());
+    sim["banner"](`${sim.players.slice(1).map(p => p.name).join(" AND ")} WALK${helpers.length > 1 ? "" : "S"} WITH YOU`, "#ffd58c");
+  }
+  /** The others in this run are all bots, and always were: there is no link. */
+  helped = false;
 
   /** Ask for a hero; the one who leads says who has it. */
   choose(hero: HeroClass): void {
@@ -121,8 +135,9 @@ export class Fellowship implements Link {
     this.helloAt = 0;
   }
 
-  /** Tell everyone one of the quick calls. */
+  /** Tell everyone one of the quick calls. A bot comes to the first two, HELP and COME HERE. */
   call(index: number): void {
+    if (index < 2) for (const { mind } of this.sim.players) if (mind instanceof Autopilot) mind.summon();
     if (this.stage === "playing") for (const id of this.peers) this.send(id, `C${index}`, true);
   }
 
@@ -166,7 +181,8 @@ export class Fellowship implements Link {
     if (this.stage === "off" && news.is !== "found") return;
     switch (news.is) {
       case "found":
-        if (this.stage === "playing") return;
+        // A run with bots gives way to an invitation, as a solo run does.
+        if (this.stage === "playing") { if (!this.helped) return; this.leave(); }
         this.me = news.me;
         this.couch = !!news.couch;
         if (this.couch && this.sim.couch?.side) this.pick = null;
@@ -306,7 +322,7 @@ export class Fellowship implements Link {
     this.host = host;
     this.seats = seats.map(([id]) => id);
     this.inbox = [];
-    this.post({ type: "link", do: "close" });
+    if (!this.helped) this.post({ type: "link", do: "close" });
     this.to("playing");
     const clock = this.now;
     this.game = host === this.me
@@ -349,7 +365,7 @@ export class Fellowship implements Link {
     this.counted = 0;
     this.ready = false;
     this.host = "";
-    this.couch = false;
+    this.couch = this.helped = false;
   }
 
   private to(stage: Stage): void { this.stage = stage; this.stageAt = this.now(); }

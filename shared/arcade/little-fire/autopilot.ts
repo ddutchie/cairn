@@ -18,6 +18,7 @@ import { trapHoldsWay } from "./cave-traps";
  * firing, so the policy only decides where to stand and when to spend wood.
  */
 import { FALLEN_TICKS, LIFT_REACH } from "./group";
+import type { HeroBody } from "./player";
 import { RoomBot } from "./realm-bot";
 import { isSnowy, weatherForDay } from "./weather";
 import { HERO_SPECS, type HeroClass } from "./models";
@@ -43,6 +44,15 @@ function rangedGuard(cls: HeroClass): boolean {
   return cls === "magic" || cls === "range";
 }
 
+/** How long a bot keeps by whoever called it, and how near it stands to them. */
+const SUMMONED = 720, BY_SIDE = 34;
+
+/** The nearest hero with a person behind them still on their feet. */
+function playerOf(sim: LittleFireSim): LittleFireSim["players"][number] | undefined {
+  const { x, y } = sim.hero, off = (p: { body: HeroBody }) => Math.hypot(p.body.x - x, p.body.y - y);
+  return sim.players.filter(p => !p.mind && !p.fallen && p.body !== sim.hero).sort((a, b) => off(a) - off(b))[0];
+}
+
 export class Autopilot {
   private readonly tradeUpgrades: boolean;
   private readonly placeTorches: boolean;
@@ -58,6 +68,7 @@ export class Autopilot {
   private waypointDeadline = 0;
   private blockedWaypoint: { x: number; y: number } | null = null;
   private treeId: number | null = null;
+  private summoned = 0;
   private readonly delver = new TripBot();
 
   constructor(opts: AutopilotOptions = {}) {
@@ -70,8 +81,11 @@ export class Autopilot {
   }
 
   tick(sim: LittleFireSim): void {
-    // A cutaway is only a look: the bot cuts it short and plays on.
-    if (sim.cutaway) {
+    if (!sim.isLocal) {
+      // Cards and oaths are for whoever plays on this device.
+      if (sim.storyCard || sim.oathChoices || sim.state !== "play") return;
+    } else if (sim.cutaway) {
+      // A cutaway is only a look: the bot cuts it short and plays on.
       sim.skipCutaway();
       return;
     }
@@ -100,7 +114,7 @@ export class Autopilot {
       this.excursion = null;
       this.treeId = null;
     }
-    if (this.liftFriend(sim)) return;
+    if (this.liftFriend(sim) || this.comeWhenCalled(sim)) return;
     const fuelTarget = sim.phase === "night" ? sim.fire.maxFuel * this.feedThreshold : sim.fire.maxFuel - WOOD_FUEL / 2;
     // A storm is coming: put the windbreak up before stoking.
     if (sim.phase !== "day" && sim.canBuildWindbreak) sim.buildWindbreak();
@@ -113,6 +127,19 @@ export class Autopilot {
     } else this.dayMove(sim);
 
     this.focusFire(sim);
+  }
+
+  /** Asked to come: stay by whoever plays for a while. */
+  summon(): void { this.summoned = SUMMONED; }
+
+  private comeWhenCalled(sim: LittleFireSim): boolean {
+    const at = this.summoned > 0 && playerOf(sim)?.body;
+    if (!at) return false;
+    this.summoned--;
+    if (Math.hypot(at.x - sim.hero.x, at.y - sim.hero.y) > BY_SIDE) this.travelTo(sim, at.x, at.y);
+    else if (sim.phase === "night") return false;
+    else sim.moveTarget = null;
+    return true;
   }
 
   /** Go and stand by a fallen friend, unless the fire can't spare it. True while on the way or lifting. */
@@ -540,9 +567,13 @@ export function caveBotStep(sim: LittleFireSim): void {
   }
 }
 
+/** A foe this near a hero or the friend they keep with is a fight; a friend further off than `LEFT` is caught up with first. */
+const FIGHT = 150, LEFT = 260;
+
 /**
  * Plays one hero of a group in a cave or a realm: lifts the fallen, takes its own pick from a
- * chest, and fights on. When to come and go is left to the player on this device.
+ * chest, and fights. As a friend's helper it keeps by them and leaves the way, the levers and
+ * when to come and go to them; as this device's own hero it goes on by itself.
  */
 export class TripBot {
   private readonly rooms = new RoomBot();
@@ -559,11 +590,28 @@ export class TripBot {
         return;
       }
     }
+    if (!sim.isLocal && !sim.caveGearOpen && !sim.caveChestOpen && this.follow(sim)) return;
     if (sim.realm) {
       if (sim.realm.rooms) this.rooms.step(sim);
     } else if (sim.caveGearOpen || sim.caveChestOpen) sim.chooseCaveReward(0);
     else if (sim.chestTaken) sim.moveTarget = null;
     else caveBotStep(sim);
+  }
+
+  /** Keep by the player it helps, unless there is a fight to join. True when that is this tick's move. */
+  private follow(sim: LittleFireSim): boolean {
+    const lead = playerOf(sim);
+    if (!lead) return false;
+    const h = sim.hero, { x, y, z } = lead.body, away = Math.hypot(x - h.x, y - h.y);
+    const fight = sim.enemies.some(e => e.hp > 0 && Math.min(Math.hypot(e.x - h.x, e.y - h.y), Math.hypot(e.x - x, e.y - y)) < FIGHT);
+    if (fight && away < LEFT) return false;
+    // Theirs is taken: the helper's own pick waits in the same chest.
+    const chest = sim.cave && lead.finds.chestTaken && !sim.chestTaken ? caveRoutes(sim).next(sim.cave.chest) : null;
+    if (!chest && away <= BY_SIDE) { sim.moveTarget = null; return true; }
+    const way = chest ?? (sim.cave ? toFriend(sim, { x, y, z }) : { x, y });
+    if (way === "none") return false;
+    sim.moveTarget = sim.stage?.traps && trapHoldsWay(sim.stage.traps, sim.animT, h.x, h.y, way.x, way.y) ? null : way;
+    return true;
   }
 }
 
@@ -771,7 +819,7 @@ export function caveTravelTarget(sim: LittleFireSim): Spot | null {
   if (!atSanctum && !step) {
     // Path to sanctum is locked — route to any reachable room holding a needed key or an unpulled lever!
     const neededKeys = new Set(
-      cave.gates.filter(g => g.lock && !g.openFromFar && !sim.isCaveGateOpen(g)).map(g => g.lock!),
+      cave.gates.filter(g => g.lock && !g.openFromFar && !sim.hasCaveKey(g.lock) && !sim.isCaveGateOpen(g)).map(g => g.lock!),
     );
     step = roomStep(sim, idx => {
       const k = cave.regions[idx].keyId;

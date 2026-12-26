@@ -26,6 +26,7 @@ const shot = () => {
 };
 pass(0.5); shot();
 felag.show(); pass(0.1); shot();
+felag.press("helpers"); pass(0.1); shot(); felag.press("back");
 fellowship.seek(); pass(1); shot();
 pass(LONG_WAIT / 60 + 1); shot();
 for (const { fellowship: friend } of [first, second]) friend.seek();

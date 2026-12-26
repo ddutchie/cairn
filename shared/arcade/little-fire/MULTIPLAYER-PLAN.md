@@ -127,6 +127,7 @@ Building the world locally therefore looks safe. Having every device run the ful
 - A guest gets 60 seconds to come back. Their hero sits by the fire, safe. The existing autopilot could play it later on.
 - A locked phone slows down after about a minute, so a locked host hands over early. If the host leaves, another device takes over from the last copy of the run. A saved run is about 14 KB at night 8, so sending one every few seconds is reasonable. The save covers the valley only, so a live cave or realm needs its own copy.
 - Group runs never touch the solo save.
+- Friends can be bots: `PLAY WITH A BOT` starts a group run at once with one or two of them and no link (`Fellowship.playWithHelpers`). A helper keeps by the player on trips, comes when called, and never decides when to go. With bots alone the world waits behind panels, as in a solo run.
 
 ### Measured with a Mac, an iPhone and an Apple TV
 

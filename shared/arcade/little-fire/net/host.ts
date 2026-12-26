@@ -102,6 +102,8 @@ export class HostGame {
     const { sim } = this, heard = sim.events.length, shake = sim.shake, was = sim.state;
     this.tick++;
     simStep();
+    // With bots alone there is nobody to tell.
+    if (!this.guests.length) { this.taps.length = 0; return; }
     for (const guest of this.guests) if (guest.stepped !== this.tick) this.wait(guest);
     const { x, y } = sim.local.body;
     for (const event of sim.events.slice(heard)) {

@@ -51,3 +51,21 @@ it.each([
 ] as [number, number, HeroClass[]][])("brings bots through the cavern of world %i on day %i", (world, day, classes) => {
   expect(through(world, day, classes)).toBe(true);
 });
+
+it("opens a gate underfoot the moment it counts as open, whichever room the group is in", () => {
+  const sim = new LittleFireSim({ width: 480, height: 270, hud: NO_HUD, standalone: true });
+  sim.standaloneSeed = 201;
+  sim.startGame("range");
+  sim.day = 13;
+  sim.discoverCave();
+  Object.assign(sim.hero, sim.caveEntrance!);
+  sim.enterCave();
+  const cave = sim.cave!, gate = cave.gates.find(g => !g.openFromFar && !g.lock && g.regionIndex === cave.sluice.index)!;
+  const shut = () => [...gate.tiles].some(tile => sim["caveMode"].closedGates().has(tile));
+  sim["caveMode"].clearedRegions.add(gate.regionIndex);
+  expect([sim.isCaveGateOpen(gate), shut()]).toEqual([false, true]);
+  const stamp = sim.stageGates;
+  // Its lake drains while the fight is in another room: nothing else changes.
+  cave.sluice.drained = true;
+  expect([sim.isCaveGateOpen(gate), shut(), sim.stageGates === stamp]).toEqual([true, false, false]);
+});

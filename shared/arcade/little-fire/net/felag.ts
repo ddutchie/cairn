@@ -6,7 +6,7 @@
  */
 import { hudFrame } from "../../pixel/hud";
 import { inRect, type Rect } from "../../pixel/ui";
-import type { HeroClass } from "../models";
+import { HERO_SPECS, type HeroClass } from "../models";
 import type { LittleFireSim } from "../sim";
 import { GROUP_HEROES, type Fellowship } from "./session";
 
@@ -23,7 +23,7 @@ export const BUBBLE_TICKS = 5 * SECOND, CALL_AGAIN = SECOND;
 export const LONG_WAIT = 60 * SECOND;
 
 export interface FelagButton extends Rect { id: string; label: string }
-export type FelagScreen = "closed" | "menu" | "wait" | "heroes" | "calls";
+export type FelagScreen = "closed" | "menu" | "helpers" | "wait" | "heroes" | "calls";
 
 export class Felag {
   /** What each hero said last, by player id, and the tick it was said. */
@@ -35,6 +35,7 @@ export class Felag {
   t = 0;
 
   private menu = false;
+  private helpers = false;
   private calls = false;
   private stage: Fellowship["stage"] = "off";
   /** When this player began to wait with nobody else there. */
@@ -57,7 +58,7 @@ export class Felag {
   get screen(): FelagScreen {
     const { stage, friends } = this.fellowship;
     if (stage === "playing") return this.calls ? "calls" : "closed";
-    if (stage === "off") return this.menu ? "menu" : "closed";
+    if (stage === "off") return !this.menu ? "closed" : this.helpers ? "helpers" : "menu";
     return friends.length > 1 ? "heroes" : "wait";
   }
   /** Whether it covers the title. */
@@ -68,6 +69,7 @@ export class Felag {
 
   show(): void {
     this.menu = true;
+    this.helpers = false;
     this.focus = 0;
     this.fellowship.note = "";
     this.sim.events.push("panel");
@@ -80,7 +82,7 @@ export class Felag {
       if (this.stage === "off") this.aloneAt = this.t;
       this.stage = stage;
       this.focus = 0;
-      this.calls = this.sure = false;
+      this.calls = this.sure = this.helpers = false;
       this.bubbles.clear();
       // Why it ended is told on the first screen.
       this.menu = stage !== "playing" && (this.menu || !!fellowship.note);
@@ -108,13 +110,22 @@ export class Felag {
 
   press(id: string): void {
     const { sim, fellowship } = this;
-    if (id.startsWith("hero:")) fellowship.choose(id.slice(5) as HeroClass);
+    if (id.startsWith("with:")) fellowship.playWithHelpers([id.slice(5) as HeroClass]);
+    else if (id.startsWith("hero:")) fellowship.choose(id.slice(5) as HeroClass);
     else if (id.startsWith("call:")) this.call(Number(id.slice(5)));
     else switch (id) {
       case "find": case "invite": fellowship.seek(id); break;
       case "wait": this.aloneAt = this.t; break;
       case "ready": this.ready(); break;
-      case "back": this.menu = this.calls = false; break;
+      case "back":
+        if (this.helpers) this.showHelpers(false);
+        else this.menu = this.calls = false;
+        break;
+      case "helpers":
+        if (GROUP_HEROES.includes(sim.heroClass)) this.showHelpers(true);
+        else fellowship.note = "THE HEARTH KEEPER WALKS ALONE";
+        break;
+      case "both": fellowship.playWithHelpers(this.others); break;
       case "leave": fellowship.leave(); break;
       case "alone":
         fellowship.leave();
@@ -129,6 +140,15 @@ export class Felag {
     }
     if (id !== "quit") this.sure = false;
     sim.events.push("select");
+  }
+
+  /** The heroes this player has not chosen on the title. */
+  private get others(): HeroClass[] { return GROUP_HEROES.filter(hero => hero !== this.sim.heroClass); }
+
+  private showHelpers(on: boolean): void {
+    this.helpers = on;
+    this.focus = 0;
+    this.fellowship.note = "";
   }
 
   private ready(): void {
@@ -180,7 +200,7 @@ export class Felag {
       else if (code === (this.sim.controllerMode === "remote" ? "KeyC" : "KeyE")) this.press("quit");
       return true;
     }
-    if (code === "Escape") { this.press(screen === "menu" ? "back" : "leave"); return true; }
+    if (code === "Escape") { this.press(screen === "menu" || screen === "helpers" ? "back" : "leave"); return true; }
     const step = way === "ArrowLeft" || way === "ArrowUp" ? -1 : way === "ArrowRight" || way === "ArrowDown" ? 1 : 0;
     if (screen === "heroes") {
       if (step && (way === "ArrowLeft" || way === "ArrowRight")) this.nextHero(step);
@@ -250,7 +270,7 @@ export class Felag {
       const at = [[alone, 0, wide], [left, 1, bw], [alone, 2, wide], [right, 1, bw], [middle, 1, bw]];
       return [
         ...CALLS.map((label, i) => ({ id: `call:${i}`, label, x: at[i][0], y: y + 5 + at[i][1] * 22, w: at[i][2], h: 19 })),
-        { id: "quit", label: !this.sure ? "LEAVE THE GROUP" : fellowship.hosting ? "SURE? IT ENDS FOR ALL" : "SURE? THEY GO ON", x: x + 24, y: y + h - 21, w: w - 48, h: 16 },
+        { id: "quit", label: !this.sure ? "LEAVE THE GROUP" : fellowship.helped ? "SURE? THE RUN ENDS" : fellowship.hosting ? "SURE? IT ENDS FOR ALL" : "SURE? THEY GO ON", x: x + 24, y: y + h - 21, w: w - 48, h: 16 },
       ];
     }
     const row = (...of: [id: string, label: string][]): FelagButton[] => {
@@ -258,9 +278,10 @@ export class Felag {
       const from = Math.round(cx - (bw * of.length + 6 * (of.length - 1)) / 2);
       return of.map(([id, label], i) => ({ id, label, x: from + i * (bw + 6), y: bottom - 20, w: bw, h: 20 }));
     };
-    if (screen === "menu") {
-      const list: [string, string][] = [["find", "FIND PLAYERS"], ["invite", "INVITE FRIENDS"], ["back", "BACK"]];
-      return list.map(([id, label], i) => ({ id, label, x: Math.round(cx - 60), y: bottom - 70 + i * 25, w: 120, h: 20 }));
+    if (screen === "menu" || screen === "helpers") {
+      const list: [string, string][] = screen === "menu" ? [["find", "FIND PLAYERS"], ["invite", "INVITE FRIENDS"], ["helpers", "PLAY WITH A BOT"], ["back", "BACK"]]
+        : [...this.others.map((hero): [string, string] => [`with:${hero}`, `A ${HERO_SPECS[hero].name}`]), ["both", "BOTH"], ["back", "BACK"]];
+      return list.map(([id, label], i) => ({ id, label, x: Math.round(cx - 60), y: bottom - 95 + i * 25, w: 120, h: 20 }));
     }
     if (screen === "wait") return this.longWait ? row(["wait", "KEEP WAITING"], ["alone", "PLAY ALONE"]) : row(["leave", "LEAVE"]);
     if (screen !== "heroes") return [];

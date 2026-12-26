@@ -56,6 +56,9 @@ export function drawFelag(f: PanelsFrame, felag: Felag): void {
   if (screen === "menu") {
     line("UP TO THREE HEROES ROUND ONE FIRE", 23);
     line(fellowship.note || "ONE RANGER, ONE MYSTIC, ONE WARDEN", 34, fellowship.note ? RED : DIM);
+  } else if (screen === "helpers") {
+    line(`WHO WALKS WITH YOUR ${HERO_SPECS[s.heroClass].name}?`, 23);
+    line("A RUN WITH BOTS IS NOT SAVED", 34, DIM);
   } else if (screen === "wait") {
     line(felag.longWait ? "NO WORD YET" : `SENDING WORD ON THE WIND${".".repeat(1 + (s.calm ? 2 : (felag.t >> 5) % 3))}`, 23);
     if (felag.longWait) line("KEEP WAITING, OR LIGHT YOUR OWN FIRE", 34, DIM);

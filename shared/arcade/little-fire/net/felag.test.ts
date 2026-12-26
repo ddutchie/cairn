@@ -206,3 +206,63 @@ describe("quick calls", () => {
     expect([...host.sim.felag!.bubbles.values()].filter(b => b.text !== "HELP")).toEqual([]);
   }, 20_000);
 });
+
+describe("a run with bots", () => {
+  /** From the title by touch, with `who` as helper. */
+  const helped = (who: string) => {
+    const group = devices([1, 1]), { all: [a], pass } = group;
+    a.sim.heroClass = "range";
+    const way = a.sim.felagButtonRect()!;
+    a.sim.down(way.x + 5, way.y + 5); a.sim.up();
+    touch(a.sim, "helpers");
+    touch(a.sim, who);
+    pass(1);
+    return { ...group, a };
+  };
+
+  it("starts at once with nobody looked for, waits behind the player's panels, and ends without a word to the app", () => {
+    const { a: { sim, fellowship, wishes }, pass } = helped("with:melee");
+    expect([sim.state, sim.day, sim.felag!.screen, sim.players.map(p => p.heroClass)]).toEqual(["play", 1, "closed", ["range", "melee"]]);
+    sim.storyCard = null;
+    const friend = sim.players[1].body, from = { x: friend.x, y: friend.y };
+    pass(6);
+    expect(Math.hypot(friend.x - from.x, friend.y - from.y)).toBeGreaterThan(20);
+    sim.showMap = true;
+    const { cycleTick } = sim;
+    pass(2);
+    expect(sim.cycleTick).toBe(cycleTick);
+    sim.showMap = false;
+    pass(1);
+    expect(sim.cycleTick).toBeGreaterThan(cycleTick);
+    sim.felag!.callOut();
+    touch(sim, "quit"); touch(sim, "quit");
+    expect([fellowship.stage, sim.state, sim.players.length, wishes]).toEqual(["off", "title", 1, []]);
+  });
+
+  it("brings the bot when it is called", () => {
+    const { a: { sim }, pass } = helped("with:magic"), friend = sim.players[1].body;
+    sim.storyCard = null;
+    Object.assign(sim.hero, { x: -60, y: 60 });
+    Object.assign(friend, { x: 160, y: -120 });
+    sim.felag!.callOut();
+    touch(sim, "call:1");
+    pass(8);
+    expect(Math.hypot(friend.x - sim.hero.x, friend.y - sim.hero.y)).toBeLessThan(60);
+  });
+
+  it("gives way to an invitation, and is not on offer to the Hearth Keeper", () => {
+    const { a, all: [, b], pass } = helped("both");
+    expect(a.sim.players.length).toBe(3);
+    b.fellowship.seek();
+    pass(0.5);
+    a.fellowship.hear({ type: "link", is: "found", me: "p0" });
+    pass(0.5);
+    expect([a.fellowship.stage, a.fellowship.helped, a.sim.state, a.sim.players.length]).toEqual(["gathering", false, "title", 1]);
+
+    b.fellowship.leave();
+    b.sim.heroClass = "keeper";
+    b.sim.felag!.show();
+    touch(b.sim, "helpers");
+    expect([b.sim.felag!.screen, b.fellowship.note]).toEqual(["menu", "THE HEARTH KEEPER WALKS ALONE"]);
+  });
+});

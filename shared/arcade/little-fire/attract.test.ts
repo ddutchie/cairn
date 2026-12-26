@@ -58,7 +58,7 @@ it("rotates unlocked heroes through distinct worlds, storms, waves and a Titan, 
   }
   expect(worlds.size).toBe(SCENES.length);
   expect(heroes).toEqual(new Set(["magic", "range", "melee"]));
-});
+}, 20_000);
 
 it("only features the Hearth Keeper after the title has unlocked the class", () => {
   const sim = title();

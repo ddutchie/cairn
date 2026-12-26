@@ -224,7 +224,7 @@ export class CaveMode {
 
   /** Cached set of tile keys currently blocked by closed gates (invalidated when gate state changes). */
   private closedGateTiles = new Set<number>();
-  private closedGateStamp = "";
+  private closedGateStamp = -1;
 
   private lastGateSound = -1;
 
@@ -1365,25 +1365,27 @@ export class CaveMode {
     return true;
   }
 
-  /** The part of the route stamps that changes when a gate may have opened or shut. */
-  gateStamp(): string {
-    const cave = this.cave!;
-    const unbarred = cave.gates.reduce((acc, g) => acc + (g.unbarred ? 1 : 0), 0);
-    return `${cave.index}|${this.cavePathOpen}|${this.collectedKeys.size}|${unbarred}`;
+  /** Which gates are open, a bit for each: it changes exactly when one opens or shuts. */
+  private get openGates(): number {
+    const { gates } = this.cave!;
+    let open = 0;
+    for (let i = 0; i < gates.length; i++) if (this.isCaveGateOpen(gates[i])) open |= 1 << i;
+    return open;
   }
+
+  /** The part of the route stamps that changes when a gate has opened or shut. */
+  gateStamp(): string { return `${this.openGates}`; }
 
   /** Forget every route, so the next request builds a fresh one. */
   private resetRoutes(): void {
-    this.closedGateStamp = "";
+    this.closedGateStamp = -1;
     this.ctx.resetRoutes();
   }
 
   closedGates(): ReadonlySet<number> {
     const cave = this.cave;
     if (!cave) return this.closedGateTiles;
-    let unbarredMask = 0;
-    for (let i = 0; i < cave.gates.length; i++) if (cave.gates[i].unbarred) unbarredMask |= (1 << (i & 30));
-    const stamp = `${cave.index}|${this.cavePathOpen}|${this.collectedKeys.size}|${unbarredMask}|${cave.gates.length}`;
+    const stamp = this.openGates;
     if (stamp !== this.closedGateStamp) {
       this.closedGateStamp = stamp;
       this.closedGateTiles.clear();
