@@ -513,6 +513,9 @@ export class CaveMode {
     return Math.abs(hero.x - r.x) < r.width - 6 && Math.abs(hero.y - r.origin) < r.depth - 12 && onRegionStory(r, hero.z);
   }
 
+  /** The chamber the hero stands in; -1 on the way between two. */
+  get chamber(): number { return this.cave ? this.cave.regions.findIndex(region => this.standsIn(region)) : -1; }
+
   /**
    * One chamber at a time is the fight, wherever the group is spread. It stays so while anyone
    * stands in it, unless it is won and a friend's isn't; walking into a new one always starts it.

@@ -44,6 +44,21 @@ describe("two players at one screen", () => {
     expect(c.views.length - changes).toBeLessThanOrEqual(2);
   });
 
+  it("shows a camp's card to the one who traded, and puts it away when they walk off", () => {
+    const c = couch();
+    c.begin();
+    const camp = c.first.sim.npcs[0];
+    c.put([-300, 60], [camp.x + 25, camp.y]); c.pass(1);
+    const { sim } = c.second;
+    expect([c.first.sim.hears(camp), sim.hears(camp)]).toEqual([false, true]);
+    sim.npcUnlock = { npc: sim.npcs[0], reward: "" };
+    c.pass(1);
+    expect(sim.npcUnlock).not.toBeNull();
+    expect(c.first.sim.npcUnlock).toBeNull();
+    c.put([-300, 60], [camp.x + 200, camp.y]); c.pass(1);
+    expect(sim.npcUnlock).toBeNull();
+  });
+
   it("gives the screen back when either leaves", () => {
     for (const who of ["first", "second"] as const) {
       const c = couch();

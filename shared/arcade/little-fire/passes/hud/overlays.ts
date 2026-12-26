@@ -293,7 +293,7 @@ export function drawWorldOverlays(f: OverlaysFrame & ValleyFrame): void {
     const tag = n.level > 0 ? `${n.name} · LV${n.level}${stackTag}` : `${n.name} · ${n.title}`;
     f.textC(tag, sp.x, sp.y - 4, n.level > 0 && n.stackFuel < 32 ? "#ff9e44" : n.accent);
 
-    if (n.sayTimer > 0 || s.distFromView(n.fireX, n.fireY) < 62) {
+    if ((n.sayTimer > 0 && s.hears(n)) || s.distFromView(n.fireX, n.fireY) < 62) {
       f.speechBubble(sp.x, sp.y - 18, n.say, {
         border: n.accent,
         borderAlpha: 0.6,
@@ -312,7 +312,7 @@ export function drawWorldOverlays(f: OverlaysFrame & ValleyFrame): void {
     if (sp) {
       const tag = `${nm.name} · ${nm.tradedToday ? "TRADED" : nm.offerLabel}`;
       f.textC(tag, sp.x, sp.y - 4, nm.accent);
-      if (nm.sayTimer > 0 || s.distFromView(nm.fireX, nm.fireY) < 68) {
+      if ((nm.sayTimer > 0 && s.hears(nm)) || s.distFromView(nm.fireX, nm.fireY) < 68) {
         f.speechBubble(sp.x, sp.y - 18, nm.say, {
           border: nm.accent,
           borderAlpha: 0.65,

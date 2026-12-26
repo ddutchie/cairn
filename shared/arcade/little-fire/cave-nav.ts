@@ -22,6 +22,13 @@ export function caveSurfaceAt<T extends Cell>(floor: ReadonlyMap<number, T>, dec
   return deck && z !== undefined && z >= deck.z - CAVE_STEP ? deck : floor.get(key);
 }
 
+/** The route-field node a walker at height `z` stands on at (x, y). */
+export function caveNodeAt(floor: Floor, decks: Decks, x: number, y: number, z?: number): number {
+  const key = caveCellKey(Math.floor(x / CAVE_TILE), Math.floor(y / CAVE_TILE));
+  const deck = decks.get(key);
+  return deck && caveSurfaceAt(floor, decks, key, z) === deck ? key + DECK_NODE : key;
+}
+
 /** Half-width of the solid lip on each side of a cliff edge. Wider than any single move step. */
 const RIM = 3;
 
@@ -233,12 +240,13 @@ export class CaveFlow {
   }
 
   /**
-   * `from` (a walker's position) ends the flood `slack` steps past the walker's tile: the field fills
+   * `from` (a walker's position) ends the flood `slack` steps past the walker's node (under a bridge, the
+   * passage they stand in and not the deck over them): the field fills
    * outward from the goal, so nothing further on is ever read by `next` from there. A walker it never
    * reaches (another level) still gets the whole radius.
    */
   build(floor: Floor, goalX: number, goalY: number, radius: number, open: (column: number, row: number) => boolean,
-    decks: Decks = NO_DECKS, goalZ?: number, from?: { x: number; y: number; slack: number }): void {
+    decks: Decks = NO_DECKS, goalZ?: number, from?: { x: number; y: number; z?: number; slack: number }): void {
     const dist = this.dist;
     dist.clear();
     const gc = Math.floor(goalX / CAVE_TILE), gr = Math.floor(goalY / CAVE_TILE);
@@ -275,7 +283,8 @@ export class CaveFlow {
     order.push(start);
     queue[0] = start;
     let tail = 1;
-    const fromT = from ? grid.indexOf(caveCellKey(Math.floor(from.x / CAVE_TILE), Math.floor(from.y / CAVE_TILE))) : -2;
+    const fromKey = from ? caveNodeAt(floor, decks, from.x, from.y, from.z) : -1;
+    const fromNode = !from ? -2 : fromKey >= DECK_NODE ? grid.indexOf(fromKey - DECK_NODE) + tiles : grid.indexOf(fromKey);
     for (let i = 0; i < tail; i++) {
       const node = queue[i];
       const d = value[node];
@@ -301,7 +310,7 @@ export class CaveFlow {
           seen[nn] = stamp;
           value[nn] = d + 1;
           order.push(nn);
-          if (nt === fromT) radius = Math.min(radius, d + 1 + from!.slack);
+          if (nn === fromNode) radius = Math.min(radius, d + 1 + from!.slack);
           queue[tail++] = nn;
         }
       }

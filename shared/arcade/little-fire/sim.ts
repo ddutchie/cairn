@@ -285,6 +285,9 @@ export interface WandererCamp {
 
 export type NpcTradeAction = "upgrade" | "topup";
 
+/** How near a hero in a group stands to a camp's keeper to be talking to them. */
+const TALK_RANGE = 90;
+
 export interface NpcUnlock {
   npc: WandererCamp;
   reward: string;
@@ -2530,6 +2533,17 @@ export class LittleFireSim implements RendererPort {
   npcUpgradeCost(...args: Parameters<WandererSystem["npcUpgradeCost"]>) { return this.wandererSystem.npcUpgradeCost(...args); }
   npcTradeOptions(...args: Parameters<WandererSystem["npcTradeOptions"]>) { return this.wandererSystem.npcTradeOptions(...args); }
   npcTradeLayout(...args: Parameters<WandererSystem["npcTradeLayout"]>) { return this.wandererSystem.npcTradeLayout(...args); }
+  /** Whether whoever plays on this device is near enough to be the one spoken to. Alone, everyone is. */
+  hears(at: { x: number; y: number }): boolean {
+    const { body } = this.local;
+    return !this.shared || Math.hypot(body.x - at.x, body.y - at.y) < TALK_RANGE;
+  }
+  /** A group's world runs on behind a camp's panel or card, so walking off closes them. */
+  private leaveTalk(): void {
+    if (this.npcTrade && !this.hears(this.npcTrade)) this.npcTrade = null;
+    if (this.npcUnlock && !this.hears(this.npcUnlock.npc)) this.npcUnlock = null;
+    if (this.nomadTrade && !this.hears(this.nomadTrade)) this.nomadTrade = null;
+  }
   /**
    * Close the upgrade card. If the camp can be upgraded again with the wood in hand, go
    * straight back to its trade panel (the close-up stays) instead of pulling away, so a
@@ -4755,6 +4769,7 @@ export class LittleFireSim implements RendererPort {
 
   /** Advance particles and sky bolts together (used on active play and held-world frames). */
   private stepAmbientFx(): void {
+    if (this.shared) this.leaveTalk();
     this.particleSystem.stepParticles();
     this.stepSkyBolts();
   }
@@ -5192,6 +5207,13 @@ export class LittleFireSim implements RendererPort {
   private hasClearAttackLine(x: number, y: number): boolean {
     return this.stageSystem.lineIsClear(this.hero.x, this.hero.y, x, y);
   }
+
+  /** Whether a cave or realm tile lets a walker through: no solid body, pit, shut gate or flood on it. */
+  stageTileOpen(column: number, row: number): boolean { return this.stageSystem.tileOpen(column, row); }
+  /** The cavern chamber the hero stands in; -1 on the way between two. */
+  get heroChamber(): number { return this.caveMode.chamber; }
+  /** Changes whenever a gate of the cavern does. */
+  get stageGates(): string { return this.caveMode.gateStamp(); }
 
   /** `z` is the walker's height in the cavern: it decides whether a bridge deck or the passage under it is underfoot. */
   canWalkTo(x: number, y: number, climber = false, z?: number): boolean {

@@ -97,7 +97,7 @@ export class StageSystem {
   }
 
   /** Cheap per-tile veto for cave routing: closed encounter gates and the flooded crossing. */
-  private tileOpen(column: number, row: number): boolean {
+  tileOpen(column: number, row: number): boolean {
     const stage = this.ctx.stage!;
     const key = caveCellKey(column, row);
     if (stage.blocked.has(key) || stage.pits?.has(key) || stage.potTiles.get(key)?.broken === false) return false;
@@ -149,7 +149,7 @@ export class StageSystem {
         const k = caveCellKey(c, r);
         return !blocked.has(k) && !pits?.has(k) && potTiles.get(k)?.broken !== false && !closedGates.has(k) && !(crossing && crossing.has(k)) && !avoid.has(k);
       }, decks, hero.z,
-        { x: hero.x, y: hero.y, slack: 8 });
+        { x: hero.x, y: hero.y, z: hero.z, slack: 8 });
     }
     const next = way.heroFlow.next(floor, hero.x, hero.y, 2, decks, hero.z);
     if (next) return next;

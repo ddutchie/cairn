@@ -1,7 +1,8 @@
 import { outOfBladeReach, titanBrain } from "./foes";
-import { CAVE_TILE, caveTileKey } from "./cave";
+import { caveTileKey } from "./cave";
 import { caveSurfaceAt } from "./cave-nav";
 import { CAVE_STEP } from "./cave-relief";
+import { caveRoutes } from "./cave-routes";
 import { trapHoldsWay } from "./cave-traps";
 /**
  * Competent-player autopilot for A Little Fire (shared, deterministic).
@@ -17,7 +18,6 @@ import { trapHoldsWay } from "./cave-traps";
  * firing, so the policy only decides where to stand and when to spend wood.
  */
 import { FALLEN_TICKS, LIFT_REACH } from "./group";
-import type { HeroBody } from "./player";
 import { RoomBot } from "./realm-bot";
 import { isSnowy, weatherForDay } from "./weather";
 import { HERO_SPECS, type HeroClass } from "./models";
@@ -489,50 +489,52 @@ function crossesDrop(sim: LittleFireSim, to: { x: number; y: number }): boolean 
   return false;
 }
 
+type Spot = { x: number; y: number };
+type Foe = LittleFireSim["enemies"][number];
+
 /** One frame of the cave bot's choices (before `sim.step()`): drain the lake, chase the nearest foe or travel on. */
 export function caveBotStep(sim: LittleFireSim): void {
-  if (sim.canDrainCaveLake || sim.nearbyGateLever) sim.performAction();
+  if (sim.canDrainCaveLake || sim.nearbyGateLever || sim.nearbyCrackedWall) sim.performAction();
   // Prefer foes on the hero's current story so the bot doesn't stare through a bridge deck
   // at a lower-chasm enemy; if the only remaining foe is on another story, route via 3D stairs.
-  let foe: (typeof sim.enemies)[number] | undefined;
-  let bestScore = Infinity;
-  for (const e of sim.enemies) {
-    if (e.hp <= 0) continue;
-    const sameStory = Math.abs(foeStoryZ(sim, e) - sim.hero.z) <= 12;
-    const score = Math.hypot(e.x - sim.hero.x, e.y - sim.hero.y) + (sameStory ? 0 : 1200);
-    if (score < bestScore) { bestScore = score; foe = e; }
-  }
-  // A troupe's bones keep rising while its shaman lives (foes/skeleton.ts): go for the caller first.
+  const routes = caveRoutes(sim);
+  const seen = (e: Foe) => (sim as unknown as { hasClearAttackLine(x: number, y: number): boolean }).hasClearAttackLine(e.x, e.y);
+  const far = (e: Foe) => Math.hypot(e.x - sim.hero.x, e.y - sim.hero.y);
+  const sameStory = (e: Foe) => Math.abs(foeStoryZ(sim, e) - sim.hero.z) <= 12;
+  const awake = sim.enemies.filter(e => e.hp > 0)
+    .map(e => ({ e, score: far(e) + (sameStory(e) ? 0 : 1200) })).sort((a, b) => a.score - b.score);
+  // One behind a shut gate or up on a ledge with no way to it is only worth a shot from here.
+  let foe = awake.find(({ e }) => routes.nearest(e, foeStoryZ(sim, e)) || (sameStory(e) && far(e) < sim.heroAttackRange && seen(e)))?.e;
+  // A troupe's bones keep rising while its shaman lives (foes/skeleton.ts): go for the caller first, close enough
+  // that shots find it whenever the bones are down.
+  let caller: Foe | undefined;
   if (foe?.kind === "skeleton") {
-    let caller: typeof foe | undefined;
     for (const e of sim.enemies) {
-      if (e.kind === "shaman" && e.hp > 0 && Math.abs(e.z - sim.hero.z) <= 12 &&
+      if (e.kind === "shaman" && e.hp > 0 && routes.nearest(e, foeStoryZ(sim, e)) &&
         (!caller || Math.hypot(e.x - sim.hero.x, e.y - sim.hero.y) < Math.hypot(caller.x - sim.hero.x, caller.y - sim.hero.y))) caller = e;
     }
     if (caller) foe = caller;
   }
-  if (!foe) {
-    const travel = caveTravelTarget(sim);
-    const drop = sim.nearbyCaveDrop;
-    if (drop && Math.hypot(travel.x - drop.lipX, travel.y - drop.lipY) < 24) {
-      sim.performAction();
-    }
-    sim.moveTarget = travel;
+  // The room stays shut while any is left: wait as near to it as the floor goes.
+  if (!foe && awake.length && !sim.cave!.cleared) {
+    sim.moveTarget = routes.next(awake[0].e, undefined, 160);
+  } else if (!foe) {
+    sim.moveTarget = caveTravelTarget(sim);
   } else if (Math.abs(foeStoryZ(sim, foe) - sim.hero.z) > 12) {
     // Target is on another story: use 3D stair-aware routing to climb up or down to its level.
-    sim.moveTarget = caveDetourTarget(sim, foe, foeStoryZ(sim, foe));
+    sim.moveTarget = routes.next(foe, foeStoryZ(sim, foe));
   } else {
     const dx = foe.x - sim.hero.x;
     const dy = foe.y - sim.hero.y;
     const dist = Math.hypot(dx, dy) || 1;
     const minimum = titanBrain(foe)?.slamWindup ? 85 : sim.heroClass === "melee" ? 0 : 44;
     // Keep closing while rock blocks the shot, routing around corners with 3D BFS instead of walking into walls.
-    const sighted = (sim as unknown as { hasClearAttackLine(x: number, y: number): boolean }).hasClearAttackLine(foe.x, foe.y);
+    const sighted = seen(foe) && !routes.stalemate(foe);
     // Out of sight it closes in even inside the kiting distance: backing off from a foe it can't hit stalls the fight.
-    const direction = !sighted ? 1 : dist < minimum ? -1 : dist > sim.heroAttackRange * 0.88 ? 1 : 0;
+    const direction = !sighted ? 1 : dist < minimum ? -1 : dist > (caller ? Math.min(52, sim.heroAttackRange * 0.88) : sim.heroAttackRange * 0.88) ? 1 : 0;
     // Shots carry over a ledge but feet don't: route round when the straight walk crosses a drop.
     sim.moveTarget = direction > 0
-      ? (!sighted || crossesDrop(sim, foe) ? caveDetourTarget(sim, foe, foeStoryZ(sim, foe)) : { x: foe.x, y: foe.y })
+      ? (!sighted || crossesDrop(sim, foe) ? routes.next(foe, foeStoryZ(sim, foe)) : { x: foe.x, y: foe.y })
       : direction < 0 ? { x: sim.hero.x - 24 * dx / dist, y: sim.hero.y - 24 * dy / dist }
       : null;
   }
@@ -550,8 +552,12 @@ export class TripBot {
     const fallen = sim.shared && sim.players.find(p => p.fallen && Math.hypot(p.body.x - h.x, p.body.y - h.y) < 420);
     if (fallen) {
       const { x, y, z } = fallen.body;
-      sim.moveTarget = Math.hypot(x - h.x, y - h.y) <= LIFT_REACH - 6 ? null : sim.cave ? caveDetourTarget(sim, { x, y }, z) : { x, y };
-      return;
+      const way = Math.hypot(x - h.x, y - h.y) <= LIFT_REACH - 6 ? null : sim.cave ? toFriend(sim, { x, y, z }) : { x, y };
+      // With no way to them yet, the fight and the levers come first.
+      if (way !== "none") {
+        sim.moveTarget = way;
+        return;
+      }
     }
     if (sim.realm) {
       if (sim.realm.rooms) this.rooms.step(sim);
@@ -667,123 +673,6 @@ export function playDay(sim: LittleFireSim, bot: Autopilot): NightReport {
 }
 
 
-type CavePoint = { x: number; y: number };
-interface BotRoute {
-  cave: LittleFireSim["cave"];
-  destination: number;
-  terrain: string;
-  steps: CavePoint[];
-  at: number;
-  /** The step being walked to, the closest the hero has come to it, and when it last got closer. */
-  progress: { step: number; best: number; since: number };
-  /** Tiles a step stuck on (a solid body grazing the way), left out when the route is searched again. */
-  avoid: Set<number>;
-}
-const wardRoutes = new WeakMap<HeroBody, BotRoute>();
-/** Ticks the hero may go without getting closer to a step before the bot routes round it. */
-const ROUTE_STUCK = 45;
-/** Ticks before a route that found no way is searched again (a gate may have opened since). */
-const ROUTE_RETRY = 30;
-
-function caveDetourTarget(sim: LittleFireSim, destination: CavePoint, goalZ?: number): CavePoint {
-  const key = caveTileKey(destination.x, destination.y);
-  const goalKey = goalZ !== undefined ? key * 1024 + Math.round(goalZ) : key;
-  const cached = wardRoutes.get(sim.hero);
-  // Draining the sluice lowers its stairs, unbarring opens gates, and a collapse drops its floor.
-  const unbarred = sim.cave?.gates.reduce((n, g) => n + (g.unbarred ? 1 : 0), 0) ?? 0;
-  const terrain = `${sim.cave?.sluice.drained}|${sim.cave?.collapses}|${unbarred}`;
-  const same = !!cached && cached.cave === sim.cave && cached.destination === goalKey && cached.terrain === terrain;
-  // A hero that gets no closer to a step (a lever or pillar grazing the way, which tiles don't show) routes round that step's tile.
-  let avoid = new Set<number>();
-  if (same && cached) {
-    avoid = cached.avoid;
-    const progress = cached.progress;
-    const step = cached.steps[0];
-    const stepKey = step ? caveTileKey(step.x, step.y) : -1;
-    const d = step ? Math.hypot(sim.hero.x - step.x, sim.hero.y - step.y) : 0;
-    // Jittering on the spot (two routers pulling different ways) is no progress either.
-    if (stepKey !== progress.step || d < progress.best - 1) Object.assign(progress, { step: stepKey, best: d, since: sim.animT });
-    else if (step && sim.animT - progress.since >= ROUTE_STUCK) {
-      avoid.add(caveTileKey(cached.steps[0].x, cached.steps[0].y));
-      cached.steps = [];
-      cached.at = -Infinity;
-    }
-  }
-  // An empty route is retried now and then: it may have been searched while a gate was still shut.
-  const stale = !!cached && !cached.steps.length && sim.animT - cached.at >= ROUTE_RETRY
-    && Math.hypot(sim.hero.x - destination.x, sim.hero.y - destination.y) > 18;
-  if (same && cached && (cached.steps.length || !stale)) {
-    // A step on the hero's own tile is done: the hero's router stops at a goal tile, short of its centre.
-    const here = caveTileKey(sim.hero.x, sim.hero.y);
-    while (cached.steps.length && (Math.hypot(sim.hero.x - cached.steps[0].x, sim.hero.y - cached.steps[0].y) < 2.5
-      || (cached.steps.length > 1 && caveTileKey(cached.steps[0].x, cached.steps[0].y) === here))) cached.steps.shift();
-    return cached.steps[0] ?? destination;
-  }
-
-  const room = sim.caveRoom!;
-  const armedCollapse = new Set<number>();
-  for (const trap of sim.cave?.traps ?? []) {
-    if (trap.kind === "collapse" && trap.state === "armed") {
-      for (const cell of trap.lane) armedCollapse.add(caveTileKey(cell.x, cell.y));
-    }
-  }
-  const startKey = caveTileKey(sim.hero.x, sim.hero.y);
-  const startDeck = room.decks.get(startKey);
-  const start = startDeck && sim.hero.z >= startDeck.z - 6 ? startDeck : room.floor.get(startKey);
-  type Node = { x: number; y: number; z: number; key: number; id: string };
-  const startId = start ? `${startKey}:${start.z}` : "";
-  const isGoal = (x: number, y: number, k: number, z: number) =>
-    (k === key || Math.hypot(x + 6 - destination.x, y + 6 - destination.y) <= 18)
-    && (goalZ === undefined || Math.abs(z - goalZ) <= 9);
-  const search = (respectTraps: boolean) => {
-    const queue: Node[] = start ? [{ x: start.x, y: start.y, z: start.z, key: startKey, id: startId }] : [];
-    const parents = new Map<string, string | null>();
-    const nodes = new Map<string, Node>();
-    if (start) {
-      parents.set(startId, null);
-      nodes.set(startId, queue[0]);
-    }
-    let found: string | null = null;
-    for (let i = 0; i < queue.length && !found; i++) {
-      const cur = queue[i];
-      if (isGoal(cur.x, cur.y, cur.key, cur.z)) { found = cur.id; break; }
-      for (const [dx, dy] of [[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]]) {
-        const nextKey = caveTileKey(cur.x + dx, cur.y + dy);
-        // The hero's own router steps round pressure plates and cracked flags, so the bot's route must too.
-        if (respectTraps && (armedCollapse.has(nextKey) || avoid.has(nextKey) || sim.cave?.trapAvoid.has(nextKey)) && nextKey !== key) continue;
-        for (const cell of [room.decks.get(nextKey), room.floor.get(nextKey)]) {
-          if (!cell || Math.abs(cell.z - cur.z) > 6) continue;
-          const nextId = `${nextKey}:${cell.z}`;
-          if (parents.has(nextId)) continue;
-          if (!sim.canWalkTo(cell.x + 6, cell.y + 6, false, cell.z) ||
-            !sim.canWalkTo(cur.x + 6 + dx / 2, cur.y + 6 + dy / 2, false, cur.z)) continue;
-          const node: Node = { x: cell.x, y: cell.y, z: cell.z, key: nextKey, id: nextId };
-          parents.set(nextId, cur.id);
-          nodes.set(nextId, node);
-          if (isGoal(cell.x, cell.y, nextKey, cell.z)) { found = nextId; break; }
-          queue.push(node);
-        }
-      }
-    }
-    return { found, parents, nodes };
-  };
-  let res = search(true);
-  if (!res.found) res = search(false);
-  const { found: goalId, parents, nodes } = res;
-  const steps: CavePoint[] = [];
-  for (let next = goalId; next && parents.get(next) !== null; next = parents.get(next)!) {
-    const cell = nodes.get(next)!;
-    steps.push({ x: cell.x + 6, y: cell.y + 6 });
-  }
-  steps.reverse();
-  if (start && sim.canWalkTo(start.x + 6, start.y + 6, false, start.z) && Math.hypot(sim.hero.x - start.x - 6, sim.hero.y - start.y - 6) > 2.5) {
-    steps.unshift({ x: start.x + 6, y: start.y + 6 });
-  }
-  wardRoutes.set(sim.hero, { cave: sim.cave, destination: goalKey, terrain, steps, at: sim.animT, avoid,
-    progress: { step: -1, best: Infinity, since: sim.animT } });
-  return steps[0] ?? destination;
-}
-
 /**
  * The region the bot walks toward after clearing `cave.index`: the main onward edge, else any onward edge, else
  * (a dead end) back along the incoming edge to its other endpoint. Null when the room has no non-shortcut edge.
@@ -796,91 +685,111 @@ export function caveTravelRegion(cave: { index: number; edges: readonly { from: 
   return incoming ? incoming.from : null;
 }
 
-/** Follow the 2D cavern graph toward the Sanctum chest once the active encounter is clear. */
-export function caveTravelTarget(sim: LittleFireSim): { x: number; y: number } {
-  const cave = sim.cave!;
+/** How far off the last clear tile before something to touch may be: pots and pillars crowd some of them. */
+const CRAMPED = 48;
+
+type Step = { to: number; drop?: NonNullable<LittleFireSim["cave"]>["drops"][number] };
+
+/**
+ * The way to a room that will do: one the hero can walk to if there is any, else the first room and
+ * the first one-way drop on the way there over the ways open now.
+ */
+function roomStep(sim: LittleFireSim, wanted: (room: number) => boolean): Step | null {
+  const cave = sim.cave!, routes = caveRoutes(sim), here = routes.room;
+  if (wanted(here)) return null;
+  const near = cave.regions.findIndex((_, i) => wanted(i) && routes.canReach(i));
+  if (near >= 0) return { to: near };
+  const seen = new Set<number>([here]);
+  const firstStep = new Map<number, Step>();
+  const q = [here];
+  for (let qi = 0; qi < q.length; qi++) {
+    const u = q[qi];
+    for (const e of cave.edges) {
+      let v = -1;
+      let drop: Step["drop"];
+      if (e.oneWay || e.kind === "drop") {
+        if (e.from !== u) continue;
+        v = e.to;
+        drop = cave.drops.find(d => d.fromRegion === e.from && d.toRegion === e.to);
+        if (!drop) continue;
+      } else if (e.from === u) {
+        const gate = cave.gates.find(g => g.regionIndex === e.from && g.toRegion === e.to);
+        const lockedByKey = !!gate?.lock && !gate.openFromFar && !sim.hasCaveKey(gate.lock);
+        const barredFar = !!gate?.openFromFar && !gate.unbarred;
+        if (lockedByKey || barredFar || (gate && u === here && !sim.isCaveGateOpen(gate))) continue;
+        v = e.to;
+      } else if (e.to === u) {
+        const gate = cave.gates.find(g => g.regionIndex === e.from && g.toRegion === e.to);
+        if (gate && !sim.isCaveGateOpen(gate)) continue;
+        v = e.from;
+      }
+      // Open on the map, but a bridge end can still be shut off from this side.
+      if (v < 0 || seen.has(v) || (u === here && !drop && !routes.canReach(v))) continue;
+      seen.add(v);
+      const before = u === here ? null : firstStep.get(u)!;
+      const step = before ? { to: before.to, drop: before.drop ?? drop } : { to: v, drop };
+      firstStep.set(v, step);
+      if (wanted(v)) return step;
+      q.push(v);
+    }
+  }
+  return null;
+}
+
+/** Over the lip of a drop: walk to it, and go. */
+function takeDrop(sim: LittleFireSim, drop: NonNullable<Step["drop"]>): Spot | null {
+  const lip = { x: drop.lipX, y: drop.lipY }, near = sim.nearbyCaveDrop;
+  if (near && Math.hypot(near.lipX - lip.x, near.lipY - lip.y) < 24) sim.performAction();
+  return caveRoutes(sim).next(lip);
+}
+
+/** The way to a fallen friend, down a drop if need be; "none" while there is no way. */
+function toFriend(sim: LittleFireSim, at: Spot & { z: number }): Spot | "none" {
+  const way = caveRoutes(sim).next(at, at.z);
+  if (way) return way;
+  const { regions } = sim.cave!;
+  const off = (r: { x: number; origin: number }) => Math.hypot(r.x - at.x, r.origin - at.y);
+  const room = regions.reduce((best, r, i) => off(r) < off(regions[best]) ? i : best, 0);
+  const step = roomStep(sim, idx => idx === room);
+  return (step?.drop && takeDrop(sim, step.drop)) || "none";
+}
+
+/** Follow the 2D cavern graph toward the Sanctum chest once the active encounter is clear; null to stay put. */
+export function caveTravelTarget(sim: LittleFireSim): Spot | null {
+  const cave = sim.cave!, routes = caveRoutes(sim), here = routes.room;
   const { x, y } = sim.hero;
-  const ward = cave.wards[cave.index];
-  const sluiceHere = cave.sluice.index === cave.index;
-  if (sluiceHere && !cave.sluice.drained) return caveDetourTarget(sim, cave.sluice);
-  if (ward && !ward.lit) return caveDetourTarget(sim, ward);
+  const ward = cave.wards[here];
+  if (cave.sluice.index === here && !cave.sluice.drained) return routes.next(cave.sluice, undefined, CRAMPED);
+  if (ward && !ward.lit) return routes.next(ward, undefined, CRAMPED);
   // If we're on the far side of a barred gate, pull its lever first so shortcuts open.
-  const leverHere = cave.gates.find(g => g.openFromFar && !g.unbarred && g.lever && g.toRegion === cave.index);
-  if (leverHere?.lever) return caveDetourTarget(sim, leverHere.lever);
+  const leverHere = cave.gates.find(g => g.openFromFar && !g.unbarred && g.lever && g.toRegion === here);
+  if (leverHere?.lever) return routes.next(leverHere.lever, leverHere.lever.z, CRAMPED);
 
   const sanctumIdx = cave.regions.length - 1;
-  const atSanctum = cave.index === sanctumIdx;
-
-  // Graph BFS over currently traversable edges (including one-way drops!) toward sanctum,
-  // or toward an uncollected key room if a main gate ahead is locked by that key.
-  const findNextStep = (goalPredicate: (roomIdx: number) => boolean): { to: number; drop?: (typeof cave.drops)[number] } | null => {
-    if (goalPredicate(cave.index)) return null;
-    const seen = new Set<number>([cave.index]);
-    const firstStep = new Map<number, { to: number; drop?: (typeof cave.drops)[number] }>();
-    const q = [cave.index];
-    for (let qi = 0; qi < q.length; qi++) {
-      const u = q[qi];
-      for (const e of cave.edges) {
-        let v = -1;
-        let drop: (typeof cave.drops)[number] | undefined;
-        if (e.oneWay || e.kind === "drop") {
-          if (e.from !== u) continue;
-          v = e.to;
-          drop = cave.drops.find(d => d.fromRegion === e.from && d.toRegion === e.to);
-          if (!drop) continue;
-        } else if (e.from === u) {
-          const gate = cave.gates.find(g => g.regionIndex === e.from && g.toRegion === e.to);
-          const lockedByKey = !!gate?.lock && !gate.openFromFar && !sim.hasCaveKey(gate.lock);
-          const barredFar = !!gate?.openFromFar && !gate.unbarred;
-          if (lockedByKey || barredFar || (gate && u === cave.index && !sim.isCaveGateOpen(gate))) continue;
-          v = e.to;
-        } else if (e.to === u) {
-          const gate = cave.gates.find(g => g.regionIndex === e.from && g.toRegion === e.to);
-          if (gate && !sim.isCaveGateOpen(gate)) continue;
-          v = e.from;
-        }
-        if (v < 0 || seen.has(v)) continue;
-        seen.add(v);
-        const step = u === cave.index ? { to: v, drop } : firstStep.get(u)!;
-        firstStep.set(v, step);
-        if (goalPredicate(v)) return step;
-        q.push(v);
-      }
-    }
-    return null;
-  };
-
-  let step = atSanctum ? null : findNextStep(idx => idx === sanctumIdx);
+  const atSanctum = here === sanctumIdx;
+  let step = atSanctum ? null : roomStep(sim, idx => idx === sanctumIdx);
   if (!atSanctum && !step) {
     // Path to sanctum is locked — route to any reachable room holding a needed key or an unpulled lever!
     const neededKeys = new Set(
       cave.gates.filter(g => g.lock && !g.openFromFar && !sim.isCaveGateOpen(g)).map(g => g.lock!),
     );
-    step = findNextStep(idx => {
+    step = roomStep(sim, idx => {
       const k = cave.regions[idx].keyId;
       if (k && neededKeys.has(k)) return true;
       return cave.gates.some(g => g.openFromFar && !g.unbarred && g.toRegion === idx);
     });
   }
-  if (step?.drop) {
-    return caveDetourTarget(sim, { x: step.drop.lipX, y: step.drop.lipY });
-  }
+  // Neither: something left undone in a room behind (its foes, a lake, a ward stone) holds its gate.
+  if (!atSanctum && !step) step = roomStep(sim, idx => cave.gates.some(g => g.regionIndex === idx && !g.openFromFar && (!g.lock || sim.hasCaveKey(g.lock)) && !sim.isCaveGateOpen(g)));
+  const lip = step?.drop && takeDrop(sim, step.drop);
+  if (lip) return lip;
 
-  const targetIndex = step ? step.to : caveTravelRegion(cave);
-  const targetRegion = targetIndex === null ? null : cave.regions[targetIndex];
-  // The chest sits in the room we are standing in, so its elevation check uses that room's level, not the parent's.
-  const goalRegion = atSanctum ? cave.regions[cave.index] : targetRegion;
-  const rawGoal = atSanctum
-    ? cave.chest
-    : targetRegion
-      ? { x: targetRegion.x, y: targetRegion.origin }
-      : cave.chest;
-  // On ring-shaped rooms or stacked-chamber atriums the exact centre is open/rock; aim for the upper walkable lane.
-  const rawKey = caveTileKey(rawGoal.x, rawGoal.y);
-  const rawCell = cave.world.decks.get(rawKey) ?? cave.world.floor.get(rawKey);
-  const goal = rawCell && (!goalRegion || Math.abs(rawCell.z - goalRegion.level) <= 6)
-    ? rawGoal
-    : { x: rawGoal.x + 60, y: rawGoal.y };
-  const next = caveDetourTarget(sim, goal);
-  return trapHoldsWay(cave.traps, sim.animT, x, y, next.x, next.y) ? { x, y } : next;
+  const targetIndex = step ? step.to : caveTravelRegion({ index: here, edges: cave.edges, regions: cave.regions });
+  const room = atSanctum || targetIndex === null ? null : cave.regions[targetIndex];
+  // A room's middle can be a pit, a pool or an island: the nearest floor to it that the hero can walk to does as well.
+  const next = room ? routes.next({ x: room.x, y: room.origin }, room.level, 200) ?? routes.next({ x: room.x, y: room.origin }, undefined, 260)
+    : routes.next(cave.chest);
+  if (!next || !trapHoldsWay(cave.traps, sim.animT, x, y, next.x, next.y)) return next;
+  routes.wait();
+  return { x, y };
 }
