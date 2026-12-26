@@ -118,6 +118,8 @@ export interface BannerTickerOpts {
   loop?: boolean;
   lx?: number;
   rx?: number;
+  /** How far across the band goes, when not the painter's whole width. */
+  across?: number;
 }
 
 export interface CompassMarker {

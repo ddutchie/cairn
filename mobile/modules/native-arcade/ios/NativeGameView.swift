@@ -588,6 +588,15 @@ final class NativeGameView: PlatformView {
     var captureHandler: (@Sendable (Data) -> Void)?
     #endif
     private static let captureFrame = argInt("--capture") ?? 0
+    /// `--shots N`: a picture every N seconds, into `--shots-to`. A second player's view numbers its own.
+    private static let shotEvery = argInt("--shots") ?? 0
+    private var shots = 0
+    private let shotName = NativeGameView.live > 0 ? "two" : "one"
+    private func takeShot(_ command: MTLCommandBuffer, _ texture: MTLTexture) {
+        guard Self.shotEvery > 0, Int(Date().timeIntervalSinceReferenceDate) / Self.shotEvery != shots else { return }
+        if shots > 0 { encodeCapture(command, texture, name: "shot-\(shots)-\(shotName)") }
+        shots = Int(Date().timeIntervalSinceReferenceDate) / Self.shotEvery
+    }
     private var presentedCount = 0
     private let finishPipeline: MTLRenderPipelineState
     /// The inset debug picture (fx.inset): one buffer drawn small in a corner over the full frame,
@@ -828,7 +837,7 @@ final class NativeGameView: PlatformView {
 
     /// `boot` is an ArcadeBootPayload as JSON (shared/arcade/bridge.ts); nil runs the Night 8
     /// fixture. `post` receives the game's GameToHostMsg JSON on the main thread.
-    init(resource: String, scriptURL explicitURL: URL? = nil, boot: String? = nil, prepareAudio: Bool = true, post: ((String) -> Void)? = nil) throws {
+    init(resource: String, scriptURL explicitURL: URL? = nil, boot: String? = nil, prepareAudio: Bool = true, splash: Bool = true, post: ((String) -> Void)? = nil) throws {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(),
               let engine = ScriptEngines.make(),
               let url = explicitURL ?? Self.scriptURL(resource) else {
@@ -1201,7 +1210,7 @@ final class NativeGameView: PlatformView {
         #if !os(tvOS)
         metalLayer.wantsExtendedDynamicRangeContent = hdr
         #endif
-        metalLayer.framebufferOnly = Self.captureFrame == 0 && !Self.captureViews
+        metalLayer.framebufferOnly = Self.captureFrame == 0 && !Self.captureViews && Self.shotEvery == 0
         #if os(iOS)
         isMultipleTouchEnabled = true
         #elseif os(macOS)
@@ -1209,10 +1218,22 @@ final class NativeGameView: PlatformView {
         layer = metalLayer
         metalLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
         #endif
-        setupSplashOverlay()
+        if splash { setupSplashOverlay() }
     }
 
     required init?(coder: NSCoder) { nil }
+
+    /// How much of the screen this view has: two players split it, and what the light costs, between two views.
+    var screenShare = 1.0 {
+        didSet { if screenShare != oldValue, color != nil { rebuildTargets() } }
+    }
+    /// Lets touches and clicks through to the view behind.
+    var passesTouches = false
+    #if os(macOS)
+    override func hitTest(_ point: NSPoint) -> NSView? { passesTouches ? nil : super.hitTest(point) }
+    #else
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { !passesTouches && super.point(inside: point, with: event) }
+    #endif
 
     private var splashOverlay: PlatformView?
     private var didDismissSplash = false
@@ -1328,7 +1349,7 @@ final class NativeGameView: PlatformView {
         // Aspect-preserving pixel caps for low-frequency ray-marched/traced grids so 67% TAAU (720p)
         // stays sharp on primary geometry without inflating fog/GI/shadow cost by 1.78×.
         // The caps are for the 67% scene; a smaller one keeps the same proportions.
-        let gridShare = tracing && taau ? min(1, pow(taauRatio * 1.5, 2)) : 1
+        let gridShare = (tracing && taau ? min(1, pow(taauRatio * 1.5, 2)) : 1) * screenShare
         func capBudget(_ cw: Int, _ ch: Int, maxPixels full: Int) -> (Int, Int) {
             let px = cw * ch, maxPixels = Int(Double(full) * gridShare)
             guard px > maxPixels else { return (cw, ch) }
@@ -1587,6 +1608,24 @@ final class NativeGameView: PlatformView {
         encoder.endEncoding()
     }
 
+    /// Only this player's words and buttons, over the view behind, which draws the world for both.
+    private func presentWords() {
+        guard let command = queue.makeCommandBuffer(), let drawable = metalLayer.nextDrawable() else { return }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = drawable.texture
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
+        pass.colorAttachments[0].storeAction = .store
+        guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
+        encodeHUD(encoder)
+        encoder.endEncoding()
+        takeShot(command, drawable.texture)
+        command.present(drawable)
+        inFlight += 1
+        command.addCompletedHandler { [weak self] _ in Task { @MainActor [weak self] in self?.inFlight -= 1 } }
+        command.commit()
+    }
+
     /// The refresh after a generated frame: the real frame it led up to, with its HUD.
     private func presentHeldReal() {
         fgShowReal = false
@@ -1627,10 +1666,11 @@ final class NativeGameView: PlatformView {
 
     /// Where captures go: Documents, or Caches on tvOS, where an app may write nowhere else.
     private nonisolated static var dumpFolder: URL? {
+        if let folder = argString("--shots-to") { return URL(fileURLWithPath: folder, isDirectory: true) }
         #if os(tvOS)
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
         #else
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        return FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
         #endif
     }
 
@@ -1745,6 +1785,13 @@ final class NativeGameView: PlatformView {
             rtShadowValid = false
             shadowMapsValid = false
             fogValid = false
+        }
+        let wordsOnly = frame.bool("wordsOnly")
+        if metalLayer.isOpaque == wordsOnly { metalLayer.isOpaque = !wordsOnly }
+        if wordsOnly {
+            hudCount = copy(frame.bytes("overlay"), into: &overlay) / 32
+            presentWords()
+            return
         }
         let frameUniforms = uniformBuffer.contents().assumingMemoryBound(to: Float.self)
         // u[108] = camera cutaway (hero chest, amount), from NativeGame.js.
@@ -2285,6 +2332,7 @@ final class NativeGameView: PlatformView {
             #endif
             encodeCapture(command, drawable.texture)
         }
+        takeShot(command, drawable.texture)
         if captureView { encodeCapture(command, drawable.texture, name: "view-" + Self.passViews[passView]) }
         // At 60 each frame holds the screen for at least ~85% of a 60 Hz period (~14.2 ms), which
         // keeps a 120 Hz panel from showing 8 ms / 25 ms judder while leaving ~2.5 ms of margin so
@@ -3361,7 +3409,7 @@ final class NativeGameView: PlatformView {
               let device = fx["device"] as? String, ["custom", "a12", "a15", "a19"].contains(device) else { return nil }
         return device
     }
-    private static func argString(_ flag: String) -> String? {
+    private nonisolated static func argString(_ flag: String) -> String? {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
         return args[i + 1]

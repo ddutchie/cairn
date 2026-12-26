@@ -108,7 +108,7 @@ npm run arcade:cave-sweep -- 3,5,7 melee 8 lean,par,strong --runs
 
 `npm run arcade:net -- [world] [day] [minutes] [cave|realm]` plays autopilots on three devices over a pretend connection with delay and loss, then compares every device's game with the host's. `group-run.ts` and `group-trip.ts` in `scripts/arcade-play/` do the same on one device.
 
-`node scripts/arcade-play/run-ts.mjs scripts/arcade-play/felag-shot.ts out.png [480x270] [touch|pointer|gamepad|remote]` draws the screens for playing with friends on one sheet. For a real connection see [the Apple TV prototype](../prototypes/little-fire-tv/README.md).
+`node scripts/arcade-play/run-ts.mjs scripts/arcade-play/felag-shot.ts out.png [480x270] [touch|pointer|gamepad|remote]` draws the screens for playing with friends on one sheet. `couch-shot.ts out.png [640x360] [gamepad|remote|pointer]` does the same for two players at one screen. For a real connection see [the Apple TV prototype](../prototypes/little-fire-tv/README.md).
 
 ## Screen-space acoustics in A Little Fire
 

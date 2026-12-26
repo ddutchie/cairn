@@ -1,6 +1,7 @@
 import { rockRadius, rocksNear } from "./rock-collision";
 import { TENT } from "./systems/refuge";
 import type { AttractMode } from "./attract";
+import type { Couch } from "./net/couch";
 import type { Felag } from "./net/felag";
 import { ScrollView } from "../pixel/scroll-view";
 import { SlowMotion } from "../pixel/slow-motion";
@@ -951,6 +952,17 @@ export class LittleFireSim implements RendererPort {
   attract?: AttractMode;
   /** The screens for playing with friends, in the apps that can. */
   felag?: Felag;
+  /** Two players share this screen (`net/couch.ts`), and this is one of their two copies of the game. */
+  couch: Couch | null = null;
+  /** A second controller is there, whose player may join from the title with this button. */
+  couchWaiting?: "A" | "OK";
+  /** One camera shows both players of a shared screen. */
+  get joined(): boolean { return this.couch?.view === "joined"; }
+  /** How far (x, y) is from whoever this picture is for: the player here, or the nearer of two under one camera. */
+  distFromView(x: number, y: number): number {
+    const from = ({ body }: Player) => Math.hypot(x - body.x, y - body.y);
+    return this.joined ? Math.min(...this.players.map(from)) : from(this.local);
+  }
   private wakeKey?: string;
   private wakeTouch = false;
   private wakeStick = false;
@@ -1869,6 +1881,7 @@ export class LittleFireSim implements RendererPort {
     get seed() { return sim.seed; },
     stepHero: () => { if (sim.heroDown) sim.stepFallen(); else sim.stepHero(); },
     get listener() { return sim.local.body; },
+    earAt: (x, y) => sim.couch ? sim.nearestPlayer(x, y).body : sim.local.body,
     get shared() { return sim.shared; },
     get isLocal() { return sim.isLocal; },
     tell: (news) => sim.tell(news),
@@ -2190,7 +2203,9 @@ export class LittleFireSim implements RendererPort {
       get W() { return sim.W; },
       get H() { return sim.H; },
       get hud() { return sim.hud; },
-      get edgeToEdge() { return sim.edgeToEdge; },
+      // Half a screen is no wider than a phone.
+      get edgeToEdge() { return sim.edgeToEdge || sim.couch?.view === "split"; },
+      get joined() { return sim.joined; },
       get controllerConnected() { return sim.controllerConnected; },
       get bumperHints() { return sim.controllerConnected && sim.controllerMode !== "remote"; },
       get hideGraphicsMenu() { return sim.hideGraphicsMenu; },
@@ -4287,7 +4302,8 @@ export class LittleFireSim implements RendererPort {
   private vote(choice: number): boolean {
     this.votes.set(this.me.id, choice);
     this.events.push("select");
-    return this.players.every(p => p.mind || this.votes.has(p.id));
+    // Side by side, whoever has read it may turn the page for both; an oath is still each player's own.
+    return (!!this.couch && !this.oathChoices) || this.players.every(p => p.mind || this.votes.has(p.id));
   }
 
   /** Swears the offered oath at `index`, or refuses them all (-1). A group's most wanted is sworn. */

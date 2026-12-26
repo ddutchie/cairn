@@ -6,6 +6,7 @@ import Metal
 final class PrototypeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow!
     private var gameView: NativeGameView!
+    private var couch: Couch?
     private var controllerDriver: GameControllerDriver!
     private var soundEngine: SoundEngine?
     private var awake: NSObjectProtocol?
@@ -56,7 +57,8 @@ final class PrototypeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
             "best": saveStore.best,
             "fx": saveStore.fx ?? Self.startingGraphics,
         ]
-        if link != nil { boot["link"] = GameLink.boot }
+        // Two players at this Mac need no Game Center.
+        boot["link"] = GameLink.boot
         if let saved = saveStore.save {
             boot["save"] = saved
         }
@@ -69,6 +71,7 @@ final class PrototypeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
                 scriptURL: URL(fileURLWithPath: scriptPath),
                 boot: bootJson,
                 post: { [weak self] json in
+                    if self?.couch?.handle(json) == true { return }
                     if self?.link?.handle(json) == true { return }
                     if json.contains("\"type\":\"feedback\"") {
                         self?.controllerDriver?.playFeedback(json)
@@ -105,21 +108,43 @@ final class PrototypeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         gameView.setRunning(true)
+        couch = Couch(
+            first: gameView,
+            start: { [weak self] post in
+                let controller = self?.controllerDriver?.mode(1) ?? "none"
+                let view = try NativeGameView(resource: "NativeGame", scriptURL: URL(fileURLWithPath: self?.scriptPath ?? ""),
+                                              boot: Couch.boot(from: boot, fx: self?.saveStore.fx, controller: controller),
+                                              prepareAudio: false, splash: false, post: post)
+                view.setMaxRate(120)
+                view.report = { print("TWO", $0) }
+                return view
+            },
+            players: { [weak self] count in
+                guard let self else { return }
+                controllerDriver.setPlayers(count)
+                // With no controller for them, the second player has the keyboard.
+                window.makeFirstResponder(count == 2 && controllerDriver.mode(1) == "none" ? couch?.second : gameView)
+            },
+            hear: { [weak self] json in
+                if json.contains("\"type\":\"feedback\"") { self?.controllerDriver?.playFeedback(json, seat: 1) }
+                else { self?.soundEngine?.handleHostMessage(json) }
+            }
+        )
         // A controller doesn't count as using the Mac, and a dark display stops the game, for friends too.
         awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled], reason: "Playing A Little Fire")
 
         controllerDriver = GameControllerDriver(
-            onKey: { [weak self] code, down in
-                if down, let mode = self?.controllerDriver?.currentMode { self?.gameView?.setControllerMode(mode) }
-                self?.gameView?.sendKey(code, down: down)
+            onKey: { [weak self] seat, code, down in
+                if down { self?.showController(seat) }
+                self?.couch?.game(seat)?.sendKey(code, down: down)
             },
-            onStick: { [weak self] x, y in
-                if hypot(x, y) > 0.2, let mode = self?.controllerDriver?.currentMode { self?.gameView?.setControllerMode(mode) }
-                self?.gameView?.sendStick(x, y)
+            onStick: { [weak self] seat, x, y in
+                if hypot(x, y) > 0.2 { self?.showController(seat) }
+                self?.couch?.game(seat)?.sendStick(x, y)
             },
-            onStatus: { [weak self] name in
-                let mode = self?.controllerDriver?.currentMode ?? (name != nil ? "gamepad" : "none")
-                self?.gameView?.setControllerMode(mode)
+            onStatus: { [weak self] seat, name in
+                self?.showController(seat)
+                guard seat == 0 else { return }
                 if let name {
                     self?.window.title = "A Little Fire (TV Prototype) — Controller: \(name)  [A: Attack · X: Interact · Y: Menu · Menu: Map · Options: Graphics · B: Back]"
                 } else {
@@ -127,7 +152,22 @@ final class PrototypeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
                 }
             }
         )
+        controllerDriver.onSpare = { [weak self] in self?.couch?.spare($0) }
+        controllerDriver.onKnock = { [weak self] in self?.couch?.knock() }
         controllerDriver.start()
+        couch?.startByItself()
+    }
+
+    private func showController(_ seat: Int) {
+        if let mode = controllerDriver?.mode(seat) { couch?.game(seat)?.setControllerMode(mode) }
+    }
+
+    func windowDidResize(_ notification: Notification) { couch?.layout() }
+
+    /// For one controller and one keyboard. From the title, as with a second controller.
+    @objc private func addSecondPlayer() {
+        // The keyboard is the second player's then, so the first needs a controller.
+        if controllerDriver.mode() == "none" { NSSound.beep() } else { couch?.knock() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -136,6 +176,7 @@ final class PrototypeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         controllerDriver?.stop()
         soundEngine?.stop()
         gameView?.setRunning(false)
+        couch?.setRunning(false)
     }
 
     private func setupMenus() {
@@ -144,6 +185,7 @@ final class PrototypeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         mainMenu.addItem(appItem)
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "Toggle Full Screen", action: #selector(toggleFullScreen), keyEquivalent: "f")
+        appMenu.addItem(withTitle: "Add Second Player", action: #selector(addSecondPlayer), keyEquivalent: "2")
         appMenu.addItem(withTitle: "Clear Saved Run", action: #selector(clearSave), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit A Little Fire", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")

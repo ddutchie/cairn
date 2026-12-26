@@ -62,8 +62,9 @@ export function drawFelag(f: PanelsFrame, felag: Felag): void {
     drawSeats(f, cx, felag.seatsY, fellowship.friends.length);
   } else {
     const { countdown, friends } = fellowship;
-    line(countdown === null ? "CHOOSE YOUR HERO" : `CHOOSE · THE JOURNEY STARTS IN ${countdown}`, 23);
-    if (friends.length < 3) line("A THIRD MAY STILL COME", 34, DIM);
+    line(s.couch ? "CHOOSE YOUR HEROES" : countdown === null ? "CHOOSE YOUR HERO" : `CHOOSE · THE JOURNEY STARTS IN ${countdown}`, 23);
+    if (s.couch) line(friends.every(friend => friend.ready) ? "" : "LEFT AND RIGHT TO CHOOSE · A WHEN READY", 34, DIM);
+    else if (friends.length < 3) line("A THIRD MAY STILL COME", 34, DIM);
   }
   buttons.forEach((button, i) => {
     if (button.id.startsWith("hero:")) drawHeroCard(f, felag, button);
@@ -100,7 +101,7 @@ function drawHeroCard(f: PanelsFrame, { fellowship }: Felag, card: FelagButton):
   f.bevelPanel(card, { bg: who?.me ? "#23304a" : "#111829", border: color, accentBar: who?.me ? color : undefined });
   f.textC(spec.name, cx, card.y + 6, who && !who.me ? DIM : who ? spec.accent : "#ffffff");
   drawClassEmblem(f, hero, cx, card.y + 22);
-  f.textC(who ? who.me ? "YOU" : GROUP_LOOKS[seat].name : "FREE", cx, card.y + 36, who ? color : DIM);
+  f.textC(!who ? "FREE" : f.sim.couch ? `PLAYER ${seat + 1}` : who.me ? "YOU" : GROUP_LOOKS[seat].name, cx, card.y + 36, who ? color : DIM);
   f.textC(who?.ready ? "READY" : who ? "CHOOSING" : "", cx, card.y + 47, who?.ready ? "#8dff9a" : DIM);
 }
 

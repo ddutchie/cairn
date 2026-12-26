@@ -416,7 +416,7 @@ export abstract class PixelPainter<Img = unknown, Frame = unknown> {
     cx = this.W / 2,
     ticker?: BannerTickerOpts,
   ): void {
-    this.band(y - 2, 13, alpha);
+    this.rect(0, y - 2, ticker?.across ?? this.W, 13, INK, alpha);
     const lx = ticker?.lx ?? 6;
     const rx = ticker?.rx ?? this.W - 6;
     const availW = Math.max(24, rx - lx);

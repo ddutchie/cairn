@@ -82,25 +82,25 @@ final class LittleFirePhoneController: UIViewController {
         }
         controller = GameControllerDriver(
             // A press or a push of the stick brings the controller's button hints back after a touch.
-            onKey: { [weak self] code, down in
+            onKey: { [weak self] _, code, down in
                 if down { self?.showController() }
                 self?.game?.sendKey(code, down: down)
             },
-            onStick: { [weak self] x, y in
+            onStick: { [weak self] _, x, y in
                 if hypot(x, y) > 0.2 { self?.showController() }
                 self?.game?.sendStick(x, y)
             },
-            onStatus: { [weak self] _ in self?.showController() }
+            onStatus: { [weak self] _, _ in self?.showController() }
         )
         controller?.start()
     }
 
-    private func showController() { game?.setControllerMode(controller?.currentMode ?? "none") }
+    private func showController() { game?.setControllerMode(controller?.mode() ?? "none") }
 
     private func hear(_ json: String) {
         if link.handle(json) { return }
         // The controller shakes when one is held, and the phone when not.
-        if controller?.currentMode == "gamepad", json.hasPrefix("{\"type\":\"feedback\"") { controller?.playFeedback(json); return }
+        if controller?.mode() == "gamepad", json.hasPrefix("{\"type\":\"feedback\"") { controller?.playFeedback(json); return }
         if haptics.handle(json) { return }
         game?.applyMetalFx(json)
         saves.handleHostMessage(json)

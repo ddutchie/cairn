@@ -68,7 +68,7 @@ File.write(File.join(icons, "Contents.json"), JSON.generate({ info: info }))
 File.write(File.join(icons, "AppIcon.appiconset/Contents.json"), JSON.generate({ images: images, info: info }))
 
 script, logo = %w[NativeGame.js steam-logo.png].map { |name| File.join(native, name) }
-mac = add.("ALittleFireMac", :osx, "14.0", shared + here.(%w[PerfOverlay.swift main.swift]) + engine, [script, logo, icons], {
+mac = add.("ALittleFireMac", :osx, "14.0", shared + here.(%w[Couch.swift PerfOverlay.swift main.swift]) + engine, [script, logo, icons], {
   "ASSETCATALOG_COMPILER_APPICON_NAME" => "AppIcon",
   "CODE_SIGN_IDENTITY" => "Apple Development",
   "CODE_SIGN_ENTITLEMENTS" => entitlements.("ALittleFireMac", sandbox),

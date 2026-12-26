@@ -12,6 +12,7 @@
 		AA0000010000000000000001 /* tvOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000001 /* tvOSApp.swift */; };
 		AA0000020000000000000001 /* GameControllerDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000020000000000000001 /* GameControllerDriver.swift */; };
 		AA0000160000000000000001 /* GameLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000160000000000000001 /* GameLink.swift */; };
+		AA0000180000000000000001 /* Couch.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000180000000000000001 /* Couch.swift */; };
 		AA0000030000000000000001 /* SaveStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000030000000000000001 /* SaveStore.swift */; };
 		AA0000040000000000000001 /* NativeGameView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000040000000000000001 /* NativeGameView.swift */; };
 		AA0000050000000000000001 /* NativeRayScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000050000000000000001 /* NativeRayScene.swift */; };
@@ -51,6 +52,7 @@
 		BB0000010000000000000001 /* tvOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = tvOSApp.swift; sourceTree = "<group>"; };
 		BB0000020000000000000001 /* GameControllerDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameControllerDriver.swift; sourceTree = "<group>"; };
 		BB0000160000000000000001 /* GameLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameLink.swift; sourceTree = "<group>"; };
+		BB0000180000000000000001 /* Couch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Couch.swift; sourceTree = "<group>"; };
 		BB0000170000000000000001 /* ALittleFireTV.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ALittleFireTV.entitlements; sourceTree = "<group>"; };
 		BB0000030000000000000001 /* SaveStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaveStore.swift; sourceTree = "<group>"; };
 		BB0000040000000000000001 /* NativeGameView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeGameView.swift; path = "../../mobile/modules/native-arcade/ios/NativeGameView.swift"; sourceTree = "<group>"; };
@@ -109,6 +111,7 @@
 				BB0000010000000000000001 /* tvOSApp.swift */,
 				BB0000020000000000000001 /* GameControllerDriver.swift */,
 				BB0000160000000000000001 /* GameLink.swift */,
+				BB0000180000000000000001 /* Couch.swift */,
 				BB0000170000000000000001 /* ALittleFireTV.entitlements */,
 				BB0000030000000000000001 /* SaveStore.swift */,
 				BB00000F0000000000000001 /* PerfOverlay.swift */,
@@ -242,6 +245,7 @@
 				AA0000010000000000000001 /* tvOSApp.swift in Sources */,
 				AA0000020000000000000001 /* GameControllerDriver.swift in Sources */,
 				AA0000160000000000000001 /* GameLink.swift in Sources */,
+				AA0000180000000000000001 /* Couch.swift in Sources */,
 				AA0000030000000000000001 /* SaveStore.swift in Sources */,
 				AA00000F0000000000000001 /* PerfOverlay.swift in Sources */,
 				AA0000090000000000000001 /* SoundEngine.swift in Sources */,

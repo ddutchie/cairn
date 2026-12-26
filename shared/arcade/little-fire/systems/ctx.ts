@@ -32,6 +32,8 @@ export interface SimCtx {
   readonly hero: LittleFireSim["hero"];
   /** The hero on this device: where sounds are heard from. `hero` may be a friend while they act. */
   readonly listener: LittleFireSim["hero"];
+  /** Who hears what happens at (x, y): the listener, or whoever is nearer where two share the screen and its speakers. */
+  earAt(x: number, y: number): LittleFireSim["hero"];
   /** Who is in the run, and whose turn it is: see `LittleFireSim.asPlayer`. */
   readonly players: LittleFireSim["players"];
   /** The player being worked on. */

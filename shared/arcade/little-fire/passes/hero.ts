@@ -183,7 +183,8 @@ export function drawFriendTags(f: Pick<FrameCtx, "sim" | "toScreen2D" | "rect" |
   const s = f.sim;
   if (s.players.length === 1) return;
   for (const { body, name, color, fallen, lift } of s.players) {
-    if (body === s.local.body && !fallen) continue;
+    // Under one camera for two, both are somebody else's hero to one of them.
+    if (body === s.local.body && !fallen && !s.joined) continue;
     const sp = f.toScreen2D(cam, body.x, body.y, body.z + (fallen ? 14 : 26));
     if (!sp) continue;
     f.textC(fallen ? `${name} · ${lift ? "LIFTING" : "FALLEN"}` : name, sp.x, sp.y - 8, fallen ? "#ff4d6d" : color);

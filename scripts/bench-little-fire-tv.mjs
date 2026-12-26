@@ -102,7 +102,7 @@ function parseReportLine(line, samples) {
   const cur = samples[samples.length - 1];
   if (!cur) return;
   // "P95 JS build 1.23 · upload 0.45 · GPU 6.78 ms"
-  m = /P95 JS build ([\d.]+) · upload ([\d.]+) · GPU ([\d.]+) ms/.exec(line);
+  m = /P95 JS build ([\d.]+)(?: \([^)]*\))? · upload ([\d.]+) · GPU ([\d.]+) ms/.exec(line);
   if (m) {
     cur.jsP95 = parseFloat(m[1]);
     cur.uploadP95 = parseFloat(m[2]);

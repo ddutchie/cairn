@@ -58,6 +58,7 @@ final class LittleFireTVSceneDelegate: UIResponder, UIWindowSceneDelegate {
 final class LittleFireTVViewController: GCEventViewController {
     private let saveStore = SaveStore()
     private var gameView: NativeGameView?
+    private var couch: Couch?
     private var controllerDriver: GameControllerDriver?
     private var soundEngine: SoundEngine?
     private var perfOverlay: PerfOverlay?
@@ -105,6 +106,7 @@ final class LittleFireTVViewController: GCEventViewController {
                 scriptURL: scriptURL,
                 boot: bootJson,
                 post: { [weak self] json in
+                    if self?.couch?.handle(json) == true { return }
                     if self?.link.handle(json) == true { return }
                     if json.contains("\"menuRoot\"") {
                         // tvOS HIG: Menu at an app's top level returns to the Home Screen.
@@ -138,31 +140,57 @@ final class LittleFireTVViewController: GCEventViewController {
             }
             gv.setRunning(true)
             _ = link
+            couch = Couch(
+                first: gv,
+                start: { [weak self] post in
+                    let view = try NativeGameView(resource: "NativeGame", scriptURL: scriptURL,
+                                                  boot: Couch.boot(from: boot, fx: self?.saveStore.fx ?? bootFx, controller: "gamepad"),
+                                                  prepareAudio: false, splash: false, post: post)
+                    view.setMaxRate(view.tracesRays ? 30 : 60)
+                    view.report = { print("TWO", $0) }
+                    return view
+                },
+                players: { [weak self] in self?.controllerDriver?.setPlayers($0) },
+                hear: { [weak self] json in
+                    if json.contains("\"type\":\"feedback\"") { self?.controllerDriver?.playFeedback(json, seat: 1) }
+                    else { self?.soundEngine?.handleHostMessage(json) }
+                }
+            )
         } catch {
             showFatalLabel("Failed to start A Little Fire:\n\(error)")
             return
         }
 
         controllerDriver = GameControllerDriver(
-            onKey: { [weak self] code, down in
-                if down, let mode = self?.controllerDriver?.currentMode { self?.gameView?.setControllerMode(mode) }
-                self?.gameView?.sendKey(code, down: down)
+            onKey: { [weak self] seat, code, down in
+                if down { self?.showController(seat) }
+                self?.couch?.game(seat)?.sendKey(code, down: down)
             },
-            onStick: { [weak self] x, y in
-                if hypot(x, y) > 0.2, let mode = self?.controllerDriver?.currentMode { self?.gameView?.setControllerMode(mode) }
-                self?.gameView?.sendStick(x, y)
+            onStick: { [weak self] seat, x, y in
+                if hypot(x, y) > 0.2 { self?.showController(seat) }
+                self?.couch?.game(seat)?.sendStick(x, y)
             },
-            onStatus: { [weak self] name in
-                let mode = self?.controllerDriver?.currentMode ?? (name != nil ? "gamepad" : "remote")
-                self?.gameView?.setControllerMode(mode)
-            }
+            onStatus: { [weak self] seat, _ in self?.showController(seat) }
         )
+        controllerDriver?.onSpare = { [weak self] in self?.couch?.spare($0) }
+        controllerDriver?.onKnock = { [weak self] in self?.couch?.knock() }
         controllerDriver?.start()
+        couch?.startByItself()
+    }
+
+    private func showController(_ seat: Int) {
+        if let mode = controllerDriver?.mode(seat) { couch?.game(seat)?.setControllerMode(mode) }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        couch?.layout()
     }
 
     func setActive(_ active: Bool, background: Bool = true) {
         controllerDriver?.setFeedbackActive(active)
         gameView?.setRunning(active)
+        couch?.setRunning(active)
         if active { soundEngine?.resume() } else if background { soundEngine?.stop() }
     }
 

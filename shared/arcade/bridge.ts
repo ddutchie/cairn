@@ -15,6 +15,7 @@ import { isRunOver } from "./pixel/results";
 import type { LittleFireCue } from "./pixel/sound";
 import { musicChanged, type MusicLevels } from "./little-fire/systems/music";
 import { FeedbackGate, type Pulse } from "./little-fire/feedback";
+import type { CouchView } from "./little-fire/net/couch";
 import type { RegistrySim } from "./registry";
 
 export type Gpu3DGameId = "little-fire" | "powder-run" | "tideglass" | "astro-miner" | "wayfinder";
@@ -35,6 +36,8 @@ export interface ArcadeBootPayload {
   best: number;
   /** The app can find other players (`LinkNews`). The highest number in a group runs the game for all. `auto`: find a group and play by itself, for tests. */
   link?: { rank: number; auto?: boolean };
+  /** The second player's copy, where two share a screen (`net/couch.ts`). It makes no sound of its own but its menus'. */
+  second?: boolean;
   calm: boolean;
   paused?: boolean;
   fx: ArcadeFx;
@@ -46,7 +49,7 @@ export interface ArcadeBootPayload {
 /** The app's matchmaker to the game: who is there, and what they sent. A standalone A Little Fire only. */
 export type LinkNews = { type: "link" } & (
   /** In a match, as `me`; `here` follows for each player as they connect. */
-  | { is: "found"; me: string }
+  | { is: "found"; me: string; couch?: boolean }
   | { is: "here" | "gone"; id: string }
   | { is: "got"; from: string; text: string }
   /** Looking failed, or the match broke. `final`: trying again would not help. */
@@ -66,9 +69,25 @@ export type LinkWish = { type: "link" } & (
   /** For the console of a test run. */
   | { do: "log"; text: string });
 
+/** Two players on one screen, to each copy of the game. */
+export type CouchNews = { type: "couch" } & (
+  /** A second controller has come or gone: the name of its button to join with. */
+  | { is: "waiting"; button?: "A" | "OK" }
+  /** Its player has pressed a button. */
+  | { is: "knock" }
+  /** How the screen is shared from now on; without a view, it no longer is. */
+  | { is: "view"; side: 0 | 1; view?: CouchView });
+
+/** From the first player's copy. */
+export type CouchWish = { type: "couch" } & (
+  /** There is a place for the second player: start their copy. */
+  | { do: "open" }
+  | { do: "view"; view: CouchView });
+
 /** App → game. */
 export type HostToGameMsg =
   | LinkNews
+  | CouchNews
   | { type: "resize"; width: number; height: number; viewW: number; viewH: number; k: number; hud: PixelHud }
   | { type: "pause"; paused: boolean }
   | { type: "wake"; probe: number }
@@ -80,6 +99,7 @@ export type HostToGameMsg =
 /** Game → app. */
 export type GameToHostMsg =
   | LinkWish
+  | CouchWish
   | { type: "ready" }
   | { type: "frame"; probe: number }
   | { type: "impactEcho"; echo: AcousticEcho; audible: boolean; debug: boolean }

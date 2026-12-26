@@ -44,6 +44,7 @@ const SWIFT_SOURCES = [
   path.join(ROOT, "mobile/modules/native-arcade/ios/NativeGameShaders.swift"),
   path.join(ROOT, "prototypes/little-fire-tv/GameControllerDriver.swift"),
   path.join(ROOT, "prototypes/little-fire-tv/GameLink.swift"),
+  path.join(ROOT, "prototypes/little-fire-tv/Couch.swift"),
   path.join(ROOT, "prototypes/little-fire-tv/SaveStore.swift"),
   path.join(ROOT, "prototypes/little-fire-tv/SoundEngine.swift"),
   path.join(ROOT, "prototypes/little-fire-tv/PerfOverlay.swift"),

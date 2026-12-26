@@ -5,6 +5,7 @@ import { LittleFireSim, WORLD_R, FIRE_MAX } from "../../../../shared/arcade/litt
 import { BAKE_R } from "../../../../shared/arcade/little-fire/ground";
 import { LittleFireRenderer } from "../../../../shared/arcade/little-fire/render";
 import { Autopilot } from "../../../../shared/arcade/little-fire/autopilot";
+import { CouchSeat } from "../../../../shared/arcade/little-fire/net/couch";
 import { Felag } from "../../../../shared/arcade/little-fire/net/felag";
 import { Fellowship } from "../../../../shared/arcade/little-fire/net/session";
 import { PowderRunRenderer } from "../../../../shared/arcade/powder-run/render";
@@ -84,6 +85,11 @@ const noop = () => {};
 let sim, renderer, outbox;
 /** Games with friends, where the app can find them. */
 let fellowship = null;
+/** Two players at one screen (net/couch.ts), and whether this is the second one's copy of the game. */
+let couch = null, second = false;
+/** All the second copy is heard to do: the first one plays every other sound for both. */
+const SECOND_SOUNDS = new Set(["panel", "select"]);
+const SECOND_SAYS = new Set(["ready", "link", "feedback"]);
 let paused = false;
 /** `--bench-cave`: the scripted profiling run (shared/arcade/little-fire/bench.ts). */
 let bench = null;
@@ -91,11 +97,18 @@ let probe;
 let hostHud = null;
 /** The host puts nothing of its own over the game. */
 let edgeToEdge = false;
+/** The margins last given to the game. */
+let screenHud;
 let lastW = 233, lastH = 320;
 const FELT_ONLY = new Set(["foe-fell"]);
 /** Messages to the app (GameToHostMsg), when a host is listening. */
 const postHost = msg => {
   if (typeof nativeArcadePost !== "function") return;
+  if (second && !SECOND_SAYS.has(msg.type)) {
+    if (msg.type !== "events") return;
+    msg = { type: "events", list: msg.list.filter(e => SECOND_SOUNDS.has(e)) };
+    if (!msg.list.length) return;
+  }
   // AVAudioEngine owns its player pool. Send the same priorities Web Audio
   // uses, without duplicating the cue catalogue in Swift.
   if (msg.type === "events" || msg.type === "soundCues") {
@@ -1010,7 +1023,8 @@ function playByItself() {
   const bot = new Autopilot(), step = sim.step;
   let ticks = 0;
   sim.step = () => {
-    if (fellowship.stage === "off" && ticks % 300 === 0) fellowship.seek();
+    // `--couch` starts the second player's copy by itself, and needs nobody else.
+    if (fellowship.stage === "off" && ticks % 300 === 0 && !sim.couchWaiting && !second) fellowship.seek();
     if (fellowship.stage === "gathering" && fellowship.friends.length > 1) fellowship.setReady(true);
     if (fellowship.stage === "playing") {
       const { ask } = sim.trips;
@@ -1044,9 +1058,15 @@ function bootGame(boot) {
       if (boot.link && boot.standalone) {
         fellowship = new Fellowship(sim, postHost, boot.link.rank, () => performance.now());
         sim.felag = new Felag(sim, fellowship);
+        second = Boolean(boot.second);
+        // The first player's menu holds the settings, for both.
+        if (second) globalThis.nativeHideGraphicsMenu = true;
+        couch = new CouchSeat(sim, postHost, () => renderer.resize(lastW, lastH, screenHud));
         if (boot.link.auto) playByItself();
       }
       renderer = new LittleFireRenderer(backend, sim);
+      // The second player's copy waits behind the first one's title, with no demo of its own to run.
+      if (second) sim.attract = undefined;
     } else if (boot.id === "powder-run") {
       sim = new PowderRunSim(spec);
       renderer = new PowderRunRenderer(backend, sim);
@@ -1106,8 +1126,9 @@ globalThis.nativeGame = {
   command(json) {
     const msg = JSON.parse(json);
     if (msg.type === "link") fellowship?.hear(msg);
+    else if (msg.type === "couch") couch?.hear(msg);
     else if (msg.type === "resize") {
-      hostHud = msg.hud;
+      hostHud = screenHud = msg.hud;
       renderer.resize(lastW, lastH, hostHud);
     } else if (msg.type === "pause") {
       paused = msg.paused;
@@ -1234,7 +1255,8 @@ globalThis.nativeGame = {
     const clear = top || bottom || left || right;
     const hud = hostHud ?? (clear ? arcadeHud(cornerSafeInsets({ top, right, bottom, left }, { maxBottom: MAX_BOTTOM_RESERVE }), scale) : NO_HUD);
     // An empty side rail (the iPhone Duo's) holds only the camera at its top, which the top row clears.
-    renderer.resize(w, h, edgeToEdge && right > left ? { ...hud, right: 0 } : hud);
+    screenHud = edgeToEdge && right > left ? { ...hud, right: 0 } : hud;
+    renderer.resize(w, h, screenHud);
   },
   down(x, y) { sim.down(x, y); },
   move(x, y, dx = 0, dy = 0) { sim.move(x, y, dx, dy); },
@@ -1419,6 +1441,7 @@ globalThis.nativeGame = {
         sim.step();
       }
     }
+    if (couch && !paused) for (let i = 0; i < steps; i++) couch.step(lastW * (sim.couch?.view === "split" ? 2 : 1) / lastH);
     profile[0] = performance.now() - simStart;
     const simLoopMs = profile[0];
     let benchBotMs = 0;
@@ -1430,7 +1453,8 @@ globalThis.nativeGame = {
     const outboxStart = performance.now();
     if (!paused) outbox.afterSteps(arcadeFx(), true);
     const outboxMs = performance.now() - outboxStart;
-    capturing = false;
+    // A copy that draws no world has no moment of its own to start from.
+    capturing = !!renderer.wordsOnly;
     mode2d = false;
     flatLand = flatTerrain;
     terrainUpdates.length = 0;
@@ -1481,6 +1505,7 @@ globalThis.nativeGame = {
     demoWorld = demo?.worldVersion;
     wasSpace = space;
     was2d = mode2d;
+    if (renderer.wordsOnly) return { profile: null, uniforms, wordsOnly: true, overlay: overlay.view(), cut: true };
     if (mode2d) {
       uniforms[43] = 0;
       uniforms[108] = 0;

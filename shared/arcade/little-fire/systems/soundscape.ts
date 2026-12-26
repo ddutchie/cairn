@@ -31,7 +31,7 @@ const REFLECTION_TICKS = 21;
 
 export type SoundCtx = Pick<SimCtx,
   | "realm" | "cycleTick" | "armor" | "heroClass" | "trees" | "village" | "afterlife" | "animT" | "bridgeDeckAt" | "cave" | "cavePathOpen" | "cozyMode" | "currentZone" | "day" | "enemies" | "events"
-  | "fire" | "hero" | "listener" | "isLocal" | "closedGateTiles" | "stage" | "isWater" | "npcUnlock" | "npcs" | "phase" | "rimNomad" | "riverCenterY" | "rocks"
+  | "fire" | "hero" | "listener" | "earAt" | "isLocal" | "closedGateTiles" | "stage" | "isWater" | "npcUnlock" | "npcs" | "phase" | "rimNomad" | "riverCenterY" | "rocks"
   | "snowDepthAt" | "soundRand" | "state" | "surfaceZ" | "t" | "torches" | "villageDressing" | "villageHome" | "villageStage" | "weather" | "zoneAt">;
 
 /**
@@ -75,7 +75,8 @@ export class SoundSystem {
 
   soundAt(event: LittleFireCue["event"], source: { x: number; y: number; z?: number }, level = 1): void {
     const { x, y } = source;
-    const distance = Math.hypot(x - this.ctx.listener.x, y - this.ctx.listener.y);
+    const ear = this.ctx.earAt(x, y);
+    const distance = Math.hypot(x - ear.x, y - ear.y);
     if (distance >= 240) {
       this.cueStats.distant++;
       return;
@@ -108,9 +109,9 @@ export class SoundSystem {
       : falloff * (blocked ? 0.45 : 1));
     // Air takes the top end off far sounds; rock in the way takes more.
     const muffle = clamp(distance / 240 * 0.45 + (blocked ? 0.5 : 0), 0, 1);
-    const dx = clamp((x - this.ctx.listener.x) / 240, -1, 1);
-    const dy = clamp((y - this.ctx.listener.y) / 240, -1, 1);
-    const dz = source.z !== undefined ? clamp((source.z - this.ctx.listener.z) / 120, -1, 1) : 0;
+    const dx = clamp((x - ear.x) / 240, -1, 1);
+    const dy = clamp((y - ear.y) / 240, -1, 1);
+    const dz = source.z !== undefined ? clamp((source.z - ear.z) / 120, -1, 1) : 0;
     const cue: LittleFireCue = { event, x, y, gain, pan: this.soundPan(x, y), muffle, dx, dy, dz };
     if (event.startsWith("foe-ambient-") || event in FOLEY || event.startsWith("voice-")) {
       cue.take = this.voiceTakes.get(event) ?? 0;
@@ -134,12 +135,12 @@ export class SoundSystem {
   }
 
   private soundDirY(x: number, y: number): number {
-    const dx = x - this.ctx.listener.x, dy = y - this.ctx.listener.y;
+    const ear = this.ctx.earAt(x, y), dx = x - ear.x, dy = y - ear.y;
     return clamp(dy / Math.max(22, Math.hypot(dx, dy)), -0.85, 0.85);
   }
 
   private soundPan(x: number, y: number): number {
-    const dx = x - this.ctx.listener.x, dy = y - this.ctx.listener.y;
+    const ear = this.ctx.earAt(x, y), dx = x - ear.x, dy = y - ear.y;
     return clamp(dx / Math.max(22, Math.hypot(dx, dy)), -0.85, 0.85);
   }
 
@@ -149,7 +150,7 @@ export class SoundSystem {
       const i = Math.floor((x - traced.originX) / traced.spacing), j = Math.floor((y - traced.originY) / traced.spacing);
       if (i >= 0 && j >= 0 && i < traced.n && j < traced.n) return traced.blocked[j * traced.n + i] === 1;
     }
-    const { x: fromX, y: fromY } = this.ctx.listener;
+    const { x: fromX, y: fromY } = this.ctx.earAt(x, y);
     const dx = x - fromX, dy = y - fromY;
     const stage = this.ctx.stage;
     if (stage) {

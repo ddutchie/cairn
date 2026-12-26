@@ -56,6 +56,7 @@ import {
   buildTentMesh,
   buildLogMesh,
 } from "./models";
+import { halfHud, middleOf, zoomFor, type CouchView } from "./net/couch";
 import { CYCLE_FRAMES, WORLD_R, type LittleFireSim, type WandererCamp, type WeatherKind } from "./sim";
 import { forFires, drawParticleFx, drawWaterGlints } from "./passes/fx";
 import { drawWorldOverlays, drawColliders } from "./passes/hud/overlays";
@@ -192,6 +193,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private camZoom = 1;
   /** The sim's `cameraCut` last seen: when it moves, the camera snaps to the hero. */
   private cameraCut = 0;
+  /** How two players shared the screen last frame: a change is a cut too. */
+  private couchView: CouchView | undefined;
   private cozyBlend = 0;
   private npcBlend = 0;
   /** The HERO close-up: how far the camera has come in on the hero. */
@@ -344,6 +347,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
   constructor(backend: PixelBackend<Img, Frame>, sim: LittleFireSim) {
     super(backend, sim.W, sim.H);
+    this.viewW = sim.W;
     this.host = sim;
     sim.attract ??= new AttractMode();
     this.sampleRenderHeight = createRenderHeightSampler(sim.createGroundSampler());
@@ -360,8 +364,17 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.bridgeMesh = buildBridgeMesh(16, 40, 10);
   }
 
+  /** How wide the picture the camera takes is, in game pixels, and where this copy's screen begins in it: two players under one camera each have a half (`net/couch.ts`). */
+  viewW = 0;
+  private viewX = 0;
+  /** The second copy leaves the world to the first: it draws only its own player's words and buttons. */
+  get wordsOnly(): boolean { const { couch } = this.host; return couch?.side === 1 && couch.view !== "split"; }
+
   override resize(width: number, height: number, hud?: PixelHud): void {
-    this.host.resize(width, height, hud);
+    const { couch } = this.host, first = couch?.view === "joined" && !couch.side;
+    this.viewW = couch?.view === "joined" && couch.side ? width * 2 : width;
+    this.viewX = this.viewW - width;
+    this.host.resize(first ? width >> 1 : width, height, couch && hud ? halfHud(hud, couch) : hud);
     this.host.attract?.guest?.resize(width, height, hud);
     super.resize(width, height);
     this.fb = ensureFB(this.fb, width, height, 48_000);
@@ -374,6 +387,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private detailFocus(): { x: number; y: number; z: number } {
     const s = this.sim;
     if (s.state === "title") return { x: 0, y: 8, z: 8 };
+    if (s.joined) return middleOf(s);
     if (this.npcShot && this.npcBlend > 0.05) return this.npcShot.target;
     if (this.cozyBlend > 0.05) return { x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10 };
     if (s.state === "over" && s.overFocus === "fire") return { x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10 };
@@ -390,7 +404,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const isOver = s.state === "over";
     const overFire = isOver && s.overFocus === "fire";
     // The card after a cavern holds the world still: push in on the hero, as the death cam does.
-    const outcome = !isOver && !!s.storyCard;
+    const { joined } = s, both = joined ? middleOf(s) : null;
+    const outcome = !isOver && !joined && !!s.storyCard;
     const subDt = !isTitle && !s.calm ? alpha : 0;
     // Death cam tracks whatever ended the run: the fallen hero or the dead fire.
     const fx = overFire ? s.fire.x : s.hero.x;
@@ -398,7 +413,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const fz = overFire ? this.heightAt(s.fire.x, s.fire.y) : s.hero.z;
     let rx = isTitle ? 0 : fx + (overFire ? 0 : s.hero.vx * subDt);
     let ry = isTitle ? 8 : fy + (overFire ? 0 : s.hero.vy * subDt);
-    const rz = isTitle ? 6 : fz + 8;
+    let rz = isTitle ? 6 : fz + 8;
+    if (both) {
+      rx = both.x + both.vx * subDt;
+      // A little nearer the viewer, which lifts the two clear of the buttons.
+      ry = both.y + both.vy * subDt + 20 / this.camZoom;
+      rz = both.z + 8;
+    }
 
     let hasNear = false;
     let zt = 1;
@@ -407,6 +428,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       zt = 1.3;
     } else if (outcome) {
       zt = 1.45;
+    } else if (joined) {
+      // Eased back a little further than it must be, so nobody walks along the very edge.
+      zt = zoomFor(s, this.fb.w * (this.viewX ? 2 : 1) / this.fb.h);
     } else if (!isTitle && !s.calm) {
       if (Math.abs(s.hero.vx) + Math.abs(s.hero.vy) > 0.15) {
         rx += Math.sin(s.hero.yaw) * 8;
@@ -439,19 +463,22 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     const camRes = this.camTick.tick(s.t, s.worldVersion);
     const cozyTargetBlend = s.cozyMode ? 1 : 0;
-    const focusNpc = s.npcUnlock?.npc ?? s.npcTrade ?? s.nomadTrade;
+    // One camera for two leaves the close views out: the other player is still walking about.
+    const focusNpc = joined ? null : s.npcUnlock?.npc ?? s.npcTrade ?? s.nomadTrade;
     const npcTargetBlend = focusNpc ? 1 : 0;
     const gearOpen = s.showSheet && s.sheetLayout().portrait && !s.cave && !s.realm && !isTitle;
     const gearTargetBlend = gearOpen ? 1 : 0;
-    const cameraCut = s.cameraCut !== this.cameraCut;
+    const view = s.couch?.view;
+    const cameraCut = s.cameraCut !== this.cameraCut || view !== this.couchView;
     this.cameraCut = s.cameraCut;
+    this.couchView = view;
     if (camRes.reset || s.calm || isTitle || cameraCut) {
       this.camTick.reset(s.t, s.worldVersion);
       this.camFX = this.camSX = rx;
       this.camFY = this.camSY = ry;
       this.camFZ = this.camSZ = rz;
       this.arrival.reset();
-      this.camZoom = 1;
+      this.camZoom = joined ? zt : 1;
       this.cozyBlend = isTitle ? 0 : cozyTargetBlend;
       this.npcBlend = isTitle ? 0 : npcTargetBlend;
       this.gearBlend = gearTargetBlend;
@@ -606,7 +633,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       target.x += (dx / d) * shift;
       target.y += (dy / d) * shift;
     }
-    return makeCam3D(eye, target, this.fb.w, this.fb.h, 50, 8, farPlane);
+    return makeCam3D(eye, target, this.viewX ? this.fb.w * 2 : this.fb.w, this.fb.h, 50, 8, farPlane);
   }
 
   /**
@@ -876,7 +903,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   }
 
   private toScreen2D(cam: Cam3D, wx: number, wy: number, wz: number) {
-    return projectToScreen(cam, this.fb.w, this.fb.h, this.W, this.H, wx, wy, wz);
+    if (!this.viewX) return projectToScreen(cam, this.fb.w, this.fb.h, this.viewW, this.H, wx, wy, wz);
+    const at = projectToScreen(cam, this.fb.w * 2, this.fb.h, this.viewW, this.H, wx, wy, wz);
+    return at && { ...at, x: at.x - this.viewX };
   }
 
   /**
@@ -1124,6 +1153,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       propRadius: (...a) => r.propRadius(...a),
       mayFade: (cam, fx, fy, x, y, r2) => r.mayFade(cam, fx, fy, x, y, r2),
       foregroundFade: (cam, fx, fy, fz, ox, oy, oz, rad) => r.foregroundFade(cam, fx, fy, fz, ox, oy, oz, rad),
+      get viewW() { return r.viewW; },
       get tentMesh() { return r.tentMesh; },
       get tentCloth() { return r.tentCloth; },
       get pitUnlit() { return r.pitUnlit; },
@@ -1207,6 +1237,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
   draw(alpha = 0, sceneOnly = false): Frame {
     const s = this.sim;
+    if (this.wordsOnly) return this.drawWords(alpha);
     const fb = this.fb;
     // Frozen comparisons start after setup. Triggering the assembly here would
     // leave the pit stones suspended in mid-air for every captured frame.
@@ -1299,6 +1330,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     fb.fogEnd = cozy
       ? (fb.gpuOnly ? 980 + day * 180 : 660 + day * 120)
       : (fb.gpuOnly ? 800 + day * 180 : 560 + day * 100);
+    if (s.joined) {
+      // The haze stays as far off the heroes as it was when the camera pulls back from them.
+      const back = 262 * (1 / Math.min(1, this.camZoom) - 1);
+      fb.fogStart += back;
+      fb.fogEnd += back;
+    }
     fb.fogStart += (95 - fb.fogStart) * gk;
     fb.fogEnd += (180 - fb.fogEnd) * gk;
     const dfCam = this.detailFocus();
@@ -1366,13 +1403,17 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (sceneOnly) return this.snapshot();
     prof?.begin("world-overlay");
     // 10. Crisp 2D Overlays (Enemy & Tree health bars, NPC names & dialogue, bridge labels, HUD)
-    if (s === this.host && !s.showSheet && !s.showMap && !s.showSettings) drawWorldOverlays(this.passFrame);
+    // One player's open menu covers only their half of a shared picture.
+    if (s === this.host && (s.joined || (!s.showSheet && !s.showMap && !s.showSettings))) drawWorldOverlays(this.passFrame);
     // 10b. Debug collision overlay (Backquote) — drawn over the world but under panels.
     drawColliders(this.passFrame);
     drawDebugOverlays(this.passFrame, this.passFrame.cam);
     prof?.end("world-overlay");
 
     prof?.begin("hud");
+    // The camera is for both players, the first one's buttons for the left half.
+    const across = this.W;
+    if (s.joined) this.W = s.W;
     if (s !== this.host) this.drawAttract(s);
     else if (s.state === "title") {
       if (s.showSettings) drawSettingsPanel(this.passFrame);
@@ -1380,20 +1421,37 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       else drawTitle(this.passFrame);
     } else if (s.state === "play") {
       if (s.mapOverlay && !s.showMap && !s.showSettings && !s.cave) drawMapOverlay(this.passFrame);
-      if (!s.showSheet && !s.showMap && !s.showSettings) drawHud(this.passFrame);
+      if (s.joined || (!s.showSheet && !s.showMap && !s.showSettings)) drawHud(this.passFrame);
       if (s.showSheet) drawCharacterSheet(this.passFrame);
       if (s.showSettings) drawSettingsPanel(this.passFrame);
       if (s.saveToastTimer > 0) drawAutosaveBadge(this.passFrame);
       drawGroupHud(this.passFrame);
+      this.W = across;
       this.drawFallFade();
     } else if (s.state === "over") {
       drawHud(this.passFrame);
       drawGameOver(this.passFrame);
     }
+    this.W = across;
     const fade = this.host.attract?.fade;
     if (fade) this.rect(0, 0, this.W, this.H, "#000000", fade);
     prof?.end("hud");
 
+    return this.snapshot();
+  }
+
+  /** The second player's half of a screen drawn by the first copy: a see-through picture of only what is theirs. */
+  private drawWords(alpha: number): Frame {
+    const s = this.sim, f = this.passFrame;
+    if (!s.joined || s.state !== "play") return this.snapshot();
+    f.cam = this.lastCam = this.buildCam(alpha);
+    ({ x: f.cx, y: f.cy, z: f.cz } = this.detailFocus());
+    f.propR2 = this.propRadius() ** 2;
+    if (s.mapOverlay && !s.showMap && !s.showSettings) drawMapOverlay(f);
+    if (!s.showSheet && !s.showSettings) { drawWorldOverlays(f); drawHud(f); }
+    if (s.showSheet) drawCharacterSheet(f);
+    if (s.showSettings) drawSettingsPanel(f);
+    drawGroupHud(f);
     return this.snapshot();
   }
 

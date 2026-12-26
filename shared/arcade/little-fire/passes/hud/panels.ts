@@ -64,7 +64,8 @@ export function drawCharacterFrame(
     f.rect(0, win.y, win.x, win.h, "#000000");
     f.rect(win.x + win.w, win.y, f.W - win.x - win.w, win.h, "#000000");
   } else {
-    f.rect(0, 0, f.W, f.H, "#000000");
+    // The other player may be out there.
+    f.rect(0, 0, f.W, f.H, "#000000", s.joined ? 0.45 : 1);
   }
 
   f.rect(x + w, y + 3, 2, h, INK, 0.45);
@@ -147,6 +148,7 @@ export function drawTitle(f: PanelsFrame): void {
   const cx = hudFrame(s.hud, f.W, f.H).content.cx;
   drawLogoHeader(f, s.hud, [
     ["CHOP BY DAY · DEFEND THE FLAME BY NIGHT", "#fff2a0"],
+    ...s.couchWaiting ? [[`SECOND PLAYER: PRESS ${s.couchWaiting} TO JOIN`, "#8fd0ff"] as [string, string]] : [],
   ]);
 
   const cards = s.classCardRects();

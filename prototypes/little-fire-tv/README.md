@@ -23,7 +23,10 @@ Useful flags:
 - `node scripts/run-little-fire-tv.js --build-only` — compile without launching.
 - `node scripts/run-little-fire-tv.js --app` — build and open the signed app in `~/Applications` instead. Only this one can play with friends, since Game Center needs a signed app.
 - `node scripts/run-little-fire-tv.js --app -- --felag` — the autopilot finds a group and plays, printing how it goes on `FELAG` lines. The Apple TV app takes `--felag` too. Each device needs its own Game Center account, and a display that is off stops the game.
+- `node scripts/run-little-fire-tv.js -- --couch` — two autopilots play together on one screen, printing how it goes. `--shots 8 --shots-to DIR` saves a picture of each player's view every 8 seconds. The Apple TV app takes `--couch` too.
 - `node scripts/run-little-fire-tv.js --force` — force Swift recompilation.
+
+Two players on one screen: with two controllers connected, press **A** on the second while the title shows. With one controller, press **⌘2** on the title and the second player gets the keyboard.
 
 Saves, best score, and graphics settings persist in:
 `~/Library/Application Support/ALittleFirePrototype/save.json`

@@ -93,6 +93,10 @@ export class Fellowship implements Link {
     this.post({ type: "link", do: how, version: NET_VERSION });
   }
   private how: "find" | "invite" = "find";
+  /** Both players are at this screen: there is nobody to wait for, or to look for. */
+  couch = false;
+  /** After a run at one screen, the last one's start may still be on its way here. */
+  private stale = false;
 
   leave(note = ""): void {
     if (this.stage === "off") return;
@@ -164,7 +168,9 @@ export class Fellowship implements Link {
       case "found":
         if (this.stage === "playing") return;
         this.me = news.me;
-        this.pick ??= GROUP_HEROES.includes(this.sim.heroClass) ? this.sim.heroClass : null;
+        this.couch = !!news.couch;
+        if (this.couch && this.sim.couch?.side) this.pick = null;
+        else this.pick ??= GROUP_HEROES.includes(this.sim.heroClass) ? this.sim.heroClass : null;
         this.to("gathering");
         break;
       case "here":
@@ -174,7 +180,8 @@ export class Fellowship implements Link {
       case "gone":
         this.here.delete(news.id);
         this.given.delete(news.id);
-        if (this.stage === "playing") this.lost(news.id);
+        if (this.couch && (this.stage !== "playing" || this.sim.state === "over")) this.leave();
+        else if (this.stage === "playing") this.lost(news.id);
         else this.lead = null;
         break;
       case "refused":
@@ -189,6 +196,8 @@ export class Fellowship implements Link {
     const hello = JSON.parse(text.slice(1)) as Hello, friend = this.here.get(from)!;
     if (hello.v !== NET_VERSION) return;
     friend.hello = hello;
+    // The other player at this screen is done with the last run's score.
+    if (this.couch && this.stage === "playing" && this.sim.state === "over" && hello.lead?.seed === undefined) this.regather();
     if (this.stage !== "gathering" || this.leader !== from || !hello.lead) return;
     this.lead = hello.lead;
     // Someone else was quicker to the hero this player asked for.
@@ -196,7 +205,10 @@ export class Fellowship implements Link {
       this.pick = hello.lead.seats.find(([id]) => id === this.me)?.[1] ?? null;
       this.ready = false;
     }
-    if (hello.lead.seed === undefined) return;
+    // At one screen the second player starts out with a hero in hand, as the first does.
+    if (this.couch && !this.pick) this.pick = GROUP_HEROES.find(hero => this.free(hero))!;
+    if (hello.lead.seed === undefined) { this.stale = false; return; }
+    if (this.stale) return;
     if (hello.lead.seats.some(([id]) => id === this.me)) this.begin(from, hello.lead.seed, hello.lead.seats);
     else this.again();
   }
@@ -219,19 +231,22 @@ export class Fellowship implements Link {
       this.post({ type: "link", do: this.how, version: NET_VERSION });
     }
     if (this.stage === "gathering") {
-      if (!this.here.size && this.since > NOBODY_CAME) this.again();
+      if (!this.here.size && this.since > NOBODY_CAME && !this.couch) this.again();
       else if (this.leader === this.me) this.arrange(now);
     }
     if (this.stage === "gathering" || this.hosting) this.sayHello(now);
     const { game } = this;
     // Whoever closes the last screen, or was brought back to the title, has left.
-    if (game && this.sim.state === "title") { this.leave(); this.simStep(); }
+    if (game && this.sim.state === "title") {
+      if (this.couch) this.regather(); else this.leave();
+      this.simStep();
+    }
     else if (game instanceof HostGame) {
       game.step(this.simStep);
-      for (const id of this.peers) if (game.silence(id) > GONE_QUIET) { this.here.delete(id); this.lost(id); }
+      for (const id of this.peers) if (!this.couch && game.silence(id) > GONE_QUIET) { this.here.delete(id); this.lost(id); }
     } else if (game) {
       game.step();
-      if (now - game.heardAt > GONE_QUIET) this.lost(this.host);
+      if (!this.couch && now - game.heardAt > GONE_QUIET) this.lost(this.host);
     }
     else this.simStep();
   }
@@ -249,14 +264,14 @@ export class Fellowship implements Link {
       const hero = this.given.get(id) ?? null;
       return [id, hero, ready && !!hero && hero === pick];
     });
-    if (seats.length !== this.counted) {
+    if (seats.length !== this.counted && !this.couch) {
       if (seats.length < 2) this.deadline = null;
       else if (seats.length === GROUP_HEROES.length || this.deadline === null) this.deadline = now + (seats.length === GROUP_HEROES.length ? WAIT_FOR_LAST : WAIT_FOR_THIRD);
       this.counted = seats.length;
       if (seats.length === 2) this.post({ type: "link", do: "more", version: NET_VERSION });
     }
     // Someone who has not picked, or lost the race for a hero, holds nobody up past the deadline.
-    const go = seats.length > 1 && (seats.every(([, , ready]) => ready) || now >= this.deadline!);
+    const go = seats.length > 1 && (seats.every(([, , ready]) => ready) || (this.deadline !== null && now >= this.deadline));
     if (go) for (const seat of seats) if (!seat[1]) this.given.set(seat[0], seat[1] = GROUP_HEROES.find(h => !taken(h))!);
     this.lead = { seats, left: this.deadline === null ? null : Math.max(0, this.deadline - now) };
     // The hero this player asked for went to someone quicker.
@@ -313,7 +328,19 @@ export class Fellowship implements Link {
     sim.backToTitle(this.savedRun);
   }
 
+  /** Two at one screen choose heroes again after a run, still together. */
+  private regather(): void {
+    this.endGame();
+    this.lead = null;
+    this.ready = false;
+    this.host = "";
+    this.stale = true;
+    this.helloAt = 0;
+    this.to("gathering");
+  }
+
   private forget(): void {
+    this.stale = false;
     this.here.clear();
     this.given.clear();
     this.inbox = [];
@@ -322,6 +349,7 @@ export class Fellowship implements Link {
     this.counted = 0;
     this.ready = false;
     this.host = "";
+    this.couch = false;
   }
 
   private to(stage: Stage): void { this.stage = stage; this.stageAt = this.now(); }

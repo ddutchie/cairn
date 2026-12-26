@@ -118,6 +118,8 @@ export interface FrameCtx {
   readonly bevelButton: Painter["bevelButton"];
   readonly pill: Painter["pill"];
   readonly W: Painter["W"];
+  /** How wide the picture `cam` takes is, in game pixels: `W`, or both halves of a screen two players share. */
+  readonly viewW: Renderer["viewW"];
   readonly speechBubble: Painter["speechBubble"];
   readonly H: Painter["H"];
   readonly band: Painter["band"];

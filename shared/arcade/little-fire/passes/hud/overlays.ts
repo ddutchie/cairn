@@ -24,7 +24,7 @@ import { type ValleyFrame, valleyUsables } from "../usables";
 export type OverlaysFrame = Pick<FrameCtx,
   | "H" | "W" | "aoAt" | "bevelButton" | "bevelPanel" | "cam" | "circle" | "fb" | "heightAt" | "heroMove" | "lastWalk"
   | "strokeRect" | "clip" | "line" | "pill" | "px" | "rect" | "rigs" | "sim" | "speechBubble" | "sunExposure" | "text" | "textC"
-  | "toScreen2D">;
+  | "toScreen2D" | "viewW">;
 
 export function drawEnemyHealthBars(f: OverlaysFrame, cam: Cam3D): void {
   const s = f.sim;
@@ -114,7 +114,7 @@ export function drawStoryCard(f: OverlaysFrame, outcome: StoryCard, bottom: HudR
   const y = bottom.y - h - 3;
   lastStoryCardRect = { x, y, w, h };
   // The world dims behind a fall; climbing out by choice keeps it bright.
-  if (outcome.kind === "fell" || outcome.kind === "lore") f.rect(0, 0, f.W, f.H, INK, 0.45);
+  if (outcome.kind === "fell" || outcome.kind === "lore") f.rect(0, 0, outcome.kind === "fell" ? f.viewW : f.W, f.H, INK, 0.45);
   f.bevelPanel({ x, y, w, h }, { bg: "#171614", border: "#9c7954", accentBar: outcome.accent, cut: 3 });
   let ty = y + 9;
   for (const line of title) { f.text(line, x + 10, ty, outcome.accent); ty += lineH; }
@@ -249,11 +249,13 @@ export function drawWorldOverlays(f: OverlaysFrame & ValleyFrame): void {
   }
 
   drawUsePointer(f, cam, valleyUsables(f));
+  // With one camera for two, the second copy of the game only points out what its own player can use.
+  if (s.joined && s.couch!.side) return;
   const aim = s.firstSteps.goal?.spot, over = aim && f.toScreen2D(cam, aim.x, aim.y, aim.z);
   if (over) drawPointer(f, over, "#ffd45e");
   const entrance = s.caveEntrance;
   if (entrance && s.phase === "day" && !s.hasAttemptedCave &&
-      Math.hypot(entrance.x - s.hero.x, entrance.y - s.hero.y) < 125) {
+      s.distFromView(entrance.x, entrance.y) < 125) {
     const point = f.toScreen2D(cam, entrance.x, entrance.y, entrance.z + 34);
     if (point) {
       const label = "OPEN CAVERN";
@@ -276,7 +278,7 @@ export function drawWorldOverlays(f: OverlaysFrame & ValleyFrame): void {
 
   // Cottage names (workspace note titles) over the village, standing or in ruins
   for (const c of s.village?.cottages ?? []) {
-    const d = Math.hypot(c.x - s.hero.x, c.y - s.hero.y);
+    const d = s.distFromView(c.x, c.y);
     if (d > 90) continue;
     const sp = f.toScreen2D(cam, c.x, c.y, c.z + (s.villageStage === "standing" ? 30 : 16));
     if (sp) f.textC(c.name, sp.x, sp.y - 4, s.villageStage === "burning" ? "#ff9e44" : s.villageStage === "standing" ? "#ffe8b0" : "#9c8f80");
@@ -284,14 +286,14 @@ export function drawWorldOverlays(f: OverlaysFrame & ValleyFrame): void {
 
   // Wanderer NPC name tags, upgrade tier/stack badges & dialogue speech bubbles
   for (const n of s.npcs) {
-    if (Math.hypot(n.x - s.hero.x, n.y - s.hero.y) > 210) continue;
+    if (s.distFromView(n.x, n.y) > 210) continue;
     const sp = f.toScreen2D(cam, n.x, n.y, n.z + 24);
     if (!sp) continue;
     const stackTag = n.level > 0 ? ` (${Math.ceil(n.stackFuel)}%)` : "";
     const tag = n.level > 0 ? `${n.name} · LV${n.level}${stackTag}` : `${n.name} · ${n.title}`;
     f.textC(tag, sp.x, sp.y - 4, n.level > 0 && n.stackFuel < 32 ? "#ff9e44" : n.accent);
 
-    if (n.sayTimer > 0 || Math.hypot(n.fireX - s.hero.x, n.fireY - s.hero.y) < 62) {
+    if (n.sayTimer > 0 || s.distFromView(n.fireX, n.fireY) < 62) {
       f.speechBubble(sp.x, sp.y - 18, n.say, {
         border: n.accent,
         borderAlpha: 0.6,
@@ -304,13 +306,13 @@ export function drawWorldOverlays(f: OverlaysFrame & ValleyFrame): void {
   }
 
   // Bram the Rim Peddler name tag & ticker bubble
-  if (s.rimNomad && Math.hypot(s.rimNomad.x - s.hero.x, s.rimNomad.y - s.hero.y) <= 220) {
+  if (s.rimNomad && s.distFromView(s.rimNomad.x, s.rimNomad.y) <= 220) {
     const nm = s.rimNomad;
     const sp = f.toScreen2D(cam, nm.x, nm.y, nm.z + 24);
     if (sp) {
       const tag = `${nm.name} · ${nm.tradedToday ? "TRADED" : nm.offerLabel}`;
       f.textC(tag, sp.x, sp.y - 4, nm.accent);
-      if (nm.sayTimer > 0 || Math.hypot(nm.fireX - s.hero.x, nm.fireY - s.hero.y) < 68) {
+      if (nm.sayTimer > 0 || s.distFromView(nm.fireX, nm.fireY) < 68) {
         f.speechBubble(sp.x, sp.y - 18, nm.say, {
           border: nm.accent,
           borderAlpha: 0.65,
@@ -324,7 +326,7 @@ export function drawWorldOverlays(f: OverlaysFrame & ValleyFrame): void {
   }
 
   // Active daytime map-edge anomaly floating label
-  if (s.edgeEvent && !s.edgeEvent.claimed && Math.hypot(s.edgeEvent.x - s.hero.x, s.edgeEvent.y - s.hero.y) < 220) {
+  if (s.edgeEvent && !s.edgeEvent.claimed && s.distFromView(s.edgeEvent.x, s.edgeEvent.y) < 220) {
     const ev = s.edgeEvent;
     const sp = f.toScreen2D(cam, ev.x, ev.y, ev.z + 26);
     if (sp) f.textC(`${ev.title} (${ev.rewardLabel})`, sp.x, sp.y - 4, ev.accent);
@@ -339,7 +341,7 @@ export function drawWorldOverlays(f: OverlaysFrame & ValleyFrame): void {
 
   // Bridge project sign labels when near a crossing
   for (const b of s.bridges) {
-    if (Math.hypot(b.x - s.hero.x, b.y - s.hero.y) > 130) continue;
+    if (s.distFromView(b.x, b.y) > 130) continue;
     const sp = f.toScreen2D(cam, b.x, b.y, 22);
     if (sp) {
       f.textC(PixelPainter.clip(b.projectName, 16), sp.x, sp.y - 4, b.accent);

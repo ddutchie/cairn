@@ -54,7 +54,7 @@ final class GameLink: NSObject {
         #else
         let rank = 1
         #endif
-        return ["rank": rank, "auto": ProcessInfo.processInfo.arguments.contains("--felag")]
+        return ["rank": rank, "auto": ProcessInfo.processInfo.arguments.contains { ["--felag", "--couch"].contains($0) }]
     }
 
     init(tell: @escaping (String) -> Void) {

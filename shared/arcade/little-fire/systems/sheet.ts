@@ -26,6 +26,8 @@ export interface SheetCtx {
   /** A gamepad is driving: the tab row makes room for LB / RB labels. */
   readonly controllerConnected: boolean;
   readonly bumperHints: boolean;
+  /** One camera shows two players (`net/couch.ts`). */
+  readonly joined: boolean;
   /** The host picks the graphics itself: no graphics rows. */
   readonly hideGraphicsMenu: boolean;
   /** The host has no settings of its own, so sound and vibration are set here even with the graphics hidden. */
@@ -96,7 +98,8 @@ export class SheetSystem {
     const s = this.ctx, full = s.edgeToEdge;
     const f = hudFrame(s.hud, s.W, s.H);
     const available = f.content.rx - f.content.lx - 6;
-    const wide = available >= 292;
+    // With one camera for two players there is no close view of either to leave room for.
+    const live = !s.joined, wide = live && available >= 292;
     // Full, the panel is all that the corners leave clear, and only its backdrop reaches the glass.
     const w = full ? s.W - s.hud.left - s.hud.right : Math.max(1, Math.min(wide ? 418 : 224, available));
     const h = full ? s.H - s.hud.top - s.hud.bottom : Math.min(314, s.H - s.hud.top - s.hud.bottom - 16);
@@ -130,7 +133,7 @@ export class SheetSystem {
     // The portrait: beside the controls, or above them when there is the height.
     const room = h - HEADER - 5 - clamp(Math.round(h * 0.52), UNDER_PORTRAIT, 250);
     const window = wide ? { x: x + 4, y: y + 5, w: controlsX - x - 12, h: h - 10 }
-      : { x: x + 4, y: y + HEADER - 1, w: w - 8, h: room >= SLOTS_H + 14 ? room : 0 };
+      : { x: x + 4, y: y + HEADER - 1, w: w - 8, h: live && room >= SLOTS_H + 14 ? room : 0 };
     // What the backdrop leaves open for the live view: full, it runs behind the tabs and off the screen's edges.
     const opening = !full || !window.h ? window : wide ? { x: 0, y: 0, w: controlsX - 8, h: s.H } : { x: 0, y: 0, w: s.W, h: window.y + window.h };
     let bodyY = window.h && !wide ? window.y + window.h + 6 : y + HEADER;

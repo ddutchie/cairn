@@ -11,6 +11,7 @@ import { HERO_SPECS } from "../../models";
 import { CYCLE_FRAMES, DUSK_FRAC, NIGHT_FRAC } from "../../sim";
 import { GUST_WARN, WINDBREAK_COST } from "../../tuning";
 import { actForDay, bossBarName } from "../../acts";
+import { middleOf } from "../../net/couch";
 import type { FrameCtx } from "../frame";
 import { inValhalla } from "../../oaths";
 import type { Goal } from "../../systems/first-steps";
@@ -21,7 +22,7 @@ export type HudFrame = Pick<FrameCtx,
   | "strokeRect"
   | "H" | "W" | "aoAt" | "band" | "bannerBar" | "bevelButton" | "bevelPanel" | "cam" | "circle" | "clip"
   | "fb" | "heightAt" | "heroMove" | "lastWalk" | "line" | "pill" | "px" | "rect" | "rigs" | "sim"
-  | "speechBubble" | "sunExposure" | "text" | "textC" | "toScreen2D">;
+  | "speechBubble" | "sunExposure" | "text" | "textC" | "toScreen2D" | "viewW">;
 
 /** The story ticker and the runestone: a pale rune green. */
 const STORY_COLOR = "#a8f4e8";
@@ -56,7 +57,13 @@ export function drawHud(f: HudFrame): void {
     f.textC(skipHint, frameRect.bottom.cx, frameRect.bottom.y - 36, "#c9bfa3");
   }
 
-  if (s.storyCard) {
+  // With friends a run can end while a card is up.
+  if (s.storyCard && s.state !== "over") {
+    // What everyone reads is shown once, across both halves.
+    if (s.joined && s.storyCard.kind !== "lore") {
+      if (!s.couch!.side) drawStoryCard(f, s.storyCard, hudFrame({ ...s.hud, right: s.hud.left, bottomRight: s.hud.bottomLeft }, f.viewW, f.H).bottom, s.storyCardReady);
+      return;
+    }
     drawStoryCard(f, s.storyCard, frameRect.bottom, s.storyCardReady);
     return;
   }
@@ -83,6 +90,11 @@ export function drawHud(f: HudFrame): void {
   }
 
   const lx = frameRect.top.lx, rx = frameRect.top.rx, ty = frameRect.top.y;
+  // Two players under one camera: the first copy's rows about the valley cross the whole screen, and the second's draws only what is its own player's.
+  const own = s.joined && s.couch!.side === 1, all = s.joined ? f.viewW : f.W;
+  const covered = s.joined && (s.showSheet || s.showMap || s.showSettings);
+  const farX = s.joined ? all - lx : rx, news = s.joined
+    ? { lx: frameRect.content.lx, rx: all - frameRect.content.lx, cx: Math.round(all / 2) } : frameRect.content;
 
   // Act IV / blizzard winter chill: subtle frost rim on the screen edges and a seek-fire cue when cold.
   const showChill = s.chill > 0.2 && !s.cave;
@@ -95,33 +107,38 @@ export function drawHud(f: HudFrame): void {
     f.rect(f.W - edge, edge, edge, f.H - edge * 2, "#a8eaff", a);
   }
 
-  f.band(0, ty + 21, 0.65);
+  if (!own) f.rect(0, 0, all, ty + 21, INK, 0.65);
 
   const phaseCol = s.phase === "day" ? "#fff2a0" : s.phase === "dusk" ? "#ff9e44" : "#8fb8ff";
   const weatherTag = s.weather === "blizzard" ? " · BLIZZARD" : s.weather === "mist" ? " · MIST" : s.weather === "ash" ? " · ASH" : s.weather === "snow" ? " · SNOW" : s.weather === "storm" ? " · STORM" : s.weather === "squall" ? " · RAIN" : s.weather === "breeze" ? " · WIND" : "";
   const act = actForDay(s.day);
   const phaseLabel = `${act ? `ACT ${act.numeral} · ` : inValhalla(s.day) ? "VALHALLA · " : ""}${s.phase === "night" ? "NIGHT" : "DAY"} ${s.day}${s.phase === "dusk" ? " · DUSK" : ""}${weatherTag}`;
-  f.circle(lx + 3, ty + 3, 3, phaseCol);
-  f.text(phaseLabel, lx + 9, ty + 1, phaseCol);
+  if (!own) {
+    f.circle(lx + 3, ty + 3, 3, phaseCol);
+    f.text(phaseLabel, lx + 9, ty + 1, phaseCol);
+  }
   if (s.frozen) {
     const hint = s.inputMode === "pointer" ? "FROZEN \u00b7 N = PHASE" : "FROZEN \u00b7 TAP BAR = PHASE";
     f.text(hint, lx + 9 + textWidth(phaseLabel) + 5, ty + 1, "#ff4d6d");
   }
 
   const sc = String(s.score).padStart(5, "0");
-  f.text(sc, rx - textWidth(sc), ty + 1, "#fff2a0");
-  if (s.scoreMult > 1) {
+  if (!own) f.text(sc, farX - textWidth(sc), ty + 1, "#fff2a0");
+  if (s.scoreMult > 1 && !own) {
     const mult = `X${s.scoreMult.toFixed(2)}`;
-    f.text(mult, rx - textWidth(sc) - 4 - textWidth(mult), ty + 1, "#8dff9a");
+    f.text(mult, farX - textWidth(sc) - 4 - textWidth(mult), ty + 1, "#8dff9a");
   }
 
   // Second row: Fire Fuel Bar, Wood Count, Hero HP
   const fireBarW = 48;
   const fireCol = !s.fire.lit ? "#8b98bc" : s.fire.lowFuel ? "#ff4d6d" : "#ff9e44";
-  f.text("FIRE", lx, ty + 10, fireCol);
-  f.rect(lx + 19, ty + 11, fireBarW, 4, "#151c2e");
+  if (own) f.text(s.local.name, lx, ty + 10, s.local.color);
+  else {
+    f.text("FIRE", lx, ty + 10, fireCol);
+    f.rect(lx + 19, ty + 11, fireBarW, 4, "#151c2e");
+  }
   const fuelW = s.fire.lit ? Math.round((fireBarW * clamp(s.fire.fuel, 0, s.fire.maxFuel)) / s.fire.maxFuel) : 0;
-  f.rect(lx + 19, ty + 11, fuelW, 4, fireCol);
+  if (!own) f.rect(lx + 19, ty + 11, fuelW, 4, fireCol);
 
   const woodFull = s.hero.wood >= s.hero.maxWood;
   const woodStr = `WOOD ${s.hero.wood}/${s.hero.maxWood}`;
@@ -131,21 +148,21 @@ export function drawHud(f: HudFrame): void {
 
   // The day, dusk and night each in their own colour, bright as far as the hour has come.
   const frac = clamp(s.cycleTick / CYCLE_FRAMES, 0, 1);
-  const barW = rx - lx, now = Math.round(barW * frac);
-  for (const [from, to, color] of [[0, DUSK_FRAC, "#fff2a0"], [DUSK_FRAC, NIGHT_FRAC, "#ff9e44"], [NIGHT_FRAC, 1, "#5f83e0"]] as const) {
+  const barW = farX - lx, now = Math.round(barW * frac);
+  if (!own) for (const [from, to, color] of [[0, DUSK_FRAC, "#fff2a0"], [DUSK_FRAC, NIGHT_FRAC, "#ff9e44"], [NIGHT_FRAC, 1, "#5f83e0"]] as const) {
     const x0 = Math.round(barW * from), x1 = Math.round(barW * to) - (to < 1 ? 1 : 0);
     f.rect(lx + x0, ty + 18, x1 - x0, 2, color, 0.3);
     if (now > x0) f.rect(lx + x0, ty + 18, Math.min(now, x1) - x0, 2, color);
   }
-  f.rect(lx + clamp(now, 1, barW - 1) - 1, ty + 17, 2, 4, "#ffffff");
+  if (!own) f.rect(lx + clamp(now, 1, barW - 1) - 1, ty + 17, 2, 4, "#ffffff");
 
   // Compass Strip + HERO character sheet button + MAP button (hidden on the
   // death panel so the retry dock owns the bottom and taps can't mis-hit).
   if (s.state !== "over") {
     const sb2 = s.sheetButtonRect();
     const mb = s.mapButtonRect();
-    drawCompass(f, cam, {
-      l: frameRect.content.lx + 2, r: frameRect.content.rx - 3, t: ty + 27, b: Math.min(sb2.y, s.actionButtonRect().y) - 7,
+    if (!own) drawCompass(f, cam, {
+      l: news.lx + 2, r: news.rx - 3, t: ty + 27, b: Math.min(sb2.y, s.actionButtonRect().y) - 7,
     });
     const rimEv = !s.cave && s.edgeEvent && !s.edgeEvent.claimed ? s.edgeEvent : null;
     const campRaid = !s.cave && s.enemies.some(
@@ -155,7 +172,7 @@ export function drawHud(f: HudFrame): void {
     // Until the hero first goes in, the World Tree calls from the map each day it can be climbed.
     const treeCalls = !s.cave && s.realmSystem.rootNew;
     const mapAccent = campRaid ? "#ff4d6d" : treeCalls ? "#c8b4ff" : rimEv ? rimEv.accent : null;
-    if (s.controllerMode === "remote") {
+    if (covered) { /* No buttons behind a menu. */ } else if (s.controllerMode === "remote") {
       // Single unified menu hint on Siri Remote (Play/Pause opens HERO · GEAR · CAMP · MAP · GFX).
       const menuRect = { x: mb.x, y: mb.y, w: 48, h: mb.h };
       f.pill(menuRect, "PLAY MENU", { active: s.showSheet, fg: "#fff2a0", border: "#ffb347" });
@@ -198,28 +215,30 @@ export function drawHud(f: HudFrame): void {
   }
   const chillOff = showChill ? 12 : 0;
 
-  const boss = drawBossBar(f, frameRect, ty + 44 + chillOff, bossBarName(s.day));
+  const boss = !own && drawBossBar(f, s.joined ? { ...frameRect, content: { ...frameRect.content, ...news } } : frameRect, ty + 44 + chillOff, bossBarName(s.day));
 
   // What to do next has a row of its own over the news, for as long as a new player needs it.
-  const goal = s.state === "play" ? s.firstSteps.goal : null;
+  const goal = s.state === "play" && !covered ? s.firstSteps.goal : null;
   const goalY = (boss ? ty + 60 : ty + 43) + chillOff;
   const bannerY = goalY + (goal ? drawGoal(f, goal, goalY, frameRect.content) : 0);
-  if (s.bannerTimer > 0) {
-    f.bannerBar(bannerY, s.bannerText, s.bannerColor, 0.6, 38, frameRect.content.cx, {
+  if (s.bannerTimer > 0 && !own) {
+    f.bannerBar(bannerY, s.bannerText, s.bannerColor, 0.6, 38, news.cx, {
       elapsed: Math.max(0, s.bannerDuration - s.bannerTimer),
       calm: s.calm,
-      lx: frameRect.content.lx,
-      rx: frameRect.content.rx,
+      lx: news.lx,
+      rx: news.rx,
+      across: all,
     });
   }
   // The story's line keeps its own row under the banner, so event news never cuts it off.
-  const story = s.storyTimer > 0 && s.state === "play" && !s.storyCard;
+  const story = s.storyTimer > 0 && s.state === "play" && !s.storyCard && !own;
   if (story) {
-    f.bannerBar(bannerY + 15, s.storyText, STORY_COLOR, 0.45, 38, frameRect.content.cx, {
+    f.bannerBar(bannerY + 15, s.storyText, STORY_COLOR, 0.45, 38, news.cx, {
       elapsed: Math.max(0, s.storyDuration - s.storyTimer),
       calm: s.calm,
-      lx: frameRect.content.lx,
-      rx: frameRect.content.rx,
+      lx: news.lx,
+      rx: news.rx,
+      across: all,
     });
   }
 
@@ -227,7 +246,9 @@ export function drawHud(f: HudFrame): void {
   // action dome under the retry dock.
   if (s.state === "over") return;
 
-  if (s.gustWarn > 0) drawGustWarning(f, frameRect, (boss ? ty + 77 : ty + 60) + chillOff + (story ? 15 : 0));
+  if (s.gustWarn > 0 && !own) drawGustWarning(f, frameRect, (boss ? ty + 77 : ty + 60) + chillOff + (story ? 15 : 0));
+
+  if (covered) return;
 
   // Claim Edge Event, Trade Bram, Trade/Top-up NPC, Feed/Light Main Fire, OR Place Portable Torch button
   const ev = s.nearbyEdgeEvent;
@@ -485,7 +506,7 @@ export function drawCompass(f: HudFrame, cam: Cam3D, edges: Edges): void {
   const goal = s.firstSteps.goal, toFire = goal?.kind === "fire";
   // Names only for what is near, tapped, or happening now: a picture each is enough for the rest.
   const place = (id: string, x: number, y: number, name: string, more: Pick<Bearing, "icon" | "col"> & Partial<Bearing>): Bearing => {
-    const d = Math.hypot(x - s.hero.x, y - s.hero.y);
+    const d = s.distFromView(x, y);
     return { id, x, y, label: `${name} ${Math.round(d / 10)}M`, asked: s.compassAsked === id, showLabel: d < NAME_NEAR, ...more };
   };
   const markers: Bearing[] = [
@@ -507,7 +528,7 @@ export function drawCompass(f: HudFrame, cam: Cam3D, edges: Edges): void {
     }),
   ];
   for (const p of s.players) {
-    if (p === s.local) continue;
+    if (p === s.local || (s.joined && !p.mind)) continue;
     const down = p.fallen > 0;
     markers.push(place(`player:${p.id}`, p.body.x, p.body.y, `${p.name}${down ? " FALLEN" : ""}`, {
       icon: "person", friend: true, col: down ? "#ff4d6d" : p.color, hot: down, priority: down,
@@ -546,7 +567,7 @@ export function drawCompass(f: HudFrame, cam: Cam3D, edges: Edges): void {
   }
   // A player still being shown the ropes sees only the fire, the thing to do, friends and danger.
   const shown = goal ? markers.filter(m => m.goal || m.priority || m.friend || m.icon === "fire" || m.icon === "foe") : markers;
-  s.compassSpots = drawBearings(f, shown, s.hero, {
+  s.compassSpots = drawBearings(f, shown, s.joined ? middleOf(s) : s.hero, {
     edges, minDist: 22, pulse: !s.calm && ((s.t >> 4) & 1) === 1,
     project: (x, y) => f.toScreen2D(cam, x, y, s.hero.z),
   });
