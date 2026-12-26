@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Cross-builds a standalone, offline Linux x86_64 AppImage of A Little Fire
- * for Steam Deck (SteamOS Desktop + Gaming Mode).
+ * for Steam Deck (SteamOS Desktop + Gaming Mode). Runs on a Mac: `sips` makes the icons.
  *
  * Usage:
  *   npm run arcade:build-steamdeck
@@ -9,9 +9,10 @@
  *
  * Output:
  *   dist-steamdeck/A-Little-Fire-x86_64.AppImage
+ *   dist-steamdeck/steam-artwork/    the icon and library pictures, to set by hand: Steam gives a game added by hand none
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -113,6 +114,7 @@ function saveStore(data) {
 function createWindow() {
   const win = new BrowserWindow({
     title: "A Little Fire",
+    icon: path.join(webRoot, "icon.png"),
     width: 1280,
     height: 800,
     fullscreen: true,
@@ -223,6 +225,13 @@ const appPkg = {
   main: "main.cjs",
 };
 
+// The sizes Linux desktops look for: many pass over one as large as the original.
+const iconDir = join(outRoot, "icons");
+mkdirSync(iconDir, { recursive: true });
+for (const size of [48, 64, 128, 256, 512]) {
+  execFileSync("sips", ["-z", String(size), String(size), join(webDir, "icon.png"), "--out", join(iconDir, `${size}x${size}.png`)], { stdio: "ignore" });
+}
+
 const builderConfig = {
   appId: "com.ddutchie.little-fire",
   productName: "A Little Fire",
@@ -238,6 +247,7 @@ const builderConfig = {
   linux: {
     target: [{ target: "AppImage", arch: ["x64"] }],
     category: "Game",
+    icon: iconDir,
     artifactName: "A-Little-Fire-${arch}.AppImage",
     // SteamOS AppImage squashfs mounts don't allow setuid chrome-sandbox
     executableArgs: ["--no-sandbox"],
@@ -259,9 +269,14 @@ execFileSync(builderBin, ["--linux", "AppImage", "--x64", "--config", configPath
   stdio: "inherit",
 });
 
+const artwork = join(outRoot, "steam-artwork");
+cpSync(join(root, "prototypes/little-fire-steam/artwork"), artwork, { recursive: true });
+copyFileSync(join(webDir, "icon.png"), join(artwork, "steam-icon.png"));
+
 const artifact = join(outRoot, "A-Little-Fire-x86_64.AppImage");
 const sizeMb = (statSync(artifact).size / (1024 * 1024)).toFixed(1);
 console.log(`\nBuilt Steam Deck AppImage (${sizeMb} MB):\n  ${artifact}`);
 console.log(`\nOn Steam Deck:\n  1. Copy the AppImage to the Deck (e.g. ~/Games/A-Little-Fire-x86_64.AppImage)`);
 console.log(`  2. chmod +x ~/Games/A-Little-Fire-x86_64.AppImage`);
-console.log(`  3. Right-click -> "Add to Steam" and launch in Gaming Mode\n`);
+console.log(`  3. Right-click -> "Add to Steam" and launch in Gaming Mode`);
+console.log(`  4. Set its icon and pictures from ${artwork}\n`);
