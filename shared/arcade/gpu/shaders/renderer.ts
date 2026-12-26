@@ -769,6 +769,8 @@ export function makePortRenderer(
     shadowTex = mkShadowDepthTex(curSunShadowSize);
     gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadowTex, 0);
+    // Left on unit 0, it is what every sampler not yet set reads, and a draw with one fails.
+    gl.bindTexture(gl.TEXTURE_2D, null);
     gl.drawBuffers([gl.NONE ?? 0]);
     // A driver that rejects the depth-only FBO would otherwise sample a useless
     // depth texture (full-screen shadow) with no diagnostic.
