@@ -633,6 +633,24 @@ describe("global conversation rail", () => {
     expect(get()).toMatchObject({ activeView: "board", sessionPresentation: "drawer", railSide: "agent", railOpen: true });
   });
 
+  it("switches the listed kind without opening a closed panel or leaving centered chat", () => {
+    const get = makeStore();
+    get().setView("board");
+    get().browseRail("agent");
+    expect(get()).toMatchObject({ railOpen: false, railSide: "agent" });
+    get().setView("chat");
+    get().browseRail("agent");
+    expect(get()).toMatchObject({ activeView: "chat", sessionPresentation: "center", railSide: "agent" });
+  });
+
+  it("swaps an open drawer when the listed kind changes", () => {
+    const get = makeStore();
+    get().setView("board");
+    get().showRail("chat");
+    get().browseRail("agent");
+    expect(get()).toMatchObject({ railOpen: true, railSide: "agent" });
+  });
+
   it("remembers Chat as the side once Chat is centered", () => {
     const saved = new Map<string, string>();
     vi.stubGlobal("sessionStorage", { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => saved.set(k, v) });

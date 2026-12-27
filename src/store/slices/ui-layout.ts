@@ -178,6 +178,8 @@ export interface LayoutSlice extends AppUIState {
   setWindowNarrow: (narrow: boolean) => void;
   showRail: (side: AppUIState["railSide"]) => void;
   toggleRail: () => void;
+  /** Pick which kind of conversation is listed. Never opens the panel; an open drawer follows. */
+  browseRail: (side: AppUIState["railSide"]) => void;
 
   /** Optional target section for the Settings view (consumed once on open). */
   settingsSection: SettingsSection | null;
@@ -498,6 +500,19 @@ export const createLayoutSlice: StateCreator<CairnStore, [], [], LayoutSlice> = 
       ...(s.railSide !== side ? { activeContextPanel: null, activePreviewItem: null } : {}),
       ...(s.activeView === "chat" ? { activeView: s.lastContentView } : {}),
       ...(s.sessionPresentation === "center" ? { sessionPresentation: "drawer" as const, chatSliding: true } : {}),
+    });
+  },
+
+  browseRail(side) {
+    const s = get();
+    if (s.railOpen && s.sessionPresentation !== "center") {
+      s.showRail(side);
+      return;
+    }
+    try { sessionStorage.setItem(RAIL_SIDE_KEY, side); } catch { /* per-window preference */ }
+    set({
+      railSide: side,
+      ...(s.railSide !== side ? { activeContextPanel: null, activePreviewItem: null } : {}),
     });
   },
 

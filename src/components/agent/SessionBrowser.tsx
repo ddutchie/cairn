@@ -67,6 +67,7 @@ export function SessionBrowser({ projectId, variant = "dropdown", limit = 5, inl
     chatSurfaceVisible,
     listKind,
     showRail,
+    browseRail,
     setView,
     deleteThread,
     deleteCodingSessionFromHistory,
@@ -83,8 +84,9 @@ export function SessionBrowser({ projectId, variant = "dropdown", limit = 5, inl
     terminalSessions: s.terminalSessions,
     activeCodingSessionId: s.activeCodingSessionId,
     chatSurfaceVisible: isChatOpen(s),
-    listKind: s.sessionPresentation === "center" ? "chat" as const : s.railSide,
+    listKind: s.railSide,
     showRail: s.showRail,
+    browseRail: s.browseRail,
     setView: s.setView,
     deleteThread: s.deleteThread,
     deleteCodingSessionFromHistory: s.deleteCodingSessionFromHistory,
@@ -346,7 +348,7 @@ export function SessionBrowser({ projectId, variant = "dropdown", limit = 5, inl
             ariaLabel="Show conversations"
             size="sm"
             value={shownKind}
-            onChange={showRail}
+            onChange={browseRail}
             options={[
               { value: "chat", label: "Chats" },
               {
