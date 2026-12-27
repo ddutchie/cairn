@@ -28,13 +28,39 @@ The sim never writes. `setData` takes a fresh `OfficeData` (built by `build.ts` 
 
 `setData` diffs the new snapshot against the old one (`events.ts`, pure) and plays a few effects, so you notice work happening without watching a log:
 
-- A new task: a sheet drops onto the desk's pile and a green "+ TASK" label rises. A finished task: a sheet arcs to the done board, which pops and counts up, with a gold "DONE!". A task moved to another column: a blue "> COLUMN" label. An edited task or note: an amber "EDITED" label. Deletions show red.
+- A new task: a sheet drops onto the desk's pile and a green "+ TASK" label rises. A finished task: a gold "DONE!", and someone takes the card to the done board (below). A task moved to another column: a blue "> COLUMN" label. An edited task or note: an amber "EDITED" label. Deletions show red.
 - On an open desk the same labels stack at the bottom right, and the new or changed card or note flashes green for a few seconds.
 - A note the AI is writing gets a "WRITING..." bubble and a pulse on its desk until the write ends (the desktop host forwards `note:aiWriteStarted` and `note:aiWriteEnded`).
 - A burst folds into one label per project and kind ("+ 6 TASKS"), at most three sheets fly per burst, 24 effects play at once, and a refresh of more than 24 changes (an import, a reload) animates a sample. No animation at all for the demo office or when the workspace is switched.
 - A card that moves to a different project arrives there as "+ TASK". A project that just appeared brings its cards without announcing them.
 
-A change for an id the agent just touched (a `tool/call` with a `cairnRef` in the last ~2 s) is drawn in agent blue and counts as the agent's: a timing guess, not an audit log. The robot walks to the touched desk when the call starts; the change feed lands what it did. Click the robot to open the agent view.
+A change for an id an agent just touched (named in a `tool/call`'s arguments or a `tool/result`'s `cairnRef`, in the last ~2 s) is drawn in agent blue and counts as the agent's: a timing guess, not an audit log.
+
+## Finished work
+
+- **Someone carries it.** Whoever finished the card takes it to the done board (else someone at that desk, else whoever is free), saying its title. The count on the wall waits for them (`boardShown`), then pops, and a slip in the project's colour stays pinned under it (the last eight). At most three people carry at once; past that, after dark or with Reduce Motion the card flies there instead.
+- **A last card.** Someone with nothing left here pins it and goes home by the door, instead of vanishing with the refresh. New work turns them back.
+- **While you were away.** `recap.ts` compares the office with a snapshot from the last sign of you (`OfficeSeen`: ids, columns, titles and counts, kept on the device per workspace, `office_seen:<id>`). After 30 minutes without touching it, or on opening it again, a panel lists what was finished, added and written per project. A project opens its desk; any other click or Esc closes it. Nothing new means no panel. The click that brings it up does nothing else.
+- **Traces.** Finished cards leave a scrap by the desk, the sofa gets crumbs, a watered plant drops a leaf: ten at most, and a few already there when you open the office later in the day. The night cleaner sweeps them after the paper and spills, and whatever is left is gone by dawn.
+
+## Agents at work
+
+- **A robot per running session.** `agents.ts` holds the pure part; `src/components/arcade/office-agents.ts` turns the engine's events into `agentWork` / `agentResult` / `agentAsk` / `agentDone`. The resident robot takes the first session; up to two helpers (green and violet lights) come in at the door for further ones and leave when theirs ends. More sessions than that wait for a robot, whoever needs you first. Only the open workspace's chat and coding sessions count, and the running list is checked every 4 s in case an event was missed.
+- **Where it stands.** At the desk of the task or note a call names, else at the session's own project (a bash or edit call names nothing). A session with no project works by the dock. Robots keep clear of each other and of whoever stands beside the desk.
+- **What it is doing** is on its tag: THINKING, READING, EDITING or RUNNING by tool (`doingFor`), held 90 frames so quick calls can be read, then DONE or STOPPED for 150.
+- **NEEDS YOU.** An approval or a question turns the tag amber, raises the robot's hand and lights the floor under it. The footer says so in every view, and a click there or on the robot opens that session. Amber means this and nothing else.
+- On the phone there are no session events, so its robot only does chores.
+
+## Getting about
+
+- **Figures.** `buildPerson(look, pose)` builds each pose. A walk mostly sideways uses the `side` figure, deeper and narrower, because the front-on one is a thin post from there; robots have one too. Walkers step left, pass, right, pass (`walkFrame`), arms against legs, and rise on the pass.
+- **The lounge.** A floor with room for a rug gets a sofa and lamp on it. Two people can rest there, one to a seat (`rest` errand), and a tap on the sofa calls someone over. The cat keeps the rug's left end.
+- **Changes of view** take 16 frames, drawn as the last frame of the old view leaving over the new one, which already takes taps: closing in on a desk and drawing back from it, the week wall coming down like a blind, desks and pages sliding the way the arrows go. None with Reduce Motion.
+- **Week cards** put a long title on two lines when every card of the day still fits.
+
+## The pace of work
+
+`energy(project)` runs from 1 (an agent is on it, or something in it changed in the last ten minutes) down to 0 two hours later, from the newest `updatedAt` of its cards and notes (`activeAt`). People type in bursts, longer and quicker at a busy desk; its screen scrolls at the same pace, and goes to a drifting dot when the project is quiet or its person is away. People are at their desks about four fifths of the time: a break is a spin, a stretch or nothing more often than an errand.
 
 ## Idle life
 
@@ -51,7 +77,12 @@ A change for an id the agent just touched (a `tool/call` with a `cairnRef` in th
 - **The cat.** It wanders the floor around the desks by day, sits or naps, sometimes hops up and strolls along the front edge of a desk, and after dark curls up on a lit monitor. Tapping it pets it (hearts, and it wakes). It is kept shallow because a stack turns depth into screen height.
 - **The cairn.** A stack of stones in a small Japanese sand garden on the front strip, between the robot's pad and the cooler: a low wooden frame, raked lines, rings raked round the base and a mossy rock. People stand at its edge, not on the sand. Tapping it sends the nearest free worker over with a stone (with nobody free, or with Reduce Motion, the stone just goes on), and people stack one now and then as an idle errand. Past five stones each one sets it swaying: the taller it is the likelier the sway grows into a fall (ten always falls), and the top stones tumble out and lie scattered a while before they're tidied away, leaving the two base stones. Whoever placed the last one says "WHOOPS!". The hover shows the count and the best height. Stones are drawn flat (`cairnStone`), widest at the bottom but uneven, lit from the top left.
 - **Seasons.** The windows show snow from December to February (with snow on the sills) and falling leaves from September to November, by the northern-hemisphere calendar.
-- Ambient sound is not built: the pixel hosts have no audio path, so the office stays silent.
+
+## Good to leave open
+
+- **Sound.** The sim names what can be heard in `cues` (`office-*` in `pixel/sound.ts`); the hosts play them through the arcade's player and its mute switch. They have a loudness category of their own, `ambient`, 9 LU under the menus. Of the room you hear a few keys now and then from whoever is typing, the printer, the coffee machine, the cooler, a ball in the bin, stones, the cat and the light switch, and only while the floor is on screen. A pinned card, a celebration, an agent that needs you and one that finished are heard over an open desk too. Nothing loops, so the desktop's audio context sleeps between sounds.
+- **Ambient mode.** The corners button by WEEK (or A) leaves just the room: no header, footer or hover, and on desktop a still pointer disappears. Any click or Esc ends it and does nothing else. A note at the bottom says so for three seconds, and stays up when an agent needs you.
+- **Pace.** The sim always steps 60 times a second, which costs next to nothing; drawing is the expensive part. `frameSteps` says how long a frame may stand: one step while you're using the office or a view is changing, two while anything crosses the room, four when all that moves is typing, snow and dust. Hosts ask `renderer.due` and keep showing the last frame until then. A busy floor nearly always has someone, the robot or the cat on the move, so expect about 30 frames a second.
 
 ## Calendar mode
 

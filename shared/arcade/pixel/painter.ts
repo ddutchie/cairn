@@ -31,6 +31,7 @@ export interface PixelSurface<Img = unknown, Frame = unknown> {
   resize(width: number, height: number): void;
   clear(color: string): void;
   snapshot(): Frame;
+  /** A copy of what is drawn so far, unchanged by later drawing. */
   toImage(): Img;
   drawRect(x: number, y: number, w: number, h: number, color: string, alpha?: number): void;
   drawStrokeRect(x: number, y: number, w: number, h: number, color: string, alpha?: number): void;

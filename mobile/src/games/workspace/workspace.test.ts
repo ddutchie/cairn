@@ -3,12 +3,17 @@ import type { BoardColumn, TaskCard } from "@cairn/shared/types/board";
 import type { Note } from "@cairn/shared/types/notes";
 import type { Project } from "@cairn/shared/types/workspace";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
+import { textWidth } from "@cairn/shared/arcade/pixel/font";
 import type { PixelBackend, PixelSurface } from "@cairn/shared/arcade/pixel/painter";
 import { buildOffice } from "@cairn/shared/arcade/workspace/build";
 import { CONTRACTOR, DEMO_OFFICE, zoneForColumn, type OfficeCard, type OfficeData, type OfficeProject } from "@cairn/shared/arcade/workspace/data";
-import { BACK_GAP, DESK_DOWN, DESK_UP, FRONT_STRIP, inRect, layoutDesk, layoutFloor, pileHeight, TAG_H, WALL_H, routeFree, staff } from "@cairn/shared/arcade/workspace/layout";
+import { BACK_GAP, DESK_DOWN, DESK_UP, FRONT_STRIP, inRect, layoutDesk, layoutFloor, layoutWeek, pileHeight, TAG_H, WALL_H, routeFree, staff } from "@cairn/shared/arcade/workspace/layout";
 import { OfficeRenderer } from "@cairn/shared/arcade/workspace/render";
-import { AGENT_WINDOW, CAIRN_BASE, CAIRN_FALL, CAIRN_MAX, CAIRN_SWAY, castLooks, daylightAt, isRainyAt, lookFor, MANAGER_PEEK, MANAGER_STIR, OfficeSim, PARTY_FRAMES, planterKind, ROBOT_SHOOT, ROBOT_WORK, SAY_MAX_PX, sayDuration, seasonAt } from "@cairn/shared/arcade/workspace/sim";
+import { AGENT_WINDOW, DONE_FRAMES, MAX_HELPERS, MAX_TRACES, CAIRN_BASE, CAIRN_FALL, CAIRN_MAX, CAIRN_SWAY, castLooks, daylightAt, isRainyAt, lookFor, MANAGER_PEEK, MANAGER_STIR, OfficeSim, PARTY_FRAMES, planterKind, ROBOT_SHOOT, ROBOT_WORK, SAY_MAX_PX, sayDuration, seasonAt } from "@cairn/shared/arcade/workspace/sim";
+import { mixCategory } from "@cairn/shared/arcade/pixel/mastering";
+import { SOUNDS } from "@cairn/shared/arcade/pixel/sound";
+import { AWAY_MS, parseSeen, seeOffice } from "@cairn/shared/arcade/workspace/recap";
+import { doingFor, refInArgs } from "@cairn/shared/arcade/workspace/agents";
 import { burstLabel, diffOffice, FLURRY, groupChanges } from "@cairn/shared/arcade/workspace/events";
 import { bucketWeek, dayShort, toDateKey, weekDates, withDemoDates } from "@cairn/shared/arcade/workspace/week";
 import { buildPerson, CAIRN_STONE_MODELS, CARRY_BROOM, CARRY_CAN, CARRY_MUG, CARRY_PAPER, CARRY_STONE, PLANTER_BONSAI, PLANTER_BUSH, PLANTER_TALL, ROBOT } from "@cairn/shared/arcade/workspace/models";
@@ -505,7 +510,7 @@ describe("what changed", () => {
     const before = office([project("a", [card("moved", "doing"), card("deleted", "doing")]), project("b", [])]);
     const after = office([{ ...project("a", []), doneIds: [] }, { ...project("b", []), doneIds: ["moved"], doneTotal: 1 }]);
     expect(diffOffice(before, after)).toEqual([
-      { k: "task.done", project: "a", id: "moved" },
+      { k: "task.done", project: "a", id: "moved", title: expect.any(String) },
       { k: "task.removed", project: "a", id: "deleted" },
     ]);
   });
@@ -524,8 +529,41 @@ describe("what changed", () => {
     next.projects[0].cards = next.projects[0].cards.slice(0, 2);
     next.projects[0].doneThisWeek = 1;
     s.setData(next);
-    expect(s.fx.some((f) => f.k === "paper" && f.to === "board")).toBe(true);
-    expect(s.boardPulse).toBeGreaterThan(s.t);
+    // Nobody walks with Reduce Motion: the card flies.
+    const calm = make(base());
+    calm.calm = true;
+    calm.setData(next);
+    expect(calm.fx.some((f) => f.k === "paper" && f.to === "board")).toBe(true);
+    expect(calm.boardPulse).toBeGreaterThan(calm.t);
+    expect(calm.boardShown).toBe(1);
+    // Otherwise someone takes it there, and the count waits for them.
+    const carrier = [...s.workers.values()].find((w) => w.errand?.k === "pin")!;
+    expect(s.boardShown).toBe(0);
+    for (let i = 0; i < 2000 && s.boardShown === 0; i++) s.step();
+    expect(s.boardShown).toBe(1);
+    expect(s.pinned).toHaveLength(1);
+    expect(s.boardPulse).toBe(s.t);
+    expect(Math.abs(carrier.x - (s.floor.doneBoard.x + s.floor.doneBoard.w / 2))).toBeLessThan(20);
+  });
+
+  it("sends whoever finished their last card to the board with it, then home by the door", () => {
+    const before = office([project("a", [card("1", "doing", "SAM"), card("2", "backlog")]), project("b", [card("3", "doing", "KIM")])]);
+    const after = office([project("a", [card("2", "backlog")]), project("b", [card("3", "doing", "KIM")])]);
+    after.projects[0].doneThisWeek = 1;
+    const s = make(before);
+    const sam = s.workers.get("SAM")!;
+    s.setData(after);
+    expect(sam.errand).toMatchObject({ k: "pin", n: 1 });
+    // A refresh on the way doesn't make them vanish.
+    s.setData(structuredClone(after));
+    expect(s.workers.get("SAM")).toBe(sam);
+    for (let i = 0; i < 2000 && !sam.leaving; i++) s.step();
+    expect(s.pinned).toHaveLength(1);
+    s.setData(structuredClone(after));
+    expect(sam.leaving).toBe(true);
+    for (let i = 0; i < 3000 && s.workers.has("SAM"); i++) s.step();
+    expect(s.workers.has("SAM")).toBe(false);
+    expect(s.workers.has("KIM")).toBe(true);
   });
 
   it("shows a bubble while the AI writes a note, and clears it when it stops", () => {
@@ -648,6 +686,412 @@ describe("the agent's robot", () => {
     for (let i = 0; i < 6000 && s.robot.mode !== "idle"; i++) s.step();
     expect(s.robot.mode).toBe("idle");
     expect(s.robot.desk).toBeNull();
+  });
+});
+
+describe("agent sessions at work", () => {
+  const two = () => office([project("a", [card("1", "backlog"), card("2", "doing", "SAM")], 1), project("b", [card("3", "backlog")], 0)]);
+  const run = (s: OfficeSim, n: number, until?: () => boolean) => {
+    for (let i = 0; i < n && !until?.(); i++) s.step();
+  };
+  const settled = (s: OfficeSim) => s.robots.every((r) => r.mode !== "walk");
+
+  it("sorts tools into reading, editing and running", () => {
+    expect(["read", "grep", "get_context", "search_notes", "query_db", "terminal_read"].map(doingFor)).toEqual(Array(6).fill("read"));
+    expect(["edit", "write", "update_tasks", "ensure_note", "task_progress", "todo_write"].map(doingFor)).toEqual(Array(6).fill("edit"));
+    expect(["bash", "terminal_send", "workflow", "jira__createIssue", "subagent"].map(doingFor)).toEqual(Array(5).fill("run"));
+  });
+
+  it("finds the task or note a call's arguments name, however deep", () => {
+    expect(refInArgs({ updates: [{ id: "3", title: "x" }] }, two())).toEqual({ type: "task", id: "3" });
+    expect(refInArgs({ noteId: "a-n0" }, two())).toEqual({ type: "note", id: "a-n0" });
+    expect(refInArgs({ command: "npm test" }, two())).toBeNull();
+    expect(refInArgs(undefined, two())).toBeNull();
+  });
+
+  it("gives each session a robot at its own desk, and the rest wait for one to free up", () => {
+    const s = make(two());
+    for (const id of ["s1", "s2", "s3", "s4"]) s.agentWork({ session: id, project: id === "s2" ? "b" : "a" });
+    expect(s.robots).toHaveLength(1 + MAX_HELPERS);
+    run(s, 4000, () => settled(s));
+    expect(s.robots.map((r) => r.mode)).toEqual(["work", "work", "work"]);
+    expect(s.robots.map((r) => r.desk)).toEqual([0, 1, 0]);
+    // Nobody stands on anybody.
+    const at = s.robots.map((r) => `${Math.round(r.x)},${Math.round(r.y)}`);
+    expect(new Set(at).size).toBe(3);
+    // One session ending leaves the others working, and the fourth takes its robot.
+    s.agentDone("s1");
+    expect(s.robot.session).toBe("s4");
+    expect(s.robots.every((r) => r.active)).toBe(true);
+    for (const id of ["s2", "s3", "s4"]) s.agentDone(id);
+    run(s, 8000, () => s.helpers.length === 0 && s.robot.mode === "idle");
+    expect(s.helpers).toHaveLength(0);
+  });
+
+  it("shows what the session is doing: thinking, the call, waiting on you, done", () => {
+    const s = make(two());
+    s.agentWork({ session: "s1", project: "a", title: "Fix sync" });
+    const pose = () => s.poseOf(s.robot);
+    expect(pose()).toBe("think");
+    s.agentWork({ session: "s1", tool: "bash", call: "c1" });
+    run(s, 600);
+    expect(pose()).toBe("run");
+    s.agentAsk("s1", "c1", true);
+    expect(pose()).toBe("ask");
+    expect(s.askLine).toContain("FIX SYNC");
+    // The line answers in every view.
+    s.setFocus(0);
+    const f = s.footerRect;
+    s.down(f.x + 5, f.y + 5);
+    expect(s.events.at(-1)).toEqual({ k: "openAgent", session: "s1" });
+    s.setFocus(null);
+    // A result settles the ask, whoever answered it.
+    s.agentResult("s1", "c1");
+    expect(pose()).toBe("run");
+    run(s, 200);
+    expect(pose()).toBe("think");
+    s.agentDone("s1", false);
+    expect(pose()).toBe("stopped");
+    run(s, DONE_FRAMES + 1);
+    expect(pose()).toBeNull();
+    expect(s.askLine).toBeNull();
+  });
+
+  it("follows a call to another project's desk and comes back for its own work", () => {
+    const s = make(two());
+    s.agentWork({ session: "s1", project: "a" });
+    s.agentWork({ session: "s1", tool: "update_tasks", call: "c1", ref: { type: "task", id: "3" } });
+    expect(s.robot.desk).toBe(1);
+    s.agentWork({ session: "s1", tool: "edit", call: "c2" });
+    expect(s.robot.desk).toBe(0);
+  });
+
+  it("keeps a robot with its project when the desks change order", () => {
+    const s = make(two());
+    s.agentWork({ session: "s1", project: "b" });
+    run(s, 4000, () => settled(s));
+    const next = two();
+    next.projects.reverse();
+    s.setData(next);
+    expect(s.projects[s.robot.desk!].id).toBe("b");
+    run(s, 4000, () => settled(s));
+    expect(s.robot.mode).toBe("work");
+  });
+
+  it("still sends a robot home after its session with Reduce Motion", () => {
+    const s = make(two());
+    s.calm = true;
+    s.agentWork({ session: "s1", project: "a" });
+    s.agentWork({ session: "s2", project: "b" });
+    run(s, 4000, () => settled(s));
+    s.agentDone("s1");
+    s.agentDone("s2");
+    run(s, 4000, () => s.robot.desk === null && settled(s) && !s.helpers.length);
+    expect({ x: s.robot.x, y: s.robot.y }).toEqual(s.dockHome());
+    expect(s.helpers).toHaveLength(0);
+  });
+});
+
+describe("while you were away", () => {
+  const HOUR = 3_600_000;
+  const before = () => office([project("a", [card("1", "doing", "SAM"), card("2", "backlog")], 1), project("b", [card("3", "doing", "KIM")])]);
+  const after = () => {
+    const d = office([project("a", [card("2", "backlog"), card("4", "backlog")], 2), project("b", [card("3", "doing", "KIM")])]);
+    Object.assign(d.projects[0], { doneThisWeek: 1, doneTotal: 1 });
+    return d;
+  };
+  const open = (data: OfficeData, seen: ReturnType<typeof seeOffice> | null, at = NOW.getTime()) => {
+    let now = at;
+    const s = new OfficeSim({ width: 480, height: 320, inputMode: "pointer", office: data, seen, clock: () => new Date(now), seed: 3 });
+    return { s, later: (ms: number) => { now += ms; } };
+  };
+
+  it("says what changed since the last visit, and a project in it opens its desk", () => {
+    const { s } = open(after(), seeOffice(before(), NOW.getTime() - 3 * HOUR));
+    expect(s.recap).toMatchObject({ away: "3H", titles: ["1"], rows: [{ project: "a", done: 1, added: 1, notes: 1 }] });
+    expect(s.recapPanel!.rows[0].n).toBe("1 DONE · 1 NEW · 1 NOTE");
+    expect(s.hint).toContain("CLOSE");
+    const r = s.recapPanel!.rows[0].rect;
+    s.down(r.x + 3, r.y + 3);
+    expect(s.recapOpen).toBe(false);
+    expect(s.focused?.id).toBe("a");
+  });
+
+  it("stays quiet after a short absence, with nothing new, in the demo, or on a first visit", () => {
+    const at = NOW.getTime();
+    expect(open(after(), seeOffice(before(), at - AWAY_MS / 2)).s.recap).toBeNull();
+    expect(open(before(), seeOffice(before(), at - 5 * HOUR)).s.recap).toBeNull();
+    expect(open(DEMO_OFFICE, seeOffice(before(), at - 5 * HOUR)).s.recap).toBeNull();
+    const first = open(after(), null).s;
+    expect(first.recap).toBeNull();
+    expect(first.seenDirty).toBe(true);
+  });
+
+  it("greets you when you come back to an office left open, without acting on that click", () => {
+    const { s, later } = open(before(), null);
+    s.setData(after());
+    later(2 * HOUR);
+    s.down(s.floor.w / 2, s.area.y + 5);
+    expect(s.recapOpen).toBe(true);
+    expect(s.boardPanel).toBeNull();
+    s.setKey("Escape", true);
+    expect(s.recapOpen).toBe(false);
+    later(60_000);
+    s.move(10, 10);
+    expect(s.recapOpen).toBe(false);
+  });
+
+  it("counts tasks that came and went while you were away, and fits a phone", () => {
+    const now = after();
+    now.projects[0].doneTotal = 6;
+    const s = new OfficeSim({ width: 180, height: 300, office: now, seen: seeOffice(before(), NOW.getTime() - 72 * HOUR), clock: () => NOW, seed: 3 });
+    expect(s.recap).toMatchObject({ away: "3D", rows: [{ done: 6 }] });
+    const { rect, rows } = s.recapPanel!;
+    expect(rect.x).toBeGreaterThanOrEqual(s.area.x);
+    expect(rect.x + rect.w).toBeLessThanOrEqual(s.area.x + s.area.w);
+    for (const r of rows) expect(8 + textWidth(r.name) + 4 + textWidth(r.n)).toBeLessThanOrEqual(r.rect.w);
+  });
+
+  it("ignores a stored snapshot that isn't one", () => {
+    expect(parseSeen("{")).toBeNull();
+    expect(parseSeen('{"at":1,"projects":[{"id":"a"}]}')).toBeNull();
+    const seen = seeOffice(before(), 5);
+    expect(parseSeen(JSON.stringify(seen))).toEqual(seen);
+  });
+});
+
+describe("what the day leaves behind", () => {
+  it("litters a little by day, and has it swept by morning", () => {
+    let now = new Date(2026, 10, 25, 18, 0);
+    const busy = () => {
+      const p = project("a", [card("1", "doing", "SAM"), card("2", "backlog")]);
+      p.activeAt = new Date(2026, 10, 25, 17, 55).getTime();
+      return office([p]);
+    };
+    const s = new OfficeSim({ width: 480, height: 320, office: busy(), clock: () => now, seed: 3 });
+    const n = s.traces.length;
+    expect(n).toBeGreaterThan(0);
+    expect(n).toBeLessThanOrEqual(MAX_TRACES);
+    for (const t of s.traces) expect(s.propBlocks().some((b) => inRect(b, t.x, t.y))).toBe(false);
+    now = new Date(2026, 10, 25, 23, 0);
+    for (let i = 0; i < 20000 && s.traces.length; i++) s.step();
+    expect(s.traces).toHaveLength(0);
+    expect(s.swept).toBeGreaterThanOrEqual(n);
+  });
+});
+
+describe("good to leave open", () => {
+  const busy = () => office([project("a", [card("1", "doing", "SAM"), card("2", "backlog")]), project("b", [card("3", "doing", "KIM")])]);
+
+  it("sounds only names the arcade knows, and never piles them up", () => {
+    const s = make(busy());
+    const tapAt = (x: number, y: number) => s.down(s.sx(x), s.sy(y));
+    tapAt(s.floor.coffee.x, s.floor.coffee.y - 4);
+    s.addStone();
+    for (let i = 0; i < 30000; i++) s.step();
+    expect(s.cues.length).toBeGreaterThan(0);
+    expect(s.cues.length).toBeLessThanOrEqual(8);
+    for (const c of s.cues) {
+      expect(SOUNDS[c], c).toBeDefined();
+      expect(mixCategory(c)).toBe("ambient");
+    }
+  });
+
+  it("keeps the room quiet behind an open desk, but not an agent that needs you", () => {
+    const s = make(busy());
+    s.setFocus(0);
+    s.addStone();
+    expect(s.cues).toEqual([]);
+    s.agentWork({ session: "chat", project: "a" });
+    s.agentAsk("chat", "c1", true);
+    s.agentAsk("chat", "c2", true);
+    expect(s.cues).toEqual(["office-ask"]);
+  });
+
+  it("gives the room the whole screen in ambient mode, and the click that ends it does nothing else", () => {
+    const s = make(busy());
+    const h = s.area.h;
+    s.move(s.ambientBtn.x + 2, s.ambientBtn.y + 2);
+    s.down(s.ambientBtn.x + 2, s.ambientBtn.y + 2);
+    expect(s.ambient).toBe(true);
+    expect(s.area.h).toBeGreaterThan(h);
+    const d = s.floor.desks[0];
+    s.move(s.sx(d.cx), s.sy(d.cy));
+    expect(s.hover).toBeNull();
+    s.down(s.sx(d.cx), s.sy(d.cy));
+    expect(s.ambient).toBe(false);
+    expect(s.focus).toBeNull();
+    expect(s.area.h).toBe(h);
+    s.setKey("KeyA", true);
+    expect(s.ambient).toBe(true);
+    expect(s.setKey("Escape", true)).toBe(true);
+    expect(s.ambient).toBe(false);
+    s.setKey("KeyA", true);
+    s.setKey("KeyC", true);
+    expect(s.week).toBe(true);
+    expect(s.ambient).toBe(false);
+  });
+
+  it("draws every step while you use it, and fewer when little moves", () => {
+    const s = make(busy());
+    s.move(5, 5);
+    expect(s.frameSteps).toBe(1);
+    const seen = new Set<number>();
+    for (let i = 0; i < 6000; i++) {
+      s.step();
+      if (i > 100) seen.add(s.frameSteps);
+      if ([...s.workers.values()].some((w) => w.mode === "walk") && i > 100) expect(s.frameSteps).toBe(2);
+    }
+    expect([...seen].sort()).toEqual([2, 4]);
+    s.setKey("KeyC", true);
+    expect(s.frameSteps).toBe(1);
+  });
+});
+
+describe("getting about", () => {
+  const drawn = () => {
+    const log: { stacks: string[]; images: number } = { stacks: [], images: 0 };
+    const backend: PixelBackend<unknown, number> = {
+      createSurface(width, height): PixelSurface<unknown, number> {
+        return {
+          W: width, H: height, resize() {}, clear() {}, snapshot() { return 1; }, toImage() { return "old view"; },
+          drawRect() {}, drawStrokeRect() {}, drawCircle() {}, drawLine() {},
+          drawImage(img) { if (img === "old view") log.images++; },
+          drawImageRect(img) { if (img === "old view") log.images++; },
+          drawSprite() {}, drawShadow() {}, drawGlyphs() {},
+          drawStack(m) { log.stacks.push(`${m.model.w}x${m.model.d}x${m.model.h}`); },
+          clipRect(_x, _y, _w, _h, fn) { fn(); },
+        };
+      },
+      makeImage: () => ({}),
+      makeAtlas: (model) => ({ model, image: {}, shadow: {} }),
+    };
+    return { log, backend };
+  };
+
+  it("builds a deeper figure side-on, and steps with alternate feet", () => {
+    const depth = (p: Parameters<typeof buildPerson>[1], z: number) => {
+      const m = buildPerson(lookFor("SAM"), p);
+      let lo = 99, hi = -1;
+      for (let y = 0; y < m.d; y++) for (let x = 0; x < m.w; x++) if (m.layers[z][(y * m.w + x) * 4 + 3] === 255) { lo = Math.min(lo, y); hi = Math.max(hi, y); }
+      return hi - lo + 1;
+    };
+    expect(depth({ side: true }, 12)).toBeGreaterThan(depth({}, 12));
+    expect(depth({ side: true }, 19)).toBeGreaterThan(depth({}, 19));
+    expect(depth({ stride: 1 }, 0)).toBeGreaterThan(depth({}, 0));
+    expect(buildPerson(lookFor("SAM"), { stride: 1 }).layers[0]).not.toEqual(buildPerson(lookFor("SAM"), { stride: 2 }).layers[0]);
+  });
+
+  it("rests people on the sofa, one to a seat, and walks them back round it", () => {
+    const s = make();
+    const { sofa, seats } = s.floor.lounge!;
+    const tap = () => s.down(s.area.x + sofa.x, s.area.y + sofa.y);
+    tap();
+    tap();
+    tap();
+    const out = [...s.workers.values()].filter((w) => w.errand?.k === "rest");
+    expect(out).toHaveLength(2);
+    for (let i = 0; i < 3000 && !out.every((w) => s.resting(w)); i++) s.step();
+    expect(out.map((w) => w.x).sort((a, b) => a - b)).toEqual(seats.map((q) => q.at.x));
+    const w = out[0];
+    for (let i = 0; i < 3000 && s.resting(w); i++) s.step();
+    expect(w.homeward).toBe(true);
+    expect(w.y).toBeGreaterThan(sofa.y + 10);
+    for (let i = 0; i < 3000 && w.mode === "walk"; i++) s.step();
+    expect(w.errand).toBeNull();
+  });
+
+  it("carries the old view out on every change, then lets it go; none with Reduce Motion", () => {
+    const s = make();
+    const { log, backend } = drawn();
+    const r = new OfficeRenderer(backend, s);
+    const frames = (n: number) => {
+      log.images = 0;
+      for (let i = 0; i < n; i++) {
+        r.draw();
+        s.step();
+      }
+      return log.images;
+    };
+    expect(frames(5)).toBe(0);
+    for (const go of [() => s.setFocus(0), () => s.setFocus(1), () => s.setFocus(null), () => s.setWeek(true), () => s.setWeek(false)]) {
+      go();
+      expect(frames(40)).toBeGreaterThan(8);
+      expect(frames(5)).toBe(0);
+    }
+    s.calm = true;
+    s.setFocus(0);
+    expect(frames(10)).toBe(0);
+  });
+
+  it("keeps week titles off the project dot, and gives long ones a second line when there is room", () => {
+    const day = (n: number) => ({ key: "k", label: "MON 1", isToday: false, isWeekend: false, cards: Array.from({ length: n }, (_, i) => ({ ref: { type: "task" as const, id: `${i}` }, title: "INTERVIEW FIVE USERS", accent: "#fff", priority: "medium" as const })) });
+    const area = { x: 0, y: 0, w: 432, h: 287 };
+    const week = (n: number) => layoutWeek(Array.from({ length: 7 }, () => day(n)), day(1).cards, area);
+    const [a, b] = week(2).cols[0].pins;
+    expect(a.lines).toHaveLength(2);
+    expect(b.y).toBe(a.y + a.h + 2);
+    const full = week(16).cols[0];
+    expect(full.pins.every((p) => p.lines.length === 1)).toBe(true);
+    for (const p of [a, ...full.pins, ...week(2).tray.pins]) expect(5 + textWidth(p.lines[0])).toBeLessThanOrEqual(p.w - 4);
+    const last = full.pins.at(-1)!;
+    expect(last.y + last.h).toBeLessThanOrEqual(full.rect.y + full.rect.h);
+  });
+});
+
+describe("the pace of work", () => {
+  const at = (minutes: number) => NOW.getTime() - minutes * 60_000;
+  const paced = (activeAt?: number) => {
+    const p = project("a", [card("1", "doing", "SAM")]);
+    return make(office([{ ...p, activeAt }]));
+  };
+
+  it("runs full just after a change, slows, and stops when the project goes quiet", () => {
+    const e = [1, 65, 240].map((m) => {
+      const s = paced(at(m));
+      return s.energy(s.projects[0]);
+    });
+    expect(e[0]).toBe(1);
+    expect(e[1]).toBeGreaterThan(0.3);
+    expect(e[1]).toBeLessThan(0.7);
+    expect(e[2]).toBe(0);
+    const s = paced();
+    expect(s.energy(s.projects[0])).toBe(0);
+    s.agentWork({ session: "s1", project: "a" });
+    expect(s.energy(s.projects[0])).toBe(1);
+  });
+
+  it("types more at a busy desk than a quiet one, and not at all with Reduce Motion", () => {
+    const share = (s: OfficeSim) => {
+      const w = [...s.workers.values()][0];
+      let n = 0;
+      for (let i = 0; i < 480; i++) {
+        s.t++;
+        if (s.typing(w)) n++;
+      }
+      return n / 480;
+    };
+    const busy = share(paced(at(1))), quiet = share(paced(at(600)));
+    expect(busy).toBeGreaterThan(0.8);
+    expect(quiet).toBeLessThan(0.3);
+    const calm = paced(at(1));
+    calm.calm = true;
+    expect(share(calm)).toBe(0);
+  });
+
+  it("keeps people at their desks most of the time", () => {
+    const s = make();
+    let sat = 0, all = 0;
+    for (let i = 0; i < 36000; i++) {
+      s.step();
+      for (const w of s.workers.values()) {
+        const d = s.deskFor(w)!;
+        const home = w.spot === "seat" ? d.seat : d.side;
+        all++;
+        if (Math.abs(w.x - home.x) < 1 && Math.abs(w.y - home.y) < 1) sat++;
+      }
+    }
+    expect(sat / all).toBeGreaterThan(0.7);
   });
 });
 
@@ -1341,7 +1785,7 @@ describe("office life", () => {
     const F = s.floor;
     tap(s, F.doneBoard.x + 4, F.doneBoard.y + 4);
     const b = s.boardPanel!;
-    expect(b.rows.map((r) => [r.name, r.n])).toEqual([["B", 5], ["A", 2]]);
+    expect(b.rows.map((r) => [r.name, r.n])).toEqual([["B", "5"], ["A", "2"]]);
     s.down(b.rows[0].rect.x + 2, b.rows[0].rect.y + 2);
     expect(s.focus).toBe(1);
     expect(s.boardPanel).toBeNull();
@@ -1742,8 +2186,8 @@ describe("living office events, carry props & voxel cairn", () => {
       const solid = m.layers.some((l) => l.some((v, i) => i % 4 === 3 && v > 0));
       expect(solid).toBe(true);
     }
-    const basePerson = buildPerson(lookFor("SAM"), false, false);
-    const carryPerson = buildPerson(lookFor("SAM"), false, true);
+    const basePerson = buildPerson(lookFor("SAM"));
+    const carryPerson = buildPerson(lookFor("SAM"), { carry: true });
     expect(carryPerson.layers[12]).not.toEqual(basePerson.layers[12]);
 
     // Refined people: tapered jaw, shirt cuffs, collar tips, soles and toe caps
@@ -1815,7 +2259,7 @@ describe("living office events, carry props & voxel cairn", () => {
     const s = new OfficeSim({ width: 480, height: 320, hud: NO_HUD, inputMode: "pointer", office: office([project("a", [card("1", "doing", "SAM")], 1)]), clock: noon, seed: 3 });
     const rug = s.floor.rug!;
     expect(rug).not.toBeNull();
-    s.down(s.area.x + rug.x + rug.w / 2, s.area.y + rug.y + rug.h / 2);
+    s.down(s.area.x + rug.x + 6, s.area.y + rug.y + rug.h / 2);
     expect(s.cat.rugNap).toBe(true);
     for (let i = 0; i < 2000 && s.cat.rugNap; i++) s.step();
     expect(s.cat.mode).toBe("sleep");

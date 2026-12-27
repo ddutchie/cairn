@@ -59,6 +59,8 @@ export interface OfficeProject {
   doneTotal: number;
   /** The cards currently in Done, for distinguishing completions from removals. */
   doneIds?: string[];
+  /** When a task or note here last changed (ms): how busy its desk looks. */
+  activeAt?: number;
 }
 
 export interface OfficeData {

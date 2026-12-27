@@ -5,6 +5,7 @@ import { PixelGameView, type PixelGame, type PixelGameSpec } from "@/components/
 import { skiaBackend } from "@/games/pixel/skia-backend";
 import { loadOfficeData } from "@/db/arcade";
 import { OfficeRenderer } from "@cairn/shared/arcade/workspace/render";
+import { parseSeen, type OfficeSeen } from "@cairn/shared/arcade/workspace/recap";
 import { OfficeSim } from "@cairn/shared/arcade/workspace/sim";
 
 /** Poll the workspace this often (steps run at 60 Hz): the sim animates between polls. */
@@ -32,6 +33,16 @@ function loadCairnBest(wsId: string | null): number {
   }
 }
 
+/** The office when you last saw it, per workspace (device-local): what "while you were away" compares with. */
+const seenKey = (wsId: string | null) => `office_seen:${wsId ?? "default"}`;
+function loadSeen(wsId: string | null): OfficeSeen | null {
+  try {
+    return parseSeen(getMeta(seenKey(wsId)));
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The idle office (`/office`): your workspace mirrored live. A tap opens the
  * real card or note; the robot opens chat. Office events carry their ref, so
@@ -51,7 +62,7 @@ export function WorkspaceGameView() {
       const first = loadOfficeData();
       fp = first.fingerprint;
       wsId = first.workspaceId;
-      sim = new OfficeSim({ width, height, hud, inputMode: "touch", seed: 7, office: first.office, decor: loadDecor(wsId), best: loadCairnBest(wsId) });
+      sim = new OfficeSim({ width, height, hud, inputMode: "touch", seed: 7, office: first.office, decor: loadDecor(wsId), best: loadCairnBest(wsId), seen: loadSeen(wsId) });
     } catch {
       // DB not ready: the demo office stands in until the first poll lands.
       sim = new OfficeSim({ width, height, hud, inputMode: "touch", seed: 7 });
@@ -69,8 +80,8 @@ export function WorkspaceGameView() {
       }
     };
     return {
-      // String-event channel unused: taps navigate (and buzz) synchronously above.
-      events: [],
+      // Sounds only: taps navigate (and buzz) synchronously above.
+      events: sim.cues,
       get best() {
         return sim.best;
       },
@@ -98,6 +109,14 @@ export function WorkspaceGameView() {
             // Device store busy: keep the flag and retry next step.
           }
         }
+        if (sim.seenDirty) {
+          try {
+            setMeta(seenKey(wsId), JSON.stringify(sim.seen));
+            sim.seenDirty = false;
+          } catch {
+            // Device store busy: keep the flag and retry next step.
+          }
+        }
         if (++n < POLL_STEPS) return;
         n = 0;
         try {
@@ -110,6 +129,7 @@ export function WorkspaceGameView() {
               wsId = next.workspaceId;
               sim.setDecor(loadDecor(wsId));
               sim.setBest(loadCairnBest(wsId));
+              sim.setSeen(loadSeen(wsId));
             }
           }
         } catch {
@@ -117,6 +137,9 @@ export function WorkspaceGameView() {
         }
       },
       draw: () => renderer.draw(),
+      get due() {
+        return renderer.due;
+      },
       resize: (w, h, h2) => renderer.resize(w, h, h2),
       down: (x, y) => {
         sim.down(x, y);

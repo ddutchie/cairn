@@ -11,6 +11,7 @@ import { MAX_EFFECT_SECONDS, RATE, renderPcm, reverbPcm, ROOM_WET, type Tone } f
 const MELODIC_EVENTS = new Set([
   "page", "select", "start", "win", "clear", "over", "miss", "error", "carried",
   "boss", "boss-down", "perfect", "power", "wave", "done", "dock", "chart", "escape", "catch",
+  "office-pin", "office-cheer", "office-ask", "office-done",
 ]);
 
 /** Micro pitch scatter (±5%) for repeated tactile SFX; melodic & UI cues stay at 1. */
@@ -131,6 +132,20 @@ export const SOUNDS: Record<string, Tone[]> = {
   dock: BELL,
   loot: COIN,
   catch: FANFARE,
+  // The Workspace: soft and low, mastered well under the games
+  "office-type": [0, 0.11, 0.2, 0.36, 0.45, 0.58, 0.8].map((at, i) => tone("noise", 1500 + ((i * 370) % 700), 0.025, 0.1, at, 700)),
+  "office-print": [0, 0.17, 0.34, 0.51].map((at) => tone("noise", 1300, 0.13, 0.1, at, 800)),
+  "office-brew": [tone("noise", 420, 0.9, 0.12, 0, 900), tone("noise", 2200, 0.35, 0.05, 0.85, 700)],
+  "office-water": [tone("triangle", 210, 0.09, 0.14, 0, 340), tone("triangle", 180, 0.1, 0.14, 0.16, 300), tone("triangle", 240, 0.08, 0.1, 0.33, 380)],
+  "office-bin": [tone("noise", 1600, 0.08, 0.12, 0, 500), tone("triangle", 190, 0.07, 0.12, 0.05, 120)],
+  "office-stone": [tone("triangle", 330, 0.05, 0.2, 0, 210), tone("noise", 900, 0.03, 0.1)],
+  "office-tumble": [0, 0.09, 0.2, 0.29].map((at, i) => tone("triangle", 330 - i * 35, 0.06, 0.18, at, 170)),
+  "office-purr": Array.from({ length: 12 }, (_, i) => tone("noise", 260, 0.05, 0.16, i * 0.075, 140)),
+  "office-switch": [tone("noise", 1500, 0.02, 0.12), tone("triangle", 260, 0.03, 0.12, 0.01, 160)],
+  "office-pin": [tone("triangle", 180, 0.05, 0.14, 0, 110), tone("triangle", 587, 0.22, 0.12, 0.05), tone("triangle", 784, 0.3, 0.1, 0.14)],
+  "office-cheer": run([523, 659, 784, 1047], 0.1, 0.12, "triangle"),
+  "office-ask": [tone("triangle", 659, 0.25, 0.14), tone("triangle", 880, 0.4, 0.14, 0.18)],
+  "office-done": [tone("triangle", 587, 0.35, 0.12)],
 };
 
 export type HapticKind =

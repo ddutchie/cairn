@@ -117,9 +117,9 @@ export function loadOfficeData(now = new Date()): OfficeLoad {
   );
   const cards = db.getAllSync<{
     id: string; project_id: string; column_id: string; title: string; priority: string;
-    due_date: string | null; assignee: string | null; order: number; archived_at: string | null;
+    due_date: string | null; assignee: string | null; order: number; archived_at: string | null; updated_at: string;
   }>(
-    `SELECT id, project_id, column_id, title, priority, due_date, assignee, "order", archived_at
+    `SELECT id, project_id, column_id, title, priority, due_date, assignee, "order", archived_at, updated_at
      FROM task_cards WHERE deleted_at IS NULL`,
   );
   const notes = db.getAllSync<{ id: string; project_id: string; title: string; is_pinned: number; updated_at: string }>(
@@ -134,7 +134,7 @@ export function loadOfficeData(now = new Date()): OfficeLoad {
     cards: cards.map((c) => ({
       id: c.id, projectId: c.project_id, columnId: c.column_id, workspaceId: "", title: c.title,
       priority: c.priority, dueDate: c.due_date, assignee: c.assignee, order: c.order,
-      archivedAt: c.archived_at,
+      archivedAt: c.archived_at, updatedAt: c.updated_at,
     }) as never),
     notes: notes.map((n) => ({
       id: n.id, projectId: n.project_id, workspaceId: "", title: n.title,

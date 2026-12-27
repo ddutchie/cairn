@@ -26,11 +26,9 @@ export function PixelGameRoute({ children, pausable = true }: { children: ReactN
             {paused ? "Resume" : "Pause"}
           </Stack.Toolbar.Button>
         ) : null}
-        {pausable ? (
-          <Stack.Toolbar.Button icon={muted ? ICON_SOUND_OFF : ICON_SOUND_ON} accessibilityLabel={muted ? "Turn sound on" : "Mute sound"} onPress={toggleSound}>
-            {muted ? "Sound off" : "Sound on"}
-          </Stack.Toolbar.Button>
-        ) : null}
+        <Stack.Toolbar.Button icon={muted ? ICON_SOUND_OFF : ICON_SOUND_ON} accessibilityLabel={muted ? "Turn sound on" : "Mute sound"} onPress={toggleSound}>
+          {muted ? "Sound off" : "Sound on"}
+        </Stack.Toolbar.Button>
         <Stack.Toolbar.Button icon={ICON_POWER} accessibilityLabel="Quit game" onPress={() => router.back()}>
           Quit
         </Stack.Toolbar.Button>

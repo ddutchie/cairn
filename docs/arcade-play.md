@@ -30,4 +30,6 @@ The games play with the demo workspace. The line at the top shows the average dr
 | `paused` | `paused = true` stops stepping the sim (drawing continues), so a scene holds still |
 | `calls()` | Surface calls one frame makes (`drawRect`, `drawStack`, `drawImageRect`…) |
 
+To see agents in the office: `sim.agentWork({ session: "a", project: "demo-launch", tool: "edit", call: "1" })`, then `sim.agentAsk("a", "1", true)` and `sim.agentDone("a")`.
+
 **`calls()` predicts the cost on a phone better than the draw time does:** on Skia every surface call crosses into native code, so a frame of a thousand `drawRect`s is slow on a phone even when Chrome draws it in 2 ms. Confirm on a device before trusting either number.

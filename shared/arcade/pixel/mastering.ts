@@ -15,7 +15,7 @@ const MAX_TRIM_DB = 18;
 /** Sample peak ceiling at the render gain (−1 dBFS), so a boosted effect can't clip on its own. */
 const PEAK_CEILING = dbToGain(-1);
 
-export type MixCategory = "big" | "combat" | "world" | "ui";
+export type MixCategory = "big" | "combat" | "world" | "ui" | "ambient";
 
 /** Loudness targets (LUFS, momentary max). */
 export const CATEGORY_TARGET: Record<MixCategory, number> = {
@@ -23,6 +23,7 @@ export const CATEGORY_TARGET: Record<MixCategory, number> = {
   combat: -26, // hits and kills
   world: -28, // pickups, placing, everything else
   ui: -31, // menus and page turns
+  ambient: -40, // the office, which sits open while you work
 };
 
 const BIG = new Set(["kill-big", "boss-down", "boss", "kraken", "aground"]);
@@ -33,6 +34,7 @@ export function mixCategory(event: string): MixCategory {
   if (BIG.has(event)) return "big";
   if (COMBAT.has(event)) return "combat";
   if (UI.has(event)) return "ui";
+  if (event.startsWith("office-")) return "ambient";
   return "world";
 }
 
