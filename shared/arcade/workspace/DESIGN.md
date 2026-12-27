@@ -34,7 +34,19 @@ The sim never writes. `setData` takes a fresh `OfficeData` (built by `build.ts` 
 - A burst folds into one label per project and kind ("+ 6 TASKS"), at most three sheets fly per burst, 24 effects play at once, and a refresh of more than 24 changes (an import, a reload) animates a sample. No animation at all for the demo office or when the workspace is switched.
 - A card that moves to a different project arrives there as "+ TASK". A project that just appeared brings its cards without announcing them.
 
-A change for an id the agent just touched (a `tool/call` with a `cairnRef` in the last ~2 s) is drawn in agent blue and counts as the agent's: a timing guess, not an audit log. The robot walks to the touched desk when the call starts; the change feed lands what it did. Click the robot to open the agent view.
+A change for an id an agent just touched (named in a `tool/call`'s arguments or a `tool/result`'s `cairnRef`, in the last ~2 s) is drawn in agent blue and counts as the agent's: a timing guess, not an audit log.
+
+## Agents at work
+
+- **A robot per running session.** `agents.ts` holds the pure part; `src/components/arcade/office-agents.ts` turns the engine's events into `agentWork` / `agentResult` / `agentAsk` / `agentDone`. The resident robot takes the first session; up to two helpers (green and violet lights) come in at the door for further ones and leave when theirs ends. More sessions than that wait for a robot, whoever needs you first. Only the open workspace's chat and coding sessions count, and the running list is checked every 4 s in case an event was missed.
+- **Where it stands.** At the desk of the task or note a call names, else at the session's own project (a bash or edit call names nothing). A session with no project works by the dock. Robots keep clear of each other and of whoever stands beside the desk.
+- **What it is doing** is on its tag: THINKING, READING, EDITING or RUNNING by tool (`doingFor`), held 90 frames so quick calls can be read, then DONE or STOPPED for 150.
+- **NEEDS YOU.** An approval or a question turns the tag amber, raises the robot's hand and lights the floor under it. The footer says so in every view, and a click there or on the robot opens that session. Amber means this and nothing else.
+- On the phone there are no session events, so its robot only does chores.
+
+## The pace of work
+
+`energy(project)` runs from 1 (an agent is on it, or something in it changed in the last ten minutes) down to 0 two hours later, from the newest `updatedAt` of its cards and notes (`activeAt`). People type in bursts, longer and quicker at a busy desk; its screen scrolls at the same pace, and goes to a drifting dot when the project is quiet or its person is away. People are at their desks about four fifths of the time: a break is a spin, a stretch or nothing more often than an errand.
 
 ## Idle life
 
@@ -51,7 +63,7 @@ A change for an id the agent just touched (a `tool/call` with a `cairnRef` in th
 - **The cat.** It wanders the floor around the desks by day, sits or naps, sometimes hops up and strolls along the front edge of a desk, and after dark curls up on a lit monitor. Tapping it pets it (hearts, and it wakes). It is kept shallow because a stack turns depth into screen height.
 - **The cairn.** A stack of stones in a small Japanese sand garden on the front strip, between the robot's pad and the cooler: a low wooden frame, raked lines, rings raked round the base and a mossy rock. People stand at its edge, not on the sand. Tapping it sends the nearest free worker over with a stone (with nobody free, or with Reduce Motion, the stone just goes on), and people stack one now and then as an idle errand. Past five stones each one sets it swaying: the taller it is the likelier the sway grows into a fall (ten always falls), and the top stones tumble out and lie scattered a while before they're tidied away, leaving the two base stones. Whoever placed the last one says "WHOOPS!". The hover shows the count and the best height. Stones are drawn flat (`cairnStone`), widest at the bottom but uneven, lit from the top left.
 - **Seasons.** The windows show snow from December to February (with snow on the sills) and falling leaves from September to November, by the northern-hemisphere calendar.
-- Ambient sound is not built: the pixel hosts have no audio path, so the office stays silent.
+- Ambient sound is not built. The desktop host can play sounds (`src/components/arcade/sound.ts`), but the office sends none.
 
 ## Calendar mode
 

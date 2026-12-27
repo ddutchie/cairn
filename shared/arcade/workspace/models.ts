@@ -35,6 +35,10 @@ const EMISSIVE = new Set([
   "#ff5a4a",
   "#7cc46a",
   "#39c6ff",
+  "#a8f0b0",
+  "#b58cff",
+  "#d6c2ff",
+  "#ffb340",
 ]);
 
 const OFFICE_STYLE: ModelStyle = {
@@ -251,8 +255,9 @@ export const CHAIR = makeModel(
  * 2x-density person (18×8×H), facing away from the viewer (-y forward).
  * Includes shoes, trousers, collared shirt with belt & sleeves, neck, ears,
  * eyes on face, and styled hair (short, long, bald with fringe, or cap with visor).
+ * `typing` reaches both arms for the keyboard, with that hand (1 left, 2 right) lifted.
  */
-export function buildPerson(look: Look, sitting: boolean, carrying = false): Model {
+export function buildPerson(look: Look, sitting: boolean, carrying = false, typing: 0 | 1 | 2 = 0): Model {
   const legs = sitting ? 2 : 8;
   const body = legs + 8;
   const H = body + 8;
@@ -286,6 +291,13 @@ export function buildPerson(look: Look, sitting: boolean, carrying = false): Mod
         }
         // Arms & hands: raised forward forearms when carrying, down at sides otherwise.
         const arm = (x >= 2 && x <= 3) || (x >= 14 && x <= 15);
+        if (typing && (arm || x === 1 || x === 16)) {
+          // Elbows out, forearms forward: the lifted hand and its shoulder move, which reads from behind.
+          const up = (x < 9) === (typing === 1) ? 1 : 0;
+          if (arm && y >= 2 && y <= 4 && bz >= 4 + up && bz <= 6 + up) return look.shirt;
+          if (y <= 3 && bz >= 2 + up && bz <= 3 + up && (x === 1 || x === 2 || x === 15 || x === 16)) return y <= 1 ? look.skin : look.shirt;
+          return null;
+        }
         if (carrying && !sitting) {
           if (arm && y >= 2 && y <= 5 && bz >= 5 && bz <= 7) return look.shirt;
           if ((x === 3 || x === 14) && y >= 0 && y <= 2 && bz >= 3 && bz <= 4) {
@@ -501,11 +513,17 @@ export const PRINTER = makeModel(
 );
 
 /** 2x-density helper robot (14×8×19): twin wheel pods, pearl shell, titanium trim, cyan core, wide visor head, and red-tipped antenna. */
-export const ROBOT = makeModel(
+export function buildRobot(light: string, glow: string, raised = false): Model {
+  return makeModel(
   14,
   8,
-  19,
+  22,
   (x, y, z) => {
+    // A raised hand, for when it needs you.
+    if (raised && x >= 12 && y >= 2 && y <= 5 && z >= 6) {
+      if (z >= 18) return "#ffb340";
+      return y >= 3 && y <= 4 ? "#c6d2e4" : null;
+    }
     // Twin wheel pods with cream trim.
     if (z < 3) {
       if ((x >= 3 && x <= 5) || (x >= 8 && x <= 10)) {
@@ -517,8 +535,8 @@ export const ROBOT = makeModel(
     if (z < 9) {
       if (x < 1 || x > 12 || y < 1 || y > 6) return null;
       if ((x === 1 || x === 12) && (y === 1 || y === 6)) return null;
-      if ((x === 1 || x === 12) && y >= 3 && y <= 4 && z >= 5 && z <= 6) return "#39c6ff";
-      if (y === 1 && x >= 5 && x <= 8 && z >= 5 && z <= 6) return "#8fe0ff";
+      if ((x === 1 || x === 12) && y >= 3 && y <= 4 && z >= 5 && z <= 6) return light;
+      if (y === 1 && x >= 5 && x <= 8 && z >= 5 && z <= 6) return glow;
       if (z === 8) return "#c6d2e4";
       return x <= 1 || x >= 12 ? "#a8b6cc" : "#e6edf7";
     }
@@ -530,7 +548,7 @@ export const ROBOT = makeModel(
       if ((x === 2 || x === 11) && (y === 1 || y === 6)) return null;
       // Front visor (-y): dark band with glowing eyes.
       if (y === 1 && x >= 4 && x <= 9 && z >= 12 && z <= 13) {
-        if (z === 13 && (x === 4 || x === 9)) return "#8fe0ff";
+        if (z === 13 && (x === 4 || x === 9)) return glow;
         return "#101420";
       }
       // Rear titanium cooling grille (+y).
@@ -548,6 +566,16 @@ export const ROBOT = makeModel(
   },
   OFFICE_STYLE,
 );
+}
+
+/** Side lights and glow per robot: the resident's blue, then the helpers' (all emissive). */
+export const ROBOT_LIGHTS: readonly [string, string][] = [
+  ["#39c6ff", "#8fe0ff"],
+  ["#7cc46a", "#a8f0b0"],
+  ["#b58cff", "#d6c2ff"],
+];
+
+export const ROBOT = buildRobot(...ROBOT_LIGHTS[0]);
 
 /** 2x-density standing/prowling ginger tabby cat (10×10×8). */
 export const CAT = makeModel(

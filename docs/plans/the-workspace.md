@@ -122,6 +122,7 @@ A toggle (tab on the HUD) swaps the floor for **the week**:
 1. **The office and opened desks (built).** `build.ts`, `layout.ts`, `models.ts`, `sim.ts` and `render.ts` in `shared/arcade/workspace/`, and the desktop host in `src/components/arcade/office.ts`. The office follows the store live (rebuilt 250 ms after a burst of changes) and people walk to their new desks. Opened from the first cartridge in the Arcade picker. It doesn't animate individual changes yet.
 2. **Live events (built).** `events.ts` diffs the office snapshots (`diffOffice`, `groupChanges`); the sim plays labels, flying sheets, a done-board pop and flashes; the desktop host forwards `note:aiWrite*` for a "writing" bubble. Bursts are coalesced and a flurry is sampled. Attribution (who made the change) waits for phase 3. It diffs the store rather than the change feed's rows, which is simpler and catches every writer; the feed's `externalTouched` can later tell you from others.
 3. **Agent presence (built).** `session:event` intent → the robot walks to the desk (`agentIntent`); attribution heuristic (`AGENT_WINDOW`, agent-blue labels); click the robot → open the chat (`openAgent` → agent view).
+   Reworked 2026-12-27: a robot per running session with a pose, a NEEDS YOU signal, and typing and screens that follow how lately a project changed (see `DESIGN.md`). Until then the desktop robot never left its dock, because the host looked for the touched item on `tool/call`, which only carries arguments.
 4. **Calendar mode (built: the wall + paging).** The WEEK tab (C) swaps the floor for seven day boards with due tasks pinned on their day and a red overdue tray; clicking a pin opens it. Weekends dim, today is gold. The ‹ › arrows page the wall week to week. Not built: calendar events as appointment cards, the meeting room, workers walking to meetings.
 5. **Mobile (built).** `/office` route (`WorkspaceGame.tsx` host, `PixelGameView`, Skia), a 3-second SQLite poll bridge (fingerprint-gated `setData`), card/note routes, robot → chat; listed and pinnable as a Workspace tool next to the arcade games.
 6. **Idle polish (built).** Nights empty the room, the done board shows DONE + OVERDUE, the wall clock opens a big analogue/digital overlay, seated workers shoot paper at the bin (the idle robot bins the misses), and 10 done cards earn a floor plant (host-persisted). Not built: ambient sound (no audio path in the pixel hosts).
@@ -144,3 +145,10 @@ A toggle (tab on the HUD) swaps the floor for **the week**:
 - **Source marker on rows.** For mobile (and better attribution on desktop), should the change feed record the writer (`renderer` / `mcp` / `agent` / `sync`)? It's a small migration on `change_feed`, and it would make "the agent did this" exact rather than a timing guess.
 - **People without accounts.** `assignee` is free text. Map it to People records where the name matches; otherwise make a generic worker.
 - **Where it lives.** Under Arcade, or as its own sidebar view ("Office")? Starting under Arcade keeps the surface small; promote it if people leave it open.
+
+## Next: polish
+
+1. **Follow real work (built 2026-12-27).** Agents, pace, people at their desks.
+2. **Visual fixes.** People and robots turn into thin posts side-on; a proper walk cycle; the clipped "< OFFICE" button and JAN mat; week card titles running under the project dot; a use for the empty lower floor; transitions into desks and the week wall.
+3. **Finished work.** Someone carries a finished card to the board and pins it; a "while you were away" recap; the day leaves traces that the cleaner clears overnight.
+4. **Good to leave open.** Quiet sound, an ambient mode without header and footer, a lower frame rate when little moves.

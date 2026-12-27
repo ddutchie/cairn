@@ -4,6 +4,7 @@ import React, { useMemo } from "react";
 import { MessageSquareText } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import { useCairnStore } from "@/store";
+import { openChatThread } from "@/store/chat-threads";
 import { useShallow } from "zustand/react/shallow";
 import { useSessionRunningIds } from "@/hooks/useSessionRunningIds";
 import type { ChatThread } from "@/types";
@@ -57,30 +58,9 @@ export function usePinnedChatThreads(): PinnedChatThread[] {
 
 export function RunningChatPins() {
   const pins = usePinnedChatThreads();
-  const { workspaces, projects, activeWorkspaceId, setActiveWorkspace, setActiveProject, setActiveChatThreadId, showRail } =
-    useCairnStore(
-      useShallow((s) => ({
-        workspaces: s.workspaces,
-        projects: s.projects,
-        activeWorkspaceId: s.activeWorkspaceId,
-        setActiveWorkspace: s.setActiveWorkspace,
-        setActiveProject: s.setActiveProject,
-        setActiveChatThreadId: s.setActiveChatThreadId,
-        showRail: s.showRail,
-      })),
-    );
+  const { workspaces, projects } = useCairnStore(useShallow((s) => ({ workspaces: s.workspaces, projects: s.projects })));
 
   if (pins.length === 0) return null;
-
-  const jump = (thread: ChatThread) => {
-    // Set scope + thread atomically: the chat panel's thread-selection effect
-    // preserves an explicit selection that is already in scope, so no
-    // sequencing (rAF/timeout) is needed and it can't snap to another thread.
-    if (thread.workspaceId !== activeWorkspaceId) setActiveWorkspace(thread.workspaceId);
-    setActiveProject(thread.projectId ?? null);
-    setActiveChatThreadId(thread.id);
-    showRail("chat");
-  };
 
   return (
     <div className="px-2 pb-1.5 space-y-0.5">
@@ -94,7 +74,7 @@ export function RunningChatPins() {
         return (
           <Tooltip key={thread.id} content={scope ? `${title} — ${scope}` : title} disabled={!(scope ? `${title} — ${scope}` : title)}>
             <button
-              onClick={() => jump(thread)}
+              onClick={() => openChatThread(thread)}
               className="flex items-center gap-2 w-full rounded-md px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)] transition-colors text-left"
             >
               {running ? (

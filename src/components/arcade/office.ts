@@ -8,14 +8,13 @@ import { buildOffice } from "@cairn/shared/arcade/workspace/build";
 import { toDateKey } from "@cairn/shared/arcade/workspace/week";
 import type { OfficeData } from "@cairn/shared/arcade/workspace/data";
 import type { Ref } from "@cairn/shared/arcade/workspace/layout";
-import { cairnRefFromMeta } from "@cairn/shared/agent/session-event-fold";
 import { OfficeRenderer } from "@cairn/shared/arcade/workspace/render";
 import { OfficeSim } from "@cairn/shared/arcade/workspace/sim";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import { noteFilesClient } from "@/lib/ipc/notes";
-import { sessionClient } from "@/lib/ipc/session";
 import { useCairnStore } from "@/store";
 import type { GameFactory } from "./game";
+import { bindOfficeAgents, openOfficeSession } from "./office-agents";
 import { createCanvasBackend } from "./pixel/canvas-backend";
 
 type StoreState = ReturnType<typeof useCairnStore.getState>;
@@ -103,17 +102,8 @@ export function makeOfficeFactory(open: (ref: Ref) => void, onAgent: () => void 
     // A note the AI is writing shows as a bubble over its desk until the write ends.
     const offStart = noteFilesClient.onAiWriteStarted(({ noteId }) => sim.setNoteWriting(noteId, true));
     const offEnd = noteFilesClient.onAiWriteEnded(({ noteId }) => sim.setNoteWriting(noteId, false));
-    // The agent's tool calls drive the robot: it walks to the touched desk
-    // when the call starts, and the change feed lands the change it made.
-    const offEvent = sessionClient.onEvent(({ event }) => {
-      const data = (event.data ?? {}) as Record<string, unknown>;
-      if (event.type === "tool/call") {
-        const ref = cairnRefFromMeta(data.meta);
-        if (ref) sim.agentIntent(ref);
-        return;
-      }
-      if (event.type === "turn/end") sim.agentIdle();
-    });
+    // Each running agent session has a robot, which goes where its tool calls do.
+    const offAgents = bindOfficeAgents(sim);
     return {
       sim,
       update: () => {
@@ -133,7 +123,7 @@ export function makeOfficeFactory(open: (ref: Ref) => void, onAgent: () => void 
         for (const e of sim.events.splice(0)) {
           // The demo office has nothing real behind it.
           if (e.k === "open" && !sim.data.demo) open(e.ref);
-          else if (e.k === "openAgent") onAgent();
+          else if (e.k === "openAgent" && !openOfficeSession(e.session)) onAgent();
         }
       },
       render: () => renderer.draw(),
@@ -146,7 +136,7 @@ export function makeOfficeFactory(open: (ref: Ref) => void, onAgent: () => void 
         unsubscribe();
         offStart();
         offEnd();
-        offEvent();
+        offAgents();
         if (timer) clearTimeout(timer);
       },
       get best() {

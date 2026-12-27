@@ -8,7 +8,8 @@ import { buildOffice } from "@cairn/shared/arcade/workspace/build";
 import { CONTRACTOR, DEMO_OFFICE, zoneForColumn, type OfficeCard, type OfficeData, type OfficeProject } from "@cairn/shared/arcade/workspace/data";
 import { BACK_GAP, DESK_DOWN, DESK_UP, FRONT_STRIP, inRect, layoutDesk, layoutFloor, pileHeight, TAG_H, WALL_H, routeFree, staff } from "@cairn/shared/arcade/workspace/layout";
 import { OfficeRenderer } from "@cairn/shared/arcade/workspace/render";
-import { AGENT_WINDOW, CAIRN_BASE, CAIRN_FALL, CAIRN_MAX, CAIRN_SWAY, castLooks, daylightAt, isRainyAt, lookFor, MANAGER_PEEK, MANAGER_STIR, OfficeSim, PARTY_FRAMES, planterKind, ROBOT_SHOOT, ROBOT_WORK, SAY_MAX_PX, sayDuration, seasonAt } from "@cairn/shared/arcade/workspace/sim";
+import { AGENT_WINDOW, DONE_FRAMES, MAX_HELPERS, CAIRN_BASE, CAIRN_FALL, CAIRN_MAX, CAIRN_SWAY, castLooks, daylightAt, isRainyAt, lookFor, MANAGER_PEEK, MANAGER_STIR, OfficeSim, PARTY_FRAMES, planterKind, ROBOT_SHOOT, ROBOT_WORK, SAY_MAX_PX, sayDuration, seasonAt } from "@cairn/shared/arcade/workspace/sim";
+import { doingFor, refInArgs } from "@cairn/shared/arcade/workspace/agents";
 import { burstLabel, diffOffice, FLURRY, groupChanges } from "@cairn/shared/arcade/workspace/events";
 import { bucketWeek, dayShort, toDateKey, weekDates, withDemoDates } from "@cairn/shared/arcade/workspace/week";
 import { buildPerson, CAIRN_STONE_MODELS, CARRY_BROOM, CARRY_CAN, CARRY_MUG, CARRY_PAPER, CARRY_STONE, PLANTER_BONSAI, PLANTER_BUSH, PLANTER_TALL, ROBOT } from "@cairn/shared/arcade/workspace/models";
@@ -648,6 +649,165 @@ describe("the agent's robot", () => {
     for (let i = 0; i < 6000 && s.robot.mode !== "idle"; i++) s.step();
     expect(s.robot.mode).toBe("idle");
     expect(s.robot.desk).toBeNull();
+  });
+});
+
+describe("agent sessions at work", () => {
+  const two = () => office([project("a", [card("1", "backlog"), card("2", "doing", "SAM")], 1), project("b", [card("3", "backlog")], 0)]);
+  const run = (s: OfficeSim, n: number, until?: () => boolean) => {
+    for (let i = 0; i < n && !until?.(); i++) s.step();
+  };
+  const settled = (s: OfficeSim) => s.robots.every((r) => r.mode !== "walk");
+
+  it("sorts tools into reading, editing and running", () => {
+    expect(["read", "grep", "get_context", "search_notes", "query_db", "terminal_read"].map(doingFor)).toEqual(Array(6).fill("read"));
+    expect(["edit", "write", "update_tasks", "ensure_note", "task_progress", "todo_write"].map(doingFor)).toEqual(Array(6).fill("edit"));
+    expect(["bash", "terminal_send", "workflow", "jira__createIssue", "subagent"].map(doingFor)).toEqual(Array(5).fill("run"));
+  });
+
+  it("finds the task or note a call's arguments name, however deep", () => {
+    expect(refInArgs({ updates: [{ id: "3", title: "x" }] }, two())).toEqual({ type: "task", id: "3" });
+    expect(refInArgs({ noteId: "a-n0" }, two())).toEqual({ type: "note", id: "a-n0" });
+    expect(refInArgs({ command: "npm test" }, two())).toBeNull();
+    expect(refInArgs(undefined, two())).toBeNull();
+  });
+
+  it("gives each session a robot at its own desk, and the rest wait for one to free up", () => {
+    const s = make(two());
+    for (const id of ["s1", "s2", "s3", "s4"]) s.agentWork({ session: id, project: id === "s2" ? "b" : "a" });
+    expect(s.robots).toHaveLength(1 + MAX_HELPERS);
+    run(s, 4000, () => settled(s));
+    expect(s.robots.map((r) => r.mode)).toEqual(["work", "work", "work"]);
+    expect(s.robots.map((r) => r.desk)).toEqual([0, 1, 0]);
+    // Nobody stands on anybody.
+    const at = s.robots.map((r) => `${Math.round(r.x)},${Math.round(r.y)}`);
+    expect(new Set(at).size).toBe(3);
+    // One session ending leaves the others working, and the fourth takes its robot.
+    s.agentDone("s1");
+    expect(s.robot.session).toBe("s4");
+    expect(s.robots.every((r) => r.active)).toBe(true);
+    for (const id of ["s2", "s3", "s4"]) s.agentDone(id);
+    run(s, 8000, () => s.helpers.length === 0 && s.robot.mode === "idle");
+    expect(s.helpers).toHaveLength(0);
+  });
+
+  it("shows what the session is doing: thinking, the call, waiting on you, done", () => {
+    const s = make(two());
+    s.agentWork({ session: "s1", project: "a", title: "Fix sync" });
+    const pose = () => s.poseOf(s.robot);
+    expect(pose()).toBe("think");
+    s.agentWork({ session: "s1", tool: "bash", call: "c1" });
+    run(s, 600);
+    expect(pose()).toBe("run");
+    s.agentAsk("s1", "c1", true);
+    expect(pose()).toBe("ask");
+    expect(s.askLine).toContain("FIX SYNC");
+    // The line answers in every view.
+    s.setFocus(0);
+    const f = s.footerRect;
+    s.down(f.x + 5, f.y + 5);
+    expect(s.events.at(-1)).toEqual({ k: "openAgent", session: "s1" });
+    s.setFocus(null);
+    // A result settles the ask, whoever answered it.
+    s.agentResult("s1", "c1");
+    expect(pose()).toBe("run");
+    run(s, 200);
+    expect(pose()).toBe("think");
+    s.agentDone("s1", false);
+    expect(pose()).toBe("stopped");
+    run(s, DONE_FRAMES + 1);
+    expect(pose()).toBeNull();
+    expect(s.askLine).toBeNull();
+  });
+
+  it("follows a call to another project's desk and comes back for its own work", () => {
+    const s = make(two());
+    s.agentWork({ session: "s1", project: "a" });
+    s.agentWork({ session: "s1", tool: "update_tasks", call: "c1", ref: { type: "task", id: "3" } });
+    expect(s.robot.desk).toBe(1);
+    s.agentWork({ session: "s1", tool: "edit", call: "c2" });
+    expect(s.robot.desk).toBe(0);
+  });
+
+  it("keeps a robot with its project when the desks change order", () => {
+    const s = make(two());
+    s.agentWork({ session: "s1", project: "b" });
+    run(s, 4000, () => settled(s));
+    const next = two();
+    next.projects.reverse();
+    s.setData(next);
+    expect(s.projects[s.robot.desk!].id).toBe("b");
+    run(s, 4000, () => settled(s));
+    expect(s.robot.mode).toBe("work");
+  });
+
+  it("still sends a robot home after its session with Reduce Motion", () => {
+    const s = make(two());
+    s.calm = true;
+    s.agentWork({ session: "s1", project: "a" });
+    s.agentWork({ session: "s2", project: "b" });
+    run(s, 4000, () => settled(s));
+    s.agentDone("s1");
+    s.agentDone("s2");
+    run(s, 4000, () => s.robot.desk === null && settled(s) && !s.helpers.length);
+    expect({ x: s.robot.x, y: s.robot.y }).toEqual(s.dockHome());
+    expect(s.helpers).toHaveLength(0);
+  });
+});
+
+describe("the pace of work", () => {
+  const at = (minutes: number) => NOW.getTime() - minutes * 60_000;
+  const paced = (activeAt?: number) => {
+    const p = project("a", [card("1", "doing", "SAM")]);
+    return make(office([{ ...p, activeAt }]));
+  };
+
+  it("runs full just after a change, slows, and stops when the project goes quiet", () => {
+    const e = [1, 65, 240].map((m) => {
+      const s = paced(at(m));
+      return s.energy(s.projects[0]);
+    });
+    expect(e[0]).toBe(1);
+    expect(e[1]).toBeGreaterThan(0.3);
+    expect(e[1]).toBeLessThan(0.7);
+    expect(e[2]).toBe(0);
+    const s = paced();
+    expect(s.energy(s.projects[0])).toBe(0);
+    s.agentWork({ session: "s1", project: "a" });
+    expect(s.energy(s.projects[0])).toBe(1);
+  });
+
+  it("types more at a busy desk than a quiet one, and not at all with Reduce Motion", () => {
+    const share = (s: OfficeSim) => {
+      const w = [...s.workers.values()][0];
+      let n = 0;
+      for (let i = 0; i < 480; i++) {
+        s.t++;
+        if (s.typing(w)) n++;
+      }
+      return n / 480;
+    };
+    const busy = share(paced(at(1))), quiet = share(paced(at(600)));
+    expect(busy).toBeGreaterThan(0.8);
+    expect(quiet).toBeLessThan(0.3);
+    const calm = paced(at(1));
+    calm.calm = true;
+    expect(share(calm)).toBe(0);
+  });
+
+  it("keeps people at their desks most of the time", () => {
+    const s = make();
+    let sat = 0, all = 0;
+    for (let i = 0; i < 36000; i++) {
+      s.step();
+      for (const w of s.workers.values()) {
+        const d = s.deskFor(w)!;
+        const home = w.spot === "seat" ? d.seat : d.side;
+        all++;
+        if (Math.abs(w.x - home.x) < 1 && Math.abs(w.y - home.y) < 1) sat++;
+      }
+    }
+    expect(sat / all).toBeGreaterThan(0.7);
   });
 });
 

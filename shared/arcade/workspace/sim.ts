@@ -16,10 +16,11 @@ import { ParticleBatch } from "../pixel/particles";
 import { mulberry32 } from "../pixel/terrain";
 import { fnv1a } from "../pixel/hash";
 import { tickerDuration } from "../pixel/ui";
-import { CONTRACTOR, DEMO_OFFICE, assigneeLabel, PLANT_MILESTONE, type OfficeData, type OfficeProject } from "./data";
+import { CONTRACTOR, DEMO_OFFICE, assigneeLabel, officeTitle, PLANT_MILESTONE, type OfficeData, type OfficeProject } from "./data";
 import { burstLabel, diffOffice, FLURRY, groupChanges, type Burst, type OfficeChange } from "./events";
 import { CAIRN_TRAY, inRect, layoutDesk, layoutFloor, layoutWeek, routeFree, type Desk, type DeskTab, type DeskView, type FloorLayout, type Pt, type Rect, type Ref, type SpotKind, type WeekView } from "./layout";
 import { bucketWeek, toDateKey, weekDates, withDemoDates, type WeekDay } from "./week";
+import { projectOfRef, type AgentStep, type AgentTask, type RobotPose, doingFor, POSE_LABEL } from "./agents";
 import { type Look, lookFor, castLooks, workerKey } from "./character-looks";
 
 export { type Look, type HairStyle, lookKey, workerKey, lookFor, castLooks } from "./character-looks";
@@ -38,7 +39,7 @@ export interface OfficeSpec {
   clock?: () => Date;
 }
 
-export type OfficeEvent = { k: "open"; ref: Ref } | { k: "openAgent" };
+export type OfficeEvent = { k: "open"; ref: Ref } | { k: "openAgent"; session?: string };
 
 export interface Worker {
   holder: string;
@@ -162,8 +163,20 @@ export interface BoardPanel {
   rows: { index: number; name: string; n: number; accent: string; rect: Rect }[];
 }
 
-/** The agent's robot: docks by the cooler, walks to whatever its tool calls touch. */
+/**
+ * A robot. The first one lives here: it docks on the front strip and does chores between jobs.
+ * Each further agent session at work brings another (`MAX_HELPERS`), in at the door and out again after.
+ */
 export interface Robot {
+  /** 0 for the resident robot, else the helper's number (its light colour). */
+  n: number;
+  /** The agent session it works for, and the last one it did. */
+  session: string | null;
+  last: string | null;
+  /** How its last session ended, and when (it says so for a moment). */
+  ended: { t0: number; ok: boolean } | null;
+  /** Where it stands at its desk. */
+  spot: Pt | null;
   x: number;
   y: number;
   path: Pt[];
@@ -176,7 +189,7 @@ export interface Robot {
   timer: number;
   dx: number;
   dy: number;
-  /** True while a tool call is in flight (glows). */
+  /** True while its session's turn is running (glows). */
   active: boolean;
   /** The floor paper it is walking to pick up, if any. */
   fetch: Paper | null;
@@ -232,7 +245,8 @@ export interface Paper {
 export type Hit =
   | { k: "desk"; desk: Desk }
   | { k: "worker"; worker: Worker }
-  | { k: "robot" }
+  | { k: "robot"; robot: Robot }
+  | { k: "ask" }
   | { k: "clock" }
   | { k: "clockMode" }
   | { k: "bin" }
@@ -291,6 +305,19 @@ export interface Fx {
 
 /** A tool call started within this many frames of a change attributes it to the agent (~2 s). */
 export const AGENT_WINDOW = 120;
+/** Robots beyond the resident one; more sessions than that wait for one to free up. */
+export const MAX_HELPERS = 2;
+/** How long a robot stays at the desk after its session ends. */
+export const DONE_FRAMES = 150;
+/** A pose holds at least this long after its call returns, so quick calls can be read. */
+const POSE_HOLD = 90;
+/** The session `agentIntent` works for when the host doesn't name one. */
+const ANY_SESSION = "agent";
+/** A desk is at full pace for this long after its project last changed, then slows to a stop. */
+const FRESH_MS = 10 * 60_000;
+const QUIET_MS = 120 * 60_000;
+/** The demo office has no edit times: a steady pace. */
+const DEMO_ENERGY = 0.6;
 
 const HEADER = 13;
 const FX_CAP = 24;
@@ -457,6 +484,13 @@ export class OfficeSim {
   looks = new Map<string, Look>();
   private castKey = "";
   robot!: Robot;
+  /** Robots for further agent sessions, while there are any. */
+  helpers: Robot[] = [];
+  /** Agent sessions with a turn running, oldest first. */
+  agents = new Map<string, AgentTask>();
+  /** When an agent last worked on a project here (ms), on top of its cards' and notes' own edit times. */
+  private touched = new Map<string, number>();
+  private nowMs = 0;
   /** Calendar mode: the floor swaps for the week wall. */
   week = false;
   weekDays: WeekDay[] = [];
@@ -804,43 +838,194 @@ export class OfficeSim {
     if (b.kind === "task.done") for (let i = 0; i < sheets; i++) this.fx.push({ k: "paper", project: b.project, text: "", color, t0: this.t, life: 70, to: "board", delay: i * 10, agent });
   }
 
-  /** The agent started a tool call touching a task or note: the robot walks to its desk. */
-  agentIntent(ref: Ref): void {
-    this.intents.set(ref.id, this.t);
+  /** Every robot in the room, the resident first. */
+  get robots(): Robot[] {
+    return this.robot ? [this.robot, ...this.helpers] : [];
+  }
+
+  /** The agent touched a task or note: a change to it soon after is the agent's. */
+  private noteIntent(id: string): void {
+    this.intents.set(id, this.t);
     if (this.intents.size > 60) this.intents.delete(this.intents.keys().next().value!);
-    const i = this.projects.findIndex((p) => p.cards.some((c) => c.id === ref.id) || p.notes.some((n) => n.id === ref.id));
-    const desk = i >= 0 ? this.floor.desks.find((d) => d.index === i) : null;
-    const r = this.robot;
-    r.ref = ref;
-    r.active = true;
-    r.fetch = null;
-    r.fetchMess = null;
-    r.curiosity = null;
-    r.windup = null;
-    if (!desk) {
-      r.timer = 240;
-      if (r.mode === "idle") r.mode = "work";
-      return;
+  }
+
+  /** The agent started a tool call touching a task or note: its robot walks to that desk. */
+  agentIntent(ref: Ref, session = ANY_SESSION): void {
+    this.agentWork({ session, ref });
+  }
+
+  /**
+   * An agent session's turn started, or it called a tool: its robot goes to the desk of the task or
+   * note it touches, else to the session's own project.
+   */
+  agentWork(s: AgentStep): void {
+    let a = this.agents.get(s.session);
+    if (!a) {
+      a = { id: s.session, title: "", home: null, at: null, doing: "think", since: -999, calls: new Set(), asks: new Set() };
+      this.agents.set(s.session, a);
     }
-    if (r.desk === desk.index && (r.mode === "work" || r.mode === "idle")) {
-      r.mode = "work";
-      r.timer = 300;
-      return;
+    if (s.title) a.title = officeTitle(s.title);
+    if (s.project !== undefined) a.home = s.project;
+    if (s.tool) {
+      a.doing = doingFor(s.tool);
+      a.since = this.t;
     }
-    r.desk = desk.index;
-    r.dest = { x: desk.side.x, y: desk.side.y };
-    r.path = this.robotPath(r.dest);
-    r.mode = "walk";
-    r.timer = 300;
+    if (s.call) a.calls.add(s.call);
+    if (s.ref) this.noteIntent(s.ref.id);
+    const touched = s.ref ? projectOfRef(this.data, s.ref.id)?.id : undefined;
+    a.at = touched ?? a.home ?? a.at;
+    if (a.at) this.touched.set(a.at, this.nowMs);
+    const r = this.robotFor(a);
+    if (!r) return;
+    r.ref = s.ref ?? r.ref;
+    this.dispatch(r, a);
+  }
+
+  /** A tool call returned, naming what it touched when that is a task or note. */
+  agentResult(session: string, call: string, ref?: Ref | null): void {
+    if (ref) this.noteIntent(ref.id);
+    const a = this.agents.get(session);
+    if (!a) return;
+    // An answered question, or an approval settled some other way.
+    a.asks.delete(call);
+    if (a.calls.delete(call)) a.since = this.t;
+  }
+
+  /** A session is waiting for your approval or answer (or no longer is). */
+  agentAsk(session: string, call: string, on: boolean): void {
+    const a = this.agents.get(session);
+    if (!a) return;
+    if (on) a.asks.add(call);
+    else a.asks.delete(call);
+  }
+
+  /** A session's turn ended: its robot says so, then goes back to its dock (or out of the door). */
+  agentDone(session: string, ok = true): void {
+    if (!this.agents.delete(session)) return;
+    const r = this.robots.find((x) => x.session === session);
+    if (!r) return;
+    r.session = null;
+    r.active = false;
+    r.ref = null;
+    r.ended = { t0: this.t, ok };
+    if (r.mode === "work") r.timer = Math.min(r.timer, DONE_FRAMES);
+    // Someone may have been waiting for a robot; whoever needs you goes first.
+    const waiting = [...this.agents.values()].filter((a) => !this.robots.some((x) => x.session === a.id));
+    const next = waiting.find((a) => a.asks.size) ?? waiting[0];
+    if (next) {
+      const free = this.robotFor(next);
+      if (free) this.dispatch(free, next);
+    }
   }
 
   /** The agent's turn ended with no more tool calls in flight: the robot powers down. */
   agentIdle(): void {
-    const r = this.robot;
-    if (!r) return;
-    r.active = false;
-    r.ref = null;
-    if (r.mode === "work") r.timer = Math.min(r.timer, 120);
+    this.agentDone(ANY_SESSION);
+  }
+
+  /** Sessions waiting on you, oldest first. */
+  get asking(): AgentTask[] {
+    return [...this.agents.values()].filter((a) => a.asks.size > 0);
+  }
+
+  /** What a robot is showing, or null when it is off duty. */
+  poseOf(r: Robot): RobotPose | null {
+    const a = r.session !== null ? this.agents.get(r.session) : undefined;
+    if (a) return a.asks.size ? "ask" : a.calls.size || this.t - a.since < POSE_HOLD ? a.doing : "think";
+    if (r.ended && this.t - r.ended.t0 < DONE_FRAMES) return r.ended.ok ? "done" : "stopped";
+    return null;
+  }
+
+  /** An agent is at work at this desk, or on its way there. */
+  agentAt(d: Desk): boolean {
+    return this.robots.some((r) => r.session !== null && r.desk === d.index);
+  }
+
+  /** The robot working for a session: its own, the one it had last, the resident, then a helper. */
+  private robotFor(a: AgentTask): Robot | null {
+    const all = this.robots;
+    let r = all.find((x) => x.session === a.id) ?? all.find((x) => x.session === null && x.last === a.id) ?? all.find((x) => x.session === null);
+    if (!r && this.helpers.length < MAX_HELPERS) {
+      const n = [1, 2].find((k) => !this.helpers.some((h) => h.n === k)) ?? 1;
+      // In at the door, or straight to its place when nobody would see the walk.
+      const hidden = this.calm || this.focus !== null || this.week;
+      r = this.makeRobot(n, hidden ? this.dock(n) : this.entryDoor());
+      this.helpers.push(r);
+    }
+    if (!r) return null;
+    if (r.session !== a.id) {
+      r.session = a.id;
+      r.last = a.id;
+      r.ended = null;
+      r.ref = null;
+    }
+    r.active = true;
+    return r;
+  }
+
+  /** Send a robot to its session's desk, or to its dock when that isn't on this page. */
+  private dispatch(r: Robot, a: AgentTask): void {
+    r.fetch = null;
+    r.fetchMess = null;
+    r.curiosity = null;
+    r.windup = null;
+    const i = a.at ? this.projects.findIndex((p) => p.id === a.at) : -1;
+    const desk = i >= 0 ? this.floor.desks.find((d) => d.index === i) : undefined;
+    if (!desk) {
+      r.spot = null;
+      const home = this.dock(r.n);
+      const there = Math.abs(r.x - home.x) < 0.5 && Math.abs(r.y - home.y) < 0.5;
+      if (r.desk !== null || (!there && r.mode !== "walk")) {
+        r.desk = null;
+        this.routeRobot(r, home);
+      }
+      return;
+    }
+    const spot = r.desk === desk.index && r.spot ? r.spot : this.robotSpot(r, desk);
+    const moved = !r.spot || r.spot.x !== spot.x || r.spot.y !== spot.y;
+    if (r.desk === desk.index && !moved) {
+      if (r.mode !== "walk") {
+        r.mode = "work";
+        r.timer = 300;
+      }
+      return;
+    }
+    r.desk = desk.index;
+    r.spot = spot;
+    r.timer = 300;
+    this.routeRobot(r, spot);
+  }
+
+  /** Where a robot stands at a desk: beside it, else on the other side, clear of whoever is already there. */
+  private robotSpot(r: Robot, d: Desk): Pt {
+    const dx = d.side.x - d.cx;
+    const front = Math.round(16 * (this.floor.zoom / 2));
+    const places: Pt[] = [d.side, { x: d.cx - dx, y: d.side.y }, { x: d.cx - dx, y: d.side.y + front }, { x: d.side.x, y: d.side.y + front }];
+    const taken = [...this.floor.desks.filter((o) => o.visitor && !this.night).map((o) => o.side), ...this.robots.flatMap((o) => (o !== r && o.spot ? [o.spot] : []))];
+    return places.find((p) => p.x > 4 && p.x < this.floor.w - 4 && taken.every((q) => Math.hypot(q.x - p.x, q.y - p.y) >= 12)) ?? d.side;
+  }
+
+  /** How busy a project's desk looks, 0 to 1: an agent on it, or how lately its tasks and notes changed. */
+  energy(p: OfficeProject): number {
+    if (this.data.demo) return DEMO_ENERGY;
+    for (const a of this.agents.values()) if (a.at === p.id) return 1;
+    const last = Math.max(p.activeAt ?? 0, this.touched.get(p.id) ?? 0);
+    const age = this.nowMs - last;
+    return Math.max(0, Math.min(1, 1 - (age - FRESH_MS) / (QUIET_MS - FRESH_MS)));
+  }
+
+  /**
+   * Which hand a seated worker has on the keys (1 or 2), 0 while they pause. They type in bursts:
+   * long and quick at a busy desk, a few slow keys at a quiet one.
+   */
+  typing(w: Worker): 0 | 1 | 2 {
+    if (this.calm || w.mode !== "sit" || w.say || this.t < w.stretchUntil || this.t - w.spinAt < 36) return 0;
+    const p = this.projects[w.desk];
+    if (!p) return 0;
+    const e = this.energy(p);
+    const t = this.t + (fnv1a(w.holder) % 240);
+    if (t % 240 >= 240 * (0.2 + 0.7 * e)) return 0;
+    return Math.floor(t / (e > 0.5 ? 5 : 9)) % 2 ? 1 : 2;
   }
 
   /** The AI started (or finished) writing a note: its desk shows a writing bubble while it lasts. */
@@ -856,7 +1041,7 @@ export class OfficeSim {
 
   /** True while an effect or flash is still playing, so a host can stop redrawing a still office. */
   get busy(): boolean {
-    return this.fx.length > 0 || this.writing.size > 0 || this.fresh.size > 0 || (this.robot?.mode === "walk" && this.robot.path.length > 0);
+    return this.fx.length > 0 || this.writing.size > 0 || this.fresh.size > 0 || this.robots.some((r) => r.mode === "walk" && r.path.length > 0);
   }
 
   resize(width: number, height: number, hud?: PixelHud): void {
@@ -897,7 +1082,7 @@ export class OfficeSim {
    */
   private repath(): void {
     const live = new Set<object>([...this.workers.values()]);
-    if (this.robot) live.add(this.robot);
+    for (const r of this.robots) live.add(r);
     if (this.janitor) live.add(this.janitor);
     if (this.cat) live.add(this.cat);
     for (const k of this.stuckWatch.keys()) if (!live.has(k)) this.stuckWatch.delete(k);
@@ -905,8 +1090,7 @@ export class OfficeSim {
       if (w.mode !== "walk" || !w.dest) continue;
       w.path = this.workerPath(w, w.dest);
     }
-    const r = this.robot;
-    if (r && r.mode === "walk" && r.dest) r.path = this.robotPath(r.dest);
+    for (const r of this.robots) if (r.mode === "walk" && r.dest) r.path = this.robotPath(r, r.dest);
     const j = this.janitor;
     if (j && (j.mode === "walk" || j.mode === "leave") && j.dest) j.path = this.freePath(j, j.dest);
     const c = this.cat;
@@ -1007,7 +1191,9 @@ export class OfficeSim {
   /** True while someone is coming or going through the entrance (its door stands open). */
   get doorOpen(): boolean {
     for (const w of this.workers.values()) if (w.leaving || w.arriving) return true;
-    return false;
+    // A helper robot on the mat.
+    const E = this.entryDoor();
+    return this.helpers.some((r) => r.mode === "walk" && Math.hypot(r.x - E.x, r.y - E.y) < 26);
   }
 
   private syncWorkers(): void {
@@ -1062,7 +1248,7 @@ export class OfficeSim {
         if (!w) {
           // New faces walk in through the entrance (unless the room is hidden or still).
           const walkIn = this.booted && !night && !this.calm && this.focus === null && !this.week;
-          w = { holder, look: this.lookOf(holder), desk: d.index, spot, x: walkIn ? entry.x : home.x, y: walkIn ? entry.y : home.y, path: [], mode: "walk", timer: this.sitTime(), tossIn: 400 + Math.floor(this.rnd() * 800), homeward: walkIn, leaving: false, arriving: walkIn, dx: 0, dy: -1, layoutKey: at, errand: null, say: null, late: night, hop: -999, spinAt: -999, stretchUntil: 0, bumpCd: 0, dest: null };
+          w = { holder, look: this.lookOf(holder), desk: d.index, spot, x: walkIn ? entry.x : home.x, y: walkIn ? entry.y : home.y, path: [], mode: "walk", timer: this.sitTime(), tossIn: this.tossTime(), homeward: walkIn, leaving: false, arriving: walkIn, dx: 0, dy: -1, layoutKey: at, errand: null, say: null, late: night, hop: -999, spinAt: -999, stretchUntil: 0, bumpCd: 0, dest: null };
           if (walkIn) {
             w.dest = { x: home.x, y: home.y };
             w.path = this.workerPath(w, w.dest);
@@ -1168,9 +1354,9 @@ export class OfficeSim {
     return Math.min(MAX_EXTRA_PLANTS, this.decor.size);
   }
 
-  /** Where the robot docks: a charging pad on the front strip, in line with the coffee machine and the cooler. */
-  private dock(): Pt {
-    return { x: 24, y: this.floor.h - 13 };
+  /** Where a robot docks: the resident's charging pad on the front strip, helpers beside it. */
+  private dock(n = 0): Pt {
+    return { x: 24 + n * 17, y: this.floor.h - 13 };
   }
 
   /** The charging pad, in floor coords, for the renderer. */
@@ -1178,26 +1364,45 @@ export class OfficeSim {
     return this.dock();
   }
 
+  private roomKey(): string {
+    return `${this.floor.w}x${this.floor.h}p${this.page}`;
+  }
+
+  private makeRobot(n: number, at: Pt): Robot {
+    return { n, session: null, last: null, ended: null, spot: null, x: at.x, y: at.y, path: [], mode: "idle", desk: null, ref: null, timer: 0, dx: 0, dy: -1, active: false, fetch: null, fetchMess: null, curiosity: null, curiosityPlant: 0, curiosityCd: 720, say: null, windup: null, dest: null, layoutKey: this.roomKey() };
+  }
+
   private syncRobot(): void {
-    const key = `${this.floor.w}x${this.floor.h}p${this.page}`;
-    const home = this.dock();
+    const key = this.roomKey();
     if (!this.robot) {
-      this.robot = { x: home.x, y: home.y, path: [], mode: "idle", desk: null, ref: null, timer: 0, dx: 0, dy: -1, active: false, fetch: null, fetchMess: null, curiosity: null, curiosityPlant: 0, curiosityCd: 720, say: null, windup: null, dest: null, layoutKey: key };
+      this.robot = this.makeRobot(0, this.dock());
       return;
     }
-    const r = this.robot;
-    if (r.layoutKey !== key) {
-      // A new room: dock unless it was working a desk still on this page.
-      const still = r.desk !== null && this.floor.desks.some((d) => d.index === r.desk);
-      if (still) {
-        const d = this.floor.desks.find((d) => d.index === r.desk)!;
-        r.x = d.side.x;
-        r.y = d.side.y;
-        r.path = [];
-      } else {
-        Object.assign(r, { x: home.x, y: home.y, path: [], mode: "idle" as const, desk: null, dx: 0, dy: -1, fetchMess: null, curiosity: null });
-      }
+    // A helper on its way out doesn't survive a change of room.
+    this.helpers = this.helpers.filter((r) => r.session !== null || r.layoutKey === key);
+    for (const r of this.robots) {
+      const a = r.session !== null ? this.agents.get(r.session) : undefined;
+      const newRoom = r.layoutKey !== key;
       r.layoutKey = key;
+      if (a) {
+        // Its desk may have moved, changed number or gone to another page.
+        const i = a.at ? this.projects.findIndex((p) => p.id === a.at) : -1;
+        const d = this.floor.desks.find((x) => x.index === i);
+        const was = r.spot;
+        r.spot = null;
+        const spot = d ? this.robotSpot(r, d) : null;
+        if (newRoom) {
+          const at = spot ?? this.dock(r.n);
+          Object.assign(r, { x: at.x, y: at.y, path: [], dest: null, mode: spot ? ("work" as const) : ("idle" as const), desk: d ? d.index : null, spot, timer: 300, dx: 0, dy: -1, fetch: null, fetchMess: null, curiosity: null, windup: null });
+        } else if (d && spot && was && was.x === spot.x && was.y === spot.y) {
+          r.desk = d.index;
+          r.spot = spot;
+        } else this.dispatch(r, a);
+        continue;
+      }
+      if (!newRoom) continue;
+      const home = this.dock(r.n);
+      Object.assign(r, { x: home.x, y: home.y, path: [], dest: null, spot: null, mode: "idle" as const, desk: null, dx: 0, dy: -1, fetch: null, fetchMess: null, curiosity: null, windup: null });
     }
   }
 
@@ -1233,12 +1438,19 @@ export class OfficeSim {
     return tab === "board" ? `BOARD ${this.focused?.cards.length ?? 0}` : `NOTES ${this.focused?.notes.length ?? 0}`;
   }
 
+  /** Frames between a worker's breaks. */
   private sitTime(): number {
-    return 600 + Math.floor(this.rnd() * 1500);
+    return 900 + Math.floor(this.rnd() * 1800);
+  }
+
+  /** Frames between a seated worker's throws at the bin. */
+  private tossTime(): number {
+    return 1500 + Math.floor(this.rnd() * 3000);
   }
 
   private tickClock(): void {
     const d = this.clock();
+    this.nowMs = d.getTime();
     this.clockText = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
     this.daylight = daylightAt(d);
     this.season = seasonAt(d);
@@ -1277,7 +1489,7 @@ export class OfficeSim {
     for (const w of this.workers.values()) this.stepWorker(w);
     this.stepPapers();
     this.stepMesses();
-    this.stepRobot();
+    for (const r of this.robots) this.stepRobot(r);
     this.stepPrinter();
     this.stepCairn();
     this.stepJanitor();
@@ -1341,7 +1553,7 @@ export class OfficeSim {
       if (isMoving) movers.push({ e, path });
     };
     for (const w of this.workers.values()) consider(w, w.mode === "walk", w.path);
-    if (this.robot) consider(this.robot, this.robot.mode === "walk", this.robot.path);
+    for (const r of this.robots) consider(r, r.mode === "walk", r.path);
     if (this.janitor) consider(this.janitor, this.janitor.mode === "walk" || this.janitor.mode === "leave", this.janitor.path);
     if (this.cat) consider(this.cat, this.cat.mode === "walk" || this.cat.mode === "prowl", this.cat.path);
     const R = 9;
@@ -2192,9 +2404,7 @@ export class OfficeSim {
     }
   }
 
-  private stepRobot(): void {
-    const r = this.robot;
-    if (!r) return;
+  private stepRobot(r: Robot): void {
     if (r.say && !this.isSpeaking(r.say)) r.say = null;
     if (r.mode === "walk") {
       const next = r.path[0];
@@ -2202,7 +2412,7 @@ export class OfficeSim {
         // Arrived: take the shot from the windup spot, collect a fetched ball, clean a mess, or start work.
         if (r.windup) {
           r.windup = null;
-          this.robotShoot();
+          this.robotShoot(r);
         } else if (r.fetch) {
           const p = r.fetch;
           r.fetch = null;
@@ -2216,7 +2426,7 @@ export class OfficeSim {
               y: Math.max(this.floor.wall.h + 8, Math.min(this.floor.h - 4, p.y + Math.sin(away) * d)),
             };
             r.windup = to;
-            this.routeRobot(to);
+            this.routeRobot(r, to);
             return;
           }
         } else if (r.fetchMess) {
@@ -2249,7 +2459,7 @@ export class OfficeSim {
           return;
         } else if (r.desk !== null) {
           r.mode = "work";
-          r.timer = r.active ? 300 : 120;
+          r.timer = r.active ? 300 : DONE_FRAMES;
           r.dx = 0;
           r.dy = -1;
           if (r.active && !this.calm) r.say = { text: ROBOT_WORK[Math.floor(this.rnd() * ROBOT_WORK.length)], t0: this.t };
@@ -2259,7 +2469,7 @@ export class OfficeSim {
         r.timer = 0;
         r.dx = 0;
         r.dy = -1;
-        this.decideRobot();
+        this.decideRobot(r);
         return;
       }
       const dx = next.x - r.x;
@@ -2277,14 +2487,14 @@ export class OfficeSim {
         this.unstick(
           r,
           () => {
-            if (r.dest) r.path = this.robotPath(r.dest);
+            if (r.dest) r.path = this.robotPath(r, r.dest);
           },
           true,
         );
       }
       return;
     }
-    if (r.mode === "work" && !this.calm) {
+    if (r.mode === "work") {
       if (--r.timer > 0) return;
       // Done working: stay while a tool call is in flight, else find the next job.
       if (r.active && r.desk !== null) {
@@ -2292,19 +2502,30 @@ export class OfficeSim {
         return;
       }
       r.desk = null;
+      r.spot = null;
       r.mode = "idle";
     }
-    if (r.mode === "idle") this.decideRobot();
+    if (r.mode === "idle") this.decideRobot(r);
     else if (r.active && r.desk !== null) r.mode = "work";
   }
 
   /** The robot's next job: fetch a missed paper, clean floor mess, tidy fallen cairn stones, dock, or inspect curiosities. */
-  private decideRobot(): void {
-    const r = this.robot;
-    if (!r || r.mode !== "idle") return;
+  private decideRobot(r: Robot): void {
+    if (r.mode !== "idle") return;
     if (r.active && r.desk !== null) {
       r.mode = "work";
       r.timer = 300;
+      return;
+    }
+    // A helper with nothing left to do goes out the way it came in; chores are the resident's.
+    if (r.n > 0 && !r.active) {
+      const out = this.entryDoor();
+      if (this.calm || Math.hypot(r.x - out.x, r.y - out.y) < 14) this.helpers = this.helpers.filter((h) => h !== r);
+      else {
+        r.desk = null;
+        r.spot = null;
+        this.routeRobot(r, out);
+      }
       return;
     }
     // After dark the cleaner sweeps up; the robot stays on its pad unless the agent needs it.
@@ -2312,25 +2533,25 @@ export class OfficeSim {
       const paper = this.nearestPaper(r);
       if (paper) {
         r.fetch = paper;
-        this.routeRobot({ x: paper.x, y: paper.y });
+        this.routeRobot(r, { x: paper.x, y: paper.y });
         return;
       }
       const mess = this.nearestMess(r);
       if (mess) {
         r.fetchMess = mess;
-        this.routeRobot({ x: mess.x, y: mess.y });
+        this.routeRobot(r, { x: mess.x, y: mess.y });
         return;
       }
       if (this.cairn.fallenStones.length > 0 && this.t - this.cairn.fallAt > 25) {
         const s = this.spot("cairn");
         if (s) {
           r.curiosity = "cairn";
-          this.routeRobot(s.at);
+          this.routeRobot(r, s.at);
           return;
         }
       }
     }
-    const home = this.dock();
+    const home = this.dock(r.n);
     if (r.desk === null && Math.abs(r.x - home.x) < 0.5 && Math.abs(r.y - home.y) < 0.5) {
       if (!r.active && !this.night && !this.calm && this.floor.desks.length) {
         if (--r.curiosityCd <= 0) {
@@ -2338,12 +2559,12 @@ export class OfficeSim {
           const roll = this.rnd();
           if (roll < 0.38 && this.cat && this.cat.perch === null) {
             r.curiosity = "cat";
-            this.routeRobot({ x: this.cat.x, y: this.cat.y + 8 });
+            this.routeRobot(r, { x: this.cat.x, y: this.cat.y + 8 });
           } else if (roll < 0.72 && this.cairn.stones >= 4) {
             const s = this.spot("cairn");
             if (s) {
               r.curiosity = "cairn";
-              this.routeRobot(s.at);
+              this.routeRobot(r, s.at);
             }
           } else if (this.floor.plants.length) {
             const pi = Math.floor(this.rnd() * this.floor.plants.length);
@@ -2351,7 +2572,7 @@ export class OfficeSim {
             if (at) {
               r.curiosity = "plant";
               r.curiosityPlant = pi;
-              this.routeRobot(at);
+              this.routeRobot(r, at);
             }
           }
         }
@@ -2369,7 +2590,7 @@ export class OfficeSim {
     r.fetchMess = null;
     r.curiosity = null;
     r.windup = null;
-    this.routeRobot(home);
+    this.routeRobot(r, home);
   }
 
   private nearestMess(r: Pt): Mess | null {
@@ -2386,24 +2607,20 @@ export class OfficeSim {
     return best;
   }
 
-  private routeRobot(to: Pt): void {
-    const r = this.robot;
-    if (!r) return;
+  private routeRobot(r: Robot, to: Pt): void {
     r.dest = { x: to.x, y: to.y };
-    r.path = this.robotPath(to);
+    r.path = this.robotPath(r, to);
     r.mode = "walk";
   }
 
   /** The robot's walk to a point, around desks instead of through them. */
-  private robotPath(to: Pt): Pt[] {
-    const r = this.robot;
+  private robotPath(r: Robot, to: Pt): Pt[] {
     if (!this.floor.desks.length) return [{ x: Math.round(to.x), y: Math.round(to.y) }];
     return routeFree({ x: r.x, y: r.y }, to, this.walkBlocks(), this.floor.w, this.floor.h);
   }
 
   /** The robot's own shot: a guaranteed swish from where it stands. */
-  private robotShoot(): void {
-    const r = this.robot;
+  private robotShoot(r: Robot): void {
     const F = this.floor;
     const jx = (this.rnd() - 0.5) * 4, jy = (this.rnd() - 0.5) * 4;
     const tx = F.bin.x + jx, ty = F.bin.y + jy;
@@ -2488,7 +2705,7 @@ export class OfficeSim {
       }
       if (w.homeward) {
         w.mode = w.spot === "seat" ? "sit" : "stay";
-        w.timer = w.spot === "seat" ? this.sitTime() : 400 + Math.floor(this.rnd() * 600);
+        w.timer = this.sitTime();
         w.homeward = false;
         w.arriving = false;
         w.errand = null;
@@ -2517,7 +2734,7 @@ export class OfficeSim {
     if (w.mode === "sit" && this.focus === null && !this.week &&
         Math.abs(w.x - home.x) < 0.5 && Math.abs(w.y - home.y) < 0.5) {
       if (--w.tossIn <= 0) {
-        w.tossIn = 500 + Math.floor(this.rnd() * 1000);
+        w.tossIn = this.tossTime();
         if (this.papers.length < 12 && this.rnd() < 0.75) this.toss(w);
       }
     }
@@ -2549,20 +2766,18 @@ export class OfficeSim {
       w.dest = { x: home.x, y: home.y };
       return;
     }
-    // Seated micro-breaks (chair spin or stretch), plus overdue coffee bias.
-    if (w.mode === "sit") {
+    // Mostly they keep working, the more so at a busy desk: a spin or a stretch in the chair, or nothing.
+    if (this.rnd() > 0.4 - 0.2 * this.energy(d.project)) {
       const breakRoll = this.rnd();
-      if (breakRoll < 0.1) {
-        w.spinAt = this.t;
-        w.timer = this.sitTime();
-        return;
-      }
-      if (breakRoll < 0.18) {
+      if (w.mode === "sit" && breakRoll < 0.12) w.spinAt = this.t;
+      else if (w.mode === "sit" && breakRoll < 0.22) {
         w.stretchUntil = this.t + 100;
         w.say = { text: "PHEW", t0: this.t };
-        w.timer = this.sitTime();
-        return;
       }
+      w.timer = this.sitTime();
+      return;
+    }
+    if (w.mode === "sit") {
       if (d.project.cards.some((c) => c.overdue) && this.rnd() < 0.45) {
         const coffee = this.spot("coffee");
         if (coffee) {
@@ -2574,7 +2789,8 @@ export class OfficeSim {
     }
     // An errand: coffee, the water cooler, a planter that needs water, cairn stone, or a colleague's desk.
     const roll = this.rnd();
-    const others = this.floor.desks.filter((x) => x.index !== d.index);
+    // Not to a desk a robot is at: it stands where a caller would.
+    const others = this.floor.desks.filter((x) => x.index !== d.index && !this.agentAt(x));
     const plants = this.floor.plants.length;
     const cairn = this.spot("cairn");
     if (roll >= 0.12 && roll < 0.2 && cairn && !this.cairnBusy) {
@@ -2609,6 +2825,7 @@ export class OfficeSim {
     const bp = this.boardPanel;
     if (bp && inRect(bp.rect, x, y)) return { k: "boardRow", index: bp.rows.find((r) => inRect(r.rect, x, y))?.index ?? null };
     const focused = this.focus !== null;
+    if (this.asking.length && inRect(this.footerRect, x, y)) return { k: "ask" };
     if (focused && inRect(this.backBtn, x, y, 2)) return { k: "back" };
     const arrows = focused ? this.projects.length > 1 : this.week || this.floor.pageCount > 1;
     if (arrows && inRect(this.prevBtn, x, y, 2)) return { k: "prev" };
@@ -2621,12 +2838,10 @@ export class OfficeSim {
     const lx = x - this.area.x;
     const ly = y - this.area.y;
     // The robot first (it stands in front of desks), then workers, nearest the viewer first.
-    const r = this.robot;
-    if (r) {
-      const k = this.floor.zoom / 2;
-      if (lx >= r.x - 8 * k && lx <= r.x + 8 * k && ly >= r.y - 27 * k && ly <= r.y + 2) return { k: "robot" };
-    }
     const k = this.floor.zoom / 2;
+    for (const r of this.robots.sort((a, b) => b.y - a.y)) {
+      if (lx >= r.x - 8 * k && lx <= r.x + 8 * k && ly >= r.y - 27 * k && ly <= r.y + 2) return { k: "robot", robot: r };
+    }
     // The cat (small, and it may be curled up on a desk).
     if (this.cat) {
       const c = this.catAt();
@@ -2766,7 +2981,7 @@ export class OfficeSim {
         const r = this.robot;
         if (r && !r.active && !this.night && r.mode === "idle") {
           r.fetchMess = m;
-          this.routeRobot({ x: m.x, y: m.y });
+          this.routeRobot(r, { x: m.x, y: m.y });
           return;
         }
         const w = !this.calm ? this.idleWorker(m) : null;
@@ -2832,7 +3047,15 @@ export class OfficeSim {
       case "robot":
         this.bubble = null;
         this.opened = null;
-        this.events.push({ k: "openAgent" });
+        {
+          // Just finished counts too: its answer is what you'd want to read.
+          const session = this.poseOf(h.robot) ? (h.robot.session ?? h.robot.last) : null;
+          this.events.push(session && session !== ANY_SESSION ? { k: "openAgent", session } : { k: "openAgent" });
+        }
+        return;
+      case "ask":
+        this.bubble = null;
+        this.events.push({ k: "openAgent", session: this.asking[0]?.id });
         return;
       case "bin":
         this.forceToss();
@@ -3057,12 +3280,15 @@ export class OfficeSim {
         return { text: `WINDOW · ${outside} · ${tap} FOR THE BLINDS`, rect: null };
       }
       case "robot": {
-        const at = this.robot?.desk !== null && this.robot?.desk !== undefined
-          ? (this.projects[this.robot.desk]?.name ?? "")
-          : "";
-        const what = this.robot?.active ? "WORKING" : "IDLE";
-        return { text: `AGENT · ${what}${at ? ` · AT ${at}` : ""} · ${tap} TO OPEN CHAT`, rect: null };
+        const r = h.robot;
+        const a = r.session !== null ? this.agents.get(r.session) : undefined;
+        const at = r.desk !== null ? (this.projects[r.desk]?.name ?? "") : "";
+        const pose = this.poseOf(r);
+        const what = pose ? POSE_LABEL[pose] : "IDLE";
+        return { text: [a?.title ? `AGENT: ${a.title}` : "AGENT", what, at && `AT ${at}`, `${tap} TO OPEN CHAT`].filter(Boolean).join(" · "), rect: null };
       }
+      case "ask":
+        return null;
       case "clock":
         return { text: `TIME · ${tap} TO ENLARGE`, rect: null };
       case "clockMode":
@@ -3088,6 +3314,23 @@ export class OfficeSim {
       case "bubble":
         return h.ref ? { text: `${tap} TO OPEN`, rect: null } : null;
     }
+  }
+
+  /** The strip under the room (hints, and whoever is waiting on you). */
+  get footerRect(): Rect {
+    const f = this.frame;
+    return { x: f.bottom.lx, y: f.bottom.y - FOOTER, w: f.bottom.rx - f.bottom.lx, h: FOOTER };
+  }
+
+  /** "LAUNCH: AGENT NEEDS YOU", shown in every view while a session waits on you. */
+  get askLine(): string | null {
+    const asking = this.asking;
+    if (!asking.length) return null;
+    const tap = this.inputMode === "pointer" ? "CLICK" : "TAP";
+    if (asking.length > 1) return `${asking.length} AGENTS NEED YOU · ${tap} HERE TO OPEN THE FIRST`;
+    const a = asking[0];
+    const where = a.title || this.projects.find((p) => p.id === (a.home ?? a.at))?.name;
+    return `${where ? `${where} · ` : ""}AN AGENT NEEDS YOU · ${tap} HERE TO OPEN IT`;
   }
 
   /** The footer line when nothing is hovered. */
