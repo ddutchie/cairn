@@ -83,7 +83,7 @@ fi
 # Pre-flight gate: type-check + lint from mobile/ (the mirror of desktop's
 # pre-release-check.sh). Cheap, and stops us from pushing a tag that would only
 # fail once EAS starts the cloud build. Ensures @cairn/shared is linked first.
-echo "▶ Pre-flight checks (mobile type-check + lint + arcade bundle + unit tests)…"
+echo "▶ Pre-flight checks (mobile type-check + lint + unit tests)…"
 # Each check stops the release on its own: bash ignores `set -e` inside a `( … ) || …` block,
 # so wrapping them in one would only catch a failure in the last.
 preflight_failed() { echo "✗ Pre-flight check failed ($1) — fix it before releasing."; exit 1; }
@@ -94,10 +94,6 @@ echo "  · type-check"
 npm run type-check --silent || preflight_failed "type-check"
 echo "  · lint"
 npm run lint || preflight_failed "lint"
-# EAS ships the checked-in arcade WebView bundle; make sure it matches shared/arcade.
-echo "  · arcade bundle"
-node scripts/gen-gpu-arcade.js --check || preflight_failed "arcade bundle"
-node scripts/gen-native-arcade.js --check || preflight_failed "native arcade bundle"
 # What the app ships: the mobile code and shared/. PRs only run the tests their changes reach
 # (CI's `--changed`), so the release runs them all.
 echo "  · unit tests (mobile + shared)"

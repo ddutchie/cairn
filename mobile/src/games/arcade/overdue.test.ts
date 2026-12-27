@@ -38,7 +38,7 @@ describe("overdue tasks matter", () => {
 
 describe("canPause", () => {
   it("is true only mid-run", () => {
-    for (const s of ["play", "boss", "wave", "ride", "sail", "explore", "fight"]) expect(canPause(s)).toBe(true);
-    for (const s of ["title", "over", "win", "tank", "floor", "desk", undefined]) expect(canPause(s)).toBe(false);
+    for (const s of ["play", "boss", "wave", "sail"]) expect(canPause(s)).toBe(true);
+    for (const s of ["title", "over", "win", "floor", "desk", undefined]) expect(canPause(s)).toBe(false);
   });
 });

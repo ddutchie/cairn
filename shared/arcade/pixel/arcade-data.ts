@@ -12,7 +12,7 @@ import { BIOME_ORDER, hash2, type BiomeName } from "./terrain";
 export type DueScope = "overdue" | "today" | "untimed" | "later";
 
 export interface ArcadeTask {
-  /** The task card's id, when the loader has it (Angler keeps fish by id). */
+  /** The task card's id, when the loader has it. */
   id?: string;
   title: string;
   priority: Priority;
@@ -43,11 +43,6 @@ export interface ArcadeData {
   tags: string[];
   labels: Label[];
   demo: boolean;
-  /**
-   * Every open task and live note in `projects`, before the per-project caps trim what the games show.
-   * Angler checks saved fish against this, so a task that simply didn't make the cut isn't taken for done.
-   */
-  liveIds?: string[];
 }
 
 export const ACCENTS = ["#2ec4b6", "#e3a23b", "#5b8dd6", "#d9483b", "#7cc46a", "#c45aa8"];

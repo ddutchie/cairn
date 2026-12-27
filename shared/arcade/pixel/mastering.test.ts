@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AMBIENCE_LAYERS, BED_TARGET_LUFS, LAYER_GAIN, renderAmbienceLoop } from "./ambience";
-import { integratedLoudness, momentaryMax, peakLinear } from "./loudness";
+import { momentaryMax, peakLinear } from "./loudness";
 import { CATEGORY_TARGET, MASTER_RENDER_GAIN, mixCategory } from "./mastering";
 import { SOUNDS, soundTakes } from "./sound";
 import { RATE, renderPcm } from "./synth";
@@ -16,15 +15,5 @@ describe("mastering", () => {
       if (Math.abs(miss) > 3 || peakLinear(pcm) > 0.9) off.push(`${name} ${miss.toFixed(1)} LU`);
     }
     expect(off).toEqual([]);
-  });
-
-  it("every bed mixes at its target", () => {
-    for (const layer of AMBIENCE_LAYERS) {
-      const pcm = renderAmbienceLoop(layer).map((v) => v * LAYER_GAIN[layer]);
-      // A peak-limited bed (boss) may land a little under.
-      const miss = integratedLoudness(pcm, RATE) - BED_TARGET_LUFS[layer];
-      expect(miss, layer).toBeLessThan(0.5);
-      expect(miss, layer).toBeGreaterThan(-2);
-    }
   });
 });

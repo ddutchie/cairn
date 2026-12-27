@@ -60,8 +60,6 @@ module.exports = [
       "expo-env.d.ts",
       // Generated, vendored WebView bundles (KaTeX / Mermaid) — not hand-written.
       "src/webview-assets/**",
-      // Generated JavaScriptCore bundle for the Metal arcade renderer.
-      "modules/native-arcade/ios/NativeGame.js",
       // Node CJS helper scripts.
       "scripts/**",
     ],

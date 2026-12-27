@@ -1,7 +1,7 @@
 /**
  * ITU-R BS.1770 loudness for the arcade's synthesised audio: K-weighting designed for any
- * sample rate, momentary max (loudest 400 ms window) for one-shot effects, and gated integrated
- * loudness for looping beds. Used by the mastering trims (`mastering.ts`) and `npm run audio:meter`.
+ * sample rate, and momentary max (loudest 400 ms window) for one-shot effects. Used by the
+ * mastering trims (`mastering.ts`).
  */
 
 type Coeffs = { b: [number, number, number]; a: [number, number, number] };
@@ -40,13 +40,13 @@ function biquadRun({ b, a }: Coeffs, x: ArrayLike<number>): Float64Array {
 }
 
 /** The K-weighted signal (BS.1770's pre-filter). */
-export function kWeight(pcm: ArrayLike<number>, rate: number): Float64Array {
+function kWeight(pcm: ArrayLike<number>, rate: number): Float64Array {
   const [shelf, highpass] = kCoeffs(rate);
   return biquadRun(highpass, biquadRun(shelf, pcm));
 }
 
 /** Mean square to LUFS. */
-export const lufsOf = (meanSquare: number): number => (meanSquare > 0 ? -0.691 + 10 * Math.log10(meanSquare) : -Infinity);
+const lufsOf = (meanSquare: number): number => (meanSquare > 0 ? -0.691 + 10 * Math.log10(meanSquare) : -Infinity);
 
 /** Mean squares of 400 ms blocks every 100 ms. A sound shorter than one block is one block padded with silence. */
 function blocks(pcm: ArrayLike<number>, rate: number): number[] {
@@ -66,16 +66,6 @@ function blocks(pcm: ArrayLike<number>, rate: number): number[] {
 /** Loudest 400 ms window (LUFS): how loud a one-shot effect sounds. */
 export function momentaryMax(pcm: ArrayLike<number>, rate: number): number {
   return lufsOf(Math.max(...blocks(pcm, rate)));
-}
-
-/** Gated integrated loudness (LUFS) of a loop or a long recording. */
-export function integratedLoudness(pcm: ArrayLike<number>, rate: number): number {
-  const absolute = blocks(pcm, rate).filter((b) => lufsOf(b) > -70);
-  if (!absolute.length) return -Infinity;
-  const mean = (list: number[]) => list.reduce((s, b) => s + b, 0) / list.length;
-  const relative = lufsOf(mean(absolute)) - 10;
-  const kept = absolute.filter((b) => lufsOf(b) > relative);
-  return lufsOf(mean(kept.length ? kept : absolute));
 }
 
 /** Sample peak (linear). */

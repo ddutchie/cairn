@@ -1,10 +1,9 @@
 /**
  * Mastering for synthesised effects: every effect has a loudness target by category, and
- * `masterTrim` scales its tones so take 0 lands on it (`soundTakes` applies the trim, so every
- * host, desktop, mobile and native, plays mastered effects). See docs/audio-mastering.md.
+ * `masterTrim` scales its tones so take 0 lands on it (`soundTakes` applies the trim, so desktop
+ * and mobile both play mastered effects).
  *
- * Targets are momentary-max LUFS of the dry effect rendered at `MASTER_RENDER_GAIN`, before cue
- * gain (distance, muffle) and bus volume. Beds are mastered in `ambience.ts`.
+ * Targets are momentary-max LUFS of the dry effect rendered at `MASTER_RENDER_GAIN`.
  */
 import { dbToGain, gainToDb, momentaryMax, peakLinear } from "./loudness";
 import { RATE, renderPcm, type Tone } from "./synth";
@@ -16,42 +15,29 @@ const MAX_TRIM_DB = 18;
 /** Sample peak ceiling at the render gain (−1 dBFS), so a boosted effect can't clip on its own. */
 const PEAK_CEILING = dbToGain(-1);
 
-export type MixCategory = "big" | "sting" | "alarm" | "combat" | "tell" | "world" | "ui" | "voice" | "ambient" | "step";
+export type MixCategory = "big" | "combat" | "world" | "ui";
 
-/** Loudness targets (LUFS, momentary max). Beds mix at about −30 to −36, so gameplay sits above them. */
+/** Loudness targets (LUFS, momentary max). */
 export const CATEGORY_TARGET: Record<MixCategory, number> = {
-  big: -22, // boss deaths, titan slams, collapses
-  sting: -22, // musical stings (dusk, boss, cleared)
-  alarm: -24, // the hero hurt, heartbeat
-  combat: -26, // swings, hits, kills, enemy attacks and deaths, traps
-  tell: -27, // enemy wind-ups and warnings: must cut through, but under the hit
-  world: -28, // pickups, building, chests, gates, other games' events
+  big: -22, // boss arrivals and deaths, running aground
+  combat: -26, // hits and kills
+  world: -28, // pickups, placing, everything else
   ui: -31, // menus and page turns
-  voice: -30, // villager hums and murmurs
-  ambient: -32, // distant animal calls, drips, ambient foes
-  step: -34, // footsteps
 };
 
-const BIG = new Set(["tree-rise", "foe-death-titan", "foe-titan-slam", "kill-big", "boss-down", "trap-crash", "trap-rumble", "boss", "kraken", "aground"]);
-const ALARM = new Set(["hurt", "hero-hurt", "hearth-hit", "heartbeat"]);
-const UI = new Set(["page", "select", "panel", "turn", "spot", "pick", "note", "lock", "glass", "comms", "error"]);
-const COMBAT = new Set(["attack", "kill", "hit", "miss", "slice", "body-fall", "spark"]);
+const BIG = new Set(["kill-big", "boss-down", "boss", "kraken", "aground"]);
+const COMBAT = new Set(["kill", "hit", "miss", "slice"]);
+const UI = new Set(["page", "select", "pick", "error"]);
 
 export function mixCategory(event: string): MixCategory {
-  if (BIG.has(event) || event.startsWith("blow-")) return "big";
-  if (ALARM.has(event)) return "alarm";
-  if (event.startsWith("sting-")) return "sting";
-  if (event.startsWith("step")) return "step";
-  if (event.startsWith("voice-")) return "voice";
-  if ((event.startsWith("foe-") && event.endsWith("-tell")) || event.endsWith("-warn")) return "tell";
-  if (event.startsWith("amb-") || event.startsWith("foe-ambient-") || event.startsWith("water-drop-") || event.startsWith("penguin-")) return "ambient";
-  if (COMBAT.has(event) || /^(hit|fire|impact|trap)-/.test(event) || event.startsWith("foe-")) return "combat";
+  if (BIG.has(event)) return "big";
+  if (COMBAT.has(event)) return "combat";
   if (UI.has(event)) return "ui";
   return "world";
 }
 
 /** Loudness and peak of tones as a host renders them. */
-export function measureTones(tones: Tone[]): { loudness: number; peak: number } {
+function measureTones(tones: Tone[]): { loudness: number; peak: number } {
   const pcm = renderPcm(tones, MASTER_RENDER_GAIN, RATE);
   return { loudness: momentaryMax(pcm, RATE), peak: peakLinear(pcm) };
 }

@@ -7,7 +7,6 @@
  */
 import type { ChatPopoutPayload } from "../../agent/chat-popout";
 import type { AgentSessionMessage, CodingSessionCreateInput, CodingSessionRow, ContextRingResult, ControlResult, GoalWire, PermissionsSelect, ScheduleWire, SessionGroupsResult, SessionLoadExtras, SessionRunningState, SessionSearchResponse, SessionTodo, SubagentCatalogView, SubagentScope } from "../../agent/session-wire";
-import type { NativeArcadeCapabilities, NativeArcadeCreateInput, NativeArcadeFrameInput } from "../../types/arcade";
 import type { ChatMessage, ChatThread, ChatThreadUpsertInput } from "../../types/chat";
 import type { CodebaseAnnotateResult, CodebaseAnnotationInput, CodebaseFocus, CodebaseGraph, CodebaseMap, CodebaseOverview, CodebaseRelations, CodebaseSymbol } from "../../types/codebase";
 import type { AgentSpawnInput, CodingAgent, CodingAgentInput, DirEntry, FileSearchResult, ModelTerminal } from "../../types/coding-agent";
@@ -189,14 +188,5 @@ export interface ChatAgentContract {
     result: { text: string; error?: string };
   };
   "runtime:tools:inventory": { args: []; result: ToolInventory };
-  /** Native Metal arcade (macOS) view lifecycle & messaging. */
-  "arcade:capabilities": { args: []; result: NativeArcadeCapabilities };
-  "arcade:create": { args: [req: NativeArcadeCreateInput]; result: { handle: number } };
-  "arcade:setFrame": { args: [req: NativeArcadeFrameInput]; result: void };
-  "arcade:setRunning": { args: [req: { handle: number; running: boolean }]; result: void };
-  "arcade:setCap60": { args: [req: { handle: number; cap60: boolean }]; result: void };
-  "arcade:command": { args: [req: { handle: number; json: string }]; result: void };
-  "arcade:key": { args: [req: { handle: number; code: string; down: boolean }]; result: void };
-  "arcade:destroy": { args: [req: { handle: number }]; result: void };
 
 }

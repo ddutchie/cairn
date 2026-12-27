@@ -9,7 +9,6 @@ import type { SessionEventEnvelope } from "../agent/session-event";
 import type { SessionProjection } from "../agent/session-projection";
 import type { TodayBrief } from "../today/brief";
 import type { MigrationProgress, UpdateAvailableInfo } from "../types/app";
-import type { NativeArcadeErrorEvent, NativeArcadeMessageEvent, NativeArcadePerfEvent } from "../types/arcade";
 import type { AutomationRunEvent } from "../types/automations";
 import type { CodebaseIndexProgress } from "../types/codebase";
 import type { ModelPtyEvent, PtyDataEvent, PtyExitEvent } from "../types/coding-agent";
@@ -93,10 +92,6 @@ export interface IpcEvents {
   "tool-builder:probe-host": ToolBuilderProbeHostEvent;
   "tool-builder:proposal": ToolBuilderProposalEvent;
   "tool-builder:done": ToolBuilderDoneEvent;
-  /** Native Metal arcade (macOS) host messages, perf telemetry, and errors. */
-  "arcade:message": NativeArcadeMessageEvent;
-  "arcade:perf": NativeArcadePerfEvent;
-  "arcade:error": NativeArcadeErrorEvent;
   /** Voice pack download progress (`voice:install`). */
   "voice:download-progress": VoiceDownloadProgress;
   /** To the floating voice window. */

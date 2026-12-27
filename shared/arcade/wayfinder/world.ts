@@ -36,9 +36,9 @@ export interface Isle {
   links: number[];
   orphan: boolean;
   charted: boolean;
-  /** Landed on and walked all four steps this voyage. */
+  /** Landed on this voyage. */
   explored: boolean;
-  /** Note length, for expedition treasure. */
+  /** Note length: a longer note holds more gold. */
   words: number;
   biome: BiomeName;
   lift: number;
@@ -100,8 +100,6 @@ export function warmWayfinderSea(rows = 6): void {
     for (let x = 0; x < WD; x++) swellAt(x, swellRow);
   }
 }
-
-export const clipTitle = (s: string) => (s.length > 22 ? `${s.slice(0, 21)}.` : s);
 
 export function buildWorld(projects: ArcadeProject[]) {
   const projs: Proj[] = projects.slice(0, 6).map((p, i, all) => {

@@ -49,27 +49,6 @@ export function shadeHex(hex: string, factor: number): string {
   return `#${((c(16) << 16) | (c(8) << 8) | c(0)).toString(16).padStart(6, "0")}`;
 }
 
-export interface PillOpts {
-  bg?: string;
-  fg?: string;
-  border?: string;
-  alpha?: number;
-  borderAlpha?: number;
-  active?: boolean;
-  activeBg?: string;
-  activeFg?: string;
-  textY?: number;
-}
-
-export interface ActionPillOpts {
-  bg?: string;
-  fg?: string;
-  subFg?: string;
-  border?: string;
-  keyBadge?: string | null;
-  alpha?: number;
-}
-
 export type BevelBtnShape = "chamfer" | "pill" | "dome";
 
 export interface BevelBtnOpts {
@@ -95,48 +74,4 @@ export interface BevelPanelOpts {
   cut?: number;
   shadow?: boolean;
   alpha?: number;
-}
-
-export interface SpeechOpts {
-  bg?: string;
-  fg?: string;
-  border?: string;
-  alpha?: number;
-  borderAlpha?: number;
-  maxChars?: number;
-  maxWidth?: number;
-  elapsed?: number;
-  calm?: boolean;
-  loop?: boolean;
-  pad?: number;
-  h?: number;
-}
-
-export interface BannerTickerOpts {
-  elapsed?: number;
-  calm?: boolean;
-  loop?: boolean;
-  lx?: number;
-  rx?: number;
-}
-
-export interface CompassMarker {
-  x: number;
-  y: number;
-  label: string;
-  col: string;
-  hot?: boolean;
-  near?: boolean;
-  /** Draw last with a backed label, even inside the usual proximity cutoff. */
-  priority?: boolean;
-  showLabel?: boolean;
-}
-
-export interface CompassCam {
-  ex: number;
-  ey: number;
-  fx: number;
-  fy: number;
-  rx: number;
-  ry: number;
 }

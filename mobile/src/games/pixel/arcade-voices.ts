@@ -13,18 +13,17 @@ interface Voice<P> {
   player: P;
   state: "playing" | "rewinding" | "ready";
   started: number;
-  priority: number;
   unsubscribe: () => void;
 }
 
-// Allow a four-second cue plus its baked chamber tail and pitch jitter.
-const STALLED_MS = 8_000;
+/** Longer than any effect with its room tail and pitch jitter. */
+const STALLED_MS = 4_000;
 
 /**
  * `remove()` only drops expo-audio's own reference. The native AVPlayer lives
  * until the JS object is collected unless `release()` is called too.
  */
-export function disposePlayer(player: { remove(): void; release(): void }): void {
+function disposePlayer(player: { remove(): void; release(): void }): void {
   player.remove();
   player.release();
 }
@@ -39,10 +38,9 @@ export class ArcadeVoices<P extends VoicePlayer> {
 
   constructor(private readonly create: (source: string) => P, private readonly capacity = 16) {}
 
-  play(key: string, source: () => string, configure?: (player: P) => void, priority = 1): boolean {
+  play(key: string, source: () => string, configure?: (player: P) => void): boolean {
     const now = Date.now();
     let ready: Voice<P> | undefined;
-    let interruptible: Voice<P> | undefined;
     let oldestIdle: Voice<P> | undefined;
     for (const voice of this.voices) {
       if (voice.state === "ready") {
@@ -51,14 +49,12 @@ export class ArcadeVoices<P extends VoicePlayer> {
       } else if (now - voice.started > STALLED_MS) {
         // An interruption or a failed load may produce no end event.
         this.remove(voice);
-      } else if (voice.priority < priority && (!interruptible || voice.priority < interruptible.priority)) {
-        interruptible = voice;
       }
     }
 
     let reuse: Voice<P> | undefined;
     if (!ready && this.voices.size >= this.capacity) {
-      reuse = oldestIdle ?? interruptible;
+      reuse = oldestIdle;
       if (!reuse) return false;
     }
     let voice = ready ?? reuse;
@@ -68,13 +64,11 @@ export class ArcadeVoices<P extends VoicePlayer> {
         this.voices.delete(reuse);
         reuse.unsubscribe();
         voice = this.add(key, reuse.player);
-        reuse.player.pause?.();
         reuse.player.replace(source());
       }
       voice ??= this.add(key, this.create(source()));
       voice.state = "playing";
       voice.started = now;
-      voice.priority = priority;
       this.voices.delete(voice);
       this.voices.add(voice);
       configure?.(voice.player);
@@ -91,7 +85,7 @@ export class ArcadeVoices<P extends VoicePlayer> {
   }
 
   private add(key: string, player: P): Voice<P> {
-    const voice: Voice<P> = { key, player, state: "playing", started: 0, priority: 1, unsubscribe: () => {} };
+    const voice: Voice<P> = { key, player, state: "playing", started: 0, unsubscribe: () => {} };
     this.voices.add(voice);
     const sub = player.addListener("playbackStatusUpdate", ({ didJustFinish }) => {
       if (didJustFinish && voice.state === "playing" && this.voices.has(voice)) {

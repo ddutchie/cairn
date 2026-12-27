@@ -48,7 +48,7 @@ npm run compile         # rebuilds dist-electron/ + dist-mcp/mcp-server.bundle.j
 npm run type-check:all  # type-check renderer + electron (always run after changes)
 ```
 
-Arcade games (`shared/arcade/`) can be played, profiled and screenshotted in a browser with `npm run arcade:play` — see [`docs/arcade-play.md`](docs/arcade-play.md). To add a game, follow [`docs/arcade-new-game.md`](docs/arcade-new-game.md).
+Arcade games (`shared/arcade/`) are six 2D games; play and screenshot them in a browser with `npm run arcade:play` — see [`docs/arcade-play.md`](docs/arcade-play.md). To add a game, follow [`docs/arcade-new-game.md`](docs/arcade-new-game.md). A Little Fire, the other 3D games and the 3D engine live in their own repository, `ddutchie/little-fire`; don't add 3D here.
 
 esbuild is stricter than tsc — backticks inside template literals must be unescaped at the template level. Use `import * as z from "zod"` (not `import { z }`) in all Electron files.
 
@@ -63,7 +63,7 @@ Whenever you make a user-facing change, record it in a changelog **without being
 - **Desktop**: changelogs live in `changelogs/`; the current version is `version` in `package.json`.
 - **Mobile**: changelogs live in `mobile/changelogs/`; the current version is `expo.version` in `mobile/app.json` (not `mobile/package.json`, which is stale).
 
-**Exception — games.** Work on the arcade games (`shared/arcade/`, `ArcadeView`, game assets, and the mobile game builds such as A Little Fire) is not app-facing: never add it to a changelog (`changelogs/` or `mobile/changelogs/`) or to the What's New modal (`scripts/features.config.js`). A change that touches both a game and the app records only the app part.
+**Exception — games.** Work on the arcade games (`shared/arcade/`, `ArcadeView`, and game assets) is not app-facing: never add it to a changelog (`changelogs/` or `mobile/changelogs/`) or to the What's New modal (`scripts/features.config.js`). A change that touches both a game and the app records only the app part.
 
 Procedure for the relevant target (desktop and/or mobile):
 

@@ -130,9 +130,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
-    // Build output (dist-electron, dist-mcp, dist-steamdeck, …) — not source
+    // Build output (dist-electron, dist-mcp, …) — not source
     "dist*/**",
-    // Native addons and the generated arcade game script staged by the build (gitignored)
+    // Native addons staged by the build (gitignored)
     "electron-native/**",
     // Mobile (Expo/React Native) has its own RN-aware ESLint config
     // (mobile/eslint.config.js). The Next.js/web rules here flag valid RN

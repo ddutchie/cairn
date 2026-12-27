@@ -16,7 +16,7 @@ export default function ArcadeGameRoute() {
 
   if (!valid) return null;
   return (
-    <PixelGameRoute gameId={game}>
+    <PixelGameRoute>
       <ArcadeGameView id={game} />
     </PixelGameRoute>
   );

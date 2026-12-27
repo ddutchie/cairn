@@ -393,7 +393,6 @@ describe("the office", () => {
           drawLine() {},
           drawImage() {},
           drawImageRect() {},
-          drawTintedImage() {},
           drawSprite() {},
           drawStack() { stacks++; },
           drawShadow() {},
@@ -548,7 +547,7 @@ describe("what changed", () => {
           resize(nw, nh) { w = nw; h = nh; },
           clear() {}, snapshot() { return 1; }, toImage() { return null; },
           drawRect() {}, drawStrokeRect() {}, drawCircle() {}, drawLine() {}, drawImage() {}, drawImageRect() {},
-          drawTintedImage() {}, drawSprite() {}, drawStack() {}, drawShadow() {}, drawGlyphs() {},
+          drawSprite() {}, drawStack() {}, drawShadow() {}, drawGlyphs() {},
           clipRect(_x, _y, _w, _h, fn) { fn(); },
         };
       },
@@ -896,7 +895,7 @@ describe("calendar mode", () => {
           resize(nw, nh) { w = nw; h = nh; },
           clear() {}, snapshot() { return 1; }, toImage() { return null; },
           drawRect() {}, drawStrokeRect() {}, drawCircle() {}, drawLine() {}, drawImage() {}, drawImageRect() {},
-          drawTintedImage() {}, drawSprite() {}, drawStack() {}, drawShadow() {}, drawGlyphs() {},
+          drawSprite() {}, drawStack() {}, drawShadow() {}, drawGlyphs() {},
           clipRect(_x, _y, _w, _h, fn) { fn(); },
         };
       },
@@ -1085,7 +1084,7 @@ describe("the big clock", () => {
           resize(nw, nh) { w = nw; h = nh; },
           clear() {}, snapshot() { return 1; }, toImage() { return null; },
           drawRect() {}, drawStrokeRect() {}, drawCircle() {}, drawLine() {}, drawImage() {}, drawImageRect() {},
-          drawTintedImage() {}, drawSprite() {}, drawStack() {}, drawShadow() {}, drawGlyphs() {},
+          drawSprite() {}, drawStack() {}, drawShadow() {}, drawGlyphs() {},
           clipRect(_x, _y, _w, _h, fn) { fn(); },
         };
       },
@@ -1716,7 +1715,6 @@ describe("office life", () => {
           drawLine: bump,
           drawImage: bump,
           drawImageRect: bump,
-          drawTintedImage: bump,
           drawSprite: bump,
           drawStack: bump,
           drawShadow: bump,

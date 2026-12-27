@@ -33,16 +33,16 @@ describe("ArcadeVoices", () => {
     const second = makePlayer();
     const create = makeCreate(first, second);
     const mixer = new ArcadeVoices(create, 3);
-    expect(mixer.play("chop", () => "chop.wav")).toBe(true);
+    expect(mixer.play("drop", () => "drop.wav")).toBe(true);
     first.finish();
     expect(first.seekTo).toHaveBeenCalledWith(0, 0, 0);
-    expect(mixer.play("chop", () => "chop.wav")).toBe(true);
+    expect(mixer.play("drop", () => "drop.wav")).toBe(true);
     expect(first.play).toHaveBeenCalledTimes(1);
     expect(second.play).toHaveBeenCalledTimes(1);
 
     first.finishRewind();
     await Promise.resolve();
-    expect(mixer.play("chop", () => "chop.wav")).toBe(true);
+    expect(mixer.play("drop", () => "drop.wav")).toBe(true);
     expect(create).toHaveBeenCalledTimes(2);
     expect(first.play).toHaveBeenCalledTimes(2);
   });
@@ -51,15 +51,15 @@ describe("ArcadeVoices", () => {
     const player = makePlayer();
     const create = makeCreate(player);
     const mixer = new ArcadeVoices(create, 1);
-    mixer.play("chop", () => "chop.wav");
-    expect(mixer.play("fire-magic", () => "magic.wav")).toBe(false);
+    mixer.play("drop", () => "drop.wav");
+    expect(mixer.play("brick", () => "brick.wav")).toBe(false);
     expect(player.replace).not.toHaveBeenCalled();
 
     player.finish();
     player.finishRewind();
     await Promise.resolve();
-    expect(mixer.play("fire-magic", () => "magic.wav")).toBe(true);
-    expect(player.replace).toHaveBeenCalledWith("magic.wav");
+    expect(mixer.play("brick", () => "brick.wav")).toBe(true);
+    expect(player.replace).toHaveBeenCalledWith("brick.wav");
     expect(player.play).toHaveBeenCalledTimes(2);
     expect(create).toHaveBeenCalledOnce();
   });
@@ -77,37 +77,16 @@ describe("ArcadeVoices", () => {
     expect(create).toHaveBeenCalledTimes(2);
   });
 
-  it("makes room for an attack warning by interrupting an incidental cue", () => {
-    const player = makePlayer();
-    const mixer = new ArcadeVoices(makeCreate(player), 1);
-    mixer.play("step-stone", () => "step.wav", undefined, 0);
-    expect(mixer.play("foe-titan-tell", () => "tell.wav", undefined, 2)).toBe(true);
-    expect(player.pause).toHaveBeenCalled();
-    expect(player.replace).toHaveBeenCalledWith("tell.wav");
-  });
-
-  it("ignores the old sound's rewind after its player is reused", async () => {
-    const player = makePlayer();
-    const mixer = new ArcadeVoices(makeCreate(player), 1);
-    mixer.play("step-stone", () => "step.wav", undefined, 0);
-    player.finish();
-    mixer.play("foe-titan-tell", () => "tell.wav", undefined, 2);
-    player.finishRewind();
-    await Promise.resolve();
-    // Still playing the warning, so it must not be treated as ready.
-    expect(mixer.play("foe-titan-tell", () => "tell.wav", undefined, 2)).toBe(false);
-  });
-
   it("releases players when the game stops, even with a rewind pending", async () => {
     const old = makePlayer();
     const fresh = makePlayer();
     const mixer = new ArcadeVoices(makeCreate(old, fresh), 1);
-    mixer.play("chop", () => "chop.wav");
+    mixer.play("drop", () => "drop.wav");
     old.finish();
     mixer.clear();
     old.finishRewind();
     await Promise.resolve();
-    expect(mixer.play("chop", () => "chop.wav")).toBe(true);
+    expect(mixer.play("drop", () => "drop.wav")).toBe(true);
     expect(old.play).toHaveBeenCalledOnce();
     expect(old.remove).toHaveBeenCalledOnce();
     expect(old.release).toHaveBeenCalledOnce();

@@ -14,7 +14,7 @@ import { clip, textWidth } from "../pixel/font";
 import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { ParticleBatch } from "../pixel/particles";
 import { mulberry32 } from "../pixel/terrain";
-import { fnv1a } from "../pixel/sim-kit";
+import { fnv1a } from "../pixel/hash";
 import { tickerDuration } from "../pixel/ui";
 import { CONTRACTOR, DEMO_OFFICE, assigneeLabel, PLANT_MILESTONE, type OfficeData, type OfficeProject } from "./data";
 import { burstLabel, diffOffice, FLURRY, groupChanges, type Burst, type OfficeChange } from "./events";

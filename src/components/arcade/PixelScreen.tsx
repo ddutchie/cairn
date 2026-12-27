@@ -6,26 +6,18 @@
  * score persistence and live resize handling.
  */
 
-import { reflectedWeapon } from "@cairn/shared/arcade/pixel/acoustics";
 import { useEffect, useRef, useState } from "react";
 import { clamp } from "@cairn/shared/arcade/pixel/kinds";
-import { arcadeFx, setArcadeFx, setArcadeScreenScale } from "@cairn/shared/arcade/pixel/fx-settings";
-import { mountPerfOverlay } from "./perf-overlay";
-import { createFrameProbe } from "@cairn/shared/arcade/pixel/hitch";
 import { StepClock } from "@cairn/shared/arcade/pixel/step-clock";
-import { gpuRenderStats } from "./pixel/canvas-backend";
 import { canPause } from "@cairn/shared/arcade/pixel/pause";
 import { storage } from "@/lib/storage";
-import { AmbiencePlayer } from "./ambience";
-import { MusicPlayer, withStingers } from "./music";
-import { monitorFireAudio, playEvents, playImpactEcho, playSound, setSoundPaused } from "./sound";
+import { playEvents, setSoundPaused } from "./sound";
 import { clearedTasks, isRunOver, type ClearedTask } from "@cairn/shared/arcade/pixel/results";
 import { RunResults } from "./RunResults";
 import { useContainerDims } from "@/lib/viz/hooks";
 import type { ArcadeData } from "./data";
 import type { GameFactory, PixelGame } from "./game";
-import { FeedbackGate } from "@cairn/shared/arcade/little-fire/feedback";
-import { createGamepadPoller, rumbleGamepad } from "./gamepad";
+import { createGamepadPoller } from "./gamepad";
 
 export const H = 320;
 export const MIN_W = 180;
@@ -74,31 +66,6 @@ export function PixelScreen({
     gameWRef.current = gameW;
   }, [gameW]);
   const k = Math.max(0.5, Math.min(width / gameW, height / H));
-  useEffect(() => {
-    if (width <= 0 || height <= 0) return;
-    let active = true;
-    let mq: MediaQueryList | null = null;
-    const publish = () => {
-      if (!active) return;
-      const dpr = window.devicePixelRatio || 1;
-      setArcadeScreenScale(Math.max(1, Math.round(k * dpr)));
-    };
-    const watchDpr = () => {
-      mq = window.matchMedia?.(`(resolution: ${window.devicePixelRatio || 1}dppx)`) ?? null;
-      mq?.addEventListener("change", onDprChange, { once: true });
-    };
-    const onDprChange = () => {
-      publish();
-      watchDpr();
-    };
-    publish();
-    watchDpr();
-    return () => {
-      active = false;
-      mq?.removeEventListener("change", onDprChange);
-    };
-  }, [k, width, height]);
-
   useEffect(() => {
     const canvas = canvasRef.current;
     const box = boxRef.current;
@@ -153,28 +120,12 @@ export function PixelScreen({
     document.addEventListener("visibilitychange", onVisibility);
 
     let ended = false;
-    const perf = mountPerfOverlay(box, (patch) => storage.set("arcadeFx", setArcadeFx(patch)), {
-      title: () => `${id} ${canvas.width}x${canvas.height} (desktop)`,
-    });
-    const stopAudioMonitor = id === "little-fire"
-      ? monitorFireAudio(lines => { game.sim.audioStats = lines; }) : undefined;
-    const probe = createFrameProbe(game.sim, game.renderer ?? {});
-    const ambience = new AmbiencePlayer();
-    const music = new MusicPlayer();
-    const feedback = id === "little-fire" ? new FeedbackGate() : undefined;
-    const gamepad = createGamepadPoller({
-      key: (code, down) => { game.key(code, down); },
-      stick: (x, y) => game.stick?.(x, y),
-      onActive: () => game.setController?.(true),
-    });
+    const gamepad = createGamepadPoller((code, down) => void game.key(code, down));
     const frame = (now: number) => {
       if (document.hidden) {
         wasHidden = true;
         clock.reset();
         gamepad.reset();
-        ambience.stop();
-        music.stop();
-        perf.idle();
         raf = requestAnimationFrame(frame);
         return;
       }
@@ -189,48 +140,17 @@ export function PixelScreen({
       let steps = 0;
       if (pausedRef.current) clock.reset();
       else steps = clock.advance(gap, Infinity);
-      const stepStart = performance.now();
       for (let i = 0; i < steps; i++) {
         game.update();
-        probe.stepped();
-        const fx = arcadeFx();
-        const sim = game.sim;
-        if (feedback && fx.vibration && (sim as { controllerConnected?: boolean }).controllerConnected && sim.events) {
-          const pulses = feedback.take(sim.events as string[], sim.soundCues ?? [], now);
-          if (pulses) rumbleGamepad(pulses);
-        }
-        const reflection = sim.weaponReflection;
-        if (fx.debug3d === "acoustics" && sim.acousticDebug && sim.events?.some((e) => typeof e === "string" && !!reflectedWeapon(e))) {
-          console.debug("Arcade acoustics", { ...sim.acousticDebug, reflection: reflection ?? null });
-        }
-        playEvents(withStingers(music, sim.events, pausedRef.current), fx.acoustics ? reflection : undefined, id === "little-fire" ? fx.audioStyle : "original");
-        if (sim.soundCues) {
-          const audioStyle = id === "little-fire" ? fx.audioStyle : "original";
-          for (const cue of sim.soundCues) playSound(cue.event, { gain: cue.gain, pan: cue.pan, muffle: cue.muffle, audioStyle });
-          sim.soundCues.length = 0;
-        }
+        playEvents(game.sim.events);
       }
-      const stepMs = performance.now() - stepStart;
       const over = isRunOver(game.sim);
       if (over !== ended) {
         ended = over;
         const titles = over && game.sim.cleared?.length ? clearedTasks(game.sim.cleared, data) : [];
         setResults(titles.length ? titles : null);
       }
-      const t0 = performance.now();
       game.render(pausedRef.current ? 0 : clock.alpha);
-      if (game.sim.impactEcho) {
-        const echo = game.sim.impactEcho;
-        game.sim.impactEcho = undefined;
-        const fx = arcadeFx();
-        if (!pausedRef.current && fx.acoustics) playImpactEcho(echo);
-        if (fx.debug3d === "acoustics") console.debug("Arcade impact acoustics", echo);
-      }
-      const drawMs = performance.now() - t0;
-      const stats = gpuRenderStats();
-      perf.frame(now, drawMs, stats, box.clientWidth, { step: stepMs, steps, draw: drawMs, tick: performance.now() - stepStart, late: Math.max(0, stepStart - now), kb: stats.uploadKb, ...probe.read(stats.tris) });
-      ambience.update(game.sim.ambience, pausedRef.current || ended);
-      music.update(game.sim.music, pausedRef.current || ended);
       if (game.best > best) {
         best = game.best;
         storage.set(bestKey(id), best);
@@ -244,7 +164,6 @@ export function PixelScreen({
       if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const down = e.type === "keydown";
-      if (down) game.setController?.(false);
       if (pausedRef.current) {
         // Paused: Space, Enter or P resume, Escape leaves, and the game hears nothing.
         if (down && !e.repeat) {
@@ -260,8 +179,7 @@ export function PixelScreen({
         return;
       }
       if (down && e.code === "Escape") {
-        // The game gets first refusal (Wayfinder uses it to leave an island).
-        // Mid-run Escape then pauses, so a run is never lost to one key press.
+        // The game gets first refusal. Mid-run Escape then pauses, so a run is never lost to one key press.
         e.preventDefault();
         if (e.repeat || game.key("Escape", true)) return;
         if (canPause(game.sim.state)) setPause(true);
@@ -295,11 +213,7 @@ export function PixelScreen({
       window.removeEventListener("pointercancel", cancelPointer);
       gamepad.reset();
       game.dispose?.();
-      perf.destroy();
-      ambience.stop();
-      music.stop();
       setSoundPaused(false);
-      stopAudioMonitor?.();
       gameRef.current = null;
     };
   }, [id, factory, data, fit]);
@@ -321,7 +235,6 @@ export function PixelScreen({
   const toGame = (e: React.PointerEvent): [number, number] => {
     const canvas = canvasRef.current!;
     const r = canvas.getBoundingClientRect();
-    // Game pixels, not canvas pixels: at Double/Full resolution the canvas holds 2× or 4× as many.
     return [((e.clientX - r.left) / r.width) * gameWRef.current, ((e.clientY - r.top) / r.height) * H];
   };
 
@@ -333,7 +246,6 @@ export function PixelScreen({
         if (e.button !== 0) return;
         e.preventDefault();
         if (pausedRef.current) return resumeRef.current?.();
-        gameRef.current?.setController?.(false);
         gameRef.current?.down(...toGame(e));
       }}
       onPointerMove={(e) => {
