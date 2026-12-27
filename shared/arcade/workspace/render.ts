@@ -15,7 +15,7 @@ import { assigneeLabel, type OfficeCard } from "./data";
 import { CAIRN_TRAY, COL_HEAD, WEEK_PIN_LINE, type Desk, type Rect, type WeekPin } from "./layout";
 import { buildDesk, buildPerson, BIN, CAIRN_STONE_MODELS, CARRY_BROOM, CARRY_CAN, CARRY_MUG, CARRY_PAPER, CARRY_STONE, CAT, CAT_ASLEEP, CHAIR, COFFEE, COOLER, deskKey, PLANTER_BONSAI, PLANTER_BUSH, PLANTER_TALL, LAMP, PRINTER, buildRobot, ROBOT_LIGHTS, SOFA } from "./models";
 import { POSE_LABEL } from "./agents";
-import { CAIRN_FALL, CAIRN_SWAY, cairnStone, planterKind, cleanerLook, CLOCK_ZOOM, lookKey, managerLook, PARTY_FRAMES, PRINT_FRAMES, type Janitor, type OfficeSim, type Robot, type Worker } from "./sim";
+import { AMBIENT_HINT, CAIRN_FALL, CAIRN_SWAY, cairnStone, planterKind, cleanerLook, CLOCK_ZOOM, lookKey, managerLook, PARTY_FRAMES, PRINT_FRAMES, type Janitor, type OfficeSim, type Robot, type Worker } from "./sim";
 
 const BG = "#10131c";
 const WALL = "#3a4258";
@@ -70,6 +70,7 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
   }
 
   override resize(width: number, height: number, hud?: PixelHud): void {
+    this.drawnAt = -1;
     this.sim.resize(width, height, hud);
     super.resize(width, height);
   }
@@ -537,8 +538,17 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     });
   }
 
+  /** The step the last frame showed (-1: draw again whatever the pace). */
+  private drawnAt = -1;
+
+  /** Whether the office has moved on enough to be worth another frame (`frameSteps`). */
+  get due(): boolean {
+    return this.drawnAt < 0 || this.sim.t - this.drawnAt >= (this.leaving ? 1 : this.sim.frameSteps);
+  }
+
   draw(): Frame {
     const sim = this.sim;
+    this.drawnAt = sim.t;
     this.trackView();
     this.clear(BG);
     if (sim.focus === null && sim.week) this.drawWeek();
@@ -547,8 +557,11 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     this.drawLeaving();
     this.drawBubble();
     this.drawBoardPanel();
-    this.drawHeader();
-    this.drawFooter();
+    if (sim.ambient) this.drawAmbientNote();
+    else {
+      this.drawHeader();
+      this.drawFooter();
+    }
     if (sim.clockShown) this.drawClockOverlay();
     return this.snapshot();
   }
@@ -1979,12 +1992,12 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     if (focused && sim.tabBtns.length) right = sim.tabBtns[0].rect.x - 4;
     if (!focused) {
       // With page arrows showing, the toggle button reaches the clock's corner: sit left of it.
-      if (arrows) right = sim.calBtn.x - 4;
+      if (arrows) right = (sim.week ? sim.calBtn : sim.ambientBtn).x - 4;
       const clock = sim.clockText;
       right -= textWidth(clock);
       this.text(clock, right, y, TEXT_DIM, 1, null);
       // The toggle keeps its place by the arrows even when there are none: the title stops before it.
-      right = Math.min(right - 6, sim.calBtn.x - 4);
+      right = Math.min(right - 6, (sim.week ? sim.calBtn : sim.ambientBtn).x - 4);
     }
     const title = focused ? sim.focused!.name : "THE WORKSPACE";
     const sub = focused ? "" : ` · ${sim.data.workspace}`;
@@ -2001,6 +2014,30 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       this.text(label, Math.round(mid - textWidth(label) / 2), sim.prevBtn.y + 2, TEXT_DIM, 1, null);
     }
     if (!focused) this.button(sim.calBtn, sim.week ? "OFFICE" : "WEEK", sim.week);
+    if (!focused && !sim.week) {
+      // Two corners of a frame, opening out.
+      const b = sim.ambientBtn;
+      this.button(b, "");
+      this.rect(b.x + 5, b.y + 2, 2, 1, TEXT);
+      this.rect(b.x + 6, b.y + 3, 1, 1, TEXT);
+      this.rect(b.x + 2, b.y + 6, 2, 1, TEXT);
+      this.rect(b.x + 2, b.y + 5, 1, 1, TEXT);
+    }
+  }
+
+  /** Over the bare room: who needs you, or for a moment how to get back. */
+  private drawAmbientNote(): void {
+    const sim = this.sim;
+    const age = sim.t - sim.ambientAt;
+    const n = sim.asking.length;
+    const back = sim.inputMode === "pointer" ? "CLICK OR ESC TO COME BACK" : "TAP TO COME BACK";
+    const text = n ? (n > 1 ? `${n} AGENTS NEED YOU` : "AN AGENT NEEDS YOU") : !sim.recapOpen && age < AMBIENT_HINT ? back : null;
+    if (!text) return;
+    const a = sim.area;
+    const w = textWidth(text) + 8;
+    const x = Math.round(a.x + (a.w - w) / 2), y = a.y + a.h - 15;
+    this.rect(x, y, w, 11, INK, 0.75);
+    this.text(text, x + 4, y + 3, n ? ASK : TEXT, 1, null);
   }
 
   private drawFooter(): void {

@@ -10,6 +10,8 @@ import { CONTRACTOR, DEMO_OFFICE, zoneForColumn, type OfficeCard, type OfficeDat
 import { BACK_GAP, DESK_DOWN, DESK_UP, FRONT_STRIP, inRect, layoutDesk, layoutFloor, layoutWeek, pileHeight, TAG_H, WALL_H, routeFree, staff } from "@cairn/shared/arcade/workspace/layout";
 import { OfficeRenderer } from "@cairn/shared/arcade/workspace/render";
 import { AGENT_WINDOW, DONE_FRAMES, MAX_HELPERS, MAX_TRACES, CAIRN_BASE, CAIRN_FALL, CAIRN_MAX, CAIRN_SWAY, castLooks, daylightAt, isRainyAt, lookFor, MANAGER_PEEK, MANAGER_STIR, OfficeSim, PARTY_FRAMES, planterKind, ROBOT_SHOOT, ROBOT_WORK, SAY_MAX_PX, sayDuration, seasonAt } from "@cairn/shared/arcade/workspace/sim";
+import { mixCategory } from "@cairn/shared/arcade/pixel/mastering";
+import { SOUNDS } from "@cairn/shared/arcade/pixel/sound";
 import { AWAY_MS, parseSeen, seeOffice } from "@cairn/shared/arcade/workspace/recap";
 import { doingFor, refInArgs } from "@cairn/shared/arcade/workspace/agents";
 import { burstLabel, diffOffice, FLURRY, groupChanges } from "@cairn/shared/arcade/workspace/events";
@@ -875,6 +877,74 @@ describe("what the day leaves behind", () => {
     for (let i = 0; i < 20000 && s.traces.length; i++) s.step();
     expect(s.traces).toHaveLength(0);
     expect(s.swept).toBeGreaterThanOrEqual(n);
+  });
+});
+
+describe("good to leave open", () => {
+  const busy = () => office([project("a", [card("1", "doing", "SAM"), card("2", "backlog")]), project("b", [card("3", "doing", "KIM")])]);
+
+  it("sounds only names the arcade knows, and never piles them up", () => {
+    const s = make(busy());
+    const tapAt = (x: number, y: number) => s.down(s.sx(x), s.sy(y));
+    tapAt(s.floor.coffee.x, s.floor.coffee.y - 4);
+    s.addStone();
+    for (let i = 0; i < 30000; i++) s.step();
+    expect(s.cues.length).toBeGreaterThan(0);
+    expect(s.cues.length).toBeLessThanOrEqual(8);
+    for (const c of s.cues) {
+      expect(SOUNDS[c], c).toBeDefined();
+      expect(mixCategory(c)).toBe("ambient");
+    }
+  });
+
+  it("keeps the room quiet behind an open desk, but not an agent that needs you", () => {
+    const s = make(busy());
+    s.setFocus(0);
+    s.addStone();
+    expect(s.cues).toEqual([]);
+    s.agentWork({ session: "chat", project: "a" });
+    s.agentAsk("chat", "c1", true);
+    s.agentAsk("chat", "c2", true);
+    expect(s.cues).toEqual(["office-ask"]);
+  });
+
+  it("gives the room the whole screen in ambient mode, and the click that ends it does nothing else", () => {
+    const s = make(busy());
+    const h = s.area.h;
+    s.move(s.ambientBtn.x + 2, s.ambientBtn.y + 2);
+    s.down(s.ambientBtn.x + 2, s.ambientBtn.y + 2);
+    expect(s.ambient).toBe(true);
+    expect(s.area.h).toBeGreaterThan(h);
+    const d = s.floor.desks[0];
+    s.move(s.sx(d.cx), s.sy(d.cy));
+    expect(s.hover).toBeNull();
+    s.down(s.sx(d.cx), s.sy(d.cy));
+    expect(s.ambient).toBe(false);
+    expect(s.focus).toBeNull();
+    expect(s.area.h).toBe(h);
+    s.setKey("KeyA", true);
+    expect(s.ambient).toBe(true);
+    expect(s.setKey("Escape", true)).toBe(true);
+    expect(s.ambient).toBe(false);
+    s.setKey("KeyA", true);
+    s.setKey("KeyC", true);
+    expect(s.week).toBe(true);
+    expect(s.ambient).toBe(false);
+  });
+
+  it("draws every step while you use it, and fewer when little moves", () => {
+    const s = make(busy());
+    s.move(5, 5);
+    expect(s.frameSteps).toBe(1);
+    const seen = new Set<number>();
+    for (let i = 0; i < 6000; i++) {
+      s.step();
+      if (i > 100) seen.add(s.frameSteps);
+      if ([...s.workers.values()].some((w) => w.mode === "walk") && i > 100) expect(s.frameSteps).toBe(2);
+    }
+    expect([...seen].sort()).toEqual([2, 4]);
+    s.setKey("KeyC", true);
+    expect(s.frameSteps).toBe(1);
   });
 });
 

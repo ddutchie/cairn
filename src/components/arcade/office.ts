@@ -17,6 +17,7 @@ import { useCairnStore } from "@/store";
 import type { GameFactory } from "./game";
 import { bindOfficeAgents, openOfficeSession } from "./office-agents";
 import { createCanvasBackend } from "./pixel/canvas-backend";
+import { playEvents } from "./sound";
 
 type StoreState = ReturnType<typeof useCairnStore.getState>;
 
@@ -127,6 +128,10 @@ export function makeOfficeFactory(open: (ref: Ref) => void, onAgent: () => void 
       sim,
       update: () => {
         sim.step();
+        playEvents(sim.cues);
+        // A still pointer gets out of the way of the bare room.
+        const cursor = sim.ambient && sim.t - sim.inputAt > 120 ? "none" : "";
+        if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor;
         if (++frames % 600 === 0 && toDateKey(new Date()) !== day) {
           day = toDateKey(new Date());
           sim.setData(officeFromStore());
@@ -149,7 +154,9 @@ export function makeOfficeFactory(open: (ref: Ref) => void, onAgent: () => void 
           else if (e.k === "openAgent" && !openOfficeSession(e.session)) onAgent();
         }
       },
-      render: () => renderer.draw(),
+      render: () => {
+        if (renderer.due) renderer.draw();
+      },
       down: (x, y) => sim.down(x, y),
       move: (x, y) => sim.move(x, y),
       up: () => sim.up(),

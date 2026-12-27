@@ -39,6 +39,8 @@ export interface PixelGame<E extends string> {
   calm: boolean;
   step(): void;
   draw(): SkImage;
+  /** False while the last frame still stands: the host keeps showing it. */
+  readonly due?: boolean;
   /** Playfield or insets changed (fold/unfold): adapt in place so a run in progress carries on. */
   resize?(width: number, height: number, hud: PixelHud): void;
   /** Finger down at (x, y), game pixels. */
@@ -186,7 +188,7 @@ function Host<E extends string>({
         saved = game.best;
         setMeta(bestKey, String(saved));
       }
-      if (!stalled || drawnKey !== sizeKeyRef.current) {
+      if ((!stalled && game.due !== false) || drawnKey !== sizeKeyRef.current) {
         const next = game.draw();
         frame.value = next;
         if (prev2 && prev2 !== next) prev2.dispose();

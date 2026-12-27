@@ -33,6 +33,9 @@ const budget = new LoudnessBudget();
 /** Oldest first. */
 let playing: Playing[] = [];
 let soundPaused = false;
+let idle: ReturnType<typeof setTimeout> | undefined;
+/** A running audio context keeps the sound card awake, so it is suspended after this long without a sound. */
+const IDLE_MS = 5000;
 
 /**
  * Pause or resume all arcade sound at once. Suspending the context freezes
@@ -130,6 +133,10 @@ function playSound(event: string): void {
   if (isTactile(event)) gain.connect(g.room);
   src.start(now);
   playing.push({ src, gain, end: now + src.buffer.duration / src.playbackRate.value });
+  clearTimeout(idle);
+  idle = setTimeout(() => {
+    if (ac.state === "running") void ac.suspend();
+  }, IDLE_MS);
 }
 
 /** Play and clear what a sim reported. Sims whose events aren't names (the office) are left alone. */

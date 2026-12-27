@@ -80,8 +80,8 @@ export function WorkspaceGameView() {
       }
     };
     return {
-      // String-event channel unused: taps navigate (and buzz) synchronously above.
-      events: [],
+      // Sounds only: taps navigate (and buzz) synchronously above.
+      events: sim.cues,
       get best() {
         return sim.best;
       },
@@ -137,6 +137,9 @@ export function WorkspaceGameView() {
         }
       },
       draw: () => renderer.draw(),
+      get due() {
+        return renderer.due;
+      },
       resize: (w, h, h2) => renderer.resize(w, h, h2),
       down: (x, y) => {
         sim.down(x, y);

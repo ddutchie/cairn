@@ -20,6 +20,8 @@ import { playEvents } from "@app/components/arcade/sound";
 interface PlaySim {
   readonly events: unknown[];
   readonly state?: string;
+  /** The office's sounds (its events aren't names). */
+  readonly cues?: unknown[];
   step(): void;
   down(x: number, y: number): void;
   move(x: number, y: number, dx?: number, dy?: number): void;
@@ -29,6 +31,8 @@ interface PlaySim {
 }
 interface PlayRenderer {
   draw(alpha?: number): unknown;
+  /** False while the last frame still stands. */
+  readonly due?: boolean;
   resize(width: number, height: number, hud?: PixelHud): void;
 }
 
@@ -152,7 +156,7 @@ addEventListener("keyup", (e) => void sim.setKey?.(e.code, false));
 
 const status = byId("status");
 const clock = new StepClock();
-let last = performance.now(), drawMs = 0, frames = 0;
+let last = performance.now(), drawMs = 0, drawn = 0, frames = 0;
 const tick = (now: number) => {
   const gap = Math.min(100, now - last);
   last = now;
@@ -161,13 +165,18 @@ const tick = (now: number) => {
   for (let i = 0; i < steps; i++) {
     sim.step();
     playEvents(sim.events);
+    playEvents(sim.cues);
   }
   const t = performance.now();
-  renderer.draw(tools.paused ? 0 : clock.alpha);
+  if (tools.paused || renderer.due !== false) {
+    renderer.draw(tools.paused ? 0 : clock.alpha);
+    drawn++;
+  }
   drawMs += performance.now() - t;
   if (++frames % 30 === 0) {
-    status.textContent = `${id} ${opts.w}×${opts.h} · draw ${(drawMs / 30).toFixed(1)} ms · ${sim.state ?? ""}`;
+    status.textContent = `${id} ${opts.w}×${opts.h} · draw ${(drawMs / Math.max(1, drawn)).toFixed(1)} ms, ${drawn}/30 frames · ${sim.state ?? ""}`;
     drawMs = 0;
+    drawn = 0;
   }
   requestAnimationFrame(tick);
 };

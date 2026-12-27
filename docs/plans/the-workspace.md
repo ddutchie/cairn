@@ -151,4 +151,4 @@ A toggle (tab on the HUD) swaps the floor for **the week**:
 1. **Follow real work (built 2026-12-27).** Agents, pace, people at their desks.
 2. **Visual fixes (built 2026-12-27).** Side-on figures and a walk cycle, a lounge on the lower floor, changes of view, clipped labels and week titles.
 3. **Finished work (built 2026-12-27).** Finished cards carried to the board, the "while you were away" recap, and traces the cleaner clears overnight.
-4. **Good to leave open.** Quiet sound, an ambient mode without header and footer, a lower frame rate when little moves.
+4. **Good to leave open (built 2026-12-27).** Quiet sound, an ambient mode without header and footer, a lower frame rate when little moves.

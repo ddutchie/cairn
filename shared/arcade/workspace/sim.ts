@@ -290,6 +290,7 @@ export type Hit =
   | { k: "back" | "prev" | "next" | "notesPrev" | "notesNext" }
   | { k: "tab"; tab: DeskTab }
   | { k: "week" }
+  | { k: "ambient" }
   | { k: "bubble"; ref: Ref | null };
 
 export interface Bubble {
@@ -344,6 +345,10 @@ const FX_CAP = 24;
 const FRESH_FRAMES = 150;
 /** People taking finished cards to the board at once; more fly there. */
 const MAX_PINNERS = 3;
+/** Frames after you last touched the office that it draws at the full rate. */
+const HANDS_ON = 90;
+/** How long ambient mode says how to leave it. */
+export const AMBIENT_HINT = 180;
 /** Slips kept on the done board. */
 const MAX_PINNED = 8;
 /** Things on the floor at the end of a day. */
@@ -572,6 +577,7 @@ export class OfficeSim {
   prevBtn = ZERO;
   nextBtn = ZERO;
   calBtn = ZERO;
+  ambientBtn = ZERO;
   tabBtns: { tab: DeskTab; rect: Rect }[] = [];
   notesPrevBtn = ZERO;
   notesNextBtn = ZERO;
@@ -628,6 +634,15 @@ export class OfficeSim {
   pinned: string[] = [];
   /** What the day left on the floor. */
   traces: Trace[] = [];
+  /** Sounds since the host last played them (`SOUNDS` names); the host empties it. */
+  readonly cues: string[] = [];
+  /** When someone's typing is next heard. */
+  private typeAt = 300;
+  /** Only the room: no header, footer or hover. Any click or Esc leaves it. */
+  ambient = false;
+  ambientAt = -999;
+  /** When you last pointed at, clicked or typed in the office. */
+  inputAt = 0;
   /** What changed while you were away, until you've read it. */
   recap: Recap | null = null;
   recapPanel: BoardPanel | null = null;
@@ -781,6 +796,7 @@ export class OfficeSim {
   /** The room: everything between the header and the footer. */
   get area(): Rect {
     const f = this.frame;
+    if (this.ambient) return { x: f.content.lx, y: f.top.y, w: f.content.rx - f.content.lx, h: f.bottom.y - f.top.y };
     const top = f.top.y + HEADER;
     const bottom = f.bottom.y - FOOTER;
     return { x: f.content.lx, y: top, w: f.content.rx - f.content.lx, h: bottom - top };
@@ -822,7 +838,7 @@ export class OfficeSim {
       if (earned) this.celebrate(earned.id, "MILESTONE!");
       else if (cleared) this.celebrate(cleared, "HIGH FIVE!");
     }
-    if (this.pointer) this.hover = this.describe(this.hit(this.pointer.x, this.pointer.y));
+    this.point();
   }
 
   /** People who just finished a card, and their project's desk now: the next layout keeps them until they've left. */
@@ -866,6 +882,7 @@ export class OfficeSim {
         for (let i = 0; i < Math.min(3, b.ids.length, FX_CAP - this.fx.length); i++) this.fx.push({ k: "paper", project: b.project, text: "", color, t0: this.t, life: 70, to: "board", delay: i * 10 });
         this.pin(color, b.ids.length);
         this.boardPulse = this.t + 60;
+        this.hear("office-pin", false);
       }
       if (desk) this.scrapBy(desk);
     }
@@ -1017,6 +1034,7 @@ export class OfficeSim {
   /** Everyone in the room hops, confetti falls over the desk, and a label rises. */
   private celebrate(project: string, text: string): void {
     this.party = { project, t0: this.t };
+    this.hear("office-cheer", false);
     for (const w of this.workers.values()) if (w.mode !== "walk") w.hop = this.t;
     if (this.fx.length < FX_CAP) this.fx.push({ k: "label", project, text, color: "#ffe066", t0: this.t, life: PARTY_FRAMES, delay: 0 });
     const d = this.floor.desks.find((x) => x.project.id === project);
@@ -1122,6 +1140,7 @@ export class OfficeSim {
   agentAsk(session: string, call: string, on: boolean): void {
     const a = this.agents.get(session);
     if (!a) return;
+    if (on && !a.asks.size) this.hear("office-ask", false);
     if (on) a.asks.add(call);
     else a.asks.delete(call);
   }
@@ -1129,6 +1148,7 @@ export class OfficeSim {
   /** A session's turn ended: its robot says so, then goes back to its dock (or out of the door). */
   agentDone(session: string, ok = true): void {
     if (!this.agents.delete(session)) return;
+    this.hear("office-done", false);
     const r = this.robots.find((x) => x.session === session);
     if (!r) return;
     r.session = null;
@@ -1266,6 +1286,62 @@ export class OfficeSim {
     return this.projects.find((p) => p.notes.some((n) => n.id === noteId));
   }
 
+  /** A sound for the host. Those of the room are only heard while you're looking at it. */
+  private hear(cue: string, room = true): void {
+    if ((room && (this.focus !== null || this.week)) || this.cues.length >= 8) return;
+    this.cues.push(cue);
+  }
+
+  /** Every so often, a few keys from whoever is typing. */
+  private stepTyping(): void {
+    if (this.t < this.typeAt) return;
+    if (![...this.workers.values()].some((w) => this.typing(w))) return;
+    this.hear("office-type");
+    this.typeAt = this.t + 360 + Math.floor(this.traceRnd() * 600);
+  }
+
+  /** Just the room, for a second screen: no header or footer. */
+  setAmbient(on: boolean): void {
+    if (on === this.ambient) return;
+    if (on) {
+      this.week = false;
+      this.focus = null;
+      this.state = "floor";
+      this.clockOpen = false;
+      this.boardPanel = null;
+      this.ambientAt = this.t;
+    }
+    this.ambient = on;
+    this.bubble = null;
+    this.hover = null;
+    this.layout();
+  }
+
+  /** What's under the pointer now. */
+  private point(): void {
+    const p = this.pointer;
+    this.hover = p && (!this.ambient || this.recapOpen) ? this.describe(this.hit(p.x, p.y)) : null;
+  }
+
+  /**
+   * Steps (at 60 a second) a drawn frame may last: every one while you're using it, every other while
+   * something crosses the room, and one in four for typing, snow and dust.
+   */
+  get frameSteps(): 1 | 2 | 4 {
+    if (this.t - this.inputAt < HANDS_ON || (this.clockShown && this.t - Math.max(this.clockOpenedAt, this.clockClosedAt) < CLOCK_ZOOM)) return 1;
+    return this.moving ? 2 : 4;
+  }
+
+  /** Something is on its way somewhere. */
+  private get moving(): boolean {
+    if (this.clockOpen || this.fx.length || this.pops.length || this.party || this.cairnBusy || this.manager.mode !== "hidden") return true;
+    if (this.papers.some((p) => p.state === "fly") || this.messes.some((m) => m.state === "fly")) return true;
+    if (this.robots.some((r) => r.mode === "walk") || (this.janitor && this.janitor.mode !== "sweep")) return true;
+    if (this.cat.mode === "walk" || this.cat.mode === "prowl") return true;
+    for (const w of this.workers.values()) if (w.mode === "walk" || w.say || this.t - w.hop < 40 || this.t - w.spinAt < 36) return true;
+    return false;
+  }
+
   /** True while an effect or flash is still playing, so a host can stop redrawing a still office. */
   get busy(): boolean {
     return this.fx.length > 0 || this.writing.size > 0 || this.fresh.size > 0 || this.robots.some((r) => r.mode === "walk" && r.path.length > 0);
@@ -1354,6 +1430,7 @@ export class OfficeSim {
   setWeek(on: boolean): void {
     if (this.focus !== null) return;
     this.week = on;
+    this.ambient = false;
     this.boardPanel = null;
     if (on) {
       this.weekAnchor = this.clock();
@@ -1679,6 +1756,7 @@ export class OfficeSim {
       const label = this.week ? "OFFICE" : "WEEK";
       const w = textWidth(label) + 8;
       this.calBtn = { x: this.prevBtn.x - 6 - w, y, w, h: 9 };
+      this.ambientBtn = { x: this.calBtn.x - 13, y, w: 9, h: 9 };
     }
     const d = this.deskArea;
     this.notesNextBtn = { x: d.x + d.w - 10, y: d.y + d.h - 10, w: 9, h: 9 };
@@ -1745,6 +1823,7 @@ export class OfficeSim {
     for (const r of this.robots) this.stepRobot(r);
     this.stepPrinter();
     this.stepCairn();
+    this.stepTyping();
     this.stepJanitor();
     this.stepCat();
     this.stepManager();
@@ -2015,6 +2094,7 @@ export class OfficeSim {
       case "pin": {
         this.pin(e.color, e.n);
         this.boardPulse = this.t;
+        this.hear("office-pin", false);
         w.hop = this.t;
         w.say = null;
         w.timer = 80;
@@ -2130,6 +2210,7 @@ export class OfficeSim {
       c.newBestAt = this.t;
     }
     c.placedAt = this.t;
+    this.hear("office-stone");
     if (!this.calm) {
       const fc = this.floor.cairn;
       this.batch.puff(fc.x - 6, fc.y - 1);
@@ -2151,6 +2232,7 @@ export class OfficeSim {
     if (!c.falls || this.t - c.swayAt < CAIRN_SWAY) return;
     c.falls = false;
     c.fallAt = this.t;
+    this.hear("office-tumble");
     if (!this.calm) {
       const fc = this.floor.cairn;
       this.batch.puff(fc.x - 8, fc.y - 1);
@@ -2217,6 +2299,7 @@ export class OfficeSim {
     }
     this.cups++;
     this.steamAt = this.t;
+    this.hear("office-brew");
   }
 
   /** Today's cups (zero once the date has moved on). */
@@ -2249,6 +2332,7 @@ export class OfficeSim {
   private tapCooler(): void {
     const s = this.spot("cooler");
     this.coolerAt = this.t;
+    this.hear("office-water");
     if (!s || this.calm) return;
     const a = this.idleWorker(s.at);
     if (!a) return;
@@ -2301,10 +2385,15 @@ export class OfficeSim {
   }
 
   /** New notes print one at a time (with occasional jams); then someone carries each to its desk. */
+  private print(project: string): void {
+    this.printing = { project, t0: this.t };
+    this.hear("office-print");
+  }
+
   private stepPrinter(): void {
     if (!this.printing) {
       const project = this.printQueue.shift();
-      if (project) this.printing = { project, t0: this.t };
+      if (project) this.print(project);
       return;
     }
     if (this.t - this.printing.t0 < PRINT_FRAMES) return;
@@ -2523,6 +2612,7 @@ export class OfficeSim {
   private petCat(): void {
     const c = this.cat;
     c.petAt = this.t;
+    this.hear("office-purr");
     // A pet wakes it; it sits a while, purring.
     if (c.mode !== "walk" && c.mode !== "prowl") {
       c.mode = "sit";
@@ -2673,6 +2763,7 @@ export class OfficeSim {
         if (p.scores) {
           this.papers.splice(i, 1);
           this.tossScored++;
+          this.hear("office-bin");
           this.pops.push({ x: p.tx, y: p.ty, t0: this.t });
           // Paper bits and gold stars fountain out of the bin mouth, with a splash ring.
           if (!this.calm) {
@@ -3161,6 +3252,7 @@ export class OfficeSim {
     if (arrows && inRect(this.nextBtn, x, y, 2)) return { k: "next" };
     for (const t of this.tabBtns) if (inRect(t.rect, x, y, 1)) return { k: "tab", tab: t.tab };
     if (!focused && inRect(this.calBtn, x, y, 1)) return { k: "week" };
+    if (!focused && !this.week && inRect(this.ambientBtn, x, y, 1)) return { k: "ambient" };
     if (focused) return this.hitDesk(x, y);
     if (this.week) return this.hitWeek(x, y);
 
@@ -3259,8 +3351,11 @@ export class OfficeSim {
 
   down(x: number, y: number): void {
     this.pointer = { x, y };
+    this.inputAt = this.t;
     // The click that finds you back opens the recap, and does nothing else.
     if (this.touch()) return;
+    // So does the one that brings the header and footer back.
+    if (this.ambient && !this.recapOpen) return this.setAmbient(false);
     // The big clock covers the room: the toggle switches it, any other tap closes it.
     if (this.clockOpen) {
       const h = this.hit(x, y);
@@ -3314,7 +3409,7 @@ export class OfficeSim {
           return;
         }
         // A test page: it prints, and nobody comes for it.
-        if (!this.printing) this.printing = { project: "", t0: this.t };
+        if (!this.printing) this.print("");
         return;
       case "mess": {
         const m = this.messes.find((x) => x.id === h.id && x.state === "floor");
@@ -3368,6 +3463,7 @@ export class OfficeSim {
         return;
       case "lights":
         this.lights = this.lightsOn ? "off" : "on";
+        this.hear("office-switch");
         return;
       case "window":
         if (this.blinds.has(h.i)) this.blinds.delete(h.i);
@@ -3420,6 +3516,9 @@ export class OfficeSim {
       case "week":
         this.setWeek(!this.week);
         return;
+      case "ambient":
+        this.setAmbient(true);
+        return;
       case "notesPrev":
       case "notesNext": {
         const n = this.view?.notesPages ?? 1;
@@ -3432,8 +3531,9 @@ export class OfficeSim {
 
   move(x: number, y: number): void {
     this.pointer = { x, y };
+    this.inputAt = this.t;
     this.touch();
-    this.hover = this.describe(this.hit(x, y));
+    this.point();
   }
 
   up(): void {}
@@ -3442,10 +3542,15 @@ export class OfficeSim {
 
   setKey(code: string, down: boolean): boolean {
     if (!down) return false;
+    this.inputAt = this.t;
     if (this.touch()) return true;
     if (code === "Escape") {
       if (this.recapOpen && !this.clockOpen) {
         this.closeRecap();
+        return true;
+      }
+      if (this.ambient) {
+        this.setAmbient(false);
         return true;
       }
       if (this.clockOpen) {
@@ -3475,6 +3580,10 @@ export class OfficeSim {
       this.setTab(code === "KeyB" ? "board" : "notes");
       return true;
     }
+    if (code === "KeyA" && this.focus === null) {
+      this.setAmbient(!this.ambient);
+      return true;
+    }
     if (code === "KeyC" && this.focus === null) {
       this.setWeek(!this.week);
       return true;
@@ -3488,6 +3597,7 @@ export class OfficeSim {
 
   setFocus(i: number | null): void {
     if (i !== null) this.lastFocus = i;
+    this.ambient = false;
     this.focus = i;
     this.state = i === null ? "floor" : "desk";
     this.notesPage = 0;
@@ -3663,6 +3773,8 @@ export class OfficeSim {
         return { text: h.tab === "board" ? "THE BOARD" : "THE NOTES", rect: this.tabBtns.find((t) => t.tab === h.tab)?.rect ?? null };
       case "week":
         return { text: this.week ? "BACK TO THE OFFICE" : "THE WEEK WALL", rect: this.calBtn };
+      case "ambient":
+        return { text: `JUST THE ROOM${this.inputMode === "pointer" ? " · A" : ""}`, rect: this.ambientBtn };
       case "notesPrev":
       case "notesNext":
         return { text: "MORE NOTES", rect: h.k === "notesPrev" ? this.notesPrevBtn : this.notesNextBtn };
