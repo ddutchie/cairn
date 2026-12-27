@@ -39,6 +39,7 @@ const EMISSIVE = new Set([
   "#b58cff",
   "#d6c2ff",
   "#ffb340",
+  "#ffe9b8",
 ]);
 
 const OFFICE_STYLE: ModelStyle = {
@@ -255,23 +256,58 @@ export const CHAIR = makeModel(
  * 2x-density person (18×8×H), facing away from the viewer (-y forward).
  * Includes shoes, trousers, collared shirt with belt & sleeves, neck, ears,
  * eyes on face, and styled hair (short, long, bald with fringe, or cap with visor).
- * `typing` reaches both arms for the keyboard, with that hand (1 left, 2 right) lifted.
  */
-export function buildPerson(look: Look, sitting: boolean, carrying = false, typing: 0 | 1 | 2 = 0): Model {
+export interface PersonPose {
+  /** In an office chair: no legs. */
+  sit?: boolean;
+  /** Both forearms raised, holding something. */
+  carry?: boolean;
+  /** Reaching for the keyboard, with this hand (1 left, 2 right) lifted. */
+  typing?: 0 | 1 | 2;
+  /** Mid-step, with this foot (1 left, 2 right) forward and the arms swinging against it. */
+  stride?: 0 | 1 | 2;
+  /** Seen from the side: deeper and narrower, or the flat front-on figure turns into a post. */
+  side?: boolean;
+  /** Settled into the sofa: thighs out, feet on the floor. */
+  rest?: boolean;
+}
+
+/** `v` squeezed towards the middle `mid` of its axis, for the side-on figures. */
+const squeeze = (v: number, mid: number, k: number) => Math.round(mid + (v - mid) * k);
+
+export function buildPerson(look: Look, pose: PersonPose = {}): Model {
+  const { sit: sitting = false, carry: carrying = false, typing = 0, stride = 0, side = false, rest = false } = pose;
   const legs = sitting ? 2 : 8;
   const body = legs + 8;
   const H = body + 8;
   const { style } = look;
+  // The front-on figure is 8 deep; the others need room in front and behind for a step or a deeper body.
+  const pad = stride || side || rest ? 2 : 0;
   return makeModel(
     18,
-    8,
+    8 + pad * 2,
     H,
-    (x, y, z) => {
+    (px, py, z) => {
+      let x = px, y = py - pad;
+      if (side) {
+        x = squeeze(px, 8.5, 1.3);
+        // The torso grows from 4 deep to 6 and the head from 5 to 7.
+        if (z >= body) y = y < 0 || y > 6 ? (y === -1 ? 0 : 9) : 1 + Math.floor((y * 5) / 7);
+        else if (z >= legs) y = y < 1 || y > 6 ? (y < 1 ? y - 1 : y + 1) : 2 + Math.floor(((y - 1) * 2) / 3);
+      }
       if (z < legs) {
         if (sitting) return null;
         const leftLeg = x >= 5 && x <= 7;
         const rightLeg = x >= 10 && x <= 12;
-        if (!(leftLeg || rightLeg) || y < 2 || y > 5) return null;
+        if (!(leftLeg || rightLeg)) return null;
+        if (rest) {
+          if (z >= 5) return y >= -1 && y <= 5 ? "#2e3548" : null;
+          if (y < -2 || y > 0) return null;
+          return z === 0 ? "#151a26" : z === 1 ? (y === -2 ? "#3a4358" : "#1f2330") : y === -2 ? null : "#2e3548";
+        }
+        // A step: the feet part most, the hips not at all.
+        if (stride) y += Math.round(((leftLeg === (stride === 1) ? 1 : -1) * 2.4 * (legs - z)) / legs);
+        if (y < 2 || y > 5) return null;
         if (z === 0) return "#151a26"; // sole
         if (z === 1) return y === 2 ? "#3a4358" : "#1f2330"; // shoe with toe cap
         return "#2e3548"; // trousers
@@ -305,7 +341,9 @@ export function buildPerson(look: Look, sitting: boolean, carrying = false, typi
           }
           return null;
         }
-        if (arm && y >= 2 && y <= 5) {
+        // Arms swing against the legs, most at the hand.
+        const swing = stride && bz <= 4 ? ((x < 9) === (stride === 1) ? -1 : 1) * (bz <= 2 ? 2 : 1) : 0;
+        if (arm && y + swing >= 2 && y + swing <= 5) {
           if (bz <= 1) return look.skin;
           if (bz === 2) return "#e8ecf4"; // shirt cuff
           if (bz <= 7) return look.shirt;
@@ -351,6 +389,8 @@ export function buildPerson(look: Look, sitting: boolean, carrying = false, typi
         }
         // Ears at middle-sides.
         if ((x === 4 || x === 13) && (y === 2 || y === 3) && hz >= 2 && hz <= 3) return look.skin;
+        // Side-on, the cheek and an eye show too.
+        if (side && y >= 2 && y <= 3 && hz <= 4 && (x <= 5 || x >= 12)) return hz === 3 && y === 2 ? "#1a1f2e" : look.skin;
         // Back & sides of head.
         if (y >= 2) {
           if (style === "bald") return hz <= 2 && y >= 4 ? look.hair : look.skin;
@@ -513,12 +553,19 @@ export const PRINTER = makeModel(
 );
 
 /** 2x-density helper robot (14×8×19): twin wheel pods, pearl shell, titanium trim, cyan core, wide visor head, and red-tipped antenna. */
-export function buildRobot(light: string, glow: string, raised = false): Model {
+export function buildRobot(light: string, glow: string, raised = false, side = false): Model {
   return makeModel(
   14,
-  8,
+  side ? 10 : 8,
   22,
-  (x, y, z) => {
+  (px, py, z) => {
+    let x = px, y = py;
+    if (side) {
+      // Side-on it is as deep as it is wide, and its visor wraps round (see PersonPose.side).
+      x = squeeze(px, 6.5, 1.25);
+      y = py < 1 || py > 8 ? (py < 1 ? 0 : 7) : 1 + Math.floor(((py - 1) * 3) / 4);
+      if (y >= 1 && y <= 2 && z >= 12 && z <= 13 && (x === 2 || x === 11)) return z === 13 && y === 2 ? glow : "#101420";
+    }
     // A raised hand, for when it needs you.
     if (raised && x >= 12 && y >= 2 && y <= 5 && z >= 6) {
       if (z >= 18) return "#ffb340";
@@ -576,6 +623,50 @@ export const ROBOT_LIGHTS: readonly [string, string][] = [
 ];
 
 export const ROBOT = buildRobot(...ROBOT_LIGHTS[0]);
+
+/** Two-seat sofa (46×14×13) facing the room, with a cushion: two people rest in it (`PersonPose.rest`). */
+export const SOFA = makeModel(
+  46,
+  14,
+  13,
+  (x, y, z) => {
+    const edge = x === 0 || x === 45;
+    if (z === 0) return (x <= 3 || x >= 42) && !edge && (y === 1 || y === 12) ? DARK : null;
+    // Rolled arms.
+    if (x <= 4 || x >= 41) {
+      if (y < 1 || z > 8 || (z === 8 && (edge || x === 4 || x === 41)) || (edge && y === 13)) return null;
+      return z >= 7 ? "#d07c58" : y === 13 ? "#a9553c" : "#bb6546";
+    }
+    // The back, buttoned.
+    if (y <= 3) {
+      if (z === 12 && (x === 5 || x === 40 || y === 0)) return null;
+      if (y === 3 && z === 9 && x % 9 === 5) return "#8f4632";
+      return z >= 11 ? "#d07c58" : "#bb6546";
+    }
+    if (z >= 6) return x <= 11 && y <= 6 && z <= 10 && x >= 6 ? (z === 8 ? "#f0d48a" : "#e0b04a") : null;
+    if (y === 13) return null;
+    // Two seat cushions over a darker frame.
+    if (z <= 2) return "#8f4632";
+    return x === 22 || x === 23 ? "#a9553c" : z === 5 ? "#d9875f" : "#c56e4c";
+  },
+  OFFICE_STYLE,
+);
+
+/** Standing lamp (11×11×30) beside the sofa. */
+export const LAMP = makeModel(
+  11,
+  11,
+  30,
+  (x, y, z) => {
+    const r = Math.hypot(x - 5, y - 5);
+    if (z <= 1) return r <= 3.6 ? "#3a4358" : null;
+    if (z < 20) return r < 1 ? "#5a637a" : null;
+    const at = 5.4 - (z - 20) * 0.22;
+    if (r > at) return null;
+    return z === 20 || z === 29 ? "#c99652" : "#ffe9b8";
+  },
+  OFFICE_STYLE,
+);
 
 /** 2x-density standing/prowling ginger tabby cat (10×10×8). */
 export const CAT = makeModel(

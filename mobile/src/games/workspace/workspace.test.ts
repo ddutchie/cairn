@@ -3,10 +3,11 @@ import type { BoardColumn, TaskCard } from "@cairn/shared/types/board";
 import type { Note } from "@cairn/shared/types/notes";
 import type { Project } from "@cairn/shared/types/workspace";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
+import { textWidth } from "@cairn/shared/arcade/pixel/font";
 import type { PixelBackend, PixelSurface } from "@cairn/shared/arcade/pixel/painter";
 import { buildOffice } from "@cairn/shared/arcade/workspace/build";
 import { CONTRACTOR, DEMO_OFFICE, zoneForColumn, type OfficeCard, type OfficeData, type OfficeProject } from "@cairn/shared/arcade/workspace/data";
-import { BACK_GAP, DESK_DOWN, DESK_UP, FRONT_STRIP, inRect, layoutDesk, layoutFloor, pileHeight, TAG_H, WALL_H, routeFree, staff } from "@cairn/shared/arcade/workspace/layout";
+import { BACK_GAP, DESK_DOWN, DESK_UP, FRONT_STRIP, inRect, layoutDesk, layoutFloor, layoutWeek, pileHeight, TAG_H, WALL_H, routeFree, staff } from "@cairn/shared/arcade/workspace/layout";
 import { OfficeRenderer } from "@cairn/shared/arcade/workspace/render";
 import { AGENT_WINDOW, DONE_FRAMES, MAX_HELPERS, CAIRN_BASE, CAIRN_FALL, CAIRN_MAX, CAIRN_SWAY, castLooks, daylightAt, isRainyAt, lookFor, MANAGER_PEEK, MANAGER_STIR, OfficeSim, PARTY_FRAMES, planterKind, ROBOT_SHOOT, ROBOT_WORK, SAY_MAX_PX, sayDuration, seasonAt } from "@cairn/shared/arcade/workspace/sim";
 import { doingFor, refInArgs } from "@cairn/shared/arcade/workspace/agents";
@@ -752,6 +753,97 @@ describe("agent sessions at work", () => {
     run(s, 4000, () => s.robot.desk === null && settled(s) && !s.helpers.length);
     expect({ x: s.robot.x, y: s.robot.y }).toEqual(s.dockHome());
     expect(s.helpers).toHaveLength(0);
+  });
+});
+
+describe("getting about", () => {
+  const drawn = () => {
+    const log: { stacks: string[]; images: number } = { stacks: [], images: 0 };
+    const backend: PixelBackend<unknown, number> = {
+      createSurface(width, height): PixelSurface<unknown, number> {
+        return {
+          W: width, H: height, resize() {}, clear() {}, snapshot() { return 1; }, toImage() { return "old view"; },
+          drawRect() {}, drawStrokeRect() {}, drawCircle() {}, drawLine() {},
+          drawImage(img) { if (img === "old view") log.images++; },
+          drawImageRect(img) { if (img === "old view") log.images++; },
+          drawSprite() {}, drawShadow() {}, drawGlyphs() {},
+          drawStack(m) { log.stacks.push(`${m.model.w}x${m.model.d}x${m.model.h}`); },
+          clipRect(_x, _y, _w, _h, fn) { fn(); },
+        };
+      },
+      makeImage: () => ({}),
+      makeAtlas: (model) => ({ model, image: {}, shadow: {} }),
+    };
+    return { log, backend };
+  };
+
+  it("builds a deeper figure side-on, and steps with alternate feet", () => {
+    const depth = (p: Parameters<typeof buildPerson>[1], z: number) => {
+      const m = buildPerson(lookFor("SAM"), p);
+      let lo = 99, hi = -1;
+      for (let y = 0; y < m.d; y++) for (let x = 0; x < m.w; x++) if (m.layers[z][(y * m.w + x) * 4 + 3] === 255) { lo = Math.min(lo, y); hi = Math.max(hi, y); }
+      return hi - lo + 1;
+    };
+    expect(depth({ side: true }, 12)).toBeGreaterThan(depth({}, 12));
+    expect(depth({ side: true }, 19)).toBeGreaterThan(depth({}, 19));
+    expect(depth({ stride: 1 }, 0)).toBeGreaterThan(depth({}, 0));
+    expect(buildPerson(lookFor("SAM"), { stride: 1 }).layers[0]).not.toEqual(buildPerson(lookFor("SAM"), { stride: 2 }).layers[0]);
+  });
+
+  it("rests people on the sofa, one to a seat, and walks them back round it", () => {
+    const s = make();
+    const { sofa, seats } = s.floor.lounge!;
+    const tap = () => s.down(s.area.x + sofa.x, s.area.y + sofa.y);
+    tap();
+    tap();
+    tap();
+    const out = [...s.workers.values()].filter((w) => w.errand?.k === "rest");
+    expect(out).toHaveLength(2);
+    for (let i = 0; i < 3000 && !out.every((w) => s.resting(w)); i++) s.step();
+    expect(out.map((w) => w.x).sort((a, b) => a - b)).toEqual(seats.map((q) => q.at.x));
+    const w = out[0];
+    for (let i = 0; i < 3000 && s.resting(w); i++) s.step();
+    expect(w.homeward).toBe(true);
+    expect(w.y).toBeGreaterThan(sofa.y + 10);
+    for (let i = 0; i < 3000 && w.mode === "walk"; i++) s.step();
+    expect(w.errand).toBeNull();
+  });
+
+  it("carries the old view out on every change, then lets it go; none with Reduce Motion", () => {
+    const s = make();
+    const { log, backend } = drawn();
+    const r = new OfficeRenderer(backend, s);
+    const frames = (n: number) => {
+      log.images = 0;
+      for (let i = 0; i < n; i++) {
+        r.draw();
+        s.step();
+      }
+      return log.images;
+    };
+    expect(frames(5)).toBe(0);
+    for (const go of [() => s.setFocus(0), () => s.setFocus(1), () => s.setFocus(null), () => s.setWeek(true), () => s.setWeek(false)]) {
+      go();
+      expect(frames(40)).toBeGreaterThan(8);
+      expect(frames(5)).toBe(0);
+    }
+    s.calm = true;
+    s.setFocus(0);
+    expect(frames(10)).toBe(0);
+  });
+
+  it("keeps week titles off the project dot, and gives long ones a second line when there is room", () => {
+    const day = (n: number) => ({ key: "k", label: "MON 1", isToday: false, isWeekend: false, cards: Array.from({ length: n }, (_, i) => ({ ref: { type: "task" as const, id: `${i}` }, title: "INTERVIEW FIVE USERS", accent: "#fff", priority: "medium" as const })) });
+    const area = { x: 0, y: 0, w: 432, h: 287 };
+    const week = (n: number) => layoutWeek(Array.from({ length: 7 }, () => day(n)), day(1).cards, area);
+    const [a, b] = week(2).cols[0].pins;
+    expect(a.lines).toHaveLength(2);
+    expect(b.y).toBe(a.y + a.h + 2);
+    const full = week(16).cols[0];
+    expect(full.pins.every((p) => p.lines.length === 1)).toBe(true);
+    for (const p of [a, ...full.pins, ...week(2).tray.pins]) expect(5 + textWidth(p.lines[0])).toBeLessThanOrEqual(p.w - 4);
+    const last = full.pins.at(-1)!;
+    expect(last.y + last.h).toBeLessThanOrEqual(full.rect.y + full.rect.h);
   });
 });
 
@@ -1902,8 +1994,8 @@ describe("living office events, carry props & voxel cairn", () => {
       const solid = m.layers.some((l) => l.some((v, i) => i % 4 === 3 && v > 0));
       expect(solid).toBe(true);
     }
-    const basePerson = buildPerson(lookFor("SAM"), false, false);
-    const carryPerson = buildPerson(lookFor("SAM"), false, true);
+    const basePerson = buildPerson(lookFor("SAM"));
+    const carryPerson = buildPerson(lookFor("SAM"), { carry: true });
     expect(carryPerson.layers[12]).not.toEqual(basePerson.layers[12]);
 
     // Refined people: tapered jaw, shirt cuffs, collar tips, soles and toe caps
@@ -1975,7 +2067,7 @@ describe("living office events, carry props & voxel cairn", () => {
     const s = new OfficeSim({ width: 480, height: 320, hud: NO_HUD, inputMode: "pointer", office: office([project("a", [card("1", "doing", "SAM")], 1)]), clock: noon, seed: 3 });
     const rug = s.floor.rug!;
     expect(rug).not.toBeNull();
-    s.down(s.area.x + rug.x + rug.w / 2, s.area.y + rug.y + rug.h / 2);
+    s.down(s.area.x + rug.x + 6, s.area.y + rug.y + rug.h / 2);
     expect(s.cat.rugNap).toBe(true);
     for (let i = 0; i < 2000 && s.cat.rugNap; i++) s.step();
     expect(s.cat.mode).toBe("sleep");

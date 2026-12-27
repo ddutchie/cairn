@@ -18,7 +18,7 @@ import { fnv1a } from "../pixel/hash";
 import { tickerDuration } from "../pixel/ui";
 import { CONTRACTOR, DEMO_OFFICE, assigneeLabel, officeTitle, PLANT_MILESTONE, type OfficeData, type OfficeProject } from "./data";
 import { burstLabel, diffOffice, FLURRY, groupChanges, type Burst, type OfficeChange } from "./events";
-import { CAIRN_TRAY, inRect, layoutDesk, layoutFloor, layoutWeek, routeFree, type Desk, type DeskTab, type DeskView, type FloorLayout, type Pt, type Rect, type Ref, type SpotKind, type WeekView } from "./layout";
+import { CAIRN_TRAY, SOFA_D, SOFA_W, inRect, layoutDesk, layoutFloor, layoutWeek, routeFree, type Desk, type DeskTab, type DeskView, type FloorLayout, type Pt, type Rect, type Ref, type SpotKind, type WeekView } from "./layout";
 import { bucketWeek, toDateKey, weekDates, withDemoDates, type WeekDay } from "./week";
 import { projectOfRef, type AgentStep, type AgentTask, type RobotPose, doingFor, POSE_LABEL } from "./agents";
 import { type Look, lookFor, castLooks, workerKey } from "./character-looks";
@@ -89,6 +89,7 @@ export type Errand =
   | { k: "deliver"; project: string }
   | { k: "visit"; desk: number }
   | { k: "stack" }
+  | { k: "rest"; seat: number }
   | { k: "unjam"; project: string }
   | { k: "tidy"; messId: number };
 
@@ -257,6 +258,7 @@ export type Hit =
   | { k: "plant"; i: number }
   | { k: "mess"; id: number }
   | { k: "rug" }
+  | { k: "sofa" }
   | { k: "board" }
   | { k: "boardRow"; index: number | null }
   | { k: "janitor" }
@@ -1271,6 +1273,7 @@ export class OfficeSim {
           }
         } else if (moved) {
           w.layoutKey = at;
+          this.standUp(w);
           // Their work moved to another desk: walk over on the fresh map.
           w.desk = d.index;
           w.spot = spot;
@@ -1289,6 +1292,7 @@ export class OfficeSim {
     if (night) {
       for (const w of this.workers.values()) {
         if (w.leaving || w.late || live.has(workerKey(w.holder, w.desk))) continue;
+        this.standUp(w);
         w.leaving = true;
         w.arriving = false;
         w.homeward = false;
@@ -1310,7 +1314,7 @@ export class OfficeSim {
 
   /** The cleaner comes in at the door (bottom left) after dark and leaves by it at dawn. */
   private door(): Pt {
-    return { x: 4, y: this.floor.h - 34 };
+    return { x: 4, y: this.floor.janitorMat.y + 6 };
   }
 
   private syncJanitor(): void {
@@ -1409,7 +1413,7 @@ export class OfficeSim {
   private layoutHeader(): void {
     const f = this.frame;
     const y = f.top.y + 2;
-    this.backBtn = { x: f.top.lx + 2, y, w: textWidth("< OFFICE") + 6, h: 9 };
+    this.backBtn = { x: f.top.lx + 2, y, w: textWidth("< OFFICE") + 8, h: 9 };
     this.nextBtn = { x: f.top.rx - 11, y, w: 9, h: 9 };
     // Room between the arrows for the week range ("NOV 30-DEC 6" needs ~48px).
     this.prevBtn = { x: this.nextBtn.x - (this.week && this.focus === null ? 66 : 34), y, w: 9, h: 9 };
@@ -1623,6 +1627,11 @@ export class OfficeSim {
     prop(F.printer.x, F.printer.y, 16, 12);
     prop(F.bin.x, F.bin.y, 8, 8);
     blocks.push({ x: F.cairn.x - CAIRN_TRAY, y: F.cairn.y - 6, w: CAIRN_TRAY * 2, h: 12 });
+    if (F.lounge) {
+      const k = F.zoom / 2;
+      prop(F.lounge.sofa.x, F.lounge.sofa.y, SOFA_W * k, SOFA_D * k);
+      prop(F.lounge.lamp.x, F.lounge.lamp.y, 8, 8);
+    }
     for (const p of F.plants) blocks.push({ x: p.x - 9, y: p.y - 10, w: 18, h: 14 });
     return blocks;
   }
@@ -1719,6 +1728,32 @@ export class OfficeSim {
     w.say = null;
   }
 
+  /** Sitting on the sofa. */
+  resting(w: Worker): boolean {
+    return w.mode === "stay" && w.errand?.k === "rest";
+  }
+
+  /** A sofa seat nobody is in or on the way to. */
+  private freeSeat(): number | null {
+    const seats = this.floor.lounge?.seats ?? [];
+    const i = seats.findIndex((_, n) => ![...this.workers.values()].some((w) => w.errand?.k === "rest" && w.errand.seat === n));
+    return i < 0 ? null : i;
+  }
+
+  private sendToSofa(w: Worker): boolean {
+    const seat = this.freeSeat();
+    if (seat === null) return false;
+    this.sendTo(w, this.floor.lounge!.seats[seat].front, { k: "rest", seat });
+    return true;
+  }
+
+  /** Off the sofa and onto the floor in front of it, before walking anywhere. */
+  private standUp(w: Worker): void {
+    if (!this.resting(w) || w.errand?.k !== "rest") return;
+    const front = this.floor.lounge?.seats[w.errand.seat]?.front;
+    if (front) Object.assign(w, front);
+  }
+
   /** A worker reached the far end of an errand. */
   private arrive(w: Worker): void {
     const e = w.errand;
@@ -1728,6 +1763,16 @@ export class OfficeSim {
         this.brew();
         w.timer = 150;
         return;
+      case "rest": {
+        const seat = this.floor.lounge?.seats[e.seat];
+        if (!seat) return;
+        w.x = seat.at.x;
+        w.y = seat.at.y;
+        w.timer = 500 + Math.floor(this.rnd() * 600);
+        const company = [...this.workers.values()].some((o) => o !== w && this.resting(o));
+        w.say = { text: company ? this.gossip() || "HI!" : "AHH", t0: this.t };
+        return;
+      }
       case "chat":
         if (e.text) w.say = { text: e.text, t0: this.t };
         w.timer = (e.text ? sayDuration(e.text) : SAY_FRAMES) + 20;
@@ -2760,6 +2805,7 @@ export class OfficeSim {
     const atHome = Math.abs(w.x - home.x) < 0.5 && Math.abs(w.y - home.y) < 0.5;
     if (!atHome) {
       // Back from an errand, straight home across the fresh map.
+      this.standUp(w);
       w.path = this.workerPath(w, home);
       w.mode = "walk";
       w.homeward = true;
@@ -2799,6 +2845,8 @@ export class OfficeSim {
       const i = Math.floor(this.rnd() * plants);
       const at = this.plantSpot(i)!;
       this.sendTo(w, at, { k: "water", plant: i });
+    } else if (roll < 0.4 && this.sendToSofa(w)) {
+      return;
     } else if (roll < 0.7 || !others.length) {
       const spots = this.floor.spots.filter((s) => s.kind === "coffee" || s.kind === "cooler");
       const s = spots[Math.floor(this.rnd() * spots.length)];
@@ -2885,6 +2933,10 @@ export class OfficeSim {
     if (inRect(F.lightSwitch, lx, ly, 3)) return { k: "lights" };
     const win = F.windows.findIndex((r) => inRect(r, lx, ly, 1));
     if (win >= 0) return { k: "window", i: win };
+    if (F.lounge) {
+      const { sofa } = F.lounge, k = F.zoom / 2;
+      if (Math.abs(lx - sofa.x) < (SOFA_W / 2) * k && ly > sofa.y - 19 * k && ly < sofa.y + (SOFA_D / 2) * k) return { k: "sofa" };
+    }
     if (F.rug && inRect(F.rug, lx, ly)) return { k: "rug" };
     return null;
   }
@@ -2994,6 +3046,11 @@ export class OfficeSim {
         this.pops.push({ x: m.x, y: m.y, t0: this.t, label: "TIDY!" });
         return;
       }
+      case "sofa": {
+        const w = this.floor.lounge && !this.calm ? this.idleWorker(this.floor.lounge.sofa) : null;
+        if (w) this.sendToSofa(w);
+        return;
+      }
       case "rug": {
         const rug = this.floor.rug;
         if (rug && this.cat) {
@@ -3001,7 +3058,8 @@ export class OfficeSim {
           this.cat.bed = null;
           this.cat.stroll = null;
           this.cat.rugNap = true;
-          this.cat.dest = { x: Math.round(rug.x + rug.w / 2), y: Math.round(rug.y + rug.h / 2) };
+          // The end the sofa leaves free.
+          this.cat.dest = { x: Math.round(rug.x + rug.w * 0.12), y: Math.round(rug.y + rug.h * 0.55) };
           this.cat.path = this.freePath(this.cat, this.cat.dest);
           this.cat.mode = "walk";
         }
@@ -3254,6 +3312,8 @@ export class OfficeSim {
         const what = m?.kind === "mug" ? "KNOCKED MUG" : m?.kind === "spill" ? "COFFEE SPILL" : "LOOSE PAPER";
         return { text: `${what} · ${tap} TO TIDY`, rect: null };
       }
+      case "sofa":
+        return { text: `SOFA · ${tap} TO CALL A BREAK`, rect: null };
       case "rug":
         return { text: `WOVEN RUG · ${tap} TO CALL THE CAT`, rect: null };
       case "plant":

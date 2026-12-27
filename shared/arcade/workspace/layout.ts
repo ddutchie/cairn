@@ -9,6 +9,7 @@
  * its notes. Clicking a desk opens that project: its board, or its notes.
  */
 
+import { clip } from "../pixel/font";
 import type { OfficeCard, OfficeProject } from "./data";
 import { CONTRACTOR } from "./data";
 import { inRect, type Rect } from "../pixel/ui";
@@ -45,6 +46,9 @@ export const FRONT_STRIP = 44;
 /** Desk footprint on screen (voxel model at k=2). */
 export const DESK_PX_W = 40;
 export const DESK_PX_D = 18;
+/** The sofa's footprint in voxels. */
+export const SOFA_W = 46;
+export const SOFA_D = 14;
 
 export interface Desk {
   project: OfficeProject;
@@ -96,6 +100,8 @@ export interface FloorLayout {
   plants: Pt[];
   /** A rug on the spare floor below the desks, when there is a lot of it. */
   rug: Rect | null;
+  /** The sofa and lamp on that rug: `seats` are where people rest, `front` where they stand up to. */
+  lounge: { sofa: Pt; lamp: Pt; seats: { at: Pt; front: Pt }[] } | null;
   /** Errand spots: where a worker stands to use each machine. */
   spots: Spot[];
   /** The manager's hidden sliding door in the left wall (only drawn open while he peeks). */
@@ -236,6 +242,16 @@ export function layoutFloor(projects: readonly OfficeProject[], w: number, h: nu
   const rugH = Math.min(70, h - frontStrip - rugY - 4);
   const rugW = Math.min(160, w - 64);
   const rug = lounge && rugH >= 30 ? { x: Math.floor((w - rugW) / 2), y: rugY, w: rugW, h: rugH } : null;
+  // The sofa is as big as the people at this zoom; the cat keeps the rug's left end.
+  const sofa = rug ? { x: rug.x + (rug.w >> 1), y: rug.y + 16 } : null;
+  const loungeAt = sofa && {
+    sofa,
+    lamp: { x: sofa.x + Math.round((SOFA_W / 2) * k) + 9, y: sofa.y + 2 },
+    seats: [-1, 1].map((d) => {
+      const x = sofa.x + Math.round(d * 9.5 * k);
+      return { at: { x, y: sofa.y + Math.round(2 * k) }, front: { x, y: sofa.y + Math.round((SOFA_D / 2) * k) + 8 } };
+    }),
+  };
   const crew = staff(projects);
   const desks: Desk[] = list.map((p, j) => {
     const i = pg * perPage + j;
@@ -324,12 +340,13 @@ export function layoutFloor(projects: readonly OfficeProject[], w: number, h: nu
   const my = Math.max(WALL_H + 8, Math.round(h * 0.52) - 14);
   const manager = { x: 0, y: my, w: 10, h: 28 };
   const managerMat = { x: 8, y: my + 10, w: 16, h: 8 };
-  const janitorMat = { x: 4, y: h - 40, w: 13, h: 7 };
+  // Clear of the closet door, which stands open at night, and of the robot on its pad.
+  const janitorMat = { x: 9, y: Math.max(h - 62, my + 34), w: 16, h: 8 };
   // The main entrance in the right wall, mid-floor: desks never reach the
   // wall, so the doorway and its mat stay clear on any screen size.
   const entry = { x: w - 10, y: WALL_H + 44, w: 10, h: 30 };
   const entryMat = { x: w - 28, y: WALL_H + 55, w: 18, h: 8 };
-  return { w, h, zoom: g.z, desks, page: pg, pageCount, perPage, wall: { x: 0, y: 0, w, h: WALL_H }, doneBoard, clock, windows, coffee, cooler, bin, printer, cairn, lightSwitch, plants, rug, spots, manager, managerMat, janitorMat, entry, entryMat };
+  return { w, h, zoom: g.z, desks, page: pg, pageCount, perPage, wall: { x: 0, y: 0, w, h: WALL_H }, doneBoard, clock, windows, coffee, cooler, bin, printer, cairn, lightSwitch, plants, rug, lounge: loungeAt, spots, manager, managerMat, janitorMat, entry, entryMat };
 }
 
 /**
@@ -525,6 +542,8 @@ export function layoutDesk(p: OfficeProject, area: Rect, notesPage: number, done
 
 export interface WeekPin extends Rect {
   ref: Ref;
+  /** The title as it fits the card: two lines when the day has room. */
+  lines: string[];
   title: string;
   accent: string;
   priority: "low" | "medium" | "high" | "urgent";
@@ -557,6 +576,18 @@ export interface WeekView {
 }
 
 export const WEEK_PIN_H = 10;
+/** What a second line of title adds. */
+export const WEEK_PIN_LINE = 7;
+
+/** A week card's title: clear of the priority strip on its left and the project dot on its right. */
+function pinLines(title: string, w: number, max: number): string[] {
+  const chars = Math.max(1, Math.floor((w - 9) / 4));
+  if (title.length <= chars || max < 2) return [clip(title, chars)];
+  // Break between words where there is one; the second line runs under the dot.
+  const cut = title.lastIndexOf(" ", chars);
+  const at = cut > 0 ? cut : chars;
+  return [title.slice(0, at), clip(title.slice(at).trimStart(), Math.max(1, Math.floor((w - 6) / 4)))];
+}
 
 /** Seven day cork boards across the top two thirds (or 3 on narrow phones), the red overdue tray along the bottom. */
 export function layoutWeek(
@@ -579,11 +610,20 @@ export function layoutWeek(
     const head = { x, y: area.y, w: cw, h: 11 };
     const room = Math.max(0, Math.floor((topH - 11 - 4) / (WEEK_PIN_H + 2)));
     const shown = d.cards.slice(0, Math.max(0, room - (d.cards.length > room ? 1 : 0)));
+    // Long titles take a second line, unless that would push cards off the day.
+    const roomy = shown.length === d.cards.length && shown.length * (WEEK_PIN_H + WEEK_PIN_LINE + 2) <= topH - 11 - 4;
+    let py = area.y + 11 + 2;
+    const pins = shown.map((c) => {
+      const lines = pinLines(c.title, cw - 4, roomy ? 2 : 1);
+      const pin = { ...c, lines, x: x + 2, y: py, w: cw - 4, h: WEEK_PIN_H + (lines.length - 1) * WEEK_PIN_LINE };
+      py += pin.h + 2;
+      return pin;
+    });
     return {
       ...d,
       rect,
       head,
-      pins: shown.map((c, k) => ({ ...c, x: x + 2, y: area.y + 11 + 2 + k * (WEEK_PIN_H + 2), w: cw - 4, h: WEEK_PIN_H })),
+      pins,
       more: d.cards.length - shown.length,
     };
   });
@@ -603,7 +643,7 @@ export function layoutWeek(
       rect: tray,
       pins: shown.map((c, k) => {
         const r = Math.floor(k / perRow), q = k % perRow;
-        return { ...c, x: tray.x + 4 + q * (pinW + gap), y: tray.y + 12 + r * (WEEK_PIN_H + 2), w: pinW, h: WEEK_PIN_H };
+        return { ...c, lines: pinLines(c.title, pinW, 1), x: tray.x + 4 + q * (pinW + gap), y: tray.y + 12 + r * (WEEK_PIN_H + 2), w: pinW, h: WEEK_PIN_H };
       }),
       more: overdue.length - shown.length,
     },

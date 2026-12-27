@@ -75,7 +75,11 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
   }
 
   toImage(): HTMLCanvasElement {
-    return this.canvas;
+    const copy = document.createElement("canvas");
+    copy.width = this.W;
+    copy.height = this.H;
+    copy.getContext("2d")!.drawImage(this.canvas, 0, 0);
+    return copy;
   }
 
   drawRect(x: number, y: number, w: number, h: number, color: string, alpha = 1): void {

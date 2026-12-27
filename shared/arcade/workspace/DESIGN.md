@@ -44,6 +44,13 @@ A change for an id an agent just touched (named in a `tool/call`'s arguments or 
 - **NEEDS YOU.** An approval or a question turns the tag amber, raises the robot's hand and lights the floor under it. The footer says so in every view, and a click there or on the robot opens that session. Amber means this and nothing else.
 - On the phone there are no session events, so its robot only does chores.
 
+## Getting about
+
+- **Figures.** `buildPerson(look, pose)` builds each pose. A walk mostly sideways uses the `side` figure, deeper and narrower, because the front-on one is a thin post from there; robots have one too. Walkers step left, pass, right, pass (`walkFrame`), arms against legs, and rise on the pass.
+- **The lounge.** A floor with room for a rug gets a sofa and lamp on it. Two people can rest there, one to a seat (`rest` errand), and a tap on the sofa calls someone over. The cat keeps the rug's left end.
+- **Changes of view** take 16 frames, drawn as the last frame of the old view leaving over the new one, which already takes taps: closing in on a desk and drawing back from it, the week wall coming down like a blind, desks and pages sliding the way the arrows go. None with Reduce Motion.
+- **Week cards** put a long title on two lines when every card of the day still fits.
+
 ## The pace of work
 
 `energy(project)` runs from 1 (an agent is on it, or something in it changed in the last ten minutes) down to 0 two hours later, from the newest `updatedAt` of its cards and notes (`activeAt`). People type in bursts, longer and quicker at a busy desk; its screen scrolls at the same pace, and goes to a drifting dot when the project is quiet or its person is away. People are at their desks about four fifths of the time: a break is a spin, a stretch or nothing more often than an errand.

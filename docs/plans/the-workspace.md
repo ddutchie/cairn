@@ -149,6 +149,6 @@ A toggle (tab on the HUD) swaps the floor for **the week**:
 ## Next: polish
 
 1. **Follow real work (built 2026-12-27).** Agents, pace, people at their desks.
-2. **Visual fixes.** People and robots turn into thin posts side-on; a proper walk cycle; the clipped "< OFFICE" button and JAN mat; week card titles running under the project dot; a use for the empty lower floor; transitions into desks and the week wall.
+2. **Visual fixes (built 2026-12-27).** Side-on figures and a walk cycle, a lounge on the lower floor, changes of view, clipped labels and week titles.
 3. **Finished work.** Someone carries a finished card to the board and pins it; a "while you were away" recap; the day leaves traces that the cleaner clears overnight.
 4. **Good to leave open.** Quiet sound, an ambient mode without header and footer, a lower frame rate when little moves.

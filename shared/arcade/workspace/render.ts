@@ -12,8 +12,8 @@ import { INK, PixelPainter, type AtlasHandle, type PixelBackend } from "../pixel
 import type { Model } from "../pixel/models";
 import { rgb } from "../pixel/terrain";
 import { assigneeLabel, type OfficeCard } from "./data";
-import { CAIRN_TRAY, COL_HEAD, type Desk, type Rect } from "./layout";
-import { buildDesk, buildPerson, BIN, CAIRN_STONE_MODELS, CARRY_BROOM, CARRY_CAN, CARRY_MUG, CARRY_PAPER, CARRY_STONE, CAT, CAT_ASLEEP, CHAIR, COFFEE, COOLER, deskKey, PLANTER_BONSAI, PLANTER_BUSH, PLANTER_TALL, PRINTER, buildRobot, ROBOT_LIGHTS } from "./models";
+import { CAIRN_TRAY, COL_HEAD, WEEK_PIN_LINE, type Desk, type Rect, type WeekPin } from "./layout";
+import { buildDesk, buildPerson, BIN, CAIRN_STONE_MODELS, CARRY_BROOM, CARRY_CAN, CARRY_MUG, CARRY_PAPER, CARRY_STONE, CAT, CAT_ASLEEP, CHAIR, COFFEE, COOLER, deskKey, PLANTER_BONSAI, PLANTER_BUSH, PLANTER_TALL, LAMP, PRINTER, buildRobot, ROBOT_LIGHTS, SOFA } from "./models";
 import { POSE_LABEL } from "./agents";
 import { CAIRN_FALL, CAIRN_SWAY, cairnStone, planterKind, cleanerLook, CLOCK_ZOOM, lookKey, managerLook, PARTY_FRAMES, PRINT_FRAMES, type Janitor, type OfficeSim, type Robot, type Worker } from "./sim";
 
@@ -28,6 +28,15 @@ const GLOW = "#8fe0ff";
 const TEXT = "#e8ecf4";
 const TEXT_DIM = "#8a93a8";
 const HOVER = "#ffe066";
+/** How sideways a walk must be for the side-on figure. */
+const SIDE_ON = 0.7;
+/** Left foot, passing, right foot, passing: up on the passing frames. */
+function walkFrame(walking: boolean, t: number): { bob: number; stride: 0 | 1 | 2 } {
+  const f = walking ? Math.floor(t / 7) % 4 : 1;
+  return { bob: walking ? f % 2 : 0, stride: f === 0 ? 1 : f === 2 ? 2 : 0 };
+}
+/** Frames a change of view takes. */
+const VIEW_FRAMES = 16;
 /** Waiting on you: used for nothing else in the room. */
 const ASK = "#ffb340";
 const CORK = "#b98e5a";
@@ -91,7 +100,7 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     const W = sim.area.w;
     const H = Math.max(1, sim.area.h - F.wall.h);
     const level = Math.round(day * 20) / 20;
-    const key = `${W}x${H}|${level}|${sim.raining ? 1 : 0}|${F.windows.map((w, i) => `${w.x},${w.w},${sim.blinds.has(i) ? 1 : 0}`).join(";")}|${F.plants.map((p) => p.x).join(",")}|${F.rug ? `${F.rug.y},${F.rug.h}` : ""}|${F.cairn.x},${F.cairn.y}`;
+    const key = `${W}x${H}|${level}|${sim.raining ? 1 : 0}|${F.windows.map((w, i) => `${w.x},${w.w},${sim.blinds.has(i) ? 1 : 0}`).join(";")}|${F.plants.map((p) => p.x).join(",")}|${F.rug ? `${F.rug.x},${F.rug.y},${F.rug.w},${F.rug.h}` : ""}|${F.cairn.x},${F.cairn.y}`;
     if (this.floorImg?.key === key) return this.floorImg.img;
     const px = new Uint8Array(W * H * 4);
     const fillRgb = (x: number, y: number, w: number, h: number, c: readonly [number, number, number], alpha = 1) => {
@@ -165,7 +174,8 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
         fill(xx, y - 2, 1, 2, "#e8d8b0");
         fill(xx, y + h, 1, 2, "#e8d8b0");
       }
-      const cx = x + (w >> 1), cy = y + (h >> 1);
+      // The cairn emblem, at the end the sofa and the cat leave free.
+      const cx = x + w - 17, cy = y + (h >> 1);
       fill(cx - 7, cy + 3, 14, 4, "#d8ccb0");
       fill(cx - 5, cy - 1, 10, 4, "#efe4c8");
       fill(cx - 3, cy - 5, 6, 4, "#d8ccb0");
@@ -371,11 +381,12 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     const lights = sim.floor.desks
       .filter((d) => d.holder || sim.agentAt(d))
       .map((d) => ({ x: d.cx, y: d.cy - 6 * s, lx: d.cx + 14 * s, ly: d.cy - 7 * s }));
+    const standing = sim.floor.lounge?.lamp ?? null;
     const level = Math.round(dark * 20) / 20;
     // Daylight through the open windows cuts through the gloom too (lights off by day, dusk).
     const sun = Math.round(sim.daylight * 20) / 20;
     const wins = sun > 0 ? sim.floor.windows.filter((_, i) => !sim.blinds.has(i)) : [];
-    const key = `${a.w}x${a.h}|${s}|${level}|${sun}|${lights.map((l) => `${l.x},${l.y}`).join(";")}|${wins.map((w) => w.x).join(",")}`;
+    const key = `${a.w}x${a.h}|${s}|${level}|${sun}|${lights.map((l) => `${l.x},${l.y}`).join(";")}|${wins.map((w) => w.x).join(",")}|${standing ? `${standing.x},${standing.y}` : ""}`;
     if (this.night?.key === key) return this.night.img;
     const W = a.w;
     const H = a.h;
@@ -404,6 +415,10 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
           const ldy = cy - l.ly;
           const ld = Math.hypot(ldx, ldy) / RL;
           if (ld < 1) lampLit = Math.max(lampLit, (1 - ld) * 0.92);
+        }
+        if (standing) {
+          const d = Math.hypot((cx - standing.x) / 1.2, cy - (standing.y - 12 * s)) / (44 * s);
+          if (d < 1) lampLit = Math.max(lampLit, (1 - d) * 0.95);
         }
         // The window itself, and its beam falling forward and to the right (as on the floor).
         let sunLit = 0;
@@ -456,12 +471,80 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     return img;
   }
 
+  /** The view on screen, and the last frame of the one before while it leaves. */
+  private view: { focus: number | null; week: boolean; page: number; size: string } | null = null;
+  private leaving: { img: Img; from: NonNullable<OfficeRenderer["view"]>; t0: number } | null = null;
+
+  /** Notice a change of view while the old one is still on the surface, and keep a copy of it. */
+  private trackView(): void {
+    const sim = this.sim;
+    const a = sim.area;
+    const now = { focus: sim.focus, week: sim.focus === null && sim.week, page: sim.page, size: `${this.W}x${this.H}:${a.w}x${a.h}` };
+    const was = this.view;
+    this.view = now;
+    if (!was || was.size !== now.size || sim.calm) {
+      this.leaving = null;
+      return;
+    }
+    // Going to a desk or back can turn the page underneath: that alone is no change.
+    if (was.focus === now.focus && was.week === now.week && (was.page === now.page || now.focus !== null || now.week)) return;
+    this.leaving = { img: this.surface.toImage(), from: was, t0: sim.t };
+  }
+
+  /**
+   * The old view leaving over the new one: closing in on a desk, drawing back from it, the week wall
+   * coming down like a blind and going up again, or the next desk or page sliding across.
+   */
+  private drawLeaving(): void {
+    const l = this.leaving, now = this.view;
+    if (!l || !now) return;
+    const sim = this.sim;
+    const p = (sim.t - l.t0) / VIEW_FRAMES;
+    if (p >= 1) {
+      this.leaving = null;
+      return;
+    }
+    const a = sim.area;
+    const e = 1 - (1 - p) ** 3;
+    const { img, from } = l;
+    this.clip(a.x, a.y, a.w, a.h, () => {
+      if (from.week !== now.week) {
+        // Down over the floor, or up off it.
+        const edge = Math.round(a.h * (now.week ? e : 1 - e));
+        if (now.week) this.imageRect(img, a.x, a.y + edge, a.w, a.h - edge, a.x, a.y + edge, a.w, a.h - edge);
+        else this.imageRect(img, a.x, a.y + a.h - edge, a.w, edge, a.x, a.y, a.w, edge);
+        this.rect(a.x, a.y + edge, a.w, 2, "#5e432b");
+        this.rect(a.x, a.y + edge + 2, a.w, 3, INK, 0.3);
+      } else if (from.focus === null || now.focus === null) {
+        // The part of the floor the desk fills, at the shape of the whole view.
+        const d = sim.floor.desks.find((q) => q.index === (now.focus ?? from.focus));
+        const w = a.w * 0.24, h = a.h * 0.24;
+        const cx = a.x + (d ? d.cx : a.w / 2), cy = a.y + (d ? d.cy : a.h / 2);
+        const at = (k: number): Rect => ({ x: a.x + (cx - w / 2 - a.x) * k, y: a.y + (cy - h / 2 - a.y) * k, w: a.w + (w - a.w) * k, h: a.h + (h - a.h) * k });
+        const r = at(e);
+        if (from.focus === null) {
+          const x = Math.max(a.x, Math.min(a.x + a.w - r.w, r.x)), y = Math.max(a.y, Math.min(a.y + a.h - r.h, r.y));
+          this.imageRect(img, x, y, r.w, r.h, a.x, a.y, a.w, a.h, 1 - p);
+        } else this.imageRect(img, a.x, a.y, a.w, a.h, Math.round(r.x), Math.round(r.y), Math.round(r.w), Math.round(r.h), 1 - p * p);
+      } else {
+        // The way the arrows go, the short way round from last to first.
+        const [to, was, n] = now.focus !== null ? [now.focus, from.focus!, sim.projects.length] : [now.page, from.page, sim.floor.pageCount];
+        const next = n > 2 ? (to - was + n) % n <= n / 2 : to > was;
+        const dx = Math.round((next ? -1 : 1) * a.w * e);
+        this.image(img, dx, 0);
+        this.rect(next ? a.x + a.w + dx : a.x + dx - 3, a.y, 3, a.h, INK, 0.3);
+      }
+    });
+  }
+
   draw(): Frame {
     const sim = this.sim;
+    this.trackView();
     this.clear(BG);
     if (sim.focus === null && sim.week) this.drawWeek();
     else if (sim.focus === null) this.drawFloor();
     else this.drawOpenDesk();
+    this.drawLeaving();
     this.drawBubble();
     this.drawBoardPanel();
     this.drawHeader();
@@ -733,7 +816,7 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       this.rect(c.head.x, c.head.y, c.head.w, c.head.h, c.isToday ? "#ffe066" : "#8f6a40");
       const label = clip(c.label, Math.floor(c.head.w / 4) - 1);
       this.text(label, c.head.x + 3, c.head.y + 2, c.isToday ? "#1d2232" : TEXT, 1, null);
-      for (const p of c.pins) this.drawPin(p.x, p.y, p.w, p.title, p.accent, p.priority);
+      for (const p of c.pins) this.drawPin(p);
       if (c.more > 0) this.text(`+${c.more}`, c.rect.x + 3, c.rect.y + c.rect.h - 9, TEXT_DIM, 1, null);
     }
     const t = v.tray;
@@ -741,16 +824,16 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     this.rect(t.rect.x, t.rect.y, t.rect.w, 11, "#d9483b");
     const over = `OVERDUE ${t.pins.length + t.more}`;
     this.text(clip(over, Math.floor(t.rect.w / 4) - 1), t.rect.x + 3, t.rect.y + 2, "#ffffff", 1, null);
-    for (const p of t.pins) this.drawPin(p.x, p.y, p.w, p.title, p.accent, p.priority);
+    for (const p of t.pins) this.drawPin(p);
     if (t.more > 0) this.text(`+${t.more}`, t.rect.x + t.rect.w - 20, t.rect.y + t.rect.h - 9, TEXT, 1, null);
   }
 
-  private drawPin(x: number, y: number, w: number, title: string, accent: string, priority: "low" | "medium" | "high" | "urgent"): void {
+  private drawPin({ x, y, w, h, lines, accent, priority }: WeekPin): void {
     const pal = PRIORITY_PAL[priority];
-    this.rect(x, y, w, 10, "#efe8d6");
-    this.rect(x, y, 3, 10, pal.h);
+    this.rect(x, y, w, h, "#efe8d6");
+    this.rect(x, y, 3, h, pal.h);
     this.rect(x, y, w, 1, "#ffffff", 0.5);
-    this.text(clip(title, Math.floor((w - 6) / 4)), x + 5, y + 2, INK, 1, null);
+    lines.forEach((line, i) => this.text(line, x + 5, y + 2 + i * WEEK_PIN_LINE, INK, 1, null));
     this.rect(x + w - 4, y + 1, 3, 3, accent);
   }
 
@@ -836,6 +919,20 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       prop(this.atlas("cooler", () => COOLER), F.cooler.x, F.cooler.y);
       prop(this.atlas("bin", () => BIN), F.bin.x, F.bin.y);
       prop(this.atlas("printer", () => PRINTER), F.printer.x + prShake, F.printer.y);
+      if (F.lounge) {
+        const { sofa, lamp } = F.lounge;
+        const k = F.zoom / 2;
+        for (const [key, model, p] of [["sofa", SOFA, sofa], ["lamp", LAMP, lamp]] as const) {
+          items.push({
+            y: p.y,
+            draw: () => {
+              const m = this.atlas(key, () => model);
+              this.shadow(m, ox + p.x, oy + p.y, 0, 2, 2, 0.3, k);
+              this.stack(m, ox + p.x, oy + p.y, 0, { k });
+            },
+          });
+        }
+      }
       items.push({ y: F.cairn.y, draw: () => this.drawCairn(ox + F.cairn.x, oy + F.cairn.y) });
       // Transient floor messes: knocked mugs, loose desk sheets, coffee spills.
       for (const m of sim.messes) {
@@ -1108,7 +1205,7 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     }
     // He stands in the doorway facing the room (+x), hopping for PARKOUR.
     if (peeking) {
-      const m = this.atlas("manager", () => buildPerson(managerLook(), false, false));
+      const m = this.atlas("manager", () => buildPerson(managerLook(), { side: true }));
       const hopAge = sim.t - sim.manager.hop;
       const hop = !sim.calm && hopAge >= 0 && hopAge < PARTY_FRAMES ? Math.round(Math.abs(Math.sin(hopAge / 5)) * 3) : 0;
       const fx = mx + 6, fy = my + M.h - 4 - hop;
@@ -1297,7 +1394,9 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     const sim = this.sim;
     const sitting = w.mode === "sit";
     const walking = w.mode === "walk";
-    const bob = walking ? (Math.floor(sim.t / 7) % 2) : 0;
+    const { bob, stride } = walkFrame(walking, sim.t + (hashId(w.holder) % 28));
+    const sideOn = walking && Math.abs(w.dx) > SIDE_ON;
+    const resting = sim.resting(w);
     // Celebrations hop; stretch breaks gently lift shoulders; chair spins rotate 360°.
     const hopAge = sim.t - w.hop;
     const hop = !sim.calm && hopAge >= 0 && hopAge < PARTY_FRAMES ? Math.round(Math.abs(Math.sin(hopAge / 5)) * 3) : 0;
@@ -1325,7 +1424,9 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       else if (e.k === "coffee" && w.homeward) propModel = { key: "carry-mug", model: CARRY_MUG, lift: Math.round(6.5 * z), steam: true };
     }
     const typing = sim.typing(w);
-    const m = this.atlas(`p:${lookKey(w.look)}:${sitting ? 1 : 0}:${propModel ? 1 : 0}:${typing}`, () => buildPerson(w.look, sitting, !!propModel, typing));
+    const m = this.atlas(`p:${lookKey(w.look)}:${sitting ? 1 : 0}:${propModel ? 1 : 0}:${typing}:${stride}:${sideOn ? 1 : 0}:${resting ? 1 : 0}`, () =>
+      buildPerson(w.look, { sit: sitting, carry: !!propModel, typing, stride, side: sideOn, rest: resting }),
+    );
 
     const fx = Math.sin(ang);
     const fy = -Math.cos(ang);
@@ -1346,7 +1447,7 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     };
 
     if (propModel && fy < -0.35) drawCarried();
-    this.drawTwoShadow(m, x, oy + w.y, ang, z, z, s);
+    if (!resting) this.drawTwoShadow(m, x, oy + w.y, ang, z, z, s);
     this.stack(m, x, sitting ? y - Math.round(1.5 * z) : y, ang, { k: s });
     if (propModel && fy >= -0.35) drawCarried();
 
@@ -1365,9 +1466,10 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
 
   private drawJanitor(j: Janitor, ox: number, oy: number): void {
     const sim = this.sim;
-    const m = this.atlas("cleaner:carry", () => buildPerson(cleanerLook(), false, true));
     const walking = j.mode !== "sweep";
-    const bob = walking ? Math.floor(sim.t / 7) % 2 : 0;
+    const { bob, stride } = walkFrame(walking, sim.t);
+    const side = walking && Math.abs(j.dx) > SIDE_ON;
+    const m = this.atlas(`cleaner:${stride}:${side ? 1 : 0}`, () => buildPerson(cleanerLook(), { carry: true, stride, side }));
     const ang = walking ? Math.atan2(j.dx, -j.dy) : Math.PI;
     const z = sim.floor.zoom;
     const s = z / 2;
@@ -1503,8 +1605,9 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     const [light, glow] = ROBOT_LIGHTS[r.n % ROBOT_LIGHTS.length];
     // Asking, the hand goes up and down like someone trying to be seen.
     const raised = pose === "ask" && (sim.calm || sim.t % 80 < 56);
-    const m = this.atlas(`robot:${r.n}:${raised ? 1 : 0}`, () => buildRobot(light, glow, raised));
     const walking = r.mode === "walk";
+    const side = walking && Math.abs(r.dx) > SIDE_ON;
+    const m = this.atlas(`robot:${r.n}:${raised ? 1 : 0}:${side ? 1 : 0}`, () => buildRobot(light, glow, raised, side));
     const bob = walking ? Math.floor(sim.t / 7) % 2 : 0;
     // Walking, it faces where it goes; working, its desk; waiting (or needing you), the room.
     const ang = walking ? Math.atan2(r.dx, -r.dy) : r.mode === "idle" || pose === "ask" || pose === "done" || pose === "stopped" ? Math.PI : 0;
