@@ -36,9 +36,9 @@ export interface Isle {
   links: number[];
   orphan: boolean;
   charted: boolean;
-  /** Landed on and walked all four steps this voyage. */
+  /** Landed on this voyage. */
   explored: boolean;
-  /** Note length, for expedition treasure. */
+  /** Note length: a longer note holds more gold. */
   words: number;
   biome: BiomeName;
   lift: number;
