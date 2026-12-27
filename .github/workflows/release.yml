@@ -12,6 +12,9 @@ env:
   ELECTRON_CACHE: ${{ github.workspace }}/.cache/electron
   ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.cache/electron-builder
   PKG_CACHE_PATH: ${{ github.workspace }}/.cache/pkg
+  # onnxruntime-node's install script otherwise downloads NVIDIA (CUDA) libraries on Linux x64,
+  # which Cairn never uses. That download timed out and failed the v3.3.10 Linux build.
+  ONNXRUNTIME_NODE_INSTALL: skip
 
 jobs:
   # ── Create the GitHub Release with changelog body ─────────────────────────
