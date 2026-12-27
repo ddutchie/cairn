@@ -20,6 +20,7 @@ import { CONTRACTOR, DEMO_OFFICE, assigneeLabel, officeTitle, PLANT_MILESTONE, t
 import { burstLabel, diffOffice, FLURRY, groupChanges, type Burst, type OfficeChange } from "./events";
 import { CAIRN_TRAY, SOFA_D, SOFA_W, inRect, layoutDesk, layoutFloor, layoutWeek, routeFree, type Desk, type DeskTab, type DeskView, type FloorLayout, type Pt, type Rect, type Ref, type SpotKind, type WeekView } from "./layout";
 import { bucketWeek, toDateKey, weekDates, withDemoDates, type WeekDay } from "./week";
+import { AWAY_MS, makeRecap, recapLine, seeOffice, type OfficeSeen, type Recap } from "./recap";
 import { projectOfRef, type AgentStep, type AgentTask, type RobotPose, doingFor, POSE_LABEL } from "./agents";
 import { type Look, lookFor, castLooks, workerKey } from "./character-looks";
 
@@ -35,6 +36,8 @@ export interface OfficeSpec {
   seed?: number;
   /** Previously unlocked decor (host-persisted); new unlocks set decorDirty. */
   decor?: string[];
+  /** The office when this device last saw you in it (host-persisted); updates set seenDirty. */
+  seen?: OfficeSeen | null;
   /** Wall-clock source for the clock and daylight (tests pass a fixed one). */
   clock?: () => Date;
 }
@@ -58,6 +61,8 @@ export interface Worker {
   /** Walking out through the entrance at dusk, or in from it at dawn. */
   leaving: boolean;
   arriving: boolean;
+  /** Leaving by day: their last card here is finished. */
+  off?: boolean;
   /** Last walking direction, for facing. */
   dx: number;
   dy: number;
@@ -90,6 +95,8 @@ export type Errand =
   | { k: "visit"; desk: number }
   | { k: "stack" }
   | { k: "rest"; seat: number }
+  /** Taking `n` finished cards to the done board. */
+  | { k: "pin"; project: string; n: number; color: string }
   | { k: "unjam"; project: string }
   | { k: "tidy"; messId: number };
 
@@ -112,8 +119,16 @@ export interface Janitor extends Walker {
   fetch: Paper | null;
   /** Non-paper floor mess (spill/mug/loose sheets) it is sweeping up. */
   fetchMess: Mess | null;
+  fetchTrace?: Trace | null;
   say: { text: string; t0: number } | null;
   layoutKey: string;
+}
+
+/** A small thing the day left on the floor, for the night cleaner. */
+export interface Trace {
+  k: "scrap" | "crumbs" | "leaf";
+  x: number;
+  y: number;
 }
 
 /** The manager: peeks out of his office door by day with a pep talk, gone at night. */
@@ -161,7 +176,10 @@ export interface Cat extends Walker {
 export interface BoardPanel {
   rect: Rect;
   title: string;
-  rows: { index: number; name: string; n: number; accent: string; rect: Rect }[];
+  /** What the right-hand column says: a count, or the recap's "3 DONE · 1 NEW". */
+  rows: { index: number; name: string; n: string; accent: string; rect: Rect }[];
+  /** Finished tasks' titles under the rows (the recap). */
+  done?: { text: string; x: number; y: number }[];
 }
 
 /**
@@ -324,6 +342,14 @@ const DEMO_ENERGY = 0.6;
 const HEADER = 13;
 const FX_CAP = 24;
 const FRESH_FRAMES = 150;
+/** People taking finished cards to the board at once; more fly there. */
+const MAX_PINNERS = 3;
+/** Slips kept on the done board. */
+const MAX_PINNED = 8;
+/** Things on the floor at the end of a day. */
+export const MAX_TRACES = 10;
+/** How stale the "last saw you" snapshot may get while you're here. */
+const SEEN_EVERY = 60_000;
 /** Done cards that earn a project its plant (kept once unlocked). */
 export { PLANT_MILESTONE } from "./data";
 /** Extra plants on the floor, at most (two corners are always there). */
@@ -598,6 +624,19 @@ export class OfficeSim {
   raining = false;
   /** The done board's per-project list, while open. */
   boardPanel: BoardPanel | null = null;
+  /** Finished work pinned to the done board, as its projects' colours, newest last. */
+  pinned: string[] = [];
+  /** What the day left on the floor. */
+  traces: Trace[] = [];
+  /** What changed while you were away, until you've read it. */
+  recap: Recap | null = null;
+  recapPanel: BoardPanel | null = null;
+  seen: OfficeSeen | null = null;
+  /** `seen` changed: the host persists it. */
+  seenDirty = false;
+  private seenData: OfficeData | null = null;
+  /** The traces' own randomness, so they don't disturb anything else. */
+  private readonly traceRnd: () => number;
   /** Decor the last layout unlocked (for the milestone celebration). */
   private unlocked: string[] = [];
   private lastFocus: number | null = null;
@@ -615,6 +654,7 @@ export class OfficeSim {
     this.batch = new ParticleBatch(mulberry32((spec.seed ?? 7) ^ 0x9e3779b9), 96);
     this.clock = spec.clock ?? (() => new Date());
     this.weekAnchor = this.clock();
+    this.traceRnd = mulberry32((spec.seed ?? 7) ^ 0x51ed270b);
     this.decor = new Set((spec.decor ?? []).filter((id) => !DEMO_PLANTS.includes(id)));
     if (spec.best && spec.best > this.cairn.best) this.cairn.best = Math.floor(spec.best);
     this.best = this.cairn.best;
@@ -622,6 +662,8 @@ export class OfficeSim {
     this.layout();
     this.wasNight = this.night;
     this.booted = true;
+    this.litterSoFar();
+    if (spec.seen !== undefined) this.setSeen(spec.seen);
   }
 
   /** After hours the office is empty: everyone went home (the robot keeps working). */
@@ -647,6 +689,13 @@ export class OfficeSim {
     let overdue = 0;
     for (const p of this.projects) for (const c of p.cards) if (c.overdue) overdue++;
     return { done: this.projects.reduce((s, p) => s + this.doneCount(p), 0), overdue };
+  }
+
+  /** The count on the wall: cards still on their way there don't show yet. */
+  get boardShown(): number {
+    let coming = 0;
+    for (const w of this.workers.values()) if (w.errand?.k === "pin" && w.mode === "walk" && !w.homeward && !w.leaving) coming += w.errand.n;
+    return Math.max(0, this.boardStats.done - coming);
   }
 
   get donePeriod(): string {
@@ -753,7 +802,8 @@ export class OfficeSim {
     const prev = this.data;
     this.data = d.projects.length ? d : DEMO_OFFICE;
     this.lastChanges = diffOffice(prev, this.data);
-    this.react(this.lastChanges);
+    const finished = this.react(this.lastChanges);
+    const finishers = this.finishers(prev, finished);
     if (was) {
       const i = this.projects.findIndex((p) => p.id === was);
       this.focus = i >= 0 ? i : null;
@@ -763,6 +813,8 @@ export class OfficeSim {
     this.bubble = null;
     this.boardPanel = null;
     this.layout();
+    this.staying.clear();
+    this.deliver(finished, finishers);
     // Something worth a high five: a column cleared, or a project earned its planter.
     if (this.lastChanges.length) {
       const earned = this.unlocked.map((id) => this.projects.find((p) => plantId(p.id) === id)).find((p) => p);
@@ -770,7 +822,181 @@ export class OfficeSim {
       if (earned) this.celebrate(earned.id, "MILESTONE!");
       else if (cleared) this.celebrate(cleared, "HIGH FIVE!");
     }
-    if (this.pointer) this.move(this.pointer.x, this.pointer.y);
+    if (this.pointer) this.hover = this.describe(this.hit(this.pointer.x, this.pointer.y));
+  }
+
+  /** People who just finished a card, and their project's desk now: the next layout keeps them until they've left. */
+  private readonly staying = new Map<Worker, number>();
+
+  /** Who finished each project's cards, found while they still have their desk. */
+  private finishers(prev: OfficeData, finished: readonly Burst[]): Map<string, Worker[]> {
+    const out = new Map<string, Worker[]>();
+    if (this.calm || this.night) return out;
+    for (const b of finished) {
+      const index = prev.projects.findIndex((p) => p.id === b.project);
+      const cards = prev.projects[index]?.cards.filter((c) => b.ids.includes(c.id)) ?? [];
+      const now = this.projects.findIndex((p) => p.id === b.project);
+      const mine = [...this.workers.values()].filter((w) => w.desk === index && !w.leaving && !w.arriving && cards.some((c) => (c.assignee ?? CONTRACTOR) === w.holder));
+      for (const w of mine) if (now === index || (now >= 0 && w.holder !== CONTRACTOR)) this.staying.set(w, now);
+      out.set(b.project, mine);
+    }
+    return out;
+  }
+
+  /** Finished cards go to the done board: whoever finished them takes them, else someone free, else they fly. */
+  private deliver(finished: readonly Burst[], finishers: ReadonlyMap<string, Worker[]>): void {
+    const F = this.floor;
+    const here = new Set(this.workers.values());
+    for (const b of finished) {
+      const color = this.projects.find((p) => p.id === b.project)?.accent ?? "#7cc46a";
+      const desk = F.desks.find((d) => d.project.id === b.project);
+      const pinners = [...here].filter((w) => w.errand?.k === "pin").length;
+      const free = (w: Worker) => here.has(w) && (w.mode === "sit" || w.mode === "stay") && !w.errand && !w.late && !!this.deskFor(w);
+      // They may be on their way to their next desk already: the card comes first.
+      const theirs = (finishers.get(b.project) ?? []).find((w) => here.has(w) && !w.errand && !w.leaving && !w.arriving && !!this.deskFor(w));
+      const who =
+        this.calm || this.night || !desk || pinners >= MAX_PINNERS
+          ? null
+          : (theirs ?? [...here].find((w) => w.desk === desk.index && free(w)) ?? this.idleWorker({ x: desk.cx, y: desk.cy }));
+      if (who) {
+        this.sendTo(who, { x: F.doneBoard.x + F.doneBoard.w / 2 + [0, -17, 17][pinners], y: F.wall.h + 18 }, { k: "pin", project: b.project, n: b.ids.length, color });
+        const title = b.title ?? "";
+        who.say = { text: b.ids.length > 1 ? `${b.ids.length} DONE!` : title || "DONE!", t0: this.t };
+      } else {
+        for (let i = 0; i < Math.min(3, b.ids.length, FX_CAP - this.fx.length); i++) this.fx.push({ k: "paper", project: b.project, text: "", color, t0: this.t, life: 70, to: "board", delay: i * 10 });
+        this.pin(color, b.ids.length);
+        this.boardPulse = this.t + 60;
+      }
+      if (desk) this.scrapBy(desk);
+    }
+    // Finished here, with nothing to carry: they go home.
+    for (const list of finishers.values()) for (const w of list) if (here.has(w) && w.errand?.k !== "pin" && !this.belongs(w)) this.goHome(w);
+  }
+
+  private pin(color: string, n: number): void {
+    for (let i = 0; i < Math.min(n, MAX_PINNED); i++) this.pinned.push(color);
+    if (this.pinned.length > MAX_PINNED) this.pinned.splice(0, this.pinned.length - MAX_PINNED);
+  }
+
+  /** Whether the desk they're at is still theirs. */
+  private belongs(w: Worker): boolean {
+    const d = this.deskFor(w);
+    return !!d && (w.spot === "seat" ? d.holder : d.visitor) === w.holder;
+  }
+
+  /** Out through the entrance by day. */
+  private goHome(w: Worker): void {
+    this.standUp(w);
+    const at = this.entryDoor();
+    Object.assign(w, { leaving: true, off: true, arriving: false, homeward: false, errand: null, dest: { x: at.x, y: at.y }, path: this.workerPath(w, at), mode: "walk" as const });
+  }
+
+  // ── What the day leaves behind ────────────────────────────────────────
+
+  /** Drop something small near a point, on open floor. */
+  private litter(k: Trace["k"], x: number, y: number): void {
+    if (this.night || this.traces.length >= MAX_TRACES) return;
+    const F = this.floor;
+    const blocks = [...this.propBlocks(), ...F.desks.map((d) => d.hit)];
+    for (let i = 0; i < 8; i++) {
+      const r = 6 + i * 3;
+      const at = { x: Math.round(x + (this.traceRnd() - 0.5) * 2 * r), y: Math.round(y + (this.traceRnd() - 0.5) * r) };
+      if (at.x < 8 || at.x > F.w - 8 || at.y < F.wall.h + 10 || at.y > F.h - 8 || blocks.some((b) => inRect(b, at.x, at.y, 2))) continue;
+      this.traces.push({ k, ...at });
+      return;
+    }
+  }
+
+  /** Beside a desk's chair, clear of its name tag. */
+  private scrapBy(d: Desk): void {
+    const k = this.floor.zoom / 2;
+    this.litter("scrap", d.cx + (this.traceRnd() < 0.5 ? -30 : 30) * k, d.cy + 24 * k);
+  }
+
+  /** Opened partway through a day: a little is on the floor already, the more the later it is. */
+  private litterSoFar(): void {
+    const d = this.clock();
+    const n = Math.min(MAX_TRACES / 2, Math.floor((d.getHours() - 9) / 2));
+    const F = this.floor;
+    for (let i = 0; i < n; i++) {
+      const desk = F.desks[i % Math.max(1, F.desks.length)];
+      if (i % 3 === 2) this.litter("crumbs", F.cooler.x - 16, F.cooler.y);
+      else if (desk && this.energy(desk.project) > 0) this.scrapBy(desk);
+    }
+  }
+
+  // ── While you were away ───────────────────────────────────────────────
+
+  /** Take up the host's snapshot of when you were last here (on opening, or for another workspace). */
+  setSeen(seen: OfficeSeen | null): void {
+    this.seen = seen;
+    this.seenData = null;
+    this.recap = null;
+    this.recapPanel = null;
+    this.touch();
+  }
+
+  /** You're here: after a long absence, say what changed. True when that just opened. */
+  private touch(): boolean {
+    if (this.data.demo) return false;
+    const at = this.clock().getTime();
+    const before = this.seen;
+    // A snapshot from the future is a clock that was put back: start over from now.
+    if (before && at >= before.at && this.seenData === this.data && at - before.at < SEEN_EVERY) return false;
+    const recap = before && at - before.at > AWAY_MS ? makeRecap(before, this.data, at) : null;
+    this.markSeen(at);
+    if (!recap) return false;
+    this.recap = recap;
+    for (const r of recap.rows) if (r.done) this.pin(this.projects.find((p) => p.id === r.project)?.accent ?? "#7cc46a", r.done);
+    this.layoutRecap();
+    return this.recapOpen;
+  }
+
+  private markSeen(at: number): void {
+    this.seen = seeOffice(this.data, at);
+    this.seenData = this.data;
+    this.seenDirty = true;
+  }
+
+  /** The host is closing the office: you saw everything up to now, unless you'd been gone a while. */
+  leave(): void {
+    const at = this.clock().getTime();
+    if (!this.data.demo && (!this.seen || at - this.seen.at <= AWAY_MS)) this.markSeen(at);
+  }
+
+  /** The recap is up: only on the floor, like the done board's list. */
+  get recapOpen(): boolean {
+    return !!this.recapPanel && this.focus === null && !this.week;
+  }
+
+  private closeRecap(): void {
+    this.recap = null;
+    this.recapPanel = null;
+  }
+
+  private layoutRecap(): void {
+    const r = this.recap;
+    this.recapPanel = null;
+    if (!r) return;
+    const a = this.area;
+    const max = Math.max(1, Math.floor((a.h - 40) / 9));
+    const rows = r.rows.map((x) => ({ x, index: this.projects.findIndex((p) => p.id === x.project) })).filter((x) => x.index >= 0).slice(0, Math.min(5, max));
+    if (!rows.length) return;
+    const title = `WHILE YOU WERE AWAY · ${r.away}`;
+    const right = rows.map(({ x }) => recapLine(x));
+    const names = rows.map(({ index }, i) => clip(this.projects[index].name, Math.max(4, Math.min(16, Math.floor((a.w - 34 - textWidth(right[i])) / 4)))));
+    const left = r.titles.length - 4;
+    const titles = r.titles.slice(0, Math.min(4, max - rows.length)).map((t) => clip(t, Math.floor((a.w - 30) / 4)));
+    if (left > 0 && titles.length === 4) titles[3] = `+${left + 1} MORE`;
+    const w = Math.min(a.w - 8, Math.max(textWidth(title) + 8, ...right.map((t, i) => textWidth(names[i]) + textWidth(t) + 26), ...titles.map((t) => textWidth(t) + 18)));
+    const h = 12 + rows.length * 9 + (titles.length ? 4 + titles.length * 8 : 0) + 3;
+    const x = Math.round(a.x + (a.w - w) / 2), y = Math.round(a.y + (a.h - h) / 2);
+    this.recapPanel = {
+      rect: { x, y, w, h },
+      title,
+      rows: rows.map(({ index }, i) => ({ index, name: names[i], n: right[i], accent: this.projects[index].accent, rect: { x: x + 2, y: y + 12 + i * 9, w: w - 4, h: 9 } })),
+      done: titles.map((text, i) => ({ text, x: x + 4, y: y + 12 + rows.length * 9 + 4 + i * 8 })),
+    };
   }
 
   /** A project whose open column just emptied through work finished or moved on (not deletions). */
@@ -804,9 +1030,9 @@ export class OfficeSim {
     }
   }
 
-  /** Start the effects for a refresh's changes: a few per project and kind, and a sample of a flurry. */
-  private react(changes: readonly OfficeChange[]): void {
-    if (!changes.length) return;
+  /** Start the effects for a refresh's changes: a few per project and kind, and a sample of a flurry. Returns what was finished. */
+  private react(changes: readonly OfficeChange[]): Burst[] {
+    if (!changes.length) return [];
     // Attribution: a change for an id the agent just touched is the agent's.
     // It is a timing guess, not an audit log (plan phase 3).
     const mine = new Set<string>();
@@ -825,7 +1051,7 @@ export class OfficeSim {
       if (b.kind === "note.added" && this.printQueue.length < 3) this.printQueue.push(b.project);
     }
     if (this.news.length > 6) this.news.splice(0, this.news.length - 6);
-    if (changes.some((c) => c.k === "task.done")) this.boardPulse = this.t + 60;
+    return bursts.filter((b) => b.kind === "task.done");
   }
 
   private spawn(b: Burst, mine: ReadonlySet<string>): void {
@@ -834,10 +1060,9 @@ export class OfficeSim {
     const room = FX_CAP - this.fx.length;
     if (room <= 0) return;
     this.fx.push({ k: "label", project: b.project, text: burstLabel(b), color, t0: this.t, life: 90, delay: 0, agent });
-    // A few sheets fly: down onto the pile for a new task, up to the done board for a finished one.
+    // A few sheets drop onto the pile for a new task (`deliver` sees to the finished ones).
     const sheets = Math.min(3, b.ids.length, room - 1);
     if (b.kind === "task.added") for (let i = 0; i < sheets; i++) this.fx.push({ k: "paper", project: b.project, text: "", color, t0: this.t, life: 36, to: "desk", delay: i * 8, agent });
-    if (b.kind === "task.done") for (let i = 0; i < sheets; i++) this.fx.push({ k: "paper", project: b.project, text: "", color, t0: this.t, life: 70, to: "board", delay: i * 10, agent });
   }
 
   /** Every robot in the room, the resident first. */
@@ -1055,6 +1280,8 @@ export class OfficeSim {
     this.layout();
   }
 
+  private traceRoom: { w: number; h: number } | null = null;
+
   layout(): void {
     const a = this.area;
     const extra = this.syncDecor();
@@ -1075,6 +1302,16 @@ export class OfficeSim {
     this.syncWeek();
     this.layoutHeader();
     this.repath();
+    this.layoutRecap();
+    // Another room size: what's on the floor keeps its place in it.
+    const was = this.traceRoom;
+    if (was && (was.w !== this.floor.w || was.h !== this.floor.h)) {
+      for (const t of this.traces) {
+        t.x = Math.round((t.x / was.w) * this.floor.w);
+        t.y = Math.round(this.floor.wall.h + ((t.y - this.floor.wall.h) / (was.h - this.floor.wall.h)) * (this.floor.h - this.floor.wall.h));
+      }
+    }
+    this.traceRoom = { w: this.floor.w, h: this.floor.h };
   }
 
   /**
@@ -1215,7 +1452,7 @@ export class OfficeSim {
     if (!night) {
       // Dawn caught them mid-exit: back to their desks.
       for (const [wk, w] of this.workers) {
-        if (!w.leaving) continue;
+        if (!w.leaving || w.off) continue;
         const d = this.floor.desks.find((dd) => dd.index === w.desk);
         if (!d) {
           this.workers.delete(wk);
@@ -1258,6 +1495,10 @@ export class OfficeSim {
             w.mode = spot === "seat" ? "sit" : "stay";
           }
           this.workers.set(wKey, w);
+        }
+        // Work again before they were out of the door: back to the desk.
+        if (w.off) {
+          Object.assign(w, { off: false, leaving: false, arriving: true, homeward: true, mode: "walk" as const, dest: { x: home.x, y: home.y }, path: this.workerPath(w, home) });
         }
         w.late = night;
         const moved = w.desk !== d.index || w.spot !== spot;
@@ -1307,6 +1548,12 @@ export class OfficeSim {
     for (const k of [...this.workers.keys()]) {
       if (live.has(k)) continue;
       const w = this.workers.get(k)!;
+      // Taking their last card to the board, or about to.
+      const stay = this.staying.get(w) ?? (w.errand?.k === "pin" && !w.homeward ? w.desk : -1);
+      if (w.layoutKey.startsWith(`${key}@`) && this.floor.desks.some((d) => d.index === stay)) {
+        w.desk = stay;
+        continue;
+      }
       if (w.leaving && this.projects.some((_, i) => i === w.desk)) continue;
       this.workers.delete(k);
     }
@@ -1474,6 +1721,8 @@ export class OfficeSim {
       // Dusk and dawn hand the lights back to the daylight.
       this.lights = "auto";
       this.syncWorkers();
+      // Swept by morning; with Reduce Motion nobody comes to do it, so it is just gone.
+      if (!night || this.calm) this.traces = [];
     }
     if (this.party && this.t - this.party.t0 > PARTY_FRAMES) this.party = null;
     if (this.opened && this.t - this.opened.t > 40) this.opened = null;
@@ -1763,12 +2012,23 @@ export class OfficeSim {
         this.brew();
         w.timer = 150;
         return;
+      case "pin": {
+        this.pin(e.color, e.n);
+        this.boardPulse = this.t;
+        w.hop = this.t;
+        w.say = null;
+        w.timer = 80;
+        const b = this.floor.doneBoard;
+        if (!this.calm) this.batch.ring(b.x + b.w - 10, b.y + b.h / 2, e.color, 16, 30);
+        return;
+      }
       case "rest": {
         const seat = this.floor.lounge?.seats[e.seat];
         if (!seat) return;
         w.x = seat.at.x;
         w.y = seat.at.y;
         w.timer = 500 + Math.floor(this.rnd() * 600);
+        this.litter("crumbs", seat.front.x, seat.front.y);
         const company = [...this.workers.values()].some((o) => o !== w && this.resting(o));
         w.say = { text: company ? this.gossip() || "HI!" : "AHH", t0: this.t };
         return;
@@ -1780,6 +2040,7 @@ export class OfficeSim {
       case "water":
         this.plantWatered.set(e.plant, this.t);
         this.plantTouched.set(e.plant, this.t);
+        if (this.floor.plants[e.plant]) this.litter("leaf", this.floor.plants[e.plant].x, this.floor.plants[e.plant].y + 12);
         w.timer = 110;
         return;
       case "print": {
@@ -2035,7 +2296,7 @@ export class OfficeSim {
     this.boardPanel = {
       rect: { x, y, w: width, h: height },
       title,
-      rows: rows.map((r, i) => ({ index: r.index, name: names[i], n: r.n, accent: r.p.accent, rect: { x: x + 2, y: y + 12 + i * 9, w: width - 4, h: 9 } })),
+      rows: rows.map((r, i) => ({ index: r.index, name: names[i], n: `${r.n}`, accent: r.p.accent, rect: { x: x + 2, y: y + 12 + i * 9, w: width - 4, h: 9 } })),
     };
   }
 
@@ -2085,6 +2346,12 @@ export class OfficeSim {
         this.papers.splice(this.papers.indexOf(p), 1);
         this.swept++;
       }
+      const left = j.fetchTrace ? this.traces.indexOf(j.fetchTrace) : -1;
+      j.fetchTrace = null;
+      if (left >= 0) {
+        this.traces.splice(left, 1);
+        this.swept++;
+      }
       const m = j.fetchMess;
       j.fetchMess = null;
       if (m && m.state === "floor") {
@@ -2119,6 +2386,15 @@ export class OfficeSim {
           j.fetchMess = m;
           j.fetch = null;
         }
+      }
+    }
+    if (!target) {
+      for (const t of this.traces) {
+        const d = Math.abs(t.x - j.x) + Math.abs(t.y - j.y);
+        if (d >= bd) continue;
+        bd = d;
+        target = t;
+        j.fetchTrace = t;
       }
     }
     if (!target) target = this.freeSpot();
@@ -2803,6 +3079,11 @@ export class OfficeSim {
       return;
     }
     const atHome = Math.abs(w.x - home.x) < 0.5 && Math.abs(w.y - home.y) < 0.5;
+    // Nothing left for them here: home, by way of the door.
+    if (w.errand?.k === "pin" && !this.belongs(w)) {
+      this.goHome(w);
+      return;
+    }
     if (!atHome) {
       // Back from an errand, straight home across the fresh map.
       this.standUp(w);
@@ -2870,7 +3151,7 @@ export class OfficeSim {
       const line = b.lines.find((l) => inRect(l.rect, x, y));
       return { k: "bubble", ref: line?.ref ?? null };
     }
-    const bp = this.boardPanel;
+    const bp = this.recapOpen ? this.recapPanel : this.boardPanel;
     if (bp && inRect(bp.rect, x, y)) return { k: "boardRow", index: bp.rows.find((r) => inRect(r.rect, x, y))?.index ?? null };
     const focused = this.focus !== null;
     if (this.asking.length && inRect(this.footerRect, x, y)) return { k: "ask" };
@@ -2978,6 +3259,8 @@ export class OfficeSim {
 
   down(x: number, y: number): void {
     this.pointer = { x, y };
+    // The click that finds you back opens the recap, and does nothing else.
+    if (this.touch()) return;
     // The big clock covers the room: the toggle switches it, any other tap closes it.
     if (this.clockOpen) {
       const h = this.hit(x, y);
@@ -2988,6 +3271,12 @@ export class OfficeSim {
     }
     const h = this.hit(x, y);
     if (h?.k !== "bubble") this.bubble = null;
+    if (this.recapOpen) {
+      // Any click puts it away; on a project it goes there.
+      this.closeRecap();
+      if (h?.k === "boardRow" && h.index !== null) this.setFocus(h.index);
+      return;
+    }
     if (h?.k !== "boardRow") this.boardPanel = null;
     if (!h) return;
     switch (h.k) {
@@ -3143,6 +3432,7 @@ export class OfficeSim {
 
   move(x: number, y: number): void {
     this.pointer = { x, y };
+    this.touch();
     this.hover = this.describe(this.hit(x, y));
   }
 
@@ -3152,7 +3442,12 @@ export class OfficeSim {
 
   setKey(code: string, down: boolean): boolean {
     if (!down) return false;
+    if (this.touch()) return true;
     if (code === "Escape") {
+      if (this.recapOpen && !this.clockOpen) {
+        this.closeRecap();
+        return true;
+      }
       if (this.clockOpen) {
         this.closeClock();
         return true;
@@ -3289,7 +3584,7 @@ export class OfficeSim {
       case "board":
         return { text: `DONE THIS WEEK · ${this.boardStats.done} · ${tap} FOR EACH PROJECT`, rect: null };
       case "boardRow":
-        return h.index !== null ? { text: `${tap} TO OPEN ${this.projects[h.index]?.name ?? "THE DESK"}`, rect: this.boardPanel?.rows.find((r) => r.index === h.index)?.rect ?? null } : null;
+        return h.index !== null ? { text: `${tap} TO OPEN ${this.projects[h.index]?.name ?? "THE DESK"}`, rect: (this.recapOpen ? this.recapPanel : this.boardPanel)?.rows.find((r) => r.index === h.index)?.rect ?? null } : null;
       case "coffee": {
         const n = this.cupsToday;
         return { text: `COFFEE · ${n} ${n === 1 ? "CUP" : "CUPS"} TODAY · ${tap} FOR ANOTHER`, rect: null };
@@ -3395,6 +3690,7 @@ export class OfficeSim {
 
   /** The footer line when nothing is hovered. */
   get hint(): string {
+    if (this.recapOpen) return this.inputMode === "touch" ? "TAP A PROJECT TO OPEN IT · ANYWHERE ELSE TO CLOSE" : "CLICK A PROJECT TO OPEN IT · ANYWHERE ELSE TO CLOSE";
     if (this.data.demo && this.focus === null) return "A DEMO OFFICE · ADD TASKS AND NOTES TO FILL YOURS";
     const tap = this.inputMode === "pointer" ? "CLICK" : "TAP";
     if (this.focus === null && this.week) {

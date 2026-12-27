@@ -9,6 +9,7 @@ import { toDateKey } from "@cairn/shared/arcade/workspace/week";
 import type { OfficeData } from "@cairn/shared/arcade/workspace/data";
 import type { Ref } from "@cairn/shared/arcade/workspace/layout";
 import { OfficeRenderer } from "@cairn/shared/arcade/workspace/render";
+import { parseSeen, type OfficeSeen } from "@cairn/shared/arcade/workspace/recap";
 import { OfficeSim } from "@cairn/shared/arcade/workspace/sim";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import { noteFilesClient } from "@/lib/ipc/notes";
@@ -73,10 +74,27 @@ function saveCairnBest(wsId: string | null, best: number): void {
   }
 }
 
+/** The office when you last saw it, per workspace: what "while you were away" compares with. */
+const seenKey = (wsId: string | null) => `office_seen:${wsId ?? "default"}`;
+function loadSeen(wsId: string | null): OfficeSeen | null {
+  try {
+    return parseSeen(localStorage.getItem(seenKey(wsId)));
+  } catch {
+    return null;
+  }
+}
+function saveSeen(wsId: string | null, seen: OfficeSeen | null): void {
+  try {
+    if (seen) localStorage.setItem(seenKey(wsId), JSON.stringify(seen));
+  } catch {
+    // Storage is full: the next recap compares with an older visit, or doesn't show.
+  }
+}
+
 export function makeOfficeFactory(open: (ref: Ref) => void, onAgent: () => void = () => useCairnStore.getState().setView("agent")): GameFactory {
   return ({ canvas, width, height }) => {
     let wsId = useCairnStore.getState().activeWorkspaceId;
-    const sim = new OfficeSim({ width, height, hud: NO_HUD, inputMode: "pointer", office: officeFromStore(), decor: loadDecor(wsId), best: loadCairnBest(wsId) });
+    const sim = new OfficeSim({ width, height, hud: NO_HUD, inputMode: "pointer", office: officeFromStore(), decor: loadDecor(wsId), best: loadCairnBest(wsId), seen: loadSeen(wsId) });
     const renderer = new OfficeRenderer(createCanvasBackend(canvas), sim);
     let last = watched(useCairnStore.getState());
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -93,6 +111,7 @@ export function makeOfficeFactory(open: (ref: Ref) => void, onAgent: () => void 
           wsId = id;
           sim.setDecor(loadDecor(id));
           sim.setBest(loadCairnBest(id));
+          sim.setSeen(loadSeen(id));
         }
       }, SETTLE_MS);
     });
@@ -120,6 +139,10 @@ export function makeOfficeFactory(open: (ref: Ref) => void, onAgent: () => void 
           saveCairnBest(wsId, sim.cairn.best);
           sim.bestDirty = false;
         }
+        if (sim.seenDirty) {
+          saveSeen(wsId, sim.seen);
+          sim.seenDirty = false;
+        }
         for (const e of sim.events.splice(0)) {
           // The demo office has nothing real behind it.
           if (e.k === "open" && !sim.data.demo) open(e.ref);
@@ -137,7 +160,12 @@ export function makeOfficeFactory(open: (ref: Ref) => void, onAgent: () => void 
         offStart();
         offEnd();
         offAgents();
+        // A refresh still waiting means the office shows an older workspace than the one now open.
         if (timer) clearTimeout(timer);
+        else {
+          sim.leave();
+          saveSeen(wsId, sim.seen);
+        }
       },
       get best() {
         return sim.best;

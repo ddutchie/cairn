@@ -868,6 +868,8 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       this.drawEntryDoor(ox, oy);
       this.drawDockPad(ox, oy);
 
+      this.drawTraces(ox, oy);
+
       // Sunlit dust motes ride the shared batch now (spawned in step());
       // the slow cloud shadow below still dims the sunbeams window to window.
       if (day > 0.3 && !sim.calm && !sim.raining) {
@@ -1247,6 +1249,23 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
    * above and an EXIT mat on the boards. It stands open with a cool spill
    * while anyone streams through at dusk or dawn.
    */
+  /** Scraps, crumbs and leaves the day left on the boards. */
+  private drawTraces(ox: number, oy: number): void {
+    for (const t of this.sim.traces) {
+      const x = ox + t.x, y = oy + t.y;
+      if (t.k === "scrap") {
+        this.rect(x, y, 3, 2, "#e4dcc8");
+        this.rect(x + 1, y + 1, 2, 1, "#b8ae96");
+      } else if (t.k === "leaf") {
+        this.rect(x, y, 2, 1, "#6f8a4a");
+        this.rect(x + 1, y + 1, 2, 1, "#4f6a34");
+      } else {
+        this.rect(x, y, 1, 1, "#e0b04a");
+        this.rect(x + 2, y + 1, 1, 1, "#d8a860");
+      }
+    }
+  }
+
   private drawEntryDoor(ox: number, oy: number): void {
     const sim = this.sim;
     const F = sim.floor;
@@ -1290,7 +1309,8 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
 
   private drawDoneBoard(x: number, y: number, w: number, h: number): void {
     const sim = this.sim;
-    const { done, overdue } = sim.boardStats;
+    const { overdue } = sim.boardStats;
+    const done = sim.boardShown;
     const pop = this.sim.t - this.sim.boardPulse;
     const popping = pop >= 0 && pop < 40;
     this.rect(x - 1, y - 1, w + 2, h + 2, "#7d8496");
@@ -1300,6 +1320,12 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     const n = `${done}`;
     this.text(n, x + w - textWidth(n, 2) - 3, y + 3 - (popping ? Math.round(3 * Math.sin((pop / 40) * Math.PI)) : 0), popping && pop % 8 < 4 ? "#ffb347" : "#3f7a36", 2, null);
     this.text(clip(`OVERDUE ${overdue}`, Math.floor((w - 6) / 4)), x + 3, y + h - 8, overdue > 0 ? "#d9483b" : TEXT_DIM, 1, null);
+    // The latest finished cards, pinned under the count in their projects' colours.
+    sim.pinned.forEach((color, i) => {
+      const px = x + w - 5 - (i % 4) * 4, py = y + 16 + (i >> 2) * 5;
+      if (overdue > 9 && i % 4 > 1) return;
+      this.rect(px, py, 3, 4, color);
+    });
   }
 
   /** The wall clock: a small round one, or a small flip clock once you've picked the digital face. */
@@ -1406,7 +1432,7 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     // Beside their colleague's desk they watch the screen; anywhere else they face the room.
     const side = w.spot === "side" && !w.errand && !w.say ? sim.deskFor(w)?.side : undefined;
     const watching = side !== undefined && Math.abs(w.x - side.x) < 1 && Math.abs(w.y - side.y) < 1;
-    const ang = spinning ? (spinAge / 36) * Math.PI * 2 : walking ? Math.atan2(w.dx, -w.dy) : w.mode === "stay" ? (watching ? -0.55 : Math.PI) : 0;
+    const ang = spinning ? (spinAge / 36) * Math.PI * 2 : walking ? Math.atan2(w.dx, -w.dy) : w.mode === "stay" && w.errand?.k !== "pin" ? (watching ? -0.55 : Math.PI) : 0;
     const x = ox + w.x;
     const y = oy + w.y - bob - hop - stretch;
     const z = sim.floor.zoom;
@@ -1420,6 +1446,7 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       // sits on it) while the can hangs 6 tall below the grip.
       if (e.k === "water") propModel = { key: "carry-can", model: CARRY_CAN, lift: Math.round(4 * z), tilt: w.mode === "stay" ? 0.35 : 0 };
       else if (e.k === "deliver") propModel = { key: "carry-paper", model: CARRY_PAPER, lift: Math.round(6 * z), twoHanded: true };
+      else if (e.k === "pin" && walking && !w.homeward) propModel = { key: "carry-paper", model: CARRY_PAPER, lift: Math.round(6 * z), twoHanded: true };
       else if (e.k === "stack" && !w.homeward && w.mode === "walk") propModel = { key: "carry-stone", model: CARRY_STONE, lift: Math.round(6 * z), twoHanded: true };
       else if (e.k === "coffee" && w.homeward) propModel = { key: "carry-mug", model: CARRY_MUG, lift: Math.round(6.5 * z), steam: true };
     }
@@ -1900,7 +1927,7 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
   /** The done board's list: each project's done count this week, tap a row for its desk. */
   private drawBoardPanel(): void {
     const sim = this.sim;
-    const b = sim.boardPanel;
+    const b = sim.recapOpen ? sim.recapPanel : sim.boardPanel;
     if (!b) return;
     const r = b.rect;
     this.bevelPanel(r, { bg: "#f4f6fa", border: "#7d8496" });
@@ -1911,8 +1938,17 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       if (hovered) this.rect(row.rect.x, row.rect.y, row.rect.w, row.rect.h, HOVER, 0.45);
       this.rect(row.rect.x + 2, row.rect.y + 2, 4, 4, row.accent);
       this.text(row.name, row.rect.x + 8, row.rect.y + 2, INK, 1, null);
-      const n = `${row.n}`;
+      const n = row.n;
       this.text(n, row.rect.x + row.rect.w - textWidth(n) - 2, row.rect.y + 2, "#3f7a36", 1, null);
+    }
+    if (b.done?.length) this.rect(r.x + 4, b.done[0].y - 3, r.w - 8, 1, "#c9cfdb");
+    for (const d of b.done ?? []) {
+      // A tick.
+      this.rect(d.x, d.y + 2, 1, 2, "#7cc46a");
+      this.rect(d.x + 1, d.y + 3, 1, 2, "#7cc46a");
+      this.rect(d.x + 2, d.y + 2, 1, 2, "#7cc46a");
+      this.rect(d.x + 3, d.y + 1, 1, 2, "#7cc46a");
+      this.text(d.text, d.x + 7, d.y, INK, 1, null);
     }
   }
 

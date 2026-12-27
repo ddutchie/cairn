@@ -9,7 +9,8 @@ import { buildOffice } from "@cairn/shared/arcade/workspace/build";
 import { CONTRACTOR, DEMO_OFFICE, zoneForColumn, type OfficeCard, type OfficeData, type OfficeProject } from "@cairn/shared/arcade/workspace/data";
 import { BACK_GAP, DESK_DOWN, DESK_UP, FRONT_STRIP, inRect, layoutDesk, layoutFloor, layoutWeek, pileHeight, TAG_H, WALL_H, routeFree, staff } from "@cairn/shared/arcade/workspace/layout";
 import { OfficeRenderer } from "@cairn/shared/arcade/workspace/render";
-import { AGENT_WINDOW, DONE_FRAMES, MAX_HELPERS, CAIRN_BASE, CAIRN_FALL, CAIRN_MAX, CAIRN_SWAY, castLooks, daylightAt, isRainyAt, lookFor, MANAGER_PEEK, MANAGER_STIR, OfficeSim, PARTY_FRAMES, planterKind, ROBOT_SHOOT, ROBOT_WORK, SAY_MAX_PX, sayDuration, seasonAt } from "@cairn/shared/arcade/workspace/sim";
+import { AGENT_WINDOW, DONE_FRAMES, MAX_HELPERS, MAX_TRACES, CAIRN_BASE, CAIRN_FALL, CAIRN_MAX, CAIRN_SWAY, castLooks, daylightAt, isRainyAt, lookFor, MANAGER_PEEK, MANAGER_STIR, OfficeSim, PARTY_FRAMES, planterKind, ROBOT_SHOOT, ROBOT_WORK, SAY_MAX_PX, sayDuration, seasonAt } from "@cairn/shared/arcade/workspace/sim";
+import { AWAY_MS, parseSeen, seeOffice } from "@cairn/shared/arcade/workspace/recap";
 import { doingFor, refInArgs } from "@cairn/shared/arcade/workspace/agents";
 import { burstLabel, diffOffice, FLURRY, groupChanges } from "@cairn/shared/arcade/workspace/events";
 import { bucketWeek, dayShort, toDateKey, weekDates, withDemoDates } from "@cairn/shared/arcade/workspace/week";
@@ -507,7 +508,7 @@ describe("what changed", () => {
     const before = office([project("a", [card("moved", "doing"), card("deleted", "doing")]), project("b", [])]);
     const after = office([{ ...project("a", []), doneIds: [] }, { ...project("b", []), doneIds: ["moved"], doneTotal: 1 }]);
     expect(diffOffice(before, after)).toEqual([
-      { k: "task.done", project: "a", id: "moved" },
+      { k: "task.done", project: "a", id: "moved", title: expect.any(String) },
       { k: "task.removed", project: "a", id: "deleted" },
     ]);
   });
@@ -526,8 +527,41 @@ describe("what changed", () => {
     next.projects[0].cards = next.projects[0].cards.slice(0, 2);
     next.projects[0].doneThisWeek = 1;
     s.setData(next);
-    expect(s.fx.some((f) => f.k === "paper" && f.to === "board")).toBe(true);
-    expect(s.boardPulse).toBeGreaterThan(s.t);
+    // Nobody walks with Reduce Motion: the card flies.
+    const calm = make(base());
+    calm.calm = true;
+    calm.setData(next);
+    expect(calm.fx.some((f) => f.k === "paper" && f.to === "board")).toBe(true);
+    expect(calm.boardPulse).toBeGreaterThan(calm.t);
+    expect(calm.boardShown).toBe(1);
+    // Otherwise someone takes it there, and the count waits for them.
+    const carrier = [...s.workers.values()].find((w) => w.errand?.k === "pin")!;
+    expect(s.boardShown).toBe(0);
+    for (let i = 0; i < 2000 && s.boardShown === 0; i++) s.step();
+    expect(s.boardShown).toBe(1);
+    expect(s.pinned).toHaveLength(1);
+    expect(s.boardPulse).toBe(s.t);
+    expect(Math.abs(carrier.x - (s.floor.doneBoard.x + s.floor.doneBoard.w / 2))).toBeLessThan(20);
+  });
+
+  it("sends whoever finished their last card to the board with it, then home by the door", () => {
+    const before = office([project("a", [card("1", "doing", "SAM"), card("2", "backlog")]), project("b", [card("3", "doing", "KIM")])]);
+    const after = office([project("a", [card("2", "backlog")]), project("b", [card("3", "doing", "KIM")])]);
+    after.projects[0].doneThisWeek = 1;
+    const s = make(before);
+    const sam = s.workers.get("SAM")!;
+    s.setData(after);
+    expect(sam.errand).toMatchObject({ k: "pin", n: 1 });
+    // A refresh on the way doesn't make them vanish.
+    s.setData(structuredClone(after));
+    expect(s.workers.get("SAM")).toBe(sam);
+    for (let i = 0; i < 2000 && !sam.leaving; i++) s.step();
+    expect(s.pinned).toHaveLength(1);
+    s.setData(structuredClone(after));
+    expect(sam.leaving).toBe(true);
+    for (let i = 0; i < 3000 && s.workers.has("SAM"); i++) s.step();
+    expect(s.workers.has("SAM")).toBe(false);
+    expect(s.workers.has("KIM")).toBe(true);
   });
 
   it("shows a bubble while the AI writes a note, and clears it when it stops", () => {
@@ -753,6 +787,94 @@ describe("agent sessions at work", () => {
     run(s, 4000, () => s.robot.desk === null && settled(s) && !s.helpers.length);
     expect({ x: s.robot.x, y: s.robot.y }).toEqual(s.dockHome());
     expect(s.helpers).toHaveLength(0);
+  });
+});
+
+describe("while you were away", () => {
+  const HOUR = 3_600_000;
+  const before = () => office([project("a", [card("1", "doing", "SAM"), card("2", "backlog")], 1), project("b", [card("3", "doing", "KIM")])]);
+  const after = () => {
+    const d = office([project("a", [card("2", "backlog"), card("4", "backlog")], 2), project("b", [card("3", "doing", "KIM")])]);
+    Object.assign(d.projects[0], { doneThisWeek: 1, doneTotal: 1 });
+    return d;
+  };
+  const open = (data: OfficeData, seen: ReturnType<typeof seeOffice> | null, at = NOW.getTime()) => {
+    let now = at;
+    const s = new OfficeSim({ width: 480, height: 320, inputMode: "pointer", office: data, seen, clock: () => new Date(now), seed: 3 });
+    return { s, later: (ms: number) => { now += ms; } };
+  };
+
+  it("says what changed since the last visit, and a project in it opens its desk", () => {
+    const { s } = open(after(), seeOffice(before(), NOW.getTime() - 3 * HOUR));
+    expect(s.recap).toMatchObject({ away: "3H", titles: ["1"], rows: [{ project: "a", done: 1, added: 1, notes: 1 }] });
+    expect(s.recapPanel!.rows[0].n).toBe("1 DONE · 1 NEW · 1 NOTE");
+    expect(s.hint).toContain("CLOSE");
+    const r = s.recapPanel!.rows[0].rect;
+    s.down(r.x + 3, r.y + 3);
+    expect(s.recapOpen).toBe(false);
+    expect(s.focused?.id).toBe("a");
+  });
+
+  it("stays quiet after a short absence, with nothing new, in the demo, or on a first visit", () => {
+    const at = NOW.getTime();
+    expect(open(after(), seeOffice(before(), at - AWAY_MS / 2)).s.recap).toBeNull();
+    expect(open(before(), seeOffice(before(), at - 5 * HOUR)).s.recap).toBeNull();
+    expect(open(DEMO_OFFICE, seeOffice(before(), at - 5 * HOUR)).s.recap).toBeNull();
+    const first = open(after(), null).s;
+    expect(first.recap).toBeNull();
+    expect(first.seenDirty).toBe(true);
+  });
+
+  it("greets you when you come back to an office left open, without acting on that click", () => {
+    const { s, later } = open(before(), null);
+    s.setData(after());
+    later(2 * HOUR);
+    s.down(s.floor.w / 2, s.area.y + 5);
+    expect(s.recapOpen).toBe(true);
+    expect(s.boardPanel).toBeNull();
+    s.setKey("Escape", true);
+    expect(s.recapOpen).toBe(false);
+    later(60_000);
+    s.move(10, 10);
+    expect(s.recapOpen).toBe(false);
+  });
+
+  it("counts tasks that came and went while you were away, and fits a phone", () => {
+    const now = after();
+    now.projects[0].doneTotal = 6;
+    const s = new OfficeSim({ width: 180, height: 300, office: now, seen: seeOffice(before(), NOW.getTime() - 72 * HOUR), clock: () => NOW, seed: 3 });
+    expect(s.recap).toMatchObject({ away: "3D", rows: [{ done: 6 }] });
+    const { rect, rows } = s.recapPanel!;
+    expect(rect.x).toBeGreaterThanOrEqual(s.area.x);
+    expect(rect.x + rect.w).toBeLessThanOrEqual(s.area.x + s.area.w);
+    for (const r of rows) expect(8 + textWidth(r.name) + 4 + textWidth(r.n)).toBeLessThanOrEqual(r.rect.w);
+  });
+
+  it("ignores a stored snapshot that isn't one", () => {
+    expect(parseSeen("{")).toBeNull();
+    expect(parseSeen('{"at":1,"projects":[{"id":"a"}]}')).toBeNull();
+    const seen = seeOffice(before(), 5);
+    expect(parseSeen(JSON.stringify(seen))).toEqual(seen);
+  });
+});
+
+describe("what the day leaves behind", () => {
+  it("litters a little by day, and has it swept by morning", () => {
+    let now = new Date(2026, 10, 25, 18, 0);
+    const busy = () => {
+      const p = project("a", [card("1", "doing", "SAM"), card("2", "backlog")]);
+      p.activeAt = new Date(2026, 10, 25, 17, 55).getTime();
+      return office([p]);
+    };
+    const s = new OfficeSim({ width: 480, height: 320, office: busy(), clock: () => now, seed: 3 });
+    const n = s.traces.length;
+    expect(n).toBeGreaterThan(0);
+    expect(n).toBeLessThanOrEqual(MAX_TRACES);
+    for (const t of s.traces) expect(s.propBlocks().some((b) => inRect(b, t.x, t.y))).toBe(false);
+    now = new Date(2026, 10, 25, 23, 0);
+    for (let i = 0; i < 20000 && s.traces.length; i++) s.step();
+    expect(s.traces).toHaveLength(0);
+    expect(s.swept).toBeGreaterThanOrEqual(n);
   });
 });
 
@@ -1593,7 +1715,7 @@ describe("office life", () => {
     const F = s.floor;
     tap(s, F.doneBoard.x + 4, F.doneBoard.y + 4);
     const b = s.boardPanel!;
-    expect(b.rows.map((r) => [r.name, r.n])).toEqual([["B", 5], ["A", 2]]);
+    expect(b.rows.map((r) => [r.name, r.n])).toEqual([["B", "5"], ["A", "2"]]);
     s.down(b.rows[0].rect.x + 2, b.rows[0].rect.y + 2);
     expect(s.focus).toBe(1);
     expect(s.boardPanel).toBeNull();

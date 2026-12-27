@@ -16,7 +16,7 @@ export type Actor = "agent" | "unknown";
 export type OfficeChange =
   | { k: "task.added"; project: string; id: string }
   | { k: "task.moved"; project: string; id: string; from: Zone; to: Zone; column: string }
-  | { k: "task.done"; project: string; id: string }
+  | { k: "task.done"; project: string; id: string; title?: string }
   | { k: "task.removed"; project: string; id: string }
   | { k: "task.updated"; project: string; id: string }
   | { k: "note.added"; project: string; id: string }
@@ -31,6 +31,8 @@ export interface Burst {
   /** For moves: where they went, when they all went to the same column, else null. */
   column: string | null;
   zone: Zone | null;
+  /** The finished task's title, when there is just one. */
+  title?: string;
 }
 
 /** More changes than this in one refresh is a bulk edit or a reload, and the office animates a sample. */
@@ -85,7 +87,7 @@ export function diffOffice(prev: OfficeData, next: OfficeData): OfficeChange[] {
     let finished = Math.max(0, now.doneThisWeek - was.doneThisWeek);
     for (const c of gone) {
       const completed = doneIds.has(c.id) || (now.doneIds === undefined && finished-- > 0);
-      out.push({ k: completed ? "task.done" : "task.removed", project: was.id, id: c.id });
+      out.push(completed ? { k: "task.done", project: was.id, id: c.id, title: c.title } : { k: "task.removed", project: was.id, id: c.id });
     }
   }
   return out;
@@ -103,6 +105,7 @@ export function groupChanges(changes: readonly OfficeChange[]): Burst[] {
       map.set(key, b);
     }
     b.ids.push(c.id);
+    if (c.k === "task.done") b.title = b.ids.length === 1 ? c.title : undefined;
   }
   return [...map.values()];
 }

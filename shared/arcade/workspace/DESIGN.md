@@ -28,13 +28,20 @@ The sim never writes. `setData` takes a fresh `OfficeData` (built by `build.ts` 
 
 `setData` diffs the new snapshot against the old one (`events.ts`, pure) and plays a few effects, so you notice work happening without watching a log:
 
-- A new task: a sheet drops onto the desk's pile and a green "+ TASK" label rises. A finished task: a sheet arcs to the done board, which pops and counts up, with a gold "DONE!". A task moved to another column: a blue "> COLUMN" label. An edited task or note: an amber "EDITED" label. Deletions show red.
+- A new task: a sheet drops onto the desk's pile and a green "+ TASK" label rises. A finished task: a gold "DONE!", and someone takes the card to the done board (below). A task moved to another column: a blue "> COLUMN" label. An edited task or note: an amber "EDITED" label. Deletions show red.
 - On an open desk the same labels stack at the bottom right, and the new or changed card or note flashes green for a few seconds.
 - A note the AI is writing gets a "WRITING..." bubble and a pulse on its desk until the write ends (the desktop host forwards `note:aiWriteStarted` and `note:aiWriteEnded`).
 - A burst folds into one label per project and kind ("+ 6 TASKS"), at most three sheets fly per burst, 24 effects play at once, and a refresh of more than 24 changes (an import, a reload) animates a sample. No animation at all for the demo office or when the workspace is switched.
 - A card that moves to a different project arrives there as "+ TASK". A project that just appeared brings its cards without announcing them.
 
 A change for an id an agent just touched (named in a `tool/call`'s arguments or a `tool/result`'s `cairnRef`, in the last ~2 s) is drawn in agent blue and counts as the agent's: a timing guess, not an audit log.
+
+## Finished work
+
+- **Someone carries it.** Whoever finished the card takes it to the done board (else someone at that desk, else whoever is free), saying its title. The count on the wall waits for them (`boardShown`), then pops, and a slip in the project's colour stays pinned under it (the last eight). At most three people carry at once; past that, after dark or with Reduce Motion the card flies there instead.
+- **A last card.** Someone with nothing left here pins it and goes home by the door, instead of vanishing with the refresh. New work turns them back.
+- **While you were away.** `recap.ts` compares the office with a snapshot from the last sign of you (`OfficeSeen`: ids, columns, titles and counts, kept on the device per workspace, `office_seen:<id>`). After 30 minutes without touching it, or on opening it again, a panel lists what was finished, added and written per project. A project opens its desk; any other click or Esc closes it. Nothing new means no panel. The click that brings it up does nothing else.
+- **Traces.** Finished cards leave a scrap by the desk, the sofa gets crumbs, a watered plant drops a leaf: ten at most, and a few already there when you open the office later in the day. The night cleaner sweeps them after the paper and spills, and whatever is left is gone by dawn.
 
 ## Agents at work
 
