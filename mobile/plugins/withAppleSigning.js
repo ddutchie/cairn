@@ -16,7 +16,7 @@
  * on-device signing needs the team set.
  */
 
-const { withEntitlementsPlist, withXcodeProject } = require("@expo/config-plugins");
+const { withXcodeProject } = require("@expo/config-plugins");
 
 const TEAM_ID = process.env.APPLE_TEAM_ID;
 
@@ -28,14 +28,6 @@ module.exports = (config) => {
     );
     return config;
   }
-  // AVAudioEnvironmentNode rotates spatial audio on compatible AirPods only
-  // when the app is signed with Head Pose. Gate it with the team: a checkout
-  // without the secret (or an App ID without the capability) must still
-  // prebuild and sign, just without head tracking.
-  config = withEntitlementsPlist(config, (cfg) => {
-    cfg.modResults["com.apple.developer.coremotion.head-pose"] = true;
-    return cfg;
-  });
   return withXcodeProject(config, (cfg) => {
     const project = cfg.modResults;
     const configs = project.pbxXCBuildConfigurationSection();

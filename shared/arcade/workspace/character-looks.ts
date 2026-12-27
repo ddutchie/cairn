@@ -1,5 +1,5 @@
 import { CONTRACTOR } from "./data";
-import { fnv1a } from "../pixel/sim-kit";
+import { fnv1a } from "../pixel/hash";
 
 export interface Look {
   shirt: string;

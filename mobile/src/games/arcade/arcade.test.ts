@@ -5,7 +5,7 @@ import { ArcadeMenu } from "@cairn/shared/arcade/menu";
 describe("arcade menu", () => {
   it("paginates cartridges inside the playfield, clear of the rail", () => {
     const m = new ArcadeMenu({ width: 240, height: 320, hud: { ...NO_HUD, top: 5, right: 30 }, bests: { wayfinder: 12 } });
-    expect(m.pageCount).toBe(3);
+    expect(m.pageCount).toBe(2);
     expect(m.cards.map((c) => c.id)).toEqual(["office", "task-force", "wayfinder", "inbox-zero"]);
     for (const c of m.cards) {
       expect(c.x + c.w).toBeLessThanOrEqual(240 - 30);
@@ -15,12 +15,9 @@ describe("arcade menu", () => {
     expect(m.titleY).toBeGreaterThan(5);
 
     m.setPage(1);
-    expect(m.cards.map((c) => c.id)).toEqual(["stacker", "breakout", "basecamp", "tideglass"]);
+    expect(m.cards.map((c) => c.id)).toEqual(["stacker", "breakout"]);
 
-    m.setPage(2);
-    expect(m.cards.map((c) => c.id)).toEqual(["powder-run", "angler", "little-fire", "astro-miner"]);
-
-    // Page-3 layout stability: titleY and pageY do not jump when the last page has fewer cards.
+    // Last-page layout stability: titleY and pageY do not jump when the last page has fewer cards.
     const mPage1 = new ArcadeMenu({ width: 240, height: 320, hud: { ...NO_HUD, top: 5, right: 30 } });
     expect(m.titleY).toBe(mPage1.titleY);
     expect(m.pageY).toBe(mPage1.pageY);
@@ -36,8 +33,8 @@ describe("arcade menu", () => {
     const m = new ArcadeMenu({ width: 480, height: 320, inputMode: "pointer" });
     expect(m.cols).toBe(2);
     expect(m.perPage).toBe(8);
-    expect(m.pageCount).toBe(2);
-    expect(m.cards).toHaveLength(8);
+    expect(m.pageCount).toBe(1);
+    expect(m.cards).toHaveLength(6);
     // Two columns side by side
     expect(m.cards[1].y).toBe(m.cards[0].y);
     expect(m.cards[1].x).toBeGreaterThan(m.cards[0].x);
@@ -51,7 +48,7 @@ describe("arcade menu", () => {
     // Shrink back to narrow folded width
     m.resize(220, 320);
     expect(m.cols).toBe(1);
-    expect(m.pageCount).toBe(3);
+    expect(m.pageCount).toBe(2);
     expect(m.cards).toHaveLength(4);
   });
 

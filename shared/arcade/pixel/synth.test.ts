@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { grains, sampleSlice, MAX_EFFECT_SECONDS, peakOf, RATE, renderPcm, type Tone } from "./synth";
+import { MAX_EFFECT_SECONDS, RATE, renderPcm, type Tone } from "./synth";
 import { masterTrim, scaleTones } from "./mastering";
-import { humanize, isTactile, soundTakes, SOUNDS, TAKES } from "./sound";
+import { humanize, isTactile, renderCueWav, soundTakes, SOUNDS, TAKES } from "./sound";
 
 const tone = (t: Partial<Tone>): Tone => ({ wave: "triangle", f: 440, at: 0, d: 0.2, v: 0.4, ...t });
 
@@ -12,64 +12,52 @@ function rms(pcm: Float32Array, from = 0, to = pcm.length): number {
 }
 
 describe("synth", () => {
-  it("renders the same samples for the same tones and seed", () => {
+  it("renders the same samples for the same tones", () => {
     const tones = [tone({ wave: "noise", f: 1800, to: 400 }), tone({ wave: "square", f: 220, at: 0.05 })];
     expect(renderPcm(tones)).toEqual(renderPcm(tones));
-    expect(renderPcm(tones, 0.8, RATE, 2)).not.toEqual(renderPcm(tones));
   });
 
-  it("swells in over the attack instead of starting at full level", () => {
-    const pcm = renderPcm([tone({ wave: "sine", a: 0.05, d: 0.3 })], 1);
-    const early = rms(pcm, 0, Math.floor(0.005 * RATE));
-    const peak = rms(pcm, Math.floor(0.045 * RATE), Math.floor(0.055 * RATE));
-    expect(early).toBeLessThan(peak * 0.2);
+  it("starts from silence and decays", () => {
+    const pcm = renderPcm([tone({ d: 0.3 })], 1);
     expect(Math.abs(pcm[0])).toBeLessThan(0.01);
+    expect(rms(pcm, RATE * 0.25)).toBeLessThan(rms(pcm, 0, RATE * 0.05) * 0.2);
   });
 
-  it("holds the peak before decaying", () => {
-    const held = renderPcm([tone({ wave: "sine", hold: 0.1, d: 0.3 })], 1);
-    const plain = renderPcm([tone({ wave: "sine", d: 0.3 })], 1);
-    const at = (pcm: Float32Array) => rms(pcm, Math.floor(0.08 * RATE), Math.floor(0.1 * RATE));
-    expect(at(held)).toBeGreaterThan(at(plain) * 2);
-  });
-
-  it("shapes noise: high-pass is brighter than low-pass at the same cutoff", () => {
+  it("filters noise: a lower cutoff is darker", () => {
     const zeroCrossings = (pcm: Float32Array) => {
       let n = 0;
       for (let i = 1; i < pcm.length; i++) if (pcm[i - 1] < 0 !== pcm[i] < 0) n++;
       return n;
     };
-    const low = renderPcm([tone({ wave: "noise", f: 1200, filter: "low" })], 1);
-    const high = renderPcm([tone({ wave: "noise", f: 1200, filter: "high" })], 1);
-    const band = renderPcm([tone({ wave: "noise", f: 1200, filter: "band", q: 4 })], 1);
-    expect(zeroCrossings(high)).toBeGreaterThan(zeroCrossings(low) * 2);
-    expect(zeroCrossings(band)).toBeGreaterThan(zeroCrossings(low));
-    expect(zeroCrossings(band)).toBeLessThan(zeroCrossings(high));
+    const dark = renderPcm([tone({ wave: "noise", f: 600 })], 1);
+    const bright = renderPcm([tone({ wave: "noise", f: 6000 })], 1);
+    expect(zeroCrossings(bright)).toBeGreaterThan(zeroCrossings(dark) * 2);
   });
 
-  it("stays bounded with detune, vibrato and a resonant filter on a tonal wave", () => {
-    const pcm = renderPcm([tone({ wave: "sawtooth", f: 110, detune: 14, vib: 0.02, filter: "low", cut: 900, q: 3 })], 1);
-    expect(peakOf(pcm)).toBeGreaterThan(0.05);
-    expect(peakOf(pcm)).toBeLessThan(2);
-    for (const v of pcm) expect(Number.isFinite(v)).toBe(true);
+  it("bakes the room's tail into tactile effects only", () => {
+    const channels = (event: string) => new DataView(renderCueWav(event, SOUNDS[event]).buffer).getUint16(22, true);
+    expect(channels("brick")).toBe(2);
+    expect(channels("win")).toBe(1);
+    const dry = 44 + renderPcm(SOUNDS.brick).length * 4;
+    expect(renderCueWav("brick", SOUNDS.brick).length).toBeGreaterThan(dry + RATE);
   });
 });
 
 describe("takes", () => {
   it("gives tactile effects several takes and melodic cues one", () => {
-    expect(isTactile("chop")).toBe(true);
+    expect(isTactile("drop")).toBe(true);
     expect(isTactile("win")).toBe(false);
-    expect(soundTakes("chop")).toHaveLength(TAKES);
+    expect(soundTakes("drop")).toHaveLength(TAKES);
     expect(soundTakes("win")).toHaveLength(1);
     expect(soundTakes("no-such-effect")).toHaveLength(0);
     // Take 0 is the effect as written, scaled by its mastering trim.
-    expect(soundTakes("chop")[0]).toEqual(scaleTones(SOUNDS.chop, masterTrim("chop", SOUNDS.chop)));
+    expect(soundTakes("drop")[0]).toEqual(scaleTones(SOUNDS.drop, masterTrim("drop", SOUNDS.drop)));
   });
 
   it("varies each take a little, deterministically, inside the effect limits", () => {
-    const a = humanize(SOUNDS["step-stone"], 1, "step-stone");
-    expect(humanize(SOUNDS["step-stone"], 1, "step-stone")).toEqual(a);
-    expect(a).not.toEqual(SOUNDS["step-stone"]);
+    const a = humanize(SOUNDS["brick"], 1, "brick");
+    expect(humanize(SOUNDS["brick"], 1, "brick")).toEqual(a);
+    expect(a).not.toEqual(SOUNDS["brick"]);
     for (const [name, base] of Object.entries(SOUNDS)) {
       for (const takes of [soundTakes(name)]) {
         const trim = masterTrim(name, base);
@@ -83,36 +71,5 @@ describe("takes", () => {
         }
       }
     }
-  });
-});
-
-describe("hybrid effects", () => {
-  const sample = { rate: 22050, pcm: Float32Array.from({ length: 22050 }, (_, i) => Math.sin(i * .075)) };
-
-  it("resamples a tapered slice and ends at the source boundary", () => {
-    const slice = sampleSlice(sample, .1, .5, 3, .5, .4);
-    expect(slice.d).toBe(1);
-    const pcm = renderPcm([slice], 1, 44100);
-    expect(peakOf(pcm.subarray(0, 4410))).toBe(0);
-    expect(peakOf(pcm)).toBeCloseTo(.4, 2);
-    expect(Math.abs(pcm[pcm.length - 1])).toBeLessThan(.002);
-    expect(() => sampleSlice(sample, 0, 1, 1, 1, 1)).toThrow(RangeError);
-  });
-
-  it("varies grain offsets by seed and mixes with tonal layers", () => {
-    const cloud = (seed: number) => grains(sample, .1, .4, 8, .12, seed);
-    expect(cloud(2).map(t => t.offset)).toEqual(cloud(2).map(t => t.offset));
-    expect(cloud(2)[0].offset).not.toBe(cloud(3)[0].offset);
-    const pcm = renderPcm([tone({ d: .05 }), ...cloud(2)]);
-    expect(peakOf(pcm.subarray(0, RATE * .05))).toBeGreaterThan(.1);
-    expect(peakOf(pcm.subarray(RATE * .1))).toBeGreaterThan(.04);
-  });
-
-  it("sweeps a filtered sustain and preserves tails longer than a second across takes", () => {
-    const held = tone({ wave: "sine", f: 2000, d: 1.5, filter: "low", cut: 9500, cutTo: 150,
-      sustain: { decay: .1, level: .8, release: .25 } });
-    const pcm = renderPcm([held]);
-    expect(rms(pcm, RATE, RATE * 1.1)).toBeLessThan(rms(pcm, RATE * .2, RATE * .3) * .2);
-    expect(soundTakes("amb-valhalla").every(take => take[0].d > 2)).toBe(true);
   });
 });

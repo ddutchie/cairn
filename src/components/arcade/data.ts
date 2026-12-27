@@ -78,15 +78,7 @@ export function buildArcadeData(src: ArcadeSource): ArcadeData {
 
   const out = buildArcadeProjects(entries, now);
   const tags = src.tags.filter(inWs).map((t) => cleanArcadeTitle(t.name)).slice(0, 12);
-  // Uncapped: every open task and live note in the projects shown, for Angler's tank cleanup.
-  // Built from the workspace sources (not the title-filtered display lists) so a
-  // live note with a blank title still protects its saved fish.
-  const shown = new Set(out.map((x) => x.id));
-  const liveIds = [
-    ...open.filter((c) => shown.has(c.projectId)).map((c) => c.id),
-    ...src.notes.filter((n) => inWs(n) && !n.archivedAt && !n.deletedAt && shown.has(n.projectId)).map((n) => n.id),
-  ];
-  const data: ArcadeData = { projects: out, tags, labels: [], demo: false, liveIds };
+  const data: ArcadeData = { projects: out, tags, labels: [], demo: false };
   data.labels = interleave(data);
   return isEnoughArcadeProjects(out, data.labels.length) ? data : DEMO_DATA;
 }

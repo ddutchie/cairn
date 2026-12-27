@@ -10,7 +10,7 @@ import type { Priority } from "../../types/domain";
 import { DEMO_DATA, type ArcadeProject } from "../pixel/arcade-data";
 import { NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
-import { fnv1a } from "../pixel/sim-kit";
+import { fnv1a } from "../pixel/hash";
 import { mulberry32 } from "../pixel/terrain";
 import { inRect, type Rect } from "../pixel/ui";
 import {

@@ -188,7 +188,7 @@ describe("breakout", () => {
             seen.push({ x, y, w: ww, h: hh, color, alpha });
           },
           drawStrokeRect() {}, drawCircle() {}, drawLine() {},
-          drawImage() {}, drawImageRect() {}, drawTintedImage() {}, drawSprite() {},
+          drawImage() {}, drawImageRect() {}, drawSprite() {},
           drawStack() {}, drawShadow() {}, drawGlyphs() {},
           clipRect(_x: number, _y: number, _w: number, _h: number, fn: () => void) { fn(); },
         };

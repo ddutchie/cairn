@@ -16,15 +16,13 @@ dropped, move it to `../archive/` so this directory only holds live work.
   (in progress), `mcp-payload-optimization.md`, `mobile-app-viability.md` (draft),
   `mobile-capture-and-widgets.md`, `mobile-skia-graph.md`, `sync-attachments.md`,
   `sync-lifecycle-hardening.md` — feature plans with their own status headers.
-- Also here: `codebase-map.md`, `the-workspace.md`, `workspace-3d.md`, `mobile-desktop-parity.md`,
-  `mobile-routing-analysis.md`, `mobile-tab-bar.md`, `mobile-today.md`, and the arcade and
-  graphics plans (`arcade-improvements.md`, `arcade-overhaul.md`, `native-metal-arcade.md`,
-  `gpu-rendering.md`, `gpu-visuals-next.md`, `gpu-world-scale.md`, `cinderwatch-realism.md`,
-  `little-fire-cave-network.md`, `little-fire-tv-surround.md`).
+- Also here: `codebase-map.md`, `the-workspace.md`, `mobile-desktop-parity.md`,
+  `mobile-routing-analysis.md`, `mobile-tab-bar.md`, `mobile-today.md`.
 
 ## Retired (`../archive/`)
 
-- `arcade-joints-and-poses.md` — complete (2026-12-05): one pose path, typed skeletons, layered foe poses, knees and elbows, sockets.
+- `little-fire-own-repo.md` — complete (2026-12-27): the 3D games and engine moved to `ddutchie/little-fire`.
+- `gpu-rendering.md`, `gpu-visuals-next.md`, `gpu-world-scale.md`, `cinderwatch-realism.md`, `workspace-3d.md` — plans for the 3D engine, which left with those games.
 - `cordis-runtime.md`, `dsh-0.1.2-alpha.3-evaluation.md`,
   `electron-host-runtime.md` — DeepSeek harness era (Historical banner).
 - `remove-dsh.md` — complete (2026-10-30), kept as the migration record.

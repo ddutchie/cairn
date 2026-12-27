@@ -40,7 +40,6 @@ import { registerNoteWriteHandlers } from "./note-write-handlers";
 import { registerGraphHandlers } from "./graph-handlers";
 import { registerEmbeddingsHandlers } from "./embeddings-handlers";
 import { registerRuntimeHandlers } from "./runtime-handlers";
-import { registerArcadeHandlers } from "./arcade-handlers";
 import { registerVoiceHandlers } from "./voice-handlers";
 import { registerChatHandler } from "./chat-handlers";
 import { registerPdfExportHandler } from "./pdf-export";
@@ -86,7 +85,6 @@ export function registerIpcHandlers(ctx: DbContext): void {
   registerGraphHandlers(ctx);
   registerEmbeddingsHandlers(ctx);
   registerRuntimeHandlers(ctx);
-  registerArcadeHandlers();
   registerVoiceHandlers();
   registerUsageHandlers(ctx);
 

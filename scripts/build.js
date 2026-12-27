@@ -76,11 +76,9 @@ run(`node scripts/build-mcp-binary.js ${platformFlags}`);
 // for every packaged arch — npm only installed the build machine's.
 run(`node scripts/fetch-cross-arch-natives.js ${platformFlags}`);
 
-// 6b. Build macOS native Metal arcade addon (arm64 + x64) when packaging macOS.
+// 6b. macOS only.
 if (platforms.mac) {
-  run("node scripts/build-native-arcade-mac.js --arch arm64");
-  run("node scripts/build-native-arcade-mac.js --arch x64");
-  // 6c. The natural voice helper (Phonon) for Apple silicon; Intel Macs use Kokoro.
+  // The natural voice helper (Phonon) for Apple silicon; Intel Macs use Kokoro.
   run("node scripts/build-phonon-mac.js --arch arm64");
 }
 

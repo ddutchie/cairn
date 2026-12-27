@@ -12,7 +12,6 @@ import {
   FilterMode,
   MipmapMode,
   Skia,
-  TileMode,
   type SkCanvas,
   type SkImage,
   type SkPaint,
@@ -20,7 +19,7 @@ import {
 } from "@shopify/react-native-skia";
 import { ADVANCE, CHARSET, GLYPH_H, GLYPH_W } from "@cairn/shared/arcade/pixel/font";
 import type { Model } from "@cairn/shared/arcade/pixel/models";
-import type { AtlasHandle, GpuPostOpts, PixelBackend, PixelSurface, StackOptions } from "@cairn/shared/arcade/pixel/painter";
+import type { AtlasHandle, PixelBackend, PixelSurface, StackOptions } from "@cairn/shared/arcade/pixel/painter";
 
 export const SAMPLING = { filter: FilterMode.Nearest, mipmap: MipmapMode.None } as const;
 
@@ -65,7 +64,6 @@ class SkiaPixelSurface implements PixelSurface<SkImage, SkImage> {
   private readonly imgPaint: SkPaint = Skia.Paint();
   private readonly tintCache = new Map<string, SkPaint>();
   private readonly colorCache = new Map<string, ReturnType<typeof Skia.Color>>();
-  private readonly transientImgs: SkImage[] = [];
 
   constructor(width: number, height: number) {
     this.W = width;
@@ -102,8 +100,6 @@ class SkiaPixelSurface implements PixelSurface<SkImage, SkImage> {
 
   resize(width: number, height: number): void {
     if (this.W === width && this.H === height) return;
-    for (let i = 0; i < this.transientImgs.length; i++) this.transientImgs[i].dispose();
-    this.transientImgs.length = 0;
     this.W = width;
     this.H = height;
     const s = Skia.Surface.Make(width, height);
@@ -118,8 +114,6 @@ class SkiaPixelSurface implements PixelSurface<SkImage, SkImage> {
 
   snapshot(): SkImage {
     this.surface.flush();
-    for (let i = 0; i < this.transientImgs.length; i++) this.transientImgs[i].dispose();
-    this.transientImgs.length = 0;
     return this.surface.makeImageSnapshot();
   }
 
@@ -178,16 +172,6 @@ class SkiaPixelSurface implements PixelSurface<SkImage, SkImage> {
   ): void {
     this.imgPaint.setAlphaf(alpha);
     this.canvas.drawImageRectOptions(img, Skia.XYWHRect(sx, sy, sw, sh), Skia.XYWHRect(dx, dy, dw, dh), FilterMode.Nearest, MipmapMode.None, this.imgPaint);
-  }
-
-  drawRGBA(w: number, h: number, rgba: Uint8Array, dx: number, dy: number, dw: number, dh: number, alpha = 1): void {
-    const img = rgbaToImage(w, h, rgba);
-    this.transientImgs.push(img);
-    this.drawImageRect(img, 0, 0, w, h, dx, dy, dw, dh, alpha);
-  }
-
-  drawTintedImage(img: SkImage, x: number, y: number, color: string, alpha = 1): void {
-    this.canvas.drawImage(img, x, y, this.tintPaint(color, alpha));
   }
 
   drawSprite(img: SkImage, sx: number, sy: number, w: number, h: number, tx: number, ty: number, ang: number, alpha = 1): void {
@@ -291,119 +275,10 @@ class SkiaPixelSurface implements PixelSurface<SkImage, SkImage> {
       this.canvas.restore();
     }
   }
-
-  /**
-   * GPU post for the 3D games' `gpuPost` path: additive blur bloom, a radial
-   * vignette, and sparse tiled grain, all on the GPU. Returns false (CPU
-   * fallback) when any Skia factory here is unavailable. Tuning knobs below
-   * are eyeballed against the CPU `PostFx` on device — see GPU_BLOOM_*.
-   */
-  postProcessGpu(opts: GpuPostOpts): boolean {
-    if (!gpuPostCapable()) return false;
-    try {
-      const { W, H } = this;
-      if (opts.bloom > 0) {
-        this.surface.flush();
-        const snap = this.surface.makeImageSnapshot();
-        try {
-          const blur = Skia.ImageFilter.MakeBlur(GPU_BLOOM_SIGMA, GPU_BLOOM_SIGMA, TileMode.Clamp, null);
-          const p = Skia.Paint();
-          p.setImageFilter(blur);
-          p.setBlendMode(BlendMode.Plus);
-          p.setAlphaf(Math.min(1, opts.bloom * GPU_BLOOM_ALPHA));
-          this.canvas.drawImage(snap, 0, 0, p);
-        } finally {
-          snap.dispose();
-        }
-      }
-      if (opts.vignette > 0) {
-        const cx = W / 2, cy = H / 2;
-        const rad = Math.sqrt(cx * cx + cy * cy);
-        const shader = Skia.Shader.MakeRadialGradient(
-          { x: cx, y: cy },
-          rad,
-          [Skia.Color("rgba(0,0,0,0)"), Skia.Color(`rgba(0,0,0,${Math.min(0.55, opts.vignette * GPU_VIGNETTE_K)})`)],
-          [0.45, 1.0],
-          TileMode.Clamp,
-        );
-        const p = Skia.Paint();
-        p.setShader(shader);
-        this.canvas.drawRect(Skia.XYWHRect(0, 0, W, H), p);
-      }
-      if (opts.grain > 0) {
-        const tile = gpuNoiseTile(opts.seed & (GPU_GRAIN_TILES - 1));
-        if (!tile) return false;
-        const p = Skia.Paint();
-        p.setShader(tile.makeShaderOptions(TileMode.Repeat, TileMode.Repeat, FilterMode.Nearest, MipmapMode.None));
-        p.setAlphaf(GPU_GRAIN_ALPHA);
-        this.canvas.drawRect(Skia.XYWHRect(0, 0, W, H), p);
-      }
-      return true;
-    } catch {
-      return false;
-    }
-  }
 }
 
 export const skiaBackend: PixelBackend<SkImage, SkImage> = {
   createSurface: (w, h) => new SkiaPixelSurface(w, h),
   makeImage: rgbaToImage,
   makeAtlas: makeStackAtlas,
-  postProcess: (surface, opts) => {
-    if (!(surface instanceof SkiaPixelSurface)) return false;
-    return surface.postProcessGpu(opts);
-  },
 };
-
-/** Blur radius at framebuffer res and additive strength (CPU bloom is 0.38–0.72 strength; tune on device). */
-const GPU_BLOOM_SIGMA = 8;
-const GPU_BLOOM_ALPHA = 0.45;
-/** Vignette edge darkness scale (CPU darkens up to ~55% at the corners). */
-const GPU_VIGNETTE_K = 0.6;
-/** Grain tile paint alpha: white dots at this alpha match the CPU's ~12 luma. */
-const GPU_GRAIN_ALPHA = 0.05;
-/** Tile count cycled by the frame seed (CPU re-randomizes every 2 ticks; 16 tiles loop invisibly). */
-const GPU_GRAIN_TILES = 16;
-
-/** True when every Skia factory the GPU post path needs exists. */
-function gpuPostCapable(): boolean {
-  const sk = Skia as unknown as Record<string, Record<string, unknown> | undefined>;
-  return !!(
-    sk.ImageFilter &&
-    typeof sk.ImageFilter.MakeBlur === "function" &&
-    sk.Shader &&
-    typeof sk.Shader.MakeRadialGradient === "function" &&
-    typeof Skia.Color === "function" &&
-    typeof Skia.XYWHRect === "function"
-  );
-}
-
-/** Sparse-speckle tiles matching CPU grain density (~180 dots per 48k px
- * frame: 60 dots per 16k px tile) and magnitude; cycled by the frame seed. */
-let noiseTiles: SkImage[] | null = null;
-function gpuNoiseTile(i: number): SkImage | null {
-  try {
-    if (!noiseTiles) {
-      noiseTiles = [];
-      for (let t = 0; t < GPU_GRAIN_TILES; t++) {
-        const S = 128, px = new Uint8Array(S * S * 4);
-        let s = 0x12345678 + t * 0x9e3779b9;
-        // 40 white + 20 dark dots per tile (CPU grain dots go both directions).
-        for (let k = 0; k < 60; k++) {
-          s = (s * 1664525 + 1013904223) >>> 0;
-          const at = (s >>> 8) % (S * S);
-          const dark = k % 3 === 2;
-          const v = dark ? 10 : 255;
-          px[at * 4] = v;
-          px[at * 4 + 1] = v;
-          px[at * 4 + 2] = v;
-          px[at * 4 + 3] = 255;
-        }
-        noiseTiles.push(rgbaToImage(S, S, px));
-      }
-    }
-    return noiseTiles[i & (GPU_GRAIN_TILES - 1)];
-  } catch {
-    return null;
-  }
-}

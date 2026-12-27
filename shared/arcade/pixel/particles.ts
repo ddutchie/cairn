@@ -4,9 +4,7 @@
  * one painter call per particle. Deterministic under a fixed seed.
  *
  * Workspace owns the 2D overlay effects (swish sparks, cairn dust, party
- * confetti, ground rings, sunbeam motes). Little-fire keeps its own 3D
- * particle path (typed voxel/box kinds drawn through the rasterizer), which
- * this module deliberately does not replace.
+ * confetti, ground rings, sunbeam motes).
  */
 
 export type Particle2DKind = "spark" | "puff" | "confetti" | "ring" | "mote";

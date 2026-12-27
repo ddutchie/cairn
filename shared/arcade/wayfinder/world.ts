@@ -101,8 +101,6 @@ export function warmWayfinderSea(rows = 6): void {
   }
 }
 
-export const clipTitle = (s: string) => (s.length > 22 ? `${s.slice(0, 21)}.` : s);
-
 export function buildWorld(projects: ArcadeProject[]) {
   const projs: Proj[] = projects.slice(0, 6).map((p, i, all) => {
     const a = (i / Math.max(1, all.length)) * Math.PI * 2 - Math.PI / 2;

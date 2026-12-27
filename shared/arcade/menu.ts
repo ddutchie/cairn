@@ -13,13 +13,7 @@ export type ArcadeGameId =
   | "wayfinder"
   | "inbox-zero"
   | "stacker"
-  | "breakout"
-  | "basecamp"
-  | "tideglass"
-  | "powder-run"
-  | "angler"
-  | "little-fire"
-  | "astro-miner";
+  | "breakout";
 export type ArcadeEvent = "select" | "page" | `open:${ArcadeGameId}`;
 
 export interface Cartridge {
@@ -51,12 +45,6 @@ export const CARTRIDGES: Omit<Cartridge, "best" | "x" | "y" | "w" | "h">[] = [
   { id: "inbox-zero", name: "INBOX ZERO", title: "INBOX ZERO", blurb: "DEFEND YOUR BOARD", accent: "#7cc46a", bestKey: "inboxzero_best" },
   { id: "stacker", name: "CAIRN STACKER", title: "STACKER", blurb: "BUILD A CAIRN OF WORK", accent: "#e3a23b", bestKey: "stacker_best" },
   { id: "breakout", name: "BRICK BREAKER", title: "BREAKOUT", blurb: "BREAK THROUGH IT ALL", accent: "#5b8dd6", bestKey: "breakout_best" },
-  { id: "basecamp", name: "BASECAMP", title: "BASECAMP", blurb: "CLOCKWORK CAMP & MYSTERY", accent: "#ff9e44", bestKey: "basecamp_best" },
-  { id: "tideglass", name: "TIDEGLASS", title: "TIDEGLASS", blurb: "3D MOUNTAIN DESCENT", accent: "#a8f4e8", bestKey: "tideglass_best" },
-  { id: "powder-run", name: "POWDER RUN", title: "POWDER RUN", blurb: "3D HALFPIPE & AIR TRICKS", accent: "#ff7242", bestKey: "powderrun_best" },
-  { id: "angler", name: "ANGLER", title: "ANGLER", blurb: "FISH YOUR TASKS, STOCK A TANK", accent: "#3fb8d8", bestKey: "angler_best" },
-  { id: "little-fire", name: "A LITTLE FIRE", title: "A LITTLE FIRE", blurb: "3D CHOP BY DAY, DEFEND BY NIGHT", accent: "#ffb347", bestKey: "littlefire_best" },
-  { id: "astro-miner", name: "ASTRO MINER", title: "ASTRO MINER", blurb: "3D BELT MINING & WARP ROUTES", accent: "#42e3d0", bestKey: "astrominer_best" },
 ];
 
 export interface MenuSpec {

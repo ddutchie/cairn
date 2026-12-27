@@ -3,7 +3,7 @@ import { DEMO_DATA } from "./arcade-data";
 import { NO_HUD } from "./hud";
 import { makeModel } from "./models";
 import { PixelPainter, type PixelBackend, type PixelSurface } from "./painter";
-import { DragStick, Juice, KeyAxes, fnv1a, seedFromProjects } from "./sim-kit";
+import { fnv1a } from "./hash";
 import { HAPTICS } from "./sound";
 import { TICKER_HOLD_END, TICKER_HOLD_START, TICKER_PX_PER_FRAME, inRect, shadeHex, tickerDuration, tickerOffset } from "./ui";
 import { CARTRIDGES } from "../menu";
@@ -25,7 +25,6 @@ const noopBackend: PixelBackend<unknown, number> = {
       drawLine() {},
       drawImage() {},
       drawImageRect() {},
-      drawTintedImage() {},
       drawSprite() {},
       drawStack() {},
       drawShadow() {},
@@ -105,94 +104,17 @@ describe("arcade shared kits", () => {
     expect(tickerOffset(long, 96, dur + TICKER_HOLD_START + 20, false, true)).toBe(10);
   });
 
-  it("speechBubble and bannerBar clip scrolling ticker text to their container bounds", () => {
-    const clips: { x: number; y: number; w: number; h: number }[] = [];
-    const glyphs: { x: number }[] = [];
-    const spyBackend: PixelBackend<unknown, number> = {
-      ...noopBackend,
-      createSurface(w, h) {
-        const base = noopBackend.createSurface(w, h);
-        return {
-          ...base,
-          drawGlyphs(_f, _i, x) { glyphs.push({ x }); },
-          clipRect(x, y, rw, rh, fn) {
-            clips.push({ x, y, w: rw, h: rh });
-            fn();
-          },
-        };
-      },
-    };
-    class TickerPainter extends PixelPainter<unknown, number> {
-      draw() {
-        const long = "SOMETIMES I'LL START A SENTENCE AND I DON'T EVEN KNOW WHERE IT'S GOING";
-        this.speechBubble(80, 30, long, { maxWidth: 80, elapsed: TICKER_HOLD_START + 20 });
-        this.bannerBar(60, long, "#fff2a0", 0.6, 40, 80, { elapsed: TICKER_HOLD_START + 30, lx: 10, rx: 150 });
-        return this.snapshot();
-      }
-    }
-    const p = new TickerPainter(spyBackend, 160, 120);
-    p.draw();
-    expect(clips.length).toBe(2);
-    expect(clips[0]!.w).toBe(80);
-    expect(clips[1]!.w).toBe(140);
-    expect(glyphs.some((g) => g.x === clips[0]!.x - 10)).toBe(true);
-    expect(glyphs.some((g) => g.x === clips[1]!.x - 15)).toBe(true);
-  });
-
-  it("fnv1a and seedFromProjects are deterministic", () => {
+  it("fnv1a is deterministic", () => {
     expect(fnv1a("cairn")).toBe(fnv1a("cairn"));
     expect(fnv1a("cairn")).not.toBe(fnv1a("arcade"));
-    const a = seedFromProjects(DEMO_DATA.projects);
-    const b = seedFromProjects(DEMO_DATA.projects);
-    expect(a).toBe(b);
-    expect(a).toBeGreaterThan(0);
-  });
-
-  it("KeyAxes tracks normalized WASD / arrow vectors", () => {
-    const k = new KeyAxes();
-    expect(k.set("KeyX", true)).toBe(false);
-    expect(k.set("KeyD", true)).toBe(true);
-    expect(k.vector()).toEqual({ x: 1, y: 0 });
-    expect(k.set("ArrowUp", true)).toBe(true);
-    const v = k.vector();
-    expect(v.x).toBeCloseTo(Math.SQRT1_2, 5);
-    expect(v.y).toBeCloseTo(-Math.SQRT1_2, 5);
-    k.clear();
-    expect(k.any()).toBe(false);
-  });
-
-  it("DragStick distinguishes quick tap from drag and cancels cleanly", () => {
-    const s = new DragStick(6);
-    s.down(50, 50);
-    s.move(52, 51);
-    expect(s.moved).toBe(false);
-    expect(s.up()).toEqual({ x: 50, y: 50 });
-
-    s.down(50, 50);
-    s.move(78, 50);
-    expect(s.moved).toBe(true);
-    expect(s.vector(28)).toEqual({ x: 1, y: 0 });
-    s.cancel();
-    expect(s.origin).toBeNull();
-    expect(s.vector()).toEqual({ x: 0, y: 0 });
-  });
-
-  it("Juice respects calm mode", () => {
-    const j = new Juice();
-    j.kick(6, false);
-    j.hitstop(2, false);
-    expect(j.shake).toBe(6);
-    expect(j.step(false)).toBe(true);
-    j.step(true);
-    expect(j.shake).toBe(0);
-    expect(j.freeze).toBe(0);
   });
 
   it("GAME_REGISTRY covers every non-office cartridge with uniform input & lifecycle", () => {
     const playableIds = CARTRIDGES.filter((c) => c.id !== "office").map((c) => c.id) as PlayableGameId[];
     expect(Object.keys(GAME_REGISTRY).sort()).toEqual([...playableIds].sort());
     expect(isPlayableGameId("office")).toBe(false);
-    expect(isPlayableGameId("little-fire")).toBe(true);
+    expect(isPlayableGameId("little-fire")).toBe(false);
+    expect(isPlayableGameId("stacker")).toBe(true);
 
     for (const id of playableIds) {
       const { sim, renderer } = GAME_REGISTRY[id].create(noopBackend, {
