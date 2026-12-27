@@ -22,6 +22,10 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  # Don't download onnxruntime-node's NVIDIA (CUDA) libraries: Cairn never uses them. As in release.yml.
+  ONNXRUNTIME_NODE_INSTALL: skip
+
 jobs:
   # ── Type check ──────────────────────────────────────────────────────────────
   type-check:
@@ -45,8 +49,7 @@ jobs:
 
       - name: Install dependencies
         if: steps.cache-npm.outputs.cache-hit != 'true'
-        # One retry: npm ci can fail on a network timeout (e.g. onnxruntime-node's
-        # binary download), and each attempt starts clean.
+        # One retry: npm ci can fail on a network timeout, and each attempt starts clean.
         run: |
           npm ci || { echo "::warning::npm ci failed, retrying in 15s"; sleep 15; npm ci; }
 
@@ -81,8 +84,7 @@ jobs:
 
       - name: Install dependencies
         if: steps.cache-npm.outputs.cache-hit != 'true'
-        # One retry: npm ci can fail on a network timeout (e.g. onnxruntime-node's
-        # binary download), and each attempt starts clean.
+        # One retry: npm ci can fail on a network timeout, and each attempt starts clean.
         run: |
           npm ci || { echo "::warning::npm ci failed, retrying in 15s"; sleep 15; npm ci; }
 
@@ -133,8 +135,7 @@ jobs:
       - name: Install root dependencies (types only, no natives)
         if: steps.cache-root.outputs.cache-hit != 'true'
         working-directory: ${{ github.workspace }}
-        # One retry: npm ci can fail on a network timeout (e.g. onnxruntime-node's
-        # binary download), and each attempt starts clean.
+        # One retry: npm ci can fail on a network timeout, and each attempt starts clean.
         run: |
           npm ci --ignore-scripts --no-audit --no-fund || { echo "::warning::npm ci failed, retrying in 15s"; sleep 15; npm ci --ignore-scripts --no-audit --no-fund; }
 
@@ -174,8 +175,7 @@ jobs:
 
       - name: Install dependencies
         if: steps.cache-npm.outputs.cache-hit != 'true'
-        # One retry: npm ci can fail on a network timeout (e.g. onnxruntime-node's
-        # binary download), and each attempt starts clean.
+        # One retry: npm ci can fail on a network timeout, and each attempt starts clean.
         run: |
           npm ci || { echo "::warning::npm ci failed, retrying in 15s"; sleep 15; npm ci; }
 
@@ -236,8 +236,7 @@ jobs:
 
       - name: Install dependencies
         if: steps.cache-npm.outputs.cache-hit != 'true'
-        # One retry: npm ci can fail on a network timeout (e.g. onnxruntime-node's
-        # binary download), and each attempt starts clean.
+        # One retry: npm ci can fail on a network timeout, and each attempt starts clean.
         run: |
           npm ci || { echo "::warning::npm ci failed, retrying in 15s"; sleep 15; npm ci; }
 
@@ -281,8 +280,7 @@ jobs:
 
       - name: Install dependencies
         if: steps.cache-npm.outputs.cache-hit != 'true'
-        # One retry: npm ci can fail on a network timeout (e.g. onnxruntime-node's
-        # binary download), and each attempt starts clean.
+        # One retry: npm ci can fail on a network timeout, and each attempt starts clean.
         run: |
           npm ci || { echo "::warning::npm ci failed, retrying in 15s"; sleep 15; npm ci; }
 
@@ -321,8 +319,7 @@ jobs:
 
       - name: Install dependencies
         if: steps.cache-npm.outputs.cache-hit != 'true'
-        # One retry: npm ci can fail on a network timeout (e.g. onnxruntime-node's
-        # binary download), and each attempt starts clean.
+        # One retry: npm ci can fail on a network timeout, and each attempt starts clean.
         run: |
           npm ci || { echo "::warning::npm ci failed, retrying in 15s"; sleep 15; npm ci; }
 
@@ -388,8 +385,7 @@ jobs:
 
       - name: Install dependencies
         if: steps.cache-npm.outputs.cache-hit != 'true'
-        # One retry: npm ci can fail on a network timeout (e.g. onnxruntime-node's
-        # binary download), and each attempt starts clean.
+        # One retry: npm ci can fail on a network timeout, and each attempt starts clean.
         run: |
           npm ci || { echo "::warning::npm ci failed, retrying in 15s"; sleep 15; npm ci; }
 
