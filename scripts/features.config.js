@@ -294,19 +294,6 @@ const FEATURES = [
     ],
   },
   {
-    id: "v3.3.6-little-fire-cave-gear",
-    version: "v3.3.6",
-    title: "Cave gear in A Little Fire",
-    category: "Arcade",
-    description:
-      "From Day 1, explore a marked cavern cache for a choice of weapon or outfit with rolled stats, then compare your finds in the Hero fitting room.",
-    highlights: [
-      "Four weapons per class: Try the Ranger’s Reedbow, Mystic’s Rime Staff, Warden’s Hookblade, and Keeper’s Groundwire, plus deeper cave finds.",
-      "Outfits by act: Earn Trailcoat on Day 3, look for Hearthplate from Day 7, and seek Rimeweave when winter sets in.",
-      "Three rarities: Legendary gear can drop from Day 1, and Valhalla makes it much easier to find.",
-    ],
-  },
-  {
     id: "v3.3.7-agent-workbench",
     version: "v3.3.7",
     title: "The coding workbench",
